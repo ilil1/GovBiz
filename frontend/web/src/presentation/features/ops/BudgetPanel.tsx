@@ -42,13 +42,13 @@ function Breakdown({ value }: { value: BudgetBreakdown }) {
   </section>)}</div>
 }
 
-function OverviewBreakdown({ value }: { value: BudgetBreakdown }) {
+function OverviewBreakdown({ value, legacyRunCount }: { value: BudgetBreakdown; legacyRunCount?: number }) {
   const boundedCalls = value.unbounded_input_calls === 0
   const boundedReservations = value.unbounded_input_reservations === 0
   const tokens = (amount: number | null | undefined) => amount == null ? '확인할 수 없음' : `${count(amount)}토큰`
   const rows = [
     { label: '확정 사용량', help: '응답 기록에서 확인한 사용량입니다. 실제 청구 금액과는 다를 수 있습니다.', calls: `${count(value.settled_calls)}회`, input: tokens(value.confirmed_input_tokens), output: tokens(value.confirmed_output_tokens) },
-    ...(value.legacy_calls ? [{ label: '과거 저장 응답 반영', help: '과거 평가의 저장된 응답에서 확인해 한도에 반영한 사용량입니다.', calls: `${count(value.legacy_calls)}회`, input: tokens(value.legacy_input_tokens), output: tokens(value.legacy_output_tokens) }] : []),
+    ...(value.legacy_calls ? [{ label: '과거 저장 응답 반영', help: `${legacyRunCount ? `이전 평가 ${count(legacyRunCount)}건은` : '이전 평가는'} 과거에 실행했지만 예산에 기록되지 않았습니다. 저장된 답변에서 확인한 사용량을 현재 한도에 합산했습니다. AI를 다시 호출하거나 실제 청구 금액을 확인한 것은 아닙니다.`, calls: `${count(value.legacy_calls)}회`, input: tokens(value.legacy_input_tokens), output: tokens(value.legacy_output_tokens) }] : []),
     { label: '승인 후 사용량 미확인', help: 'AI 요청은 승인됐지만 전송 여부나 사용량을 확인하지 못해 예약을 유지한 양입니다.', calls: `${count(value.unknown_calls)}회`, input: tokens(boundedCalls ? value.unknown_input_tokens : null), output: tokens(value.unknown_output_tokens) },
     { label: '아직 승인하지 않은 예약', help: '평가를 위해 확보했지만 개별 AI 요청은 아직 승인되지 않은 양입니다.', calls: `${count(value.unapproved_calls)}회`, input: tokens(boundedReservations ? value.unapproved_input_tokens : null), output: tokens(value.unapproved_output_tokens) },
     { label: '종료 전 반환 대기', help: '응답 정산 후 남은 양으로, 평가 예약을 닫을 때까지 한도에 포함됩니다.', calls: null, input: tokens(boundedReservations ? value.pending_release_input_tokens : null), output: tokens(value.pending_release_output_tokens) },
@@ -215,11 +215,10 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
                   </ul>
                   <p className="mt-2">AI 요청 횟수와 입력·출력 토큰으로 표시합니다. 호출별 토큰 확보 방식에서는 확인된 사용량을 정산할 때 남은 토큰을 바로 돌려놓습니다.</p>
                 </MonitoringHelp>
-                {summary.breakdown ? <OverviewBreakdown value={summary.breakdown} /> : <p className="text-ink-muted">상세 내역을 확인할 수 없습니다.</p>}
+                {summary.breakdown ? <OverviewBreakdown value={summary.breakdown} legacyRunCount={summary.legacy_accounted_run_count} /> : <p className="text-ink-muted">상세 내역을 확인할 수 없습니다.</p>}
                 </>}
                 </div>
               </div>
-              {Boolean(summary.legacy_accounted_run_count) && <details><summary className="min-h-10 cursor-pointer py-2 font-semibold focus-visible:outline-2 focus-visible:outline-brand-primary">이전 평가 {count(summary.legacy_accounted_run_count!)}건의 사용량 반영</summary><p className="pb-2 text-xs leading-5 text-ink-muted">과거에 실행했지만 예산에 기록되지 않았던 평가입니다. 저장된 답변에서 확인한 사용량을 현재 한도에 합산했습니다. AI를 다시 호출하거나 실제 청구 금액을 확인한 것은 아닙니다.</p></details>}
               <section aria-label="평가별 내역">
                 <h4 className="text-sm font-semibold">평가별 내역 · {count(data.count)}건</h4>
                 {!data.results.length ? <p className="py-3 text-sm">예약 기록이 없습니다.</p> : <div className="overflow-x-auto"><table className="mt-3 w-full text-left text-sm">
