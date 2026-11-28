@@ -63,7 +63,7 @@ beforeEach(() => { sourceMock.mockImplementation(async (sourceCode, sourceProgra
   const program = response?.programs.find((item: CatalogProgram) => item.sourceCode === sourceCode && item.id === sourceProgramId)
   return [program?.summary, program?.targetDescription].filter(Boolean).join('\n\n') || '공식 본문'
 }) })
-afterEach(() => { cleanup(); browseMock.mockReset(); sourceMock.mockReset(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.useRealTimers(); browseMock.mockReset(); sourceMock.mockReset(); vi.unstubAllGlobals() })
 
 describe('관리자 평가 자료 등록', () => {
   it('자료를 불러오는 동안 0개나 빈 목록으로 오해하지 않게 표시한다', async () => {
@@ -544,14 +544,67 @@ describe('관리자 평가 자료 등록', () => {
     expect(browseMock).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: '청년', page: 1 }), expect.any(AbortSignal))
   })
 
-  it('공고 조회가 실패하면 오류를 보이고 다시 시도할 수 있다', async () => {
+  it('공고 조회가 잠시 실패하면 자동 재시도해 결과를 보여준다', async () => {
     browseMock.mockRejectedValueOnce(new Error('연결 오류')).mockResolvedValueOnce(catalogPage({ programs: [], page: 1, pageSize: 10, total: 0, totalPages: 0 }))
     setup(); open(); await screen.findByText('아직 직접 만든 자료가 없습니다.')
     fireEvent.click(screen.getByRole('button', { name: '새 평가 자료 만들기' }))
-    fireEvent.click(screen.getByText('기존 공고에서 찾기'))
-    expect(await screen.findByText('공고를 불러오지 못했습니다. 다시 시도해 주세요.')).toBeTruthy()
+    vi.useFakeTimers()
+    await act(async () => { fireEvent.click(screen.getByText('기존 공고에서 찾기')); await vi.advanceTimersByTimeAsync(0) })
+    expect(browseMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(/연결을 다시 확인하고 있습니다/)).toBeTruthy()
+    expect(screen.queryByText('공고를 불러오지 못했습니다. 다시 시도해 주세요.')).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(screen.getByText('검색 결과가 없습니다. 다른 검색어를 입력해 주세요.')).toBeTruthy()
+    expect(browseMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('자동 재시도도 실패하면 오류를 보이고 수동으로 다시 시도할 수 있다', async () => {
+    browseMock.mockRejectedValueOnce(new Error('연결 오류')).mockRejectedValueOnce(new Error('연결 오류'))
+      .mockRejectedValueOnce(new Error('연결 오류')).mockResolvedValueOnce(catalogPage({ programs: [], page: 1, pageSize: 10, total: 0, totalPages: 0 }))
+    setup(); open(); await screen.findByText('아직 직접 만든 자료가 없습니다.')
+    fireEvent.click(screen.getByRole('button', { name: '새 평가 자료 만들기' }))
+    vi.useFakeTimers()
+    await act(async () => { fireEvent.click(screen.getByText('기존 공고에서 찾기')); await vi.advanceTimersByTimeAsync(0) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(browseMock).toHaveBeenCalledTimes(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(8000) })
+    expect(browseMock).toHaveBeenCalledTimes(3)
+    expect(screen.getByText('공고를 불러오지 못했습니다. 다시 시도해 주세요.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
-    expect(await screen.findByText('검색 결과가 없습니다. 다른 검색어를 입력해 주세요.')).toBeTruthy()
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText('검색 결과가 없습니다. 다른 검색어를 입력해 주세요.')).toBeTruthy()
+    expect(browseMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('공고 선택을 닫으면 대기 중인 자동 재시도를 취소한다', async () => {
+    browseMock.mockRejectedValue(new Error('연결 오류'))
+    setup(); open(); await screen.findByText('아직 직접 만든 자료가 없습니다.')
+    fireEvent.click(screen.getByRole('button', { name: '새 평가 자료 만들기' }))
+    vi.useFakeTimers()
+    await act(async () => { fireEvent.click(screen.getByText('기존 공고에서 찾기')); await vi.advanceTimersByTimeAsync(0) })
+    const firstSignal = browseMock.mock.calls[0][1]!
+    await act(async () => { fireEvent.click(screen.getByText('기존 공고에서 찾기')); await vi.advanceTimersByTimeAsync(0) })
+    expect(firstSignal.aborted).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+    expect(browseMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('검색어를 바꾸면 이전 요청의 자동 재시도를 취소한다', async () => {
+    browseMock.mockRejectedValueOnce(new Error('연결 오류')).mockResolvedValue(catalogPage({ programs: [], page: 1, pageSize: 10, total: 0, totalPages: 0 }))
+    setup(); open(); await screen.findByText('아직 직접 만든 자료가 없습니다.')
+    fireEvent.click(screen.getByRole('button', { name: '새 평가 자료 만들기' }))
+    vi.useFakeTimers()
+    await act(async () => { fireEvent.click(screen.getByText('기존 공고에서 찾기')); await vi.advanceTimersByTimeAsync(0) })
+    const firstSignal = browseMock.mock.calls[0][1]!
+    const search = screen.getByRole('textbox', { name: '공고 1 검색어' })
+    await act(async () => {
+      fireEvent.change(search, { target: { value: '창업' } })
+      fireEvent.keyDown(search, { key: 'Enter' })
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(firstSignal.aborted).toBe(true)
+    expect(browseMock).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: '창업' }), expect.any(AbortSignal))
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
     expect(browseMock).toHaveBeenCalledTimes(2)
   })
 

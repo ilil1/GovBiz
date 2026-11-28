@@ -135,7 +135,7 @@ describe('관리자 누적 한도 변경', () => {
     expect(JSON.parse(options!.body as string)).toMatchObject({ calls: 21, input_tokens: 126609, output_tokens: 7273, expected_revision: data.limits_revision })
   })
 
-  it('기존 한도가 크면 이번 평가 확보량으로 낮추지 않고 기존 총한도를 유지해 저장한다', async () => {
+  it('기존 한도가 충분하면 변경 없이 저장하지 않는다', async () => {
     const data: BudgetSummary = { ...summary, state: 'consistent', input_state: 'enforced', legacy_live_run_count: 0,
       limits: { calls: 100, input_tokens: 1000, output_tokens: 200 },
       allocated: { calls: 20, input_tokens: 200, output_tokens: 100 },
@@ -155,13 +155,27 @@ describe('관리자 누적 한도 변경', () => {
     expect(screen.getByLabelText('AI에 보내는 내용 확보량 (입력 토큰)')).toHaveProperty('value', '100')
     expect(screen.getByLabelText('AI 답변 확보량 (출력 토큰)')).toHaveProperty('value', '50')
     fireEvent.click(screen.getByRole('button', { name: '입력 내용 확인' }))
-    expect(await screen.findByText('호출: 100회 → 100회')).toBeTruthy()
-    expect(screen.getByText('입력: 1,000토큰 → 1,000토큰')).toBeTruthy()
-    expect(screen.getByText('출력: 200토큰 → 200토큰')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '확인한 한도 저장' }))
-    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
-    const [, options] = fetch.mock.calls.find(([url]) => url.endsWith('/budget/limits'))!
-    expect(JSON.parse(options!.body as string)).toMatchObject({ calls: 100, input_tokens: 1000, output_tokens: 200 })
+    expect((await screen.findByRole('alert')).textContent).toContain('변경된 한도가 없습니다')
+    expect(screen.queryByRole('button', { name: '확인한 한도 저장' })).toBeNull()
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/budget/limits'))).toBe(false)
+  })
+
+  it('직접 입력한 값이 기존 한도와 같으면 저장을 막고 변경하면 확인할 수 있다', async () => {
+    const data: BudgetSummary = { ...summary, state: 'consistent', input_state: 'enforced',
+      limits: { calls: 100, input_tokens: 1000, output_tokens: 200 } }
+    const fetch = setupPlanning(data)
+    const { onSaved } = mount(vi.fn(), vi.fn(), data)
+    fireEvent.click(screen.getByRole('button', { name: '전체 한도 변경하기' }))
+    fireEvent.click(screen.getByRole('button', { name: '필요량 확인 없이 직접 입력' }))
+    fireEvent.click(screen.getByRole('button', { name: '입력 내용 확인' }))
+    expect(screen.getByRole('alert').textContent).toContain('변경된 한도가 없습니다')
+    expect(screen.queryByRole('button', { name: '확인한 한도 저장' })).toBeNull()
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/budget/limits'))).toBe(false)
+    fireEvent.change(screen.getByLabelText('AI 요청 허용 횟수'), { target: { value: '101' } })
+    fireEvent.click(screen.getByRole('button', { name: '입력 내용 확인' }))
+    expect(await screen.findByRole('button', { name: '확인한 한도 저장' })).toBeTruthy()
   })
 
   it.each(['검토 전', '저장 전'])('필요량 확인 후 %s에 다른 평가가 사용하면 오래된 총한도 저장을 막는다', async (when) => {

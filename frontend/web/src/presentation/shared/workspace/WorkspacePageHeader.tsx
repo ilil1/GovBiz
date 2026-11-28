@@ -10,6 +10,7 @@ import { workspacePageStyles } from './WorkspacePage.styles'
  * - [parent]에 상위 화면 또는 순서대로 나열한 배열을 주면 제목 앞에 이동 링크가 붙습니다.
  * - 600px 미만에서는 경로를 숨기고, [parent]가 있으면 바로 위 화면으로 가는 [←]과 제목, 오른쪽 동작만 한 줄로 둡니다.
  * - [tabs]를 주면 제목 바로 옆 같은 줄에 화면을 오가는 탭이 붙습니다.
+ * - [titleAccessory]는 제목 바로 옆에 도움말처럼 제목을 보조하는 요소를 둡니다.
  * - 대화 위 시트 안에서는 상위 화면 경로와 [←]를 두지 않습니다(시트 머리의 [닫기]가 대화로 돌아감).
  * 머리글은 스크롤 칸 위쪽에 붙으므로, 같은 칸 안의 다른 sticky 요소가 그 아래에 붙을 수 있게
  * 머리글 높이를 부모(스크롤 칸)의 `--workspace-header-h`로 알립니다.
@@ -17,11 +18,13 @@ import { workspacePageStyles } from './WorkspacePage.styles'
 export function WorkspacePageHeader({
   parent,
   title,
+  titleAccessory,
   tabs,
   actions,
 }: {
   parent?: { to: string; label: string } | { to: string; label: string }[]
   title: string
+  titleAccessory?: ReactNode
   tabs?: ReactNode
   actions?: ReactNode
 }) {
@@ -67,6 +70,7 @@ export function WorkspacePageHeader({
           </nav>
         ) : null}
         <h1 className={`${workspacePageStyles.title} ${back ? workspacePageStyles.headerCompactTitle : ''}`}>{title}</h1>
+        {titleAccessory}
       </div>
       {tabs ? (
         <>

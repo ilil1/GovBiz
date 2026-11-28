@@ -224,7 +224,27 @@ def budget_summary(budget):
         missing + totals["unbounded_input_calls"] + totals["unbounded_input_reservations"]
     )
     consistent = consistent and (budget.input_token_limit is None or not input_unknown)
-    changes = EvaluationBudgetChange.objects.filter(budget=budget)
+    # Audit rows remain intact for request retries and revision checks. Older CLI rows can
+    # have NULL input limits because that field did not exist yet, so retain those rows
+    # when it is unclear whether the input limit was actually unchanged.
+    same_input_limit = Q(
+        previous_input_token_limit__isnull=False,
+        input_token_limit__isnull=False,
+        previous_input_token_limit=F("input_token_limit"),
+    ) | Q(
+        source="CORE_ADMIN",
+        previous_input_token_limit__isnull=True,
+        input_token_limit__isnull=True,
+    )
+    changes = EvaluationBudgetChange.objects.filter(budget=budget).exclude(
+        Q(
+            previous_call_limit__isnull=False,
+            previous_output_token_limit__isnull=False,
+            previous_call_limit=F("call_limit"),
+            previous_output_token_limit=F("output_token_limit"),
+        )
+        & same_input_limit
+    )
     return {
         "daily": daily_summary(budget),
         "state": "consistent" if consistent else "inconsistent",
@@ -338,7 +358,7 @@ def change_limits(
     authenticated_actor=None,
     expected_revision=None,
 ):
-    """관리자 API는 인증 신원·조회 당시 revision을 전달한다. CLI의 기존 계약은 유지한다."""
+    """관리자 API는 인증 신원·조회 당시 revision을 전달하고, CLI는 변경자를 직접 입력한다."""
     if authenticated_actor is not None:
         actor = authenticated_actor.get_username()
         if not isinstance(expected_revision, str) or not re.fullmatch(
@@ -416,6 +436,12 @@ def change_limits(
             raise ValueError("입력 장부가 불일치하거나 기존 할당량보다 한도가 작습니다.")
     if calls < budget.allocated_calls or output_tokens < budget.allocated_output_tokens:
         raise ValueError("이미 예약·확정한 사용량보다 한도를 낮출 수 없습니다.")
+    if not created and (calls, input_tokens, output_tokens) == (
+        budget.call_limit,
+        budget.input_token_limit,
+        budget.output_token_limit,
+    ):
+        raise ValueError("변경된 한도가 없습니다.")
     change = EvaluationBudgetChange.objects.create(
         request_id=request_id,
         budget=budget,

@@ -20,7 +20,8 @@ describe('실사용 모니터링 상세 페이지', () => {
     render(<MemoryRouter><MonitoringDemoProvider enabled><MonitoringDetailPage section={section} onExpired={vi.fn()} modeBanner={<p>예시 화면을 보고 있습니다</p>} /></MonitoringDemoProvider></MemoryRouter>)
     expect(screen.getByRole('heading', { level: 1, name: title })).toBeTruthy()
     expect(screen.getByText('예시 화면을 보고 있습니다')).toBeTruthy()
-    expect(screen.getByRole('link', { name: '전체 현황으로 돌아가기' }).getAttribute('href')).toBe('/ops/usage?example=1')
+    expect(screen.getByRole('link', { name: '실사용 모니터링으로 돌아가기', hidden: true }).getAttribute('href')).toBe('/ops/usage?example=1')
+    if (section !== 'requests') expect(screen.getByRole('link', { name: '전체 현황으로 돌아가기' }).getAttribute('href')).toBe('/ops/usage?example=1')
     expect(await screen.findByLabelText(label)).toBeTruthy()
     if (section === 'requests') {
       expect(screen.getByText('기능별 요청과 응답 시간 보기').closest('details')?.open).toBe(true)
@@ -32,7 +33,17 @@ describe('실사용 모니터링 상세 페이지', () => {
       expect(screen.getByText('기능과 모델별 자세히 보기').closest('details')?.open).toBe(true)
     }
     expect(fetch).not.toHaveBeenCalled()
-    if (section === 'traces') expect(screen.queryByRole('link', { name: 'AI 실행 추적' })).toBeNull()
+    if (section === 'traces' || section === 'requests') expect(screen.queryByRole('link', { name: 'AI 실행 추적' })).toBeNull()
+  })
+
+  it('요청 통계는 상단에서 전체 현황으로 돌아간다', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 503 })))
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    expect(screen.getByRole('link', { name: '실사용 모니터링' }).getAttribute('href')).toBe('/ops/usage')
+    expect(screen.getByRole('link', { name: '실사용 모니터링으로 돌아가기', hidden: true }).getAttribute('href')).toBe('/ops/usage')
+    expect(screen.queryByRole('link', { name: '전체 현황으로 돌아가기' })).toBeNull()
+    expect(screen.queryByText(/이 화면은 기록된 HTTP 요청을 집계합니다/)).toBeNull()
+    expect(await screen.findAllByRole('alert')).toHaveLength(2)
   })
 
   it('실제 추적 상세는 실제 목록과 현황으로만 이동한다', async () => {

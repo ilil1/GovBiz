@@ -308,9 +308,9 @@ function EvaluationList({ onExpired }: { onExpired: () => void }) {
     <WorkspacePageHeader title="평가 이력" actions={<><button className={styles.secondaryButton} onClick={() => setRefresh((value) => value + 1)}>목록 새로고침</button><Link className={styles.primaryButton} to={`${listPath}/new`}>새 평가 만들기</Link></>} />
     <div className={styles.content}>
       <section id="evaluation-history" className={`${styles.card} scroll-mt-28`} aria-label="평가 실행 이력">
-        <div className="w-fit max-w-full"><MonitoringHelp label="실행 이력" title={<h2 className={styles.cardTitle}>실행 이력{data ? ` · ${data.count}건` : ''}</h2>}><p>자료를 선택하면 자세한 결과를 볼 수 있어요. 실행 완료가 품질 합격을 뜻하지는 않아요.</p></MonitoringHelp></div>
+        <div className="w-fit max-w-full"><MonitoringHelp label="평가 이력" title={<h2 className={styles.cardTitle}>평가 이력{data ? ` · ${data.count}건` : ''}</h2>}><p>자료를 선택하면 자세한 결과를 볼 수 있어요. 실행 완료가 품질 합격을 뜻하지는 않아요.</p></MonitoringHelp></div>
         {error && <p role="alert" className="text-sm text-red-700">{error} 기존 결과가 있으면 마지막으로 받은 상태를 유지합니다.</p>}
-        {!data ? (!error && <p role="status">실행 이력을 불러오고 있습니다.</p>) : !data.results.length ? <p className="py-8 text-center text-sm text-ink-muted">아직 실행한 평가가 없습니다. 새 평가에서 자료와 실행 방식을 선택해 시작하세요.</p> : <>
+        {!data ? (!error && <p role="status">평가 이력을 불러오고 있습니다.</p>) : !data.results.length ? <p className="py-8 text-center text-sm text-ink-muted">아직 실행한 평가가 없습니다. 새 평가에서 자료와 실행 방식을 선택해 시작하세요.</p> : <>
           <div aria-hidden="true" className="hidden grid-cols-[minmax(0,2fr)_minmax(7rem,1fr)_minmax(0,1fr)_minmax(10rem,1fr)] gap-4 border-b border-line px-4 pb-2 text-xs font-semibold text-ink-muted lg:grid"><span>평가 자료와 방법</span><span>진행 상태</span><span>요청한 사람</span><span>요청한 시간</span></div>
           <ul aria-label="평가 실행 목록" className="m-0 grid list-none gap-3 p-0 lg:gap-0">
             {data.results.map((run, index) => <li key={run.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,8rem)] gap-x-3 gap-y-4 rounded-xl border border-line p-4 lg:grid-cols-[minmax(0,2fr)_minmax(7rem,1fr)_minmax(0,1fr)_minmax(10rem,1fr)] lg:items-center lg:gap-4 lg:rounded-none lg:border-0 lg:border-b lg:border-line last:lg:border-b-0">
@@ -685,12 +685,13 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
     } finally { reassessmentInFlight.current = false; setBusy(false) }
   }
   return <>
-    <WorkspacePageHeader title="평가 실행 상세" parent={{ to: listPath, label: '실행 이력' }} actions={run && (run.status !== 'COMPLETED' || run.status_stale) ? <Status run={run} /> : undefined} />
     <div className={styles.content}>
+      <h1 className="sr-only">평가 실행 상세</h1>
+      {!run && <div><Link className={styles.secondaryButton} to={listPath}>평가 이력으로 돌아가기</Link></div>}
       {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>}
       {!run ? error ? <button className={`${styles.secondaryButton} min-h-11 !text-sm self-start`} onClick={() => setRefresh((value) => value + 1)}>다시 불러오기</button> : <p role="status">평가를 불러오고 있습니다.</p> : <>
         <section className={styles.card} aria-label="이번 평가 한눈에 보기">
-          <div className="flex flex-wrap items-center justify-between gap-2"><h2 className={styles.cardTitle}>{run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' ? '현재 상태를 확인할 수 없어요' : run.status === 'COMPLETED' ? '평가가 끝났어요' : run.status === 'CANCELLED' ? '평가가 취소됐어요' : run.status === 'CANCELLING' ? '평가를 취소하고 있어요' : run.status === 'RESULT_ERROR' ? '결과를 불러오지 못했어요' : ['FAILED', 'CRASHED'].includes(run.status) ? '평가를 끝내지 못했어요' : '평가를 진행하고 있어요'}</h2></div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><h2 className={styles.cardTitle}>{run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' ? '현재 상태를 확인할 수 없어요' : run.status === 'COMPLETED' ? '평가가 끝났어요' : run.status === 'CANCELLED' ? '평가가 취소됐어요' : run.status === 'CANCELLING' ? '평가를 취소하고 있어요' : run.status === 'RESULT_ERROR' ? '결과를 불러오지 못했어요' : ['FAILED', 'CRASHED'].includes(run.status) ? '평가를 끝내지 못했어요' : '평가를 진행하고 있어요'}</h2><div className="flex flex-wrap items-center gap-2">{(run.status !== 'COMPLETED' || run.status_stale) && <Status run={run} />}<Link className={styles.secondaryButton} to={listPath}>평가 이력으로 돌아가기</Link></div></div>
           <p className="text-sm text-ink-muted">{run.dataset_label} · {date(run.created_at)}</p>
           {failed ? <>
             <p role="alert" className="text-sm leading-6">{run.error_code ? evaluationProblem(run.error_code) : '평가 중 문제가 생겼어요.'}</p>

@@ -118,7 +118,7 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
         <p className="m-0 text-xs leading-5 text-ink-muted">접수(202)는 작업 완료가 아닙니다.</p>
         <details open={featureOpen} onToggle={(event) => setFeatureOpen(event.currentTarget.open)} className="border-t border-line pt-3">
           <summary className="min-h-11 cursor-pointer content-center text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">기능별 요청과 응답 시간 보기</summary>
-          <div className="divide-y divide-line border-y border-line">
+          <div className="divide-y divide-line border-t border-line">
           {data.features.map((row) => <article key={row.feature} className="min-w-0 py-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="m-0 text-base font-bold text-ink">{labels[row.feature] ?? row.feature}</h3><p className="m-0 text-sm text-ink-muted">기록된 요청 {row.total.toLocaleString('ko-KR')}건</p></div>
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
@@ -143,7 +143,6 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
     </>}
     <details open={dailyOpen} className="border-t border-line pt-3" onToggle={(event) => setDailyOpen(event.currentTarget.open)}>
       <summary className="min-h-10 cursor-pointer content-center text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜별 요청 기록 보기</summary>
-      <p className="mt-1 text-sm leading-6 text-ink-muted">UTC 기준 · 기록 없음은 요청이 없었다는 뜻이 아닙니다.</p>
       {dailyError ? <div role="alert" className="mt-3 text-sm text-danger"><p>{dailyError}</p><button type="button" className="min-h-10 font-bold underline" onClick={() => setDailyRevision((value) => value + 1)}>날짜별 기록 다시 조회</button></div> : !daily ? <p role="status" className="mt-3 text-sm">날짜별 기록을 불러오고 있습니다.</p> : <DailyTable data={daily} />}
     </details>
   </section>

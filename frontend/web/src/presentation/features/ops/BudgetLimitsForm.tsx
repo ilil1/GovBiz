@@ -146,6 +146,9 @@ export function BudgetLimitsForm({ summary, owner, onSaved, onExpired }: {
     if (![nextCalls, nextOutput, ...(nextInput === null ? [] : [nextInput])].every(Number.isSafeInteger)) {
       setError('계산 결과가 안전한 숫자 범위를 벗어났습니다. 확보할 양을 줄여 주세요.'); return
     }
+    if (previous && nextCalls === previous.calls && nextInput === previous.input_tokens && nextOutput === previous.output_tokens) {
+      setError('변경된 한도가 없습니다. 현재 한도를 그대로 사용하세요.'); return
+    }
     setAttempted(false)
     setProposal({ request_id: createRequestId(), expected_revision: revision,
       calls: nextCalls, output_tokens: nextOutput, input_tokens: nextInput, reason: reason.trim() || '자동 생성: AI 평가 사용량 한도 설정' })

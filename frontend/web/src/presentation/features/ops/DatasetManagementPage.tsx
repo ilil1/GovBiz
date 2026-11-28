@@ -39,7 +39,7 @@ function CatalogPicker({ index, canImport, onPick }: {
   const [page, setPage] = useState(1)
   const [retry, setRetry] = useState(0)
   const [result, setResult] = useState<CatalogResult | null>(null)
-  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [state, setState] = useState<'idle' | 'loading' | 'retrying' | 'ready' | 'error'>('idle')
   const [message, setMessage] = useState('')
   const [selectedUrl, setSelectedUrl] = useState('')
   const [importing, setImporting] = useState(false)
@@ -63,10 +63,21 @@ function CatalogPicker({ index, canImport, onPick }: {
     const controller = new AbortController()
     setState('loading')
     setResult(null)
-    browseSupportProgramsApi({ ...defaultProgramSelectionFilters, keyword: query, page }, controller.signal)
-      .then((data) => { if (!controller.signal.aborted) { setResult(data); setState('ready') } })
-      .catch(() => { if (!controller.signal.aborted) setState('error') })
-    return () => controller.abort()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const load = (attempt: number) => {
+      browseSupportProgramsApi({ ...defaultProgramSelectionFilters, keyword: query, page }, controller.signal)
+        .then((data) => { if (!controller.signal.aborted) { setResult(data); setState('ready') } })
+        .catch(() => {
+          if (controller.signal.aborted) return
+          if (attempt < 2) {
+            setState('retrying')
+            timer = setTimeout(() => load(attempt + 1), attempt === 0 ? 2000 : 8000)
+          }
+          else setState('error')
+        })
+    }
+    load(0)
+    return () => { controller.abort(); clearTimeout(timer) }
   }, [opened, query, page, retry])
 
   const search = () => { setPage(1); setQuery(keyword.trim()); setRetry((value) => value + 1); setMessage('') }
@@ -104,8 +115,9 @@ function CatalogPicker({ index, canImport, onPick }: {
       {importing && <div className="grid justify-items-start gap-2"><p role="status">공고 본문을 가져오고 있습니다.</p><button type="button" className={styles.secondaryButton} onClick={() => { importRequest.current?.abort(); importRequest.current = null; setImporting(false); setRetryProgram(null) }}>가져오기 취소</button></div>}
       {importError && <div role="alert" className="grid gap-2"><p>{importError}</p>{retryProgram && canImport && ['BIZINFO', 'KSTARTUP'].includes(retryProgram.sourceCode) && <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={importing} onClick={() => void importProgram(retryProgram)}>공고 본문 다시 가져오기</button>}</div>}
       <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-end"><label className="grid min-w-0 flex-1 gap-1 font-semibold">공고 검색어<input aria-label={`공고 ${index} 검색어`} className={field} maxLength={100} value={keyword} onChange={(event) => setKeyword(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); search() } }} placeholder="예: 창업 지원" /></label>
-      <button type="button" className={`${styles.secondaryButton} min-h-11 sm:shrink-0`} onClick={search} disabled={state === 'loading'}>공고 검색</button></div>
+      <button type="button" className={`${styles.secondaryButton} min-h-11 sm:shrink-0`} onClick={search} disabled={state === 'loading' || state === 'retrying'}>공고 검색</button></div>
       {state === 'loading' && <p role="status">공고를 불러오고 있습니다.</p>}
+      {state === 'retrying' && <p role="status">연결을 다시 확인하고 있습니다.</p>}
       {state === 'error' && <div role="alert" className="grid gap-2"><p>공고를 불러오지 못했습니다. 다시 시도해 주세요.</p><button type="button" className={`${styles.secondaryButton} justify-self-start`} onClick={() => setRetry((value) => value + 1)}>다시 시도</button></div>}
       {state === 'ready' && result && (result.programs.length === 0 ? <p>검색 결과가 없습니다. 다른 검색어를 입력해 주세요.</p> : <><ul className="grid gap-2">{result.programs.map((program) => <li key={JSON.stringify([program.sourceCode, program.id])} className="flex flex-col gap-3 rounded-xl border border-line bg-white p-4 sm:flex-row sm:items-center sm:justify-between"><div className="grid min-w-0 gap-1"><p className="font-semibold leading-6 text-ink">{program.title}</p><p className="text-xs text-ink-muted">{program.sourceName} · {program.organization}</p>{isOfficialSupportProgramSourceUrl(program.sourceCode, program.sourceUrl) && <a className="w-fit text-sm text-brand-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary" href={program.sourceUrl} target="_blank" rel="noopener noreferrer">공식 공고 보기</a>}</div><button type="button" aria-label={`공고 선택: ${program.title}`} className={`${styles.secondaryButton} self-start sm:shrink-0 sm:self-center`} disabled={!canImport || importing} onClick={() => void importProgram(program)}>이 공고 선택</button></li>)}</ul><div className="flex flex-wrap items-center gap-2"><button type="button" className={styles.secondaryButton} disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>이전 결과</button><span>{result.page} / {result.totalPages} 페이지 · 총 {result.total}개</span><button type="button" className={styles.secondaryButton} disabled={page >= result.totalPages} onClick={() => setPage((value) => value + 1)}>다음 결과</button></div></>)}
     </div>

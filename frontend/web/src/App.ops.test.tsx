@@ -486,7 +486,7 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.click(requests)
     expect(await screen.findByRole('heading', { level: 1, name: '요청과 서버 오류' })).toBeTruthy()
     expect(await screen.findByRole('region', { name: 'AI 기능 HTTP 요청 집계' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('link', { name: '전체 현황으로 돌아가기' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: '상위 화면' })).getByRole('link', { name: '실사용 모니터링' }))
     expect(await screen.findByRole('region', { name: '주요 모니터링 수치' })).toBeTruthy()
   })
 
@@ -819,6 +819,10 @@ describe('React LLMOps 운영 화면', () => {
   it('실행 상세에서 평가 개요와 결과를 먼저 안내한다', async () => {
     open(`/ops/evaluations/${id}`)
     const overview = await screen.findByRole('region', { name: '이번 평가 한눈에 보기' })
+    expect(screen.getByRole('heading', { level: 1, name: '평가 실행 상세' }).className).toContain('sr-only')
+    expect(screen.queryByRole('navigation', { name: '상위 화면' })).toBeNull()
+    expect(screen.getByRole('link', { name: '평가 이력으로 돌아가기' }).getAttribute('href')).toBe('/ops/evaluations')
+    expect(within(overview).getByRole('heading', { name: '평가가 끝났어요' })).toBeTruthy()
     expect(within(overview).getByText(dataset.label + ' · ' + new Date(completed.created_at).toLocaleString('ko-KR'))).toBeTruthy()
     expect(within(overview).queryByText(/실제 서비스의 공고 검색 성능은 측정하지 않았어요/)).toBeNull()
     const result = screen.getByRole('region', { name: '평가 결과' })
@@ -1738,15 +1742,15 @@ describe('React LLMOps 운영 화면', () => {
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.queryByText('아직 실행한 평가가 없습니다.')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '목록 새로고침' }))
-    await screen.findByRole('heading', { name: '실행 이력 · 26건' })
+    await screen.findByRole('heading', { name: '평가 이력 · 26건' })
     fireEvent.click(screen.getByRole('button', { name: '다음' }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/ops/evaluations?page=2', expect.anything()))
   })
 
-  it('실행 이력 설명은 도움말에서 볼 수 있고 목록을 이동하지 않는다', async () => {
+  it('평가 이력 설명은 도움말에서 볼 수 있고 목록을 이동하지 않는다', async () => {
     open('/ops/evaluations')
     const history = await screen.findByRole('region', { name: '평가 실행 이력' })
-    const help = within(history).getByRole('button', { name: '실행 이력 도움말' })
+    const help = within(history).getByRole('button', { name: '평가 이력 도움말' })
     const explanation = '자료를 선택하면 자세한 결과를 볼 수 있어요. 실행 완료가 품질 합격을 뜻하지는 않아요.'
     expect(screen.queryByText(explanation)).toBeNull()
     expect(help.getAttribute('aria-expanded')).toBe('false')

@@ -28,9 +28,9 @@ export function MonitoringDetailPage({ section, onExpired, modeBanner }: { secti
     <WorkspacePageHeader title={detailTitles[section]} parent={{ to: overviewPath, label: '실사용 모니터링' }} />
     <div className={styles.content}>
       {modeBanner}
-      <div className="flex justify-end">
+      {section !== 'requests' && <div className="flex justify-end">
         <Link to={overviewPath} className={styles.secondaryButton}>전체 현황으로 돌아가기</Link>
-      </div>
+      </div>}
       {section === 'requests' && <RequestMetricsPanel onExpired={onExpired} detailPage />}
       {section === 'jobs' && <JobMetricsPanel onExpired={onExpired} detailPage />}
       {section === 'models' && <ModelTraceMetricsPanel onExpired={onExpired} detailPage />}

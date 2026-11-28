@@ -28,7 +28,15 @@ export function EvaluationDatasetPicker({ datasets, value, disabled, onChange }:
   </option>
 
   return <div className="grid min-w-0 gap-3 md:col-span-2">
-    <EvaluationHelp label="평가 자료 선택" title={<div><label htmlFor={id} className="text-base font-semibold text-ink">평가 자료</label><p id={`${id}-help`} className="text-sm text-ink-muted">등록된 평가 자료 {datasets.length}개</p></div>}>
+    <EvaluationHelp label="평가 자료 선택" title={<>
+      <label htmlFor={id} className="sr-only">평가 자료</label>
+      <select id={id} className="min-h-11 w-full min-w-0 rounded-xl border border-line bg-white px-3 text-base focus:outline-2 focus:outline-brand-primary"
+        value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
+        <option value="" disabled>평가 자료를 선택하세요</option>
+        {groups.filter((group) => group.datasets.length > 0).map((group) => <optgroup key={group.id} label={group.label}>{group.datasets.map(option)}</optgroup>)}
+        {unclassified.length > 0 && <optgroup label="분류 확인 필요">{unclassified.map(option)}</optgroup>}
+      </select>
+    </>}>
       <div className="grid gap-3">
           <h4 className="text-base font-semibold text-ink">어떤 자료를 골라야 하나요?</h4>
           <p className="text-ink-muted">평가 자료는 공고 내용, 질문, 답변을 확인할 기준을 묶어 둔 것입니다. 같은 질문이 여러 묶음에 포함될 수 있습니다. 모든 자료를 실행할 필요는 없습니다.</p>
@@ -51,12 +59,6 @@ export function EvaluationDatasetPicker({ datasets, value, disabled, onChange }:
           </details>
       </div>
     </EvaluationHelp>
-    <select id={id} aria-describedby={`${id}-help`} className="min-h-11 w-full min-w-0 rounded-xl border border-line bg-white px-3 text-base focus:outline-2 focus:outline-brand-primary"
-      value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
-      <option value="" disabled>평가 자료를 선택하세요</option>
-      {groups.filter((group) => group.datasets.length > 0).map((group) => <optgroup key={group.id} label={group.label}>{group.datasets.map(option)}</optgroup>)}
-      {unclassified.length > 0 && <optgroup label="분류 확인 필요">{unclassified.map(option)}</optgroup>}
-    </select>
     {selected && <section aria-label="선택한 평가 자료 설명" aria-live="polite" className="min-w-0 rounded-xl border border-line p-4 text-sm leading-6">
       <div className="flex flex-wrap items-center gap-2"><span className={workspaceTagClassName('info')}>{category?.label ?? '분류 확인 필요'}</span><span className="text-ink-muted">질문 {selected.case_ids.length}개</span></div>
       <EvaluationHelp label="선택한 평가 자료" title={<h4 className="min-w-0 text-base font-bold break-words text-ink">{guide?.title ?? selected.label}</h4>}>

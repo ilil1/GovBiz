@@ -208,6 +208,41 @@ class BudgetAuditTests(TestCase):
         self.assertEqual(change.previous_call_limit, 3)
         self.assertEqual(EvaluationBudgetChange.objects.count(), 1)
 
+    def test_cli_rejects_unchanged_limits_but_first_zero_limits_are_a_setting(self):
+        first = self.change(calls=0, output_tokens=0)
+        budget = EvaluationBudget.objects.get(pk=1)
+        updated_at = budget.updated_at
+        with self.assertRaisesRegex(ValueError, "변경된 한도가 없습니다"):
+            self.change(calls=0, output_tokens=0)
+        self.assertEqual(EvaluationBudgetChange.objects.count(), 1)
+
+        budget.refresh_from_db()
+        self.assertEqual(budget.updated_at, updated_at)
+        self.assertEqual(
+            self.change(calls=0, output_tokens=0, request_id=first.request_id).pk, first.pk
+        )
+
+        with self.assertRaisesMessage(CommandError, "변경된 한도가 없습니다"):
+            call_command(
+                "set_evaluation_budget",
+                calls=0,
+                output_tokens=0,
+                actor="운영자",
+                reason="동일 한도 확인",
+                request_id=str(uuid4()),
+                stdout=StringIO(),
+            )
+        self.assertEqual(EvaluationBudgetChange.objects.count(), 1)
+
+    def test_same_enabled_input_limit_is_unchanged_but_new_input_limit_is_recorded(self):
+        self.change(input_tokens=1000)
+        with self.assertRaisesRegex(ValueError, "변경된 한도가 없습니다"):
+            self.change(input_tokens=1000)
+        self.assertEqual(EvaluationBudgetChange.objects.count(), 1)
+        change = self.change(input_tokens=2000)
+        self.assertEqual(change.previous_input_token_limit, 1000)
+        self.assertEqual(change.input_token_limit, 2000)
+
     def test_summary_reports_latest_ten_changes_and_full_count(self):
         changes = [self.change(calls=index) for index in range(12)]
         client = APIClient()
@@ -219,6 +254,71 @@ class BudgetAuditTests(TestCase):
             [str(change.request_id) for change in reversed(changes[-10:])],
         )
         self.assertEqual(result["recent_changes"][0]["previous_limits"]["calls"], 10)
+
+    def test_summary_hides_proven_unchanged_history_without_deleting_audit_rows(self):
+        first = self.change(calls=6, output_tokens=12000, input_tokens=1000)
+        budget = EvaluationBudget.objects.get(pk=1)
+        legacy = {
+            "budget": budget,
+            "actor": "운영자 김",
+            "reason": "승인된 평가 범위",
+            "call_limit": 6,
+            "previous_call_limit": 6,
+            "output_token_limit": 12000,
+            "previous_output_token_limit": 12000,
+        }
+        unchanged = [
+            EvaluationBudgetChange.objects.create(
+                **legacy,
+                request_id=uuid4(),
+                input_token_limit=1000,
+                previous_input_token_limit=1000,
+            )
+            for _ in range(12)
+        ]
+        unknown_input = EvaluationBudgetChange.objects.create(**legacy, request_id=uuid4())
+        admin = get_user_model().objects.create_user("budget-admin")
+        admin_unchanged = EvaluationBudgetChange.objects.create(
+            **legacy,
+            request_id=uuid4(),
+            source="CORE_ADMIN",
+            authenticated_actor=admin,
+            expected_revision="a" * 64,
+        )
+        enabled_input = EvaluationBudgetChange.objects.create(
+            **legacy, request_id=uuid4(), input_token_limit=1000
+        )
+        changed_input = EvaluationBudgetChange.objects.create(
+            **legacy,
+            request_id=uuid4(),
+            previous_input_token_limit=1000,
+            input_token_limit=2000,
+        )
+        last = self.change(calls=7, output_tokens=12000, input_tokens=1000)
+        client = APIClient()
+        client.force_authenticate(admin)
+        result = client.get("/api/v1/ops/budget").json()
+        self.assertEqual(result["change_count"], 5)
+        self.assertEqual(
+            [row["request_id"] for row in result["recent_changes"]],
+            [
+                str(last.request_id),
+                str(changed_input.request_id),
+                str(enabled_input.request_id),
+                str(unknown_input.request_id),
+                str(first.request_id),
+            ],
+        )
+        self.assertEqual(EvaluationBudgetChange.objects.count(), 18)
+        self.assertTrue(EvaluationBudgetChange.objects.filter(pk=admin_unchanged.pk).exists())
+        retry = self.change(
+            calls=6,
+            output_tokens=12000,
+            input_tokens=1000,
+            request_id=unchanged[0].request_id,
+        )
+        self.assertEqual(retry.pk, unchanged[0].pk)
+        self.assertEqual(EvaluationBudget.objects.get(pk=1).call_limit, 7)
 
     def test_duplicate_old_request_never_rolls_back_a_later_limit(self):
         original = self.change()

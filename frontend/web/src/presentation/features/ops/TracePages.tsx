@@ -4,6 +4,7 @@ import { OpsApiError } from '../../../data/ops/opsApi'
 import { getTrace, listTraces, type TraceDetail, type TracePage, type TraceSummary } from '../../../data/ops/traceApi'
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
+import { MonitoringHelp } from './MonitoringHelp'
 import { TraceUsagePanel } from './TraceUsagePanel'
 
 const path = '/ops/traces'
@@ -105,18 +106,11 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
     setSearch(currentQuery)
   }
   return <>
-    <WorkspacePageHeader title="AI 실행 추적" actions={<button className={styles.secondaryButton} onClick={() => setReload((value) => value + 1)}>다시 조회</button>} />
+    <WorkspacePageHeader title="AI 실행 추적" titleAccessory={<MonitoringHelp label="AI 실행 추적" title={null} compact>
+      <p className="m-0">수집된 개별 실행을 선택하면 모델 호출과 처리 단계, 기록된 오류를 확인할 수 있습니다. 새 AI 호출은 발생하지 않습니다.</p>
+      <p className="mt-3 mb-0">전체 요청·비용과 기능별 추세는 실사용 모니터링에서 확인하세요. 이 목록은 수집된 실행만 보여줍니다. 선택 업무의 서비스별 시작 단계를 최신순으로 조회하며 같은 추적이 여러 행에 나타날 수 있습니다. 페이지를 이동해도 조회 기간은 유지됩니다.</p>
+    </MonitoringHelp>} actions={<Link to="/ops/usage" className={styles.secondaryButton}>전체 현황 보기</Link>} />
     <div className={styles.content}>
-      <section aria-label="실행 추적 안내" className="rounded-xl border border-line bg-white px-5 py-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="max-w-3xl">
-            <h2 className="m-0 text-base font-bold text-ink">문제가 발생한 실행을 찾아보세요</h2>
-            <p className="mt-1 mb-0 text-sm leading-6 text-ink-muted">수집된 개별 실행을 선택하면 모델 호출과 처리 단계, 기록된 오류를 확인할 수 있습니다. 새 AI 호출은 발생하지 않습니다.</p>
-          </div>
-          <Link to="/ops/usage" className={styles.secondaryButton}>전체 현황 보기</Link>
-        </div>
-        <p className="mt-3 mb-0 text-xs leading-5 text-ink-muted">전체 요청·비용과 기능별 추세는 실사용 모니터링에서 확인하세요. 이 목록은 수집된 실행만 보여줍니다. 선택 업무의 서비스별 시작 단계를 최신순으로 조회하며 같은 추적이 여러 행에 나타날 수 있습니다.</p>
-      </section>
       <form className={`${styles.card} sm:flex-row sm:items-end`} aria-label="실행 추적 필터" onSubmit={(event) => {
         event.preventDefault()
         const end = new Date()
@@ -132,7 +126,19 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
         <button className={styles.primaryButton} type="submit">조회</button>
       </form>
       {error ? <ErrorNotice error={error} onRetry={() => setReload((value) => value + 1)} /> : !data ? <p role="status">실행 추적을 불러오고 있습니다.</p> : <>
-        <p className="text-xs text-ink-muted">조회 범위: {date(data.from_time)} ~ {date(data.to_time)} · 이 페이지 {data.results.length}건 · 최신순 고정 · 페이지 이동 시 조회 범위를 유지합니다.</p>
+        <section aria-label="실행 추적 조회 결과 요약" className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 rounded-xl bg-surface-muted px-4 py-3">
+          <div className="min-w-0">
+            <p className="m-0 text-xs font-semibold text-ink-muted">조회 기간</p>
+            <p className="mt-1 mb-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm tabular-nums text-ink">
+              <time dateTime={data.from_time}>{date(data.from_time)}</time><span aria-hidden="true">~</span><span className="sr-only">부터</span>
+              <time dateTime={data.to_time}>{date(data.to_time)}</time><span className="sr-only">까지</span>
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-ink-muted">이 페이지 <strong className="font-bold tabular-nums text-ink">{data.results.length.toLocaleString('ko-KR')}건</strong></span>
+            <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-ink-muted">최신순</span>
+          </div>
+        </section>
         <section aria-label="AI 실행 목록" className="flex min-w-0 flex-col gap-3">
           {!data.results.length && <div className={styles.card}><h2 className={styles.cardTitle}>이 기간에 기록된 실행이 없습니다.</h2><p className="text-sm text-ink-muted">기간이나 실행 이름을 바꿔 조회하세요. 최근 실행은 기록 반영까지 잠시 걸릴 수 있습니다.</p></div>}
           {data.results.map((item) => <article key={item.id} className={styles.card}>
@@ -203,8 +209,8 @@ export function TraceDetailPage({ onExpired }: { onExpired: () => void }) {
         <p className="text-sm text-ink-muted">이 페이지 {data.observations.length}개 단계입니다. 모델 호출 단계(GENERATION·EMBEDDING)는 펼쳐 표시하며 모델·기록된 비용·토큰 사용량을 확인할 수 있습니다. 단계별 비용은 중첩될 수 있으므로 합산하지 않습니다.</p>
         <section aria-label="실행 단계" className="flex min-w-0 flex-col gap-3">
           {!data.observations.length && <p>이 페이지에 기록된 단계가 없습니다.</p>}
-          {data.observations.map((item, index) => <details key={`${cursor ?? 'first'}:${item.id}`} open={index === 0 || isModelCall(item)} className={styles.card} style={{ marginLeft: `${depth(item.id) * 12}px` }}>
-            <summary className="cursor-pointer text-sm font-bold"><span>{nameLabel(item.name)}</span> {isModelCall(item) && <span className={workspaceTagClassName('muted')}>모델 호출 단계</span>} <span className="ml-2 text-xs font-normal text-ink-muted">{nameLabel(item.name) !== item.name && item.name && `${item.name} · `}{item.type} · {date(item.started_at)}</span> <Level value={item.level} /></summary>
+          {data.observations.map((item, index) => <details key={`${cursor ?? 'first'}:${item.id}`} open={index === 0 || isModelCall(item)} className={`${styles.card} min-w-0`}>
+            <summary className="cursor-pointer text-sm font-bold [overflow-wrap:anywhere]" style={{ paddingInlineStart: `${depth(item.id) * 12}px` }}><span>{nameLabel(item.name)}</span> {isModelCall(item) && <span className={workspaceTagClassName('muted')}>모델 호출 단계</span>} <span className="ml-2 text-xs font-normal text-ink-muted">{nameLabel(item.name) !== item.name && item.name && `${item.name} · `}{item.type} · {date(item.started_at)}</span> <Level value={item.level} /></summary>
             <div className="mt-4 flex min-w-0 flex-col gap-4">
               <p className="text-xs break-all text-ink-muted">단계 ID: {item.id}{item.parent_observation_id && ` · 상위 단계: ${nameLabel(observations.get(item.parent_observation_id)?.name ?? '')} (${item.parent_observation_id})`}</p>
               <p className="text-xs text-ink-muted">시작: {date(item.started_at)} · 종료: {date(item.ended_at)}</p>

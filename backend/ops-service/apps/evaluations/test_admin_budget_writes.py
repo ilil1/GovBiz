@@ -22,7 +22,7 @@ class AdminBudgetFixture(LegacyFixture):
         return {
             "request_id": str(uuid4()),
             "expected_revision": self.client.get("/api/v1/ops/budget").json()["limits_revision"],
-            "calls": 20,
+            "calls": 21,
             "output_tokens": 40000,
             "input_tokens": None,
             "reason": "승인된 누적 한도 검토",
@@ -44,6 +44,32 @@ class AdminBudgetFixture(LegacyFixture):
 
 @override_settings(LLMOPS_ARTIFACT_URL="")
 class AdminBudgetWriteTests(AdminBudgetFixture, TestCase):
+    def test_unchanged_limits_are_rejected_without_changing_history_or_revision(self):
+        before = self.client.get("/api/v1/ops/budget").json()
+        payload = self.limit_payload(calls=20)
+        response = self.client.post(LIMITS_URL, payload, format="json")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"], "변경된 한도가 없습니다.")
+        self.assertFalse(EvaluationBudgetChange.objects.exists())
+        after = self.client.get("/api/v1/ops/budget").json()
+        self.assertEqual(after["limits_revision"], before["limits_revision"])
+        self.assertEqual(after["limits"], before["limits"])
+
+    def test_stale_unchanged_request_still_reports_stale_revision(self):
+        payload = self.limit_payload(calls=20)
+        for calls in (25, 20):
+            change_limits(
+                calls=calls,
+                output_tokens=40000,
+                actor="CLI operator",
+                reason="테스트 한도 변경",
+                request_id=uuid4(),
+            )
+        response = self.client.post(LIMITS_URL, payload, format="json")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("조회 이후 한도가 변경", response.json()["detail"])
+        self.assertEqual(EvaluationBudgetChange.objects.count(), 2)
+
     def test_authenticated_writes_record_identity_without_enabling_live_or_faking_reservations(
         self,
     ):
