@@ -14,6 +14,9 @@ const names = [
 ] as const
 const field = 'min-h-11 w-full rounded-xl border border-line bg-white px-3 text-sm focus:outline-2 focus:outline-brand-primary'
 const date = (value: string | null) => value ? new Date(value).toLocaleString('ko-KR') : '기록 없음'
+const rangeDate = (value: string) => new Date(value).toLocaleString('ko-KR', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
 const stageNames: Record<string, string> = {
   'search.total': '공고 검색', 'search.ranking.request': '공고 검색 순위 요청', 'search.ranking.model': '공고 검색 모델 호출',
   'search.semantic.request': '공고 의미 검색 요청',
@@ -111,7 +114,9 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
       <p className="mt-3 mb-0">전체 요청·비용과 기능별 추세는 실사용 모니터링에서 확인하세요. 이 목록은 수집된 실행만 보여줍니다. 선택 업무의 서비스별 시작 단계를 최신순으로 조회하며 같은 추적이 여러 행에 나타날 수 있습니다. 페이지를 이동해도 조회 기간은 유지됩니다.</p>
     </MonitoringHelp>} actions={<Link to="/ops/usage" className={styles.secondaryButton}>전체 현황 보기</Link>} />
     <div className={styles.content}>
-      <form className={`${styles.card} sm:flex-row sm:items-end`} aria-label="실행 추적 필터" onSubmit={(event) => {
+      <div className={styles.card}>
+      <h2 className={styles.cardTitle}>조회 조건</h2>
+      <form className="flex flex-col gap-4 sm:flex-row sm:items-end" aria-label="실행 추적 필터" onSubmit={(event) => {
         event.preventDefault()
         const end = new Date()
         const next = new URLSearchParams({ from_time: new Date(end.getTime() - Number(days) * 86_400_000).toISOString(), to_time: end.toISOString() })
@@ -123,23 +128,22 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
           {name && !names.some(([value]) => value === name) && <option value={name}>{name}</option>}
         </select></label>
         <label className="flex flex-1 flex-col gap-2 text-sm">조회 기간<select className={field} value={days} onChange={(event) => setDays(event.target.value)}><option value="1">최근 24시간</option><option value="7">최근 7일</option><option value="30">최근 30일</option></select></label>
-        <button className={styles.primaryButton} type="submit">조회</button>
+        <button className={`${styles.primaryButton} min-h-11 sm:min-w-24`} type="submit">조회</button>
       </form>
+      {data && <section aria-label="적용된 조회 기간" className="min-w-0 border-t border-line pt-4">
+        <p className="m-0 text-xs font-semibold text-ink-muted">적용된 조회 기간</p>
+        <dl className="mt-2 mb-0 flex flex-wrap gap-x-6 gap-y-2 text-sm tabular-nums text-ink">
+          <div className="flex items-baseline gap-2"><dt className="shrink-0 text-ink-muted">시작</dt><dd className="m-0"><time className="whitespace-nowrap" dateTime={data.from_time}>{rangeDate(data.from_time)}</time></dd></div>
+          <div className="flex items-baseline gap-2"><dt className="shrink-0 text-ink-muted">종료</dt><dd className="m-0"><time className="whitespace-nowrap" dateTime={data.to_time}>{rangeDate(data.to_time)}</time></dd></div>
+        </dl>
+      </section>}
+      </div>
       {error ? <ErrorNotice error={error} onRetry={() => setReload((value) => value + 1)} /> : !data ? <p role="status">실행 추적을 불러오고 있습니다.</p> : <>
-        <section aria-label="실행 추적 조회 결과 요약" className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 rounded-xl bg-surface-muted px-4 py-3">
-          <div className="min-w-0">
-            <p className="m-0 text-xs font-semibold text-ink-muted">조회 기간</p>
-            <p className="mt-1 mb-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm tabular-nums text-ink">
-              <time dateTime={data.from_time}>{date(data.from_time)}</time><span aria-hidden="true">~</span><span className="sr-only">부터</span>
-              <time dateTime={data.to_time}>{date(data.to_time)}</time><span className="sr-only">까지</span>
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-ink-muted">이 페이지 <strong className="font-bold tabular-nums text-ink">{data.results.length.toLocaleString('ko-KR')}건</strong></span>
-            <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-ink-muted">최신순</span>
-          </div>
-        </section>
         <section aria-label="AI 실행 목록" className="flex min-w-0 flex-col gap-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <h2 className={styles.cardTitle}>실행 목록</h2>
+            <p className="m-0 text-sm font-bold tabular-nums text-ink"><span className="sr-only">이 페이지 </span>{data.results.length.toLocaleString('ko-KR')}건</p>
+          </div>
           {!data.results.length && <div className={styles.card}><h2 className={styles.cardTitle}>이 기간에 기록된 실행이 없습니다.</h2><p className="text-sm text-ink-muted">기간이나 실행 이름을 바꿔 조회하세요. 최근 실행은 기록 반영까지 잠시 걸릴 수 있습니다.</p></div>}
           {data.results.map((item) => <article key={item.id} className={styles.card}>
             <div className="flex flex-wrap items-center justify-between gap-2"><h2 className={styles.cardTitle}><Link className="text-brand-primary underline underline-offset-4" to={`${path}/${encodeURIComponent(item.trace_id)}?${currentQuery}`}>{nameLabel(item.name)} · {item.id.slice(0, 8)}</Link></h2><Level value={item.level} /></div>

@@ -8,6 +8,7 @@ import { DailyBudgetPanel } from './DailyBudgetPanel'
 import { DailyBudgetLimitsForm } from './DailyBudgetLimitsForm'
 import { displayBudgetChangeReason } from './budgetChangeReason'
 import { EvaluationHelp } from './EvaluationHelp'
+import { MonitoringHelp } from './MonitoringHelp'
 
 const date = (value: string) => new Date(value).toLocaleString('ko-KR')
 const count = (value: number) => value.toLocaleString('ko-KR')
@@ -54,13 +55,7 @@ function OverviewBreakdown({ value }: { value: BudgetBreakdown }) {
     { label: '종료 전 반환 대기', help: '응답 정산 후 남은 양으로, 평가 예약을 닫을 때까지 한도에 포함됩니다.', calls: null, input: tokens(boundedReservations ? value.pending_release_input_tokens : null), output: tokens(value.pending_release_output_tokens) },
   ]
   return <div className="grid gap-2">{rows.map((row) => <section key={row.label} className="rounded-lg bg-white p-4">
-    <div className="flex flex-wrap items-center gap-x-2">
-      <h5 className="font-semibold text-ink">{row.label}</h5>
-      <details className="relative text-xs text-ink-muted">
-        <summary aria-label={`${row.label} 설명`} className="min-h-8 cursor-pointer py-2 font-medium focus-visible:outline-2 focus-visible:outline-brand-primary">도움말</summary>
-        <p className="pb-2 leading-5">{row.help}</p>
-      </details>
-    </div>
+    <MonitoringHelp compact textTrigger label={row.label} title={<h5 className="font-semibold text-ink">{row.label}</h5>}><p>{row.help}</p></MonitoringHelp>
     <dl className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">{[
       ...(row.calls === null ? [] : [['AI 요청', row.calls]]),
       ['AI에 보내는 내용', row.input],
@@ -141,7 +136,7 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
           {operatorId && <BudgetLimitsForm summary={summary} owner={operatorId} onExpired={onExpired} onSaved={() => { setSaved('누적 한도 변경 이력을 저장했습니다.'); setRefresh((value) => value + 1); onBudgetChanged?.() }} />}
         </section>
         <section aria-label="하루 예산 요약" className="space-y-4 rounded-xl border border-line bg-white p-4 sm:p-5">
-          <EvaluationHelp label="하루 평가 한도" title={<h3 className="text-base font-bold text-ink">하루 평가 한도</h3>}><p>서울 시간 자정부터 다음 날 자정까지 적용됩니다. 정리되지 않은 이전 예약은 다음 날 한도에 포함될 수 있습니다.</p></EvaluationHelp>
+          <EvaluationHelp modal label="하루 평가 한도" title={<h3 className="text-base font-bold text-ink">하루 평가 한도</h3>}><p>서울 시간 자정부터 다음 날 자정까지 적용됩니다. 정리되지 않은 이전 예약은 다음 날 한도에 포함될 수 있습니다.</p></EvaluationHelp>
           {!summary.daily ? <p className="text-sm">일별 예산 정보를 확인할 수 없습니다.</p>
             : summary.daily.state === 'disabled' ? <p className="text-sm">하루 한도 미설정 · 정기 평가에 필요</p>
             : summary.daily.state === 'unknown' ? <p role="alert" className="text-sm text-red-700">일별 사용량 미확인 · 신규 예약이 차단됩니다.</p>

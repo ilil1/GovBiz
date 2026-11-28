@@ -283,7 +283,7 @@ export function EvaluationReviewPanel({ runId, onExpired, onChanged }: { runId: 
         return <article id={`case-review-${item.case_id}`} tabIndex={-1} key={item.case_id} style={{ scrollMarginTop: 'calc(var(--workspace-header-h, 0px) + 1rem)' }} className="grid gap-4 rounded-xl border border-line p-4">
         <h3 className="font-bold">{item.case_id} · {item.question}</h3>
         <p className="text-xs text-ink-muted">{item.document_title}</p>
-        {item.source_url && <a className="text-xs text-brand-primary underline" href={item.source_url} target="_blank" rel="noreferrer">관리자가 기록한 출처 보기 · 자동 수집 없음</a>}
+        {item.source_url && !item.source && <a className="text-xs text-brand-primary underline" href={item.source_url} target="_blank" rel="noreferrer">공고 출처 보기</a>}
         {item.source && <div className="grid gap-1 text-xs text-ink-muted"><a className="underline" href={item.source.url} target="_blank" rel="noreferrer">공고 출처 보기</a><p>원문 수집: {new Date(item.source.collected_at).toLocaleString('ko-KR')} · 저장한 HTML 본문 · 첨부 미포함</p><details><summary>저장 원문 검증 정보</summary><p className="break-all">HTML SHA-256: {item.source.html_sha256}</p><p className="break-all">본문 SHA-256: {item.source.content_sha256}</p></details></div>}
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <section className="min-w-0 rounded-xl bg-slate-50 p-4" aria-label={`${item.case_id} 원문과 참조 조건`}>

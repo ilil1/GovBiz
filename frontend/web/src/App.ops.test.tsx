@@ -120,7 +120,7 @@ describe('운영 세션과 평가 자료 조회 분리', () => {
   it.each([
     ['/ops/dashboard', '성능 대시보드'], ['/ops/usage', '실사용 모니터링'],
     ['/ops/budget', '예산 관리'], ['/ops/evaluations', '평가 이력'], ['/ops/datasets', '평가 자료 관리'],
-    [`/ops/evaluations/${id}`, '평가 실행 상세'],
+    [`/ops/evaluations/${id}`, '평가 이력 상세'],
   ])('%s 화면은 평가 자료 조회 없이 가벼운 세션으로 연다', async (path, title) => {
     open(path)
     expect(await screen.findByRole('heading', { level: 1, name: title })).toBeTruthy()
@@ -281,15 +281,19 @@ describe('React LLMOps 운영 화면', () => {
     const model = screen.getByLabelText('평가 모델')
     const modelHelp = screen.getByRole('button', { name: '평가 모델 도움말' })
     expect(modelHelp.getAttribute('aria-expanded')).toBe('false')
+    modelHelp.focus()
     fireEvent.click(modelHelp)
     expect(modelHelp.getAttribute('aria-expanded')).toBe('true')
-    const modelPanel = expectInlineHelp(modelHelp)
+    const modelPanel = screen.getByRole('dialog', { name: '평가 모델 도움말' })
+    expect(modelPanel.getAttribute('aria-modal')).toBe('true')
     expect(modelPanel.textContent).toContain('한 번에 선택한 모델 하나를 평가합니다.')
+    expect(document.activeElement).toBe(within(modelPanel).getByRole('button', { name: '닫기' }))
     expect(model).toHaveProperty('value', liveConfig.model)
     expect(screen.getByText('자료를 OpenAI에 전송하며 비용이 발생할 수 있습니다.')).toBeTruthy()
-    fireEvent.click(modelHelp)
+    fireEvent.click(within(modelPanel).getByRole('button', { name: '닫기' }))
     expect(modelHelp.getAttribute('aria-expanded')).toBe('false')
     expect(document.body.contains(modelPanel)).toBe(false)
+    expect(document.activeElement).toBe(modelHelp)
     await evaluationStep(3)
     expect(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ })).toHaveProperty('checked', false)
     expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', true)
@@ -338,10 +342,10 @@ describe('React LLMOps 운영 화면', () => {
     const help = screen.getByRole('button', { name: '평가 모델 도움말' })
     fireEvent.click(help)
     expect(help.getAttribute('aria-expanded')).toBe('true')
-    const panel = expectInlineHelp(help)
+    const panel = screen.getByRole('dialog', { name: '평가 모델 도움말' })
     expect(screen.getByText(/새 응답 생성이 비활성화되어 있습니다/)).toBeTruthy()
     expect(screen.getByRole('button', { name: '다음: 비교하고 실행' })).toHaveProperty('disabled', true)
-    fireEvent.click(help)
+    fireEvent.keyDown(panel, { key: 'Escape' })
     expect(help.getAttribute('aria-expanded')).toBe('false')
     expect(document.body.contains(panel)).toBe(false)
     expect(screen.getByText(/새 응답 생성이 비활성화되어 있습니다/)).toBeTruthy()
@@ -820,11 +824,12 @@ describe('React LLMOps 운영 화면', () => {
   it('실행 상세에서 평가 개요와 결과를 먼저 안내한다', async () => {
     open(`/ops/evaluations/${id}`)
     const overview = await screen.findByRole('region', { name: '이번 평가 한눈에 보기' })
-    expect(screen.getByRole('heading', { level: 1, name: '평가 실행 상세' }).className).toContain('sr-only')
-    expect(screen.queryByRole('navigation', { name: '상위 화면' })).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: '평가 이력 상세' }).className).not.toContain('sr-only')
+    expect(within(screen.getByRole('navigation', { name: '상위 화면' })).getByRole('link', { name: '평가 이력' }).getAttribute('href')).toBe('/ops/evaluations')
     expect(screen.getByRole('link', { name: '평가 이력으로 돌아가기' }).getAttribute('href')).toBe('/ops/evaluations')
-    expect(within(overview).getByRole('heading', { name: '평가가 끝났어요' })).toBeTruthy()
-    expect(within(overview).getByText(dataset.label + ' · ' + new Date(completed.created_at).toLocaleString('ko-KR'))).toBeTruthy()
+    expect(within(overview).queryByText('평가가 끝났어요')).toBeNull()
+    expect(within(overview).getByText(dataset.label)).toBeTruthy()
+    expect(within(overview).queryByText(dataset.label + ' · ' + new Date(completed.created_at).toLocaleString('ko-KR'))).toBeNull()
     expect(within(overview).queryByText(/실제 서비스의 공고 검색 성능은 측정하지 않았어요/)).toBeNull()
     const result = screen.getByRole('region', { name: '평가 결과' })
     expect(within(result).getByRole('heading', { name: '결과 요약' })).toBeTruthy()
@@ -1207,6 +1212,8 @@ describe('React LLMOps 운영 화면', () => {
       : original(path, options))
     open(`/ops/evaluations/${id}`)
     expect(await screen.findByText('상태를 자동으로 확인하고 있어요.')).toBeTruthy()
+    const header = screen.getByRole('heading', { level: 1, name: '평가 이력 상세' }).closest('header')!
+    expect(within(header).getByText('실행 중')).toBeTruthy()
     expect(screen.queryByRole('button', { name: '상태 다시 확인' })).toBeNull()
   })
 
@@ -1217,6 +1224,20 @@ describe('React LLMOps 운영 화면', () => {
       : original(path, options))
     open(`/ops/evaluations/${id}`)
     expect(await screen.findByRole('button', { name: '상태 다시 확인' })).toBeTruthy()
+    expect(screen.queryByText('완료되면 결과를 확인할 수 있어요.')).toBeNull()
+    expect(screen.queryByText('상태를 자동으로 확인하고 있어요.')).toBeNull()
+  })
+
+  it('자동 조회 중인 실행 대기는 상태를 표시하고 불필요한 안내를 숨긴다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
+      ? Promise.resolve(json({ ...completed, status: 'QUEUED', status_label: '실행 대기', report_url: null }))
+      : original(path, options))
+    open(`/ops/evaluations/${id}`)
+    expect(await screen.findByText('실행 대기')).toBeTruthy()
+    expect(screen.queryByText('완료되면 결과를 확인할 수 있어요.')).toBeNull()
+    expect(screen.queryByText('상태를 자동으로 확인하고 있어요.')).toBeNull()
+    expect(screen.queryByRole('button', { name: '상태 다시 확인' })).toBeNull()
   })
 
   it('첫 조회에 실패하면 다시 불러올 수 있다', async () => {
@@ -1226,9 +1247,21 @@ describe('React LLMOps 운영 화면', () => {
       ? Promise.resolve(++reads === 1 ? json({}, 503) : json(completed))
       : original(path, options))
     open(`/ops/evaluations/${id}`)
+    expect(await screen.findByRole('heading', { level: 1, name: '평가 이력 상세' })).toBeTruthy()
+    expect(within(screen.getByRole('navigation', { name: '상위 화면' })).getByRole('link', { name: '평가 이력' }).getAttribute('href')).toBe('/ops/evaluations')
     fireEvent.click(await screen.findByRole('button', { name: '다시 불러오기' }))
-    expect(await screen.findByRole('heading', { name: '평가가 끝났어요' })).toBeTruthy()
+    expect(await screen.findByRole('region', { name: '평가 결과' })).toBeTruthy()
     expect(reads).toBe(2)
+  })
+
+  it('상세 조회 중에도 평가 이력 경로를 제공한다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
+      ? new Promise(() => {}) : original(path, options))
+    open(`/ops/evaluations/${id}`)
+    expect(await screen.findByText('평가를 불러오고 있습니다.')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 1, name: '평가 이력 상세' })).toBeTruthy()
+    expect(within(screen.getByRole('navigation', { name: '상위 화면' })).getByRole('link', { name: '평가 이력' }).getAttribute('href')).toBe('/ops/evaluations')
   })
 
   it('고정 근거 답변의 인용 지표를 검색 품질과 구분한다', async () => {
@@ -1570,7 +1603,7 @@ describe('React LLMOps 운영 화면', () => {
     fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
       ? Promise.resolve(json({ ...completed, execution_mode: 'recovery', recovery_kind: 'reassessment', comparison })) : original(path, options))
     open(`/ops/evaluations/${id}`)
-    expect(await screen.findByRole('heading', { name: '평가가 끝났어요' })).toBeTruthy()
+    expect(await screen.findByRole('region', { name: '평가 결과' })).toBeTruthy()
     fireEvent.click(screen.getByText('이전 결과와 비교하기'))
     fireEvent.click(screen.getByText('비교한 실행의 모델과 기록 보기'))
     expect(screen.getByText('프롬프트: 미확인')).toBeTruthy()
@@ -1707,7 +1740,7 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.click(await screen.findByRole('button', { name: '평가 실행' }))
     expect(await screen.findByRole('button', { name: '같은 요청으로 재시도' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
-    expect(await screen.findByRole('heading', { name: '평가 실행 상세' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: '평가 이력 상세' })).toBeTruthy()
     expect(requests).toHaveLength(2)
     expect(requests[0]).toBe(requests[1])
   })
@@ -1724,7 +1757,8 @@ describe('React LLMOps 운영 화면', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(screen.getByText('실행 중')).toBeTruthy()
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
-    expect(screen.getByRole('heading', { name: '평가가 끝났어요' })).toBeTruthy()
+    expect(screen.queryByText('실행 중')).toBeNull()
+    expect(screen.getByRole('region', { name: '평가 결과' })).toBeTruthy()
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
     expect(reads).toBe(2)
   })
@@ -1896,7 +1930,7 @@ it('새 모델 평가는 전송 자료와 호출 예산 확인 후 한 번만 �
   fireEvent.click(screen.getByRole('checkbox'))
   expect(button).toHaveProperty('disabled', false)
   fireEvent.click(button)
-  await screen.findByRole('heading', { name: '평가 실행 상세' })
+  await screen.findByRole('heading', { name: '평가 이력 상세' })
   const posts = fetchMock.mock.calls.filter(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')
   expect(posts).toHaveLength(1)
   expect(JSON.parse(posts[0][1]!.body as string)).toMatchObject({ execution_mode: 'live', candidate_capture_id: 'new-model-response', live_config: liveConfig, confirm_paid_run: true })
@@ -1943,7 +1977,7 @@ it.each([1, 2])('허용 모델 %i를 선택하면 해당 모델 설정과 실행
   fireEvent.click(screen.getByRole('checkbox'))
   await evaluationStep(3)
   fireEvent.click(screen.getByRole('button', { name: '새 응답 생성 및 평가' }))
-  await screen.findByRole('heading', { name: '평가 실행 상세' })
+  await screen.findByRole('heading', { name: '평가 이력 상세' })
   const posts = fetchMock.mock.calls.filter(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')
   expect(posts).toHaveLength(1)
   expect(JSON.parse(String(posts[0][1]?.body))).toMatchObject({ live_config: option.live_config, execution_profile: option.execution_profile, confirm_paid_run: true })
@@ -2262,7 +2296,7 @@ it('완료 실행도 미판정으로 표시하고 현재 근거 해시로만 품
   await screen.findByRole('navigation', { name: '답변 검토 영역' })
   selectFixedReviewArea('전체·비교')
   const finalResult = document.getElementById('quality-review')!
-  expect(screen.getByRole('heading', { name: '평가가 끝났어요' })).toBeTruthy()
+  expect(screen.getByRole('region', { name: '평가 결과' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '결과 판정하기' }))
   await waitFor(() => expect(finalResult.textContent).toContain('확인 필요'))
   expect(within(finalResult).queryByRole('button', { name: /결과 .*판정하기/ })).toBeNull()
@@ -2376,7 +2410,7 @@ it('검토 기준을 다음 평가의 기준 선택에 표시하고 후보 목�
   expect(screen.getByLabelText('다시 확인할 답변')).toHaveProperty('value', capture.id)
   await evaluationStep(3)
   fireEvent.click(screen.getByRole('button', { name: '평가 실행' }))
-  await screen.findByRole('heading', { name: '평가 실행 상세' })
+  await screen.findByRole('heading', { name: '평가 이력 상세' })
   const payload = fetchMock.mock.calls.find(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')?.[1]?.body
   expect(JSON.parse(String(payload))).toMatchObject({ reference_capture_id: `run:${id}`, execution_mode: 'replay' })
 })
@@ -2417,7 +2451,7 @@ it('유료 접수 응답 유실 후 새로고침·재로그인하면 기존 요�
   fireEvent.change(screen.getByLabelText('이메일'), { target: { value: 'operator@example.com' } })
   fireEvent.change(screen.getByLabelText('비밀번호'), { target: { value: 'valid-password' } })
   fireEvent.click(screen.getByRole('button', { name: '이메일로 로그인' }))
-  await screen.findByRole('heading', { name: '평가 실행 상세' })
+  await screen.findByRole('heading', { name: '평가 이력 상세' })
   expect(modelCalls).toBe(1)
   expect(readPendingEvaluation('core:99')).toBeNull()
 })
@@ -2438,7 +2472,7 @@ it('서버에 없는 보관 요청은 자동 전송하지 않고 확인 후 같�
   await screen.findByText(/아직 접수된 요청을 찾지 못했습니다/)
   expect(accepted).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
-  await screen.findByRole('heading', { name: '평가 실행 상세' })
+  await screen.findByRole('heading', { name: '평가 이력 상세' })
   expect(accepted).toBe(true)
   expect(readPendingEvaluation('core:99')).toBeNull()
 })
@@ -2524,7 +2558,7 @@ it('보관한 유료 요청은 허용 모델 목록이 바뀌어도 원래 모�
   expect(screen.queryByRole('button', { name: '실행 설정·예산 점검' })).toBeNull()
   expect(accepted).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
-  await screen.findByRole('heading', { name: '평가 실행 상세' })
+  await screen.findByRole('heading', { name: '평가 이력 상세' })
   expect(accepted).toBe(true)
 })
 
@@ -2631,7 +2665,7 @@ it('예산 관리에 다녀온 뒤 보관 요청을 먼저 조회하고 명시�
   expect(screen.getByRole('button', { name: '같은 요청으로 재시도' })).toHaveProperty('disabled', false)
 
   fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
-  await screen.findByRole('heading', { name: '평가 실행 상세' })
+  await screen.findByRole('heading', { name: '평가 이력 상세' })
   expect(reads).toBe(2)
   expect(requests).toHaveLength(2)
   expect(requests[1]).toEqual(requests[0])
@@ -2682,12 +2716,12 @@ it.each([
   await evaluationStep(3)
   fireEvent.click(await screen.findByRole('button', { name: '평가 실행' }))
   await screen.findByText(message, { exact: false })
-  expect(screen.queryByRole('heading', { name: '평가 실행 상세' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: '평가 이력 상세' })).toBeNull()
   expect(screen.queryByRole('link', { name: '예산 관리로 이동' })).toBeNull()
   expect(screen.queryByRole('button', { name: '접수되지 않은 조건 다시 선택' })).toBeNull()
   expect(readPendingEvaluation('core:99')?.request_id).toBe(id)
   fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
-  expect(await screen.findByRole('heading', { name: '평가 실행 상세' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { name: '평가 이력 상세' })).toBeTruthy()
   expect(requests).toHaveLength(2)
   expect(requests[0]).toBe(requests[1])
 })
@@ -3036,6 +3070,19 @@ it('RAG 새 실행을 무료 재계산으로 표시하지 않는다', async () =
 })
 
 
+it('출처 주소만 기록된 자료는 공고 출처 링크를 표시한다', async () => {
+  const original = fetchMock.getMockImplementation()!
+  const sourceUrl = 'https://example.com/notice'
+  const state: EvaluationReview = { ...reviewDefaults, quality: qualityState, material_error: '', is_baseline: false, baseline_version: 0, baseline_history: [], reviews: [],
+    material: { ...reviewMaterial, cases: [{ ...reviewMaterial.cases[0], source_url: sourceUrl }] } }
+  fetchMock.mockImplementation(async (path, options) => path.endsWith('/review') ? json(state) : original(path, options))
+  open(`/ops/evaluations/${id}`)
+  await screen.findByRole('navigation', { name: '답변 검토 영역' }, { timeout: 5000 })
+  selectFixedReviewArea('답변 확인')
+  expect(screen.getByRole('link', { name: '공고 출처 보기' }).getAttribute('href')).toBe(sourceUrl)
+  expect(screen.queryByText(/자동 수집 없음/)).toBeNull()
+})
+
 it.each([false, true])('실제 공고는 출처와 과거 모델·참조 보완(%s)을 표시하고 미검토 승격을 막는다', async (revised) => {
   const original = fetchMock.getMockImplementation()!
   const state: EvaluationReview = { ...reviewDefaults, can_promote: false, quality: qualityState,
@@ -3047,7 +3094,7 @@ it.each([false, true])('실제 공고는 출처와 과거 모델·참조 보완(
         changed_case_ids: ['H01'], reason: '중소·중견 제조기업 범위 보완 · 사람 검토 필요',
         source_quote: '☞ 중소ㆍ중견 제조기업의 자발적인 스마트공장 구축 및 고도화',
       } : null,
-      cases: [{ ...reviewMaterial.cases[0], source: {
+      cases: [{ ...reviewMaterial.cases[0], source_url: 'https://www.bizinfo.go.kr/sii/siia/selectSIIA200Detail.do?pblancId=PBLN_000000000116004', source: {
         url: 'https://www.bizinfo.go.kr/sii/siia/selectSIIA200Detail.do?pblancId=PBLN_000000000116004',
         collected_at: '2026-09-06T15:13:00Z', html_sha256: 'a'.repeat(64), content_sha256: 'b'.repeat(64),
         scope: 'frozen-title-and-body-html-no-attachments',
@@ -3066,6 +3113,8 @@ it.each([false, true])('실제 공고는 출처와 과거 모델·참조 보완(
   expect(screen.getByText(/이번에 생성한 답변이 아니며 현재 모델과 공고 검색 성능을 새로 측정하지 않았어요/)).toBeTruthy()
   expect(screen.getByText(/첨부파일과 이후 변경 내용은 포함되지 않았어요/)).toBeTruthy()
   expect(screen.getByRole('link', { name: '공고 출처 보기' }).getAttribute('href')).toBe(state.material!.cases[0].source!.url)
+  expect(screen.getAllByRole('link', { name: '공고 출처 보기' })).toHaveLength(1)
+  expect(screen.queryByText(/자동 수집 없음/)).toBeNull()
   if (revised) {
     const revision = screen.getByRole('region', { name: '참조 조건 변경 내용' })
     expect(revision.textContent).toContain('H01')
@@ -3240,7 +3289,7 @@ it('접수 중 메뉴를 옮겨도 늦은 응답이 현재 화면을 바꾸지 �
   expect(screen.getByRole('heading', { level: 1, name: '예산 관리' })).toBeTruthy()
   expect(readPendingEvaluation('core:99')?.request_id).toBe(id)
   fireEvent.click(screen.getByRole('link', { name: '새 평가' }))
-  await screen.findByRole('heading', { name: '평가 실행 상세' })
+  await screen.findByRole('heading', { name: '평가 이력 상세' })
   expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
   expect(readPendingEvaluation('core:99')).toBeNull()
 })
