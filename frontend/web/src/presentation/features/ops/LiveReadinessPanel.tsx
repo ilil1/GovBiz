@@ -8,11 +8,12 @@ const budgetIssues = new Set([
   'BUDGET_UNCONFIGURED', 'BUDGET_INCONSISTENT', 'INPUT_BUDGET_UNCONFIGURED', 'INPUT_BUDGET_UNKNOWN',
   'INSUFFICIENT_CALLS', 'INSUFFICIENT_INPUT_TOKENS', 'INSUFFICIENT_OUTPUT_TOKENS',
   'DAILY_BUDGET_UNAVAILABLE', 'DAILY_INSUFFICIENT_CALLS', 'DAILY_INSUFFICIENT_INPUT_TOKENS', 'DAILY_INSUFFICIENT_OUTPUT_TOKENS',
+  'PARTIAL_INPUT_TOKENS', 'PARTIAL_OUTPUT_TOKENS', 'DAILY_PARTIAL_INPUT_TOKENS', 'DAILY_PARTIAL_OUTPUT_TOKENS',
 ])
 
 // A new selection or leaving this page aborts old checks; returning requires a fresh check.
-export function LiveReadinessPanel({ datasetId, executionProfile, model, onExpired }: {
-  datasetId: string; executionProfile: string; model?: string; onExpired: () => void
+export function LiveReadinessPanel({ datasetId, executionProfile, model, onExpired, expectedIncremental, onPolicyMismatch }: {
+  datasetId: string; executionProfile: string; model?: string; onExpired: () => void; expectedIncremental?: boolean; onPolicyMismatch?: () => void
 }) {
   const [result, setResult] = useState<LiveReadiness | null>(null)
   const [error, setError] = useState('')
@@ -26,6 +27,11 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, onExpir
     setBusy(true); setResult(null); setError('')
     try {
       const value = await getLiveReadiness(datasetId, executionProfile, controller.signal, model)
+      if (!controller.signal.aborted && expectedIncremental !== undefined && (value.incremental_tokens ?? false) !== expectedIncremental) {
+        setError('토큰 확보 방식이 변경되었습니다. 새로고침 후 다시 확인해 주세요.')
+        onPolicyMismatch?.()
+        return
+      }
       if (!controller.signal.aborted) setResult(value)
     } catch (reason) {
       if (controller.signal.aborted) return
@@ -56,13 +62,13 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, onExpir
       <h3 className="font-semibold">실행 전 설정·예산 확인</h3>
       <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => void check()}>{busy ? '점검 중…' : '실행 설정·예산 점검'}</button>
     </div>
-    <p>평가에 필요한 양과 남은 한도를 확인합니다. 점검할 때는 AI를 실행하지 않습니다.</p>
+    <p>{result?.incremental_tokens ? '평가 계획의 최대 가능량과 남은 한도를 확인합니다. 각 호출 전에 해당 작업의 입력·출력 상한을 확보하며 한도가 부족하면 중단될 수 있습니다. 점검할 때는 AI를 실행하지 않습니다.' : '평가에 필요한 양과 남은 한도를 확인합니다. 점검할 때는 AI를 실행하지 않습니다.'}</p>
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {result && <>
       <p role="status" className="font-semibold">{result.state === 'blocked' ? '평가를 시작하기 전에 확인해 주세요.' : '현재 점검에서 차단된 항목은 없어요.'}</p>
       {(budgetBlockers.length > 0 || budgetWarnings.length > 0) && <section aria-label="예산 확인 결과" className="space-y-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-ink">
         <div><h4 className="text-base font-bold">{budgetBlockers.length ? '사용 한도를 확인해 주세요' : '사용 한도 안내'}</h4>
-          {budgetBlockers.some((issue) => issue.code.includes('INSUFFICIENT_')) && <p className="mt-1 text-sm">이번 평가에 필요한 최대 양보다 남은 한도가 적어요.</p>}
+          {budgetBlockers.filter((issue) => issue.code.includes('INSUFFICIENT_')).map((issue) => <p key={issue.code} className="mt-1 text-sm">{issue.message}</p>)}
         </div>
         {(['전체', '하루'] as const).map((scope) => {
           const daily = scope === '하루'
@@ -72,7 +78,7 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, onExpir
           return <div key={scope} className="rounded-lg bg-white p-3">
             <h5 className="font-bold">{scope} 한도에서 부족한 항목</h5>
             <dl className="mt-2 grid gap-2 sm:grid-cols-3">{amountItems.filter(([code]) => issues.some((issue) => issue.code === `${daily ? 'DAILY_' : ''}INSUFFICIENT_${code}`)).map(([, key, label, unit]) => <div key={key} className="rounded-lg bg-surface-muted p-3">
-              <dt className="font-semibold">{label}</dt><dd className="mt-1">필요 {result.required[key].toLocaleString('ko-KR')}{unit}</dd><dd>남음 {remaining?.[key] == null ? '확인할 수 없음' : `${remaining[key].toLocaleString('ko-KR')}${unit}`}</dd>
+              <dt className="font-semibold">{label}</dt><dd className="mt-1">{result.incremental_tokens ? '계획 최대' : '필요'} {result.required[key].toLocaleString('ko-KR')}{unit}</dd><dd>남음 {remaining?.[key] == null ? '확인할 수 없음' : `${remaining[key].toLocaleString('ko-KR')}${unit}`}</dd>
             </div>)}</dl>
           </div>
         })}
@@ -84,14 +90,14 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, onExpir
       {otherWarnings.length > 0 && <ul className="list-disc space-y-1 pl-5 text-amber-800" aria-label="점검 주의 사항">{otherWarnings.map((issue) => <li key={issue.code}>{issue.message}</li>)}</ul>}
       <details className="text-sm text-ink-muted"><summary className="min-h-10 cursor-pointer py-2 font-semibold focus-visible:outline-2 focus-visible:outline-brand-primary">점검 상세 보기</summary>
         <p className="text-xs">조회 시각: {new Date(result.as_of).toLocaleString('ko-KR')} · 모델: {result.model}</p>
-        <table className="mt-2 w-full text-left"><caption className="sr-only">이번 실행의 최대 예약량과 조회 시점 잔여 한도</caption>
-          <thead><tr><th scope="col">항목</th><th scope="col">이번 최대 예약량</th><th scope="col">잔여 한도</th></tr></thead>
+        <table className="mt-2 w-full text-left"><caption className="sr-only">이번 실행의 최대량과 조회 시점 잔여 한도</caption>
+          <thead><tr><th scope="col">항목</th><th scope="col">{result.incremental_tokens ? '계획 최대 가능량' : '이번 최대 예약량'}</th><th scope="col">잔여 한도</th></tr></thead>
           <tbody>{([['calls', '모델 호출 수'], ['input_tokens', '입력 토큰'], ['output_tokens', '출력 토큰']] as const).map(([key, label]) => <tr key={key}>
             <th scope="row">{label}</th><td>{result.required[key].toLocaleString()}</td><td>{result.remaining?.[key]?.toLocaleString() ?? '확인 불가·미설정'}</td>
           </tr>)}</tbody>
         </table>
         <DailyBudgetPanel value={result.daily} />
-        <p className="mt-2 text-xs">실제 사용량이나 청구 금액이 아닌 최대 필요량입니다. 접수할 때 현재 한도를 다시 확인합니다.</p>
+        <p className="mt-2 text-xs">{result.incremental_tokens ? '실제 사용량이나 청구 금액이 아닌 계획상 최대 가능량입니다. 토큰은 각 호출 전에 확보하며 한도가 부족하면 중단될 수 있습니다.' : '실제 사용량이나 청구 금액이 아닌 최대 필요량입니다. 접수할 때 현재 한도를 다시 확인합니다.'}</p>
       </details>
     </>}
   </section>

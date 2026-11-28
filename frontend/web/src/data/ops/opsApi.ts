@@ -135,6 +135,7 @@ const sessionSchema = z.object({
   user: z.object({ id: z.string(), username: z.string() }).nullable(),
   csrf_token: z.string(),
   live_enabled: z.boolean(),
+  incremental_tokens: z.boolean().default(false),
   rag_live_enabled: z.boolean().default(false),
   search_traces_url: z.url().refine((value) => /^https?:\/\//.test(value)).nullable().default(null),
 })
@@ -398,6 +399,7 @@ const budgetSummarySchema = z.object({
   recent_changes: z.array(budgetChangeSchema),
 })
 const budgetReservationSchema = z.object({
+  incremental_tokens: z.boolean().optional(),
   max_input_tokens: z.number().int().positive().nullable().optional(),
   reserved_input_tokens: z.number().int().nonnegative().nullable().optional(),
   reserved_output_tokens: z.number().int().nonnegative().optional(),
@@ -497,7 +499,7 @@ const runBudgetSchema = z.object({
   corrections: z.array(usageCorrectionSchema).optional(),
   calls: z.array(z.object({
     sequence: z.number().int().nonnegative(), authorized_at: z.string(), settled_at: z.string().nullable(),
-    max_input_tokens: z.number().int().positive().nullable().optional(),
+    max_input_tokens: z.number().int().nonnegative().nullable().optional(),
     max_output_tokens: z.number().int().nonnegative().optional(),
     counted_input_tokens: z.number().int().nonnegative().nullable().optional(),
     operation_id: z.string().regex(/^(answer|document_embedding|query_embedding):[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$/).nullable().optional(),
@@ -602,6 +604,7 @@ const readinessAmountsSchema = z.object({
 })
 const readinessIssueSchema = z.object({ code: z.string().min(1), message: z.string().min(1) })
 const liveReadinessSchema = z.object({
+  incremental_tokens: z.boolean().optional(),
   daily: dailyBudgetSchema.optional(),
   as_of: z.iso.datetime({ offset: true }), dataset_id: z.string(), execution_profile: z.string().regex(/^[a-f0-9]{64}$/),
   evaluation_scope: z.enum(['fixed-answer-context-only', 'source-chunks-retrieval-answer']), model: z.string().min(1),
@@ -612,15 +615,31 @@ const liveReadinessSchema = z.object({
 }).refine((value) => {
   if ((value.state === 'blocked') !== (value.blockers.length > 0)) return false
   if (value.state === 'blocked') return true
+  if (!value.incremental_tokens) {
+    if (value.daily && value.daily.state !== 'disabled') {
+      if (value.daily.state !== 'enforced' || !value.daily.remaining) return false
+      if ((['calls', 'input_tokens', 'output_tokens'] as const).some((key) => value.daily!.remaining![key] < value.required[key])) return false
+    }
+    const left = value.remaining
+    return left !== null && left.calls >= value.required.calls && left.output_tokens >= value.required.output_tokens
+      && (left.input_tokens === null
+        ? value.evaluation_scope === 'fixed-answer-context-only' && value.warnings.length > 0
+        : left.input_tokens >= value.required.input_tokens)
+  }
+  const supportsIncremental = (remaining: { calls: number; input_tokens: number | null; output_tokens: number }, prefix: string) => {
+    const warning = (key: 'INPUT_TOKENS' | 'OUTPUT_TOKENS') => value.warnings.some((issue) => issue.code === `${prefix}PARTIAL_${key}`)
+    return remaining.calls >= value.required.calls
+      && (remaining.output_tokens >= value.required.output_tokens || warning('OUTPUT_TOKENS'))
+      && (remaining.input_tokens === null
+        ? prefix === '' && value.evaluation_scope === 'fixed-answer-context-only' && value.warnings.length > 0
+        : remaining.input_tokens >= value.required.input_tokens || warning('INPUT_TOKENS'))
+  }
   if (value.daily && value.daily.state !== 'disabled') {
     if (value.daily.state !== 'enforced' || !value.daily.remaining) return false
-    if ((['calls', 'input_tokens', 'output_tokens'] as const).some((key) => value.daily!.remaining![key] < value.required[key])) return false
+    if (!supportsIncremental(value.daily.remaining, 'DAILY_')) return false
   }
   const left = value.remaining
-  return left !== null && left.calls >= value.required.calls && left.output_tokens >= value.required.output_tokens
-    && (left.input_tokens === null
-      ? value.evaluation_scope === 'fixed-answer-context-only' && value.warnings.length > 0
-      : left.input_tokens >= value.required.input_tokens)
+  return left !== null && supportsIncremental(left, '')
 }, '실행 설정·예산 점검 결과가 일치하지 않습니다.')
 
 export type LiveReadiness = z.infer<typeof liveReadinessSchema>
@@ -718,6 +737,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
       : path === '/evaluation-catalog' && error?.code === 'VECTOR_CACHE_UNAVAILABLE' ? '평가 자료에 연결된 저장 벡터를 확인할 수 없습니다. 잠시 후 다시 조회하세요.'
       : error?.code === 'INVALID_RAG_REVIEW' ? '검토 항목과 의견을 확인하세요. 미측정 항목은 판단 보류만 저장할 수 있습니다.'
       : error?.code === 'INVALID_RAG_REFERENCE_REVIEW' ? '전체 대상 자료의 확인과 참조 검토 근거를 입력하세요.'
+      : error?.code === 'BUDGET_POLICY_CHANGED' ? '토큰 확보 방식이 변경되었습니다. 새로고침 후 조건을 다시 확인해 주세요.'
       : error?.code === 'CANCEL_FORBIDDEN' ? '평가를 요청한 계정만 취소할 수 있습니다.'
       : error?.code === 'CANCEL_CONFLICT' ? '이미 종료된 평가입니다. 상태를 다시 확인하세요.'
       : error?.code === 'RESULTS_UNAVAILABLE' ? '저장된 검토 자료와 평가 결과의 무결성을 확인할 수 없습니다. 운영자에게 확인해 주세요.'
@@ -847,9 +867,10 @@ export const clearEvaluationBaseline = (id: string, version: number, reason: str
 export const cancelEvaluation = (id: string, owner: string) => post(`/evaluations/${encodeURIComponent(id)}/cancel`, {}, runSchema, false, owner)
 export const recoverEvaluation = (id: string, requestId: string) => post(`/evaluations/${encodeURIComponent(id)}/recover`, { request_id: requestId }, runSchema, true)
 export const reassessEvaluation = (id: string, requestId: string) => post(`/evaluations/${encodeURIComponent(id)}/reassess`, { request_id: requestId }, runSchema, true)
-export const submitEvaluation = (requestId: string, datasetId: string, candidateCaptureId: string, referenceCaptureId: string, liveConfig: z.infer<typeof liveConfigSchema> | null = null, baselineVersion: number | null = null, owner?: string, executionProfile: string | null = null) => post('/evaluations', {
+export const submitEvaluation = (requestId: string, datasetId: string, candidateCaptureId: string, referenceCaptureId: string, liveConfig: z.infer<typeof liveConfigSchema> | null = null, baselineVersion: number | null = null, owner?: string, executionProfile: string | null = null, incrementalTokens?: boolean) => post('/evaluations', {
   request_id: requestId, dataset_id: datasetId, candidate_capture_id: candidateCaptureId, reference_capture_id: referenceCaptureId,
   execution_mode: liveConfig ? 'live' : 'replay', live_config: liveConfig ?? {}, confirm_paid_run: liveConfig !== null, baseline_version: baselineVersion, execution_profile: executionProfile,
+  ...(liveConfig && incrementalTokens !== undefined ? { incremental_tokens: incrementalTokens } : {}),
 }, runSchema, true, owner)
 
 
@@ -857,6 +878,7 @@ export const evaluationSubmissionSchema = z.object({
   request_id: z.uuid(), dataset_id: z.string().min(1).max(100),
   candidate_capture_id: z.string().min(1).max(100), reference_capture_id: z.string().min(1).max(100),
   execution_profile: z.string().regex(/^[a-f0-9]{64}$/).nullable().default(null),
+  incremental_tokens: z.boolean().optional(),
   live_config: liveConfigSchema.nullable(), baseline_version: z.number().int().positive().nullable(),
 }).strict()
 export type EvaluationSubmission = z.infer<typeof evaluationSubmissionSchema>

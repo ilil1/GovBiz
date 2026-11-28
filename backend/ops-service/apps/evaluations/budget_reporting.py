@@ -21,7 +21,7 @@ from .models import (
 
 
 def ledger_totals(reservations):
-    """정산해도 close 전에는 출력 차액이 반환되지 않는 기존 장부 계약을 계산한다."""
+    """기존 전체 예약과 호출별 토큰 예약을 같은 장부에서 집계한다."""
     opened = reservations.filter(closed_at__isnull=True).aggregate(
         calls=Sum("max_calls", default=0),
         output=Sum(
@@ -30,6 +30,7 @@ def ledger_totals(reservations):
                 F("max_calls") * F("max_output_tokens"),
                 output_field=BigIntegerField(),
             ),
+            filter=Q(incremental_tokens=False),
             default=0,
         ),
         input=Sum(
@@ -38,6 +39,7 @@ def ledger_totals(reservations):
                 F("max_calls") * F("max_input_tokens"),
                 output_field=BigIntegerField(),
             ),
+            filter=Q(incremental_tokens=False),
             default=0,
         ),
         unbounded=Count("pk", filter=Q(max_input_tokens__isnull=True)),
@@ -50,6 +52,7 @@ def ledger_totals(reservations):
     )
     settled = Q(settled_at__isnull=False) | Q(correction__isnull=False)
     open_call = Q(reservation__closed_at__isnull=True)
+    open_legacy_call = open_call & Q(reservation__incremental_tokens=False)
     counts = calls.aggregate(
         settled_calls=Count("pk", filter=settled),
         confirmed_input_tokens=Sum("effective_input", filter=settled, default=0),
@@ -57,18 +60,18 @@ def ledger_totals(reservations):
         unknown_calls=Count("pk", filter=~settled),
         unbounded_input_calls=Count("pk", filter=~settled & Q(input_cap__isnull=True)),
         unknown_input_tokens=Sum("input_cap", filter=~settled, default=0),
-        open_input=Sum("input_cap", filter=open_call, default=0),
-        open_settled_input_capacity=Sum("input_cap", filter=open_call & settled, default=0),
+        open_input=Sum("input_cap", filter=open_legacy_call, default=0),
+        open_settled_input_capacity=Sum("input_cap", filter=open_legacy_call & settled, default=0),
         open_settled_input=Sum(
             "effective_input",
-            filter=open_call & settled & Q(input_cap__isnull=False),
+            filter=open_legacy_call & settled & Q(input_cap__isnull=False),
             default=0,
         ),
         unknown_output_tokens=Sum("output_cap", filter=~settled, default=0),
         open_calls=Count("pk", filter=open_call),
-        open_output=Sum("output_cap", filter=open_call, default=0),
-        open_settled_capacity=Sum("output_cap", filter=open_call & settled, default=0),
-        open_settled_output=Sum("effective_output", filter=open_call & settled, default=0),
+        open_output=Sum("output_cap", filter=open_legacy_call, default=0),
+        open_settled_capacity=Sum("output_cap", filter=open_legacy_call & settled, default=0),
+        open_settled_output=Sum("effective_output", filter=open_legacy_call & settled, default=0),
     )
     # Subtract in Python: MySQL's unsigned subtraction can fail on inconsistent historical rows.
     counts["unbounded_input_reservations"] = opened["unbounded"]
@@ -294,11 +297,16 @@ def reservation_data(reservation):
     output_used = sum(call.output_tokens for call in settled)
     input_unknown = sum((call_limits(call)[0] or 0) for call in unknown)
     output_unknown = sum(call_limits(call)[1] for call in unknown)
+    token_reservation_open = opened and not reservation.incremental_tokens
     input_unapproved = (
-        (capacity or 0) - sum((call_limits(call)[0] or 0) for call in calls) if opened else 0
+        (capacity or 0) - sum((call_limits(call)[0] or 0) for call in calls)
+        if token_reservation_open
+        else 0
     )
     output_unapproved = (
-        output_capacity - sum(call_limits(call)[1] for call in calls) if opened else 0
+        output_capacity - sum(call_limits(call)[1] for call in calls)
+        if token_reservation_open
+        else 0
     )
     input_pending = (
         sum(
@@ -306,10 +314,12 @@ def reservation_data(reservation):
             for call, usage in zip(known, settled, strict=True)
             if call_limits(call)[0] is not None
         )
-        if opened
+        if token_reservation_open
         else 0
     )
-    output_pending = sum(call_limits(call)[1] for call in known) - output_used if opened else 0
+    output_pending = (
+        sum(call_limits(call)[1] for call in known) - output_used if token_reservation_open else 0
+    )
     unapproved = reservation.max_calls - len(calls) if opened else 0
     totals = {
         "settled_calls": len(known),
@@ -340,6 +350,7 @@ def reservation_data(reservation):
         "max_calls": reservation.max_calls,
         "reserved_input_tokens": capacity,
         "reserved_output_tokens": output_capacity,
+        "incremental_tokens": reservation.incremental_tokens,
         "max_output_tokens": reservation.max_output_tokens,
         "max_input_tokens": reservation.max_input_tokens,
         "breakdown": totals,

@@ -88,7 +88,7 @@ export function OpsApp() {
     }).catch((reason) => {
       if (controller.signal.aborted) return
       if (reason instanceof OpsApiError && reason.status === 401) {
-        dispatch(signedOut()); setSession({ user: null, csrf_token: '', live_enabled: false, rag_live_enabled: false, search_traces_url: null })
+        dispatch(signedOut()); setSession({ user: null, csrf_token: '', live_enabled: false, incremental_tokens: false, rag_live_enabled: false, search_traces_url: null })
       } else { setError(message(reason)); setDenied(reason instanceof OpsApiError && reason.status === 403) }
     })
     return () => controller.abort()
@@ -163,7 +163,7 @@ function OpsWorkspace({ session, onExpired, onReviewChanged }: { session: OpsSes
       window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
     }
   }, [location.pathname, title])
-  return <div className="mx-auto grid w-full max-w-[1480px] min-w-0 flex-1 content-start lg:grid-cols-[208px_minmax(0,1fr)] lg:content-stretch">
+  return <div className="grid w-full min-w-0 flex-1 content-start lg:grid-cols-[208px_minmax(0,1fr)] lg:content-stretch">
     <aside className="border-b border-line bg-white lg:border-r lg:border-b-0">
       {compactEvaluationMenu && <details className="lg:hidden"><summary className="cursor-pointer px-5 py-3 text-sm font-semibold">운영 메뉴 보기</summary>
       <nav aria-label="운영 메뉴 목록" className="space-y-5 p-3 lg:sticky lg:top-0 lg:px-4 lg:py-8">
@@ -203,7 +203,7 @@ function OpsWorkspace({ session, onExpired, onReviewChanged }: { session: OpsSes
         <Route path="/ops" element={<Navigate replace to={dashboardPath} />} />
         <Route path="/ops/evaluations" element={<EvaluationList onExpired={onExpired} />} />
         <Route path="/ops/datasets" element={<DatasetManagementPage owner={session.user!.id} onExpired={onExpired} />} />
-        <Route path="/ops/evaluations/new" element={<EvaluationCatalogContent key="new" title="새 평가" onExpired={onExpired}>{(datasets) => <EvaluationCreate owner={session.user!.id} datasets={datasets} liveEnabled={session.live_enabled} ragLiveEnabled={session.rag_live_enabled} onExpired={onExpired} draft={draft} onDraftChange={setDraft} />}</EvaluationCatalogContent>} />
+        <Route path="/ops/evaluations/new" element={<EvaluationCatalogContent key="new" title="새 평가" onExpired={onExpired}>{(datasets) => <EvaluationCreate owner={session.user!.id} datasets={datasets} liveEnabled={session.live_enabled} ragLiveEnabled={session.rag_live_enabled} incrementalTokens={session.incremental_tokens} onExpired={onExpired} draft={draft} onDraftChange={setDraft} />}</EvaluationCatalogContent>} />
         <Route path="/ops/evaluations/:runId" element={<EvaluationDetail key={location.pathname} onExpired={onExpired} onReviewChanged={onReviewChanged} />} />
         <Route path="/ops/evaluations/:runId/report" element={<EvaluationReport key={location.pathname} onExpired={onExpired} />} />
         <Route path="/ops/budget" element={<><WorkspacePageHeader title="예산 관리" /><div className={styles.content}><BudgetOverview onExpired={onExpired} refreshKey={0} operatorId={session.user!.id} /></div></>} />
@@ -337,8 +337,8 @@ function EvaluationList({ onExpired }: { onExpired: () => void }) {
   </>
 }
 
-function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiveEnabled, onExpired, draft, onDraftChange }: {
-  owner: string; datasets: EvaluationCatalog['datasets']; liveEnabled: boolean; ragLiveEnabled: boolean; onExpired: () => void;
+function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiveEnabled, incrementalTokens, onExpired, draft, onDraftChange }: {
+  owner: string; datasets: EvaluationCatalog['datasets']; liveEnabled: boolean; ragLiveEnabled: boolean; incrementalTokens: boolean; onExpired: () => void;
   draft: EvaluationDraft | null; onDraftChange: (draft: EvaluationDraft) => void;
 }) {
   const [restored] = useState(() => {
@@ -349,6 +349,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
   const [storageError, setStorageError] = useState(restored.error)
   const [rejected, setRejected] = useState(false)
   const [budgetRejected, setBudgetRejected] = useState(false)
+  const [policyMismatch, setPolicyMismatch] = useState(false)
   const [confirmDiscardPending, setConfirmDiscardPending] = useState(false)
   const [submitError, setSubmitError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -410,18 +411,20 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
     return () => controller.abort()
   }, [restored, finish])
   const submit = async () => {
-    if (step !== 3 || submitting.current || busy || storageError || (!pending && mode === 'live' && (!approved || !liveEnabled || !canGenerate || !selectedOption))) return
+    if (step !== 3 || submitting.current || busy || storageError || (!pending && mode === 'live' && (policyMismatch || !approved || !liveEnabled || !canGenerate || !selectedOption))) return
     if (!pending && (!supported || !(mode === 'live' ? liveProfile : selected?.execution_profiles.replay))) return
     submitting.current = true; setBusy(true); setSubmitError(''); setRejected(false); setBudgetRejected(false)
+    let retrying = false
     try {
       let request = pending ?? readPendingEvaluation(owner)
-      const retrying = request !== null
+      retrying = request !== null
       if (!request) {
         request = {
           request_id: createRequestId(), dataset_id: dataset,
           execution_profile: mode === 'live' ? liveProfile! : selected!.execution_profiles.replay,
           candidate_capture_id: mode === 'live' ? 'new-model-response' : candidate,
           reference_capture_id: reference, live_config: mode === 'live' ? selectedOption!.live_config : null,
+          ...(mode === 'live' ? { incremental_tokens: incrementalTokens } : {}),
           baseline_version: reference === selected?.baseline?.id ? selected.baseline.version : null,
         }
         try { storePendingEvaluation(owner, request) }
@@ -433,12 +436,12 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
         catch (reason) { if (!(reason instanceof OpsApiError && reason.status === 404)) throw reason }
       }
       const run = await submitEvaluation(request.request_id, request.dataset_id, request.candidate_capture_id,
-        request.reference_capture_id, request.live_config, request.baseline_version, owner, request.execution_profile)
+        request.reference_capture_id, request.live_config, request.baseline_version, owner, request.execution_profile, request.incremental_tokens)
       finish(run, request)
     } catch (reason) {
       if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()
       else {
-        const wasRejected = reason instanceof OpsApiError && reason.status === 400
+        const wasRejected = !retrying && reason instanceof OpsApiError && (reason.status === 400 || reason.status === 409 && reason.code === 'BUDGET_POLICY_CHANGED')
         setRejected(wasRejected)
         setBudgetRejected(wasRejected && reason.code === 'LIVE_BUDGET_UNAVAILABLE')
         setSubmitError(wasRejected ? `${message(reason)} 접수되지 않은 조건을 다시 선택할 수 있습니다.` : `${message(reason)} 재시도할 때 보관한 요청을 사용합니다.`)
@@ -480,7 +483,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
             <p>서버에 이미 접수된 평가는 취소되지 않습니다. 아직 확인되지 않은 요청이 나중에 접수될 수도 있으니 평가 이력을 확인해 주세요.</p>
             <div className="flex flex-wrap gap-2"><button type="button" className={styles.primaryButton} disabled={busy} onClick={discardPending}>보관 기록 지우기</button><button type="button" className={styles.secondaryButton} onClick={() => setConfirmDiscardPending(false)}>돌아가기</button></div>
           </div>}
-          <details><summary className="cursor-pointer font-medium">보관된 요청 정보</summary><p className="mt-2 break-all">요청 번호: {pending.request_id}</p><p>{pending.dataset_id} · 기준 {pending.reference_capture_id}{pending.baseline_version ? ` · 기준 버전 ${pending.baseline_version}` : ''} · {pending.live_config ? `${pending.live_config.model} · 최대 ${pending.live_config.max_model_calls}회 · 출력 ${pending.live_config.max_output_tokens}토큰/회 · 입력 ${pending.live_config.max_input_tokens ?? '기록 없음'}토큰/회` : '저장 응답 재평가'}</p></details>
+          <details><summary className="cursor-pointer font-medium">보관된 요청 정보</summary><p className="mt-2 break-all">요청 번호: {pending.request_id}</p><p>{pending.dataset_id} · 기준 {pending.reference_capture_id}{pending.baseline_version ? ` · 기준 버전 ${pending.baseline_version}` : ''} · {pending.live_config ? `${pending.live_config.model} · 최대 ${pending.live_config.max_model_calls}회 · 출력 ${pending.live_config.max_output_tokens}토큰/회 · 입력 ${pending.live_config.max_input_tokens ?? '기록 없음'}토큰/회 · ${pending.incremental_tokens ? '호출별 토큰 확보' : '전체 토큰 사전 확보'}` : '저장 응답 재평가'}</p></details>
         </div>}
         {storageError && <p role="alert" className="text-sm text-red-700">{storageError}</p>}
         {submitError && <div role="alert" className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm leading-6 text-red-800">
@@ -559,17 +562,18 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
           </section>
           {mode === 'live' && selected && liveConfig && <div className="min-w-0 rounded-xl border border-amber-200 md:col-span-2 bg-amber-50 p-4 text-sm leading-6">
             <p>모델: <strong>{liveConfig.model}</strong> · 최대 {liveConfig.max_model_calls}회 · 호출당 출력 최대 {liveConfig.max_output_tokens.toLocaleString()}토큰 · 호출당 입력 최대 {liveConfig.max_input_tokens?.toLocaleString() ?? '기록 없음'}토큰 · 자동 재호출 없음</p>
-            {ragLive && <p>임베딩: {liveConfig.embedding_model} · {liveConfig.embedding_dimensions}차원. 최대 호출 수에는 새로 만드는 청크·질문 임베딩과 답변만 포함됩니다. 재사용하는 청크 벡터에는 임베딩 호출을 예약하지 않습니다. 전체 입력 예약 {liveConfig.max_total_input_tokens?.toLocaleString()}토큰 · 전체 출력 예약 {liveConfig.max_total_output_tokens?.toLocaleString()}토큰.</p>}
+            {ragLive && <p>임베딩: {liveConfig.embedding_model} · {liveConfig.embedding_dimensions}차원. 최대 호출 수에는 새로 만드는 청크·질문 임베딩과 답변만 포함됩니다. 재사용하는 청크 벡터에는 임베딩 호출을 예약하지 않습니다. 전체 입력 최대 {liveConfig.max_total_input_tokens?.toLocaleString()}토큰 · 전체 출력 최대 {liveConfig.max_total_output_tokens?.toLocaleString()}토큰.</p>}
+            <p>{(pending ? pending.incremental_tokens ?? false : incrementalTokens) ? '각 호출 전에 입력·출력 상한을 확보하고 사용량 정산 후 차액을 반환합니다. 실행 중 한도가 부족하면 평가가 중단될 수 있으며 이미 사용한 양은 기록됩니다.' : '평가 접수 시 전체 호출과 입력·출력 최대량을 확보하며, 평가 종료 후 실제 사용량을 정산합니다.'}</p>
             <p>각 답변 생성 전에 같은 입력과 응답 형식을 OpenAI 입력 토큰 계산 API로 전송합니다. 계산 실패 또는 입력 상한 초과 시 생성을 중단합니다.</p>
             <p>전송 자료: {selected.fixture}의 {selected.case_ids.join(', ')} 질문과 등록된 공고 내용. 시스템 답변 지침을 함께 전송합니다. 자료에 따라 실제 공고의 저장 본문 또는 가상 근거를 사용하며, 실제 회원 대화는 사용하지 않습니다.</p>
             {!liveEnabled && <p role="status" className="font-semibold">새 모델 평가가 비활성화되어 있습니다. 실행기의 API 키와 서버 설정을 준비해야 합니다.</p>}
-            <label className="mt-3 flex items-start gap-2"><input type="checkbox" className="mt-1" checked={approved} disabled={!liveEnabled || busy || requestId.current !== null} onChange={(event) => setApproved(event.target.checked)} />위 자료의 OpenAI 전송과 최대 호출 예산을 확인했습니다.</label>
+            <label className="mt-3 flex items-start gap-2"><input type="checkbox" className="mt-1" checked={approved} disabled={!liveEnabled || busy || policyMismatch || requestId.current !== null} onChange={(event) => setApproved(event.target.checked)} />위 자료의 OpenAI 전송과 최대 호출 예산, 토큰 확보 방식을 확인했습니다.</label>
           </div>}
-          {mode === 'live' && !pending && liveProfile && <div className="min-w-0 md:col-span-2"><LiveReadinessPanel key={`${dataset}:${model}:${liveProfile}`} datasetId={dataset} executionProfile={liveProfile} model={model} onExpired={onExpired} /></div>}
+          {mode === 'live' && !pending && liveProfile && <div className="min-w-0 md:col-span-2"><LiveReadinessPanel key={`${dataset}:${model}:${liveProfile}`} datasetId={dataset} executionProfile={liveProfile} model={model} expectedIncremental={incrementalTokens} onPolicyMismatch={() => { setPolicyMismatch(true); setApproved(false) }} onExpired={onExpired} /></div>}
           {!pending && (!reference || !candidate) && <p role="status" className="text-sm text-amber-800 md:col-span-2">비교할 저장 답변이 없습니다. 이전 단계에서 다른 평가 자료를 선택해 주세요.</p>}
           <div className="flex flex-wrap gap-3 md:col-span-2">
             {!pending && <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => setStep(2)}>이전: 답변 확인 방법</button>}
-            <button type="submit" className={styles.primaryButton} disabled={busy || !!storageError || rejected || (!pending && (!supported || !dataset || !reference || !candidate || (mode === 'live' && (!approved || !liveEnabled || !canGenerate || !selectedOption))))}>{busy ? '접수 중…' : pending ? '같은 요청으로 재시도' : mode === 'live' ? '새 응답 생성 및 평가' : '평가 실행'}</button>
+            <button type="submit" className={styles.primaryButton} disabled={busy || !!storageError || rejected || (!pending && (!supported || !dataset || !reference || !candidate || (mode === 'live' && (policyMismatch || !approved || !liveEnabled || !canGenerate || !selectedOption))))}>{busy ? '접수 중…' : pending ? '같은 요청으로 재시도' : mode === 'live' ? '새 응답 생성 및 평가' : '평가 실행'}</button>
           </div>
           </>}
         </form>
@@ -713,6 +717,10 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
               </> : <>
                 <p className="text-sm leading-6">{shownPreviousWorkNotice || '평가를 다시 시작하려면 새 평가를 만들어 주세요.'}</p>
                 <Link className={primaryAction} to={`${listPath}/new`}>새 평가 만들기</Link>
+                {run.execution_mode === 'live' && (!run.error_code || run.error_code === 'EVALUATION_FAILED') && <>
+                  <p className="text-sm leading-6">중단 원인은 다양할 수 있습니다. 전체·하루 한도와 작업 기록을 확인해 주세요.</p>
+                  <Link className={secondaryAction} to="/ops/budget">예산 관리에서 한도 확인</Link>
+                </>}
               </>}
               {error && <button className={secondaryAction} onClick={() => setRefresh((value) => value + 1)}>상태 다시 확인</button>}
             </div>

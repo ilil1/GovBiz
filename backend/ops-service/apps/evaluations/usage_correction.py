@@ -269,6 +269,13 @@ def correct_usage(
             or evidence["input_sha256"] != item["input_sha256"]
             or evidence["max_input_tokens"] != input_cap
             or input_cap != item["max_input_tokens"]
+            or (
+                reservation.incremental_tokens
+                and (
+                    type(call.counted_input_tokens) is not int
+                    or not 0 <= call.counted_input_tokens <= input_cap
+                )
+            )
             or evidence["max_output_tokens"] != output_cap
             or output_cap != item["max_output_tokens"]
         ):

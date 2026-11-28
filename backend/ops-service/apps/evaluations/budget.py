@@ -183,16 +183,25 @@ def reserve(run, *, scheduled_on=None):
     calls, output = run.live_config["max_model_calls"], run.live_config["max_output_tokens"]
     if output_total is None:
         output_total = calls * output
+    # 기존 명세에는 사전 계수 계약이 없으므로 과거 방식의 전체 예약을 유지한다.
+    incremental = (
+        settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED
+        and scheduled_on is None
+        and plan is not None
+        and max_input is not None
+    )
+    reserved_input = 0 if incremental else input_total
+    reserved_output = 0 if incremental else output_total
     if plan and any(item["kind"] != "answer" for item in plan) and budget.input_token_limit is None:
         raise BudgetUnavailable
     if (
         budget.allocated_calls + calls > budget.call_limit
-        or budget.allocated_output_tokens + output_total > budget.output_token_limit
+        or budget.allocated_output_tokens + reserved_output > budget.output_token_limit
         or (
             budget.input_token_limit is not None
             and (
                 max_input is None
-                or budget.allocated_input_tokens + input_total > budget.input_token_limit
+                or budget.allocated_input_tokens + reserved_input > budget.input_token_limit
             )
         )
     ):
@@ -205,7 +214,7 @@ def reserve(run, *, scheduled_on=None):
     require_daily_budget(
         budget,
         run,
-        {"calls": calls, "input_tokens": input_total, "output_tokens": output_total},
+        {"calls": calls, "input_tokens": reserved_input, "output_tokens": reserved_output},
         admitted_at,
     )
     EvaluationBudgetReservation.objects.create(
@@ -214,13 +223,14 @@ def reserve(run, *, scheduled_on=None):
         max_calls=calls,
         max_output_tokens=output,
         max_input_tokens=max_input,
-        reserved_input_tokens=input_total,
-        reserved_output_tokens=output_total,
+        reserved_input_tokens=reserved_input,
+        reserved_output_tokens=reserved_output,
+        incremental_tokens=incremental,
         created_at=admitted_at,
     )
     budget.allocated_calls += calls
-    budget.allocated_output_tokens += output_total
-    budget.allocated_input_tokens += input_total or 0
+    budget.allocated_output_tokens += reserved_output
+    budget.allocated_input_tokens += reserved_input or 0
     budget.save(
         update_fields=[
             "allocated_calls",
@@ -300,7 +310,32 @@ def worker_action(
                 len(plan) != reservation.max_calls
                 or input_max != reservation.max_input_tokens
                 or output_max != reservation.max_output_tokens
-                or (input_total, output_total) != reservation_limits(reservation)
+                or (
+                    not reservation.incremental_tokens
+                    and (input_total, output_total) != reservation_limits(reservation)
+                )
+                or (
+                    reservation.incremental_tokens
+                    and (
+                        reservation.reserved_input_tokens is None
+                        or reservation.reserved_output_tokens is None
+                        or reservation.reserved_input_tokens > input_total
+                        or reservation.reserved_output_tokens > output_total
+                    )
+                )
+            ):
+                raise BudgetUnavailable
+        if reservation.incremental_tokens:
+            approved_caps = list(
+                reservation.calls.values_list("max_input_tokens", "max_output_tokens")
+            )
+            if (
+                any(
+                    input_cap is None or output_cap is None
+                    for input_cap, output_cap in approved_caps
+                )
+                or reservation.reserved_input_tokens != sum(cap[0] for cap in approved_caps)
+                or reservation.reserved_output_tokens != sum(cap[1] for cap in approved_caps)
             ):
                 raise BudgetUnavailable
     if action == "claim":
@@ -369,6 +404,37 @@ def worker_action(
                 raise BudgetUnavailable
         elif input_sha256 is not None or dimensions is not None:
             raise BudgetUnavailable
+        if reservation.incremental_tokens:
+            # 사전 계수값은 입력 검증에만 쓴다. 사용량 보고가 계수와 다를 가능성을
+            # 고려해 입력·출력 모두 명세의 호출별 상한을 확보한다.
+            if input_cap is None or type(input_token_count) is not int:
+                raise BudgetUnavailable
+            from .budget_reporting import budget_summary
+
+            # 일별 한도가 꺼져 있어도 누적 카운터와 세부 원장의 불일치는 거절한다.
+            if budget_summary(budget)["state"] != "consistent":
+                raise BudgetUnavailable
+            if budget.allocated_output_tokens + output_cap > budget.output_token_limit or (
+                budget.input_token_limit is not None
+                and budget.allocated_input_tokens + input_cap > budget.input_token_limit
+            ):
+                raise BudgetUnavailable
+            from .daily_budget import require_daily_budget
+
+            require_daily_budget(
+                budget,
+                run,
+                {"calls": 0, "input_tokens": input_cap, "output_tokens": output_cap},
+                timezone.now(),
+            )
+            budget.allocated_input_tokens += input_cap
+            budget.allocated_output_tokens += output_cap
+            budget.save(
+                update_fields=["allocated_input_tokens", "allocated_output_tokens", "updated_at"]
+            )
+            reservation.reserved_input_tokens += input_cap
+            reservation.reserved_output_tokens += output_cap
+            reservation.save(update_fields=["reserved_input_tokens", "reserved_output_tokens"])
         # 같은 sequence의 승인을 재발급하지 않는다. 응답 유실도 미확인 시도로 보존한다.
         EvaluationBudgetCall.objects.create(
             reservation=reservation,
@@ -390,7 +456,13 @@ def worker_action(
             if (call.input_tokens, call.output_tokens) != (input_tokens, output_tokens):
                 raise BudgetUnavailable
             return
-        if input_cap is None:
+        if reservation.incremental_tokens:
+            budget.allocated_input_tokens -= input_cap - input_tokens
+            budget.allocated_output_tokens -= output_cap - output_tokens
+            budget.save(
+                update_fields=["allocated_input_tokens", "allocated_output_tokens", "updated_at"]
+            )
+        elif input_cap is None:
             budget.allocated_input_tokens += input_tokens
             budget.save(update_fields=["allocated_input_tokens", "updated_at"])
         call.input_tokens, call.output_tokens, call.settled_at = (
@@ -423,8 +495,9 @@ def _close_reservation(budget, reservation):
         call.output_tokens if call.settled_at else call_limits(call)[1] for call in calls
     )
     budget.allocated_calls -= reservation.max_calls - len(calls)
-    budget.allocated_output_tokens -= output_capacity - charged_output
-    if input_capacity is not None:
+    if not reservation.incremental_tokens:
+        budget.allocated_output_tokens -= output_capacity - charged_output
+    if not reservation.incremental_tokens and input_capacity is not None:
         charged_input = sum(
             call.input_tokens if call.settled_at else call_limits(call)[0] for call in calls
         )

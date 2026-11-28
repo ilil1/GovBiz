@@ -96,6 +96,22 @@ def live_readiness(request):
         "input_tokens": sum(item["max_input_tokens"] for item in plan),
         "output_tokens": sum(item["max_output_tokens"] for item in plan),
     }
+    # Incremental token reservation is activated only after all participants are upgraded.
+    incremental_tokens = getattr(settings, "LLMOPS_INCREMENTAL_BUDGET_ENABLED", False)
+    answers = [item for item in plan if item["kind"] == "answer"]
+    minimum = (
+        {
+            "calls": required["calls"],
+            "input_tokens": max(
+                [plan[0]["max_input_tokens"]] + [item["max_input_tokens"] for item in answers]
+            ),
+            "output_tokens": max(
+                [plan[0]["max_output_tokens"]] + [item["max_output_tokens"] for item in answers]
+            ),
+        }
+        if incremental_tokens
+        else required
+    )
     # Same lock order as new admission, without creating a singleton during a GET.
     with transaction.atomic():
         admission = EvaluationAdmission.objects.select_for_update().filter(pk=1).first()
@@ -157,11 +173,24 @@ def live_readiness(request):
             ("input_tokens", "입력 토큰"),
             ("output_tokens", "출력 토큰"),
         ):
-            if remaining[key] is not None and required[key] > remaining[key]:
+            if remaining[key] is not None and minimum[key] > remaining[key]:
                 blockers.append(
                     {
                         "code": f"INSUFFICIENT_{key.upper()}",
-                        "message": f"잔여 {label} 한도가 이번 실행의 최대 예약량보다 작습니다.",
+                        "message": f"잔여 {label} 한도가 "
+                        + (
+                            "평가에 필요한 최소 한도보다 작습니다."
+                            if incremental_tokens
+                            else "이번 실행의 최대 예약량보다 작습니다."
+                        ),
+                    }
+                )
+            elif key != "calls" and remaining[key] is not None and required[key] > remaining[key]:
+                warnings.append(
+                    {
+                        "code": f"PARTIAL_{key.upper()}",
+                        "message": f"잔여 {label} 한도가 최대 가능량보다 작아 "
+                        "실행 중 중단될 수 있습니다.",
                     }
                 )
     daily = summary["daily"]
@@ -178,11 +207,24 @@ def live_readiness(request):
             ("input_tokens", "입력 토큰"),
             ("output_tokens", "출력 토큰"),
         ):
-            if required[key] > daily["remaining"][key]:
+            if minimum[key] > daily["remaining"][key]:
                 blockers.append(
                     {
                         "code": f"DAILY_INSUFFICIENT_{key.upper()}",
-                        "message": f"일별 잔여 {label} 한도가 이번 최대 예약량보다 작습니다.",
+                        "message": f"일별 잔여 {label} 한도가 "
+                        + (
+                            "평가에 필요한 최소 한도보다 작습니다."
+                            if incremental_tokens
+                            else "이번 최대 예약량보다 작습니다."
+                        ),
+                    }
+                )
+            elif key != "calls" and required[key] > daily["remaining"][key]:
+                warnings.append(
+                    {
+                        "code": f"DAILY_PARTIAL_{key.upper()}",
+                        "message": f"일별 잔여 {label} 한도가 최대 가능량보다 작아 "
+                        "실행 중 중단될 수 있습니다.",
                     }
                 )
     return Response(
@@ -192,6 +234,7 @@ def live_readiness(request):
             "execution_profile": stamp,
             "evaluation_scope": scope,
             "model": config["model"],
+            "incremental_tokens": incremental_tokens,
             "state": "blocked" if blockers else "checked",
             "required": required,
             "remaining": remaining,

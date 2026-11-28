@@ -41,6 +41,7 @@ from .reviews import (
 from .services import (
     DATASET_ID,
     PENDING_SYNC,
+    BudgetPolicyChanged,
     RequestConflict,
     ResultsUnavailable,
     cancel_run,
@@ -90,6 +91,7 @@ def api_session(request):
             else None,
             "csrf_token": get_token(request),
             "live_enabled": settings.LLMOPS_LIVE_ENABLED if operator else False,
+            "incremental_tokens": settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED if operator else False,
             "rag_live_enabled": settings.LLMOPS_LIVE_ENABLED and settings.LLMOPS_RAG_LIVE_ENABLED
             if operator
             else False,
@@ -154,6 +156,7 @@ class RunRequestSerializer(serializers.Serializer):
     execution_mode = serializers.ChoiceField(choices=["replay", "live"], default="replay")
     live_config = serializers.JSONField(default=dict)
     confirm_paid_run = serializers.BooleanField(default=False)
+    incremental_tokens = serializers.BooleanField(allow_null=True, default=None)
 
     baseline_version = serializers.IntegerField(min_value=1, allow_null=True, default=None)
     execution_profile = serializers.RegexField(r"^[a-f0-9]{64}$", allow_null=True, default=None)
@@ -286,6 +289,8 @@ def api_runs(request):
         return Response({"code": error.code}, status=503)
     except BudgetUnavailable:
         return Response({"code": "LIVE_BUDGET_UNAVAILABLE"}, status=400)
+    except BudgetPolicyChanged:
+        return Response({"code": "BUDGET_POLICY_CHANGED"}, status=409)
     except RequestConflict:
         return Response({"code": "REQUEST_CONFLICT"}, status=409)
     except ValueError:

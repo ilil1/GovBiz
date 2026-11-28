@@ -272,6 +272,7 @@ class BudgetOperationMigrationTests(TransactionTestCase):
             from .models import EvaluationBudgetReservation
 
             current = EvaluationBudgetReservation.objects.get(pk=run.pk)
+            self.assertFalse(current.incremental_tokens)
             self.assertIsNone(current.reserved_input_tokens)
             self.assertIsNone(current.reserved_output_tokens)
             self.assertEqual(reservation_limits(current), (None, 12000))

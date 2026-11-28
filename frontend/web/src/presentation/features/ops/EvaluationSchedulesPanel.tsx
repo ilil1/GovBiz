@@ -122,8 +122,12 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
   const latestStart = new Date(Date.parse(today) + 30 * 86400000).toISOString().slice(0, 10)
   const latestEnd = Number.isFinite(Date.parse(startsOn)) ? new Date(Date.parse(startsOn) + 30 * 86400000).toISOString().slice(0, 10) : latestStart
   const validDates = Number.isInteger(days) && days >= 1 && days <= 31 && startsOn >= today && startsOn <= latestStart
+  const coversMaximum = (remaining: { calls: number; input_tokens: number | null; output_tokens: number } | null | undefined) =>
+    !!(readiness && remaining && remaining.input_tokens != null && remaining.calls >= readiness.required.calls
+      && remaining.input_tokens >= readiness.required.input_tokens && remaining.output_tokens >= readiness.required.output_tokens)
+  const scheduleBudgetReady = coversMaximum(readiness?.remaining) && coversMaximum(readiness?.daily?.remaining)
   const ready = !!(currentData?.enabled && selected?.baseline && readiness?.state === 'checked' && readiness.daily?.state === 'enforced'
-    && readiness.remaining?.input_tokens != null && readiness.dataset_id === datasetId && readiness.execution_profile === profile && readiness.model === model)
+    && scheduleBudgetReady && readiness.dataset_id === datasetId && readiness.execution_profile === profile && readiness.model === model)
   const pendingMatches = !!(pending && pending.dataset_id === datasetId && pending.execution_profile === profile
     && pending.reference_capture_id === selected?.baseline?.id && pending.baseline_version === selected?.baseline?.version
     && JSON.stringify(pending.live_config) === JSON.stringify(selected?.live_config))
@@ -174,6 +178,7 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
             <div className="grid gap-1"><label>정기 계획 승인 사유<input aria-describedby={`${helpId}-reason`} className={field} maxLength={500} required value={reason} onChange={(e) => setReason(e.target.value)} /></label><p id={`${helpId}-reason`} className={help}>무엇을 확인하려는지와 승인 범위를 500자 이내로 남기세요. 예: 답변 지침 변경 후 H01~H06을 3일간 비교하고 결과를 매일 검토.</p></div>
             {readiness && <p className="text-sm">{model} · 회당 최대 {number(readiness.required.calls)}회 / 입력 {number(readiness.required.input_tokens)} / 출력 {number(readiness.required.output_tokens)} 토큰{Number.isInteger(days) && days > 0 && days <= 31 && <> · {days}일 전체 최대 {number(readiness.required.calls * days)}회 / 입력 {number(readiness.required.input_tokens * days)} / 출력 {number(readiness.required.output_tokens * days)} 토큰</>} · 실제 사용량·금액 견적이나 기간 전체 예약을 뜻하지 않습니다.</p>}
             {!ready && <p role="status">정기 접수 활성화·비교 기준·누적 입력 한도·일별 예산 점검이 모두 준비되어야 유료 실행 동의와 등록을 진행할 수 있습니다.</p>}
+            {readiness?.state === 'checked' && !scheduleBudgetReady && <p role="status">정기 평가는 회당 최대량을 전부 예약하므로 누적·일별 잔여 한도가 각각 최대량 이상이어야 합니다.</p>}
             <label className="flex items-start gap-2 text-sm"><input aria-describedby={`${helpId}-consent`} type="checkbox" disabled={!ready} checked={consent} onChange={(e) => setConsent(e.target.checked)} />선택한 평가 자료를 OpenAI에 전송하고 위 기간·모델·호출 및 토큰 상한 내의 유료 실행을 승인합니다.</label>
             <p id={`${helpId}-consent`} className={help}>체크만으로 저장되지는 않습니다. ‘정기 계획 내용 확인’ 다음 ‘확인한 정기 계획 저장’까지 누르면, 승인 기간에는 매번 다시 묻지 않고 조건을 확인해 접수합니다.</p>
             <button className={styles.secondaryButton} disabled={!ready || !consent || !reason.trim() || !validDates} type="submit">정기 계획 내용 확인</button>

@@ -125,6 +125,18 @@ describe('일별 정기 평가 계획', () => {
       expect(within(screen.getByRole('list', { name: '정기 계획 주의 사항' })).getByText('누적 입력 토큰 한도가 설정되지 않았습니다.')).toBeTruthy()
     } else expect(screen.getByText(/일별 예산:.*정기 계획에는 일별 한도/)).toBeTruthy()
   })
+  it.each(['누적', '일별'] as const)('호출별 예약 점검이 통과해도 %s 한도가 전체 최대 미만이면 정기 승인을 차단한다', async (scope) => {
+    const required = { calls: 2, input_tokens: 65536, output_tokens: 4000 }
+    const small = { calls: 10, input_tokens: 32768, output_tokens: 2000 }
+    const warnings = ['INPUT_TOKENS', 'OUTPUT_TOKENS'].map((item) => ({ code: `${scope === '일별' ? 'DAILY_' : ''}PARTIAL_${item}`, message: '실행 중 중단될 수 있습니다.' }))
+    const value = { ...readiness, incremental_tokens: true, required, warnings,
+      remaining: scope === '누적' ? small : remaining,
+      daily: scope === '일별' ? { ...readiness.daily, limits: small, remaining: small } : readiness.daily }
+    setup({ readinessResult: value }); mount()
+    await screen.findByText('설정·예산 점검: 조회 완료')
+    expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
+    expect(screen.getByText(/정기 평가는 회당 최대량을 전부 예약하므로/)).toBeTruthy()
+  })
   it('누적·일별 부족량과 차단 사유를 분리하고 실제 0과 미설정을 구분한다', async () => {
     const dailyLeft = { calls: 0, input_tokens: 0, output_tokens: 0 }
     setup({ enabled: false, readinessResult: { ...readiness, state: 'blocked', remaining: { ...dailyLeft, input_tokens: null },

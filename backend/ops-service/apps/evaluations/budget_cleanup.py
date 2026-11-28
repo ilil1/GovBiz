@@ -115,6 +115,7 @@ def cleanup_reservation(*, run_id, actor, reason, request_id, apply=False):
             or locked.max_input_tokens != reservation.max_input_tokens
             or locked.reserved_input_tokens != reservation.reserved_input_tokens
             or locked.reserved_output_tokens != reservation.reserved_output_tokens
+            or locked.incremental_tokens != reservation.incremental_tokens
             or locked.max_calls != locked_run.live_config.get("max_model_calls")
             or locked.max_output_tokens != locked_run.live_config.get("max_output_tokens")
             or locked_run.prefect_flow_run_id != run.prefect_flow_run_id

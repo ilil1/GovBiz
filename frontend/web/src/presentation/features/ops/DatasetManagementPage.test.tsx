@@ -89,7 +89,7 @@ describe('관리자 평가 자료 등록', () => {
     const fetch = setup(); open()
     await screen.findByText('아직 직접 만든 자료가 없습니다.')
     fireEvent.click(screen.getByRole('button', { name: '새 평가 자료 만들기' }))
-    expect(screen.getByText('‘필수’ 항목은 평가 자료를 등록할 때 입력해 주세요. 임시 저장에는 자료 이름만 필요합니다.')).toBeTruthy()
+    expect(screen.queryByText('‘필수’ 항목은 평가 자료를 등록할 때 입력해 주세요. 임시 저장에는 자료 이름만 필요합니다.')).toBeNull()
 
     for (const name of ['자료 이름 · 필수', '공고 1 제목 · 필수', '공고 1 내용 1 · 필수']) {
       const input = screen.getByRole('textbox', { name })

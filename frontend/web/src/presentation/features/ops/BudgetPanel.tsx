@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router'
 import { getBudgetReservations, getRunBudget, OpsApiError, type BudgetBreakdown, type BudgetPage, type RunBudget } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
@@ -7,7 +7,6 @@ import { BudgetLimitsForm } from './BudgetLimitsForm'
 import { DailyBudgetPanel } from './DailyBudgetPanel'
 import { DailyBudgetLimitsForm } from './DailyBudgetLimitsForm'
 import { displayBudgetChangeReason } from './budgetChangeReason'
-import { EvaluationHelp } from './EvaluationHelp'
 import { MonitoringHelp } from './MonitoringHelp'
 
 const date = (value: string) => new Date(value).toLocaleString('ko-KR')
@@ -73,6 +72,9 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
   const [refresh, setRefresh] = useState(0)
   const [showUnaccounted, setShowUnaccounted] = useState(false)
   const [showUsageDetails, setShowUsageDetails] = useState(false)
+  const [usageTab, setUsageTab] = useState<'summary' | 'breakdown'>('summary')
+  const usageTabId = useId()
+  const usageTabRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [saved, setSaved] = useState('')
   const expiry = useRef(onExpired); expiry.current = onExpired
   useEffect(() => {
@@ -97,17 +99,31 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
     return () => { controller.abort(); clearTimeout(timer) }
   }, [page, refresh, refreshKey])
   const summary = data?.summary
+  const moveUsageTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : ['ArrowLeft', 'ArrowRight'].includes(event.key) ? 1 - index : null
+    if (next === null) return
+    event.preventDefault()
+    setUsageTab(next === 0 ? 'summary' : 'breakdown')
+    usageTabRefs.current[next]?.focus()
+  }
   return <section id="evaluation-budget" tabIndex={-1} className={styles.card} aria-label="평가 예산">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="sr-only">평가 예산</h2><button type="button" className={styles.cardTextLink} onClick={() => setRefresh((value) => value + 1)}>예산 새로고침</button></div>
-    <section aria-label="예산 설정 순서" className="rounded-2xl bg-brand-soft p-4 sm:p-6">
+    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="sr-only">평가 예산</h2>{data && <button type="button" className={styles.cardTextLink} onClick={() => setRefresh((value) => value + 1)}>예산 새로고침</button>}</div>
+    {!data && !error && <div role="status" className="rounded-2xl border border-line bg-surface-muted p-6 text-sm text-ink-muted">예산 정보를 불러오고 있습니다.</div>}
+    {!data && error && <div role="alert" className="space-y-3 rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
+      <p className="font-semibold">예산 정보를 불러오지 못했습니다.</p>
+      <p>{error}</p>
+      <button type="button" className={styles.secondaryButton} onClick={() => setRefresh((value) => value + 1)}>다시 시도</button>
+    </div>}
+    {data && error && <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800"><p className="font-semibold">최신 예산 정보를 불러오지 못했습니다.</p><p className="mt-1">{error} 아래에는 마지막 조회 기록을 표시하며, 다시 확인할 때까지 한도를 변경할 수 없습니다.</p></div>}
+    {data && <section aria-label="예산 설정 순서" className="rounded-2xl bg-brand-soft p-4 sm:p-6">
       <div className="flex items-center gap-2">
         <h3 className="text-base font-bold text-ink">AI 평가 사용 한도</h3>
         <details className="relative">
-          <summary aria-label="AI 평가 사용 한도 도움말" className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-line bg-white text-xs font-bold text-ink focus-visible:outline-2 focus-visible:outline-brand-primary">?</summary>
+          <summary aria-label="AI 평가 사용 한도 도움말" className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-brand-primary bg-white text-xs font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">?</summary>
           <p className="absolute left-0 top-9 z-10 w-72 max-w-[calc(100vw-4rem)] rounded-xl border border-line bg-white p-4 text-sm leading-6 text-ink-muted shadow-lg">전체 한도는 날짜가 바뀌어도 유지됩니다. 하루 한도를 사용하면 전체와 하루 한도를 모두 충족해야 평가할 수 있습니다. 정기 평가에는 전체 입력 한도와 하루 한도가 모두 필요합니다. 금액 한도는 아닙니다. 남은 한도에서는 진행 중인 평가의 예약량을 제외하며, 미완료 예약은 다음 날로 이월될 수 있습니다.</p>
         </details>
       </div>
-      {(!operatorId || error || !data || summary?.state === 'inconsistent' || !summary?.limits_revision) && <p className="mt-4 text-sm font-semibold text-brand-primary">{!operatorId ? '관리자에게 설정을 요청하세요.' : error ? '현재 상태를 확인하지 못했습니다. 예산을 새로고침해 주세요.' : !data ? '현재 상태를 확인하고 있습니다.' : summary?.state === 'inconsistent' ? '사용 기록이 맞지 않아 설정을 변경할 수 없습니다.' : '현재 서버에서 설정을 변경할 수 없습니다. 관리자에게 확인해 주세요.'}</p>}
+      {(!operatorId || summary?.state === 'inconsistent' || !summary?.limits_revision) && <p className="mt-4 text-sm font-semibold text-brand-primary">{!operatorId ? '관리자에게 설정을 요청하세요.' : summary?.state === 'inconsistent' ? '사용 기록이 맞지 않아 설정을 변경할 수 없습니다.' : '현재 서버에서 설정을 변경할 수 없습니다. 관리자에게 확인해 주세요.'}</p>}
       {data && summary && <div className="mt-4 grid gap-4">
         <section className="space-y-4 rounded-xl border border-line bg-white p-4 sm:p-5" aria-label="전체 사용 한도">
           <h3 className="text-base font-bold text-ink">전체 사용 한도</h3>
@@ -133,10 +149,16 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
               </dl>
             </section>
           </>}
-          {operatorId && <BudgetLimitsForm summary={summary} owner={operatorId} onExpired={onExpired} onSaved={() => { setSaved('누적 한도 변경 이력을 저장했습니다.'); setRefresh((value) => value + 1); onBudgetChanged?.() }} />}
+          {operatorId && <fieldset disabled={Boolean(error)}><BudgetLimitsForm summary={summary} owner={operatorId} onExpired={onExpired} onSaved={() => { setSaved('누적 한도 변경 이력을 저장했습니다.'); setRefresh((value) => value + 1); onBudgetChanged?.() }} /></fieldset>}
         </section>
         <section aria-label="하루 예산 요약" className="space-y-4 rounded-xl border border-line bg-white p-4 sm:p-5">
-          <EvaluationHelp modal label="하루 평가 한도" title={<h3 className="text-base font-bold text-ink">하루 평가 한도</h3>}><p>서울 시간 자정부터 다음 날 자정까지 적용됩니다. 정리되지 않은 이전 예약은 다음 날 한도에 포함될 수 있습니다.</p></EvaluationHelp>
+          <div className="flex items-center gap-2">
+            <h3 className="text-base font-bold text-ink">하루 평가 한도</h3>
+            <details className="relative">
+              <summary aria-label="하루 평가 한도 도움말" className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-brand-primary bg-white text-xs font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">?</summary>
+              <p className="absolute left-0 top-9 z-10 w-72 max-w-[calc(100vw-4rem)] rounded-xl border border-line bg-white p-4 text-sm leading-6 text-ink-muted shadow-lg">서울 시간 자정부터 다음 날 자정까지 적용됩니다. 정리되지 않은 이전 예약은 다음 날 한도에 포함될 수 있습니다.</p>
+            </details>
+          </div>
           {!summary.daily ? <p className="text-sm">일별 예산 정보를 확인할 수 없습니다.</p>
             : summary.daily.state === 'disabled' ? <p className="text-sm">하루 한도 미설정 · 정기 평가에 필요</p>
             : summary.daily.state === 'unknown' ? <p role="alert" className="text-sm text-red-700">일별 사용량 미확인 · 신규 예약이 차단됩니다.</p>
@@ -151,7 +173,7 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
             ] as const).map(([label, remaining, limit, unit]) => <div key={label} className="min-w-0 rounded-lg bg-surface-muted px-3 py-3"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 break-words text-base font-bold text-ink">{remaining == null ? '확인할 수 없음' : `${count(remaining)}${unit}`}</dd><dd className="mt-1 text-xs text-ink-muted">한도 {count(limit)}{unit}</dd></div>)}</dl>
           </section>}
           {operatorId && !summary.limits && <p className="text-sm text-ink-muted">하루 한도를 설정하려면 먼저 전체 한도를 설정해 주세요.</p>}
-          {operatorId && summary.limits && <DailyBudgetLimitsForm daily={summary.daily} owner={operatorId} onExpired={onExpired} onSaved={() => { setSaved('일별 정책 변경 이력을 저장했습니다.'); setRefresh((value) => value + 1); onBudgetChanged?.() }} />}
+          {operatorId && summary.limits && <fieldset disabled={Boolean(error)}><DailyBudgetLimitsForm daily={summary.daily} owner={operatorId} onExpired={onExpired} onSaved={() => { setSaved('일별 정책 변경 이력을 저장했습니다.'); setRefresh((value) => value + 1); onBudgetChanged?.() }} /></fieldset>}
           {summary.daily && (summary.daily.state !== 'disabled' || summary.daily.recent_changes.length > 0) && <details><summary className="min-h-10 cursor-pointer py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-brand-primary">일별 예산 상세 보기</summary><DailyBudgetPanel value={summary.daily} hideSummary /></details>}
         </section>
         <section aria-label="사용·변경 내역" className="space-y-4 rounded-xl border border-line bg-white p-4 sm:p-5">
@@ -159,18 +181,45 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
           <details open={showUsageDetails} className="rounded-xl bg-surface-muted px-4 text-sm">
             <summary onClick={(event) => { event.preventDefault(); setShowUsageDetails((value) => !value) }} className="min-h-11 cursor-pointer py-3 font-semibold focus-visible:outline-2 focus-visible:outline-brand-primary">사용·예약 내역</summary>
             <div className="grid gap-4 pb-4">
-              <div>
-                <p className="font-semibold">사용·예약 합계</p>
-                <p className="mt-1 text-xs text-ink-muted">확인된 사용량과 아직 정리되지 않은 예약을 합친 값입니다. 실제 청구 금액은 아닙니다.</p>
-                {summary.allocated && summary.state !== 'inconsistent' ? <dl className="mt-3 grid gap-2 sm:grid-cols-3">{[
-                  ['AI 요청', `${count(summary.allocated.calls)}회`],
-                  ['AI에 보내는 내용', inputCount(summary.allocated.input_tokens)],
-                  ['AI 답변', `${count(summary.allocated.output_tokens)}토큰`],
-                ].map(([label, amount]) => <div key={label} className="rounded-lg bg-white p-3"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 break-words font-semibold">{amount}</dd></div>)}</dl> : <p role="alert" className="mt-2 text-amber-800">사용·예약 합계를 확인할 수 없습니다.</p>}
-                {Boolean(summary.breakdown?.unknown_calls) && <p role="alert" className="mt-2 text-amber-800">사용량을 확인하지 못한 호출이 {count(summary.breakdown!.unknown_calls)}회 있습니다. 확인될 때까지 해당 예약량이 한도에 포함됩니다.</p>}
+              <div className="grid gap-3">
+                <div role="tablist" aria-label="사용·예약 내역 보기" aria-orientation="horizontal" className="grid grid-cols-2 gap-1 rounded-xl bg-white p-1">
+                  {(['사용·예약 합계', '누적 예산 상세 내역'] as const).map((label, index) => {
+                    const selected = usageTab === (index === 0 ? 'summary' : 'breakdown')
+                    return <button key={label} ref={(node) => { usageTabRefs.current[index] = node }} type="button" role="tab" id={`${usageTabId}-tab-${index}`} aria-controls={`${usageTabId}-panel-${index}`} aria-selected={selected} tabIndex={selected ? 0 : -1} onClick={() => setUsageTab(index === 0 ? 'summary' : 'breakdown')} onKeyDown={(event) => moveUsageTab(event, index)} className={`min-h-11 min-w-0 rounded-lg px-2 py-2 text-center text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary ${selected ? 'bg-brand-soft text-brand-primary' : 'text-ink-muted hover:bg-surface-muted hover:text-ink'}`}>{label}</button>
+                  })}
+                </div>
+                <div role="tabpanel" id={`${usageTabId}-panel-0`} aria-labelledby={`${usageTabId}-tab-0`} hidden={usageTab !== 'summary'} tabIndex={0}>
+                  {usageTab === 'summary' && <section aria-label="사용·예약 합계">
+                    <MonitoringHelp compact label="사용·예약 합계" title={<h4 className="font-semibold">사용·예약 합계</h4>}>
+                      <p>확인된 사용량과 아직 정리되지 않은 예약을 합친 값입니다. 실제 청구 금액은 아닙니다.</p>
+                    </MonitoringHelp>
+                    {summary.allocated && summary.state !== 'inconsistent' ? <dl className="grid gap-2 sm:grid-cols-3">{[
+                      ['AI 요청', `${count(summary.allocated.calls)}회`],
+                      ['AI에 보내는 내용', inputCount(summary.allocated.input_tokens)],
+                      ['AI 답변', `${count(summary.allocated.output_tokens)}토큰`],
+                    ].map(([label, amount]) => <div key={label} className="rounded-lg bg-white p-3"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 break-words font-semibold">{amount}</dd></div>)}</dl> : <p role="alert" className="mt-2 text-amber-800">사용·예약 합계를 확인할 수 없습니다.</p>}
+                    {Boolean(summary.breakdown?.unknown_calls) && <p role="alert" className="mt-2 text-amber-800">사용량을 확인하지 못한 호출이 {count(summary.breakdown!.unknown_calls)}회 있습니다. 확인될 때까지 해당 예약량이 한도에 포함됩니다.</p>}
+                  </section>}
+                </div>
+                <div role="tabpanel" id={`${usageTabId}-panel-1`} aria-labelledby={`${usageTabId}-tab-1`} hidden={usageTab !== 'breakdown'} tabIndex={0}>
+                {usageTab === 'breakdown' && <>
+                <MonitoringHelp compact label="누적 예산 상세 내역" title={<h4 className="font-semibold">누적 예산 상세 내역</h4>}>
+                  <p>전체 평가 한도에 반영된 양을 실제 확인된 사용량, 예약 및 확인 대기로 나눠 보여줍니다. 실제 청구 금액은 아닙니다.</p>
+                  <p className="mt-2">예를 들어 출력 토큰 3,000개가 한도에 반영됐다면, 1,000개는 확인된 사용량이고 2,000개는 평가를 위해 예약된 양일 수 있습니다.</p>
+                  <ul className="mt-2 list-disc space-y-1 pl-5">
+                    <li><strong>확정 사용량:</strong> AI 응답 기록에서 사용한 것으로 확인된 양</li>
+                    <li><strong>과거 저장 응답 반영:</strong> 이전 평가의 저장된 응답을 확인해 한도에 반영한 양</li>
+                    <li><strong>승인 후 사용량 미확인:</strong> 승인된 요청의 전송 여부나 사용량을 확인하지 못해 남겨둔 양</li>
+                    <li><strong>아직 승인하지 않은 예약:</strong> 평가를 위해 확보했지만 개별 AI 요청은 승인되지 않은 양</li>
+                    <li><strong>종료 전 반환 대기:</strong> 정산 후 남았지만 평가 예약을 정리할 때까지 한도에 포함되는 양</li>
+                  </ul>
+                  <p className="mt-2">AI 요청 횟수와 입력·출력 토큰으로 표시합니다. 호출별 토큰 확보 방식에서는 확인된 사용량을 정산할 때 남은 토큰을 바로 돌려놓습니다.</p>
+                </MonitoringHelp>
+                {summary.breakdown ? <OverviewBreakdown value={summary.breakdown} /> : <p className="text-ink-muted">상세 내역을 확인할 수 없습니다.</p>}
+                </>}
+                </div>
               </div>
               {Boolean(summary.legacy_accounted_run_count) && <details><summary className="min-h-10 cursor-pointer py-2 font-semibold focus-visible:outline-2 focus-visible:outline-brand-primary">이전 평가 {count(summary.legacy_accounted_run_count!)}건의 사용량 반영</summary><p className="pb-2 text-xs leading-5 text-ink-muted">과거에 실행했지만 예산에 기록되지 않았던 평가입니다. 저장된 답변에서 확인한 사용량을 현재 한도에 합산했습니다. AI를 다시 호출하거나 실제 청구 금액을 확인한 것은 아닙니다.</p></details>}
-              {summary.breakdown && <details><summary className="min-h-11 cursor-pointer py-3 font-semibold focus-visible:outline-2 focus-visible:outline-brand-primary">누적 예산 상세 내역</summary><div className="pb-2"><OverviewBreakdown value={summary.breakdown} /></div></details>}
               <section aria-label="평가별 내역">
                 <h4 className="text-sm font-semibold">평가별 내역 · {count(data.count)}건</h4>
                 {!data.results.length ? <p className="py-3 text-sm">예약 기록이 없습니다.</p> : <div className="overflow-x-auto"><table className="mt-3 w-full text-left text-sm">
@@ -208,10 +257,8 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
           </details>
         </section>
       </div>}
-    </section>
-    {error && <p role="alert" className="text-sm text-red-700">{error} 표시된 값이 있으면 마지막 조회 기록입니다.</p>}
+    </section>}
     {saved && <p role="status">{saved}</p>}
-    {!data && !error && <p role="status">예산 장부를 불러오고 있습니다.</p>}
     {data && summary && <>
       {(summary.input_state === 'legacy_unknown' || summary.legacy_live_run_count > 0 || showUnaccounted) && <section aria-label="이전 평가 확인" className="grid gap-3 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-800">
         <div><h3 className="font-bold">이전 평가의 사용량을 확인해 주세요</h3>
@@ -220,7 +267,7 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
           {summary.legacy_live_run_count > 0 && <p className="mt-1">아래에서 기록을 확인해 주세요. 필요한 정보가 없으면 자동으로 반영할 수 없습니다.</p>}
         </div>
         {(summary.legacy_live_run_count > 0 || showUnaccounted) && <button type="button" id="budget-unaccounted" className={`${styles.secondaryButton} justify-self-start`} aria-expanded={showUnaccounted} onClick={() => setShowUnaccounted((value) => !value)}>{showUnaccounted ? '이전 평가 기록 닫기' : '이전 평가 기록 확인하기'}</button>}
-        {showUnaccounted && <UnaccountedRunsPanel onExpired={onExpired} refreshKey={refreshKey + refresh} operatorId={operatorId} onApplied={() => { setSaved('검토한 과거 사용량을 장부에 반영했습니다.'); setRefresh((value) => value + 1); onBudgetChanged?.() }} />}
+        {showUnaccounted && <fieldset disabled={Boolean(error)}><UnaccountedRunsPanel onExpired={onExpired} refreshKey={refreshKey + refresh} operatorId={operatorId} onApplied={() => { setSaved('검토한 과거 사용량을 장부에 반영했습니다.'); setRefresh((value) => value + 1); onBudgetChanged?.() }} /></fieldset>}
       </section>}
     </>}
   </section>
@@ -309,13 +356,16 @@ export function RunBudgetPanel({ runId, onExpired, refreshKey }: { runId: string
         <details className={detailClass}><summary className={summaryClass}><span>이번 평가의 한도 내역</span>{disclosureState}</summary><div className="grid gap-4 border-t border-line p-4">
           <p className="text-sm leading-6">사용량은 기록에서 확인한 양이에요. 확보한 양은 이 평가를 위해 한도에서 미리 잡아 둔 양이에요. 토큰은 AI가 처리한 내용의 양을 나타내는 단위예요.</p>
           <p className="text-sm leading-6">한도에 반영된 전체는 실제 사용량이나 전체에서 남은 한도, 청구 금액을 뜻하지 않아요.</p>
-          <section aria-label="처음 확보한 최대량" className="grid gap-3 rounded-lg bg-surface-muted p-3 text-sm">
-            <h4 className="font-semibold">처음 확보한 최대량</h4>
+          <section aria-label={data.reservation.incremental_tokens ? '호출별 예산 확보' : '처음 확보한 최대량'} className="grid gap-3 rounded-lg bg-surface-muted p-3 text-sm">
+            <h4 className="font-semibold">{data.reservation.incremental_tokens ? '호출별 예산 확보' : '처음 확보한 최대량'}</h4>
+            {data.reservation.incremental_tokens && <p className="text-ink-muted">AI 요청 {count(data.reservation.max_calls)}회를 먼저 확보하고, 입력과 출력 토큰은 각 호출 직전에 확보해요.</p>}
+            {!data.reservation.incremental_tokens && <>
             <dl className="grid grid-cols-3 gap-2">{([
               ['AI 요청', `${count(data.reservation.max_calls)}회`],
               ['AI에 보내는 양', data.reservation.reserved_input_tokens == null ? '기록 없음' : inputCount(data.reservation.reserved_input_tokens)],
               ['AI가 만드는 양', data.reservation.reserved_output_tokens == null ? '기록 없음' : `${count(data.reservation.reserved_output_tokens)}토큰`],
             ] as [string, string][]).map(([label, amount]) => <div key={label} className="min-w-0"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 font-semibold [overflow-wrap:anywhere]">{amount}</dd></div>)}</dl>
+            </>}
           </section>
           <p className="text-sm">한도 정리: {data.reservation.closed_at ? `완료 · ${date(data.reservation.closed_at)}` : '아직 정리 전'} · 평가 종료 여부와는 별개예요.</p>
           <details className="text-sm"><summary className="cursor-pointer font-semibold">한 번에 보내는 양의 한도 보기</summary><p className="mt-2">요청별로 정한 입력 한도 중 가장 큰 값: {data.reservation.max_input_tokens == null ? '기록 없음' : inputCount(data.reservation.max_input_tokens)}</p></details>

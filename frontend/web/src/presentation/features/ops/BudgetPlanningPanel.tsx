@@ -63,14 +63,16 @@ export function BudgetPlanningPanel({ summary, revision, onApply, onContinueManu
           return
         }
         setResult({ ...response, required }); current.onResultChange(required)
-        const allocated = current.summary.allocated
-        const firstSetup = current.summary.state === 'unconfigured' && !allocated
-        const inputAvailable = (current.summary.input_state === 'enforced' || current.summary.input_state === 'unconfigured') && (allocated?.input_tokens != null || firstSetup && current.summary.input_state === 'unconfigured' && current.summary.legacy_live_run_count === 0)
-        const canApply = (firstSetup || current.summary.state === 'consistent' && allocated)
-          && Number.isSafeInteger((allocated?.calls ?? 0) + required.calls)
-          && Number.isSafeInteger((allocated?.output_tokens ?? 0) + required.output_tokens)
-          && (!inputAvailable || Number.isSafeInteger((allocated?.input_tokens ?? 0) + required.input_tokens))
-        if (canApply) current.onApply(required)
+        if (!response.incremental_tokens) {
+          const allocated = current.summary.allocated
+          const firstSetup = current.summary.state === 'unconfigured' && !allocated
+          const inputAvailable = (current.summary.input_state === 'enforced' || current.summary.input_state === 'unconfigured') && (allocated?.input_tokens != null || firstSetup && current.summary.input_state === 'unconfigured' && current.summary.legacy_live_run_count === 0)
+          const canApply = (firstSetup || current.summary.state === 'consistent' && allocated)
+            && Number.isSafeInteger((allocated?.calls ?? 0) + required.calls)
+            && Number.isSafeInteger((allocated?.output_tokens ?? 0) + required.output_tokens)
+            && (!inputAvailable || Number.isSafeInteger((allocated?.input_tokens ?? 0) + required.input_tokens))
+          if (canApply) current.onApply(required)
+        }
       }
     } catch (reason) {
       if (controller.signal.aborted) return
@@ -89,7 +91,7 @@ export function BudgetPlanningPanel({ summary, revision, onApply, onContinueManu
     && Number.isSafeInteger((allocated?.output_tokens ?? 0) + result.required.output_tokens) && inputSafe)
   const inputKnown = inputAvailable && inputSafe
   return <section aria-label="평가 필요량 확인" className="grid gap-5 rounded-xl border border-line bg-white p-4 text-sm sm:p-5">
-    <div className="space-y-1"><h3 className="text-lg font-bold text-ink">1. 어떤 평가를 할지 고르세요</h3><p className="leading-6 text-ink-muted">자료와 횟수를 선택하면 평가에 필요한 최대 사용량을 계산합니다.</p><p className="text-xs text-ink-muted">확인만 할 때는 AI가 실행되지 않고 비용도 발생하지 않습니다.</p></div>
+    <div className="space-y-1"><h3 className="text-lg font-bold text-ink">1. 어떤 평가를 할지 고르세요</h3><p className="leading-6 text-ink-muted">자료와 횟수를 선택하면 평가 계획의 최대 가능량을 확인합니다.</p><p className="text-xs text-ink-muted">확인만 할 때는 AI가 실행되지 않고 비용도 발생하지 않습니다.</p></div>
     <>
       {loading ? <p role="status">평가 자료를 불러오고 있습니다.</p> : <>
         {error && <p role="alert" className="text-red-700">{error}</p>}
@@ -105,20 +107,20 @@ export function BudgetPlanningPanel({ summary, revision, onApply, onContinueManu
         </>}
       </>}
       {result && <div className="grid gap-4 rounded-xl bg-surface-muted p-4" aria-live="polite">
-        <div><p className="font-semibold text-ink">이번 평가에 필요한 최대 양</p><p className="mt-1 text-xs text-ink-muted">선택한 자료로 평가를 {runs.toLocaleString('ko-KR')}회 실행할 때 필요한 최대량입니다.</p></div>
+        <div><p className="font-semibold text-ink">{result.incremental_tokens ? '이번 평가의 최대 가능량' : '이번 평가에 필요한 최대 양'}</p><p className="mt-1 text-xs text-ink-muted">선택한 자료로 평가를 {runs.toLocaleString('ko-KR')}회 실행할 때 계획상 사용할 수 있는 최대량입니다.</p></div>
         <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">{([
           ['AI 요청 횟수', `${result.required.calls.toLocaleString('ko-KR')}회`],
           ['AI에 보내는 내용', `${result.required.input_tokens.toLocaleString('ko-KR')}토큰`],
           ['AI 답변', `${result.required.output_tokens.toLocaleString('ko-KR')}토큰`],
         ] as const).map(([label, value]) => <div key={label} className="min-w-0 rounded-lg bg-white px-3 py-2"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 break-words font-semibold text-ink">{value}</dd></div>)}</dl>
-        <p className="text-ink-muted">미리 확보해야 하는 최대 양이며, 실제 사용량이나 예상 비용은 아닙니다.</p>
+        <p className="text-ink-muted">{result.incremental_tokens ? '수동 평가는 토큰 전체를 미리 확보할 필요가 없습니다. 각 호출 전에 해당 작업의 입력·출력 상한을 확보하고 실제 사용량을 확인하면 차액을 반환합니다. 실행 중 한도가 부족하면 평가가 중단될 수 있습니다. 정기 평가는 계획상 최대 한도를 확인합니다. 최대 가능량은 실제 사용량이나 예상 비용이 아닙니다.' : '미리 확보해야 하는 최대 양이며, 실제 사용량이나 예상 비용은 아닙니다.'}</p>
         {result.blockers.length > 0 && <details><summary className="cursor-pointer font-semibold">평가 전 확인할 사항 · {result.blockers.length}개</summary><ul className="mt-2 list-disc space-y-1 pl-5">{result.blockers.map((issue) => <li key={issue.code}>{issue.message}</li>)}</ul></details>}
         {result.warnings.length > 0 && <details><summary className="cursor-pointer font-semibold">주의 사항 · {result.warnings.length}개</summary><ul className="mt-2 list-disc space-y-1 pl-5">{result.warnings.map((issue) => <li key={issue.code}>{issue.message}</li>)}</ul></details>}
         {stale ? <p role="alert" className="text-amber-800">한도 설정이 변경되었습니다. 예산을 새로고침하고 다시 확인해 주세요.</p>
-          : !usable ? <p className="text-amber-800">지금까지 사용했거나 예약된 양을 계산할 수 없어 전체 허용량을 자동으로 정할 수 없습니다. 위 숫자는 이번 평가에만 필요한 양입니다. 다음 단계에서 전체 허용량을 직접 정해 주세요. {summary.legacy_live_run_count > 0 ? <> <a className="font-semibold underline" href="#budget-unaccounted">이전 평가 기록으로 이동</a> 후 기록 확인 버튼을 눌러 확인하세요.</> : '관련 사용 기록을 확인해 주세요.'}</p>
+          : !usable ? <p className="text-amber-800">지금까지 사용했거나 예약된 양을 계산할 수 없어 전체 허용량을 자동으로 정할 수 없습니다. 위 숫자는 이번 평가의 최대 가능량입니다. 다음 단계에서 전체 허용량을 직접 정해 주세요. {summary.legacy_live_run_count > 0 ? <> <a className="font-semibold underline" href="#budget-unaccounted">이전 평가 기록으로 이동</a> 후 기록 확인 버튼을 눌러 확인하세요.</> : '관련 사용 기록을 확인해 주세요.'}</p>
             : !safe ? <p className="text-amber-800">안전한 숫자 범위를 벗어나 자동 계산할 수 없습니다. 한도를 직접 입력해 주세요.</p>
-              : !inputKnown ? <p className="text-amber-800">입력 사용량을 확인할 수 없어 입력 토큰 한도는 자동으로 채우지 않습니다. 호출·출력만 계산합니다. {summary.legacy_live_run_count > 0 ? <> <a className="font-semibold underline" href="#budget-unaccounted">이전 평가 기록으로 이동</a> 후 기록 확인 버튼을 눌러 확인하세요.</> : '관련 사용 기록을 확인해 주세요.'}</p> : null}
-        {!stale && <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" className={safe ? styles.secondaryButton : styles.primaryButton} onClick={onContinueManually}>확인한 양을 보고 직접 입력</button>{safe && <button type="button" className={styles.primaryButton} onClick={() => onApply(result.required)}>계산한 값으로 입력하고 계속</button>}</div>}
+              : !inputKnown ? <p className="text-amber-800">입력 사용량을 확인할 수 없어 최대 가능량으로 입력해도 입력 한도는 계산하지 않습니다. {summary.legacy_live_run_count > 0 ? <> <a className="font-semibold underline" href="#budget-unaccounted">이전 평가 기록으로 이동</a> 후 기록 확인 버튼을 눌러 확인하세요.</> : '관련 사용 기록을 확인해 주세요.'}</p> : null}
+        {!stale && <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{safe && <button type="button" className={result.incremental_tokens ? styles.secondaryButton : styles.primaryButton} onClick={() => onApply(result.required)}>{result.incremental_tokens ? '최대 가능량으로 입력하고 계속' : '계산한 값으로 입력하고 계속'}</button>}<button type="button" className={result.incremental_tokens || !safe ? styles.primaryButton : styles.secondaryButton} onClick={onContinueManually}>{result.incremental_tokens ? '한도 직접 입력' : '확인한 양을 보고 직접 입력'}</button></div>}
       </div>}
     </>
   </section>

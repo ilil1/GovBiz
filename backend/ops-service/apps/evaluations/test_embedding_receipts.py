@@ -155,6 +155,41 @@ class EmbeddingReceiptTests(ArtifactServerMixin, TransactionTestCase):
                 apply=True,
             )
 
+    @override_settings(LLMOPS_INCREMENTAL_BUDGET_ENABLED=True)
+    def test_incremental_receipt_checks_plan_cap_and_counted_input_separately(self):
+        run, path = self.unknown_run("req_incremental_embedding")
+        reservation = run.budget_reservation
+        call = reservation.calls.get(sequence=0)
+        self.assertTrue(reservation.incremental_tokens)
+        self.assertEqual((call.counted_input_tokens, call.max_input_tokens), (100, 500))
+        raw = path.read_bytes()
+        payload = json.loads(raw)["payload"]
+        self.assertEqual(payload["max_input_tokens"], 500)
+        request = {
+            **self.request,
+            "request_id": uuid4(),
+            "run_id": run.pk,
+            "evidence_sha256": hashlib.sha256(raw).hexdigest(),
+        }
+
+        # A correctly signed receipt still cannot replace the pinned plan limit.
+        changed = signed({**payload, "max_input_tokens": 100})
+        path.write_bytes(changed)
+        with self.assertRaises(CorrectionUnavailable):
+            correct_usage(**{**request, "evidence_sha256": hashlib.sha256(changed).hexdigest()})
+        path.write_bytes(raw)
+        call.counted_input_tokens = 501
+        call.save(update_fields=["counted_input_tokens"])
+        with self.assertRaises(CorrectionUnavailable):
+            correct_usage(**request)
+        call.counted_input_tokens = 100
+        call.save(update_fields=["counted_input_tokens"])
+        result = correct_usage(**request, apply=True)
+        self.assertEqual(result["input_tokens"], 100)
+        self.assertEqual(result["provider_request_id"], "req_incremental_embedding")
+        self.budget.refresh_from_db()
+        self.assertEqual(budget_summary(self.budget)["state"], "consistent")
+
     def amounts(self):
         self.budget.refresh_from_db()
         return (

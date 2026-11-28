@@ -493,6 +493,8 @@ class EvaluationBudgetReservation(models.Model):
     max_input_tokens = models.PositiveIntegerField(null=True)
     reserved_input_tokens = models.PositiveBigIntegerField(null=True)
     reserved_output_tokens = models.PositiveBigIntegerField(null=True)
+    # 신규 명세는 호출 직전에 해당 작업의 입력·출력 상한을 단계적으로 예약한다.
+    incremental_tokens = models.BooleanField(default=False)
     worker_id = models.UUIDField(null=True)
     closed_at = models.DateTimeField(null=True)
     # 일별 접수 검사와 같은 시각을 저장한다. 자정 경계에서 날짜가 달라지지 않는다.

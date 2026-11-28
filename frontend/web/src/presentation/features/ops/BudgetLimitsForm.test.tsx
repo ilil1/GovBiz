@@ -41,7 +41,7 @@ const catalog = { datasets: [{
 }] }
 const required = { calls: 6, input_tokens: 100, output_tokens: 50 }
 const readiness = { as_of: at, dataset_id: 'fixed', execution_profile: profile,
-  evaluation_scope: 'fixed-answer-context-only', model: 'test-model', state: 'blocked',
+  evaluation_scope: 'fixed-answer-context-only', model: 'test-model', state: 'blocked', incremental_tokens: true,
   required, remaining: null, blockers: [{ code: 'BUDGET_UNCONFIGURED', message: '누적 한도를 설정하세요.' }], warnings: [],
 }
 const setupPlanning = (budget: BudgetSummary = summary) => {
@@ -62,7 +62,9 @@ const inspectNeeds = async () => {
   fireEvent.change(dataset, { target: { value: 'fixed' } })
   fireEvent.change(screen.getByRole('combobox', { name: '평가 모델 선택' }), { target: { value: 'test-model' } })
   fireEvent.click(screen.getByRole('button', { name: '필요량 확인' }))
-  await screen.findByText('이번 평가에 필요한 최대 양')
+  await screen.findByText('이번 평가의 최대 가능량')
+  expect(screen.queryByRole('heading', { name: '2. 얼마나 사용할지 정하기' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '최대 가능량으로 입력하고 계속' }))
 }
 
 const expectChange = (name: string, before: string, remaining: string, after: string, afterRemaining: string, message: string) => {
@@ -76,13 +78,42 @@ const expectChange = (name: string, before: string, remaining: string, after: st
 }
 
 describe('관리자 누적 한도 변경', () => {
+  it('호출별 예약이 비활성인 이전 서버에서는 기존 최대 예약량 자동 입력을 유지한다', async () => {
+    const data: BudgetSummary = { ...summary, state: 'consistent', input_state: 'enforced', legacy_live_run_count: 0,
+      limits: { calls: 100, input_tokens: 9000, output_tokens: 3000 },
+      allocated: { calls: 0, input_tokens: 0, output_tokens: 0 },
+      remaining: { calls: 100, input_tokens: 9000, output_tokens: 3000 } }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/evaluation-catalog') ? json(catalog)
+      : url.includes('/evaluations/live-readiness?') ? json({ ...readiness, incremental_tokens: false }) : json({ ...data, as_of: at })))
+    mount(vi.fn(), vi.fn(), data)
+    fireEvent.click(screen.getByRole('button', { name: '전체 한도 변경하기' }))
+    fireEvent.change(await screen.findByRole('combobox', { name: '평가 자료 선택' }), { target: { value: 'fixed' } })
+    fireEvent.click(screen.getByRole('button', { name: '필요량 확인' }))
+    expect(await screen.findByLabelText('AI 답변 확보량 (출력 토큰)')).toHaveProperty('value', '50')
+    expect(screen.getByLabelText('AI에 보내는 내용 확보량 (입력 토큰)')).toHaveProperty('value', '100')
+  })
+  it('최대 가능량을 확인해도 토큰 한도를 자동으로 채우지 않는다', async () => {
+    const data: BudgetSummary = { ...summary, state: 'consistent', input_state: 'enforced', legacy_live_run_count: 0,
+      limits: { calls: 100, input_tokens: 9000, output_tokens: 3000 },
+      allocated: { calls: 0, input_tokens: 0, output_tokens: 0 },
+      remaining: { calls: 100, input_tokens: 9000, output_tokens: 3000 } }
+    setupPlanning(data); mount(vi.fn(), vi.fn(), data)
+    fireEvent.click(screen.getByRole('button', { name: '전체 한도 변경하기' }))
+    fireEvent.change(await screen.findByRole('combobox', { name: '평가 자료 선택' }), { target: { value: 'fixed' } })
+    fireEvent.click(screen.getByRole('button', { name: '필요량 확인' }))
+    expect(await screen.findByText('이번 평가의 최대 가능량')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: '2. 얼마나 사용할지 정하기' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '한도 직접 입력' }))
+    expect(screen.getByLabelText('AI에 보내는 내용 허용량 (입력 토큰)')).toHaveProperty('value', '9000')
+    expect(screen.getByLabelText('AI 답변 허용량 (출력 토큰)')).toHaveProperty('value', '3000')
+  })
   it('처음 설정과 기존 설정 변경을 구분해 안내한다', () => {
     const view = render(<BudgetLimitsForm summary={summary} owner={owner} onSaved={vi.fn()} onExpired={vi.fn()} />)
     expect(screen.getByRole('button', { name: '전체 한도 설정하기' })).toBeTruthy()
     view.rerender(<BudgetLimitsForm summary={{ ...summary, state: 'consistent', limits: { calls: 10, input_tokens: null, output_tokens: 100 } }} owner={owner} onSaved={vi.fn()} onExpired={vi.fn()} />)
     expect(screen.getByRole('button', { name: '전체 한도 변경하기' })).toBeTruthy()
   })
-  it('필요량을 확인하면 입력 단계로 이동하고 이전 단계로 돌아가도 입력을 보존한다', async () => {
+  it('최대 가능량 적용을 선택하면 입력 단계로 이동하고 이전 단계로 돌아가도 입력을 보존한다', async () => {
     setupPlanning()
     mount(vi.fn(), vi.fn(), { ...summary, input_state: 'legacy_unknown' })
     await inspectNeeds()
@@ -98,8 +129,8 @@ describe('관리자 누적 한도 변경', () => {
     fireEvent.change(screen.getByLabelText('AI 요청 확보 횟수'), { target: { value: '9' } })
     fireEvent.click(screen.getByRole('button', { name: '이전: 필요한 양 확인' }))
     expect(screen.getByRole('combobox', { name: '평가 자료 선택' })).toHaveProperty('value', 'fixed')
-    expect(screen.getByText('이번 평가에 필요한 최대 양')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '계산한 값으로 입력하고 계속' }))
+    expect(screen.getByText('이번 평가의 최대 가능량')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '최대 가능량으로 입력하고 계속' }))
     expect(screen.getByLabelText('AI 요청 확보 횟수')).toHaveProperty('value', '9')
     expect(screen.queryByRole('button', { name: '확인한 한도 저장' })).toBeNull()
   })
@@ -293,7 +324,7 @@ describe('관리자 누적 한도 변경', () => {
     fireEvent.click(screen.getByRole('button', { name: '계산 지우기' }))
     const dataset = await screen.findByRole('combobox', { name: '평가 자료 선택' })
     expect(dataset).toHaveProperty('value', '')
-    expect(screen.queryByText('이번 평가에 필요한 최대 양')).toBeNull()
+    expect(screen.queryByText('이번 평가의 최대 가능량')).toBeNull()
     expect(screen.queryByText(/선택한 평가 최대/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '필요량 확인 없이 직접 입력' }))
     expect(screen.getByLabelText('AI 요청 허용 횟수')).toHaveProperty('value', '21')
@@ -407,7 +438,7 @@ describe('관리자 누적 한도 변경', () => {
       remaining: { calls: 1, input_tokens: null, output_tokens: 20 },
     })
     await inspectNeeds()
-    expect(screen.getByText(/이번 평가 최대 100토큰 · 기존 사용량을 확인할 수 없어 전체 한도를 자동 계산하지 않았습니다/)).toBeTruthy()
+    expect(screen.getByText(/이번 평가 입력 최대 가능량 100토큰 · 한도를 직접 입력해 주세요/)).toBeTruthy()
     expect(screen.queryByText(/반영된 사용·예약 0토큰 \+ 이번 평가 최대 100토큰/)).toBeNull()
     expect(screen.getByLabelText('AI에 보내는 내용 허용량 (입력 토큰)')).toHaveProperty('value', '')
   })
@@ -419,6 +450,7 @@ describe('관리자 누적 한도 변경', () => {
     fireEvent.change(await screen.findByRole('combobox', { name: '평가 자료 선택' }), { target: { value: 'fixed' } })
     fireEvent.change(screen.getByLabelText('평가할 횟수'), { target: { value: '3' } })
     fireEvent.click(screen.getByRole('button', { name: '필요량 확인' }))
+    fireEvent.click(await screen.findByRole('button', { name: '최대 가능량으로 입력하고 계속' }))
     expect(await screen.findByLabelText('AI 요청 확보 횟수')).toHaveProperty('value', '18')
     expect(screen.getByLabelText('AI 답변 확보량 (출력 토큰)')).toHaveProperty('value', '150')
     expect(screen.getByLabelText('AI에 보내는 내용 허용량 (입력 토큰)')).toHaveProperty('value', '')
@@ -448,7 +480,7 @@ describe('관리자 누적 한도 변경', () => {
     fireEvent.change(screen.getByLabelText('평가할 횟수'), { target: { value: '2' } })
     await act(async () => { resolve(json(readiness)); await pending })
     expect(screen.queryByRole('heading', { name: '2. 얼마나 사용할지 정하기' })).toBeNull()
-    expect(screen.queryByText('이번 평가에 필요한 최대 양')).toBeNull()
+    expect(screen.queryByText('이번 평가의 최대 가능량')).toBeNull()
     expect(fetch.mock.calls).toHaveLength(2)
   })
 
@@ -527,7 +559,7 @@ describe('관리자 누적 한도 변경', () => {
     expect(screen.getByLabelText('AI 답변 확보량 (출력 토큰)')).toHaveProperty('value', '50')
     fireEvent.change(screen.getByLabelText('AI에 보내는 내용 확보량 (입력 토큰)'), { target: { value: '1400' } })
     fireEvent.click(screen.getByRole('button', { name: '이전: 필요한 양 확인' }))
-    fireEvent.click(screen.getByRole('button', { name: '계산한 값으로 입력하고 계속' }))
+    fireEvent.click(screen.getByRole('button', { name: '최대 가능량으로 입력하고 계속' }))
     expect(screen.getByLabelText('AI에 보내는 내용 확보량 (입력 토큰)')).toHaveProperty('value', '1400')
     expect(fetch.mock.calls).toHaveLength(2)
     expect(screen.queryByRole('button', { name: '확인한 한도 저장' })).toBeNull()
@@ -550,7 +582,7 @@ describe('관리자 누적 한도 변경', () => {
     fireEvent.click(screen.getByRole('button', { name: '이전: 필요한 양 확인' }))
     expect(screen.getByRole('combobox', { name: '평가 자료 선택' })).toHaveProperty('value', 'fixed')
     expect(screen.getByRole('combobox', { name: '평가 모델 선택' })).toHaveProperty('value', 'test-model')
-    expect(screen.getByText('이번 평가에 필요한 최대 양')).toBeTruthy()
+    expect(screen.getByText('이번 평가의 최대 가능량')).toBeTruthy()
     expect(fetch.mock.calls).toHaveLength(3)
     expect(fetch.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true)
   })
@@ -601,7 +633,7 @@ describe('관리자 누적 한도 변경', () => {
     fireEvent.click(screen.getByRole('button', { name: '필요량 확인' }))
     view.rerender(<BudgetLimitsForm summary={{ ...data, limits_revision: 'd'.repeat(64) }} owner={owner} onSaved={onSaved} onExpired={onExpired} />)
     await act(async () => { resolve(json(readiness)); await pending })
-    expect(screen.queryByRole('button', { name: '계산한 값으로 입력하고 계속' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '최대 가능량으로 입력하고 계속' })).toBeNull()
     expect(screen.getByRole('alert').textContent).toContain('한도 설정이 변경되었습니다')
     expect(screen.queryByRole('heading', { name: '2. 얼마나 사용할지 정하기' })).toBeNull()
     expect(onSaved).not.toHaveBeenCalled()
@@ -624,7 +656,7 @@ describe('관리자 누적 한도 변경', () => {
     fireEvent.click(screen.getByRole('button', { name: '필요량 확인' }))
     fireEvent.change(select, { target: { value: '' } })
     await act(async () => { resolve(json(readiness)); await pending })
-    expect(screen.queryByRole('button', { name: '계산한 값으로 입력하고 계속' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '최대 가능량으로 입력하고 계속' })).toBeNull()
     expect(screen.getByLabelText('AI 요청 허용 횟수')).toHaveProperty('value', '21')
     expect(fetch.mock.calls).toHaveLength(2)
   })
@@ -643,7 +675,7 @@ describe('관리자 누적 한도 변경', () => {
     const labels = ['AI 요청 확보 횟수', 'AI에 보내는 내용 확보량 (입력 토큰)', 'AI 답변 확보량 (출력 토큰)']
     const before = labels.map((name) => (screen.getByLabelText(name) as HTMLInputElement).value)
     fireEvent.click(screen.getByRole('button', { name: '이전: 필요한 양 확인' }))
-    fireEvent.click(screen.getByRole('button', { name: '계산한 값으로 입력하고 계속' }))
+    fireEvent.click(screen.getByRole('button', { name: '최대 가능량으로 입력하고 계속' }))
     expect(labels.map((name) => (screen.getByLabelText(name) as HTMLInputElement).value)).toEqual(before)
     expect(screen.getByRole('alert').textContent).toContain('0 이상의 안전한 정수')
     expect(fetch.mock.calls).toHaveLength(2)
@@ -656,7 +688,7 @@ describe('관리자 누적 한도 변경', () => {
     fireEvent.click(screen.getByRole('button', { name: '필요량 확인 없이 직접 입력' }))
     expect(screen.getByText(/현재 20회 할당 \+ 추가 6회 예약 = 호출 한도 26회/)).toBeTruthy()
     expect(screen.getByRole('textbox', { name: 'AI 요청 허용 횟수', description: /API 호출의 총횟수/ })).toHaveProperty('value', '')
-    expect(screen.getByRole('textbox', { name: 'AI 답변 허용량 (출력 토큰)', description: /최대 출력량을 합산/ })).toHaveProperty('value', '')
+    expect(screen.getByRole('textbox', { name: 'AI 답변 허용량 (출력 토큰)', description: /호출 전에 남은 한도를 확인/ })).toHaveProperty('value', '')
     expect(screen.getByRole('textbox', { name: 'AI에 보내는 내용 허용량 (입력 토큰)', description: /설정 후에는 해제할 수 없습니다.*숫자 0/ })).toHaveProperty('value', '')
     expect(screen.getByText('변경 이유 직접 적기 (선택)')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('AI 요청 허용 횟수'), { target: { value: '26' } })

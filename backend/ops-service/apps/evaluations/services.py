@@ -39,6 +39,10 @@ class RequestConflict(Exception):
     pass
 
 
+class BudgetPolicyChanged(Exception):
+    pass
+
+
 def submit_run(
     user,
     request_id,
@@ -51,6 +55,7 @@ def submit_run(
     baseline_version=None,
     execution_profile=None,
     schedule_occurrence_id=None,
+    incremental_tokens=None,
 ):
     config = live_config or {}
 
@@ -64,6 +69,13 @@ def submit_run(
             or run.live_config != config
             or run.baseline_version != baseline_version
             or run.execution_spec.get("profile_sha256") != execution_profile
+        ):
+            raise RequestConflict
+        if (
+            run.execution_mode == "live"
+            and incremental_tokens is not None
+            and hasattr(run, "budget_reservation")
+            and run.budget_reservation.incremental_tokens != incremental_tokens
         ):
             raise RequestConflict
 
@@ -133,6 +145,18 @@ def submit_run(
             check_request(existing)
             run, created = existing, False
         else:
+            if (
+                execution_mode == "live"
+                and occurrence is None
+                and (
+                    (incremental_tokens is None and settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED)
+                    or (
+                        incremental_tokens is not None
+                        and incremental_tokens != settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED
+                    )
+                )
+            ):
+                raise BudgetPolicyChanged
             validate_execution(
                 dataset_id, candidate_capture_id, reference_capture_id, execution_mode, config
             )
