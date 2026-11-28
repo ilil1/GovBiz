@@ -125,7 +125,7 @@ export async function checkBrowserLogin({ origin, email, password, expected }, p
         await history.getByRole('button', { name: '다음', exact: true }).click()
       }
       await history.locator(`a[href="/ops/evaluations/${id}"]`).click()
-      await page.getByRole('heading', { name: '평가 실행 상세', exact: true }).waitFor()
+      await page.getByRole('heading', { name: '평가 이력 상세', exact: true }).waitFor()
       await page.locator('summary').getByText('관리자용 기술 정보', { exact: true }).click()
       await page.locator('dd').getByText(id, { exact: true }).waitFor()
       await page.locator('dd').getByText(expected[id].execution_spec_sha256, { exact: true }).waitFor()
