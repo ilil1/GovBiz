@@ -747,6 +747,7 @@ describe('React LLMOps 운영 화면', () => {
     if (kind === 'limits') {
       fireEvent.click(await screen.findByRole('button', { name: '전체 한도 변경하기' }))
       fireEvent.click(screen.getByRole('button', { name: '필요량 확인 없이 직접 입력' }))
+      fireEvent.change(screen.getByLabelText('AI 요청 허용 횟수'), { target: { value: '13' } })
       fireEvent.change(screen.getByLabelText('한도 변경 사유'), { target: { value: '실행 준비 한도 검토' } })
       fireEvent.click(screen.getByRole('button', { name: '입력 내용 확인' }))
       fireEvent.click(screen.getByRole('button', { name: '확인한 한도 저장' }))

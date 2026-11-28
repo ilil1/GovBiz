@@ -10,6 +10,11 @@ from unittest.mock import patch
 import dev
 
 
+def runner_production_modules(package):
+    return sorted(module for module in package.rglob("*.py")
+                  if "tests" not in module.relative_to(package).parts)
+
+
 class DevTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -380,7 +385,7 @@ class DevTests(unittest.TestCase):
         rules = (root / "infrastructure/llmops/Dockerfile.runner.dockerignore").read_text()
         modules = []
         for package in packages:
-            found = sorted(package.rglob("*.py"))
+            found = runner_production_modules(package)
             self.assertTrue(found, f"The evaluation package must contain Python modules: {package}")
             modules.extend(found)
         for module in modules:
@@ -391,6 +396,36 @@ class DevTests(unittest.TestCase):
                 with self.subTest(path=relative):
                     self.assertTrue(
                         dev.included(relative, rules), relative + " is excluded from the runner context"
+                    )
+
+    def test_runner_module_guard_detects_missing_production_file(self):
+        package = self.root / "evaluation"
+        (package / "nested").mkdir(parents=True)
+        (package / "tests").mkdir()
+        for name in ("__init__.py", "nested/module.py", "tests/test_module.py"):
+            (package / name).write_text("# fixture\n")
+        modules = [module.relative_to(self.root).as_posix()
+                   for module in runner_production_modules(package)]
+        self.assertEqual(modules, ["evaluation/__init__.py", "evaluation/nested/module.py"])
+        rules = "**\n!evaluation/\n!evaluation/**\nevaluation/nested/module.py\n"
+        self.assertEqual([module for module in modules if not dev.included(module, rules)],
+                         ["evaluation/nested/module.py"])
+
+    def test_runner_build_context_excludes_evaluation_tests(self):
+        root = dev.REPOSITORY_ROOT
+        rules = (root / "infrastructure/llmops/Dockerfile.runner.dockerignore").read_text()
+        for package in (root / "pipelines/evals/support_program_evidence",
+                        root / "pipelines/flows/support_program_evidence"):
+            tests = sorted((package / "tests").rglob("*.py"))
+            self.assertTrue(tests, f"The evaluation package must contain tests: {package}")
+            for module in tests:
+                relative = module.relative_to(root).as_posix()
+                with self.subTest(path=relative):
+                    paths = (module, *module.parents)
+                    self.assertTrue(
+                        any(not dev.included(path.relative_to(root).as_posix(), rules)
+                            for path in paths if path != root and root in path.parents),
+                        relative + " is included in the runner context",
                     )
 
 
