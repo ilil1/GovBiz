@@ -5,6 +5,7 @@ import { workspacePageStyles as styles, workspaceTagClassName } from '../../shar
 import { QualityResultPanel } from './QualityReviewPanel'
 import { EvaluationReviewProgress } from './EvaluationReviewProgress'
 import { EvaluationHelp } from './EvaluationHelp'
+import { MonitoringHelp } from './MonitoringHelp'
 
 type ReviewPanel = 'answers' | 'overall'
 
@@ -176,7 +177,7 @@ export function EvaluationReviewPanel({ runId, onExpired, onChanged }: { runId: 
     {!data.can_approve && <p className="text-sm text-amber-800">승인하려면 모든 답변을 문제없음으로 저장해 주세요.</p>}
     {data.is_baseline && <p className="text-sm text-amber-800">새 검토를 저장하면 이 비교 기준이 해제돼요.</p>}
     <label className="grid gap-2 text-sm font-semibold">검토 의견<textarea rows={3} maxLength={3000} required className="w-full rounded-xl border border-line p-3 font-normal" value={comment} disabled={locked} onChange={(event) => setComment(event.target.value)} placeholder="전체 답변을 확인한 의견을 적어 주세요." /></label>
-    <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={confirmed} disabled={locked} onChange={(event) => setConfirmed(event.target.checked)} />모든 질문과 공고 내용, 답변을 확인했어요.</label>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="shrink-0" required checked={confirmed} disabled={locked} onChange={(event) => setConfirmed(event.target.checked)} />모든 질문과 공고 내용, 답변을 확인했어요.</label>
     <div className="flex flex-wrap items-center gap-3" role="group" aria-label="전체 검토 저장">
       <button className={`${styles.primaryButton} min-h-11 !text-sm`} disabled={locked || previousServerPolicy || hasDrafts || !data.can_approve || !confirmed || !comment.trim()} onClick={() => void mutate('APPROVED')}>검토 승인 저장</button>
       <button className={`${styles.secondaryButton} min-h-11 !text-sm`} disabled={locked || previousServerPolicy || hasDrafts || !confirmed || !comment.trim()} onClick={() => void mutate('CHANGES_REQUESTED')}>수정 필요 저장</button>
@@ -263,7 +264,10 @@ export function EvaluationReviewPanel({ runId, onExpired, onChanged }: { runId: 
             <details className="mt-4 border-t border-line pt-3"><summary className="cursor-pointer text-sm font-semibold">기존 기준 답변</summary><p className="my-2 text-xs text-ink-muted">이전 답변입니다. 공고 내용을 기준으로 판단하세요.</p><p className="whitespace-pre-wrap break-words text-sm leading-7">{item.reference_answer}</p></details>
           </section>
         </div>
-        <div className="grid gap-3 border-t border-line pt-4"><h4 className="font-bold">3. 답변이 맞는지 확인</h4>
+        <div className="grid gap-3 border-t border-line pt-4"><MonitoringHelp compact label="답변 확인 기준" title={<h4 className="font-bold">3. 답변이 맞는지 확인</h4>}>
+          <h5 className="mb-2 font-semibold">답변 확인 기준</h5>
+          {data.rubric.criteria.length ? <ul className="list-disc space-y-2 pl-5">{data.rubric.criteria.map((criterion) => <li key={criterion}>{readableReviewCriteria.get(criterion) ?? criterion}</li>)}</ul> : <p>답변 확인 기준이 기록되지 않았어요.</p>}
+        </MonitoringHelp>
           {current && !valid && <p className="text-sm font-semibold text-amber-800">자료나 평가 기준이 바뀌어 다시 확인해야 해요.</p>}
           {valid && caseDrafts[item.case_id] && draft.decision !== current.decision && <p className="text-sm font-semibold">이전에 저장한 판단: {{ SUITABLE: '문제없음', UNSUITABLE: '문제 있음', DEFERRED: '판단 보류' }[current.decision]}</p>}
           <label className="grid gap-2 text-sm">{item.case_id} 판단<select className="rounded-xl border border-line p-3" value={draft.decision} disabled={locked} onChange={(event) => setCaseDrafts((values) => ({ ...values, [item.case_id]: { ...draft, decision: event.target.value as CaseReviewDecision | '' } }))}><option value="">선택해 주세요</option><option value="SUITABLE">문제없어요 (적합)</option><option value="UNSUITABLE">문제가 있어요 (부적합)</option><option value="DEFERRED">판단하기 어려워요 (보류)</option></select></label>
@@ -277,30 +281,6 @@ export function EvaluationReviewPanel({ runId, onExpired, onChanged }: { runId: 
           {!!history.length && <details><summary className="cursor-pointer text-sm">{item.case_id} 검토 이력 · {history.length}건</summary><ol className="mt-2 space-y-2">{history.map((review) => <li key={review.id} className="rounded-xl bg-slate-50 p-3 text-sm"><p>{caseLabel(review.decision)} · {review.reviewed_by} · {new Date(review.created_at).toLocaleString('ko-KR')}</p>{review.comment && <p className="whitespace-pre-wrap">{review.comment}</p>}</li>)}</ol></details>}
         </div>
       </article>})}
-      <div className="grid gap-2">
-      <details className="group min-w-0 rounded-xl border border-line text-sm">
-        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary [&::-webkit-details-marker]:hidden"><span>자료 출처와 변경 내용</span><span aria-hidden="true" className="shrink-0 whitespace-nowrap text-xs text-brand-primary"><span className="group-open:hidden">펼치기 +</span><span className="hidden group-open:inline">접기 −</span></span></summary>
-        <div className="grid min-w-0 gap-3 border-t border-line p-4 leading-6 [overflow-wrap:anywhere]">
-          {data.material?.data_type === 'admin-provided' && <p>관리자가 등록한 공고 내용과 기준이에요. 실제 공고와 첨부파일 포함 여부를 확인해 주세요.</p>}
-          {data.material?.data_type === 'official-html-snapshot' && <p>실제 공고에서 저장한 본문이에요. 첨부파일과 이후 변경 내용은 포함되지 않았어요. 평가 기준이 공고 내용과 맞는지 확인해 주세요.</p>}
-          {data.material?.data_type === 'synthetic' && <p>가상으로 만든 평가 자료예요.</p>}
-          {data.material?.candidate_origin === 'admin-entered-answer' && <p>관리자가 직접 입력한 답변이에요. 실제 모델 호출 기록이 아니며, 현재 모델의 성능을 새로 측정한 결과가 아니에요.</p>}
-          {data.material?.candidate_origin === 'historical-answer-projection' && <p>과거 저장 답변 · {data.material.recorded_model || '모델 미기록'} · {data.material.recorded_at ? new Date(data.material.recorded_at).toLocaleString('ko-KR') : '시각 미기록'}. 이번에 생성한 답변이 아니며 현재 모델과 공고 검색 성능을 새로 측정하지 않았어요.</p>}
-          {data.material?.reference_revision && <section aria-label="참조 조건 변경 내용" className="grid gap-2 border-t border-line pt-3">
-            <h4 className="font-semibold">평가 기준이 바뀌었어요</h4>
-            <p>{data.material.reference_revision.reason}</p>
-            <p>변경된 질문: {data.material.reference_revision.changed_case_ids.join(', ')}</p>
-            <p>공고 원문과 과거 답변은 유지했어요. 이전 자료의 승인과 비교 기준은 적용되지 않으므로 다시 확인해 주세요.</p>
-            <details><summary className="cursor-pointer font-semibold">변경 근거 자세히 보기</summary><div className="mt-2 grid gap-2"><p className="break-all">이전 자료: {data.material.reference_revision.previous_dataset_id}</p><blockquote className="border-l-2 border-brand-primary pl-3">{data.material.reference_revision.source_quote}</blockquote></div></details>
-          </section>}
-          {!data.material?.data_type && !['admin-entered-answer', 'historical-answer-projection'].includes(data.material?.candidate_origin ?? '') && !data.material?.reference_revision && <p>자료 출처와 변경 내용이 기록되지 않았어요.</p>}
-        </div>
-      </details>
-      <details className="group min-w-0 rounded-xl border border-line text-sm">
-        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary [&::-webkit-details-marker]:hidden"><span>답변 확인 기준</span><span aria-hidden="true" className="shrink-0 whitespace-nowrap text-xs text-brand-primary"><span className="group-open:hidden">펼치기 +</span><span className="hidden group-open:inline">접기 −</span></span></summary>
-        <div className="min-w-0 border-t border-line p-4 leading-6 [overflow-wrap:anywhere]">{data.rubric.criteria.length ? <ul className="list-disc space-y-2 pl-5">{data.rubric.criteria.map((criterion) => <li key={criterion}>{readableReviewCriteria.get(criterion) ?? criterion}</li>)}</ul> : <p>답변 확인 기준이 기록되지 않았어요.</p>}</div>
-      </details>
-      </div>
       </> : <p className="text-sm">확인할 질문이 없어요.</p>}
       </div></section>
       </div>

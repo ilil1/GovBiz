@@ -1358,7 +1358,13 @@ describe('React LLMOps 운영 화면', () => {
       return original(path, options)
     })
     open(`/ops/evaluations/${id}`)
-    fireEvent.click(await screen.findByText('평가 취소하기'))
+    const cancelSummary = await screen.findByText('평가 취소하기')
+    const cancelDetails = cancelSummary.closest('details')!
+    expect(cancelDetails.open).toBe(false)
+    fireEvent.click(cancelSummary)
+    expect(cancelDetails.open).toBe(true)
+    expect(within(cancelDetails).getByText(/이미 시작된 호출에는 비용이 생길 수 있고/)).toBeTruthy()
+    expect(fetchMock.mock.calls.some(([path]) => path.endsWith('/cancel'))).toBe(false)
     const button = screen.getByRole('button', { name: '평가 취소 요청' })
     fireEvent.click(button)
     await waitFor(() => expect(finish).toBeTruthy())
@@ -2516,6 +2522,7 @@ it.each([400, 409])('보관 요청 재시도에서 GET 404 후 %i가 와도 지�
   fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
   expect((await screen.findByRole('alert')).textContent).toContain('재시도할 때 보관한 요청을 사용합니다')
   expect(readPendingEvaluation('core:99')).toEqual(stored)
+  expect(screen.queryByRole('button', { name: '선택한 조건으로 다시 준비' })).toBeNull()
   expect(screen.queryByRole('button', { name: '접수되지 않은 조건 다시 선택' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
   await screen.findByRole('heading', { name: '평가 이력 상세' })
@@ -2704,7 +2711,7 @@ it('복원 조회 장애는 새 UUID 생성이나 자동 재접수로 처리하�
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
 })
 
-it('첫 유료 접수가 예산 또는 실행 설정으로 거절되면 확인 경로를 안내하고 조건 재선택 시 동의를 초기화한다', async () => {
+it('첫 유료 접수가 예산으로 거절되면 기존 조건을 유지하며 유료 동의를 초기화한다', async () => {
   const original = fetchMock.getMockImplementation()!
   const requests: Array<Record<string, unknown>> = []
   fetchMock.mockImplementation(async (path, options) => {
@@ -2725,6 +2732,8 @@ it('첫 유료 접수가 예산 또는 실행 설정으로 거절되면 확인 �
   expect(await screen.findByText(/사용 한도가 부족하거나 예산 상태를 확인해야 해요/)).toBeTruthy()
   expect(screen.getByText('평가를 시작할 수 없어요')).toBeTruthy()
   expect(screen.getByText(/이번 평가는 접수되지 않았어요/)).toBeTruthy()
+  expect(screen.queryByText('이전에 보낸 평가 요청을 확인하고 있어요')).toBeNull()
+  expect(screen.queryByText('같은 요청으로 재시도하여 접수 여부를 확인합니다.')).toBeNull()
   expect(screen.getByRole('link', { name: '예산 관리로 이동' }).getAttribute('href')).toBe('/ops/budget')
   expect(screen.queryByText(/재시도할 때 보관한 요청을 사용합니다/)).toBeNull()
   expect(screen.getByRole('button', { name: '같은 요청으로 재시도' })).toHaveProperty('disabled', true)
@@ -2732,28 +2741,32 @@ it('첫 유료 접수가 예산 또는 실행 설정으로 거절되면 확인 �
   expect(requests[0]).toMatchObject({ request_id: id, execution_mode: 'live', confirm_paid_run: true })
   expect(readPendingEvaluation('core:99')?.request_id).toBe(id)
 
-  fireEvent.click(screen.getByRole('button', { name: '접수되지 않은 조건 다시 선택' }))
-  await evaluationStep(2)
+  const selectedSummary = screen.getByRole('region', { name: '평가 설정 요약' }).querySelector('dl')!.textContent
+  const selectedReference = (screen.getByLabelText('비교 기준 답변') as HTMLSelectElement).value
+  fireEvent.click(screen.getByRole('button', { name: '선택한 조건으로 다시 준비' }))
+  expect(await screen.findByRole('heading', { name: '3. 비교하고 실행' })).toBeTruthy()
   expect(readPendingEvaluation('core:99')).toBeNull()
-  fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
-  await evaluationStep(3)
+  expect(screen.getByRole('region', { name: '평가 설정 요약' }).querySelector('dl')!.textContent).toBe(selectedSummary)
+  expect((screen.getByLabelText('비교 기준 답변') as HTMLSelectElement).value).toBe(selectedReference)
   expect(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ })).toHaveProperty('checked', false)
   expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', true)
   expect(requests).toHaveLength(1)
 })
 
-it('예산 관리에 다녀온 뒤 보관 요청을 먼저 조회하고 명시적으로 같은 UUID와 조건으로 재시도한다', async () => {
+it('예산 관리에 다녀온 뒤 선택을 유지하고 새 동의를 받은 후 새 요청으로 실행한다', async () => {
   const original = fetchMock.getMockImplementation()!
   const requests: Array<Record<string, unknown>> = []
+  const nextId = '10000000-0000-4000-8000-000000000003'
+  vi.mocked(crypto.randomUUID).mockReturnValueOnce(id).mockReturnValueOnce(nextId)
   let reads = 0
   fetchMock.mockImplementation(async (path, options) => {
-    if (path === `/api/v1/ops/evaluations/${id}` && requests.length < 2) {
+    if (path === `/api/v1/ops/evaluations/${id}`) {
       reads += 1
       return json({}, 404)
     }
     if (path === '/api/v1/ops/evaluations' && options?.method === 'POST') {
       requests.push(JSON.parse(String(options.body)))
-      return requests.length === 1 ? json({ code: 'LIVE_BUDGET_UNAVAILABLE' }, 400) : json(completed, 202)
+      return requests.length === 1 ? json({ code: 'LIVE_BUDGET_UNAVAILABLE' }, 400) : json({ ...completed, id: nextId }, 202)
     }
     return original(path, options)
   })
@@ -2769,21 +2782,25 @@ it('예산 관리에 다녀온 뒤 보관 요청을 먼저 조회하고 명시�
 
   fireEvent.click(screen.getByRole('link', { name: '예산 관리로 이동' }))
   await screen.findByRole('region', { name: '평가 예산' })
+  expect(readPendingEvaluation('core:99')).toBeNull()
   expect(requests).toHaveLength(1)
   fireEvent.click(screen.getByRole('link', { name: '새 평가' }))
-  await screen.findByText(/아직 접수된 요청을 찾지 못했습니다/)
-  expect(reads).toBe(1)
+  await evaluationStep(1)
+  expect(screen.getByRole('combobox', { name: '평가 자료' })).toHaveProperty('value', dataset.id)
+  await evaluationStep(2)
+  expect(screen.getByRole('radio', { name: '새 응답 생성' })).toHaveProperty('checked', true)
+  expect(screen.getByLabelText('평가 모델')).toHaveProperty('value', liveConfig.model)
+  await evaluationStep(3)
+  expect(reads).toBe(0)
   expect(requests).toHaveLength(1)
-  expect(readPendingEvaluation('core:99')?.request_id).toBe(id)
-  expect(screen.getByRole('button', { name: '같은 요청으로 재시도' })).toHaveProperty('disabled', false)
-
-  fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
-  await screen.findByRole('heading', { name: '평가 이력 상세' })
-  expect(reads).toBe(2)
-  expect(requests).toHaveLength(2)
-  expect(requests[1]).toEqual(requests[0])
-  expect(requests[1]).toMatchObject({ request_id: id, execution_mode: 'live', confirm_paid_run: true })
-  expect(readPendingEvaluation('core:99')).toBeNull()
+  expect(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ })).toHaveProperty('checked', false)
+  expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', true)
+  fireEvent.click(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ }))
+  fireEvent.click(screen.getByRole('button', { name: '새 응답 생성 및 평가' }))
+  await waitFor(() => expect(requests).toHaveLength(2))
+  expect(requests[1]).toEqual({ ...requests[0], request_id: nextId })
+  expect(requests[1]).toMatchObject({ request_id: nextId, execution_mode: 'live', confirm_paid_run: true })
+  await waitFor(() => expect(readPendingEvaluation('core:99')).toBeNull())
 }, 15000)
 
 it.each(['INVALID_REFERENCE', 'LIVE_BUDGET_UNAVAILABLE'])('보관 요청의 재전송이 %s로 거절돼도 기존 요청의 지연 접수 가능성을 보존한다', async (code) => {
@@ -2802,21 +2819,21 @@ it.each(['INVALID_REFERENCE', 'LIVE_BUDGET_UNAVAILABLE'])('보관 요청의 재�
   expect((await screen.findByRole('alert')).textContent).toContain('재시도할 때 보관한 요청을 사용합니다')
   expect(readPendingEvaluation('core:99')).toEqual(pendingRequest())
   expect(screen.getByRole('button', { name: '같은 요청으로 재시도' })).toHaveProperty('disabled', false)
+  expect(screen.queryByRole('button', { name: '선택한 조건으로 다시 준비' })).toBeNull()
   expect(screen.queryByRole('button', { name: '접수되지 않은 조건 다시 선택' })).toBeNull()
   expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
 })
 
-it.each(['INVALID_REFERENCE', 'LIVE_BUDGET_UNAVAILABLE'])('최초 접수가 %s로 거절되면 명시적으로 다시 선택하고 유료 확인을 해제한다', async (code) => {
+it('최초 접수가 잘못된 비교 기준으로 거절되면 조건을 다시 선택하고 유료 확인을 해제한다', async () => {
   const original = fetchMock.getMockImplementation()!
   fetchMock.mockImplementation(async (path, options) => path === '/api/v1/ops/evaluations' && options?.method === 'POST'
-    ? json({ code }, 400) : original(path, options))
+    ? json({ code: 'INVALID_REFERENCE' }, 400) : original(path, options))
   open()
   await evaluationStep(2)
   fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
   await evaluationStep(3)
   fireEvent.click(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ }))
   fireEvent.click(screen.getByRole('button', { name: '새 응답 생성 및 평가' }))
-  if (code === 'LIVE_BUDGET_UNAVAILABLE') await screen.findByText(/사용 한도가 부족하거나 예산 상태를 확인해야 해요/)
   fireEvent.click(await screen.findByRole('button', { name: '접수되지 않은 조건 다시 선택' }))
   await evaluationStep(3)
   await screen.findByRole('button', { name: '평가 실행' })
@@ -2848,6 +2865,7 @@ it.each([
   await screen.findByText(message, { exact: false })
   expect(screen.queryByRole('heading', { name: '평가 이력 상세' })).toBeNull()
   expect(screen.queryByRole('link', { name: '예산 관리로 이동' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '선택한 조건으로 다시 준비' })).toBeNull()
   expect(screen.queryByRole('button', { name: '접수되지 않은 조건 다시 선택' })).toBeNull()
   expect(readPendingEvaluation('core:99')?.request_id).toBe(id)
   fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
@@ -3214,7 +3232,7 @@ it('출처 주소만 기록된 자료는 공고 출처 링크를 표시한다', 
   expect(screen.queryByText(/자동 수집 없음/)).toBeNull()
 })
 
-it.each([false, true])('실제 공고는 출처와 과거 모델·참조 보완(%s)을 표시하고 미검토 승격을 막는다', async (revised) => {
+it.each([false, true])('실제 공고의 참조 보완 여부(%s)와 관계없이 출처를 제공하고 미검토 승격을 막는다', async (revised) => {
   const original = fetchMock.getMockImplementation()!
   const state: EvaluationReview = { ...reviewDefaults, can_promote: false, quality: qualityState,
     material_error: '', is_baseline: false, baseline_version: 0, baseline_history: [], reviews: [],
@@ -3236,28 +3254,11 @@ it.each([false, true])('실제 공고는 출처와 과거 모델·참조 보완(
   open(`/ops/evaluations/${id}`)
   await screen.findByRole('navigation', { name: '답변 검토 영역' }, { timeout: 5000 })
   selectFixedReviewArea('답변 확인')
-  const sourceSummary = screen.getByText('자료 출처와 변경 내용')
-  expect(sourceSummary.closest('details')!.open).toBe(false)
-  fireEvent.click(sourceSummary)
-  expect(sourceSummary.closest('details')!.open).toBe(true)
-  expect(screen.getByText(/과거 저장 답변 · gpt-5.6-luna/)).toBeTruthy()
-  expect(screen.getByText(/이번에 생성한 답변이 아니며 현재 모델과 공고 검색 성능을 새로 측정하지 않았어요/)).toBeTruthy()
-  expect(screen.getByText(/첨부파일과 이후 변경 내용은 포함되지 않았어요/)).toBeTruthy()
+  expect(screen.queryByText('자료 출처와 변경 내용')).toBeNull()
   expect(screen.getByRole('link', { name: '공고 출처 보기' }).getAttribute('href')).toBe(state.material!.cases[0].source!.url)
   expect(screen.getAllByRole('link', { name: '공고 출처 보기' })).toHaveLength(1)
   expect(screen.queryByText(/자동 수집 없음/)).toBeNull()
-  if (revised) {
-    const revision = screen.getByRole('region', { name: '참조 조건 변경 내용' })
-    expect(revision.textContent).toContain('H01')
-    expect(revision.textContent).toContain('중소·중견 제조기업 범위 보완')
-    expect(revision.textContent).toContain('이전 자료의 승인과 비교 기준은 적용되지 않으므로')
-    const evidence = within(revision).getByText('변경 근거 자세히 보기')
-    expect(evidence.closest('details')!.open).toBe(false)
-    fireEvent.click(evidence)
-    expect(evidence.closest('details')!.open).toBe(true)
-    expect(within(revision).getByText(/이전 자료: official-answer-20260907-v2/)).toBeTruthy()
-    expect(within(revision).getByText(/☞ 중소ㆍ중견 제조기업의 자발적인/)).toBeTruthy()
-  } else expect(screen.queryByRole('region', { name: '참조 조건 변경 내용' })).toBeNull()
+  expect(screen.queryByRole('region', { name: '참조 조건 변경 내용' })).toBeNull()
   selectFixedReviewArea('전체·비교')
   expect(screen.getByRole('button', { name: '검토 승인 저장' })).toHaveProperty('disabled', true)
   expect(screen.getByRole('button', { name: '비교 기준으로 지정' })).toHaveProperty('disabled', true)
@@ -3439,7 +3440,7 @@ it('이력 화면을 떠나면 목록 자동 조회를 중단한다', async () =
 })
 
 
-it.each(['admin-entered-answer', 'recorded-answer'] as const)('관리자 등록 자료의 %s 출처를 모델 실행 기록과 구분한다', async (origin) => {
+it.each(['admin-entered-answer', 'recorded-answer'] as const)('관리자 등록 자료의 %s 답변을 검토한다', async (origin) => {
   const original = fetchMock.getMockImplementation()!
   const state: EvaluationReview = { ...reviewDefaults, quality: qualityState, material: { ...reviewMaterial,
     data_type: 'admin-provided', reference_source: 'admin-authored', candidate_origin: origin,
@@ -3450,9 +3451,7 @@ it.each(['admin-entered-answer', 'recorded-answer'] as const)('관리자 등록 
   await screen.findByText('관리자가 작성한 평가 조건')
   expect(screen.queryByText('AI 작성 참조 조건')).toBeNull()
   selectFixedReviewArea('답변 확인')
-  fireEvent.click(screen.getByText('자료 출처와 변경 내용'))
-  expect(screen.getByText(/관리자가 등록한 공고 내용과 기준이에요\. 실제 공고와 첨부파일 포함 여부를 확인해 주세요/)).toBeTruthy()
-  if (origin === 'admin-entered-answer') expect(screen.getByText(/관리자가 직접 입력한 답변이에요\. 실제 모델 호출 기록이 아니며/)).toBeTruthy()
-  else expect(screen.queryByText(/관리자가 직접 입력한 답변이에요/)).toBeNull()
+  expect(screen.queryByText('자료 출처와 변경 내용')).toBeNull()
+  expect(screen.getByText('관리자가 작성한 평가 조건')).toBeTruthy()
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
 })

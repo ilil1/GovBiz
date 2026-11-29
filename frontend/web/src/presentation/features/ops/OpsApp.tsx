@@ -477,12 +477,26 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
     try { clearPendingEvaluation(owner, pending.request_id); onExpired() }
     catch { setStorageError('접수되지 않은 요청 기록을 정리하지 못했습니다. 탭 저장소를 확인하세요.') }
   }
+  const prepareAfterBudgetRejection = () => {
+    if (!budgetRejected || !rejected || !pending || busy || submitting.current) return false
+    try {
+      const stored = readPendingEvaluation(owner)
+      if (stored && stored.request_id !== pending.request_id) throw new Error('다른 요청이 보관되어 있습니다.')
+      clearPendingEvaluation(owner, pending.request_id)
+      requestId.current = null
+      setPending(null); setRejected(false); setBudgetRejected(false); setSubmitError(''); setStorageError(''); setApproved(false)
+      return true
+    } catch {
+      setStorageError('접수되지 않은 요청 기록을 정리하지 못했습니다. 탭 저장소를 확인하세요.')
+      return false
+    }
+  }
   return <>
     <WorkspacePageHeader title="새 평가" actions={<Link className={styles.secondaryButton} to="/ops/datasets">평가 자료 등록·관리</Link>} />
     <div className={styles.content}>
       <section id="new-evaluation" className={`${styles.card} scroll-mt-28`} aria-label="평가 실행">
         <h2 className="text-xl font-bold leading-snug text-ink sm:text-2xl">평가 준비하기</h2>
-        {pending && <div className="space-y-3 rounded-xl bg-amber-50 p-4 text-sm leading-6" role="status">
+        {pending && !rejected && !busy && <div className="space-y-3 rounded-xl bg-amber-50 p-4 text-sm leading-6" role="status">
           <p className="font-semibold">이전에 보낸 평가 요청을 확인하고 있어요</p>
           <p>요청이 접수됐는지 확인할 수 없다면 평가 이력에서 먼저 살펴봐 주세요.</p>
           <div className="flex flex-wrap gap-2"><Link className={styles.secondaryButton} to={listPath}>평가 이력 보기</Link>
@@ -501,17 +515,16 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
             <p className="text-base font-bold">평가를 시작할 수 없어요</p>
             <p>사용 한도가 부족하거나 예산 상태를 확인해야 해요. 이번 평가는 접수되지 않았어요.</p>
             <p>예산 관리에서 전체·하루 한도를 확인한 뒤, 이 화면으로 돌아와 다시 실행해 주세요.</p>
-            <Link className="inline-flex min-h-11 items-center rounded-lg bg-white px-4 font-semibold text-red-800 ring-1 ring-red-200 focus-visible:outline-2 focus-visible:outline-brand-primary" to="/ops/budget">예산 관리로 이동</Link>
+            <Link className="inline-flex min-h-11 items-center rounded-lg bg-white px-4 font-semibold text-red-800 ring-1 ring-red-200 focus-visible:outline-2 focus-visible:outline-brand-primary" to="/ops/budget" onClick={(event) => { if (!prepareAfterBudgetRejection()) event.preventDefault() }}>예산 관리로 이동</Link>
           </> : <p>{submitError}</p>}
         </div>}
-        {rejected && <button className={styles.secondaryButton} onClick={reselect}>접수되지 않은 조건 다시 선택</button>}
+        {rejected && <button className={styles.secondaryButton} onClick={budgetRejected ? prepareAfterBudgetRejection : reselect}>{budgetRejected ? '선택한 조건으로 다시 준비' : '접수되지 않은 조건 다시 선택'}</button>}
         <ol aria-label="평가 준비 단계" className="grid list-none gap-2 p-0 text-sm sm:grid-cols-3">
           {(['평가 자료', '답변 확인 방법', '비교 및 실행'] as const).map((label, index) => <li key={label} aria-current={step === index + 1 ? 'step' : undefined} className={`rounded-lg px-3 py-2 ${step === index + 1 ? 'bg-brand-primary font-bold text-white' : 'bg-surface-muted text-ink-muted'}`}><span className="mr-2">{index + 1}</span>{label}{step === index + 1 && <span className="sr-only"> · 현재 단계</span>}</li>)}
         </ol>
         <form className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2" onSubmit={(event) => { event.preventDefault(); if (step === 3) void submit() }}>
           {step === 1 && <>
-          <h3 ref={stepHeading} tabIndex={-1} className="border-t border-line pt-5 text-lg font-bold leading-snug sm:text-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary md:col-span-2">1. 평가 자료 선택</h3>
-          <EvaluationDatasetPicker datasets={datasets} value={dataset} disabled={busy || requestId.current !== null} onChange={changeDataset} />
+          <EvaluationDatasetPicker headingRef={stepHeading} datasets={datasets} value={dataset} disabled={busy || requestId.current !== null} onChange={changeDataset} />
           {dataset && !supported && <p className="text-sm text-amber-800 md:col-span-2">이 자료는 평가 범위를 확인할 수 없어 실행할 수 없습니다. 다른 자료를 선택해 주세요.</p>}
           <button type="button" className={`${styles.primaryButton} justify-self-start md:col-span-2`} disabled={!dataset || !supported || busy} onClick={() => setStep(2)}>다음: 답변 확인 방법</button>
           </>}
@@ -566,14 +579,14 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
           </div>}
           <section aria-label="평가 설정 요약" className="min-w-0 rounded-xl border border-brand-primary bg-brand-soft p-4 text-sm leading-6 md:col-span-2">
             {selected ? <PreparationHelp label="비교 범위" title={<h4 className="text-base font-bold">실행 전 선택한 내용을 확인하세요</h4>}><p>비교 범위: {selected.case_ids.join(', ')} · {selected.case_ids.length}건. {mode === 'live' ? '선택한 모델의 새 응답과 선택한 기준 응답을 비교합니다.' : reference === candidate ? '같은 저장 결과의 재현 검증입니다.' : '두 실행의 위 사례만 비교합니다. 원본의 다른 사례는 평가 범위에 포함하지 않습니다.'}</p></PreparationHelp> : <h4 className="text-base font-bold">실행 전 선택한 내용을 확인하세요</h4>}
-            <dl className="mt-3 grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 [overflow-wrap:anywhere]">
+            <dl className="mt-3 grid min-w-0 grid-cols-1 gap-2 [overflow-wrap:anywhere]">
               <div><dt className="text-ink-muted">평가 자료</dt><dd className="font-semibold break-words">{selected?.selection_guide?.title ?? selected?.label ?? '선택되지 않음'} · 질문 {selected?.case_ids.length ?? 0}개</dd></div>
               <div><dt className="text-ink-muted">확인 방법</dt><dd className="font-semibold">{mode === 'live' ? `새 응답 생성 · ${liveConfig?.model ?? '모델 선택 필요'}` : '기존 답변 다시 확인 · 추가 AI 호출 없음'}</dd></div>
               <div><dt className="text-ink-muted">비교 기준 답변</dt><dd className="font-semibold">{(selected?.baseline?.id === reference ? selected.baseline.label : selected?.captures.find((item) => item.id === reference)?.label) ?? '선택되지 않음'}</dd></div>
               {mode === 'replay' && <div><dt className="text-ink-muted">다시 확인할 답변</dt><dd className="font-semibold">{selected?.captures.find((item) => item.id === candidate)?.label ?? '선택되지 않음'}</dd></div>}
             </dl>
             {mode === 'replay' && reference && reference === candidate && <p className="mt-3 rounded-lg bg-white p-3 text-amber-800">같은 저장 답변을 비교합니다. 현재 AI 성능 측정이 아닌 재현 확인입니다.</p>}
-            <p className="mt-3 text-ink-muted" aria-live="polite">{pending ? '같은 요청으로 재시도하여 접수 여부를 확인합니다.' : mode === 'live' ? !liveEnabled ? '현재 새 응답 생성이 비활성화되어 있습니다. 실행기와 서버 설정을 확인해 주세요.' : !selectedOption ? '사용할 평가 모델을 선택해 주세요.' : approved ? '전송 내용에 동의했습니다. 설정·예산을 점검하거나 새 응답 생성 및 평가를 실행하세요.' : '전송 내용과 최대 호출 예산을 확인하고 동의해 주세요. 설정·예산은 실행 전에 점검할 수 있습니다.' : '비교할 두 답변을 확인한 뒤 평가를 실행하세요. 추가 AI 호출은 없습니다.'}</p>
+            {!rejected && (pending || mode !== 'live' || !liveEnabled || !selectedOption || approved) && <p className="mt-3 text-ink-muted" aria-live="polite">{pending ? '같은 요청으로 재시도하여 접수 여부를 확인합니다.' : mode === 'live' ? !liveEnabled ? '현재 새 응답 생성이 비활성화되어 있습니다. 실행기와 서버 설정을 확인해 주세요.' : !selectedOption ? '사용할 평가 모델을 선택해 주세요.' : '전송 내용에 동의했습니다. 설정·예산을 점검하거나 새 응답 생성 및 평가를 실행하세요.' : '비교할 두 답변을 확인한 뒤 평가를 실행하세요. 추가 AI 호출은 없습니다.'}</p>}
           </section>
           {mode === 'live' && selected && liveConfig && <div className="min-w-0 rounded-xl border border-amber-200 md:col-span-2 bg-amber-50 p-4 text-sm leading-6">
             <p>모델: <strong>{liveConfig.model}</strong> · 최대 {liveConfig.max_model_calls}회 · 호출당 출력 최대 {liveConfig.max_output_tokens.toLocaleString()}토큰 · 호출당 입력 최대 {liveConfig.max_input_tokens?.toLocaleString() ?? '기록 없음'}토큰 · 자동 재호출 없음</p>
@@ -767,7 +780,15 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
           {run.status !== 'QUEUED' && (run.prefect_flow_run_id || run.status === 'CANCELLING') && !terminal && !error && <p className="text-xs text-ink-muted">상태를 자동으로 확인하고 있어요.</p>}
           {run.error_message && <details className="text-sm"><summary className="cursor-pointer font-semibold">문제 원인과 해결 방법</summary><p className="mt-2 leading-6">{evaluationProblem(run.error_code)}</p><details className="mt-3 text-ink-muted"><summary className="cursor-pointer">관리자용 원본 메시지</summary><p className="mt-2 whitespace-pre-wrap break-words">{run.error_message}</p></details></details>}
           </>}
-          {run.can_cancel && <details className="text-sm"><summary className="cursor-pointer font-semibold">평가 취소하기</summary><p className="my-2 text-ink-muted">앞으로의 AI 호출을 중단해요. 이미 시작된 호출에는 비용이 생길 수 있고, 확인되지 않은 사용량은 예산에 남아요.</p><button className={secondaryAction} disabled={busy} onClick={() => void cancel()}>평가 취소 요청</button></details>}
+          {run.can_cancel && <details className="group rounded-xl border border-line text-sm">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary [&::-webkit-details-marker]:hidden">
+              <span>평가 취소하기</span><span aria-hidden="true" className="shrink-0 text-xs text-brand-primary"><span className="group-open:hidden">펼치기 +</span><span className="hidden group-open:inline">접기 −</span></span>
+            </summary>
+            <div className="grid justify-items-start gap-3 border-t border-line p-4">
+              <p className="leading-6 text-ink-muted">앞으로의 AI 호출을 중단해요. 이미 시작된 호출에는 비용이 생길 수 있고, 확인되지 않은 사용량은 예산에 남아요.</p>
+              <button className={`${secondaryAction} !border-red-200 !text-red-700 hover:!bg-red-50`} disabled={busy} onClick={() => void cancel()}>{busy ? '취소 요청 중…' : '평가 취소 요청'}</button>
+            </div>
+          </details>}
           {run.cancel_requested_at && <p role="status" className="text-sm text-ink-muted">취소 요청: {run.cancel_requested_by} · {date(run.cancel_requested_at)}{run.status === 'CANCELLING' ? ' · 종료 확인 중' : ''}</p>}
           {(run.source_run_id || (run.postprocessing?.attempts.length ?? 0) > 0) && <section aria-label="관련 평가 기록" className="grid gap-2 rounded-xl bg-surface-muted p-4 text-sm">
             <h3 className="font-semibold">관련 평가 기록</h3>

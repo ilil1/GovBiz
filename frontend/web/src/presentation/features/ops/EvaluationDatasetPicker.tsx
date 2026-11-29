@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, type Ref } from 'react'
 import type { EvaluationCatalog } from '../../../data/ops/opsApi'
 import { workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { EvaluationHelp } from './EvaluationHelp'
@@ -10,8 +10,8 @@ const categories = [
   { id: 'historical', label: '과거 자료', description: '이전 자료 버전이나 저장 기록을 비교·재현합니다.' },
 ] as const
 
-export function EvaluationDatasetPicker({ datasets, value, disabled, onChange }: {
-  datasets: EvaluationCatalog['datasets']; value: string; disabled: boolean; onChange: (value: string) => void;
+export function EvaluationDatasetPicker({ datasets, value, disabled, onChange, headingRef }: {
+  datasets: EvaluationCatalog['datasets']; value: string; disabled: boolean; onChange: (value: string) => void; headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const id = useId()
   const selected = datasets.find((dataset) => dataset.id === value)
@@ -34,16 +34,8 @@ export function EvaluationDatasetPicker({ datasets, value, disabled, onChange }:
     {dataset.selection_guide ? `${dataset.selection_guide.title} · ${dataset.case_ids.length}문제` : dataset.label}
   </option>
 
-  return <div className="grid min-w-0 gap-3 md:col-span-2">
-    <EvaluationHelp label="평가 자료 선택" title={<>
-      <label htmlFor={id} className="sr-only">평가 자료</label>
-      <select id={id} className="min-h-11 w-full min-w-0 rounded-xl border border-line bg-white px-3 text-base focus:outline-2 focus:outline-brand-primary"
-        value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
-        <option value="" disabled>평가 자료를 선택하세요</option>
-        {groups.filter((group) => group.datasets.length > 0).map((group) => <optgroup key={group.id} label={group.label}>{group.datasets.map(option)}</optgroup>)}
-        {unclassified.length > 0 && <optgroup label="분류 확인 필요">{unclassified.map(option)}</optgroup>}
-      </select>
-    </>}>
+  return <div className="grid min-w-0 gap-3 border-t border-line pt-5 md:col-span-2">
+    <EvaluationHelp compactTitle label="평가 자료 선택" title={<h3 ref={headingRef} tabIndex={-1} className="text-lg font-bold leading-snug sm:text-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary">1. 평가 자료 선택</h3>}>
       <div className="grid gap-3">
           <h4 className="text-base font-semibold text-ink">어떤 자료를 골라야 하나요?</h4>
           <p className="text-ink-muted">평가 자료는 공고 내용, 질문, 답변을 확인할 기준을 묶어 둔 것입니다. 같은 질문이 여러 묶음에 포함될 수 있습니다. 모든 자료를 실행할 필요는 없습니다.</p>
@@ -66,13 +58,19 @@ export function EvaluationDatasetPicker({ datasets, value, disabled, onChange }:
           </details>
       </div>
     </EvaluationHelp>
+    <label htmlFor={id} className="sr-only">평가 자료</label>
+    <select id={id} className="min-h-11 w-full min-w-0 rounded-xl border border-line bg-white px-3 text-base focus:outline-2 focus:outline-brand-primary"
+      value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
+      <option value="" disabled>평가 자료를 선택하세요</option>
+      {groups.filter((group) => group.datasets.length > 0).map((group) => <optgroup key={group.id} label={group.label}>{group.datasets.map(option)}</optgroup>)}
+      {unclassified.length > 0 && <optgroup label="분류 확인 필요">{unclassified.map(option)}</optgroup>}
+    </select>
     {selected && <section aria-label="선택한 평가 자료 설명" aria-live="polite" className="min-w-0 rounded-xl border border-line p-4 text-sm leading-6">
-      <div className="flex flex-wrap items-center gap-2"><span className={workspaceTagClassName('info')}>{category?.label ?? '분류 확인 필요'}</span><span className="text-ink-muted">질문 {selected.case_ids.length}개</span></div>
-      <MonitoringHelp compact label="선택한 평가 자료" title={<h4 className="min-w-0 text-base font-bold break-words text-ink">{guide?.title ?? selected.label}</h4>}>
+      <MonitoringHelp compact label="선택한 평가 자료" title={<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><span className={workspaceTagClassName('info')}>{category?.label ?? '분류 확인 필요'}</span><h4 className="min-w-0 text-base font-bold break-words text-ink">{guide?.title ?? selected.label}</h4><span className="text-ink-muted">질문 {selected.case_ids.length}개</span></div>}>
         <div tabIndex={0} aria-label="선택한 평가 자료 도움말 내용" className="grid gap-3 text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary">
             <h5 className="text-base font-semibold text-ink">사용 자료와 평가 범위</h5>
             {guide && <dl className="grid gap-3"><div><dt className="font-semibold text-ink">사용 자료</dt><dd className="mt-1">{material}</dd></div><div><dt className="font-semibold text-ink">평가 범위와 한계</dt><dd className="mt-1">{limitations}</dd></div></dl>}
-            <p>자료 분류는 검토 승인이나 품질 합격을 뜻하지 않습니다. v1·v2·v3는 자료의 수정 버전이며, H01 같은 표시는 질문 번호입니다.</p>
+            <p>v1·v2·v3는 자료의 수정 버전이며, H01 같은 표시는 질문 번호입니다.</p>
         </div>
       </MonitoringHelp>
       {scope && <p className="text-ink-muted"><strong className="text-ink">{scope.label}:</strong> {scope.description}</p>}
