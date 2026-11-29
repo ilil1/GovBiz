@@ -92,7 +92,7 @@ export function PerformanceDashboard({ onExpired }: { onExpired: () => void }) {
           <MonitoringHelp compact label="조회 범위" title={<h2 className="font-semibold text-ink">조회 범위</h2>}>
             <p>저장된 평가 결과를 보여주며 실시간 서비스 전체의 품질을 의미하지 않습니다. 실측 결과가 없는 모델은 ‘미측정’으로 표시하고, 선택만으로 평가가 실행되지는 않습니다.</p>
           </MonitoringHelp>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><p><span className="text-ink-muted">Ops 평가 설정 모델</span> <strong className="ml-2 text-ink">{data.configured_model}</strong></p><p className="text-xs text-ink-muted">조회 {date(data.as_of)} · 서울 시간</p></div>
+          <p className="text-xs text-ink-muted">조회 {date(data.as_of)} · 서울 시간</p>
           <div className="mt-4 grid gap-4 xl:grid-cols-[1fr_2fr_1fr]">
             <label className="min-w-0 text-sm font-medium">측정 모델<select className={`${field} mt-2`} value={model} onChange={(event) => filter('model', event.target.value)}>{models.map((name) => <option key={name} value={name}>{name}{name === data.configured_model ? ' · 현재 평가 설정' : ''}{!measuredModels.has(name) ? ' · 미측정' : ''}</option>)}</select></label>
             <label className="min-w-0 text-sm font-medium">평가 자료 · 채점 버전<select className={`${field} mt-2`} value={selected?.id ?? ''} onChange={(event) => filter('series', event.target.value)} disabled={!groups.length}>{!groups.length && <option value="">비교할 실측 없음</option>}{groups.map((series) => <option key={series.id} value={series.id}>{series.dataset_label} · {series.evaluator_version.slice(0, 7)} · {series.points.length}회</option>)}</select></label>

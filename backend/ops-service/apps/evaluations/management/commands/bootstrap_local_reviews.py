@@ -15,8 +15,8 @@ from django.db import connection, transaction
 
 from apps.evaluations.execution_spec import digest
 from apps.evaluations.models import EvaluationBaseline, EvaluationRun
-from apps.evaluations.quality import assessment_inputs, quality_pass
-from apps.evaluations.quality_policy import judge
+from apps.evaluations.quality import _PREVIOUS_POLICY, assessment_inputs, quality_pass
+from apps.evaluations.quality_policy import POLICY, judge
 from apps.evaluations.review_eligibility import current_approval
 from apps.evaluations.reviews import review_material
 from apps.evaluations.services import read_result
@@ -130,8 +130,8 @@ def copy_artifacts(files):
                 ) from None
 
 
-def has_code_outdated_assessment(run):
-    """코드 해시만 달라진 과거 합격을 보존하되 현재 합격으로 인정하지 않는다."""
+def has_outdated_assessment(run):
+    """과거 정책·코드의 합격을 보존하되 현재 합격으로 인정하지 않는다."""
     inputs = assessment_inputs(run, review_material(run))
     # 현재 입력의 불합격·보류를 과거 합격으로 덮거나, 현재 정책이 실패한 자료를 허용하지 않는다.
     if run.assessments.filter(input_sha256=digest(inputs)).exists() or judge(inputs) != (
@@ -142,14 +142,23 @@ def has_code_outdated_assessment(run):
     for assessment in run.assessments.filter(status="PASS"):
         previous = assessment.inputs
         code_hash = previous.get("assessment_code_sha256")
+        old_policy = assessment.policy
         if (
             isinstance(code_hash, str)
             and len(code_hash) == 64
             and all(char in "0123456789abcdef" for char in code_hash)
-            and code_hash != inputs["assessment_code_sha256"]
-            and previous == {**inputs, "assessment_code_sha256": code_hash}
+            and (code_hash != inputs["assessment_code_sha256"] or old_policy != inputs["policy"])
+            and (
+                old_policy == inputs["policy"]
+                or (
+                    old_policy == _PREVIOUS_POLICY
+                    and inputs["policy"]["definition"] == POLICY
+                    and POLICY["version"] == "fixed-evidence-quality-v2"
+                )
+            )
+            and (old_policy != _PREVIOUS_POLICY or previous.get("fixture_approved") is True)
+            and previous == {**inputs, "policy": old_policy, "assessment_code_sha256": code_hash}
             and assessment.input_sha256 == digest(previous)
-            and assessment.policy == inputs["policy"]
             and assessment.policy_sha256 == digest(assessment.policy)
             and assessment.reasons == []
         ):
@@ -195,7 +204,7 @@ def import_seed():
         ):
             raise CommandError("Shared approval is incompatible with current evidence or policy")
         if not quality_pass(run):
-            if not has_code_outdated_assessment(run):
+            if not has_outdated_assessment(run):
                 raise CommandError(
                     "Shared approval is incompatible with current evidence or policy"
                 )

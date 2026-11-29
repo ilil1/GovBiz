@@ -44,6 +44,8 @@ class ReviewSummaryTests(SimpleTestCase):
         self.assertEqual(value["cases"]["unreviewed"], 2)
         self.assertEqual(value["approval"], "pending")
         self.assertFalse(value["reference_approved"])
+        self.assertFalse(value["reference_review_required"])
+        self.assertFalse(value["compatible_prior_pass"])
         self.assertEqual(value["quality"], "NOT_EVALUATED")
 
     def test_latest_stale_review_does_not_fall_back_to_old_suitable_review(self):
@@ -99,6 +101,8 @@ class ReviewSummaryTests(SimpleTestCase):
             value = review_summary(material, state)
             self.assertEqual(value["cases"][expected], 1)
             self.assertEqual(value["approval"], "not_required")
+            self.assertTrue(value["reference_review_required"])
+            self.assertFalse(value["compatible_prior_pass"])
 
     def test_historical_pass_and_unavailable_inputs_are_not_current_pass(self):
         material, state = summary_inputs()

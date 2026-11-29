@@ -3,15 +3,24 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from hashlib import sha256
 from threading import Barrier
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.db import close_old_connections, connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
 
+from .dashboard_reviews import baseline_summary, review_summary
 from .execution_spec import digest
 from .models import EvaluationBaseline, EvaluationBaselineChange, FixtureReview, QualityAssessment
-from .quality import assess, quality_pass, save_fixture_review
+from .quality import (
+    _PREVIOUS_ASSESSMENT_CODE_HASHES,
+    _PREVIOUS_POLICY,
+    assess,
+    assessment_data,
+    quality_pass,
+    save_fixture_review,
+)
 from .quality_policy import judge
 from .reviews import promote_baseline, review_material
 from .services import RequestConflict
@@ -20,17 +29,18 @@ from .views import FixtureReviewSerializer
 
 
 class QualityPolicyTests(SimpleTestCase):
-    def test_unreviewed_labels_and_null_inapplicable_citations_are_not_false_failures(self):
+    def test_registered_conditions_are_checked_without_a_fixture_approval(self):
         case = {
             "case_id": "TC01",
             "review": "SUITABLE",
             "status_match": False,
             "citation_recall": None,
         }
-        self.assertEqual(judge({"fixture_approved": False, "cases": [case]})[0], "NEEDS_REVIEW")
+        self.assertEqual(judge({"fixture_approved": False, "cases": [case]})[0], "FAIL")
         self.assertEqual(judge({"fixture_approved": True, "cases": [case]})[0], "FAIL")
         case["status_match"] = True
         self.assertEqual(judge({"fixture_approved": True, "cases": [case]})[0], "PASS")
+        self.assertEqual(judge({"fixture_approved": False, "cases": [case]})[0], "PASS")
 
     def test_one_critical_failure_is_not_averaged_away(self):
         cases = [
@@ -45,6 +55,24 @@ class QualityPolicyTests(SimpleTestCase):
         self.assertEqual(judge({"fixture_approved": True, "cases": cases})[0], "NEEDS_REVIEW")
         cases[-1]["citation_recall"] = 0
         self.assertEqual(judge({"fixture_approved": True, "cases": cases})[0], "FAIL")
+
+    def test_prior_and_current_assessment_reason_labels_keep_their_policy_meaning(self):
+        from datetime import UTC, datetime
+
+        item = SimpleNamespace(
+            pk=1,
+            status="FAIL",
+            policy=deepcopy(_PREVIOUS_POLICY),
+            policy_sha256="hash",
+            input_sha256="input",
+            inputs={},
+            assessed_by=SimpleNamespace(email="operator"),
+            created_at=datetime.now(UTC),
+            reasons=[{"code": "STATUS_MISMATCH", "case_id": "Q1"}],
+        )
+        self.assertIn("검토된", assessment_data(item)["reasons"][0]["message"])
+        item.policy = {"definition": {"version": "fixed-evidence-quality-v2"}}
+        self.assertIn("등록된", assessment_data(item)["reasons"][0]["message"])
 
 
 class FixtureReviewRequestTests(SimpleTestCase):
@@ -123,6 +151,96 @@ class QualityTests(ReviewFixture, TestCase):
             "fixture_version": state["quality"]["fixture_version"],
         }
 
+    def seed_legacy_fixture_review(self, payload):
+        return save_fixture_review(self.run, self.user, **payload)
+
+    def test_retired_fixture_endpoint_does_not_change_existing_records_or_baseline(self):
+        self.promote()
+        before = self.state()
+        response = self.client.post(
+            self.url + "/fixture-review", self.fixture_payload(), format="json"
+        )
+        self.assertEqual(response.status_code, 410)
+        self.assertEqual(response.json()["code"], "FIXTURE_REVIEW_REMOVED")
+        self.assertEqual(self.state(), before)
+        self.assertFalse(FixtureReview.objects.exists())
+
+    def test_current_v1_pass_keeps_baseline_without_fabricating_a_v2_assessment(self):
+        self.seed_legacy_fixture_review(self.fixture_payload())
+        self.promote()
+        current = QualityAssessment.objects.get(run=self.run)
+        prior_inputs = {
+            **current.inputs,
+            "policy": deepcopy(_PREVIOUS_POLICY),
+            "assessment_code_sha256": _PREVIOUS_ASSESSMENT_CODE_HASHES[0],
+        }
+        prior = QualityAssessment.objects.create(
+            run=self.run,
+            policy=deepcopy(_PREVIOUS_POLICY),
+            policy_sha256=digest(_PREVIOUS_POLICY),
+            inputs=prior_inputs,
+            input_sha256=digest(prior_inputs),
+            status="PASS",
+            reasons=[],
+            assessed_by=self.user,
+        )
+        current.delete()
+        state = self.state()
+        self.assertFalse(state["quality"]["is_current"])
+        self.assertEqual(
+            state["quality"]["compatible_prior_pass"],
+            {
+                "assessment_id": prior.pk,
+                "input_sha256": prior.input_sha256,
+                "policy_version": "fixed-evidence-quality-v1",
+            },
+        )
+        self.assertTrue(state["can_promote"])
+        self.assertFalse(state["baseline_requires_review"])
+        self.assertTrue(quality_pass(self.run))
+        self.assertEqual(baseline_summary(self.run, self.user, state)["status"], "active")
+        dashboard = review_summary(review_material(self.run), state)
+        self.assertTrue(dashboard["compatible_prior_pass"])
+        self.assertEqual(dashboard["quality"], "STALE")
+        self.assertFalse(dashboard["reference_review_required"])
+        self.assertEqual(QualityAssessment.objects.count(), 1)
+        self.assertEqual(self.calculate()["status"], "PASS")
+        self.assertEqual(QualityAssessment.objects.count(), 2)
+        prior.refresh_from_db()
+        self.assertEqual(prior.inputs, prior_inputs)
+
+    def test_stale_v1_code_or_changed_inputs_are_not_revived(self):
+        self.seed_legacy_fixture_review(self.fixture_payload())
+        self.review()
+        current = QualityAssessment.objects.get(run=self.run)
+        prior_inputs = {
+            **current.inputs,
+            "policy": deepcopy(_PREVIOUS_POLICY),
+            "assessment_code_sha256": (
+                "56ddf9a5d7c05f579ac55dc40257b7a4c0f9821f9a9ca4c992b78f573ca3b202"
+            ),
+        }
+        prior = QualityAssessment.objects.create(
+            run=self.run,
+            policy=deepcopy(_PREVIOUS_POLICY),
+            policy_sha256=digest(_PREVIOUS_POLICY),
+            inputs=prior_inputs,
+            input_sha256=digest(prior_inputs),
+            status="PASS",
+            reasons=[],
+            assessed_by=self.user,
+        )
+        current.delete()
+        self.assertIsNone(self.state()["quality"]["compatible_prior_pass"])
+        self.assertFalse(quality_pass(self.run))
+        prior_inputs["assessment_code_sha256"] = _PREVIOUS_ASSESSMENT_CODE_HASHES[0]
+        prior_inputs["capture_sha256"] = "stale-capture"
+        prior.inputs = prior_inputs
+        prior.input_sha256 = digest(prior_inputs)
+        prior.save(update_fields=["inputs", "input_sha256"])
+        self.assertIsNone(self.state()["quality"]["compatible_prior_pass"])
+        self.assertFalse(quality_pass(self.run))
+
     def calculate(self):
         response = self.client.post(
             self.url + "/quality",
@@ -142,13 +260,13 @@ class QualityTests(ReviewFixture, TestCase):
         self.assertEqual(result["status"], "NEEDS_REVIEW")
         self.assertEqual(
             {item["code"] for item in result["history"][0]["reasons"]},
-            {"FIXTURE_REVIEW_REQUIRED", "CASE_REVIEW_REQUIRED"},
+            {"CASE_REVIEW_REQUIRED"},
         )
         self.run.refresh_from_db()
         self.assertEqual(self.run.status, "COMPLETED")
         self.assertEqual(self.run.execution_spec, {})
 
-    def test_fixture_review_and_answer_approval_are_separate(self):
+    def test_answer_reviews_allow_assessment_without_inventing_fixture_approval(self):
         state = self.state()
         for case in state["material"]["cases"]:
             response = self.client.post(
@@ -165,49 +283,33 @@ class QualityTests(ReviewFixture, TestCase):
                 format="json",
             )
             state = response.json()
-        self.assertEqual(self.calculate()["status"], "NEEDS_REVIEW")
+        self.assertEqual(self.calculate()["status"], "PASS")
         self.assertFalse(FixtureReview.objects.exists())
         self.assertFalse(self.state()["can_promote"])
-        response = self.client.post(
-            self.url + "/fixture-review", self.fixture_payload(), format="json"
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.calculate()["status"], "PASS")
         self.assertFalse(self.state()["approval_current"])
 
     def test_idempotent_assessment_and_fixture_retry_preserve_author_and_history(self):
         payload = self.fixture_payload()
-        first = self.client.post(self.url + "/fixture-review", payload, format="json")
-        repeated = self.client.post(self.url + "/fixture-review", payload, format="json")
-        self.assertEqual(
-            first.json()["quality"]["fixture_reviews"],
-            repeated.json()["quality"]["fixture_reviews"],
-        )
+        first = self.seed_legacy_fixture_review(payload)
+        repeated = self.seed_legacy_fixture_review(payload)
+        self.assertEqual(first.pk, repeated.pk)
         self.assertEqual(self.calculate(), self.calculate())
         self.assertEqual(FixtureReview.objects.count(), 1)
         self.assertEqual(QualityAssessment.objects.count(), 1)
-        self.assertEqual(
-            self.client.post(
-                self.url + "/fixture-review", {**payload, "decision": "DEFERRED"}, format="json"
-            ).status_code,
-            409,
-        )
+        with self.assertRaises(RequestConflict):
+            self.seed_legacy_fixture_review({**payload, "decision": "DEFERRED"})
 
     def test_stale_hash_and_unknown_cases_are_rejected(self):
         payload = self.fixture_payload()
-        for changes, status in [
-            ({"fixture_sha256": "0" * 64}, 409),
-            ({"case_ids": ["unknown"]}, 409),
-            ({"rubric_version": "future"}, 409),
+        for changes in [
+            {"fixture_sha256": "0" * 64},
+            {"case_ids": ["unknown"]},
+            {"rubric_version": "future"},
         ]:
-            self.assertEqual(
-                self.client.post(
-                    self.url + "/fixture-review", {**payload, **changes}, format="json"
-                ).status_code,
-                status,
-            )
+            with self.assertRaises(RequestConflict):
+                self.seed_legacy_fixture_review({**payload, **changes})
         old_hash = self.state()["quality"]["input_sha256"]
-        self.client.post(self.url + "/fixture-review", payload, format="json")
+        self.seed_legacy_fixture_review(payload)
         self.assertEqual(
             self.client.post(
                 self.url + "/quality", {"input_sha256": old_hash}, format="json"
@@ -219,32 +321,29 @@ class QualityTests(ReviewFixture, TestCase):
     def test_empty_approval_preserves_review_and_baseline_change_history(self):
         self.promote()
         payload = self.fixture_payload()
-        del payload["comment"]
-        first = self.client.post(self.url + "/fixture-review", payload, format="json")
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(first.json()["quality"]["fixture_reviews"][0]["comment"], "")
+        payload["comment"] = ""
+        first = self.seed_legacy_fixture_review(payload)
+        self.assertEqual(first.comment, "")
         self.assertIsNone(EvaluationBaseline.objects.get(pk=self.dataset).review_id)
         self.assertEqual(
             EvaluationBaselineChange.objects.latest("version").reason, "평가 기준 자료 검토 변경"
         )
-        repeated = self.client.post(self.url + "/fixture-review", payload, format="json")
-        self.assertEqual(repeated.status_code, 200)
-        self.assertEqual(FixtureReview.objects.count(), 2)
+        repeated = self.seed_legacy_fixture_review(payload)
+        self.assertEqual(repeated.pk, first.pk)
+        self.assertEqual(FixtureReview.objects.count(), 1)
 
     def test_fixture_revocation_invalidates_pass_and_baseline_without_erasing_history(self):
         self.promote()
         original = deepcopy(QualityAssessment.objects.get().inputs)
-        response = self.client.post(
-            self.url + "/fixture-review", self.fixture_payload("CHANGES_REQUESTED"), format="json"
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertFalse(response.json()["quality"]["is_current"])
-        self.assertFalse(response.json()["can_promote"])
+        self.seed_legacy_fixture_review(self.fixture_payload("CHANGES_REQUESTED"))
+        state = self.state()
+        self.assertFalse(state["quality"]["is_current"])
+        self.assertFalse(state["can_promote"])
         self.assertIsNone(EvaluationBaseline.objects.get(pk=self.dataset).review_id)
         self.assertEqual(QualityAssessment.objects.get().inputs, original)
         self.assertEqual(QualityAssessment.objects.get().status, "PASS")
         self.assertFalse(quality_pass(self.run))
-        self.assertEqual(self.calculate()["status"], "NEEDS_REVIEW")
+        self.assertEqual(self.calculate()["status"], "PASS")
 
     def test_changed_policy_requires_new_assessment_and_keeps_prior_snapshot(self):
         self.review()
@@ -288,12 +387,23 @@ class QualityTests(ReviewFixture, TestCase):
             side_effect=RuntimeError,
         ):
             with self.assertRaises(RuntimeError):
-                self.client.post(self.url + "/fixture-review", payload, format="json")
+                self.seed_legacy_fixture_review(payload)
         self.assertEqual(self.state(), before)
 
 
 class ConcurrentQualityTests(ReviewFixture, TransactionTestCase):
     def test_fixture_revocation_racing_promotion_cannot_leave_an_invalid_baseline(self):
+        state = self.client.get(self.url + "/review").json()
+        save_fixture_review(
+            self.run,
+            self.user,
+            "APPROVED",
+            "과거 기준 확인",
+            state["material"]["fixture_sha256"],
+            [case["case_id"] for case in state["material"]["cases"]],
+            state["quality"]["fixture_rubric_version"],
+            state["quality"]["fixture_version"],
+        )
         review = self.review().json()["reviews"][0]
         material = review_material(self.run)
         fixture = FixtureReview.objects.get()

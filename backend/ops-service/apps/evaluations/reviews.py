@@ -167,7 +167,10 @@ def review_state(run, material=None):
         and current_approval(reviews[0], run)
     )
     quality = quality_state(run, material)
-    eligible = approved and quality["is_current"] and quality["status"] == "PASS"
+    eligible = approved and (
+        (quality["is_current"] and quality["status"] == "PASS")
+        or quality["compatible_prior_pass"] is not None
+    )
     return {
         "quality": quality,
         "fixture_review_impact": {

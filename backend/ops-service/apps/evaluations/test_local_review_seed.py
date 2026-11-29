@@ -188,6 +188,9 @@ class LocalReviewSeedTests(TestCase):
         for record in document["records"]:
             if record["model"] == "evaluations.qualityassessment":
                 fields = record["fields"]
+                fields["policy"] = quality.current_policy()
+                fields["policy_sha256"] = digest(fields["policy"])
+                fields["inputs"]["policy"] = fields["policy"]
                 fields["inputs"]["assessment_code_sha256"] = sha256(
                     Path(quality.__file__).read_bytes()
                 ).hexdigest()

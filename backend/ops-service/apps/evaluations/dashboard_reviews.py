@@ -80,6 +80,8 @@ def review_summary(material, state):
     return {
         "cases": {"total": len(material["cases"]), **counts},
         "reference_approved": reference_approved,
+        "reference_review_required": rag,
+        "compatible_prior_pass": not rag and quality.get("compatible_prior_pass") is not None,
         "approval": "not_required"
         if rag
         else "approved"
@@ -129,10 +131,9 @@ def baseline_summary(run, user, state):
             rag_baselines.require_pass(target, state, source.pk, source.input_sha256)
             eligible = state["baseline"]["selected"]
         else:
-            eligible = (
-                current_approval(source, target)
-                and state["quality"]["is_current"]
-                and state["quality"]["status"] == "PASS"
+            eligible = current_approval(source, target) and (
+                (state["quality"]["is_current"] and state["quality"]["status"] == "PASS")
+                or state["quality"]["compatible_prior_pass"] is not None
             )
         result["status"] = "active" if eligible else "needs_review"
     except RequestConflict:

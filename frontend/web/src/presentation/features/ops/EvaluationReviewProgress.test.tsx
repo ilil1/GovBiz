@@ -35,15 +35,16 @@ function status(label: string) {
   const details = screen.getByText('전체 검토 상태 보기').closest('details')!
   return within(details).getByText(label).nextElementSibling?.textContent
 }
-function show(data: EvaluationReview, hasDrafts = false, disabled = false, fixtureDirty = false) {
+function show(data: EvaluationReview, hasDrafts = false, disabled = false) {
   const navigate = vi.fn()
-  render(<EvaluationReviewProgress data={data} hasDrafts={hasDrafts} fixtureDirty={fixtureDirty} disabled={disabled} onNavigate={navigate} />)
+  render(<EvaluationReviewProgress data={data} hasDrafts={hasDrafts} disabled={disabled} onNavigate={navigate} />)
   return navigate
 }
 
 it('처음에는 다음 할 일만 보이고 전체 진행 상황은 필요할 때 펼친다', () => {
   show(state())
-  expect(screen.getByRole('heading', { name: '먼저 평가 기준을 확인해 주세요' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '확인할 답변이 남아 있어요' })).toBeTruthy()
+  expect(screen.getByText('현재 자료 검토 0 / 1개')).toBeTruthy()
   expect(screen.queryByRole('progressbar')).toBeNull()
   expect(screen.queryByText(/단계 완료/)).toBeNull()
   const details = screen.getByText('전체 검토 상태 보기').closest('details')!
@@ -63,48 +64,27 @@ it('미검토 상태의 다음 위치만 안내하며 이동 전에는 아무 �
   expect(screen.queryByRole('button', { name: '평가 기준 확인하기' })).toBeNull()
 })
 
-it.each(['fixture_sha256', 'rubric_version', 'case_ids'] as const)('기준 자료 승인의 %s가 현재 자료와 다르면 재검토를 안내한다', (field) => {
-  const data = approvedFixture(state())
-  if (field === 'case_ids') data.quality!.fixture_reviews[0].case_ids = ['E02']
-  else data.quality!.fixture_reviews[0][field] = 'old'
-  show(data)
-  expect(status('평가 기준')).toBe('다시 확인 필요')
-  expect(screen.queryByRole('button', { name: '평가 기준 확인하기' })).toBeNull()
-})
 
-it.each(['CHANGES_REQUESTED', 'DEFERRED'] as const)('기준 자료 %s는 승인으로 표시하지 않는다', (decision) => {
-  const data = approvedFixture(state())
+
+
+
+
+
+
+
+
+
+
+
+it.each(['APPROVED', 'CHANGES_REQUESTED', 'DEFERRED'] as const)('이전 기준 확인 %s는 새 답변 검토를 막거나 별도 확인을 요구하지 않는다', (decision) => {
+  const data = suitableCases(approvedFixture(state()))
   data.quality!.fixture_reviews[0].decision = decision
-  show(data)
-  expect(status('평가 기준')).toBe(decision === 'DEFERRED' ? '판단 보류' : '수정 필요')
-  expect(screen.queryByRole('button', { name: '평가 기준 확인하기' })).toBeNull()
-})
-
-it('현재 기준을 수정해야 하면 같은 확인 반복 대신 자료 수정과 새 평가를 안내한다', () => {
-  const data = approvedFixture(state())
-  data.quality!.fixture_reviews[0].decision = 'CHANGES_REQUESTED'
   const navigate = show(data)
-  expect(screen.getByRole('heading', { name: '평가 기준에 수정이 필요해요' })).toBeTruthy()
-  expect(screen.getByText('자료를 고친 뒤 새 평가를 실행하거나 다른 자료를 선택해 주세요.')).toBeTruthy()
-  expect(screen.queryByText('바로 아래에서 공고 내용과 평가 기준을 비교하고 저장해 주세요.')).toBeNull()
+  expect(screen.getByRole('heading', { name: '답변 검토를 마쳤어요' })).toBeTruthy()
+  expect(screen.queryByText('평가 기준 확인')).toBeNull()
+  expect(screen.queryByText('평가 기준')).toBeNull()
+  expect(screen.getByRole('button', { name: '전체 답변 결과 보기 (선택)' })).toBeTruthy()
   expect(navigate).not.toHaveBeenCalled()
-})
-
-it('현재 기준의 판단을 보류했으면 확인 후 다시 판단하도록 안내한다', () => {
-  const data = approvedFixture(state())
-  data.quality!.fixture_reviews[0].decision = 'DEFERRED'
-  show(data)
-  expect(screen.getByRole('heading', { name: '평가 기준을 다시 확인해 주세요' })).toBeTruthy()
-  expect(screen.getByText('확인이 어려운 내용을 살펴본 뒤 다시 판단해 주세요.')).toBeTruthy()
-})
-
-it('이전 자료의 수정 요청은 현재 자료에 대한 수정 요청으로 간주하지 않는다', () => {
-  const data = approvedFixture(state())
-  data.quality!.fixture_reviews[0].decision = 'CHANGES_REQUESTED'
-  data.quality!.fixture_reviews[0].fixture_sha256 = 'old'
-  show(data)
-  expect(screen.queryByRole('heading', { name: '평가 기준에 수정이 필요해요' })).toBeNull()
-  expect(screen.getByRole('heading', { name: '평가 기준을 다시 확인해 주세요' })).toBeTruthy()
 })
 
 it.each(['capture_sha256', 'fixture_sha256', 'rubric_version'] as const)('사례 적합의 %s가 바뀌면 과거 적합 기록을 합산하지 않는다', (field) => {
@@ -173,25 +153,25 @@ it('비교 기준으로 지정할 수 없으면 선택 버튼을 제시하지 �
 it('자료·답변 확인을 마치면 판정은 선택이고 비교 기준 지정에 필요한 것을 안내한다', () => {
   const data = suitableCases(approvedFixture(state()))
   const navigate = vi.fn()
-  const view = render(<EvaluationReviewProgress data={data} hasDrafts={false} fixtureDirty={false} disabled={false} onNavigate={navigate} />)
+  const view = render(<EvaluationReviewProgress data={data} hasDrafts={false} disabled={false} onNavigate={navigate} />)
   expect(screen.getByRole('heading', { name: '답변 검토를 마쳤어요' })).toBeTruthy()
   expect(screen.getByText('비교 기준으로 지정하려면 전체 비교에서 결과를 판정해 주세요.')).toBeTruthy()
   expect(screen.getByRole('button', { name: '전체 답변 결과 보기 (선택)' })).toBeTruthy()
   expect(navigate).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: '전체 검토 보기' })).toBeNull()
   currentQuality(data, 'PASS')
-  view.rerender(<EvaluationReviewProgress data={data} hasDrafts={false} fixtureDirty={false} disabled={false} onNavigate={navigate} />)
+  view.rerender(<EvaluationReviewProgress data={data} hasDrafts={false} disabled={false} onNavigate={navigate} />)
   expect(screen.getByRole('heading', { name: '결과 판정을 마쳤어요' })).toBeTruthy()
   expect(screen.getByText(/선택 사항이에요/)).toBeTruthy()
   expect(screen.getByRole('button', { name: '전체 검토 보기' })).toBeTruthy()
   data.approval_current = true; data.can_promote = true
-  view.rerender(<EvaluationReviewProgress data={data} hasDrafts={false} fixtureDirty={false} disabled={false} onNavigate={navigate} />)
+  view.rerender(<EvaluationReviewProgress data={data} hasDrafts={false} disabled={false} onNavigate={navigate} />)
   expect(screen.getByRole('heading', { name: '검토가 끝났어요' })).toBeTruthy()
   expect(screen.getByText(/선택 사항이에요/)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '비교 기준 설정 확인하기' }))
   expect(navigate).toHaveBeenCalledExactlyOnceWith('overall-review')
   data.is_baseline = true
-  view.rerender(<EvaluationReviewProgress data={data} hasDrafts={false} fixtureDirty={false} disabled={false} onNavigate={navigate} />)
+  view.rerender(<EvaluationReviewProgress data={data} hasDrafts={false} disabled={false} onNavigate={navigate} />)
   expect(status('비교 기준 (선택)')).toBe('지정됨')
   expect(screen.queryByRole('button')).toBeNull()
 })
@@ -213,6 +193,47 @@ it('기존 기준에 과거 합격이 있어도 최신 판정이 아니면 완�
   show(data)
   expect(status('비교 기준 (선택)')).not.toBe('지정됨')
   expect(screen.getByRole('button', { name: '전체 답변 결과로 이동' })).toBeTruthy()
+})
+
+it('검증된 이전 정책 합격은 원래 이력 그대로 기존 비교 기준에 유지한다', () => {
+  const data = suitableCases(state())
+  data.is_baseline = true; data.approval_current = true; data.can_promote = true
+  currentQuality(data, 'PASS')
+  data.quality!.history[0].policy.definition.version = 'fixed-evidence-quality-v1'
+  data.quality!.history[0].input_sha256 = 'a'.repeat(64)
+  data.quality!.compatible_prior_pass = { assessment_id: 1, input_sha256: 'a'.repeat(64), policy_version: 'fixed-evidence-quality-v1' }
+  data.quality!.input_sha256 = 'new-policy-input'; data.quality!.is_current = false; data.quality!.current_id = null; data.quality!.status = 'NEEDS_REVIEW'
+  show(data)
+  expect(status('전체 답변 결과')).toBe('이전 정책 합격 유지')
+  expect(status('비교 기준 (선택)')).toBe('지정됨')
+  expect(data.quality!.history[0].input_sha256).toBe('a'.repeat(64))
+})
+
+it('현재 정책 불합격은 이전 정책 합격보다 우선한다', () => {
+  const data = suitableCases(state())
+  data.is_baseline = true; data.baseline_requires_review = true; data.approval_current = true
+  currentQuality(data, 'PASS')
+  data.quality!.history[0].policy.definition.version = 'fixed-evidence-quality-v1'
+  data.quality!.history[0].input_sha256 = 'a'.repeat(64)
+  data.quality!.compatible_prior_pass = { assessment_id: 1, input_sha256: 'a'.repeat(64), policy_version: 'fixed-evidence-quality-v1' }
+  data.quality!.history.unshift({ ...data.quality!.history[0], id: 2, status: 'FAIL', input_sha256: 'new-policy-input', policy: { definition: { version: 'fixed-evidence-quality-v2' } } })
+  data.quality!.input_sha256 = 'new-policy-input'; data.quality!.current_id = 2; data.quality!.status = 'FAIL'
+  show(data)
+  expect(status('전체 답변 결과')).toBe('불합격')
+  expect(status('비교 기준 (선택)')).not.toBe('지정됨')
+})
+
+it('호환 이력이 일치하지 않으면 이전 합격을 현재 기준으로 인정하지 않는다', () => {
+  const data = suitableCases(state())
+  data.is_baseline = true; data.baseline_requires_review = true; data.approval_current = true
+  currentQuality(data, 'PASS')
+  data.quality!.history[0].policy.definition.version = 'fixed-evidence-quality-v1'
+  data.quality!.history[0].input_sha256 = 'a'.repeat(64)
+  data.quality!.compatible_prior_pass = { assessment_id: 999, input_sha256: 'a'.repeat(64), policy_version: 'fixed-evidence-quality-v1' }
+  data.quality!.input_sha256 = 'new-policy-input'; data.quality!.is_current = false; data.quality!.current_id = null; data.quality!.status = 'NEEDS_REVIEW'
+  show(data)
+  expect(status('전체 답변 결과')).toBe('다시 판정 필요')
+  expect(status('비교 기준 (선택)')).not.toBe('지정됨')
 })
 
 it('현재 불합격은 기준 지정 대신 판정 사유 확인으로 안내한다', () => {
@@ -240,16 +261,7 @@ it('작성한 답변 검토은 완료로 계산하거나 다음 단계를 안내
   expect(screen.queryByRole('button')).toBeNull()
 })
 
-it('기존 기준이 승인됐어도 기준을 작성 중이면 먼저 저장하도록 안내한다', () => {
-  const data = approvedFixture(state())
-  const navigate = show(data, false, false, true)
-  expect(screen.getByRole('heading', { name: '작성 중인 평가 기준을 저장해 주세요' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: '답변 확인하기' })).toBeNull()
-  expect(status('평가 기준')).toBe('확인 완료')
-  expect(navigate).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: '작성 중인 평가 기준으로 이동' }))
-  expect(navigate).toHaveBeenCalledExactlyOnceWith('fixture-review')
-})
+
 
 it('저장된 검토와 문제없는 답변을 구분하고 보류와 이전 기록도 표시한다', () => {
   const data = suitableCases(approvedFixture(state()))
@@ -268,6 +280,7 @@ it('저장된 검토와 문제없는 답변을 구분하고 보류와 이전 기
   )
   show(data)
   expect(status('현재 자료로 검토한 질문')).toBe('3 / 5개')
+  expect(screen.getByText('현재 자료 검토 3 / 5개')).toBeTruthy()
   expect(status('문제없는 답변')).toBe('1 / 5개')
   const details = screen.getByText('전체 검토 상태 보기').closest('details')!
   const item = (question: string) => within(details).getByText(question).closest('li')!
@@ -316,7 +329,7 @@ it('이전 결과의 이력이 있으면 다시 판정할 상태로 표시한다
 it('상태 접기를 키보드로 포커스하고 다시 그려져도 열린 상태를 보존한다', () => {
   const data = approvedFixture(state())
   const navigate = vi.fn()
-  const view = render(<EvaluationReviewProgress data={data} hasDrafts={false} fixtureDirty={false} disabled={false} onNavigate={navigate} />)
+  const view = render(<EvaluationReviewProgress data={data} hasDrafts={false} disabled={false} onNavigate={navigate} />)
   const summary = screen.getByText('전체 검토 상태 보기').closest('summary')!
   const details = summary.closest('details')!
   expect(details.open).toBe(false)
@@ -324,7 +337,7 @@ it('상태 접기를 키보드로 포커스하고 다시 그려져도 열린 상
   expect(document.activeElement).toBe(summary)
   fireEvent.click(summary)
   expect(details.open).toBe(true)
-  view.rerender(<EvaluationReviewProgress data={data} hasDrafts={false} fixtureDirty={false} disabled={false} onNavigate={navigate} />)
+  view.rerender(<EvaluationReviewProgress data={data} hasDrafts={false} disabled={false} onNavigate={navigate} />)
   expect(details.open).toBe(true)
   fireEvent.click(summary)
   expect(details.open).toBe(false)

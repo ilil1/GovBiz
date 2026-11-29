@@ -11,7 +11,7 @@ const other = '10000000-0000-4000-8000-000000000002'
 const data = (runId = id): Status => ({
   run_id: runId, checked_at: '2026-10-07T03:00:00Z',
   review: { cases: { total: 6, suitable: 0, unsuitable: 0, deferred: 0, stale: 0, unreviewed: 6 },
-    reference_approved: false, approval: 'pending', quality: 'NOT_EVALUATED' },
+    reference_approved: false, reference_review_required: false, approval: 'pending', quality: 'NOT_EVALUATED' },
   baseline: { status: 'none', run_id: null, version: 0 },
 })
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
@@ -25,7 +25,7 @@ describe('대시보드 사람 검토 상태', () => {
     expect(await screen.findByText('미판정')).toBeTruthy()
     expect(screen.getByText('미지정')).toBeTruthy()
     expect(screen.getByText(/미검토 6건/)).toBeTruthy()
-    expect(screen.getByText('참조 자료 승인 필요 · 답변 전체 승인 필요')).toBeTruthy()
+    expect(screen.getByText('답변 전체 승인 필요')).toBeTruthy()
     expect(screen.getByRole('link', { name: '검토 이어가기 →' }).getAttribute('href')).toBe(`/ops/evaluations/${id}`)
     expect(fetch).toHaveBeenCalledWith(`/api/v1/ops/dashboard/runs/${id}/review-status`, expect.objectContaining({ cache: 'no-store', credentials: 'same-origin' }))
     expect(fetch.mock.calls.every((args) => !(args as unknown as [string, RequestInit])[1]?.method)).toBe(true)
@@ -46,7 +46,7 @@ describe('대시보드 사람 검토 상태', () => {
   it('RAG의 재검토·보류와 과거 합격의 만료를 현재 승인으로 표시하지 않는다', async () => {
     const value = data()
     value.review.cases = { total: 6, suitable: 2, unsuitable: 1, deferred: 1, stale: 2, unreviewed: 0 }
-    value.review.approval = 'not_required'; value.review.quality = 'STALE'
+    value.review.approval = 'not_required'; value.review.reference_review_required = true; value.review.quality = 'STALE'
     value.baseline = { status: 'needs_review', run_id: id, version: 1 }
     vi.stubGlobal('fetch', vi.fn(async () => json(value)))
     render(view())
@@ -56,6 +56,49 @@ describe('대시보드 사람 검토 상태', () => {
     expect(screen.getByText(/RAG은 검색·답변·인용을 모두/)).toBeTruthy()
     expect(screen.queryByText(/답변 전체 승인/)).toBeNull()
     expect(screen.queryByText('합격')).toBeNull()
+  })
+
+  it('일반 평가에서 이전 기준 승인을 요구하지 않으면서 답변 검토 상태는 유지한다', async () => {
+    const value = data()
+    value.review = { ...value.review, reference_review_required: false, reference_approved: false,
+      cases: { total: 6, suitable: 6, unsuitable: 0, deferred: 0, stale: 0, unreviewed: 0 }, approval: 'approved' }
+    vi.stubGlobal('fetch', vi.fn(async () => json(value)))
+    render(view())
+    expect(await screen.findByText('답변 전체 승인 완료')).toBeTruthy()
+    expect(screen.queryByText(/참조 자료 승인/)).toBeNull()
+    expect(screen.getByRole('link', { name: '검토 기록 보기 →' })).toBeTruthy()
+  })
+
+  it('RAG 참조 검토가 필요한 경우 기존 승인 필요 안내를 유지한다', async () => {
+    const value = data()
+    value.review = { ...value.review, reference_review_required: true, reference_approved: false,
+      cases: { total: 6, suitable: 6, unsuitable: 0, deferred: 0, stale: 0, unreviewed: 0 }, approval: 'not_required' }
+    vi.stubGlobal('fetch', vi.fn(async () => json(value)))
+    render(view())
+    expect(await screen.findByText('참조 자료 승인 필요')).toBeTruthy()
+    expect(screen.getByRole('link', { name: '검토 이어가기 →' })).toBeTruthy()
+  })
+
+  it('이전 서버의 일반 평가에는 사라진 참조 승인 대신 서버 업데이트를 안내한다', async () => {
+    const value = data()
+    delete value.review.reference_review_required
+    vi.stubGlobal('fetch', vi.fn(async () => json(value)))
+    render(view())
+    expect((await screen.findByRole('alert')).textContent).toContain('이전 평가 서버를 사용 중입니다')
+    expect(screen.queryByText(/참조 자료 승인 필요/)).toBeNull()
+  })
+
+  it('이전 정책의 유효한 합격만 별도로 표시하고 현재 실패를 덮지 않는다', async () => {
+    const value = data()
+    value.review = { ...value.review, reference_review_required: false, compatible_prior_pass: true, quality: 'STALE' }
+    vi.stubGlobal('fetch', vi.fn(async () => json(value)))
+    const mounted = render(view())
+    expect(await screen.findByText('이전 정책 합격 유지')).toBeTruthy()
+    expect(screen.getByText(/새 정책으로 다시 판정할 수 있습니다/)).toBeTruthy()
+    value.review.quality = 'FAIL'
+    mounted.rerender(view(id, vi.fn(), 1))
+    expect(await screen.findByText('불합격')).toBeTruthy()
+    expect(screen.queryByText('이전 정책 합격 유지')).toBeNull()
   })
 
   it('조회 실패를 미검토나 기준 없음으로 표시하지 않고 재시도한다', async () => {

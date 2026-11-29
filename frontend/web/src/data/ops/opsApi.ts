@@ -90,7 +90,8 @@ const dashboardReviewStatusSchema = z.object({
   review: z.object({
     cases: z.object({ total: z.number().int().positive(), suitable: z.number().int().nonnegative(), unsuitable: z.number().int().nonnegative(), deferred: z.number().int().nonnegative(), unreviewed: z.number().int().nonnegative(), stale: z.number().int().nonnegative() })
       .refine((value) => value.total === value.suitable + value.unsuitable + value.deferred + value.unreviewed + value.stale),
-    reference_approved: z.boolean(), approval: z.enum(['approved', 'pending', 'not_required']),
+    reference_approved: z.boolean(), reference_review_required: z.boolean().optional(),
+    compatible_prior_pass: z.boolean().optional(), approval: z.enum(['approved', 'pending', 'not_required']),
     quality: z.enum(['PASS', 'FAIL', 'NEEDS_REVIEW', 'NOT_EVALUATED', 'STALE', 'UNAVAILABLE']),
   }),
   baseline: z.object({ status: z.enum(['active', 'needs_review', 'none', 'unavailable']), run_id: z.uuid().nullable(), version: z.number().int().nonnegative() })
@@ -551,7 +552,14 @@ const qualitySchema = z.object({
     policy_sha256: z.string(), input_sha256: z.string(), assessed_by: z.string(), created_at: z.string(),
     reasons: z.array(z.object({ code: z.string(), case_id: z.string().nullable(), message: z.string() })),
   })),
-})
+  compatible_prior_pass: z.object({
+    assessment_id: z.number().int().positive(), input_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    policy_version: z.literal('fixed-evidence-quality-v1'),
+  }).nullable().optional(),
+}).refine((quality) => !quality.compatible_prior_pass || ((!quality.is_current || quality.status === 'PASS') && quality.history.some((item) =>
+  item.id === quality.compatible_prior_pass!.assessment_id && item.status === 'PASS'
+  && item.input_sha256 === quality.compatible_prior_pass!.input_sha256
+  && item.policy.definition.version === quality.compatible_prior_pass!.policy_version)))
 const reviewSchema = z.object({
   quality: qualitySchema.nullable().default(null), can_promote: z.boolean().default(false),
   fixture_review_impact: z.object({ has_active_baseline: z.boolean(), has_quality_assessments: z.boolean() }).nullable().optional(),
@@ -692,6 +700,15 @@ export type LegacyUsagePreview = z.infer<typeof legacyPreviewSchema>
 export type EvaluationReview = z.infer<typeof reviewSchema>
 export type CaseReviewDecision = EvaluationReview['case_reviews'][number]['decision']
 export type ReviewStamp = { capture_sha256: string; fixture_sha256: string; rubric_version: string; review_version: number }
+
+/** 서버가 인정한 과거 합격만 원본 판정 이력과 함께 확인한다. */
+export function hasCompatiblePriorPass(quality: EvaluationReview['quality']): boolean {
+  const prior = quality?.compatible_prior_pass
+  return !!prior && Number.isSafeInteger(prior.assessment_id) && prior.assessment_id > 0
+    && /^[a-f0-9]{64}$/.test(prior.input_sha256) && (!quality.is_current || quality.status === 'PASS') && quality.history.some((item) =>
+    item.id === prior.assessment_id && item.status === 'PASS' && item.input_sha256 === prior.input_sha256
+    && item.policy.definition.version === 'fixed-evidence-quality-v1' && prior.policy_version === item.policy.definition.version)
+}
 
 export class OpsApiError extends Error {
   readonly status: number

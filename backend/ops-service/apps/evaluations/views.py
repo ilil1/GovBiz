@@ -20,7 +20,7 @@ from .budget import BudgetUnavailable
 from .catalog import DATASETS, get_dataset, public_datasets, selection
 from .models import EvaluationRun
 from .prefect_client import PrefectUnavailable, read_logs
-from .quality import assess, normalize_fixture_review_comment, save_fixture_review
+from .quality import assess, normalize_fixture_review_comment
 from .rag_material import read_material as read_rag_material
 from .rag_quality import assess as assess_rag_quality
 from .rag_reference_reviews import save_reference_review as save_rag_reference_review
@@ -573,16 +573,8 @@ def review_response(run):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def api_fixture_review(request, run_id):
-    run = get_object_or_404(EvaluationRun, pk=run_id)
-    serializer = FixtureReviewSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    try:
-        save_fixture_review(run, request.user, **serializer.validated_data)
-    except RequestConflict:
-        return Response({"code": "REVIEW_CONFLICT"}, status=409)
-    except ResultsUnavailable:
-        return Response({"code": "RESULTS_UNAVAILABLE"}, status=503)
-    return review_response(run)
+    get_object_or_404(EvaluationRun, pk=run_id)
+    return Response({"code": "FIXTURE_REVIEW_REMOVED"}, status=410)
 
 
 @never_cache

@@ -38,6 +38,10 @@ export function DashboardReviewStatus({ runId, onExpired }: { runId: string; onE
   }, [runId, revision])
   const review = data?.review
   const baseline = data?.baseline
+  // 구 서버에는 삭제된 일반 평가 확인 단계가 남아 있으므로 서버 업데이트를 안내한다.
+  const previousServerPolicy = review?.reference_review_required === undefined && review?.approval !== 'not_required'
+  const referenceReviewRequired = review?.reference_review_required ?? (review?.approval === 'not_required')
+  const compatiblePriorPass = review?.quality === 'STALE' && review.compatible_prior_pass === true
   const reviewed = review ? review.cases.suitable + review.cases.unsuitable + review.cases.deferred : 0
   const details = `/ops/evaluations/${runId}`
   return <section aria-label="사람 검토와 비교 기준">
@@ -56,14 +60,15 @@ export function DashboardReviewStatus({ runId, onExpired }: { runId: string; onE
           <p className="mt-3 text-2xl font-bold tabular-nums text-ink">{reviewed}<span className="ml-1 text-base font-medium text-ink-muted">/ {review.cases.total}건 검토</span></p>
           <p className="mt-2 text-sm text-ink">적합 {review.cases.suitable} · 부적합 {review.cases.unsuitable} · 보류 {review.cases.deferred}</p>
           <p className="mt-2 text-xs leading-5 text-ink-muted">미검토 {review.cases.unreviewed}건{review.cases.stale > 0 && ` · 자료 변경으로 재검토 ${review.cases.stale}건`}. 보류는 검토 기록이 있으나 판단을 마치지 않은 사례입니다.</p>
-          <p className="mt-3 text-xs leading-5 text-ink">참조 자료 {review.reference_approved ? '승인 완료' : '승인 필요'}{review.approval !== 'not_required' && ` · 답변 전체 ${review.approval === 'approved' ? '승인 완료' : '승인 필요'}`}</p>
+          {previousServerPolicy && <p role="alert" className="mt-2 text-xs leading-5 text-amber-800">이전 평가 서버를 사용 중입니다. 최신 서버로 업데이트한 뒤 확인해 주세요.</p>}
+          {(referenceReviewRequired || review.approval !== 'not_required') && <p className="mt-3 text-xs leading-5 text-ink">{referenceReviewRequired && `참조 자료 ${review.reference_approved ? '승인 완료' : '승인 필요'}`}{referenceReviewRequired && review.approval !== 'not_required' && ' · '}{review.approval !== 'not_required' && `답변 전체 ${review.approval === 'approved' ? '승인 완료' : '승인 필요'}`}</p>}
           {review.approval === 'not_required' && <p className="mt-1 text-xs leading-5 text-ink-muted">RAG은 검색·답변·인용을 모두 적합으로 검토해야 사례 적합으로 셉니다.</p>}
-          <Link className={link} to={details}>{reviewed < review.cases.total || review.cases.deferred || review.cases.unsuitable || !review.reference_approved || review.approval === 'pending' ? '검토 이어가기 →' : '검토 기록 보기 →'}</Link>
+          <Link className={link} to={details}>{reviewed < review.cases.total || review.cases.deferred || review.cases.unsuitable || referenceReviewRequired && !review.reference_approved || review.approval === 'pending' ? '검토 이어가기 →' : '검토 기록 보기 →'}</Link>
         </article>
         <article className={card}>
           <h3 className="text-sm font-medium text-ink-muted">품질 판정</h3>
-          <p className={`mt-3 text-2xl font-bold ${review.quality === 'PASS' ? 'text-brand-primary' : review.quality === 'FAIL' ? 'text-red-700' : 'text-ink'}`}>{qualityLabels[review.quality]}</p>
-          <p className="mt-3 text-sm leading-6 text-ink-muted">{qualityDescriptions[review.quality]}</p>
+          <p className={`mt-3 text-2xl font-bold ${review.quality === 'PASS' || compatiblePriorPass ? 'text-brand-primary' : review.quality === 'FAIL' ? 'text-red-700' : 'text-ink'}`}>{compatiblePriorPass ? '이전 정책 합격 유지' : qualityLabels[review.quality]}</p>
+          <p className="mt-3 text-sm leading-6 text-ink-muted">{compatiblePriorPass ? '이전 정책의 합격 결과를 유지합니다. 새 정책으로 다시 판정할 수 있습니다.' : qualityDescriptions[review.quality]}</p>
           <Link className={link} to={details}>판정 근거 보기 →</Link>
         </article>
         <article className={card}>

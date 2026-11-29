@@ -117,17 +117,21 @@ describe('평가 자료 선택 안내', () => {
     const detailButton = explanation.getByRole('button', { name: '선택한 평가 자료 도움말' })
     expect(detailButton.getAttribute('aria-expanded')).toBe('false')
     expect(explanation.getByText(selected.selection_guide!.purpose)).toBeTruthy()
-    expect(explanation.getByText(/여러 공고 중 알맞은 공고를 찾는 능력은 확인하지 않습니다/)).toBeTruthy()
+    expect(explanation.queryByText(/여러 공고 중 알맞은 공고를 찾는 능력은 확인하지 않습니다/)).toBeNull()
     fireEvent.click(detailButton)
     expect(detailButton.getAttribute('aria-expanded')).toBe('true')
-    expectInlineHelp(detailButton)
-    expect(explanation.getByText(selected.selection_guide!.material)).toBeTruthy()
-    expect(explanation.getByText(selected.selection_guide!.limitations)).toBeTruthy()
+    const popup = document.getElementById(detailButton.getAttribute('aria-controls')!)!
+    expect(popup.parentElement).toBe(document.body)
+    expect(popup.className).toContain('overflow-auto')
+    expect(within(popup).getByText(selected.selection_guide!.material)).toBeTruthy()
+    expect(within(popup).getByText(selected.selection_guide!.limitations)).toBeTruthy()
     expect(explanation.getByText(`질문 ${selected.case_ids.length}개`)).toBeTruthy()
-    expect(explanation.getByText(/자료 분류는 검토 승인이나 품질 합격을 뜻하지 않습니다/)).toBeTruthy()
-    fireEvent.click(detailButton)
+    expect(within(popup).getByText(/자료 분류는 검토 승인이나 품질 합격을 뜻하지 않습니다/)).toBeTruthy()
+    expect(within(popup).getByLabelText('선택한 평가 자료 도움말 내용').tabIndex).toBe(0)
+    fireEvent.keyDown(document, { key: 'Escape' })
     expect(detailButton.getAttribute('aria-expanded')).toBe('false')
-    expect(explanation.queryByText(selected.selection_guide!.material)).toBeNull()
+    expect(document.activeElement).toBe(detailButton)
+    expect(screen.queryByText(selected.selection_guide!.material)).toBeNull()
     expect(explanation.getByText(selected.selection_guide!.purpose)).toBeTruthy()
     expect(onChange).not.toHaveBeenCalled()
   })
@@ -138,15 +142,42 @@ describe('평가 자료 선택 안내', () => {
     const view = mount([fixed, rag], fixed.id)
     const selected = () => within(screen.getByRole('region', { name: '선택한 평가 자료 설명' }))
     expect(selected().getByText('답변 확인:')).toBeTruthy()
-    expect(selected().getByText(/여러 공고 중 알맞은 공고를 찾는 능력은 확인하지 않습니다/)).toBeTruthy()
+    expect(selected().getByText(/AI에게 미리 고른 공고 내용을 보여준 뒤 답변을 확인합니다/)).toBeTruthy()
+    expect(selected().queryByText(/여러 공고 중 알맞은 공고를 찾는 능력은 확인하지 않습니다/)).toBeNull()
     view.rerender(<EvaluationDatasetPicker datasets={[fixed, rag]} value={rag.id} disabled={false} onChange={vi.fn()} />)
     expect(selected().getByText('공고 안에서 내용 찾기와 답변 확인:')).toBeTruthy()
     expect(selected().getByText(/미리 정한 공고 원문 안에서 필요한 부분을 찾고 답변하는 과정/)).toBeTruthy()
-    expect(selected().getByText(/여러 공고 중 알맞은 공고를 찾는 능력은 확인하지 않습니다/)).toBeTruthy()
+    expect(selected().queryByText(/여러 공고 중 알맞은 공고를 찾는 능력은 확인하지 않습니다/)).toBeNull()
     fireEvent.click(selected().getByRole('button', { name: '선택한 평가 자료 도움말' }))
-    expect(selected().getByText(/이전에 저장한 답변을 다시 확인하며 AI 호출이나 검색을 하지 않습니다/)).toBeTruthy()
-    expect(selected().getByText(/AI가 다시 답변하며 비용이 발생할 수 있습니다/)).toBeTruthy()
+    expect(screen.queryByText(/이전에 저장한 답변을 다시 확인하며 AI 호출이나 검색을 하지 않습니다/)).toBeNull()
+    expect(screen.queryByText(/AI가 다시 답변하며 비용이 발생할 수 있습니다/)).toBeNull()
     expect(selected().queryByText('답변 확인:')).toBeNull()
+  })
+
+  it('발행된 관리 자료의 정형 설명만 표시할 때 정리하고 원본과 다른 자료는 유지한다', () => {
+    const originalMaterial = '관리자 입력 원문·질문·채점 조건과 비교용 저장 답변입니다.'
+    const originalLimitations = '출처 URL을 자동 수집하지 않습니다. 등록 자체는 사람 검토 승인이나 실제 모델 실행 기록이 아닙니다. 검색 품질은 평가하지 않습니다.'
+    const guide = { ...datasets[0].selection_guide!, material: originalMaterial, limitations: originalLimitations }
+    const managed = { ...datasets[0], id: `managed-${'a'.repeat(32)}-v1`, selection_guide: guide }
+    const other = { ...datasets[0], id: 'other', selection_guide: guide }
+    const view = mount([managed, other], managed.id)
+    fireEvent.click(screen.getByRole('button', { name: '선택한 평가 자료 도움말' }))
+    expect(screen.getByText('관리자가 입력한 공고 내용·질문·답변 확인 기준과 비교용 답변입니다.')).toBeTruthy()
+    expect(screen.getByText('직접 입력한 비교 답변은 AI 실행 결과가 아닙니다.')).toBeTruthy()
+    expect(screen.queryByText(/출처 URL을 자동 수집하지 않습니다/)).toBeNull()
+    expect(screen.queryByText(originalMaterial)).toBeNull()
+    expect(screen.queryByText(originalLimitations)).toBeNull()
+    expect(guide.material).toBe(originalMaterial)
+    expect(guide.limitations).toBe(originalLimitations)
+
+    view.rerender(<EvaluationDatasetPicker datasets={[managed, other]} value={other.id} disabled={false} onChange={vi.fn()} />)
+    expect(screen.getByText(originalMaterial)).toBeTruthy()
+    expect(screen.getByText(originalLimitations)).toBeTruthy()
+
+    const custom = { ...managed, selection_guide: { ...guide, material: '사용자 안내 문구', limitations: '사용자가 작성한 범위' } }
+    view.rerender(<EvaluationDatasetPicker datasets={[custom]} value={custom.id} disabled={false} onChange={vi.fn()} />)
+    expect(screen.getByText('사용자 안내 문구')).toBeTruthy()
+    expect(screen.getByText('사용자가 작성한 범위')).toBeTruthy()
   })
 
   it('사용자가 다른 자료를 선택한 경우에만 기존 변경 콜백을 호출한다', () => {

@@ -2,6 +2,7 @@ import { useId } from 'react'
 import type { EvaluationCatalog } from '../../../data/ops/opsApi'
 import { workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { EvaluationHelp } from './EvaluationHelp'
+import { MonitoringHelp } from './MonitoringHelp'
 
 const categories = [
   { id: 'quality', label: '실제 품질 평가용', description: '공고를 미리 보여주고 답변을 확인하거나, 정해진 공고 안에서 필요한 내용을 찾는 과정까지 확인합니다.' },
@@ -15,11 +16,17 @@ export function EvaluationDatasetPicker({ datasets, value, disabled, onChange }:
   const id = useId()
   const selected = datasets.find((dataset) => dataset.id === value)
   const guide = selected?.selection_guide
+  // 발행된 자료의 스냅샷은 유지하고 관리 자료의 기존 정형 설명만 화면에서 정리한다.
+  const managed = !!selected && /^managed-[a-f0-9]{32}-v[1-9][0-9]{0,8}$/.test(selected.id)
+  const material = managed && guide?.material === '관리자 입력 원문·질문·채점 조건과 비교용 저장 답변입니다.'
+    ? '관리자가 입력한 공고 내용·질문·답변 확인 기준과 비교용 답변입니다.' : guide?.material
+  const limitations = managed && guide?.limitations === '출처 URL을 자동 수집하지 않습니다. 등록 자체는 사람 검토 승인이나 실제 모델 실행 기록이 아닙니다. 검색 품질은 평가하지 않습니다.'
+    ? '직접 입력한 비교 답변은 AI 실행 결과가 아닙니다.' : guide?.limitations
   const category = categories.find((item) => item.id === guide?.category)
   const scope = selected?.evaluation_scope === 'fixed-answer-context-only'
-    ? { label: '답변 확인', description: 'AI에게 미리 고른 공고 내용을 보여준 뒤 답변을 확인합니다. 여러 공고 중 알맞은 공고를 찾는 능력은 확인하지 않습니다.' }
+    ? { label: '답변 확인', description: 'AI에게 미리 고른 공고 내용을 보여준 뒤 답변을 확인합니다.' }
     : selected?.evaluation_scope === 'source-chunks-retrieval-answer'
-      ? { label: '공고 안에서 내용 찾기와 답변 확인', description: '미리 정한 공고 원문 안에서 필요한 부분을 찾고 답변하는 과정을 확인할 수 있습니다. 여러 공고 중 알맞은 공고를 찾는 능력은 확인하지 않습니다.' }
+      ? { label: '공고 안에서 내용 찾기와 답변 확인', description: '미리 정한 공고 원문 안에서 필요한 부분을 찾고 답변하는 과정을 확인할 수 있습니다.' }
       : null
   const groups = categories.map((item) => ({ ...item, datasets: datasets.filter((dataset) => dataset.selection_guide?.category === item.id) }))
   const unclassified = datasets.filter((dataset) => !dataset.selection_guide)
@@ -61,14 +68,13 @@ export function EvaluationDatasetPicker({ datasets, value, disabled, onChange }:
     </EvaluationHelp>
     {selected && <section aria-label="선택한 평가 자료 설명" aria-live="polite" className="min-w-0 rounded-xl border border-line p-4 text-sm leading-6">
       <div className="flex flex-wrap items-center gap-2"><span className={workspaceTagClassName('info')}>{category?.label ?? '분류 확인 필요'}</span><span className="text-ink-muted">질문 {selected.case_ids.length}개</span></div>
-      <EvaluationHelp label="선택한 평가 자료" title={<h4 className="min-w-0 text-base font-bold break-words text-ink">{guide?.title ?? selected.label}</h4>}>
-        <div className="grid gap-3 text-ink-muted">
+      <MonitoringHelp compact label="선택한 평가 자료" title={<h4 className="min-w-0 text-base font-bold break-words text-ink">{guide?.title ?? selected.label}</h4>}>
+        <div tabIndex={0} aria-label="선택한 평가 자료 도움말 내용" className="grid gap-3 text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary">
             <h5 className="text-base font-semibold text-ink">사용 자료와 평가 범위</h5>
-            <p>아래의 <strong>기존 답변 다시 확인</strong>은 이전에 저장한 답변을 다시 확인하며 AI 호출이나 검색을 하지 않습니다. <strong>새 응답 생성</strong>은 AI가 다시 답변하며 비용이 발생할 수 있습니다.</p>
-            {guide && <dl className="grid gap-3"><div><dt className="font-semibold text-ink">사용 자료</dt><dd className="mt-1">{guide.material}</dd></div><div><dt className="font-semibold text-ink">평가 범위와 한계</dt><dd className="mt-1">{guide.limitations}</dd></div></dl>}
+            {guide && <dl className="grid gap-3"><div><dt className="font-semibold text-ink">사용 자료</dt><dd className="mt-1">{material}</dd></div><div><dt className="font-semibold text-ink">평가 범위와 한계</dt><dd className="mt-1">{limitations}</dd></div></dl>}
             <p>자료 분류는 검토 승인이나 품질 합격을 뜻하지 않습니다. v1·v2·v3는 자료의 수정 버전이며, H01 같은 표시는 질문 번호입니다.</p>
         </div>
-      </EvaluationHelp>
+      </MonitoringHelp>
       {scope && <p className="text-ink-muted"><strong className="text-ink">{scope.label}:</strong> {scope.description}</p>}
       {guide ? <p className="mt-2 text-ink-muted"><strong className="text-ink">평가 목적:</strong> {guide.purpose}</p> : <p className="mt-2 text-ink-muted">이 자료의 용도 설명이 아직 제공되지 않았습니다. 자료 이름만으로 실제 품질 평가용인지 판단하지 마세요.</p>}
     </section>}

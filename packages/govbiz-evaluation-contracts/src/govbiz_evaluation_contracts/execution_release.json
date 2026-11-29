@@ -2,15 +2,15 @@
   "schema_version": 1,
   "quality_policy": {
     "definition": {
-      "version": "fixed-evidence-quality-v1",
+      "version": "fixed-evidence-quality-v2",
       "scope": "fixed-answer-context-only",
-      "require_fixture_review": true,
+      "require_fixture_review": false,
       "require_all_cases_suitable": true,
       "require_expected_status": true,
       "require_expected_citations": true,
       "semantic_measurement": "human-case-review"
     },
-    "code_sha256": "b2715707819f120f677aba684790f3f68d6c27c17c1613db455d162d89823b84"
+    "code_sha256": "5130f61b4f41a0eb32b261f6fee65779b0166992c9d5f26d60959b0d63724e30"
   },
   "evaluation": {
     "sha256": "4aab13fa7f72d510d937249b6399318f6cd11844f59ee83ad32af31d18a27daa",
@@ -130,7 +130,7 @@
     "document_vectors": "content-addressed-evaluation-cache-v1"
   },
   "pipeline": {
-    "sha256": "41f4e5ff7833fc11c9f6a213a3e411169f9ccd14bb59ca1d99bb2a3acb6225ed",
+    "sha256": "f433bbe9ab8b6e75c4148116d52ad7ffc7a9d364a069b124eb542aaa02c77c24",
     "files": {
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/__init__.py": "dd97af2e88cbf83f4ea93a98e27b6146c1b08345a7d72f76d561b376752034f3",
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py": "31e65240d8a39c24da476c310002f60d891cde328e9fb20aaa19c66bc2d99448",
@@ -154,7 +154,7 @@
       "backend/ops-service/apps/evaluations/catalog.py": "eb60d93d6075a0333bd2f69b8cc85ccf7ef446b0849a88175f08e706922c83c2",
       "backend/ops-service/apps/evaluations/recovery_inputs.py": "078d5b0751a77263c56a0e2206031c3ae9c70cb96f49d2dec4e8d8061aa55036",
       "backend/ops-service/apps/evaluations/execution_spec.py": "c34ce2401c1e155e1eae98aee68615eab60622eaf5f5cd1610297f8bb8d2c973",
-      "backend/ops-service/apps/evaluations/quality_policy.py": "b2715707819f120f677aba684790f3f68d6c27c17c1613db455d162d89823b84",
+      "backend/ops-service/apps/evaluations/quality_policy.py": "5130f61b4f41a0eb32b261f6fee65779b0166992c9d5f26d60959b0d63724e30",
       "backend/ops-service/apps/evaluations/vector_cache.py": "d0a08e7922f4dcd47c19165a21bd700c9aa9128a24ddffc2b387b50078c15bb3",
       "backend/ops-service/apps/evaluations/artifact_files.py": "68ccee925969e3eba852658013d6f67789b524f971212b8a4c00aaa0e289799a",
       "backend/ops-service/apps/evaluations/managed_materials.py": "113173f008eb2b1aab5ce5fd7f354342b7f50692b341f22798dbd6b597ab8f31"

@@ -18,9 +18,62 @@ REASONS = {
     "FIXTURE_REVIEW_REQUIRED": "평가 기준 자료의 사람 검토가 필요합니다.",
     "CASE_REVIEW_REQUIRED": "후보 답변의 사례별 검토가 필요합니다.",
     "CASE_UNSUITABLE": "후보 답변의 필수 사례가 부적합으로 검토됐습니다.",
+    "STATUS_MISMATCH": "등록된 기대 답변 상태와 일치하지 않습니다.",
+    "EXPECTED_CITATION_MISSING": "등록된 필수 인용이 누락됐습니다.",
+}
+_PREVIOUS_REASON_MESSAGES = {
     "STATUS_MISMATCH": "검토된 기대 답변 상태와 일치하지 않습니다.",
     "EXPECTED_CITATION_MISSING": "검토된 필수 인용이 누락됐습니다.",
 }
+
+# 정책 변경 직전의 엄격한 v1 판정만 호환한다. 과거의 다른 판정 코드는
+# 이전에도 재검토가 필요했을 수 있으므로 새 정책에서 되살리지 않는다.
+_PREVIOUS_POLICY = {
+    "definition": {
+        "version": "fixed-evidence-quality-v1",
+        "scope": "fixed-answer-context-only",
+        "require_fixture_review": True,
+        "require_all_cases_suitable": True,
+        "require_expected_status": True,
+        "require_expected_citations": True,
+        "semantic_measurement": "human-case-review",
+    },
+    "code_sha256": "b2715707819f120f677aba684790f3f68d6c27c17c1613db455d162d89823b84",
+}
+_PREVIOUS_ASSESSMENT_CODE_HASHES = (
+    "956fa6806a2c569e37b635ea2719b54305ba625df4a30416c8fc74ea00fb4a69",
+    "8cd999a0e84f7a8ac69240ee4b4ff71f6f11a326a26907ff4b299349762287c3",
+)
+
+
+def compatible_prior_pass(history, inputs):
+    """변경 직전에도 유효했던 v1 합격만 원본 판정을 수정하지 않고 인정한다."""
+    if (
+        inputs is None
+        or inputs.get("policy", {}).get("definition", {}).get("version")
+        != "fixed-evidence-quality-v2"
+        or inputs["policy"]["definition"] != quality_policy.POLICY
+        or not inputs.get("fixture_approved")
+        or quality_policy.judge(inputs)[0] != "PASS"
+    ):
+        return None
+    for code_hash in _PREVIOUS_ASSESSMENT_CODE_HASHES:
+        prior_inputs = {
+            **inputs,
+            "policy": _PREVIOUS_POLICY,
+            "assessment_code_sha256": code_hash,
+        }
+        prior_hash = digest(prior_inputs)
+        for item in history:
+            if (
+                item.status == "PASS"
+                and item.input_sha256 == prior_hash
+                and item.inputs == prior_inputs
+                and item.policy == _PREVIOUS_POLICY
+                and item.policy_sha256 == digest(_PREVIOUS_POLICY)
+            ):
+                return item
+    return None
 
 
 def current_policy():
@@ -110,6 +163,7 @@ def assessment_inputs(run, material):
 
 
 def assessment_data(item):
+    previous = item.policy.get("definition", {}).get("version") == "fixed-evidence-quality-v1"
     return {
         "id": item.pk,
         "status": item.status,
@@ -117,7 +171,15 @@ def assessment_data(item):
         "policy_sha256": item.policy_sha256,
         "input_sha256": item.input_sha256,
         "inputs": item.inputs,
-        "reasons": [{**reason, "message": REASONS[reason["code"]]} for reason in item.reasons],
+        "reasons": [
+            {
+                **reason,
+                "message": _PREVIOUS_REASON_MESSAGES.get(reason["code"], REASONS[reason["code"]])
+                if previous
+                else REASONS[reason["code"]],
+            }
+            for reason in item.reasons
+        ],
         "assessed_by": item.assessed_by.email or item.assessed_by.get_username(),
         "created_at": item.created_at,
     }
@@ -132,6 +194,7 @@ def quality_state(run, material):
         inputs = None
     input_hash = digest(inputs) if inputs else None
     current = next((item for item in history if item.input_sha256 == input_hash), None)
+    compatible = compatible_prior_pass(history, inputs) if current is None else None
     return {
         "status": current.status
         if current
@@ -141,6 +204,13 @@ def quality_state(run, material):
         "is_current": current is not None,
         "current_id": current.pk if current else None,
         "input_sha256": input_hash,
+        "compatible_prior_pass": {
+            "assessment_id": compatible.pk,
+            "input_sha256": compatible.input_sha256,
+            "policy_version": _PREVIOUS_POLICY["definition"]["version"],
+        }
+        if compatible
+        else None,
         "policy": inputs["policy"] if inputs else None,
         "blocked_reason": "완료 자료 또는 정책 명세를 확인할 수 없습니다."
         if inputs is None
@@ -164,7 +234,10 @@ def quality_pass(run, material=None):
         inputs = assessment_inputs(run, material)
     except (ResultsUnavailable, OSError):
         return False
-    return run.assessments.filter(input_sha256=digest(inputs), status="PASS").exists()
+    current = run.assessments.filter(input_sha256=digest(inputs)).first()
+    if current:
+        return current.status == "PASS"
+    return compatible_prior_pass(run.assessments.filter(status="PASS"), inputs) is not None
 
 
 def assess(run, user, input_sha256):

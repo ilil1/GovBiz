@@ -337,6 +337,16 @@ function EvaluationList({ onExpired }: { onExpired: () => void }) {
   </>
 }
 
+function PreparationHelp({ label, title, children }: { label: string; title: ReactNode; children: ReactNode }) {
+  return <div className="relative flex min-w-0 items-center gap-2">
+    {title}
+    <details>
+      <summary aria-label={`${label} 도움말`} className="flex h-7 w-7 shrink-0 cursor-pointer list-none items-center justify-center rounded-full border border-brand-primary bg-white text-xs font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary [&::-webkit-details-marker]:hidden">?</summary>
+      <div className="absolute left-0 top-full z-20 w-72 max-w-[calc(100vw-4rem)] rounded-xl border border-line bg-white p-4 text-sm leading-6 text-ink-muted shadow-lg [overflow-wrap:anywhere]">{children}</div>
+    </details>
+  </div>
+}
+
 function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiveEnabled, incrementalTokens, onExpired, draft, onDraftChange }: {
   owner: string; datasets: EvaluationCatalog['datasets']; liveEnabled: boolean; ragLiveEnabled: boolean; incrementalTokens: boolean; onExpired: () => void;
   draft: EvaluationDraft | null; onDraftChange: (draft: EvaluationDraft) => void;
@@ -513,7 +523,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 text-sm leading-6 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand-primary ${mode === 'replay' ? 'border-brand-primary bg-brand-soft' : 'border-line bg-white'}`}>
                 <input type="radio" name="evaluation-mode" aria-label="기존 답변 다시 확인" value="replay" className="mt-1" checked={mode === 'replay'} disabled={busy || requestId.current !== null} onChange={() => { setMode('replay'); setApproved(false) }} />
-                <span><strong className="block text-base text-ink">기존 답변 다시 확인</strong><span className="block text-ink-muted">저장된 답변을 비교합니다. 추가 AI 호출은 없습니다.</span><span className="mt-1 block text-ink-muted">현재 AI의 성능을 새로 측정하는 것은 아닙니다.</span></span>
+                <span><strong className="block text-base text-ink">기존 답변 다시 확인</strong><span className="block text-ink-muted">저장된 답변을 비교합니다. 추가 AI 호출이나 검색은 없습니다.</span><span className="mt-1 block text-ink-muted">현재 AI의 성능을 새로 측정하는 것은 아닙니다.</span></span>
               </label>
               <label className={`flex items-start gap-3 rounded-xl border p-4 text-sm leading-6 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand-primary ${!canGenerate ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'} ${mode === 'live' ? 'border-brand-primary bg-brand-soft' : 'border-line bg-white'}`}>
                 <input type="radio" name="evaluation-mode" aria-label="새 응답 생성" value="live" className="mt-1" checked={mode === 'live'} disabled={!canGenerate || busy || requestId.current !== null} onChange={() => { setMode('live'); setApproved(false) }} />
@@ -524,7 +534,13 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
           {ragLive && <details className="text-sm leading-6 text-ink-muted md:col-span-2"><summary className="cursor-pointer font-semibold">검색과 AI 호출 상세 보기</summary><p className="mt-2">{ragLiveNotice(liveConfig)}</p></details>}
           {selected && selected.evaluation_scope !== 'fixed-answer-context-only' && <p className="text-sm md:col-span-2" role="status">확인 범위: {selected.evaluation_scope === 'source-chunks-retrieval-answer' ? (ragLive ? '정해진 공고 안에서 필요한 내용을 찾고 새 답변을 확인합니다. 실제 서비스의 공고 검색 성능은 측정하지 않습니다.' : '정해진 공고의 저장된 검색과 답변을 다시 확인합니다. 새로운 검색이나 답변 생성은 하지 않습니다.') : '평가할 범위를 확인할 수 없습니다.'}</p>}
           {mode === 'live' && <div className="grid min-w-0 grid-cols-1 gap-1 md:col-span-2">
-            <EvaluationHelp modal label="평가 모델" title={<label htmlFor="evaluation-model" className="text-base font-semibold">평가 모델</label>}><p>한 번에 선택한 모델 하나를 평가합니다. 같은 평가 자료로 다른 모델도 실행하면 <Link className="text-brand-primary underline" to="/ops/dashboard">성능 대시보드</Link>에서 모델별 결과를 비교할 수 있습니다.</p></EvaluationHelp>
+            <div className="relative flex items-center gap-2">
+              <label htmlFor="evaluation-model" className="text-base font-semibold">평가 모델</label>
+              <details>
+                <summary aria-label="평가 모델 도움말" className="flex h-7 w-7 cursor-pointer list-none items-center justify-center rounded-full border border-brand-primary bg-white text-xs font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary [&::-webkit-details-marker]:hidden">?</summary>
+                <p className="absolute left-0 top-full z-20 w-72 max-w-[calc(100vw-4rem)] rounded-xl border border-line bg-white p-4 text-sm leading-6 text-ink-muted shadow-lg">한 번에 선택한 모델 하나를 평가합니다. 같은 평가 자료로 다른 모델도 실행하면 <Link className="text-brand-primary underline" to="/ops/dashboard">성능 대시보드</Link>에서 모델별 결과를 비교할 수 있습니다.</p>
+              </details>
+            </div>
             <select id="evaluation-model" className={`${field} min-w-0 max-w-full !text-base`} value={model} disabled={busy || requestId.current !== null} onChange={(event) => { setModel(event.target.value); setApproved(false) }}>
               {!selectedOption && <option value={model} disabled>{model ? `${model} · ${pending ? '보관한 요청의 모델' : '현재 선택 불가'}` : '평가할 모델을 선택하세요'}</option>}
               {options.map((option) => <option key={option.live_config.model} value={option.live_config.model}>{option.live_config.model}</option>)}
@@ -540,17 +556,16 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
           </>}
           {step === 3 && <>
           <h3 ref={stepHeading} tabIndex={-1} className="border-t border-line pt-5 text-lg font-bold leading-snug sm:text-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary md:col-span-2">3. 비교하고 실행</h3>
-          <div className="grid min-w-0 grid-cols-1 content-start gap-1">
-            <EvaluationHelp label="비교 기준 답변" title={<label htmlFor="evaluation-reference" className="text-base font-semibold">비교 기준 답변</label>}><p>선택한 답변과 비교할 기존 기록입니다. 비교 기준이라고 해서 정답으로 승인된 것은 아닙니다.</p></EvaluationHelp>
+          <div className={`grid min-w-0 grid-cols-1 content-start gap-1 ${mode === 'live' ? 'md:col-span-2' : ''}`}>
+            <PreparationHelp label="비교 기준 답변" title={<label htmlFor="evaluation-reference" className="text-base font-semibold">비교 기준 답변</label>}><p>선택한 답변과 비교할 기존 기록입니다. 비교 기준이라고 해서 정답으로 승인된 것은 아닙니다.</p></PreparationHelp>
             <select id="evaluation-reference" className={`${field} min-w-0 max-w-full !text-base`} value={reference} disabled={busy || requestId.current !== null} onChange={(event) => setReference(event.target.value)}>{selected?.baseline && <option value={selected.baseline.id}>{selected.baseline.label}</option>}{selected?.captures.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
-            <p className="text-sm leading-6 text-ink-muted">비교 기준은 정답 승인을 뜻하지 않습니다.</p>
           </div>
           {mode === 'replay' && <div className="grid min-w-0 grid-cols-1 content-start gap-1">
-            <EvaluationHelp label="다시 확인할 답변" title={<label htmlFor="evaluation-candidate" className="text-base font-semibold">다시 확인할 답변</label>}><p>비교 기준 답변과 견줄 저장된 답변입니다. 같은 답변을 고르면 결과가 다시 계산되는지만 확인합니다.</p></EvaluationHelp>
+            <PreparationHelp label="다시 확인할 답변" title={<label htmlFor="evaluation-candidate" className="text-base font-semibold">다시 확인할 답변</label>}><p>비교 기준 답변과 견줄 저장된 답변입니다. 같은 답변을 고르면 결과가 다시 계산되는지만 확인합니다.</p></PreparationHelp>
             <select id="evaluation-candidate" className={`${field} min-w-0 max-w-full !text-base`} value={candidate} disabled={busy || requestId.current !== null} onChange={(event) => setCandidate(event.target.value)}>{selected?.captures.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
           </div>}
           <section aria-label="평가 설정 요약" className="min-w-0 rounded-xl border border-brand-primary bg-brand-soft p-4 text-sm leading-6 md:col-span-2">
-            {selected ? <EvaluationHelp label="비교 범위" title={<h4 className="text-base font-bold">실행 전 선택한 내용을 확인하세요</h4>}><p>비교 범위: {selected.case_ids.join(', ')} · {selected.case_ids.length}건. {mode === 'live' ? '선택한 모델의 새 응답과 선택한 기준 응답을 비교합니다.' : reference === candidate ? '같은 저장 결과의 재현 검증입니다.' : '두 실행의 위 사례만 비교합니다. 원본의 다른 사례는 평가 범위에 포함하지 않습니다.'}</p></EvaluationHelp> : <h4 className="text-base font-bold">실행 전 선택한 내용을 확인하세요</h4>}
+            {selected ? <PreparationHelp label="비교 범위" title={<h4 className="text-base font-bold">실행 전 선택한 내용을 확인하세요</h4>}><p>비교 범위: {selected.case_ids.join(', ')} · {selected.case_ids.length}건. {mode === 'live' ? '선택한 모델의 새 응답과 선택한 기준 응답을 비교합니다.' : reference === candidate ? '같은 저장 결과의 재현 검증입니다.' : '두 실행의 위 사례만 비교합니다. 원본의 다른 사례는 평가 범위에 포함하지 않습니다.'}</p></PreparationHelp> : <h4 className="text-base font-bold">실행 전 선택한 내용을 확인하세요</h4>}
             <dl className="mt-3 grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 [overflow-wrap:anywhere]">
               <div><dt className="text-ink-muted">평가 자료</dt><dd className="font-semibold break-words">{selected?.selection_guide?.title ?? selected?.label ?? '선택되지 않음'} · 질문 {selected?.case_ids.length ?? 0}개</dd></div>
               <div><dt className="text-ink-muted">확인 방법</dt><dd className="font-semibold">{mode === 'live' ? `새 응답 생성 · ${liveConfig?.model ?? '모델 선택 필요'}` : '기존 답변 다시 확인 · 추가 AI 호출 없음'}</dd></div>

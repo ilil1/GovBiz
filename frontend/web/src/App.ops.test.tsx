@@ -243,6 +243,8 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.change(screen.getByLabelText('평가 자료'), { target: { value: comparisonDataset.id } })
     fireEvent.click(screen.getByRole('button', { name: '다음: 답변 확인 방법' }))
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: '2. 답변 확인 방법 선택' }))
+    expect(screen.getByText('저장된 답변을 비교합니다. 추가 AI 호출이나 검색은 없습니다.')).toBeTruthy()
+    expect(screen.getByText('자료를 OpenAI에 전송하며 비용이 발생할 수 있습니다.')).toBeTruthy()
     expect(screen.queryByLabelText('평가 자료')).toBeNull()
     expect(screen.queryByRole('button', { name: '평가 실행' })).toBeNull()
     fireEvent.submit(screen.getByRole('region', { name: '평가 실행' }).querySelector('form')!)
@@ -279,35 +281,43 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
     expect(screen.getByText('자료를 OpenAI에 전송하며 비용이 발생할 수 있습니다.')).toBeTruthy()
     const model = screen.getByLabelText('평가 모델')
-    const modelHelp = screen.getByRole('button', { name: '평가 모델 도움말' })
-    expect(modelHelp.getAttribute('aria-expanded')).toBe('false')
+    const modelHelp = screen.getByLabelText('평가 모델 도움말')
+    const modelDetails = modelHelp.closest('details')!
+    expect(modelDetails.open).toBe(false)
     modelHelp.focus()
     fireEvent.click(modelHelp)
-    expect(modelHelp.getAttribute('aria-expanded')).toBe('true')
-    const modelPanel = screen.getByRole('dialog', { name: '평가 모델 도움말' })
-    expect(modelPanel.getAttribute('aria-modal')).toBe('true')
-    expect(modelPanel.textContent).toContain('한 번에 선택한 모델 하나를 평가합니다.')
-    expect(document.activeElement).toBe(within(modelPanel).getByRole('button', { name: '닫기' }))
+    expect(modelDetails.open).toBe(true)
+    expect(modelDetails.textContent).toContain('한 번에 선택한 모델 하나를 평가합니다.')
+    expect(screen.queryByRole('dialog', { name: '평가 모델 도움말' })).toBeNull()
     expect(model).toHaveProperty('value', liveConfig.model)
     expect(screen.getByText('자료를 OpenAI에 전송하며 비용이 발생할 수 있습니다.')).toBeTruthy()
-    fireEvent.click(within(modelPanel).getByRole('button', { name: '닫기' }))
-    expect(modelHelp.getAttribute('aria-expanded')).toBe('false')
-    expect(document.body.contains(modelPanel)).toBe(false)
+    fireEvent.click(modelHelp)
+    expect(modelDetails.open).toBe(false)
     expect(document.activeElement).toBe(modelHelp)
     await evaluationStep(3)
     expect(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ })).toHaveProperty('checked', false)
     expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', true)
-    const referenceHelp = screen.getByRole('button', { name: '비교 기준 답변 도움말' })
-    expect(referenceHelp.getAttribute('aria-expanded')).toBe('false')
+    const referenceHelp = screen.getByLabelText('비교 기준 답변 도움말')
+    const referencePanel = referenceHelp.closest('details')!
+    expect(referencePanel.open).toBe(false)
+    referenceHelp.focus()
     fireEvent.click(referenceHelp)
-    expect(referenceHelp.getAttribute('aria-expanded')).toBe('true')
-    const referencePanel = expectInlineHelp(referenceHelp)
+    expect(referencePanel.open).toBe(true)
+    expect(screen.queryByRole('dialog', { name: '비교 기준 답변 도움말' })).toBeNull()
     expect(referencePanel.textContent).toContain('비교 기준이라고 해서 정답으로 승인된 것은 아닙니다.')
     expect(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ })).toHaveProperty('checked', false)
     expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', true)
     fireEvent.click(referenceHelp)
-    expect(referenceHelp.getAttribute('aria-expanded')).toBe('false')
-    expect(document.body.contains(referencePanel)).toBe(false)
+    expect(referencePanel.open).toBe(false)
+    expect(document.activeElement).toBe(referenceHelp)
+    const scopeHelp = screen.getByLabelText('비교 범위 도움말')
+    const scopePanel = scopeHelp.closest('details')!
+    expect(scopePanel.open).toBe(false)
+    fireEvent.click(scopeHelp)
+    expect(scopePanel.open).toBe(true)
+    expect(scopePanel.textContent).toContain('선택한 모델의 새 응답과 선택한 기준 응답을 비교합니다.')
+    fireEvent.click(scopeHelp)
+    expect(scopePanel.open).toBe(false)
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
 
@@ -316,16 +326,15 @@ describe('React LLMOps 운영 화면', () => {
     await evaluationStep(3)
     expect(screen.getByText('같은 저장 답변을 비교합니다. 현재 AI 성능 측정이 아닌 재현 확인입니다.')).toBeTruthy()
     for (const [label, description] of [['비교 기준 답변 도움말', '비교 기준이라고 해서 정답으로 승인된 것은 아닙니다.'], ['다시 확인할 답변 도움말', '같은 답변을 고르면 결과가 다시 계산되는지만 확인합니다.']] as const) {
-      const help = screen.getByRole('button', { name: label })
-      expect(help.getAttribute('aria-expanded')).toBe('false')
+      const help = screen.getByLabelText(label)
+      const panel = help.closest('details')!
+      expect(panel.open).toBe(false)
       fireEvent.click(help)
-      expect(help.getAttribute('aria-expanded')).toBe('true')
-      const panel = expectInlineHelp(help)
+      expect(panel.open).toBe(true)
       expect(panel.textContent).toContain(description)
       expect(screen.getByText('같은 저장 답변을 비교합니다. 현재 AI 성능 측정이 아닌 재현 확인입니다.')).toBeTruthy()
       fireEvent.click(help)
-      expect(help.getAttribute('aria-expanded')).toBe('false')
-      expect(document.body.contains(panel)).toBe(false)
+      expect(panel.open).toBe(false)
     }
     expect(screen.getByLabelText('비교 기준 답변')).toHaveProperty('value', capture.id)
     expect(screen.getByLabelText('다시 확인할 답변')).toHaveProperty('value', capture.id)
@@ -339,15 +348,15 @@ describe('React LLMOps 운영 화면', () => {
     open()
     await evaluationStep(2)
     fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
-    const help = screen.getByRole('button', { name: '평가 모델 도움말' })
+    const help = screen.getByLabelText('평가 모델 도움말')
+    const details = help.closest('details')!
     fireEvent.click(help)
-    expect(help.getAttribute('aria-expanded')).toBe('true')
-    const panel = screen.getByRole('dialog', { name: '평가 모델 도움말' })
+    expect(details.open).toBe(true)
+    expect(details.textContent).toContain('한 번에 선택한 모델 하나를 평가합니다.')
     expect(screen.getByText(/새 응답 생성이 비활성화되어 있습니다/)).toBeTruthy()
     expect(screen.getByRole('button', { name: '다음: 비교하고 실행' })).toHaveProperty('disabled', true)
-    fireEvent.keyDown(panel, { key: 'Escape' })
-    expect(help.getAttribute('aria-expanded')).toBe('false')
-    expect(document.body.contains(panel)).toBe(false)
+    fireEvent.click(help)
+    expect(details.open).toBe(false)
     expect(screen.getByText(/새 응답 생성이 비활성화되어 있습니다/)).toBeTruthy()
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
@@ -390,8 +399,8 @@ describe('React LLMOps 운영 화면', () => {
     const explanation = within(screen.getByRole('region', { name: '선택한 평가 자료 설명' }))
     expect(explanation.getByRole('heading', { name: quality.selection_guide.title })).toBeTruthy()
     fireEvent.click(explanation.getByRole('button', { name: '선택한 평가 자료 도움말' }))
-    expect(explanation.getByText(quality.selection_guide.material)).toBeTruthy()
-    expect(explanation.getByText(quality.selection_guide.limitations)).toBeTruthy()
+    expect(screen.getByText(quality.selection_guide.material)).toBeTruthy()
+    expect(screen.getByText(quality.selection_guide.limitations)).toBeTruthy()
     expect(explanation.queryByText(development.selection_guide.purpose)).toBeNull()
     await evaluationStep(3)
     expect(screen.getByLabelText('비교 기준 답변')).toHaveProperty('value', 'reference')
@@ -1874,15 +1883,14 @@ describe('React LLMOps 운영 화면', () => {
     expect((screen.getByLabelText('비교 기준 답변') as HTMLSelectElement).value).toBe('reference')
     await evaluationStep(3)
     expect((screen.getByLabelText('다시 확인할 답변') as HTMLSelectElement).value).toBe('candidate')
-    const scopeHelp = screen.getByRole('button', { name: '비교 범위 도움말' })
-    expect(scopeHelp.getAttribute('aria-expanded')).toBe('false')
+    const scopeHelp = screen.getByLabelText('비교 범위 도움말')
+    const scopePanel = scopeHelp.closest('details')!
+    expect(scopePanel.open).toBe(false)
     fireEvent.click(scopeHelp)
-    expect(scopeHelp.getAttribute('aria-expanded')).toBe('true')
-    const scopePanel = expectInlineHelp(scopeHelp)
+    expect(scopePanel.open).toBe(true)
     expect(scopePanel.textContent).toContain('E01')
     fireEvent.click(scopeHelp)
-    expect(scopeHelp.getAttribute('aria-expanded')).toBe('false')
-    expect(document.body.contains(scopePanel)).toBe(false)
+    expect(scopePanel.open).toBe(false)
     await evaluationStep(3)
     fireEvent.click(screen.getByRole('button', { name: '평가 실행' }))
     await screen.findByRole('button', { name: '같은 요청으로 재시도' })
@@ -2120,12 +2128,12 @@ const reviewMaterial = {
 
 const qualityState: NonNullable<EvaluationReview['quality']> = {
   status: 'NOT_EVALUATED', is_current: false, current_id: null, input_sha256: '9'.repeat(64),
-  policy: { definition: { version: 'fixed-evidence-quality-v1' }, code_sha256: '8'.repeat(64) },
+  policy: { definition: { version: 'fixed-evidence-quality-v2' }, code_sha256: '8'.repeat(64) },
   fixture_version: 0, fixture_rubric_version: 'fixture-reference-review-v1', fixture_reviews: [],
   blocked_reason: '', history: [],
 }
 
-function selectFixedReviewArea(name: '평가 기준' | '답변 확인' | '전체·비교') {
+function selectFixedReviewArea(name: '답변 확인' | '전체·비교') {
   const navigation = screen.getByRole('navigation', { name: '답변 검토 영역' })
   fireEvent.click(within(navigation).getByRole('button', { name: new RegExp(`^${name}`) }))
 }
@@ -2140,7 +2148,7 @@ it('금지 주장 기준이 없는 평가 자료는 검토 기준 미설정으�
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
 })
 
-it.each(['case', 'fixture', 'overall'] as const)('검토 새로고침은 %s 초안을 확인 없이 버리지 않고 취소 또는 명시적 재조회를 선택한다', async (kind) => {
+it.each(['case', 'overall'] as const)('검토 새로고침은 %s 초안을 확인 없이 버리지 않고 취소 또는 명시적 재조회를 선택한다', async (kind) => {
   const original = fetchMock.getMockImplementation()!
   const state: EvaluationReview = { ...reviewDefaults, quality: qualityState, material: reviewMaterial, material_error: '', is_baseline: false, baseline_version: 0, baseline_history: [], reviews: [] }
   let reads = 0
@@ -2152,17 +2160,9 @@ it.each(['case', 'fixture', 'overall'] as const)('검토 새로고침은 %s 초�
   const panel = within(screen.getByRole('region', { name: '응답 검토와 기준 지정' }))
   if (kind === 'case') selectFixedReviewArea('답변 확인')
   if (kind === 'overall') selectFixedReviewArea('전체·비교')
-  const label = { case: /^E01 (어떤 문제가 있나요|무엇을 더 확인해야 하나요)\?$/, fixture: '판단하기 어려운 이유', overall: '검토 의견' }[kind]
-  if (kind === 'fixture') fireEvent.change(panel.getByLabelText('평가 기준이 맞나요?'), { target: { value: 'DEFERRED' } })
+  const label = { case: /^E01 (어떤 문제가 있나요|무엇을 더 확인해야 하나요)\?$/, overall: '검토 의견' }[kind]
   if (kind === 'case') fireEvent.change(panel.getByLabelText('E01 판단'), { target: { value: 'DEFERRED' } })
   fireEvent.change(panel.getByLabelText(label), { target: { value: '검토 중인 근거' } })
-  if (kind === 'fixture') {
-    expect(panel.getByLabelText('E01 판단')).toHaveProperty('disabled', true)
-    selectFixedReviewArea('전체·비교')
-    expect(panel.getByRole('button', { name: '결과 판정하기' })).toHaveProperty('disabled', true)
-    expect(panel.getByText(/작성 중인 기준 확인을 먼저 저장하거나 입력을 비워 주세요/)).toBeTruthy()
-    selectFixedReviewArea('평가 기준')
-  }
   fireEvent.click(panel.getByRole('button', { name: '검토 새로고침' }))
   expect(panel.getByRole('button', { name: '입력 버리고 새로고침' })).toBeTruthy()
   expect(reads).toBe(1)
@@ -2174,15 +2174,10 @@ it.each(['case', 'fixture', 'overall'] as const)('검토 새로고침은 %s 초�
   await act(async () => { fireEvent.click(panel.getByRole('button', { name: '입력 버리고 새로고침' })) })
   expect(reads).toBe(2)
   expect(panel.getByRole('button', { name: '검토 새로고침' })).toHaveProperty('disabled', false)
-  if (kind === 'fixture' || kind === 'case') expect(panel.queryByLabelText(label)).toBeNull()
+  if (kind === 'case') expect(panel.queryByLabelText(label)).toBeNull()
   else expect(panel.getByLabelText(label)).toHaveProperty('value', '')
   expect(panel.getByLabelText('E01 판단')).toHaveProperty('disabled', false)
-  expect(panel.getByLabelText('모든 질문의 공고 내용과 평가 기준을 확인했어요.')).toHaveProperty('checked', false)
   expect(panel.getByLabelText('모든 질문과 공고 내용, 답변을 확인했어요.')).toHaveProperty('checked', false)
-  if (kind === 'fixture') {
-    fireEvent.change(panel.getByLabelText('평가 기준이 맞나요?'), { target: { value: 'DEFERRED' } })
-    expect(panel.getByLabelText(label)).toHaveProperty('value', '')
-  }
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST' || options?.method === 'DELETE')).toBe(false)
 })
 
@@ -2208,7 +2203,7 @@ it('검토 재조회 중과 실패 후에는 이전 자료의 판정·기준 지
   await act(async () => { resolve(json({}, 503)); await pending })
   await waitFor(() => expect(screen.getByRole('button', { name: '검토 새로고침' })).toHaveProperty('disabled', false))
   expect(promote).toHaveProperty('disabled', true)
-  expect(screen.getByLabelText('평가 기준이 맞나요?')).toHaveProperty('disabled', true)
+  expect(screen.getByLabelText('E01 판단')).toHaveProperty('disabled', true)
   fireEvent.click(promote)
   fireEvent.click(screen.getByRole('button', { name: '결과 판정하기' }))
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
@@ -2217,11 +2212,11 @@ it('검토 재조회 중과 실패 후에는 이전 자료의 판정·기준 지
   expect(screen.getByLabelText('E01 판단')).toHaveProperty('disabled', false)
 })
 
-it.each(['case', 'fixture', 'quality'] as const)('검토 %s 저장 충돌은 입력을 보존하고 재조회 전 재전송을 차단한다', async (kind) => {
+it.each(['case', 'quality'] as const)('검토 %s 저장 충돌은 입력을 보존하고 재조회 전 재전송을 차단한다', async (kind) => {
   const original = fetchMock.getMockImplementation()!
   const state: EvaluationReview = { ...reviewDefaults, quality: qualityState, material: reviewMaterial, material_error: '', is_baseline: false, baseline_version: 0, baseline_history: [], reviews: [] }
-  const endpoint = { case: '/case-review', fixture: '/fixture-review', quality: '/quality' }[kind]
-  const buttonName = { case: 'E01 검토 저장', fixture: '평가 기준 저장', quality: '결과 판정하기' }[kind]
+  const endpoint = { case: '/case-review', quality: '/quality' }[kind]
+  const buttonName = { case: 'E01 검토 저장', quality: '결과 판정하기' }[kind]
   fetchMock.mockImplementation(async (path, options) => {
     if (path.endsWith('/review')) return json(state)
     if (path.endsWith(endpoint)) return json({}, 409)
@@ -2229,21 +2224,17 @@ it.each(['case', 'fixture', 'quality'] as const)('검토 %s 저장 충돌은 입
   })
   open(`/ops/evaluations/${id}`)
   await screen.findByRole('navigation', { name: '답변 검토 영역' })
-  selectFixedReviewArea(kind === 'fixture' ? '평가 기준' : kind === 'quality' ? '전체·비교' : '답변 확인')
+  selectFixedReviewArea(kind === 'quality' ? '전체·비교' : '답변 확인')
   if (kind === 'case') {
     fireEvent.change(screen.getByLabelText('E01 판단'), { target: { value: 'DEFERRED' } })
     fireEvent.change(screen.getByLabelText(/^E01 (어떤 문제가 있나요|무엇을 더 확인해야 하나요)\?$/), { target: { value: '원문 재확인 중' } })
-  } else if (kind === 'fixture') {
-    fireEvent.change(screen.getByLabelText('평가 기준이 맞나요?'), { target: { value: 'DEFERRED' } })
-    fireEvent.change(screen.getByLabelText('판단하기 어려운 이유'), { target: { value: '원문 재확인 중' } })
-    fireEvent.click(screen.getByLabelText('모든 질문의 공고 내용과 평가 기준을 확인했어요.'))
   }
   const save = screen.getByRole('button', { name: buttonName, hidden: true })
   fireEvent.click(save)
   await screen.findByText(/검토 기록이 변경되었습니다/)
   await waitFor(() => expect(screen.getByRole('button', { name: '검토 새로고침' })).toHaveProperty('disabled', false))
   expect(save).toHaveProperty('disabled', true)
-  if (kind !== 'quality') expect(screen.getByLabelText(kind === 'case' ? /^E01 (어떤 문제가 있나요|무엇을 더 확인해야 하나요)\?$/ : '판단하기 어려운 이유')).toHaveProperty('value', '원문 재확인 중')
+  if (kind === 'case') expect(screen.getByLabelText(/^E01 (어떤 문제가 있나요|무엇을 더 확인해야 하나요)\?$/)).toHaveProperty('value', '원문 재확인 중')
   fireEvent.click(save)
   expect(fetchMock.mock.calls.filter(([path]) => path.endsWith(endpoint))).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', { name: '검토 새로고침' }))
@@ -2251,9 +2242,6 @@ it.each(['case', 'fixture', 'quality'] as const)('검토 %s 저장 충돌은 입
   selectFixedReviewArea('전체·비교')
   await waitFor(() => expect(screen.getByRole('button', { name: '결과 판정하기' })).toHaveProperty('disabled', false))
   expect(screen.queryByLabelText(/^E01 (어떤 문제가 있나요|무엇을 더 확인해야 하나요)\?$/)).toBeNull()
-  expect(screen.queryByLabelText('판단하기 어려운 이유')).toBeNull()
-  fireEvent.change(screen.getByLabelText('평가 기준이 맞나요?'), { target: { value: 'DEFERRED' } })
-  expect(screen.getByLabelText('판단하기 어려운 이유')).toHaveProperty('value', '')
 })
 
 it.each([false, true])('전체 검토와 기준 해제(%s) 충돌은 사유를 보존하고 재저장을 막는다', async (clear) => {
@@ -2281,16 +2269,18 @@ it.each([false, true])('전체 검토와 기준 해제(%s) 충돌은 사유를 �
   expect(fetchMock.mock.calls.filter(([, options]) => options?.method === (clear ? 'DELETE' : 'POST'))).toHaveLength(1)
 })
 
-it('평가 기준을 바로 확인할 수 있고 보기만 해서는 승인 요청을 보내지 않는다', async () => {
+it('답변과 평가 조건을 먼저 확인할 수 있고 보기만 해서는 승인 요청을 보내지 않는다', async () => {
   const original = fetchMock.getMockImplementation()!
   fetchMock.mockImplementation((path, options) => path.endsWith('/review')
     ? Promise.resolve(json({ ...reviewDefaults, quality: qualityState, material: reviewMaterial, material_error: '', is_baseline: false, baseline_version: 0, baseline_history: [], reviews: [] }))
     : original(path, options))
   open(`/ops/evaluations/${id}`)
-  await screen.findByRole('button', { name: '평가 기준 저장' })
-  expect(within(screen.getByRole('navigation', { name: '답변 검토 영역' })).getByRole('button', { name: /^평가 기준 ·/ }).getAttribute('aria-pressed')).toBe('true')
+  const navigation = await screen.findByRole('navigation', { name: '답변 검토 영역' })
+  expect(within(navigation).getByRole('button', { name: /^답변 확인 ·/ }).getAttribute('aria-pressed')).toBe('true')
+  expect(within(navigation).queryByRole('button', { name: /^평가 기준 ·/ })).toBeNull()
   expect(screen.queryByRole('button', { name: '평가 기준 확인하기' })).toBeNull()
-  expect(screen.getByRole('button', { name: '평가 기준 저장' })).toHaveProperty('disabled', true)
+  selectFixedReviewArea('전체·비교')
+  expect(screen.queryByRole('button', { name: '평가 기준 저장' })).toBeNull()
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
 })
 
@@ -2304,7 +2294,7 @@ it('완료 실행도 미판정으로 표시하고 현재 근거 해시로만 품
       expect(options?.headers).toMatchObject({ 'X-CSRFToken': 'rotated-token' })
       state = { ...state, quality: { ...qualityState, status: 'NEEDS_REVIEW', is_current: true, current_id: 1,
         history: [{ id: 1, status: 'NEEDS_REVIEW', policy: qualityState.policy!, policy_sha256: '7'.repeat(64), input_sha256: qualityState.input_sha256!,
-          assessed_by: 'operator@example.com', created_at: completed.created_at, reasons: [{ code: 'FIXTURE_REVIEW_REQUIRED', case_id: null, message: '평가 기준 자료의 사람 검토가 필요합니다.' }] }] } }
+          assessed_by: 'operator@example.com', created_at: completed.created_at, reasons: [{ code: 'CASE_REVIEW_REQUIRED', case_id: 'E01', message: '답변 검토가 필요합니다.' }] }] } }
       return json(state)
     }
     return original(path, options)
@@ -2317,35 +2307,25 @@ it('완료 실행도 미판정으로 표시하고 현재 근거 해시로만 품
   fireEvent.click(screen.getByRole('button', { name: '결과 판정하기' }))
   await waitFor(() => expect(finalResult.textContent).toContain('확인 필요'))
   expect(within(finalResult).queryByRole('button', { name: /결과 .*판정하기/ })).toBeNull()
-  expect(within(finalResult).getByRole('button', { name: '평가 기준 확인하기' })).toBeTruthy()
+  expect(within(finalResult).getByRole('button', { name: 'E01 답변 확인하기' })).toBeTruthy()
   selectFixedReviewArea('전체·비교')
   expect(screen.getByRole('button', { name: '비교 기준으로 지정' })).toHaveProperty('disabled', true)
   expect(fetchMock.mock.calls.some(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toBe(false)
 })
 
-it('평가 기준 자료 검토는 사유와 확인 후 저장하며 후보 답변 승인을 대신하지 않는다', async () => {
+it('평가 기준 확인을 별도로 요구하거나 승인 요청을 보내지 않는다', async () => {
   const original = fetchMock.getMockImplementation()!
   const state: EvaluationReview = { ...reviewDefaults, can_promote: false, quality: qualityState, material: reviewMaterial, material_error: '', is_baseline: false, baseline_version: 0, baseline_history: [], reviews: [] }
   fetchMock.mockImplementation(async (path, options) => {
     if (path.endsWith('/review')) return json(state)
-    if (path.endsWith('/fixture-review')) {
-      expect(JSON.parse(String(options?.body))).toEqual({
-        decision: 'DEFERRED', comment: '예외 조건의 근거 재검토', fixture_sha256: reviewMaterial.fixture_sha256,
-        case_ids: ['E01'], rubric_version: qualityState.fixture_rubric_version, fixture_version: 0,
-      })
-      return json(state)
-    }
     return original(path, options)
   })
   open(`/ops/evaluations/${id}`)
-  const button = await screen.findByRole('button', { name: '평가 기준 저장', hidden: true })
-  expect(button).toHaveProperty('disabled', true)
-  fireEvent.change(screen.getByLabelText('평가 기준이 맞나요?'), { target: { value: 'DEFERRED' } })
-  fireEvent.change(screen.getByLabelText('판단하기 어려운 이유'), { target: { value: '예외 조건의 근거 재검토' } })
-  expect(button).toHaveProperty('disabled', true)
-  fireEvent.click(screen.getByLabelText('모든 질문의 공고 내용과 평가 기준을 확인했어요.'))
-  fireEvent.click(button)
-  await waitFor(() => expect(fetchMock.mock.calls.filter(([path]) => path.endsWith('/fixture-review'))).toHaveLength(1))
+  await screen.findByRole('navigation', { name: '답변 검토 영역' })
+  selectFixedReviewArea('전체·비교')
+  expect(screen.queryByLabelText('평가 기준이 맞나요?')).toBeNull()
+  expect(screen.queryByRole('button', { name: '평가 기준 저장' })).toBeNull()
+  expect(fetchMock.mock.calls.some(([path]) => path.endsWith('/fixture-review'))).toBe(false)
   expect(fetchMock.mock.calls.some(([path, options]) => path.endsWith('/review') && options?.method === 'POST')).toBe(false)
 })
 
