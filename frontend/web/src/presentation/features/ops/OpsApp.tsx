@@ -586,7 +586,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
               {mode === 'replay' && <div><dt className="text-ink-muted">다시 확인할 답변</dt><dd className="font-semibold">{selected?.captures.find((item) => item.id === candidate)?.label ?? '선택되지 않음'}</dd></div>}
             </dl>
             {mode === 'replay' && reference && reference === candidate && <p className="mt-3 rounded-lg bg-white p-3 text-amber-800">같은 저장 답변을 비교합니다. 현재 AI 성능 측정이 아닌 재현 확인입니다.</p>}
-            {!rejected && (pending || mode !== 'live' || !liveEnabled || !selectedOption || approved) && <p className="mt-3 text-ink-muted" aria-live="polite">{pending ? '같은 요청으로 재시도하여 접수 여부를 확인합니다.' : mode === 'live' ? !liveEnabled ? '현재 새 응답 생성이 비활성화되어 있습니다. 실행기와 서버 설정을 확인해 주세요.' : !selectedOption ? '사용할 평가 모델을 선택해 주세요.' : '전송 내용에 동의했습니다. 설정·예산을 점검하거나 새 응답 생성 및 평가를 실행하세요.' : '비교할 두 답변을 확인한 뒤 평가를 실행하세요. 추가 AI 호출은 없습니다.'}</p>}
+            {!rejected && (pending || mode !== 'live' || !liveEnabled || !selectedOption) && <p className="mt-3 text-ink-muted" aria-live="polite">{pending ? '같은 요청으로 재시도하여 접수 여부를 확인합니다.' : mode === 'live' ? !liveEnabled ? '현재 새 응답 생성이 비활성화되어 있습니다. 실행기와 서버 설정을 확인해 주세요.' : '사용할 평가 모델을 선택해 주세요.' : '비교할 두 답변을 확인한 뒤 평가를 실행하세요. 추가 AI 호출은 없습니다.'}</p>}
           </section>
           {mode === 'live' && selected && liveConfig && <div className="min-w-0 rounded-xl border border-amber-200 md:col-span-2 bg-amber-50 p-4 text-sm leading-6">
             <p>모델: <strong>{liveConfig.model}</strong> · 최대 {liveConfig.max_model_calls}회 · 호출당 출력 최대 {liveConfig.max_output_tokens.toLocaleString()}토큰 · 호출당 입력 최대 {liveConfig.max_input_tokens?.toLocaleString() ?? '기록 없음'}토큰 · 자동 재호출 없음</p>
