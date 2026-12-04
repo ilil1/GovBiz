@@ -103,7 +103,7 @@ describe('관리자 평가 자료 등록', () => {
     fireEvent.click(screen.getByRole('button', { name: '다른 공고 추가' }))
 
     showQuestions()
-    expect(screen.getByText('‘필수’ 항목은 평가 자료를 등록할 때 입력해 주세요. 임시 저장에는 자료 이름만 필요합니다.')).toBeTruthy()
+    expect(screen.queryByText('‘필수’ 항목은 평가 자료를 등록할 때 입력해 주세요. 임시 저장에는 자료 이름만 필요합니다.')).toBeNull()
     expect(screen.getByRole('combobox', { name: '질문 1 제공할 공고' }).closest('label')?.textContent).toContain('필수')
     for (const name of ['질문 1 내용 · 필수', '질문 1 직접 작성한 비교용 답변 · 필수']) {
       const input = screen.getByRole('textbox', { name })
@@ -115,32 +115,36 @@ describe('관리자 평가 자료 등록', () => {
     expect(screen.getByRole('textbox', { name: '질문 1 답변을 확인할 때 살펴볼 내용 · 선택 · 한 줄에 하나' })).toBeTruthy()
     expect(screen.getByText(/사람이 답변을 검토할 때 참고하는 메모/)).toBeTruthy()
     expect(screen.getByText('잘못된 답변 예시 추가 · 선택')).toBeTruthy()
-    const expectedSource = screen.getByRole('group', { name: '질문 1 AI 답변이 출처로 표시해야 할 공고 내용 · 답할 수 있을 때 필수' })
-    expect(expectedSource.querySelector('legend')?.textContent).toContain('답할 수 있을 때 필수')
-    expect(expectedSource).toHaveProperty('disabled', false)
+    const source = screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })
+    expect(source).toHaveProperty('disabled', false)
 
     fireEvent.change(screen.getByRole('textbox', { name: '질문 1 직접 작성한 비교용 답변 · 필수' }), { target: { value: '확인한 답변입니다.' } })
-    const answerSource = screen.getByRole('group', { name: '질문 1 비교용 답변을 쓸 때 참고한 공고 내용 · 답변했다면 필수' })
-    expect(answerSource.querySelector('legend')?.textContent).toContain('답변했다면 필수')
-    expect(answerSource).toHaveProperty('disabled', false)
-    fireEvent.click(screen.getByLabelText('공고 내용으로 답할 수 있나요? 네 · 변경'))
-    fireEvent.change(screen.getByRole('combobox', { name: '질문 1 공고 내용으로 답할 수 있나요?' }), { target: { value: 'INSUFFICIENT_EVIDENCE' } })
-    expect(expectedSource).toHaveProperty('disabled', true)
-    fireEvent.click(screen.getByText('공고에 답이 없어 답변을 보류한 경우'))
-    fireEvent.change(screen.getByRole('combobox', { name: '질문 1 비교용 답변의 종류' }), { target: { value: 'INSUFFICIENT_EVIDENCE' } })
-    expect(answerSource).toHaveProperty('disabled', true)
+    expect(screen.queryByRole('checkbox', { name: '질문 1 공고에 답이 없어 비교용 답변을 보류했어요' })).toBeNull()
+    const citation = within(source).getByRole('checkbox')
+    if (!(citation as HTMLInputElement).checked) fireEvent.click(citation)
+    expect(citation).toHaveProperty('checked', true)
+    const answerability = screen.getByRole('checkbox', { name: '질문 1 공고 내용으로 답할 수 있어요' })
+    expect(answerability).toHaveProperty('checked', true)
+    fireEvent.click(answerability)
+    expect(answerability).toHaveProperty('checked', false)
+    expect(source).toHaveProperty('disabled', true)
+    expect(answerability).toHaveProperty('checked', false)
+    fireEvent.click(answerability)
+    expect(answerability).toHaveProperty('checked', true)
+    expect(source).toHaveProperty('disabled', false)
+    expect(citation).toHaveProperty('checked', false)
     expect(writes(fetch)).toHaveLength(0)
   })
 
-  it('질문 작성에서 비교 답변과 필수 출처를 선택 항목보다 먼저 표시한다', async () => {
+  it('질문 작성에서 공통 출처와 비교 답변을 선택 항목보다 먼저 표시한다', async () => {
     const fetch = setup([saved]); open(); await selectSaved(); showQuestions()
     const answer = screen.getByRole('textbox', { name: '질문 1 직접 작성한 비교용 답변 · 필수' })
     fireEvent.change(answer, { target: { value: '창업 3년 이내 기업이 신청할 수 있습니다.' } })
-    const answerSource = screen.getByRole('group', { name: '질문 1 비교용 답변을 쓸 때 참고한 공고 내용 · 답변했다면 필수' })
+    const source = screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })
     const notes = screen.getByText('사람이 확인할 내용 추가 · 선택 · 입력됨')
     const forbidden = screen.getByText('잘못된 답변 예시 추가 · 선택')
-    expect(answer.compareDocumentPosition(answerSource) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(answerSource.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(source.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(answer.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(notes.compareDocumentPosition(forbidden) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     fireEvent.click(notes)
     expect(screen.getByRole('textbox', { name: '질문 1 답변을 확인할 때 살펴볼 내용 · 선택 · 한 줄에 하나' })).toHaveProperty('value', '창업 3년 이내 기업')
@@ -210,7 +214,7 @@ describe('관리자 평가 자료 등록', () => {
     showPublish()
     let questions = screen.getByRole('region', { name: '질문·비교 답변 확인' })
     expect(within(questions).getByText('질문 1 공고 선택').closest('li')?.textContent).toContain('입력 완료')
-    expect(within(questions).getByText('질문 1 AI 답변의 출처로 표시할 공고 내용을 선택하세요.').closest('li')?.textContent).toContain('입력 필요')
+    expect(within(questions).getByText('질문 1 답변의 출처로 사용할 공고 내용을 선택하세요.').closest('li')?.textContent).toContain('입력 필요')
     fireEvent.click(within(questions).getByRole('button', { name: '질문 1 공고 선택 수정하러 가기' }))
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '1. 공고 내용을 알려주세요' })))
     expect(screen.getByRole('textbox', { name: '공고 1 제목 · 필수' })).toHaveProperty('value', '첫 공고')
@@ -230,7 +234,7 @@ describe('관리자 평가 자료 등록', () => {
     showPublish()
     questions = screen.getByRole('region', { name: '질문·비교 답변 확인' })
     expect(within(questions).getByText('질문 1 공고 선택').closest('li')?.textContent).toContain('입력 완료')
-    expect(within(questions).getByText('질문 1 AI 답변의 출처로 표시할 공고 내용을 선택하세요.').closest('li')?.textContent).toContain('입력 필요')
+    expect(within(questions).getByText('질문 1 답변의 출처로 사용할 공고 내용을 선택하세요.').closest('li')?.textContent).toContain('입력 필요')
 
     showDocuments()
     fireEvent.click(screen.getByRole('button', { name: '공고 1 비우고 다시 선택' }))
@@ -239,7 +243,7 @@ describe('관리자 평가 자료 등록', () => {
     showPublish()
     questions = screen.getByRole('region', { name: '질문·비교 답변 확인' })
     expect(within(questions).getByText('질문 1 공고 선택').closest('li')?.textContent).toContain('입력 완료')
-    expect(within(questions).getByText('질문 1 AI 답변의 출처로 표시할 공고 내용을 선택하세요.').closest('li')?.textContent).toContain('입력 필요')
+    expect(within(questions).getByText('질문 1 답변의 출처로 사용할 공고 내용을 선택하세요.').closest('li')?.textContent).toContain('입력 필요')
     expect(writes(fetch)).toHaveLength(0)
   })
 
@@ -299,6 +303,21 @@ describe('관리자 평가 자료 등록', () => {
     expect(screen.queryByRole('region', { name: '공고 1 내용 비우기 확인' })).toBeNull()
     expect(screen.getByRole('textbox', { name: '공고 1 제목 · 필수' })).toHaveProperty('value', '공식 공고')
     expect(writes(fetch)).toHaveLength(0)
+  })
+
+  it('보류된 비교 답변의 이전 출처는 자동 변경하지 않고 공통 출처를 직접 변경할 때 정리한다', async () => {
+    const initial = { ...saved, content: { ...content, cases: [{ ...content.cases[0], expected_citation_orders: [0], answer: { text: '답변을 보류합니다', status: 'INSUFFICIENT_EVIDENCE' as const, citation_orders: [1] } }] } }
+    const fetch = setup([initial]); open(); await selectSaved(); showQuestions()
+    expect(screen.getByText(/기존에 저장된 출처가 서로 다릅니다/)).toBeTruthy()
+    expect(writes(fetch)).toHaveLength(0)
+    const source = screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })
+    fireEvent.click(within(source).getByRole('checkbox', { name: /공고 내용 2/ }))
+    showPublish()
+    fireEvent.click(screen.getByRole('button', { name: '임시 저장' }))
+    await screen.findByText(/초안을 저장했습니다/)
+    expect(JSON.parse(writes(fetch)[0][1]!.body as string).content.cases[0]).toMatchObject({
+      expected_citation_orders: [0, 1], answer: { status: 'INSUFFICIENT_EVIDENCE', citation_orders: [] },
+    })
   })
 
   it('다른 공고의 질문은 보존하면서 저장된 공고를 비운다', async () => {
@@ -491,7 +510,7 @@ describe('관리자 평가 자료 등록', () => {
     fireEvent.click(pick)
     expect(screen.getByRole('textbox', { name: '공고 1 제목 · 필수' })).toHaveProperty('value', '')
     showQuestions()
-    expect(within(screen.getByRole('group', { name: '질문 1 AI 답변이 출처로 표시해야 할 공고 내용 · 답할 수 있을 때 필수' })).getByRole('checkbox')).toHaveProperty('checked', true)
+    expect(within(screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })).getByRole('checkbox')).toHaveProperty('checked', true)
     expect(writes(fetch)).toHaveLength(0)
   })
 
@@ -646,7 +665,7 @@ describe('관리자 평가 자료 등록', () => {
 
   it('단계별 도움말은 접혀 있고 중요한 안내와 필수 항목은 계속 보인다', async () => {
     const fetch = setup([saved]); open(); await selectSaved()
-    const notice = screen.getByText(/나중에 새 AI 평가를 실행하면 입력한 공고 내용이 AI 모델에 전달됩니다/)
+    const notice = screen.getByText('공고를 고르고 질문을 만들어 보세요')
     expect(notice.closest('details:not([open])')).toBe(screen.getByLabelText('공고 입력 도움말').closest('details'))
     const addressOptions = screen.getByText('공고 주소 추가 · 선택')
     expect(addressOptions.closest('details')?.open).toBe(false)
@@ -656,7 +675,7 @@ describe('관리자 평가 자료 등록', () => {
     expect(documentHelp.closest('details')?.open).toBe(false)
     fireEvent.click(documentHelp)
     expect(notice.closest('details')?.open).toBe(true)
-    expect(screen.getByText(/자료를 저장하거나 등록할 때는 AI가 실행되지 않습니다/).closest('details')?.open).toBe(true)
+    expect(screen.queryByText(/자료를 저장하거나 등록할 때는 AI가 실행되지 않습니다/)).toBeNull()
     expect(screen.getByText('공고를 고르고 질문을 만들어 보세요').closest('details')?.open).toBe(true)
     expect(screen.getByText('질문: 누가 신청할 수 있나요?').closest('details')?.open).toBe(true)
     expect(screen.getByText(/여러 공고를 넣으면 질문마다 사용할 공고 하나를 고릅니다/).closest('details')?.open).toBe(true)
@@ -674,11 +693,11 @@ describe('관리자 평가 자료 등록', () => {
     expect(details?.open).toBe(true)
     expect(screen.getByText(/질문: 누가 신청할 수 있나요/).closest('details')?.open).toBe(true)
     expect(screen.getByText(/사람이 따로 확인할 내용이 있다면 선택 항목에 적을 수 있습니다/).closest('details')?.open).toBe(true)
-    expect(screen.getByText(/근거가 같다면 두 곳에서 모두/).closest('details')?.open).toBe(true)
+    expect(screen.getByText(/선택한 공고 내용은 AI가 표시해야 할 출처와 직접 쓴 비교 답변의 출처로 함께 사용합니다/).closest('details')?.open).toBe(true)
     expect(screen.getByText(/출처 선택은 비교 기준이며 AI에게 전달할 내용을 고르는 기능은 아닙니다/).closest('details')?.open).toBe(true)
     const noAnswer = screen.getByText('공고에 답이 없다면?')
     fireEvent.click(noAnswer)
-    expect(screen.getByText(/답변 종류를.*공고에 답이 없어 답변 보류/).closest('details')?.open).toBe(true)
+    expect(screen.getByText(/공고 내용으로 답할 수 있어요.*체크를 해제하세요/).closest('details')?.open).toBe(true)
     fireEvent.click(help)
     expect(details?.open).toBe(false)
     showPublish()
@@ -830,8 +849,7 @@ describe('관리자 평가 자료 등록', () => {
     const documents = screen.getByRole('region', { name: '공고 입력 확인' })
     const questions = screen.getByRole('region', { name: '질문·비교 답변 확인' })
     expect(within(documents).getByText('공고 1 제목').closest('li')?.textContent).toContain('입력 완료')
-    expect(within(questions).getByText('질문 1 AI 답변의 출처').closest('li')?.textContent).toContain('입력 완료')
-    expect(within(questions).getByText('질문 1 비교용 답변의 출처').closest('li')?.textContent).toContain('입력 완료')
+    expect(within(questions).getByText('질문 1 답변 출처').closest('li')?.textContent).toContain('입력 완료')
     expect(within(documents).queryByText('입력 필요')).toBeNull()
     expect(within(questions).queryByText('입력 필요')).toBeNull()
     expect(screen.getByRole('button', { name: '평가 자료 등록 내용 확인' })).toHaveProperty('disabled', false)
@@ -858,8 +876,7 @@ describe('관리자 평가 자료 등록', () => {
     const questions = screen.getByRole('region', { name: '질문·비교 답변 확인' })
     expect(within(questions).getByText('질문 1 직접 작성한 비교용 답변').closest('li')?.textContent).toContain('입력 완료')
     expect(within(questions).queryByText('입력 필요')).toBeNull()
-    expect(within(questions).queryByText('질문 1 AI 답변의 출처')).toBeNull()
-    expect(within(questions).queryByText('질문 1 비교용 답변의 출처')).toBeNull()
+    expect(within(questions).queryByText('질문 1 답변 출처')).toBeNull()
     expect(screen.getByRole('button', { name: '평가 자료 등록 내용 확인' })).toHaveProperty('disabled', false)
     expect(writes(fetch)).toHaveLength(0)
   })
@@ -946,7 +963,7 @@ describe('관리자 평가 자료 등록', () => {
     await screen.findByText('아직 직접 만든 자료가 없습니다.')
     fireEvent.click(screen.getByRole('button', { name: '새 평가 자료 만들기' }))
     fireEvent.click(screen.getByLabelText('공고 입력 도움말'))
-    expect(screen.getByText(/자료를 저장하거나 등록할 때는 AI가 실행되지 않습니다/)).toBeTruthy()
+    expect(screen.getByText('공고 내용: 창업 3년 이내 기업이 신청할 수 있습니다.')).toBeTruthy()
     fireEvent.change(screen.getByRole('textbox', { name: '자료 이름 · 필수' }), { target: { value: content.title } })
     fireEvent.change(screen.getByRole('textbox', { name: '공고 1 제목 · 필수' }), { target: { value: '공식 공고' } })
     fireEvent.change(screen.getByRole('textbox', { name: '공고 1 내용 1 · 필수' }), { target: { value: '원문 내용' } })
@@ -1018,7 +1035,7 @@ describe('관리자 평가 자료 등록', () => {
     const fetch = setup([saved]); open(); await selectSaved()
     showQuestions()
     fireEvent.change(screen.getByRole('textbox', { name: '질문 1 직접 작성한 비교용 답변 · 필수' }), { target: { value: '창업 3년 이내 기업이 대상입니다.' } })
-    fireEvent.click(within(screen.getByRole('group', { name: '질문 1 비교용 답변을 쓸 때 참고한 공고 내용 · 답변했다면 필수' })).getByRole('checkbox', { name: '공고 내용 1' }))
+    expect(within(screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })).getByRole('checkbox', { name: /공고 내용 1/ })).toHaveProperty('checked', true)
     showPublish()
     expect(screen.getByText('입력을 마쳤습니다. 아래에서 임시 저장해 주세요.')).toBeTruthy()
     expect(screen.queryByText(/필수 항목 [0-9]+개가 빠져 있어 현재 내용을 등록할 수 없습니다\./)).toBeNull()
@@ -1036,6 +1053,141 @@ describe('관리자 평가 자료 등록', () => {
     await screen.findByText(/새 평가에서 선택할 자료 버전을 게시했습니다/)
     expect(writes(fetch)[1][0]).toBe(`/api/v1/ops/datasets/${id}/publish`)
     expect(JSON.parse(writes(fetch)[1][1]!.body as string)).toMatchObject({ expected_version: 2 })
+  })
+
+  it.each(['출처 먼저', '답변 먼저'])('%s 작성해도 선택한 출처가 두 답변에 저장된다', async (order) => {
+    const initial = { ...saved, content: { ...content, cases: [{ ...content.cases[0], expected_citation_orders: [], answer: null }] } }
+    const fetch = setup([initial]); open(); await selectSaved(); showQuestions()
+    const source = screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })
+    const checkbox = within(source).getByRole('checkbox', { name: /공고 내용 2/ })
+    const answer = screen.getByRole('textbox', { name: '질문 1 직접 작성한 비교용 답변 · 필수' })
+    const chooseSource = () => fireEvent.click(checkbox)
+    const enterAnswer = () => fireEvent.change(answer, { target: { value: '비교할 답변' } })
+    if (order === '출처 먼저') { chooseSource(); enterAnswer() } else { enterAnswer(); chooseSource() }
+    showPublish()
+    fireEvent.click(screen.getByRole('button', { name: '임시 저장' }))
+    await screen.findByText(/초안을 저장했습니다/)
+    expect(JSON.parse(writes(fetch)[0][1]!.body as string).content.cases[0]).toMatchObject({
+      expected_citation_orders: [1], answer: { text: '비교할 답변', status: 'ANSWERED', citation_orders: [1] },
+    })
+  })
+
+  it.each(['답변 작성 전', '답변 작성 후'])('%s 답변 불가를 선택하면 두 답변 상태와 출처를 함께 저장한다', async (order) => {
+    const initial = { ...saved, content: { ...content, cases: [{ ...content.cases[0], expected_citation_orders: [0], answer: null }] } }
+    const fetch = setup([initial]); open(); await selectSaved(); showQuestions()
+    const answerability = screen.getByRole('checkbox', { name: '질문 1 공고 내용으로 답할 수 있어요' })
+    const answer = screen.getByRole('textbox', { name: '질문 1 직접 작성한 비교용 답변 · 필수' })
+    const enterAnswer = () => fireEvent.change(answer, { target: { value: '공고에서 확인할 수 없습니다.' } })
+    if (order === '답변 작성 전') { fireEvent.click(answerability); enterAnswer() }
+    else { enterAnswer(); fireEvent.click(answerability) }
+    expect(screen.queryByRole('checkbox', { name: '질문 1 공고에 답이 없어 비교용 답변을 보류했어요' })).toBeNull()
+    expect(screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })).toHaveProperty('disabled', true)
+    showPublish()
+    fireEvent.click(screen.getByRole('button', { name: '임시 저장' }))
+    await screen.findByText(/초안을 저장했습니다/)
+    expect(JSON.parse(writes(fetch)[0][1]!.body as string).content.cases[0]).toMatchObject({
+      expected_status: 'INSUFFICIENT_EVIDENCE', expected_citation_orders: [],
+      answer: { status: 'INSUFFICIENT_EVIDENCE', citation_orders: [] },
+    })
+    showQuestions()
+    fireEvent.click(screen.getByRole('checkbox', { name: '질문 1 공고 내용으로 답할 수 있어요' }))
+    const source = screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })
+    expect(source).toHaveProperty('disabled', false)
+    expect(within(source).getByRole('checkbox', { name: /공고 내용 1/ })).toHaveProperty('checked', false)
+    showPublish()
+    fireEvent.click(screen.getByRole('button', { name: '임시 저장' }))
+    await waitFor(() => expect(writes(fetch)).toHaveLength(2))
+    expect(JSON.parse(writes(fetch)[1][1]!.body as string).content.cases[0]).toMatchObject({
+      expected_status: 'ANSWERED', expected_citation_orders: [], answer: { status: 'ANSWERED', citation_orders: [] },
+    })
+  })
+
+  it('이전에 다른 출처로 저장한 자료는 열기와 다른 항목 수정만으로 바뀌지 않고, 명시적으로 합칠 수 있다', async () => {
+    const initial = { ...saved, content: { ...content, cases: [{ ...content.cases[0], expected_citation_orders: [0], answer: { text: '기존 답변', status: 'ANSWERED' as const, citation_orders: [1] } }] } }
+    const fetch = setup([initial]); open(); await selectSaved(); showQuestions()
+    expect(screen.getByText(/기존에 저장된 출처가 서로 다릅니다/)).toBeTruthy()
+    expect(screen.getByText(/AI 답변 출처: 공고 내용 1/)).toBeTruthy()
+    expect(screen.getByText(/비교 답변 출처: 공고 내용 2/)).toBeTruthy()
+    fireEvent.change(screen.getByRole('textbox', { name: '질문 1 내용 · 필수' }), { target: { value: '질문만 수정' } })
+    showPublish()
+    fireEvent.click(screen.getByRole('button', { name: '임시 저장' }))
+    await screen.findByText(/초안을 저장했습니다/)
+    expect(JSON.parse(writes(fetch)[0][1]!.body as string).content.cases[0]).toMatchObject({
+      expected_citation_orders: [0], answer: { text: '기존 답변', citation_orders: [1] },
+    })
+    showQuestions()
+    fireEvent.click(screen.getByRole('button', { name: 'AI 답변 출처를 함께 적용' }))
+    expect(screen.queryByText(/기존에 저장된 출처가 서로 다릅니다/)).toBeNull()
+    showPublish()
+    fireEvent.click(screen.getByRole('button', { name: '임시 저장' }))
+    await waitFor(() => expect(writes(fetch)).toHaveLength(2))
+    expect(JSON.parse(writes(fetch)[1][1]!.body as string).content.cases[0]).toMatchObject({
+      expected_citation_orders: [0], answer: { text: '기존 답변', citation_orders: [0] },
+    })
+  })
+
+  it.each([
+    ['ANSWERED', 'INSUFFICIENT_EVIDENCE'],
+    ['INSUFFICIENT_EVIDENCE', 'ANSWERED'],
+  ] as const)('기존 답변 가능 여부가 다른 %s / %s 자료는 명시적으로 맞추기 전까지 보존한다', async (expectedStatus, answerStatus) => {
+    const expectedOrders = expectedStatus === 'ANSWERED' ? [0] : []
+    const answerOrders = answerStatus === 'ANSWERED' ? [1] : []
+    const initial = { ...saved, content: { ...content, cases: [{ ...content.cases[0], expected_status: expectedStatus, expected_citation_orders: expectedOrders, answer: { text: '기존 비교 답변', status: answerStatus, citation_orders: answerOrders } }] } }
+    const fetch = setup([initial]); open(); await selectSaved(); showQuestions()
+    const statusNotice = screen.getByText('기존에 저장된 답변 가능 여부가 서로 다릅니다.').parentElement!
+    expect(statusNotice.textContent).toContain(`AI 답변: ${expectedStatus === 'ANSWERED' ? '답변 가능' : '답변 보류'}`)
+    expect(statusNotice.textContent).toContain(`비교 답변: ${answerStatus === 'ANSWERED' ? '답변 가능' : '답변 보류'}`)
+    fireEvent.change(screen.getByRole('textbox', { name: '질문 1 내용 · 필수' }), { target: { value: '질문 내용만 수정' } })
+    showPublish()
+    fireEvent.click(screen.getByRole('button', { name: '임시 저장' }))
+    await screen.findByText(/초안을 저장했습니다/)
+    expect(JSON.parse(writes(fetch)[0][1]!.body as string).content.cases[0]).toMatchObject({
+      expected_status: expectedStatus, expected_citation_orders: expectedOrders,
+      answer: { status: answerStatus, citation_orders: answerOrders },
+    })
+    showQuestions()
+    fireEvent.click(screen.getByRole('button', { name: '답변 가능 여부에 맞추기' }))
+    expect(screen.queryByText('기존에 저장된 답변 가능 여부가 서로 다릅니다.')).toBeNull()
+    showPublish()
+    fireEvent.click(screen.getByRole('button', { name: '임시 저장' }))
+    await waitFor(() => expect(writes(fetch)).toHaveLength(2))
+    expect(JSON.parse(writes(fetch)[1][1]!.body as string).content.cases[0]).toMatchObject({
+      expected_status: expectedStatus, expected_citation_orders: expectedOrders,
+      answer: { status: expectedStatus, citation_orders: expectedOrders },
+    })
+  })
+
+  it.each([
+    ['AI만 보류', 'INSUFFICIENT_EVIDENCE', 'ANSWERED'],
+    ['비교 답변만 보류', 'ANSWERED', 'INSUFFICIENT_EVIDENCE'],
+  ] as const)('%s인 경우 출처를 선택해도 보류한 쪽은 비워 둔다', async (_label, expectedStatus, answerStatus) => {
+    const initial = { ...saved, content: { ...content, cases: [{ ...content.cases[0], expected_status: expectedStatus, expected_citation_orders: [], answer: { text: '비교 답변', status: answerStatus, citation_orders: [] } }] } }
+    const fetch = setup([initial]); open(); await selectSaved(); showQuestions()
+    const source = screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })
+    expect(source).toHaveProperty('disabled', false)
+    fireEvent.click(within(source).getByRole('checkbox', { name: /공고 내용 2/ }))
+    showPublish()
+    fireEvent.click(screen.getByRole('button', { name: '임시 저장' }))
+    await screen.findByText(/초안을 저장했습니다/)
+    expect(JSON.parse(writes(fetch)[0][1]!.body as string).content.cases[0]).toMatchObject({
+      expected_status: expectedStatus,
+      expected_citation_orders: expectedStatus === 'ANSWERED' ? [1] : [],
+      answer: { status: answerStatus, citation_orders: answerStatus === 'ANSWERED' ? [1] : [] },
+    })
+  })
+
+  it('한 질문의 공통 출처를 바꿔도 다른 질문의 출처는 바뀌지 않는다', async () => {
+    const first = { ...content.cases[0], answer: { text: '첫 답변', status: 'ANSWERED' as const, citation_orders: [0] } }
+    const second = { ...content.cases[0], id: 'Q02', question: '둘째 질문', expected_citation_orders: [1], answer: { text: '둘째 답변', status: 'ANSWERED' as const, citation_orders: [1] } }
+    const fetch = setup([{ ...saved, content: { ...content, cases: [first, second] } }]); open(); await selectSaved(); showQuestions()
+    const source = screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })
+    fireEvent.click(within(source).getByRole('checkbox', { name: /공고 내용 2/ }))
+    showPublish()
+    fireEvent.click(screen.getByRole('button', { name: '임시 저장' }))
+    await screen.findByText(/초안을 저장했습니다/)
+    const cases = JSON.parse(writes(fetch)[0][1]!.body as string).content.cases
+    expect(cases[0]).toMatchObject({ expected_citation_orders: [0, 1], answer: { citation_orders: [0, 1] } })
+    expect(cases[1]).toMatchObject({ expected_citation_orders: [1], answer: { citation_orders: [1] } })
   })
 
   it('이전 등록 버전이 있어도 수정본은 저장과 별도 등록 확인을 거쳐야 한다', async () => {
@@ -1068,14 +1220,12 @@ describe('관리자 평가 자료 등록', () => {
     expect(screen.getByText('질문에서 이 공고를 사용 중입니다. 질문의 공고 선택을 바꾼 뒤 삭제해 주세요.')).toBeTruthy()
     showQuestions()
     fireEvent.change(screen.getByRole('combobox', { name: '질문 1 제공할 공고' }), { target: { value: 'doc-2' } })
-    expect(within(screen.getByRole('group', { name: '질문 1 AI 답변이 출처로 표시해야 할 공고 내용 · 답할 수 있을 때 필수' })).getByRole('checkbox')).toHaveProperty('checked', false)
-    const answerability = screen.getByLabelText('공고 내용으로 답할 수 있나요? 네 · 변경')
-    expect(answerability.tagName).toBe('SUMMARY')
-    expect(answerability.closest('details')?.open).toBe(false)
+    expect(within(screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })).getByRole('checkbox')).toHaveProperty('checked', false)
+    const answerability = screen.getByRole('checkbox', { name: '질문 1 공고 내용으로 답할 수 있어요' })
+    expect(answerability).toHaveProperty('checked', true)
     fireEvent.click(answerability)
-    fireEvent.change(screen.getByRole('combobox', { name: '질문 1 공고 내용으로 답할 수 있나요?' }), { target: { value: 'INSUFFICIENT_EVIDENCE' } })
-    expect(screen.getByLabelText('공고 내용으로 답할 수 있나요? 아니요 · 변경')).toBe(answerability)
-    expect(screen.getByRole('group', { name: '질문 1 AI 답변이 출처로 표시해야 할 공고 내용 · 답할 수 있을 때 필수' }).hasAttribute('disabled')).toBe(true)
+    expect(answerability).toHaveProperty('checked', false)
+    expect(screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' }).hasAttribute('disabled')).toBe(true)
     showDocuments()
     expect(screen.getAllByRole('button', { name: '마지막 내용 삭제' })[0].hasAttribute('disabled')).toBe(false)
     expect(screen.queryByText('질문이나 비교 답변에서 마지막 내용을 출처로 사용 중입니다. 먼저 출처 선택을 해제해 주세요.')).toBeNull()

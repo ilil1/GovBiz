@@ -777,7 +777,6 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
           {run.status !== 'COMPLETED' && !run.can_retry && !run.postprocessing?.can_recover && run.postprocessing?.can_reassess && <p className="text-sm text-ink-muted">저장된 답변을 다시 평가해 별도 기록으로 남겨요. AI를 추가로 호출하지 않아요.</p>}
           {run.status !== 'COMPLETED' && ['FAILED', 'CRASHED', 'CANCELLED', 'RESULT_ERROR'].includes(run.status) && !run.postprocessing?.can_recover && run.postprocessing?.blocked_reason && <p className="text-sm text-ink-muted">{recoveryBlockedMessage(run.postprocessing.blocked_reason)}</p>}
           {run.status !== 'COMPLETED' && ['FAILED', 'CRASHED', 'CANCELLED', 'RESULT_ERROR'].includes(run.status) && !run.can_retry && !run.postprocessing?.can_recover && !run.postprocessing?.can_reassess && run.postprocessing?.reassessment_blocked_reason && <p className="text-sm text-ink-muted">{reassessmentBlockedMessage(run.postprocessing.reassessment_blocked_reason)}</p>}
-          {run.status !== 'QUEUED' && (run.prefect_flow_run_id || run.status === 'CANCELLING') && !terminal && !error && <p className="text-xs text-ink-muted">상태를 자동으로 확인하고 있어요.</p>}
           {run.error_message && <details className="text-sm"><summary className="cursor-pointer font-semibold">문제 원인과 해결 방법</summary><p className="mt-2 leading-6">{evaluationProblem(run.error_code)}</p><details className="mt-3 text-ink-muted"><summary className="cursor-pointer">관리자용 원본 메시지</summary><p className="mt-2 whitespace-pre-wrap break-words">{run.error_message}</p></details></details>}
           </>}
           {run.can_cancel && <details className="group rounded-xl border border-line text-sm">
@@ -863,9 +862,9 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
           <h2 className={styles.cardTitle}>결과 요약</h2>
           <div className="grid gap-3 sm:grid-cols-3">{[
             { label: '확인한 질문', value: `${run.summary.observedCaseCount ?? '—'} / ${run.summary.caseCount ?? '—'}개`, help: '평가할 질문 중 결과를 확인한 질문 수예요.' },
-            { label: '답변 여부가 예상과 일치', value: run.summary.statusAccuracy == null ? '미측정' : `${Number((run.summary.statusAccuracy * 100).toFixed(2))}%`, help: '답변했는지 또는 근거가 부족해 답변하지 않았는지가 예상과 일치한 비율이에요.' },
+            { label: '답변 여부가 예상과 일치', value: run.summary.statusAccuracy == null ? '미측정' : `${Number((run.summary.statusAccuracy * 100).toFixed(2))}%`, help: <><ul className="list-disc space-y-2 pl-5"><li><strong>답변 가능</strong>으로 설정했고 AI도 답변했다면 일치</li><li><strong>공고에 답이 없어 보류</strong>하도록 설정했고 AI도 보류했다면 일치</li><li>예상과 다르게 답변하거나 보류했다면 불일치</li></ul><p className="mt-3">이 비율은 답변 내용의 정확도를 뜻하지 않아요.</p></> },
             { label: '필요한 근거 표시', value: run.summary.referenceCitationRecall == null ? '미측정' : `${Number((run.summary.referenceCitationRecall * 100).toFixed(2))}%`, help: '평가 자료에서 필요하다고 정한 근거를 답변에 표시한 비율이에요.' },
-          ].map(({ label, value, help }) => <div className="min-w-0 rounded-xl bg-[#f3f7f5] p-4" key={label}><MonitoringHelp label={label} title={<p className="text-sm text-ink-muted">{label}</p>}><p>{help}</p></MonitoringHelp><strong className="mt-1 block text-2xl">{value}</strong></div>)}</div>
+          ].map(({ label, value, help }) => <div className="min-w-0 rounded-xl bg-[#f3f7f5] p-4" key={label}><MonitoringHelp label={label} title={<p className="text-sm text-ink-muted">{label}</p>}><div>{help}</div></MonitoringHelp><strong className="mt-1 block text-2xl">{value}</strong></div>)}</div>
         </section>}
         {run.status === 'COMPLETED' && run.evaluation_scope === 'source-chunks-retrieval-answer' && run.comparison?.schema_version === 3 && <RagComparisonResult comparison={run.comparison} />}
         {run.status === 'COMPLETED' && run.evaluation_scope === 'fixed-answer-context-only' && <EvaluationReviewPanel runId={run.id} onExpired={onExpired} onChanged={onReviewChanged} />}

@@ -1237,7 +1237,8 @@ describe('React LLMOps 운영 화면', () => {
       ? Promise.resolve(json({ ...completed, status: 'RUNNING', status_label: '실행 중', report_url: null }))
       : original(path, options))
     open(`/ops/evaluations/${id}`)
-    expect(await screen.findByText('상태를 자동으로 확인하고 있어요.')).toBeTruthy()
+    expect(await screen.findByText('완료되면 결과를 확인할 수 있어요.')).toBeTruthy()
+    expect(screen.queryByText('상태를 자동으로 확인하고 있어요.')).toBeNull()
     const header = screen.getByRole('heading', { level: 1, name: '평가 이력 상세' }).closest('header')!
     expect(within(header).getByText('실행 중')).toBeTruthy()
     expect(screen.queryByRole('button', { name: '상태 다시 확인' })).toBeNull()
@@ -1742,7 +1743,10 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.getAllByText('100%')).toHaveLength(2)
     expect(screen.queryByText(/답변과 공고 내용을 직접 확인/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '답변 여부가 예상과 일치 도움말' }))
-    expect(screen.getByText(/답변하지 않았는지가 예상과 일치한 비율/)).toBeTruthy()
+    expect(screen.getByText(/으로 설정했고 AI도 답변했다면 일치/)).toBeTruthy()
+    expect(screen.getByText(/하도록 설정했고 AI도 보류했다면 일치/)).toBeTruthy()
+    expect(screen.getByText('예상과 다르게 답변하거나 보류했다면 불일치')).toBeTruthy()
+    expect(screen.getByText('이 비율은 답변 내용의 정확도를 뜻하지 않아요.')).toBeTruthy()
   })
 
   it('보고서 경로는 관리자 세션으로 열고 과거 비교 기록이 없으면 원본을 안내한다', async () => {
