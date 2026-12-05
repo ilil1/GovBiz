@@ -58,12 +58,115 @@ const selectSaved = async () => fireEvent.click(await screen.findByRole('button'
 const showDocuments = () => fireEvent.click(screen.getByRole('button', { name: '1. 공고 입력' }))
 const showQuestions = () => fireEvent.click(screen.getByRole('button', { name: '2. 질문·비교 답변' }))
 const showPublish = () => fireEvent.click(screen.getByRole('button', { name: '3. 평가 준비 확인' }))
+const candidateId = '20000000-0000-4000-8000-000000000001'
+const candidate = { id: candidateId, sample_id: '30000000-0000-4000-8000-000000000001', captured_at: at, expires_at: '2026-10-29T09:00:00+09:00', source_document_id: 'BIZINFO:one', question: '누가 신청할 수 있나요?', reference_answer: '창업 3년 이내 기업입니다.', expected_status: 'ANSWERED', chunks: [{ id: 'chunk-1', order: 0, text: '창업 3년 이내 기업을 지원합니다.' }], expected_citation_ids: ['chunk-1'], imported_dataset_id: null }
+const setupCandidates = (options: { rows?: unknown[]; onImport?: (body: Record<string, unknown>) => Response } = {}) => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = String(input)
+    if (url === '/api/v1/ops/session') return json(session)
+    if (url === '/api/v1/ops/datasets') return json({ datasets: [], builtin_count: 10 })
+    if (url === `/api/v1/ops/datasets/${id}`) return json(saved)
+    if (url === '/api/v1/ops/datasets/regression-candidates?page=1') return json({ results: options.rows ?? [candidate], page: 1, has_next: false })
+    if (url === `/api/v1/ops/datasets/regression-candidates/${candidateId}/import`) return options.onImport?.(JSON.parse(init!.body as string)) ?? json(saved, 201)
+    throw new Error(`Unexpected request: ${url}`)
+  })
+  vi.stubGlobal('fetch', fetch)
+  return fetch
+}
 beforeEach(() => { sourceMock.mockImplementation(async (sourceCode, sourceProgramId) => {
   const response = await browseMock.mock.results.at(-1)?.value
   const program = response?.programs.find((item: CatalogProgram) => item.sourceCode === sourceCode && item.id === sourceProgramId)
   return [program?.summary, program?.targetDescription].filter(Boolean).join('\n\n') || '공식 본문'
 }) })
 afterEach(() => { cleanup(); vi.useRealTimers(); browseMock.mockReset(); sourceMock.mockReset(); vi.unstubAllGlobals() })
+
+describe('운영 회귀 후보 가져오기', () => {
+  it('저장한 후보 내용을 확인하고 평가 자료 초안으로 가져온다', async () => {
+    const fetch = setupCandidates(); open()
+    await screen.findByText('기본 제공 자료 10개')
+    fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
+    fireEvent.click(await screen.findByText(candidate.question))
+    expect(screen.getByText(candidate.reference_answer)).toBeTruthy()
+    expect(screen.getByText('공고 내용 1 · 선택한 출처')).toBeTruthy()
+    expect(screen.getByText(/개인정보가 남아 있는지 확인/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '평가 자료 초안으로 가져오기' }))
+    expect(await screen.findByText('회귀 후보를 평가 자료 초안으로 가져왔습니다. 내용을 확인한 뒤 등록해 주세요.')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: '신청 조건 확인 수정' })).toBeTruthy()
+    expect(fetch.mock.calls.filter(([path]) => String(path).endsWith('/import'))).toHaveLength(1)
+  })
+
+  it('응답을 확인하지 못했을 때 같은 요청 ID로 재확인한다', async () => {
+    const bodies: Record<string, unknown>[] = []
+    setupCandidates({ onImport: (body) => { bodies.push(body); return bodies.length === 1 ? json({}, 503) : json(saved, 201) } }); open()
+    await screen.findByText('기본 제공 자료 10개')
+    fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
+    fireEvent.click(await screen.findByText(candidate.question))
+    fireEvent.click(screen.getByRole('button', { name: '평가 자료 초안으로 가져오기' }))
+    await screen.findByText(/가져오기 결과가 확인되지 않았습니다/)
+    fireEvent.click(screen.getByRole('button', { name: '가져오기 다시 확인' }))
+    await screen.findByText('회귀 후보를 평가 자료 초안으로 가져왔습니다. 내용을 확인한 뒤 등록해 주세요.')
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1]).toEqual(bodies[0])
+  })
+
+  it('이미 가져온 후보는 기존 초안을 열고 다시 만들지 않는다', async () => {
+    const fetch = setupCandidates({ rows: [{ ...candidate, imported_dataset_id: id }] }); open()
+    await screen.findByText('기본 제공 자료 10개')
+    fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
+    fireEvent.click(await screen.findByText(candidate.question))
+    fireEvent.click(screen.getByRole('button', { name: '가져온 평가 자료 열기' }))
+    expect(await screen.findByRole('heading', { name: '신청 조건 확인 수정' })).toBeTruthy()
+    expect(screen.getByText('기존 평가 자료를 열었습니다.')).toBeTruthy()
+    expect(fetch.mock.calls.filter(([path]) => String(path).endsWith('/import'))).toHaveLength(0)
+  })
+
+  it('긴 비교 답변은 잘라내지 않고 수정한 답변으로 가져온다', async () => {
+    const long = { ...candidate, reference_answer: '가'.repeat(1201) }
+    const bodies: Record<string, unknown>[] = []
+    setupCandidates({ rows: [long], onImport: (body) => { bodies.push(body); return json(saved, 201) } }); open()
+    await screen.findByText('기본 제공 자료 10개')
+    fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
+    fireEvent.click(await screen.findByText(candidate.question))
+    fireEvent.click(screen.getByRole('button', { name: '평가 자료 초안으로 가져오기' }))
+    expect(screen.getByRole('alert').textContent).toContain('1,200자 이내로 수정')
+    expect(bodies).toHaveLength(0)
+    fireEvent.change(screen.getByRole('textbox', { name: /평가 자료에 사용할 비교 답변/ }), { target: { value: '수정한 답변' } })
+    fireEvent.click(screen.getByRole('button', { name: '평가 자료 초안으로 가져오기' }))
+    await screen.findByText('회귀 후보를 평가 자료 초안으로 가져왔습니다. 내용을 확인한 뒤 등록해 주세요.')
+    expect(bodies[0]).toMatchObject({ reference_answer: '수정한 답변' })
+  })
+
+  it('이모지가 포함된 비교 답변의 글자 수를 서버와 동일하게 계산한다', async () => {
+    const withinLimit = '가'.repeat(1199) + '😀'
+    const short = { ...candidate, id: '20000000-0000-4000-8000-000000000002', question: '제한 이내 답변', reference_answer: withinLimit }
+    const long = { ...candidate, question: '제한을 넘는 답변', reference_answer: '가'.repeat(1200) + '😀' }
+    const bodies: Record<string, unknown>[] = []
+    setupCandidates({ rows: [short, long], onImport: (body) => { bodies.push(body); return json(saved, 201) } }); open()
+    await screen.findByText('기본 제공 자료 10개')
+    fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
+    fireEvent.click(await screen.findByText(short.question))
+    const shortItem = within(screen.getByText(short.question).closest('li')!)
+    const longItem = within(screen.getByText(long.question).closest('li')!)
+    expect(shortItem.queryByRole('textbox', { name: /평가 자료에 사용할 비교 답변/ })).toBeNull()
+    fireEvent.click(screen.getByText(long.question))
+    expect(longItem.getByText(/1201 \/ 1,200자/)).toBeTruthy()
+    fireEvent.change(longItem.getByRole('textbox', { name: /평가 자료에 사용할 비교 답변/ }), { target: { value: withinLimit } })
+    expect(longItem.getByText(/1200 \/ 1,200자/)).toBeTruthy()
+    fireEvent.click(longItem.getByRole('button', { name: '평가 자료 초안으로 가져오기' }))
+    await screen.findByText('회귀 후보를 평가 자료 초안으로 가져왔습니다. 내용을 확인한 뒤 등록해 주세요.')
+    expect(bodies[0]).toMatchObject({ reference_answer: withinLimit })
+  })
+
+  it('보존 기간 만료는 목록 새로고침 안내를 보여준다', async () => {
+    setupCandidates({ onImport: () => json({ code: 'REGRESSION_CANDIDATE_NOT_FOUND' }, 404) }); open()
+    await screen.findByText('기본 제공 자료 10개')
+    fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
+    fireEvent.click(await screen.findByText(candidate.question))
+    fireEvent.click(screen.getByRole('button', { name: '평가 자료 초안으로 가져오기' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('보존 기간')
+    expect(screen.getByRole('button', { name: '목록 다시 불러오기' })).toBeTruthy()
+  })
+})
 
 describe('관리자 평가 자료 등록', () => {
   it('자료를 불러오는 동안 0개나 빈 목록으로 오해하지 않게 표시한다', async () => {

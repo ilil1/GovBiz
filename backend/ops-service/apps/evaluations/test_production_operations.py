@@ -97,6 +97,37 @@ class ProductionOperationValidationTests(SimpleTestCase):
         self.assertNotIn("private-secret", json.dumps(result["material"]))
         self.assertEqual(result["payload_sha256"], digest(original))
 
+    def test_search_preserves_conditions_and_twenty_candidates_with_bounded_contexts(self):
+        payload = operation_payload()
+        payload["material"]["contexts"] = [
+            {
+                "id": f"search:{index}",
+                "label": "검색 조건" if index == 0 else "검색 후보 공고",
+                "text": "내용",
+            }
+            for index in range(21)
+        ]
+        material = validate_sample(payload)["material"]
+        self.assertEqual(len(material["contexts"]), 21)
+        self.assertEqual(structural_checks(material, "support-program-search"), [])
+        material["context_truncated"] = True
+        self.assertEqual(
+            structural_checks(material, "support-program-search"), ["CONTEXT_TRUNCATED"]
+        )
+
+        payload["material"]["contexts"].append(
+            {"id": "search:21", "label": "검색 후보 공고", "text": "내용"}
+        )
+        with self.assertRaisesMessage(ProductionQualityError, "INVALID_CONTEXTS"):
+            validate_sample(payload)
+        payload["material"]["contexts"].pop()
+        for scope in OPERATION_SCOPES - {"support-program-search"}:
+            with (
+                self.subTest(scope=scope),
+                self.assertRaisesMessage(ProductionQualityError, "INVALID_CONTEXTS"),
+            ):
+                validate_sample({**payload, "scope": scope})
+
     def test_rejects_unbounded_or_ambiguous_operation_material(self):
         for field, value in (
             ("question", "x" * 4001),
@@ -192,6 +223,20 @@ class ProductionOperationStorageTests(TestCase):
         self.user = get_user_model().objects.create_user("core:operation-reviewer")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
+
+    def test_search_with_twenty_candidates_is_saved_and_can_be_reviewed(self):
+        payload = operation_payload()
+        payload["material"]["contexts"] = [
+            {"id": f"search:{index}", "label": "검색 자료", "text": "내용"} for index in range(21)
+        ]
+        sample, created = ingest_sample(payload)
+        self.assertTrue(created)
+        self.assertEqual(process_pending_samples(), 1)
+        sample.refresh_from_db()
+        self.assertEqual(len(sample.material["contexts"]), 21)
+        self.assertEqual(sample.check_codes, [])
+        save_review(sample.pk, self.user, operation_review(sample))
+        self.assertEqual(sample.reviews.get().verdict, "acceptable")
 
     def test_old_and_new_scopes_share_quota_but_filter_statistics_and_reviews(self):
         ingest_sample(sample_payload())

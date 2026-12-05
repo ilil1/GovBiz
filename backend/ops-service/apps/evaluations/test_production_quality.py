@@ -38,6 +38,7 @@ from .production_quality import (
     save_review,
     structural_checks,
     trace_url,
+    validate_candidate,
     validate_review,
     validate_sample,
 )
@@ -108,6 +109,30 @@ def candidate_payload(sample, **changes):
 
 @override_settings(**SETTINGS)
 class ProductionQualityValidationTests(SimpleTestCase):
+    def test_explicit_candidate_reference_requires_all_fields_and_valid_values(self):
+        base = {"request_id": str(uuid.uuid4()), "version": 1, "material_sha256": "a" * 64}
+        self.assertFalse(validate_candidate(base))
+        fields = {
+            "reference_answer": "검토한 답변",
+            "expected_status": "ANSWERED",
+            "expected_citation_ids": ["c" * 64],
+        }
+        self.assertTrue(validate_candidate({**base, **fields}))
+        for key in fields:
+            partial = {**base, **{k: v for k, v in fields.items() if k != key}}
+            with self.subTest(missing=key), self.assertRaises(ProductionQualityError):
+                validate_candidate(partial)
+        for changes in (
+            {"reference_answer": "  "},
+            {"reference_answer": "x" * 2001},
+            {"reference_answer": "\x00"},
+            {"expected_status": "unknown"},
+            {"expected_citation_ids": ["not-a-hash"]},
+            {"expected_citation_ids": ["c" * 64, "c" * 64]},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ProductionQualityError):
+                validate_candidate({**base, **fields, **changes})
+
     def test_redacts_material_without_mutating_input_or_chunk_provenance(self):
         payload = sample_payload()
         private = "person@example.com 010-1234-5678 900101-1234567 Bearer private-token-123"
@@ -299,14 +324,33 @@ class ProductionQualityValidationTests(SimpleTestCase):
             {"version": True},
             {"grounded": []},
             {"complete": "PASS"},
-            {"note": " "},
+            {"note": None},
             {"note": "x" * 1001},
+            {"note": "\x00"},
             {"reference_answer": "x" * 2001},
             {"expected_status": []},
             {"reviewer": "fake-admin"},
         ):
             with self.subTest(changes=changes), self.assertRaises(ProductionQualityError):
                 validate_review(review_payload(sample, **changes))
+
+    def test_note_is_optional_only_when_all_decisions_are_yes(self):
+        sample = ProductionQualitySample(**validate_sample(sample_payload()))
+        for note in ("", " \n\t "):
+            with self.subTest(note=note):
+                result = validate_review(review_payload(sample, note=note))
+                self.assertEqual(result["note"], note)
+        for key in ("grounded", "relevant", "complete"):
+            for decision in ("no", "unknown"):
+                with self.subTest(key=key, decision=decision):
+                    with self.assertRaisesMessage(ProductionQualityError, "INVALID_TEXT"):
+                        validate_review(review_payload(sample, note=" \n", **{key: decision}))
+                    self.assertEqual(
+                        validate_review(
+                            review_payload(sample, note="확인 사유", **{key: decision})
+                        )["note"],
+                        "확인 사유",
+                    )
 
     def test_ingest_auth_precedes_parsing_and_does_not_accept_admin_cookies(self):
         factory = APIRequestFactory()
@@ -359,6 +403,118 @@ class ProductionQualityFixture:
 
 @override_settings(**SETTINGS)
 class ProductionQualityTests(ProductionQualityFixture, TestCase):
+    def test_candidate_can_use_explicit_reference_without_changing_review(self):
+        self.reviewed(reference_answer="", expected_status=None, expected_citation_ids=[])
+        before = self.sample.reviews.get()
+        payload = candidate_payload(
+            self.sample,
+            reference_answer="수정한 참조 답변 person@example.com",
+            expected_status="ANSWERED",
+            expected_citation_ids=["c" * 64],
+        )
+        response = self.client.post(self.url + "/regression-candidate", payload, format="json")
+        self.assertEqual(response.status_code, 200)
+        saved = ProductionRegressionCandidate.objects.get()
+        self.assertEqual(saved.snapshot["reference_origin"], "candidate_input")
+        self.assertEqual(saved.snapshot["reference_answer"], "수정한 참조 답변 [REDACTED]")
+        self.assertEqual(saved.snapshot["expected_status"], "ANSWERED")
+        self.assertEqual(saved.snapshot["expected_citation_ids"], ["c" * 64])
+        self.assertEqual(saved.snapshot["review"]["reference_answer"], "")
+        before.refresh_from_db()
+        self.assertEqual(before.reference_answer, "")
+        self.assertIsNone(before.expected_status)
+        self.assertEqual(before.expected_citation_ids, [])
+        self.assertEqual(self.sample.reviews.count(), 1)
+        self.assertEqual(
+            self.client.post(
+                self.url + "/regression-candidate", payload, format="json"
+            ).status_code,
+            200,
+        )
+        changed = {**payload, "reference_answer": "다른 답변"}
+        self.assertEqual(
+            self.client.post(
+                self.url + "/regression-candidate", changed, format="json"
+            ).status_code,
+            409,
+        )
+        self.assertEqual(ProductionRegressionCandidate.objects.count(), 1)
+        self.sample = save_review(self.sample.pk, self.user, review_payload(self.sample))
+        self.assertEqual(ProductionRegressionCandidate.objects.get().snapshot, saved.snapshot)
+
+    def test_explicit_candidate_reference_requires_acceptable_review_and_valid_citations(self):
+        fields = {
+            "reference_answer": "사람이 확인한 답변",
+            "expected_status": "ANSWERED",
+            "expected_citation_ids": ["c" * 64],
+        }
+        self.reviewed(grounded="no")
+        with self.assertRaisesMessage(ProductionQualityError, "REGRESSION_REFERENCE_REQUIRED"):
+            save_regression_candidate(
+                self.sample.pk, self.user, candidate_payload(self.sample, **fields)
+            )
+        self.sample = save_review(
+            self.sample.pk, self.user, review_payload(self.sample, grounded="unknown")
+        )
+        with self.assertRaisesMessage(ProductionQualityError, "REGRESSION_REFERENCE_REQUIRED"):
+            save_regression_candidate(
+                self.sample.pk, self.user, candidate_payload(self.sample, **fields)
+            )
+        self.sample = save_review(self.sample.pk, self.user, review_payload(self.sample))
+        for changes, code in (
+            ({"expected_citation_ids": []}, "REGRESSION_CITATIONS_REQUIRED"),
+            ({"expected_citation_ids": ["d" * 64]}, "EXPECTED_CITATION_NOT_IN_CONTEXT"),
+            ({"expected_status": "INSUFFICIENT_EVIDENCE"}, "REGRESSION_CITATIONS_REQUIRED"),
+        ):
+            with (
+                self.subTest(changes=changes),
+                self.assertRaisesMessage(ProductionQualityError, code),
+            ):
+                save_regression_candidate(
+                    self.sample.pk,
+                    self.user,
+                    candidate_payload(self.sample, **{**fields, **changes}),
+                )
+        self.assertFalse(ProductionRegressionCandidate.objects.exists())
+        approved = {
+            **fields,
+            "expected_status": "INSUFFICIENT_EVIDENCE",
+            "expected_citation_ids": [],
+        }
+        save_regression_candidate(
+            self.sample.pk, self.user, candidate_payload(self.sample, **approved)
+        )
+        self.assertEqual(
+            ProductionRegressionCandidate.objects.get().snapshot["expected_citation_ids"], []
+        )
+
+    def test_explicit_candidate_requires_current_review_and_successful_checks(self):
+        self.reviewed(reference_answer="", expected_status=None, expected_citation_ids=[])
+        payload = candidate_payload(
+            self.sample,
+            reference_answer="확인한 답변",
+            expected_status="ANSWERED",
+            expected_citation_ids=["c" * 64],
+        )
+        for change in ({"version": self.sample.review_version + 1}, {"material_sha256": "d" * 64}):
+            with (
+                self.subTest(change=change),
+                self.assertRaisesMessage(ProductionQualityError, "REVIEW_VERSION_CONFLICT"),
+            ):
+                save_regression_candidate(self.sample.pk, self.user, {**payload, **change})
+        for status, codes in (("pending", []), ("checked", ["MISSING_CITATION"])):
+            ProductionQualitySample.objects.filter(pk=self.sample.pk).update(
+                checks_status=status, check_codes=codes
+            )
+            with (
+                self.subTest(status=status, codes=codes),
+                self.assertRaisesMessage(
+                    ProductionQualityError, "STRUCTURAL_ISSUES_REQUIRE_REVIEW"
+                ),
+            ):
+                save_regression_candidate(self.sample.pk, self.user, payload)
+        self.assertFalse(ProductionRegressionCandidate.objects.exists())
+
     def test_ingest_token_and_strict_payload_create_one_pending_sample(self):
         self.client.force_authenticate(None)
         payload = sample_payload()
@@ -456,6 +612,27 @@ class ProductionQualityTests(ProductionQualityFixture, TestCase):
             )
             self.assertEqual(response.status_code, 409)
         self.assertFalse(ProductionSampleReview.objects.exists())
+
+    def test_acceptable_review_can_omit_note_and_retry_without_duplicate(self):
+        self.checked()
+        payload = review_payload(self.sample, note="")
+        response = self.client.post(self.url + "/review", payload, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["review"]["verdict"], "acceptable")
+        self.assertEqual(response.json()["review"]["note"], "")
+        self.assertEqual(
+            self.client.post(self.url + "/review", payload, format="json").status_code, 200
+        )
+        self.assertEqual(ProductionSampleReview.objects.count(), 1)
+        self.sample.refresh_from_db()
+        for decision in ("no", "unknown"):
+            invalid = review_payload(self.sample, grounded=decision, note="   ")
+            self.assertEqual(
+                self.client.post(self.url + "/review", invalid, format="json").status_code, 400
+            )
+        self.assertEqual(ProductionSampleReview.objects.count(), 1)
+        save_regression_candidate(self.sample.pk, self.user, candidate_payload(self.sample))
+        self.assertEqual(ProductionRegressionCandidate.objects.get().review.note, "")
 
     def test_append_only_review_idempotent_retry_and_different_actor_conflict(self):
         self.checked()

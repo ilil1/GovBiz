@@ -83,10 +83,12 @@ class ProductionQualityClient(
                 return@dispatch null
             }
             val masked = contexts.map { it.copy(label = redactContacts(it.label), text = redactContacts(it.text)) }
+            // 공고 검색은 검색 조건 1개와 검색 후보 최대 20개를 함께 보관한다.
+            val maxContexts = if (scope == "support-program-search") 21 else 20
             var material = ProductionQualityOperationMaterialRequest(
-                question, masked.take(20).map { it.copy(label = clip(it.label, 200), text = clip(it.text, 12_000)) },
+                question, masked.take(maxContexts).map { it.copy(label = clip(it.label, 200), text = clip(it.text, 12_000)) },
                 clip(output, 16_000), outputStatus,
-                masked.size > 20 || masked.any { it.label.length > 200 || it.text.length > 12_000 }, output.length > 16_000,
+                masked.size > maxContexts || masked.any { it.label.length > 200 || it.text.length > 12_000 }, output.length > 16_000,
             )
             fun bytes() = mapper.writeValueAsBytes(ProductionQualityOperationSampleRequest(
                 id = id.toString(), capturedAt = Instant.now().toString(), scope = scope,

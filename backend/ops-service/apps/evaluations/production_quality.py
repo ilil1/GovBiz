@@ -223,7 +223,7 @@ def validate_sample(payload):
     clean = (
         validate_evidence_material(material, payload["source_document_id"])
         if version == 1
-        else validate_operation_material(material)
+        else validate_operation_material(material, scope)
     )
     return {
         "id": request_uuid(payload["id"]),
@@ -268,7 +268,7 @@ def validate_evidence_material(material, document_id):
     }
 
 
-def validate_operation_material(material):
+def validate_operation_material(material, scope):
     """기능별로 선별한 검토용 사본만 허용한다. 원본 업무 DTO는 받지 않는다."""
     exact_fields(
         material,
@@ -291,7 +291,9 @@ def validate_operation_material(material):
     if any(type(material[key]) is not bool for key in ("context_truncated", "output_truncated")):
         raise ProductionQualityError("INVALID_TRUNCATION_FLAGS")
     contexts = material["contexts"]
-    if not isinstance(contexts, list) or len(contexts) > 20:
+    # 공고 검색은 검색 조건 한 건과 검색 후보 최대 20건을 함께 보관한다.
+    max_contexts = 21 if scope == "support-program-search" else 20
+    if not isinstance(contexts, list) or len(contexts) > max_contexts:
         raise ProductionQualityError("INVALID_CONTEXTS")
     for context in contexts:
         exact_fields(context, {"id", "label", "text"})
@@ -359,7 +361,7 @@ def ingest_sample(payload):
 def structural_checks(material, scope=SCOPE):
     """인용 참조와 응답 상태의 구조만 확인한다. 원문에 대한 의미적 지지는 판단하지 않는다."""
     if scope in OPERATION_SCOPES:
-        validate_operation_material(material)
+        validate_operation_material(material, scope)
         codes = []
         if not material["contexts"]:
             codes.append("CONTEXT_NOT_CAPTURED")
@@ -575,7 +577,11 @@ def validate_review(payload):
         for key in ("grounded", "relevant", "complete")
     ):
         raise ProductionQualityError("INVALID_REVIEW_DECISION")
-    text(payload["note"], 1000)
+    text(
+        payload["note"],
+        1000,
+        blank=all(payload[key] == "yes" for key in ("grounded", "relevant", "complete")),
+    )
     text(payload.get("reference_answer", ""), 2000, blank=True)
     if payload.get("expected_status") is not None and (
         not isinstance(payload["expected_status"], str)
@@ -652,14 +658,31 @@ def save_review(sample_id, user, payload):
     return sample
 
 
-def save_regression_candidate(sample_id, user, payload):
-    exact_fields(payload, {"request_id", "version", "material_sha256"})
+def validate_candidate(payload):
+    reference_fields = {"reference_answer", "expected_status", "expected_citation_ids"}
+    exact_fields(payload, {"request_id", "version", "material_sha256"}, reference_fields)
     request_uuid(payload["request_id"])
     integer(payload["version"], 1, 2147483647)
     if not isinstance(payload["material_sha256"], str) or not HEX64.fullmatch(
         payload["material_sha256"]
     ):
         raise ProductionQualityError("INVALID_MATERIAL_HASH")
+    supplied = reference_fields & payload.keys()
+    if supplied and supplied != reference_fields:
+        raise ProductionQualityError("INVALID_CANDIDATE_REFERENCE")
+    if supplied:
+        text(payload["reference_answer"], 2000)
+        if (
+            not isinstance(payload["expected_status"], str)
+            or payload["expected_status"] not in STATUSES
+        ):
+            raise ProductionQualityError("INVALID_EXPECTED_STATUS")
+        citation_ids(payload["expected_citation_ids"])
+    return bool(supplied)
+
+
+def save_regression_candidate(sample_id, user, payload):
+    explicit_reference = validate_candidate(payload)
     stamp = digest({**payload, "actor": user.pk, "sample_id": str(sample_id)})
     with transaction.atomic():
         sample = locked_sample(sample_id)
@@ -678,17 +701,31 @@ def save_regression_candidate(sample_id, user, payload):
         ):
             raise ProductionQualityError("REVIEW_VERSION_CONFLICT", 409)
         review = sample.reviews.filter(version=sample.review_version).first()
-        if (
-            review is None
-            or review.verdict == "unassessable"
-            or not review.reference_answer.strip()
-            or review.expected_status not in STATUSES
-        ):
+        if review is None or review.verdict == "unassessable":
             raise ProductionQualityError("REGRESSION_REFERENCE_REQUIRED")
-        if (review.expected_status == "ANSWERED" and not review.expected_citation_ids) or (
-            review.expected_status == "INSUFFICIENT_EVIDENCE" and review.expected_citation_ids
+        if explicit_reference and review.verdict != "acceptable":
+            raise ProductionQualityError("REGRESSION_REFERENCE_REQUIRED")
+        if explicit_reference and (sample.checks_status != "checked" or sample.check_codes):
+            raise ProductionQualityError("STRUCTURAL_ISSUES_REQUIRE_REVIEW")
+        reference_answer = (
+            payload["reference_answer"] if explicit_reference else review.reference_answer
+        )
+        expected_status = (
+            payload["expected_status"] if explicit_reference else review.expected_status
+        )
+        expected_citation_ids = (
+            payload["expected_citation_ids"] if explicit_reference else review.expected_citation_ids
+        )
+        if not reference_answer.strip() or expected_status not in STATUSES:
+            raise ProductionQualityError("REGRESSION_REFERENCE_REQUIRED")
+        if (expected_status == "ANSWERED" and not expected_citation_ids) or (
+            expected_status == "INSUFFICIENT_EVIDENCE" and expected_citation_ids
         ):
             raise ProductionQualityError("REGRESSION_CITATIONS_REQUIRED")
+        if explicit_reference and not set(expected_citation_ids) <= {
+            chunk["id"] for chunk in sample.material["chunks"]
+        }:
+            raise ProductionQualityError("EXPECTED_CITATION_NOT_IN_CONTEXT")
         if ProductionRegressionCandidate.objects.filter(sample=sample).exists():
             raise ProductionQualityError("REGRESSION_CANDIDATE_EXISTS", 409)
         try:
@@ -711,9 +748,10 @@ def save_regression_candidate(sample_id, user, payload):
                         "release": sample.release,
                         "material": sample.material,
                         "redacted": sample.redacted,
-                        "reference_answer": review.reference_answer,
-                        "expected_status": review.expected_status,
-                        "expected_citation_ids": review.expected_citation_ids,
+                        "reference_answer": redact(reference_answer)[:2000],
+                        "expected_status": expected_status,
+                        "expected_citation_ids": expected_citation_ids,
+                        **({"reference_origin": "candidate_input"} if explicit_reference else {}),
                         "review": review_data(review),
                         "fixture_registered": False,
                         "baseline_eligible": False,

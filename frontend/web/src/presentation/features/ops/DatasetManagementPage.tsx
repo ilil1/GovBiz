@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { browseSupportProgramsApi, getSupportProgramSourceDocumentApi, SupportProgramSourceDocumentError } from '../../../data/api/supportProgramCatalogApi'
 import { isOfficialSupportProgramSourceUrl } from '../../../data/models/SupportProgramDto'
 import { defaultProgramSelectionFilters } from '../../shared/support-program/catalogSearchParams'
-import { archiveManagedDataset, createManagedDataset, getManagedDatasets, OpsApiError, publishManagedDataset, saveManagedDataset, type ManagedDataset, type ManagedDatasetContent } from '../../../data/ops/opsApi'
+import { archiveManagedDataset, createManagedDataset, getDatasetRegressionCandidates, getManagedDataset, getManagedDatasets, importDatasetRegressionCandidate, OpsApiError, publishManagedDataset, saveManagedDataset, type DatasetRegressionCandidate, type ManagedDataset, type ManagedDatasetContent } from '../../../data/ops/opsApi'
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { createRequestId } from './requestId'
@@ -22,6 +22,85 @@ const date = (value: string) => new Date(value).toLocaleString('ko-KR')
 const textAction = 'inline-flex min-h-11 items-center text-sm font-medium text-ink-muted underline underline-offset-4 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:opacity-50'
 type Operation = { kind: 'save' | 'publish' | 'archive'; request_id: string; expected_version: number; content: ManagedDatasetContent; archived: boolean }
 type Step = 0 | 1 | 2
+
+function RegressionCandidates({ owner, onExpired, onImported }: { owner: string; onExpired: () => void; onImported: (dataset: ManagedDataset, alreadyImported: boolean) => void }) {
+  const [opened, setOpened] = useState(false)
+  const [page, setPage] = useState(1)
+  const [retry, setRetry] = useState(0)
+  const [result, setResult] = useState<{ results: DatasetRegressionCandidate[]; page: number; has_next: boolean } | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [pendingId, setPendingId] = useState<string | null>(null)
+  const [editedAnswers, setEditedAnswers] = useState<Record<string, string>>({})
+  const pending = useRef<{ id: string; requestId: string; referenceAnswer?: string } | null>(null)
+  const active = useRef(false)
+  const mounted = useRef(true)
+  const expiry = useRef(onExpired); expiry.current = onExpired
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => {
+    if (!opened) return
+    const controller = new AbortController()
+    setLoading(true); setResult(null); setError('')
+    getDatasetRegressionCandidates(page, controller.signal).then((value) => {
+      if (!controller.signal.aborted) setResult(value)
+    }).catch((reason) => {
+      if (controller.signal.aborted) return
+      if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()
+      else setError(reason instanceof Error ? reason.message : '회귀 후보를 불러오지 못했습니다.')
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [opened, page, retry])
+  const openDraft = async (candidate: DatasetRegressionCandidate) => {
+    if (active.current || (pending.current && pending.current.id !== candidate.id)) return
+    let requestId = pending.current?.requestId
+    let referenceAnswer = pending.current?.referenceAnswer
+    if (!candidate.imported_dataset_id && Array.from(candidate.reference_answer).length > 1200 && !pending.current) {
+      referenceAnswer = editedAnswers[candidate.id] ?? candidate.reference_answer
+      if (!referenceAnswer.trim() || Array.from(referenceAnswer).length > 1200) { setError('비교 답변을 1,200자 이내로 수정해 주세요.'); return }
+    }
+    if (!candidate.imported_dataset_id && !requestId) {
+      try { requestId = createRequestId() } catch (reason) { setError(reason instanceof Error ? reason.message : '요청 ID를 만들지 못했습니다.'); return }
+      pending.current = { id: candidate.id, requestId, referenceAnswer }; setPendingId(candidate.id)
+    }
+    active.current = true; setBusy(true); setError('')
+    try {
+      const dataset = candidate.imported_dataset_id
+        ? await getManagedDataset(candidate.imported_dataset_id)
+        : await importDatasetRegressionCandidate(candidate.id, requestId!, owner, referenceAnswer)
+      pending.current = null
+      if (mounted.current) { setPendingId(null); onImported(dataset, !!candidate.imported_dataset_id) }
+    } catch (reason) {
+      if (!mounted.current) return
+      if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()
+      else {
+        if (reason instanceof OpsApiError && [400, 404, 409].includes(reason.status)) { pending.current = null; setPendingId(null) }
+        setError(reason instanceof Error ? reason.message : '후보를 가져오지 못했습니다. 다시 시도해 주세요.')
+      }
+    } finally { active.current = false; if (mounted.current) setBusy(false) }
+  }
+  return <section className={styles.card} aria-label="운영 회귀 후보">
+    <details open={opened} onToggle={(event) => setOpened(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-lg font-bold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-primary">운영 회귀 후보에서 가져오기</summary>
+      <div className="mt-3 grid gap-3 text-sm">
+        <p className="leading-6 text-ink-muted">운영 질문과 답변을 검토하고 평가 자료 초안으로 가져옵니다. 등록하기 전에 개인정보가 남아 있는지 확인해 주세요.</p>
+        {loading && <p role="status">회귀 후보를 불러오고 있습니다.</p>}
+        {error && <div role="alert" className="grid gap-2 rounded-lg bg-red-50 p-3 text-red-700"><p>{error}</p>{!pendingId && <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={busy} onClick={() => setRetry((value) => value + 1)}>목록 다시 불러오기</button>}</div>}
+        {pendingId && !busy && <p className="rounded-lg bg-amber-50 p-3 text-amber-800">가져오기 결과가 확인되지 않았습니다. 같은 후보의 버튼을 눌러 다시 확인해 주세요.</p>}
+        {result && !result.results.length && <p className="text-ink-muted">저장된 회귀 후보가 없습니다.</p>}
+        {result && result.results.length > 0 && <ul className="grid gap-2">{result.results.map((candidate) => <li key={candidate.id} className="rounded-xl border border-line p-4"><details><summary className="cursor-pointer font-semibold">{candidate.question || '질문 내용 없음'}</summary><div className="mt-3 grid gap-3">
+          <p className="text-xs text-ink-muted">수집 {date(candidate.captured_at)} · 보존 기한 {date(candidate.expires_at)}</p>
+          <div><h3 className="font-semibold">검토한 비교 답변</h3><p className="mt-1 whitespace-pre-wrap break-words">{candidate.reference_answer}</p></div>
+          {!candidate.imported_dataset_id && Array.from(candidate.reference_answer).length > 1200 && <label className="grid gap-2 font-semibold">평가 자료에 사용할 비교 답변 · 1,200자 이내<textarea className={field} rows={5} disabled={busy || !!pendingId} value={editedAnswers[candidate.id] ?? candidate.reference_answer} onChange={(event) => setEditedAnswers((values) => ({ ...values, [candidate.id]: event.target.value }))} /><span className="text-xs font-normal text-ink-muted">원래 답변이 길어 평가 자료에 맞게 직접 수정해 주세요. {Array.from(editedAnswers[candidate.id] ?? candidate.reference_answer).length} / 1,200자</span></label>}
+          <p><span className="font-semibold">답변 상태</span> · {candidate.expected_status === 'ANSWERED' ? '답변 가능' : '근거 부족'}</p>
+          <div><h3 className="font-semibold">공고 내용과 선택한 출처</h3><ul className="mt-2 grid gap-2">{candidate.chunks.map((chunk, index) => <li key={chunk.id} className="rounded-lg bg-surface-muted p-3"><p className="font-semibold">공고 내용 {index + 1}{candidate.expected_citation_ids.includes(chunk.id) ? ' · 선택한 출처' : ''}</p><p className="mt-1 whitespace-pre-wrap break-words">{chunk.text}</p></li>)}</ul></div>
+          <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={busy || (!!pendingId && pendingId !== candidate.id)} onClick={() => void openDraft(candidate)}>{candidate.imported_dataset_id ? '가져온 평가 자료 열기' : pendingId === candidate.id ? '가져오기 다시 확인' : '평가 자료 초안으로 가져오기'}</button>
+        </div></details></li>)}</ul>}
+        {result && <div className="flex flex-wrap items-center gap-2"><button type="button" className={styles.secondaryButton} disabled={busy || !!pendingId || page <= 1} onClick={() => setPage((value) => value - 1)}>이전 후보</button><span>{page} 페이지</span><button type="button" className={styles.secondaryButton} disabled={busy || !!pendingId || !result.has_next} onClick={() => setPage((value) => value + 1)}>다음 후보</button></div>}
+      </div>
+    </details>
+  </section>
+}
 
 
 type CatalogProgram = Awaited<ReturnType<typeof browseSupportProgramsApi>>['programs'][number]
@@ -347,6 +426,7 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
           </div>
         </div>
       </section>
+      <RegressionCandidates owner={owner} onExpired={onExpired} onImported={(value, alreadyImported) => { setDatasets((values) => [value, ...values.filter((item) => item.id !== value.id)]); navigate(value); setNotice(alreadyImported ? '기존 평가 자료를 열었습니다.' : '회귀 후보를 평가 자료 초안으로 가져왔습니다. 내용을 확인한 뒤 등록해 주세요.') }} />
       <section className={styles.card} aria-label="내가 만든 자료 목록">
         <div className="flex flex-wrap items-center justify-between gap-3"><h2 className={styles.cardTitle}>내가 만든 자료{!loading && !error ? ` · ${datasets.length}개` : ''}</h2><button type="button" className={textAction} disabled={busy || loading} onClick={() => choose('reload')}>목록 새로고침</button></div>
         {loading ? <p role="status">자료 목록을 불러오고 있습니다.</p> : error ? <p className="text-sm text-ink-muted">자료를 불러오지 못했습니다. 목록 새로고침을 눌러 다시 시도해 주세요.</p> : !datasets.length ? <p className="text-sm text-ink-muted">아직 직접 만든 자료가 없습니다.</p> : <ul className="grid gap-2">{datasets.map((item) => <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3"><div className="min-w-0"><button className="break-words text-left font-semibold text-brand-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary" disabled={busy} onClick={() => choose(item)}>{item.content.title || '이름 없는 초안'}</button><p className="mt-1 text-xs leading-5 text-ink-muted">초안 버전 {item.version} · 질문 {item.content.cases.length}개 · 게시 {item.revisions.length}개 · 수정 {date(item.updated_at)}</p></div><span className={workspaceTagClassName(item.archived ? 'info' : item.revisions.length ? 'ok' : 'info')}>{item.archived ? '보관됨' : item.revisions.length ? '게시 버전 있음' : '초안'}</span></li>)}</ul>}

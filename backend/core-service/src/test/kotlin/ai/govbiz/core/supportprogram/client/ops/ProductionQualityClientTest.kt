@@ -278,6 +278,44 @@ class ProductionQualityClientTest {
     }
 
     @Test
+    fun keepsSearchConditionsAndTwentyCandidatesWithoutMarkingTruncation() {
+        val requests = mutableListOf<HttpRequest>()
+        val client = ProductionQualityClient(properties(), mapper, http(requests, CompletableFuture()))
+        val contexts = listOf(ProductionQualityContextRequest("search-conditions", "검색 조건", "창업 지원")) +
+            List(20) { ProductionQualityContextRequest("candidate-${it + 1}", "공고 ${it + 1}", "공고 내용 ${it + 1}") }
+        client.recordOperation("support-program-search", "창업 지원", contexts, "검색 결과")
+        val material = mapper.readTree(body(requests.single()))["material"]
+        assertEquals(21, material["contexts"].size())
+        assertEquals("candidate-20", material["contexts"][20]["id"].asText())
+        assertFalse(material["context_truncated"].asBoolean())
+    }
+
+    @Test
+    fun marksSearchContextsBeyondTwentyCandidatesAsTruncated() {
+        val requests = mutableListOf<HttpRequest>()
+        val client = ProductionQualityClient(properties(), mapper, http(requests, CompletableFuture()))
+        val contexts = List(22) { ProductionQualityContextRequest("context-$it", "공고 $it", "공고 내용 $it") }
+        client.recordOperation("support-program-search", "창업 지원", contexts, "검색 결과")
+        val material = mapper.readTree(body(requests.single()))["material"]
+        assertEquals(21, material["contexts"].size())
+        assertTrue(material["context_truncated"].asBoolean())
+    }
+
+    @Test
+    fun marksSearchContextTruncationWhenTotalUtf8PayloadExceedsLimit() {
+        val requests = mutableListOf<HttpRequest>()
+        val client = ProductionQualityClient(properties(), mapper, http(requests, CompletableFuture()))
+        val contexts = List(21) { ProductionQualityContextRequest("context-$it", "공고 $it", "가".repeat(2_000)) }
+        client.recordOperation("support-program-search", "창업 지원", contexts, "검색 결과")
+        val bytes = body(requests.single())
+        val material = mapper.readTree(bytes)["material"]
+        assertTrue(bytes.size <= 102_400)
+        assertEquals(21, material["contexts"].size())
+        assertTrue(material["context_truncated"].asBoolean())
+        assertTrue(material["contexts"].any { it["text"].asText().length < 2_000 })
+    }
+
+    @Test
     fun limitsUtf8OperationSizeAndExplicitlyMarksContextAndOutputTruncation() {
         val requests = mutableListOf<HttpRequest>()
         val client = ProductionQualityClient(properties(), mapper, http(requests, CompletableFuture()))

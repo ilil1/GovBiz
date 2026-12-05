@@ -19,6 +19,11 @@ urlpatterns = [
     path("api/v1/ops/prompts/default", prompt_views.api_default_prompt),
     path("api/v1/ops/prompt-profile", runtime_views.prompt_profile),
     path("api/v1/ops/datasets", dataset_views.api_datasets),
+    path("api/v1/ops/datasets/regression-candidates", dataset_views.api_regression_candidates),
+    path(
+        "api/v1/ops/datasets/regression-candidates/<uuid:candidate_id>/import",
+        dataset_views.api_regression_candidate_import,
+    ),
     path("api/v1/ops/datasets/<uuid:dataset_id>", dataset_views.api_dataset),
     path("api/v1/ops/datasets/<uuid:dataset_id>/publish", dataset_views.api_dataset_publish),
     path("api/v1/ops/datasets/<uuid:dataset_id>/archive", dataset_views.api_dataset_archive),

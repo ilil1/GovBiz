@@ -179,6 +179,13 @@ export type ManagedDatasetContent = z.infer<typeof managedDatasetContentSchema>
 export type ManagedDataset = z.infer<typeof managedDatasetSchema>
 export type ManagedDatasetWrite = { request_id: string; expected_version: number; content: ManagedDatasetContent }
 export type ManagedDatasetAction = { request_id: string; expected_version: number }
+const regressionCandidateSchema = z.object({
+  id: z.uuid(), sample_id: z.uuid(), captured_at: z.string(), expires_at: z.string(), source_document_id: z.string().nullable(),
+  question: z.string(), reference_answer: z.string(), expected_status: z.enum(['ANSWERED', 'INSUFFICIENT_EVIDENCE']),
+  chunks: z.array(z.object({ id: z.string(), order: z.number().int().nonnegative(), text: z.string() })),
+  expected_citation_ids: z.array(z.string()), imported_dataset_id: z.uuid().nullable(),
+})
+export type DatasetRegressionCandidate = z.infer<typeof regressionCandidateSchema>
 const externalUrl = z.url().refine((value) => /^https?:\/\//.test(value)).nullable()
 const executionSchema = z.object({
   run_id: z.string(), model: z.string(), prompt_sha256: z.string().nullable(), runner_sha256: z.string().nullable(),
@@ -756,6 +763,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
       : ['BUDGET_CHANGE_CONFLICT', 'DAILY_BUDGET_CHANGE_CONFLICT', 'LEGACY_USAGE_CONFLICT', 'SCHEDULE_SETTINGS_CONFLICT', 'SCHEDULE_DISABLED', 'SCHEDULE_BUDGET_UNAVAILABLE', 'EXECUTION_PROFILE_CHANGED', 'REVIEWED_BASELINE_REQUIRED', 'ACTIVE_SCHEDULE_EXISTS'].includes(error?.code) && typeof error?.detail === 'string'
         ? error.detail
       : path.startsWith('/datasets') && ['DATASET_VALIDATION_ERROR', 'DATASET_CONFLICT'].includes(error?.code) && typeof error?.detail === 'string' ? error.detail
+      : path.startsWith('/datasets/regression-candidates') && response.status === 404 ? '회귀 후보를 찾을 수 없습니다. 보존 기간이 지났는지 확인하고 목록을 다시 불러오세요.'
       : path.startsWith('/datasets') && response.status === 404 ? '평가 자료를 찾을 수 없습니다. 목록을 새로고침하세요.'
       : path === '/evaluation-catalog' && error?.code === 'VECTOR_CACHE_UNAVAILABLE' ? '평가 자료에 연결된 저장 벡터를 확인할 수 없습니다. 잠시 후 다시 조회하세요.'
       : error?.code === 'INVALID_RAG_REVIEW' ? '검토 항목과 의견을 확인하세요. 미측정 항목은 판단 보류만 저장할 수 있습니다.'
@@ -797,6 +805,8 @@ export const getPromptProfile = (datasetId: string, model: string, promptId: str
 )
 export const getManagedDatasets = (signal?: AbortSignal) => request('/datasets', z.object({ datasets: z.array(managedDatasetSchema), builtin_count: z.number().int().nonnegative() }), { signal })
 export const getManagedDataset = (id: string, signal?: AbortSignal) => request(`/datasets/${encodeURIComponent(id)}`, managedDatasetSchema.refine((value) => value.id === id), { signal })
+export const getDatasetRegressionCandidates = (page: number, signal?: AbortSignal) => request(`/datasets/regression-candidates?page=${page}`, z.object({ results: z.array(regressionCandidateSchema), page: z.number().int().positive(), has_next: z.boolean() }).refine((value) => value.page === page), { signal })
+export const importDatasetRegressionCandidate = (id: string, requestId: string, owner: string, referenceAnswer?: string) => post(`/datasets/regression-candidates/${encodeURIComponent(id)}/import`, { request_id: requestId, ...(referenceAnswer === undefined ? {} : { reference_answer: referenceAnswer }) }, managedDatasetSchema, false, owner)
 export const createManagedDataset = (data: ManagedDatasetWrite, owner: string) => post('/datasets', data, managedDatasetSchema, false, owner)
 export const saveManagedDataset = (id: string, data: ManagedDatasetWrite, owner: string) => post(`/datasets/${encodeURIComponent(id)}`, data, managedDatasetSchema.refine((value) => value.id === id), false, owner, 'PUT')
 export const publishManagedDataset = (id: string, data: ManagedDatasetAction, owner: string) => post(`/datasets/${encodeURIComponent(id)}/publish`, data, managedDatasetSchema.refine((value) => value.id === id), false, owner)
@@ -805,8 +815,11 @@ export const archiveManagedDataset = (id: string, data: ManagedDatasetAction & {
 export const getProductionQuality = (page: number, signal?: AbortSignal, scope: ProductionScope | '' = '') => request(`/production-quality?page=${page}${scope ? `&scope=${encodeURIComponent(scope)}` : ''}`, productionQualitySchema.refine((value) => value.page === page && (scope ? value.scope === scope : value.scope === 'all' || value.scope === 'support-program-evidence-answer')), { signal })
 export const getProductionSample = (id: string, signal?: AbortSignal) => request(`/production-quality/${encodeURIComponent(id)}`, productionDetailSchema.refine((value) => value.id === id), { signal })
 export const saveProductionReview = (id: string, data: ProductionReviewInput, owner: string) => post(`/production-quality/${encodeURIComponent(id)}/review`, data, productionDetailSchema.refine((value) => value.id === id && value.review?.reviewer === owner), false, owner)
-export const saveProductionRegressionCandidate = (id: string, data: { request_id: string; version: number; material_sha256: string }, owner: string) => post(`/production-quality/${encodeURIComponent(id)}/regression-candidate`, data, productionDetailSchema.refine((value) => value.id === id && value.regression_candidate_id !== null), false, owner)
-export const getProductionRegressionCandidate = (id: string, signal?: AbortSignal) => request(`/production-quality/${encodeURIComponent(id)}/regression-candidate`, z.object({ schemaVersion: z.literal('production-regression-candidate-v1'), sample_id: z.uuid(), fixture_registered: z.literal(false), baseline_eligible: z.literal(false) }).passthrough().refine((value) => value.sample_id === id), { signal })
+type ProductionCandidateInput = { request_id: string; version: number; material_sha256: string } & (
+  | { reference_answer: string; expected_status: 'ANSWERED' | 'INSUFFICIENT_EVIDENCE'; expected_citation_ids: string[] }
+  | { reference_answer?: never; expected_status?: never; expected_citation_ids?: never }
+)
+export const saveProductionRegressionCandidate = (id: string, data: ProductionCandidateInput, owner: string) => post(`/production-quality/${encodeURIComponent(id)}/regression-candidate`, data, productionDetailSchema.refine((value) => value.id === id && value.regression_candidate_id !== null), false, owner)
 export const getEvaluationSchedules = (page = 1, signal?: AbortSignal) => request(`/schedules?page=${page}`, schedulesPageSchema, { signal })
 export const getScheduleRuntime = (signal?: AbortSignal) => request('/runtime', scheduleRuntimeSchema, { signal, method: 'GET' })
 export const getScheduleSettings = (signal?: AbortSignal) => request('/schedules/settings', scheduleSettingsSchema, { signal })

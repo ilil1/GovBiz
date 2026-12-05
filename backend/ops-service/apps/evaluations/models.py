@@ -825,6 +825,9 @@ class ProductionRegressionCandidate(models.Model):
     request_id = models.UUIDField(unique=True)
     request_sha256 = models.CharField(max_length=64)
     snapshot = models.JSONField()
+    imported_dataset = models.OneToOneField(
+        "EvaluationDataset", null=True, on_delete=models.PROTECT, related_name="source_candidate"
+    )
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -908,3 +911,12 @@ class EvaluationDatasetChange(models.Model):
                 name="dataset_change_action",
             )
         ]
+
+
+class RegressionCandidateImport(models.Model):
+    """표본 만료 이후에도 후보와 독립 초안의 중복 가져오기를 구분한다."""
+
+    candidate_id = models.UUIDField(primary_key=True)
+    dataset = models.OneToOneField(EvaluationDataset, on_delete=models.PROTECT)
+    change = models.OneToOneField(EvaluationDatasetChange, on_delete=models.PROTECT)
+    request_sha256 = models.CharField(max_length=64)
