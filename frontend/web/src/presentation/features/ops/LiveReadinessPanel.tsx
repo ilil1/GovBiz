@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { getLiveReadiness, OpsApiError, type LiveReadiness } from '../../../data/ops/opsApi'
-import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
+import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { DailyBudgetPanel } from './DailyBudgetPanel'
 
 const budgetIssues = new Set([
@@ -59,13 +59,13 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, onExpir
   }
   return <section aria-label="실행 설정·예산 점검" className="w-full space-y-3 rounded-xl border border-line bg-white p-4 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h3 className="font-semibold">실행 전 설정·예산 확인</h3>
+      <div className="flex min-w-0 flex-wrap items-center gap-2"><h3 className="text-base font-bold text-ink">실행 전 설정·예산 확인</h3>{result?.state === 'checked' && <span role="status" className={workspaceTagClassName('ok')}>점검 완료</span>}</div>
       <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => void check()}>{busy ? '점검 중…' : '실행 설정·예산 점검'}</button>
     </div>
     <p>{result?.incremental_tokens ? '평가 계획의 최대 가능량과 남은 한도를 확인합니다. 각 호출 전에 해당 작업의 입력·출력 상한을 확보하며 한도가 부족하면 중단될 수 있습니다. 점검할 때는 AI를 실행하지 않습니다.' : '평가에 필요한 양과 남은 한도를 확인합니다. 점검할 때는 AI를 실행하지 않습니다.'}</p>
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {result && <>
-      <p role="status" className="font-semibold">{result.state === 'blocked' ? '평가를 시작하기 전에 확인해 주세요.' : '현재 점검에서 차단된 항목은 없어요.'}</p>
+      {result.state === 'blocked' && <p role="status" className="font-semibold">평가를 시작하기 전에 확인해 주세요.</p>}
       {(budgetBlockers.length > 0 || budgetWarnings.length > 0) && <section aria-label="예산 확인 결과" className="space-y-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-ink">
         <div><h4 className="text-base font-bold">{budgetBlockers.length ? '사용 한도를 확인해 주세요' : '사용 한도 안내'}</h4>
           {budgetBlockers.filter((issue) => issue.code.includes('INSUFFICIENT_')).map((issue) => <p key={issue.code} className="mt-1 text-sm">{issue.message}</p>)}
@@ -97,7 +97,7 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, onExpir
           </tr>)}</tbody>
         </table>
         <DailyBudgetPanel value={result.daily} />
-        <p className="mt-2 text-xs">{result.incremental_tokens ? '실제 사용량이나 청구 금액이 아닌 계획상 최대 가능량입니다. 토큰은 각 호출 전에 확보하며 한도가 부족하면 중단될 수 있습니다.' : '실제 사용량이나 청구 금액이 아닌 최대 필요량입니다. 접수할 때 현재 한도를 다시 확인합니다.'}</p>
+        {!result.incremental_tokens && <p className="mt-2 text-xs">실제 사용량이나 청구 금액이 아닌 최대 필요량입니다. 접수할 때 현재 한도를 다시 확인합니다.</p>}
       </details>
     </>}
   </section>

@@ -588,15 +588,23 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
             {mode === 'replay' && reference && reference === candidate && <p className="mt-3 rounded-lg bg-white p-3 text-amber-800">같은 저장 답변을 비교합니다. 현재 AI 성능 측정이 아닌 재현 확인입니다.</p>}
             {!rejected && (pending || mode !== 'live' || !liveEnabled || !selectedOption) && <p className="mt-3 text-ink-muted" aria-live="polite">{pending ? '같은 요청으로 재시도하여 접수 여부를 확인합니다.' : mode === 'live' ? !liveEnabled ? '현재 새 응답 생성이 비활성화되어 있습니다. 실행기와 서버 설정을 확인해 주세요.' : '사용할 평가 모델을 선택해 주세요.' : '비교할 두 답변을 확인한 뒤 평가를 실행하세요. 추가 AI 호출은 없습니다.'}</p>}
           </section>
-          {mode === 'live' && selected && liveConfig && <div className="min-w-0 rounded-xl border border-amber-200 md:col-span-2 bg-amber-50 p-4 text-sm leading-6">
-            <p>모델: <strong>{liveConfig.model}</strong> · 최대 {liveConfig.max_model_calls}회 · 호출당 출력 최대 {liveConfig.max_output_tokens.toLocaleString()}토큰 · 호출당 입력 최대 {liveConfig.max_input_tokens?.toLocaleString() ?? '기록 없음'}토큰 · 자동 재호출 없음</p>
-            {ragLive && <p>임베딩: {liveConfig.embedding_model} · {liveConfig.embedding_dimensions}차원. 최대 호출 수에는 새로 만드는 청크·질문 임베딩과 답변만 포함됩니다. 재사용하는 청크 벡터에는 임베딩 호출을 예약하지 않습니다. 전체 입력 최대 {liveConfig.max_total_input_tokens?.toLocaleString()}토큰 · 전체 출력 최대 {liveConfig.max_total_output_tokens?.toLocaleString()}토큰.</p>}
-            <p>{(pending ? pending.incremental_tokens ?? false : incrementalTokens) ? '각 호출 전에 입력·출력 상한을 확보하고 사용량 정산 후 차액을 반환합니다. 실행 중 한도가 부족하면 평가가 중단될 수 있으며 이미 사용한 양은 기록됩니다.' : '평가 접수 시 전체 호출과 입력·출력 최대량을 확보하며, 평가 종료 후 실제 사용량을 정산합니다.'}</p>
-            <p>각 답변 생성 전에 같은 입력과 응답 형식을 OpenAI 입력 토큰 계산 API로 전송합니다. 계산 실패 또는 입력 상한 초과 시 생성을 중단합니다.</p>
-            <p>전송 자료: {selected.fixture}의 {selected.case_ids.join(', ')} 질문과 등록된 공고 내용. 시스템 답변 지침을 함께 전송합니다. 자료에 따라 실제 공고의 저장 본문 또는 가상 근거를 사용하며, 실제 회원 대화는 사용하지 않습니다.</p>
+          {mode === 'live' && selected && liveConfig && <section aria-label="AI 전송과 호출 예산" className="grid min-w-0 gap-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 md:col-span-2 sm:p-5">
+            <h4 className="text-base font-bold text-ink">AI 전송과 호출 예산</h4>
+            <div>
+              <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">{([
+                ['모델', liveConfig.model], ['최대 호출', `${liveConfig.max_model_calls}회`],
+                ['호출당 입력 한도', liveConfig.max_input_tokens == null ? '기록 없음' : `${liveConfig.max_input_tokens.toLocaleString()}토큰`],
+                ['호출당 출력 한도', `${liveConfig.max_output_tokens.toLocaleString()}토큰`],
+              ] as const).map(([label, value]) => <div key={label} className="min-w-0 rounded-lg bg-white/80 p-3"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 break-words font-semibold tabular-nums">{value}</dd></div>)}</dl>
+              <p className="mt-2 text-xs text-ink-muted">자동 재호출 없음</p>
+            </div>
+            {ragLive && <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">임베딩과 전체 한도</h5><p className="mt-1">임베딩: {liveConfig.embedding_model} · {liveConfig.embedding_dimensions}차원. 최대 호출 수에는 새로 만드는 청크·질문 임베딩과 답변만 포함됩니다. 재사용하는 청크 벡터에는 임베딩 호출을 예약하지 않습니다. 전체 입력 최대 {liveConfig.max_total_input_tokens?.toLocaleString()}토큰 · 전체 출력 최대 {liveConfig.max_total_output_tokens?.toLocaleString()}토큰.</p></div>}
+            <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">전송 자료</h5><p className="mt-1 break-words">{selected.selection_guide?.title ?? selected.label} · 질문 {selected.case_ids.join(', ')}</p><p>등록된 공고 내용과 답변 작성 지침을 함께 전송합니다. 자료에 따라 실제 공고의 저장 본문 또는 가상 근거를 사용합니다.</p></div>
+            <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">예산 확보와 정산</h5><p className="mt-1">{(pending ? pending.incremental_tokens ?? false : incrementalTokens) ? '각 호출 전에 입력·출력 상한을 확보하고 사용량 정산 후 차액을 반환합니다. 실행 중 한도가 부족하면 평가가 중단될 수 있으며 이미 사용한 양은 기록됩니다.' : '평가 접수 시 전체 호출과 입력·출력 최대량을 확보하며, 평가 종료 후 실제 사용량을 정산합니다.'}</p></div>
+            <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">입력 토큰 확인</h5><p className="mt-1">각 답변 생성 전에 같은 입력과 응답 형식을 OpenAI 입력 토큰 계산 API로 전송합니다. 계산 실패 또는 입력 상한 초과 시 생성을 중단합니다.</p></div>
             {!liveEnabled && <p role="status" className="font-semibold">새 모델 평가가 비활성화되어 있습니다. 실행기의 API 키와 서버 설정을 준비해야 합니다.</p>}
-            <label className="mt-3 flex items-start gap-2"><input type="checkbox" className="mt-1" checked={approved} disabled={!liveEnabled || busy || policyMismatch || requestId.current !== null} onChange={(event) => setApproved(event.target.checked)} />위 자료의 OpenAI 전송과 최대 호출 예산, 토큰 확보 방식을 확인했습니다.</label>
-          </div>}
+            <label className="flex items-start gap-2 rounded-lg bg-white p-3 font-semibold"><input type="checkbox" className="mt-1 shrink-0" checked={approved} disabled={!liveEnabled || busy || policyMismatch || requestId.current !== null} onChange={(event) => setApproved(event.target.checked)} />위 자료의 OpenAI 전송과 최대 호출 예산, 토큰 확보 방식을 확인했습니다.</label>
+          </section>}
           {mode === 'live' && !pending && liveProfile && <div className="min-w-0 md:col-span-2"><LiveReadinessPanel key={`${dataset}:${model}:${liveProfile}`} datasetId={dataset} executionProfile={liveProfile} model={model} expectedIncremental={incrementalTokens} onPolicyMismatch={() => { setPolicyMismatch(true); setApproved(false) }} onExpired={onExpired} /></div>}
           {!pending && (!reference || !candidate) && <p role="status" className="text-sm text-amber-800 md:col-span-2">비교할 저장 답변이 없습니다. 이전 단계에서 다른 평가 자료를 선택해 주세요.</p>}
           <div className="flex flex-wrap gap-3 md:col-span-2">
@@ -779,15 +787,10 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
           {run.status !== 'COMPLETED' && ['FAILED', 'CRASHED', 'CANCELLED', 'RESULT_ERROR'].includes(run.status) && !run.can_retry && !run.postprocessing?.can_recover && !run.postprocessing?.can_reassess && run.postprocessing?.reassessment_blocked_reason && <p className="text-sm text-ink-muted">{reassessmentBlockedMessage(run.postprocessing.reassessment_blocked_reason)}</p>}
           {run.error_message && <details className="text-sm"><summary className="cursor-pointer font-semibold">문제 원인과 해결 방법</summary><p className="mt-2 leading-6">{evaluationProblem(run.error_code)}</p><details className="mt-3 text-ink-muted"><summary className="cursor-pointer">관리자용 원본 메시지</summary><p className="mt-2 whitespace-pre-wrap break-words">{run.error_message}</p></details></details>}
           </>}
-          {run.can_cancel && <details className="group rounded-xl border border-line text-sm">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary [&::-webkit-details-marker]:hidden">
-              <span>평가 취소하기</span><span aria-hidden="true" className="shrink-0 text-xs text-brand-primary"><span className="group-open:hidden">펼치기 +</span><span className="hidden group-open:inline">접기 −</span></span>
-            </summary>
-            <div className="grid justify-items-start gap-3 border-t border-line p-4">
+          {run.can_cancel && <section aria-label="평가 취소하기" className="grid justify-items-start gap-3 rounded-xl border border-line p-4 text-sm">
               <p className="leading-6 text-ink-muted">앞으로의 AI 호출을 중단해요. 이미 시작된 호출에는 비용이 생길 수 있고, 확인되지 않은 사용량은 예산에 남아요.</p>
               <button className={`${secondaryAction} !border-red-200 !text-red-700 hover:!bg-red-50`} disabled={busy} onClick={() => void cancel()}>{busy ? '취소 요청 중…' : '평가 취소 요청'}</button>
-            </div>
-          </details>}
+          </section>}
           {run.cancel_requested_at && <p role="status" className="text-sm text-ink-muted">취소 요청: {run.cancel_requested_by} · {date(run.cancel_requested_at)}{run.status === 'CANCELLING' ? ' · 종료 확인 중' : ''}</p>}
           {(run.source_run_id || (run.postprocessing?.attempts.length ?? 0) > 0) && <section aria-label="관련 평가 기록" className="grid gap-2 rounded-xl bg-surface-muted p-4 text-sm">
             <h3 className="font-semibold">관련 평가 기록</h3>
