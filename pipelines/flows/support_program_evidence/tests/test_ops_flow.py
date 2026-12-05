@@ -197,7 +197,10 @@ def test_live_generates_selected_cases_once_and_checks_baseline_before_spending(
     async def execute(prepared, fixture_hash, output, **options):
         assert [case["id"] for case, _ in prepared] == ["E01"]
         assert fixture_hash == config["fixture_sha256"]
-        assert options == {"model": config["model"], "max_model_calls": 1, "budget": stub_budget}
+        assert options == {
+            "model": config["model"], "max_model_calls": 1, "budget": stub_budget,
+            "instructions": ops_flow.evaluate.SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS,
+        }
         calls.append("model")
         output.mkdir()
         (output / "capture.json").write_text('{}')
