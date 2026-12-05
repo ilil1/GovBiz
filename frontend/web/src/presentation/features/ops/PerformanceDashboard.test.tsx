@@ -39,6 +39,31 @@ function mount(onExpired = vi.fn(), path = '/ops/dashboard') {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('성능 대시보드', () => {
+  it('각 성능 지표의 도움말을 열고 닫아 의미와 해석 범위를 확인한다', async () => {
+    const fetch = vi.fn(async () => json(data()))
+    vi.stubGlobal('fetch', fetch)
+    mount()
+    const cards = await screen.findByRole('region', { name: '최근 성능 지표' })
+    for (const [label, description] of [
+      ['답변 상태 일치율', /답변 내용이 사실에 맞는지까지 평가하지는 않습니다/],
+      ['근거 인용 재현율', /필요한 근거를 모두 인용했다는 뜻/],
+      ['근거 검색 재현율', /미측정은 0%가 아닙니다/],
+    ] as const) {
+      const card = within(cards).getByRole('heading', { name: label }).closest('article')!
+      const help = within(card).getByRole('button', { name: `${label} 도움말` })
+      const contentBefore = card.textContent
+      expect(help.getAttribute('aria-expanded')).toBe('false')
+      fireEvent.click(help)
+      expect(help.getAttribute('aria-expanded')).toBe('true')
+      expect(screen.getByText(description)).toBeTruthy()
+      expect(card.textContent).toBe(contentBefore)
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(help.getAttribute('aria-expanded')).toBe('false')
+      expect(screen.queryByText(description)).toBeNull()
+    }
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('조회 범위 설명은 도움말에서 열고 닫을 수 있다', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(data())))
     mount()
@@ -124,7 +149,7 @@ describe('성능 대시보드', () => {
     expect(models.queryByRole('option', { name: /gpt-5.6-luna/ })).toBeNull()
   })
 
-  it('재평가를 포함한 전체 처리 완료 건수와 선택 모델의 저장 실측 건수를 구분한다', async () => {
+  it('전체 평가 이력은 선택 모델이나 기간을 바꿔도 유지된다', async () => {
     const payload = data()
     payload.window = { limit: 200, loaded: 4, total: 4, truncated: false }
     payload.states = { completed: 4, failed: 0, active: 0, cancelled: 0 }
@@ -133,16 +158,31 @@ describe('성능 대시보드', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
     mount(vi.fn(), '/ops/dashboard?model=gpt-5.6-luna')
     await screen.findByRole('region', { name: '실측 없음' })
-    expect(screen.getByLabelText('선택 조건의 실측').textContent).toBe('gpt-5.6-luna · 선택한 자료·기간의 저장된 실측 0건')
     const inventory = within(screen.getByRole('region', { name: '집계 기준' }))
     expect(inventory.getByRole('heading', { name: '전체 저장 평가 이력' })).toBeTruthy()
     expect(inventory.getByText('이 조회 범위에서 실측으로 집계한 기록 1건 · 저장 답변 재평가 이력 3건')).toBeTruthy()
     expect(inventory.getByText('처리 완료').parentElement?.textContent).toBe('처리 완료4건')
     fireEvent.change(screen.getByLabelText('측정 모델'), { target: { value: 'current-model' } })
-    expect(screen.getByLabelText('선택 조건의 실측').textContent).toBe('current-model · 선택한 자료·기간의 저장된 실측 1건')
+    expect(screen.getByRole('region', { name: '최근 성능 지표' })).toBeTruthy()
     expect(inventory.getByText('처리 완료').parentElement?.textContent).toBe('처리 완료4건')
     fireEvent.change(screen.getByLabelText('측정 기간'), { target: { value: '30' } })
-    expect(screen.getByLabelText('선택 조건의 실측').textContent).toContain('저장된 실측 1건')
+    expect(screen.getByRole('region', { name: '최근 성능 지표' })).toBeTruthy()
+  })
+
+  it('조회 범위에 상세 링크를 표시하고 실측이 없으면 링크를 숨긴다', async () => {
+    const payload = data()
+    payload.series[0].points = [{ ...latest, mode: 'recovery', source_run_id: old.run_id }]
+    vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+    mount()
+    const range = within(await screen.findByRole('region', { name: '조회 범위' }))
+    expect(range.queryByText(/최근 실측 ·/)).toBeNull()
+    expect(range.queryByText(/조회 .*서울 시간/)).toBeNull()
+    const reviewLink = range.getByRole('link', { name: '최근 답변·검토 확인 →' })
+    expect(reviewLink.getAttribute('href')).toBe(`/ops/evaluations/${latest.run_id}`)
+    expect(reviewLink.parentElement?.contains(range.getByRole('heading', { name: '조회 범위' }))).toBe(true)
+    fireEvent.change(range.getByLabelText('측정 모델'), { target: { value: 'gpt-5.6-luna' } })
+    expect(range.queryByRole('link', { name: '최근 답변·검토 확인 →' })).toBeNull()
+    expect(range.queryByText(/최근 실측 · 고정 근거 답변/)).toBeNull()
   })
 
   it('실측 지표·퍼센트포인트 하락·표본과 상세 링크를 표시하며 조회만 한다', async () => {

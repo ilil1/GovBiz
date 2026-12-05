@@ -8,15 +8,14 @@ import { DashboardReviewStatus } from './DashboardReviewStatus'
 import { MonitoringHelp } from './MonitoringHelp'
 
 const metrics = [
-  { key: 'status', label: '답변 상태 일치율', color: '#13795b', description: '답변 가능·근거 부족 상태가 참조 조건과 일치한 비율' },
-  { key: 'citation', label: '근거 인용 재현율', color: '#2563eb', description: '참조 근거 중 답변이 인용한 근거의 비율' },
-  { key: 'retrieval', label: '근거 검색 재현율', color: '#a15315', description: '참조 근거 중 검색 결과에 포함된 근거의 비율' },
+  { key: 'status', label: '답변 상태 일치율', color: '#13795b', description: '답변 가능·근거 부족 상태가 참조 조건과 일치한 비율', help: '질문에 답해야 하는지, 근거가 부족해 답변을 보류해야 하는지 평가 자료의 기준과 AI의 판단이 일치한 비율입니다. 답변 내용이 사실에 맞는지까지 평가하지는 않습니다.' },
+  { key: 'citation', label: '근거 인용 재현율', color: '#2563eb', description: '참조 근거 중 답변이 인용한 근거의 비율', help: '평가 자료에서 답변에 필요하다고 지정한 근거 중 AI가 답변에 인용한 비율입니다. 100%는 필요한 근거를 모두 인용했다는 뜻이며, 답변이 사실에 맞는지까지 보장하지는 않습니다.' },
+  { key: 'retrieval', label: '근거 검색 재현율', color: '#a15315', description: '참조 근거 중 검색 결과에 포함된 근거의 비율', help: '평가 자료에서 필요하다고 지정한 근거 중 검색으로 찾아낸 비율입니다. 검색 없이 준비된 근거를 바로 제공하는 평가에서는 측정하지 않으며, 미측정은 0%가 아닙니다.' },
 ] as const
 type Metric = typeof metrics[number]['key']
 const field = 'min-h-11 w-full rounded-lg border border-line bg-white px-3 text-sm focus-visible:outline-2 focus-visible:outline-brand-primary'
 const percent = (value: number | null) => value === null ? '미측정' : `${(value * 100).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%`
 const date = (value: string) => new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-const scope = (series: PerformanceSeries) => series.scope === 'source-chunks-retrieval-answer' ? '고정 원문 RAG' : '고정 근거 답변'
 const chartDate = (value: string) => new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 const runPath = (point: PerformancePoint) => `/ops/evaluations/${point.run_id}`
 
@@ -89,24 +88,21 @@ export function PerformanceDashboard({ onExpired }: { onExpired: () => void }) {
       {loading && !data && <p role="status">저장된 평가 지표를 불러오고 있습니다.</p>}
       {data && <>
         <section aria-label="조회 범위" className="rounded-xl border border-line bg-white p-4 sm:p-5">
-          <MonitoringHelp compact label="조회 범위" title={<h2 className="font-semibold text-ink">조회 범위</h2>}>
-            <p>저장된 평가 결과를 보여주며 실시간 서비스 전체의 품질을 의미하지 않습니다. 실측 결과가 없는 모델은 ‘미측정’으로 표시하고, 선택만으로 평가가 실행되지는 않습니다.</p>
-          </MonitoringHelp>
-          <p className="text-xs text-ink-muted">조회 {date(data.as_of)} · 서울 시간</p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <MonitoringHelp compact label="조회 범위" title={<h2 className="font-semibold text-ink">조회 범위</h2>}>
+              <p>저장된 평가 결과를 보여주며 실시간 서비스 전체의 품질을 의미하지 않습니다. 실측 결과가 없는 모델은 ‘미측정’으로 표시하고, 선택만으로 평가가 실행되지는 않습니다.</p>
+            </MonitoringHelp>
+            {latest && selected && <Link className={`${styles.secondaryButton} ml-auto`} to={runPath(latest)}>최근 답변·검토 확인 →</Link>}
+          </div>
           <div className="mt-4 grid gap-4 xl:grid-cols-[1fr_2fr_1fr]">
             <label className="min-w-0 text-sm font-medium">측정 모델<select className={`${field} mt-2`} value={model} onChange={(event) => filter('model', event.target.value)}>{models.map((name) => <option key={name} value={name}>{name}{name === data.configured_model ? ' · 현재 평가 설정' : ''}{!measuredModels.has(name) ? ' · 미측정' : ''}</option>)}</select></label>
             <label className="min-w-0 text-sm font-medium">평가 자료 · 채점 버전<select className={`${field} mt-2`} value={selected?.id ?? ''} onChange={(event) => filter('series', event.target.value)} disabled={!groups.length}>{!groups.length && <option value="">비교할 실측 없음</option>}{groups.map((series) => <option key={series.id} value={series.id}>{series.dataset_label} · {series.evaluator_version.slice(0, 7)} · {series.points.length}회</option>)}</select></label>
             <label className="text-sm font-medium">측정 기간<select className={`${field} mt-2`} value={days} onChange={(event) => filter('days', event.target.value)}><option value="all">조회 범위 전체</option><option value="30">최근 30일</option><option value="90">최근 90일</option></select></label>
           </div>
-          <p aria-label="선택 조건의 실측" className="mt-3 text-sm font-semibold text-ink">{model} · 선택한 자료·기간의 저장된 실측 {points.length}건</p>
         </section>
         {latest && selected ? <>
-          <section aria-label="최근 측정 요약" className="rounded-xl bg-[#123d32] p-5 text-white sm:p-6">
-            <div className="flex flex-wrap items-start justify-between gap-4"><div className="min-w-0"><p className="text-xs font-semibold tracking-wider text-[#c1ded1]">최근 실측 · {scope(selected)}</p><h2 className="mt-2 text-xl font-bold sm:text-2xl">{selected.model}</h2><p className="mt-2 text-sm leading-6 text-[#e0eee8]">{date(latest.measured_at)} 측정 · {selected.case_ids.length}개 사례 · 선택 조건의 실측 {points.length}회{latest.mode === 'recovery' && ' · 원본 응답 후처리 복구'}</p></div><Link className="rounded-lg border border-white/40 px-4 py-3 text-sm font-semibold text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white" to={runPath(latest)}>최근 답변·검토 확인 →</Link></div>
-            <p className="mt-4 border-t border-white/20 pt-3 text-xs leading-5 text-[#e0eee8]">자동 지표가 높아도 사실 정확성이나 사람 검토 합격을 보장하지 않습니다. 답변과 근거는 상세 평가에서 확인하세요.</p>
-          </section>
           <section aria-label="최근 성능 지표" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            {metrics.map((metric) => <article key={metric.key} className="rounded-xl border border-line bg-white p-4 sm:p-5"><h3 className="flex min-h-11 items-center text-sm font-medium text-ink-muted">{metric.label}</h3><p className="mt-3 text-2xl font-bold tabular-nums sm:text-3xl text-ink">{percent(latest.values[metric.key])}</p><p className="mt-2 text-xs font-medium text-ink">{change(latest, points.at(-2), metric.key)}</p><p className="mt-3 text-xs leading-5 text-ink-muted">{latest.values[metric.key] !== null ? `${latest.samples[metric.key] ?? '미확인'}개 사례 측정 / 전체 ${selected.case_ids.length}개` : metric.key === 'retrieval' && selected.scope === 'fixed-answer-context-only' ? '이 평가에는 검색 단계가 없습니다.' : '저장된 측정값이 없습니다.'}</p></article>)}
+            {metrics.map((metric) => <article key={metric.key} className="rounded-xl border border-line bg-white p-4 sm:p-5"><MonitoringHelp compact label={metric.label} title={<h3 className="text-sm font-medium text-ink-muted">{metric.label}</h3>}><p>{metric.help}</p></MonitoringHelp><p className="mt-3 text-2xl font-bold tabular-nums sm:text-3xl text-ink">{percent(latest.values[metric.key])}</p><p className="mt-2 text-xs font-medium text-ink">{change(latest, points.at(-2), metric.key)}</p><p className="mt-3 text-xs leading-5 text-ink-muted">{latest.values[metric.key] !== null ? `${latest.samples[metric.key] ?? '미확인'}개 사례 측정 / 전체 ${selected.case_ids.length}개` : metric.key === 'retrieval' && selected.scope === 'fixed-answer-context-only' ? '이 평가에는 검색 단계가 없습니다.' : '저장된 측정값이 없습니다.'}</p></article>)}
             <article className="rounded-xl border border-line bg-white p-4 sm:p-5">
               <MonitoringHelp compact label="평균 답변 지연" title={<h3 className="text-sm font-medium text-ink-muted">평균 답변 지연</h3>}><p>{selected.scope === 'source-chunks-retrieval-answer' && '임베딩·검색을 제외한 답변 생성 단계의 시간입니다. '}전체 API 응답 시간과 다릅니다.</p></MonitoringHelp>
               <p className="mt-3 text-2xl font-bold tabular-nums sm:text-3xl text-ink">{latest.values.latency === null ? '미측정' : <>{(latest.values.latency / 1000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}<span className="ml-1 text-base font-medium">초</span></>}</p>
