@@ -12,8 +12,8 @@ const budgetIssues = new Set([
 ])
 
 // A new selection or leaving this page aborts old checks; returning requires a fresh check.
-export function LiveReadinessPanel({ datasetId, executionProfile, model, onExpired, expectedIncremental, onPolicyMismatch }: {
-  datasetId: string; executionProfile: string; model?: string; onExpired: () => void; expectedIncremental?: boolean; onPolicyMismatch?: () => void
+export function LiveReadinessPanel({ datasetId, executionProfile, model, promptId, onExpired, expectedIncremental, onPolicyMismatch }: {
+  datasetId: string; executionProfile: string; model?: string; promptId?: string; onExpired: () => void; expectedIncremental?: boolean; onPolicyMismatch?: () => void
 }) {
   const [result, setResult] = useState<LiveReadiness | null>(null)
   const [error, setError] = useState('')
@@ -26,7 +26,7 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, onExpir
     active.current = controller
     setBusy(true); setResult(null); setError('')
     try {
-      const value = await getLiveReadiness(datasetId, executionProfile, controller.signal, model)
+      const value = await getLiveReadiness(datasetId, executionProfile, controller.signal, model, promptId)
       if (!controller.signal.aborted && expectedIncremental !== undefined && (value.incremental_tokens ?? false) !== expectedIncremental) {
         setError('토큰 확보 방식이 변경되었습니다. 새로고침 후 다시 확인해 주세요.')
         onPolicyMismatch?.()

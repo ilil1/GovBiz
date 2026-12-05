@@ -25,6 +25,9 @@ TEST_SETTINGS = Settings(
 
 class FixedAnswerAgent(SupportProgramEvidenceAnswerAgent):
     def __init__(self, output: SupportProgramEvidenceAnswerOutput) -> None:
+        from app.support_program_evidence.prompt import SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS
+
+        self._instructions = SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS
         self.output = output
         self.requests: list[SupportProgramEvidenceAnswerRequest] = []
 

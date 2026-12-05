@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import replace
+from hashlib import sha256
 import json
 from uuid import uuid4
 
@@ -57,6 +58,41 @@ async def test_parallel_traces_link_model_and_validation_without_bodies(trace_en
     for private in [answer_request().question, answer_request().chunks[0].text, valid_selection().answer, settings.secret_key]:
         assert private not in exported
     assert all(not span.events for span in spans)
+
+
+@pytest.mark.anyio
+async def test_parallel_custom_prompts_trace_actual_hash_without_exposing_text(trace_environment):
+    settings, exporter = trace_environment
+    tracing = tracing_module.LLMTracing(settings)
+    instructions = ["첫 번째 평가 지침", "두 번째 평가 지침"]
+    services = []
+    for prompt in instructions:
+        stub = ResponsesChatStub([[response_message(valid_selection().model_dump_json(by_alias=True))]])
+        agent = SupportProgramEvidenceAnswerAgent(
+            model=stub.model, model_timeout_seconds=10, run_timeout_seconds=15,
+            tracing=tracing, instructions=prompt,
+        )
+        services.append(SupportProgramEvidenceAnswerService(agent, tracing))
+
+    trace_ids = [uuid4().hex, uuid4().hex]
+    await asyncio.gather(*(
+        service.answer(answer_request(), trace_id=trace_id)
+        for service, trace_id in zip(services, trace_ids)
+    ))
+    await tracing.close()
+    spans = exporter.get_finished_spans()
+    for trace_id, prompt in zip(trace_ids, instructions):
+        trace_spans = [span for span in spans if format(span.context.trace_id, "032x") == trace_id]
+        assert {span.name for span in trace_spans} == {
+            "evidence.answer", "evidence.model", "evidence.validate_selection", "evidence.validate_response",
+        }
+        assert all(
+            span.attributes["langfuse.observation.metadata.prompt_sha256"]
+            == sha256(prompt.encode("utf-8")).hexdigest()
+            for span in trace_spans
+        )
+    exported = json.dumps([span.to_json() for span in spans], ensure_ascii=False)
+    assert all(prompt not in exported for prompt in instructions)
 
 
 @pytest.mark.anyio

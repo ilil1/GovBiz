@@ -122,7 +122,13 @@ const scheduleSettingsSchema = z.object({
 export type ScheduleSettings = z.infer<typeof scheduleSettingsSchema>
 export type ScheduleSettingsInput = { request_id: string; expected_revision: number; enabled: boolean; reason: string }
 const scheduleUsageSchema = z.object({ calls: z.number().int().positive(), input_tokens: z.number().int().positive(), output_tokens: z.number().int().positive() })
+const promptSnapshotSchema = z.object({ id: z.string(), name: z.string(), text: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/), version: z.number().int().positive().optional() })
+const promptSchema = promptSnapshotSchema.extend({
+  created_at: z.string(), source: z.enum(['langfuse', 'legacy']),
+}).refine((prompt) => prompt.source === 'langfuse' ? prompt.version !== undefined : prompt.version === undefined)
+export type EvaluationPrompt = z.infer<typeof promptSchema>
 const liveConfigSchema = z.object({
+  prompt: promptSnapshotSchema.optional(),
   document_vectors: z.record(z.string(), z.object({
     key: z.string().regex(/^[a-f0-9]{64}$/), sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable(), source_case_id: z.string(),
   })).optional(),
@@ -310,7 +316,7 @@ const runSchema = z.object({
   execution_spec: z.object({
     dataset: z.object({ case_ids: z.array(z.string()), fixture_sha256: z.string() }),
     evaluation: z.object({ sha256: z.string() }),
-    generation: z.object({ prompt_sha256: z.string() }).nullable(),
+    generation: z.object({ prompt_sha256: z.string(), prompt: promptSnapshotSchema.optional() }).nullable(),
   }).nullable().default(null),
   id: z.uuid(), dataset_id: z.string(), dataset_label: z.string(), requested_by: z.string(), requested_by_id: z.string(), can_retry: z.boolean(),
   baseline_version: z.number().int().positive().nullable().default(null),
@@ -782,6 +788,13 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
 
 export const getOpsSession = (signal?: AbortSignal) => request('/session', sessionSchema, { signal })
 export const getEvaluationCatalog = (signal?: AbortSignal) => request('/evaluation-catalog', evaluationCatalogSchema, { signal })
+export const getEvaluationPrompts = (signal?: AbortSignal) => request('/prompts', z.object({ prompts: z.array(promptSchema) }), { signal })
+export const getDefaultEvaluationPrompt = (signal?: AbortSignal) => request('/prompts/default', z.object({ text: z.string().min(1), sha256: z.string().regex(/^[a-f0-9]{64}$/) }), { signal })
+export const createEvaluationPrompt = (name: string, text: string, owner: string) => post('/prompts', { name, text }, promptSchema, false, owner)
+export const getPromptProfile = (datasetId: string, model: string, promptId: string, signal?: AbortSignal) => request(
+  `/prompt-profile?${new URLSearchParams({ dataset_id: datasetId, model, prompt_id: promptId })}`,
+  z.object({ live_config: liveConfigSchema, execution_profile: z.string().regex(/^[a-f0-9]{64}$/) }).refine((value) => value.live_config.model === model && value.live_config.prompt?.id === promptId), { signal },
+)
 export const getManagedDatasets = (signal?: AbortSignal) => request('/datasets', z.object({ datasets: z.array(managedDatasetSchema), builtin_count: z.number().int().nonnegative() }), { signal })
 export const getManagedDataset = (id: string, signal?: AbortSignal) => request(`/datasets/${encodeURIComponent(id)}`, managedDatasetSchema.refine((value) => value.id === id), { signal })
 export const createManagedDataset = (data: ManagedDatasetWrite, owner: string) => post('/datasets', data, managedDatasetSchema, false, owner)
@@ -811,8 +824,8 @@ export const createEvaluationSchedule = (data: ScheduleInput, owner: string) => 
 export const pauseEvaluationSchedule = (id: string, data: { request_id: string; reason: string }, owner: string) => post(`/schedules/${encodeURIComponent(id)}/pause`, data,
   scheduleSchema.refine((value) => value.id === id && value.state === 'paused' && value.paused_by === owner && value.pause_reason === data.reason), false, owner)
 export const getBudgetSummary = (signal?: AbortSignal) => request('/budget', budgetSummarySchema.extend({ as_of: z.string() }), { signal })
-export const getLiveReadiness = (datasetId: string, executionProfile: string, signal?: AbortSignal, model?: string) => request(
-  `/evaluations/live-readiness?${new URLSearchParams({ dataset_id: datasetId, execution_profile: executionProfile, ...(model ? { model } : {}) })}`,
+export const getLiveReadiness = (datasetId: string, executionProfile: string, signal?: AbortSignal, model?: string, promptId?: string) => request(
+  `/evaluations/live-readiness?${new URLSearchParams({ dataset_id: datasetId, execution_profile: executionProfile, ...(model ? { model } : {}), ...(promptId ? { prompt_id: promptId } : {}) })}`,
   liveReadinessSchema.refine((value) => value.dataset_id === datasetId && value.execution_profile === executionProfile && (!model || value.model === model), '선택한 실행 설정과 점검 결과가 다릅니다.'), { signal },
 )
 export const getBudgetReservations = (page: number, signal?: AbortSignal) => request(`/budget/reservations?page=${page}`, budgetPageSchema, { signal })

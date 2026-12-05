@@ -9,6 +9,7 @@ dependencies = [
     "django-environ>=0.12,<1",
     "djangorestframework>=3.16,<4",
     "gunicorn>=26.2,<27",
+    "langfuse==4.15.6",
     "mysqlclient>=2.2.7,<3",
 ]
 

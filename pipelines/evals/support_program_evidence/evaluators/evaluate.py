@@ -281,7 +281,7 @@ def response_record(status_code: int, body: object) -> dict:
 
 async def execute(prepared: list, fixture_hash: str, output_dir: Path, *,
                   model: str = DEFAULT_OPENAI_MODEL, max_model_calls: int | None = None,
-                  budget=None) -> dict:
+                  budget=None, instructions: str = SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS) -> dict:
     from langchain_openai import ChatOpenAI
     import httpx2
     from openai import AsyncOpenAI
@@ -300,7 +300,7 @@ async def execute(prepared: list, fixture_hash: str, output_dir: Path, *,
     capture = {
         "schemaVersion": "support-program-evidence-capture-v1", "fixtureSha256": fixture_hash,
         "scope": "fixed-answer-context-only",
-        "promptSha256": digest(SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS.encode()),
+        "promptSha256": digest(instructions.encode()),
         "runnerSha256": digest(Path(__file__).read_bytes()), "model": model,
         "modelApiCalls": 0, "maxModelCalls": limit, "maxOutputTokens": 2000,
         "maxInputTokens": MAX_INPUT_TOKENS, "inputTokenCountRequests": 0, "inputTokenCounts": [],
@@ -327,6 +327,14 @@ async def execute(prepared: list, fixture_hash: str, output_dir: Path, *,
             return
         # 전송 직전에 예산을 확인하고 기록한다. 응답 유실·timeout도 시도 횟수에 포함한다.
         body = json.loads(request.content)
+        messages = body.get("input")
+        require(
+            body.get("instructions") is None and isinstance(messages, list)
+            and len(messages) == 2 and all(isinstance(message, dict) for message in messages)
+            and messages[0].get("role") == "system" and messages[0].get("content") == instructions
+            and messages[1].get("role") == "user",
+            "model instructions differ from approved prompt",
+        )
         require(str(request.url) == "https://api.openai.com/v1/responses"
                 and body.get("model") == model and body.get("max_output_tokens") == 2000
                 and body.get("store") is False and not body.get("tools")
@@ -392,6 +400,7 @@ async def execute(prepared: list, fixture_hash: str, output_dir: Path, *,
         ),
         model_timeout_seconds=DEFAULT_LLM_MODEL_TIMEOUT_SECONDS,
         run_timeout_seconds=DEFAULT_LLM_RUN_TIMEOUT_SECONDS,
+        instructions=instructions,
     ), tracing)
     try:
         for case, request in prepared:

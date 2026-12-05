@@ -13,8 +13,16 @@ from rest_framework.response import Response
 
 from .budget import BudgetUnavailable, operation_plan
 from .budget_reporting import budget_summary
-from .catalog import RAG_SCOPE, allowed_models, evaluation_scope, get_dataset, live_config
+from .catalog import (
+    RAG_SCOPE,
+    allowed_models,
+    evaluation_scope,
+    get_dataset,
+    live_config,
+    prompt_snapshot,
+)
 from .execution_spec import digest, profile, read_release
+from .langfuse_prompts import PromptUnavailable
 from .models import EvaluationAdmission, EvaluationBudget, EvaluationDatasetRevision
 from .runtime_checks import inspect_runtime
 
@@ -45,11 +53,44 @@ class LiveReadinessQuery(serializers.Serializer):
 
     execution_profile = serializers.RegexField(r"^[a-f0-9]{64}$")
     model = serializers.CharField(max_length=200, required=False, trim_whitespace=False)
+    prompt_id = serializers.UUIDField(required=False)
 
     def validate_model(self, value):
         if value not in allowed_models():
             raise serializers.ValidationError("서버에서 허용한 평가 모델을 선택하세요.")
         return value
+
+
+class PromptProfileQuery(serializers.Serializer):
+    dataset_id = serializers.CharField(max_length=100)
+    model = serializers.CharField(max_length=200, trim_whitespace=False)
+    prompt_id = serializers.UUIDField()
+
+
+@never_cache
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def prompt_profile(request):
+    """Build a reviewable execution profile from the stored immutable prompt."""
+    query = PromptProfileQuery(data=request.query_params.dict())
+    query.is_valid(raise_exception=True)
+    selected = query.validated_data
+    try:
+        dataset_id = selected["dataset_id"]
+        if evaluation_scope(dataset_id) != "fixed-answer-context-only":
+            raise ValueError("프롬프트 버전은 고정 근거 평가에서만 선택할 수 있습니다.")
+        config = live_config(dataset_id, model=selected["model"])
+        if config is None:
+            raise ValueError("등록된 새 모델 호출 계획이 없습니다.")
+        config["prompt"] = prompt_snapshot(selected["prompt_id"])
+        stamp = digest(profile(read_release(dataset_id), dataset_id, "live", config))
+    except (KeyError, ValueError):
+        return Response({"detail": "평가 자료, 모델과 프롬프트 버전을 확인하세요."}, status=400)
+    except PromptUnavailable:
+        return Response({"code": "PROMPT_STORE_UNAVAILABLE"}, status=503)
+    except OSError:
+        return Response({"detail": "실행 계획을 확인할 수 없습니다."}, status=503)
+    return Response({"live_config": config, "execution_profile": stamp})
 
 
 @never_cache
@@ -69,10 +110,24 @@ def live_readiness(request):
     scope = evaluation_scope(dataset_id)
     if scope not in {"fixed-answer-context-only", RAG_SCOPE}:
         return Response({"detail": "새 모델 평가를 지원하지 않는 자료입니다."}, status=400)
+    selected_prompt = None
+    if "prompt_id" in query.validated_data:
+        if scope == RAG_SCOPE:
+            return Response(
+                {"detail": "프롬프트 버전은 고정 근거 평가에서만 선택할 수 있습니다."}, status=400
+            )
+        try:
+            selected_prompt = prompt_snapshot(query.validated_data["prompt_id"])
+        except ValueError:
+            return Response({"detail": "선택한 프롬프트 버전을 찾을 수 없습니다."}, status=400)
+        except PromptUnavailable:
+            return Response({"code": "PROMPT_STORE_UNAVAILABLE"}, status=503)
     try:
         config = live_config(dataset_id, model=query.validated_data.get("model"))
         if config is None:
             return Response({"detail": "등록된 새 모델 호출 계획이 없습니다."}, status=400)
+        if selected_prompt is not None:
+            config["prompt"] = selected_prompt
         spec = profile(read_release(dataset_id), dataset_id, "live", config)
         stamp = digest(spec)
         plan = operation_plan(SimpleNamespace(execution_spec=spec, live_config=config))

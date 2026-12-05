@@ -196,6 +196,7 @@ def build_release(root=None):
     ):
         raise ValueError("Prompt expression needs review")
     prompt_text = ast.literal_eval(value.func.value).strip()
+    prompt_sha256 = sha256(prompt_text.encode()).hexdigest()
     evaluation = fingerprint(EVALUATION_FILES)
     evaluation["version"] = evaluation["sha256"]
     evaluation["scope"] = EVALUATION_SCOPE
@@ -233,6 +234,7 @@ def build_release(root=None):
     rag_evaluation.update(version=rag_evaluation["sha256"], scope="source-chunks-retrieval-answer")
     return {
         "schema_version": 1,
+        "default_prompt": {"text": prompt_text, "sha256": prompt_sha256},
         "quality_policy": {
             "definition": ast.literal_eval(
                 next(
@@ -249,12 +251,12 @@ def build_release(root=None):
         "rag_evaluation": rag_evaluation,
         "generation": {
             **fingerprint(GENERATION_FILES),
-            "prompt_sha256": sha256(prompt_text.encode()).hexdigest(),
+            "prompt_sha256": prompt_sha256,
             "settings": generation_settings(root),
         },
         "rag_generation": {
             **fingerprint(RAG_GENERATION_FILES),
-            "prompt_sha256": sha256(prompt_text.encode()).hexdigest(),
+            "prompt_sha256": prompt_sha256,
             "settings": generation_settings(root),
             "source_mode": "fixed-source-and-chunks",
             "index_storage": "isolated-in-memory",
@@ -289,6 +291,14 @@ def profile(release, dataset_id, mode, config):
         if mode == "live" and not config:
             raise ValueError("RAG generation requires an approved call plan")
     evaluation = release["rag_evaluation"] if rag else release["evaluation"]
+    generation = release["rag_generation" if rag else "generation"] if mode == "live" else None
+    if mode == "live" and "prompt" in config:
+        from .catalog import validate_prompt_snapshot
+
+        if rag:
+            raise ValueError("Custom prompt versions require fixed-context evaluation")
+        validate_prompt_snapshot(config["prompt"])
+        generation = {**generation, "prompt": config["prompt"], "prompt_sha256": config["prompt"]["sha256"]}
     if rag and mode == "live":
         from .vector_cache import operations
 
@@ -309,9 +319,7 @@ def profile(release, dataset_id, mode, config):
         "execution_mode": mode,
         "evaluation": evaluation,
         "pipeline": release["pipeline"],
-        "generation": release["rag_generation" if rag else "generation"]
-        if mode == "live"
-        else None,
+        "generation": generation,
         "live_config": config if mode == "live" else {},
         "model_operations": [
             {

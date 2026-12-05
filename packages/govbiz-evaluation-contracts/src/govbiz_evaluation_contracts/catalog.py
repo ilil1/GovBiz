@@ -5,6 +5,7 @@ import os
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
@@ -117,7 +118,7 @@ def live_config(dataset_id, *, model=None, document_vectors=None):
     if evaluation_scope(dataset_id) == RAG_SCOPE:
         from .execution_spec import read_release
 
-        plan = read_release()["datasets"][dataset_id].get("live_plan")
+        plan = read_release(dataset_id)["datasets"][dataset_id].get("live_plan")
         if plan is None:
             return None
         from .vector_cache import apply_plan
@@ -155,11 +156,17 @@ def validate_execution(
 ):
     selected = selection(dataset_id, candidate_id, reference_id)
     if execution_mode == "live":
+        prompt = config.get("prompt") if isinstance(config, dict) else None
+        if isinstance(config, dict) and "prompt" in config:
+            validate_prompt_snapshot(prompt)
+            if evaluation_scope(dataset_id) == RAG_SCOPE:
+                raise ValueError("프롬프트 버전은 고정 근거 평가에서만 선택할 수 있습니다.")
+        base_config = {key: value for key, value in config.items() if key != "prompt"} if isinstance(config, dict) else config
         if (
             candidate_id != LIVE_CAPTURE_ID
             or not isinstance(config, dict)
             or config.get("model") not in allowed_models()
-            or config
+            or base_config
             != live_config(
                 dataset_id,
                 model=config.get("model"),
@@ -173,6 +180,27 @@ def validate_execution(
     elif execution_mode != "replay" or candidate_id == LIVE_CAPTURE_ID or config:
         raise ValueError("평가 실행 방식과 후보 자료가 일치하지 않습니다.")
     return selected
+
+
+def validate_prompt_snapshot(prompt):
+    """Validate the exact immutable bytes pinned to a fixed-context run."""
+    required = {"id", "name", "text", "sha256"}
+    if not isinstance(prompt, dict) or not required <= set(prompt) <= required | {"version"}:
+        raise ValueError("프롬프트 버전을 확인하세요.")
+    try:
+        valid_id = isinstance(prompt["id"], str) and str(UUID(prompt["id"])) == prompt["id"]
+    except (ValueError, AttributeError):
+        valid_id = False
+    name, body, fingerprint = prompt["name"], prompt["text"], prompt["sha256"]
+    if (
+        not valid_id
+        or ("version" in prompt and (type(prompt["version"]) is not int or prompt["version"] < 1))
+        or not isinstance(name, str) or not name.strip() or len(name) > 150
+        or not isinstance(body, str) or not body.strip() or len(body) > 12000
+        or not isinstance(fingerprint, str)
+        or sha256(body.encode("utf-8")).hexdigest() != fingerprint
+    ):
+        raise ValueError("프롬프트 버전의 내용 또는 해시가 일치하지 않습니다.")
 
 
 def selection(dataset_id, candidate_capture_id, reference_capture_id):

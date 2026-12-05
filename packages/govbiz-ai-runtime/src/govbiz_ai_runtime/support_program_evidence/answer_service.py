@@ -27,6 +27,7 @@ class SupportProgramEvidenceAnswerService:
     ) -> SupportProgramEvidenceAnswerResponse:
         with self._tracing.observation(
             "evidence.answer", trace_id=trace_id or uuid4().hex, parent_span_id=parent_span_id,
+            metadata={"prompt_sha256": self._agent.prompt_sha256},
         ) as observation:
             self._tracing.update(observation, metadata={
                 "chunk_ids": [chunk.id for chunk in request.chunks], "chunk_count": len(request.chunks),
@@ -40,7 +41,9 @@ class SupportProgramEvidenceAnswerService:
 
     async def _answer(self, request: SupportProgramEvidenceAnswerRequest) -> SupportProgramEvidenceAnswerResponse:
         output = await self._agent.answer(request)
-        with self._tracing.observation("evidence.validate_response"):
+        with self._tracing.observation(
+            "evidence.validate_response", metadata={"prompt_sha256": self._agent.prompt_sha256}
+        ):
             try:
                 answer = SupportProgramEvidenceAnswerResponse.model_validate(
                     output.model_dump(by_alias=True)

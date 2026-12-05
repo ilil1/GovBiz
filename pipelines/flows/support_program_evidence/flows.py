@@ -120,7 +120,7 @@ def evaluate_saved_capture(
             @task(name="validate-evaluation-inputs", retries=0, cache_policy=NO_CACHE, persist_result=False)
             def validate_evaluation_inputs():
                 nonlocal here
-                prepared, fixture_hash = None, None
+                prepared, fixture_hash, instructions = None, None, None
                 if execution_spec:
                     # 전달받은 식별자를 신뢰하지 않고 실행 중인 이미지의 실제 소스·입력을 다시 읽는다.
                     verify_spec(execution_spec, execution_spec_sha256, build_release(ROOT),
@@ -195,11 +195,20 @@ def evaluate_saved_capture(
                                          and settings["model_timeout_seconds"] == evaluate.DEFAULT_LLM_MODEL_TIMEOUT_SECONDS
                                          and settings["run_timeout_seconds"] == evaluate.DEFAULT_LLM_RUN_TIMEOUT_SECONDS
                                          and settings["max_retries"] == 0, "Generation settings differ")
-                        evaluate.require(evaluate.digest(evaluate.SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS.encode())
+                        prompt = execution_spec["generation"].get("prompt")
+                        if prompt is None:
+                            instructions = evaluate.SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS
+                        else:
+                            evaluate.require(isinstance(prompt, dict) and isinstance(prompt.get("text"), str)
+                                             and bool(prompt["text"].strip())
+                                             and prompt.get("sha256") == execution_spec["generation"]["prompt_sha256"],
+                                             "Invalid selected prompt")
+                            instructions = prompt["text"]
+                        evaluate.require(evaluate.digest(instructions.encode())
                                          == execution_spec["generation"]["prompt_sha256"], "Loaded prompt differs")
-                return dataset, fixture_path, capture_path, reference_path, prepared, fixture_hash
+                return dataset, fixture_path, capture_path, reference_path, prepared, fixture_hash, instructions
 
-            dataset, fixture_path, capture_path, reference_path, prepared, fixture_hash = validate_evaluation_inputs()
+            dataset, fixture_path, capture_path, reference_path, prepared, fixture_hash, instructions = validate_evaluation_inputs()
         except (ValueError, OSError, KeyError, TypeError, BudgetUnavailable) as error:
             code = "EXECUTION_SPEC_REQUIRED" if execution_mode == "live" and not execution_spec else "EXECUTION_SPEC_MISMATCH"
             # 이 기록은 execute() 이전에만 쓴다. 전송 후 실패나 응답 유실을 0회로 추정하지 않는다.
@@ -228,7 +237,7 @@ def evaluate_saved_capture(
                     else:
                         capture = asyncio.run(evaluate.execute(
                             prepared, fixture_hash, output / "capture", model=config["model"],
-                            max_model_calls=config["max_model_calls"], budget=budget,
+                            max_model_calls=config["max_model_calls"], budget=budget, instructions=instructions,
                         ))
                 finally:
                     # 모델 전송이 끝난 뒤에만 미전송 몫을 반환한다. 미확인 전송은 예약을 유지한다.

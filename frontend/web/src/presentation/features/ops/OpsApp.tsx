@@ -1,7 +1,7 @@
 import { createRequestId } from './requestId'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { cancelEvaluation, getEvaluation, getEvaluationCatalog, getOpsSession, listEvaluations, OpsApiError, reassessEvaluation, recoverEvaluation, submitEvaluation } from '../../../data/ops/opsApi'
+import { cancelEvaluation, getEvaluation, getEvaluationCatalog, getOpsSession, getPromptProfile, listEvaluations, OpsApiError, reassessEvaluation, recoverEvaluation, submitEvaluation } from '../../../data/ops/opsApi'
 import { appContainer } from '../../../app/appContainer'
 import { useAppDispatch } from '../../../app/hooks'
 import { signedOut } from '../../shared/auth/state/authSlice'
@@ -13,6 +13,7 @@ import { RagComparisonResult } from './RagComparisonResult'
 import { RagMaterialPanel } from './RagMaterialPanel'
 import { EvaluationReviewPanel } from './EvaluationReviewPanel'
 import { EvaluationDatasetPicker } from './EvaluationDatasetPicker'
+import { PromptVersionPicker } from './PromptVersionPicker'
 import { EvaluationHelp } from './EvaluationHelp'
 import { BudgetOverview, RunBudgetPanel } from './BudgetPanel'
 import { LiveReadinessPanel } from './LiveReadinessPanel'
@@ -122,7 +123,7 @@ export function OpsApp() {
   </div>
 }
 
-type EvaluationDraft = { mode: 'replay' | 'live'; dataset: string; reference: string; candidate: string; model: string }
+type EvaluationDraft = { mode: 'replay' | 'live'; dataset: string; reference: string; candidate: string; model: string; promptId: string }
 const liveOptions = (dataset: EvaluationCatalog['datasets'][number] | undefined) => dataset?.live_options
   ?? (dataset?.live_config && dataset.execution_profiles.live ? [{ live_config: dataset.live_config, execution_profile: dataset.execution_profiles.live }] : [])
 const opsPageGroups = [
@@ -377,8 +378,29 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
   const options = liveOptions(selected)
   const [model, setModel] = useState(restored.pending?.live_config?.model ?? draft?.model ?? options[0]?.live_config.model ?? '')
   const selectedOption = options.find((option) => option.live_config.model === model)
-  const liveConfig = pending?.live_config ?? selectedOption?.live_config
-  const liveProfile = selectedOption?.execution_profile
+  const [promptId, setPromptId] = useState(restored.pending?.live_config?.prompt?.id ?? draft?.promptId ?? '')
+  const [promptProfile, setPromptProfile] = useState<{ key: string; value: Awaited<ReturnType<typeof getPromptProfile>> } | null>(null)
+  const [promptError, setPromptError] = useState('')
+  const [promptRetry, setPromptRetry] = useState(0)
+  const promptKey = JSON.stringify([dataset, model, promptId])
+  const customPrompt = mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && !!promptId
+  const activeOption = customPrompt ? (promptProfile?.key === promptKey ? promptProfile.value : undefined) : selectedOption
+  const liveConfig = pending?.live_config ?? activeOption?.live_config
+  const liveProfile = activeOption?.execution_profile
+  const promptExpiry = useRef(onExpired); promptExpiry.current = onExpired
+  useEffect(() => {
+    if (!customPrompt || !dataset || !model || pending) return
+    const controller = new AbortController()
+    setPromptError('')
+    getPromptProfile(dataset, model, promptId, controller.signal).then((value) => {
+      if (!controller.signal.aborted) setPromptProfile({ key: promptKey, value })
+    }).catch((reason) => {
+      if (controller.signal.aborted) return
+      if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) promptExpiry.current()
+      else setPromptError(message(reason))
+    })
+    return () => controller.abort()
+  }, [customPrompt, dataset, model, promptId, promptKey, promptRetry, pending])
   const supported = selected?.evaluation_scope === 'fixed-answer-context-only' || selected?.evaluation_scope === 'source-chunks-retrieval-answer'
   const ragLive = selected?.evaluation_scope === 'source-chunks-retrieval-answer' && mode === 'live'
   const liveEnabled = allLiveEnabled && (!ragLive || ragLiveEnabled)
@@ -389,9 +411,9 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
     const value = datasets.find((item) => item.id === id)
     if (!liveOptions(value).length) setMode('replay')
     if (!model) setModel(liveOptions(value)[0]?.live_config.model ?? '')
-    setApproved(false); setDataset(id); setReference(value?.baseline?.id ?? value?.captures[0]?.id ?? ''); setCandidate(value?.captures.at(-1)?.id ?? '')
+    setApproved(false); setPromptProfile(null); setPromptId(''); setDataset(id); setReference(value?.baseline?.id ?? value?.captures[0]?.id ?? ''); setCandidate(value?.captures.at(-1)?.id ?? '')
   }
-  useEffect(() => { onDraftChange({ mode, dataset, reference, candidate, model }) }, [mode, dataset, reference, candidate, model, onDraftChange])
+  useEffect(() => { onDraftChange({ mode, dataset, reference, candidate, model, promptId }) }, [mode, dataset, reference, candidate, model, promptId, onDraftChange])
   useEffect(() => { if (!pending) setApproved(false) }, [dataset, model, liveProfile, pending])
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -421,7 +443,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
     return () => controller.abort()
   }, [restored, finish])
   const submit = async () => {
-    if (step !== 3 || submitting.current || busy || storageError || (!pending && mode === 'live' && (policyMismatch || !approved || !liveEnabled || !canGenerate || !selectedOption))) return
+    if (step !== 3 || submitting.current || busy || storageError || (!pending && mode === 'live' && (policyMismatch || !approved || !liveEnabled || !canGenerate || !activeOption))) return
     if (!pending && (!supported || !(mode === 'live' ? liveProfile : selected?.execution_profiles.replay))) return
     submitting.current = true; setBusy(true); setSubmitError(''); setRejected(false); setBudgetRejected(false)
     let retrying = false
@@ -433,7 +455,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
           request_id: createRequestId(), dataset_id: dataset,
           execution_profile: mode === 'live' ? liveProfile! : selected!.execution_profiles.replay,
           candidate_capture_id: mode === 'live' ? 'new-model-response' : candidate,
-          reference_capture_id: reference, live_config: mode === 'live' ? selectedOption!.live_config : null,
+          reference_capture_id: reference, live_config: mode === 'live' ? activeOption!.live_config : null,
           ...(mode === 'live' ? { incremental_tokens: incrementalTokens } : {}),
           baseline_version: reference === selected?.baseline?.id ? selected.baseline.version : null,
         }
@@ -467,7 +489,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
       requestId.current = null
       setPending(null); setConfirmDiscardPending(false); setSubmitError(''); setStorageError('')
       setRejected(false); setBudgetRejected(false); setApproved(false); setStep(1)
-      setMode('replay'); setDataset(''); setModel(''); setReference(''); setCandidate('')
+      setMode('replay'); setDataset(''); setModel(''); setPromptId(''); setReference(''); setCandidate('')
     } catch {
       setStorageError('보관 기록을 지우지 못했습니다. 평가 이력을 확인한 뒤 다시 시도해 주세요.')
     }
@@ -535,7 +557,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
             <legend className="text-base font-semibold">답변을 확인하는 방법</legend>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 text-sm leading-6 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand-primary ${mode === 'replay' ? 'border-brand-primary bg-brand-soft' : 'border-line bg-white'}`}>
-                <input type="radio" name="evaluation-mode" aria-label="기존 답변 다시 확인" value="replay" className="mt-1" checked={mode === 'replay'} disabled={busy || requestId.current !== null} onChange={() => { setMode('replay'); setApproved(false) }} />
+                <input type="radio" name="evaluation-mode" aria-label="기존 답변 다시 확인" value="replay" className="mt-1" checked={mode === 'replay'} disabled={busy || requestId.current !== null} onChange={() => { setMode('replay'); setPromptProfile(null); setApproved(false) }} />
                 <span><strong className="block text-base text-ink">기존 답변 다시 확인</strong><span className="block text-ink-muted">저장된 답변을 비교합니다. 추가 AI 호출이나 검색은 없습니다.</span><span className="mt-1 block text-ink-muted">현재 AI의 성능을 새로 측정하는 것은 아닙니다.</span></span>
               </label>
               <label className={`flex items-start gap-3 rounded-xl border p-4 text-sm leading-6 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand-primary ${!canGenerate ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'} ${mode === 'live' ? 'border-brand-primary bg-brand-soft' : 'border-line bg-white'}`}>
@@ -554,17 +576,19 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
                 <p className="absolute left-0 top-full z-20 w-72 max-w-[calc(100vw-4rem)] rounded-xl border border-line bg-white p-4 text-sm leading-6 text-ink-muted shadow-lg">한 번에 선택한 모델 하나를 평가합니다. 같은 평가 자료로 다른 모델도 실행하면 <Link className="text-brand-primary underline" to="/ops/dashboard">성능 대시보드</Link>에서 모델별 결과를 비교할 수 있습니다.</p>
               </details>
             </div>
-            <select id="evaluation-model" className={`${field} min-w-0 max-w-full !text-base`} value={model} disabled={busy || requestId.current !== null} onChange={(event) => { setModel(event.target.value); setApproved(false) }}>
+            <select id="evaluation-model" className={`${field} min-w-0 max-w-full !text-base`} value={model} disabled={busy || requestId.current !== null} onChange={(event) => { setModel(event.target.value); setPromptProfile(null); setApproved(false) }}>
               {!selectedOption && <option value={model} disabled>{model ? `${model} · ${pending ? '보관한 요청의 모델' : '현재 선택 불가'}` : '평가할 모델을 선택하세요'}</option>}
               {options.map((option) => <option key={option.live_config.model} value={option.live_config.model}>{option.live_config.model}</option>)}
             </select>
           </div>}
           {mode === 'live' && !pending && !selectedOption && <p role="alert" className="text-sm text-red-700 md:col-span-2">선택했던 모델을 현재 자료에서 사용할 수 없습니다. 허용된 평가 모델을 다시 선택하세요.</p>}
+          {mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && <PromptVersionPicker owner={owner} value={promptId} disabled={busy || requestId.current !== null} onChange={(id) => { setApproved(false); setPromptProfile(null); setPromptId(id) }} onExpired={onExpired} />}
+          {customPrompt && !activeOption && <p role={promptError ? 'alert' : 'status'} className="text-sm md:col-span-2">{promptError ? <>프롬프트 실행 설정을 확인하지 못했습니다. {promptError} <button type="button" className={styles.secondaryButton} onClick={() => setPromptRetry((value) => value + 1)}>다시 확인</button></> : '프롬프트 실행 설정을 확인하고 있습니다.'}</p>}
           {ragLive && <div className="md:col-span-2"><VectorPlan config={liveConfig} /></div>}
           {mode === 'live' && !liveEnabled && <p role="status" className="text-sm text-amber-800 md:col-span-2">새 응답 생성이 비활성화되어 있습니다. 실행기와 서버 설정을 확인하거나 기존 답변 확인을 선택해 주세요.</p>}
           <div className="flex flex-wrap gap-3 md:col-span-2">
             <button type="button" className={styles.secondaryButton} onClick={() => setStep(1)}>이전: 평가 자료</button>
-            <button type="button" className={styles.primaryButton} disabled={busy || (mode === 'live' && (!liveEnabled || !selectedOption))} onClick={() => setStep(3)}>다음: 비교하고 실행</button>
+            <button type="button" className={styles.primaryButton} disabled={busy || (mode === 'live' && (!liveEnabled || !activeOption))} onClick={() => setStep(3)}>다음: 비교하고 실행</button>
           </div>
           </>}
           {step === 3 && <>
@@ -582,6 +606,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
             <dl className="mt-3 grid min-w-0 grid-cols-1 gap-2 [overflow-wrap:anywhere]">
               <div><dt className="text-ink-muted">평가 자료</dt><dd className="font-semibold break-words">{selected?.selection_guide?.title ?? selected?.label ?? '선택되지 않음'} · 질문 {selected?.case_ids.length ?? 0}개</dd></div>
               <div><dt className="text-ink-muted">확인 방법</dt><dd className="font-semibold">{mode === 'live' ? `새 응답 생성 · ${liveConfig?.model ?? '모델 선택 필요'}` : '기존 답변 다시 확인 · 추가 AI 호출 없음'}</dd></div>
+              {mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && <div><dt className="text-ink-muted">프롬프트 버전</dt><dd className="font-semibold break-all">{liveConfig?.prompt ? `${liveConfig.prompt.name}${liveConfig.prompt.version ? ` · Langfuse v${liveConfig.prompt.version}` : ''} · ${liveConfig.prompt.sha256}` : '기본 프롬프트'}</dd></div>}
               <div><dt className="text-ink-muted">비교 기준 답변</dt><dd className="font-semibold">{(selected?.baseline?.id === reference ? selected.baseline.label : selected?.captures.find((item) => item.id === reference)?.label) ?? '선택되지 않음'}</dd></div>
               {mode === 'replay' && <div><dt className="text-ink-muted">다시 확인할 답변</dt><dd className="font-semibold">{selected?.captures.find((item) => item.id === candidate)?.label ?? '선택되지 않음'}</dd></div>}
             </dl>
@@ -605,11 +630,11 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
             {!liveEnabled && <p role="status" className="font-semibold">새 모델 평가가 비활성화되어 있습니다. 실행기의 API 키와 서버 설정을 준비해야 합니다.</p>}
             <label className="flex items-start gap-2 rounded-lg bg-white p-3 font-semibold"><input type="checkbox" className="mt-1 shrink-0" checked={approved} disabled={!liveEnabled || busy || policyMismatch || requestId.current !== null} onChange={(event) => setApproved(event.target.checked)} />위 자료의 OpenAI 전송과 최대 호출 예산, 토큰 확보 방식을 확인했습니다.</label>
           </section>}
-          {mode === 'live' && !pending && liveProfile && <div className="min-w-0 md:col-span-2"><LiveReadinessPanel key={`${dataset}:${model}:${liveProfile}`} datasetId={dataset} executionProfile={liveProfile} model={model} expectedIncremental={incrementalTokens} onPolicyMismatch={() => { setPolicyMismatch(true); setApproved(false) }} onExpired={onExpired} /></div>}
+          {mode === 'live' && !pending && liveProfile && <div className="min-w-0 md:col-span-2"><LiveReadinessPanel key={`${dataset}:${model}:${liveProfile}`} datasetId={dataset} executionProfile={liveProfile} model={model} promptId={liveConfig?.prompt?.id} expectedIncremental={incrementalTokens} onPolicyMismatch={() => { setPolicyMismatch(true); setApproved(false) }} onExpired={onExpired} /></div>}
           {!pending && (!reference || !candidate) && <p role="status" className="text-sm text-amber-800 md:col-span-2">비교할 저장 답변이 없습니다. 이전 단계에서 다른 평가 자료를 선택해 주세요.</p>}
           <div className="flex flex-wrap gap-3 md:col-span-2">
             {!pending && <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => setStep(2)}>이전: 답변 확인 방법</button>}
-            <button type="submit" className={styles.primaryButton} disabled={busy || !!storageError || rejected || (!pending && (!supported || !dataset || !reference || !candidate || (mode === 'live' && (policyMismatch || !approved || !liveEnabled || !canGenerate || !selectedOption))))}>{busy ? '접수 중…' : pending ? '같은 요청으로 재시도' : mode === 'live' ? '새 응답 생성 및 평가' : '평가 실행'}</button>
+            <button type="submit" className={styles.primaryButton} disabled={busy || !!storageError || rejected || (!pending && (!supported || !dataset || !reference || !candidate || (mode === 'live' && (policyMismatch || !approved || !liveEnabled || !canGenerate || !activeOption))))}>{busy ? '접수 중…' : pending ? '같은 요청으로 재시도' : mode === 'live' ? '새 응답 생성 및 평가' : '평가 실행'}</button>
           </div>
           </>}
         </form>
@@ -845,7 +870,7 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
                     ...(run.execution_spec ? [
                       ['확인할 질문 번호', run.execution_spec.dataset.case_ids.join(', ') || '기록 없음'], ['평가기 버전', run.execution_spec.evaluation.sha256],
                       ...(run.recovery_kind === 'reassessment' ? [['원본에 기록된 평가기 버전', run.source_evaluator_version ?? '확인할 수 없음'], ['원본 접수 시 승인된 평가기 버전', run.source_approved_evaluator_version ?? '확인할 수 없음']] : []),
-                      ...(run.execution_spec.generation ? [['프롬프트 버전', run.execution_spec.generation.prompt_sha256]] : []),
+                      ...(run.execution_spec.generation ? [['프롬프트 버전', run.execution_spec.generation.prompt_sha256], ...(run.execution_spec.generation.prompt ? [['프롬프트 이름', run.execution_spec.generation.prompt.name], ['프롬프트 ID', run.execution_spec.generation.prompt.id], ...(run.execution_spec.generation.prompt.version ? [['Langfuse 버전', `v${run.execution_spec.generation.prompt.version}`]] : []), ['프롬프트 본문 해시', run.execution_spec.generation.prompt.sha256]] : [])] : []),
                     ] : []),
                   ] as [string, string][]).map(([label, value]) => <div key={label} className="grid min-w-0 grid-cols-[minmax(6rem,9rem)_minmax(0,1fr)] gap-3 py-2"><dt className="text-ink-muted">{label}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>
                   <VectorPlan config={run.live_config} />

@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from .admission import AdmissionUnavailable
 from .budget import BudgetUnavailable
 from .catalog import DATASETS, get_dataset, public_datasets, selection
+from .langfuse_prompts import PromptUnavailable
 from .models import EvaluationRun
 from .prefect_client import PrefectUnavailable, read_logs
 from .quality import assess, normalize_fixture_review_comment
@@ -285,6 +286,8 @@ def api_runs(request):
     serializer.is_valid(raise_exception=True)
     try:
         run, created = submit_run(request.user, **serializer.validated_data)
+    except PromptUnavailable:
+        return Response({"code": "PROMPT_STORE_UNAVAILABLE"}, status=503)
     except AdmissionUnavailable as error:
         return Response({"code": error.code}, status=503)
     except BudgetUnavailable:

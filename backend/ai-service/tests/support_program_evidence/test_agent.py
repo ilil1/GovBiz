@@ -135,6 +135,20 @@ async def test_runs_typed_evidence_answer_agent_through_langchain() -> None:
 
 
 @pytest.mark.anyio
+async def test_evaluation_prompt_is_sent_as_system_instructions() -> None:
+    model = ResponsesChatStub([[response_message(valid_selection().model_dump_json(by_alias=True))]])
+    instructions = "공고 근거만 사용해 간결하게 답하세요."
+    agent = SupportProgramEvidenceAnswerAgent(
+        model=model.model, model_timeout_seconds=3.0, run_timeout_seconds=4.0,
+        instructions=instructions,
+    )
+
+    assert await agent.answer(answer_request()) == valid_output()
+    assert model.first_call.system_instructions == instructions
+    model.assert_complete()
+
+
+@pytest.mark.anyio
 async def test_turns_invalid_structured_output_into_a_safe_boundary_error() -> None:
     model = ResponsesChatStub([[response_message("not-json")]])
     agent = SupportProgramEvidenceAnswerAgent(

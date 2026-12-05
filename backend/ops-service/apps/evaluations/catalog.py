@@ -78,9 +78,24 @@ def live_config(dataset_id, *, model=None, document_vectors=None):
 
 
 def validate_execution(
-    dataset_id, candidate_id, reference_id, execution_mode, config, *, pinned_vectors=False
+    dataset_id,
+    candidate_id,
+    reference_id,
+    execution_mode,
+    config,
+    *,
+    pinned_vectors=False,
+    verified_prompt=None,
 ):
     with contract_context():
+        if isinstance(config, dict) and "prompt" in config:
+            prompt = config["prompt"]
+            _catalog.validate_prompt_snapshot(prompt)
+            resolved = (
+                verified_prompt if verified_prompt is not None else prompt_snapshot(prompt["id"])
+            )
+            if resolved != prompt:
+                raise ValueError("선택한 프롬프트 버전이 변경되었거나 존재하지 않습니다.")
         return _catalog.validate_execution(
             dataset_id,
             candidate_id,
@@ -89,6 +104,40 @@ def validate_execution(
             config,
             pinned_vectors=pinned_vectors,
         )
+
+
+def prompt_snapshot(prompt_id):
+    from .langfuse_prompts import PromptNotFound, PromptUnavailable, get_version
+    from .models import EvaluationPrompt
+
+    legacy = EvaluationPrompt.objects.filter(pk=prompt_id).first()
+    try:
+        prompt = get_version(str(prompt_id))
+        if legacy is not None and not legacy_prompt_matches(prompt, legacy):
+            raise PromptUnavailable("기존 프롬프트와 Langfuse 버전이 일치하지 않습니다.")
+        return {key: prompt[key] for key in ("id", "name", "text", "sha256", "version")}
+    except PromptNotFound:
+        # Before explicit import, old database versions remain available as legacy records.
+        pass
+    if legacy is None:
+        raise ValueError("선택한 프롬프트 버전이 존재하지 않습니다.")
+    return {"id": str(legacy.pk), "name": legacy.name, "text": legacy.text, "sha256": legacy.sha256}
+
+
+def legacy_prompt_matches(prompt, legacy):
+    from django.utils.dateparse import parse_datetime
+
+    created_at = prompt.get("created_at")
+    try:
+        created = parse_datetime(created_at) if isinstance(created_at, str) else None
+        return (
+            all(prompt[key] == getattr(legacy, key) for key in ("name", "text", "sha256"))
+            and created is not None
+            and created.utcoffset() is not None
+            and created == legacy.created_at
+        )
+    except (KeyError, ValueError, TypeError):
+        return False
 
 
 def selection(dataset_id, candidate_capture_id, reference_capture_id):

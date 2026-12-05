@@ -46,6 +46,8 @@ def require_enabled(dataset_id, *, locked_policy=None):
 
 
 def required_capacity(request):
+    if "prompt" in request["live_config"]:
+        raise ScheduleBlocked("CUSTOM_PROMPT_SCHEDULE_UNSUPPORTED")
     validate_execution(
         request["dataset_id"],
         LIVE_CAPTURE_ID,

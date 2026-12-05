@@ -7,6 +7,7 @@ from . import (
     dashboard_reviews,
     dataset_views,
     production_views,
+    prompt_views,
     runtime_views,
     schedule_views,
     trace_views,
@@ -14,6 +15,9 @@ from . import (
 )
 
 urlpatterns = [
+    path("api/v1/ops/prompts", prompt_views.api_prompts),
+    path("api/v1/ops/prompts/default", prompt_views.api_default_prompt),
+    path("api/v1/ops/prompt-profile", runtime_views.prompt_profile),
     path("api/v1/ops/datasets", dataset_views.api_datasets),
     path("api/v1/ops/datasets/<uuid:dataset_id>", dataset_views.api_dataset),
     path("api/v1/ops/datasets/<uuid:dataset_id>/publish", dataset_views.api_dataset_publish),

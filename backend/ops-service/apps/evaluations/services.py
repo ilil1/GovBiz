@@ -84,6 +84,20 @@ def submit_run(
         check_request(existing)
         return dispatch_run(existing), False
 
+    # Resolve the immutable external version before acquiring database locks.
+    verified_prompt = None
+    if isinstance(config, dict) and "prompt" in config:
+        if execution_mode != "live":
+            raise ValueError("저장 응답 재평가에는 프롬프트를 지정할 수 없습니다.")
+        from govbiz_evaluation_contracts.catalog import validate_prompt_snapshot
+
+        from .catalog import prompt_snapshot
+
+        validate_prompt_snapshot(config["prompt"])
+        verified_prompt = prompt_snapshot(config["prompt"]["id"])
+        if verified_prompt != config["prompt"]:
+            raise ValueError("선택한 프롬프트 버전이 변경되었거나 존재하지 않습니다.")
+
     # 파일 검증은 잠금 밖에서 수행하고 기준 버전·승인 기록을 잠금 안에서 재확인한다.
     prepared_baseline = None
     capture_hash = None
@@ -158,7 +172,12 @@ def submit_run(
             ):
                 raise BudgetPolicyChanged
             validate_execution(
-                dataset_id, candidate_capture_id, reference_capture_id, execution_mode, config
+                dataset_id,
+                candidate_capture_id,
+                reference_capture_id,
+                execution_mode,
+                config,
+                verified_prompt=verified_prompt,
             )
             if execution_mode == "live" and (
                 not settings.LLMOPS_LIVE_ENABLED

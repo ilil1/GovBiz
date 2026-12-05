@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from hashlib import sha256
 from time import perf_counter
 
 from langchain_openai import ChatOpenAI
@@ -38,16 +39,22 @@ class SupportProgramEvidenceAnswerAgent:
         model_timeout_seconds: float,
         run_timeout_seconds: float,
         tracing: LLMTracing | None = None,
+        instructions: str = SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS,
     ) -> None:
         self._run_timeout_seconds = run_timeout_seconds
         self._model_timeout_seconds = model_timeout_seconds
         self._tracing = tracing or LLMTracing(LangfuseSettings())
         self._model_name = model.model_name
+        self._instructions = instructions
         self._model = model.bind(
             max_tokens=2_000, store=False,
             reasoning={"effort": "none"},
             timeout=model_timeout_seconds,
         )
+
+    @property
+    def prompt_sha256(self) -> str:
+        return sha256(self._instructions.encode("utf-8")).hexdigest()
 
     async def answer(
         self,
@@ -67,12 +74,12 @@ class SupportProgramEvidenceAnswerAgent:
         try:
             with self._tracing.observation(
                 "evidence.model", as_type="generation", model=self._model_name,
-                metadata={"usage_reported": False},
+                metadata={"usage_reported": False, "prompt_sha256": self.prompt_sha256},
                 model_parameters={"max_tokens": 2_000, "reasoning_effort": "none", "max_retries": 0},
             ) as generation:
                 async with asyncio.timeout(self._run_timeout_seconds):
                     result = await invoke_support_program_model(
-                        self._model, instructions=SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS, payload=payload,
+                        self._model, instructions=self._instructions, payload=payload,
                         output_type=SupportProgramEvidenceAnswerSelection, timeout_seconds=self._model_timeout_seconds,
                     )
                     self._tracing.update(generation, usage_details={
@@ -83,7 +90,9 @@ class SupportProgramEvidenceAnswerAgent:
                     }, metadata={"usage_reported": result.usage_metadata is not None})
             model_finished_at = perf_counter()
             usage = result.usage_metadata
-            with self._tracing.observation("evidence.validate_selection"):
+            with self._tracing.observation(
+                "evidence.validate_selection", metadata={"prompt_sha256": self.prompt_sha256}
+            ):
                 selection = validate_support_program_output(result, SupportProgramEvidenceAnswerSelection)
                 if any(index >= len(request.chunks) for index in selection.citation_chunk_indexes):
                     raise SupportProgramEvidenceError()

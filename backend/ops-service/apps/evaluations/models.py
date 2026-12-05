@@ -854,6 +854,20 @@ class EvaluationDataset(models.Model):
         ]
 
 
+class EvaluationPrompt(models.Model):
+    """평가에서 선택할 수 있는 생성 당시의 불변 프롬프트 버전."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=150)
+    text = models.TextField()
+    sha256 = models.CharField(max_length=64)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "id"]
+
+
 class EvaluationDatasetRevision(models.Model):
     """게시 당시 자료·저장 답변의 불변 스냅샷. 수정은 새 게시 번호를 만든다."""
 

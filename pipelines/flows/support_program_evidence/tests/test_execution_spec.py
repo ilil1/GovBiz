@@ -11,7 +11,7 @@ import pytest
 
 from pipelines.flows.support_program_evidence import flows as ops_flow
 from govbiz_evaluation_contracts.execution_spec import (
-    AI, OPS, EVIDENCE, PIPELINES, ExecutionSpecMismatch, build_release, digest, make_spec, read_release,
+    AI, OPS, EVIDENCE, PIPELINES, ExecutionSpecMismatch, build_release, digest, make_spec, read_release, verify_spec,
 )
 from govbiz_evaluation_contracts.catalog import live_config
 
@@ -53,12 +53,36 @@ def parameters(mode="live"):
 
 def test_checked_in_release_matches_repository():
     assert build_release(ops_flow.ROOT) == read_release()
+    from hashlib import sha256
+    from govbiz_ai_runtime.support_program_evidence.prompt import SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS
+
+    release = read_release()
+    assert release["default_prompt"]["text"] == SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS
+    assert sha256(release["default_prompt"]["text"].encode()).hexdigest() == release["generation"]["prompt_sha256"]
 
 
 def test_release_fingerprints_implementations_without_removed_wrappers():
     pipeline_files = read_release()["pipeline"]["files"]
     assert not any(name.startswith(EVIDENCE + "_compat/") for name in pipeline_files)
     assert EVIDENCE + "budget_client.py" in pipeline_files
+
+
+def test_langfuse_version_is_pinned_and_mismatch_is_rejected():
+    from hashlib import sha256
+
+    dataset = ops_flow.DATASET_ID
+    text = "평가용 근거만 사용하세요."
+    prompt = {"id": str(uuid4()), "name": "평가", "text": text,
+              "sha256": sha256(text.encode()).hexdigest(), "version": 7}
+    config = {**live_config(dataset), "prompt": prompt}
+    spec = make_spec(read_release(), dataset, "live", config, "new-model-response", dataset)
+    assert spec["generation"]["prompt"]["version"] == 7
+    selection = dict(dataset_id=dataset, mode="live", config=config,
+                     candidate_id="new-model-response", reference_id=dataset)
+    verify_spec(spec, digest(spec), read_release(), **selection)
+    changed = {**config, "prompt": {**prompt, "version": 8}}
+    with pytest.raises(ExecutionSpecMismatch):
+        verify_spec(spec, digest(spec), read_release(), **{**selection, "config": changed})
 
 
 @pytest.mark.parametrize("name", [
@@ -187,3 +211,45 @@ def test_paid_failure_never_writes_zero_call_preflight_receipt(runner, monkeypat
     assert not (results / params["request_id"] / "preflight.json").exists()
     budget.claim.assert_called_once()
     budget.close.assert_called_once()
+
+
+@pytest.mark.parametrize("invalid", [None, "text", "sha256", "generation_sha256"])
+def test_selected_prompt_is_checked_before_budget_claim(runner, monkeypatch, invalid):
+    from hashlib import sha256
+    from unittest.mock import Mock
+
+    _, results = runner
+    params = parameters()
+    instructions = "공고 근거만 사용해 간결하게 답하세요."
+    prompt_hash = sha256(instructions.encode()).hexdigest()
+    generation = params["execution_spec"]["generation"]
+    generation["prompt"] = {"id": "p1", "name": "평가 프롬프트", "text": instructions, "sha256": prompt_hash}
+    generation["prompt_sha256"] = prompt_hash
+    if invalid == "text":
+        generation["prompt"]["text"] += " 변조"
+    elif invalid == "sha256":
+        generation["prompt"]["sha256"] = "0" * 64
+    elif invalid == "generation_sha256":
+        generation["prompt_sha256"] = "0" * 64
+    params["execution_spec_sha256"] = digest(params["execution_spec"])
+    # Isolate the runner's own preflight check; signature validation is covered separately.
+    monkeypatch.setattr(ops_flow, "verify_spec", lambda *a, **kw: None)
+    monkeypatch.setattr(ops_flow, "build_release", lambda *a: read_release())
+    monkeypatch.setattr(ops_flow, "EVALUATOR_VERSION", params["execution_spec"]["evaluation"]["version"])
+    budget = Mock()
+    monkeypatch.setattr(ops_flow, "BudgetClient", lambda *a: budget)
+
+    async def execute(*args, **kwargs):
+        assert kwargs["instructions"] == instructions
+        return {"completed": False}
+
+    monkeypatch.setattr(ops_flow.evaluate, "execute", execute)
+    if invalid:
+        with pytest.raises(ExecutionSpecMismatch):
+            ops_flow.evaluate_saved_capture.fn(**params)
+        budget.claim.assert_not_called()
+        assert json.loads((results / params["request_id"] / "preflight.json").read_text())["model_api_calls"] == 0
+    else:
+        with pytest.raises(ValueError, match="partial capture preserved"):
+            ops_flow.evaluate_saved_capture.fn(**params)
+        budget.claim.assert_called_once()

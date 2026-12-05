@@ -358,6 +358,64 @@ def test_live_response_to_report_pipeline_uses_only_stub_transport(monkeypatch, 
     assert (tmp_path / request_id / "evaluation/report.html").is_file()
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+@pytest.mark.parametrize("alter_in_agent", [False, True])
+async def test_selected_prompt_reaches_openai_and_mismatch_blocks_transmission(monkeypatch, tmp_path, alter_in_agent):
+    import httpx2
+    from govbiz_ai_runtime.support_program_evidence.agent import SupportProgramEvidenceAnswerAgent
+
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-key-never-sent")
+    monkeypatch.setenv("LANGFUSE_ENABLED", "false")
+    instructions = "고정 근거에 따라 한국어로 간결히 답하세요."
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if request.url.path == "/v1/responses/input_tokens":
+            return httpx2.Response(200, json={"object": "response.input_tokens", "input_tokens": 120})
+        body = json.loads(request.content)
+        assert body["input"][0]["role"] == "system"
+        assert body["input"][0]["content"] == instructions
+        return httpx2.Response(200, json={
+            "id": "resp_stub", "created_at": 0, "object": "response", "status": "completed",
+            "model": body["model"], "error": None, "incomplete_details": None,
+            "output": [{"id": "msg_stub", "type": "message", "role": "assistant", "status": "completed",
+                        "content": [{"type": "output_text", "annotations": [], "text": json.dumps({
+                            "answerStatus": "ANSWERED", "answer": "무료 스텁 응답", "citationChunkIndexes": [0],
+                        })}]}],
+            "parallel_tool_calls": False, "tool_choice": "none", "tools": [],
+            "usage": {"input_tokens": 120, "output_tokens": 40, "total_tokens": 160},
+        })
+
+    real_client = httpx2.AsyncClient
+    class MockClient(real_client):
+        def __init__(self, **kwargs):
+            super().__init__(transport=httpx2.MockTransport(handler), **kwargs)
+    monkeypatch.setattr(httpx2, "AsyncClient", MockClient)
+    if alter_in_agent:
+        original_init = SupportProgramEvidenceAnswerAgent.__init__
+        def alter(*args, **kwargs):
+            original_init(*args, **{**kwargs, "instructions": "다른 지시문"})
+        monkeypatch.setattr(SupportProgramEvidenceAnswerAgent, "__init__", alter)
+
+    _, prepared, fixture_hash = ops_flow.evaluate.load_fixture(
+        packaged_evidence_root(ops_flow.ROOT) / "fixture.json"
+    )
+    prepared = ops_flow.evaluate.select_cases(prepared, ["E01"])
+    budget = Mock(authorize=AsyncMock(), settle=AsyncMock())
+    capture = await ops_flow.evaluate.execute(
+        prepared, fixture_hash, tmp_path / "capture", budget=budget, instructions=instructions,
+    )
+    assert capture["promptSha256"] == sha256(instructions.encode()).hexdigest()
+    if alter_in_agent:
+        assert not capture["completed"] and requests == []
+        budget.authorize.assert_not_awaited()
+    else:
+        assert capture["completed"] and len(requests) == 2, (capture["cases"], len(requests))
+        budget.authorize.assert_awaited_once()
+
+
 def test_budget_claim_failure_blocks_model_and_does_not_close_other_owner(monkeypatch, tmp_path, stub_budget):
     from support_program_evidence.integrations.budget_client import BudgetUnavailable
     from govbiz_evaluation_contracts.catalog import LIVE_CAPTURE_ID, live_config
