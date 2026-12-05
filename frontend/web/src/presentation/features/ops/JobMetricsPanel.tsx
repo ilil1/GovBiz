@@ -87,7 +87,7 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
             <JobTotal label="대기·진행" value={totals.active} />
             <JobTotal label="확인 필요" value={totals.attention} note="실패·중단·결과 불명" attention={totals.attention > 0} />
           </dl>
-          <details open={detailOpen} onToggle={(event) => setDetailOpen(event.currentTarget.open)} className="border-t border-line pt-3">
+          <details open={detailOpen} onToggle={(event) => setDetailOpen(event.currentTarget.open)} className="pt-3">
             <summary className="min-h-11 cursor-pointer content-center text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">작업 종류별 결과와 소요 시간 보기</summary>
             <div className="grid gap-3 lg:grid-cols-3">
             {data.features.map((row) => <article key={row.feature} className="min-w-0 rounded-2xl border border-line bg-[#fafbfa] p-4">

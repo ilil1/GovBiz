@@ -37,6 +37,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 const mount = () => render(<MemoryRouter><MonitoringOverview onExpired={vi.fn()} /></MemoryRouter>)
 
+it('오늘 요청을 불러오는 동안 다른 카드와 같은 문구와 크기로 표시한다', () => {
+  mount()
+  const today = screen.getByRole('region', { name: '오늘의 요청 현황' })
+  const request = screen.getByRole('link', { name: /서버 오류 응답/ })
+  const todayLoading = within(today).getByRole('status')
+  const requestLoading = within(request).getByText('불러오는 중…')
+  expect(todayLoading.textContent).toBe('불러오는 중…')
+  expect(todayLoading.className).toBe(requestLoading.className)
+})
+
 it('첫 화면에서 실제 집계·기간과 상세 페이지 진입을 보여준다', async () => {
   mount()
   const request = await screen.findByRole('link', { name: /서버 오류 응답/ })
@@ -89,6 +99,7 @@ it('개별 조회 실패는 다른 수치를 가리지 않고 재조회할 수 �
     ? Promise.resolve(json({}, 503)) : original(input, init)))
   mount()
   await waitFor(() => expect(screen.getByRole('link', { name: /서버 오류 응답/ }).textContent).toContain('조회 실패'))
+  expect(await within(screen.getByRole('region', { name: '오늘의 요청 현황' })).findByText('20건')).toBeTruthy()
   expect((await screen.findByRole('link', { name: /완료된 작업/ })).textContent).toContain('9건')
   failed = false
   fireEvent.click(screen.getByRole('button', { name: '현황 새로고침' }))
@@ -120,18 +131,63 @@ it('미확정 비용과 로컬 테스트 기록이 정상 금액처럼 보이지
   expect(cost.textContent).not.toContain('$0.000000')
 })
 
-it('오늘의 수치를 먼저 보여주고 날짜별 추세는 최신 날짜부터 표시한다', async () => {
+it('오늘 요청을 별도 카드에 표시하고 최근 7일 수치와 구분한다', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => {
+    const url = new URL(input, 'http://localhost')
+    return url.pathname.endsWith('/ai-request-metrics')
+      ? Promise.resolve(json({ from: url.searchParams.get('from'), to: url.searchParams.get('to'), scope: 'core-http-requests', features: [
+        { feature: 'AI_SEARCH', total: 40, success: 34, accepted: 0, clientErrors: 0, serverErrors: 6, other: 0, latencySamples: 40 },
+      ] })) : original(input, init)
+  }))
   mount()
   const today = await screen.findByRole('region', { name: '오늘의 요청 현황' })
   await waitFor(() => expect(today.textContent).toContain('20건'))
-  expect(today.textContent).toContain('2건')
-  fireEvent.click(within(today).getByRole('button', { name: '오늘의 요청 도움말' }))
-  expect(screen.getByText(/UTC 날짜 기준으로 집계합니다/)).toBeTruthy()
+  expect(today.textContent).not.toContain('서버 오류')
+  expect(today.textContent).toContain('오늘 요청')
+  expect(today.textContent).not.toContain('오늘 (UTC)')
+  expect(today.querySelector('strong')?.textContent).toBe('20건')
+  const request = screen.getByRole('link', { name: /서버 오류 응답/ })
+  expect(request.contains(today)).toBe(false)
+  await waitFor(() => expect(request.textContent).toContain('40건 중 15%'))
+  expect(request.textContent).toContain('서버 오류 응답 · 최근 7일 (UTC)')
+  expect(request.textContent).toContain('6건')
+  expect(today.textContent).not.toContain('조회 완료')
+  expect(request.textContent).toContain('조회 완료')
+  fireEvent.click(screen.getByRole('button', { name: '주요 현황 도움말' }))
+  expect(screen.getByText(/UTC 날짜 기준으로 집계하며/)).toBeTruthy()
   const trend = screen.getByRole('region', { name: '날짜별 요청 추세' })
   const dates = Array.from(trend.querySelectorAll('time'), (element) => element.dateTime)
   expect(dates).toHaveLength(7)
   expect(dates).toEqual([...dates].sort().reverse())
   expect(dates[0]).toBe(new Date().toISOString().slice(0, 10))
+})
+
+it('오늘 요청 갱신에 실패하면 이전 수치와 실패 상태를 표시한다', async () => {
+  const original = globalThis.fetch
+  let failed = false
+  vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => failed && input.includes('/ai-request-metrics/daily?')
+    ? Promise.resolve(json({}, 503)) : original(input, init)))
+  mount()
+  const today = await screen.findByRole('region', { name: '오늘의 요청 현황' })
+  await within(today).findByText('20건')
+  failed = true
+  fireEvent.click(screen.getByRole('button', { name: '현황 새로고침' }))
+  await waitFor(() => expect(today.textContent).toContain('갱신 실패 · 이전 조회'))
+  expect(today.textContent).toContain('20건')
+  expect(screen.getByRole('link', { name: /서버 오류 응답/ }).textContent).toContain('2건')
+})
+
+it('오늘 요청 조회 실패는 최근 7일 요청 수치와 다른 현황을 가리지 않는다', async () => {
+  const original = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => input.includes('/ai-request-metrics/daily?')
+    ? Promise.resolve(json({}, 503)) : original(input, init)))
+  mount()
+  const today = await screen.findByRole('region', { name: '오늘의 요청 현황' })
+  expect(await within(today).findByText('오늘 기록 조회 실패')).toBeTruthy()
+  const request = screen.getByRole('link', { name: /서버 오류 응답/ })
+  await waitFor(() => expect(request.textContent).toContain('20건 중 10%'))
+  expect(screen.getByRole('link', { name: /완료된 작업/ }).textContent).toContain('9건')
 })
 
 it('새로고침 중 조회가 실패하면 마지막 성공 수치와 실패 상태를 함께 표시하고 복구한다', async () => {
