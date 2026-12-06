@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
-import { OpsApiError } from '../../../data/ops/opsApi'
+import { OpsApiError, productionScopes } from '../../../data/ops/opsApi'
 import { getTrace, listTraces, type TraceDetail, type TracePage, type TraceSummary } from '../../../data/ops/traceApi'
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
@@ -188,7 +188,17 @@ export function TraceDetailPage({ onExpired }: { onExpired: () => void }) {
     return () => controller.abort()
   }, [traceId, cursor, reload])
   const query = listQuery(search).toString()
-  const back = query ? `${path}?${query}` : path
+  const sample = search.get('sample') ?? ''
+  const samplePage = search.get('page') ?? ''
+  const sampleScope = search.get('scope') ?? ''
+  const sampleQuery = new URLSearchParams()
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sample)) {
+    sampleQuery.set('sample', sample)
+    if (/^[1-9][0-9]{0,5}$/.test(samplePage)) sampleQuery.set('page', samplePage)
+    if (productionScopes.some((scope) => scope === sampleScope)) sampleQuery.set('scope', sampleScope)
+  }
+  const sampleBack = sampleQuery.size ? `/ops/production-quality?${sampleQuery}` : null
+  const back = sampleBack ?? (query ? `${path}?${query}` : path)
   const observations = new Map(data?.observations.map((item) => [item.id, item]))
   const depth = (id: string) => {
     const visited = new Set([id]); let parent = observations.get(id)?.parent_observation_id; let level = 0
@@ -203,9 +213,10 @@ export function TraceDetailPage({ onExpired }: { onExpired: () => void }) {
     setSearch(query)
   }
   return <>
-    <WorkspacePageHeader title="실행 추적 상세" parent={{ to: back, label: 'AI 실행 추적' }} actions={<button className={styles.secondaryButton} onClick={() => setReload((value) => value + 1)}>다시 조회</button>} />
+    <WorkspacePageHeader title="실행 추적 상세" parent={{ to: back, label: sampleBack ? '운영 표본 품질' : 'AI 실행 추적' }} actions={<button className={styles.secondaryButton} onClick={() => setReload((value) => value + 1)}>다시 조회</button>} />
     <div className={styles.content}>
-      <Link to={back} className={styles.quietLink}>← 조회하던 실행 목록으로</Link>
+      <Link to={back} className={styles.quietLink}>{sampleBack ? '← 운영 표본 다시 열기' : '← 조회하던 실행 목록으로'}</Link>
+      {sampleBack && <p className="m-0 text-sm text-ink-muted">작성 중인 검토 내용은 원래 탭에 유지됩니다. 이 링크는 표본을 다시 불러옵니다.</p>}
       <p className="text-xs break-all text-ink-muted">추적 ID: {traceId}</p>
       <p className="m-0 text-sm leading-6 text-ink-muted">이 실행에 연결된 앱 사용량과 아래 처리 단계의 오류를 함께 확인하세요. 전체 사용량·비용은 실사용 모니터링에서 볼 수 있습니다.</p>
       <TraceUsagePanel key={traceId} traceId={traceId} onExpired={onExpired} />

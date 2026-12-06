@@ -27,7 +27,7 @@ export function BudgetPlanningPanel({ summary, revision, onApply, onContinueManu
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true); setError('')
-    getEvaluationCatalog(controller.signal).then((catalog) => {
+    getEvaluationCatalog(controller.signal, true).then((catalog) => {
       if (!controller.signal.aborted) setDatasets(catalog.datasets.filter((item) =>
         (item.evaluation_scope === 'fixed-answer-context-only' || item.evaluation_scope === 'source-chunks-retrieval-answer') && optionsFor(item).length > 0))
     }).catch((reason) => {
@@ -103,7 +103,7 @@ export function BudgetPlanningPanel({ summary, revision, onApply, onContinueManu
           </select></label>
           {dataset && <label className="grid gap-2 font-semibold text-ink">평가 모델 선택<select className="min-h-11 rounded-lg border border-line bg-white px-3" value={model} onChange={(event) => { resetResult(); setModel(event.target.value) }}>{options.map((item) => <option key={item.live_config.model} value={item.live_config.model}>{item.live_config.model}</option>)}</select></label>}
           {dataset && <div className="grid gap-2"><label className="grid gap-2 font-semibold text-ink">평가할 횟수<input type="number" min="1" max="1000" step="1" className="min-h-11 rounded-lg border border-line bg-white px-3 sm:max-w-40" value={runCount} onChange={(event) => { resetResult(); setRunCount(event.target.value) }} aria-describedby={runHelpId} /></label><p id={runHelpId} className="text-xs text-ink-muted">필요량 계산에만 사용하며 평가가 실행되지는 않습니다. 1~1,000회까지 입력할 수 있습니다.</p>{!validRuns && <p role="alert" className="text-red-700">평가 횟수는 1~1,000 사이의 정수로 입력해 주세요.</p>}</div>}
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">{!option && <p className="text-ink-muted">먼저 평가 자료를 선택해 주세요.</p>}<button type="button" className={`${result ? styles.secondaryButton : styles.primaryButton} ml-auto max-sm:w-full`} disabled={!option || checking || !validRuns} onClick={() => void check()}>{checking ? '확인 중…' : '필요량 확인'}</button></div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><button type="button" className={`${result ? styles.secondaryButton : styles.primaryButton} ml-auto max-sm:w-full`} disabled={!option || checking || !validRuns} onClick={() => void check()}>{checking ? '확인 중…' : '필요량 확인'}</button></div>
         </>}
       </>}
       {result && <div className="grid gap-4 rounded-xl bg-surface-muted p-4" aria-live="polite">

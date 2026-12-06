@@ -6,8 +6,9 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import timedelta
 from threading import Barrier
+from types import SimpleNamespace
 from unittest import skipUnless
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection
@@ -34,6 +35,7 @@ from .production_quality import (
     prune_expired_samples,
     redact,
     sample_dashboard,
+    sample_data,
     save_regression_candidate,
     save_review,
     structural_checks,
@@ -109,6 +111,35 @@ def candidate_payload(sample, **changes):
 
 @override_settings(**SETTINGS)
 class ProductionQualityValidationTests(SimpleTestCase):
+    @patch("apps.evaluations.production_quality.trace_url", return_value=None)
+    @patch("apps.evaluations.production_quality.ProductionRegressionCandidate.objects.filter")
+    def test_detail_serializes_nullable_trace_id_without_exposing_it_in_list(
+        self, candidates, _trace_url
+    ):
+        candidates.return_value.first.return_value = None
+        reviews = MagicMock()
+        reviews.select_related.return_value.order_by.return_value = []
+        sample = SimpleNamespace(
+            pk=uuid.uuid4(),
+            scope=SCOPE,
+            reviews=reviews,
+            captured_at=timezone.now(),
+            source_document_id="BIZINFO:PBLN_123",
+            sample_rate_bps=500,
+            checks_status="pending",
+            check_codes=[],
+            review_version=0,
+            material={},
+            material_sha256="a" * 64,
+            redacted=False,
+            trace_id="b" * 32,
+            release=None,
+        )
+        self.assertNotIn("trace_id", sample_data(sample))
+        self.assertEqual(sample_data(sample, detail=True)["trace_id"], "b" * 32)
+        sample.trace_id = None
+        self.assertIsNone(sample_data(sample, detail=True)["trace_id"])
+
     def test_explicit_candidate_reference_requires_all_fields_and_valid_values(self):
         base = {"request_id": str(uuid.uuid4()), "version": 1, "material_sha256": "a" * 64}
         self.assertFalse(validate_candidate(base))
@@ -403,6 +434,31 @@ class ProductionQualityFixture:
 
 @override_settings(**SETTINGS)
 class ProductionQualityTests(ProductionQualityFixture, TestCase):
+    def test_trace_id_is_available_only_in_retained_sample_detail_responses(self):
+        trace_id = self.payload["trace_id"]
+        detail = self.client.get(self.url)
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.json()["trace_id"], trace_id)
+        self.assertIn("no-store", detail["Cache-Control"])
+        self.assertNotIn("trace_id", self.client.get(COLLECTION).json()["results"][0])
+
+        self.checked()
+        reviewed = self.client.post(
+            self.url + "/review", review_payload(self.sample), format="json"
+        )
+        self.assertEqual(reviewed.status_code, 200)
+        self.assertEqual(reviewed.json()["trace_id"], trace_id)
+        self.sample.refresh_from_db()
+        candidate = self.client.post(
+            self.url + "/regression-candidate", candidate_payload(self.sample), format="json"
+        )
+        self.assertEqual(candidate.status_code, 200)
+        self.assertEqual(candidate.json()["trace_id"], trace_id)
+        self.assertNotIn("trace_id", self.client.get(self.url + "/regression-candidate").json())
+
+        ProductionQualitySample.objects.filter(pk=self.sample.pk).update(trace_id=None)
+        self.assertIsNone(self.client.get(self.url).json()["trace_id"])
+
     def test_candidate_can_use_explicit_reference_without_changing_review(self):
         self.reviewed(reference_answer="", expected_status=None, expected_citation_ids=[])
         before = self.sample.reviews.get()

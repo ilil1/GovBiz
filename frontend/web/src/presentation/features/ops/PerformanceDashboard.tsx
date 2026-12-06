@@ -74,7 +74,6 @@ export function PerformanceDashboard({ onExpired }: { onExpired: () => void }) {
   const points = selected?.points.filter((point) => Date.parse(point.measured_at) >= cutoff) ?? []
   const latest = points.at(-1)
   const measuredModels = new Set(data?.series.map((series) => series.model) ?? [])
-  const measuredCount = data?.series.reduce((count, series) => count + series.points.length, 0) ?? 0
   const models = [...new Set([data?.configured_model ?? '', ...data?.allowed_models ?? [], ...measuredModels, model])].filter(Boolean)
   const filter = (key: string, value: string) => {
     const next = new URLSearchParams(params); next.set(key, value)
@@ -87,6 +86,26 @@ export function PerformanceDashboard({ onExpired }: { onExpired: () => void }) {
       {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}{data && ' 마지막 조회 결과를 표시하고 있습니다.'}</p>}
       {loading && !data && <p role="status">저장된 평가 지표를 불러오고 있습니다.</p>}
       {data && <>
+        <section className="rounded-xl border border-line bg-white p-5" aria-label="집계 기준">
+          <MonitoringHelp compact label="등록한 평가 자료의 저장 이력" title={<h2 className="font-semibold text-ink">등록한 평가 자료의 저장 이력</h2>}><p>등록한 평가 자료의 모든 게시 버전과 보관된 자료의 이력을 포함합니다. ‘처리 완료’는 저장 기록의 처리 상태이며, 이 PC에서 새로 모델을 호출한 횟수를 뜻하지 않습니다.</p></MonitoringHelp>
+          {data.window.truncated && <p className="mt-2 text-sm leading-6 text-ink-muted">최근 {data.window.limit}건까지만 조회하므로 전체 기간 통계가 아닙니다.</p>}
+          <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">{([['처리 완료', data.states.completed], ['실패·결과 오류', data.states.failed], ['진행 중', data.states.active], ['취소', data.states.cancelled]] as const).map(([label, count]) => <div key={label} className="rounded-lg bg-surface-muted p-3"><dt className="text-ink-muted">{label}</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{count}<span className="ml-1 text-xs font-normal">건</span></dd></div>)}</dl>
+          <details className="mt-4 text-sm">
+            <summary className="cursor-pointer py-2 font-medium text-ink focus-visible:outline-2 focus-visible:outline-brand-primary">통계에 포함하는 기준</summary>
+            <div className="mt-2 space-y-2 text-xs leading-6 text-ink-muted">
+              <p>새 모델 실행의 완료 결과와 그 실행의 후처리 복구 결과를 사용합니다. 서로 다른 실행은 답변이 같아도 각각 집계합니다. 같은 실행을 같은 조건으로 여러 번 정리한 경우에는 한 번만 집계하며 복구는 원본 실행 시각을 사용합니다.</p>
+              <p>실측에서 제외한 기록</p>
+              <ul className="list-disc space-y-2 pl-5">
+                <li><strong>저장 응답 재평가 {data.excluded.replay}건</strong>: 이전에 저장한 답변을 다시 평가하려는 기록은 새 AI 실행이 아니므로 제외합니다.{data.excluded.replay === 0 && ' 현재 해당 기록은 없습니다.'}</li>
+                <li><strong>미완료 {data.excluded.incomplete}건</strong>: 재평가를 제외한 평가 중 완료 상태가 아니어서 성능 지표에 넣지 않은 기록입니다. 진행 중인 평가뿐 아니라 실패하거나 취소된 평가도 여기에 포함될 수 있습니다.{data.excluded.incomplete === 0 && ' 현재 해당 기록은 없습니다.'}</li>
+                <li><strong>실측 근거 확인 불가 {data.excluded.unverifiable}건</strong>: 새로 실행한 평가인지 또는 비교에 필요한 정보가 충분한지 확인할 수 없는 기록입니다.{data.excluded.unverifiable === 0 && ' 현재 해당 기록은 없습니다.'}</li>
+                <li><strong>같은 실행 중복 {data.excluded.duplicate}건</strong>: 같은 실행의 결과를 같은 조건으로 다시 정리하거나 복구해 중복 집계에서 제외한 기록입니다.{data.excluded.duplicate === 0 && ' 현재 해당 기록은 없습니다.'}</li>
+              </ul>
+              <p>자료·사례·모델·채점 버전·검색 K가 같을 때만 추이를 묶습니다. %p 차이는 측정 사례도 같은 이전 결과에 한해 표시합니다. 미측정 값은 0으로 환산하지 않습니다.</p>
+              {selected && <p className="break-all">자료 해시: {selected.fixture_sha256}<br />채점 버전: {selected.evaluator_version}</p>}
+            </div>
+          </details>
+        </section>
         <section aria-label="조회 범위" className="rounded-xl border border-line bg-white p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <MonitoringHelp compact label="조회 범위" title={<h2 className="font-semibold text-ink">조회 범위</h2>}>
@@ -118,13 +137,6 @@ export function PerformanceDashboard({ onExpired }: { onExpired: () => void }) {
             <p className="mt-4 text-xs text-ink-muted">최근 답변당 평균 토큰: 입력 {latest.values.input_tokens?.toLocaleString('ko-KR', { maximumFractionDigits: 0 }) ?? '미측정'} · 출력 {latest.values.output_tokens?.toLocaleString('ko-KR', { maximumFractionDigits: 0 }) ?? '미측정'}. 비용·예산은 <Link to="/ops/budget" className="text-brand-primary underline">예산 관리</Link>에서 확인하세요.</p>
           </section>
         </> : <section className={`${styles.card} py-10 text-center`} aria-label="실측 없음"><h2 className={styles.cardTitle}>이 조건의 실측 결과가 없습니다</h2>{!measuredModels.has(model) && <p className="mt-3 font-semibold text-ink">{model} · 미측정</p>}<p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-ink-muted">측정 모델·자료·기간을 바꾸거나 평가 이력을 확인하세요. 저장 응답 재평가는 새 모델 측정으로 집계하지 않습니다.</p><Link to="/ops/evaluations" className={`${styles.secondaryButton} mt-5`}>평가 이력 확인</Link></section>}
-        <section className="rounded-xl border border-line bg-white p-5" aria-label="집계 기준">
-          <MonitoringHelp compact label="전체 저장 평가 이력" title={<h2 className="font-semibold text-ink">전체 저장 평가 이력</h2>}><p>‘처리 완료’는 저장 기록의 처리 상태이며, 이 PC에서 새로 모델을 호출한 횟수를 뜻하지 않습니다.</p></MonitoringHelp>
-          <p className="mt-2 text-sm leading-6 text-ink-muted">모든 모델의 최근 저장 이력 {data.window.loaded}건 / 전체 {data.window.total}건입니다. 모델·자료·기간 필터를 적용하기 전의 기록이며, 복원한 과거 기록과 저장 답변 재평가도 포함합니다.{data.window.truncated && ` 최근 ${data.window.limit}건까지만 조회하므로 전체 기간 통계가 아닙니다.`}</p>
-          <p className="mt-2 text-sm leading-6 text-ink-muted">이 조회 범위에서 실측으로 집계한 기록 {measuredCount}건 · 저장 답변 재평가 이력 {data.excluded.replay}건</p>
-          <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">{([['처리 완료', data.states.completed], ['실패·결과 오류', data.states.failed], ['진행 중', data.states.active], ['취소', data.states.cancelled]] as const).map(([label, count]) => <div key={label} className="rounded-lg bg-surface-muted p-3"><dt className="text-ink-muted">{label}</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{count}<span className="ml-1 text-xs font-normal">건</span></dd></div>)}</dl>
-          <details className="mt-4 text-sm"><summary className="cursor-pointer py-2 font-medium text-ink focus-visible:outline-2 focus-visible:outline-brand-primary">통계에 포함하는 기준</summary><div className="mt-2 space-y-2 text-xs leading-6 text-ink-muted"><p>새 모델 실행의 완료 결과와 그 실행의 후처리 복구 결과를 사용합니다. 동일 응답은 조건별로 한 번만 집계하며 복구는 원본 실행 시각을 사용합니다.</p><p>실측 제외: 저장 응답 재평가 {data.excluded.replay}건 · 미완료 {data.excluded.incomplete}건 · 실측 근거 확인 불가 {data.excluded.unverifiable}건 · 동일 응답 중복 {data.excluded.duplicate}건.</p><p>자료·사례·모델·채점 버전·검색 K가 같을 때만 추이를 묶습니다. %p 차이는 측정 사례도 같은 이전 결과에 한해 표시합니다. 미측정 값은 0으로 환산하지 않습니다.</p>{selected && <p className="break-all">자료 해시: {selected.fixture_sha256}<br />채점 버전: {selected.evaluator_version}</p>}</div></details>
-        </section>
       </>}
     </div>
   </>

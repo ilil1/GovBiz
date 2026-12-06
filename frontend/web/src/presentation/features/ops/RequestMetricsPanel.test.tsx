@@ -39,7 +39,7 @@ describe('AI 기능 HTTP 요청 집계', () => {
     expect(screen.getByText(/전체 기록 중 10%/)).toBeTruthy()
     expect(screen.getByText(/절반의 요청/).textContent).toContain('1초 이하')
     expect(screen.getByText(/대부분의 요청/).textContent).toContain('120초 초과')
-    expect(screen.getByText(/접수\(202\)는 작업 완료가 아닙니다/)).toBeTruthy()
+    expect(screen.queryByText(/접수\(202\)는 작업 완료가 아닙니다/)).toBeNull()
     await waitFor(() => expect(report).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready', total: 10, serverErrors: 1 })))
     fireEvent.change(screen.getByLabelText('확인 기간'), { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: '요청 현황 보기' }))

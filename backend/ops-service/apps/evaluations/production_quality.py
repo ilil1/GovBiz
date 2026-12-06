@@ -468,6 +468,7 @@ def sample_data(sample, *, detail=False):
             material=sample.material,
             material_sha256=sample.material_sha256,
             redacted=sample.redacted,
+            trace_id=sample.trace_id,
             trace_url=trace_url(sample),
             release=sample.release,
             scope=sample.scope,

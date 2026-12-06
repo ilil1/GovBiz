@@ -10,7 +10,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
 from .dashboard import RAG_SCOPE, RUN_LIMIT, dashboard_data, generation_config_fingerprint
-from .models import EvaluationRun
+from .models import EvaluationDataset, EvaluationDatasetRevision, EvaluationRun
 
 
 def fixed_run(**kwargs):
@@ -77,13 +77,117 @@ class DashboardAggregationTests(SimpleTestCase):
         failed = fixed_run(status="FAILED")
         data = dashboard_data([recovery, live, replay, replay_recovery, failed], 5)
         self.assertEqual(
-            data["excluded"], {"replay": 1, "incomplete": 1, "unverifiable": 1, "duplicate": 1}
+            data["excluded"], {"replay": 2, "incomplete": 1, "unverifiable": 0, "duplicate": 1}
         )
         point = data["series"][0]["points"][0]
         self.assertEqual(point["run_id"], str(recovery.id))
         self.assertEqual(point["measured_at"], live.started_at.isoformat())
         self.assertEqual(point["source_run_id"], str(live.id))
         self.assertEqual(data["states"]["failed"], 1)
+
+    def test_identical_capture_in_separate_live_runs_counts_both_executions(self):
+        first, second = fixed_run(), fixed_run()
+        # 독립 실행의 결과 파일이 완전히 같아도 두 번의 측정으로 집계한다.
+        self.assertEqual(
+            first.comparison["candidate_execution"]["capture_sha256"],
+            second.comparison["candidate_execution"]["capture_sha256"],
+        )
+        data = dashboard_data([second, first], 2)
+        self.assertEqual(data["states"]["completed"], 2)
+        self.assertEqual(data["excluded"]["duplicate"], 0)
+        self.assertEqual(
+            {point["run_id"] for point in data["series"][0]["points"]},
+            {str(first.id), str(second.id)},
+        )
+
+    def test_recovery_of_same_origin_is_counted_once_even_if_capture_hash_differs(self):
+        origin = fixed_run()
+        recovery = fixed_run(execution_mode="recovery", source_run=origin, live_config={})
+        recovery.comparison["candidate_execution"]["capture_sha256"] = "e" * 64
+        data = dashboard_data([recovery, origin], 2)
+        self.assertEqual(data["states"]["completed"], 2)
+        self.assertEqual(data["excluded"]["duplicate"], 1)
+        self.assertEqual(
+            [point["run_id"] for point in data["series"][0]["points"]], [str(recovery.id)]
+        )
+
+    def test_distinct_conditions_for_same_origin_remain_separate(self):
+        origin = fixed_run()
+        recovery = fixed_run(execution_mode="recovery", source_run=origin, live_config={})
+        recovery.comparison["fixture_sha256"] = "e" * 64
+        data = dashboard_data([recovery, origin], 2)
+        self.assertEqual(len(data["series"]), 2)
+        self.assertEqual(data["excluded"]["duplicate"], 0)
+
+    def test_missing_origin_identifier_is_unverifiable(self):
+        origin = fixed_run(id=None)
+        recovery = fixed_run(execution_mode="recovery", source_run=origin, live_config={})
+        data = dashboard_data([origin, recovery], 2)
+        self.assertEqual(data["excluded"]["unverifiable"], 2)
+        self.assertEqual(data["series"], [])
+
+    def test_stored_response_reassessment_is_excluded_even_if_completed_or_failed(self):
+        origin = fixed_run()
+        for status in ("COMPLETED", "FAILED", "RUNNING"):
+            with self.subTest(status=status):
+                reassessment = fixed_run(
+                    status=status,
+                    execution_mode="recovery",
+                    source_run=origin,
+                    recovery_config={"reassessment_kind": "stored-response-reassessment"},
+                )
+                reassessment.execution_spec["evaluation"]["version"] = "e" * 64
+                data = dashboard_data([reassessment, origin], 2)
+                self.assertEqual(data["excluded"]["replay"], 1)
+                self.assertEqual(data["excluded"]["incomplete"], 0)
+                self.assertEqual(data["excluded"]["duplicate"], 0)
+                self.assertEqual(len(data["series"]), 1)
+                self.assertEqual(data["series"][0]["points"][0]["run_id"], str(origin.id))
+
+    def test_recovery_with_invalid_recovery_config_is_unverifiable(self):
+        origin = fixed_run()
+        for config in (None, [], "invalid"):
+            with self.subTest(config=config):
+                recovery = fixed_run(
+                    execution_mode="recovery", source_run=origin, recovery_config=config
+                )
+                data = dashboard_data([recovery], 1)
+                self.assertEqual(data["excluded"]["unverifiable"], 1)
+                self.assertEqual(data["series"], [])
+
+    def test_recovery_chain_uses_original_live_run_and_deduplicates(self):
+        origin = fixed_run()
+        recovery = fixed_run(execution_mode="recovery", source_run=origin, live_config={})
+        later = fixed_run(execution_mode="recovery", source_run=recovery, live_config={})
+        data = dashboard_data([later, recovery, origin], 3)
+        self.assertEqual(data["excluded"]["duplicate"], 2)
+        point = data["series"][0]["points"][0]
+        self.assertEqual(point["run_id"], str(later.id))
+        self.assertEqual(point["source_run_id"], str(origin.id))
+        self.assertEqual(point["measured_at"], origin.started_at.isoformat())
+
+    def test_recovery_of_a_stored_response_reassessment_stays_excluded(self):
+        origin = fixed_run()
+        reassessment = fixed_run(
+            execution_mode="recovery",
+            source_run=origin,
+            recovery_config={"reassessment_kind": "stored-response-reassessment"},
+        )
+        later = fixed_run(execution_mode="recovery", source_run=reassessment)
+        data = dashboard_data([later, origin], 2)
+        self.assertEqual(data["excluded"]["replay"], 1)
+        self.assertEqual(
+            [point["run_id"] for point in data["series"][0]["points"]], [str(origin.id)]
+        )
+
+    def test_missing_or_cyclic_recovery_ancestry_is_unverifiable(self):
+        missing = fixed_run(execution_mode="recovery", source_run=None)
+        first = fixed_run(execution_mode="recovery")
+        second = fixed_run(execution_mode="recovery", source_run=first)
+        first.source_run = second
+        data = dashboard_data([missing, first, second], 3)
+        self.assertEqual(data["excluded"]["unverifiable"], 3)
+        self.assertEqual(data["series"], [])
 
     def test_separate_changed_fixture_model_case_set_scope_and_evaluator(self):
         base = fixed_run()
@@ -272,12 +376,43 @@ class DashboardAggregationTests(SimpleTestCase):
 
 
 class DashboardApiTests(TestCase):
+    def test_recovery_chain_loads_missing_ancestors_in_bulk(self):
+        user = get_user_model().objects.create_user(username="dashboard-recovery-chain")
+        dataset = EvaluationDataset.objects.create(draft={}, created_by=user, updated_by=user)
+        EvaluationDatasetRevision.objects.create(
+            id="test-dataset", dataset=dataset, number=1, snapshot={}, published_by=user
+        )
+        origin = fixed_run(requested_by=user)
+        origin.save()
+        recovery = fixed_run(requested_by=user, execution_mode="recovery", source_run=origin)
+        recovery.save()
+        later = fixed_run(requested_by=user, execution_mode="recovery", source_run=recovery)
+        later.save()
+        client = APIClient()
+        client.force_authenticate(user)
+        with (
+            patch("apps.evaluations.dashboard.RUN_LIMIT", 1),
+            patch("apps.evaluations.dashboard.dataset_label", return_value="사용자 자료"),
+            self.assertNumQueries(3),
+        ):
+            data = client.get("/api/v1/ops/dashboard").json()
+        point = data["series"][0]["points"][0]
+        self.assertEqual(point["run_id"], str(later.id))
+        self.assertEqual(point["source_run_id"], str(origin.id))
+
     def test_authenticated_read_is_bounded_and_does_not_write_or_sync(self):
         user = get_user_model().objects.create_user(username="dashboard-reader")
+        dataset = EvaluationDataset.objects.create(draft={}, created_by=user, updated_by=user)
+        EvaluationDatasetRevision.objects.create(
+            id="test-dataset", dataset=dataset, number=1, snapshot={}, published_by=user
+        )
         run = fixed_run(requested_by=user)
         run.save()
         other = fixed_run(requested_by=user, execution_mode="replay")
         other.save()
+        # 최신 기록이 기본 자료이더라도 사용자 자료의 최근 이력 한도에 영향을 주지 않는다.
+        builtin = fixed_run(requested_by=user, dataset_id="builtin-dataset", status="FAILED")
+        builtin.save()
         client = APIClient()
         client.force_authenticate(user)
         with patch("apps.evaluations.dashboard.RUN_LIMIT", 1), self.assertNumQueries(2):
@@ -288,7 +423,32 @@ class DashboardApiTests(TestCase):
             response.json()["window"], {"loaded": 1, "limit": 1, "total": 2, "truncated": True}
         )
         self.assertEqual(response.json()["excluded"]["replay"], 1)
-        self.assertEqual(EvaluationRun.objects.count(), 2)
+        self.assertEqual(response.json()["states"]["failed"], 0)
+        self.assertEqual(EvaluationRun.objects.count(), 3)
         run.refresh_from_db()
         self.assertIsNone(run.synced_at)
         self.assertEqual(client.post("/api/v1/ops/dashboard", {}).status_code, 405)
+
+    def test_managed_revisions_including_archived_and_old_versions_are_included(self):
+        user = get_user_model().objects.create_user(username="dashboard-revisions")
+        dataset = EvaluationDataset.objects.create(
+            draft={}, created_by=user, updated_by=user, archived=True
+        )
+        for number in (1, 2):
+            revision_id = f"managed-revision-{number}"
+            EvaluationDatasetRevision.objects.create(
+                id=revision_id, dataset=dataset, number=number, snapshot={}, published_by=user
+            )
+            fixed_run(requested_by=user, dataset_id=revision_id).save()
+        fixed_run(requested_by=user, dataset_id="removed-builtin", status="FAILED").save()
+        client = APIClient()
+        client.force_authenticate(user)
+        with patch("apps.evaluations.dashboard.dataset_label", return_value="사용자 자료"):
+            data = client.get("/api/v1/ops/dashboard").json()
+        self.assertEqual(data["window"]["total"], 2)
+        self.assertEqual(data["states"], {"completed": 2, "failed": 0, "active": 0, "cancelled": 0})
+        self.assertEqual(
+            {group["dataset_id"] for group in data["series"]},
+            {"managed-revision-1", "managed-revision-2"},
+        )
+        self.assertEqual(EvaluationRun.objects.count(), 3)

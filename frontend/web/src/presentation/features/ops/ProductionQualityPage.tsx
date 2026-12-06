@@ -1,6 +1,6 @@
 import { createRequestId } from './requestId'
 import { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { getProductionQuality, getProductionSample, OpsApiError, productionScopes, saveProductionRegressionCandidate, saveProductionReview } from '../../../data/ops/opsApi'
 import type { ProductionQuality, ProductionReviewInput, ProductionSample, ProductionScope } from '../../../data/ops/opsApi'
 import { resolveLangfuseUrl } from '../../../data/ops/langfuseUrl'
@@ -135,12 +135,12 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
           <nav aria-label="운영 표본 페이지" className="flex items-center justify-end gap-3 text-sm"><button className={styles.secondaryButton} disabled={page === 1} onClick={() => updatePage(page - 1)}>이전</button><span>{page}페이지</span><button className={styles.secondaryButton} disabled={!data.next} onClick={() => updatePage(page + 1)}>다음</button></nav>
         </section>
       </>}
-      {selected && <SampleReview key={selected} id={selected} owner={owner} onExpired={onExpired} onChanged={() => setRevision((value) => value + 1)} />}
+      {selected && <SampleReview key={selected} id={selected} page={page} scope={scope} owner={owner} onExpired={onExpired} onChanged={() => setRevision((value) => value + 1)} />}
     </div>
   </>
 }
 
-function SampleReview({ id, owner, onExpired, onChanged }: { id: string; owner: string; onExpired: () => void; onChanged: () => void }) {
+function SampleReview({ id, page, scope, owner, onExpired, onChanged }: { id: string; page: number; scope: ProductionScope | ''; owner: string; onExpired: () => void; onChanged: () => void }) {
   const [data, setData] = useState<ProductionSample | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -207,6 +207,7 @@ function SampleReview({ id, owner, onExpired, onChanged }: { id: string; owner: 
   const noteValid = !noteRequired || !!draft.note.trim()
   const acceptanceBlocked = !!data?.check_codes.length && allAccepted
   const traceUrl = data?.trace_url ? resolveLangfuseUrl(data.trace_url, window.location.hostname) : null
+  const traceQuery = new URLSearchParams({ sample: id, page: String(page), ...(scope ? { scope } : {}) })
   const review = data?.review
   const evidenceMaterial = data && 'chunks' in data.material ? data.material : null
   const unsaved = !!data && JSON.stringify(draft) !== JSON.stringify(reviewDraft(data.review))
@@ -226,7 +227,14 @@ function SampleReview({ id, owner, onExpired, onChanged }: { id: string; owner: 
       {data.checks_status === 'pending' && <p className="text-sm">{checkStatus.pending}</p>}
       {data.checks_status === 'error' && <div role="alert" className="rounded-lg bg-amber-50 p-3 text-sm"><p className="font-semibold">구조 검사 오류</p><p className="mt-2">구조 검사를 완료하지 못해 사람 검토를 저장할 수 없습니다.</p></div>}
       {data.checks_status === 'checked' && data.check_codes.length > 0 && <div className="rounded-lg bg-amber-50 p-3 text-sm"><p className="font-semibold">검토 시 확인할 제한</p><ul className="mt-2 list-disc space-y-1 pl-5">{data.check_codes.map((code) => <li key={code}>{checkLabels[code] ?? '확인되지 않은 검사 항목이 있습니다.'}</li>)}</ul><p className="mt-2">구조 오류나 저장 자료의 누락·잘림이 있어 적합으로 저장할 수 없습니다. 확인할 수 없는 기준은 ‘판단 불가’로 검토하세요.</p></div>}
-      {traceUrl && <a href={traceUrl} className={styles.mutedLink} target="_blank" rel="noopener noreferrer">Langfuse 실행 추적 열기 ↗</a>}
+      <section aria-label="연결된 AI 실행 추적" className="rounded-xl border border-line p-4">
+        <h3 className="font-semibold">AI 실행 추적</h3>
+        {data.trace_id ? <>
+          <p className="mt-2 text-sm text-ink-muted">이 표본이 수집된 실행의 처리 단계와 오류를 확인합니다. 새 탭에서 열리므로 작성 중인 검토 내용이 유지됩니다.</p>
+          <Link to={`/ops/traces/${encodeURIComponent(data.trace_id)}?${traceQuery}`} className={`${styles.secondaryButton} mt-3`} target="_blank" rel="noopener noreferrer">AI 실행 추적 확인 ↗</Link>
+        </> : <p className="mt-2 text-sm text-ink-muted">이 표본에 연결된 실행 추적 ID가 없습니다. 추적이 수집되지 않았을 수 있습니다.</p>}
+        {traceUrl && <p className="mt-3"><a href={traceUrl} className={styles.mutedLink} target="_blank" rel="noopener noreferrer">Langfuse 실행 추적 열기 ↗</a></p>}
+      </section>
       <SampleMaterial sample={data} />
       {review && <p className="rounded-lg bg-brand-soft p-3 text-sm">최근 사람 검토: {verdict(review)} · {review.reviewer} · {date(review.created_at)}</p>}
       {data.review_history.length > 0 && <details className="rounded-xl border border-line p-4"><summary className="cursor-pointer text-sm font-semibold">사람 검토 이력 · {data.review_history.length}건</summary><ul className="divide-y divide-line">{data.review_history.map((entry) => <li key={entry.id} className="py-3 text-sm"><p className="font-semibold">{verdict(entry)} · {entry.reviewer} · {date(entry.created_at)}</p>{entry.note && <p className="mt-2 whitespace-pre-wrap break-words">{entry.note}</p>}<p className="mt-2 text-xs text-ink-muted">{data.review_criteria.map(({ key, label }) => `${label}: ${{ yes: '예', no: '아니오', unknown: '판단 불가' }[entry[key]]}`).join(' · ')}</p></li>)}</ul></details>}

@@ -115,8 +115,7 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
           <SummaryMetric label="서버 오류" value={`${totals!.serverErrors.toLocaleString('ko-KR')}건`} note={totals!.requests ? `기록된 요청의 ${(totals!.serverErrors * 100 / totals!.requests).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%` : '분모가 없어 비율을 계산할 수 없습니다'} attention={totals!.serverErrors > 0} />
           <SummaryMetric label="작업 접수" value={`${totals!.accepted.toLocaleString('ko-KR')}건`} note="완료 여부는 작업 결과에서 확인" />
         </dl>
-        <p className="m-0 text-xs leading-5 text-ink-muted">접수(202)는 작업 완료가 아닙니다.</p>
-        <details open={featureOpen} onToggle={(event) => setFeatureOpen(event.currentTarget.open)} className="border-t border-line pt-3">
+        <details open={featureOpen} onToggle={(event) => setFeatureOpen(event.currentTarget.open)} className="pt-3">
           <summary className="min-h-11 cursor-pointer content-center text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">기능별 요청과 응답 시간 보기</summary>
           <div className="divide-y divide-line border-t border-line">
           {data.features.map((row) => <article key={row.feature} className="min-w-0 py-4">

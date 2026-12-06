@@ -39,6 +39,29 @@ function mount(onExpired = vi.fn(), path = '/ops/dashboard') {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('성능 대시보드', () => {
+  it.each([
+    { replay: 0, incomplete: 4, unverifiable: 0, duplicate: 0 },
+    { replay: 2, incomplete: 0, unverifiable: 1, duplicate: 3 },
+  ])('실측에서 제외한 기록의 의미와 실제 건수를 설명한다: %j', async (excluded) => {
+    const payload = data()
+    payload.excluded = excluded
+    vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+    mount()
+    const inventory = within(await screen.findByRole('region', { name: '집계 기준' }))
+    fireEvent.click(inventory.getByText('통계에 포함하는 기준'))
+    for (const [label, value, description] of [
+      ['저장 응답 재평가', excluded.replay, '이전에 저장한 답변을 다시 평가하려는 기록'],
+      ['미완료', excluded.incomplete, '실패하거나 취소된 평가도 여기에 포함될 수 있습니다'],
+      ['실측 근거 확인 불가', excluded.unverifiable, '비교에 필요한 정보가 충분한지 확인할 수 없는 기록'],
+      ['같은 실행 중복', excluded.duplicate, '같은 실행의 결과를 같은 조건으로 다시 정리하거나 복구해 중복 집계에서 제외한 기록'],
+    ] as const) {
+      const item = inventory.getByText(`${label} ${value}건`).closest('li')!
+      expect(item.textContent).toContain(description)
+      expect(item.textContent?.includes('현재 해당 기록은 없습니다.')).toBe(value === 0)
+    }
+    expect(inventory.getByText(/서로 다른 실행은 답변이 같아도 각각 집계합니다/)).toBeTruthy()
+  })
+
   it('각 성능 지표의 도움말을 열고 닫아 의미와 해석 범위를 확인한다', async () => {
     const fetch = vi.fn(async () => json(data()))
     vi.stubGlobal('fetch', fetch)
@@ -158,13 +181,21 @@ describe('성능 대시보드', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
     mount(vi.fn(), '/ops/dashboard?model=gpt-5.6-luna')
     await screen.findByRole('region', { name: '실측 없음' })
-    const inventory = within(screen.getByRole('region', { name: '집계 기준' }))
-    expect(inventory.getByRole('heading', { name: '전체 저장 평가 이력' })).toBeTruthy()
-    expect(inventory.getByText('이 조회 범위에서 실측으로 집계한 기록 1건 · 저장 답변 재평가 이력 3건')).toBeTruthy()
+    const inventoryRegion = screen.getByRole('region', { name: '집계 기준' })
+    const inventory = within(inventoryRegion)
+    expect(inventoryRegion.compareDocumentPosition(screen.getByRole('region', { name: '조회 범위' })) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    expect(inventory.getByRole('heading', { name: '등록한 평가 자료의 저장 이력' })).toBeTruthy()
+    fireEvent.click(inventory.getByRole('button', { name: '등록한 평가 자료의 저장 이력 도움말' }))
+    expect(screen.getByText(/등록한 평가 자료의 모든 게시 버전과 보관된 자료의 이력/)).toBeTruthy()
+    expect(inventory.queryByText(/모든 모델의 최근 저장 이력/)).toBeNull()
+    expect(inventory.queryByText(/건까지만 조회하므로/)).toBeNull()
+    expect(inventory.queryByText(/이 조회 범위에서 실측으로 집계한 기록/)).toBeNull()
     expect(inventory.getByText('처리 완료').parentElement?.textContent).toBe('처리 완료4건')
     fireEvent.change(screen.getByLabelText('측정 모델'), { target: { value: 'current-model' } })
     expect(screen.getByRole('region', { name: '최근 성능 지표' })).toBeTruthy()
     expect(inventory.getByText('처리 완료').parentElement?.textContent).toBe('처리 완료4건')
+    fireEvent.click(inventory.getByText('통계에 포함하는 기준'))
+    expect(inventory.getByText(new RegExp(`자료 해시: ${'b'.repeat(64)}`))).toBeTruthy()
     fireEvent.change(screen.getByLabelText('측정 기간'), { target: { value: '30' } })
     expect(screen.getByRole('region', { name: '최근 성능 지표' })).toBeTruthy()
   })

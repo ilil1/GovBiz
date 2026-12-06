@@ -11,12 +11,13 @@ from rest_framework.response import Response
 
 from .catalog import allowed_models, dataset_label
 from .execution_spec import digest
-from .models import EvaluationRun
+from .models import EvaluationDatasetRevision, EvaluationRun
 
 RUN_LIMIT = 200
 FIXED_SCOPE = "fixed-answer-context-only"
 RAG_SCOPE = "source-chunks-retrieval-answer"
 METRICS = ("status", "citation", "retrieval", "latency", "input_tokens", "output_tokens")
+MAX_RECOVERY_DEPTH = 32
 
 
 def number(value, *, rate=False):
@@ -71,12 +72,36 @@ def generation_config_fingerprint(origin, scope):
     )
 
 
-def measurement(run):
+def recovery_origin(run, sources):
+    """복구 체인의 실제 live 실행을 찾고 재평가에서 파생된 체인을 구별한다."""
+    current = run
+    visited = set()
+    for _ in range(MAX_RECOVERY_DEPTH + 1):
+        if current is None or current.id is None or current.id in visited:
+            return None, False
+        visited.add(current.id)
+        if current.execution_mode == "live":
+            return current, False
+        if current.execution_mode == "replay":
+            return None, True
+        if current.execution_mode != "recovery" or not isinstance(current.recovery_config, dict):
+            return None, False
+        if current.recovery_config.get("reassessment_kind") == "stored-response-reassessment":
+            return None, True
+        if sources is None:
+            # 직접 연결된 객체를 사용하는 순수 집계에서도 숨은 DB 조회를 하지 않는다.
+            current = current._state.fields_cache.get("source_run")
+        else:
+            current = sources.get(current.source_run_id)
+    return None, False
+
+
+def measurement(run, origin):
     """replay는 새 실측으로 세지 않는다. 복구는 원본 live 실행 시각에 귀속한다."""
-    origin = run.source_run if run.execution_mode == "recovery" else run
     if (
         origin is None
         or origin.execution_mode != "live"
+        or origin.id is None
         or not isinstance(origin.live_config, dict)
         or not isinstance(run.execution_spec, dict)
     ):
@@ -176,7 +201,7 @@ def measurement(run):
     }
     return (
         group,
-        capture,
+        origin.id,
         {
             "run_id": str(run.id),
             "source_run_id": str(origin.id) if origin != run else None,
@@ -192,7 +217,7 @@ def measurement(run):
     )
 
 
-def dashboard_data(runs, total):
+def dashboard_data(runs, total, sources=None):
     groups = {}
     seen = set()
     excluded = {"replay": 0, "incomplete": 0, "unverifiable": 0, "duplicate": 0}
@@ -208,22 +233,24 @@ def dashboard_data(runs, total):
             else "active"
         )
         states[state] += 1
-        if run.execution_mode == "replay":
+        origin, is_reassessment = recovery_origin(run, sources)
+        if run.execution_mode == "replay" or is_reassessment:
             excluded["replay"] += 1
             continue
         if run.status != "COMPLETED":
             excluded["incomplete"] += 1
             continue
-        item = measurement(run)
+        item = measurement(run, origin)
         if item is None:
             excluded["unverifiable"] += 1
             continue
-        group, capture, point = item
+        group, origin_id, point = item
         key = digest(group)
-        if (key, capture) in seen:
+        # 같은 원본 실행의 복구 결과만 중복 처리한다. 독립 실행의 답변이 같아도 각각 센다.
+        if (key, origin_id) in seen:
             excluded["duplicate"] += 1
             continue
-        seen.add((key, capture))
+        seen.add((key, origin_id))
         groups.setdefault(key, {**group, "id": key, "points": []})["points"].append(point)
     for group in groups.values():
         group["points"].sort(key=lambda point: (point["measured_at"], point["run_id"]))
@@ -252,5 +279,36 @@ def dashboard_data(runs, total):
 @permission_classes([IsAuthenticated])
 def api_dashboard(request):
     # 산출물 서버·Prefect·OpenAI 호출이나 상태 동기화 없이 DB의 검증된 요약만 읽는다.
-    runs = EvaluationRun.objects.select_related("source_run").order_by("-created_at", "-id")
-    return Response(dashboard_data(list(runs[:RUN_LIMIT]), runs.count()))
+    # 기본 자료와의 과거 실행은 그대로 보존하되, 관리자가 게시한 자료의 이력만 집계한다.
+    revisions = EvaluationDatasetRevision.objects.values("id")
+    runs = (
+        EvaluationRun.objects.filter(dataset_id__in=revisions)
+        .select_related("source_run")
+        .order_by("-created_at", "-id")
+    )
+    total = runs.count()
+    selected = list(runs[:RUN_LIMIT])
+    sources = {run.id: run for run in selected}
+    # 직계 원본은 JOIN 결과를 재사용하고, 더 깊은 조상은 깊이별로 한 번에 읽는다.
+    for run in selected:
+        source = run._state.fields_cache.get("source_run")
+        if source is not None:
+            sources[source.id] = source
+    attempted = set()
+    for _ in range(MAX_RECOVERY_DEPTH):
+        missing = {
+            run.source_run_id
+            for run in sources.values()
+            if run.execution_mode == "recovery"
+            and run.source_run_id is not None
+            and run.source_run_id not in sources
+            and run.source_run_id not in attempted
+        }
+        if not missing:
+            break
+        attempted.update(missing)
+        found = EvaluationRun.objects.in_bulk(missing)
+        if not found:
+            break
+        sources.update(found)
+    return Response(dashboard_data(selected, total, sources))

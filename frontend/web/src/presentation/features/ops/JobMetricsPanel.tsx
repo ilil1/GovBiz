@@ -17,6 +17,14 @@ const responseSchema = z.object({
   from: z.iso.date(), to: z.iso.date(), scope: z.literal('stored-ai-jobs'), features: z.array(jobSchema),
 }).refine((value) => new Set(value.features.map((row) => row.feature)).size === value.features.length)
 type Result = z.infer<typeof responseSchema>
+const requestRowSchema = z.object({
+  feature: z.string(), total: count, success: count, accepted: count, clientErrors: count,
+  serverErrors: count, other: count,
+}).refine((row) => row.total === row.success + row.accepted + row.clientErrors + row.serverErrors + row.other)
+const requestResponseSchema = z.object({
+  from: z.iso.date(), to: z.iso.date(), scope: z.literal('core-http-requests'), features: z.array(requestRowSchema),
+}).refine((value) => new Set(value.features.map((row) => row.feature)).size === value.features.length)
+type RequestResult = z.infer<typeof requestResponseSchema>
 export type JobMetricsSummary =
   | { status: 'loading' | 'error' | 'empty' }
   | { status: 'ready'; succeeded: number; failed: number; from: string; to: string }
@@ -36,6 +44,10 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
   const [revision, setRevision] = useState(0)
   const [data, setData] = useState<Result | null>(null)
   const [error, setError] = useState('')
+  const now = new Date()
+  const utcToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  const to = new Date(utcToday).toISOString().slice(0, 10)
+  const from = new Date(utcToday - (Number(days) - 1) * 86_400_000).toISOString().slice(0, 10)
   const expiry = useRef(onExpired); expiry.current = onExpired
   const report = useRef(onSummaryChange); report.current = onSummaryChange
   const totals = data?.features.reduce((acc, row) => ({
@@ -47,10 +59,6 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
 
   useEffect(() => {
     const request = createMonitoringRequest()
-    const now = new Date()
-    const utcToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-    const to = new Date(utcToday).toISOString().slice(0, 10)
-    const from = new Date(utcToday - (Number(days) - 1) * 86_400_000).toISOString().slice(0, 10)
     const query = new URLSearchParams({ from, to })
     setData(null); setError(''); report.current?.({ status: 'loading' })
     monitoringFetch(`/api/v1/admin/ai-request-metrics/jobs?${query}`, {
@@ -69,7 +77,7 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
       }
     }).catch((reason: unknown) => { if (request.isActive()) { setError(monitoringFailureMessage(reason, '작업 결과를')); report.current?.({ status: 'error' }) } }).finally(request.finish)
     return request.cancel
-  }, [days, revision, monitoringFetch])
+  }, [from, to, revision, monitoringFetch])
 
   return <section className={`${styles.card} min-w-0`} aria-label="작업 결과">
     <div className="flex flex-wrap items-start justify-between gap-4">
@@ -104,6 +112,58 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
           </details>
           </>}
         </>}
+    <ImmediateRequestResults from={from} to={to} onExpired={onExpired} />
+  </section>
+}
+
+const immediateFeatures = [
+  ['AI_SEARCH', '공고 검색'],
+  ['EVIDENCE_QUESTION', '공고 근거 답변'],
+  ['GOV_AGENT', '관리자 에이전트'],
+] as const
+
+function ImmediateRequestResults({ from, to, onExpired }: { from: string; to: string; onExpired: () => void }) {
+  const { monitoringFetch } = useMonitoringDemo()
+  const [data, setData] = useState<RequestResult | null>(null)
+  const [error, setError] = useState('')
+  const [revision, setRevision] = useState(0)
+  const expiry = useRef(onExpired); expiry.current = onExpired
+  useEffect(() => {
+    const request = createMonitoringRequest()
+    const query = new URLSearchParams({ from, to })
+    setData(null); setError('')
+    monitoringFetch(`/api/v1/admin/ai-request-metrics?${query}`, {
+      credentials: 'same-origin', cache: 'no-store', signal: request.signal,
+    }).then(async (response) => {
+      if (response.status === 401 || response.status === 403) { if (request.isActive()) expiry.current(); return }
+      requireMonitoringResponse(response)
+      const parsed = requestResponseSchema.safeParse(await response.json().catch(() => { throw new MonitoringResponseError('invalid') }))
+      if (!parsed.success || parsed.data.from !== from || parsed.data.to !== to) throw new MonitoringResponseError('invalid')
+      if (request.isActive()) setData(parsed.data)
+    }).catch((reason: unknown) => {
+      if (request.isActive()) setError(monitoringFailureMessage(reason, '요청 결과를'))
+    }).finally(request.finish)
+    return request.cancel
+  }, [from, to, revision, monitoringFetch])
+
+  return <section aria-label="공고·에이전트 요청 결과" className="border-t border-line pt-4">
+    <h3 className="m-0 text-base font-bold text-ink">공고·에이전트 요청 결과</h3>
+    <p className="mt-2 text-xs leading-5 text-ink-muted">서버에 기록된 HTTP 응답입니다. 위 저장 작업과 별도로 집계하며 일부 요청은 기록되지 않을 수 있습니다.</p>
+    {error ? <div role="alert" className="mt-3 rounded-xl bg-danger-soft p-4 text-sm text-danger">{error} <button type="button" className="min-h-10 font-bold underline focus-visible:outline-2 focus-visible:outline-danger" onClick={() => setRevision((value) => value + 1)}>요청 결과 다시 조회</button></div>
+      : !data ? <p role="status" className="mt-3 text-sm text-ink-muted">요청 결과를 불러오고 있습니다.</p>
+        : <div className="mt-3 grid gap-3 lg:grid-cols-3">
+          {immediateFeatures.map(([feature, label]) => {
+            const row = data.features.find((item) => item.feature === feature)
+            return <div key={feature} className="min-w-0 rounded-2xl border border-line bg-[#fafbfa] p-4">
+              <h4 className="m-0 text-sm font-bold text-ink">{label}</h4>
+              {!row || row.total === 0 ? <p className="mt-3 mb-0 text-sm text-ink-muted">기록된 요청이 없습니다. 요청이 없었거나 기록되지 않았을 수 있습니다.</p> : <>
+                <p className="mt-3 mb-0 text-sm font-semibold text-ink">기록된 요청 {row.total.toLocaleString('ko-KR')}건</p>
+                <p className="mt-2 mb-0 text-sm text-ink-muted">정상 응답 {row.success.toLocaleString('ko-KR')}건 · 요청 오류 {row.clientErrors.toLocaleString('ko-KR')}건 · 서버 오류 {row.serverErrors.toLocaleString('ko-KR')}건</p>
+                {(row.accepted > 0 || row.other > 0) && <p className="mt-1 mb-0 text-sm text-ink-muted">접수 {row.accepted.toLocaleString('ko-KR')}건 · 그 밖의 응답 {row.other.toLocaleString('ko-KR')}건</p>}
+              </>}
+            </div>
+          })}
+        </div>}
   </section>
 }
 

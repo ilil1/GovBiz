@@ -218,6 +218,33 @@ describe('운영 표본 품질', () => {
     expect((screen.getByRole('button', { name: '사람 검토 저장' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('표본에서 연결된 실행 추적을 새 탭으로 열어 검토 입력을 유지한다', async () => {
+    const traceId = 'a'.repeat(32)
+    const fetch = setup((path) => path === `${base}/${id}` ? json({ ...detail, trace_id: traceId }) : undefined)
+    mount(); await select()
+    fireEvent.change(screen.getByLabelText('검토 근거 · 필수'), { target: { value: '검토 중인 내용' } })
+    const calls = fetch.mock.calls.length
+    const link = screen.getByRole('link', { name: 'AI 실행 추적 확인 ↗' })
+    const target = new URL(link.getAttribute('href')!, 'https://govbiz.test')
+    expect(target.pathname).toBe(`/ops/traces/${traceId}`)
+    expect(Object.fromEntries(target.searchParams)).toEqual({ sample: id, page: '1' })
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(screen.getByLabelText('검토 근거 · 필수')).toHaveProperty('value', '검토 중인 내용')
+    expect(fetch).toHaveBeenCalledTimes(calls)
+  })
+
+  it('추적 ID가 없는 기존 표본은 연결할 수 없음을 표시한다', async () => {
+    setup(); mount(); await select()
+    expect(screen.getByText('이 표본에 연결된 실행 추적 ID가 없습니다. 추적이 수집되지 않았을 수 있습니다.')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'AI 실행 추적 확인 ↗' })).toBeNull()
+  })
+
+  it('올바르지 않은 표본 추적 ID는 상세 응답에서 거부한다', async () => {
+    setup((path) => path === `${base}/${id}` ? json({ ...detail, trace_id: '../other' }) : undefined)
+    await expect(getProductionSample(id)).rejects.toThrow()
+  })
+
   it('모든 항목을 예로 검토하면 근거 없이 저장할 수 있다', async () => {
     const fetch = setup((path, options) => path.endsWith('/review') && options?.method === 'POST'
       ? json({ ...reviewed, review: { ...reviewed.review, note: '' } }) : undefined)

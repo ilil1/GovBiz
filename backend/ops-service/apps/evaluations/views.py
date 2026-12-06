@@ -19,7 +19,7 @@ from .admission import AdmissionUnavailable
 from .budget import BudgetUnavailable
 from .catalog import DATASETS, get_dataset, public_datasets, selection
 from .langfuse_prompts import PromptUnavailable
-from .models import EvaluationRun
+from .models import EvaluationDatasetRevision, EvaluationRun
 from .prefect_client import PrefectUnavailable, read_logs
 from .quality import assess, normalize_fixture_review_comment
 from .rag_material import read_material as read_rag_material
@@ -108,6 +108,13 @@ def api_evaluation_catalog(request):
     try:
         baselines = baseline_choices()
         datasets = public_datasets(include_managed=True)
+        if request.query_params.get("managed_only") == "1":
+            managed_ids = set(
+                EvaluationDatasetRevision.objects.filter(dataset__archived=False).values_list(
+                    "id", flat=True
+                )
+            )
+            datasets = [item for item in datasets if item["id"] in managed_ids]
     except (ResultsUnavailable, OSError, ValueError):
         return Response(
             {

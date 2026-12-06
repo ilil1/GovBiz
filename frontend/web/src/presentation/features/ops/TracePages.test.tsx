@@ -150,6 +150,27 @@ describe('관리자 AI 실행 추적', () => {
     expect(back.searchParams.has('detail_cursor')).toBe(false)
   })
 
+  it('표본에서 이동한 추적은 원래 표본과 조건으로 돌아가는 링크를 제공한다', async () => {
+    const sample = '10000000-0000-4000-8000-000000000001'
+    const fetch = vi.fn().mockResolvedValueOnce(json({ ...detail, next_cursor: 'stage-2' })).mockResolvedValue(json({ ...detail, observations: [child] }))
+    vi.stubGlobal('fetch', fetch)
+    mount(`/ops/traces/${traceId}?${new URLSearchParams({ sample, page: '2', scope: 'support-program-evidence-answer' })}`)
+    await screen.findByRole('region', { name: '실행 단계' })
+    fireEvent.click(screen.getByRole('button', { name: '다음 단계' }))
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('cursor=stage-2'))).toBe(true))
+    expect(screen.getByText('작성 중인 검토 내용은 원래 탭에 유지됩니다. 이 링크는 표본을 다시 불러옵니다.')).toBeTruthy()
+    const back = new URL(screen.getByRole('link', { name: '← 운영 표본 다시 열기' }).getAttribute('href')!, 'https://govbiz.test')
+    expect(back.pathname).toBe('/ops/production-quality')
+    expect(Object.fromEntries(back.searchParams)).toEqual({ sample, page: '2', scope: 'support-program-evidence-answer' })
+  })
+
+  it('잘못된 표본 복귀 경로는 실행 목록으로 돌아간다', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(detail)))
+    mount(`/ops/traces/${traceId}?${new URLSearchParams({ sample: 'https://evil.example', page: '2' })}`)
+    await screen.findByRole('region', { name: '실행 단계' })
+    expect(screen.getByRole('link', { name: '← 조회하던 실행 목록으로' }).getAttribute('href')).toBe('/ops/traces')
+  })
+
   it.each([null, '', '   ', '상위 단계 모델'])('SPAN의 모델(%s) 대신 하위 호출의 모델과 비용을 목록에서 바로 보여준다', async (model) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...page, results: [{ ...listRoot, model, total_cost: 99 }] })))
     mount(`/ops/traces?${new URLSearchParams({ name: 'support-program-search', from_time: from, to_time: to, cursor: 'list-2' })}`)

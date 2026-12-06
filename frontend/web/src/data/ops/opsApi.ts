@@ -43,6 +43,7 @@ const productionQualitySchema = z.object({
 }).refine((value) => value.scope === 'all' || value.results.every((sample) => sample.scope === value.scope))
 const productionDetailFields = {
   material_sha256: z.string().regex(/^[a-f0-9]{64}$/), redacted: z.boolean(),
+  trace_id: z.string().regex(/^[a-f0-9]{32}$/).nullable().default(null),
   trace_url: z.url().refine((value) => /^https?:\/\//.test(value)).nullable(), release: z.string().nullable(),
   review_history: z.array(productionReviewSchema).default([]),
 }
@@ -795,7 +796,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
 }
 
 export const getOpsSession = (signal?: AbortSignal) => request('/session', sessionSchema, { signal })
-export const getEvaluationCatalog = (signal?: AbortSignal) => request('/evaluation-catalog', evaluationCatalogSchema, { signal })
+export const getEvaluationCatalog = (signal?: AbortSignal, managedOnly = false) => request(`/evaluation-catalog${managedOnly ? '?managed_only=1' : ''}`, evaluationCatalogSchema, { signal })
 export const getEvaluationPrompts = (signal?: AbortSignal) => request('/prompts', z.object({ prompts: z.array(promptSchema) }), { signal })
 export const getDefaultEvaluationPrompt = (signal?: AbortSignal) => request('/prompts/default', z.object({ text: z.string().min(1), sha256: z.string().regex(/^[a-f0-9]{64}$/) }), { signal })
 export const createEvaluationPrompt = (name: string, text: string, owner: string) => post('/prompts', { name, text }, promptSchema, false, owner)

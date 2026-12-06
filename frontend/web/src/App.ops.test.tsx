@@ -1572,6 +1572,63 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.queryByRole('button', { name: '접수 다시 확인' })).toBeNull()
   })
 
+  it.each(['CANCELLED', 'RESULT_ERROR'] as const)('%s 상태에서 불필요한 자료 확인 안내를 구분한다', async (status) => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
+      ? Promise.resolve(json({ ...completed, status, can_retry: false, report_url: null, postprocessing: {
+        inputs_ready: false, stage: 'unverified', can_recover: false,
+        blocked_reason: '완료 응답·입력 무결성 또는 원본 평가기 버전의 호환성을 확인할 수 없습니다.',
+        can_reassess: false, reassessment_blocked_reason: '저장된 응답과 재평가 입력을 확인할 수 없습니다.', attempts: [],
+      } })) : original(path, options))
+    open(`/ops/evaluations/${id}`)
+    const overview = within(await screen.findByRole('region', { name: '이번 평가 한눈에 보기' }))
+    const recovery = overview.queryByText('필요한 자료나 설정을 확인하지 못해 결과를 다시 정리할 수 없어요.')
+    const reassessment = overview.queryByText('필요한 자료를 확인하지 못해 다시 평가할 수 없어요.')
+    if (status === 'CANCELLED') {
+      expect(overview.getByText('취소된 평가의 결과는 확인할 수 없습니다.')).toBeTruthy()
+      expect(recovery).toBeNull()
+      expect(reassessment).toBeNull()
+    } else {
+      expect(recovery).toBeTruthy()
+      expect(reassessment).toBeTruthy()
+    }
+  })
+
+  it.each([
+    { status: 'CANCELLED', error_code: 'EVALUATION_CANCELLED', error_message: '평가 실행이 취소됐습니다.', visible: false },
+    { status: 'CANCELLED', error_code: 'EXECUTION_SPEC_MISMATCH', error_message: '평가 설정이 일치하지 않습니다.', visible: true },
+    { status: 'RESULT_ERROR', error_code: 'RESULTS_UNAVAILABLE', error_message: '결과 파일을 확인할 수 없습니다.', visible: true },
+  ] as const)('$status 상태의 $error_code 원인 표시를 구분한다', async ({ status, error_code, error_message, visible }) => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
+      ? Promise.resolve(json({ ...completed, status, error_code, error_message, can_retry: false, report_url: null }))
+      : original(path, options))
+    open(`/ops/evaluations/${id}`)
+    await screen.findByRole('region', { name: '이번 평가 한눈에 보기' })
+    const detail = screen.queryByText('문제 원인과 해결 방법')
+    if (visible) {
+      expect(detail).toBeTruthy()
+      fireEvent.click(detail!)
+      expect(screen.getByText(error_message)).toBeTruthy()
+    } else {
+      expect(detail).toBeNull()
+      expect(screen.queryByText('관리자용 원본 메시지')).toBeNull()
+    }
+  })
+
+  it('취소된 평가에서도 다른 차단 사유는 표시한다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
+      ? Promise.resolve(json({ ...completed, status: 'CANCELLED', can_retry: false, report_url: null, postprocessing: {
+        inputs_ready: false, stage: 'unverified', can_recover: false,
+        blocked_reason: '진행 중인 복구 실행을 먼저 확인하세요.', can_reassess: false,
+        reassessment_blocked_reason: '같은 평가기로 재평가한 기록이 있습니다. 결과 또는 실패 원인을 확인해 주세요.', attempts: [],
+      } })) : original(path, options))
+    open(`/ops/evaluations/${id}`)
+    expect(await screen.findByText('이미 진행 중인 결과 정리를 먼저 확인해 주세요.')).toBeTruthy()
+    expect(screen.getByText('이미 다시 평가한 기록이 있어요. 아래 기록을 확인해 주세요.')).toBeTruthy()
+  })
+
   it('취소 응답 유실을 완료로 표시하지 않고 같은 실행에 재요청할 수 있다', async () => {
     const original = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation(async (path, options) => {
