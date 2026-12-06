@@ -18,7 +18,24 @@ const requestRows = [
   { feature: 'AI_SEARCH', total: 18, success: 15, accepted: 0, clientErrors: 2, serverErrors: 1, other: 0, latencySamples: 18, p50UpperMs: 2500, p95UpperMs: 10000 },
   { feature: 'EVIDENCE_QUESTION', total: 12, success: 11, accepted: 0, clientErrors: 0, serverErrors: 1, other: 0, latencySamples: 12, p50UpperMs: 5000, p95UpperMs: 30000 },
   { feature: 'APPLICATION_DOCUMENT', total: 6, success: 0, accepted: 6, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 6, p50UpperMs: 250, p95UpperMs: 1000 },
-] as const
+  { feature: 'GOV_AGENT', total: 10, success: 8, accepted: 0, clientErrors: 1, serverErrors: 1, other: 0, latencySamples: 10, p50UpperMs: 2500, p95UpperMs: 10000 },
+]
+
+// 날짜에 따라 값이 달라지되 같은 날짜는 어떤 조회 기간에서도 같은 예시를 보여준다.
+function exampleRequestRows(date: string) {
+  const variations = [-7, 1, 7, -2, 3, 9, -4, 4, -1, 6, 12, -3, 5, 2]
+  const ordinal = Date.parse(`${date}T00:00:00Z`) / 86_400_000
+  const index = ((ordinal % variations.length) + variations.length) % variations.length
+  const delta = variations[index]
+  return requestRows.map((row, featureIndex) => {
+    const success = row.success ? Math.max(0, row.success + delta) : 0
+    const accepted = row.accepted ? Math.max(0, row.accepted + Math.trunc(delta / 4)) : 0
+    const clientErrors = row.clientErrors ? (index + featureIndex) % 4 : 0
+    const serverErrors = row.serverErrors ? (index + featureIndex) % 3 : 0
+    const total = success + accepted + clientErrors + serverErrors + row.other
+    return { ...row, total, success, accepted, clientErrors, serverErrors, latencySamples: total }
+  })
+}
 
 function utcDates(from: string, to: string): string[] {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new Error('Invalid example period')
@@ -37,8 +54,13 @@ function exampleResponse(path: string): unknown {
   const to = url.searchParams.get('to') || ''
   if (url.pathname === '/api/v1/admin/ai-request-metrics' || url.pathname === '/api/v1/admin/ai-request-metrics/daily') {
     const days = utcDates(from, to)
-    if (url.pathname.endsWith('/daily')) return { from, to, scope: 'core-http-requests', days: days.map((date) => ({ date, features: requestRows })) }
-    return { from, to, scope: 'core-http-requests', features: requestRows.map((row) => ({ ...row, total: row.total * days.length, success: row.success * days.length, accepted: row.accepted * days.length, clientErrors: row.clientErrors * days.length, serverErrors: row.serverErrors * days.length, latencySamples: row.latencySamples * days.length })) }
+    const daily = days.map((date) => ({ date, features: exampleRequestRows(date) }))
+    if (url.pathname.endsWith('/daily')) return { from, to, scope: 'core-http-requests', days: daily }
+    const features = daily[0].features.map((row, index) => daily.slice(1).reduce((sum, day) => {
+      const next = day.features[index]
+      return { ...sum, total: sum.total + next.total, success: sum.success + next.success, accepted: sum.accepted + next.accepted, clientErrors: sum.clientErrors + next.clientErrors, serverErrors: sum.serverErrors + next.serverErrors, other: sum.other + next.other, latencySamples: sum.latencySamples + next.latencySamples }
+    }, row))
+    return { from, to, scope: 'core-http-requests', features }
   }
   if (url.pathname === '/api/v1/admin/ai-request-metrics/jobs') {
     utcDates(from, to)

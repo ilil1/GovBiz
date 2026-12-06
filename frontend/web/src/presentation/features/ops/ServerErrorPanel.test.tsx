@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { MonitoringDemoProvider } from './MonitoringDemoContext'
+import { MonitoringDetailPage } from './MonitoringDetailPage'
+import { ServerErrorPanel } from './ServerErrorPanel'
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+const row = (feature: string, total: number, serverErrors: number) => ({
+  feature, total, serverErrors, success: total - serverErrors, accepted: 0, clientErrors: 0, other: 0,
+  latencySamples: total, p50UpperMs: 100, p95UpperMs: 200,
+})
+const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
+const date = new Date('2026-12-06T12:00:00Z')
+function setup(rows = [row('AI_SEARCH', 10, 2), row('GOV_AGENT', 4, 0)]) {
+  return vi.fn(async (input: string) => {
+    const url = new URL(input, 'http://localhost')
+    const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+    const scope = 'core-http-requests'
+    return url.pathname.endsWith('/daily')
+      ? json({ from, to, scope, days: rows.length ? [{ date: '2026-12-05', features: rows }] : [] })
+      : json({ from, to, scope, features: rows })
+  })
+}
+function mount() {
+  render(<MemoryRouter><ServerErrorPanel onExpired={vi.fn()} days="7" asOf={date} revision={0} /></MemoryRouter>)
+}
+
+it('서버 오류가 있는 기능만 표시하고 응답 전체를 오류 전용 지연으로 오인하지 않는다', async () => {
+  vi.stubGlobal('fetch', setup()); mount()
+  const section = await screen.findByRole('region', { name: '서버 오류 응답' })
+  await waitFor(() => expect(section.textContent).toContain('서버 오류 2건 · 기록된 요청 14건 중 14.3%'))
+  expect(within(section).getByRole('heading', { name: '공고 검색' })).toBeTruthy()
+  expect(within(section).queryByRole('heading', { name: '관리자 에이전트' })).toBeNull()
+  expect(within(section).queryByText('정상 응답')).toBeNull()
+  expect(within(section).queryByText('접수')).toBeNull()
+  expect(within(section).queryByText(/절반의 요청/)).toBeNull()
+  const daily = await screen.findByRole('region', { name: '날짜별 서버 오류' })
+  expect(within(daily).getByText('2026-12-05').parentElement?.textContent).toContain('서버 오류 2건')
+  expect(within(daily).getByText('2026-12-06').parentElement?.textContent).toContain('요청 기록 없음')
+  expect(within(section).getByRole('link', { name: '전체 요청 통계 보기' }).getAttribute('href')).toBe('/ops/usage/requests')
+})
+
+it.each([
+  [[], '이 기간에 기록된 요청이 없습니다.'],
+  [[row('AI_SEARCH', 0, 0)], '기록된 요청 0건 · 서버 오류 0건'],
+  [[row('AI_SEARCH', 5, 0)], '이 기간에 기록된 서버 오류가 없습니다.'],
+])('기록이 없는 기간과 오류가 0인 기간을 구분한다', async (rows, message) => {
+  vi.stubGlobal('fetch', setup(rows)); mount()
+  expect(await screen.findByText(message, { exact: false })).toBeTruthy()
+})
+
+it('일별 실제 0건은 기록 누락과 다르게 표시한다', async () => {
+  vi.stubGlobal('fetch', setup([row('AI_SEARCH', 0, 0)])); mount()
+  const daily = await screen.findByRole('region', { name: '날짜별 서버 오류' })
+  await waitFor(() => expect(within(daily).getByText('2026-12-05').parentElement?.textContent).toContain('서버 오류 0건 · 기록된 요청 0건'))
+  expect(within(daily).getByText('2026-12-06').parentElement?.textContent).toContain('요청 기록 없음')
+})
+
+it('개요와 날짜별 조회는 독립적으로 실패하고 다시 조회한다', async () => {
+  let summaryFails = true
+  const normal = setup()
+  const fetch = vi.fn(async (input: string) => input.includes('/daily') || !summaryFails ? normal(input) : json({}, 503))
+  vi.stubGlobal('fetch', fetch); mount()
+  expect((await screen.findByRole('alert')).textContent).toContain('서버 오류 현황을')
+  expect(await screen.findByRole('region', { name: '날짜별 서버 오류' })).toBeTruthy()
+  summaryFails = false
+  fireEvent.click(screen.getByRole('button', { name: '서버 오류 다시 조회' }))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(screen.getByRole('heading', { name: '공고 검색' })).toBeTruthy()
+})
+
+it('예시 서버 오류 보기에서는 예시 데이터를 유지하고 네트워크를 사용하지 않는다', async () => {
+  const fetch = vi.fn(); vi.stubGlobal('fetch', fetch)
+  render(<MemoryRouter initialEntries={['/ops/usage/requests?example=1&view=server-errors']}><MonitoringDemoProvider enabled><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MonitoringDemoProvider></MemoryRouter>)
+  expect(screen.getByRole('heading', { level: 1, name: '서버 오류 응답' })).toBeTruthy()
+  expect(await screen.findByText('예시 데이터 · 실제 기록 아님')).toBeTruthy()
+  expect(screen.getByRole('link', { name: '전체 요청 통계 보기' }).getAttribute('href')).toBe('/ops/usage/requests?example=1')
+  expect(fetch).not.toHaveBeenCalled()
+})

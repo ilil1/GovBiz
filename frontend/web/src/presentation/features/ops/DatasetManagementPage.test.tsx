@@ -60,11 +60,11 @@ const showQuestions = () => fireEvent.click(screen.getByRole('button', { name: '
 const showPublish = () => fireEvent.click(screen.getByRole('button', { name: '3. 평가 준비 확인' }))
 const candidateId = '20000000-0000-4000-8000-000000000001'
 const candidate = { id: candidateId, sample_id: '30000000-0000-4000-8000-000000000001', captured_at: at, expires_at: '2026-10-29T09:00:00+09:00', source_document_id: 'BIZINFO:one', question: '누가 신청할 수 있나요?', reference_answer: '창업 3년 이내 기업입니다.', expected_status: 'ANSWERED', chunks: [{ id: 'chunk-1', order: 0, text: '창업 3년 이내 기업을 지원합니다.' }], expected_citation_ids: ['chunk-1'], imported_dataset_id: null }
-const setupCandidates = (options: { rows?: unknown[]; onImport?: (body: Record<string, unknown>) => Response } = {}) => {
+const setupCandidates = (options: { rows?: unknown[]; datasets?: ManagedDataset[]; onImport?: (body: Record<string, unknown>) => Response | Promise<Response> } = {}) => {
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const url = String(input)
     if (url === '/api/v1/ops/session') return json(session)
-    if (url === '/api/v1/ops/datasets') return json({ datasets: [], builtin_count: 10 })
+    if (url === '/api/v1/ops/datasets') return json({ datasets: options.datasets ?? [], builtin_count: 10 })
     if (url === `/api/v1/ops/datasets/${id}`) return json(saved)
     if (url === '/api/v1/ops/datasets/regression-candidates?page=1') return json({ results: options.rows ?? [candidate], page: 1, has_next: false })
     if (url === `/api/v1/ops/datasets/regression-candidates/${candidateId}/import`) return options.onImport?.(JSON.parse(init!.body as string)) ?? json(saved, 201)
@@ -81,9 +81,25 @@ beforeEach(() => { sourceMock.mockImplementation(async (sourceCode, sourceProgra
 afterEach(() => { cleanup(); vi.useRealTimers(); browseMock.mockReset(); sourceMock.mockReset(); vi.unstubAllGlobals() })
 
 describe('운영 회귀 후보 가져오기', () => {
+  it('한 시작 영역에서 직접 만들기와 후보 가져오기를 선택하며 펼칠 때만 후보를 불러온다', async () => {
+    const fetch = setupCandidates(); open()
+    await screen.findByText('아직 직접 만든 자료가 없습니다.')
+    const start = within(screen.getByRole('region', { name: '평가 자료 시작' }))
+    expect(start.getByRole('button', { name: '새 평가 자료 만들기' })).toBeTruthy()
+    const toggle = start.getByRole('button', { name: '운영 회귀 후보에서 가져오기' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(fetch.mock.calls.some(([path]) => String(path).includes('regression-candidates'))).toBe(false)
+    expect(screen.queryByText('공고와 질문을 직접 작성해 평가에 사용할 수 있습니다.')).toBeNull()
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(await screen.findByText(candidate.question)).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('저장한 후보 내용을 확인하고 평가 자료 초안으로 가져온다', async () => {
     const fetch = setupCandidates(); open()
-    await screen.findByText('기본 제공 자료 10개')
+    await screen.findByText('아직 직접 만든 자료가 없습니다.')
     fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
     fireEvent.click(await screen.findByText(candidate.question))
     expect(screen.getByText(candidate.reference_answer)).toBeTruthy()
@@ -98,7 +114,7 @@ describe('운영 회귀 후보 가져오기', () => {
   it('응답을 확인하지 못했을 때 같은 요청 ID로 재확인한다', async () => {
     const bodies: Record<string, unknown>[] = []
     setupCandidates({ onImport: (body) => { bodies.push(body); return bodies.length === 1 ? json({}, 503) : json(saved, 201) } }); open()
-    await screen.findByText('기본 제공 자료 10개')
+    await screen.findByText('아직 직접 만든 자료가 없습니다.')
     fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
     fireEvent.click(await screen.findByText(candidate.question))
     fireEvent.click(screen.getByRole('button', { name: '평가 자료 초안으로 가져오기' }))
@@ -109,9 +125,34 @@ describe('운영 회귀 후보 가져오기', () => {
     expect(bodies[1]).toEqual(bodies[0])
   })
 
+  it('가져오기 결과 확인 전에는 다른 자료로 이동하거나 후보를 닫지 않는다', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const other = { ...candidate, id: '20000000-0000-4000-8000-000000000002', question: '다른 회귀 후보' }
+    setupCandidates({ rows: [candidate, other], datasets: [saved], onImport: (body) => { bodies.push(body); return bodies.length === 1 ? json({}, 503) : json(saved, 201) } }); open()
+    await screen.findByRole('button', { name: '신청 조건 확인' })
+    fireEvent.click(screen.getByRole('button', { name: '운영 회귀 후보에서 가져오기' }))
+    fireEvent.click(await screen.findByText(candidate.question))
+    fireEvent.click(within(screen.getByText(candidate.question).closest('li')!).getByRole('button', { name: '평가 자료 초안으로 가져오기' }))
+    await screen.findByText(/가져오기 결과를 확인할 때까지 다른 작업을 선택할 수 없습니다/)
+    expect(screen.getByRole('button', { name: '새 평가 자료 만들기' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: '운영 회귀 후보에서 가져오기' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: '목록 새로고침' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: '신청 조건 확인' })).toHaveProperty('disabled', true)
+    fireEvent.click(screen.getByText(candidate.question))
+    fireEvent.click(screen.getByText(other.question))
+    expect(screen.getByText(candidate.question).closest('details')?.open).toBe(true)
+    expect(screen.getByText(other.question).closest('details')?.open).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '가져오기 다시 확인' }))
+    await screen.findByRole('heading', { name: '신청 조건 확인 수정' })
+    expect(bodies[1]).toEqual(bodies[0])
+    fireEvent.click(screen.getByRole('button', { name: '자료 목록으로' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '새 평가 자료 만들기' })).toHaveProperty('disabled', false))
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: '평가 자료 만들기' }))
+  })
+
   it('이미 가져온 후보는 기존 초안을 열고 다시 만들지 않는다', async () => {
     const fetch = setupCandidates({ rows: [{ ...candidate, imported_dataset_id: id }] }); open()
-    await screen.findByText('기본 제공 자료 10개')
+    await screen.findByText('아직 직접 만든 자료가 없습니다.')
     fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
     fireEvent.click(await screen.findByText(candidate.question))
     fireEvent.click(screen.getByRole('button', { name: '가져온 평가 자료 열기' }))
@@ -124,7 +165,7 @@ describe('운영 회귀 후보 가져오기', () => {
     const long = { ...candidate, reference_answer: '가'.repeat(1201) }
     const bodies: Record<string, unknown>[] = []
     setupCandidates({ rows: [long], onImport: (body) => { bodies.push(body); return json(saved, 201) } }); open()
-    await screen.findByText('기본 제공 자료 10개')
+    await screen.findByText('아직 직접 만든 자료가 없습니다.')
     fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
     fireEvent.click(await screen.findByText(candidate.question))
     fireEvent.click(screen.getByRole('button', { name: '평가 자료 초안으로 가져오기' }))
@@ -142,7 +183,7 @@ describe('운영 회귀 후보 가져오기', () => {
     const long = { ...candidate, question: '제한을 넘는 답변', reference_answer: '가'.repeat(1200) + '😀' }
     const bodies: Record<string, unknown>[] = []
     setupCandidates({ rows: [short, long], onImport: (body) => { bodies.push(body); return json(saved, 201) } }); open()
-    await screen.findByText('기본 제공 자료 10개')
+    await screen.findByText('아직 직접 만든 자료가 없습니다.')
     fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
     fireEvent.click(await screen.findByText(short.question))
     const shortItem = within(screen.getByText(short.question).closest('li')!)
@@ -159,7 +200,7 @@ describe('운영 회귀 후보 가져오기', () => {
 
   it('보존 기간 만료는 목록 새로고침 안내를 보여준다', async () => {
     setupCandidates({ onImport: () => json({ code: 'REGRESSION_CANDIDATE_NOT_FOUND' }, 404) }); open()
-    await screen.findByText('기본 제공 자료 10개')
+    await screen.findByText('아직 직접 만든 자료가 없습니다.')
     fireEvent.click(screen.getByText('운영 회귀 후보에서 가져오기'))
     fireEvent.click(await screen.findByText(candidate.question))
     fireEvent.click(screen.getByRole('button', { name: '평가 자료 초안으로 가져오기' }))
@@ -176,14 +217,12 @@ describe('관리자 평가 자료 등록', () => {
     vi.stubGlobal('fetch', fetch)
     open()
 
-    expect(screen.getByText('자료를 확인하고 있습니다.')).toBeTruthy()
     expect(screen.getByText('자료 목록을 불러오고 있습니다.')).toBeTruthy()
-    expect(screen.queryByText('기본 제공 자료 0개')).toBeNull()
     expect(screen.queryByText('아직 직접 만든 자료가 없습니다.')).toBeNull()
     expect(screen.getByRole('button', { name: '새 평가 자료 만들기' })).toHaveProperty('disabled', true)
 
     resolveRequest(json({ datasets: [], builtin_count: 10 }))
-    expect(await screen.findByText('기본 제공 자료 10개')).toBeTruthy()
+    expect(await screen.findByText('아직 직접 만든 자료가 없습니다.')).toBeTruthy()
     expect(screen.getByText('아직 직접 만든 자료가 없습니다.')).toBeTruthy()
     expect(writes(fetch)).toHaveLength(0)
   })
@@ -262,13 +301,9 @@ describe('관리자 평가 자료 등록', () => {
     open()
 
     expect(await screen.findByText('자료를 불러오지 못했습니다. 목록 새로고침을 눌러 다시 시도해 주세요.')).toBeTruthy()
-    expect(screen.getByText('자료 개수를 확인할 수 없습니다.')).toBeTruthy()
-    expect(screen.queryByText('기본 제공 자료 0개')).toBeNull()
     expect(screen.queryByText('아직 직접 만든 자료가 없습니다.')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '목록 새로고침' }))
     expect(await screen.findByRole('button', { name: '신청 조건 확인' })).toBeTruthy()
-    expect(screen.getByText('기본 제공 자료 10개')).toBeTruthy()
-    expect(screen.queryByText('자료 개수를 확인할 수 없습니다.')).toBeNull()
     expect(writes(fetch)).toHaveLength(0)
   })
 
@@ -742,11 +777,10 @@ describe('관리자 평가 자료 등록', () => {
     expect(await screen.findByText(/공고 본문을 가져오지 못했습니다/)).toBeTruthy()
   })
 
-  it('기본 자료로 시작할 수 있고 새 자료를 만들 때 실제 입력 예시를 안내한다', async () => {
+  it('새 자료를 만들 때 실제 입력 예시를 안내한다', async () => {
     const fetch = setup(); open()
     await screen.findByText('아직 직접 만든 자료가 없습니다.')
-    expect(screen.getAllByRole('link', { name: '기본 제공 자료로 시작하기' })).toHaveLength(1)
-    expect(screen.getByRole('link', { name: '기본 제공 자료로 시작하기' }).getAttribute('href')).toBe('/ops/evaluations/new')
+    expect(screen.queryByRole('link', { name: '기본 제공 자료로 시작하기' })).toBeNull()
     expect(screen.getAllByRole('button', { name: '새 평가 자료 만들기' })).toHaveLength(1)
     expect(screen.queryByRole('textbox', { name: '자료 이름 · 필수' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '새 평가 자료 만들기' }))
@@ -880,7 +914,7 @@ describe('관리자 평가 자료 등록', () => {
       fireEvent.click(screen.getByRole('button', { name: '새 평가 자료 만들기' }))
       await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '새 자료 작성' })))
       fireEvent.click(screen.getByRole('button', { name: '자료 목록으로' }))
-      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '어떤 자료로 시작할까요?' })))
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '평가 자료 만들기' })))
       expect(writes(fetch)).toHaveLength(0)
     } finally {
       other.remove()
@@ -1357,7 +1391,7 @@ describe('관리자 평가 자료 등록', () => {
     fireEvent.click(screen.getByRole('button', { name: '자료 목록으로' }))
     fireEvent.click(screen.getByRole('button', { name: '입력 버리고 이동' }))
     expect(screen.queryByRole('textbox', { name: '자료 이름 · 필수' })).toBeNull()
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '어떤 자료로 시작할까요?' })))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '평가 자료 만들기' })))
     expect(screen.getByRole('button', { name: '신청 조건 확인' })).toBeTruthy()
     expect(writes(fetch)).toHaveLength(0)
   })

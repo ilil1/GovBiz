@@ -39,6 +39,19 @@ function mount(onExpired = vi.fn(), path = '/ops/dashboard') {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('성능 대시보드', () => {
+  it('통계 기준에서 성능 추이와 차이의 의미를 설명한다', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(data())))
+    mount()
+    const inventory = within(await screen.findByRole('region', { name: '집계 기준' }))
+    fireEvent.click(inventory.getByText('통계에 포함하는 기준'))
+    expect(inventory.getByText('성능 변화 비교 기준')).toBeTruthy()
+    expect(inventory.getByText(/준비된 근거로 답변만 평가하는지, 근거 검색까지 포함하는지/)).toBeTruthy()
+    expect(inventory.getByText(/질문별로 근거를 검색할 때 가져오도록 설정한 결과 수/)).toBeTruthy()
+    expect(inventory.getByText(/이전 80%, 이번 90%라면 10%p 상승/)).toBeTruthy()
+    expect(inventory.getByText(/직전 결과에 같은 지표의 값이 있고 실제로 측정된 사례도 같을 때만/)).toBeTruthy()
+    expect(inventory.getByText(/검색 재현율은 0%가 아니라 미측정/)).toBeTruthy()
+  })
+
   it.each([
     { replay: 0, incomplete: 4, unverifiable: 0, duplicate: 0 },
     { replay: 2, incomplete: 0, unverifiable: 1, duplicate: 3 },

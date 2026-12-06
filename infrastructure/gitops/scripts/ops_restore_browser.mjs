@@ -123,7 +123,9 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
       await page.getByRole('region', { name: '실행 예산 장부' }).getByText('이번 실행은 AI를 새로 호출하지 않았어요.', { exact: false }).waitFor()
       const route = `/api/v1/ops/evaluations/${id}`
       if (responses[route].evaluation_scope === 'fixed-answer-context-only') {
-        await page.getByRole('region', { name: '응답 검토와 기준 지정' }).getByRole('region', { name: '검토 진행 안내' }).waitFor()
+        const review = page.getByRole('region', { name: '응답 검토와 기준 지정' })
+        await review.getByRole('button', { name: /^전체·비교 \(선택\)/ }).click()
+        await review.getByRole('region', { name: '검토 진행 안내' }).waitFor()
       }
       if (responses[route].evaluation_scope === 'source-chunks-retrieval-answer') {
         onStage('RAG_MATERIAL')

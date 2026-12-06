@@ -37,7 +37,7 @@ describe('실사용 화면의 예시 모드', () => {
     render(<MonitoringDemoProvider enabled><Probe /></MonitoringDemoProvider>)
     expect(screen.getByText('예시 데이터')).toBeTruthy()
     fireEvent.click(screen.getByText('요청 조회'))
-    expect(await screen.findByText('36')).toBeTruthy()
+    expect(await screen.findByText('47')).toBeTruthy()
     fireEvent.click(screen.getByText('쓰기 시도'))
     expect(await screen.findByText('쓰기 차단')).toBeTruthy()
     fireEvent.click(screen.getByText('다른 경로'))
@@ -88,6 +88,42 @@ describe('실사용 화면의 예시 모드', () => {
     expect(trace.environment).toBe('production')
     const controller = new AbortController(); controller.abort()
     await expect(request(`/api/v1/admin/ai-request-metrics?${query}`, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('날짜별 예시 요청과 오류가 달라지고 모든 기간 집계와 일치한다', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const captured: { request: typeof globalThis.fetch | null } = { request: null }
+    function Capture() { captured.request = useMonitoringDemo().monitoringFetch; return null }
+    render(<MonitoringDemoProvider enabled><Capture /></MonitoringDemoProvider>)
+    const request = captured.request!
+    const query = 'from=2026-11-01&to=2026-11-14'
+    const daily = await (await request(`/api/v1/admin/ai-request-metrics/daily?${query}`)).json()
+    const summary = await (await request(`/api/v1/admin/ai-request-metrics?${query}`)).json()
+    const singleDay = await (await request('/api/v1/admin/ai-request-metrics/daily?from=2026-11-04&to=2026-11-04')).json()
+    expect(singleDay.days[0]).toEqual(daily.days[3])
+
+    type Row = { feature: string; total: number; success: number; accepted: number; clientErrors: number; serverErrors: number; other: number; latencySamples: number }
+    const counts = daily.days.map((day: { features: Row[] }) => day.features.reduce((sum, row) => sum + row.total, 0))
+    const errors = daily.days.map((day: { features: Row[] }) => day.features.reduce((sum, row) => sum + row.serverErrors, 0))
+    expect((summary.features as Row[]).find((row) => row.feature === 'GOV_AGENT')?.success).toBeGreaterThan(0)
+    expect(new Set(counts).size).toBeGreaterThan(2)
+    expect(new Set(errors).size).toBeGreaterThan(1)
+    for (const day of daily.days as { features: Row[] }[]) {
+      expect(day.features.find((row) => row.feature === 'GOV_AGENT')?.success).toBeGreaterThan(0)
+      for (const row of day.features) {
+        expect(row.total).toBe(row.success + row.accepted + row.clientErrors + row.serverErrors + row.other)
+        expect(row.serverErrors).toBeLessThanOrEqual(row.total)
+        expect(row.latencySamples).toBeLessThanOrEqual(row.total)
+      }
+    }
+    for (const row of summary.features as Row[]) {
+      for (const field of ['total', 'success', 'accepted', 'clientErrors', 'serverErrors', 'other', 'latencySamples'] as const) {
+        const sum = (daily.days as { features: Row[] }[]).reduce((value, day) => value + day.features.find((feature) => feature.feature === row.feature)![field], 0)
+        expect(row[field]).toBe(sum)
+      }
+    }
     expect(fetch).not.toHaveBeenCalled()
   })
 

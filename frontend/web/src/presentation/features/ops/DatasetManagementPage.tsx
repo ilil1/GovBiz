@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useId, useRef, useState, type MouseEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { browseSupportProgramsApi, getSupportProgramSourceDocumentApi, SupportProgramSourceDocumentError } from '../../../data/api/supportProgramCatalogApi'
 import { isOfficialSupportProgramSourceUrl } from '../../../data/models/SupportProgramDto'
@@ -23,7 +23,8 @@ const textAction = 'inline-flex min-h-11 items-center text-sm font-medium text-i
 type Operation = { kind: 'save' | 'publish' | 'archive'; request_id: string; expected_version: number; content: ManagedDatasetContent; archived: boolean }
 type Step = 0 | 1 | 2
 
-function RegressionCandidates({ owner, onExpired, onImported }: { owner: string; onExpired: () => void; onImported: (dataset: ManagedDataset, alreadyImported: boolean) => void }) {
+function RegressionCandidates({ owner, onExpired, onImported, onCreate, createDisabled, onBlockedChange }: { owner: string; onExpired: () => void; onImported: (dataset: ManagedDataset, alreadyImported: boolean) => void; onCreate: () => void; createDisabled: boolean; onBlockedChange: (blocked: boolean) => void }) {
+  const panelId = useId()
   const [opened, setOpened] = useState(false)
   const [page, setPage] = useState(1)
   const [retry, setRetry] = useState(0)
@@ -38,6 +39,7 @@ function RegressionCandidates({ owner, onExpired, onImported }: { owner: string;
   const mounted = useRef(true)
   const expiry = useRef(onExpired); expiry.current = onExpired
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => { onBlockedChange(busy || !!pendingId) }, [busy, pendingId, onBlockedChange])
   useEffect(() => {
     if (!opened) return
     const controller = new AbortController()
@@ -79,16 +81,19 @@ function RegressionCandidates({ owner, onExpired, onImported }: { owner: string;
       }
     } finally { active.current = false; if (mounted.current) setBusy(false) }
   }
-  return <section className={styles.card} aria-label="운영 회귀 후보">
-    <details open={opened} onToggle={(event) => setOpened(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-lg font-bold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-primary">운영 회귀 후보에서 가져오기</summary>
-      <div className="mt-3 grid gap-3 text-sm">
+  return <div className="grid gap-4">
+    <div className="flex flex-wrap items-center gap-3">
+      <button type="button" className={styles.primaryButton} disabled={createDisabled || busy || !!pendingId} onClick={onCreate}>새 평가 자료 만들기</button>
+      <button type="button" className={styles.secondaryButton} aria-expanded={opened} aria-controls={panelId} disabled={busy || !!pendingId} onClick={() => setOpened((value) => !value)}>운영 회귀 후보에서 가져오기</button>
+    </div>
+    {busy && <p role="status" className="text-sm text-ink-muted">가져오기가 끝날 때까지 다른 작업을 선택할 수 없습니다.</p>}
+    {pendingId && !busy && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">가져오기 결과가 확인되지 않았습니다. 가져오기 결과를 확인할 때까지 다른 작업을 선택할 수 없습니다. 같은 후보의 ‘가져오기 다시 확인’을 눌러 주세요.</p>}
+    <div id={panelId} hidden={!opened} className="grid gap-3 border-t border-line pt-4 text-sm">
         <p className="leading-6 text-ink-muted">운영 질문과 답변을 검토하고 평가 자료 초안으로 가져옵니다. 등록하기 전에 개인정보가 남아 있는지 확인해 주세요.</p>
         {loading && <p role="status">회귀 후보를 불러오고 있습니다.</p>}
         {error && <div role="alert" className="grid gap-2 rounded-lg bg-red-50 p-3 text-red-700"><p>{error}</p>{!pendingId && <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={busy} onClick={() => setRetry((value) => value + 1)}>목록 다시 불러오기</button>}</div>}
-        {pendingId && !busy && <p className="rounded-lg bg-amber-50 p-3 text-amber-800">가져오기 결과가 확인되지 않았습니다. 같은 후보의 버튼을 눌러 다시 확인해 주세요.</p>}
         {result && !result.results.length && <p className="text-ink-muted">저장된 회귀 후보가 없습니다.</p>}
-        {result && result.results.length > 0 && <ul className="grid gap-2">{result.results.map((candidate) => <li key={candidate.id} className="rounded-xl border border-line p-4"><details><summary className="cursor-pointer font-semibold">{candidate.question || '질문 내용 없음'}</summary><div className="mt-3 grid gap-3">
+        {result && result.results.length > 0 && <ul className="grid gap-2">{result.results.map((candidate) => <li key={candidate.id} className="rounded-xl border border-line p-4"><details open={pendingId === candidate.id ? true : undefined}><summary aria-disabled={busy || !!pendingId} onClick={(event) => { if (busy || pendingId) event.preventDefault() }} className="cursor-pointer font-semibold aria-disabled:cursor-not-allowed">{candidate.question || '질문 내용 없음'}</summary><div className="mt-3 grid gap-3">
           <p className="text-xs text-ink-muted">수집 {date(candidate.captured_at)} · 보존 기한 {date(candidate.expires_at)}</p>
           <div><h3 className="font-semibold">검토한 비교 답변</h3><p className="mt-1 whitespace-pre-wrap break-words">{candidate.reference_answer}</p></div>
           {!candidate.imported_dataset_id && Array.from(candidate.reference_answer).length > 1200 && <label className="grid gap-2 font-semibold">평가 자료에 사용할 비교 답변 · 1,200자 이내<textarea className={field} rows={5} disabled={busy || !!pendingId} value={editedAnswers[candidate.id] ?? candidate.reference_answer} onChange={(event) => setEditedAnswers((values) => ({ ...values, [candidate.id]: event.target.value }))} /><span className="text-xs font-normal text-ink-muted">원래 답변이 길어 평가 자료에 맞게 직접 수정해 주세요. {Array.from(editedAnswers[candidate.id] ?? candidate.reference_answer).length} / 1,200자</span></label>}
@@ -97,9 +102,8 @@ function RegressionCandidates({ owner, onExpired, onImported }: { owner: string;
           <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={busy || (!!pendingId && pendingId !== candidate.id)} onClick={() => void openDraft(candidate)}>{candidate.imported_dataset_id ? '가져온 평가 자료 열기' : pendingId === candidate.id ? '가져오기 다시 확인' : '평가 자료 초안으로 가져오기'}</button>
         </div></details></li>)}</ul>}
         {result && <div className="flex flex-wrap items-center gap-2"><button type="button" className={styles.secondaryButton} disabled={busy || !!pendingId || page <= 1} onClick={() => setPage((value) => value - 1)}>이전 후보</button><span>{page} 페이지</span><button type="button" className={styles.secondaryButton} disabled={busy || !!pendingId || !result.has_next} onClick={() => setPage((value) => value + 1)}>다음 후보</button></div>}
-      </div>
-    </details>
-  </section>
+    </div>
+  </div>
 }
 
 
@@ -268,13 +272,13 @@ function checksForPublish(content: ManagedDatasetContent): PublicationCheck[] {
 
 export function DatasetManagementPage({ owner, onExpired }: { owner: string; onExpired: () => void }) {
   const [datasets, setDatasets] = useState<ManagedDataset[]>([])
-  const [builtinCount, setBuiltinCount] = useState(0)
   const [selected, setSelected] = useState<ManagedDataset | null>(null)
   const [draft, setDraft] = useState(emptyContent)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [candidateBlocked, setCandidateBlocked] = useState(false)
   const [conflict, setConflict] = useState(false)
   const [pending, setPending] = useState<Operation | null>(null)
   const [confirmPublish, setConfirmPublish] = useState(false)
@@ -311,7 +315,7 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
     setLoading(true)
     getManagedDatasets(controller.signal).then((data) => {
       if (controller.signal.aborted) return
-      setDatasets(data.datasets); setBuiltinCount(data.builtin_count)
+      setDatasets(data.datasets)
       if (selectedId.current) {
         const current = data.datasets.find((item) => item.id === selectedId.current) ?? null
         setSelected(current); setDraft(current?.content ?? emptyContent())
@@ -325,7 +329,7 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
     return () => controller.abort()
   }, [reloadKey])
   const choose = (target: ManagedDataset | 'new' | 'reload' | 'list') => {
-    if (busy) return
+    if (busy || candidateBlocked) return
     if (dirty || pending) { setNavigation(target); return }
     navigate(target)
   }
@@ -413,23 +417,12 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
       {navigation && <section aria-label="작성 내용 이동 확인" className="grid gap-3 rounded-xl bg-amber-50 p-4 text-sm"><p>저장하지 않은 입력과 확인 중인 요청을 이 화면에서 지우고 이동할까요? 서버에 저장된 자료는 유지됩니다.</p><div className="flex flex-wrap gap-2"><button className={styles.secondaryButton} onClick={() => setNavigation(null)}>계속 작성</button><button className={styles.secondaryButton} onClick={() => navigate(navigation)}>입력 버리고 이동</button></div></section>}
       {!editorOpen && <>
       <section className={styles.card} aria-label="평가 자료 시작">
-        <h2 ref={listHeading} tabIndex={-1} className={`${styles.cardTitle} focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-primary`}>어떤 자료로 시작할까요?</h2>
-        <div className="grid gap-3 md:grid-cols-2">
-          <div className="flex min-w-0 flex-col items-start gap-3 rounded-xl bg-surface-muted p-4 sm:p-5">
-            <div className="min-w-0"><h3 className="text-base font-bold text-ink">기본 제공 자료</h3><p className="mt-1 text-sm leading-6 text-ink-muted">준비된 자료를 골라 평가할 수 있습니다.</p></div>
-            <p className="text-xs text-ink-muted">{loading ? '자료를 확인하고 있습니다.' : error ? '자료 개수를 확인할 수 없습니다.' : `기본 제공 자료 ${builtinCount}개`}</p>
-            <Link className={`${styles.secondaryButton} mt-auto`} to="/ops/evaluations/new" onClick={guardEvaluationNavigation}>기본 제공 자료로 시작하기</Link>
-          </div>
-          <div className="flex min-w-0 flex-col items-start gap-3 rounded-xl border border-[#b4ddc7] bg-brand-soft p-4 sm:p-5">
-            <div className="min-w-0"><h3 className="text-base font-bold text-ink">직접 자료 만들기</h3><p className="mt-1 text-sm leading-6 text-ink-muted">공고와 질문을 직접 작성합니다.</p></div>
-            <button type="button" className={`${styles.primaryButton} mt-auto`} disabled={busy || loading} onClick={() => choose('new')}>새 평가 자료 만들기</button>
-          </div>
-        </div>
+        <h2 ref={listHeading} tabIndex={-1} className={`${styles.cardTitle} focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-primary`}>평가 자료 만들기</h2>
+        <RegressionCandidates owner={owner} onExpired={onExpired} onCreate={() => choose('new')} createDisabled={busy || loading} onBlockedChange={setCandidateBlocked} onImported={(value, alreadyImported) => { setCandidateBlocked(false); setDatasets((values) => [value, ...values.filter((item) => item.id !== value.id)]); navigate(value); setNotice(alreadyImported ? '기존 평가 자료를 열었습니다.' : '회귀 후보를 평가 자료 초안으로 가져왔습니다. 내용을 확인한 뒤 등록해 주세요.') }} />
       </section>
-      <RegressionCandidates owner={owner} onExpired={onExpired} onImported={(value, alreadyImported) => { setDatasets((values) => [value, ...values.filter((item) => item.id !== value.id)]); navigate(value); setNotice(alreadyImported ? '기존 평가 자료를 열었습니다.' : '회귀 후보를 평가 자료 초안으로 가져왔습니다. 내용을 확인한 뒤 등록해 주세요.') }} />
-      <section className={styles.card} aria-label="내가 만든 자료 목록">
-        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className={styles.cardTitle}>내가 만든 자료{!loading && !error ? ` · ${datasets.length}개` : ''}</h2><button type="button" className={textAction} disabled={busy || loading} onClick={() => choose('reload')}>목록 새로고침</button></div>
-        {loading ? <p role="status">자료 목록을 불러오고 있습니다.</p> : error ? <p className="text-sm text-ink-muted">자료를 불러오지 못했습니다. 목록 새로고침을 눌러 다시 시도해 주세요.</p> : !datasets.length ? <p className="text-sm text-ink-muted">아직 직접 만든 자료가 없습니다.</p> : <ul className="grid gap-2">{datasets.map((item) => <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3"><div className="min-w-0"><button className="break-words text-left font-semibold text-brand-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary" disabled={busy} onClick={() => choose(item)}>{item.content.title || '이름 없는 초안'}</button><p className="mt-1 text-xs leading-5 text-ink-muted">초안 버전 {item.version} · 질문 {item.content.cases.length}개 · 게시 {item.revisions.length}개 · 수정 {date(item.updated_at)}</p></div><span className={workspaceTagClassName(item.archived ? 'info' : item.revisions.length ? 'ok' : 'info')}>{item.archived ? '보관됨' : item.revisions.length ? '게시 버전 있음' : '초안'}</span></li>)}</ul>}
+      <section className={styles.card} aria-label="자료 리스트">
+        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className={styles.cardTitle}>자료 리스트{!loading && !error ? ` · ${datasets.length}개` : ''}</h2><button type="button" className={textAction} disabled={busy || loading || candidateBlocked} onClick={() => choose('reload')}>목록 새로고침</button></div>
+        {loading ? <p role="status">자료 목록을 불러오고 있습니다.</p> : error ? <p className="text-sm text-ink-muted">자료를 불러오지 못했습니다. 목록 새로고침을 눌러 다시 시도해 주세요.</p> : !datasets.length ? <p className="text-sm text-ink-muted">아직 직접 만든 자료가 없습니다.</p> : <ul className="grid gap-2">{datasets.map((item) => <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3"><div className="min-w-0"><button className="break-words text-left font-semibold text-brand-primary underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary" disabled={busy || candidateBlocked} onClick={() => choose(item)}>{item.content.title || '이름 없는 초안'}</button><p className="mt-1 text-xs leading-5 text-ink-muted">초안 버전 {item.version} · 질문 {item.content.cases.length}개 · 게시 {item.revisions.length}개 · 수정 {date(item.updated_at)}</p></div><span className={workspaceTagClassName(item.archived ? 'info' : item.revisions.length ? 'ok' : 'info')}>{item.archived ? '보관됨' : item.revisions.length ? '게시 버전 있음' : '초안'}</span></li>)}</ul>}
       </section>
       </>}
       {editorOpen && <section className={styles.card} aria-label="평가 자료 작성">

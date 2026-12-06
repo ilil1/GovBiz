@@ -668,10 +668,31 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.getByRole('region', { name: '날짜별 요청 추세' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'AI 기능 HTTP 요청 집계' })).toBeNull()
     fireEvent.click(requests)
-    expect(await screen.findByRole('heading', { level: 1, name: '요청과 서버 오류' })).toBeTruthy()
-    expect(await screen.findByRole('region', { name: 'AI 기능 HTTP 요청 집계' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { level: 1, name: '서버 오류 응답' })).toBeTruthy()
+    expect(await screen.findByRole('region', { name: '서버 오류 응답' })).toBeTruthy()
     fireEvent.click(within(screen.getByRole('navigation', { name: '상위 화면' })).getByRole('link', { name: '실사용 모니터링' }))
     expect(await screen.findByRole('region', { name: '주요 모니터링 수치' })).toBeTruthy()
+  })
+
+  it('요청 통계 보기에서 정상 응답과 오류를 함께 확인한다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((path, options) => {
+      if (path.includes('/api/v1/admin/ai-request-metrics?')) {
+        const query = new URL(path, 'http://localhost').searchParams
+        return Promise.resolve(json({ from: query.get('from'), to: query.get('to'), scope: 'core-http-requests', features: [{ feature: 'AI_SEARCH', total: 10, success: 5, accepted: 1, clientErrors: 2, serverErrors: 1, other: 1, latencySamples: 9, p50UpperMs: 1000, p95UpperMs: 5000 }] }))
+      }
+      return original(path, options)
+    })
+    open('/ops/usage')
+    const overview = await screen.findByRole('region', { name: '주요 모니터링 수치' })
+    fireEvent.click(within(overview).getByRole('link', { name: /오늘의 요청 현황/ }))
+    expect(await screen.findByRole('heading', { level: 1, name: '요청 통계' })).toBeTruthy()
+    const summary = within(await screen.findByLabelText('요청 요약'))
+    expect(summary.getByText('정상 응답').parentElement?.textContent).toContain('5건')
+    expect(summary.getByText('요청 오류 (4xx)').parentElement?.textContent).toContain('2건')
+    expect(summary.getByText('서버 오류 (5xx)').parentElement?.textContent).toContain('1건')
+    expect(summary.getByText('작업 접수').parentElement?.textContent).toContain('1건')
+    expect(summary.getByText('그 밖의 응답').parentElement?.textContent).toContain('1건')
   })
 
   it('실사용 요약에서 조회 실패를 확인하고 상세에서 재시도한다', async () => {
@@ -684,11 +705,11 @@ describe('React LLMOps 운영 화면', () => {
     const errors = within(overview).getByRole('link', { name: /서버 오류 응답/ })
     await waitFor(() => expect(errors.textContent).toContain('조회 실패'))
     fireEvent.click(errors)
-    const requests = await screen.findByRole('region', { name: 'AI 기능 HTTP 요청 집계' })
-    expect((await within(requests).findByRole('alert')).textContent).toContain('서버 상태')
+    const serverErrors = await screen.findByRole('region', { name: '서버 오류 응답' })
+    expect((await within(serverErrors).findByRole('alert')).textContent).toContain('서버 상태')
     failed = false
-    fireEvent.click(within(requests).getByRole('button', { name: '다시 조회' }))
-    expect(await within(requests).findByText('이 기간에 저장된 요청 기록이 없습니다.')).toBeTruthy()
+    fireEvent.click(within(serverErrors).getByRole('button', { name: '서버 오류 다시 조회' }))
+    expect(await within(serverErrors).findByText(/이 기간에 기록된 요청이 없습니다/)).toBeTruthy()
   })
 
   it('실사용 비용 상세에서 Core 사용량, 기간 조회와 회원 상세를 확인한다', async () => {
@@ -726,7 +747,7 @@ describe('React LLMOps 운영 화면', () => {
   })
 
   it.each([
-    ['requests', '요청과 서버 오류'], ['jobs', '작업 결과'], ['models', '모델 실행'],
+    ['requests', '요청 통계'], ['jobs', '완료된 작업과 정상 응답'], ['models', '모델 실행'],
     ['traces', '추적 수집과 연결'], ['costs', '사용량과 비용'],
   ])('모니터링 상세 %s 주소로 직접 진입하고 전체 현황으로 돌아간다', async (section, title) => {
     open(`/ops/usage/${section}`)

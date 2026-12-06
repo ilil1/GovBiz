@@ -94,14 +94,24 @@ export function PerformanceDashboard({ onExpired }: { onExpired: () => void }) {
             <summary className="cursor-pointer py-2 font-medium text-ink focus-visible:outline-2 focus-visible:outline-brand-primary">통계에 포함하는 기준</summary>
             <div className="mt-2 space-y-2 text-xs leading-6 text-ink-muted">
               <p>새 모델 실행의 완료 결과와 그 실행의 후처리 복구 결과를 사용합니다. 서로 다른 실행은 답변이 같아도 각각 집계합니다. 같은 실행을 같은 조건으로 여러 번 정리한 경우에는 한 번만 집계하며 복구는 원본 실행 시각을 사용합니다.</p>
-              <p>실측에서 제외한 기록</p>
+              <p className="font-semibold text-ink">실측에서 제외한 기록</p>
               <ul className="list-disc space-y-2 pl-5">
                 <li><strong>저장 응답 재평가 {data.excluded.replay}건</strong>: 이전에 저장한 답변을 다시 평가하려는 기록은 새 AI 실행이 아니므로 제외합니다.{data.excluded.replay === 0 && ' 현재 해당 기록은 없습니다.'}</li>
                 <li><strong>미완료 {data.excluded.incomplete}건</strong>: 재평가를 제외한 평가 중 완료 상태가 아니어서 성능 지표에 넣지 않은 기록입니다. 진행 중인 평가뿐 아니라 실패하거나 취소된 평가도 여기에 포함될 수 있습니다.{data.excluded.incomplete === 0 && ' 현재 해당 기록은 없습니다.'}</li>
                 <li><strong>실측 근거 확인 불가 {data.excluded.unverifiable}건</strong>: 새로 실행한 평가인지 또는 비교에 필요한 정보가 충분한지 확인할 수 없는 기록입니다.{data.excluded.unverifiable === 0 && ' 현재 해당 기록은 없습니다.'}</li>
                 <li><strong>같은 실행 중복 {data.excluded.duplicate}건</strong>: 같은 실행의 결과를 같은 조건으로 다시 정리하거나 복구해 중복 집계에서 제외한 기록입니다.{data.excluded.duplicate === 0 && ' 현재 해당 기록은 없습니다.'}</li>
               </ul>
-              <p>자료·사례·모델·채점 버전·검색 K가 같을 때만 추이를 묶습니다. %p 차이는 측정 사례도 같은 이전 결과에 한해 표시합니다. 미측정 값은 0으로 환산하지 않습니다.</p>
+              <p className="font-semibold text-ink">성능 변화 비교 기준</p>
+              <p>질문이나 채점 기준이 달라지면 점수가 달라진 이유를 구분하기 어려워, 다음 조건이 같은 평가끼리 추이를 보여줍니다.</p>
+              <ul className="list-disc space-y-1 pl-5">
+                <li><strong>자료·사례</strong>: 평가에 사용한 자료와 그 내용, 질문</li>
+                <li><strong>모델</strong>: 평가한 AI 모델</li>
+                <li><strong>평가 범위</strong>: 준비된 근거로 답변만 평가하는지, 근거 검색까지 포함하는지</li>
+                <li><strong>채점 버전</strong>: 결과를 채점하는 기준과 방식</li>
+                <li><strong>검색 K</strong>: 질문별로 근거를 검색할 때 가져오도록 설정한 결과 수</li>
+              </ul>
+              <p><strong>%p 차이</strong>는 두 비율을 직접 뺀 값입니다. 예를 들어 이전 80%, 이번 90%라면 10%p 상승입니다. 직전 결과에 같은 지표의 값이 있고 실제로 측정된 사례도 같을 때만 표시합니다.</p>
+              <p>측정하지 않은 지표는 0점으로 취급하지 않습니다. 예를 들어 검색 단계가 없는 평가의 검색 재현율은 0%가 아니라 미측정으로 표시합니다.</p>
               {selected && <p className="break-all">자료 해시: {selected.fixture_sha256}<br />채점 버전: {selected.evaluator_version}</p>}
             </div>
           </details>
@@ -134,7 +144,6 @@ export function PerformanceDashboard({ onExpired }: { onExpired: () => void }) {
           <section className={styles.card} aria-label="실측 이력">
             <div className="flex flex-wrap items-center justify-between gap-2"><h2 className={styles.cardTitle}>실측 이력</h2><span className="text-xs text-ink-muted">같은 자료·사례·채점 버전 · 최근 순</span></div>
             <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm"><caption className="sr-only">선택한 조건의 실측별 지표와 상세 평가 링크</caption><thead className="border-b border-line text-xs text-ink-muted"><tr>{['측정 시각 (서울)', '상태 일치', '근거 인용', '근거 검색', '프롬프트', '결과'].map((label) => <th key={label} scope="col" className="px-2 py-3 font-medium">{label}</th>)}</tr></thead><tbody>{points.slice().reverse().map((point) => <tr key={point.run_id} className="border-b border-line last:border-0"><th scope="row" className="px-2 py-4 font-normal">{date(point.measured_at)}{point.mode === 'recovery' && <span className="mt-1 block text-xs text-ink-muted">후처리 복구</span>}</th>{metrics.map((metric) => <td key={metric.key} className="px-2 py-4 tabular-nums">{percent(point.values[metric.key])}</td>)}<td className="px-2 py-4 font-mono text-xs">{point.prompt_sha256?.slice(0, 7) ?? '미확인'}</td><td className="px-2 py-4"><Link className="font-medium text-brand-primary underline underline-offset-4" to={runPath(point)} aria-label={`${date(point.measured_at)} 평가 상세`}>상세 보기</Link></td></tr>)}</tbody></table></div>
-            <p className="mt-4 text-xs text-ink-muted">최근 답변당 평균 토큰: 입력 {latest.values.input_tokens?.toLocaleString('ko-KR', { maximumFractionDigits: 0 }) ?? '미측정'} · 출력 {latest.values.output_tokens?.toLocaleString('ko-KR', { maximumFractionDigits: 0 }) ?? '미측정'}. 비용·예산은 <Link to="/ops/budget" className="text-brand-primary underline">예산 관리</Link>에서 확인하세요.</p>
           </section>
         </> : <section className={`${styles.card} py-10 text-center`} aria-label="실측 없음"><h2 className={styles.cardTitle}>이 조건의 실측 결과가 없습니다</h2>{!measuredModels.has(model) && <p className="mt-3 font-semibold text-ink">{model} · 미측정</p>}<p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-ink-muted">측정 모델·자료·기간을 바꾸거나 평가 이력을 확인하세요. 저장 응답 재평가는 새 모델 측정으로 집계하지 않습니다.</p><Link to="/ops/evaluations" className={`${styles.secondaryButton} mt-5`}>평가 이력 확인</Link></section>}
       </>}

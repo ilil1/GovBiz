@@ -142,7 +142,7 @@ describe('관리자 누적 한도 변경', () => {
       remaining: { calls: 1, input_tokens: 95142, output_tokens: 5855 },
     }
     const fetch = vi.fn(async (url: string, options?: RequestInit) => {
-      if (url.endsWith('/evaluation-catalog')) return json(catalog)
+      if (url.endsWith('/evaluation-catalog?managed_only=1')) return json(catalog)
       if (url.includes('/evaluations/live-readiness?')) return json({ ...readiness, required: { calls: 3, input_tokens: 98304, output_tokens: 6000 } })
       if (url.endsWith('/budget')) return json({ ...data, as_of: at })
       if (url.endsWith('/session')) return json(session)
@@ -173,7 +173,7 @@ describe('관리자 누적 한도 변경', () => {
       remaining: { calls: 80, input_tokens: 800, output_tokens: 100 },
     }
     const fetch = vi.fn(async (url: string, options?: RequestInit) => {
-      if (url.endsWith('/evaluation-catalog')) return json(catalog)
+      if (url.endsWith('/evaluation-catalog?managed_only=1')) return json(catalog)
       if (url.includes('/evaluations/live-readiness?')) return json(readiness)
       if (url.endsWith('/budget')) return json({ ...data, as_of: at })
       if (url.endsWith('/session')) return json(session)
@@ -217,7 +217,7 @@ describe('관리자 누적 한도 변경', () => {
     }
     let checks = 0
     const fetch = vi.fn(async (url: string, options?: RequestInit) => {
-      if (url.endsWith('/evaluation-catalog')) return json(catalog)
+      if (url.endsWith('/evaluation-catalog?managed_only=1')) return json(catalog)
       if (url.includes('/evaluations/live-readiness?')) return json(readiness)
       if (url.endsWith('/budget')) {
         checks += 1
@@ -263,7 +263,7 @@ describe('관리자 누적 한도 변경', () => {
     }
     const writes: BudgetLimitsInput[] = []
     const fetch = vi.fn(async (url: string, options?: RequestInit) => {
-      if (url.endsWith('/evaluation-catalog')) return json(catalog)
+      if (url.endsWith('/evaluation-catalog?managed_only=1')) return json(catalog)
       if (url.includes('/evaluations/live-readiness?')) return json(readiness)
       if (url.endsWith('/budget')) return json({ ...data, as_of: at })
       if (url.endsWith('/session')) return json(session)
@@ -294,7 +294,7 @@ describe('관리자 누적 한도 변경', () => {
       remaining: { calls: 1, input_tokens: null, output_tokens: 20 },
     }
     const fetch = vi.fn(async (url: string, options?: RequestInit) => {
-      if (url.endsWith('/evaluation-catalog')) return json(catalog)
+      if (url.endsWith('/evaluation-catalog?managed_only=1')) return json(catalog)
       if (url.includes('/evaluations/live-readiness?')) return json(readiness)
       if (url.endsWith('/budget')) return json({ ...data, as_of: at })
       if (url.endsWith('/session')) return json(session)
@@ -485,7 +485,7 @@ describe('관리자 누적 한도 변경', () => {
   })
 
   it('사유를 입력하지 않아도 검토 후 자동 생성 사유를 명시해 저장한다', async () => {
-    const fetch = vi.fn(async (url: string, options?: RequestInit) => json(url.endsWith('/evaluation-catalog') ? catalog : url.endsWith('/session') ? session : success(JSON.parse(options!.body as string))))
+    const fetch = vi.fn(async (url: string, options?: RequestInit) => json(url.endsWith('/evaluation-catalog?managed_only=1') ? catalog : url.endsWith('/session') ? session : success(JSON.parse(options!.body as string))))
     vi.stubGlobal('fetch', fetch)
     const { onSaved } = mount()
     fireEvent.click(screen.getByRole('button', { name: '전체 한도 설정하기' }))
@@ -598,7 +598,7 @@ describe('관리자 누적 한도 변경', () => {
     expect(screen.getByText('출력: 미설정 → 0토큰')).toBeTruthy()
     expect(screen.getByText('입력: 미설정 → 미설정')).toBeTruthy()
     expect(onSaved).not.toHaveBeenCalled()
-    expect(fetch.mock.calls.every(([url, options]) => url.endsWith('/evaluation-catalog') && (!options?.method || options.method === 'GET'))).toBe(true)
+    expect(fetch.mock.calls.every(([url, options]) => url.endsWith('/evaluation-catalog?managed_only=1') && (!options?.method || options.method === 'GET'))).toBe(true)
   })
 
   it('과거 입력 사용량을 모르면 호출·출력만 계산하고 입력은 비운다', async () => {
@@ -693,7 +693,7 @@ describe('관리자 누적 한도 변경', () => {
     expect(screen.getByText('변경 이유 직접 적기 (선택)')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('AI 요청 허용 횟수'), { target: { value: '26' } })
     fireEvent.click(screen.getByRole('button', { name: '닫기' }))
-    expect(fetch.mock.calls.every(([url, options]) => url.endsWith('/evaluation-catalog') && (!options?.method || options.method === 'GET'))).toBe(true)
+    expect(fetch.mock.calls.every(([url, options]) => url.endsWith('/evaluation-catalog?managed_only=1') && (!options?.method || options.method === 'GET'))).toBe(true)
     expect(onSaved).not.toHaveBeenCalled()
   })
 
@@ -709,7 +709,7 @@ describe('관리자 누적 한도 변경', () => {
     expect(screen.getByLabelText('AI 요청 허용 횟수')).toHaveProperty('value', '7')
     expect(screen.getByLabelText('AI 답변 허용량 (출력 토큰)')).toHaveProperty('value', '776')
     expect(screen.getByLabelText('한도 변경 사유')).toHaveProperty('value', ' 검토한 과거 사용량 한도 ')
-    expect(fetch.mock.calls.every(([url, options]) => url.endsWith('/evaluation-catalog') && (!options?.method || options.method === 'GET'))).toBe(true)
+    expect(fetch.mock.calls.every(([url, options]) => url.endsWith('/evaluation-catalog?managed_only=1') && (!options?.method || options.method === 'GET'))).toBe(true)
     expect(onSaved).not.toHaveBeenCalled()
   })
 
@@ -723,12 +723,12 @@ describe('관리자 누적 한도 변경', () => {
   })
 
   it('변경 내용을 확인한 후에만 세션·CSRF와 한도 버전을 보내고 입력 미설정은 null로 보낸다', async () => {
-    const fetch = vi.fn(async (url: string, options?: RequestInit) => json(url.endsWith('/evaluation-catalog') ? catalog : url.endsWith('/session') ? session : success(JSON.parse(options!.body as string))))
+    const fetch = vi.fn(async (url: string, options?: RequestInit) => json(url.endsWith('/evaluation-catalog?managed_only=1') ? catalog : url.endsWith('/session') ? session : success(JSON.parse(options!.body as string))))
     vi.stubGlobal('fetch', fetch)
     const { onSaved } = mount()
     fill()
     fireEvent.click(screen.getByRole('button', { name: '입력 내용 확인' }))
-    expect(fetch.mock.calls.every(([url, options]) => url.endsWith('/evaluation-catalog') && (!options?.method || options.method === 'GET'))).toBe(true)
+    expect(fetch.mock.calls.every(([url, options]) => url.endsWith('/evaluation-catalog?managed_only=1') && (!options?.method || options.method === 'GET'))).toBe(true)
     expect(screen.getByText('호출: 미설정 → 7회')).toBeTruthy()
     expect(screen.getByText('입력: 미설정 → 미설정')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '확인한 한도 저장' }))
@@ -742,7 +742,7 @@ describe('관리자 누적 한도 변경', () => {
   it('응답 유실 후 재시도는 같은 요청 ID와 조회 버전을 유지한다', async () => {
     const writes: BudgetLimitsInput[] = []
     vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
-      if (url.endsWith('/evaluation-catalog')) return json(catalog)
+      if (url.endsWith('/evaluation-catalog?managed_only=1')) return json(catalog)
       if (url.endsWith('/session')) return json(session)
       const data = JSON.parse(options!.body as string) as BudgetLimitsInput
       writes.push(data)
@@ -762,7 +762,7 @@ describe('관리자 누적 한도 변경', () => {
   })
 
   it('다른 관리자가 먼저 수정한 한도는 자동으로 덮어쓰지 않고 재검토를 안내한다', async () => {
-    const fetch = vi.fn(async (url: string) => url.endsWith('/evaluation-catalog') ? json(catalog) : url.endsWith('/session') ? json(session) : json({ code: 'BUDGET_CHANGE_CONFLICT', detail: '최신 한도를 조회하고 다시 검토하세요.' }, 409))
+    const fetch = vi.fn(async (url: string) => url.endsWith('/evaluation-catalog?managed_only=1') ? json(catalog) : url.endsWith('/session') ? json(session) : json({ code: 'BUDGET_CHANGE_CONFLICT', detail: '최신 한도를 조회하고 다시 검토하세요.' }, 409))
     vi.stubGlobal('fetch', fetch)
     const { onSaved } = mount()
     fill(); fireEvent.click(screen.getByRole('button', { name: '입력 내용 확인' }))
@@ -773,14 +773,14 @@ describe('관리자 누적 한도 변경', () => {
   })
 
   it.each([null, { id: 'core:82', username: '다른 관리자' }])('검토 도중 세션 소유자가 변경되면 저장하지 않는다: %j', async (user) => {
-    const fetch = vi.fn(async (url: string) => url.endsWith('/evaluation-catalog') ? json(catalog) : json({ ...session, user }))
+    const fetch = vi.fn(async (url: string) => url.endsWith('/evaluation-catalog?managed_only=1') ? json(catalog) : json({ ...session, user }))
     vi.stubGlobal('fetch', fetch)
     const { onSaved, onExpired } = mount()
     fill(); fireEvent.click(screen.getByRole('button', { name: '입력 내용 확인' }))
     fireEvent.click(screen.getByRole('button', { name: '확인한 한도 저장' }))
     await waitFor(() => expect(onExpired).toHaveBeenCalledTimes(1))
     expect(onSaved).not.toHaveBeenCalled()
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/v1/ops/evaluation-catalog', '/api/v1/ops/session'])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/v1/ops/evaluation-catalog?managed_only=1', '/api/v1/ops/session'])
   })
 
   it.each(['-1', '1.2', '9007199254740992'])('잘못된 정수 한도 %s는 저장 확인으로 진행하지 않는다', (calls) => {

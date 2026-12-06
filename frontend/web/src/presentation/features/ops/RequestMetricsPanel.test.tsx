@@ -24,11 +24,16 @@ describe('AI 기능 HTTP 요청 집계', () => {
     const report = vi.fn()
     render(<RequestMetricsPanel onExpired={vi.fn()} onSummaryChange={report} />)
     await screen.findByLabelText('요청 요약')
+    const summary = within(screen.getByLabelText('요청 요약'))
+    for (const [label, value] of [['기록된 요청', '10건'], ['정상 응답', '5건'], ['작업 접수', '1건'], ['요청 오류 (4xx)', '2건'], ['서버 오류 (5xx)', '1건'], ['그 밖의 응답', '1건']] as const) {
+      expect(summary.getByText(label).parentElement?.textContent).toContain(value)
+    }
+    expect(summary.getByText('서버의 정상 응답 · 202 제외')).toBeTruthy()
     const detail = screen.getByText('기능별 요청과 응답 시간 보기')
     expect(detail.closest('details')?.open).toBe(false)
     fireEvent.click(detail)
     expect(await screen.findByText('기록된 요청 10건')).toBeTruthy()
-    const help = screen.getByRole('button', { name: '요청 현황 도움말' })
+    const help = screen.getByRole('button', { name: '요청 통계 도움말' })
     expect(help.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText(/Core 도착 전의 실패/)).toBeNull()
     fireEvent.click(help)
@@ -114,6 +119,9 @@ describe('AI 기능 HTTP 요청 집계', () => {
     fireEvent.click(screen.getByText('날짜별 요청 기록 보기'))
     const table = await screen.findByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
     expect(within(table).getByText('10건')).toBeTruthy()
+    expect(within(table).getByRole('columnheader', { name: '정상 응답' })).toBeTruthy()
+    const searchRow = within(table).getByText('공고 검색').closest('tr')!
+    expect(within(searchRow).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['공고 검색', '10건', '5건', '1건', '2건', '1건', '1건', '120초 초과'])
     expect(within(table).getAllByText('기록 없음')).toHaveLength(6)
     const chart = screen.getByRole('region', { name: '날짜별 요청 추세' })
     expect(chart.textContent).toContain('요청 15건 · 서버 오류 2건')

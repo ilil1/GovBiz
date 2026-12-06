@@ -166,7 +166,7 @@ function CostSections({ vm, compact, standalone }: { vm: ViewModel; compact: boo
           ) : (
             <div className={adminAccountsPageStyles.tableScroll} role="region" aria-label="회원 사용량 표 가로 스크롤" tabIndex={0}>
               <table className={workspacePageStyles.table}>
-                <thead><tr>{['회원', '요금제', '호출', '추정 비용'].map((label) => <th className={workspacePageStyles.tableHeadCell} key={label}>{label}</th>)}</tr></thead>
+                <thead><tr>{['회원', '요금제', '호출', '추정 비용'].map((label, index) => <th className={`${workspacePageStyles.tableHeadCell}${index >= 2 ? ' !text-right' : ''}`} scope="col" key={label}>{label}</th>)}</tr></thead>
                 <tbody>
                   {vm.topAccounts.map((row) => (
                     <tr key={row.id}>
