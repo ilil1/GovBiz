@@ -219,7 +219,7 @@ function Table({ head, rows, empty, firstColumn, wrapDetails = false }: {
   return (
     <div className={adminAccountsPageStyles.tableScroll} role="region" aria-label={`${head[0]} 표 가로 스크롤`} tabIndex={0}>
       <table className={workspacePageStyles.table}>
-        <thead><tr>{head.map((label) => <th className={workspacePageStyles.tableHeadCell} key={label}>{label}</th>)}</tr></thead>
+        <thead><tr>{head.map((label, index) => <th className={`${workspacePageStyles.tableHeadCell}${index > 0 ? ' !text-right' : ''}`} scope="col" key={label}>{label}</th>)}</tr></thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.key}>

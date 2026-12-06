@@ -61,6 +61,11 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision }: { onExpire
   const dates: string[] = []
   for (let day = Date.parse(`${from}T00:00:00Z`); day <= Date.parse(`${to}T00:00:00Z`); day += 86_400_000) dates.push(new Date(day).toISOString().slice(0, 10))
   const byDay = new Map(daily?.days.map((day) => [day.date, day.features.reduce((sum, row) => ({ requests: sum.requests + row.total, errors: sum.errors + row.serverErrors }), { requests: 0, errors: 0 })]) ?? [])
+  const maximum = Math.max(0, ...Array.from(byDay.values(), (row) => row.errors))
+  const largest = Math.max(1, maximum)
+  const showTick = (index: number, limit: number) => dates.length <= limit || Array.from(
+    { length: limit }, (_, tick) => Math.round(tick * (dates.length - 1) / (limit - 1)),
+  ).includes(index)
 
   return <section className={`${styles.card} min-w-0`} aria-label="서버 오류 응답">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="m-0 text-lg font-bold text-ink">서버 오류 응답</h2>{isExample && <p className="mt-2 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}</div><Link className={styles.secondaryButton} to={`/ops/usage/requests${isExample ? '?example=1' : ''}`}>전체 요청 통계 보기</Link></div>
@@ -75,7 +80,20 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision }: { onExpire
     <section aria-label="날짜별 서버 오류" className="border-t border-line pt-4"><h3 className="font-semibold text-ink">날짜별 서버 오류</h3>
       {dailyError ? <p role="alert" className="text-sm text-danger">{dailyError} <button type="button" className="min-h-10 font-bold underline" onClick={() => setDailyRetry((value) => value + 1)}>날짜별 오류 다시 조회</button></p>
         : !daily ? <p role="status" className="text-sm text-ink-muted">날짜별 서버 오류를 불러오고 있습니다.</p>
-          : <ul className="mt-3 grid gap-2 text-sm">{dates.toReversed().map((date) => { const row = byDay.get(date); return <li key={date} className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-surface-muted p-3"><time dateTime={date} className="tabular-nums">{date}</time><span>{!row ? '요청 기록 없음' : <>서버 오류 <strong className={row.errors ? 'text-danger' : 'text-ink'}>{row.errors.toLocaleString('ko-KR')}건</strong>{row.requests === 0 && ' · 기록된 요청 0건'}</>}</span></li> })}</ul>}
+          : <div className="mt-5">
+            <div className="flex flex-wrap gap-4 text-xs text-ink-muted" aria-label="차트 범례"><span><span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-full bg-danger" />서버 오류</span><span><span aria-hidden="true" className="mr-1 inline-block h-1 w-3 rounded-full bg-[#a0aba4] align-middle" />요청 기록 없음</span></div>
+            <div role="img" aria-label="날짜별 서버 오류 막대 그래프. 각 날짜의 수치는 아래 날짜별 수치 보기에서 확인하세요." className="relative mt-5 min-w-0">
+              {byDay.size > 0 && <>{maximum > 0 && <span aria-hidden="true" className="absolute left-0 top-0 text-xs tabular-nums text-ink-muted">{maximum.toLocaleString('ko-KR')}</span>}<span aria-hidden="true" className="absolute bottom-20 left-0 text-xs text-ink-muted">0</span></>}
+              <div className="ml-9 mr-12" aria-hidden="true">
+                <ol className="m-0 flex h-36 list-none items-end gap-px border-b border-line p-0">{dates.map((date) => {
+                  const row = byDay.get(date)
+                  return <li key={date} data-state={row ? 'recorded' : 'missing'} className="flex h-full min-w-0 flex-1 items-end justify-center" title={row ? `${date} · 서버 오류 ${row.errors.toLocaleString('ko-KR')}건` : `${date} · 요청 기록 없음`}>{row ? <div className="w-full max-w-8 rounded-t bg-danger" style={{ height: `${row.errors / largest * 100}%` }} /> : <span className="h-1 w-full max-w-3 rounded-full bg-[#a0aba4]" />}</li>
+                })}</ol>
+                <div className="flex h-20">{dates.map((date, index) => <div key={date} className="relative min-w-0 flex-1"><time dateTime={date} className={`absolute left-1/2 top-2 origin-top-left rotate-45 whitespace-nowrap text-[11px] font-semibold tabular-nums text-ink-muted ${showTick(index, 4) ? 'block' : 'hidden'} ${showTick(index, 8) ? 'sm:block' : 'sm:hidden'} ${showTick(index, 10) ? 'lg:block' : 'lg:hidden'} ${showTick(index, 14) ? 'xl:block' : 'xl:hidden'}`}>{date.slice(2).replaceAll('-', '.')}</time></div>)}</div>
+              </div>
+            </div>
+            <details className="text-sm"><summary className="min-h-10 cursor-pointer content-center font-semibold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜별 수치 보기</summary><ol className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2 lg:grid-cols-3">{dates.map((date) => { const row = byDay.get(date); return <li key={date} className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-muted"><time dateTime={date} className="font-semibold tabular-nums text-ink">{date}</time><span>{!row ? '요청 기록 없음' : <>서버 오류 <strong className={row.errors ? 'text-danger' : 'text-ink'}>{row.errors.toLocaleString('ko-KR')}건</strong>{row.requests === 0 && ' · 기록된 요청 0건'}</>}</span></li> })}</ol></details>
+          </div>}
     </section>
   </section>
 }

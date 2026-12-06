@@ -39,6 +39,8 @@ it('서버 오류가 있는 기능만 표시하고 응답 전체를 오류 전�
   expect(within(section).queryByText('접수')).toBeNull()
   expect(within(section).queryByText(/절반의 요청/)).toBeNull()
   const daily = await screen.findByRole('region', { name: '날짜별 서버 오류' })
+  expect(await within(daily).findByRole('img', { name: /날짜별 서버 오류 막대 그래프/ })).toBeTruthy()
+  fireEvent.click(within(daily).getByText('날짜별 수치 보기'))
   expect(within(daily).getByText('2026-12-05').parentElement?.textContent).toContain('서버 오류 2건')
   expect(within(daily).getByText('2026-12-06').parentElement?.textContent).toContain('요청 기록 없음')
   expect(within(section).getByRole('link', { name: '전체 요청 통계 보기' }).getAttribute('href')).toBe('/ops/usage/requests')
@@ -56,8 +58,34 @@ it.each([
 it('일별 실제 0건은 기록 누락과 다르게 표시한다', async () => {
   vi.stubGlobal('fetch', setup([row('AI_SEARCH', 0, 0)])); mount()
   const daily = await screen.findByRole('region', { name: '날짜별 서버 오류' })
+  await within(daily).findByRole('img', { name: /날짜별 서버 오류 막대 그래프/ })
+  fireEvent.click(within(daily).getByText('날짜별 수치 보기'))
   await waitFor(() => expect(within(daily).getByText('2026-12-05').parentElement?.textContent).toContain('서버 오류 0건 · 기록된 요청 0건'))
   expect(within(daily).getByText('2026-12-06').parentElement?.textContent).toContain('요청 기록 없음')
+})
+
+it('긴 조회 기간에도 각 날짜의 오류 수에 비례한 막대를 가로 스크롤 없이 표시한다', async () => {
+  const fetch = vi.fn(async (input: string) => {
+    const url = new URL(input, 'http://localhost')
+    const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+    const scope = 'core-http-requests'
+    return url.pathname.endsWith('/daily')
+      ? json({ from, to, scope, days: [{ date: '2026-12-04', features: [row('AI_SEARCH', 10, 2)] }, { date: '2026-12-05', features: [row('AI_SEARCH', 10, 4)] }] })
+      : json({ from, to, scope, features: [row('AI_SEARCH', 20, 6)] })
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<MemoryRouter><ServerErrorPanel onExpired={vi.fn()} days="30" asOf={date} revision={0} /></MemoryRouter>)
+  const daily = await screen.findByRole('region', { name: '날짜별 서버 오류' })
+  const graph = await within(daily).findByRole('img', { name: /날짜별 서버 오류 막대 그래프/ })
+  expect(graph.querySelectorAll('li')).toHaveLength(30)
+  expect(graph.querySelector('[title="2026-12-04 · 서버 오류 2건"]')?.firstElementChild?.getAttribute('style')).toContain('height: 50%')
+  expect(graph.querySelector('[title="2026-12-05 · 서버 오류 4건"]')?.firstElementChild?.getAttribute('style')).toContain('height: 100%')
+  expect(graph.querySelector('[title="2026-12-06 · 요청 기록 없음"]')?.getAttribute('data-state')).toBe('missing')
+  expect(graph.querySelector('[datetime="2026-12-05"]')?.textContent).toBe('26.12.05')
+  expect(graph.outerHTML).not.toContain('overflow-x-auto')
+  fireEvent.click(within(daily).getByText('날짜별 수치 보기'))
+  expect(within(daily).getByText('2026-12-04').parentElement?.textContent).toContain('서버 오류 2건')
+  expect(within(daily).getByText('2026-12-05').parentElement?.textContent).toContain('서버 오류 4건')
 })
 
 it('개요와 날짜별 조회는 독립적으로 실패하고 다시 조회한다', async () => {
