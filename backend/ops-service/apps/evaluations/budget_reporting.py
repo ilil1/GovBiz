@@ -199,15 +199,18 @@ def limits_revision(budget):
     )
 
 
-def budget_summary(budget):
+def budget_summary(budget, *, exclude_run_id=None):
     """호출자가 budget 행을 잠근다. 같은 응답의 상세도 잠금 안에서 계산한다."""
     # All reserve/authorize/settle/close/limit writes take this same budget lock first.
-    missing = EvaluationRun.objects.filter(
+    missing_runs = EvaluationRun.objects.filter(
         execution_mode="live", budget_reservation__isnull=True, legacy_usage__isnull=True
-    ).count()
+    )
+    if exclude_run_id is not None:
+        missing_runs = missing_runs.exclude(pk=exclude_run_id)
+    missing = missing_runs.count()
     if budget is None:
         return {
-            "daily": daily_summary(budget),
+            "daily": daily_summary(budget, retired=True),
             "state": "unconfigured",
             "limits_revision": limits_revision(budget),
             "input_state": "legacy_unknown" if missing else "unconfigured",
@@ -261,7 +264,7 @@ def budget_summary(budget):
         & same_input_limit
     )
     return {
-        "daily": daily_summary(budget),
+        "daily": daily_summary(budget, retired=True),
         "state": "consistent" if consistent else "inconsistent",
         "limits_revision": limits_revision(budget),
         "input_state": "legacy_unknown"

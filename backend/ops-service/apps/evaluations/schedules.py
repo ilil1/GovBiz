@@ -85,14 +85,9 @@ def require_budget(required):
         len(settings.LLMOPS_BUDGET_TOKEN) < 32
         or summary["state"] != "consistent"
         or summary["input_state"] != "enforced"
-        or summary["daily"]["state"] != "enforced"
     ):
         raise ScheduleBlocked("SCHEDULE_BUDGET_UNAVAILABLE")
-    if any(
-        required[key] > available[key]
-        for available in (summary["remaining"], summary["daily"]["remaining"])
-        for key in required
-    ):
+    if any(required[key] > summary["remaining"][key] for key in required):
         raise BudgetUnavailable
 
 
@@ -130,21 +125,25 @@ def create_schedule(user, *, request_id, daily_at, starts_on, ends_on, reason, *
     dataset_id = request["dataset_id"]
     require_enabled(dataset_id)
     required = required_capacity(request)
-    # RAG의 자료 조회를 포함한 검토 확인은 DB 잠금 밖에서 수행한다.
-    choice = baseline_choices().get(dataset_id)
-    if not choice or (choice["id"], choice["version"]) != (
-        request["reference_capture_id"],
-        request["baseline_version"],
-    ):
-        raise ScheduleBlocked("REVIEWED_BASELINE_REQUIRED")
+    # 검토된 기준은 승인과 버전을 확인하고, 자료의 비교 답변은 프로필로 고정한다.
+    choice = None
+    if request["reference_capture_id"].startswith("run:"):
+        choice = baseline_choices().get(dataset_id)
+        if not choice or (choice["id"], choice["version"]) != (
+            request["reference_capture_id"],
+            request["baseline_version"],
+        ):
+            raise ScheduleBlocked("REVIEWED_BASELINE_REQUIRED")
+    elif request["baseline_version"] is not None:
+        raise ValueError("저장 캡처에는 검토 기준 버전을 지정할 수 없습니다.")
     with transaction.atomic():
         if dataset_id.startswith("managed-"):
             lock_for_submission(dataset_id)
-        baseline = lock_baseline(dataset_id)
+        baseline = lock_baseline(dataset_id) if choice else None
         existing = EvaluationSchedule.objects.filter(pk=request_id).first()
         if existing:
             return retry(existing)
-        if baseline.version != choice["version"]:
+        if baseline is not None and baseline.version != choice["version"]:
             raise RequestConflict
         if EvaluationSchedule.objects.filter(active_dataset=dataset_id).exists():
             raise ScheduleBlocked("ACTIVE_SCHEDULE_EXISTS")

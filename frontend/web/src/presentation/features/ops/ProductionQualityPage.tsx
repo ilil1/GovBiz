@@ -9,7 +9,7 @@ import { getCoreApiBaseUrl } from '../../../data/api/coreApiConfig'
 import { catalogSourceLabels } from '../../../domain/entities/SupportProgramCatalog'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
-import { EvaluationHelp } from './EvaluationHelp'
+import { MonitoringHelp } from './MonitoringHelp'
 
 const field = 'min-h-11 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm focus:outline-2 focus:outline-brand-primary'
 // 공개 공고 조회 실패가 운영자 세션을 변경하지 않도록 기존 검증 계약과 별도의 fetch를 사용한다.
@@ -110,9 +110,9 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
     <WorkspacePageHeader title="운영 표본 품질" actions={<button className={styles.secondaryButton} onClick={() => setRevision((value) => value + 1)}>표본 목록 새로고침</button>} />
     <div className={styles.content}>
       <section className={styles.card} aria-label="운영 표본 수집 범위">
-        <EvaluationHelp compactTitle label="저장·검토 범위" title={<h2 className={styles.cardTitle}>저장·검토 범위 · {scope ? scopeLabels[scope] : '전체 기능'}</h2>}>
+        <MonitoringHelp compact label="저장·검토 범위" title={<h2 className={styles.cardTitle}>저장·검토 범위 · {scope ? scopeLabels[scope] : '전체 기능'}</h2>}>
           <p>접수 상태는 Ops 서버 기준이며 서비스의 표본 수집 설정은 별도입니다. 현재 보존 중인 기록만 집계합니다. 수집에서 제외되거나 저장에 실패한 요청은 포함하지 않으므로 전체 요청 대비 수집률은 계산하지 않습니다. 이 화면의 조회·검토·후보 저장은 모델을 호출하지 않습니다.</p>
-        </EvaluationHelp>
+        </MonitoringHelp>
         <label htmlFor="production-quality-scope" className="sr-only">검토할 기능</label>
         <select id="production-quality-scope" className={`${field} sm:max-w-64`} value={scope} onChange={(event) => setParams({ page: '1', ...(event.target.value ? { scope: event.target.value } : {}) })}><option value="">전체 기능</option>{productionScopes.map((value) => <option key={value} value={value}>{scopeLabels[value]}</option>)}</select>
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
@@ -124,9 +124,9 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
       </section>
       {data && <>
         <section className={styles.card} aria-label="일별 표본 검토">
-          <EvaluationHelp label="일별 표본 검토 결과" title={<h2 className={styles.cardTitle}>일별 표본 검토 결과</h2>}>
+          <MonitoringHelp compact label="일별 표본 검토 결과" title={<h2 className={styles.cardTitle}>일별 표본 검토 결과</h2>}>
             <p>각 날짜에 저장된 표본의 현재 검토 결과입니다. 검토 건수에는 판단 보류도 포함합니다. 질문·근거·검토 대상이 달라질 수 있어 날짜별 차이를 모델 변경 효과로 단정하지 않습니다.</p>
-          </EvaluationHelp>
+          </MonitoringHelp>
           {!data.days.length ? <p className="text-sm">아직 저장된 운영 표본이 없습니다.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[550px] text-left text-sm"><thead><tr>{['저장일', '표본', '검토', '적합 / 검토', '문제 / 검토', '보류 / 검토'].map((label) => <th className="p-2" key={label} scope="col">{label}</th>)}</tr></thead><tbody>{data.days.map((day) => <tr key={day.date} className="border-t border-line"><th scope="row" className="p-2 font-normal">{day.date}</th><td className="p-2">{day.samples}건</td><td className="p-2">{day.reviewed}건</td>{[day.acceptable, day.issues, day.unassessable].map((count, index) => <td key={index} className="p-2">{day.reviewed ? `${count} / ${day.reviewed}건 (${Math.round(count / day.reviewed * 100)}%)` : '미검토'}</td>)}</tr>)}</tbody></table></div>}
         </section>
         <section className={styles.card} aria-label="운영 표본 목록">

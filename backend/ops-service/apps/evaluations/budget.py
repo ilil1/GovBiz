@@ -180,6 +180,11 @@ def reserve(run, *, scheduled_on=None):
         raise BudgetUnavailable
     if EvaluationBudgetReservation.objects.filter(run=run).exists():
         return
+    from .budget_reporting import budget_summary
+
+    # 접수 중인 실행만 제외하고 누적 원장 불일치와 미확인 과거 사용량을 확인한다.
+    if budget_summary(budget, exclude_run_id=run.pk)["state"] != "consistent":
+        raise BudgetUnavailable
     calls, output = run.live_config["max_model_calls"], run.live_config["max_output_tokens"]
     if output_total is None:
         output_total = calls * output
@@ -206,17 +211,11 @@ def reserve(run, *, scheduled_on=None):
         )
     ):
         raise BudgetUnavailable
-    from .daily_budget import day_bounds, require_daily_budget
+    from .daily_budget import day_bounds
 
     admitted_at = timezone.now()
     if scheduled_on is not None and day_bounds(admitted_at)[0].date() != scheduled_on:
         raise BudgetUnavailable
-    require_daily_budget(
-        budget,
-        run,
-        {"calls": calls, "input_tokens": reserved_input, "output_tokens": reserved_output},
-        admitted_at,
-    )
     EvaluationBudgetReservation.objects.create(
         run=run,
         budget=budget,
@@ -288,9 +287,6 @@ def worker_action(
     ):
         raise BudgetUnavailable
     if action in {"claim", "authorize"}:
-        from .daily_budget import require_reservation_day
-
-        require_reservation_day(reservation)
         if (
             run.execution_spec.get("evaluation_scope") == "source-chunks-retrieval-answer"
             and "dataset_id" in run.execution_spec
@@ -411,7 +407,7 @@ def worker_action(
                 raise BudgetUnavailable
             from .budget_reporting import budget_summary
 
-            # 일별 한도가 꺼져 있어도 누적 카운터와 세부 원장의 불일치는 거절한다.
+            # 누적 카운터와 세부 원장의 불일치는 거절한다.
             if budget_summary(budget)["state"] != "consistent":
                 raise BudgetUnavailable
             if budget.allocated_output_tokens + output_cap > budget.output_token_limit or (
@@ -419,14 +415,6 @@ def worker_action(
                 and budget.allocated_input_tokens + input_cap > budget.input_token_limit
             ):
                 raise BudgetUnavailable
-            from .daily_budget import require_daily_budget
-
-            require_daily_budget(
-                budget,
-                run,
-                {"calls": 0, "input_tokens": input_cap, "output_tokens": output_cap},
-                timezone.now(),
-            )
             budget.allocated_input_tokens += input_cap
             budget.allocated_output_tokens += output_cap
             budget.save(

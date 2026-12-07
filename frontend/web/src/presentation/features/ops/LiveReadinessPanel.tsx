@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { getLiveReadiness, OpsApiError, type LiveReadiness } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
-import { DailyBudgetPanel } from './DailyBudgetPanel'
 
 const budgetIssues = new Set([
   'BUDGET_UNCONFIGURED', 'BUDGET_INCONSISTENT', 'INPUT_BUDGET_UNCONFIGURED', 'INPUT_BUDGET_UNKNOWN',
@@ -96,7 +95,6 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, promptI
             <th scope="row">{label}</th><td>{result.required[key].toLocaleString()}</td><td>{result.remaining?.[key]?.toLocaleString() ?? '확인 불가·미설정'}</td>
           </tr>)}</tbody>
         </table>
-        <DailyBudgetPanel value={result.daily} />
         {!result.incremental_tokens && <p className="mt-2 text-xs">실제 사용량이나 청구 금액이 아닌 최대 필요량입니다. 접수할 때 현재 한도를 다시 확인합니다.</p>}
       </details>
     </>}

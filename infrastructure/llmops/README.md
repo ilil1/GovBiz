@@ -25,7 +25,7 @@ AI 프로젝트는 `>=3.12,<3.13`으로 제한하며 `.python-version`과 `uv.lo
 2026-10-03: 종료일을 지정하는 일별 정기 평가가 추가됐다. API와 `ops-sync`에
 `LLMOPS_SCHEDULES_ENABLED`를 함께 전달하며 기본값은 `false`다. 현재 Compose의 값을 바꾸거나
 실제 유료 예약을 생성하지 않는다. 기능을 사용하려면 `0028_daily_evaluation_schedules` migration 후
-검토된 비교 기준, 누적·일별 예산, 유료 실행 설정을 갖추고 React에서 전송 자료와 기간별 최대 호출량을
+자료에 저장된 비교 답변 또는 검토된 비교 기준, 누적 사용 한도, 유료 실행 설정을 갖추고 React에서 전송 자료와 기간별 최대 호출량을
 승인해야 한다. 기존 실행기·Prefect를 재사용하며 새 컨테이너를 추가하지 않는다.
 [API·시각·중지·중복 방지 계약](../../backend/ops-service/README.md#종료일이-있는-일별-정기-평가)을 참고한다.
 

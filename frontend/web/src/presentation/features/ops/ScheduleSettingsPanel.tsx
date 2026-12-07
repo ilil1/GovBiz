@@ -80,7 +80,7 @@ function ScheduleSettingsForm({ owner, onExpired, onSaved, refreshKey }: Props) 
 
   return <section aria-label="정기 접수 활성화 설정" className="space-y-4 rounded-xl border border-line bg-white p-4 text-sm sm:p-5">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 className="font-semibold">정기 실행 활성화 설정</h2><p className="mt-1 max-w-3xl leading-6 text-ink-muted">정기 계획의 새 평가 접수를 허용하거나 중지합니다. 유료 모델 호출, 예산과 계획은 별도로 관리합니다.</p></div>
+      <div><h2 className={styles.cardTitle}>정기 실행 활성화 설정</h2><p className="mt-1 max-w-3xl leading-6 text-ink-muted">정기 계획의 새 평가 접수를 허용하거나 중지합니다. 유료 모델 호출, 예산과 계획은 별도로 관리합니다.</p></div>
       <button type="button" className={styles.secondaryButton} disabled={loading || busy || proposal !== null} onClick={() => { setError(''); setNotice(''); setReload((value) => value + 1) }}>설정 새로고침</button>
     </div>
     {error && <p role="alert" className="text-red-700">{error}</p>}
@@ -91,7 +91,6 @@ function ScheduleSettingsForm({ owner, onExpired, onSaved, refreshKey }: Props) 
         <div><dt className="font-medium">정기 접수</dt><dd className="mt-2"><span className={workspaceTagClassName(settings.enabled ? 'ok' : 'muted')}>{label(settings.enabled)}</span><p className="mt-2 text-xs leading-5 text-ink-muted">승인된 계획의 새 평가 접수</p></dd></div>
         <div><dt className="font-medium">새 모델 평가</dt><dd className="mt-2"><span className={workspaceTagClassName(settings.live_enabled ? 'ok' : 'muted')}>{settings.live_enabled ? '서버에서 허용됨' : '서버에서 차단됨'}</span><p className="mt-2 text-xs leading-5 text-ink-muted">새 답변을 생성하는 유료 평가의 기본 허용 상태</p></dd></div>
       </dl>
-      <p className="text-xs leading-5 text-ink-muted">서버 설정 허용만으로 실행기 가동이나 예산 충족이 확인되는 것은 아닙니다.</p>
       <p className="text-xs text-ink-muted">설정 출처: {settings.source === 'environment' ? '서버 초기 설정' : '관리자 저장 설정'} · 변경 버전 {settings.revision}. 유료 실행 허용은 운영 담당자가 서버에서 별도로 관리합니다.</p>
       <details className="rounded-xl bg-surface-muted p-4" open={proposal ? true : undefined}>
         <summary className="cursor-pointer font-semibold" onClick={(event) => { if (proposal) event.preventDefault() }}>정기 접수 설정 변경</summary>

@@ -293,7 +293,7 @@ const dailyBudgetSchema = z.object({
     : remaining !== null && keys.every((key) => limits[key] - allocated[key] === remaining[key])
 }, '일별 예산 장부가 일치하지 않습니다.')
 const budgetSummarySchema = z.object({
-  daily: dailyBudgetSchema.optional(),
+  daily: dailyBudgetSchema.optional().catch(undefined),
   limits_revision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   input_state: z.enum(['enforced', 'unconfigured', 'legacy_unknown']).optional(),
   state: z.enum(['consistent', 'inconsistent', 'unconfigured']),
@@ -517,7 +517,7 @@ const readinessAmountsSchema = z.object({
 const readinessIssueSchema = z.object({ code: z.string().min(1), message: z.string().min(1) })
 const liveReadinessSchema = z.object({
   incremental_tokens: z.boolean().optional(),
-  daily: dailyBudgetSchema.optional(),
+  daily: dailyBudgetSchema.optional().catch(undefined),
   as_of: z.iso.datetime({ offset: true }), dataset_id: z.string(), execution_profile: z.string().regex(/^[a-f0-9]{64}$/),
   evaluation_scope: z.literal('fixed-answer-context-only'), model: z.string().min(1),
   state: z.enum(['blocked', 'checked']),
@@ -528,10 +528,6 @@ const liveReadinessSchema = z.object({
   if ((value.state === 'blocked') !== (value.blockers.length > 0)) return false
   if (value.state === 'blocked') return true
   if (!value.incremental_tokens) {
-    if (value.daily && value.daily.state !== 'disabled') {
-      if (value.daily.state !== 'enforced' || !value.daily.remaining) return false
-      if ((['calls', 'input_tokens', 'output_tokens'] as const).some((key) => value.daily!.remaining![key] < value.required[key])) return false
-    }
     const left = value.remaining
     return left !== null && left.calls >= value.required.calls && left.output_tokens >= value.required.output_tokens
       && (left.input_tokens === null
@@ -546,10 +542,6 @@ const liveReadinessSchema = z.object({
         ? prefix === '' && value.evaluation_scope === 'fixed-answer-context-only' && value.warnings.length > 0
         : remaining.input_tokens >= value.required.input_tokens || warning('INPUT_TOKENS'))
   }
-  if (value.daily && value.daily.state !== 'disabled') {
-    if (value.daily.state !== 'enforced' || !value.daily.remaining) return false
-    if (!supportsIncremental(value.daily.remaining, 'DAILY_')) return false
-  }
   const left = value.remaining
   return left !== null && supportsIncremental(left, '')
 }, '실행 설정·예산 점검 결과가 일치하지 않습니다.')
@@ -560,7 +552,7 @@ export type EvaluationCatalog = z.infer<typeof evaluationCatalogSchema>
 const scheduleSchema = z.object({
   id: z.uuid(), dataset_id: z.string(), dataset_label: z.string().optional(), requested_by: z.string(),
   request: z.object({
-    dataset_id: z.string(), reference_capture_id: z.string(), baseline_version: z.number().int().positive(),
+    dataset_id: z.string(), reference_capture_id: z.string(), baseline_version: z.number().int().positive().nullable(),
     execution_profile: z.string().regex(/^[a-f0-9]{64}$/), live_config: liveConfigSchema,
     confirm_paid_run: z.literal(true), execution_mode: z.literal('live'), candidate_capture_id: z.literal('new-model-response'),
   }),
@@ -590,11 +582,6 @@ export type EvaluationLogs = z.infer<typeof evaluationLogsSchema>
 export type EvaluationPage = z.infer<typeof pageSchema>
 export type BudgetBreakdown = z.infer<typeof budgetBreakdownSchema>
 export type BudgetSummary = z.infer<typeof budgetSummarySchema>
-export type DailyBudget = z.infer<typeof dailyBudgetSchema>
-export type DailyBudgetLimitsInput = { request_id: string; expected_revision: string; reason: string } & (
-  { disable: false; calls: number; input_tokens: number; output_tokens: number }
-  | { disable: true; calls: null; input_tokens: null; output_tokens: null }
-)
 export type BudgetLimitsInput = { request_id: string; expected_revision: string; calls: number; input_tokens: number | null; output_tokens: number; reason: string }
 export type LegacyUsageInput = { request_id: string; evidence_sha256: string; reason: string }
 export type BudgetPage = z.infer<typeof budgetPageSchema>
@@ -745,13 +732,6 @@ export const setBudgetLimits = (data: BudgetLimitsInput, owner: string) => post(
     && change.actor === owner && change.request_id === data.request_id && change.reason === data.reason
     && change.limits.calls === data.calls && change.limits.output_tokens === data.output_tokens
     && change.limits.input_tokens === data.input_tokens), false, owner)
-export const setDailyBudgetLimits = (data: DailyBudgetLimitsInput, owner: string) => post('/budget/daily-limits', data,
-  z.object({ change: dailyBudgetChangeSchema }).refine(({ change }) => change.source === 'CORE_ADMIN'
-    && change.actor === owner && change.request_id === data.request_id && change.reason === data.reason
-    && change.expected_revision === data.expected_revision && change.policy.enabled === !data.disable
-    && (data.disable
-      ? change.previous !== null && (['calls', 'input_tokens', 'output_tokens'] as const).every((key) => change.policy.limits[key] === change.previous!.limits[key])
-      : change.policy.limits.calls === data.calls && change.policy.limits.input_tokens === data.input_tokens && change.policy.limits.output_tokens === data.output_tokens)), false, owner)
 export const applyLegacyUsage = (runId: string, data: LegacyUsageInput, owner: string) => post(
   `/evaluations/${encodeURIComponent(runId)}/legacy-usage`, data,
   z.object({ applied: z.literal(true), replayed: z.boolean(), record: legacyUsageSchema }).refine(({ record }) =>

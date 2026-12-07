@@ -90,21 +90,16 @@ describe('관리자 예산 장부', () => {
     expect(help.closest('details')).toHaveProperty('open', true)
     expect(screen.getByText(/금액 한도는 아닙니다/)).toBeTruthy()
     expect(screen.getByRole('heading', { name: '전체 사용 한도' })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: '하루 평가 한도' })).toBeTruthy()
     const overallRegion = screen.getByRole('region', { name: '전체 사용 한도' })
-    const dailyRegion = screen.getByRole('region', { name: '하루 예산 요약' })
     const historyRegion = screen.getByRole('region', { name: '사용·변경 내역' })
     const overall = within(overallRegion)
     const history = within(historyRegion)
-    expect(overallRegion.compareDocumentPosition(dailyRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(dailyRegion.compareDocumentPosition(historyRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(overallRegion.compareDocumentPosition(historyRegion) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(overall.queryByText('전체 한도와 사용량 보기')).toBeNull()
     expect(overall.queryByText('사용·예약 내역')).toBeNull()
-    expect(within(dailyRegion).queryByText('사용·예약 내역')).toBeNull()
     expect(history.getByText('한도 변경 이력 · 최근 1 / 전체 1건')).toBeTruthy()
     expect(screen.queryByText('평가 사용·변경 기록')).toBeNull()
-    expect(within(dailyRegion).getByText(/일별 예산 정보를 확인할 수 없습니다/)).toBeTruthy()
-    expect(within(dailyRegion).queryByText('일별 예산 상세 보기')).toBeNull()
+    expect(screen.queryByRole('region', { name: '하루 예산 요약' })).toBeNull()
     const records = history.getByText('사용·예약 내역')
     expect(records.closest('details')).toHaveProperty('open', false)
     fireEvent.click(records)
@@ -164,98 +159,15 @@ describe('관리자 예산 장부', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('하루 한도 중복 수치는 제거하고 이월과 변경 이력은 하루 카드에서 확인한다', async () => {
-    const limits = { calls: 10, input_tokens: 1000, output_tokens: 100 }
-    const today = { calls: 1, input_tokens: 100, output_tokens: 10 }
-    const carried = { calls: 1, input_tokens: 100, output_tokens: 10 }
-    const allocated = { calls: 2, input_tokens: 200, output_tokens: 20 }
-    const remaining = { calls: 8, input_tokens: 800, output_tokens: 80 }
-    const daily = {
-      state: 'enforced', timezone: 'Asia/Seoul', period_start: '2026-09-29T00:00:00+09:00', period_end: '2026-09-30T00:00:00+09:00',
-      limits, current_day: today, carried, allocated, remaining,
-      recent_changes: [{ request_id: id, source: 'CLI', actor: '김 운영자', reason: '하루 한도 조정', expected_revision: null,
-        previous: null, policy: { enabled: true, limits }, created_at: time }],
-    }
-    const fetch = vi.fn().mockResolvedValue(json({ ...page, summary: { ...page.summary, daily } }))
-    vi.stubGlobal('fetch', fetch)
-    render(<MemoryRouter><BudgetOverview onExpired={vi.fn()} refreshKey={0} /></MemoryRouter>)
-    const dailyCard = within(await screen.findByRole('region', { name: '하루 예산 요약' }))
-    const help = dailyCard.getByLabelText('하루 평가 한도 도움말')
-    expect(help.closest('details')).toHaveProperty('open', false)
-    expect(dailyCard.queryByText('매일 서울 시간 자정 기준')).toBeNull()
-    help.focus()
-    fireEvent.click(help)
-    expect(help.closest('details')).toHaveProperty('open', true)
-    expect(dailyCard.getByText(/서울 시간 자정부터 다음 날 자정까지 적용됩니다/)).toBeTruthy()
-    expect(dailyCard.getByText(/정리되지 않은 이전 예약은 다음 날 한도에 포함될 수 있습니다/)).toBeTruthy()
-    expect(screen.queryByRole('dialog', { name: '하루 평가 한도 도움말' })).toBeNull()
-    fireEvent.click(help)
-    expect(help.closest('details')).toHaveProperty('open', false)
-    expect(within(dailyCard.getByRole('region', { name: '하루 남은 사용량' })).getByText('8회')).toBeTruthy()
-    expect(fetch).toHaveBeenCalledTimes(1)
-    fireEvent.click(dailyCard.getByText('일별 예산 상세 보기'))
-    expect(dailyCard.queryByText('잔여 8회')).toBeNull()
-    fireEvent.click(dailyCard.getByText('오늘 접수와 이월 상세'))
-    const table = dailyCard.getByRole('table', { name: '일별 한도와 오늘의 할당량 및 이월량' })
-    expect(within(table).getByRole('row', { name: '호출 10 1 1 8' })).toBeTruthy()
-    fireEvent.click(dailyCard.getByText('일별 정책 변경 이력 · 최근 1건'))
-    expect(dailyCard.getByText(/김 운영자 · CLI/)).toBeTruthy()
-    expect(dailyCard.getByText('변경 이유: 하루 한도 조정')).toBeTruthy()
-    expect(fetch.mock.calls.every(([, options]) => !options.method || options.method === 'GET')).toBe(true)
-  })
-
-  it.each([false, true])('하루 한도가 꺼져도 변경 이력 여부 %s에 따라 상세를 제공한다', async (hasHistory) => {
-    const limits = { calls: 10, input_tokens: 1000, output_tokens: 100 }
-    const change = { request_id: id, source: 'CLI', actor: '김 운영자', reason: '하루 한도 해제', expected_revision: null,
-      previous: { enabled: true, limits }, policy: { enabled: false, limits }, created_at: time }
-    const daily = {
-      state: 'disabled', timezone: 'Asia/Seoul', period_start: '2026-09-29T00:00:00+09:00', period_end: '2026-09-30T00:00:00+09:00',
-      limits: null, current_day: null, carried: null, allocated: null, remaining: null,
-      recent_changes: hasHistory ? [change] : [],
-    }
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...page, summary: { ...page.summary, daily } })))
-    render(<MemoryRouter><BudgetOverview onExpired={vi.fn()} refreshKey={0} /></MemoryRouter>)
-    const dailyCard = within(await screen.findByRole('region', { name: '하루 예산 요약' }))
-    expect(dailyCard.getByText(/하루 한도 미설정/)).toBeTruthy()
-    if (hasHistory) {
-      fireEvent.click(dailyCard.getByText('일별 예산 상세 보기'))
-      fireEvent.click(dailyCard.getByText('일별 정책 변경 이력 · 최근 1건'))
-      expect(dailyCard.getByText(/김 운영자 · CLI/)).toBeTruthy()
-      expect(dailyCard.getByText('변경 이유: 하루 한도 해제')).toBeTruthy()
-    } else {
-      expect(dailyCard.queryByText('일별 예산 상세 보기')).toBeNull()
-    }
-  })
-
-  it.each(['enforced', 'unknown', 'exceeded'] as const)('하루 한도 %s 상태를 전체 한도와 같은 기준으로 표시한다', async (state) => {
-    const limits = { calls: 10, input_tokens: 1000, output_tokens: 100 }
-    const used = state === 'exceeded' ? { calls: 11, input_tokens: 200, output_tokens: 20 } : { calls: 2, input_tokens: 200, output_tokens: 20 }
-    const zero = { calls: 0, input_tokens: 0, output_tokens: 0 }
-    const daily = {
-      state, timezone: 'Asia/Seoul', period_start: '2026-09-29T00:00:00+09:00', period_end: '2026-09-30T00:00:00+09:00',
-      limits, current_day: state === 'unknown' ? null : used, carried: state === 'unknown' ? null : zero,
-      allocated: state === 'unknown' ? null : used,
-      remaining: state === 'enforced' ? { calls: 8, input_tokens: 800, output_tokens: 80 } : null,
-      recent_changes: [],
-    }
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...page, summary: { ...page.summary, daily } })))
-    render(<MemoryRouter><BudgetOverview onExpired={vi.fn()} refreshKey={0} /></MemoryRouter>)
-    const dailySummary = within(await screen.findByRole('region', { name: '하루 남은 사용량' }))
-    expect(dailySummary.getByText('AI 요청')).toBeTruthy()
-    expect(dailySummary.getByText('AI에 보내는 내용')).toBeTruthy()
-    expect(dailySummary.getByText('AI 답변')).toBeTruthy()
-    expect(dailySummary.getByText('한도 10회')).toBeTruthy()
-    expect(dailySummary.getByText('한도 1,000토큰')).toBeTruthy()
-    expect(dailySummary.getByText('한도 100토큰')).toBeTruthy()
-    if (state === 'enforced') {
-      expect(dailySummary.getByText('8회')).toBeTruthy()
-      expect(dailySummary.getByText('800토큰')).toBeTruthy()
-      expect(dailySummary.getByText('80토큰')).toBeTruthy()
-    } else {
-      expect(dailySummary.getAllByText('확인할 수 없음')).toHaveLength(3)
-      expect(screen.getAllByRole('alert').some((alert) => alert.textContent?.includes('신규 예약이 차단됩니다'))).toBe(true)
-    }
-  })
+  it.each([undefined, { state: 'enforced', remaining: { calls: 0 } }, { invalid: true }])(
+    '이전 하루 한도 정보가 없어도 또는 올바르지 않아도 전체 예산을 볼 수 있다: %s',
+    async (daily) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...page, summary: { ...page.summary, daily } })))
+      render(<MemoryRouter><BudgetOverview onExpired={vi.fn()} refreshKey={0} /></MemoryRouter>)
+      expect(await screen.findByRole('region', { name: '전체 사용 한도' })).toBeTruthy()
+      expect(screen.queryByRole('region', { name: '하루 예산 요약' })).toBeNull()
+    },
+  )
 
   it('입력 한도가 있어도 남은 양을 확인할 수 없으면 미설정으로 표시하지 않는다', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...page, summary: { ...page.summary,

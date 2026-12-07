@@ -376,8 +376,9 @@ class EmbeddingBudgetConcurrencyTests(TransactionTestCase):
         user = get_user_model().objects.create_user("embedding-race")
         budget = EvaluationBudget.objects.create(call_limit=6, output_token_limit=4000)
         spec = mixed_spec()
-        runs = [
-            EvaluationRun.objects.create(
+
+        def new_run():
+            return EvaluationRun.objects.create(
                 requested_by=user,
                 execution_mode="live",
                 execution_spec=spec,
@@ -385,19 +386,19 @@ class EmbeddingBudgetConcurrencyTests(TransactionTestCase):
                 live_config=spec["live_config"],
                 prefect_flow_run_id=uuid4(),
             )
-            for _ in range(2)
-        ]
-        with transaction.atomic(), self.assertRaises(BudgetUnavailable):
-            reserve(runs[0])
+
+        with self.assertRaises(BudgetUnavailable), transaction.atomic():
+            reserve(new_run())
         budget.input_token_limit = 33318
         budget.save(update_fields=["input_token_limit"])
         barrier = Barrier(2)
 
-        def attempt(run):
+        def attempt(_):
             close_old_connections()
             try:
                 barrier.wait(timeout=10)
                 with transaction.atomic():
+                    run = new_run()
                     reserve(run)
                 return True
             except BudgetUnavailable:
@@ -406,7 +407,7 @@ class EmbeddingBudgetConcurrencyTests(TransactionTestCase):
                 close_old_connections()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            self.assertCountEqual(list(pool.map(attempt, runs)), [True, False])
+            self.assertCountEqual(list(pool.map(attempt, range(2))), [True, False])
         budget.refresh_from_db()
         self.assertEqual(
             (budget.allocated_input_tokens, budget.allocated_output_tokens), (33318, 2000)

@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import close_old_connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
@@ -95,21 +96,25 @@ class DailyBudgetTests(TestCase):
         self.assertFalse(EvaluationDailyBudget.objects.exists())
         self.assertFalse(EvaluationDailyBudgetChange.objects.exists())
 
-    def test_each_limit_blocks_admission_and_rolls_back_run(self):
-        for key in CAPS:
-            configure(**{key: CAPS[key] - 1})
-            with self.subTest(key=key), self.assertRaises(BudgetUnavailable), transaction.atomic():
-                reserve(new_run(self.user))
-            self.assertFalse(EvaluationBudgetReservation.objects.exists())
-        configure()
+    def test_old_zero_daily_policy_does_not_block_admission(self):
+        configure(calls=0, input_tokens=0, output_tokens=0)
         run = self.start()
         reserve(run)
-        self.assertEqual(self.summary()["remaining"], dict.fromkeys(CAPS, 0))
-        self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
+        reserve(new_run(self.user))
+        self.assertEqual(EvaluationBudgetReservation.objects.count(), 2)
+        self.budget.refresh_from_db()
+        self.assertEqual(self.budget.allocated_calls, 12)
+        self.assertEqual(self.summary()["state"], "exceeded")
+
+    def test_missing_historical_usage_blocks_without_daily_policy(self):
+        new_run(self.user)  # Previously committed run without reservation or reconciled usage.
         with self.assertRaises(BudgetUnavailable), transaction.atomic():
             reserve(new_run(self.user))
+        self.assertFalse(EvaluationBudgetReservation.objects.exists())
+        self.budget.refresh_from_db()
+        self.assertEqual(self.budget.allocated_calls, 0)
 
-    def test_midnight_blocks_new_claim_and_call_but_allows_settle_close_and_retry(self):
+    def test_midnight_allows_existing_claim_and_calls_under_cumulative_limit(self):
         configure()
         run = self.start()
         self.authorize(run)
@@ -118,16 +123,21 @@ class DailyBudgetTests(TestCase):
         self.assertEqual(summary["period_start"], "2026-10-04T00:00:00+09:00")
         self.assertEqual(summary["carried"], CAPS)
         reserve(run)  # Same admission is still idempotent after rollover.
-        for action in ("claim", "authorize"):
-            with self.subTest(action=action), self.assertRaises(BudgetUnavailable):
-                self.action(run, action)
+        self.action(run, "claim")
         self.settle(run)
+        self.authorize(run, sequence=1)
+        self.action(
+            run,
+            "settle",
+            sequence=1,
+            operation_id=run.execution_spec["model_operations"][1]["id"],
+            usage=USAGE,
+        )
         self.action(run, "close")
-        self.assertEqual(self.summary()["remaining"], CAPS)
         self.budget.refresh_from_db()
-        self.assertEqual(self.budget.allocated_calls, 1)
-        self.assertEqual(self.budget.allocated_input_tokens, 100)
-        self.assertEqual(self.budget.allocated_output_tokens, 50)
+        self.assertEqual(self.budget.allocated_calls, 2)
+        self.assertEqual(self.budget.allocated_input_tokens, 200)
+        self.assertEqual(self.budget.allocated_output_tokens, 100)
 
     def test_closed_unknown_survives_multiple_midnights_and_cancel_releases_only_unapproved(self):
         configure()
@@ -143,8 +153,9 @@ class DailyBudgetTests(TestCase):
                 summary["carried"], {"calls": 1, "input_tokens": 32768, "output_tokens": 2000}
             )
             self.assertEqual(summary["current_day"], dict.fromkeys(CAPS, 0))
-            with self.assertRaises(BudgetUnavailable), transaction.atomic():
-                reserve(new_run(self.user))
+        reserve(new_run(self.user))
+        self.budget.refresh_from_db()
+        self.assertEqual(self.budget.allocated_calls, 7)
 
     def test_confirmed_slack_is_carried_until_close_and_prior_confirmed_usage_is_not_recharged(
         self,
@@ -212,22 +223,19 @@ class DailyBudgetTests(TestCase):
                 configure(calls=value)
         with self.assertRaises(ValueError):
             configure(disable=True)
-        output = StringIO()
-        call_command(
-            "set_daily_evaluation_budget",
-            calls=6,
-            input_tokens=196608,
-            output_tokens=12000,
-            actor="operator",
-            reason="운영 명령 검증",
-            request_id=str(uuid4()),
-            stdout=output,
-        )
-        self.assertEqual(self.summary()["state"], "enforced")
-        self.assertIn("일별 정책 요청", output.getvalue())
-        record = EvaluationDailyBudgetChange.objects.get()
-        self.assertIsNone(record.previous)
-        self.assertEqual(record.policy_snapshot["limits"], CAPS)
+        with self.assertRaisesMessage(CommandError, "하루 평가 한도는 더 이상 사용하지 않습니다"):
+            call_command(
+                "set_daily_evaluation_budget",
+                calls=6,
+                input_tokens=196608,
+                output_tokens=12000,
+                actor="operator",
+                reason="운영 명령 검증",
+                request_id=str(uuid4()),
+                stdout=StringIO(),
+            )
+        self.assertEqual(self.summary()["state"], "disabled")
+        self.assertFalse(EvaluationDailyBudgetChange.objects.exists())
 
     def test_legacy_usage_is_attributed_to_original_run_day_not_reconciliation_day(self):
         configure()
@@ -270,12 +278,12 @@ class DailyBudgetTests(TestCase):
 
 @override_settings(LLMOPS_BUDGET_TOKEN=TOKEN)
 class DailyBudgetConcurrencyTests(TransactionTestCase):
-    def test_two_requests_cannot_take_the_last_daily_slot(self):
+    def test_two_requests_cannot_exceed_cumulative_limit_with_retired_daily_policy(self):
         user = get_user_model().objects.create_user("daily-race")
         budget = EvaluationBudget.objects.create(
-            call_limit=100, input_token_limit=10000000, output_token_limit=1000000
+            call_limit=6, input_token_limit=10000000, output_token_limit=1000000
         )
-        configure()
+        configure(calls=0, input_tokens=0, output_tokens=0)
         barrier = Barrier(2)
 
         def attempt():
@@ -294,5 +302,5 @@ class DailyBudgetConcurrencyTests(TransactionTestCase):
             results = list(pool.map(lambda _: attempt(), range(2)))
         self.assertCountEqual(results, [True, False])
         budget.refresh_from_db()
-        self.assertEqual(daily_summary(budget)["remaining"], dict.fromkeys(CAPS, 0))
+        self.assertEqual(budget.allocated_calls, 6)
         self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)

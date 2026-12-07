@@ -28,6 +28,8 @@ const fixed: NonNullable<EvaluationRun['comparison']> = {
     { key: 'statusAccuracy', candidate: 1, reference: 1, delta: 0 },
     { key: 'meanLatencyMs', candidate: 1234.5, reference: 1234.5, delta: 0 },
     { key: 'meanInputTokens', candidate: 50, reference: 50, delta: 0 },
+    { key: 'failureRate', candidate: 0, reference: 0, delta: 0 },
+    { key: 'missingRate', candidate: 0, reference: 0, delta: 0 },
     { key: 'semanticFaithfulness', candidate: null, reference: null, delta: null },
   ],
   cases: [{ case_id: 'H01', candidate: { outcome: 'success', status_match: 1, citation_recall: null }, reference: { outcome: 'success', status_match: 1, citation_recall: null } }],
@@ -42,6 +44,29 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.resetAllMocks() })
 
 describe('평가 보고서 해설', () => {
+  it('지표 도움말을 전환하고 Escape로 닫으면 해당 버튼에 포커스를 돌린다', async () => {
+    mount()
+    const card = await screen.findByRole('article', { name: '답변 상태 일치율' })
+    const button = within(card).getByRole('button', { name: '답변 상태 일치율 도움말' })
+    const description = '답변 제공·근거 부족 판단이 참조 조건과 일치한 비율입니다.'
+    expect(screen.queryByText(description)).toBeNull()
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(button)
+    const text = await screen.findByText(description)
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(button.getAttribute('aria-controls')).toBe(text.parentElement?.id)
+    expect(button.getAttribute('aria-describedby')).toBe(text.parentElement?.id)
+    const latencyButton = screen.getByRole('button', { name: '평균 응답 시간 도움말' })
+    fireEvent.pointerDown(latencyButton)
+    fireEvent.click(latencyButton)
+    expect(screen.queryByText(description)).toBeNull()
+    expect(await screen.findByText('저장된 응답 지연 시간의 평균입니다. 단위는 밀리초(ms)입니다.')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByText('저장된 응답 지연 시간의 평균입니다. 단위는 밀리초(ms)입니다.')).toBeNull()
+    expect(latencyButton.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(latencyButton)
+  })
+
   it('원본 차트 링크 하나로 인증된 두 열 보기를 새 탭에서 연다', async () => {
     mount()
     await screen.findByText(question)
@@ -84,7 +109,10 @@ describe('평가 보고서 해설', () => {
     expect(screen.getByText(/동일한 저장 기록끼리의 재현 확인/)).toBeTruthy()
     expect(within(screen.getByRole('article', { name: '평균 응답 시간' })).getAllByText('1,234.5 ms')).toHaveLength(2)
     expect(within(screen.getByRole('article', { name: '평균 입력 토큰' })).getAllByText('50 토큰')).toHaveLength(2)
-    expect(within(screen.getByRole('article', { name: '의미 충실도' })).getAllByText('미측정')).toHaveLength(2)
+    const summary = screen.getByRole('region', { name: '지표 해설' })
+    expect(within(summary).queryByRole('article', { name: '실행 실패율' })).toBeNull()
+    expect(within(summary).queryByRole('article', { name: '응답 누락률' })).toBeNull()
+    expect(within(summary).queryByRole('article', { name: '의미 충실도' })).toBeNull()
   })
 
   it('자료 조회 실패를 지표와 구분하고 다시 조회할 수 있다', async () => {

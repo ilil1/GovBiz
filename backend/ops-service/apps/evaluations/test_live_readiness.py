@@ -125,7 +125,7 @@ class LiveReadinessTests(TestCase):
         self.assertFalse(EvaluationRun.objects.exists())
         self.assertFalse(EvaluationBudgetReservation.objects.exists())
 
-    def test_daily_shortage_blocks_readiness_even_with_large_cumulative_budget(self):
+    def test_old_daily_limits_do_not_block_readiness(self):
         change_daily_limits(
             calls=5,
             input_tokens=196607,
@@ -135,20 +135,16 @@ class LiveReadinessTests(TestCase):
             request_id=uuid4(),
         )
         data = self.read()
-        self.assertEqual(data["state"], "blocked")
-        self.assertEqual(
-            {issue["code"] for issue in data["blockers"]}, {"DAILY_INSUFFICIENT_CALLS"}
-        )
-        self.assertEqual(
-            {issue["code"] for issue in data["warnings"]},
-            {"DAILY_PARTIAL_INPUT_TOKENS", "DAILY_PARTIAL_OUTPUT_TOKENS"},
-        )
+        self.assertEqual(data["state"], "checked")
+        self.assertEqual(data["daily"]["state"], "disabled")
+        self.assertFalse(any(issue["code"].startswith("DAILY_") for issue in data["blockers"]))
+        self.assertFalse(any(issue["code"].startswith("DAILY_") for issue in data["warnings"]))
         EvaluationRun.objects.create(
             requested_by=self.user, execution_mode="live", dataset_id=FIXED
         )
         data = self.read()
-        self.assertEqual(data["daily"]["state"], "unknown")
-        self.assertIn("DAILY_BUDGET_UNAVAILABLE", {issue["code"] for issue in data["blockers"]})
+        self.assertEqual(data["daily"]["state"], "disabled")
+        self.assertIn("BUDGET_INCONSISTENT", {issue["code"] for issue in data["blockers"]})
 
     def test_reports_disabled_paused_and_worker_auth_without_exposing_secrets(self):
         EvaluationAdmission.objects.create(accepting=False)

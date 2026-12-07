@@ -888,7 +888,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(fetchMock.mock.calls.some(([path]) => path.startsWith('http://localhost:14200'))).toBe(false)
   })
 
-  it.each([['limits', false], ['legacy', false], ['limits', true], ['daily', false], ['daily', true]] as const)('%s 저장 후 이전 사전 점검을 지우며 늦은 조회=%s도 무시한다', async (kind, delayed) => {
+  it.each([['limits', false], ['legacy', false], ['limits', true]] as const)('%s 저장 후 이전 사전 점검을 지우며 늦은 조회=%s도 무시한다', async (kind, delayed) => {
     const at = '2026-10-03T01:00:00Z'
     const readiness = {
       as_of: at, dataset_id: dataset.id, execution_profile: executionProfiles.live,
@@ -924,11 +924,6 @@ describe('React LLMOps 운영 화면', () => {
         return json({ change: { request_id: value.request_id, actor: 'core:99', source: 'CORE_ADMIN', reason: value.reason,
           previous_limits: readiness.remaining, limits: { calls: value.calls, input_tokens: value.input_tokens, output_tokens: value.output_tokens }, created_at: at } })
       }
-      if (path.endsWith('/budget/daily-limits')) {
-        const value = JSON.parse(options!.body as string)
-        return json({ change: { request_id: value.request_id, expected_revision: value.expected_revision, actor: 'core:99', source: 'CORE_ADMIN', reason: value.reason,
-          previous: null, policy: { enabled: true, limits: { calls: value.calls, input_tokens: value.input_tokens, output_tokens: value.output_tokens } }, created_at: at } })
-      }
       return original(path, options)
     })
     open()
@@ -946,16 +941,6 @@ describe('React LLMOps 운영 화면', () => {
       fireEvent.click(screen.getByRole('button', { name: '입력 내용 확인' }))
       fireEvent.click(screen.getByRole('button', { name: '확인한 한도 저장' }))
       await screen.findByText('누적 한도 변경 이력을 저장했습니다.')
-    } else if (kind === 'daily') {
-      expect(await screen.findByRole('heading', { name: '하루 평가 한도' })).toBeTruthy()
-      fireEvent.click(await screen.findByRole('button', { name: '하루 한도 설정하기' }))
-      fireEvent.change(screen.getByLabelText('AI 요청 (회)'), { target: { value: '12' } })
-      fireEvent.change(screen.getByLabelText('AI에 보내는 내용 (입력 토큰)'), { target: { value: '400000' } })
-      fireEvent.change(screen.getByLabelText('AI 답변 (출력 토큰)'), { target: { value: '24000' } })
-      fireEvent.change(screen.getByLabelText('일별 한도 변경 사유'), { target: { value: '일별 한도 확인' } })
-      fireEvent.click(screen.getByRole('button', { name: '일별 변경 내용 확인' }))
-      fireEvent.click(screen.getByRole('button', { name: '확인한 일별 정책 저장' }))
-      await screen.findByText('일별 정책 변경 이력을 저장했습니다.')
     } else {
       fireEvent.click(await screen.findByRole('button', { name: '이전 평가 기록 확인하기' }))
       fireEvent.click(await screen.findByRole('button', { name: `사용량 확인 ${id}` }))
@@ -2007,7 +1992,7 @@ describe('React LLMOps 운영 화면', () => {
 
   it('보고서 경로는 관리자 세션으로 열고 과거 비교 기록이 없으면 원본을 안내한다', async () => {
     open(`/ops/evaluations/${id}/report`)
-    expect(await screen.findByRole('heading', { name: 'Evidently 평가 보고서' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: '평가 보고서' })).toBeTruthy()
     const chart = await screen.findByRole('link', { name: '원본 차트 새 탭에서 보기 ↗' })
     expect(chart).toHaveProperty('pathname', completed.report_url)
     expect(chart).toHaveProperty('search', '?view=compact')
@@ -2175,6 +2160,9 @@ describe('React LLMOps 운영 화면', () => {
       metrics: [
         { key: 'meanOutputTokens', reference: 128, candidate: 91, delta: -37 },
         { key: 'statusAccuracy', reference: 0, candidate: 1, delta: 1 },
+        { key: 'referenceCitationRecall', reference: null, candidate: null, delta: null },
+        { key: 'failureRate', reference: 0, candidate: 0, delta: 0 },
+        { key: 'missingRate', reference: 0, candidate: 0, delta: 0 },
         { key: 'semanticFaithfulness', reference: null, candidate: null, delta: null },
       ], cases: [{ case_id: 'E01', reference: { outcome: 'success', status_match: 1, citation_recall: 0.5 }, candidate: { outcome: 'missing', status_match: null, citation_recall: null } }],
     }
@@ -2194,6 +2182,10 @@ describe('React LLMOps 운영 화면', () => {
     expect(comparisonHelpPanel?.textContent).toContain('차이')
     expect(screen.getByText('예상대로 답변하거나 보류한 비율')).toBeTruthy()
     const cards = within(screen.getByRole('list', { name: '결과별 비교' })).getAllByRole('listitem')
+    expect(cards).toHaveLength(3)
+    expect(screen.queryByText('실행 실패 비율')).toBeNull()
+    expect(screen.queryByText('답변 누락 비율')).toBeNull()
+    expect(screen.queryByText('답변의 근거 충실도')).toBeNull()
     expect(within(cards[0]).getByText('128.00')).toBeTruthy()
     expect(within(cards[0]).getByText('91.00')).toBeTruthy()
     expect(within(cards[0]).getByText('-37.00')).toBeTruthy()

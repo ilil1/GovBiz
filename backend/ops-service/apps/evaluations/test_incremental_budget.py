@@ -147,8 +147,8 @@ class IncrementalBudgetTests(TestCase):
         self.assertEqual(self.totals(), (6, 32768, 2000))
         self.assertIsNone(EvaluationBudgetCall.objects.get().settled_at)
 
-    def test_daily_remaining_is_checked_for_each_authorization(self):
-        daily = EvaluationDailyBudget.objects.create(
+    def test_old_daily_remaining_does_not_block_authorization(self):
+        EvaluationDailyBudget.objects.create(
             budget=self.budget,
             enabled=True,
             call_limit=6,
@@ -170,12 +170,8 @@ class IncrementalBudgetTests(TestCase):
             daily_summary(self.budget)["remaining"],
             {"calls": 0, "input_tokens": 32767, "output_tokens": 2000},
         )
-        with self.assertRaises(BudgetUnavailable):
-            authorize(self.run, self.worker, 1, 100)
-        self.assertEqual(EvaluationBudgetCall.objects.count(), 1)
-        daily.input_token_limit = 32918
-        daily.save(update_fields=["input_token_limit"])
         authorize(self.run, self.worker, 1, 100)
+        self.assertEqual(EvaluationBudgetCall.objects.count(), 2)
         self.assertEqual(self.totals(), (6, 32918, 2050))
 
     def test_corrupted_reserved_totals_block_claim_and_authorization(self):
@@ -398,11 +394,13 @@ class IncrementalConcurrentBudgetTests(TransactionTestCase):
         budget = EvaluationBudget.objects.create(
             call_limit=12, input_token_limit=40000, output_token_limit=4000
         )
-        runs = [new_run(user), new_run(user)]
+        runs = []
         workers = [uuid4(), uuid4()]
-        for run, worker in zip(runs, workers, strict=True):
+        for worker in workers:
             with transaction.atomic():
+                run = new_run(user)
                 reserve(run)
+            runs.append(run)
             action(run, worker, "claim")
         barrier = Barrier(2)
 

@@ -4,6 +4,7 @@ import { getEvaluation, getEvaluationReview, OpsApiError } from '../../../data/o
 import type { EvaluationRun } from '../../../data/ops/opsApi'
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
+import { MonitoringHelp } from './MonitoringHelp'
 
 type Comparison = Extract<NonNullable<EvaluationRun['comparison']>, { schema_version: 2 }>
 type CaseMaterial = { id: string; question: string; document: string; expected: string; candidate: string | null; reference: string | null }
@@ -22,7 +23,7 @@ const fixedDescriptions = {
 } as const
 
 function metrics(comparison: Comparison): Metric[] {
-  return comparison.metrics.map((item) => ({
+  return comparison.metrics.filter((item) => !['failureRate', 'missingRate', 'semanticFaithfulness'].includes(item.key)).map((item) => ({
     label: fixedDescriptions[item.key][0], description: fixedDescriptions[item.key][1],
     candidate: item.candidate, reference: item.reference,
     unit: item.key === 'meanLatencyMs' ? 'ms' : ['meanInputTokens', 'meanOutputTokens'].includes(item.key) ? 'tokens' : undefined,
@@ -90,7 +91,7 @@ export function EvaluationReport({ onExpired }: { onExpired: () => void }) {
   const changes = comparison ? caseChanges(comparison) : []
   const detailPath = `/ops/evaluations/${runId}`
   return <>
-    <WorkspacePageHeader title="Evidently 평가 보고서" parent={{ to: detailPath, label: '평가 상세' }}
+    <WorkspacePageHeader title="평가 보고서" parent={{ to: detailPath, label: '평가 상세' }}
       actions={<button className={styles.secondaryButton} onClick={() => setReload((value) => value + 1)}>보고서 새로고침</button>} />
     <div className={styles.content}>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
@@ -167,7 +168,7 @@ export function EvaluationReport({ onExpired }: { onExpired: () => void }) {
 function MetricCard({ metric, changes }: { metric: Metric; changes?: CaseChange[] }) {
   const format = (value: number | null) => value === null ? '미측정' : metric.unit ? `${value.toLocaleString('ko-KR', { maximumFractionDigits: 1 })} ${metric.unit === 'tokens' ? '토큰' : 'ms'}` : percent(value)
   return <article aria-label={metric.label} className="min-w-0 rounded-xl border border-line p-4">
-    <div className="flex items-start justify-between gap-2"><h3 className="font-bold">{metric.label}</h3><details className="text-xs text-ink-muted"><summary className="cursor-pointer whitespace-nowrap">지표 설명</summary><p className="mt-2 leading-5">{metric.description}</p></details></div>
+    <MonitoringHelp label={metric.label} title={<h3 className="font-bold">{metric.label}</h3>}><p>{metric.description}</p></MonitoringHelp>
     <div className="mt-3 grid grid-cols-2 gap-2">
       {([['후보', metric.candidate], ['비교 대상', metric.reference]] as const).map(([label, value]) => <div key={label} className="min-w-0 rounded-lg bg-surface-muted p-2">
         <span className="text-xs font-semibold text-ink-muted">{label}</span><p className="mt-1 break-words text-xl font-bold tabular-nums">{format(value)}</p>

@@ -71,7 +71,7 @@ class PreservedUsageReportingTests(TestCase):
             budget = EvaluationBudget.objects.select_for_update().get(pk=self.budget.pk)
             before = budget_summary(budget)
             self.assertEqual(before["state"], "consistent")
-            self.assertEqual(before["daily"]["state"], "enforced")
+            self.assertEqual(before["daily"]["state"], "disabled")
             usage_date = self.reservation.created_at.astimezone(ZoneInfo("Asia/Seoul")).date()
             EvaluationBudgetCall.objects.filter(reservation=self.reservation).delete()
             self.reservation.delete()

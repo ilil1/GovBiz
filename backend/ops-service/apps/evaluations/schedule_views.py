@@ -1,5 +1,7 @@
 """기존 Core 관리자 세션과 CSRF로 승인하는 일별 평가 계획 API."""
 
+from uuid import UUID
+
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
@@ -28,6 +30,7 @@ class ScheduleReasonSerializer(serializers.Serializer):
 
 
 class ScheduleSerializer(ScheduleReasonSerializer):
+    reason = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
     dataset_id = serializers.CharField(max_length=100)
 
     def validate_dataset_id(self, value):
@@ -37,14 +40,29 @@ class ScheduleSerializer(ScheduleReasonSerializer):
             raise serializers.ValidationError("등록된 평가 자료를 선택하세요.") from None
         return value
 
-    reference_capture_id = serializers.RegexField(r"^run:[0-9a-f-]{36}$")
-    baseline_version = serializers.IntegerField(min_value=1)
+    reference_capture_id = serializers.CharField(max_length=100)
+    baseline_version = serializers.IntegerField(min_value=1, allow_null=True)
     execution_profile = serializers.RegexField(r"^[a-f0-9]{64}$")
     live_config = serializers.JSONField()
     confirm_paid_run = serializers.BooleanField()
     daily_at = serializers.TimeField(input_formats=["%H:%M"])
     starts_on = serializers.DateField()
     ends_on = serializers.DateField()
+
+    def validate_reference_capture_id(self, value):
+        if value.startswith("run:"):
+            try:
+                if str(UUID(value[4:])) != value[4:]:
+                    raise ValueError
+            except ValueError:
+                raise serializers.ValidationError("비교 기준 식별자를 확인하세요.") from None
+        return value
+
+    def validate(self, attrs):
+        is_reviewed = attrs["reference_capture_id"].startswith("run:")
+        if is_reviewed != (attrs["baseline_version"] is not None):
+            raise serializers.ValidationError("비교 답변과 기준 버전이 일치하지 않습니다.")
+        return attrs
 
 
 class ScheduleSettingsSerializer(ScheduleReasonSerializer):
@@ -120,7 +138,7 @@ def schedule_data(schedule):
 ERRORS = {
     "RAG_EVALUATION_RETIRED": "고정 원문의 근거 검색과 답변 평가는 더 이상 지원하지 않습니다.",
     "SCHEDULE_DISABLED": "정기 실행 또는 선택한 새 모델 평가가 비활성화되어 있습니다.",
-    "SCHEDULE_BUDGET_UNAVAILABLE": "누적 입력 한도와 유효한 일별 예산을 먼저 설정하세요.",
+    "SCHEDULE_BUDGET_UNAVAILABLE": "누적 평가 한도와 사용 내역을 확인하세요.",
     "EXECUTION_PROFILE_CHANGED": "실행 설정이 변경됐습니다. 화면을 새로고침하세요.",
     "REVIEWED_BASELINE_REQUIRED": "사람 검토와 품질 판정을 통과한 현재 비교 기준이 필요합니다.",
     "ACTIVE_SCHEDULE_EXISTS": "이 자료의 기존 계획을 중지한 뒤 새 계획을 등록하세요.",

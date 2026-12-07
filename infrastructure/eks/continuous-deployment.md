@@ -120,7 +120,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 운영 소스와 현재 main SHA·필수 CI를 확인한 뒤 새 정식 release를 발행한다. 소스가 다르면 추가 배포 범위도 확인한다.
 완료 태그의 반복 실행·선택적 동기화·DB 배포 이력 변경으로 이 검사를 우회하지 않는다.
 `LLMOPS_RAG_LIVE_ENABLED`와 `LLMOPS_SCHEDULES_ENABLED`는 `false`를 유지하며,
-각 수동 실행의 자료·모델·호출 및 토큰 상한 확인과 누적·일별 예산 검사는 그대로 적용한다.
+각 수동 실행의 자료·모델·호출 및 토큰 상한 확인과 누적 예산 검사는 그대로 적용한다.
 
 OpenAI 키는 `govbiz-evaluation/llmops-openai` Secret의 `OPENAI_API_KEY`를 실행기만
 `secretKeyRef`로 참조한다. 키 원문은 Git·Application patch에 넣지 않으며 기존 내부 인증용

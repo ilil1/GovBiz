@@ -112,7 +112,7 @@ def _allocation(budget, start, end, exclude_run_id=None):
     return today, carried, {key: today[key] + carried[key] for key in KEYS}
 
 
-def daily_summary(budget, *, at=None, exclude_run_id=None):
+def daily_summary(budget, *, at=None, exclude_run_id=None, retired=False):
     """조회자도 누적 budget 행 잠금 안에서 호출한다. GET은 정책을 생성하지 않는다."""
     start, end = day_bounds(at or timezone.now())
     policy = EvaluationDailyBudget.objects.filter(budget=budget).first()
@@ -131,7 +131,7 @@ def daily_summary(budget, *, at=None, exclude_run_id=None):
         "remaining": None,
         "recent_changes": [change_data(change) for change in changes[:10]],
     }
-    if policy is None or not policy.enabled:
+    if retired or policy is None or not policy.enabled:
         return result
     allocation = _allocation(budget, start, end, exclude_run_id)
     if allocation is None:

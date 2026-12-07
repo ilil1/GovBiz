@@ -4,8 +4,6 @@ import { getBudgetReservations, getRunBudget, OpsApiError, type BudgetBreakdown,
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 import { UnaccountedRunsPanel } from './UnaccountedRunsPanel'
 import { BudgetLimitsForm } from './BudgetLimitsForm'
-import { DailyBudgetPanel } from './DailyBudgetPanel'
-import { DailyBudgetLimitsForm } from './DailyBudgetLimitsForm'
 import { displayBudgetChangeReason } from './budgetChangeReason'
 import { MonitoringHelp } from './MonitoringHelp'
 
@@ -120,7 +118,7 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
         <h3 className="text-base font-bold text-ink">AI 평가 사용 한도</h3>
         <details className="relative">
           <summary aria-label="AI 평가 사용 한도 도움말" className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-brand-primary bg-white text-xs font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">?</summary>
-          <p className="absolute left-0 top-9 z-10 w-72 max-w-[calc(100vw-4rem)] rounded-xl border border-line bg-white p-4 text-sm leading-6 text-ink-muted shadow-lg">전체 한도는 날짜가 바뀌어도 유지됩니다. 하루 한도를 사용하면 전체와 하루 한도를 모두 충족해야 평가할 수 있습니다. 정기 평가에는 전체 입력 한도와 하루 한도가 모두 필요합니다. 금액 한도는 아닙니다. 남은 한도에서는 진행 중인 평가의 예약량을 제외하며, 미완료 예약은 다음 날로 이월될 수 있습니다.</p>
+          <p className="absolute left-0 top-9 z-10 w-72 max-w-[calc(100vw-4rem)] rounded-xl border border-line bg-white p-4 text-sm leading-6 text-ink-muted shadow-lg">전체 한도는 날짜가 바뀌어도 유지됩니다. 정기 평가에는 전체 입력 한도가 필요합니다. 금액 한도는 아닙니다. 남은 한도에는 진행 중이거나 사용량이 확인되지 않은 평가의 예약량도 반영됩니다.</p>
         </details>
       </div>
       {(!operatorId || summary?.state === 'inconsistent' || !summary?.limits_revision) && <p className="mt-4 text-sm font-semibold text-brand-primary">{!operatorId ? '관리자에게 설정을 요청하세요.' : summary?.state === 'inconsistent' ? '사용 기록이 맞지 않아 설정을 변경할 수 없습니다.' : '현재 서버에서 설정을 변경할 수 없습니다. 관리자에게 확인해 주세요.'}</p>}
@@ -150,31 +148,6 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
             </section>
           </>}
           {operatorId && <fieldset disabled={Boolean(error)}><BudgetLimitsForm summary={summary} owner={operatorId} onExpired={onExpired} onSaved={() => { setSaved('누적 한도 변경 이력을 저장했습니다.'); setRefresh((value) => value + 1); onBudgetChanged?.() }} /></fieldset>}
-        </section>
-        <section aria-label="하루 예산 요약" className="space-y-4 rounded-xl border border-line bg-white p-4 sm:p-5">
-          <div className="flex items-center gap-2">
-            <h3 className="text-base font-bold text-ink">하루 평가 한도</h3>
-            <details className="relative">
-              <summary aria-label="하루 평가 한도 도움말" className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-brand-primary bg-white text-xs font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">?</summary>
-              <p className="absolute left-0 top-9 z-10 w-72 max-w-[calc(100vw-4rem)] rounded-xl border border-line bg-white p-4 text-sm leading-6 text-ink-muted shadow-lg">서울 시간 자정부터 다음 날 자정까지 적용됩니다. 정리되지 않은 이전 예약은 다음 날 한도에 포함될 수 있습니다.</p>
-            </details>
-          </div>
-          {!summary.daily ? <p className="text-sm">일별 예산 정보를 확인할 수 없습니다.</p>
-            : summary.daily.state === 'disabled' ? <p className="text-sm">하루 한도 미설정 · 정기 평가에 필요</p>
-            : summary.daily.state === 'unknown' ? <p role="alert" className="text-sm text-red-700">일별 사용량 미확인 · 신규 예약이 차단됩니다.</p>
-            : summary.daily.state === 'exceeded' ? <p role="alert" className="text-sm text-red-700">일별 한도 초과 · 신규 예약이 차단됩니다.</p>
-            : <p className="text-sm text-ink-muted">평가하려면 전체와 하루 한도가 모두 남아 있어야 합니다.</p>}
-          {summary.daily?.state !== 'disabled' && summary.daily?.limits && <section aria-label="하루 남은 사용량" className="space-y-3">
-            <h4 className="text-sm font-bold text-ink">남은 한도</h4>
-            <dl className="grid gap-2 sm:grid-cols-3">{([
-              ['AI 요청', summary.daily.state === 'enforced' ? summary.daily.remaining?.calls : null, summary.daily.limits.calls, '회'],
-              ['AI에 보내는 내용', summary.daily.state === 'enforced' ? summary.daily.remaining?.input_tokens : null, summary.daily.limits.input_tokens, '토큰'],
-              ['AI 답변', summary.daily.state === 'enforced' ? summary.daily.remaining?.output_tokens : null, summary.daily.limits.output_tokens, '토큰'],
-            ] as const).map(([label, remaining, limit, unit]) => <div key={label} className="min-w-0 rounded-lg bg-surface-muted px-3 py-3"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 break-words text-base font-bold text-ink">{remaining == null ? '확인할 수 없음' : `${count(remaining)}${unit}`}</dd><dd className="mt-1 text-xs text-ink-muted">한도 {count(limit)}{unit}</dd></div>)}</dl>
-          </section>}
-          {operatorId && !summary.limits && <p className="text-sm text-ink-muted">하루 한도를 설정하려면 먼저 전체 한도를 설정해 주세요.</p>}
-          {operatorId && summary.limits && <fieldset disabled={Boolean(error)}><DailyBudgetLimitsForm daily={summary.daily} owner={operatorId} onExpired={onExpired} onSaved={() => { setSaved('일별 정책 변경 이력을 저장했습니다.'); setRefresh((value) => value + 1); onBudgetChanged?.() }} /></fieldset>}
-          {summary.daily && (summary.daily.state !== 'disabled' || summary.daily.recent_changes.length > 0) && <details><summary className="min-h-10 cursor-pointer py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-brand-primary">일별 예산 상세 보기</summary><DailyBudgetPanel value={summary.daily} hideSummary /></details>}
         </section>
         <section aria-label="사용·변경 내역" className="space-y-4 rounded-xl border border-line bg-white p-4 sm:p-5">
           <h3 className="text-base font-bold text-ink">사용·변경 내역</h3>

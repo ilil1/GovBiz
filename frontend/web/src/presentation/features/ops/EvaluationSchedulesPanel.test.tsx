@@ -19,16 +19,17 @@ const readiness = { as_of: at, dataset_id: dataset.id, execution_profile: datase
     limits: remaining, allocated: { calls: 0, input_tokens: 0, output_tokens: 0 }, current_day: { calls: 0, input_tokens: 0, output_tokens: 0 }, carried: { calls: 0, input_tokens: 0, output_tokens: 0 }, remaining, recent_changes: [] } }
 const result = (input: ScheduleInput): EvaluationSchedule => ({ id: input.request_id, dataset_id: input.dataset_id, requested_by: owner,
   request: { dataset_id: input.dataset_id, reference_capture_id: input.reference_capture_id, baseline_version: input.baseline_version,
-    execution_profile: input.execution_profile, live_config: config, confirm_paid_run: true, execution_mode: 'live', candidate_capture_id: 'new-model-response' },
+    execution_profile: input.execution_profile, live_config: input.live_config, confirm_paid_run: true, execution_mode: 'live', candidate_capture_id: 'new-model-response' },
   max_usage: capacity, daily_at: input.daily_at, starts_on: input.starts_on, ends_on: input.ends_on, reason: input.reason,
   created_at: at, state: 'active', paused_at: null, paused_by: null, pause_reason: '', occurrences: [] })
 const initial = { request_id: id, dataset_id: dataset.id, reference_capture_id: `run:${id}`, baseline_version: 3, execution_profile: dataset.execution_profiles.live,
   live_config: config, confirm_paid_run: true as const, daily_at: '09:00', starts_on: '2026-10-03', ends_on: '2026-10-05', reason: '3일 승인' }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const session = { user: { id: owner, username: '관리자' }, csrf_token: 'schedule-csrf', live_enabled: true, datasets: [dataset] }
-const mount = (datasets: EvaluationCatalog['datasets'] = [dataset]) => {
+const mount = (datasets: EvaluationCatalog['datasets'] = [dataset], openCreate = true) => {
   const onExpired = vi.fn()
   render(<MemoryRouter><EvaluationSchedulesPanel owner={owner} datasets={datasets} onExpired={onExpired} refreshKey={0} /></MemoryRouter>)
+  if (openCreate) fireEvent.click(screen.getByRole('tab', { name: '새 정기 계획 만들기' }))
   return onExpired
 }
 const setup = ({ enabled = true, rows = [] as EvaluationSchedule[], readinessResult = readiness as unknown, write = async (input: ScheduleInput) => json(result(input)) } = {}) => {
@@ -55,35 +56,148 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('일별 정기 평가 계획', () => {
+  it('정기 평가 계획 제목 옆 도움말에서 접수 조건을 확인하고 닫는다', () => {
+    setup(); mount([dataset], false)
+    const button = screen.getByRole('button', { name: '정기 평가 계획 도움말' })
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText(/승인한 조건으로 서울 시간 기준 하루 한 번/)).toBeNull()
+    fireEvent.click(button)
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText(/조건이 맞지 않으면 접수가 차단됩니다/)).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(button)
+  })
+  it('등록된 계획을 기본 탭으로 표시하고 키보드로 작성 탭을 전환한다', async () => {
+    setup(); mount([dataset], false)
+    const list = screen.getByRole('tab', { name: '등록된 정기 계획' })
+    const create = screen.getByRole('tab', { name: '새 정기 계획 만들기' })
+    expect(list.getAttribute('aria-selected')).toBe('true')
+    expect(create.getAttribute('tabindex')).toBe('-1')
+    expect(screen.getByRole('tabpanel', { name: '등록된 정기 계획' })).toBeTruthy()
+    expect(screen.queryByRole('tabpanel', { name: '새 정기 계획 만들기' })).toBeNull()
+    await screen.findByText(/탭에서 계획을 등록할 수 있습니다/)
+    fireEvent.keyDown(list, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(create)
+    expect(create.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tabpanel', { name: '새 정기 계획 만들기' }).id).toBe('new-evaluation-schedule')
+    fireEvent.keyDown(create, { key: 'Home' })
+    expect(document.activeElement).toBe(list)
+    expect(list.getAttribute('aria-selected')).toBe('true')
+  })
+  it('기존 새 계획 해시로 접근하면 작성 탭을 연다', () => {
+    setup()
+    render(<MemoryRouter initialEntries={['/ops/schedules#new-evaluation-schedule']}><EvaluationSchedulesPanel owner={owner} datasets={[dataset]} onExpired={vi.fn()} refreshKey={0} /></MemoryRouter>)
+    expect(screen.getByRole('tab', { name: '새 정기 계획 만들기' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tabpanel', { name: '새 정기 계획 만들기' })).toBeTruthy()
+  })
+  it('화면을 연 뒤 기존 새 계획 해시로 이동해도 작성 탭을 연다', () => {
+    setup(); mount([dataset], false)
+    try {
+      act(() => {
+        window.history.replaceState(null, '', '#new-evaluation-schedule')
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      expect(screen.getByRole('tab', { name: '새 정기 계획 만들기' }).getAttribute('aria-selected')).toBe('true')
+      expect(screen.getByRole('tabpanel', { name: '새 정기 계획 만들기' })).toBeTruthy()
+    } finally {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    }
+  })
+  it('탭을 이동해도 작성 중인 값과 최종 확인이 유지된다', async () => {
+    setup(); mount(); await fill()
+    fireEvent.click(screen.getByRole('tab', { name: '등록된 정기 계획' }))
+    expect(screen.queryByRole('region', { name: '정기 계획 최종 확인' })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: '새 정기 계획 만들기' }))
+    expect(screen.getByLabelText('정기 계획 승인 사유')).toHaveProperty('value', '3일 승인')
+    expect(screen.getByRole('region', { name: '정기 계획 최종 확인' })).toBeTruthy()
+  })
+  it('저장하면 등록된 계획 탭을 열고 새 목록을 불러온다', async () => {
+    const rows: EvaluationSchedule[] = []
+    setup({ rows, write: async (input) => { const row = result(input); rows.push(row); return json(row) } })
+    mount(); await fill()
+    fireEvent.click(screen.getByRole('button', { name: '확인한 정기 계획 저장' }))
+    expect(await screen.findByText(/정기 계획을 저장했습니다/)).toBeTruthy()
+    expect(screen.getByRole('tab', { name: '등록된 정기 계획' }).getAttribute('aria-selected')).toBe('true')
+    expect(await screen.findByRole('heading', { name: '공통 E01' })).toBeTruthy()
+  })
+  it('승인 사유 없이 계획을 확인하고 저장할 수 있다', async () => {
+    const fetch = setup(); mount()
+    await screen.findByLabelText('정기 계획 승인 사유')
+    expect(screen.getByLabelText('정기 계획 승인 사유')).not.toHaveProperty('required', true)
+    await waitFor(() => expect(screen.getByRole('checkbox')).toHaveProperty('disabled', false))
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: '정기 계획 내용 확인' }))
+    expect(within(screen.getByRole('region', { name: '정기 계획 최종 확인' })).getByText('미입력')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '확인한 정기 계획 저장' }))
+    await screen.findByText(/정기 계획을 저장했습니다/)
+    const request = fetch.mock.calls.find(([url, options]) => url.includes('/schedules') && options?.method === 'POST')
+    expect(JSON.parse(request![1]!.body as string).reason).toBe('')
+  })
+  it('평가 모델 변경 시 선택 모델의 실행 계획을 다시 확인하고 해당 조건으로 승인한다', async () => {
+    const alternate = { ...config, model: 'gpt-5-nano' }
+    const alternateProfile = 'e'.repeat(64)
+    const withOptions = { ...dataset, live_options: [
+      { live_config: config, execution_profile: dataset.execution_profiles.live },
+      { live_config: alternate, execution_profile: alternateProfile },
+    ] }
+    let finishCheck!: (response: Response) => void
+    const fetch = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.endsWith('/session')) return json(session)
+      if (url.includes('/live-readiness?')) {
+        if (new URL(url, 'http://localhost').searchParams.get('model') === alternate.model) {
+          return await new Promise<Response>((resolve) => { finishCheck = resolve })
+        }
+        return json(readiness)
+      }
+      if (url.includes('/schedules?page=')) return json({ enabled: true, timezone: 'Asia/Seoul', page: 1, total: 0, results: [] })
+      return json(result(JSON.parse(options!.body as string)))
+    })
+    vi.stubGlobal('fetch', fetch)
+    mount([withOptions])
+    await waitFor(() => expect(screen.getByRole('checkbox')).toHaveProperty('disabled', false))
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.change(screen.getByRole('combobox', { name: '평가 모델' }), { target: { value: alternate.model } })
+    expect(screen.getByRole('checkbox')).toHaveProperty('checked', false)
+    expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes(`model=${alternate.model}`) && url.includes(`execution_profile=${alternateProfile}`))).toBe(true))
+    await act(async () => finishCheck(json({ ...readiness, model: alternate.model, execution_profile: alternateProfile })))
+    await waitFor(() => expect(screen.getByRole('checkbox')).toHaveProperty('disabled', false))
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: '정기 계획 내용 확인' }))
+    expect(within(screen.getByRole('region', { name: '정기 계획 최종 확인' })).getByText(/gpt-5-nano/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '확인한 정기 계획 저장' }))
+    await screen.findByText(/정기 계획을 저장했습니다/)
+    const request = fetch.mock.calls.find(([url, options]) => url.includes('/schedules') && options?.method === 'POST')
+    expect(JSON.parse(request![1]!.body as string)).toMatchObject({ live_config: alternate, execution_profile: alternateProfile })
+  })
   it('비활성 상태에도 설정 항목과 기존 계획·읽기 전용 점검을 표시하고 유료 승인은 막는다', async () => {
-    const fetch = setup({ enabled: false, rows: [result(initial)] }); mount()
+    const fetch = setup({ enabled: false, rows: [result(initial)] }); mount([dataset], false)
+    expect(await screen.findByRole('heading', { name: '공통 E01' })).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: '등록된 정기 계획' })).getByText('승인된 계획')).toBeTruthy()
+    fireEvent.click(screen.getByText('등록된 계획과 날짜별 접수 기록 읽는 법'))
+    expect(screen.getByText(/차단된 날짜는 조건을 고쳐도 당일 자동 재접수하지 않습니다/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: '새 정기 계획 만들기' }))
     await screen.findByText(/정기 접수: 비활성화/)
-    await screen.findByRole('table', { name: '회당 최대량과 누적·일별 예산' })
-    expect(screen.getByRole('region', { name: '등록된 정기 계획' }).compareDocumentPosition(screen.getByRole('heading', { name: '새 정기 계획 만들기' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByRole('link', { name: '새 정기 계획 만들기' }).getAttribute('href')).toBe('#new-evaluation-schedule')
-    expect(screen.getByRole('combobox', { name: '정기 평가 자료', description: /새 모델 평가 설정이 등록된 자료/ })).toBeTruthy()
-    expect(screen.getByText(/미리 제공된 근거로 새 답변을 평가합니다/)).toBeTruthy()
-    const conditions = screen.getByText('고정 모델').parentElement!
-    expect(within(conditions).getByText('gpt-6-luna')).toBeTruthy()
+    await screen.findByRole('table', { name: '회당 최대량과 전체 잔여 한도' })
+    expect(screen.getByRole('combobox', { name: '정기 평가 자료' })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: '평가 모델' })).toHaveProperty('value', 'gpt-6-luna')
     expect(screen.getByText('검토 기준 · 버전 3')).toBeTruthy()
-    for (const [name, text] of [['매일 접수 시각 · 서울', '실행·완료 시각은 보장하지 않습니다'], ['시작일', '시작일과 종료일을 포함해 최대 31일'], ['종료일', '최대 31일']] as const) {
+    for (const [name, text] of [['시작일', '시작일과 종료일을 포함해 최대 31일'], ['종료일', '최대 31일']] as const) {
       const description = screen.getByLabelText(name).getAttribute('aria-describedby')!
       expect(document.getElementById(description)?.textContent).toContain(text)
     }
     expect(screen.getByRole('textbox', { name: '정기 계획 승인 사유', description: /무엇을 확인하려는지와 승인 범위/ })).toBeTruthy()
     fireEvent.click(screen.getByText('예산 표 읽는 법과 한도 설정 기준'))
-    fireEvent.click(screen.getByText('등록된 계획과 날짜별 접수 기록 읽는 법'))
     expect(screen.getByText(/평가 1번이 API 호출 1회를 뜻하지는 않습니다/)).toBeTruthy()
-    expect(screen.getByText(/차단된 날짜는 조건을 고쳐도 당일 자동 재접수하지 않습니다/)).toBeTruthy()
     expect(screen.getByLabelText('정기 계획 승인 사유').closest('fieldset')).toHaveProperty('disabled', false)
     fireEvent.change(screen.getByLabelText('정기 계획 승인 사유'), { target: { value: '나중에 승인할 설정' } })
     expect(screen.getByLabelText('정기 계획 승인 사유')).toHaveProperty('value', '나중에 승인할 설정')
     expect(screen.queryByRole('textbox', { name: '고정 모델' })).toBeNull()
     expect(screen.queryByRole('textbox', { name: '고정 비교 기준' })).toBeNull()
     expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
-    expect(screen.getByRole('checkbox', { description: /승인 기간에는 매번 다시 묻지 않고/ })).toHaveProperty('checked', false)
+    expect(screen.getByRole('checkbox', { name: /선택한 평가 자료를 OpenAI에 전송/ })).toHaveProperty('checked', false)
     expect(screen.getByRole('button', { name: '정기 계획 내용 확인' })).toHaveProperty('disabled', true)
-    expect(within(screen.getByRole('region', { name: '등록된 정기 계획' })).getByText('승인된 계획')).toBeTruthy()
     expect(screen.getByRole('link', { name: '예산 관리에서 한도 확인' }).getAttribute('href')).toBe('/ops/budget')
     expect(screen.getByRole('link', { name: '평가 이력에서 비교 기준 확인' }).getAttribute('href')).toBe('/ops/evaluations')
     expect(fetch.mock.calls.some(([url]) => url.includes('/live-readiness?'))).toBe(true)
@@ -95,68 +209,77 @@ describe('일별 정기 평가 계획', () => {
     expect(await screen.findByText(/새 모델 평가 설정이 있는 자료가 없습니다/)).toBeTruthy()
     expect(screen.queryByRole('option', { name: '고정 원문 RAG' })).toBeNull()
   })
-  it('비교 기준이 없는 자료도 선택해 부족 조건을 확인하며 등록하지 않는다', async () => {
-    const missingBaseline = { ...dataset, id: 'fixed-context-e02-v1', label: '기준 미지정 자료', baseline: null }
-    const fetch = vi.fn(async (url: string) => url.includes('/live-readiness?')
-      ? json({ ...readiness, dataset_id: new URL(url, 'https://govbiz.test').searchParams.get('dataset_id') })
-      : json({ enabled: true, timezone: 'Asia/Seoul', page: 1, total: 0, results: [] }))
-    vi.stubGlobal('fetch', fetch)
-    mount([dataset, missingBaseline])
-    await waitFor(() => expect(screen.getByRole('checkbox')).toHaveProperty('disabled', false))
-    fireEvent.change(screen.getByLabelText('정기 평가 자료'), { target: { value: missingBaseline.id } })
+  it('고정 기준이 없으면 자료에 저장된 비교 답변을 확인하고 정기 계획에 저장한다', async () => {
+    const missingBaseline = { ...dataset, baseline: null }
+    const rows: EvaluationSchedule[] = []
+    const fetch = setup({ rows, write: async (input) => { const row = result(input); rows.push(row); return json(row) } })
+    mount([missingBaseline]); await fill()
+    expect(screen.getByText('비교 기준: 평가 자료에 저장된 비교 답변 · 기록')).toBeTruthy()
+    const confirmation = screen.getByRole('region', { name: '정기 계획 최종 확인' })
+    expect(within(confirmation).getByText(/평가 자료에 저장된 비교 답변 · 기록/)).toBeTruthy()
+    expect(within(confirmation).getByText(/고정 기준으로 승인된 답변은 아닙니다/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '확인한 정기 계획 저장' }))
+    expect(await screen.findByText(/정기 계획을 저장했습니다/)).toBeTruthy()
+    const request = fetch.mock.calls.find(([url, options]) => url.includes('/schedules') && options?.method === 'POST')
+    expect(JSON.parse(request![1]!.body as string)).toMatchObject({ reference_capture_id: 'capture', baseline_version: null })
+    fireEvent.click(await screen.findByText('승인 조건과 사유'))
+    expect(screen.getByText('비교 기준: 평가 자료에 저장된 비교 답변')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /승인한 비교 기준 보기/ })).toBeNull()
+  })
+  it('사용할 비교 답변이 없으면 정기 계획 승인을 막는다', async () => {
+    setup(); mount([{ ...dataset, baseline: null, captures: [] }])
     await screen.findByText('설정·예산 점검: 조회 완료')
-    expect(screen.getByText(/비교 기준: 미지정/)).toBeTruthy()
-    expect(screen.getByText('고정 비교 기준').parentElement?.textContent).toContain('미지정')
+    expect(screen.getByText('비교 기준: 사용할 비교 답변 없음')).toBeTruthy()
     expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
-    expect(fetch.mock.calls.every(([url]) => !url.endsWith('/schedules'))).toBe(true)
   })
   it('자료가 없어도 입력 항목을 보여주고 이후 들어온 자료를 자동 선택한다', async () => {
     const fetch = setup({ enabled: false })
     const view = render(<MemoryRouter><EvaluationSchedulesPanel owner={owner} datasets={[]} onExpired={vi.fn()} refreshKey={0} /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('tab', { name: '새 정기 계획 만들기' }))
     expect(screen.getByLabelText('정기 평가 자료')).toHaveProperty('disabled', true)
     expect(screen.getByLabelText('정기 계획 승인 사유')).toBeTruthy()
     expect(screen.getByText(/새 모델 평가 설정이 있는 자료가 없습니다/)).toBeTruthy()
     expect(fetch.mock.calls.some(([url]) => url.includes('/live-readiness?'))).toBe(false)
     view.rerender(<MemoryRouter><EvaluationSchedulesPanel owner={owner} datasets={[dataset]} onExpired={vi.fn()} refreshKey={0} /></MemoryRouter>)
-    await screen.findByRole('table', { name: '회당 최대량과 누적·일별 예산' })
+    await screen.findByRole('table', { name: '회당 최대량과 전체 잔여 한도' })
     expect(screen.getByLabelText('정기 평가 자료')).toHaveProperty('value', dataset.id)
   })
-  it.each(['input', 'daily-disabled', 'daily-missing'] as const)('점검이 checked여도 정기 계획 필수 조건 %s가 없으면 승인을 차단한다', async (missing) => {
-    const value = missing === 'input'
-      ? { ...readiness, remaining: { ...remaining, input_tokens: null }, warnings: [{ code: 'INPUT_BUDGET_UNCONFIGURED', message: '누적 입력 토큰 한도가 설정되지 않았습니다.' }] }
-      : { ...readiness, daily: missing === 'daily-missing' ? undefined : { ...readiness.daily, state: 'disabled', remaining: null, allocated: null, current_day: null, carried: null } }
+  it('입력 한도가 없으면 정기 계획 승인을 차단한다', async () => {
+    const value = { ...readiness, remaining: { ...remaining, input_tokens: null }, warnings: [{ code: 'INPUT_BUDGET_UNCONFIGURED', message: '누적 입력 토큰 한도가 설정되지 않았습니다.' }] }
     setup({ readinessResult: value }); mount()
     await screen.findByText('설정·예산 점검: 조회 완료')
     expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
     expect(screen.getByRole('button', { name: '정기 계획 내용 확인' })).toHaveProperty('disabled', true)
-    if (missing === 'input') {
-      expect(screen.getByText(/정기 계획에는 누적 입력 토큰 한도가 필수/)).toBeTruthy()
-      expect(within(screen.getByRole('list', { name: '정기 계획 주의 사항' })).getByText('누적 입력 토큰 한도가 설정되지 않았습니다.')).toBeTruthy()
-    } else expect(screen.getByText(/일별 예산:.*정기 계획에는 일별 한도/)).toBeTruthy()
+    expect(screen.getByText(/정기 계획에는 누적 입력 토큰 한도가 필수/)).toBeTruthy()
+    expect(within(screen.getByRole('list', { name: '정기 계획 주의 사항' })).getByText('누적 입력 토큰 한도가 설정되지 않았습니다.')).toBeTruthy()
   })
-  it.each(['누적', '일별'] as const)('호출별 예약 점검이 통과해도 %s 한도가 전체 최대 미만이면 정기 승인을 차단한다', async (scope) => {
+  it.each(['missing', 'disabled', 'exhausted', 'invalid'] as const)('이전 하루 한도 상태 %s와 무관하게 전체 한도로 정기 계획을 승인한다', async (state) => {
+    const daily = state === 'missing' ? undefined : state === 'invalid' ? { invalid: true } : state === 'disabled'
+      ? { ...readiness.daily, state: 'disabled', remaining: null, allocated: null, current_day: null, carried: null }
+      : { ...readiness.daily, state: 'exceeded', remaining: null }
+    setup({ readinessResult: { ...readiness, daily } }); mount()
+    await waitFor(() => expect(screen.getByRole('checkbox')).toHaveProperty('disabled', false))
+    expect(screen.queryByText(/일별 예산/)).toBeNull()
+  })
+  it('호출별 예약 점검이 통과해도 전체 한도가 최대량 미만이면 정기 승인을 차단한다', async () => {
     const required = { calls: 2, input_tokens: 65536, output_tokens: 4000 }
     const small = { calls: 10, input_tokens: 32768, output_tokens: 2000 }
-    const warnings = ['INPUT_TOKENS', 'OUTPUT_TOKENS'].map((item) => ({ code: `${scope === '일별' ? 'DAILY_' : ''}PARTIAL_${item}`, message: '실행 중 중단될 수 있습니다.' }))
-    const value = { ...readiness, incremental_tokens: true, required, warnings,
-      remaining: scope === '누적' ? small : remaining,
-      daily: scope === '일별' ? { ...readiness.daily, limits: small, remaining: small } : readiness.daily }
-    setup({ readinessResult: value }); mount()
+    const warnings = ['INPUT_TOKENS', 'OUTPUT_TOKENS'].map((item) => ({ code: `PARTIAL_${item}`, message: '실행 중 중단될 수 있습니다.' }))
+    setup({ readinessResult: { ...readiness, incremental_tokens: true, required, warnings, remaining: small } }); mount()
     await screen.findByText('설정·예산 점검: 조회 완료')
     expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
     expect(screen.getByText(/정기 평가는 회당 최대량을 전부 예약하므로/)).toBeTruthy()
   })
-  it('누적·일별 부족량과 차단 사유를 분리하고 실제 0과 미설정을 구분한다', async () => {
-    const dailyLeft = { calls: 0, input_tokens: 0, output_tokens: 0 }
-    setup({ enabled: false, readinessResult: { ...readiness, state: 'blocked', remaining: { ...dailyLeft, input_tokens: null },
-      daily: { ...readiness.daily, limits: dailyLeft, remaining: dailyLeft },
+  it('전체 부족량과 차단 사유를 분리하고 실제 0과 미설정을 구분한다', async () => {
+    const left = { calls: 0, input_tokens: 0, output_tokens: 0 }
+    setup({ enabled: false, readinessResult: { ...readiness, state: 'blocked', remaining: { ...left, input_tokens: null },
+      daily: { ...readiness.daily, limits: left, remaining: left },
       blockers: [{ code: 'LIVE_DISABLED', message: '선택한 새 모델 평가가 비활성화되어 있습니다.' }],
       warnings: [{ code: 'INPUT_BUDGET_UNKNOWN', message: '미확인 과거 입력 사용량을 먼저 검토하세요.' }] } }); mount()
-    const table = await screen.findByRole('table', { name: '회당 최대량과 누적·일별 예산' })
-    const inputRow = within(table).getByRole('row', { name: '입력 토큰 32,768 확인 불가·미설정 0 0' })
-    expect(within(inputRow).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['32,768', '확인 불가·미설정', '0', '0'])
-    expect(screen.getByText('누적 호출 부족량: 1 · 회당 최대량 기준')).toBeTruthy()
-    expect(screen.getByText('오늘 일별 입력 토큰 부족량: 32,768 · 회당 최대량 기준')).toBeTruthy()
+    const table = await screen.findByRole('table', { name: '회당 최대량과 전체 잔여 한도' })
+    const inputRow = within(table).getByRole('row', { name: '입력 토큰 32,768 확인 불가·미설정' })
+    expect(within(inputRow).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['32,768', '확인 불가·미설정'])
+    expect(screen.getByText('전체 호출 부족량: 1 · 회당 최대량 기준')).toBeTruthy()
     expect(within(screen.getByRole('list', { name: '정기 계획 차단 사유' })).getByText(/새 모델 평가가 비활성화/)).toBeTruthy()
     expect(within(screen.getByRole('list', { name: '정기 계획 주의 사항' })).getByText(/미확인 과거 입력/)).toBeTruthy()
     expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
@@ -172,7 +295,7 @@ describe('일별 정기 평가 계획', () => {
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
     expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
     expect(screen.getByRole('checkbox')).toHaveProperty('checked', false)
-    expect(screen.queryByRole('table', { name: '회당 최대량과 누적·일별 예산' })).toBeNull()
+    expect(screen.queryByRole('table', { name: '회당 최대량과 전체 잔여 한도' })).toBeNull()
     await act(async () => finish(json({ detail: '점검 서버 연결 실패' }, 503)))
     await screen.findByText('설정·예산 점검: 조회 실패')
     expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
@@ -192,6 +315,7 @@ describe('일별 정기 평가 계획', () => {
     })
     vi.stubGlobal('fetch', fetch)
     const view = render(<MemoryRouter><EvaluationSchedulesPanel owner={owner} datasets={[dataset]} onExpired={vi.fn()} refreshKey={0} /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('tab', { name: '새 정기 계획 만들기' }))
     await waitFor(() => expect(checks).toBe(1))
     view.rerender(<MemoryRouter><EvaluationSchedulesPanel owner={owner} datasets={[next]} onExpired={vi.fn()} refreshKey={0} /></MemoryRouter>)
     await screen.findByText('변경된 설정은 평가 비활성 상태입니다.')
@@ -204,7 +328,9 @@ describe('일별 정기 평가 계획', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/live-readiness?') ? json(readiness) : json({ detail: '조회 실패' }, 503)))
     mount()
     await screen.findByText(/정기 접수 상태 조회 실패:/)
+    fireEvent.click(screen.getByRole('tab', { name: '등록된 정기 계획' }))
     expect(within(screen.getByRole('region', { name: '등록된 정기 계획' })).getByRole('alert').textContent).toContain('정기 계획 새로고침')
+    fireEvent.click(screen.getByRole('tab', { name: '새 정기 계획 만들기' }))
     await screen.findByText('설정·예산 점검: 조회 완료')
     expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
   })
@@ -243,6 +369,8 @@ describe('일별 정기 평가 계획', () => {
     await screen.findByRole('alert')
     expect(screen.queryByRole('button', { name: '정기 계획 수정' })).toBeNull()
     expect(screen.getByLabelText('정기 계획 승인 사유').closest('fieldset')!.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('tab', { name: '등록된 정기 계획' }))
+    fireEvent.click(screen.getByRole('tab', { name: '새 정기 계획 만들기' }))
     fireEvent.click(screen.getByRole('button', { name: '확인한 정기 계획 저장' }))
     await screen.findByText(/정기 계획을 저장했습니다/)
     expect(writes).toHaveLength(2); expect(writes[0]).toEqual(writes[1])
@@ -283,7 +411,7 @@ describe('일별 정기 평가 계획', () => {
   it('활성 계획의 중지는 명시적 확인과 사유로 저장한다', async () => {
     const row = result(initial)
     const fetch = setup({ rows: [row], write: async (input) => json({ ...row, state: 'paused', paused_at: at, paused_by: owner, pause_reason: input.reason }) })
-    mount()
+    mount([dataset], false)
     fireEvent.click(await screen.findByText('계획 중지'))
     fireEvent.change(await screen.findByLabelText('공통 E01 계획 중지 사유'), { target: { value: '모델 변경으로 중지' } })
     fireEvent.click(screen.getByRole('button', { name: '계획 중지 내용 확인' }))
@@ -297,7 +425,7 @@ describe('일별 정기 평가 계획', () => {
   it('선택 목록에 없는 기존 계획도 서버의 자료 이름으로 표시하고 중지한다', async () => {
     const row = { ...result(initial), dataset_label: '이전 기본 제공 자료' }
     const fetch = setup({ rows: [row], write: async (input) => json({ ...row, state: 'paused', paused_at: at, paused_by: owner, pause_reason: input.reason }) })
-    mount([])
+    mount([], false)
     expect(await screen.findByRole('heading', { name: '이전 기본 제공 자료' })).toBeTruthy()
     fireEvent.click(screen.getByText('계획 중지'))
     fireEvent.change(screen.getByLabelText('이전 기본 제공 자료 계획 중지 사유'), { target: { value: '자료 전환' } })
@@ -306,7 +434,7 @@ describe('일별 정기 평가 계획', () => {
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith(`/${id}/pause`))).toBe(true))
   })
   it('구버전 서버가 자료 이름을 제공하지 않고 선택 목록도 없으면 자료 ID를 표시한다', async () => {
-    setup({ rows: [result(initial)] }); mount([])
+    setup({ rows: [result(initial)] }); mount([], false)
     expect(await screen.findByRole('heading', { name: dataset.id })).toBeTruthy()
   })
   it('최종 전송 전에 수정하면 유료 실행 동의를 다시 받는다', async () => {
@@ -326,7 +454,7 @@ describe('일별 정기 평가 계획', () => {
         occurrences: [{ ...row.occurrences[0], status: 'BLOCKED', reason_code: 'SCHEDULE_CLOSED' }, row.occurrences[1]] }
       return json(rows[0])
     } })
-    mount()
+    mount([dataset], false)
     await within(await screen.findByRole('list', { name: '날짜별 접수 기록' })).findByText(/접수 확인 중/)
     fireEvent.click(screen.getByText('계획 중지'))
     fireEvent.change(screen.getByLabelText('공통 E01 계획 중지 사유'), { target: { value: '배포 전 중지' } })
@@ -344,12 +472,14 @@ describe('일별 정기 평가 계획', () => {
       if (attempts === 1) throw new Error('연결이 끊겼습니다')
       return json({ ...row, state: 'paused', paused_at: at, paused_by: owner, pause_reason: input.reason })
     } })
-    mount()
+    mount([dataset], false)
     fireEvent.click(await screen.findByText('계획 중지'))
     fireEvent.change(screen.getByLabelText('공통 E01 계획 중지 사유'), { target: { value: '점검' } })
     fireEvent.click(screen.getByRole('button', { name: '계획 중지 내용 확인' }))
     fireEvent.click(screen.getByRole('button', { name: '확인한 계획 중지' }))
     const retry = await screen.findByRole('button', { name: '같은 요청으로 계획 중지 확인' })
+    fireEvent.click(screen.getByRole('tab', { name: '새 정기 계획 만들기' }))
+    fireEvent.click(screen.getByRole('tab', { name: '등록된 정기 계획' }))
     fireEvent.click(screen.getByText('계획 중지'))
     expect(retry.closest('details')).toHaveProperty('open', true)
     expect(screen.queryByRole('button', { name: '중지 사유 수정' })).toBeNull()
@@ -362,7 +492,7 @@ describe('일별 정기 평가 계획', () => {
     const row = result(initial)
     row.occurrences = [{ id, scheduled_on: '2026-10-03', status: 'BLOCKED', reason_code: 'PREVIOUS_RUN_UNFINISHED', run_id: null, run_status: null },
       { id: '20000000-0000-4000-8000-000000000002', scheduled_on: '2026-10-04', status: 'SUBMITTED', reason_code: '', run_id: id, run_status: 'COMPLETED' }]
-    setup({ rows: [row] }); mount()
+    setup({ rows: [row] }); mount([dataset], false)
     await screen.findByText(/이 자료의 이전 실행이 아직 끝나지 않았습니다/)
     expect(screen.getByRole('link', { name: '실행 보기 · COMPLETED' }).getAttribute('href')).toBe(`/ops/evaluations/${id}`)
   })

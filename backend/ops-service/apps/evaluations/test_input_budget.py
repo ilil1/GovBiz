@@ -278,14 +278,14 @@ class InputBudgetConcurrencyTests(TransactionTestCase):
         EvaluationBudget.objects.create(
             call_limit=12, output_token_limit=24000, input_token_limit=6 * 32768
         )
-        runs = [new_run(user), new_run(user)]
         barrier = Barrier(2)
 
-        def attempt(run):
+        def attempt(_):
             close_old_connections()
             try:
                 barrier.wait(timeout=10)
                 with transaction.atomic():
+                    run = new_run(user)
                     reserve(run)
                 return True
             except BudgetUnavailable:
@@ -294,6 +294,6 @@ class InputBudgetConcurrencyTests(TransactionTestCase):
                 close_old_connections()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            self.assertCountEqual(list(pool.map(attempt, runs)), [True, False])
+            self.assertCountEqual(list(pool.map(attempt, range(2))), [True, False])
         budget = EvaluationBudget.objects.get(pk=1)
         self.assertEqual(budget.allocated_input_tokens, budget.input_token_limit)

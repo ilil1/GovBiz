@@ -150,7 +150,7 @@ function OpsWorkspace({ session, onExpired, onReviewChanged }: { session: OpsSes
     ?? opsPages.find((page) => page.path === (location.pathname.startsWith(listPath) ? listPath : location.pathname.startsWith('/ops/traces/') ? '/ops/traces' : location.pathname.startsWith('/ops/usage/') ? '/ops/usage' : dashboardPath))!
   const monitoringTitles: Record<string, string> = { requests: '요청과 서버 오류', jobs: '작업 결과', models: '모델 실행', traces: '추적 수집과 연결', costs: '사용량과 비용' }
   const monitoringSection = location.pathname.startsWith('/ops/usage/') ? location.pathname.slice('/ops/usage/'.length) : ''
-  const title = monitoringTitles[monitoringSection] ?? (location.pathname.startsWith(`${listPath}/`) && location.pathname.endsWith('/report') ? 'Evidently 평가 보고서' : current.label)
+  const title = monitoringTitles[monitoringSection] ?? (location.pathname.startsWith(`${listPath}/`) && location.pathname.endsWith('/report') ? '평가 보고서' : current.label)
   const legacyPath = location.pathname === listPath ? ({ '#new-evaluation': `${listPath}/new`, '#evaluation-budget': '/ops/budget', '#evaluation-schedules': '/ops/schedules' } as Record<string, string>)[location.hash] : undefined
   const compactEvaluationMenu = location.pathname === listPath || (location.pathname.startsWith(`${listPath}/`) && location.pathname !== `${listPath}/new` && !location.pathname.endsWith('/report'))
   useEffect(() => {
@@ -534,7 +534,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onE
           {budgetRejected ? <>
             <p className="text-base font-bold">평가를 시작할 수 없어요</p>
             <p>사용 한도가 부족하거나 예산 상태를 확인해야 해요. 이번 평가는 접수되지 않았어요.</p>
-            <p>예산 관리에서 전체·하루 한도를 확인한 뒤, 이 화면으로 돌아와 다시 실행해 주세요.</p>
+            <p>예산 관리에서 전체 사용 한도를 확인한 뒤, 이 화면으로 돌아와 다시 실행해 주세요.</p>
             <Link className="inline-flex min-h-11 items-center rounded-lg bg-white px-4 font-semibold text-red-800 ring-1 ring-red-200 focus-visible:outline-2 focus-visible:outline-brand-primary" to="/ops/budget" onClick={(event) => { if (!prepareAfterBudgetRejection()) event.preventDefault() }}>예산 관리로 이동</Link>
           </> : <p>{submitError}</p>}
         </div>}
@@ -780,7 +780,7 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
                 <p className="text-sm leading-6">{shownPreviousWorkNotice || '평가를 다시 시작하려면 새 평가를 만들어 주세요.'}</p>
                 <Link className={primaryAction} to={`${listPath}/new`}>새 평가 만들기</Link>
                 {run.execution_mode === 'live' && (!run.error_code || run.error_code === 'EVALUATION_FAILED') && <>
-                  <p className="text-sm leading-6">중단 원인은 다양할 수 있습니다. 전체·하루 한도와 작업 기록을 확인해 주세요.</p>
+                  <p className="text-sm leading-6">중단 원인은 다양할 수 있습니다. 전체 사용 한도와 작업 기록을 확인해 주세요.</p>
                   <Link className={secondaryAction} to="/ops/budget">예산 관리에서 한도 확인</Link>
                 </>}
               </>}
@@ -931,7 +931,7 @@ function ComparisonResult({ comparison }: { comparison: Extract<NonNullable<Eval
       <p>비교한 질문: {comparison.case_ids.join(', ')} ({comparison.case_ids.length}개)</p>
     </MonitoringHelp>
     <ul aria-label="결과별 비교" className="grid min-w-0 list-none gap-3 p-0 sm:grid-cols-2">
-      {comparison.metrics.map((metric) => <li key={metric.key} className="min-w-0 rounded-xl bg-surface-muted p-4">
+      {comparison.metrics.filter((metric) => !['failureRate', 'missingRate', 'semanticFaithfulness'].includes(metric.key)).map((metric) => <li key={metric.key} className="min-w-0 rounded-xl bg-surface-muted p-4">
         <p className="font-semibold">{metricLabels[metric.key]}</p>
         <dl className="mt-3 grid min-w-0 grid-cols-3 gap-2 text-sm">{([
           ['기준', measurement(metric.reference)], ['이번 결과', measurement(metric.candidate)],

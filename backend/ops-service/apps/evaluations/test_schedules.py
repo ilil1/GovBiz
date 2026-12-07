@@ -26,6 +26,7 @@ from .models import (
     EvaluationSchedule,
     EvaluationScheduleOccurrence,
 )
+from .schedule_views import ScheduleReasonSerializer, ScheduleSerializer
 from .schedules import dispatch_due_schedules, pause_schedule
 from .services import require_new_dataset
 from .test_budget import TOKEN
@@ -33,6 +34,62 @@ from .test_reviews import ReviewFixture
 
 URL = "/api/v1/ops/schedules"
 NOW = datetime(2026, 10, 3, 0, 0, tzinfo=UTC)  # 서울 09:00
+
+
+class ScheduleReasonTests(SimpleTestCase):
+    def test_approval_reason_is_optional_but_pause_reason_remains_required(self):
+        body = {
+            "request_id": str(uuid4()),
+            "dataset_id": "test-dataset",
+            "reference_capture_id": f"run:{uuid4()}",
+            "baseline_version": 1,
+            "execution_profile": "a" * 64,
+            "live_config": {},
+            "confirm_paid_run": True,
+            "daily_at": "09:00",
+            "starts_on": "2026-10-03",
+            "ends_on": "2026-10-05",
+        }
+        with patch("apps.evaluations.schedule_views.get_dataset"):
+            for reason in (None, "", "   ", "승인 사유"):
+                with self.subTest(reason=reason):
+                    data = body if reason is None else {**body, "reason": reason}
+                    serializer = ScheduleSerializer(data=data)
+                    self.assertTrue(serializer.is_valid(), serializer.errors)
+                    self.assertEqual(serializer.validated_data["reason"], (reason or "").strip())
+            for reason in ("a\nb", "a" * 501):
+                serializer = ScheduleSerializer(data={**body, "reason": reason})
+                self.assertFalse(serializer.is_valid())
+                self.assertIn("reason", serializer.errors)
+        pause = ScheduleReasonSerializer(data={"request_id": body["request_id"]})
+        self.assertFalse(pause.is_valid())
+        self.assertIn("reason", pause.errors)
+
+    def test_reference_capture_and_review_version_must_match(self):
+        body = {
+            "request_id": str(uuid4()),
+            "dataset_id": "test-dataset",
+            "reference_capture_id": "saved-comparison",
+            "baseline_version": None,
+            "execution_profile": "a" * 64,
+            "live_config": {},
+            "confirm_paid_run": True,
+            "daily_at": "09:00",
+            "starts_on": "2026-10-03",
+            "ends_on": "2026-10-05",
+        }
+        with patch("apps.evaluations.schedule_views.get_dataset"):
+            for reference, version, valid in (
+                ("saved-comparison", None, True),
+                ("saved-comparison", 1, False),
+                (f"run:{uuid4()}", 1, True),
+                (f"run:{uuid4()}", None, False),
+                ("run:invalid", 1, False),
+            ):
+                with self.subTest(reference=reference, version=version):
+                    data = {**body, "reference_capture_id": reference, "baseline_version": version}
+                    serializer = ScheduleSerializer(data=data)
+                    self.assertEqual(serializer.is_valid(), valid, serializer.errors)
 
 
 class ScheduleFixture(ReviewFixture):
@@ -103,6 +160,40 @@ class ScheduleFixture(ReviewFixture):
     LLMOPS_SCHEDULES_ENABLED=True, LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN
 )
 class ScheduleTests(ScheduleFixture, TestCase):
+    def test_saved_comparison_stays_pinned_when_reviewed_baseline_changes(self):
+        baseline = EvaluationBaseline.objects.get(dataset_id=self.dataset)
+        review = baseline.review
+        EvaluationBaseline.objects.filter(pk=baseline.pk).update(review=None)
+        schedule, body = self.create(reference_capture_id=self.capture_id, baseline_version=None)
+        self.assertEqual(schedule.request["reference_capture_id"], self.capture_id)
+        self.assertIsNone(schedule.request["baseline_version"])
+        self.assertEqual(self.client.post(URL, body, format="json").status_code, 200)
+        # 승인 후 새 고정 기준이 지정되어도 기존 계획의 비교 답변을 바꾸지 않는다.
+        EvaluationBaseline.objects.filter(pk=baseline.pk).update(review=review, version=2)
+        self.assertEqual(dispatch_due_schedules(), 1)
+        occurrence = schedule.occurrences.get()
+        self.assertEqual(occurrence.status, "SUBMITTED")
+        self.assertEqual(occurrence.run.reference_capture_id, self.capture_id)
+        self.assertIsNone(occurrence.run.baseline_version)
+        self.dispatch.assert_called_once()
+
+    def test_approval_reason_is_optional_and_empty_retries_are_idempotent(self):
+        body = self.payload()
+        del body["reason"]
+        response = self.client.post(URL, body, format="json")
+        self.assertEqual(response.status_code, 201, response.json())
+        self.assertEqual(response.json()["reason"], "")
+        self.assertEqual(EvaluationSchedule.objects.get(pk=body["request_id"]).reason, "")
+        for reason in ("", "   "):
+            with self.subTest(reason=reason):
+                retry = self.client.post(URL, {**body, "reason": reason}, format="json")
+                self.assertEqual(retry.status_code, 200)
+                self.assertEqual(retry.json()["reason"], "")
+        self.assertEqual(
+            self.client.post(URL, {**body, "reason": "다른 승인"}, format="json").status_code,
+            409,
+        )
+
     def test_retired_builtin_rejects_new_schedule_but_preserves_existing_retry(self):
         schedule, body = self.create()
         with patch("apps.evaluations.schedules.require_new_dataset", wraps=require_new_dataset):
@@ -157,18 +248,17 @@ class ScheduleTests(ScheduleFixture, TestCase):
                 self.assertEqual(response.status_code, 400, response.json())
         self.assertFalse(EvaluationSchedule.objects.exists())
 
-    def test_future_reservation_blocks_schedule_without_dispatch(self):
+    def test_future_reservation_does_not_apply_a_daily_budget(self):
         EvaluationBudgetReservation.objects.filter(run=self.run).update(
             created_at=NOW + timedelta(days=1)
         )
         response = self.client.post(URL, self.payload(), format="json")
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json()["code"], "SCHEDULE_BUDGET_UNAVAILABLE")
-        self.assertFalse(EvaluationSchedule.objects.exists())
+        self.assertEqual(response.status_code, 201, response.json())
+        self.assertTrue(EvaluationSchedule.objects.exists())
         self.assertFalse(EvaluationScheduleOccurrence.objects.exists())
         self.dispatch.assert_not_called()
 
-    def test_disabled_missing_baseline_or_daily_budget_prevents_creation(self):
+    def test_disabled_or_missing_baseline_prevents_creation(self):
         with override_settings(LLMOPS_SCHEDULES_ENABLED=False):
             self.assertEqual(
                 self.client.post(URL, self.payload(), format="json").json()["code"],
@@ -179,13 +269,21 @@ class ScheduleTests(ScheduleFixture, TestCase):
                 self.client.post(URL, self.payload(), format="json").json()["code"],
                 "REVIEWED_BASELINE_REQUIRED",
             )
-        self.daily.enabled = False
-        self.daily.save()
-        self.assertEqual(
-            self.client.post(URL, self.payload(), format="json").json()["code"],
-            "SCHEDULE_BUDGET_UNAVAILABLE",
-        )
         self.assertFalse(EvaluationSchedule.objects.exists())
+
+    def test_schedule_does_not_require_or_apply_daily_limits(self):
+        self.daily.delete()
+        self.create()
+        self.assertEqual(dispatch_due_schedules(), 1)
+        self.assertEqual(EvaluationScheduleOccurrence.objects.get().status, "SUBMITTED")
+
+    def test_old_enabled_zero_daily_limits_do_not_block_schedule(self):
+        EvaluationDailyBudget.objects.filter(pk=self.daily.pk).update(
+            call_limit=0, input_token_limit=0, output_token_limit=0
+        )
+        self.create()
+        self.assertEqual(dispatch_due_schedules(), 1)
+        self.assertEqual(EvaluationScheduleOccurrence.objects.get().status, "SUBMITTED")
 
     def test_due_once_uses_pinned_request_reserves_budget_and_links_ui_run(self):
         schedule, _ = self.create()
@@ -235,7 +333,9 @@ class ScheduleTests(ScheduleFixture, TestCase):
     def test_restart_recovers_pending_slot_and_prefect_uncertainty_keeps_same_request(self):
         schedule, _ = self.create()
         occurrence = EvaluationScheduleOccurrence.objects.create(
-            id=uuid5(schedule.pk, "2026-10-03"), schedule=schedule, scheduled_on=NOW.date()
+            id=uuid5(schedule.pk, "2026-10-03"),
+            schedule=schedule,
+            scheduled_on=NOW.date(),
         )
         self.dispatch.side_effect = prefect_client.PrefectUnavailable
         dispatch_due_schedules()
@@ -266,7 +366,9 @@ class ScheduleTests(ScheduleFixture, TestCase):
     def test_restart_marks_old_pending_day_blocked_without_backfill(self):
         schedule, _ = self.create()
         old = EvaluationScheduleOccurrence.objects.create(
-            id=uuid5(schedule.pk, "2026-10-03"), schedule=schedule, scheduled_on=NOW.date()
+            id=uuid5(schedule.pk, "2026-10-03"),
+            schedule=schedule,
+            scheduled_on=NOW.date(),
         )
         self.now.return_value += timedelta(days=1)
         dispatch_due_schedules()
@@ -366,12 +468,12 @@ class ScheduleTests(ScheduleFixture, TestCase):
 
     def test_budget_reduction_or_disable_blocks_and_does_not_retry_that_day(self):
         schedule, _ = self.create()
-        self.daily.call_limit = 0
-        self.daily.save()
+        self.budget.call_limit = 0
+        self.budget.save()
         dispatch_due_schedules()
         self.assertEqual(schedule.occurrences.get().reason_code, "LIVE_BUDGET_UNAVAILABLE")
-        self.daily.call_limit = 20
-        self.daily.save()
+        self.budget.call_limit = 100
+        self.budget.save()
         dispatch_due_schedules()
         self.dispatch.assert_not_called()
 
@@ -542,7 +644,9 @@ class ScheduleTests(ScheduleFixture, TestCase):
         dispatch_due_schedules()
         with self.assertRaises(IntegrityError), transaction.atomic():
             EvaluationScheduleOccurrence.objects.create(
-                id=uuid4(), schedule=schedule, scheduled_on=NOW.date()
+                id=uuid4(),
+                schedule=schedule,
+                scheduled_on=NOW.date(),
             )
 
 
