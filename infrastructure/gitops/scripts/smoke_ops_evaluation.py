@@ -201,7 +201,9 @@ def set_admission(nk, action, version):
     return result
 
 
-def free_evaluation(output, password, web_env, *, nk=None, seed=False):
+def free_evaluation(output, password, web_env, *, nk, seed=False):
+    if not nk:
+        raise ValueError("Isolated Kubernetes command is required")
     env = {
         **web_env,
         "CORE_ADMIN_EMAIL": "admin@govbiz.local",

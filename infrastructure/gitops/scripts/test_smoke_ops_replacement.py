@@ -322,7 +322,11 @@ class FreeEvaluationTests(unittest.TestCase):
             for seed in (True, False):
                 with patch.object(evaluation, "execute") as execute:
                     evaluation.free_evaluation(
-                        output, "private-password", {"PATH": "fixture"}, seed=seed
+                        output,
+                        "private-password",
+                        {"PATH": "fixture"},
+                        nk=["kubectl"],
+                        seed=seed,
                     )
                 command = execute.call_args.args[0]
                 self.assertEqual("--seed-dev-accounts" in command, seed)
@@ -333,6 +337,13 @@ class FreeEvaluationTests(unittest.TestCase):
                     "private-password",
                 )
                 self.assertIn("http", command)
+
+    def test_isolated_kubernetes_command_is_required(self):
+        with self.assertRaises(TypeError):
+            evaluation.free_evaluation(Path("unused"), "password", {})
+        for command in (None, []):
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                evaluation.free_evaluation(Path("unused"), "password", {}, nk=command)
 
     def test_legacy_fixture_command_serializes_kubectl_path(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -355,7 +366,7 @@ class FreeEvaluationTests(unittest.TestCase):
                     patch.object(evaluation, "execute"),
                     self.assertRaises(AssertionError),
                 ):
-                    evaluation.free_evaluation(output, "password", {})
+                    evaluation.free_evaluation(output, "password", {}, nk=["kubectl"])
 
 
 class EvaluationEvidenceTests(unittest.TestCase):

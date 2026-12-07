@@ -628,7 +628,7 @@ def verify(
                 before = preserved(nk, password, expected, artifact_url)
                 evidence["restored_evaluations"] = len(before)
                 fresh = free_evaluation(
-                    state / "kubernetes-evaluation.json", password, web_env
+                    state / "kubernetes-evaluation.json", password, web_env, nk=nk
                 )
                 if not fresh.get("duplicate_request_same_flow") or not fresh.get(
                     "background_sync_without_detail"
@@ -691,7 +691,10 @@ def verify(
                         "Pod replacement changed completed execution records"
                     )
                 after = free_evaluation(
-                    state / "kubernetes-evaluation-restarted.json", password, web_env
+                    state / "kubernetes-evaluation-restarted.json",
+                    password,
+                    web_env,
+                    nk=nk,
                 )
                 if after["request_id"] in completed or after["prefect_flow_run_id"] in {
                     row["flow_id"] for row in completed.values()

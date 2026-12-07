@@ -99,7 +99,7 @@ test('report page opens only the compact view while preserving the raw report', 
       await context.addCookies([{ name: 'govbiz_session', value: 'restore-proxy-fixture', url: origin, httpOnly: true, sameSite: 'Lax' }])
       const page = await context.newPage()
       await page.goto(origin + `/ops/evaluations/${id}/report`, { waitUntil: 'domcontentloaded' })
-      await page.getByRole('heading', { name: 'Evidently 평가 보고서', exact: true }).waitFor()
+      await page.getByRole('heading', { name: '평가 보고서', exact: true }).waitFor()
       const link = page.getByRole('link', { name: '원본 차트 새 탭에서 보기 ↗', exact: true })
       await link.waitFor()
       assert.equal(await page.getByRole('region', { name: 'Evidently 원본 차트' }).getByRole('link').count(), 1)
