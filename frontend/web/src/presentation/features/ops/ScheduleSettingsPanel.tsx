@@ -1,7 +1,7 @@
 import { createRequestId } from './requestId'
 import { useEffect, useId, useRef, useState } from 'react'
 import { getScheduleSettings, OpsApiError, setScheduleSettings, type ScheduleSettings, type ScheduleSettingsInput } from '../../../data/ops/opsApi'
-import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
+import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { MonitoringHelp } from './MonitoringHelp'
 
 type Props = { owner: string; onExpired: () => void; onSaved: () => void; refreshKey?: number }
@@ -93,10 +93,14 @@ function ScheduleSettingsForm({ owner, onExpired, onSaved, refreshKey }: Props) 
       <section aria-label="정기 접수 설정 변경" className="grid gap-4">
       {!proposal ? <form className="grid max-w-3xl gap-4" onSubmit={(event) => { event.preventDefault(); review() }}>
         <div className="space-y-1">
-        <label className="grid gap-1 font-medium">변경할 정기 접수 상태<select className="min-h-11 w-full rounded-xl border border-line bg-white px-3 font-normal" aria-describedby={`${helpId}-state`} value={selected ? 'enabled' : 'disabled'} onChange={(event) => setSelected(event.target.value === 'enabled')}>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor={`${helpId}-select`} className="font-medium">변경할 정기 접수 상태</label>
+          <span id={`${helpId}-current-state`} className={workspaceTagClassName(settings.enabled ? 'ok' : 'muted')}>현재 {label(settings.enabled)}</span>
+        </div>
+        <select id={`${helpId}-select`} className="min-h-11 w-full rounded-xl border border-line bg-white px-3 font-normal" aria-describedby={`${helpId}-current-state ${helpId}-state`} value={selected ? 'enabled' : 'disabled'} onChange={(event) => setSelected(event.target.value === 'enabled')}>
           <option value="disabled">비활성 — 새 정기 평가 접수 중지</option><option value="enabled">활성 — 조건을 충족한 정기 평가 접수 허용</option>
-        </select></label>
-        {selected !== settings.enabled && <p role="status" className="text-xs leading-5 text-ink-muted">현재 정기 접수는 {label(settings.enabled)} 상태입니다. 변경 내용은 아직 저장되지 않았습니다.</p>}
+        </select>
+        {selected !== settings.enabled && <p role="status" className="text-xs leading-5 text-ink-muted">변경 내용은 아직 저장되지 않았습니다.</p>}
         <p id={`${helpId}-state`} className="text-xs leading-5 text-ink-muted">준비 중에는 비활성을 유지하세요. 활성화할 때 새 모델 평가도 허용하도록 설정하며 승인된 계획이 접수될 수 있습니다. 비활성화해도 이미 접수된 평가는 취소되지 않습니다.</p>
         </div>
         <div className="space-y-1">

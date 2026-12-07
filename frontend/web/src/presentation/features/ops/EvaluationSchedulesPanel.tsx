@@ -296,7 +296,6 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
             <div><dt className="font-semibold">0 · 확인 불가·미설정</dt><dd>잔여량 0은 추가 예약할 수 있는 양이 없다는 뜻입니다. 확인 불가·미설정은 0이나 무제한이 아니며 설정·사용량 확인이 필요합니다. 여기의 수치는 달러 비용이나 OpenAI 결제 한도가 아닙니다.</dd></div>
           </dl></details>
           <p className="flex flex-wrap gap-4"><Link className={styles.mutedLink} to="/ops/budget">예산 관리에서 한도 확인</Link><Link className={styles.mutedLink} to="/ops/evaluations">평가 이력에서 비교 기준 확인</Link></p>
-          <p className="text-xs text-ink-muted">이 점검은 실행 승인이 아니며 모델 API 연결·실행기 상태·비교 기준의 검토 품질을 검사하지 않습니다. 등록과 매일 접수 시 서버가 조건을 다시 검증합니다.</p>
         </section>
       </div>
     </div>
