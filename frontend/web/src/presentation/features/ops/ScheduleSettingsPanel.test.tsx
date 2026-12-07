@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ScheduleSettingsPanel } from './ScheduleSettingsPanel'
 import type { ScheduleSettings, ScheduleSettingsInput } from '../../../data/ops/opsApi'
@@ -45,7 +45,21 @@ const posts = (fetch: ReturnType<typeof setup>) => fetch.mock.calls.filter(([, o
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('정기 접수 관리자 설정', () => {
-  it('꺼진 상태에도 설정과 별도 유료 차단을 보여주며 선택·확인만으로 저장하지 않는다', async () => {
+  it.each([
+    { enabled: false, live: false, label: '비활성', detail: null },
+    { enabled: true, live: true, label: '활성', detail: null },
+    { enabled: true, live: false, label: '활성', detail: '새 모델 평가가 차단되어 정기 평가를 접수할 수 없습니다.' },
+    { enabled: false, live: true, label: '비활성', detail: '정기 접수가 중지되어도 새 모델 평가 허용 설정은 유지됩니다.' },
+  ])('정기 접수 상태를 하나로 표시하고 예외 상태는 안내한다: $enabled / $live', async ({ enabled, live, label, detail }) => {
+    setup({ get: async () => json({ ...initial, enabled, live_enabled: live }) }); mount()
+    const status = await screen.findByRole('region', { name: '정기 접수 상태' })
+    expect(within(status).getByText(label)).toBeTruthy()
+    expect(within(status).queryByText('새 모델 평가')).toBeNull()
+    if (detail) expect(within(status).getByText(detail)).toBeTruthy()
+    else expect(within(status).queryByText(/새 모델 평가/)).toBeNull()
+  })
+
+  it('꺼진 상태에도 설정을 보여주며 선택·확인만으로 저장하지 않는다', async () => {
     const fetch = setup(); mount()
     const summary = await screen.findByText('정기 접수 설정 변경')
     expect((summary.parentElement as HTMLDetailsElement).open).toBe(false)
@@ -53,12 +67,11 @@ describe('정기 접수 관리자 설정', () => {
     const state = await screen.findByRole('combobox', { name: '변경할 정기 접수 상태', description: /준비 중에는 비활성을 유지/ })
     expect((state as HTMLSelectElement).value).toBe('disabled')
     expect(screen.getByRole('textbox', { name: '정기 접수 변경 사유', description: /500자 이내/ })).toBeTruthy()
-    expect(screen.getByText('새 모델 평가')).toBeTruthy()
     expect(screen.queryByText('고정 원문 RAG 평가')).toBeNull()
     expect(screen.queryByText(/실행기 가동이나 예산 충족이 확인되는 것은 아닙니다/)).toBeNull()
     expect(posts(fetch)).toHaveLength(0)
     await choose()
-    expect(screen.getByText('서버에서 차단됨')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: '정기 접수 상태' })).getByText('비활성')).toBeTruthy()
     expect(screen.getByText(/아직 관리자가 저장한 변경 이력이 없습니다/)).toBeTruthy()
     expect(posts(fetch)).toHaveLength(0)
     review()
@@ -102,7 +115,7 @@ describe('정기 접수 관리자 설정', () => {
     await openSettings(); await screen.findByRole('combobox')
     expect(screen.getByText(/현재 정기 접수는 활성/)).toBeTruthy()
     expect(screen.getByText(/버전 1 · 비활성 → 활성/)).toBeTruthy()
-    expect(screen.getByText('서버에서 허용됨')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: '정기 접수 상태' })).getByText('활성')).toBeTruthy()
   })
 
   it('정기 접수가 이미 활성화되어 있어도 유료 평가가 차단 중이면 활성 상태를 다시 승인할 수 있다', async () => {
@@ -146,14 +159,14 @@ describe('정기 접수 관리자 설정', () => {
     expect(screen.getByText(/서버 긴급 차단이 적용되어 있으면 차단 상태가 유지됩니다/)).toBeTruthy()
     save()
     expect(await screen.findByText(/새 모델 평가는 차단 상태입니다/)).toBeTruthy()
-    expect(screen.getByText('서버에서 차단됨')).toBeTruthy()
+    expect(screen.getByText('새 모델 평가가 차단되어 정기 평가를 접수할 수 없습니다.')).toBeTruthy()
   })
 
   it('비활성 변경은 이미 접수된 실행을 취소하지 않는다고 확인받는다', async () => {
     setup({ get: async () => json({ ...initial, enabled: true, live_enabled: true }) }); mount()
     await choose(false, '정기 실행 점검'); review()
     expect(screen.getByText(/이미 접수되었거나 실행 중인 평가는 취소되지 않습니다/)).toBeTruthy()
-    expect(screen.getByText('서버에서 허용됨')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: '정기 접수 상태' })).getByText('활성')).toBeTruthy()
   })
 
   it('응답 유실 후 같은 UUID와 내용으로 재시도하고 외부 새로고침에도 보존한다', async () => {

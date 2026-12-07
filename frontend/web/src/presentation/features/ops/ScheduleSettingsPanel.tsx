@@ -87,10 +87,12 @@ function ScheduleSettingsForm({ owner, onExpired, onSaved, refreshKey }: Props) 
     {notice && <p role="status">{notice}</p>}
     {loading && <p role="status">정기 접수 설정을 불러오는 중…</p>}
     {!loading && settings && <>
-      <dl className="grid gap-4 border-y border-line py-4 sm:grid-cols-2 sm:gap-6">
-        <div><dt className="font-medium">정기 접수</dt><dd className="mt-2"><span className={workspaceTagClassName(settings.enabled ? 'ok' : 'muted')}>{label(settings.enabled)}</span><p className="mt-2 text-xs leading-5 text-ink-muted">승인된 계획의 새 평가 접수</p></dd></div>
-        <div><dt className="font-medium">새 모델 평가</dt><dd className="mt-2"><span className={workspaceTagClassName(settings.live_enabled ? 'ok' : 'muted')}>{settings.live_enabled ? '서버에서 허용됨' : '서버에서 차단됨'}</span><p className="mt-2 text-xs leading-5 text-ink-muted">새 답변을 생성하는 유료 평가의 기본 허용 상태</p></dd></div>
-      </dl>
+      <section aria-label="정기 접수 상태" className="flex flex-wrap items-center gap-3 border-y border-line py-4">
+        <span className="font-medium">정기 접수</span>
+        <span className={workspaceTagClassName(settings.enabled ? 'ok' : 'muted')}>{label(settings.enabled)}</span>
+        {settings.enabled && !settings.live_enabled && <p className="basis-full text-xs leading-5 text-red-700">새 모델 평가가 차단되어 정기 평가를 접수할 수 없습니다.</p>}
+        {!settings.enabled && settings.live_enabled && <p className="basis-full text-xs leading-5 text-ink-muted">정기 접수가 중지되어도 새 모델 평가 허용 설정은 유지됩니다.</p>}
+      </section>
       <details className="rounded-xl bg-surface-muted p-4" open={proposal ? true : undefined}>
         <summary className="cursor-pointer font-semibold" onClick={(event) => { if (proposal) event.preventDefault() }}>정기 접수 설정 변경</summary>
         <div className="mt-4">
