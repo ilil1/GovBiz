@@ -31,6 +31,27 @@ from smoke_ops_bridge import execute
 BASE = "http://localhost:5173"
 
 
+def backup_evidence(original, recovered, fresh, original_hash, recovered_hash, fresh_hash):
+    """Preserve each independently completed run and its authenticated report."""
+    return {
+        original["request_id"]: {
+            "flow_id": original["prefect_flow_run_id"],
+            "execution_spec_sha256": original["execution_spec_sha256"],
+            "report_sha256": original_hash,
+        },
+        recovered["id"]: {
+            "flow_id": recovered["prefect_flow_run_id"],
+            "execution_spec_sha256": recovered["execution_spec_sha256"],
+            "report_sha256": recovered_hash,
+        },
+        fresh["request_id"]: {
+            "flow_id": fresh["prefect_flow_run_id"],
+            "execution_spec_sha256": fresh["execution_spec_sha256"],
+            "report_sha256": fresh_hash,
+        },
+    }
+
+
 def database_record(nk, run_id, *, artifact_url="http://ops-compose-artifacts:8010"):
     # UUID comes from a verified smoke result, never from shell interpolation.
     from uuid import UUID
@@ -648,6 +669,9 @@ def verify(
                     fresh = free_evaluation(
                         state / "replacement-evaluation.json", password, web_env, nk=nk
                     )
+                    fresh_report = smoke_ops_artifacts.read_completed_report(
+                        password, fresh["request_id"]
+                    )
                 assert fresh["request_id"] not in {
                     result["request_id"],
                     recovered["id"],
@@ -694,16 +718,14 @@ def verify(
         report["backup_admission_pause"] = set_admission(
             nk, "pause", report["admission_resume"]["version"]
         )
-        backup_expected = {
-            item["request_id"]: {
-                "flow_id": item["prefect_flow_run_id"],
-                "execution_spec_sha256": item["execution_spec_sha256"],
-                "report_sha256": report_hash,
-            }
-            for item, report_hash in (
-                (result, original_report),
-            )
-        }
+        backup_expected = backup_evidence(
+            result,
+            recovered,
+            fresh,
+            original_report,
+            report["sync_recovery"]["report_sha256"],
+            fresh_report,
+        )
         runner_image_id = smoke_ops_backup.verify(
             state,
             settings,
