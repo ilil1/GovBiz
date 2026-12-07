@@ -157,7 +157,9 @@ class MsaChartTests(unittest.TestCase):
         self.assertEqual(env["LLMOPS_EVIDENCE_DIR"], "/evaluation-data")
         self.assertEqual(env["LLMOPS_RESULTS_DIR"], "/results")
         self.assertEqual(env["PREFECT_API_URL"], "http://disabled-prefect.invalid/api")
+        self.assertEqual(env["LLMOPS_LIVE_FORCE_DISABLED"], "true")
         self.assertEqual(free_runtime_errors("ops-service", {"env": env}), [])
+        self.assertTrue(free_runtime_errors("ops-service", {"env": {**env, "LLMOPS_LIVE_FORCE_DISABLED": "false"}}))
         self.assertTrue(free_runtime_errors("ops-service", {"env": {**env, "LLMOPS_LIVE_ENABLED": "true"}}))
 
     def test_writer_policy_detects_regression(self):

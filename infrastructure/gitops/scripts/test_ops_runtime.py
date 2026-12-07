@@ -68,6 +68,7 @@ class ConnectionTests(unittest.TestCase):
             overlay = ops_bridge.values()
             self.assertEqual(overlay["env"]["CORE_API_URL"], "http://core-service:8080")
             self.assertEqual(overlay["env"]["LLMOPS_LIVE_ENABLED"], "false")
+            self.assertEqual(overlay["env"]["LLMOPS_LIVE_FORCE_DISABLED"], "true")
             self.assertNotIn(TOKEN, json.dumps(overlay))
             for key in ("repository", "stateId", "namespace"):
                 with (
@@ -1259,7 +1260,7 @@ class ReadOnlyRuntimeTests(unittest.TestCase):
         self.latest_deployment = self.deployment
         self.deployment_reads = 0
         self.target_results = {
-            name: {"release": self.digest, "free": True}
+            name: {"release": self.digest, "free": True, "forced": True}
             for name in (
                 "ops-service",
                 "ops-sync",
@@ -1415,6 +1416,16 @@ class ReadOnlyRuntimeTests(unittest.TestCase):
         self.target_results["ops-sync"]["release"] = "0" * 64
         with self.assertRaisesRegex(ValueError, "release differs"):
             runtime.check_runtime(self.state, self.gitops_settings)
+
+    def test_gitops_requires_live_force_disabled_for_ops_services(self):
+        self.enable_gitops()
+        for name in ("ops-service", "ops-sync"):
+            for value in (False, None):
+                with self.subTest(name=name, value=value):
+                    self.target_results[name]["forced"] = value
+                    with self.assertRaisesRegex(ValueError, "Runtime is not free-only"):
+                        runtime.check_runtime(self.state, self.gitops_settings)
+                    self.target_results[name]["forced"] = True
 
     def test_first_rollout_checks_target_without_rewriting_previous_baseline(self):
         previous = {"source": "local", "images": {"ops-service": "govbiz-ops-service:old"}}

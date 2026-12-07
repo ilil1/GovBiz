@@ -218,6 +218,26 @@ class BudgetTests(TestCase):
                 self.authorize(1)
             self.action("close")
 
+    def test_policy_enabled_paid_execution_is_seen_by_worker_without_restart(self):
+        from .models import EvaluationScheduleSettings
+
+        reserve(self.run)
+        with override_settings(LLMOPS_LIVE_ENABLED=False):
+            with self.assertRaises(BudgetUnavailable):
+                self.action("claim")
+            policy = EvaluationScheduleSettings.objects.create(
+                pk=1, enabled=True, live_enabled=True, revision=1
+            )
+            self.action("claim")
+            with override_settings(LLMOPS_LIVE_FORCE_DISABLED=True):
+                with self.assertRaises(BudgetUnavailable):
+                    self.authorize()
+            self.authorize()
+            policy.enabled = False
+            policy.save(update_fields=["enabled"])
+            self.action("settle", sequence=0, usage=USAGE)
+            self.authorize(1)
+
     def test_terminal_run_cannot_send_again_but_can_account_for_prior_call(self):
         self.claimed()
         self.authorize()

@@ -1,4 +1,4 @@
-"""관리자 정기 접수 정책. 모델 실행 허용과 예산은 이 정책에서 변경하지 않는다."""
+"""관리자 정기 접수 및 새 모델 평가 허용 정책."""
 
 from django.conf import settings
 from django.db import transaction
@@ -17,6 +17,18 @@ def effective_enabled(policy):
 
 def enabled():
     return effective_enabled(EvaluationScheduleSettings.objects.filter(pk=1).first())
+
+
+def effective_live_enabled(policy):
+    return not settings.LLMOPS_LIVE_FORCE_DISABLED and (
+        policy.live_enabled
+        if policy is not None and policy.live_enabled is not None
+        else settings.LLMOPS_LIVE_ENABLED
+    )
+
+
+def live_enabled():
+    return effective_live_enabled(EvaluationScheduleSettings.objects.filter(pk=1).first())
 
 
 def lock_settings():
@@ -45,7 +57,7 @@ def status():
         "enabled": effective_enabled(policy),
         "revision": revision,
         "source": "admin" if revision else "environment",
-        "live_enabled": settings.LLMOPS_LIVE_ENABLED,
+        "live_enabled": effective_live_enabled(policy),
         "changes": [
             change_data(change)
             for change in EvaluationScheduleSettingsChange.objects.filter(
@@ -82,7 +94,9 @@ def change_settings(*, user, request_id, expected_revision, enabled, reason):
                 reason=reason,
             )
             policy.enabled = enabled
+            if enabled:
+                policy.live_enabled = True
             policy.revision += 1
-            policy.save(update_fields=["enabled", "revision", "updated_at"])
+            policy.save(update_fields=["enabled", "live_enabled", "revision", "updated_at"])
         # 과거 성공 요청의 재전송은 이후 변경을 되돌리지 않는다.
         return {**status(), "change": change_data(change)}

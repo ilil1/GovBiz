@@ -101,6 +101,7 @@ def configure(password):
         LLMOPS_RESULTS_DIR="/tmp/results",
         LLMOPS_EVIDENCE_DIR="/tmp/evidence",
         LLMOPS_LIVE_ENABLED="false",
+        LLMOPS_LIVE_FORCE_DISABLED="true",
         LLMOPS_RAG_LIVE_ENABLED="false",
         LLMOPS_SCHEDULES_ENABLED="false",
         LLMOPS_LOCAL_SEED_ENABLED="false",

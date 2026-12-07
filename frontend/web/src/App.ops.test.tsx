@@ -174,12 +174,13 @@ describe('운영 세션과 평가 자료 조회 분리', () => {
     expect(screen.queryByRole('button', { name: '평가 자료 다시 불러오기' })).toBeNull()
   })
 
-  it('관리자 정기 접수 설정 저장 후 계획 상태를 갱신하며 유료 평가를 켜지 않는다', async () => {
+  it('관리자 정기 접수 활성화 후 새 모델 평가 허용과 계획 상태를 갱신한다', async () => {
     const original = fetchMock.getMockImplementation()!
     let enabled = false
     const changes: Array<{ request_id: string; revision: number; enabled: boolean; previous_enabled: boolean; actor: string; reason: string; created_at: string }> = []
-    const settings = () => ({ enabled, revision: changes.length, source: changes.length ? 'admin' : 'environment', live_enabled: false, changes })
+    const settings = () => ({ enabled, revision: changes.length, source: changes.length ? 'admin' : 'environment', live_enabled: enabled, changes })
     fetchMock.mockImplementation(async (path, options) => {
+      if (path === '/api/v1/ops/session') return json({ ...session(), live_enabled: enabled })
       if (path === '/api/v1/ops/schedules/settings') {
         if (options?.method !== 'POST') return json(settings())
         const input = JSON.parse(options.body as string)
@@ -198,12 +199,18 @@ describe('운영 세션과 평가 자료 조회 분리', () => {
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: '확인한 정기 접수 설정 저장' }))
     expect(await screen.findByText('정기 접수: 활성화')).toBeTruthy()
-    expect(screen.getByText('서버에서 차단됨')).toBeTruthy()
+    expect(screen.getByText('서버에서 허용됨')).toBeTruthy()
     const posts = fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')
     expect(posts).toHaveLength(1)
     expect(posts[0][0]).toBe('/api/v1/ops/schedules/settings')
     expect(JSON.parse(posts[0][1]!.body as string)).toEqual({ request_id: id, expected_revision: 0, enabled: true, reason: '실제 유료 평가 허용과 분리한 정기 접수 설정' })
     expect(fetchMock.mock.calls.filter(([path]) => path.startsWith('/api/v1/ops/schedules?')).length).toBeGreaterThan(1)
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/ops/session').length).toBeGreaterThanOrEqual(3))
+    fireEvent.click(screen.getByRole('link', { name: '새 평가' }))
+    await evaluationStep(2)
+    fireEvent.click(await screen.findByRole('radio', { name: '새 응답 생성' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '다음: 비교하고 실행' })).toHaveProperty('disabled', false))
+    expect(screen.queryByText(/새 응답 생성이 비활성화되어 있습니다/)).toBeNull()
   })
 })
 

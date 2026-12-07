@@ -10,7 +10,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const changeResult = (input: ScheduleSettingsInput) => {
   const change = { request_id: input.request_id, revision: input.expected_revision + 1, enabled: input.enabled,
     previous_enabled: !input.enabled, actor: session.user.id, reason: input.reason, created_at: '2026-10-14T08:00:00Z' }
-  return { ...initial, source: 'admin' as const, enabled: input.enabled, revision: change.revision, changes: [change], change }
+  return { ...initial, source: 'admin' as const, enabled: input.enabled, live_enabled: input.enabled, revision: change.revision, changes: [change], change }
 }
 const setup = (overrides: { get?: () => Promise<Response>; post?: (data: ScheduleSettingsInput) => Promise<Response>; session?: () => Promise<Response> } = {}) => {
   let current = initial
@@ -55,16 +55,15 @@ describe('정기 접수 관리자 설정', () => {
     expect(screen.getByRole('textbox', { name: '정기 접수 변경 사유', description: /500자 이내/ })).toBeTruthy()
     expect(screen.getByText('새 모델 평가')).toBeTruthy()
     expect(screen.queryByText('고정 원문 RAG 평가')).toBeNull()
-    expect(screen.getByText(/실행기 가동이나 예산 충족이 확인되는 것은 아닙니다/)).toBeTruthy()
+    expect(screen.queryByText(/실행기 가동이나 예산 충족이 확인되는 것은 아닙니다/)).toBeNull()
     expect(posts(fetch)).toHaveLength(0)
     await choose()
     expect(screen.getByText('서버에서 차단됨')).toBeTruthy()
-    expect(screen.getByText(/서버 초기 설정/)).toBeTruthy()
     expect(screen.getByText(/아직 관리자가 저장한 변경 이력이 없습니다/)).toBeTruthy()
     expect(posts(fetch)).toHaveLength(0)
     review()
-    expect(screen.getByText(/도래한 일정이 접수될 수 있습니다/)).toBeTruthy()
-    expect(screen.getByText(/실제 유료 실행을 켜거나 예산·계획을 등록하지 않습니다/)).toBeTruthy()
+    expect(screen.getByText(/서버 긴급 차단이 적용되어 있으면 차단 상태가 유지됩니다/)).toBeTruthy()
+    expect(screen.getByText(/기존 승인 계획은 정기 처리기의 다음 확인부터 접수될 수 있으며/)).toBeTruthy()
     expect(posts(fetch)).toHaveLength(0)
     expect(fetch.mock.calls.every(([url]) => url === '/api/v1/ops/schedules/settings')).toBe(true)
   })
@@ -103,6 +102,50 @@ describe('정기 접수 관리자 설정', () => {
     await openSettings(); await screen.findByRole('combobox')
     expect(screen.getByText(/현재 정기 접수는 활성/)).toBeTruthy()
     expect(screen.getByText(/버전 1 · 비활성 → 활성/)).toBeTruthy()
+    expect(screen.getByText('서버에서 허용됨')).toBeTruthy()
+  })
+
+  it('정기 접수가 이미 활성화되어 있어도 유료 평가가 차단 중이면 활성 상태를 다시 승인할 수 있다', async () => {
+    setup({ get: async () => json({ ...initial, enabled: true, live_enabled: false }) }); mount()
+    await openSettings(); await screen.findByRole('combobox')
+    expect(screen.getByRole('button', { name: '정기 접수 변경 내용 확인' }).hasAttribute('disabled')).toBe(false)
+    review()
+    expect(screen.getByText('정기 접수: 활성 → 활성')).toBeTruthy()
+    expect(screen.getByText(/서버 긴급 차단이 적용되어 있으면 차단 상태가 유지됩니다/)).toBeTruthy()
+  })
+
+  it('이미 활성인 정기 접수를 재승인해 새 모델 평가를 허용한다', async () => {
+    let current = { ...initial, enabled: true, live_enabled: false }
+    const fetch = setup({ get: async () => json(current), post: async (input) => {
+      const result = changeResult(input)
+      current = { ...result, live_enabled: true, changes: [{ ...result.change, previous_enabled: true }] }
+      return json({ ...current, change: { ...result.change, previous_enabled: true } })
+    } })
+    const onSaved = vi.fn(); mount({ onSaved }); await openSettings(); await screen.findByRole('combobox')
+    review(); save()
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce())
+    expect(JSON.parse(posts(fetch)[0][1]?.body as string)).toMatchObject({ enabled: true, expected_revision: 0 })
+    expect(await screen.findByText(/새 모델 평가는 허용 상태입니다/)).toBeTruthy()
+  })
+
+  it('정기 접수를 비활성화해도 허용된 새 모델 평가 상태를 유지한다', async () => {
+    let current = { ...initial, enabled: true, live_enabled: true }
+    setup({ get: async () => json(current), post: async (input) => {
+      const result = changeResult(input)
+      current = { ...result, live_enabled: true }
+      return json({ ...current, change: result.change })
+    } })
+    const onSaved = vi.fn(); mount({ onSaved }); await choose(false); review(); save()
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce())
+    expect(await screen.findByText(/현재 정기 접수는 비활성이며, 새 모델 평가는 허용 상태입니다/)).toBeTruthy()
+  })
+
+  it('긴급 차단으로 유료 평가가 차단된 응답을 받으면 차단 상태를 그대로 보여준다', async () => {
+    setup({ post: async (input) => json({ ...changeResult(input), live_enabled: false }) })
+    mount(); await choose(); review()
+    expect(screen.getByText(/서버 긴급 차단이 적용되어 있으면 차단 상태가 유지됩니다/)).toBeTruthy()
+    save()
+    expect(await screen.findByText(/새 모델 평가는 차단 상태입니다/)).toBeTruthy()
     expect(screen.getByText('서버에서 차단됨')).toBeTruthy()
   })
 

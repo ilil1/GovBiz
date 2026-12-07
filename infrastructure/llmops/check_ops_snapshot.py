@@ -53,6 +53,8 @@ EvaluationBaselineChange.objects.create(
     reason='가상 기준 지정', fixture_sha256='b'*64,
 )
 EvaluationBudget.objects.create(id=1, call_limit=8, allocated_calls=8, input_token_limit=40000)
+from apps.evaluations.models import EvaluationScheduleSettings
+EvaluationScheduleSettings.objects.create(id=1, enabled=False, revision=1, live_enabled=True)
 print('fixture-created')
 """
 
@@ -73,6 +75,9 @@ assert Path('/results/evaluation/report.html').read_text() == '가상 보고서 
 assert Path('/evaluation-data/fixture.json').read_text() == '{"synthetic":true}'
 assert not settings.LLMOPS_LIVE_ENABLED and not settings.LLMOPS_RAG_LIVE_ENABLED
 assert not settings.LLMOPS_SCHEDULES_ENABLED
+assert settings.LLMOPS_LIVE_FORCE_DISABLED
+from apps.evaluations.schedule_settings import live_enabled
+assert not live_enabled()
 print('application-verified')
 """
 
@@ -121,7 +126,9 @@ def source_project(directory, image, mysql_image):
         "  [ ! -f /tmp/snapshot-init-release ] || break\n"
         "  sleep 1\n"
         "done\n"
-        "[ -f /tmp/snapshot-init-release ] || exit 1\n"
+        "[ -f /tmp/snapshot-init-release ] || exit 1\n",
+        encoding="utf-8",
+        newline="\n",
     )
     (directory / "hold-init.sh").chmod(0o755)
     env = {
@@ -134,6 +141,7 @@ def source_project(directory, image, mysql_image):
         "LLMOPS_RESULTS_DIR": "/results",
         "LLMOPS_EVIDENCE_DIR": "/evaluation-data",
         **dict.fromkeys(snapshot.FLAGS, "false"),
+        "LLMOPS_LIVE_FORCE_DISABLED": "true",
     }
     config = {
         "name": project,

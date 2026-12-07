@@ -411,7 +411,7 @@ DDL 이후 실패하면 DB 일부가 변경됐을 수 있으므로 중지 상태
 ## 새 응답 생성 API
 
 설정은 [LLMOps 실행 문서](../../infrastructure/llmops/README.md#ops에서-새-모델-평가)를 따릅니다.
-`LLMOPS_LIVE_ENABLED=false`가 기본입니다. `GET /api/v1/ops/session`은 `live_enabled`와 자료별
+초기에는 `LLMOPS_LIVE_ENABLED=false`가 기본이며 정기 접수 활성화 저장 시 유료 평가도 허용합니다. `GET /api/v1/ops/session`은 `live_enabled`와 자료별
 `live_config`(모델, fixture SHA-256, 최대 호출 수, 호출당 최대 입력·출력 토큰)를 반환합니다.
 POST는 기존 요청에 `execution_mode: "live"`, `candidate_capture_id: "new-model-response"`,
 `live_config: <사용자가 확인한 session의 명세>`, `confirm_paid_run: true`,
@@ -517,7 +517,7 @@ uv run --locked python manage.py set_evaluation_budget \
 이 명령은 사용량을 초기화하거나 live를 활성화하지 않습니다. 기존 예약·확정 합계보다 낮은 한도는
 거절합니다. 미설정·한도 부족·실행기 인증 미설정 상태의 신규 접수는 HTTP 400
 `LIVE_BUDGET_UNAVAILABLE`로 거절하며 Prefect에 전송하지 않습니다. 기존 자료·모델 동의와
-`LLMOPS_LIVE_ENABLED` 조건도 계속 필요합니다.
+유효한 유료 실행 허용 상태도 필요합니다.
 
 실행기 전용 API는 `POST /internal/llmops/evaluations/{run_id}/budget/{claim|authorize|settle|close}`이며,
 별도 Bearer 비밀값과 실행 UUID·명세 해시·소유자 UUID를 확인합니다. 사용자 세션 API와 인증을 공유하지 않습니다.
@@ -685,7 +685,7 @@ POST는 `request_id`, `evidence_sha256`, `reason`만 받으며 검토한 자료�
 `unbounded_input_calls`/`unbounded_input_reservations`가 있으면 전체 입력 사용량이 아닙니다. 이 실행의 사용량을 0으로 만들지 않습니다.
 replay/recovery 자체에는 새 모델 예약이 없어 `not_applicable`이며 원본 비용은 원본 장부를 확인합니다.
 
-최신 Ops API 배포 전 migration **`0030_schedule_settings`까지** 적용해야 합니다.
+최신 Ops API 배포 전 migration **`0039_schedule_live_permission`까지** 적용해야 합니다.
 `0029`는 운영 답변 표본·일별 접수 한도·사람 검토·회귀 후보 테이블을 추가하며 기존 평가·예산 행은 수정하지 않습니다.
 `0028`은 종료일이 있는 정기 계획과 날짜별 접수 이력 테이블을 추가합니다. 기존 평가·예산 행은 수정하지 않습니다.
 `0027`은 일별 정책 변경의 인증된 변경자 FK·조회 버전·출처 제약을 추가하며 기존 CLI 기록을 보존합니다.
@@ -1085,6 +1085,8 @@ Kubernetes는 연결 설정을 갖춘 뒤 `opsSync.enabled=true`를 선택하면
 
 ### 종료일이 있는 일별 정기 평가
 
+정기 접수를 활성화해 저장하면 새 모델 평가 허용도 함께 켜집니다. 정기 접수 비활성화는 새 모델 평가 허용 상태를 바꾸지 않습니다. 서버에서 모든 유료 실행을 강제로 차단해야 하면 API와 sync 양쪽의 `LLMOPS_LIVE_FORCE_DISABLED=true`로 설정하세요. 이 설정은 저장된 허용 상태보다 우선하며 호출별 예산 승인도 차단합니다. 초기 허용 상태는 기존 `LLMOPS_LIVE_ENABLED`를 따르고, 기존에 활성화된 정기 접수는 명시적으로 다시 저장하기 전까지 유료 허용을 변경하지 않습니다.
+
 React `/ops/schedules`의 **정기 평가 계획**에서 기존 Core 관리자 세션으로 등록·조회·중지합니다.
 흐름은 `React 승인 → Django 계획 저장 → ops-sync 시각 확인 → 기존 submit_run의 검토·명세·예산 검사
 → Prefect → 평가 실행기 → 결과/점수 → Ops 상태 동기화`입니다. 추가 실행 서비스는 없습니다.
@@ -1101,8 +1103,8 @@ React `/ops/schedules`의 **정기 평가 계획**에서 기존 Core 관리자 �
 **정기 실행 활성화 설정**에서는 상태 선택 → 선택적 사유 입력 → 최종 확인으로 신규 정기 접수를
 허용하거나 중지합니다. 자료 목록 조회가 실패해도 이 설정은 별도로 사용할 수 있습니다.
 흐름은 `React → Core 관리자 인증·CSRF → Django 설정·변경 이력 저장 → ops-sync의 DB 설정 확인`입니다.
-`0030_schedule_settings` migration을 API·sync 갱신 전에 적용해야 합니다. 정책·이력 테이블만
-추가하며 기존 계획·사용량·서버 실행 허용 설정을 변경하지 않습니다.
+`0039_schedule_live_permission` migration을 API·sync 갱신 전에 적용해야 합니다. 기존 정책의 허용값은
+변경하지 않으며 신규 저장 전까지 서버 초기 설정을 따릅니다.
 
 - `GET /api/v1/ops/schedules/settings`: 유효 상태·revision·출처·서버의 live 허용 여부·최근 변경 20건을 반환하며 DB 행을 만들지 않습니다.
 - `POST /api/v1/ops/schedules/settings`: `request_id`, `expected_revision`, `enabled`와 선택적인 500자 이내 `reason`을 받습니다.
@@ -1113,8 +1115,8 @@ React `/ops/schedules`의 **정기 평가 계획**에서 기존 Core 관리자 �
   계속 진행하며 취소하려면 실행 상세에서 별도로 요청합니다. 개별 계획의 중지 상태는 바꾸지 않습니다.
 - 다시 활성화하면 아직 유효한 기존 승인 계획은 다음 확인부터 도래한 일정의 접수를 재개할 수 있습니다.
   지난 날짜를 몰아서 실행하지 않으며 그날 이미 차단된 기록은 자동 재시도하지 않습니다.
-- 이 설정은 `LLMOPS_LIVE_ENABLED`, `LLMOPS_RAG_LIVE_ENABLED`, 모델 키·예산·계획을 변경하지 않습니다.
-  서버에서 유료 실행을 차단한 상태에서는 정기 접수를 활성화해도 실제 모델 호출은 차단됩니다.
+- 활성화 저장은 유료 평가를 함께 허용합니다. 강제 차단 설정, 모델 키·예산·계획은 변경하지 않습니다.
+  `LLMOPS_LIVE_FORCE_DISABLED=true`이면 활성화 저장 후에도 실제 모델 호출을 차단합니다.
 
 - `GET /api/v1/ops/schedules?page=1`: 25개씩 조회하며 각 계획의 최대 31개 날짜 기록과 실행 링크를 반환합니다.
 - `POST /api/v1/ops/schedules`: 요청 UUID, 자료, 비교 답변 ID, live 설정·profile 해시,
@@ -1129,7 +1131,7 @@ React `/ops/schedules`의 **정기 평가 계획**에서 기존 Core 관리자 �
   이미 접수된 실행은 별도로 취소합니다. 중지한 계획은 재개하지 않으며 변경 조건은 새 계획으로 승인합니다.
   자료별 미중지 계획은 DB에서 한 개로 제한하므로 기간이 끝난 계획도 중지 후 교체합니다.
 
-전제는 활성인 정기 접수 DB 정책(미저장 시 `LLMOPS_SCHEDULES_ENABLED`), `LLMOPS_LIVE_ENABLED`와 RAG인 경우 `LLMOPS_RAG_LIVE_ENABLED`,
+전제는 활성인 정기 접수 DB 정책(미저장 시 `LLMOPS_SCHEDULES_ENABLED`), 유효한 새 모델 평가 허용 상태,
 자료에 저장된 비교 답변 또는 사람 검토·품질 판정을 통과한 현재 기준, 유효한 누적 입력 한도입니다. 등록 시 현재 한도로
 한 번의 최대 호출량을 수용할 수 있는지 확인하고, 각 날짜 접수에서도 다시 검사·예약합니다.
 계획 전체 금액이나 기간 전체 토큰을 선결제·예약하는 기능이 아닙니다. 화면은 기간 전체 최대 호출·토큰도 표시합니다.
@@ -1291,7 +1293,7 @@ Prefect 등록 상태를 표시합니다. 정상 진단 응답의 `503 / FAIL`�
 | `GET /api/v1/health` | `200`, `status: UP` | DB를 호출하지 않음 |
 | `GET /api/v1/health/ready` | `200`, `database: UP, schema: UP` | DB 실패는 `database: DOWN`, 미적용 migration·이력 불일치·실제 테이블/컬럼 누락은 `schema: DOWN`으로 `503`; 내부 정보 비노출 |
 | `GET /api/v1/ops/runtime` | `200`, 설정 검사 PASS와 검증 범위 | 구성·자료·Prefect·선택한 결과 검증 실패 `503`; 잘못된 run_id `400`; 관리자 인증 필수 |
-| `GET/POST /api/v1/ops/schedules/settings` | `200`, 정기 접수 정책·변경 이력 (POST는 해당 요청의 변경 이력 포함) | 입력 오류 `400`, 미인증·비관리자·CSRF `401/403`, 버전·UUID 충돌 `409`; 유료 실행 허용은 변경하지 않음 |
+| `GET/POST /api/v1/ops/schedules/settings` | `200`, 정기 접수 정책·변경 이력 (POST는 해당 요청의 변경 이력 포함) | 입력 오류 `400`, 미인증·비관리자·CSRF `401/403`, 버전·UUID 충돌 `409`; 활성 저장 시 유료 평가도 허용 |
 | `GET /api/v1/ops/evaluations/live-readiness` | `200`, 선택 자료의 최대 가능량·예약 방식·잔여 한도·차단/주의 사유 | `dataset_id`, `execution_profile` 필수; 입력 오류 `400`, 미인증 `401`, 비관리자 `403`, 설정 변경 `409`, 계획 확인 실패 `503`; 조회만 수행 |
 | `GET /api/v1/ops/session` | `200`, `user`(쿠키가 없으면 null), `csrf_token`, 실행 허용 여부, `search_traces_url` | 만료 `401`, 비관리자 `403`, Core 장애 `503` |
 | `GET /api/v1/ops/evaluation-catalog` | 평가 자료·실행 명세·비교 기준 목록 | 인증·권한 오류 `401/403`, 자료·벡터 저장소 장애 `503` |

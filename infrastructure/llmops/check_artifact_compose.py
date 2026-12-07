@@ -83,6 +83,9 @@ def check(config):
         assert service["environment"]["LLMOPS_LIVE_ENABLED"] == "false", (
             "Paid evaluation forbidden"
         )
+        assert service["environment"].get("LLMOPS_LIVE_FORCE_DISABLED") == "true", (
+            "Paid evaluation force-disable required"
+        )
         assert service["build"]["context"] == gateway["build"]["context"], (
             "Ops and storage images must match"
         )

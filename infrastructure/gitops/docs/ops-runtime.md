@@ -27,7 +27,8 @@ Ops API/sync가 Prefect·결과 서버의 내부 Service를 조회하므로 호�
 | LLMOPS_RESULTS_DIR | `/results`: 실행기가 기록하고 Ops가 읽는 결과 경로 |
 | LLMOPS_ARTIFACT_URL | 빈 값은 파일 방식. HTTP 모드는 결과·평가 자료를 모두 지정한 내부 서버에서 조회 |
 | LLMOPS_ARTIFACT_TOKEN | HTTP 모드의 별도 읽기 전용 인증값. Git values가 아닌 `ops-runtime` Secret과 `secretKeys`로 주입 |
-| LLMOPS_LIVE_ENABLED | `false`: 공통 bootstrap에서 유료 실행 금지 |
+| LLMOPS_LIVE_ENABLED | `false`: 저장된 유료 허용이 없을 때의 초기값 |
+| LLMOPS_LIVE_FORCE_DISABLED | `true`이면 저장된 설정보다 우선해 유료 실행을 차단. API와 sync에 함께 적용 |
 
 Core 인증은 기존 `govbiz_session` 쿠키를 Core `/api/v1/admin/session`에 전달한다.
 Django가 자체 관리자 계정을 인증 근거로 사용하지 않는다.

@@ -71,7 +71,7 @@
     }
   },
   "pipeline": {
-    "sha256": "927b95d74dea6f9aec91318d91dfe0100158ce8c0c5c2458dd4d06c88c9f0b24",
+    "sha256": "88a2caa7b9dc7986d274ae66d8bb4ce69d8f543a8bf09ecb78c55e7d41af6c76",
     "files": {
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/__init__.py": "dd97af2e88cbf83f4ea93a98e27b6146c1b08345a7d72f76d561b376752034f3",
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py": "a38c86ece2be61d76194fadaadc9be0efb7e79cfbb8215b3cbc11270f79efb99",
@@ -86,7 +86,7 @@
       "pipelines/serve.py": "f31b1ae8a69d23040957e1a65edc5ea3e9d17ababe7111b0784eff32f05923b7",
       "pipelines/flows/__init__.py": "bff63a8415289c8a8018f3a30da2d1bbc8b17dca465c71a0e5ec16e2a5a658a5",
       "pipelines/evaluation/__init__.py": "0352a71bf22699193053146bca08e0848d01d12146adf268aed383f4be565d94",
-      "pipelines/evaluation/flows.py": "745d47624d71e1d2646a1d01bc7fc5dd0b6c9f4c294d2b2d1951ea046c57b1a2",
+      "pipelines/evaluation/flows.py": "5e90f0a5ff756c24201d349af5ecf5cdcab8bc3aa1c10b143766759a5c69d798",
       "pipelines/evaluation/capture.py": "28dd59c247710d19aaa5ca60ed7132ee23094b92a9fd455f17ebd5ce95ca8288",
       "pipelines/evaluation/tasks.py": "036db2801ecfca7c5998cb21bc0cfe02ecbf3f159982cd209118db3f29bee648",
       "pipelines/evaluation/clients.py": "dbba546257f20d49e5ed1ad6817e48c8575c297205ed10c2967c4c1a1b75fd1e",

@@ -113,8 +113,11 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 ### 고정 근거 수동 평가 활성화 유지
 
 운영자가 승인한 새 모델 평가는 `argocd/govbiz-eks`의 비공개 Application 환경변수 patch에서
-`LLMOPS_LIVE_ENABLED=true`로 유지한다. 대상은 Ops API·`ops-sync`·두 release hook과
-`evaluation-runner`이며, 실행 모델도 API와 실행기에 동일하게 지정한다. Deployment만 변경하면
+`LLMOPS_LIVE_ENABLED=true`로 유지한다. 이는 저장된 유료 허용이 없을 때의 초기값이며
+정기 접수 활성화 저장으로 DB의 유료 허용을 켤 수 있다. 전체 유료 실행을 강제 차단할 때는
+`LLMOPS_LIVE_FORCE_DISABLED=true`를 Ops API와 `ops-sync`에 함께 적용한다.
+초기 설정 대상은 Ops API·`ops-sync`·두 release hook과 `evaluation-runner`이며,
+실행 모델도 API와 실행기에 동일하게 지정한다. Deployment만 변경하면
 다음 자동 동기화에서 보존된 환경변수가 다시 적용되므로 Application patch를 함께 갱신한다.
 완료된 태그의 환경변수 변경으로 자동 동기화가 다시 시작되면 PreSync가 기존 배포 이력의 재사용을 차단한다.
 운영 소스와 현재 main SHA·필수 CI를 확인한 뒤 새 정식 release를 발행한다. 소스가 다르면 추가 배포 범위도 확인한다.

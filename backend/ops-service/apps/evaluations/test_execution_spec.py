@@ -115,6 +115,12 @@ class ExecutionSpecTests(TestCase):
             self.assertIsNone(run.model_api_calls)
             self.assertEqual(run.error_code, "EVALUATION_FAILED")
             preflight["execution_spec_sha256"] = run.execution_spec_sha256
+            preflight["error_code"] = "LIVE_AUTHORIZATION_FAILED"
+            (folder / "preflight.json").write_text(json.dumps(preflight))
+            sync_run(run)
+            self.assertIsNone(run.model_api_calls)
+            self.assertEqual(run.error_code, "EVALUATION_FAILED")
+            preflight["error_code"] = "EXECUTION_SPEC_MISMATCH"
             (folder / "preflight.json").write_text(json.dumps(preflight))
             sync_run(run)
             self.assertEqual(run.model_api_calls, 0)

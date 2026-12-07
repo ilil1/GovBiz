@@ -91,6 +91,8 @@ ERROR_MESSAGES = {
 @permission_classes([AllowAny])
 def api_session(request):
     operator = request.user.is_authenticated
+    from .schedule_settings import live_enabled
+
     # 인증·CSRF 조회가 평가 결과 파일이나 벡터 저장소의 지연·장애를 기다리지 않게 한다.
     return Response(
         {
@@ -101,7 +103,7 @@ def api_session(request):
             if operator
             else None,
             "csrf_token": get_token(request),
-            "live_enabled": settings.LLMOPS_LIVE_ENABLED if operator else False,
+            "live_enabled": live_enabled() if operator else False,
             "incremental_tokens": settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED if operator else False,
             "search_traces_url": f"{settings.OPS_WEB_URL}/ops/traces" if operator else None,
         }

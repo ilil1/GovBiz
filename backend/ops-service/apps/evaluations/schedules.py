@@ -24,7 +24,13 @@ from .models import (
     EvaluationScheduleOccurrence,
 )
 from .reviews import baseline_choices
-from .schedule_settings import effective_enabled, enabled, lock_settings
+from .schedule_settings import (
+    effective_enabled,
+    effective_live_enabled,
+    enabled,
+    live_enabled,
+    lock_settings,
+)
 from .services import (
     PENDING_SYNC,
     RagEvaluationRetired,
@@ -45,9 +51,8 @@ class ScheduleBlocked(Exception):
 def require_enabled(dataset_id, *, locked_policy=None):
     if evaluation_scope(dataset_id) == RAG_SCOPE:
         raise ScheduleBlocked("RAG_EVALUATION_RETIRED")
-    if (
-        not (effective_enabled(locked_policy) if locked_policy is not None else enabled())
-        or not settings.LLMOPS_LIVE_ENABLED
+    if not (effective_enabled(locked_policy) if locked_policy is not None else enabled()) or not (
+        effective_live_enabled(locked_policy) if locked_policy is not None else live_enabled()
     ):
         raise ScheduleBlocked("SCHEDULE_DISABLED")
 

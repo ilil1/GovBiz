@@ -193,10 +193,13 @@ def submit_run(
                 config,
                 verified_prompt=verified_prompt,
             )
-            if execution_mode == "live" and (
-                not settings.LLMOPS_LIVE_ENABLED or not confirm_paid_run
-            ):
-                raise ValueError("새 모델 평가는 활성화와 전송 자료·호출 예산 확인이 필요합니다.")
+            if execution_mode == "live":
+                from .schedule_settings import live_enabled
+
+                if not live_enabled() or not confirm_paid_run:
+                    raise ValueError(
+                        "새 모델 평가는 활성화와 전송 자료·호출 예산 확인이 필요합니다."
+                    )
             reference_config = {}
             if reference_capture_id.startswith("run:"):
                 if (

@@ -1,4 +1,4 @@
-"""정기 접수 설정의 관리자 인증·변경 이력·유료 분리·접수 경합 검증."""
+"""정기 접수 및 유료 평가 설정의 인증·이력·접수 경합 검증."""
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -77,14 +77,14 @@ class ScheduleSettingsTests(PolicyFixture, TestCase):
             (data["enabled"], data["source"], data["revision"]), (True, "environment", 0)
         )
 
-    def test_saved_toggle_is_audited_without_enabling_paid_or_creating_plan(self):
+    def test_saved_toggle_enables_paid_without_creating_plan(self):
         body = self.payload()
         response = self.client.post(URL, body, format="json")
         self.assertEqual(response.status_code, 200, response.json())
         self.assertIn("no-store", response["Cache-Control"])
         data = response.json()
         self.assertEqual((data["enabled"], data["source"], data["revision"]), (True, "admin", 1))
-        self.assertFalse(data["live_enabled"])
+        self.assertTrue(data["live_enabled"])
         self.assertNotIn("rag_live_enabled", data)
         self.assertEqual(data["change"], data["changes"][0])
         self.assertEqual(data["change"]["previous_enabled"], False)
@@ -104,7 +104,25 @@ class ScheduleSettingsTests(PolicyFixture, TestCase):
         self.assertEqual(self.client.post(URL, body, format="json").json()["revision"], 2)
         with override_settings(LLMOPS_SCHEDULES_ENABLED=True):
             self.assertFalse(self.client.get("/api/v1/ops/schedules").json()["enabled"])
+        self.assertTrue(self.client.get("/api/v1/ops/session").json()["live_enabled"])
+
+    def test_legacy_enabled_policy_does_not_implicitly_enable_paid_execution(self):
+        EvaluationScheduleSettings.objects.create(pk=1, enabled=True, revision=1)
+        self.assertFalse(self.client.get(URL).json()["live_enabled"])
         self.assertFalse(self.client.get("/api/v1/ops/session").json()["live_enabled"])
+        response = self.client.post(URL, self.payload(enabled=True), format="json")
+        self.assertTrue(response.json()["live_enabled"])
+
+    @override_settings(LLMOPS_LIVE_FORCE_DISABLED=True)
+    def test_server_force_disabled_overrides_activation_and_saved_permission(self):
+        response = self.client.post(URL, self.payload(enabled=True), format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["enabled"])
+        self.assertFalse(response.json()["live_enabled"])
+        self.assertTrue(EvaluationScheduleSettings.objects.get(pk=1).live_enabled)
+        self.assertFalse(self.client.get("/api/v1/ops/session").json()["live_enabled"])
+        with override_settings(LLMOPS_LIVE_FORCE_DISABLED=False):
+            self.assertTrue(self.client.get(URL).json()["live_enabled"])
 
     def test_matching_retry_returns_original_change_and_current_state_after_later_disable(self):
         body = self.payload()
@@ -244,19 +262,16 @@ class SchedulePolicyAdmissionTests(ScheduleFixture, TestCase):
         self.assertEqual(rejected.json()["code"], "SCHEDULE_DISABLED")
         self.dispatch.assert_not_called()
 
-    def test_policy_on_overrides_legacy_off_but_keeps_paid_guard(self):
+    def test_policy_on_enables_paid_evaluation_with_legacy_off(self):
         with override_settings(LLMOPS_SCHEDULES_ENABLED=False, LLMOPS_LIVE_ENABLED=False):
             self.change(True)
-            rejected = self.client.post("/api/v1/ops/schedules", self.payload(), format="json")
-            self.assertEqual(rejected.json()["code"], "SCHEDULE_DISABLED")
-        with override_settings(LLMOPS_SCHEDULES_ENABLED=False):
             schedule, _ = self.create()
             self.assertEqual(dispatch_due_schedules(), 1)
         self.assertEqual(schedule.occurrences.get().status, "SUBMITTED")
 
     def test_enabled_policy_cannot_dispatch_existing_plan_when_paid_execution_is_off(self):
         schedule, _ = self.create()
-        self.change(True)
+        EvaluationScheduleSettings.objects.filter(pk=1).update(live_enabled=None)
         with override_settings(LLMOPS_LIVE_ENABLED=False):
             self.assertEqual(dispatch_due_schedules(), 1)
         self.assertEqual(schedule.occurrences.get().reason_code, "SCHEDULE_DISABLED")

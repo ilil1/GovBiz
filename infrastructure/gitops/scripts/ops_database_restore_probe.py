@@ -56,6 +56,7 @@ def inspect_database(expected, release_sha256):
         DB_USER="ops_restore_reader",
         DB_PASSWORD=password,
         LLMOPS_LIVE_ENABLED="false",
+        LLMOPS_LIVE_FORCE_DISABLED="true",
         LLMOPS_RAG_LIVE_ENABLED="false",
     )
     import django

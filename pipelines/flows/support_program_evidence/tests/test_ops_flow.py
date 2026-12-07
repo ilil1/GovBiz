@@ -190,7 +190,8 @@ def test_live_generates_selected_cases_once_and_checks_baseline_before_spending(
     config = live_config("fixed-context-e01-v1")
     calls = []
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
-    monkeypatch.setenv("LLMOPS_LIVE_ENABLED", "true")
+    # 실행기별 과거 환경 플래그가 꺼져 있어도 Ops 승인 결과를 사용한다.
+    monkeypatch.setenv("LLMOPS_LIVE_ENABLED", "false")
     monkeypatch.setenv("OPENAI_API_KEY", "stub-key")
     monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=str(uuid4())))
 
@@ -231,12 +232,12 @@ def test_live_generates_selected_cases_once_and_checks_baseline_before_spending(
     assert marker["live_config"] == config and marker["execution_mode"] == "live"
 
 
-@pytest.mark.parametrize("failure", ["disabled", "missing-key", "budget", "fixture", "baseline", "model"])
+@pytest.mark.parametrize("failure", ["missing-key", "budget", "fixture", "baseline", "model"])
 def test_live_preflight_rejects_unapproved_or_invalid_inputs_without_calls(monkeypatch, tmp_path, failure):
     from govbiz_evaluation_contracts.catalog import DATASETS, LIVE_CAPTURE_ID, live_config
     dataset = "fixed-context-e01-v1"
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
-    monkeypatch.setenv("LLMOPS_LIVE_ENABLED", "false" if failure == "disabled" else "true")
+    monkeypatch.setenv("LLMOPS_LIVE_ENABLED", "false")
     monkeypatch.setenv("OPENAI_API_KEY", "" if failure == "missing-key" else "stub-key")
     config = live_config(dataset)
     if failure == "budget":
@@ -253,6 +254,32 @@ def test_live_preflight_rejects_unapproved_or_invalid_inputs_without_calls(monke
         run_live(str(uuid4()), dataset, LIVE_CAPTURE_ID,
             "fixed-context-20260906-diagnostic-v1", "live", config)
     assert len(list(tmp_path.glob("*/preflight.json"))) == 1
+
+
+@pytest.mark.parametrize("failure", ["claim", "configuration"])
+def test_live_budget_claim_failure_does_not_generate_or_record_zero_calls(monkeypatch, tmp_path, failure):
+    from govbiz_evaluation_contracts.catalog import LIVE_CAPTURE_ID, live_config
+    request_id = str(uuid4())
+    monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
+    monkeypatch.setenv("LLMOPS_LIVE_ENABLED", "false")
+    monkeypatch.setenv("OPENAI_API_KEY", "stub-key-never-sent")
+    monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=str(uuid4())))
+    monkeypatch.setattr(ops_flow.evaluate, "execute", lambda *args, **kwargs: pytest.fail("must not send model or input token requests"))
+    if failure == "claim":
+        client = Mock()
+        client.claim.side_effect = ops_flow.BudgetUnavailable("denied")
+        monkeypatch.setattr(ops_flow, "BudgetClient", lambda *args: client)
+    else:
+        def missing_config(*args):
+            raise ops_flow.BudgetUnavailable("not configured")
+        monkeypatch.setattr(ops_flow, "BudgetClient", missing_config)
+
+    with pytest.raises(ops_flow.BudgetUnavailable):
+        run_live(request_id, "fixed-context-e01-v1", LIVE_CAPTURE_ID,
+                 "fixed-context-20260906-diagnostic-v1", "live", live_config("fixed-context-e01-v1"))
+    assert (tmp_path / request_id / "request.json").is_file()
+    assert not (tmp_path / request_id / "preflight.json").exists()
+    assert not (tmp_path / request_id / "capture").exists()
 
 
 def test_live_rejects_stale_loaded_evaluator_before_budget_or_model(monkeypatch, tmp_path):

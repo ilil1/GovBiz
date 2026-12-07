@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 
 from .catalog import public_datasets
 from .langfuse_prompts import PromptNotFound, PromptUnavailable
-from .models import EvaluationBudget, EvaluationPrompt, EvaluationRun
+from .models import EvaluationBudget, EvaluationLegacyUsage, EvaluationPrompt, EvaluationRun
 from .schedules import ScheduleBlocked, required_capacity
 from .test_reviews import ReviewFixture
 
@@ -246,8 +246,24 @@ class PromptBaselineTests(ReviewFixture, TestCase):
         lookup.start()
         self.addCleanup(lookup.stop)
         review = self.promote()
-        EvaluationBudget.objects.create(
-            call_limit=100, input_token_limit=1000000, output_token_limit=200000
+        budget = EvaluationBudget.objects.create(
+            call_limit=100, input_token_limit=1000000, output_token_limit=200000, allocated_calls=1
+        )
+        # 비교 기준으로 삼는 이전 실측의 사용량도 원장에 반영한다.
+        EvaluationLegacyUsage.objects.create(
+            run=self.run,
+            budget=budget,
+            request_id=uuid4(),
+            actor="reviewer",
+            reason="기준 사용량 확인",
+            capture_sha256=review["capture_sha256"],
+            evidence_sha256="a" * 64,
+            evidence={},
+            calls=1,
+            input_tokens=0,
+            output_tokens=0,
+            before={},
+            after={},
         )
         prompt_text = "주어진 근거만 사용하고 인용하세요."
         prompt = EvaluationPrompt.objects.create(

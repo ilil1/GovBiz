@@ -29,6 +29,7 @@ services:
       LLMOPS_ARTIFACT_URL: http://ops-artifacts:8010
       LLMOPS_ARTIFACT_TOKEN: ${LLMOPS_ARTIFACT_TOKEN:?Generate .env.artifacts with init_ops_env.py --artifacts}
       LLMOPS_LIVE_ENABLED: "false"
+      LLMOPS_LIVE_FORCE_DISABLED: "true"
     volumes: !reset []
     depends_on:
       ops-artifacts: {condition: service_started}

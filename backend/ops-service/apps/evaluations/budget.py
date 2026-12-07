@@ -278,6 +278,8 @@ def worker_action(
     if budget is None or reservation is None:
         raise BudgetUnavailable
     run = reservation.run
+    from .schedule_settings import live_enabled
+
     if (
         run.execution_mode != "live"
         or run.prefect_flow_run_id != flow_id
@@ -336,7 +338,7 @@ def worker_action(
                 raise BudgetUnavailable
     if action == "claim":
         if (
-            not settings.LLMOPS_LIVE_ENABLED
+            not live_enabled()
             or run.cancel_requested_at is not None
             or run.status not in {"REQUESTED", "QUEUED", "RUNNING"}
             or reservation.closed_at
@@ -356,7 +358,7 @@ def worker_action(
     if action == "authorize":
         previous = reservation.calls.order_by("-sequence").first()
         if (
-            not settings.LLMOPS_LIVE_ENABLED
+            not live_enabled()
             or run.cancel_requested_at is not None
             or run.status not in {"REQUESTED", "QUEUED", "RUNNING"}
             or type(sequence) is not int

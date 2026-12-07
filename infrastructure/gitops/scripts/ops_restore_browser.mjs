@@ -92,6 +92,7 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
     await page.getByRole('heading', { name: '정기 실행', exact: true }).waitFor()
     assert.equal(new URL(page.url()).pathname, '/ops/schedules')
     const schedules = page.getByRole('region', { name: '정기 평가 계획' })
+    await schedules.getByRole('tab', { name: '새 정기 계획 만들기', exact: true }).click()
     await schedules.getByText('정기 접수: 비활성화', { exact: false }).waitFor()
     const scheduleSettings = page.getByRole('region', { name: '정기 접수 활성화 설정', exact: true })
     await scheduleSettings.getByText('정기 접수 설정 변경', { exact: true }).click()
@@ -137,7 +138,7 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
       assert.deepEqual((await link.getAttribute('rel')).split(' ').sort(), ['noopener', 'noreferrer'])
       const [view] = await Promise.all([context.waitForEvent('page'), link.click()])
       try {
-        await view.getByRole('heading', { name: 'Evidently 평가 보고서', exact: true }).waitFor()
+        await view.getByRole('heading', { name: '평가 보고서', exact: true }).waitFor()
         await view.getByRole('region', { name: '평가 대상' }).getByText(`실행 ID: ${id}`, { exact: true }).waitFor()
         assert.equal(view.url(), origin + viewPath)
         assert.equal(await view.evaluate(() => window.opener === null), true)

@@ -180,7 +180,9 @@ def live_readiness(request):
                 "message": "보관된 평가 자료입니다. 자료를 복원한 뒤 새 평가를 실행하세요.",
             }
         )
-    if not settings.LLMOPS_LIVE_ENABLED:
+    from .schedule_settings import live_enabled
+
+    if not live_enabled():
         blockers.append(
             {"code": "LIVE_DISABLED", "message": "선택한 새 모델 평가가 비활성화되어 있습니다."}
         )

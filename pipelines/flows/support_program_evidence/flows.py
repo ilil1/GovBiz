@@ -165,8 +165,6 @@ def evaluate_saved_capture(
                     ):
                         evaluate.require(file_digest(path) == expected, "Pinned input has changed")
                 if execution_mode == "live":
-                    evaluate.require(os.environ.get("LLMOPS_LIVE_ENABLED", "false").lower() == "true",
-                                     "Live evaluations are disabled")
                     evaluate.require(bool(os.environ.get("OPENAI_API_KEY", "").strip()), "OpenAI key is required")
                     # A long-lived serve process can retain an older imported evaluator
                     # even when the mounted files and release manifest now match.

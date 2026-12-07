@@ -17,6 +17,7 @@ env:
   LLMOPS_EVIDENCE_DIR: /evaluation-data
   LLMOPS_RESULTS_DIR: /results
   LLMOPS_LIVE_ENABLED: "false"
+  LLMOPS_LIVE_FORCE_DISABLED: "true"
   DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,ops-service
   DB_NAME: govbiz_ops
   DB_USER: govbiz_ops

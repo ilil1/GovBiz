@@ -537,7 +537,8 @@ def check_runtime(state, settings, run_id=None, *, expected_image=None):
         program = (
             "import hashlib,json,os; from importlib.resources import files; print(json.dumps({"
             "'release':hashlib.sha256(files('govbiz_evaluation_contracts').joinpath('execution_release.json').read_bytes()).hexdigest(),"
-            "'free':os.environ.get('LLMOPS_LIVE_ENABLED','').lower()=='false' and not os.environ.get('OPENAI_API_KEY')}))"
+            "'free':os.environ.get('LLMOPS_LIVE_ENABLED','').lower()=='false' and not os.environ.get('OPENAI_API_KEY'),"
+            "'forced':os.environ.get('LLMOPS_LIVE_FORCE_DISABLED','').lower()=='true'}))"
         )
         result = json.loads(quiet(command + ["-c", program]))
         if result.get("release") != expected:
@@ -546,7 +547,10 @@ def check_runtime(state, settings, run_id=None, *, expected_image=None):
                 + name
                 + "; rebuild and update matching Ops, runner and artifacts"
             )
-        if name != "ops-artifacts" and result.get("free") is not True:
+        if name != "ops-artifacts" and (
+            result.get("free") is not True
+            or (name in {"ops-service", "ops-sync"} and result.get("forced") is not True)
+        ):
             raise ValueError("Runtime is not free-only: " + name)
     selected_run = None if run_id is None else str(UUID(str(run_id)))
     program = (

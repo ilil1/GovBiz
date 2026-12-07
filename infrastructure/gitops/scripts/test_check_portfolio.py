@@ -126,6 +126,14 @@ class FreeRuntimePolicies(unittest.TestCase):
         for service in ("core-service", "catalog-service", "ai-service", "ops-service"):
             values = yaml.safe_load((ROOT / f"environments/portfolio/{service}.yaml").read_text())
             self.assertEqual(free_runtime_errors(service, values), [])
+        for force in (None, "false"):
+            with self.subTest(force=force):
+                unsafe = copy.deepcopy(values)
+                if force is None:
+                    unsafe["env"].pop("LLMOPS_LIVE_FORCE_DISABLED")
+                else:
+                    unsafe["env"]["LLMOPS_LIVE_FORCE_DISABLED"] = force
+                self.assertTrue(free_runtime_errors("ops-service", unsafe))
         values["env"]["SMTP_HOST"] = "smtp.example.com"
         self.assertTrue(free_runtime_errors("ops-service", values))
         self.assertTrue(free_runtime_errors("core-service", {"env": {"EXAMPLE_QUEUE_ENABLED": "true"}}))

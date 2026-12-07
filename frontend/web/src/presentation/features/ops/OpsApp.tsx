@@ -115,7 +115,7 @@ export function OpsApp() {
     {error && <div className="m-5 rounded-xl border border-red-200 bg-red-50 p-4" role="alert">{error} {!session && <button className={styles.secondaryButton} onClick={() => { setError(''); setReload((value) => value + 1) }}>연결 다시 확인</button>}</div>}
     {!session ? (!error && <p className="p-8" role="status">운영자 세션을 확인하고 있습니다.</p>)
       : !session.user ? <Navigate replace to={loginPathFor(location.pathname === '/ops/login' ? dashboardPath : location.pathname + location.search + location.hash)} />
-        : <OpsWorkspace key={session.user.id} session={session} onExpired={expired} onReviewChanged={() => setReload((value) => value + 1)} />}
+        : <OpsWorkspace key={session.user.id} session={session} onExpired={expired} onReviewChanged={() => setReload((value) => value + 1)} onPolicyChanged={() => { setSession((value) => value ? { ...value, live_enabled: false } : null); setReload((value) => value + 1) }} />}
 
   </div>
 }
@@ -140,7 +140,7 @@ const opsPageGroups = [
 ]
 const opsPages = opsPageGroups.flatMap((group) => group.pages)
 
-function OpsWorkspace({ session, onExpired, onReviewChanged }: { session: OpsSession; onExpired: () => void; onReviewChanged: () => void }) {
+function OpsWorkspace({ session, onExpired, onReviewChanged, onPolicyChanged }: { session: OpsSession; onExpired: () => void; onReviewChanged: () => void; onPolicyChanged: () => void }) {
   const location = useLocation()
   const [draft, setDraft] = useState<EvaluationDraft | null>(null)
   const previousPath = useRef(location.pathname)
@@ -205,7 +205,7 @@ function OpsWorkspace({ session, onExpired, onReviewChanged }: { session: OpsSes
         <Route path="/ops/evaluations/:runId" element={<EvaluationDetail key={location.pathname} onExpired={onExpired} onReviewChanged={onReviewChanged} />} />
         <Route path="/ops/evaluations/:runId/report" element={<EvaluationReport key={location.pathname} onExpired={onExpired} />} />
         <Route path="/ops/budget" element={<><WorkspacePageHeader title="예산 관리" /><div className={styles.content}><BudgetOverview onExpired={onExpired} refreshKey={0} operatorId={session.user!.id} /></div></>} />
-        <Route path="/ops/schedules" element={<EvaluationSchedulesPage owner={session.user!.id} onExpired={onExpired} />} />
+        <Route path="/ops/schedules" element={<EvaluationSchedulesPage owner={session.user!.id} onExpired={onExpired} onPolicyChanged={onPolicyChanged} />} />
         <Route path="*" element={<Navigate replace to={dashboardPath} />} />
       </Routes>}
     </main>
@@ -263,10 +263,10 @@ function EvaluationCatalogContent({ title, onExpired, children, embedded = false
   return embedded ? fallback : <><WorkspacePageHeader title={title} /><div className={styles.content}>{fallback}</div></>
 }
 
-function EvaluationSchedulesPage({ owner, onExpired }: { owner: string; onExpired: () => void }) {
+function EvaluationSchedulesPage({ owner, onExpired, onPolicyChanged }: { owner: string; onExpired: () => void; onPolicyChanged: () => void }) {
   const [revision, setRevision] = useState(0)
   return <><WorkspacePageHeader title="정기 실행" /><div className={styles.content}>
-    <ScheduleSettingsPanel owner={owner} onExpired={onExpired} onSaved={() => setRevision((value) => value + 1)} />
+    <ScheduleSettingsPanel owner={owner} onExpired={onExpired} onSaved={() => { setRevision((value) => value + 1); onPolicyChanged() }} />
     <EvaluationCatalogContent title="정기 실행" onExpired={onExpired} embedded>{(datasets) =>
       <EvaluationSchedulesPanel owner={owner} datasets={datasets} onExpired={onExpired} refreshKey={revision} />
     }</EvaluationCatalogContent>

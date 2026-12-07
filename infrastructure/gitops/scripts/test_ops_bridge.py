@@ -94,6 +94,7 @@ class BridgePolicyTests(unittest.TestCase):
         )
         self.assertNotIn("TOKEN", bridge.environment(SETTINGS))
         self.assertEqual(bridge.values()["env"]["LLMOPS_LIVE_ENABLED"], "false")
+        self.assertEqual(bridge.values()["env"]["LLMOPS_LIVE_FORCE_DISABLED"], "true")
 
     def test_other_owner_non_internal_network_and_extra_members_are_rejected(self):
         for mutate in (

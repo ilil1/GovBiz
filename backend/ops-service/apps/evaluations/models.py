@@ -90,6 +90,7 @@ class EvaluationScheduleSettings(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     # 첫 관리자 저장 전에는 기존 환경설정을 따른다. GET은 행을 만들지 않는다.
     enabled = models.BooleanField(null=True, default=None)
+    live_enabled = models.BooleanField(null=True, default=None)
     revision = models.PositiveBigIntegerField(default=0)
     updated_at = models.DateTimeField(auto_now=True)
 

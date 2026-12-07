@@ -29,11 +29,13 @@ AI 프로젝트는 `>=3.12,<3.13`으로 제한하며 `.python-version`과 `uv.lo
 승인해야 한다. 기존 실행기·Prefect를 재사용하며 새 컨테이너를 추가하지 않는다.
 [API·시각·중지·중복 방지 계약](../../backend/ops-service/README.md#종료일이-있는-일별-정기-평가)을 참고한다.
 
-관리자 정기 접수 설정(`0030_schedule_settings`)을 저장한 환경에서는 DB 정책이
-`LLMOPS_SCHEDULES_ENABLED`보다 우선한다. React `/ops/schedules`에서 사유와 함께 변경하며 API와
-`ops-sync`가 같은 DB를 읽는다. 실제 유료 실행은 별도 `LLMOPS_LIVE_ENABLED` 설정과 예산으로
-제한한다. 고정 원문 RAG의 신규 실행은 설정값과 관계없이 제공하지 않는다. 이 변경은 유료 플래그나
-정기 계획을 자동 활성화하지 않는다.
+관리자 정기 접수 설정은 DB 정책이 `LLMOPS_SCHEDULES_ENABLED`보다 우선한다.
+정기 접수를 활성화해 저장하면 새 모델 평가도 함께 허용한다. 기존에 활성화된 정기 접수는
+명시적으로 다시 저장하기 전까지 기존 유료 허용 상태를 유지한다. 정기 접수를 비활성화해도
+새 모델 평가 허용 상태는 유지된다. 예산과 각 계획의 승인 조건은 그대로 확인한다.
+`LLMOPS_LIVE_ENABLED`는 유료 허용의 초기값이며, 강제 차단에는 API와 `ops-sync`에
+`LLMOPS_LIVE_FORCE_DISABLED=true`를 적용한다. 정기 계획은 자동 생성하지 않는다.
+고정 원문 RAG의 신규 실행은 설정값과 관계없이 제공하지 않는다.
 
 지금까지 개발한 기능과 로컬 검증 범위다. 아래 상세 절에는 실행 방법과 당시 검증 기록을 보존한다.
 
@@ -86,7 +88,7 @@ Core부터 이어지는 전체 RAG 추적과 Ops 평가 연동, 운영 배포다
 [Compose Ops 암호화 백업·새 환경 복원](../../docs/ops-upgrade-runbook.md#compose-ops-검토-기록을-새-환경에-재사용)을
 사용한다. ops_snapshot.py가 승인 이력·비교 기준·예산과 결과/평가 원본을 함께 옮긴다.
 같은 백업을 재실행해도 승인을 중복 생성하지 않는다. 정기 접수 DB 설정·감사 이력은 백업 시점대로
-보존되지만 복원 환경의 유료 실행 플래그는 `false`이고 API·sync·runner는 자동 시작하지 않는다.
+보존되지만 복원용 API는 `LLMOPS_LIVE_FORCE_DISABLED=true`로 강제 차단되며 자동 시작하지 않는다.
 재가동 전에 정기 접수 정책과 Core 관리자 연결을 확인한다. Git pull이나 DB migration만으로 기존 검토 데이터가 복사되지는 않는다.
 
 ### 내부 혼합 RAG 예산 세션
@@ -289,8 +291,9 @@ RAG 사전 검증이 실행 중 토크나이저 다운로드에 의존하지 않
 
 1. Ops의 진행 중 평가, Prefect의 미완료 작업·활성 스케줄을 먼저 확인한다. 남은 작업이 있으면
    실행기를 무작정 시작하거나 기존 요청의 명세·상태를 덮어쓰지 않는다.
-2. `.env.ops`의 `LLMOPS_LIVE_ENABLED=false`를 유지한다. 복구용 실행기는 아래처럼
-   `OPENAI_API_KEY=`도 덮어써 시작한다. 기존 비밀키 파일이나 예산·검토 기록은 초기화하지 않는다.
+2. `.env.ops`의 `LLMOPS_LIVE_ENABLED=false`와 `LLMOPS_LIVE_FORCE_DISABLED=true`를 설정한다.
+   DB에 저장된 유료 허용이 초기값보다 우선하므로 강제 차단이 필요하다. 복구용 실행기에는
+   `OPENAI_API_KEY=`도 적용한다. 기존 비밀키 파일이나 예산·검토 기록은 초기화하지 않는다.
 3. 새 이미지를 빌드하고 Ops API·ops-sync·실행기를 잠시 중지한다. Ops DB SQL, 결과 volume,
    중지된 Prefect 저장소를 접근 권한이 제한된 로컬 경로에 백업한다. Git에 백업을 넣지 않는다.
    SQL 백업은 격리된 MySQL 8.4에 복원하여 행 수·해시를 대조한 뒤 원본 DB에 migration을 적용한다.
@@ -301,9 +304,9 @@ RAG 사전 검증이 실행 중 토크나이저 다운로드에 의존하지 않
 ```bash
 # 위 dc 함수 사용. 사전 점검·백업·복원 검증 후 실행한다.
 dc run --rm --no-deps ops-service python manage.py migrate_deployment
-LLMOPS_LIVE_ENABLED=false OPENAI_API_KEY= dc up -d --no-deps prefect ops-service
+LLMOPS_LIVE_ENABLED=false LLMOPS_LIVE_FORCE_DISABLED=true OPENAI_API_KEY= dc up -d --no-deps prefect ops-service
 # Ops /api/v1/health/ready, Prefect /api/health가 정상인지 확인한 뒤:
-LLMOPS_LIVE_ENABLED=false OPENAI_API_KEY= dc up -d --no-deps ops-sync evaluation-runner
+LLMOPS_LIVE_ENABLED=false LLMOPS_LIVE_FORCE_DISABLED=true OPENAI_API_KEY= dc up -d --no-deps ops-sync evaluation-runner
 dc exec -T ops-service python manage.py check_evaluation_runtime
 ```
 
@@ -524,11 +527,13 @@ Compose가 Ops와 실행기에 같은 값을 전달하고, 실행기는 `http://
 기존 요청·북마크 호환을 위해 deployment 이름을 유지한다. 기본 실행 방식은 replay, live 활성화는 false다.
 
 1. 위 `dc build` → `dc run --rm ops-service python manage.py migrate_deployment`로 최신 코드와 migration `0016_budget_operation_identity`까지 반영한다.
-2. 전송할 자료와 예산을 승인한 후 Git에서 제외된 `.env.ops`에 `LLMOPS_LIVE_ENABLED=true`,
+2. 전송할 자료와 예산을 승인한 후 Git에서 제외된 `.env.ops`에
+   `LLMOPS_LIVE_FORCE_DISABLED=false`, `LLMOPS_LIVE_ENABLED=true`(저장된 허용 설정이 없을 때의 초기값),
    `LLMOPS_LIVE_MODEL=gpt-6-luna`, `LLMOPS_ALLOWED_MODELS=gpt-6-luna,gpt-6-sol,gpt-5.6-luna`,
    `OPENAI_API_KEY=<승인된 프로젝트의 키>`를 설정한다.
    키를 커밋하거나 브라우저·Prefect 인자로 전송하지 않는다. 키는 evaluation-runner에만 주입된다.
 3. `dc up -d ops-service ops-sync evaluation-runner`로 API·동기화·평가 실행기 설정을 반영한다.
+   저장된 유료 허용이 없다면 초기값을 따르며 정기 접수 활성화를 저장해 함께 허용할 수도 있다.
 4. Ops에서 **새 응답 생성**을 고르고 자료·평가 모델·기준·전송 내용·최대 호출 예산을 확인한 뒤 실행한다.
    모델을 바꾸면 승인을 다시 확인한다. 같은 자료를 다른 모델로 실행한 뒤 성능 대시보드의
    **모델별 결과 비교**에서 최신 실측을 비교한다. 모델 목록은 API·실행기에 동일하게 적용하며,

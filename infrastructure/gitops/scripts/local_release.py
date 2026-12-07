@@ -373,6 +373,10 @@ def runtime_patches(
                 raise ValueError(
                     "Automatic local releases currently require the free evaluation profile"
                 )
+            if name == "ops-service" and environment.get("LLMOPS_LIVE_FORCE_DISABLED") != "true":
+                raise ValueError(
+                    "Automatic local releases currently require the free evaluation profile"
+                )
             if name == RUNNER and (
                 environment.get("LLMOPS_OPS_API_URL")
                 != "http://ops-service.govbiz-msa.svc.cluster.local:8000"

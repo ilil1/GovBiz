@@ -20,6 +20,41 @@ FORK = Fork("alice/project")
 TAG = "govbiz-local/v1.123.1"
 
 
+class FreeOpsRuntimePolicyTests(unittest.TestCase):
+    def test_ops_adoption_requires_force_disabled(self):
+        def deployment(name, env):
+            names = [name, "ops-sync"] if name == "ops-service" else [name]
+            pod = {
+                "containers": [{"name": item, "env": copy.deepcopy(env)} for item in names],
+                "nodeSelector": {"purpose": "evaluation"},
+                "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": "results"}}],
+            }
+            namespace = "govbiz-msa" if name == "ops-service" else "govbiz-evaluation"
+            return {"kind": "Deployment", "metadata": {"name": name, "namespace": namespace},
+                    "spec": {"replicas": 1, "template": {"spec": pod}}}
+
+        flags = [{"name": "LLMOPS_LIVE_ENABLED", "value": "false"},
+                 {"name": "LLMOPS_LIVE_FORCE_DISABLED", "value": "true"}]
+        runner_env = [{"name": "LLMOPS_OPS_API_URL",
+                       "value": "http://ops-service.govbiz-msa.svc.cluster.local:8000"},
+                      {"name": "LANGFUSE_BASE_URL", "value": release.LANGFUSE_ORIGIN}]
+        runtime = {"items": [deployment("ops-service", flags),
+                             deployment(release.RUNNER, runner_env),
+                             deployment("ops-artifacts", [])]}
+        workloads = ("ops-service", release.RUNNER, "ops-artifacts")
+        self.assertTrue(release.runtime_patches(runtime, workloads))
+        for value in (None, "false"):
+            with self.subTest(value=value):
+                unsafe = copy.deepcopy(runtime)
+                for container in unsafe["items"][0]["spec"]["template"]["spec"]["containers"]:
+                    container["env"] = [item for item in container["env"]
+                                        if item["name"] != "LLMOPS_LIVE_FORCE_DISABLED"]
+                    if value is not None:
+                        container["env"].append({"name": "LLMOPS_LIVE_FORCE_DISABLED", "value": value})
+                with self.assertRaisesRegex(ValueError, "free evaluation profile"):
+                    release.runtime_patches(unsafe, workloads)
+
+
 class LocalReleaseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

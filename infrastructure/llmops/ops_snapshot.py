@@ -220,6 +220,10 @@ def project_writers(project):
             environment(item).get(flag, "false").lower() != "false" for flag in FLAGS
         ):
             raise SnapshotError("Disable live execution and scheduling in every source writer")
+        if service in {"ops-service", "ops-sync", "ops-bootstrap"} and (
+            environment(item).get("LLMOPS_LIVE_FORCE_DISABLED", "false").lower() != "true"
+        ):
+            raise SnapshotError("Force-disable live execution in every Ops source writer")
         if service in WRITERS and item["State"]["Running"]:
             if item["State"].get("Paused"):
                 raise SnapshotError("Unpause or stop existing paused writers explicitly")
@@ -243,6 +247,7 @@ def preflight(ops, mysql, *, allow_running=False):
     db_config = environment(mysql)
     if (
         any(config.get(flag, "false").lower() != "false" for flag in FLAGS)
+        or config.get("LLMOPS_LIVE_FORCE_DISABLED", "false").lower() != "true"
         or config.get("LLMOPS_ARTIFACT_URL")
         or config.get("DB_NAME") != db_config.get("MYSQL_DATABASE")
         or config.get("DB_HOST") != "ops-mysql"
@@ -547,6 +552,7 @@ def restore(archive, key_file, directory, *, local_ops_image=None, core_port=Non
         "DB_PASSWORD": mysql_config["environment"]["MYSQL_PASSWORD"],
         "LLMOPS_BUDGET_TOKEN": payload["budget_token"],
         **dict.fromkeys(FLAGS, "false"),
+        "LLMOPS_LIVE_FORCE_DISABLED": "true",
         "LLMOPS_RESULTS_DIR": "/results",
         "LLMOPS_EVIDENCE_DIR": "/evaluation-data",
         # A new Core DB can reuse numeric account IDs for DIFFERENT people. Fail closed until

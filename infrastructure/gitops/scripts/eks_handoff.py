@@ -1001,6 +1001,8 @@ def manifest_destination(config, image_map, vercel_origin=None):
                             )
                         }
                     )
+                if name == "ops-service":
+                    overrides["LLMOPS_LIVE_FORCE_DISABLED"] = "true"
                 if overrides:
                     c["env"] = [
                         e for e in c.get("env", []) if e["name"] not in overrides

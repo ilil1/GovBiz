@@ -219,6 +219,7 @@ class PreflightTests(unittest.TestCase):
                     "DB_HOST=ops-mysql",
                     "LLMOPS_RESULTS_DIR=/results",
                     "LLMOPS_EVIDENCE_DIR=/evaluation-data",
+                    "LLMOPS_LIVE_FORCE_DISABLED=true",
                 ],
             },
         }
@@ -234,6 +235,22 @@ class PreflightTests(unittest.TestCase):
             patch.object(snapshot, "sql", side_effect=[b"8.4.9", b"0", b"0", b"0"]),
         ):
             self.assertEqual(snapshot.preflight(self.ops, self.mysql)["DB_NAME"], "ops")
+
+    def test_forced_live_guard_required_even_with_legacy_flags_disabled(self):
+        self.ops["Config"]["Env"].remove("LLMOPS_LIVE_FORCE_DISABLED=true")
+        with self.assertRaisesRegex(ValueError, "disabled-live"):
+            snapshot.preflight(self.ops, self.mysql)
+
+    def test_all_ops_writers_require_force_disabled(self):
+        writer = copy.deepcopy(self.ops)
+        writer["Config"]["Labels"]["com.docker.compose.service"] = "ops-sync"
+        writer["Config"]["Env"].remove("LLMOPS_LIVE_FORCE_DISABLED=true")
+        with (
+            patch.object(snapshot, "run", return_value=b"writer"),
+            patch.object(snapshot, "inspect", return_value=writer),
+            self.assertRaisesRegex(ValueError, "Force-disable"),
+        ):
+            snapshot.project_writers("source")
 
     def test_running_source_writer_is_rejected(self):
         for service in snapshot.WRITERS:
@@ -294,6 +311,26 @@ class RetryTests(unittest.TestCase):
                     ["docker", "start", "api"],
                 ],
             )
+
+    def test_restored_api_forces_paid_execution_disabled(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "snapshot.enc"
+            archive.write_bytes(b"encrypted")
+            target = root / "restore"
+            restored = {"ops_image": "sha256:" + "a" * 64,
+                        "mysql_image": "sha256:" + "b" * 64,
+                        "database": "ops", "budget_token": "offline-token"}
+            with (patch.object(snapshot, "key_bytes"),
+                  patch.object(snapshot, "unseal", return_value=restored),
+                  patch.object(snapshot, "run"),
+                  patch.object(snapshot, "compose", side_effect=ValueError("stop before launch")),
+                  self.assertRaisesRegex(ValueError, "stop before launch")):
+                snapshot.restore(archive, Path("key"), target)
+            config = json.loads((target / "compose.json").read_text())
+            env = config["services"]["ops-service"]["environment"]
+            self.assertEqual(env["LLMOPS_LIVE_FORCE_DISABLED"], "true")
+            self.assertEqual(env["LLMOPS_LIVE_ENABLED"], "false")
 
     def test_default_backup_never_stops_any_container(self):
         with (

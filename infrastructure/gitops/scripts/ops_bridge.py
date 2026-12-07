@@ -57,6 +57,7 @@ def values():
             "PREFECT_API_URL": "http://ops-compose-prefect:4200/api",
             "LLMOPS_ARTIFACT_URL": "http://ops-compose-artifacts:8010",
             "LLMOPS_LIVE_ENABLED": "false",
+            "LLMOPS_LIVE_FORCE_DISABLED": "true",
         },
         "secretName": "ops-runtime",
         "secretKeys": ["DJANGO_SECRET_KEY", "DB_PASSWORD", "LLMOPS_ARTIFACT_TOKEN"],
