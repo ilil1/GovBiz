@@ -31,8 +31,7 @@ const setup = (overrides: { get?: () => Promise<Response>; post?: (data: Schedul
 }
 const mount = (props = {}) => render(<ScheduleSettingsPanel owner="core:81" onSaved={vi.fn()} onExpired={vi.fn()} {...props} />)
 const openSettings = async () => {
-  const summary = await screen.findByText('정기 접수 설정 변경')
-  if (!(summary.parentElement as HTMLDetailsElement).open) fireEvent.click(summary)
+  await screen.findByRole('region', { name: '정기 접수 설정 변경' })
 }
 const choose = async (enabled = true, reason = '검토된 정기 계획 접수 준비') => {
   await openSettings()
@@ -45,25 +44,47 @@ const posts = (fetch: ReturnType<typeof setup>) => fetch.mock.calls.filter(([, o
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('정기 접수 관리자 설정', () => {
+  it('제목 옆 도움말에서 기존 설명을 열고 Escape로 닫는다', async () => {
+    const fetch = setup(); mount()
+    await screen.findByRole('region', { name: '정기 접수 설정 변경' })
+    const description = '정기 접수를 활성화할 때 새 모델 평가도 허용하도록 설정합니다. 예산과 정기 계획은 별도로 관리합니다.'
+    const button = screen.getByRole('button', { name: '정기 실행 활성화 설정 도움말' })
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText(description)).toBeNull()
+    fireEvent.click(button)
+    const content = screen.getByText(description)
+    const popup = content.closest('[id]')!
+    expect(popup.parentElement).toBe(document.body)
+    expect(button.getAttribute('aria-expanded')).toBe('true')
+    expect(button.getAttribute('aria-controls')).toBe(popup.id)
+    expect(button.getAttribute('aria-describedby')).toBe(popup.id)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByText(description)).toBeNull()
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(button)
+    expect(posts(fetch)).toHaveLength(0)
+  })
   it.each([
-    { enabled: false, live: false, label: '비활성', detail: null },
-    { enabled: true, live: true, label: '활성', detail: null },
-    { enabled: true, live: false, label: '활성', detail: '새 모델 평가가 차단되어 정기 평가를 접수할 수 없습니다.' },
-    { enabled: false, live: true, label: '비활성', detail: '정기 접수가 중지되어도 새 모델 평가 허용 설정은 유지됩니다.' },
-  ])('정기 접수 상태를 하나로 표시하고 예외 상태는 안내한다: $enabled / $live', async ({ enabled, live, label, detail }) => {
+    { enabled: false, live: false, detail: null },
+    { enabled: true, live: true, detail: null },
+    { enabled: true, live: false, detail: '새 모델 평가가 차단되어 정기 평가를 접수할 수 없습니다.' },
+    { enabled: false, live: true, detail: '정기 접수가 중지되어도 새 모델 평가 허용 설정은 유지됩니다.' },
+  ])('선택란에 저장된 상태를 표시하고 예외 상태는 안내한다: $enabled / $live', async ({ enabled, live, detail }) => {
     setup({ get: async () => json({ ...initial, enabled, live_enabled: live }) }); mount()
-    const status = await screen.findByRole('region', { name: '정기 접수 상태' })
-    expect(within(status).getByText(label)).toBeTruthy()
-    expect(within(status).queryByText('새 모델 평가')).toBeNull()
-    if (detail) expect(within(status).getByText(detail)).toBeTruthy()
-    else expect(within(status).queryByText(/새 모델 평가/)).toBeNull()
+    const state = await screen.findByRole('combobox', { name: '변경할 정기 접수 상태' })
+    expect((state as HTMLSelectElement).value).toBe(enabled ? 'enabled' : 'disabled')
+    expect(screen.queryByRole('region', { name: '정기 접수 상태' })).toBeNull()
+    expect(screen.queryByText(/변경 내용은 아직 저장되지 않았습니다/)).toBeNull()
+    const blocked = screen.queryByText('새 모델 평가가 차단되어 정기 평가를 접수할 수 없습니다.')
+    const retained = screen.queryByText('정기 접수가 중지되어도 새 모델 평가 허용 설정은 유지됩니다.')
+    if (detail) expect(screen.getByText(detail)).toBeTruthy()
+    else expect(blocked || retained).toBeNull()
   })
 
   it('꺼진 상태에도 설정을 보여주며 선택·확인만으로 저장하지 않는다', async () => {
     const fetch = setup(); mount()
-    const summary = await screen.findByText('정기 접수 설정 변경')
-    expect((summary.parentElement as HTMLDetailsElement).open).toBe(false)
-    await openSettings()
+    const settings = await screen.findByRole('region', { name: '정기 접수 설정 변경' })
+    expect(settings.closest('details')).toBeNull()
     const state = await screen.findByRole('combobox', { name: '변경할 정기 접수 상태', description: /준비 중에는 비활성을 유지/ })
     expect((state as HTMLSelectElement).value).toBe('disabled')
     expect(screen.getByRole('textbox', { name: '정기 접수 변경 사유', description: /500자 이내/ })).toBeTruthy()
@@ -71,14 +92,26 @@ describe('정기 접수 관리자 설정', () => {
     expect(screen.queryByText(/실행기 가동이나 예산 충족이 확인되는 것은 아닙니다/)).toBeNull()
     expect(posts(fetch)).toHaveLength(0)
     await choose()
-    expect(within(screen.getByRole('region', { name: '정기 접수 상태' })).getByText('비활성')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('현재 정기 접수는 비활성 상태입니다. 변경 내용은 아직 저장되지 않았습니다.')
     expect(screen.getByText(/아직 관리자가 저장한 변경 이력이 없습니다/)).toBeTruthy()
     expect(posts(fetch)).toHaveLength(0)
     review()
+    expect(screen.getByRole('region', { name: '정기 접수 변경 확인' })).toBeTruthy()
     expect(screen.getByText(/서버 긴급 차단이 적용되어 있으면 차단 상태가 유지됩니다/)).toBeTruthy()
     expect(screen.getByText(/기존 승인 계획은 정기 처리기의 다음 확인부터 접수될 수 있으며/)).toBeTruthy()
     expect(posts(fetch)).toHaveLength(0)
     expect(fetch.mock.calls.every(([url]) => url === '/api/v1/ops/schedules/settings')).toBe(true)
+  })
+
+  it('선택한 상태가 다를 때 저장된 상태와 미저장 여부를 안내한다', async () => {
+    const fetch = setup({ get: async () => json({ ...initial, enabled: true, live_enabled: true }) }); mount()
+    await openSettings()
+    expect(screen.queryByText(/변경 내용은 아직 저장되지 않았습니다/)).toBeNull()
+    await choose(false, '')
+    expect(screen.getByRole('status').textContent).toBe('현재 정기 접수는 활성 상태입니다. 변경 내용은 아직 저장되지 않았습니다.')
+    await choose(true, '')
+    expect(screen.queryByText(/변경 내용은 아직 저장되지 않았습니다/)).toBeNull()
+    expect(posts(fetch)).toHaveLength(0)
   })
 
   it('현재 상태와 같으면 확인 버튼을 막고 사유는 선택 입력이다', async () => {
@@ -115,7 +148,7 @@ describe('정기 접수 관리자 설정', () => {
     await openSettings(); await screen.findByRole('combobox')
     expect(screen.getByText(/현재 정기 접수는 활성/)).toBeTruthy()
     expect(screen.getByText(/버전 1 · 비활성 → 활성/)).toBeTruthy()
-    expect(within(screen.getByRole('region', { name: '정기 접수 상태' })).getByText('활성')).toBeTruthy()
+    expect((screen.getByRole('combobox', { name: '변경할 정기 접수 상태' }) as HTMLSelectElement).value).toBe('enabled')
   })
 
   it('정기 접수가 이미 활성화되어 있어도 유료 평가가 차단 중이면 활성 상태를 다시 승인할 수 있다', async () => {
@@ -154,19 +187,24 @@ describe('정기 접수 관리자 설정', () => {
   })
 
   it('긴급 차단으로 유료 평가가 차단된 응답을 받으면 차단 상태를 그대로 보여준다', async () => {
-    setup({ post: async (input) => json({ ...changeResult(input), live_enabled: false }) })
+    let current = initial
+    setup({ get: async () => json(current), post: async (input) => {
+      const result = changeResult(input)
+      current = { ...result, live_enabled: false }
+      return json({ ...current, change: result.change })
+    } })
     mount(); await choose(); review()
     expect(screen.getByText(/서버 긴급 차단이 적용되어 있으면 차단 상태가 유지됩니다/)).toBeTruthy()
     save()
     expect(await screen.findByText(/새 모델 평가는 차단 상태입니다/)).toBeTruthy()
-    expect(screen.getByText('새 모델 평가가 차단되어 정기 평가를 접수할 수 없습니다.')).toBeTruthy()
+    expect(await screen.findByText('새 모델 평가가 차단되어 정기 평가를 접수할 수 없습니다.')).toBeTruthy()
   })
 
   it('비활성 변경은 이미 접수된 실행을 취소하지 않는다고 확인받는다', async () => {
     setup({ get: async () => json({ ...initial, enabled: true, live_enabled: true }) }); mount()
     await choose(false, '정기 실행 점검'); review()
     expect(screen.getByText(/이미 접수되었거나 실행 중인 평가는 취소되지 않습니다/)).toBeTruthy()
-    expect(within(screen.getByRole('region', { name: '정기 접수 상태' })).getByText('활성')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: '정기 접수 변경 확인' })).getByText('정기 접수: 활성 → 비활성')).toBeTruthy()
   })
 
   it('응답 유실 후 같은 UUID와 내용으로 재시도하고 외부 새로고침에도 보존한다', async () => {
@@ -176,7 +214,7 @@ describe('정기 접수 관리자 설정', () => {
     const view = mount({ onSaved, onExpired, refreshKey: 0 })
     await choose(); review(); save()
     await screen.findByText(/저장이 반영되었을 수 있습니다/)
-    fireEvent.click(screen.getByText('정기 접수 설정 변경'))
+    expect(screen.queryByRole('combobox', { name: '변경할 정기 접수 상태' })).toBeNull()
     expect(screen.getByRole('button', { name: '같은 요청으로 저장 결과 재확인' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '변경 내용 다시 작성' }).hasAttribute('disabled')).toBe(true)
     view.rerender(<ScheduleSettingsPanel owner="core:81" onSaved={onSaved} onExpired={onExpired} refreshKey={1} />)

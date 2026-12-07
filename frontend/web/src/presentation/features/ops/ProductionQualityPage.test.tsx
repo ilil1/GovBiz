@@ -203,6 +203,11 @@ describe('운영 표본 품질', () => {
     const scopeSection = screen.getByRole('region', { name: '운영 표본 수집 범위' })
     const filter = within(scopeSection).getByLabelText('검토할 기능')
     const heading = within(scopeSection).getByRole('heading', { name: '저장·검토 범위 · 전체 기능' })
+    for (const [label, count] of [['저장 표본', '2건'], ['사람 검토', '0건'], ['문제 있음', '0건'], ['판단 보류', '0건']] as const) {
+      expect(within(scopeSection).getByText(label).nextElementSibling?.textContent).toBe(count)
+    }
+    expect(within(scopeSection).queryByText('구조 검사 완료')).toBeNull()
+    expect(within(scopeSection).queryByText('구조 검사 대기')).toBeNull()
     expect(filter).toHaveProperty('value', '')
     expect(heading.compareDocumentPosition(filter) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(within(scopeSection).getByText('검토할 기능').className).toContain('sr-only')

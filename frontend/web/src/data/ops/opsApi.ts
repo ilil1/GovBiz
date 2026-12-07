@@ -98,18 +98,6 @@ const dashboardReviewStatusSchema = z.object({
     .refine((value) => value.status === 'none' ? value.run_id === null : value.run_id !== null),
 })
 export type DashboardReviewStatus = z.infer<typeof dashboardReviewStatusSchema>
-const scheduleRuntimeSchema = z.object({
-  scope: z.literal('deployment_configuration'), storage_transport: z.enum(['http', 'filesystem']),
-  status: z.enum(['PASS', 'FAIL']),
-  checks: z.object({
-    evidence: z.enum(['PASS', 'FAIL']), results_directory: z.enum(['PASS', 'FAIL']),
-    prefect_deployment: z.enum(['PASS', 'FAIL']), result_artifact: z.enum(['NOT_CHECKED', 'PASS', 'FAIL']),
-  }),
-  evaluation_executed: z.literal(false), runner_liveness_verified: z.literal(false),
-  shared_volume_identity_verified: z.literal(false), result_artifact_verified: z.boolean(),
-}).refine((value) => value.status === (Object.values(value.checks).includes('FAIL') ? 'FAIL' : 'PASS')
-  && value.result_artifact_verified === (value.checks.result_artifact === 'PASS'))
-export type ScheduleRuntime = z.infer<typeof scheduleRuntimeSchema>
 const scheduleSettingsChangeSchema = z.object({
   request_id: z.uuid(), revision: z.number().int().positive(), enabled: z.boolean(), previous_enabled: z.boolean(),
   actor: z.string().min(1), reason: z.string().max(500), created_at: z.iso.datetime({ offset: true }),
@@ -625,14 +613,6 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
     ? '평가 접수 상태를 확인할 수 없어 접수하지 않았습니다. 운영자에게 확인해 주세요.'
     : null
   if (admissionMessage) throw new OpsApiError(admissionMessage, response.status)
-  // 연결 점검은 정상적인 진단 실패도 HTTP 503으로 반환한다. 다른 503 오류와 구분한다.
-  if (path === '/runtime' && [200, 503].includes(response.status)) {
-    const parsed = schema.safeParse(body)
-    if (!parsed.success || body?.status !== (response.status === 200 ? 'PASS' : 'FAIL')) {
-      throw new OpsApiError('연결 설정 점검 응답을 확인할 수 없습니다. 다시 점검해 주세요.', response.status)
-    }
-    return parsed.data
-  }
   // 접수가 불확실한 503에는 저장된 요청이 담긴다. 요청 ID를 보존해 재확인한다.
   if (!response.ok && !(dispatch && response.status === 503)) {
     const error = body
@@ -700,7 +680,6 @@ type ProductionCandidateInput = { request_id: string; version: number; material_
 )
 export const saveProductionRegressionCandidate = (id: string, data: ProductionCandidateInput, owner: string) => post(`/production-quality/${encodeURIComponent(id)}/regression-candidate`, data, productionDetailSchema.refine((value) => value.id === id && value.regression_candidate_id !== null), false, owner)
 export const getEvaluationSchedules = (page = 1, signal?: AbortSignal) => request(`/schedules?page=${page}`, schedulesPageSchema, { signal })
-export const getScheduleRuntime = (signal?: AbortSignal) => request('/runtime', scheduleRuntimeSchema, { signal, method: 'GET' })
 export const getScheduleSettings = (signal?: AbortSignal) => request('/schedules/settings', scheduleSettingsSchema, { signal })
 export const setScheduleSettings = (data: ScheduleSettingsInput, owner: string, signal?: AbortSignal) => post('/schedules/settings', data,
   scheduleSettingsSchema.safeExtend({ change: scheduleSettingsChangeSchema }).refine(({ change, revision, enabled }) =>

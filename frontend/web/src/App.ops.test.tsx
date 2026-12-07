@@ -165,13 +165,44 @@ describe('운영 세션과 평가 자료 조회 분리', () => {
       ? Promise.resolve(++catalogs === 1 ? json({}, 503) : json({ datasets: [dataset] }))
       : original(path, options))
     open('/ops/schedules')
-    expect(await screen.findByText(/평가 자료를 불러오지 못했습니다/)).toBeTruthy()
     expect(await screen.findByRole('combobox', { name: '변경할 정기 접수 상태' })).toBeTruthy()
+    expect(await screen.findByText(/평가 자료를 불러오지 못했습니다/)).toBeTruthy()
     expect(fetchMock.mock.calls.some(([path]) => path.startsWith('/api/v1/ops/schedules?'))).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: '평가 자료 다시 불러오기' }))
     await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path.startsWith('/api/v1/ops/schedules?'))).toBe(true))
     expect(catalogs).toBe(2)
     expect(screen.queryByRole('button', { name: '평가 자료 다시 불러오기' })).toBeNull()
+  })
+
+  it('정기 실행에서 설정과 계획을 함께 확인하고 작성 중인 설정을 유지한다', async () => {
+    open('/ops/schedules')
+    const reason = await screen.findByRole('textbox', { name: '정기 접수 변경 사유' })
+    expect(await screen.findByRole('region', { name: '정기 평가 계획' })).toBeTruthy()
+    expect(screen.queryByRole('tablist', { name: '정기 실행 화면' })).toBeNull()
+    fireEvent.change(reason, { target: { value: '검토 중인 설정' } })
+    fireEvent.click(screen.getByRole('tab', { name: '새 정기 계획 만들기' }))
+    expect(screen.getByRole('textbox', { name: '정기 접수 변경 사유' })).toHaveProperty('value', '검토 중인 설정')
+    expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+  })
+
+  it('새 정기 계획 딥링크는 새 계획 작성 탭을 연다', async () => {
+    open('/ops/schedules#new-evaluation-schedule')
+    expect(await screen.findByRole('region', { name: '정기 접수 활성화 설정' })).toBeTruthy()
+    expect(await screen.findByRole('tab', { name: '새 정기 계획 만들기', selected: true })).toBeTruthy()
+  })
+
+  it('화면이 열린 뒤 새 계획 해시가 변경되면 계획 작성 탭을 연다', async () => {
+    open('/ops/schedules')
+    expect(await screen.findByRole('tab', { name: '등록된 정기 계획', selected: true })).toBeTruthy()
+    try {
+      await act(async () => {
+        window.history.replaceState(null, '', '/ops/schedules#new-evaluation-schedule')
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+      })
+      expect(await screen.findByRole('tab', { name: '새 정기 계획 만들기', selected: true })).toBeTruthy()
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
   })
 
   it('관리자 정기 접수 활성화 후 새 모델 평가 허용과 계획 상태를 갱신한다', async () => {
@@ -192,14 +223,13 @@ describe('운영 세션과 평가 자료 조회 분리', () => {
       return original(path, options)
     })
     open('/ops/schedules')
-    await screen.findByText(/정기 접수: 비활성화/)
     fireEvent.change(await screen.findByRole('combobox', { name: '변경할 정기 접수 상태' }), { target: { value: 'enabled' } })
     fireEvent.change(screen.getByRole('textbox', { name: '정기 접수 변경 사유' }), { target: { value: '실제 유료 평가 허용과 분리한 정기 접수 설정' } })
     fireEvent.click(screen.getByRole('button', { name: '정기 접수 변경 내용 확인' }))
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: '확인한 정기 접수 설정 저장' }))
+    expect(await screen.findByText(/새 모델 평가는 허용 상태입니다/)).toBeTruthy()
     expect(await screen.findByText('정기 접수: 활성화')).toBeTruthy()
-    expect(screen.getByText('서버에서 허용됨')).toBeTruthy()
     const posts = fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')
     expect(posts).toHaveLength(1)
     expect(posts[0][0]).toBe('/api/v1/ops/schedules/settings')

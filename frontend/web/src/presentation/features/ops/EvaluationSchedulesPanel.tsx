@@ -5,7 +5,6 @@ import { createEvaluationSchedule, getEvaluationSchedules, getLiveReadiness, Ops
 import type { EvaluationSchedule, LiveReadiness, EvaluationCatalog, ScheduleInput, SchedulesPage } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { MonitoringHelp } from './MonitoringHelp'
-import { ScheduleRuntimeCheck } from './ScheduleRuntimeCheck'
 
 const field = 'min-h-11 w-full rounded-xl border border-line bg-white px-3 text-sm'
 const help = 'text-xs leading-5 text-ink-muted'
@@ -76,16 +75,29 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
   const helpId = useId()
   const location = useLocation()
   const [activeTab, setActiveTab] = useState<'list' | 'create'>(location.hash === '#new-evaluation-schedule' ? 'create' : 'list')
+  const [linkedScroll, setLinkedScroll] = useState(0)
+  const lastLinkedScroll = useRef(0)
   const listTab = useRef<HTMLButtonElement>(null)
   const createTab = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     const openLinkedTab = () => {
-      if (location.hash === '#new-evaluation-schedule' || window.location.hash === '#new-evaluation-schedule') setActiveTab('create')
+      if (location.hash === '#new-evaluation-schedule' || window.location.hash === '#new-evaluation-schedule') {
+        setActiveTab('create')
+        setLinkedScroll((value) => value + 1)
+      }
     }
     openLinkedTab()
     window.addEventListener('hashchange', openLinkedTab)
     return () => window.removeEventListener('hashchange', openLinkedTab)
   }, [location.hash])
+  useEffect(() => {
+    if (linkedScroll === lastLinkedScroll.current || activeTab !== 'create') return
+    const frame = requestAnimationFrame(() => {
+      document.getElementById('new-evaluation-schedule')?.scrollIntoView?.()
+      lastLinkedScroll.current = linkedScroll
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [activeTab, linkedScroll])
   const navigateTabs = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
@@ -192,9 +204,12 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
     finally { sending.current = false; setBusy(false) }
   }
   return <section className={styles.card} aria-label="정기 평가 계획">
-    <MonitoringHelp compact label="정기 평가 계획" title={<h2 className={styles.cardTitle}>정기 평가 계획</h2>}>
-      <p>승인한 조건으로 서울 시간 기준 하루 한 번, 최대 31일간 접수합니다. 놓친 날짜는 소급 실행하지 않으며, 조건이 맞지 않으면 접수가 차단됩니다.</p>
-    </MonitoringHelp>
+    <header className="flex flex-wrap items-center gap-3">
+      <MonitoringHelp compact label="정기 평가 계획" title={<h2 className={styles.cardTitle}>정기 평가 계획</h2>}>
+        <p>승인한 조건으로 서울 시간 기준 하루 한 번, 최대 31일간 접수합니다. 놓친 날짜는 소급 실행하지 않으며, 조건이 맞지 않으면 접수가 차단됩니다.</p>
+      </MonitoringHelp>
+      <button className={`${styles.secondaryButton} ml-auto`} onClick={() => setRevision((value) => value + 1)}>정기 계획 새로고침</button>
+    </header>
     {error && <p role="alert">{error}</p>}
     {saved && <p role="status">정기 계획을 저장했습니다. 승인 기간에 예산과 비교 기준을 다시 확인한 후 접수합니다.</p>}
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line">
@@ -202,7 +217,6 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
         <button ref={listTab} type="button" role="tab" id={`${helpId}-list-tab`} aria-controls={`${helpId}-list-panel`} aria-selected={activeTab === 'list'} tabIndex={activeTab === 'list' ? 0 : -1} onClick={() => setActiveTab('list')} onKeyDown={navigateTabs} className={`min-h-11 border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-brand-primary ${activeTab === 'list' ? 'border-brand-primary text-brand-primary' : 'border-transparent text-ink-muted'}`}>등록된 정기 계획</button>
         <button ref={createTab} type="button" role="tab" id={`${helpId}-create-tab`} aria-controls="new-evaluation-schedule" aria-selected={activeTab === 'create'} tabIndex={activeTab === 'create' ? 0 : -1} onClick={() => setActiveTab('create')} onKeyDown={navigateTabs} className={`min-h-11 border-b-2 px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-brand-primary ${activeTab === 'create' ? 'border-brand-primary text-brand-primary' : 'border-transparent text-ink-muted'}`}>새 정기 계획 만들기</button>
       </div>
-      <button className={styles.secondaryButton} onClick={() => setRevision((value) => value + 1)}>정기 계획 새로고침</button>
     </div>
     <div role="tabpanel" id={`${helpId}-list-panel`} aria-labelledby={`${helpId}-list-tab`} hidden={activeTab !== 'list'}>
     <section className="space-y-3 pt-1" aria-label="등록된 정기 계획">
@@ -300,6 +314,5 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
       {!mayEdit && !busy && <p className="text-sm">응답을 받지 못한 승인 요청을 같은 식별자로 재시도합니다. 서버가 저장 여부와 신규 접수 조건을 다시 검증합니다.</p>}{error && <p className="text-sm">재시도는 같은 요청으로 확인합니다. 조건을 바꾸기 전 목록에서 기존 계획의 접수 여부를 확인하세요.</p>}
     </div>}
     </div>
-    <ScheduleRuntimeCheck onExpired={onExpired} />
   </section>
 }

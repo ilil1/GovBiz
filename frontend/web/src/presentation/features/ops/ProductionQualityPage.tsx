@@ -119,7 +119,7 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
         {!data && !error && <p role="status">운영 표본을 불러오고 있습니다.</p>}
         {data && <>
           <p className="text-sm">Ops 표본 접수 {data.enabled ? '활성' : '비활성'} · 일별 저장 한도 {data.daily_limit.toLocaleString('ko-KR')}건 · 보존 기간 {data.retention_days}일</p>
-          <dl className="grid grid-cols-2 gap-3 lg:grid-cols-3">{([['저장 표본', data.summary.stored], ['구조 검사 완료', data.summary.checked], ['구조 검사 대기', data.summary.pending], ['사람 검토', data.summary.reviewed], ['문제 있음', data.summary.issues], ['판단 보류', data.summary.unassessable]] as const).map(([label, count]) => <div key={label} className="rounded-lg bg-surface-muted p-3"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-2 text-xl font-semibold">{count.toLocaleString('ko-KR')}건</dd></div>)}</dl>
+          <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">{([['저장 표본', data.summary.stored], ['사람 검토', data.summary.reviewed], ['문제 있음', data.summary.issues], ['판단 보류', data.summary.unassessable]] as const).map(([label, count]) => <div key={label} className="rounded-lg bg-surface-muted p-3"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-2 text-xl font-semibold">{count.toLocaleString('ko-KR')}건</dd></div>)}</dl>
         </>}
       </section>
       {data && <>

@@ -58,6 +58,8 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.use
 describe('일별 정기 평가 계획', () => {
   it('정기 평가 계획 제목 옆 도움말에서 접수 조건을 확인하고 닫는다', () => {
     setup(); mount([dataset], false)
+    const header = screen.getByRole('heading', { name: '정기 평가 계획' }).closest('header')!
+    expect(within(header).getByRole('button', { name: '정기 계획 새로고침' })).toBeTruthy()
     const button = screen.getByRole('button', { name: '정기 평가 계획 도움말' })
     expect(button.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText(/승인한 조건으로 서울 시간 기준 하루 한 번/)).toBeNull()
@@ -86,10 +88,15 @@ describe('일별 정기 평가 계획', () => {
     expect(list.getAttribute('aria-selected')).toBe('true')
   })
   it('기존 새 계획 해시로 접근하면 작성 탭을 연다', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frames.push(callback); return frames.length })
     setup()
     render(<MemoryRouter initialEntries={['/ops/schedules#new-evaluation-schedule']}><EvaluationSchedulesPanel owner={owner} datasets={[dataset]} onExpired={vi.fn()} refreshKey={0} /></MemoryRouter>)
     expect(screen.getByRole('tab', { name: '새 정기 계획 만들기' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('tabpanel', { name: '새 정기 계획 만들기' })).toBeTruthy()
+    const panel = screen.getByRole('tabpanel', { name: '새 정기 계획 만들기' })
+    panel.scrollIntoView = vi.fn()
+    act(() => frames.at(-1)?.(0))
+    expect(panel.scrollIntoView).toHaveBeenCalledOnce()
   })
   it('화면을 연 뒤 기존 새 계획 해시로 이동해도 작성 탭을 연다', () => {
     setup(); mount([dataset], false)
