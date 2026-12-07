@@ -38,10 +38,23 @@ def main():
         assert report["artifact_sha256"]
     # Inspect the registration boundary without starting Prefect or a web server.
     registration = {}
-    serve.evaluate_saved_capture.serve = lambda **options: registration.update(options)
+    deployment = object()
+
+    def capture_deployment(**options):
+        registration["deployment_options"] = options
+        return deployment
+
+    def capture_serve(*deployments, **options):
+        registration["deployments"] = deployments
+        registration["serve_options"] = options
+
+    serve.evaluate_saved_capture.to_deployment = capture_deployment
+    serve.serve_deployments = capture_serve
     serve.main()
-    assert registration["name"] == "saved-capture" and registration["limit"] == 1
-    assert registration["entrypoint_type"].value == "module_path"
+    assert registration["deployment_options"]["name"] == "saved-capture"
+    assert registration["deployment_options"]["entrypoint_type"].value == "module_path"
+    assert registration["deployments"] == (deployment,)
+    assert registration["serve_options"] == {"limit": 1}
     assert not any(name.split(".", 1)[0] in {"app", "apps", "django"} for name in sys.modules)
     print(
         json.dumps(
