@@ -1395,7 +1395,6 @@
       "fields": {
         "version": 2,
         "review": 3,
-        "rag_assessment": null,
         "selected_by": [
           "공유 검토 기록 · 원본 검토자 A"
         ],
@@ -1410,8 +1409,6 @@
         "version": 1,
         "previous_review": null,
         "review": 2,
-        "previous_rag_assessment": null,
-        "rag_assessment": null,
         "changed_by": [
           "공유 검토 기록 · 원본 검토자 A"
         ],
@@ -1428,8 +1425,6 @@
         "version": 2,
         "previous_review": 2,
         "review": 3,
-        "previous_rag_assessment": null,
-        "rag_assessment": null,
         "changed_by": [
           "공유 검토 기록 · 원본 검토자 A"
         ],

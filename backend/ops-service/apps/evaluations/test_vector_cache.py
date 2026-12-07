@@ -12,7 +12,7 @@ from django.test import SimpleTestCase, override_settings
 from . import vector_cache
 from .artifact_server import application
 from .artifact_store import ResultsUnavailable
-from .catalog import live_config
+from .catalog import LEGACY_DATASET_ID, live_config
 from .execution_spec import make_spec, read_release
 from .test_artifact_store import TOKEN, ArtifactServerMixin
 
@@ -71,24 +71,24 @@ class VectorCacheTests(ArtifactServerMixin, SimpleTestCase):
             with self.assertRaises(ResultsUnavailable):
                 vector_cache.discover("b" * 64)
 
-    def test_warm_plan_reserves_only_question_embedding_and_answer(self):
-        dataset = "rag-synthetic-multichunk-v1"
+    def test_fixed_context_plan_does_not_use_the_vector_cache(self):
+        dataset = LEGACY_DATASET_ID
         with patch.object(vector_cache, "discover", return_value=None):
             cold = live_config(dataset)
-        with patch.object(vector_cache, "discover", return_value="b" * 64):
+        with patch.object(vector_cache, "discover", return_value="b" * 64) as discover:
             warm = live_config(dataset)
-        self.assertEqual((cold["max_model_calls"], warm["max_model_calls"]), (8, 6))
-        spec = make_spec(
-            read_release(), dataset, "live", warm, "new-model-response", "rag-synthetic-capture-v1"
+        discover.assert_not_called()
+        self.assertEqual(cold, warm)
+        spec = make_spec(read_release(), dataset, "live", warm, "new-model-response", dataset)
+        self.assertEqual(
+            [item["kind"] for item in spec["model_operations"]],
+            ["answer"] * warm["max_model_calls"],
         )
         self.assertEqual(
-            [item["kind"] for item in spec["model_operations"]], ["query_embedding", "answer"] * 3
-        )
-        self.assertEqual(
-            warm["max_total_input_tokens"],
+            warm["max_model_calls"] * warm["max_input_tokens"],
             sum(item["max_input_tokens"] for item in spec["model_operations"]),
         )
-        self.assertLess(warm["max_total_input_tokens"], cold["max_total_input_tokens"])
+        self.assertNotIn("max_total_input_tokens", warm)
 
     def test_malformed_remote_fingerprint_is_not_a_miss(self):
         with override_settings(LLMOPS_ARTIFACT_URL="http://artifacts", LLMOPS_ARTIFACT_TOKEN=TOKEN):

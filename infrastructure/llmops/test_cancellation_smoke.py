@@ -33,6 +33,15 @@ def test_legacy_dataset_uses_isolated_ops_contract():
     assert "apps.evaluations.catalog import public_datasets" in arguments[5]
 
 
+def test_legacy_seed_uses_authenticated_ops_user_id():
+    request_id = str(uuid4())
+    compose = Mock(return_value=SimpleNamespace(stdout=json.dumps({"request_id": request_id, "status": "REQUESTED"})))
+    client = smoke.Smoke(compose)
+    client.actor = "core:42"
+    client.seed_legacy_run({"request_id": request_id})
+    assert json.loads(compose.call_args.kwargs["input"]) == {"actor": "core:42", "payload": {"request_id": request_id}}
+
+
 def load_runner():
     spec = importlib.util.spec_from_file_location(
         "cancellation_runner_fixture", HERE / "cancellation_runner.py"
@@ -465,6 +474,43 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
         "after_settle_0",
         "close",
     ]
+
+
+def rag_accounting():
+    plan = []
+    for case in range(3):
+        for kind in ("document_embedding", "query_embedding", "answer"):
+            plan.append(
+                {
+                    "id": f"{kind}:R0{case + 1}",
+                    "kind": kind,
+                    "max_input_tokens": 32768 if kind == "answer" else 243,
+                    "max_output_tokens": 2000 if kind == "answer" else 0,
+                }
+            )
+    before = {"allocated": [5, 200], "allocated_input": 700}
+    after = {
+        "allocated": [8, 2200],
+        "allocated_input": 700 + 4 + 32768,
+        "closed": True,
+        "corrections": [],
+        "operation_plan": plan,
+        "reserved_input_tokens": sum(row["max_input_tokens"] for row in plan),
+        "reserved_output_tokens": 6000,
+        "calls": [
+            {
+                "sequence": i,
+                "operation_id": plan[i]["id"],
+                "counted_input_tokens": 100 if i == 2 else 243,
+                "input_tokens": None if i == 2 else 2,
+                "output_tokens": None if i == 2 else 0,
+            }
+            for i in range(3)
+        ],
+    }
+    events = [{"stage": "authorize", "status": 200}] * 3 + [{"stage": "settle", "status": 200}] * 2
+    events += [{"stage": "embedding_sent"}] * 2 + [{"stage": "model_sent"}]
+    return before, after, events
 
 
 def test_rag_accounting_keeps_unknown_answer_cap_and_zero_embedding_output():
@@ -1092,7 +1138,7 @@ def test_readiness_waits_for_valid_langfuse_json(monkeypatch):
     client = smoke.Smoke(Mock())
     session = {
         "live_enabled": True,
-        "user": {"id": 1},
+        "user": {"id": "core:1"},
         "csrf_token": "csrf",
     }
     catalog = {"datasets": []}
@@ -1108,7 +1154,7 @@ def test_readiness_waits_for_valid_langfuse_json(monkeypatch):
     )
     monkeypatch.setattr(smoke.time, "sleep", Mock())
     client.ready()
-    assert client.request.call_count == 5 and client.csrf == "csrf"
+    assert client.request.call_count == 5 and client.csrf == "csrf" and client.actor == "core:1"
     client.legacy_dataset.assert_called_once_with("target-coverage-20260907-v1")
 
 
@@ -1137,7 +1183,7 @@ def test_readiness_retries_non_json_startup_response_but_still_times_out(monkeyp
         200,
         {
             "live_enabled": True,
-            "user": {"id": 1},
+            "user": {"id": "core:1"},
             "csrf_token": "test-csrf",
         },
     )

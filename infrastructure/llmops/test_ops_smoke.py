@@ -37,15 +37,14 @@ def test_legacy_fixture_requires_isolation_and_preserves_request(monkeypatch):
     payload = {"request_id": "fixture-id", "dataset_id": "old", "execution_profile": "profile"}
     monkeypatch.delenv("LLMOPS_ISOLATED_LEGACY_TEST", raising=False)
     with pytest.raises(RuntimeError):
-        smoke.seed_legacy_run(payload)
+        smoke.seed_legacy_run(payload, "core:42")
     monkeypatch.setenv("LLMOPS_ISOLATED_LEGACY_TEST", "1")
     monkeypatch.setenv("LLMOPS_LEGACY_FIXTURE_COMMAND", json.dumps(["docker", "exec", "python", "-c"]))
-    monkeypatch.setenv("CORE_ADMIN_EMAIL", "fixture@example.test")
     result = SimpleNamespace(stdout=json.dumps({"request_id": "fixture-id", "status": "REQUESTED"}))
     runner = Mock(return_value=result)
     monkeypatch.setattr(smoke.subprocess, "run", runner)
-    smoke.seed_legacy_run(payload)
-    assert json.loads(runner.call_args.kwargs["input"]) == {"actor": "fixture@example.test", "payload": payload}
+    smoke.seed_legacy_run(payload, "core:42")
+    assert json.loads(runner.call_args.kwargs["input"]) == {"actor": "core:42", "payload": payload}
     assert runner.call_args.args[0][:4] == ["docker", "exec", "python", "-c"]
 
 

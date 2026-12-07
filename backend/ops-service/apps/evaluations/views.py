@@ -49,6 +49,18 @@ from .services import (
     sync_run,
 )
 
+# Past built-in retrieval evaluations may predate recorded scope metadata.
+RETIRED_RETRIEVAL_DATASETS = frozenset(
+    {
+        "rag-synthetic-multichunk-v1",
+        "core-rag-20261002-v1",
+        "core-rag-20261002-v2",
+        "official-rag-20261006-v1",
+        "official-rag-20261006-v2",
+        "core-official-640f14b8cf87bd9e5d3f2319",
+    }
+)
+
 ERROR_MESSAGES = {
     "PREFECT_CANCEL_UNCONFIRMED": (
         "취소 요청은 저장됐지만 실행 종료를 확인하지 못했습니다. 상태를 다시 확인합니다."
@@ -284,11 +296,11 @@ def api_runs(request):
         retired_revisions = EvaluationDatasetRevision.objects.filter(
             snapshot__fixture__scope=RAG_SCOPE
         ).values("id")
-        retired_builtin_ids = [
+        retired_builtin_ids = RETIRED_RETRIEVAL_DATASETS | {
             identifier
             for identifier, item in DATASETS.items()
             if item.get("evaluation_scope") == RAG_SCOPE
-        ]
+        }
         runs = paginator.paginate_queryset(
             EvaluationRun.objects.select_related("requested_by").exclude(
                 (

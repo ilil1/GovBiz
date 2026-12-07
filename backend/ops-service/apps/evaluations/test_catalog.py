@@ -50,7 +50,7 @@ class LiveModelCatalogTests(SimpleTestCase):
     def test_each_model_has_its_own_immutable_execution_profile(self):
         release = read_release()
         datasets = {row["id"]: row for row in public_datasets()}
-        for dataset_id in (LEGACY_DATASET_ID, RAG):
+        for dataset_id in (LEGACY_DATASET_ID,):
             row = datasets[dataset_id]
             options = row["live_options"]
             self.assertEqual(len({item["execution_profile"] for item in options}), 3)
@@ -69,12 +69,10 @@ class LiveModelCatalogTests(SimpleTestCase):
                     },
                     {config["model"]},
                 )
-        replay_only = next(row for row in datasets.values() if row["live_config"] is None)
-        self.assertEqual(replay_only["live_options"], [])
-        self.assertIsNone(replay_only["execution_profiles"]["live"])
+        self.assertTrue(all(row["live_config"] for row in datasets.values()))
 
-    def test_selected_model_preserves_budget_fixture_and_embedding_plan(self):
-        for dataset_id in (LEGACY_DATASET_ID, RAG):
+    def test_selected_model_preserves_budget_and_fixture(self):
+        for dataset_id in (LEGACY_DATASET_ID,):
             original = live_config(dataset_id)
             config = live_config(dataset_id, model="gpt-6-sol")
             self.assertEqual({**original, "model": "gpt-6-sol"}, config)
@@ -111,13 +109,24 @@ class LiveModelCatalogTests(SimpleTestCase):
                     {**config, "model": model},
                 )
 
-    def test_runner_uses_pinned_vectors_with_selected_model_after_cache_change(self):
-        config = live_config(RAG, model="gpt-6-sol")
+    def test_fixed_context_runner_ignores_vector_cache_changes(self):
+        config = live_config(LEGACY_DATASET_ID, model="gpt-6-sol")
         self.cache_lookup.return_value = "b" * 64
-        reference = DATASETS[RAG]["captures"][0]["id"]
-        validate_execution(RAG, LIVE_CAPTURE_ID, reference, "live", config, pinned_vectors=True)
-        with self.assertRaises(ValueError):
-            validate_execution(RAG, LIVE_CAPTURE_ID, reference, "live", config)
+        reference = DATASETS[LEGACY_DATASET_ID]["captures"][0]["id"]
+        for pinned in (False, True):
+            validate_execution(
+                LEGACY_DATASET_ID,
+                LIVE_CAPTURE_ID,
+                reference,
+                "live",
+                config,
+                pinned_vectors=pinned,
+            )
+        self.cache_lookup.assert_not_called()
+
+    def test_removed_search_evaluation_has_no_live_configuration(self):
+        with self.assertRaises(KeyError):
+            live_config(RAG, model="gpt-6-sol")
 
 
 class DatasetSelectionGuideTests(SimpleTestCase):
@@ -141,14 +150,8 @@ class DatasetSelectionGuideTests(SimpleTestCase):
         expected = {
             "target-coverage-20260907-v1": "development",
             "fixed-context-e01-v1": "historical",
-            "rag-synthetic-multichunk-v1": "development",
-            "core-rag-20261002-v1": "development",
-            "core-rag-20261002-v2": "development",
             "official-answer-20260907-v2": "historical",
             "official-answer-20260907-v3": "quality",
-            "official-rag-20261006-v1": "historical",
-            "official-rag-20261006-v2": "quality",
-            "core-official-640f14b8cf87bd9e5d3f2319": "historical",
         }
         original = {row["id"]: row for row in public_datasets()}
         response = self.catalog()

@@ -25,6 +25,7 @@ from .models import (
 from .services import BudgetPolicyChanged, RequestConflict, submit_run
 from .test_budget import TOKEN
 from .test_budget_operations import approved_spec
+from .test_dataset_management import content
 
 
 def new_run(user):
@@ -435,15 +436,33 @@ class IncrementalPolicyAgreementTests(TestCase):
         EvaluationBudget.objects.create(
             call_limit=12, input_token_limit=196608, output_token_limit=12000
         )
-        spec = approved_spec()
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        created = self.client.post(
+            "/api/v1/ops/datasets",
+            {"request_id": str(uuid4()), "expected_version": 0, "content": content()},
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        published = self.client.post(
+            f"/api/v1/ops/datasets/{created.data['id']}/publish",
+            {"request_id": str(uuid4()), "expected_version": 1},
+            format="json",
+        )
+        self.assertEqual(published.status_code, 200, published.data)
+        dataset_id = published.data["revisions"][0]["id"]
+        catalog = self.client.get("/api/v1/ops/evaluation-catalog")
+        self.assertEqual(catalog.status_code, 200, catalog.data)
+        selected = next(row for row in catalog.data["datasets"] if row["id"] == dataset_id)
         self.payload = {
             "user": self.user,
             "request_id": uuid4(),
-            "dataset_id": spec["dataset_id"],
+            "dataset_id": dataset_id,
             "candidate_capture_id": "new-model-response",
+            "reference_capture_id": "manual",
             "execution_mode": "live",
-            "live_config": spec["live_config"],
-            "execution_profile": spec["profile_sha256"],
+            "live_config": selected["live_config"],
+            "execution_profile": selected["execution_profiles"]["live"],
             "confirm_paid_run": True,
         }
 
@@ -470,12 +489,10 @@ class IncrementalPolicyAgreementTests(TestCase):
     @override_settings(LLMOPS_INCREMENTAL_BUDGET_ENABLED=True)
     @patch("apps.evaluations.prefect_client.create_run")
     def test_session_and_api_expose_policy_change_without_dispatch(self, dispatch):
-        client = APIClient()
-        client.force_authenticate(self.user)
-        self.assertTrue(client.get("/api/v1/ops/session").json()["incremental_tokens"])
+        self.assertTrue(self.client.get("/api/v1/ops/session").json()["incremental_tokens"])
         payload = {key: value for key, value in self.payload.items() if key != "user"}
         payload["request_id"] = str(payload["request_id"])
-        response = client.post("/api/v1/ops/evaluations", payload, format="json")
+        response = self.client.post("/api/v1/ops/evaluations", payload, format="json")
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["code"], "BUDGET_POLICY_CHANGED")
         self.assertFalse(EvaluationRun.objects.filter(pk=self.payload["request_id"]).exists())

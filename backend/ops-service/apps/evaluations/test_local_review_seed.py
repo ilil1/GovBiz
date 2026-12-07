@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
@@ -48,6 +49,9 @@ class SeedFileTests(SimpleTestCase):
         for record in document["records"]:
             self.assertIn(record["model"], seed.MODELS)
             self.assertFalse({"password", "email", "session_key"} & record["fields"].keys())
+            model = apps.get_model(record["model"])
+            fields = {*model._meta.fields, *model._meta.many_to_many}
+            self.assertFalse(record["fields"].keys() - {field.name for field in fields})
         raw = json.dumps(document).encode() + b"".join(files.values())
         for forbidden in (
             b"admin@govbiz.local",

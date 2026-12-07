@@ -120,7 +120,7 @@ class LiveReadinessTests(TestCase):
         self.assertNotIn(TOKEN, str(data))
 
     def test_removed_search_evaluation_has_no_live_preview(self):
-        response = self.client.get(URL, self.query(RAG))
+        response = self.client.get(URL, {"dataset_id": RAG, "execution_profile": "a" * 64})
         self.assertEqual(response.status_code, 400)
         self.assertFalse(EvaluationRun.objects.exists())
         self.assertFalse(EvaluationBudgetReservation.objects.exists())

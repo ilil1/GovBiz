@@ -231,6 +231,11 @@ class EvaluationListRetirementTests(TestCase):
             {"dataset_id": "old-scope", "execution_spec": {"evaluation_scope": RAG_SCOPE}},
             {"dataset_id": "old-comparison", "comparison": {"scope": RAG_SCOPE}},
             {"dataset_id": "rag-synthetic-multichunk-v1"},
+            {"dataset_id": "core-rag-20261002-v1"},
+            {"dataset_id": "core-rag-20261002-v2"},
+            {"dataset_id": "official-rag-20261006-v1"},
+            {"dataset_id": "official-rag-20261006-v2"},
+            {"dataset_id": "core-official-640f14b8cf87bd9e5d3f2319"},
             {"dataset_id": revision.pk},
         ):
             EvaluationRun.objects.create(requested_by=user, **fields)

@@ -189,7 +189,8 @@ def free_evaluation(output, password, web_env, *, nk=None, seed=False):
     if nk is not None:
         env["LLMOPS_ISOLATED_LEGACY_TEST"] = "1"
         env["LLMOPS_LEGACY_FIXTURE_COMMAND"] = json.dumps(
-            nk + ["exec", "-i", "deployment/ops-service", "-c", "ops-service", "--", "python", "-c"]
+            [os.fspath(part) for part in nk]
+            + ["exec", "-i", "deployment/ops-service", "-c", "ops-service", "--", "python", "-c"]
         )
     execute(
         [

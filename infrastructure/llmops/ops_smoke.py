@@ -101,7 +101,7 @@ def with_legacy_contract(catalog, legacy):
     return {**catalog, "datasets": [*catalog["datasets"], *legacy]}
 
 
-def seed_legacy_run(payload):
+def seed_legacy_run(payload, actor):
     """격리 Ops의 테스트 전용 프로세스로 과거 접수 상태를 재현한다."""
     if os.environ.get("LLMOPS_ISOLATED_LEGACY_TEST") != "1":
         raise RuntimeError("Legacy fixture writes require an isolated test environment")
@@ -111,7 +111,7 @@ def seed_legacy_run(payload):
     code = Path(__file__).with_name("legacy_run_fixture.py").read_text(encoding="utf-8")
     result = subprocess.run(
         [*command, code],
-        input=json.dumps({"actor": os.environ["CORE_ADMIN_EMAIL"], "payload": payload}),
+        input=json.dumps({"actor": actor, "payload": payload}),
         text=True, capture_output=True, check=True, timeout=60,
     )
     assert json.loads(result.stdout) == {"request_id": payload["request_id"], "status": "REQUESTED"}
@@ -237,7 +237,7 @@ def main():
     if not args.recover_source:
         assert request(submit_path, {**payload, "dataset_id": "../../invalid"})[0] == 400
         if args.legacy_contract:
-            seed_legacy_run(payload)
+            seed_legacy_run(payload, session["user"]["id"])
     # deployment 등록 직후의 접수 지연도 같은 요청 ID로 복구한다.
     deadline = time.monotonic() + 300
     while True:

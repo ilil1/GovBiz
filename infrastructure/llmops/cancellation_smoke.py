@@ -297,6 +297,7 @@ class Smoke:
         self.ops = "http://ops-service:8000"
         self.prefect = "http://prefect:4200/api"
         self.csrf = None
+        self.actor = None
         self.records = []
         self.active = None
         self.recent_requests = deque(maxlen=32)
@@ -316,11 +317,12 @@ class Smoke:
         return next(item for item in rows if item["id"] == dataset_id)
 
     def seed_legacy_run(self, payload):
+        assert isinstance(self.actor, str) and self.actor
         code = (HERE / "legacy_run_fixture.py").read_text(encoding="utf-8")
         result = self.compose(
             "exec", "-T", "ops-service", "python", "-c", code,
             capture=True,
-            input=json.dumps({"actor": "cancel-test@localhost.test", "payload": payload}),
+            input=json.dumps({"actor": self.actor, "payload": payload}),
         )
         assert json.loads(result.stdout) == {"request_id": payload["request_id"], "status": "REQUESTED"}
 
@@ -405,6 +407,7 @@ class Smoke:
 
         _, body = wait_for(session, lambda r: r[0] == 200, label="Ops readiness")
         assert body["live_enabled"] and body["user"]
+        self.actor = body["user"]["id"]
         self.csrf = body["csrf_token"]
         status, catalog = self.api("/api/v1/ops/evaluation-catalog")
         assert status == 200

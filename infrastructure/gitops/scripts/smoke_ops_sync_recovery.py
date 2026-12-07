@@ -31,7 +31,7 @@ def session(password):
     from govbiz_evaluation_contracts.catalog import public_datasets
 
     dataset = next(item for item in public_datasets() if item["id"] == DATASET)
-    return client, value["csrf_token"], dataset["execution_profiles"]["replay"]
+    return client, value["csrf_token"], dataset["execution_profiles"]["replay"], value["user"]["id"]
 
 
 def submit(client, csrf, payload):
@@ -51,11 +51,11 @@ def submit(client, csrf, payload):
     return status, json.loads(raw)
 
 
-def seed_legacy_run(nk, payload):
+def seed_legacy_run(nk, payload, actor):
     code = (Path(__file__).resolve().parents[2] / "llmops/legacy_run_fixture.py").read_text(encoding="utf-8")
     result = execute(
         nk + ["exec", "-i", "deployment/ops-service", "-c", "ops-service", "--", "python", "-c", code],
-        data=json.dumps({"actor": "admin@govbiz.local", "payload": payload}),
+        data=json.dumps({"actor": actor, "payload": payload}),
     )
     assert json.loads(result) == {"request_id": payload["request_id"], "status": "REQUESTED"}
 
@@ -235,14 +235,14 @@ def verify(nk, compose, env, password, original_run, original_hash, report):
     report["sync_recovery"] = evidence
     report["evaluation_phase"] = "prefect_outage"
     with fork_web.forwards(nk):
-        client, csrf, profile = session(password)
+        client, csrf, profile, actor = session(password)
         payload = {
             "request_id": str(uuid4()),
             "dataset_id": DATASET,
             "execution_mode": "replay",
             "execution_profile": profile,
         }
-        seed_legacy_run(nk, payload)
+        seed_legacy_run(nk, payload, actor)
         evidence["request_id"] = payload["request_id"]
         with stopped_prefect(compose, env, project):
             status, first = submit(client, csrf, payload)
@@ -303,7 +303,7 @@ def verify(nk, compose, env, password, original_run, original_hash, report):
 
     report["evaluation_phase"] = "sync_stopped"
     with stopped_sync(nk), fork_web.forwards(nk):
-        client, csrf, resumed_profile = session(password)
+        client, csrf, resumed_profile, _ = session(password)
         assert resumed_profile == profile
         status, first = submit(client, csrf, payload)
         assert status == 200 and first["status"] == "QUEUED"
@@ -335,7 +335,7 @@ def verify(nk, compose, env, password, original_run, original_hash, report):
 
     report["evaluation_phase"] = "sync_resumed"
     with fork_web.forwards(nk):
-        client, _, _ = session(password)
+        client, _, _, _ = session(password)
         completed = wait_for(
             "Restarted sync worker did not update the completed replay",
             lambda: list_run(client, payload["request_id"]),

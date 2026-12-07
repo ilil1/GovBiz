@@ -313,8 +313,6 @@ class RouteRecoveryTests(unittest.TestCase):
 
 class FreeEvaluationTests(unittest.TestCase):
 
-
-
     def test_only_initial_evaluation_seeds_accounts_and_password_is_not_an_argument(
         self,
     ):
@@ -335,6 +333,16 @@ class FreeEvaluationTests(unittest.TestCase):
                     "private-password",
                 )
                 self.assertIn("http", command)
+
+    def test_legacy_fixture_command_serializes_kubectl_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "result.json"
+            output.write_text(json.dumps({"status": "COMPLETED", "model_api_calls": 0}))
+            with patch.object(evaluation, "execute") as execute:
+                evaluation.free_evaluation(output, "password", {}, nk=[Path("kubectl"), "-n", "govbiz"])
+            env = execute.call_args.kwargs["env"]
+            self.assertEqual(env["LLMOPS_ISOLATED_LEGACY_TEST"], "1")
+            self.assertEqual(json.loads(env["LLMOPS_LEGACY_FIXTURE_COMMAND"])[:3], ["kubectl", "-n", "govbiz"])
 
     def test_failed_or_paid_result_is_not_successful_replacement_evaluation(self):
         with tempfile.TemporaryDirectory() as temp:
