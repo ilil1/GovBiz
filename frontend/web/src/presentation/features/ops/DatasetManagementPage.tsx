@@ -110,11 +110,13 @@ function RegressionCandidates({ owner, onExpired, onImported, onCreate, createDi
 type CatalogProgram = Awaited<ReturnType<typeof browseSupportProgramsApi>>['programs'][number]
 type CatalogResult = Awaited<ReturnType<typeof browseSupportProgramsApi>>
 
-/** 공식 본문을 가져오되 사용자가 이미 작성한 내용은 덮어쓰지 않습니다. */
-function CatalogPicker({ index, canImport, onPick }: {
+/** 공식 본문을 가져오고 기존 공고의 교체 여부를 확인합니다. */
+function CatalogPicker({ index, editable, requiresConfirmation, targetSnapshot, onPick }: {
   index: number
-  canImport: boolean
-  onPick: (program: CatalogProgram, chunks: string[]) => void
+  editable: boolean
+  requiresConfirmation: boolean
+  targetSnapshot: string
+  onPick: (program: CatalogProgram, chunks: string[], snapshot: string) => void
 }) {
   const [opened, setOpened] = useState(false)
   const [keyword, setKeyword] = useState('')
@@ -128,18 +130,22 @@ function CatalogPicker({ index, canImport, onPick }: {
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState('')
   const [retryProgram, setRetryProgram] = useState<CatalogProgram | null>(null)
+  const [pendingProgram, setPendingProgram] = useState<CatalogProgram | null>(null)
   const importRequest = useRef<AbortController | null>(null)
-  const canImportRef = useRef(canImport)
-  canImportRef.current = canImport
+  const importSnapshot = useRef('')
+  const targetSnapshotRef = useRef(targetSnapshot)
+  targetSnapshotRef.current = targetSnapshot
+  const editableRef = useRef(editable)
+  editableRef.current = editable
   const summaryRef = useRef<HTMLElement>(null)
 
   useEffect(() => () => { importRequest.current?.abort() }, [])
   useEffect(() => {
-    if (!canImport && importRequest.current) {
+    if ((!editable || targetSnapshot !== importSnapshot.current) && importRequest.current) {
       importRequest.current.abort(); importRequest.current = null; setImporting(false)
       setImportError('입력 내용이 변경되어 공고를 가져오지 않았습니다.')
     }
-  }, [canImport])
+  }, [editable, targetSnapshot])
 
   useEffect(() => {
     if (!opened) return
@@ -165,23 +171,27 @@ function CatalogPicker({ index, canImport, onPick }: {
 
   const search = () => { setPage(1); setQuery(keyword.trim()); setRetry((value) => value + 1); setMessage('') }
   const importProgram = async (program: CatalogProgram) => {
-    if (!canImportRef.current || importRequest.current) return
+    if (!editableRef.current || importRequest.current) return
+    setPendingProgram(null)
     setImportError(''); setRetryProgram(program)
     if (!['BIZINFO', 'KSTARTUP'].includes(program.sourceCode)) { setImportError('이 제공처는 공고 본문을 자동으로 가져올 수 없습니다. 공식 공고를 확인하고 직접 입력해 주세요.'); return }
     if (program.title.length > 300 || program.sourceUrl.length > 2000 || !isOfficialSupportProgramSourceUrl(program.sourceCode, program.sourceUrl)) { setImportError('공고 제목이나 주소를 확인할 수 없습니다. 공식 공고를 확인하고 직접 입력해 주세요.'); return }
     const controller = new AbortController()
+    const snapshot = targetSnapshotRef.current
+    importSnapshot.current = snapshot
     importRequest.current = controller; setImporting(true)
     try {
       const content = await getSupportProgramSourceDocumentApi(program.sourceCode, program.id, controller.signal)
-      if (controller.signal.aborted || !canImportRef.current) return
+      if (controller.signal.aborted) return
+      if (!editableRef.current || targetSnapshotRef.current !== snapshot) { setImportError('입력 내용이 변경되어 공고를 가져오지 않았습니다.'); return }
       const period = program.applicationPeriod.trim()
       const periodText = period && !/^(미정|정보 없음|확인 불가|공고 원문 확인)$/.test(period) && !content.includes(period) ? `신청 기간: ${period}\n\n` : ''
       const chunks = splitImportedContent(`${periodText}${content}`)
       if (!chunks) { setImportError('공고 내용이 너무 길어 가져올 수 없습니다. 공식 공고를 확인하고 필요한 내용을 직접 나눠 입력해 주세요.'); return }
-      onPick(program, chunks)
-      setMessage('공식 공고 본문을 가져왔습니다. 첨부파일은 포함되지 않으니 필요한 내용을 확인해 주세요.')
-      setSelectedUrl(program.sourceUrl)
       importRequest.current = null
+      onPick(program, chunks, snapshot)
+      setMessage(requiresConfirmation ? '공고를 교체했습니다. 질문·비교 답변과 사람이 확인할 내용, 잘못된 답변 기준을 새 공고에 맞게 직접 검토하고 출처를 다시 선택해 주세요. 첨부파일은 포함되지 않습니다.' : '공식 공고 본문을 가져왔습니다. 첨부파일은 포함되지 않으니 필요한 내용을 확인해 주세요.')
+      setSelectedUrl(program.sourceUrl)
       summaryRef.current?.focus(); setOpened(false)
     } catch (cause) {
       if (!controller.signal.aborted) setImportError(cause instanceof SupportProgramSourceDocumentError ? cause.message : '공고 본문을 가져오지 못했습니다. 다시 시도하거나 공식 공고를 확인하고 직접 입력해 주세요.')
@@ -190,19 +200,19 @@ function CatalogPicker({ index, canImport, onPick }: {
       if (!controller.signal.aborted) setImporting(false)
     }
   }
-  return <div className="grid gap-2"><details open={opened} className="rounded-xl bg-surface-muted p-4" onToggle={(event) => { const open = event.currentTarget.open; setOpened(open); if (!open && importRequest.current) { importRequest.current.abort(); importRequest.current = null; setImporting(false) } }}>
+  return <div className="grid gap-2"><details open={opened} className="rounded-xl bg-surface-muted p-4" onToggle={(event) => { const open = event.currentTarget.open; setOpened(open); if (!open) { setPendingProgram(null); if (importRequest.current) { importRequest.current.abort(); importRequest.current = null; setImporting(false) } } }}>
     <summary ref={summaryRef} className="cursor-pointer text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-primary">기존 공고에서 찾기</summary>
     <div className="mt-3 grid gap-3 text-sm">
       <p>선택한 공고의 공식 본문을 가져옵니다. 첨부파일은 포함되지 않으니 필요한 내용을 확인해 주세요.</p>
-      {!canImport && <p className="text-amber-800">이미 입력했거나 질문·비교 답변에서 사용 중인 공고는 바꿀 수 없습니다. 다른 공고를 추가해 선택해 주세요.</p>}
+      {pendingProgram && <section aria-label="공고 교체 확인" className="grid gap-2 rounded-lg bg-amber-50 p-3 text-amber-950"><p className="font-semibold">입력한 공고를 {pendingProgram.title}(으)로 바꿀까요?</p><p>기존 공고 제목·주소·내용이 바뀌고, 연결된 질문의 출처 선택이 초기화됩니다. 질문·비교 답변과 사람이 확인할 내용, 잘못된 답변 기준은 유지되므로 새 공고에 맞게 직접 검토하고 출처를 다시 선택해 주세요.</p><div className="flex flex-wrap gap-2"><button type="button" className={styles.secondaryButton} disabled={!editable || importing} onClick={() => void importProgram(pendingProgram)}>공고 교체</button><button type="button" className={styles.secondaryButton} onClick={() => setPendingProgram(null)}>취소</button></div></section>}
       {importing && <div className="grid justify-items-start gap-2"><p role="status">공고 본문을 가져오고 있습니다.</p><button type="button" className={styles.secondaryButton} onClick={() => { importRequest.current?.abort(); importRequest.current = null; setImporting(false); setRetryProgram(null) }}>가져오기 취소</button></div>}
-      {importError && <div role="alert" className="grid gap-2"><p>{importError}</p>{retryProgram && canImport && ['BIZINFO', 'KSTARTUP'].includes(retryProgram.sourceCode) && <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={importing} onClick={() => void importProgram(retryProgram)}>공고 본문 다시 가져오기</button>}</div>}
+      {importError && <div role="alert" className="grid gap-2"><p>{importError}</p>{retryProgram && editable && ['BIZINFO', 'KSTARTUP'].includes(retryProgram.sourceCode) && <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={importing} onClick={() => requiresConfirmation ? setPendingProgram(retryProgram) : void importProgram(retryProgram)}>공고 본문 다시 가져오기</button>}</div>}
       <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-end"><label className="grid min-w-0 flex-1 gap-1 font-semibold">공고 검색어<input aria-label={`공고 ${index} 검색어`} className={field} maxLength={100} value={keyword} onChange={(event) => setKeyword(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); search() } }} placeholder="예: 창업 지원" /></label>
       <button type="button" className={`${styles.secondaryButton} min-h-11 sm:shrink-0`} onClick={search} disabled={state === 'loading' || state === 'retrying'}>공고 검색</button></div>
       {state === 'loading' && <p role="status">공고를 불러오고 있습니다.</p>}
       {state === 'retrying' && <p role="status">연결을 다시 확인하고 있습니다.</p>}
       {state === 'error' && <div role="alert" className="grid gap-2"><p>공고를 불러오지 못했습니다. 다시 시도해 주세요.</p><button type="button" className={`${styles.secondaryButton} justify-self-start`} onClick={() => setRetry((value) => value + 1)}>다시 시도</button></div>}
-      {state === 'ready' && result && (result.programs.length === 0 ? <p>검색 결과가 없습니다. 다른 검색어를 입력해 주세요.</p> : <><ul className="grid gap-2">{result.programs.map((program) => <li key={JSON.stringify([program.sourceCode, program.id])} className="flex flex-col gap-3 rounded-xl border border-line bg-white p-4 sm:flex-row sm:items-center sm:justify-between"><div className="grid min-w-0 gap-1"><p className="font-semibold leading-6 text-ink">{program.title}</p><p className="text-xs text-ink-muted">{program.sourceName} · {program.organization}</p>{isOfficialSupportProgramSourceUrl(program.sourceCode, program.sourceUrl) && <a className="w-fit text-sm text-brand-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary" href={program.sourceUrl} target="_blank" rel="noopener noreferrer">공식 공고 보기</a>}</div><button type="button" aria-label={`공고 선택: ${program.title}`} className={`${styles.secondaryButton} self-start sm:shrink-0 sm:self-center`} disabled={!canImport || importing} onClick={() => void importProgram(program)}>이 공고 선택</button></li>)}</ul><div className="flex flex-wrap items-center gap-2"><button type="button" className={styles.secondaryButton} disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>이전 결과</button><span>{result.page} / {result.totalPages} 페이지 · 총 {result.total}개</span><button type="button" className={styles.secondaryButton} disabled={page >= result.totalPages} onClick={() => setPage((value) => value + 1)}>다음 결과</button></div></>)}
+      {state === 'ready' && result && (result.programs.length === 0 ? <p>검색 결과가 없습니다. 다른 검색어를 입력해 주세요.</p> : <><ul className="grid gap-2">{result.programs.map((program) => <li key={JSON.stringify([program.sourceCode, program.id])} className="flex flex-col gap-3 rounded-xl border border-line bg-white p-4 sm:flex-row sm:items-center sm:justify-between"><div className="grid min-w-0 gap-1"><p className="font-semibold leading-6 text-ink">{program.title}</p><p className="text-xs text-ink-muted">{program.sourceName} · {program.organization}</p>{isOfficialSupportProgramSourceUrl(program.sourceCode, program.sourceUrl) && <a className="w-fit text-sm text-brand-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary" href={program.sourceUrl} target="_blank" rel="noopener noreferrer">공식 공고 보기</a>}</div><button type="button" aria-label={`공고 선택: ${program.title}`} className={`${styles.secondaryButton} self-start sm:shrink-0 sm:self-center`} disabled={!editable || importing} onClick={() => requiresConfirmation ? setPendingProgram(program) : void importProgram(program)}>이 공고 선택</button></li>)}</ul><div className="flex flex-wrap items-center gap-2"><button type="button" className={styles.secondaryButton} disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>이전 결과</button><span>{result.page} / {result.totalPages} 페이지 · 총 {result.total}개</span><button type="button" className={styles.secondaryButton} disabled={page >= result.totalPages} onClick={() => setPage((value) => value + 1)}>다음 결과</button></div></>)}
     </div>
   </details>{message && <div className="grid gap-1 text-sm"><p role="status">{message}</p>{selectedUrl && <a className="w-fit text-brand-primary underline" href={selectedUrl} target="_blank" rel="noopener noreferrer">선택한 공고의 공식 원문 보기</a>}</div>}</div>
 }
@@ -220,6 +230,10 @@ function canImportCatalogDocument(content: ManagedDatasetContent, id: string): b
   const doc = content.documents.find((value) => value.id === id)
   return Boolean(doc && !doc.title.trim() && !doc.source_url.trim() && doc.chunks.length <= 1
     && doc.chunks.every((chunk) => !chunk.trim()) && !hasQuestionWork(content, id))
+}
+
+function catalogTargetSnapshot(content: ManagedDatasetContent, id: string): string {
+  return JSON.stringify([content.documents.find((doc) => doc.id === id), content.cases.filter((item) => item.document_id === id)])
 }
 
 function splitImportedContent(value: string): string[] | null {
@@ -284,6 +298,7 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
   const [confirmPublish, setConfirmPublish] = useState(false)
   const [confirmClearDoc, setConfirmClearDoc] = useState<string | null>(null)
   const [pickerResets, setPickerResets] = useState<Record<string, number>>({})
+  const [replacedDocs, setReplacedDocs] = useState<string[]>([])
   const clearButtons = useRef<Record<string, HTMLButtonElement | null>>({})
   const documentHeadings = useRef<Record<string, HTMLHeadingElement | null>>({})
   const [navigation, setNavigation] = useState<ManagedDataset | 'new' | 'reload' | 'evaluation' | 'list' | null>(null)
@@ -315,9 +330,10 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
     setLoading(true)
     getManagedDatasets(controller.signal).then((data) => {
       if (controller.signal.aborted) return
-      setDatasets(data.datasets)
+      const available = data.datasets
+      setDatasets(available)
       if (selectedId.current) {
-        const current = data.datasets.find((item) => item.id === selectedId.current) ?? null
+        const current = available.find((item) => item.id === selectedId.current) ?? null
         setSelected(current); setDraft(current?.content ?? emptyContent())
       }
       setConflict(false); setError(''); setPending(null)
@@ -334,7 +350,7 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
     navigate(target)
   }
   const navigate = (target: ManagedDataset | 'new' | 'reload' | 'evaluation' | 'list') => {
-    setNavigation(null); setError(''); setNotice(''); setPending(null); setConfirmPublish(false); setConfirmClearDoc(null); setPickerResets({}); setConflict(false)
+    setNavigation(null); setError(''); setNotice(''); setPending(null); setConfirmPublish(false); setConfirmClearDoc(null); setPickerResets({}); setReplacedDocs([]); setConflict(false)
     if (target === 'evaluation') { goToPage('/ops/evaluations/new'); return }
     if (target === 'list') { focusTarget.current = 'list'; selectedId.current = null; setSelected(null); setDraft(emptyContent()); setEditorOpen(false); setStep(0); return }
     if (target === 'reload') { if (!selectedId.current) setDraft(emptyContent()); setReloadKey((value) => value + 1); return }
@@ -344,6 +360,7 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
   }
   const moveToStep = (next: Step) => { if (next !== step) { focusNextStep.current = true; setStep(next) } }
   const update = (value: ManagedDatasetContent) => { setDraft(value); setConfirmPublish(false); setNotice('') }
+  const chunkLimit = 5
   const docChange = (id: string, patch: Partial<ManagedDatasetContent['documents'][number]>) => update({ ...draft, documents: draft.documents.map((doc) => doc.id === id ? { ...doc, ...patch } : doc) })
   const caseChange = (id: string, patch: Partial<ManagedDatasetContent['cases'][number]>) => update({ ...draft, cases: draft.cases.map((item) => item.id === id ? { ...item, ...patch } : item) })
   const clearDocument = (id: string) => {
@@ -353,15 +370,18 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
     setPickerResets((values) => ({ ...values, [id]: (values[id] ?? 0) + 1 }))
     documentHeadings.current[id]?.focus()
   }
-  const importCatalog = (id: string, program: CatalogProgram, chunks: string[]) => {
+  const importCatalog = (id: string, program: CatalogProgram, chunks: string[], snapshot: string) => {
+    if (catalogTargetSnapshot(draft, id) === snapshot && hasQuestionWork(draft, id)) setReplacedDocs((values) => [...new Set([...values, id])])
     setDraft((current) => {
-      if (!canImportCatalogDocument(current, id)) return current
+      if (catalogTargetSnapshot(current, id) !== snapshot) return current
       return { ...current, documents: current.documents.map((doc) => doc.id === id ? {
         ...doc,
         title: program.title,
         source_url: program.sourceUrl,
         chunks,
-      } : doc) }
+      } : doc), cases: current.cases.map((item) => item.document_id === id ? {
+        ...item, expected_citation_orders: [], answer: item.answer ? { ...item.answer, citation_orders: [] } : null,
+      } : item) }
     })
     setConfirmPublish(false)
     setNotice('')
@@ -445,7 +465,7 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
                 <p>공고 하나로 시작해도 됩니다. 여러 공고를 넣으면 질문마다 사용할 공고 하나를 고릅니다.</p>
               </div></details></div><label className={inputLabel}><span>자료 이름 · <span className={requiredBadge}>필수</span></span><input className={field} required maxLength={150} value={draft.title} onChange={(event) => update({ ...draft, title: event.target.value })} placeholder="예: 우리 지역 창업 지원사업 신청 조건" /></label><details className="rounded-lg bg-surface-muted p-3"><summary className="cursor-pointer text-sm font-semibold">자료 설명 추가 · 선택</summary><label className="mt-3 grid gap-1 text-sm">자료 설명<textarea className={field} rows={2} maxLength={2000} value={draft.description} onChange={(event) => update({ ...draft, description: event.target.value })} placeholder="어떤 답변을 확인하려는지 적어 주세요." /></label></details></div>
             <section className="grid gap-3" aria-label="원문 근거 입력">
-              {draft.documents.map((doc, docIndex) => <article key={doc.id} className="grid min-w-0 gap-4 rounded-2xl border border-line bg-white p-4 sm:p-5" aria-label={`공고 ${docIndex + 1} 입력`}><h4 ref={(element) => { documentHeadings.current[doc.id] = element }} tabIndex={-1} className="text-lg font-bold leading-snug text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary">공고 {docIndex + 1}</h4><CatalogPicker key={`${doc.id}-${pickerResets[doc.id] ?? 0}`} index={docIndex + 1} canImport={!locked && !selected?.archived && canImportCatalogDocument(draft, doc.id)} onPick={(program, chunks) => importCatalog(doc.id, program, chunks)} /><label className={inputLabel}><span>공고 제목 · <span className={requiredBadge}>필수</span></span><input aria-label={`공고 ${docIndex + 1} 제목 · 필수`} className={field} value={doc.title} maxLength={300} onChange={(event) => docChange(doc.id, { title: event.target.value })} /></label>
+              {draft.documents.map((doc, docIndex) => <article key={doc.id} className="grid min-w-0 gap-4 rounded-2xl border border-line bg-white p-4 sm:p-5" aria-label={`공고 ${docIndex + 1} 입력`}><h4 ref={(element) => { documentHeadings.current[doc.id] = element }} tabIndex={-1} className="text-lg font-bold leading-snug text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary">공고 {docIndex + 1}</h4><CatalogPicker key={`${doc.id}-${pickerResets[doc.id] ?? 0}`} index={docIndex + 1} editable={!locked && !selected?.archived} requiresConfirmation={!canImportCatalogDocument(draft, doc.id)} targetSnapshot={catalogTargetSnapshot(draft, doc.id)} onPick={(program, chunks, snapshot) => importCatalog(doc.id, program, chunks, snapshot)} /><label className={inputLabel}><span>공고 제목 · <span className={requiredBadge}>필수</span></span><input aria-label={`공고 ${docIndex + 1} 제목 · 필수`} className={field} value={doc.title} maxLength={300} onChange={(event) => docChange(doc.id, { title: event.target.value })} /></label>
                 {doc.chunks.map((chunk, chunkIndex) => <div key={chunkIndex} className="grid gap-2"><label className={inputLabel}><span>공고 내용 {chunkIndex + 1} · <span className={requiredBadge}>필수</span></span><textarea aria-label={`공고 ${docIndex + 1} 내용 ${chunkIndex + 1} · 필수`} className={field} rows={4} maxLength={12000} value={chunk} onChange={(event) => docChange(doc.id, { chunks: doc.chunks.map((text, index) => index === chunkIndex ? event.target.value : text) })} placeholder="예: 창업 3년 이내 기업을 지원합니다." /></label></div>)}
                 <details className="rounded-lg bg-surface-muted p-3"><summary className="cursor-pointer text-sm font-semibold">공고 주소 추가 · 선택</summary><p className="mt-2 text-xs text-ink-muted">주소만으로 공고 내용이나 첨부파일을 가져오지 않습니다.</p><label className="mt-2 grid gap-1 text-sm">주소<input aria-label={`공고 ${docIndex + 1} 주소`} className={field} type="url" value={doc.source_url} maxLength={2000} onChange={(event) => docChange(doc.id, { source_url: event.target.value })} placeholder="https://공식-공고-주소" /></label></details>
                 {(doc.title !== '' || doc.source_url !== '' || doc.chunks.length > 1 || doc.chunks.some((chunk) => chunk !== '')) && <div className="grid gap-2">
@@ -457,7 +477,7 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
                 {doc.chunks.length > 1 && draft.cases.some((item) => item.document_id === doc.id && (item.expected_citation_orders.includes(doc.chunks.length - 1) || item.answer?.citation_orders.includes(doc.chunks.length - 1))) && <p className="text-xs text-ink-muted">질문이나 비교 답변에서 마지막 내용을 출처로 사용 중입니다. 먼저 출처 선택을 해제해 주세요.</p>}
                 {draft.documents.length > 1 && draft.cases.some((item) => item.document_id === doc.id) && <p className="text-xs text-ink-muted">질문에서 이 공고를 사용 중입니다. 질문의 공고 선택을 바꾼 뒤 삭제해 주세요.</p>}
               </article>)}
-              {draft.documents.length ? <details className="rounded-lg bg-surface-muted p-3"><summary className="cursor-pointer text-sm font-semibold">공고나 내용을 더 넣기 · 선택</summary><div className="mt-3 grid gap-3 text-sm"><div className="grid gap-2"><p>다른 지원사업을 평가하려면 공고를 추가하세요.</p><button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={draft.documents.length >= 3} onClick={() => update({ ...draft, documents: [...draft.documents, { id: nextId('doc-', draft.documents.map((doc) => doc.id)), title: '', source_url: '', chunks: [''] }] })}>다른 공고 추가</button>{draft.documents.length >= 3 && <p className="text-xs text-ink-muted">공고는 최대 3개까지 추가할 수 있습니다.</p>}</div><div className="grid gap-2"><p>같은 공고의 내용을 지원 대상, 신청 기간처럼 나눌 수 있습니다.</p><div className="flex flex-wrap gap-2">{draft.documents.map((doc, docIndex) => <button key={doc.id} type="button" className={styles.secondaryButton} disabled={doc.chunks.length >= 5} onClick={() => docChange(doc.id, { chunks: [...doc.chunks, ''] })}>공고 {docIndex + 1}에 내용 나눠 추가</button>)}</div>{draft.documents.map((doc, docIndex) => doc.chunks.length >= 5 && <p key={doc.id} className="text-xs text-ink-muted">공고 {docIndex + 1}의 내용은 최대 5개까지 추가할 수 있습니다.</p>)}</div></div></details> : <button type="button" className={`${styles.secondaryButton} justify-self-start`} onClick={() => update({ ...draft, documents: [{ id: nextId('doc-', []), title: '', source_url: '', chunks: [''] }] })}>첫 공고 추가</button>}
+              {draft.documents.length ? <details className="rounded-lg bg-surface-muted p-3"><summary className="cursor-pointer text-sm font-semibold">공고나 내용을 더 넣기 · 선택</summary><div className="mt-3 grid gap-3 text-sm"><div className="grid gap-2"><p>다른 지원사업을 평가하려면 공고를 추가하세요.</p><button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={draft.documents.length >= 3} onClick={() => update({ ...draft, documents: [...draft.documents, { id: nextId('doc-', draft.documents.map((doc) => doc.id)), title: '', source_url: '', chunks: [''] }] })}>다른 공고 추가</button>{draft.documents.length >= 3 && <p className="text-xs text-ink-muted">공고는 최대 3개까지 추가할 수 있습니다.</p>}</div><div className="grid gap-2"><p>같은 공고의 내용을 지원 대상, 신청 기간처럼 나눌 수 있습니다.</p><div className="flex flex-wrap gap-2">{draft.documents.map((doc, docIndex) => <button key={doc.id} type="button" className={styles.secondaryButton} disabled={doc.chunks.length >= chunkLimit} onClick={() => docChange(doc.id, { chunks: [...doc.chunks, ''] })}>공고 {docIndex + 1}에 내용 나눠 추가</button>)}</div>{draft.documents.map((doc, docIndex) => doc.chunks.length >= chunkLimit && <p key={doc.id} className="text-xs text-ink-muted">공고 {docIndex + 1}의 내용은 최대 {chunkLimit}개까지 추가할 수 있습니다.</p>)}</div></div></details> : <button type="button" className={`${styles.secondaryButton} justify-self-start`} onClick={() => update({ ...draft, documents: [{ id: nextId('doc-', []), title: '', source_url: '', chunks: [''] }] })}>첫 공고 추가</button>}
             </section>
             </>}
             {step === 1 && <>
@@ -470,8 +490,9 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
                 <details className="rounded-lg bg-surface-muted p-3"><summary className="cursor-pointer font-semibold">공고에 답이 없다면?</summary><p className="mt-2">‘공고 내용으로 답할 수 있어요’의 체크를 해제하세요. 비교 답변에도 ‘공고에서 확인할 수 없습니다’처럼 적어 주세요. 이 경우 출처는 선택하지 않습니다.</p></details>
               </div></details></div>
               {draft.cases.map((item, index) => { const doc = draft.documents.find((value) => value.id === item.document_id); const expectedAnswered = item.expected_status === 'ANSWERED'; const comparisonAnswered = item.answer?.status === 'ANSWERED'; const statusMismatch = !!item.answer && item.answer.status !== item.expected_status; const sourceOrders = expectedAnswered ? item.expected_citation_orders : comparisonAnswered ? item.answer!.citation_orders : []; const sourceMismatch = (expectedAnswered && comparisonAnswered && (item.expected_citation_orders.length !== item.answer!.citation_orders.length || item.expected_citation_orders.some((order) => !item.answer!.citation_orders.includes(order)))) || (!expectedAnswered && item.expected_citation_orders.length > 0) || (!!item.answer && !comparisonAnswered && item.answer.citation_orders.length > 0); return <details key={item.id} open={item.id === activeCase || index === 0 || undefined} className="min-w-0 rounded-xl border border-line p-4"><summary className="cursor-pointer text-lg font-bold leading-snug text-ink">질문 {index + 1} · {item.question || '새 질문'}</summary><div className="mt-4 grid gap-3">
+                {replacedDocs.includes(item.document_id) && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">공고가 교체되었습니다. 이 질문과 비교 답변, 사람이 확인할 내용과 잘못된 답변 기준을 새 공고에 맞게 검토하고 출처를 다시 선택해 주세요.</p>}
                 <label className={inputLabel}><span>질문 내용 · <span className={requiredBadge}>필수</span></span><textarea aria-label={`질문 ${index + 1} 내용 · 필수`} className={field} rows={2} maxLength={500} value={item.question} onChange={(event) => caseChange(item.id, { question: event.target.value })} placeholder="예: 누가 신청할 수 있나요?" /></label>
-                {draft.documents.length === 1 && doc ? <p className="text-sm">{doc.title.trim() ? <>제공할 공고: {doc.title} <span className="text-ink-muted">· 자동 선택됨</span></> : '공고를 먼저 입력하거나 선택해 주세요.'}</p> : <label className={inputLabel}><span>제공할 공고 · <span className={requiredBadge}>필수</span></span><select aria-label={`질문 ${index + 1} 제공할 공고`} className={field} value={item.document_id} onChange={(event) => caseChange(item.id, { document_id: event.target.value, expected_citation_orders: [], answer: item.answer ? { ...item.answer, citation_orders: [] } : null })}>{draft.documents.map((value, docIndex) => <option key={value.id} value={value.id}>공고 {docIndex + 1} · {value.title || '제목 미입력'}</option>)}</select></label>}
+                {draft.documents.length === 1 && doc ? <p className="text-sm">{doc.title.trim() ? <>제공할 공고: {doc.title} <span className="text-ink-muted">· 자동 선택됨</span></> : '공고를 먼저 입력하거나 선택해 주세요.'}</p> : <label className={inputLabel}><span>제공할 공고 · <span className={requiredBadge}>필수</span></span><select aria-label={`질문 ${index + 1} 제공할 공고`} className={field} value={item.document_id} onChange={(event) => caseChange(item.id, { document_id: event.target.value, expected_citation_orders: [], answer: item.answer ? { ...item.answer, citation_orders: [], } : null })}>{draft.documents.map((value, docIndex) => <option key={value.id} value={value.id}>공고 {docIndex + 1} · {value.title || '제목 미입력'}</option>)}</select></label>}
                 <div className="rounded-lg bg-surface-muted p-3 text-sm"><label className="flex min-h-11 cursor-pointer items-center gap-2 font-semibold"><input type="checkbox" className="h-4 w-4 shrink-0 accent-brand-primary" aria-label={`질문 ${index + 1} 공고 내용으로 답할 수 있어요`} checked={expectedAnswered} onChange={(event) => {
                   const answered = event.target.checked
                   const expectedOrders = answered ? item.expected_citation_orders.length ? item.expected_citation_orders : comparisonAnswered ? [...item.answer!.citation_orders] : [] : []
@@ -481,7 +502,7 @@ export function DatasetManagementPage({ owner, onExpired }: { owner: string; onE
                 {statusMismatch && <div className="grid gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><p className="font-semibold">기존에 저장된 답변 가능 여부가 서로 다릅니다.</p><p>AI 답변: {expectedAnswered ? '답변 가능' : '답변 보류'} · 비교 답변: {comparisonAnswered ? '답변 가능' : '답변 보류'}</p><p>기존 상태는 유지됩니다. 두 답변을 현재 답변 가능 여부에 맞추려면 아래 버튼을 눌러 주세요.</p><button type="button" className={`${styles.secondaryButton} justify-self-start`} onClick={() => caseChange(item.id, { expected_citation_orders: expectedAnswered ? item.expected_citation_orders : [], answer: item.answer ? { ...item.answer, status: item.expected_status, citation_orders: expectedAnswered ? item.answer.citation_orders.length ? item.answer.citation_orders : [...item.expected_citation_orders] : [] } : null })}>답변 가능 여부에 맞추기</button></div>}
                 <fieldset aria-label={`질문 ${index + 1} 답변의 출처로 사용할 공고 내용`} className="rounded-lg border border-line p-3" disabled={!expectedAnswered && !comparisonAnswered}><legend className="px-1 text-sm font-bold text-ink sm:text-base"><span className="sr-only">질문 {index + 1} </span>답변의 출처로 사용할 공고 내용 · <span className={expectedAnswered || comparisonAnswered ? requiredBadge : disabledRequiredBadge}>필수</span></legend><p className="mt-1 text-xs text-ink-muted">선택한 내용은 AI 답변과 비교용 답변의 출처로 사용합니다. 답변을 보류한 쪽에는 출처가 적용되지 않습니다.</p>{doc?.chunks.map((chunk, order) => <label key={order} className="mt-2 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={sourceOrders.includes(order)} onChange={(event) => { const orders = toggle(sourceOrders, order, event.target.checked); caseChange(item.id, { expected_citation_orders: expectedAnswered ? orders : [], answer: item.answer ? { ...item.answer, citation_orders: comparisonAnswered ? orders : [] } : null }) }} /><span>공고 내용 {order + 1} · {chunk.slice(0, 80) || '아직 입력하지 않음'}</span></label>)}</fieldset>
                 {sourceMismatch && <div className="grid gap-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"><p className="font-semibold">기존에 저장된 출처가 서로 다릅니다.</p><p>AI 답변 출처: {item.expected_citation_orders.map((order) => `공고 내용 ${order + 1}`).join(', ') || '선택 없음'}{!expectedAnswered && ' · 답변 보류'}</p><p>비교 답변 출처: {item.answer?.citation_orders.map((order) => `공고 내용 ${order + 1}`).join(', ') || '선택 없음'}{item.answer && !comparisonAnswered ? ' · 답변 보류' : ''}</p><p>출처를 바꾸거나 아래 버튼을 누르면 선택한 출처가 답변 가능한 쪽에 적용되고, 보류한 쪽의 출처는 비워집니다.</p><button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={(expectedAnswered || comparisonAnswered) && !sourceOrders.length} onClick={() => caseChange(item.id, { expected_citation_orders: expectedAnswered ? [...sourceOrders] : [], answer: item.answer ? { ...item.answer, citation_orders: comparisonAnswered ? [...sourceOrders] : [] } : null })}>{expectedAnswered && comparisonAnswered ? 'AI 답변 출처를 함께 적용' : '선택한 출처를 함께 적용'}</button></div>}
-                <div className="rounded-lg bg-surface-muted p-3"><label className={inputLabel}><span>직접 작성한 비교용 답변 · <span className={requiredBadge}>필수</span></span><textarea aria-label={`질문 ${index + 1} 직접 작성한 비교용 답변 · 필수`} className={field} rows={4} maxLength={1200} value={item.answer?.text ?? ''} onChange={(event) => caseChange(item.id, { answer: event.target.value ? { text: event.target.value, status: item.answer?.status ?? item.expected_status, citation_orders: item.answer?.citation_orders ?? (expectedAnswered ? [...item.expected_citation_orders] : []) } : null })} placeholder="예: 창업 3년 이내 기업이 신청할 수 있습니다." /></label></div>
+                <div className="rounded-lg bg-surface-muted p-3"><label className={inputLabel}><span>직접 작성한 비교용 답변 · <span className={requiredBadge}>필수</span></span><textarea aria-label={`질문 ${index + 1} 직접 작성한 비교용 답변 · 필수`} className={field} rows={4} maxLength={1200} value={item.answer?.text ?? ''} onChange={(event) => caseChange(item.id, { answer: event.target.value ? { ...item.answer, text: event.target.value, status: item.answer?.status ?? item.expected_status, citation_orders: item.answer?.citation_orders ?? (expectedAnswered ? [...item.expected_citation_orders] : []) } : null })} placeholder="예: 창업 3년 이내 기업이 신청할 수 있습니다." /></label></div>
                 <details className="rounded-lg bg-surface-muted p-3"><summary className="cursor-pointer text-sm font-semibold">사람이 확인할 내용 추가 · 선택{item.reference_facts.some((fact) => fact.trim()) ? ' · 입력됨' : ''}</summary><label className="mt-3 grid gap-1 text-sm">답변을 확인할 때 살펴볼 내용 · 한 줄에 하나<textarea aria-label={`질문 ${index + 1} 답변을 확인할 때 살펴볼 내용 · 선택 · 한 줄에 하나`} className={field} rows={3} maxLength={36029} value={item.reference_facts.join('\n')} onChange={(event) => caseChange(item.id, { reference_facts: lines(event.target.value) })} placeholder="예: 지원 대상은 창업 3년 이내 기업" /><span className="text-xs text-ink-muted">사람이 답변을 검토할 때 참고하는 메모입니다. 입력하지 않아도 되며, AI가 사실 여부를 자동으로 판정하지 않습니다.</span></label></details>
                 <details className="rounded-lg bg-surface-muted p-3"><summary className="cursor-pointer text-sm font-semibold">잘못된 답변 예시 추가 · 선택</summary><label className="mt-3 grid gap-1 text-sm">답변에 들어가면 안 되는 내용 · 한 줄에 하나<textarea aria-label={`질문 ${index + 1} 답변에 들어가면 안 되는 내용 · 한 줄에 하나`} className={field} rows={2} maxLength={36029} value={item.forbidden_claims.join('\n')} onChange={(event) => caseChange(item.id, { forbidden_claims: lines(event.target.value) })} placeholder="예: 모든 기업이 조건 없이 신청할 수 있다" /><span className="text-xs text-ink-muted">적지 않으면 이 기준은 확인하지 않은 것으로 표시됩니다.</span></label></details>
                 {draft.cases.length > 1 && <button type="button" className={`${textAction} justify-self-start`} onClick={() => update({ ...draft, cases: draft.cases.filter((value) => value.id !== item.id) })}>질문 {index + 1} 삭제</button>}

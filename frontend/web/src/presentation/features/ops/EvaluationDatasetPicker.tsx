@@ -5,7 +5,7 @@ import { EvaluationHelp } from './EvaluationHelp'
 import { MonitoringHelp } from './MonitoringHelp'
 
 const categories = [
-  { id: 'quality', label: '실제 품질 평가용', description: '공고를 미리 보여주고 답변을 확인하거나, 정해진 공고 안에서 필요한 내용을 찾는 과정까지 확인합니다.' },
+  { id: 'quality', label: '실제 품질 평가용', description: '공고 내용을 미리 보여주고 답변을 확인합니다.' },
   { id: 'development', label: '개발 검증용', description: '가상 자료로 채점·연동·오류 처리를 확인합니다. 실제 공고의 품질을 대표하지 않습니다.' },
   { id: 'historical', label: '과거 자료', description: '이전 자료 버전이나 저장 기록을 비교·재현합니다.' },
 ] as const
@@ -14,7 +14,8 @@ export function EvaluationDatasetPicker({ datasets, value, disabled, onChange, h
   datasets: EvaluationCatalog['datasets']; value: string; disabled: boolean; onChange: (value: string) => void; headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const id = useId()
-  const selected = datasets.find((dataset) => dataset.id === value)
+  const available = datasets
+  const selected = available.find((dataset) => dataset.id === value)
   const guide = selected?.selection_guide
   // 발행된 자료의 스냅샷은 유지하고 관리 자료의 기존 정형 설명만 화면에서 정리한다.
   const managed = !!selected && /^managed-[a-f0-9]{32}-v[1-9][0-9]{0,8}$/.test(selected.id)
@@ -25,13 +26,12 @@ export function EvaluationDatasetPicker({ datasets, value, disabled, onChange, h
   const category = categories.find((item) => item.id === guide?.category)
   const scope = selected?.evaluation_scope === 'fixed-answer-context-only'
     ? { label: '답변 확인', description: 'AI에게 미리 고른 공고 내용을 보여준 뒤 답변을 확인합니다.' }
-    : selected?.evaluation_scope === 'source-chunks-retrieval-answer'
-      ? { label: '공고 안에서 내용 찾기와 답변 확인', description: '미리 정한 공고 원문 안에서 필요한 부분을 찾고 답변하는 과정을 확인할 수 있습니다.' }
-      : null
-  const groups = categories.map((item) => ({ ...item, datasets: datasets.filter((dataset) => dataset.selection_guide?.category === item.id) }))
-  const unclassified = datasets.filter((dataset) => !dataset.selection_guide)
-  const option = (dataset: EvaluationCatalog['datasets'][number]) => <option key={dataset.id} value={dataset.id}>
-    {dataset.selection_guide ? `${dataset.selection_guide.title} · ${dataset.case_ids.length}문제` : dataset.label}
+    : null
+  const groups = categories.map((item) => ({ ...item, datasets: available.filter((dataset) => dataset.selection_guide?.category === item.id) }))
+  const unclassified = available.filter((dataset) => !dataset.selection_guide)
+  const unavailable = available.filter((dataset) => dataset.unavailable_reason)
+  const option = (dataset: EvaluationCatalog['datasets'][number]) => <option key={dataset.id} value={dataset.id} disabled={!!dataset.unavailable_reason}>
+    {dataset.selection_guide ? `${dataset.selection_guide.title} · ${dataset.case_ids.length}문제` : dataset.label}{dataset.unavailable_reason ? ' · 현재 선택 불가' : ''}
   </option>
 
   return <div className="grid min-w-0 gap-3 border-t border-line pt-5 md:col-span-2">
@@ -40,7 +40,7 @@ export function EvaluationDatasetPicker({ datasets, value, disabled, onChange, h
           <h4 className="text-base font-semibold text-ink">어떤 자료를 골라야 하나요?</h4>
           <p className="text-ink-muted">평가 자료는 공고 내용, 질문, 답변을 확인할 기준을 묶어 둔 것입니다. 같은 질문이 여러 묶음에 포함될 수 있습니다. 모든 자료를 실행할 필요는 없습니다.</p>
           <ul aria-label="평가 자료 용도 안내" className="grid list-none gap-2 p-0 sm:grid-cols-3">
-            {groups.map((group) => <li key={group.id} className={`min-w-0 rounded-xl border p-3 ${category?.id === group.id ? 'border-brand-primary bg-brand-soft' : 'border-line bg-surface-muted'}`}>
+            {groups.filter((group) => group.datasets.length > 0).map((group) => <li key={group.id} className={`min-w-0 rounded-xl border p-3 ${category?.id === group.id ? 'border-brand-primary bg-brand-soft' : 'border-line bg-surface-muted'}`}>
               <p className="font-semibold">{group.label} <span className="ml-1 font-normal text-ink-muted">{group.datasets.length}개</span></p>
               <p className="mt-1 text-ink-muted">{group.description}</p>
             </li>)}
@@ -52,7 +52,7 @@ export function EvaluationDatasetPicker({ datasets, value, disabled, onChange, h
               <table className="w-full border-collapse text-left text-sm leading-6 [overflow-wrap:anywhere]">
                 <caption className="sr-only">등록된 평가 자료 구성</caption>
                 <thead className="sr-only sm:not-sr-only"><tr className="border-b border-line text-ink-muted"><th scope="col" className="w-1/3 py-2 pr-4 font-semibold">자료 이름</th><th scope="col" className="py-2 pr-4 font-semibold">용도</th><th scope="col" className="py-2 pr-4 font-semibold">사례 수</th><th scope="col" className="py-2 font-semibold">평가 목적</th></tr></thead>
-                <tbody className="block sm:table-row-group">{datasets.map((dataset) => <tr key={dataset.id} className="block border-b border-line py-3 last:border-0 sm:table-row"><th scope="row" className="block pb-1 text-left font-semibold sm:table-cell sm:py-3 sm:pr-4 sm:align-top">{dataset.selection_guide?.title ?? dataset.label}</th><td className="block text-ink-muted sm:table-cell sm:py-3 sm:pr-4 sm:align-top"><span aria-hidden="true" className="font-semibold sm:hidden">용도: </span><span>{categories.find((item) => item.id === dataset.selection_guide?.category)?.label ?? '분류 확인 필요'}</span></td><td className="block text-ink-muted sm:table-cell sm:py-3 sm:pr-4 sm:align-top"><span aria-hidden="true" className="font-semibold sm:hidden">사례 수: </span><span>{dataset.case_ids.length}개</span></td><td className="block text-ink-muted sm:table-cell sm:py-3 sm:align-top"><span aria-hidden="true" className="font-semibold sm:hidden">평가 목적: </span><span>{dataset.selection_guide?.purpose ?? '용도 설명이 제공되지 않았습니다.'}</span></td></tr>)}</tbody>
+                <tbody className="block sm:table-row-group">{available.map((dataset) => <tr key={dataset.id} className="block border-b border-line py-3 last:border-0 sm:table-row"><th scope="row" className="block pb-1 text-left font-semibold sm:table-cell sm:py-3 sm:pr-4 sm:align-top">{dataset.selection_guide?.title ?? dataset.label}</th><td className="block text-ink-muted sm:table-cell sm:py-3 sm:pr-4 sm:align-top"><span aria-hidden="true" className="font-semibold sm:hidden">용도: </span><span>{categories.find((item) => item.id === dataset.selection_guide?.category)?.label ?? '분류 확인 필요'}</span></td><td className="block text-ink-muted sm:table-cell sm:py-3 sm:pr-4 sm:align-top"><span aria-hidden="true" className="font-semibold sm:hidden">사례 수: </span><span>{dataset.case_ids.length}개</span></td><td className="block text-ink-muted sm:table-cell sm:py-3 sm:align-top"><span aria-hidden="true" className="font-semibold sm:hidden">평가 목적: </span><span>{dataset.selection_guide?.purpose ?? '용도 설명이 제공되지 않았습니다.'}</span></td></tr>)}</tbody>
               </table>
             </div>
           </details>
@@ -65,6 +65,10 @@ export function EvaluationDatasetPicker({ datasets, value, disabled, onChange, h
       {groups.filter((group) => group.datasets.length > 0).map((group) => <optgroup key={group.id} label={group.label}>{group.datasets.map(option)}</optgroup>)}
       {unclassified.length > 0 && <optgroup label="분류 확인 필요">{unclassified.map(option)}</optgroup>}
     </select>
+    {available.length === 0 && <p role="status" className="text-sm text-ink-muted">선택할 평가 자료가 없습니다. 평가 자료 관리에서 자료를 게시해 주세요.</p>}
+    {unavailable.length > 0 && <ul aria-label="현재 선택할 수 없는 평가 자료" className="grid gap-2 text-sm text-amber-800">
+      {unavailable.map((item) => <li key={item.id}><strong>{item.selection_guide?.title ?? item.label}:</strong> {item.unavailable_reason}</li>)}
+    </ul>}
     {selected && <section aria-label="선택한 평가 자료 설명" aria-live="polite" className="min-w-0 rounded-xl border border-line p-4 text-sm leading-6">
       <MonitoringHelp compact label="선택한 평가 자료" title={<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><span className={workspaceTagClassName('info')}>{category?.label ?? '분류 확인 필요'}</span><h4 className="min-w-0 text-base font-bold break-words text-ink">{guide?.title ?? selected.label}</h4><span className="text-ink-muted">질문 {selected.case_ids.length}개</span></div>}>
         <div tabIndex={0} aria-label="선택한 평가 자료 도움말 내용" className="grid gap-3 text-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary">

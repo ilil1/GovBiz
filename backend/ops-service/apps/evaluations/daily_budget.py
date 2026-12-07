@@ -16,6 +16,7 @@ from .models import (
     EvaluationDailyBudget,
     EvaluationDailyBudgetChange,
     EvaluationLegacyUsage,
+    EvaluationPreservedUsage,
     EvaluationRun,
 )
 
@@ -81,6 +82,9 @@ def _allocation(budget, start, end, exclude_run_id=None):
         or missing.exists()
         or reservations.filter(created_at__gte=end).exists()
         or EvaluationLegacyUsage.objects.filter(budget=budget, run__created_at__gte=end).exists()
+        or EvaluationPreservedUsage.objects.filter(
+            budget=budget, usage_date__gte=end.astimezone(SEOUL).date()
+        ).exists()
         or total["unbounded_input_calls"]
         or total["unbounded_input_reservations"]
         or any(value < 0 for value in total.values())
@@ -95,7 +99,10 @@ def _allocation(budget, start, end, exclude_run_id=None):
     legacy = EvaluationLegacyUsage.objects.filter(
         budget=budget, run__created_at__gte=start, run__created_at__lt=end
     ).aggregate(**{key: Sum(key, default=0) for key in KEYS})
-    today = {key: current["allocated_" + key] + legacy[key] for key in KEYS}
+    preserved = EvaluationPreservedUsage.objects.filter(
+        budget=budget, usage_date=start.astimezone(SEOUL).date()
+    ).aggregate(**{key: Sum(key, default=0) for key in KEYS})
+    today = {key: current["allocated_" + key] + legacy[key] + preserved[key] for key in KEYS}
     carried = {
         key: previous["unknown_" + key]
         + previous["unapproved_" + key]

@@ -2,13 +2,10 @@
 
 import argparse
 import json
-import shutil
 from pathlib import Path
 
 from support_program_evidence.evaluators import rag_evaluate as rag
 from support_program_evidence.preparation import verify_flow
-EVIDENCE = Path("pipelines/evals/support_program_evidence/datasets")
-from govbiz_evaluation_contracts.resources import source_path
 
 
 def encode(value):
@@ -251,129 +248,6 @@ def convert(core_raw, api_raw=None, *, fixture_path):
     return fixture, capture, provenance
 
 
-def register(core_path, api_path=None, *, repository):
-    """목록·해시 명세와 원본을 함께 갱신한다. 중복 등록은 검증 후 같은 경로를 반환한다."""
-    from govbiz_evaluation_contracts.execution_spec import build_release
-
-    repository = Path(repository).resolve()
-    core_raw = Path(core_path).read_bytes()
-    api_raw = None if api_path is None else Path(api_path).read_bytes()
-    fixture, capture, provenance = convert(core_raw, api_raw, fixture_path=repository / "backend/core-service/src/test/resources/support-program-evidence/official-sources.json")
-    dataset_id = "core-official-" + capture["fixtureSha256"][:24]
-    capture_id = (
-        "core-http-"
-        + rag.json_digest(
-            {
-                key: provenance[key]
-                for key in (
-                    "coreCaptureSha256",
-                    "apiCaptureSha256",
-                )
-            }
-        )[:24]
-    )
-    relative = Path("runs") / dataset_id
-    destination = repository / EVIDENCE / relative
-    run_dir = destination / capture_id
-    receipt_path = run_dir / "provenance.json"
-    paths = {
-        "catalog": source_path("backend/ops-service/apps/evaluations/capture_catalog.json", repository),
-        "release": source_path("backend/ops-service/apps/evaluations/execution_release.json", repository),
-    }
-    lock = paths["catalog"].parent / ".core-rag-registration.lock"
-    with lock.open("x"):
-        try:
-            originals = {key: path.read_bytes() for key, path in paths.items()}
-            release = build_release(repository)
-            rag.require(
-                json.loads(originals["release"]) == release,
-                "Execution release is stale; verify it before registration",
-            )
-            rag.require(
-                all(
-                    rag.digest(source_path(name).read_bytes()) == expected
-                    for name, expected in release["rag_evaluation"]["files"].items()
-                ),
-                "Import evaluator differs from the deployment checkout",
-            )
-            catalog = json.loads(originals["catalog"])
-            expected = {
-                "core-capture.json": core_raw,
-                "capture.json": encode(capture),
-                "provenance.json": encode(provenance),
-            }
-            if api_raw is not None:
-                expected["api-capture.json"] = api_raw
-            entry = next((item for item in catalog if item["id"] == dataset_id), None)
-            if entry:
-                rag.require(
-                    (destination / "fixture.json").read_bytes() == encode(fixture),
-                    "Registered fixture differs",
-                )
-                if any(item["id"] == capture_id for item in entry["captures"]):
-                    rag.require(
-                        entry.get("replay_only") is True,
-                        "Core capture must remain replay-only",
-                    )
-                    rag.require(
-                        all(
-                            (run_dir / name).read_bytes() == raw
-                            for name, raw in expected.items()
-                        ),
-                        "Registered source or derived capture changed",
-                    )
-                    return receipt_path
-            created_dataset = not destination.exists()
-            run_dir.mkdir(parents=True, exist_ok=False)
-            try:
-                for name, raw in expected.items():
-                    (run_dir / name).write_bytes(raw)
-                if created_dataset:
-                    (destination / "fixture.json").write_bytes(encode(fixture))
-                rag.require(
-                    (destination / "fixture.json").read_bytes() == encode(fixture),
-                    "Existing fixture differs",
-                )
-                report = rag.evaluate(
-                    destination / "fixture.json", run_dir / "capture.json"
-                )
-                (run_dir / "report.json").write_bytes(encode(report))
-                if entry is None:
-                    entry = {
-                        "id": dataset_id,
-                        "label": "Core HTTP · 공식 공고 H01~H06 · 저장 기록 · 원문당 1청크",
-                        "evaluation_scope": rag.SCOPE,
-                        "replay_only": True,
-                        "fixture": (relative / "fixture.json").as_posix(),
-                        "fixture_sha256": capture["fixtureSha256"],
-                        "case_ids": [case["id"] for case in fixture["cases"]],
-                        "captures": [],
-                    }
-                    catalog.append(entry)
-                label = (
-                    "Core HTTP 무료 대역 · 실제 모델 품질 아님"
-                    if api_raw is None
-                    else f"Core HTTP 저장 응답 · {capture['execution']['model']} · {provenance['recordedStartedAt'][:10]} · 새 호출 없음"
-                )
-                entry["captures"].append(
-                    {
-                        "id": capture_id,
-                        "label": label,
-                        "path": (relative / capture_id / "capture.json").as_posix(),
-                    }
-                )
-                paths["catalog"].write_bytes(encode(catalog))
-                paths["release"].write_bytes(encode(build_release(repository)))
-            except BaseException:
-                for key, raw in originals.items():
-                    paths[key].write_bytes(raw)
-                shutil.rmtree(destination if created_dataset else run_dir)
-                raise
-            return receipt_path
-        finally:
-            lock.unlink()
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--core-capture", type=Path, required=True)
@@ -382,27 +256,16 @@ def main():
         type=Path,
         help="실제 모델 실행의 API 기록. 무료 HTTP 대역에는 지정하지 않음",
     )
-    parser.add_argument(
-        "--register",
-        action="store_true",
-        help="검증 후 저장소의 Ops 재평가 목록에 등록",
-    )
-    parser.add_argument("--repository", type=Path, help="등록할 원본 저장소")
     parser.add_argument("--fixture", type=Path, help="검증할 Core HTML fixture")
     args = parser.parse_args()
-    if args.register and args.repository is None:
-        parser.error("--register requires --repository")
-    if not args.register and args.fixture is None:
+    if args.fixture is None:
         parser.error("--fixture is required for verification")
-    if args.register:
-        print(register(args.core_capture, args.api_capture, repository=args.repository))
-    else:
-        _, _, provenance = convert(
-            args.core_capture.read_bytes(),
-            None if args.api_capture is None else args.api_capture.read_bytes(),
-            fixture_path=args.fixture,
-        )
-        print(encode(provenance).decode())
+    _, _, provenance = convert(
+        args.core_capture.read_bytes(),
+        None if args.api_capture is None else args.api_capture.read_bytes(),
+        fixture_path=args.fixture,
+    )
+    print(encode(provenance).decode())
 
 
 if __name__ == "__main__":

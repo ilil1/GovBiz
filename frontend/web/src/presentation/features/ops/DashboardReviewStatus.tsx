@@ -62,7 +62,6 @@ export function DashboardReviewStatus({ runId, onExpired }: { runId: string; onE
           <p className="mt-2 text-xs leading-5 text-ink-muted">미검토 {review.cases.unreviewed}건{review.cases.stale > 0 && ` · 자료 변경으로 재검토 ${review.cases.stale}건`}. 보류는 검토 기록이 있으나 판단을 마치지 않은 사례입니다.</p>
           {previousServerPolicy && <p role="alert" className="mt-2 text-xs leading-5 text-amber-800">이전 평가 서버를 사용 중입니다. 최신 서버로 업데이트한 뒤 확인해 주세요.</p>}
           {(referenceReviewRequired || review.approval !== 'not_required') && <p className="mt-3 text-xs leading-5 text-ink">{referenceReviewRequired && `참조 자료 ${review.reference_approved ? '승인 완료' : '승인 필요'}`}{referenceReviewRequired && review.approval !== 'not_required' && ' · '}{review.approval !== 'not_required' && `답변 전체 ${review.approval === 'approved' ? '승인 완료' : '승인 필요'}`}</p>}
-          {review.approval === 'not_required' && <p className="mt-1 text-xs leading-5 text-ink-muted">RAG은 검색·답변·인용을 모두 적합으로 검토해야 사례 적합으로 셉니다.</p>}
           <Link className={link} to={details}>{reviewed < review.cases.total || review.cases.deferred || review.cases.unsuitable || referenceReviewRequired && !review.reference_approved || review.approval === 'pending' ? '검토 이어가기 →' : '검토 기록 보기 →'}</Link>
         </article>
         <article className={card}>

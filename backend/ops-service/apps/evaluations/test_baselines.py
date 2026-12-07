@@ -16,6 +16,8 @@ from .services import RequestConflict, ResultsUnavailable, submit_run
 from .test_reviews import ReviewFixture
 
 
+# 과거 자료를 이용해 기준 선택·동시성 계약을 독립적으로 검증한다.
+@patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
 class BaselineTests(ReviewFixture, TransactionTestCase):
     def threaded(self, action):
         close_old_connections()

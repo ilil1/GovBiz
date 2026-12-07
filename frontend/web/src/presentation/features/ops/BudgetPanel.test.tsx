@@ -286,7 +286,7 @@ describe('관리자 예산 장부', () => {
     expect(guide.getByText(/금액 한도는 아닙니다/)).toBeTruthy()
     expect(screen.getByText('아직 사용 한도를 설정하지 않았습니다.')).toBeTruthy()
     expect(screen.getByText('이전 평가의 사용량을 확인해 주세요')).toBeTruthy()
-    expect(screen.getByText(/검색·RAG 평가와 정기 평가에 필요한 입력 한도를 설정할 수 없습니다/)).toBeTruthy()
+    expect(screen.getByText(/정기 평가에 필요한 입력 한도를 설정할 수 없습니다/)).toBeTruthy()
     expect(screen.getByText(/필요한 정보가 없으면 자동으로 반영할 수 없습니다/)).toBeTruthy()
     expect(guide.getByText('아직 사용 한도를 설정하지 않았습니다.')).toBeTruthy()
     const setLimits = guide.getByRole('button', { name: '전체 한도 설정하기' })

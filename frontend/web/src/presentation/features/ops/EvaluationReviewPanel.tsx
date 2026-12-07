@@ -4,7 +4,6 @@ import type { CaseReviewDecision, EvaluationReview } from '../../../data/ops/ops
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { QualityResultPanel } from './QualityReviewPanel'
 import { EvaluationReviewProgress } from './EvaluationReviewProgress'
-import { EvaluationHelp } from './EvaluationHelp'
 import { MonitoringHelp } from './MonitoringHelp'
 
 type ReviewPanel = 'answers' | 'overall'
@@ -302,7 +301,7 @@ export function EvaluationReviewPanel({ runId, onExpired, onChanged }: { runId: 
           {!!data.reviews.length && <details><summary className="cursor-pointer text-sm font-semibold">검토 이력 · {data.reviews.length}건</summary><ol className="mt-3 grid gap-3">{data.reviews.map((review) => <li key={review.id} className="rounded-xl bg-white p-3 text-sm"><p className="font-semibold">{review.decision === 'APPROVED' ? '검토 승인' : '수정 필요'} · {review.reviewed_by} · {new Date(review.created_at).toLocaleString('ko-KR')}</p><p className="mt-2 whitespace-pre-wrap">{review.comment}</p></li>)}</ol></details>}
         </section>
         <section aria-label="다음 평가의 비교 기준" className="grid gap-3 rounded-xl border border-line p-4">
-          <EvaluationHelp label="비교 기준" title={<h4 className="text-base font-bold">다음 평가의 비교 기준</h4>}><p>이 결과를 같은 자료로 진행하는 다음 평가의 비교 기준으로 사용해요. 이미 접수한 평가는 바뀌지 않아요. 이 실행에 새 검토를 저장하면 기준 지정이 해제됩니다.</p></EvaluationHelp>
+          <MonitoringHelp label="비교 기준" title={<h4 className="text-base font-bold">다음 평가의 비교 기준</h4>}><p>이 결과를 같은 자료로 진행하는 다음 평가의 비교 기준으로 사용해요. 이미 접수한 평가는 바뀌지 않아요. 이 실행에 새 검토를 저장하면 기준 지정이 해제됩니다.</p></MonitoringHelp>
           {data.is_baseline ? <>
             <p className="text-sm">{loadFailed || conflict ? '비교 기준 상태를 다시 확인해 주세요.' : data.baseline_requires_review ? '비교 기준을 다시 확인해야 해요.' : '이 결과를 비교 기준으로 사용 중이에요.'}</p>
             <details className="group rounded-lg border border-line bg-white">

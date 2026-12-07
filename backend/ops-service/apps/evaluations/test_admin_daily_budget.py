@@ -85,7 +85,7 @@ class AdminDailyBudgetTests(AdminDailyFixture, TestCase):
         self.assertEqual(self.budget.allocated_calls, 0)
         session = self.client.get("/api/v1/ops/session").json()
         self.assertFalse(session["live_enabled"])
-        self.assertFalse(session["rag_live_enabled"])
+        self.assertNotIn("rag_live_enabled", session)
 
     def test_revision_detects_cli_aba_and_stale_disable(self):
         self.cli()

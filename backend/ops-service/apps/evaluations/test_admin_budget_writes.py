@@ -91,7 +91,7 @@ class AdminBudgetWriteTests(AdminBudgetFixture, TestCase):
         self.assertEqual(self.amounts(), (1, 100, 50))
         session = self.client.get("/api/v1/ops/session").json()
         self.assertFalse(session["live_enabled"])
-        self.assertFalse(session["rag_live_enabled"])
+        self.assertNotIn("rag_live_enabled", session)
         self.assertEqual(self.client.get(self.url + "/budget").json()["state"], "legacy_recorded")
         self.assertEqual(self.client.get("/api/v1/ops/budget/unaccounted-runs").json()["count"], 0)
 

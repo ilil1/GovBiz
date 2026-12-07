@@ -2,7 +2,7 @@
 // Real Vite and an isolated browser consume captured restore responses.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { getEvaluationCatalog, getOpsSession, listEvaluations, getEvaluation, getBudgetReservations, getRunBudget, getEvaluationReview, getEvaluationSchedules, getScheduleSettings, getLiveReadiness, getRagReviews, getRagMaterial } from '../../../frontend/web/src/data/ops/opsApi.ts'
+import { getEvaluationCatalog, getOpsSession, listEvaluations, getEvaluation, getBudgetReservations, getRunBudget, getEvaluationReview, getEvaluationSchedules, getScheduleSettings, getLiveReadiness } from '../../../frontend/web/src/data/ops/opsApi.ts'
 
 import { withRestoreProxy } from './ops_restore_proxy.mjs'
 import { checkRestoreBrowser } from './ops_restore_browser.mjs'
@@ -16,7 +16,6 @@ try {
     const session = await getOpsSession()
     assert.ok(session.user)
     assert.equal(session.live_enabled, false)
-    assert.equal(session.rag_live_enabled, false)
     stage = 'CATALOG'
     const catalog = await getEvaluationCatalog()
     assert.ok(catalog.datasets.length > 0)
@@ -25,7 +24,6 @@ try {
     const scheduleSettings = await getScheduleSettings()
     assert.equal(scheduleSettings.enabled, false)
     assert.equal(scheduleSettings.live_enabled, false)
-    assert.equal(scheduleSettings.rag_live_enabled, false)
     const selected = catalog.datasets.find((item) => item.live_config && item.execution_profiles.live)
     if (selected) {
       const readiness = await getLiveReadiness(selected.id, selected.execution_profiles.live, undefined, selected.live_config.model)
@@ -60,10 +58,7 @@ try {
       assert.equal((await getRunBudget(id)).state, 'not_applicable')
       stage = 'REVIEW'
       if (detail.evaluation_scope === 'fixed-answer-context-only') await getEvaluationReview(id)
-      if (detail.evaluation_scope === 'source-chunks-retrieval-answer') {
-        const review = await getRagReviews(id)
-        assert.deepEqual(await getRagMaterial(id), review.material)
-      }
+
     }
     stage = 'BROWSER_INPUT'
     const browser = await checkRestoreBrowser(origin, responses, expected, reports, (value) => { stage = 'BROWSER_' + value })

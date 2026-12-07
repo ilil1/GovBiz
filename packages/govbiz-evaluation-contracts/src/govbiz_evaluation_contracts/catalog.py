@@ -35,12 +35,14 @@ def evaluation_context(*, snapshot_reader, vector_reader):
         _snapshot_reader.reset(token)
 
 
+
 @contextmanager
 def managed_snapshot_context(snapshot):
     """실행기는 DB 없이 해당 실행에 고정한 자료만 조회한다. 전역 목록을 변경하지 않는다."""
     from .managed_materials import validate_snapshot
 
-    token = _managed_snapshot.set(validate_snapshot(snapshot))
+    snapshot = validate_snapshot(snapshot)
+    token = _managed_snapshot.set(snapshot)
     try:
         yield
     finally:
@@ -116,32 +118,7 @@ def live_config(dataset_id, *, model=None, document_vectors=None):
         raise ValueError("서버에서 허용한 평가 모델을 선택하세요.")
     dataset = get_dataset(dataset_id)
     if evaluation_scope(dataset_id) == RAG_SCOPE:
-        from .execution_spec import read_release
-
-        plan = read_release(dataset_id)["datasets"][dataset_id].get("live_plan")
-        if plan is None:
-            return None
-        from .vector_cache import apply_plan
-        from .vector_cache import selection as vector_selection
-
-        plan = apply_plan(
-            plan,
-            vector_selection(plan["document_vector_keys"])
-            if document_vectors is None
-            else document_vectors,
-        )
-        return {
-            **plan["live_config"],
-            "model": model,
-            "fixture_sha256": dataset["fixture_sha256"],
-            "source_mode": "fixed-source-and-chunks",
-            "max_total_input_tokens": sum(
-                item["max_input_tokens"] for item in plan["model_operations"]
-            ),
-            "max_total_output_tokens": sum(
-                item["max_output_tokens"] for item in plan["model_operations"]
-            ),
-        }
+        raise ValueError("Retired evaluation scope")
     return {
         "model": model,
         "fixture_sha256": dataset["fixture_sha256"],
@@ -259,11 +236,11 @@ def validate_reference_config(dataset_id, capture_id, config):
         raise ValueError("RAG 기준의 합격 판정 근거가 필요합니다.")
 
 
-def public_datasets(*, managed_items=()):
+def public_datasets(*, managed_items=(), include_builtins=True):
     from .execution_spec import digest, profile, read_release
 
     result = []
-    for item in [*DATASETS.values(), *managed_items]:
+    for item in [*(DATASETS.values() if include_builtins else ()), *managed_items]:
         release = read_release(item["id"])
         config = live_config(item["id"])
         options = [{**config, "model": model} for model in allowed_models()] if config else []

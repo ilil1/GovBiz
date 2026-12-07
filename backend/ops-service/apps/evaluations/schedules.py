@@ -25,7 +25,13 @@ from .models import (
 )
 from .reviews import baseline_choices
 from .schedule_settings import effective_enabled, enabled, lock_settings
-from .services import PENDING_SYNC, RequestConflict, submit_run
+from .services import (
+    PENDING_SYNC,
+    RagEvaluationRetired,
+    RequestConflict,
+    require_new_dataset,
+    submit_run,
+)
 
 SEOUL = ZoneInfo("Asia/Seoul")
 
@@ -37,10 +43,11 @@ class ScheduleBlocked(Exception):
 
 
 def require_enabled(dataset_id, *, locked_policy=None):
+    if evaluation_scope(dataset_id) == RAG_SCOPE:
+        raise ScheduleBlocked("RAG_EVALUATION_RETIRED")
     if (
         not (effective_enabled(locked_policy) if locked_policy is not None else enabled())
         or not settings.LLMOPS_LIVE_ENABLED
-        or (evaluation_scope(dataset_id) == RAG_SCOPE and not settings.LLMOPS_RAG_LIVE_ENABLED)
     ):
         raise ScheduleBlocked("SCHEDULE_DISABLED")
 
@@ -107,6 +114,7 @@ def create_schedule(user, *, request_id, daily_at, starts_on, ends_on, reason, *
     existing = EvaluationSchedule.objects.filter(pk=request_id).first()
     if existing:
         return retry(existing)
+    require_new_dataset(request["dataset_id"])
     today = timezone.now().astimezone(SEOUL).date()
     if (
         not user.is_active
@@ -288,7 +296,9 @@ def dispatch_due_schedules():
             RequestConflict,
             ValueError,
         ) as error:
-            if isinstance(error, (ScheduleBlocked, AdmissionUnavailable)):
+            if isinstance(error, RagEvaluationRetired):
+                code = "RAG_EVALUATION_RETIRED"
+            elif isinstance(error, (ScheduleBlocked, AdmissionUnavailable)):
                 code = error.code
             elif isinstance(error, BudgetUnavailable):
                 code = "LIVE_BUDGET_UNAVAILABLE"

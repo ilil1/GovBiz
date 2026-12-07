@@ -36,8 +36,9 @@ def read_recovery_inputs(
         marker = json.loads(request_raw)
         manifest_raw = result_bytes("evaluation/manifest.json")
         manifest = json.loads(manifest_raw)
-        rag = evaluation_scope(marker["dataset_id"]) == RAG_SCOPE
-        evaluator = read_release()["rag_evaluation" if rag else "evaluation"]
+        if evaluation_scope(marker["dataset_id"]) == RAG_SCOPE:
+            raise ValueError("Retired evaluation scope")
+        evaluator = read_release()["evaluation"]
         spec = marker.get("execution_spec")
         if reassessment:
             # A new evaluation of a stored response is not a same-version recovery.
@@ -48,8 +49,7 @@ def read_recovery_inputs(
                 spec.get("evaluation", {}).get("version") if isinstance(spec, dict) else None
             )
             if (
-                rag
-                or marker.get("execution_mode") != "live"
+                marker.get("execution_mode") != "live"
                 or not isinstance(spec, dict)
                 or spec.get("schema_version") != 2
                 or spec.get("evaluation_scope") != "fixed-answer-context-only"
@@ -96,14 +96,6 @@ def read_recovery_inputs(
         mode = marker.get("execution_mode", "replay")
         if mode not in {"replay", "live", "recovery"}:
             raise ValueError("Invalid source mode")
-        if rag and (
-            not spec
-            or spec["evaluation_scope"] != RAG_SCOPE
-            or (mode != "live" and marker.get("live_config"))
-            or manifest.get("scope") != RAG_SCOPE
-            or manifest.get("stage") not in {"report", "publish", "completed"}
-        ):
-            raise ValueError("RAG recovery requires validated replay inputs")
         reference_config = marker.get("reference_config", {})
         validate_reference_config(dataset["id"], marker["reference_capture_id"], reference_config)
         inputs = {
@@ -139,16 +131,6 @@ def read_recovery_inputs(
                 continue
             capture = json.loads(raw)
             case_ids = [case["caseId"] for case in capture["cases"]]
-            if rag:
-                if (
-                    capture.get("scope") != RAG_SCOPE
-                    or capture.get("schemaVersion")
-                    not in {"support-program-rag-capture-v1", "support-program-rag-capture-v2"}
-                    or capture["fixtureSha256"] != dataset["fixture_sha256"]
-                    or case_ids != dataset["case_ids"]
-                ):
-                    raise ValueError("RAG replay recovery source differs")
-                continue
             if (
                 capture["completed"] is not True
                 or capture["fixtureSha256"] != dataset["fixture_sha256"]
@@ -171,24 +153,7 @@ def read_recovery_inputs(
             for name in inputs
         ):
             raise ValueError("Recovery snapshot differs from dispatch")
-        if rag and mode == "live":
-            from .rag_replay import validate_live_capture
-
-            capture = json.loads(inputs["capture"])
-            validated = validate_live_capture(
-                capture,
-                json.loads(result_bytes("capture/usage-summary.json")),
-                spec,
-                marker["execution_spec_sha256"],
-            )
-            if not validated["completed"]:
-                raise ValueError("RAG recovery requires complete responses")
-            config["recorded_execution"] = capture["execution"]
-        elif rag and mode == "recovery" and marker["recovery_config"].get("recorded_execution"):
-            config["recorded_execution"] = marker["recovery_config"]["recorded_execution"]
-            if json.loads(inputs["capture"])["execution"] != config["recorded_execution"]:
-                raise ValueError("Recovered RAG generation changed")
-        if mode == "live" and not rag:
+        if mode == "live":
             capture = json.loads(inputs["capture"])
             approved = marker["live_config"]
             if reassessment:

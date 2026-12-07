@@ -1354,7 +1354,7 @@ Web 소스는 리베이스 전후 동일하므로 이미 통과한 69건을 반�
 통과했고 확인 시점 LLMOps는 실행 중이다. 리베이스한 변경 SHA의 전체 CI·개인 환경 배포는 별도 대기다.
 
 다음은 **등록 자료의 사람 검토·RAG 품질 정책 → 승인 자료·예산의 실제 모델 기준 → 실제 모델 RAG live·정기 실행 연결**이다.
-실행 절차와 한계는 [등록 Core 캡처 안내](../pipelines/evals/support_program_evidence/datasets/README.md#등록된-core-캡처의-ops-재평가)를 따른다.
+현재 Ops 재평가 경로는 제거됐으며, [Core 캡처와 Ops 평가 범위](../pipelines/evals/support_program_evidence/datasets/README.md#core-캡처와-ops-평가-범위)를 참고한다.
 
 ### 이전 구현 — skn-118 RAG 검토 자료 조회·점수 연결 대상 수정
 
@@ -1435,7 +1435,7 @@ v2는 검색/답변/trace 각 1건·실패 0건을 보존했다. 두 재평가�
 
 현재 변경의 실제 관리자→Prefect→artifact→sync 전체 CI와 개인 PC 반영은 아직 검증 대기다.
 기준 `1c5f1ae`의 GovBiz·Ops·Catalog·Infra CI는 성공했고, 확인 시점 LLMOps CI는 실행 중이다.
-등록 방법과 배포 대상을 [Core 캡처의 Ops 저장 재평가 등록](../pipelines/evals/support_program_evidence/datasets/README.md#core-캡처의-ops-저장-재평가-등록)에 기록했다.
+당시 등록 경로는 이후 제거됐다. 현재 범위는 [Core 캡처와 Ops 평가 범위](../pipelines/evals/support_program_evidence/datasets/README.md#core-캡처와-ops-평가-범위)를 참고한다.
 다음은 **이번 연결의 필수 CI 확인 → RAG 사람 검토 계약·품질 정책 → 승인 자료·예산의 실제 모델 기준 확보**다.
 `integration-stub-replay`·미검토·기준 지정 불가 상태를 유지하고 유료 RAG live·정기 실행을 활성화하지 않는다.
 

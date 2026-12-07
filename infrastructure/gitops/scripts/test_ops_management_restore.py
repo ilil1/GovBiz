@@ -60,14 +60,12 @@ class ManagementTests(unittest.TestCase):
                 "revision": 0,
                 "source": "environment",
                 "live_enabled": False,
-                "rag_live_enabled": False,
                 "changes": [],
             },
             "/api/v1/ops/session": {
                 "user": {"id": "core:1", "username": self.principal["email"]},
                 "csrf_token": "live-test-csrf",
                 "live_enabled": False,
-                "rag_live_enabled": False,
             },
             "/api/v1/ops/evaluation-catalog": {"datasets": [{"id": "test"}]},
             "/api/v1/ops/budget/reservations?page=1": {
@@ -161,7 +159,7 @@ class ManagementTests(unittest.TestCase):
     ):
         route = "/api/v1/ops/schedules/settings"
         original = copy.deepcopy(self.routes[route])
-        for key in ("enabled", "live_enabled", "rag_live_enabled"):
+        for key in ("enabled", "live_enabled"):
             for value in (True, None, 0, "false"):
                 self.routes[route] = {**original, key: value}
                 with (
@@ -225,106 +223,6 @@ class ManagementTests(unittest.TestCase):
         for defect in ("unavailable", "member"):
 
             def broken(path, token=None, defect=defect):
-                if path == route:
-                    if defect == "unavailable" and token == "admin-token":
-                        return 503, {}, b"{}"
-                    if defect == "member" and token == "member-token":
-                        token = "admin-token"
-                return self.response(path, token)
-
-            with self.subTest(defect=defect), self.assertRaises(ValueError):
-                self.verify(broken)
-
-    def rag_review(self):
-        row = self.rows[0]
-        route = "/api/v1/ops/evaluations/" + row["id"]
-        row["evaluation_scope"] = "source-chunks-retrieval-answer"
-        row["execution_spec"] = {
-            **row["execution_spec"],
-            "candidate_sha256": "b" * 64,
-            "reference_sha256": "c" * 64,
-        }
-        row["execution_spec_sha256"] = digest(row["execution_spec"])
-        self.expected[row["id"]]["execution_spec_sha256"] = row["execution_spec_sha256"]
-        self.routes[route].update(row)
-        material = {
-            "evaluation_scope": row["evaluation_scope"],
-            "fixture_sha256": "a" * 64,
-            "candidate_capture_sha256": "b" * 64,
-            "reference_capture_sha256": "c" * 64,
-            "cases": [{"case_id": "test", "content": "복원된 원문"}],
-        }
-        material["material_sha256"] = digest(material)
-        review_route = route + "/rag-reviews"
-        self.routes[review_route] = {
-            "material": material,
-            "quality": {"status": "NOT_EVALUATED"},
-        }
-        self.routes[route + "/rag-material"] = copy.deepcopy(material)
-        return review_route
-
-    def test_rag_reads_pinned_material_and_rejects_unauthorized_access_without_approval(
-        self,
-    ):
-        route = self.rag_review()
-        result = self.verify()
-        self.assertNotIn(
-            route.removesuffix("/rag-reviews") + "/review", result["responses"]
-        )
-        material_route = route.removesuffix("/rag-reviews") + "/rag-material"
-        for path in (route, material_route):
-            self.assertIn(path, result["responses"])
-            for token in (None, "member-token", "invalid-fixture", "admin-token"):
-                self.assertIn((path, token), self.calls)
-        self.assertEqual(
-            result["responses"][material_route], self.routes[route]["material"]
-        )
-
-    def test_report_material_cannot_differ_from_review_material(self):
-        route = self.rag_review().removesuffix("/rag-reviews") + "/rag-material"
-        self.routes[route]["cases"][0]["content"] = "다른 원문"
-        with self.assertRaisesRegex(ValueError, "RAG report material"):
-            self.verify()
-
-    def test_rag_http_200_cannot_hide_missing_changed_or_wrong_material(self):
-        route = self.rag_review()
-        original = copy.deepcopy(self.routes[route]["material"])
-        for key, value in (
-            ("evaluation_scope", "fixed-answer-context-only"),
-            ("fixture_sha256", "d" * 64),
-            ("candidate_capture_sha256", "d" * 64),
-            ("reference_capture_sha256", "d" * 64),
-            ("cases", [{"case_id": "other", "content": "복원된 원문"}]),
-            ("cases", []),
-            ("cases", [{"case_id": "test", "content": "변조된 원문"}]),
-            ("material_sha256", "d" * 64),
-            (None, None),
-        ):
-            material = {**original, key: value} if key else None
-            if key and key not in {"material_sha256", "cases"}:
-                # A self-consistent digest must not hide different pinned inputs.
-                material["material_sha256"] = digest(
-                    {k: v for k, v in material.items() if k != "material_sha256"}
-                )
-            self.routes[route]["material"] = material
-            with (
-                self.subTest(key=key, value=value),
-                self.assertRaisesRegex(ValueError, "RAG review material"),
-            ):
-                self.verify()
-
-    def test_rag_material_http_failure_or_member_bypass_cannot_pass(self):
-        review_route = self.rag_review()
-        for route, defect in (
-            (path, defect)
-            for path in (
-                review_route,
-                review_route.removesuffix("/rag-reviews") + "/rag-material",
-            )
-            for defect in ("unavailable", "member")
-        ):
-
-            def broken(path, token=None, defect=defect, route=route):
                 if path == route:
                     if defect == "unavailable" and token == "admin-token":
                         return 503, {}, b"{}"

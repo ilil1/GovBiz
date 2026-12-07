@@ -5,7 +5,7 @@ from hashlib import sha256
 
 from django.db import IntegrityError, transaction
 
-from .managed_materials import build_snapshot, validate_content
+from .managed_materials import RAG_SCOPE, build_snapshot, validate_content
 from .models import EvaluationDataset, EvaluationDatasetChange, EvaluationDatasetRevision
 
 
@@ -27,6 +27,7 @@ def dataset_data(dataset):
                 "number": revision.number,
                 "created_at": revision.created_at.isoformat(),
                 "label": revision.snapshot["catalog"]["label"],
+                "evaluation_scope": revision.snapshot["fixture"]["scope"],
             }
             for revision in dataset.revisions.all()
         ],
@@ -71,6 +72,8 @@ def change_dataset(
     if previous is not None:
         return previous
     prepared = validate_content(content, publish=False) if action in {"CREATE", "UPDATE"} else None
+    if prepared and prepared.get("evaluation_scope") == RAG_SCOPE:
+        raise ValueError("고정 원문의 근거 검색과 답변 평가는 더 이상 지원하지 않습니다.")
     try:
         with transaction.atomic():
             if action == "CREATE":
@@ -90,8 +93,14 @@ def change_dataset(
                 if dataset.archived and action != "ARCHIVE":
                     raise ValueError("보관된 평가 자료는 복원한 뒤 수정하거나 게시하세요.")
                 if action == "UPDATE":
+                    if dataset.draft.get("evaluation_scope") == RAG_SCOPE:
+                        raise ValueError("기존 고정 원문 검색 평가 자료는 수정할 수 없습니다.")
                     dataset.draft = prepared
                 elif action == "PUBLISH":
+                    if dataset.draft.get("evaluation_scope") == RAG_SCOPE:
+                        raise ValueError(
+                            "고정 원문의 근거 검색과 답변 평가는 더 이상 지원하지 않습니다."
+                        )
                     number = (dataset.revisions.values_list("number", flat=True).first() or 0) + 1
                     identifier = f"managed-{dataset.pk.hex}-v{number}"
                     snapshot = build_snapshot(dataset.draft, identifier)

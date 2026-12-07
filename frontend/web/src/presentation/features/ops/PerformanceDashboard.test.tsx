@@ -13,9 +13,9 @@ const point = (id: string, measuredAt: string, value: number): PerformancePoint 
   run_id: id, source_run_id: null, mode: 'live', measured_at: measuredAt, evaluated_at: measuredAt,
   prompt_sha256: 'a'.repeat(64),
   generation_config_sha256: 'f'.repeat(64),
-  values: { status: value, citation: 0, retrieval: null, latency: 1234, input_tokens: null, output_tokens: null },
-  samples: { status: 6, citation: 2, retrieval: null, latency: null, input_tokens: null, output_tokens: null },
-  coverage: { status: 'same-status-cases', citation: 'same-citation-cases', retrieval: null, latency: null, input_tokens: null, output_tokens: null },
+  values: { status: value, citation: 0, latency: 1234, input_tokens: null, output_tokens: null },
+  samples: { status: 6, citation: 2, latency: null, input_tokens: null, output_tokens: null },
+  coverage: { status: 'same-status-cases', citation: 'same-citation-cases', latency: null, input_tokens: null, output_tokens: null },
 })
 const old = point('10000000-0000-4000-8000-000000000001', '2026-08-01T02:00:00Z', 1)
 const latest = point('10000000-0000-4000-8000-000000000002', '2026-10-07T02:00:00Z', 0.5)
@@ -27,7 +27,7 @@ const data = (): Dashboard => ({
   excluded: { replay: 1, incomplete: 0, unverifiable: 0, duplicate: 0 },
   series: [{ id: 'answer-series', dataset_id: 'answer', dataset_label: '공식 공고 답변 6건',
     model: 'current-model', scope: 'fixed-answer-context-only', fixture_sha256: 'b'.repeat(64),
-    evaluator_version: 'c'.repeat(64), case_ids: ['H01', 'H02', 'H03', 'H04', 'H05', 'H06'], retrieval_k: null,
+    evaluator_version: 'c'.repeat(64), case_ids: ['H01', 'H02', 'H03', 'H04', 'H05', 'H06'],
     points: [old, latest],
   }],
 })
@@ -45,11 +45,10 @@ describe('성능 대시보드', () => {
     const inventory = within(await screen.findByRole('region', { name: '집계 기준' }))
     fireEvent.click(inventory.getByText('통계에 포함하는 기준'))
     expect(inventory.getByText('성능 변화 비교 기준')).toBeTruthy()
-    expect(inventory.getByText(/준비된 근거로 답변만 평가하는지, 근거 검색까지 포함하는지/)).toBeTruthy()
-    expect(inventory.getByText(/질문별로 근거를 검색할 때 가져오도록 설정한 결과 수/)).toBeTruthy()
+    expect(inventory.getByText(/같은 방식으로 답변을 평가했는지/)).toBeTruthy()
     expect(inventory.getByText(/이전 80%, 이번 90%라면 10%p 상승/)).toBeTruthy()
     expect(inventory.getByText(/직전 결과에 같은 지표의 값이 있고 실제로 측정된 사례도 같을 때만/)).toBeTruthy()
-    expect(inventory.getByText(/검색 재현율은 0%가 아니라 미측정/)).toBeTruthy()
+    expect(inventory.getByText(/측정하지 않은 지표는 0점으로 취급하지 않습니다/)).toBeTruthy()
   })
 
   it.each([
@@ -83,7 +82,6 @@ describe('성능 대시보드', () => {
     for (const [label, description] of [
       ['답변 상태 일치율', /답변 내용이 사실에 맞는지까지 평가하지는 않습니다/],
       ['근거 인용 재현율', /필요한 근거를 모두 인용했다는 뜻/],
-      ['근거 검색 재현율', /미측정은 0%가 아닙니다/],
     ] as const) {
       const card = within(cards).getByRole('heading', { name: label }).closest('article')!
       const help = within(card).getByRole('button', { name: `${label} 도움말` })
@@ -137,11 +135,10 @@ describe('성능 대시보드', () => {
     expect(range.getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('RAG 답변 지연을 초 단위와 측정 표본으로 표시하고 과거 미측정 사유를 안내한다', async () => {
+  it('답변 지연을 초 단위와 측정 표본으로 표시하고 과거 미측정 사유를 안내한다', async () => {
     const payload = data()
-    payload.series[0].scope = 'source-chunks-retrieval-answer'
     payload.series[0].points = [{ ...latest, samples: { ...latest.samples, latency: 4 } }]
-    payload.series.push({ ...payload.series[0], id: 'legacy-rag', dataset_label: '시간 기록 없는 과거 평가',
+    payload.series.push({ ...payload.series[0], id: 'legacy-latency', dataset_label: '시간 기록 없는 과거 평가',
       points: [{ ...old, values: { ...old.values, latency: null } }] })
     vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
     mount()
@@ -150,8 +147,8 @@ describe('성능 대시보드', () => {
     expect(within(card).getByText('1.23')).toBeTruthy()
     expect(within(card).getByText('4개 답변 측정 / 전체 6개')).toBeTruthy()
     fireEvent.click(within(card).getByRole('button', { name: '평균 답변 지연 도움말' }))
-    expect(screen.getByText(/임베딩·검색을 제외한 답변 생성 단계/)).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('평가 자료 · 채점 버전'), { target: { value: 'legacy-rag' } })
+    expect(screen.getByText(/전체 API 응답 시간과 다릅니다/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('평가 자료 · 채점 버전'), { target: { value: 'legacy-latency' } })
     expect(within(card).getByText('미측정')).toBeTruthy()
     expect(within(card).getByText('이 평가에는 답변 생성 시간이 저장되지 않았습니다.')).toBeTruthy()
     expect(within(card).queryByText('0')).toBeNull()
@@ -237,7 +234,7 @@ describe('성능 대시보드', () => {
     expect(within(cards).getByText('이전 대비 −50%p')).toBeTruthy()
     expect(within(cards).getByText('0%')).toBeTruthy()
     expect(within(cards).getByText('2개 사례 측정 / 전체 6개')).toBeTruthy()
-    expect(within(cards).getByText('미측정')).toBeTruthy()
+    expect(within(cards).queryByText('근거 검색 재현율')).toBeNull()
     expect(screen.getByRole('link', { name: '최근 답변·검토 확인 →' }).getAttribute('href')).toBe(`/ops/evaluations/${latest.run_id}`)
     expect(screen.getByLabelText('검토 대상 실행').textContent).toBe(latest.run_id)
     expect(screen.getByRole('img').getAttribute('aria-label')).toContain('2회 중 2회 측정')
@@ -261,19 +258,18 @@ describe('성능 대시보드', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('다른 자료·채점 버전은 별도 선택하고 지표 없는 구간을 0으로 그리지 않는다', async () => {
+  it('다른 자료의 지표를 따로 표시하고 미측정은 0으로 그리지 않는다', async () => {
     const payload = data()
-    payload.series.push({ ...payload.series[0], id: 'rag-series', dataset_label: 'RAG 자료', scope: 'source-chunks-retrieval-answer',
-      points: [{ ...latest, values: { ...latest.values, retrieval: 0.75 }, samples: { ...latest.samples, retrieval: 2 } }] })
+    payload.series[0].points = payload.series[0].points.map((item) => ({ ...item, values: { ...item.values, status: null } }))
+    payload.series.push({ ...payload.series[0], id: 'other-series', dataset_label: '다른 자료',
+      points: [{ ...latest, values: { ...latest.values, status: 0.75 }, samples: { ...latest.samples, status: 2 } }] })
     vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
     mount()
     await screen.findByRole('region', { name: '최근 성능 지표' })
-    fireEvent.click(screen.getByRole('button', { name: '근거 검색 재현율' }))
     expect(screen.getByText('이 지표는 측정되지 않았습니다.')).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('평가 자료 · 채점 버전'), { target: { value: 'rag-series' } })
-    expect(screen.getByRole('img').getAttribute('aria-label')).toContain('근거 검색 재현율 추이, 1회')
+    fireEvent.change(screen.getByLabelText('평가 자료 · 채점 버전'), { target: { value: 'other-series' } })
+    expect(screen.getByRole('img').getAttribute('aria-label')).toContain('답변 상태 일치율 추이, 1회')
     expect(within(screen.getByRole('region', { name: '실측 이력' })).getByRole('table').textContent).toContain('75%')
-    expect(screen.getByLabelText('현재 경로').textContent).toContain('series=rag-series')
   })
 
   it('측정한 사례가 다르면 차이와 연결선을 표시하지 않는다', async () => {
@@ -304,22 +300,51 @@ describe('성능 대시보드', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('자료·사례·범위·채점 버전·검색 K 또는 기간이 다른 결과는 모델 비교에서 제외한다', async () => {
+  it('같은 자료의 조건 차이를 표시하고 다른 원문이나 기간의 결과는 제외한다', async () => {
     const payload = data()
     const original = payload.series[0]
     const variants = [
       { dataset_id: 'other-dataset' }, { fixture_sha256: 'd'.repeat(64) },
-      { case_ids: ['H01'] }, { scope: 'source-chunks-retrieval-answer' as const },
-      { evaluator_version: 'e'.repeat(64) }, { retrieval_k: [['H01', 3]] as [string, number][] },
+      { case_ids: ['H01'] },
+      { evaluator_version: 'e'.repeat(64) },
       { points: [old] },
     ]
     payload.series.push(...variants.map((variant, index) => ({ ...original, ...variant, id: `different-${index}`, model: `different-model-${index}` })))
     vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
     mount(vi.fn(), '/ops/dashboard?days=30')
     const comparison = within(await screen.findByRole('region', { name: '모델별 결과 비교' }))
-    expect(comparison.getAllByRole('row')).toHaveLength(2)
-    expect(comparison.getByText(/아직 같은 조건으로 측정한 다른 모델이 없습니다/)).toBeTruthy()
-    expect(comparison.queryByText(/different-model/)).toBeNull()
+    expect(comparison.getAllByRole('row')).toHaveLength(4)
+    expect(comparison.queryByText('different-model-0')).toBeNull()
+    expect(comparison.queryByText('different-model-1')).toBeNull()
+    expect(comparison.queryByText('different-model-4')).toBeNull()
+    for (const [index, reason] of [[2, '평가 사례 다름'], [3, '채점 버전 다름']] as const) {
+      const row = within(comparison.getByRole('rowheader', { name: new RegExp(`different-model-${index}`) }).closest('tr')!)
+      expect(row.getByText(reason)).toBeTruthy()
+      expect(row.getAllByText('평가 조건 달라 직접 비교 불가')).toHaveLength(2)
+      expect(row.queryByText(/기준 대비/)).toBeNull()
+    }
+  })
+
+  it('같은 모델의 조건별 결과를 모두 표시하고 선택한 결과만 기준으로 사용한다', async () => {
+    const payload = data()
+    const original = payload.series[0]
+    const olderComparable = point('10000000-0000-4000-8000-000000000003', '2026-10-06T02:30:00Z', 0.75)
+    const newerDifferent = point('10000000-0000-4000-8000-000000000004', '2026-10-07T02:30:00Z', 0.9)
+    payload.series.push(
+      { ...original, id: 'other-comparable', model: 'other-model', points: [olderComparable] },
+      { ...original, id: 'other-different', model: 'other-model', evaluator_version: 'd'.repeat(64), points: [newerDifferent] },
+      { ...original, id: 'selected-other-version', evaluator_version: 'd'.repeat(64), points: [newerDifferent] },
+    )
+    vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+    mount()
+    const comparison = within(await screen.findByRole('region', { name: '모델별 결과 비교' }))
+    expect(comparison.getAllByText('차이 기준')).toHaveLength(1)
+    expect(comparison.getAllByText('채점 버전 다름')).toHaveLength(2)
+    expect(comparison.getByText('기준 대비 +25%p')).toBeTruthy()
+    const links = comparison.getAllByRole('link', { name: /other-model .* 평가 상세/ })
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(expect.arrayContaining([
+      `/ops/evaluations/${olderComparable.run_id}`, `/ops/evaluations/${newerDifferent.run_id}`,
+    ]))
   })
 
   it('프롬프트 또는 지표별 표본이 다른 모델에는 직접 비교 차이를 표시하지 않는다', async () => {

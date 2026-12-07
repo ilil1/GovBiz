@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ScheduleSettingsPanel } from './ScheduleSettingsPanel'
 import type { ScheduleSettings, ScheduleSettingsInput } from '../../../data/ops/opsApi'
 
-const initial: ScheduleSettings = { enabled: false, revision: 0, source: 'environment', live_enabled: false, rag_live_enabled: false, changes: [] }
+const initial: ScheduleSettings = { enabled: false, revision: 0, source: 'environment', live_enabled: false, changes: [] }
 const session = { user: { id: 'core:81', username: '관리자' }, csrf_token: 'csrf-test', live_enabled: false }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const changeResult = (input: ScheduleSettingsInput) => {
@@ -30,7 +30,12 @@ const setup = (overrides: { get?: () => Promise<Response>; post?: (data: Schedul
   return fetch
 }
 const mount = (props = {}) => render(<ScheduleSettingsPanel owner="core:81" onSaved={vi.fn()} onExpired={vi.fn()} {...props} />)
+const openSettings = async () => {
+  const summary = await screen.findByText('정기 접수 설정 변경')
+  if (!(summary.parentElement as HTMLDetailsElement).open) fireEvent.click(summary)
+}
 const choose = async (enabled = true, reason = '검토된 정기 계획 접수 준비') => {
+  await openSettings()
   fireEvent.change(await screen.findByRole('combobox', { name: '변경할 정기 접수 상태' }), { target: { value: enabled ? 'enabled' : 'disabled' } })
   fireEvent.change(screen.getByRole('textbox', { name: '정기 접수 변경 사유' }), { target: { value: reason } })
 }
@@ -42,14 +47,18 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 describe('정기 접수 관리자 설정', () => {
   it('꺼진 상태에도 설정과 별도 유료 차단을 보여주며 선택·확인만으로 저장하지 않는다', async () => {
     const fetch = setup(); mount()
+    const summary = await screen.findByText('정기 접수 설정 변경')
+    expect((summary.parentElement as HTMLDetailsElement).open).toBe(false)
+    await openSettings()
     const state = await screen.findByRole('combobox', { name: '변경할 정기 접수 상태', description: /준비 중에는 비활성을 유지/ })
     expect((state as HTMLSelectElement).value).toBe('disabled')
     expect(screen.getByRole('textbox', { name: '정기 접수 변경 사유', description: /500자 이내/ })).toBeTruthy()
-    expect(screen.getByText(/실제 모델 API 호출을 허용하는 서버 설정/)).toBeTruthy()
-    expect(screen.getByText(/RAG 경로의 추가 서버 설정/)).toBeTruthy()
+    expect(screen.getByText('새 모델 평가')).toBeTruthy()
+    expect(screen.queryByText('고정 원문 RAG 평가')).toBeNull()
+    expect(screen.getByText(/실행기 가동이나 예산 충족이 확인되는 것은 아닙니다/)).toBeTruthy()
     expect(posts(fetch)).toHaveLength(0)
     await choose()
-    expect(screen.getAllByText('서버에서 차단됨')).toHaveLength(2)
+    expect(screen.getByText('서버에서 차단됨')).toBeTruthy()
     expect(screen.getByText(/서버 초기 설정/)).toBeTruthy()
     expect(screen.getByText(/아직 관리자가 저장한 변경 이력이 없습니다/)).toBeTruthy()
     expect(posts(fetch)).toHaveLength(0)
@@ -60,13 +69,26 @@ describe('정기 접수 관리자 설정', () => {
     expect(fetch.mock.calls.every(([url]) => url === '/api/v1/ops/schedules/settings')).toBe(true)
   })
 
-  it('현재 상태와 같거나 사유가 공백이면 확인 버튼을 막는다', async () => {
+  it('현재 상태와 같으면 확인 버튼을 막고 사유는 선택 입력이다', async () => {
     setup(); mount()
-    await screen.findByRole('combobox')
+    await openSettings(); await screen.findByRole('combobox')
     expect(screen.getByRole('button', { name: '정기 접수 변경 내용 확인' }).hasAttribute('disabled')).toBe(true)
     await choose(true, '   ')
-    expect(screen.getByRole('button', { name: '정기 접수 변경 내용 확인' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: '정기 접수 변경 내용 확인' }).hasAttribute('disabled')).toBe(false)
     expect(screen.getByRole('textbox').getAttribute('maxlength')).toBe('500')
+    expect(screen.getByRole('textbox').hasAttribute('required')).toBe(false)
+  })
+
+  it('사유 없이 상태를 변경하고 빈 사유가 포함된 이력을 다시 불러온다', async () => {
+    const fetch = setup(); const onSaved = vi.fn(); mount({ onSaved })
+    await choose(true, '   '); review()
+    expect(screen.getByText('변경 사유: 입력하지 않음')).toBeTruthy()
+    save()
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce())
+    expect(JSON.parse(posts(fetch)[0][1]?.body as string)).toMatchObject({ enabled: true, reason: '' })
+    await openSettings(); await screen.findByRole('combobox')
+    expect(screen.getByText(/버전 1 · 비활성 → 활성/)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('최종 확인 시 관리자 세션과 CSRF를 검사하고 접수 설정만 저장한다', async () => {
@@ -78,17 +100,17 @@ describe('정기 접수 관리자 설정', () => {
     expect(options?.headers).toEqual({ 'Content-Type': 'application/json', 'X-CSRFToken': 'csrf-test' })
     expect(JSON.parse(options?.body as string)).toEqual({ request_id: expect.any(String), expected_revision: 0, enabled: true, reason: '승인 계획의 접수 준비' })
     expect(posts(fetch)).toHaveLength(1)
-    await screen.findByRole('combobox')
+    await openSettings(); await screen.findByRole('combobox')
     expect(screen.getByText(/현재 정기 접수는 활성/)).toBeTruthy()
     expect(screen.getByText(/버전 1 · 비활성 → 활성/)).toBeTruthy()
-    expect(screen.getAllByText('서버에서 차단됨')).toHaveLength(2)
+    expect(screen.getByText('서버에서 차단됨')).toBeTruthy()
   })
 
   it('비활성 변경은 이미 접수된 실행을 취소하지 않는다고 확인받는다', async () => {
-    setup({ get: async () => json({ ...initial, enabled: true, live_enabled: true, rag_live_enabled: true }) }); mount()
+    setup({ get: async () => json({ ...initial, enabled: true, live_enabled: true }) }); mount()
     await choose(false, '정기 실행 점검'); review()
     expect(screen.getByText(/이미 접수되었거나 실행 중인 평가는 취소되지 않습니다/)).toBeTruthy()
-    expect(screen.getAllByText('서버에서 허용됨')).toHaveLength(2)
+    expect(screen.getByText('서버에서 허용됨')).toBeTruthy()
   })
 
   it('응답 유실 후 같은 UUID와 내용으로 재시도하고 외부 새로고침에도 보존한다', async () => {
@@ -98,6 +120,8 @@ describe('정기 접수 관리자 설정', () => {
     const view = mount({ onSaved, onExpired, refreshKey: 0 })
     await choose(); review(); save()
     await screen.findByText(/저장이 반영되었을 수 있습니다/)
+    fireEvent.click(screen.getByText('정기 접수 설정 변경'))
+    expect(screen.getByRole('button', { name: '같은 요청으로 저장 결과 재확인' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '변경 내용 다시 작성' }).hasAttribute('disabled')).toBe(true)
     view.rerender(<ScheduleSettingsPanel owner="core:81" onSaved={onSaved} onExpired={onExpired} refreshKey={1} />)
     fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 저장 결과 재확인' }))
@@ -114,7 +138,7 @@ describe('정기 접수 관리자 설정', () => {
     } })
     mount(); await choose(); review(); save()
     await screen.findByText(/설정이 다른 요청에 의해 변경되었습니다/)
-    await screen.findByRole('combobox')
+    await openSettings(); await screen.findByRole('combobox')
     expect(screen.queryByRole('button', { name: '확인한 정기 접수 설정 저장' })).toBeNull()
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
     expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('enabled')
@@ -147,7 +171,7 @@ describe('정기 접수 관리자 설정', () => {
     await screen.findByRole('alert')
     expect(screen.queryByRole('combobox')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '설정 새로고침' }))
-    await screen.findByRole('combobox')
+    await openSettings(); await screen.findByRole('combobox')
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -175,7 +199,7 @@ describe('정기 접수 관리자 설정', () => {
     const fetch = setup(); const onExpired = vi.fn(); const onSaved = vi.fn()
     const view = mount({ onExpired, onSaved }); await choose(); review()
     view.rerender(<ScheduleSettingsPanel owner="core:82" onExpired={onExpired} onSaved={onSaved} />)
-    await screen.findByRole('combobox')
+    await openSettings(); await screen.findByRole('combobox')
     expect(screen.queryByRole('button', { name: '확인한 정기 접수 설정 저장' })).toBeNull()
     expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('')
     expect(posts(fetch)).toHaveLength(0)
@@ -202,7 +226,7 @@ describe('정기 접수 관리자 설정', () => {
     const onSaved = vi.fn(); mount({ onSaved }); await choose(); review(); save()
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce())
     expect(await screen.findByText(/활성 변경을 확인했습니다. 현재 정기 접수는 비활성/)).toBeTruthy()
-    await screen.findByRole('combobox')
+    await openSettings(); await screen.findByRole('combobox')
     expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('disabled')
   })
 

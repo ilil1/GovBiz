@@ -180,18 +180,23 @@ def set_admission(nk, action, version):
     return result
 
 
-def free_evaluation(output, password, web_env, *, seed=False, rag_replay=False):
+def free_evaluation(output, password, web_env, *, nk=None, seed=False):
     env = {
         **web_env,
         "CORE_ADMIN_EMAIL": "admin@govbiz.local",
         "CORE_ADMIN_PASSWORD": password,
     }
+    if nk is not None:
+        env["LLMOPS_ISOLATED_LEGACY_TEST"] = "1"
+        env["LLMOPS_LEGACY_FIXTURE_COMMAND"] = json.dumps(
+            nk + ["exec", "-i", "deployment/ops-service", "-c", "ops-service", "--", "python", "-c"]
+        )
     execute(
         [
             sys.executable,
             REPOSITORY_ROOT / "infrastructure/llmops/ops_smoke.py",
+            "--legacy-contract",
             *(["--seed-dev-accounts"] if seed else []),
-            *(["--rag-replay"] if rag_replay else []),
             "--base-url",
             BASE,
             "--storage-transport",
@@ -204,12 +209,6 @@ def free_evaluation(output, password, web_env, *, seed=False, rag_replay=False):
     )
     result = json.loads(output.read_text())
     assert result["status"] == "COMPLETED" and result["model_api_calls"] == 0
-    if rag_replay:
-        assert result["case_count"] == 3 and result["comparison"] == "self-replay"
-        assert result["rag_replay"]["scope"] == "source-chunks-retrieval-answer"
-        assert result["rag_replay"]["measurement_kind"] == "synthetic-contract-check"
-        assert result["rag_replay"]["baseline_eligible"] is False
-        assert result["rag_replay"]["live_execution_performed"] is False
     return result
 
 
@@ -278,27 +277,6 @@ def verify_execution_record(nk, result):
     return record
 
 
-def rag_evaluation(nk, output, password, web_env):
-    result = free_evaluation(output, password, web_env, rag_replay=True)
-    evidence = {"evaluation": result}
-    evidence["kubernetes_database"] = verify_execution_record(nk, result)
-    evidence["request_flow_count"] = 1
-    evidence["report_sha256"] = smoke_ops_artifacts.read_completed_report(
-        password, result["request_id"]
-    )
-    return evidence
-
-
-def check_rag_preserved(nk, password, evidence):
-    assert (
-        database_record(nk, evidence["evaluation"]["request_id"])
-        == evidence["kubernetes_database"]
-    )
-    return smoke_ops_artifacts.check_access(
-        password, evidence["kubernetes_database"]["run"], evidence["report_sha256"]
-    )
-
-
 def verify(
     state,
     settings,
@@ -317,7 +295,6 @@ def verify(
     image_loaded = False
     password = secrets.token_urlsafe(32)
     report["evaluation_status"] = "FAIL"
-    report["rag_replay"] = {"status": "FAIL"}
     report["evaluation_phase"] = "compose_preflight"
     try:
         # Validate the actual merged configuration before starting any evaluation runner.
@@ -531,7 +508,7 @@ def verify(
                         time.sleep(1)
                 report["evaluation_phase"] = "authenticated_free_evaluation"
                 result = free_evaluation(
-                    state / "evaluation.json", password, web_env, seed=True
+                    state / "evaluation.json", password, web_env, nk=nk, seed=True
                 )
                 report["evaluation"] = result
                 report["evaluation_executed"] = True
@@ -543,11 +520,6 @@ def verify(
                 original_report = smoke_ops_artifacts.read_completed_report(
                     password, result["request_id"]
                 )
-                report["evaluation_phase"] = "authenticated_rag_replay"
-                rag_before = rag_evaluation(
-                    nk, state / "rag-evaluation.json", password, web_env
-                )
-                report["rag_replay"]["initial"] = rag_before
                 report["evaluation_phase"] = "kubernetes_browser_login"
                 report["browser_login"] = browser_login(
                     password,
@@ -558,16 +530,11 @@ def verify(
                         }
                         for item, report_hash in (
                             (result, original_report),
-                            (rag_before["evaluation"], rag_before["report_sha256"]),
                         )
                     },
                     web_env,
                 )
-                if (
-                    database_record(nk, result["request_id"]) != before
-                    or database_record(nk, rag_before["evaluation"]["request_id"])
-                    != rag_before["kubernetes_database"]
-                ):
+                if database_record(nk, result["request_id"]) != before:
                     raise ValueError("Browser verification changed evaluation records")
             finally:
                 web.terminate()
@@ -641,11 +608,6 @@ def verify(
                                 raise
                             time.sleep(1)
                     assert restored_report == original_report
-                    report["rag_replay"]["pod_restart"] = check_rag_preserved(
-                        nk,
-                        password,
-                        rag_before,
-                    )
                 smoke_ops_artifacts.verify(
                     nk,
                     compose,
@@ -683,17 +645,7 @@ def verify(
                 report["evaluation_phase"] = "evaluation_after_replacement"
                 with fork_web.forwards(nk):
                     fresh = free_evaluation(
-                        state / "replacement-evaluation.json", password, web_env
-                    )
-                    report["evaluation_phase"] = "rag_replay_after_replacement"
-                    rag_after = rag_evaluation(
-                        nk, state / "replacement-rag-evaluation.json", password, web_env
-                    )
-                    report["rag_replay"]["after_replacement"] = rag_after
-                    report["rag_replay"]["endpoint_replacement"] = check_rag_preserved(
-                        nk,
-                        password,
-                        rag_before,
+                        state / "replacement-evaluation.json", password, web_env, nk=nk
                     )
                 assert fresh["request_id"] not in {
                     result["request_id"],
@@ -707,32 +659,22 @@ def verify(
                 requests = [
                     result,
                     fresh,
-                    rag_before["evaluation"],
-                    rag_after["evaluation"],
                 ]
                 assert (
                     len({item["request_id"] for item in requests} | {recovered["id"]})
-                    == 5
+                    == 3
                 )
                 assert (
                     len(
                         {item["prefect_flow_run_id"] for item in requests}
                         | {recovered["prefect_flow_run_id"]}
                     )
-                    == 5
-                )
-                assert (
-                    rag_before["evaluation"]["execution_spec_sha256"]
-                    == rag_after["evaluation"]["execution_spec_sha256"]
-                )
-                assert (
-                    database_record(nk, rag_before["evaluation"]["request_id"])
-                    == rag_before["kubernetes_database"]
+                    == 3
                 )
                 assert database_record(nk, recovered["id"]) == recovered_db
                 assert database_record(nk, result["request_id"]) == before
                 report["runtime_check_after_replacement"] = ops_runtime.check_runtime(
-                    state, settings, rag_after["evaluation"]["request_id"]
+                    state, settings, fresh["request_id"]
                 )
                 report["replacement_recovery"].update(
                     status="PASS",
@@ -740,7 +682,6 @@ def verify(
                     kubernetes_database=fresh_db,
                     new_request_flow_count=1,
                 )
-                report["rag_replay"]["status"] = "PASS"
             finally:
                 web.terminate()
                 try:
@@ -760,8 +701,6 @@ def verify(
             }
             for item, report_hash in (
                 (result, original_report),
-                (rag_before["evaluation"], rag_before["report_sha256"]),
-                (rag_after["evaluation"], rag_after["report_sha256"]),
             )
         }
         runner_image_id = smoke_ops_backup.verify(

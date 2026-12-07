@@ -11,6 +11,9 @@ Kubernetes 배포는 [내부 연결 values](../gitops/environments/in-cluster/RE
 평가 실행기·결과 서버·Langfuse를 연결합니다. 아래 Compose 명령과 과거 실행 기록은 로컬 개발·검증용으로 유지합니다.
 설정 추가만으로 현재 실행 중인 Compose나 데이터가 이전되지는 않습니다.
 
+고정 원문 검색과 답변을 함께 평가하는 방식은 새 자료·평가·정기 실행에 제공하지 않습니다.
+기존 RAG 평가의 저장 자료·이력도 제거 대상이며, 실제 서비스의 검색과 추적 기능은 유지합니다.
+
 구현 범위는 근거 답변 추적, **저장 응답 재평가·승인 기반 새 응답 생성 파이프라인**, React·Django 운영 화면과 관리자 응답 검토·비교 기준 지정·실패 후처리 복구다.
 Langfuse 4.15.6, Prefect 3.8.6, pandas 3.0.6, Pandera 0.33.1, Evidently 0.7.23을
 AI Service의 `uv.lock`으로 고정한다. 요청 처리에는 Langfuse만 설치하고 나머지는 `evaluation` 그룹으로 설치한다.
@@ -28,8 +31,9 @@ AI 프로젝트는 `>=3.12,<3.13`으로 제한하며 `.python-version`과 `uv.lo
 
 관리자 정기 접수 설정(`0030_schedule_settings`)을 저장한 환경에서는 DB 정책이
 `LLMOPS_SCHEDULES_ENABLED`보다 우선한다. React `/ops/schedules`에서 사유와 함께 변경하며 API와
-`ops-sync`가 같은 DB를 읽는다. 실제 유료 실행은 별도 `LLMOPS_LIVE_ENABLED`·RAG 설정과 예산으로
-계속 제한한다. 이 변경은 유료 플래그나 정기 계획을 자동 활성화하지 않는다.
+`ops-sync`가 같은 DB를 읽는다. 실제 유료 실행은 별도 `LLMOPS_LIVE_ENABLED` 설정과 예산으로
+제한한다. 고정 원문 RAG의 신규 실행은 설정값과 관계없이 제공하지 않는다. 이 변경은 유료 플래그나
+정기 계획을 자동 활성화하지 않는다.
 
 지금까지 개발한 기능과 로컬 검증 범위다. 아래 상세 절에는 실행 방법과 당시 검증 기록을 보존한다.
 
@@ -84,48 +88,6 @@ Core부터 이어지는 전체 RAG 추적과 Ops 평가 연동, 운영 배포다
 같은 백업을 재실행해도 승인을 중복 생성하지 않는다. 정기 접수 DB 설정·감사 이력은 백업 시점대로
 보존되지만 복원 환경의 유료 실행 플래그는 `false`이고 API·sync·runner는 자동 시작하지 않는다.
 재가동 전에 정기 접수 정책과 Core 관리자 연결을 확인한다. Git pull이나 DB migration만으로 기존 검토 데이터가 복사되지는 않는다.
-
-### 전체 RAG 무료 재평가 확인
-
-관리 화면에서 **전체 RAG · 합성 다중 청크 캡처 재계산**을 선택하면 등록된 합성 3사례를
-재계산합니다. 실제 모델·검색 실행 기록이 아니며 신규 모델 호출은 0회입니다. 실행 명세를
-재생성했으므로 Ops·실행기·Web을 같은 소스로 갱신합니다. 재계산 도입 자체에는 migration이 없었지만,
-현재 검토·판정·비교 기준 기능을 사용하려면 `0023`까지 적용해야 합니다.
-
-LLMOps CI는 기존 관리자 인증 smoke와 같은 환경에서 `ops_smoke.py --rag-replay`도 실행합니다.
-접수→Prefect→보고서·Langfuse 점수 재조회→sync→인증된 결과 조회를 확인하고 요약을
-`llmops-rag-replay-<SHA>` artifact에 남깁니다. 옵션·연결 인자는 `python3 infrastructure/llmops/ops_smoke.py --help`와
-`.github/workflows/llmops-ci.yml`을 참고합니다. CI 성공을 개인 PC 환경 적용으로 해석하지 않습니다.
-
-새 평가를 접수하는 무료 smoke는 세션의 `live_enabled`·`rag_live_enabled`가 모두 `false`인지 확인합니다.
-카탈로그의 `live_config`·live profile은 실행 가능 옵션의 메타데이터이므로 존재 자체를 실패로 보지 않습니다.
-요청에는 `execution_mode=replay`, replay profile, 빈 `live_config`, `confirm_paid_run=false`를 명시하고
-완료 기록의 모델 호출 0회·무료 실행 명세를 별도로 검증합니다. replay profile 누락 시 live로 대체하지 않습니다.
-RAG에서는 비활성 상태의 live 요청이 거절되고 실행 기록도 생성되지 않는 차단 시험을 별도로 유지합니다.
-
-격리 CI의 합성 실행에는 `LLMOPS_ISOLATED_REVIEW_TEST=1`과 `--rag-review-check`를 함께 지정합니다.
-이 옵션은 `--rag-replay`와 loopback 주소에서만 사용하며 **이번 smoke가 새로 만든 미검토 합성 실행**에
-자동 검토·판정·철회 기록을 저장합니다. 기존 실행이나 실제 사용자 검토에 사용하지 않습니다.
-기록의 근거와 artifact에 자동 테스트임을 표시하며 실제 사람 검토·현재 모델 품질의 증거로 사용하지 않습니다.
-
-검증 범위는 관리자·CSRF → 전체 참조 승인 → 사례별 판단 → 명시적 품질 점검 → 합성 기준 지정 거절
-→ 참조 철회 → 과거 승인 재전송 차단 → 재판정·이력 보존 → 공유 로그아웃 후 쓰기 거절입니다.
-자료·실행 명세·Prefect 실행 ID와 호출 수를 유지하는지도 대조합니다. 결과는 같은 artifact의
-`rag_replay.review_lifecycle`에 남습니다. 실제 모델 기록의 합격·기준 지정 성공 경로는 Ops 격리 MySQL
-테스트의 자료 대역 검증이며, 이 HTTP 검사가 실제 모델의 품질 합격을 증명하지는 않습니다.
-
-[입력·결과·실패 복구 계약](../../backend/ops-service/README.md#전체-rag-저장-캡처-재평가)에
-출처·미측정 값·원본 실패와 재계산 작업 상태의 구분을 설명합니다.
-
-실제 Core 수집의 v1·v2는 [등록 명령](../../pipelines/evals/support_program_evidence/datasets/README.md#core-캡처의-ops-저장-재평가-등록)으로
-배포 준비 checkout의 목록·release에 추가합니다. LLMOps CI는 수집·예산 검사 뒤 이 자료를 등록하고,
-`ops_smoke.py --core-rag-replay <registration.json>`으로 기존 관리자·Prefect·artifact·sync 경로를 대조합니다.
-로컬 무료 보고서 검증과 최신 SHA의 실제 서버 CI를 구분하며, 개인 PC의 현재 목록·DB는 자동 변경하지 않습니다.
-
-실제 Core CI에서 저장한 **전체 RAG · Core HTTP 대역 수집 · v1 9건 / v2 1건**도 등록했습니다.
-`ops_smoke.py --core-snapshot-replay v1` 또는 `v2`로 기존 Prefect·artifact HTTP 경로를 확인합니다.
-v1의 원본 실패 4건을 보존하며 유료 예약·품질 기준 지정은 허용하지 않습니다.
-[출처·실행 방법](../../pipelines/evals/support_program_evidence/datasets/README.md#등록된-core-캡처의-ops-재평가)을 따릅니다.
 
 ### 내부 혼합 RAG 예산 세션
 
@@ -433,15 +395,15 @@ Prefect 상태다. `ops-sync`가 브라우저와 독립적으로 이를 확인�
 비교 JSON과 보고서의 해시를 확인한 뒤 결과를 제공한다. `0002` migration을 먼저 적용하고 Ops·실행기를
 갱신한다. 기존 이력·보고서는 유지되며, 이전 실행은 비교 상세가 없는 것으로 표시한다.
 
-React 개발 서버 프록시를 경유한 기존 Core 관리자 로그인·CSRF·중복 요청·상태·보고서·공유 로그아웃 검증:
+격리 테스트 환경의 React 개발 서버 프록시를 경유한 기존 Core 관리자 로그인·CSRF·중복 요청·상태·보고서·공유 로그아웃 검증:
 
 ```bash
 # 기존 Core 관리자 이메일·비밀번호를 환경변수 CORE_ADMIN_EMAIL / CORE_ADMIN_PASSWORD에 설정한다.
-python3 infrastructure/llmops/ops_smoke.py --base-url http://localhost:5173 \
+uv run --project pipelines --locked python infrastructure/llmops/ops_smoke.py --legacy-contract --base-url http://localhost:5173 \
   --output work/llmops-core-admin-verification.json
 
 # 같은 관리자 인증으로 기준·후보 비교 경로를 별도 검증한다.
-python3 infrastructure/llmops/ops_smoke.py --base-url http://localhost:5173 \
+uv run --project pipelines --locked python infrastructure/llmops/ops_smoke.py --legacy-contract --base-url http://localhost:5173 \
   --compare-captures --output work/llmops-comparison-verification.json
 ```
 
@@ -556,25 +518,7 @@ Compose가 Ops와 실행기에 같은 값을 전달하고, 실행기는 `http://
 예약 기록이 없는 과거 모델 실행은 기록 없음으로 표시한다. API·합계 계산·감사 계약은
 [예산 조회와 한도 변경 감사](../../backend/ops-service/README.md#예산-조회와-한도-변경-감사)를 따른다.
 
-### 고정 원문·청크의 RAG live 평가
-
-RAG 신규 실행의 범위와 산출물은 [Ops 계약](../../backend/ops-service/README.md#고정-원문청크의-새-rag-실행)에 설명합니다.
-기존 Compose 서비스 구성을 사용합니다. API·runner 이미지를 같은 실행 release로 빌드한 뒤,
-승인된 자료·호출 예산 안에서만 `.env.ops`의 **두 설정** `LLMOPS_LIVE_ENABLED=true`,
-`LLMOPS_RAG_LIVE_ENABLED=true`를 API와 runner에 반영합니다. RAG 기본값은 비활성화입니다.
-누적 호출·출력 토큰뿐 아니라 **입력 토큰 한도**도 설정해야 합니다. 현재 로컬 한도나 키를 자동 변경하지 않습니다.
-
-React에서 RAG 자료와 **새 응답 생성**을 선택하면 답변 모델·임베딩 모델·최대 호출 수·총 입력/출력 예약을
-확인할 수 있습니다. 고정 fixture의 청크 벡터를 재사용하거나 생성한 뒤 새 질문 임베딩·검색·답변을 실행하며 Core 원문 수집·청킹 및
-운영 색인 성능은 측정하지 않습니다. 실제 결과는 사람이 자료·사례를 검토한 뒤에만 비교 기준으로 지정합니다.
-실제 유료 실행이나 운영 Compose 재배포는 무료 테스트 통과와 별개의 단계입니다.
-
-평가용 벡터는 기존 `ops-results` 볼륨의 `vector-cache/`에 저장합니다. Compose와 Kubernetes 모두
-runner가 결과 저장소에 쓰고 Ops는 로컬 읽기 또는 인증된 artifact HTTP 조회로 키·해시를 확인합니다.
-새 Qdrant 서버나 볼륨은 필요하지 않습니다. 이 디렉터리를 결과 백업에 포함하고 대기 중 실행이 참조하는 파일은 유지합니다.
-재사용을 승인한 파일이 없거나 바뀌면 자동 재임베딩 없이 중단하므로, 복원 이후 새 평가 계획을 조회해 상태를 확인해야 합니다.
-
-아래 고정 근거 답변 실행 절차는 기존 방식이며 RAG 실행의 임베딩 예산과 구분합니다.
+### 고정 근거 답변의 새 모델 평가
 
 새 응답 생성은 기존 `govbiz-ops-evidence-evaluation/saved-capture` deployment의 명시적 live 모드다.
 기존 요청·북마크 호환을 위해 deployment 이름을 유지한다. 기본 실행 방식은 replay, live 활성화는 false다.
@@ -626,7 +570,7 @@ flowchart LR
 
 Ops 이미지와 실행기는 같은 `execution_release.json`을 사용해야 한다. 생성 도구는 SDK 없이
 소스·uv.lock·등록 자료를 읽어 결정적인 manifest를 만든다. 생성 시각이나 manifest 자체는 해시하지 않는다.
-카탈로그·RAG 계획·릴리스 JSON 원본은 `packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/`에 있다.
+카탈로그와 릴리스 JSON 원본은 `packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/`에 있다.
 해시 대상은 명시적 목록이며 생성 경로의 새 import·설정 책임이 생기면 목록도 함께 검토한다.
 잠금 파일은 빌드 시 `uv sync --locked`로 설치한다. 이 검증은 동일 응답의 완전 재현이나 모델 품질을 보장하지 않는다.
 
@@ -644,13 +588,13 @@ Ops CI·LLMOps CI와 실행기 Docker 빌드에서 manifest가 소스와 일치�
 `backend/ai-service`, `backend/ops-service` 소스 폴더를 실행기에 복사하지 않는다. 생성 경로만 바뀌면 무료
 저장 응답 재평가를 막지 않으며, 평가 코드·입력 변경은 재평가에서도 감지한다.
 
-실행기 이미지에는 임베딩 입력 계산에 필요한 `cl100k_base` 데이터를 빌드 시 포함한다.
+실행기 이미지에는 토큰 계산에 필요한 `cl100k_base` 데이터를 빌드 시 포함한다.
 `TIKTOKEN_CACHE_DIR=/app/tokenizer-cache`를 사용하며, tiktoken이 고정한 SHA-256으로 검증한다.
 실행 중 캐시가 없거나 손상되면 오프라인 환경에서 다운로드할 수 없으므로 준비 단계가 실패한다.
 LLMOps CI는 빌드한 실행기를 `--network none --read-only`로 별도 실행하고
-[준비 검사](check_runner_runtime.py)로 `rag_live.prepare → make_rag_spec → prepare_embedding_batches`
-경로를 확인한다. 메모리 캐시를 비우고 다운로드를 차단한 상태에서 한글 토큰 변환과 등록된 RAG 자료의
-입력 해시·사례·호출 순서·토큰 상한·모델 설정을 승인된 계획과 대조한다. 모델 호출과 평가 실행은 하지 않는다.
+[준비 검사](check_runner_runtime.py)로 메모리 캐시를 비우고 다운로드를 차단한 상태에서 한글 토큰 변환을
+확인한다. 등록된 고정 근거 평가 자료의 입력 해시와 선택 사례 수를 실행 명세와 대조하며,
+모델 호출과 평가 실행은 하지 않는다.
 이 단계는 전체 Compose 취소·예산 및 Kubernetes 복원 검증에 앞서 누락된 실행 자원을 발견하기 위한 검사다.
 
 해시 대상 Python 파일은 `.gitattributes`의 LF 설정을 유지한다. Windows의 자동 CRLF 변환만으로
@@ -1052,17 +996,6 @@ LLMOps CI가 같은 기존 통합 단계에서 실행하고 `work/llmops-ci/core
 91건이 통과했습니다. 최초 localhost HTTP 테스트는 샌드박스의 포트 바인딩 제한으로 실행되지 못했고,
 권한을 허용한 재실행에서 통과했습니다. 새 검사기 Ruff·포맷, 워크플로 YAML·Bash와 문서 링크도 확인했습니다.
 전체 잠금 환경·컨테이너 검증은 CI에 맡기며 Ops 전체 RAG 품질 평가와 사람 검토 기준 확보는 후속 범위입니다.
-
-후속으로 Ops 접수·결과·품질 판정에 [평가 범위 계약](../../backend/ops-service/README.md#평가-범위-계약)을
-연결했습니다. 현재 고정 근거 답변은 검색 품질 미측정으로 표시하며 전체 RAG의 접수·호출 예산은 아직
-활성화하지 않습니다. 명세 v2와 갱신된 `execution_release.json`을 함께 배포해야 하며 기존 개발
-컨테이너는 이번 로컬 검증에서 교체하지 않았습니다.
-
-전체 RAG 확장의 다음 단계로 [오프라인 자료 계약·평가기](../../pipelines/evals/support_program_evidence/datasets/README.md)를
-추가했습니다. 원문·청크 버전과 검색·답변 기록을 검증하고 검색 근거 재현율·답변 인용 재현율을
-각각 계산합니다. 무료 합성 예제는 모델·Qdrant·Langfuse를 호출하지 않으며 현재 Ops 카탈로그에는
-등록하지 않습니다. 실제 Core 캡처 수집의 후속 구현은 아래와 같습니다. 임베딩·답변의 호출별 예산·취소, 사람 검토를 연결한 뒤
-별도 RAG 접수를 활성화해야 합니다.
 
 ### 실제 Core 다중 청크 캡처와 오프라인 평가
 
@@ -1663,12 +1596,6 @@ seed가 활성화된 CLI 실행에서 컨테이너를 시작하지 않은 채 `c
 | close HTTP 실패 후 CLI 정리 | 열린 예약 미리보기 무변경, 실제 종료 근거로 확정 출력 차액 반환, 재전송의 중복 반환 없음 |
 | settle·close 동시 실패 후 CLI 정리·보정 | C1은 미확인 1회·2,000 유지, C2는 별도 서명 증거로 50 확정, 원본 보존·추가 전송 없음 |
 | 별도 프로세스의 중복 claim / 동일 sequence 재승인 | 각각 거절, 기존 소유자만 모델 전송 |
-| RAG 정상 완료·같은 UUID 재전송 | 문서/질문 임베딩·답변 9회, 보고서·검토 자료 조회, 같은 flow 반환·추가 전송 없음 |
-| RAG 첫 임베딩 정산 뒤 취소 | 임베딩 1회 사용량 보존, 질문 임베딩·답변 전송 없음, 실제 자식 종료 |
-| RAG 임베딩 응답 유실 | 전송 1회 후 중단, 해당 배치의 미확인 입력 예약 유지, 출력 예약 0 |
-| RAG 답변 응답 유실 | 임베딩 2회 정산·답변 1회 미확정, 답변 입력/출력 상한 유지, 다음 사례 전송 없음 |
-| RAG 점수 등록 실패 | 임베딩·답변 9회 완료 뒤 publish 경계에서 실패, 완료 캡처·사용량 보존과 후처리 복구 가능 확인 |
-| RAG 무료 후처리 복구 | 실제 복구 API·Prefect 실행, 동일 요청 재사용·동시 별도 요청 거절, 원본 바이트·장부 보존, 새 모델/예산 호출·예약 없음 |
 
 경합은 명시적 barrier로 제어한다. 실행 프로세스는 `/proc`의 PID와 시작 시각을 함께 비교해
 PID 재사용을 구분한다. 취소 상태를 강제로 CANCELLED로 덮어쓰지 않고, 제한 시간 초과는 실패다.

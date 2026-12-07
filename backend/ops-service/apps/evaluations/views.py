@@ -2,6 +2,7 @@ import re
 from urllib.parse import urlencode
 
 from django.conf import settings
+from django.db.models import Q
 from django.http import Http404, HttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect
@@ -17,16 +18,11 @@ from rest_framework.response import Response
 
 from .admission import AdmissionUnavailable
 from .budget import BudgetUnavailable
-from .catalog import DATASETS, get_dataset, public_datasets, selection
+from .catalog import DATASETS, RAG_SCOPE, get_dataset, public_datasets, selection
 from .langfuse_prompts import PromptUnavailable
 from .models import EvaluationDatasetRevision, EvaluationRun
 from .prefect_client import PrefectUnavailable, read_logs
 from .quality import assess, normalize_fixture_review_comment
-from .rag_material import read_material as read_rag_material
-from .rag_quality import assess as assess_rag_quality
-from .rag_reference_reviews import save_reference_review as save_rag_reference_review
-from .rag_reviews import review_state as rag_review_state
-from .rag_reviews import save_review as save_rag_review
 from .recovery import ReassessmentAlreadyExists, recovery_state, submit_recovery
 from .report_layout import ReportLayoutUnavailable, compact_report
 from .reviews import (
@@ -43,6 +39,8 @@ from .services import (
     DATASET_ID,
     PENDING_SYNC,
     BudgetPolicyChanged,
+    BuiltinDatasetRetired,
+    RagEvaluationRetired,
     RequestConflict,
     ResultsUnavailable,
     cancel_run,
@@ -93,9 +91,6 @@ def api_session(request):
             "csrf_token": get_token(request),
             "live_enabled": settings.LLMOPS_LIVE_ENABLED if operator else False,
             "incremental_tokens": settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED if operator else False,
-            "rag_live_enabled": settings.LLMOPS_LIVE_ENABLED and settings.LLMOPS_RAG_LIVE_ENABLED
-            if operator
-            else False,
             "search_traces_url": f"{settings.OPS_WEB_URL}/ops/traces" if operator else None,
         }
     )
@@ -107,7 +102,8 @@ def api_session(request):
 def api_evaluation_catalog(request):
     try:
         baselines = baseline_choices()
-        datasets = public_datasets(include_managed=True)
+        datasets = public_datasets(include_managed=True, include_builtins=False)
+        datasets = [item for item in datasets if item.get("evaluation_scope") != RAG_SCOPE]
         if request.query_params.get("managed_only") == "1":
             managed_ids = set(
                 EvaluationDatasetRevision.objects.filter(dataset__archived=False).values_list(
@@ -285,14 +281,35 @@ def api_runs(request):
     if request.method == "GET":
         paginator = PageNumberPagination()
         paginator.page_size = 25
+        retired_revisions = EvaluationDatasetRevision.objects.filter(
+            snapshot__fixture__scope=RAG_SCOPE
+        ).values("id")
+        retired_builtin_ids = [
+            identifier
+            for identifier, item in DATASETS.items()
+            if item.get("evaluation_scope") == RAG_SCOPE
+        ]
         runs = paginator.paginate_queryset(
-            EvaluationRun.objects.select_related("requested_by"), request
+            EvaluationRun.objects.select_related("requested_by").exclude(
+                (
+                    Q(execution_spec__has_key="evaluation_scope")
+                    & Q(execution_spec__evaluation_scope=RAG_SCOPE)
+                )
+                | (Q(comparison__has_key="scope") & Q(comparison__scope=RAG_SCOPE))
+                | Q(dataset_id__in=retired_revisions)
+                | Q(dataset_id__in=retired_builtin_ids)
+            ),
+            request,
         )
         return paginator.get_paginated_response([run_data(run, request.user.pk) for run in runs])
     serializer = RunRequestSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     try:
         run, created = submit_run(request.user, **serializer.validated_data)
+    except BuiltinDatasetRetired:
+        return Response({"code": "BUILTIN_DATASET_RETIRED"}, status=400)
+    except RagEvaluationRetired as error:
+        return Response({"code": "RAG_EVALUATION_RETIRED", "detail": str(error)}, status=400)
     except PromptUnavailable:
         return Response({"code": "PROMPT_STORE_UNAVAILABLE"}, status=503)
     except AdmissionUnavailable as error:
@@ -350,129 +367,6 @@ def api_run_logs(request, run_id):
 
 
 @never_cache
-@api_view(["GET"])
-@permission_classes([IsAuthenticated])
-def api_rag_material(request, run_id):
-    run = get_object_or_404(EvaluationRun, pk=run_id)
-    try:
-        return Response(read_rag_material(run))
-    except ResultsUnavailable:
-        return Response({"code": "RESULTS_UNAVAILABLE"}, status=503)
-
-
-class RagReviewRequestSerializer(serializers.Serializer):
-    case_id = serializers.CharField(max_length=100)
-    retrieval_decision = serializers.ChoiceField(choices=["SUITABLE", "UNSUITABLE", "DEFERRED"])
-    answer_decision = serializers.ChoiceField(choices=["SUITABLE", "UNSUITABLE", "DEFERRED"])
-    citation_decision = serializers.ChoiceField(choices=["SUITABLE", "UNSUITABLE", "DEFERRED"])
-    comment = serializers.CharField(max_length=3000, allow_blank=False)
-    material_sha256 = serializers.RegexField(r"^[a-f0-9]{64}$")
-    rubric_version = serializers.CharField(max_length=40)
-    review_version = serializers.IntegerField(min_value=0)
-
-
-@never_cache
-@api_view(["GET", "POST"])
-@permission_classes([IsAuthenticated])
-def api_rag_reviews(request, run_id):
-    run = get_object_or_404(EvaluationRun, pk=run_id)
-    try:
-        if request.method == "POST":
-            serializer = RagReviewRequestSerializer(data=request.data)
-            serializer.is_valid(raise_exception=True)
-            save_rag_review(run, request.user, **serializer.validated_data)
-        return Response(rag_review_state(run, request.user))
-    except RequestConflict:
-        return Response({"code": "REVIEW_CONFLICT"}, status=409)
-    except ResultsUnavailable:
-        return Response({"code": "RESULTS_UNAVAILABLE"}, status=503)
-    except ValueError:
-        return Response({"code": "INVALID_RAG_REVIEW"}, status=400)
-
-
-class RagReferenceRequestSerializer(serializers.Serializer):
-    decision = serializers.ChoiceField(
-        choices=["APPROVED", "CHANGES_REQUESTED", "DEFERRED", "REVOKED"]
-    )
-    comment = serializers.CharField(max_length=3000, allow_blank=True)
-    fixture_sha256 = serializers.RegexField(r"^[a-f0-9]{64}$")
-    case_ids = serializers.ListField(child=serializers.CharField(max_length=100), allow_empty=False)
-    rubric_version = serializers.CharField(max_length=40)
-    review_version = serializers.IntegerField(min_value=0)
-    confirmed_all_cases = serializers.BooleanField()
-
-
-@never_cache
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-def api_rag_reference_review(request, run_id):
-    run = get_object_or_404(EvaluationRun, pk=run_id)
-    serializer = RagReferenceRequestSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    try:
-        save_rag_reference_review(run, request.user, **serializer.validated_data)
-        return Response(rag_review_state(run, request.user))
-    except RequestConflict:
-        return Response({"code": "REVIEW_CONFLICT"}, status=409)
-    except ResultsUnavailable:
-        return Response({"code": "RESULTS_UNAVAILABLE"}, status=503)
-    except ValueError:
-        return Response({"code": "INVALID_RAG_REFERENCE_REVIEW"}, status=400)
-
-
-class RagQualityRequestSerializer(serializers.Serializer):
-    input_sha256 = serializers.RegexField(r"^[a-f0-9]{64}$")
-
-
-class RagBaselineRequestSerializer(RagQualityRequestSerializer):
-    assessment_id = serializers.IntegerField(min_value=1)
-    baseline_version = serializers.IntegerField(min_value=0)
-    reason = serializers.CharField(max_length=3000, allow_blank=False)
-
-
-class RagBaselineClearSerializer(serializers.Serializer):
-    baseline_version = serializers.IntegerField(min_value=0)
-    reason = serializers.CharField(max_length=3000, allow_blank=False)
-
-
-@never_cache
-@api_view(["POST", "DELETE"])
-@permission_classes([IsAuthenticated])
-def api_rag_baseline(request, run_id):
-    from .rag_baselines import clear_baseline, select_baseline
-
-    run = get_object_or_404(EvaluationRun, pk=run_id)
-    serializer = (
-        RagBaselineClearSerializer if request.method == "DELETE" else RagBaselineRequestSerializer
-    )(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    try:
-        action = clear_baseline if request.method == "DELETE" else select_baseline
-        action(run, request.user, **serializer.validated_data)
-        return Response(rag_review_state(run, request.user))
-    except RequestConflict:
-        return Response({"code": "REVIEW_CONFLICT"}, status=409)
-    except ResultsUnavailable:
-        return Response({"code": "RESULTS_UNAVAILABLE"}, status=503)
-
-
-@never_cache
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-def api_rag_quality(request, run_id):
-    run = get_object_or_404(EvaluationRun, pk=run_id)
-    serializer = RagQualityRequestSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    try:
-        assess_rag_quality(run, request.user, serializer.validated_data["input_sha256"])
-        return Response(rag_review_state(run, request.user))
-    except RequestConflict:
-        return Response({"code": "REVIEW_CONFLICT"}, status=409)
-    except ResultsUnavailable:
-        return Response({"code": "RESULTS_UNAVAILABLE"}, status=503)
-
-
-@never_cache
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def api_cancel(request, run_id):
@@ -520,6 +414,8 @@ def _api_submit_recovery(request, run_id, *, reassessment):
         return Response({"code": error.code}, status=503)
     except ReassessmentAlreadyExists:
         return Response({"code": "REASSESSMENT_ALREADY_EXISTS"}, status=409)
+    except RagEvaluationRetired as error:
+        return Response({"code": "RAG_EVALUATION_RETIRED", "detail": str(error)}, status=400)
     except RequestConflict:
         return Response({"code": "RECOVERY_CONFLICT"}, status=409)
     except ResultsUnavailable:

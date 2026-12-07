@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("module", ["reporting", "rag_reporting"])
+@pytest.mark.parametrize("module", ["reporting"])
 def test_reporting_runs_without_prefect_or_pipelines(module, tmp_path):
     script = r'''
 import importlib.abc
@@ -36,14 +36,6 @@ if module == "reporting":
     )
     assert result["frame"].shape == (6, 9)
     assert result["summary"]["completed"] is True
-else:
-    from support_program_evidence.evaluators import rag_evaluate
-    result = rag_evaluate.evaluate(
-        evidence / "rag-fixture.json", evidence / "rag-synthetic-capture.json",
-    )
-    frame = reporting.result_frame(result)
-    assert len(frame) == 3
-    assert "retrieval_recall" in frame.columns
 assert not any(name.split(".", 1)[0] in {"prefect", "pipelines", "app", "apps"} for name in sys.modules)
 '''
     completed = subprocess.run(
@@ -64,14 +56,15 @@ def test_entrypoint_serves_existing_deployment_with_one_run(monkeypatch):
     assert serve.evaluate_saved_capture is evaluate_saved_capture
     assert evaluate_saved_capture.name == "govbiz-ops-evidence-evaluation"
     registrations = []
-    monkeypatch.setattr(
-        evaluate_saved_capture, "serve", lambda **options: registrations.append(options)
-    )
+    monkeypatch.setattr(evaluate_saved_capture, "to_deployment", lambda **options: ("evaluation", options))
+    monkeypatch.setattr(serve, "serve_deployments", lambda *deployments, **options: registrations.append((deployments, options)))
 
     serve.main()
 
     from prefect.types.entrypoint import EntrypointType
-    assert registrations == [{"name": "saved-capture", "limit": 1, "entrypoint_type": EntrypointType.MODULE_PATH}]
+    assert registrations == [((
+        ("evaluation", {"name": "saved-capture", "entrypoint_type": EntrypointType.MODULE_PATH}),
+    ), {"limit": 1})]
 
 
 @pytest.mark.parametrize(
@@ -79,7 +72,6 @@ def test_entrypoint_serves_existing_deployment_with_one_run(monkeypatch):
     [
         ("flows.py", "evaluate_saved_capture", "govbiz-ops-evidence-evaluation"),
         ("capture.py", "evaluate_capture", "govbiz-evidence-capture-evaluation"),
-        ("rag.py", "evaluate_rag_capture", "govbiz-rag-capture-replay"),
     ],
 )
 def test_prefect_loads_installed_module_entrypoint_in_fresh_process(
@@ -134,7 +126,7 @@ def test_installed_evaluation_package_omits_flat_compatibility_modules(tmp_path)
             "import importlib.util; "
             "names = ('evaluate', 'rag_evaluate', 'reporting', 'rag_reporting', "
             "'budget_client', 'embedding_budget', 'rag_budget', 'rag_live', "
-            "'verify_flow', 'official_snapshot', 'official_rag', "
+            "'verify_flow', 'official_snapshot', "
             "'revise_official_reference', 'core_flow_rag'); "
             "assert all(importlib.util.find_spec('support_program_evidence.' + n) is None for n in names)",
         ],

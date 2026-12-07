@@ -42,9 +42,12 @@ class SessionCatalogTests(unittest.TestCase):
     def test_reads_identity_and_csrf_separately_from_replay_profile(self):
         client = object()
         session = {"live_enabled": False, "csrf_token": "fixture-csrf"}
-        catalog = {"datasets": [{"id": smoke.DATASET, "execution_profiles": {"replay": "a" * 64}}]}
+        catalog = {"datasets": []}
         with (
             patch.object(smoke.artifacts, "authenticated_client", return_value=client),
+            patch("govbiz_evaluation_contracts.catalog.public_datasets", return_value=[
+                {"id": smoke.DATASET, "execution_profiles": {"replay": "a" * 64}},
+            ]),
             patch.object(smoke.artifacts, "response", side_effect=[
                 (200, {}, json.dumps(session).encode()),
                 (200, {}, json.dumps(catalog).encode()),
@@ -54,6 +57,17 @@ class SessionCatalogTests(unittest.TestCase):
         self.assertEqual([call.args[1] for call in response.call_args_list], [
             smoke.BASE + "/api/v1/ops/session", smoke.BASE + "/api/v1/ops/evaluation-catalog",
         ])
+
+    def test_legacy_dataset_must_not_appear_in_public_catalog(self):
+        with (
+            patch.object(smoke.artifacts, "authenticated_client"),
+            patch.object(smoke.artifacts, "response", side_effect=[
+                (200, {}, b'{"live_enabled":false,"csrf_token":"fixture"}'),
+                (200, {}, json.dumps({"datasets": [{"id": smoke.DATASET}]}).encode()),
+            ]),
+            self.assertRaises(AssertionError),
+        ):
+            smoke.session("fixture-password")
 
     def test_disabled_paid_execution_is_required_before_catalog_lookup(self):
         with (
@@ -391,6 +405,7 @@ class RecoverySequenceTests(unittest.TestCase):
                 smoke.fork_web, "forwards", side_effect=lambda nk: nullcontext()
             ),
             patch.object(smoke, "session", return_value=(Mock(), "csrf", "profile")),
+            patch.object(smoke, "seed_legacy_run") as seed_legacy,
             patch.object(
                 smoke, "stopped_prefect", side_effect=lambda *a: interrupt("prefect")
             ),
@@ -431,6 +446,7 @@ class RecoverySequenceTests(unittest.TestCase):
                     ["prefect-stop", "prefect-restore", "sync-stop", "sync-restore"],
                 )
             self.assertEqual(submit.call_count, 3)
+            self.assertEqual(seed_legacy.call_count, 1)
             self.assertEqual(
                 len({call.args[2]["request_id"] for call in submit.call_args_list}), 1
             )

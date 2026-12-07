@@ -10,7 +10,7 @@ let datasets: Dataset[]
 
 beforeAll(async () => {
   const registered = JSON.parse(registeredJson) as Dataset[]
-  const response = { datasets: registered.map((item) => ({
+  const response = { datasets: registered.filter((item) => !item.evaluation_scope || item.evaluation_scope === 'fixed-answer-context-only').map((item) => ({
     id: item.id, label: item.label, case_ids: item.case_ids, selection_guide: item.selection_guide,
     evaluation_scope: item.evaluation_scope ?? 'fixed-answer-context-only', fixture: item.fixture,
     captures: item.captures.map(({ id, label }) => ({ id, label })), baseline: null, live_config: null,
@@ -45,7 +45,7 @@ function expectInlineHelp(button: HTMLElement) {
 }
 
 describe('평가 자료 선택 안내', () => {
-  it('현재 등록된 10개 자료를 용도별 2·4·4개로 설명하고 모든 자료의 목적과 사례 수를 보여준다', () => {
+  it('현재 선택 가능한 자료만 용도와 사례 수를 보여준다', () => {
     mount()
     const select = screen.getByRole('combobox', { name: '평가 자료' })
     const guideButton = screen.getByRole('button', { name: '평가 자료 선택 도움말' })
@@ -56,14 +56,15 @@ describe('평가 자료 선택 안내', () => {
     expect(guideButton.getAttribute('aria-expanded')).toBe('true')
     expectInlineHelp(guideButton)
     const cards = within(screen.getByRole('list', { name: '평가 자료 용도 안내' })).getAllByRole('listitem')
-    expect(cards.map((card) => card.querySelector('p')?.textContent)).toEqual(['실제 품질 평가용 2개', '개발 검증용 4개', '과거 자료 4개'])
+    expect(cards.map((card) => card.querySelector('p')?.textContent)).toEqual(['실제 품질 평가용 1개', '개발 검증용 1개', '과거 자료 2개'])
     expect(screen.getByText(/같은 질문이 여러 묶음에 포함될 수 있습니다/)).toBeTruthy()
     expect(screen.getByText(/모든 자료를 실행할 필요는 없습니다/)).toBeTruthy()
-    expect(screen.getByText(/정해진 공고 안에서 필요한 내용을 찾는 과정까지 확인합니다/)).toBeTruthy()
+    expect(screen.getByText(/공고 내용을 미리 보여주고 답변을 확인합니다/)).toBeTruthy()
 
     const table = showComposition()
-    expect(table.getAllByRole('row')).toHaveLength(datasets.length + 1)
-    datasets.forEach((dataset) => {
+    const available = datasets
+    expect(table.getAllByRole('row')).toHaveLength(available.length + 1)
+    available.forEach((dataset) => {
       const row = within(table.getByRole('rowheader', { name: dataset.selection_guide!.title }).closest('tr')!)
       expect(row.getByText(`${dataset.case_ids.length}개`)).toBeTruthy()
       expect(row.getByText(dataset.selection_guide!.purpose)).toBeTruthy()
@@ -77,10 +78,27 @@ describe('평가 자료 선택 안내', () => {
     view.rerender(<EvaluationDatasetPicker datasets={subset} value={datasets[0].id} disabled={false} onChange={onChange} />)
     showGuide()
     const cards = within(screen.getByRole('list', { name: '평가 자료 용도 안내' })).getAllByRole('listitem')
-    expect(cards.map((card) => card.querySelector('p')?.textContent)).toEqual(['실제 품질 평가용 0개', '개발 검증용 1개', '과거 자료 1개'])
+    expect(cards.map((card) => card.querySelector('p')?.textContent)).toEqual(['개발 검증용 1개', '과거 자료 1개'])
     expect(screen.getByRole('combobox', { name: '평가 자료' })).toHaveProperty('value', datasets[0].id)
     expect(showComposition().getAllByRole('row')).toHaveLength(3)
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('게시된 관리 자료만 있으면 빈 이전 자료 분류를 표시하지 않는다', () => {
+    const source = datasets.find((item) => item.selection_guide?.category === 'quality')!
+    const managed = { ...source, id: `managed-${'a'.repeat(32)}-v1` }
+    mount([managed], managed.id)
+    showGuide()
+    const cards = within(screen.getByRole('list', { name: '평가 자료 용도 안내' })).getAllByRole('listitem')
+    expect(cards.map((card) => card.querySelector('p')?.textContent)).toEqual(['실제 품질 평가용 1개'])
+    expect(screen.queryByText(/개발 검증용/)).toBeNull()
+    expect(screen.queryByText(/과거 자료/)).toBeNull()
+    expect(screen.getByRole('combobox', { name: '평가 자료' })).toHaveProperty('value', managed.id)
+  })
+
+  it('선택할 자료가 없으면 게시가 필요하다고 안내한다', () => {
+    mount([], '')
+    expect(screen.getByRole('status').textContent).toContain('평가 자료 관리에서 자료를 게시해 주세요')
   })
 
   it.each([undefined, null])('용도 설명이 %s인 자료도 전체 수·선택 목록·구성 표에서 누락하지 않는다', (guide) => {
@@ -97,7 +115,7 @@ describe('평가 자료 선택 안내', () => {
     expect(selected.getByText(/자료 이름만으로 실제 품질 평가용인지 판단하지 마세요/)).toBeTruthy()
     expect(selected.getByText('질문 2개')).toBeTruthy()
     const table = showComposition()
-    expect(table.getAllByRole('row')).toHaveLength(12)
+    expect(table.getAllByRole('row')).toHaveLength(datasets.length + 2)
     const row = within(table.getByRole('rowheader', { name: unknown.label }).closest('tr')!)
     expect(row.getByText('분류 확인 필요')).toBeTruthy()
     expect(row.getByText('용도 설명이 제공되지 않았습니다.')).toBeTruthy()
@@ -142,22 +160,14 @@ describe('평가 자료 선택 안내', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('선택한 자료의 실제 평가 범위를 구분하고 저장 결과 재평가의 한계를 안내한다', () => {
+  it('답변 평가 범위를 설명한다', () => {
     const fixed = { ...datasets[0], evaluation_scope: 'fixed-answer-context-only' }
-    const rag = { ...datasets[1], evaluation_scope: 'source-chunks-retrieval-answer' }
-    const view = mount([fixed, rag], fixed.id)
+    mount([fixed], fixed.id)
     const selected = () => within(screen.getByRole('region', { name: '선택한 평가 자료 설명' }))
     expect(selected().getByText('답변 확인:')).toBeTruthy()
     expect(selected().getByText(/AI에게 미리 고른 공고 내용을 보여준 뒤 답변을 확인합니다/)).toBeTruthy()
     expect(selected().queryByText(/여러 공고 중 알맞은 공고를 찾는 능력은 확인하지 않습니다/)).toBeNull()
-    view.rerender(<EvaluationDatasetPicker datasets={[fixed, rag]} value={rag.id} disabled={false} onChange={vi.fn()} />)
-    expect(selected().getByText('공고 안에서 내용 찾기와 답변 확인:')).toBeTruthy()
-    expect(selected().getByText(/미리 정한 공고 원문 안에서 필요한 부분을 찾고 답변하는 과정/)).toBeTruthy()
-    expect(selected().queryByText(/여러 공고 중 알맞은 공고를 찾는 능력은 확인하지 않습니다/)).toBeNull()
-    fireEvent.click(selected().getByRole('button', { name: '선택한 평가 자료 도움말' }))
-    expect(screen.queryByText(/이전에 저장한 답변을 다시 확인하며 AI 호출이나 검색을 하지 않습니다/)).toBeNull()
-    expect(screen.queryByText(/AI가 다시 답변하며 비용이 발생할 수 있습니다/)).toBeNull()
-    expect(selected().queryByText('답변 확인:')).toBeNull()
+
   })
 
   it('발행된 관리 자료의 정형 설명만 표시할 때 정리하고 원본과 다른 자료는 유지한다', () => {

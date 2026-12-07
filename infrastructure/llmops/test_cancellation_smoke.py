@@ -24,6 +24,15 @@ import cancellation_probe as probe  # noqa: E402 - standalone tools live beside 
 import cancellation_smoke as smoke  # noqa: E402
 
 
+def test_legacy_dataset_uses_isolated_ops_contract():
+    rows = [{"id": "old", "execution_profiles": {"live": "fixture"}}]
+    compose = Mock(return_value=SimpleNamespace(stdout=json.dumps(rows)))
+    assert smoke.Smoke(compose).legacy_dataset("old") == rows[0]
+    arguments = compose.call_args.args
+    assert arguments[:5] == ("exec", "-T", "ops-service", "python", "-c")
+    assert "apps.evaluations.catalog import public_datasets" in arguments[5]
+
+
 def load_runner():
     spec = importlib.util.spec_from_file_location(
         "cancellation_runner_fixture", HERE / "cancellation_runner.py"
@@ -78,39 +87,6 @@ def test_barrier_waits_for_explicit_release(server):
     finally:
         state.release(run_id)
         thread.join(timeout=2)
-
-
-@pytest.mark.parametrize("fault", [None, "publish_error"])
-def test_publish_gate_fails_only_at_rag_publication_before_sending_scores(
-    server, monkeypatch, fault
-):
-    state, base = server
-    run_id = str(uuid4())
-    state.configure(run_id, {"fault": fault})
-    publish = Mock(return_value=["score-id"])
-    module = SimpleNamespace(publish_payloads=publish)
-    import pipelines.flows.support_program_evidence
-
-    monkeypatch.setitem(sys.modules, "pipelines.flows.support_program_evidence.rag", module)
-    monkeypatch.setattr(pipelines.flows.support_program_evidence, "rag", module, raising=False)
-    runner = load_runner()
-    monkeypatch.setattr(runner, "PROBE", base)
-    runner.install_publish_gate(run_id)
-    # 같은 장애 설정도 모델/예산 경계는 먼저 통과할 수 있어야 한다.
-    runner.barrier(run_id, "after_settle_8")
-    if fault:
-        with pytest.raises(HTTPError) as error:
-            module.publish_payloads([{"id": "score-id"}], "settings")
-        assert error.value.code == 503
-        publish.assert_not_called()
-        assert state.snapshot(run_id)["events"][-1] == {"stage": "publish_rejected", "status": 503}
-    else:
-        assert module.publish_payloads([{"id": "score-id"}], "settings") == ["score-id"]
-        publish.assert_called_once_with([{"id": "score-id"}], "settings")
-    assert [event["stage"] for event in state.snapshot(run_id)["events"]][:2] == [
-        "after_settle_8",
-        "before_rag_publish",
-    ]
 
 
 def test_artifact_fingerprints_preserve_bytes_and_only_expose_hashes(tmp_path, monkeypatch):
@@ -489,146 +465,6 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
         "after_settle_0",
         "close",
     ]
-
-
-@pytest.mark.parametrize(
-    "fault,sent,unknown", [(None, 8, 0), ("embedding_lost", 1, 1), ("model_lost", 3, 1)]
-)
-def test_rag_service_and_sdk_use_http_double_and_preserve_mixed_budget(
-    monkeypatch, tmp_path, server, fault, sent, unknown
-):
-    import httpx2
-
-    evaluation_dir = HERE.parents[1] / "pipelines/evals/support_program_evidence/datasets"
-    from support_program_evidence.integrations import rag_live
-    from govbiz_evaluation_contracts.catalog import live_config
-    from govbiz_evaluation_contracts.execution_spec import digest, make_spec, read_release
-    from govbiz_evaluation_contracts.rag_replay import validate_live_capture
-    from support_program_evidence.integrations.budget_client import BudgetClient
-
-    state, base = server
-    run_id = str(uuid4())
-    state.configure(run_id, {"fault": fault})
-    runner = load_runner()
-    monkeypatch.setattr(runner, "PROBE", base)
-    monkeypatch.setattr(httpx2, "AsyncClient", httpx2.AsyncClient)
-    monkeypatch.setattr(BudgetClient, "authorize", BudgetClient.authorize)
-    monkeypatch.setattr(BudgetClient, "settle", BudgetClient.settle)
-    monkeypatch.setenv("OPENAI_API_KEY", "offline-model-double-key")
-    monkeypatch.setenv("LANGFUSE_ENABLED", "false")
-    monkeypatch.setenv("LLMOPS_OPS_API_URL", base)
-    monkeypatch.setenv("LLMOPS_BUDGET_TOKEN", probe.TOKEN)
-    monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
-    dataset = "rag-synthetic-multichunk-v1"
-    spec = make_spec(
-        read_release(),
-        dataset,
-        "live",
-        live_config(dataset),
-        "new-model-response",
-        "rag-synthetic-capture-v1",
-    )
-    plan = spec["model_operations"]
-    actions = []
-
-    def budget_http(url, method, body, headers):
-        assert url.startswith(
-            f"http://ops-service:8000/internal/llmops/evaluations/{run_id}/budget/"
-        )
-        assert method == "POST" and headers["Authorization"] == "Bearer " + probe.TOKEN
-        actions.append((url.rsplit("/", 1)[-1], json.loads(body)))
-        return 200, b'{"accepted":true}'
-
-    monkeypatch.setattr(probe, "exchange", budget_http)
-    runner.install_http_double(run_id)
-    budget = BudgetClient(run_id, str(uuid4()), digest(spec))
-    budget.claim()
-    capture, usage = asyncio.run(
-        rag_live.execute(
-            evaluation_dir / "rag-fixture.json",
-            tmp_path / "capture",
-            budget=budget,
-            execution_spec=spec,
-        )
-    )
-    budget.close()
-    validate_live_capture(capture, usage, spec, digest(spec))
-    assert usage["model_api_calls"] == sent
-    assert usage["completed"] is (fault is None)
-    assert len(list((tmp_path / "capture").glob("usage-*.json"))) == sent - unknown + 1
-    authorized = [fields for action, fields in actions if action == "authorize"]
-    assert [row["sequence"] for row in authorized] == list(range(sent))
-    settlements = {
-        fields["sequence"]: fields["usage"] for action, fields in actions if action == "settle"
-    }
-    rows = []
-    for request in authorized:
-        sequence = request["sequence"]
-        item = plan[sequence]
-        assert request["operation_id"] == item["id"]
-        if item["kind"] != "answer":
-            assert request["input_sha256"] == item["input_sha256"]
-            assert request["dimensions"] == item["dimensions"]
-        settled = settlements.get(sequence) or {}
-        rows.append(
-            {
-                "sequence": sequence,
-                "operation_id": item["id"],
-                "counted_input_tokens": request["input_token_count"],
-                "input_tokens": settled.get("input_tokens"),
-                "output_tokens": settled.get("output_tokens"),
-            }
-        )
-    assert sum(row["input_tokens"] is None for row in rows) == unknown
-    if fault:
-        failed = capture["cases"][0]["failure"]
-        assert failed["stage"] == ("index" if fault == "embedding_lost" else "answer")
-        assert all(case["failure"]["stage"] == "not_started" for case in capture["cases"][1:])
-    assert actions[0][0] == "claim" and actions[-1][0] == "close"
-    events = state.snapshot(run_id)["events"]
-    assert sum(event["stage"] == "embedding_sent" for event in events) == (
-        5 if fault is None else 1 if fault == "embedding_lost" else 2
-    )
-    assert sum(event["stage"] == "model_sent" for event in events) == (
-        3 if fault is None else 0 if fault == "embedding_lost" else 1
-    )
-
-
-def rag_accounting():
-    plan = []
-    for case in range(3):
-        for kind in ("document_embedding", "query_embedding", "answer"):
-            plan.append(
-                {
-                    "id": f"{kind}:R0{case + 1}",
-                    "kind": kind,
-                    "max_input_tokens": 32768 if kind == "answer" else 243,
-                    "max_output_tokens": 2000 if kind == "answer" else 0,
-                }
-            )
-    before = {"allocated": [5, 200], "allocated_input": 700}
-    after = {
-        "allocated": [8, 2200],
-        "allocated_input": 700 + 4 + 32768,
-        "closed": True,
-        "corrections": [],
-        "operation_plan": plan,
-        "reserved_input_tokens": sum(row["max_input_tokens"] for row in plan),
-        "reserved_output_tokens": 6000,
-        "calls": [
-            {
-                "sequence": i,
-                "operation_id": plan[i]["id"],
-                "counted_input_tokens": 100 if i == 2 else 243,
-                "input_tokens": None if i == 2 else 2,
-                "output_tokens": None if i == 2 else 0,
-            }
-            for i in range(3)
-        ],
-    }
-    events = [{"stage": "authorize", "status": 200}] * 3 + [{"stage": "settle", "status": 200}] * 2
-    events += [{"stage": "embedding_sent"}] * 2 + [{"stage": "model_sent"}]
-    return before, after, events
 
 
 def test_rag_accounting_keeps_unknown_answer_cap_and_zero_embedding_output():
@@ -1259,16 +1095,8 @@ def test_readiness_waits_for_valid_langfuse_json(monkeypatch):
         "user": {"id": 1},
         "csrf_token": "csrf",
     }
-    catalog = {
-        "datasets": [
-            {"id": "target-coverage-20260907-v1"},
-            {
-                "id": "rag-synthetic-multichunk-v1",
-                "live_config": {"model": "test"},
-                "execution_profiles": {"live": "test-profile"},
-            },
-        ],
-    }
+    catalog = {"datasets": []}
+    client.legacy_dataset = Mock(return_value={"id": "target-coverage-20260907-v1"})
     client.request = Mock(
         side_effect=[
             ValueError("Invalid JSON response: HTTP 500"),
@@ -1281,6 +1109,7 @@ def test_readiness_waits_for_valid_langfuse_json(monkeypatch):
     monkeypatch.setattr(smoke.time, "sleep", Mock())
     client.ready()
     assert client.request.call_count == 5 and client.csrf == "csrf"
+    client.legacy_dataset.assert_called_once_with("target-coverage-20260907-v1")
 
 
 def test_wrong_python_version_fails_before_docker(monkeypatch, tmp_path):
@@ -1312,19 +1141,8 @@ def test_readiness_retries_non_json_startup_response_but_still_times_out(monkeyp
             "csrf_token": "test-csrf",
         },
     )
-    catalog = (
-        200,
-        {
-            "datasets": [
-                {"id": "target-coverage-20260907-v1"},
-                {
-                    "id": "rag-synthetic-multichunk-v1",
-                    "live_config": {"model": "test"},
-                    "execution_profiles": {"live": "test-profile"},
-                },
-            ],
-        },
-    )
+    catalog = (200, {"datasets": []})
+    monkeypatch.setattr(instance, "legacy_dataset", Mock(return_value={"id": "target-coverage-20260907-v1"}))
     api = Mock(side_effect=[unavailable, ready, catalog] if recovers else unavailable)
     monkeypatch.setattr(instance, "api", api)
     if recovers:

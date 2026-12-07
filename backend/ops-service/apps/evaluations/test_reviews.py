@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
 
-from .catalog import DATASETS, LIVE_CAPTURE_ID, live_config
+from .catalog import DATASETS, LIVE_CAPTURE_ID, live_config, public_datasets
 from .models import EvaluationBaseline, EvaluationReview, EvaluationRun, QualityAssessment
 from .reviews import review_material, review_state, save_case_review
 from .services import ResultsUnavailable, read_result
@@ -339,8 +339,8 @@ class ReviewTests(ReviewFixture, TestCase):
         self.assertEqual(self.review().json()["reviews"][0]["id"], first["id"])
         self.promote()
         session = self.client.get("/api/v1/ops/evaluation-catalog").json()
-        selected = next(item for item in session["datasets"] if item["id"] == self.dataset)
-        self.assertEqual(selected["baseline"]["id"], f"run:{self.run.id}")
+        self.assertNotIn(self.dataset, [item["id"] for item in session["datasets"]])
+        self.assertTrue(self.review().json()["is_baseline"])
         response = self.review("CHANGES_REQUESTED")
         self.assertFalse(response.json()["is_baseline"])
         self.assertEqual(len(response.json()["reviews"]), 2)
@@ -354,11 +354,12 @@ class ReviewTests(ReviewFixture, TestCase):
         )
         self.assertEqual(EvaluationReview.objects.count(), 2)
 
+    @patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
     @patch("apps.evaluations.prefect_client.create_run")
     def test_reference_is_pinned_and_retry_survives_baseline_revocation(self, create):
         create.return_value = uuid4()
         self.promote()
-        datasets = self.client.get("/api/v1/ops/evaluation-catalog").json()["datasets"]
+        datasets = public_datasets()
         profile = next(item for item in datasets if item["id"] == self.dataset)[
             "execution_profiles"
         ]["replay"]
@@ -444,6 +445,7 @@ class ReviewTests(ReviewFixture, TestCase):
         with self.assertRaises(ResultsUnavailable):
             review_material(self.run)
 
+    @patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
     @patch("apps.evaluations.prefect_client.create_run")
     def test_cross_dataset_and_unapproved_references_do_not_dispatch(self, create):
         payload = {

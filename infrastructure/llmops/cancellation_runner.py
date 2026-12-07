@@ -129,19 +129,6 @@ def install_http_double(run_id):
     BudgetClient.settle = settle
 
 
-def install_publish_gate(run_id):
-    import pipelines.flows.support_program_evidence.rag as rag_replay_flow
-
-    original = rag_replay_flow.publish_payloads
-
-    def publish(payloads, settings):
-        # 실제 보고서·manifest 작성이 끝난 점수 등록 경계에서만 장애를 주입한다.
-        barrier(run_id, "before_rag_publish")
-        return original(payloads, settings)
-
-    rag_replay_flow.publish_payloads = publish
-
-
 def artifact_fingerprints(run_id):
     folder = RESULTS / str(UUID(run_id))
     paths = [
@@ -212,7 +199,6 @@ def cancellation_evaluation(
 
     marker_path(request_id).write_text(json.dumps(process_info(os.getpid())))
     install_http_double(request_id)
-    install_publish_gate(request_id)
     return evaluate_saved_capture.fn(
         request_id,
         dataset_id,

@@ -253,111 +253,13 @@ class EvaluationCaseReview(models.Model):
         ]
 
 
-class RagCaseReview(models.Model):
-    class Decision(models.TextChoices):
-        SUITABLE = "SUITABLE", "적합"
-        UNSUITABLE = "UNSUITABLE", "부적합"
-        DEFERRED = "DEFERRED", "판단 보류"
-
-    run = models.ForeignKey(
-        EvaluationRun, on_delete=models.PROTECT, related_name="rag_case_reviews"
-    )
-    case_id = models.CharField(max_length=100)
-    version = models.PositiveIntegerField()
-    retrieval_decision = models.CharField(max_length=20, choices=Decision.choices)
-    answer_decision = models.CharField(max_length=20, choices=Decision.choices)
-    citation_decision = models.CharField(max_length=20, choices=Decision.choices)
-    comment = models.TextField()
-    material_sha256 = models.CharField(max_length=64)
-    fixture_sha256 = models.CharField(max_length=64)
-    candidate_capture_sha256 = models.CharField(max_length=64)
-    reference_capture_sha256 = models.CharField(max_length=64)
-    execution_spec_sha256 = models.CharField(max_length=64)
-    rubric_version = models.CharField(max_length=40)
-    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["-version"]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["run", "version"], name="unique_rag_case_review_version"
-            ),
-            models.CheckConstraint(
-                condition=models.Q(version__gte=1), name="rag_review_version_positive"
-            ),
-            *[
-                models.CheckConstraint(
-                    condition=models.Q(
-                        **{f"{field}_decision__in": ["SUITABLE", "UNSUITABLE", "DEFERRED"]}
-                    ),
-                    name=f"rag_review_{field}_decision",
-                )
-                for field in ("retrieval", "answer", "citation")
-            ],
-        ]
-
-
-class RagReferenceReview(models.Model):
-    """한 실행의 고정 원문·참조 조건 전체에 대한 사람 검토 이력."""
-
-    class Decision(models.TextChoices):
-        APPROVED = "APPROVED", "참조 자료 승인"
-        CHANGES_REQUESTED = "CHANGES_REQUESTED", "수정 필요"
-        DEFERRED = "DEFERRED", "판단 보류"
-        REVOKED = "REVOKED", "승인 철회"
-
-    run = models.ForeignKey(
-        EvaluationRun, on_delete=models.PROTECT, related_name="rag_reference_reviews"
-    )
-    version = models.PositiveIntegerField()
-    decision = models.CharField(max_length=20, choices=Decision.choices)
-    comment = models.TextField()
-    fixture_sha256 = models.CharField(max_length=64)
-    case_ids = models.JSONField()
-    rubric_version = models.CharField(max_length=40)
-    execution_spec_sha256 = models.CharField(max_length=64)
-    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    created_at = models.DateTimeField(auto_now_add=True)
-    revoked_review = models.ForeignKey("self", null=True, on_delete=models.PROTECT)
-
-    class Meta:
-        ordering = ["-version"]
-        constraints = [
-            models.UniqueConstraint(fields=["run", "version"], name="unique_rag_reference_version"),
-            models.CheckConstraint(
-                condition=models.Q(version__gte=1), name="rag_reference_version_positive"
-            ),
-            models.CheckConstraint(
-                condition=models.Q(
-                    decision__in=["APPROVED", "CHANGES_REQUESTED", "DEFERRED", "REVOKED"]
-                ),
-                name="rag_reference_decision",
-            ),
-            models.CheckConstraint(
-                condition=(models.Q(decision="REVOKED", revoked_review__isnull=False))
-                | (~models.Q(decision="REVOKED") & models.Q(revoked_review__isnull=True)),
-                name="rag_reference_revocation_target",
-            ),
-        ]
-
-
 class EvaluationBaseline(models.Model):
     # 해제 뒤에도 행과 버전을 유지해 최초 지정·교체·접수의 잠금 대상으로 사용한다.
     dataset_id = models.CharField(max_length=100, primary_key=True)
     version = models.PositiveIntegerField(default=0)
     review = models.ForeignKey(EvaluationReview, null=True, on_delete=models.PROTECT)
-    rag_assessment = models.ForeignKey("QualityAssessment", null=True, on_delete=models.PROTECT)
     selected_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
     selected_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        constraints = [
-            models.CheckConstraint(
-                condition=models.Q(review__isnull=True) | models.Q(rag_assessment__isnull=True),
-                name="baseline_one_review_type",
-            )
-        ]
 
 
 class EvaluationBaselineChange(models.Model):
@@ -371,18 +273,6 @@ class EvaluationBaselineChange(models.Model):
     review = models.ForeignKey(
         EvaluationReview, null=True, on_delete=models.PROTECT, related_name="baseline_selections"
     )
-    previous_rag_assessment = models.ForeignKey(
-        "QualityAssessment",
-        null=True,
-        on_delete=models.PROTECT,
-        related_name="baseline_replacements",
-    )
-    rag_assessment = models.ForeignKey(
-        "QualityAssessment",
-        null=True,
-        on_delete=models.PROTECT,
-        related_name="baseline_selections",
-    )
     changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     reason = models.TextField()
     fixture_sha256 = models.CharField(max_length=64, blank=True)
@@ -391,16 +281,7 @@ class EvaluationBaselineChange(models.Model):
     class Meta:
         ordering = ["-version"]
         constraints = [
-            models.UniqueConstraint(fields=["baseline", "version"], name="unique_baseline_version"),
-            models.CheckConstraint(
-                condition=models.Q(review__isnull=True) | models.Q(rag_assessment__isnull=True),
-                name="baseline_change_one_review_type",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(previous_review__isnull=True)
-                | models.Q(previous_rag_assessment__isnull=True),
-                name="baseline_previous_one_review_type",
-            ),
+            models.UniqueConstraint(fields=["baseline", "version"], name="unique_baseline_version")
         ]
 
 
@@ -479,6 +360,22 @@ class EvaluationBudget(models.Model):
                 condition=models.Q(allocated_output_tokens__lte=models.F("output_token_limit")),
                 name="evaluation_output_budget_limit",
             ),
+        ]
+
+
+class EvaluationPreservedUsage(models.Model):
+    """삭제된 평가와 분리한 확정 사용량. 평가 식별자나 본문은 보관하지 않는다."""
+
+    budget = models.ForeignKey(EvaluationBudget, on_delete=models.PROTECT)
+    usage_date = models.DateField()
+    calls = models.PositiveBigIntegerField()
+    input_tokens = models.PositiveBigIntegerField()
+    output_tokens = models.PositiveBigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["budget", "usage_date"], name="preserved_usage_day"),
+            models.CheckConstraint(condition=models.Q(calls__gt=0), name="preserved_usage_calls"),
         ]
 
 

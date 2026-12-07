@@ -12,7 +12,7 @@ PIPELINE_EVALUATION = "pipelines/evaluation/"
 FLOW_EVALUATION = "pipelines/flows/support_program_evidence/"
 PRIOR_FLOW_EVALUATION = "pipelines/flows/evaluation/"
 PIPELINE_COMPAT = "pipelines/_compat/evaluation/"
-PIPELINE_MODULES = frozenset({"__init__.py", "flows.py", "capture.py", "rag.py", "tasks.py", "clients.py"})
+PIPELINE_MODULES = frozenset({"__init__.py", "flows.py", "capture.py", "tasks.py", "clients.py"})
 ENGINE_SOURCE = "pipelines/evals/support_program_evidence/"
 PRIOR_ENGINE_SOURCE = "pipelines/evals/govbiz_evaluation/"
 ENGINE_METADATA = "pipelines/evals/pyproject.toml"
@@ -24,20 +24,20 @@ ENGINE_PACKAGES = ("evaluators", "reports", "integrations", "preparation")
 # Keep them stable while resolving to the actual relocated implementation bytes.
 EVALUATION_MODULES = {
     **{name + ".py": "evaluators/" + name + ".py" for name in ("evaluate", "rag_evaluate")},
-    **{name + ".py": "reports/" + name + ".py" for name in ("reporting", "rag_reporting")},
+    **{name + ".py": "reports/" + name + ".py" for name in ("reporting",)},
     **{name + ".py": "integrations/" + name + ".py" for name in (
-        "budget_client", "embedding_budget", "rag_budget", "rag_live"
+        "budget_client", "embedding_budget", "rag_budget"
     )},
     **{name + ".py": "preparation/" + name + ".py" for name in (
-        "verify_flow", "official_snapshot", "official_rag", "revise_official_reference", "core_flow_rag"
+        "verify_flow", "official_snapshot", "revise_official_reference", "core_flow_rag"
     )},
 }
 # Legacy wrapper identifiers remain resolvable when inspecting a historical
 # checkout that still contains them. New releases do not ship or hash them.
 COMPAT_MODULES = frozenset({
-    "evaluate.py", "rag_evaluate.py", "reporting.py", "rag_reporting.py",
-    "budget_client.py", "embedding_budget.py", "rag_budget.py", "rag_live.py",
-    "verify_flow.py", "official_snapshot.py", "official_rag.py",
+    "evaluate.py", "rag_evaluate.py", "reporting.py",
+    "budget_client.py", "embedding_budget.py", "rag_budget.py",
+    "verify_flow.py", "official_snapshot.py",
 })
 CONTRACTS_SOURCE = "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/"
 RUNTIME_SOURCE = "packages/govbiz-ai-runtime/src/govbiz_ai_runtime/"
@@ -46,13 +46,11 @@ CONTRACT_MODULES = frozenset(
         "catalog.py",
         "execution_spec.py",
         "managed_materials.py",
-        "rag_replay.py",
         "quality_policy.py",
         "artifact_files.py",
         "recovery_inputs.py",
         "vector_cache.py",
         "capture_catalog.json",
-        "rag_live_plans.json",
         "execution_release.json",
     }
 )

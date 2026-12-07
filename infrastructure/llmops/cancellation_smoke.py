@@ -33,12 +33,6 @@ SCENARIOS = (
     "close_error",
     "settle_and_close_error",
     "duplicate_worker",
-    "rag_completed",
-    "rag_cancel_after_embedding",
-    "rag_embedding_response_lost",
-    "rag_answer_response_lost",
-    "rag_publish_failure",
-    "rag_publish_recovery",
 )
 
 
@@ -311,6 +305,25 @@ class Smoke:
         result = self.compose(*args, capture=True)
         return result.stdout.strip()
 
+    def legacy_dataset(self, dataset_id):
+        # 격리된 Ops 컨테이너의 동일 릴리스·벡터 캐시로 과거 실행 계약을 계산한다.
+        code = (
+            "import os,json,django; "
+            "os.environ.setdefault('DJANGO_SETTINGS_MODULE','config.settings'); django.setup(); "
+            "from apps.evaluations.catalog import public_datasets; print(json.dumps(public_datasets()))"
+        )
+        rows = json.loads(self.dc("exec", "-T", "ops-service", "python", "-c", code))
+        return next(item for item in rows if item["id"] == dataset_id)
+
+    def seed_legacy_run(self, payload):
+        code = (HERE / "legacy_run_fixture.py").read_text(encoding="utf-8")
+        result = self.compose(
+            "exec", "-T", "ops-service", "python", "-c", code,
+            capture=True,
+            input=json.dumps({"actor": "cancel-test@localhost.test", "payload": payload}),
+        )
+        assert json.loads(result.stdout) == {"request_id": payload["request_id"], "status": "REQUESTED"}
+
     def request(self, url, data=None, *, headers=None):
         # Keep bounded metadata, never URLs, headers, cookies, bodies or exception messages.
         # Duration includes Docker exec: it is not the server's HTTP processing time.
@@ -395,11 +408,9 @@ class Smoke:
         self.csrf = body["csrf_token"]
         status, catalog = self.api("/api/v1/ops/evaluation-catalog")
         assert status == 200
-        self.dataset = next(d for d in catalog["datasets"] if d["id"] == "target-coverage-20260907-v1")
-        self.rag_dataset = next(
-            d for d in catalog["datasets"] if d["id"] == "rag-synthetic-multichunk-v1"
-        )
-        assert self.rag_dataset["live_config"] and self.rag_dataset["execution_profiles"]["live"]
+        legacy_ids = {"target-coverage-20260907-v1", "rag-synthetic-multichunk-v1"}
+        assert not legacy_ids.intersection(item["id"] for item in catalog["datasets"])
+        self.dataset = self.legacy_dataset("target-coverage-20260907-v1")
 
         def deployment():
             try:
@@ -465,13 +476,6 @@ class Smoke:
 
     def start(self, name, *, dataset=None, **config):
         dataset = self.dataset if dataset is None else dataset
-        if dataset["id"] == self.rag_dataset["id"]:
-            status, session = self.api("/api/v1/ops/session")
-            assert status == 200 and session["user"] and session["live_enabled"]
-            self.csrf = session["csrf_token"]
-            status, catalog = self.api("/api/v1/ops/evaluation-catalog")
-            assert status == 200
-            dataset = next(item for item in catalog["datasets"] if item["id"] == dataset["id"])
         self.active = {
             "scenario": name,
             "request_id": str(uuid4()),
@@ -490,9 +494,11 @@ class Smoke:
             "execution_profile": dataset["execution_profiles"]["live"],
         }
         self.active["payload"] = payload
+        self.seed_legacy_run(payload)
         status, run = self.api("/api/v1/ops/evaluations", payload)
         self.active["dispatch_http_status"] = status
-        expected = 503 if config.get("fault") == "create_lost" else 202
+        # 과거 접수의 동일 UUID 재전송은 신규 접수 202 대신 200을 반환한다.
+        expected = 503 if config.get("fault") == "create_lost" else 200
         assert status == expected, f"{name} dispatch: HTTP {status}"
         self.observe(run)
         return run
@@ -532,25 +538,13 @@ class Smoke:
         )
         return run
 
-    def finish(self, *, calls, output, sent, closed=True, rag=False, unknown_calls=0):
+    def finish(self, *, calls, output, sent, closed=True):
         stopped = wait_for(self.process, lambda p: not p["alive"], label="Child process exit")
         before = self.active["before"]
         after = self.db(self.active["request_id"])
         events = self.control("state")["events"]
-        counters = (
-            verify_rag_budget(
-                before,
-                after,
-                calls=calls,
-                output=output,
-                sent=sent,
-                events=events,
-                unknown_calls=unknown_calls,
-            )
-            if rag
-            else verify_budget(
-                before, after, calls=calls, output=output, closed=closed, sent=sent, events=events
-            )
+        counters = verify_budget(
+            before, after, calls=calls, output=output, closed=closed, sent=sent, events=events
         )
         # 반복 조회/취소 확인으로도 중복 환급이 없어야 한다.
         self.read()
@@ -806,130 +800,7 @@ class Smoke:
         self.control("release", {})
         self.terminal("COMPLETED")
         self.finish(calls=6, output=300, sent=6)
-        self.run_rag()
         assert [r["scenario"] for r in self.records] == list(SCENARIOS)
-
-    def run_rag(self):
-        self.start("rag_completed", dataset=self.rag_dataset)
-        run = self.terminal("COMPLETED")
-        assert run["model_api_calls"] == 8
-        report = run["comparison"]["current"]
-        assert report["measurementKind"] == "recorded-live-evaluation"
-        assert report["liveExecutionPerformed"] and report["completed"]
-        assert report["coverage"] == {
-            "retrievalCaseCount": 3,
-            "answerCaseCount": 3,
-            "traceCaseCount": 3,
-            "failedCaseCount": 0,
-        }
-        status, reviews = self.api(f"/api/v1/ops/evaluations/{run['id']}/rag-reviews")
-        assert status == 200 and reviews["case_reviews"] == []
-        assert reviews["quality"]["status"] == "NOT_EVALUATED"
-        assert (
-            not reviews["quality"]["baseline_eligible"]
-            and not reviews["reference_review"]["approved"]
-        )
-        self.active["review_state"] = {"quality": "NOT_EVALUATED", "reference_approved": False}
-        status, retry = self.api("/api/v1/ops/evaluations", self.active["payload"])
-        assert status == 200 and retry["prefect_flow_run_id"] == run["prefect_flow_run_id"]
-        self.finish(calls=8, output=150, sent=8, rag=True)
-
-        self.start("rag_cancel_after_embedding", dataset=self.rag_dataset, hold="after_settle_0")
-        self.stage("after_settle_0")
-        self.cancel()
-        self.terminal("CANCELLED")
-        self.control("release", {})
-        self.finish(calls=1, output=0, sent=1, rag=True)
-
-        for name, fault, calls, output in (
-            ("rag_embedding_response_lost", "embedding_lost", 1, 0),
-            ("rag_answer_response_lost", "model_lost", 2, 2000),
-        ):
-            self.start(name, dataset=self.rag_dataset, fault=fault)
-            self.terminal("FAILED")
-            self.finish(calls=calls, output=output, sent=calls, rag=True, unknown_calls=1)
-        self.run_rag_recovery()
-
-    def run_rag_recovery(self):
-        self.start("rag_publish_failure", dataset=self.rag_dataset, fault="publish_error")
-        source = self.terminal("FAILED")
-        assert source["model_api_calls"] == 6
-        assert source["postprocessing"]["inputs_ready"] and source["postprocessing"]["can_recover"]
-        assert source["postprocessing"]["stage"] == "publish"
-        assert sum(e["stage"] == "publish_rejected" for e in self.control("state")["events"]) == 1
-        self.finish(calls=6, output=150, sent=6, rag=True)
-        source_files = json.loads(self.runner("artifacts", source["id"]))
-        source_budget = self.db(source["id"])
-        source_events = self.records[-1]["events"]
-        self.active = {
-            "scenario": "rag_publish_recovery",
-            "request_id": str(uuid4()),
-            "source_run_id": source["id"],
-            "before": self.db(),
-            "states": [],
-        }
-        self.control("configure", {"hold": "before_rag_publish"})
-        path = f"/api/v1/ops/evaluations/{source['id']}/recover"
-        payload = {"request_id": self.active["request_id"]}
-        status, first = self.api(path, payload)
-        assert status == 202
-        self.observe(first)
-        self.stage("before_rag_publish")
-        status, repeated = self.api(path, payload)
-        assert status == 200 and repeated["prefect_flow_run_id"] == first["prefect_flow_run_id"]
-        status, rejected = self.api(path, {"request_id": str(uuid4())})
-        assert status == 409 and rejected["code"] == "RECOVERY_CONFLICT"
-        self.active["duplicate_request_status"] = 200
-        self.active["concurrent_recovery_status"] = 409
-        self.control("release", {})
-        recovered = self.terminal("COMPLETED")
-        stopped = wait_for(self.process, lambda p: not p["alive"], label="Recovery child exit")
-        after, events = self.db(self.active["request_id"]), self.control("state")["events"]
-        files = {
-            "source_before": source_files,
-            "source_after": json.loads(self.runner("artifacts", source["id"])),
-            "recovered": json.loads(self.runner("artifacts", recovered["id"])),
-        }
-        counts = verify_rag_recovery(
-            source, recovered, self.active["before"], after, files, events=events
-        )
-        assert self.db(source["id"]) == source_budget
-        status, state = self.request(f"{self.probe}/control/{source['id']}/state")
-        assert status == 200 and state["events"] == source_events
-        status, original = self.api(f"/api/v1/ops/evaluations/{source['id']}")
-        assert status == 200 and original["status"] == "FAILED"
-        attempts = original["postprocessing"]["attempts"]
-        self.active["recovery_attempts"] = [
-            {key: item.get(key) for key in ("id", "status", "status_label", "recovery_kind")}
-            for item in attempts
-        ]
-        verify_recovery_history(attempts, recovered)
-        status, reviews = self.api(f"/api/v1/ops/evaluations/{recovered['id']}/rag-reviews")
-        assert status == 200 and reviews["quality"]["status"] == "NOT_EVALUATED"
-        assert not reviews["reference_review"]["approved"] and reviews["case_reviews"] == []
-        assert reviews["quality"]["baseline_eligible"] is False
-        status, flows = self.request(
-            self.prefect + "/flow_runs/filter",
-            {
-                "flow_runs": {"idempotency_key": {"any_": ["ops-" + recovered["id"]]}},
-            },
-        )
-        assert status == 200 and len(flows) == 1 and flows[0]["id"] == self.active["flow_id"]
-        assert self.db() == self.active["before"]
-        self.records.append(
-            self.active
-            | {
-                "after": after,
-                "events": events,
-                "process": stopped,
-                "counts": counts,
-                "artifact_sha256": files,
-                "prefect_state": flows[0]["state_type"],
-                "passed": True,
-            }
-        )
-        print("Passed cancellation scenario: rag_publish_recovery", flush=True)
-        self.active = None
 
 
 def isolated_environment():

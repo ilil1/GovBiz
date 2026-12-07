@@ -15,6 +15,8 @@ from .prefect_client import PrefectUnavailable, run_parameters
 from .services import dispatch_run, sync_run
 
 
+# 기존 자료를 고정된 입력으로 사용해 실행 명세와 재시도를 검증한다.
+@patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
 class ExecutionSpecTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("core:1")

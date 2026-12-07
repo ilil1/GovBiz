@@ -9,7 +9,6 @@ import test from 'node:test'
 import { chromium } from '../../../frontend/web/node_modules/playwright-core/index.mjs'
 import { withRestoreProxy } from './ops_restore_proxy.mjs'
 import { checkRestoreBrowser } from './ops_restore_browser.mjs'
-import { ragFixture } from './ops_restore_rag_fixture.mjs'
 
 const at = '2026-10-03T00:00:00Z'
 const dataset = {
@@ -29,10 +28,10 @@ const runs = Array.from({ length: 26 }, (_, index) => ({
 }))
 const responses = {
   '/api/v1/ops/schedules?page=1': { enabled: false, timezone: 'Asia/Seoul', page: 1, total: 0, results: [] },
-  '/api/v1/ops/schedules/settings': { enabled: false, revision: 0, source: 'environment', live_enabled: false, rag_live_enabled: false, changes: [] },
+  '/api/v1/ops/schedules/settings': { enabled: false, revision: 0, source: 'environment', live_enabled: false, changes: [] },
   '/api/v1/ops/session': {
     user: { id: 'core:1', username: 'fixture@example.invalid' }, csrf_token: 'redacted',
-    live_enabled: false, rag_live_enabled: false,
+    live_enabled: false,
   },
   '/api/v1/ops/evaluation-catalog': { datasets: [dataset] },
   '/api/v1/ops/evaluations?page=1': { count: 26, next: 'http://127.0.0.1:8000/api/v1/ops/evaluations?page=2', previous: null, results: runs.slice(0, 25) },
@@ -49,33 +48,10 @@ for (const index of [0, 24, 25]) {
   const path = `/api/v1/ops/evaluations/${row.id}`
   row.report_url = path + '/report'
   row.execution_spec_sha256 = String(index).padStart(64, 'a')
-  row.evaluation_scope = index === 25 ? 'source-chunks-retrieval-answer' : 'fixed-answer-context-only'
-  if (index === 25) {
-    const rag = ragFixture()
-    row.execution_spec = rag.spec
-    responses[path + '/rag-reviews'] = rag.state
-    responses[path + '/rag-material'] = rag.state.material
-    const metric = { value: 1, measuredCaseCount: 2, eligibleCaseCount: 2 }
-    const summary = {
-      scope: row.evaluation_scope, measurementKind: 'integration-stub-replay', baselineEligible: false,
-      liveExecutionPerformed: false, completed: true, caseCount: 2,
-      fixtureSha256: rag.state.material.fixture_sha256, captureSha256: rag.state.material.candidate_capture_sha256,
-      execution: { model: null, embeddingModel: null, promptSha256: null },
-      coverage: { retrievalCaseCount: 2, answerCaseCount: 2, failedCaseCount: 0, traceCaseCount: 0 },
-      metrics: { retrievalRecallAtK: metric, answerCitationRecall: metric, answerStatusAccuracy: metric },
-      cases: rag.state.material.cases.map((item) => ({
-        caseId: item.case_id, traceId: null, retrievalRecallAtK: 1, answerCitationRecall: 1, answerStatusMatches: true,
-        failure: null, retrievedChunkIds: ['chunk-a'], citedChunkIds: ['chunk-a'],
-      })),
-    }
-    row.comparison = {
-      schema_version: 3, scope: row.evaluation_scope, retrieval_evaluated: true, baseline_eligible: false,
-      comparison: 'self-replay', case_ids: rag.spec.dataset.case_ids, current: summary, reference: summary,
-    }
-  }
+  row.evaluation_scope = 'fixed-answer-context-only'
   responses[path] = { ...row }
   responses[path + '/budget'] = { as_of: at, state: 'not_applicable', reservation: null, calls: [] }
-  if (index !== 25) responses[path + '/review'] = {
+  responses[path + '/review'] = {
     is_baseline: false, material_error: '', baseline_version: 0, review_version: 0,
     can_approve: false, approval_current: false, baseline_requires_review: false,
     rubric: { version: 'fixture', criteria: [] }, case_reviews: [], baseline_history: [], reviews: [], material: null,
@@ -92,7 +68,7 @@ for (const index of [0, 24, 25]) {
 test('real browser opens budget, schedules, lists and report explanations before sandboxed originals, then denies a member', { timeout: 120000 }, async (context) => {
   const stages = []
   const result = await withRestoreProxy(responses, async (origin) => ({ browser_ui: await checkRestoreBrowser(origin, responses, expected, reports, (stage) => stages.push(stage)) }), reports)
-  assert.deepEqual(stages, ['LAUNCH', 'LIST', 'BUDGET', 'SCHEDULES', 'DETAIL', 'REPORT', 'DETAIL', 'REPORT', 'DETAIL', 'RAG_MATERIAL', 'REPORT', 'MEMBER'])
+  assert.deepEqual(stages, ['LAUNCH', 'LIST', 'BUDGET', 'SCHEDULES', 'DETAIL', 'REPORT', 'DETAIL', 'REPORT', 'DETAIL', 'REPORT', 'MEMBER'])
   assert.equal(result.browser_ui.listed_run_count, 26)
   assert.equal(result.browser_ui.pages_verified, 2)
   assert.equal(result.browser_ui.budget_view_verified, true)

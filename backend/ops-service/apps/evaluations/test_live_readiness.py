@@ -119,54 +119,11 @@ class LiveReadinessTests(TestCase):
         self.assertFalse(EvaluationBudgetReservation.objects.exists())
         self.assertNotIn(TOKEN, str(data))
 
-    def test_rag_preview_shows_maximum_but_admission_only_reserves_calls(self):
-        change_daily_limits(
-            calls=100,
-            input_tokens=1000000,
-            output_tokens=200000,
-            actor="operator",
-            reason="RAG 일별 예약 검증",
-            request_id=uuid4(),
-        )
-        data = self.read(RAG)
-        self.assertEqual(data["state"], "checked")
-        # R01/R02 share document vectors: 2 document + 3 query + 3 answer calls.
-        self.assertEqual(data["required"]["calls"], 8)
-        self.assertEqual(data["required"]["output_tokens"], 6000)
-        dataset = self.datasets[RAG]
-        self.assertEqual(dataset["live_config"]["document_vectors"]["R02"]["source_case_id"], "R01")
-        self.assertEqual(
-            data["required"]["input_tokens"], dataset["live_config"]["max_total_input_tokens"]
-        )
-        # Admission reserves calls; tokens are reserved only as operations start.
-        with patch("apps.evaluations.prefect_client.create_run", return_value=uuid4()):
-            response = self.client.post(
-                "/api/v1/ops/evaluations",
-                {
-                    "request_id": str(uuid4()),
-                    "dataset_id": RAG,
-                    "candidate_capture_id": "new-model-response",
-                    "reference_capture_id": dataset["captures"][0]["id"],
-                    "execution_mode": "live",
-                    "confirm_paid_run": True,
-                    "incremental_tokens": True,
-                    "live_config": dataset["live_config"],
-                    "execution_profile": dataset["execution_profiles"]["live"],
-                },
-                format="json",
-            )
-        self.assertEqual(response.status_code, 202, response.data)
-        reservation = EvaluationBudgetReservation.objects.get()
-        self.assertEqual(data["required"]["calls"], reservation.max_calls)
-        self.assertEqual(reservation.reserved_input_tokens, 0)
-        self.assertEqual(reservation.reserved_output_tokens, 0)
-        fresh = self.read(RAG)
-        for key in data["remaining"]:
-            self.assertEqual(
-                fresh["remaining"][key],
-                data["remaining"][key] - (data["required"][key] if key == "calls" else 0),
-            )
-            self.assertEqual(fresh["daily"]["remaining"][key], fresh["remaining"][key])
+    def test_removed_search_evaluation_has_no_live_preview(self):
+        response = self.client.get(URL, self.query(RAG))
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(EvaluationRun.objects.exists())
+        self.assertFalse(EvaluationBudgetReservation.objects.exists())
 
     def test_daily_shortage_blocks_readiness_even_with_large_cumulative_budget(self):
         change_daily_limits(
@@ -193,17 +150,6 @@ class LiveReadinessTests(TestCase):
         self.assertEqual(data["daily"]["state"], "unknown")
         self.assertIn("DAILY_BUDGET_UNAVAILABLE", {issue["code"] for issue in data["blockers"]})
 
-    def test_rag_requires_capacity_for_answer_even_if_first_operation_is_embedding(self):
-        self.budget.input_token_limit = 32767
-        self.budget.output_token_limit = 1999
-        self.budget.save()
-        data = self.read(RAG)
-        self.assertEqual(data["state"], "blocked")
-        self.assertTrue(
-            {"INSUFFICIENT_INPUT_TOKENS", "INSUFFICIENT_OUTPUT_TOKENS"}
-            <= {issue["code"] for issue in data["blockers"]}
-        )
-
     def test_reports_disabled_paused_and_worker_auth_without_exposing_secrets(self):
         EvaluationAdmission.objects.create(accepting=False)
         with override_settings(
@@ -216,8 +162,6 @@ class LiveReadinessTests(TestCase):
             {"LIVE_DISABLED", "ADMISSION_PAUSED", "BUDGET_AUTH_UNCONFIGURED"},
         )
         self.assertNotIn("private-short-token", str(data))
-        with override_settings(LLMOPS_RAG_LIVE_ENABLED=False):
-            self.assertIn("LIVE_DISABLED", {row["code"] for row in self.read(RAG)["blockers"]})
 
     def test_unconfigured_and_inconsistent_budget_never_report_zero_remaining(self):
         self.budget.allocated_calls = 1
@@ -232,15 +176,13 @@ class LiveReadinessTests(TestCase):
         self.assertEqual(data["blockers"][0]["code"], "BUDGET_UNCONFIGURED")
         self.assertFalse(EvaluationBudget.objects.exists())
 
-    def test_input_limit_optional_warning_for_fixed_but_required_for_rag(self):
+    def test_input_limit_is_optional_warning_for_fixed(self):
         self.budget.input_token_limit = None
         self.budget.save()
-        fixed, rag = self.read(), self.read(RAG)
+        fixed = self.read()
         self.assertEqual(fixed["state"], "checked")
         self.assertIsNone(fixed["remaining"]["input_tokens"])
         self.assertEqual(fixed["warnings"][0]["code"], "INPUT_BUDGET_UNCONFIGURED")
-        self.assertEqual(rag["state"], "blocked")
-        self.assertEqual(rag["blockers"][0]["code"], "INPUT_BUDGET_UNCONFIGURED")
         EvaluationRun.objects.create(
             requested_by=self.user, execution_mode="live", dataset_id=FIXED
         )
@@ -304,6 +246,7 @@ class LiveReadinessTests(TestCase):
             self.assertEqual(self.client.get(URL, self.query()).status_code, 400)
         self.assertFalse(EvaluationRun.objects.exists())
 
+    @patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
     def test_selected_model_preview_matches_submission_and_budget_reservation(self):
         dataset = self.datasets[FIXED]
         option = next(

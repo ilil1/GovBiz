@@ -1,4 +1,4 @@
-# 공고별 RAG 검수와 고정 근거 답변 평가
+# Core RAG 검증과 고정 근거 답변 평가
 
 [문서 목록](../../../../docs/README.md) · [구현 현황](../../../../docs/implementation-status.md)
 
@@ -37,98 +37,8 @@ H01~H06의 저장 원문은 819자·564자이며 Core에서는 각각 **청크 1
 `rankingSelectionCaseCount=0`입니다. 답변·인용 확인용 자료로 사용할 수 있으며, 이 결과는 실제
 Core HTTP 호출·새 원문 수집·임베딩·답변 생성·사람 평가를 수행한 기록이 아닙니다.
 
-**연속 목록 보존 v2:** `official-rag-20261006-v2`는 같은 공식 본문·질문을 유지하면서 연속된
-`☞`·`- ` 목록 문단을 한 청크에 보존합니다. 첫 실평가에서 H01의 가운데 지원 조건만 검색에서
-빠진 문제를 개선하기 위한 자료입니다. 질문이나 기대 정답으로 청크를 선택하지 않으며 일반 문단·
-주의사항·신청 방법 경계를 넘어서 합치지 않습니다. 청크는 21개·17개이고 검색 상한은 여전히 5개입니다.
-API의 청크 길이 상한을 넘는 목록은 자료 준비 시 거절하며 일부 조건을 잘라내지 않습니다.
-
-- H01의 4개 참조 사실과 H04의 2개 사실은 각각 하나의 목록 청크에 모입니다. 모든 기존 참조
-  문구를 포함하는 원문 구간을 검토 화면에 전달합니다. **청크 단위가 달라 v1의 0.625와 새 청크
-  재현율을 직접 비교하면 안 됩니다.** 검색된 사실과 답변의 조건 누락도 함께 검토해야 합니다.
-- 새 자료의 비교 기록 `official-rag-not-started-v2`는 미실행이며 검색·답변·인용 지표는 null입니다.
-  기존 v1 결과·고정 근거 기준 버전 2·공유 사람 검토 seed와 실행 지문은 유지합니다. 새 실제
-  검색·답변을 새로 측정한 결과는 아래에 구분합니다. 새 자료 승인·응답 검토·기준 지정은 수행하지 않았습니다.
-- 자료 도입 당시 계획은 임베딩 12회·답변 6회, 입력 **200,374**·출력 **12,000**토큰 상한이었습니다.
-  현재는 [청크 벡터 재사용 계획](#ops의-고정-원문청크-rag-실행)에 따라 문서 중복 호출을 제외하며,
-  최초 최대 14회·재사용 최대 12회를 예약합니다. 자료 추가나 재사용은 예산 한도 조정·기존 승인 재사용을 허용하지 않습니다.
-- 무료 검증은 원문 보존·경계·참조 사실 보존, 별도 입력 지문, 미측정 보고서, 통제된 SDK 응답과
-  실제 Service/메모리 Qdrant/Agent를 통한 목록 전달을 확인합니다. 실제 모델 품질 검증은 아닙니다.
-- 여전히 평가용 청킹(`evaluation-list-preserving-v2-not-core-chunker`)입니다. 실제 Core 청커와
-  전체 공고·첨부 검색을 바꾸거나 검증한 것은 아닙니다. 아래 기존 v1 자료도 계속 사용할 수 있습니다.
-
-```bash
-cd backend/ai-service
-uv run --project ../../pipelines --locked --extra dev python -m support_program_evidence.preparation.official_rag --repository ../.. --grouped-lists
-```
-
-v2 재생성은 `python -m support_program_evidence.preparation.official_rag --repository <저장소> --grouped-lists --write`로만 수행합니다. 자료 변경 후 카탈로그의 fixture
-해시, `rag_live.py --write-plans`, `execution_spec.py --write`를 함께 갱신합니다. 실행기 Docker
-포함 목록은 등록된 공식 fixture·capture·미실행 기록과 필요한 검증 모듈을 허용하며 원본 실행 폴더
-전체나 개인 환경 파일은 포함하지 않습니다.
-
-**v2 실제 평가:** 사용자 승인 후 [H01~H06 새 실행](http://localhost:5173/ops/evaluations/c4c15d95-a7a5-4ad9-a4fb-a3abeaab4246)을
-1회 완료했습니다. 임베딩 12회·답변 6회·입력 계산 6회, 실제 입력 13,677·출력 555토큰이며
-18개 호출을 모두 정산했습니다. 후처리 복구 없이 보고서와 Langfuse 점수 16개 등록·재조회까지 완료했습니다.
-사례별 추적 6개와 관측 90개의 저장도 재조회로 확인했습니다.
-검색·인용 재현율은 각각 1.0(대상 2건), 답변 상태 일치율은 1.0(6건)입니다. 청크 단위가 바뀐 결과이며
-답변 품질 합격을 뜻하지 않습니다. **H01은 기존 ‘자발적 고도화’ 누락을 해소했지만, 검색된 원문에 있는
-‘중소·중견 제조기업’을 답변에서 빠뜨리고 규모·업종을 확인할 수 없다고 잘못 설명했습니다.**
-H04는 강원 글로벌 IP 스타기업 조건을 검색·답변에 포함했습니다. 이 분석은 AI의 확인이며 사람 검토가 아닙니다.
-유료·RAG·정기 실행은 다시 비활성화했고 실행기 키도 비웠습니다. 자동 지표만으로 새 RAG 기준을
-지정하지 않습니다. H01 누락은 별도 품질 개선 과제로 남기며, 이번 구현 범위는 필수 CI 통과로
-마무리합니다. 답변 합격을 위해 추가 유료 평가를 반복할 필요는 없습니다.
-
-`official-rag-20261006-v1`은 기존 `official-answer-20260907-v3`의 **저장된 공식 공고 2개와
-H01~H06 질문**을 재사용하는 별도 RAG 자료입니다. 원문·출처·수집 시각을 보존하며 본문을 각각
-25개·18개 문단 청크로 나눕니다. 각 질문은 해당 공고의 청크 중 상위 5개만 답변에 전달합니다.
-공고 전체를 하나의 청크로 전달하던 고정 근거 평가와 달리 검색 근거 누락을 측정할 수 있습니다.
-
-흐름은 `React 자료 선택 → Django 호출·토큰 예약 → Prefect → 문서 임베딩 → 질문 임베딩 →
-메모리 Qdrant 검색 → 기존 Answer Service/Agent → OpenAI → 캡처·보고서 → Ops 사람 검토`입니다.
-새 실행 계층·의존성·DB migration은 없습니다. Ops와 실행기 이미지는 같은 변경 소스로 갱신해야
-새 자료를 선택할 수 있습니다. 자료 추가만으로 현재 실행 컨테이너나 유료 설정을 변경하지 않습니다.
-
-- 원문은 실제 공고의 저장 HTML 본문이며 **첨부파일은 없습니다**. `evaluation-paragraph-split-v1-not-core-chunker`
-  청크는 평가용 문단 분할입니다. 현재 Core 청킹·원문 재수집·전체 공고 검색·운영 색인은 평가하지 않습니다.
-- fixture v2는 실제 출처를 구분하고 공식 URL·공고 식별자·수집 시각·본문 해시를 확인합니다.
-  원본 HTML 해시도 보존하며 준비 도구가 저장 HTML의 해시와 본문 추출을 다시 검증합니다.
-  기존 가상 fixture v1과 과거 결과는 유지합니다.
-- 기대 상태는 기존 질문에서 복사하되 **새 청크의 검색 참조는 AI 초안**입니다. H01은 4개, H04는 2개
-  참조 청크를 사용합니다. 나머지 4개는 근거 부족 사례입니다. 검색·인용 재현율의 대상은 2건,
-  답변 상태 일치율의 대상은 6건이며 자동 의미 충실도는 미측정입니다.
-- 첫 비교 자료 `official-rag-not-started-v1`은 모든 사례가 `NOT_STARTED`인 합성 빈 기록입니다.
-  실제 검색·답변·모델 이름·trace를 만들지 않으며 지표는 모두 null입니다. 품질 비교 기준으로
-  승인된 실행이 아니며, 이를 무료 재계산해도 실제 RAG 품질 검증 완료로 해석하지 않습니다.
-- 기존 `628ae52a…`의 고정 근거 사람 승인과 기준 버전 2를 변경하거나 승계하지 않습니다.
-  RAG 실행 후 원문·검색 참조 승인과 검색·답변·인용의 사례 검토가 별도로 필요합니다.
-
-무료 준비 검사:
-
-```bash
-cd backend/ai-service
-uv run --project ../../pipelines --locked --extra dev python -m support_program_evidence.preparation.official_rag --repository ../..
-uv run --project ../../pipelines --locked --extra dev python -m support_program_evidence.integrations.rag_live
-uv run --locked python ../ops-service/apps/evaluations/execution_spec.py
-```
-
-자료를 의도적으로 수정할 때만 `python -m support_program_evidence.preparation.official_rag --repository <저장소> --write` → `rag_live.py --write-plans` →
-`execution_spec.py --write` 순서로 생성하고 차이를 검토합니다. 기존 고정 근거 자료와 공유 seed는 수정하지 않습니다.
-
-실제 평가 1회 상한은 **18회**(문서 임베딩 6 + 질문 임베딩 6 + 답변 생성 6),
-입력 합계 **200,362토큰**, 출력 합계 **12,000토큰**입니다. 답변 입력 토큰 계산 요청은
-별도 최대 6회이고 자동 재시도는 없습니다. 모델은 `gpt-6-luna`, 임베딩은 `text-embedding-3-small`
-(1536차원)입니다. 토큰 상한은 비용 견적이 아닙니다. 실제 전송과 한도 변경은 별도 승인 후
-기존 예산 절차로 수행하며 이 준비 작업은 모델 API를 호출하지 않습니다.
-
-**2026-10-06 로컬 적용:** `skn-220 / 43865da`로 기존 Compose의 Ops API·sync·실행기를
-갱신했습니다. 평가 28건·기존 사람 검토와 기준·파일 305개를 보존했고, React의 자료 선택과
-무료 실행 전 점검까지 확인했습니다. 이후 사용자 승인으로 실제 임베딩 12회·답변 6회를 실행했습니다.
-입력 13,467·출력 593토큰을 정산했고, Langfuse 등록 시간 초과는 추가 모델 호출 없는 후처리로
-복구했습니다. [완료 결과](http://localhost:5173/ops/evaluations/955fa73d-d211-4363-92bf-dcf1974abcc1)는
-검색·인용 재현율 0.625(대상 2건), 상태 일치율 1.0(대상 6건)이며 새 사람 검토·기준 지정은 미완료입니다.
-유료·RAG·정기 실행은 다시 비활성입니다.
-[실평가·복구와 검토할 누락 내용](../../../../docs/llmops-next-development-plan.md#승인된-rag-1회-실행과-추가-모델-호출-없는-복구)을 참고하세요.
+과거 고정 원문 검색 평가 자료와 실행 결과는 당시 기록입니다. 해당 평가의 자료 선택, 실행 및
+검토 기능은 제거됐으며 저장된 기록은 현재 서비스의 검색 성능을 뜻하지 않습니다.
 
 ## 실제 공고의 과거 답변을 검토 자료로 사용
 
@@ -182,61 +92,18 @@ uv run --project pipelines --locked python -m support_program_evidence.preparati
 미검토·판단 보류는 합격이나 비교 기준 지정으로 승격되지 않는다.
 과거 답변에 대한 승인은 새 모델 호출 승인이 아니다. 새 모델 실행에는 별도 전송 범위·예산 승인이 필요하다.
 
-## Ops의 고정 원문·청크 RAG 실행
+## 고정 원문·청크 검색 평가 제거
 
-[`rag_live.py`](../../../../pipelines/evals/support_program_evidence/integrations/rag_live.py)는 등록 fixture의 원문·청크를 고정하고, 평가용 청크 벡터 조회·필요 시 생성 →
-격리된 메모리 색인 복원 → 질문 임베딩·검색 → Agent 답변을 실행합니다. Core 서버의 원문 수집·청킹과
-운영 Qdrant 성능을 측정하지 않습니다. [`pipelines/flows/support_program_evidence/flows.py`](../../../../pipelines/flows/support_program_evidence/flows.py)가 승인된 명세와 두 활성화 설정을
-검증한 후 기존 `BudgetClient`와 `RagBudget`을 통해 전송 직전 승인·사용량 영수증·정산을 수행합니다.
-새 외부 서비스나 의존성은 추가하지 않습니다.
-
-호출 계획은 모델 API를 호출하지 않고 생성·검증합니다. fixture·토크나이저·호출 경로를 변경하면
-계획과 실행 release를 함께 검토·갱신해야 합니다. 새로 등록한 캡처는 계획을 생성하기 전까지 replay만 제공합니다.
-
-```bash
-pipelines/.venv/bin/python -m support_program_evidence.integrations.rag_live --write-plans --repository "$PWD"
-pipelines/.venv/bin/python -m govbiz_evaluation_contracts.execution_spec --root "$PWD" --write
-pipelines/.venv/bin/python -m support_program_evidence.integrations.rag_live
-```
-
-`rag-synthetic-multichunk-v1`은 최초에 최대 8회(문서 2·질문 3·답변 3), 저장 벡터 재사용 시 최대 6회를 예약합니다.
-등록된 실제 공고 H01~H06 RAG 자료는 최초 최대 14회, 재사용 시 최대 12회입니다.
-입력 예약은 실제 계획에 남은 작업의 상한을 합산하며 출력 예약은 각각 6,000·12,000토큰입니다.
-실제 전송·사용량과 이 예약 상한은 구분합니다.
-답변 전 입력 토큰 계산 요청은 모델 생성 호출 수에 포함하지 않고 별도 기록합니다.
-`capture.json`과 `usage-summary.json`은 실패 시에도 남기며, 완료된 생성 결과만 후처리합니다.
-새 실행은 `recorded-live-evaluation`, 저장 기록 재계산·복구는 `recorded-capture-replay`로 구분합니다.
-
-새 RAG 실행은 답변 Service 호출 전후의 단조 증가 시계로 성공한 사례의 `answerElapsedMs`를 기록합니다.
-청크 임베딩·검색·파일 저장은 제외하고 답변 생성 및 Service 내부 응답 검증을 포함합니다.
-평가기의 `meanAnswerLatencyMs`는 시간이 기록된 성공 사례만 평균 내며 표본 수를 함께 저장합니다.
-Pandera 결과 표와 Ops 성능 대시보드까지 같은 값을 전달합니다. 과거 캡처의 누락 값과 실패한 답변은
-`null`로 유지하며 0초로 환산하지 않습니다. 무료 재평가·복구는 원래 시간을 보존하며 새 실행 시간으로
-대체하지 않습니다. 전체 HTTP API 응답 시간이나 첫 토큰 지연(TTFT)을 나타내는 지표는 아닙니다.
-
-청크 벡터는 `LLMOPS_RESULTS_DIR/vector-cache/<key>.json`에 저장합니다. 원문 해시·청크 ID/본문/순서·
-임베딩 모델/차원·임베딩 전처리 코드 해시가 키를 결정합니다. 질문·답변 모델·답변 프롬프트만 바꾸면 재사용합니다.
-최초 생성에서 사용량이 확인·정산된 벡터만 공개하며, 동시 생성에서는 원자적 파일 생성으로 먼저 저장된 파일을 보존합니다.
-동시에 접수한 최초 실행은 각각 승인된 범위에서 문서 임베딩을 호출할 수 있습니다.
-각 캡처의 `documentVectors`에 사용한 키·파일 해시·`created/reused`를 기록합니다.
-
-Ops는 접수할 때 파일 해시와 동일 실행 내 공유 계획을 명세에 고정합니다. 실행기는 파일·청크를 대조한 뒤
-메모리 Qdrant에 복원합니다. 고정 파일이 손상·삭제되면 유료 재생성 없이 중단합니다. 캐시는 운영 Qdrant와 별개이며
-결과 볼륨의 보존·백업 대상입니다. 생성과 재사용의 지연·호출 수를 구분해 비교해야 합니다.
-
-[Ops 승인·검토 계약](../../../../backend/ops-service/README.md#고정-원문청크의-새-rag-실행)을 따릅니다.
-`test_rag_live.py`는 실제 Service·Agent·SDK·메모리 Qdrant와 무료 HTTP 응답 대역으로 검증합니다.
-테스트 통과는 실제 OpenAI 품질 평가 또는 사람 검토 완료가 아닙니다.
+Ops의 고정 원문 검색·답변 평가 실행 및 이력 상세 기능은 더 이상 제공하지 않습니다.
+아래 오프라인 Core RAG 계약 검증 도구는 실제 서비스 경로의 테스트를 위해 유지합니다.
 
 ## 전체 RAG 오프라인 계약·평가기 — 2026-09-30 후속
 
 [rag_evaluate.py](../../../../pipelines/evals/support_program_evidence/evaluators/rag_evaluate.py)는 **고정 원문·청크 → 저장 검색 결과 → 저장 답변**을 대조하는
 무료 CLI입니다. production의 AI 요청·응답 모델을 재사용하고 검색 재현율과 답변 인용 재현율을
 독립적으로 계산합니다. 서버 실행·원문 수집·색인·임베딩·답변 생성·Langfuse 조회는 수행하지 않습니다.
-Ops의 `fixed-answer-context-only` 접수·명세·품질 정책은 유지합니다. 아래 합성 3사례를
-`rag-synthetic-multichunk-v1`로 등록해 무료 재평가·보고서·점수 등록·결과 조회까지 연결했습니다.
-[Ops RAG 재평가 계약](../../../../backend/ops-service/README.md#전체-rag-저장-캡처-재평가)을 따르며
-RAG 자료·사례 검토와 검토 기반 품질 합격·기준 지정은 Ops에서 제공합니다. 새 모델 실행은 아래의 별도 승인 경로를 사용합니다.
+아래 합성 3사례는 오프라인 계약과 지표 계산을 검증하기 위한 자료입니다.
+고정 원문 검색 평가의 Ops 접수·검토·기준 지정 기능은 더 이상 제공하지 않습니다.
 
 ```bash
 # 저장소 루트: 자료 검증만 수행. 모든 품질 지표는 null
@@ -396,36 +263,10 @@ Qdrant·Langfuse 수집은 필수 LLMOps CI에 연결했습니다. 이후 추가
 [Core 캡처의 Ops 예약·정산 연결](#core-캡처의-ops-예약정산-연결)을 따릅니다.
 Prefect 실행·캡처 등록까지 한 번에 연결하는 작업은 후속입니다.
 
-## 등록된 Core 캡처의 Ops 재평가
+## Core 캡처와 Ops 평가 범위
 
-`runs/core-rag-20261002`의 실제 Core CI 수집 파일을 원본 바이트로 등록했습니다. 모델 HTTP는 대역이며
-자료 출처·원본 SHA·사례별 실패는 [저장 기록](runs/core-rag-20261002/README.md)을 따릅니다.
-관리 화면에서 **전체 RAG · Core HTTP 대역 수집 · v1 9건** 또는 **v2 1건**을 선택해 무료로 재평가합니다.
-
-흐름은 `관리자 접수 → Ops 명세 고정 → 기존 Prefect saved-capture → RAG 재계산·Evidently 보고서·
-Langfuse 점수 → artifact HTTP → Ops 동기화·관리 화면`입니다. 실행 명세·카탈로그와 네 입력 파일을
-runner 이미지에 포함합니다. Ops·artifact 서버·runner를 같은 소스로 갱신해야 하며 새 migration은 없습니다.
-
-- v1은 검색 8건·답변 5건을 측정했고 원본 실패 4건을 유지합니다. 재평가 상태가 `COMPLETED`여도
-  원본의 `completed=false`와 실패 단계·코드를 그대로 반환합니다.
-- `integration-stub-replay`, 사람 미검토, 의미 충실도 미측정, 기준 지정 불가를 유지합니다.
-  새 모델 호출·유료 예산 예약·live 접수는 없습니다. v1·v2는 원문이 달라 각각 자기 캡처를 재평가합니다.
-- 출처의 trace ID를 보존합니다. 이전 CI 프로젝트가 현재 Langfuse에 남아 있다는 의미는 아닙니다.
-- 기존 명세 검증이 자료 변조·코드 버전 불일치를 실행 전에 차단합니다. 새 자료를 추가할 때는 기존
-  캡처를 덮어쓰지 않고 새 디렉터리·자료 ID와 실행 명세를 검토합니다.
-
-필수 LLMOps CI는 기존 무료 Ops 통합 환경에서 두 버전을 접수하고 Prefect·보고서·sync·artifact HTTP를
-검사해 `ops-core-snapshot-v1.json`, `ops-core-snapshot-v2.json`을 보존합니다. 현재 checkout에서 새로 수집한 캡처의
-자동 등록과 별도로, 출처가 고정된 저장 자료도 재평가합니다. 새 수집 검증은 기존
-`--core-rag-replay <registration.json>`과 `ops-core-rag-*.json` 결과를 유지합니다.
-
-```bash
-# 격리된 Ops 통합 환경과 기존 CORE_ADMIN_EMAIL/CORE_ADMIN_PASSWORD가 필요합니다.
-python infrastructure/llmops/ops_smoke.py --core-snapshot-replay v1 --base-url http://localhost:5173 \
-  --storage-transport http --output work/ops-core-snapshot-v1.json
-python infrastructure/llmops/ops_smoke.py --core-snapshot-replay v2 --base-url http://localhost:5173 \
-  --storage-transport http --output work/ops-core-snapshot-v2.json
-```
+Core RAG 캡처는 오프라인 계약 검증에 사용할 수 있습니다. 해당 캡처를 Ops의 고정 원문
+검색 평가 자료로 등록하거나 재평가하는 기능은 제공하지 않습니다.
 
 ## Ops 평가 범위 고정 — 2026-09-30
 
@@ -648,15 +489,21 @@ pipelines/.venv/bin/python -m support_program_evidence.evaluators.evaluate \
 
 관리자는 React의 **평가 자료 관리**(`/ops/datasets`)에서 원문·질문·채점 조건·저장 답변을 작성하고
 초안 저장 후 버전을 게시합니다. UI 순서와 보관·복원은 [Ops 자료 관리 안내](../../../../backend/ops-service/README.md#관리자-평가-자료-등록관리)를 따릅니다.
-이 경로는 `fixed-answer-context-only` 범위이며, URL 자동 수집이나 전체 RAG 자료 등록은 수행하지 않습니다.
+관리자는 `fixed-answer-context-only` 또는 `source-chunks-retrieval-answer` 범위를 선택합니다.
+RAG는 등록된 원문과 문단 안에서 근거 검색·답변을 평가하며 운영 공고 검색·자동 청킹·첨부파일
+품질은 평가하지 않습니다.
 
 - 게시 버전은 `managed-<UUID hex>-vN` ID를 가진 불변 DB 스냅샷입니다. 초안을 수정해 다시 게시하면
   새 버전이 생깁니다. 새 평가 선택지에는 보관되지 않은 자료의 최신 게시 버전을 추가하고,
   이전 실행·검토·비교 기준은 원래 버전으로 보존합니다. 새 버전은 사람 승인을 승계하지 않습니다.
-- `managed_materials.py`가 입력 계약을 검증하고 fixture v3(`dataType=admin-provided`,
+- 고정 근거의 `managed_materials.py`가 입력 계약을 검증하고 fixture v3(`dataType=admin-provided`,
   `referenceSource=admin-authored`)와 capture v3(`measurementKind=admin-entered-answer`)를 생성합니다.
   수동 답변의 `model`은 `not-recorded`, 호출 수는 0이며 프롬프트·실행기 해시, 지연·토큰은 미기록입니다.
   실제 모델 사용량·trace를 수동 답변에 넣어 실측으로 표시하지 않습니다.
+- 고정 원문 RAG도 관리자 작성 fixture·capture v3를 생성하며, 기대 근거의 원문 구절과 수동 입력한
+  검색 순서·답변을 보존합니다. 수동 기록은 `admin-entered-rag`로 표시하고 실제 검색·모델 실측이나
+  품질 기준 자동 승격으로 취급하지 않습니다. 게시 후 Prefect의 무료 계획 작업을 실행해 토큰 배치를
+  고정하고 실행 직전에 동일한 계산을 다시 검증합니다.
 - 접수 시 자료 전체와 해시를 `execution_spec.dataset.managed_snapshot`에 고정합니다.
   실행기는 DB 없이 스냅샷을 재구성·대조하고 `inputs/managed/<자료 ID>/fixture.json`, `capture.json`을
   만든 뒤 기존 Pandera·Evidently 평가 경로를 사용합니다. 임의 파일 경로나 실행 코드는 받지 않습니다.
@@ -774,9 +621,8 @@ Service가 결과·캐시 반영을 거절합니다.
 
 이 도구는 **내부 색인·검색 세션용 연결점**입니다. 예약 생성·claim·close 및 자료/예산 승인은 호출자가
 수행해야 합니다. 가드를 전달한 세션은 답변 생성을 거절하며, 답변 슬롯을 임베딩 캐시로 건너뛰지 않습니다.
-답변까지 포함하는 내부 CLI는 아래 혼합 RAG 예산 세션을 따릅니다. 현재 `pipelines/flows/support_program_evidence/flows.py`의 고정 원문·청크
-RAG live는 `rag_live.py → RagBudget → EmbeddingBudget`으로 이 가드를 사용하며, 상단의 별도 활성화·
-자료 승인·누적 예산 계약을 따릅니다. Core 원문 수집·청킹까지 포함하는 운영 경로는 후속 범위입니다.
+답변까지 포함하는 내부 CLI는 아래 혼합 RAG 예산 세션을 따릅니다.
+고정 원문 검색 평가의 Ops 실행 경로는 더 이상 제공하지 않습니다.
 
 캐시 적중으로 완전히 전송하지 않은 배치는 승인하지 않고 남겨 두며 종료 때 예약을 반환합니다.
 부분 캐시 적중으로 남은 문자열이 재배치되어 승인한 배치 해시와 달라지면 중단합니다. 이를 자동으로
@@ -857,7 +703,7 @@ runner 이미지에 모듈을 포함하지만 기본 `pipelines/flows/support_pr
 무료 `test_rag_budget.py`는 실제 AI 앱·Service·Agent·SDK·메모리 Qdrant와 로컬 예산 HTTP 대역,
 모델 HTTP 대역으로 정상·캐시·계산/승인/정산 실패·취소 상태의 승인 거절·응답 유실·미확정 사용량·
 인용 오류·명세/CLI 변조를 검증합니다. 실제 Ops HTTP+MySQL 연결은 아래 별도 통합 검사를 따릅니다.
-Core 수집기를 포함한 실행 연결은 후속입니다. 고정 원문·청크의 Ops/Prefect 연결은 위 `rag_live.py` 경로를 사용합니다.
+Core 수집기를 포함한 실행 연결은 후속입니다.
 이 무료 테스트는 사람 검토·품질 합격 또는 유료 품질 측정 완료를 뜻하지 않습니다.
 
 ## 실제 Ops HTTP·MySQL 혼합 예산 검증
@@ -952,67 +798,6 @@ CI는 `core-budget.json`을 원본 Core 산출물과 함께 보존합니다. 이
 과거 실패 응답의 성공 처리나 실제 모델 품질·비용 측정이 아닙니다.
 
 
-### Core 캡처의 Ops 저장 재평가 등록
-
-`register_core_rag.py`는 완료된 무료 Core 수집을 기존 저장 캡처 허용 목록에 추가합니다.
-DB나 서버에 접속하지 않으며 **서버가 사용하지 않는 배포 준비 checkout**을 명시해야 합니다.
-실행 중인 서비스의 소스나 데이터 볼륨을 직접 수정하는 명령으로 사용하지 않습니다.
-
-```bash
-# 잠금 평가 환경이 설치된 저장소 루트. v1·v2는 각각 등록합니다.
-pipelines/.venv/bin/python infrastructure/llmops/register_core_rag.py \
-  work/core-rag-new/v1 --repository "$PWD"
-pipelines/.venv/bin/python infrastructure/llmops/register_core_rag.py \
-  work/core-rag-new/v2 --repository "$PWD"
-pipelines/.venv/bin/python -m govbiz_evaluation_contracts.execution_spec --root "$PWD"
-```
-
-원본 `fixture.json`, `capture.json`, `wire.json`, 상위 `integration.json`을 예산 준비와 같은 검증기로
-대조합니다. 전체 수집 성공·유료 호출 0·실제 Core 청커 해시·관측 재구성이 맞아야 등록하며,
-`budget-plan.json`의 과거 예약이나 사용량을 가져오지는 않습니다. 캡처에 포함된 실패 사례는 보존합니다.
-
-- 원본 해시로 `core-rag-<SHA256>` 자료 ID를 만들고 원본 바이트를
-  `runs/<자료 ID>/source/`에 복사합니다. 상위 통합 기록과 `registration.json`도 같은 묶음에 보존합니다.
-- 기존 `capture_catalog.json`에 자료를 추가하고 `execution_release.json`을 함께 재생성합니다.
-  복사 중 변경·오래된 release·다른 평가 코드·중복 등록·동시 등록을 거절합니다. 등록 중 예외에는 기존
-  목록/release를 복원하고 이번 임시 묶음을 정리합니다. 강제 종료 뒤에는 배포 전에 release 검사와 diff로
-  파일 정합성을 확인합니다. 실행 명세 검사 실패 상태로 배포하지 않습니다.
-- 위 두 메타데이터와 새 자료 묶음을 함께 검토·배포합니다. Ops·ops-sync·artifact 서버·runner를 같은
-  등록 목록으로 갱신해야 합니다. runner 이미지는 새 경로의 fixture·capture만 포함하며 원시 wire는 제외합니다.
-- 기존 React 자료 목록에 **전체 RAG · Core 무료 대역 캡처 N건 · 미검토**가 표시됩니다.
-  새 API·서비스·migration·production 의존성은 없습니다. 새 모델 생성·검색은 수행하지 않습니다.
-
-```text
-Core 저장 캡처 검증 → 배포 자료 등록·release 고정 → 기존 관리자 접수
-→ Prefect의 저장 캡처 재평가 → Pandera·Evidently·Langfuse → ops-sync → React 조회
-```
-
-LLMOps CI는 같은 checkout의 v1 9사례·v2 1사례를 등록한 뒤 이미지를 만들고, 기존 `ops_smoke.py`의
-`--core-rag-replay <registration.json>`으로 관리자 인증·CSRF·동일 요청 재전송·보고서 HTTP·배경 동기화를
-검증합니다. 등록 시점의 원본 계산과 실제 결과 전체, 원본 해시·trace ID·실패 사례·미검토 출처를 대조합니다.
-증거는 `llmops-rag-replay-<SHA>` artifact의 `core-registration-*.json`, `ops-core-rag-*.json`입니다.
-
-원본 v1의 실패 4건은 재평가가 `COMPLETED`여도 `summary.completed=false`로 남습니다.
-`integration-stub-replay`, `baselineEligible=false`, 의미적 사실성 미측정, 신규 모델 호출 0 상태를 유지합니다.
-이 재평가는 현재 모델의 품질 평가나 사람 검토·기준 지정 완료를 뜻하지 않습니다. 새 RAG 실행은 위 별도 승인 경로입니다.
-
-RAG 점수는 원본 trace가 있으면 `trace_id`만, 없으면 재평가 실행 ID의 `session_id`만 지정합니다.
-두 대상을 함께 전송하면 Langfuse가 HTTP 400으로 거절하므로 동시에 보내지 않습니다. 평가 실행 ID는
-양쪽 모두 metadata에 보존합니다. 이 수정은 실행기 해시와 release에도 반영했으며 기존 점수 ID 계산은 유지합니다.
-완료된 실행은 [RAG 사례 검토 자료](../../../../backend/ops-service/README.md#rag-사례-검토-자료-조회)에서
-원문·검색·인용·후보/비교 답변을 읽고 검색·답변·인용의 사람 판단과 근거를 별도로 저장할 수 있습니다.
-조회만으로 검토 기록이 생기지 않으며 검토 저장도 품질 합격·기준 승격을 수행하지 않습니다.
-[검토 기반 품질 점검](../../../../backend/ops-service/README.md#rag-품질-점검판정-이력)은 검색·답변·인용의
-사람 판단과 원본 실패·미측정을 분리해 명시적으로 저장합니다.
-[원문·참조 자료 검토와 철회](../../../../backend/ops-service/README.md#rag-원문참조-자료-검토와-승인-철회)는
-이 실행의 모든 원문·기대 조건에 대한 별도 사람 판단입니다. AI 작성 출처를 유지하고 다른 실행에
-승인을 재사용하지 않습니다. 승인·철회가 바뀌면 이전 품질 판정은 이력으로 남고 재점검이 필요합니다.
-현재 v4 정책은 실제 모델 저장 기록과 새 RAG 실행에서 전체 자료 승인·사례별 적합·실패/미측정 없음이 충족될 때
-합격을 허용합니다. 합성·무료 대역 기록은 계속 합격 불가입니다.
-[비교 기준 지정·재평가](../../../../backend/ops-service/README.md#rag-비교-기준-지정해제와-재평가)는
-현재 합격 판정의 별도 지정과 재검증을 거치며 검토 변경 시 기준을 해제합니다.
-실제 사용에는 Ops `0023_rag_baselines`까지 migration과 Ops/Web/실행기 동시 갱신이 필요합니다.
-
 ## 공식 HTML 전체 경로 재실행
 
 [Core 통합 테스트](../../../../backend/core-service/src/test/kotlin/ai/govbiz/core/supportprogram/service/evidence/SupportProgramEvidenceIntegrationTest.kt)는
@@ -1082,40 +867,16 @@ HTTP API·원문 수집·DB·청킹·임베딩·Qdrant를 생략하므로 `scope
 
 첨부파일·PDF/OCR 확장과 새로운 제공처 추가는 이번 검수에 포함하지 않습니다.
 
-## Core HTTP 기록을 Ops RAG 평가에 연결
+## Core HTTP 기록 오프라인 검증
 
-`core_flow_rag.py`는 위 Core 통합 실행기의 **공개 요청·응답 → 저장 원문 → 실제 색인·검색·답변 wire**를
-대조하고 Ops의 저장 응답 재평가 목록에 등록합니다. 원본 캡처를 수정하거나 새 모델을 호출하지 않습니다.
-완료되지 않은 실행, 다른 질문·원문·검색 청크, 공개 인용과 내부 답변의 불일치는 등록을 거절하며
-원본 실패 기록은 남습니다. 현재 변환 계약은 고정 공식 공고 2개·H01~H06·원문당 1청크입니다.
+`core_flow_rag.py`는 Core의 공개 요청·응답과 저장 원문, 실제 색인·검색·답변 기록의 일치를
+오프라인으로 검증합니다. DB에 접속하거나 새 모델을 호출하지 않으며, Ops에 자료를 등록하지 않습니다.
 
 ```bash
-# 저장소 루트: 무료 Core HTTP 테스트 산출물 등록
 pipelines/.venv/bin/python -m support_program_evidence.preparation.core_flow_rag \
-  --core-capture backend/core-service/build/reports/evidence-flow/capture.json --register --repository "$PWD"
-
-# 이미 저장된 실제 API 실행 기록 등록; 이 명령 자체의 모델 호출은 0회
-pipelines/.venv/bin/python -m support_program_evidence.preparation.core_flow_rag \
-  --core-capture pipelines/evals/support_program_evidence/datasets/runs/official-flow-20260907-v2/core/capture.json \
-  --api-capture pipelines/evals/support_program_evidence/datasets/runs/official-flow-20260907-v2/api/api-capture.json \
-  --register --repository "$PWD"
+  --core-capture backend/core-service/build/reports/evidence-flow/capture.json \
+  --fixture backend/core-service/src/test/resources/support-program-evidence/official-sources.json
 ```
 
-`--register`를 빼고 `--fixture`로 원본 Core fixture를 지정하면 검증 결과만 출력합니다. 등록은 DB에 접속하지 않고 `capture_catalog.json`,
-`execution_release.json`과 `runs/core-official-*/`를 함께 갱신합니다. 같은 원본의 재등록은 중복을
-만들지 않으며 원본·파생 자료가 바뀌었으면 거절합니다. 갱신한 Ops·runner·sync 이미지를 적용한 뒤
-React Ops의 **Core HTTP · 공식 공고 H01~H06 · 저장 기록 · 원문당 1청크**를 선택합니다.
-
-- `Core HTTP 무료 대역`은 실제 Core HTTP·MySQL 흐름과 테스트용 AI 응답입니다. 모델 품질 측정이 아닙니다.
-- `Core HTTP 저장 응답`은 기록 당시의 모델명과 UTC 실행일을 표시합니다. 현재 모델의 새 실행이 아닙니다.
-- 원본 API 사용량은 `provenance.json`에 보존하며 미확정 값은 `null`로 유지합니다. 가져오기만으로 예산
-  장부에 다시 정산하지 않습니다. 없는 trace ID나 사람 검토 승인을 생성하지 않습니다.
-- 이 자료는 `replay_only`이므로 직접 AI 실행 계획을 만들지 않습니다. Core 경로를 생략한 새 답변을
-  Core HTTP 평가로 오인하지 않도록 API에서도 유료 실행 명세 생성을 차단합니다.
-- 저장 원본은 Git에서 검토·재사용하고, runner 이미지에는 재평가용 `fixture.json`·`capture.json`만
-  넣습니다. Core/API 원본과 출처 보고서는 이미지에서 제외합니다.
-
-2026-10-06 로컬 검증에서 Core HTTP·실제 MySQL 8.4·무료 AI HTTP 대역으로 H01~H06을 실행해
-18개 내부 요청을 확인했습니다. 변환·등록·중복 방지·변조 거절·Ops 보고서·점수 계약과 기존 실행
-회귀 테스트를 확인했습니다. 검색 후보가 문서당 1개이므로 다중 후보 순위 품질 및 첨부파일 품질은
-이 검증의 범위에 포함되지 않습니다. 최신 코드의 전체 CI 완료는 커밋·푸시 후 별도로 확인합니다.
+실제 모델 기록을 검증할 때는 해당 `--api-capture`도 지정합니다. 기록 검증은 현재 모델 품질이나
+사람 검토 완료를 의미하지 않습니다.

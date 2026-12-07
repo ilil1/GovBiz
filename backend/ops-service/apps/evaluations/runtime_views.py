@@ -14,7 +14,6 @@ from rest_framework.response import Response
 from .budget import BudgetUnavailable, operation_plan
 from .budget_reporting import budget_summary
 from .catalog import (
-    RAG_SCOPE,
     allowed_models,
     evaluation_scope,
     get_dataset,
@@ -108,14 +107,10 @@ def live_readiness(request):
         )
     dataset_id = query.validated_data["dataset_id"]
     scope = evaluation_scope(dataset_id)
-    if scope not in {"fixed-answer-context-only", RAG_SCOPE}:
+    if scope != "fixed-answer-context-only":
         return Response({"detail": "새 모델 평가를 지원하지 않는 자료입니다."}, status=400)
     selected_prompt = None
     if "prompt_id" in query.validated_data:
-        if scope == RAG_SCOPE:
-            return Response(
-                {"detail": "프롬프트 버전은 고정 근거 평가에서만 선택할 수 있습니다."}, status=400
-            )
         try:
             selected_prompt = prompt_snapshot(query.validated_data["prompt_id"])
         except ValueError:
@@ -185,9 +180,7 @@ def live_readiness(request):
                 "message": "보관된 평가 자료입니다. 자료를 복원한 뒤 새 평가를 실행하세요.",
             }
         )
-    if not settings.LLMOPS_LIVE_ENABLED or (
-        scope == RAG_SCOPE and not settings.LLMOPS_RAG_LIVE_ENABLED
-    ):
+    if not settings.LLMOPS_LIVE_ENABLED:
         blockers.append(
             {"code": "LIVE_DISABLED", "message": "선택한 새 모델 평가가 비활성화되어 있습니다."}
         )
@@ -211,7 +204,7 @@ def live_readiness(request):
             }
         )
     if summary["input_state"] != "enforced":
-        (blockers if scope == RAG_SCOPE else warnings).append(
+        warnings.append(
             {
                 "code": "INPUT_BUDGET_UNKNOWN"
                 if summary["input_state"] == "legacy_unknown"

@@ -58,7 +58,9 @@ def managed_datasets():
     ):
         if revision.dataset_id not in seen:
             seen.add(revision.dataset_id)
-            result.append(validate_snapshot(revision.snapshot)["catalog"])
+            snapshot = validate_snapshot(revision.snapshot)
+            if snapshot["fixture"]["scope"] != RAG_SCOPE:
+                result.append(snapshot["catalog"])
     return result
 
 
@@ -150,6 +152,9 @@ def validate_reference_config(dataset_id, capture_id, config):
         return _catalog.validate_reference_config(dataset_id, capture_id, config)
 
 
-def public_datasets(*, include_managed=False):
+def public_datasets(*, include_managed=False, include_builtins=True):
     with contract_context():
-        return _catalog.public_datasets(managed_items=managed_datasets() if include_managed else ())
+        return _catalog.public_datasets(
+            managed_items=managed_datasets() if include_managed else (),
+            include_builtins=include_builtins,
+        )

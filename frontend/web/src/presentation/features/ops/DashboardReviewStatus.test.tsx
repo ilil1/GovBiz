@@ -43,7 +43,7 @@ describe('대시보드 사람 검토 상태', () => {
     expect(screen.getByRole('link', { name: '검토 기록 보기 →' }).getAttribute('href')).toBe(`/ops/evaluations/${id}`)
   })
 
-  it('RAG의 재검토·보류와 과거 합격의 만료를 현재 승인으로 표시하지 않는다', async () => {
+  it('재검토·보류와 과거 합격의 만료를 현재 승인으로 표시하지 않는다', async () => {
     const value = data()
     value.review.cases = { total: 6, suitable: 2, unsuitable: 1, deferred: 1, stale: 2, unreviewed: 0 }
     value.review.approval = 'not_required'; value.review.reference_review_required = true; value.review.quality = 'STALE'
@@ -53,7 +53,6 @@ describe('대시보드 사람 검토 상태', () => {
     expect(await screen.findByText('재판정 필요')).toBeTruthy()
     expect(screen.getByText('기준 재검토 필요')).toBeTruthy()
     expect(screen.getByText(/자료 변경으로 재검토 2건/)).toBeTruthy()
-    expect(screen.getByText(/RAG은 검색·답변·인용을 모두/)).toBeTruthy()
     expect(screen.queryByText(/답변 전체 승인/)).toBeNull()
     expect(screen.queryByText('합격')).toBeNull()
   })

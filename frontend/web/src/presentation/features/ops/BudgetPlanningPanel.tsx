@@ -29,7 +29,7 @@ export function BudgetPlanningPanel({ summary, revision, onApply, onContinueManu
     setLoading(true); setError('')
     getEvaluationCatalog(controller.signal, true).then((catalog) => {
       if (!controller.signal.aborted) setDatasets(catalog.datasets.filter((item) =>
-        (item.evaluation_scope === 'fixed-answer-context-only' || item.evaluation_scope === 'source-chunks-retrieval-answer') && optionsFor(item).length > 0))
+        item.evaluation_scope === 'fixed-answer-context-only' && optionsFor(item).length > 0))
     }).catch((reason) => {
       if (controller.signal.aborted) return
       if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()

@@ -25,6 +25,20 @@ class ProductionSampleWorkerTests(SimpleTestCase):
         self.assertIn("운영 표본 3건 무료 구조 검사", output.getvalue())
         self.assertIn("평가 상태 1건 확인", output.getvalue())
 
+    def test_schedules_are_checked_after_run_sync(self):
+        prefix = "apps.evaluations.management.commands.sync_evaluations."
+        calls = []
+        with (
+            patch(prefix + "prune_expired_samples", return_value=0),
+            patch(prefix + "process_pending_samples", return_value=0),
+            patch(prefix + "sync_pending_runs", side_effect=lambda **_: calls.append("run") or 0),
+            patch(
+                prefix + "dispatch_due_schedules", side_effect=lambda: calls.append("schedule") or 0
+            ),
+        ):
+            call_command("sync_evaluations", batch_size=100, stdout=StringIO())
+        self.assertEqual(calls, ["run", "schedule"])
+
     def test_database_error_is_reported_without_raw_driver_message(self):
         prefix = "apps.evaluations.management.commands.sync_evaluations."
         with (

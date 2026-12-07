@@ -106,6 +106,8 @@ class AdmissionValidationTests(SimpleTestCase):
         self.assertNotIn("private", str(error.exception))
 
 
+# 접수 중지 동작은 기존 고정 자료를 테스트 자료로 사용한다.
+@patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
 class AdmissionTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("admission-operator")
@@ -231,6 +233,7 @@ class AdmissionRecoveryTests(RecoveryFixture, TestCase):
         self.assertEqual(self.create.call_count, 1)
 
 
+@patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
 class AdmissionConcurrencyTests(TransactionTestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user("concurrent-admission")

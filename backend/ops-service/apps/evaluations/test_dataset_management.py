@@ -12,6 +12,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
 from .dataset_management import DatasetConflict, change_dataset, lock_for_submission
+from .managed_materials import build_snapshot
 from .models import (
     EvaluationDataset,
     EvaluationDatasetChange,
@@ -163,6 +164,58 @@ class DatasetManagementTests(TestCase):
         self.assertEqual(len({row["id"] for row in second["revisions"]}), 2)
         self.assertNotEqual(EvaluationDatasetRevision.objects.first().snapshot, original)
         self.assertFalse(EvaluationRun.objects.exists())
+
+    def test_revision_scope_follows_published_material_not_draft(self):
+        rag = content()
+        rag["evaluation_scope"] = "source-chunks-retrieval-answer"
+        rag["cases"][0]["expected_evidence"] = [
+            {"chunk_order": 0, "quote": "서울 소재 중소 제조기업"}
+        ]
+        rag["cases"][0]["answer"]["retrieved_orders"] = [0]
+        # 지원 중단 전에 RAG를 게시하고 이미 고정 근거 초안으로 바꾼 자료를 재현한다.
+        old = EvaluationDataset.objects.create(
+            draft=content(), version=2, created_by=self.user, updated_by=self.user
+        )
+        revision_id = f"managed-{old.pk.hex}-v1"
+        EvaluationDatasetRevision.objects.create(
+            id=revision_id,
+            dataset=old,
+            number=1,
+            snapshot=build_snapshot(rag, revision_id),
+            published_by=self.user,
+        )
+        dataset = self.client.get(f"{URL}/{old.pk}").data
+        published = dataset
+        self.assertEqual(published["revisions"][0]["evaluation_scope"], rag["evaluation_scope"])
+
+        edited = self.client.put(
+            f"{URL}/{dataset['id']}", self.payload(2, content=content()), format="json"
+        )
+        self.assertEqual(edited.status_code, 200, edited.data)
+        self.assertEqual(edited.data["revisions"][0]["evaluation_scope"], rag["evaluation_scope"])
+        fixed, _ = self.publish(edited.data)
+        self.assertEqual(
+            [revision["evaluation_scope"] for revision in fixed["revisions"]],
+            ["fixed-answer-context-only", "source-chunks-retrieval-answer"],
+        )
+        edited = self.client.put(
+            f"{URL}/{dataset['id']}", self.payload(4, content=rag), format="json"
+        )
+        self.assertEqual(edited.status_code, 400, edited.data)
+        current = self.client.get(f"{URL}/{old.pk}").data
+        self.assertEqual(current["revisions"][0]["evaluation_scope"], "fixed-answer-context-only")
+        self.assertEqual(current["revisions"][1]["evaluation_scope"], rag["evaluation_scope"])
+
+        legacy = EvaluationDataset.objects.create(
+            draft=rag, version=1, created_by=self.user, updated_by=self.user
+        )
+        response = self.client.put(
+            f"{URL}/{legacy.pk}", self.payload(1, content=content()), format="json"
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        legacy.refresh_from_db()
+        self.assertEqual(legacy.draft, rag)
+        self.assertEqual(legacy.version, 1)
 
     def test_stale_update_is_rejected_without_overwriting(self):
         dataset, _ = self.create()

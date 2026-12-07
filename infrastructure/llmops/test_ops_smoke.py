@@ -6,7 +6,6 @@ import io
 import json
 import socket
 import threading
-from hashlib import sha256
 from http.cookiejar import CookieJar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,6 +22,31 @@ spec = importlib.util.spec_from_file_location(
 )
 smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
+
+
+def test_legacy_contract_is_only_combined_after_public_catalog_hides_it():
+    public = {"datasets": [{"id": "managed-fixture"}]}
+    legacy = [{"id": "old-fixture"}]
+    assert smoke.with_legacy_contract(public, legacy)["datasets"] == public["datasets"] + legacy
+    assert public == {"datasets": [{"id": "managed-fixture"}]}
+    with pytest.raises(AssertionError):
+        smoke.with_legacy_contract({"datasets": legacy}, legacy)
+
+
+def test_legacy_fixture_requires_isolation_and_preserves_request(monkeypatch):
+    payload = {"request_id": "fixture-id", "dataset_id": "old", "execution_profile": "profile"}
+    monkeypatch.delenv("LLMOPS_ISOLATED_LEGACY_TEST", raising=False)
+    with pytest.raises(RuntimeError):
+        smoke.seed_legacy_run(payload)
+    monkeypatch.setenv("LLMOPS_ISOLATED_LEGACY_TEST", "1")
+    monkeypatch.setenv("LLMOPS_LEGACY_FIXTURE_COMMAND", json.dumps(["docker", "exec", "python", "-c"]))
+    monkeypatch.setenv("CORE_ADMIN_EMAIL", "fixture@example.test")
+    result = SimpleNamespace(stdout=json.dumps({"request_id": "fixture-id", "status": "REQUESTED"}))
+    runner = Mock(return_value=result)
+    monkeypatch.setattr(smoke.subprocess, "run", runner)
+    smoke.seed_legacy_run(payload)
+    assert json.loads(runner.call_args.kwargs["input"]) == {"actor": "fixture@example.test", "payload": payload}
+    assert runner.call_args.args[0][:4] == ["docker", "exec", "python", "-c"]
 
 
 @pytest.fixture
@@ -172,7 +196,6 @@ def test_loopback_transport_preserves_auth_errors_and_timeout(
 def replay_session():
     return {
         "live_enabled": False,
-        "rag_live_enabled": False,
     }
 
 
@@ -200,7 +223,7 @@ def test_free_request_does_not_select_advertised_live_profile(replay_session, re
     assert replay_catalog == before
 
 
-@pytest.mark.parametrize("flag", ["live_enabled", "rag_live_enabled"])
+@pytest.mark.parametrize("flag", ["live_enabled"])
 @pytest.mark.parametrize("value", [True, None, 0, "false"])
 def test_free_smoke_rejects_enabled_or_unconfirmed_live_execution(replay_session, replay_catalog, flag, value):
     replay_session[flag] = value
@@ -248,7 +271,7 @@ def main_replay(monkeypatch, tmp_path):
         elif path == "/api/v1/ops/session":
             value = {
                 "user": {"username": "fixture-admin"},
-                "live_enabled": False, "rag_live_enabled": False,
+                "live_enabled": False,
             }
         elif path == "/api/v1/health":
             pass
@@ -381,340 +404,3 @@ def test_http_runtime_verification_rejects_filesystem_shortcut():
         smoke.verify_runtime(Mock(return_value=(200, json.dumps(result).encode(), {})), "run", "http")
     result["storage_transport"] = "http"
     assert smoke.verify_runtime(Mock(return_value=(200, json.dumps(result).encode(), {})), "run", "http") == result
-
-
-@pytest.mark.parametrize("planned", [True, False])
-def test_rag_replay_accepts_published_plan_but_requires_live_disabled(planned):
-    dataset = {"live_config": {"source_mode": "fixed-source-and-chunks"} if planned else None,
-               "execution_profiles": {"live": "a" * 64 if planned else None}}
-    request = Mock(side_effect=[(400, b'{"code":"INVALID_REFERENCE"}', {}), (404, b"{}", {})])
-    payload = {"request_id": "replay-id", "dataset_id": "rag", "reference_capture_id": "saved"}
-    smoke.verify_rag_live_disabled(request, {"rag_live_enabled": False}, dataset, payload)
-    assert request.call_count == (2 if planned else 0)
-    assert payload["request_id"] == "replay-id"
-    if planned:
-        body = request.call_args_list[0].args[1]
-        assert body["execution_mode"] == "live" and body["confirm_paid_run"]
-        assert body["live_config"] == dataset["live_config"]
-        assert body["execution_profile"] == dataset["execution_profiles"]["live"]
-        assert body["request_id"] != payload["request_id"]
-        assert request.call_args_list[1].args == (f'/api/v1/ops/evaluations/{body["request_id"]}',)
-
-
-@pytest.mark.parametrize("defect", ["enabled", "unplanned_profile", "missing_profile", "wrong_source"])
-def test_rag_replay_refuses_unsafe_or_inconsistent_session_before_sending(defect):
-    session = {"rag_live_enabled": defect == "enabled"}
-    dataset = {"live_config": {"source_mode": "fixed-source-and-chunks"}, "execution_profiles": {"live": "a" * 64}}
-    if defect == "unplanned_profile":
-        dataset["live_config"] = None
-    elif defect == "missing_profile":
-        dataset["execution_profiles"]["live"] = None
-    elif defect == "wrong_source":
-        dataset["live_config"]["source_mode"] = "other"
-    request = Mock()
-    with pytest.raises(AssertionError):
-        smoke.verify_rag_live_disabled(request, session, dataset, {})
-    request.assert_not_called()
-
-
-@pytest.mark.parametrize("status,code,detail_status", [(202, "INVALID_REFERENCE", 404), (400, "LIVE_BUDGET_UNAVAILABLE", 404), (400, "INVALID_REFERENCE", 200)])
-def test_rag_disabled_check_rejects_acceptance_budget_rejection_or_created_run(status, code, detail_status):
-    request = Mock(side_effect=[(status, json.dumps({"code": code}).encode(), {}), (detail_status, b"{}", {})])
-    dataset = {"live_config": {"source_mode": "fixed-source-and-chunks"}, "execution_profiles": {"live": "a" * 64}}
-    with pytest.raises(AssertionError):
-        smoke.verify_rag_live_disabled(request, {"rag_live_enabled": False}, dataset, {})
-
-
-@pytest.fixture
-def rag_run():
-    # Use the real offline evaluator and committed capture, without a server or model call.
-    root = Path(__file__).resolve().parents[2] / "pipelines/evals/support_program_evidence/datasets"
-    from support_program_evidence.evaluators import rag_evaluate as evaluator
-    report = evaluator.evaluate(root / "rag-fixture.json", root / "rag-synthetic-capture.json")
-    return {
-        "dataset_id": "rag-synthetic-multichunk-v1", "execution_mode": "replay",
-        "model_api_calls": 0, "trace_links": [], "summary": report,
-        "execution_spec": {
-            "evaluation_scope": report["scope"], "model_operations": [], "generation": None,
-            "live_config": {}, "dataset": {"case_ids": ["R01", "R02", "R03"]},
-        },
-        "comparison": {
-            "schema_version": 3, "scope": report["scope"], "baseline_eligible": False,
-            "comparison": "self-replay", "case_ids": ["R01", "R02", "R03"],
-            "current": copy.deepcopy(report), "reference": copy.deepcopy(report),
-        },
-    }
-
-
-def test_rag_smoke_preserves_provenance_and_eligible_case_denominators(rag_run):
-    evidence = smoke.verify_rag_replay(rag_run)
-    assert evidence["scope"] == "source-chunks-retrieval-answer"
-    assert evidence["case_ids"] == ["R01", "R02", "R03"]
-    assert evidence["coverage"]["failedCaseCount"] == 0
-    assert evidence["coverage"]["answerCaseCount"] == 3
-    assert evidence["reference_source"] == "ai-authored-not-human-reviewed"
-    assert evidence["baseline_eligible"] is False and evidence["live_execution_performed"] is False
-
-
-def test_rag_material_http_smoke_checks_source_hashes_and_failure_contract(rag_run):
-    rag_run["id"] = "test-run"
-    report = rag_run["summary"]
-    row = report["cases"][0]
-    saved = {"answer": "stored answer", "failure": None, "trace_id": None,
-             "retrieved_chunk_ids": row["retrievedChunkIds"], "cited_chunk_ids": row["citedChunkIds"]}
-    material = {
-        "evaluation_scope": report["scope"], "baseline_eligible": False,
-        "reference_source": report["referenceSource"], "fixture_sha256": report["fixtureSha256"],
-        **{f"{name}_{field}": report[key] for name in ("candidate", "reference")
-           for field, key in (("capture_sha256", "captureSha256"), ("measurement_kind", "measurementKind"))},
-        "cases": [{"case_id": case["caseId"], "content": "고정 원문", "content_sha256": sha256("고정 원문".encode()).hexdigest(),
-                   **{name: {**saved, "retrieved_chunk_ids": case["retrievedChunkIds"], "cited_chunk_ids": case["citedChunkIds"]}
-                      for name in ("candidate", "reference")}} for case in report["cases"]],
-    }
-    def request_for(value, status=200):
-        stamp = sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        return Mock(return_value=(status, json.dumps({**value, "material_sha256": stamp}).encode(), {"Cache-Control": "no-store"}))
-    request = request_for(material)
-    assert smoke.verify_rag_material(request, rag_run)["case_count"] == 3
-    request.assert_called_once_with("/api/v1/ops/evaluations/test-run/rag-material")
-    for key, value in (("candidate_capture_sha256", "0" * 64), ("baseline_eligible", True), ("reference_source", "human-reviewed")):
-        with pytest.raises(AssertionError):
-            smoke.verify_rag_material(request_for({**material, key: value}), rag_run)
-    with pytest.raises(AssertionError):
-        smoke.verify_rag_material(request_for(material, 503), rag_run)
-    material["cases"][0]["candidate"]["answer"] = None
-    with pytest.raises(AssertionError):
-        smoke.verify_rag_material(request_for(material), rag_run)
-
-
-@pytest.mark.parametrize("field,value", [
-    ("dataset_id", "target-coverage-20260907-v1"), ("execution_mode", "live"),
-    ("model_api_calls", 1), ("trace_links", [{"trace_id": "unexpected"}]),
-])
-def test_rag_smoke_rejects_wrong_or_paid_execution(rag_run, field, value):
-    rag_run[field] = value
-    with pytest.raises(AssertionError):
-        smoke.verify_rag_replay(rag_run)
-
-
-@pytest.mark.parametrize("field,value", [
-    ("measurementKind", "recorded"), ("referenceSource", "human-reviewed"),
-    ("baselineEligible", True), ("liveExecutionPerformed", True), ("completed", False),
-    ("semanticFaithfulness", 1), ("caseCount", 2),
-])
-def test_rag_smoke_rejects_misleading_candidate_and_reference(rag_run, field, value):
-    for target in ("current", "reference"):
-        changed = copy.deepcopy(rag_run)
-        changed["comparison"][target][field] = value
-        if target == "current":
-            changed["summary"][field] = value
-        with pytest.raises(AssertionError):
-            smoke.verify_rag_replay(changed)
-
-
-@pytest.mark.parametrize("mutation", [
-    lambda report: report["metrics"]["retrievalRecallAtK"].update(eligibleCaseCount=3),
-    lambda report: report["metrics"]["answerCitationRecall"].update(value=1),
-    lambda report: report["metrics"]["answerStatusAccuracy"].update(eligibleCaseCount=2),
-    lambda report: report["coverage"].update(failedCaseCount=1),
-    lambda report: report["cases"][2].update(failure={"stage": "answer", "code": "failed"}),
-    lambda report: report["cases"][2].update(retrievalRecallAtK=0),
-    lambda report: report["cases"].pop(),
-])
-def test_rag_smoke_rejects_failed_cases_or_changed_measurements(rag_run, mutation):
-    mutation(rag_run["summary"])
-    rag_run["comparison"]["current"] = copy.deepcopy(rag_run["summary"])
-    with pytest.raises(AssertionError):
-        smoke.verify_rag_replay(rag_run)
-
-
-@pytest.fixture(params=["v1", "v2"])
-def core_rag_run(request):
-    version = request.param
-    root = Path(__file__).resolve().parents[2] / "pipelines/evals/support_program_evidence/datasets"
-    from support_program_evidence.evaluators import rag_evaluate as evaluator
-    folder = root / f"runs/core-rag-20261002/{version}"
-    report = evaluator.evaluate(folder / "fixture.json", folder / "capture.json")
-    cases = [case["caseId"] for case in report["cases"]]
-    return version, {
-        "dataset_id": f"core-rag-20261002-{version}", "execution_mode": "replay",
-        "status": "COMPLETED", "model_api_calls": 0, "summary": report,
-        "trace_links": [{"case_id": c["caseId"], "url": "https://traces.invalid/traces/" + c["traceId"]}
-                        for c in report["cases"]],
-        "execution_spec": {
-            "evaluation_scope": report["scope"], "model_operations": [], "generation": None,
-            "live_config": {}, "dataset": {"case_ids": cases, "fixture_sha256": report["fixtureSha256"]},
-            "candidate_sha256": report["captureSha256"], "reference_sha256": report["captureSha256"],
-        },
-        "comparison": {
-            "schema_version": 3, "scope": report["scope"], "baseline_eligible": False,
-            "comparison": "self-replay", "case_ids": cases,
-            "current": copy.deepcopy(report), "reference": copy.deepcopy(report),
-        },
-    }
-
-
-def test_core_rag_smoke_preserves_saved_failures_and_provenance(core_rag_run):
-    version, run = core_rag_run
-    evidence = smoke.verify_core_snapshot_replay(run, version)
-    assert evidence["source_completed"] is (version == "v2")
-    assert evidence["coverage"]["failedCaseCount"] == (4 if version == "v1" else 0)
-    assert evidence["measurement_kind"] == "integration-stub-replay"
-
-
-@pytest.mark.parametrize("mutation", [
-    lambda run: run.update(status="FAILED"),
-    lambda run: run.update(model_api_calls=1),
-    lambda run: run.update(trace_links=[]),
-    lambda run: run["summary"].update(completed=not run["summary"]["completed"]),
-    lambda run: run["summary"].update(baselineEligible=True),
-    lambda run: run["summary"]["execution"].update(kind="recorded", paidModelApiCalls=1),
-    lambda run: run["summary"]["metrics"]["retrievalRecallAtK"].update(eligibleCaseCount=99),
-    lambda run: run["summary"].update(fixtureSha256="0" * 64),
-])
-def test_core_rag_smoke_rejects_success_promotion_or_lost_evidence(core_rag_run, mutation):
-    version, run = core_rag_run
-    mutation(run)
-    # Keep self-replay equality; semantic checks must reject internally consistent forgery too.
-    run["comparison"]["current"] = copy.deepcopy(run["summary"])
-    run["comparison"]["reference"] = copy.deepcopy(run["summary"])
-    with pytest.raises(AssertionError):
-        smoke.verify_core_snapshot_replay(run, version)
-
-
-@pytest.fixture
-def review_exchange(rag_run):
-    """서버의 단계별 계약 응답. 검증기가 잘못된 응답도 성공으로 기록하는지 변조한다."""
-    rag_run.update(id="test-run", status="COMPLETED", prefect_flow_run_id="original-flow", execution_spec_sha256="fixed-spec")
-    actor = "reviewer@example.com"
-    original = {
-        "review_version": 0, "case_reviews": [], "rubric": {"version": "rag-case-review-v1"},
-        "material": {"candidate_measurement_kind": "synthetic-contract-check", "reference_source": "ai-authored-not-human-reviewed",
-                     "fixture_sha256": "f" * 64, "material_sha256": "a" * 64,
-                     "cases": [{"case_id": case, "candidate": {"retrieved_chunk_ids": [], "answer": "합성 답변"}} for case in ("R01", "R02", "R03")]},
-        "reference_review": {"history": [], "rubric": {"version": "rag-reference-review-v1"}, "approved": False},
-        "quality": {"history": [], "status": "NOT_EVALUATED", "input_sha256": "before"},
-        "baseline": {"run_id": None, "version": 0, "history": []},
-    }
-    approved = copy.deepcopy(original)
-    approved["review_version"] = 1
-    approved["reference_review"].update(approved=True, can_revoke=True, history=[{
-        "id": 10, "decision": "APPROVED", "is_current": True, "reviewed_by": actor,
-        "comment": "자동 통합 검증용 기록: 실제 사람 검토·모델 품질 승인 아님", "created_at": "2026-10-02T00:00:00Z",
-    }])
-    cases = []
-    for index in range(3):
-        value = copy.deepcopy(cases[-1] if cases else approved)
-        value["review_version"] += 1
-        value["case_reviews"].insert(0, {"id": index + 1, "case_id": f"R0{index + 1}", "reviewed_by": actor, "is_current": True})
-        value["quality"]["input_sha256"] = f"case-{index}"
-        cases.append(value)
-    assessed = copy.deepcopy(cases[-1])
-    record = {"id": 20, "reasons": [{"code": "NON_MODEL_CAPTURE"}], "assessed_by": actor,
-              "inputs": {"reference_review": copy.deepcopy(approved["reference_review"])}}
-    assessed["quality"].update(status="NEEDS_REVIEW", is_current=True, baseline_eligible=False, current_id=20, history=[record])
-    revoked = copy.deepcopy(assessed)
-    revoked["review_version"] += 1
-    revoked["reference_review"]["history"][0]["is_current"] = False
-    revoked["reference_review"].update(approved=False, can_revoke=False)
-    revoked["reference_review"]["history"].insert(0, {"id": 11, "decision": "REVOKED", "is_current": True, "revoked_review_id": 10})
-    revoked["quality"].update(status="NOT_EVALUATED", is_current=False, input_sha256="revoked", current_id=None)
-    reassessed = copy.deepcopy(revoked)
-    reassessed["quality"].update(status="NEEDS_REVIEW", is_current=True, current_id=21)
-    reassessed["quality"]["history"].insert(0, {"id": 21, "reasons": [{"code": "REFERENCE_REVOKED"}, {"code": "NON_MODEL_CAPTURE"}]})
-    frames = []
-
-    def frame(name, value=None, status=200):
-        frames.append([name, status, copy.deepcopy(value or {})])
-
-    frame("initial", original)
-    frame("reference_csrf", status=403)
-    frame("partial", status=409)
-    frame("no_partial_write", original)
-    frame("approved", approved)
-    frame("approval_retry", approved)
-    frame("stale_approval", status=409)
-    frame("case_csrf", status=403)
-    for index, value in enumerate(cases):
-        frame(f"case_{index}", value)
-        frame(f"case_retry_{index}", value)
-    frame("stale_quality", status=409)
-    frame("quality_csrf", status=403)
-    frame("assessed", assessed)
-    frame("quality_retry", assessed)
-    frame("baseline_csrf", status=403)
-    frame("baseline_rejected", status=409)
-    frame("baseline_unchanged", assessed)
-    frame("revoked", revoked)
-    frame("old_approval_retry", revoked)
-    frame("old_quality", status=409)
-    frame("reassessed", reassessed)
-    frame("persisted", reassessed)
-    frame("original_run", rag_run)
-    return rag_run, actor, frames
-
-
-def review_request(frames):
-    return Mock(side_effect=[(status, json.dumps(value).encode(), {"Cache-Control": "no-store"}) for _, status, value in frames])
-
-
-def test_review_smoke_verifies_explicit_writes_and_keeps_synthetic_provenance(review_exchange):
-    run, actor, frames = review_exchange
-    request = review_request(frames)
-    evidence = smoke.verify_rag_review_lifecycle(request, run, actor)
-    assert request.call_count == len(frames)
-    assert evidence["evidence_kind"] == "automated-isolated-review-check-not-human-review"
-    assert evidence["synthetic_baseline_rejected"] and evidence["revocation_preserved"]
-    assert evidence["reference_approved"] is False and evidence["final_quality_status"] == "NEEDS_REVIEW"
-    assert evidence["new_model_calls"] == 0
-    assert evidence["case_review_count"] == 3 and evidence["assessment_count"] == 2
-    csrf_calls = [call for call in request.call_args_list if call.kwargs.get("csrf") is False]
-    assert {call.args[0].rsplit("/", 1)[-1] for call in csrf_calls} == {"rag-reviews", "rag-reference-review", "rag-quality", "rag-baseline"}
-    assert all(call.args[0].startswith("/api/v1/ops/evaluations/test-run") for call in request.call_args_list)
-
-
-@pytest.mark.parametrize("frame_name,mutate", [
-    ("initial", lambda v: v.update(review_version=1)),
-    ("initial", lambda v: v["baseline"].update(run_id="existing-baseline")),
-    ("approved", lambda v: v["reference_review"]["history"][0].update(reviewed_by="wrong-account")),
-    ("approval_retry", lambda v: v.update(review_version=2)),
-    ("assessed", lambda v: v["quality"].update(status="PASS")),
-    ("assessed", lambda v: v["quality"].update(baseline_eligible=True)),
-    ("assessed", lambda v: v["quality"]["history"][0].update(reasons=[])),
-    ("revoked", lambda v: v["reference_review"]["history"][0].update(revoked_review_id=99)),
-    ("revoked", lambda v: v["quality"].update(is_current=True)),
-    ("old_approval_retry", lambda v: v["reference_review"].update(approved=True)),
-    ("reassessed", lambda v: v["quality"].update(history=v["quality"]["history"][:1])),
-    ("reassessed", lambda v: v["material"].update(reference_source="human-reviewed")),
-    ("persisted", lambda v: v["reference_review"]["history"][0].update(id=999)),
-    ("original_run", lambda v: v.update(model_api_calls=1)),
-    ("original_run", lambda v: v.update(prefect_flow_run_id="new-unexpected-flow")),
-])
-def test_review_smoke_rejects_false_success_and_changed_history(review_exchange, frame_name, mutate):
-    run, actor, frames = review_exchange
-    mutate(next(value for name, _, value in frames if name == frame_name))
-    with pytest.raises(AssertionError):
-        smoke.verify_rag_review_lifecycle(review_request(frames), run, actor)
-
-
-@pytest.mark.parametrize("frame_name", ["reference_csrf", "partial", "case_csrf", "stale_quality", "quality_csrf", "baseline_csrf", "baseline_rejected", "old_quality"])
-def test_review_smoke_rejects_unprotected_writes(review_exchange, frame_name):
-    run, actor, frames = review_exchange
-    frame = next(item for item in frames if item[0] == frame_name)
-    frame[1] = 200
-    with pytest.raises(AssertionError):
-        smoke.verify_rag_review_lifecycle(review_request(frames), run, actor)
-
-
-@pytest.mark.parametrize("mode,enabled", [(False, False), (False, True), (True, False)])
-def test_review_write_cli_requires_isolated_environment_and_synthetic_mode(monkeypatch, tmp_path, mode, enabled):
-    monkeypatch.setattr("sys.argv", ["ops_smoke.py", "--rag-review-check", "--output", str(tmp_path / "result.json"), *(["--rag-replay"] if mode else [])])
-    monkeypatch.delenv("LLMOPS_ISOLATED_REVIEW_TEST", raising=False)
-    if enabled:
-        monkeypatch.setenv("LLMOPS_ISOLATED_REVIEW_TEST", "1")
-    client = Mock()
-    monkeypatch.setattr(smoke, "build_opener", client)
-    with pytest.raises(SystemExit) as error:
-        smoke.main()
-    assert error.value.code == 2
-    client.assert_not_called()

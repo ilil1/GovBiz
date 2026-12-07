@@ -10,7 +10,6 @@ import { MonitoringHelp } from './MonitoringHelp'
 const metrics = [
   { key: 'status', label: '답변 상태 일치율', color: '#13795b', description: '답변 가능·근거 부족 상태가 참조 조건과 일치한 비율', help: '질문에 답해야 하는지, 근거가 부족해 답변을 보류해야 하는지 평가 자료의 기준과 AI의 판단이 일치한 비율입니다. 답변 내용이 사실에 맞는지까지 평가하지는 않습니다.' },
   { key: 'citation', label: '근거 인용 재현율', color: '#2563eb', description: '참조 근거 중 답변이 인용한 근거의 비율', help: '평가 자료에서 답변에 필요하다고 지정한 근거 중 AI가 답변에 인용한 비율입니다. 100%는 필요한 근거를 모두 인용했다는 뜻이며, 답변이 사실에 맞는지까지 보장하지는 않습니다.' },
-  { key: 'retrieval', label: '근거 검색 재현율', color: '#a15315', description: '참조 근거 중 검색 결과에 포함된 근거의 비율', help: '평가 자료에서 필요하다고 지정한 근거 중 검색으로 찾아낸 비율입니다. 검색 없이 준비된 근거를 바로 제공하는 평가에서는 측정하지 않으며, 미측정은 0%가 아닙니다.' },
 ] as const
 type Metric = typeof metrics[number]['key']
 const field = 'min-h-11 w-full rounded-lg border border-line bg-white px-3 text-sm focus-visible:outline-2 focus-visible:outline-brand-primary'
@@ -26,12 +25,12 @@ function change(current: PerformancePoint, previous: PerformancePoint | undefine
   return delta === 0 ? '이전 측정과 동일' : `이전 대비 ${delta > 0 ? '+' : '−'}${Math.abs(delta).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%p`
 }
 
-function sameEvaluationConditions(left: PerformanceSeries, right: PerformanceSeries) {
-  return left.dataset_id === right.dataset_id && left.scope === right.scope
-    && left.fixture_sha256 === right.fixture_sha256 && left.evaluator_version === right.evaluator_version
-    && JSON.stringify([...left.case_ids].sort()) === JSON.stringify([...right.case_ids].sort())
-    && JSON.stringify(left.retrieval_k?.slice().sort(([a], [b]) => a.localeCompare(b)) ?? null)
-      === JSON.stringify(right.retrieval_k?.slice().sort(([a], [b]) => a.localeCompare(b)) ?? null)
+function differentEvaluationConditions(left: PerformanceSeries, right: PerformanceSeries) {
+  const differences: string[] = []
+  if (left.evaluator_version !== right.evaluator_version) differences.push('채점 버전')
+  if (JSON.stringify([...left.case_ids].sort()) !== JSON.stringify([...right.case_ids].sort())) differences.push('평가 사례')
+
+  return differences
 }
 
 function modelDifference(current: PerformancePoint, reference: PerformancePoint, key: Metric) {
@@ -106,12 +105,11 @@ export function PerformanceDashboard({ onExpired }: { onExpired: () => void }) {
               <ul className="list-disc space-y-1 pl-5">
                 <li><strong>자료·사례</strong>: 평가에 사용한 자료와 그 내용, 질문</li>
                 <li><strong>모델</strong>: 평가한 AI 모델</li>
-                <li><strong>평가 범위</strong>: 준비된 근거로 답변만 평가하는지, 근거 검색까지 포함하는지</li>
+                <li><strong>평가 범위</strong>: 같은 방식으로 답변을 평가했는지</li>
                 <li><strong>채점 버전</strong>: 결과를 채점하는 기준과 방식</li>
-                <li><strong>검색 K</strong>: 질문별로 근거를 검색할 때 가져오도록 설정한 결과 수</li>
               </ul>
               <p><strong>%p 차이</strong>는 두 비율을 직접 뺀 값입니다. 예를 들어 이전 80%, 이번 90%라면 10%p 상승입니다. 직전 결과에 같은 지표의 값이 있고 실제로 측정된 사례도 같을 때만 표시합니다.</p>
-              <p>측정하지 않은 지표는 0점으로 취급하지 않습니다. 예를 들어 검색 단계가 없는 평가의 검색 재현율은 0%가 아니라 미측정으로 표시합니다.</p>
+              <p>측정하지 않은 지표는 0점으로 취급하지 않습니다.</p>
               {selected && <p className="break-all">자료 해시: {selected.fixture_sha256}<br />채점 버전: {selected.evaluator_version}</p>}
             </div>
           </details>
@@ -130,10 +128,10 @@ export function PerformanceDashboard({ onExpired }: { onExpired: () => void }) {
           </div>
         </section>
         {latest && selected ? <>
-          <section aria-label="최근 성능 지표" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-            {metrics.map((metric) => <article key={metric.key} className="rounded-xl border border-line bg-white p-4 sm:p-5"><MonitoringHelp compact label={metric.label} title={<h3 className="text-sm font-medium text-ink-muted">{metric.label}</h3>}><p>{metric.help}</p></MonitoringHelp><p className="mt-3 text-2xl font-bold tabular-nums sm:text-3xl text-ink">{percent(latest.values[metric.key])}</p><p className="mt-2 text-xs font-medium text-ink">{change(latest, points.at(-2), metric.key)}</p><p className="mt-3 text-xs leading-5 text-ink-muted">{latest.values[metric.key] !== null ? `${latest.samples[metric.key] ?? '미확인'}개 사례 측정 / 전체 ${selected.case_ids.length}개` : metric.key === 'retrieval' && selected.scope === 'fixed-answer-context-only' ? '이 평가에는 검색 단계가 없습니다.' : '저장된 측정값이 없습니다.'}</p></article>)}
+          <section aria-label="최근 성능 지표" className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+            {metrics.map((metric) => <article key={metric.key} className="rounded-xl border border-line bg-white p-4 sm:p-5"><MonitoringHelp compact label={metric.label} title={<h3 className="text-sm font-medium text-ink-muted">{metric.label}</h3>}><p>{metric.help}</p></MonitoringHelp><p className="mt-3 text-2xl font-bold tabular-nums sm:text-3xl text-ink">{percent(latest.values[metric.key])}</p><p className="mt-2 text-xs font-medium text-ink">{change(latest, points.at(-2), metric.key)}</p><p className="mt-3 text-xs leading-5 text-ink-muted">{latest.values[metric.key] !== null ? `${latest.samples[metric.key] ?? '미확인'}개 사례 측정 / 전체 ${selected.case_ids.length}개` : '저장된 측정값이 없습니다.'}</p></article>)}
             <article className="rounded-xl border border-line bg-white p-4 sm:p-5">
-              <MonitoringHelp compact label="평균 답변 지연" title={<h3 className="text-sm font-medium text-ink-muted">평균 답변 지연</h3>}><p>{selected.scope === 'source-chunks-retrieval-answer' && '임베딩·검색을 제외한 답변 생성 단계의 시간입니다. '}전체 API 응답 시간과 다릅니다.</p></MonitoringHelp>
+              <MonitoringHelp compact label="평균 답변 지연" title={<h3 className="text-sm font-medium text-ink-muted">평균 답변 지연</h3>}><p>전체 API 응답 시간과 다릅니다.</p></MonitoringHelp>
               <p className="mt-3 text-2xl font-bold tabular-nums sm:text-3xl text-ink">{latest.values.latency === null ? '미측정' : <>{(latest.values.latency / 1000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}<span className="ml-1 text-base font-medium">초</span></>}</p>
               <p className="mt-2 text-xs text-ink">{latest.values.latency === null ? '이 평가에는 답변 생성 시간이 저장되지 않았습니다.' : latest.samples.latency !== null ? `${latest.samples.latency}개 답변 측정 / 전체 ${selected.case_ids.length}개` : '저장된 답변 생성 시간'}</p>
             </article>
@@ -143,7 +141,7 @@ export function PerformanceDashboard({ onExpired }: { onExpired: () => void }) {
           <TrendChart points={points} />
           <section className={styles.card} aria-label="실측 이력">
             <div className="flex flex-wrap items-center justify-between gap-2"><h2 className={styles.cardTitle}>실측 이력</h2><span className="text-xs text-ink-muted">같은 자료·사례·채점 버전 · 최근 순</span></div>
-            <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm"><caption className="sr-only">선택한 조건의 실측별 지표와 상세 평가 링크</caption><thead className="border-b border-line text-xs text-ink-muted"><tr>{['측정 시각 (서울)', '상태 일치', '근거 인용', '근거 검색', '프롬프트', '결과'].map((label) => <th key={label} scope="col" className="px-2 py-3 font-medium">{label}</th>)}</tr></thead><tbody>{points.slice().reverse().map((point) => <tr key={point.run_id} className="border-b border-line last:border-0"><th scope="row" className="px-2 py-4 font-normal">{date(point.measured_at)}{point.mode === 'recovery' && <span className="mt-1 block text-xs text-ink-muted">후처리 복구</span>}</th>{metrics.map((metric) => <td key={metric.key} className="px-2 py-4 tabular-nums">{percent(point.values[metric.key])}</td>)}<td className="px-2 py-4 font-mono text-xs">{point.prompt_sha256?.slice(0, 7) ?? '미확인'}</td><td className="px-2 py-4"><Link className="font-medium text-brand-primary underline underline-offset-4" to={runPath(point)} aria-label={`${date(point.measured_at)} 평가 상세`}>상세 보기</Link></td></tr>)}</tbody></table></div>
+            <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm"><caption className="sr-only">선택한 조건의 실측별 지표와 상세 평가 링크</caption><thead className="border-b border-line text-xs text-ink-muted"><tr>{['측정 시각 (서울)', '상태 일치', '근거 인용', '프롬프트', '결과'].map((label) => <th key={label} scope="col" className="px-2 py-3 font-medium">{label}</th>)}</tr></thead><tbody>{points.slice().reverse().map((point) => <tr key={point.run_id} className="border-b border-line last:border-0"><th scope="row" className="px-2 py-4 font-normal">{date(point.measured_at)}{point.mode === 'recovery' && <span className="mt-1 block text-xs text-ink-muted">후처리 복구</span>}</th>{metrics.map((metric) => <td key={metric.key} className="px-2 py-4 tabular-nums">{percent(point.values[metric.key])}</td>)}<td className="px-2 py-4 font-mono text-xs">{point.prompt_sha256?.slice(0, 7) ?? '미확인'}</td><td className="px-2 py-4"><Link className="font-medium text-brand-primary underline underline-offset-4" to={runPath(point)} aria-label={`${date(point.measured_at)} 평가 상세`}>상세 보기</Link></td></tr>)}</tbody></table></div>
           </section>
         </> : <section className={`${styles.card} py-10 text-center`} aria-label="실측 없음"><h2 className={styles.cardTitle}>이 조건의 실측 결과가 없습니다</h2>{!measuredModels.has(model) && <p className="mt-3 font-semibold text-ink">{model} · 미측정</p>}<p className="mx-auto mt-3 max-w-lg text-sm leading-6 text-ink-muted">측정 모델·자료·기간을 바꾸거나 평가 이력을 확인하세요. 저장 응답 재평가는 새 모델 측정으로 집계하지 않습니다.</p><Link to="/ops/evaluations" className={`${styles.secondaryButton} mt-5`}>평가 이력 확인</Link></section>}
       </>}
@@ -152,26 +150,31 @@ export function PerformanceDashboard({ onExpired }: { onExpired: () => void }) {
 }
 
 function ModelComparison({ series, selected, reference, cutoff }: { series: PerformanceSeries[]; selected: PerformanceSeries; reference: PerformancePoint; cutoff: number }) {
-  const rows = series.filter((item) => sameEvaluationConditions(item, selected))
-    .map((item) => ({ model: item.model, point: item.points.filter((point) => Date.parse(point.measured_at) >= cutoff).at(-1) }))
-    .filter((row): row is { model: string; point: PerformancePoint } => row.point !== undefined)
-    .sort((left, right) => left.model === selected.model ? -1 : right.model === selected.model ? 1 : left.model.localeCompare(right.model))
+  const rows = series.filter((item) => item.dataset_id === selected.dataset_id && item.fixture_sha256 === selected.fixture_sha256)
+    .map((item) => ({ model: item.model, series: item, point: item.points.filter((value) => Date.parse(value.measured_at) >= cutoff).at(-1) }))
+    .filter((row): row is { model: string; series: PerformanceSeries; point: PerformancePoint } => row.point !== undefined)
+    .sort((left, right) => Number(right.series.id === selected.id) - Number(left.series.id === selected.id) || left.model.localeCompare(right.model) || Date.parse(right.point.measured_at) - Date.parse(left.point.measured_at))
+  const otherModels = rows.some((row) => row.model !== selected.model)
   return <section className={styles.card} aria-label="모델별 결과 비교">
-    <div className="flex flex-wrap items-start justify-between gap-3"><MonitoringHelp compact label="모델별 결과 비교" title={<h2 className={styles.cardTitle}>모델별 결과 비교</h2>}><p>선택한 자료·사례·평가 범위·채점 버전·검색 K가 같은 모델의 기간 내 최신 실측입니다.</p></MonitoringHelp><Link className={styles.secondaryButton} to="/ops/evaluations/new">다른 모델 평가하기</Link></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><MonitoringHelp compact label="모델별 결과 비교" title={<h2 className={styles.cardTitle}>모델별 결과 비교</h2>}><p>선택한 자료와 원문이 같은 모델의 평가 조건별 기간 내 최신 실측입니다. 평가 조건이 다르면 수치는 표시하지만 직접 차이를 계산하지 않습니다.</p></MonitoringHelp><Link className={styles.secondaryButton} to="/ops/evaluations/new">다른 모델 평가하기</Link></div>
     <p className="mt-4 text-sm text-ink">차이 기준: <strong>{selected.model}</strong> · 위의 측정 모델을 바꾸면 차이 기준도 바뀝니다.</p>
-    {rows.length < 2 && <p className="mt-3 rounded-lg bg-surface-muted p-3 text-sm leading-6 text-ink-muted">아직 같은 조건으로 측정한 다른 모델이 없습니다. 새 평가에서 같은 자료와 다른 모델을 선택해 실행한 뒤 지표를 새로고침하세요.</p>}
+    {!otherModels && <p className="mt-3 rounded-lg bg-surface-muted p-3 text-sm leading-6 text-ink-muted">아직 같은 자료로 측정한 다른 모델이 없습니다. 새 평가에서 같은 자료와 다른 모델을 선택해 실행한 뒤 지표를 새로고침하세요.</p>}
     <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm">
-      <caption className="sr-only">같은 평가 조건의 모델별 최신 지표와 선택 모델 대비 차이</caption>
+      <caption className="sr-only">같은 평가 자료의 모델별 최신 지표와 선택 모델 대비 차이</caption>
       <thead className="border-b border-line text-xs text-ink-muted"><tr>{['모델', ...metrics.map((metric) => metric.label), '평균 답변 지연', '측정 시각 (서울)', '결과'].map((label) => <th key={label} scope="col" className="px-2 py-3 font-medium">{label}</th>)}</tr></thead>
-      <tbody>{rows.map(({ model, point }) => <tr key={model} className={`border-b border-line last:border-0 ${model === selected.model ? 'bg-brand-soft/40' : ''}`}>
-        <th scope="row" className="px-2 py-4 font-semibold">{model}{model === selected.model && <span className="mt-1 block text-xs font-normal text-brand-primary">차이 기준</span>}</th>
-        {metrics.map((metric) => <td key={metric.key} className="px-2 py-4 tabular-nums"><span className="font-medium">{percent(point.values[metric.key])}</span>{model !== selected.model && <span className="mt-1 block text-xs text-ink-muted">{modelDifference(point, reference, metric.key)}</span>}</td>)}
+      <tbody>{rows.map(({ model, point, series: measuredSeries }) => {
+        const differences = differentEvaluationConditions(measuredSeries, selected)
+        const isReference = measuredSeries.id === selected.id
+        const duplicateModel = rows.filter((row) => row.model === model).length > 1
+        return <tr key={measuredSeries.id} className={`border-b border-line last:border-0 ${isReference ? 'bg-brand-soft/40' : ''}`}>
+        <th scope="row" className="px-2 py-4 font-semibold">{model}{isReference && <span className="mt-1 block text-xs font-normal text-brand-primary">차이 기준</span>}{differences.length > 0 && <span className="mt-1 block text-xs font-normal text-amber-800">{differences.join('·')} 다름</span>}</th>
+        {metrics.map((metric) => <td key={metric.key} className="px-2 py-4 tabular-nums"><span className="font-medium">{percent(point.values[metric.key])}</span>{!isReference && <span className="mt-1 block text-xs text-ink-muted">{differences.length ? '평가 조건 달라 직접 비교 불가' : modelDifference(point, reference, metric.key)}</span>}</td>)}
         <td className="px-2 py-4 tabular-nums">{point.values.latency === null ? '미측정' : `${(point.values.latency / 1000).toLocaleString('ko-KR', { maximumFractionDigits: 2 })}초`}</td>
         <td className="px-2 py-4 text-xs">{date(point.measured_at)}{point.mode === 'recovery' && <span className="mt-1 block text-ink-muted">후처리 복구</span>}</td>
-        <td className="px-2 py-4"><Link to={runPath(point)} className="font-medium text-brand-primary underline underline-offset-4" aria-label={`${model} 최신 평가 상세`}>상세 보기</Link></td>
-      </tr>)}</tbody>
+        <td className="px-2 py-4"><Link to={runPath(point)} className="font-medium text-brand-primary underline underline-offset-4" aria-label={duplicateModel ? `${model} ${date(point.measured_at)} 평가 상세` : `${model} 최신 평가 상세`}>상세 보기</Link></td>
+      </tr>})}</tbody>
     </table></div>
-    <p className="mt-4 text-xs leading-5 text-ink-muted">%p 차이는 프롬프트·모델 외 생성 설정·지표별 측정 사례까지 같을 때만 표시합니다. 조건이 다른 값은 직접적인 우열 비교에 사용하지 마세요. 모델별 측정 시각은 다를 수 있으며 자동 지표는 사람의 검토를 대신하지 않습니다.</p>
+    <p className="mt-4 text-xs leading-5 text-ink-muted">각 모델의 평가 조건별 기간 내 최신 결과를 표시합니다. %p 차이는 평가 범위·사례·채점 버전과 프롬프트·모델 외 생성 설정·지표별 측정 사례까지 같을 때만 표시합니다. 조건이 다른 값은 직접적인 우열 비교에 사용하지 마세요. 모델별 측정 시각은 다를 수 있으며 자동 지표는 사람의 검토를 대신하지 않습니다.</p>
   </section>
 }
 

@@ -32,17 +32,14 @@
 !pipelines/evals/support_program_evidence/reports/
 !pipelines/evals/support_program_evidence/reports/__init__.py
 !pipelines/evals/support_program_evidence/reports/reporting.py
-!pipelines/evals/support_program_evidence/reports/rag_reporting.py
 !pipelines/evals/support_program_evidence/integrations/
 !pipelines/evals/support_program_evidence/integrations/__init__.py
 !pipelines/evals/support_program_evidence/integrations/budget_client.py
 !pipelines/evals/support_program_evidence/integrations/embedding_budget.py
 !pipelines/evals/support_program_evidence/integrations/rag_budget.py
-!pipelines/evals/support_program_evidence/integrations/rag_live.py
 !pipelines/evals/support_program_evidence/preparation/
 !pipelines/evals/support_program_evidence/preparation/__init__.py
 !pipelines/evals/support_program_evidence/preparation/official_snapshot.py
-!pipelines/evals/support_program_evidence/preparation/official_rag.py
 !pipelines/evals/support_program_evidence/preparation/verify_flow.py
 !pipelines/evals/support_program_evidence/preparation/core_flow_rag.py
 !pipelines/evals/support_program_evidence/preparation/revise_official_reference.py

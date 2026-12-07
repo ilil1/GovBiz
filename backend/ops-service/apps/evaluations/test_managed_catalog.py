@@ -98,7 +98,8 @@ class ManagedCatalogTests(TestCase):
         with patch("apps.evaluations.prefect_client.request_json") as prefect:
             rows = self.catalog()
         prefect.assert_not_called()
-        self.assertEqual(set(rows), {*DATASETS, self.dataset_id})
+        self.assertEqual(set(rows), {self.dataset_id})
+        self.assertTrue(all(get_dataset(item)["id"] == item for item in DATASETS))
         row = rows[self.dataset_id]
         self.assertEqual(row["label"], content()["title"])
         self.assertEqual(row["case_ids"], ["Q01"])
@@ -116,7 +117,7 @@ class ManagedCatalogTests(TestCase):
         self.assertEqual(row["selection_guide"]["category"], "quality")
         session = self.client.get("/api/v1/ops/session").data
         self.assertFalse(session["live_enabled"])
-        self.assertFalse(session["rag_live_enabled"])
+        self.assertNotIn("rag_live_enabled", session)
         self.assertFalse(EvaluationBudget.objects.exists())
         self.assertFalse(EvaluationBudgetReservation.objects.exists())
         self.assertFalse(EvaluationRun.objects.exists())

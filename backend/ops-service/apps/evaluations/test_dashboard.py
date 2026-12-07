@@ -9,7 +9,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
-from .dashboard import RAG_SCOPE, RUN_LIMIT, dashboard_data, generation_config_fingerprint
+from .dashboard import RUN_LIMIT, dashboard_data, generation_config_fingerprint
 from .models import EvaluationDataset, EvaluationDatasetRevision, EvaluationRun
 
 
@@ -258,7 +258,7 @@ class DashboardAggregationTests(SimpleTestCase):
             embedding_dimensions=1536,
             source_mode="fixed-source-and-chunks",
         )
-        initial = generation_config_fingerprint(run, RAG_SCOPE)
+        initial = generation_config_fingerprint(run)
         self.assertIsNotNone(initial)
         unchanged = deepcopy(run)
         unchanged.live_config.update(
@@ -269,7 +269,7 @@ class DashboardAggregationTests(SimpleTestCase):
             max_total_output_tokens=2000,
         )
         unchanged.execution_spec["reference_sha256"] = "c" * 64
-        self.assertEqual(generation_config_fingerprint(unchanged, RAG_SCOPE), initial)
+        self.assertEqual(generation_config_fingerprint(unchanged), initial)
         for field, value in (
             ("max_input_tokens", 16384),
             ("max_output_tokens", 1000),
@@ -279,14 +279,14 @@ class DashboardAggregationTests(SimpleTestCase):
             with self.subTest(field=field):
                 changed = deepcopy(run)
                 changed.live_config[field] = value
-                self.assertNotEqual(generation_config_fingerprint(changed, RAG_SCOPE), initial)
+                self.assertNotEqual(generation_config_fingerprint(changed), initial)
         for generation in (
             {"sha256": "b" * 64, "settings": {"reasoning": {"effort": "none"}}},
             {"sha256": "a" * 64, "settings": {"reasoning": {"effort": "low"}}},
         ):
             changed = deepcopy(run)
             changed.execution_spec["generation"] = generation
-            self.assertNotEqual(generation_config_fingerprint(changed, RAG_SCOPE), initial)
+            self.assertNotEqual(generation_config_fingerprint(changed), initial)
 
     def test_recovery_uses_original_generation_and_missing_conditions_stay_unknown(self):
         origin = fixed_run()
@@ -305,14 +305,14 @@ class DashboardAggregationTests(SimpleTestCase):
         for field in ("max_input_tokens", "max_output_tokens"):
             changed = deepcopy(origin)
             changed.live_config.pop(field)
-            self.assertIsNone(generation_config_fingerprint(changed, "fixed-answer-context-only"))
+            self.assertIsNone(generation_config_fingerprint(changed))
         for field in ("live_config", "execution_spec"):
             for value in (None, [], "legacy-unavailable"):
                 with self.subTest(field=field, value=value):
                     changed = deepcopy(origin)
                     setattr(changed, field, value)
-                    self.assertIsNone(generation_config_fingerprint(changed, RAG_SCOPE))
-        self.assertIsNone(generation_config_fingerprint(origin, RAG_SCOPE))
+                    self.assertIsNone(generation_config_fingerprint(changed))
+        self.assertEqual(generation_config_fingerprint(origin), expected)
 
     def test_invalid_numbers_are_unmeasured_and_window_is_explicit(self):
         for value in (True, float("nan"), float("inf"), -1, 2):
@@ -323,49 +323,12 @@ class DashboardAggregationTests(SimpleTestCase):
             self.assertTrue(data["window"]["truncated"])
             self.assertEqual(data["window"]["limit"], RUN_LIMIT)
 
-    def test_rag_recovery_retains_partial_metric_coverage_and_search_k(self):
-        origin = fixed_run()
-        run = fixed_run(execution_mode="recovery", source_run=origin)
-        run.comparison = {
-            "schema_version": 3,
-            "scope": "source-chunks-retrieval-answer",
-            "fixture_sha256": "a" * 64,
-            "case_ids": ["H01", "H02"],
-            "current": {
-                "measurementKind": "recorded-capture-replay",
-                "completed": True,
-                "execution": {"model": "model-a", "promptSha256": "c" * 64},
-                "captureSha256": "b" * 64,
-                "metrics": {"retrievalRecallAtK": {"value": 0.5, "measuredCaseCount": 1}},
-                "cases": [
-                    {"caseId": "H01", "k": 5, "retrievalRecallAtK": 0.5},
-                    {"caseId": "H02", "k": 5},
-                ],
-            },
-        }
-        group = dashboard_data([run], 1)["series"][0]
-        self.assertEqual(group["points"][0]["samples"]["retrieval"], 1)
-        self.assertEqual(group["points"][0]["values"]["retrieval"], 0.5)
-        self.assertIsNone(group["points"][0]["values"]["latency"])
-        self.assertIsNone(group["points"][0]["samples"]["latency"])
-        # Recovered measurements retain the original per-case timing and denominator.
-        run.comparison["current"]["metrics"]["meanAnswerLatencyMs"] = {
-            "value": 1250,
-            "measuredCaseCount": 1,
-            "eligibleCaseCount": 2,
-        }
-        run.comparison["current"]["cases"][0]["answerElapsedMs"] = 1250
-        measured = dashboard_data([run], 1)["series"][0]["points"][0]
-        self.assertEqual(measured["values"]["latency"], 1250)
-        self.assertEqual(measured["samples"]["latency"], 1)
-        self.assertIsNotNone(measured["coverage"]["latency"])
-        self.assertEqual(measured["measured_at"], origin.started_at.isoformat())
-        changed = deepcopy(run)
-        changed.comparison["current"]["cases"][0]["k"] = 3
-        self.assertEqual(len(dashboard_data([run, changed], 2)["series"]), 2)
-        for kind in ("synthetic-contract-check", "integration-stub-replay"):
-            run.comparison["current"]["measurementKind"] = kind
-            self.assertEqual(dashboard_data([run], 1)["series"], [])
+    def test_removed_rag_scope_is_not_counted(self):
+        run = fixed_run()
+        run.comparison["scope"] = "source-chunks-retrieval-answer"
+        data = dashboard_data([run], 1)
+        self.assertEqual(data["series"], [])
+        self.assertEqual(data["excluded"]["unverifiable"], 1)
 
     def test_anonymous_and_non_admin_requests_are_rejected_before_querying(self):
         self.assertEqual(APIClient().get("/api/v1/ops/dashboard").status_code, 401)

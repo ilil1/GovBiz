@@ -151,6 +151,8 @@ class PrefectClientTests(SimpleTestCase):
                 read_artifact(run.id, "request.json")
 
 
+# 기존 자료를 이용한 인증·접수 계약은 은퇴 정책과 별도로 검증한다.
+@patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
 class EvaluationTests(TestCase):
     @classmethod
@@ -528,7 +530,7 @@ class EvaluationTests(TestCase):
         }
         data = self.client.get("/api/v1/ops/evaluation-catalog").json()
         self.assertNotIn('"path"', json.dumps(data))
-        self.assertEqual(data["datasets"][1]["case_ids"], ["E01"])
+        self.assertNotIn(payload["dataset_id"], [row["id"] for row in data["datasets"]])
         self.assertEqual(
             self.post({**payload, "candidate_capture_id": "../../private"}).status_code, 400
         )

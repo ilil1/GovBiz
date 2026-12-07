@@ -10,23 +10,17 @@ def lock_baseline(dataset_id):
     return EvaluationBaseline.objects.select_for_update().get(pk=dataset_id)
 
 
-def change_baseline(baseline, review, user, reason, *, rag_assessment=None):
+def change_baseline(baseline, review, user, reason):
     previous = baseline.review
-    previous_rag = baseline.rag_assessment
     baseline.version += 1
     baseline.review = review
-    baseline.rag_assessment = rag_assessment
     baseline.selected_by = user
-    baseline.save(
-        update_fields=["version", "review", "rag_assessment", "selected_by", "selected_at"]
-    )
+    baseline.save(update_fields=["version", "review", "selected_by", "selected_at"])
     EvaluationBaselineChange.objects.create(
         baseline=baseline,
         version=baseline.version,
         previous_review=previous,
         review=review,
-        previous_rag_assessment=previous_rag,
-        rag_assessment=rag_assessment,
         changed_by=user,
         reason=reason,
         fixture_sha256=get_dataset(baseline.dataset_id)["fixture_sha256"],

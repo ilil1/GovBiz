@@ -16,6 +16,7 @@ from .models import (
     EvaluationBudgetChange,
     EvaluationBudgetReservation,
     EvaluationLegacyUsage,
+    EvaluationPreservedUsage,
     EvaluationRun,
 )
 
@@ -141,6 +142,17 @@ def budget_totals(budget):
     if legacy["calls"]:
         for key, value in legacy.items():
             totals["legacy_" + key] = value
+            totals["allocated_" + key] += value
+    preserved = EvaluationPreservedUsage.objects.filter(budget=budget).aggregate(
+        calls=Sum("calls", default=0),
+        input_tokens=Sum("input_tokens", default=0),
+        output_tokens=Sum("output_tokens", default=0),
+    )
+    if preserved["calls"]:
+        totals["settled_calls"] += preserved["calls"]
+        totals["confirmed_input_tokens"] += preserved["input_tokens"]
+        totals["confirmed_output_tokens"] += preserved["output_tokens"]
+        for key, value in preserved.items():
             totals["allocated_" + key] += value
     return totals
 

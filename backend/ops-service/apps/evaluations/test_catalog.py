@@ -154,26 +154,27 @@ class DatasetSelectionGuideTests(SimpleTestCase):
         response = self.catalog()
         self.assertEqual(response.status_code, 200)
         rows = response.data["datasets"]
-        self.assertEqual({row["id"] for row in rows}, set(expected))
-        for row in rows:
-            with self.subTest(dataset=row["id"]):
-                guide = row["selection_guide"]
-                self.assertEqual(guide, DATASETS[row["id"]]["selection_guide"])
-                self.assertEqual(guide["category"], expected[row["id"]])
+        self.assertEqual(rows, [])
+        self.assertEqual(set(original), set(expected))
+        for dataset_id, row in original.items():
+            with self.subTest(dataset=dataset_id):
+                guide = DATASETS[dataset_id]["selection_guide"]
+                self.assertEqual(guide["category"], expected[dataset_id])
                 self.assertEqual(
                     set(guide), {"category", "title", "purpose", "material", "limitations"}
                 )
                 for value in guide.values():
                     self.assertIsInstance(value, str)
                     self.assertTrue(value.strip())
-                self.assertEqual(
-                    {
-                        key: value
-                        for key, value in row.items()
-                        if key not in {"selection_guide", "baseline"}
-                    },
-                    original[row["id"]],
-                )
+                self.assertEqual(row["id"], dataset_id)
+
+    @patch("apps.evaluations.views.baseline_choices", return_value={})
+    @patch("apps.evaluations.catalog._catalog.live_config", side_effect=AssertionError)
+    def test_hidden_builtins_are_not_resolved_for_an_empty_catalog(self, config, baselines):
+        response = self.catalog()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["datasets"], [])
+        config.assert_not_called()
 
     @patch("apps.evaluations.views.baseline_choices", return_value={})
     def test_missing_guidance_and_unknown_catalog_rows_have_no_invented_category(self, baselines):

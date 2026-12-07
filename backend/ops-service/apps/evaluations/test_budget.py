@@ -76,6 +76,8 @@ class BudgetContractTests(SimpleTestCase):
         action.assert_not_called()
 
 
+# 과거 고정 자료를 이용한 예산 예약 계약은 자료 은퇴 정책과 분리한다.
+@patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
 @override_settings(LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN)
 class BudgetTests(TestCase):
     def setUp(self):

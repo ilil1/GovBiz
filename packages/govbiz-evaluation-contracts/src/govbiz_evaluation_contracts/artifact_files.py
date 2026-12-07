@@ -15,6 +15,7 @@ RESULT_FILES = frozenset(
     {
         "request.json",
         "preflight.json",
+        "rag-plan.json",
         "evaluation/manifest.json",
         "evaluation/comparison.json",
         "evaluation/report.html",

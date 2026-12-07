@@ -10,9 +10,6 @@ const taskNames: Record<string, string> = {
   'validate-capture-and-results': '입력·결과 검증',
   'evidently-comparison': '비교 보고서 생성',
   'langfuse-scores-and-readback': '점수 등록·확인',
-  'validate-rag-results': '검색 평가 결과 검증',
-  'render-rag-comparison': '검색 평가 비교 보고서 생성',
-  'publish-rag-scores': '검색 평가 점수 등록·확인',
 }
 const taskLabel = (name?: string | null) => {
   const label = name && Object.entries(taskNames).find(([key]) => name === key || name.startsWith(`${key}-`))?.[1]

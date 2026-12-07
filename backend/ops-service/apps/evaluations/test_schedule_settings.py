@@ -60,7 +60,6 @@ class ScheduleSettingsTests(PolicyFixture, TestCase):
                         "revision": 0,
                         "source": "environment",
                         "live_enabled": False,
-                        "rag_live_enabled": False,
                         "changes": [],
                     },
                 )
@@ -86,7 +85,7 @@ class ScheduleSettingsTests(PolicyFixture, TestCase):
         data = response.json()
         self.assertEqual((data["enabled"], data["source"], data["revision"]), (True, "admin", 1))
         self.assertFalse(data["live_enabled"])
-        self.assertFalse(data["rag_live_enabled"])
+        self.assertNotIn("rag_live_enabled", data)
         self.assertEqual(data["change"], data["changes"][0])
         self.assertEqual(data["change"]["previous_enabled"], False)
         self.assertEqual(data["change"]["actor"], self.user.username)
@@ -124,6 +123,26 @@ class ScheduleSettingsTests(PolicyFixture, TestCase):
         self.client.force_authenticate(get_user_model().objects.create_user("core:82"))
         self.assertEqual(self.client.post(URL, body, format="json").status_code, 409)
 
+    def test_optional_reason_is_normalized_and_retries_remain_idempotent(self):
+        body = self.payload()
+        body.pop("reason")
+        first = self.client.post(URL, body, format="json")
+        self.assertEqual(first.status_code, 200, first.json())
+        self.assertEqual(first.json()["change"]["reason"], "")
+        self.assertEqual(EvaluationScheduleSettingsChange.objects.get().reason, "")
+
+        for reason in ("", "   "):
+            with self.subTest(reason=reason):
+                retry = self.client.post(URL, {**body, "reason": reason}, format="json")
+                self.assertEqual(retry.status_code, 200, retry.json())
+                self.assertEqual(retry.json()["change"], first.json()["change"])
+        self.assertEqual(EvaluationScheduleSettingsChange.objects.count(), 1)
+
+        disabled = self.client.post(URL, self.payload(enabled=False, reason="   "), format="json")
+        self.assertEqual(disabled.status_code, 200, disabled.json())
+        self.assertEqual(disabled.json()["change"]["reason"], "")
+        self.assertEqual(self.client.get(URL).json()["changes"][0]["reason"], "")
+
     def test_stale_revision_and_aba_change_require_refresh(self):
         stale = self.payload(enabled=False)
         self.client.post(URL, self.payload(), format="json")
@@ -145,10 +164,10 @@ class ScheduleSettingsTests(PolicyFixture, TestCase):
             {"expected_revision": "0"},
             {"expected_revision": -1},
             {"request_id": "bad"},
-            {"reason": "   "},
             {"reason": "제어\n문자"},
             {"reason": "x" * 501},
             {"reason": 123},
+            {"reason": None},
         ):
             with self.subTest(changes=changes):
                 self.assertEqual(

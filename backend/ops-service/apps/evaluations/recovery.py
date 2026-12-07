@@ -7,10 +7,13 @@ from django.db import transaction
 
 from .admission import lock_admission, require_open
 from .artifact_store import read_artifact, read_evidence
+from .catalog import RAG_SCOPE, evaluation_scope
 from .execution_spec import digest, make_spec, read_release
 from .models import EvaluationRun
 from .recovery_inputs import read_recovery_inputs
 from .services import (
+    RAG_RETIRED_MESSAGE,
+    RagEvaluationRetired,
     RequestConflict,
     ResultsUnavailable,
     dispatch_run,
@@ -20,6 +23,18 @@ from .services import (
 
 RECOVERABLE = {"FAILED", "CRASHED", "CANCELLED", "RESULT_ERROR"}
 FINISHED = RECOVERABLE | {"COMPLETED"}
+
+
+def _retired_rag(run):
+    scope = (run.execution_spec or {}).get("evaluation_scope") or (run.comparison or {}).get(
+        "scope"
+    )
+    if scope:
+        return scope == RAG_SCOPE
+    try:
+        return evaluation_scope(run.dataset_id) == RAG_SCOPE
+    except KeyError:
+        return False
 
 
 class ReassessmentAlreadyExists(RequestConflict):
@@ -70,6 +85,7 @@ def recovery_config(run, *, reassessment=False):
 
 
 def recovery_state(run):
+    retired = _retired_rag(run)
     attempts = list(run.recoveries.all())
     # 원본 화면으로 돌아왔을 때 이미 종료된 복구가 계속 접수를 막지 않게 상태를 확인한다.
     for attempt in attempts:
@@ -98,12 +114,15 @@ def recovery_state(run):
     except (ResultsUnavailable, ValueError, OSError, AttributeError):
         pass
     can_recover = (
-        ready
+        not retired
+        and ready
         and run.status in RECOVERABLE
         and active is None
         and run.error_code != "PREFECT_STATUS_UNAVAILABLE"
     )
-    can_reassess = reassessment_ready and run.error_code != "PREFECT_STATUS_UNAVAILABLE"
+    can_reassess = (
+        not retired and reassessment_ready and run.error_code != "PREFECT_STATUS_UNAVAILABLE"
+    )
     return {
         "inputs_ready": ready,
         "stage": stage,
@@ -112,7 +131,9 @@ def recovery_state(run):
         "reassessment_blocked_reason": ""
         if can_reassess
         else (
-            "같은 평가기로 재평가한 기록이 있습니다. 결과 또는 실패 원인을 확인해 주세요."
+            RAG_RETIRED_MESSAGE
+            if retired
+            else "같은 평가기로 재평가한 기록이 있습니다. 결과 또는 실패 원인을 확인해 주세요."
             if prior_reassessment
             else "진행 중인 복구 또는 재평가를 먼저 확인해 주세요."
             if active
@@ -125,7 +146,9 @@ def recovery_state(run):
         "blocked_reason": ""
         if can_recover
         else (
-            "진행 중인 복구 실행을 먼저 확인하세요."
+            RAG_RETIRED_MESSAGE
+            if retired
+            else "진행 중인 복구 실행을 먼저 확인하세요."
             if active
             else "완료 응답·입력 무결성 또는 원본 평가기 버전의 호환성을 확인할 수 없습니다."
             if not ready
@@ -157,6 +180,8 @@ def submit_recovery(user, source, request_id, *, reassessment=False):
         ):
             raise RequestConflict
         return dispatch_run(existing), False
+    if _retired_rag(source):
+        raise RagEvaluationRetired(RAG_RETIRED_MESSAGE)
     sync_run(source)
     if source.status not in RECOVERABLE or source.error_code == "PREFECT_STATUS_UNAVAILABLE":
         raise RequestConflict

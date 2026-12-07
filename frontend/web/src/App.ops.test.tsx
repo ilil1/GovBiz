@@ -67,7 +67,7 @@ beforeEach(() => {
     if (path.endsWith('/api/v1/admin/ai-costs/prices')) return json([])
     if (path === '/api/v1/ops/dashboard') return json({ as_of: '2026-10-07T00:00:00Z', configured_model: 'gpt-6-luna', window: { limit: 200, loaded: 0, total: 0, truncated: false }, states: { completed: 0, failed: 0, active: 0, cancelled: 0 }, excluded: { replay: 0, incomplete: 0, unverifiable: 0, duplicate: 0 }, series: [] })
     if (path.startsWith('/api/v1/ops/schedules?')) return json({ enabled: false, timezone: 'Asia/Seoul', page: 1, total: 0, results: [] })
-    if (path === '/api/v1/ops/schedules/settings') return json({ enabled: false, revision: 0, source: 'environment', live_enabled: false, rag_live_enabled: false, changes: [] })
+    if (path === '/api/v1/ops/schedules/settings') return json({ enabled: false, revision: 0, source: 'environment', live_enabled: false, changes: [] })
     if (path.startsWith('/api/v1/ops/budget/reservations')) return json({
       as_of: '2026-09-29T00:00:00Z', count: 0, next: null, previous: null, results: [],
       summary: { state: 'unconfigured', limits: null, allocated: null, remaining: null, breakdown: null,
@@ -104,17 +104,6 @@ async function evaluationStep(target: 1 | 2 | 3) {
     fireEvent.click(screen.getByRole('button', { name: '다음: 답변 확인 방법' }))
   }
   if (target === 3 && screen.queryByRole('button', { name: '다음: 비교하고 실행' })) fireEvent.click(screen.getByRole('button', { name: '다음: 비교하고 실행' }))
-}
-
-function expectInlineHelp(button: HTMLElement) {
-  const panelId = button.getAttribute('aria-controls')
-  expect(panelId).toBeTruthy()
-  const panel = document.getElementById(panelId!)!
-  expect(panel).toBeTruthy()
-  expect(button.parentElement?.nextElementSibling).toBe(panel)
-  expect(panel.className).not.toMatch(/(?:^|\s)(?:absolute|fixed|overflow-y-auto)(?:\s|$)/)
-  expect(panel.className).not.toMatch(/(?:^|\s)max-h-/)
-  return panel
 }
 
 describe('운영 세션과 평가 자료 조회 분리', () => {
@@ -189,7 +178,7 @@ describe('운영 세션과 평가 자료 조회 분리', () => {
     const original = fetchMock.getMockImplementation()!
     let enabled = false
     const changes: Array<{ request_id: string; revision: number; enabled: boolean; previous_enabled: boolean; actor: string; reason: string; created_at: string }> = []
-    const settings = () => ({ enabled, revision: changes.length, source: changes.length ? 'admin' : 'environment', live_enabled: false, rag_live_enabled: false, changes })
+    const settings = () => ({ enabled, revision: changes.length, source: changes.length ? 'admin' : 'environment', live_enabled: false, changes })
     fetchMock.mockImplementation(async (path, options) => {
       if (path === '/api/v1/ops/schedules/settings') {
         if (options?.method !== 'POST') return json(settings())
@@ -209,7 +198,7 @@ describe('운영 세션과 평가 자료 조회 분리', () => {
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: '확인한 정기 접수 설정 저장' }))
     expect(await screen.findByText('정기 접수: 활성화')).toBeTruthy()
-    expect(screen.getAllByText('서버에서 차단됨')).toHaveLength(2)
+    expect(screen.getByText('서버에서 차단됨')).toBeTruthy()
     const posts = fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')
     expect(posts).toHaveLength(1)
     expect(posts[0][0]).toBe('/api/v1/ops/schedules/settings')
@@ -1213,7 +1202,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(help.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(help)
     expect(help.getAttribute('aria-expanded')).toBe('true')
-    expect(technicalInfo.getByText(/문제 확인이나 기록 대조에 사용하는 번호/)).toBeTruthy()
+    expect(screen.getByText(/문제 확인이나 기록 대조에 사용하는 번호/)).toBeTruthy()
   })
 
   it.each(['langfuse', 'legacy', 'none'] as const)('실행 상세는 프롬프트 기록(%s)에 맞게 버전을 표시한다', async (kind) => {
@@ -1268,8 +1257,6 @@ describe('React LLMOps 운영 화면', () => {
   it.each([
     ['fixed-answer-context-only', 'replay', '미리 준비한 공고 내용으로 답변을 확인해요. 실제 서비스의 공고 검색 성능은 측정하지 않았어요.'],
     ['fixed-answer-context-only', 'live', '미리 준비한 공고 내용으로 답변을 확인해요. 실제 서비스의 공고 검색 성능은 측정하지 않았어요.'],
-    ['source-chunks-retrieval-answer', 'replay', '정해진 공고 안에서 내용을 찾고 답변한 결과를 확인해요. 실제 서비스의 공고 검색 성능은 측정하지 않았어요.'],
-    ['source-chunks-retrieval-answer', 'live', '정해진 공고 안에서 내용을 찾고 답변한 결과를 확인해요. 실제 서비스의 공고 검색 성능은 측정하지 않았어요.'],
     [null, 'replay', '평가 범위가 기록되지 않아 무엇을 확인했는지 알 수 없어요.'],
   ] as const)('평가 범위 %s와 방식 %s의 설명은 평가 정보 도움말에서만 연다', async (scope, mode, explanation) => {
     const original = fetchMock.getMockImplementation()!
@@ -1284,13 +1271,13 @@ describe('React LLMOps 운영 화면', () => {
     const info = within(within(overview).getByText('평가 정보 보기').closest('details')!)
     const help = info.getByRole('button', { name: '확인한 범위 도움말' })
     expect(help.getAttribute('aria-expanded')).toBe('false')
-    expect(info.queryByText(explanation)).toBeNull()
+    expect(screen.queryByText(explanation)).toBeNull()
     fireEvent.click(help)
     expect(help.getAttribute('aria-expanded')).toBe('true')
-    expect(info.getByText(explanation)).toBeTruthy()
+    expect(screen.getByText(explanation)).toBeTruthy()
     fireEvent.click(help)
     expect(help.getAttribute('aria-expanded')).toBe('false')
-    expect(info.queryByText(explanation)).toBeNull()
+    expect(screen.queryByText(explanation)).toBeNull()
   })
 
   it('범위 도움말을 열고 닫아도 항목은 위쪽에 고정되고 도움말에 초점이 유지된다', async () => {
@@ -1506,12 +1493,17 @@ describe('React LLMOps 운영 화면', () => {
   it('고정 근거 답변의 인용 지표를 검색 품질과 구분한다', async () => {
     open(`/ops/evaluations/${id}`)
     const overview = await screen.findByRole('region', { name: '이번 평가 한눈에 보기' })
+    expect(within(overview).getByText('평가 자료 방식: 제공한 근거로 답변 평가')).toBeTruthy()
+    fireEvent.click(within(overview).getByRole('button', { name: '평가 자료 방식 도움말' }))
+    expect(screen.getByText(/별도로 근거를 검색하는 단계는 없어요/)).toBeTruthy()
+    expect(screen.getByText(/이 기록은 저장된 결과를 사용하므로 새 검색이나 답변 생성은 하지 않았어요/)).toBeTruthy()
+    fireEvent.click(within(overview).getByRole('button', { name: '평가 자료 방식 도움말' }))
     expect(within(overview).queryByText(/실제 서비스의 공고 검색 성능은 측정하지 않았어요/)).toBeNull()
     fireEvent.click(within(overview).getByText('평가 정보 보기'))
     const info = within(within(overview).getByText('평가 정보 보기').closest('details')!)
     expect(info.getByText('준비된 공고 내용으로 답변 확인')).toBeTruthy()
     fireEvent.click(info.getByRole('button', { name: '확인한 범위 도움말' }))
-    expect(info.getByText(/실제 서비스의 공고 검색 성능은 측정하지 않았어요/)).toBeTruthy()
+    expect(screen.getByText(/실제 서비스의 공고 검색 성능은 측정하지 않았어요/)).toBeTruthy()
   })
 
   it('평가 범위가 없는 세션에서는 새 평가를 접수하지 않는다', async () => {
@@ -2197,7 +2189,9 @@ describe('React LLMOps 운영 화면', () => {
     expect(comparisonHelp.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(comparisonHelp)
     expect(comparisonHelp.getAttribute('aria-expanded')).toBe('true')
-    expect(expectInlineHelp(comparisonHelp).textContent).toContain('차이')
+    const comparisonHelpPanel = document.getElementById(comparisonHelp.getAttribute('aria-controls')!)
+    expect(comparisonHelpPanel?.parentElement).toBe(document.body)
+    expect(comparisonHelpPanel?.textContent).toContain('차이')
     expect(screen.getByText('예상대로 답변하거나 보류한 비율')).toBeTruthy()
     const cards = within(screen.getByRole('list', { name: '결과별 비교' })).getAllByRole('listitem')
     expect(within(cards[0]).getByText('128.00')).toBeTruthy()
@@ -2707,6 +2701,99 @@ it('확인할 수 없는 자료를 승인하거나 기준으로 지정하지 않
 })
 
 const pendingRequest = () => ({ execution_profile: executionProfiles.live, request_id: id, dataset_id: dataset.id, candidate_capture_id: 'new-model-response', reference_capture_id: capture.id, live_config: liveConfig, baseline_version: null, incremental_tokens: false })
+
+it('이전 검색 평가의 보관 요청이 차단되면 이유를 보이고 요청 확인 상태를 유지한다', async () => {
+  const pending = { ...pendingRequest(), dataset_id: 'previous-rag' }
+  storePendingEvaluation('core:99', pending)
+  const original = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation(async (path, options) => {
+    if (path === `/api/v1/ops/evaluations/${id}`) return json({}, 404)
+    if (path === '/api/v1/ops/evaluations' && options?.method === 'POST') return json({ code: 'RAG_EVALUATION_RETIRED' }, 409)
+    return original(path, options)
+  })
+  open(); await screen.findByText(/아직 접수된 요청을 찾지 못했습니다/)
+  fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
+  expect(await screen.findByText(/이전 근거 검색 평가는 더 이상 사용할 수 없습니다/)).toBeTruthy()
+  expect(readPendingEvaluation('core:99')).toEqual(pending)
+})
+
+it('현재 사용할 수 없는 자료의 사유를 보이고 새 평가로 선택하지 않는다', async () => {
+  const original = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation((path, options) => path === '/api/v1/ops/evaluation-catalog'
+    ? Promise.resolve(json({ datasets: [{ ...dataset, unavailable_reason: '평가 실행기 업데이트가 필요합니다.' }] }))
+    : original(path, options))
+  open()
+  const select = await screen.findByRole('combobox', { name: '평가 자료' })
+  expect(select).toHaveProperty('value', '')
+  expect(within(select).getByRole('option', { name: /현재 선택 불가/ })).toHaveProperty('disabled', true)
+  expect(screen.getByText(/평가 실행기 업데이트가 필요합니다/)).toBeTruthy()
+  fireEvent.change(select, { target: { value: dataset.id } })
+  expect(select).toHaveProperty('value', '')
+  expect(screen.getByRole('button', { name: '다음: 답변 확인 방법' })).toHaveProperty('disabled', true)
+  expect(fetchMock.mock.calls.some(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toBe(false)
+})
+
+it('현재 사용할 수 없는 자료의 보관 요청도 원래 조건으로 재확인한다', async () => {
+  storePendingEvaluation('core:99', pendingRequest())
+  const original = fetchMock.getMockImplementation()!
+  let posted = false
+  fetchMock.mockImplementation(async (path, options) => {
+    if (path === '/api/v1/ops/evaluation-catalog') return json({ datasets: [{ ...dataset, unavailable_reason: '평가 실행기 업데이트가 필요합니다.' }] })
+    if (path === `/api/v1/ops/evaluations/${id}` && !posted) return json({}, 404)
+    if (path === '/api/v1/ops/evaluations' && options?.method === 'POST') {
+      expect(JSON.parse(String(options.body))).toMatchObject(pendingRequest())
+      posted = true
+    }
+    return original(path, options)
+  })
+  open(); await screen.findByText(/아직 접수된 요청을 찾지 못했습니다/)
+  expect(posted).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
+  await screen.findByRole('heading', { name: '평가 이력 상세' })
+  expect(posted).toBe(true)
+})
+
+it('선택 목록에서 빠진 자료의 보관 요청도 식별자와 원래 조건을 보여 주고 재확인한다', async () => {
+  storePendingEvaluation('core:99', pendingRequest())
+  const original = fetchMock.getMockImplementation()!
+  let posted = false
+  fetchMock.mockImplementation(async (path, options) => {
+    if (path === '/api/v1/ops/evaluation-catalog') return json({ datasets: [] })
+    if (path === `/api/v1/ops/evaluations/${id}` && !posted) return json({}, 404)
+    if (path === '/api/v1/ops/evaluations' && options?.method === 'POST') {
+      expect(JSON.parse(String(options.body))).toMatchObject(pendingRequest())
+      posted = true
+    }
+    return original(path, options)
+  })
+  open(); await screen.findByText(/아직 접수된 요청을 찾지 못했습니다/)
+  const summary = screen.getByRole('region', { name: '평가 설정 요약' })
+  expect(within(summary).getByText(new RegExp(`보관된 요청의 자료.*${dataset.id}.*질문 수 확인 불가`))).toBeTruthy()
+  expect(within(summary).getByText(`보관된 요청의 기준 · ${capture.id}`)).toBeTruthy()
+  expect(screen.getByLabelText('비교 기준 답변')).toHaveProperty('value', capture.id)
+  expect(posted).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
+  await screen.findByRole('heading', { name: '평가 이력 상세' })
+  expect(posted).toBe(true)
+})
+
+it('선택 목록에서 빠진 저장 답변 재평가 요청은 두 답변 식별자를 유지한다', async () => {
+  const pending = { ...pendingRequest(), live_config: null, candidate_capture_id: 'old-candidate', reference_capture_id: 'old-reference' }
+  storePendingEvaluation('core:99', pending)
+  const original = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation(async (path, options) => {
+    if (path === '/api/v1/ops/evaluation-catalog') return json({ datasets: [] })
+    if (path === `/api/v1/ops/evaluations/${id}`) return json({}, 404)
+    return original(path, options)
+  })
+  open(); await screen.findByText(/아직 접수된 요청을 찾지 못했습니다/)
+  const summary = screen.getByRole('region', { name: '평가 설정 요약' })
+  expect(within(summary).getByText('보관된 요청의 기준 · old-reference')).toBeTruthy()
+  expect(within(summary).getByText('보관된 요청의 답변 · old-candidate')).toBeTruthy()
+  expect(screen.getByLabelText('비교 기준 답변')).toHaveProperty('value', 'old-reference')
+  expect(screen.getByLabelText('다시 확인할 답변')).toHaveProperty('value', 'old-candidate')
+  expect(fetchMock.mock.calls.some(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toBe(false)
+})
 
 it('기존 탭에 보관된 방식 미기록 요청도 그대로 읽는다', () => {
   const { incremental_tokens: _ignored, ...legacy } = pendingRequest()
@@ -3340,161 +3427,6 @@ it('명세가 없던 탭 보관 기록을 현재 명세로 소급 채우지 않�
   sessionStorage.setItem('govbiz.ops.pending.v1.core%3A99', JSON.stringify(legacy))
   expect(readPendingEvaluation('core:99')?.execution_profile).toBeNull()
 })
-
-const ragDataset = {
-  id: 'rag-synthetic-multichunk-v1', label: '전체 RAG · 합성 다중 청크 캡처 재계산',
-  evaluation_scope: 'source-chunks-retrieval-answer', fixture: 'rag-fixture.json',
-  live_config: null, execution_profiles: { replay: 'f'.repeat(64), live: null }, baseline: null,
-  case_ids: ['R01', 'R02', 'R03'], captures: [{ id: 'rag-synthetic-capture-v1', label: '합성 RAG 캡처' }],
-}
-const ragReport = {
-  scope: 'source-chunks-retrieval-answer', measurementKind: 'synthetic-contract-check',
-  baselineEligible: false, liveExecutionPerformed: false, completed: false, caseCount: 3,
-  fixtureSha256: 'a'.repeat(64), captureSha256: 'b'.repeat(64),
-  execution: { model: null, embeddingModel: null, promptSha256: null },
-  coverage: { retrievalCaseCount: 2, answerCaseCount: 2, failedCaseCount: 1, traceCaseCount: 0 },
-  metrics: {
-    retrievalRecallAtK: { value: 0, measuredCaseCount: 1, eligibleCaseCount: 2 },
-    answerCitationRecall: { value: 0, measuredCaseCount: 1, eligibleCaseCount: 2 },
-    answerStatusAccuracy: { value: 1, measuredCaseCount: 2, eligibleCaseCount: 3 },
-  },
-  cases: [
-    { caseId: 'R01', traceId: null, retrievalRecallAtK: null, answerCitationRecall: null, answerStatusMatches: null, failure: { stage: 'search', code: 'timeout' }, retrievedChunkIds: null, citedChunkIds: null },
-    { caseId: 'R02', traceId: null, retrievalRecallAtK: 0, answerCitationRecall: 0, answerStatusMatches: true, failure: null, retrievedChunkIds: ['chunk-2'], citedChunkIds: [] },
-    { caseId: 'R03', traceId: null, retrievalRecallAtK: null, answerCitationRecall: null, answerStatusMatches: true, failure: null, retrievedChunkIds: ['chunk-3'], citedChunkIds: [] },
-  ],
-}
-const ragRun = {
-  ...completed, dataset_id: ragDataset.id, dataset_label: ragDataset.label,
-  evaluation_scope: ragDataset.evaluation_scope,
-  candidate_capture_id: ragDataset.captures[0].id, reference_capture_id: ragDataset.captures[0].id,
-  comparison: { schema_version: 3, scope: ragDataset.evaluation_scope, retrieval_evaluated: true,
-    baseline_eligible: false, comparison: 'self-replay', case_ids: ragDataset.case_ids,
-    current: ragReport, reference: ragReport },
-  summary: { caseCount: 3, semanticFaithfulness: null },
-}
-
-describe('전체 RAG 저장 캡처 재평가', () => {
-  it('자료 변경 시 무료 재평가로 전환하고 live 명세 없이 접수한다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    fetchMock.mockImplementation(async (path, options) => {
-      if (path === '/api/v1/ops/evaluation-catalog') return json({ datasets: [dataset, ragDataset] })
-      if (path === '/api/v1/ops/evaluations' && options?.method === 'POST') return json(ragRun, 202)
-      if (path === `/api/v1/ops/evaluations/${id}`) return json(ragRun)
-      return original(path, options)
-    })
-    open('/ops/evaluations/new')
-    await evaluationStep(2)
-    fireEvent.click(await screen.findByRole('radio', { name: '새 응답 생성' }))
-    await evaluationStep(1)
-    fireEvent.change(screen.getByLabelText('평가 자료'), { target: { value: ragDataset.id } })
-    await evaluationStep(2)
-    expect(screen.getByRole('radio', { name: '기존 답변 다시 확인' })).toHaveProperty('checked', true)
-    await evaluationStep(2)
-    expect(screen.getByRole('radio', { name: '새 응답 생성' })).toHaveProperty('disabled', true)
-    await evaluationStep(3)
-    fireEvent.click(screen.getByRole('button', { name: '평가 실행' }))
-    await screen.findByRole('heading', { name: '검색과 답변 결과' })
-    expect(screen.getAllByText('필요한 공고 내용을 찾은 비율').length).toBeGreaterThan(0)
-    expect(screen.getByText(/괄호는 측정한 질문 수 \/ 측정 대상 수입니다/)).toBeTruthy()
-    const post = fetchMock.mock.calls.find(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')!
-    const body = JSON.parse(post[1]!.body as string)
-    expect(body).toMatchObject({ dataset_id: ragDataset.id, execution_mode: 'replay', live_config: {}, confirm_paid_run: false, execution_profile: ragDataset.execution_profiles.replay })
-  })
-
-  it('원본 실패·분모·합성 출처와 기준 지정 조건을 표시하고 검토는 명시적으로 연다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    fetchMock.mockImplementation(async (path, options) => path === `/api/v1/ops/evaluations/${id}` ? json(ragRun) : original(path, options))
-    open(`/ops/evaluations/${id}`)
-    await screen.findByRole('heading', { name: '검색과 답변 결과' })
-    expect(screen.getByText('연습용 자료로 확인한 결과입니다. 실제 모델의 성능은 알 수 없습니다.')).toBeTruthy()
-    expect(screen.getByText(/실패 1건/)).toBeTruthy()
-    expect(screen.getByText('내용 찾기 중 문제가 생겼어요')).toBeTruthy()
-    expect(screen.getAllByText('0% (1 / 2)').length).toBeGreaterThan(0)
-    expect(screen.getByText(/다음 평가의 기준으로 쓰려면 실제 모델 기록과 사람의 검토가 필요해요/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: '검토 자료 보기' })).toBeTruthy()
-    expect(fetchMock.mock.calls.some(([path]) => path.endsWith('/rag-material') || path.endsWith('/rag-reviews'))).toBe(false)
-    expect(fetchMock.mock.calls.some(([path]) => path.endsWith('/review'))).toBe(false)
-    expect(screen.queryByRole('button', { name: /기준으로 지정/ })).toBeNull()
-  })
-})
-
-const ragLiveConfig = { ...liveConfig, max_model_calls: 9, max_input_tokens: 32768,
-  embedding_model: 'text-embedding-3-small', embedding_dimensions: 1536, source_mode: 'fixed-source-and-chunks',
-  max_total_input_tokens: 98999, max_total_output_tokens: 6000 }
-const ragLiveDataset = { ...ragDataset, live_config: ragLiveConfig, execution_profiles: executionProfiles }
-
-it('벡터 재사용·생성·공유 계획을 표시하고 승인한 해시를 그대로 접수한다', async () => {
-  const config = { ...ragLiveConfig, document_vectors: {
-    R01: { key: 'a'.repeat(64), sha256: 'b'.repeat(64), source_case_id: 'R01' },
-    R02: { key: 'c'.repeat(64), sha256: null, source_case_id: 'R02' },
-    R03: { key: 'c'.repeat(64), sha256: null, source_case_id: 'R02' },
-  } }
-  const original = fetchMock.getMockImplementation()!
-  fetchMock.mockImplementation(async (path, options) => {
-    if (path === '/api/v1/ops/session') return json({ ...session(), rag_live_enabled: true })
-    if (path === '/api/v1/ops/evaluation-catalog') return json({ datasets: [{ ...ragLiveDataset, live_config: config }] })
-    return original(path, options)
-  })
-  open()
-  await evaluationStep(2)
-  fireEvent.click(await screen.findByRole('radio', { name: '새 응답 생성' }))
-  expect(screen.getByText('저장 벡터 재사용 1사례 · 새 임베딩 1묶음 · 실행 내 공유 1사례')).toBeTruthy()
-  expect(screen.getByText('R01: 저장 벡터 재사용')).toBeTruthy()
-  expect(screen.getByText('R02: 새 임베딩')).toBeTruthy()
-  expect(screen.getByText('R03: 이번 실행의 R02 벡터 재사용')).toBeTruthy()
-  await evaluationStep(3)
-  fireEvent.click(screen.getByLabelText('위 자료의 OpenAI 전송과 최대 호출 예산, 토큰 확보 방식을 확인했습니다.'))
-  await evaluationStep(3)
-  fireEvent.click(screen.getByRole('button', { name: '새 응답 생성 및 평가' }))
-  await waitFor(() => expect(fetchMock.mock.calls.some(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toBe(true))
-  const post = fetchMock.mock.calls.find(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')!
-  expect(JSON.parse(String(post[1]?.body)).live_config.document_vectors).toEqual(config.document_vectors)
-})
-
-it.each([false, true])('RAG 별도 활성화(%s)와 전송·예산 확인이 있어야 새 실행을 접수한다', async (enabled) => {
-  const original = fetchMock.getMockImplementation()!
-  fetchMock.mockImplementation(async (path, options) => {
-    if (path === '/api/v1/ops/session') return json({ ...session(), rag_live_enabled: enabled })
-    if (path === '/api/v1/ops/evaluation-catalog') return json({ datasets: [ragLiveDataset] })
-    return original(path, options)
-  })
-  open()
-  await evaluationStep(2)
-  fireEvent.click(await screen.findByRole('radio', { name: '새 응답 생성' }))
-  expect(screen.getAllByText(/Core 원문 재수집·재청킹 및 운영 색인 성능은 측정하지 않습니다/).length).toBeGreaterThan(0)
-  if (enabled) {
-    await evaluationStep(3)
-    expect(screen.getByText(/전체 입력 최대 98,999토큰 · 전체 출력 최대 6,000토큰/)).toBeTruthy()
-    expect(screen.getByText(/평가 접수 시 전체 호출과 입력·출력 최대량을 확보/)).toBeTruthy()
-    const button = screen.getByRole('button', { name: '새 응답 생성 및 평가' })
-    const confirmation = screen.getByLabelText('위 자료의 OpenAI 전송과 최대 호출 예산, 토큰 확보 방식을 확인했습니다.')
-    expect(button).toHaveProperty('disabled', true)
-    expect(confirmation).toHaveProperty('disabled', false)
-    fireEvent.click(confirmation)
-    expect(button).toHaveProperty('disabled', false)
-    fireEvent.click(button)
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toHaveLength(1))
-    const body = JSON.parse(String(fetchMock.mock.calls.find(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')![1]?.body))
-    expect(body).toMatchObject({ execution_mode: 'live', candidate_capture_id: 'new-model-response',
-      dataset_id: ragDataset.id, live_config: ragLiveConfig, confirm_paid_run: true, execution_profile: executionProfiles.live })
-  } else {
-    expect(screen.getByRole('button', { name: '다음: 비교하고 실행' })).toHaveProperty('disabled', true)
-    expect(screen.getByText(/새 응답 생성이 비활성화되어 있습니다/)).toBeTruthy()
-    expect(fetchMock.mock.calls.some(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toBe(false)
-  }
-})
-
-it('RAG 새 실행을 무료 재계산으로 표시하지 않는다', async () => {
-  const original = fetchMock.getMockImplementation()!
-  const run = { ...ragRun, execution_mode: 'live', live_config: ragLiveConfig, model_api_calls: 9,
-    comparison: { ...ragRun.comparison, current: { ...ragReport, measurementKind: 'recorded-live-evaluation', liveExecutionPerformed: true } } }
-  fetchMock.mockImplementation(async (path, options) => path === `/api/v1/ops/evaluations/${id}` ? json(run) : original(path, options))
-  open(`/ops/evaluations/${id}`)
-  expect(await screen.findByText('새로 만든 답변을 확인한 결과입니다.')).toBeTruthy()
-  expect(screen.queryByText(/이번 재계산의 모델 API 호출은 0회/)).toBeNull()
-})
-
 
 it('출처 주소만 기록된 자료는 공고 출처 링크를 표시한다', async () => {
   const original = fetchMock.getMockImplementation()!

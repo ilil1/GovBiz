@@ -20,9 +20,9 @@ from govbiz_evaluation_contracts.catalog import live_config
 def runner(monkeypatch, tmp_path):
     release = read_release()
     root = tmp_path / "image"
-    names = {name for group in ("generation", "evaluation", "pipeline", "rag_evaluation", "rag_generation")
+    names = {name for group in ("generation", "evaluation", "pipeline")
              for name in release[group]["files"]}
-    names.update({OPS + "capture_catalog.json", OPS + "rag_live_plans.json"})
+    names.add(OPS + "capture_catalog.json")
     catalog = json.loads(source_path(OPS + "capture_catalog.json").read_text())
     for dataset in catalog:
         names.add(EVIDENCE + dataset["fixture"])
@@ -101,7 +101,6 @@ def test_langfuse_version_is_pinned_and_mismatch_is_rejected():
     PIPELINES + "serve.py",
     PIPELINES + "evaluation/flows.py",
     PIPELINES + "evaluation/capture.py",
-    PIPELINES + "evaluation/rag.py",
     PIPELINES + "evaluation/tasks.py",
     PIPELINES + "evaluation/clients.py",
     EVIDENCE + "reporting.py",
@@ -138,23 +137,6 @@ def test_reordered_cases_block_even_when_all_cases_are_present(runner):
     with pytest.raises(ExecutionSpecMismatch):
         ops_flow.evaluate_saved_capture.fn(**parameters())
 
-
-@pytest.mark.parametrize("version", ["v1", "v2"])
-@pytest.mark.parametrize("name", ["fixture.json", "capture.json"])
-def test_registered_core_bytes_are_pinned_before_replay(runner, monkeypatch, version, name):
-    root, results = runner
-    dataset, capture = f"core-rag-20261002-{version}", f"core-rag-capture-20261002-{version}"
-    spec = make_spec(read_release(), dataset, "replay", {}, capture, capture)
-    params = dict(request_id=str(uuid4()), dataset_id=dataset, execution_mode="replay",
-                  candidate_capture_id=capture, reference_capture_id=capture,
-                  execution_spec=spec, execution_spec_sha256=digest(spec))
-    path = source_path(EVIDENCE + f"runs/core-rag-20261002/{version}/{name}", root)
-    path.write_bytes(path.read_bytes() + b"\n")
-    monkeypatch.setattr(ops_flow, "evaluate_rag_capture", lambda *a, **k: pytest.fail("Replay started"))
-    with pytest.raises(ExecutionSpecMismatch):
-        ops_flow.evaluate_saved_capture.fn(**params)
-    preflight = json.loads((results / params["request_id"] / "preflight.json").read_text())
-    assert preflight["model_api_calls"] == 0
 
 
 def test_generation_change_does_not_prevent_free_replay(runner, monkeypatch):

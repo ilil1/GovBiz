@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { chromium } from '../../../frontend/web/node_modules/playwright-core/index.mjs'
-import { checkRagMaterial } from './ops_restore_rag_browser.mjs'
 
 export async function checkRestoreBrowser(origin, responses, expected, reports, onStage = () => {}) {
   assert.match(origin, /^http:\/\/127\.0\.0\.1:[0-9]+$/)
@@ -126,10 +125,6 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
         const review = page.getByRole('region', { name: '응답 검토와 기준 지정' })
         await review.getByRole('button', { name: /^전체·비교 \(선택\)/ }).click()
         await review.getByRole('region', { name: '검토 진행 안내' }).waitFor()
-      }
-      if (responses[route].evaluation_scope === 'source-chunks-retrieval-answer') {
-        onStage('RAG_MATERIAL')
-        await checkRagMaterial(page, responses[route])
       }
       assert.equal(await page.getByRole('alert').count(), 0, 'Detail view contains an error')
       await page.locator('summary').getByText('보고서와 Prefect 실행 로그 보기', { exact: true }).click()

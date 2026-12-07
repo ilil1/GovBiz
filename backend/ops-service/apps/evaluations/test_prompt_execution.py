@@ -20,6 +20,8 @@ DATASET = "fixed-context-e01-v1"
 REFERENCE = "fixed-context-20260907-index-v1"
 
 
+# 기존 고정 자료로 프롬프트 버전 및 실행 명세 계약을 검증한다.
+@patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
 @override_settings(
     LLMOPS_LIVE_ENABLED=True,
     LLMOPS_BUDGET_TOKEN="test-only-readiness-budget-token-not-for-production",
@@ -235,6 +237,7 @@ class PromptExecutionTests(TestCase):
     LLMOPS_LIVE_ENABLED=True,
     LLMOPS_BUDGET_TOKEN="test-only-readiness-budget-token-not-for-production",
 )
+@patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
 class PromptBaselineTests(ReviewFixture, TestCase):
     def test_selected_prompt_compares_with_reviewed_baseline_of_same_dataset(self):
         lookup = patch(

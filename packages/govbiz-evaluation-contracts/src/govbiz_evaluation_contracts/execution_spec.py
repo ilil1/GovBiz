@@ -59,7 +59,6 @@ PIPELINE_FILES = (
     PIPELINES + "evaluation/__init__.py",
     PIPELINES + "evaluation/flows.py",
     PIPELINES + "evaluation/capture.py",
-    PIPELINES + "evaluation/rag.py",
     PIPELINES + "evaluation/tasks.py",
     PIPELINES + "evaluation/clients.py",
     EVIDENCE + "budget_client.py",
@@ -70,31 +69,6 @@ PIPELINE_FILES = (
     OPS + "vector_cache.py",
     OPS + "artifact_files.py",
     OPS + "managed_materials.py",
-)
-RAG_FILES = (
-    EVIDENCE + "rag_evaluate.py",
-    EVIDENCE + "rag_reporting.py",
-    EVIDENCE + "reporting.py",
-    OPS + "rag_replay.py",
-    AI + "app/support_program_evidence/models.py",
-    AI + "app/support_program_identity.py",
-    *DEPENDENCIES,
-)
-
-RAG_GENERATION_FILES = (
-    *GENERATION_FILES,
-    OPS + "vector_cache.py",
-    *(
-        EVIDENCE + name + ".py"
-        for name in ("rag_live", "rag_budget", "embedding_budget", "budget_client")
-    ),
-    *(
-        AI + "app/" + name + ".py"
-        for name in (
-            "support_program_embedding",
-            "support_program_evidence/service",
-        )
-    ),
 )
 
 
@@ -202,7 +176,6 @@ def build_release(root=None):
     evaluation["scope"] = EVALUATION_SCOPE
     datasets = {}
     catalog = json.loads(source_path(OPS + "capture_catalog.json", root).read_text())
-    rag_plans = json.loads(source_path(OPS + "rag_live_plans.json", root).read_text())
     for item in catalog:
         fixture_hash = file_digest(source_path(EVIDENCE + item["fixture"], root))
         if fixture_hash != item["fixture_sha256"]:
@@ -215,23 +188,6 @@ def build_release(root=None):
                 for capture in item["captures"]
             },
         }
-        if "evaluation_scope" in item:
-            datasets[item["id"]]["evaluation_scope"] = item["evaluation_scope"]
-            plan = rag_plans.get(item["id"])
-            if item.get("replay_only") and plan is not None:
-                raise ValueError("Replay-only Core captures cannot have a direct AI live plan")
-            if plan is not None:
-                if plan["fixture_sha256"] != fixture_hash or plan["case_ids"] != item["case_ids"]:
-                    raise ValueError("RAG call plan input differs")
-                datasets[item["id"]]["live_plan"] = plan
-            datasets[item["id"]]["capture_kinds"] = {
-                capture["id"]: json.loads(
-                    (source_path(EVIDENCE + capture["path"], root)).read_bytes()
-                )["execution"]["kind"]
-                for capture in item["captures"]
-            }
-    rag_evaluation = fingerprint(RAG_FILES)
-    rag_evaluation.update(version=rag_evaluation["sha256"], scope="source-chunks-retrieval-answer")
     return {
         "schema_version": 1,
         "default_prompt": {"text": prompt_text, "sha256": prompt_sha256},
@@ -248,19 +204,10 @@ def build_release(root=None):
             "code_sha256": file_digest(source_path(OPS + "quality_policy.py", root)),
         },
         "evaluation": evaluation,
-        "rag_evaluation": rag_evaluation,
         "generation": {
             **fingerprint(GENERATION_FILES),
             "prompt_sha256": prompt_sha256,
             "settings": generation_settings(root),
-        },
-        "rag_generation": {
-            **fingerprint(RAG_GENERATION_FILES),
-            "prompt_sha256": prompt_sha256,
-            "settings": generation_settings(root),
-            "source_mode": "fixed-source-and-chunks",
-            "index_storage": "isolated-in-memory",
-            "document_vectors": "content-addressed-evaluation-cache-v1",
         },
         "pipeline": fingerprint(PIPELINE_FILES),
         "datasets": datasets,
@@ -275,77 +222,41 @@ def read_release(dataset_id=None):
 
         snapshot = get_snapshot(dataset_id)
         if snapshot is not None:
-            release["datasets"][dataset_id] = release_dataset(snapshot)
+            entry = release_dataset(snapshot)
+            if snapshot["fixture"].get("scope") == "source-chunks-retrieval-answer":
+                raise ValueError("Retired evaluation scope")
+            release["datasets"][dataset_id] = entry
     return release
 
 
 def profile(release, dataset_id, mode, config):
-    rag = (
-        release["datasets"][dataset_id].get("evaluation_scope") == "source-chunks-retrieval-answer"
-    )
-    if rag:
-        from .rag_replay import POLICY
-
-        if mode not in {"replay", "recovery", "live"} or (mode != "live" and config):
-            raise ValueError("Invalid RAG execution mode")
-        if mode == "live" and not config:
-            raise ValueError("RAG generation requires an approved call plan")
-    evaluation = release["rag_evaluation"] if rag else release["evaluation"]
-    generation = release["rag_generation" if rag else "generation"] if mode == "live" else None
+    dataset = release["datasets"][dataset_id]
+    if dataset.get("evaluation_scope", EVALUATION_SCOPE) != EVALUATION_SCOPE:
+        raise ValueError("Retired evaluation scope")
+    evaluation = release["evaluation"]
+    generation = release["generation"] if mode == "live" else None
     if mode == "live" and "prompt" in config:
         from .catalog import validate_prompt_snapshot
 
-        if rag:
-            raise ValueError("Custom prompt versions require fixed-context evaluation")
         validate_prompt_snapshot(config["prompt"])
         generation = {**generation, "prompt": config["prompt"], "prompt_sha256": config["prompt"]["sha256"]}
-    if rag and mode == "live":
-        from .vector_cache import operations
-
-        rag_operations = operations(
-            release["datasets"][dataset_id]["live_plan"], config["document_vectors"]
-        )
     return {
         "schema_version": 2,
         "evaluation_scope": evaluation["scope"],
-        "quality_policy": {
-            "definition": POLICY,
-            "code_sha256": evaluation["files"][OPS + "rag_replay.py"],
-        }
-        if rag
-        else release["quality_policy"],
+        "quality_policy": release["quality_policy"],
         "dataset_id": dataset_id,
-        "dataset": release["datasets"][dataset_id],
+        "dataset": dataset,
         "execution_mode": mode,
         "evaluation": evaluation,
         "pipeline": release["pipeline"],
         "generation": generation,
         "live_config": config if mode == "live" else {},
         "model_operations": [
-            {
-                **item,
-                "model": config["model"] if item["kind"] == "answer" else config["embedding_model"],
-            }
-            for item in rag_operations
-        ]
-        if rag and mode == "live"
-        else [
-            {
-                "id": f"answer:{case_id}",
-                "kind": "answer",
-                "case_id": case_id,
-                "model": config["model"],
-                "max_output_tokens": config["max_output_tokens"],
-                **(
-                    {"max_input_tokens": config["max_input_tokens"]}
-                    if "max_input_tokens" in config
-                    else {}
-                ),
-            }
-            for case_id in release["datasets"][dataset_id]["case_ids"]
-        ]
-        if mode == "live"
-        else [],
+            {"id": f"answer:{case_id}", "kind": "answer", "case_id": case_id,
+             "model": config["model"], "max_output_tokens": config["max_output_tokens"],
+             **({"max_input_tokens": config["max_input_tokens"]} if "max_input_tokens" in config else {})}
+            for case_id in dataset["case_ids"]
+        ] if mode == "live" else [],
     }
 
 
@@ -394,9 +305,12 @@ def verify_spec(spec, spec_hash, actual_release, **selection):
             identifier = snapshot["catalog"]["id"]
             if identifier != selection["dataset_id"] or identifier in actual_release["datasets"]:
                 raise ExecutionSpecMismatch("Managed material identity differs")
+            entry = release_dataset(snapshot)
+            if snapshot["fixture"].get("scope") == "source-chunks-retrieval-answer":
+                raise ExecutionSpecMismatch("Retired evaluation scope")
             actual_release = {
                 **actual_release,
-                "datasets": {**actual_release["datasets"], identifier: release_dataset(snapshot)},
+                "datasets": {**actual_release["datasets"], identifier: entry},
             }
         actual = make_spec(
             actual_release,

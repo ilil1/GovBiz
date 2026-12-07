@@ -129,7 +129,7 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
           <h3 className="text-base font-bold text-ink">전체 사용 한도</h3>
           {summary.state === 'inconsistent' && <p role="alert" className="text-sm leading-6 text-red-700">저장된 할당량과 상세 장부가 일치하지 않습니다. 잔여 한도를 확정할 수 없어 표시하지 않습니다.</p>}
           {summary.state === 'unconfigured' && <p role="status" className="text-sm font-semibold text-ink">아직 사용 한도를 설정하지 않았습니다.</p>}
-          {summary.state !== 'unconfigured' && summary.input_state === 'unconfigured' && <p className="text-sm leading-6 text-amber-800">입력 한도가 설정되지 않았습니다. 검색·RAG 평가를 하려면 입력 한도도 설정해야 합니다.</p>}
+          {summary.state !== 'unconfigured' && summary.input_state === 'unconfigured' && <p className="text-sm leading-6 text-amber-800">입력 한도가 설정되지 않았습니다.</p>}
           {summary.limits && summary.state === 'consistent' && summary.remaining && <>
             <section aria-label="남은 사용량" className="space-y-3">
               <h4 className="text-sm font-bold text-ink">지금 남은 한도</h4>
@@ -262,7 +262,7 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
       {(summary.input_state === 'legacy_unknown' || summary.legacy_live_run_count > 0 || showUnaccounted) && <section aria-label="이전 평가 확인" className="grid gap-3 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-800">
         <div><h3 className="font-bold">이전 평가의 사용량을 확인해 주세요</h3>
           {summary.legacy_live_run_count > 0 && <p className="mt-1">이전 평가 {count(summary.legacy_live_run_count)}건의 사용량을 확인할 수 없습니다.</p>}
-          {summary.input_state === 'legacy_unknown' && <p className="mt-1">사용량을 확인하기 전에는 검색·RAG 평가와 정기 평가에 필요한 입력 한도를 설정할 수 없습니다. {summary.legacy_live_run_count === 0 && '관리자에게 사용 기록 확인을 요청하세요.'}</p>}
+          {summary.input_state === 'legacy_unknown' && <p className="mt-1">사용량을 확인하기 전에는 정기 평가에 필요한 입력 한도를 설정할 수 없습니다. {summary.legacy_live_run_count === 0 && '관리자에게 사용 기록 확인을 요청하세요.'}</p>}
           {summary.legacy_live_run_count > 0 && <p className="mt-1">아래에서 기록을 확인해 주세요. 필요한 정보가 없으면 자동으로 반영할 수 없습니다.</p>}
         </div>
         {(summary.legacy_live_run_count > 0 || showUnaccounted) && <button type="button" id="budget-unaccounted" className={`${styles.secondaryButton} justify-self-start`} aria-expanded={showUnaccounted} onClick={() => setShowUnaccounted((value) => !value)}>{showUnaccounted ? '이전 평가 기록 닫기' : '이전 평가 기록 확인하기'}</button>}

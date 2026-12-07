@@ -294,7 +294,6 @@ def check_management(expected, principal, token, member_token, total_runs):
         or not session["csrf_token"]
         or "datasets" in session
         or session.get("live_enabled") is not False
-        or session.get("rag_live_enabled") is not False
     ):
         raise ValueError("Restored management session differs")
     catalog = get("/api/v1/ops/evaluation-catalog")
@@ -334,7 +333,6 @@ def check_management(expected, principal, token, member_token, total_runs):
     if (
         schedule_settings.get("enabled") is not schedules["enabled"]
         or schedule_settings.get("live_enabled") is not False
-        or schedule_settings.get("rag_live_enabled") is not False
     ):
         raise ValueError(
             "Restored schedule settings must preserve disabled paid guards"
@@ -405,26 +403,6 @@ def check_management(expected, principal, token, member_token, total_runs):
                 != detail["execution_spec"]["dataset"]["case_ids"]
             ):
                 raise ValueError("Restored management review material is unavailable")
-        elif detail.get("evaluation_scope") == "source-chunks-retrieval-answer":
-            review = get(route + "/rag-reviews")
-            material = review.get("material")
-            spec = detail["execution_spec"]
-            if (
-                not isinstance(material, dict)
-                or material.get("evaluation_scope") != detail["evaluation_scope"]
-                or material.get("fixture_sha256") != spec["dataset"]["fixture_sha256"]
-                or material.get("candidate_capture_sha256") != spec["candidate_sha256"]
-                or material.get("reference_capture_sha256") != spec["reference_sha256"]
-                or [case["case_id"] for case in material.get("cases", [])]
-                != spec["dataset"]["case_ids"]
-                or material.get("material_sha256")
-                != digest({k: v for k, v in material.items() if k != "material_sha256"})
-            ):
-                raise ValueError("Restored RAG review material differs from its inputs")
-            # The report explanation reads this endpoint independently of the
-            # detail page's review state. Capture its real authenticated response.
-            if get(route + "/rag-material") != material:
-                raise ValueError("Restored RAG report material differs from its review")
     return {
         "evidence": {
             "status": "PASS",
@@ -468,7 +446,6 @@ def check_http(expected, progress=lambda _: None):
             "DB_USER": "ops_restore_reader",
             "DB_PASSWORD": password,
             "LLMOPS_LIVE_ENABLED": "false",
-            "LLMOPS_RAG_LIVE_ENABLED": "false",
             "LLMOPS_ARTIFACT_URL": "http://127.0.0.1:8010",
             "LLMOPS_ARTIFACT_TOKEN": artifact_token,
             "LLMOPS_RESULTS_DIR": str(empty),

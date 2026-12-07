@@ -43,6 +43,27 @@ class BudgetPolicyChanged(Exception):
     pass
 
 
+class BuiltinDatasetRetired(Exception):
+    pass
+
+
+class RagEvaluationRetired(ValueError):
+    """기존 기록은 보존하되 검색·답변 평가의 새 실행은 접수하지 않는다."""
+
+
+RAG_RETIRED_MESSAGE = "고정 원문의 근거 검색과 답변 평가는 더 이상 지원하지 않습니다."
+
+
+def require_supported_evaluation(dataset_id, rag):
+    if rag:
+        raise RagEvaluationRetired(RAG_RETIRED_MESSAGE)
+
+
+def require_new_dataset(dataset_id):
+    if dataset_id in DATASETS:
+        raise BuiltinDatasetRetired
+
+
 def submit_run(
     user,
     request_id,
@@ -84,6 +105,16 @@ def submit_run(
         check_request(existing)
         return dispatch_run(existing), False
 
+    # 이미 승인된 일정은 트랜잭션에서 occurrence와 승인 조건을 잠가 검증한다.
+    if schedule_occurrence_id is None:
+        require_new_dataset(dataset_id)
+
+    try:
+        rag = evaluation_scope(dataset_id) == RAG_SCOPE
+    except KeyError:
+        raise ValueError("등록된 평가 자료를 선택하세요.") from None
+    require_supported_evaluation(dataset_id, rag)
+
     # Resolve the immutable external version before acquiring database locks.
     verified_prompt = None
     if isinstance(config, dict) and "prompt" in config:
@@ -101,24 +132,7 @@ def submit_run(
     # 파일 검증은 잠금 밖에서 수행하고 기준 버전·승인 기록을 잠금 안에서 재확인한다.
     prepared_baseline = None
     capture_hash = None
-    prepared_rag = None
-    try:
-        rag = evaluation_scope(dataset_id) == RAG_SCOPE
-    except KeyError:
-        raise ValueError("등록된 평가 자료를 선택하세요.") from None
-    if reference_capture_id.startswith("run:") and rag:
-        from .rag_reviews import review_state
-
-        prepared_baseline = (
-            EvaluationBaseline.objects.select_related("rag_assessment__run")
-            .filter(
-                dataset_id=dataset_id, rag_assessment__run_id=reference_run_id(reference_capture_id)
-            )
-            .first()
-        )
-        if prepared_baseline is not None:
-            prepared_rag = review_state(prepared_baseline.rag_assessment.run, user)
-    elif reference_capture_id.startswith("run:"):
+    if reference_capture_id.startswith("run:"):
         prepared_baseline = (
             EvaluationBaseline.objects.select_related("review__run")
             .filter(dataset_id=dataset_id, review__run_id=reference_run_id(reference_capture_id))
@@ -180,35 +194,11 @@ def submit_run(
                 verified_prompt=verified_prompt,
             )
             if execution_mode == "live" and (
-                not settings.LLMOPS_LIVE_ENABLED
-                or not confirm_paid_run
-                or (rag and not settings.LLMOPS_RAG_LIVE_ENABLED)
+                not settings.LLMOPS_LIVE_ENABLED or not confirm_paid_run
             ):
                 raise ValueError("새 모델 평가는 활성화와 전송 자료·호출 예산 확인이 필요합니다.")
             reference_config = {}
-            if reference_capture_id.startswith("run:") and rag:
-                from .rag_baselines import require_pass
-                from .rag_reviews import locked_run, state_for_material
-
-                if (
-                    prepared_baseline is None
-                    or baseline.rag_assessment_id != prepared_baseline.rag_assessment_id
-                    or baseline.version != baseline_version
-                    or baseline.version != prepared_baseline.version
-                ):
-                    raise ValueError("현재 자료의 검토 기준이 변경되었습니다. 다시 선택하세요.")
-                assessment = prepared_baseline.rag_assessment
-                source = locked_run(assessment.run)
-                state = state_for_material(source, prepared_rag["material"], user)
-                require_pass(source, state, assessment.pk, assessment.input_sha256)
-                reference_config = {
-                    "run_id": str(source.pk),
-                    "capture_sha256": state["material"]["candidate_capture_sha256"],
-                    "fixture_sha256": state["material"]["fixture_sha256"],
-                    "assessment_id": assessment.pk,
-                    "assessment_input_sha256": assessment.input_sha256,
-                }
-            elif reference_capture_id.startswith("run:"):
+            if reference_capture_id.startswith("run:"):
                 if (
                     prepared_baseline is None
                     or baseline.review_id != prepared_baseline.review_id
@@ -385,12 +375,7 @@ def read_live_capture(run):
     raw = read_artifact(run.id, "capture/capture.json")
     capture = json.loads(raw)
     if run.execution_spec.get("evaluation_scope") == RAG_SCOPE:
-        from .rag_replay import validate_live_capture
-
-        usage = json.loads(read_artifact(run.id, "capture/usage-summary.json"))
-        return validate_live_capture(
-            capture, usage, run.execution_spec, run.execution_spec_sha256
-        ), sha256(raw).hexdigest()
+        raise ResultsUnavailable
     config = run.live_config
     calls = capture["modelApiCalls"]
     if (
@@ -437,41 +422,8 @@ def read_result(run):
         dataset = run.execution_spec.get("dataset", dataset)
         manifest = json.loads(read_artifact(run.id, "evaluation/manifest.json"))
         comparison_raw = read_artifact(run.id, "evaluation/comparison.json")
-        if dataset.get("evaluation_scope") == "source-chunks-retrieval-answer":
-            from .rag_replay import read_result as read_rag_result
-
-            if run.execution_mode not in {"replay", "recovery", "live"}:
-                raise ResultsUnavailable
-            validate_reference_config(
-                run.dataset_id, run.reference_capture_id, run.reference_config
-            )
-            if run.reference_config and (
-                run.execution_spec["reference_config"] != run.reference_config
-                or run.execution_spec["reference_sha256"] != run.reference_config["capture_sha256"]
-                or manifest["reference_capture_sha256"] != run.reference_config["capture_sha256"]
-                or sha256(read_artifact(run.id, "reference-capture.json")).hexdigest()
-                != run.reference_config["capture_sha256"]
-            ):
-                raise ResultsUnavailable
-            if run.execution_mode == "recovery":
-                for name, expected in (
-                    ("capture/capture.json", run.execution_spec["candidate_sha256"]),
-                    ("reference-capture.json", run.execution_spec["reference_sha256"]),
-                    ("recovery-fixture.json", run.execution_spec["dataset"]["fixture_sha256"]),
-                ):
-                    if sha256(read_artifact(run.id, name)).hexdigest() != expected:
-                        raise ResultsUnavailable
-            if run.execution_mode == "live":
-                capture, capture_hash = read_live_capture(run)
-                if not capture["completed"] or capture_hash != manifest["capture_sha256"]:
-                    raise ResultsUnavailable
-            return read_rag_result(
-                run.execution_spec,
-                run.execution_spec_sha256,
-                manifest,
-                comparison_raw,
-                read_artifact(run.id, "evaluation/report.html"),
-            )
+        if dataset.get("evaluation_scope") == RAG_SCOPE:
+            raise ResultsUnavailable
         comparison = json.loads(comparison_raw)
         if not isinstance(manifest, dict) or not isinstance(comparison, dict):
             raise ResultsUnavailable

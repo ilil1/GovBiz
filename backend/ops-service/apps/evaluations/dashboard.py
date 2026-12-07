@@ -15,7 +15,6 @@ from .models import EvaluationDatasetRevision, EvaluationRun
 
 RUN_LIMIT = 200
 FIXED_SCOPE = "fixed-answer-context-only"
-RAG_SCOPE = "source-chunks-retrieval-answer"
 METRICS = ("status", "citation", "retrieval", "latency", "input_tokens", "output_tokens")
 MAX_RECOVERY_DEPTH = 32
 
@@ -30,7 +29,7 @@ def fingerprint(value):
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
 
-def generation_config_fingerprint(origin, scope):
+def generation_config_fingerprint(origin):
     """모델 이름 외 생성 조건을 비교한다. 과거에 없는 명세를 현재 설정으로 채우지 않는다."""
     config = origin.live_config
     if not isinstance(origin.execution_spec, dict) or not isinstance(config, dict):
@@ -45,14 +44,6 @@ def generation_config_fingerprint(origin, scope):
             type(config.get(key)) is not int or config[key] < 1
             for key in ("max_input_tokens", "max_output_tokens")
         )
-    ):
-        return None
-    if scope == RAG_SCOPE and (
-        not isinstance(config.get("embedding_model"), str)
-        or not config["embedding_model"]
-        or type(config.get("embedding_dimensions")) is not int
-        or config["embedding_dimensions"] < 1
-        or config.get("source_mode") != "fixed-source-and-chunks"
     ):
         return None
     return digest(
@@ -151,40 +142,6 @@ def measurement(run, origin):
         ):
             values[key] = number(metrics.get(source))
         # 저장 요약은 지연·토큰 평균의 표본 수를 보존하지 않아 추이 차이는 계산하지 않는다.
-    elif scope == RAG_SCOPE and comparison.get("schema_version") == 3:
-        report = comparison.get("current", {})
-        if (
-            report.get("measurementKind")
-            not in {"recorded-live-evaluation", "recorded-capture-replay"}
-            or report.get("completed") is not True
-        ):
-            return None
-        execution = report.get("execution", {})
-        model = execution.get("model")
-        capture = report.get("captureSha256")
-        prompt = execution.get("promptSha256")
-        cases = report.get("cases", [])
-        retrieval_k = sorted((row["caseId"], row.get("k")) for row in cases)
-        for key, source, field in (
-            ("status", "answerStatusAccuracy", "answerStatusMatches"),
-            ("citation", "answerCitationRecall", "answerCitationRecall"),
-            ("retrieval", "retrievalRecallAtK", "retrievalRecallAtK"),
-        ):
-            metric = report.get("metrics", {}).get(source, {})
-            values[key] = number(metric.get("value"), rate=True)
-            samples[key] = number(metric.get("measuredCaseCount"))
-            coverage[key] = digest(
-                sorted(row["caseId"] for row in cases if row.get(field) is not None)
-            )
-        latency = report.get("metrics", {}).get("meanAnswerLatencyMs", {})
-        values["latency"] = number(latency.get("value"))
-        if latency:
-            samples["latency"] = number(latency.get("measuredCaseCount"))
-            coverage["latency"] = digest(
-                sorted(
-                    row["caseId"] for row in cases if number(row.get("answerElapsedMs")) is not None
-                )
-            )
     else:
         return None
     if not model or model != origin.live_config.get("model") or not fingerprint(capture):
@@ -209,7 +166,7 @@ def measurement(run, origin):
             "measured_at": (origin.started_at or origin.created_at).isoformat(),
             "evaluated_at": (run.finished_at or run.created_at).isoformat(),
             "prompt_sha256": prompt if fingerprint(prompt) else None,
-            "generation_config_sha256": generation_config_fingerprint(origin, scope),
+            "generation_config_sha256": generation_config_fingerprint(origin),
             "values": values,
             "samples": samples,
             "coverage": coverage,

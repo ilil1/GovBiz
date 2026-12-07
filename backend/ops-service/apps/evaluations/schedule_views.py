@@ -10,11 +10,11 @@ from rest_framework.response import Response
 from .admission import AdmissionUnavailable
 from .artifact_store import ResultsUnavailable
 from .budget import BudgetUnavailable
-from .catalog import get_dataset
+from .catalog import dataset_label, get_dataset
 from .models import EvaluationSchedule
 from .schedule_settings import change_settings, enabled, status
 from .schedules import SEOUL, ScheduleBlocked, create_schedule, pause_schedule
-from .services import RequestConflict
+from .services import BuiltinDatasetRetired, RequestConflict
 
 
 class ScheduleReasonSerializer(serializers.Serializer):
@@ -48,6 +48,7 @@ class ScheduleSerializer(ScheduleReasonSerializer):
 
 
 class ScheduleSettingsSerializer(ScheduleReasonSerializer):
+    reason = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
     expected_revision = serializers.IntegerField(min_value=0, max_value=2**53 - 2)
     enabled = serializers.BooleanField()
 
@@ -63,7 +64,7 @@ def api_schedule_settings(request):
         or set(request.data) - set(data.fields)
         or type(request.data.get("enabled")) is not bool
         or type(request.data.get("expected_revision")) is not int
-        or not isinstance(request.data.get("reason"), str)
+        or ("reason" in request.data and not isinstance(request.data["reason"], str))
     ):
         raise serializers.ValidationError("정기 접수 설정의 허용된 항목과 형식을 확인하세요.")
     data.is_valid(raise_exception=True)
@@ -85,6 +86,7 @@ def schedule_data(schedule):
     return {
         "id": str(schedule.pk),
         "dataset_id": schedule.dataset_id,
+        "dataset_label": dataset_label(schedule.dataset_id),
         "requested_by": schedule.requested_by.get_username(),
         "request": schedule.request,
         "max_usage": schedule.max_usage,
@@ -116,6 +118,7 @@ def schedule_data(schedule):
 
 
 ERRORS = {
+    "RAG_EVALUATION_RETIRED": "고정 원문의 근거 검색과 답변 평가는 더 이상 지원하지 않습니다.",
     "SCHEDULE_DISABLED": "정기 실행 또는 선택한 새 모델 평가가 비활성화되어 있습니다.",
     "SCHEDULE_BUDGET_UNAVAILABLE": "누적 입력 한도와 유효한 일별 예산을 먼저 설정하세요.",
     "EXECUTION_PROFILE_CHANGED": "실행 설정이 변경됐습니다. 화면을 새로고침하세요.",
@@ -150,6 +153,8 @@ def api_schedules(request):
     data.is_valid(raise_exception=True)
     try:
         schedule, created = create_schedule(request.user, **data.validated_data)
+    except BuiltinDatasetRetired:
+        return Response({"code": "BUILTIN_DATASET_RETIRED"}, status=400)
     except ScheduleBlocked as error:
         return Response({"code": error.code, "detail": ERRORS[error.code]}, status=409)
     except RequestConflict:

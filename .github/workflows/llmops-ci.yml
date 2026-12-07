@@ -91,7 +91,7 @@ jobs:
         run: uv run --project pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_check_runner_runtime.py infrastructure/llmops/test_restore_image.py -q
       - name: Test smoke assertions and offline HTTP model fixtures
         working-directory: .
-        run: uv run --project pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_ops_smoke.py infrastructure/llmops/test_cancellation_smoke.py infrastructure/llmops/test_search_trace_smoke.py infrastructure/llmops/test_core_search_trace.py infrastructure/llmops/test_core_assistant_trace.py infrastructure/llmops/test_core_evidence_trace.py infrastructure/llmops/test_core_rag_capture.py infrastructure/llmops/test_core_rag_budget.py infrastructure/llmops/test_register_core_rag.py infrastructure/scripts/test_catalog_separation_config.py -q
+        run: uv run --project pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_ops_smoke.py infrastructure/llmops/test_cancellation_smoke.py infrastructure/llmops/test_search_trace_smoke.py infrastructure/llmops/test_core_search_trace.py infrastructure/llmops/test_core_assistant_trace.py infrastructure/llmops/test_core_evidence_trace.py infrastructure/llmops/test_core_rag_capture.py infrastructure/llmops/test_core_rag_budget.py infrastructure/scripts/test_catalog_separation_config.py -q
       - name: Verify default and LAN Prefect Compose settings
         run: python3 -B infrastructure/llmops/check_prefect_compose.py
       - name: Generate isolated development credentials
@@ -167,13 +167,6 @@ jobs:
             work/llmops-ci/core-budget.json
           if-no-files-found: warn
           retention-days: 7
-      - name: Register this checkout's actual Core captures for free Ops replay
-        run: |
-          for version in v1 v2; do
-            receipt=$(pipelines/.venv/bin/python -B infrastructure/llmops/register_core_rag.py "work/llmops-ci/core-rag/$version" --repository "$PWD")
-            cp "$receipt" "work/llmops-ci/core-registration-$version.json"
-          done
-          pipelines/.venv/bin/python -m govbiz_evaluation_contracts.execution_spec --root "$PWD"
       - name: Build isolated HTTP artifact storage, Core auth fixture, Ops and runner
         run: |
           docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation config --format json | python3 infrastructure/llmops/check_artifact_compose.py
@@ -189,21 +182,13 @@ jobs:
           assert find_spec("app") is None and find_spec("apps") is None
           assert not Path("/app/backend").exists()
           assert not list((evidence_root() / "runs").glob("official-flow-*"))
-          bundles = list((evidence_root() / "runs").glob("core-rag-*"))
-          assert len(bundles) >= 3
-          assert any(bundle.name == "core-rag-20261002" for bundle in bundles)
-          for bundle in bundles:
-              expected = ({f"{version}/{name}.json" for version in ("v1", "v2") for name in ("fixture", "capture")}
-                          if bundle.name == "core-rag-20261002" else {"source/fixture.json", "source/capture.json"})
-              assert {str(p.relative_to(bundle)) for p in bundle.rglob("*") if p.is_file()} == expected
-          for bundle in (evidence_root() / "runs").glob("core-official-*"):
-              expected = {"fixture.json"} | {str(p.relative_to(bundle)) for p in bundle.glob("core-http-*/capture.json")}
-              assert len(expected) >= 2
-              assert {str(p.relative_to(bundle)) for p in bundle.rglob("*") if p.is_file()} == expected
+          assert not list((evidence_root() / "runs").glob("core-rag-*"))
+          assert not list((evidence_root() / "runs").glob("core-official-*"))
+          assert (evidence_root() / "target-coverage-fixture.json").is_file()
           '
       - name: Reject mismatched Ops and runner releases before model calls
         run: python3 infrastructure/llmops/spec_mismatch_smoke.py --output work/llmops-spec-mismatch.json
-      - name: Verify built runner tokenizer and RAG plans without a network
+      - name: Verify built runner tokenizer and fixed evaluation fixtures without a network
         timeout-minutes: 3
         run: |
           set -euo pipefail
@@ -288,27 +273,10 @@ jobs:
           set +a
           export CORE_ADMIN_EMAIL=admin@govbiz.local
           export CORE_ADMIN_PASSWORD="$OPS_ADMIN_PASSWORD"
-          python infrastructure/llmops/ops_smoke.py --seed-dev-accounts --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-verification.json
-          python infrastructure/llmops/ops_smoke.py --compare-captures --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-comparison-verification.json
-          LLMOPS_ISOLATED_REVIEW_TEST=1 python infrastructure/llmops/ops_smoke.py --rag-replay --rag-review-check --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-rag-replay.json
-          for version in v1 v2; do
-            python infrastructure/llmops/ops_smoke.py --core-rag-replay "work/llmops-ci/core-registration-$version.json" --base-url http://localhost:5173 --storage-transport http --output "work/llmops-ci/ops-core-rag-$version.json"
-          done
-          for version in v1 v2; do
-            python infrastructure/llmops/ops_smoke.py --core-snapshot-replay "$version" --base-url http://localhost:5173 --storage-transport http --output "work/llmops-ci/ops-core-snapshot-$version.json"
-          done
-      - name: Preserve RAG replay evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: llmops-rag-replay-${{ github.sha }}
-          path: |
-            work/llmops-ci/ops-rag-replay.json
-            work/llmops-ci/core-registration-*.json
-            work/llmops-ci/ops-core-rag-*.json
-            work/llmops-ci/ops-core-snapshot-*.json
-          if-no-files-found: warn
-          retention-days: 7
+          export LLMOPS_ISOLATED_LEGACY_TEST=1
+          export LLMOPS_LEGACY_FIXTURE_COMMAND="$(python -c 'import json,sys; print(json.dumps(sys.argv[1:]))' docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation exec -T ops-service python -c)"
+          pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --seed-dev-accounts --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-verification.json
+          pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --compare-captures --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-comparison-verification.json
       - name: Verify failed publication recovery through Ops and Prefect without model calls
         shell: bash
         run: |
@@ -324,7 +292,7 @@ jobs:
           fixture="$PWD/infrastructure/llmops/recovery_smoke_fixture.py:/tmp/recovery_smoke_fixture.py:ro"
           dc run --rm --no-deps -v "$fixture" -e OPENAI_API_KEY= -e LLMOPS_LIVE_ENABLED=false evaluation-runner /app/pipelines/.venv/bin/python /tmp/recovery_smoke_fixture.py prepare --source-id "$source_id"
           dc run --rm --no-deps -v "$fixture" ops-service python /tmp/recovery_smoke_fixture.py register --source-id "$source_id" --operator-email "$CORE_ADMIN_EMAIL"
-          python infrastructure/llmops/ops_smoke.py --recover-source "$source_id" --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-recovery-verification.json
+          pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --recover-source "$source_id" --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-recovery-verification.json
           recovery_id=$(python -c 'import json; print(json.load(open("work/llmops-ci/ops-recovery-verification.json"))["request_id"])')
           dc run --rm --no-deps -v "$fixture" -e OPENAI_API_KEY= -e LLMOPS_LIVE_ENABLED=false evaluation-runner /app/pipelines/.venv/bin/python /tmp/recovery_smoke_fixture.py verify --source-id "$source_id" --recovery-id "$recovery_id"
       - name: Stop this job's development containers
@@ -359,8 +327,8 @@ jobs:
       - name: Install locked evaluation dependencies
         working-directory: pipelines
         run: uv sync --locked --extra dev --group integration
-      - name: Verify execution, cancellation, budget and free RAG recovery with offline model HTTP
-        # Includes cold startup, 13 fixed-context and 6 RAG scenarios; deadlines stay strict.
+      - name: Verify execution, cancellation and budget with offline model HTTP
+        # Includes cold startup and 13 fixed-context scenarios; deadlines stay strict.
         timeout-minutes: 20
         run: pipelines/.venv/bin/python infrastructure/llmops/cancellation_smoke.py --output work/llmops-ci/cancellation.json
       - name: Preserve cancellation evidence including failed scenarios

@@ -226,7 +226,7 @@ class WorkflowPolicyTests(unittest.TestCase):
     def test_llmops_suites_keep_isolated_setup_and_all_scenarios(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/llmops-ci.yml").read_text())["jobs"]
         scripts = {
-            "integration": ("infrastructure/llmops/ops_smoke.py", "infrastructure/llmops/register_core_rag.py"),
+            "integration": ("infrastructure/llmops/ops_smoke.py",),
             "cancellation": ("infrastructure/llmops/cancellation_smoke.py",),
             "kubernetes": ("scripts/smoke_evaluation_pvc.py", "scripts/smoke_ops_bridge.py --evaluate --evaluation-runtime"),
         }

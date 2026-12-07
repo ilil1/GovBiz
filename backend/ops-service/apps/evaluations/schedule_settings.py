@@ -46,7 +46,6 @@ def status():
         "revision": revision,
         "source": "admin" if revision else "environment",
         "live_enabled": settings.LLMOPS_LIVE_ENABLED,
-        "rag_live_enabled": settings.LLMOPS_LIVE_ENABLED and settings.LLMOPS_RAG_LIVE_ENABLED,
         "changes": [
             change_data(change)
             for change in EvaluationScheduleSettingsChange.objects.filter(

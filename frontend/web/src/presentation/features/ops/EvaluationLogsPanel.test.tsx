@@ -54,9 +54,6 @@ describe('관리자 실행 로그', () => {
     { task_name: 'validate-evaluation-inputs', expected: '작업: 평가 입력·설정 확인' },
     { task_name: 'claim-evaluation-budget', expected: '작업: 예산 사용 권한 확인' },
     { task_name: 'generate-evaluation-responses', expected: '작업: 평가 답변 생성' },
-    { task_name: 'validate-rag-results', expected: '작업: 검색 평가 결과 검증' },
-    { task_name: 'render-rag-comparison', expected: '작업: 검색 평가 비교 보고서 생성' },
-    { task_name: 'publish-rag-scores', expected: '작업: 검색 평가 점수 등록·확인' },
   ])('작업 이름이 없거나 알 수 없는 기록을 표시한다: $task_name', async ({ task_name, expected }) => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ ...page, results: [{ ...log, task_name }] })))
     mount(); load()

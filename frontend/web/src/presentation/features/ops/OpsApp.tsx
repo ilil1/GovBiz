@@ -9,12 +9,9 @@ import { loginPathFor } from '../../shared/auth/returnPath'
 import { readPendingEvaluation, storePendingEvaluation, clearPendingEvaluation } from '../../../data/ops/pendingEvaluation'
 import type { EvaluationPage, EvaluationRun, EvaluationCatalog, OpsSession, EvaluationSubmission } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
-import { RagComparisonResult } from './RagComparisonResult'
-import { RagMaterialPanel } from './RagMaterialPanel'
 import { EvaluationReviewPanel } from './EvaluationReviewPanel'
 import { EvaluationDatasetPicker } from './EvaluationDatasetPicker'
 import { PromptVersionPicker } from './PromptVersionPicker'
-import { EvaluationHelp } from './EvaluationHelp'
 import { BudgetOverview, RunBudgetPanel } from './BudgetPanel'
 import { LiveReadinessPanel } from './LiveReadinessPanel'
 import { EvaluationSchedulesPanel } from './EvaluationSchedulesPanel'
@@ -89,7 +86,7 @@ export function OpsApp() {
     }).catch((reason) => {
       if (controller.signal.aborted) return
       if (reason instanceof OpsApiError && reason.status === 401) {
-        dispatch(signedOut()); setSession({ user: null, csrf_token: '', live_enabled: false, incremental_tokens: false, rag_live_enabled: false, search_traces_url: null })
+        dispatch(signedOut()); setSession({ user: null, csrf_token: '', live_enabled: false, incremental_tokens: false, search_traces_url: null })
       } else { setError(message(reason)); setDenied(reason instanceof OpsApiError && reason.status === 403) }
     })
     return () => controller.abort()
@@ -204,7 +201,7 @@ function OpsWorkspace({ session, onExpired, onReviewChanged }: { session: OpsSes
         <Route path="/ops" element={<Navigate replace to={dashboardPath} />} />
         <Route path="/ops/evaluations" element={<EvaluationList onExpired={onExpired} />} />
         <Route path="/ops/datasets" element={<DatasetManagementPage owner={session.user!.id} onExpired={onExpired} />} />
-        <Route path="/ops/evaluations/new" element={<EvaluationCatalogContent key="new" title="새 평가" onExpired={onExpired}>{(datasets) => <EvaluationCreate owner={session.user!.id} datasets={datasets} liveEnabled={session.live_enabled} ragLiveEnabled={session.rag_live_enabled} incrementalTokens={session.incremental_tokens} onExpired={onExpired} draft={draft} onDraftChange={setDraft} />}</EvaluationCatalogContent>} />
+        <Route path="/ops/evaluations/new" element={<EvaluationCatalogContent key="new" title="새 평가" onExpired={onExpired}>{(datasets) => <EvaluationCreate owner={session.user!.id} datasets={datasets} liveEnabled={session.live_enabled} incrementalTokens={session.incremental_tokens} onExpired={onExpired} draft={draft} onDraftChange={setDraft} />}</EvaluationCatalogContent>} />
         <Route path="/ops/evaluations/:runId" element={<EvaluationDetail key={location.pathname} onExpired={onExpired} onReviewChanged={onReviewChanged} />} />
         <Route path="/ops/evaluations/:runId/report" element={<EvaluationReport key={location.pathname} onExpired={onExpired} />} />
         <Route path="/ops/budget" element={<><WorkspacePageHeader title="예산 관리" /><div className={styles.content}><BudgetOverview onExpired={onExpired} refreshKey={0} operatorId={session.user!.id} /></div></>} />
@@ -348,8 +345,8 @@ function PreparationHelp({ label, title, children }: { label: string; title: Rea
   </div>
 }
 
-function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiveEnabled, incrementalTokens, onExpired, draft, onDraftChange }: {
-  owner: string; datasets: EvaluationCatalog['datasets']; liveEnabled: boolean; ragLiveEnabled: boolean; incrementalTokens: boolean; onExpired: () => void;
+function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onExpired, draft, onDraftChange }: {
+  owner: string; datasets: EvaluationCatalog['datasets']; liveEnabled: boolean; incrementalTokens: boolean; onExpired: () => void;
   draft: EvaluationDraft | null; onDraftChange: (draft: EvaluationDraft) => void;
 }) {
   const [restored] = useState(() => {
@@ -401,14 +398,15 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
     })
     return () => controller.abort()
   }, [customPrompt, dataset, model, promptId, promptKey, promptRetry, pending])
-  const supported = selected?.evaluation_scope === 'fixed-answer-context-only' || selected?.evaluation_scope === 'source-chunks-retrieval-answer'
-  const ragLive = selected?.evaluation_scope === 'source-chunks-retrieval-answer' && mode === 'live'
-  const liveEnabled = allLiveEnabled && (!ragLive || ragLiveEnabled)
+  const supported = selected?.evaluation_scope === 'fixed-answer-context-only'
   const canGenerate = supported && options.length > 0
   const [reference, setReference] = useState(restored.pending?.reference_capture_id ?? draft?.reference ?? '')
   const [candidate, setCandidate] = useState(restored.pending?.candidate_capture_id ?? draft?.candidate ?? '')
+  const knownReference = selected?.baseline?.id === reference || !!selected?.captures.some((item) => item.id === reference)
+  const knownCandidate = !!selected?.captures.some((item) => item.id === candidate)
   const changeDataset = (id: string) => {
     const value = datasets.find((item) => item.id === id)
+    if (!value || value.unavailable_reason) return
     if (!liveOptions(value).length) setMode('replay')
     if (!model) setModel(liveOptions(value)[0]?.live_config.model ?? '')
     setApproved(false); setPromptProfile(null); setPromptId(''); setDataset(id); setReference(value?.baseline?.id ?? value?.captures[0]?.id ?? ''); setCandidate(value?.captures.at(-1)?.id ?? '')
@@ -444,7 +442,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
   }, [restored, finish])
   const submit = async () => {
     if (step !== 3 || submitting.current || busy || storageError || (!pending && mode === 'live' && (policyMismatch || !approved || !liveEnabled || !canGenerate || !activeOption))) return
-    if (!pending && (!supported || !(mode === 'live' ? liveProfile : selected?.execution_profiles.replay))) return
+    if (!pending && (!supported || selected?.unavailable_reason || !(mode === 'live' ? liveProfile : selected?.execution_profiles.replay))) return
     submitting.current = true; setBusy(true); setSubmitError(''); setRejected(false); setBudgetRejected(false)
     let retrying = false
     try {
@@ -476,7 +474,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
         const wasRejected = !retrying && reason instanceof OpsApiError && (reason.status === 400 || reason.status === 409 && reason.code === 'BUDGET_POLICY_CHANGED')
         setRejected(wasRejected)
         setBudgetRejected(wasRejected && reason.code === 'LIVE_BUDGET_UNAVAILABLE')
-        setSubmitError(wasRejected ? `${message(reason)} 접수되지 않은 조건을 다시 선택할 수 있습니다.` : `${message(reason)} 재시도할 때 보관한 요청을 사용합니다.`)
+        setSubmitError(reason instanceof OpsApiError && reason.code === 'RAG_EVALUATION_RETIRED' ? `${message(reason)} 보관된 이전 요청을 정리해 주세요.` : wasRejected ? `${message(reason)} 접수되지 않은 조건을 다시 선택할 수 있습니다.` : `${message(reason)} 재시도할 때 보관한 요청을 사용합니다.`)
       }
     } finally { submitting.current = false; setBusy(false) }
   }
@@ -548,7 +546,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
           {step === 1 && <>
           <EvaluationDatasetPicker headingRef={stepHeading} datasets={datasets} value={dataset} disabled={busy || requestId.current !== null} onChange={changeDataset} />
           {dataset && !supported && <p className="text-sm text-amber-800 md:col-span-2">이 자료는 평가 범위를 확인할 수 없어 실행할 수 없습니다. 다른 자료를 선택해 주세요.</p>}
-          <button type="button" className={`${styles.primaryButton} justify-self-start md:col-span-2`} disabled={!dataset || !supported || busy} onClick={() => setStep(2)}>다음: 답변 확인 방법</button>
+          <button type="button" className={`${styles.primaryButton} justify-self-start md:col-span-2`} disabled={!dataset || !supported || !!selected?.unavailable_reason || busy} onClick={() => setStep(2)}>다음: 답변 확인 방법</button>
           </>}
           {step === 2 && <>
           <h3 ref={stepHeading} tabIndex={-1} className="border-t border-line pt-5 text-lg font-bold leading-snug sm:text-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary md:col-span-2">2. 답변 확인 방법 선택</h3>
@@ -566,8 +564,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
               </label>
             </div>
           </fieldset>
-          {ragLive && <details className="text-sm leading-6 text-ink-muted md:col-span-2"><summary className="cursor-pointer font-semibold">검색과 AI 호출 상세 보기</summary><p className="mt-2">{ragLiveNotice(liveConfig)}</p></details>}
-          {selected && selected.evaluation_scope !== 'fixed-answer-context-only' && <p className="text-sm md:col-span-2" role="status">확인 범위: {selected.evaluation_scope === 'source-chunks-retrieval-answer' ? (ragLive ? '정해진 공고 안에서 필요한 내용을 찾고 새 답변을 확인합니다. 실제 서비스의 공고 검색 성능은 측정하지 않습니다.' : '정해진 공고의 저장된 검색과 답변을 다시 확인합니다. 새로운 검색이나 답변 생성은 하지 않습니다.') : '평가할 범위를 확인할 수 없습니다.'}</p>}
+          {selected && selected.evaluation_scope !== 'fixed-answer-context-only' && <p className="text-sm md:col-span-2" role="status">평가할 범위를 확인할 수 없습니다.</p>}
           {mode === 'live' && <div className="grid min-w-0 grid-cols-1 gap-1 md:col-span-2">
             <div className="relative flex items-center gap-2">
               <label htmlFor="evaluation-model" className="text-base font-semibold">평가 모델</label>
@@ -584,7 +581,6 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
           {mode === 'live' && !pending && !selectedOption && <p role="alert" className="text-sm text-red-700 md:col-span-2">선택했던 모델을 현재 자료에서 사용할 수 없습니다. 허용된 평가 모델을 다시 선택하세요.</p>}
           {mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && <PromptVersionPicker owner={owner} value={promptId} disabled={busy || requestId.current !== null} onChange={(id) => { setApproved(false); setPromptProfile(null); setPromptId(id) }} onExpired={onExpired} />}
           {customPrompt && !activeOption && <p role={promptError ? 'alert' : 'status'} className="text-sm md:col-span-2">{promptError ? <>프롬프트 실행 설정을 확인하지 못했습니다. {promptError} <button type="button" className={styles.secondaryButton} onClick={() => setPromptRetry((value) => value + 1)}>다시 확인</button></> : '프롬프트 실행 설정을 확인하고 있습니다.'}</p>}
-          {ragLive && <div className="md:col-span-2"><VectorPlan config={liveConfig} /></div>}
           {mode === 'live' && !liveEnabled && <p role="status" className="text-sm text-amber-800 md:col-span-2">새 응답 생성이 비활성화되어 있습니다. 실행기와 서버 설정을 확인하거나 기존 답변 확인을 선택해 주세요.</p>}
           <div className="flex flex-wrap gap-3 md:col-span-2">
             <button type="button" className={styles.secondaryButton} onClick={() => setStep(1)}>이전: 평가 자료</button>
@@ -595,20 +591,20 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
           <h3 ref={stepHeading} tabIndex={-1} className="border-t border-line pt-5 text-lg font-bold leading-snug sm:text-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary md:col-span-2">3. 비교하고 실행</h3>
           <div className={`grid min-w-0 grid-cols-1 content-start gap-1 ${mode === 'live' ? 'md:col-span-2' : ''}`}>
             <PreparationHelp label="비교 기준 답변" title={<label htmlFor="evaluation-reference" className="text-base font-semibold">비교 기준 답변</label>}><p>선택한 답변과 비교할 기존 기록입니다. 비교 기준이라고 해서 정답으로 승인된 것은 아닙니다.</p></PreparationHelp>
-            <select id="evaluation-reference" className={`${field} min-w-0 max-w-full !text-base`} value={reference} disabled={busy || requestId.current !== null} onChange={(event) => setReference(event.target.value)}>{selected?.baseline && <option value={selected.baseline.id}>{selected.baseline.label}</option>}{selected?.captures.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
+            <select id="evaluation-reference" className={`${field} min-w-0 max-w-full !text-base`} value={reference} disabled={busy || requestId.current !== null} onChange={(event) => setReference(event.target.value)}>{pending && !knownReference && <option value={pending.reference_capture_id}>보관된 요청의 기준 · {pending.reference_capture_id}</option>}{selected?.baseline && <option value={selected.baseline.id}>{selected.baseline.label}</option>}{selected?.captures.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
           </div>
           {mode === 'replay' && <div className="grid min-w-0 grid-cols-1 content-start gap-1">
             <PreparationHelp label="다시 확인할 답변" title={<label htmlFor="evaluation-candidate" className="text-base font-semibold">다시 확인할 답변</label>}><p>비교 기준 답변과 견줄 저장된 답변입니다. 같은 답변을 고르면 결과가 다시 계산되는지만 확인합니다.</p></PreparationHelp>
-            <select id="evaluation-candidate" className={`${field} min-w-0 max-w-full !text-base`} value={candidate} disabled={busy || requestId.current !== null} onChange={(event) => setCandidate(event.target.value)}>{selected?.captures.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
+            <select id="evaluation-candidate" className={`${field} min-w-0 max-w-full !text-base`} value={candidate} disabled={busy || requestId.current !== null} onChange={(event) => setCandidate(event.target.value)}>{pending && !knownCandidate && <option value={pending.candidate_capture_id}>보관된 요청의 답변 · {pending.candidate_capture_id}</option>}{selected?.captures.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
           </div>}
           <section aria-label="평가 설정 요약" className="min-w-0 rounded-xl border border-brand-primary bg-brand-soft p-4 text-sm leading-6 md:col-span-2">
             {selected ? <PreparationHelp label="비교 범위" title={<h4 className="text-base font-bold">실행 전 선택한 내용을 확인하세요</h4>}><p>비교 범위: {selected.case_ids.join(', ')} · {selected.case_ids.length}건. {mode === 'live' ? '선택한 모델의 새 응답과 선택한 기준 응답을 비교합니다.' : reference === candidate ? '같은 저장 결과의 재현 검증입니다.' : '두 실행의 위 사례만 비교합니다. 원본의 다른 사례는 평가 범위에 포함하지 않습니다.'}</p></PreparationHelp> : <h4 className="text-base font-bold">실행 전 선택한 내용을 확인하세요</h4>}
             <dl className="mt-3 grid min-w-0 grid-cols-1 gap-2 [overflow-wrap:anywhere]">
-              <div><dt className="text-ink-muted">평가 자료</dt><dd className="font-semibold break-words">{selected?.selection_guide?.title ?? selected?.label ?? '선택되지 않음'} · 질문 {selected?.case_ids.length ?? 0}개</dd></div>
+              <div><dt className="text-ink-muted">평가 자료</dt><dd className="font-semibold break-words">{selected ? <>{selected.selection_guide?.title ?? selected.label} · 질문 {selected.case_ids.length}개</> : pending ? <>보관된 요청의 자료 · {pending.dataset_id} · 질문 수 확인 불가</> : '선택되지 않음'}</dd></div>
               <div><dt className="text-ink-muted">확인 방법</dt><dd className="font-semibold">{mode === 'live' ? `새 응답 생성 · ${liveConfig?.model ?? '모델 선택 필요'}` : '기존 답변 다시 확인 · 추가 AI 호출 없음'}</dd></div>
               {mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && <div><dt className="text-ink-muted">프롬프트 버전</dt><dd className="font-semibold break-all">{liveConfig?.prompt ? `${liveConfig.prompt.name}${liveConfig.prompt.version ? ` · Langfuse v${liveConfig.prompt.version}` : ''} · ${liveConfig.prompt.sha256}` : '기본 프롬프트'}</dd></div>}
-              <div><dt className="text-ink-muted">비교 기준 답변</dt><dd className="font-semibold">{(selected?.baseline?.id === reference ? selected.baseline.label : selected?.captures.find((item) => item.id === reference)?.label) ?? '선택되지 않음'}</dd></div>
-              {mode === 'replay' && <div><dt className="text-ink-muted">다시 확인할 답변</dt><dd className="font-semibold">{selected?.captures.find((item) => item.id === candidate)?.label ?? '선택되지 않음'}</dd></div>}
+              <div><dt className="text-ink-muted">비교 기준 답변</dt><dd className="font-semibold">{(selected?.baseline?.id === reference ? selected.baseline.label : selected?.captures.find((item) => item.id === reference)?.label) ?? (pending ? `보관된 요청의 기준 · ${pending.reference_capture_id}` : '선택되지 않음')}</dd></div>
+              {mode === 'replay' && <div><dt className="text-ink-muted">다시 확인할 답변</dt><dd className="font-semibold">{selected?.captures.find((item) => item.id === candidate)?.label ?? (pending ? `보관된 요청의 답변 · ${pending.candidate_capture_id}` : '선택되지 않음')}</dd></div>}
             </dl>
             {mode === 'replay' && reference && reference === candidate && <p className="mt-3 rounded-lg bg-white p-3 text-amber-800">같은 저장 답변을 비교합니다. 현재 AI 성능 측정이 아닌 재현 확인입니다.</p>}
             {!rejected && (pending || mode !== 'live' || !liveEnabled || !selectedOption) && <p className="mt-3 text-ink-muted" aria-live="polite">{pending ? '같은 요청으로 재시도하여 접수 여부를 확인합니다.' : mode === 'live' ? !liveEnabled ? '현재 새 응답 생성이 비활성화되어 있습니다. 실행기와 서버 설정을 확인해 주세요.' : '사용할 평가 모델을 선택해 주세요.' : '비교할 두 답변을 확인한 뒤 평가를 실행하세요. 추가 AI 호출은 없습니다.'}</p>}
@@ -623,7 +619,6 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
               ] as const).map(([label, value]) => <div key={label} className="min-w-0 rounded-lg bg-white/80 p-3"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 break-words font-semibold tabular-nums">{value}</dd></div>)}</dl>
               <p className="mt-2 text-xs text-ink-muted">자동 재호출 없음</p>
             </div>
-            {ragLive && <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">임베딩과 전체 한도</h5><p className="mt-1">임베딩: {liveConfig.embedding_model} · {liveConfig.embedding_dimensions}차원. 최대 호출 수에는 새로 만드는 청크·질문 임베딩과 답변만 포함됩니다. 재사용하는 청크 벡터에는 임베딩 호출을 예약하지 않습니다. 전체 입력 최대 {liveConfig.max_total_input_tokens?.toLocaleString()}토큰 · 전체 출력 최대 {liveConfig.max_total_output_tokens?.toLocaleString()}토큰.</p></div>}
             <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">전송 자료</h5><p className="mt-1 break-words">{selected.selection_guide?.title ?? selected.label} · 질문 {selected.case_ids.join(', ')}</p><p>등록된 공고 내용과 답변 작성 지침을 함께 전송합니다. 자료에 따라 실제 공고의 저장 본문 또는 가상 근거를 사용합니다.</p></div>
             <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">예산 확보와 정산</h5><p className="mt-1">{(pending ? pending.incremental_tokens ?? false : incrementalTokens) ? '각 호출 전에 입력·출력 상한을 확보하고 사용량 정산 후 차액을 반환합니다. 실행 중 한도가 부족하면 평가가 중단될 수 있으며 이미 사용한 양은 기록됩니다.' : '평가 접수 시 전체 호출과 입력·출력 최대량을 확보하며, 평가 종료 후 실제 사용량을 정산합니다.'}</p></div>
             <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">입력 토큰 확인</h5><p className="mt-1">각 답변 생성 전에 같은 입력과 응답 형식을 OpenAI 입력 토큰 계산 API로 전송합니다. 계산 실패 또는 입력 상한 초과 시 생성을 중단합니다.</p></div>
@@ -634,7 +629,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled: allLiveEnabled, ragLiv
           {!pending && (!reference || !candidate) && <p role="status" className="text-sm text-amber-800 md:col-span-2">비교할 저장 답변이 없습니다. 이전 단계에서 다른 평가 자료를 선택해 주세요.</p>}
           <div className="flex flex-wrap gap-3 md:col-span-2">
             {!pending && <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => setStep(2)}>이전: 답변 확인 방법</button>}
-            <button type="submit" className={styles.primaryButton} disabled={busy || !!storageError || rejected || (!pending && (!supported || !dataset || !reference || !candidate || (mode === 'live' && (policyMismatch || !approved || !liveEnabled || !canGenerate || !activeOption))))}>{busy ? '접수 중…' : pending ? '같은 요청으로 재시도' : mode === 'live' ? '새 응답 생성 및 평가' : '평가 실행'}</button>
+            <button type="submit" className={styles.primaryButton} disabled={busy || !!storageError || rejected || (!pending && (!supported || !!selected?.unavailable_reason || !dataset || !reference || !candidate || (mode === 'live' && (policyMismatch || !approved || !liveEnabled || !canGenerate || !activeOption))))}>{busy ? '접수 중…' : pending ? '같은 요청으로 재시도' : mode === 'live' ? '새 응답 생성 및 평가' : '평가 실행'}</button>
           </div>
           </>}
         </form>
@@ -670,15 +665,17 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
   const secondaryAction = `${styles.secondaryButton} min-h-11 !text-sm`
   const terminal = run !== null && ['COMPLETED', 'FAILED', 'CANCELLED', 'CRASHED'].includes(run.status)
   const failed = run !== null && ['FAILED', 'CRASHED'].includes(run.status) && !run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE'
+  const canRecover = !!run?.postprocessing?.can_recover
+  const canReassess = !!run?.postprocessing?.can_reassess
   const recoveryReason = run?.postprocessing?.blocked_reason ?? ''
   const reassessmentReason = run?.postprocessing?.reassessment_blocked_reason ?? ''
   const showRecoveryDetail = !!recoveryReason && !(run?.status === 'COMPLETED' && recoveryReason === '실행 종료 상태를 확인한 뒤 실패한 후처리만 복구할 수 있습니다.')
   const showReassessmentDetail = !!reassessmentReason && !(run?.status === 'COMPLETED' && reassessmentReason === '평가가 종료된 후 재평가할 수 있습니다.')
   const previousWorkNotice = recoveryReason === '진행 중인 복구 실행을 먼저 확인하세요.' ? recoveryBlockedMessage(recoveryReason)
     : ['같은 평가기로 재평가한 기록이 있습니다. 결과 또는 실패 원인을 확인해 주세요.', '진행 중인 복구 또는 재평가를 먼저 확인해 주세요.'].includes(reassessmentReason) ? reassessmentBlockedMessage(reassessmentReason) : ''
-  const shownPreviousWorkNotice = !run?.can_retry && !run?.postprocessing?.can_recover && !run?.postprocessing?.can_reassess ? previousWorkNotice : ''
-  const detailRecoveryReason = !run?.postprocessing?.can_recover && recoveryReason && recoveryBlockedMessage(recoveryReason) !== shownPreviousWorkNotice ? recoveryBlockedMessage(recoveryReason) : ''
-  const detailReassessmentReason = !run?.postprocessing?.can_reassess && reassessmentReason && reassessmentBlockedMessage(reassessmentReason) !== shownPreviousWorkNotice ? reassessmentBlockedMessage(reassessmentReason) : ''
+  const shownPreviousWorkNotice = !run?.can_retry && !canRecover && !canReassess ? previousWorkNotice : ''
+  const detailRecoveryReason = !canRecover && recoveryReason && recoveryBlockedMessage(recoveryReason) !== shownPreviousWorkNotice ? recoveryBlockedMessage(recoveryReason) : ''
+  const detailReassessmentReason = !canReassess && reassessmentReason && reassessmentBlockedMessage(reassessmentReason) !== shownPreviousWorkNotice ? reassessmentBlockedMessage(reassessmentReason) : ''
   useEffect(() => {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -757,6 +754,10 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
         <section className={styles.card} aria-label="이번 평가 한눈에 보기">
           {(run.status !== 'COMPLETED' || run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE') && <h2 className={styles.cardTitle}>{run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' ? '현재 상태를 확인할 수 없어요' : run.status === 'CANCELLED' ? '평가가 취소됐어요' : run.status === 'CANCELLING' ? '평가를 취소하고 있어요' : run.status === 'RESULT_ERROR' ? '결과를 불러오지 못했어요' : ['FAILED', 'CRASHED'].includes(run.status) ? '평가를 끝내지 못했어요' : '평가를 진행하고 있어요'}</h2>}
           <p className="text-lg font-semibold leading-snug text-ink [overflow-wrap:anywhere] sm:text-xl">{run.dataset_label}</p>
+          <MonitoringHelp compact label="평가 자료 방식" title={<p className="text-sm text-ink-muted">평가 자료 방식: {run.evaluation_scope === 'fixed-answer-context-only' ? '제공한 근거로 답변 평가' : '확인할 수 없음'}</p>}>
+            <p>{run.evaluation_scope === 'fixed-answer-context-only' ? '새 답변을 만들 때 질문에 연결된 공고 내용을 그대로 전달해요. 별도로 근거를 검색하는 단계는 없어요.' : '평가 범위가 기록되지 않아 자료 방식을 확인할 수 없어요.'}</p>
+            {['replay', 'recovery'].includes(run.execution_mode) || run.recovery_kind === 'reassessment' ? <p className="mt-2">이 기록은 저장된 결과를 사용하므로 새 검색이나 답변 생성은 하지 않았어요.</p> : null}
+          </MonitoringHelp>
           {failed ? <>
             <p role="alert" className="text-sm leading-6">{run.error_code ? evaluationProblem(run.error_code) : '평가 중 문제가 생겼어요.'}</p>
             {cancelError && <p role="alert" className="text-sm text-red-700">{cancelError}</p>}
@@ -765,14 +766,14 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
               {run.can_retry ? <>
                 <p className="text-sm leading-6">평가 요청이 접수됐는지 다시 확인해 주세요.</p>
                 <button className={primaryAction} disabled={busy} onClick={() => void retry()}>{busy ? '확인 중…' : '접수 다시 확인'}</button>
-                {run.postprocessing?.can_recover && <>
+                {canRecover && <>
                   <p className="text-sm leading-6">이미 만든 답변으로 결과를 다시 정리할 수도 있어요. AI를 추가로 호출하지 않아요.</p>
                   <button className={secondaryAction} disabled={busy} onClick={() => void recover()}>{busy ? '요청 중…' : '결과 정리 다시 시도'}</button>
                 </>}
-              </> : run.postprocessing?.can_recover ? <>
+              </> : canRecover ? <>
                 <p className="text-sm leading-6">이미 만든 답변으로 결과를 다시 정리해요. AI를 추가로 호출하지 않아요.</p>
                 <button className={primaryAction} disabled={busy} onClick={() => void recover()}>{busy ? '요청 중…' : '결과 정리 다시 시도'}</button>
-              </> : run.postprocessing?.can_reassess ? <>
+              </> : canReassess ? <>
                 <p className="text-sm leading-6">저장된 답변을 다시 평가해 별도 기록으로 남겨요. AI를 추가로 호출하지 않아요.</p>
                 <button className={primaryAction} disabled={busy} onClick={() => void reassess()}>{busy ? '요청 중…' : '저장 답변 다시 평가'}</button>
               </> : <>
@@ -794,22 +795,22 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
               </div>
             </details>}
           </> : <>
-          {(!['COMPLETED', 'QUEUED'].includes(run.status) || run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE') && <p role={run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' || ['RESULT_ERROR', 'FAILED', 'CRASHED'].includes(run.status) ? 'alert' : undefined} className="text-sm leading-6">{run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' ? '상태를 다시 확인해 주세요. 평가가 끝났는지는 아직 알 수 없어요.' : run.status === 'CANCELLED' ? '취소된 평가의 결과는 확인할 수 없습니다.' : run.status === 'CANCELLING' ? '취소가 끝날 때까지 기다려 주세요.' : run.status === 'RESULT_ERROR' ? evaluationProblem(run.error_code) : ['FAILED', 'CRASHED'].includes(run.status) ? (run.postprocessing?.can_recover ? '만들어진 답변으로 결과 정리를 다시 시도할 수 있어요.' : run.can_retry ? '평가 요청이 접수됐는지 다시 확인해 주세요.' : run.postprocessing?.can_reassess ? '저장된 답변을 다시 평가할 수 있어요.' : run.error_code ? evaluationProblem(run.error_code) : '오류 내용을 확인한 뒤 새 평가를 진행해 주세요.') : '완료되면 결과를 확인할 수 있어요.'}</p>}
-          {run.status === 'COMPLETED' && (run.execution_mode === 'replay' || run.recovery_kind === 'reassessment' || run.execution_mode === 'recovery' || !['fixed-answer-context-only', 'source-chunks-retrieval-answer'].includes(run.evaluation_scope ?? '')) && <p className="text-sm leading-6 text-ink-muted">{run.execution_mode === 'replay' ? '저장된 답변을 확인한 결과예요. 현재 모델의 성능을 새로 측정한 것은 아니에요.' : run.recovery_kind === 'reassessment' ? '저장된 답변을 다시 평가했어요. AI를 추가로 호출하지 않았어요.' : run.execution_mode === 'recovery' ? '기존 답변으로 결과를 다시 정리했어요. AI를 추가로 호출하지 않았어요.' : null}{run.evaluation_scope !== 'fixed-answer-context-only' && run.evaluation_scope !== 'source-chunks-retrieval-answer' && ' 평가 범위를 확인할 수 없어요.'}</p>}
+          {(!['COMPLETED', 'QUEUED'].includes(run.status) || run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE') && <p role={run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' || ['RESULT_ERROR', 'FAILED', 'CRASHED'].includes(run.status) ? 'alert' : undefined} className="text-sm leading-6">{run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' ? '상태를 다시 확인해 주세요. 평가가 끝났는지는 아직 알 수 없어요.' : run.status === 'CANCELLED' ? '취소된 평가의 결과는 확인할 수 없습니다.' : run.status === 'CANCELLING' ? '취소가 끝날 때까지 기다려 주세요.' : run.status === 'RESULT_ERROR' ? evaluationProblem(run.error_code) : ['FAILED', 'CRASHED'].includes(run.status) ? (canRecover ? '만들어진 답변으로 결과 정리를 다시 시도할 수 있어요.' : run.can_retry ? '평가 요청이 접수됐는지 다시 확인해 주세요.' : canReassess ? '저장된 답변을 다시 평가할 수 있어요.' : run.error_code ? evaluationProblem(run.error_code) : '오류 내용을 확인한 뒤 새 평가를 진행해 주세요.') : '완료되면 결과를 확인할 수 있어요.'}</p>}
+          {run.status === 'COMPLETED' && (run.execution_mode === 'replay' || run.recovery_kind === 'reassessment' || run.execution_mode === 'recovery' || run.evaluation_scope !== 'fixed-answer-context-only') && <p className="text-sm leading-6 text-ink-muted">{run.execution_mode === 'replay' ? '저장된 답변을 확인한 결과예요. 현재 모델의 성능을 새로 측정한 것은 아니에요.' : run.recovery_kind === 'reassessment' ? '저장된 답변을 다시 평가했어요. AI를 추가로 호출하지 않았어요.' : run.execution_mode === 'recovery' ? '기존 답변으로 결과를 다시 정리했어요. AI를 추가로 호출하지 않았어요.' : null}{run.evaluation_scope !== 'fixed-answer-context-only' && ' 평가 범위를 확인할 수 없어요.'}</p>}
           {cancelError && <p role="alert" className="text-sm text-red-700">{cancelError}</p>}
           <div className="flex flex-wrap items-center gap-3">
             {run.can_retry && <button className={primaryAction} disabled={busy} onClick={() => void retry()}>{busy ? '확인 중…' : '접수 다시 확인'}</button>}
-            {!run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE' && run.postprocessing?.can_recover && <button className={primaryAction} disabled={busy} onClick={() => void recover()}>{busy ? '요청 중…' : '결과 정리 다시 시도'}</button>}
-            {!run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE' && run.status !== 'COMPLETED' && !run.can_retry && !run.postprocessing?.can_recover && run.postprocessing?.can_reassess && <button className={primaryAction} disabled={busy} onClick={() => void reassess()}>{busy ? '요청 중…' : '저장 답변 다시 평가'}</button>}
-            {run.status === 'COMPLETED' && run.postprocessing?.can_reassess && <button className={secondaryAction} disabled={busy} onClick={() => void reassess()}>{busy ? '재평가 접수 중…' : '저장 답변 다시 평가'}</button>}
-            {!run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE' && !run.can_retry && !run.postprocessing?.can_recover && !run.postprocessing?.can_reassess && ['FAILED', 'CRASHED'].includes(run.status) && <Link className={primaryAction} to={`${listPath}/new`}>새 평가 만들기</Link>}
+            {!run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE' && canRecover && <button className={primaryAction} disabled={busy} onClick={() => void recover()}>{busy ? '요청 중…' : '결과 정리 다시 시도'}</button>}
+            {!run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE' && run.status !== 'COMPLETED' && !run.can_retry && !canRecover && canReassess && <button className={primaryAction} disabled={busy} onClick={() => void reassess()}>{busy ? '요청 중…' : '저장 답변 다시 평가'}</button>}
+            {run.status === 'COMPLETED' && canReassess && <button className={secondaryAction} disabled={busy} onClick={() => void reassess()}>{busy ? '재평가 접수 중…' : '저장 답변 다시 평가'}</button>}
+            {!run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE' && !run.can_retry && !canRecover && !canReassess && ['FAILED', 'CRASHED'].includes(run.status) && <Link className={primaryAction} to={`${listPath}/new`}>새 평가 만들기</Link>}
             {(run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' || run.status === 'RESULT_ERROR' || !!error || !!cancelError || (!terminal && !run.prefect_flow_run_id && run.status !== 'CANCELLING' && !run.can_retry)) && <button className={secondaryAction} onClick={() => setRefresh((value) => value + 1)}>상태 다시 확인</button>}
           </div>
-          {run.postprocessing?.can_recover && <p className="text-sm text-ink-muted">이미 만든 답변으로 결과를 정리합니다. 추가 AI 호출은 없습니다.</p>}
-          {run.status === 'COMPLETED' && run.postprocessing?.can_reassess && <p className="text-sm text-ink-muted">AI를 추가로 호출하지 않고 별도 기록으로 저장해요.</p>}
-          {run.status !== 'COMPLETED' && !run.can_retry && !run.postprocessing?.can_recover && run.postprocessing?.can_reassess && <p className="text-sm text-ink-muted">저장된 답변을 다시 평가해 별도 기록으로 남겨요. AI를 추가로 호출하지 않아요.</p>}
-          {run.status !== 'COMPLETED' && ['FAILED', 'CRASHED', 'CANCELLED', 'RESULT_ERROR'].includes(run.status) && !run.postprocessing?.can_recover && run.postprocessing?.blocked_reason && !(run.status === 'CANCELLED' && run.postprocessing.blocked_reason === '완료 응답·입력 무결성 또는 원본 평가기 버전의 호환성을 확인할 수 없습니다.') && <p className="text-sm text-ink-muted">{recoveryBlockedMessage(run.postprocessing.blocked_reason)}</p>}
-          {run.status !== 'COMPLETED' && ['FAILED', 'CRASHED', 'CANCELLED', 'RESULT_ERROR'].includes(run.status) && !run.can_retry && !run.postprocessing?.can_recover && !run.postprocessing?.can_reassess && run.postprocessing?.reassessment_blocked_reason && !(run.status === 'CANCELLED' && run.postprocessing.reassessment_blocked_reason === '저장된 응답과 재평가 입력을 확인할 수 없습니다.') && <p className="text-sm text-ink-muted">{reassessmentBlockedMessage(run.postprocessing.reassessment_blocked_reason)}</p>}
+          {canRecover && <p className="text-sm text-ink-muted">이미 만든 답변으로 결과를 정리합니다. 추가 AI 호출은 없습니다.</p>}
+          {run.status === 'COMPLETED' && canReassess && <p className="text-sm text-ink-muted">AI를 추가로 호출하지 않고 별도 기록으로 저장해요.</p>}
+          {run.status !== 'COMPLETED' && !run.can_retry && !canRecover && canReassess && <p className="text-sm text-ink-muted">저장된 답변을 다시 평가해 별도 기록으로 남겨요. AI를 추가로 호출하지 않아요.</p>}
+          {run.status !== 'COMPLETED' && ['FAILED', 'CRASHED', 'CANCELLED', 'RESULT_ERROR'].includes(run.status) && !canRecover && run.postprocessing?.blocked_reason && !(run.status === 'CANCELLED' && run.postprocessing.blocked_reason === '완료 응답·입력 무결성 또는 원본 평가기 버전의 호환성을 확인할 수 없습니다.') && <p className="text-sm text-ink-muted">{recoveryBlockedMessage(run.postprocessing.blocked_reason)}</p>}
+          {run.status !== 'COMPLETED' && ['FAILED', 'CRASHED', 'CANCELLED', 'RESULT_ERROR'].includes(run.status) && !run.can_retry && !canRecover && !canReassess && run.postprocessing?.reassessment_blocked_reason && !(run.status === 'CANCELLED' && run.postprocessing.reassessment_blocked_reason === '저장된 응답과 재평가 입력을 확인할 수 없습니다.') && <p className="text-sm text-ink-muted">{reassessmentBlockedMessage(run.postprocessing.reassessment_blocked_reason)}</p>}
           {run.error_message && !(run.status === 'CANCELLED' && run.error_code === 'EVALUATION_CANCELLED') && <details className="text-sm"><summary className="cursor-pointer font-semibold">문제 원인과 해결 방법</summary><p className="mt-2 leading-6">{evaluationProblem(run.error_code)}</p><details className="mt-3 text-ink-muted"><summary className="cursor-pointer">관리자용 원본 메시지</summary><p className="mt-2 whitespace-pre-wrap break-words">{run.error_message}</p></details></details>}
           </>}
           {run.can_cancel && <section aria-label="평가 취소하기" className="grid justify-items-start gap-3 rounded-xl border border-line p-4 text-sm">
@@ -830,12 +831,12 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
               <dl className="mx-4 mb-4 divide-y divide-line border-t border-line text-sm">
                 {([
                   ['평가 방법', run.recovery_kind === 'reassessment' ? '저장된 답변 다시 평가' : run.execution_mode === 'recovery' ? '기존 답변으로 결과 정리' : run.execution_mode === 'live' ? '새 답변을 만들어 평가' : '저장된 답변 확인'],
-                  ['확인한 범위', run.evaluation_scope === 'fixed-answer-context-only' ? '준비된 공고 내용으로 답변 확인' : run.evaluation_scope === 'source-chunks-retrieval-answer' ? '정해진 공고에서 내용 찾기와 답변 확인' : '기록 없음'],
+                  ['확인한 범위', run.evaluation_scope === 'fixed-answer-context-only' ? '준비된 공고 내용으로 답변 확인' : '기록 없음'],
                   ...(run.execution_mode === 'live' && run.live_config?.model ? [['답변 모델', run.live_config.model]] : []),
                   ['비교 기준', run.reference_label || '기록 없음'],
                   ['확인한 답변', run.candidate_label || '기록 없음'],
                   ['요청한 사람', run.requested_by || '기록 없음'],
-                ] as [string, string][]).map(([label, value]) => <div className="grid min-w-0 grid-cols-[minmax(5rem,7rem)_minmax(0,1fr)] items-center gap-3 py-3" key={label}><dt className={`text-ink-muted ${label === '확인한 범위' ? 'self-start pt-3' : ''}`}>{label}</dt><dd className="min-w-0 font-semibold [overflow-wrap:anywhere]">{label === '확인한 범위' ? <EvaluationHelp label="확인한 범위" title={<span>{value}</span>}><p className="font-normal">{run.evaluation_scope === 'fixed-answer-context-only' ? '미리 준비한 공고 내용으로 답변을 확인해요. 실제 서비스의 공고 검색 성능은 측정하지 않았어요.' : run.evaluation_scope === 'source-chunks-retrieval-answer' ? '정해진 공고 안에서 내용을 찾고 답변한 결과를 확인해요. 실제 서비스의 공고 검색 성능은 측정하지 않았어요.' : '평가 범위가 기록되지 않아 무엇을 확인했는지 알 수 없어요.'}</p></EvaluationHelp> : value}</dd></div>)}
+                ] as [string, string][]).map(([label, value]) => <div className="grid min-w-0 grid-cols-[minmax(5rem,7rem)_minmax(0,1fr)] items-center gap-3 py-3" key={label}><dt className={`text-ink-muted ${label === '확인한 범위' ? 'self-start pt-3' : ''}`}>{label}</dt><dd className="min-w-0 font-semibold [overflow-wrap:anywhere]">{label === '확인한 범위' ? <MonitoringHelp label="확인한 범위" title={<span>{value}</span>}><p className="font-normal">{run.evaluation_scope === 'fixed-answer-context-only' ? '미리 준비한 공고 내용으로 답변을 확인해요. 실제 서비스의 공고 검색 성능은 측정하지 않았어요.' : '평가 범위가 기록되지 않아 무엇을 확인했는지 알 수 없어요.'}</p></MonitoringHelp> : value}</dd></div>)}
               </dl>
             </details>
             <details className="group rounded-xl border border-line">
@@ -859,7 +860,7 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
                   ] as [string, string][]).map(([label, value]) => <div key={label} className="grid min-w-0 grid-cols-[minmax(6rem,9rem)_minmax(0,1fr)] gap-3 py-2"><dt className="text-ink-muted">{label}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>
                 </section>
                 <section aria-label="평가 설정과 호출 한도">
-                  <EvaluationHelp label="평가 설정과 호출 한도" title={<h3 className="font-semibold">평가 설정과 호출 한도</h3>}><p>호출 한도는 미리 허용한 최대치이며 실제 사용량과 다를 수 있어요. 토큰은 AI가 글을 처리할 때 사용하는 단위예요.</p></EvaluationHelp>
+                  <MonitoringHelp label="평가 설정과 호출 한도" title={<h3 className="font-semibold">평가 설정과 호출 한도</h3>}><p>호출 한도는 미리 허용한 최대치이며 실제 사용량과 다를 수 있어요. 토큰은 AI가 글을 처리할 때 사용하는 단위예요.</p></MonitoringHelp>
                   <dl className="divide-y divide-line">{([
                     ['AI 호출 시도', run.model_api_calls === null ? '아직 확인되지 않음' : `${run.model_api_calls}회`],
                     ...(run.live_config ? [
@@ -873,10 +874,9 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
                       ...(run.execution_spec.generation ? [['프롬프트 버전', run.execution_spec.generation.prompt_sha256], ...(run.execution_spec.generation.prompt ? [['프롬프트 이름', run.execution_spec.generation.prompt.name], ['프롬프트 ID', run.execution_spec.generation.prompt.id], ...(run.execution_spec.generation.prompt.version ? [['Langfuse 버전', `v${run.execution_spec.generation.prompt.version}`]] : []), ['프롬프트 본문 해시', run.execution_spec.generation.prompt.sha256]] : [])] : []),
                     ] : []),
                   ] as [string, string][]).map(([label, value]) => <div key={label} className="grid min-w-0 grid-cols-[minmax(6rem,9rem)_minmax(0,1fr)] gap-3 py-2"><dt className="text-ink-muted">{label}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>
-                  <VectorPlan config={run.live_config} />
                 </section>
                 <section aria-label="식별 번호">
-                  <EvaluationHelp label="식별 번호" title={<h3 className="font-semibold">식별 번호</h3>}><p>문제 확인이나 기록 대조에 사용하는 번호예요. 설정 번호는 접수한 평가 설정이 같은지 확인할 때 사용해요.</p></EvaluationHelp>
+                  <MonitoringHelp label="식별 번호" title={<h3 className="font-semibold">식별 번호</h3>}><p>문제 확인이나 기록 대조에 사용하는 번호예요. 설정 번호는 접수한 평가 설정이 같은지 확인할 때 사용해요.</p></MonitoringHelp>
                   <dl className="divide-y divide-line">{([
                     ['요청 번호', run.id], ['평가 설정 번호', run.execution_spec_sha256 ?? '기존 기록 · 설정 번호 없음'],
                     ['평가 결과 번호', run.evaluation_run_id ?? '결과 대기'],
@@ -886,7 +886,7 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
             </details>
           </div>
         </section>
-        {run.status === 'COMPLETED' && run.evaluation_scope !== 'source-chunks-retrieval-answer' && <section className={styles.card} aria-label="평가 결과">
+        {run.status === 'COMPLETED' && <section className={styles.card} aria-label="평가 결과">
           <h2 className={styles.cardTitle}>결과 요약</h2>
           <div className="grid gap-3 sm:grid-cols-3">{[
             { label: '확인한 질문', value: `${run.summary.observedCaseCount ?? '—'} / ${run.summary.caseCount ?? '—'}개`, help: '평가할 질문 중 결과를 확인한 질문 수예요.' },
@@ -894,12 +894,10 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
             { label: '필요한 근거 표시', value: run.summary.referenceCitationRecall == null ? '미측정' : `${Number((run.summary.referenceCitationRecall * 100).toFixed(2))}%`, help: '평가 자료에서 필요하다고 정한 근거를 답변에 표시한 비율이에요.' },
           ].map(({ label, value, help }) => <div className="min-w-0 rounded-xl bg-[#f3f7f5] p-4" key={label}><MonitoringHelp label={label} title={<p className="text-sm text-ink-muted">{label}</p>}><div>{help}</div></MonitoringHelp><strong className="mt-1 block text-2xl">{value}</strong></div>)}</div>
         </section>}
-        {run.status === 'COMPLETED' && run.evaluation_scope === 'source-chunks-retrieval-answer' && run.comparison?.schema_version === 3 && <RagComparisonResult comparison={run.comparison} />}
         {run.status === 'COMPLETED' && run.evaluation_scope === 'fixed-answer-context-only' && <EvaluationReviewPanel runId={run.id} onExpired={onExpired} onChanged={onReviewChanged} />}
-        {run.status === 'COMPLETED' && run.evaluation_scope === 'source-chunks-retrieval-answer' && <RagMaterialPanel runId={run.id} onExpired={onExpired} onReviewChanged={onReviewChanged} />}
         <EvaluationDetailSection title="AI 사용량 보기"><RunBudgetPanel runId={run.id} onExpired={onExpired} refreshKey={refresh} /></EvaluationDetailSection>
 
-        {run.status === 'COMPLETED' && run.comparison && !(run.evaluation_scope === 'source-chunks-retrieval-answer' && run.comparison.schema_version === 3) && <EvaluationDetailSection title="이전 결과와 비교하기"><ComparisonResult comparison={run.comparison} /></EvaluationDetailSection>}
+        {run.status === 'COMPLETED' && run.comparison && run.comparison.schema_version === 2 && <EvaluationDetailSection title="이전 결과와 비교하기"><ComparisonResult comparison={run.comparison} /></EvaluationDetailSection>}
         <EvaluationDetailSection title="보고서와 Prefect 실행 로그 보기"><div className="flex flex-wrap items-center gap-3">
           {run.report_url && <a className={primaryAction} href={`${listPath}/${run.id}/report`} target="_blank" rel="noopener noreferrer">평가 보고서 보기</a>}
           {run.trace_links.map((trace) => {
@@ -922,31 +920,16 @@ const metricLabels = {
   statusAccuracy: '예상대로 답변하거나 보류한 비율', referenceCitationRecall: '필요한 공고 내용을 근거로 표시한 비율', failureRate: '실행 실패 비율', missingRate: '답변 누락 비율',
   meanLatencyMs: '평균 답변 시간 (밀리초)', meanInputTokens: 'AI에 보낸 양 (평균 토큰)', meanOutputTokens: 'AI가 만든 양 (평균 토큰)', semanticFaithfulness: '답변의 근거 충실도',
 }
-const ragLiveNotice = (config: EvaluationRun['live_config'] | undefined) => `${config?.document_vectors ? '동일한 원문·청크와 임베딩 설정의 평가용 벡터를 재사용합니다. 없는 벡터만 새로 만들고 질문 임베딩·검색·답변을 실행합니다.' : '고정 원문·청크로 새 임베딩·검색·답변을 실행합니다.'} 사례마다 격리된 메모리 색인을 사용하며 Core 원문 재수집·재청킹 및 운영 색인 성능은 측정하지 않습니다.`
-
-function VectorPlan({ config }: { config: EvaluationRun['live_config'] | undefined }) {
-  if (!config?.document_vectors) return null
-  const entries = Object.entries(config.document_vectors)
-  const reused = entries.filter(([, value]) => value.sha256 !== null).length
-  const generated = entries.filter(([id, value]) => value.sha256 === null && value.source_case_id === id).length
-  return <section aria-label="청크 벡터 준비 계획" className="rounded-xl border border-line bg-slate-50 p-4 text-sm">
-    <h3 className="font-semibold">청크 벡터 준비 계획</h3>
-    <p className="mt-2">저장 벡터 재사용 {reused}사례 · 새 임베딩 {generated}묶음 · 실행 내 공유 {entries.length - reused - generated}사례</p>
-    <ul className="mt-2 space-y-1">{entries.map(([id, value]) => <li key={id}>{id}: {value.sha256 !== null ? '저장 벡터 재사용' : value.source_case_id === id ? '새 임베딩' : `이번 실행의 ${value.source_case_id} 벡터 재사용`}</li>)}</ul>
-    <p className="mt-2 text-xs text-ink-muted">접수 시 고정하는 계획입니다. 저장 벡터가 사라지거나 바뀌면 추가 호출 없이 중단합니다. 완료된 사용량은 실행 예산 장부에서 확인하세요.</p>
-  </section>
-}
 const scopeNotice = (scope: string | null) => scope === 'fixed-answer-context-only'
   ? '제공된 공고 내용으로 답변을 확인했어요. 공고를 찾아오는 성능은 측정하지 않았어요.'
-  : scope === 'source-chunks-retrieval-answer' ? '정해진 공고 안에서 내용을 찾고 답변한 결과예요. 실제 서비스의 공고 검색 성능은 알 수 없어요.' : '평가 범위를 확인할 수 없어 검색 성능으로 해석할 수 없어요.'
+  : '평가 범위를 확인할 수 없어 검색 성능으로 해석할 수 없어요.'
 const measurement = (value: number | null) => value === null ? '미측정' : value.toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-function ComparisonResult({ comparison }: { comparison: NonNullable<EvaluationRun['comparison']> }) {
-  if (comparison.schema_version === 3) return <RagComparisonResult comparison={comparison} />
+function ComparisonResult({ comparison }: { comparison: Extract<NonNullable<EvaluationRun['comparison']>, { schema_version: 2 }> }) {
   return <section className="grid min-w-0 gap-3" aria-label="이전 결과와 비교">
-    <EvaluationHelp label="결과 비교" title={<p className="text-sm font-semibold">{comparison.comparison === 'self-replay' ? '같은 저장 답변을 다시 확인한 결과예요.' : '기준 결과와 이번 결과를 비교해요.'}</p>}>
+    <MonitoringHelp label="결과 비교" title={<p className="text-sm font-semibold">{comparison.comparison === 'self-replay' ? '같은 저장 답변을 다시 확인한 결과예요.' : '기준 결과와 이번 결과를 비교해요.'}</p>}>
       <p>{scopeNotice(comparison.scope)}</p><p>차이는 이번 결과에서 기준 결과를 뺀 값이에요. 비율 1은 100%이며, 확인하지 못한 값은 0으로 계산하지 않아요. 토큰은 AI가 처리한 글의 양을 세는 단위예요. 이 결과만으로 전체 모델의 품질을 판단할 수 없어요.</p>
       <p>비교한 질문: {comparison.case_ids.join(', ')} ({comparison.case_ids.length}개)</p>
-    </EvaluationHelp>
+    </MonitoringHelp>
     <ul aria-label="결과별 비교" className="grid min-w-0 list-none gap-3 p-0 sm:grid-cols-2">
       {comparison.metrics.map((metric) => <li key={metric.key} className="min-w-0 rounded-xl bg-surface-muted p-4">
         <p className="font-semibold">{metricLabels[metric.key]}</p>

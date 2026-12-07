@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 
 from . import quality
 from .authentication import CoreSessionAuthentication
+from .catalog import public_datasets
 from .execution_spec import digest
 from .management.commands import bootstrap_local_reviews as seed
 from .models import (
@@ -207,6 +208,7 @@ class LocalReviewSeedTests(TestCase):
         self.assertEqual(QualityAssessment.objects.count(), 3)
         self.assertEqual(EvaluationBaselineChange.objects.count(), 2)
 
+    @patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
     @patch("apps.evaluations.prefect_client.create_run")
     def test_code_outdated_history_cannot_be_selected_promoted_or_submitted(self, create):
         seed.import_seed()
@@ -224,8 +226,8 @@ class LocalReviewSeedTests(TestCase):
             409,
         )
         datasets = client.get("/api/v1/ops/evaluation-catalog").json()["datasets"]
-        dataset = next(item for item in datasets if item["id"] == run.dataset_id)
-        self.assertIsNone(dataset["baseline"])
+        self.assertNotIn(run.dataset_id, [item["id"] for item in datasets])
+        dataset = next(item for item in public_datasets() if item["id"] == run.dataset_id)
         response = client.post(
             "/api/v1/ops/evaluations",
             {

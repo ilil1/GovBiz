@@ -1,4 +1,4 @@
-"""Exercise real tokenizer cache loading and RAG preparation without model APIs."""
+"""Exercise real tokenizer cache loading and fixed-answer fixtures without model APIs."""
 
 import copy
 import hashlib
@@ -10,7 +10,6 @@ import tiktoken.load
 ROOT = Path(__file__).resolve().parents[2]
 
 import check_runner_runtime as check
-from support_program_evidence.integrations import rag_live
 from govbiz_evaluation_contracts import catalog, execution_spec
 
 BLOB = "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken"
@@ -31,11 +30,11 @@ def cache(monkeypatch, tmp_path, tokenizer_bytes):
     return path
 
 
-def test_real_cached_tokenizer_and_catalog_plans_pass(cache):
+def test_real_cached_tokenizer_and_fixtures_pass(cache):
     result = check.verify(ROOT)
     assert result["status"] == "PASS"
     assert result["tokenizer"] == "cl100k_base"
-    assert result["datasets"]["rag-synthetic-multichunk-v1"] == 9
+    assert result["datasets"]["fixed-context-e01-v1"] == 1
     assert result["model_api_calls"] == 0 and result["evaluation_executed"] is False
 
 
@@ -43,7 +42,7 @@ def test_installed_runner_prepares_packaged_inputs_outside_checkout(cache, monke
     monkeypatch.chdir(tmp_path)
     result = check.verify()
     assert result["status"] == "PASS"
-    assert result["datasets"]["rag-synthetic-multichunk-v1"] == 9
+    assert result["datasets"]["fixed-context-e01-v1"] == 1
     assert result["model_api_calls"] == 0
 
 
@@ -58,19 +57,6 @@ def test_absent_or_corrupt_disk_cache_cannot_be_hidden_by_warm_memory(cache, cor
         check.verify(ROOT)
 
 
-def test_actual_token_budget_drift_is_rejected(cache, monkeypatch):
-    prepare = rag_live.prepare
-
-    def changed(*args, **kwargs):
-        fixture, fingerprint, plan = prepare(*args, **kwargs)
-        plan["model_operations"][0]["max_input_tokens"] += 1
-        return fixture, fingerprint, plan
-
-    monkeypatch.setattr(rag_live, "prepare", changed)
-    with pytest.raises(ValueError, match="accepted plan"):
-        check.verify(ROOT)
-
-
 def test_release_drift_is_rejected_before_loading_tokenizer(cache, monkeypatch):
     altered = copy.deepcopy(execution_spec.read_release())
     altered["schema_version"] = 999
@@ -80,7 +66,7 @@ def test_release_drift_is_rejected_before_loading_tokenizer(cache, monkeypatch):
         check.verify(ROOT)
 
 
-def test_missing_rag_dataset_cannot_pass(cache, monkeypatch):
+def test_missing_dataset_cannot_pass(cache, monkeypatch):
     monkeypatch.setattr(catalog, "DATASETS", {})
-    with pytest.raises(ValueError, match="No RAG call plans"):
+    with pytest.raises(ValueError, match="No fixed evaluation fixtures"):
         check.verify(ROOT)

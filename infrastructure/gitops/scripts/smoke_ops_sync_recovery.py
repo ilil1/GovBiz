@@ -3,6 +3,7 @@
 import json
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from urllib.request import Request
 from uuid import UUID, uuid4
 
@@ -26,7 +27,10 @@ def session(password):
     assert status == 200 and value["live_enabled"] is False
     status, _, raw = artifacts.response(client, BASE + "/api/v1/ops/evaluation-catalog")
     assert status == 200
-    dataset = next(item for item in json.loads(raw)["datasets"] if item["id"] == DATASET)
+    assert all(item["id"] != DATASET for item in json.loads(raw)["datasets"])
+    from govbiz_evaluation_contracts.catalog import public_datasets
+
+    dataset = next(item for item in public_datasets() if item["id"] == DATASET)
     return client, value["csrf_token"], dataset["execution_profiles"]["replay"]
 
 
@@ -45,6 +49,15 @@ def submit(client, csrf, payload):
         allow_error=True,
     )
     return status, json.loads(raw)
+
+
+def seed_legacy_run(nk, payload):
+    code = (Path(__file__).resolve().parents[2] / "llmops/legacy_run_fixture.py").read_text(encoding="utf-8")
+    result = execute(
+        nk + ["exec", "-i", "deployment/ops-service", "-c", "ops-service", "--", "python", "-c", code],
+        data=json.dumps({"actor": "admin@govbiz.local", "payload": payload}),
+    )
+    assert json.loads(result) == {"request_id": payload["request_id"], "status": "REQUESTED"}
 
 
 def list_run(client, run_id):
@@ -229,6 +242,7 @@ def verify(nk, compose, env, password, original_run, original_hash, report):
             "execution_mode": "replay",
             "execution_profile": profile,
         }
+        seed_legacy_run(nk, payload)
         evidence["request_id"] = payload["request_id"]
         with stopped_prefect(compose, env, project):
             status, first = submit(client, csrf, payload)

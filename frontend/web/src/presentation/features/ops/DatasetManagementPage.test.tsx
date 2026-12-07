@@ -29,7 +29,7 @@ const id = '10000000-0000-4000-8000-000000000001'
 const at = '2026-10-15T09:00:00+09:00'
 const content: ManagedDatasetContent = { title: '신청 조건 확인', description: '지원 대상 확인', documents: [{ id: 'doc-1', title: '공식 공고', source_url: 'https://example.org/notice', chunks: ['창업 3년 이내 기업을 지원합니다.', '지원 한도는 천만 원입니다.'] }], cases: [{ id: 'Q01', document_id: 'doc-1', question: '지원 대상은 누구인가요?', expected_status: 'ANSWERED', expected_citation_orders: [0], reference_facts: ['창업 3년 이내 기업'], forbidden_claims: ['모든 기업이 신청 가능'], answer: null }] }
 const saved: ManagedDataset = { id, version: 1, archived: false, content, created_at: at, updated_at: at, revisions: [] }
-const session = { user: { id: 'core:81', username: '관리자' }, csrf_token: 'csrf-test', live_enabled: false, rag_live_enabled: false }
+const session = { user: { id: 'core:81', username: '관리자' }, csrf_token: 'csrf-test', live_enabled: false }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const setup = (initial: ManagedDataset[] = [], handler?: (url: string, data: Record<string, unknown>) => Response | Promise<Response>) => {
   let current = structuredClone(initial)
@@ -43,7 +43,7 @@ const setup = (initial: ManagedDataset[] = [], handler?: (url: string, data: Rec
       const old = current[0] ?? saved
       const result = { ...old, version: old.version + 1, content: data.content ?? old.content,
         ...(url.endsWith('/archive') ? { archived: data.archived } : {}),
-        ...(url.endsWith('/publish') ? { revisions: [{ id: 'managed-example-v1', number: 1, created_at: at, label: '신청 조건 확인 v1' }] } : {}),
+        ...(url.endsWith('/publish') ? { revisions: [{ id: 'managed-example-v1', number: 1, created_at: at, label: '신청 조건 확인 v1', evaluation_scope: 'fixed-answer-context-only' as const }] } : {}),
       }
       current = [result]; return json(result)
     }
@@ -79,6 +79,17 @@ beforeEach(() => { sourceMock.mockImplementation(async (sourceCode, sourceProgra
   return [program?.summary, program?.targetDescription].filter(Boolean).join('\n\n') || '공식 본문'
 }) })
 afterEach(() => { cleanup(); vi.useRealTimers(); browseMock.mockReset(); sourceMock.mockReset(); vi.unstubAllGlobals() })
+
+describe('이전 검색 평가 자료', () => {
+  it('새 자료 작성에서 검색 평가를 선택할 수 없다', async () => {
+    setup(); open()
+    fireEvent.click(await screen.findByRole('button', { name: '새 평가 자료 만들기' }))
+    expect(screen.queryByRole('radio', { name: '고정 원문의 근거 검색과 답변 평가' })).toBeNull()
+    expect(screen.getByRole('heading', { name: '새 자료 작성' })).toBeTruthy()
+  })
+
+
+})
 
 describe('운영 회귀 후보 가져오기', () => {
   it('한 시작 영역에서 직접 만들기와 후보 가져오기를 선택하며 펼칠 때만 후보를 불러온다', async () => {
@@ -500,7 +511,7 @@ describe('관리자 평가 자료 등록', () => {
     fireEvent.click(screen.getByText('공고 주소 추가 · 선택'))
     expect(screen.getByRole('textbox', { name: '공고 1 주소' })).toHaveProperty('value', 'https://www.bizinfo.go.kr/notice/1')
     expect(screen.getByText(/공식 공고 본문을 가져왔습니다/)).toBeTruthy()
-    expect(pick).toHaveProperty('disabled', true)
+    expect(pick).toHaveProperty('disabled', false)
     expect(writes(fetch)).toHaveLength(0)
   })
 
@@ -623,33 +634,79 @@ describe('관리자 평가 자료 등록', () => {
     expect(screen.getByRole('textbox', { name: '공고 1 내용 1 · 필수' })).toHaveProperty('value', '')
   })
 
-  it('이미 작성했거나 출처로 사용 중인 공고는 검색 결과로 덮어쓰지 못한다', async () => {
+  it('입력된 공고의 교체를 취소하면 기존 내용과 출처를 유지한다', async () => {
     const program = catalogProgram({ sourceCode: 'BIZINFO', id: 'notice-1', title: '다른 공고', sourceName: '기업마당', sourceUrl: 'https://www.bizinfo.go.kr/notice/1', organization: '서울시', summary: '변경 요약', targetDescription: '' })
     browseMock.mockResolvedValue(catalogPage({ programs: [program], page: 1, pageSize: 10, total: 1, totalPages: 1 }))
     const fetch = setup([saved]); open(); await selectSaved()
     fireEvent.click(screen.getByText('기존 공고에서 찾기'))
     const pick = await screen.findByRole('button', { name: '공고 선택: 다른 공고' })
-    expect(pick).toHaveProperty('disabled', true)
-    expect(screen.getByText(/이미 입력했거나 질문·비교 답변에서 사용 중인 공고는 바꿀 수 없습니다/)).toBeTruthy()
+    expect(pick).toHaveProperty('disabled', false)
     fireEvent.click(pick)
+    expect(within(screen.getByRole('region', { name: '공고 교체 확인' })).getByText(/출처 선택이 초기화됩니다/)).toBeTruthy()
+    fireEvent.click(within(screen.getByRole('region', { name: '공고 교체 확인' })).getByRole('button', { name: '취소' }))
+    expect(sourceMock).not.toHaveBeenCalled()
     expect(screen.getByRole('textbox', { name: '공고 1 제목 · 필수' })).toHaveProperty('value', '공식 공고')
     expect(screen.getByRole('textbox', { name: '공고 1 내용 1 · 필수' })).toHaveProperty('value', '창업 3년 이내 기업을 지원합니다.')
+    showQuestions()
+    expect(within(screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })).getAllByRole('checkbox')[0]).toHaveProperty('checked', true)
     expect(writes(fetch)).toHaveLength(0)
   })
 
-  it('본문이 비어 있어도 질문이나 비교 답변이 인용 중이면 공고를 교체하지 않는다', async () => {
+  it('공고 교체를 확인하면 연결된 질문의 내용은 보존하고 출처만 초기화한다', async () => {
     const program = catalogProgram({ sourceCode: 'BIZINFO', id: 'notice-1', title: '새 공고', sourceName: '기업마당', sourceUrl: 'https://www.bizinfo.go.kr/notice/1', organization: '서울시', summary: '새 내용', targetDescription: '' })
     browseMock.mockResolvedValue(catalogPage({ programs: [program], page: 1, pageSize: 10, total: 1, totalPages: 1 }))
-    const cited = { ...saved, content: { ...content, documents: [{ id: 'doc-1', title: '', source_url: '', chunks: [''] }], cases: [{ ...content.cases[0], expected_citation_orders: [0] }] } }
+    const cited = { ...saved, content: { ...content, documents: [{ id: 'doc-1', title: '', source_url: '', chunks: [''] }, { id: 'doc-2', title: '유지할 공고', source_url: '', chunks: ['유지할 본문'] }], cases: [{ ...content.cases[0], expected_citation_orders: [0], answer: { text: '기존 비교 답변', status: 'ANSWERED' as const, citation_orders: [0] } }, { ...content.cases[0], id: 'Q02', document_id: 'doc-2', question: '다른 공고 질문' }] } }
     const fetch = setup([cited]); open(); await selectSaved()
-    fireEvent.click(screen.getByText('기존 공고에서 찾기'))
+    fireEvent.click(within(screen.getByRole('article', { name: '공고 1 입력' })).getByText('기존 공고에서 찾기'))
     const pick = await screen.findByRole('button', { name: '공고 선택: 새 공고' })
-    expect(pick).toHaveProperty('disabled', true)
     fireEvent.click(pick)
-    expect(screen.getByRole('textbox', { name: '공고 1 제목 · 필수' })).toHaveProperty('value', '')
+    fireEvent.click(within(screen.getByRole('region', { name: '공고 교체 확인' })).getByRole('button', { name: '공고 교체' }))
+    await screen.findByText(/질문·비교 답변과 사람이 확인할 내용, 잘못된 답변 기준을 새 공고에 맞게 직접 검토/)
+    expect(screen.getByRole('textbox', { name: '공고 1 제목 · 필수' })).toHaveProperty('value', '새 공고')
+    expect(screen.getByRole('textbox', { name: '공고 2 제목 · 필수' })).toHaveProperty('value', '유지할 공고')
     showQuestions()
-    expect(within(screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })).getByRole('checkbox')).toHaveProperty('checked', true)
+    expect(screen.getByText(/공고가 교체되었습니다. 이 질문과 비교 답변/)).toBeTruthy()
+    expect(within(screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })).getByRole('checkbox')).toHaveProperty('checked', false)
+    expect(screen.getByRole('textbox', { name: '질문 1 내용 · 필수' })).toHaveProperty('value', '지원 대상은 누구인가요?')
+    expect(screen.getByRole('textbox', { name: '질문 1 직접 작성한 비교용 답변 · 필수' })).toHaveProperty('value', '기존 비교 답변')
+    fireEvent.click(screen.getByRole('button', { name: '임시 저장' }))
+    await waitFor(() => expect(writes(fetch)).toHaveLength(1))
+    const cases = JSON.parse(writes(fetch)[0][1]!.body as string).content.cases
+    expect(cases[0]).toMatchObject({ expected_citation_orders: [], reference_facts: ['창업 3년 이내 기업'], forbidden_claims: ['모든 기업이 신청 가능'], answer: { text: '기존 비교 답변', citation_orders: [] } })
+    expect(cases[1]).toMatchObject({ question: '다른 공고 질문', expected_citation_orders: [0] })
+  })
+
+  it('공고 교체 본문 조회가 실패하면 기존 공고와 질문 출처를 유지한다', async () => {
+    const program = catalogProgram({ title: '새 공고' })
+    browseMock.mockResolvedValue(catalogPage({ programs: [program], total: 1, totalPages: 1 }))
+    sourceMock.mockRejectedValueOnce(new Error('조회 실패'))
+    const fetch = setup([saved]); open(); await selectSaved()
+    fireEvent.click(screen.getByText('기존 공고에서 찾기'))
+    fireEvent.click(await screen.findByRole('button', { name: '공고 선택: 새 공고' }))
+    fireEvent.click(within(screen.getByRole('region', { name: '공고 교체 확인' })).getByRole('button', { name: '공고 교체' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('공고 본문을 가져오지 못했습니다.')
+    expect(screen.getByRole('textbox', { name: '공고 1 제목 · 필수' })).toHaveProperty('value', '공식 공고')
+    showQuestions()
+    expect(within(screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })).getAllByRole('checkbox')[0]).toHaveProperty('checked', true)
     expect(writes(fetch)).toHaveLength(0)
+  })
+
+  it('교체할 공고를 가져오는 동안 기존 내용을 수정하면 늦은 응답을 반영하지 않는다', async () => {
+    const program = catalogProgram({ title: '새 공고' })
+    browseMock.mockResolvedValue(catalogPage({ programs: [program], total: 1, totalPages: 1 }))
+    let finish: (value: string) => void = () => { throw new Error('조회가 시작되지 않았습니다.') }
+    sourceMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    setup([saved]); open(); await selectSaved()
+    fireEvent.click(screen.getByText('기존 공고에서 찾기'))
+    fireEvent.click(await screen.findByRole('button', { name: '공고 선택: 새 공고' }))
+    fireEvent.click(within(screen.getByRole('region', { name: '공고 교체 확인' })).getByRole('button', { name: '공고 교체' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '공고 1 내용 1 · 필수' }), { target: { value: '조회 중 수정한 내용' } })
+    await waitFor(() => expect(sourceMock.mock.calls[0][2].aborted).toBe(true))
+    await act(async () => { finish('늦게 도착한 새 공고 본문') })
+    expect(screen.getByRole('textbox', { name: '공고 1 제목 · 필수' })).toHaveProperty('value', '공식 공고')
+    expect(screen.getByRole('textbox', { name: '공고 1 내용 1 · 필수' })).toHaveProperty('value', '조회 중 수정한 내용')
+    showQuestions()
+    expect(within(screen.getByRole('group', { name: '질문 1 답변의 출처로 사용할 공고 내용' })).getAllByRole('checkbox')[0]).toHaveProperty('checked', true)
   })
 
   it('공식 제공처와 다른 주소는 원문 링크로 열지 않는다', async () => {

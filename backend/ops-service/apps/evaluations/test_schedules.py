@@ -1,5 +1,6 @@
 import os
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 from threading import Barrier
@@ -13,7 +14,8 @@ from rest_framework.test import APIClient
 
 from . import prefect_client
 from .budget import close_after_cancellation
-from .catalog import public_datasets
+from .catalog import dataset_label, public_datasets
+from .execution_spec import read_release
 from .models import (
     EvaluationBaseline,
     EvaluationBudget,
@@ -25,8 +27,8 @@ from .models import (
     EvaluationScheduleOccurrence,
 )
 from .schedules import dispatch_due_schedules, pause_schedule
+from .services import require_new_dataset
 from .test_budget import TOKEN
-from .test_rag_baselines import BaselineFixture
 from .test_reviews import ReviewFixture
 
 URL = "/api/v1/ops/schedules"
@@ -35,6 +37,10 @@ NOW = datetime(2026, 10, 3, 0, 0, tzinfo=UTC)  # 서울 09:00
 
 class ScheduleFixture(ReviewFixture):
     def setUp(self):
+        # 기존 기본 자료로 작성된 일정의 변경·실행 동작을 검증한다.
+        legacy = patch("apps.evaluations.schedules.require_new_dataset")
+        legacy.start()
+        self.addCleanup(legacy.stop)
         clock = patch("django.utils.timezone.now", return_value=NOW)
         self.now = clock.start()
         self.addCleanup(clock.stop)
@@ -97,6 +103,22 @@ class ScheduleFixture(ReviewFixture):
     LLMOPS_SCHEDULES_ENABLED=True, LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN
 )
 class ScheduleTests(ScheduleFixture, TestCase):
+    def test_retired_builtin_rejects_new_schedule_but_preserves_existing_retry(self):
+        schedule, body = self.create()
+        with patch("apps.evaluations.schedules.require_new_dataset", wraps=require_new_dataset):
+            response = self.client.post(URL, self.payload(), format="json")
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()["code"], "BUILTIN_DATASET_RETIRED")
+            self.assertEqual(self.client.post(URL, body, format="json").status_code, 200)
+            self.assertEqual(
+                self.client.post(URL, {**body, "reason": "다른 요청"}, format="json").status_code,
+                409,
+            )
+            self.assertEqual(dispatch_due_schedules(), 1)
+        self.assertEqual(EvaluationSchedule.objects.count(), 1)
+        self.assertEqual(schedule.occurrences.get().status, "SUBMITTED")
+        self.dispatch.assert_called_once()
+
     def test_create_is_bounded_audited_idempotent_and_does_not_submit(self):
         schedule, body = self.create()
         response = self.client.post(URL, body, format="json")
@@ -180,6 +202,35 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.dispatch.assert_called_once()
         data = self.client.get(URL).json()["results"][0]
         self.assertEqual(data["occurrences"][0]["run_id"], str(occurrence.pk))
+
+    def test_hidden_builtin_keeps_existing_schedule_and_matching_retry(self):
+        schedule, body = self.create()
+        catalog = self.client.get("/api/v1/ops/evaluation-catalog").json()["datasets"]
+        self.assertNotIn(self.dataset, [item["id"] for item in catalog])
+        row = self.client.get(URL).json()["results"][0]
+        self.assertEqual(row["dataset_label"], dataset_label(self.dataset))
+        self.assertEqual(self.client.post(URL, body, format="json").status_code, 200)
+        self.assertEqual(EvaluationSchedule.objects.count(), 1)
+        self.assertEqual(dispatch_due_schedules(), 1)
+        self.assertEqual(dispatch_due_schedules(), 0)
+        occurrence = schedule.occurrences.get()
+        self.assertEqual(occurrence.status, "SUBMITTED")
+        self.assertEqual(occurrence.run_id, uuid5(schedule.pk, "2026-10-03"))
+        self.dispatch.assert_called_once()
+
+    def test_release_change_blocks_existing_schedule_before_any_paid_dispatch(self):
+        schedule, body = self.create()
+        changed_release = deepcopy(read_release(self.dataset))
+        changed_release["pipeline"]["sha256"] = "0" * 64
+        with patch("apps.evaluations.services.read_release", return_value=changed_release):
+            self.assertEqual(dispatch_due_schedules(), 1)
+        occurrence = schedule.occurrences.get()
+        self.assertEqual(occurrence.status, "BLOCKED")
+        self.assertEqual(occurrence.reason_code, "BASELINE_OR_PROFILE_CHANGED")
+        self.assertEqual(EvaluationRun.objects.count(), 1)
+        self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
+        self.dispatch.assert_not_called()
+        self.assertEqual(self.client.post(URL, body, format="json").status_code, 200)
 
     def test_restart_recovers_pending_slot_and_prefect_uncertainty_keeps_same_request(self):
         schedule, _ = self.create()
@@ -518,6 +569,31 @@ class ScheduleWorkerTests(SimpleTestCase):
     LLMOPS_SCHEDULES_ENABLED=True, LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN
 )
 class ConcurrentScheduleTests(ScheduleFixture, TransactionTestCase):
+    def test_retired_builtin_concurrent_new_requests_and_existing_retries(self):
+        self.create()
+        schedule = EvaluationSchedule.objects.get()
+        old = self.payload(request_id=str(schedule.pk))
+        new = {**old, "request_id": str(uuid4())}
+        barrier = Barrier(4)
+
+        def post(payload):
+            close_old_connections()
+            try:
+                client = APIClient()
+                client.force_authenticate(self.user)
+                barrier.wait(timeout=10)
+                return client.post(URL, payload, format="json").status_code
+            finally:
+                close_old_connections()
+
+        with patch("apps.evaluations.schedules.require_new_dataset", wraps=require_new_dataset):
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(post, [old, old, new, new]))
+        self.assertCountEqual(results, [200, 200, 400, 400])
+        self.assertEqual(EvaluationSchedule.objects.count(), 1)
+        self.assertFalse(EvaluationScheduleOccurrence.objects.exists())
+        self.dispatch.assert_not_called()
+
     def test_pause_racing_dispatch_leaves_no_pending_or_cancelled_submitted_run(self):
         schedule, _ = self.create()
         barrier = Barrier(2)
@@ -591,63 +667,3 @@ class ConcurrentScheduleTests(ScheduleFixture, TransactionTestCase):
         with patch("apps.evaluations.schedules.baseline_choices", side_effect=revoke_after_read):
             self.assertEqual(self.client.post(URL, self.payload(), format="json").status_code, 409)
         self.assertFalse(EvaluationSchedule.objects.exists())
-
-
-@override_settings(
-    LLMOPS_SCHEDULES_ENABLED=True,
-    LLMOPS_LIVE_ENABLED=True,
-    LLMOPS_RAG_LIVE_ENABLED=True,
-    LLMOPS_BUDGET_TOKEN=TOKEN,
-)
-class RagScheduleTests(BaselineFixture, TestCase):
-    def test_rag_schedule_pins_review_and_reserves_embedding_and_answer_operations(self):
-        self.qualify()
-        self.assertEqual(self.promote().status_code, 200)
-        budget = EvaluationBudget.objects.create(
-            call_limit=100, input_token_limit=10000000, output_token_limit=1000000
-        )
-        EvaluationDailyBudget.objects.create(
-            budget=budget,
-            enabled=True,
-            call_limit=100,
-            input_token_limit=10000000,
-            output_token_limit=1000000,
-        )
-        dataset = next(row for row in public_datasets() if row["id"] == self.run.dataset_id)
-        with (
-            patch("django.utils.timezone.now", return_value=NOW),
-            patch("apps.evaluations.prefect_client.create_run", return_value=uuid4()) as dispatch,
-        ):
-            response = self.client.post(
-                URL,
-                {
-                    "request_id": str(uuid4()),
-                    "dataset_id": self.run.dataset_id,
-                    "reference_capture_id": f"run:{self.run.pk}",
-                    "baseline_version": 1,
-                    "live_config": dataset["live_config"],
-                    "execution_profile": dataset["execution_profiles"]["live"],
-                    "confirm_paid_run": True,
-                    "daily_at": "09:00",
-                    "starts_on": "2026-10-03",
-                    "ends_on": "2026-10-03",
-                    "reason": "격리 RAG 계획 승인",
-                },
-                format="json",
-            )
-            self.assertEqual(response.status_code, 201, response.json())
-            self.assertEqual(dispatch_due_schedules(), 1)
-        occurrence = EvaluationScheduleOccurrence.objects.get()
-        self.assertEqual(occurrence.status, "SUBMITTED", occurrence.reason_code)
-        run = occurrence.run
-        self.assertEqual(
-            run.reference_config["assessment_id"], self.state()["quality"]["current_id"]
-        )
-        operations = run.execution_spec["model_operations"]
-        self.assertTrue(any(row["kind"] != "answer" for row in operations))
-        self.assertEqual(run.budget_reservation.max_calls, len(operations))
-        self.assertEqual(
-            run.budget_reservation.reserved_input_tokens,
-            sum(row["max_input_tokens"] for row in operations),
-        )
-        dispatch.assert_called_once()

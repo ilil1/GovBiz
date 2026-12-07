@@ -134,6 +134,7 @@ class CaseReviewTests(ReviewFixture, TestCase):
         )
         self.assertIn("사례별 검토 변경", state["baseline_history"][0]["reason"])
 
+    @patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)
     @patch("apps.evaluations.prefect_client.create_run")
     def test_legacy_approval_is_preserved_but_cannot_be_used_for_new_runs(self, create):
         material = review_material(self.run)
@@ -153,7 +154,7 @@ class CaseReviewTests(ReviewFixture, TestCase):
         self.assertFalse(state["approval_current"])
         self.assertEqual(state["case_reviews"], [])
         choices = self.client.get("/api/v1/ops/evaluation-catalog").json()["datasets"]
-        self.assertIsNone(next(item for item in choices if item["id"] == self.dataset)["baseline"])
+        self.assertNotIn(self.dataset, [item["id"] for item in choices])
         self.assertEqual(
             self.client.post(
                 "/api/v1/ops/evaluations",

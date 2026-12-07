@@ -101,15 +101,23 @@ def validate_fixture(fixture):
     )
     require(
         fixture["schemaVersion"]
-        in ("support-program-rag-fixture-v1", "support-program-rag-fixture-v2")
+        in (
+            "support-program-rag-fixture-v1",
+            "support-program-rag-fixture-v2",
+            "support-program-rag-fixture-v3",
+        )
         and fixture["scope"] == SCOPE,
         "unsupported RAG fixture or scope",
     )
     require(text(fixture["datasetVersion"]), "dataset version required")
     official = fixture["schemaVersion"] == "support-program-rag-fixture-v2"
+    administered = fixture["schemaVersion"] == "support-program-rag-fixture-v3"
+    data_type = (
+        "official-html-snapshot" if official else "admin-provided" if administered else "synthetic"
+    )
+    reference_source = "admin-authored" if administered else "ai-authored-not-human-reviewed"
     require(
-        fixture["dataType"] == ("official-html-snapshot" if official else "synthetic")
-        and fixture["referenceSource"] == "ai-authored-not-human-reviewed",
+        fixture["dataType"] == data_type and fixture["referenceSource"] == reference_source,
         "fixture version requires matching source type and unreviewed references",
     )
     require(
@@ -121,8 +129,10 @@ def validate_fixture(fixture):
         fields(
             document,
             "documentId sourceUrl content contentHash chunkVersion chunks"
-            + (" source" if official else ""),
+            + (" source" if official else " title" if administered else ""),
         )
+        if administered:
+            require(text(document["title"]), "admin document title required")
         if official:
             source = document["source"]
             fields(source, "sourceCode sourceProgramId collectedAt htmlSha256 scope")
@@ -151,9 +161,10 @@ def validate_fixture(fixture):
             text(document["documentId"]) and document["documentId"] not in documents,
             "duplicate document",
         )
+        schemes = ("http://", "https://") if administered else ("https://",)
         require(
-            text(document["sourceUrl"])
-            and document["sourceUrl"].startswith("https://"),
+            (administered and document["sourceUrl"] == "")
+            or (text(document["sourceUrl"]) and document["sourceUrl"].startswith(schemes)),
             "source URL required",
         )
         require(
@@ -192,7 +203,18 @@ def validate_fixture(fixture):
     )
     cases = {}
     for case in fixture["cases"]:
-        fields(case, "id documentId question expectedStatus expectedEvidence")
+        fields(
+            case, "id documentId question expectedStatus expectedEvidence"
+            + (" referenceFacts forbiddenClaims" if administered else "")
+        )
+        if administered:
+            require(
+                all(
+                    isinstance(case[key], list) and all(text(item) for item in case[key])
+                    for key in ("referenceFacts", "forbiddenClaims")
+                ),
+                "invalid admin-authored reference criteria",
+            )
         require(text(case["id"]) and case["id"] not in cases, "duplicate case")
         require(
             text(case["documentId"]) and case["documentId"] in documents,
@@ -244,6 +266,23 @@ def search_request(case, document):
 
 
 def validate_observation(observation, case, document, kind):
+    if kind == "admin-entered":
+        fields(observation, "caseId retrievedChunkIds response")
+        chunks = {chunk["id"]: chunk for chunk in document["chunks"]}
+        retrieved = observation["retrievedChunkIds"]
+        require(
+            isinstance(retrieved, list)
+            and len(retrieved) <= min(5, len(chunks))
+            and all(text(item) and item in chunks for item in retrieved)
+            and len(set(retrieved)) == len(retrieved),
+            "invalid admin-entered evidence order",
+        )
+        answer = observation["response"]
+        model_contract(SupportProgramEvidenceAnswerResponse, answer)
+        require(
+            set(answer["citationChunkIds"]) <= set(retrieved), "citation outside entered evidence"
+        )
+        return retrieved, answer
     if isinstance(observation, dict) and "answerElapsedMs" in observation:
         elapsed = observation["answerElapsedMs"]
         require(
@@ -438,7 +477,11 @@ def evaluate(fixture_path, capture_path=None):
         fields(capture, "schemaVersion scope fixtureSha256 execution cases")
         require(
             capture["schemaVersion"]
-            in ("support-program-rag-capture-v1", "support-program-rag-capture-v2")
+            in (
+                "support-program-rag-capture-v1",
+                "support-program-rag-capture-v2",
+                "support-program-rag-capture-v3",
+            )
             and capture["scope"] == SCOPE,
             "unsupported RAG capture or scope",
         )
@@ -447,6 +490,11 @@ def evaluate(fixture_path, capture_path=None):
         )
         execution = capture["execution"]
         stub = capture["schemaVersion"] == "support-program-rag-capture-v2"
+        manual = capture["schemaVersion"] == "support-program-rag-capture-v3"
+        require(
+            not manual or fixture["schemaVersion"] == "support-program-rag-fixture-v3",
+            "admin capture requires admin fixture",
+        )
         fields(
             execution,
             "kind model embeddingModel promptSha256 recorderSha256"
@@ -454,7 +502,11 @@ def evaluate(fixture_path, capture_path=None):
         )
         require(
             execution["kind"]
-            in (("integration-stub",) if stub else ("synthetic", "recorded")),
+            in (
+                ("integration-stub",) if stub
+                else ("admin-entered",) if manual
+                else ("synthetic", "recorded")
+            ),
             "invalid execution kind",
         )
         if stub:
@@ -464,7 +516,7 @@ def evaluate(fixture_path, capture_path=None):
                 "integration stub must declare zero paid model calls",
             )
             report["schemaVersion"] = "support-program-rag-report-v2"
-        if execution["kind"] == "synthetic":
+        if execution["kind"] in ("synthetic", "admin-entered"):
             require(
                 all(
                     execution[key] is None
@@ -475,7 +527,7 @@ def evaluate(fixture_path, capture_path=None):
                         "recorderSha256",
                     )
                 ),
-                "synthetic capture cannot claim model execution",
+                "unrecorded capture cannot claim model execution",
             )
         else:
             require(
@@ -508,6 +560,8 @@ def evaluate(fixture_path, capture_path=None):
             if execution["kind"] == "synthetic"
             else "integration-stub-replay"
             if stub
+            else "admin-entered-rag"
+            if manual
             else "recorded-capture-replay",
         )
 
@@ -526,8 +580,8 @@ def evaluate(fixture_path, capture_path=None):
         report["cases"].append(
             {
                 "caseId": case_id,
-                "traceId": observation["traceId"] if observation else None,
-                "failure": observation["failure"] if observation else None,
+                "traceId": observation.get("traceId") if observation else None,
+                "failure": observation.get("failure") if observation else None,
                 "retrievalRecallAtK": len(expected & set(retrieved)) / len(expected)
                 if expected and retrieved is not None
                 else None,
@@ -540,7 +594,11 @@ def evaluate(fixture_path, capture_path=None):
                 "retrievalMeasured": retrieved is not None,
                 "answerMeasured": answer is not None,
                 "answerElapsedMs": observation.get("answerElapsedMs") if answer is not None else None,
-                "retrievalResultSha256": json_digest(observation["search"]["response"])
+                "retrievalResultSha256": json_digest(
+                    observation["retrievedChunkIds"]
+                    if manual
+                    else observation["search"]["response"]
+                )
                 if retrieved is not None
                 else None,
                 "answerResultSha256": json_digest(answer)

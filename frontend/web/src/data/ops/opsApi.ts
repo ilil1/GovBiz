@@ -60,9 +60,9 @@ const productionDetailSchema = z.union([
 export type ProductionQuality = z.infer<typeof productionQualitySchema>
 export type ProductionSample = z.infer<typeof productionDetailSchema>
 export type ProductionReviewInput = Pick<NonNullable<ProductionSample['review']>, 'grounded' | 'relevant' | 'complete' | 'note' | 'reference_answer' | 'expected_status' | 'expected_citation_ids'> & { request_id: string; version: number; material_sha256: string }
-const dashboardMetricsSchema = z.object({ status: z.number().min(0).max(1).nullable(), citation: z.number().min(0).max(1).nullable(), retrieval: z.number().min(0).max(1).nullable(), latency: z.number().nonnegative().nullable(), input_tokens: z.number().nonnegative().nullable(), output_tokens: z.number().nonnegative().nullable() })
-const dashboardSamplesSchema = z.object({ status: z.number().int().nonnegative().nullable(), citation: z.number().int().nonnegative().nullable(), retrieval: z.number().int().nonnegative().nullable(), latency: z.number().int().nonnegative().nullable(), input_tokens: z.number().int().nonnegative().nullable(), output_tokens: z.number().int().nonnegative().nullable() })
-const dashboardCoverageSchema = z.object({ status: z.string().nullable(), citation: z.string().nullable(), retrieval: z.string().nullable(), latency: z.string().nullable(), input_tokens: z.string().nullable(), output_tokens: z.string().nullable() })
+const dashboardMetricsSchema = z.object({ status: z.number().min(0).max(1).nullable(), citation: z.number().min(0).max(1).nullable(), latency: z.number().nonnegative().nullable(), input_tokens: z.number().nonnegative().nullable(), output_tokens: z.number().nonnegative().nullable() })
+const dashboardSamplesSchema = z.object({ status: z.number().int().nonnegative().nullable(), citation: z.number().int().nonnegative().nullable(), latency: z.number().int().nonnegative().nullable(), input_tokens: z.number().int().nonnegative().nullable(), output_tokens: z.number().int().nonnegative().nullable() })
+const dashboardCoverageSchema = z.object({ status: z.string().nullable(), citation: z.string().nullable(), latency: z.string().nullable(), input_tokens: z.string().nullable(), output_tokens: z.string().nullable() })
 const dashboardSchema = z.object({
   as_of: z.iso.datetime({ offset: true }), configured_model: z.string(),
   // 이전 Ops 응답도 읽되, 서버가 알리지 않은 실행 모델을 임의로 추가하지 않는다.
@@ -72,9 +72,8 @@ const dashboardSchema = z.object({
   excluded: z.object({ replay: z.number().int().nonnegative(), incomplete: z.number().int().nonnegative(), unverifiable: z.number().int().nonnegative(), duplicate: z.number().int().nonnegative() }),
   series: z.array(z.object({
     id: z.string(), dataset_id: z.string(), dataset_label: z.string(), model: z.string(),
-    scope: z.enum(['fixed-answer-context-only', 'source-chunks-retrieval-answer']),
+    scope: z.literal('fixed-answer-context-only'),
     fixture_sha256: z.string(), evaluator_version: z.string(), case_ids: z.array(z.string()).min(1),
-    retrieval_k: z.array(z.tuple([z.string(), z.number().int().nonnegative().nullable()])).nullable(),
     points: z.array(z.object({
       run_id: z.uuid(), source_run_id: z.uuid().nullable(), mode: z.enum(['live', 'recovery']),
       measured_at: z.iso.datetime({ offset: true }), evaluated_at: z.iso.datetime({ offset: true }), prompt_sha256: z.string().nullable(),
@@ -113,11 +112,11 @@ const scheduleRuntimeSchema = z.object({
 export type ScheduleRuntime = z.infer<typeof scheduleRuntimeSchema>
 const scheduleSettingsChangeSchema = z.object({
   request_id: z.uuid(), revision: z.number().int().positive(), enabled: z.boolean(), previous_enabled: z.boolean(),
-  actor: z.string().min(1), reason: z.string().min(1), created_at: z.iso.datetime({ offset: true }),
+  actor: z.string().min(1), reason: z.string().max(500), created_at: z.iso.datetime({ offset: true }),
 })
 const scheduleSettingsSchema = z.object({
   enabled: z.boolean(), revision: z.number().int().nonnegative(), source: z.enum(['environment', 'admin']),
-  live_enabled: z.boolean(), rag_live_enabled: z.boolean(), changes: z.array(scheduleSettingsChangeSchema),
+  live_enabled: z.boolean(), changes: z.array(scheduleSettingsChangeSchema),
 }).refine((value) => (value.source === 'environment' ? value.revision === 0 : value.revision > 0)
   && value.changes.every((change) => change.revision <= value.revision))
 export type ScheduleSettings = z.infer<typeof scheduleSettingsSchema>
@@ -144,7 +143,6 @@ const sessionSchema = z.object({
   csrf_token: z.string(),
   live_enabled: z.boolean(),
   incremental_tokens: z.boolean().default(false),
-  rag_live_enabled: z.boolean().default(false),
   search_traces_url: z.url().refine((value) => /^https?:\/\//.test(value)).nullable().default(null),
 })
 const evaluationCatalogSchema = z.object({
@@ -158,6 +156,7 @@ const evaluationCatalogSchema = z.object({
     captures: z.array(z.object({ id: z.string(), label: z.string() })).min(1),
     baseline: z.object({ id: z.string(), label: z.string(), version: z.number().int().nonnegative() }).nullable(),
     fixture: z.string(), live_config: liveConfigSchema.nullable(),
+    unavailable_reason: z.string().min(1).nullable().optional(),
     live_options: z.array(z.object({ live_config: liveConfigSchema, execution_profile: z.string().regex(/^[a-f0-9]{64}$/) }))
       .refine((options) => new Set(options.map((option) => option.live_config.model)).size === options.length).optional(),
     execution_profiles: z.object({ replay: z.string().regex(/^[a-f0-9]{64}$/), live: z.string().regex(/^[a-f0-9]{64}$/).nullable() }),
@@ -204,116 +203,7 @@ const fixedComparisonSchema = z.object({
   })),
   cases: z.array(z.object({ case_id: z.string(), reference: observationSchema, candidate: observationSchema })),
 })
-const ragMetricSchema = z.object({ value: z.number().min(0).max(1).nullable(), measuredCaseCount: z.number().int().nonnegative(), eligibleCaseCount: z.number().int().nonnegative() })
-const ragReportSchema = z.object({
-  scope: z.literal('source-chunks-retrieval-answer'),
-  measurementKind: z.enum(['synthetic-contract-check', 'integration-stub-replay', 'recorded-capture-replay', 'recorded-live-evaluation']),
-  baselineEligible: z.literal(false), liveExecutionPerformed: z.boolean(),
-  completed: z.boolean(), caseCount: z.number().int().positive(),
-  fixtureSha256: z.string(), captureSha256: z.string(),
-  execution: z.object({ model: z.string().nullable(), embeddingModel: z.string().nullable(), promptSha256: z.string().nullable() }),
-  coverage: z.object({ retrievalCaseCount: z.number().int().nonnegative(), answerCaseCount: z.number().int().nonnegative(), failedCaseCount: z.number().int().nonnegative(), traceCaseCount: z.number().int().nonnegative() }),
-  metrics: z.object({ retrievalRecallAtK: ragMetricSchema, answerCitationRecall: ragMetricSchema, answerStatusAccuracy: ragMetricSchema }),
-  cases: z.array(z.object({
-    caseId: z.string(), traceId: z.string().nullable(),
-    retrievalRecallAtK: z.number().nullable(), answerCitationRecall: z.number().nullable(), answerStatusMatches: z.boolean().nullable(),
-    failure: z.object({ stage: z.enum(['not_started', 'source', 'chunk', 'index', 'search', 'answer']), code: z.string() }).nullable(),
-    retrievedChunkIds: z.array(z.string()).nullable(), citedChunkIds: z.array(z.string()).nullable(),
-  })),
-})
-const ragComparisonSchema = z.object({
-  schema_version: z.literal(3), scope: z.literal('source-chunks-retrieval-answer'),
-  retrieval_evaluated: z.literal(true), baseline_eligible: z.literal(false),
-  comparison: z.enum(['self-replay', 'candidate-reference']), case_ids: z.array(z.string()),
-  current: ragReportSchema, reference: ragReportSchema,
-})
-export type RagComparison = z.infer<typeof ragComparisonSchema>
-const ragMaterialObservationSchema = z.object({
-  answer: z.string().nullable(), answer_status: z.enum(['ANSWERED', 'INSUFFICIENT_EVIDENCE']).nullable(),
-  retrieved_chunk_ids: z.array(z.string()).nullable(), context_chunk_ids: z.array(z.string()).nullable(),
-  cited_chunk_ids: z.array(z.string()).nullable(), trace_id: z.string().nullable(),
-  failure: ragReportSchema.shape.cases.element.shape.failure,
-})
-const ragMaterialSchema = z.object({
-  schema_version: z.literal(1), evaluation_scope: z.literal('source-chunks-retrieval-answer'),
-  data_type: z.literal('official-html-snapshot').optional(),
-  reference_source: z.literal('ai-authored-not-human-reviewed'), baseline_eligible: z.literal(false),
-  material_sha256: z.string().regex(/^[a-f0-9]{64}$/), fixture_sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  candidate_capture_sha256: z.string().regex(/^[a-f0-9]{64}$/), reference_capture_sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  candidate_measurement_kind: ragReportSchema.shape.measurementKind, reference_measurement_kind: ragReportSchema.shape.measurementKind,
-  cases: z.array(z.object({
-    case_id: z.string(), question: z.string(), document_id: z.string(), source_url: z.string(), content: z.string(),
-    content_sha256: z.string().regex(/^[a-f0-9]{64}$/), chunk_version: z.string(),
-    source_collected_at: z.string().optional(),
-    chunks: z.array(z.object({ id: z.string(), order: z.number().int().nonnegative(), text: z.string() })),
-    expected_status: z.enum(['ANSWERED', 'INSUFFICIENT_EVIDENCE']),
-    expected_evidence: z.array(z.object({ chunk_id: z.string(), quote: z.string() })),
-    candidate: ragMaterialObservationSchema, reference: ragMaterialObservationSchema,
-  })).min(1),
-})
-export type RagMaterial = z.infer<typeof ragMaterialSchema>
-const ragDecisionSchema = z.enum(['SUITABLE', 'UNSUITABLE', 'DEFERRED'])
-const ragQualityPolicySchema = z.object({
-  definition: z.object({ version: z.string(), scope: z.literal('source-chunks-retrieval-answer'),
-    pass_enabled: z.boolean(), baseline_eligible: z.boolean(), reference_review_supported: z.boolean() }),
-  code_sha256: z.string().regex(/^[a-f0-9]{64}$/),
-})
-const ragQualitySchema = z.object({
-  status: z.enum(['NOT_EVALUATED', 'NEEDS_REVIEW', 'FAIL', 'PASS']), is_current: z.boolean(), current_id: z.number().int().positive().nullable(),
-  input_sha256: z.string().regex(/^[a-f0-9]{64}$/), policy: ragQualityPolicySchema, baseline_eligible: z.boolean(),
-  history: z.array(z.object({
-    id: z.number().int().positive(), status: z.enum(['NEEDS_REVIEW', 'FAIL', 'PASS']), policy: ragQualityPolicySchema,
-    policy_sha256: z.string(), input_sha256: z.string(), inputs: z.record(z.string(), z.unknown()),
-    reasons: z.array(z.object({ code: z.string(), message: z.string(), case_id: z.string().nullable(), dimension: z.enum(['retrieval', 'answer', 'citation']).nullable() })),
-    assessed_by: z.string(), created_at: z.string(),
-  })),
-}).refine((value) => {
-  if (value.status !== 'PASS') return !value.baseline_eligible
-  return value.is_current && value.baseline_eligible && value.policy.definition.pass_enabled
-    && value.policy.definition.baseline_eligible && value.history.some((row) => row.id === value.current_id && row.status === 'PASS' && row.input_sha256 === value.input_sha256)
-})
-const ragReferenceDecisionSchema = z.enum(['APPROVED', 'CHANGES_REQUESTED', 'DEFERRED', 'REVOKED'])
-const ragReferenceReviewSchema = z.object({
-  rubric: z.object({ version: z.literal('rag-reference-review-v1'), scope: z.literal('this-run-all-cases'), description: z.string() }),
-  fixture_sha256: z.string().regex(/^[a-f0-9]{64}$/), case_ids: z.array(z.string()).min(1),
-  approved: z.boolean(), current_id: z.number().int().positive().nullable(), can_revoke: z.boolean(),
-  history: z.array(z.object({
-    id: z.number().int().positive(), version: z.number().int().positive(), decision: ragReferenceDecisionSchema,
-    comment: z.string(), fixture_sha256: z.string(), case_ids: z.array(z.string()), rubric_version: z.string(),
-    execution_spec_sha256: z.string(), revoked_review_id: z.number().int().positive().nullable(),
-    reviewed_by: z.string(), created_at: z.string(), is_current: z.boolean(),
-  })),
-})
-const ragReviewStateSchema = z.object({
-  baseline: z.object({
-    version: z.number().int().nonnegative(), run_id: z.uuid().nullable(), assessment_id: z.number().int().positive().nullable(), selected: z.boolean(),
-    history: z.array(z.object({ version: z.number().int().positive(), assessment_id: z.number().int().positive().nullable(), previous_assessment_id: z.number().int().positive().nullable(), reason: z.string(), changed_by: z.string(), created_at: z.string() })),
-  }),
-  reference_review: ragReferenceReviewSchema,
-  quality: ragQualitySchema, material: ragMaterialSchema, reviewer_id: z.string().min(1), review_version: z.number().int().nonnegative(),
-  rubric: z.object({ version: z.literal('rag-case-review-v1'), criteria: z.array(z.object({
-    key: z.enum(['retrieval', 'answer', 'citation']), label: z.string(), description: z.string(),
-  })).length(3).refine((values) => new Set(values.map((value) => value.key)).size === 3) }),
-  case_reviews: z.array(z.object({
-    id: z.number().int().positive(), case_id: z.string(), version: z.number().int().positive(),
-    retrieval_decision: ragDecisionSchema, answer_decision: ragDecisionSchema, citation_decision: ragDecisionSchema,
-    comment: z.string(), material_sha256: z.string(), fixture_sha256: z.string(),
-    candidate_capture_sha256: z.string(), reference_capture_sha256: z.string(), execution_spec_sha256: z.string(),
-    rubric_version: z.string(), is_current: z.boolean(), reviewed_by: z.string(), created_at: z.string(),
-  })),
-})
-export type RagReviewState = z.infer<typeof ragReviewStateSchema>
-export type RagReferenceReviewInput = {
-  decision: z.infer<typeof ragReferenceDecisionSchema>; comment: string; fixture_sha256: string;
-  case_ids: string[]; rubric_version: string; review_version: number; confirmed_all_cases: boolean;
-}
-export type RagCaseReviewInput = {
-  case_id: string; retrieval_decision: z.infer<typeof ragDecisionSchema>; answer_decision: z.infer<typeof ragDecisionSchema>;
-  citation_decision: z.infer<typeof ragDecisionSchema>; comment: string;
-  material_sha256: string; rubric_version: string; review_version: number;
-}
-
-const comparisonSchema = z.discriminatedUnion('schema_version', [fixedComparisonSchema, ragComparisonSchema])
+const comparisonSchema = fixedComparisonSchema
 const runSchema = z.object({
   evaluation_scope: z.string().nullable().default(null),
   can_cancel: z.boolean().default(false),
@@ -629,7 +519,7 @@ const liveReadinessSchema = z.object({
   incremental_tokens: z.boolean().optional(),
   daily: dailyBudgetSchema.optional(),
   as_of: z.iso.datetime({ offset: true }), dataset_id: z.string(), execution_profile: z.string().regex(/^[a-f0-9]{64}$/),
-  evaluation_scope: z.enum(['fixed-answer-context-only', 'source-chunks-retrieval-answer']), model: z.string().min(1),
+  evaluation_scope: z.literal('fixed-answer-context-only'), model: z.string().min(1),
   state: z.enum(['blocked', 'checked']),
   required: readinessAmountsSchema.extend({ calls: z.number().int().positive(), input_tokens: z.number().int().positive(), output_tokens: z.number().int().positive() }),
   remaining: readinessAmountsSchema.extend({ input_tokens: z.number().int().nonnegative().nullable() }).nullable(),
@@ -668,7 +558,7 @@ export type LiveReadiness = z.infer<typeof liveReadinessSchema>
 export type OpsSession = z.infer<typeof sessionSchema>
 export type EvaluationCatalog = z.infer<typeof evaluationCatalogSchema>
 const scheduleSchema = z.object({
-  id: z.uuid(), dataset_id: z.string(), requested_by: z.string(),
+  id: z.uuid(), dataset_id: z.string(), dataset_label: z.string().optional(), requested_by: z.string(),
   request: z.object({
     dataset_id: z.string(), reference_capture_id: z.string(), baseline_version: z.number().int().positive(),
     execution_profile: z.string().regex(/^[a-f0-9]{64}$/), live_config: liveConfigSchema,
@@ -769,6 +659,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
       : path === '/evaluation-catalog' && error?.code === 'VECTOR_CACHE_UNAVAILABLE' ? '평가 자료에 연결된 저장 벡터를 확인할 수 없습니다. 잠시 후 다시 조회하세요.'
       : error?.code === 'INVALID_RAG_REVIEW' ? '검토 항목과 의견을 확인하세요. 미측정 항목은 판단 보류만 저장할 수 있습니다.'
       : error?.code === 'INVALID_RAG_REFERENCE_REVIEW' ? '전체 대상 자료의 확인과 참조 검토 근거를 입력하세요.'
+      : error?.code === 'RAG_EVALUATION_RETIRED' ? '이전 근거 검색 평가는 더 이상 사용할 수 없습니다.'
       : error?.code === 'BUDGET_POLICY_CHANGED' ? '토큰 확보 방식이 변경되었습니다. 새로고침 후 조건을 다시 확인해 주세요.'
       : error?.code === 'CANCEL_FORBIDDEN' ? '평가를 요청한 계정만 취소할 수 있습니다.'
       : error?.code === 'CANCEL_CONFLICT' ? '이미 종료된 평가입니다. 상태를 다시 확인하세요.'
@@ -804,7 +695,7 @@ export const getPromptProfile = (datasetId: string, model: string, promptId: str
   `/prompt-profile?${new URLSearchParams({ dataset_id: datasetId, model, prompt_id: promptId })}`,
   z.object({ live_config: liveConfigSchema, execution_profile: z.string().regex(/^[a-f0-9]{64}$/) }).refine((value) => value.live_config.model === model && value.live_config.prompt?.id === promptId), { signal },
 )
-export const getManagedDatasets = (signal?: AbortSignal) => request('/datasets', z.object({ datasets: z.array(managedDatasetSchema), builtin_count: z.number().int().nonnegative() }), { signal })
+export const getManagedDatasets = (signal?: AbortSignal) => request('/datasets', z.object({ datasets: z.array(managedDatasetSchema), builtin_count: z.number().int().nonnegative().optional() }), { signal })
 export const getManagedDataset = (id: string, signal?: AbortSignal) => request(`/datasets/${encodeURIComponent(id)}`, managedDatasetSchema.refine((value) => value.id === id), { signal })
 export const getDatasetRegressionCandidates = (page: number, signal?: AbortSignal) => request(`/datasets/regression-candidates?page=${page}`, z.object({ results: z.array(regressionCandidateSchema), page: z.number().int().positive(), has_next: z.boolean() }).refine((value) => value.page === page), { signal })
 export const importDatasetRegressionCandidate = (id: string, requestId: string, owner: string, referenceAnswer?: string) => post(`/datasets/regression-candidates/${encodeURIComponent(id)}/import`, { request_id: requestId, ...(referenceAnswer === undefined ? {} : { reference_answer: referenceAnswer }) }, managedDatasetSchema, false, owner)
@@ -895,13 +786,6 @@ export const getEvaluationLogs = (id: string, flowId: string, offset = 0, signal
   { signal },
 )
 export const getEvaluationReview = (id: string, signal?: AbortSignal) => request(`/evaluations/${encodeURIComponent(id)}/review`, reviewSchema, { signal })
-export const getRagMaterial = (id: string, signal?: AbortSignal) => request(`/evaluations/${encodeURIComponent(id)}/rag-material`, ragMaterialSchema, { signal })
-export const getRagReviews = (id: string, signal?: AbortSignal) => request(`/evaluations/${encodeURIComponent(id)}/rag-reviews`, ragReviewStateSchema, { signal })
-export const assessRagQuality = (id: string, inputSha256: string, reviewerId: string) => post(`/evaluations/${encodeURIComponent(id)}/rag-quality`, { input_sha256: inputSha256 }, ragReviewStateSchema, false, reviewerId)
-export const selectRagBaseline = (id: string, data: { assessment_id: number; input_sha256: string; baseline_version: number; reason: string }, reviewerId: string) => post(`/evaluations/${encodeURIComponent(id)}/rag-baseline`, data, ragReviewStateSchema, false, reviewerId)
-export const clearRagBaseline = (id: string, data: { baseline_version: number; reason: string }, reviewerId: string) => post(`/evaluations/${encodeURIComponent(id)}/rag-baseline`, data, ragReviewStateSchema, false, reviewerId, 'DELETE')
-export const saveRagCaseReview = (id: string, data: RagCaseReviewInput, reviewerId: string) => post(`/evaluations/${encodeURIComponent(id)}/rag-reviews`, data, ragReviewStateSchema, false, reviewerId)
-export const saveRagReferenceReview = (id: string, data: RagReferenceReviewInput, reviewerId: string) => post(`/evaluations/${encodeURIComponent(id)}/rag-reference-review`, data, ragReviewStateSchema, false, reviewerId)
 export const assessEvaluationQuality = (id: string, inputSha256: string) => post(`/evaluations/${encodeURIComponent(id)}/quality`, { input_sha256: inputSha256 }, reviewSchema)
 export const saveFixtureReview = (id: string, data: { decision: 'APPROVED' | 'CHANGES_REQUESTED' | 'DEFERRED'; comment: string; fixture_sha256: string; case_ids: string[]; rubric_version: string; fixture_version: number }) => post(`/evaluations/${encodeURIComponent(id)}/fixture-review`, data, reviewSchema)
 export const saveEvaluationReview = (id: string, decision: 'APPROVED' | 'CHANGES_REQUESTED', comment: string, stamp: ReviewStamp) => post(`/evaluations/${encodeURIComponent(id)}/review`, { decision, comment, ...stamp }, reviewSchema)
