@@ -9,6 +9,12 @@ from .views import api_session
 
 @override_settings(OPS_WEB_URL="https://govbiz.example", LANGFUSE_PROJECT_URL="")
 class SearchTraceLinkTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        policy = patch("apps.evaluations.schedule_settings.live_enabled", return_value=False)
+        policy.start()
+        self.addCleanup(policy.stop)
+
     @patch("apps.evaluations.views.public_datasets", return_value=[])
     @patch("apps.evaluations.views.baseline_choices", return_value={})
     def test_only_authenticated_ops_session_receives_trace_link(self, _baselines, _datasets):

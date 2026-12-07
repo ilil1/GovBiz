@@ -58,7 +58,8 @@ class EmptyRagSchemaMigrationTests(TransactionTestCase):
 
     def tearDown(self):
         self.old_apps.get_model("evaluations", "RagCaseReview").objects.all().delete()
-        MigrationExecutor(connection).migrate(self.migrate_to)
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
         super().tearDown()
 
     def test_guard_preserves_nonempty_rows_then_empty_migration_preserves_fixed_usage(

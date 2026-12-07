@@ -10,6 +10,12 @@ from .views import api_evaluation_catalog, api_session
 
 
 class SessionSeparationTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        policy = patch("apps.evaluations.schedule_settings.live_enabled", return_value=False)
+        policy.start()
+        self.addCleanup(policy.stop)
+
     def request(self, view, *, authenticated=True):
         request = APIRequestFactory().get("/")
         if authenticated:

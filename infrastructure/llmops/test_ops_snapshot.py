@@ -318,14 +318,19 @@ class RetryTests(unittest.TestCase):
             archive = root / "snapshot.enc"
             archive.write_bytes(b"encrypted")
             target = root / "restore"
-            restored = {"ops_image": "sha256:" + "a" * 64,
-                        "mysql_image": "sha256:" + "b" * 64,
-                        "database": "ops", "budget_token": "offline-token"}
-            with (patch.object(snapshot, "key_bytes"),
-                  patch.object(snapshot, "unseal", return_value=restored),
-                  patch.object(snapshot, "run"),
-                  patch.object(snapshot, "compose", side_effect=ValueError("stop before launch")),
-                  self.assertRaisesRegex(ValueError, "stop before launch")):
+            restored = {
+                "ops_image": "sha256:" + "a" * 64,
+                "mysql_image": "sha256:" + "b" * 64,
+                "database": "ops",
+                "budget_token": "offline-token",
+            }
+            with (
+                patch.object(snapshot, "key_bytes"),
+                patch.object(snapshot, "unseal", return_value=restored),
+                patch.object(snapshot, "run"),
+                patch.object(snapshot, "compose", side_effect=ValueError("stop before launch")),
+                self.assertRaisesRegex(ValueError, "stop before launch"),
+            ):
                 snapshot.restore(archive, Path("key"), target)
             config = json.loads((target / "compose.json").read_text())
             env = config["services"]["ops-service"]["environment"]
