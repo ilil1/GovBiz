@@ -311,7 +311,9 @@ class ManagementTests(unittest.TestCase):
         for token in (None, "invalid-fixture", "member-token", "admin-token"):
             self.assertIn((route, token), self.calls)
         self.assertNotIn("datasets", result["responses"]["/api/v1/ops/session"])
-        for value in ({}, {"datasets": []}, {"datasets": None}):
+        self.routes[route] = {"datasets": []}
+        self.assertEqual(self.verify()["responses"][route], {"datasets": []})
+        for value in ({}, {"datasets": None}):
             self.routes[route] = value
             with (
                 self.subTest(value=value),

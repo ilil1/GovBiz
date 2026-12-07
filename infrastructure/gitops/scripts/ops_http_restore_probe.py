@@ -297,7 +297,7 @@ def check_management(expected, principal, token, member_token, total_runs):
     ):
         raise ValueError("Restored management session differs")
     catalog = get("/api/v1/ops/evaluation-catalog")
-    if not isinstance(catalog.get("datasets"), list) or not catalog["datasets"]:
+    if not isinstance(catalog.get("datasets"), list):
         raise ValueError("Restored management evaluation catalog differs")
     # The consumer only needs the field's shape; never export a live CSRF token.
     session["csrf_token"] = "redacted-restore-csrf"

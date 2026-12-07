@@ -130,7 +130,6 @@ def verify_legacy_upgrade(fixture):
     from django.core.management import call_command
     from rest_framework.test import APIClient
 
-    from apps.evaluations.catalog import LEGACY_DATASET_ID, public_datasets
     from apps.evaluations.models import EvaluationAdmissionChange, EvaluationBudgetCall
 
     def preserved():
@@ -159,13 +158,62 @@ def verify_legacy_upgrade(fixture):
         raise AssertionError("Legacy upgrade did not close admission")
     client = APIClient()
     client.force_authenticate(get_user_model().objects.get(username="ci-legacy-검토자"))
+    content = {
+        "title": "전환 검증 자료",
+        "description": "접수 중지 검증용 가상 자료",
+        "documents": [
+            {
+                "id": "doc-1",
+                "title": "가상 공고",
+                "source_url": "https://example.org/notice",
+                "chunks": ["서울 소재 중소기업을 지원합니다."],
+            }
+        ],
+        "cases": [
+            {
+                "id": "Q01",
+                "document_id": "doc-1",
+                "question": "지원 대상은 누구인가요?",
+                "expected_status": "ANSWERED",
+                "expected_citation_orders": [0],
+                "reference_facts": [],
+                "forbidden_claims": [],
+                "answer": {
+                    "text": "서울 소재 중소기업입니다.",
+                    "status": "ANSWERED",
+                    "citation_orders": [0],
+                },
+            }
+        ],
+    }
+    created = client.post(
+        "/api/v1/ops/datasets",
+        {"request_id": str(uuid4()), "expected_version": 0, "content": content},
+        format="json",
+    )
+    if created.status_code != 201:
+        raise AssertionError("Could not create migration-check dataset")
+    published = client.post(
+        f"/api/v1/ops/datasets/{created.data['id']}/publish",
+        {"request_id": str(uuid4()), "expected_version": created.data["version"]},
+        format="json",
+    )
+    if published.status_code != 200:
+        raise AssertionError("Could not publish migration-check dataset")
+    dataset_id = published.data["revisions"][0]["id"]
+    catalog = client.get("/api/v1/ops/evaluation-catalog")
+    if catalog.status_code != 200:
+        raise AssertionError("Could not read migration-check dataset")
+    dataset = next(row for row in catalog.data["datasets"] if row["id"] == dataset_id)
     with patch("apps.evaluations.prefect_client.create_run") as dispatch:
         response = client.post(
             "/api/v1/ops/evaluations",
             {
                 "request_id": str(uuid4()),
-                "dataset_id": LEGACY_DATASET_ID,
-                "execution_profile": public_datasets()[0]["execution_profiles"]["replay"],
+                "dataset_id": dataset_id,
+                "candidate_capture_id": "manual",
+                "reference_capture_id": "manual",
+                "execution_profile": dataset["execution_profiles"]["replay"],
             },
             format="json",
         )

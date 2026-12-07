@@ -81,7 +81,7 @@ async function fixture(defect, verify, count = 1) {
       send(reply, 200, { user: authorized(request) ? { id: defect === 'wrong_principal' ? 'core:99' : 'core:1', username: email } : null,
         csrf_token: 'test-csrf', live_enabled: false })
     } else if (!authorized(request) && !invalidSessionAccepted && !(defect === 'logout_bypass' && report)) send(reply, 401, {})
-    else if (request.url === '/api/v1/ops/evaluation-catalog') send(reply, 200, { datasets: [dataset] })
+    else if (request.url === '/api/v1/ops/evaluation-catalog') send(reply, 200, { datasets: defect === 'empty_catalog' ? [] : defect === 'invalid_catalog' ? null : [dataset] })
     else if (url.pathname === '/api/v1/ops/evaluations') {
       const page = Number(url.searchParams.get('page'))
       const values = rows.slice((page - 1) * 25, page * 25)
@@ -145,7 +145,7 @@ test('browser uses the real login form, Ops report explanation link, original re
   await fixture(null, async (input) => {
     const stages = []
     const proof = await checkBrowserLogin(input, (stage) => stages.push(stage))
-    assert.deepEqual(stages, ['LAUNCH', 'LOGIN_FORM', 'PASSWORD_LOGIN', 'SESSION', 'IDENTITY', 'RELOAD', 'LIST', 'DETAIL', 'REPORT', 'LOGOUT', 'ANONYMOUS', 'REVOKED_SESSION'])
+    assert.deepEqual(stages, ['LAUNCH', 'LOGIN_FORM', 'PASSWORD_LOGIN', 'SESSION', 'IDENTITY', 'CATALOG', 'RELOAD', 'LIST', 'DETAIL', 'REPORT', 'LOGOUT', 'ANONYMOUS', 'REVOKED_SESSION'])
     assert.equal(proof.status, 'PASS')
     assert.equal(proof.response_source, 'core_ops_http')
     assert.equal(proof.details_verified, 1)
@@ -158,6 +158,11 @@ test('browser uses the real login form, Ops report explanation link, original re
     assert.equal(proof.pages_verified, 1)
     assert.ok(!JSON.stringify(proof).includes(password) && !JSON.stringify(proof).includes(email))
   })
+})
+
+test('browser accepts an empty user dataset catalog but rejects a malformed catalog', { timeout: 120000 }, async () => {
+  await fixture('empty_catalog', async (input) => assert.equal((await checkBrowserLogin(input)).status, 'PASS'))
+  await fixture('invalid_catalog', async (input) => { await assert.rejects(checkBrowserLogin(input), /catalog is unavailable/) })
 })
 
 test('browser traverses two pages and opens expected details from both pages', { timeout: 120000 }, async () => {

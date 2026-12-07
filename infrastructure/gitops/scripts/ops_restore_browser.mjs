@@ -9,7 +9,7 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
   assert.ok(channel === undefined || ['chrome', 'msedge'].includes(channel), 'Use bundled Chromium or an installed Chrome/Edge channel')
   const session = responses['/api/v1/ops/session']
   const catalog = responses['/api/v1/ops/evaluation-catalog']
-  assert.ok(Array.isArray(catalog?.datasets) && catalog.datasets.length > 0, 'Missing captured evaluation catalog')
+  assert.ok(Array.isArray(catalog?.datasets), 'Missing captured evaluation catalog')
   const count = responses['/api/v1/ops/evaluations?page=1'].count
   assert.ok(Number.isInteger(count) && count > 0 && count <= 1000)
   assert.ok(typeof session.user?.username === 'string' && session.user.username)
@@ -94,9 +94,10 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
     const schedules = page.getByRole('region', { name: '정기 평가 계획' })
     await schedules.getByText('정기 접수: 비활성화', { exact: false }).waitFor()
     const scheduleSettings = page.getByRole('region', { name: '정기 접수 활성화 설정', exact: true })
+    await scheduleSettings.getByText('정기 접수 설정 변경', { exact: true }).click()
     await scheduleSettings.getByRole('combobox', { name: '변경할 정기 접수 상태', exact: true }).waitFor()
     assert.equal(await scheduleSettings.getByRole('combobox', { name: '변경할 정기 접수 상태', exact: true }).inputValue(), 'disabled')
-    assert.equal(await scheduleSettings.getByText('서버에서 차단됨', { exact: true }).count(), 2)
+    assert.equal(await scheduleSettings.getByText('서버에서 차단됨', { exact: true }).count(), 1)
     assert.equal(await scheduleSettings.getByRole('button', { name: '정기 접수 변경 내용 확인', exact: true }).isDisabled(), true)
     if (catalog.datasets.some((item) => item.live_config && item.execution_profiles.live)) {
       await schedules.getByText('설정·예산 점검: 조회 완료 · 부족 조건 있음', { exact: true }).waitFor()
