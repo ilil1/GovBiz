@@ -183,7 +183,9 @@ describe('실사용 모니터링 상세 페이지', () => {
     })
     vi.stubGlobal('fetch', fetch)
     render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
-    const document = (await screen.findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
+    await waitFor(() => expect(screen.getByRole('heading', { name: '신청 문서 생성' }).closest('article')?.textContent).toContain('기록된 요청 3건'))
+    const document = screen.getByRole('heading', { name: '신청 문서 생성' }).closest('article')!
+    expect(screen.getAllByRole('heading', { name: '신청 문서 생성' })).toHaveLength(1)
     expect(await within(document).findByText('조회 불가')).toBeTruthy()
     expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).not.toContain('0건')
     const search = screen.getByRole('heading', { name: '공고 검색' }).closest('article')!
@@ -229,17 +231,17 @@ describe('실사용 모니터링 상세 페이지', () => {
     fireEvent.change(screen.getByLabelText('시작일 (UTC)'), { target: { value: newerFrom } })
     fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: newerTo } })
     fireEvent.click(screen.getByRole('button', { name: '집계 조회' }))
-    const document = (await screen.findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
-    await waitFor(() => expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('2건'))
+    const document = () => screen.getByRole('heading', { name: '신청 문서 생성' }).closest('article')!
+    await waitFor(() => expect(within(document()).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('2건'))
     pending.forEach((resolve) => resolve())
-    await waitFor(() => expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('2건'))
+    await waitFor(() => expect(within(document()).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('2건'))
     const jobQueries = fetch.mock.calls.map(([input]) => new URL(input, 'http://localhost'))
       .filter((url) => url.pathname.endsWith('/ai-request-metrics/jobs'))
     expect(jobQueries.at(-1)?.searchParams.get('from')).toBe(newerFrom)
     expect(jobQueries.at(-1)?.searchParams.get('to')).toBe(newerTo)
   })
 
-  it('요청 행이 없어도 문서 작업이 있으면 표시하고, 없는 요청을 0건으로 만들지 않는다', async () => {
+  it('요청과 문서 작업이 없어도 문서 생성 항목을 표시하고, 없는 요청을 0건으로 만들지 않는다', async () => {
     let jobCount = 0
     const fetch = vi.fn(async (input: string) => {
       const url = new URL(input, 'http://localhost')
@@ -260,13 +262,81 @@ describe('실사용 모니터링 상세 페이지', () => {
     render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
     await screen.findByText('선택한 기간과 환경에 기록된 실행이 없습니다.')
     await waitFor(() => expect(fetch.mock.calls.some(([input]) => input.includes('/ai-request-metrics/jobs'))).toBe(true))
-    expect(screen.queryByRole('heading', { name: '신청 문서 생성' })).toBeNull()
+    const emptyDocument = (await screen.findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
+    await waitFor(() => expect(within(emptyDocument).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('0건'))
+    expect(within(emptyDocument).getByText(/기록된 요청/).textContent).toMatch(/기록된 요청\s*미기록/)
     jobCount = 2
     fireEvent.click(screen.getByRole('button', { name: '집계 조회' }))
     const document = (await screen.findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
     expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('2건')
     expect(within(document).getByText(/기록된 요청/).textContent).toMatch(/기록된 요청\s*미기록/)
     expect(within(document).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('미기록')
+  })
+
+  it('요청 행이 없어도 문서 생성 조회 중·실패·재시도를 구분한다', async () => {
+    let resolveJobs!: (response: Response) => void
+    let jobResult: 'pending' | 'ok' = 'pending'
+    const fetch = vi.fn((input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/ai-request-metrics/jobs')) {
+        if (jobResult === 'pending') return new Promise<Response>((resolve) => { resolveJobs = resolve })
+        return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'stored-ai-jobs', features: [
+          { feature: 'APPLICATION_DOCUMENT', total: 0, queued: 0, running: 0, succeeded: 0, failed: 0, interrupted: 0, unknown: 0, durationSamples: 0, averageDurationMs: null },
+        ] })))
+      }
+      if (url.pathname.endsWith('/ai-request-metrics')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'core-http-requests', features: [] })))
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [] })))
+      if (url.pathname.endsWith('/trace-metrics')) return Promise.resolve(new Response(JSON.stringify({
+        from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'),
+        environment: url.searchParams.get('environment'), scope: 'observed-root-traces', results: [],
+      })))
+      return Promise.resolve(new Response('{}', { status: 503 }))
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const document = (await screen.findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
+    expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('조회 중')
+    expect(within(document).getByText(/기록된 요청/).textContent).toMatch(/기록된 요청\s*미기록/)
+    await waitFor(() => expect(resolveJobs).toBeTypeOf('function'))
+    resolveJobs(new Response('{}', { status: 503 }))
+    await waitFor(() => expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('조회 불가'))
+    jobResult = 'ok'
+    fireEvent.click(within(document).getByRole('button', { name: '다시 조회' }))
+    await waitFor(() => expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('0건'))
+    expect(screen.getAllByRole('heading', { name: '신청 문서 생성' })).toHaveLength(1)
+  })
+
+  it('문서 생성 요청 기록이 늦게 도착해도 기존 카드를 유지한다', async () => {
+    let resolveRequests!: (response: Response) => void
+    let requestFrom = ''; let requestTo = ''
+    const fetch = vi.fn((input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/ai-request-metrics/jobs')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'stored-ai-jobs', features: [
+        { feature: 'APPLICATION_DOCUMENT', total: 0, queued: 0, running: 0, succeeded: 0, failed: 0, interrupted: 0, unknown: 0, durationSamples: 0, averageDurationMs: null },
+      ] })))
+      if (url.pathname.endsWith('/ai-request-metrics')) {
+        requestFrom = from!; requestTo = to!
+        return new Promise<Response>((resolve) => { resolveRequests = resolve })
+      }
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [] })))
+      if (url.pathname.endsWith('/trace-metrics')) return Promise.resolve(new Response(JSON.stringify({
+        from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'),
+        environment: url.searchParams.get('environment'), scope: 'observed-root-traces', results: [],
+      })))
+      return Promise.resolve(new Response('{}', { status: 503 }))
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const document = (await screen.findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
+    await waitFor(() => expect(resolveRequests).toBeTypeOf('function'))
+    resolveRequests(new Response(JSON.stringify({ from: requestFrom, to: requestTo, scope: 'core-http-requests', features: [
+      { feature: 'APPLICATION_DOCUMENT', total: 1, success: 0, accepted: 1, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 1, p50UpperMs: 100, p95UpperMs: 200 },
+    ] })))
+    await waitFor(() => expect(document.textContent).toContain('기록된 요청 1건'))
+    expect(screen.getAllByRole('heading', { name: '신청 문서 생성' })).toHaveLength(1)
+    expect(screen.getByRole('heading', { name: '신청 문서 생성' }).closest('article')).toBe(document)
   })
 
   it('요청·서버·실행 오류를 기록 건수로 합산하고 누락된 원천을 구분한다', async () => {

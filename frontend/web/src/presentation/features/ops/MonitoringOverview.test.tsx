@@ -40,7 +40,7 @@ const mount = () => render(<MemoryRouter><MonitoringOverview onExpired={vi.fn()}
 it('오늘 요청을 불러오는 동안 다른 카드와 같은 문구와 크기로 표시한다', () => {
   mount()
   const today = screen.getByRole('region', { name: '오늘의 요청 현황' })
-  const request = screen.getByRole('link', { name: /서버 오류 응답/ })
+  const request = screen.getByRole('link', { name: /요청 응답/ })
   const todayLoading = within(today).getByRole('status')
   const requestLoading = within(request).getByText('불러오는 중…')
   expect(todayLoading.textContent).toBe('불러오는 중…')
@@ -49,11 +49,12 @@ it('오늘 요청을 불러오는 동안 다른 카드와 같은 문구와 크�
 
 it('첫 화면에서 실제 집계·기간과 상세 페이지 진입을 보여준다', async () => {
   mount()
-  const request = await screen.findByRole('link', { name: /서버 오류 응답/ })
+  const request = await screen.findByRole('link', { name: /요청 응답/ })
   await waitFor(() => expect(request.textContent).toContain('2건'))
-  expect(request.textContent).toContain('20건 중 10%')
-  expect(request.getAttribute('href')).toBe('/ops/usage/requests?view=server-errors')
-  expect(request.textContent).toContain('서버 오류 보기')
+  expect(request.textContent).toContain('정상 응답 18건 · 서버 오류 2건')
+  expect(request.querySelector('strong')?.textContent).toBe('20건')
+  expect(request.getAttribute('href')).toBe('/ops/usage/requests?view=responses')
+  expect(request.textContent).toContain('응답 현황 보기')
   expect(screen.getAllByRole('link', { name: '요청 통계 보기' }).every((link) => link.getAttribute('href') === '/ops/usage/requests')).toBe(true)
   expect((await screen.findByRole('link', { name: /수집된 모델 실행 오류/ })).textContent).toContain('1건')
   expect(screen.getByRole('link', { name: /수집된 모델 실행 오류/ }).textContent).toContain('최근 24시간')
@@ -75,7 +76,7 @@ it('첫 화면에서 실제 집계·기간과 상세 페이지 진입을 보여�
 
 it('지표 설명은 도움말을 눌렀을 때만 보이고 수치와 조회 상태는 유지된다', async () => {
   mount()
-  const request = await screen.findByRole('link', { name: /서버 오류 응답/ })
+  const request = await screen.findByRole('link', { name: /요청 응답/ })
   await waitFor(() => expect(request.textContent).toContain('2건'))
   const calls = vi.mocked(globalThis.fetch).mock.calls.length
   const help = screen.getByRole('button', { name: '주요 현황 도움말' })
@@ -99,12 +100,12 @@ it('개별 조회 실패는 다른 수치를 가리지 않고 재조회할 수 �
   vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => failed && input.includes('/ai-request-metrics?')
     ? Promise.resolve(json({}, 503)) : original(input, init)))
   mount()
-  await waitFor(() => expect(screen.getByRole('link', { name: /서버 오류 응답/ }).textContent).toContain('조회 실패'))
+  await waitFor(() => expect(screen.getByRole('link', { name: /요청 응답/ }).textContent).toContain('조회 실패'))
   expect(await within(screen.getByRole('region', { name: '오늘의 요청 현황' })).findByText('20건')).toBeTruthy()
   expect((await screen.findByRole('link', { name: /완료된 작업/ })).textContent).toContain('9건')
   failed = false
   fireEvent.click(screen.getByRole('button', { name: '현황 새로고침' }))
-  await waitFor(() => expect(screen.getByRole('link', { name: /서버 오류 응답/ }).textContent).toContain('2건'))
+  await waitFor(() => expect(screen.getByRole('link', { name: /요청 응답/ }).textContent).toContain('2건'))
 })
 
 it('예시 데이터는 실제 네트워크를 사용하지 않고 상세 주소에도 유지한다', async () => {
@@ -112,8 +113,8 @@ it('예시 데이터는 실제 네트워크를 사용하지 않고 상세 주소
   vi.stubGlobal('fetch', fetch)
   render(<MemoryRouter><MonitoringDemoProvider enabled><MonitoringOverview onExpired={vi.fn()} /></MonitoringDemoProvider></MemoryRouter>)
   expect(await screen.findByText(/예시 데이터 · 실제 운영 현황이 아닙니다/)).toBeTruthy()
-  await waitFor(() => expect(screen.getByRole('link', { name: /서버 오류 응답/ }).textContent).toMatch(/기록된 요청 [\d,]+건 중/))
-  expect(screen.getByRole('link', { name: /서버 오류 응답/ }).getAttribute('href')).toBe('/ops/usage/requests?example=1&view=server-errors')
+  await waitFor(() => expect(screen.getByRole('link', { name: /요청 응답/ }).textContent).toMatch(/정상 응답 [\d,]+건 · 서버 오류 [\d,]+건/))
+  expect(screen.getByRole('link', { name: /요청 응답/ }).getAttribute('href')).toBe('/ops/usage/requests?example=1&view=responses')
   expect(screen.getByRole('link', { name: /완료된 작업/ }).getAttribute('href')).toBe('/ops/usage/jobs?example=1')
   expect(screen.getAllByRole('link', { name: '요청 통계 보기' }).every((link) => link.getAttribute('href') === '/ops/usage/requests?example=1')).toBe(true)
   expect(screen.getByRole('link', { name: /앱 기록 추정 비용/ }).getAttribute('href')).toBe('/ops/usage/costs?example=1')
@@ -158,10 +159,11 @@ it('오늘 요청을 별도 카드에 표시하고 최근 7일 수치와 구분�
   expect(today.textContent).toContain('오늘 요청')
   expect(today.textContent).not.toContain('오늘 (UTC)')
   expect(today.querySelector('strong')?.textContent).toBe('20건')
-  const request = screen.getByRole('link', { name: /서버 오류 응답/ })
+  const request = screen.getByRole('link', { name: /요청 응답/ })
   expect(request.contains(today)).toBe(false)
-  await waitFor(() => expect(request.textContent).toContain('40건 중 15%'))
-  expect(request.textContent).toContain('서버 오류 응답 · 최근 7일 (UTC)')
+  await waitFor(() => expect(request.textContent).toContain('정상 응답 34건 · 서버 오류 6건'))
+  expect(request.textContent).toContain('요청 응답 · 최근 7일 (UTC)')
+  expect(request.querySelector('strong')?.textContent).toBe('40건')
   expect(request.textContent).toContain('6건')
   expect(today.textContent).not.toContain('조회 완료')
   expect(request.textContent).toContain('조회 완료')
@@ -186,7 +188,7 @@ it('오늘 요청 갱신에 실패하면 이전 수치와 실패 상태를 표�
   fireEvent.click(screen.getByRole('button', { name: '현황 새로고침' }))
   await waitFor(() => expect(today.textContent).toContain('갱신 실패 · 이전 조회'))
   expect(today.textContent).toContain('20건')
-  expect(screen.getByRole('link', { name: /서버 오류 응답/ }).textContent).toContain('2건')
+  expect(screen.getByRole('link', { name: /요청 응답/ }).textContent).toContain('2건')
 })
 
 it('오늘 요청 조회 실패는 최근 7일 요청 수치와 다른 현황을 가리지 않는다', async () => {
@@ -196,8 +198,8 @@ it('오늘 요청 조회 실패는 최근 7일 요청 수치와 다른 현황을
   mount()
   const today = await screen.findByRole('region', { name: '오늘의 요청 현황' })
   expect(await within(today).findByText('오늘 기록 조회 실패')).toBeTruthy()
-  const request = screen.getByRole('link', { name: /서버 오류 응답/ })
-  await waitFor(() => expect(request.textContent).toContain('20건 중 10%'))
+  const request = screen.getByRole('link', { name: /요청 응답/ })
+  await waitFor(() => expect(request.textContent).toContain('정상 응답 18건 · 서버 오류 2건'))
   expect(screen.getByRole('link', { name: /완료된 작업/ }).textContent).toContain('9건')
 })
 
@@ -207,7 +209,7 @@ it('새로고침 중 조회가 실패하면 마지막 성공 수치와 실패 �
   vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => failed && input.includes('/ai-request-metrics?')
     ? Promise.resolve(json({}, 503)) : original(input, init)))
   mount()
-  const request = await screen.findByRole('link', { name: /서버 오류 응답/ })
+  const request = await screen.findByRole('link', { name: /요청 응답/ })
   await waitFor(() => expect(request.textContent).toContain('2건'))
   failed = true
   fireEvent.click(screen.getByRole('button', { name: '현황 새로고침' }))
@@ -289,7 +291,7 @@ it('요청 추세는 기본 14일을 세로 막대로 표시하고 선택한 기
   expect(calls[0].searchParams.get('from')).toBe('2026-10-01')
   expect(calls[0].searchParams.get('to')).toBe('2026-10-31')
   expect(screen.getByRole('region', { name: '오늘의 요청 현황' }).textContent).toContain('20건')
-  expect(screen.getByRole('link', { name: /서버 오류 응답/ }).textContent).toContain('최근 7일')
+  expect(screen.getByRole('link', { name: /요청 응답/ }).textContent).toContain('최근 7일')
 })
 
 it('잘못된 기간과 32일 이상은 조회하지 않는다', async () => {
@@ -377,7 +379,7 @@ it('시간 초과 후 늦게 도착한 인증 오류는 기존 값이나 세션�
   vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => delayed && input.includes('/ai-request-metrics?')
     ? new Promise<Response>((resolve) => { resolveLate = resolve }) : original(input, init)))
   await act(async () => { render(<MemoryRouter><MonitoringOverview onExpired={onExpired} /></MemoryRouter>) })
-  const request = screen.getByRole('link', { name: /서버 오류 응답/ })
+  const request = screen.getByRole('link', { name: /요청 응답/ })
   expect(request.textContent).toContain('2건')
   delayed = true
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '현황 새로고침' })) })

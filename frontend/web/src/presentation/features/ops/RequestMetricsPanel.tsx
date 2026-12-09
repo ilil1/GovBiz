@@ -160,7 +160,7 @@ export function RequestFeatureDetails({ row, showTiming = true, showAccepted = t
 
 export function DocumentSuccessMetric({ value }: { value: string }) {
   return <div>
-    <dt><MonitoringHelp compact label="신청 문서 생성 정상 응답" title={<span className="text-xs text-ink-muted">정상 응답</span>}>
+    <dt className="text-xs leading-4"><MonitoringHelp compact label="신청 문서 생성 정상 응답" title={<span className="text-xs text-ink-muted">정상 응답</span>}>
       선택한 UTC 기간에 접수된 저장 작업 중 현재 문서 생성이 완료된 건수입니다. 위의 HTTP 정상 응답과 집계 기준이 다르며 재접수는 한 작업으로 세고 삭제된 작업은 제외합니다.
     </MonitoringHelp></dt>
     <dd className="mt-1 text-sm font-bold tabular-nums">{value}</dd>

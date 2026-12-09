@@ -152,17 +152,13 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
       {!hasTraceResults && <div className="rounded-xl border border-dashed border-line bg-surface-muted p-4"><p className="m-0 text-sm font-bold text-ink">선택한 기간과 환경에 기록된 실행이 없습니다.</p><p className="mt-1 mb-0 text-sm leading-6 text-ink-muted">기간을 늘리거나 실행 환경을 ‘전체 환경’으로 바꿔 확인해 보세요. 기록이 없으면 오류 비율과 걸린 시간을 계산할 수 없습니다.</p></div>}
       {!embedded && hasTraceResults && <p className="m-0 text-xs leading-5 text-ink-muted">시간은 측정된 실행만 사용하며 미기록은 0초로 계산하지 않습니다.</p>}
     </>}
-    {!hasDocumentRequest && documentStatus?.failed && <p role="alert" className="m-0 text-xs text-danger">문서 생성 완료 건수를 불러오지 못했습니다. <button type="button" className="font-semibold underline" onClick={() => setDocumentRetry((value) => value + 1)}>다시 조회</button></p>}
-    {(requestFeatures.length > 0 || (hasTraceResults && unpairedTraces.length > 0) || (!hasDocumentRequest && (documentStatus?.total ?? 0) > 0)) && <div className={`divide-y divide-line ${embedded ? '' : 'border-y'} border-line`}>
+    {(embedded || requestFeatures.length > 0 || (hasTraceResults && unpairedTraces.length > 0)) && <div className={`divide-y divide-line ${embedded ? '' : 'border-y'} border-line`}>
       {embedded ? <>
-        {requestFeatures.map((row) => <UnifiedFeature key={row.feature} feature={row.feature} row={row}
-          item={data?.results.find((result) => result.name === requestToTrace[row.feature])}
+        {[...requestFeatures.map((row) => ({ feature: row.feature, row })), ...(!hasDocumentRequest ? [{ feature: 'APPLICATION_DOCUMENT', row: undefined }] : [])].map(({ feature, row }) => <UnifiedFeature key={feature} feature={feature} row={row}
+          item={data?.results.find((result) => result.name === requestToTrace[feature])}
           requestStatus={requestStatus} traceStatus={error ? 'error' : data ? 'ready' : 'loading'}
-          documentValue={row.feature === 'APPLICATION_DOCUMENT' ? documentStatus?.failed ? '조회 불가' : documentStatus?.succeeded == null ? '조회 중…' : `${documentStatus.succeeded.toLocaleString('ko-KR')}건` : undefined}
-          documentFailed={row.feature === 'APPLICATION_DOCUMENT' && !!documentStatus?.failed} onDocumentRetry={() => setDocumentRetry((value) => value + 1)} />)}
-        {!hasDocumentRequest && documentStatus?.total != null && documentStatus.total > 0 && <UnifiedFeature feature="APPLICATION_DOCUMENT"
-          requestStatus={requestStatus} traceStatus={error ? 'error' : data ? 'ready' : 'loading'}
-          documentValue={`${documentStatus.succeeded!.toLocaleString('ko-KR')}건`} />}
+          documentValue={feature === 'APPLICATION_DOCUMENT' ? documentStatus?.failed ? '조회 불가' : documentStatus?.succeeded == null ? '조회 중…' : `${documentStatus.succeeded.toLocaleString('ko-KR')}건` : undefined}
+          documentFailed={feature === 'APPLICATION_DOCUMENT' && !!documentStatus?.failed} onDocumentRetry={() => setDocumentRetry((value) => value + 1)} />)}
         {unpairedTraces.map((item) => <UnifiedFeature key={item.name} feature={traceToRequest[item.name]} item={item}
           requestStatus={requestStatus} traceStatus={error ? 'error' : data ? 'ready' : 'loading'} />)}
       </> : unpairedTraces.map((item) => <article key={item.name} className="min-w-0 py-4">
@@ -189,7 +185,7 @@ function UnifiedFeature({ feature, row, item, requestStatus, traceStatus, docume
   return <article className="min-w-0 py-4">
     <h3 className="m-0 text-base font-bold text-ink">{requestLabels[feature] ?? feature}</h3>
     <p className="mt-1 mb-0 text-sm text-ink-muted">기록된 요청 <strong className="font-bold text-ink tabular-nums">{row ? count(row.total) : requestMissing}</strong> · 기록된 실행 <strong className="font-bold text-ink tabular-nums">{item ? count(item.observed) : traceMissing}</strong></p>
-    <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
+    <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6 [&>div]:row-span-2 [&>div]:grid [&>div]:grid-rows-subgrid [&>div>dt]:flex [&>div>dt]:items-center">
       {feature === 'APPLICATION_DOCUMENT' ? <DocumentSuccessMetric value={documentValue ?? '조회 중…'} /> : <FeatureMetric label="정상 응답" value={row ? count(row.success) : requestMissing} />}
       <FeatureMetric label="기능 오류" value={errorValue} attention={!lookupPending && !lookupFailed && knownErrors > 0} />
       {item ? <TraceFeatureMetrics item={item} showErrors={false} /> : <>

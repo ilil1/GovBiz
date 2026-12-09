@@ -26,20 +26,21 @@ export function MonitoringDetailPage({ section, onExpired, modeBanner }: { secti
   const overviewPath = isExample ? '/ops/usage?example=1' : '/ops/usage'
   const [params] = useSearchParams()
   const serverErrorsOnly = section === 'requests' && params.get('view') === 'server-errors'
+  const allResponses = section === 'requests' && params.get('view') === 'responses'
   const [days, setDays] = useState(section === 'jobs' ? '1' : '7')
   const [asOf, setAsOf] = useState(() => new Date())
   const refreshRevision = 0
   useEffect(() => { setDays(section === 'jobs' ? '1' : '7'); setAsOf(new Date()) }, [section])
 
   return <>
-    <WorkspacePageHeader title={serverErrorsOnly ? '서버 오류 응답' : detailTitles[section]} parent={{ to: overviewPath, label: '실사용 모니터링' }} />
+    <WorkspacePageHeader title={serverErrorsOnly ? '서버 오류 응답' : allResponses ? '요청 응답 현황' : detailTitles[section]} parent={{ to: overviewPath, label: '실사용 모니터링' }} />
     <div className={styles.content}>
       {modeBanner}
       {section !== 'requests' && section !== 'jobs' && <div className="flex justify-end">
         <Link to={overviewPath} className={styles.secondaryButton}>전체 현황으로 돌아가기</Link>
       </div>}
-      {section === 'requests' && (serverErrorsOnly ? <ServerErrorPanel onExpired={onExpired} days={days} asOf={asOf} revision={refreshRevision} detailPage /> : <RequestMetricsPanel onExpired={onExpired} detailPage sharedDays={days} sharedAsOf={asOf} sharedRevision={refreshRevision} traceMetrics={(features, dates, applyDates, filterTarget, requestStatus, reportTraceErrors) => <TraceMetricsPanel onExpired={onExpired} embedded requestFeatures={features} requestStatus={requestStatus} initialDateRange={dates} onDateRangeChange={applyDates} filterTarget={filterTarget} onErrorSummary={reportTraceErrors} />} />)}
-      {section === 'requests' && !serverErrorsOnly && <>
+      {section === 'requests' && (serverErrorsOnly || allResponses ? <ServerErrorPanel onExpired={onExpired} days={days} asOf={asOf} revision={refreshRevision} detailPage showAllResponses={allResponses} /> : <RequestMetricsPanel onExpired={onExpired} detailPage sharedDays={days} sharedAsOf={asOf} sharedRevision={refreshRevision} traceMetrics={(features, dates, applyDates, filterTarget, requestStatus, reportTraceErrors) => <TraceMetricsPanel onExpired={onExpired} embedded requestFeatures={features} requestStatus={requestStatus} initialDateRange={dates} onDateRangeChange={applyDates} filterTarget={filterTarget} onErrorSummary={reportTraceErrors} />} />)}
+      {section === 'requests' && !serverErrorsOnly && !allResponses && <>
         <TraceCoveragePanel onExpired={onExpired} />
         {!isExample && <p className="m-0 text-sm leading-6 text-ink-muted">특정 실행의 처리 단계나 오류는 <Link to="/ops/traces" className="font-semibold text-brand-primary underline underline-offset-4">AI 실행 추적</Link>에서 확인하세요.</p>}
       </>}
