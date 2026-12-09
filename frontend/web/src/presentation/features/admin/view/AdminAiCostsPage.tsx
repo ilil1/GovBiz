@@ -47,7 +47,7 @@ export function AdminAiCostsPage({ title = 'AI 비용', children, onExpired, com
             이 기간에는 로컬 테스트용 가상 데이터가 앱 기록에 포함되어 있습니다. 아래 앱 사용량은 실제 사용량만의 합계가 아닙니다.
           </p>
         ) : null}
-        {monitoring ? <MonitoringHelp label="비용 계산 기준" title={<span className="text-sm font-semibold text-ink">비용 계산 기준</span>}><p className="m-0">{vm.basis}</p></MonitoringHelp> : <p className={styles.intro}>{vm.basis}</p>}
+        {monitoring ? <MonitoringHelp label="비용 계산 기준" title={<span className="text-base font-bold text-ink">비용 계산 기준</span>}><p className="m-0">{vm.basis}</p></MonitoringHelp> : <p className={styles.intro}>{vm.basis}</p>}
 
         {vm.notice ? (
           <p className={adminAccountsPageStyles.notice} role="status">
@@ -74,6 +74,7 @@ export function AdminAiCostsPage({ title = 'AI 비용', children, onExpired, com
             {vm.sync.busy ? '가져오는 중…' : '사용량·비용 가져오기'}
           </button>}
         </div>
+        {monitoring && vm.phase === 'ready' && vm.applicationPeriod && <p className="m-0 text-xs leading-5 text-ink-muted">조회된 기간: {vm.applicationPeriod}</p>}
         {form.error ? <p className={styles.formError} role="alert">{form.error}</p> : null}
         {!isExample && vm.phase === 'ready' && !vm.sync.configured && <p className="m-0 text-sm leading-6 text-ink-muted">OpenAI 사용량과 비용을 새로 가져오는 설정이 없습니다. 이전에 가져온 기록이 있다면 아래에서 확인할 수 있습니다.</p>}
 
@@ -122,7 +123,6 @@ function CostSections({ vm, compact, standalone }: { vm: ViewModel; compact: boo
   const application = <>
     {compact ? <MonitoringHelp label="앱 사용량" title={<h3 className={headingClass}>{vm.applicationTitle}</h3>}><p className="m-0">앱이 직접 기록한 호출과 토큰으로 계산한 추정치입니다. Core 밖 호출의 사용자·기능은 이 내역에 자동 연결되지 않아요.</p></MonitoringHelp> : <h2 className={headingClass}>{vm.applicationTitle}</h2>}
     {!compact && <p className={styles.sectionNote}>앱에 기록된 호출만 기능·모델·회원별로 나눠요. Core 밖 호출의 사용자·기능은 이 내역에 자동 연결되지 않아요.</p>}
-    {compact && vm.applicationPeriod && <p className="m-0 text-xs leading-5 text-ink-muted">조회된 기간: {vm.applicationPeriod}</p>}
     <CostStats label="앱 사용량 요약" rows={vm.applicationStats} compact={compact} />
   </>
   return (

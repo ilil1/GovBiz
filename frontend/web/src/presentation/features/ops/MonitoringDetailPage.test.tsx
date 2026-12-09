@@ -85,7 +85,7 @@ describe('실사용 모니터링 상세 페이지', () => {
       expect(within(manager).getByText('종료 / 진행 중').closest('dt')?.parentElement?.textContent).toContain('미기록')
       expect(within(manager).queryByText('요청 오류 (4xx)')).toBeNull()
       expect(within(assistant).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('미기록')
-      expect(within(document).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('이상')
+      expect(within(document).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('실행 오류 미확인')
       expect(await screen.findByRole('region', { name: '추적 연결 현황' })).toBeTruthy()
     }
     if (section === 'models') {
@@ -158,7 +158,7 @@ describe('실사용 모니터링 상세 페이지', () => {
     await waitFor(() => expect(within(summary).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('조회 불가'))
     succeed = true
     fireEvent.click(screen.getByRole('button', { name: '집계 조회' }))
-    await waitFor(() => expect(within(screen.getByLabelText('요청 요약')).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('0건 이상'))
+    await waitFor(() => expect(within(screen.getByLabelText('요청 요약')).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('0건일부 기록 미확인'))
   })
 
   it('문서 생성 완료 조회에 실패해도 요청 수치는 유지하고 재조회할 수 있다', async () => {
@@ -369,12 +369,13 @@ describe('실사용 모니터링 상세 페이지', () => {
     render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
     const summary = await screen.findByLabelText('요청 요약')
     await waitFor(() => expect(within(summary).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('10건'))
+    expect(within(summary).getByText('일부 기록 미확인')).toBeTruthy()
     const search = (await screen.findByRole('heading', { name: '공고 검색' })).closest('article')!
     const manager = screen.getByRole('heading', { name: '관리자 에이전트' }).closest('article')!
     const assistant = screen.getByRole('heading', { name: 'AI 도우미' }).closest('article')!
     expect(within(search).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('6건')
-    expect(within(manager).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('2건 이상')
-    expect(within(assistant).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('2건 이상')
+    expect(within(manager).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('2건 실행 오류 미확인')
+    expect(within(assistant).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('2건 요청 오류 미확인')
     expect(within(search).queryByText('요청 오류 (4xx)')).toBeNull()
     expect(within(search).queryByText('실행 중 발생한 오류')).toBeNull()
   })
@@ -422,7 +423,7 @@ describe('실사용 모니터링 상세 페이지', () => {
       const day = graph.querySelector(`[data-date="${start}"]`)!
       expect(day.querySelector('[data-metric="requests"]')?.getAttribute('data-value')).toBe('3')
       expect(day.querySelector('[data-metric="function-errors"]')?.getAttribute('data-value')).toBe('8')
-      expect(day.querySelector('[data-metric="function-errors"]')?.getAttribute('data-completeness')).toBe('complete')
+      expect(day.querySelector('[data-metric="function-errors"]')?.getAttribute('data-completeness')).toBe('partial')
     })
     const first = graph.querySelector(`[data-date="${start}"]`)!
     const requestHeight = Number.parseFloat((first.querySelector('[data-metric="requests"]') as HTMLElement).style.height)
@@ -436,7 +437,7 @@ describe('실사용 모니터링 상세 페이지', () => {
     expect(third.querySelector('[data-metric="function-errors"]')?.getAttribute('data-value')).toBe('0')
     expect(third.querySelector('[data-metric="function-errors"]')?.getAttribute('data-state')).toBe('recorded')
     const accessibleValues = screen.getByRole('list', { name: '날짜별 요청과 기능 오류 수치' })
-    expect(accessibleValues.textContent).toContain(`${middle} · 요청 미기록 · 기능 오류 2건 이상`)
+    expect(accessibleValues.textContent).toContain(`${middle} · 요청 미기록 · 기능 오류 2건 · 일부 기록 미확인`)
     fireEvent.click(screen.getByText('날짜·기능별 상세 보기'))
     const scrollRegion = screen.getByRole('region', { name: '날짜별 요청 표 가로 스크롤' })
     expect(scrollRegion.tabIndex).toBe(0)
@@ -449,15 +450,15 @@ describe('실사용 모니터링 상세 페이지', () => {
     expect(cell(searchRow, '요청 오류')).toBe('1건')
     expect(cell(searchRow, '서버 오류')).toBe('1건')
     expect(cell(searchRow, '기능 오류')).toBe('7건')
-    expect(cell(findRow(start, '관리자 에이전트'), '기능 오류')).toBe('0건 이상')
+    expect(cell(findRow(start, '관리자 에이전트'), '기능 오류')).toBe('0건 · 실행 오류 미확인')
     const otherFeatureTrace = findRow(start, 'AI 도우미')
     expect(cell(otherFeatureTrace, '기록된 요청')).toBe('미기록')
-    expect(cell(otherFeatureTrace, '기능 오류')).toBe('1건 이상')
+    expect(cell(otherFeatureTrace, '기능 오류')).toBe('1건 · 요청 오류 미확인')
     const traceOnly = findRow(middle, '공고 검색')
     expect(cell(traceOnly, '기록된 요청')).toBe('미기록')
     expect(cell(traceOnly, '요청 오류')).toBe('미기록')
     expect(cell(traceOnly, '서버 오류')).toBe('미기록')
-    expect(cell(traceOnly, '기능 오류')).toBe('2건 이상')
+    expect(cell(traceOnly, '기능 오류')).toBe('2건 · 요청 오류 미확인')
     expect(cell(findRow(end, '공고 검색'), '기능 오류')).toBe('0건')
     const trace = fetch.mock.calls.map(([input]) => new URL(input, 'http://localhost')).findLast((url) => url.pathname.endsWith('/trace-metrics'))!
     expect(trace.searchParams.get('include_daily')).toBe('true')
@@ -486,12 +487,12 @@ describe('실사용 모니터링 상세 페이지', () => {
     const row = within(table).getAllByRole('row').find((item) => item.textContent?.includes('공고 검색'))!
     const unconnectedRow = within(table).getAllByRole('row').find((item) => item.textContent?.includes('관리자 에이전트'))!
     expect(within(row).getByText('조회 중…')).toBeTruthy()
-    expect(within(unconnectedRow).getByText('0건 이상')).toBeTruthy()
+    expect(within(unconnectedRow).getByText('0건 · 실행 오류 미확인')).toBeTruthy()
     await waitFor(() => expect(resolveTrace).toBeTypeOf('function'))
     resolveTrace(new Response('{}', { status: 503 }))
     expect(await within(chart).findByText('실행 오류를 조회하지 못해 기능 오류를 표시할 수 없습니다.')).toBeTruthy()
     expect(within(row).getByText('조회 불가')).toBeTruthy()
-    expect(within(unconnectedRow).getByText('0건 이상')).toBeTruthy()
+    expect(within(unconnectedRow).getByText('0건 · 실행 오류 미확인')).toBeTruthy()
     const errorBar = chart.querySelector('[data-metric="function-errors"]')!
     expect(errorBar.getAttribute('data-state')).toBe('missing')
     expect(errorBar.getAttribute('data-value')).toBeNull()
@@ -525,7 +526,7 @@ describe('실사용 모니터링 상세 페이지', () => {
     expect(errorBar.getAttribute('data-value')).toBeNull()
   })
 
-  it('일부 실행 기능만 수집되면 해당 날짜의 합계를 확인된 건수 이상으로 표시한다', async () => {
+  it('일부 실행 기능만 수집되면 해당 날짜 합계의 미확인 기록을 표시한다', async () => {
     const fetch = vi.fn(async (input: string) => {
       const url = new URL(input, 'http://localhost')
       const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
@@ -547,12 +548,12 @@ describe('실사용 모니터링 상세 페이지', () => {
     const graph = await screen.findByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ })
     await waitFor(() => expect(graph.querySelector('[data-metric="function-errors"][data-value="3"]')?.getAttribute('data-completeness')).toBe('partial'))
     const accessibleValues = screen.getByRole('list', { name: '날짜별 요청과 기능 오류 수치' })
-    expect(accessibleValues.textContent).toContain('기능 오류 3건 이상')
+    expect(accessibleValues.textContent).toContain('기능 오류 3건 · 일부 기록 미확인')
     fireEvent.click(screen.getByText('날짜·기능별 상세 보기'))
     const table = screen.getByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
     const rows = within(table).getAllByRole('row')
     expect(within(rows.find((row) => row.textContent?.includes('공고 검색'))!).getByText('2건')).toBeTruthy()
-    expect(within(rows.find((row) => row.textContent?.includes('공고 근거 답변'))!).getByText('1건 이상')).toBeTruthy()
+    expect(within(rows.find((row) => row.textContent?.includes('공고 근거 답변'))!).getByText('1건 · 실행 오류 미확인')).toBeTruthy()
   })
 
   it('일별 실행 오류 합계가 전체 오류와 다르면 데이터 전체를 사용하지 않는다', async () => {

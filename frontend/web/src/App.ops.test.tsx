@@ -834,7 +834,7 @@ describe('React LLMOps 운영 화면', () => {
     const exampleOverview = screen.getByRole('region', { name: '주요 모니터링 수치' })
     fireEvent.click(within(exampleOverview).getByRole('link', { name: /수집된 모델 실행 오류/ }))
     const modelMetrics = await screen.findByRole('region', { name: '수집된 모델 실행 현황' })
-    expect(await within(modelMetrics).findByText('공고 검색 순위')).toBeTruthy()
+    expect(await within(modelMetrics).findAllByText('공고 검색 순위')).toHaveLength(2)
     expect(within(modelMetrics).getByText(/예시 데이터 · 실제 모델 실행 기록이 아닙니다/)).toBeTruthy()
     expect(screen.getByRole('link', { name: '전체 현황으로 돌아가기' }).getAttribute('href')).toBe('/ops/usage?example=1')
     fireEvent.click(screen.getByRole('link', { name: '전체 현황으로 돌아가기' }))
@@ -865,7 +865,7 @@ describe('React LLMOps 운영 화면', () => {
   it('예시 상세 주소로 바로 열어도 실제 모니터링 API를 호출하지 않는다', async () => {
     open('/ops/usage/models?example=1')
     expect(await screen.findByText('예시 화면을 보고 있습니다')).toBeTruthy()
-    expect(await screen.findByText('공고 검색 순위')).toBeTruthy()
+    expect(await screen.findAllByText('공고 검색 순위')).toHaveLength(2)
     expect(fetchMock.mock.calls.some(([path]) => path.includes('/model-trace-metrics') || path.includes('/ai-costs') || path.includes('/ai-request-metrics'))).toBe(false)
   })
 

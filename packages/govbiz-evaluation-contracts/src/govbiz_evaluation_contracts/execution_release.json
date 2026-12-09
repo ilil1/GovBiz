@@ -36,7 +36,7 @@
     "scope": "fixed-answer-context-only"
   },
   "generation": {
-    "sha256": "4cc18711c6a22da9cb04407e92336198f277c319541892271dc028d80febf14c",
+    "sha256": "1fa9ec5d5a6cfd613284eb091574626944b2f3bbeb1c684bc76cdc6dfa0dff18",
     "files": {
       "evaluation/support-program-evidence/evaluate.py": "552e11a2d5376de1dae848ea45e2fae815c1e9f7d846bb54a2f3be8e93756d44",
       "evaluation/support-program-evidence/official_snapshot.py": "e3163fc4b2c56c36c3a765944b6a68958d6d54d2828980eaa252323a93d152e8",
@@ -47,7 +47,7 @@
       "backend/ai-service/app/support_program_evidence/answer_service.py": "405f5f16555d1d74bf22b465dd9457a4468eae0a3dfb80f5e35d73e77821596a",
       "backend/ai-service/app/support_program_evidence/models.py": "2568ff804849b47fd1529d3301569ff9dd6ac4907f09630207437c3617269d15",
       "backend/ai-service/app/support_program_evidence/errors.py": "1297c9c6e5b964bad22c7badff4697a0703bc7f45b5490b158f0dd0294054b67",
-      "backend/ai-service/app/tracing.py": "8df8e832c2a6f32e4540d9091a9039e6bf569e738cc324b6d21ea612dd21b717",
+      "backend/ai-service/app/tracing.py": "2470a801c5a40dce188569764ecbca1fdc1328a1f39fa56a7f3070cb8b46f7ce",
       "backend/ai-service/app/support_program_llm.py": "cd22d16709e127afcb0d169cc6d467f474cdc4053f8100c13eedaeb4a24fd341",
       "backend/ai-service/app/support_program_identity.py": "aa706697f294fd4846263e73cd281c4a9d660a7939feb7e2e4e3d60fd5393fb1",
       "packages/govbiz-ai-runtime/pyproject.toml": "12ac220a2a1147ff5510d1dae6d1e55e62b9ce165c1d6e5b9c1c349e11b52a50",

@@ -11,7 +11,7 @@ type Result = z.infer<typeof responseSchema>
 export type RequestFeature = Result['features'][number]
 export type RequestLookupStatus = 'loading' | 'error' | 'ready'
 export type TraceErrorSummary = { status: 'loading' } | { status: 'error' } | { status: 'ready'; total: number; complete: boolean; dailyErrors: Array<{ date: string; errors: number }> | null; dailyFeatures: Array<{ date: string; feature: string; errors: number }> | null }
-export const featureErrorHelp = '기능 오류는 기록된 HTTP 요청 오류(4xx)와 서버 오류(5xx), 추적 서버에 수집된 종료 실행의 오류를 합한 건수입니다. 날짜별 실행 오류는 실행을 시작한 UTC 날짜에 집계합니다. 같은 장애가 여러 기록에 포함될 수 있으며 저장 작업의 별도 실패는 포함하지 않습니다. HTTP 기록에는 실행 환경 필터가 적용되지 않고 실행 기록에는 선택한 환경이 적용됩니다. 일부 기록이 없으면 확인된 건수 이상으로 표시합니다.'
+export const featureErrorHelp = '기능 오류는 기록된 HTTP 요청 오류(4xx)와 서버 오류(5xx), 추적 서버에 수집된 종료 실행의 오류를 합한 건수입니다. 날짜별 실행 오류는 실행을 시작한 UTC 날짜에 집계합니다. 같은 장애가 여러 기록에 포함될 수 있으며 저장 작업의 별도 실패는 포함하지 않습니다. HTTP 기록에는 실행 환경 필터가 적용되지 않고 실행 기록에는 선택한 환경이 적용됩니다. 일부 기록이 없으면 확인된 건수와 미확인 범위를 표시합니다.'
 type Daily = z.infer<typeof dailySchema>
 export type RequestMetricsSummary =
   | { status: 'loading' | 'error' | 'empty' }
@@ -54,6 +54,7 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
     accepted: acc.accepted + row.accepted,
     other: acc.other + row.other,
   }), { requests: 0, success: 0, serverErrors: 0, clientErrors: 0, accepted: 0, other: 0 })
+  const missingErrorRecords = !!data && (data.features.length === 0 || data.features.some((row) => !requestToTrace[row.feature]) || (traceErrors.status === 'ready' && !traceErrors.complete))
   useEffect(() => {
     const request = createMonitoringRequest()
     const selectedDate = sharedAsOf ?? asOf
@@ -116,7 +117,7 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
     {(traceMetrics || !!data?.features.length) && <dl className={`grid grid-cols-2 gap-4 border-y border-line py-4 ${(totals?.other ?? 0) > 0 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`} aria-label="요청 요약">
       <SummaryMetric label="기록된 요청" value={error ? '조회 불가' : !data ? '조회 중…' : data.features.length ? `${totals!.requests.toLocaleString('ko-KR')}건` : '미기록'} />
       <SummaryMetric label="정상 응답" value={error ? '조회 불가' : !data ? '조회 중…' : data.features.length ? `${totals!.success.toLocaleString('ko-KR')}건` : '미기록'} />
-      {traceMetrics ? <SummaryMetric label="기능 오류" value={error ? '조회 불가' : !data || traceErrors.status === 'loading' ? '조회 중…' : traceErrors.status === 'error' ? '조회 불가' : `${(totals!.clientErrors + totals!.serverErrors + traceErrors.total).toLocaleString('ko-KR')}건${data.features.length && traceErrors.complete ? '' : ' 이상'}`} attention={!error && !!data && traceErrors.status === 'ready' && totals!.clientErrors + totals!.serverErrors + traceErrors.total > 0} help={featureErrorHelp} /> : <SummaryMetric label="서버 오류 (5xx)" value={`${totals!.serverErrors.toLocaleString('ko-KR')}건`} attention={totals!.serverErrors > 0} />}
+      {traceMetrics ? <SummaryMetric label="기능 오류" value={error ? '조회 불가' : !data || traceErrors.status === 'loading' ? '조회 중…' : traceErrors.status === 'error' ? '조회 불가' : `${(totals!.clientErrors + totals!.serverErrors + traceErrors.total).toLocaleString('ko-KR')}건`} note={!error && data && traceErrors.status === 'ready' && missingErrorRecords ? '일부 기록 미확인' : undefined} attention={!error && !!data && traceErrors.status === 'ready' && totals!.clientErrors + totals!.serverErrors + traceErrors.total > 0} help={featureErrorHelp} /> : <SummaryMetric label="서버 오류 (5xx)" value={`${totals!.serverErrors.toLocaleString('ko-KR')}건`} attention={totals!.serverErrors > 0} />}
       {(totals?.other ?? 0) > 0 && <SummaryMetric label="그 밖의 응답" value={`${totals!.other.toLocaleString('ko-KR')}건`} note="위 항목에 포함되지 않은 응답" />}
     </dl>}
     {(traceMetrics || !!data?.features.length) && <details open={featureOpen} onToggle={(event) => setFeatureOpen(event.currentTarget.open)} className="pt-3">
@@ -183,17 +184,17 @@ function DailyTable({ data, functionErrors }: { data: Daily; functionErrors?: Tr
   const traceByFeatureDay = new Map(traceDays?.map((day) => [`${day.date}:${day.feature}`, day.errors]) ?? [])
   const featureError = (date: string, feature: string, row?: RequestFeature) => {
     const httpErrors = row ? row.clientErrors + row.serverErrors : null
-    if (!requestToTrace[feature]) return httpErrors === null ? '미기록' : `${httpErrors.toLocaleString('ko-KR')}건 이상`
+    if (!requestToTrace[feature]) return httpErrors === null ? '미기록' : `${httpErrors.toLocaleString('ko-KR')}건 · 실행 오류 미확인`
     if (functionErrors?.status === 'loading') return '조회 중…'
     if (functionErrors?.status !== 'ready' || traceDays === null) return '조회 불가'
     const trace = traceByFeatureDay.get(`${date}:${feature}`)
-    if (trace === undefined) return httpErrors === null ? '미기록' : `${httpErrors.toLocaleString('ko-KR')}건 이상`
-    return `${((httpErrors ?? 0) + trace).toLocaleString('ko-KR')}건${row ? '' : ' 이상'}`
+    if (trace === undefined) return httpErrors === null ? '미기록' : `${httpErrors.toLocaleString('ko-KR')}건 · 실행 오류 미확인`
+    return `${((httpErrors ?? 0) + trace).toLocaleString('ko-KR')}건${row ? '' : ' · 요청 오류 미확인'}`
   }
   const orderedDates = dates.toReversed()
   return <>
     <section className="mt-3 min-w-0" aria-label="날짜별 요청 추세">
-      <DailyTrend data={data} showDailyValues={false} serverErrorLabel="서버 오류 (5xx)" functionErrors={functionErrors} />
+      <DailyTrend data={data} showDailyValues={false} serverErrorLabel="서버 오류 (5xx)" functionErrors={functionErrors} incompleteDates={data.days.filter((day) => day.features.some((row) => !requestToTrace[row.feature])).map((day) => day.date)} />
     </section>
     <details className="mt-3">
       <summary className="min-h-10 cursor-pointer content-center text-sm font-semibold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜·기능별 상세 보기</summary>

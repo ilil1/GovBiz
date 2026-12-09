@@ -36,6 +36,10 @@ class ScriptedChatModel(BaseChatModel):
     structured_schemas: list[str] = Field(default_factory=list)
 
     @property
+    def model_name(self) -> str:
+        return "ScriptedChatModel"
+
+    @property
     def _llm_type(self) -> str:
         return "scripted"
 

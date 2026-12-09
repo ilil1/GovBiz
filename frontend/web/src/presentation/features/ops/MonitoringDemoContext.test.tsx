@@ -213,7 +213,9 @@ describe('실사용 화면의 예시 모드', () => {
     expect(within(comparison).getByText('실제 비용(OpenAI)')).toBeTruthy()
     expect(within(comparison).getByText('$0.193000')).toBeTruthy()
     expect(screen.getByText(/최종 청구액이 아닐 수 있습니다/)).toBeTruthy()
-    const appliedPeriod = screen.getByText(/조회된 기간:/).textContent
+    const period = screen.getByText(/조회된 기간:/)
+    expect(screen.getByRole('form', { name: '기간' }).parentElement?.nextElementSibling).toBe(period)
+    const appliedPeriod = period.textContent
     fireEvent.change(screen.getByLabelText('시작일'), { target: { value: '2020-01-01' } })
     expect(screen.getByText(/조회된 기간:/).textContent).toBe(appliedPeriod)
     expect(fetch).not.toHaveBeenCalled()
