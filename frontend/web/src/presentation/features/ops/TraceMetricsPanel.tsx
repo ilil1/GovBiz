@@ -111,14 +111,16 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
       {!hasTraceResults && <div className="rounded-xl border border-dashed border-line bg-surface-muted p-4"><p className="m-0 text-sm font-bold text-ink">선택한 기간과 환경에 기록된 실행이 없습니다.</p><p className="mt-1 mb-0 text-sm leading-6 text-ink-muted">기간을 늘리거나 실행 환경을 ‘전체 환경’으로 바꿔 확인해 보세요. 기록이 없으면 오류 비율과 걸린 시간을 계산할 수 없습니다.</p></div>}
       {!embedded && hasTraceResults && <p className="m-0 text-xs leading-5 text-ink-muted">시간은 측정된 실행만 사용하며 미기록은 0초로 계산하지 않습니다.</p>}
     </>}
-    {(requestFeatures.length > 0 || (hasTraceResults && unpairedTraces.length > 0)) && <div className={`divide-y divide-line ${embedded ? 'border-b' : 'border-y'} border-line`}>
+    {(requestFeatures.length > 0 || (hasTraceResults && unpairedTraces.length > 0)) && <div className={`divide-y divide-line ${embedded ? '' : 'border-y'} border-line`}>
       {requestFeatures.map((row) => {
         const item = data?.results.find((result) => result.name === requestToTrace[row.feature])
         return <article key={row.feature} className="min-w-0 py-4">
           <h3 className="m-0 text-base font-bold text-ink">{requestLabels[row.feature] ?? row.feature}</h3>
           <p className="mt-1 mb-0 text-sm text-ink-muted">기록된 요청 <strong className="font-bold text-ink tabular-nums">{row.total.toLocaleString('ko-KR')}건</strong>{item && <> · 기록된 실행 <strong className="font-bold text-ink tabular-nums">{item.observed.toLocaleString('ko-KR')}건</strong></>}</p>
-          <RequestFeatureDetails row={row} />
-          {item && <TraceFeatureDetails item={item} />}
+          <RequestFeatureDetails row={row} showTiming={false} showAccepted={false}>
+            {item && <TraceFeatureMetrics item={item} />}
+          </RequestFeatureDetails>
+          {item && <TraceFeatureInfo item={item} />}
         </article>
       })}
       {unpairedTraces.map((item) => <article key={item.name} className="min-w-0 py-4">
@@ -132,7 +134,22 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
 
 function TraceFeatureDetails({ item }: { item: Metrics['results'][number] }) {
   return <>
-    <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4"><div><span className="block text-xs text-ink-muted">종료 / 진행 중</span><strong className="mt-1 block tabular-nums">{item.completed.toLocaleString('ko-KR')}건 / {item.in_progress.toLocaleString('ko-KR')}건</strong></div><div><span className="block text-xs text-ink-muted">종료 중 오류</span><strong className="mt-1 block tabular-nums">{item.errors.toLocaleString('ko-KR')}건{item.completed > 0 && ` (${(item.errors * 100 / item.completed).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%)`}</strong></div><div><span className="block text-xs text-ink-muted">실행 절반이 끝난 시간 (p50)</span><strong className="mt-1 block tabular-nums">{duration(item.p50_seconds)}</strong></div><div><span className="block text-xs text-ink-muted">실행 95%가 끝난 시간 (p95)</span><strong className="mt-1 block tabular-nums">{duration(item.p95_seconds)}</strong></div></div>
+    <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4"><TraceFeatureMetrics item={item} /></dl>
+    <TraceFeatureInfo item={item} />
+  </>
+}
+
+function TraceFeatureMetrics({ item }: { item: Metrics['results'][number] }) {
+  return <>
+    <div className="min-w-0"><dt className="text-xs text-ink-muted">종료 / 진행 중</dt><dd className="mt-1 text-sm font-bold tabular-nums">{item.completed.toLocaleString('ko-KR')}건 / {item.in_progress.toLocaleString('ko-KR')}건</dd></div>
+    <div className="min-w-0"><dt className="text-xs text-ink-muted">실행 중 발생한 오류</dt><dd className="mt-1 text-sm font-bold tabular-nums">{item.errors.toLocaleString('ko-KR')}건{item.completed > 0 && ` (${(item.errors * 100 / item.completed).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%)`}</dd></div>
+    <div className="min-w-0"><dt className="text-xs text-ink-muted">실행 절반이 끝난 시간 (p50)</dt><dd className="mt-1 text-sm font-bold tabular-nums">{duration(item.p50_seconds)}</dd></div>
+    <div className="min-w-0"><dt className="text-xs text-ink-muted">실행 95%가 끝난 시간 (p95)</dt><dd className="mt-1 text-sm font-bold tabular-nums">{duration(item.p95_seconds)}</dd></div>
+  </>
+}
+
+function TraceFeatureInfo({ item }: { item: Metrics['results'][number] }) {
+  return <>
     <details className="text-xs leading-5 text-ink-muted"><summary className="min-h-10 cursor-pointer content-center font-semibold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">측정 정보 더 보기</summary><p className="m-0">주의 {item.warnings.toLocaleString('ko-KR')}건 · 시간 기록 {item.latency_samples.toLocaleString('ko-KR')}건 · 시간 미기록 {item.missing_latency.toLocaleString('ko-KR')}건</p><p className="mt-1 mb-0">실행의 95%가 끝난 시간: {duration(item.p95_seconds)}</p><p className="mt-1 mb-0">시간 기록이 있는 실행만으로 계산하며, 오류 비율은 종료된 실행을 기준으로 합니다.</p></details>
   </>
 }

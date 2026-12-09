@@ -68,7 +68,6 @@ export function ModelTraceMetricsPanel({ onExpired, detailPage = false }: { onEx
   return <section className={styles.card} aria-label="수집된 모델 실행 현황">
     <MonitoringHelp label="모델 실행 현황" title={<h3 className="m-0 text-lg font-bold text-ink">모델 실행 현황</h3>}>검색 순위·근거 답변·도우미에서 수집된 모델 실행을 보여줍니다. 시간 초과는 오류에 포함됩니다.</MonitoringHelp>
     {isExample && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-950">예시 데이터 · 실제 모델 실행 기록이 아닙니다.</p>}
-    <p className="m-0 text-sm leading-6 text-ink-muted">수집된 실행만 포함하므로 전체 모델 호출의 실패율이 아닙니다. 오류에는 응답 처리·형식 검사 실패도 포함될 수 있습니다.</p>
     <details open={filterOpen} onToggle={(event) => setFilterOpen(event.currentTarget.open)}>
       <summary className="min-h-11 cursor-pointer content-center text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">기간과 실행 환경 바꾸기</summary>
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); setRange(days); setSelectedEnvironment(environment); setRevision((value) => value + 1) }}>

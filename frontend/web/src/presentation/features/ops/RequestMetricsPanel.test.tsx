@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { RequestMetricsPanel } from './RequestMetricsPanel'
+import { RequestFeatureDetails, RequestMetricsPanel } from './RequestMetricsPanel'
 import { MonitoringDemoProvider } from './MonitoringDemoContext'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -19,6 +19,16 @@ function mockResult(features: unknown[], status = 200) {
 const row = { feature: 'AI_SEARCH', total: 10, success: 5, accepted: 1, clientErrors: 2, serverErrors: 1, other: 1, latencySamples: 9, p50UpperMs: 1000, p95UpperMs: null }
 
 describe('AI 기능 HTTP 요청 집계', () => {
+  it('지정한 세 기능에서 요청 오류를 숨기고 다른 기능과 서버 오류는 유지한다', () => {
+    const features = ['AI_SEARCH', 'EVIDENCE_QUESTION', 'GOV_AGENT', 'COMBINATION_REVIEW']
+    render(<>{features.map((feature) => <article key={feature} aria-label={feature}><RequestFeatureDetails row={{ ...row, feature, clientErrors: feature === 'EVIDENCE_QUESTION' ? 0 : 2 }} /></article>)}</>)
+    for (const feature of features.slice(0, 3)) {
+      const details = within(screen.getByRole('article', { name: feature }))
+      expect(details.queryByText('요청 오류 (4xx)')).toBeNull()
+      expect(details.getByText('서버 오류 (5xx)').parentElement?.textContent).toContain('1건')
+    }
+    expect(within(screen.getByRole('article', { name: 'COMBINATION_REVIEW' })).getByText('요청 오류 (4xx)').parentElement?.textContent).toContain('2건')
+  })
   it('응답과 접수를 구분하고 지연 구간의 상한 및 오류 비율을 표시한다', async () => {
     const fetch = mockResult([row])
     const report = vi.fn()
@@ -30,7 +40,9 @@ describe('AI 기능 HTTP 요청 집계', () => {
     }
     expect(summary.queryByText('작업 접수')).toBeNull()
     expect(summary.queryByText('요청 오류 (4xx)')).toBeNull()
-    expect(summary.getByText('서버의 정상 응답 · 202 제외')).toBeTruthy()
+    expect(summary.queryByText('서비스가 기록한 응답')).toBeNull()
+    expect(summary.queryByText('서버의 정상 응답 · 202 제외')).toBeNull()
+    expect(summary.queryByText(/기록된 요청의 .*%/)).toBeNull()
     const detail = screen.getByText('기능별 요청과 응답 시간 보기')
     expect(detail.closest('details')?.open).toBe(false)
     fireEvent.click(detail)

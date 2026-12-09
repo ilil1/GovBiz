@@ -42,8 +42,6 @@ it('수집된 모델 실행의 오류와 표본 시간만 기능·모델별로 �
   expect(within(summary).getByText('4건')).toBeTruthy()
   expect(within(summary).getByText('2건')).toBeTruthy()
   expect(within(panel).getByText(/시간 초과 여부 미기록 1건/)).toBeTruthy()
-  expect(within(panel).getByText(/전체 모델 호출의 실패율이 아닙니다/)).toBeTruthy()
-  expect(within(panel).getByText(/응답 처리·형식 검사 실패도 포함될 수 있습니다/)).toBeTruthy()
   const help = within(panel).getByRole('button', { name: '모델 실행 현황 도움말' })
   expect(help.getAttribute('aria-expanded')).toBe('false')
   fireEvent.click(help)

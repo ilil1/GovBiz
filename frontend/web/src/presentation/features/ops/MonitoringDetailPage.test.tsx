@@ -28,6 +28,11 @@ describe('실사용 모니터링 상세 페이지', () => {
       expect(jobs.getByRole('link', { name: '전체 현황으로 돌아가기' }).getAttribute('href')).toBe('/ops/usage?example=1')
       expect(jobs.getByLabelText('조회 기간 (UTC)')).toBeTruthy()
       expect(jobs.getByRole('button', { name: '새로고침' })).toBeTruthy()
+      const header = screen.getByRole('region', { name: '작업 결과' }).firstElementChild as HTMLElement
+      expect(within(header).getByRole('link', { name: '전체 현황으로 돌아가기' })).toBeTruthy()
+      expect(within(header).queryByLabelText('조회 기간 (UTC)')).toBeNull()
+      expect(header.nextElementSibling?.contains(jobs.getByLabelText('조회 기간 (UTC)'))).toBe(true)
+      expect(header.nextElementSibling?.contains(jobs.getByRole('button', { name: '새로고침' }))).toBe(true)
       expect(await screen.findByRole('heading', { name: '신청 문서 만들기' })).toBeTruthy()
       expect(await screen.findByRole('heading', { name: '공고 검색' })).toBeTruthy()
       expect(screen.queryByText('저장 작업 요약')).toBeNull()
@@ -54,6 +59,10 @@ describe('실사용 모니터링 상세 페이지', () => {
       const search = (await within(merged).findByRole('heading', { name: '공고 검색' })).closest('article')!
       expect(search.textContent).toContain('기록된 요청')
       await waitFor(() => expect(search.textContent).toContain('기록된 실행'))
+      const document = (await within(merged).findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
+      expect(within(document).queryByText('접수')).toBeNull()
+      expect(within(document).getByText('정상 응답').parentElement?.textContent).toContain('0건')
+      expect(within(document).getByText('서버 오류 (5xx)')).toBeTruthy()
       expect(await screen.findByRole('region', { name: '추적 연결 현황' })).toBeTruthy()
     }
     if (section === 'models') {
@@ -91,6 +100,10 @@ describe('실사용 모니터링 상세 페이지', () => {
     const features = screen.getByText('기능별 요청과 실행 살펴보기').closest('details')!
     expect(await within(features).findByText('기록된 실행')).toBeTruthy()
     expect(within(features).getByText('2건')).toBeTruthy()
+    const feature = within(features).getByRole('heading', { name: '공고 검색' }).closest('article')!
+    expect(within(feature).getByText('실행 중 발생한 오류')).toBeTruthy()
+    expect(within(feature).queryByText('정상 응답')).toBeNull()
+    expect(within(feature).queryByText('서버 오류 (5xx)')).toBeNull()
     expect(screen.getByText(/요청 현황을 불러오지 못했습니다/)).toBeTruthy()
   })
 
@@ -106,7 +119,7 @@ describe('실사용 모니터링 상세 페이지', () => {
       }))
       if (url.pathname.endsWith('/ai-request-metrics')) return new Response(JSON.stringify({
         from: url.searchParams.get('from'), to: url.searchParams.get('to'), scope: 'core-http-requests',
-        features: requests.map((feature, index) => ({ feature, total: 10 + index, success: 10 + index, accepted: 0, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 10 + index, p50UpperMs: 1000, p95UpperMs: 2000 })),
+        features: requests.map((feature, index) => ({ feature, total: 10 + index, success: 10 + index - (index === 0 ? 1 : 0), accepted: 0, clientErrors: 0, serverErrors: 0, other: index === 0 ? 1 : 0, latencySamples: 10 + index, p50UpperMs: 1000, p95UpperMs: 2000 })),
       }))
       return new Response('{}', { status: 503 })
     })
@@ -123,6 +136,29 @@ describe('실사용 모니터링 상세 페이지', () => {
     }
     for (const name of ['관리자 에이전트', 'UNKNOWN_FEATURE']) {
       expect(await within(features).findByRole('heading', { name })).toBeTruthy()
+    }
+    const search = within(features).getByRole('heading', { name: '공고 검색' }).closest('article')!
+    expect(within(search).queryByText('서버 오류 비율')).toBeNull()
+    expect(within(search).queryByText('절반의 요청')).toBeNull()
+    expect(within(search).queryByText('대부분의 요청')).toBeNull()
+    expect(within(search).queryByText(/50%, 95% 구간 상한 근삿값/)).toBeNull()
+    expect(within(search).getByText('서버 오류 (5xx)')).toBeTruthy()
+    expect(within(search).getByText('실행 절반이 끝난 시간 (p50)')).toBeTruthy()
+    const metricLabels = ['정상 응답', '서버 오류 (5xx)', '종료 / 진행 중', '실행 중 발생한 오류', '실행 절반이 끝난 시간 (p50)', '실행 95%가 끝난 시간 (p95)']
+    const metricGrid = within(search).getByText(metricLabels[0]).closest('.grid')!
+    expect(metricGrid.className).toMatch(/(?:lg|xl):grid-cols-6/)
+    for (const label of metricLabels) expect(within(search).getByText(label).closest('.grid')).toBe(metricGrid)
+    expect(within(search).queryByText('종료 중 오류')).toBeNull()
+    expect(within(search).queryByText('접수')).toBeNull()
+    expect(within(search).queryByText('요청 오류 (4xx)')).toBeNull()
+    expect(within(search).getByText('그 밖의 응답 1건')).toBeTruthy()
+    for (const name of ['AI 도우미', '중복 지원 검토']) {
+      const feature = within(features).getByRole('heading', { name }).closest('article')!
+      const grid = within(feature).getByText('정상 응답').closest('.grid')!
+      expect(within(feature).getByText('요청 오류 (4xx)').closest('.grid')).toBe(grid)
+      expect(within(feature).getByText('실행 중 발생한 오류').closest('.grid')).toBe(grid)
+      expect(grid.children).toHaveLength(7)
+      expect(within(feature).queryByText('접수')).toBeNull()
     }
     const today = new Date().toISOString().slice(0, 10)
     fireEvent.change(screen.getByLabelText('시작일 (UTC)'), { target: { value: today } })
@@ -257,6 +293,9 @@ describe('실사용 모니터링 상세 페이지', () => {
     const feature = (await within(features).findByRole('heading', { name: '공고 검색' })).closest('article')!
     expect(feature.textContent).toMatch(/기록된 요청\s*5건/)
     expect(await within(features).findByText(/실행 기록을/)).toBeTruthy()
+    expect(within(feature).getByText('정상 응답')).toBeTruthy()
+    expect(within(feature).getByText('서버 오류 (5xx)')).toBeTruthy()
+    expect(within(feature).queryByText('실행 중 발생한 오류')).toBeNull()
   })
 
   it('작업 상세의 기간과 새로고침을 적용한다', async () => {
@@ -305,7 +344,16 @@ describe('실사용 모니터링 상세 페이지', () => {
   it('서버 오류 전용 화면에는 추적 집계를 표시하지 않는다', async () => {
     vi.stubGlobal('fetch', vi.fn())
     render(<MemoryRouter initialEntries={['/ops/usage/requests?view=server-errors']}><MonitoringDemoProvider enabled><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MonitoringDemoProvider></MemoryRouter>)
-    expect(await screen.findByRole('region', { name: '서버 오류 응답' })).toBeTruthy()
+    const panel = within(await screen.findByRole('region', { name: '서버 오류 응답' }))
+    const period = panel.getByLabelText('조회 기간 (UTC)')
+    expect(period).toHaveProperty('value', '7')
+    expect(panel.getByRole('button', { name: '새로고침' })).toBeTruthy()
+    fireEvent.change(period, { target: { value: '1' } })
+    expect(period).toHaveProperty('value', '1')
+    const today = new Date().toISOString().slice(0, 10)
+    await panel.findByText(new RegExp(`${today} ~ ${today} UTC`))
+    fireEvent.click(panel.getByRole('button', { name: '새로고침' }))
+    await panel.findByText(new RegExp(`${today} ~ ${today} UTC`))
     expect(screen.queryByRole('region', { name: '추적된 실행 집계' })).toBeNull()
     expect(screen.queryByRole('region', { name: '추적 연결 현황' })).toBeNull()
   })

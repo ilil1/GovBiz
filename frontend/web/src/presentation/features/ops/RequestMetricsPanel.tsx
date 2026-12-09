@@ -111,9 +111,9 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
     {error ? <div className="rounded-xl border border-[#f0c7cb] bg-danger-soft p-4 text-sm text-danger" role="alert"><p className="m-0">{error}</p><button className="mt-2 min-h-10 font-bold underline focus-visible:outline-2 focus-visible:outline-danger" type="button" onClick={() => setAsOf(new Date())}>다시 조회</button></div> : !data ? <p className="text-sm text-ink-muted" role="status">요청 현황을 불러오고 있습니다.</p> : <>
       {!data.features.length ? <div className="rounded-xl border border-dashed border-[#bed4c4] bg-[#f6faf7] p-5"><p className="m-0 text-sm font-bold text-ink">이 기간에 저장된 요청 기록이 없습니다.</p><p className="mt-1 mb-0 text-sm leading-6 text-ink-muted">AI 기능을 사용한 요청이 없었거나 기록되지 않았을 수 있어요. 다른 기간도 확인해 보세요.</p></div> : <>
         <dl className={`grid grid-cols-2 gap-4 border-y border-line py-4 ${totals!.other > 0 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`} aria-label="요청 요약">
-          <SummaryMetric label="기록된 요청" value={`${totals!.requests.toLocaleString('ko-KR')}건`} note="서비스가 기록한 응답" />
-          <SummaryMetric label="정상 응답" value={`${totals!.success.toLocaleString('ko-KR')}건`} note="서버의 정상 응답 · 202 제외" />
-          <SummaryMetric label="서버 오류 (5xx)" value={`${totals!.serverErrors.toLocaleString('ko-KR')}건`} note={totals!.requests ? `기록된 요청의 ${(totals!.serverErrors * 100 / totals!.requests).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%` : '분모가 없어 비율을 계산할 수 없습니다'} attention={totals!.serverErrors > 0} />
+          <SummaryMetric label="기록된 요청" value={`${totals!.requests.toLocaleString('ko-KR')}건`} />
+          <SummaryMetric label="정상 응답" value={`${totals!.success.toLocaleString('ko-KR')}건`} />
+          <SummaryMetric label="서버 오류 (5xx)" value={`${totals!.serverErrors.toLocaleString('ko-KR')}건`} attention={totals!.serverErrors > 0} />
           {totals!.other > 0 && <SummaryMetric label="그 밖의 응답" value={`${totals!.other.toLocaleString('ko-KR')}건`} note="위 항목에 포함되지 않은 응답" />}
         </dl>
       </>}
@@ -135,15 +135,17 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
   </section>
 }
 
-export function RequestFeatureDetails({ row }: { row: RequestFeature }) {
+export function RequestFeatureDetails({ row, showTiming = true, showAccepted = true, children }: { row: RequestFeature; showTiming?: boolean; showAccepted?: boolean; children?: ReactNode }) {
+  const showClientErrors = !['AI_SEARCH', 'EVIDENCE_QUESTION', 'GOV_AGENT'].includes(row.feature)
   return <>
-            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+            <dl className={`mt-3 grid grid-cols-2 gap-x-4 gap-y-3 ${children ? 'sm:grid-cols-3 xl:grid-cols-6' : showAccepted ? (showClientErrors ? 'sm:grid-cols-4' : 'sm:grid-cols-3') : (showClientErrors ? 'sm:grid-cols-3' : '')}`}>
               <Metric label="정상 응답" value={`${row.success.toLocaleString('ko-KR')}건`} />
-              <Metric label="접수" value={`${row.accepted.toLocaleString('ko-KR')}건`} />
-              <Metric label="요청 오류 (4xx)" value={`${row.clientErrors.toLocaleString('ko-KR')}건`} />
+              {showAccepted && <Metric label="접수" value={`${row.accepted.toLocaleString('ko-KR')}건`} />}
+              {showClientErrors && <Metric label="요청 오류 (4xx)" value={`${row.clientErrors.toLocaleString('ko-KR')}건`} />}
               <Metric label="서버 오류 (5xx)" value={`${row.serverErrors.toLocaleString('ko-KR')}건`} attention={row.serverErrors > 0} />
+              {children}
             </dl>
-            <div className="mt-4 rounded-xl bg-surface-muted p-3">
+            {showTiming ? <div className="mt-4 rounded-xl bg-surface-muted p-3">
               <div className="grid gap-3 text-sm leading-6 sm:grid-cols-3">
                 <p className="m-0 text-ink-muted">서버 오류 비율 <strong className={`block text-lg tabular-nums ${row.serverErrors > 0 ? 'text-danger' : 'text-ink'}`}>{row.total ? `전체 기록 중 ${(row.serverErrors * 100 / row.total).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%` : '오류 비율 미측정'}</strong></p>
                 <p className="m-0 text-ink-muted">절반의 요청 <strong className="block text-lg tabular-nums text-ink">{duration(row.p50UpperMs, row.latencySamples)}</strong></p>
@@ -151,12 +153,12 @@ export function RequestFeatureDetails({ row }: { row: RequestFeature }) {
               </div>
               <p className="mt-2 mb-0 text-xs leading-5 text-ink-muted">시간 기록 {row.latencySamples.toLocaleString('ko-KR')}건 · 50%, 95% 구간 상한 근삿값</p>
               {row.other > 0 && <p className="mt-1 mb-0 text-xs text-ink-muted">그 밖의 응답 {row.other.toLocaleString('ko-KR')}건</p>}
-            </div>
+            </div> : row.other > 0 && <p className="mt-2 mb-0 text-xs text-ink-muted">그 밖의 응답 {row.other.toLocaleString('ko-KR')}건</p>}
   </>
 }
 
-function SummaryMetric({ label, value, note, attention = false }: { label: string; value: string; note: string; attention?: boolean }) {
-  return <div className="min-w-0"><dt className="text-xs font-semibold text-ink-muted">{label}</dt><dd className={`mt-1 text-2xl font-bold tabular-nums tracking-tight ${attention ? 'text-danger' : 'text-ink'}`}>{value}</dd><dd className="mt-1 text-xs leading-5 text-ink-muted">{note}</dd></div>
+function SummaryMetric({ label, value, note, attention = false }: { label: string; value: string; note?: string; attention?: boolean }) {
+  return <div className="min-w-0"><dt className="text-xs font-semibold text-ink-muted">{label}</dt><dd className={`mt-1 text-2xl font-bold tabular-nums tracking-tight ${attention ? 'text-danger' : 'text-ink'}`}>{value}</dd>{note && <dd className="mt-1 text-xs leading-5 text-ink-muted">{note}</dd>}</div>
 }
 
 function Metric({ label, value, attention = false }: { label: string; value: string; attention?: boolean }) {

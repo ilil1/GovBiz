@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { z } from 'zod'
 
@@ -10,7 +10,7 @@ import { dailySchema, labels, responseSchema } from './requestMetricSchemas'
 type Summary = z.infer<typeof responseSchema>
 type Daily = z.infer<typeof dailySchema>
 
-export function ServerErrorPanel({ onExpired, days, asOf, revision }: { onExpired: () => void; days: string; asOf: Date; revision: number }) {
+export function ServerErrorPanel({ onExpired, days, asOf, revision, headerActions }: { onExpired: () => void; days: string; asOf: Date; revision: number; headerActions?: ReactNode }) {
   const { isExample, monitoringFetch } = useMonitoringDemo()
   const [summary, setSummary] = useState<Summary | null>(null)
   const [daily, setDaily] = useState<Daily | null>(null)
@@ -69,6 +69,7 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision }: { onExpire
 
   return <section className={`${styles.card} min-w-0`} aria-label="서버 오류 응답">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="m-0 text-lg font-bold text-ink">서버 오류 응답</h2>{isExample && <p className="mt-2 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}</div><Link className={styles.secondaryButton} to={`/ops/usage/requests${isExample ? '?example=1' : ''}`}>전체 요청 통계 보기</Link></div>
+    {headerActions}
     <p className="m-0 text-xs leading-5 text-ink-muted">{from} ~ {to} UTC · Core에 기록된 HTTP 5xx 응답 기준입니다. 기록되지 않은 요청이 있을 수 있습니다.</p>
     {summaryError ? <p role="alert" className="text-sm text-danger">{summaryError} <button type="button" className="min-h-10 font-bold underline" onClick={() => setSummaryRetry((value) => value + 1)}>서버 오류 다시 조회</button></p>
       : !summary ? <p role="status" className="text-sm text-ink-muted">서버 오류를 불러오고 있습니다.</p>

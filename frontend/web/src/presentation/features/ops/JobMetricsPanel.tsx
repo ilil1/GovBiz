@@ -37,7 +37,7 @@ const labels: Record<Result['features'][number]['feature'], string> = {
 const duration = (ms: number | null) => ms === null ? '기록 없음' : `${(ms / 1000).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}초`
 
 /** 접수 응답과 실제 작업 결과를 구분해 보여줍니다. */
-export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false, sharedDays, sharedAsOf, sharedRevision, headerActions }: { onExpired: () => void; onSummaryChange?: (summary: JobMetricsSummary) => void; detailPage?: boolean; sharedDays?: string; sharedAsOf?: Date; sharedRevision?: number; headerActions?: ReactNode }) {
+export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false, sharedDays, sharedAsOf, sharedRevision, headerActions, filterActions }: { onExpired: () => void; onSummaryChange?: (summary: JobMetricsSummary) => void; detailPage?: boolean; sharedDays?: string; sharedAsOf?: Date; sharedRevision?: number; headerActions?: ReactNode; filterActions?: ReactNode }) {
   const { isExample, monitoringFetch } = useMonitoringDemo()
   const [detailOpen, setDetailOpen] = useState(detailPage)
   const [localDays, setDays] = useState('7')
@@ -81,6 +81,7 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
       {headerActions}
       {sharedDays === undefined && <label className="grid gap-1 text-xs font-semibold text-ink-muted">접수 기간 (UTC)<select value={days} onChange={(event) => setDays(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary"><option value="1">오늘</option><option value="7">최근 7일</option><option value="30">최근 30일</option></select></label>}
     </div>
+    {filterActions}
     <p className="m-0 text-xs leading-5 text-ink-muted">{from} ~ {to} UTC 기준입니다.</p>
     {error ? <div className="rounded-xl bg-danger-soft p-4 text-sm text-danger" role="alert">저장 작업: {error} <button type="button" className="min-h-10 font-bold underline focus-visible:outline-2 focus-visible:outline-danger" onClick={() => setRevision((value) => value + 1)}>저장 작업 다시 조회</button></div>
       : !data && <p role="status" className="text-sm text-ink-muted">저장 작업을 불러오고 있습니다.</p>}
