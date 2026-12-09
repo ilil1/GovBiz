@@ -103,10 +103,29 @@ describe('AI 기능 HTTP 요청 집계', () => {
     await screen.findByText('기록된 요청 10건')
     expect(fetch.mock.calls.some(([path]) => path.includes('/daily?'))).toBe(false)
     fireEvent.click(screen.getByText('날짜별 요청 기록 보기'))
-    const table = await screen.findByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
-    const chart = screen.getByRole('region', { name: '날짜별 요청 추세' })
+    const chart = await screen.findByRole('region', { name: '날짜별 요청 추세' })
+    const graph = within(chart).getByRole('img', { name: /날짜별 요청과 서버 오류 막대 그래프/ })
+    expect(graph.querySelectorAll('[data-state="missing"]')).toHaveLength(7)
+    fireEvent.click(screen.getByText('날짜·기능별 상세 보기'))
+    const table = screen.getByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
     expect(within(table).getAllByText('기록 없음')).toHaveLength(7)
-    expect(within(chart).getAllByText('기록 없음')).toHaveLength(7)
+  })
+  it('기록된 0건과 기록이 없는 날짜를 그래프에서 구분한다', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      const query = new URL(path, 'https://govbiz.test').searchParams
+      const meta = { from: query.get('from'), to: query.get('to'), scope: 'core-http-requests' }
+      const zero = { ...row, total: 0, success: 0, accepted: 0, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 0, p50UpperMs: null }
+      return new Response(JSON.stringify(path.includes('/daily?') ? { ...meta, days: [{ date: meta.to, features: [zero] }] } : { ...meta, features: [row] }))
+    }))
+    render(<RequestMetricsPanel onExpired={vi.fn()} />)
+    fireEvent.click(screen.getByText('날짜별 요청 기록 보기'))
+    const chart = await screen.findByRole('region', { name: '날짜별 요청 추세' })
+    const graph = within(chart).getByRole('img', { name: /날짜별 요청과 서버 오류 막대 그래프/ })
+    expect(graph.querySelectorAll('[data-state="missing"]')).toHaveLength(6)
+    expect(graph.querySelectorAll('[data-state="recorded"]')).toHaveLength(1)
+    expect(within(chart).queryByText('날짜별 수치 보기')).toBeNull()
+    expect(graph.querySelector('[data-state="recorded"]')?.getAttribute('title')).toMatch(/요청 0건 · 서버 오류 0건/)
+    expect(graph.getAttribute('aria-label')).toContain('날짜·기능별 상세 보기')
   })
   it('날짜별 기능과 오류 및 상한을 보여준다', async () => {
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
@@ -117,15 +136,21 @@ describe('AI 기능 HTTP 요청 집계', () => {
     }))
     render(<RequestMetricsPanel onExpired={vi.fn()} />)
     fireEvent.click(screen.getByText('날짜별 요청 기록 보기'))
-    const table = await screen.findByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
+    const chart = await screen.findByRole('region', { name: '날짜별 요청 추세' })
+    const graph = within(chart).getByRole('img', { name: /날짜별 요청과 서버 오류 막대 그래프/ })
+    expect(graph.querySelectorAll('[data-state="missing"]')).toHaveLength(6)
+    expect(graph.querySelectorAll('[data-state="recorded"]')).toHaveLength(1)
+    expect(graph.querySelectorAll('time')).toHaveLength(7)
+    expect(graph.outerHTML).not.toContain('overflow-x-auto')
+    expect(within(chart).queryByText('날짜별 수치 보기')).toBeNull()
+    expect(graph.querySelector('[data-state="recorded"]')?.getAttribute('title')).toMatch(/요청 15건 · 서버 오류 2건/)
+    fireEvent.click(screen.getByText('날짜·기능별 상세 보기'))
+    const table = screen.getByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
     expect(within(table).getByText('10건')).toBeTruthy()
     expect(within(table).getByRole('columnheader', { name: '정상 응답' })).toBeTruthy()
     const searchRow = within(table).getByText('공고 검색').closest('tr')!
     expect(within(searchRow).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['공고 검색', '10건', '5건', '1건', '2건', '1건', '1건', '120초 초과'])
     expect(within(table).getAllByText('기록 없음')).toHaveLength(6)
-    const chart = screen.getByRole('region', { name: '날짜별 요청 추세' })
-    expect(chart.textContent).toContain('요청 15건 · 서버 오류 2건')
-    expect(within(chart).getAllByText('기록 없음')).toHaveLength(6)
   })
   it('날짜별 조회가 실패해도 기간 합계는 계속 보여준다', async () => {
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {

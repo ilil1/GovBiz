@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 import { MonitoringHelp } from './MonitoringHelp'
+import { DailyTrend } from './DailyTrend'
 import { useMonitoringDemo } from './MonitoringDemoContext'
 import { createMonitoringRequest, MonitoringResponseError, monitoringFailureMessage, requireMonitoringResponse } from './monitoringRequest'
 import { dailySchema, labels, responseSchema } from './requestMetricSchemas'
 
 type Result = z.infer<typeof responseSchema>
+export type RequestFeature = Result['features'][number]
 type Daily = z.infer<typeof dailySchema>
 export type RequestMetricsSummary =
   | { status: 'loading' | 'error' | 'empty' }
@@ -16,7 +18,7 @@ function duration(value: number | null, samples: number): string {
   return value === null ? '120초 초과' : `${(value / 1000).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초 이하`
 }
 
-export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = false, sharedDays, sharedAsOf, sharedRevision }: { onExpired: () => void; onSummaryChange?: (summary: RequestMetricsSummary) => void; detailPage?: boolean; sharedDays?: string; sharedAsOf?: Date; sharedRevision?: number }) {
+export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = false, sharedDays, sharedAsOf, sharedRevision, headerActions, traceMetrics }: { onExpired: () => void; onSummaryChange?: (summary: RequestMetricsSummary) => void; detailPage?: boolean; sharedDays?: string; sharedAsOf?: Date; sharedRevision?: number; headerActions?: ReactNode; traceMetrics?: (features: RequestFeature[]) => ReactNode }) {
   const { isExample, monitoringFetch } = useMonitoringDemo()
   const [days, setDays] = useState('7')
   const [localRange, setRange] = useState('7')
@@ -89,15 +91,14 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
         </MonitoringHelp>
         {isExample && <p className="mt-2 mb-0 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}
       </div>
-      {sharedDays === undefined && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); setRange(days); setAsOf(new Date()) }}>
+      {headerActions ?? (sharedDays === undefined && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); setRange(days); setAsOf(new Date()) }}>
         <label className="grid gap-1 text-xs font-semibold text-ink-muted">확인 기간<select value={days} onChange={(event) => setDays(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary">
           <option value="1">오늘 (UTC)</option><option value="7">최근 7일 (UTC)</option><option value="30">최근 30일 (UTC)</option>
         </select></label>
         <button className={styles.secondaryButton}>요청 현황 보기</button>
-      </form>}
+      </form>)}
     </div>
     {error ? <div className="rounded-xl border border-[#f0c7cb] bg-danger-soft p-4 text-sm text-danger" role="alert"><p className="m-0">{error}</p><button className="mt-2 min-h-10 font-bold underline focus-visible:outline-2 focus-visible:outline-danger" type="button" onClick={() => setAsOf(new Date())}>다시 조회</button></div> : !data ? <p className="text-sm text-ink-muted" role="status">요청 현황을 불러오고 있습니다.</p> : <>
-      <p className="m-0 text-xs leading-5 text-ink-muted">{data.from} ~ {data.to} (UTC) · 저장된 요청 기준입니다. 일부 요청은 빠지거나 평가 요청이 포함될 수 있습니다.</p>
       {!data.features.length ? <div className="rounded-xl border border-dashed border-[#bed4c4] bg-[#f6faf7] p-5"><p className="m-0 text-sm font-bold text-ink">이 기간에 저장된 요청 기록이 없습니다.</p><p className="mt-1 mb-0 text-sm leading-6 text-ink-muted">AI 기능을 사용한 요청이 없었거나 기록되지 않았을 수 있어요. 다른 기간도 확인해 보세요.</p></div> : <>
         <dl className="grid grid-cols-2 gap-4 border-y border-line py-4 lg:grid-cols-5" aria-label="요청 요약">
           <SummaryMetric label="기록된 요청" value={`${totals!.requests.toLocaleString('ko-KR')}건`} note="서비스가 기록한 응답" />
@@ -107,11 +108,27 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
           <SummaryMetric label="서버 오류 (5xx)" value={`${totals!.serverErrors.toLocaleString('ko-KR')}건`} note={totals!.requests ? `기록된 요청의 ${(totals!.serverErrors * 100 / totals!.requests).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%` : '분모가 없어 비율을 계산할 수 없습니다'} attention={totals!.serverErrors > 0} />
           {totals!.other > 0 && <SummaryMetric label="그 밖의 응답" value={`${totals!.other.toLocaleString('ko-KR')}건`} note="위 항목에 포함되지 않은 응답" />}
         </dl>
-        <details open={featureOpen} onToggle={(event) => setFeatureOpen(event.currentTarget.open)} className="pt-3">
-          <summary className="min-h-11 cursor-pointer content-center text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">기능별 요청과 응답 시간 보기</summary>
-          <div className="divide-y divide-line border-t border-line">
+      </>}
+    </>}
+    {(traceMetrics || !!data?.features.length) && <details open={featureOpen} onToggle={(event) => setFeatureOpen(event.currentTarget.open)} className="pt-3">
+          <summary className="min-h-11 cursor-pointer content-center text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">{traceMetrics ? '기능별 요청과 실행 살펴보기' : '기능별 요청과 응답 시간 보기'}</summary>
+          {!traceMetrics && !!data?.features.length && <div className="divide-y divide-line border-t border-line">
           {data.features.map((row) => <article key={row.feature} className="min-w-0 py-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="m-0 text-base font-bold text-ink">{labels[row.feature] ?? row.feature}</h3><p className="m-0 text-sm text-ink-muted">기록된 요청 {row.total.toLocaleString('ko-KR')}건</p></div>
+            <RequestFeatureDetails row={row} />
+          </article>)}
+          </div>}
+          {traceMetrics?.(data?.features ?? [])}
+        </details>}
+    <details open={dailyOpen} className="border-t border-line pt-3" onToggle={(event) => setDailyOpen(event.currentTarget.open)}>
+      <summary className="min-h-10 cursor-pointer content-center text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜별 요청 기록 보기</summary>
+      {dailyError ? <div role="alert" className="mt-3 text-sm text-danger"><p>{dailyError}</p><button type="button" className="min-h-10 font-bold underline" onClick={() => setDailyRevision((value) => value + 1)}>날짜별 기록 다시 조회</button></div> : !daily ? <p role="status" className="mt-3 text-sm">날짜별 기록을 불러오고 있습니다.</p> : <DailyTable data={daily} />}
+    </details>
+  </section>
+}
+
+export function RequestFeatureDetails({ row }: { row: RequestFeature }) {
+  return <>
             <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
               <Metric label="정상 응답" value={`${row.success.toLocaleString('ko-KR')}건`} />
               <Metric label="접수" value={`${row.accepted.toLocaleString('ko-KR')}건`} />
@@ -127,16 +144,7 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
               <p className="mt-2 mb-0 text-xs leading-5 text-ink-muted">시간 기록 {row.latencySamples.toLocaleString('ko-KR')}건 · 50%, 95% 구간 상한 근삿값</p>
               {row.other > 0 && <p className="mt-1 mb-0 text-xs text-ink-muted">그 밖의 응답 {row.other.toLocaleString('ko-KR')}건</p>}
             </div>
-          </article>)}
-          </div>
-        </details>
-      </>}
-    </>}
-    <details open={dailyOpen} className="border-t border-line pt-3" onToggle={(event) => setDailyOpen(event.currentTarget.open)}>
-      <summary className="min-h-10 cursor-pointer content-center text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜별 요청 기록 보기</summary>
-      {dailyError ? <div role="alert" className="mt-3 text-sm text-danger"><p>{dailyError}</p><button type="button" className="min-h-10 font-bold underline" onClick={() => setDailyRevision((value) => value + 1)}>날짜별 기록 다시 조회</button></div> : !daily ? <p role="status" className="mt-3 text-sm">날짜별 기록을 불러오고 있습니다.</p> : <DailyTable data={daily} />}
-    </details>
-  </section>
+  </>
 }
 
 function SummaryMetric({ label, value, note, attention = false }: { label: string; value: string; note: string; attention?: boolean }) {
@@ -151,26 +159,13 @@ function DailyTable({ data }: { data: Daily }) {
   const dates: string[] = []
   for (let day = Date.parse(`${data.from}T00:00:00Z`); day <= Date.parse(`${data.to}T00:00:00Z`); day += 86_400_000) dates.push(new Date(day).toISOString().slice(0, 10))
   const byDay = new Map(data.days.map((day) => [day.date, day.features]))
-  const dailyTotals = new Map(data.days.map((day) => [day.date, day.features.reduce((total, row) => ({ requests: total.requests + row.total, errors: total.errors + row.serverErrors }), { requests: 0, errors: 0 })]))
-  const largest = Math.max(1, ...Array.from(dailyTotals.values(), (total) => total.requests))
   const orderedDates = dates.toReversed()
   return <>
-    <section className="mt-3 rounded-xl border border-line bg-surface-muted p-4" aria-label="날짜별 요청 추세">
-      <h3 className="m-0 text-sm font-bold text-ink">날짜별 전체 요청과 서버 오류</h3>
-      <p className="mt-1 mb-0 text-xs leading-5 text-ink-muted">전체 요청 막대 안의 빨간 부분은 서버 오류입니다. 막대 길이는 이 기간의 가장 많은 요청 수를 기준으로 합니다.</p>
-      <div className="mt-3 max-h-80 overflow-y-auto focus-visible:outline-2 focus-visible:outline-brand-primary" role="region" aria-label="날짜별 요청 추세 스크롤" tabIndex={0}>
-        <ol className="m-0 grid list-none gap-2 p-0">{orderedDates.map((date) => {
-          const total = dailyTotals.get(date)
-          return <li key={date} className="grid grid-cols-[6.5rem_1fr] items-center gap-x-2 gap-y-1 text-xs sm:grid-cols-[6.5rem_minmax(4rem,1fr)_auto]">
-            <time dateTime={date} className="font-semibold tabular-nums text-ink">{date}</time>
-            {total ? <>
-              <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-white"><div className="flex h-full justify-end rounded-full bg-[#b9d6c1]" style={{ width: `${total.requests / largest * 100}%` }}>{total.requests > 0 && <span className="h-full bg-danger" style={{ width: `${total.errors / total.requests * 100}%` }} />}</div></div>
-              <span className="col-span-2 text-ink-muted sm:col-span-1">요청 <strong className="tabular-nums text-ink">{total.requests.toLocaleString('ko-KR')}건</strong> · 서버 오류 <strong className={`tabular-nums ${total.errors > 0 ? 'text-danger' : 'text-ink'}`}>{total.errors.toLocaleString('ko-KR')}건</strong></span>
-            </> : <span className="text-ink-muted sm:col-span-2">기록 없음</span>}
-          </li>
-        })}</ol>
-      </div>
+    <section className="mt-3 min-w-0" aria-label="날짜별 요청 추세">
+      <DailyTrend data={data} showDailyValues={false} />
     </section>
+    <details className="mt-3">
+      <summary className="min-h-10 cursor-pointer content-center text-sm font-semibold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜·기능별 상세 보기</summary>
     <div className="mt-3 overflow-x-auto focus-visible:outline-2 focus-visible:outline-brand-primary" role="region" aria-label="날짜별 요청 표 가로 스크롤" tabIndex={0}><table className="w-full min-w-[760px] text-left text-sm tabular-nums">
     <caption className="sr-only">날짜와 기능별 기록된 요청 및 오류</caption>
     <thead><tr className="border-b border-line text-ink-muted"><th className="p-2">날짜 (UTC)</th><th className="p-2">기능</th><th className="p-2">기록된 요청</th><th className="p-2">정상 응답</th><th className="p-2">접수</th><th className="p-2">요청 오류</th><th className="p-2">서버 오류</th><th className="p-2">그 밖의 응답</th><th className="p-2">느린 요청 기준</th></tr></thead>
@@ -180,5 +175,6 @@ function DailyTable({ data }: { data: Daily }) {
       return features.map((row) => <tr key={`${date}:${row.feature}`} className="border-b border-line"><th scope="row" className="p-2 font-normal">{date}</th><td className="p-2">{labels[row.feature] ?? row.feature}</td><td className="p-2">{row.total.toLocaleString('ko-KR')}건</td><td className="p-2">{row.success.toLocaleString('ko-KR')}건</td><td className="p-2">{row.accepted.toLocaleString('ko-KR')}건</td><td className="p-2">{row.clientErrors.toLocaleString('ko-KR')}건</td><td className="p-2">{row.serverErrors.toLocaleString('ko-KR')}건</td><td className="p-2">{row.other.toLocaleString('ko-KR')}건</td><td className="p-2">{duration(row.p95UpperMs, row.latencySamples)}</td></tr>)
     })}</tbody>
   </table><p className="mt-2 text-xs text-ink-muted">느린 요청 기준은 상위 5%를 제외한 요청이 끝난 시간의 구간 상한입니다. 값은 실제 시간의 근삿값입니다.</p></div>
+    </details>
   </>
 }

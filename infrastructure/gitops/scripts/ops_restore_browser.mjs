@@ -94,7 +94,7 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
     const scheduleSettings = page.getByRole('region', { name: '정기 접수 활성화 설정', exact: true })
     await scheduleSettings.getByRole('combobox', { name: '변경할 정기 접수 상태', exact: true }).waitFor()
     assert.equal(await scheduleSettings.getByRole('combobox', { name: '변경할 정기 접수 상태', exact: true }).inputValue(), 'disabled')
-    const unsavedState = scheduleSettings.getByRole('status').filter({ hasText: '현재 정기 접수는 비활성 상태입니다. 변경 내용은 아직 저장되지 않았습니다.' })
+    const unsavedState = scheduleSettings.getByRole('status').filter({ hasText: '변경 내용은 아직 저장되지 않았습니다.' })
     assert.equal(await unsavedState.count(), 0)
     await scheduleSettings.getByRole('combobox', { name: '변경할 정기 접수 상태', exact: true }).selectOption('enabled')
     await unsavedState.waitFor()
