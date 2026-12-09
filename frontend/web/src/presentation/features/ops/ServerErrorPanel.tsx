@@ -19,10 +19,17 @@ const seoulTime = (time: number) => new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 }).format(time)
 const responseTypes = [
-  ['total', '전체 응답'], ['success', '정상 응답 (202 제외)'], ['accepted', '작업 접수'],
+  ['total', '전체 응답'], ['success', '정상 응답'], ['accepted', '작업 접수'],
   ['clientErrors', '요청 오류 (4xx)'], ['serverErrors', '서버 오류 (5xx)'], ['other', '그 밖의 응답'],
 ] as const
 type ResponseType = (typeof responseTypes)[number][0]
+const responseParts = [
+  ['success', '정상 응답', 'bg-[#298a50]'],
+  ['accepted', '작업 접수', 'bg-[#3f72b5]'],
+  ['clientErrors', '요청 오류 (4xx)', 'bg-[#c1841d]'],
+  ['serverErrors', '서버 오류 (5xx)', 'bg-[#c63743]'],
+  ['other', '그 밖의 응답', 'bg-[#717985]'],
+] as const
 
 export function ServerErrorPanel({ onExpired, days, asOf, revision, headerActions, detailPage = false, showAllResponses = false }: { onExpired: () => void; days: string; asOf: Date; revision: number; headerActions?: ReactNode; detailPage?: boolean; showAllResponses?: boolean }) {
   const { isExample, monitoringFetch } = useMonitoringDemo()
@@ -94,7 +101,16 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision, headerAction
   const errorRows = summary?.features.filter((row) => row.serverErrors > 0) ?? []
   const dates: string[] = []
   for (let day = Date.parse(`${from}T00:00:00Z`); day <= Date.parse(`${to}T00:00:00Z`); day += 86_400_000) dates.push(new Date(day).toISOString().slice(0, 10))
-  const byDay = new Map(daily?.days.map((day) => [day.date, day.features.reduce((sum, row) => ({ requests: sum.requests + row.total, errors: sum.errors + (showAllResponses ? row[responseType] : row.serverErrors) }), { requests: 0, errors: 0 })]) ?? [])
+  const byDay = new Map(daily?.days.map((day) => [day.date, day.features.reduce((sum, row) => ({
+    requests: sum.requests + row.total,
+    errors: sum.errors + (showAllResponses ? row[responseType] : row.serverErrors),
+    success: sum.success + row.success,
+    accepted: sum.accepted + row.accepted,
+    clientErrors: sum.clientErrors + row.clientErrors,
+    serverErrors: sum.serverErrors + row.serverErrors,
+    other: sum.other + row.other,
+  }), { requests: 0, errors: 0, success: 0, accepted: 0, clientErrors: 0, serverErrors: 0, other: 0 })]) ?? [])
+  const showBreakdown = showAllResponses && responseType === 'total'
   const trendLabel = showAllResponses ? responseTypes.find(([key]) => key === responseType)![1] : '서버 오류'
   const trendColor = showAllResponses && ['total', 'success', 'accepted'].includes(responseType) ? 'bg-[#9ac7a7]' : 'bg-danger'
   const maximum = Math.max(0, ...Array.from(byDay.values(), (row) => row.errors))
@@ -110,7 +126,7 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision, headerAction
         <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input type="date" value={period.from} onChange={(event) => setPeriod((value) => ({ ...value, from: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
         <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (UTC)<input type="date" value={period.to} onChange={(event) => setPeriod((value) => ({ ...value, to: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
         <button type="submit" className={styles.secondaryButton}>기간 적용</button>
-        {completedAt !== null && <span className="text-xs text-ink-muted">조회 완료 {seoulTime(completedAt)} (한국 시간)</span>}
+        {!showAllResponses && completedAt !== null && <span className="text-xs text-ink-muted">조회 완료 {seoulTime(completedAt)} (한국 시간)</span>}
       </form>
       {periodError && <p role="alert" className="m-0 text-sm text-danger">{periodError}</p>}
     </> : headerActions}
@@ -127,18 +143,21 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision, headerAction
       {dailyError ? <p role="alert" className="text-sm text-danger">{dailyError} <button type="button" className="min-h-10 font-bold underline" onClick={() => { setCompletedAt(null); setDaily(null); setDailyRetry((value) => value + 1) }}>{showAllResponses ? '날짜별 응답 다시 조회' : '날짜별 오류 다시 조회'}</button></p>
         : !daily ? <p role="status" className="text-sm text-ink-muted">날짜별 {showAllResponses ? '응답' : '서버 오류'}를 불러오고 있습니다.</p>
           : <div className="mt-5">
-            <div className="flex flex-wrap gap-4 text-xs text-ink-muted" aria-label="차트 범례"><span><span aria-hidden="true" className={`mr-1 inline-block h-2 w-2 rounded-full ${trendColor}`} />{trendLabel}</span><span><span aria-hidden="true" className="mr-1 inline-block h-1 w-3 rounded-full bg-[#a0aba4] align-middle" />요청 기록 없음</span></div>
+            <div className="flex flex-wrap gap-4 text-xs text-ink-muted" aria-label="차트 범례">{showBreakdown ? responseParts.map(([key, label, color]) => <span key={key}><span aria-hidden="true" className={`mr-1 inline-block h-2 w-2 rounded-full ${color}`} />{label}</span>) : <span><span aria-hidden="true" className={`mr-1 inline-block h-2 w-2 rounded-full ${trendColor}`} />{trendLabel}</span>}<span><span aria-hidden="true" className="mr-1 inline-block h-1 w-3 rounded-full bg-[#a0aba4] align-middle" />요청 기록 없음</span></div>
             <div role="img" aria-label={`날짜별 ${trendLabel} 막대 그래프. 각 날짜의 수치는 아래 날짜별 수치 보기에서 확인하세요.`} className="relative mt-5 min-w-0">
               {byDay.size > 0 && <>{maximum > 0 && <span aria-hidden="true" className="absolute left-0 top-0 text-xs tabular-nums text-ink-muted">{maximum.toLocaleString('ko-KR')}</span>}<span aria-hidden="true" className="absolute bottom-20 left-0 text-xs text-ink-muted">0</span></>}
               <div className="ml-9 mr-12" aria-hidden="true">
                 <ol className="m-0 flex h-36 list-none items-end gap-px border-b border-line p-0">{dates.map((date) => {
                   const row = byDay.get(date)
-                  return <li key={date} data-state={row ? 'recorded' : 'missing'} className="flex h-full min-w-0 flex-1 items-end justify-center" title={row ? `${date} · ${trendLabel} ${row.errors.toLocaleString('ko-KR')}건` : `${date} · 요청 기록 없음`}>{row ? <div className={`w-full max-w-8 rounded-t ${trendColor}`} style={{ height: `${row.errors / largest * 100}%` }} /> : <span className="h-1 w-full max-w-3 rounded-full bg-[#a0aba4]" />}</li>
+                  const breakdown = row && showBreakdown ? responseParts.map(([key, label]) => `${label} ${row[key].toLocaleString('ko-KR')}건`).join(' · ') : ''
+                  return <li key={date} data-state={row ? 'recorded' : 'missing'} className="flex h-full min-w-0 flex-1 items-end justify-center" title={row ? `${date} · ${trendLabel} ${row.errors.toLocaleString('ko-KR')}건${breakdown ? ` · ${breakdown}` : ''}` : `${date} · 요청 기록 없음`}>{row ? showBreakdown
+                    ? <div className="flex w-full max-w-8 flex-col-reverse overflow-hidden rounded-t" style={{ height: `${row.errors / largest * 100}%` }}>{responseParts.map(([key, , color]) => <div key={key} data-response-type={key} className={`w-full ${color}`} style={{ height: `${row.requests ? row[key] / row.requests * 100 : 0}%` }} />)}</div>
+                    : <div className={`w-full max-w-8 rounded-t ${trendColor}`} style={{ height: `${row.errors / largest * 100}%` }} /> : <span className="h-1 w-full max-w-3 rounded-full bg-[#a0aba4]" />}</li>
                 })}</ol>
                 <div className="flex h-20">{dates.map((date, index) => <div key={date} className="relative min-w-0 flex-1"><time dateTime={date} className={`absolute left-1/2 top-2 origin-top-left rotate-45 whitespace-nowrap text-[11px] font-semibold tabular-nums text-ink-muted ${showTick(index, 4) ? 'block' : 'hidden'} ${showTick(index, 8) ? 'sm:block' : 'sm:hidden'} ${showTick(index, 10) ? 'lg:block' : 'lg:hidden'} ${showTick(index, 14) ? 'xl:block' : 'xl:hidden'}`}>{date.slice(2).replaceAll('-', '.')}</time></div>)}</div>
               </div>
             </div>
-            <details className="text-sm"><summary className="min-h-10 cursor-pointer content-center font-semibold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜별 수치 보기</summary><ol className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2 lg:grid-cols-3">{dates.map((date) => { const row = byDay.get(date); return <li key={date} className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-muted"><time dateTime={date} className="font-semibold tabular-nums text-ink">{date}</time><span>{!row ? '요청 기록 없음' : <>{trendLabel} <strong className={row.errors && trendColor === 'bg-danger' ? 'text-danger' : 'text-ink'}>{row.errors.toLocaleString('ko-KR')}건</strong>{row.requests === 0 && ' · 기록된 요청 0건'}</>}</span></li> })}</ol></details>
+            <details className="text-sm"><summary className="min-h-10 cursor-pointer content-center font-semibold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜별 수치 보기</summary><ol className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2 lg:grid-cols-3">{dates.map((date) => { const row = byDay.get(date); return <li key={date} className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-muted"><time dateTime={date} className="font-semibold tabular-nums text-ink">{date}</time><span>{!row ? '요청 기록 없음' : <>{trendLabel} <strong className={row.errors && trendColor === 'bg-danger' ? 'text-danger' : 'text-ink'}>{row.errors.toLocaleString('ko-KR')}건</strong>{showBreakdown && responseParts.map(([key, label]) => <span key={key}> · {label} {row[key].toLocaleString('ko-KR')}건</span>)}{row.requests === 0 && ' · 기록된 요청 0건'}</>}</span></li> })}</ol></details>
           </div>}
     </section>
   </section>

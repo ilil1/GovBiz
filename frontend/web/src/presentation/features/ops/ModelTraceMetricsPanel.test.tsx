@@ -100,7 +100,8 @@ it('상세 화면은 기본 14일과 선택한 UTC 날짜·환경을 적용하�
   vi.stubEnv('DEV', true); vi.stubEnv('MODE', 'development')
   const fetch = setup([row])
   render(<ModelTraceMetricsPanel onExpired={vi.fn()} detailPage />)
-  expect(await screen.findByText(/조회 완료.*한국 시간/)).toBeTruthy()
+  expect(await screen.findByText(/조회 환경:/)).toBeTruthy()
+  expect(screen.queryByText(/조회 완료.*한국 시간/)).toBeNull()
   const query = () => new URL(fetch.mock.calls.at(-1)![0], 'https://govbiz.test').searchParams
   expect(query().get('from_time')).toBe('2026-11-26T00:00:00.000Z')
   expect(query().get('to_time')).toBe('2026-12-10T00:00:00.000Z')
@@ -116,7 +117,7 @@ it('상세 화면은 기본 14일과 선택한 UTC 날짜·환경을 적용하�
   expect(query().get('from_time')).toBe('2026-11-01T00:00:00.000Z')
   expect(query().get('to_time')).toBe('2026-12-01T00:00:00.000Z')
   expect(query().get('environment')).toBe('all')
-  await screen.findByText(/조회 완료.*한국 시간/)
+  await screen.findByText(/조회 환경: 전체 환경/)
   fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
 })
@@ -124,7 +125,7 @@ it('상세 화면은 기본 14일과 선택한 UTC 날짜·환경을 적용하�
 it('상세 화면은 빈 날짜·역순·30일 초과를 조회하지 않는다', async () => {
   const fetch = setup([row])
   render(<ModelTraceMetricsPanel onExpired={vi.fn()} detailPage />)
-  await screen.findByText(/조회 완료.*한국 시간/)
+  await screen.findByText(/조회 환경:/)
   const start = screen.getByLabelText('시작일 (UTC)')
   const end = screen.getByLabelText('종료일 (UTC)')
   for (const [from, to] of [['', '2026-12-09'], ['2026-12-10', '2026-12-09'], ['2026-11-01', '2026-12-01']]) {
@@ -135,18 +136,18 @@ it('상세 화면은 빈 날짜·역순·30일 초과를 조회하지 않는다'
   }
 })
 
-it('상세 조회가 실패하거나 지연되는 동안 이전 조회 완료 시각을 표시하지 않는다', async () => {
+it('상세 조회가 실패하거나 지연되는 동안 이전 조회 결과를 표시하지 않는다', async () => {
   let finish: ((value: Response) => void) | undefined
   const fetch = setup([row])
   render(<ModelTraceMetricsPanel onExpired={vi.fn()} detailPage />)
-  await screen.findByText(/조회 완료.*한국 시간/)
+  await screen.findByText(/조회 환경:/)
   fetch.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve }))
   fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
-  expect(screen.queryByText(/조회 완료.*한국 시간/)).toBeNull()
+  expect(screen.queryByText(/조회 환경:/)).toBeNull()
   finish!(new Response('{}', { status: 503 }))
   expect(await screen.findByRole('alert')).toBeTruthy()
-  expect(screen.queryByText(/조회 완료.*한국 시간/)).toBeNull()
+  expect(screen.queryByText(/조회 환경:/)).toBeNull()
 })
 
 it('상세 조회의 이전 응답이 늦게 도착해도 선택된 기간의 결과를 유지한다', async () => {
@@ -160,7 +161,7 @@ it('상세 조회의 이전 응답이 늦게 도착해도 선택된 기간의 �
   fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: '2026-11-02' } })
   fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
-  await screen.findByText(/조회 완료.*한국 시간/)
+  await screen.findByText(/조회 환경:/)
   finishOld!(new Response(JSON.stringify({ from_time: oldQuery.get('from_time'), to_time: oldQuery.get('to_time'), environment: oldQuery.get('environment'), scope: 'observed-model-generations', results: [{ ...row, model: 'old-model' }] })))
   await waitFor(() => expect(screen.getByText(/조회 환경:/).textContent).toContain('2026'))
   fireEvent.click(screen.getByText('기능과 모델별 자세히 보기'))
@@ -171,7 +172,7 @@ it('상세 조회의 이전 응답이 늦게 도착해도 선택된 기간의 �
 it('상세 예시 화면의 기간과 환경은 서버 연결 없이 적용된다', async () => {
   const fetch = vi.fn(); vi.stubGlobal('fetch', fetch)
   render(<MonitoringDemoProvider enabled><ModelTraceMetricsPanel onExpired={vi.fn()} detailPage /></MonitoringDemoProvider>)
-  await screen.findByText(/조회 완료.*한국 시간/)
+  await screen.findByText(/조회 환경:/)
   fireEvent.change(screen.getByLabelText('시작일 (UTC)'), { target: { value: '2026-11-01' } })
   fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: '2026-11-02' } })
   fireEvent.change(screen.getByLabelText('모델 실행 환경'), { target: { value: 'all' } })

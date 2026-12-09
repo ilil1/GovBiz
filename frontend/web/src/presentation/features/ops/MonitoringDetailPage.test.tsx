@@ -38,7 +38,9 @@ describe('실사용 모니터링 상세 페이지', () => {
       expect(await screen.findByRole('heading', { name: '공고 검색' })).toBeTruthy()
       expect(screen.queryByText('저장 작업 요약')).toBeNull()
       expect(screen.getByText('기능별 완료와 정상 응답 보기').closest('details')?.open).toBe(true)
-      expect(await jobs.findByText(/조회 완료.*한국 시간/)).toBeTruthy()
+      const completed = await jobs.findByText(/조회 완료.*한국 시간/)
+      const periodForm = jobs.getByRole('button', { name: '기간 적용' }).closest('form')!
+      expect(periodForm.nextElementSibling).toBe(completed)
       expect(screen.queryByRole('region', { name: 'AI 기능 HTTP 요청 집계' })).toBeNull()
     }
     if (section === 'requests') {
@@ -92,7 +94,8 @@ describe('실사용 모니터링 상세 페이지', () => {
       expect(model.getByLabelText('종료일 (UTC)')).toBeTruthy()
       expect(model.getByLabelText('모델 실행 환경')).toBeTruthy()
       expect(model.getByRole('button', { name: '기간 적용' })).toBeTruthy()
-      expect(await model.findByText(/조회 완료.*한국 시간/)).toBeTruthy()
+      expect(await model.findByText(/조회 환경:/)).toBeTruthy()
+      expect(model.queryByText(/조회 완료.*한국 시간/)).toBeNull()
       expect(screen.getByText('기능과 모델별 자세히 보기').closest('details')?.open).toBe(true)
     }
     expect(fetch).not.toHaveBeenCalled()

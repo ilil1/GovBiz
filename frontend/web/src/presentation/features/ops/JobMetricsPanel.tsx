@@ -106,8 +106,8 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
         <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input type="date" value={period.from} onChange={(event) => setPeriod((value) => ({ ...value, from: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
         <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (UTC)<input type="date" value={period.to} onChange={(event) => setPeriod((value) => ({ ...value, to: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
         <button type="submit" className={styles.secondaryButton}>기간 적용</button>
-        {completedAt !== null && <span className="text-xs text-ink-muted">조회 완료 {seoulTime(completedAt)} (한국 시간)</span>}
       </form>
+      {completedAt !== null && <p className="m-0 text-xs text-ink-muted">조회 완료 {seoulTime(completedAt)} (한국 시간)</p>}
       {periodError && <p role="alert" className="m-0 text-sm text-danger">{periodError}</p>}
     </>}
     {!detailPage && <p className="m-0 text-xs leading-5 text-ink-muted">{from} ~ {to} UTC 기준입니다.</p>}
