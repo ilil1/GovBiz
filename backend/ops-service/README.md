@@ -70,6 +70,10 @@ WSGI 시작 시 URL 설정과 view 모듈도 읽어 첫 관리자 요청이 모�
 환경 선택 화면과 환경을 반환하는 Ops API는 함께 배포합니다. 이전 API가 환경을 반환하지 않으면
 화면은 전체 추적을 운영 추적으로 표시하지 않고 조회 오류를 표시합니다.
 기간 내 모든 페이지를 확인하지 못하면 부분 결과 대신 오류를 반환합니다.
+`GET /api/v1/ops/trace-metrics?include_daily=true`는 같은 조회에서 각 기능의 종료된 오류를
+실행 시작일의 UTC 날짜별 `daily_errors`로도 반환합니다. 조회 기간과 겹치는 날짜는 오류가
+없어도 0건으로 포함하며, 각 날짜의 합은 해당 기능의 `errors`와 같습니다. 옵션을 생략하거나
+`false`로 지정하면 기존 응답 형식을 유지합니다.
 
 `GET /api/v1/ops/model-trace-metrics`는 Core 관리자 세션을 매 요청 확인하고,
 최대 30일의 선택한 환경에 수집된 `search.ranking.model`, `evidence.model`, `assistant.model`, `combination.model` 중
@@ -1302,7 +1306,7 @@ Prefect 등록 상태를 표시합니다. 정상 진단 응답의 `503 / FAIL`�
 | `POST /api/v1/ops/datasets/{UUID}/publish` | 초안의 불변 버전 게시(`200`) | 누락된 답변·채점 조건·보관 자료 `400`, 버전·요청 충돌 `409`; 모델 호출 없음 |
 | `POST /api/v1/ops/datasets/{UUID}/archive` | `archived: true` 보관, `false` 복원(`200`) | 입력 오류 `400`, 없음 `404`, 버전·요청 충돌 `409`; 기존 이력 유지 |
 | `GET /api/v1/ops/traces` | Langfuse의 실행 시작 단계 목록; `name`, `from_time`, `to_time`, `cursor` 조회 조건 | 인증·권한 오류 `401/403`, 조회 조건 `400`, 추적 서버 장애·설정 누락 `503` |
-| `GET /api/v1/ops/trace-metrics` | 수집된 네 기능의 실행 건수·오류·지연 집계; `from_time`, `to_time`, 최대 30일, `environment=all/production/development/unknown/other` (생략 시 all) | 인증·권한 오류 `401/403`, 조회 조건 `400`, 추적 서버 장애·페이지 또는 시간 제한 초과 `503` |
+| `GET /api/v1/ops/trace-metrics` | 수집된 네 기능의 실행 건수·오류·지연 집계; `from_time`, `to_time`, 최대 30일, `environment=all/production/development/unknown/other` (생략 시 all), `include_daily=true`로 날짜별 오류 추가 | 인증·권한 오류 `401/403`, 조회 조건 `400`, 추적 서버 장애·페이지 또는 시간 제한 초과 `503` |
 | `GET /api/v1/ops/traces/{trace_id}` | 같은 trace ID의 단계·입출력·사용량; `cursor`로 다음 페이지 조회 | 인증·권한 오류 `401/403`, 없음 `404`, 추적 서버 장애 `503` |
 | `GET /api/v1/ops/evaluations/{UUID}/report` | `200`, CSP sandbox가 적용된 원본 HTML; `?view=compact`는 같은 검증을 거친 두 열 표시용 HTML | 미인증 `401`, 비관리자 `403`, Core 장애 `503`, 없거나 훼손된 보고서 `404`, 지원하지 않는 compact 형식 `422` |
 | `POST /api/v1/ops/evaluations` | 최초 `202`, 재전송 `200`; 실행 메타데이터 | 자료/UUID 오류 `400`, 미인증 `401`, 권한·CSRF `403`, 요청 충돌 `409`, 인증 서버 장애·접수 미확인 `503` |

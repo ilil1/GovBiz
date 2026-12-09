@@ -100,6 +100,16 @@ function exampleResponse(path: string): unknown {
       { name: 'evidence.total', observed: 12, completed: 12, in_progress: 0, errors: 1, warnings: 0, latency_samples: 12, missing_latency: 0, p50_seconds: 2.9, p95_seconds: 8.4 },
       { name: 'assistant.total', observed: 8, completed: 8, in_progress: 0, errors: 0, warnings: 1, latency_samples: 8, missing_latency: 0, p50_seconds: 2.1, p95_seconds: 5.3 },
     ]
+    if (url.searchParams.get('include_daily') === 'true') {
+      const start = Date.parse(fromTime); const end = Date.parse(toTime)
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 30 * 86_400_000) throw new Error('Invalid example period')
+      const dates = utcDates(new Date(start).toISOString().slice(0, 10), new Date(end - 1).toISOString().slice(0, 10))
+      const features = [...results, { name: 'combination.total', observed: 5, completed: 5, in_progress: 0, errors: 0, warnings: 0, latency_samples: 5, missing_latency: 0, p50_seconds: 1.6, p95_seconds: 4.2 }]
+      return { from_time: fromTime, to_time: toTime, scope: 'observed-root-traces', environment, results: features.map((row, featureIndex) => {
+        const daily_errors = dates.map((date) => ({ date, errors: (Date.parse(`${date}T00:00:00Z`) / 86_400_000 + featureIndex * 3) % 11 === 0 ? 1 : 0 }))
+        return { ...row, errors: daily_errors.reduce((sum, day) => sum + day.errors, 0), daily_errors }
+      }) }
+    }
     return { from_time: fromTime, to_time: toTime, scope: 'observed-root-traces', environment, results }
   }
   throw new Error('Example request blocked')

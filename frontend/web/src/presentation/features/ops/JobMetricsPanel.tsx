@@ -4,19 +4,10 @@ import { workspacePageStyles as styles } from '../../shared/workspace/WorkspaceP
 import { MonitoringHelp } from './MonitoringHelp'
 import { useMonitoringDemo } from './MonitoringDemoContext'
 import { createMonitoringRequest, MonitoringResponseError, monitoringFailureMessage, requireMonitoringResponse } from './monitoringRequest'
+import { jobMetricsResponseSchema } from './jobMetricSchemas'
 
 const count = z.number().int().nonnegative()
-const jobSchema = z.object({
-  feature: z.enum(['APPLICATION_DISCOVERY', 'APPLICATION_DOCUMENT', 'COMBINATION_REVIEW']),
-  total: count, queued: count, running: count, succeeded: count, failed: count,
-  interrupted: count, unknown: count, durationSamples: count,
-  averageDurationMs: z.number().finite().nonnegative().nullable(),
-}).refine((row) => row.total === row.queued + row.running + row.succeeded + row.failed + row.interrupted + row.unknown
-  && row.durationSamples <= row.total && (row.durationSamples > 0 || row.averageDurationMs === null))
-const responseSchema = z.object({
-  from: z.iso.date(), to: z.iso.date(), scope: z.literal('stored-ai-jobs'), features: z.array(jobSchema),
-}).refine((value) => new Set(value.features.map((row) => row.feature)).size === value.features.length)
-type Result = z.infer<typeof responseSchema>
+type Result = z.infer<typeof jobMetricsResponseSchema>
 const requestRowSchema = z.object({
   feature: z.string(), total: count, success: count, accepted: count, clientErrors: count,
   serverErrors: count, other: count,
@@ -90,7 +81,7 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
     }).then(async (response) => {
       if (response.status === 401 || response.status === 403) { if (request.isActive()) expiry.current(); return }
       requireMonitoringResponse(response)
-      const parsed = responseSchema.safeParse(await response.json().catch(() => { throw new MonitoringResponseError('invalid') }))
+      const parsed = jobMetricsResponseSchema.safeParse(await response.json().catch(() => { throw new MonitoringResponseError('invalid') }))
       if (!parsed.success || parsed.data.from !== from || parsed.data.to !== to) throw new MonitoringResponseError('invalid')
       if (request.isActive()) {
         setData(parsed.data)

@@ -18,3 +18,4 @@ export const labels: Record<string, string> = {
   ASSISTANT: 'AI 도우미', GOV_AGENT: '관리자 에이전트', APPLICATION_DISCOVERY: '신청 양식 탐색',
   APPLICATION_SECTION: '신청서 문항 작성', APPLICATION_DOCUMENT: '신청 문서 생성', COMBINATION_REVIEW: '중복 지원 검토',
 }
+export const requestToTrace: Record<string, string> = { AI_SEARCH: 'search.total', EVIDENCE_QUESTION: 'evidence.total', ASSISTANT: 'assistant.total', COMBINATION_REVIEW: 'combination.total' }

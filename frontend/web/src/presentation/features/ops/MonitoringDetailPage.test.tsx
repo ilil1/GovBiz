@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -51,6 +51,7 @@ describe('실사용 모니터링 상세 페이지', () => {
       const title = requests.getByRole('heading', { name: '요청 통계' })
       const filterForm = requests.getByRole('button', { name: '집계 조회' }).closest('form')!
       const summary = await requests.findByLabelText('요청 요약')
+      expect(within(summary).getByRole('button', { name: '기능 오류 도움말' })).toBeTruthy()
       expect(title.compareDocumentPosition(filterForm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(filterForm.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       expect(summary.compareDocumentPosition(featureDetails) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -62,8 +63,27 @@ describe('실사용 모니터링 상세 페이지', () => {
       await waitFor(() => expect(search.textContent).toContain('기록된 실행'))
       const document = (await within(merged).findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
       expect(within(document).queryByText('접수')).toBeNull()
-      expect(within(document).getByText('정상 응답').parentElement?.textContent).toContain('0건')
-      expect(within(document).getByText('서버 오류 (5xx)')).toBeTruthy()
+      await waitFor(() => expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('6건'))
+      fireEvent.click(within(document).getByRole('button', { name: '신청 문서 생성 정상 응답 도움말' }))
+      expect(screen.getByText(/선택한 UTC 기간에 접수된 저장 작업 중 현재 문서 생성이 완료된 건수/)).toBeTruthy()
+      expect(within(document).getByText('기능 오류')).toBeTruthy()
+      const metricLabels = ['정상 응답', '기능 오류', '종료 / 진행 중', '실행 절반이 끝난 시간 (p50)', '실행 95%가 끝난 시간 (p95)']
+      for (const name of ['공고 검색', '공고 근거 답변', '신청 문서 생성', '관리자 에이전트', 'AI 도우미']) {
+        const feature = (await within(merged).findByRole('heading', { name })).closest('article')!
+        expect(within(feature).queryByRole('button', { name: '기능 오류 도움말' })).toBeNull()
+        const grid = within(feature).getByText('정상 응답').closest('.grid') as HTMLElement
+        const metrics = metricLabels.map((label) => within(grid).getByText(label))
+        for (let index = 1; index < metrics.length; index += 1) {
+          expect(metrics[index - 1].compareDocumentPosition(metrics[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        }
+        expect(within(feature).queryByText('접수')).toBeNull()
+      }
+      const manager = within(merged).getByRole('heading', { name: '관리자 에이전트' }).closest('article')!
+      const assistant = within(merged).getByRole('heading', { name: 'AI 도우미' }).closest('article')!
+      expect(within(manager).getByText('종료 / 진행 중').closest('dt')?.parentElement?.textContent).toContain('미기록')
+      expect(within(manager).queryByText('요청 오류 (4xx)')).toBeNull()
+      expect(within(assistant).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('미기록')
+      expect(within(document).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('이상')
       expect(await screen.findByRole('region', { name: '추적 연결 현황' })).toBeTruthy()
     }
     if (section === 'models') {
@@ -86,7 +106,7 @@ describe('실사용 모니터링 상세 페이지', () => {
     expect(screen.getByRole('link', { name: '실사용 모니터링으로 돌아가기', hidden: true }).getAttribute('href')).toBe('/ops/usage')
     expect(screen.queryByRole('link', { name: '전체 현황으로 돌아가기' })).toBeNull()
     expect(screen.queryByText(/이 화면은 기록된 HTTP 요청을 집계합니다/)).toBeNull()
-    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(4))
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(5))
     expect(within(screen.getByText('기능별 요청과 실행 살펴보기').closest('details')!).getByText(/실행 기록을/)).toBeTruthy()
     expect(screen.getByRole('link', { name: 'AI 실행 추적' }).getAttribute('href')).toBe('/ops/traces')
   })
@@ -104,13 +124,424 @@ describe('실사용 모니터링 상세 페이지', () => {
     vi.stubGlobal('fetch', fetch)
     render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
     const features = screen.getByText('기능별 요청과 실행 살펴보기').closest('details')!
-    expect(await within(features).findByText('기록된 실행')).toBeTruthy()
-    expect(within(features).getByText('2건')).toBeTruthy()
-    const feature = within(features).getByRole('heading', { name: '공고 검색' }).closest('article')!
-    expect(within(feature).getByText('실행 중 발생한 오류')).toBeTruthy()
-    expect(within(feature).queryByText('정상 응답')).toBeNull()
-    expect(within(feature).queryByText('서버 오류 (5xx)')).toBeNull()
+    const feature = (await within(features).findByRole('heading', { name: '공고 검색' })).closest('article')!
+    await waitFor(() => expect(feature.textContent).toMatch(/기록된 실행\s*2건/))
+    await waitFor(() => expect(within(feature).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('조회 불가'))
+    expect(within(feature).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('조회 불가')
     expect(screen.getByText(/요청 현황을 불러오지 못했습니다/)).toBeTruthy()
+    expect(within(screen.getByLabelText('요청 요약')).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('조회 불가')
+  })
+
+  it('요청 행이 없더라도 실행 조회 중·실패·성공 상태를 상단 합계에 표시한다', async () => {
+    let resolveTrace!: (response: Response) => void
+    let succeed = false
+    const fetch = vi.fn((input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/trace-metrics')) {
+        if (!succeed) return new Promise<Response>((resolve) => { resolveTrace = resolve })
+        return Promise.resolve(new Response(JSON.stringify({ from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'), environment: url.searchParams.get('environment'), scope: 'observed-root-traces', results: [] })))
+      }
+      if (url.pathname.endsWith('/ai-request-metrics')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'core-http-requests', features: [] })))
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [] })))
+      return Promise.resolve(new Response('{}', { status: 503 }))
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const summary = await screen.findByLabelText('요청 요약')
+    expect(within(summary).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('조회 중')
+    await waitFor(() => expect(resolveTrace).toBeTypeOf('function'))
+    resolveTrace(new Response('{}', { status: 503 }))
+    await waitFor(() => expect(within(summary).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('조회 불가'))
+    succeed = true
+    fireEvent.click(screen.getByRole('button', { name: '집계 조회' }))
+    await waitFor(() => expect(within(screen.getByLabelText('요청 요약')).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('0건 이상'))
+  })
+
+  it('문서 생성 완료 조회에 실패해도 요청 수치는 유지하고 재조회할 수 있다', async () => {
+    let jobResult: 'error' | 'missing' | 'ok' = 'error'
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/ai-request-metrics/jobs')) {
+        if (jobResult === 'error') return new Response('{}', { status: 503 })
+        const features = jobResult === 'missing' ? [] : [{ feature: 'APPLICATION_DOCUMENT', total: 3, queued: 0, running: 0, succeeded: 2, failed: 1, interrupted: 0, unknown: 0, durationSamples: 2, averageDurationMs: 1000 }]
+        return new Response(JSON.stringify({ from, to, scope: 'stored-ai-jobs', features }))
+      }
+      if (url.pathname.endsWith('/ai-request-metrics')) return new Response(JSON.stringify({
+        from, to, scope: 'core-http-requests', features: [
+          { feature: 'APPLICATION_DOCUMENT', total: 3, success: 0, accepted: 3, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 3, p50UpperMs: 100, p95UpperMs: 200 },
+          { feature: 'AI_SEARCH', total: 5, success: 5, accepted: 0, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 5, p50UpperMs: 100, p95UpperMs: 200 },
+        ],
+      }))
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [] }))
+      if (url.pathname.endsWith('/trace-metrics')) return new Response(JSON.stringify({
+        from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'),
+        environment: url.searchParams.get('environment'), scope: 'observed-root-traces', results: [],
+      }))
+      return new Response('{}', { status: 503 })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const document = (await screen.findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
+    expect(await within(document).findByText('조회 불가')).toBeTruthy()
+    expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).not.toContain('0건')
+    const search = screen.getByRole('heading', { name: '공고 검색' }).closest('article')!
+    expect(within(search).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('5건')
+    jobResult = 'missing'
+    fireEvent.click(within(document).getByRole('button', { name: '다시 조회' }))
+    await waitFor(() => expect(fetch.mock.calls.filter(([input]) => input.includes('/ai-request-metrics/jobs'))).toHaveLength(2))
+    expect(await within(document).findByText('조회 불가')).toBeTruthy()
+    jobResult = 'ok'
+    fireEvent.click(within(document).getByRole('button', { name: '다시 조회' }))
+    await waitFor(() => expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('2건'))
+    expect(within(search).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('5건')
+  })
+
+  it('문서 생성 성공 집계는 적용한 UTC 기간으로 조회하며 이전 응답이 새 결과를 덮어쓰지 않는다', async () => {
+    const pending: Array<() => void> = []
+    const newerFrom = '2026-11-01'; const newerTo = '2026-11-05'
+    const fetch = vi.fn((input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/ai-request-metrics/jobs')) {
+        const newer = from === newerFrom && to === newerTo
+        const response = () => new Response(JSON.stringify({
+          from, to, scope: 'stored-ai-jobs',
+          features: [{ feature: 'APPLICATION_DOCUMENT', total: newer ? 2 : 9, queued: 0, running: 0, succeeded: newer ? 2 : 9, failed: 0, interrupted: 0, unknown: 0, durationSamples: 0, averageDurationMs: null }],
+        }))
+        return newer ? Promise.resolve(response()) : new Promise<Response>((resolve) => { pending.push(() => resolve(response())) })
+      }
+      if (url.pathname.endsWith('/ai-request-metrics')) return Promise.resolve(new Response(JSON.stringify({
+        from, to, scope: 'core-http-requests',
+        features: [{ feature: 'APPLICATION_DOCUMENT', total: 1, success: 0, accepted: 1, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 1, p50UpperMs: 100, p95UpperMs: 200 }],
+      })))
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [] })))
+      if (url.pathname.endsWith('/trace-metrics')) return Promise.resolve(new Response(JSON.stringify({
+        from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'),
+        environment: url.searchParams.get('environment'), scope: 'observed-root-traces', results: [],
+      })))
+      return Promise.resolve(new Response('{}', { status: 503 }))
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    await waitFor(() => expect(pending).toHaveLength(1))
+    fireEvent.change(screen.getByLabelText('시작일 (UTC)'), { target: { value: newerFrom } })
+    fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: newerTo } })
+    fireEvent.click(screen.getByRole('button', { name: '집계 조회' }))
+    const document = (await screen.findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
+    await waitFor(() => expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('2건'))
+    pending.forEach((resolve) => resolve())
+    await waitFor(() => expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('2건'))
+    const jobQueries = fetch.mock.calls.map(([input]) => new URL(input, 'http://localhost'))
+      .filter((url) => url.pathname.endsWith('/ai-request-metrics/jobs'))
+    expect(jobQueries.at(-1)?.searchParams.get('from')).toBe(newerFrom)
+    expect(jobQueries.at(-1)?.searchParams.get('to')).toBe(newerTo)
+  })
+
+  it('요청 행이 없어도 문서 작업이 있으면 표시하고, 없는 요청을 0건으로 만들지 않는다', async () => {
+    let jobCount = 0
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/ai-request-metrics/jobs')) return new Response(JSON.stringify({
+        from, to, scope: 'stored-ai-jobs',
+        features: [{ feature: 'APPLICATION_DOCUMENT', total: jobCount, queued: 0, running: 0, succeeded: jobCount, failed: 0, interrupted: 0, unknown: 0, durationSamples: 0, averageDurationMs: null }],
+      }))
+      if (url.pathname.endsWith('/ai-request-metrics')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', features: [] }))
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [] }))
+      if (url.pathname.endsWith('/trace-metrics')) return new Response(JSON.stringify({
+        from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'),
+        environment: url.searchParams.get('environment'), scope: 'observed-root-traces', results: [],
+      }))
+      return new Response('{}', { status: 503 })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    await screen.findByText('선택한 기간과 환경에 기록된 실행이 없습니다.')
+    await waitFor(() => expect(fetch.mock.calls.some(([input]) => input.includes('/ai-request-metrics/jobs'))).toBe(true))
+    expect(screen.queryByRole('heading', { name: '신청 문서 생성' })).toBeNull()
+    jobCount = 2
+    fireEvent.click(screen.getByRole('button', { name: '집계 조회' }))
+    const document = (await screen.findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
+    expect(within(document).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('2건')
+    expect(within(document).getByText(/기록된 요청/).textContent).toMatch(/기록된 요청\s*미기록/)
+    expect(within(document).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('미기록')
+  })
+
+  it('요청·서버·실행 오류를 기록 건수로 합산하고 누락된 원천을 구분한다', async () => {
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/trace-metrics')) return new Response(JSON.stringify({
+        from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'),
+        environment: url.searchParams.get('environment'), scope: 'observed-root-traces', results: [
+          { name: 'search.total', observed: 3, completed: 3, in_progress: 0, errors: 3, warnings: 0, latency_samples: 3, missing_latency: 0, p50_seconds: 1, p95_seconds: 2 },
+          { name: 'assistant.total', observed: 2, completed: 2, in_progress: 0, errors: 2, warnings: 0, latency_samples: 2, missing_latency: 0, p50_seconds: 1, p95_seconds: 2 },
+          { name: 'evidence.total', observed: 0, completed: 0, in_progress: 0, errors: 0, warnings: 0, latency_samples: 0, missing_latency: 0, p50_seconds: null, p95_seconds: null },
+          { name: 'combination.total', observed: 0, completed: 0, in_progress: 0, errors: 0, warnings: 0, latency_samples: 0, missing_latency: 0, p50_seconds: null, p95_seconds: null },
+        ],
+      }))
+      if (url.pathname.endsWith('/ai-request-metrics')) return new Response(JSON.stringify({
+        from, to, scope: 'core-http-requests', features: [
+          { feature: 'AI_SEARCH', total: 10, success: 5, accepted: 2, clientErrors: 2, serverErrors: 1, other: 0, latencySamples: 10, p50UpperMs: 100, p95UpperMs: 200 },
+          { feature: 'GOV_AGENT', total: 4, success: 2, accepted: 0, clientErrors: 1, serverErrors: 1, other: 0, latencySamples: 4, p50UpperMs: 100, p95UpperMs: 200 },
+        ],
+      }))
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [] }))
+      if (url.pathname.endsWith('/ai-request-metrics/jobs')) return new Response(JSON.stringify({ from, to, scope: 'stored-ai-jobs', features: [{ feature: 'APPLICATION_DOCUMENT', total: 0, queued: 0, running: 0, succeeded: 0, failed: 0, interrupted: 0, unknown: 0, durationSamples: 0, averageDurationMs: null }] }))
+      return new Response('{}', { status: 503 })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const summary = await screen.findByLabelText('요청 요약')
+    await waitFor(() => expect(within(summary).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('10건'))
+    const search = (await screen.findByRole('heading', { name: '공고 검색' })).closest('article')!
+    const manager = screen.getByRole('heading', { name: '관리자 에이전트' }).closest('article')!
+    const assistant = screen.getByRole('heading', { name: 'AI 도우미' }).closest('article')!
+    expect(within(search).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('6건')
+    expect(within(manager).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('2건 이상')
+    expect(within(assistant).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('2건 이상')
+    expect(within(search).queryByText('요청 오류 (4xx)')).toBeNull()
+    expect(within(search).queryByText('실행 중 발생한 오류')).toBeNull()
+  })
+
+  it('날짜별 기능 오류는 4xx·5xx·실행 오류를 합치며 요청보다 큰 값도 별도로 표시한다', async () => {
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from') ?? ''
+      const to = url.searchParams.get('to') ?? ''
+      const nextDay = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+      if (url.pathname.endsWith('/trace-metrics')) {
+        const first = url.searchParams.get('from_time')!.slice(0, 10)
+        const second = nextDay(first)
+        const days: string[] = []
+        for (let time = Date.parse(`${first}T00:00:00Z`); time < Date.parse(url.searchParams.get('to_time')!); time += 86_400_000) days.push(new Date(time).toISOString().slice(0, 10))
+        const base = { observed: 0, completed: 0, in_progress: 0, errors: 0, warnings: 0, latency_samples: 0, missing_latency: 0, p50_seconds: null, p95_seconds: null, daily_errors: days.map((date) => ({ date, errors: 0 })) }
+        return new Response(JSON.stringify({ from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'), environment: url.searchParams.get('environment'), scope: 'observed-root-traces', results: [
+          { ...base, name: 'search.total', observed: 7, completed: 7, errors: 7, daily_errors: days.map((date) => ({ date, errors: date === first ? 5 : date === second ? 2 : 0 })) },
+          { ...base, name: 'assistant.total', observed: 1, completed: 1, errors: 1, daily_errors: days.map((date) => ({ date, errors: date === first ? 1 : 0 })) },
+          ...['evidence.total', 'combination.total'].map((name) => ({ ...base, name })),
+        ] }))
+      }
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [
+        { date: from, features: [
+          { feature: 'AI_SEARCH', total: 2, success: 0, accepted: 0, clientErrors: 1, serverErrors: 1, other: 0, latencySamples: 2, p50UpperMs: 100, p95UpperMs: 200 },
+          { feature: 'GOV_AGENT', total: 1, success: 1, accepted: 0, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 1, p50UpperMs: 100, p95UpperMs: 200 },
+        ] },
+        { date: to, features: [{ feature: 'AI_SEARCH', total: 1, success: 1, accepted: 0, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 1, p50UpperMs: 100, p95UpperMs: 200 }] },
+      ] }))
+      if (url.pathname.endsWith('/ai-request-metrics')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', features: [{ feature: 'AI_SEARCH', total: 3, success: 1, accepted: 0, clientErrors: 1, serverErrors: 1, other: 0, latencySamples: 3, p50UpperMs: 100, p95UpperMs: 200 }] }))
+      if (url.pathname.endsWith('/ai-request-metrics/jobs')) return new Response(JSON.stringify({ from, to, scope: 'stored-ai-jobs', features: [{ feature: 'APPLICATION_DOCUMENT', total: 0, queued: 0, running: 0, succeeded: 0, failed: 0, interrupted: 0, unknown: 0, durationSamples: 0, averageDurationMs: null }] }))
+      return new Response('{}', { status: 503 })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const end = new Date().toISOString().slice(0, 10)
+    const start = new Date(Date.parse(`${end}T00:00:00Z`) - 2 * 86_400_000).toISOString().slice(0, 10)
+    const middle = new Date(Date.parse(`${start}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+    fireEvent.change(await screen.findByLabelText('시작일 (UTC)'), { target: { value: start } })
+    fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: end } })
+    fireEvent.change(screen.getByLabelText('실행 환경'), { target: { value: 'unknown' } })
+    fireEvent.click(screen.getByRole('button', { name: '집계 조회' }))
+    const graph = await screen.findByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ })
+    await waitFor(() => {
+      const day = graph.querySelector(`[data-date="${start}"]`)!
+      expect(day.querySelector('[data-metric="requests"]')?.getAttribute('data-value')).toBe('3')
+      expect(day.querySelector('[data-metric="function-errors"]')?.getAttribute('data-value')).toBe('8')
+      expect(day.querySelector('[data-metric="function-errors"]')?.getAttribute('data-completeness')).toBe('complete')
+    })
+    const first = graph.querySelector(`[data-date="${start}"]`)!
+    const requestHeight = Number.parseFloat((first.querySelector('[data-metric="requests"]') as HTMLElement).style.height)
+    const errorHeight = Number.parseFloat((first.querySelector('[data-metric="function-errors"]') as HTMLElement).style.height)
+    expect(errorHeight).toBeGreaterThan(requestHeight)
+    const second = graph.querySelector(`[data-date="${middle}"]`)!
+    expect(second.querySelector('[data-metric="requests"]')?.getAttribute('data-state')).toBe('missing')
+    expect(second.querySelector('[data-metric="function-errors"]')?.getAttribute('data-value')).toBe('2')
+    expect(second.querySelector('[data-metric="function-errors"]')?.getAttribute('data-completeness')).toBe('partial')
+    const third = graph.querySelector(`[data-date="${end}"]`)!
+    expect(third.querySelector('[data-metric="function-errors"]')?.getAttribute('data-value')).toBe('0')
+    expect(third.querySelector('[data-metric="function-errors"]')?.getAttribute('data-state')).toBe('recorded')
+    const accessibleValues = screen.getByRole('list', { name: '날짜별 요청과 기능 오류 수치' })
+    expect(accessibleValues.textContent).toContain(`${middle} · 요청 미기록 · 기능 오류 2건 이상`)
+    fireEvent.click(screen.getByText('날짜·기능별 상세 보기'))
+    const scrollRegion = screen.getByRole('region', { name: '날짜별 요청 표 가로 스크롤' })
+    expect(scrollRegion.tabIndex).toBe(0)
+    const table = within(scrollRegion).getByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
+    const headers = within(table).getAllByRole('columnheader').map((header) => header.textContent)
+    expect(headers).toEqual(expect.arrayContaining(['요청 오류', '서버 오류', '기능 오류']))
+    const findRow = (date: string, feature: string) => within(table).getAllByRole('row').find((row) => row.textContent?.includes(date) && row.textContent.includes(feature))!
+    const cell = (row: HTMLElement, header: string) => within(row).getAllByRole('cell')[headers.indexOf(header) - 1].textContent
+    const searchRow = findRow(start, '공고 검색')
+    expect(cell(searchRow, '요청 오류')).toBe('1건')
+    expect(cell(searchRow, '서버 오류')).toBe('1건')
+    expect(cell(searchRow, '기능 오류')).toBe('7건')
+    expect(cell(findRow(start, '관리자 에이전트'), '기능 오류')).toBe('0건 이상')
+    const otherFeatureTrace = findRow(start, 'AI 도우미')
+    expect(cell(otherFeatureTrace, '기록된 요청')).toBe('미기록')
+    expect(cell(otherFeatureTrace, '기능 오류')).toBe('1건 이상')
+    const traceOnly = findRow(middle, '공고 검색')
+    expect(cell(traceOnly, '기록된 요청')).toBe('미기록')
+    expect(cell(traceOnly, '요청 오류')).toBe('미기록')
+    expect(cell(traceOnly, '서버 오류')).toBe('미기록')
+    expect(cell(traceOnly, '기능 오류')).toBe('2건 이상')
+    expect(cell(findRow(end, '공고 검색'), '기능 오류')).toBe('0건')
+    const trace = fetch.mock.calls.map(([input]) => new URL(input, 'http://localhost')).findLast((url) => url.pathname.endsWith('/trace-metrics'))!
+    expect(trace.searchParams.get('include_daily')).toBe('true')
+    expect(trace.searchParams.get('environment')).toBe('unknown')
+    expect(trace.searchParams.get('from_time')).toBe(`${start}T00:00:00.000Z`)
+    expect(trace.searchParams.get('to_time')).toBe(new Date(Date.parse(`${end}T00:00:00Z`) + 86_400_000).toISOString())
+  })
+
+  it('일별 실행 오류 조회 중·실패 시 기능 오류를 0건으로 표시하지 않는다', async () => {
+    let resolveTrace!: (response: Response) => void
+    const fetch = vi.fn((input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/trace-metrics')) return new Promise<Response>((resolve) => { resolveTrace = resolve })
+      const row = { feature: 'AI_SEARCH', total: 2, success: 1, accepted: 0, clientErrors: 1, serverErrors: 0, other: 0, latencySamples: 2, p50UpperMs: 100, p95UpperMs: 200 }
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [{ date: from, features: [row, { ...row, feature: 'GOV_AGENT', success: 2, clientErrors: 0 }] }] })))
+      if (url.pathname.endsWith('/ai-request-metrics')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'core-http-requests', features: [row] })))
+      return Promise.resolve(new Response('{}', { status: 503 }))
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const chart = await screen.findByRole('region', { name: '날짜별 요청 추세' })
+    expect(await within(chart).findByText('기능 오류를 불러오고 있습니다.')).toBeTruthy()
+    fireEvent.click(screen.getByText('날짜·기능별 상세 보기'))
+    const table = screen.getByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
+    const row = within(table).getAllByRole('row').find((item) => item.textContent?.includes('공고 검색'))!
+    const unconnectedRow = within(table).getAllByRole('row').find((item) => item.textContent?.includes('관리자 에이전트'))!
+    expect(within(row).getByText('조회 중…')).toBeTruthy()
+    expect(within(unconnectedRow).getByText('0건 이상')).toBeTruthy()
+    await waitFor(() => expect(resolveTrace).toBeTypeOf('function'))
+    resolveTrace(new Response('{}', { status: 503 }))
+    expect(await within(chart).findByText('실행 오류를 조회하지 못해 기능 오류를 표시할 수 없습니다.')).toBeTruthy()
+    expect(within(row).getByText('조회 불가')).toBeTruthy()
+    expect(within(unconnectedRow).getByText('0건 이상')).toBeTruthy()
+    const errorBar = chart.querySelector('[data-metric="function-errors"]')!
+    expect(errorBar.getAttribute('data-state')).toBe('missing')
+    expect(errorBar.getAttribute('data-value')).toBeNull()
+  })
+
+  it('기존 서버에 일별 실행 오류가 없으면 전체 합계는 유지하고 그래프는 조회 불가로 표시한다', async () => {
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/trace-metrics')) return new Response(JSON.stringify({
+        from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'), environment: url.searchParams.get('environment'), scope: 'observed-root-traces',
+        results: ['search.total', 'evidence.total', 'assistant.total', 'combination.total'].map((name, index) => ({ name, observed: index === 0 ? 1 : 0, completed: index === 0 ? 1 : 0, in_progress: 0, errors: index === 0 ? 1 : 0, warnings: 0, latency_samples: 0, missing_latency: index === 0 ? 1 : 0, p50_seconds: null, p95_seconds: null })),
+      }))
+      const row = { feature: 'AI_SEARCH', total: 3, success: 1, accepted: 0, clientErrors: 1, serverErrors: 1, other: 0, latencySamples: 3, p50UpperMs: 100, p95UpperMs: 200 }
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [{ date: from, features: [row] }] }))
+      if (url.pathname.endsWith('/ai-request-metrics')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', features: [row] }))
+      return new Response('{}', { status: 503 })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const chart = await screen.findByRole('region', { name: '날짜별 요청 추세' })
+    expect(await within(chart).findByText('일별 실행 오류 기록을 확인할 수 없습니다.')).toBeTruthy()
+    const summary = screen.getByLabelText('요청 요약')
+    expect(within(summary).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('3건')
+    fireEvent.click(screen.getByText('날짜·기능별 상세 보기'))
+    const table = screen.getByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
+    const row = within(table).getAllByRole('row').find((item) => item.textContent?.includes('공고 검색'))!
+    expect(within(row).getByText('조회 불가')).toBeTruthy()
+    const errorBar = chart.querySelector('[data-metric="function-errors"]')!
+    expect(errorBar.getAttribute('data-state')).toBe('missing')
+    expect(errorBar.getAttribute('data-value')).toBeNull()
+  })
+
+  it('일부 실행 기능만 수집되면 해당 날짜의 합계를 확인된 건수 이상으로 표시한다', async () => {
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/trace-metrics')) {
+        const dates: string[] = []
+        for (let time = Date.parse(url.searchParams.get('from_time')!); time < Date.parse(url.searchParams.get('to_time')!); time += 86_400_000) dates.push(new Date(time).toISOString().slice(0, 10))
+        return new Response(JSON.stringify({
+          from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'), environment: url.searchParams.get('environment'), scope: 'observed-root-traces',
+          results: [{ name: 'search.total', observed: 1, completed: 1, in_progress: 0, errors: 1, warnings: 0, latency_samples: 0, missing_latency: 1, p50_seconds: null, p95_seconds: null, daily_errors: dates.map((date, index) => ({ date, errors: index === 0 ? 1 : 0 })) }],
+        }))
+      }
+      const row = { feature: 'AI_SEARCH', total: 1, success: 0, accepted: 0, clientErrors: 1, serverErrors: 0, other: 0, latencySamples: 1, p50UpperMs: 100, p95UpperMs: 200 }
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [{ date: from, features: [row, { ...row, feature: 'EVIDENCE_QUESTION', clientErrors: 1 }] }] }))
+      if (url.pathname.endsWith('/ai-request-metrics')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', features: [row] }))
+      return new Response('{}', { status: 503 })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const graph = await screen.findByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ })
+    await waitFor(() => expect(graph.querySelector('[data-metric="function-errors"][data-value="3"]')?.getAttribute('data-completeness')).toBe('partial'))
+    const accessibleValues = screen.getByRole('list', { name: '날짜별 요청과 기능 오류 수치' })
+    expect(accessibleValues.textContent).toContain('기능 오류 3건 이상')
+    fireEvent.click(screen.getByText('날짜·기능별 상세 보기'))
+    const table = screen.getByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
+    const rows = within(table).getAllByRole('row')
+    expect(within(rows.find((row) => row.textContent?.includes('공고 검색'))!).getByText('2건')).toBeTruthy()
+    expect(within(rows.find((row) => row.textContent?.includes('공고 근거 답변'))!).getByText('1건 이상')).toBeTruthy()
+  })
+
+  it('일별 실행 오류 합계가 전체 오류와 다르면 데이터 전체를 사용하지 않는다', async () => {
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/trace-metrics')) {
+        const dates: string[] = []
+        for (let time = Date.parse(url.searchParams.get('from_time')!); time < Date.parse(url.searchParams.get('to_time')!); time += 86_400_000) dates.push(new Date(time).toISOString().slice(0, 10))
+        return new Response(JSON.stringify({
+          from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'), environment: url.searchParams.get('environment'), scope: 'observed-root-traces',
+          results: [{ name: 'search.total', observed: 1, completed: 1, in_progress: 0, errors: 1, warnings: 0, latency_samples: 0, missing_latency: 1, p50_seconds: null, p95_seconds: null, daily_errors: dates.map((date) => ({ date, errors: 0 })) }],
+        }))
+      }
+      const row = { feature: 'AI_SEARCH', total: 1, success: 1, accepted: 0, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 1, p50UpperMs: 100, p95UpperMs: 200 }
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [{ date: from, features: [row] }] }))
+      if (url.pathname.endsWith('/ai-request-metrics')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', features: [row] }))
+      return new Response('{}', { status: 503 })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const chart = await screen.findByRole('region', { name: '날짜별 요청 추세' })
+    expect(await within(chart).findByText('실행 오류를 조회하지 못해 기능 오류를 표시할 수 없습니다.')).toBeTruthy()
+    const summary = screen.getByLabelText('요청 요약')
+    expect(within(summary).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('조회 불가')
+  })
+
+  it('이전 기간의 늦은 실행 오류 응답은 새 기간 그래프를 덮어쓰지 않는다', async () => {
+    let resolveOld!: () => void
+    let traceCalls = 0
+    const fetch = vi.fn((input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/trace-metrics')) {
+        const dates: string[] = []
+        for (let time = Date.parse(url.searchParams.get('from_time')!); time < Date.parse(url.searchParams.get('to_time')!); time += 86_400_000) dates.push(new Date(time).toISOString().slice(0, 10))
+        const old = ++traceCalls === 1
+        const errors = old ? 9 : 2
+        const response = () => new Response(JSON.stringify({
+          from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'), environment: url.searchParams.get('environment'), scope: 'observed-root-traces',
+          results: ['search.total', 'evidence.total', 'assistant.total', 'combination.total'].map((name, index) => ({ name, observed: index ? 0 : errors, completed: index ? 0 : errors, in_progress: 0, errors: index ? 0 : errors, warnings: 0, latency_samples: 0, missing_latency: index ? 0 : errors, p50_seconds: null, p95_seconds: null, daily_errors: dates.map((date, day) => ({ date, errors: index === 0 && day === 0 ? errors : 0 })) })),
+        }))
+        return old ? new Promise<Response>((resolve) => { resolveOld = () => resolve(response()) }) : Promise.resolve(response())
+      }
+      const row = { feature: 'AI_SEARCH', total: 1, success: 0, accepted: 0, clientErrors: 1, serverErrors: 0, other: 0, latencySamples: 1, p50UpperMs: 100, p95UpperMs: 200 }
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [{ date: from, features: [row] }] })))
+      if (url.pathname.endsWith('/ai-request-metrics')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'core-http-requests', features: [row] })))
+      return Promise.resolve(new Response('{}', { status: 503 }))
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    await waitFor(() => expect(resolveOld).toBeTypeOf('function'))
+    const today = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`)
+    const from = new Date(today - 3 * 86_400_000).toISOString().slice(0, 10)
+    const to = new Date(today - 2 * 86_400_000).toISOString().slice(0, 10)
+    fireEvent.change(screen.getByLabelText('시작일 (UTC)'), { target: { value: from } })
+    fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: to } })
+    fireEvent.click(screen.getByRole('button', { name: '집계 조회' }))
+    const graph = await screen.findByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ })
+    await waitFor(() => expect(graph.querySelector(`[data-date="${from}"] [data-metric="function-errors"]`)?.getAttribute('data-value')).toBe('3'))
+    await act(async () => { resolveOld() })
+    await waitFor(() => expect(graph.querySelector(`[data-date="${from}"] [data-metric="function-errors"]`)?.getAttribute('data-value')).toBe('3'))
   })
 
   it('같은 기능의 요청과 실행을 하나의 항목에 표시하고 요청 전용 기능도 유지한다', async () => {
@@ -148,9 +579,9 @@ describe('실사용 모니터링 상세 페이지', () => {
     expect(within(search).queryByText('절반의 요청')).toBeNull()
     expect(within(search).queryByText('대부분의 요청')).toBeNull()
     expect(within(search).queryByText(/50%, 95% 구간 상한 근삿값/)).toBeNull()
-    expect(within(search).getByText('서버 오류 (5xx)')).toBeTruthy()
+    expect(within(search).getByText('기능 오류')).toBeTruthy()
     expect(within(search).getByText('실행 절반이 끝난 시간 (p50)')).toBeTruthy()
-    const metricLabels = ['정상 응답', '서버 오류 (5xx)', '종료 / 진행 중', '실행 중 발생한 오류', '실행 절반이 끝난 시간 (p50)', '실행 95%가 끝난 시간 (p95)']
+    const metricLabels = ['정상 응답', '기능 오류', '종료 / 진행 중', '실행 절반이 끝난 시간 (p50)', '실행 95%가 끝난 시간 (p95)']
     const metricGrid = within(search).getByText(metricLabels[0]).closest('.grid')!
     expect(metricGrid.className).toMatch(/(?:lg|xl):grid-cols-6/)
     for (const label of metricLabels) expect(within(search).getByText(label).closest('.grid')).toBe(metricGrid)
@@ -161,9 +592,10 @@ describe('실사용 모니터링 상세 페이지', () => {
     for (const name of ['AI 도우미', '중복 지원 검토']) {
       const feature = within(features).getByRole('heading', { name }).closest('article')!
       const grid = within(feature).getByText('정상 응답').closest('.grid')!
-      expect(within(feature).getByText('요청 오류 (4xx)').closest('.grid')).toBe(grid)
-      expect(within(feature).getByText('실행 중 발생한 오류').closest('.grid')).toBe(grid)
-      expect(grid.children).toHaveLength(7)
+      expect(within(feature).getByText('기능 오류').closest('.grid')).toBe(grid)
+      expect(within(feature).queryByText('요청 오류 (4xx)')).toBeNull()
+      expect(within(feature).queryByText('실행 중 발생한 오류')).toBeNull()
+      expect(grid.children).toHaveLength(5)
       expect(within(feature).queryByText('접수')).toBeNull()
     }
     const today = new Date().toISOString().slice(0, 10)
@@ -285,7 +717,44 @@ describe('실사용 모니터링 상세 페이지', () => {
     expect(trace.searchParams.get('to_time')).toBe(new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString())
   })
 
-  it('추적 실행 조회가 실패해도 요청 기능과 응답 시간을 확인한다', async () => {
+  it('요청 조회 중·요청 미기록과 실제 0건을 구분하고 추적 시간 미기록을 유지한다', async () => {
+    let resolveRequest!: (response: Response) => void
+    const fetch = vi.fn((input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/ai-request-metrics')) return new Promise<Response>((resolve) => { resolveRequest = resolve })
+      if (url.pathname.endsWith('/trace-metrics')) return Promise.resolve(new Response(JSON.stringify({
+        from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'),
+        environment: url.searchParams.get('environment'), scope: 'observed-root-traces',
+        results: [
+          { name: 'search.total', observed: 0, completed: 0, in_progress: 0, errors: 0, warnings: 0, latency_samples: 0, missing_latency: 0, p50_seconds: null, p95_seconds: null },
+          { name: 'assistant.total', observed: 2, completed: 2, in_progress: 0, errors: 0, warnings: 0, latency_samples: 2, missing_latency: 0, p50_seconds: 1, p95_seconds: 2 },
+        ],
+      })))
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return Promise.resolve(new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [] })))
+      return Promise.resolve(new Response('{}', { status: 503 }))
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const assistant = (await screen.findByRole('heading', { name: 'AI 도우미' })).closest('article')!
+    expect(within(assistant).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('조회 중')
+    const today = new Date().toISOString().slice(0, 10)
+    const from = new Date(Date.parse(`${today}T00:00:00Z`) - 6 * 86_400_000).toISOString().slice(0, 10)
+    resolveRequest(new Response(JSON.stringify({
+      from, to: today, scope: 'core-http-requests',
+      features: [{ feature: 'AI_SEARCH', total: 0, success: 0, accepted: 0, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 0, p50UpperMs: null, p95UpperMs: null }],
+    })))
+    await waitFor(() => {
+      const search = screen.getByRole('heading', { name: '공고 검색' }).closest('article')!
+      expect(within(search).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('0건')
+    })
+    const search = screen.getByRole('heading', { name: '공고 검색' }).closest('article')!
+    expect(within(search).getByText('종료 / 진행 중').closest('dt')?.parentElement?.textContent).toContain('0건 / 0건')
+    expect(within(search).getByText('실행 절반이 끝난 시간 (p50)').closest('dt')?.parentElement?.textContent).toContain('기록 없음')
+    await waitFor(() => expect(within(assistant).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('미기록'))
+  })
+
+  it('추적 실행 조회가 실패해도 요청 수치는 유지하고 실행 지표는 조회 불가로 표시한다', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string) => {
       const url = new URL(input, 'http://localhost')
       if (url.pathname.endsWith('/ai-request-metrics')) return new Response(JSON.stringify({
@@ -300,8 +769,10 @@ describe('실사용 모니터링 상세 페이지', () => {
     expect(feature.textContent).toMatch(/기록된 요청\s*5건/)
     expect(await within(features).findByText(/실행 기록을/)).toBeTruthy()
     expect(within(feature).getByText('정상 응답')).toBeTruthy()
-    expect(within(feature).getByText('서버 오류 (5xx)')).toBeTruthy()
-    expect(within(feature).queryByText('실행 중 발생한 오류')).toBeNull()
+    expect(within(feature).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('조회 불가')
+    expect(within(feature).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('5건')
+    const summary = screen.getByLabelText('요청 요약')
+    expect(within(summary).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('조회 불가')
   })
 
   it('작업 상세의 날짜 범위를 양쪽 집계에 적용하고 같은 기간도 다시 조회한다', async () => {

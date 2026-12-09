@@ -51,6 +51,10 @@ class TraceMetricsSerializer(TraceListSerializer):
     )
 
 
+class RootTraceMetricsSerializer(TraceMetricsSerializer):
+    include_daily = serializers.BooleanField(default=False, required=False)
+
+
 def unavailable():
     return Response(
         {
@@ -65,7 +69,7 @@ def unavailable():
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def api_trace_metrics(request):
-    query = TraceMetricsSerializer(data=request.query_params)
+    query = RootTraceMetricsSerializer(data=request.query_params)
     query.is_valid(raise_exception=True)
     params = query.validated_data
     if params["name"] or params["cursor"]:
@@ -75,6 +79,7 @@ def api_trace_metrics(request):
             from_time=params["from_time"],
             to_time=params["to_time"],
             environment=params["environment"],
+            **({"include_daily": True} if params["include_daily"] else {}),
         )
     except LangfuseUnavailable:
         return unavailable()

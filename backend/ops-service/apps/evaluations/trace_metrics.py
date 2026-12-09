@@ -3,6 +3,7 @@
 import json
 import math
 import time
+from datetime import UTC, timedelta
 
 from django.utils.dateparse import parse_datetime
 
@@ -15,12 +16,19 @@ READ_SECONDS = 8
 ENVIRONMENTS = {"all", "production", "development", "unknown", "other"}
 
 
-def read_metrics(*, from_time, to_time, environment="all"):
+def read_metrics(*, from_time, to_time, environment="all", include_daily=False):
     if environment not in ENVIRONMENTS:
         raise ValueError("Invalid environment")
     deadline = time.monotonic() + READ_SECONDS
     result = []
     seen = set()
+    dates = []
+    if include_daily:
+        date = from_time.astimezone(UTC).date()
+        last = (to_time.astimezone(UTC) - timedelta(microseconds=1)).date()
+        while date <= last:
+            dates.append(date)
+            date += timedelta(days=1)
     for name in ROOT_NAMES:
         params = {
             "fields": "basic,metrics",
@@ -52,6 +60,7 @@ def read_metrics(*, from_time, to_time, environment="all"):
         }
         completed = errors = warnings = in_progress = missing_latency = 0
         durations = []
+        daily_errors = dict.fromkeys(dates, 0) if include_daily else None
         cursors = set()
         try:
             for _ in range(MAX_PAGES):
@@ -92,6 +101,8 @@ def read_metrics(*, from_time, to_time, environment="all"):
                         continue
                     completed += 1
                     errors += item["level"] == "ERROR"
+                    if daily_errors is not None and item["level"] == "ERROR":
+                        daily_errors[started.astimezone(UTC).date()] += 1
                     warnings += item["level"] == "WARNING"
                     if item["latency_seconds"] is None:
                         missing_latency += 1
@@ -112,18 +123,21 @@ def read_metrics(*, from_time, to_time, environment="all"):
         def percentile(fraction, values=durations):
             return values[math.ceil(len(values) * fraction) - 1] if values else None
 
-        result.append(
-            {
-                "name": name,
-                "observed": completed + in_progress,
-                "completed": completed,
-                "in_progress": in_progress,
-                "errors": errors,
-                "warnings": warnings,
-                "latency_samples": len(durations),
-                "missing_latency": missing_latency,
-                "p50_seconds": percentile(0.50),
-                "p95_seconds": percentile(0.95),
-            }
-        )
+        entry = {
+            "name": name,
+            "observed": completed + in_progress,
+            "completed": completed,
+            "in_progress": in_progress,
+            "errors": errors,
+            "warnings": warnings,
+            "latency_samples": len(durations),
+            "missing_latency": missing_latency,
+            "p50_seconds": percentile(0.50),
+            "p95_seconds": percentile(0.95),
+        }
+        if daily_errors is not None:
+            entry["daily_errors"] = [
+                {"date": date.isoformat(), "errors": daily_errors[date]} for date in dates
+            ]
+        result.append(entry)
     return result

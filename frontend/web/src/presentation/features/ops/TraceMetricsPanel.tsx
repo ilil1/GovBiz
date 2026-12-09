@@ -5,8 +5,9 @@ import { workspacePageStyles as styles } from '../../shared/workspace/WorkspaceP
 import { MonitoringHelp } from './MonitoringHelp'
 import { useMonitoringDemo } from './MonitoringDemoContext'
 import { createMonitoringRequest, MonitoringResponseError, monitoringFailureMessage, requireMonitoringResponse } from './monitoringRequest'
-import { RequestFeatureDetails, type RequestFeature } from './RequestMetricsPanel'
-import { labels as requestLabels } from './requestMetricSchemas'
+import { DocumentSuccessMetric, type RequestFeature, type RequestLookupStatus, type TraceErrorSummary } from './RequestMetricsPanel'
+import { labels as requestLabels, requestToTrace } from './requestMetricSchemas'
+import { jobMetricsResponseSchema } from './jobMetricSchemas'
 
 const count = z.number().int().nonnegative()
 const seconds = z.number().finite().nonnegative().nullable()
@@ -18,11 +19,13 @@ const metricsSchema = z.object({
     name: z.enum(['search.total', 'evidence.total', 'assistant.total', 'combination.total']),
     observed: count, completed: count, in_progress: count, errors: count, warnings: count,
     latency_samples: count, missing_latency: count, p50_seconds: seconds, p95_seconds: seconds,
+    daily_errors: z.array(z.object({ date: z.iso.date(), errors: count })).optional(),
   })),
-})
+}).refine((value) => new Set(value.results.map((row) => row.name)).size === value.results.length
+  && value.results.every((row) => row.observed === row.completed + row.in_progress && row.errors <= row.completed))
 type Metrics = z.infer<typeof metricsSchema>
 const labels: Record<string, string> = { 'search.total': '공고 검색', 'evidence.total': '공고 근거 답변', 'assistant.total': 'AI 도우미', 'combination.total': '중복 지원 검토' }
-const requestToTrace: Record<string, string> = { AI_SEARCH: 'search.total', EVIDENCE_QUESTION: 'evidence.total', ASSISTANT: 'assistant.total', COMBINATION_REVIEW: 'combination.total' }
+const traceToRequest: Record<Metrics['results'][number]['name'], string> = { 'search.total': 'AI_SEARCH', 'evidence.total': 'EVIDENCE_QUESTION', 'assistant.total': 'ASSISTANT', 'combination.total': 'COMBINATION_REVIEW' }
 const environments: Record<string, string> = { production: '운영', development: '개발', unknown: '환경 미기록', other: '그 외 환경', all: '전체 환경' }
 const duration = (value: number | null) => value === null ? '기록 없음' : `${value.toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초`
 const seoulTime = (value: string) => new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul' }).format(new Date(value))
@@ -33,7 +36,7 @@ const initialDates = () => {
   return { from: utcDate(today - 6 * dayMs), to: utcDate(today) }
 }
 
-export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures = [], initialDateRange, onDateRangeChange, filterTarget }: { onExpired: () => void; embedded?: boolean; requestFeatures?: RequestFeature[]; initialDateRange?: { from: string; to: string }; onDateRangeChange?: (dates: { from: string; to: string }) => void; filterTarget?: HTMLElement | null }) {
+export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures = [], requestStatus = 'ready', initialDateRange, onDateRangeChange, filterTarget, onErrorSummary }: { onExpired: () => void; embedded?: boolean; requestFeatures?: RequestFeature[]; requestStatus?: RequestLookupStatus; initialDateRange?: { from: string; to: string }; onDateRangeChange?: (dates: { from: string; to: string }) => void; filterTarget?: HTMLElement | null; onErrorSummary?: (summary: TraceErrorSummary) => void }) {
   const { isExample, monitoringFetch } = useMonitoringDemo()
   // 로컬 개발 서버는 development 추적을 사용한다. 연결 모드와 배포 빌드는 운영 기준을 유지한다.
   const initialEnvironment = import.meta.env.DEV && import.meta.env.MODE === 'development' ? 'development' : 'production'
@@ -47,24 +50,59 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
   const [revision, setRevision] = useState(0)
   const [data, setData] = useState<Metrics | null>(null)
   const [error, setError] = useState('')
+  const [documentResult, setDocumentResult] = useState<{ key: string; total: number | null; succeeded: number | null; failed: boolean } | null>(null)
+  const [documentRetry, setDocumentRetry] = useState(0)
   const expiry = useRef(onExpired); expiry.current = onExpired
+  const reportErrors = useRef(onErrorSummary); reportErrors.current = onErrorSummary
+  const hasDocumentRequest = embedded && requestFeatures.some((row) => row.feature === 'APPLICATION_DOCUMENT')
+  const documentKey = `${appliedDates.from}:${appliedDates.to}:${revision}:${documentRetry}`
   useEffect(() => {
     const request = createMonitoringRequest()
     const end = new Date()
     const fromTime = embedded ? new Date(`${appliedDates.from}T00:00:00Z`).toISOString() : new Date(end.getTime() - Number(range) * dayMs).toISOString()
     const toTime = embedded ? new Date(Date.parse(`${appliedDates.to}T00:00:00Z`) + dayMs).toISOString() : end.toISOString()
     const query = new URLSearchParams({ from_time: fromTime, to_time: toTime, environment: selectedEnvironment })
-    setData(null); setError('')
+    if (embedded) query.set('include_daily', 'true')
+    setData(null); setError(''); if (embedded) reportErrors.current?.({ status: 'loading' })
     monitoringFetch(`/api/v1/ops/trace-metrics?${query}`, { credentials: 'same-origin', cache: 'no-store', signal: request.signal })
       .then(async (response) => {
-        if (response.status === 401 || response.status === 403) { expiry.current(); return }
+        if (response.status === 401 || response.status === 403) { if (request.isActive()) { if (embedded) reportErrors.current?.({ status: 'error' }); expiry.current() }; return }
         requireMonitoringResponse(response)
         const parsed = metricsSchema.safeParse(await response.json().catch(() => { throw new MonitoringResponseError('invalid') }))
-        if (!parsed.success || parsed.data.environment !== selectedEnvironment) throw new MonitoringResponseError('invalid')
-        if (request.isActive()) setData(parsed.data)
-      }).catch((reason: unknown) => { if (request.isActive()) setError(monitoringFailureMessage(reason, '실행 기록을')) }).finally(request.finish)
+        if (!parsed.success || parsed.data.environment !== selectedEnvironment || Date.parse(parsed.data.from_time) !== Date.parse(fromTime) || Date.parse(parsed.data.to_time) !== Date.parse(toTime)) throw new MonitoringResponseError('invalid')
+        const expectedDates: string[] = []
+        if (embedded) for (let day = Date.parse(fromTime); day < Date.parse(toTime); day += dayMs) expectedDates.push(utcDate(day))
+        if (embedded && parsed.data.results.some((row) => row.daily_errors && (row.daily_errors.length !== expectedDates.length || row.daily_errors.some((day, index) => day.date !== expectedDates[index]) || row.daily_errors.reduce((sum, day) => sum + day.errors, 0) !== row.errors))) throw new MonitoringResponseError('invalid')
+        if (request.isActive()) {
+          setData(parsed.data)
+          if (embedded) {
+            const dailyErrors = parsed.data.results.every((row) => row.daily_errors !== undefined)
+              ? expectedDates.map((date, index) => ({ date, errors: parsed.data.results.reduce((sum, row) => sum + row.daily_errors![index].errors, 0) })) : null
+            const dailyFeatures = dailyErrors === null ? null : parsed.data.results.flatMap((row) => row.daily_errors!.map((day) => ({ ...day, feature: traceToRequest[row.name] })))
+            reportErrors.current?.({ status: 'ready', total: parsed.data.results.reduce((sum, row) => sum + row.errors, 0), complete: parsed.data.results.length === 4, dailyErrors, dailyFeatures })
+          }
+        }
+      }).catch((reason: unknown) => { if (request.isActive()) { setError(monitoringFailureMessage(reason, '실행 기록을')); if (embedded) reportErrors.current?.({ status: 'error' }) } }).finally(request.finish)
     return request.cancel
   }, [embedded, appliedDates, range, selectedEnvironment, revision, monitoringFetch])
+  useEffect(() => {
+    if (!embedded) return
+    const request = createMonitoringRequest()
+    const { from, to } = appliedDates
+    const query = new URLSearchParams({ from, to })
+    setDocumentResult(null)
+    monitoringFetch(`/api/v1/admin/ai-request-metrics/jobs?${query}`, { credentials: 'same-origin', cache: 'no-store', signal: request.signal })
+      .then(async (response) => {
+        if (response.status === 401 || response.status === 403) { if (request.isActive()) expiry.current(); return }
+        requireMonitoringResponse(response)
+        const parsed = jobMetricsResponseSchema.safeParse(await response.json().catch(() => { throw new MonitoringResponseError('invalid') }))
+        if (!parsed.success || parsed.data.from !== from || parsed.data.to !== to) throw new MonitoringResponseError('invalid')
+        const document = parsed.data.features.find((row) => row.feature === 'APPLICATION_DOCUMENT')
+        if (!document) throw new MonitoringResponseError('invalid')
+        if (request.isActive()) setDocumentResult({ key: documentKey, total: document.total, succeeded: document.succeeded, failed: false })
+      }).catch(() => { if (request.isActive()) setDocumentResult({ key: documentKey, total: null, succeeded: null, failed: true }) }).finally(request.finish)
+    return request.cancel
+  }, [embedded, appliedDates.from, appliedDates.to, documentKey, monitoringFetch])
   const applyFilters = () => {
     if (embedded) {
       const from = Date.parse(`${dates.from}T00:00:00Z`)
@@ -74,6 +112,8 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
         return
       }
       setDateError('')
+      setData(null); setError('')
+      reportErrors.current?.({ status: 'loading' })
       setAppliedDates(dates)
       onDateRangeChange?.(dates)
     } else setRange(days)
@@ -81,6 +121,7 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
     setRevision((value) => value + 1)
   }
   const hasTraceResults = data?.results.some((item) => item.observed > 0) ?? false
+  const documentStatus = documentResult?.key === documentKey ? documentResult : null
   const usedTraces = new Set(requestFeatures.map((row) => requestToTrace[row.feature]).filter(Boolean))
   const unpairedTraces = data?.results.filter((item) => !usedTraces.has(item.name) && (!embedded || hasTraceResults)) ?? []
   const filters = <>
@@ -111,19 +152,20 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
       {!hasTraceResults && <div className="rounded-xl border border-dashed border-line bg-surface-muted p-4"><p className="m-0 text-sm font-bold text-ink">선택한 기간과 환경에 기록된 실행이 없습니다.</p><p className="mt-1 mb-0 text-sm leading-6 text-ink-muted">기간을 늘리거나 실행 환경을 ‘전체 환경’으로 바꿔 확인해 보세요. 기록이 없으면 오류 비율과 걸린 시간을 계산할 수 없습니다.</p></div>}
       {!embedded && hasTraceResults && <p className="m-0 text-xs leading-5 text-ink-muted">시간은 측정된 실행만 사용하며 미기록은 0초로 계산하지 않습니다.</p>}
     </>}
-    {(requestFeatures.length > 0 || (hasTraceResults && unpairedTraces.length > 0)) && <div className={`divide-y divide-line ${embedded ? '' : 'border-y'} border-line`}>
-      {requestFeatures.map((row) => {
-        const item = data?.results.find((result) => result.name === requestToTrace[row.feature])
-        return <article key={row.feature} className="min-w-0 py-4">
-          <h3 className="m-0 text-base font-bold text-ink">{requestLabels[row.feature] ?? row.feature}</h3>
-          <p className="mt-1 mb-0 text-sm text-ink-muted">기록된 요청 <strong className="font-bold text-ink tabular-nums">{row.total.toLocaleString('ko-KR')}건</strong>{item && <> · 기록된 실행 <strong className="font-bold text-ink tabular-nums">{item.observed.toLocaleString('ko-KR')}건</strong></>}</p>
-          <RequestFeatureDetails row={row} showTiming={false} showAccepted={false}>
-            {item && <TraceFeatureMetrics item={item} />}
-          </RequestFeatureDetails>
-          {item && <TraceFeatureInfo item={item} />}
-        </article>
-      })}
-      {unpairedTraces.map((item) => <article key={item.name} className="min-w-0 py-4">
+    {!hasDocumentRequest && documentStatus?.failed && <p role="alert" className="m-0 text-xs text-danger">문서 생성 완료 건수를 불러오지 못했습니다. <button type="button" className="font-semibold underline" onClick={() => setDocumentRetry((value) => value + 1)}>다시 조회</button></p>}
+    {(requestFeatures.length > 0 || (hasTraceResults && unpairedTraces.length > 0) || (!hasDocumentRequest && (documentStatus?.total ?? 0) > 0)) && <div className={`divide-y divide-line ${embedded ? '' : 'border-y'} border-line`}>
+      {embedded ? <>
+        {requestFeatures.map((row) => <UnifiedFeature key={row.feature} feature={row.feature} row={row}
+          item={data?.results.find((result) => result.name === requestToTrace[row.feature])}
+          requestStatus={requestStatus} traceStatus={error ? 'error' : data ? 'ready' : 'loading'}
+          documentValue={row.feature === 'APPLICATION_DOCUMENT' ? documentStatus?.failed ? '조회 불가' : documentStatus?.succeeded == null ? '조회 중…' : `${documentStatus.succeeded.toLocaleString('ko-KR')}건` : undefined}
+          documentFailed={row.feature === 'APPLICATION_DOCUMENT' && !!documentStatus?.failed} onDocumentRetry={() => setDocumentRetry((value) => value + 1)} />)}
+        {!hasDocumentRequest && documentStatus?.total != null && documentStatus.total > 0 && <UnifiedFeature feature="APPLICATION_DOCUMENT"
+          requestStatus={requestStatus} traceStatus={error ? 'error' : data ? 'ready' : 'loading'}
+          documentValue={`${documentStatus.succeeded!.toLocaleString('ko-KR')}건`} />}
+        {unpairedTraces.map((item) => <UnifiedFeature key={item.name} feature={traceToRequest[item.name]} item={item}
+          requestStatus={requestStatus} traceStatus={error ? 'error' : data ? 'ready' : 'loading'} />)}
+      </> : unpairedTraces.map((item) => <article key={item.name} className="min-w-0 py-4">
         <h3 className="m-0 text-base font-bold text-ink">{labels[item.name]}</h3>
         <p className="mt-1 mb-0 text-sm text-ink-muted">기록된 실행 <strong className="font-bold text-ink tabular-nums">{item.observed.toLocaleString('ko-KR')}건</strong></p>
         <TraceFeatureDetails item={item} />
@@ -132,24 +174,48 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
   </section>
 }
 
-function TraceFeatureDetails({ item }: { item: Metrics['results'][number] }) {
-  return <>
-    <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4"><TraceFeatureMetrics item={item} /></dl>
-    <TraceFeatureInfo item={item} />
-  </>
+function UnifiedFeature({ feature, row, item, requestStatus, traceStatus, documentValue, documentFailed = false, onDocumentRetry }: {
+  feature: string; row?: RequestFeature; item?: Metrics['results'][number]; requestStatus: RequestLookupStatus;
+  traceStatus: RequestLookupStatus; documentValue?: string; documentFailed?: boolean; onDocumentRetry?: () => void
+}) {
+  const requestMissing = requestStatus === 'error' ? '조회 불가' : requestStatus === 'loading' ? '조회 중…' : '미기록'
+  const traceMissing = !requestToTrace[feature] ? '미기록' : traceStatus === 'error' ? '조회 불가' : traceStatus === 'loading' ? '조회 중…' : '미기록'
+  const count = (value: number) => `${value.toLocaleString('ko-KR')}건`
+  const hasTrace = Boolean(requestToTrace[feature])
+  const lookupPending = (!row && requestStatus === 'loading') || (hasTrace && !item && traceStatus === 'loading')
+  const lookupFailed = (!row && requestStatus === 'error') || (hasTrace && !item && traceStatus === 'error')
+  const knownErrors = (row?.clientErrors ?? 0) + (row?.serverErrors ?? 0) + (item?.errors ?? 0)
+  const errorValue = lookupPending ? '조회 중…' : lookupFailed ? '조회 불가' : row && item ? count(knownErrors) : row || item ? `${count(knownErrors)} 이상` : '미기록'
+  return <article className="min-w-0 py-4">
+    <h3 className="m-0 text-base font-bold text-ink">{requestLabels[feature] ?? feature}</h3>
+    <p className="mt-1 mb-0 text-sm text-ink-muted">기록된 요청 <strong className="font-bold text-ink tabular-nums">{row ? count(row.total) : requestMissing}</strong> · 기록된 실행 <strong className="font-bold text-ink tabular-nums">{item ? count(item.observed) : traceMissing}</strong></p>
+    <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
+      {feature === 'APPLICATION_DOCUMENT' ? <DocumentSuccessMetric value={documentValue ?? '조회 중…'} /> : <FeatureMetric label="정상 응답" value={row ? count(row.success) : requestMissing} />}
+      <FeatureMetric label="기능 오류" value={errorValue} attention={!lookupPending && !lookupFailed && knownErrors > 0} />
+      {item ? <TraceFeatureMetrics item={item} showErrors={false} /> : <>
+        <FeatureMetric label="종료 / 진행 중" value={traceMissing} />
+        <FeatureMetric label="실행 절반이 끝난 시간 (p50)" value={traceMissing} />
+        <FeatureMetric label="실행 95%가 끝난 시간 (p95)" value={traceMissing} />
+      </>}
+    </dl>
+    {!!row?.other && <p className="mt-2 mb-0 text-xs text-ink-muted">그 밖의 응답 {count(row.other)}</p>}
+    {documentFailed && <p role="alert" className="mt-2 text-xs text-danger">문서 생성 완료 건수를 불러오지 못했습니다. <button type="button" className="font-semibold underline" onClick={onDocumentRetry}>다시 조회</button></p>}
+  </article>
 }
 
-function TraceFeatureMetrics({ item }: { item: Metrics['results'][number] }) {
+function FeatureMetric({ label, value, attention = false }: { label: string; value: string; attention?: boolean }) {
+  return <div className="min-w-0"><dt><span className="text-xs text-ink-muted">{label}</span></dt><dd className={`mt-1 text-sm font-bold tabular-nums ${attention ? 'text-danger' : 'text-ink'}`}>{value}</dd></div>
+}
+
+function TraceFeatureDetails({ item }: { item: Metrics['results'][number] }) {
+  return <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4"><TraceFeatureMetrics item={item} /></dl>
+}
+
+function TraceFeatureMetrics({ item, showErrors = true }: { item: Metrics['results'][number]; showErrors?: boolean }) {
   return <>
     <div className="min-w-0"><dt className="text-xs text-ink-muted">종료 / 진행 중</dt><dd className="mt-1 text-sm font-bold tabular-nums">{item.completed.toLocaleString('ko-KR')}건 / {item.in_progress.toLocaleString('ko-KR')}건</dd></div>
-    <div className="min-w-0"><dt className="text-xs text-ink-muted">실행 중 발생한 오류</dt><dd className="mt-1 text-sm font-bold tabular-nums">{item.errors.toLocaleString('ko-KR')}건{item.completed > 0 && ` (${(item.errors * 100 / item.completed).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%)`}</dd></div>
+    {showErrors && <div className="min-w-0"><dt className="text-xs text-ink-muted">실행 중 발생한 오류</dt><dd className="mt-1 text-sm font-bold tabular-nums">{item.errors.toLocaleString('ko-KR')}건{item.completed > 0 && ` (${(item.errors * 100 / item.completed).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%)`}</dd></div>}
     <div className="min-w-0"><dt className="text-xs text-ink-muted">실행 절반이 끝난 시간 (p50)</dt><dd className="mt-1 text-sm font-bold tabular-nums">{duration(item.p50_seconds)}</dd></div>
     <div className="min-w-0"><dt className="text-xs text-ink-muted">실행 95%가 끝난 시간 (p95)</dt><dd className="mt-1 text-sm font-bold tabular-nums">{duration(item.p95_seconds)}</dd></div>
-  </>
-}
-
-function TraceFeatureInfo({ item }: { item: Metrics['results'][number] }) {
-  return <>
-    <details className="text-xs leading-5 text-ink-muted"><summary className="min-h-10 cursor-pointer content-center font-semibold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">측정 정보 더 보기</summary><p className="m-0">주의 {item.warnings.toLocaleString('ko-KR')}건 · 시간 기록 {item.latency_samples.toLocaleString('ko-KR')}건 · 시간 미기록 {item.missing_latency.toLocaleString('ko-KR')}건</p><p className="mt-1 mb-0">실행의 95%가 끝난 시간: {duration(item.p95_seconds)}</p><p className="mt-1 mb-0">시간 기록이 있는 실행만으로 계산하며, 오류 비율은 종료된 실행을 기준으로 합니다.</p></details>
   </>
 }

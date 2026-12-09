@@ -703,6 +703,10 @@ describe('React LLMOps 운영 화면', () => {
   it('요청 통계 보기에서 정상 응답과 오류를 함께 확인한다', async () => {
     const original = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation((path, options) => {
+      if (path.startsWith('/api/v1/ops/trace-metrics?')) {
+        const query = new URL(path, 'http://localhost').searchParams
+        return Promise.resolve(json({ from_time: query.get('from_time'), to_time: query.get('to_time'), environment: query.get('environment'), scope: 'observed-root-traces', results: [] }))
+      }
       if (path.includes('/api/v1/admin/ai-request-metrics?')) {
         const query = new URL(path, 'http://localhost').searchParams
         return Promise.resolve(json({ from: query.get('from'), to: query.get('to'), scope: 'core-http-requests', features: [{ feature: 'AI_SEARCH', total: 10, success: 5, accepted: 1, clientErrors: 2, serverErrors: 1, other: 1, latencySamples: 9, p50UpperMs: 1000, p95UpperMs: 5000 }] }))
@@ -714,11 +718,11 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.click(within(overview).getByRole('link', { name: /오늘의 요청 현황/ }))
     expect(await screen.findByRole('heading', { level: 1, name: '요청 통계' })).toBeTruthy()
     const summary = within(await screen.findByLabelText('요청 요약'))
-    expect(summary.getByText('정상 응답').parentElement?.textContent).toContain('5건')
+    expect(summary.getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('5건')
     expect(summary.queryByText('요청 오류 (4xx)')).toBeNull()
-    expect(summary.getByText('서버 오류 (5xx)').parentElement?.textContent).toContain('1건')
+    await waitFor(() => expect(summary.getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('3건'))
     expect(summary.queryByText('작업 접수')).toBeNull()
-    expect(summary.getByText('그 밖의 응답').parentElement?.textContent).toContain('1건')
+    expect(summary.getByText('그 밖의 응답').closest('dt')?.parentElement?.textContent).toContain('1건')
   })
 
   it('실사용 요약에서 조회 실패를 확인하고 상세에서 재시도한다', async () => {

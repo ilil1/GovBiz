@@ -127,6 +127,27 @@ describe('실사용 화면의 예시 모드', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('예시 실행 오류는 UTC 날짜별 값을 누락 없이 제공하고 겹치는 기간에도 동일하다', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const captured: { request: typeof globalThis.fetch | null } = { request: null }
+    function Capture() { captured.request = useMonitoringDemo().monitoringFetch; return null }
+    render(<MonitoringDemoProvider enabled><Capture /></MonitoringDemoProvider>)
+    const request = captured.request!
+    const path = '/api/v1/ops/trace-metrics?environment=development&include_daily=true&'
+    const full = await (await request(`${path}from_time=2026-11-01T00%3A00%3A00Z&to_time=2026-11-15T00%3A00%3A00Z`)).json()
+    const overlap = await (await request(`${path}from_time=2026-11-04T00%3A00%3A00Z&to_time=2026-11-10T00%3A00%3A00Z`)).json()
+    type Row = { name: string; errors: number; daily_errors: Array<{ date: string; errors: number }> }
+    expect(full.results).toHaveLength(4)
+    for (const row of full.results as Row[]) {
+      expect(row.daily_errors).toHaveLength(14)
+      expect(row.errors).toBe(row.daily_errors.reduce((sum, day) => sum + day.errors, 0))
+      const sameFeature = (overlap.results as Row[]).find((item) => item.name === row.name)!
+      expect(sameFeature.daily_errors).toEqual(row.daily_errors.slice(3, 9))
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('예시 비용은 실제 조회와 동기화·가격 쓰기 없이 제공된다', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)

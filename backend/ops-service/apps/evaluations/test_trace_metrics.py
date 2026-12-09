@@ -63,6 +63,57 @@ class TraceMetricsTests(SimpleTestCase):
         self.assertIsNone(results[1]["p95_seconds"])
 
     @patch("apps.evaluations.trace_metrics.read_page")
+    def test_daily_errors_use_utc_start_day_and_same_completed_environment_scope(self, read_page):
+        late_on_12th_utc = {
+            **row("search.total", "1", level="ERROR", environment="development"),
+            "startTime": "2026-10-13T08:30:00+09:00",
+            "endTime": "2026-10-13T08:30:01+09:00",
+        }
+        early_on_14th_utc = row("search.total", "2", level="ERROR", environment="development")
+        running = row("search.total", "3", level="ERROR", ended=False, environment="development")
+        other_environment = row("search.total", "4", level="ERROR", environment="production")
+        warning = row("search.total", "5", level="WARNING", environment="development")
+        read_page.side_effect = [
+            ([late_on_12th_utc, early_on_14th_utc, running, other_environment, warning], None),
+            ([], None),
+            ([], None),
+            ([], None),
+        ]
+
+        results = read_metrics(
+            from_time=datetime(2026, 10, 12, 12, tzinfo=UTC),
+            to_time=NOW,
+            environment="development",
+            include_daily=True,
+        )
+
+        self.assertEqual(results[0]["errors"], 2)
+        self.assertEqual(
+            results[0]["daily_errors"],
+            [
+                {"date": "2026-10-12", "errors": 1},
+                {"date": "2026-10-13", "errors": 0},
+                {"date": "2026-10-14", "errors": 1},
+            ],
+        )
+        self.assertEqual(sum(day["errors"] for day in results[0]["daily_errors"]), 2)
+        self.assertEqual(results[1]["daily_errors"][1], {"date": "2026-10-13", "errors": 0})
+        self.assertEqual(read_page.call_count, 4)
+
+    @patch("apps.evaluations.trace_metrics.read_page")
+    def test_daily_errors_exclude_midnight_end_date(self, read_page):
+        read_page.return_value = ([], None)
+        results = read_metrics(
+            from_time=datetime(2026, 10, 12, tzinfo=UTC),
+            to_time=datetime(2026, 10, 14, tzinfo=UTC),
+            include_daily=True,
+        )
+        self.assertEqual(
+            results[0]["daily_errors"],
+            [{"date": "2026-10-12", "errors": 0}, {"date": "2026-10-13", "errors": 0}],
+        )
+
+    @patch("apps.evaluations.trace_metrics.read_page")
     def test_page_limit_and_duplicate_never_return_partial_results(self, read_page):
         read_page.side_effect = [([], "cursor1"), ([], "cursor2"), ([], "cursor3")]
         with self.assertRaises(LangfuseUnavailable):
@@ -149,6 +200,63 @@ class TraceMetricsTests(SimpleTestCase):
         request = APIRequestFactory().get("/api/v1/ops/trace-metrics?environment=invalid")
         force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
         self.assertEqual(api_trace_metrics(request).status_code, 400)
+
+    def test_daily_option_requires_authentication_and_valid_boolean(self):
+        factory = APIRequestFactory()
+        self.assertIn(
+            api_trace_metrics(
+                factory.get("/api/v1/ops/trace-metrics?include_daily=true")
+            ).status_code,
+            (401, 403),
+        )
+        request = factory.get("/api/v1/ops/trace-metrics?include_daily=invalid")
+        force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+        self.assertEqual(api_trace_metrics(request).status_code, 400)
+
+    @patch("apps.evaluations.trace_views.read_metrics", return_value=[])
+    def test_daily_option_is_forwarded_without_changing_default(self, read):
+        factory = APIRequestFactory()
+        for option, expected in (
+            ("", False),
+            ("?include_daily=false", False),
+            ("?include_daily=true", True),
+        ):
+            request = factory.get(f"/api/v1/ops/trace-metrics{option}")
+            force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+            self.assertEqual(api_trace_metrics(request).status_code, 200)
+            if expected:
+                self.assertIs(read.call_args.kwargs["include_daily"], True)
+            else:
+                self.assertNotIn("include_daily", read.call_args.kwargs)
+
+    @patch("apps.evaluations.trace_metrics.read_page")
+    def test_daily_api_returns_complete_scoped_counts(self, read_page):
+        read_page.side_effect = [
+            ([row("search.total", "1", level="ERROR", environment="development")], None),
+            ([], None),
+            ([], None),
+            ([], None),
+        ]
+        request = APIRequestFactory().get(
+            "/api/v1/ops/trace-metrics",
+            {
+                "from_time": "2026-10-13T00:00:00Z",
+                "to_time": "2026-10-15T00:00:00Z",
+                "environment": "development",
+                "include_daily": "true",
+            },
+        )
+        force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+        response = api_trace_metrics(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["environment"], "development")
+        self.assertEqual(len(response.data["results"]), 4)
+        self.assertEqual(
+            response.data["results"][0]["daily_errors"],
+            [{"date": "2026-10-13", "errors": 0}, {"date": "2026-10-14", "errors": 1}],
+        )
+        self.assertEqual(response.data["results"][0]["errors"], 1)
+        self.assertEqual(read_page.call_count, 4)
 
     @patch("apps.evaluations.trace_views.read_metrics", return_value=[])
     def test_environment_query_is_forwarded_and_echoed(self, read):
