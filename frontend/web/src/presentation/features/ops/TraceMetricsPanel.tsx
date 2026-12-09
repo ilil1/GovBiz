@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { z } from 'zod'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 import { MonitoringHelp } from './MonitoringHelp'
@@ -25,13 +26,22 @@ const requestToTrace: Record<string, string> = { AI_SEARCH: 'search.total', EVID
 const environments: Record<string, string> = { production: '운영', development: '개발', unknown: '환경 미기록', other: '그 외 환경', all: '전체 환경' }
 const duration = (value: number | null) => value === null ? '기록 없음' : `${value.toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초`
 const seoulTime = (value: string) => new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul' }).format(new Date(value))
+const dayMs = 86_400_000
+const utcDate = (time: number) => new Date(time).toISOString().slice(0, 10)
+const initialDates = () => {
+  const today = Date.parse(`${utcDate(Date.now())}T00:00:00Z`)
+  return { from: utcDate(today - 6 * dayMs), to: utcDate(today) }
+}
 
-export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures = [] }: { onExpired: () => void; embedded?: boolean; requestFeatures?: RequestFeature[] }) {
+export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures = [], initialDateRange, onDateRangeChange, filterTarget }: { onExpired: () => void; embedded?: boolean; requestFeatures?: RequestFeature[]; initialDateRange?: { from: string; to: string }; onDateRangeChange?: (dates: { from: string; to: string }) => void; filterTarget?: HTMLElement | null }) {
   const { isExample, monitoringFetch } = useMonitoringDemo()
   // 로컬 개발 서버는 development 추적을 사용한다. 연결 모드와 배포 빌드는 운영 기준을 유지한다.
   const initialEnvironment = import.meta.env.DEV && import.meta.env.MODE === 'development' ? 'development' : 'production'
   const [days, setDays] = useState('7')
   const [range, setRange] = useState('7')
+  const [dates, setDates] = useState(() => initialDateRange ?? initialDates())
+  const [appliedDates, setAppliedDates] = useState(() => initialDateRange ?? initialDates())
+  const [dateError, setDateError] = useState('')
   const [environment, setEnvironment] = useState(initialEnvironment)
   const [selectedEnvironment, setSelectedEnvironment] = useState(initialEnvironment)
   const [revision, setRevision] = useState(0)
@@ -41,7 +51,9 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
   useEffect(() => {
     const request = createMonitoringRequest()
     const end = new Date()
-    const query = new URLSearchParams({ from_time: new Date(end.getTime() - Number(range) * 86_400_000).toISOString(), to_time: end.toISOString(), environment: selectedEnvironment })
+    const fromTime = embedded ? new Date(`${appliedDates.from}T00:00:00Z`).toISOString() : new Date(end.getTime() - Number(range) * dayMs).toISOString()
+    const toTime = embedded ? new Date(Date.parse(`${appliedDates.to}T00:00:00Z`) + dayMs).toISOString() : end.toISOString()
+    const query = new URLSearchParams({ from_time: fromTime, to_time: toTime, environment: selectedEnvironment })
     setData(null); setError('')
     monitoringFetch(`/api/v1/ops/trace-metrics?${query}`, { credentials: 'same-origin', cache: 'no-store', signal: request.signal })
       .then(async (response) => {
@@ -52,32 +64,54 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
         if (request.isActive()) setData(parsed.data)
       }).catch((reason: unknown) => { if (request.isActive()) setError(monitoringFailureMessage(reason, '실행 기록을')) }).finally(request.finish)
     return request.cancel
-  }, [range, selectedEnvironment, revision, monitoringFetch])
+  }, [embedded, appliedDates, range, selectedEnvironment, revision, monitoringFetch])
+  const applyFilters = () => {
+    if (embedded) {
+      const from = Date.parse(`${dates.from}T00:00:00Z`)
+      const to = Date.parse(`${dates.to}T00:00:00Z`)
+      if (!z.iso.date().safeParse(dates.from).success || !z.iso.date().safeParse(dates.to).success || to < from || to - from >= 30 * dayMs || dates.to > utcDate(Date.now())) {
+        setDateError('시작일과 종료일을 확인해 주세요. 오늘까지 최대 30일을 조회할 수 있습니다.')
+        return
+      }
+      setDateError('')
+      setAppliedDates(dates)
+      onDateRangeChange?.(dates)
+    } else setRange(days)
+    setSelectedEnvironment(environment)
+    setRevision((value) => value + 1)
+  }
   const hasTraceResults = data?.results.some((item) => item.observed > 0) ?? false
   const usedTraces = new Set(requestFeatures.map((row) => requestToTrace[row.feature]).filter(Boolean))
   const unpairedTraces = data?.results.filter((item) => !usedTraces.has(item.name) && (!embedded || hasTraceResults)) ?? []
-  return <section className={embedded ? 'grid gap-4 border-t border-line pt-4' : styles.card} aria-label={embedded ? '기능별 요청과 실행 집계' : '추적된 실행 집계'}>
-    <MonitoringHelp label="기록된 실행" title={embedded ? <h3 className={styles.cardTitle}>기능별 현황</h3> : <h2 className={styles.cardTitle}>기록된 실행 살펴보기</h2>}>
-      검색·근거 답변·도우미·중복 지원 검토의 시작 단계를 집계합니다. 환경이 기록되지 않은 실행은 전체 환경 또는 환경 미기록을 선택하면 볼 수 있습니다. 오류·주의는 종료된 실행의 기록 수준 기준이며 시간은 측정된 실행만 사용합니다.
-    </MonitoringHelp>
-    {isExample && <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-950">예시 데이터 · 실제 실행 기록이 아닙니다.</p>}
-    <p className="m-0 text-sm leading-6 text-ink-muted">수집된 실행만 포함하므로 전체 사용자 요청의 실패율이 아닙니다.</p>
-    <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); setRange(days); setSelectedEnvironment(environment); setRevision((value) => value + 1) }}>
-      <label className="grid gap-1 text-sm">집계 기간<select value={days} onChange={(event) => setDays(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-ink focus-visible:outline-2 focus-visible:outline-brand-primary">
+  const filters = <>
+    <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); applyFilters() }}>
+      {embedded ? <>
+        <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input type="date" value={dates.from} max={utcDate(Date.now())} onChange={(event) => setDates((value) => ({ ...value, from: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
+        <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (UTC)<input type="date" value={dates.to} max={utcDate(Date.now())} onChange={(event) => setDates((value) => ({ ...value, to: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
+      </> : <label className="grid gap-1 text-sm">집계 기간<select value={days} onChange={(event) => setDays(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-ink focus-visible:outline-2 focus-visible:outline-brand-primary">
         <option value="1">최근 24시간</option><option value="7">최근 7일</option><option value="30">최근 30일</option>
-      </select></label>
+      </select></label>}
       <label className="grid gap-1 text-sm">실행 환경<select value={environment} onChange={(event) => setEnvironment(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-ink focus-visible:outline-2 focus-visible:outline-brand-primary">
         <option value="production">운영</option><option value="development">개발</option><option value="unknown">환경 미기록</option><option value="other">그 외 환경</option><option value="all">전체 환경</option>
       </select></label>
       <button className={styles.secondaryButton}>집계 조회</button>
     </form>
-    {(days !== range || environment !== selectedEnvironment) && <p role="status" className="m-0 text-xs text-ink-muted">조회 조건을 바꿨습니다. ‘집계 조회’를 누르면 적용됩니다.</p>}
+    {dateError && <p role="alert" className="m-0 text-sm text-danger">{dateError}</p>}
+    {(environment !== selectedEnvironment || (embedded ? dates.from !== appliedDates.from || dates.to !== appliedDates.to : days !== range)) && <p role="status" className="m-0 text-xs text-ink-muted">조회 조건을 바꿨습니다. ‘집계 조회’를 누르면 적용됩니다.</p>}
+  </>
+  return <section className={embedded ? 'grid gap-4 pt-4' : styles.card} aria-label={embedded ? '기능별 요청과 실행 집계' : '추적된 실행 집계'}>
+    {!embedded && <MonitoringHelp label="기록된 실행" title={<h2 className={styles.cardTitle}>기록된 실행 살펴보기</h2>}>
+      검색·근거 답변·도우미·중복 지원 검토의 시작 단계를 집계합니다. 환경이 기록되지 않은 실행은 전체 환경 또는 환경 미기록을 선택하면 볼 수 있습니다. 오류·주의는 종료된 실행의 기록 수준 기준이며 시간은 측정된 실행만 사용합니다.
+    </MonitoringHelp>}
+    {isExample && <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-950">예시 데이터 · 실제 실행 기록이 아닙니다.</p>}
+    {!embedded && <p className="m-0 text-sm leading-6 text-ink-muted">수집된 실행만 포함하므로 전체 사용자 요청의 실패율이 아닙니다.</p>}
+    {embedded && filterTarget ? createPortal(filters, filterTarget) : !embedded ? filters : null}
     {error ? <div role="alert" className="rounded-xl bg-danger-soft p-4 text-sm text-danger"><p className="m-0">{error}</p><button type="button" className="mt-2 min-h-10 font-bold underline" onClick={() => setRevision((value) => value + 1)}>실행 기록 다시 조회</button></div> : !data ? <p role="status">실행 집계를 불러오고 있습니다.</p> : <>
-      <p className="m-0 text-xs leading-5 text-ink-muted">조회 환경: {environments[selectedEnvironment]} · {seoulTime(data.from_time)} ~ {seoulTime(data.to_time)} (한국 시간). 최신 기록은 반영이 지연될 수 있습니다.</p>
+      {!embedded && <p className="m-0 text-xs leading-5 text-ink-muted">조회 환경: {environments[selectedEnvironment]} · {seoulTime(data.from_time)} ~ {seoulTime(data.to_time)} (한국 시간). 최신 기록은 반영이 지연될 수 있습니다.</p>}
       {!hasTraceResults && <div className="rounded-xl border border-dashed border-line bg-surface-muted p-4"><p className="m-0 text-sm font-bold text-ink">선택한 기간과 환경에 기록된 실행이 없습니다.</p><p className="mt-1 mb-0 text-sm leading-6 text-ink-muted">기간을 늘리거나 실행 환경을 ‘전체 환경’으로 바꿔 확인해 보세요. 기록이 없으면 오류 비율과 걸린 시간을 계산할 수 없습니다.</p></div>}
-      {hasTraceResults && <p className="m-0 text-xs leading-5 text-ink-muted">시간은 측정된 실행만 사용하며 미기록은 0초로 계산하지 않습니다.</p>}
+      {!embedded && hasTraceResults && <p className="m-0 text-xs leading-5 text-ink-muted">시간은 측정된 실행만 사용하며 미기록은 0초로 계산하지 않습니다.</p>}
     </>}
-    {(requestFeatures.length > 0 || (hasTraceResults && unpairedTraces.length > 0)) && <div className="divide-y divide-line border-y border-line">
+    {(requestFeatures.length > 0 || (hasTraceResults && unpairedTraces.length > 0)) && <div className={`divide-y divide-line ${embedded ? 'border-b' : 'border-y'} border-line`}>
       {requestFeatures.map((row) => {
         const item = data?.results.find((result) => result.name === requestToTrace[row.feature])
         return <article key={row.feature} className="min-w-0 py-4">

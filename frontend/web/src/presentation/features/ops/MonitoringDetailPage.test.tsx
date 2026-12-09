@@ -38,10 +38,17 @@ describe('실사용 모니터링 상세 페이지', () => {
     if (section === 'requests') {
       expect(screen.queryByRole('region', { name: '작업 결과' })).toBeNull()
       const requests = within(screen.getByRole('region', { name: 'AI 기능 HTTP 요청 집계' }))
-      expect(requests.getByLabelText('요청 조회 기간 (UTC)')).toHaveProperty('value', '7')
-      expect(requests.getByRole('button', { name: '요청 새로고침' })).toBeTruthy()
+      expect(requests.queryByLabelText('요청 조회 기간 (UTC)')).toBeNull()
+      expect(requests.queryByRole('button', { name: '요청 새로고침' })).toBeNull()
       const featureDetails = (await screen.findByText('기능별 요청과 실행 살펴보기')).closest('details')!
       expect(featureDetails.open).toBe(true)
+      const title = requests.getByRole('heading', { name: '요청 통계' })
+      const filterForm = requests.getByRole('button', { name: '집계 조회' }).closest('form')!
+      const summary = await requests.findByLabelText('요청 요약')
+      expect(title.compareDocumentPosition(filterForm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(filterForm.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(summary.compareDocumentPosition(featureDetails) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(within(featureDetails).queryByRole('button', { name: '집계 조회' })).toBeNull()
       expect(await screen.findByRole('region', { name: '날짜별 요청 추세' })).toBeTruthy()
       const merged = await within(featureDetails).findByRole('region', { name: '기능별 요청과 실행 집계' })
       const search = (await within(merged).findByRole('heading', { name: '공고 검색' })).closest('article')!
@@ -117,15 +124,123 @@ describe('실사용 모니터링 상세 페이지', () => {
     for (const name of ['관리자 에이전트', 'UNKNOWN_FEATURE']) {
       expect(await within(features).findByRole('heading', { name })).toBeTruthy()
     }
-    fireEvent.change(within(features).getByLabelText('집계 기간'), { target: { value: '1' } })
-    fireEvent.change(within(features).getByLabelText('실행 환경'), { target: { value: 'unknown' } })
-    fireEvent.click(within(features).getByRole('button', { name: '집계 조회' }))
+    const today = new Date().toISOString().slice(0, 10)
+    fireEvent.change(screen.getByLabelText('시작일 (UTC)'), { target: { value: today } })
+    fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: today } })
+    fireEvent.change(screen.getByLabelText('실행 환경'), { target: { value: 'unknown' } })
+    fireEvent.click(screen.getByRole('button', { name: '집계 조회' }))
     await waitFor(() => {
       const urls = fetch.mock.calls.map(([input]) => new URL(input, 'http://localhost'))
       const request = urls.findLast((url) => url.pathname.endsWith('/trace-metrics'))!
       expect(request.searchParams.get('environment')).toBe('unknown')
       expect(Date.parse(request.searchParams.get('to_time')!) - Date.parse(request.searchParams.get('from_time')!)).toBe(86_400_000)
+      expect(request.searchParams.get('from_time')).toBe(`${today}T00:00:00.000Z`)
     })
+  })
+
+  it('기능별 현황의 날짜는 UTC 종료일을 포함하고 잘못된 기간은 조회하지 않는다', async () => {
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      if (url.pathname.endsWith('/trace-metrics')) return new Response(JSON.stringify({
+        from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'),
+        environment: url.searchParams.get('environment'), scope: 'observed-root-traces', results: [],
+      }))
+      return new Response('{}', { status: 503 })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    const features = within(screen.getByRole('region', { name: '기능별 요청과 실행 집계' }))
+    const filters = within(screen.getByRole('region', { name: 'AI 기능 HTTP 요청 집계' }))
+    await features.findByText('선택한 기간과 환경에 기록된 실행이 없습니다.')
+    expect(features.queryByText(/조회 환경:/)).toBeNull()
+    const today = new Date().toISOString().slice(0, 10)
+    const todayMs = Date.parse(`${today}T00:00:00Z`)
+    const earlier = (days: number) => new Date(todayMs - days * 86_400_000).toISOString().slice(0, 10)
+    const traceCalls = () => fetch.mock.calls.filter(([input]) => new URL(input, 'http://localhost').pathname.endsWith('/trace-metrics'))
+    const before = traceCalls().length
+    fireEvent.change(filters.getByLabelText('시작일 (UTC)'), { target: { value: earlier(30) } })
+    fireEvent.change(filters.getByLabelText('종료일 (UTC)'), { target: { value: today } })
+    fireEvent.click(filters.getByRole('button', { name: '집계 조회' }))
+    expect(filters.getByText(/최대 30일/)).toBeTruthy()
+    expect(traceCalls()).toHaveLength(before)
+    fireEvent.change(filters.getByLabelText('시작일 (UTC)'), { target: { value: today } })
+    fireEvent.change(filters.getByLabelText('종료일 (UTC)'), { target: { value: earlier(1) } })
+    fireEvent.click(filters.getByRole('button', { name: '집계 조회' }))
+    expect(filters.getByText(/시작일과 종료일을 확인/)).toBeTruthy()
+    expect(traceCalls()).toHaveLength(before)
+    fireEvent.change(filters.getByLabelText('종료일 (UTC)'), { target: { value: new Date(todayMs + 86_400_000).toISOString().slice(0, 10) } })
+    fireEvent.submit(filters.getByRole('button', { name: '집계 조회' }).closest('form')!)
+    expect(filters.getByText(/오늘까지/)).toBeTruthy()
+    expect(traceCalls()).toHaveLength(before)
+    fireEvent.change(filters.getByLabelText('시작일 (UTC)'), { target: { value: earlier(29) } })
+    fireEvent.change(filters.getByLabelText('종료일 (UTC)'), { target: { value: today } })
+    fireEvent.click(filters.getByRole('button', { name: '집계 조회' }))
+    await waitFor(() => expect(traceCalls()).toHaveLength(before + 1))
+    const query = new URL(traceCalls().at(-1)![0], 'http://localhost').searchParams
+    expect(query.get('from_time')).toBe(`${earlier(29)}T00:00:00.000Z`)
+    expect(query.get('to_time')).toBe(new Date(todayMs + 86_400_000).toISOString())
+    expect(filters.queryByText(/최대 30일/)).toBeNull()
+  })
+
+  it('날짜 입력을 적용한 후 요청 요약·일별 추세·실행 집계를 같은 UTC 날짜로 조회한다', async () => {
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+      if (url.pathname.endsWith('/trace-metrics')) return new Response(JSON.stringify({
+        from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'),
+        environment: url.searchParams.get('environment'), scope: 'observed-root-traces', results: [],
+      }))
+      if (url.pathname.endsWith('/ai-request-metrics/daily')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', days: [] }))
+      if (url.pathname.endsWith('/ai-request-metrics')) return new Response(JSON.stringify({ from, to, scope: 'core-http-requests', features: [] }))
+      return new Response('{}', { status: 503 })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MemoryRouter>)
+    await screen.findByText('선택한 기간과 환경에 기록된 실행이 없습니다.')
+    await screen.findByRole('region', { name: '날짜별 요청 추세' })
+    const queryUrls = () => fetch.mock.calls.map(([input]) => new URL(input, 'http://localhost'))
+      .filter((url) => ['/trace-metrics', '/ai-request-metrics', '/ai-request-metrics/daily'].some((path) => url.pathname.endsWith(path)))
+    await waitFor(() => {
+      const urls = queryUrls()
+      for (const path of ['/trace-metrics', '/ai-request-metrics', '/ai-request-metrics/daily']) {
+        expect(urls.some((url) => url.pathname.endsWith(path))).toBe(true)
+      }
+    })
+    const beforeEdit = queryUrls().length
+    const todayMs = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`)
+    const from = new Date(todayMs - 5 * 86_400_000).toISOString().slice(0, 10)
+    const to = new Date(todayMs - 2 * 86_400_000).toISOString().slice(0, 10)
+    fireEvent.change(screen.getByLabelText('시작일 (UTC)'), { target: { value: from } })
+    fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: to } })
+    expect(queryUrls()).toHaveLength(beforeEdit)
+    fireEvent.click(screen.getByRole('button', { name: '집계 조회' }))
+    await waitFor(() => {
+      const urls = queryUrls()
+      for (const path of ['/ai-request-metrics', '/ai-request-metrics/daily']) {
+        const request = urls.findLast((url) => url.pathname.endsWith(path))!
+        expect(request.searchParams.get('from')).toBe(from)
+        expect(request.searchParams.get('to')).toBe(to)
+      }
+      const trace = urls.findLast((url) => url.pathname.endsWith('/trace-metrics'))!
+      expect(trace.searchParams.get('from_time')).toBe(`${from}T00:00:00.000Z`)
+      expect(trace.searchParams.get('to_time')).toBe(new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString())
+    })
+    const beforeRefresh = queryUrls().length
+    const featureDetails = screen.getByText('기능별 요청과 실행 살펴보기').closest('details')!
+    fireEvent.click(within(featureDetails).getByText('기능별 요청과 실행 살펴보기'))
+    expect(featureDetails.open).toBe(false)
+    expect(screen.getByLabelText('시작일 (UTC)')).toHaveProperty('value', from)
+    fireEvent.click(screen.getByRole('button', { name: '집계 조회' }))
+    await waitFor(() => expect(queryUrls().length).toBeGreaterThanOrEqual(beforeRefresh + 3))
+    const refreshed = queryUrls().slice(beforeRefresh)
+    for (const path of ['/ai-request-metrics', '/ai-request-metrics/daily']) {
+      const latest = refreshed.find((url) => url.pathname.endsWith(path))!
+      expect(latest.searchParams.get('from')).toBe(from)
+      expect(latest.searchParams.get('to')).toBe(to)
+    }
+    const trace = refreshed.find((url) => url.pathname.endsWith('/trace-metrics'))!
+    expect(trace.searchParams.get('from_time')).toBe(`${from}T00:00:00.000Z`)
+    expect(trace.searchParams.get('to_time')).toBe(new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString())
   })
 
   it('추적 실행 조회가 실패해도 요청 기능과 응답 시간을 확인한다', async () => {
@@ -144,7 +259,7 @@ describe('실사용 모니터링 상세 페이지', () => {
     expect(await within(features).findByText(/실행 기록을/)).toBeTruthy()
   })
 
-  it.each(['requests', 'jobs'] as const)('%s 주소에서 해당 상세의 기간과 새로고침을 적용한다', async (section) => {
+  it('작업 상세의 기간과 새로고침을 적용한다', async () => {
     const fetch = vi.fn(async (input: string) => {
       const url = new URL(input, 'http://localhost')
       const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
@@ -156,36 +271,27 @@ describe('실사용 모니터링 상세 페이지', () => {
       return new Response(JSON.stringify(body), { status: 200 })
     })
     vi.stubGlobal('fetch', fetch)
-    render(<MemoryRouter><MonitoringDetailPage section={section} onExpired={vi.fn()} /></MemoryRouter>)
-    expect(screen.getByRole('heading', { level: 1, name: section === 'requests' ? '요청 통계' : '완료된 작업과 정상 응답' })).toBeTruthy()
-    if (section === 'requests') {
-      await screen.findByRole('region', { name: '날짜별 요청 추세' })
-      expect(screen.queryByRole('region', { name: '작업 결과' })).toBeNull()
-      expect(fetch.mock.calls.every(([input]) => !new URL(input, 'http://localhost').pathname.endsWith('/jobs'))).toBe(true)
-    } else {
-      await waitFor(() => expect(screen.getByRole('group', { name: '작업 종류별 결과' }).textContent).toContain('3건 정상 응답'))
-      expect(screen.getByRole('group', { name: '작업 종류별 결과' }).textContent).toContain('접수 2건')
-      expect(screen.queryByRole('region', { name: 'AI 기능 HTTP 요청 집계' })).toBeNull()
-      expect(fetch.mock.calls.every(([input]) => !new URL(input, 'http://localhost').pathname.endsWith('/daily'))).toBe(true)
-    }
-    fireEvent.change(screen.getByLabelText(section === 'requests' ? '요청 조회 기간 (UTC)' : '조회 기간 (UTC)'), { target: { value: section === 'jobs' ? '30' : '1' } })
+    render(<MemoryRouter><MonitoringDetailPage section="jobs" onExpired={vi.fn()} /></MemoryRouter>)
+    expect(screen.getByRole('heading', { level: 1, name: '완료된 작업과 정상 응답' })).toBeTruthy()
+    await waitFor(() => expect(screen.getByRole('group', { name: '작업 종류별 결과' }).textContent).toContain('3건 정상 응답'))
+    expect(screen.getByRole('group', { name: '작업 종류별 결과' }).textContent).toContain('접수 2건')
+    expect(screen.queryByRole('region', { name: 'AI 기능 HTTP 요청 집계' })).toBeNull()
+    expect(fetch.mock.calls.every(([input]) => !new URL(input, 'http://localhost').pathname.endsWith('/daily'))).toBe(true)
+    fireEvent.change(screen.getByLabelText('조회 기간 (UTC)'), { target: { value: '30' } })
     await waitFor(() => {
       const urls = fetch.mock.calls.map(([input]) => new URL(input, 'http://localhost'))
       const today = new Date().toISOString().slice(0, 10)
-      const expectedPath = section === 'requests' ? '/daily' : '/jobs'
-      const expectedFrom = section === 'jobs' ? new Date(Date.parse(`${today}T00:00:00Z`) - 29 * 86_400_000).toISOString().slice(0, 10) : today
-      expect(urls.some((url) => url.pathname.endsWith(expectedPath) && url.searchParams.get('from') === expectedFrom && url.searchParams.get('to') === today)).toBe(true)
+      const expectedFrom = new Date(Date.parse(`${today}T00:00:00Z`) - 29 * 86_400_000).toISOString().slice(0, 10)
+      expect(urls.some((url) => url.pathname.endsWith('/jobs') && url.searchParams.get('from') === expectedFrom && url.searchParams.get('to') === today)).toBe(true)
       expect(urls.some((url) => url.pathname.endsWith('/ai-request-metrics') && url.searchParams.get('from') === expectedFrom && url.searchParams.get('to') === today)).toBe(true)
     })
     const before = fetch.mock.calls.length
-    const jobsDetail = section === 'jobs' ? screen.getByText('기능별 완료와 정상 응답 보기').closest('details')! : null
-    if (jobsDetail) {
-      fireEvent.click(screen.getByText('기능별 완료와 정상 응답 보기'))
-      expect(jobsDetail.open).toBe(false)
-    }
-    fireEvent.click(screen.getByRole('button', { name: section === 'requests' ? '요청 새로고침' : '새로고침' }))
+    const jobsDetail = screen.getByText('기능별 완료와 정상 응답 보기').closest('details')!
+    fireEvent.click(screen.getByText('기능별 완료와 정상 응답 보기'))
+    expect(jobsDetail.open).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
     await waitFor(() => expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(before + 2))
-    if (jobsDetail) expect(jobsDetail.open).toBe(false)
+    expect(jobsDetail.open).toBe(false)
   })
 
   it('실제 추적 상세는 실제 목록과 현황으로만 이동한다', async () => {

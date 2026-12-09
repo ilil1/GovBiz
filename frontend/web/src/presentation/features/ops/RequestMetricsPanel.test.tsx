@@ -25,9 +25,11 @@ describe('AI 기능 HTTP 요청 집계', () => {
     render(<RequestMetricsPanel onExpired={vi.fn()} onSummaryChange={report} />)
     await screen.findByLabelText('요청 요약')
     const summary = within(screen.getByLabelText('요청 요약'))
-    for (const [label, value] of [['기록된 요청', '10건'], ['정상 응답', '5건'], ['작업 접수', '1건'], ['요청 오류 (4xx)', '2건'], ['서버 오류 (5xx)', '1건'], ['그 밖의 응답', '1건']] as const) {
+    for (const [label, value] of [['기록된 요청', '10건'], ['정상 응답', '5건'], ['서버 오류 (5xx)', '1건'], ['그 밖의 응답', '1건']] as const) {
       expect(summary.getByText(label).parentElement?.textContent).toContain(value)
     }
+    expect(summary.queryByText('작업 접수')).toBeNull()
+    expect(summary.queryByText('요청 오류 (4xx)')).toBeNull()
     expect(summary.getByText('서버의 정상 응답 · 202 제외')).toBeTruthy()
     const detail = screen.getByText('기능별 요청과 응답 시간 보기')
     expect(detail.closest('details')?.open).toBe(false)

@@ -18,12 +18,19 @@ function duration(value: number | null, samples: number): string {
   return value === null ? '120초 초과' : `${(value / 1000).toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초 이하`
 }
 
-export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = false, sharedDays, sharedAsOf, sharedRevision, headerActions, traceMetrics }: { onExpired: () => void; onSummaryChange?: (summary: RequestMetricsSummary) => void; detailPage?: boolean; sharedDays?: string; sharedAsOf?: Date; sharedRevision?: number; headerActions?: ReactNode; traceMetrics?: (features: RequestFeature[]) => ReactNode }) {
+type DateRange = { from: string; to: string }
+
+export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = false, sharedDays, sharedAsOf, sharedRevision, headerActions, traceMetrics }: { onExpired: () => void; onSummaryChange?: (summary: RequestMetricsSummary) => void; detailPage?: boolean; sharedDays?: string; sharedAsOf?: Date; sharedRevision?: number; headerActions?: ReactNode; traceMetrics?: (features: RequestFeature[], dates: DateRange, applyDates: (dates: DateRange) => void, filterTarget: HTMLDivElement | null) => ReactNode }) {
   const { isExample, monitoringFetch } = useMonitoringDemo()
   const [days, setDays] = useState('7')
   const [localRange, setRange] = useState('7')
   const range = sharedDays ?? localRange
+  const usesSharedDates = Boolean(traceMetrics)
   const [asOf, setAsOf] = useState(() => new Date())
+  const [selectedDates, setSelectedDates] = useState<DateRange>(() => {
+    const today = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`)
+    return { from: new Date(today - 6 * 86_400_000).toISOString().slice(0, 10), to: new Date(today).toISOString().slice(0, 10) }
+  })
   const [data, setData] = useState<Result | null>(null)
   const [error, setError] = useState('')
   const [daily, setDaily] = useState<Daily | null>(null)
@@ -31,6 +38,8 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
   const [dailyOpen, setDailyOpen] = useState(detailPage)
   const [featureOpen, setFeatureOpen] = useState(detailPage)
   const [dailyRevision, setDailyRevision] = useState(0)
+  const [lookupRevision, setLookupRevision] = useState(0)
+  const [filterTarget, setFilterTarget] = useState<HTMLDivElement | null>(null)
   const expiry = useRef(onExpired); expiry.current = onExpired
   const report = useRef(onSummaryChange); report.current = onSummaryChange
   const totals = data?.features.reduce((acc, row) => ({
@@ -45,8 +54,8 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
     const request = createMonitoringRequest()
     const selectedDate = sharedAsOf ?? asOf
     const today = Date.UTC(selectedDate.getUTCFullYear(), selectedDate.getUTCMonth(), selectedDate.getUTCDate())
-    const from = new Date(today - (Number(range) - 1) * 86_400_000).toISOString().slice(0, 10)
-    const to = new Date(today).toISOString().slice(0, 10)
+    const from = usesSharedDates ? selectedDates.from : new Date(today - (Number(range) - 1) * 86_400_000).toISOString().slice(0, 10)
+    const to = usesSharedDates ? selectedDates.to : new Date(today).toISOString().slice(0, 10)
     const query = new URLSearchParams({ from, to })
     setData(null); setError(''); report.current?.({ status: 'loading' })
     monitoringFetch(`/api/v1/admin/ai-request-metrics?${query}`, { credentials: 'same-origin', cache: 'no-store', signal: request.signal })
@@ -63,14 +72,14 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
         }
       }).catch((reason: unknown) => { if (request.isActive()) { setError(monitoringFailureMessage(reason, '요청 현황을')); report.current?.({ status: 'error' }) } }).finally(request.finish)
     return request.cancel
-  }, [range, asOf, sharedAsOf, sharedRevision, monitoringFetch])
+  }, [range, asOf, sharedAsOf, sharedRevision, selectedDates.from, selectedDates.to, lookupRevision, usesSharedDates, monitoringFetch])
   useEffect(() => {
     if (!dailyOpen) return
     const request = createMonitoringRequest()
     const selectedDate = sharedAsOf ?? asOf
     const today = Date.UTC(selectedDate.getUTCFullYear(), selectedDate.getUTCMonth(), selectedDate.getUTCDate())
-    const from = new Date(today - (Number(range) - 1) * 86_400_000).toISOString().slice(0, 10)
-    const to = new Date(today).toISOString().slice(0, 10)
+    const from = usesSharedDates ? selectedDates.from : new Date(today - (Number(range) - 1) * 86_400_000).toISOString().slice(0, 10)
+    const to = usesSharedDates ? selectedDates.to : new Date(today).toISOString().slice(0, 10)
     const query = new URLSearchParams({ from, to })
     setDaily(null); setDailyError('')
     monitoringFetch(`/api/v1/admin/ai-request-metrics/daily?${query}`, { credentials: 'same-origin', cache: 'no-store', signal: request.signal })
@@ -82,12 +91,12 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
         if (request.isActive()) setDaily(parsed.data)
       }).catch((reason: unknown) => { if (request.isActive()) setDailyError(monitoringFailureMessage(reason, '날짜별 기록을')) }).finally(request.finish)
     return request.cancel
-  }, [range, asOf, sharedAsOf, sharedRevision, dailyOpen, dailyRevision, monitoringFetch])
+  }, [range, asOf, sharedAsOf, sharedRevision, selectedDates.from, selectedDates.to, lookupRevision, usesSharedDates, dailyOpen, dailyRevision, monitoringFetch])
   return <section className={`${styles.card} min-w-0`} aria-label="AI 기능 HTTP 요청 집계">
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="max-w-2xl">
         <MonitoringHelp label="요청 통계" title={<h2 className="m-0 text-lg font-bold tracking-tight text-ink">요청 통계</h2>}>
-          Core에서 기록한 HTTP 응답을 UTC 날짜로 집계합니다. 저장 실패·프로세스 종료나 Core 도착 전의 실패는 빠질 수 있으며 평가 요청이 포함될 수 있습니다. 최근 요청은 잠시 후 반영될 수 있습니다. 요청 오류는 입력·로그인 오류 등을, 서버 오류는 서비스 처리 실패를 포함합니다. 기록이 AI 모델 호출을 뜻하지는 않습니다.
+          Core에서 기록한 HTTP 응답을 UTC 날짜로 집계합니다. 저장 실패·프로세스 종료나 Core 도착 전의 실패는 빠질 수 있으며 평가 요청이 포함될 수 있습니다. 최근 요청은 잠시 후 반영될 수 있습니다. 요청 오류는 입력·로그인 오류 등을, 서버 오류는 서비스 처리 실패를 포함합니다. 기록이 AI 모델 호출을 뜻하지는 않습니다. 기능별 실행은 추적 서버에 기록된 시작 단계를 집계합니다. 환경이 기록되지 않은 실행은 전체 환경 또는 환경 미기록에서 확인할 수 있습니다. 실행 오류·주의는 종료된 실행을 기준으로 하며 시간은 측정된 실행만 사용합니다.
         </MonitoringHelp>
         {isExample && <p className="mt-2 mb-0 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}
       </div>
@@ -98,13 +107,12 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
         <button className={styles.secondaryButton}>요청 현황 보기</button>
       </form>)}
     </div>
+    {traceMetrics && <div ref={setFilterTarget} />}
     {error ? <div className="rounded-xl border border-[#f0c7cb] bg-danger-soft p-4 text-sm text-danger" role="alert"><p className="m-0">{error}</p><button className="mt-2 min-h-10 font-bold underline focus-visible:outline-2 focus-visible:outline-danger" type="button" onClick={() => setAsOf(new Date())}>다시 조회</button></div> : !data ? <p className="text-sm text-ink-muted" role="status">요청 현황을 불러오고 있습니다.</p> : <>
       {!data.features.length ? <div className="rounded-xl border border-dashed border-[#bed4c4] bg-[#f6faf7] p-5"><p className="m-0 text-sm font-bold text-ink">이 기간에 저장된 요청 기록이 없습니다.</p><p className="mt-1 mb-0 text-sm leading-6 text-ink-muted">AI 기능을 사용한 요청이 없었거나 기록되지 않았을 수 있어요. 다른 기간도 확인해 보세요.</p></div> : <>
-        <dl className="grid grid-cols-2 gap-4 border-y border-line py-4 lg:grid-cols-5" aria-label="요청 요약">
+        <dl className={`grid grid-cols-2 gap-4 border-y border-line py-4 ${totals!.other > 0 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`} aria-label="요청 요약">
           <SummaryMetric label="기록된 요청" value={`${totals!.requests.toLocaleString('ko-KR')}건`} note="서비스가 기록한 응답" />
           <SummaryMetric label="정상 응답" value={`${totals!.success.toLocaleString('ko-KR')}건`} note="서버의 정상 응답 · 202 제외" />
-          <SummaryMetric label="작업 접수" value={`${totals!.accepted.toLocaleString('ko-KR')}건`} note="완료 여부는 작업 결과에서 확인" />
-          <SummaryMetric label="요청 오류 (4xx)" value={`${totals!.clientErrors.toLocaleString('ko-KR')}건`} note="입력·인증 등의 오류" attention={totals!.clientErrors > 0} />
           <SummaryMetric label="서버 오류 (5xx)" value={`${totals!.serverErrors.toLocaleString('ko-KR')}건`} note={totals!.requests ? `기록된 요청의 ${(totals!.serverErrors * 100 / totals!.requests).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%` : '분모가 없어 비율을 계산할 수 없습니다'} attention={totals!.serverErrors > 0} />
           {totals!.other > 0 && <SummaryMetric label="그 밖의 응답" value={`${totals!.other.toLocaleString('ko-KR')}건`} note="위 항목에 포함되지 않은 응답" />}
         </dl>
@@ -118,7 +126,7 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
             <RequestFeatureDetails row={row} />
           </article>)}
           </div>}
-          {traceMetrics?.(data?.features ?? [])}
+          {traceMetrics?.(data?.features ?? [], selectedDates, (dates) => { setSelectedDates(dates); setLookupRevision((value) => value + 1) }, filterTarget)}
         </details>}
     <details open={dailyOpen} className="border-t border-line pt-3" onToggle={(event) => setDailyOpen(event.currentTarget.open)}>
       <summary className="min-h-10 cursor-pointer content-center text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜별 요청 기록 보기</summary>
