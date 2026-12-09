@@ -26,18 +26,19 @@ describe('실사용 모니터링 상세 페이지', () => {
     if (section === 'jobs') {
       const jobs = within(screen.getByRole('region', { name: '작업 결과' }))
       expect(jobs.getByRole('link', { name: '전체 현황으로 돌아가기' }).getAttribute('href')).toBe('/ops/usage?example=1')
-      expect(jobs.getByLabelText('조회 기간 (UTC)')).toBeTruthy()
-      expect(jobs.getByRole('button', { name: '새로고침' })).toBeTruthy()
+      expect(jobs.getByLabelText('시작일 (UTC)')).toBeTruthy()
+      expect(jobs.getByLabelText('종료일 (UTC)')).toBeTruthy()
+      expect(jobs.getByRole('button', { name: '기간 적용' })).toBeTruthy()
       const header = screen.getByRole('region', { name: '작업 결과' }).firstElementChild as HTMLElement
       expect(within(header).getByRole('link', { name: '전체 현황으로 돌아가기' })).toBeTruthy()
-      expect(within(header).queryByLabelText('조회 기간 (UTC)')).toBeNull()
-      expect(header.nextElementSibling?.contains(jobs.getByLabelText('조회 기간 (UTC)'))).toBe(true)
-      expect(header.nextElementSibling?.contains(jobs.getByRole('button', { name: '새로고침' }))).toBe(true)
+      expect(within(header).queryByLabelText('시작일 (UTC)')).toBeNull()
+      expect(header.nextElementSibling?.contains(jobs.getByLabelText('시작일 (UTC)'))).toBe(true)
+      expect(header.nextElementSibling?.contains(jobs.getByRole('button', { name: '기간 적용' }))).toBe(true)
       expect(await screen.findByRole('heading', { name: '신청 문서 만들기' })).toBeTruthy()
       expect(await screen.findByRole('heading', { name: '공고 검색' })).toBeTruthy()
       expect(screen.queryByText('저장 작업 요약')).toBeNull()
       expect(screen.getByText('기능별 완료와 정상 응답 보기').closest('details')?.open).toBe(true)
-      expect(screen.getByLabelText('조회 기간 (UTC)')).toHaveProperty('value', '1')
+      expect(await jobs.findByText(/조회 완료.*한국 시간/)).toBeTruthy()
       expect(screen.queryByRole('region', { name: 'AI 기능 HTTP 요청 집계' })).toBeNull()
     }
     if (section === 'requests') {
@@ -66,7 +67,12 @@ describe('실사용 모니터링 상세 페이지', () => {
       expect(await screen.findByRole('region', { name: '추적 연결 현황' })).toBeTruthy()
     }
     if (section === 'models') {
-      expect(screen.getByText('기간과 실행 환경 바꾸기').closest('details')?.open).toBe(true)
+      const model = within(screen.getByRole('region', { name: '수집된 모델 실행 현황' }))
+      expect(model.getByLabelText('시작일 (UTC)')).toBeTruthy()
+      expect(model.getByLabelText('종료일 (UTC)')).toBeTruthy()
+      expect(model.getByLabelText('모델 실행 환경')).toBeTruthy()
+      expect(model.getByRole('button', { name: '기간 적용' })).toBeTruthy()
+      expect(await model.findByText(/조회 완료.*한국 시간/)).toBeTruthy()
       expect(screen.getByText('기능과 모델별 자세히 보기').closest('details')?.open).toBe(true)
     }
     expect(fetch).not.toHaveBeenCalled()
@@ -298,7 +304,7 @@ describe('실사용 모니터링 상세 페이지', () => {
     expect(within(feature).queryByText('실행 중 발생한 오류')).toBeNull()
   })
 
-  it('작업 상세의 기간과 새로고침을 적용한다', async () => {
+  it('작업 상세의 날짜 범위를 양쪽 집계에 적용하고 같은 기간도 다시 조회한다', async () => {
     const fetch = vi.fn(async (input: string) => {
       const url = new URL(input, 'http://localhost')
       const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
@@ -316,21 +322,88 @@ describe('실사용 모니터링 상세 페이지', () => {
     expect(screen.getByRole('group', { name: '작업 종류별 결과' }).textContent).toContain('접수 2건')
     expect(screen.queryByRole('region', { name: 'AI 기능 HTTP 요청 집계' })).toBeNull()
     expect(fetch.mock.calls.every(([input]) => !new URL(input, 'http://localhost').pathname.endsWith('/daily'))).toBe(true)
-    fireEvent.change(screen.getByLabelText('조회 기간 (UTC)'), { target: { value: '30' } })
+    const beforeDraft = fetch.mock.calls.length
+    fireEvent.change(screen.getByLabelText('시작일 (UTC)'), { target: { value: '2026-11-09' } })
+    fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: '2026-12-09' } })
+    expect(fetch.mock.calls.length).toBe(beforeDraft)
+    fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
     await waitFor(() => {
       const urls = fetch.mock.calls.map(([input]) => new URL(input, 'http://localhost'))
-      const today = new Date().toISOString().slice(0, 10)
-      const expectedFrom = new Date(Date.parse(`${today}T00:00:00Z`) - 29 * 86_400_000).toISOString().slice(0, 10)
-      expect(urls.some((url) => url.pathname.endsWith('/jobs') && url.searchParams.get('from') === expectedFrom && url.searchParams.get('to') === today)).toBe(true)
-      expect(urls.some((url) => url.pathname.endsWith('/ai-request-metrics') && url.searchParams.get('from') === expectedFrom && url.searchParams.get('to') === today)).toBe(true)
+      expect(urls.some((url) => url.pathname.endsWith('/jobs') && url.searchParams.get('from') === '2026-11-09' && url.searchParams.get('to') === '2026-12-09')).toBe(true)
+      expect(urls.some((url) => url.pathname.endsWith('/ai-request-metrics') && url.searchParams.get('from') === '2026-11-09' && url.searchParams.get('to') === '2026-12-09')).toBe(true)
     })
+    await screen.findByText(/조회 완료.*한국 시간/)
     const before = fetch.mock.calls.length
     const jobsDetail = screen.getByText('기능별 완료와 정상 응답 보기').closest('details')!
     fireEvent.click(screen.getByText('기능별 완료와 정상 응답 보기'))
     expect(jobsDetail.open).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
+    fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
     await waitFor(() => expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(before + 2))
     expect(jobsDetail.open).toBe(false)
+  })
+
+  it('작업 날짜가 비었거나 역전되거나 31일을 넘으면 조회하지 않는다', async () => {
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      return new Response(JSON.stringify({ from: url.searchParams.get('from'), to: url.searchParams.get('to'), scope: url.pathname.endsWith('/jobs') ? 'stored-ai-jobs' : 'core-http-requests', features: [] }))
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="jobs" onExpired={vi.fn()} /></MemoryRouter>)
+    await screen.findByText(/조회 완료.*한국 시간/)
+    const count = fetch.mock.calls.length
+    const from = screen.getByLabelText('시작일 (UTC)')
+    const to = screen.getByLabelText('종료일 (UTC)')
+    for (const [start, end] of [['', '2026-12-09'], ['2026-12-10', '2026-12-09'], ['2026-11-08', '2026-12-09']]) {
+      fireEvent.change(from, { target: { value: start } }); fireEvent.change(to, { target: { value: end } })
+      fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
+      expect(screen.getByRole('alert').textContent).toContain('최대 31일')
+      expect(fetch.mock.calls.length).toBe(count)
+    }
+  })
+
+  it('두 작업 집계가 모두 성공할 때만 조회 완료를 표시하고 실패 후 재시도하면 복구한다', async () => {
+    let requestsFail = true
+    const fetch = vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      if (!url.pathname.endsWith('/jobs') && requestsFail) return new Response('{}', { status: 503 })
+      return new Response(JSON.stringify({ from: url.searchParams.get('from'), to: url.searchParams.get('to'), scope: url.pathname.endsWith('/jobs') ? 'stored-ai-jobs' : 'core-http-requests', features: [] }))
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="jobs" onExpired={vi.fn()} /></MemoryRouter>)
+    await screen.findByText(/HTTP 요청:/)
+    expect(screen.queryByText(/조회 완료.*한국 시간/)).toBeNull()
+    requestsFail = false
+    fireEvent.click(screen.getByRole('button', { name: '요청 결과 다시 조회' }))
+    expect(await screen.findByText(/조회 완료.*한국 시간/)).toBeTruthy()
+    requestsFail = true
+    fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
+    expect(screen.queryByText(/조회 완료.*한국 시간/)).toBeNull()
+    await screen.findByText(/HTTP 요청:/)
+    expect(screen.queryByText(/조회 완료.*한국 시간/)).toBeNull()
+  })
+
+  it('이전 기간의 늦은 응답은 새 기간의 결과와 조회 완료를 덮어쓰지 않는다', async () => {
+    const pending: Array<() => void> = []
+    const fetch = vi.fn((input: string) => {
+      const url = new URL(input, 'http://localhost')
+      const isNew = url.searchParams.get('from') === '2026-11-01'
+      const response = () => new Response(JSON.stringify({
+        from: url.searchParams.get('from'), to: url.searchParams.get('to'),
+        scope: url.pathname.endsWith('/jobs') ? 'stored-ai-jobs' : 'core-http-requests', features: [],
+      }))
+      return isNew ? Promise.resolve(response()) : new Promise<Response>((resolve) => { pending.push(() => resolve(response())) })
+    })
+    vi.stubGlobal('fetch', fetch)
+    render(<MemoryRouter><MonitoringDetailPage section="jobs" onExpired={vi.fn()} /></MemoryRouter>)
+    await waitFor(() => expect(pending).toHaveLength(2))
+    expect(screen.queryByText(/조회 완료.*한국 시간/)).toBeNull()
+    fireEvent.change(screen.getByLabelText('시작일 (UTC)'), { target: { value: '2026-11-01' } })
+    fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: '2026-11-14' } })
+    fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
+    expect(await screen.findByText(/조회 완료.*한국 시간/)).toBeTruthy()
+    pending.forEach((resolve) => resolve())
+    await waitFor(() => expect(screen.getByLabelText('시작일 (UTC)')).toHaveProperty('value', '2026-11-01'))
+    expect(screen.getByText(/조회 완료.*한국 시간/)).toBeTruthy()
   })
 
   it('실제 추적 상세는 실제 목록과 현황으로만 이동한다', async () => {
@@ -345,15 +418,16 @@ describe('실사용 모니터링 상세 페이지', () => {
     vi.stubGlobal('fetch', vi.fn())
     render(<MemoryRouter initialEntries={['/ops/usage/requests?view=server-errors']}><MonitoringDemoProvider enabled><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MonitoringDemoProvider></MemoryRouter>)
     const panel = within(await screen.findByRole('region', { name: '서버 오류 응답' }))
-    const period = panel.getByLabelText('조회 기간 (UTC)')
-    expect(period).toHaveProperty('value', '7')
-    expect(panel.getByRole('button', { name: '새로고침' })).toBeTruthy()
-    fireEvent.change(period, { target: { value: '1' } })
-    expect(period).toHaveProperty('value', '1')
     const today = new Date().toISOString().slice(0, 10)
+    const start = panel.getByLabelText('시작일 (UTC)')
+    const end = panel.getByLabelText('종료일 (UTC)')
+    expect(start).toHaveProperty('value', new Date(Date.parse(`${today}T00:00:00Z`) - 13 * 86_400_000).toISOString().slice(0, 10))
+    expect(end).toHaveProperty('value', today)
+    expect(panel.queryByLabelText('조회 기간 (UTC)')).toBeNull()
+    fireEvent.change(start, { target: { value: today } })
+    fireEvent.click(panel.getByRole('button', { name: '기간 적용' }))
     await panel.findByText(new RegExp(`${today} ~ ${today} UTC`))
-    fireEvent.click(panel.getByRole('button', { name: '새로고침' }))
-    await panel.findByText(new RegExp(`${today} ~ ${today} UTC`))
+    expect(await panel.findByText(/조회 완료 .*\(한국 시간\)/)).toBeTruthy()
     expect(screen.queryByRole('region', { name: '추적된 실행 집계' })).toBeNull()
     expect(screen.queryByRole('region', { name: '추적 연결 현황' })).toBeNull()
   })

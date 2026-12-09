@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -7,7 +7,7 @@ import { MonitoringDemoProvider } from './MonitoringDemoContext'
 import { MonitoringDetailPage } from './MonitoringDetailPage'
 import { ServerErrorPanel } from './ServerErrorPanel'
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 const row = (feature: string, total: number, serverErrors: number) => ({
   feature, total, serverErrors, success: total - serverErrors, accepted: 0, clientErrors: 0, other: 0,
@@ -108,4 +108,88 @@ it('예시 서버 오류 보기에서는 예시 데이터를 유지하고 네트
   expect(await screen.findByText('예시 데이터 · 실제 기록 아님')).toBeTruthy()
   expect(screen.getByRole('link', { name: '전체 요청 통계 보기' }).getAttribute('href')).toBe('/ops/usage/requests?example=1')
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('직접 선택한 UTC 기간을 두 집계에 적용하고 같은 기간도 다시 조회한다', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(date)
+  const fetch = setup(); vi.stubGlobal('fetch', fetch)
+  render(<MemoryRouter><ServerErrorPanel onExpired={vi.fn()} days="7" asOf={date} revision={0} detailPage /></MemoryRouter>)
+  const panel = within(screen.getByRole('region', { name: '서버 오류 응답' }))
+  expect(panel.getByLabelText('시작일 (UTC)')).toHaveProperty('value', '2026-11-23')
+  expect(panel.getByLabelText('종료일 (UTC)')).toHaveProperty('value', '2026-12-06')
+  await panel.findByText(/조회 완료 .*\(한국 시간\)/)
+  fireEvent.change(panel.getByLabelText('시작일 (UTC)'), { target: { value: '2026-12-04' } })
+  fireEvent.change(panel.getByLabelText('종료일 (UTC)'), { target: { value: '2026-12-06' } })
+  fireEvent.click(panel.getByRole('button', { name: '기간 적용' }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
+  expect(fetch.mock.calls.slice(-2).map(([input]) => new URL(input, 'http://localhost').searchParams.toString())).toEqual(['from=2026-12-04&to=2026-12-06', 'from=2026-12-04&to=2026-12-06'])
+  await panel.findByText(/조회 완료 .*\(한국 시간\)/)
+  fireEvent.click(panel.getByRole('button', { name: '기간 적용' }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(6))
+  expect((panel.getByLabelText('시작일 (UTC)') as HTMLInputElement).value).toBe('2026-12-04')
+})
+
+it('31일까지 허용하고 역순·32일·빈 날짜는 조회하지 않는다', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(date)
+  const fetch = setup(); vi.stubGlobal('fetch', fetch)
+  render(<MemoryRouter><ServerErrorPanel onExpired={vi.fn()} days="7" asOf={date} revision={0} detailPage /></MemoryRouter>)
+  const panel = within(screen.getByRole('region', { name: '서버 오류 응답' }))
+  await panel.findByText(/조회 완료 .*\(한국 시간\)/)
+  const start = panel.getByLabelText('시작일 (UTC)')
+  const end = panel.getByLabelText('종료일 (UTC)')
+  fireEvent.change(start, { target: { value: '2026-11-06' } })
+  fireEvent.click(panel.getByRole('button', { name: '기간 적용' }))
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
+  await panel.findByText(/조회 완료 .*\(한국 시간\)/)
+  for (const invalid of ['2026-11-05', '2026-12-07', '']) {
+    fireEvent.change(start, { target: { value: invalid } })
+    fireEvent.click(panel.getByRole('button', { name: '기간 적용' }))
+    expect(panel.getByRole('alert').textContent).toContain('최대 31일')
+    expect(fetch).toHaveBeenCalledTimes(4)
+  }
+  expect(end).toHaveProperty('value', '2026-12-06')
+})
+
+it('부분 실패 또는 재조회 중 완료 시각을 숨기고 양쪽 성공 후 표시한다', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(date)
+  let failDaily = true
+  const normal = setup()
+  const fetch = vi.fn(async (input: string) => input.includes('/daily') && failDaily ? json({}, 503) : normal(input))
+  vi.stubGlobal('fetch', fetch)
+  render(<MemoryRouter><ServerErrorPanel onExpired={vi.fn()} days="7" asOf={date} revision={0} detailPage /></MemoryRouter>)
+  const panel = within(screen.getByRole('region', { name: '서버 오류 응답' }))
+  await panel.findByRole('button', { name: '날짜별 오류 다시 조회' })
+  expect(panel.queryByText(/조회 완료/)).toBeNull()
+  failDaily = false
+  fireEvent.click(panel.getByRole('button', { name: '날짜별 오류 다시 조회' }))
+  expect(panel.queryByText(/조회 완료/)).toBeNull()
+  await panel.findByText(/조회 완료 .*\(한국 시간\)/)
+})
+
+it('이전 기간의 늦은 응답은 현재 결과나 완료 시각을 덮어쓰지 않는다', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(date)
+  const pending: Array<(value: Response) => void> = []
+  const fetch = vi.fn((input: string) => {
+    const url = new URL(input, 'http://localhost')
+    const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
+    const result = url.pathname.endsWith('/daily')
+      ? { from, to, scope: 'core-http-requests', days: [] }
+      : { from, to, scope: 'core-http-requests', features: [row('AI_SEARCH', 10, 2)] }
+    return from === '2026-11-23' ? new Promise<Response>((resolve) => pending.push(resolve)) : Promise.resolve(json(result))
+  })
+  vi.stubGlobal('fetch', fetch)
+  render(<MemoryRouter><ServerErrorPanel onExpired={vi.fn()} days="7" asOf={date} revision={0} detailPage /></MemoryRouter>)
+  const panel = within(screen.getByRole('region', { name: '서버 오류 응답' }))
+  expect(pending).toHaveLength(2)
+  expect(panel.queryByText(/조회 완료/)).toBeNull()
+  fireEvent.change(panel.getByLabelText('시작일 (UTC)'), { target: { value: '2026-12-04' } })
+  fireEvent.click(panel.getByRole('button', { name: '기간 적용' }))
+  await panel.findByText(/조회 완료 .*\(한국 시간\)/)
+  await act(async () => {
+    pending[0](json({ from: '2026-11-23', to: '2026-12-06', scope: 'core-http-requests', features: [row('AI_SEARCH', 90, 9)] }))
+    pending[1](json({ from: '2026-11-23', to: '2026-12-06', scope: 'core-http-requests', days: [] }))
+  })
+  expect(panel.getByText(/2026-12-04 ~ 2026-12-06 UTC/)).toBeTruthy()
+  expect(panel.queryByText(/기록된 요청 90건/)).toBeNull()
+  expect(panel.getByText(/조회 완료 .*\(한국 시간\)/)).toBeTruthy()
 })

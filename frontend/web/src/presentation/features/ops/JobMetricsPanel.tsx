@@ -35,6 +35,15 @@ const labels: Record<Result['features'][number]['feature'], string> = {
   COMBINATION_REVIEW: '중복 지원 검토',
 }
 const duration = (ms: number | null) => ms === null ? '기록 없음' : `${(ms / 1000).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}초`
+const dayMs = 86_400_000
+const utcDate = (time: number) => new Date(time).toISOString().slice(0, 10)
+const initialPeriod = () => {
+  const today = Date.parse(`${utcDate(Date.now())}T00:00:00Z`)
+  return { from: utcDate(today - 13 * dayMs), to: utcDate(today) }
+}
+const seoulTime = (time: number) => new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+}).format(time)
 
 /** 접수 응답과 실제 작업 결과를 구분해 보여줍니다. */
 export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false, sharedDays, sharedAsOf, sharedRevision, headerActions, filterActions }: { onExpired: () => void; onSummaryChange?: (summary: JobMetricsSummary) => void; detailPage?: boolean; sharedDays?: string; sharedAsOf?: Date; sharedRevision?: number; headerActions?: ReactNode; filterActions?: ReactNode }) {
@@ -43,15 +52,34 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
   const [localDays, setDays] = useState('7')
   const days = sharedDays ?? localDays
   const [revision, setRevision] = useState(0)
+  const [periodRevision, setPeriodRevision] = useState(0)
   const [data, setData] = useState<Result | null>(null)
   const [error, setError] = useState('')
+  const [period, setPeriod] = useState(initialPeriod)
+  const [appliedPeriod, setAppliedPeriod] = useState(period)
+  const [periodError, setPeriodError] = useState('')
+  const [completedAt, setCompletedAt] = useState<number | null>(null)
   const now = sharedAsOf ?? new Date()
   const utcToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-  const to = new Date(utcToday).toISOString().slice(0, 10)
-  const from = new Date(utcToday - (Number(days) - 1) * 86_400_000).toISOString().slice(0, 10)
+  const to = detailPage ? appliedPeriod.to : new Date(utcToday).toISOString().slice(0, 10)
+  const from = detailPage ? appliedPeriod.from : new Date(utcToday - (Number(days) - 1) * dayMs).toISOString().slice(0, 10)
   const expiry = useRef(onExpired); expiry.current = onExpired
   const report = useRef(onSummaryChange); report.current = onSummaryChange
-  const requests = useImmediateRequestResults(from, to, onExpired, sharedRevision)
+  const requests = useImmediateRequestResults(from, to, onExpired, sharedRevision, periodRevision)
+
+  useEffect(() => {
+    if (data?.from === from && data.to === to && requests.data?.from === from && requests.data.to === to) setCompletedAt(Date.now())
+  }, [data, requests.data, from, to])
+
+  const applyPeriod = () => {
+    const start = Date.parse(`${period.from}T00:00:00Z`)
+    const end = Date.parse(`${period.to}T00:00:00Z`)
+    if (!z.iso.date().safeParse(period.from).success || !z.iso.date().safeParse(period.to).success || end < start || end - start >= 31 * dayMs) {
+      setPeriodError('시작일과 종료일을 확인해 주세요. 최대 31일을 조회할 수 있습니다.')
+      return
+    }
+    setPeriodError(''); setCompletedAt(null); setData(null); setAppliedPeriod(period); setPeriodRevision((value) => value + 1)
+  }
 
   useEffect(() => {
     const request = createMonitoringRequest()
@@ -73,19 +101,28 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
       }
     }).catch((reason: unknown) => { if (request.isActive()) { setError(monitoringFailureMessage(reason, '작업 결과를')); report.current?.({ status: 'error' }) } }).finally(request.finish)
     return request.cancel
-  }, [from, to, revision, sharedRevision, monitoringFetch])
+  }, [from, to, revision, sharedRevision, periodRevision, monitoringFetch])
 
   return <section className={`${styles.card} min-w-0`} aria-label="작업 결과">
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div><MonitoringHelp label="작업 결과" title={<h2 className="m-0 text-lg font-bold tracking-tight text-ink">작업 결과</h2>}>저장 작업의 성공 건수와 HTTP 정상 응답을 구분해 보여줍니다. 정상 응답이 작업의 완료나 답변의 정확성을 보장하지는 않습니다. 저장 작업은 같은 작업을 다시 접수해도 한 건으로 세며 삭제된 작업은 포함되지 않습니다. HTTP 요청은 일부 기록이 빠질 수 있습니다.</MonitoringHelp>{isExample && <p className="mt-2 mb-0 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}</div>
       {headerActions}
-      {sharedDays === undefined && <label className="grid gap-1 text-xs font-semibold text-ink-muted">접수 기간 (UTC)<select value={days} onChange={(event) => setDays(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary"><option value="1">오늘</option><option value="7">최근 7일</option><option value="30">최근 30일</option></select></label>}
+      {!detailPage && sharedDays === undefined && <label className="grid gap-1 text-xs font-semibold text-ink-muted">접수 기간 (UTC)<select value={days} onChange={(event) => setDays(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary"><option value="1">오늘</option><option value="7">최근 7일</option><option value="30">최근 30일</option></select></label>}
     </div>
     {filterActions}
-    <p className="m-0 text-xs leading-5 text-ink-muted">{from} ~ {to} UTC 기준입니다.</p>
-    {error ? <div className="rounded-xl bg-danger-soft p-4 text-sm text-danger" role="alert">저장 작업: {error} <button type="button" className="min-h-10 font-bold underline focus-visible:outline-2 focus-visible:outline-danger" onClick={() => setRevision((value) => value + 1)}>저장 작업 다시 조회</button></div>
+    {detailPage && <>
+      <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); applyPeriod() }}>
+        <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input type="date" value={period.from} onChange={(event) => setPeriod((value) => ({ ...value, from: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
+        <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (UTC)<input type="date" value={period.to} onChange={(event) => setPeriod((value) => ({ ...value, to: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
+        <button type="submit" className={styles.secondaryButton}>기간 적용</button>
+        {completedAt !== null && <span className="text-xs text-ink-muted">조회 완료 {seoulTime(completedAt)} (한국 시간)</span>}
+      </form>
+      {periodError && <p role="alert" className="m-0 text-sm text-danger">{periodError}</p>}
+    </>}
+    {!detailPage && <p className="m-0 text-xs leading-5 text-ink-muted">{from} ~ {to} UTC 기준입니다.</p>}
+    {error ? <div className="rounded-xl bg-danger-soft p-4 text-sm text-danger" role="alert">저장 작업: {error} <button type="button" className="min-h-10 font-bold underline focus-visible:outline-2 focus-visible:outline-danger" onClick={() => { setCompletedAt(null); setRevision((value) => value + 1) }}>저장 작업 다시 조회</button></div>
       : !data && <p role="status" className="text-sm text-ink-muted">저장 작업을 불러오고 있습니다.</p>}
-    {requests.error ? <div role="alert" className="rounded-xl bg-danger-soft p-4 text-sm text-danger">HTTP 요청: {requests.error} <button type="button" className="min-h-10 font-bold underline focus-visible:outline-2 focus-visible:outline-danger" onClick={requests.retry}>요청 결과 다시 조회</button></div>
+    {requests.error ? <div role="alert" className="rounded-xl bg-danger-soft p-4 text-sm text-danger">HTTP 요청: {requests.error} <button type="button" className="min-h-10 font-bold underline focus-visible:outline-2 focus-visible:outline-danger" onClick={() => { setCompletedAt(null); requests.retry() }}>요청 결과 다시 조회</button></div>
       : !requests.data && <p role="status" className="text-sm text-ink-muted">요청 결과를 불러오고 있습니다.</p>}
     <details open={detailOpen} onToggle={(event) => setDetailOpen(event.currentTarget.open)} className="pt-3">
       <summary className="min-h-11 cursor-pointer content-center text-sm font-bold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">기능별 완료와 정상 응답 보기</summary>
@@ -119,7 +156,7 @@ const immediateFeatures = [
   ['GOV_AGENT', '관리자 에이전트'],
 ] as const
 
-function useImmediateRequestResults(from: string, to: string, onExpired: () => void, sharedRevision?: number) {
+function useImmediateRequestResults(from: string, to: string, onExpired: () => void, sharedRevision?: number, periodRevision?: number) {
   const { monitoringFetch } = useMonitoringDemo()
   const [data, setData] = useState<RequestResult | null>(null)
   const [error, setError] = useState('')
@@ -141,7 +178,7 @@ function useImmediateRequestResults(from: string, to: string, onExpired: () => v
       if (request.isActive()) setError(monitoringFailureMessage(reason, '요청 결과를'))
     }).finally(request.finish)
     return request.cancel
-  }, [from, to, revision, sharedRevision, monitoringFetch])
+  }, [from, to, revision, sharedRevision, periodRevision, monitoringFetch])
   return { data, error, retry: () => setRevision((value) => value + 1) }
 }
 

@@ -9,8 +9,17 @@ import { dailySchema, labels, responseSchema } from './requestMetricSchemas'
 
 type Summary = z.infer<typeof responseSchema>
 type Daily = z.infer<typeof dailySchema>
+const dayMs = 86_400_000
+const utcDate = (time: number) => new Date(time).toISOString().slice(0, 10)
+const initialPeriod = () => {
+  const today = Date.parse(`${utcDate(Date.now())}T00:00:00Z`)
+  return { from: utcDate(today - 13 * dayMs), to: utcDate(today) }
+}
+const seoulTime = (time: number) => new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+}).format(time)
 
-export function ServerErrorPanel({ onExpired, days, asOf, revision, headerActions }: { onExpired: () => void; days: string; asOf: Date; revision: number; headerActions?: ReactNode }) {
+export function ServerErrorPanel({ onExpired, days, asOf, revision, headerActions, detailPage = false }: { onExpired: () => void; days: string; asOf: Date; revision: number; headerActions?: ReactNode; detailPage?: boolean }) {
   const { isExample, monitoringFetch } = useMonitoringDemo()
   const [summary, setSummary] = useState<Summary | null>(null)
   const [daily, setDaily] = useState<Daily | null>(null)
@@ -18,14 +27,33 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision, headerAction
   const [dailyError, setDailyError] = useState('')
   const [summaryRetry, setSummaryRetry] = useState(0)
   const [dailyRetry, setDailyRetry] = useState(0)
+  const [period, setPeriod] = useState(initialPeriod)
+  const [appliedPeriod, setAppliedPeriod] = useState(period)
+  const [periodRevision, setPeriodRevision] = useState(0)
+  const [periodError, setPeriodError] = useState('')
+  const [completedAt, setCompletedAt] = useState<number | null>(null)
   const expiry = useRef(onExpired); expiry.current = onExpired
   const today = Date.UTC(asOf.getUTCFullYear(), asOf.getUTCMonth(), asOf.getUTCDate())
-  const from = new Date(today - (Number(days) - 1) * 86_400_000).toISOString().slice(0, 10)
-  const to = new Date(today).toISOString().slice(0, 10)
+  const from = detailPage ? appliedPeriod.from : utcDate(today - (Number(days) - 1) * dayMs)
+  const to = detailPage ? appliedPeriod.to : utcDate(today)
+
+  useEffect(() => {
+    if (summary?.from === from && summary.to === to && daily?.from === from && daily.to === to) setCompletedAt(Date.now())
+  }, [summary, daily, from, to])
+
+  const applyPeriod = () => {
+    const start = Date.parse(`${period.from}T00:00:00Z`)
+    const end = Date.parse(`${period.to}T00:00:00Z`)
+    if (!z.iso.date().safeParse(period.from).success || !z.iso.date().safeParse(period.to).success || end < start || end - start >= 31 * dayMs) {
+      setPeriodError('시작일과 종료일을 확인해 주세요. 최대 31일을 조회할 수 있습니다.')
+      return
+    }
+    setPeriodError(''); setCompletedAt(null); setSummary(null); setDaily(null); setAppliedPeriod(period); setPeriodRevision((value) => value + 1)
+  }
 
   useEffect(() => {
     const request = createMonitoringRequest()
-    setSummary(null); setSummaryError('')
+    setCompletedAt(null); setSummary(null); setSummaryError('')
     request.signal.addEventListener('abort', () => { if (request.isActive()) setSummaryError('서버 오류 현황을 불러오지 못했습니다. 연결 상태를 확인한 뒤 다시 조회해 주세요.') }, { once: true })
     monitoringFetch(`/api/v1/admin/ai-request-metrics?${new URLSearchParams({ from, to })}`, { credentials: 'same-origin', cache: 'no-store', signal: request.signal })
       .then(async (response) => {
@@ -37,11 +65,11 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision, headerAction
         if (request.isActive() && !request.signal.aborted) setSummary(parsed.data)
       }).catch((error: unknown) => { if (request.isActive()) setSummaryError(monitoringFailureMessage(error, '서버 오류 현황을')) }).finally(request.finish)
     return request.cancel
-  }, [from, to, revision, summaryRetry, monitoringFetch])
+  }, [from, to, revision, periodRevision, summaryRetry, monitoringFetch])
 
   useEffect(() => {
     const request = createMonitoringRequest()
-    setDaily(null); setDailyError('')
+    setCompletedAt(null); setDaily(null); setDailyError('')
     request.signal.addEventListener('abort', () => { if (request.isActive()) setDailyError('날짜별 서버 오류를 불러오지 못했습니다. 연결 상태를 확인한 뒤 다시 조회해 주세요.') }, { once: true })
     monitoringFetch(`/api/v1/admin/ai-request-metrics/daily?${new URLSearchParams({ from, to })}`, { credentials: 'same-origin', cache: 'no-store', signal: request.signal })
       .then(async (response) => {
@@ -53,7 +81,7 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision, headerAction
         if (request.isActive() && !request.signal.aborted) setDaily(parsed.data)
       }).catch((error: unknown) => { if (request.isActive()) setDailyError(monitoringFailureMessage(error, '날짜별 서버 오류를')) }).finally(request.finish)
     return request.cancel
-  }, [from, to, revision, dailyRetry, monitoringFetch])
+  }, [from, to, revision, periodRevision, dailyRetry, monitoringFetch])
 
   const total = summary?.features.reduce((sum, row) => sum + row.total, 0) ?? 0
   const errors = summary?.features.reduce((sum, row) => sum + row.serverErrors, 0) ?? 0
@@ -69,9 +97,17 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision, headerAction
 
   return <section className={`${styles.card} min-w-0`} aria-label="서버 오류 응답">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="m-0 text-lg font-bold text-ink">서버 오류 응답</h2>{isExample && <p className="mt-2 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}</div><Link className={styles.secondaryButton} to={`/ops/usage/requests${isExample ? '?example=1' : ''}`}>전체 요청 통계 보기</Link></div>
-    {headerActions}
+    {detailPage ? <>
+      <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); applyPeriod() }}>
+        <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input type="date" value={period.from} onChange={(event) => setPeriod((value) => ({ ...value, from: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
+        <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (UTC)<input type="date" value={period.to} onChange={(event) => setPeriod((value) => ({ ...value, to: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
+        <button type="submit" className={styles.secondaryButton}>기간 적용</button>
+        {completedAt !== null && <span className="text-xs text-ink-muted">조회 완료 {seoulTime(completedAt)} (한국 시간)</span>}
+      </form>
+      {periodError && <p role="alert" className="m-0 text-sm text-danger">{periodError}</p>}
+    </> : headerActions}
     <p className="m-0 text-xs leading-5 text-ink-muted">{from} ~ {to} UTC · Core에 기록된 HTTP 5xx 응답 기준입니다. 기록되지 않은 요청이 있을 수 있습니다.</p>
-    {summaryError ? <p role="alert" className="text-sm text-danger">{summaryError} <button type="button" className="min-h-10 font-bold underline" onClick={() => setSummaryRetry((value) => value + 1)}>서버 오류 다시 조회</button></p>
+    {summaryError ? <p role="alert" className="text-sm text-danger">{summaryError} <button type="button" className="min-h-10 font-bold underline" onClick={() => { setCompletedAt(null); setSummary(null); setSummaryRetry((value) => value + 1) }}>서버 오류 다시 조회</button></p>
       : !summary ? <p role="status" className="text-sm text-ink-muted">서버 오류를 불러오고 있습니다.</p>
         : !summary.features.length ? <p className="text-sm text-ink-muted">이 기간에 기록된 요청이 없습니다. 요청이 없었거나 기록되지 않았을 수 있습니다.</p>
           : !total ? <p className="text-sm text-ink-muted">기록된 요청 0건 · 서버 오류 0건</p>
@@ -79,7 +115,7 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision, headerAction
             {!errors ? <p className="text-sm text-ink-muted">이 기간에 기록된 서버 오류가 없습니다.</p> : <div className="grid gap-3" aria-label="기능별 서버 오류">{errorRows.map((row) => <article key={row.feature} className="rounded-xl border border-line p-4"><h3 className="font-semibold text-ink">{labels[row.feature] ?? row.feature}</h3><p className="mt-1 text-sm text-ink-muted">서버 오류 <strong className="text-danger">{row.serverErrors.toLocaleString('ko-KR')}건</strong> · 기록된 요청 {row.total.toLocaleString('ko-KR')}건 중 {(row.serverErrors * 100 / row.total).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%</p></article>)}</div>}
           </>}
     <section aria-label="날짜별 서버 오류" className="border-t border-line pt-4"><h3 className="font-semibold text-ink">날짜별 서버 오류</h3>
-      {dailyError ? <p role="alert" className="text-sm text-danger">{dailyError} <button type="button" className="min-h-10 font-bold underline" onClick={() => setDailyRetry((value) => value + 1)}>날짜별 오류 다시 조회</button></p>
+      {dailyError ? <p role="alert" className="text-sm text-danger">{dailyError} <button type="button" className="min-h-10 font-bold underline" onClick={() => { setCompletedAt(null); setDaily(null); setDailyRetry((value) => value + 1) }}>날짜별 오류 다시 조회</button></p>
         : !daily ? <p role="status" className="text-sm text-ink-muted">날짜별 서버 오류를 불러오고 있습니다.</p>
           : <div className="mt-5">
             <div className="flex flex-wrap gap-4 text-xs text-ink-muted" aria-label="차트 범례"><span><span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-full bg-danger" />서버 오류</span><span><span aria-hidden="true" className="mr-1 inline-block h-1 w-3 rounded-full bg-[#a0aba4] align-middle" />요청 기록 없음</span></div>
