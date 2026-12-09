@@ -13,6 +13,8 @@ from app.support_program_conversation.errors import SupportProgramConversationEr
 from app.support_program_conversation.models import SupportProgramConversationOutput, SupportProgramConversationRequest
 from app.support_program_conversation.prompt import SUPPORT_PROGRAM_CONVERSATION_INSTRUCTIONS
 from app.support_program_conversation.service import SupportProgramConversationService
+from app.tracing import LLMTracing
+from tests.support_program_evidence.test_tracing import trace_environment as trace_environment
 
 
 def responses_body(output):
@@ -39,6 +41,32 @@ async def test_langchain_receives_only_small_request_and_strict_typed_output(req
     assert call.tracing_disabled
     assert call.schema["title"] == "SupportProgramConversationOutput"
     model.assert_complete()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("invalid", [False, True])
+async def test_search_conversation_model_trace_contains_no_request_or_answer(trace_environment, request_data, output_data, invalid):
+    settings, exporter = trace_environment
+    tracing = LLMTracing(settings)
+    content = "private invalid response" if invalid else json.dumps(output_data, ensure_ascii=False)
+    model = ResponsesChatStub([[response_message(content)]])
+    agent = SupportProgramConversationAgent(model=model.model, model_timeout_seconds=3, run_timeout_seconds=4, tracing=tracing)
+    request = SupportProgramConversationRequest.model_validate(request_data)
+    if invalid:
+        with pytest.raises(SupportProgramConversationError):
+            await agent.interpret(request)
+    else:
+        await agent.interpret(request)
+    await tracing.close()
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 1 and spans[0].name == "search.conversation.model"
+    assert spans[0].attributes["langfuse.observation.type"] == "generation"
+    assert request_data["message"] not in spans[0].to_json()
+    assert output_data["updates"][0]["value"] not in spans[0].to_json()
+    assert "private invalid response" not in spans[0].to_json()
+    if invalid:
+        assert spans[0].attributes["langfuse.observation.status_message"] == "failed"
+    assert not spans[0].events
 
 
 def test_prompt_preserves_conditions_and_removes_stale_region_without_history_concatenation():

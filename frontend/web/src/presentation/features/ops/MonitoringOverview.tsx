@@ -28,7 +28,7 @@ const jobRow = z.object({ feature: z.enum(['APPLICATION_DISCOVERY', 'APPLICATION
 }).refine((row) => row.total === row.queued + row.running + row.succeeded + row.failed + row.interrupted + row.unknown)
 const jobSchema = z.object({ from: z.iso.date(), to: z.iso.date(), scope: z.literal('stored-ai-jobs'), features: z.array(jobRow) })
   .refine((value) => new Set(value.features.map((row) => row.feature)).size === value.features.length)
-const modelRow = z.object({ feature: z.enum(['search.ranking.model', 'evidence.model', 'assistant.model', 'combination.model']), model: z.string().nullable(),
+const modelRow = z.object({ feature: z.enum(['search.ranking.model', 'evidence.model', 'assistant.model', 'combination.model', 'application.model', 'gov_agent.model', 'search.conversation.model', 'assistant.classification.model']), model: z.string().nullable(),
   observed: count, completed: count, errors: count, warnings: count, timeouts: count, timeout_unknown: count, in_progress: count,
 }).refine((row) => row.observed === row.completed + row.in_progress && row.errors + row.warnings <= row.completed
   && row.timeouts + row.timeout_unknown <= row.errors)

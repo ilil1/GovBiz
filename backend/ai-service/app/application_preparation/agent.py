@@ -5,6 +5,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from langsmith import tracing_context
 from openai import APITimeoutError
+from app.config import LangfuseSettings
+from app.tracing import LLMTracing
 
 from app.application_preparation.discovery_prompt import DISCOVERY_INSTRUCTIONS, HWP_DISCOVERY_INSTRUCTIONS
 from app.application_preparation.models import (
@@ -66,9 +68,10 @@ class ApplicationFormDiscoveryTimeoutError(TimeoutError):
 class ApplicationPreparationAgent:
     """Structured application calls with no tools or handoffs."""
 
-    def __init__(self, *, model: ChatOpenAI, run_timeout_seconds: float, discovery_model_timeout_seconds: float = 210.0, discovery_run_timeout_seconds: float = 240.0):
+    def __init__(self, *, model: ChatOpenAI, run_timeout_seconds: float, discovery_model_timeout_seconds: float = 210.0, discovery_run_timeout_seconds: float = 240.0, tracing: LLMTracing | None = None):
         self._run_timeout_seconds = run_timeout_seconds
         self._model = model
+        self._tracing = tracing or LLMTracing(LangfuseSettings())
         self.discovery_model_timeout_seconds = discovery_model_timeout_seconds
         self.discovery_run_timeout_seconds = discovery_run_timeout_seconds
         if not 0 < discovery_model_timeout_seconds < discovery_run_timeout_seconds:
@@ -82,11 +85,27 @@ class ApplicationPreparationAgent:
             **({"timeout": self.discovery_model_timeout_seconds} if document_budget else {}),
         )
         try:
-            async with asyncio.timeout(self.discovery_run_timeout_seconds if document_budget else self._run_timeout_seconds):
-                with tracing_context(enabled=False):
-                    result = await structured.ainvoke(
-                        [SystemMessage(content=instructions), HumanMessage(content=content)],
-                    )
+            with self._tracing.observation(
+                "application.model", as_type="generation", model=self._model.model_name,
+                metadata={"usage_reported": False},
+            ) as generation:
+                async with asyncio.timeout(self.discovery_run_timeout_seconds if document_budget else self._run_timeout_seconds):
+                    with tracing_context(enabled=False):
+                        result = await structured.ainvoke(
+                            [SystemMessage(content=instructions), HumanMessage(content=content)],
+                        )
+                usage = result["raw"].usage_metadata
+                self._tracing.update(generation, usage_details={
+                    key: value for key, value in (
+                        ("input", (usage or {}).get("input_tokens")),
+                        ("output", (usage or {}).get("output_tokens")),
+                    ) if value is not None
+                }, metadata={"usage_reported": usage is not None})
+                if (result["parsing_error"] is not None
+                        or result["raw"].response_metadata.get("status") != "completed"
+                        or not isinstance(result["parsed"], selection_type)):
+                    raise ValueError("invalid application preparation output")
+                return selection_type.model_validate(result["parsed"].model_dump(by_alias=True))
         except APITimeoutError as error:
             if document:
                 from app.application_preparation.document_contract import DocumentError
@@ -101,11 +120,6 @@ class ApplicationPreparationAgent:
             if discovery:
                 raise ApplicationFormDiscoveryTimeoutError("AI_RUN") from error
             raise TimeoutError(timeout_message) from error
-        if (result["parsing_error"] is not None
-                or result["raw"].response_metadata.get("status") != "completed"
-                or not isinstance(result["parsed"], selection_type)):
-            raise ValueError("invalid application preparation output")
-        return selection_type.model_validate(result["parsed"].model_dump(by_alias=True))
 
     async def place_document(
         self,

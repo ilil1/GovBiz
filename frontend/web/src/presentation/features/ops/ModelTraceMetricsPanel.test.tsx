@@ -16,6 +16,27 @@ function setup(results: unknown[], status = 200) {
   return fetch
 }
 
+it('예시 모드에서 여러 기능과 모델의 실행을 보여준다', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  render(<MonitoringDemoProvider enabled><ModelTraceMetricsPanel onExpired={vi.fn()} /></MonitoringDemoProvider>)
+  fireEvent.click(await screen.findByText('기능과 모델별 자세히 보기'))
+  for (const feature of ['공고 검색 순위', '검색 대화', '공고 근거 답변', 'AI 도우미', 'AI 도우미 분류', '중복 지원 검토', '신청 준비', '관리자 에이전트']) {
+    expect(screen.getAllByRole('heading', { name: feature }).length).toBeGreaterThan(0)
+  }
+  expect(screen.getAllByText('example-model-a').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('example-model-b').length).toBeGreaterThan(0)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('신청 준비와 관리자 에이전트 모델 실행을 표시한다', async () => {
+  setup([{ ...row, feature: 'application.model' }, { ...row, feature: 'gov_agent.model' }])
+  render(<ModelTraceMetricsPanel onExpired={vi.fn()} />)
+  fireEvent.click(await screen.findByText('기능과 모델별 자세히 보기'))
+  expect(screen.getByRole('heading', { name: '신청 준비' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '관리자 에이전트' })).toBeTruthy()
+})
+
 it('중복 지원 검토 모델 실행을 기능별 집계에 표시한다', async () => {
   setup([{ ...row, feature: 'combination.model' }])
   render(<ModelTraceMetricsPanel onExpired={vi.fn()} />)
@@ -91,7 +112,7 @@ it('예시 모드는 서버에 연결하지 않고 예시임을 표시한다', a
   render(<MonitoringDemoProvider enabled><ModelTraceMetricsPanel onExpired={vi.fn()} /></MonitoringDemoProvider>)
   expect(await screen.findByText(/예시 데이터 · 실제 모델 실행 기록이 아닙니다/)).toBeTruthy()
   fireEvent.click(await screen.findByText('기능과 모델별 자세히 보기'))
-  expect(await screen.findByText('공고 검색 순위')).toBeTruthy()
+  expect((await screen.findAllByText('공고 검색 순위')).length).toBeGreaterThan(0)
   expect(fetch).not.toHaveBeenCalled()
 })
 

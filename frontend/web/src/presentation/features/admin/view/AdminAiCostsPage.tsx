@@ -121,9 +121,7 @@ function CostSections({ vm, compact, standalone }: { vm: ViewModel; compact: boo
   const noteClass = compact ? 'm-0 text-sm leading-6 text-ink-muted' : styles.sectionNote
   const application = <>
     {compact ? <MonitoringHelp label="앱 사용량" title={<h3 className={headingClass}>{vm.applicationTitle}</h3>}><p className="m-0">앱이 직접 기록한 호출과 토큰으로 계산한 추정치입니다. Core 밖 호출의 사용자·기능은 이 내역에 자동 연결되지 않아요.</p></MonitoringHelp> : <h2 className={headingClass}>{vm.applicationTitle}</h2>}
-    <p className={compact ? 'm-0 text-xs leading-5 text-ink-muted' : styles.sectionNote}>
-      {compact ? '앱 기록 기준 · 일부 호출은 연결되지 않을 수 있습니다.' : '앱에 기록된 호출만 기능·모델·회원별로 나눠요. Core 밖 호출의 사용자·기능은 이 내역에 자동 연결되지 않아요.'}
-    </p>
+    {!compact && <p className={styles.sectionNote}>앱에 기록된 호출만 기능·모델·회원별로 나눠요. Core 밖 호출의 사용자·기능은 이 내역에 자동 연결되지 않아요.</p>}
     {compact && vm.applicationPeriod && <p className="m-0 text-xs leading-5 text-ink-muted">조회된 기간: {vm.applicationPeriod}</p>}
     <CostStats label="앱 사용량 요약" rows={vm.applicationStats} compact={compact} />
   </>

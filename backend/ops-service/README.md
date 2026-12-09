@@ -76,7 +76,9 @@ WSGI 시작 시 URL 설정과 view 모듈도 읽어 첫 관리자 요청이 모�
 `false`로 지정하면 기존 응답 형식을 유지합니다.
 
 `GET /api/v1/ops/model-trace-metrics`는 Core 관리자 세션을 매 요청 확인하고,
-최대 30일의 선택한 환경에 수집된 `search.ranking.model`, `evidence.model`, `assistant.model`, `combination.model` 중
+최대 30일의 선택한 환경에 수집된 `search.ranking.model`, `evidence.model`, `assistant.model`,
+`combination.model`, `application.model`, `gov_agent.model`, `search.conversation.model`,
+`assistant.classification.model` 중
 `GENERATION` 관측만 기능·모델별로 집계합니다. 종료에는 오류 종료도 포함되며 시간 초과는 오류의
 부분집합입니다. 시간 초과 여부를 판별할 수 없는 오류는 별도 건수로 반환합니다. 시간 표본이 없으면
 p50·p95는 `null`입니다. 추적이 꺼지거나 샘플링·전송·저장 실패로 빠진 호출은 포함하지 않아

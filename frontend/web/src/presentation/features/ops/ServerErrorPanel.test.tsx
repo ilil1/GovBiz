@@ -194,19 +194,21 @@ it('이전 기간의 늦은 응답은 현재 결과나 완료 시각을 덮어�
   expect(panel.getByText(/조회 완료 .*\(한국 시간\)/)).toBeTruthy()
 })
 
-it('전체 응답 화면은 정상·접수·4xx·5xx·기타를 구분하고 기능별로 보여준다', async () => {
+it('전체 응답은 그 밖의 응답을 포함하되 별도 항목 없이 기능별로 보여준다', async () => {
   const mixed = { feature: 'AI_SEARCH', total: 10, success: 5, accepted: 1, clientErrors: 2, serverErrors: 1, other: 1, latencySamples: 10, p50UpperMs: 100, p95UpperMs: 200 }
   const fetch = setup([mixed, row('GOV_AGENT', 4, 0)])
   vi.stubGlobal('fetch', fetch)
   render(<MemoryRouter><ServerErrorPanel onExpired={vi.fn()} days="7" asOf={date} revision={0} showAllResponses /></MemoryRouter>)
   const section = await screen.findByRole('region', { name: '요청 응답 현황' })
   const summary = within(await within(section).findByLabelText('응답 상태 요약'))
-  for (const [label, count] of [['전체 응답', '14건'], ['정상 응답', '9건'], ['작업 접수', '1건'], ['요청 오류 (4xx)', '2건'], ['서버 오류 (5xx)', '1건'], ['그 밖의 응답', '1건']] as const) {
+  for (const [label, count] of [['전체 응답', '14건'], ['정상 응답', '9건'], ['요청 오류 (4xx)', '2건'], ['서버 오류 (5xx)', '1건']] as const) {
     expect(summary.getByText(label).parentElement?.textContent).toContain(count)
   }
   const byFeature = within(section).getByLabelText('기능별 응답')
+  expect(within(section).queryByText('그 밖의 응답')).toBeNull()
+  expect(within(section).queryByText('작업 접수')).toBeNull()
   const search = within(byFeature).getByRole('heading', { name: '공고 검색' }).closest('article')!
-  for (const [label, count] of [['정상 응답', '5건'], ['작업 접수', '1건'], ['요청 오류 (4xx)', '2건'], ['서버 오류 (5xx)', '1건']] as const) {
+  for (const [label, count] of [['정상 응답', '5건'], ['요청 오류 (4xx)', '2건'], ['서버 오류 (5xx)', '1건']] as const) {
     expect(within(search).getByText(label).parentElement?.textContent).toContain(count)
   }
   expect(within(byFeature).getByRole('heading', { name: '관리자 에이전트' })).toBeTruthy()
@@ -220,22 +222,35 @@ it('전체 응답 화면의 그래프는 응답 상태에 따라 날짜별 값�
   const status = within(daily).getByLabelText('응답 상태')
   const graph = await within(daily).findByRole('img')
   const bar = graph.querySelector('[data-state="recorded"]')!
-  expect(bar.getAttribute('title')).toBe('2026-12-05 · 전체 응답 10건 · 정상 응답 5건 · 작업 접수 1건 · 요청 오류 (4xx) 2건 · 서버 오류 (5xx) 1건 · 그 밖의 응답 1건')
+  expect(bar.getAttribute('title')).toBe('2026-12-05 · 전체 응답 10건 · 오류 외 응답 7건 · 요청 오류 (4xx) 2건 · 서버 오류 (5xx) 1건')
   expect(bar.firstElementChild?.getAttribute('style')).toContain('height: 100%')
-  for (const [key, height] of [['success', '50%'], ['accepted', '10%'], ['clientErrors', '20%'], ['serverErrors', '10%'], ['other', '10%']] as const) {
+  for (const [key, height] of [['nonError', '70%'], ['clientErrors', '20%'], ['serverErrors', '10%']] as const) {
     expect(bar.querySelector(`[data-response-type="${key}"]`)?.getAttribute('style')).toContain(`height: ${height}`)
   }
   const legend = within(daily).getByLabelText('차트 범례')
-  for (const label of ['정상 응답', '작업 접수', '요청 오류 (4xx)', '서버 오류 (5xx)', '그 밖의 응답']) expect(legend.textContent).toContain(label)
+  for (const label of ['오류 외 응답', '요청 오류 (4xx)', '서버 오류 (5xx)']) expect(legend.textContent).toContain(label)
+  expect(legend.textContent).not.toContain('그 밖의 응답')
   fireEvent.click(within(daily).getByText('날짜별 수치 보기'))
-  const detail = within(daily).getByText('2026-12-05').parentElement!
-  for (const value of ['전체 응답 10건', '정상 응답 5건', '작업 접수 1건', '요청 오류 (4xx) 2건', '서버 오류 (5xx) 1건', '그 밖의 응답 1건']) expect(detail.textContent).toContain(value)
+  const scrollRegion = within(daily).getByRole('region', { name: '날짜별 응답 표 가로 스크롤' })
+  expect(scrollRegion.tabIndex).toBe(0)
+  const table = within(scrollRegion).getByRole('table', { name: '날짜별 전체 응답 수치' })
+  expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['날짜 (UTC)', '전체 응답', '오류 외 응답', '요청 오류 (4xx)', '서버 오류 (5xx)'])
+  const rows = within(table).getAllByRole('row')
+  expect(rows[1].textContent).toContain('2026-12-06')
+  expect(rows[1].textContent).toContain('요청 기록 없음')
+  const detail = within(table).getByText('2026-12-05').closest('tr')!
+  expect(within(detail).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['10건', '7건', '2건', '1건'])
+  expect(within(status).queryByRole('option', { name: '그 밖의 응답' })).toBeNull()
+  expect(within(status).queryByRole('option', { name: '작업 접수' })).toBeNull()
+  fireEvent.change(status, { target: { value: 'success' } })
+  expect(within(daily).getByRole('img').querySelector('[title="2026-12-05 · 정상 응답 5건"]')).toBeTruthy()
+  const successTable = within(scrollRegion).getByRole('table', { name: '날짜별 정상 응답 수치' })
+  expect(within(successTable).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['날짜 (UTC)', '정상 응답'])
+  expect(within(successTable).getByText('2026-12-05').closest('tr')?.textContent).toContain('5건')
   fireEvent.change(status, { target: { value: 'clientErrors' } })
   expect(within(daily).getByRole('img').querySelector('[title="2026-12-05 · 요청 오류 (4xx) 2건"]')).toBeTruthy()
   fireEvent.change(status, { target: { value: 'serverErrors' } })
   expect(within(daily).getByRole('img').querySelector('[title="2026-12-05 · 서버 오류 (5xx) 1건"]')).toBeTruthy()
-  fireEvent.change(status, { target: { value: 'accepted' } })
-  expect(within(daily).getByRole('img').querySelector('[title="2026-12-05 · 작업 접수 1건"]')).toBeTruthy()
   expect(within(daily).getByRole('img').querySelector('[data-state="missing"]')).toBeTruthy()
   expect(fetch).toHaveBeenCalledTimes(2)
 })
@@ -247,7 +262,7 @@ it('전체 응답의 31일 그래프는 기능별 응답을 합산하고 가로 
   const daily = await screen.findByRole('region', { name: '날짜별 응답' })
   const graph = await within(daily).findByRole('img')
   expect(graph.querySelectorAll('li')).toHaveLength(31)
-  expect(graph.querySelector('[data-state="recorded"]')?.getAttribute('title')).toBe('2026-12-05 · 전체 응답 14건 · 정상 응답 8건 · 작업 접수 1건 · 요청 오류 (4xx) 2건 · 서버 오류 (5xx) 2건 · 그 밖의 응답 1건')
+  expect(graph.querySelector('[data-state="recorded"]')?.getAttribute('title')).toBe('2026-12-05 · 전체 응답 14건 · 오류 외 응답 10건 · 요청 오류 (4xx) 2건 · 서버 오류 (5xx) 2건')
   expect(graph.outerHTML).not.toContain('overflow-x-auto')
 })
 
@@ -261,6 +276,10 @@ it('전체 응답 화면에서도 기록된 0건과 기록이 없는 날짜를 �
   const graph = await within(daily).findByRole('img')
   expect(graph.querySelector('[title^="2026-12-05 · 전체 응답 0건"]')?.getAttribute('data-state')).toBe('recorded')
   expect(graph.querySelector('[title="2026-12-06 · 요청 기록 없음"]')?.getAttribute('data-state')).toBe('missing')
+  fireEvent.click(within(daily).getByText('날짜별 수치 보기'))
+  const table = within(daily).getByRole('table', { name: '날짜별 전체 응답 수치' })
+  expect(within(table).getByText('2026-12-05').closest('tr')?.textContent).toContain('0건')
+  expect(within(table).getByText('2026-12-06').closest('tr')?.textContent).toContain('요청 기록 없음')
 })
 
 it('전체 응답 화면의 요약 조회 실패와 날짜별 그래프는 독립적으로 복구한다', async () => {

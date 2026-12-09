@@ -11,9 +11,11 @@ from openai import APITimeoutError, OpenAIError
 from openai.types.shared import Reasoning
 from pydantic import ValidationError
 
+from app.config import LangfuseSettings
 from app.assistant.errors import AssistantAnswerError, AssistantAnswerTimeoutError
 from app.assistant.models import AssistantAnswerOutput, AssistantAnswerRequest
 from app.assistant.prompt import ASSISTANT_INSTRUCTIONS
+from app.tracing import LLMTracing
 
 
 logger = logging.getLogger(__name__)
@@ -24,9 +26,11 @@ class AssistantAgent:
 
     def __init__(
         self, *, model: Model, model_timeout_seconds: float, run_timeout_seconds: float,
-        reasoning_effort: str = "low",
+        reasoning_effort: str = "low", tracing: LLMTracing | None = None, model_name: str | None = None,
     ) -> None:
         self._run_timeout_seconds = run_timeout_seconds
+        self._tracing = tracing or LLMTracing(LangfuseSettings())
+        self._model_name = model_name
         self._agent: Agent[None] = Agent(
             name="GovBiz Assistant",
             instructions=ASSISTANT_INSTRUCTIONS,
@@ -50,18 +54,29 @@ class AssistantAgent:
         usage = None
         outcome = "failed"
         try:
-            async with asyncio.timeout(self._run_timeout_seconds):
-                result = await Runner.run(
-                    self._agent, json.dumps(request.model_dump(by_alias=True), ensure_ascii=False),
-                    max_turns=1, run_config=self._run_config,
-                )
-            model_finished_at = perf_counter()
-            usage = getattr(getattr(result, "context_wrapper", None), "usage", None)
-            if not isinstance(result.final_output, AssistantAnswerOutput):
-                raise AssistantAnswerError()
-            output = AssistantAnswerOutput.model_validate(result.final_output.model_dump(by_alias=True))
-            outcome = "completed"
-            return output
+            with self._tracing.observation(
+                "assistant.classification.model", as_type="generation", model=self._model_name,
+                metadata={"usage_reported": False},
+            ) as generation:
+                async with asyncio.timeout(self._run_timeout_seconds):
+                    result = await Runner.run(
+                        self._agent, json.dumps(request.model_dump(by_alias=True), ensure_ascii=False),
+                        max_turns=1, run_config=self._run_config,
+                    )
+                model_finished_at = perf_counter()
+                usage = getattr(getattr(result, "context_wrapper", None), "usage", None)
+                usage_reported = usage is not None and bool(usage.request_usage_entries)
+                self._tracing.update(generation, usage_details={
+                    key: value for key, value in (
+                        ("input", usage.input_tokens if usage_reported else None),
+                        ("output", usage.output_tokens if usage_reported else None),
+                    ) if value is not None
+                }, metadata={"usage_reported": usage_reported})
+                if not isinstance(result.final_output, AssistantAnswerOutput):
+                    raise AssistantAnswerError()
+                output = AssistantAnswerOutput.model_validate(result.final_output.model_dump(by_alias=True))
+                outcome = "completed"
+                return output
         except (ModelTimeoutError, APITimeoutError, TimeoutError) as error:
             raise AssistantAnswerTimeoutError() from error
         except (

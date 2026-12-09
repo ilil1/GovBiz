@@ -128,6 +128,7 @@ def build_application_container(
             model=general_model,
             model_timeout_seconds=settings.llm_model_timeout_seconds,
             run_timeout_seconds=settings.llm_run_timeout_seconds,
+            tracing=llm_tracing,
         )
 
     if application_preparation_agent is None:
@@ -141,6 +142,7 @@ def build_application_container(
             run_timeout_seconds=settings.llm_run_timeout_seconds,
             discovery_model_timeout_seconds=settings.application_form_discovery_model_timeout_seconds,
             discovery_run_timeout_seconds=settings.application_form_discovery_run_timeout_seconds,
+            tracing=llm_tracing,
         )
 
     if assistant_agent is None:
@@ -150,6 +152,8 @@ def build_application_container(
             reasoning_effort=settings.openai_assistant_reasoning_effort,
             model_timeout_seconds=settings.llm_model_timeout_seconds,
             run_timeout_seconds=settings.llm_run_timeout_seconds,
+            tracing=llm_tracing,
+            model_name=settings.openai_assistant_model,
         )
 
     combination_openai_client = openai_client.with_options(
@@ -219,6 +223,7 @@ def build_application_container(
                 settings, settings.openai_assistant_model, settings.openai_assistant_reasoning_effort, openai_http_client,
             ),
             timeout_seconds=settings.llm_model_timeout_seconds,
+            tracing=llm_tracing,
         ),
         assistant_service=AssistantService(assistant_agent),
         assistant_agent_service=assistant_agent_service,

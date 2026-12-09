@@ -23,10 +23,13 @@ from govbiz_ai_runtime.support_program_evidence.prompt import (
 logger = logging.getLogger("app.tracing")
 PROMPT_HASH = sha256(SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS.encode()).hexdigest()
 SPAN_NAMES = {
+    "application.model",
+    "gov_agent.model",
     "combination.review",
     "combination.model",
     "assistant.agent",
     "assistant.model",
+    "assistant.classification.model",
     "assistant.classify",
     "assistant.resume",
     "assistant.plan",
@@ -62,6 +65,7 @@ SPAN_NAMES = {
     "search.ranking.request",
     "search.ranking",
     "search.ranking.model",
+    "search.conversation.model",
     "search.selection",
 }
 

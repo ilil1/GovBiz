@@ -45,6 +45,10 @@ class ModelTraceMetricsTests(SimpleTestCase):
             ([], None),
             ([], None),
             ([], None),
+            ([], None),
+            ([], None),
+            ([], None),
+            ([], None),
         ]
         result = read_model_metrics(
             from_time=NOW - timedelta(days=1), to_time=NOW, environment="development"
@@ -78,6 +82,10 @@ class ModelTraceMetricsTests(SimpleTestCase):
             ([], None),
             ([], None),
             ([], None),
+            ([], None),
+            ([], None),
+            ([], None),
+            ([], None),
         ]
         result = read_model_metrics(
             from_time=NOW - timedelta(days=1), to_time=NOW, environment="unknown"
@@ -102,11 +110,39 @@ class ModelTraceMetricsTests(SimpleTestCase):
                 ],
                 None,
             ),
+            ([], None),
+            ([], None),
+            ([], None),
+            ([], None),
         ]
         result = read_model_metrics(from_time=NOW - timedelta(days=1), to_time=NOW)
         self.assertEqual(result[0]["feature"], "combination.model")
         self.assertEqual(result[0]["errors"], 1)
         self.assertEqual(result[0]["timeouts"], 1)
+
+    @patch("apps.evaluations.model_trace_metrics.read_page")
+    def test_additional_feature_models_are_included(self, read_page):
+        read_page.side_effect = [
+            ([], None),
+            ([], None),
+            ([], None),
+            ([], None),
+            ([row("application-1", name="application.model")], None),
+            ([row("gov-agent-1", name="gov_agent.model", level="ERROR")], None),
+            ([row("conversation-1", name="search.conversation.model")], None),
+            ([row("classification-1", name="assistant.classification.model")], None),
+        ]
+        result = read_model_metrics(from_time=NOW - timedelta(days=1), to_time=NOW)
+        self.assertEqual(
+            [item["feature"] for item in result],
+            [
+                "application.model",
+                "assistant.classification.model",
+                "gov_agent.model",
+                "search.conversation.model",
+            ],
+        )
+        self.assertEqual([item["errors"] for item in result], [0, 0, 1, 0])
 
     @patch("apps.evaluations.model_trace_metrics.read_page")
     def test_rejects_incomplete_or_duplicate_pages_including_excluded_environment(self, read_page):

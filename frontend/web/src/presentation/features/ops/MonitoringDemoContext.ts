@@ -85,8 +85,15 @@ function exampleResponse(path: string): unknown {
     const toTime = url.searchParams.get('to_time')
     if (!fromTime || !toTime) throw new Error('Invalid example period')
     return { from_time: fromTime, to_time: toTime, scope: 'observed-model-generations', environment, results: [
-      { feature: 'search.ranking.model', model: 'example-model', observed: 16, completed: 15, errors: 1, warnings: 0, timeouts: 1, timeout_unknown: 0, in_progress: 1, latency_samples: 15, missing_latency: 0, p50_seconds: 1.2, p95_seconds: 3.7 },
-      { feature: 'evidence.model', model: 'example-model', observed: 8, completed: 8, errors: 1, warnings: 1, timeouts: 0, timeout_unknown: 1, in_progress: 0, latency_samples: 7, missing_latency: 1, p50_seconds: 2.2, p95_seconds: 6.1 },
+      { feature: 'search.ranking.model', model: 'example-model-a', observed: 16, completed: 15, errors: 1, warnings: 0, timeouts: 1, timeout_unknown: 0, in_progress: 1, latency_samples: 15, missing_latency: 0, p50_seconds: 1.2, p95_seconds: 3.7 },
+      { feature: 'search.ranking.model', model: 'example-model-b', observed: 7, completed: 7, errors: 0, warnings: 0, timeouts: 0, timeout_unknown: 0, in_progress: 0, latency_samples: 7, missing_latency: 0, p50_seconds: 0.8, p95_seconds: 2.4 },
+      { feature: 'search.conversation.model', model: 'example-model-b', observed: 10, completed: 10, errors: 0, warnings: 0, timeouts: 0, timeout_unknown: 0, in_progress: 0, latency_samples: 10, missing_latency: 0, p50_seconds: 0.9, p95_seconds: 2.8 },
+      { feature: 'evidence.model', model: 'example-model-a', observed: 8, completed: 8, errors: 1, warnings: 1, timeouts: 0, timeout_unknown: 1, in_progress: 0, latency_samples: 7, missing_latency: 1, p50_seconds: 2.2, p95_seconds: 6.1 },
+      { feature: 'assistant.model', model: 'example-model-b', observed: 12, completed: 11, errors: 1, warnings: 0, timeouts: 0, timeout_unknown: 0, in_progress: 1, latency_samples: 11, missing_latency: 0, p50_seconds: 1.5, p95_seconds: 4.3 },
+      { feature: 'assistant.classification.model', model: 'example-model-b', observed: 6, completed: 6, errors: 0, warnings: 0, timeouts: 0, timeout_unknown: 0, in_progress: 0, latency_samples: 6, missing_latency: 0, p50_seconds: 0.6, p95_seconds: 1.8 },
+      { feature: 'combination.model', model: 'example-model-a', observed: 5, completed: 5, errors: 0, warnings: 0, timeouts: 0, timeout_unknown: 0, in_progress: 0, latency_samples: 5, missing_latency: 0, p50_seconds: 3.1, p95_seconds: 7.2 },
+      { feature: 'application.model', model: 'example-model-a', observed: 9, completed: 8, errors: 1, warnings: 0, timeouts: 1, timeout_unknown: 0, in_progress: 1, latency_samples: 8, missing_latency: 0, p50_seconds: 4.2, p95_seconds: 9.6 },
+      { feature: 'gov_agent.model', model: 'example-model-b', observed: 11, completed: 11, errors: 0, warnings: 1, timeouts: 0, timeout_unknown: 0, in_progress: 0, latency_samples: 10, missing_latency: 1, p50_seconds: 1.7, p95_seconds: 5.4 },
     ] }
   }
   if (url.pathname === '/api/v1/ops/trace-metrics') {

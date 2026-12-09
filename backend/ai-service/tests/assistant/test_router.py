@@ -8,14 +8,44 @@ from agents.testing import ModelStep, ScriptedModel, assistant_message
 from fastapi.testclient import TestClient
 
 from app.assistant.agent import AssistantAgent
+from app.assistant.errors import AssistantAnswerError
 from app.assistant.models import SCHEMA_VERSION
+from app.assistant.models import AssistantAnswerRequest
 from app.config import Settings
 from app.main import create_app
+from app.tracing import LLMTracing
+from tests.support_program_evidence.test_tracing import trace_environment as trace_environment
 
 
 SETTINGS = Settings(openai_api_key="test-key-never-sent", openai_model="test-model",
                     llm_model_timeout_seconds=1, llm_run_timeout_seconds=2)
 PATH = "/internal/v1/assistant/answers"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("invalid", [False, True])
+async def test_assistant_classification_model_trace_contains_no_request_or_answer(trace_environment, request_data, output_data, invalid):
+    settings, exporter = trace_environment
+    tracing = LLMTracing(settings)
+    content = "private invalid response" if invalid else json.dumps(output_data, ensure_ascii=False)
+    model = ScriptedModel([[assistant_message(content)]])
+    agent = AssistantAgent(model=model, model_timeout_seconds=1, run_timeout_seconds=2, tracing=tracing, model_name="test-model")
+    request = AssistantAnswerRequest.model_validate(request_data)
+    if invalid:
+        with pytest.raises(AssistantAnswerError):
+            await agent.answer(request)
+    else:
+        await agent.answer(request)
+    await tracing.close()
+    spans = exporter.get_finished_spans()
+    assert len(spans) == 1 and spans[0].name == "assistant.classification.model"
+    assert spans[0].attributes["langfuse.observation.type"] == "generation"
+    assert request_data["message"] not in spans[0].to_json()
+    assert output_data["answer"] not in spans[0].to_json()
+    assert "private invalid response" not in spans[0].to_json()
+    if invalid:
+        assert spans[0].attributes["langfuse.observation.status_message"] == "failed"
+    assert not spans[0].events
 
 
 def test_http_to_service_to_agent_to_response(request_data, output_data):

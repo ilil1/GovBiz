@@ -29,7 +29,13 @@ beforeEach(() => {
     if (url.pathname.endsWith('/model-trace-metrics')) return json({
       from_time: url.searchParams.get('from_time'), to_time: url.searchParams.get('to_time'),
       environment: url.searchParams.get('environment'), scope: 'observed-model-generations',
-      results: [{ feature: 'combination.model', model: 'example', observed: 4, completed: 3, errors: 1, warnings: 0, timeouts: 0, timeout_unknown: 0, in_progress: 1 }],
+      results: [
+        { feature: 'combination.model', model: 'example', observed: 4, completed: 3, errors: 1, warnings: 0, timeouts: 0, timeout_unknown: 0, in_progress: 1 },
+        { feature: 'application.model', model: 'example', observed: 1, completed: 1, errors: 0, warnings: 0, timeouts: 0, timeout_unknown: 0, in_progress: 0 },
+        { feature: 'gov_agent.model', model: 'example', observed: 1, completed: 1, errors: 0, warnings: 0, timeouts: 0, timeout_unknown: 0, in_progress: 0 },
+        { feature: 'search.conversation.model', model: 'example', observed: 1, completed: 1, errors: 0, warnings: 0, timeouts: 0, timeout_unknown: 0, in_progress: 0 },
+        { feature: 'assistant.classification.model', model: 'example', observed: 1, completed: 1, errors: 0, warnings: 0, timeouts: 0, timeout_unknown: 0, in_progress: 0 },
+      ],
     })
     return json({}, 404)
   }))
@@ -57,6 +63,7 @@ it('첫 화면에서 실제 집계·기간과 상세 페이지 진입을 보여�
   expect(request.textContent).toContain('응답 현황 보기')
   expect(screen.getAllByRole('link', { name: '요청 통계 보기' }).every((link) => link.getAttribute('href') === '/ops/usage/requests')).toBe(true)
   expect((await screen.findByRole('link', { name: /수집된 모델 실행 오류/ })).textContent).toContain('1건')
+  expect(screen.getByRole('link', { name: /수집된 모델 실행 오류/ }).textContent).toContain('수집 8건')
   expect(screen.getByRole('link', { name: /수집된 모델 실행 오류/ }).textContent).toContain('최근 24시간')
   expect(screen.getByRole('link', { name: /완료된 작업/ }).textContent).toContain('9건')
   expect(screen.getByRole('link', { name: /완료된 작업/ }).getAttribute('href')).toBe('/ops/usage/jobs')

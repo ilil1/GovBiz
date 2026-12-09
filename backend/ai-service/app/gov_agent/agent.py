@@ -2,8 +2,10 @@ import asyncio
 
 from langchain_openai import ChatOpenAI
 
+from app.config import LangfuseSettings
 from app.gov_agent.models import GovAgentDecision, GovAgentRequest
 from app.support_program_llm import invoke_support_program_model, validate_support_program_output
+from app.tracing import LLMTracing
 
 
 INSTRUCTIONS = """당신은 Gov 에이전트의 실행 경로를 선택하는 supervisor입니다.
@@ -88,17 +90,30 @@ message='이 공고에 신청서를 대신 제출해 줘', hasSelectedProgram=tr
 class GovAgentSupervisor:
     """한 턴의 위임 대상을 선택한다. 실제 호출·권한·사용량은 Core가 소유한다."""
 
-    def __init__(self, *, model: ChatOpenAI, timeout_seconds: float) -> None:
+    def __init__(self, *, model: ChatOpenAI, timeout_seconds: float, tracing: LLMTracing | None = None) -> None:
         self._timeout_seconds = min(timeout_seconds, 20)
+        self._tracing = tracing or LLMTracing(LangfuseSettings())
+        self._model_name = model.model_name
         # 도우미 모델의 추론 설정을 유지하고, 기존 도우미와 같은 추론 포함 출력 예산을 둔다.
         self._model = model.bind(
             max_tokens=1_200, store=False, timeout=self._timeout_seconds,
         )
 
     async def decide(self, request: GovAgentRequest) -> GovAgentDecision:
-        async with asyncio.timeout(self._timeout_seconds):
-            result = await invoke_support_program_model(
-                self._model, instructions=INSTRUCTIONS, payload=request.model_dump(by_alias=True),
-                output_type=GovAgentDecision, timeout_seconds=self._timeout_seconds,
-            )
-        return validate_support_program_output(result, GovAgentDecision)
+        with self._tracing.observation(
+            "gov_agent.model", as_type="generation", model=self._model_name,
+            metadata={"usage_reported": False},
+        ) as generation:
+            async with asyncio.timeout(self._timeout_seconds):
+                result = await invoke_support_program_model(
+                    self._model, instructions=INSTRUCTIONS, payload=request.model_dump(by_alias=True),
+                    output_type=GovAgentDecision, timeout_seconds=self._timeout_seconds,
+                )
+            usage = result.usage_metadata
+            self._tracing.update(generation, usage_details={
+                key: value for key, value in (
+                    ("input", (usage or {}).get("input_tokens")),
+                    ("output", (usage or {}).get("output_tokens")),
+                ) if value is not None
+            }, metadata={"usage_reported": usage is not None})
+            return validate_support_program_output(result, GovAgentDecision)
