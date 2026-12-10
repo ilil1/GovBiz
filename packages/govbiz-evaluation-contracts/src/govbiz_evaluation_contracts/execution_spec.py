@@ -26,6 +26,7 @@ EVALUATION_FILES = (
     EVIDENCE + "official_snapshot.py",
     EVIDENCE + "verify_flow.py",
     EVIDENCE + "reporting.py",
+    EVIDENCE + "faithfulness.py",
     OPS + "managed_materials.py",
     AI + "app/support_program_evidence/models.py",
     AI + "app/support_program_identity.py",
@@ -62,6 +63,7 @@ PIPELINE_FILES = (
     PIPELINES + "evaluation/tasks.py",
     PIPELINES + "evaluation/clients.py",
     EVIDENCE + "budget_client.py",
+    EVIDENCE + "faithfulness.py",
     OPS + "catalog.py",
     OPS + "recovery_inputs.py",
     OPS + "execution_spec.py",
@@ -240,6 +242,21 @@ def profile(release, dataset_id, mode, config):
 
         validate_prompt_snapshot(config["prompt"])
         generation = {**generation, "prompt": config["prompt"], "prompt_sha256": config["prompt"]["sha256"]}
+    operations = []
+    if mode == "live":
+        operations = [
+            {"id": f"answer:{case_id}", "kind": "answer", "case_id": case_id,
+             "model": config["model"], "max_output_tokens": config["max_output_tokens"],
+             **({"max_input_tokens": config["max_input_tokens"]} if "max_input_tokens" in config else {})}
+            for case_id in dataset["case_ids"]
+        ]
+        if config.get("faithfulness_enabled") is True:
+            operations.extend([
+                {"id": f"faithfulness:{case_id}:{phase}", "kind": "faithfulness", "case_id": case_id,
+                 "model": config["model"], "max_output_tokens": config["max_output_tokens"],
+                 "max_input_tokens": config["max_input_tokens"]}
+                for case_id in dataset["case_ids"] for phase in ("truths", "claims", "verdicts")
+            ])
     return {
         "schema_version": 2,
         "evaluation_scope": evaluation["scope"],
@@ -251,12 +268,7 @@ def profile(release, dataset_id, mode, config):
         "pipeline": release["pipeline"],
         "generation": generation,
         "live_config": config if mode == "live" else {},
-        "model_operations": [
-            {"id": f"answer:{case_id}", "kind": "answer", "case_id": case_id,
-             "model": config["model"], "max_output_tokens": config["max_output_tokens"],
-             **({"max_input_tokens": config["max_input_tokens"]} if "max_input_tokens" in config else {})}
-            for case_id in dataset["case_ids"]
-        ] if mode == "live" else [],
+        "model_operations": operations,
     }
 
 

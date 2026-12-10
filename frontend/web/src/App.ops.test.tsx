@@ -13,10 +13,10 @@ import { getEvaluation, type EvaluationReview } from './data/ops/opsApi'
 const id = '10000000-0000-4000-8000-000000000001'
 const flowId = '20000000-0000-4000-8000-000000000002'
 const capture = { id: 'target-coverage-20260907-v1', label: '저장 캡처' }
-const liveConfig = { model: 'gpt-6-luna', fixture_sha256: 'c'.repeat(64), max_model_calls: 6, max_output_tokens: 2000 }
+const liveConfig = { model: 'gpt-6-luna', fixture_sha256: 'c'.repeat(64), max_model_calls: 24, max_output_tokens: 2000, faithfulness_enabled: true as const, faithfulness_version: '4.3.7' as const }
 const executionProfiles = { replay: "d".repeat(64), live: "e".repeat(64) }
 const dataset = { evaluation_scope: 'fixed-answer-context-only', execution_profiles: executionProfiles, baseline: null, fixture: 'target-coverage-fixture.json', live_config: liveConfig, id: capture.id, label: '지원 대상 근거 답변 · 저장된 가상 평가 6건', case_ids: ['TC01', 'TC02', 'TC03', 'TC04', 'TC05', 'TC06'], captures: [capture] }
-const comparisonDataset = { evaluation_scope: 'fixed-answer-context-only', execution_profiles: executionProfiles, baseline: null, fixture: 'fixture.json', live_config: { ...liveConfig, max_model_calls: 1 }, id: 'fixed-context-e01-v1', label: '공통 E01 비교', case_ids: ['E01'], captures: [{ id: 'reference', label: '기준 프롬프트' }, { id: 'candidate', label: '후보 프롬프트' }] }
+const comparisonDataset = { evaluation_scope: 'fixed-answer-context-only', execution_profiles: executionProfiles, baseline: null, fixture: 'fixture.json', live_config: { ...liveConfig, max_model_calls: 4 }, id: 'fixed-context-e01-v1', label: '공통 E01 비교', case_ids: ['E01'], captures: [{ id: 'reference', label: '기준 프롬프트' }, { id: 'candidate', label: '후보 프롬프트' }] }
 const completed = {
   evaluation_scope: 'fixed-answer-context-only',
   execution_mode: 'replay', live_config: null, trace_links: [],
@@ -107,6 +107,43 @@ async function evaluationStep(target: 1 | 2 | 3) {
 }
 
 describe('운영 세션과 평가 자료 조회 분리', () => {
+  it('faithfulness: 새 평가는 선택 없이 근거 충실도를 포함하고 전체 호출 한도를 승인해 접수한다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    const config = liveConfig
+    const profile = 'f'.repeat(64)
+    fetchMock.mockImplementation((path, options) => path === '/api/v1/ops/evaluation-catalog'
+      ? Promise.resolve(json({ datasets: [{ ...dataset, live_options: [{ live_config: config, execution_profile: profile }] }] }))
+      : original(path, options))
+    open()
+    await evaluationStep(2)
+    fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
+    expect(screen.queryByRole('checkbox', { name: /답변의 근거 충실도 평가/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '다음: 비교하고 실행' }))
+    const summary = within(screen.getByRole('region', { name: '평가 설정 요약' }))
+    expect(summary.getByText('근거 충실도 평가').nextElementSibling?.textContent).toBe('사용 · AI 추가 판정')
+    const budget = screen.getByRole('region', { name: 'AI 전송과 호출 예산' })
+    expect(within(budget).getByText('24회')).toBeTruthy()
+    expect(within(budget).getByText(/생성된 답변과 공고 내용도 AI 평가자에게 전송/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', true)
+    fireEvent.click(within(budget).getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ }))
+    fireEvent.click(screen.getByRole('button', { name: '새 응답 생성 및 평가' }))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/ops/evaluations')).toBe(true))
+    const request = fetchMock.mock.calls.find(([path]) => path === '/api/v1/ops/evaluations')!
+    expect(JSON.parse(request[1]!.body as string)).toMatchObject({ live_config: config, execution_profile: profile, confirm_paid_run: true })
+  })
+  it.each([
+    { model: liveConfig.model, fixture_sha256: liveConfig.fixture_sha256, max_output_tokens: liveConfig.max_output_tokens, max_model_calls: 6 },
+    { ...liveConfig, max_model_calls: 6 },
+  ])('faithfulness: 필수 평가 설정이나 호출 한도가 없는 이전 설정은 새 평가에 사용할 수 없다', async (config) => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((path, options) => path === '/api/v1/ops/evaluation-catalog'
+      ? Promise.resolve(json({ datasets: [{ ...dataset, live_options: [{ live_config: config, execution_profile: executionProfiles.live }] }] }))
+      : original(path, options))
+    open()
+    await evaluationStep(2)
+    expect(screen.getByRole('radio', { name: '새 응답 생성' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('radio', { name: '기존 답변 다시 확인' })).toHaveProperty('disabled', false)
+  })
   it.each([
     ['/ops/dashboard', '성능 대시보드'], ['/ops/usage', '실사용 모니터링'],
     ['/ops/budget', '예산 관리'], ['/ops/evaluations', '평가 이력'], ['/ops/datasets', '평가 자료 관리'],
@@ -343,7 +380,12 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.click(screen.getByRole('button', { name: '다음: 비교하고 실행' }))
     expect(within(screen.getByRole('region', { name: '평가 설정 요약' })).getByText(`${prompt.name} · Langfuse v${prompt.version} · ${prompt.sha256}`)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
-    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path.includes(`/live-readiness?`) && new URL(path, 'http://localhost').searchParams.get('prompt_id') === prompt.id)).toBe(true))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => {
+      const query = new URL(path, 'http://localhost').searchParams
+      return path.includes('/live-readiness?') && query.get('prompt_id') === prompt.id && query.get('faithfulness_enabled') === 'true'
+    })).toBe(true))
+    expect(fetchMock.mock.calls.some(([path]) => path.startsWith('/api/v1/ops/prompt-profile?')
+      && new URL(path, 'http://localhost').searchParams.get('faithfulness_enabled') === 'true')).toBe(true)
     fireEvent.click(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ }))
     fireEvent.click(screen.getByRole('button', { name: '이전: 답변 확인 방법' }))
     await waitFor(() => expect(screen.getByRole('option', { name: /인용 지침 v2/ })).toBeTruthy())
@@ -357,6 +399,23 @@ describe('React LLMOps 운영 화면', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/ops/evaluations')).toBe(true))
     const request = fetchMock.mock.calls.find(([path]) => path === '/api/v1/ops/evaluations')!
     expect(JSON.parse(request[1]!.body as string)).toMatchObject({ live_config: customConfig, execution_profile: customProfile })
+  })
+
+  it('faithfulness: 사용자 프롬프트의 호출 한도가 부족하면 평가를 진행하지 않는다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    const prompt = { id: '30000000-0000-4000-8000-000000000003', name: '후보 지침', text: '지침', sha256: 'a'.repeat(64), created_at: '2026-12-05T00:00:00Z', source: 'legacy' }
+    fetchMock.mockImplementation((path, options) => {
+      if (path === '/api/v1/ops/prompts') return Promise.resolve(json({ prompts: [prompt] }))
+      if (path.startsWith('/api/v1/ops/prompt-profile?')) return Promise.resolve(json({ live_config: { ...liveConfig, max_model_calls: 6, prompt }, execution_profile: executionProfiles.live }))
+      return original(path, options)
+    })
+    open()
+    await evaluationStep(2)
+    fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
+    await screen.findByRole('option', { name: /후보 지침/ })
+    fireEvent.change(screen.getByLabelText('평가 프롬프트 버전'), { target: { value: prompt.id } })
+    expect(await screen.findByText(/근거 충실도 평가가 포함된 실행 설정이 필요합니다/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: '다음: 비교하고 실행' })).toHaveProperty('disabled', true)
   })
 
   it('선택한 프롬프트의 실행 설정 조회가 실패하면 기본 설정으로 실행하지 않는다', async () => {
@@ -1088,6 +1147,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(within(overview).queryByText(/실제 서비스의 공고 검색 성능은 측정하지 않았어요/)).toBeNull()
     const result = screen.getByRole('region', { name: '평가 결과' })
     expect(within(result).getByRole('heading', { name: '결과 요약' })).toBeTruthy()
+    expect(within(result).queryByText('답변의 근거 충실도')).toBeNull()
     expect(within(result).queryByText(/답변과 공고 내용을 직접 확인/)).toBeNull()
     expect(screen.queryByRole('button', { name: '상태 다시 확인' })).toBeNull()
     const help = within(result).getByRole('button', { name: '필요한 근거 표시 도움말' })
@@ -1112,6 +1172,19 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.getByText('AI 사용량 보기').closest('details')).toHaveProperty('open', false)
     expect(screen.getByText('보고서와 Prefect 실행 로그 보기').closest('details')).toHaveProperty('open', false)
     expect(result.compareDocumentPosition(await screen.findByRole('region', { name: '응답 검토와 기준 지정' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('faithfulness: 근거 충실도 측정 결과는 AI 판정과 사람 검토 안내와 함께 보여준다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
+      ? Promise.resolve(json({ ...completed, summary: { ...completed.summary, semanticFaithfulness: 0.75 } }))
+      : original(path, options))
+    open(`/ops/evaluations/${id}`)
+    const result = await screen.findByRole('region', { name: '평가 결과' })
+    expect(within(result).getByText('75%')).toBeTruthy()
+    fireEvent.click(within(result).getByRole('button', { name: '답변의 근거 충실도 도움말' }))
+    expect(await screen.findByText(/AI 평가자가 제공된 공고 내용과 답변/)).toBeTruthy()
+    expect(screen.getByText(/사람이 직접 검토해야 해요/)).toBeTruthy()
   })
 
   it('추가 정보는 같은 펼침 UI로 표시하고 필요한 기록만 직접 불러온다', async () => {
@@ -1313,7 +1386,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(info.getByText('답변 모델').nextElementSibling?.textContent).toBe(liveConfig.model)
     fireEvent.click(screen.getByText('관리자용 기술 정보'))
     const technicalInfo = within(screen.getByText('관리자용 기술 정보').closest('details')!)
-    expect(technicalInfo.getByText('허용된 최대 호출').nextElementSibling?.textContent).toBe('6회')
+    expect(technicalInfo.getByText('허용된 최대 호출').nextElementSibling?.textContent).toBe('24회')
     expect(technicalInfo.getByText('한 번에 입력할 수 있는 양').nextElementSibling?.textContent).toBe('기록 없음')
     expect(technicalInfo.getByRole('button', { name: '평가 설정과 호출 한도 도움말' }).getAttribute('aria-expanded')).toBe('false')
     expect(within(screen.getByRole('region', { name: '이번 평가 한눈에 보기' })).queryByText(/실제 서비스의 공고 검색 성능은 측정하지 않았어요/)).toBeNull()
@@ -2231,6 +2304,25 @@ describe('React LLMOps 운영 화면', () => {
     expect(bodies[0]).toMatchObject({ dataset_id: comparisonDataset.id, reference_capture_id: 'reference', candidate_capture_id: 'candidate' })
   })
 
+  it.each([
+    [0.25, '+0.25', false],
+    [null, '비교 불가', true],
+  ])('충실도 판정의 비교 가능 여부를 표시한다 (%s)', async (delta, difference, showReason) => {
+    const execution = { run_id: 'a'.repeat(32), model: 'test-model', prompt_sha256: null, runner_sha256: null, capture_sha256: 'c'.repeat(64), started_at: null, source_case_ids: ['E01'] }
+    const comparison = { schema_version: 2, comparison: 'candidate-reference', case_ids: ['E01'],
+      reference_execution: execution, candidate_execution: execution,
+      metrics: [{ key: 'semanticFaithfulness', reference: 0.5, candidate: 0.75, delta }],
+      cases: [{ case_id: 'E01', reference: { outcome: 'success', status_match: 1, citation_recall: 1 }, candidate: { outcome: 'success', status_match: 1, citation_recall: 1 } }],
+    }
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (path, options) => path === `/api/v1/ops/evaluations/${id}` ? json({ ...completed, comparison }) : original(path, options))
+    open(`/ops/evaluations/${id}`)
+    fireEvent.click(await screen.findByText('이전 결과와 비교하기'))
+    const list = within(await screen.findByRole('list', { name: '결과별 비교' }))
+    expect(list.getByText(difference)).toBeTruthy()
+    expect(!!list.queryByText(/측정 사례 또는 AI 판정 설정이 달라/)).toBe(showReason)
+  })
+
   it('지표 차이와 원본 범위를 표시하고 미측정을 0으로 바꾸지 않는다', async () => {
     const execution = { run_id: 'a'.repeat(32), model: 'test-model', prompt_sha256: 'p'.repeat(64), runner_sha256: 'r'.repeat(64), capture_sha256: 'c'.repeat(64), started_at: null, source_case_ids: ['E01'] }
     const comparison = { schema_version: 2, comparison: 'candidate-reference', case_ids: ['E01'],
@@ -2289,7 +2381,7 @@ it('새 모델 평가는 전송 자료와 호출 예산 확인 후 한 번만 �
   await evaluationStep(3)
   const budget = within(screen.getByRole('region', { name: 'AI 전송과 호출 예산' }))
   expect(budget.getByText('모델').parentElement?.textContent).toContain('gpt-6-luna')
-  expect(budget.getByText('최대 호출').parentElement?.textContent).toContain('6회')
+  expect(budget.getByText('최대 호출').parentElement?.textContent).toContain('24회')
   expect(budget.getByText('호출당 입력 한도').parentElement?.textContent).toContain('기록 없음')
   expect(budget.getByText('호출당 출력 한도').parentElement?.textContent).toContain('2,000토큰')
   expect(budget.getByRole('heading', { name: '전송 자료' })).toBeTruthy()
@@ -2322,8 +2414,8 @@ it.each([1, 2])('허용 모델 %i를 선택하면 해당 모델 설정과 실행
     if (path.includes('/live-readiness?')) return json({
       as_of: '2026-10-03T01:00:00Z', dataset_id: dataset.id, execution_profile: option.execution_profile,
       evaluation_scope: dataset.evaluation_scope, model: option.live_config.model, state: 'checked',
-      required: { calls: 6, input_tokens: 196608, output_tokens: 24000 },
-      remaining: { calls: 12, input_tokens: 400000, output_tokens: 48000 }, blockers: [], warnings: [],
+      required: { calls: 24, input_tokens: 786432, output_tokens: 96000 },
+      remaining: { calls: 48, input_tokens: 1600000, output_tokens: 192000 }, blockers: [], warnings: [],
     })
     return original(path, options)
   })
@@ -2344,7 +2436,7 @@ it.each([1, 2])('허용 모델 %i를 선택하면 해당 모델 설정과 실행
   fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
   await screen.findByText('점검 완료')
   expect(fetchMock.mock.calls.find(([path]) => path.includes('/live-readiness?'))?.[0]).toBe(
-    `/api/v1/ops/evaluations/live-readiness?dataset_id=${dataset.id}&execution_profile=${option.execution_profile}&model=${option.live_config.model}`,
+    `/api/v1/ops/evaluations/live-readiness?dataset_id=${dataset.id}&execution_profile=${option.execution_profile}&model=${option.live_config.model}&faithfulness_enabled=true`,
   )
   fireEvent.click(screen.getByRole('checkbox'))
   await evaluationStep(3)
@@ -2410,7 +2502,7 @@ it('평가 자료를 바꾸면 기존 예산 확인을 해제한다', async () =
   expect(screen.getByRole('checkbox')).toHaveProperty('checked', false)
   await evaluationStep(3)
   expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', true)
-  expect(within(screen.getByRole('region', { name: 'AI 전송과 호출 예산' })).getByText('최대 호출').nextElementSibling?.textContent).toBe('1회')
+  expect(within(screen.getByRole('region', { name: 'AI 전송과 호출 예산' })).getByText('최대 호출').nextElementSibling?.textContent).toBe('4회')
 })
 
 it('서버에서 비활성화한 새 모델 평가를 접수하지 않는다', async () => {
@@ -3088,6 +3180,18 @@ it('다른 관리자의 보관 요청은 복원하거나 제거하지 않는다'
   expect(screen.queryByText(/보관한 요청:/)).toBeNull()
   expect(fetchMock.mock.calls.some(([path]) => path === `/api/v1/ops/evaluations/${id}`)).toBe(false)
   expect(readPendingEvaluation('core:other')).toEqual(pendingRequest())
+})
+
+it('이전에 보관한 요청은 근거 충실도 평가의 실제 사용 여부를 표시한다', async () => {
+  const legacyConfig = { model: liveConfig.model, fixture_sha256: liveConfig.fixture_sha256, max_output_tokens: liveConfig.max_output_tokens, max_model_calls: 6 }
+  storePendingEvaluation('core:99', { ...pendingRequest(), live_config: legacyConfig })
+  const original = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
+    ? Promise.resolve(json({}, 404)) : original(path, options))
+  open()
+  await screen.findByText(/아직 접수된 요청을 찾지 못했습니다/)
+  const summary = within(screen.getByRole('region', { name: '평가 설정 요약' }))
+  expect(summary.getByText('근거 충실도 평가').nextElementSibling?.textContent).toBe('사용 안 함')
 })
 
 it('보관한 유료 요청은 허용 모델 목록이 바뀌어도 원래 모델·예산·명세로만 재시도한다', async () => {

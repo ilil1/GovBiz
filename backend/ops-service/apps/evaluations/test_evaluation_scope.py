@@ -151,3 +151,26 @@ class EvaluationScopeTests(SimpleTestCase):
                 self.assertRaises(ResultsUnavailable),
             ):
                 read_live_capture(self.run)
+
+    def test_opted_in_judge_must_finish_before_the_result_is_completed(self):
+        self.run.execution_mode = "live"
+        self.run.live_config = live_config(LEGACY_DATASET_ID, faithfulness_enabled=True)
+        capture_hash = "c" * 64
+        self.manifest["capture_sha256"] = capture_hash
+        self.comparison["candidate_execution"].update(
+            capture_sha256=capture_hash, model=self.run.live_config["model"]
+        )
+        capture = {
+            "completed": True,
+            "modelApiCalls": len(self.run.execution_spec["dataset"]["case_ids"]),
+            "faithfulnessCompleted": False,
+            "faithfulnessJudge": {},
+            "faithfulnessJudgeSha256": "d" * 64,
+        }
+        with patch(
+            "apps.evaluations.services.read_live_capture", return_value=(capture, capture_hash)
+        ):
+            with self.assertRaises(ResultsUnavailable):
+                self.read()
+            capture["faithfulnessCompleted"] = True
+            self.assertEqual(self.read()[0], "a" * 32)

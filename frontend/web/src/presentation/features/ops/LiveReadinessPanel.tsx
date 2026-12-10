@@ -4,15 +4,15 @@ import { getLiveReadiness, OpsApiError, type LiveReadiness } from '../../../data
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 
 const budgetIssues = new Set([
-  'BUDGET_UNCONFIGURED', 'BUDGET_INCONSISTENT', 'INPUT_BUDGET_UNCONFIGURED', 'INPUT_BUDGET_UNKNOWN',
+  'BUDGET_UNCONFIGURED', 'BUDGET_INCONSISTENT', 'INPUT_BUDGET_UNCONFIGURED', 'INPUT_BUDGET_UNKNOWN', 'INPUT_BUDGET_REQUIRED',
   'INSUFFICIENT_CALLS', 'INSUFFICIENT_INPUT_TOKENS', 'INSUFFICIENT_OUTPUT_TOKENS',
   'DAILY_BUDGET_UNAVAILABLE', 'DAILY_INSUFFICIENT_CALLS', 'DAILY_INSUFFICIENT_INPUT_TOKENS', 'DAILY_INSUFFICIENT_OUTPUT_TOKENS',
   'PARTIAL_INPUT_TOKENS', 'PARTIAL_OUTPUT_TOKENS', 'DAILY_PARTIAL_INPUT_TOKENS', 'DAILY_PARTIAL_OUTPUT_TOKENS',
 ])
 
 // A new selection or leaving this page aborts old checks; returning requires a fresh check.
-export function LiveReadinessPanel({ datasetId, executionProfile, model, promptId, onExpired, expectedIncremental, onPolicyMismatch }: {
-  datasetId: string; executionProfile: string; model?: string; promptId?: string; onExpired: () => void; expectedIncremental?: boolean; onPolicyMismatch?: () => void
+export function LiveReadinessPanel({ datasetId, executionProfile, model, promptId, faithfulnessEnabled, onExpired, expectedIncremental, onPolicyMismatch }: {
+  datasetId: string; executionProfile: string; model?: string; promptId?: string; faithfulnessEnabled?: boolean; onExpired: () => void; expectedIncremental?: boolean; onPolicyMismatch?: () => void
 }) {
   const [result, setResult] = useState<LiveReadiness | null>(null)
   const [error, setError] = useState('')
@@ -25,7 +25,7 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, promptI
     active.current = controller
     setBusy(true); setResult(null); setError('')
     try {
-      const value = await getLiveReadiness(datasetId, executionProfile, controller.signal, model, promptId)
+      const value = await getLiveReadiness(datasetId, executionProfile, controller.signal, model, promptId, faithfulnessEnabled)
       if (!controller.signal.aborted && expectedIncremental !== undefined && (value.incremental_tokens ?? false) !== expectedIncremental) {
         setError('토큰 확보 방식이 변경되었습니다. 새로고침 후 다시 확인해 주세요.')
         onPolicyMismatch?.()
@@ -53,6 +53,7 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, promptI
     BUDGET_UNCONFIGURED: '전체 사용 한도를 먼저 설정해 주세요.',
     BUDGET_INCONSISTENT: '전체 사용 기록을 확인할 수 없어요. 예산 관리에서 확인해 주세요.',
     INPUT_BUDGET_UNCONFIGURED: 'AI에 보내는 내용의 전체 한도가 설정되지 않았어요.',
+    INPUT_BUDGET_REQUIRED: '근거 충실도 평가를 사용하려면 AI에 보내는 내용의 전체 한도를 설정해 주세요.',
     INPUT_BUDGET_UNKNOWN: '이전 평가의 사용량을 먼저 확인해 주세요.',
     DAILY_BUDGET_UNAVAILABLE: result?.daily?.state === 'exceeded' ? '오늘 사용 한도를 초과했어요.' : '오늘 남은 한도를 확인할 수 없어요.',
   }

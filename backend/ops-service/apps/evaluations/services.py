@@ -105,6 +105,13 @@ def submit_run(
         check_request(existing)
         return dispatch_run(existing), False
 
+    if execution_mode == "live" and (
+        not isinstance(config, dict) or config.get("faithfulness_enabled") is not True
+    ):
+        raise ValueError(
+            "새 모델 평가에는 답변의 근거 충실도 평가가 필요합니다. 화면을 새로고침하세요."
+        )
+
     # 이미 승인된 일정은 트랜잭션에서 occurrence와 승인 조건을 잠가 검증한다.
     if schedule_occurrence_id is None:
         require_new_dataset(dataset_id)
@@ -381,6 +388,11 @@ def read_live_capture(run):
         raise ResultsUnavailable
     config = run.live_config
     calls = capture["modelApiCalls"]
+    answer_limit = (
+        len((run.execution_spec.get("dataset") or get_dataset(run.dataset_id))["case_ids"])
+        if config.get("faithfulness_enabled") is True
+        else config["max_model_calls"]
+    )
     if (
         capture["model"] != config["model"]
         or capture.get("scope", EVALUATION_SCOPE) != EVALUATION_SCOPE
@@ -397,10 +409,10 @@ def read_live_capture(run):
         or capture["fixtureSha256"] != config["fixture_sha256"]
         or capture["caseIds"]
         != (run.execution_spec.get("dataset") or get_dataset(run.dataset_id))["case_ids"]
-        or capture["maxModelCalls"] != config["max_model_calls"]
+        or capture["maxModelCalls"] != answer_limit
         or capture["maxOutputTokens"] != config["max_output_tokens"]
         or type(calls) is not int
-        or not 0 <= calls <= config["max_model_calls"]
+        or not 0 <= calls <= answer_limit
     ):
         raise ResultsUnavailable
     if run.execution_spec:
@@ -473,7 +485,22 @@ def read_result(run):
             capture, capture_hash = read_live_capture(run)
             if (
                 capture["completed"] is not True
-                or capture["modelApiCalls"] != run.live_config["max_model_calls"]
+                or capture["modelApiCalls"]
+                != (
+                    len(run.execution_spec["dataset"]["case_ids"])
+                    if run.live_config.get("faithfulness_enabled") is True
+                    else run.live_config["max_model_calls"]
+                )
+                or (
+                    run.live_config.get("faithfulness_enabled") is True
+                    and (
+                        capture.get("faithfulnessCompleted") is not True
+                        or not isinstance(capture.get("faithfulnessJudge"), dict)
+                        or not re.fullmatch(
+                            r"[a-f0-9]{64}", str(capture.get("faithfulnessJudgeSha256", ""))
+                        )
+                    )
+                )
                 or capture_hash != manifest["capture_sha256"]
                 or comparison.get("schema_version") != 2
                 or comparison["candidate_execution"]["capture_sha256"] != capture_hash
@@ -677,7 +704,11 @@ def sync_run(run):
     if run.execution_mode == "live":
         try:
             capture, _ = read_live_capture(run)
-            values["model_api_calls"] = capture["modelApiCalls"]
+            if run.live_config.get("faithfulness_enabled") is True:
+                if hasattr(run, "budget_reservation"):
+                    values["model_api_calls"] = run.budget_reservation.calls.count()
+            else:
+                values["model_api_calls"] = capture["modelApiCalls"]
         except (ResultsUnavailable, OSError, ValueError, KeyError, TypeError):
             # 파일이 없거나 확인할 수 없는 호출 수를 0으로 표시하지 않는다.
             pass

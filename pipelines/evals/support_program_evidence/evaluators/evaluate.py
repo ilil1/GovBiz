@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+from math import isfinite
 import os
 from pathlib import Path
 import sys
@@ -219,6 +220,28 @@ def report(fixture: dict, prepared: list, fixture_hash: str, capture: dict | Non
     if complete:
         result["statusAccuracy"] = matches / len(prepared)
         result["referenceCitationRecall"] = sum(citation_recalls) / len(citation_recalls) if citation_recalls else None
+    if "faithfulnessJudge" in capture:
+        from support_program_evidence.integrations.faithfulness import judge_fingerprint, judge_settings
+        settings = capture["faithfulnessJudge"]
+        require(not manual and not historical and complete and type(capture.get("faithfulnessCompleted")) is bool
+                and settings == judge_settings(capture["model"])
+                and capture.get("faithfulnessJudgeSha256") == judge_fingerprint(settings),
+                "invalid faithfulness judge provenance")
+        if capture["faithfulnessCompleted"]:
+            scores = []
+            for record, observed in zip(records, result["cases"], strict=True):
+                score = record.get("semanticFaithfulness")
+                reasons = record.get("semanticFaithfulnessReasons")
+                require("semanticFaithfulness" in record and isinstance(reasons, list)
+                        and all(isinstance(reason, str) and len(reason) <= 2000 for reason in reasons)
+                        and (score is None or type(score) in (int, float) and isfinite(score) and 0 <= score <= 1),
+                        "invalid faithfulness judgment")
+                observed.update(semanticFaithfulness=score, semanticFaithfulnessReasons=reasons)
+                if score is not None:
+                    scores.append(score)
+            result["semanticFaithfulness"] = sum(scores) / len(scores) if scores else None
+            result["faithfulnessJudgeSha256"] = capture["faithfulnessJudgeSha256"]
+            result["faithfulnessMeasuredCount"] = len(scores)
     # Valid citation IDs and expected statuses do not prove factual faithfulness.
     return result
 

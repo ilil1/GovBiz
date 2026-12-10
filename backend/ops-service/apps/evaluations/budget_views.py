@@ -22,7 +22,8 @@ class BudgetRequest(serializers.Serializer):
     model = serializers.CharField(max_length=100, required=False)
     max_output_tokens = serializers.IntegerField(min_value=0, required=False)
     operation_id = serializers.RegexField(
-        r"^(answer|document_embedding|query_embedding):[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$",
+        r"^(?:(?:answer|document_embedding|query_embedding):[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}"
+        r"|faithfulness:[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}:(?:truths|claims|verdicts))\Z",
         max_length=128,
         required=False,
         trim_whitespace=False,

@@ -53,6 +53,12 @@ class LiveReadinessQuery(serializers.Serializer):
     execution_profile = serializers.RegexField(r"^[a-f0-9]{64}$")
     model = serializers.CharField(max_length=200, required=False, trim_whitespace=False)
     prompt_id = serializers.UUIDField(required=False)
+    faithfulness_enabled = serializers.BooleanField(default=True)
+
+    def validate_faithfulness_enabled(self, value):
+        if value is not True:
+            raise serializers.ValidationError("새 모델 평가는 근거 충실도 평가를 포함합니다.")
+        return value
 
     def validate_model(self, value):
         if value not in allowed_models():
@@ -64,6 +70,12 @@ class PromptProfileQuery(serializers.Serializer):
     dataset_id = serializers.CharField(max_length=100)
     model = serializers.CharField(max_length=200, trim_whitespace=False)
     prompt_id = serializers.UUIDField()
+    faithfulness_enabled = serializers.BooleanField(default=True)
+
+    def validate_faithfulness_enabled(self, value):
+        if value is not True:
+            raise serializers.ValidationError("새 모델 평가는 근거 충실도 평가를 포함합니다.")
+        return value
 
 
 @never_cache
@@ -78,7 +90,11 @@ def prompt_profile(request):
         dataset_id = selected["dataset_id"]
         if evaluation_scope(dataset_id) != "fixed-answer-context-only":
             raise ValueError("프롬프트 버전은 고정 근거 평가에서만 선택할 수 있습니다.")
-        config = live_config(dataset_id, model=selected["model"])
+        config = live_config(
+            dataset_id,
+            model=selected["model"],
+            faithfulness_enabled=True,
+        )
         if config is None:
             raise ValueError("등록된 새 모델 호출 계획이 없습니다.")
         config["prompt"] = prompt_snapshot(selected["prompt_id"])
@@ -118,7 +134,11 @@ def live_readiness(request):
         except PromptUnavailable:
             return Response({"code": "PROMPT_STORE_UNAVAILABLE"}, status=503)
     try:
-        config = live_config(dataset_id, model=query.validated_data.get("model"))
+        config = live_config(
+            dataset_id,
+            model=query.validated_data.get("model"),
+            faithfulness_enabled=True,
+        )
         if config is None:
             return Response({"detail": "등록된 새 모델 호출 계획이 없습니다."}, status=400)
         if selected_prompt is not None:
@@ -205,7 +225,18 @@ def live_readiness(request):
                 else "예산 장부가 일치하지 않아 잔여 한도를 확인할 수 없습니다.",
             }
         )
-    if summary["input_state"] != "enforced":
+    if (
+        config.get("faithfulness_enabled") is True
+        and budget is not None
+        and budget.input_token_limit is None
+    ):
+        blockers.append(
+            {
+                "code": "INPUT_BUDGET_REQUIRED",
+                "message": "근거 충실도 평가를 사용하려면 누적 입력 토큰 한도를 설정하세요.",
+            }
+        )
+    elif summary["input_state"] != "enforced":
         warnings.append(
             {
                 "code": "INPUT_BUDGET_UNKNOWN"

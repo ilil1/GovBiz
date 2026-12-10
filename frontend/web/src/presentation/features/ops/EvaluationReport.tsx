@@ -8,7 +8,7 @@ import { MonitoringHelp } from './MonitoringHelp'
 
 type Comparison = Extract<NonNullable<EvaluationRun['comparison']>, { schema_version: 2 }>
 type CaseMaterial = { id: string; question: string; document: string; expected: string; candidate: string | null; reference: string | null }
-type Metric = { label: string; description: string; candidate: number | null; reference: number | null; unit?: 'ms' | 'tokens' }
+type Metric = { label: string; description: string; candidate: number | null; reference: number | null; comparisonUnavailable?: boolean; unit?: 'ms' | 'tokens' }
 const percent = (value: number | null) => value === null ? '미측정' : `${Number((value * 100).toFixed(1))}%`
 const statusLabel = (value: string) => ({ ANSWERED: '답변 제공', INSUFFICIENT_EVIDENCE: '근거 부족으로 답변 보류' })[value] ?? value
 const fixedDescriptions = {
@@ -19,13 +19,15 @@ const fixedDescriptions = {
   meanLatencyMs: ['평균 응답 시간', '저장된 응답 지연 시간의 평균입니다. 단위는 밀리초(ms)입니다.'],
   meanInputTokens: ['평균 입력 토큰', '기록된 입력 토큰 사용량의 평균입니다. 요금이 아닌 토큰 수입니다.'],
   meanOutputTokens: ['평균 출력 토큰', '기록된 출력 토큰 사용량의 평균입니다. 요금이 아닌 토큰 수입니다.'],
-  semanticFaithfulness: ['의미 충실도', '답변의 의미가 근거에 충실한지 평가한 값입니다. 측정 기록이 없으면 미측정으로 표시합니다.'],
+  semanticFaithfulness: ['답변의 근거 충실도', 'AI 평가자가 제공된 공고 내용과 답변의 일치 정도를 판단한 점수입니다. 자동 판정은 사실 정확성을 보장하지 않으며 사람이 답변과 근거를 검토해야 합니다.'],
 } as const
 
 function metrics(comparison: Comparison): Metric[] {
-  return comparison.metrics.filter((item) => !['failureRate', 'missingRate', 'semanticFaithfulness'].includes(item.key)).map((item) => ({
+  return comparison.metrics.filter((item) => !['failureRate', 'missingRate'].includes(item.key)
+    && (item.key !== 'semanticFaithfulness' || item.candidate !== null || item.reference !== null)).map((item) => ({
     label: fixedDescriptions[item.key][0], description: fixedDescriptions[item.key][1],
     candidate: item.candidate, reference: item.reference,
+    comparisonUnavailable: item.key === 'semanticFaithfulness' && item.candidate !== null && item.reference !== null && item.delta === null,
     unit: item.key === 'meanLatencyMs' ? 'ms' : ['meanInputTokens', 'meanOutputTokens'].includes(item.key) ? 'tokens' : undefined,
   }))
 }
@@ -145,6 +147,8 @@ export function EvaluationReport({ onExpired }: { onExpired: () => void }) {
                 <div className="mt-3 space-y-3 text-sm leading-6">
                   {source && <p className="text-ink-muted">공고: {source.document} · 예상 판단: {statusLabel(source.expected)}</p>}
                   {fixed && ([['후보', fixed.candidate], ['비교 대상', fixed.reference]] as const).map(([label, item]) => <p key={label}>{label} 실행: {({ success: '응답 기록 있음', error: '실행 오류', missing: '응답 누락' })[item.outcome]} · 상태 일치 {percent(item.status_match)} · 인용 재현율 {percent(item.citation_recall)}</p>)}
+                  {fixed && (fixed.candidate.semantic_faithfulness != null || fixed.reference.semantic_faithfulness != null) && <p>답변의 근거 충실도 (AI 판정): 후보 {percent(fixed.candidate.semantic_faithfulness ?? null)} · 비교 대상 {percent(fixed.reference.semantic_faithfulness ?? null)}</p>}
+                  {fixed?.candidate.outcome === 'success' && fixed.candidate.semantic_faithfulness != null && !!fixed.candidate.semantic_faithfulness_reasons?.length && <div><h3 className="font-semibold">후보 답변의 AI 판정 이유</h3><ul className="list-disc space-y-1 pl-5">{fixed.candidate.semantic_faithfulness_reasons.map((reason, reasonIndex) => <li key={`${reasonIndex}:${reason}`} className="whitespace-pre-wrap break-words">{reason}</li>)}</ul></div>}
                   {source && <div className="grid gap-3 xl:grid-cols-2">{([['후보 답변', source.candidate], ['비교 대상 답변', source.reference]] as const).map(([label, answer]) => <div key={label} className="rounded-lg bg-surface-muted p-3"><h3 className="mb-2 font-bold">{label}</h3><p className="whitespace-pre-wrap break-words">{answer || '저장된 답변 없음'}</p></div>)}</div>}
                 </div>
               </details>
@@ -166,6 +170,7 @@ function MetricCard({ metric, changes }: { metric: Metric; changes?: CaseChange[
         <span className="text-xs font-semibold text-ink-muted">{label}</span><p className="mt-1 break-words text-xl font-bold tabular-nums">{format(value)}</p>
       </div>)}
     </div>
+    {metric.comparisonUnavailable && <p className="mt-2 text-xs text-ink-muted">측정 사례 또는 AI 판정 설정이 달라 두 점수를 직접 비교할 수 없습니다.</p>}
     {changes && <CaseChangeCard label={metric.label} cases={changes} />}
   </article>
 }

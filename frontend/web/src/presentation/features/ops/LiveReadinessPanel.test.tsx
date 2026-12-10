@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router'
-import { getLiveReadiness } from '../../../data/ops/opsApi'
+import { getLiveReadiness, getPromptProfile } from '../../../data/ops/opsApi'
 import { LiveReadinessPanel } from './LiveReadinessPanel'
 
 const profile = 'a'.repeat(64)
@@ -17,6 +17,35 @@ const mount = (onExpired = vi.fn()) => render(<LiveReadinessPanel datasetId="fix
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('실행 설정·예산 점검', () => {
+  it('근거 충실도 평가에 입력 한도가 필요하면 예산 설정을 안내한다', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, state: 'blocked',
+      blockers: [{ code: 'INPUT_BUDGET_REQUIRED', message: '입력 한도 필요' }] })))
+    mount(); fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
+    expect(await screen.findByText(/근거 충실도 평가를 사용하려면/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: '예산 관리로 이동' }).getAttribute('href')).toBe('/ops/budget')
+  })
+
+  it('근거 충실도 평가 선택을 예산 점검 요청에 포함한다', async () => {
+    const fetch = vi.fn(async (_path: string) => json(checked))
+    vi.stubGlobal('fetch', fetch)
+    render(<LiveReadinessPanel datasetId="fixed" executionProfile={profile} model="test-model" faithfulnessEnabled onExpired={vi.fn()} />, { wrapper: MemoryRouter })
+    fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
+    await screen.findByText('점검 완료')
+    const url = new URL(fetch.mock.calls[0][0] as string, 'http://localhost')
+    expect(url.searchParams.get('faithfulness_enabled')).toBe('true')
+    expect(url.searchParams.get('execution_profile')).toBe(profile)
+  })
+
+  it('근거 충실도 선택과 평가 버전이 일치하는 프롬프트 실행 조건만 수락한다', async () => {
+    const config = { model: 'test-model', fixture_sha256: 'c'.repeat(64), max_model_calls: 4, max_output_tokens: 100,
+      faithfulness_enabled: true, faithfulness_version: '4.3.7', prompt: { id: 'prompt-1', name: '지침', text: '질문에 답변하세요.', sha256: 'd'.repeat(64) } }
+    const fetch = vi.fn(async (_path: string) => json({ live_config: config, execution_profile: profile }))
+    vi.stubGlobal('fetch', fetch)
+    const result = await getPromptProfile('fixed', 'test-model', 'prompt-1', undefined, true)
+    expect(result.live_config.faithfulness_version).toBe('4.3.7')
+    expect(new URL(fetch.mock.calls[0][0] as string, 'http://localhost').searchParams.get('faithfulness_enabled')).toBe('true')
+    await expect(getPromptProfile('fixed', 'test-model', 'prompt-1')).rejects.toThrow()
+  })
   it('명시적인 GET 점검만 수행하며 폼 접수나 예산 예약을 하지 않는다', async () => {
     const fetch = vi.fn(async () => json(checked)), submit = vi.fn((event) => event.preventDefault())
     vi.stubGlobal('fetch', fetch)

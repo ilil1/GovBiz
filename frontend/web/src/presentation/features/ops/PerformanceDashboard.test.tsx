@@ -13,9 +13,9 @@ const point = (id: string, measuredAt: string, value: number): PerformancePoint 
   run_id: id, source_run_id: null, mode: 'live', measured_at: measuredAt, evaluated_at: measuredAt,
   prompt_sha256: 'a'.repeat(64),
   generation_config_sha256: 'f'.repeat(64),
-  values: { status: value, citation: 0, latency: 1234, input_tokens: null, output_tokens: null },
-  samples: { status: 6, citation: 2, latency: null, input_tokens: null, output_tokens: null },
-  coverage: { status: 'same-status-cases', citation: 'same-citation-cases', latency: null, input_tokens: null, output_tokens: null },
+  values: { status: value, citation: 0, faithfulness: null, latency: 1234, input_tokens: null, output_tokens: null },
+  samples: { status: 6, citation: 2, faithfulness: null, latency: null, input_tokens: null, output_tokens: null },
+  coverage: { status: 'same-status-cases', citation: 'same-citation-cases', faithfulness: null, latency: null, input_tokens: null, output_tokens: null },
 })
 const old = point('10000000-0000-4000-8000-000000000001', '2026-08-01T02:00:00Z', 1)
 const latest = point('10000000-0000-4000-8000-000000000002', '2026-10-07T02:00:00Z', 0.5)
@@ -39,6 +39,21 @@ function mount(onExpired = vi.fn(), path = '/ops/dashboard') {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('성능 대시보드', () => {
+  it('측정된 AI 근거 충실도의 점수와 사례 수를 표시한다', async () => {
+    const payload = data()
+    const previous = { ...old, values: { ...old.values, faithfulness: 0.9 }, samples: { ...old.samples, faithfulness: 1 }, coverage: { ...old.coverage, faithfulness: 'judge-a:case-h01' } }
+    const current = { ...latest, values: { ...latest.values, faithfulness: 0.75 }, samples: { ...latest.samples, faithfulness: 1 }, coverage: { ...latest.coverage, faithfulness: 'judge-b:case-h01' } }
+    payload.series[0].points = [previous, current]
+    vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+    mount()
+    const cards = within(await screen.findByRole('region', { name: '최근 성능 지표' }))
+    const card = cards.getByRole('heading', { name: '답변의 근거 충실도' }).closest('article')!
+    expect(within(card).getByText('75%')).toBeTruthy()
+    expect(within(card).getByText('1개 사례 측정 / 전체 6개')).toBeTruthy()
+    expect(within(card).getByText('비교 가능한 이전 측정 없음')).toBeTruthy()
+    fireEvent.click(within(card).getByRole('button', { name: '답변의 근거 충실도 도움말' }))
+    expect(screen.getByText(/AI 평가자가 답변과 제공된 공고 내용/)).toBeTruthy()
+  })
   it('통계 기준에서 성능 추이와 차이의 의미를 설명한다', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(data())))
     mount()

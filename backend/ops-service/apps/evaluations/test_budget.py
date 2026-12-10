@@ -1,6 +1,7 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -11,7 +12,7 @@ from django.db import IntegrityError, close_old_connections, transaction
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
-from .budget import BudgetUnavailable, reserve, validate_usage, worker_action
+from .budget import BudgetUnavailable, operation_plan, reserve, validate_usage, worker_action
 from .catalog import LEGACY_DATASET_ID, live_config, public_datasets
 from .models import (
     EvaluationBudget,
@@ -27,6 +28,70 @@ USAGE = {"input_tokens": 100, "output_tokens": 50, "total_tokens": 150}
 
 
 class BudgetContractTests(SimpleTestCase):
+    def test_faithfulness_plan_reserves_each_approved_judge_call(self):
+        from govbiz_evaluation_contracts.execution_spec import profile
+
+        release = {
+            "datasets": {"data": {"case_ids": ["one", "two"]}},
+            "evaluation": {"scope": "fixed-answer-context-only"},
+            "generation": {},
+            "quality_policy": {},
+            "pipeline": {},
+        }
+        config = {
+            "model": "gpt-6-luna",
+            "max_model_calls": 8,
+            "max_input_tokens": 32768,
+            "max_output_tokens": 2000,
+            "faithfulness_enabled": True,
+            "faithfulness_version": "4.3.7",
+        }
+        spec = profile(release, "data", "live", config)
+        run = SimpleNamespace(execution_spec=spec, live_config=config)
+        plan = operation_plan(run)
+        self.assertEqual(
+            [entry["id"] for entry in plan],
+            [
+                "answer:one",
+                "answer:two",
+                "faithfulness:one:truths",
+                "faithfulness:one:claims",
+                "faithfulness:one:verdicts",
+                "faithfulness:two:truths",
+                "faithfulness:two:claims",
+                "faithfulness:two:verdicts",
+            ],
+        )
+        self.assertTrue(all(entry["max_input_tokens"] == 32768 for entry in plan))
+        spec["model_operations"].pop()
+        with self.assertRaises(BudgetUnavailable):
+            operation_plan(run)
+
+    def test_legacy_plan_remains_answer_only(self):
+        from govbiz_evaluation_contracts.execution_spec import profile
+
+        release = {
+            "datasets": {"data": {"case_ids": ["one"]}},
+            "evaluation": {"scope": "fixed-answer-context-only"},
+            "generation": {},
+            "quality_policy": {},
+            "pipeline": {},
+        }
+        config = {"model": "gpt-6-luna", "max_model_calls": 1, "max_output_tokens": 2000}
+        spec = profile(release, "data", "live", config)
+        plan = operation_plan(SimpleNamespace(execution_spec=spec, live_config=config))
+        self.assertEqual([entry["id"] for entry in plan], ["answer:one"])
+
+    def test_live_config_keeps_existing_approvals_unchanged_and_pins_judge_opt_in(self):
+        standard = live_config(LEGACY_DATASET_ID)
+        judged = live_config(LEGACY_DATASET_ID, faithfulness_enabled=True)
+        self.assertNotIn("faithfulness_enabled", standard)
+        self.assertEqual(judged["max_model_calls"], standard["max_model_calls"] * 4)
+        self.assertEqual(judged["faithfulness_version"], "4.3.7")
+        self.assertEqual(judged["model"], standard["model"])
+        with self.assertRaises(ValueError):
+            live_config(LEGACY_DATASET_ID, faithfulness_enabled="true")
+
     def test_unknown_invalid_or_over_cap_usage_is_not_zero(self):
         invalid = [
             None,
@@ -115,6 +180,64 @@ class BudgetTests(TestCase):
     def claimed(self):
         reserve(self.run)
         self.action("claim")
+
+    def test_faithfulness_calls_are_reserved_and_answer_calls_cannot_be_skipped(self):
+        from govbiz_evaluation_contracts.execution_spec import profile
+
+        config = {
+            "model": "gpt-6-luna",
+            "max_model_calls": 8,
+            "max_input_tokens": 32768,
+            "max_output_tokens": 2000,
+            "faithfulness_enabled": True,
+            "faithfulness_version": "4.3.7",
+        }
+        release = {
+            "datasets": {"data": {"case_ids": ["one", "two"]}},
+            "evaluation": {"scope": "fixed-answer-context-only"},
+            "generation": {},
+            "quality_policy": {},
+            "pipeline": {},
+        }
+        self.run.live_config = config
+        self.run.execution_spec = profile(release, "data", "live", config)
+        self.run.save(update_fields=["live_config", "execution_spec"])
+        self.budget.call_limit = 8
+        self.budget.input_token_limit = 8 * 32768
+        self.budget.output_token_limit = 8 * 2000
+        self.budget.save()
+        self.claimed()
+        plan = self.run.execution_spec["model_operations"]
+
+        def send(sequence):
+            self.action(
+                "authorize",
+                sequence=sequence,
+                model=config["model"],
+                operation_id=plan[sequence]["id"],
+                input_token_count=100,
+                max_output_tokens=2000,
+            )
+
+        with self.assertRaises(BudgetUnavailable):
+            send(1)  # a response generation must never be skipped
+        for sequence in (0, 1, 2, 3):
+            send(sequence)
+            self.action("settle", sequence=sequence, usage=USAGE, operation_id=plan[sequence]["id"])
+        send(5)  # no verdict call is required when there are no claims
+        self.action("settle", sequence=5, usage=USAGE, operation_id=plan[5]["id"])
+        with self.assertRaises(BudgetUnavailable):
+            self.action(
+                "authorize",
+                sequence=6,
+                model=config["model"],
+                operation_id=plan[7]["id"],
+                input_token_count=100,
+                max_output_tokens=2000,
+            )
+        self.action("close")
+        self.budget.refresh_from_db()
+        self.assertEqual(self.budget.allocated_calls, 5)
 
     def test_same_uuid_reserves_once_and_different_uuid_shares_global_limit(self):
         reserve(self.run)
@@ -282,6 +405,12 @@ class BudgetTests(TestCase):
 
     @patch("apps.evaluations.prefect_client.create_run")
     def test_dispatch_loss_reuses_reservation_and_exhausted_request_rolls_back(self, create):
+        # 다른 예산 테스트용 미정산 과거 실행은 이 신규 접수 시나리오에 포함하지 않는다.
+        self.run.delete()
+        self.budget.call_limit = 24
+        self.budget.input_token_limit = 786432
+        self.budget.output_token_limit = 48000
+        self.budget.save()
         create.side_effect = [PrefectUnavailable(), uuid4()]
         payload = dict(
             user=self.user,
@@ -290,7 +419,7 @@ class BudgetTests(TestCase):
             candidate_capture_id="new-model-response",
             execution_mode="live",
             confirm_paid_run=True,
-            live_config=live_config(LEGACY_DATASET_ID),
+            live_config=live_config(LEGACY_DATASET_ID, faithfulness_enabled=True),
             execution_profile=public_datasets()[0]["execution_profiles"]["live"],
         )
         run, first = submit_run(**payload)
@@ -309,6 +438,7 @@ class BudgetTests(TestCase):
     @patch("apps.evaluations.prefect_client.create_run")
     def test_api_budget_rejection_does_not_create_or_dispatch_run(self, create):
         self.budget.call_limit = 0
+        self.budget.input_token_limit = 786432
         self.budget.save()
         client = APIClient()
         client.force_authenticate(self.user)
@@ -321,7 +451,7 @@ class BudgetTests(TestCase):
                 "candidate_capture_id": "new-model-response",
                 "execution_mode": "live",
                 "confirm_paid_run": True,
-                "live_config": live_config(LEGACY_DATASET_ID),
+                "live_config": live_config(LEGACY_DATASET_ID, faithfulness_enabled=True),
                 "execution_profile": public_datasets()[0]["execution_profiles"]["live"],
             },
             format="json",

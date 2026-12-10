@@ -15,7 +15,15 @@ from .models import EvaluationDatasetRevision, EvaluationRun
 
 RUN_LIMIT = 200
 FIXED_SCOPE = "fixed-answer-context-only"
-METRICS = ("status", "citation", "retrieval", "latency", "input_tokens", "output_tokens")
+METRICS = (
+    "status",
+    "citation",
+    "faithfulness",
+    "retrieval",
+    "latency",
+    "input_tokens",
+    "output_tokens",
+)
 MAX_RECOVERY_DEPTH = 32
 
 
@@ -135,6 +143,38 @@ def measurement(run, origin):
             )
             samples[key] = len(measured)
             coverage[key] = digest(measured)
+        # AI 판정은 채점 조건이 확인되고 사례별 값과 평균이 일치할 때만 노출한다.
+        # 측정 사례와 채점기 설정이 모두 같을 때만 전회 대비를 허용한다.
+        judge = execution.get("faithfulness_judge_sha256")
+        faithfulness = number(metrics.get("semanticFaithfulness"), rate=True)
+        if fingerprint(judge) and faithfulness is not None:
+            scores = []
+            for row in cases:
+                if not isinstance(row, dict) or not isinstance(row.get("candidate"), dict):
+                    scores = []
+                    break
+                value = row["candidate"].get("semantic_faithfulness")
+                if value is None:
+                    continue
+                score = number(value, rate=True)
+                if score is None or row.get("case_id") not in case_ids:
+                    scores = []
+                    break
+                scores.append((row["case_id"], score))
+            measured = sorted(case for case, _ in scores)
+            if (
+                scores
+                and len(measured) == len(set(measured))
+                and math.isclose(
+                    sum(value for _, value in scores) / len(scores),
+                    faithfulness,
+                    rel_tol=1e-9,
+                    abs_tol=1e-9,
+                )
+            ):
+                values["faithfulness"] = faithfulness
+                samples["faithfulness"] = len(measured)
+                coverage["faithfulness"] = digest({"case_ids": measured, "judge": judge})
         for key, source in (
             ("latency", "meanLatencyMs"),
             ("input_tokens", "meanInputTokens"),

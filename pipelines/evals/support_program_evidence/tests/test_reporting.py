@@ -22,7 +22,7 @@ def test_replay_preserves_existing_metrics_and_unknown_usage():
     result = reporting.load_results(FIXTURE, CAPTURE)
     original = json.loads(CAPTURE.with_name("report.json").read_text())
     assert result["summary"] == original
-    assert result["frame"].shape == (6, 9)
+    assert result["frame"].shape == (6, 10)
     assert result["frame"].input_tokens.isna().all()
     assert result["summary"]["semanticFaithfulness"] is None
     assert result["run_id"] == reporting.load_results(FIXTURE, CAPTURE)["run_id"]
@@ -91,6 +91,56 @@ def test_report_detects_known_change_and_preserves_run_ids(tmp_path):
     metrics = {item["metric_name"]: item["value"] for item in snapshot["metrics"]}
     assert metrics["MeanValue(column=paired_available_status_match)"] == 1
     assert metrics["MeanValue(column=paired_delta_status_match)"] == pytest.approx(-1 / 6)
+
+
+def test_faithfulness_records_coverage_and_never_compares_different_cases(tmp_path):
+    from support_program_evidence.integrations.faithfulness import judge_fingerprint, judge_settings
+    base = json.loads(CAPTURE.read_text(encoding="utf-8"))
+    settings = judge_settings(base["model"])
+    base.update(faithfulnessJudge=settings, faithfulnessJudgeSha256=judge_fingerprint(settings), faithfulnessCompleted=True)
+    for index, record in enumerate(base["cases"]):
+        record["semanticFaithfulness"] = 0.5 if index == 0 else None
+        record["semanticFaithfulnessReasons"] = ["근거 확인"] if index == 0 else []
+    before_file = tmp_path / "before.json"
+    before_file.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
+    before = reporting.load_results(FIXTURE, before_file)
+    assert before["summary"]["semanticFaithfulness"] == 0.5
+    assert before["summary"]["faithfulnessMeasuredCount"] == 1
+    base["cases"][0]["semanticFaithfulness"] = None
+    base["cases"][1]["semanticFaithfulness"] = 1.0
+    after_file = tmp_path / "after.json"
+    after_file.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
+    after = reporting.load_results(FIXTURE, after_file)
+    report = reporting.create_report(after, before, tmp_path)
+    metric = next(item for item in report["metrics"] if item["key"] == "semanticFaithfulness")
+    assert metric["candidate"] == 1.0 and metric["reference"] == 0.5
+    assert metric["delta"] is None
+    assert report["candidate_execution"]["faithfulness_judge_sha256"] == judge_fingerprint(settings)
+    assert report["cases"][1]["candidate"]["semantic_faithfulness"] == 1.0
+
+
+def test_recovery_ignores_incomplete_faithfulness_without_changing_capture(tmp_path):
+    from hashlib import sha256
+    from support_program_evidence.integrations.faithfulness import judge_fingerprint, judge_settings
+
+    capture = json.loads(CAPTURE.read_text(encoding="utf-8"))
+    settings = judge_settings(capture["model"])
+    capture.update(faithfulnessJudge=settings, faithfulnessJudgeSha256=judge_fingerprint(settings),
+                   faithfulnessCompleted=False)
+    capture["cases"][0].update(semanticFaithfulness=0.0, semanticFaithfulnessReasons=["부분 판정"])
+    path = tmp_path / "partial-judge.json"
+    path.write_text(json.dumps(capture, ensure_ascii=False), encoding="utf-8")
+    original = path.read_bytes()
+
+    current = reporting.load_results(FIXTURE, path)
+    report = reporting.create_report(current, reporting.load_results(FIXTURE, CAPTURE), tmp_path)
+    metric = next(item for item in report["metrics"] if item["key"] == "semanticFaithfulness")
+    assert metric["candidate"] is None and metric["delta"] is None
+    assert report["candidate_execution"]["faithfulness_judge_sha256"] is None
+    assert report["cases"][0]["candidate"]["semantic_faithfulness"] is None
+    assert report["cases"][0]["candidate"]["semantic_faithfulness_reasons"] == []
+    assert current["capture_sha256"] == sha256(original).hexdigest()
+    assert path.read_bytes() == original
 
 
 def test_comparison_rejects_different_cases_before_writing(tmp_path):

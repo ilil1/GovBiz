@@ -78,6 +78,40 @@ const expectChange = (name: string, before: string, remaining: string, after: st
 }
 
 describe('관리자 누적 한도 변경', () => {
+  it('근거 충실도 평가를 포함한 최대 필요량을 실행 횟수만큼 입력하되 저장하지 않는다', async () => {
+    const data: BudgetSummary = { ...summary, state: 'consistent', input_state: 'enforced', legacy_live_run_count: 0,
+      limits: { calls: 100, input_tokens: 9000, output_tokens: 3000 },
+      allocated: { calls: 0, input_tokens: 0, output_tokens: 0 },
+      remaining: { calls: 100, input_tokens: 9000, output_tokens: 3000 } }
+    const liveConfig = { ...config, max_model_calls: 4, max_input_tokens: 32768, max_output_tokens: 2000,
+      faithfulness_enabled: true, faithfulness_version: '4.3.7' }
+    const dataset = { ...catalog.datasets[0], live_config: liveConfig,
+      live_options: [{ live_config: liveConfig, execution_profile: profile }] }
+    const fetch = vi.fn(async (url: string, _options?: RequestInit) => {
+      if (url.includes('/evaluation-catalog')) return json({ datasets: [dataset] })
+      if (url.includes('/evaluations/live-readiness?')) return json({ ...readiness,
+        required: { calls: 4, input_tokens: 131072, output_tokens: 8000 } })
+      return json({ ...data, as_of: at })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const onSaved = vi.fn()
+    mount(onSaved, vi.fn(), data)
+    fireEvent.click(screen.getByRole('button', { name: '전체 한도 변경하기' }))
+    fireEvent.change(await screen.findByRole('combobox', { name: '평가 자료 선택' }), { target: { value: 'fixed' } })
+    fireEvent.change(screen.getByLabelText('평가할 횟수'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: '필요량 확인' }))
+    expect(await screen.findByText(/질문마다 답변 생성 1회와 근거 충실도 판정 최대 3회/)).toBeTruthy()
+    expect(screen.getByText('8회')).toBeTruthy()
+    expect(screen.getByText('262,144토큰')).toBeTruthy()
+    expect(screen.getByText('16,000토큰')).toBeTruthy()
+    expect(fetch.mock.calls.some(([url]) => url.includes('faithfulness_enabled=true'))).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '최대 가능량으로 입력하고 계속' }))
+    expect(screen.getByLabelText('AI 요청 확보 횟수')).toHaveProperty('value', '8')
+    expect(screen.getByLabelText('AI에 보내는 내용 확보량 (입력 토큰)')).toHaveProperty('value', '262144')
+    expect(screen.getByLabelText('AI 답변 확보량 (출력 토큰)')).toHaveProperty('value', '16000')
+    expect(fetch.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true)
+    expect(onSaved).not.toHaveBeenCalled()
+  })
   it('호출별 예약이 비활성인 이전 서버에서는 기존 최대 예약량 자동 입력을 유지한다', async () => {
     const data: BudgetSummary = { ...summary, state: 'consistent', input_state: 'enforced', legacy_live_run_count: 0,
       limits: { calls: 100, input_tokens: 9000, output_tokens: 3000 },
@@ -521,6 +555,7 @@ describe('관리자 누적 한도 변경', () => {
     expect(screen.getByLabelText('AI에 보내는 내용 허용량 (입력 토큰)')).toHaveProperty('value', '')
     expect(screen.getByLabelText('AI에 보내는 내용 허용량 (입력 토큰)')).toHaveProperty('disabled', true)
     fireEvent.click(screen.getByLabelText('입력 한도 도움말'))
+    expect(screen.getByText(/비워 둔 채 저장할 수 있지만, 새 평가를 실행하려면 입력 한도를 설정해야 합니다/)).toBeTruthy()
     expect(screen.getByText(/설정 후에는 해제할 수 없으며, 0을 입력하면 사용할 수 없습니다/)).toBeTruthy()
   })
 
@@ -689,7 +724,7 @@ describe('관리자 누적 한도 변경', () => {
     expect(screen.getByText(/현재 20회 할당 \+ 추가 6회 예약 = 호출 한도 26회/)).toBeTruthy()
     expect(screen.getByRole('textbox', { name: 'AI 요청 허용 횟수', description: /API 호출의 총횟수/ })).toHaveProperty('value', '')
     expect(screen.getByRole('textbox', { name: 'AI 답변 허용량 (출력 토큰)', description: /호출 전에 남은 한도를 확인/ })).toHaveProperty('value', '')
-    expect(screen.getByRole('textbox', { name: 'AI에 보내는 내용 허용량 (입력 토큰)', description: /설정 후에는 해제할 수 없습니다.*숫자 0/ })).toHaveProperty('value', '')
+    expect(screen.getByRole('textbox', { name: 'AI에 보내는 내용 허용량 (입력 토큰)', description: /새 평가를 실행하려면 설정해야 합니다.*설정 후에는 해제할 수 없습니다.*숫자 0/ })).toHaveProperty('value', '')
     expect(screen.getByText('변경 이유 직접 적기 (선택)')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('AI 요청 허용 횟수'), { target: { value: '26' } })
     fireEvent.click(screen.getByRole('button', { name: '닫기' }))

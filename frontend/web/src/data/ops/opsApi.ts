@@ -60,9 +60,9 @@ const productionDetailSchema = z.union([
 export type ProductionQuality = z.infer<typeof productionQualitySchema>
 export type ProductionSample = z.infer<typeof productionDetailSchema>
 export type ProductionReviewInput = Pick<NonNullable<ProductionSample['review']>, 'grounded' | 'relevant' | 'complete' | 'note' | 'reference_answer' | 'expected_status' | 'expected_citation_ids'> & { request_id: string; version: number; material_sha256: string }
-const dashboardMetricsSchema = z.object({ status: z.number().min(0).max(1).nullable(), citation: z.number().min(0).max(1).nullable(), latency: z.number().nonnegative().nullable(), input_tokens: z.number().nonnegative().nullable(), output_tokens: z.number().nonnegative().nullable() })
-const dashboardSamplesSchema = z.object({ status: z.number().int().nonnegative().nullable(), citation: z.number().int().nonnegative().nullable(), latency: z.number().int().nonnegative().nullable(), input_tokens: z.number().int().nonnegative().nullable(), output_tokens: z.number().int().nonnegative().nullable() })
-const dashboardCoverageSchema = z.object({ status: z.string().nullable(), citation: z.string().nullable(), latency: z.string().nullable(), input_tokens: z.string().nullable(), output_tokens: z.string().nullable() })
+const dashboardMetricsSchema = z.object({ status: z.number().min(0).max(1).nullable(), citation: z.number().min(0).max(1).nullable(), faithfulness: z.number().min(0).max(1).nullable().default(null), latency: z.number().nonnegative().nullable(), input_tokens: z.number().nonnegative().nullable(), output_tokens: z.number().nonnegative().nullable() })
+const dashboardSamplesSchema = z.object({ status: z.number().int().nonnegative().nullable(), citation: z.number().int().nonnegative().nullable(), faithfulness: z.number().int().nonnegative().nullable().default(null), latency: z.number().int().nonnegative().nullable(), input_tokens: z.number().int().nonnegative().nullable(), output_tokens: z.number().int().nonnegative().nullable() })
+const dashboardCoverageSchema = z.object({ status: z.string().nullable(), citation: z.string().nullable(), faithfulness: z.string().nullable().default(null), latency: z.string().nullable(), input_tokens: z.string().nullable(), output_tokens: z.string().nullable() })
 const dashboardSchema = z.object({
   as_of: z.iso.datetime({ offset: true }), configured_model: z.string(),
   // 이전 Ops 응답도 읽되, 서버가 알리지 않은 실행 모델을 임의로 추가하지 않는다.
@@ -116,6 +116,7 @@ const promptSchema = promptSnapshotSchema.extend({
 }).refine((prompt) => prompt.source === 'langfuse' ? prompt.version !== undefined : prompt.version === undefined)
 export type EvaluationPrompt = z.infer<typeof promptSchema>
 const liveConfigSchema = z.object({
+  faithfulness_enabled: z.literal(true).optional(), faithfulness_version: z.literal('4.3.7').optional(),
   prompt: promptSnapshotSchema.optional(),
   document_vectors: z.record(z.string(), z.object({
     key: z.string().regex(/^[a-f0-9]{64}$/), sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable(), source_case_id: z.string(),
@@ -147,6 +148,9 @@ const evaluationCatalogSchema = z.object({
     unavailable_reason: z.string().min(1).nullable().optional(),
     live_options: z.array(z.object({ live_config: liveConfigSchema, execution_profile: z.string().regex(/^[a-f0-9]{64}$/) }))
       .refine((options) => new Set(options.map((option) => option.live_config.model)).size === options.length).optional(),
+    faithfulness_options: z.array(z.object({ live_config: liveConfigSchema, execution_profile: z.string().regex(/^[a-f0-9]{64}$/) }))
+      .refine((options) => new Set(options.map((option) => option.live_config.model)).size === options.length
+        && options.every((option) => option.live_config.faithfulness_enabled === true && option.live_config.faithfulness_version === '4.3.7')).optional(),
     execution_profiles: z.object({ replay: z.string().regex(/^[a-f0-9]{64}$/), live: z.string().regex(/^[a-f0-9]{64}$/).nullable() }),
   })),
 })
@@ -178,8 +182,9 @@ const externalUrl = z.url().refine((value) => /^https?:\/\//.test(value)).nullab
 const executionSchema = z.object({
   run_id: z.string(), model: z.string(), prompt_sha256: z.string().nullable(), runner_sha256: z.string().nullable(),
   capture_sha256: z.string(), started_at: z.string().nullable(), source_case_ids: z.array(z.string()),
+  faithfulness_judge_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
 })
-const observationSchema = z.object({ outcome: z.enum(['success', 'error', 'missing']), status_match: z.number().nullable(), citation_recall: z.number().nullable() })
+const observationSchema = z.object({ outcome: z.enum(['success', 'error', 'missing']), status_match: z.number().nullable(), citation_recall: z.number().nullable(), semantic_faithfulness: z.number().min(0).max(1).nullable().optional(), semantic_faithfulness_reasons: z.array(z.string().max(2000)).optional() })
 const fixedComparisonSchema = z.object({
   scope: z.string().nullable().default(null),
   retrieval_evaluated: z.boolean().nullable().default(null),
@@ -658,9 +663,9 @@ export const getEvaluationCatalog = (signal?: AbortSignal, managedOnly = false) 
 export const getEvaluationPrompts = (signal?: AbortSignal) => request('/prompts', z.object({ prompts: z.array(promptSchema) }), { signal })
 export const getDefaultEvaluationPrompt = (signal?: AbortSignal) => request('/prompts/default', z.object({ text: z.string().min(1), sha256: z.string().regex(/^[a-f0-9]{64}$/) }), { signal })
 export const createEvaluationPrompt = (name: string, text: string, owner: string) => post('/prompts', { name, text }, promptSchema, false, owner)
-export const getPromptProfile = (datasetId: string, model: string, promptId: string, signal?: AbortSignal) => request(
-  `/prompt-profile?${new URLSearchParams({ dataset_id: datasetId, model, prompt_id: promptId })}`,
-  z.object({ live_config: liveConfigSchema, execution_profile: z.string().regex(/^[a-f0-9]{64}$/) }).refine((value) => value.live_config.model === model && value.live_config.prompt?.id === promptId), { signal },
+export const getPromptProfile = (datasetId: string, model: string, promptId: string, signal?: AbortSignal, faithfulnessEnabled = false) => request(
+  `/prompt-profile?${new URLSearchParams({ dataset_id: datasetId, model, prompt_id: promptId, ...(faithfulnessEnabled ? { faithfulness_enabled: 'true' } : {}) })}`,
+  z.object({ live_config: liveConfigSchema, execution_profile: z.string().regex(/^[a-f0-9]{64}$/) }).refine((value) => value.live_config.model === model && value.live_config.prompt?.id === promptId && (value.live_config.faithfulness_enabled === true) === faithfulnessEnabled && (faithfulnessEnabled ? value.live_config.faithfulness_version === '4.3.7' : value.live_config.faithfulness_version === undefined)), { signal },
 )
 export const getManagedDatasets = (signal?: AbortSignal) => request('/datasets', z.object({ datasets: z.array(managedDatasetSchema), builtin_count: z.number().int().nonnegative().optional() }), { signal })
 export const getManagedDataset = (id: string, signal?: AbortSignal) => request(`/datasets/${encodeURIComponent(id)}`, managedDatasetSchema.refine((value) => value.id === id), { signal })
@@ -698,8 +703,8 @@ export const createEvaluationSchedule = (data: ScheduleInput, owner: string) => 
 export const pauseEvaluationSchedule = (id: string, data: { request_id: string; reason: string }, owner: string) => post(`/schedules/${encodeURIComponent(id)}/pause`, data,
   scheduleSchema.refine((value) => value.id === id && value.state === 'paused' && value.paused_by === owner && value.pause_reason === data.reason), false, owner)
 export const getBudgetSummary = (signal?: AbortSignal) => request('/budget', budgetSummarySchema.extend({ as_of: z.string() }), { signal })
-export const getLiveReadiness = (datasetId: string, executionProfile: string, signal?: AbortSignal, model?: string, promptId?: string) => request(
-  `/evaluations/live-readiness?${new URLSearchParams({ dataset_id: datasetId, execution_profile: executionProfile, ...(model ? { model } : {}), ...(promptId ? { prompt_id: promptId } : {}) })}`,
+export const getLiveReadiness = (datasetId: string, executionProfile: string, signal?: AbortSignal, model?: string, promptId?: string, faithfulnessEnabled = false) => request(
+  `/evaluations/live-readiness?${new URLSearchParams({ dataset_id: datasetId, execution_profile: executionProfile, ...(model ? { model } : {}), ...(promptId ? { prompt_id: promptId } : {}), ...(faithfulnessEnabled ? { faithfulness_enabled: 'true' } : {}) })}`,
   liveReadinessSchema.refine((value) => value.dataset_id === datasetId && value.execution_profile === executionProfile && (!model || value.model === model), '선택한 실행 설정과 점검 결과가 다릅니다.'), { signal },
 )
 export const getBudgetReservations = (page: number, signal?: AbortSignal) => request(`/budget/reservations?page=${page}`, budgetPageSchema, { signal })

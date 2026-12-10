@@ -58,11 +58,23 @@ class LiveReadinessQueryTests(SimpleTestCase):
                 ):
                     query = self.query if model is None else {**self.query, "model": model}
                     response = self.client.get(URL, query)
-                    config.assert_called_once_with(FIXED, model=model)
+                    config.assert_called_once_with(FIXED, model=model, faithfulness_enabled=True)
                     self.assertEqual(response.status_code, 400)
                     self.assertEqual(
                         response.data, {"detail": "등록된 새 모델 호출 계획이 없습니다."}
                     )
+
+    def test_faithfulness_selection_is_passed_to_live_plan(self):
+        with patch("apps.evaluations.runtime_views.live_config", return_value=None) as config:
+            response = self.client.get(URL, {**self.query, "faithfulness_enabled": "true"})
+            config.assert_called_once_with(FIXED, model=None, faithfulness_enabled=True)
+            self.assertEqual(response.status_code, 400)
+
+    def test_faithfulness_cannot_be_disabled(self):
+        with patch("apps.evaluations.runtime_views.live_config") as config:
+            response = self.client.get(URL, {**self.query, "faithfulness_enabled": "false"})
+            self.assertEqual(response.status_code, 400)
+            config.assert_not_called()
 
 
 @override_settings(
@@ -104,7 +116,7 @@ class LiveReadinessTests(TestCase):
                 data = self.read()
                 self.assertEqual(data["state"], "checked")
                 self.assertEqual(
-                    data["required"], {"calls": 6, "input_tokens": 196608, "output_tokens": 12000}
+                    data["required"], {"calls": 24, "input_tokens": 786432, "output_tokens": 48000}
                 )
                 self.assertEqual(
                     data["remaining"],
@@ -118,6 +130,47 @@ class LiveReadinessTests(TestCase):
         self.assertFalse(EvaluationRun.objects.exists())
         self.assertFalse(EvaluationBudgetReservation.objects.exists())
         self.assertNotIn(TOKEN, str(data))
+
+    def test_faithfulness_preview_includes_judge_calls_and_requires_matching_profile(self):
+        option = self.datasets[FIXED]["faithfulness_options"][0]
+        query = {
+            "dataset_id": FIXED,
+            "model": option["live_config"]["model"],
+            "execution_profile": option["execution_profile"],
+            "faithfulness_enabled": "true",
+        }
+        response = self.client.get(URL, query)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            response.data["required"],
+            {
+                "calls": 24,
+                "input_tokens": 786432,
+                "output_tokens": 48000,
+            },
+        )
+        del query["faithfulness_enabled"]
+        self.assertEqual(self.client.get(URL, query).status_code, 200)
+        query["faithfulness_enabled"] = "false"
+        self.assertEqual(self.client.get(URL, query).status_code, 400)
+        self.assertFalse(EvaluationBudgetReservation.objects.exists())
+
+    def test_faithfulness_preview_blocks_when_input_budget_is_unconfigured(self):
+        option = self.datasets[FIXED]["faithfulness_options"][0]
+        self.budget.input_token_limit = None
+        self.budget.save()
+        response = self.client.get(
+            URL,
+            {
+                "dataset_id": FIXED,
+                "model": option["live_config"]["model"],
+                "execution_profile": option["execution_profile"],
+                "faithfulness_enabled": "true",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["state"], "blocked")
+        self.assertIn("INPUT_BUDGET_REQUIRED", {item["code"] for item in response.data["blockers"]})
 
     def test_removed_search_evaluation_has_no_live_preview(self):
         response = self.client.get(URL, {"dataset_id": RAG, "execution_profile": "a" * 64})
@@ -172,17 +225,17 @@ class LiveReadinessTests(TestCase):
         self.assertEqual(data["blockers"][0]["code"], "BUDGET_UNCONFIGURED")
         self.assertFalse(EvaluationBudget.objects.exists())
 
-    def test_input_limit_is_optional_warning_for_fixed(self):
+    def test_input_limit_is_required_for_new_fixed_evaluations(self):
         self.budget.input_token_limit = None
         self.budget.save()
         fixed = self.read()
-        self.assertEqual(fixed["state"], "checked")
+        self.assertEqual(fixed["state"], "blocked")
         self.assertIsNone(fixed["remaining"]["input_tokens"])
-        self.assertEqual(fixed["warnings"][0]["code"], "INPUT_BUDGET_UNCONFIGURED")
+        self.assertIn("INPUT_BUDGET_REQUIRED", {issue["code"] for issue in fixed["blockers"]})
         EvaluationRun.objects.create(
             requested_by=self.user, execution_mode="live", dataset_id=FIXED
         )
-        self.assertEqual(self.read()["warnings"][0]["code"], "INPUT_BUDGET_UNKNOWN")
+        self.assertIn("INPUT_BUDGET_REQUIRED", {issue["code"] for issue in self.read()["blockers"]})
         self.assertIsNone(self.read()["remaining"]["input_tokens"])
 
     def test_maximum_is_informational_and_only_minimum_shortages_block(self):
@@ -215,7 +268,7 @@ class LiveReadinessTests(TestCase):
 
     @override_settings(LLMOPS_INCREMENTAL_BUDGET_ENABLED=False)
     def test_legacy_mode_requires_total_maximum_and_reports_its_policy(self):
-        self.budget.call_limit = 6
+        self.budget.call_limit = 24
         self.budget.input_token_limit = 32768
         self.budget.output_token_limit = 2000
         self.budget.save()

@@ -159,6 +159,7 @@ def read_recovery_inputs(
             if reassessment:
                 operations = spec["model_operations"]
                 case_ids = dataset["case_ids"]
+                answer_operations = [item for item in operations if item.get("kind") == "answer"] if isinstance(operations, list) and all(isinstance(item, dict) for item in operations) else []
                 responses = capture["apiResponses"]
                 if (
                     spec["dataset"]["fixture_sha256"] != dataset["fixture_sha256"]
@@ -175,7 +176,7 @@ def read_recovery_inputs(
                     or capture.get("maxInputTokens") != approved["max_input_tokens"]
                     or any(case.get("outcome") != "success" for case in capture["cases"])
                     or not isinstance(operations, list)
-                    or len(operations) != len(case_ids)
+                    or len(answer_operations) != len(case_ids)
                     or not isinstance(responses, list)
                     or len(responses) != len(case_ids)
                     or any(
@@ -185,7 +186,7 @@ def read_recovery_inputs(
                         or op.get("model") != approved["model"]
                         or op.get("max_input_tokens") != approved["max_input_tokens"]
                         or op.get("max_output_tokens") != approved["max_output_tokens"]
-                        for op, case_id in zip(operations, case_ids, strict=True)
+                        for op, case_id in zip(answer_operations, case_ids, strict=True)
                     )
                 ):
                     raise ValueError("Stored response source does not match its approved inputs")
@@ -215,8 +216,8 @@ def read_recovery_inputs(
                 or capture["caseIds"] != dataset["case_ids"]
                 or capture["fixtureSha256"] != approved["fixture_sha256"]
                 or type(capture["modelApiCalls"]) is not int
-                or capture["modelApiCalls"] != approved["max_model_calls"]
-                or capture["maxModelCalls"] != approved["max_model_calls"]
+                or capture["modelApiCalls"] != (len(dataset["case_ids"]) if approved.get("faithfulness_enabled") is True else approved["max_model_calls"])
+                or capture["maxModelCalls"] != (len(dataset["case_ids"]) if approved.get("faithfulness_enabled") is True else approved["max_model_calls"])
                 or capture["maxOutputTokens"] != approved["max_output_tokens"]
             ):
                 raise ValueError("Source generation does not match its approval")

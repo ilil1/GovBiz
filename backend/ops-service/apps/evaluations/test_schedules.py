@@ -14,8 +14,8 @@ from rest_framework.test import APIClient
 
 from . import prefect_client
 from .budget import close_after_cancellation
-from .catalog import dataset_label, public_datasets
-from .execution_spec import read_release
+from .catalog import dataset_label, live_config, public_datasets
+from .execution_spec import digest, profile, read_release
 from .models import (
     EvaluationBaseline,
     EvaluationBudget,
@@ -217,8 +217,9 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.assertEqual(response.json()["requested_by"], self.user.get_username())
         self.assertEqual(schedule.requested_by, self.user)
         self.assertEqual(schedule.request["execution_profile"], body["execution_profile"])
+        self.assertIs(schedule.request["live_config"]["faithfulness_enabled"], True)
         self.assertEqual(
-            schedule.max_usage, {"calls": 1, "input_tokens": 32768, "output_tokens": 2000}
+            schedule.max_usage, {"calls": 4, "input_tokens": 131072, "output_tokens": 8000}
         )
         self.assertEqual(EvaluationRun.objects.count(), 1)
         self.assertFalse(EvaluationScheduleOccurrence.objects.exists())
@@ -232,6 +233,45 @@ class ScheduleTests(ScheduleFixture, TestCase):
         )
         self.assertIn("no-store", self.client.get(URL)["Cache-Control"])
 
+    def test_schedule_rejects_disabled_or_missing_faithfulness(self):
+        for value in (False, None):
+            config = deepcopy(self.payload()["live_config"])
+            if value is None:
+                config.pop("faithfulness_enabled")
+            else:
+                config["faithfulness_enabled"] = value
+            with self.subTest(faithfulness_enabled=value):
+                response = self.client.post(URL, self.payload(live_config=config), format="json")
+                self.assertEqual(response.status_code, 409, response.json())
+                self.assertEqual(response.json()["code"], "EXECUTION_PROFILE_CHANGED")
+        self.assertFalse(EvaluationSchedule.objects.exists())
+        self.dispatch.assert_not_called()
+
+    def test_legacy_schedule_stays_readable_but_cannot_dispatch_without_faithfulness(self):
+        schedule, body = self.create()
+        legacy_request = deepcopy(schedule.request)
+        legacy_request["live_config"] = live_config(self.dataset, faithfulness_enabled=False)
+        legacy_request["execution_profile"] = digest(
+            profile(read_release(self.dataset), self.dataset, "live", legacy_request["live_config"])
+        )
+        EvaluationSchedule.objects.filter(pk=schedule.pk).update(
+            request=legacy_request,
+            max_usage={"calls": 1, "input_tokens": 32768, "output_tokens": 2000},
+        )
+        legacy_body = {
+            **body,
+            "live_config": legacy_request["live_config"],
+            "execution_profile": legacy_request["execution_profile"],
+        }
+
+        self.assertEqual(self.client.post(URL, legacy_body, format="json").status_code, 200)
+        self.assertEqual(dispatch_due_schedules(), 1)
+        occurrence = schedule.occurrences.get()
+        self.assertEqual(occurrence.status, "BLOCKED")
+        self.assertEqual(EvaluationRun.objects.count(), 1)
+        self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
+        self.dispatch.assert_not_called()
+
     def test_invalid_dates_time_consent_and_unknown_model_are_rejected(self):
         for changes in (
             {"starts_on": "2026-10-02"},
@@ -240,12 +280,14 @@ class ScheduleTests(ScheduleFixture, TestCase):
             {"starts_on": "2026-12-01", "ends_on": "2026-12-02"},
             {"daily_at": "09:00:01"},
             {"confirm_paid_run": False},
-            {"live_config": {"model": "unapproved"}},
-            {"live_config": []},
+            {"live_config": {**self.payload()["live_config"], "model": "unapproved"}},
         ):
             with self.subTest(changes=changes):
                 response = self.client.post(URL, self.payload(**changes), format="json")
                 self.assertEqual(response.status_code, 400, response.json())
+        response = self.client.post(URL, self.payload(live_config=[]), format="json")
+        self.assertEqual(response.status_code, 409, response.json())
+        self.assertEqual(response.json()["code"], "EXECUTION_PROFILE_CHANGED")
         self.assertFalse(EvaluationSchedule.objects.exists())
 
     def test_future_reservation_does_not_apply_a_daily_budget(self):
@@ -296,7 +338,8 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.assertEqual(occurrence.run.status, "QUEUED")
         self.assertEqual(occurrence.run.reference_capture_id, f"run:{self.run.pk}")
         self.assertEqual(occurrence.run.baseline_version, 1)
-        self.assertEqual(occurrence.run.budget_reservation.max_calls, 1)
+        self.assertEqual(occurrence.run.budget_reservation.max_calls, 4)
+        self.assertIs(occurrence.run.live_config["faithfulness_enabled"], True)
         self.dispatch.assert_called_once()
         data = self.client.get(URL).json()["results"][0]
         self.assertEqual(data["occurrences"][0]["run_id"], str(occurrence.pk))
@@ -389,7 +432,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
         dispatch_due_schedules()
         self.assertEqual(schedule.occurrences.filter(status="SUBMITTED").count(), 2)
         self.budget.refresh_from_db()
-        self.assertEqual(self.budget.allocated_calls, 1)
+        self.assertEqual(self.budget.allocated_calls, 4)
 
     def test_closed_run_with_unknown_usage_blocks_next_day(self):
         schedule, _ = self.create()

@@ -232,6 +232,55 @@ class DashboardAggregationTests(SimpleTestCase):
         self.assertEqual(points[0]["samples"]["citation"], points[1]["samples"]["citation"])
         self.assertNotEqual(points[0]["coverage"]["citation"], points[1]["coverage"]["citation"])
 
+    def test_faithfulness_uses_verified_case_scores_and_judge_identity(self):
+        first, second = fixed_run(), fixed_run()
+        for run in (first, second):
+            run.comparison["candidate_execution"]["faithfulness_judge_sha256"] = "e" * 64
+            run.comparison["metrics"].append({"key": "semanticFaithfulness", "candidate": 0.75})
+            run.comparison["cases"][0]["candidate"]["semantic_faithfulness"] = 0.5
+            run.comparison["cases"][1]["candidate"]["semantic_faithfulness"] = 1.0
+        second.comparison["candidate_execution"]["faithfulness_judge_sha256"] = "f" * 64
+        points = dashboard_data([first, second], 2)["series"][0]["points"]
+        self.assertEqual([point["values"]["faithfulness"] for point in points], [0.75, 0.75])
+        self.assertEqual([point["samples"]["faithfulness"] for point in points], [2, 2])
+        self.assertNotEqual(
+            points[0]["coverage"]["faithfulness"], points[1]["coverage"]["faithfulness"]
+        )
+
+    def test_unverifiable_faithfulness_is_unmeasured(self):
+        for fault in ("missing_judge", "wrong_mean", "invalid_score", "duplicate_case"):
+            with self.subTest(fault=fault):
+                run = fixed_run()
+                run.comparison["candidate_execution"]["faithfulness_judge_sha256"] = "e" * 64
+                run.comparison["metrics"].append({"key": "semanticFaithfulness", "candidate": 0.75})
+                run.comparison["cases"][0]["candidate"]["semantic_faithfulness"] = 0.5
+                run.comparison["cases"][1]["candidate"]["semantic_faithfulness"] = 1.0
+                if fault == "missing_judge":
+                    del run.comparison["candidate_execution"]["faithfulness_judge_sha256"]
+                elif fault == "wrong_mean":
+                    run.comparison["metrics"][-1]["candidate"] = 0.9
+                elif fault == "invalid_score":
+                    run.comparison["cases"][0]["candidate"]["semantic_faithfulness"] = 2
+                else:
+                    run.comparison["cases"][1]["case_id"] = "H01"
+                point = dashboard_data([run], 1)["series"][0]["points"][0]
+                self.assertIsNone(point["values"]["faithfulness"])
+                self.assertIsNone(point["samples"]["faithfulness"])
+                self.assertIsNone(point["coverage"]["faithfulness"])
+
+    def test_faithfulness_comparison_requires_the_same_measured_cases(self):
+        first, second = fixed_run(), fixed_run()
+        for run in (first, second):
+            run.comparison["candidate_execution"]["faithfulness_judge_sha256"] = "e" * 64
+            run.comparison["metrics"].append({"key": "semanticFaithfulness", "candidate": 0.5})
+        first.comparison["cases"][0]["candidate"]["semantic_faithfulness"] = 0.5
+        second.comparison["cases"][1]["candidate"]["semantic_faithfulness"] = 0.5
+        points = dashboard_data([first, second], 2)["series"][0]["points"]
+        self.assertEqual([point["samples"]["faithfulness"] for point in points], [1, 1])
+        self.assertNotEqual(
+            points[0]["coverage"]["faithfulness"], points[1]["coverage"]["faithfulness"]
+        )
+
     def test_missing_provenance_or_model_mismatch_is_excluded(self):
         for mutate in (
             lambda run: run.execution_spec.clear(),

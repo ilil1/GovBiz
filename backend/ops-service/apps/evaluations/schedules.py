@@ -58,6 +58,11 @@ def require_enabled(dataset_id, *, locked_policy=None):
 
 
 def required_capacity(request):
+    if (
+        not isinstance(request.get("live_config"), dict)
+        or request["live_config"].get("faithfulness_enabled") is not True
+    ):
+        raise ScheduleBlocked("EXECUTION_PROFILE_CHANGED")
     if "prompt" in request["live_config"]:
         raise ScheduleBlocked("CUSTOM_PROMPT_SCHEDULE_UNSUPPORTED")
     validate_execution(

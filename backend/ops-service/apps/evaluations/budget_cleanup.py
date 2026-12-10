@@ -138,11 +138,27 @@ def cleanup_reservation(*, run_id, actor, reason, request_id, apply=False):
             plan = operation_plan(locked_run)
         except BudgetUnavailable:
             raise CleanupUnavailable("실행 작업 명세를 확인할 수 없습니다.") from None
+        faithfulness = locked_run.live_config.get("faithfulness_enabled") is True
+        sequences = {call.sequence for call in calls}
         if (
             (
                 locked_run.execution_spec.get("evaluation_scope")
                 != "source-chunks-retrieval-answer"
+                and not faithfulness
                 and [call.sequence for call in calls] != list(range(len(calls)))
+            )
+            or (
+                faithfulness
+                and (
+                    plan is None
+                    or (
+                        bool(calls)
+                        and any(
+                            index not in sequences and plan[index]["kind"] != "faithfulness"
+                            for index in range(min(calls[-1].sequence + 1, len(plan)))
+                        )
+                    )
+                )
             )
             or (plan is not None and len(plan) != locked.max_calls)
             or any(

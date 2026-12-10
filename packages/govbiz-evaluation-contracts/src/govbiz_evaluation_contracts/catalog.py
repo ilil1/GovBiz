@@ -111,7 +111,7 @@ def evaluation_scope(dataset_id):
     return get_dataset(dataset_id).get("evaluation_scope", "fixed-answer-context-only")
 
 
-def live_config(dataset_id, *, model=None, document_vectors=None):
+def live_config(dataset_id, *, model=None, document_vectors=None, faithfulness_enabled=False):
     models = allowed_models()
     model = models[0] if model is None else model
     if model not in models:
@@ -119,12 +119,15 @@ def live_config(dataset_id, *, model=None, document_vectors=None):
     dataset = get_dataset(dataset_id)
     if evaluation_scope(dataset_id) == RAG_SCOPE:
         raise ValueError("Retired evaluation scope")
+    if type(faithfulness_enabled) is not bool:
+        raise ValueError("근거 충실도 평가 설정을 확인하세요.")
     return {
         "model": model,
         "fixture_sha256": dataset["fixture_sha256"],
-        "max_model_calls": len(dataset["case_ids"]),
+        "max_model_calls": len(dataset["case_ids"]) * (4 if faithfulness_enabled else 1),
         "max_output_tokens": 2000,
         "max_input_tokens": MAX_INPUT_TOKENS,
+        **({"faithfulness_enabled": True, "faithfulness_version": "4.3.7"} if faithfulness_enabled else {}),
     }
 
 
@@ -148,6 +151,7 @@ def validate_execution(
                 dataset_id,
                 model=config.get("model"),
                 document_vectors=config.get("document_vectors") if pinned_vectors else None,
+                faithfulness_enabled=config.get("faithfulness_enabled", False),
             )
             or type(config.get("max_model_calls")) is not int
             or type(config.get("max_output_tokens")) is not int
@@ -242,7 +246,9 @@ def public_datasets(*, managed_items=(), include_builtins=True):
     result = []
     for item in [*(DATASETS.values() if include_builtins else ()), *managed_items]:
         release = read_release(item["id"])
-        config = live_config(item["id"])
+        # New paid evaluations always include the approved faithfulness judge.
+        # Keep the internal default unchanged so pinned historical executions remain readable.
+        config = live_config(item["id"], faithfulness_enabled=True)
         options = [{**config, "model": model} for model in allowed_models()] if config else []
         result.append(
             {
@@ -258,6 +264,16 @@ def public_datasets(*, managed_items=(), include_builtins=True):
                         "execution_profile": digest(profile(release, item["id"], "live", option)),
                     }
                     for option in options
+                ],
+                "faithfulness_options": [
+                    {
+                        "live_config": option,
+                        "execution_profile": digest(profile(release, item["id"], "live", option)),
+                    }
+                    for option in (
+                        live_config(item["id"], model=model, faithfulness_enabled=True)
+                        for model in allowed_models()
+                    )
                 ],
                 "execution_profiles": {
                     mode: (

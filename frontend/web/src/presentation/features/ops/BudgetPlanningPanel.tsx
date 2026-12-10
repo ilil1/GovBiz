@@ -50,7 +50,7 @@ export function BudgetPlanningPanel({ summary, revision, onApply, onContinueManu
     const controller = new AbortController(); active.current = controller
     setChecking(true); setResult(null); onResultChange(null); setError('')
     try {
-      const response = await getLiveReadiness(dataset.id, option.execution_profile, controller.signal, model)
+      const response = await getLiveReadiness(dataset.id, option.execution_profile, controller.signal, model, undefined, option.live_config.faithfulness_enabled === true)
       if (!controller.signal.aborted) {
         const required = { calls: response.required.calls * runs, input_tokens: response.required.input_tokens * runs, output_tokens: response.required.output_tokens * runs }
         if (![required.calls, required.input_tokens, required.output_tokens].every((value) => Number.isSafeInteger(value) && value >= 0)) {
@@ -107,7 +107,7 @@ export function BudgetPlanningPanel({ summary, revision, onApply, onContinueManu
         </>}
       </>}
       {result && <div className="grid gap-4 rounded-xl bg-surface-muted p-4" aria-live="polite">
-        <div><p className="font-semibold text-ink">{result.incremental_tokens ? '이번 평가의 최대 가능량' : '이번 평가에 필요한 최대 양'}</p><p className="mt-1 text-xs text-ink-muted">선택한 자료로 평가를 {runs.toLocaleString('ko-KR')}회 실행할 때 계획상 사용할 수 있는 최대량입니다.</p></div>
+        <div><p className="font-semibold text-ink">{result.incremental_tokens ? '이번 평가의 최대 가능량' : '이번 평가에 필요한 최대 양'}</p><p className="mt-1 text-xs text-ink-muted">선택한 자료로 평가를 {runs.toLocaleString('ko-KR')}회 실행할 때 계획상 사용할 수 있는 최대량입니다.{option?.live_config.faithfulness_enabled && ' 질문마다 답변 생성 1회와 근거 충실도 판정 최대 3회가 포함됩니다.'}</p></div>
         <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">{([
           ['AI 요청 횟수', `${result.required.calls.toLocaleString('ko-KR')}회`],
           ['AI에 보내는 내용', `${result.required.input_tokens.toLocaleString('ko-KR')}토큰`],

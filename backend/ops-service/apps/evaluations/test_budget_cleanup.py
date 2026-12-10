@@ -354,3 +354,122 @@ class BudgetCleanupTests(TransactionTestCase):
         self.assertEqual(self.amounts(), (1, 50 if settled else 2000))
         audit = EvaluationBudgetCleanup.objects.get()
         self.assertEqual(audit.after["unknown_calls"], 0 if settled else 1)
+
+
+@override_settings(
+    LLMOPS_LIVE_ENABLED=True,
+    LLMOPS_BUDGET_TOKEN=TOKEN,
+    LLMOPS_INCREMENTAL_BUDGET_ENABLED=True,
+)
+class FaithfulnessBudgetCleanupTests(TransactionTestCase):
+    def setUp(self):
+        from govbiz_evaluation_contracts.execution_spec import profile
+
+        user = get_user_model().objects.create_user("faithfulness-cleanup-operator")
+        self.budget = EvaluationBudget.objects.create(
+            call_limit=8, input_token_limit=8 * 32768, output_token_limit=8 * 2000
+        )
+        config = {
+            "model": "test-only",
+            "max_model_calls": 8,
+            "max_input_tokens": 32768,
+            "max_output_tokens": 2000,
+            "faithfulness_enabled": True,
+            "faithfulness_version": "4.3.7",
+        }
+        release = {
+            "datasets": {"data": {"case_ids": ["one", "two"]}},
+            "evaluation": {"scope": "fixed-answer-context-only"},
+            "generation": {},
+            "quality_policy": {},
+            "pipeline": {},
+        }
+        spec = profile(release, "data", "live", config)
+        self.run = EvaluationRun.objects.create(
+            requested_by=user,
+            dataset_id="cleanup-fixture",
+            execution_mode="live",
+            status="RUNNING",
+            prefect_flow_run_id=uuid4(),
+            execution_spec=spec,
+            execution_spec_sha256=digest(spec),
+            live_config=config,
+        )
+        with transaction.atomic():
+            reserve(self.run)
+        self.worker = uuid4()
+        self.request = {
+            "run_id": self.run.pk,
+            "actor": "operator",
+            "reason": "test cleanup after worker failure",
+            "request_id": uuid4(),
+            "apply": True,
+        }
+        remote = terminal(self.run)
+        self.read = patch("apps.evaluations.prefect_client.read_run", return_value=remote)
+        self.read.start()
+        self.addCleanup(self.read.stop)
+        self.action("claim")
+
+    def action(self, name, **kwargs):
+        return worker_action(
+            self.run.pk,
+            self.worker,
+            self.run.prefect_flow_run_id,
+            self.run.execution_spec_sha256,
+            name,
+            **kwargs,
+        )
+
+    def authorize(self, sequence, *, settle=True):
+        operation = self.run.execution_spec["model_operations"][sequence]
+        self.action(
+            "authorize",
+            sequence=sequence,
+            model="test-only",
+            max_output_tokens=2000,
+            input_token_count=100,
+            operation_id=operation["id"],
+        )
+        if settle:
+            self.action("settle", sequence=sequence, usage=USAGE, operation_id=operation["id"])
+
+    def setup_skipped_verdict(self):
+        for sequence in (0, 1, 2, 3):
+            self.authorize(sequence)
+        self.authorize(5, settle=False)
+
+    def test_skipped_judge_stage_is_allowed_but_unknown_usage_is_preserved(self):
+        self.setup_skipped_verdict()
+        result = cleanup_reservation(**self.request)
+        self.assertTrue(result["applied"])
+        self.assertEqual(result["after"]["unknown_calls"], 1)
+        self.assertEqual(result["after"]["unknown_output_tokens"], 2000)
+        self.budget.refresh_from_db()
+        self.assertEqual(self.budget.allocated_calls, 5)
+        self.assertEqual(self.budget.allocated_input_tokens, 4 * 100 + 32768)
+        self.assertEqual(self.budget.allocated_output_tokens, 4 * 50 + 2000)
+
+    def test_missing_answer_is_not_released_even_if_global_ledger_matches(self):
+        self.setup_skipped_verdict()
+        self.run.budget_reservation.calls.filter(sequence=0).delete()
+        self.budget.refresh_from_db()
+        self.budget.allocated_input_tokens -= USAGE["input_tokens"]
+        self.budget.allocated_output_tokens -= USAGE["output_tokens"]
+        self.budget.save()
+        with self.assertRaises(CleanupUnavailable):
+            cleanup_reservation(**self.request)
+        self.assertFalse(EvaluationBudgetCleanup.objects.exists())
+        self.run.budget_reservation.refresh_from_db()
+        self.assertIsNone(self.run.budget_reservation.closed_at)
+
+    def test_unapproved_operation_id_cannot_be_cleaned_up(self):
+        self.setup_skipped_verdict()
+        self.run.budget_reservation.calls.filter(sequence=5).update(
+            operation_id="faithfulness:other:truths"
+        )
+        with self.assertRaises(CleanupUnavailable):
+            cleanup_reservation(**self.request)
+        self.assertFalse(EvaluationBudgetCleanup.objects.exists())
+        self.run.budget_reservation.refresh_from_db()
+        self.assertIsNone(self.run.budget_reservation.closed_at)

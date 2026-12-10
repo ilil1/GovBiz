@@ -143,6 +143,173 @@ class UsageReceiptTests(SimpleTestCase):
             read_receipt(self.run_id, 0)
 
 
+@override_settings(
+    LLMOPS_LIVE_ENABLED=True,
+    LLMOPS_BUDGET_TOKEN=TOKEN,
+    LLMOPS_INCREMENTAL_BUDGET_ENABLED=False,
+)
+class FaithfulnessUsageCorrectionTests(TransactionTestCase):
+    def setUp(self):
+        from govbiz_evaluation_contracts.execution_spec import profile
+
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        override = override_settings(LLMOPS_RESULTS_DIR=root, LLMOPS_ARTIFACT_URL="")
+        override.enable()
+        self.addCleanup(override.disable)
+        user = get_user_model().objects.create_user("faithfulness-correction-operator")
+        self.budget = EvaluationBudget.objects.create(
+            call_limit=8, input_token_limit=8 * 32768, output_token_limit=8 * 2000
+        )
+        config = {
+            "model": "test-only",
+            "max_model_calls": 8,
+            "max_input_tokens": 32768,
+            "max_output_tokens": 2000,
+            "faithfulness_enabled": True,
+            "faithfulness_version": "4.3.7",
+        }
+        release = {
+            "datasets": {"data": {"case_ids": ["one", "two"]}},
+            "evaluation": {"scope": "fixed-answer-context-only"},
+            "generation": {},
+            "quality_policy": {},
+            "pipeline": {},
+        }
+        spec = profile(release, "data", "live", config)
+        self.run = EvaluationRun.objects.create(
+            requested_by=user,
+            dataset_id="faithfulness-fixture",
+            execution_mode="live",
+            status="RUNNING",
+            prefect_flow_run_id=uuid4(),
+            execution_spec=spec,
+            execution_spec_sha256=digest(spec),
+            live_config=config,
+        )
+        self.worker = uuid4()
+        with transaction.atomic():
+            reserve(self.run)
+        self.action("claim")
+        plan = spec["model_operations"]
+        for sequence in (0, 1, 2, 3, 5):
+            self.action(
+                "authorize",
+                sequence=sequence,
+                model=config["model"],
+                operation_id=plan[sequence]["id"],
+                input_token_count=100,
+                max_output_tokens=2000,
+            )
+            if sequence != 5:
+                self.action(
+                    "settle", sequence=sequence, usage=USAGE, operation_id=plan[sequence]["id"]
+                )
+        directory = root / str(self.run.pk) / "capture"
+        directory.mkdir(parents=True)
+        with patch.dict(os.environ, {"LLMOPS_BUDGET_TOKEN": TOKEN}):
+            runner = _runner.BudgetClient(
+                str(self.run.pk), str(self.run.prefect_flow_run_id), self.run.execution_spec_sha256
+            )
+        runner.identity["worker_id"] = str(self.worker)
+        runner.record_usage_receipt(
+            directory,
+            5,
+            config["model"],
+            2000,
+            200,
+            {"id": "resp_faithfulness", "status": "completed", "usage": USAGE},
+        )
+        self.path = directory / "usage-5.json"
+        self.action("close")
+        self.request = {
+            "run_id": self.run.pk,
+            "sequence": 5,
+            "actor": "operator",
+            "reason": "usage review",
+            "request_id": uuid4(),
+            "evidence_sha256": hashlib.sha256(self.path.read_bytes()).hexdigest(),
+            "apply": True,
+        }
+
+    def action(self, action, **kwargs):
+        return worker_action(
+            self.run.pk,
+            self.worker,
+            self.run.prefect_flow_run_id,
+            self.run.execution_spec_sha256,
+            action,
+            **kwargs,
+        )
+
+    def test_signed_judge_receipt_can_reconcile_after_skipped_verdict(self):
+        result = correct_usage(**self.request)
+        self.assertTrue(result["applied"])
+        self.assertEqual(
+            EvaluationUsageCorrection.objects.get().input_tokens, USAGE["input_tokens"]
+        )
+
+    def test_missing_answer_or_wrong_operation_still_rejects_reconciliation(self):
+        calls = self.run.budget_reservation.calls
+        original = calls.get(sequence=0)
+        original.delete()
+        with self.assertRaises(CorrectionUnavailable):
+            correct_usage(**self.request)
+
+    def test_tampered_usage_and_unapproved_operation_are_rejected(self):
+        payload = json.loads(self.path.read_bytes())["payload"]
+        payload["usage"] = {"input_tokens": 32769, "output_tokens": 1, "total_tokens": 32770}
+        raw = signed(payload)
+        self.path.write_bytes(raw)
+        self.request["evidence_sha256"] = hashlib.sha256(raw).hexdigest()
+        with self.assertRaises(CorrectionUnavailable):
+            correct_usage(**self.request)
+
+    def test_unapproved_operation_is_rejected(self):
+        self.run.budget_reservation.calls.filter(sequence=5).update(
+            operation_id="faithfulness:other:truths"
+        )
+        with self.assertRaises(CorrectionUnavailable):
+            correct_usage(**self.request)
+
+    def test_embedding_receipt_cannot_be_applied_to_judge_call(self):
+        original = json.loads(self.path.read_bytes())["payload"]
+        payload = {
+            **{
+                key: original[key]
+                for key in (
+                    "run_id",
+                    "worker_id",
+                    "flow_id",
+                    "spec_hash",
+                    "sequence",
+                    "observed_at",
+                )
+            },
+            "version": 2,
+            "source": "WORKER_EMBEDDING_RESPONSE",
+            "operation_id": "document_embedding:other",
+            "operation_kind": "document_embedding",
+            "dimensions": 1536,
+            "input_sha256": "a" * 64,
+            "model": "text-embedding-3-small",
+            "max_input_tokens": 32768,
+            "max_output_tokens": 0,
+            "provider_request_id": "req_fixture",
+            "usage": {"input_tokens": 100, "output_tokens": 0, "total_tokens": 100},
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        signature = hmac.new(
+            TOKEN.encode(), b"govbiz-budget-usage-v2\n" + canonical, hashlib.sha256
+        ).hexdigest()
+        raw = json.dumps({"payload": payload, "signature": signature}).encode()
+        self.path.write_bytes(raw)
+        self.request["evidence_sha256"] = hashlib.sha256(raw).hexdigest()
+        with self.assertRaises(CorrectionUnavailable):
+            correct_usage(**self.request)
+
+
 @override_settings(LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN)
 class UsageCorrectionTests(ArtifactServerMixin, TransactionTestCase):
     def setUp(self):

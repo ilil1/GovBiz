@@ -17,28 +17,29 @@
     "code_sha256": "5130f61b4f41a0eb32b261f6fee65779b0166992c9d5f26d60959b0d63724e30"
   },
   "evaluation": {
-    "sha256": "0a83f5828527df6bda8d563692c658d7641f9389e144e205274b392e680450d9",
+    "sha256": "8f0dc08abeb76b7dd24e44594750d5379ba9364887dec8ad90e4b27aa00fb3dd",
     "files": {
-      "evaluation/support-program-evidence/evaluate.py": "552e11a2d5376de1dae848ea45e2fae815c1e9f7d846bb54a2f3be8e93756d44",
+      "evaluation/support-program-evidence/evaluate.py": "3eeeb7de2dba7320d0f667bb3f8f1f666d8901afdbf59950e271a81eb5cd5b23",
       "evaluation/support-program-evidence/official_snapshot.py": "e3163fc4b2c56c36c3a765944b6a68958d6d54d2828980eaa252323a93d152e8",
       "evaluation/support-program-evidence/verify_flow.py": "a83ac932772386f206c4e89aeea84d96e701a454919ade9bb44704bd37621eed",
-      "evaluation/support-program-evidence/reporting.py": "f5f0a3e8f3099ebca2999c021057b27e518e9205f648b8f4dc5022caec0d9c64",
+      "evaluation/support-program-evidence/reporting.py": "2d983fec928d3bc2930b15354a1a83b69bc998b50107a2d1045decac86f48521",
+      "evaluation/support-program-evidence/faithfulness.py": "705f2bf4839904b3214986290e48d929e3dd2e24c84503a4a98fa17e83580a02",
       "backend/ops-service/apps/evaluations/managed_materials.py": "c037ffae6d10c146d3a4bf7dea188bd4f32d913d3c6e3e0527c67173af7f90da",
       "backend/ai-service/app/support_program_evidence/models.py": "2568ff804849b47fd1529d3301569ff9dd6ac4907f09630207437c3617269d15",
       "backend/ai-service/app/support_program_identity.py": "aa706697f294fd4846263e73cd281c4a9d660a7939feb7e2e4e3d60fd5393fb1",
       "packages/govbiz-ai-runtime/pyproject.toml": "12ac220a2a1147ff5510d1dae6d1e55e62b9ce165c1d6e5b9c1c349e11b52a50",
       "packages/govbiz-evaluation-contracts/pyproject.toml": "983fd8e5e6a96dc0035e651965781be7daabf3d94d4c72051c402ecdfa799a3b",
-      "evaluation/pyproject.toml": "1f47b3488ae7a25681c5d37442c2e114855d527968403da24134fa7b43c55045",
+      "evaluation/pyproject.toml": "9291f45739526a495bf4ed15e202fa94e6b28641a5c2e382d55e8e7b69e0e0da",
       "pipelines/pyproject.toml": "cc19bbbf9700535de13cfd2c1aec06a114ae843ef11baecfb7b9c7a6e8fe73c8",
-      "pipelines/uv.lock": "258cb8a4a78613709d98fb366bfd62292a42e965fe5f151699d0653eae8d1da7"
+      "pipelines/uv.lock": "eedc11eb4f48bc306e857d19e3cda99eb23348a75f6692ce2e617fbd4ddf0484"
     },
-    "version": "0a83f5828527df6bda8d563692c658d7641f9389e144e205274b392e680450d9",
+    "version": "8f0dc08abeb76b7dd24e44594750d5379ba9364887dec8ad90e4b27aa00fb3dd",
     "scope": "fixed-answer-context-only"
   },
   "generation": {
-    "sha256": "1fa9ec5d5a6cfd613284eb091574626944b2f3bbeb1c684bc76cdc6dfa0dff18",
+    "sha256": "e7fffd3751526c9f9d19cabf7ab4cbd4687e39b4159c7f661eb0702e131a88da",
     "files": {
-      "evaluation/support-program-evidence/evaluate.py": "552e11a2d5376de1dae848ea45e2fae815c1e9f7d846bb54a2f3be8e93756d44",
+      "evaluation/support-program-evidence/evaluate.py": "3eeeb7de2dba7320d0f667bb3f8f1f666d8901afdbf59950e271a81eb5cd5b23",
       "evaluation/support-program-evidence/official_snapshot.py": "e3163fc4b2c56c36c3a765944b6a68958d6d54d2828980eaa252323a93d152e8",
       "evaluation/support-program-evidence/verify_flow.py": "a83ac932772386f206c4e89aeea84d96e701a454919ade9bb44704bd37621eed",
       "backend/ai-service/app/config.py": "7fc38debcdfb14249e64a195373072d14fc124406f0753d421118f197b16918d",
@@ -52,9 +53,9 @@
       "backend/ai-service/app/support_program_identity.py": "aa706697f294fd4846263e73cd281c4a9d660a7939feb7e2e4e3d60fd5393fb1",
       "packages/govbiz-ai-runtime/pyproject.toml": "12ac220a2a1147ff5510d1dae6d1e55e62b9ce165c1d6e5b9c1c349e11b52a50",
       "packages/govbiz-evaluation-contracts/pyproject.toml": "983fd8e5e6a96dc0035e651965781be7daabf3d94d4c72051c402ecdfa799a3b",
-      "evaluation/pyproject.toml": "1f47b3488ae7a25681c5d37442c2e114855d527968403da24134fa7b43c55045",
+      "evaluation/pyproject.toml": "9291f45739526a495bf4ed15e202fa94e6b28641a5c2e382d55e8e7b69e0e0da",
       "pipelines/pyproject.toml": "cc19bbbf9700535de13cfd2c1aec06a114ae843ef11baecfb7b9c7a6e8fe73c8",
-      "pipelines/uv.lock": "258cb8a4a78613709d98fb366bfd62292a42e965fe5f151699d0653eae8d1da7"
+      "pipelines/uv.lock": "eedc11eb4f48bc306e857d19e3cda99eb23348a75f6692ce2e617fbd4ddf0484"
     },
     "prompt_sha256": "d1da6572a30b3e63a65d5820e07f29088276cd6eae23db55661349d388c0b626",
     "settings": {
@@ -71,10 +72,10 @@
     }
   },
   "pipeline": {
-    "sha256": "88a2caa7b9dc7986d274ae66d8bb4ce69d8f543a8bf09ecb78c55e7d41af6c76",
+    "sha256": "1c2f52eb09b16690350887852b3a232cab969ea03d2fecef5f7004bb7feca30d",
     "files": {
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/__init__.py": "dd97af2e88cbf83f4ea93a98e27b6146c1b08345a7d72f76d561b376752034f3",
-      "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py": "a38c86ece2be61d76194fadaadc9be0efb7e79cfbb8215b3cbc11270f79efb99",
+      "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py": "03e2c42f5f914f67cfee7428ae56aa408bbbe41a498ffba5f9f274f426e01d93",
       "packages/govbiz-ai-runtime/src/govbiz_ai_runtime/__init__.py": "5566df464695de0d865ee70e980b3b79a0655f1ab163735388c47508a9153f7c",
       "evaluation/support-program-evidence/__init__.py": "334926ca6b72479f8b18672ac2901d3597d1f212a9747601ba7a49e9c9c01311",
       "evaluation/support-program-evidence/evaluators/__init__.py": "0c2790b31ea45cbe851238b33e0607f52228198436764827294b042bf13d2dc0",
@@ -86,14 +87,15 @@
       "pipelines/serve.py": "f31b1ae8a69d23040957e1a65edc5ea3e9d17ababe7111b0784eff32f05923b7",
       "pipelines/flows/__init__.py": "bff63a8415289c8a8018f3a30da2d1bbc8b17dca465c71a0e5ec16e2a5a658a5",
       "pipelines/evaluation/__init__.py": "0352a71bf22699193053146bca08e0848d01d12146adf268aed383f4be565d94",
-      "pipelines/evaluation/flows.py": "5e90f0a5ff756c24201d349af5ecf5cdcab8bc3aa1c10b143766759a5c69d798",
+      "pipelines/evaluation/flows.py": "36ce4fac33f5b3b1e8a5a84b4feb353fafd6ff67c87987888baadaab42be7706",
       "pipelines/evaluation/capture.py": "28dd59c247710d19aaa5ca60ed7132ee23094b92a9fd455f17ebd5ce95ca8288",
       "pipelines/evaluation/tasks.py": "036db2801ecfca7c5998cb21bc0cfe02ecbf3f159982cd209118db3f29bee648",
       "pipelines/evaluation/clients.py": "dbba546257f20d49e5ed1ad6817e48c8575c297205ed10c2967c4c1a1b75fd1e",
       "evaluation/support-program-evidence/budget_client.py": "5fb2ba03088467201693f94ec2c2b074ab15998f4e2ea6724c0c67cdef6613f9",
-      "backend/ops-service/apps/evaluations/catalog.py": "cdefae3ef85772e6e852a7eafe3361051aa53282596e4c237a6fd992d9c58352",
-      "backend/ops-service/apps/evaluations/recovery_inputs.py": "357504152690138348422fa1c74390ff78944dda7c3a1eae745ac10ccb9ff446",
-      "backend/ops-service/apps/evaluations/execution_spec.py": "a44c1331980fa69275dcfbb5e1f38c74e58102801e4992a7e12385763d5de9be",
+      "evaluation/support-program-evidence/faithfulness.py": "705f2bf4839904b3214986290e48d929e3dd2e24c84503a4a98fa17e83580a02",
+      "backend/ops-service/apps/evaluations/catalog.py": "630f22c8afaa3af8deb233ce7de782ec44cac130827f8df39b851604d25d218e",
+      "backend/ops-service/apps/evaluations/recovery_inputs.py": "61c53a366bfa1e69a6a44971a2ec31954d8782cc8afaa262d3b7b4f9716f9afe",
+      "backend/ops-service/apps/evaluations/execution_spec.py": "883d9d6c3082276d394f1b583cc60e02fc5a2b31ea3ebc00332148f5612cdb38",
       "backend/ops-service/apps/evaluations/quality_policy.py": "5130f61b4f41a0eb32b261f6fee65779b0166992c9d5f26d60959b0d63724e30",
       "backend/ops-service/apps/evaluations/vector_cache.py": "d0a08e7922f4dcd47c19165a21bd700c9aa9128a24ddffc2b387b50078c15bb3",
       "backend/ops-service/apps/evaluations/artifact_files.py": "162563647e602cdc9584af79bb9f09dcbb0d73825b66d4e505452ee23a84db23",

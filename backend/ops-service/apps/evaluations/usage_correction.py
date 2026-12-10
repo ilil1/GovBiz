@@ -234,10 +234,26 @@ def correct_usage(
             plan = operation_plan(run)
         except BudgetUnavailable:
             raise CorrectionUnavailable("실행 작업 명세를 확인할 수 없습니다.") from None
+        faithfulness = run.live_config.get("faithfulness_enabled") is True
+        sequences = {call.sequence for call in calls}
         if (
             (
                 run.execution_spec.get("evaluation_scope") != "source-chunks-retrieval-answer"
+                and not faithfulness
                 and [call.sequence for call in calls] != list(range(len(calls)))
+            )
+            or (
+                faithfulness
+                and (
+                    plan is None
+                    or (
+                        bool(calls)
+                        and any(
+                            index not in sequences and plan[index]["kind"] != "faithfulness"
+                            for index in range(min(calls[-1].sequence + 1, len(plan)))
+                        )
+                    )
+                )
             )
             or (plan is not None and len(plan) != reservation.max_calls)
             or len(calls) > reservation.max_calls
@@ -256,12 +272,12 @@ def correct_usage(
             if (
                 evidence["max_output_tokens"] != output_cap
                 or evidence["model"] != run.live_config.get("model")
-                or (item is not None and item["kind"] != "answer")
+                or (item is not None and item["kind"] not in {"answer", "faithfulness"})
             ):
                 raise CorrectionUnavailable("답변 생성 응답의 승인 상한과 증거가 일치해야 합니다.")
         elif (
             item is None
-            or item["kind"] == "answer"
+            or item["kind"] not in {"document_embedding", "query_embedding"}
             or evidence["operation_id"] != call.operation_id
             or evidence["operation_kind"] != item["kind"]
             or evidence["model"] != item["model"]

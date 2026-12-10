@@ -75,6 +75,33 @@ describe('평가 보고서 해설', () => {
     expect(screen.queryByRole('link', { name: /원본 차트/ })).toBeNull()
   })
 
+  it('근거 충실도가 측정된 경우에만 AI 판정임을 안내하고 미측정 비교 대상을 구분한다', async () => {
+    const measured = { ...fixed, metrics: fixed.metrics.map((metric) => metric.key === 'semanticFaithfulness'
+      ? { ...metric, candidate: 0.75, reference: null, delta: null } : metric),
+    cases: fixed.cases.map((item) => ({ ...item, candidate: { ...item.candidate, semantic_faithfulness: 0.75, semantic_faithfulness_reasons: ['기간에 대한 근거가 확인되지 않았습니다.'] } })) }
+    vi.mocked(getEvaluation).mockResolvedValue(run(measured))
+    mount()
+    const card = within(await screen.findByRole('article', { name: '답변의 근거 충실도' }))
+    expect(card.getByText('75%')).toBeTruthy()
+    expect(card.getByText('미측정')).toBeTruthy()
+    fireEvent.click(card.getByRole('button', { name: '답변의 근거 충실도 도움말' }))
+    expect(screen.getByText(/AI 평가자가 제공된 공고 내용과 답변/)).toBeTruthy()
+    expect(screen.getByText(/사람이 답변과 근거를 검토해야 합니다/)).toBeTruthy()
+    fireEvent.click(screen.getByText(question))
+    expect(screen.getByText('기간에 대한 근거가 확인되지 않았습니다.')).toBeTruthy()
+  })
+
+  it('충실도 측정 조건이 다른 두 결과를 직접 비교하지 않도록 안내한다', async () => {
+    const measured = { ...fixed, metrics: fixed.metrics.map((metric) => metric.key === 'semanticFaithfulness'
+      ? { ...metric, candidate: 0.75, reference: 0.5, delta: null } : metric) }
+    vi.mocked(getEvaluation).mockResolvedValue(run(measured))
+    mount()
+    const card = within(await screen.findByRole('article', { name: '답변의 근거 충실도' }))
+    expect(card.getByText('75%')).toBeTruthy()
+    expect(card.getByText('50%')).toBeTruthy()
+    expect(card.getByText(/측정 사례 또는 AI 판정 설정이 달라/)).toBeTruthy()
+  })
+
   it('고정 근거의 실패·누락은 점수 0으로 간주하지 않는다', async () => {
     const cases = fixed.schema_version === 2 ? fixed.cases : []
     const legacy = { ...fixed, case_ids: ['H01', 'H02'], cases: [cases[0], {
@@ -107,7 +134,7 @@ describe('평가 보고서 해설', () => {
     const summary = screen.getByRole('region', { name: '지표 해설' })
     expect(within(summary).queryByRole('article', { name: '실행 실패율' })).toBeNull()
     expect(within(summary).queryByRole('article', { name: '응답 누락률' })).toBeNull()
-    expect(within(summary).queryByRole('article', { name: '의미 충실도' })).toBeNull()
+    expect(within(summary).queryByRole('article', { name: '답변의 근거 충실도' })).toBeNull()
   })
 
   it('자료 조회 실패를 지표와 구분하고 다시 조회할 수 있다', async () => {

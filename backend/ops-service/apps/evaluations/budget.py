@@ -32,6 +32,7 @@ def operation_plan(run):
     if not isinstance(config, dict) or not isinstance(dataset, dict):
         raise BudgetUnavailable
     cases = dataset.get("case_ids")
+    faithfulness = config.get("faithfulness_enabled", False)
     if (
         spec.get("evaluation_scope") != "fixed-answer-context-only"
         or spec.get("execution_mode") != "live"
@@ -44,7 +45,10 @@ def operation_plan(run):
         )
         or len(set(cases)) != len(cases)
         or type(config.get("max_model_calls")) is not int
-        or config["max_model_calls"] != len(cases)
+        or type(faithfulness) is not bool
+        or (faithfulness and config.get("faithfulness_version") != "4.3.7")
+        or (not faithfulness and "faithfulness_version" in config)
+        or config["max_model_calls"] != len(cases) * (4 if faithfulness else 1)
         or type(config.get("max_output_tokens")) is not int
         or config["max_output_tokens"] <= 0
         or not isinstance(config.get("model"), str)
@@ -70,6 +74,21 @@ def operation_plan(run):
         }
         for case in cases
     ]
+    if faithfulness:
+        if "max_input_tokens" not in config:
+            raise BudgetUnavailable
+        expected.extend(
+            {
+                "id": f"faithfulness:{case}:{phase}",
+                "kind": "faithfulness",
+                "case_id": case,
+                "model": config["model"],
+                "max_input_tokens": config["max_input_tokens"],
+                "max_output_tokens": config["max_output_tokens"],
+            }
+            for case in cases
+            for phase in ("truths", "claims", "verdicts")
+        )
     if spec["model_operations"] != expected:
         raise BudgetUnavailable
     return expected
@@ -366,6 +385,7 @@ def worker_action(
             or (previous is not None and sequence <= previous.sequence)
             or (
                 run.execution_spec.get("evaluation_scope") != "source-chunks-retrieval-answer"
+                and not run.live_config.get("faithfulness_enabled", False)
                 and sequence != reservation.calls.count()
             )
             or sequence >= reservation.max_calls
@@ -377,7 +397,7 @@ def worker_action(
             item["kind"] == "answer"
             for item in plan[(previous.sequence + 1 if previous else 0) : sequence]
         ):
-            raise BudgetUnavailable  # 캐시 적중으로 건너뛸 수 있는 작업은 임베딩뿐이다.
+            raise BudgetUnavailable  # 응답 생성은 건너뛸 수 없다.
         if operation_id != (plan[sequence]["id"] if plan is not None else None):
             raise BudgetUnavailable
         item = plan[sequence] if plan is not None else None
@@ -393,7 +413,7 @@ def worker_action(
             or (budget.input_token_limit is not None and input_cap is None)
         ):
             raise BudgetUnavailable
-        if item and item["kind"] != "answer":
+        if item and item["kind"] in {"document_embedding", "query_embedding"}:
             if (
                 input_sha256 != item["input_sha256"]
                 or type(dimensions) is not int

@@ -121,8 +121,11 @@ export function OpsApp() {
 }
 
 type EvaluationDraft = { mode: 'replay' | 'live'; dataset: string; reference: string; candidate: string; model: string; promptId: string }
-const liveOptions = (dataset: EvaluationCatalog['datasets'][number] | undefined) => dataset?.live_options
-  ?? (dataset?.live_config && dataset.execution_profiles.live ? [{ live_config: dataset.live_config, execution_profile: dataset.execution_profiles.live }] : [])
+const supportsMandatoryFaithfulness = (config: NonNullable<EvaluationCatalog['datasets'][number]['live_config']>, caseCount: number) =>
+  config.faithfulness_enabled === true && config.faithfulness_version === '4.3.7' && config.max_model_calls === caseCount * 4
+const liveOptions = (dataset: EvaluationCatalog['datasets'][number] | undefined) => (dataset?.live_options
+  ?? (dataset?.live_config && dataset.execution_profiles.live ? [{ live_config: dataset.live_config, execution_profile: dataset.execution_profiles.live }] : []))
+  .filter((option) => supportsMandatoryFaithfulness(option.live_config, dataset?.case_ids.length ?? 0))
 const opsPageGroups = [
   { id: 'production', label: '운영', pages: [
     { path: '/ops/usage', label: '실사용 모니터링', description: '요청·모델·비용의 전체 현황' },
@@ -381,7 +384,9 @@ function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onE
   const [promptRetry, setPromptRetry] = useState(0)
   const promptKey = JSON.stringify([dataset, model, promptId])
   const customPrompt = mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && !!promptId
-  const activeOption = customPrompt ? (promptProfile?.key === promptKey ? promptProfile.value : undefined) : selectedOption
+  const activeOption = customPrompt ? (promptProfile?.key === promptKey && selectedOption
+    && supportsMandatoryFaithfulness(promptProfile.value.live_config, selected?.case_ids.length ?? 0)
+    ? promptProfile.value : undefined) : selectedOption
   const liveConfig = pending?.live_config ?? activeOption?.live_config
   const liveProfile = activeOption?.execution_profile
   const promptExpiry = useRef(onExpired); promptExpiry.current = onExpired
@@ -389,15 +394,20 @@ function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onE
     if (!customPrompt || !dataset || !model || pending) return
     const controller = new AbortController()
     setPromptError('')
-    getPromptProfile(dataset, model, promptId, controller.signal).then((value) => {
-      if (!controller.signal.aborted) setPromptProfile({ key: promptKey, value })
+    getPromptProfile(dataset, model, promptId, controller.signal, true).then((value) => {
+      if (controller.signal.aborted) return
+      if (!supportsMandatoryFaithfulness(value.live_config, selected?.case_ids.length ?? 0)) {
+        setPromptError('근거 충실도 평가가 포함된 실행 설정이 필요합니다. 서버 설정을 확인해 주세요.')
+        return
+      }
+      setPromptProfile({ key: promptKey, value })
     }).catch((reason) => {
       if (controller.signal.aborted) return
       if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) promptExpiry.current()
       else setPromptError(message(reason))
     })
     return () => controller.abort()
-  }, [customPrompt, dataset, model, promptId, promptKey, promptRetry, pending])
+  }, [customPrompt, dataset, model, promptId, promptKey, promptRetry, pending, selected?.case_ids.length])
   const supported = selected?.evaluation_scope === 'fixed-answer-context-only'
   const canGenerate = supported && options.length > 0
   const [reference, setReference] = useState(restored.pending?.reference_capture_id ?? draft?.reference ?? '')
@@ -602,6 +612,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onE
             <dl className="mt-3 grid min-w-0 grid-cols-1 gap-2 [overflow-wrap:anywhere]">
               <div><dt className="text-ink-muted">평가 자료</dt><dd className="font-semibold break-words">{selected ? <>{selected.selection_guide?.title ?? selected.label} · 질문 {selected.case_ids.length}개</> : pending ? <>보관된 요청의 자료 · {pending.dataset_id} · 질문 수 확인 불가</> : '선택되지 않음'}</dd></div>
               <div><dt className="text-ink-muted">확인 방법</dt><dd className="font-semibold">{mode === 'live' ? `새 응답 생성 · ${liveConfig?.model ?? '모델 선택 필요'}` : '기존 답변 다시 확인 · 추가 AI 호출 없음'}</dd></div>
+              {mode === 'live' && <div><dt className="text-ink-muted">근거 충실도 평가</dt><dd className="font-semibold">{!liveConfig ? '설정 확인 중' : liveConfig.faithfulness_enabled ? '사용 · AI 추가 판정' : '사용 안 함'}</dd></div>}
               {mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && <div><dt className="text-ink-muted">프롬프트 버전</dt><dd className="font-semibold break-all">{liveConfig?.prompt ? `${liveConfig.prompt.name}${liveConfig.prompt.version ? ` · Langfuse v${liveConfig.prompt.version}` : ''} · ${liveConfig.prompt.sha256}` : '기본 프롬프트'}</dd></div>}
               <div><dt className="text-ink-muted">비교 기준 답변</dt><dd className="font-semibold">{(selected?.baseline?.id === reference ? selected.baseline.label : selected?.captures.find((item) => item.id === reference)?.label) ?? (pending ? `보관된 요청의 기준 · ${pending.reference_capture_id}` : '선택되지 않음')}</dd></div>
               {mode === 'replay' && <div><dt className="text-ink-muted">다시 확인할 답변</dt><dd className="font-semibold">{selected?.captures.find((item) => item.id === candidate)?.label ?? (pending ? `보관된 요청의 답변 · ${pending.candidate_capture_id}` : '선택되지 않음')}</dd></div>}
@@ -619,13 +630,13 @@ function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onE
               ] as const).map(([label, value]) => <div key={label} className="min-w-0 rounded-lg bg-white/80 p-3"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 break-words font-semibold tabular-nums">{value}</dd></div>)}</dl>
               <p className="mt-2 text-xs text-ink-muted">자동 재호출 없음</p>
             </div>
-            <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">전송 자료</h5><p className="mt-1 break-words">{selected.selection_guide?.title ?? selected.label} · 질문 {selected.case_ids.join(', ')}</p><p>등록된 공고 내용과 답변 작성 지침을 함께 전송합니다. 자료에 따라 실제 공고의 저장 본문 또는 가상 근거를 사용합니다.</p></div>
+            <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">전송 자료</h5><p className="mt-1 break-words">{selected.selection_guide?.title ?? selected.label} · 질문 {selected.case_ids.join(', ')}</p><p>등록된 공고 내용과 답변 작성 지침을 함께 전송합니다. 자료에 따라 실제 공고의 저장 본문 또는 가상 근거를 사용합니다.{liveConfig.faithfulness_enabled && ' 근거 충실도 평가를 위해 생성된 답변과 공고 내용도 AI 평가자에게 전송합니다.'}</p></div>
             <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">예산 확보와 정산</h5><p className="mt-1">{(pending ? pending.incremental_tokens ?? false : incrementalTokens) ? '각 호출 전에 입력·출력 상한을 확보하고 사용량 정산 후 차액을 반환합니다. 실행 중 한도가 부족하면 평가가 중단될 수 있으며 이미 사용한 양은 기록됩니다.' : '평가 접수 시 전체 호출과 입력·출력 최대량을 확보하며, 평가 종료 후 실제 사용량을 정산합니다.'}</p></div>
             <div className="border-t border-amber-200 pt-3"><h5 className="font-semibold">입력 토큰 확인</h5><p className="mt-1">각 답변 생성 전에 같은 입력과 응답 형식을 OpenAI 입력 토큰 계산 API로 전송합니다. 계산 실패 또는 입력 상한 초과 시 생성을 중단합니다.</p></div>
             {!liveEnabled && <p role="status" className="font-semibold">새 모델 평가가 비활성화되어 있습니다. 실행기의 API 키와 서버 설정을 준비해야 합니다.</p>}
             <label className="flex items-start gap-2 rounded-lg bg-white p-3 font-semibold"><input type="checkbox" className="mt-1 shrink-0" checked={approved} disabled={!liveEnabled || busy || policyMismatch || requestId.current !== null} onChange={(event) => setApproved(event.target.checked)} />위 자료의 OpenAI 전송과 최대 호출 예산, 토큰 확보 방식을 확인했습니다.</label>
           </section>}
-          {mode === 'live' && !pending && liveProfile && <div className="min-w-0 md:col-span-2"><LiveReadinessPanel key={`${dataset}:${model}:${liveProfile}`} datasetId={dataset} executionProfile={liveProfile} model={model} promptId={liveConfig?.prompt?.id} expectedIncremental={incrementalTokens} onPolicyMismatch={() => { setPolicyMismatch(true); setApproved(false) }} onExpired={onExpired} /></div>}
+          {mode === 'live' && !pending && liveProfile && <div className="min-w-0 md:col-span-2"><LiveReadinessPanel key={`${dataset}:${model}:${liveProfile}`} datasetId={dataset} executionProfile={liveProfile} model={model} promptId={liveConfig?.prompt?.id} faithfulnessEnabled expectedIncremental={incrementalTokens} onPolicyMismatch={() => { setPolicyMismatch(true); setApproved(false) }} onExpired={onExpired} /></div>}
           {!pending && (!reference || !candidate) && <p role="status" className="text-sm text-amber-800 md:col-span-2">비교할 저장 답변이 없습니다. 이전 단계에서 다른 평가 자료를 선택해 주세요.</p>}
           <div className="flex flex-wrap gap-3 md:col-span-2">
             {!pending && <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => setStep(2)}>이전: 답변 확인 방법</button>}
@@ -892,6 +903,7 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
             { label: '확인한 질문', value: `${run.summary.observedCaseCount ?? '—'} / ${run.summary.caseCount ?? '—'}개`, help: '평가할 질문 중 결과를 확인한 질문 수예요.' },
             { label: '답변 여부가 예상과 일치', value: run.summary.statusAccuracy == null ? '미측정' : `${Number((run.summary.statusAccuracy * 100).toFixed(2))}%`, help: <><ul className="list-disc space-y-2 pl-5"><li><strong>답변 가능</strong>으로 설정했고 AI도 답변했다면 일치</li><li><strong>공고에 답이 없어 보류</strong>하도록 설정했고 AI도 보류했다면 일치</li><li>예상과 다르게 답변하거나 보류했다면 불일치</li></ul><p className="mt-3">이 비율은 답변 내용의 정확도를 뜻하지 않아요.</p></> },
             { label: '필요한 근거 표시', value: run.summary.referenceCitationRecall == null ? '미측정' : `${Number((run.summary.referenceCitationRecall * 100).toFixed(2))}%`, help: '평가 자료에서 필요하다고 정한 근거를 답변에 표시한 비율이에요.' },
+            ...(run.summary.semanticFaithfulness == null ? [] : [{ label: '답변의 근거 충실도', value: `${Number((run.summary.semanticFaithfulness * 100).toFixed(2))}%`, help: 'AI 평가자가 제공된 공고 내용과 답변의 일치 정도를 판단한 점수예요. 자동 판정은 사실 정확성을 보장하지 않으므로 답변과 근거를 사람이 직접 검토해야 해요.' }]),
           ].map(({ label, value, help }) => <div className="min-w-0 rounded-xl bg-[#f3f7f5] p-4" key={label}><MonitoringHelp label={label} title={<p className="text-sm text-ink-muted">{label}</p>}><div>{help}</div></MonitoringHelp><strong className="mt-1 block text-2xl">{value}</strong></div>)}</div>
         </section>}
         {run.status === 'COMPLETED' && run.evaluation_scope === 'fixed-answer-context-only' && <EvaluationReviewPanel runId={run.id} onExpired={onExpired} onChanged={onReviewChanged} />}
@@ -931,12 +943,15 @@ function ComparisonResult({ comparison }: { comparison: Extract<NonNullable<Eval
       <p>비교한 질문: {comparison.case_ids.join(', ')} ({comparison.case_ids.length}개)</p>
     </MonitoringHelp>
     <ul aria-label="결과별 비교" className="grid min-w-0 list-none gap-3 p-0 sm:grid-cols-2">
-      {comparison.metrics.filter((metric) => !['failureRate', 'missingRate', 'semanticFaithfulness'].includes(metric.key)).map((metric) => <li key={metric.key} className="min-w-0 rounded-xl bg-surface-muted p-4">
+      {comparison.metrics.filter((metric) => !['failureRate', 'missingRate'].includes(metric.key)
+        && (metric.key !== 'semanticFaithfulness' || metric.candidate !== null || metric.reference !== null)).map((metric) => <li key={metric.key} className="min-w-0 rounded-xl bg-surface-muted p-4">
         <p className="font-semibold">{metricLabels[metric.key]}</p>
+        {metric.key === 'semanticFaithfulness' && <p className="mt-1 text-xs text-ink-muted">AI 평가자의 보조 판단이며 사람이 답변과 근거를 검토해야 합니다.</p>}
         <dl className="mt-3 grid min-w-0 grid-cols-3 gap-2 text-sm">{([
           ['기준', measurement(metric.reference)], ['이번 결과', measurement(metric.candidate)],
           ['차이', metric.delta === null ? '비교 불가' : `${metric.delta > 0 ? '+' : ''}${measurement(metric.delta)}`],
         ] as [string, string][]).map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 font-semibold [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>
+        {metric.key === 'semanticFaithfulness' && metric.delta === null && metric.candidate !== null && metric.reference !== null && <p className="mt-2 text-xs text-ink-muted">측정 사례 또는 AI 판정 설정이 달라 두 점수를 직접 비교할 수 없습니다.</p>}
       </li>)}
     </ul>
     <details className="group/compare rounded-xl border border-line">
@@ -952,6 +967,8 @@ function ComparisonResult({ comparison }: { comparison: Extract<NonNullable<Eval
         <p>기준: {{ success: '답변 있음', error: '실행 오류', missing: '답변 누락' }[item.reference.outcome]} · 이번 결과: {{ success: '답변 있음', error: '실행 오류', missing: '답변 누락' }[item.candidate.outcome]}</p>
         <p>답변 상태 일치: {measurement(item.reference.status_match)} → {measurement(item.candidate.status_match)}</p>
         <p>필요한 근거 표시: {measurement(item.reference.citation_recall)} → {measurement(item.candidate.citation_recall)}</p>
+        {(item.reference.semantic_faithfulness != null || item.candidate.semantic_faithfulness != null) && <p>답변의 근거 충실도 (AI 판정): 기준 {measurement(item.reference.semantic_faithfulness ?? null)} · 이번 결과 {measurement(item.candidate.semantic_faithfulness ?? null)}</p>}
+        {item.candidate.outcome === 'success' && item.candidate.semantic_faithfulness != null && !!item.candidate.semantic_faithfulness_reasons?.length && <div><p className="mt-2 font-semibold">이번 답변의 AI 판정 이유</p><ul className="list-disc space-y-1 pl-5">{item.candidate.semantic_faithfulness_reasons.map((reason, index) => <li key={`${index}:${reason}`} className="whitespace-pre-wrap break-words">{reason}</li>)}</ul></div>}
       </li>)}</ul>
     </details>
   </section>

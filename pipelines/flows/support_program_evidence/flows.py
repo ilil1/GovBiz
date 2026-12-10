@@ -217,12 +217,16 @@ def evaluate_saved_capture(
                 try:
                     capture = asyncio.run(evaluate.execute(
                         prepared, fixture_hash, output / "capture", model=config["model"],
-                        max_model_calls=config["max_model_calls"], budget=budget, instructions=instructions,
+                        max_model_calls=len(prepared), budget=budget, instructions=instructions,
                     ))
+                    evaluate.require(capture["completed"], "Live capture incomplete; partial capture preserved")
+                    if config.get("faithfulness_enabled") is True:
+                        from support_program_evidence.integrations.faithfulness import VERSION, evaluate_faithfulness
+                        evaluate.require(config.get("faithfulness_version") == VERSION, "Approved judge version differs")
+                        evaluate_faithfulness(prepared, capture, output / "capture", budget, config["model"])
                 finally:
                     # 모델 전송이 끝난 뒤에만 미전송 몫을 반환한다. 미확인 전송은 예약을 유지한다.
                     budget.close()
-                evaluate.require(capture["completed"], "Live capture incomplete; partial capture preserved")
 
             generate_evaluation_responses()
         reassessment = None
