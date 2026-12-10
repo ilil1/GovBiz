@@ -3,13 +3,13 @@ type DailyTrendData = {
   to: string
   days: Array<{ date: string; features: Array<{ total: number; serverErrors: number; clientErrors?: number }> }>
 }
-type FunctionErrors = { status: 'loading' } | { status: 'error' } | { status: 'ready'; complete: boolean; dailyErrors: Array<{ date: string; errors: number }> | null }
+export type FunctionErrors = { status: 'loading' } | { status: 'error' } | { status: 'ready'; complete: boolean; dailyErrors: Array<{ date: string; errors: number }> | null }
 
 const dayMs = 86_400_000
 const utcDate = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 export function DailyTrend({ data, showDailyValues = true, serverErrorLabel = '서버 오류', functionErrors, incompleteDates = [] }: { data: DailyTrendData; showDailyValues?: boolean; serverErrorLabel?: string; functionErrors?: FunctionErrors; incompleteDates?: string[] }) {
-  if (functionErrors) return <FunctionErrorTrend data={data} functionErrors={functionErrors} incompleteDates={incompleteDates} />
+  if (functionErrors) return <FunctionErrorTrend data={data} functionErrors={functionErrors} incompleteDates={incompleteDates} showDailyValues={showDailyValues} />
   const byDay = new Map(data.days.map((day) => [day.date, day.features.reduce((sum, row) => ({ requests: sum.requests + row.total, errors: sum.errors + row.serverErrors }), { requests: 0, errors: 0 })]))
   const dates: string[] = []
   for (let day = Date.parse(`${data.from}T00:00:00Z`); day <= Date.parse(`${data.to}T00:00:00Z`); day += dayMs) dates.push(utcDate(day))
@@ -45,7 +45,7 @@ export function DailyTrend({ data, showDailyValues = true, serverErrorLabel = '�
   </div>
 }
 
-function FunctionErrorTrend({ data, functionErrors, incompleteDates }: { data: DailyTrendData; functionErrors: FunctionErrors; incompleteDates: string[] }) {
+function FunctionErrorTrend({ data, functionErrors, incompleteDates, showDailyValues }: { data: DailyTrendData; functionErrors: FunctionErrors; incompleteDates: string[]; showDailyValues: boolean }) {
   const requestsByDay = new Map(data.days.map((day) => [day.date, day.features.reduce((sum, row) => ({ requests: sum.requests + row.total, errors: sum.errors + (row.clientErrors ?? 0) + row.serverErrors }), { requests: 0, errors: 0 })]))
   const traceByDay = functionErrors.status === 'ready' && functionErrors.dailyErrors !== null ? new Map(functionErrors.dailyErrors.map((day) => [day.date, day.errors])) : null
   const dates: string[] = []
@@ -57,7 +57,7 @@ function FunctionErrorTrend({ data, functionErrors, incompleteDates }: { data: D
   })
   const largest = Math.max(1, ...values.flatMap((value) => [value.requests ?? 0, value.errors ?? 0]))
   const showTick = (index: number, limit: number) => dates.length <= limit || Array.from({ length: limit }, (_, tick) => Math.round(tick * (dates.length - 1) / (limit - 1))).includes(index)
-  const text = (value: typeof values[number]) => `${value.date} · 요청 ${value.requests === undefined ? '미기록' : `${value.requests.toLocaleString('ko-KR')}건`} · 기능 오류 ${value.errors === undefined ? (functionErrors.status === 'loading' ? '조회 중' : '조회 불가') : `${value.errors.toLocaleString('ko-KR')}건${value.partial ? ' · 일부 기록 미확인' : ''}`}`
+  const text = (value: typeof values[number]) => `${value.date} · 요청 ${value.requests === undefined ? '미기록' : `${value.requests.toLocaleString('ko-KR')}건`} · 기능 오류 ${value.errors === undefined ? (functionErrors.status === 'loading' ? '조회 중' : '조회 불가') : `${value.errors.toLocaleString('ko-KR')}건${value.partial && !showDailyValues ? ' · 일부 기록 미확인' : ''}`}`
   return <div className="mt-5">
     <div className="flex flex-wrap gap-4 text-xs text-ink-muted" aria-label="차트 범례"><span><span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-full bg-[#9ac7a7]" />요청</span><span><span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-full bg-danger" />기능 오류</span><span><span aria-hidden="true" className="mr-1 inline-block h-1 w-3 rounded-full bg-[#a0aba4] align-middle" />기록 없음</span></div>
     {functionErrors.status === 'loading' ? <p role="status" className="mt-3 text-sm text-ink-muted">기능 오류를 불러오고 있습니다.</p> : functionErrors.status === 'error' ? <p role="alert" className="mt-3 text-sm text-danger">실행 오류를 조회하지 못해 기능 오류를 표시할 수 없습니다.</p> : functionErrors.dailyErrors === null && <p role="alert" className="mt-3 text-sm text-danger">일별 실행 오류 기록을 확인할 수 없습니다.</p>}
@@ -73,5 +73,15 @@ function FunctionErrorTrend({ data, functionErrors, incompleteDates }: { data: D
       </div>
     </div>
     <ol className="sr-only" aria-label="날짜별 요청과 기능 오류 수치">{values.map((value) => <li key={value.date}>{text(value)}</li>)}</ol>
+    {showDailyValues && <details className="mt-3">
+      <summary className="min-h-10 cursor-pointer content-center text-sm font-semibold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜별 수치 보기</summary>
+      <div className="mt-3 overflow-x-auto focus-visible:outline-2 focus-visible:outline-brand-primary" role="region" aria-label="날짜별 요청 표 가로 스크롤" tabIndex={0}>
+        <table className="w-full min-w-[320px] text-left text-sm tabular-nums">
+          <caption className="sr-only">날짜별 요청과 기능 오류 수치</caption>
+          <thead><tr className="border-b border-line text-ink-muted"><th className="p-2" scope="col">날짜 (UTC)</th><th className="p-2" scope="col">요청</th><th className="p-2" scope="col">기능 오류</th></tr></thead>
+          <tbody>{values.slice().reverse().map((value) => <tr key={value.date} className="border-b border-line"><th scope="row" className="p-2 font-normal"><time dateTime={value.date}>{value.date}</time></th><td className="p-2">{value.requests === undefined ? '미기록' : `${value.requests.toLocaleString('ko-KR')}건`}</td><td className={`p-2 ${value.errors ? 'text-danger' : ''}`}>{value.errors === undefined ? (functionErrors.status === 'loading' ? '조회 중' : '조회 불가') : `${value.errors.toLocaleString('ko-KR')}건`}</td></tr>)}</tbody>
+        </table>
+      </div>
+    </details>}
   </div>
 }

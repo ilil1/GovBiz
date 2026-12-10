@@ -6,9 +6,10 @@ import { defaultAdminAiCostPeriod, formatAiCostUsd, type AdminAiCostSummary } fr
 import { adminAccessFailure } from '../admin/viewmodel/adminAccountAccess'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 import { MonitoringHelp } from './MonitoringHelp'
-import { DailyTrend } from './DailyTrend'
+import { DailyTrend, type FunctionErrors } from './DailyTrend'
 import { exampleCostUseCases, useMonitoringDemo } from './MonitoringDemoContext'
 import { createMonitoringRequest, requireMonitoringResponse } from './monitoringRequest'
+import { requestToTrace } from './requestMetricSchemas'
 
 const count = z.number().int().nonnegative()
 const requestRow = z.object({ feature: z.string().min(1), total: count, success: count, accepted: count,
@@ -23,6 +24,13 @@ const dailySchema = z.object({
 }).refine((value) => new Set(value.days.map((day) => day.date)).size === value.days.length
   && value.days.every((day) => day.date >= value.from && day.date <= value.to
     && new Set(day.features.map((row) => row.feature)).size === day.features.length))
+const traceDailySchema = z.object({
+  from_time: z.iso.datetime({ offset: true }), to_time: z.iso.datetime({ offset: true }),
+  scope: z.literal('observed-root-traces'), environment: z.enum(['all', 'production', 'development', 'unknown', 'other']),
+  results: z.array(z.object({ name: z.enum(['search.total', 'evidence.total', 'assistant.total', 'combination.total']), observed: count, completed: count, in_progress: count, errors: count,
+    daily_errors: z.array(z.object({ date: z.iso.date(), errors: count })).optional() })),
+}).refine((value) => new Set(value.results.map((row) => row.name)).size === value.results.length
+  && value.results.every((row) => row.observed === row.completed + row.in_progress && row.errors <= row.completed))
 const jobRow = z.object({ feature: z.enum(['APPLICATION_DISCOVERY', 'APPLICATION_DOCUMENT', 'COMBINATION_REVIEW']),
   total: count, queued: count, running: count, succeeded: count, failed: count, interrupted: count, unknown: count,
 }).refine((row) => row.total === row.queued + row.running + row.succeeded + row.failed + row.interrupted + row.unknown)
@@ -78,6 +86,8 @@ export function MonitoringOverview({ onExpired }: { onExpired: () => void }) {
   const [jobs, setJobs] = useState<Loadable<Jobs>>(loading)
   const [daily, setDaily] = useState<Loadable<Daily>>(loading)
   const [trend, setTrend] = useState<Loadable<Daily>>(loading)
+  const [trendErrors, setTrendErrors] = useState<FunctionErrors>(loading)
+  const [trendErrorsFetchedAt, setTrendErrorsFetchedAt] = useState<number | null>(null)
   const [trendRange, setTrendRange] = useState(defaultTrendRange)
   const [hasCustomTrend, setHasCustomTrend] = useState(false)
   const [trendFrom, setTrendFrom] = useState(() => defaultTrendRange().from)
@@ -173,6 +183,38 @@ export function MonitoringOverview({ onExpired }: { onExpired: () => void }) {
     return request.cancel
   }, [monitoringFetch, revision, trendRange, trendRevision])
 
+  useEffect(() => {
+    const request = createMonitoringRequest()
+    const start = Date.parse(`${trendRange.from}T00:00:00Z`)
+    const end = Date.parse(`${trendRange.to}T00:00:00Z`) + dayMs
+    const environment = import.meta.env.DEV && import.meta.env.MODE === 'development' ? 'development' : 'production'
+    const ranges: Array<{ from: number; to: number }> = []
+    for (let from = start; from < end; from += 30 * dayMs) ranges.push({ from, to: Math.min(from + 30 * dayMs, end) })
+    setTrendErrors(loading); setTrendErrorsFetchedAt(null)
+    request.signal.addEventListener('abort', () => { if (request.isActive()) setTrendErrors({ status: 'error' }) }, { once: true })
+    Promise.all(ranges.map(async ({ from, to }) => {
+      const fromTime = new Date(from).toISOString()
+      const toTime = new Date(to).toISOString()
+      const query = new URLSearchParams({ from_time: fromTime, to_time: toTime, environment, include_daily: 'true' })
+      const response = await monitoringFetch(`/api/v1/ops/trace-metrics?${query}`, { credentials: 'same-origin', cache: 'no-store', signal: request.signal })
+      if (request.signal.aborted) throw new Error('trace request timed out')
+      if (response.status === 401 || response.status === 403) { if (request.isActive()) expiry.current(); throw new Error('trace access denied') }
+      requireMonitoringResponse(response)
+      const parsed = traceDailySchema.safeParse(await response.json())
+      if (request.signal.aborted || !parsed.success || parsed.data.environment !== environment || Date.parse(parsed.data.from_time) !== from || Date.parse(parsed.data.to_time) !== to) throw new Error('invalid trace response')
+      const dates: string[] = []
+      for (let day = from; day < to; day += dayMs) dates.push(utcDate(day))
+      if (parsed.data.results.some((row) => row.daily_errors && (row.daily_errors.length !== dates.length || row.daily_errors.some((day, index) => day.date !== dates[index]) || row.daily_errors.reduce((sum, day) => sum + day.errors, 0) !== row.errors))) throw new Error('invalid daily trace response')
+      return { dates, results: parsed.data.results }
+    })).then((parts) => {
+      if (!request.isActive() || request.signal.aborted) return
+      const dailyErrors = parts.every((part) => part.results.every((row) => row.daily_errors !== undefined))
+        ? parts.flatMap((part) => part.dates.map((date, index) => ({ date, errors: part.results.reduce((sum, row) => sum + row.daily_errors![index].errors, 0) }))) : null
+      setTrendErrors({ status: 'ready', complete: parts.every((part) => part.results.length === 4), dailyErrors }); setTrendErrorsFetchedAt(Date.now())
+    }).catch(() => { if (request.isActive()) setTrendErrors({ status: 'error' }) }).finally(request.finish)
+    return request.cancel
+  }, [monitoringFetch, revision, trendRange, trendRevision])
+
   const applyTrendRange = () => {
     const fromMs = Date.parse(`${trendFrom}T00:00:00Z`)
     const toMs = Date.parse(`${trendTo}T00:00:00Z`)
@@ -261,7 +303,7 @@ export function MonitoringOverview({ onExpired }: { onExpired: () => void }) {
     </section>
 
     <section aria-label="날짜별 요청 추세" className="rounded-xl border border-line bg-white p-5 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><MonitoringHelp label="요청 추세" title={<h2 className="m-0 text-lg font-bold tracking-tight text-ink">최근 요청 추세</h2>}><p className="m-0">막대는 기록된 요청 수와 그중 서버 오류를 보여줍니다. 날짜는 오래된 순서로 표시하며, 기록이 없는 날짜를 0건으로 계산하지 않습니다.</p></MonitoringHelp></div><Link to={detail('requests')} className={`${styles.secondaryButton} min-h-11`}>요청 통계 보기</Link></div>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><MonitoringHelp label="요청 추세" title={<h2 className="m-0 text-lg font-bold tracking-tight text-ink">최근 요청 추세</h2>}><p className="m-0">기능 오류는 기록된 요청 오류(4xx)·서버 오류(5xx)와 추적 서버에서 수집된 실행 오류를 합산합니다. 같은 장애가 중복 기록될 수 있습니다. 실행 기록은 {import.meta.env.DEV && import.meta.env.MODE === 'development' ? '개발' : '운영'} 환경 기준이며 기록이 없으면 0건으로 계산하지 않습니다.</p></MonitoringHelp></div><Link to={detail('requests')} className={`${styles.secondaryButton} min-h-11`}>요청 통계 보기</Link></div>
       <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); applyTrendRange() }}>
         <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input type="date" value={trendFrom} onChange={(event) => setTrendFrom(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
         <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (UTC)<input type="date" value={trendTo} onChange={(event) => setTrendTo(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
@@ -270,7 +312,7 @@ export function MonitoringOverview({ onExpired }: { onExpired: () => void }) {
       {trendError && <p role="alert" className="mt-2 text-sm text-danger">{trendError}</p>}
       {trend.status === 'loading' ? <p role="status" className="mt-4 text-sm text-ink-muted">날짜별 기록을 불러오는 중…</p>
         : trend.status === 'error' ? <p role="alert" className="mt-4 text-sm text-danger">날짜별 기록을 불러오지 못했습니다. <button type="button" onClick={() => setTrendRevision((value) => value + 1)} className="font-bold underline">다시 조회</button></p>
-          : <><SourceTime state={trend} /><DailyTrend data={trend.data} /></>}
+          : <>{trendErrors.status === 'ready' && trendErrors.dailyErrors !== null && trendErrorsFetchedAt !== null && <SourceTime state={{ ...trend, fetchedAt: trend.stale ? trend.fetchedAt : Math.max(trend.fetchedAt, trendErrorsFetchedAt) }} />}<DailyTrend data={trend.data} functionErrors={trendErrors} incompleteDates={trend.data.days.filter((day) => day.features.some((row) => !requestToTrace[row.feature])).map((day) => day.date)} />{trendErrors.status === 'error' && <button type="button" onClick={() => setTrendRevision((value) => value + 1)} className="text-sm font-bold text-brand-primary underline">기능 오류 다시 조회</button>}</>}
     </section>
 
   </>

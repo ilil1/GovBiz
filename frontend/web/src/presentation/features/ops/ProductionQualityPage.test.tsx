@@ -77,6 +77,10 @@ describe('운영 표본 품질', () => {
     expect(fetch).toHaveBeenCalledWith(`${base}?page=1&from=2026-11-27&to=2026-12-10`, expect.anything())
     expect(screen.getByText('조회 완료 2026. 12. 10. 16:53:51 (한국 시간)')).toBeTruthy()
     const form = screen.getByRole('form', { name: '운영 표본 조회 기간' })
+    expect(Array.from(form.querySelectorAll('input, select, button'))).toEqual([
+      within(form).getByLabelText('시작일 (UTC)'), within(form).getByLabelText('종료일 (UTC)'),
+      within(form).getByLabelText('검토할 기능'), within(form).getByRole('button', { name: '기간 적용' }),
+    ])
     fireEvent.change(within(form).getByLabelText('시작일 (UTC)'), { target: { value: '2026-12-01' } })
     fireEvent.change(within(form).getByLabelText('종료일 (UTC)'), { target: { value: '2026-12-05' } })
     expect(fetch).toHaveBeenCalledTimes(1)

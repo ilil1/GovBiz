@@ -167,24 +167,23 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
       {completedAt !== null && <p className="m-0 text-xs text-ink-muted">조회 완료 {seoulTime(completedAt)} (한국 시간)</p>}
       </div>
       {error ? <ErrorNotice error={error} onRetry={() => setReload((value) => value + 1)} /> : !data ? <p role="status">실행 추적을 불러오고 있습니다.</p> : <>
-        <section aria-label="AI 실행 목록" className="flex min-w-0 flex-col gap-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h2 className={styles.cardTitle}>실행 목록</h2>
-            <p className="m-0 text-sm font-bold tabular-nums text-ink"><span className="sr-only">이 페이지 </span>{data.results.length.toLocaleString('ko-KR')}건</p>
-          </div>
-          {!data.results.length && <div className={styles.card}><h2 className={styles.cardTitle}>이 기간에 기록된 실행이 없습니다.</h2><p className="text-sm text-ink-muted">기간이나 실행 이름을 바꿔 조회하세요. 최근 실행은 기록 반영까지 잠시 걸릴 수 있습니다.</p></div>}
-          {data.results.map((item) => <article key={item.id} className={styles.card}>
-            <div className="flex flex-wrap items-center justify-between gap-2"><h2 className={styles.cardTitle}><Link className="text-brand-primary underline underline-offset-4" to={`${path}/${encodeURIComponent(item.trace_id)}?${currentQuery}`}>{nameLabel(item.name)} · {item.id.slice(0, 8)}</Link></h2><Level value={item.level} /></div>
-            <p className="text-xs text-ink-muted">{date(item.started_at)} · {item.type}{item.name && ` · ${item.name}`}</p>
-            <ListMetrics item={item} />
-            <Link className={styles.quietLink} to={`${path}/${encodeURIComponent(item.trace_id)}?${currentQuery}`}>호출 상세 보기 →</Link>
-            {item.status_message && <p className="rounded-lg bg-surface-muted p-3 text-sm whitespace-pre-wrap break-words">실행 메시지: {item.status_message}</p>}
-          </article>)}
+        <section aria-label="AI 실행 목록" className={styles.card}>
+          <h2 className={styles.cardTitle}>실행 목록 · <span className="sr-only">이 페이지 </span><span className="tabular-nums">{data.results.length.toLocaleString('ko-KR')}건</span></h2>
+          {!data.results.length ? <div><h3 className={styles.cardTitle}>이 기간에 기록된 실행이 없습니다.</h3><p className="text-sm text-ink-muted">기간이나 실행 이름을 바꿔 조회하세요. 최근 실행은 기록 반영까지 잠시 걸릴 수 있습니다.</p></div> : <ul className="divide-y divide-line">
+            {data.results.map((item) => <li key={item.id} className="py-4"><article className="min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0"><h3 className="m-0 text-sm font-semibold text-ink"><Link className="break-words text-brand-primary underline underline-offset-4" to={`${path}/${encodeURIComponent(item.trace_id)}?${currentQuery}`}>{nameLabel(item.name)} · {item.id.slice(0, 8)}</Link></h3><p className="mt-1 text-xs text-ink-muted">{date(item.started_at)} · {item.type}{item.name && ` · ${item.name}`}</p></div>
+                <div className="flex flex-wrap items-center gap-3"><Level value={item.level} /><Link className={styles.secondaryButton} to={`${path}/${encodeURIComponent(item.trace_id)}?${currentQuery}`}>호출 상세 보기 →</Link></div>
+              </div>
+              <div className="mt-3"><ListMetrics item={item} /></div>
+              {item.status_message && <p className="rounded-lg bg-surface-muted p-3 text-sm whitespace-pre-wrap break-words">실행 메시지: {item.status_message}</p>}
+            </article></li>)}
+          </ul>}
+          <nav aria-label="실행 추적 페이지" className={styles.pagination}>
+            <button className={styles.secondaryButton} disabled={!search.get('cursor')} onClick={() => changePage(null)}>첫 페이지</button>
+            <button className={styles.secondaryButton} disabled={!data.next_cursor} onClick={() => changePage(data.next_cursor)}>다음 페이지</button>
+          </nav>
         </section>
-        <nav aria-label="실행 추적 페이지" className={styles.pagination}>
-          <button className={styles.secondaryButton} disabled={!search.get('cursor')} onClick={() => changePage(null)}>첫 페이지</button>
-          <button className={styles.secondaryButton} disabled={!data.next_cursor} onClick={() => changePage(data.next_cursor)}>다음 페이지</button>
-        </nav>
       </>}
     </div>
   </>

@@ -137,8 +137,6 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
         <MonitoringHelp compact label="저장·검토 범위" title={<h2 className={styles.cardTitle}>저장·검토 범위 · {scope ? scopeLabels[scope] : '전체 기능'}</h2>}>
           <p>접수 상태는 Ops 서버 기준이며 서비스의 표본 수집 설정은 별도입니다. 조회 기간은 UTC 저장일 기준입니다. 현재 보존 중인 기록만 집계합니다. 수집에서 제외되거나 저장에 실패한 요청은 포함하지 않으므로 전체 요청 대비 수집률은 계산하지 않습니다. 이 화면의 조회·검토·후보 저장은 모델을 호출하지 않습니다.</p>
         </MonitoringHelp>
-        <label htmlFor="production-quality-scope" className="sr-only">검토할 기능</label>
-        <select id="production-quality-scope" className="min-h-11 max-w-full self-start rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary" value={scope} onChange={(event) => setParams({ page: '1', ...(event.target.value ? { scope: event.target.value } : {}), ...appliedPeriod })}><option value="">전체 기능</option>{productionScopes.map((value) => <option key={value} value={value}>{scopeLabels[value]}</option>)}</select>
         <form aria-label="운영 표본 조회 기간" className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
           event.preventDefault()
           if (!validPeriod(period.from, period.to)) { setPeriodError('시작일과 종료일을 확인해 주세요. 최대 31일을 조회할 수 있습니다.'); return }
@@ -148,6 +146,8 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
         }}>
           <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input type="date" value={period.from} onChange={(event) => setPeriod((value) => ({ ...value, from: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
           <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (UTC)<input type="date" value={period.to} onChange={(event) => setPeriod((value) => ({ ...value, to: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
+          <label htmlFor="production-quality-scope" className="sr-only">검토할 기능</label>
+          <select id="production-quality-scope" className="min-h-11 max-w-full rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary" value={scope} onChange={(event) => setParams({ page: '1', ...(event.target.value ? { scope: event.target.value } : {}), ...appliedPeriod })}><option value="">전체 기능</option>{productionScopes.map((value) => <option key={value} value={value}>{scopeLabels[value]}</option>)}</select>
           <button type="submit" className={styles.secondaryButton}>기간 적용</button>
         </form>
         {completedAt !== null && <p className="m-0 text-xs text-ink-muted">조회 완료 {completedTime(completedAt)} (한국 시간)</p>}

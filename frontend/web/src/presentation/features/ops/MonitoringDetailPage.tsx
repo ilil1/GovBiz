@@ -36,7 +36,7 @@ export function MonitoringDetailPage({ section, onExpired, modeBanner }: { secti
     <WorkspacePageHeader title={serverErrorsOnly ? '서버 오류 응답' : allResponses ? '요청 응답 현황' : detailTitles[section]} parent={{ to: overviewPath, label: '실사용 모니터링' }} />
     <div className={styles.content}>
       {modeBanner}
-      {section !== 'requests' && section !== 'jobs' && <div className="flex justify-end">
+      {section !== 'requests' && section !== 'jobs' && section !== 'models' && <div className="flex justify-end">
         <Link to={overviewPath} className={styles.secondaryButton}>전체 현황으로 돌아가기</Link>
       </div>}
       {section === 'requests' && (serverErrorsOnly || allResponses ? <ServerErrorPanel onExpired={onExpired} days={days} asOf={asOf} revision={refreshRevision} detailPage showAllResponses={allResponses} /> : <RequestMetricsPanel onExpired={onExpired} detailPage sharedDays={days} sharedAsOf={asOf} sharedRevision={refreshRevision} traceMetrics={(features, dates, applyDates, filterTarget, requestStatus, reportTraceErrors) => <TraceMetricsPanel onExpired={onExpired} embedded requestFeatures={features} requestStatus={requestStatus} initialDateRange={dates} onDateRangeChange={applyDates} filterTarget={filterTarget} onErrorSummary={reportTraceErrors} />} />)}
@@ -45,7 +45,7 @@ export function MonitoringDetailPage({ section, onExpired, modeBanner }: { secti
         {!isExample && <p className="m-0 text-sm leading-6 text-ink-muted">특정 실행의 처리 단계나 오류는 <Link to="/ops/traces" className="font-semibold text-brand-primary underline underline-offset-4">AI 실행 추적</Link>에서 확인하세요.</p>}
       </>}
       {section === 'jobs' && <JobMetricsPanel onExpired={onExpired} detailPage headerActions={<Link to={overviewPath} className={styles.secondaryButton}>전체 현황으로 돌아가기</Link>} />}
-      {section === 'models' && <ModelTraceMetricsPanel onExpired={onExpired} detailPage />}
+      {section === 'models' && <ModelTraceMetricsPanel onExpired={onExpired} detailPage headerActions={<Link to={overviewPath} className={styles.secondaryButton}>전체 현황으로 돌아가기</Link>} />}
       {section === 'traces' && <><TraceMetricsPanel onExpired={onExpired} /><TraceCoveragePanel onExpired={onExpired} /></>}
       {section === 'traces' && !isExample && <p className="m-0 text-sm leading-6 text-ink-muted">특정 실행의 처리 단계나 오류는 <Link to="/ops/traces" className="font-semibold text-brand-primary underline underline-offset-4">AI 실행 추적</Link>에서 확인하세요.</p>}
     </div>

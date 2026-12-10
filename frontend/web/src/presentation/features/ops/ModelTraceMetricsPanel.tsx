@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 import { MonitoringHelp } from './MonitoringHelp'
@@ -33,7 +33,7 @@ const initialPeriod = () => {
 }
 
 /** 실제로 수집된 모델 generation만 집계하며, 전체 모델 호출 수나 실패율은 계산하지 않습니다. */
-export function ModelTraceMetricsPanel({ onExpired, detailPage = false }: { onExpired: () => void; detailPage?: boolean }) {
+export function ModelTraceMetricsPanel({ onExpired, detailPage = false, headerActions }: { onExpired: () => void; detailPage?: boolean; headerActions?: ReactNode }) {
   const { monitoringFetch } = useMonitoringDemo()
   const [filterOpen, setFilterOpen] = useState(detailPage)
   const [detailOpen, setDetailOpen] = useState(detailPage)
@@ -90,7 +90,10 @@ export function ModelTraceMetricsPanel({ onExpired, detailPage = false }: { onEx
   }
 
   return <section className={styles.card} aria-label="수집된 모델 실행 현황">
-    <MonitoringHelp label="모델 실행 현황" title={<h3 className="m-0 text-lg font-bold text-ink">모델 실행 현황</h3>}>각 기능에서 수집된 모델 실행을 보여줍니다. 시간 초과는 오류에 포함됩니다.</MonitoringHelp>
+    <div className="flex flex-wrap items-start justify-between gap-4">
+      <MonitoringHelp compact={detailPage} label="모델 실행 현황" title={<h3 className="m-0 text-lg font-bold text-ink">모델 실행 현황</h3>}>각 기능에서 수집된 모델 실행을 보여줍니다. 시간 초과는 오류에 포함됩니다.</MonitoringHelp>
+      {headerActions}
+    </div>
     {detailPage ? <>
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); applyFilters() }}>
         <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input type="date" value={period.from} onChange={(event) => setPeriod((value) => ({ ...value, from: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>

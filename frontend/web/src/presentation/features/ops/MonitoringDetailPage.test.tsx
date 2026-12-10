@@ -93,6 +93,15 @@ describe('실사용 모니터링 상세 페이지', () => {
     if (section === 'traces') expect(screen.getByText('예시 데이터 · 실제 추적 연결 현황이 아닙니다.')).toBeTruthy()
     if (section === 'models') {
       const model = within(screen.getByRole('region', { name: '수집된 모델 실행 현황' }))
+      const header = screen.getByRole('region', { name: '수집된 모델 실행 현황' }).firstElementChild as HTMLElement
+      const title = within(header).getByRole('heading', { name: '모델 실행 현황' })
+      const help = within(header).getByRole('button', { name: '모델 실행 현황 도움말' })
+      expect(title.parentElement?.parentElement?.contains(help)).toBe(true)
+      expect(within(header).getByRole('link', { name: '전체 현황으로 돌아가기' }).getAttribute('href')).toBe('/ops/usage?example=1')
+      expect(help.getAttribute('aria-expanded')).toBe('false')
+      fireEvent.click(help)
+      expect(help.getAttribute('aria-expanded')).toBe('true')
+      expect(screen.getByText(/각 기능에서 수집된 모델 실행을 보여줍니다/)).toBeTruthy()
       expect(model.getByLabelText('시작일 (UTC)')).toBeTruthy()
       expect(model.getByLabelText('종료일 (UTC)')).toBeTruthy()
       expect(model.getByLabelText('모델 실행 환경')).toBeTruthy()
