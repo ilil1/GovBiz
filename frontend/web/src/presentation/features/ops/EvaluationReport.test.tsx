@@ -75,6 +75,20 @@ describe('평가 보고서 해설', () => {
     expect(screen.queryByRole('link', { name: /원본 차트/ })).toBeNull()
   })
 
+  it('질문 관련성 점수와 미측정 비교 대상을 구분하고 도움말을 보여준다', async () => {
+    const measured = { ...fixed, metrics: [...fixed.metrics, { key: 'semanticAnswerRelevancy' as const, candidate: 0.75, reference: null, delta: null }],
+      cases: fixed.cases.map((item) => ({ ...item, candidate: { ...item.candidate, semantic_answer_relevancy: 0.75, semantic_answer_relevancy_reasons: ['질문과 관련 없는 설명이 포함됐습니다.'] } })) }
+    vi.mocked(getEvaluation).mockResolvedValue(run(measured))
+    mount()
+    const card = within(await screen.findByRole('article', { name: '질문 관련성' }))
+    expect(card.getByText('75%')).toBeTruthy()
+    expect(card.getByText('미측정')).toBeTruthy()
+    fireEvent.click(card.getByRole('button', { name: '질문 관련성 도움말' }))
+    expect(screen.getByText(/필요한 내용을 빠짐없이 답했거나 사실에 맞는다는 보장은 없습니다/)).toBeTruthy()
+    fireEvent.click(screen.getByText(question))
+    expect(screen.getByText('질문과 관련 없는 설명이 포함됐습니다.')).toBeTruthy()
+  })
+
   it('근거 충실도가 측정된 경우에만 AI 판정임을 안내하고 미측정 비교 대상을 구분한다', async () => {
     const measured = { ...fixed, metrics: fixed.metrics.map((metric) => metric.key === 'semanticFaithfulness'
       ? { ...metric, candidate: 0.75, reference: null, delta: null } : metric),

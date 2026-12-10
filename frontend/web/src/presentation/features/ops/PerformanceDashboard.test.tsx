@@ -13,9 +13,9 @@ const point = (id: string, measuredAt: string, value: number): PerformancePoint 
   run_id: id, source_run_id: null, mode: 'live', measured_at: measuredAt, evaluated_at: measuredAt,
   prompt_sha256: 'a'.repeat(64),
   generation_config_sha256: 'f'.repeat(64),
-  values: { status: value, citation: 0, faithfulness: null, latency: 1234, input_tokens: null, output_tokens: null },
-  samples: { status: 6, citation: 2, faithfulness: null, latency: null, input_tokens: null, output_tokens: null },
-  coverage: { status: 'same-status-cases', citation: 'same-citation-cases', faithfulness: null, latency: null, input_tokens: null, output_tokens: null },
+  values: { status: value, citation: 0, faithfulness: null, relevancy: null, latency: 1234, input_tokens: null, output_tokens: null },
+  samples: { status: 6, citation: 2, faithfulness: null, relevancy: null, latency: null, input_tokens: null, output_tokens: null },
+  coverage: { status: 'same-status-cases', citation: 'same-citation-cases', faithfulness: null, relevancy: null, latency: null, input_tokens: null, output_tokens: null },
 })
 const old = point('10000000-0000-4000-8000-000000000001', '2026-08-01T02:00:00Z', 1)
 const latest = point('10000000-0000-4000-8000-000000000002', '2026-10-07T02:00:00Z', 0.5)
@@ -39,6 +39,26 @@ function mount(onExpired = vi.fn(), path = '/ops/dashboard') {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('성능 대시보드', () => {
+  it('질문 관련성의 측정값, 비교 불가와 도움말을 표시한다', async () => {
+    const payload = data()
+    payload.series[0].points = [{ ...latest, values: { ...latest.values, relevancy: 0.75 }, samples: { ...latest.samples, relevancy: 1 }, coverage: { ...latest.coverage, relevancy: 'judge-a:H01' } }]
+    vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+    mount()
+    const cards = within(await screen.findByRole('region', { name: '최근 성능 지표' }))
+    const card = cards.getByRole('heading', { name: '질문 관련성' }).closest('article')!
+    expect(within(card).getByText('75%')).toBeTruthy()
+    expect(within(card).getByText('1개 사례 측정 / 전체 6개')).toBeTruthy()
+    expect(within(card).getByText('비교 가능한 이전 측정 없음')).toBeTruthy()
+    fireEvent.click(within(card).getByRole('button', { name: '질문 관련성 도움말' }))
+    expect(screen.getByText(/필요한 내용을 빠짐없이 답했거나 사실에 맞는다는 보장은 없습니다/)).toBeTruthy()
+  })
+  it('기존 기록에 질문 관련성 측정값이 없으면 0%가 아닌 미측정으로 표시한다', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(data())))
+    mount()
+    const card = within(await screen.findByRole('region', { name: '최근 성능 지표' })).getByRole('heading', { name: '질문 관련성' }).closest('article')!
+    expect(within(card).getByText('미측정')).toBeTruthy()
+    expect(within(card).queryByText('0%')).toBeNull()
+  })
   it('측정된 AI 근거 충실도의 점수와 사례 수를 표시한다', async () => {
     const payload = data()
     const previous = { ...old, values: { ...old.values, faithfulness: 0.9 }, samples: { ...old.samples, faithfulness: 1 }, coverage: { ...old.coverage, faithfulness: 'judge-a:case-h01' } }
@@ -335,7 +355,7 @@ describe('성능 대시보드', () => {
     for (const [index, reason] of [[2, '평가 사례 다름'], [3, '채점 버전 다름']] as const) {
       const row = within(comparison.getByRole('rowheader', { name: new RegExp(`different-model-${index}`) }).closest('tr')!)
       expect(row.getByText(reason)).toBeTruthy()
-      expect(row.getAllByText('평가 조건 달라 직접 비교 불가')).toHaveLength(2)
+      expect(row.getAllByText('평가 조건 달라 직접 비교 불가')).toHaveLength(3)
       expect(row.queryByText(/기준 대비/)).toBeNull()
     }
   })

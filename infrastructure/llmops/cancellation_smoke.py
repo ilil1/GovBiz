@@ -734,7 +734,7 @@ class Smoke:
         run = self.cancel()
         assert run["status"] == "COMPLETED"
         self.terminal("COMPLETED")
-        self.finish(calls=24, output=1200, sent=24)
+        self.finish(calls=36, output=1800, sent=36)
 
         self.pause()
         try:
@@ -760,7 +760,7 @@ class Smoke:
         for name, fault, calls, output, sent, closed in (
             ("authorize_response_lost", "authorize_lost", 1, 2000, 0, True),
             ("settle_error", "settle_error", 1, 2000, 1, True),
-            ("close_error", "close_error", 24, 1200, 24, True),
+            ("close_error", "close_error", 36, 1800, 36, True),
             ("settle_and_close_error", "settle_and_close_error", 1, 2000, 1, True),
         ):
             self.start(name, fault=fault)
@@ -802,7 +802,7 @@ class Smoke:
         self.active["duplicate_authorize_status"] = status
         self.control("release", {})
         self.terminal("COMPLETED")
-        self.finish(calls=24, output=1200, sent=24)
+        self.finish(calls=36, output=1800, sent=36)
         assert [r["scenario"] for r in self.records] == list(SCENARIOS)
 
 

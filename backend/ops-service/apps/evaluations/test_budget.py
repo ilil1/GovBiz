@@ -239,6 +239,58 @@ class BudgetTests(TestCase):
         self.budget.refresh_from_db()
         self.assertEqual(self.budget.allocated_calls, 5)
 
+    def test_answer_relevancy_calls_are_authorized_and_settled_with_the_same_budget(self):
+        from govbiz_evaluation_contracts.execution_spec import profile
+
+        config = {
+            "model": "gpt-6-luna",
+            "max_model_calls": 6,
+            "max_input_tokens": 32768,
+            "max_output_tokens": 2000,
+            "faithfulness_enabled": True,
+            "faithfulness_version": "4.3.7",
+            "answer_relevancy_enabled": True,
+            "answer_relevancy_version": "4.3.7",
+        }
+        release = {
+            "datasets": {"data": {"case_ids": ["one"]}},
+            "evaluation": {"scope": "fixed-answer-context-only"},
+            "generation": {},
+            "quality_policy": {},
+            "pipeline": {},
+        }
+        self.run.live_config = config
+        self.run.execution_spec = profile(release, "data", "live", config)
+        self.run.save(update_fields=["live_config", "execution_spec"])
+        self.budget.call_limit = 6
+        self.budget.input_token_limit = 196608
+        self.budget.output_token_limit = 12000
+        self.budget.save()
+        self.claimed()
+        plan = self.run.execution_spec["model_operations"]
+        for sequence, item in enumerate(plan):
+            self.action(
+                "authorize",
+                sequence=sequence,
+                model=config["model"],
+                operation_id=item["id"],
+                input_token_count=100,
+                max_output_tokens=2000,
+            )
+            self.action(
+                "settle",
+                sequence=sequence,
+                usage=USAGE,
+                operation_id=item["id"],
+            )
+        self.action("close")
+        self.budget.refresh_from_db()
+        self.assertEqual(self.budget.allocated_calls, 6)
+        self.assertEqual(
+            [item["id"] for item in plan[-2:]],
+            ["answer_relevancy:one:statements", "answer_relevancy:one:verdicts"],
+        )
+
     def test_same_uuid_reserves_once_and_different_uuid_shares_global_limit(self):
         reserve(self.run)
         reserve(self.run)
@@ -407,9 +459,9 @@ class BudgetTests(TestCase):
     def test_dispatch_loss_reuses_reservation_and_exhausted_request_rolls_back(self, create):
         # 다른 예산 테스트용 미정산 과거 실행은 이 신규 접수 시나리오에 포함하지 않는다.
         self.run.delete()
-        self.budget.call_limit = 24
-        self.budget.input_token_limit = 786432
-        self.budget.output_token_limit = 48000
+        self.budget.call_limit = 36
+        self.budget.input_token_limit = 1179648
+        self.budget.output_token_limit = 72000
         self.budget.save()
         create.side_effect = [PrefectUnavailable(), uuid4()]
         payload = dict(
@@ -419,7 +471,9 @@ class BudgetTests(TestCase):
             candidate_capture_id="new-model-response",
             execution_mode="live",
             confirm_paid_run=True,
-            live_config=live_config(LEGACY_DATASET_ID, faithfulness_enabled=True),
+            live_config=live_config(
+                LEGACY_DATASET_ID, faithfulness_enabled=True, answer_relevancy_enabled=True
+            ),
             execution_profile=public_datasets()[0]["execution_profiles"]["live"],
         )
         run, first = submit_run(**payload)
@@ -438,7 +492,7 @@ class BudgetTests(TestCase):
     @patch("apps.evaluations.prefect_client.create_run")
     def test_api_budget_rejection_does_not_create_or_dispatch_run(self, create):
         self.budget.call_limit = 0
-        self.budget.input_token_limit = 786432
+        self.budget.input_token_limit = 1179648
         self.budget.save()
         client = APIClient()
         client.force_authenticate(self.user)
@@ -451,7 +505,9 @@ class BudgetTests(TestCase):
                 "candidate_capture_id": "new-model-response",
                 "execution_mode": "live",
                 "confirm_paid_run": True,
-                "live_config": live_config(LEGACY_DATASET_ID, faithfulness_enabled=True),
+                "live_config": live_config(
+                    LEGACY_DATASET_ID, faithfulness_enabled=True, answer_relevancy_enabled=True
+                ),
                 "execution_profile": public_datasets()[0]["execution_profiles"]["live"],
             },
             format="json",

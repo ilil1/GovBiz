@@ -1,7 +1,7 @@
 import { createRequestId } from './requestId'
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useLocation } from 'react-router'
-import { createEvaluationSchedule, getEvaluationSchedules, getLiveReadiness, OpsApiError, pauseEvaluationSchedule } from '../../../data/ops/opsApi'
+import { createEvaluationSchedule, getEvaluationSchedules, getLiveReadiness, OpsApiError, pauseEvaluationSchedule, supportsMandatoryEvaluation } from '../../../data/ops/opsApi'
 import type { EvaluationSchedule, LiveReadiness, EvaluationCatalog, ScheduleInput, SchedulesPage } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { MonitoringHelp } from './MonitoringHelp'
@@ -68,8 +68,9 @@ function ScheduleRow({ row, label, owner, onSaved, onError }: { row: EvaluationS
   </article>
 }
 
-const liveOptions = (dataset: EvaluationCatalog['datasets'][number] | undefined) => dataset?.live_options
-  ?? (dataset?.live_config && dataset.execution_profiles.live ? [{ live_config: dataset.live_config, execution_profile: dataset.execution_profiles.live }] : [])
+const liveOptions = (dataset: EvaluationCatalog['datasets'][number] | undefined) => (dataset?.live_options
+  ?? (dataset?.live_config && dataset.execution_profiles.live ? [{ live_config: dataset.live_config, execution_profile: dataset.execution_profiles.live }] : []))
+  .filter((option) => supportsMandatoryEvaluation(option.live_config, dataset?.case_ids.length ?? 0))
 
 export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKey }: { owner: string; datasets: EvaluationCatalog['datasets']; onExpired: () => void; refreshKey: number }) {
   const helpId = useId()
@@ -105,7 +106,9 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
     setActiveTab(next)
     ;(next === 'list' ? listTab : createTab).current?.focus()
   }
-  const eligible = datasets.filter((item) => item.evaluation_scope === 'fixed-answer-context-only' && liveOptions(item).length > 0)
+  const candidates = datasets.filter((item) => item.evaluation_scope === 'fixed-answer-context-only')
+  const eligible = candidates.filter((item) => liveOptions(item).length > 0)
+  const staleConfiguration = candidates.some((item) => item.live_config || item.live_options?.length) && !eligible.length
   const [choice, setChoice] = useState(eligible[0]?.id ?? '')
   const selected = eligible.find((item) => item.id === choice) ?? eligible[0]
   const datasetId = selected?.id ?? ''
@@ -244,7 +247,7 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
             <div className="grid gap-1"><label>정기 평가 자료<select className={field} value={datasetId} disabled={!eligible.length} onChange={(e) => { setChoice(e.target.value); setConsent(false) }}>
               {!eligible.length && <option value="">선택 가능한 자료 없음</option>}{eligible.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select></label></div>
-            {!eligible.length && <p role="status">새 모델 평가 설정이 있는 자료가 없습니다. 설정 항목을 확인하고 운영 담당자에게 자료 등록을 요청하세요.</p>}
+            {!eligible.length && <p role="status">{staleConfiguration ? '서버의 평가 설정이 오래되었습니다. 서버를 최신화한 뒤 다시 확인해 주세요.' : '새 모델 평가 설정이 있는 자료가 없습니다. 설정 항목을 확인하고 운영 담당자에게 자료 등록을 요청하세요.'}</p>}
             <div className="space-y-3 rounded-xl bg-surface-muted p-4 text-sm">
               <dl className="grid gap-3 sm:grid-cols-2" aria-label="선택한 자료의 실행 조건">
                 <div><label className="grid gap-1 text-xs text-ink-muted">평가 모델<select className={`${field} text-ink`} value={model ?? ''} disabled={!options.length} onChange={(event) => { setModelChoice(event.target.value); setConsent(false) }}>

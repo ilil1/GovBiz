@@ -35,6 +35,8 @@
 !pipelines/evals/support_program_evidence/integrations/
 !pipelines/evals/support_program_evidence/integrations/__init__.py
 !pipelines/evals/support_program_evidence/integrations/budget_client.py
+!pipelines/evals/support_program_evidence/integrations/faithfulness.py
+!pipelines/evals/support_program_evidence/integrations/answer_relevancy.py
 !pipelines/evals/support_program_evidence/integrations/embedding_budget.py
 !pipelines/evals/support_program_evidence/integrations/rag_budget.py
 !pipelines/evals/support_program_evidence/preparation/

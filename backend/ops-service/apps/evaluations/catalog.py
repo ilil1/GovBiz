@@ -74,13 +74,21 @@ def evaluation_scope(dataset_id):
         return _catalog.evaluation_scope(dataset_id)
 
 
-def live_config(dataset_id, *, model=None, document_vectors=None, faithfulness_enabled=False):
+def live_config(
+    dataset_id,
+    *,
+    model=None,
+    document_vectors=None,
+    faithfulness_enabled=False,
+    answer_relevancy_enabled=False,
+):
     with contract_context():
         return _catalog.live_config(
             dataset_id,
             model=model,
             document_vectors=document_vectors,
             faithfulness_enabled=faithfulness_enabled,
+            answer_relevancy_enabled=answer_relevancy_enabled,
         )
 
 

@@ -61,6 +61,7 @@ def required_capacity(request):
     if (
         not isinstance(request.get("live_config"), dict)
         or request["live_config"].get("faithfulness_enabled") is not True
+        or request["live_config"].get("answer_relevancy_enabled") is not True
     ):
         raise ScheduleBlocked("EXECUTION_PROFILE_CHANGED")
     if "prompt" in request["live_config"]:

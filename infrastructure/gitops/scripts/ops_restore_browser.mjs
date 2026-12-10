@@ -153,12 +153,13 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
         await view.getByRole('region', { name: '평가 대상' }).getByText(`실행 ID: ${id}`, { exact: true }).waitFor()
         assert.equal(view.url(), origin + viewPath)
         assert.equal(await view.evaluate(() => window.opener === null), true)
-        const rawLink = view.getByRole('link', { name: '원본 차트 새 탭에서 보기 ↗', exact: true })
-        assert.equal(await rawLink.getAttribute('href'), route + '/report?view=compact')
-        assert.equal(await rawLink.getAttribute('target'), '_blank')
-        assert.deepEqual((await rawLink.getAttribute('rel')).split(' ').sort(), ['noopener', 'noreferrer'])
-        // Verify the unmodified API artifact separately; the default UI link
-        // opens a derived compact view, whose bytes need not match this hash.
+        assert.equal(await view.getByRole('region', { name: 'Evidently 원본 차트' }).count(), 0)
+        assert.equal(await view.getByRole('link', { name: '원본 차트 새 탭에서 보기 ↗', exact: true }).count(), 0)
+        if (responses[route].comparison?.schema_version === 2) {
+          await view.getByRole('region', { name: '지표 해설' }).getByRole('heading', { name: '지표 한눈에 보기', exact: true }).waitFor()
+        }
+        // The UI no longer exposes the raw chart. Verify the unmodified API
+        // artifact independently; the compact representation is derived.
         const raw = await view.evaluate(async (path) => {
           const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store' })
           const bytes = await response.arrayBuffer()
@@ -166,12 +167,13 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
           return { status: response.status, hash }
         }, route + '/report')
         assert.deepEqual(raw, { status: 200, hash: expected[id].report_sha256 }, 'Original report bytes differ')
-        // The fixture proxy simulates the compact response and preserves the
-        // real sandbox headers; layout transformation is tested separately.
+        // Open the API directly from this same-origin report page, without
+        // reintroducing a product link. This still verifies the browser's real
+        // response, sandbox headers, opaque origin and JavaScript failures.
         const [report, reply] = await Promise.all([
           context.waitForEvent('page'),
           context.waitForEvent('response', { predicate: (reply) => reply.url() === origin + route + '/report?view=compact' }),
-          rawLink.click(),
+          view.evaluate((path) => { window.open(path, '_blank', 'noopener,noreferrer') }, route + '/report?view=compact'),
         ])
         try {
           assert.equal(reply.status(), 200)

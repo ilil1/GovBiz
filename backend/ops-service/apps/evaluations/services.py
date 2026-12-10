@@ -106,10 +106,13 @@ def submit_run(
         return dispatch_run(existing), False
 
     if execution_mode == "live" and (
-        not isinstance(config, dict) or config.get("faithfulness_enabled") is not True
+        not isinstance(config, dict)
+        or config.get("faithfulness_enabled") is not True
+        or config.get("answer_relevancy_enabled") is not True
     ):
         raise ValueError(
-            "새 모델 평가에는 답변의 근거 충실도 평가가 필요합니다. 화면을 새로고침하세요."
+            "새 모델 평가에는 답변의 근거 충실도와 질문 관련성 평가가 필요합니다. "
+            "화면을 새로고침하세요."
         )
 
     # 이미 승인된 일정은 트랜잭션에서 occurrence와 승인 조건을 잠가 검증한다.
@@ -498,6 +501,16 @@ def read_result(run):
                         or not isinstance(capture.get("faithfulnessJudge"), dict)
                         or not re.fullmatch(
                             r"[a-f0-9]{64}", str(capture.get("faithfulnessJudgeSha256", ""))
+                        )
+                    )
+                )
+                or (
+                    run.live_config.get("answer_relevancy_enabled") is True
+                    and (
+                        capture.get("answerRelevancyCompleted") is not True
+                        or not isinstance(capture.get("answerRelevancyJudge"), dict)
+                        or not re.fullmatch(
+                            r"[a-f0-9]{64}", str(capture.get("answerRelevancyJudgeSha256", ""))
                         )
                     )
                 )

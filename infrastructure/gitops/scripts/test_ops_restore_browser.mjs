@@ -86,7 +86,7 @@ test('real browser opens restored history with an empty user catalog, then denie
   context.diagnostic('Browser version: ' + result.browser_ui.browser_version)
 })
 
-test('report page opens only the compact view while preserving the raw report', { timeout: 120000 }, async () => {
+test('report page hides the raw chart while the report API preserves its sandbox', { timeout: 120000 }, async () => {
   const id = Object.keys(expected)[0], path = `/api/v1/ops/evaluations/${id}`
   const snapshot = { '/api/v1/ops/session': responses['/api/v1/ops/session'], [path]: responses[path] }
   const report = { [path + '/report']: reports[path + '/report'] }
@@ -100,12 +100,9 @@ test('report page opens only the compact view while preserving the raw report', 
       const page = await context.newPage()
       await page.goto(origin + `/ops/evaluations/${id}/report`, { waitUntil: 'domcontentloaded' })
       await page.getByRole('heading', { name: '평가 보고서', exact: true }).waitFor()
-      const link = page.getByRole('link', { name: '원본 차트 새 탭에서 보기 ↗', exact: true })
-      await link.waitFor()
-      assert.equal(await page.getByRole('region', { name: 'Evidently 원본 차트' }).getByRole('link').count(), 1)
-      assert.equal(await link.getAttribute('href'), path + '/report?view=compact')
-      assert.equal(await link.getAttribute('target'), '_blank')
-      assert.deepEqual((await link.getAttribute('rel')).split(' ').sort(), ['noopener', 'noreferrer'])
+      await page.getByRole('region', { name: '평가 대상' }).waitFor()
+      assert.equal(await page.getByRole('region', { name: 'Evidently 원본 차트' }).count(), 0)
+      assert.equal(await page.getByRole('link', { name: '원본 차트 새 탭에서 보기 ↗', exact: true }).count(), 0)
       const raw = await page.evaluate(async (url) => {
         const response = await fetch(url, { credentials: 'same-origin' })
         const bytes = await response.arrayBuffer()
@@ -114,7 +111,8 @@ test('report page opens only the compact view while preserving the raw report', 
       }, path + '/report')
       assert.deepEqual(raw, { status: 200, hash: expected[id].report_sha256 })
       const [popup, reply] = await Promise.all([
-        context.waitForEvent('page'), context.waitForEvent('response', { predicate: (response) => response.url() === origin + path + '/report?view=compact' }), link.click(),
+        context.waitForEvent('page'), context.waitForEvent('response', { predicate: (response) => response.url() === origin + path + '/report?view=compact' }),
+        page.evaluate((url) => { window.open(url, '_blank', 'noopener,noreferrer') }, path + '/report?view=compact'),
       ])
       assert.equal(reply.status(), 200)
       assert.equal((await reply.body()).toString(), report[path + '/report'].body + '\n<!-- compact fixture -->')

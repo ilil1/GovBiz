@@ -84,6 +84,8 @@ def model_response(model, request=None):
             raise ValueError("Invalid offline judge prompt")
         if "'verdicts' key" in prompt:
             answer = {"verdicts": [{"verdict": "yes", "reason": "테스트 판정"}]}
+        elif '"statements" key' in prompt:
+            answer = {"statements": ["테스트 답변 문장"]}
         elif '"claims" key' in prompt:
             answer = {"claims": ["테스트 주장"]}
         elif '"truths" key' in prompt:

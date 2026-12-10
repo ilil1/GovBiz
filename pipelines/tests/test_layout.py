@@ -37,11 +37,12 @@ if module == "reporting":
     frame = result["frame"]
     assert len(frame) == 6
     assert set(frame.columns) == {
-        "case_id", "outcome", "status_match", "citation_recall", "semantic_faithfulness",
+        "case_id", "outcome", "status_match", "citation_recall", "semantic_faithfulness", "semantic_answer_relevancy",
         "failed", "missing", "elapsed_ms", "input_tokens", "output_tokens",
     }
     # Historical captures have no AI judge verdict; they must remain unmeasured.
     assert frame["semantic_faithfulness"].isna().all()
+    assert frame["semantic_answer_relevancy"].isna().all()
     assert result["summary"]["semanticFaithfulness"] is None
     assert result["summary"]["completed"] is True
 assert not any(name.split(".", 1)[0] in {"prefect", "pipelines", "app", "apps"} for name in sys.modules)

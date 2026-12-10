@@ -362,21 +362,28 @@ class BudgetCleanupTests(TransactionTestCase):
     LLMOPS_INCREMENTAL_BUDGET_ENABLED=True,
 )
 class FaithfulnessBudgetCleanupTests(TransactionTestCase):
+    max_calls = 8
+    include_relevancy = False
+
     def setUp(self):
         from govbiz_evaluation_contracts.execution_spec import profile
 
         user = get_user_model().objects.create_user("faithfulness-cleanup-operator")
         self.budget = EvaluationBudget.objects.create(
-            call_limit=8, input_token_limit=8 * 32768, output_token_limit=8 * 2000
+            call_limit=self.max_calls,
+            input_token_limit=self.max_calls * 32768,
+            output_token_limit=self.max_calls * 2000,
         )
         config = {
             "model": "test-only",
-            "max_model_calls": 8,
+            "max_model_calls": self.max_calls,
             "max_input_tokens": 32768,
             "max_output_tokens": 2000,
             "faithfulness_enabled": True,
             "faithfulness_version": "4.3.7",
         }
+        if self.include_relevancy:
+            config.update(answer_relevancy_enabled=True, answer_relevancy_version="4.3.7")
         release = {
             "datasets": {"data": {"case_ids": ["one", "two"]}},
             "evaluation": {"scope": "fixed-answer-context-only"},
@@ -473,3 +480,20 @@ class FaithfulnessBudgetCleanupTests(TransactionTestCase):
         self.assertFalse(EvaluationBudgetCleanup.objects.exists())
         self.run.budget_reservation.refresh_from_db()
         self.assertIsNone(self.run.budget_reservation.closed_at)
+
+
+class RelevancyBudgetCleanupTests(FaithfulnessBudgetCleanupTests):
+    max_calls = 12
+    include_relevancy = True
+
+    def test_skipped_relevancy_verdict_preserves_unsettled_usage(self):
+        # Case one has no relevant statements, so its verdict is skipped.
+        for sequence in (0, 1, 2, 3, 5, 8):
+            self.authorize(sequence)
+        self.authorize(10, settle=False)
+        result = cleanup_reservation(**self.request)
+        self.assertTrue(result["applied"])
+        self.assertEqual(result["after"]["unknown_calls"], 1)
+        self.assertEqual(result["after"]["unknown_output_tokens"], 2000)
+        self.budget.refresh_from_db()
+        self.assertEqual(self.budget.allocated_calls, 7)

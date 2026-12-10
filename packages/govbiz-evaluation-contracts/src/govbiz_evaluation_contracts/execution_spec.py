@@ -27,6 +27,7 @@ EVALUATION_FILES = (
     EVIDENCE + "verify_flow.py",
     EVIDENCE + "reporting.py",
     EVIDENCE + "faithfulness.py",
+    EVIDENCE + "answer_relevancy.py",
     OPS + "managed_materials.py",
     AI + "app/support_program_evidence/models.py",
     AI + "app/support_program_identity.py",
@@ -64,6 +65,7 @@ PIPELINE_FILES = (
     PIPELINES + "evaluation/clients.py",
     EVIDENCE + "budget_client.py",
     EVIDENCE + "faithfulness.py",
+    EVIDENCE + "answer_relevancy.py",
     OPS + "catalog.py",
     OPS + "recovery_inputs.py",
     OPS + "execution_spec.py",
@@ -256,6 +258,13 @@ def profile(release, dataset_id, mode, config):
                  "model": config["model"], "max_output_tokens": config["max_output_tokens"],
                  "max_input_tokens": config["max_input_tokens"]}
                 for case_id in dataset["case_ids"] for phase in ("truths", "claims", "verdicts")
+            ])
+        if config.get("answer_relevancy_enabled") is True:
+            operations.extend([
+                {"id": f"answer_relevancy:{case_id}:{phase}", "kind": "answer_relevancy", "case_id": case_id,
+                 "model": config["model"], "max_output_tokens": config["max_output_tokens"],
+                 "max_input_tokens": config["max_input_tokens"]}
+                for case_id in dataset["case_ids"] for phase in ("statements", "verdicts")
             ])
     return {
         "schema_version": 2,

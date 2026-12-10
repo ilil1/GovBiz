@@ -249,7 +249,8 @@ def correct_usage(
                     or (
                         bool(calls)
                         and any(
-                            index not in sequences and plan[index]["kind"] != "faithfulness"
+                            index not in sequences
+                            and plan[index]["kind"] not in {"faithfulness", "answer_relevancy"}
                             for index in range(min(calls[-1].sequence + 1, len(plan)))
                         )
                     )
@@ -272,7 +273,10 @@ def correct_usage(
             if (
                 evidence["max_output_tokens"] != output_cap
                 or evidence["model"] != run.live_config.get("model")
-                or (item is not None and item["kind"] not in {"answer", "faithfulness"})
+                or (
+                    item is not None
+                    and item["kind"] not in {"answer", "faithfulness", "answer_relevancy"}
+                )
             ):
                 raise CorrectionUnavailable("답변 생성 응답의 승인 상한과 증거가 일치해야 합니다.")
         elif (

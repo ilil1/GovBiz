@@ -32,7 +32,7 @@ const fill = () => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 const profile = 'b'.repeat(64)
-const config = { model: 'test-model', fixture_sha256: 'c'.repeat(64), max_model_calls: 6, max_output_tokens: 25 }
+const config = { model: 'test-model', fixture_sha256: 'c'.repeat(64), max_model_calls: 6, max_output_tokens: 25, faithfulness_enabled: true as const, faithfulness_version: '4.3.7' as const, answer_relevancy_enabled: true as const, answer_relevancy_version: '4.3.7' as const }
 const catalog = { datasets: [{
   id: 'fixed', label: '공고 답변 평가', case_ids: ['Q01'], fixture: 'fixture',
   evaluation_scope: 'fixed-answer-context-only', captures: [{ id: 'capture', label: '기준' }],
@@ -78,19 +78,30 @@ const expectChange = (name: string, before: string, remaining: string, after: st
 }
 
 describe('관리자 누적 한도 변경', () => {
-  it('근거 충실도 평가를 포함한 최대 필요량을 실행 횟수만큼 입력하되 저장하지 않는다', async () => {
+  it('질문 관련성 설정이 없는 이전 서버의 예산을 승인하지 않는다', async () => {
+    const legacy = { ...config, answer_relevancy_enabled: undefined, answer_relevancy_version: undefined, max_model_calls: 4 }
+    const legacyDataset = { ...catalog.datasets[0], live_config: legacy, live_options: [{ live_config: legacy, execution_profile: profile }] }
+    const fetch = vi.fn(async (url: string) => url.includes('/evaluation-catalog') ? json({ datasets: [legacyDataset] }) : json({ ...summary, as_of: at }))
+    vi.stubGlobal('fetch', fetch)
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: /전체 한도 (설정|변경)하기/ }))
+    expect((await screen.findByRole('alert')).textContent).toContain('서버의 평가 설정이 오래되었습니다')
+    expect(screen.queryByRole('button', { name: '필요량 확인' })).toBeNull()
+    expect(fetch.mock.calls.some(([url]) => url.includes('/live-readiness'))).toBe(false)
+  })
+  it('두 AI 판정을 포함한 최대 필요량을 실행 횟수만큼 입력하되 저장하지 않는다', async () => {
     const data: BudgetSummary = { ...summary, state: 'consistent', input_state: 'enforced', legacy_live_run_count: 0,
       limits: { calls: 100, input_tokens: 9000, output_tokens: 3000 },
       allocated: { calls: 0, input_tokens: 0, output_tokens: 0 },
       remaining: { calls: 100, input_tokens: 9000, output_tokens: 3000 } }
-    const liveConfig = { ...config, max_model_calls: 4, max_input_tokens: 32768, max_output_tokens: 2000,
-      faithfulness_enabled: true, faithfulness_version: '4.3.7' }
+    const liveConfig = { ...config, max_model_calls: 6, max_input_tokens: 32768, max_output_tokens: 2000,
+      faithfulness_enabled: true, faithfulness_version: '4.3.7', answer_relevancy_enabled: true, answer_relevancy_version: '4.3.7' }
     const dataset = { ...catalog.datasets[0], live_config: liveConfig,
       live_options: [{ live_config: liveConfig, execution_profile: profile }] }
     const fetch = vi.fn(async (url: string, _options?: RequestInit) => {
       if (url.includes('/evaluation-catalog')) return json({ datasets: [dataset] })
       if (url.includes('/evaluations/live-readiness?')) return json({ ...readiness,
-        required: { calls: 4, input_tokens: 131072, output_tokens: 8000 } })
+        required: { calls: 6, input_tokens: 196608, output_tokens: 12000 } })
       return json({ ...data, as_of: at })
     })
     vi.stubGlobal('fetch', fetch)
@@ -100,15 +111,15 @@ describe('관리자 누적 한도 변경', () => {
     fireEvent.change(await screen.findByRole('combobox', { name: '평가 자료 선택' }), { target: { value: 'fixed' } })
     fireEvent.change(screen.getByLabelText('평가할 횟수'), { target: { value: '2' } })
     fireEvent.click(screen.getByRole('button', { name: '필요량 확인' }))
-    expect(await screen.findByText(/질문마다 답변 생성 1회와 근거 충실도 판정 최대 3회/)).toBeTruthy()
-    expect(screen.getByText('8회')).toBeTruthy()
-    expect(screen.getByText('262,144토큰')).toBeTruthy()
-    expect(screen.getByText('16,000토큰')).toBeTruthy()
+    expect(await screen.findByText(/질문마다 답변 생성 1회, 근거 충실도 판정 최대 3회와 질문 관련성 판정 최대 2회/)).toBeTruthy()
+    expect(screen.getByText('12회')).toBeTruthy()
+    expect(screen.getByText('393,216토큰')).toBeTruthy()
+    expect(screen.getByText('24,000토큰')).toBeTruthy()
     expect(fetch.mock.calls.some(([url]) => url.includes('faithfulness_enabled=true'))).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: '최대 가능량으로 입력하고 계속' }))
-    expect(screen.getByLabelText('AI 요청 확보 횟수')).toHaveProperty('value', '8')
-    expect(screen.getByLabelText('AI에 보내는 내용 확보량 (입력 토큰)')).toHaveProperty('value', '262144')
-    expect(screen.getByLabelText('AI 답변 확보량 (출력 토큰)')).toHaveProperty('value', '16000')
+    expect(screen.getByLabelText('AI 요청 확보 횟수')).toHaveProperty('value', '12')
+    expect(screen.getByLabelText('AI에 보내는 내용 확보량 (입력 토큰)')).toHaveProperty('value', '393216')
+    expect(screen.getByLabelText('AI 답변 확보량 (출력 토큰)')).toHaveProperty('value', '24000')
     expect(fetch.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true)
     expect(onSaved).not.toHaveBeenCalled()
   })

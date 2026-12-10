@@ -33,6 +33,7 @@ def operation_plan(run):
         raise BudgetUnavailable
     cases = dataset.get("case_ids")
     faithfulness = config.get("faithfulness_enabled", False)
+    relevancy = config.get("answer_relevancy_enabled", False)
     if (
         spec.get("evaluation_scope") != "fixed-answer-context-only"
         or spec.get("execution_mode") != "live"
@@ -46,9 +47,13 @@ def operation_plan(run):
         or len(set(cases)) != len(cases)
         or type(config.get("max_model_calls")) is not int
         or type(faithfulness) is not bool
+        or type(relevancy) is not bool
+        or (relevancy and not faithfulness)
+        or (relevancy and config.get("answer_relevancy_version") != "4.3.7")
+        or (not relevancy and "answer_relevancy_version" in config)
         or (faithfulness and config.get("faithfulness_version") != "4.3.7")
         or (not faithfulness and "faithfulness_version" in config)
-        or config["max_model_calls"] != len(cases) * (4 if faithfulness else 1)
+        or config["max_model_calls"] != len(cases) * (1 + 3 * faithfulness + 2 * relevancy)
         or type(config.get("max_output_tokens")) is not int
         or config["max_output_tokens"] <= 0
         or not isinstance(config.get("model"), str)
@@ -88,6 +93,21 @@ def operation_plan(run):
             }
             for case in cases
             for phase in ("truths", "claims", "verdicts")
+        )
+    if relevancy:
+        if "max_input_tokens" not in config:
+            raise BudgetUnavailable
+        expected.extend(
+            {
+                "id": f"answer_relevancy:{case}:{phase}",
+                "kind": "answer_relevancy",
+                "case_id": case,
+                "model": config["model"],
+                "max_input_tokens": config["max_input_tokens"],
+                "max_output_tokens": config["max_output_tokens"],
+            }
+            for case in cases
+            for phase in ("statements", "verdicts")
         )
     if spec["model_operations"] != expected:
         raise BudgetUnavailable

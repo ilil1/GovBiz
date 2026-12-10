@@ -398,6 +398,15 @@ class DevTests(unittest.TestCase):
                         dev.included(relative, rules), relative + " is excluded from the runner context"
                     )
 
+    def test_runner_context_includes_both_ai_judges(self):
+        root = dev.REPOSITORY_ROOT
+        rules = (root / "infrastructure/llmops/Dockerfile.runner.dockerignore").read_text()
+        for name in ("faithfulness.py", "answer_relevancy.py"):
+            source = root / "pipelines/evals/support_program_evidence/integrations" / name
+            with self.subTest(judge=name):
+                self.assertTrue(source.is_file(), name)
+                self.assertTrue(dev.included(source.relative_to(root).as_posix(), rules))
+
     def test_runner_module_guard_detects_missing_production_file(self):
         package = self.root / "evaluation"
         (package / "nested").mkdir(parents=True)

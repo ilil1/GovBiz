@@ -86,13 +86,15 @@ class ExecutionSpecTests(TestCase):
         from .models import EvaluationBudget
 
         EvaluationBudget.objects.create(
-            call_limit=24, input_token_limit=786432, output_token_limit=48000
+            call_limit=36, input_token_limit=1179648, output_token_limit=72000
         )
         payload = {
             **self.payload,
             "execution_mode": "live",
             "candidate_capture_id": "new-model-response",
-            "live_config": live_config(LEGACY_DATASET_ID, faithfulness_enabled=True),
+            "live_config": live_config(
+                LEGACY_DATASET_ID, faithfulness_enabled=True, answer_relevancy_enabled=True
+            ),
             "confirm_paid_run": True,
             "execution_profile": public_datasets()[0]["execution_profiles"]["live"],
         }

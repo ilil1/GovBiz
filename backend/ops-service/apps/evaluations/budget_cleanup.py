@@ -154,7 +154,8 @@ def cleanup_reservation(*, run_id, actor, reason, request_id, apply=False):
                     or (
                         bool(calls)
                         and any(
-                            index not in sequences and plan[index]["kind"] != "faithfulness"
+                            index not in sequences
+                            and plan[index]["kind"] not in {"faithfulness", "answer_relevancy"}
                             for index in range(min(calls[-1].sequence + 1, len(plan)))
                         )
                     )

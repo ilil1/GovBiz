@@ -247,6 +247,26 @@ class DashboardAggregationTests(SimpleTestCase):
             points[0]["coverage"]["faithfulness"], points[1]["coverage"]["faithfulness"]
         )
 
+    def test_relevancy_needs_valid_scores_and_compatible_judge(self):
+        first, second = fixed_run(), fixed_run()
+        for run in (first, second):
+            run.comparison["candidate_execution"]["answer_relevancy_judge_sha256"] = "e" * 64
+            run.comparison["metrics"].append({"key": "semanticAnswerRelevancy", "candidate": 0.75})
+            run.comparison["cases"][0]["candidate"]["semantic_answer_relevancy"] = 0.5
+            run.comparison["cases"][1]["candidate"]["semantic_answer_relevancy"] = 1.0
+        second.comparison["candidate_execution"]["answer_relevancy_judge_sha256"] = "f" * 64
+        points = dashboard_data([first, second], 2)["series"][0]["points"]
+        self.assertEqual([p["values"]["relevancy"] for p in points], [0.75, 0.75])
+        self.assertEqual([p["samples"]["relevancy"] for p in points], [2, 2])
+        self.assertNotEqual(points[0]["coverage"]["relevancy"], points[1]["coverage"]["relevancy"])
+        second.comparison["cases"][0]["candidate"]["semantic_answer_relevancy"] = 1.0
+        point = dashboard_data([second], 1)["series"][0]["points"][0]
+        self.assertIsNone(point["values"]["relevancy"])
+        self.assertIsNone(point["samples"]["relevancy"])
+        self.assertIsNone(point["coverage"]["relevancy"])
+        old_point = dashboard_data([fixed_run()], 1)["series"][0]["points"][0]
+        self.assertIsNone(old_point["values"]["relevancy"])
+
     def test_unverifiable_faithfulness_is_unmeasured(self):
         for fault in ("missing_judge", "wrong_mean", "invalid_score", "duplicate_case"):
             with self.subTest(fault=fault):

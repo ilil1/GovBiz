@@ -94,6 +94,7 @@ def prompt_profile(request):
             dataset_id,
             model=selected["model"],
             faithfulness_enabled=True,
+            answer_relevancy_enabled=True,
         )
         if config is None:
             raise ValueError("등록된 새 모델 호출 계획이 없습니다.")
@@ -138,6 +139,7 @@ def live_readiness(request):
             dataset_id,
             model=query.validated_data.get("model"),
             faithfulness_enabled=True,
+            answer_relevancy_enabled=True,
         )
         if config is None:
             return Response({"detail": "등록된 새 모델 호출 계획이 없습니다."}, status=400)

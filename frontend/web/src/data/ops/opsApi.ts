@@ -60,9 +60,9 @@ const productionDetailSchema = z.union([
 export type ProductionQuality = z.infer<typeof productionQualitySchema>
 export type ProductionSample = z.infer<typeof productionDetailSchema>
 export type ProductionReviewInput = Pick<NonNullable<ProductionSample['review']>, 'grounded' | 'relevant' | 'complete' | 'note' | 'reference_answer' | 'expected_status' | 'expected_citation_ids'> & { request_id: string; version: number; material_sha256: string }
-const dashboardMetricsSchema = z.object({ status: z.number().min(0).max(1).nullable(), citation: z.number().min(0).max(1).nullable(), faithfulness: z.number().min(0).max(1).nullable().default(null), latency: z.number().nonnegative().nullable(), input_tokens: z.number().nonnegative().nullable(), output_tokens: z.number().nonnegative().nullable() })
-const dashboardSamplesSchema = z.object({ status: z.number().int().nonnegative().nullable(), citation: z.number().int().nonnegative().nullable(), faithfulness: z.number().int().nonnegative().nullable().default(null), latency: z.number().int().nonnegative().nullable(), input_tokens: z.number().int().nonnegative().nullable(), output_tokens: z.number().int().nonnegative().nullable() })
-const dashboardCoverageSchema = z.object({ status: z.string().nullable(), citation: z.string().nullable(), faithfulness: z.string().nullable().default(null), latency: z.string().nullable(), input_tokens: z.string().nullable(), output_tokens: z.string().nullable() })
+const dashboardMetricsSchema = z.object({ status: z.number().min(0).max(1).nullable(), citation: z.number().min(0).max(1).nullable(), faithfulness: z.number().min(0).max(1).nullable().default(null), relevancy: z.number().min(0).max(1).nullable().default(null), latency: z.number().nonnegative().nullable(), input_tokens: z.number().nonnegative().nullable(), output_tokens: z.number().nonnegative().nullable() })
+const dashboardSamplesSchema = z.object({ status: z.number().int().nonnegative().nullable(), citation: z.number().int().nonnegative().nullable(), faithfulness: z.number().int().nonnegative().nullable().default(null), relevancy: z.number().int().nonnegative().nullable().default(null), latency: z.number().int().nonnegative().nullable(), input_tokens: z.number().int().nonnegative().nullable(), output_tokens: z.number().int().nonnegative().nullable() })
+const dashboardCoverageSchema = z.object({ status: z.string().nullable(), citation: z.string().nullable(), faithfulness: z.string().nullable().default(null), relevancy: z.string().nullable().default(null), latency: z.string().nullable(), input_tokens: z.string().nullable(), output_tokens: z.string().nullable() })
 const dashboardSchema = z.object({
   as_of: z.iso.datetime({ offset: true }), configured_model: z.string(),
   // 이전 Ops 응답도 읽되, 서버가 알리지 않은 실행 모델을 임의로 추가하지 않는다.
@@ -117,6 +117,7 @@ const promptSchema = promptSnapshotSchema.extend({
 export type EvaluationPrompt = z.infer<typeof promptSchema>
 const liveConfigSchema = z.object({
   faithfulness_enabled: z.literal(true).optional(), faithfulness_version: z.literal('4.3.7').optional(),
+  answer_relevancy_enabled: z.literal(true).optional(), answer_relevancy_version: z.literal('4.3.7').optional(),
   prompt: promptSnapshotSchema.optional(),
   document_vectors: z.record(z.string(), z.object({
     key: z.string().regex(/^[a-f0-9]{64}$/), sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable(), source_case_id: z.string(),
@@ -127,6 +128,11 @@ const liveConfigSchema = z.object({
   max_total_input_tokens: z.number().int().positive().optional(), max_total_output_tokens: z.number().int().positive().optional(),
   model: z.string(), fixture_sha256: z.string(), max_model_calls: z.number().int().positive(), max_output_tokens: z.number().int().positive(),
 })
+export const supportsMandatoryEvaluation = (config: z.infer<typeof liveConfigSchema>, caseCount: number) =>
+  config.faithfulness_enabled === true && config.faithfulness_version === '4.3.7'
+  && config.answer_relevancy_enabled === true && config.answer_relevancy_version === '4.3.7'
+  && config.max_model_calls === caseCount * 6
+
 const sessionSchema = z.object({
   user: z.object({ id: z.string(), username: z.string() }).nullable(),
   csrf_token: z.string(),
@@ -183,15 +189,16 @@ const executionSchema = z.object({
   run_id: z.string(), model: z.string(), prompt_sha256: z.string().nullable(), runner_sha256: z.string().nullable(),
   capture_sha256: z.string(), started_at: z.string().nullable(), source_case_ids: z.array(z.string()),
   faithfulness_judge_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
+  answer_relevancy_judge_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
 })
-const observationSchema = z.object({ outcome: z.enum(['success', 'error', 'missing']), status_match: z.number().nullable(), citation_recall: z.number().nullable(), semantic_faithfulness: z.number().min(0).max(1).nullable().optional(), semantic_faithfulness_reasons: z.array(z.string().max(2000)).optional() })
+const observationSchema = z.object({ outcome: z.enum(['success', 'error', 'missing']), status_match: z.number().nullable(), citation_recall: z.number().nullable(), semantic_faithfulness: z.number().min(0).max(1).nullable().optional(), semantic_faithfulness_reasons: z.array(z.string().max(2000)).optional(), semantic_answer_relevancy: z.number().min(0).max(1).nullable().optional(), semantic_answer_relevancy_reasons: z.array(z.string().max(2000)).optional() })
 const fixedComparisonSchema = z.object({
   scope: z.string().nullable().default(null),
   retrieval_evaluated: z.boolean().nullable().default(null),
   schema_version: z.literal(2), comparison: z.enum(['self-replay', 'candidate-reference']), case_ids: z.array(z.string()),
   candidate_execution: executionSchema, reference_execution: executionSchema,
   metrics: z.array(z.object({
-    key: z.enum(['statusAccuracy', 'referenceCitationRecall', 'failureRate', 'missingRate', 'meanLatencyMs', 'meanInputTokens', 'meanOutputTokens', 'semanticFaithfulness']),
+    key: z.enum(['statusAccuracy', 'referenceCitationRecall', 'failureRate', 'missingRate', 'meanLatencyMs', 'meanInputTokens', 'meanOutputTokens', 'semanticFaithfulness', 'semanticAnswerRelevancy']),
     reference: z.number().nullable(), candidate: z.number().nullable(), delta: z.number().nullable(),
   })),
   cases: z.array(z.object({ case_id: z.string(), reference: observationSchema, candidate: observationSchema })),
@@ -232,7 +239,7 @@ const runSchema = z.object({
   summary: z.object({
     caseCount: z.number().optional(), observedCaseCount: z.number().optional(),
     statusAccuracy: z.number().nullable().optional(), referenceCitationRecall: z.number().nullable().optional(),
-    semanticFaithfulness: z.number().nullable().optional(),
+    semanticFaithfulness: z.number().nullable().optional(), semanticAnswerRelevancy: z.number().min(0).max(1).nullable().optional(),
   }),
   model_api_calls: z.number().nullable(), evaluation_run_id: z.string().nullable(),
   trace_links: z.array(z.object({ case_id: z.string(), url: z.url().refine((value) => /^https?:\/\//.test(value)) })),
@@ -665,7 +672,7 @@ export const getDefaultEvaluationPrompt = (signal?: AbortSignal) => request('/pr
 export const createEvaluationPrompt = (name: string, text: string, owner: string) => post('/prompts', { name, text }, promptSchema, false, owner)
 export const getPromptProfile = (datasetId: string, model: string, promptId: string, signal?: AbortSignal, faithfulnessEnabled = false) => request(
   `/prompt-profile?${new URLSearchParams({ dataset_id: datasetId, model, prompt_id: promptId, ...(faithfulnessEnabled ? { faithfulness_enabled: 'true' } : {}) })}`,
-  z.object({ live_config: liveConfigSchema, execution_profile: z.string().regex(/^[a-f0-9]{64}$/) }).refine((value) => value.live_config.model === model && value.live_config.prompt?.id === promptId && (value.live_config.faithfulness_enabled === true) === faithfulnessEnabled && (faithfulnessEnabled ? value.live_config.faithfulness_version === '4.3.7' : value.live_config.faithfulness_version === undefined)), { signal },
+  z.object({ live_config: liveConfigSchema, execution_profile: z.string().regex(/^[a-f0-9]{64}$/) }).refine((value) => value.live_config.model === model && value.live_config.prompt?.id === promptId && (value.live_config.faithfulness_enabled === true) === faithfulnessEnabled && (faithfulnessEnabled ? value.live_config.faithfulness_version === '4.3.7' && value.live_config.answer_relevancy_enabled === true && value.live_config.answer_relevancy_version === '4.3.7' : value.live_config.faithfulness_version === undefined)), { signal },
 )
 export const getManagedDatasets = (signal?: AbortSignal) => request('/datasets', z.object({ datasets: z.array(managedDatasetSchema), builtin_count: z.number().int().nonnegative().optional() }), { signal })
 export const getManagedDataset = (id: string, signal?: AbortSignal) => request(`/datasets/${encodeURIComponent(id)}`, managedDatasetSchema.refine((value) => value.id === id), { signal })

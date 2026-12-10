@@ -408,6 +408,7 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
     from support_program_evidence.evaluators import evaluate
     from support_program_evidence.integrations.budget_client import BudgetClient
     from support_program_evidence.integrations.faithfulness import evaluate_faithfulness
+    from support_program_evidence.integrations.answer_relevancy import evaluate_answer_relevancy
 
     runner = load_runner()
     state, base = server
@@ -461,17 +462,21 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
     evaluate_faithfulness(prepared[:1], capture, tmp_path / "capture", budget, "gpt-6-luna")
     assert capture["faithfulnessCompleted"] is True
     assert capture["cases"][0]["semanticFaithfulness"] == 1.0
+    evaluate_answer_relevancy(prepared[:1], capture, tmp_path / "capture", budget, "gpt-6-luna")
+    assert capture["answerRelevancyCompleted"] is True
+    assert capture["cases"][0]["semanticAnswerRelevancy"] == 1.0
     with openai.OpenAI(api_key="offline") as client, pytest.raises(RuntimeError, match="non-allowlisted"):
         client._client.get("https://example.com/")
     budget.close()
     assert [action for action, _ in budget_actions] == [
         "claim", "authorize", "settle", "authorize", "settle",
-        "authorize", "settle", "authorize", "settle", "close",
+        "authorize", "settle", "authorize", "settle", "authorize", "settle",
+        "authorize", "settle", "close",
     ]
     case_id = prepared[0][0]["id"]
     expected_operations = [f"answer:{case_id}"] + [
         f"faithfulness:{case_id}:{stage}" for stage in ("truths", "claims", "verdicts")
-    ]
+    ] + [f"answer_relevancy:{case_id}:{stage}" for stage in ("statements", "verdicts")]
     for sequence, operation in enumerate(expected_operations):
         authorization, settlement = budget_actions[1 + sequence * 2:3 + sequence * 2]
         assert authorization[1]["sequence"] == sequence
@@ -480,7 +485,7 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
         assert settlement[1]["usage"] == probe.USAGE
     assert [event["stage"] for event in state.snapshot(run_id)["events"]] == [
         "claim",
-        *[stage for sequence in range(4) for stage in (
+        *[stage for sequence in range(6) for stage in (
             f"before_authorize_{sequence}", "authorize", "model_sent", "settle",
             f"after_settle_{sequence}",
         )],

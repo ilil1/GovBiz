@@ -20,14 +20,15 @@ const fixedDescriptions = {
   meanInputTokens: ['평균 입력 토큰', '기록된 입력 토큰 사용량의 평균입니다. 요금이 아닌 토큰 수입니다.'],
   meanOutputTokens: ['평균 출력 토큰', '기록된 출력 토큰 사용량의 평균입니다. 요금이 아닌 토큰 수입니다.'],
   semanticFaithfulness: ['답변의 근거 충실도', 'AI 평가자가 제공된 공고 내용과 답변의 일치 정도를 판단한 점수입니다. 자동 판정은 사실 정확성을 보장하지 않으며 사람이 답변과 근거를 검토해야 합니다.'],
+  semanticAnswerRelevancy: ['질문 관련성', 'AI 평가자가 답변의 각 내용이 질문과 관련 있는지 판단한 점수입니다. 점수가 높아도 필요한 내용을 빠짐없이 답했거나 사실에 맞는다는 보장은 없습니다.'],
 } as const
 
 function metrics(comparison: Comparison): Metric[] {
   return comparison.metrics.filter((item) => !['failureRate', 'missingRate'].includes(item.key)
-    && (item.key !== 'semanticFaithfulness' || item.candidate !== null || item.reference !== null)).map((item) => ({
+    && (!['semanticFaithfulness', 'semanticAnswerRelevancy'].includes(item.key) || item.candidate !== null || item.reference !== null)).map((item) => ({
     label: fixedDescriptions[item.key][0], description: fixedDescriptions[item.key][1],
     candidate: item.candidate, reference: item.reference,
-    comparisonUnavailable: item.key === 'semanticFaithfulness' && item.candidate !== null && item.reference !== null && item.delta === null,
+    comparisonUnavailable: ['semanticFaithfulness', 'semanticAnswerRelevancy'].includes(item.key) && item.candidate !== null && item.reference !== null && item.delta === null,
     unit: item.key === 'meanLatencyMs' ? 'ms' : ['meanInputTokens', 'meanOutputTokens'].includes(item.key) ? 'tokens' : undefined,
   }))
 }
@@ -149,6 +150,8 @@ export function EvaluationReport({ onExpired }: { onExpired: () => void }) {
                   {fixed && ([['후보', fixed.candidate], ['비교 대상', fixed.reference]] as const).map(([label, item]) => <p key={label}>{label} 실행: {({ success: '응답 기록 있음', error: '실행 오류', missing: '응답 누락' })[item.outcome]} · 상태 일치 {percent(item.status_match)} · 인용 재현율 {percent(item.citation_recall)}</p>)}
                   {fixed && (fixed.candidate.semantic_faithfulness != null || fixed.reference.semantic_faithfulness != null) && <p>답변의 근거 충실도 (AI 판정): 후보 {percent(fixed.candidate.semantic_faithfulness ?? null)} · 비교 대상 {percent(fixed.reference.semantic_faithfulness ?? null)}</p>}
                   {fixed?.candidate.outcome === 'success' && fixed.candidate.semantic_faithfulness != null && !!fixed.candidate.semantic_faithfulness_reasons?.length && <div><h3 className="font-semibold">후보 답변의 AI 판정 이유</h3><ul className="list-disc space-y-1 pl-5">{fixed.candidate.semantic_faithfulness_reasons.map((reason, reasonIndex) => <li key={`${reasonIndex}:${reason}`} className="whitespace-pre-wrap break-words">{reason}</li>)}</ul></div>}
+                  {fixed && (fixed.candidate.semantic_answer_relevancy != null || fixed.reference.semantic_answer_relevancy != null) && <p>질문 관련성 (AI 판정): 후보 {percent(fixed.candidate.semantic_answer_relevancy ?? null)} · 비교 대상 {percent(fixed.reference.semantic_answer_relevancy ?? null)}</p>}
+                  {fixed?.candidate.outcome === 'success' && fixed.candidate.semantic_answer_relevancy != null && !!fixed.candidate.semantic_answer_relevancy_reasons?.length && <div><h3 className="font-semibold">질문 관련성 판정 이유</h3><ul className="list-disc space-y-1 pl-5">{fixed.candidate.semantic_answer_relevancy_reasons.map((reason, reasonIndex) => <li key={`${reasonIndex}:${reason}`} className="whitespace-pre-wrap break-words">{reason}</li>)}</ul></div>}
                   {source && <div className="grid gap-3 xl:grid-cols-2">{([['후보 답변', source.candidate], ['비교 대상 답변', source.reference]] as const).map(([label, answer]) => <div key={label} className="rounded-lg bg-surface-muted p-3"><h3 className="mb-2 font-bold">{label}</h3><p className="whitespace-pre-wrap break-words">{answer || '저장된 답변 없음'}</p></div>)}</div>}
                 </div>
               </details>

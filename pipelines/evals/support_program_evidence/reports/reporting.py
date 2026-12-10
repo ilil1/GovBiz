@@ -37,6 +37,7 @@ RESULT_SCHEMA = pa.DataFrameSchema({
     "status_match": pa.Column(float, pa.Check.isin([0.0, 1.0]), nullable=True),
     "citation_recall": pa.Column(float, pa.Check.in_range(0, 1), nullable=True),
     "semantic_faithfulness": pa.Column(float, pa.Check.in_range(0, 1), nullable=True),
+    "semantic_answer_relevancy": pa.Column(float, pa.Check.in_range(0, 1), nullable=True),
     "failed": pa.Column(float, pa.Check.isin([0.0, 1.0])),
     "missing": pa.Column(float, pa.Check.isin([0.0, 1.0])),
     "elapsed_ms": pa.Column(float, pa.Check.ge(0), nullable=True),
@@ -97,6 +98,7 @@ def load_results(fixture_path: Path, capture_path: Path, case_ids: list[str] | N
             "case_id": case["id"], "outcome": outcome,
             "status_match": float(observed["statusMatches"]) if outcome == "success" else None,
             "citation_recall": recall, "semantic_faithfulness": observed.get("semanticFaithfulness"),
+            "semantic_answer_relevancy": observed.get("semanticAnswerRelevancy"),
             "failed": float(outcome == "error"), "missing": float(outcome == "missing"),
             "elapsed_ms": record.get("elapsedMs"),
             "input_tokens": (usage or {}).get("input_tokens"), "output_tokens": (usage or {}).get("output_tokens"),
@@ -177,6 +179,7 @@ def create_report(current: dict, reference: dict, output: Path) -> dict:
                 "retrieval_evaluated": False,
                 "reference_source": current["summary"]["referenceSource"],
                 "semantic_faithfulness": "measured" if current["summary"]["semanticFaithfulness"] is not None else "unmeasured",
+                "semantic_answer_relevancy": "measured" if current["summary"].get("semanticAnswerRelevancy") is not None else "unmeasured",
                 "data_type": current["summary"]["dataType"],
                 "comparison": "self-replay" if current["run_id"] == reference["run_id"] else "candidate-reference"}
     paired_columns = (["status_match", "citation_recall"]
@@ -209,6 +212,7 @@ def create_report(current: dict, reference: dict, output: Path) -> dict:
                 "source_case_ids": result["source_case_ids"],
                 "measurement_kind": result["summary"].get("measurementKind", "recorded-answer"),
                 "faithfulness_judge_sha256": result["summary"].get("faithfulnessJudgeSha256"),
+                "answer_relevancy_judge_sha256": result["summary"].get("answerRelevancyJudgeSha256"),
                 "provenance": result["summary"].get("provenance")}
 
     metrics = []
@@ -219,40 +223,52 @@ def create_report(current: dict, reference: dict, output: Path) -> dict:
         ("meanLatencyMs", "elapsed_ms", None), ("meanInputTokens", "input_tokens", None),
         ("meanOutputTokens", "output_tokens", None),
         ("semanticFaithfulness", None, "semanticFaithfulness"),
+        ("semanticAnswerRelevancy", None, "semanticAnswerRelevancy"),
     ]:
         def value(result):
             if summary_key:
-                return result["summary"][summary_key]
+                return result["summary"].get(summary_key)
             # 일부 사례의 관측값만으로 전체 평균처럼 표시하지 않는다.
             series = result["frame"][column]
             return float(series.mean()) if series.notna().all() else None
         before, after = value(reference), value(current)
-        compatible_judge = (key != "semanticFaithfulness" or
-                            bool(current["summary"].get("faithfulnessJudgeSha256")) and
-                            current["summary"].get("faithfulnessJudgeSha256") == reference["summary"].get("faithfulnessJudgeSha256") and
-                            set(current["frame"].loc[current["frame"].semantic_faithfulness.notna(), "case_id"]) ==
-                            set(reference["frame"].loc[reference["frame"].semantic_faithfulness.notna(), "case_id"]))
+        judge_metric = {
+            "semanticFaithfulness": ("faithfulnessJudgeSha256", "semantic_faithfulness"),
+            "semanticAnswerRelevancy": ("answerRelevancyJudgeSha256", "semantic_answer_relevancy"),
+        }.get(key)
+        compatible_judge = True
+        if judge_metric:
+            judge_key, score_column = judge_metric
+            compatible_judge = bool(current["summary"].get(judge_key)) and (
+                current["summary"].get(judge_key) == reference["summary"].get(judge_key)
+                and set(current["frame"].loc[current["frame"][score_column].notna(), "case_id"])
+                == set(reference["frame"].loc[reference["frame"][score_column].notna(), "case_id"])
+            )
         metrics.append({"key": key, "reference": before, "candidate": after,
                         "delta": None if before is None or after is None or not compatible_judge else after - before})
     cases = []
     for before, after in zip(reference["frame"].to_dict(orient="records"), current["frame"].to_dict(orient="records"), strict=True):
         def observation(row):
             return {name: None if pd.isna(row[name]) else row[name]
-                    for name in ["outcome", "status_match", "citation_recall", "semantic_faithfulness"]}
+                    for name in ["outcome", "status_match", "citation_recall", "semantic_faithfulness", "semantic_answer_relevancy"]}
         candidate_observation = observation(after)
         record = next(item for item in current["capture"]["cases"] if item["caseId"] == after["case_id"]) if after["outcome"] != "missing" else {}
         candidate_observation["trace_id"] = record.get("traceId")
         candidate_observation["semantic_faithfulness_reasons"] = (
             record.get("semanticFaithfulnessReasons", []) if current["summary"].get("faithfulnessJudgeSha256") else []
         )
+        candidate_observation["semantic_answer_relevancy_reasons"] = (
+            record.get("semanticAnswerRelevancyReasons", []) if current["summary"].get("answerRelevancyJudgeSha256") else []
+        )
         cases.append({"case_id": after["case_id"], "reference": observation(before), "candidate": candidate_observation})
     return {**metadata, "candidate_execution": execution(current), "reference_execution": execution(reference),
             "metrics": metrics, "cases": cases, "artifact_sha256": artifacts, "reported_columns": columns,
             "current": {key: current["summary"][key] for key in [
                 "caseCount", "observedCaseCount", "completed", "statusAccuracy", "referenceCitationRecall", "semanticFaithfulness",
-            ]}, "reference": {key: reference["summary"][key] for key in [
+            ]} | {"semanticAnswerRelevancy": current["summary"].get("semanticAnswerRelevancy")},
+            "reference": {key: reference["summary"][key] for key in [
                 "caseCount", "observedCaseCount", "completed", "statusAccuracy", "referenceCitationRecall", "semanticFaithfulness",
-            ]}}
+            ]} | {"semanticAnswerRelevancy": reference["summary"].get("semanticAnswerRelevancy")}}
 
 
 def validate_reassessment(value: dict | None) -> dict | None:

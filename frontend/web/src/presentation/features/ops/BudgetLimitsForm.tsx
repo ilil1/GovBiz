@@ -244,11 +244,11 @@ export function BudgetLimitsForm({ summary, owner, onSaved, onExpired }: {
       </details>
         <div className="space-y-1">
           <label className="grid gap-2 font-semibold text-ink">{calculated ? 'AI 요청 확보 횟수' : 'AI 요청 허용 횟수'}<input className="min-h-11 rounded-lg border border-line px-3 py-2 focus:outline-2 focus:outline-brand-primary" inputMode="numeric" value={calls} onChange={(event) => { setCalls(event.target.value); setFillNotice('') }} aria-describedby={`${helpId}-calls`} required /></label>
-          {calculated && <CalculationPreview label="AI 요청" value={calculated.calls} entered={calls} currentLimit={previous?.calls} unit="회" />}<p id={`${helpId}-calls`} className="sr-only">답변 생성과 근거 충실도 판정에 사용하는 API 호출의 총횟수입니다. 평가 횟수나 질문 수를 뜻하지 않습니다.</p>
+          {calculated && <CalculationPreview label="AI 요청" value={calculated.calls} entered={calls} currentLimit={previous?.calls} unit="회" />}<p id={`${helpId}-calls`} className="sr-only">답변 생성과 근거 충실도·질문 관련성 판정에 사용하는 API 호출의 총횟수입니다. 평가 횟수나 질문 수를 뜻하지 않습니다.</p>
         </div>
         <div className="space-y-1">
           <label className="grid gap-2 font-semibold text-ink">{calculated ? 'AI 답변 확보량 (출력 토큰)' : 'AI 답변 허용량 (출력 토큰)'}<input className="min-h-11 rounded-lg border border-line px-3 py-2 focus:outline-2 focus:outline-brand-primary" inputMode="numeric" value={output} onChange={(event) => { setOutput(event.target.value); setFillNotice('') }} aria-describedby={`${helpId}-output`} required /></label>
-          {calculated && <CalculationPreview label="AI 답변" value={calculated.output} entered={output} currentLimit={previous?.output_tokens} unit="토큰" />}<p id={`${helpId}-output`} className="sr-only">모델이 생성하는 답변과 근거 충실도 판정 등 출력 분량의 총상한입니다. 호출 전에 남은 한도를 확인합니다.</p>
+          {calculated && <CalculationPreview label="AI 답변" value={calculated.output} entered={output} currentLimit={previous?.output_tokens} unit="토큰" />}<p id={`${helpId}-output`} className="sr-only">모델이 생성하는 답변과 근거 충실도·질문 관련성 판정 등 출력 분량의 총상한입니다. 호출 전에 남은 한도를 확인합니다.</p>
         </div>
         <div className="space-y-2 sm:col-span-2">
           <div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-ink">{calculated?.input ? 'AI에 보내는 내용 확보량 (입력 토큰)' : 'AI에 보내는 내용 허용량 (입력 토큰)'}</span><details className="relative"><summary aria-label="입력 한도 도움말" className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-line text-xs font-bold">?</summary><p className="mt-2 rounded-lg bg-surface-muted p-3 text-xs leading-5 text-ink-muted">질문과 공고 등 AI에 보내는 내용의 양입니다. 처음에는 비워 둔 채 저장할 수 있지만, 새 평가를 실행하려면 입력 한도를 설정해야 합니다. 설정 후에는 해제할 수 없으며, 0을 입력하면 사용할 수 없습니다.</p></details></div>

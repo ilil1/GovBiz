@@ -149,6 +149,10 @@ class UsageReceiptTests(SimpleTestCase):
     LLMOPS_INCREMENTAL_BUDGET_ENABLED=False,
 )
 class FaithfulnessUsageCorrectionTests(TransactionTestCase):
+    max_calls = 8
+    include_relevancy = False
+    pending_sequence = 5
+
     def setUp(self):
         from govbiz_evaluation_contracts.execution_spec import profile
 
@@ -160,16 +164,20 @@ class FaithfulnessUsageCorrectionTests(TransactionTestCase):
         self.addCleanup(override.disable)
         user = get_user_model().objects.create_user("faithfulness-correction-operator")
         self.budget = EvaluationBudget.objects.create(
-            call_limit=8, input_token_limit=8 * 32768, output_token_limit=8 * 2000
+            call_limit=self.max_calls,
+            input_token_limit=self.max_calls * 32768,
+            output_token_limit=self.max_calls * 2000,
         )
         config = {
             "model": "test-only",
-            "max_model_calls": 8,
+            "max_model_calls": self.max_calls,
             "max_input_tokens": 32768,
             "max_output_tokens": 2000,
             "faithfulness_enabled": True,
             "faithfulness_version": "4.3.7",
         }
+        if self.include_relevancy:
+            config.update(answer_relevancy_enabled=True, answer_relevancy_version="4.3.7")
         release = {
             "datasets": {"data": {"case_ids": ["one", "two"]}},
             "evaluation": {"scope": "fixed-answer-context-only"},
@@ -193,7 +201,8 @@ class FaithfulnessUsageCorrectionTests(TransactionTestCase):
             reserve(self.run)
         self.action("claim")
         plan = spec["model_operations"]
-        for sequence in (0, 1, 2, 3, 5):
+        sequences = (0, 1, 2, 3, 5, 8, 10) if self.include_relevancy else (0, 1, 2, 3, 5)
+        for sequence in sequences:
             self.action(
                 "authorize",
                 sequence=sequence,
@@ -202,7 +211,7 @@ class FaithfulnessUsageCorrectionTests(TransactionTestCase):
                 input_token_count=100,
                 max_output_tokens=2000,
             )
-            if sequence != 5:
+            if sequence != self.pending_sequence:
                 self.action(
                     "settle", sequence=sequence, usage=USAGE, operation_id=plan[sequence]["id"]
                 )
@@ -215,17 +224,17 @@ class FaithfulnessUsageCorrectionTests(TransactionTestCase):
         runner.identity["worker_id"] = str(self.worker)
         runner.record_usage_receipt(
             directory,
-            5,
+            self.pending_sequence,
             config["model"],
             2000,
             200,
             {"id": "resp_faithfulness", "status": "completed", "usage": USAGE},
         )
-        self.path = directory / "usage-5.json"
+        self.path = directory / f"usage-{self.pending_sequence}.json"
         self.action("close")
         self.request = {
             "run_id": self.run.pk,
-            "sequence": 5,
+            "sequence": self.pending_sequence,
             "actor": "operator",
             "reason": "usage review",
             "request_id": uuid4(),
@@ -267,7 +276,7 @@ class FaithfulnessUsageCorrectionTests(TransactionTestCase):
             correct_usage(**self.request)
 
     def test_unapproved_operation_is_rejected(self):
-        self.run.budget_reservation.calls.filter(sequence=5).update(
+        self.run.budget_reservation.calls.filter(sequence=self.pending_sequence).update(
             operation_id="faithfulness:other:truths"
         )
         with self.assertRaises(CorrectionUnavailable):
@@ -308,6 +317,12 @@ class FaithfulnessUsageCorrectionTests(TransactionTestCase):
         self.request["evidence_sha256"] = hashlib.sha256(raw).hexdigest()
         with self.assertRaises(CorrectionUnavailable):
             correct_usage(**self.request)
+
+
+class RelevancyUsageCorrectionTests(FaithfulnessUsageCorrectionTests):
+    max_calls = 12
+    include_relevancy = True
+    pending_sequence = 10
 
 
 @override_settings(LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN)

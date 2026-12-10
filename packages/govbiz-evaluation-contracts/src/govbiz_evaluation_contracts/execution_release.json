@@ -17,13 +17,14 @@
     "code_sha256": "5130f61b4f41a0eb32b261f6fee65779b0166992c9d5f26d60959b0d63724e30"
   },
   "evaluation": {
-    "sha256": "8f0dc08abeb76b7dd24e44594750d5379ba9364887dec8ad90e4b27aa00fb3dd",
+    "sha256": "f751366e4b864093ecf085068b6d59ad88bc0e8e1b940afbfb05a418321d965d",
     "files": {
-      "evaluation/support-program-evidence/evaluate.py": "3eeeb7de2dba7320d0f667bb3f8f1f666d8901afdbf59950e271a81eb5cd5b23",
+      "evaluation/support-program-evidence/evaluate.py": "e594f73c24fcbd34e777106e8c9ffec0d6baa79a3710f81d52ad3f4259cfaac2",
       "evaluation/support-program-evidence/official_snapshot.py": "e3163fc4b2c56c36c3a765944b6a68958d6d54d2828980eaa252323a93d152e8",
       "evaluation/support-program-evidence/verify_flow.py": "a83ac932772386f206c4e89aeea84d96e701a454919ade9bb44704bd37621eed",
-      "evaluation/support-program-evidence/reporting.py": "2d983fec928d3bc2930b15354a1a83b69bc998b50107a2d1045decac86f48521",
+      "evaluation/support-program-evidence/reporting.py": "677ab962139391021ef66575ec5116b0f37c259322ee898cd2db49067f0ea373",
       "evaluation/support-program-evidence/faithfulness.py": "705f2bf4839904b3214986290e48d929e3dd2e24c84503a4a98fa17e83580a02",
+      "evaluation/support-program-evidence/answer_relevancy.py": "f33ed85bce75c8e1c70d7d67a70b3a5a741a890d3b8de08a056d14c331a7d68d",
       "backend/ops-service/apps/evaluations/managed_materials.py": "c037ffae6d10c146d3a4bf7dea188bd4f32d913d3c6e3e0527c67173af7f90da",
       "backend/ai-service/app/support_program_evidence/models.py": "2568ff804849b47fd1529d3301569ff9dd6ac4907f09630207437c3617269d15",
       "backend/ai-service/app/support_program_identity.py": "aa706697f294fd4846263e73cd281c4a9d660a7939feb7e2e4e3d60fd5393fb1",
@@ -33,13 +34,13 @@
       "pipelines/pyproject.toml": "cc19bbbf9700535de13cfd2c1aec06a114ae843ef11baecfb7b9c7a6e8fe73c8",
       "pipelines/uv.lock": "eedc11eb4f48bc306e857d19e3cda99eb23348a75f6692ce2e617fbd4ddf0484"
     },
-    "version": "8f0dc08abeb76b7dd24e44594750d5379ba9364887dec8ad90e4b27aa00fb3dd",
+    "version": "f751366e4b864093ecf085068b6d59ad88bc0e8e1b940afbfb05a418321d965d",
     "scope": "fixed-answer-context-only"
   },
   "generation": {
-    "sha256": "e7fffd3751526c9f9d19cabf7ab4cbd4687e39b4159c7f661eb0702e131a88da",
+    "sha256": "26a4d10da4194355efe0d788c62e34a3d9569caebc9bf9caa9f81623a6e8e087",
     "files": {
-      "evaluation/support-program-evidence/evaluate.py": "3eeeb7de2dba7320d0f667bb3f8f1f666d8901afdbf59950e271a81eb5cd5b23",
+      "evaluation/support-program-evidence/evaluate.py": "e594f73c24fcbd34e777106e8c9ffec0d6baa79a3710f81d52ad3f4259cfaac2",
       "evaluation/support-program-evidence/official_snapshot.py": "e3163fc4b2c56c36c3a765944b6a68958d6d54d2828980eaa252323a93d152e8",
       "evaluation/support-program-evidence/verify_flow.py": "a83ac932772386f206c4e89aeea84d96e701a454919ade9bb44704bd37621eed",
       "backend/ai-service/app/config.py": "7fc38debcdfb14249e64a195373072d14fc124406f0753d421118f197b16918d",
@@ -72,10 +73,10 @@
     }
   },
   "pipeline": {
-    "sha256": "1c2f52eb09b16690350887852b3a232cab969ea03d2fecef5f7004bb7feca30d",
+    "sha256": "171cdcefbb93b3623cfcc78111e0c19cd5b9f6c39a62dfe5565961f22121d931",
     "files": {
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/__init__.py": "dd97af2e88cbf83f4ea93a98e27b6146c1b08345a7d72f76d561b376752034f3",
-      "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py": "03e2c42f5f914f67cfee7428ae56aa408bbbe41a498ffba5f9f274f426e01d93",
+      "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py": "e8414a69baf96e13e94c1f7c76e78548df51f5df4638c9c953748392728029ea",
       "packages/govbiz-ai-runtime/src/govbiz_ai_runtime/__init__.py": "5566df464695de0d865ee70e980b3b79a0655f1ab163735388c47508a9153f7c",
       "evaluation/support-program-evidence/__init__.py": "334926ca6b72479f8b18672ac2901d3597d1f212a9747601ba7a49e9c9c01311",
       "evaluation/support-program-evidence/evaluators/__init__.py": "0c2790b31ea45cbe851238b33e0607f52228198436764827294b042bf13d2dc0",
@@ -87,15 +88,16 @@
       "pipelines/serve.py": "f31b1ae8a69d23040957e1a65edc5ea3e9d17ababe7111b0784eff32f05923b7",
       "pipelines/flows/__init__.py": "bff63a8415289c8a8018f3a30da2d1bbc8b17dca465c71a0e5ec16e2a5a658a5",
       "pipelines/evaluation/__init__.py": "0352a71bf22699193053146bca08e0848d01d12146adf268aed383f4be565d94",
-      "pipelines/evaluation/flows.py": "36ce4fac33f5b3b1e8a5a84b4feb353fafd6ff67c87987888baadaab42be7706",
+      "pipelines/evaluation/flows.py": "7bc2347699faf452c091e2616d2b4bdd62d71f2db1da63d7a393829f7d1b06d7",
       "pipelines/evaluation/capture.py": "28dd59c247710d19aaa5ca60ed7132ee23094b92a9fd455f17ebd5ce95ca8288",
       "pipelines/evaluation/tasks.py": "036db2801ecfca7c5998cb21bc0cfe02ecbf3f159982cd209118db3f29bee648",
       "pipelines/evaluation/clients.py": "dbba546257f20d49e5ed1ad6817e48c8575c297205ed10c2967c4c1a1b75fd1e",
       "evaluation/support-program-evidence/budget_client.py": "5fb2ba03088467201693f94ec2c2b074ab15998f4e2ea6724c0c67cdef6613f9",
       "evaluation/support-program-evidence/faithfulness.py": "705f2bf4839904b3214986290e48d929e3dd2e24c84503a4a98fa17e83580a02",
-      "backend/ops-service/apps/evaluations/catalog.py": "630f22c8afaa3af8deb233ce7de782ec44cac130827f8df39b851604d25d218e",
+      "evaluation/support-program-evidence/answer_relevancy.py": "f33ed85bce75c8e1c70d7d67a70b3a5a741a890d3b8de08a056d14c331a7d68d",
+      "backend/ops-service/apps/evaluations/catalog.py": "6425669a4c766324e878a5fb4df6b3287133c087307ea51c7090be3b31166ffd",
       "backend/ops-service/apps/evaluations/recovery_inputs.py": "61c53a366bfa1e69a6a44971a2ec31954d8782cc8afaa262d3b7b4f9716f9afe",
-      "backend/ops-service/apps/evaluations/execution_spec.py": "883d9d6c3082276d394f1b583cc60e02fc5a2b31ea3ebc00332148f5612cdb38",
+      "backend/ops-service/apps/evaluations/execution_spec.py": "46700336c86be58d9fe2ed82606a1584bd39712ed8e31ee7c952b1982b11f9be",
       "backend/ops-service/apps/evaluations/quality_policy.py": "5130f61b4f41a0eb32b261f6fee65779b0166992c9d5f26d60959b0d63724e30",
       "backend/ops-service/apps/evaluations/vector_cache.py": "d0a08e7922f4dcd47c19165a21bd700c9aa9128a24ddffc2b387b50078c15bb3",
       "backend/ops-service/apps/evaluations/artifact_files.py": "162563647e602cdc9584af79bb9f09dcbb0d73825b66d4e505452ee23a84db23",

@@ -58,7 +58,9 @@ class LiveReadinessQueryTests(SimpleTestCase):
                 ):
                     query = self.query if model is None else {**self.query, "model": model}
                     response = self.client.get(URL, query)
-                    config.assert_called_once_with(FIXED, model=model, faithfulness_enabled=True)
+                    config.assert_called_once_with(
+                        FIXED, model=model, faithfulness_enabled=True, answer_relevancy_enabled=True
+                    )
                     self.assertEqual(response.status_code, 400)
                     self.assertEqual(
                         response.data, {"detail": "등록된 새 모델 호출 계획이 없습니다."}
@@ -67,7 +69,9 @@ class LiveReadinessQueryTests(SimpleTestCase):
     def test_faithfulness_selection_is_passed_to_live_plan(self):
         with patch("apps.evaluations.runtime_views.live_config", return_value=None) as config:
             response = self.client.get(URL, {**self.query, "faithfulness_enabled": "true"})
-            config.assert_called_once_with(FIXED, model=None, faithfulness_enabled=True)
+            config.assert_called_once_with(
+                FIXED, model=None, faithfulness_enabled=True, answer_relevancy_enabled=True
+            )
             self.assertEqual(response.status_code, 400)
 
     def test_faithfulness_cannot_be_disabled(self):
@@ -93,7 +97,7 @@ class LiveReadinessTests(TestCase):
         self.client.force_authenticate(self.user)
         self.datasets = {row["id"]: row for row in public_datasets()}
         self.budget = EvaluationBudget.objects.create(
-            call_limit=100, input_token_limit=1000000, output_token_limit=200000
+            call_limit=100, input_token_limit=2000000, output_token_limit=200000
         )
 
     def query(self, dataset_id=FIXED, **changes):
@@ -116,11 +120,11 @@ class LiveReadinessTests(TestCase):
                 data = self.read()
                 self.assertEqual(data["state"], "checked")
                 self.assertEqual(
-                    data["required"], {"calls": 24, "input_tokens": 786432, "output_tokens": 48000}
+                    data["required"], {"calls": 36, "input_tokens": 1179648, "output_tokens": 72000}
                 )
                 self.assertEqual(
                     data["remaining"],
-                    {"calls": 100, "input_tokens": 1000000, "output_tokens": 200000},
+                    {"calls": 100, "input_tokens": 2000000, "output_tokens": 200000},
                 )
                 self.assertEqual(data["blockers"], [])
                 self.assertEqual(data["warnings"], [])
@@ -144,9 +148,9 @@ class LiveReadinessTests(TestCase):
         self.assertEqual(
             response.data["required"],
             {
-                "calls": 24,
-                "input_tokens": 786432,
-                "output_tokens": 48000,
+                "calls": 36,
+                "input_tokens": 1179648,
+                "output_tokens": 72000,
             },
         )
         del query["faithfulness_enabled"]
@@ -268,7 +272,7 @@ class LiveReadinessTests(TestCase):
 
     @override_settings(LLMOPS_INCREMENTAL_BUDGET_ENABLED=False)
     def test_legacy_mode_requires_total_maximum_and_reports_its_policy(self):
-        self.budget.call_limit = 24
+        self.budget.call_limit = 36
         self.budget.input_token_limit = 32768
         self.budget.output_token_limit = 2000
         self.budget.save()

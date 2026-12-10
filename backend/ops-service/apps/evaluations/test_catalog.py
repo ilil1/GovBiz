@@ -60,7 +60,12 @@ class LiveModelCatalogTests(SimpleTestCase):
                 config = option["live_config"]
                 self.assertEqual(
                     config,
-                    live_config(dataset_id, model=config["model"], faithfulness_enabled=True),
+                    live_config(
+                        dataset_id,
+                        model=config["model"],
+                        faithfulness_enabled=True,
+                        answer_relevancy_enabled=True,
+                    ),
                 )
                 spec = profile(release, dataset_id, "live", config)
                 self.assertEqual(option["execution_profile"], digest(spec))
@@ -82,16 +87,18 @@ class LiveModelCatalogTests(SimpleTestCase):
         for option in row["live_options"]:
             config = option["live_config"]
             plan = profile(release, row["id"], "live", config)["model_operations"]
-            self.assertEqual(config["max_model_calls"], 4 * len(row["case_ids"]))
+            self.assertEqual(config["max_model_calls"], 6 * len(row["case_ids"]))
             self.assertEqual(len(plan), config["max_model_calls"])
             self.assertEqual(
-                sum(item["max_input_tokens"] for item in plan), 131072 * len(row["case_ids"])
+                sum(item["max_input_tokens"] for item in plan), 196608 * len(row["case_ids"])
             )
             self.assertEqual(
-                sum(item["max_output_tokens"] for item in plan), 8000 * len(row["case_ids"])
+                sum(item["max_output_tokens"] for item in plan), 12000 * len(row["case_ids"])
             )
             self.assertTrue(config["faithfulness_enabled"])
             self.assertEqual(config["faithfulness_version"], "4.3.7")
+            self.assertTrue(config["answer_relevancy_enabled"])
+            self.assertEqual(config["answer_relevancy_version"], "4.3.7")
 
     def test_old_live_config_remains_valid_for_pinned_prior_executions(self):
         config = live_config(LEGACY_DATASET_ID, faithfulness_enabled=False)

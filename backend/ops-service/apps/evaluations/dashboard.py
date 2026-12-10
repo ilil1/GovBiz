@@ -19,6 +19,7 @@ METRICS = (
     "status",
     "citation",
     "faithfulness",
+    "relevancy",
     "retrieval",
     "latency",
     "input_tokens",
@@ -145,15 +146,30 @@ def measurement(run, origin):
             coverage[key] = digest(measured)
         # AI 판정은 채점 조건이 확인되고 사례별 값과 평균이 일치할 때만 노출한다.
         # 측정 사례와 채점기 설정이 모두 같을 때만 전회 대비를 허용한다.
-        judge = execution.get("faithfulness_judge_sha256")
-        faithfulness = number(metrics.get("semanticFaithfulness"), rate=True)
-        if fingerprint(judge) and faithfulness is not None:
+        for metric, metric_source, score_field, judge_field in (
+            (
+                "faithfulness",
+                "semanticFaithfulness",
+                "semantic_faithfulness",
+                "faithfulness_judge_sha256",
+            ),
+            (
+                "relevancy",
+                "semanticAnswerRelevancy",
+                "semantic_answer_relevancy",
+                "answer_relevancy_judge_sha256",
+            ),
+        ):
+            judge = execution.get(judge_field)
+            average = number(metrics.get(metric_source), rate=True)
+            if not fingerprint(judge) or average is None:
+                continue
             scores = []
             for row in cases:
                 if not isinstance(row, dict) or not isinstance(row.get("candidate"), dict):
                     scores = []
                     break
-                value = row["candidate"].get("semantic_faithfulness")
+                value = row["candidate"].get(score_field)
                 if value is None:
                     continue
                 score = number(value, rate=True)
@@ -167,14 +183,14 @@ def measurement(run, origin):
                 and len(measured) == len(set(measured))
                 and math.isclose(
                     sum(value for _, value in scores) / len(scores),
-                    faithfulness,
+                    average,
                     rel_tol=1e-9,
                     abs_tol=1e-9,
                 )
             ):
-                values["faithfulness"] = faithfulness
-                samples["faithfulness"] = len(measured)
-                coverage["faithfulness"] = digest({"case_ids": measured, "judge": judge})
+                values[metric] = average
+                samples[metric] = len(measured)
+                coverage[metric] = digest({"case_ids": measured, "judge": judge})
         for key, source in (
             ("latency", "meanLatencyMs"),
             ("input_tokens", "meanInputTokens"),

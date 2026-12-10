@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { getEvaluationCatalog, getLiveReadiness, OpsApiError, type BudgetSummary, type EvaluationCatalog, type LiveReadiness } from '../../../data/ops/opsApi'
+import { getEvaluationCatalog, getLiveReadiness, OpsApiError, supportsMandatoryEvaluation, type BudgetSummary, type EvaluationCatalog, type LiveReadiness } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 
 type Dataset = EvaluationCatalog['datasets'][number]
-const optionsFor = (dataset: Dataset | undefined) => dataset?.live_options
+const optionsFor = (dataset: Dataset | undefined) => (dataset?.live_options
   ?? (dataset?.live_config && dataset.execution_profiles.live
-    ? [{ live_config: dataset.live_config, execution_profile: dataset.execution_profiles.live }] : [])
+    ? [{ live_config: dataset.live_config, execution_profile: dataset.execution_profiles.live }] : []))
+  .filter((option) => supportsMandatoryEvaluation(option.live_config, dataset?.case_ids.length ?? 0))
 
 export function BudgetPlanningPanel({ summary, revision, onApply, onContinueManually, onResultChange, onExpired }: {
   summary: BudgetSummary; revision: string; onApply: (required: LiveReadiness['required']) => void; onContinueManually: () => void; onResultChange: (required: LiveReadiness['required'] | null) => void; onExpired: () => void
@@ -28,8 +29,12 @@ export function BudgetPlanningPanel({ summary, revision, onApply, onContinueManu
     const controller = new AbortController()
     setLoading(true); setError('')
     getEvaluationCatalog(controller.signal, true).then((catalog) => {
-      if (!controller.signal.aborted) setDatasets(catalog.datasets.filter((item) =>
-        item.evaluation_scope === 'fixed-answer-context-only' && optionsFor(item).length > 0))
+      if (!controller.signal.aborted) {
+        const candidates = catalog.datasets.filter((item) => item.evaluation_scope === 'fixed-answer-context-only')
+        const compatible = candidates.filter((item) => optionsFor(item).length > 0)
+        setDatasets(compatible)
+        if (candidates.some((item) => item.live_config || item.live_options?.length) && compatible.length === 0) setError('서버의 평가 설정이 오래되었습니다. 서버를 최신화한 뒤 다시 확인해 주세요.')
+      }
     }).catch((reason) => {
       if (controller.signal.aborted) return
       if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()
@@ -107,7 +112,7 @@ export function BudgetPlanningPanel({ summary, revision, onApply, onContinueManu
         </>}
       </>}
       {result && <div className="grid gap-4 rounded-xl bg-surface-muted p-4" aria-live="polite">
-        <div><p className="font-semibold text-ink">{result.incremental_tokens ? '이번 평가의 최대 가능량' : '이번 평가에 필요한 최대 양'}</p><p className="mt-1 text-xs text-ink-muted">선택한 자료로 평가를 {runs.toLocaleString('ko-KR')}회 실행할 때 계획상 사용할 수 있는 최대량입니다.{option?.live_config.faithfulness_enabled && ' 질문마다 답변 생성 1회와 근거 충실도 판정 최대 3회가 포함됩니다.'}</p></div>
+        <div><p className="font-semibold text-ink">{result.incremental_tokens ? '이번 평가의 최대 가능량' : '이번 평가에 필요한 최대 양'}</p><p className="mt-1 text-xs text-ink-muted">선택한 자료로 평가를 {runs.toLocaleString('ko-KR')}회 실행할 때 계획상 사용할 수 있는 최대량입니다.{option?.live_config.faithfulness_enabled && ' 질문마다 답변 생성 1회, 근거 충실도 판정 최대 3회와 질문 관련성 판정 최대 2회가 포함됩니다.'}</p></div>
         <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">{([
           ['AI 요청 횟수', `${result.required.calls.toLocaleString('ko-KR')}회`],
           ['AI에 보내는 내용', `${result.required.input_tokens.toLocaleString('ko-KR')}토큰`],

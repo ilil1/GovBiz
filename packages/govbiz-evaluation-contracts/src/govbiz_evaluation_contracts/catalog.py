@@ -111,7 +111,10 @@ def evaluation_scope(dataset_id):
     return get_dataset(dataset_id).get("evaluation_scope", "fixed-answer-context-only")
 
 
-def live_config(dataset_id, *, model=None, document_vectors=None, faithfulness_enabled=False):
+def live_config(
+    dataset_id, *, model=None, document_vectors=None, faithfulness_enabled=False,
+    answer_relevancy_enabled=False,
+):
     models = allowed_models()
     model = models[0] if model is None else model
     if model not in models:
@@ -121,13 +124,18 @@ def live_config(dataset_id, *, model=None, document_vectors=None, faithfulness_e
         raise ValueError("Retired evaluation scope")
     if type(faithfulness_enabled) is not bool:
         raise ValueError("근거 충실도 평가 설정을 확인하세요.")
+    if type(answer_relevancy_enabled) is not bool:
+        raise ValueError("질문 관련성 평가 설정을 확인하세요.")
+    if answer_relevancy_enabled and not faithfulness_enabled:
+        raise ValueError("질문 관련성 평가는 근거 충실도 평가와 함께 사용합니다.")
     return {
         "model": model,
         "fixture_sha256": dataset["fixture_sha256"],
-        "max_model_calls": len(dataset["case_ids"]) * (4 if faithfulness_enabled else 1),
+        "max_model_calls": len(dataset["case_ids"]) * (1 + 3 * faithfulness_enabled + 2 * answer_relevancy_enabled),
         "max_output_tokens": 2000,
         "max_input_tokens": MAX_INPUT_TOKENS,
         **({"faithfulness_enabled": True, "faithfulness_version": "4.3.7"} if faithfulness_enabled else {}),
+        **({"answer_relevancy_enabled": True, "answer_relevancy_version": "4.3.7"} if answer_relevancy_enabled else {}),
     }
 
 
@@ -152,6 +160,7 @@ def validate_execution(
                 model=config.get("model"),
                 document_vectors=config.get("document_vectors") if pinned_vectors else None,
                 faithfulness_enabled=config.get("faithfulness_enabled", False),
+                answer_relevancy_enabled=config.get("answer_relevancy_enabled", False),
             )
             or type(config.get("max_model_calls")) is not int
             or type(config.get("max_output_tokens")) is not int
@@ -248,7 +257,7 @@ def public_datasets(*, managed_items=(), include_builtins=True):
         release = read_release(item["id"])
         # New paid evaluations always include the approved faithfulness judge.
         # Keep the internal default unchanged so pinned historical executions remain readable.
-        config = live_config(item["id"], faithfulness_enabled=True)
+        config = live_config(item["id"], faithfulness_enabled=True, answer_relevancy_enabled=True)
         options = [{**config, "model": model} for model in allowed_models()] if config else []
         result.append(
             {
@@ -271,7 +280,7 @@ def public_datasets(*, managed_items=(), include_builtins=True):
                         "execution_profile": digest(profile(release, item["id"], "live", option)),
                     }
                     for option in (
-                        live_config(item["id"], model=model, faithfulness_enabled=True)
+                        live_config(item["id"], model=model, faithfulness_enabled=True, answer_relevancy_enabled=True)
                         for model in allowed_models()
                     )
                 ],

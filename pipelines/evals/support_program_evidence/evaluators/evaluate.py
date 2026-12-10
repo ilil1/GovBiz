@@ -242,6 +242,28 @@ def report(fixture: dict, prepared: list, fixture_hash: str, capture: dict | Non
             result["semanticFaithfulness"] = sum(scores) / len(scores) if scores else None
             result["faithfulnessJudgeSha256"] = capture["faithfulnessJudgeSha256"]
             result["faithfulnessMeasuredCount"] = len(scores)
+    if "answerRelevancyJudge" in capture:
+        from support_program_evidence.integrations.answer_relevancy import judge_fingerprint, judge_settings
+        settings = capture["answerRelevancyJudge"]
+        require(not manual and not historical and complete and type(capture.get("answerRelevancyCompleted")) is bool
+                and settings == judge_settings(capture["model"])
+                and capture.get("answerRelevancyJudgeSha256") == judge_fingerprint(settings),
+                "invalid answer relevancy judge provenance")
+        if capture["answerRelevancyCompleted"]:
+            scores = []
+            for record, observed in zip(records, result["cases"], strict=True):
+                score = record.get("semanticAnswerRelevancy")
+                reasons = record.get("semanticAnswerRelevancyReasons")
+                require("semanticAnswerRelevancy" in record and isinstance(reasons, list)
+                        and all(isinstance(reason, str) and len(reason) <= 2000 for reason in reasons)
+                        and (score is None or type(score) in (int, float) and isfinite(score) and 0 <= score <= 1),
+                        "invalid answer relevancy judgment")
+                observed.update(semanticAnswerRelevancy=score, semanticAnswerRelevancyReasons=reasons)
+                if score is not None:
+                    scores.append(score)
+            result["semanticAnswerRelevancy"] = sum(scores) / len(scores) if scores else None
+            result["answerRelevancyJudgeSha256"] = capture["answerRelevancyJudgeSha256"]
+            result["answerRelevancyMeasuredCount"] = len(scores)
     # Valid citation IDs and expected statuses do not prove factual faithfulness.
     return result
 

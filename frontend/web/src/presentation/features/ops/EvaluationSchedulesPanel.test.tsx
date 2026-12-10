@@ -8,10 +8,10 @@ import { EvaluationSchedulesPanel } from './EvaluationSchedulesPanel'
 const owner = 'core:81'
 const id = '10000000-0000-4000-8000-000000000001'
 const at = '2026-10-03T00:00:00Z'
-const config = { model: 'gpt-6-luna', fixture_sha256: 'a'.repeat(64), max_model_calls: 1, max_input_tokens: 32768, max_output_tokens: 2000 }
+const config = { model: 'gpt-6-luna', fixture_sha256: 'a'.repeat(64), max_model_calls: 6, max_input_tokens: 32768, max_output_tokens: 2000, faithfulness_enabled: true as const, faithfulness_version: '4.3.7' as const, answer_relevancy_enabled: true as const, answer_relevancy_version: '4.3.7' as const }
 const dataset = { id: 'fixed-context-e01-v1', label: '공통 E01', case_ids: ['E01'], evaluation_scope: 'fixed-answer-context-only', fixture: 'fixture.json',
   captures: [{ id: 'capture', label: '기록' }], baseline: { id: `run:${id}`, label: '검토 기준', version: 3 }, live_config: config, execution_profiles: { replay: 'b'.repeat(64), live: 'c'.repeat(64) } }
-const capacity = { calls: 1, input_tokens: 32768, output_tokens: 2000 }
+const capacity = { calls: 6, input_tokens: 196608, output_tokens: 12000 }
 const remaining = { calls: 10, input_tokens: 327680, output_tokens: 20000 }
 const readiness = { as_of: at, dataset_id: dataset.id, execution_profile: dataset.execution_profiles.live, evaluation_scope: dataset.evaluation_scope,
   model: config.model, state: 'checked', required: capacity, remaining, blockers: [], warnings: [],
@@ -56,6 +56,15 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
 describe('일별 정기 평가 계획', () => {
+  it('질문 관련성 설정이 없는 이전 서버에서는 새 계획을 승인하지 않는다', async () => {
+    const oldConfig = { ...config, answer_relevancy_enabled: undefined, answer_relevancy_version: undefined, max_model_calls: 4 }
+    const fetch = setup()
+    mount([{ ...dataset, live_config: oldConfig }])
+    expect(screen.getByText(/서버의 평가 설정이 오래되었습니다/)).toBeTruthy()
+    expect(screen.getByLabelText('정기 평가 자료')).toHaveProperty('disabled', true)
+    expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
+    expect(fetch.mock.calls.some(([url]) => url.includes('/live-readiness'))).toBe(false)
+  })
   it('정기 평가 계획 제목 옆 도움말에서 접수 조건을 확인하고 닫는다', () => {
     setup(); mount([dataset], false)
     const header = screen.getByRole('heading', { name: '정기 평가 계획' }).closest('header')!
@@ -284,9 +293,9 @@ describe('일별 정기 평가 계획', () => {
       blockers: [{ code: 'LIVE_DISABLED', message: '선택한 새 모델 평가가 비활성화되어 있습니다.' }],
       warnings: [{ code: 'INPUT_BUDGET_UNKNOWN', message: '미확인 과거 입력 사용량을 먼저 검토하세요.' }] } }); mount()
     const table = await screen.findByRole('table', { name: '회당 최대량과 전체 잔여 한도' })
-    const inputRow = within(table).getByRole('row', { name: '입력 토큰 32,768 확인 불가·미설정' })
-    expect(within(inputRow).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['32,768', '확인 불가·미설정'])
-    expect(screen.getByText('전체 호출 부족량: 1 · 회당 최대량 기준')).toBeTruthy()
+    const inputRow = within(table).getByRole('row', { name: '입력 토큰 196,608 확인 불가·미설정' })
+    expect(within(inputRow).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['196,608', '확인 불가·미설정'])
+    expect(screen.getByText('전체 호출 부족량: 6 · 회당 최대량 기준')).toBeTruthy()
     expect(within(screen.getByRole('list', { name: '정기 계획 차단 사유' })).getByText(/새 모델 평가가 비활성화/)).toBeTruthy()
     expect(within(screen.getByRole('list', { name: '정기 계획 주의 사항' })).getByText(/미확인 과거 입력/)).toBeTruthy()
     expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
@@ -353,13 +362,13 @@ describe('일별 정기 평가 계획', () => {
   })
   it('기간 전체 상한을 확인한 뒤 관리자·CSRF·고정 기준으로만 저장한다', async () => {
     const fetch = setup(); mount(); await fill()
-    expect(screen.getByText(/3일 전체 최대 3회/)).toBeTruthy()
+    expect(screen.getByText(/3일 전체 최대 18회/)).toBeTruthy()
     const confirmation = screen.getByRole('region', { name: '정기 계획 최종 확인' })
     expect(document.activeElement).toBe(confirmation)
     expect(within(confirmation).getByText('공통 E01')).toBeTruthy()
     expect(within(confirmation).getByText(/gpt-6-luna.*기준 버전 3/)).toBeTruthy()
     expect(within(confirmation).getByText(/2026-10-03 ~ 2026-10-05/)).toBeTruthy()
-    expect(within(confirmation).getByText(/회당 최대 1회 \/ 입력 32,768 \/ 출력 2,000 토큰/)).toBeTruthy()
+    expect(within(confirmation).getByText(/회당 최대 6회 \/ 입력 196,608 \/ 출력 12,000 토큰/)).toBeTruthy()
     expect(fetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: '확인한 정기 계획 저장' }))
     await screen.findByText(/정기 계획을 저장했습니다/)

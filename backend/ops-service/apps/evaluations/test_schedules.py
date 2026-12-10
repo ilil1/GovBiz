@@ -218,8 +218,9 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.assertEqual(schedule.requested_by, self.user)
         self.assertEqual(schedule.request["execution_profile"], body["execution_profile"])
         self.assertIs(schedule.request["live_config"]["faithfulness_enabled"], True)
+        self.assertIs(schedule.request["live_config"]["answer_relevancy_enabled"], True)
         self.assertEqual(
-            schedule.max_usage, {"calls": 4, "input_tokens": 131072, "output_tokens": 8000}
+            schedule.max_usage, {"calls": 6, "input_tokens": 196608, "output_tokens": 12000}
         )
         self.assertEqual(EvaluationRun.objects.count(), 1)
         self.assertFalse(EvaluationScheduleOccurrence.objects.exists())
@@ -338,7 +339,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.assertEqual(occurrence.run.status, "QUEUED")
         self.assertEqual(occurrence.run.reference_capture_id, f"run:{self.run.pk}")
         self.assertEqual(occurrence.run.baseline_version, 1)
-        self.assertEqual(occurrence.run.budget_reservation.max_calls, 4)
+        self.assertEqual(occurrence.run.budget_reservation.max_calls, 6)
         self.assertIs(occurrence.run.live_config["faithfulness_enabled"], True)
         self.dispatch.assert_called_once()
         data = self.client.get(URL).json()["results"][0]
@@ -432,7 +433,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
         dispatch_due_schedules()
         self.assertEqual(schedule.occurrences.filter(status="SUBMITTED").count(), 2)
         self.budget.refresh_from_db()
-        self.assertEqual(self.budget.allocated_calls, 4)
+        self.assertEqual(self.budget.allocated_calls, 6)
 
     def test_closed_run_with_unknown_usage_blocks_next_day(self):
         schedule, _ = self.create()

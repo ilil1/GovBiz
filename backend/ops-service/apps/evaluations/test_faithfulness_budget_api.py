@@ -25,6 +25,10 @@ class FaithfulnessBudgetRequestTests(SimpleTestCase):
             "faithfulness:Q01:verdicts",
             f"faithfulness:{'A' * 100}:truths",
             "faithfulness:case:with:colon:verdicts",
+            "answer_relevancy:Q01:statements",
+            "answer_relevancy:Q01:verdicts",
+            "answer_relevancy:case:with:colon:verdicts",
+            f"answer_relevancy:{'A' * 100}:statements",
         ]
         rejected = [
             "faithfulness:Q01",
@@ -34,6 +38,11 @@ class FaithfulnessBudgetRequestTests(SimpleTestCase):
             "faithfulness: Q01:truths",
             f"faithfulness:{'A' * 101}:claims",
             "unapproved:Q01",
+            "answer_relevancy:Q01:claims",
+            "answer_relevancy:Q01:reason",
+            "answer_relevancy::statements",
+            "answer_relevancy:Q01:statements\n",
+            f"answer_relevancy:{'A' * 101}:statements",
         ]
         for value in allowed:
             with self.subTest(operation_id=value):
@@ -114,6 +123,88 @@ class FaithfulnessBudgetWorkerHTTPTests(TestCase):
                     "input_token_count": 100,
                 },
             )
+            self.assertEqual(authorized.status_code, 200, authorized.data)
+            settled = post(
+                "settle", {"sequence": index, "operation_id": operation["id"], "usage": USAGE}
+            )
+            self.assertEqual(settled.status_code, 200, settled.data)
+        self.assertEqual(
+            list(
+                self.run.budget_reservation.calls.order_by("sequence").values_list(
+                    "operation_id", flat=True
+                )
+            ),
+            [item["id"] for item in operations],
+        )
+
+    def test_relevancy_calls_authorize_and_settle_through_worker_http_api(self):
+        from govbiz_evaluation_contracts.execution_spec import profile
+
+        config = {
+            "model": "gpt-6-luna",
+            "max_model_calls": 6,
+            "max_input_tokens": 32768,
+            "max_output_tokens": 2000,
+            "faithfulness_enabled": True,
+            "faithfulness_version": "4.3.7",
+            "answer_relevancy_enabled": True,
+            "answer_relevancy_version": "4.3.7",
+        }
+        release = {
+            "datasets": {"data": {"case_ids": ["Q01"]}},
+            "evaluation": {"scope": "fixed-answer-context-only"},
+            "generation": {},
+            "quality_policy": {},
+            "pipeline": {},
+        }
+        self.run.live_config = config
+        self.run.execution_spec = profile(release, "data", "live", config)
+        self.run.save(update_fields=["live_config", "execution_spec"])
+        self.budget.call_limit = 6
+        self.budget.input_token_limit = 6 * 32768
+        self.budget.output_token_limit = 6 * 2000
+        self.budget.save()
+        reserve(self.run)
+        client = APIClient()
+        identity = {
+            "worker_id": str(self.worker),
+            "flow_id": str(self.run.prefect_flow_run_id),
+            "spec_hash": self.run.execution_spec_sha256,
+        }
+        path = f"/internal/llmops/evaluations/{self.run.pk}/budget/"
+
+        def post(action, fields, token=TOKEN):
+            return client.post(
+                path + action,
+                {**identity, **fields},
+                format="json",
+                HTTP_AUTHORIZATION="Bearer " + token,
+            )
+
+        self.assertEqual(post("claim", {}, token="invalid").status_code, 403)
+        self.assertEqual(post("claim", {}).status_code, 200)
+        invalid = post("authorize", {"sequence": 0, "operation_id": "answer_relevancy:Q01:claims"})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(self.run.budget_reservation.calls.count(), 0)
+
+        operations = self.run.execution_spec["model_operations"]
+        self.assertEqual(
+            [item["id"] for item in operations[-2:]],
+            ["answer_relevancy:Q01:statements", "answer_relevancy:Q01:verdicts"],
+        )
+        for index, operation in enumerate(operations):
+            fields = {
+                "sequence": index,
+                "operation_id": operation["id"],
+                "model": config["model"],
+                "max_output_tokens": 2000,
+                "input_token_count": 100,
+            }
+            if index == 4:
+                unapproved = post("authorize", {**fields, "operation_id": operations[5]["id"]})
+                self.assertEqual(unapproved.status_code, 409)
+                self.assertEqual(self.run.budget_reservation.calls.count(), 4)
+            authorized = post("authorize", fields)
             self.assertEqual(authorized.status_code, 200, authorized.data)
             settled = post(
                 "settle", {"sequence": index, "operation_id": operation["id"], "usage": USAGE}

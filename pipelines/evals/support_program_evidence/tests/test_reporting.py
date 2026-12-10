@@ -22,9 +22,10 @@ def test_replay_preserves_existing_metrics_and_unknown_usage():
     result = reporting.load_results(FIXTURE, CAPTURE)
     original = json.loads(CAPTURE.with_name("report.json").read_text())
     assert result["summary"] == original
-    assert result["frame"].shape == (6, 10)
+    assert result["frame"].shape == (6, 11)
     assert result["frame"].input_tokens.isna().all()
     assert result["summary"]["semanticFaithfulness"] is None
+    assert result["frame"].semantic_answer_relevancy.isna().all()
     assert result["run_id"] == reporting.load_results(FIXTURE, CAPTURE)["run_id"]
 
 
@@ -85,6 +86,8 @@ def test_report_detects_known_change_and_preserves_run_ids(tmp_path):
     assert report["cases"][0]["reference"]["status_match"] == 1
     unmeasured = next(item for item in report["metrics"] if item["key"] == "semanticFaithfulness")
     assert unmeasured["delta"] is unmeasured["candidate"] is unmeasured["reference"] is None
+    relevancy = next(item for item in report["metrics"] if item["key"] == "semanticAnswerRelevancy")
+    assert relevancy["delta"] is relevancy["candidate"] is relevancy["reference"] is None
     assert (tmp_path / "report.html").stat().st_size > 1000
     snapshot = json.loads((tmp_path / "evidently.json").read_text())
     assert "0.8333333333333334" in json.dumps(snapshot)
@@ -117,6 +120,37 @@ def test_faithfulness_records_coverage_and_never_compares_different_cases(tmp_pa
     assert metric["delta"] is None
     assert report["candidate_execution"]["faithfulness_judge_sha256"] == judge_fingerprint(settings)
     assert report["cases"][1]["candidate"]["semantic_faithfulness"] == 1.0
+
+
+def test_relevancy_preserves_case_coverage_and_judge_identity(tmp_path):
+    from support_program_evidence.integrations.answer_relevancy import judge_fingerprint, judge_settings
+
+    capture = json.loads(CAPTURE.read_text(encoding="utf-8"))
+    settings = judge_settings(capture["model"])
+    capture.update(answerRelevancyJudge=settings, answerRelevancyJudgeSha256=judge_fingerprint(settings),
+                   answerRelevancyCompleted=True)
+    for index, record in enumerate(capture["cases"]):
+        record["semanticAnswerRelevancy"] = 0.5 if index == 0 else None
+        record["semanticAnswerRelevancyReasons"] = ["질문과 관련됨"] if index == 0 else []
+    before_file = tmp_path / "before-relevancy.json"
+    before_file.write_text(json.dumps(capture, ensure_ascii=False), encoding="utf-8")
+    before = reporting.load_results(FIXTURE, before_file)
+    assert before["summary"]["semanticAnswerRelevancy"] == 0.5
+    same = reporting.create_report(before, before, tmp_path)
+    same_metric = next(item for item in same["metrics"] if item["key"] == "semanticAnswerRelevancy")
+    assert same_metric["delta"] == 0
+    capture["cases"][0]["semanticAnswerRelevancy"] = None
+    capture["cases"][0]["semanticAnswerRelevancyReasons"] = []
+    capture["cases"][1]["semanticAnswerRelevancy"] = 1.0
+    after_file = tmp_path / "after-relevancy.json"
+    after_file.write_text(json.dumps(capture, ensure_ascii=False), encoding="utf-8")
+    after = reporting.load_results(FIXTURE, after_file)
+    report = reporting.create_report(after, before, tmp_path)
+    metric = next(item for item in report["metrics"] if item["key"] == "semanticAnswerRelevancy")
+    assert metric["candidate"] == 1.0 and metric["reference"] == 0.5
+    assert metric["delta"] is None  # Different measured cases are not comparable.
+    assert report["candidate_execution"]["answer_relevancy_judge_sha256"] == judge_fingerprint(settings)
+    assert report["cases"][1]["candidate"]["semantic_answer_relevancy"] == 1.0
 
 
 def test_recovery_ignores_incomplete_faithfulness_without_changing_capture(tmp_path):

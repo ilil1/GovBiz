@@ -37,8 +37,8 @@ describe('실행 설정·예산 점검', () => {
   })
 
   it('근거 충실도 선택과 평가 버전이 일치하는 프롬프트 실행 조건만 수락한다', async () => {
-    const config = { model: 'test-model', fixture_sha256: 'c'.repeat(64), max_model_calls: 4, max_output_tokens: 100,
-      faithfulness_enabled: true, faithfulness_version: '4.3.7', prompt: { id: 'prompt-1', name: '지침', text: '질문에 답변하세요.', sha256: 'd'.repeat(64) } }
+    const config = { model: 'test-model', fixture_sha256: 'c'.repeat(64), max_model_calls: 6, max_output_tokens: 100,
+      faithfulness_enabled: true, faithfulness_version: '4.3.7', answer_relevancy_enabled: true, answer_relevancy_version: '4.3.7', prompt: { id: 'prompt-1', name: '지침', text: '질문에 답변하세요.', sha256: 'd'.repeat(64) } }
     const fetch = vi.fn(async (_path: string) => json({ live_config: config, execution_profile: profile }))
     vi.stubGlobal('fetch', fetch)
     const result = await getPromptProfile('fixed', 'test-model', 'prompt-1', undefined, true)
