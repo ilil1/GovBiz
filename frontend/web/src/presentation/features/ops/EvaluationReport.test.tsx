@@ -67,17 +67,12 @@ describe('평가 보고서 해설', () => {
     expect(document.activeElement).toBe(latencyButton)
   })
 
-  it('원본 차트 링크 하나로 인증된 두 열 보기를 새 탭에서 연다', async () => {
+  it('평가 지표를 보여주고 원본 차트 섹션은 표시하지 않는다', async () => {
     mount()
     await screen.findByText(question)
-    expect(document.querySelector('iframe')).toBeNull()
-    const link = screen.getByRole('link', { name: '원본 차트 새 탭에서 보기 ↗' })
-    expect(link.getAttribute('href')).toBe(`${reportUrl}?view=compact`)
-    expect(link.getAttribute('target')).toBe('_blank')
-    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
-    expect(within(screen.getByRole('region', { name: 'Evidently 원본 차트' })).getAllByRole('link')).toHaveLength(1)
-    expect(screen.getByText(/변화 없음\(0\) 기준선/)).toBeTruthy()
-    expect(screen.getByText(/이전에 생성된 원본에는 이 지표가 없을 수 있습니다/)).toBeTruthy()
+    expect(screen.getByRole('region', { name: '지표 해설' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Evidently 원본 차트' })).toBeNull()
+    expect(screen.queryByRole('link', { name: /원본 차트/ })).toBeNull()
   })
 
   it('고정 근거의 실패·누락은 점수 0으로 간주하지 않는다', async () => {
@@ -125,7 +120,7 @@ describe('평가 보고서 해설', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('미완료 실행에는 보고서를 노출하지 않고 비교 기록 없는 과거 실행에는 원본을 안내한다', async () => {
+  it('미완료 실행과 비교 기록 없는 과거 실행을 안내한다', async () => {
     vi.mocked(getEvaluation).mockResolvedValueOnce({ ...run(), status: 'FAILED', status_label: '실패' }).mockResolvedValueOnce(run(null))
     mount()
     await screen.findByText('아직 완료된 평가 보고서가 없습니다.')
@@ -133,7 +128,8 @@ describe('평가 보고서 해설', () => {
     expect(screen.queryByRole('region', { name: 'Evidently 원본 차트' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '보고서 새로고침' }))
     await screen.findByText(/비교 기록이 없습니다/)
-    expect(screen.getByRole('link', { name: '원본 차트 새 탭에서 보기 ↗' }).getAttribute('href')).toBe(`${reportUrl}?view=compact`)
+    expect(screen.getByText(/평가 상세에서 결과를 확인해 주세요/)).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /원본 차트/ })).toBeNull()
   })
 
   it.each([401, 403])('자료 조회의 인증 오류 %s는 기존 인증 흐름으로 돌린다', async (status) => {

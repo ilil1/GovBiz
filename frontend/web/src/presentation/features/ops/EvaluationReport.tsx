@@ -151,15 +151,7 @@ export function EvaluationReport({ onExpired }: { onExpired: () => void }) {
             })}
             <Link className={styles.quietLink} to={detailPath}>평가 상세에서 원문·검토 상태 확인 →</Link>
           </section>
-        </> : <p role="status">{run.status !== 'COMPLETED' ? '아직 완료된 평가 보고서가 없습니다.' : '이 실행에는 지표 해설에 필요한 비교 기록이 없습니다. 제공되는 원본 보고서에서 확인해 주세요.'}</p>}
-        {run.status === 'COMPLETED' && run.report_url && <section className={styles.card} aria-label="Evidently 원본 차트">
-          <h2 className={styles.cardTitle}>Evidently 원본 차트</h2>
-          <p className="text-sm">Current는 후보, Reference는 비교 대상이며 Row count는 평가 사례 수입니다. Mean은 해당 지표의 평균입니다.</p>
-          <p className="text-sm">새로 생성된 원본의 paired_available 지표는 같은 사례에서 양쪽이 모두 측정된 비율입니다. paired_delta 지표는 그 사례들의 후보 점수에서 비교 대상 점수를 뺀 값입니다. paired_delta 차트의 Current는 이 점수 차이이고 Reference는 변화 없음(0) 기준선입니다. 양수는 후보 점수가 높고 음수는 낮습니다. 이전에 생성된 원본에는 이 지표가 없을 수 있습니다.</p>
-          <p className="text-sm">지표 이름에서 citation_recall은 답변 인용 재현율, status_match는 답변 상태 일치를 뜻합니다. 예를 들어 paired_available_citation_recall의 Mean이 0.5라면 전체 사례 중 절반에서 양쪽 점수를 비교할 수 있다는 뜻입니다.</p>
-          <p className="text-sm">두 열 보기는 저장된 원본을 검증한 뒤 배치만 바꿔 표시합니다. 저장된 보고서 파일과 점수는 바뀌지 않습니다.</p>
-          <div><a className={styles.secondaryButton} href={`${run.report_url}?view=compact`} target="_blank" rel="noopener noreferrer">원본 차트 새 탭에서 보기 ↗</a></div>
-        </section>}
+        </> : <p role="status">{run.status !== 'COMPLETED' ? '아직 완료된 평가 보고서가 없습니다.' : '이 실행에는 지표 해설에 필요한 비교 기록이 없습니다. 평가 상세에서 결과를 확인해 주세요.'}</p>}
       </>}
     </div>
   </>

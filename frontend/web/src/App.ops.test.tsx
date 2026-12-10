@@ -2070,13 +2070,11 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.getByText('이 비율은 답변 내용의 정확도를 뜻하지 않아요.')).toBeTruthy()
   })
 
-  it('보고서 경로는 관리자 세션으로 열고 과거 비교 기록이 없으면 원본을 안내한다', async () => {
+  it('보고서 경로는 관리자 세션으로 열고 과거 비교 기록이 없으면 평가 상세를 안내한다', async () => {
     open(`/ops/evaluations/${id}/report`)
     expect(await screen.findByRole('heading', { name: '평가 보고서' })).toBeTruthy()
-    const chart = await screen.findByRole('link', { name: '원본 차트 새 탭에서 보기 ↗' })
-    expect(chart).toHaveProperty('pathname', completed.report_url)
-    expect(chart).toHaveProperty('search', '?view=compact')
-    expect(screen.getByText(/비교 기록이 없습니다/)).toBeTruthy()
+    expect(await screen.findByText(/비교 기록이 없습니다/)).toHaveProperty('textContent', expect.stringContaining('평가 상세에서 결과를 확인해 주세요'))
+    expect(screen.queryByRole('link', { name: /원본 차트/ })).toBeNull()
     expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true)
   })
 
