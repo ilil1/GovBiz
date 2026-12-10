@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TraceMetricsPanel } from './TraceMetricsPanel'
 import { MonitoringDemoProvider } from './MonitoringDemoContext'
@@ -13,11 +13,63 @@ const withRequestedPeriod = (path: string, body: Record<string, unknown>) => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 describe('추적된 실행 집계', () => {
+  it('요청 오류와 실행 오류를 합치지 않고 각각 표시한다', async () => {
+    const requests = [{ feature: 'AI_SEARCH', total: 100, success: 90, accepted: 0, clientErrors: 0, serverErrors: 10, other: 0, latencySamples: 100, p50UpperMs: 1000, p95UpperMs: 5000 }]
+    vi.stubGlobal('fetch', vi.fn((path: string) => {
+      const url = new URL(path, 'https://govbiz.test')
+      if (url.pathname.endsWith('/jobs')) return Promise.resolve(response({ from: url.searchParams.get('from'), to: url.searchParams.get('to'), scope: 'stored-ai-jobs', features: [{ feature: 'APPLICATION_DOCUMENT', total: 0, queued: 0, running: 0, succeeded: 0, failed: 0, interrupted: 0, unknown: 0, durationSamples: 0, averageDurationMs: null }] }))
+      return Promise.resolve(response(withRequestedPeriod(path, metrics)))
+    }))
+    render(<TraceMetricsPanel embedded requestFeatures={requests} onExpired={vi.fn()} />)
+    const search = (await screen.findByRole('heading', { name: '공고 검색' })).closest('article')!
+    const value = (label: string) => within(search).getByText(label).closest('div')?.textContent
+    expect(value('기록된 요청')).toContain('100건')
+    expect(value('정상 응답')).toContain('90건')
+    expect(value('오류 응답')).toContain('10건')
+    await waitFor(() => expect(value('실행 오류')).toContain('1건'))
+    expect(within(search).queryByText('기능 오류')).toBeNull()
+  })
+
+  it('문서 생성의 완료 작업을 정상 응답으로 표시한다', async () => {
+    const requests = [{ feature: 'APPLICATION_DOCUMENT', total: 8, success: 0, accepted: 8, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 8, p50UpperMs: 1000, p95UpperMs: 5000 }]
+    vi.stubGlobal('fetch', vi.fn((path: string) => {
+      const url = new URL(path, 'https://govbiz.test')
+      if (url.pathname.endsWith('/jobs')) return Promise.resolve(response({ from: url.searchParams.get('from'), to: url.searchParams.get('to'), scope: 'stored-ai-jobs', features: [{ feature: 'APPLICATION_DOCUMENT', total: 8, queued: 1, running: 0, succeeded: 6, failed: 1, interrupted: 0, unknown: 0, durationSamples: 7, averageDurationMs: 1000 }] }))
+      return Promise.resolve(response(withRequestedPeriod(path, metrics)))
+    }))
+    render(<TraceMetricsPanel embedded requestFeatures={requests} onExpired={vi.fn()} />)
+    const document = (await screen.findByRole('heading', { name: '신청 문서 생성' })).closest('article')!
+    const value = (label: string) => within(document).getByText(label).closest('div')?.textContent
+    expect(await within(document).findByText('6건')).toBeTruthy()
+    expect(within(document).getAllByText('정상 응답')).toHaveLength(1)
+    expect(within(document).getByText('정상 응답').closest('dt')?.nextElementSibling?.textContent).toContain('6건')
+    expect(within(document).queryByText('완료된 작업')).toBeNull()
+    expect(value('오류 응답')).toContain('0건')
+    expect(value('실행 오류')).toContain('미기록')
+  })
+
+  it('수집된 실행이 없으면 실행 오류를 0건으로 단정하지 않는다', async () => {
+    const requests = [{ feature: 'AI_SEARCH', total: 2, success: 2, accepted: 0, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 2, p50UpperMs: 1000, p95UpperMs: 5000 }]
+    const onErrorSummary = vi.fn()
+    vi.stubGlobal('fetch', vi.fn((path: string) => {
+      const url = new URL(path, 'https://govbiz.test')
+      if (url.pathname.endsWith('/jobs')) return Promise.resolve(response({ from: url.searchParams.get('from'), to: url.searchParams.get('to'), scope: 'stored-ai-jobs', features: [{ feature: 'APPLICATION_DOCUMENT', total: 0, queued: 0, running: 0, succeeded: 0, failed: 0, interrupted: 0, unknown: 0, durationSamples: 0, averageDurationMs: null }] }))
+      const empty = { ...metrics.results[0], observed: 0, completed: 0, in_progress: 0, errors: 0, latency_samples: 0, missing_latency: 0, p50_seconds: null, p95_seconds: null }
+      return Promise.resolve(response(withRequestedPeriod(path, { ...metrics, results: [empty] })))
+    }))
+    render(<TraceMetricsPanel embedded requestFeatures={requests} onErrorSummary={onErrorSummary} onExpired={vi.fn()} />)
+    const search = (await screen.findByRole('heading', { name: '공고 검색' })).closest('article')!
+    await waitFor(() => expect(within(search).getByText('실행 오류').closest('div')?.textContent).toContain('미기록'))
+    expect(onErrorSummary).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready', observed: 0, total: 0 }))
+  })
+
   it('중복 지원 검토 실행을 집계에 표시한다', async () => {
     vi.stubGlobal('fetch', vi.fn((path: string) => Promise.resolve(response(withRequestedPeriod(path, { ...metrics, results: [{ ...metrics.results[0], name: 'combination.total' }] })))))
     render(<TraceMetricsPanel onExpired={vi.fn()} />)
     expect(await screen.findByText('중복 지원 검토')).toBeTruthy()
     expect(screen.getByText('5건')).toBeTruthy()
+    expect(screen.getByText('종료 / 진행 중')).toBeTruthy()
+    expect(screen.getByText('4건 / 1건')).toBeTruthy()
   })
   it('로컬 개발 서버에서는 개발 환경의 추적을 기본으로 조회한다', async () => {
     vi.stubEnv('DEV', true)
@@ -48,7 +100,8 @@ describe('추적된 실행 집계', () => {
     vi.stubGlobal('fetch', fetch)
     render(<MonitoringDemoProvider enabled><TraceMetricsPanel onExpired={vi.fn()} /></MonitoringDemoProvider>)
     expect(await screen.findByText(/예시 데이터 · 실제 실행 기록이 아닙니다/)).toBeTruthy()
-    expect(await screen.findByText('18건')).toBeTruthy()
+    const search = (await screen.findByRole('heading', { name: '공고 검색' })).closest('article')!
+    expect(within(search).getByText(/기록된 실행/).textContent).toMatch(/기록된 실행\s*[1-9]\d*건/)
     expect(screen.getByText(/조회 환경: 개발/)).toBeTruthy()
     expect(fetch).not.toHaveBeenCalled()
   })

@@ -10,8 +10,8 @@ import { dailySchema, labels, requestToTrace, responseSchema } from './requestMe
 type Result = z.infer<typeof responseSchema>
 export type RequestFeature = Result['features'][number]
 export type RequestLookupStatus = 'loading' | 'error' | 'ready'
-export type TraceErrorSummary = { status: 'loading' } | { status: 'error' } | { status: 'ready'; total: number; complete: boolean; dailyErrors: Array<{ date: string; errors: number }> | null; dailyFeatures: Array<{ date: string; feature: string; errors: number }> | null }
-export const featureErrorHelp = '기능 오류는 기록된 HTTP 요청 오류(4xx)와 서버 오류(5xx), 추적 서버에 수집된 종료 실행의 오류를 합한 건수입니다. 날짜별 실행 오류는 실행을 시작한 UTC 날짜에 집계합니다. 같은 장애가 여러 기록에 포함될 수 있으며 저장 작업의 별도 실패는 포함하지 않습니다. HTTP 기록에는 실행 환경 필터가 적용되지 않고 실행 기록에는 선택한 환경이 적용됩니다. 일부 기록이 없으면 확인된 건수와 미확인 범위를 표시합니다.'
+export type TraceErrorSummary = { status: 'loading' } | { status: 'error' } | { status: 'ready'; total: number; observed: number; complete: boolean; dailyErrors: Array<{ date: string; errors: number }> | null; dailyFeatures: Array<{ date: string; feature: string; errors: number }> | null }
+export const featureErrorHelp = '오류 응답은 기록된 HTTP 요청 오류(4xx)와 서버 오류(5xx)의 합입니다. 실행 오류는 추적 서버에 기록된 종료 실행의 오류로 별도로 표시합니다. 같은 문제가 양쪽에 기록될 수 있으므로 두 건수를 더해 실패한 요청 수로 해석할 수 없습니다. 실행 오류는 실행을 시작한 UTC 날짜와 선택한 환경을 기준으로 합니다.'
 type Daily = z.infer<typeof dailySchema>
 export type RequestMetricsSummary =
   | { status: 'loading' | 'error' | 'empty' }
@@ -54,7 +54,6 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
     accepted: acc.accepted + row.accepted,
     other: acc.other + row.other,
   }), { requests: 0, success: 0, serverErrors: 0, clientErrors: 0, accepted: 0, other: 0 })
-  const missingErrorRecords = !!data && (data.features.length === 0 || data.features.some((row) => !requestToTrace[row.feature]) || (traceErrors.status === 'ready' && !traceErrors.complete))
   useEffect(() => {
     const request = createMonitoringRequest()
     const selectedDate = sharedAsOf ?? asOf
@@ -114,10 +113,13 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
     </div>
     {traceMetrics && <div ref={setFilterTarget} />}
     {error ? <div className="rounded-xl border border-[#f0c7cb] bg-danger-soft p-4 text-sm text-danger" role="alert"><p className="m-0">{error}</p><button className="mt-2 min-h-10 font-bold underline focus-visible:outline-2 focus-visible:outline-danger" type="button" onClick={() => setAsOf(new Date())}>다시 조회</button></div> : !data ? <p className="text-sm text-ink-muted" role="status">요청 현황을 불러오고 있습니다.</p> : !data.features.length && <div className="rounded-xl border border-dashed border-[#bed4c4] bg-[#f6faf7] p-5"><p className="m-0 text-sm font-bold text-ink">이 기간에 저장된 요청 기록이 없습니다.</p><p className="mt-1 mb-0 text-sm leading-6 text-ink-muted">AI 기능을 사용한 요청이 없었거나 기록되지 않았을 수 있어요. 다른 기간도 확인해 보세요.</p></div>}
-    {(traceMetrics || !!data?.features.length) && <dl className={`grid grid-cols-2 gap-4 border-y border-line py-4 ${(totals?.other ?? 0) > 0 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`} aria-label="요청 요약">
+    {(traceMetrics || !!data?.features.length) && <dl className={`grid grid-cols-2 gap-4 border-y border-line py-4 ${traceMetrics ? ((totals?.other ?? 0) > 0 ? 'lg:grid-cols-5' : 'lg:grid-cols-4') : ((totals?.other ?? 0) > 0 ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}`} aria-label="요청 요약">
       <SummaryMetric label="기록된 요청" value={error ? '조회 불가' : !data ? '조회 중…' : data.features.length ? `${totals!.requests.toLocaleString('ko-KR')}건` : '미기록'} />
       <SummaryMetric label="정상 응답" value={error ? '조회 불가' : !data ? '조회 중…' : data.features.length ? `${totals!.success.toLocaleString('ko-KR')}건` : '미기록'} />
-      {traceMetrics ? <SummaryMetric label="기능 오류" value={error ? '조회 불가' : !data || traceErrors.status === 'loading' ? '조회 중…' : traceErrors.status === 'error' ? '조회 불가' : `${(totals!.clientErrors + totals!.serverErrors + traceErrors.total).toLocaleString('ko-KR')}건`} note={!error && data && traceErrors.status === 'ready' && missingErrorRecords ? '일부 기록 미확인' : undefined} attention={!error && !!data && traceErrors.status === 'ready' && totals!.clientErrors + totals!.serverErrors + traceErrors.total > 0} help={featureErrorHelp} /> : <SummaryMetric label="서버 오류 (5xx)" value={`${totals!.serverErrors.toLocaleString('ko-KR')}건`} attention={totals!.serverErrors > 0} />}
+      {traceMetrics ? <>
+        <SummaryMetric label="오류 응답" value={error ? '조회 불가' : !data ? '조회 중…' : data.features.length ? `${(totals!.clientErrors + totals!.serverErrors).toLocaleString('ko-KR')}건` : '미기록'} attention={!error && !!data && totals!.clientErrors + totals!.serverErrors > 0} help={featureErrorHelp} />
+        <SummaryMetric label="실행 오류" value={traceErrors.status === 'loading' ? '조회 중…' : traceErrors.status === 'error' ? '조회 불가' : traceErrors.observed === 0 ? '미기록' : `${traceErrors.total.toLocaleString('ko-KR')}건`} attention={traceErrors.status === 'ready' && traceErrors.total > 0} />
+      </> : <SummaryMetric label="서버 오류 (5xx)" value={`${totals!.serverErrors.toLocaleString('ko-KR')}건`} attention={totals!.serverErrors > 0} />}
       {(totals?.other ?? 0) > 0 && <SummaryMetric label="그 밖의 응답" value={`${totals!.other.toLocaleString('ko-KR')}건`} note="위 항목에 포함되지 않은 응답" />}
     </dl>}
     {(traceMetrics || !!data?.features.length) && <details open={featureOpen} onToggle={(event) => setFeatureOpen(event.currentTarget.open)} className="pt-3">
@@ -162,7 +164,7 @@ export function RequestFeatureDetails({ row, showTiming = true, showAccepted = t
 export function DocumentSuccessMetric({ value }: { value: string }) {
   return <div>
     <dt className="text-xs leading-4"><MonitoringHelp compact label="신청 문서 생성 정상 응답" title={<span className="text-xs text-ink-muted">정상 응답</span>}>
-      선택한 UTC 기간에 접수된 저장 작업 중 현재 문서 생성이 완료된 건수입니다. 위의 HTTP 정상 응답과 집계 기준이 다르며 재접수는 한 작업으로 세고 삭제된 작업은 제외합니다.
+      선택한 UTC 기간에 접수된 저장 작업 중 현재 문서 생성이 완료된 건수입니다. HTTP 2xx 응답과 집계 기준이 다르며 재접수는 한 작업으로 세고 삭제된 작업은 제외합니다.
     </MonitoringHelp></dt>
     <dd className="mt-1 text-sm font-bold tabular-nums">{value}</dd>
   </div>
@@ -182,14 +184,12 @@ function DailyTable({ data, functionErrors }: { data: Daily; functionErrors?: Tr
   const byDay = new Map(data.days.map((day) => [day.date, day.features]))
   const traceDays = functionErrors?.status === 'ready' ? functionErrors.dailyFeatures : null
   const traceByFeatureDay = new Map(traceDays?.map((day) => [`${day.date}:${day.feature}`, day.errors]) ?? [])
-  const featureError = (date: string, feature: string, row?: RequestFeature) => {
-    const httpErrors = row ? row.clientErrors + row.serverErrors : null
-    if (!requestToTrace[feature]) return httpErrors === null ? '미기록' : `${httpErrors.toLocaleString('ko-KR')}건 · 실행 오류 미확인`
+  const executionError = (date: string, feature: string) => {
+    if (!requestToTrace[feature]) return '미기록'
     if (functionErrors?.status === 'loading') return '조회 중…'
     if (functionErrors?.status !== 'ready' || traceDays === null) return '조회 불가'
     const trace = traceByFeatureDay.get(`${date}:${feature}`)
-    if (trace === undefined) return httpErrors === null ? '미기록' : `${httpErrors.toLocaleString('ko-KR')}건 · 실행 오류 미확인`
-    return `${((httpErrors ?? 0) + trace).toLocaleString('ko-KR')}건${row ? '' : ' · 요청 오류 미확인'}`
+    return trace === undefined ? '미기록' : `${trace.toLocaleString('ko-KR')}건`
   }
   const orderedDates = dates.toReversed()
   return <>
@@ -200,14 +200,14 @@ function DailyTable({ data, functionErrors }: { data: Daily; functionErrors?: Tr
       <summary className="min-h-10 cursor-pointer content-center text-sm font-semibold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜·기능별 상세 보기</summary>
     <div className="mt-3 overflow-x-auto focus-visible:outline-2 focus-visible:outline-brand-primary" role="region" aria-label="날짜별 요청 표 가로 스크롤" tabIndex={0}><table className="w-full min-w-[760px] text-left text-sm tabular-nums">
     <caption className="sr-only">날짜와 기능별 기록된 요청 및 오류</caption>
-    <thead><tr className="border-b border-line text-ink-muted"><th className="p-2">날짜 (UTC)</th><th className="p-2">기능</th><th className="p-2">기록된 요청</th><th className="p-2">정상 응답</th><th className="p-2">접수</th><th className="p-2">요청 오류</th><th className="p-2">서버 오류</th>{functionErrors && <th className="p-2">기능 오류</th>}<th className="p-2">그 밖의 응답</th><th className="p-2">느린 요청 기준</th></tr></thead>
+    <thead><tr className="border-b border-line text-ink-muted"><th className="p-2">날짜 (UTC)</th><th className="p-2">기능</th><th className="p-2">기록된 요청</th><th className="p-2">정상 응답</th><th className="p-2">접수</th><th className="p-2">요청 오류</th><th className="p-2">서버 오류</th>{functionErrors && <><th className="p-2">오류 응답</th><th className="p-2">실행 오류</th></>}<th className="p-2">그 밖의 응답</th><th className="p-2">느린 요청 기준</th></tr></thead>
     <tbody>{orderedDates.flatMap((date) => {
       const features = byDay.get(date) ?? []
       const known = new Set(features.map((row) => row.feature))
       const traceOnly = (traceDays ?? []).filter((day) => day.date === date && day.errors > 0 && !known.has(day.feature)).map((day) => day.feature)
       const rows: Array<{ feature: string; row?: RequestFeature }> = [...features.map((row) => ({ feature: row.feature, row })), ...traceOnly.map((feature) => ({ feature }))]
-      if (!rows.length) return [<tr key={date} className="border-b border-line"><th scope="row" className="p-2 font-normal">{date}</th><td colSpan={functionErrors ? 9 : 8} className="p-2 text-ink-muted">기록 없음</td></tr>]
-      return rows.map(({ feature, row }) => <tr key={`${date}:${feature}`} className="border-b border-line"><th scope="row" className="p-2 font-normal">{date}</th><td className="p-2">{labels[feature] ?? feature}</td><td className="p-2">{row ? `${row.total.toLocaleString('ko-KR')}건` : '미기록'}</td><td className="p-2">{row ? `${row.success.toLocaleString('ko-KR')}건` : '미기록'}</td><td className="p-2">{row ? `${row.accepted.toLocaleString('ko-KR')}건` : '미기록'}</td><td className="p-2">{row ? `${row.clientErrors.toLocaleString('ko-KR')}건` : '미기록'}</td><td className="p-2">{row ? `${row.serverErrors.toLocaleString('ko-KR')}건` : '미기록'}</td>{functionErrors && <td className="p-2">{featureError(date, feature, row)}</td>}<td className="p-2">{row ? `${row.other.toLocaleString('ko-KR')}건` : '미기록'}</td><td className="p-2">{row ? duration(row.p95UpperMs, row.latencySamples) : '미기록'}</td></tr>)
+      if (!rows.length) return [<tr key={date} className="border-b border-line"><th scope="row" className="p-2 font-normal">{date}</th><td colSpan={functionErrors ? 10 : 8} className="p-2 text-ink-muted">기록 없음</td></tr>]
+      return rows.map(({ feature, row }) => <tr key={`${date}:${feature}`} className="border-b border-line"><th scope="row" className="p-2 font-normal">{date}</th><td className="p-2">{labels[feature] ?? feature}</td><td className="p-2">{row ? `${row.total.toLocaleString('ko-KR')}건` : '미기록'}</td><td className="p-2">{row ? `${row.success.toLocaleString('ko-KR')}건` : '미기록'}</td><td className="p-2">{row ? `${row.accepted.toLocaleString('ko-KR')}건` : '미기록'}</td><td className="p-2">{row ? `${row.clientErrors.toLocaleString('ko-KR')}건` : '미기록'}</td><td className="p-2">{row ? `${row.serverErrors.toLocaleString('ko-KR')}건` : '미기록'}</td>{functionErrors && <><td className="p-2">{row ? `${(row.clientErrors + row.serverErrors).toLocaleString('ko-KR')}건` : '미기록'}</td><td className="p-2">{executionError(date, feature)}</td></>}<td className="p-2">{row ? `${row.other.toLocaleString('ko-KR')}건` : '미기록'}</td><td className="p-2">{row ? duration(row.p95UpperMs, row.latencySamples) : '미기록'}</td></tr>)
     })}</tbody>
   </table><p className="mt-2 text-xs text-ink-muted">느린 요청 기준은 상위 5%를 제외한 요청이 끝난 시간의 구간 상한입니다. 값은 실제 시간의 근삿값입니다.</p></div>
     </details>

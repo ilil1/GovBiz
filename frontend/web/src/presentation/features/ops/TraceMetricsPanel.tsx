@@ -79,7 +79,7 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
             const dailyErrors = parsed.data.results.every((row) => row.daily_errors !== undefined)
               ? expectedDates.map((date, index) => ({ date, errors: parsed.data.results.reduce((sum, row) => sum + row.daily_errors![index].errors, 0) })) : null
             const dailyFeatures = dailyErrors === null ? null : parsed.data.results.flatMap((row) => row.daily_errors!.map((day) => ({ ...day, feature: traceToRequest[row.name] })))
-            reportErrors.current?.({ status: 'ready', total: parsed.data.results.reduce((sum, row) => sum + row.errors, 0), complete: parsed.data.results.length === 4, dailyErrors, dailyFeatures })
+            reportErrors.current?.({ status: 'ready', total: parsed.data.results.reduce((sum, row) => sum + row.errors, 0), observed: parsed.data.results.reduce((sum, row) => sum + row.observed, 0), complete: parsed.data.results.length === 4, dailyErrors, dailyFeatures })
           }
         }
       }).catch((reason: unknown) => { if (request.isActive()) { setError(monitoringFailureMessage(reason, '실행 기록을')); if (embedded) reportErrors.current?.({ status: 'error' }) } }).finally(request.finish)
@@ -177,20 +177,15 @@ function UnifiedFeature({ feature, row, item, requestStatus, traceStatus, docume
   const requestMissing = requestStatus === 'error' ? '조회 불가' : requestStatus === 'loading' ? '조회 중…' : '미기록'
   const traceMissing = !requestToTrace[feature] ? '미기록' : traceStatus === 'error' ? '조회 불가' : traceStatus === 'loading' ? '조회 중…' : '미기록'
   const count = (value: number) => `${value.toLocaleString('ko-KR')}건`
-  const hasTrace = Boolean(requestToTrace[feature])
-  const lookupPending = (!row && requestStatus === 'loading') || (hasTrace && !item && traceStatus === 'loading')
-  const lookupFailed = (!row && requestStatus === 'error') || (hasTrace && !item && traceStatus === 'error')
-  const knownErrors = (row?.clientErrors ?? 0) + (row?.serverErrors ?? 0) + (item?.errors ?? 0)
-  const errorValue = lookupPending ? '조회 중…' : lookupFailed ? '조회 불가' : row || item ? count(knownErrors) : '미기록'
-  const errorNote = lookupPending || lookupFailed ? undefined : row && !item ? '실행 오류 미확인' : item && !row ? '요청 오류 미확인' : undefined
+  const responseErrors = row ? row.clientErrors + row.serverErrors : null
   return <article className="min-w-0 py-4">
     <h3 className="m-0 text-base font-bold text-ink">{requestLabels[feature] ?? feature}</h3>
-    <p className="mt-1 mb-0 text-sm text-ink-muted">기록된 요청 <strong className="font-bold text-ink tabular-nums">{row ? count(row.total) : requestMissing}</strong> · 기록된 실행 <strong className="font-bold text-ink tabular-nums">{item ? count(item.observed) : traceMissing}</strong></p>
     <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 xl:grid-cols-6 [&>div]:row-span-2 [&>div]:grid [&>div]:grid-rows-subgrid [&>div>dt]:flex [&>div>dt]:items-center">
+      <FeatureMetric label="기록된 요청" value={row ? count(row.total) : requestMissing} />
       {feature === 'APPLICATION_DOCUMENT' ? <DocumentSuccessMetric value={documentValue ?? '조회 중…'} /> : <FeatureMetric label="정상 응답" value={row ? count(row.success) : requestMissing} />}
-      <FeatureMetric label="기능 오류" value={errorValue} note={errorNote} attention={!lookupPending && !lookupFailed && knownErrors > 0} />
-      {item ? <TraceFeatureMetrics item={item} showErrors={false} /> : <>
-        <FeatureMetric label="종료 / 진행 중" value={traceMissing} />
+      <FeatureMetric label="오류 응답" value={responseErrors === null ? requestMissing : count(responseErrors)} attention={responseErrors !== null && responseErrors > 0} />
+      <FeatureMetric label="실행 오류" value={item && item.observed > 0 ? count(item.errors) : traceMissing} attention={!!item && item.errors > 0} />
+      {item ? <TraceFeatureMetrics item={item} showErrors={false} showProgress={false} /> : <>
         <FeatureMetric label="실행 절반이 끝난 시간 (p50)" value={traceMissing} />
         <FeatureMetric label="실행 95%가 끝난 시간 (p95)" value={traceMissing} />
       </>}
@@ -200,17 +195,17 @@ function UnifiedFeature({ feature, row, item, requestStatus, traceStatus, docume
   </article>
 }
 
-function FeatureMetric({ label, value, note, attention = false }: { label: string; value: string; note?: string; attention?: boolean }) {
-  return <div className="min-w-0"><dt><span className="text-xs text-ink-muted">{label}</span></dt><dd className={`mt-1 text-sm font-bold tabular-nums ${attention ? 'text-danger' : 'text-ink'}`}>{value}{note && <> <span className="block text-xs font-normal text-ink-muted">{note}</span></>}</dd></div>
+function FeatureMetric({ label, value, attention = false }: { label: string; value: string; attention?: boolean }) {
+  return <div className="min-w-0"><dt><span className="text-xs text-ink-muted">{label}</span></dt><dd className={`mt-1 text-sm font-bold tabular-nums ${attention ? 'text-danger' : 'text-ink'}`}>{value}</dd></div>
 }
 
 function TraceFeatureDetails({ item }: { item: Metrics['results'][number] }) {
   return <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4"><TraceFeatureMetrics item={item} /></dl>
 }
 
-function TraceFeatureMetrics({ item, showErrors = true }: { item: Metrics['results'][number]; showErrors?: boolean }) {
+function TraceFeatureMetrics({ item, showErrors = true, showProgress = true }: { item: Metrics['results'][number]; showErrors?: boolean; showProgress?: boolean }) {
   return <>
-    <div className="min-w-0"><dt className="text-xs text-ink-muted">종료 / 진행 중</dt><dd className="mt-1 text-sm font-bold tabular-nums">{item.completed.toLocaleString('ko-KR')}건 / {item.in_progress.toLocaleString('ko-KR')}건</dd></div>
+    {showProgress && <div className="min-w-0"><dt className="text-xs text-ink-muted">종료 / 진행 중</dt><dd className="mt-1 text-sm font-bold tabular-nums">{item.completed.toLocaleString('ko-KR')}건 / {item.in_progress.toLocaleString('ko-KR')}건</dd></div>}
     {showErrors && <div className="min-w-0"><dt className="text-xs text-ink-muted">실행 중 발생한 오류</dt><dd className="mt-1 text-sm font-bold tabular-nums">{item.errors.toLocaleString('ko-KR')}건{item.completed > 0 && ` (${(item.errors * 100 / item.completed).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}%)`}</dd></div>}
     <div className="min-w-0"><dt className="text-xs text-ink-muted">실행 절반이 끝난 시간 (p50)</dt><dd className="mt-1 text-sm font-bold tabular-nums">{duration(item.p50_seconds)}</dd></div>
     <div className="min-w-0"><dt className="text-xs text-ink-muted">실행 95%가 끝난 시간 (p95)</dt><dd className="mt-1 text-sm font-bold tabular-nums">{duration(item.p95_seconds)}</dd></div>

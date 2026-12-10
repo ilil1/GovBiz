@@ -148,7 +148,7 @@ function OpsWorkspace({ session, onExpired, onReviewChanged, onPolicyChanged }: 
     && new URLSearchParams(location.search).get('example') === '1'
   const current = opsPages.find((page) => page.path === location.pathname)
     ?? opsPages.find((page) => page.path === (location.pathname.startsWith(listPath) ? listPath : location.pathname.startsWith('/ops/traces/') ? '/ops/traces' : location.pathname.startsWith('/ops/usage/') ? '/ops/usage' : dashboardPath))!
-  const monitoringTitles: Record<string, string> = { requests: '요청과 서버 오류', jobs: '작업 결과', models: '모델 실행', traces: '추적 수집과 연결', costs: '사용량과 비용' }
+  const monitoringTitles: Record<string, string> = { requests: '요청과 서버 오류', models: '모델 실행', traces: '추적 수집과 연결', costs: '사용량과 비용' }
   const monitoringSection = location.pathname.startsWith('/ops/usage/') ? location.pathname.slice('/ops/usage/'.length) : ''
   const title = monitoringTitles[monitoringSection] ?? (location.pathname.startsWith(`${listPath}/`) && location.pathname.endsWith('/report') ? '평가 보고서' : current.label)
   const legacyPath = location.pathname === listPath ? ({ '#new-evaluation': `${listPath}/new`, '#evaluation-budget': '/ops/budget', '#evaluation-schedules': '/ops/schedules' } as Record<string, string>)[location.hash] : undefined
@@ -227,7 +227,7 @@ function MonitoringRoute({ onExpired }: { onExpired: () => void }) {
   </div>
   const modeKey = example ? 'example' : 'live'
   const back = example ? '/ops/usage?example=1' : '/ops/usage'
-  if (section && !['requests', 'jobs', 'models', 'traces', 'costs'].includes(section)) return <Navigate replace to={back} />
+  if (section && !['requests', 'models', 'traces', 'costs'].includes(section)) return <Navigate replace to={back} />
   return <MonitoringDemoProvider enabled={example}>
     {!section ? <><WorkspacePageHeader title="실사용 모니터링" /><div className={styles.content}>{banner}<MonitoringOverview key={modeKey} onExpired={onExpired} /></div></>
       : section === 'costs' ? <AdminAiCostsPage key={modeKey} title="사용량과 비용" onExpired={onExpired} monitoringDetail monitoringBackTo={back}>{banner}</AdminAiCostsPage>

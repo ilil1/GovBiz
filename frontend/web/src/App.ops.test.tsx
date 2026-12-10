@@ -689,7 +689,7 @@ describe('React LLMOps 운영 화면', () => {
     const requests = within(overview).getByRole('link', { name: /요청 응답/ })
     await waitFor(() => expect(requests.textContent).toContain('기록 없음'))
     expect(within(overview).getByRole('link', { name: /수집된 모델 실행 오류/ }).getAttribute('href')).toBe('/ops/usage/models')
-    expect(within(overview).getByRole('link', { name: /완료된 작업/ }).getAttribute('href')).toBe('/ops/usage/jobs')
+    expect(within(overview).queryByRole('link', { name: /완료된 작업/ })).toBeNull()
     expect(within(overview).getByRole('link', { name: /앱 기록 추정 비용/ }).getAttribute('href')).toBe('/ops/usage/costs')
     expect(screen.getByRole('region', { name: '날짜별 요청 추세' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'AI 기능 HTTP 요청 집계' })).toBeNull()
@@ -705,7 +705,9 @@ describe('React LLMOps 운영 화면', () => {
     fetchMock.mockImplementation((path, options) => {
       if (path.startsWith('/api/v1/ops/trace-metrics?')) {
         const query = new URL(path, 'http://localhost').searchParams
-        return Promise.resolve(json({ from_time: query.get('from_time'), to_time: query.get('to_time'), environment: query.get('environment'), scope: 'observed-root-traces', results: [] }))
+        return Promise.resolve(json({ from_time: query.get('from_time'), to_time: query.get('to_time'), environment: query.get('environment'), scope: 'observed-root-traces', results: [
+          { name: 'search.total', observed: 4, completed: 4, in_progress: 0, errors: 2, warnings: 0, latency_samples: 4, missing_latency: 0, p50_seconds: 1, p95_seconds: 2 },
+        ] }))
       }
       if (path.includes('/api/v1/admin/ai-request-metrics?')) {
         const query = new URL(path, 'http://localhost').searchParams
@@ -718,9 +720,12 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.click(within(overview).getByRole('link', { name: /오늘의 요청 현황/ }))
     expect(await screen.findByRole('heading', { level: 1, name: '요청 통계' })).toBeTruthy()
     const summary = within(await screen.findByLabelText('요청 요약'))
+    expect(summary.getByText('기록된 요청').closest('dt')?.parentElement?.textContent).toContain('10건')
     expect(summary.getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('5건')
     expect(summary.queryByText('요청 오류 (4xx)')).toBeNull()
-    await waitFor(() => expect(summary.getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('3건'))
+    expect(summary.getByText('오류 응답').closest('dt')?.parentElement?.textContent).toContain('3건')
+    await waitFor(() => expect(summary.getByText('실행 오류').closest('dt')?.parentElement?.textContent).toContain('2건'))
+    expect(summary.queryByText('기능 오류')).toBeNull()
     expect(summary.queryByText('작업 접수')).toBeNull()
     expect(summary.getByText('그 밖의 응답').closest('dt')?.parentElement?.textContent).toContain('1건')
   })
@@ -791,7 +796,7 @@ describe('React LLMOps 운영 화면', () => {
   })
 
   it.each([
-    ['requests', '요청 통계'], ['jobs', '완료된 작업과 정상 응답'], ['models', '모델 실행'],
+    ['requests', '요청 통계'], ['models', '모델 실행'],
     ['traces', '추적 수집과 연결'], ['costs', '사용량과 비용'],
   ])('모니터링 상세 %s 주소로 직접 진입하고 전체 현황으로 돌아간다', async (section, title) => {
     open(`/ops/usage/${section}`)
@@ -799,6 +804,14 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.getByRole('link', { name: '실사용 모니터링', current: 'page' }).getAttribute('aria-current')).toBe('page')
     fireEvent.click(screen.getByRole('link', { name: '실사용 모니터링', current: 'page' }))
     expect(await screen.findByRole('heading', { level: 1, name: '실사용 모니터링' })).toBeTruthy()
+  })
+
+  it.each(['/ops/usage/jobs', '/ops/usage/jobs?example=1'])('삭제된 작업 상세 주소 %s는 전체 현황으로 이동한다', async (path) => {
+    open(path)
+    expect(await screen.findByRole('heading', { level: 1, name: '실사용 모니터링' })).toBeTruthy()
+    const example = path.includes('example=1')
+    expect(screen.getByRole('button', { name: example ? '실제 데이터로 돌아가기' : '예시 데이터로 살펴보기' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /앱 기록 추정 비용/ }).getAttribute('href')).toBe(example ? '/ops/usage/costs?example=1' : '/ops/usage/costs')
   })
 
   it('전체 모니터링과 개별 실행 조사를 오가며 각 화면의 데이터만 조회한다', async () => {

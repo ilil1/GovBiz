@@ -154,6 +154,49 @@ describe('실사용 화면의 예시 모드', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('예시 요청과 실행은 같은 가상 기록을 사용하고 임의 시각과 환경별 조회에도 일치한다', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const captured: { request: typeof globalThis.fetch | null } = { request: null }
+    function Capture() { captured.request = useMonitoringDemo().monitoringFetch; return null }
+    render(<MonitoringDemoProvider enabled><Capture /></MonitoringDemoProvider>)
+    const request = captured.request!
+    const daily = await (await request('/api/v1/admin/ai-request-metrics/daily?from=2026-11-01&to=2026-11-02')).json()
+    const trace = async (from: string, to: string, environment = 'all') => {
+      const query = new URLSearchParams({ from_time: from, to_time: to, environment, include_daily: 'true' })
+      return (await request(`/api/v1/ops/trace-metrics?${query}`)).json()
+    }
+    const start = '2026-11-01T00:00:00Z'; const middle = '2026-11-01T12:00:00Z'; const end = '2026-11-03T00:00:00Z'
+    const full = await trace(start, end)
+    const first = await trace(start, middle)
+    const second = await trace(middle, end)
+    const production = await trace(start, end, 'production')
+    const development = await trace(start, end, 'development')
+    const unknown = await trace(start, end, 'unknown')
+    const other = await trace(start, end, 'other')
+    const mappings = [
+      ['search.total', 'AI_SEARCH'], ['evidence.total', 'EVIDENCE_QUESTION'],
+      ['assistant.total', 'ASSISTANT'], ['combination.total', 'COMBINATION_REVIEW'],
+    ] as const
+    for (const [name, feature] of mappings) {
+      const result = full.results.find((row: { name: string }) => row.name === name)
+      const requests = daily.days.map((day: { features: Array<{ feature: string; total: number; success: number; accepted: number; serverErrors: number }> }) => day.features.find((row) => row.feature === feature)!)
+      const successful = requests.reduce((sum: number, row: { success: number }) => sum + row.success, 0)
+      const traceable = requests.reduce((sum: number, row: { success: number; accepted: number; serverErrors: number }) => sum + row.success + row.accepted + row.serverErrors, 0)
+      const serverErrors = requests.reduce((sum: number, row: { serverErrors: number }) => sum + row.serverErrors, 0)
+      expect(result.observed).toBeGreaterThanOrEqual(successful)
+      expect(result.observed).toBeLessThanOrEqual(traceable)
+      expect(result.errors).toBeLessThanOrEqual(serverErrors)
+      expect(result.observed).toBe(result.completed + result.in_progress)
+      expect(result.errors + result.warnings).toBeLessThanOrEqual(result.completed)
+      expect(result.latency_samples + result.missing_latency).toBe(result.completed)
+      expect(result.errors).toBe(result.daily_errors.reduce((sum: number, day: { errors: number }) => sum + day.errors, 0))
+      expect(result.observed).toBe(first.results.find((row: { name: string }) => row.name === name).observed + second.results.find((row: { name: string }) => row.name === name).observed)
+      expect(result.observed).toBe([production, development, unknown, other].reduce((sum, part) => sum + part.results.find((row: { name: string }) => row.name === name).observed, 0))
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('예시 비용은 실제 조회와 동기화·가격 쓰기 없이 제공된다', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)

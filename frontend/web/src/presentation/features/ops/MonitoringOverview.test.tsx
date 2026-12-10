@@ -18,9 +18,6 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (input: string) => {
     const url = new URL(input, 'http://localhost')
     const from = url.searchParams.get('from'); const to = url.searchParams.get('to')
-    if (url.pathname.endsWith('/jobs')) return json({ from, to, scope: 'stored-ai-jobs', features: [
-      { feature: 'APPLICATION_DOCUMENT', total: 12, queued: 1, running: 1, succeeded: 9, failed: 1, interrupted: 0, unknown: 0 },
-    ] })
     if (url.pathname.endsWith('/daily')) return json({ from, to, scope: 'core-http-requests', days: [
       { date: to, features: [{ feature: 'AI_SEARCH', total: 20, success: 18, accepted: 0, clientErrors: 0, serverErrors: 2, other: 0, latencySamples: 20 }] },
     ] })
@@ -72,18 +69,15 @@ it('첫 화면에서 실제 집계·기간과 상세 페이지 진입을 보여�
   expect((await screen.findByRole('link', { name: /수집된 모델 실행 오류/ })).textContent).toContain('1건')
   expect(screen.getByRole('link', { name: /수집된 모델 실행 오류/ }).textContent).toContain('수집 8건')
   expect(screen.getByRole('link', { name: /수집된 모델 실행 오류/ }).textContent).toContain('최근 24시간')
-  expect(screen.getByRole('link', { name: /완료된 작업/ }).textContent).toContain('9건')
-  expect(screen.getByRole('link', { name: /완료된 작업/ }).getAttribute('href')).toBe('/ops/usage/jobs')
   expect(screen.getByRole('link', { name: /앱 기록 추정 비용/ }).textContent).toContain('$0.012346')
   expect(screen.getByRole('link', { name: /앱 기록 추정 비용/ }).getAttribute('href')).toBe('/ops/usage/costs')
+  expect(screen.queryByRole('link', { name: /완료된 작업/ })).toBeNull()
   const trend = screen.getByRole('region', { name: '날짜별 요청 추세' })
   expect(await within(trend).findByText('20건')).toBeTruthy()
-  expect(within(within(trend).getByText('날짜별 수치 보기').closest('details')!).getAllByText('미기록')).toHaveLength(13)
+  expect(within(within(trend).getByText('날짜별 수치 보기').closest('details')!).getAllByText('미기록')).toHaveLength(26)
   expect(screen.queryByText(/모델 실행 오류가 반드시 제공자 장애를 뜻하지는 않습니다/)).toBeNull()
   const urls = vi.mocked(globalThis.fetch).mock.calls.map(([input]) => new URL(String(input), 'http://localhost'))
-  const jobQuery = urls.find((url) => url.pathname.endsWith('/jobs'))!
-  expect(jobQuery.searchParams.get('from')).toBe(jobQuery.searchParams.get('to'))
-  expect(jobQuery.searchParams.get('to')).toBe(new Date().toISOString().slice(0, 10))
+  expect(urls.some((url) => url.pathname.endsWith('/jobs'))).toBe(false)
   const modelQuery = urls.find((url) => url.pathname.endsWith('/model-trace-metrics'))!
   expect(Date.parse(modelQuery.searchParams.get('to_time')!) - Date.parse(modelQuery.searchParams.get('from_time')!)).toBe(86_400_000)
 })
@@ -116,7 +110,6 @@ it('개별 조회 실패는 다른 수치를 가리지 않고 재조회할 수 �
   mount()
   await waitFor(() => expect(screen.getByRole('link', { name: /요청 응답/ }).textContent).toContain('조회 실패'))
   expect(await within(screen.getByRole('region', { name: '오늘의 요청 현황' })).findByText('20건')).toBeTruthy()
-  expect((await screen.findByRole('link', { name: /완료된 작업/ })).textContent).toContain('9건')
   failed = false
   fireEvent.click(screen.getByRole('button', { name: '현황 새로고침' }))
   await waitFor(() => expect(screen.getByRole('link', { name: /요청 응답/ }).textContent).toContain('2건'))
@@ -129,7 +122,6 @@ it('예시 데이터는 실제 네트워크를 사용하지 않고 상세 주소
   expect(screen.queryByText('예시 데이터 · 실제 운영 현황이 아닙니다.')).toBeNull()
   await waitFor(() => expect(screen.getByRole('link', { name: /요청 응답/ }).textContent).toMatch(/정상 응답 [\d,]+건 · 서버 오류 [\d,]+건/))
   expect(screen.getByRole('link', { name: /요청 응답/ }).getAttribute('href')).toBe('/ops/usage/requests?example=1&view=responses')
-  expect(screen.getByRole('link', { name: /완료된 작업/ }).getAttribute('href')).toBe('/ops/usage/jobs?example=1')
   expect(screen.getAllByRole('link', { name: '요청 통계 보기' }).every((link) => link.getAttribute('href') === '/ops/usage/requests?example=1')).toBe(true)
   expect(screen.getByRole('link', { name: /앱 기록 추정 비용/ }).getAttribute('href')).toBe('/ops/usage/costs?example=1')
   expect(screen.queryByRole('link', { name: '개별 실행 조사' })).toBeNull()
@@ -139,7 +131,7 @@ it('예시 데이터는 실제 네트워크를 사용하지 않고 상세 주소
 it('예시 요청 추세의 14일 막대가 날짜별로 다른 높이로 표시된다', async () => {
   vi.stubGlobal('fetch', vi.fn())
   render(<MemoryRouter><MonitoringDemoProvider enabled><MonitoringOverview onExpired={vi.fn()} /></MonitoringDemoProvider></MemoryRouter>)
-  const chart = await screen.findByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ })
+  const chart = await screen.findByRole('img', { name: /날짜별 요청과 오류 응답 및 실행 오류 막대 그래프/ })
   const bars = chart.querySelectorAll<HTMLElement>('ol > li > [data-metric="requests"]')
   expect(bars).toHaveLength(14)
   expect(new Set(Array.from(bars, (bar) => bar.style.height)).size).toBeGreaterThan(2)
@@ -184,7 +176,7 @@ it('오늘 요청을 별도 카드에 표시하고 최근 7일 수치와 구분�
   fireEvent.click(screen.getByRole('button', { name: '주요 현황 도움말' }))
   expect(screen.getByText(/UTC 날짜 기준으로 집계하며/)).toBeTruthy()
   const trend = screen.getByRole('region', { name: '날짜별 요청 추세' })
-  const chart = within(trend).getByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ })
+  const chart = within(trend).getByRole('img', { name: /날짜별 요청과 오류 응답 및 실행 오류 막대 그래프/ })
   const dates = Array.from(chart.querySelectorAll('time'), (element) => element.dateTime)
   expect(dates).toHaveLength(14)
   expect(dates).toEqual([...dates].sort())
@@ -215,7 +207,6 @@ it('오늘 요청 조회 실패는 최근 7일 요청 수치와 다른 현황을
   expect(await within(today).findByText('오늘 기록 조회 실패')).toBeTruthy()
   const request = screen.getByRole('link', { name: /요청 응답/ })
   await waitFor(() => expect(request.textContent).toContain('정상 응답 18건 · 서버 오류 2건'))
-  expect(screen.getByRole('link', { name: /완료된 작업/ }).textContent).toContain('9건')
 })
 
 it('새로고침 중 조회가 실패하면 마지막 성공 수치와 실패 상태를 함께 표시하고 복구한다', async () => {
@@ -230,7 +221,6 @@ it('새로고침 중 조회가 실패하면 마지막 성공 수치와 실패 �
   fireEvent.click(screen.getByRole('button', { name: '현황 새로고침' }))
   await waitFor(() => expect(request.textContent).toContain('갱신 실패 · 이전 조회'))
   expect(request.textContent).toContain('2건')
-  expect(screen.getByRole('link', { name: /완료된 작업/ }).textContent).toContain('9건')
   failed = false
   fireEvent.click(screen.getByRole('button', { name: '현황 새로고침' }))
   await waitFor(() => expect(request.textContent).not.toContain('갱신 실패'))
@@ -242,21 +232,21 @@ it('60초마다 갱신하고 숨긴 탭에서는 멈춘 뒤 다시 보일 때 �
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
   const fetch = vi.mocked(globalThis.fetch)
   await act(async () => { mount() })
-  expect(fetch).toHaveBeenCalledTimes(6)
+  expect(fetch).toHaveBeenCalledTimes(5)
   expect(fixtures.cost).toHaveBeenCalledTimes(1)
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-  expect(fetch).toHaveBeenCalledTimes(12)
+  expect(fetch).toHaveBeenCalledTimes(10)
   expect(fixtures.cost).toHaveBeenCalledTimes(1)
   for (let i = 0; i < 4; i += 1) await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-  expect(fetch).toHaveBeenCalledTimes(36)
+  expect(fetch).toHaveBeenCalledTimes(30)
   expect(fixtures.cost).toHaveBeenCalledTimes(2)
   visibility.mockReturnValue('hidden')
   fireEvent(document, new Event('visibilitychange'))
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
-  expect(fetch).toHaveBeenCalledTimes(36)
+  expect(fetch).toHaveBeenCalledTimes(30)
   visibility.mockReturnValue('visible')
   await act(async () => { fireEvent(document, new Event('visibilitychange')) })
-  expect(fetch).toHaveBeenCalledTimes(42)
+  expect(fetch).toHaveBeenCalledTimes(35)
   expect(fixtures.cost).toHaveBeenCalledTimes(3)
 })
 
@@ -279,7 +269,7 @@ it('요청 추세는 기본 14일을 세로 막대로 표시하고 선택한 기
   const trend = screen.getByRole('region', { name: '날짜별 요청 추세' })
   await within(trend).findByText('20건')
   expect(within(trend).queryByText(/최근 14일/)).toBeNull()
-  const chart = within(trend).getByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ })
+  const chart = within(trend).getByRole('img', { name: /날짜별 요청과 오류 응답 및 실행 오류 막대 그래프/ })
   expect(chart.querySelectorAll('time')).toHaveLength(14)
   const firstDate = (within(trend).getByLabelText('시작일 (UTC)') as HTMLInputElement).value
   expect(chart.querySelector('time')?.textContent).toBe(firstDate.slice(2).replaceAll('-', '.'))
@@ -294,16 +284,16 @@ it('요청 추세는 기본 14일을 세로 막대로 표시하고 선택한 기
   expect(details.open).toBe(true)
   const scrollRegion = within(details).getByRole('region', { name: '날짜별 요청 표 가로 스크롤' })
   expect(scrollRegion.tabIndex).toBe(0)
-  const table = within(scrollRegion).getByRole('table', { name: '날짜별 요청과 기능 오류 수치' })
-  expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['날짜 (UTC)', '요청', '기능 오류'])
+  const table = within(scrollRegion).getByRole('table', { name: '날짜별 요청과 오류 수치' })
+  expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['날짜 (UTC)', '요청', '오류 응답', '실행 오류'])
   expect(within(table).getAllByRole('rowheader').map((header) => header.textContent)[0]).toBe((within(trend).getByLabelText('종료일 (UTC)') as HTMLInputElement).value)
-  expect(within(details).getAllByText('미기록')).toHaveLength(13)
+  expect(within(details).getAllByText('미기록')).toHaveLength(26)
   expect(within(details).getByText('20건')).toBeTruthy()
   const callsBefore = vi.mocked(globalThis.fetch).mock.calls.length
   fireEvent.change(within(trend).getByLabelText('시작일 (UTC)'), { target: { value: '2026-10-01' } })
   fireEvent.change(within(trend).getByLabelText('종료일 (UTC)'), { target: { value: '2026-10-31' } })
   fireEvent.click(within(trend).getByRole('button', { name: '기간 적용' }))
-  await waitFor(() => expect(within(trend).getByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ }).querySelectorAll('time')).toHaveLength(31))
+  await waitFor(() => expect(within(trend).getByRole('img', { name: /날짜별 요청과 오류 응답 및 실행 오류 막대 그래프/ }).querySelectorAll('time')).toHaveLength(31))
   expect(within(trend).getByText('2026-10-31')).toBeTruthy()
   expect(within(trend).queryByText(/최근 14일/)).toBeNull()
   const calls = vi.mocked(globalThis.fetch).mock.calls.slice(callsBefore).map(([input]) => new URL(String(input), 'http://localhost'))
@@ -334,47 +324,50 @@ it('날짜별 표는 기록된 0건과 기록이 없는 날짜를 구분한다',
   expect(within(rows[2]).getByText('2건')).toBeTruthy()
 })
 
-it('기능 오류는 요청 오류와 서버 오류에 추적 실행 오류를 더하고 미확인 기록을 구분한다', () => {
+it('요청 오류 응답과 실행 오류를 더하지 않고 미확인 기록을 구분한다', () => {
   render(<DailyTrend data={{ from: '2026-12-01', to: '2026-12-02', days: [
     { date: '2026-12-01', features: [{ total: 5, clientErrors: 2, serverErrors: 1 }] },
   ] }} functionErrors={{ status: 'ready', complete: false, dailyErrors: [
     { date: '2026-12-01', errors: 5 }, { date: '2026-12-02', errors: 0 },
   ] }} />)
-  const chart = screen.getByRole('img', { name: '날짜별 요청과 기능 오류 막대 그래프' })
+  const chart = screen.getByRole('img', { name: '날짜별 요청과 오류 응답 및 실행 오류 막대 그래프' })
   const bar = chart.querySelector('[data-date="2026-12-01"]')!
   expect(bar.querySelector('[data-metric="requests"]')?.getAttribute('data-value')).toBe('5')
-  expect(bar.querySelector('[data-metric="function-errors"]')?.getAttribute('data-value')).toBe('8')
-  expect(bar.querySelector('[data-metric="function-errors"]')?.getAttribute('style')).toContain('height: 100%')
+  expect(bar.querySelector('[data-metric="response-errors"]')?.getAttribute('data-value')).toBe('3')
+  expect(bar.querySelector('[data-metric="execution-errors"]')?.getAttribute('data-value')).toBe('5')
+  expect(bar.querySelector('[data-metric="execution-errors"]')?.getAttribute('style')).toContain('height: 100%')
   fireEvent.click(screen.getByText('날짜별 수치 보기'))
-  const table = screen.getByRole('table', { name: '날짜별 요청과 기능 오류 수치' })
+  const table = screen.getByRole('table', { name: '날짜별 요청과 오류 수치' })
   const rows = within(table).getAllByRole('row').slice(1)
-  expect(within(rows[0]).getByText('미기록')).toBeTruthy()
+  expect(within(rows[0]).getAllByText('미기록')).toHaveLength(2)
   expect(within(rows[0]).getByText('0건')).toBeTruthy()
-  expect(within(rows[1]).getByText('8건')).toBeTruthy()
+  expect(within(rows[1]).getByText('3건')).toBeTruthy()
+  expect(within(rows[1]).getAllByText('5건')).toHaveLength(2)
   expect(within(table).queryByText('일부 기록 미확인')).toBeNull()
-  expect(screen.getByRole('list', { name: '날짜별 요청과 기능 오류 수치' }).textContent).not.toContain('일부 기록 미확인')
-  expect(screen.getByText('일부 기록이 없어 기능 오류는 확인된 건수만 표시됩니다.')).toBeTruthy()
+  expect(screen.getByRole('list', { name: '날짜별 요청과 오류 수치' }).textContent).not.toContain('일부 기록 미확인')
+  expect(screen.getByText('일부 실행 기록이 없어 확인된 실행 오류만 표시됩니다.')).toBeTruthy()
 })
 
-it('실행 오류 조회가 실패하면 기능 오류를 0건으로 표시하지 않는다', async () => {
+it('실행 오류 조회가 실패해도 오류 응답을 유지하고 실행 오류를 0건으로 표시하지 않는다', async () => {
   const original = globalThis.fetch
   let failed = true
   vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => failed && String(input).includes('/ops/trace-metrics?')
     ? Promise.resolve(json({}, 503)) : original(input, init)))
   mount()
   const trend = screen.getByRole('region', { name: '날짜별 요청 추세' })
-  expect((await within(trend).findByRole('alert')).textContent).toContain('실행 오류를 조회하지 못해')
+  expect((await within(trend).findByRole('alert')).textContent).toContain('실행 오류를 조회하지 못했습니다')
   expect(within(trend).queryByText(/^조회 완료 /)).toBeNull()
   fireEvent.click(within(trend).getByText('날짜별 수치 보기'))
-  const table = within(trend).getByRole('table', { name: '날짜별 요청과 기능 오류 수치' })
+  const table = within(trend).getByRole('table', { name: '날짜별 요청과 오류 수치' })
   expect(within(table).getAllByText('조회 불가')).toHaveLength(14)
+  expect(within(table).getByText('2건')).toBeTruthy()
   failed = false
-  fireEvent.click(within(trend).getByRole('button', { name: '기능 오류 다시 조회' }))
+  fireEvent.click(within(trend).getByRole('button', { name: '실행 오류 다시 조회' }))
   expect(await within(trend).findByText(/^조회 완료 /)).toBeTruthy()
   expect(within(trend).queryByRole('alert')).toBeNull()
 })
 
-it('31일 추세는 두 추적 응답을 모두 받은 후 경계 날짜의 기능 오류를 집계한다', async () => {
+it('31일 추세는 두 추적 응답을 모두 받은 후 경계 날짜의 실행 오류를 집계한다', async () => {
   const original = globalThis.fetch
   const pending = new Map<string, () => void>()
   vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => {
@@ -403,13 +396,14 @@ it('31일 추세는 두 추적 응답을 모두 받은 후 경계 날짜의 기�
   fireEvent.click(within(trend).getByRole('button', { name: '기간 적용' }))
   await waitFor(() => expect(pending.size).toBe(2))
   await act(async () => { pending.get('2026-10-31T00:00:00.000Z')!() })
-  expect(within(trend).getByText('기능 오류를 불러오고 있습니다.')).toBeTruthy()
+  expect(within(trend).getByText('실행 오류를 불러오고 있습니다.')).toBeTruthy()
   expect(within(trend).queryByText(/^조회 완료 /)).toBeNull()
   await act(async () => { pending.get('2026-10-01T00:00:00.000Z')!() })
   expect(within(trend).getByText(/^조회 완료 /)).toBeTruthy()
-  const chart = within(trend).getByRole('img', { name: '날짜별 요청과 기능 오류 막대 그래프' })
-  expect(chart.querySelector('[data-date="2026-10-01"] [data-metric="function-errors"]')?.getAttribute('data-value')).toBe('1')
-  expect(chart.querySelector('[data-date="2026-10-31"] [data-metric="function-errors"]')?.getAttribute('data-value')).toBe('5')
+  const chart = within(trend).getByRole('img', { name: '날짜별 요청과 오류 응답 및 실행 오류 막대 그래프' })
+  expect(chart.querySelector('[data-date="2026-10-01"] [data-metric="execution-errors"]')?.getAttribute('data-value')).toBe('1')
+  expect(chart.querySelector('[data-date="2026-10-31"] [data-metric="execution-errors"]')?.getAttribute('data-value')).toBe('3')
+  expect(chart.querySelector('[data-date="2026-10-31"] [data-metric="response-errors"]')?.getAttribute('data-value')).toBe('2')
 })
 
 it('잘못된 기간과 32일 이상은 조회하지 않는다', async () => {
@@ -439,7 +433,7 @@ it('기록된 0건과 기록이 없는 날짜를 구별한다', async () => {
   mount()
   const trend = screen.getByRole('region', { name: '날짜별 요청 추세' })
   await waitFor(() => expect(within(trend).getAllByText('0건').length).toBeGreaterThan(0))
-  const chart = within(trend).getByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ })
+  const chart = within(trend).getByRole('img', { name: /날짜별 요청과 오류 응답 및 실행 오류 막대 그래프/ })
   expect(chart.querySelectorAll('[data-metric="requests"][data-state="missing"]')).toHaveLength(13)
   expect(chart.querySelectorAll('[data-metric="requests"][data-state="recorded"]')).toHaveLength(1)
   expect(trend.querySelector('[aria-label="차트 범례"]')?.textContent).toContain('기록 없음')
@@ -478,12 +472,12 @@ it('새 기간의 추세 조회 실패는 오늘 수치를 유지하고 해당 �
   fireEvent.change(within(trend).getByLabelText('종료일 (UTC)'), { target: { value: '2026-10-14' } })
   fireEvent.click(within(trend).getByRole('button', { name: '기간 적용' }))
   expect((await within(trend).findByRole('alert')).textContent).toContain('불러오지 못했습니다')
-  expect(within(trend).queryByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ })).toBeNull()
+  expect(within(trend).queryByRole('img', { name: /날짜별 요청과 오류 응답 및 실행 오류 막대 그래프/ })).toBeNull()
   expect(screen.getByRole('region', { name: '오늘의 요청 현황' }).textContent).toContain('20건')
   failTrend = false
   fireEvent.click(within(trend).getByRole('button', { name: '다시 조회' }))
-  await waitFor(() => expect(within(trend).getByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ }).querySelectorAll('time')).toHaveLength(14))
-  const dates = within(trend).getByRole('img', { name: /날짜별 요청과 기능 오류 막대 그래프/ }).querySelectorAll('time')
+  await waitFor(() => expect(within(trend).getByRole('img', { name: /날짜별 요청과 오류 응답 및 실행 오류 막대 그래프/ }).querySelectorAll('time')).toHaveLength(14))
+  const dates = within(trend).getByRole('img', { name: /날짜별 요청과 오류 응답 및 실행 오류 막대 그래프/ }).querySelectorAll('time')
   expect(dates[0].getAttribute('datetime')).toBe('2026-10-01')
   expect(dates[13].getAttribute('datetime')).toBe('2026-10-14')
 })

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RequestFeatureDetails, RequestMetricsPanel } from './RequestMetricsPanel'
+import type { TraceErrorSummary } from './RequestMetricsPanel'
 import { MonitoringDemoProvider } from './MonitoringDemoContext'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -17,6 +19,11 @@ function mockResult(features: unknown[], status = 200) {
 }
 
 const row = { feature: 'AI_SEARCH', total: 10, success: 5, accepted: 1, clientErrors: 2, serverErrors: 1, other: 1, latencySamples: 9, p50UpperMs: 1000, p95UpperMs: null }
+
+function ReportTraceErrors({ report, value }: { report: (value: TraceErrorSummary) => void; value: TraceErrorSummary }) {
+  useEffect(() => { report(value) }, [report, value])
+  return null
+}
 
 describe('AI 기능 HTTP 요청 집계', () => {
   it('지정한 세 기능에서 요청 오류를 숨기고 다른 기능과 서버 오류는 유지한다', () => {
@@ -186,5 +193,54 @@ describe('AI 기능 HTTP 요청 집계', () => {
     fireEvent.click(screen.getByText('날짜별 요청 기록 보기'))
     expect(await screen.findByText(/날짜별 기록을 불러오지 못했습니다/)).toBeTruthy()
     expect(screen.getByRole('button', { name: '날짜별 기록 다시 조회' })).toBeTruthy()
+  })
+
+  it('요청 오류와 실행 오류를 합산하지 않고 요약과 날짜별 표에 구분한다', async () => {
+    const date = new Date().toISOString().slice(0, 10)
+    const traceSummary: TraceErrorSummary = { status: 'ready', total: 4, observed: 12, complete: true,
+      dailyErrors: [{ date, errors: 4 }], dailyFeatures: [{ date, feature: 'AI_SEARCH', errors: 4 }, { date, feature: 'ASSISTANT', errors: 2 }] }
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      const query = new URL(path, 'https://govbiz.test').searchParams
+      const meta = { from: query.get('from'), to: query.get('to'), scope: 'core-http-requests' }
+      return new Response(JSON.stringify(path.includes('/daily?') ? { ...meta, days: [{ date, features: [row] }] } : { ...meta, features: [row] }))
+    }))
+    render(<RequestMetricsPanel onExpired={vi.fn()} detailPage traceMetrics={(_features, _dates, _apply, _target, _status, report) => <ReportTraceErrors report={report} value={traceSummary} />} />)
+    const summary = await screen.findByLabelText('요청 요약')
+    await waitFor(() => expect(within(summary).getByText('실행 오류').closest('div')?.textContent).toContain('4건'))
+    expect(within(summary).getByText('기록된 요청').closest('div')?.textContent).toContain('10건')
+    expect(within(summary).getByText('정상 응답').closest('div')?.textContent).toContain('5건')
+    expect(within(summary).getByText('오류 응답').closest('dt')?.parentElement?.textContent).toContain('3건')
+    expect(within(summary).queryByText('기능 오류')).toBeNull()
+    fireEvent.click(await screen.findByText('날짜·기능별 상세 보기'))
+    const table = screen.getByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
+    const headers = within(table).getAllByRole('columnheader').map((header) => header.textContent)
+    const searchRow = within(table).getByText('공고 검색').closest('tr')!
+    const searchCells = within(searchRow).getAllByRole('cell').map((cell) => cell.textContent)
+    expect(searchCells[headers.indexOf('오류 응답') - 1]).toBe('3건')
+    expect(searchCells[headers.indexOf('실행 오류') - 1]).toBe('4건')
+    const assistantRow = within(table).getByText('AI 도우미').closest('tr')!
+    const assistantCells = within(assistantRow).getAllByRole('cell').map((cell) => cell.textContent)
+    expect(assistantCells[headers.indexOf('오류 응답') - 1]).toBe('미기록')
+    expect(assistantCells[headers.indexOf('실행 오류') - 1]).toBe('2건')
+  })
+
+  it('실행 오류 조회가 실패해도 오류 응답을 정상적으로 표시한다', async () => {
+    const traceSummary: TraceErrorSummary = { status: 'error' }
+    mockResult([row])
+    render(<RequestMetricsPanel onExpired={vi.fn()} traceMetrics={(_features, _dates, _apply, _target, _status, report) => <ReportTraceErrors report={report} value={traceSummary} />} />)
+    const summary = await screen.findByLabelText('요청 요약')
+    await waitFor(() => expect(within(summary).getByText('실행 오류').closest('div')?.textContent).toContain('조회 불가'))
+    await waitFor(() => expect(within(summary).getByText('오류 응답').closest('dt')?.parentElement?.textContent).toContain('3건'))
+  })
+
+  it('실행 기록이 없으면 오류 0건이 아닌 미기록으로 표시한다', async () => {
+    const traceSummary: TraceErrorSummary = { status: 'ready', total: 0, observed: 0, complete: true, dailyErrors: [], dailyFeatures: [] }
+    mockResult([row])
+    const { rerender } = render(<RequestMetricsPanel onExpired={vi.fn()} traceMetrics={(_features, _dates, _apply, _target, _status, report) => <ReportTraceErrors report={report} value={traceSummary} />} />)
+    const summary = await screen.findByLabelText('요청 요약')
+    await waitFor(() => expect(within(summary).getByText('실행 오류').closest('dt')?.parentElement?.textContent).toContain('미기록'))
+    const withExecution: TraceErrorSummary = { ...traceSummary, observed: 5 }
+    rerender(<RequestMetricsPanel onExpired={vi.fn()} traceMetrics={(_features, _dates, _apply, _target, _status, report) => <ReportTraceErrors report={report} value={withExecution} />} />)
+    await waitFor(() => expect(within(summary).getByText('실행 오류').closest('dt')?.parentElement?.textContent).toContain('0건'))
   })
 })

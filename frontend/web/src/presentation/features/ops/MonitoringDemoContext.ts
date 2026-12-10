@@ -52,6 +52,36 @@ function utcDates(from: string, to: string, maxDays = 31): string[] {
   return days
 }
 
+const exampleTraceFeatures = [
+  { name: 'search.total', feature: 'AI_SEARCH', seconds: 1.3 },
+  { name: 'evidence.total', feature: 'EVIDENCE_QUESTION', seconds: 2.2 },
+  { name: 'assistant.total', feature: 'ASSISTANT', seconds: 1.7 },
+  { name: 'combination.total', feature: 'COMBINATION_REVIEW', seconds: 2.6 },
+] as const
+
+/** 같은 날짜의 HTTP 응답에서 고정된 시각의 추적을 만들어 기간이 겹쳐도 같은 실행을 센다. */
+function exampleTraceEvents(date: string, feature: (typeof exampleTraceFeatures)[number]) {
+  const row = exampleRequestRows(date).find((item) => item.feature === feature.feature)!
+  const start = Date.parse(`${date}T00:00:00Z`)
+  const events: Array<{ startedAt: number; error: boolean; seconds: number }> = []
+  let position = 0
+  const append = (amount: number, traced: number, error: boolean) => {
+    for (let index = 0; index < amount; index += 1) {
+      const startedAt = start + Math.floor((position + 1) * 86_400_000 / (row.total + 1))
+      if (index < traced) events.push({ startedAt, error, seconds: Number((feature.seconds * (1 + position % 7 / 5)).toFixed(3)) })
+      position += 1
+    }
+  }
+  // 정상 동기 요청은 추적하고 4xx는 실행 전에 거절된 예시다. 비동기 접수는 실행이 시작된 일부만 센다.
+  append(row.success, row.success, false)
+  append(row.accepted, Math.floor(row.accepted * 0.8), false)
+  append(row.clientErrors, 0, false)
+  // 서버 오류 중 일부는 실행 중에, 나머지는 실행 진입 전에 발생한 예시다.
+  append(row.serverErrors, Math.ceil(row.serverErrors / 2), true)
+  append(row.other, 0, false)
+  return events
+}
+
 function exampleResponse(path: string): unknown {
   if (!path.startsWith('/api/v1/')) throw new Error('Example request blocked')
   const url = new URL(path, 'http://localhost')
@@ -107,21 +137,21 @@ function exampleResponse(path: string): unknown {
     const fromTime = url.searchParams.get('from_time')
     const toTime = url.searchParams.get('to_time')
     if (!fromTime || !toTime) throw new Error('Invalid example period')
-    const results = [
-      { name: 'search.total', observed: 18, completed: 17, in_progress: 1, errors: 1, warnings: 0, latency_samples: 17, missing_latency: 0, p50_seconds: 1.3, p95_seconds: 4.8 },
-      { name: 'evidence.total', observed: 12, completed: 12, in_progress: 0, errors: 1, warnings: 0, latency_samples: 12, missing_latency: 0, p50_seconds: 2.9, p95_seconds: 8.4 },
-      { name: 'assistant.total', observed: 8, completed: 8, in_progress: 0, errors: 0, warnings: 1, latency_samples: 8, missing_latency: 0, p50_seconds: 2.1, p95_seconds: 5.3 },
-    ]
-    if (url.searchParams.get('include_daily') === 'true') {
-      const start = Date.parse(fromTime); const end = Date.parse(toTime)
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 30 * 86_400_000) throw new Error('Invalid example period')
-      const dates = utcDates(new Date(start).toISOString().slice(0, 10), new Date(end - 1).toISOString().slice(0, 10))
-      const features = [...results, { name: 'combination.total', observed: 5, completed: 5, in_progress: 0, errors: 0, warnings: 0, latency_samples: 5, missing_latency: 0, p50_seconds: 1.6, p95_seconds: 4.2 }]
-      return { from_time: fromTime, to_time: toTime, scope: 'observed-root-traces', environment, results: features.map((row, featureIndex) => {
-        const daily_errors = dates.map((date) => ({ date, errors: (Date.parse(`${date}T00:00:00Z`) / 86_400_000 + featureIndex * 3) % 11 === 0 ? 1 : 0 }))
-        return { ...row, errors: daily_errors.reduce((sum, day) => sum + day.errors, 0), daily_errors }
-      }) }
-    }
+    const start = Date.parse(fromTime); const end = Date.parse(toTime)
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 30 * 86_400_000) throw new Error('Invalid example period')
+    const dates = utcDates(new Date(start).toISOString().slice(0, 10), new Date(end - 1).toISOString().slice(0, 10))
+    const exampleEnvironment = import.meta.env.DEV && import.meta.env.MODE === 'development' ? 'development' : 'production'
+    const includeEvents = environment === 'all' || environment === exampleEnvironment
+    const results = exampleTraceFeatures.map((feature) => {
+      const events = includeEvents ? dates.flatMap((date) => exampleTraceEvents(date, feature)).filter((event) => event.startedAt >= start && event.startedAt < end) : []
+      const durations = events.map((event) => event.seconds).sort((a, b) => a - b)
+      const percentile = (percent: number) => durations.length ? durations[Math.ceil(durations.length * percent) - 1] : null
+      const daily_errors = dates.map((date) => ({ date, errors: events.filter((event) => event.error && new Date(event.startedAt).toISOString().slice(0, 10) === date).length }))
+      return { name: feature.name, observed: events.length, completed: events.length, in_progress: 0,
+        errors: daily_errors.reduce((sum, day) => sum + day.errors, 0), warnings: 0,
+        latency_samples: durations.length, missing_latency: 0, p50_seconds: percentile(0.5), p95_seconds: percentile(0.95),
+        ...(url.searchParams.get('include_daily') === 'true' ? { daily_errors } : {}) }
+    })
     return { from_time: fromTime, to_time: toTime, scope: 'observed-root-traces', environment, results }
   }
   throw new Error('Example request blocked')
