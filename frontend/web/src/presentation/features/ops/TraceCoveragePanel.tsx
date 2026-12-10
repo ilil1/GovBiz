@@ -17,7 +17,7 @@ const names: Record<string, string> = {
 }
 
 /** 앱 사용량에 추적 식별자가 기록된 범위만 확인합니다. */
-export function TraceCoveragePanel({ onExpired }: { onExpired: () => void }) {
+export function TraceCoveragePanel({ onExpired, showExampleNotice = true }: { onExpired: () => void; showExampleNotice?: boolean }) {
   const { isExample, monitoringFetch } = useMonitoringDemo()
   const [days, setDays] = useState('7')
   const [revision, setRevision] = useState(0)
@@ -54,7 +54,7 @@ export function TraceCoveragePanel({ onExpired }: { onExpired: () => void }) {
       <MonitoringHelp label="추적 번호 저장 현황" title={<h3 className="m-0 text-base font-bold text-ink">추적 번호 저장 현황</h3>}>앱에 기록된 AI 호출 중 추적 번호가 저장된 건수와 기록되지 않은 건수를 비교합니다. 번호가 없는 이유는 이 화면에서 구분할 수 없습니다.</MonitoringHelp>
       <label className="grid gap-1 text-xs font-semibold text-ink-muted"><span className="sr-only">연결 현황 기간 (UTC)</span><select value={days} onChange={(event) => setDays(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary"><option value="1">오늘</option><option value="7">최근 7일</option><option value="30">최근 30일</option></select></label>
     </div>
-    {isExample && <p role="status" className="m-0 rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-950">예시 데이터 · 실제 추적 연결 현황이 아닙니다.</p>}
+    {isExample && showExampleNotice && <p role="status" className="m-0 rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-950">예시 데이터 · 실제 추적 연결 현황이 아닙니다.</p>}
     <p className="m-0 text-xs leading-5 text-ink-muted">추적 번호가 저장돼도 추적 서버에 도착했는지는 별도입니다. 앱에 기록되지 않은 호출과 사용자 요청 전체는 이 숫자에 포함되지 않습니다.</p>
     {error ? <p className="text-sm text-danger" role="alert">{error} <button type="button" className="font-bold underline" onClick={() => setRevision((value) => value + 1)}>다시 조회</button></p>
       : !data ? <p role="status" className="text-sm text-ink-muted">연결 현황을 불러오고 있습니다.</p>

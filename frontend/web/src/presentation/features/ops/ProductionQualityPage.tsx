@@ -114,7 +114,7 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
           <p>접수 상태는 Ops 서버 기준이며 서비스의 표본 수집 설정은 별도입니다. 현재 보존 중인 기록만 집계합니다. 수집에서 제외되거나 저장에 실패한 요청은 포함하지 않으므로 전체 요청 대비 수집률은 계산하지 않습니다. 이 화면의 조회·검토·후보 저장은 모델을 호출하지 않습니다.</p>
         </MonitoringHelp>
         <label htmlFor="production-quality-scope" className="sr-only">검토할 기능</label>
-        <select id="production-quality-scope" className={`${field} sm:max-w-64`} value={scope} onChange={(event) => setParams({ page: '1', ...(event.target.value ? { scope: event.target.value } : {}) })}><option value="">전체 기능</option>{productionScopes.map((value) => <option key={value} value={value}>{scopeLabels[value]}</option>)}</select>
+        <select id="production-quality-scope" className="min-h-11 max-w-full self-start rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary" value={scope} onChange={(event) => setParams({ page: '1', ...(event.target.value ? { scope: event.target.value } : {}) })}><option value="">전체 기능</option>{productionScopes.map((value) => <option key={value} value={value}>{scopeLabels[value]}</option>)}</select>
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         {!data && !error && <p role="status">운영 표본을 불러오고 있습니다.</p>}
         {data && <>

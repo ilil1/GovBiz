@@ -14,6 +14,20 @@ const names = [
 ] as const
 const field = 'min-h-11 w-full rounded-xl border border-line bg-white px-3 text-sm focus:outline-2 focus:outline-brand-primary'
 const date = (value: string | null) => value ? new Date(value).toLocaleString('ko-KR') : '기록 없음'
+const dayMs = 86_400_000
+const utcDay = (time: number) => new Date(time).toISOString().slice(0, 10)
+const defaultPeriod = () => ({ from: utcDay(Date.now() - 7 * dayMs), to: utcDay(Date.now()) })
+const periodFromTimes = (from: string | null, to: string | null) => {
+  const start = Date.parse(from ?? '')
+  const end = Date.parse(to ?? '')
+  return Number.isFinite(start) && Number.isFinite(end) && end > start
+    ? { from: utcDay(start), to: utcDay(end - 1) } : null
+}
+const parseUtcDay = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN
+  const time = Date.parse(`${value}T00:00:00Z`)
+  return Number.isFinite(time) && utcDay(time) === value ? time : NaN
+}
 const rangeDate = (value: string) => new Date(value).toLocaleString('ko-KR', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 })
@@ -82,19 +96,29 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   const [name, setName] = useState(search.get('name') ?? '')
-  const [days, setDays] = useState('7')
+  const [period, setPeriod] = useState(() => periodFromTimes(search.get('from_time'), search.get('to_time')) ?? defaultPeriod())
+  const [periodError, setPeriodError] = useState('')
+  const periodTouched = useRef(false)
   const expiry = useRef(onExpired); expiry.current = onExpired
   useEffect(() => {
     const params = new URLSearchParams(query)
     setName(params.get('name') ?? '')
-    const span = (Date.parse(params.get('to_time') ?? '') - Date.parse(params.get('from_time') ?? '')) / 86_400_000
-    setDays([1, 7, 30].includes(span) ? String(span) : '7')
+    periodTouched.current = false
+    setPeriod(periodFromTimes(params.get('from_time'), params.get('to_time')) ?? defaultPeriod())
+    setPeriodError('')
   }, [query])
   useEffect(() => {
     const controller = new AbortController()
+    const params = new URLSearchParams(query)
     setData(null); setError('')
-    listTraces(Object.fromEntries(new URLSearchParams(query)), controller.signal).then((value) => {
-      if (!controller.signal.aborted) setData(value)
+    listTraces(Object.fromEntries(params), controller.signal).then((value) => {
+      if (!controller.signal.aborted) {
+        if (!params.has('from_time') && !params.has('to_time') && !periodTouched.current) {
+          const applied = periodFromTimes(value.from_time, value.to_time)
+          if (applied) setPeriod(applied)
+        }
+        setData(value)
+      }
     }).catch((reason) => {
       if (controller.signal.aborted) return
       if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()
@@ -116,20 +140,29 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
     <div className={styles.content}>
       <div className={styles.card}>
       <h2 className={styles.cardTitle}>조회 조건</h2>
-      <form className="flex flex-col gap-4 sm:flex-row sm:items-end" aria-label="실행 추적 필터" onSubmit={(event) => {
+      <form className="flex flex-wrap items-end gap-3" aria-label="실행 추적 필터" onSubmit={(event) => {
         event.preventDefault()
-        const end = new Date()
-        const next = new URLSearchParams({ from_time: new Date(end.getTime() - Number(days) * 86_400_000).toISOString(), to_time: end.toISOString() })
+        const start = parseUtcDay(period.from)
+        const end = parseUtcDay(period.to)
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start >= 30 * dayMs) {
+          setPeriodError('시작일과 종료일을 확인해 주세요. 최대 30일을 조회할 수 있습니다.')
+          return
+        }
+        setPeriodError('')
+        const next = new URLSearchParams({ from_time: new Date(start).toISOString(), to_time: new Date(end + dayMs).toISOString() })
         if (name) next.set('name', name)
-        setSearch(next)
+        if (listQuery(next).toString() === query) setReload((value) => value + 1)
+        else setSearch(next)
       }}>
-        <label className="flex flex-1 flex-col gap-2 text-sm">실행 이름<select className={field} value={name} onChange={(event) => setName(event.target.value)}>
+        <label className="grid gap-1 text-xs font-semibold text-ink-muted">실행 이름<select className={field} value={name} onChange={(event) => setName(event.target.value)}>
           <option value="">전체 실행</option>{names.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           {name && !names.some(([value]) => value === name) && <option value={name}>{name}</option>}
         </select></label>
-        <label className="flex flex-1 flex-col gap-2 text-sm">조회 기간<select className={field} value={days} onChange={(event) => setDays(event.target.value)}><option value="1">최근 24시간</option><option value="7">최근 7일</option><option value="30">최근 30일</option></select></label>
-        <button className={`${styles.primaryButton} min-h-11 sm:min-w-24`} type="submit">조회</button>
+        <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input className={field} type="date" value={period.from} onChange={(event) => { periodTouched.current = true; setPeriod((value) => ({ ...value, from: event.target.value })) }} /></label>
+        <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (UTC)<input className={field} type="date" value={period.to} onChange={(event) => { periodTouched.current = true; setPeriod((value) => ({ ...value, to: event.target.value })) }} /></label>
+        <button className={styles.secondaryButton} type="submit">기간 적용</button>
       </form>
+      {periodError && <p role="alert" className="m-0 text-sm text-danger">{periodError}</p>}
       {data && <section aria-label="적용된 조회 기간" className="min-w-0 border-t border-line pt-4">
         <p className="m-0 text-xs font-semibold text-ink-muted">적용된 조회 기간</p>
         <dl className="mt-2 mb-0 flex flex-wrap gap-x-6 gap-y-2 text-sm tabular-nums text-ink">

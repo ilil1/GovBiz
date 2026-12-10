@@ -183,7 +183,7 @@ describe('실사용 화면의 예시 모드', () => {
     expect(costs.closest('details')).toBeNull()
     expect(await within(costs).findByRole('region', { name: '앱 사용량 요약' })).toBeTruthy()
     expect(within(costs).getByRole('region', { name: '기능별' })).toBeTruthy()
-    expect(screen.getByText(/예시 데이터 · 아래 사용량과 비용/)).toBeTruthy()
+    expect(screen.queryByText(/예시 데이터 · 아래 사용량과 비용/)).toBeNull()
     const help = within(costs).getByRole('button', { name: '비용 계산 기준 도움말' })
     expect(help.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText(/선택된 OpenAI 프로젝트·조직 범위의 Core 밖 호출도 포함/)).toBeNull()
@@ -197,7 +197,7 @@ describe('실사용 화면의 예시 모드', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it('모니터링 비용 화면은 앱 기록을 먼저 보여주고 OpenAI 비용의 범위를 설명한다', async () => {
+  it('모니터링 비용 화면은 앱 기록을 먼저 보여주고 조회된 기간을 표시한다', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
     render(<Provider store={createAppStore()}><MemoryRouter><MonitoringDemoProvider enabled><AdminAiCostsPage compact /></MonitoringDemoProvider></MemoryRouter></Provider>)
@@ -212,12 +212,17 @@ describe('실사용 화면의 예시 모드', () => {
     expect(within(application).getByText('$0.184000')).toBeTruthy()
     expect(within(comparison).getByText('실제 비용(OpenAI)')).toBeTruthy()
     expect(within(comparison).getByText('$0.193000')).toBeTruthy()
-    expect(screen.getByText(/최종 청구액이 아닐 수 있습니다/)).toBeTruthy()
+    expect(screen.queryByText(/최종 청구액이 아닐 수 있습니다/)).toBeNull()
+    expect(screen.queryByText(/진행 중인 UTC 날짜를 포함해요/)).toBeNull()
+    expect(screen.queryByText(/^\d{4}-\d{2}-\d{2} ~ \d{4}-\d{2}-\d{2} · UTC$/)).toBeNull()
     const period = screen.getByText(/조회된 기간:/)
     expect(screen.getByRole('form', { name: '기간' }).parentElement?.nextElementSibling).toBe(period)
     const appliedPeriod = period.textContent
-    fireEvent.change(screen.getByLabelText('시작일'), { target: { value: '2020-01-01' } })
+    fireEvent.change(screen.getByLabelText('시작일 (UTC)'), { target: { value: '2020-01-01' } })
+    fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: '2020-01-05' } })
     expect(screen.getByText(/조회된 기간:/).textContent).toBe(appliedPeriod)
+    fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
+    expect(await screen.findByText('조회된 기간: 2020-01-01 ~ 2020-01-05')).toBeTruthy()
     expect(fetch).not.toHaveBeenCalled()
   })
 

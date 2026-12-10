@@ -41,7 +41,7 @@ export function AdminAiCostsPage({ title = 'AI 비용', children, onExpired, com
         {children}
         <CostPanel compact={monitoring} standalone={monitoringDetail} phase={vm.phase} hasTestData={!isExample && vm.byModel.some((row) => row.label?.startsWith('demo-local-'))}>
         {monitoring && !monitoringDetail && <h2 className="m-0 text-xl font-bold tracking-tight text-ink">AI 사용량과 비용</h2>}
-        {isExample && <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950">예시 데이터 · 아래 사용량과 비용은 실제 기록이나 청구 금액이 아닙니다.</p>}
+        {isExample && !monitoring && <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950">예시 데이터 · 아래 사용량과 비용은 실제 기록이나 청구 금액이 아닙니다.</p>}
         {vm.byModel.some((row) => row.label?.startsWith('demo-local-')) ? (
           <p className={adminAccountsPageStyles.notice} role="status">
             이 기간에는 로컬 테스트용 가상 데이터가 앱 기록에 포함되어 있습니다. 아래 앱 사용량은 실제 사용량만의 합계가 아닙니다.
@@ -58,17 +58,17 @@ export function AdminAiCostsPage({ title = 'AI 비용', children, onExpired, com
 
         <div className={styles.toolbar}>
           <form className={styles.filterForm} aria-label="기간" onSubmit={form.submit} noValidate>
-            <label className={styles.field}>시작일
-              <input className={styles.dateInput} type="date" name="from" value={form.values.from}
+            <label className={monitoring ? 'grid gap-1 text-xs font-semibold text-ink-muted' : styles.field}>시작일{monitoring && ' (UTC)'}
+              <input className={monitoring ? 'min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink' : styles.dateInput} type="date" name="from" value={form.values.from}
                 max={form.values.to || undefined} onChange={(event) => form.updateFrom(event.target.value)} />
             </label>
-            <label className={styles.field}>종료일
-              <input className={styles.dateInput} type="date" name="to" value={form.values.to}
+            <label className={monitoring ? 'grid gap-1 text-xs font-semibold text-ink-muted' : styles.field}>종료일{monitoring && ' (UTC)'}
+              <input className={monitoring ? 'min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink' : styles.dateInput} type="date" name="to" value={form.values.to}
                 min={form.values.from || undefined} onChange={(event) => form.updateTo(event.target.value)} />
             </label>
-            <div className={styles.formActions}>
+            {monitoring ? <button className="min-h-11 rounded-lg border border-line bg-white px-4 text-sm font-semibold text-ink focus-visible:outline-2 focus-visible:outline-brand-primary" type="submit">기간 적용</button> : <div className={styles.formActions}>
               <button className={workspacePageStyles.primaryButton} type="submit">조회</button>
-            </div>
+            </div>}
           </form>
           {!isExample && <button className={workspacePageStyles.secondaryButton} type="button" disabled={!vm.sync.configured || vm.sync.busy} onClick={vm.sync.run}>
             {vm.sync.busy ? '가져오는 중…' : '사용량·비용 가져오기'}
@@ -129,10 +129,9 @@ function CostSections({ vm, compact, standalone }: { vm: ViewModel; compact: boo
     <>
       {compact && application}
       {compact ? <MonitoringHelp label="OpenAI 비용 비교" title={<h3 className={headingClass}>OpenAI 비용 비교 · UTC</h3>}><p className="m-0">OpenAI에서 함께 가져온 사용량의 추정 비용과 제공된 비용을 비교합니다.</p></MonitoringHelp> : <h2 className={headingClass}>OpenAI 비용 비교 · UTC</h2>}
-      {compact && <p className="m-0 text-xs leading-5 text-ink-muted">앱 기록과 범위가 다를 수 있으며, 최종 청구액이 아닐 수 있습니다.</p>}
-      {vm.comparisonPeriod ? <p className={noteClass}>{vm.comparisonPeriod}</p> : null}
+      {!compact && vm.comparisonPeriod ? <p className={noteClass}>{vm.comparisonPeriod}</p> : null}
       {vm.comparisonNote ? <p className={noteClass} role="status">{vm.comparisonNote}</p> : null}
-      {vm.currentDayNote ? <p className={noteClass}>{vm.currentDayNote}</p> : null}
+      {!compact && vm.currentDayNote ? <p className={noteClass}>{vm.currentDayNote}</p> : null}
       <CostStats label="비용 요약" rows={vm.stats} compact={compact} comparison />
 
       <CostDetailGroup compact={compact && !standalone} label="날짜별 비용 보기"><section className={workspacePageStyles.card} aria-label="날짜별">

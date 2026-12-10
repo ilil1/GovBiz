@@ -29,10 +29,19 @@ export function DailyTrend({ data, showDailyValues = true, serverErrorLabel = '�
         <div className="flex h-20">{dates.map((date, index) => <div key={date} className="relative min-w-0 flex-1"><time dateTime={date} className={`absolute left-1/2 top-2 origin-top-left rotate-45 whitespace-nowrap text-[11px] font-semibold tabular-nums text-ink-muted ${showTick(index, 4) ? 'block' : 'hidden'} ${showTick(index, 8) ? 'sm:block' : 'sm:hidden'} ${showTick(index, 10) ? 'lg:block' : 'lg:hidden'} ${showTick(index, 14) ? 'xl:block' : 'xl:hidden'}`}>{date.slice(2).replaceAll('-', '.')}</time></div>)}</div>
       </div>
     </div>
-    {showDailyValues && <details className="text-sm"><summary className="min-h-10 cursor-pointer content-center font-semibold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜별 수치 보기</summary><ol className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2 lg:grid-cols-3">{dates.map((date) => {
-      const total = byDay.get(date)
-      return <li key={date} className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-lg bg-surface-muted px-3 py-2 text-xs text-ink-muted"><span className="font-semibold tabular-nums text-ink">{date}</span>{total ? <span>요청 <strong className="tabular-nums text-ink">{total.requests.toLocaleString('ko-KR')}건</strong> · 오류 <strong className={total.errors ? 'tabular-nums text-danger' : 'tabular-nums text-ink'}>{total.errors.toLocaleString('ko-KR')}건</strong></span> : <span>기록 없음</span>}</li>
-    })}</ol></details>}
+    {showDailyValues && <details className="mt-3">
+      <summary className="min-h-10 cursor-pointer content-center text-sm font-semibold text-brand-primary focus-visible:outline-2 focus-visible:outline-brand-primary">날짜별 수치 보기</summary>
+      <div className="mt-3 overflow-x-auto focus-visible:outline-2 focus-visible:outline-brand-primary" role="region" aria-label="날짜별 요청 표 가로 스크롤" tabIndex={0}>
+        <table className="w-full min-w-[320px] text-left text-sm tabular-nums">
+          <caption className="sr-only">날짜별 요청과 {serverErrorLabel} 수치</caption>
+          <thead><tr className="border-b border-line text-ink-muted"><th className="p-2" scope="col">날짜 (UTC)</th><th className="p-2" scope="col">요청</th><th className="p-2" scope="col">{serverErrorLabel}</th></tr></thead>
+          <tbody>{dates.slice().reverse().map((date) => {
+            const total = byDay.get(date)
+            return <tr key={date} className="border-b border-line"><th scope="row" className="p-2 font-normal"><time dateTime={date}>{date}</time></th>{total ? <><td className="p-2">{total.requests.toLocaleString('ko-KR')}건</td><td className={`p-2 ${total.errors ? 'text-danger' : ''}`}>{total.errors.toLocaleString('ko-KR')}건</td></> : <td colSpan={2} className="p-2 text-ink-muted">기록 없음</td>}</tr>
+          })}</tbody>
+        </table>
+      </div>
+    </details>}
   </div>
 }
 

@@ -107,10 +107,9 @@ it('잘못된 시간 초과 집계는 정상 수치로 표시하지 않는다', 
   expect(screen.queryByText('example-model')).toBeNull()
 })
 
-it('예시 모드는 서버에 연결하지 않고 예시임을 표시한다', async () => {
+it('예시 모드는 서버에 연결하지 않고 모델 실행을 표시한다', async () => {
   const fetch = vi.fn(); vi.stubGlobal('fetch', fetch)
   render(<MonitoringDemoProvider enabled><ModelTraceMetricsPanel onExpired={vi.fn()} /></MonitoringDemoProvider>)
-  expect(await screen.findByText(/예시 데이터 · 실제 모델 실행 기록이 아닙니다/)).toBeTruthy()
   fireEvent.click(await screen.findByText('기능과 모델별 자세히 보기'))
   expect((await screen.findAllByText('공고 검색 순위')).length).toBeGreaterThan(0)
   expect(fetch).not.toHaveBeenCalled()

@@ -60,6 +60,7 @@ describe('실사용 모니터링 상세 페이지', () => {
       expect(within(featureDetails).queryByRole('button', { name: '집계 조회' })).toBeNull()
       expect(await screen.findByRole('region', { name: '날짜별 요청 추세' })).toBeTruthy()
       const merged = await within(featureDetails).findByRole('region', { name: '기능별 요청과 실행 집계' })
+      expect(within(merged).queryByText('예시 데이터 · 실제 실행 기록이 아닙니다.')).toBeNull()
       const search = (await within(merged).findByRole('heading', { name: '공고 검색' })).closest('article')!
       expect(search.textContent).toContain('기록된 요청')
       await waitFor(() => expect(search.textContent).toContain('기록된 실행'))
@@ -87,7 +88,9 @@ describe('실사용 모니터링 상세 페이지', () => {
       expect(within(assistant).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('미기록')
       expect(within(document).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('실행 오류 미확인')
       expect(await screen.findByRole('region', { name: '추적 연결 현황' })).toBeTruthy()
+      expect(screen.queryByText('예시 데이터 · 실제 추적 연결 현황이 아닙니다.')).toBeNull()
     }
+    if (section === 'traces') expect(screen.getByText('예시 데이터 · 실제 추적 연결 현황이 아닙니다.')).toBeTruthy()
     if (section === 'models') {
       const model = within(screen.getByRole('region', { name: '수집된 모델 실행 현황' }))
       expect(model.getByLabelText('시작일 (UTC)')).toBeTruthy()

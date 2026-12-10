@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MonitoringOverview } from './MonitoringOverview'
 import { MonitoringDemoProvider } from './MonitoringDemoContext'
+import { DailyTrend } from './DailyTrend'
 
 const fixtures = vi.hoisted(() => ({ cost: vi.fn() }))
 vi.mock('../../../app/appContainer', () => ({ appContainer: { resolve: () => ({ execute: fixtures.cost }) } }))
@@ -119,7 +120,7 @@ it('예시 데이터는 실제 네트워크를 사용하지 않고 상세 주소
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)
   render(<MemoryRouter><MonitoringDemoProvider enabled><MonitoringOverview onExpired={vi.fn()} /></MonitoringDemoProvider></MemoryRouter>)
-  expect(await screen.findByText(/예시 데이터 · 실제 운영 현황이 아닙니다/)).toBeTruthy()
+  expect(screen.queryByText('예시 데이터 · 실제 운영 현황이 아닙니다.')).toBeNull()
   await waitFor(() => expect(screen.getByRole('link', { name: /요청 응답/ }).textContent).toMatch(/정상 응답 [\d,]+건 · 서버 오류 [\d,]+건/))
   expect(screen.getByRole('link', { name: /요청 응답/ }).getAttribute('href')).toBe('/ops/usage/requests?example=1&view=responses')
   expect(screen.getByRole('link', { name: /완료된 작업/ }).getAttribute('href')).toBe('/ops/usage/jobs?example=1')
@@ -177,7 +178,8 @@ it('오늘 요청을 별도 카드에 표시하고 최근 7일 수치와 구분�
   fireEvent.click(screen.getByRole('button', { name: '주요 현황 도움말' }))
   expect(screen.getByText(/UTC 날짜 기준으로 집계하며/)).toBeTruthy()
   const trend = screen.getByRole('region', { name: '날짜별 요청 추세' })
-  const dates = Array.from(trend.querySelectorAll('time'), (element) => element.dateTime)
+  const chart = within(trend).getByRole('img', { name: /날짜별 요청과 서버 오류 막대 그래프/ })
+  const dates = Array.from(chart.querySelectorAll('time'), (element) => element.dateTime)
   expect(dates).toHaveLength(14)
   expect(dates).toEqual([...dates].sort())
   expect(dates.at(-1)).toBe(new Date().toISOString().slice(0, 10))
@@ -284,6 +286,11 @@ it('요청 추세는 기본 14일을 세로 막대로 표시하고 선택한 기
   const details = within(trend).getByText('날짜별 수치 보기').closest('details')!
   fireEvent.click(within(trend).getByText('날짜별 수치 보기'))
   expect(details.open).toBe(true)
+  const scrollRegion = within(details).getByRole('region', { name: '날짜별 요청 표 가로 스크롤' })
+  expect(scrollRegion.tabIndex).toBe(0)
+  const table = within(scrollRegion).getByRole('table', { name: '날짜별 요청과 서버 오류 수치' })
+  expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['날짜 (UTC)', '요청', '서버 오류'])
+  expect(within(table).getAllByRole('rowheader').map((header) => header.textContent)[0]).toBe((within(trend).getByLabelText('종료일 (UTC)') as HTMLInputElement).value)
   expect(within(details).getAllByText('기록 없음')).toHaveLength(13)
   expect(within(details).getByText('20건')).toBeTruthy()
   const callsBefore = vi.mocked(globalThis.fetch).mock.calls.length
@@ -299,6 +306,21 @@ it('요청 추세는 기본 14일을 세로 막대로 표시하고 선택한 기
   expect(calls[0].searchParams.get('to')).toBe('2026-10-31')
   expect(screen.getByRole('region', { name: '오늘의 요청 현황' }).textContent).toContain('20건')
   expect(screen.getByRole('link', { name: /요청 응답/ }).textContent).toContain('최근 7일')
+})
+
+it('날짜별 표는 기록된 0건과 기록이 없는 날짜를 구분한다', () => {
+  render(<DailyTrend data={{ from: '2026-12-01', to: '2026-12-03', days: [
+    { date: '2026-12-01', features: [{ total: 8, serverErrors: 2 }] },
+    { date: '2026-12-03', features: [{ total: 0, serverErrors: 0 }] },
+  ] }} />)
+  fireEvent.click(screen.getByText('날짜별 수치 보기'))
+  const table = screen.getByRole('table', { name: '날짜별 요청과 서버 오류 수치' })
+  const rows = within(table).getAllByRole('row').slice(1)
+  expect(rows.map((row) => within(row).getByRole('rowheader').textContent)).toEqual(['2026-12-03', '2026-12-02', '2026-12-01'])
+  expect(within(rows[0]).getAllByText('0건')).toHaveLength(2)
+  expect(within(rows[1]).getByText('기록 없음')).toBeTruthy()
+  expect(within(rows[2]).getByText('8건')).toBeTruthy()
+  expect(within(rows[2]).getByText('2건')).toBeTruthy()
 })
 
 it('잘못된 기간과 32일 이상은 조회하지 않는다', async () => {

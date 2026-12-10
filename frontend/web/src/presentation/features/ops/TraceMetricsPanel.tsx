@@ -144,7 +144,7 @@ export function TraceMetricsPanel({ onExpired, embedded = false, requestFeatures
     {!embedded && <MonitoringHelp label="기록된 실행" title={<h2 className={styles.cardTitle}>기록된 실행 살펴보기</h2>}>
       검색·근거 답변·도우미·중복 지원 검토의 시작 단계를 집계합니다. 환경이 기록되지 않은 실행은 전체 환경 또는 환경 미기록을 선택하면 볼 수 있습니다. 오류·주의는 종료된 실행의 기록 수준 기준이며 시간은 측정된 실행만 사용합니다.
     </MonitoringHelp>}
-    {isExample && <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-950">예시 데이터 · 실제 실행 기록이 아닙니다.</p>}
+    {isExample && !embedded && <p className="rounded-xl bg-amber-50 p-3 text-sm font-semibold text-amber-950">예시 데이터 · 실제 실행 기록이 아닙니다.</p>}
     {!embedded && <p className="m-0 text-sm leading-6 text-ink-muted">수집된 실행만 포함하므로 전체 사용자 요청의 실패율이 아닙니다.</p>}
     {embedded && filterTarget ? createPortal(filters, filterTarget) : !embedded ? filters : null}
     {error ? <div role="alert" className="rounded-xl bg-danger-soft p-4 text-sm text-danger"><p className="m-0">{error}</p><button type="button" className="mt-2 min-h-10 font-bold underline" onClick={() => setRevision((value) => value + 1)}>실행 기록 다시 조회</button></div> : !data ? <p role="status">실행 집계를 불러오고 있습니다.</p> : <>

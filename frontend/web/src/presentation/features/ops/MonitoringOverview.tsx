@@ -239,7 +239,6 @@ export function MonitoringOverview({ onExpired }: { onExpired: () => void }) {
         <div className="min-w-0"><MonitoringHelp label="주요 현황" title={<h2 className="m-0 text-xl font-bold tracking-tight text-ink">주요 현황</h2>}><p className="m-0">요청과 서버 오류는 Core에 기록된 HTTP 응답을 UTC 날짜 기준으로 집계하며 서버 오류는 5xx 응답입니다. 최근 요청은 반영이 지연될 수 있습니다. 표시된 기간과 집계 기준은 지표마다 다릅니다. 기록되지 않은 요청은 집계되지 않으며, 모델 실행 오류가 반드시 제공자 장애를 뜻하지는 않습니다. 정상 종료가 답변 품질을 보장하지는 않습니다. 비용은 앱에 기록된 사용량을 바탕으로 계산한 추정치입니다.</p></MonitoringHelp></div>
         <button type="button" onClick={() => { setRevision((value) => value + 1); setCostRevision((value) => value + 1) }} className={`${styles.secondaryButton} min-h-11`}>현황 새로고침</button>
       </div>
-      {isExample && <p role="status" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm font-bold text-amber-950">예시 데이터 · 실제 운영 현황이 아닙니다.</p>}
       <nav aria-label="상세 현황으로 이동" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Link className={cardClass} to={detail('requests')}>
           <section aria-label="오늘의 요청 현황" className="flex min-w-0 flex-1 flex-col">
