@@ -110,6 +110,16 @@ it('예시 서버 오류 보기에서는 예시 데이터를 유지하고 네트
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('예시 요청 응답 현황에서는 안내 문구 없이 예시 데이터를 표시한다', async () => {
+  const fetch = vi.fn(); vi.stubGlobal('fetch', fetch)
+  render(<MemoryRouter initialEntries={['/ops/usage/requests?example=1&view=responses']}><MonitoringDemoProvider enabled><ServerErrorPanel onExpired={vi.fn()} days="7" asOf={date} revision={0} showAllResponses /></MonitoringDemoProvider></MemoryRouter>)
+  const panel = screen.getByRole('region', { name: '요청 응답 현황' })
+  expect(await within(panel).findByLabelText('응답 상태 요약')).toBeTruthy()
+  expect(within(panel).queryByText('예시 데이터 · 실제 기록 아님')).toBeNull()
+  expect(within(panel).getByRole('link', { name: '전체 요청 통계 보기' }).getAttribute('href')).toBe('/ops/usage/requests?example=1')
+  expect(fetch).not.toHaveBeenCalled()
+})
+
 it('직접 선택한 UTC 기간을 두 집계에 적용하고 같은 기간도 다시 조회한다', async () => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(date)
   const fetch = setup(); vi.stubGlobal('fetch', fetch)

@@ -111,6 +111,15 @@ describe('AI 기능 HTTP 요청 집계', () => {
     await waitFor(() => expect(report).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready' })))
     expect(liveFetch).not.toHaveBeenCalled()
   })
+  it('요청 통계 상세의 예시 데이터는 안내 문구 없이 표시한다', async () => {
+    const liveFetch = vi.fn()
+    vi.stubGlobal('fetch', liveFetch)
+    const report = vi.fn()
+    render(<MonitoringDemoProvider enabled><RequestMetricsPanel onExpired={vi.fn()} onSummaryChange={report} detailPage /></MonitoringDemoProvider>)
+    await waitFor(() => expect(report).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready' })))
+    expect(screen.queryByText('예시 데이터 · 실제 기록 아님')).toBeNull()
+    expect(liveFetch).not.toHaveBeenCalled()
+  })
   it('날짜별 기록이 없는 날을 0건으로 채우지 않는다', async () => {
     const fetch = mockResult([row])
     render(<RequestMetricsPanel onExpired={vi.fn()} />)

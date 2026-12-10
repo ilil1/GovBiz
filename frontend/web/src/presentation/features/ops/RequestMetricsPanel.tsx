@@ -103,7 +103,7 @@ export function RequestMetricsPanel({ onExpired, onSummaryChange, detailPage = f
         <MonitoringHelp label="요청 통계" title={<h2 className="m-0 text-lg font-bold tracking-tight text-ink">요청 통계</h2>}>
           Core에서 기록한 HTTP 응답을 UTC 날짜로 집계합니다. 저장 실패·프로세스 종료나 Core 도착 전의 실패는 빠질 수 있으며 평가 요청이 포함될 수 있습니다. 최근 요청은 잠시 후 반영될 수 있습니다. 요청 오류는 입력·로그인 오류 등을, 서버 오류는 서비스 처리 실패를 포함합니다. 기록이 AI 모델 호출을 뜻하지는 않습니다. 기능별 실행은 추적 서버에 기록된 시작 단계를 집계합니다. 환경이 기록되지 않은 실행은 전체 환경 또는 환경 미기록에서 확인할 수 있습니다. 실행 오류·주의는 종료된 실행을 기준으로 하며 시간은 측정된 실행만 사용합니다.
         </MonitoringHelp>
-        {isExample && <p className="mt-2 mb-0 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}
+        {isExample && !detailPage && <p className="mt-2 mb-0 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}
       </div>
       {headerActions ?? (sharedDays === undefined && <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); setRange(days); setAsOf(new Date()) }}>
         <label className="grid gap-1 text-xs font-semibold text-ink-muted">확인 기간<select value={days} onChange={(event) => setDays(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary">

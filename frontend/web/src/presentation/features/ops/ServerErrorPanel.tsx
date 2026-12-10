@@ -116,7 +116,7 @@ export function ServerErrorPanel({ onExpired, days, asOf, revision, headerAction
   ).includes(index)
 
   return <section className={`${styles.card} min-w-0`} aria-label={showAllResponses ? '요청 응답 현황' : '서버 오류 응답'}>
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="m-0 text-lg font-bold text-ink">{showAllResponses ? '요청 응답 현황' : '서버 오류 응답'}</h2>{isExample && <p className="mt-2 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}</div><Link className={styles.secondaryButton} to={`/ops/usage/requests${isExample ? '?example=1' : ''}`}>전체 요청 통계 보기</Link></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="m-0 text-lg font-bold text-ink">{showAllResponses ? '요청 응답 현황' : '서버 오류 응답'}</h2>{isExample && !showAllResponses && <p className="mt-2 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}</div><Link className={styles.secondaryButton} to={`/ops/usage/requests${isExample ? '?example=1' : ''}`}>전체 요청 통계 보기</Link></div>
     {detailPage ? <>
       <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); applyPeriod() }}>
         <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input type="date" value={period.from} onChange={(event) => setPeriod((value) => ({ ...value, from: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
