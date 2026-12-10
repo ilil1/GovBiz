@@ -173,7 +173,7 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
             {data.results.map((item) => <li key={item.id} className="py-4"><article className="min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0"><h3 className="m-0 text-sm font-semibold text-ink"><Link className="break-words text-brand-primary underline underline-offset-4" to={`${path}/${encodeURIComponent(item.trace_id)}?${currentQuery}`}>{nameLabel(item.name)} · {item.id.slice(0, 8)}</Link></h3><p className="mt-1 text-xs text-ink-muted">{date(item.started_at)} · {item.type}{item.name && ` · ${item.name}`}</p></div>
-                <div className="flex flex-wrap items-center gap-3"><Level value={item.level} /><Link className={styles.secondaryButton} to={`${path}/${encodeURIComponent(item.trace_id)}?${currentQuery}`}>호출 상세 보기 →</Link></div>
+                <div className="flex flex-wrap items-center gap-3">{item.level.trim().toUpperCase() !== 'DEFAULT' && <Level value={item.level} />}<Link className={styles.secondaryButton} to={`${path}/${encodeURIComponent(item.trace_id)}?${currentQuery}`}>호출 상세 보기 →</Link></div>
               </div>
               <div className="mt-3"><ListMetrics item={item} /></div>
               {item.status_message && <p className="rounded-lg bg-surface-muted p-3 text-sm whitespace-pre-wrap break-words">실행 메시지: {item.status_message}</p>}

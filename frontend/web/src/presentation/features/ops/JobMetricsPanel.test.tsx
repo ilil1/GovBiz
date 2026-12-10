@@ -97,7 +97,7 @@ describe('접수된 작업 결과', () => {
     expect(await screen.findAllByText('이 기간에 저장된 작업이 없습니다.')).toHaveLength(3)
     const search = (await screen.findByRole('heading', { name: '공고 검색' })).closest('article')!
     expect(screen.getByRole('heading', { name: '공고 근거 답변' })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: '관리자 에이전트' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Gov 에이전트' })).toBeTruthy()
     expect(screen.getAllByRole('article')).toHaveLength(6)
     expect(within(screen.getByRole('group', { name: '작업 종류별 결과' })).getAllByRole('article')).toHaveLength(6)
     expect(within(search).getByText('HTTP 요청')).toBeTruthy()

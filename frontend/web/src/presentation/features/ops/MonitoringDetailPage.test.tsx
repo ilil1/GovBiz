@@ -71,7 +71,7 @@ describe('실사용 모니터링 상세 페이지', () => {
       expect(screen.getByText(/선택한 UTC 기간에 접수된 저장 작업 중 현재 문서 생성이 완료된 건수/)).toBeTruthy()
       expect(within(document).getByText('기능 오류')).toBeTruthy()
       const metricLabels = ['정상 응답', '기능 오류', '종료 / 진행 중', '실행 절반이 끝난 시간 (p50)', '실행 95%가 끝난 시간 (p95)']
-      for (const name of ['공고 검색', '공고 근거 답변', '신청 문서 생성', '관리자 에이전트', 'AI 도우미']) {
+      for (const name of ['공고 검색', '공고 근거 답변', '신청 문서 생성', 'Gov 에이전트', 'AI 도우미']) {
         const feature = (await within(merged).findByRole('heading', { name })).closest('article')!
         expect(within(feature).queryByRole('button', { name: '기능 오류 도움말' })).toBeNull()
         const grid = within(feature).getByText('정상 응답').closest('.grid') as HTMLElement
@@ -81,7 +81,7 @@ describe('실사용 모니터링 상세 페이지', () => {
         }
         expect(within(feature).queryByText('접수')).toBeNull()
       }
-      const manager = within(merged).getByRole('heading', { name: '관리자 에이전트' }).closest('article')!
+      const manager = within(merged).getByRole('heading', { name: 'Gov 에이전트' }).closest('article')!
       const assistant = within(merged).getByRole('heading', { name: 'AI 도우미' }).closest('article')!
       expect(within(manager).getByText('종료 / 진행 중').closest('dt')?.parentElement?.textContent).toContain('미기록')
       expect(within(manager).queryByText('요청 오류 (4xx)')).toBeNull()
@@ -383,7 +383,7 @@ describe('실사용 모니터링 상세 페이지', () => {
     await waitFor(() => expect(within(summary).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('10건'))
     expect(within(summary).getByText('일부 기록 미확인')).toBeTruthy()
     const search = (await screen.findByRole('heading', { name: '공고 검색' })).closest('article')!
-    const manager = screen.getByRole('heading', { name: '관리자 에이전트' }).closest('article')!
+    const manager = screen.getByRole('heading', { name: 'Gov 에이전트' }).closest('article')!
     const assistant = screen.getByRole('heading', { name: 'AI 도우미' }).closest('article')!
     expect(within(search).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('6건')
     expect(within(manager).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('2건 실행 오류 미확인')
@@ -462,7 +462,7 @@ describe('실사용 모니터링 상세 페이지', () => {
     expect(cell(searchRow, '요청 오류')).toBe('1건')
     expect(cell(searchRow, '서버 오류')).toBe('1건')
     expect(cell(searchRow, '기능 오류')).toBe('7건')
-    expect(cell(findRow(start, '관리자 에이전트'), '기능 오류')).toBe('0건 · 실행 오류 미확인')
+    expect(cell(findRow(start, 'Gov 에이전트'), '기능 오류')).toBe('0건 · 실행 오류 미확인')
     const otherFeatureTrace = findRow(start, 'AI 도우미')
     expect(cell(otherFeatureTrace, '기록된 요청')).toBe('미기록')
     expect(cell(otherFeatureTrace, '기능 오류')).toBe('1건 · 요청 오류 미확인')
@@ -497,7 +497,7 @@ describe('실사용 모니터링 상세 페이지', () => {
     fireEvent.click(screen.getByText('날짜·기능별 상세 보기'))
     const table = screen.getByRole('table', { name: '날짜와 기능별 기록된 요청 및 오류' })
     const row = within(table).getAllByRole('row').find((item) => item.textContent?.includes('공고 검색'))!
-    const unconnectedRow = within(table).getAllByRole('row').find((item) => item.textContent?.includes('관리자 에이전트'))!
+    const unconnectedRow = within(table).getAllByRole('row').find((item) => item.textContent?.includes('Gov 에이전트'))!
     expect(within(row).getByText('조회 중…')).toBeTruthy()
     expect(within(unconnectedRow).getByText('0건 · 실행 오류 미확인')).toBeTruthy()
     await waitFor(() => expect(resolveTrace).toBeTypeOf('function'))
@@ -657,7 +657,7 @@ describe('실사용 모니터링 상세 페이지', () => {
       expect(item.textContent).toMatch(new RegExp(`기록된 요청\\s*${requestCount}건`))
       await waitFor(() => expect(item.textContent).toMatch(new RegExp(`기록된 실행\\s*${traceCount}건`)))
     }
-    for (const name of ['관리자 에이전트', 'UNKNOWN_FEATURE']) {
+    for (const name of ['Gov 에이전트', 'UNKNOWN_FEATURE']) {
       expect(await within(features).findByRole('heading', { name })).toBeTruthy()
     }
     const search = within(features).getByRole('heading', { name: '공고 검색' }).closest('article')!

@@ -34,6 +34,21 @@ function mount(url = '/ops/traces', onExpired = vi.fn()) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('관리자 AI 실행 추적', () => {
+  it('실행 목록에서 기본 상태 배지는 숨기고 오류와 주의는 표시한다', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...page, results: [
+      listRoot,
+      { ...listRoot, id: 'root-002', level: 'default' },
+      { ...listRoot, id: 'root-003', level: 'ERROR' },
+      { ...listRoot, id: 'root-004', level: 'WARNING' },
+    ] })))
+    mount()
+    await screen.findByRole('link', { name: '공고 검색 · root-001' })
+    const list = screen.getByRole('region', { name: 'AI 실행 목록' })
+    expect(within(list).queryByText(/default/i)).toBeNull()
+    expect(within(list).getByText('오류')).toBeTruthy()
+    expect(within(list).getByText('주의')).toBeTruthy()
+  })
+
   it('동일 trace의 루트 단계를 각각 표시하고 다음 페이지에 고정 기간과 필터를 유지한다', async () => {
     const fetch = vi.fn().mockResolvedValueOnce(json({ ...page, results: [listRoot, { ...listRoot, id: 'root-002' }] })).mockResolvedValue(json({ ...page, results: [], next_cursor: null }))
     vi.stubGlobal('fetch', fetch)

@@ -144,7 +144,7 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
 const immediateFeatures = [
   ['AI_SEARCH', '공고 검색'],
   ['EVIDENCE_QUESTION', '공고 근거 답변'],
-  ['GOV_AGENT', '관리자 에이전트'],
+  ['GOV_AGENT', 'Gov 에이전트'],
 ] as const
 
 function useImmediateRequestResults(from: string, to: string, onExpired: () => void, sharedRevision?: number, periodRevision?: number) {

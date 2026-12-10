@@ -65,3 +65,12 @@ it('기능이 기록되지 않은 호출을 구분해 보여준다', async () =>
   render(<TraceCoveragePanel onExpired={vi.fn()} />)
   expect(await screen.findByText('기능 미기록')).toBeTruthy()
 })
+
+it('Gov 에이전트의 추적 번호 저장 현황을 표시한다', async () => {
+  setup([{ feature: 'GOV_AGENT', calls: 3, linkedCalls: 2 }])
+  render(<TraceCoveragePanel onExpired={vi.fn()} />)
+  const table = await screen.findByRole('table')
+  expect(within(table).getByText('Gov 에이전트')).toBeTruthy()
+  expect(within(table).getByText('3건')).toBeTruthy()
+  expect(within(table).getByText('2건')).toBeTruthy()
+})

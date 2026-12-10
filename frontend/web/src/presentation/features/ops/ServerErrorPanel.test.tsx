@@ -34,7 +34,7 @@ it('서버 오류가 있는 기능만 표시하고 응답 전체를 오류 전�
   const section = await screen.findByRole('region', { name: '서버 오류 응답' })
   await waitFor(() => expect(section.textContent).toContain('서버 오류 2건 · 기록된 요청 14건 중 14.3%'))
   expect(within(section).getByRole('heading', { name: '공고 검색' })).toBeTruthy()
-  expect(within(section).queryByRole('heading', { name: '관리자 에이전트' })).toBeNull()
+  expect(within(section).queryByRole('heading', { name: 'Gov 에이전트' })).toBeNull()
   expect(within(section).queryByText('정상 응답')).toBeNull()
   expect(within(section).queryByText('접수')).toBeNull()
   expect(within(section).queryByText(/절반의 요청/)).toBeNull()
@@ -221,7 +221,7 @@ it('전체 응답은 그 밖의 응답을 포함하되 별도 항목 없이 기�
   for (const [label, count] of [['정상 응답', '5건'], ['요청 오류 (4xx)', '2건'], ['서버 오류 (5xx)', '1건']] as const) {
     expect(within(search).getByText(label).parentElement?.textContent).toContain(count)
   }
-  expect(within(byFeature).getByRole('heading', { name: '관리자 에이전트' })).toBeTruthy()
+  expect(within(byFeature).getByRole('heading', { name: 'Gov 에이전트' })).toBeTruthy()
 })
 
 it('전체 응답 화면의 그래프는 응답 상태에 따라 날짜별 값을 바꾼다', async () => {
@@ -312,7 +312,7 @@ it('전체 응답 상세는 예시 모드와 이전 서버 오류 주소를 구�
   expect(screen.getByRole('heading', { level: 1, name: '요청 응답 현황' })).toBeTruthy()
   expect(await screen.findByRole('region', { name: '요청 응답 현황' })).toBeTruthy()
   const featureList = await screen.findByLabelText('기능별 응답')
-  for (const feature of ['공고 검색', '공고 근거 답변', '검색 대화', 'AI 도우미', '관리자 에이전트', '신청 양식 탐색', '신청서 문항 작성', '신청 문서 생성', '중복 지원 검토']) {
+  for (const feature of ['공고 검색', '공고 근거 답변', '검색 대화', 'AI 도우미', 'Gov 에이전트', '신청 양식 탐색', '신청서 문항 작성', '신청 문서 생성', '중복 지원 검토']) {
     expect(within(featureList).getByRole('heading', { name: feature })).toBeTruthy()
   }
   expect(screen.getByRole('link', { name: '전체 요청 통계 보기' }).getAttribute('href')).toBe('/ops/usage/requests?example=1')

@@ -13,7 +13,7 @@ type Coverage = z.infer<typeof coverageSchema>
 const names: Record<string, string> = {
   AI_SEARCH: '공고 검색', EVIDENCE_QUESTION: '공고 근거 답변', APPLICATION_DRAFT: '신청서 초안',
   COMBINATION_REVIEW: '중복 지원 검토', ASSISTANT: 'AI 도우미', DAILY_REPORT: '일일 리포트',
-  SAVED_PROGRAM_PREFETCH: '관심 공고 준비', GOV_AGENT: '관리자 에이전트',
+  SAVED_PROGRAM_PREFETCH: '관심 공고 준비', GOV_AGENT: 'Gov 에이전트',
 }
 
 /** 앱 사용량에 추적 식별자가 기록된 범위만 확인합니다. */
