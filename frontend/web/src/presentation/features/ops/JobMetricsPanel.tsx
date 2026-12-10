@@ -96,7 +96,7 @@ export function JobMetricsPanel({ onExpired, onSummaryChange, detailPage = false
 
   return <section className={`${styles.card} min-w-0`} aria-label="작업 결과">
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div><MonitoringHelp label="작업 결과" title={<h2 className="m-0 text-lg font-bold tracking-tight text-ink">작업 결과</h2>}>저장 작업의 성공 건수와 HTTP 정상 응답을 구분해 보여줍니다. 정상 응답이 작업의 완료나 답변의 정확성을 보장하지는 않습니다. 저장 작업은 같은 작업을 다시 접수해도 한 건으로 세며 삭제된 작업은 포함되지 않습니다. HTTP 요청은 일부 기록이 빠질 수 있습니다.</MonitoringHelp>{isExample && <p className="mt-2 mb-0 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}</div>
+      <div><MonitoringHelp label="작업 결과" title={<h2 className="m-0 text-lg font-bold tracking-tight text-ink">작업 결과</h2>}>저장 작업의 성공 건수와 HTTP 정상 응답을 구분해 보여줍니다. 정상 응답이 작업의 완료나 답변의 정확성을 보장하지는 않습니다. 저장 작업은 같은 작업을 다시 접수해도 한 건으로 세며 삭제된 작업은 포함되지 않습니다. HTTP 요청은 일부 기록이 빠질 수 있습니다.</MonitoringHelp>{isExample && !detailPage && <p className="mt-2 mb-0 text-xs font-bold text-warning">예시 데이터 · 실제 기록 아님</p>}</div>
       {headerActions}
       {!detailPage && sharedDays === undefined && <label className="grid gap-1 text-xs font-semibold text-ink-muted">접수 기간 (UTC)<select value={days} onChange={(event) => setDays(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary"><option value="1">오늘</option><option value="7">최근 7일</option><option value="30">최근 30일</option></select></label>}
     </div>

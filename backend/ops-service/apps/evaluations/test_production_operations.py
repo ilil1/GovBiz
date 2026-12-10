@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -214,6 +215,42 @@ class ProductionOperationValidationTests(SimpleTestCase):
         with self.assertRaisesMessage(ProductionQualityError, "INVALID_SAMPLE_SCOPE"):
             sample_dashboard(1, "unknown")
 
+    def test_sample_period_requires_valid_bounded_utc_dates(self):
+        factory = APIRequestFactory()
+        invalid = (
+            "?from=2026-12-01",
+            "?to=2026-12-01",
+            "?from=&to=2026-12-01",
+            "?from=2026-02-30&to=2026-03-01",
+            "?from=2026-12-02&to=2026-12-01",
+            "?from=2026-12-01&to=2027-01-01",
+            "?from=9999-12-31&to=9999-12-31",
+            "?from=2026-12-01&from=2026-12-02&to=2026-12-03",
+        )
+        for query in invalid:
+            request = factory.get(COLLECTION + query)
+            force_authenticate(request, user=get_user_model()(username="core:1"))
+            with (
+                self.subTest(query=query),
+                patch("apps.evaluations.production_views.sample_dashboard") as dashboard,
+            ):
+                self.assertEqual(api_samples(request).status_code, 400)
+                dashboard.assert_not_called()
+        request = factory.get(
+            COLLECTION + "?page=2&scope=assistant-agent&from=2026-12-01&to=2026-12-31"
+        )
+        force_authenticate(request, user=get_user_model()(username="core:1"))
+        with patch(
+            "apps.evaluations.production_views.sample_dashboard", return_value={}
+        ) as dashboard:
+            self.assertEqual(api_samples(request).status_code, 200)
+            dashboard.assert_called_once_with(
+                2,
+                "assistant-agent",
+                from_time=datetime(2026, 12, 1, tzinfo=UTC),
+                to_time=datetime(2027, 1, 1, tzinfo=UTC),
+            )
+
 
 @override_settings(**SETTINGS)
 class ProductionOperationStorageTests(TestCase):
@@ -223,6 +260,36 @@ class ProductionOperationStorageTests(TestCase):
         self.user = get_user_model().objects.create_user("core:operation-reviewer")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
+
+    def test_period_filters_summary_daily_rows_and_list_by_utc_received_time(self):
+        day = datetime.now(UTC).date() - timedelta(days=2)
+        start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+        times = (
+            start - timedelta(microseconds=1),
+            start,
+            start + timedelta(days=1, microseconds=-1),
+            start + timedelta(days=1),
+        )
+        samples = []
+        for received_at in times:
+            sample, _ = ingest_sample(operation_payload())
+            ProductionQualitySample.objects.filter(pk=sample.pk).update(received_at=received_at)
+            samples.append(sample)
+        response = self.client.get(
+            COLLECTION,
+            {"from": day.isoformat(), "to": day.isoformat(), "scope": "support-program-search"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["summary"]["stored"], 2)
+        self.assertEqual(response.data["count"], 2)
+        self.assertEqual(
+            [(row["date"], row["samples"]) for row in response.data["days"]], [(day.isoformat(), 2)]
+        )
+        self.assertEqual(
+            {row["id"] for row in response.data["results"]},
+            {str(samples[1].pk), str(samples[2].pk)},
+        )
+        self.assertFalse(response.data["next"])
 
     def test_search_with_twenty_candidates_is_saved_and_can_be_reviewed(self):
         payload = operation_payload()

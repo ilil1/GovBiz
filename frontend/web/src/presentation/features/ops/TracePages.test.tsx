@@ -39,12 +39,11 @@ describe('관리자 AI 실행 추적', () => {
     vi.stubGlobal('fetch', fetch)
     mount('/ops/traces?name=support-program-search')
     expect(await screen.findByRole('link', { name: '공고 검색 · root-001' })).toBeTruthy()
-    const summary = screen.getByRole('region', { name: '적용된 조회 기간' })
-    expect(Array.from(summary.querySelectorAll('time'), (item) => item.getAttribute('datetime'))).toEqual([from, to])
-    expect(within(summary).getByText('시작')).toBeTruthy()
-    expect(within(summary).getByText('종료')).toBeTruthy()
-    expect(Array.from(summary.querySelectorAll('time')).every((item) => item.classList.contains('whitespace-nowrap'))).toBe(true)
-    expect(screen.getByRole('form', { name: '실행 추적 필터' }).parentElement?.contains(summary)).toBe(true)
+    const form = screen.getByRole('form', { name: '실행 추적 필터' })
+    expect(Array.from(form.querySelectorAll('label'), (label) => label.textContent?.split('전체 실행')[0])).toEqual(['시작일 (UTC)', '종료일 (UTC)', '실행 이름'])
+    expect(screen.queryByRole('region', { name: '적용된 조회 기간' })).toBeNull()
+    expect(form.parentElement?.querySelector('.border-t')).toBeNull()
+    expect(within(form.parentElement!).getByText(/^조회 완료 .+ \(한국 시간\)$/)).toBeTruthy()
     const list = screen.getByRole('region', { name: 'AI 실행 목록' })
     expect(within(list).getByText('2건')).toBeTruthy()
     expect(screen.getByRole('link', { name: '공고 검색 · root-002' })).toBeTruthy()
@@ -55,6 +54,31 @@ describe('관리자 AI 실행 추적', () => {
     expect(Object.fromEntries(query)).toEqual({ name: 'support-program-search', from_time: from, to_time: to, cursor: 'page-2' })
     expect(fetch.mock.calls[0][1]).toMatchObject({ credentials: 'same-origin', cache: 'no-store' })
     expect(screen.getByRole('button', { name: '다음 페이지' })).toHaveProperty('disabled', true)
+  })
+
+  it('실제 조회 완료 시각을 서울 시간으로 표시하고 재조회 중에는 이전 시각을 숨긴다', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-10T07:52:20Z'))
+    let finish: (response: Response) => void = () => { throw new Error('요청이 시작되지 않았습니다.') }
+    const fetch = vi.fn().mockResolvedValueOnce(json(page)).mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve }))
+    vi.stubGlobal('fetch', fetch)
+    mount()
+    expect(await screen.findByText('조회 완료 2026. 12. 10. 16:52:20 (한국 시간)')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '다음 페이지' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText(/^조회 완료/)).toBeNull()
+    now.mockReturnValue(Date.parse('2026-12-10T07:53:01Z'))
+    finish(json({ ...page, results: [], next_cursor: null }))
+    expect(await screen.findByText('조회 완료 2026. 12. 10. 16:53:01 (한국 시간)')).toBeTruthy()
+  })
+
+  it('조회가 실패하면 이전 완료 시각을 표시하지 않는다', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(json(page)).mockResolvedValueOnce(json({}, 500))
+    vi.stubGlobal('fetch', fetch)
+    mount()
+    await screen.findByText(/^조회 완료/)
+    fireEvent.click(screen.getByRole('button', { name: '다음 페이지' }))
+    await screen.findByRole('alert')
+    expect(screen.queryByText(/^조회 완료/)).toBeNull()
   })
 
   it.each([
@@ -86,7 +110,7 @@ describe('관리자 AI 실행 추적', () => {
     fireEvent.change(screen.getByLabelText('종료일 (UTC)'), { target: { value: '2026-11-05' } })
     expect(screen.queryByText(/조건이 변경되었습니다/)).toBeNull()
     expect(within(screen.getByRole('region', { name: 'AI 실행 목록' })).getByText('4건')).toBeTruthy()
-    expect(Array.from(screen.getByRole('region', { name: '적용된 조회 기간' }).querySelectorAll('time'), (item) => item.getAttribute('datetime'))).toEqual([from, to])
+    expect(screen.getByText(/^조회 완료 .+ \(한국 시간\)$/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
     const query = new URL(fetch.mock.calls[1][0], 'https://govbiz.test').searchParams
@@ -202,14 +226,14 @@ describe('관리자 AI 실행 추적', () => {
     const sample = '10000000-0000-4000-8000-000000000001'
     const fetch = vi.fn().mockResolvedValueOnce(json({ ...detail, next_cursor: 'stage-2' })).mockResolvedValue(json({ ...detail, observations: [child] }))
     vi.stubGlobal('fetch', fetch)
-    mount(`/ops/traces/${traceId}?${new URLSearchParams({ sample, page: '2', scope: 'support-program-evidence-answer' })}`)
+    mount(`/ops/traces/${traceId}?${new URLSearchParams({ sample, page: '2', scope: 'support-program-evidence-answer', from: '2026-11-27', to: '2026-12-10' })}`)
     await screen.findByRole('region', { name: '실행 단계' })
     fireEvent.click(screen.getByRole('button', { name: '다음 단계' }))
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('cursor=stage-2'))).toBe(true))
     expect(screen.getByText('작성 중인 검토 내용은 원래 탭에 유지됩니다. 이 링크는 표본을 다시 불러옵니다.')).toBeTruthy()
     const back = new URL(screen.getByRole('link', { name: '← 운영 표본 다시 열기' }).getAttribute('href')!, 'https://govbiz.test')
     expect(back.pathname).toBe('/ops/production-quality')
-    expect(Object.fromEntries(back.searchParams)).toEqual({ sample, page: '2', scope: 'support-program-evidence-answer' })
+    expect(Object.fromEntries(back.searchParams)).toEqual({ sample, page: '2', scope: 'support-program-evidence-answer', from: '2026-11-27', to: '2026-12-10' })
   })
 
   it('잘못된 표본 복귀 경로는 실행 목록으로 돌아간다', async () => {

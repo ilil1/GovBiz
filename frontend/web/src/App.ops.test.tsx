@@ -662,7 +662,7 @@ describe('React LLMOps 운영 화면', () => {
 
   it('운영 표본 품질 메뉴는 관리자 세션으로 별도 표본 API를 조회한다', async () => {
     const original = fetchMock.getMockImplementation()!
-    fetchMock.mockImplementation((path, options) => path === '/api/v1/ops/production-quality?page=1'
+    fetchMock.mockImplementation((path, options) => path.startsWith('/api/v1/ops/production-quality?page=1&from=')
       ? Promise.resolve(json({ scope: 'support-program-evidence-answer', enabled: false, retention_days: 14, daily_limit: 100,
         summary: { stored: 0, checked: 0, pending: 0, reviewed: 0, issues: 0, unassessable: 0 }, days: [], results: [], count: 0, next: false, page: 1 }))
       : original(path, options))

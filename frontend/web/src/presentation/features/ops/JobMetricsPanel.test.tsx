@@ -178,4 +178,12 @@ describe('접수된 작업 결과', () => {
     expect(screen.getAllByRole('article')).toHaveLength(6)
     expect(liveFetch).not.toHaveBeenCalled()
   })
+  it('작업 결과 상세의 예시 안내는 표시하지 않고 가상 결과를 보여준다', async () => {
+    const liveFetch = vi.fn()
+    vi.stubGlobal('fetch', liveFetch)
+    render(<MonitoringDemoProvider enabled><JobMetricsPanel onExpired={vi.fn()} detailPage /></MonitoringDemoProvider>)
+    expect(await screen.findByRole('heading', { name: '신청 문서 만들기' })).toBeTruthy()
+    expect(screen.queryByText('예시 데이터 · 실제 기록 아님')).toBeNull()
+    expect(liveFetch).not.toHaveBeenCalled()
+  })
 })

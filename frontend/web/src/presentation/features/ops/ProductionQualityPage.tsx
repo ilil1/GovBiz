@@ -15,6 +15,21 @@ const field = 'min-h-11 w-full rounded-xl border border-line bg-white px-3 py-2 
 // 공개 공고 조회 실패가 운영자 세션을 변경하지 않도록 기존 검증 계약과 별도의 fetch를 사용한다.
 const publicProgramClient = createSupportProgramClient({ baseUrl: getCoreApiBaseUrl, credentials: 'include', fetch: (...args) => globalThis.fetch(...args) })
 const date = (value: string) => new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
+const dayMs = 86_400_000
+const utcDay = (time: number) => new Date(time).toISOString().slice(0, 10)
+const defaultPeriod = () => { const today = Date.parse(`${utcDay(Date.now())}T00:00:00Z`); return { from: utcDay(today - 13 * dayMs), to: utcDay(today) } }
+const parseUtcDay = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return NaN
+  const time = Date.parse(`${value}T00:00:00Z`)
+  return Number.isFinite(time) && utcDay(time) === value ? time : NaN
+}
+const validPeriod = (from: string, to: string) => {
+  const start = parseUtcDay(from); const end = parseUtcDay(to)
+  return Number.isFinite(start) && Number.isFinite(end) && end >= start && end - start < 31 * dayMs
+}
+const completedTime = (time: number) => new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+}).format(time)
 const verdict = (value: ProductionSample['review']) => value ? ({ acceptable: '적합', issue: '문제 있음', unassessable: '판단 보류' })[value.verdict] : '미검토'
 const checkStatus = { pending: '구조 검사 대기', checked: '구조 검사 완료', error: '구조 검사 오류' }
 const checkNotice = (sample: Pick<ProductionSample, 'checks_status' | 'check_codes'>) => sample.checks_status === 'checked'
@@ -66,7 +81,15 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
   const selected = params.get('sample') ?? ''
   const rawScope = params.get('scope') ?? ''
   const scope: ProductionScope | '' = productionScopes.find((value) => value === rawScope) ?? ''
-  const updatePage = (nextPage: number, sample?: string) => setParams({ page: String(nextPage), ...(scope ? { scope } : {}), ...(sample ? { sample } : {}) })
+  const [initialPeriod] = useState(defaultPeriod)
+  const fromParam = params.get('from') ?? ''
+  const toParam = params.get('to') ?? ''
+  const appliedPeriod = validPeriod(fromParam, toParam) ? { from: fromParam, to: toParam } : initialPeriod
+  const { from: appliedFrom, to: appliedTo } = appliedPeriod
+  const [period, setPeriod] = useState(appliedPeriod)
+  const [periodError, setPeriodError] = useState('')
+  const [completedAt, setCompletedAt] = useState<number | null>(null)
+  const updatePage = (nextPage: number, sample?: string) => setParams({ page: String(nextPage), ...(scope ? { scope } : {}), ...appliedPeriod, ...(sample ? { sample } : {}) })
   const [data, setData] = useState<ProductionQuality | null>(null)
   const [documentTitles, setDocumentTitles] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
@@ -74,14 +97,15 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
   const expiry = useRef(onExpired); expiry.current = onExpired
   useEffect(() => {
     const controller = new AbortController()
-    setData(null); setError('')
-    getProductionQuality(page, controller.signal, scope).then((value) => { if (!controller.signal.aborted) setData(value) }).catch((reason) => {
+    setData(null); setError(''); setCompletedAt(null)
+    getProductionQuality(page, controller.signal, scope, { from: appliedFrom, to: appliedTo }).then((value) => { if (!controller.signal.aborted) { setData(value); setCompletedAt(Date.now()) } }).catch((reason) => {
       if (controller.signal.aborted) return
       if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()
       else setError(reason instanceof Error ? reason.message : '운영 표본을 불러오지 못했습니다.')
     })
     return () => controller.abort()
-  }, [page, revision, scope])
+  }, [page, revision, scope, appliedFrom, appliedTo])
+  useEffect(() => { setPeriod({ from: appliedFrom, to: appliedTo }); setPeriodError('') }, [appliedFrom, appliedTo])
   useEffect(() => {
     const controller = new AbortController()
     setDocumentTitles({})
@@ -111,10 +135,23 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
     <div className={styles.content}>
       <section className={styles.card} aria-label="운영 표본 수집 범위">
         <MonitoringHelp compact label="저장·검토 범위" title={<h2 className={styles.cardTitle}>저장·검토 범위 · {scope ? scopeLabels[scope] : '전체 기능'}</h2>}>
-          <p>접수 상태는 Ops 서버 기준이며 서비스의 표본 수집 설정은 별도입니다. 현재 보존 중인 기록만 집계합니다. 수집에서 제외되거나 저장에 실패한 요청은 포함하지 않으므로 전체 요청 대비 수집률은 계산하지 않습니다. 이 화면의 조회·검토·후보 저장은 모델을 호출하지 않습니다.</p>
+          <p>접수 상태는 Ops 서버 기준이며 서비스의 표본 수집 설정은 별도입니다. 조회 기간은 UTC 저장일 기준입니다. 현재 보존 중인 기록만 집계합니다. 수집에서 제외되거나 저장에 실패한 요청은 포함하지 않으므로 전체 요청 대비 수집률은 계산하지 않습니다. 이 화면의 조회·검토·후보 저장은 모델을 호출하지 않습니다.</p>
         </MonitoringHelp>
         <label htmlFor="production-quality-scope" className="sr-only">검토할 기능</label>
-        <select id="production-quality-scope" className="min-h-11 max-w-full self-start rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary" value={scope} onChange={(event) => setParams({ page: '1', ...(event.target.value ? { scope: event.target.value } : {}) })}><option value="">전체 기능</option>{productionScopes.map((value) => <option key={value} value={value}>{scopeLabels[value]}</option>)}</select>
+        <select id="production-quality-scope" className="min-h-11 max-w-full self-start rounded-xl border border-line bg-white px-3 text-sm text-ink focus-visible:outline-2 focus-visible:outline-brand-primary" value={scope} onChange={(event) => setParams({ page: '1', ...(event.target.value ? { scope: event.target.value } : {}), ...appliedPeriod })}><option value="">전체 기능</option>{productionScopes.map((value) => <option key={value} value={value}>{scopeLabels[value]}</option>)}</select>
+        <form aria-label="운영 표본 조회 기간" className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+          event.preventDefault()
+          if (!validPeriod(period.from, period.to)) { setPeriodError('시작일과 종료일을 확인해 주세요. 최대 31일을 조회할 수 있습니다.'); return }
+          setPeriodError('')
+          if (period.from === appliedFrom && period.to === appliedTo && page === 1) setRevision((value) => value + 1)
+          if (fromParam !== period.from || toParam !== period.to || page !== 1 || selected) setParams({ page: '1', ...(scope ? { scope } : {}), ...period })
+        }}>
+          <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input type="date" value={period.from} onChange={(event) => setPeriod((value) => ({ ...value, from: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
+          <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (UTC)<input type="date" value={period.to} onChange={(event) => setPeriod((value) => ({ ...value, to: event.target.value }))} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" /></label>
+          <button type="submit" className={styles.secondaryButton}>기간 적용</button>
+        </form>
+        {completedAt !== null && <p className="m-0 text-xs text-ink-muted">조회 완료 {completedTime(completedAt)} (한국 시간)</p>}
+        {periodError && <p role="alert" className="m-0 text-sm text-danger">{periodError}</p>}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         {!data && !error && <p role="status">운영 표본을 불러오고 있습니다.</p>}
         {data && <>
@@ -135,12 +172,12 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
           <nav aria-label="운영 표본 페이지" className="flex items-center justify-end gap-3 text-sm"><button className={styles.secondaryButton} disabled={page === 1} onClick={() => updatePage(page - 1)}>이전</button><span>{page}페이지</span><button className={styles.secondaryButton} disabled={!data.next} onClick={() => updatePage(page + 1)}>다음</button></nav>
         </section>
       </>}
-      {selected && <SampleReview key={selected} id={selected} page={page} scope={scope} owner={owner} onExpired={onExpired} onChanged={() => setRevision((value) => value + 1)} />}
+      {selected && <SampleReview key={selected} id={selected} page={page} scope={scope} period={appliedPeriod} owner={owner} onExpired={onExpired} onChanged={() => setRevision((value) => value + 1)} />}
     </div>
   </>
 }
 
-function SampleReview({ id, page, scope, owner, onExpired, onChanged }: { id: string; page: number; scope: ProductionScope | ''; owner: string; onExpired: () => void; onChanged: () => void }) {
+function SampleReview({ id, page, scope, period, owner, onExpired, onChanged }: { id: string; page: number; scope: ProductionScope | ''; period: { from: string; to: string }; owner: string; onExpired: () => void; onChanged: () => void }) {
   const [data, setData] = useState<ProductionSample | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -207,7 +244,7 @@ function SampleReview({ id, page, scope, owner, onExpired, onChanged }: { id: st
   const noteValid = !noteRequired || !!draft.note.trim()
   const acceptanceBlocked = !!data?.check_codes.length && allAccepted
   const traceUrl = data?.trace_url ? resolveLangfuseUrl(data.trace_url, window.location.hostname) : null
-  const traceQuery = new URLSearchParams({ sample: id, page: String(page), ...(scope ? { scope } : {}) })
+  const traceQuery = new URLSearchParams({ sample: id, page: String(page), ...(scope ? { scope } : {}), ...period })
   const review = data?.review
   const evidenceMaterial = data && 'chunks' in data.material ? data.material : null
   const unsaved = !!data && JSON.stringify(draft) !== JSON.stringify(reviewDraft(data.review))

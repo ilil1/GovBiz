@@ -671,7 +671,10 @@ export const saveManagedDataset = (id: string, data: ManagedDatasetWrite, owner:
 export const publishManagedDataset = (id: string, data: ManagedDatasetAction, owner: string) => post(`/datasets/${encodeURIComponent(id)}/publish`, data, managedDatasetSchema.refine((value) => value.id === id), false, owner)
 export const archiveManagedDataset = (id: string, data: ManagedDatasetAction & { archived: boolean }, owner: string) => post(`/datasets/${encodeURIComponent(id)}/archive`, data, managedDatasetSchema.refine((value) => value.id === id), false, owner)
 
-export const getProductionQuality = (page: number, signal?: AbortSignal, scope: ProductionScope | '' = '') => request(`/production-quality?page=${page}${scope ? `&scope=${encodeURIComponent(scope)}` : ''}`, productionQualitySchema.refine((value) => value.page === page && (scope ? value.scope === scope : value.scope === 'all' || value.scope === 'support-program-evidence-answer')), { signal })
+export const getProductionQuality = (page: number, signal?: AbortSignal, scope: ProductionScope | '' = '', period?: { from: string; to: string }) => {
+  const query = new URLSearchParams({ page: String(page), ...(scope ? { scope } : {}), ...(period ?? {}) })
+  return request(`/production-quality?${query}`, productionQualitySchema.refine((value) => value.page === page && (scope ? value.scope === scope : value.scope === 'all' || value.scope === 'support-program-evidence-answer')), { signal })
+}
 export const getProductionSample = (id: string, signal?: AbortSignal) => request(`/production-quality/${encodeURIComponent(id)}`, productionDetailSchema.refine((value) => value.id === id), { signal })
 export const saveProductionReview = (id: string, data: ProductionReviewInput, owner: string) => post(`/production-quality/${encodeURIComponent(id)}/review`, data, productionDetailSchema.refine((value) => value.id === id && value.review?.reviewer === owner), false, owner)
 type ProductionCandidateInput = { request_id: string; version: number; material_sha256: string } & (

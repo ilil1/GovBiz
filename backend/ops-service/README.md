@@ -191,6 +191,8 @@ Core는 공고 근거 사본의 전화번호·이메일을 먼저 `[REDACTED]`�
 
 관리자 API는 `GET /api/v1/ops/production-quality?page=1&scope=<기능>` (scope 생략은 전체), `GET /{id}`, `POST /{id}/review`,
 `GET·POST /{id}/regression-candidate`입니다(뒤 경로도 같은 prefix). 기존 관리자 세션·CSRF를 적용합니다.
+목록의 `from`·`to`에는 UTC 날짜(`YYYY-MM-DD`)를 함께 지정할 수 있습니다. 저장 시각을 기준으로
+양 끝 날짜를 포함해 최대 31일을 조회하며, 생략하면 기존 보존 표본 전체를 조회합니다.
 `POST /internal/llmops/production-samples`는 별도 Bearer 토큰 전용입니다. 추가 migration
 `0029_production_quality`로 표본·접수 한도·검토·후보 테이블을 만들며 기존 평가 기록은 변경하지 않습니다.
 

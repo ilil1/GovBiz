@@ -19,6 +19,11 @@ const requestRows = [
   { feature: 'EVIDENCE_QUESTION', total: 12, success: 11, accepted: 0, clientErrors: 0, serverErrors: 1, other: 0, latencySamples: 12, p50UpperMs: 5000, p95UpperMs: 30000 },
   { feature: 'APPLICATION_DOCUMENT', total: 6, success: 0, accepted: 6, clientErrors: 0, serverErrors: 0, other: 0, latencySamples: 6, p50UpperMs: 250, p95UpperMs: 1000 },
   { feature: 'GOV_AGENT', total: 10, success: 8, accepted: 0, clientErrors: 1, serverErrors: 1, other: 0, latencySamples: 10, p50UpperMs: 2500, p95UpperMs: 10000 },
+  { feature: 'SEARCH_CONVERSATION', total: 9, success: 8, accepted: 0, clientErrors: 1, serverErrors: 0, other: 0, latencySamples: 9, p50UpperMs: 1000, p95UpperMs: 5000 },
+  { feature: 'ASSISTANT', total: 14, success: 12, accepted: 0, clientErrors: 1, serverErrors: 1, other: 0, latencySamples: 14, p50UpperMs: 2500, p95UpperMs: 10000 },
+  { feature: 'APPLICATION_DISCOVERY', total: 11, success: 3, accepted: 7, clientErrors: 1, serverErrors: 0, other: 0, latencySamples: 11, p50UpperMs: 1000, p95UpperMs: 5000 },
+  { feature: 'APPLICATION_SECTION', total: 8, success: 7, accepted: 0, clientErrors: 0, serverErrors: 1, other: 0, latencySamples: 8, p50UpperMs: 5000, p95UpperMs: 30000 },
+  { feature: 'COMBINATION_REVIEW', total: 9, success: 1, accepted: 7, clientErrors: 1, serverErrors: 0, other: 0, latencySamples: 9, p50UpperMs: 250, p95UpperMs: 1000 },
 ]
 
 // 날짜에 따라 값이 달라지되 같은 날짜는 어떤 조회 기간에서도 같은 예시를 보여준다.
@@ -37,11 +42,11 @@ function exampleRequestRows(date: string) {
   })
 }
 
-function utcDates(from: string, to: string): string[] {
+function utcDates(from: string, to: string, maxDays = 31): string[] {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new Error('Invalid example period')
   const start = Date.parse(`${from}T00:00:00Z`)
   const end = Date.parse(`${to}T00:00:00Z`)
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start > 30 * 86_400_000) throw new Error('Invalid example period')
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start >= maxDays * 86_400_000) throw new Error('Invalid example period')
   const days: string[] = []
   for (let date = start; date <= end; date += 86_400_000) days.push(new Date(date).toISOString().slice(0, 10))
   return days
@@ -141,23 +146,64 @@ export function useMonitoringDemo(): MonitoringDemo {
   return useContext(Context)
 }
 
-const exampleTotals: AiUsageTotals = {
-  calls: 84, inputTokens: 128000, cachedInputTokens: 24000, cacheWriteInputTokens: 0,
-  cacheWrite12hInputTokens: 0, outputTokens: 19000, estimatedUsd: '0.184000',
-  unpricedCalls: 0, incompleteUsageCalls: 0,
+const exampleProfiles = [
+  { feature: 'AI_SEARCH', model: 'example-model-a', accountId: 1, email: 'minji@example.invalid', planCode: 'FREE' },
+  { feature: 'EVIDENCE_QUESTION', model: 'example-model-a', accountId: 2, email: 'jiyun@example.invalid', planCode: 'FREE' },
+  { feature: 'APPLICATION_DRAFT', model: 'example-model-b', accountId: 3, email: 'seojun@example.invalid', planCode: 'FREE' },
+  { feature: 'COMBINATION_REVIEW', model: 'example-model-b', accountId: 2, email: 'jiyun@example.invalid', planCode: 'FREE' },
+  { feature: 'GOV_AGENT', model: 'example-model-a', accountId: 1, email: 'minji@example.invalid', planCode: 'FREE' },
+] as const
+
+function sumExampleTotals(rows: AiUsageTotals[]): AiUsageTotals {
+  const sums = rows.reduce((sum, row) => ({
+    calls: sum.calls + row.calls, inputTokens: sum.inputTokens + row.inputTokens,
+    cachedInputTokens: sum.cachedInputTokens + row.cachedInputTokens,
+    cacheWriteInputTokens: sum.cacheWriteInputTokens + (row.cacheWriteInputTokens ?? 0),
+    cacheWrite12hInputTokens: sum.cacheWrite12hInputTokens + (row.cacheWrite12hInputTokens ?? 0),
+    outputTokens: sum.outputTokens + row.outputTokens,
+    costMicros: sum.costMicros + Math.round(Number(row.estimatedUsd) * 1_000_000),
+  }), { calls: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, cacheWrite12hInputTokens: 0, outputTokens: 0, costMicros: 0 })
+  const { costMicros, ...tokens } = sums
+  return { ...tokens, estimatedUsd: (costMicros / 1_000_000).toFixed(6), unpricedCalls: 0, incompleteUsageCalls: 0 }
+}
+
+function exampleCostSummary(from: string, to: string): AdminAiCostSummary {
+  const days = utcDates(from, to, 92).map((date) => {
+    const ordinal = Date.parse(`${date}T00:00:00Z`) / 86_400_000
+    const records = exampleProfiles.map((profile, index) => {
+      const calls = ((ordinal + index * 3) % 7 + 7) % 7 + 1
+      const totals: AiUsageTotals = {
+        calls, inputTokens: calls * (1500 + index * 310), cachedInputTokens: calls * (300 + index * 40),
+        cacheWriteInputTokens: 0, cacheWrite12hInputTokens: 0, outputTokens: calls * (140 + index * 35),
+        estimatedUsd: ((calls * (1100 + index * 400)) / 1_000_000).toFixed(6), unpricedCalls: 0, incompleteUsageCalls: 0,
+      }
+      return { ...profile, totals }
+    })
+    const totals = sumExampleTotals(records.map((row) => row.totals))
+    const actualUsd = (Math.round(Number(totals.estimatedUsd) * 1_000_000 * 1.05) / 1_000_000).toFixed(6)
+    return { date, records, totals, actualUsd }
+  })
+  const records = days.flatMap((day) => day.records)
+  const totals = sumExampleTotals(records.map((row) => row.totals))
+  const actualUsd = (days.reduce((sum, day) => sum + Math.round(Number(day.actualUsd) * 1_000_000), 0) / 1_000_000).toFixed(6)
+  const byFeature = [...new Set(records.map((row) => row.feature))].map((key) => ({ key, totals: sumExampleTotals(records.filter((row) => row.feature === key).map((row) => row.totals)) }))
+  const byModel = [...new Set(records.map((row) => row.model))].map((key) => ({ key, serviceTier: 'default', totals: sumExampleTotals(records.filter((row) => row.model === key).map((row) => row.totals)) }))
+  const topAccounts = [...new Set(records.map((row) => row.accountId))].map((accountId) => {
+    const account = records.find((row) => row.accountId === accountId)!
+    return { accountId, email: account.email, planCode: account.planCode, totals: sumExampleTotals(records.filter((row) => row.accountId === accountId).map((row) => row.totals)) }
+  })
+  const fetchedAt = new Date().toISOString()
+  return {
+    from, to, totals, actualUsd, actualConfigured: true, actualFetchedAt: fetchedAt, krwPerUsd: null,
+    comparison: { timezone: 'UTC', from, to, fetchedAt, status: 'ready', includesCurrentDay: to === fetchedAt.slice(0, 10),
+      totals, actualUsd, days: days.map(({ date, totals: dailyTotals, actualUsd: actual }) => ({ date, totals: dailyTotals, actualUsd: actual })) },
+    byFeature, byModel, days: days.map(({ date, totals: dailyTotals, actualUsd: actual }) => ({ date, estimatedUsd: dailyTotals.estimatedUsd, calls: dailyTotals.calls, actualUsd: actual })), topAccounts,
+  }
 }
 
 /** 비용 화면의 실제 use case를 대체합니다. 변경·동기화는 서버에 전달하지 않습니다. */
 export const exampleCostUseCases = {
-  getSummary: { execute: async (from: string, to: string): Promise<AdminAiCostSummary> => ({
-    from, to, totals: exampleTotals, actualUsd: '0.193000', actualConfigured: true, actualFetchedAt: new Date().toISOString(),
-    krwPerUsd: null,
-    comparison: { timezone: 'UTC', from, to, fetchedAt: new Date().toISOString(), status: 'ready', includesCurrentDay: to === new Date().toISOString().slice(0, 10),
-      totals: exampleTotals, actualUsd: '0.193000', days: [{ date: to, totals: exampleTotals, actualUsd: '0.193000' }] },
-    byFeature: [{ key: 'AI_SEARCH', totals: exampleTotals }],
-    byModel: [{ key: 'example-model', serviceTier: 'default', totals: exampleTotals }],
-    days: [{ date: to, estimatedUsd: '0.184000', calls: 84, actualUsd: '0.193000' }], topAccounts: [],
-  }) },
+  getSummary: { execute: async (from: string, to: string): Promise<AdminAiCostSummary> => exampleCostSummary(from, to) },
   getPrices: { execute: async () => [] },
   sync: { execute: async (): Promise<never> => { throw new Error('Example is read only') } },
   addPrice: { execute: async (): Promise<never> => { throw new Error('Example is read only') } },

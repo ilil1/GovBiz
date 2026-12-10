@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import uuid
-from datetime import timedelta
+from datetime import UTC, timedelta
 from unicodedata import category
 from urllib.parse import urlencode, urlsplit
 
@@ -499,13 +499,15 @@ def trace_url(sample):
     )
 
 
-def sample_dashboard(page, scope=""):
+def sample_dashboard(page, scope="", *, from_time=None, to_time=None):
     integer(page, 1, 1000000)
     if not isinstance(scope, str) or scope not in {"", "all", *SCOPES}:
         raise ProductionQualityError("INVALID_SAMPLE_SCOPE")
     queryset = retained_samples()
     if scope in SCOPES:
         queryset = queryset.filter(scope=scope)
+    if from_time is not None and to_time is not None:
+        queryset = queryset.filter(received_at__gte=from_time, received_at__lt=to_time)
     # 최신 검토만 집계한다. 검토 이력이 많은 요청에 가중치가 생기지 않도록 한다.
     current = Q(reviews__version=F("review_version"))
     totals = queryset.aggregate(
@@ -520,7 +522,7 @@ def sample_dashboard(page, scope=""):
     )
     days = list(
         queryset.order_by()
-        .annotate(date=TruncDate("received_at"))
+        .annotate(date=TruncDate("received_at", tzinfo=UTC if from_time is not None else None))
         .values("date")
         .annotate(
             samples=Count("id", distinct=True),

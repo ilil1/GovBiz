@@ -85,7 +85,7 @@ describe('실사용 모니터링 상세 페이지', () => {
       const assistant = within(merged).getByRole('heading', { name: 'AI 도우미' }).closest('article')!
       expect(within(manager).getByText('종료 / 진행 중').closest('dt')?.parentElement?.textContent).toContain('미기록')
       expect(within(manager).queryByText('요청 오류 (4xx)')).toBeNull()
-      expect(within(assistant).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toContain('미기록')
+      expect(within(assistant).getByText('정상 응답').closest('dt')?.parentElement?.textContent).toMatch(/정상 응답\d+건/)
       expect(within(document).getByText('기능 오류').closest('dt')?.parentElement?.textContent).toContain('실행 오류 미확인')
       expect(await screen.findByRole('region', { name: '추적 연결 현황' })).toBeTruthy()
       expect(screen.queryByText('예시 데이터 · 실제 추적 연결 현황이 아닙니다.')).toBeNull()

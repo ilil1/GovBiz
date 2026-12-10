@@ -301,6 +301,10 @@ it('전체 응답 상세는 예시 모드와 이전 서버 오류 주소를 구�
   const view = render(<MemoryRouter initialEntries={['/ops/usage/requests?example=1&view=responses']}><MonitoringDemoProvider enabled><MonitoringDetailPage section="requests" onExpired={vi.fn()} /></MonitoringDemoProvider></MemoryRouter>)
   expect(screen.getByRole('heading', { level: 1, name: '요청 응답 현황' })).toBeTruthy()
   expect(await screen.findByRole('region', { name: '요청 응답 현황' })).toBeTruthy()
+  const featureList = await screen.findByLabelText('기능별 응답')
+  for (const feature of ['공고 검색', '공고 근거 답변', '검색 대화', 'AI 도우미', '관리자 에이전트', '신청 양식 탐색', '신청서 문항 작성', '신청 문서 생성', '중복 지원 검토']) {
+    expect(within(featureList).getByRole('heading', { name: feature })).toBeTruthy()
+  }
   expect(screen.getByRole('link', { name: '전체 요청 통계 보기' }).getAttribute('href')).toBe('/ops/usage/requests?example=1')
   expect(fetch).not.toHaveBeenCalled()
   view.unmount()

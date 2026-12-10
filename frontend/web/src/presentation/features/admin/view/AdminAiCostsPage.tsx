@@ -90,7 +90,7 @@ export function AdminAiCostsPage({ title = 'AI 비용', children, onExpired, com
         ) : vm.phase === 'loading' ? (
           <p className={workspacePageStyles.emptyNote} role="status">{adminAiCostMessages.loading}</p>
         ) : (
-          <CostSections vm={vm} compact={monitoring} standalone={monitoringDetail} />
+          <CostSections vm={vm} compact={monitoring} standalone={monitoringDetail} isExample={isExample} />
         )}
 
         {!isExample && vm.phase === 'ready' && <CostDetailGroup compact={monitoring} label="모델 가격표와 단가 설정"><PriceSection vm={vm} /></CostDetailGroup>}
@@ -117,7 +117,7 @@ function CostPanel({ compact, standalone, phase, hasTestData, children }: { comp
   </details>
 }
 
-function CostSections({ vm, compact, standalone }: { vm: ViewModel; compact: boolean; standalone: boolean }) {
+function CostSections({ vm, compact, standalone, isExample }: { vm: ViewModel; compact: boolean; standalone: boolean; isExample: boolean }) {
   const headingClass = compact ? 'm-0 text-base font-bold text-ink' : workspacePageStyles.cardTitle
   const noteClass = compact ? 'm-0 text-sm leading-6 text-ink-muted' : styles.sectionNote
   const application = <>
@@ -167,7 +167,7 @@ function CostSections({ vm, compact, standalone }: { vm: ViewModel; compact: boo
                 <tbody>
                   {vm.topAccounts.map((row) => (
                     <tr key={row.id}>
-                      <td className={workspacePageStyles.tableCell}><Link className={adminAccountsPageStyles.emailLink} to={row.path}>{row.email}</Link></td>
+                      <td className={workspacePageStyles.tableCell}>{isExample ? row.email : <Link className={adminAccountsPageStyles.emailLink} to={row.path}>{row.email}</Link>}</td>
                       <td className={workspacePageStyles.tableCell}>{row.plan}</td>
                       <td className={`${workspacePageStyles.tableCell} ${styles.numberCell}`}>{row.calls}</td>
                       <td className={`${workspacePageStyles.tableCell} ${styles.numberCell}`}>{row.cost}</td>

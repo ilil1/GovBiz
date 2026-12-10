@@ -28,9 +28,9 @@ const parseUtcDay = (value: string) => {
   const time = Date.parse(`${value}T00:00:00Z`)
   return Number.isFinite(time) && utcDay(time) === value ? time : NaN
 }
-const rangeDate = (value: string) => new Date(value).toLocaleString('ko-KR', {
-  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-})
+const seoulTime = (value: number) => new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+}).format(value)
 const stageNames: Record<string, string> = {
   'search.total': '공고 검색', 'search.ranking.request': '공고 검색 순위 요청', 'search.ranking.model': '공고 검색 모델 호출',
   'search.semantic.request': '공고 의미 검색 요청',
@@ -94,6 +94,7 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
   const query = listQuery(search).toString()
   const [data, setData] = useState<TracePage | null>(null)
   const [error, setError] = useState('')
+  const [completedAt, setCompletedAt] = useState<number | null>(null)
   const [reload, setReload] = useState(0)
   const [name, setName] = useState(search.get('name') ?? '')
   const [period, setPeriod] = useState(() => periodFromTimes(search.get('from_time'), search.get('to_time')) ?? defaultPeriod())
@@ -110,14 +111,14 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
   useEffect(() => {
     const controller = new AbortController()
     const params = new URLSearchParams(query)
-    setData(null); setError('')
+    setData(null); setError(''); setCompletedAt(null)
     listTraces(Object.fromEntries(params), controller.signal).then((value) => {
       if (!controller.signal.aborted) {
         if (!params.has('from_time') && !params.has('to_time') && !periodTouched.current) {
           const applied = periodFromTimes(value.from_time, value.to_time)
           if (applied) setPeriod(applied)
         }
-        setData(value)
+        setData(value); setCompletedAt(Date.now())
       }
     }).catch((reason) => {
       if (controller.signal.aborted) return
@@ -154,22 +155,16 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
         if (listQuery(next).toString() === query) setReload((value) => value + 1)
         else setSearch(next)
       }}>
+        <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input className={field} type="date" value={period.from} onChange={(event) => { periodTouched.current = true; setPeriod((value) => ({ ...value, from: event.target.value })) }} /></label>
+        <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (UTC)<input className={field} type="date" value={period.to} onChange={(event) => { periodTouched.current = true; setPeriod((value) => ({ ...value, to: event.target.value })) }} /></label>
         <label className="grid gap-1 text-xs font-semibold text-ink-muted">실행 이름<select className={field} value={name} onChange={(event) => setName(event.target.value)}>
           <option value="">전체 실행</option>{names.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           {name && !names.some(([value]) => value === name) && <option value={name}>{name}</option>}
         </select></label>
-        <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (UTC)<input className={field} type="date" value={period.from} onChange={(event) => { periodTouched.current = true; setPeriod((value) => ({ ...value, from: event.target.value })) }} /></label>
-        <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (UTC)<input className={field} type="date" value={period.to} onChange={(event) => { periodTouched.current = true; setPeriod((value) => ({ ...value, to: event.target.value })) }} /></label>
         <button className={styles.secondaryButton} type="submit">기간 적용</button>
       </form>
       {periodError && <p role="alert" className="m-0 text-sm text-danger">{periodError}</p>}
-      {data && <section aria-label="적용된 조회 기간" className="min-w-0 border-t border-line pt-4">
-        <p className="m-0 text-xs font-semibold text-ink-muted">적용된 조회 기간</p>
-        <dl className="mt-2 mb-0 flex flex-wrap gap-x-6 gap-y-2 text-sm tabular-nums text-ink">
-          <div className="flex items-baseline gap-2"><dt className="shrink-0 text-ink-muted">시작</dt><dd className="m-0"><time className="whitespace-nowrap" dateTime={data.from_time}>{rangeDate(data.from_time)}</time></dd></div>
-          <div className="flex items-baseline gap-2"><dt className="shrink-0 text-ink-muted">종료</dt><dd className="m-0"><time className="whitespace-nowrap" dateTime={data.to_time}>{rangeDate(data.to_time)}</time></dd></div>
-        </dl>
-      </section>}
+      {completedAt !== null && <p className="m-0 text-xs text-ink-muted">조회 완료 {seoulTime(completedAt)} (한국 시간)</p>}
       </div>
       {error ? <ErrorNotice error={error} onRetry={() => setReload((value) => value + 1)} /> : !data ? <p role="status">실행 추적을 불러오고 있습니다.</p> : <>
         <section aria-label="AI 실행 목록" className="flex min-w-0 flex-col gap-3">
@@ -224,11 +219,15 @@ export function TraceDetailPage({ onExpired }: { onExpired: () => void }) {
   const sample = search.get('sample') ?? ''
   const samplePage = search.get('page') ?? ''
   const sampleScope = search.get('scope') ?? ''
+  const sampleFrom = search.get('from') ?? ''
+  const sampleTo = search.get('to') ?? ''
   const sampleQuery = new URLSearchParams()
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sample)) {
     sampleQuery.set('sample', sample)
     if (/^[1-9][0-9]{0,5}$/.test(samplePage)) sampleQuery.set('page', samplePage)
     if (productionScopes.some((scope) => scope === sampleScope)) sampleQuery.set('scope', sampleScope)
+    const start = parseUtcDay(sampleFrom); const end = parseUtcDay(sampleTo)
+    if (Number.isFinite(start) && Number.isFinite(end) && end >= start && end - start < 31 * dayMs) { sampleQuery.set('from', sampleFrom); sampleQuery.set('to', sampleTo) }
   }
   const sampleBack = sampleQuery.size ? `/ops/production-quality?${sampleQuery}` : null
   const back = sampleBack ?? (query ? `${path}?${query}` : path)

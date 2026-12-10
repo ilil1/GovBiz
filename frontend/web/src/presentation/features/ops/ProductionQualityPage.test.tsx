@@ -22,9 +22,12 @@ const programDetail = (sourceCode: string, sourceProgramId: string, title: strin
 })
 const setup = (override?: (path: string, options?: RequestInit) => Response | Promise<Response> | undefined) => {
   const fetch = vi.fn(async (path: string, options?: RequestInit) => {
-    const result = override?.(path, options)
+    const parsed = new URL(path, 'http://localhost')
+    if (parsed.pathname === base) { parsed.searchParams.delete('from'); parsed.searchParams.delete('to') }
+    const legacyPath = parsed.pathname + parsed.search
+    const result = override?.(legacyPath, options)
     if (result) return result
-    if (path === `${base}?page=1`) return json(page)
+    if (legacyPath === `${base}?page=1`) return json(page)
     if (path === `${base}/${id}`) return json(detail)
     if (path === '/api/v1/ops/session') return json(session)
     if (path.includes(detailPath)) return json({}, 404)
@@ -67,6 +70,75 @@ describe('Langfuse 링크 주소', () => {
 })
 
 describe('운영 표본 품질', () => {
+  it('UTC 최근 14일을 기본 조회하고 날짜를 바꾼 뒤 기간 적용을 눌렀을 때만 적용한다', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-10T07:53:51Z'))
+    const fetch = setup(); mount()
+    await screen.findByRole('region', { name: '운영 표본 목록' })
+    expect(fetch).toHaveBeenCalledWith(`${base}?page=1&from=2026-11-27&to=2026-12-10`, expect.anything())
+    expect(screen.getByText('조회 완료 2026. 12. 10. 16:53:51 (한국 시간)')).toBeTruthy()
+    const form = screen.getByRole('form', { name: '운영 표본 조회 기간' })
+    fireEvent.change(within(form).getByLabelText('시작일 (UTC)'), { target: { value: '2026-12-01' } })
+    fireEvent.change(within(form).getByLabelText('종료일 (UTC)'), { target: { value: '2026-12-05' } })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(form).getByRole('button', { name: '기간 적용' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(`${base}?page=1&from=2026-12-01&to=2026-12-05`, expect.anything()))
+  })
+
+  it('역순과 31일을 초과하는 기간은 조회하지 않는다', async () => {
+    const fetch = setup(); mount()
+    await screen.findByRole('region', { name: '운영 표본 목록' })
+    const form = screen.getByRole('form', { name: '운영 표본 조회 기간' })
+    fireEvent.change(within(form).getByLabelText('시작일 (UTC)'), { target: { value: '2026-12-05' } })
+    fireEvent.change(within(form).getByLabelText('종료일 (UTC)'), { target: { value: '2026-12-01' } })
+    fireEvent.click(within(form).getByRole('button', { name: '기간 적용' }))
+    expect(screen.getByRole('alert').textContent).toContain('최대 31일')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    fireEvent.change(within(form).getByLabelText('시작일 (UTC)'), { target: { value: '2026-11-01' } })
+    fireEvent.change(within(form).getByLabelText('종료일 (UTC)'), { target: { value: '2026-12-02' } })
+    fireEvent.click(within(form).getByRole('button', { name: '기간 적용' }))
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('다시 조회하는 동안과 실패했을 때 이전 조회 완료 시각을 표시하지 않는다', async () => {
+    let finish!: (value: Response) => void
+    const pending = new Promise<Response>((resolve) => { finish = resolve })
+    let listCalls = 0
+    setup((path) => path === `${base}?page=1` ? (++listCalls === 1 ? json(page) : pending) : undefined)
+    mount()
+    expect(await screen.findByText(/^조회 완료 /)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '표본 목록 새로고침' }))
+    await screen.findByText('운영 표본을 불러오고 있습니다.')
+    expect(screen.queryByText(/^조회 완료 /)).toBeNull()
+    await act(async () => { finish(json({}, 503)); await pending })
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.queryByText(/^조회 완료 /)).toBeNull()
+  })
+
+  it.each(['', `?sample=${id}`])('기본 기간을 다시 적용하면 URL을 고정하고 표본 목록을 다시 조회한다: %s', async (query) => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-10T07:53:51Z'))
+    const fetch = setup(); mount(vi.fn(), `/ops/production-quality${query}`)
+    await screen.findByRole('region', { name: '운영 표본 목록' })
+    if (query) await screen.findByRole('region', { name: '운영 표본 상세 검토' })
+    fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
+    await waitFor(() => expect(fetch.mock.calls.filter(([path]) => path.startsWith(`${base}?`))).toHaveLength(2))
+    const params = new URLSearchParams(screen.getByLabelText('현재 표본 경로').textContent!)
+    expect(params.get('from')).toBe('2026-11-27')
+    expect(params.get('to')).toBe('2026-12-10')
+    expect(params.has('sample')).toBe(false)
+  })
+
+  it('기능 선택과 페이지 이동에 적용한 기간을 유지한다', async () => {
+    const scope = 'support-program-search'
+    const fetch = setup((path) => path === `${base}?page=1&scope=${scope}` ? json({ ...page, scope, results: [], next: true })
+      : path === `${base}?page=2&scope=${scope}` ? json({ ...page, scope, page: 2, results: [] }) : undefined)
+    mount(vi.fn(), '/ops/production-quality?from=2026-11-27&to=2026-12-10')
+    await screen.findByRole('region', { name: '운영 표본 목록' })
+    fireEvent.change(screen.getByLabelText('검토할 기능'), { target: { value: scope } })
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(`${base}?page=1&scope=${scope}&from=2026-11-27&to=2026-12-10`, expect.anything()))
+    fireEvent.click(await screen.findByRole('button', { name: '다음' }))
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(`${base}?page=2&scope=${scope}&from=2026-11-27&to=2026-12-10`, expect.anything()))
+  })
+
   it('구조 검사에서 확인할 문제가 없으면 목록과 상세에 완료 상태를 표시하지 않는다', async () => {
     setup(); mount()
     const list = await screen.findByRole('region', { name: '운영 표본 목록' })
@@ -181,7 +253,7 @@ describe('운영 표본 품질', () => {
     const daily = screen.getByRole('button', { name: '일별 표본 검토 결과 도움말' })
     expect(scope.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(scope)
-    const explanation = screen.getByText('접수 상태는 Ops 서버 기준이며 서비스의 표본 수집 설정은 별도입니다. 현재 보존 중인 기록만 집계합니다. 수집에서 제외되거나 저장에 실패한 요청은 포함하지 않으므로 전체 요청 대비 수집률은 계산하지 않습니다. 이 화면의 조회·검토·후보 저장은 모델을 호출하지 않습니다.')
+    const explanation = screen.getByText(/조회 기간은 UTC 저장일 기준입니다/)
     const popup = explanation.closest('[id]')!
     expect(popup.parentElement).toBe(document.body)
     expect(scope.getAttribute('aria-expanded')).toBe('true')
@@ -216,7 +288,7 @@ describe('운영 표본 품질', () => {
     expect(within(days).getAllByText('미검토')).toHaveLength(3)
     expect(days.textContent).not.toContain('0%')
     expect(fetch).toHaveBeenCalledTimes(1)
-    expect(fetch).toHaveBeenCalledWith(`${base}?page=1`, expect.objectContaining({ cache: 'no-store', credentials: 'same-origin' }))
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining(`${base}?page=1&from=`), expect.objectContaining({ cache: 'no-store', credentials: 'same-origin' }))
     expect(fetch.mock.calls.some(([, options]) => options?.method)).toBe(false)
   })
 
@@ -246,7 +318,10 @@ describe('운영 표본 품질', () => {
     const link = screen.getByRole('link', { name: 'AI 실행 추적 확인 ↗' })
     const target = new URL(link.getAttribute('href')!, 'https://govbiz.test')
     expect(target.pathname).toBe(`/ops/traces/${traceId}`)
-    expect(Object.fromEntries(target.searchParams)).toEqual({ sample: id, page: '1' })
+    expect(target.searchParams.get('sample')).toBe(id)
+    expect(target.searchParams.get('page')).toBe('1')
+    expect(target.searchParams.get('from')).toBe((screen.getByLabelText('시작일 (UTC)') as HTMLInputElement).value)
+    expect(target.searchParams.get('to')).toBe((screen.getByLabelText('종료일 (UTC)') as HTMLInputElement).value)
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
     expect(screen.getByLabelText('검토 근거 · 필수')).toHaveProperty('value', '검토 중인 내용')
@@ -479,7 +554,7 @@ describe('운영 표본 품질', () => {
     setup((path) => path === `${base}/${id}` ? json({}, status) : undefined)
     const expired = vi.fn(); mount(expired, `/ops/production-quality?sample=${id}`)
     await waitFor(() => expect(expired).toHaveBeenCalledOnce())
-    expect(screen.queryByRole('form')).toBeNull()
+    expect(screen.queryByRole('form', { name: '운영 표본 사람 검토' })).toBeNull()
   })
 
   it('저장 전 계정이 바뀌면 다른 계정으로 검토를 기록하지 않는다', async () => {
@@ -498,7 +573,11 @@ describe('운영 표본 품질', () => {
     const filter = within(scopeSection).getByLabelText('검토할 기능')
     expect(filter).toHaveProperty('disabled', false)
     fireEvent.change(filter, { target: { value: 'support-program-search' } })
-    expect(screen.getByLabelText('현재 표본 경로').textContent).toBe('?page=1&scope=support-program-search')
+    const params = new URLSearchParams(screen.getByLabelText('현재 표본 경로').textContent!)
+    expect(params.get('page')).toBe('1')
+    expect(params.get('scope')).toBe('support-program-search')
+    expect(params.get('from')).toBe((screen.getByLabelText('시작일 (UTC)') as HTMLInputElement).value)
+    expect(params.get('to')).toBe((screen.getByLabelText('종료일 (UTC)') as HTMLInputElement).value)
   })
 
   it('다음 페이지는 해당 페이지 번호로 읽고 이전 표본 선택을 지운다', async () => {
@@ -506,7 +585,7 @@ describe('운영 표본 품질', () => {
     mount(); await select(); fireEvent.click(screen.getByRole('button', { name: '다음' }))
     await screen.findByText('2페이지')
     expect(screen.queryByRole('region', { name: '운영 표본 상세 검토' })).toBeNull()
-    expect(fetch).toHaveBeenCalledWith(`${base}?page=2`, expect.anything())
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining(`${base}?page=2&from=`), expect.anything())
   })
 
   it('판단 보류인 사람 검토는 참조 답변이 있어도 회귀 후보로 저장하지 못한다', async () => {
@@ -651,15 +730,15 @@ describe('기능별 운영 표본 품질', () => {
     fireEvent.change(screen.getByLabelText('검토할 기능'), { target: { value: scope } })
     await screen.findByRole('heading', { name: '저장·검토 범위 · 공고 검색' })
     expect(screen.queryByRole('region', { name: '운영 표본 상세 검토' })).toBeNull()
-    expect(screen.getByLabelText('현재 표본 경로').textContent).toBe(`?page=1&scope=${scope}`)
+    expect(new URLSearchParams(screen.getByLabelText('현재 표본 경로').textContent!).get('scope')).toBe(scope)
     fireEvent.click(await screen.findByRole('button', { name: 'bizinfo:NOTICE-1 표본 검토' }))
     await screen.findByText(value.material.output)
-    expect(screen.getByLabelText('현재 표본 경로').textContent).toBe(`?page=1&scope=${scope}&sample=${id}`)
+    expect(new URLSearchParams(screen.getByLabelText('현재 표본 경로').textContent!).get('sample')).toBe(id)
     fireEvent.click(screen.getByRole('button', { name: '다음' }))
     await screen.findByText('2페이지')
-    expect(screen.getByLabelText('현재 표본 경로').textContent).toBe(`?page=2&scope=${scope}`)
+    expect(new URLSearchParams(screen.getByLabelText('현재 표본 경로').textContent!).get('page')).toBe('2')
     expect(screen.queryByRole('region', { name: '운영 표본 상세 검토' })).toBeNull()
-    expect(fetch).toHaveBeenCalledWith(`${base}?page=2&scope=${scope}`, expect.anything())
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining(`${base}?page=2&scope=${scope}&from=`), expect.anything())
   })
 
   it('전체 기능은 서로 다른 표본을 함께 표시하고 신규 결과없음을 오류로 표시하지 않는다', async () => {

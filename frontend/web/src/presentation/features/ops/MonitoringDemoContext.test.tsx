@@ -105,13 +105,19 @@ describe('실사용 화면의 예시 모드', () => {
     expect(singleDay.days[0]).toEqual(daily.days[3])
 
     type Row = { feature: string; total: number; success: number; accepted: number; clientErrors: number; serverErrors: number; other: number; latencySamples: number }
+    const expectedFeatures = ['AI_SEARCH', 'EVIDENCE_QUESTION', 'SEARCH_CONVERSATION', 'ASSISTANT', 'GOV_AGENT', 'APPLICATION_DISCOVERY', 'APPLICATION_SECTION', 'APPLICATION_DOCUMENT', 'COMBINATION_REVIEW']
+    expect((summary.features as Row[]).map((row) => row.feature).sort()).toEqual(expectedFeatures.toSorted())
     const counts = daily.days.map((day: { features: Row[] }) => day.features.reduce((sum, row) => sum + row.total, 0))
     const errors = daily.days.map((day: { features: Row[] }) => day.features.reduce((sum, row) => sum + row.serverErrors, 0))
     expect((summary.features as Row[]).find((row) => row.feature === 'GOV_AGENT')?.success).toBeGreaterThan(0)
     expect(new Set(counts).size).toBeGreaterThan(2)
     expect(new Set(errors).size).toBeGreaterThan(1)
     for (const day of daily.days as { features: Row[] }[]) {
+      expect(day.features.map((row) => row.feature).sort()).toEqual(expectedFeatures.toSorted())
       expect(day.features.find((row) => row.feature === 'GOV_AGENT')?.success).toBeGreaterThan(0)
+      for (const feature of ['APPLICATION_DISCOVERY', 'APPLICATION_DOCUMENT', 'COMBINATION_REVIEW']) {
+        expect(day.features.find((row) => row.feature === feature)?.accepted).toBeGreaterThan(0)
+      }
       for (const row of day.features) {
         expect(row.total).toBe(row.success + row.accepted + row.clientErrors + row.serverErrors + row.other)
         expect(row.serverErrors).toBeLessThanOrEqual(row.total)
@@ -154,7 +160,20 @@ describe('실사용 화면의 예시 모드', () => {
     const result = await exampleCostUseCases.getSummary.execute('2026-11-01', '2026-11-02')
     expect(result.from).toBe('2026-11-01')
     expect(result.totals.calls).toBeGreaterThan(0)
-    expect(result.topAccounts).toEqual([])
+    expect(result.byFeature.length).toBeGreaterThan(1)
+    expect(result.byModel.length).toBeGreaterThan(1)
+    expect(result.topAccounts.length).toBeGreaterThan(1)
+    expect(result.comparison?.days).toHaveLength(2)
+    for (const groups of [result.byFeature, result.byModel, result.topAccounts]) {
+      expect(groups.reduce((sum, group) => sum + group.totals.calls, 0)).toBe(result.totals.calls)
+      expect(groups.reduce((sum, group) => sum + Math.round(Number(group.totals.estimatedUsd) * 1_000_000), 0)).toBe(Math.round(Number(result.totals.estimatedUsd) * 1_000_000))
+    }
+    expect(result.comparison?.days.reduce((sum, day) => sum + day.totals.calls, 0)).toBe(result.totals.calls)
+    expect(result.comparison?.days.reduce((sum, day) => sum + Math.round(Number(day.totals.estimatedUsd) * 1_000_000), 0)).toBe(Math.round(Number(result.totals.estimatedUsd) * 1_000_000))
+    expect(result.comparison?.days.reduce((sum, day) => sum + Math.round(Number(day.actualUsd) * 1_000_000), 0)).toBe(Math.round(Number(result.actualUsd) * 1_000_000))
+    const overlapping = await exampleCostUseCases.getSummary.execute('2026-11-02', '2026-11-03')
+    expect(result.comparison?.days[1]).toEqual(overlapping.comparison?.days[0])
+    expect(result.comparison?.days[0].totals.calls).not.toBe(result.comparison?.days[1].totals.calls)
     await expect(exampleCostUseCases.sync.execute()).rejects.toThrow('read only')
     await expect(exampleCostUseCases.addPrice.execute()).rejects.toThrow('read only')
     expect(fetch).not.toHaveBeenCalled()
@@ -165,7 +184,7 @@ describe('실사용 화면의 예시 모드', () => {
     vi.stubGlobal('fetch', fetch)
     render(<Provider store={createAppStore()}><MemoryRouter><MonitoringDemoProvider enabled><AdminAiCostsPage /></MonitoringDemoProvider></MemoryRouter></Provider>)
     expect(await screen.findByText(/예시 데이터 · 아래 사용량과 비용/)).toBeTruthy()
-    expect(await screen.findByText(/example-model/)).toBeTruthy()
+    expect((await screen.findAllByText(/example-model/)).length).toBeGreaterThan(1)
     expect(screen.queryByRole('button', { name: '사용량·비용 가져오기' })).toBeNull()
     expect(screen.queryByRole('button', { name: /가격 추가/ })).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
@@ -183,6 +202,10 @@ describe('실사용 화면의 예시 모드', () => {
     expect(costs.closest('details')).toBeNull()
     expect(await within(costs).findByRole('region', { name: '앱 사용량 요약' })).toBeTruthy()
     expect(within(costs).getByRole('region', { name: '기능별' })).toBeTruthy()
+    expect(within(costs).getByRole('region', { name: '모델별' })).toBeTruthy()
+    expect(within(costs).getByRole('region', { name: '날짜별' })).toBeTruthy()
+    const account = within(costs).getByText('minji@example.invalid')
+    expect(account.closest('a')).toBeNull()
     expect(screen.queryByText(/예시 데이터 · 아래 사용량과 비용/)).toBeNull()
     const help = within(costs).getByRole('button', { name: '비용 계산 기준 도움말' })
     expect(help.getAttribute('aria-expanded')).toBe('false')
@@ -207,11 +230,14 @@ describe('실사용 화면의 예시 모드', () => {
     expect(title.closest('details')?.open).toBe(true)
     const application = await screen.findByRole('region', { name: '앱 사용량 요약' })
     const comparison = await screen.findByRole('region', { name: '비용 요약' })
+    const from = (screen.getByLabelText('시작일 (UTC)') as HTMLInputElement).value
+    const to = (screen.getByLabelText('종료일 (UTC)') as HTMLInputElement).value
+    const sample = await exampleCostUseCases.getSummary.execute(from, to)
     expect(application.compareDocumentPosition(comparison) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(within(application).getByText('앱 기록 추정 비용')).toBeTruthy()
-    expect(within(application).getByText('$0.184000')).toBeTruthy()
+    expect(within(application).getByText(`$${sample.totals.estimatedUsd}`)).toBeTruthy()
     expect(within(comparison).getByText('실제 비용(OpenAI)')).toBeTruthy()
-    expect(within(comparison).getByText('$0.193000')).toBeTruthy()
+    expect(within(comparison).getByText(`$${sample.actualUsd}`)).toBeTruthy()
     expect(screen.queryByText(/최종 청구액이 아닐 수 있습니다/)).toBeNull()
     expect(screen.queryByText(/진행 중인 UTC 날짜를 포함해요/)).toBeNull()
     expect(screen.queryByText(/^\d{4}-\d{2}-\d{2} ~ \d{4}-\d{2}-\d{2} · UTC$/)).toBeNull()
@@ -236,7 +262,7 @@ describe('실사용 화면의 예시 모드', () => {
     const comparison = await screen.findByRole('region', { name: '비용 요약' })
     expect(within(comparison).getAllByText('미확인')).toHaveLength(4)
     expect(within(comparison).queryByText('$0.000000')).toBeNull()
-    expect(within(screen.getByRole('region', { name: '앱 사용량 요약' })).getByText('$0.184000')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: '앱 사용량 요약' })).getByText(`$${sample.totals.estimatedUsd}`)).toBeTruthy()
     expect(fetch).not.toHaveBeenCalled()
   })
 
