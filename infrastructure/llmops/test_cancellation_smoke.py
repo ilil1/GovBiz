@@ -402,10 +402,12 @@ def test_process_exits_after_proc_stat_open(monkeypatch, tmp_path):
 
 def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server):
     import httpx2
+    import openai
 
     evaluation_dir = HERE.parents[1] / "pipelines/evals/support_program_evidence/datasets"
     from support_program_evidence.evaluators import evaluate
     from support_program_evidence.integrations.budget_client import BudgetClient
+    from support_program_evidence.integrations.faithfulness import evaluate_faithfulness
 
     runner = load_runner()
     state, base = server
@@ -414,6 +416,7 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
     monkeypatch.setattr(runner, "PROBE", base)
     # install_http_double의 국소 교체를 반드시 원복한다.
     monkeypatch.setattr(httpx2, "AsyncClient", httpx2.AsyncClient)
+    monkeypatch.setattr(openai, "OpenAI", openai.OpenAI)
     monkeypatch.setattr(BudgetClient, "authorize", BudgetClient.authorize)
     monkeypatch.setattr(BudgetClient, "settle", BudgetClient.settle)
     monkeypatch.setenv("OPENAI_API_KEY", "offline-model-double-key")
@@ -452,26 +455,35 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
         async with httpx2.AsyncClient() as client:
             with pytest.raises(RuntimeError, match="non-allowlisted"):
                 await client.get("https://example.com/")
+        return capture
 
-    asyncio.run(run())
+    capture = asyncio.run(run())
+    evaluate_faithfulness(prepared[:1], capture, tmp_path / "capture", budget, "gpt-6-luna")
+    assert capture["faithfulnessCompleted"] is True
+    assert capture["cases"][0]["semanticFaithfulness"] == 1.0
+    with openai.OpenAI(api_key="offline") as client, pytest.raises(RuntimeError, match="non-allowlisted"):
+        client._client.get("https://example.com/")
     budget.close()
     assert [action for action, _ in budget_actions] == [
-        "claim",
-        "authorize",
-        "settle",
-        "close",
+        "claim", "authorize", "settle", "authorize", "settle",
+        "authorize", "settle", "authorize", "settle", "close",
     ]
-    assert budget_actions[1][1]["sequence"] == 0
-    assert budget_actions[1][1]["operation_id"] == f"answer:{prepared[0][0]['id']}"
-    assert budget_actions[2][1]["operation_id"] == budget_actions[1][1]["operation_id"]
-    assert budget_actions[2][1]["usage"] == probe.USAGE
+    case_id = prepared[0][0]["id"]
+    expected_operations = [f"answer:{case_id}"] + [
+        f"faithfulness:{case_id}:{stage}" for stage in ("truths", "claims", "verdicts")
+    ]
+    for sequence, operation in enumerate(expected_operations):
+        authorization, settlement = budget_actions[1 + sequence * 2:3 + sequence * 2]
+        assert authorization[1]["sequence"] == sequence
+        assert authorization[1]["operation_id"] == operation
+        assert settlement[1]["operation_id"] == operation
+        assert settlement[1]["usage"] == probe.USAGE
     assert [event["stage"] for event in state.snapshot(run_id)["events"]] == [
         "claim",
-        "before_authorize_0",
-        "authorize",
-        "model_sent",
-        "settle",
-        "after_settle_0",
+        *[stage for sequence in range(4) for stage in (
+            f"before_authorize_{sequence}", "authorize", "model_sent", "settle",
+            f"after_settle_{sequence}",
+        )],
         "close",
     ]
 

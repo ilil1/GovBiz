@@ -95,6 +95,39 @@ def install_http_double(run_id):
             super().__init__(*args, **kwargs)
 
     httpx2.AsyncClient = OfflineAsyncClient
+
+    # 답변 생성은 비동기 SDK를 사용하지만 DeepEval 판정은 동기 SDK를 사용한다.
+    # 두 경로 모두 네트워크 허용 대상을 한정하고 실제 예산 승인 후 probe에 보낸다.
+    import openai
+
+    class OfflineSyncTransport(httpx2.BaseTransport):
+        def __init__(self):
+            self.local = httpx2.HTTPTransport(retries=0)
+
+        def handle_request(self, request):
+            if request.method == "POST" and str(request.url) == "https://api.openai.com/v1/responses/input_tokens":
+                return httpx2.Response(
+                    200, json={"object": "response.input_tokens", "input_tokens": 100}
+                )
+            if request.method != "POST" or str(request.url) != "https://api.openai.com/v1/responses":
+                raise RuntimeError("Test transport refused a non-allowlisted model URL")
+            forwarded = httpx2.Request(
+                "POST", f"{PROBE}/model/{run_id}", content=request.content,
+                headers={"Content-Type": "application/json"}, extensions=request.extensions,
+            )
+            return self.local.handle_request(forwarded)
+
+        def close(self):
+            self.local.close()
+
+    original_openai = openai.OpenAI
+
+    class OfflineOpenAI(original_openai):
+        def __init__(self, *args, **kwargs):
+            kwargs["http_client"] = httpx2.Client(transport=OfflineSyncTransport(), trust_env=False)
+            super().__init__(*args, **kwargs)
+
+    openai.OpenAI = OfflineOpenAI
     original_authorize = BudgetClient.authorize
     original_settle = BudgetClient.settle
 

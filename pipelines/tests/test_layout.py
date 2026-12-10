@@ -34,7 +34,15 @@ if module == "reporting":
         evidence / "target-coverage-fixture.json",
         evidence / "runs/target-coverage-20260907-v1/capture.json",
     )
-    assert result["frame"].shape == (6, 9)
+    frame = result["frame"]
+    assert len(frame) == 6
+    assert set(frame.columns) == {
+        "case_id", "outcome", "status_match", "citation_recall", "semantic_faithfulness",
+        "failed", "missing", "elapsed_ms", "input_tokens", "output_tokens",
+    }
+    # Historical captures have no AI judge verdict; they must remain unmeasured.
+    assert frame["semantic_faithfulness"].isna().all()
+    assert result["summary"]["semanticFaithfulness"] is None
     assert result["summary"]["completed"] is True
 assert not any(name.split(".", 1)[0] in {"prefect", "pipelines", "app", "apps"} for name in sys.modules)
 '''

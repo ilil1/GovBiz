@@ -85,12 +85,14 @@ class ExecutionSpecTests(TestCase):
     def test_only_correlated_preflight_rejection_confirms_zero_calls(self, create, read):
         from .models import EvaluationBudget
 
-        EvaluationBudget.objects.create(call_limit=12, output_token_limit=24000)
+        EvaluationBudget.objects.create(
+            call_limit=24, input_token_limit=786432, output_token_limit=48000
+        )
         payload = {
             **self.payload,
             "execution_mode": "live",
             "candidate_capture_id": "new-model-response",
-            "live_config": live_config(LEGACY_DATASET_ID),
+            "live_config": live_config(LEGACY_DATASET_ID, faithfulness_enabled=True),
             "confirm_paid_run": True,
             "execution_profile": public_datasets()[0]["execution_profiles"]["live"],
         }

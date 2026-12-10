@@ -70,13 +70,26 @@ def control_request(payload):
         }
 
 
-def model_response(model):
+def model_response(model, request=None):
     # 품질 정답을 흉내 내지 않는다. 생명주기 검증용으로 유효한 계약/사용량만 반환한다.
     answer = {
         "answer": "테스트 자료만으로는 확인할 수 없습니다.",
         "answerStatus": "INSUFFICIENT_EVIDENCE",
         "citationChunkIndexes": [],
     }
+    request = request or {}
+    if request.get("text", {}).get("format", {}).get("type") == "json_object":
+        prompt = request.get("input")
+        if not isinstance(prompt, str):
+            raise ValueError("Invalid offline judge prompt")
+        if "'verdicts' key" in prompt:
+            answer = {"verdicts": [{"verdict": "yes", "reason": "테스트 판정"}]}
+        elif '"claims" key' in prompt:
+            answer = {"claims": ["테스트 주장"]}
+        elif '"truths" key' in prompt:
+            answer = {"truths": ["테스트 근거"]}
+        else:
+            raise ValueError("Unknown offline judge stage")
     return {
         "id": "resp_offline_" + uuid4().hex,
         "object": "response",
@@ -260,7 +273,7 @@ def handler(probe):
                 probe.gate(run_id, "model_sent")
                 with probe.lock:
                     lost = probe.runs[run_id]["config"].get("fault") == "model_lost"
-                return (None, b"") if lost else (200, model_response(data["model"]))
+                return (None, b"") if lost else (200, model_response(data["model"], data))
             if len(parts) == 2 and parts[0] == "embedding":
                 run_id = str(UUID(parts[1]))
                 response = embedding_response(data)

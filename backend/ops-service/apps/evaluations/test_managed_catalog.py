@@ -281,7 +281,7 @@ class ManagedCatalogTests(TestCase):
             original, created = create_schedule(self.user, **payload)
             self.assertTrue(created)
             budget.assert_called_once_with(
-                {"calls": 1, "input_tokens": 32768, "output_tokens": 2000}
+                {"calls": 4, "input_tokens": 131072, "output_tokens": 8000}
             )
             budget.reset_mock()
             self.archive(2)

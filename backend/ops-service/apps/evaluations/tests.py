@@ -606,14 +606,16 @@ class EvaluationTests(TestCase):
     def test_live_requires_exact_consent_and_is_idempotent(self, create):
         from .models import EvaluationBudget
 
-        EvaluationBudget.objects.create(call_limit=12, output_token_limit=24000)
+        EvaluationBudget.objects.create(
+            call_limit=24, input_token_limit=786432, output_token_limit=48000
+        )
         from .catalog import LIVE_CAPTURE_ID, live_config
 
         payload = {
             **self.payload,
             "execution_mode": "live",
             "candidate_capture_id": LIVE_CAPTURE_ID,
-            "live_config": live_config(DATASET_ID),
+            "live_config": live_config(DATASET_ID, faithfulness_enabled=True),
             "execution_profile": public_datasets()[0]["execution_profiles"]["live"],
             "confirm_paid_run": True,
         }
