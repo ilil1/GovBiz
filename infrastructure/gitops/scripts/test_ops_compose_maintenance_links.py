@@ -116,6 +116,35 @@ class SharedSeedDbTests(unittest.TestCase):
         )
         self.assertEqual(links.compare_links(result, copy.deepcopy(result))["records"]["runs"], 2)
 
+    def test_restored_run_comparison_is_checked_without_a_separate_artifact(self):
+        run_id = self.rows["runs"][0]["id"]
+        run_hex = UUID(run_id).hex
+        self.rows["writers"].append({"id": run_hex})
+        files = {r["name"]: r for r in self.rows["artifacts"] if r["run_id"] == run_hex}
+        report = files["evaluation/comparison.json"]
+        self.rows["artifacts"].remove(report)
+        comparison = json.loads(base64.b64decode(report["data"]))
+        manifest_row = files["evaluation/manifest.json"]
+        manifest = json.loads(base64.b64decode(manifest_row["data"]))
+        raw = json.dumps(comparison, sort_keys=True, separators=(",", ":")).encode()
+        manifest.update(
+            report_format="evaluation-run-comparison-v1",
+            comparison_sha256=hashlib.sha256(raw).hexdigest(),
+            artifact_sha256={},
+        )
+        manifest_row.update(payload(manifest))
+
+        def query(sql):
+            if sql == f"SELECT comparison FROM evaluations_evaluationrun WHERE id='{run_hex}';":
+                return json.dumps(comparison)
+            return self.query(sql)
+
+        result = links.capture_links(query, {}, {})
+        self.assertNotIn(run_id, result["missing"]["result_invalid"])
+        self.assertNotIn(run_id, result["missing"]["result_missing"])
+        comparison["extra"] = "changed"
+        self.assertIn(run_id, links.capture_links(query, {}, {})["missing"]["result_invalid"])
+
     def test_missing_or_tampered_db_artifact_never_falls_back_to_volume(self):
         run = next(key for key, rows in self.extra.items() if len(rows) > 2)
         saved = self.extra[run].pop()

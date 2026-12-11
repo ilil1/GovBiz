@@ -1,6 +1,7 @@
 """Ops의 로컬 또는 내부 HTTP 저장소 읽기. 원격 장애 시 로컬 사본으로 대체하지 않는다."""
 
 import hashlib
+import json
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
@@ -13,6 +14,8 @@ from .artifact_files import (
     EVIDENCE_FILES,
     MAX_FILE_BYTES,
     MAX_RECEIPT_BYTES,
+    RUN_COMPARISON_FORMAT,
+    comparison_bytes,
     read_file,
     receipt_name,
     result_name,
@@ -95,9 +98,34 @@ def remote_read(path, *, max_bytes=MAX_FILE_BYTES):
         raise ResultsUnavailable from exc
 
 
+def stored_comparison_bytes(comparison, manifest):
+    """Verify the canonical bytes hashed by the worker, independent of MySQL key order."""
+    if not isinstance(comparison, dict) or not comparison:
+        raise ResultsUnavailable
+    raw = comparison_bytes(comparison)
+    if hashlib.sha256(raw).hexdigest() != manifest.get("comparison_sha256"):
+        raise ResultsUnavailable
+    return raw
+
+
 def read_artifact(run_id, name):
     try:
         qualified_name = result_name(run_id, name)
+        # Existing consumers, including historical quality assessment fingerprints, use bytes.
+        if name == "evaluation/comparison.json":
+            manifest = json.loads(read_db_artifact(run_id, "evaluation/manifest.json") or b"{}")
+            if (
+                isinstance(manifest, dict)
+                and manifest.get("report_format") == RUN_COMPARISON_FORMAT
+            ):
+                from .models import EvaluationRun
+
+                comparison = (
+                    EvaluationRun.objects.values_list("comparison", flat=True)
+                    .filter(pk=run_id)
+                    .first()
+                )
+                return stored_comparison_bytes(comparison, manifest)
         raw = read_db_artifact(run_id, name)
         if raw is not None:
             return raw
@@ -106,7 +134,7 @@ def read_artifact(run_id, name):
         if settings.LLMOPS_ARTIFACT_URL:
             return remote_read("/v1/results/" + qualified_name)
         return read_file(settings.LLMOPS_RESULTS_DIR, qualified_name)
-    except (OSError, ValueError) as exc:
+    except (DatabaseError, OSError, ValueError) as exc:
         raise ResultsUnavailable from exc
 
 

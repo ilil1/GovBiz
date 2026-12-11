@@ -161,7 +161,7 @@ def test_managed_spec_rejects_changed_inputs_or_runner_code(snapshot, change):
                     config={}, candidate_id="manual", reference_id="manual")
 
 
-def test_managed_replay_generates_report_without_database_or_model(snapshot, tmp_path, monkeypatch):
+def test_managed_replay_generates_report_without_database_or_model(snapshot, tmp_path, monkeypatch, comparisons):
     spec = specification(snapshot)
     request_id = str(uuid4())
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
@@ -179,12 +179,12 @@ def test_managed_replay_generates_report_without_database_or_model(snapshot, tmp
     )
     folder = tmp_path / request_id
     assert result["status"] == "completed" and result["model_api_calls"] == 0
-    assert (folder / "evaluation/comparison.json").is_file()
+    assert not (folder / "evaluation/comparison.json").exists()
     assert not (folder / "evaluation/report.html").exists()
-    comparison = json.loads((folder / "evaluation/comparison.json").read_bytes())
+    comparison = comparisons[request_id]
     assert comparison["candidate_execution"]["measurement_kind"] == "admin-entered-answer"
     assert comparison["candidate_execution"]["prompt_sha256"] is None
-    assert (folder / "inputs" / snapshot["catalog"]["fixture"]).read_bytes() == encoded(snapshot["fixture"])
+    assert comparison["fixture_sha256"] == sha256(encoded(snapshot["fixture"])).hexdigest()
     assert comparison["candidate_execution"]["capture_sha256"] == sha256(encoded(snapshot["capture"])).hexdigest()
     with pytest.raises(FileExistsError):
         ops_flow.evaluate_saved_capture.fn(request_id, snapshot["catalog"]["id"], "manual", "manual",
@@ -288,7 +288,9 @@ def test_managed_replay_can_reuse_reviewed_source_and_recover_report(snapshot, t
     # 후처리 재계산은 이미 완료된 응답 바이트를 복사하고 모델 경로를 거치지 않는다.
     with managed_snapshot_context(snapshot):
         _, recovery_config, _ = recovery_inputs.read_recovery_inputs(
-            tmp_path, tmp_path / source_id / "inputs", source_id)
+            tmp_path, tmp_path, source_id,
+            evidence_reader=lambda name: encoded(snapshot["fixture" if name.endswith("fixture.json") else "capture"]),
+        )
     recovery_spec = make_spec(release, dataset_id, "recovery", {}, "manual", "manual",
                              recovery_config=recovery_config)
     recovery_id = str(uuid4())
@@ -299,7 +301,7 @@ def test_managed_replay_can_reuse_reviewed_source_and_recover_report(snapshot, t
     assert (tmp_path / recovery_id / "recovery-fixture.json").read_bytes() == encoded(snapshot["fixture"])
 
 
-def test_stored_response_reassessment_preserves_source_and_never_calls_model(snapshot, tmp_path, monkeypatch):
+def test_stored_response_reassessment_preserves_source_and_never_calls_model(snapshot, tmp_path, monkeypatch, comparisons):
     from govbiz_evaluation_contracts import recovery_inputs
 
     dataset_id = snapshot["catalog"]["id"]
@@ -371,11 +373,11 @@ def test_stored_response_reassessment_preserves_source_and_never_calls_model(sna
             "source_approved_evaluator_version": source_spec["evaluation"]["version"],
             "target_evaluator_version": release["evaluation"]["version"],
         }
-        folder = Path(out)
+        folder = out
         folder.mkdir(parents=True)
         result = {"status": "completed", "model_api_calls": 0, "evaluator_version": release["evaluation"]["version"]}
         ops_flow.write_json(folder / "manifest.json", result)
-        return result
+        return {**result, "comparison": {"completed": True}}
     monkeypatch.setattr(ops_flow, "evaluate_capture", fake_evaluate)
     # A long-lived worker must not evaluate with an unapproved in-memory version.
     monkeypatch.setattr(ops_flow, "EVALUATOR_VERSION", "b" * 64)
@@ -409,7 +411,7 @@ def test_stored_response_reassessment_preserves_source_and_never_calls_model(sna
     result = ops_flow.evaluate_saved_capture.fn(scored, dataset_id, "new-model-response", "manual", "recovery",
         recovery_config=recovery_config, execution_spec=recovery_spec, execution_spec_sha256=digest(recovery_spec))
     assert result["status"] == "completed" and result["model_api_calls"] == 0
-    comparison = json.loads((tmp_path / scored / "evaluation/comparison.json").read_bytes())
+    comparison = comparisons[scored]
     assert comparison["semantic_faithfulness"] == "unmeasured"
     assert comparison["semantic_answer_relevancy"] == "unmeasured"
     assert (tmp_path / scored / "capture/capture.json").read_bytes() == capture_raw
@@ -421,6 +423,7 @@ def test_database_managed_replay_and_recovery_without_run_files(snapshot, tmp_pa
     from hashlib import sha256
 
     records = {}
+    reports = {}
     class Artifacts:
         def __init__(self, run_id, flow_id, spec_hash):
             self.run_id = run_id
@@ -431,6 +434,8 @@ def test_database_managed_replay_and_recovery_without_run_files(snapshot, tmp_pa
             records[self.run_id][name] = raw
         def get(self, run_id, name):
             return records[run_id][name]
+        def put_comparison(self, report):
+            reports[self.run_id] = report
         def finish_journal(self, inventory):
             assert inventory == {name: sha256(raw).hexdigest() for name, raw in records[self.run_id].items()}
 
@@ -438,7 +443,6 @@ def test_database_managed_replay_and_recovery_without_run_files(snapshot, tmp_pa
     dataset_id = snapshot["catalog"]["id"]
     release["datasets"][dataset_id] = release_dataset(snapshot)
     monkeypatch.setattr(recovery_inputs, "read_release", lambda *args: release)
-    monkeypatch.setenv("LLMOPS_ARTIFACT_MODE", "database")
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
     monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=str(uuid4())))
     monkeypatch.setattr(ops_flow, "ArtifactClient", Artifacts)
@@ -451,7 +455,8 @@ def test_database_managed_replay_and_recovery_without_run_files(snapshot, tmp_pa
     result = ops_flow.evaluate_saved_capture.fn(source, dataset_id, "manual", "manual",
         execution_spec=spec, execution_spec_sha256=digest(spec))
     assert result["status"] == "completed"
-    assert json.loads(records[source]["evaluation/comparison.json"])
+    assert reports[source]["evaluation_run_id"] == result["evaluation_run_id"]
+    assert "evaluation/comparison.json" not in records[source]
     with managed_snapshot_context(snapshot):
         _, config, _ = recovery_inputs.read_recovery_inputs(
             tmp_path, tmp_path, source,

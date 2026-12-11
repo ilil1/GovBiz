@@ -5,7 +5,6 @@ from contextlib import ExitStack
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
 from uuid import UUID, uuid4
 
 ROOT = None  # 명시적인 소스 검증에서만 checkout 경로를 지정한다.
@@ -17,7 +16,7 @@ from prefect.cache_policies import NO_CACHE
 from prefect.runtime import flow_run
 from support_program_evidence.evaluators import evaluate
 from support_program_evidence.integrations.budget_client import BudgetClient, BudgetUnavailable
-from support_program_evidence.integrations.artifact_client import ArtifactClient, ArtifactUnavailable
+from support_program_evidence.integrations.artifact_client import ArtifactClient
 from pipelines.flows.support_program_evidence.memory_results import MemoryResults, flush_results
 from support_program_evidence.reports.reporting import EVALUATOR_VERSION, load_results, write_json
 from pipelines.flows.support_program_evidence.capture import evaluate_capture
@@ -29,20 +28,15 @@ from govbiz_evaluation_contracts.execution_spec import (
 )
 from govbiz_evaluation_contracts.catalog import RAG_SCOPE, evaluation_scope
 from govbiz_evaluation_contracts.catalog import managed_snapshot_context
-from govbiz_evaluation_contracts.managed_materials import materialize, encoded, validate_snapshot
+from govbiz_evaluation_contracts.managed_materials import encoded, validate_snapshot
 
 DATASET_ID = LEGACY_DATASET_ID
 
 
-def reviewed_reference(dataset_id, config, here, output_root, artifact_client=None):
-    """요청 접수 때 고정한 기준 응답만 읽는다. 파일 경로는 서버에서 구성한다."""
-    folder = output_root / str(UUID(config["run_id"]))
+def reviewed_reference(dataset_id, config, here, artifact_client):
+    """요청 접수 때 고정한 기준 응답을 Ops에서 읽는다."""
     def read(name):
-        if artifact_client is not None:
-            return artifact_client.get(config["run_id"], name)
-        path = (folder / name).resolve()
-        evaluate.require(path.is_relative_to(folder), "Reference path escapes run directory")
-        return path.read_bytes()
+        return artifact_client.get(config["run_id"], name)
     marker = json.loads(read("request.json"))
     manifest = json.loads(read("evaluation/manifest.json"))
     evaluate.require(marker["request_id"] == config["run_id"] and marker["dataset_id"] == dataset_id,
@@ -56,18 +50,19 @@ def reviewed_reference(dataset_id, config, here, output_root, artifact_client=No
         _, candidate, _ = selection(dataset_id, marker.get("candidate_capture_id", DATASET_ID),
                                      marker.get("reference_capture_id", DATASET_ID))
         path = (here / candidate["path"]).resolve()
-        evaluate.require(path.is_relative_to(here), "Reference path escapes catalog")
+        if not isinstance(here, MemoryResults):
+            evaluate.require(path.is_relative_to(here), "Reference path escapes catalog")
         raw = path.read_bytes()
     evaluate.require(sha256(raw).hexdigest() == config["capture_sha256"], "Reference capture changed")
     return raw
 
 
-def prepare_recovery(output, dataset_id, candidate_id, reference_id, reference_config, config, *, evidence_root=None, artifact_client=None):
+def prepare_recovery(output, dataset_id, candidate_id, reference_id, reference_config, config, *, evidence_root=None, artifact_client):
     """완료 응답의 고정 바이트만 복사한다. 모델 실행 경로를 호출하지 않는다."""
     here = evidence_root or packaged_evidence_root(ROOT)
     marker, expected, inputs = read_recovery_inputs(
         output.parent, here, config["source_run_id"],
-        artifact_reader=(lambda name: artifact_client.get(config["source_run_id"], name)) if artifact_client else None,
+        artifact_reader=lambda name: artifact_client.get(config["source_run_id"], name),
         evidence_reader=(lambda name: (here / name).read_bytes()) if hasattr(here, "files") else None,
         reassessment=config.get("reassessment_kind") == "stored-response-reassessment",
     )
@@ -88,7 +83,7 @@ def prepare_recovery(output, dataset_id, candidate_id, reference_id, reference_c
 
 def prepare_judge_recovery(output, dataset_id, candidate_id, reference_id, reference_config, config, here, artifact_client, judge_config):
     """원본 답변과 승인된 증거를 재검증해 판정 전용 실행의 입력을 고정한다."""
-    evaluate.require(artifact_client is not None and config.get("kind") == "saved-answer-judgement",
+    evaluate.require(config.get("kind") == "saved-answer-judgement",
                      "Saved answer evidence is unavailable")
     source_id = str(UUID(config["source_run_id"]))
 
@@ -192,15 +187,13 @@ def _evaluate_saved_capture(
     reference_config: dict | None = None,
     recovery_config: dict | None = None,
     execution_spec: dict | None = None, execution_spec_sha256: str | None = None,
-    *, artifact_client=None, journal_root=None,
+    *, artifact_client, journal_root,
 ) -> dict:
     request_id = str(UUID(request_id))
     config = live_config or {}
     reference_config = reference_config or {}
     here = packaged_evidence_root(ROOT)
-    output_root = journal_root or Path(os.environ.get("LLMOPS_RESULTS_DIR", Path.cwd() / "work/llmops-ops")).resolve()
-    output = output_root / request_id
-    # UUID 디렉터리의 배타 생성은 실패 기록도 보존하며 수동 재실행의 중복 호출을 차단한다.
+    output = journal_root / request_id
     output.mkdir(parents=True, exist_ok=False)
     marker = {
         "request_id": request_id, "dataset_id": dataset_id,
@@ -214,8 +207,7 @@ def _evaluate_saved_capture(
     if execution_spec:
         marker.update(execution_spec=execution_spec, execution_spec_sha256=execution_spec_sha256)
     write_json(output / "request.json", marker)
-    if artifact_client is not None:
-        artifact_client.put("request.json", (output / "request.json").read_bytes())
+    artifact_client.put("request.json", (output / "request.json").read_bytes())
     with ExitStack() as stack:
         try:
             snapshot = execution_spec.get("dataset", {}).get("managed_snapshot") if execution_spec else None
@@ -238,13 +230,10 @@ def _evaluate_saved_capture(
                 elif execution_mode == "live" or execution_spec_sha256 or evaluation_scope(dataset_id) == RAG_SCOPE:
                     raise ExecutionSpecMismatch("Live execution requires a pinned specification")
                 if snapshot is not None:
-                    if artifact_client is not None:
-                        validate_snapshot(snapshot)
-                        here = output / "inputs"
-                        for field in ("fixture", "capture"):
-                            (here / "managed" / snapshot["catalog"]["id"] / f"{field}.json").write_bytes(encoded(snapshot[field]))
-                    else:
-                        here = materialize(snapshot, output / "inputs")
+                    validate_snapshot(snapshot)
+                    here = output / "inputs"
+                    for field in ("fixture", "capture"):
+                        (here / "managed" / snapshot["catalog"]["id"] / f"{field}.json").write_bytes(encoded(snapshot[field]))
                 if execution_mode == "judge":
                     evaluate.require(bool(config) and bool(recovery_config) and execution_spec is not None,
                                      "Judgment recovery requires an approved specification")
@@ -284,7 +273,7 @@ def _evaluate_saved_capture(
                     capture_path = output / "capture/capture.json" if execution_mode == "live" else here / candidate["path"]
                     if reference_config:
                         reference_path = output / "reference-capture.json"
-                        reference_path.write_bytes(reviewed_reference(dataset_id, reference_config, here, output_root, artifact_client))
+                        reference_path.write_bytes(reviewed_reference(dataset_id, reference_config, here, artifact_client))
                     else:
                         reference_path = here / reference["path"]
                 if execution_spec:
@@ -324,8 +313,7 @@ def _evaluate_saved_capture(
                                      == execution_spec["generation"]["prompt_sha256"], "Loaded prompt differs")
                 return dataset, fixture_path, capture_path, reference_path, prepared, fixture_hash, instructions
 
-            validate = validate_evaluation_inputs.fn if artifact_client is not None else validate_evaluation_inputs
-            dataset, fixture_path, capture_path, reference_path, prepared, fixture_hash, instructions = validate()
+            dataset, fixture_path, capture_path, reference_path, prepared, fixture_hash, instructions = validate_evaluation_inputs.fn()
         except (ValueError, OSError, KeyError, TypeError, BudgetUnavailable) as error:
             code = "EXECUTION_SPEC_REQUIRED" if execution_mode == "live" and not execution_spec else "EXECUTION_SPEC_MISMATCH"
             # 이 기록은 execute() 이전에만 쓴다. 전송 후 실패나 응답 유실을 0회로 추정하지 않는다.
@@ -338,12 +326,11 @@ def _evaluate_saved_capture(
             @task(name="claim-evaluation-budget", retries=0, cache_policy=NO_CACHE, persist_result=False)
             def claim_evaluation_budget():
                 budget = BudgetClient(request_id, str(flow_run.id), execution_spec_sha256)
-                if artifact_client is not None:
-                    budget.artifacts = artifact_client
+                budget.artifacts = artifact_client
                 budget.claim()
                 return budget
 
-            budget = claim_evaluation_budget.fn() if artifact_client is not None else claim_evaluation_budget()
+            budget = claim_evaluation_budget.fn()
 
             @task(name="generate-evaluation-responses", retries=0, cache_policy=NO_CACHE, persist_result=False)
             def generate_evaluation_responses():
@@ -375,7 +362,7 @@ def _evaluate_saved_capture(
                     # 모델 전송이 끝난 뒤에만 미전송 몫을 반환한다. 미확인 전송은 예약을 유지한다.
                     budget.close()
 
-            (generate_evaluation_responses.fn if artifact_client is not None else generate_evaluation_responses)()
+            generate_evaluation_responses.fn()
         reassessment = None
         if recovery_config and recovery_config.get("reassessment_kind") == "stored-response-reassessment":
             reassessment = {
@@ -395,9 +382,7 @@ def _evaluate_saved_capture(
         elif execution_mode == "recovery" and recovery_config.get("judge_resume"):
             judge_resume = recovery_config["judge_resume"]
         inputs = (fixture_path, capture_path, reference_path, output / "evaluation")
-        if artifact_client is None:
-            inputs = tuple(str(path) for path in inputs)
-        run_capture = getattr(evaluate_capture, "fn", evaluate_capture) if artifact_client is not None else evaluate_capture
+        run_capture = getattr(evaluate_capture, "fn", evaluate_capture)
         result = run_capture(*inputs, case_ids=dataset["case_ids"],
                                   **({"execution_spec_sha256": execution_spec_sha256} if execution_spec else {}),
                                   **({"reassessment": reassessment} if reassessment else {}),
@@ -412,6 +397,14 @@ def _evaluate_saved_capture(
             manifest["reassessment"] = provenance
             write_json(manifest_path, manifest)
             result["reassessment"] = provenance
+        comparison = result.pop("comparison")
+        try:
+            artifact_client.put_comparison(comparison)
+        except Exception:
+            # A failed delivery must not leave a completed manifest in the journal.
+            result.update(status="failed", stage="comparison")
+            write_json(output / "evaluation/manifest.json", result)
+            raise
         return result
 
 
@@ -427,11 +420,6 @@ def evaluate_saved_capture(
     request_id = str(UUID(request_id))
     args = (request_id, dataset_id, candidate_capture_id, reference_capture_id, execution_mode,
             live_config, reference_config, recovery_config, execution_spec, execution_spec_sha256)
-    mode = os.environ.get("LLMOPS_ARTIFACT_MODE", "database")
-    if mode == "filesystem":
-        return _evaluate_saved_capture(*args)
-    if mode != "database":
-        raise ArtifactUnavailable("Invalid evaluation artifact mode")
     memory = MemoryResults()
     output = memory / request_id
     client = ArtifactClient(request_id, str(flow_run.id), execution_spec_sha256)

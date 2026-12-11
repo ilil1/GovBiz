@@ -37,7 +37,3 @@ services:
   ops-service:
     environment:
       CORE_API_URL: http://auth-core:8080
-  evaluation-runner:
-    environment:
-      # 이 격리 CI fixture는 이전 파일 기반 복구와 이력을 검증한다.
-      LLMOPS_ARTIFACT_MODE: filesystem

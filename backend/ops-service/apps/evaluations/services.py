@@ -11,7 +11,13 @@ from django.utils.dateparse import parse_datetime
 
 from . import prefect_client
 from .admission import lock_admission, require_open
-from .artifact_store import ResultsUnavailable, read_artifact, read_evidence
+from .artifact_files import RUN_COMPARISON_FORMAT
+from .artifact_store import (
+    ResultsUnavailable,
+    read_artifact,
+    read_evidence,
+    stored_comparison_bytes,
+)
 from .baselines import lock_baseline
 from .budget import BudgetUnavailable, close_after_cancellation, reserve
 from .catalog import (
@@ -440,6 +446,42 @@ def read_live_capture(run):
     return capture, sha256(raw).hexdigest()
 
 
+def read_comparison_report(run, manifest, manifest_raw):
+    if manifest.get("report_format") == RUN_COMPARISON_FORMAT:
+        if not run.comparison:
+            # The worker may have published after the synchronizer loaded this run.
+            run.refresh_from_db(fields=["comparison"])
+        comparison = run.comparison
+        stored_comparison_bytes(comparison, manifest)
+        if comparison.get("schema_version") != 2:
+            raise ResultsUnavailable
+        return comparison, None
+
+    raw = read_artifact(run.id, "evaluation/comparison.json")
+    comparison = json.loads(raw)
+    if not isinstance(comparison, dict):
+        raise ResultsUnavailable
+    json_report = manifest.get("report_format") == "comparison-json-v1"
+    if comparison.get("schema_version") == 2 or json_report:
+        if sha256(raw).hexdigest() != manifest["artifact_sha256"]["comparison.json"]:
+            raise ResultsUnavailable
+    if json_report and manifest.get("report") == "comparison.json":
+        return comparison, None
+    if "report_format" in manifest:
+        raise ResultsUnavailable
+
+    # A migration certificate can attest the original HTML after the file is removed.
+    report_hash = manifest["artifact_sha256"]["report.html"]
+    if EvaluationLegacyReportVerification.objects.filter(
+        run_id=run.id, manifest_sha256=sha256(manifest_raw).hexdigest(), report_sha256=report_hash
+    ).exists():
+        return comparison, None
+    report = read_artifact(run.id, "evaluation/report.html")
+    if sha256(report).hexdigest() != report_hash:
+        raise ResultsUnavailable
+    return comparison, report
+
+
 def read_result(run):
     try:
         request = read_request(run)
@@ -449,12 +491,9 @@ def read_result(run):
         dataset = run.execution_spec.get("dataset", dataset)
         manifest_raw = read_artifact(run.id, "evaluation/manifest.json")
         manifest = json.loads(manifest_raw)
-        comparison_raw = read_artifact(run.id, "evaluation/comparison.json")
-        if dataset.get("evaluation_scope") == RAG_SCOPE:
+        if not isinstance(manifest, dict) or dataset.get("evaluation_scope") == RAG_SCOPE:
             raise ResultsUnavailable
-        comparison = json.loads(comparison_raw)
-        if not isinstance(manifest, dict) or not isinstance(comparison, dict):
-            raise ResultsUnavailable
+        comparison, report = read_comparison_report(run, manifest, manifest_raw)
         if (
             run.execution_spec.get("schema_version") == 2
             or "evaluation_scope" in run.execution_spec
@@ -491,28 +530,6 @@ def read_result(run):
             or comparison["current"]["completed"] is not True
         ):
             raise ResultsUnavailable
-        report = None
-        if manifest.get("report_format") == "comparison-json-v1":
-            if (
-                manifest.get("report") != "comparison.json"
-                or sha256(comparison_raw).hexdigest()
-                != manifest["artifact_sha256"]["comparison.json"]
-            ):
-                raise ResultsUnavailable
-        elif "report_format" in manifest:
-            raise ResultsUnavailable
-        else:
-            # Migration attests the old bytes before HTML is removed; bind it to
-            # this exact manifest and its recorded report hash.
-            verified = EvaluationLegacyReportVerification.objects.filter(
-                run_id=run.id,
-                manifest_sha256=sha256(manifest_raw).hexdigest(),
-                report_sha256=manifest["artifact_sha256"]["report.html"],
-            ).exists()
-            if not verified:
-                report = read_artifact(run.id, "evaluation/report.html")
-                if sha256(report).hexdigest() != manifest["artifact_sha256"]["report.html"]:
-                    raise ResultsUnavailable
         if run.execution_mode in {"live", "judge"}:
             capture, capture_hash = read_live_capture(run)
             if (
@@ -643,8 +660,7 @@ def read_result(run):
         verified_comparison = {}
         if comparison.get("schema_version") == 2:
             if (
-                sha256(comparison_raw).hexdigest() != manifest["artifact_sha256"]["comparison.json"]
-                or comparison["reference_run_id"] != manifest["reference_run_id"]
+                comparison["reference_run_id"] != manifest["reference_run_id"]
                 or comparison["fixture_sha256"] != manifest["fixture_sha256"]
                 or comparison["case_ids"] != dataset["case_ids"]
                 or comparison["reference"]["completed"] is not True
@@ -781,9 +797,11 @@ def sync_run(run):
             if status == "COMPLETED":
                 try:
                     evaluation_id, summary, _, comparison = read_result(run)
-                    values.update(
-                        evaluation_run_id=evaluation_id, summary=summary, comparison=comparison
-                    )
+                    values.update(evaluation_run_id=evaluation_id, summary=summary)
+                    # Only older workers need a first copy from a verified artifact.
+                    if comparison and not run.comparison:
+                        observed["comparison"] = {}
+                        values["comparison"] = comparison
                 except ResultsUnavailable:
                     # Prefect만 완료되고 보고서를 읽지 못하면 Ops 완료로 표시하지 않는다.
                     values.update(status="RESULT_ERROR", error_code="RESULTS_UNAVAILABLE")

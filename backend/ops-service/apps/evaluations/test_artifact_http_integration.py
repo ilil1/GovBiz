@@ -75,6 +75,19 @@ class ArtifactClientHttpIntegrationTests(LiveServerTestCase):
             client.put("capture/capture.json", large)
             self.assertEqual(client.get(run.pk, "capture/capture.json"), large)
 
+            comparison = {"schema_version": 2, "cases": [{"case_id": "지원 자격"}]}
+            client.put_comparison(comparison)
+            client.put_comparison(comparison)
+            with self.assertRaises(module.ArtifactUnavailable):
+                client.put_comparison({**comparison, "cases": []})
+
+        run.refresh_from_db()
+        self.assertEqual(run.comparison, comparison)
+        self.assertFalse(
+            EvaluationArtifact.objects.filter(
+                run_id=run.pk, name="evaluation/comparison.json"
+            ).exists()
+        )
         record = EvaluationArtifact.objects.get(run_id=run.pk, name="capture/capture.json")
         self.assertEqual(bytes(record.content), large)
         self.assertEqual(record.version, 3)

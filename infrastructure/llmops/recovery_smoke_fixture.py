@@ -4,6 +4,7 @@
 """
 
 import argparse
+import base64
 from hashlib import sha256
 import json
 import os
@@ -32,17 +33,28 @@ def prepare(source_id, root):
 
     ops_flow.evaluate.execute = forbid_model
     capture.publish = fail_publish
+    # Build a historical file-backed source explicitly, then recover it through the current Ops API.
+    folder = root / source_id
+    here = ops_flow.packaged_evidence_root(ops_flow.ROOT)
+    dataset_id = ops_flow.DATASET_ID
+    dataset, candidate, reference = ops_flow.selection(dataset_id, dataset_id, dataset_id)
     try:
-        ops_flow.evaluate_saved_capture(source_id, ops_flow.DATASET_ID)
+        capture.evaluate_capture(str(here / dataset["fixture"]), str(here / candidate["path"]),
+                                 str(here / reference["path"]), str(folder / "evaluation"),
+                                 case_ids=dataset["case_ids"])
     except RuntimeError as error:
         if str(error) != "SMOKE_PUBLISH_FAILURE":
             raise
     else:
         raise AssertionError("Injected publication failure did not fail the flow")
-    folder = root / source_id
     manifest = json.loads((folder / "evaluation/manifest.json").read_text())
     assert manifest["status"] == "failed" and manifest["stage"] == "publish"
     assert manifest["model_api_calls"] == 0
+    (folder / "request.json").write_text(json.dumps({
+        "request_id": source_id, "prefect_flow_run_id": manifest["prefect_flow_run_id"],
+        "dataset_id": dataset_id, "candidate_capture_id": dataset_id, "reference_capture_id": dataset_id,
+        "execution_mode": "replay", "live_config": {}, "reference_config": {},
+    }))
     (folder / "smoke-source.json").write_text(json.dumps(source_hashes(folder)))
     print(json.dumps({"source_run_id": source_id, "status": "FAILED", "model_api_calls": 0}))
 
@@ -67,6 +79,21 @@ def register(source_id, email):
     print(json.dumps({"source_run_id": source_id, "registered": True}))
 
 
+def export_recovered(run_id):
+    """Only the Ops container has MySQL access. Pass the verified fixture bytes through stdin."""
+    sys.path.insert(0, "/app")
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+    import django
+    django.setup()
+    from apps.evaluations.artifact_store import read_db_artifact
+    from apps.evaluations.models import EvaluationArtifact, EvaluationRun
+    run = EvaluationRun.objects.get(pk=run_id, status="COMPLETED")
+    assert not EvaluationArtifact.objects.filter(run_id=run_id, name__in=["evaluation/comparison.json", "evaluation/report.html"]).exists()
+    files = {name: base64.b64encode(read_db_artifact(run_id, name)).decode("ascii")
+             for name in ("request.json", "evaluation/manifest.json", "recovery-fixture.json", "capture/capture.json")}
+    print(json.dumps({"comparison": run.comparison, "files": files}))
+
+
 def verify(source_id, recovery_id, root):
     from support_program_evidence.reports import reporting
     import httpx
@@ -75,7 +102,10 @@ def verify(source_id, recovery_id, root):
 
     source = root / source_id
     assert source_hashes(source) == json.loads((source / "smoke-source.json").read_text())
-    folder = root / recovery_id
+    from govbiz_evaluation_contracts.execution_spec import digest
+    from pipelines.flows.support_program_evidence.memory_results import MemoryResults
+    exported = json.load(sys.stdin)
+    folder = MemoryResults({name: base64.b64decode(raw, validate=True) for name, raw in exported["files"].items()})
     marker = json.loads((folder / "request.json").read_text())
     assert marker["request_id"] == recovery_id
     assert marker["recovery_config"]["source_run_id"] == source_id
@@ -86,11 +116,9 @@ def verify(source_id, recovery_id, root):
     settings = LangfuseSettings.from_environment()
     expected = {item["id"]: item for item in reporting.score_payloads(result, settings)}
     assert len(expected) == 22 and set(manifest["score_ids"]) == set(expected)
-    assert manifest["report_format"] == "comparison-json-v1" and manifest["report"] == "comparison.json"
-    raw = (folder / "evaluation/comparison.json").read_bytes()
-    assert sha256(raw).hexdigest() == manifest["artifact_sha256"]["comparison.json"]
-    assert json.loads(raw)["evaluation_run_id"] == manifest["evaluation_run_id"]
-    assert not (folder / "evaluation/report.html").exists()
+    assert manifest["report_format"] == "evaluation-run-comparison-v1"
+    assert digest(exported["comparison"]) == manifest["comparison_sha256"]
+    assert exported["comparison"]["evaluation_run_id"] == manifest["evaluation_run_id"]
     with httpx.Client(timeout=10) as transport:
         client = LangfuseAPI(username=settings.public_key, password=settings.secret_key,
                              base_url=settings.base_url, httpx_client=transport, timeout=10)
@@ -109,7 +137,7 @@ def verify(source_id, recovery_id, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["prepare", "register", "verify"])
+    parser.add_argument("action", choices=["prepare", "register", "export-recovered", "verify"])
     parser.add_argument("--source-id", type=UUID, required=True)
     parser.add_argument("--operator-email")
     parser.add_argument("--recovery-id", type=UUID)
@@ -120,6 +148,10 @@ def main():
         if not args.operator_email:
             parser.error("register requires --operator-email for the existing smoke operator")
         register(source_id, args.operator_email)
+    elif args.action == "export-recovered":
+        if not args.recovery_id:
+            parser.error("export-recovered requires a completed recovery ID")
+        export_recovered(str(args.recovery_id))
     elif args.action == "prepare":
         prepare(source_id, root)
     else:

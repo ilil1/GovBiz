@@ -16,11 +16,9 @@ from support_program_evidence.integrations.journal import replay_periodically
 
 def main():
     stop = Event()
-    worker = None
-    if os.environ.get("LLMOPS_ARTIFACT_MODE", "database") == "database":
-        root = Path(os.environ.get("LLMOPS_RESULTS_DIR", Path.cwd() / "work/llmops-ops")).resolve()
-        worker = Thread(target=replay_periodically, args=(stop, root), daemon=True)
-        worker.start()
+    root = Path(os.environ.get("LLMOPS_RESULTS_DIR", Path.cwd() / "work/llmops-ops")).resolve()
+    worker = Thread(target=replay_periodically, args=(stop, root), daemon=True)
+    worker.start()
     try:
         serve_deployments(
             evaluate_saved_capture.to_deployment(name="saved-capture", entrypoint_type=EntrypointType.MODULE_PATH),
@@ -28,8 +26,7 @@ def main():
         )
     finally:
         stop.set()
-        if worker is not None:
-            worker.join(timeout=5)
+        worker.join(timeout=5)
 
 
 if __name__ == "__main__":

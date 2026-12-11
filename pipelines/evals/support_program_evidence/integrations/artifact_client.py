@@ -10,7 +10,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-MAX_ARTIFACT_BYTES = 8 * 1024 * 1024
+from govbiz_evaluation_contracts.artifact_files import MAX_FILE_BYTES, comparison_bytes
 
 
 class ArtifactUnavailable(RuntimeError):
@@ -52,8 +52,8 @@ class ArtifactClient:
         )
         try:
             with self.opener.open(request, timeout=5) as response:
-                data = response.read(MAX_ARTIFACT_BYTES + 1)
-                if response.status != 200 or len(data) > MAX_ARTIFACT_BYTES:
+                data = response.read(MAX_FILE_BYTES + 1)
+                if response.status != 200 or len(data) > MAX_FILE_BYTES:
                     raise ValueError("Unexpected artifact response")
                 return data
         except HTTPError as error:
@@ -79,6 +79,19 @@ class ArtifactClient:
                     time.sleep(0.5)
         raise ArtifactUnavailable("Artifact writer could not be claimed") from last
 
+    def put_comparison(self, comparison):
+        raw = comparison_bytes(comparison)
+        if len(raw) > MAX_FILE_BYTES:
+            raise ArtifactUnavailable("Comparison exceeds the size limit")
+        digest = hashlib.sha256(raw).hexdigest()
+        headers = {"Content-Type": "application/json", "X-Artifact-Sha256": digest}
+        response = self._request("PUT", "comparison", raw, headers)
+        try:
+            if json.loads(response) != {"accepted": True, "sha256": digest}:
+                raise ValueError("Unexpected comparison acknowledgement")
+        except ValueError as error:
+            raise ArtifactUnavailable("Comparison acknowledgement is invalid") from error
+
     def finish_journal(self, inventory):
         raw = json.dumps(inventory, sort_keys=True, separators=(",", ":")).encode()
         try:
@@ -101,7 +114,7 @@ class ArtifactClient:
         return self._request("GET", f"artifact-inputs/{target}/{self._name(name)}", missing_ok=missing_ok)
 
     def put(self, name, raw):
-        if not isinstance(raw, bytes) or len(raw) > MAX_ARTIFACT_BYTES:
+        if not isinstance(raw, bytes) or len(raw) > MAX_FILE_BYTES:
             raise ArtifactUnavailable("Invalid artifact content")
         encoded = self._name(name)
         digest = hashlib.sha256(raw).hexdigest()

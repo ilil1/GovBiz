@@ -41,6 +41,103 @@ class ArtifactDatabaseTests(TestCase):
             **headers,
         )
 
+    def put_comparison(self, raw, **headers):
+        return self.client.put(
+            self.url + "/comparison",
+            raw,
+            content_type="application/json",
+            **{
+                **self.headers,
+                "HTTP_X_ARTIFACT_SHA256": hashlib.sha256(raw).hexdigest(),
+                **headers,
+            },
+        )
+
+    def test_comparison_requires_owner_and_only_writes_the_run_once(self):
+        report = {"score": 1, "answer": "지원사업"}
+        raw = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(self.put_comparison(raw).status_code, 409)
+        self.assertEqual(
+            self.client.post(self.url + "/artifact-writer/claim", **self.headers).status_code, 200
+        )
+        for headers in (
+            {"HTTP_X_ARTIFACT_SHA256": "0" * 64},
+            {"HTTP_X_EVALUATION_WORKER_ID": str(uuid4())},
+            {"HTTP_AUTHORIZATION": "Bearer wrong"},
+        ):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.put_comparison(raw, **headers).status_code, 409)
+        self.assertEqual(self.put_comparison(b"{}").status_code, 409)
+        self.assertEqual(self.put_comparison(b"[]").status_code, 409)
+        self.assertEqual(
+            self.put_comparison(raw).json(),
+            {"accepted": True, "sha256": hashlib.sha256(raw).hexdigest()},
+        )
+        with patch.object(EvaluationRun, "save", side_effect=AssertionError("second write")):
+            self.assertEqual(self.put_comparison(raw).status_code, 200)
+            self.assertEqual(self.put_comparison(b'{"score":0}').status_code, 409)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.comparison, report)
+        self.assertEqual(
+            self.put("evaluation/comparison.json", raw, HTTP_IF_NONE_MATCH="*").status_code, 409
+        )
+        self.assertFalse(EvaluationArtifact.objects.filter(run_id=self.run.pk).exists())
+
+    def test_first_comparison_cannot_replace_a_legacy_result(self):
+        self.assertEqual(
+            self.client.post(self.url + "/artifact-writer/claim", **self.headers).status_code, 200
+        )
+        self.run.status = "COMPLETED"
+        self.run.save(update_fields=["status"])
+        self.assertEqual(self.put_comparison(b'{"new":true}').status_code, 409)
+        self.run.status = "RUNNING"
+        self.run.save(update_fields=["status"])
+        raw = b'{"old":true}'
+        EvaluationArtifact.objects.create(
+            run_id=self.run.pk,
+            name="evaluation/comparison.json",
+            content=raw,
+            sha256=hashlib.sha256(raw).hexdigest(),
+            byte_size=len(raw),
+        )
+        self.assertEqual(self.put_comparison(b'{"new":true}').status_code, 409)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.comparison, {})
+
+    def test_journal_checks_completed_manifest_against_stored_comparison(self):
+        self.assertEqual(
+            self.client.post(self.url + "/artifact-writer/claim", **self.headers).status_code, 200
+        )
+        raw = b'{"score":1}'
+        manifest = {
+            "status": "completed",
+            "report_format": "evaluation-run-comparison-v1",
+            "comparison_sha256": hashlib.sha256(raw).hexdigest(),
+        }
+        inventory = {}
+        for name, content in (
+            ("request.json", b"{}"),
+            ("evaluation/manifest.json", json.dumps(manifest).encode()),
+        ):
+            response = self.put(name, content, HTTP_IF_NONE_MATCH="*")
+            self.assertEqual(response.status_code, 200)
+            inventory[name] = response.json()["sha256"]
+
+        def finish():
+            return self.client.post(
+                self.url + "/artifact-writer/finish",
+                json.dumps(inventory),
+                content_type="application/json",
+                **self.headers,
+            ).status_code
+
+        self.assertEqual(finish(), 409)
+        self.assertEqual(self.put_comparison(raw).status_code, 200)
+        self.assertEqual(finish(), 200)
+        self.assertEqual(self.put_comparison(raw).status_code, 200)
+        EvaluationRun.objects.filter(pk=self.run.pk).update(comparison={"score": 0})
+        self.assertEqual(finish(), 409)
+
     def test_claim_write_idempotence_conflicts_and_terminal_journal(self):
         claim = self.url + "/artifact-writer/claim"
         self.assertEqual(self.client.post(claim, **self.headers).status_code, 200)
@@ -182,3 +279,61 @@ class ArtifactDetailIntegrityTests(ReviewFixture, TestCase):
         self.assertEqual(restored.status_code, 200)
         self.assertEqual(restored.json()["status"], "COMPLETED")
         self.assertEqual(bytes(EvaluationArtifact.objects.get(pk=row.pk).content), original)
+
+    def test_new_comparison_is_available_only_after_verification_without_a_report_file(self):
+        from .artifact_store import read_artifact
+        from .quality import assessment_inputs
+        from .reviews import review_material
+        from .services import sync_run
+        from .views import run_data
+
+        folder = self.root / str(self.run.pk)
+        report_path = folder / "evaluation/comparison.json"
+        comparison = json.loads(report_path.read_bytes())
+        report_path.unlink()
+        (folder / "evaluation/report.html").unlink()
+        canonical = json.dumps(comparison, sort_keys=True, separators=(",", ":")).encode()
+        expected_hash = hashlib.sha256(canonical).hexdigest()
+        self.run.status = "RUNNING"
+        self.run.save(update_fields=["status"])
+        # The synchronizer already holds this run when the worker delivers its comparison.
+        EvaluationRun.objects.filter(pk=self.run.pk).update(comparison=comparison)
+        self.assertIsNone(run_data(EvaluationRun.objects.get(pk=self.run.pk))["comparison"])
+        for name in ("request.json", "capture/capture.json", "evaluation/manifest.json"):
+            raw = (folder / name).read_bytes()
+            if name == "evaluation/manifest.json":
+                manifest = json.loads(raw)
+                manifest.update(
+                    report_format="evaluation-run-comparison-v1",
+                    comparison_sha256=expected_hash,
+                    artifact_sha256={},
+                )
+                raw = json.dumps(manifest).encode()
+            EvaluationArtifact.objects.create(
+                run_id=self.run.pk,
+                name=name,
+                content=raw,
+                byte_size=len(raw),
+                sha256=hashlib.sha256(raw).hexdigest(),
+            )
+        EvaluationArtifactWriter.objects.create(
+            run_id=self.run.pk, worker_id=uuid4(), flow_id=self.run.prefect_flow_run_id
+        )
+        with patch(
+            "apps.evaluations.services.prefect_client.read_run",
+            return_value={"state_type": "COMPLETED"},
+        ):
+            sync_run(self.run)
+        self.assertEqual(self.run.status, "COMPLETED")
+        self.assertEqual(self.client.get(self.url).json()["comparison"], comparison)
+        self.assertEqual(read_artifact(self.run.pk, "evaluation/comparison.json"), canonical)
+        self.assertEqual(
+            assessment_inputs(self.run, review_material(self.run))["comparison_sha256"],
+            expected_hash,
+        )
+        EvaluationRun.objects.filter(pk=self.run.pk).update(
+            comparison={**comparison, "extra": "changed"}
+        )
+        invalid = self.client.get(self.url).json()
+        self.assertEqual(invalid["status"], "RESULT_ERROR")
+        self.assertIsNone(invalid["comparison"])

@@ -401,7 +401,8 @@ jobs:
           dc run --rm --no-deps -v "$fixture" ops-service python /tmp/recovery_smoke_fixture.py register --source-id "$source_id" --operator-email "$CORE_ADMIN_EMAIL"
           pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --recover-source "$source_id" --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-recovery-verification.json
           recovery_id=$(python -c 'import json; print(json.load(open("work/llmops-ci/ops-recovery-verification.json"))["request_id"])')
-          dc run --rm --no-deps -v "$fixture" -e OPENAI_API_KEY= -e LLMOPS_LIVE_ENABLED=false evaluation-runner /app/pipelines/.venv/bin/python /tmp/recovery_smoke_fixture.py verify --source-id "$source_id" --recovery-id "$recovery_id"
+          dc run --rm -T --no-deps -v "$fixture" ops-service python /tmp/recovery_smoke_fixture.py export-recovered --source-id "$source_id" --recovery-id "$recovery_id" |
+            dc run --rm -T --no-deps -v "$fixture" -e OPENAI_API_KEY= -e LLMOPS_LIVE_ENABLED=false evaluation-runner /app/pipelines/.venv/bin/python /tmp/recovery_smoke_fixture.py verify --source-id "$source_id" --recovery-id "$recovery_id"
       - name: Stop this job's development containers
         # Earlier validation can fail before the Compose env files are created.
         if: ${{ always() && steps.development-credentials.outcome == 'success' }}

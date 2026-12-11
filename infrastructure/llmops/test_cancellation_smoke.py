@@ -418,6 +418,7 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
     # install_http_double의 국소 교체를 반드시 원복한다.
     monkeypatch.setattr(httpx2, "AsyncClient", httpx2.AsyncClient)
     monkeypatch.setattr(openai, "OpenAI", openai.OpenAI)
+    monkeypatch.setattr(BudgetClient, "__init__", BudgetClient.__init__)
     monkeypatch.setattr(BudgetClient, "authorize", BudgetClient.authorize)
     monkeypatch.setattr(BudgetClient, "settle", BudgetClient.settle)
     monkeypatch.setenv("OPENAI_API_KEY", "offline-model-double-key")

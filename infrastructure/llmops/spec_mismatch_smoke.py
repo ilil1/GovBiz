@@ -40,12 +40,13 @@ print(json.dumps(dict(request_id=str(uuid4()), dataset_id=dataset, execution_mod
 import json, os, sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 from pipelines.flows.support_program_evidence import flows as ops_flow
 from govbiz_evaluation_contracts.execution_spec import ExecutionSpecMismatch, build_release
 os.environ["OPENAI_API_KEY"] = "not-a-real-key-model-function-is-forbidden"
 os.environ["LLMOPS_LIVE_ENABLED"] = "true"
-os.environ["LLMOPS_RESULTS_DIR"] = "/tmp/spec-mismatch-results"
+memory = ops_flow.MemoryResults()
 ops_flow.flow_run = SimpleNamespace(id=str(uuid4()))
 def forbidden(*args, **kwargs):
     raise AssertionError("Model and evaluation execution are forbidden in this probe")
@@ -55,16 +56,16 @@ actual = build_release()
 assert actual["generation"] != parameters["execution_spec"]["generation"]
 assert actual["evaluation"] == parameters["execution_spec"]["evaluation"]
 try:
-    ops_flow.evaluate_saved_capture.fn(**parameters)
+    ops_flow._evaluate_saved_capture(**parameters, artifact_client=Mock(), journal_root=memory)
 except ExecutionSpecMismatch as error:
     assert str(error) == "EXECUTION_SPEC_MISMATCH"
     assert isinstance(error.__cause__, ExecutionSpecMismatch), "Must fail at actual release comparison"
 else:
     raise AssertionError("Mismatched runner was accepted")
-folder = Path(os.environ["LLMOPS_RESULTS_DIR"]) / parameters["request_id"]
+folder = memory / parameters["request_id"]
 receipt = json.loads((folder / "preflight.json").read_text())
 assert receipt["model_api_calls"] == 0 and receipt["phase"] == "before_model_call"
-assert not (folder / "capture").exists()
+assert not any(name.startswith(folder.name + "/capture/") for name in memory.files)
 assert json.loads((folder / "request.json").read_text())["execution_spec"] == parameters["execution_spec"]
 print(json.dumps({**receipt, "ops_generation": parameters["execution_spec"]["generation"]["sha256"],
     "runner_generation": actual["generation"]["sha256"], "request_id": parameters["request_id"]}))

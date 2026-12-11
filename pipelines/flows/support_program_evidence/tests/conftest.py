@@ -1,28 +1,58 @@
-"""외부 모델 호출 없이 지원사업 근거 평가 흐름의 계약과 실패 처리를 검증한다."""
-# Flow 함수 단위 테스트는 Prefect 서버 없이 내부 Task의 본문을 실행한다.
+"""실제 Ops 연결 없이 실행기의 요청, 결과 전송, 복구 입력을 검증한다."""
+
+import os
+from hashlib import sha256
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from prefect.context import FlowRunContext
-import prefect.task_engine
+
+from pipelines.flows.support_program_evidence import flows
 
 
 @pytest.fixture(autouse=True)
+def comparisons(monkeypatch, tmp_path):
+    saved = {}
+
+    class TestArtifacts:
+        def __init__(self, run_id, flow_id, spec_hash):
+            self.run_id = run_id
+            self.root = Path(os.environ.get("LLMOPS_RESULTS_DIR", tmp_path))
+
+        def claim(self):
+            (self.root / self.run_id).mkdir(parents=True, exist_ok=False)
+
+        def put(self, name, raw):
+            target = self.root / self.run_id / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(raw)
+
+        def get(self, run_id, name):
+            return (self.root / run_id / name).read_bytes()
+
+        def put_comparison(self, report):
+            assert self.run_id not in saved
+            saved[self.run_id] = report
+
+        def finish_journal(self, inventory):
+            for name, digest in inventory.items():
+                assert sha256(self.get(self.run_id, name)).hexdigest() == digest
+
+    monkeypatch.setattr(flows, "ArtifactClient", TestArtifacts)
+    return saved
+
+
+@pytest.fixture
 def isolated_prefect_tasks(monkeypatch):
-    # Legacy file mode remains explicit in existing flow tests; DB-mode tests opt in separately.
-    monkeypatch.setenv("LLMOPS_ARTIFACT_MODE", "filesystem")
-    original = prefect.task_engine.run_task
     stages = []
-    names = {
-        "validate-evaluation-inputs", "claim-evaluation-budget", "generate-evaluation-responses",
-        "validate-rag-results", "render-rag-comparison", "publish-rag-scores",
-    }
 
-    def run_task(*args, **kwargs):
-        task = kwargs.get("task")
-        if task is None or task.name not in names or FlowRunContext.get() is not None:
-            return original(*args, **kwargs)
-        stages.append((task.name, task.retries))
-        return task.fn(**kwargs.get("parameters", {}))
+    def task(*, name, retries, **options):
+        def decorate(fn):
+            def record(*args, **kwargs):
+                stages.append((name, retries))
+                return fn(*args, **kwargs)
+            return SimpleNamespace(fn=record)
+        return decorate
 
-    monkeypatch.setattr(prefect.task_engine, "run_task", run_task)
+    monkeypatch.setattr(flows, "task", task)
     return stages

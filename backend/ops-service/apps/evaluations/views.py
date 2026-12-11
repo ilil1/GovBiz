@@ -189,6 +189,7 @@ def run_data(run, viewer_id=None):
             "dateRange": f"0-{int((run.finished_at or timezone.now()).timestamp() * 1000)}",
         }
     )
+    comparison = run.comparison if run.status == "COMPLETED" else {}
     return {
         "id": str(run.id),
         "dataset_id": run.dataset_id,
@@ -203,9 +204,9 @@ def run_data(run, viewer_id=None):
         "reference_label": selection(
             run.dataset_id, run.candidate_capture_id, run.reference_capture_id
         )[2]["label"],
-        "comparison": run.comparison or None,
+        "comparison": comparison or None,
         "execution_mode": run.execution_mode,
-        "evaluation_scope": run.execution_spec.get("evaluation_scope", run.comparison.get("scope")),
+        "evaluation_scope": run.execution_spec.get("evaluation_scope", comparison.get("scope")),
         "source_run_id": str(run.source_run_id) if run.source_run_id else None,
         "recovery_kind": (
             "reassessment"
@@ -261,7 +262,7 @@ def run_data(run, viewer_id=None):
                 "case_id": case["case_id"],
                 "url": f"{settings.OPS_WEB_URL}/ops/traces/{case['candidate']['trace_id']}",
             }
-            for case in run.comparison.get("cases", [])
+            for case in comparison.get("cases", [])
             if re.fullmatch(r"[a-f0-9]{32}", case["candidate"].get("trace_id") or "")
         ],
         "evaluation_run_id": run.evaluation_run_id or None,
@@ -279,8 +280,7 @@ def run_data(run, viewer_id=None):
                 or (
                     run.execution_mode == "recovery"
                     and not any(
-                        case["candidate"].get("trace_id")
-                        for case in run.comparison.get("cases", [])
+                        case["candidate"].get("trace_id") for case in comparison.get("cases", [])
                     )
                 )
             )

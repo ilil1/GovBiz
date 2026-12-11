@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -17,6 +16,7 @@ os.environ["PREFECT_SERVER_ANALYTICS_ENABLED"] = "false"
 os.environ.setdefault("PREFECT_HOME", str(ROOT / "work/llmops/prefect-client"))
 
 import httpx
+from govbiz_evaluation_contracts.execution_spec import digest
 from govbiz_ai_runtime.config import LangfuseSettings
 from govbiz_ai_runtime.support_program_evidence.agent import SupportProgramEvidenceAnswerAgent
 from govbiz_ai_runtime.support_program_evidence.answer_service import SupportProgramEvidenceAnswerService
@@ -193,10 +193,10 @@ def main():
     first = evaluate_capture(fixture, capture, capture, str(output / "first"))
     second = evaluate_capture(fixture, capture, capture, str(output / "replay"))
     for name, run in [("first", first), ("replay", second)]:
-        raw = (output / name / "comparison.json").read_bytes()
-        comparison = json.loads(raw)
-        assert run["report_format"] == "comparison-json-v1" and run["report"] == "comparison.json"
-        assert sha256(raw).hexdigest() == run["artifact_sha256"]["comparison.json"]
+        comparison = run["comparison"]
+        assert run["report_format"] == "evaluation-run-comparison-v1"
+        assert digest(comparison) == run["comparison_sha256"]
+        assert not (output / name / "comparison.json").exists()
         assert comparison["evaluation_run_id"] == run["evaluation_run_id"]
         assert not (output / name / "report.html").exists()
     assert first["evaluation_run_id"] == second["evaluation_run_id"]
@@ -218,7 +218,7 @@ def main():
     summary = {"python_version": sys.version.split()[0],
                "trace_checks": traces, "evaluation_run_id": first["evaluation_run_id"],
                "score_count": len(first["score_ids"]), "prefect_states": ["COMPLETED", "COMPLETED", "FAILED"],
-               "model_api_calls": 0, "report": "first/comparison.json"}
+               "model_api_calls": 0, "comparison_sha256": first["comparison_sha256"]}
     write_json(output / "verification.json", summary)
     print(json.dumps(summary, indent=2))
 

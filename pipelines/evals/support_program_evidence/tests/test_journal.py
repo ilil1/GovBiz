@@ -1,3 +1,4 @@
+from hashlib import sha256
 import json
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ class FakeClient:
     writes = []
     failing = False
     corrupted_read = False
+    comparisons = []
 
     def __init__(self, run_id, flow_id, spec_hash):
         self.run_id = run_id
@@ -28,7 +30,10 @@ class FakeClient:
         self.writes.append(name)
         self.objects[name] = raw
 
-    def get(self, run_id, name):
+    def put_comparison(self, comparison):
+        self.comparisons.append(comparison)
+
+    def get(self, run_id, name, *, missing_ok=False):
         return b"corrupt" if self.corrupted_read else self.objects.get(name)
 
     def finish_journal(self, inventory):
@@ -57,6 +62,7 @@ class JournalTests(unittest.TestCase):
         FakeClient.writes = []
         FakeClient.failing = False
         FakeClient.corrupted_read = False
+        FakeClient.comparisons = []
         mock = patch("support_program_evidence.integrations.journal.ArtifactClient", FakeClient)
         mock.start()
         self.addCleanup(mock.stop)
@@ -65,6 +71,57 @@ class JournalTests(unittest.TestCase):
         target = self.output / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
+
+    def legacy_comparison(self):
+        comparison = {"schema_version": 2, "evaluation_run_id": "a" * 32, "cases": [{"case_id": "지원"}]}
+        raw = json.dumps(comparison, ensure_ascii=False, indent=2).encode()
+        manifest = {"report_format": "comparison-json-v1", "report": "comparison.json",
+                    "status": "completed", "evaluation_run_id": comparison["evaluation_run_id"],
+                    "artifact_sha256": {"comparison.json": sha256(raw).hexdigest()}}
+        self.write("evaluation/comparison.json", raw)
+        self.write("evaluation/manifest.json", json.dumps(manifest).encode())
+        return raw, manifest
+
+    def test_pending_comparison_is_sent_to_ops_and_retry_keeps_the_same_manifest(self):
+        raw, original = self.legacy_comparison()
+        with patch.object(FakeClient, "finish_journal", side_effect=ArtifactUnavailable("lost reply")):
+            with self.assertRaises(ArtifactUnavailable):
+                replay_one(self.journal, self.run_id)
+        saved_manifest = FakeClient.objects["evaluation/manifest.json"]
+        self.assertEqual(json.loads((self.output / "evaluation/manifest.json").read_bytes()), original)
+        replay_one(self.journal, self.run_id)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(FakeClient.comparisons, [json.loads(raw)] * 2)
+        self.assertNotIn("evaluation/comparison.json", FakeClient.writes)
+        self.assertEqual(FakeClient.objects["evaluation/manifest.json"], saved_manifest)
+        manifest = json.loads(saved_manifest)
+        self.assertEqual(manifest["report_format"], "evaluation-run-comparison-v1")
+        canonical = json.dumps(json.loads(raw), sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(manifest["comparison_sha256"], sha256(canonical).hexdigest())
+        self.assertNotIn("comparison.json", manifest["artifact_sha256"])
+
+    def test_already_uploaded_comparison_preserves_legacy_manifest_without_another_write(self):
+        raw, manifest = self.legacy_comparison()
+        FakeClient.objects["evaluation/comparison.json"] = raw
+        replay_one(self.journal, self.run_id)
+        self.assertEqual(FakeClient.comparisons, [])
+        self.assertNotIn("evaluation/comparison.json", FakeClient.writes)
+        self.assertEqual(FakeClient.objects["evaluation/manifest.json"], json.dumps(manifest).encode())
+
+    def test_conflicting_or_unverified_comparison_retains_original_journal(self):
+        raw, manifest = self.legacy_comparison()
+        for existing in [None, raw, b"{}"]:
+            with self.subTest(existing=existing):
+                FakeClient.objects.clear()
+                if existing is not None:
+                    FakeClient.objects["evaluation/comparison.json"] = existing
+                manifest["artifact_sha256"]["comparison.json"] = "a" * 64
+                self.write("evaluation/manifest.json", json.dumps(manifest).encode())
+                with self.assertRaises(ArtifactUnavailable):
+                    replay_one(self.journal, self.run_id)
+                self.assertEqual((self.output / "evaluation/comparison.json").read_bytes(), raw)
+                self.assertEqual(FakeClient.comparisons, [])
+                self.assertNotIn("evaluation/manifest.json", FakeClient.objects)
 
     def test_complete_journal_is_verified_and_removed_with_manifest_last(self):
         replay_one(self.journal, self.run_id)

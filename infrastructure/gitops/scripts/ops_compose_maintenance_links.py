@@ -371,19 +371,25 @@ def capture_links(query, prefect, result_entries, *, shared_copy=None):
         try:
             request_raw = artifact(run_id, "request.json")
             manifest_raw = artifact(run_id, "evaluation/manifest.json")
-            raw = artifact(run_id, "evaluation/comparison.json")
+            manifest = json.loads(manifest_raw)
+            stored_report = manifest.get("report_format") == "evaluation-run-comparison-v1"
+            if stored_report:
+                from ops_state_links import stored_comparison
+
+                if run_id not in writers:
+                    raise ValueError("Missing evaluation writer for stored comparison")
+                comparison, raw = stored_comparison(query, run_id, manifest)
+            else:
+                raw = artifact(run_id, "evaluation/comparison.json")
+                comparison = json.loads(raw)
             result_hashes[run_id] = [
                 hashlib.sha256(x).hexdigest() for x in (request_raw, manifest_raw, raw)
             ]
             request = json.loads(request_raw)
-            manifest = json.loads(manifest_raw)
-            comparison = json.loads(raw)
             if manifest.get("report_format") == "comparison-json-v1":
                 if manifest.get("report") != "comparison.json":
                     raise ValueError("Invalid report format")
-            elif "report_format" in manifest:
-                raise ValueError("Unsupported report format")
-            else:
+            elif "report_format" not in manifest:
                 expected_report = manifest["artifact_sha256"]["report.html"]
                 certificate = certificates.get(run_id)
                 if certificate:
@@ -406,6 +412,8 @@ def capture_links(query, prefect, result_entries, *, shared_copy=None):
                     if verified_hash != expected_report:
                         raise ValueError("Invalid legacy report")
                     result_hashes[run_id].append(expected_report)
+            elif not stored_report:
+                raise ValueError("Unsupported report format")
             if (
                 request["request_id"] != run_id
                 or request["prefect_flow_run_id"] != _uuid(run["flow_id"])
@@ -419,7 +427,8 @@ def capture_links(query, prefect, result_entries, *, shared_copy=None):
                 or comparison["current"] != run["summary"]
                 or comparison["current"].get("completed") is not True
                 or (
-                    (
+                    not stored_report
+                    and (
                         comparison.get("schema_version") == 2
                         or manifest.get("report_format") == "comparison-json-v1"
                     )

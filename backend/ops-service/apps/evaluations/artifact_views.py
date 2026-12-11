@@ -13,8 +13,15 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
-from .artifact_files import MAX_FILE_BYTES, MAX_RECEIPT_BYTES, RESULT_FILES
+from .artifact_files import (
+    MAX_FILE_BYTES,
+    MAX_RECEIPT_BYTES,
+    RESULT_FILES,
+    RUN_COMPARISON_FORMAT,
+    comparison_bytes,
+)
 from .artifact_store import ResultsUnavailable, read_artifact, read_db_artifact
+from .execution_spec import digest as json_digest
 from .models import EvaluationArtifact, EvaluationArtifactWriter, EvaluationRun
 
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
@@ -56,6 +63,17 @@ def _name_limit(name):
     if name in _WRITABLE:
         return MAX_FILE_BYTES
     raise InvalidWriter
+
+
+def _verified_body(request, limit):
+    length = int(request.headers.get("Content-Length", "-1"))
+    if length < 0 or length > limit or request.headers.get("Content-Encoding"):
+        raise InvalidWriter
+    raw = request._request.read(length + 1)
+    digest = hashlib.sha256(raw).hexdigest()
+    if len(raw) != length or digest != request.headers.get("X-Artifact-Sha256"):
+        raise InvalidWriter
+    return raw, digest
 
 
 def _locked_writer(run_id, identity, *, create=False):
@@ -130,17 +148,49 @@ def claim(request, run_id):
 @api_view(["PUT"])
 @authentication_classes([])
 @permission_classes([AllowAny])
+def put_comparison(request, run_id):
+    try:
+        identity = _identity(request)
+        raw, digest = _verified_body(request, MAX_FILE_BYTES)
+        comparison = json.loads(raw)
+        if not isinstance(comparison, dict) or not comparison:
+            raise InvalidWriter
+        # The producer sends canonical JSON. Check before MySQL normalizes key order.
+        if raw != comparison_bytes(comparison):
+            raise InvalidWriter
+        with transaction.atomic():
+            run = _locked_writer(run_id, identity)
+            if run.comparison:
+                if json_digest(run.comparison) != digest:
+                    raise InvalidWriter
+            else:
+                if (
+                    run.status == "COMPLETED"
+                    or EvaluationArtifact.objects.filter(
+                        run_id=run_id, name="evaluation/comparison.json"
+                    ).exists()
+                ):
+                    raise InvalidWriter
+                if EvaluationArtifactWriter.objects.filter(
+                    run_id=run_id, journal_synced=True
+                ).exists():
+                    raise InvalidWriter
+                run.comparison = comparison
+                run.save(update_fields=["comparison"])
+    except (InvalidWriter, ValueError, TypeError, RecursionError):
+        return Response({"code": "COMPARISON_WRITE_CONFLICT"}, status=409)
+    return Response({"accepted": True, "sha256": digest})
+
+
+@api_view(["PUT"])
+@authentication_classes([])
+@permission_classes([AllowAny])
 def put_artifact(request, run_id, name):
     try:
         identity = _identity(request)
-        limit = _name_limit(name)
-        length = int(request.headers.get("Content-Length", "-1"))
-        if length < 0 or length > limit or request.headers.get("Content-Encoding"):
+        if name == "evaluation/comparison.json":
             raise InvalidWriter
-        raw = request._request.read(length + 1)
-        digest = hashlib.sha256(raw).hexdigest()
-        if len(raw) != length or digest != request.headers.get("X-Artifact-Sha256"):
-            raise InvalidWriter
+        raw, digest = _verified_body(request, _name_limit(name))
         json.loads(raw)
         with transaction.atomic():
             run = _locked_writer(run_id, identity)
@@ -203,7 +253,7 @@ def finish_journal(request, run_id):
             if not isinstance(digest, str) or not _HASH.fullmatch(digest):
                 raise InvalidWriter
         with transaction.atomic():
-            _locked_writer(run_id, identity)
+            run = _locked_writer(run_id, identity)
             owner = EvaluationArtifactWriter.objects.get(run_id=run_id)
             records = list(EvaluationArtifact.objects.select_for_update().filter(run_id=run_id))
             if len(records) != len(items):
@@ -216,6 +266,19 @@ def finish_journal(request, run_id):
                     or hashlib.sha256(raw).hexdigest() != item.sha256
                 ):
                     raise InvalidWriter
+                if item.name == "evaluation/manifest.json":
+                    manifest = json.loads(raw)
+                    if not isinstance(manifest, dict):
+                        raise InvalidWriter
+                    if (
+                        manifest.get("status") == "completed"
+                        and manifest.get("report_format") == RUN_COMPARISON_FORMAT
+                        and (
+                            not run.comparison
+                            or manifest.get("comparison_sha256") != json_digest(run.comparison)
+                        )
+                    ):
+                        raise InvalidWriter
             owner.journal_synced = True
             owner.save(update_fields=["journal_synced"])
     except (InvalidWriter, ValueError, TypeError, UnicodeError):

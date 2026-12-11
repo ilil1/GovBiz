@@ -445,6 +445,22 @@ def shared_review_copy(row, entries):
     return copy
 
 
+def stored_comparison(query, run_id, manifest):
+    """Verify the run's JSON using the same canonical encoding as the worker."""
+    identifier = UUID(run_id).hex
+    value = json.loads(
+        query(f"SELECT comparison FROM evaluations_evaluationrun WHERE id='{identifier}';")
+    )
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    if (
+        not isinstance(value, dict)
+        or value.get("schema_version") != 2
+        or hashlib.sha256(raw).hexdigest() != manifest.get("comparison_sha256")
+    ):
+        raise ValueError("Stored evaluation comparison differs from its manifest")
+    return value, raw
+
+
 def completed_evidence(command, entries, *, database_schema=None, allow_empty=False):
     """Private in-memory evidence from the restored MySQL, never from caller IDs."""
     rows = [json.loads(line) for line in database.query(command, COMPLETED).splitlines()]
@@ -498,15 +514,23 @@ def completed_evidence(command, entries, *, database_schema=None, allow_empty=Fa
         marker = json.loads(marker_raw)
         manifest_raw = selected("evaluation/manifest.json")
         manifest = json.loads(manifest_raw)
-        raw = selected("evaluation/comparison.json")
-        comparison = json.loads(raw)
+        stored_report = manifest.get("report_format") == "evaluation-run-comparison-v1"
+        if stored_report:
+            if not db_owner:
+                raise ValueError("Missing evaluation writer for stored comparison")
+            comparison, raw = stored_comparison(
+                lambda sql: database.query(command, sql), request, manifest
+            )
+        else:
+            raw = selected("evaluation/comparison.json")
+            comparison = json.loads(raw)
+            if manifest["artifact_sha256"]["comparison.json"] != hashlib.sha256(raw).hexdigest():
+                raise ValueError("Restored comparison artifact differs")
+        report_hash = None
         if manifest.get("report_format") == "comparison-json-v1":
             if manifest.get("report") != "comparison.json":
                 raise ValueError("Invalid JSON report format")
-            report_hash = None
-        elif "report_format" in manifest:
-            raise ValueError("Unknown report format")
-        else:
+        elif "report_format" not in manifest:
             report_hash = manifest["artifact_sha256"]["report.html"]
             if not re.fullmatch(r"[a-f0-9]{64}", report_hash):
                 raise ValueError("Invalid report digest")
@@ -521,6 +545,8 @@ def completed_evidence(command, entries, *, database_schema=None, allow_empty=Fa
                 != report_hash
             ):
                 raise ValueError("Legacy report differs")
+        elif not stored_report:
+            raise ValueError("Unknown report format")
         if (
             marker["request_id"] != request
             or marker["prefect_flow_run_id"] != flow
@@ -534,7 +560,6 @@ def completed_evidence(command, entries, *, database_schema=None, allow_empty=Fa
             or comparison["evaluation_run_id"] != evaluation
             or comparison["current"]["completed"] is not True
             or comparison["current"] != row["summary"]
-            or manifest["artifact_sha256"]["comparison.json"] != hashlib.sha256(raw).hexdigest()
         ):
             raise ValueError("Restored DB and completed result artifacts do not match")
         if use_db:

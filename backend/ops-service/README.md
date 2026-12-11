@@ -344,8 +344,8 @@ Langfuse 화면에서 직접 작성한 버전도 선택할 수 있습니다. Lan
   조회는 평가 실행·상태 동기화를 요청하지 않습니다. Prefect 장애는 503, 아직 접수되지 않은 실행은 409이며
   정상 조회의 빈 로그와 구분합니다. 브라우저의 `localhost:14200`이나 Prefect UI 공개는 필요하지 않습니다.
 - 연결 장애는 마지막 상태와 오류를 함께 표시. 실패·취소·프로세스 중단·결과 확인 실패를 구별
-- Prefect 완료와 결과 파일의 요청·선택 캡처 연결, 비교 JSON·보고서 해시를 모두 확인해야 Ops에서 완료 처리
-- 평가 프로세스는 결과 볼륨에 쓰고 Django는 읽기 전용으로 접근. 보고서는 운영자 인증과 CSP sandbox 적용
+- Prefect 완료 후 요청·선택 캡처 연결과 manifest의 비교 JSON 해시를 확인해야 Ops에서 완료 처리
+- 실행기는 비교 결과 JSON을 `PUT /internal/llmops/evaluations/{run_id}/comparison`으로 전송합니다. 같은 실행에서 같은 결과를 재전송하면 성공하고, 다른 결과는 충돌(`409`)로 거절합니다.
 - 과거 캡처에는 trace가 없으므로 Langfuse 세션 상세 대신 평가 ID로 필터링한 점수 목록에 연결
 
 호출 흐름은 `React 운영 화면 → 같은 origin 프록시 → Django 인증·API → 평가 Service → Prefect HTTP API → 상시 평가 실행기`
@@ -1171,7 +1171,7 @@ React `/ops/schedules`의 **정기 평가 계획**에서 기존 Core 관리자 �
 - 목록 API는 DB만 읽으며 React가 5초마다 갱신합니다. 결과 오류는 재확인하지만 이미 완료된 모든 파일을
   주기적으로 전수 검사하지는 않습니다. 파일 훼손은 상세·보고서 조회에서도 확인합니다.
 
-호출 흐름: `ops-sync → Prefect 기존 실행 조회 → 결과 파일 검증 → Ops MySQL → React 목록`.
+실행기는 비교 JSON을 Ops API에 전송하고 Ops는 실행별 `EvaluationRun.comparison`에 한 번 저장합니다. ops-sync는 Prefect 상태와 결과 해시를 확인해 실행 상태와 요약을 갱신하고, React 목록은 Ops MySQL에 반영된 결과를 조회합니다. 기존 파일 형식 이력은 해당 manifest와 원본 바이트로 검증합니다.
 새 모델 실행·자동 후처리 복구·평가 스케줄 기능은 이 명령에 포함하지 않습니다.
 
 ## 실패한 후처리 복구
@@ -1542,9 +1542,9 @@ Argo CD가 이 서비스의 Deployment를 동기화했습니다. 교육기관 �
 
 ### 내부 HTTP 평가 저장소
 
-`LLMOPS_ARTIFACT_URL`이 비어 있으면 기존 파일 저장소를 사용한다. URL과 별도
-`LLMOPS_ARTIFACT_TOKEN`을 지정하면 결과·평가 자료·사용량 증거를 인증된 내부 HTTP로 읽는다.
-호출 흐름은 `Ops API·동기화 → 결과 HTTP 서버 → Compose 결과 볼륨·평가 자료`다.
+새 실행의 비교 결과는 Ops가 `EvaluationRun.comparison`에서 읽는다. 나머지 실행 산출물은 Ops의 DB에서 조회한다.
+이전 파일 기반 실행 이력은 `LLMOPS_ARTIFACT_URL`이 비어 있으면 기존 파일 저장소에서 읽는다.
+URL과 별도 `LLMOPS_ARTIFACT_TOKEN`을 지정하면 결과 HTTP 서버를 통해 이전 결과와 사용량 증거를 읽는다.
 보고서·비교·검토·복구 입력의 기존 무결성 검증은 유지하며 원격 장애 시 파일 방식으로 대체하지 않는다.
 결과 서버는 같은 이미지에서 `gunicorn 'apps.evaluations.artifact_server:create_app()'`로 실행하고,
 Django 설정·DB·평가 SDK·모델 키를 필요로 하지 않는다. 호스트 포트는 공개하지 않는다.

@@ -58,7 +58,7 @@ def reviewed_source(tmp_path):
 
 
 @pytest.mark.parametrize("source_mode", ["replay", "live", "recovery"])
-def test_reviewed_baseline_is_snapshotted_for_free_replay(monkeypatch, tmp_path, source_mode):
+def test_reviewed_baseline_is_snapshotted_for_free_replay(monkeypatch, tmp_path, source_mode, comparisons):
     from pipelines.flows.support_program_evidence import capture as llmops
     from support_program_evidence.reports import reporting
     config, candidate, raw = reviewed_source(tmp_path)
@@ -83,7 +83,8 @@ def test_reviewed_baseline_is_snapshotted_for_free_replay(monkeypatch, tmp_path,
     assert (tmp_path / request_id / "reference-capture.json").read_bytes() == raw
     assert result["status"] == "completed" and result["model_api_calls"] == 0
     assert result["reference_capture_sha256"] == config["capture_sha256"]
-    assert (tmp_path / request_id / "evaluation/comparison.json").is_file()
+    assert request_id in comparisons
+    assert not (tmp_path / request_id / "evaluation/comparison.json").exists()
     assert not (tmp_path / request_id / "evaluation/report.html").exists()
     marker = json.loads((tmp_path / request_id / "request.json").read_text())
     assert marker["reference_config"] == config
@@ -126,7 +127,7 @@ def test_registered_entrypoint_uses_saved_inputs_and_correlates_request(monkeypa
     calls = []
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
     monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=flow_id))
-    monkeypatch.setattr(ops_flow, "evaluate_capture", lambda *args, **kwargs: calls.append((args, kwargs)) or {"status": "completed"})
+    monkeypatch.setattr(ops_flow, "evaluate_capture", lambda *args, **kwargs: calls.append((args, kwargs)) or {"status": "completed", "comparison": {"completed": True}})
     assert ops_flow.evaluate_saved_capture.fn(request_id, ops_flow.DATASET_ID, **recovery_kwargs)["status"] == "completed"
     marker = json.loads((tmp_path / request_id / "request.json").read_text())
     assert marker["prefect_flow_run_id"] == flow_id
@@ -134,7 +135,7 @@ def test_registered_entrypoint_uses_saved_inputs_and_correlates_request(monkeypa
     assert options["case_ids"] == [f"TC0{i}" for i in range(1, 7)]
     assert Path(fixture).is_file() and Path(capture).is_file()
     assert capture == reference
-    assert output == str(tmp_path / request_id / "evaluation")
+    assert output.name == f"{request_id}/evaluation"
     with pytest.raises(FileExistsError):
         ops_flow.evaluate_saved_capture.fn(request_id, ops_flow.DATASET_ID)
     assert len(calls) == 1
@@ -167,13 +168,13 @@ def test_different_captures_share_explicit_cases_and_reject_cross_dataset(monkey
     calls = []
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
     monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=str(uuid4())))
-    monkeypatch.setattr(ops_flow, "evaluate_capture", lambda *args, **kwargs: calls.append((args, kwargs)))
+    monkeypatch.setattr(ops_flow, "evaluate_capture", lambda *args, **kwargs: calls.append((args, kwargs)) or {"comparison": {"completed": True}})
     reference = "fixed-context-20260906-diagnostic-v1"
     candidate = "fixed-context-20260907-index-v1"
     request_id = str(uuid4())
     ops_flow.evaluate_saved_capture.fn(request_id, "fixed-context-e01-v1", candidate, reference)
     args, options = calls[0]
-    assert candidate in args[1] and reference in args[2]
+    assert candidate in str(args[1]) and reference in str(args[2])
     assert options == {"case_ids": ["E01"]}
     marker = json.loads((tmp_path / request_id / "request.json").read_text())
     assert marker["candidate_capture_id"] == candidate and marker["reference_capture_id"] == reference
@@ -209,10 +210,10 @@ def test_live_generates_selected_cases_once_and_checks_baseline_before_spending(
         return {"completed": True}
 
     def compare(*args, **kwargs):
-        assert args[1] == str(tmp_path / request_id / "capture/capture.json")
-        assert "diagnostic" in args[2]
+        assert args[1].name == f"{request_id}/capture/capture.json"
+        assert "diagnostic" in str(args[2])
         calls.append("compare")
-        return {"status": "completed"}
+        return {"status": "completed", "comparison": {"completed": True}}
 
     monkeypatch.setattr(ops_flow.evaluate, "execute", execute)
     monkeypatch.setattr(ops_flow, "evaluate_capture", compare)
@@ -335,7 +336,7 @@ def test_live_failure_preserves_capture_and_never_reexecutes(monkeypatch, tmp_pa
 
 
 @pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6-sol", "gpt-5.6-luna"])
-def test_live_response_to_report_pipeline_uses_only_stub_transport(monkeypatch, tmp_path, stub_budget, model):
+def test_live_response_to_report_pipeline_uses_only_stub_transport(monkeypatch, tmp_path, stub_budget, model, comparisons):
     import httpx2
     from pipelines.flows.support_program_evidence import capture as llmops
     from support_program_evidence.reports import reporting
@@ -381,12 +382,13 @@ def test_live_response_to_report_pipeline_uses_only_stub_transport(monkeypatch, 
     capture = json.loads((tmp_path / request_id / "capture/capture.json").read_text())
     assert capture["modelApiCalls"] == 1 and capture["caseIds"] == ["E01"]
     assert capture["cases"][0]["apiResponseIndexes"] == [0]
-    comparison = json.loads((tmp_path / request_id / "evaluation/comparison.json").read_text())
+    comparison = comparisons[request_id]
     assert comparison["candidate_execution"]["model"] == model
     assert comparison["reference_execution"]["model"] == "gpt-5.6-luna"
     tokens = next(metric for metric in comparison["metrics"] if metric["key"] == "meanInputTokens")
     assert tokens == {"key": "meanInputTokens", "reference": None, "candidate": 120.0, "delta": None}
-    assert (tmp_path / request_id / "evaluation/comparison.json").is_file()
+    assert request_id in comparisons
+    assert not (tmp_path / request_id / "evaluation/comparison.json").exists()
     assert not (tmp_path / request_id / "evaluation/report.html").exists()
 
 

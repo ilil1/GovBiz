@@ -1,7 +1,6 @@
 """Prefect 실행 순서에서 실패·중복 실행을 정상 완료로 숨기지 않는지 검증한다."""
 
 from copy import deepcopy
-from hashlib import sha256
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +10,7 @@ from filelock import FileLock, Timeout
 
 from pipelines.flows.support_program_evidence import capture
 from support_program_evidence.reports import reporting
+from govbiz_evaluation_contracts.execution_spec import digest
 from govbiz_ai_runtime.config import LangfuseSettings
 
 HERE = Path(__file__).resolve().parents[4] / "pipelines/evals/support_program_evidence/datasets"
@@ -35,7 +35,17 @@ def test_required_step_failure_is_not_marked_completed(monkeypatch, tmp_path, st
         capture.evaluate_capture.fn(str(FIXTURE), str(CAPTURE), str(CAPTURE), str(output))
     manifest = json.loads((output / "manifest.json").read_text())
     assert manifest["status"] == "failed"
-    assert manifest["report_format"] == "comparison-json-v1"
+    assert manifest["report_format"] == "evaluation-run-comparison-v1"
+
+
+def test_non_json_comparison_is_rejected_before_publishing_scores(monkeypatch, tmp_path):
+    monkeypatch.setattr(capture, "prepare", capture.prepare.fn)
+    monkeypatch.setattr(capture, "render", lambda *args: {"metric": float("nan")})
+    monkeypatch.setattr(capture, "publish", lambda *args: pytest.fail("invalid scores were published"))
+    with pytest.raises(ValueError):
+        capture.evaluate_capture.fn(str(FIXTURE), str(CAPTURE), str(CAPTURE), str(tmp_path / "run"))
+    manifest = json.loads((tmp_path / "run/manifest.json").read_bytes())
+    assert manifest["status"] == "failed" and manifest["stage"] == "report"
 
 
 def test_overlapping_manual_run_is_rejected_before_writes(tmp_path):
@@ -67,12 +77,12 @@ def test_reassessment_score_provenance_and_distinct_deterministic_ids(monkeypatc
     def run(name, provenance=None):
         output = tmp_path / name
         result = capture.evaluate_capture.fn(str(FIXTURE), str(CAPTURE), str(CAPTURE), str(output), reassessment=provenance)
-        comparison = json.loads((output / "comparison.json").read_text(encoding="utf-8"))
-        assert result["report_format"] == "comparison-json-v1"
-        assert result["report"] == "comparison.json"
-        assert result["artifact_sha256"] == {
-            "comparison.json": sha256((output / "comparison.json").read_bytes()).hexdigest()
-        }
+        comparison = result["comparison"]
+        manifest = json.loads((output / "manifest.json").read_bytes())
+        assert manifest["report_format"] == "evaluation-run-comparison-v1"
+        assert manifest["comparison_sha256"] == digest(comparison)
+        assert "comparison" not in manifest
+        assert not (output / "comparison.json").exists()
         assert not (output / "report.html").exists()
         assert not (output / "evidently.json").exists()
         payloads = captured[-1]
@@ -132,9 +142,8 @@ def test_saved_answer_judgment_keeps_source_provenance_in_report_and_scores(monk
     output = tmp_path / "run"
     manifest = capture.evaluate_capture.fn(str(FIXTURE), str(CAPTURE), str(CAPTURE), str(output),
                                            judge_resume=provenance)
-    raw = (output / "comparison.json").read_bytes()
-    assert manifest["judge_resume"] == json.loads(raw)["judge_resume"] == provenance
-    assert manifest["artifact_sha256"]["comparison.json"] == sha256(raw).hexdigest()
+    assert manifest["judge_resume"] == manifest["comparison"]["judge_resume"] == provenance
+    assert manifest["comparison_sha256"] == digest(manifest["comparison"])
     assert captured and all(item["metadata"]["record_kind"] == "saved-answer-judgement" for item in captured)
     assert all(item["metadata"]["source_capture_sha256"] == provenance["source_capture_sha256"] for item in captured)
 

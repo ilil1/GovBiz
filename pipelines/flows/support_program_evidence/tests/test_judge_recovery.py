@@ -149,11 +149,10 @@ def test_judge_flow_runs_only_approved_judges_without_new_answer(tmp_path, monke
         events.append(("relevancy", sequence_base))
     def report(*_args, **kwargs):
         events.append(("report", kwargs["judge_resume"]))
-        return {"status": "completed"}
+        return {"status": "completed", "comparison": {"completed": True}}
     monkeypatch.setenv("OPENAI_API_KEY", "offline-only")
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path / "results"))
     monkeypatch.setattr(flows, "flow_run", SimpleNamespace(id=str(uuid4())))
-    monkeypatch.setattr(flows, "task", lambda **_kwargs: lambda fn: fn)
     monkeypatch.setattr(flows, "packaged_evidence_root", lambda _root: tmp_path)
     monkeypatch.setattr(flows, "verify_spec", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(flows, "build_release", lambda *_args: {})
@@ -164,7 +163,7 @@ def test_judge_flow_runs_only_approved_judges_without_new_answer(tmp_path, monke
     monkeypatch.setattr(faithfulness, "evaluate_faithfulness", judge_faithfulness)
     monkeypatch.setattr(answer_relevancy, "evaluate_answer_relevancy", judge_relevancy)
     monkeypatch.setattr(flows, "evaluate_capture", report)
-    result = flows._evaluate_saved_capture(str(uuid4()), "dataset", "candidate", "reference", "judge",
+    result = flows.evaluate_saved_capture.fn(str(uuid4()), "dataset", "candidate", "reference", "judge",
                                             config, {}, recovery, spec, "d" * 64)
     assert result["status"] == "completed"
     assert events[:4] == ["claim", ("faithfulness", 0), ("relevancy", 3), "close"]

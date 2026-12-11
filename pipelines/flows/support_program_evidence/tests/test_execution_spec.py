@@ -146,7 +146,7 @@ def test_generation_change_does_not_prevent_free_replay(runner, monkeypatch):
     path.write_bytes(path.read_bytes() + b"\n# future generation version\n")
     monkeypatch.setenv("LLMOPS_LIVE_MODEL", "future-model")
     calls = []
-    monkeypatch.setattr(ops_flow, "evaluate_capture", lambda *a, **k: calls.append(k))
+    monkeypatch.setattr(ops_flow, "evaluate_capture", lambda *a, **k: calls.append(k) or {"comparison": {"completed": True}})
     ops_flow.evaluate_saved_capture.fn(**params)
     assert calls[0]["execution_spec_sha256"] == params["execution_spec_sha256"]
 

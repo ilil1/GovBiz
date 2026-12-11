@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = None  # 명시적인 소스 검증에서만 checkout 경로를 지정한다.
 
+from govbiz_evaluation_contracts.artifact_files import RUN_COMPARISON_FORMAT, comparison_bytes
 from filelock import FileLock
 from prefect import flow
 from prefect.runtime import flow_run
@@ -38,7 +39,7 @@ def evaluate_capture(fixture, capture, reference, output_dir, case_ids: list[str
         output.mkdir(parents=True, exist_ok=False)
         manifest = {"status": "running", "prefect_flow_run_id": str(flow_run.id),
                     "started_at": datetime.now(timezone.utc).isoformat(), "model_api_calls": 0,
-                    "report_format": "comparison-json-v1"}
+                    "report_format": RUN_COMPARISON_FORMAT}
         if execution_spec_sha256:
             manifest["execution_spec_sha256"] = execution_spec_sha256
         if judge_resume is not None:
@@ -69,12 +70,11 @@ def evaluate_capture(fixture, capture, reference, output_dir, case_ids: list[str
             report = render_results(current, baseline, "" if memory else str(output))
             if judge_resume is not None:
                 report["judge_resume"] = judge_resume
-            write_json(output / "comparison.json", report)
-            report["artifact_sha256"]["comparison.json"] = sha256((output / "comparison.json").read_bytes()).hexdigest()
+            comparison_sha256 = sha256(comparison_bytes(report)).hexdigest()
             manifest["stage"] = "publish"
             write_json(output / "manifest.json", manifest)
             score_ids = publish_results(current)
-            manifest.update(status="completed", score_ids=score_ids, report="comparison.json",
+            manifest.update(status="completed", score_ids=score_ids, comparison_sha256=comparison_sha256,
                             artifact_sha256=report["artifact_sha256"])
             if not current["summary"]["completed"] or not baseline["summary"]["completed"]:
                 raise RuntimeError("Source evaluation is incomplete; partial results were preserved")
@@ -85,7 +85,7 @@ def evaluate_capture(fixture, capture, reference, output_dir, case_ids: list[str
         finally:
             manifest["finished_at"] = datetime.now(timezone.utc).isoformat()
             write_json(output / "manifest.json", manifest)
-        return manifest
+        return {**manifest, "comparison": report}
 
 
 def main() -> None:

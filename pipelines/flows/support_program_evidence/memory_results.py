@@ -53,7 +53,7 @@ def flush_results(client, output):
     import re
 
     prefix = output.name + "/"
-    allowed = (RESULT_FILES - {"evaluation/report.html"}) | {"evaluation/results.json"}
+    allowed = (RESULT_FILES - {"evaluation/report.html", "evaluation/comparison.json"}) | {"evaluation/results.json"}
     records = {}
     for path, raw in output.files.items():
         if not path.startswith(prefix):

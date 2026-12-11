@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from pipelines.flows.support_program_evidence import flows
+from pipelines.flows.support_program_evidence import capture, flows
 from support_program_evidence.integrations.artifact_client import ArtifactUnavailable
 
 
@@ -17,6 +17,7 @@ class MemoryArtifacts:
         self.writes = []
         self.claimed = False
         self.fail_on = None
+        self.comparison = None
 
     def claim(self):
         self.claimed = True
@@ -27,6 +28,9 @@ class MemoryArtifacts:
         self.writes.append(name)
         self.records[name] = raw
 
+    def put_comparison(self, report):
+        self.comparison = report
+
     def get(self, run_id, name):
         return self.records[name]
 
@@ -36,7 +40,6 @@ class MemoryArtifacts:
 
 @pytest.fixture
 def runner(monkeypatch, tmp_path):
-    monkeypatch.setenv("LLMOPS_ARTIFACT_MODE", "database")
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
     monkeypatch.setattr(flows, "flow_run", SimpleNamespace(id=str(uuid4())))
     clients = []
@@ -53,25 +56,40 @@ def _make_output(*args, artifact_client, journal_root):
     output = journal_root / args[0]
     (output / "request.json").write_text('{"request": true}')
     artifact_client.put("request.json", (output / "request.json").read_bytes())
-    (output / "evaluation/comparison.json").write_text('{"ok": true}')
     (output / "evaluation/manifest.json").write_text('{"status": "completed"}')
     return {"status": "completed"}
 
 
 def test_database_flow_stores_memory_results_without_files(runner, monkeypatch, tmp_path):
-    monkeypatch.setattr(flows, "_evaluate_saved_capture", _make_output)
-    assert flows.evaluate_saved_capture.fn(str(uuid4()), "dataset") == {"status": "completed"}
+    monkeypatch.setattr(capture, "publish", lambda current: [])
+    result = flows.evaluate_saved_capture.fn(str(uuid4()), flows.DATASET_ID)
     client = runner[0]
     assert client.writes[0] == "request.json"
     assert client.writes[-1] == "evaluation/manifest.json"
-    assert json.loads(client.records["evaluation/comparison.json"]) == {"ok": True}
+    assert client.comparison["evaluation_run_id"] == result["evaluation_run_id"]
+    assert result["status"] == "completed" and "comparison" not in result
+    assert result == json.loads(client.records["evaluation/manifest.json"])
+    assert "evaluation/comparison.json" not in client.records
     assert list(tmp_path.iterdir()) == []
+
+
+def test_comparison_delivery_error_is_recorded_as_failed(runner, monkeypatch):
+    def unavailable(self, report):
+        raise ArtifactUnavailable("comparison upload failed")
+
+    monkeypatch.setattr(MemoryArtifacts, "put_comparison", unavailable)
+    monkeypatch.setattr(capture, "publish", lambda current: [])
+    with pytest.raises(ArtifactUnavailable, match="comparison upload failed"):
+        flows.evaluate_saved_capture.fn(str(uuid4()), flows.DATASET_ID)
+    manifest = json.loads(runner[0].records["evaluation/manifest.json"])
+    assert (manifest["status"], manifest["stage"]) == ("failed", "comparison")
+    assert "comparison" not in manifest
 
 
 def test_database_failure_does_not_create_journal(runner, monkeypatch, tmp_path):
     def fail(*args, artifact_client, journal_root):
         value = _make_output(*args, artifact_client=artifact_client, journal_root=journal_root)
-        artifact_client.fail_on = "evaluation/comparison.json"
+        artifact_client.fail_on = "evaluation/manifest.json"
         return value
     monkeypatch.setattr(flows, "_evaluate_saved_capture", fail)
     with pytest.raises(ArtifactUnavailable):
@@ -100,7 +118,7 @@ def test_reviewed_reference_reads_remote_artifacts_without_local_source(tmp_path
         "evaluation/manifest.json": json.dumps({"status": "completed", **config}).encode(),
         "capture/capture.json": raw,
     }
-    assert flows.reviewed_reference("dataset", config, tmp_path, tmp_path, client) == raw
+    assert flows.reviewed_reference("dataset", config, tmp_path, client) == raw
 
 
 def test_recovery_reads_remote_source_with_verified_reader(monkeypatch, tmp_path):

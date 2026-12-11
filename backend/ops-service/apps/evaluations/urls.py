@@ -71,7 +71,11 @@ urlpatterns = [
     path("api/v1/ops/evaluations/<uuid:run_id>/logs", views.api_run_logs),
     path("internal/llmops/evaluations/<uuid:run_id>/budget/<str:action>", budget_views.api_budget),
     path("internal/llmops/evaluations/<uuid:run_id>/artifact-writer/claim", artifact_views.claim),
-    path("internal/llmops/evaluations/<uuid:run_id>/artifact-writer/finish", artifact_views.finish_journal),
+    path("internal/llmops/evaluations/<uuid:run_id>/comparison", artifact_views.put_comparison),
+    path(
+        "internal/llmops/evaluations/<uuid:run_id>/artifact-writer/finish",
+        artifact_views.finish_journal,
+    ),
     path(
         "internal/llmops/evaluations/<uuid:run_id>/artifacts/<path:name>",
         artifact_views.put_artifact,

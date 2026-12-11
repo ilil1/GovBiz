@@ -128,6 +128,14 @@ def install_http_double(run_id):
             super().__init__(*args, **kwargs)
 
     openai.OpenAI = OfflineOpenAI
+    # Only the budget calls pass through the fault injector. Result uploads use the real Ops API.
+    original_init = BudgetClient.__init__
+
+    def configure_budget(self, request_id, flow_id, spec_hash):
+        original_init(self, request_id, flow_id, spec_hash)
+        self.url = f"{PROBE}/internal/llmops/evaluations/{UUID(request_id)}/budget/"
+
+    BudgetClient.__init__ = configure_budget
     original_authorize = BudgetClient.authorize
     original_settle = BudgetClient.settle
 

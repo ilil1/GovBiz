@@ -73,7 +73,7 @@
     }
   },
   "pipeline": {
-    "sha256": "1c86933e3b703c14a90320bbcc80affa6f6e5386a152d373e1d9614752476e6b",
+    "sha256": "94f1955247fb7e557735048f8d5e00f8a01043de108ff5c89e1b2015c3fd4935",
     "files": {
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/__init__.py": "dd97af2e88cbf83f4ea93a98e27b6146c1b08345a7d72f76d561b376752034f3",
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py": "be1c07b1ef97ea56a13a8a4d8a6832d01aaba2779a928d5e2af554962ae7796f",
@@ -85,17 +85,17 @@
       "evaluation/support-program-evidence/preparation/__init__.py": "ed23b34b98b302c1954ba474b19cf132d1aa33941fd80a461e33775815d04735",
       "backend/ai-service/app/support_program_evidence/__init__.py": "0f45e7b877d789b6ae9c3bc9e27a1ed3bcfc2f5541b06a82a03ddc4ad5a21856",
       "pipelines/__init__.py": "fec847c3ba661f5cf68da6fd7d232caba1da56729030ddaa839175a540975db2",
-      "pipelines/serve.py": "6cf3b851dc483f9be7c250cfc6062faf9369d82f8bb0af8d1f8ce93bd8410871",
+      "pipelines/serve.py": "662280e33192e07b49e71fd9e2496625c269a8850f13a9c3ad6881a2913d97e3",
       "pipelines/flows/__init__.py": "bff63a8415289c8a8018f3a30da2d1bbc8b17dca465c71a0e5ec16e2a5a658a5",
       "pipelines/evaluation/__init__.py": "0352a71bf22699193053146bca08e0848d01d12146adf268aed383f4be565d94",
-      "pipelines/evaluation/flows.py": "f6b7673c153e20fe8e5619c95871758b5ebf8b756a4236da7b1c5c9af6c86fec",
-      "pipelines/evaluation/capture.py": "e4ed79d7ef607421ef25e918ae71a9c86a160f42af236e51c4e051907e8cd1af",
+      "pipelines/evaluation/flows.py": "348316d75c7a942d0284ae1eef8d68336a874946b172f13871f5889bba84cfc7",
+      "pipelines/evaluation/capture.py": "e38a90d4b97cb8acba74a97f2fe6f5f9ef3ede8ebaf9462670d50416378b0d5d",
       "pipelines/evaluation/tasks.py": "8b5e5eeb8328141ab413e83ca8e921fe98b84e85949630a91541853556b79622",
       "pipelines/evaluation/clients.py": "dbba546257f20d49e5ed1ad6817e48c8575c297205ed10c2967c4c1a1b75fd1e",
-      "pipelines/evaluation/memory_results.py": "2c66c8d1b766ce36a1a4d44887a00e8b781e815fcd32ed1c846993b4c585564d",
+      "pipelines/evaluation/memory_results.py": "162cb73078403c11ff956e09da1015b818b6aebfd01079f5735621917a749924",
       "evaluation/support-program-evidence/budget_client.py": "c88e1447ce4f64ecac53eed756c1fa5b75af42793e201ffd1b5e2eb3b8d7acf2",
-      "evaluation/support-program-evidence/artifact_client.py": "d11998d7b9598af75f6cb849bc5f95d307f621d8fa327d99ceb50fe84e85d7cf",
-      "evaluation/support-program-evidence/journal.py": "fc059c07c405409ae646c05af7907cfc6d516df8d3da3309e5975c1b6133cf4f",
+      "evaluation/support-program-evidence/artifact_client.py": "d587898e2172ccf1906d6b50129f3115d9669efb0e39479c41439b7add5b6c5d",
+      "evaluation/support-program-evidence/journal.py": "91e0e9e1a572b2b153d71c3d399d38bb9671538f25b5ee2196e4a15f71fe7e22",
       "evaluation/support-program-evidence/faithfulness.py": "29fb2db7e66ba9e9c2b36ab3d6fb467f236e76ca096e49df8c51dd9b33c2367c",
       "evaluation/support-program-evidence/answer_relevancy.py": "99e915c11a9684e292194cd487e8c0dcd31bb141d1e0416636855a20d618d9b1",
       "backend/ops-service/apps/evaluations/catalog.py": "6425669a4c766324e878a5fb4df6b3287133c087307ea51c7090be3b31166ffd",
@@ -103,7 +103,7 @@
       "backend/ops-service/apps/evaluations/execution_spec.py": "d0cff980a7d06d631cecc41042dfc911e3d76acd0eb9e4823434b2336815b6b3",
       "backend/ops-service/apps/evaluations/quality_policy.py": "5130f61b4f41a0eb32b261f6fee65779b0166992c9d5f26d60959b0d63724e30",
       "backend/ops-service/apps/evaluations/vector_cache.py": "d0a08e7922f4dcd47c19165a21bd700c9aa9128a24ddffc2b387b50078c15bb3",
-      "backend/ops-service/apps/evaluations/artifact_files.py": "162563647e602cdc9584af79bb9f09dcbb0d73825b66d4e505452ee23a84db23",
+      "backend/ops-service/apps/evaluations/artifact_files.py": "f9cb5e854f5410b95aa8eca0c1eee17a51c69a1dc49b356983846f251da931d3",
       "backend/ops-service/apps/evaluations/managed_materials.py": "c037ffae6d10c146d3a4bf7dea188bd4f32d913d3c6e3e0527c67173af7f90da"
     }
   },

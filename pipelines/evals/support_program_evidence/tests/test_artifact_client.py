@@ -45,3 +45,21 @@ def test_new_artifact_requires_create_condition_and_valid_ack(client, monkeypatc
 def test_invalid_artifact_names_are_rejected(client, name):
     with pytest.raises(ArtifactUnavailable):
         client.put(name, b"{}")
+
+
+
+def test_put_comparison_sends_json_and_checks_digest(client, monkeypatch):
+    comparison = {"labels": ["검토"], "case_count": 3}
+    expected = json.dumps(comparison, sort_keys=True, separators=(",", ":")).encode()
+    digest = hashlib.sha256(expected).hexdigest()
+
+    def request(method, suffix, data, headers):
+        assert (method, suffix, data) == ("PUT", "comparison", expected)
+        assert headers == {"Content-Type": "application/json", "X-Artifact-Sha256": digest}
+        return json.dumps({"accepted": True, "sha256": digest}).encode()
+
+    monkeypatch.setattr(client, "_request", request)
+    client.put_comparison(comparison)
+    monkeypatch.setattr(client, "_request", lambda *args: b'{"accepted":true}')
+    with pytest.raises(ArtifactUnavailable):
+        client.put_comparison(comparison)

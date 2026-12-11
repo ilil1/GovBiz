@@ -490,7 +490,7 @@ pipelines/.venv/bin/python infrastructure/llmops/smoke.py \
 - 같은 캡처 재실행 시 동일한 평가 실행 ID·점수 ID 사용
 - 정상 두 번과 잘못된 입력 한 번의 Prefect 서버 상태 `COMPLETED / COMPLETED / FAILED`
 
-`verification.json`에 검증 결과가, 각 실행 폴더에는 `manifest.json`, `results.json`, `comparison.json`이 남는다. 실패한 실행은 이미 만든 부분 산출물을 보존하고 manifest에 실패를 기록한다. 신규 HTML 보고서는 생성하지 않는다.
+`verification.json`에 검증 결과가, 각 실행 폴더에는 `manifest.json`, `results.json`이 남는다. 비교 JSON은 흐름의 반환값으로 검증하며, Ops에서 접수한 실행은 실행기가 Ops API로 전송해 `EvaluationRun.comparison`에 저장한다. 실패한 실행은 이미 만든 부분 산출물을 보존하고 manifest에 실패를 기록한다. 신규 HTML 보고서는 생성하지 않는다.
 보고서에는 실행 ID와 기준 실행 ID가 있고, Langfuse 점수 metadata에는 동일한 평가 실행 ID가 있다.
 
 ## Ops 평가 취소

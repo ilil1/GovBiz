@@ -252,6 +252,40 @@ class LinkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 links.completed_evidence(["restored-db"], {}, database_schema=True)
 
+    def test_database_comparison_restore_checks_the_run_field_without_an_artifact(self):
+        base = self.root / REQUEST
+        source = {
+            name: (base / name).read_bytes()
+            for name in ("request.json", "evaluation/manifest.json")
+        }
+        comparison = {"schema_version": 2, "evaluation_run_id": EVALUATION, "current": SUMMARY}
+        raw = json.dumps(comparison, sort_keys=True, separators=(",", ":")).encode()
+        expected_hash = hashlib.sha256(raw).hexdigest()
+        manifest = json.loads(source["evaluation/manifest.json"])
+        manifest.update(
+            report_format="evaluation-run-comparison-v1",
+            comparison_sha256=expected_hash,
+            artifact_sha256={},
+        )
+        source["evaluation/manifest.json"] = json.dumps(manifest).encode()
+        with (
+            patch.object(
+                links.database,
+                "query",
+                side_effect=[
+                    json.dumps(ROW),
+                    json.dumps(comparison),
+                    json.dumps(ROW),
+                    json.dumps(comparison | {"bad": True}),
+                ],
+            ),
+            patch.object(links, "database_artifacts", return_value=(source, True, None)),
+        ):
+            result = links.completed_evidence(["restored-db"], {}, database_schema=True)
+            self.assertEqual(result[REQUEST]["comparison_sha256"], expected_hash)
+            with self.assertRaisesRegex(ValueError, "comparison differs"):
+                links.completed_evidence(["restored-db"], {}, database_schema=True)
+
     def test_empty_results_requires_matching_migration_proof_and_no_pending_journals(self):
         inventory = [
             {

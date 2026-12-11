@@ -1,5 +1,6 @@
 """허용된 평가 파일의 경로와 크기를 제한한다. Django·평가 SDK에 의존하지 않는다."""
 
+import json
 import os
 import re
 import stat
@@ -11,6 +12,7 @@ from .catalog import DATASETS
 
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_RECEIPT_BYTES = 8 * 1024
+RUN_COMPARISON_FORMAT = "evaluation-run-comparison-v1"
 RESULT_FILES = frozenset(
     {
         "request.json",
@@ -30,6 +32,11 @@ EVIDENCE_FILES = frozenset(
     for dataset in DATASETS.values()
     for name in [dataset["fixture"], *[item["path"] for item in dataset["captures"]]]
 )
+
+
+def comparison_bytes(value):
+    """Use the same bytes on the wire and after MySQL normalizes JSON object keys."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
 def validate_token(token):

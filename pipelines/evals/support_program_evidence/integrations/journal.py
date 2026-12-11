@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 from filelock import FileLock, Timeout
-from govbiz_evaluation_contracts.artifact_files import RESULT_FILES
+from govbiz_evaluation_contracts.artifact_files import MAX_FILE_BYTES, RESULT_FILES, RUN_COMPARISON_FORMAT, comparison_bytes
 
 from support_program_evidence.integrations.artifact_client import ArtifactClient, ArtifactUnavailable
 
@@ -41,6 +41,53 @@ def journal_lock(journal_root, run_id):
     return FileLock(str(target), timeout=0)
 
 
+def _legacy_comparison(client, raw, manifest_path):
+    """Resume an older journal without creating another comparison artifact."""
+    if len(raw) > MAX_FILE_BYTES:
+        raise ArtifactUnavailable("Legacy comparison is too large")
+    existing = client.get(client.run_id, "evaluation/comparison.json", missing_ok=True)
+    if existing is not None and existing != raw:
+        raise ArtifactUnavailable("Stored legacy comparison differs from the journal")
+
+    if manifest_path is None or manifest_path.stat().st_size > MAX_FILE_BYTES:
+        raise ArtifactUnavailable("Legacy comparison has no valid manifest")
+    try:
+        manifest = json.loads(manifest_path.read_bytes())
+        if not isinstance(manifest, dict):
+            raise ValueError("Invalid manifest")
+        hashes = manifest.get("artifact_sha256", {})
+        if existing is not None:
+            if manifest.get("status") == "completed" and (
+                not isinstance(hashes, dict) or hashes.get("comparison.json") != hashlib.sha256(raw).hexdigest()
+            ):
+                raise ValueError("Stored comparison differs from completed manifest")
+            # Leave the old manifest and its already durable bytes intact.
+            return None
+        comparison = json.loads(raw)
+        if (
+            not isinstance(comparison, dict)
+            or comparison.get("schema_version") != 2
+            or manifest.get("report_format") != "comparison-json-v1"
+            or manifest.get("status") != "completed"
+            or manifest.get("report") != "comparison.json"
+            or not isinstance(hashes, dict)
+            or hashes.get("comparison.json") != hashlib.sha256(raw).hexdigest()
+            or not re.fullmatch(r"[a-f0-9]{32}", str(comparison.get("evaluation_run_id", "")))
+            or comparison["evaluation_run_id"] != manifest.get("evaluation_run_id")
+        ):
+            raise ValueError("Unverified legacy comparison")
+        manifest.pop("report")
+        hashes.pop("comparison.json")
+        manifest.update(report_format=RUN_COMPARISON_FORMAT,
+                        comparison_sha256=hashlib.sha256(comparison_bytes(comparison)).hexdigest())
+        # Identical retry bytes allow recovery after an acknowledgement was lost.
+        updated = (json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
+    except (ValueError, KeyError, TypeError, RecursionError) as error:
+        raise ArtifactUnavailable("Invalid legacy comparison or manifest") from error
+    client.put_comparison(comparison)
+    return updated
+
+
 def flush_journal(client, output):
     """Upload and read back supported files, publishing a manifest only at the end."""
     output = Path(output)
@@ -63,10 +110,19 @@ def flush_journal(client, output):
             unsupported = True
     paths.sort(key=lambda item: (item[0] == "evaluation/manifest.json", item[0]))
     inventory = {}
+    manifest_path = dict(paths).get("evaluation/manifest.json")
+    updated_manifest = None
     for name, path in paths:
-        if unsupported and name == "evaluation/manifest.json":
+        if unsupported and name in {"evaluation/comparison.json", "evaluation/manifest.json"}:
             continue
         raw = path.read_bytes()
+        if name == "evaluation/comparison.json":
+            updated_manifest = _legacy_comparison(client, raw, manifest_path)
+            if updated_manifest is None:
+                inventory[name] = hashlib.sha256(raw).hexdigest()
+            continue
+        if name == "evaluation/manifest.json" and updated_manifest is not None:
+            raw = updated_manifest
         client.put(name, raw)
         if client.get(client.run_id, name) != raw:
             raise ArtifactUnavailable("Stored artifact verification failed")

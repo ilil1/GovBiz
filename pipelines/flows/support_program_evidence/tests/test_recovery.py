@@ -53,7 +53,7 @@ def recover(config, request_id=None):
 
 
 @pytest.mark.parametrize("failure_stage", ["report", "publish"])
-def test_recovery_after_failure_preserves_source_and_never_calls_model(source, monkeypatch, tmp_path, failure_stage):
+def test_recovery_after_failure_preserves_source_and_never_calls_model(source, monkeypatch, tmp_path, failure_stage, comparisons):
     source_id, config = source
     source_manifest = (tmp_path / source_id / "evaluation/manifest.json").read_bytes()
     attempt_id = str(uuid4())
@@ -83,7 +83,8 @@ def test_recovery_after_failure_preserves_source_and_never_calls_model(source, m
     assert result["status"] == "completed" and result["model_api_calls"] == 0
     assert len(seen) == 1
     assert (tmp_path / source_id / "evaluation/manifest.json").read_bytes() == source_manifest
-    assert (tmp_path / retry_id / "evaluation/comparison.json").is_file()
+    assert retry_id in comparisons
+    assert not (tmp_path / retry_id / "evaluation/comparison.json").exists()
     assert not (tmp_path / retry_id / "evaluation/report.html").exists()
     assert json.loads((tmp_path / retry_id / "request.json").read_text())["recovery_config"] == next_config
     with pytest.raises(FileExistsError):
@@ -114,14 +115,14 @@ def test_missing_baseline_does_not_fall_back_or_generate(source, tmp_path):
         recover(config)
 
 
-def test_source_request_symlink_outside_directory_is_rejected(source, tmp_path):
-    source_id, config = source
+def test_legacy_source_request_symlink_outside_directory_is_rejected(source, tmp_path):
+    source_id, _ = source
     path = tmp_path / source_id / "request.json"
     outside = tmp_path / "request-copy.json"
     path.rename(outside)
     path.symlink_to(outside)
-    with pytest.raises(ValueError, match="EXECUTION_SPEC_MISMATCH"):
-        recover(config)
+    with pytest.raises(ValueError, match="Recovery input path is invalid"):
+        read_recovery_inputs(tmp_path, packaged_evidence_root(ops_flow.ROOT), source_id)
 
 
 def test_recovery_cannot_accept_live_parameters(source):
