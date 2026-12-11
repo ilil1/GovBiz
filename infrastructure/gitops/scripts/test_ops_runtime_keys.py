@@ -260,18 +260,110 @@ class CaptureTests(unittest.TestCase):
 
 
 class ReceiptTests(unittest.TestCase):
-    def test_both_signature_versions_are_checked_and_summary_is_not_a_receipt(self):
+    def test_journal_and_legacy_paths_require_the_same_signature_and_identity(self):
+        token = payload()["keys"]["budget"]
+        legacy = f"{REQUEST}/capture/usage-0.json"
+        journal = f".journal/{legacy}"
+        entry = receipt(token)
+        self.assertEqual(keys.receipt_signatures({legacy: entry, journal: entry}, token), 2)
+        for path in (
+            f".journal/{REQUEST}/capture/usage-01.json",
+            f".journal/{REQUEST}/capture/usage-1.json",
+            ".journal/../capture/usage-0.json",
+            f".journal/other/{REQUEST}/capture/usage-0.json",
+        ):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                keys.receipt_signatures({path: entry}, token)
+        for changed, bad_token in (
+            (entry, "wrong" * 12),
+            (entry | {"size": entry["size"] + 1}, token),
+        ):
+            with self.assertRaises(ValueError):
+                keys.receipt_signatures({journal: changed}, bad_token)
+
+    def test_all_signature_versions_are_checked_and_summary_is_not_a_receipt(self):
         token = payload()["keys"]["budget"]
         entries = {
             f"{REQUEST}/capture/usage-{version}.json": receipt(token, version, version)
-            for version in (1, 2)
+            for version in (1, 2, 3)
         }
         entries[REQUEST + "/capture/usage-summary.json"] = {}
-        self.assertEqual(keys.receipt_signatures(entries, token), 2)
+        self.assertEqual(keys.receipt_signatures(entries, token), 3)
         self.assertEqual(keys.receipt_signatures({}, ""), 0)
         for bad in ("wrong" * 12, ""):
             with self.assertRaises(ValueError):
                 keys.receipt_signatures(entries, bad)
+
+    def test_rotated_key_reports_preserved_receipts_without_trusting_them(self):
+        token = payload()["keys"]["budget"]
+        old = "retired_synthetic_" + "z" * 40
+        entries = {
+            f"{REQUEST}/capture/usage-{sequence}.json": receipt(
+                token if sequence == 0 else old, sequence=sequence
+            )
+            for sequence in range(5)
+        }
+        corrected = base64.b64decode(entries[f"{REQUEST}/capture/usage-2.json"]["data"])
+        ledger = {
+            (REQUEST, 0): {"state": "settled"},
+            (REQUEST, 1): {"state": "settled"},
+            (REQUEST, 2): {
+                "state": "corrected",
+                "raw": corrected,
+                "sha256": hashlib.sha256(corrected).hexdigest(),
+            },
+            (REQUEST, 3): {"state": "unsettled"},
+        }
+        journal = {
+            f".journal/{REQUEST}/capture/usage-1.json": entries[f"{REQUEST}/capture/usage-1.json"]
+        }
+        result = keys.classify_receipts([entries, journal], token, ledger)
+        self.assertEqual(
+            result,
+            {
+                "authenticated": 1,
+                "authenticated_unsettled": 0,
+                "authenticated_unbound": 0,
+                "unauthenticated_settled": 1,
+                "unauthenticated_corrected": 1,
+                "unauthenticated_unsettled": 1,
+                "unauthenticated_unbound": 1,
+                "duplicate_copies": 1,
+            },
+        )
+        with self.assertRaises(ValueError):
+            keys.receipt_signatures(entries, token)
+
+    def test_valid_signatures_do_not_establish_settlement_or_ledger_link(self):
+        token = payload()["keys"]["budget"]
+        entries = {
+            f"{REQUEST}/capture/usage-{sequence}.json": receipt(token, sequence=sequence)
+            for sequence in range(2)
+        }
+        result = keys.classify_receipts([entries], token, {(REQUEST, 0): {"state": "unsettled"}})
+        self.assertEqual(result["authenticated"], 2)
+        self.assertEqual(result["authenticated_unsettled"], 1)
+        self.assertEqual(result["authenticated_unbound"], 1)
+
+    def test_corrected_or_duplicate_receipts_cannot_disagree_with_the_ledger(self):
+        token = payload()["keys"]["budget"]
+        entry = receipt("retired_synthetic_" + "z" * 40)
+        raw = base64.b64decode(entry["data"])
+        path = f"{REQUEST}/capture/usage-0.json"
+        ledger = {
+            (REQUEST, 0): {
+                "state": "corrected",
+                "raw": raw + b" ",
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        }
+        with self.assertRaisesRegex(ValueError, "ledger evidence"):
+            keys.classify_receipts([{path: entry}], token, ledger)
+        another = receipt("another_retired_" + "x" * 40)
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            keys.classify_receipts([{path: entry}, {f".journal/{path}": another}], token, {})
+        with self.assertRaises(ValueError):
+            keys.classify_receipts([{f"{REQUEST}/capture/usage-01.json": entry}], token, {})
 
     def test_receipt_path_identity_signature_and_duplicate_json_keys_are_rejected(self):
         token = payload()["keys"]["budget"]

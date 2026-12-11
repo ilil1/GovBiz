@@ -1,6 +1,7 @@
 """Prefect 실행 순서에서 실패·중복 실행을 정상 완료로 숨기지 않는지 검증한다."""
 
 from copy import deepcopy
+from hashlib import sha256
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,7 +33,9 @@ def test_required_step_failure_is_not_marked_completed(monkeypatch, tmp_path, st
     output = tmp_path / "run"
     with pytest.raises(RuntimeError, match="test failure"):
         capture.evaluate_capture.fn(str(FIXTURE), str(CAPTURE), str(CAPTURE), str(output))
-    assert json.loads((output / "manifest.json").read_text())["status"] == "failed"
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert manifest["status"] == "failed"
+    assert manifest["report_format"] == "comparison-json-v1"
 
 
 def test_overlapping_manual_run_is_rejected_before_writes(tmp_path):
@@ -65,6 +68,13 @@ def test_reassessment_score_provenance_and_distinct_deterministic_ids(monkeypatc
         output = tmp_path / name
         result = capture.evaluate_capture.fn(str(FIXTURE), str(CAPTURE), str(CAPTURE), str(output), reassessment=provenance)
         comparison = json.loads((output / "comparison.json").read_text(encoding="utf-8"))
+        assert result["report_format"] == "comparison-json-v1"
+        assert result["report"] == "comparison.json"
+        assert result["artifact_sha256"] == {
+            "comparison.json": sha256((output / "comparison.json").read_bytes()).hexdigest()
+        }
+        assert not (output / "report.html").exists()
+        assert not (output / "evidently.json").exists()
         payloads = captured[-1]
         assert result["evaluation_run_id"] == comparison["evaluation_run_id"]
         assert all(item["metadata"]["evaluation_run_id"] == result["evaluation_run_id"] for item in payloads)
@@ -105,3 +115,33 @@ def test_reassessment_invalid_provenance_fails_before_writing(tmp_path, mutation
     with pytest.raises(ValueError, match="invalid reassessment provenance"):
         capture.evaluate_capture.fn(str(FIXTURE), str(CAPTURE), str(CAPTURE), str(target), reassessment=provenance)
     assert not target.exists()
+
+
+def test_saved_answer_judgment_keeps_source_provenance_in_report_and_scores(monkeypatch, tmp_path):
+    base = reporting.load_results(FIXTURE, CAPTURE)
+    settings = LangfuseSettings(enabled=True, base_url="http://localhost:13000", public_key="test", secret_key="test")
+    captured = []
+    monkeypatch.setattr(capture, "prepare", lambda *_args: deepcopy(base))
+    monkeypatch.setattr(capture, "render", lambda current, reference, _output: {
+        "evaluation_run_id": current["run_id"], "reference_run_id": reference["run_id"], "artifact_sha256": {}})
+    monkeypatch.setattr(capture, "publish", lambda current: captured.extend(reporting.score_payloads(current, settings)) or [])
+    monkeypatch.setattr(capture, "flow_run", SimpleNamespace(id="00000000-0000-0000-0000-000000000001"))
+    provenance = {"source_run_id": "1f270c5b-4f7d-434d-8415-3285917c796b",
+                  "source_spec_sha256": "a" * 64, "source_capture_sha256": "b" * 64,
+                  "approval_sha256": "c" * 64}
+    output = tmp_path / "run"
+    manifest = capture.evaluate_capture.fn(str(FIXTURE), str(CAPTURE), str(CAPTURE), str(output),
+                                           judge_resume=provenance)
+    raw = (output / "comparison.json").read_bytes()
+    assert manifest["judge_resume"] == json.loads(raw)["judge_resume"] == provenance
+    assert manifest["artifact_sha256"]["comparison.json"] == sha256(raw).hexdigest()
+    assert captured and all(item["metadata"]["record_kind"] == "saved-answer-judgement" for item in captured)
+    assert all(item["metadata"]["source_capture_sha256"] == provenance["source_capture_sha256"] for item in captured)
+
+
+def test_invalid_judgment_recovery_provenance_fails_before_writing(tmp_path):
+    output = tmp_path / "invalid"
+    with pytest.raises(ValueError, match="invalid judgment recovery provenance"):
+        capture.evaluate_capture.fn(str(FIXTURE), str(CAPTURE), str(CAPTURE), str(output),
+                                    judge_resume={"source_run_id": "not-a-uuid"})
+    assert not output.exists()

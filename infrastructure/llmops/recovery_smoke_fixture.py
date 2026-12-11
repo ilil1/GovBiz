@@ -86,7 +86,11 @@ def verify(source_id, recovery_id, root):
     settings = LangfuseSettings.from_environment()
     expected = {item["id"]: item for item in reporting.score_payloads(result, settings)}
     assert len(expected) == 22 and set(manifest["score_ids"]) == set(expected)
-    assert sha256((folder / "evaluation/report.html").read_bytes()).hexdigest() == manifest["artifact_sha256"]["report.html"]
+    assert manifest["report_format"] == "comparison-json-v1" and manifest["report"] == "comparison.json"
+    raw = (folder / "evaluation/comparison.json").read_bytes()
+    assert sha256(raw).hexdigest() == manifest["artifact_sha256"]["comparison.json"]
+    assert json.loads(raw)["evaluation_run_id"] == manifest["evaluation_run_id"]
+    assert not (folder / "evaluation/report.html").exists()
     with httpx.Client(timeout=10) as transport:
         client = LangfuseAPI(username=settings.public_key, password=settings.secret_key,
                              base_url=settings.base_url, httpx_client=transport, timeout=10)

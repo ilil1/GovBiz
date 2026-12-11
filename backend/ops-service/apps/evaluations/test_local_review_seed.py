@@ -21,10 +21,13 @@ from .catalog import public_datasets
 from .execution_spec import digest
 from .management.commands import bootstrap_local_reviews as seed
 from .models import (
+    EvaluationArtifact,
+    EvaluationArtifactImportProof,
     EvaluationBaseline,
     EvaluationBaselineChange,
     EvaluationBudget,
     EvaluationCaseReview,
+    EvaluationLegacyReportVerification,
     EvaluationRun,
     FixtureReview,
     QualityAssessment,
@@ -42,7 +45,7 @@ class SeedFileTests(SimpleTestCase):
     def test_git_seed_has_only_review_history_and_no_personal_account(self):
         document, files = seed.load_seed()
         self.assertEqual(len(document["records"]), 24)
-        self.assertEqual(len(files), 14)
+        self.assertEqual(len(files), 12)
         self.assertEqual(document["source_run_id"], CURRENT_RUN)
         self.assertIn(f"{CURRENT_RUN}/capture/capture.json", files)
         self.assertIn(f"{CURRENT_RUN}/reference-capture.json", files)
@@ -66,6 +69,23 @@ class SeedFileTests(SimpleTestCase):
         document["artifacts"][0]["sha256"] = "0" * 64
         with patch.object(seed.json, "loads", return_value=document):
             with self.assertRaisesMessage(CommandError, "integrity check failed"):
+                seed.load_seed()
+
+    def test_legacy_report_verification_must_match_seed_manifest(self):
+        document, _ = seed.load_seed()
+        document["legacy_reports"][0]["report_sha256"] = "0" * 64
+        with patch.object(
+            seed.json,
+            "loads",
+            side_effect=lambda raw: (
+                document
+                if isinstance(raw, str) and '"records"' in raw
+                else json._default_decoder.decode(
+                    raw.decode("utf-8") if isinstance(raw, bytes) else raw
+                )
+            ),
+        ):
+            with self.assertRaisesMessage(CommandError, "legacy report verification"):
                 seed.load_seed()
 
     def test_accounts_and_unsafe_artifact_paths_are_rejected(self):
@@ -125,6 +145,14 @@ class LocalReviewSeedTests(TestCase):
 
     def test_import_preserves_human_decisions_hashes_and_timestamps(self):
         self.assertEqual(seed.import_seed(), "SHARED_REVIEWS_IMPORTED_REVIEW_REQUIRED")
+        self.assertEqual(EvaluationArtifact.objects.count(), 12)
+        proof = EvaluationArtifactImportProof.objects.get(pk=1)
+        self.assertTrue(proof.complete)
+        self.assertEqual(proof.inventory, [])
+        self.assertEqual(proof.inventory_sha256, sha256(b"[]").hexdigest())
+        self.assertEqual(EvaluationLegacyReportVerification.objects.count(), 2)
+        self.assertFalse(EvaluationArtifact.objects.filter(name="evaluation/report.html").exists())
+        self.assertEqual(list(self.root.iterdir()), [])
         run = EvaluationRun.objects.get(pk=CURRENT_RUN)
         self.assertEqual(str(run.pk), self.document["source_run_id"])
         self.assertEqual(EvaluationRun.objects.count(), 2)
@@ -258,6 +286,7 @@ class LocalReviewSeedTests(TestCase):
         baseline.version += 1
         baseline.save()
         path = self.root / self.document["source_run_id"] / "request.json"
+        path.parent.mkdir()
         path.write_bytes(b"local-change")
         with patch.object(seed, "load_seed", side_effect=AssertionError("must not reread seed")):
             self.assertEqual(seed.import_seed(), "EXISTING_DATA_PRESERVED")

@@ -132,6 +132,8 @@ jobs:
         run: uv run --locked python scripts/check-schema.py
       - name: Test against MySQL 8.4
         run: uv run --locked python manage.py test --noinput
+      - name: Test maintenance admission recovery against MySQL 8.4
+        run: PYTHONPATH=../../infrastructure/gitops/scripts uv run --locked python manage.py test ops_compose_api_last_mysql_cases --noinput
       - name: Rehearse legacy Ops schema upgrade and paused admission on separate MySQL database
         env:
           OPS_SCHEMA_TEST_ONLY: "true"

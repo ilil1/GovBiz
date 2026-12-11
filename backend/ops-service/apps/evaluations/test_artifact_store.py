@@ -52,6 +52,26 @@ class ArtifactServerMixin:
 
 class ArtifactStoreTests(ArtifactServerMixin, SimpleTestCase):
     def setUp(self):
+        database_artifacts = patch(
+            "apps.evaluations.artifact_store.read_db_artifact", return_value=None
+        )
+        database_artifacts.start()
+        self.addCleanup(database_artifacts.stop)
+        legacy_fallback = patch(
+            "apps.evaluations.artifact_store.legacy_fallback_allowed", return_value=True
+        )
+        legacy_fallback.start()
+        self.addCleanup(legacy_fallback.stop)
+        database_health = patch(
+            "apps.evaluations.models.EvaluationArtifact.objects.exists", return_value=True
+        )
+        database_health.start()
+        self.addCleanup(database_health.stop)
+        legacy_certificate = patch(
+            "apps.evaluations.services.EvaluationLegacyReportVerification.objects.filter"
+        )
+        legacy_certificate.start().return_value.exists.return_value = False
+        self.addCleanup(legacy_certificate.stop)
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
@@ -165,6 +185,59 @@ class ArtifactStoreTests(ArtifactServerMixin, SimpleTestCase):
         with self.assertRaises(artifact_store.ResultsUnavailable):
             recovery_config(self.run)
 
+    def test_new_json_report_requires_exact_comparison_digest(self):
+        self.write_complete()
+        manifest_path = self.folder / "evaluation/manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest.update(report_format="comparison-json-v1", report="comparison.json")
+        manifest["artifact_sha256"].pop("report.html")
+        manifest_path.write_text(json.dumps(manifest))
+        (self.folder / "evaluation/report.html").unlink()
+        self.assertIsNone(read_result(self.run)[2])
+        comparison_path = self.folder / "evaluation/comparison.json"
+        comparison_path.write_bytes(comparison_path.read_bytes() + b" ")
+        with self.assertRaises(artifact_store.ResultsUnavailable):
+            read_result(self.run)
+
+    def test_legacy_certificate_binds_manifest_and_verified_report_hash(self):
+        report = self.write_complete()
+        manifest_path = self.folder / "evaluation/manifest.json"
+        original = manifest_path.read_bytes()
+        expected_manifest, expected_report = (
+            sha256(original).hexdigest(),
+            sha256(report).hexdigest(),
+        )
+        (self.folder / "evaluation/report.html").unlink()
+
+        def certificate(**kwargs):
+            matched = kwargs == {
+                "run_id": self.run.id,
+                "manifest_sha256": expected_manifest,
+                "report_sha256": expected_report,
+            }
+            return Mock(exists=Mock(return_value=matched))
+
+        with patch(
+            "apps.evaluations.services.EvaluationLegacyReportVerification.objects.filter",
+            side_effect=certificate,
+        ):
+            self.assertIsNone(read_result(self.run)[2])
+            manifest_path.write_bytes(original + b" ")
+            with self.assertRaises(artifact_store.ResultsUnavailable):
+                read_result(self.run)
+            manifest = json.loads(original)
+            manifest["artifact_sha256"]["report.html"] = "0" * 64
+            manifest_path.write_text(json.dumps(manifest))
+            with self.assertRaises(artifact_store.ResultsUnavailable):
+                read_result(self.run)
+
+    def test_legacy_unmigrated_html_still_verified(self):
+        report = self.write_complete()
+        self.assertEqual(read_result(self.run)[2], report)
+        (self.folder / "evaluation/report.html").write_bytes(b"altered")
+        with self.assertRaises(artifact_store.ResultsUnavailable):
+            read_result(self.run)
+
     def test_runtime_checks_remote_storage_without_claiming_execution(self):
         with patch(
             "apps.evaluations.prefect_client.request_json",
@@ -183,7 +256,11 @@ class ArtifactStoreTests(ArtifactServerMixin, SimpleTestCase):
         self.assertEqual(value["checks"]["result_artifact"], "NOT_CHECKED")
         with override_settings(LLMOPS_ARTIFACT_TOKEN="b" * 64):
             self.assertEqual(inspect_runtime()["checks"]["evidence"], "FAIL")
-            self.assertFalse(artifact_store.check_results())
+            # Result storage is the Ops database; the token still controls legacy evidence.
+            with patch(
+                "apps.evaluations.models.EvaluationArtifact.objects.exists", return_value=True
+            ):
+                self.assertTrue(artifact_store.check_results())
 
     def test_authentication_and_read_only_routes(self):
         for token in ("", "wrong", "b" * 64):
@@ -310,14 +387,12 @@ class RemoteReviewTests(ArtifactServerMixin, ReviewFixture, TestCase):
 
     def test_report_review_quality_and_baseline_use_remote_bytes(self):
         response = self.client.get(self.url + "/report")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.content, b"<html>test report</html>")
-        self.assertIn("sandbox", response["Content-Security-Policy"])
+        self.assertEqual(response.status_code, 410)
         self.review()
         self.promote()
 
     def test_report_corruption_is_not_served(self):
         (self.root / str(self.run.id) / "evaluation/report.html").write_bytes(b"unverified")
         response = self.client.get(self.url + "/report")
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 410)
         self.assertNotIn(b"unverified", response.content)

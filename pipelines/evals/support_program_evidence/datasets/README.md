@@ -14,7 +14,7 @@
 평가 기능의 실제 코드는 `pipelines/evals/support_program_evidence/`에 역할별로 구성합니다. 이 폴더에는 기존 평가 자료와 기록을 보존합니다.
 
 - `evaluators/`: 답변과 RAG 검색·인용을 평가하고 지표를 계산합니다.
-- `reports/`: 평가 결과를 비교하고 Evidently 보고서를 만듭니다.
+- `reports/`: 평가 결과의 비교 지표와 JSON 보고서를 만듭니다.
 - `integrations/`: 모델 응답 생성과 예산 연결 등 외부 실행을 담당합니다.
 - `preparation/`: 공고 원문 및 평가 자료 검증·준비 도구를 둡니다.
 - `pipelines/evals/support_program_evidence/tests/`: 평가 패키지 테스트입니다. 등록된 fixture와 `runs/` 기록은 `datasets/`에서 관리합니다.
@@ -397,16 +397,9 @@ Windows 체크아웃에서도 같은 원본을 재검증하기 위한 규칙이�
 
 ## 실행 방법
 
-### Langfuse·Prefect·Pandera·Evidently·pandas 평가 배치
+### Langfuse·Prefect·Pandera·pandas 평가 배치
 
-[평가 파이프라인](../../../../pipelines/flows/support_program_evidence/capture.py)는 기존 캡처의 점수를 재계산하고 검증된 결과를 Langfuse와 Evidently에 연결합니다.
-새 모델 호출 없이 Prefect로 실행하며, 원본 캡처를 덮어쓰지 않습니다.
-Evidently 원본 보고서는 기존 점수 분포와 함께 같은 사례에서 양쪽이 측정된 점수의 변화
-(후보 − 비교 대상) 분포와 양쪽에서 측정된 사례의 비율을 보여줍니다. 변화 그래프의 Reference 0은 비교 대상 점수가
-아닌 변화 없음의 기준선입니다. 소수 사례의 변화는 통계적 유의성이나 자동 품질 합격을 뜻하지
-않으며, 과거에 생성된 보고서는 새 차트로 소급 변경되지 않습니다.
-새 원본 보고서의 차트는 최대 두 열로 배치합니다. 잠긴 Evidently 0.7.23의 보고서 위젯 크기를
-사용하므로 버전 변경 시 실제 HTML 배치와 위젯 구조를 함께 검증해야 합니다.
+[평가 파이프라인](../../../../pipelines/flows/support_program_evidence/capture.py)은 저장된 캡처를 새 모델 호출 없이 재계산하고 비교 결과와 Langfuse 점수를 기록합니다. 신규 HTML 보고서는 생성하지 않습니다. 같은 사례에서 함께 측정된 값만 비교하며 미측정은 0으로 바꾸지 않습니다. 과거 보고서와 캡처의 출처는 유지합니다.
 AI Service와 같은 Python 3.12를 사용하며, 평가 의존성은
 저장소 루트에서 `uv sync --project pipelines --locked --extra dev`으로 설치합니다.
 평가 계산은 `pipelines/evals/support_program_evidence/`에, Prefect 순서·재시도·등록과 Langfuse 전송은 `pipelines/flows/support_program_evidence/`에 있습니다.

@@ -471,22 +471,19 @@ class EvaluationTests(TestCase):
             )
             self.assertTrue(parse_qs(link.query)["dateRange"][0].startswith("0-"))
             response = self.client.get(f"/api/v1/ops/evaluations/{run.id}/report")
-            self.assertEqual(response.status_code, 200)
-            self.assertIn("sandbox allow-scripts;", response["Content-Security-Policy"])
-            self.assertNotIn("allow-same-origin", response["Content-Security-Policy"])
-            self.assertIn("평가 결과".encode(), response.content)
+            self.assertEqual(response.status_code, 410)
             data = self.client.get(f"/api/v1/ops/evaluations/{run.id}").json()
             self.assertEqual(data["report_url"], f"/api/v1/ops/evaluations/{run.id}/report")
             self.assertIn("/scores?", data["langfuse_url"])
             report.write_text("tampered")
             self.assertEqual(
-                self.client.get(f"/api/v1/ops/evaluations/{run.id}/report").status_code, 404
+                self.client.get(f"/api/v1/ops/evaluations/{run.id}/report").status_code, 410
             )
             self.assertEqual(
                 self.client.get(
                     f"/api/v1/ops/evaluations/{run.id}/report?view=compact"
                 ).status_code,
-                404,
+                410,
             )
 
     @patch("apps.evaluations.prefect_client.read_run", return_value={"state_type": "COMPLETED"})
@@ -578,7 +575,7 @@ class EvaluationTests(TestCase):
             self.assertEqual(result.comparison["reference_run_id"], "b" * 32)
             path.write_text(path.read_text() + " ")
             self.assertEqual(
-                self.client.get(f"/api/v1/ops/evaluations/{run.id}/report").status_code, 404
+                self.client.get(f"/api/v1/ops/evaluations/{run.id}/report").status_code, 410
             )
             for schema_version in (None, 3):
                 altered = dict(comparison)
@@ -588,7 +585,7 @@ class EvaluationTests(TestCase):
                     altered["schema_version"] = schema_version
                 path.write_text(json.dumps(altered))
                 self.assertEqual(
-                    self.client.get(f"/api/v1/ops/evaluations/{run.id}/report").status_code, 404
+                    self.client.get(f"/api/v1/ops/evaluations/{run.id}/report").status_code, 410
                 )
             path.write_text(json.dumps(comparison))
             marker = folder / "request.json"
@@ -596,7 +593,7 @@ class EvaluationTests(TestCase):
             data["reference_capture_id"] = "another-run"
             marker.write_text(json.dumps(data))
             self.assertEqual(
-                self.client.get(f"/api/v1/ops/evaluations/{run.id}/report").status_code, 404
+                self.client.get(f"/api/v1/ops/evaluations/{run.id}/report").status_code, 410
             )
 
     @override_settings(
@@ -759,7 +756,7 @@ class EvaluationTests(TestCase):
             capture["model"] = "wrong-model"
             capture_path.write_text(json.dumps(capture))
             self.assertEqual(
-                self.client.get(f"/api/v1/ops/evaluations/{run.id}/report").status_code, 404
+                self.client.get(f"/api/v1/ops/evaluations/{run.id}/report").status_code, 410
             )
 
 

@@ -44,7 +44,7 @@ def review_material(run):
         )
         reference_raw = (
             read_artifact(run.id, "reference-capture.json")
-            if run.reference_config or run.execution_mode == "recovery"
+            if run.reference_config or run.execution_mode in {"recovery", "judge"}
             else read_evidence(reference["path"])
         )
         reference_capture = json.loads(reference_raw)

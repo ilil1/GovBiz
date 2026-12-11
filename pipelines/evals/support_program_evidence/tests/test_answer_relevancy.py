@@ -135,3 +135,12 @@ def test_report_accepts_verified_judgments_and_preserves_legacy_output(tmp_path)
     capture["answerRelevancyJudgeSha256"] = "0" * 64
     with pytest.raises(ValueError, match="invalid answer relevancy judge provenance"):
         report(fixture, prepared, fixture_hash, capture)
+
+
+def test_saved_answer_judgment_uses_new_reservation_sequences(tmp_path):
+    prepared, capture = input_case()
+    budget = FakeBudget()
+    outputs = [{"statements": ["서울 기업"]}, {"verdicts": [{"verdict": "yes"}]}]
+    evaluate_answer_relevancy(prepared, capture, tmp_path, budget, "test-model",
+                              client=FakeClient(outputs, budget), sequence_base=3)
+    assert [e[1] for e in budget.events if e[0] == "authorize"] == [3, 4]

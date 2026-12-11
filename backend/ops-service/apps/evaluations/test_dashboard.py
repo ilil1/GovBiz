@@ -85,6 +85,46 @@ class DashboardAggregationTests(SimpleTestCase):
         self.assertEqual(point["source_run_id"], str(live.id))
         self.assertEqual(data["states"]["failed"], 1)
 
+    def test_judge_and_free_recovery_share_original_measurement_once(self):
+        origin = fixed_run(status="FAILED")
+        config = {
+            "kind": "saved-answer-judgement",
+            "source_run_id": str(origin.id),
+            "source_spec_sha256": "e" * 64,
+            "capture_sha256": "f" * 64,
+            "approval_sha256": "1" * 64,
+        }
+        provenance = {
+            "source_run_id": str(origin.id),
+            "source_spec_sha256": "e" * 64,
+            "source_capture_sha256": "f" * 64,
+            "approval_sha256": "1" * 64,
+        }
+        judge = fixed_run(execution_mode="judge", source_run=origin, recovery_config=config)
+        judge.comparison["judge_resume"] = provenance
+        recovery = fixed_run(
+            execution_mode="recovery",
+            source_run=judge,
+            recovery_config={"judge_resume": provenance},
+        )
+        recovery.comparison["judge_resume"] = provenance
+        retry = fixed_run(
+            execution_mode="recovery",
+            source_run=recovery,
+            recovery_config={"judge_resume": provenance},
+        )
+        retry.comparison["judge_resume"] = provenance
+        data = dashboard_data([retry, recovery, judge, origin], 4)
+        self.assertEqual(data["excluded"]["duplicate"], 2)
+        point = data["series"][0]["points"][0]
+        self.assertEqual(point["run_id"], str(retry.id))
+        self.assertEqual(point["source_run_id"], str(origin.id))
+        self.assertEqual(point["measured_at"], origin.started_at.isoformat())
+        recovery.comparison["judge_resume"] = {**provenance, "source_run_id": str(uuid4())}
+        tampered = dashboard_data([recovery], 1)
+        self.assertEqual(tampered["excluded"]["unverifiable"], 1)
+        self.assertEqual(tampered["series"], [])
+
     def test_identical_capture_in_separate_live_runs_counts_both_executions(self):
         first, second = fixed_run(), fixed_run()
         # 독립 실행의 결과 파일이 완전히 같아도 두 번의 측정으로 집계한다.

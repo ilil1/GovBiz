@@ -197,7 +197,7 @@ test('locked Evidently standalone report renders under the real report sandbox',
   }
 })
 
-test('Evidently report lays out paired charts responsively in the report sandbox', { timeout: 120000 }, async () => {
+test('legacy Evidently report lays out paired charts responsively in the report sandbox', { timeout: 120000 }, async () => {
   const directory = await mkdtemp(resolve(tmpdir(), 'govbiz-evidently-layout-'))
   let browser
   try {
@@ -207,7 +207,13 @@ test('Evidently report lays out paired charts responsively in the report sandbox
     const generated = spawnSync(python, ['-c', [
       'import sys',
       'import pandas as pd', 'from evidently import Report', 'from evidently.metrics import MeanValue, RowCount',
-      'from support_program_evidence.reports.reporting import compact_report_charts',
+      // Recreate the former renderer only for this legacy migration fixture.
+      // Production no longer imports Evidently or emits HTML reports.
+      'from evidently.legacy.renderers.html_widgets import WidgetSize',
+      'def compact_report_charts(snapshot, expected):',
+      '    charts = [widget for widget in snapshot._widgets if widget.type == "big_graph"]',
+      '    if len(charts) != expected or any(widget.size != WidgetSize.FULL for widget in charts): raise RuntimeError("Unexpected legacy report layout")',
+      '    for chart in charts: chart.size = WidgetSize.HALF.value',
       's = Report([RowCount(), MeanValue(column="score"), MeanValue(column="second")], include_tests=False).run(current_data=pd.DataFrame({"score": [0, 1], "second": [1, 0]}), reference_data=pd.DataFrame({"score": [1, 1], "second": [0, 0]}))',
       'compact_report_charts(s, 2)', 's.save_html(sys.argv[1])',
     ].join('\n'), reportPath], { cwd: root, env: { ...process.env, DO_NOT_TRACK: '1', PYTHONUTF8: '1' }, encoding: 'utf8', timeout: 60000, windowsHide: true })

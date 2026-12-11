@@ -8,7 +8,6 @@ import sys
 import pandas as pd
 import pandera.pandas as pa
 import pytest
-from plotly.utils import PlotlyJSONEncoder
 
 HERE = Path(__file__).resolve().parents[4] / "pipelines/evals/support_program_evidence/datasets"
 from support_program_evidence.reports import reporting
@@ -88,12 +87,9 @@ def test_report_detects_known_change_and_preserves_run_ids(tmp_path):
     assert unmeasured["delta"] is unmeasured["candidate"] is unmeasured["reference"] is None
     relevancy = next(item for item in report["metrics"] if item["key"] == "semanticAnswerRelevancy")
     assert relevancy["delta"] is relevancy["candidate"] is relevancy["reference"] is None
-    assert (tmp_path / "report.html").stat().st_size > 1000
-    snapshot = json.loads((tmp_path / "evidently.json").read_text())
-    assert "0.8333333333333334" in json.dumps(snapshot)
-    metrics = {item["metric_name"]: item["value"] for item in snapshot["metrics"]}
-    assert metrics["MeanValue(column=paired_available_status_match)"] == 1
-    assert metrics["MeanValue(column=paired_delta_status_match)"] == pytest.approx(-1 / 6)
+    assert report["artifact_sha256"] == {}
+    assert not (tmp_path / "report.html").exists()
+    assert not (tmp_path / "evidently.json").exists()
 
 
 def test_faithfulness_records_coverage_and_never_compares_different_cases(tmp_path):
@@ -283,51 +279,42 @@ def test_unknown_usage_is_not_zero_or_a_partial_average(tmp_path):
     assert "input_tokens" not in report["reported_columns"]
 
 
-def test_paired_report_aligns_case_ids_and_keeps_unmeasured_values():
-    current = pd.DataFrame({"case_id": ["A", "B", "C"], "score": [0.8, None, 0.2]})
-    reference = pd.DataFrame({"case_id": ["C", "A", "B"], "score": [None, 0.5, 0.4]})
-    after, before, metrics = reporting.add_paired_change_metrics(current, reference, ["score"])
-    assert after.paired_available_score.tolist() == [1, 0, 0]
-    assert before.paired_available_score.tolist() == [0, 1, 0]
-    assert after.paired_delta_score.iloc[0] == pytest.approx(0.3)
-    assert after.paired_delta_score.iloc[1:].isna().all()
-    assert before.paired_delta_score.iloc[1] == 0
-    assert before.paired_delta_score.iloc[[0, 2]].isna().all()
-    snapshot = reporting.Report(metrics, include_tests=False).run(current_data=after, reference_data=before).dict()
-    values = {item["metric_name"]: item["value"] for item in snapshot["metrics"]}
-    assert values["MeanValue(column=paired_available_score)"] == pytest.approx(1 / 3)
-    assert values["MeanValue(column=paired_delta_score)"] == pytest.approx(0.3)
+def test_comparison_keeps_unmeasured_cases_and_rejects_misaligned_ids(tmp_path):
+    current = reporting.load_results(FIXTURE, CAPTURE)
+    reference = deepcopy(current)
+    current["frame"]["semantic_answer_relevancy"] = [0.8, None, 0.2, None, None, None]
+    reference["frame"]["semantic_answer_relevancy"] = [0.5, 0.4, None, None, None, None]
+    for result in (current, reference):
+        result["summary"]["answerRelevancyJudgeSha256"] = "a" * 64
+    current["summary"]["semanticAnswerRelevancy"] = 0.5
+    reference["summary"]["semanticAnswerRelevancy"] = 0.45
+    report = reporting.create_report(current, reference, tmp_path)
+    metric = next(item for item in report["metrics"] if item["key"] == "semanticAnswerRelevancy")
+    assert metric["candidate"] == 0.5 and metric["reference"] == 0.45
+    assert metric["delta"] is None  # Different measured cases cannot be compared.
+    assert report["cases"][0]["candidate"]["semantic_answer_relevancy"] == 0.8
+    assert report["cases"][1]["candidate"]["semantic_answer_relevancy"] is None
+    reference["frame"] = reference["frame"].iloc[::-1]
+    with pytest.raises(ValueError, match="cases differ"):
+        reporting.create_report(current, reference, tmp_path)
 
 
 
-def test_paired_report_with_no_measured_pair_has_only_zero_availability():
-    current = pd.DataFrame({"case_id": ["A", "B"], "score": [0.5, None]})
-    reference = pd.DataFrame({"case_id": ["B", "A"], "score": [0.4, None]})
-    after, before, metrics = reporting.add_paired_change_metrics(current, reference, ["score"])
-    assert "paired_delta_score" not in after.columns
-    assert after.paired_available_score.tolist() == [0, 0]
-    snapshot = reporting.Report(metrics, include_tests=False).run(
-        current_data=after.drop(columns="score"), reference_data=before.drop(columns="score")
-    ).dict()
-    assert snapshot["metrics"][0]["value"] == 0
+def test_unmeasured_judgments_are_not_converted_to_zero(tmp_path):
+    current = reporting.load_results(FIXTURE, CAPTURE)
+    comparison = reporting.create_report(current, current, tmp_path)
+    metric = next(item for item in comparison["metrics"] if item["key"] == "semanticAnswerRelevancy")
+    assert metric["candidate"] is None and metric["reference"] is None and metric["delta"] is None
+    assert all(case["candidate"]["semantic_answer_relevancy"] is None for case in comparison["cases"])
 
 
 
-def test_compact_charts_preserve_metrics_and_reject_unexpected_layout():
-    current = pd.DataFrame({"score": [0.0, 0.5, 1.0], "other": [0.0, 1.0, 1.0]})
-    reference = pd.DataFrame({"score": [1.0, 0.5, 1.0], "other": [0.0, 0.0, 1.0]})
-    snapshot = reporting.Report(
-        [reporting.RowCount(), reporting.MeanValue(column="score"), reporting.MeanValue(column="other")],
-        include_tests=False,
-    ).run(current_data=current, reference_data=reference)
-    metrics = deepcopy(snapshot.dict())
-    graphs = [widget for widget in snapshot._widgets if widget.type == "big_graph"]
-    payloads = [deepcopy(widget.params) for widget in graphs]
-    reporting.compact_report_charts(snapshot, 2)
-    assert [widget.size for widget in graphs] == [1, 1]
-    assert json.dumps([widget.params for widget in graphs], cls=PlotlyJSONEncoder, sort_keys=True) == json.dumps(
-        payloads, cls=PlotlyJSONEncoder, sort_keys=True
-    )
-    assert snapshot.dict() == metrics
-    with pytest.raises(RuntimeError, match="Unexpected Evidently report widget layout"):
-        reporting.compact_report_charts(snapshot, 2)
+def test_comparison_is_json_serializable_without_chart_artifacts(tmp_path):
+    current = reporting.load_results(FIXTURE, CAPTURE)
+    comparison = reporting.create_report(current, current, tmp_path)
+    assert comparison["case_ids"] == current["frame"].case_id.tolist()
+    assert comparison["metrics"] and comparison["cases"]
+    assert json.loads(json.dumps(comparison, allow_nan=False))["evaluation_run_id"] == current["run_id"]
+    assert comparison["artifact_sha256"] == {}
+    assert not (tmp_path / "report.html").exists()
+    assert not (tmp_path / "evidently.json").exists()

@@ -313,6 +313,70 @@ def run_probe(value, action):
     return result
 
 
+def classify_receipts(groups, token, ledger):
+    """Separate current-key signatures from preserved, untrusted historical bytes.
+
+    A signature failure never authorizes usage correction. The ledger is read
+    independently from the restored database; no retired key is accepted.
+    """
+    if not isinstance(groups, (list, tuple)) or not isinstance(ledger, dict):
+        raise ValueError("Invalid receipt classification input")
+    counts = {
+        "authenticated": 0,
+        "authenticated_unsettled": 0,
+        "authenticated_unbound": 0,
+        "unauthenticated_settled": 0,
+        "unauthenticated_corrected": 0,
+        "unauthenticated_unsettled": 0,
+        "unauthenticated_unbound": 0,
+        "duplicate_copies": 0,
+    }
+    seen = {}
+    for entries in groups:
+        if not isinstance(entries, dict):
+            raise ValueError("Invalid receipt inventory")
+        for name, entry in entries.items():
+            if "/capture/usage-" not in name or name.endswith("/capture/usage-summary.json"):
+                continue
+            try:
+                receipt_signatures({name: entry}, token)
+                authenticated = True
+            except ValueError as error:
+                if str(error) != "Usage receipt signature cannot be recovered":
+                    raise
+                authenticated = False
+            parts = name.split("/")
+            if len(parts) == 4 and parts[0] == ".journal":
+                parts = parts[1:]
+            identity = (parts[0], int(parts[2][len("usage-") : -len(".json")]))
+            raw = base64.b64decode(entry["data"], validate=True)
+            previous = seen.get(identity)
+            if previous is not None:
+                if previous != raw:
+                    raise ValueError("Conflicting receipt copies")
+                counts["duplicate_copies"] += 1
+                continue
+            seen[identity] = raw
+            row = ledger.get(identity)
+            if row is None:
+                state = "unbound"
+            else:
+                state = row.get("state")
+                if state not in {"settled", "corrected", "unsettled"}:
+                    raise ValueError("Invalid receipt ledger state")
+                if state == "corrected" and (
+                    row.get("raw") != raw or row.get("sha256") != hashlib.sha256(raw).hexdigest()
+                ):
+                    raise ValueError("Corrected receipt differs from ledger evidence")
+            if authenticated:
+                counts["authenticated"] += 1
+                if state in {"unsettled", "unbound"}:
+                    counts["authenticated_" + state] += 1
+            else:
+                counts["unauthenticated_" + state] += 1
+    return counts
+
+
 def receipt_signatures(entries, token):
     """Authenticate all archived usage receipts; no DB correction or paid call."""
     count = 0
@@ -329,6 +393,8 @@ def receipt_signatures(entries, token):
         if "/capture/usage-" not in name or name.endswith("/capture/usage-summary.json"):
             continue
         parts = name.split("/")
+        if len(parts) == 4 and parts[0] == ".journal":
+            parts = parts[1:]
         match = re.fullmatch(r"usage-(0|[1-9][0-9]{0,2})\.json", parts[-1])
         if (
             len(parts) != 3
@@ -337,18 +403,21 @@ def receipt_signatures(entries, token):
             or not match
             or int(match[1]) > 511
             or entry["kind"] != "file"
+            or type(entry["size"]) is not int
             or not 0 < entry["size"] <= 8192
             or not token
         ):
             raise ValueError("Unsupported signed usage receipt")
         raw = base64.b64decode(entry["data"], validate=True)
+        if len(raw) != entry["size"]:
+            raise ValueError("Usage receipt size differs")
         envelope = json.loads(raw, object_pairs_hook=unique)
         payload = envelope["payload"]
         version = payload["version"]
         if (
             set(envelope) != {"payload", "signature"}
             or type(version) is not int
-            or version not in {1, 2}
+            or version not in {1, 2, 3}
             or payload["run_id"] != parts[0]
             or type(payload["sequence"]) is not int
             or payload["sequence"] != int(match[1])

@@ -83,7 +83,8 @@ def test_recovery_after_failure_preserves_source_and_never_calls_model(source, m
     assert result["status"] == "completed" and result["model_api_calls"] == 0
     assert len(seen) == 1
     assert (tmp_path / source_id / "evaluation/manifest.json").read_bytes() == source_manifest
-    assert (tmp_path / retry_id / "evaluation/report.html").is_file()
+    assert (tmp_path / retry_id / "evaluation/comparison.json").is_file()
+    assert not (tmp_path / retry_id / "evaluation/report.html").exists()
     assert json.loads((tmp_path / retry_id / "request.json").read_text())["recovery_config"] == next_config
     with pytest.raises(FileExistsError):
         recover(next_config, retry_id)
@@ -192,3 +193,110 @@ def test_unknown_or_different_evaluator_blocks_recovery(source, tmp_path, versio
     path.write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match='EXECUTION_SPEC_MISMATCH'):
         recover(config)
+
+
+def test_judgement_postprocessing_recovery_keeps_provenance_through_retry(source, monkeypatch, tmp_path):
+    from govbiz_evaluation_contracts.execution_spec import digest, make_spec, read_release
+    from support_program_evidence.integrations import answer_relevancy, faithfulness
+
+    source_id, _ = source
+    folder = tmp_path / source_id
+    here = packaged_evidence_root(ops_flow.ROOT)
+    _, _, old_inputs = read_recovery_inputs(tmp_path, here, source_id)
+    capture = json.loads(old_inputs["capture"])
+    original_hash = sha256(old_inputs["capture"]).hexdigest()
+    cases = capture["cases"]
+    capture.update(maxInputTokens=32768, maxOutputTokens=2000,
+                   modelApiCalls=len(cases), maxModelCalls=len(cases))
+    for prefix, module, score, reasons in (
+        ("faithfulness", faithfulness, "semanticFaithfulness", "semanticFaithfulnessReasons"),
+        ("answerRelevancy", answer_relevancy, "semanticAnswerRelevancy", "semanticAnswerRelevancyReasons"),
+    ):
+        settings = module.judge_settings(capture["model"])
+        capture[prefix + "Judge"] = settings
+        capture[prefix + "JudgeSha256"] = module.judge_fingerprint(settings)
+        capture[prefix + "Completed"] = True
+        for case in cases:
+            case[score], case[reasons] = 0.8, []
+    raw = json.dumps(capture, ensure_ascii=False).encode()
+    (folder / "capture").mkdir()
+    (folder / "capture/capture.json").write_bytes(raw)
+    (folder / "reference-capture.json").write_bytes(old_inputs["reference_capture"])
+    reference_hash = sha256(old_inputs["reference_capture"]).hexdigest()
+    judge_config = {"kind": "saved-answer-judgement", "source_run_id": str(uuid4()),
+                    "source_spec_sha256": "a" * 64, "capture_sha256": original_hash,
+                    "fixture_sha256": capture["fixtureSha256"], "reference_capture_sha256": reference_hash,
+                    "approval_sha256": "b" * 64}
+    provenance = {"source_run_id": judge_config["source_run_id"],
+                  "source_spec_sha256": judge_config["source_spec_sha256"],
+                  "source_capture_sha256": original_hash, "approval_sha256": judge_config["approval_sha256"]}
+    live = {"model": capture["model"], "max_input_tokens": 32768, "max_output_tokens": 2000,
+            "max_model_calls": 5 * len(cases), "faithfulness_enabled": True,
+            "answer_relevancy_enabled": True}
+    marker_path = folder / "request.json"
+    marker = json.loads(marker_path.read_text())
+    spec = make_spec(read_release(), marker["dataset_id"], "judge", live,
+                     marker["candidate_capture_id"], marker["reference_capture_id"],
+                     recovery_config=judge_config)
+    marker.update(execution_mode="judge", live_config=live, recovery_config=judge_config,
+                  execution_spec=spec, execution_spec_sha256=digest(spec))
+    marker_path.write_text(json.dumps(marker))
+    manifest_path = folder / "evaluation/manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest.update(scope="fixed-answer-context-only", capture_sha256=sha256(raw).hexdigest(),
+                    reference_capture_sha256=reference_hash, execution_spec_sha256=digest(spec),
+                    judge_resume=provenance)
+    manifest_path.write_text(json.dumps(manifest))
+    _, config, _ = read_recovery_inputs(tmp_path, here, source_id)
+    assert config["judge_resume"] == provenance
+    original_publish = llmops.publish
+    monkeypatch.setattr(llmops, "publish", lambda *_: (_ for _ in ()).throw(RuntimeError("stopped")))
+    attempt_id = str(uuid4())
+    with pytest.raises(RuntimeError, match="stopped"):
+        recover(config, attempt_id)
+    _, next_config, _ = read_recovery_inputs(tmp_path, here, attempt_id)
+    assert next_config["judge_resume"] == provenance
+    monkeypatch.setattr(llmops, "publish", original_publish)
+    result = recover(next_config)
+    assert result["status"] == "completed" and result["model_api_calls"] == 0
+    assert result["judge_resume"] == provenance
+
+
+def test_judgement_recovery_rejects_missing_required_judge(source, monkeypatch, tmp_path):
+    # A forged provenance cannot turn an unjudged historical capture into completed AI judgments.
+    from govbiz_evaluation_contracts.execution_spec import digest, make_spec, read_release
+
+    source_id, _ = source
+    here = packaged_evidence_root(ops_flow.ROOT)
+    _, _, inputs = read_recovery_inputs(tmp_path, here, source_id)
+    folder = tmp_path / source_id
+    capture = json.loads(inputs["capture"])
+    capture.update(maxInputTokens=32768, maxOutputTokens=2000,
+                   modelApiCalls=len(capture["cases"]), maxModelCalls=len(capture["cases"]))
+    raw = json.dumps(capture).encode()
+    (folder / "capture").mkdir()
+    (folder / "capture/capture.json").write_bytes(raw)
+    (folder / "reference-capture.json").write_bytes(inputs["reference_capture"])
+    config = {"kind": "saved-answer-judgement", "source_run_id": str(uuid4()),
+              "source_spec_sha256": "a" * 64, "capture_sha256": "b" * 64,
+              "fixture_sha256": capture["fixtureSha256"],
+              "reference_capture_sha256": sha256(inputs["reference_capture"]).hexdigest(), "approval_sha256": "c" * 64}
+    provenance = {"source_run_id": config["source_run_id"], "source_spec_sha256": config["source_spec_sha256"],
+                  "source_capture_sha256": config["capture_sha256"], "approval_sha256": config["approval_sha256"]}
+    live = {"model": capture["model"], "max_input_tokens": 32768, "max_output_tokens": 2000,
+            "max_model_calls": 5 * len(capture["cases"]), "faithfulness_enabled": True,
+            "answer_relevancy_enabled": True}
+    marker_path = folder / "request.json"
+    marker = json.loads(marker_path.read_text())
+    spec = make_spec(read_release(), marker["dataset_id"], "judge", live,
+                     marker["candidate_capture_id"], marker["reference_capture_id"], recovery_config=config)
+    marker.update(execution_mode="judge", live_config=live, recovery_config=config,
+                  execution_spec=spec, execution_spec_sha256=digest(spec))
+    marker_path.write_text(json.dumps(marker))
+    manifest_path = folder / "evaluation/manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest.update(scope="fixed-answer-context-only", capture_sha256=sha256(raw).hexdigest(),
+                    execution_spec_sha256=digest(spec), judge_resume=provenance)
+    manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="Required judgment is incomplete"):
+        read_recovery_inputs(tmp_path, here, source_id)

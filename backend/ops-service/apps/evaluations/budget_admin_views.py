@@ -138,7 +138,9 @@ def api_reservations(request):
 def api_unaccounted_runs(request):
     # Include incomplete/new runs too: missing accounting is not proof of eligible legacy usage.
     rows = EvaluationRun.objects.filter(
-        execution_mode="live", budget_reservation__isnull=True, legacy_usage__isnull=True
+        execution_mode__in=["live", "judge"],
+        budget_reservation__isnull=True,
+        legacy_usage__isnull=True,
     ).order_by("-created_at", "-id")
     paginator = PageNumberPagination()
     paginator.page_size = 25
@@ -228,7 +230,7 @@ def api_run_budget(request, run_id):
         return Response(
             {
                 "as_of": as_of,
-                "state": "missing" if run.execution_mode == "live" else "not_applicable",
+                "state": "missing" if run.execution_mode in {"live", "judge"} else "not_applicable",
                 "reservation": None,
                 "calls": [],
                 "cleanup": None,

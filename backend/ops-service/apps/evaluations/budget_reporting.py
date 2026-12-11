@@ -203,7 +203,9 @@ def budget_summary(budget, *, exclude_run_id=None):
     """호출자가 budget 행을 잠근다. 같은 응답의 상세도 잠금 안에서 계산한다."""
     # All reserve/authorize/settle/close/limit writes take this same budget lock first.
     missing_runs = EvaluationRun.objects.filter(
-        execution_mode="live", budget_reservation__isnull=True, legacy_usage__isnull=True
+        execution_mode__in=["live", "judge"],
+        budget_reservation__isnull=True,
+        legacy_usage__isnull=True,
     )
     if exclude_run_id is not None:
         missing_runs = missing_runs.exclude(pk=exclude_run_id)
@@ -449,7 +451,9 @@ def change_limits(
             totals["unbounded_input_calls"]
             or totals["unbounded_input_reservations"]
             or EvaluationRun.objects.filter(
-                execution_mode="live", budget_reservation__isnull=True, legacy_usage__isnull=True
+                execution_mode__in=["live", "judge"],
+                budget_reservation__isnull=True,
+                legacy_usage__isnull=True,
             ).exists()
         ):
             raise ValueError(

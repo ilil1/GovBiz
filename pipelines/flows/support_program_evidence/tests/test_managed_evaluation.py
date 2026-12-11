@@ -179,7 +179,8 @@ def test_managed_replay_generates_report_without_database_or_model(snapshot, tmp
     )
     folder = tmp_path / request_id
     assert result["status"] == "completed" and result["model_api_calls"] == 0
-    assert (folder / "evaluation/report.html").is_file()
+    assert (folder / "evaluation/comparison.json").is_file()
+    assert not (folder / "evaluation/report.html").exists()
     comparison = json.loads((folder / "evaluation/comparison.json").read_bytes())
     assert comparison["candidate_execution"]["measurement_kind"] == "admin-entered-answer"
     assert comparison["candidate_execution"]["prompt_sha256"] is None
@@ -312,8 +313,10 @@ def test_stored_response_reassessment_preserves_source_and_never_calls_model(sna
     source_spec = specification(snapshot, "live")
     config = source_spec["live_config"]
     capture = deepcopy(snapshot["capture"])
-    capture.update(model=config["model"], modelApiCalls=1, maxModelCalls=1,
+    capture.update(schemaVersion="support-program-evidence-capture-v1",
+        model=config["model"], modelApiCalls=1, maxModelCalls=1,
         maxInputTokens=config["max_input_tokens"], maxOutputTokens=config["max_output_tokens"],
+        modelTimeoutSeconds=30, runTimeoutSeconds=60,
         promptSha256=source_spec["generation"]["prompt_sha256"],
         runnerSha256=source_spec["generation"]["files"]["evaluation/support-program-evidence/evaluate.py"],
         apiResponses=[{"httpStatus": 200, "responseStatus": "completed", "usage": {
@@ -390,3 +393,24 @@ def test_stored_response_reassessment_preserves_source_and_never_calls_model(sna
     assert provenance["evaluator_version"] == release["evaluation"]["version"]
     assert (source / "evaluation/manifest.json").read_bytes() == source_manifest
     assert (tmp_path / attempt / "capture/capture.json").read_bytes() == capture_raw
+
+    # Exercise the real scorer on the verified old answer, without invoking a judge
+    # or fabricating its missing historical scores.
+    from pipelines.flows.support_program_evidence import capture as capture_flow
+    from support_program_evidence.reports import reporting
+    monkeypatch.setattr(ops_flow, "evaluate_capture", capture_flow.evaluate_capture.fn)
+    monkeypatch.setattr(capture_flow, "prepare", capture_flow.prepare.fn)
+    monkeypatch.setattr(capture_flow, "render", capture_flow.render.fn)
+    monkeypatch.setattr(capture_flow, "publish", lambda current: [])
+    monkeypatch.setattr(capture_flow, "EVALUATOR_VERSION", release["evaluation"]["version"])
+    monkeypatch.setattr(reporting, "EVALUATOR_VERSION", release["evaluation"]["version"])
+    monkeypatch.setenv("LLMOPS_WORK_DIR", str(tmp_path / "locks"))
+    scored = str(uuid4())
+    result = ops_flow.evaluate_saved_capture.fn(scored, dataset_id, "new-model-response", "manual", "recovery",
+        recovery_config=recovery_config, execution_spec=recovery_spec, execution_spec_sha256=digest(recovery_spec))
+    assert result["status"] == "completed" and result["model_api_calls"] == 0
+    comparison = json.loads((tmp_path / scored / "evaluation/comparison.json").read_bytes())
+    assert comparison["semantic_faithfulness"] == "unmeasured"
+    assert comparison["semantic_answer_relevancy"] == "unmeasured"
+    assert (tmp_path / scored / "capture/capture.json").read_bytes() == capture_raw
+    assert (source / "evaluation/manifest.json").read_bytes() == source_manifest

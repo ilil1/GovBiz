@@ -1,5 +1,6 @@
 """Completed evaluation links, including real encrypted MySQL/SQLite/file restore."""
 
+import base64
 import copy
 import gzip
 import hashlib
@@ -19,6 +20,7 @@ import ops_state_links as links
 import ops_state_snapshot as snapshot
 from test_ops_db_snapshot import payload as db_payload
 from test_ops_runtime_keys import payload as key_payload
+from test_ops_runtime_keys import receipt as synthetic_receipt
 
 REQUEST = "12345678-1234-4234-8234-123456789abc"
 FLOW = "23456789-1234-4234-8234-123456789abc"
@@ -85,6 +87,71 @@ CREATE TABLE flow_run_state(id TEXT PRIMARY KEY, flow_run_id TEXT, type TEXT);
     return snapshot.files.collect(root)
 
 
+class ReceiptLedgerTests(unittest.TestCase):
+    def test_reads_only_canonical_ledger_states_and_correction_bytes(self):
+        evidence = b'{"synthetic":"correction"}'
+        rows = [
+            {
+                "run_id": REQUEST.replace("-", ""),
+                "sequence": 0,
+                "settled": 1,
+                "correction_sha256": None,
+                "correction_raw": None,
+            },
+            {
+                "run_id": REQUEST.replace("-", ""),
+                "sequence": 1,
+                "settled": 0,
+                "correction_sha256": hashlib.sha256(evidence).hexdigest(),
+                "correction_raw": base64.b64encode(evidence).decode(),
+            },
+            {
+                "run_id": REQUEST.replace("-", ""),
+                "sequence": 2,
+                "settled": 0,
+                "correction_sha256": None,
+                "correction_raw": None,
+            },
+        ]
+        tables = "evaluations_evaluationbudgetcall\nevaluations_evaluationusagecorrection"
+        with patch.object(
+            links.database,
+            "query",
+            side_effect=[tables, "\n".join(json.dumps(row) for row in rows)],
+        ):
+            ledger = links.receipt_ledger(["restored-db"])
+        self.assertEqual(ledger[(REQUEST, 0)], {"state": "settled"})
+        self.assertEqual(
+            ledger[(REQUEST, 1)],
+            {"state": "corrected", "raw": evidence, "sha256": hashlib.sha256(evidence).hexdigest()},
+        )
+        self.assertEqual(ledger[(REQUEST, 2)], {"state": "unsettled"})
+
+    def test_corrupt_correction_and_incomplete_schema_are_rejected(self):
+        tables = "evaluations_evaluationbudgetcall\nevaluations_evaluationusagecorrection"
+        bad = {
+            "run_id": REQUEST.replace("-", ""),
+            "sequence": 0,
+            "settled": 0,
+            "correction_sha256": "0" * 64,
+            "correction_raw": base64.b64encode(b"other").decode(),
+        }
+        with (
+            patch.object(links.database, "query", side_effect=[tables, json.dumps(bad)]),
+            self.assertRaises(ValueError),
+        ):
+            links.receipt_ledger(["restored-db"])
+        with (
+            patch.object(
+                links.database, "query", return_value="evaluations_evaluationusagecorrection"
+            ),
+            self.assertRaises(ValueError),
+        ):
+            links.receipt_ledger(["restored-db"])
+        with patch.object(links.database, "query", return_value=""):
+            self.assertEqual(links.receipt_ledger(["restored-db"]), {})
+
+
 class LinkTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -93,12 +160,37 @@ class LinkTests(unittest.TestCase):
         self.entries = artifacts(self.root)
 
     def evidence(self, rows=None, entries=None):
-        with patch.object(
-            links.database,
-            "query",
-            return_value="\n".join(json.dumps(row) for row in ([ROW] if rows is None else rows)),
-        ) as query:
-            result = links.completed_evidence(["restored-db"], entries or self.entries)
+        rows = [ROW] if rows is None else rows
+        entries = self.entries if entries is None else entries
+        seed = json.loads(links.SEED.read_bytes())
+        seed_ids = {
+            item["pk"] for item in seed["records"] if item["model"] == "evaluations.evaluationrun"
+        }
+        use_database = any(str(links.UUID(row["id"])) in seed_ids for row in rows)
+
+        def restored_artifacts(_command, run_id):
+            if run_id not in seed_ids:
+                return {}, False, None
+            files = {
+                item["path"].split("/", 1)[1]: base64.b64decode(entries[item["path"]]["data"])
+                for item in seed["artifacts"]
+                if item["path"].startswith(run_id + "/") and item["path"] in entries
+            }
+            proof = next(item for item in seed["legacy_reports"] if item["run_id"] == run_id)
+            certificate = {key: proof[key] for key in ("manifest_sha256", "report_sha256")}
+            return files, True, certificate
+
+        with (
+            patch.object(
+                links.database,
+                "query",
+                return_value="\n".join(json.dumps(row) for row in rows),
+            ) as query,
+            patch.object(links, "database_artifacts", side_effect=restored_artifacts),
+        ):
+            result = links.completed_evidence(
+                ["restored-db"], entries, database_schema=use_database
+            )
         query.assert_called_once_with(["restored-db"], links.COMPLETED)
         return result
 
@@ -114,6 +206,140 @@ class LinkTests(unittest.TestCase):
             },
         )
         self.assertNotIn("execution_spec", json.dumps(expected))
+
+    def test_database_json_and_certificate_keep_exact_integrity(self):
+        base = self.root / REQUEST
+        source = {
+            name: (base / name).read_bytes()
+            for name in ("request.json", "evaluation/manifest.json", "evaluation/comparison.json")
+        }
+        manifest = json.loads(source["evaluation/manifest.json"])
+        html_hash = manifest["artifact_sha256"]["report.html"]
+        certificate = {
+            "manifest_sha256": hashlib.sha256(source["evaluation/manifest.json"]).hexdigest(),
+            "report_sha256": html_hash,
+        }
+        with (
+            patch.object(links.database, "query", return_value=json.dumps(ROW)),
+            patch.object(links, "database_artifacts", return_value=(source, True, certificate)),
+        ):
+            result = links.completed_evidence(["restored-db"], {}, database_schema=True)
+            self.assertEqual(result[REQUEST]["result_store"], "database")
+            self.assertEqual(
+                result[REQUEST]["comparison_sha256"],
+                hashlib.sha256(source["evaluation/comparison.json"]).hexdigest(),
+            )
+        with (
+            patch.object(links.database, "query", return_value=json.dumps(ROW)),
+            patch.object(
+                links,
+                "database_artifacts",
+                return_value=(source, True, certificate | {"manifest_sha256": "0" * 64}),
+            ),
+            self.assertRaises(ValueError),
+        ):
+            links.completed_evidence(["restored-db"], {}, database_schema=True)
+        manifest.update(report_format="comparison-json-v1", report="comparison.json")
+        del manifest["artifact_sha256"]["report.html"]
+        source["evaluation/manifest.json"] = json.dumps(manifest).encode()
+        with (
+            patch.object(links.database, "query", return_value=json.dumps(ROW)),
+            patch.object(links, "database_artifacts", return_value=(source, True, None)),
+        ):
+            result = links.completed_evidence(["restored-db"], {}, database_schema=True)
+            self.assertEqual(result[REQUEST]["result_store"], "database")
+            source["evaluation/comparison.json"] += b" "
+            with self.assertRaises(ValueError):
+                links.completed_evidence(["restored-db"], {}, database_schema=True)
+
+    def test_empty_results_requires_matching_migration_proof_and_no_pending_journals(self):
+        inventory = [
+            {
+                "run_id": REQUEST.replace("-", ""),
+                "name": "capture/capture.json",
+                "sha256": "a" * 64,
+                "byte_size": 4,
+            }
+        ]
+        raw = json.dumps(
+            inventory, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+        proof = json.dumps(
+            {"complete": 1, "inventory": inventory, "sha256": hashlib.sha256(raw).hexdigest()}
+        )
+        tables = "\n".join(
+            sorted(links.ARTIFACT_TABLES | {"evaluations_evaluationartifactimportproof"})
+        )
+        with patch.object(links.database, "query", side_effect=[tables, proof, "0", "0"]):
+            links.check_empty_results_proof(["db"])
+        for values in (
+            [tables, proof, "1"],
+            [tables, proof, "0", "1"],
+            [tables, proof.replace('"complete": 1', '"complete": 0')],
+            [""],
+            [tables, ""],
+        ):
+            with (
+                self.subTest(values=values),
+                patch.object(links.database, "query", side_effect=values),
+                self.assertRaises(ValueError),
+            ):
+                links.check_empty_results_proof(["db"])
+
+    def test_no_completed_evaluations_need_explicit_empty_permission(self):
+        with patch.object(links.database, "query", return_value=""):
+            with self.assertRaises(ValueError):
+                links.completed_evidence(["db"], {}, database_schema=True)
+            self.assertEqual(
+                links.completed_evidence(["db"], {}, database_schema=True, allow_empty=True), {}
+            )
+
+    def test_database_integrity_always_checks_completed_import_inventory(self):
+        inventory = [
+            {
+                "run_id": REQUEST.replace("-", ""),
+                "name": "고아/result.json",
+                "sha256": "a" * 64,
+                "byte_size": 4,
+            }
+        ]
+        raw = json.dumps(
+            inventory, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+        proof = json.dumps(
+            {"complete": 1, "inventory": inventory, "sha256": hashlib.sha256(raw).hexdigest()}
+        )
+        tables = "\n".join(sorted(links.ARTIFACT_TABLES | {links.IMPORT_PROOF_TABLE}))
+        with patch.object(links.database, "query", side_effect=[tables, "0", "0", proof, "0"]):
+            self.assertTrue(links.check_database_artifacts(["db"]))
+        with (
+            patch.object(links.database, "query", side_effect=[tables, "0", "0", proof, "1"]),
+            self.assertRaisesRegex(ValueError, "missing"),
+        ):
+            links.check_database_artifacts(["db"])
+        incomplete = json.dumps({"complete": 0, "inventory": [], "sha256": ""})
+        with patch.object(links.database, "query", side_effect=[tables, "0", "0", incomplete]):
+            self.assertTrue(links.check_database_artifacts(["db"]))
+
+    def test_all_database_artifacts_are_checked_including_orphans(self):
+        tables = "\n".join(sorted(links.ARTIFACT_TABLES))
+        with patch.object(links.database, "query", side_effect=[tables, "0", "0"]):
+            self.assertTrue(links.check_database_artifacts(["restored-db"]))
+        with (
+            patch.object(links.database, "query", side_effect=[tables, "1"]),
+            self.assertRaises(ValueError),
+        ):
+            links.check_database_artifacts(["restored-db"])
+        with (
+            patch.object(links.database, "query", side_effect=[tables, "0", "1"]),
+            self.assertRaises(ValueError),
+        ):
+            links.check_database_artifacts(["restored-db"])
+        with (
+            patch.object(links.database, "query", return_value="evaluations_evaluationartifact"),
+            self.assertRaises(ValueError),
+        ):
+            links.check_database_artifacts(["restored-db"])
 
     def shared_rows(self):
         seed = json.loads(links.SEED.read_bytes())
@@ -163,7 +389,10 @@ class LinkTests(unittest.TestCase):
                 proof["seed_sha256"],
                 hashlib.sha256(links.SEED.read_bytes()).hexdigest(),
             )
-            self.assertGreaterEqual(proof["artifacts_verified"], 6)
+            self.assertGreaterEqual(proof["artifacts_verified"], 5)
+            self.assertEqual(
+                set(proof["legacy_report_proof"]), {"manifest_sha256", "report_sha256"}
+            )
 
     def test_same_ids_from_active_or_different_requester_still_require_prefect(self):
         shared, entries = self.shared_rows()
@@ -193,7 +422,7 @@ class LinkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "source seed"):
             self.evidence(shared, snapshot.files.collect(self.root))
         path.unlink()
-        with self.assertRaises(KeyError):
+        with self.assertRaises((KeyError, ValueError)):
             self.evidence(shared, snapshot.files.collect(self.root))
 
     @unittest.skipUnless(os.name == "posix", "Ownership restoration requires Linux")
@@ -225,6 +454,154 @@ class LinkTests(unittest.TestCase):
                 snapshot.files.restore(
                     Path(target), snapshot.files.collect(root), "prefect", expected
                 )
+
+    def test_shared_v3_database_only_seed_has_verifiable_legacy_report_proof(self):
+        shared, entries = self.shared_rows()
+        seed = json.loads(links.SEED.read_bytes())
+        records = {}
+        for row in shared:
+            run_id = row["id"]
+            files = {
+                item["path"].split("/", 1)[1]: base64.b64decode(entries[item["path"]]["data"])
+                for item in seed["artifacts"]
+                if item["path"].startswith(run_id + "/")
+            }
+            proof = next(item for item in seed["legacy_reports"] if item["run_id"] == run_id)
+            records[run_id] = (
+                files,
+                True,
+                {key: proof[key] for key in ("manifest_sha256", "report_sha256")},
+            )
+        with (
+            patch.object(links.database, "query", return_value="\n".join(map(json.dumps, shared))),
+            patch.object(
+                links, "database_artifacts", side_effect=lambda _cmd, run_id: records[run_id]
+            ),
+        ):
+            expected = links.completed_evidence(["restored-db"], {}, database_schema=True)
+            self.assertEqual({row["result_store"] for row in expected.values()}, {"database"})
+            self.assertEqual(
+                sorted(
+                    row["shared_review_copy"]["artifacts_verified"] for row in expected.values()
+                ),
+                [5, 7],
+            )
+            self.assertEqual(snapshot.probe.prefect_runs(expected), {})
+            bad = dict(records)
+            files, owner, certificate = bad[shared[0]["id"]]
+            bad[shared[0]["id"]] = files, owner, certificate | {"report_sha256": "0" * 64}
+            with patch.object(
+                links, "database_artifacts", side_effect=lambda _cmd, run_id: bad[run_id]
+            ):
+                with self.assertRaises(ValueError):
+                    links.completed_evidence(["restored-db"], {}, database_schema=True)
+
+    def test_shared_v3_rejects_missing_repeated_or_tampered_report_proof(self):
+        shared, entries = self.shared_rows()
+        row = next(item for item in shared if item["execution_mode"] == "replay")
+        seed = json.loads(links.SEED.read_bytes())
+        original = next(item for item in seed["legacy_reports"] if item["run_id"] == row["id"])
+        for replacement in (
+            None,
+            original | {"report_sha256": "0" * 64},
+            original | {"manifest_sha256": "f" * 64},
+            [original, original],
+        ):
+            changed = copy.deepcopy(seed)
+            changed["legacy_reports"] = [
+                item for item in changed["legacy_reports"] if item["run_id"] != row["id"]
+            ]
+            if isinstance(replacement, list):
+                changed["legacy_reports"].extend(replacement)
+            elif replacement is not None:
+                changed["legacy_reports"].append(replacement)
+            with self.subTest(replacement=replacement), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "seed.json"
+                path.write_text(json.dumps(changed), encoding="utf-8")
+                with patch.object(links, "SEED", path), self.assertRaises(ValueError):
+                    links.shared_review_copy(row, entries)
+
+    def test_shared_v2_requires_html_and_keeps_legacy_provenance_shape(self):
+        shared, entries = self.shared_rows()
+        row = next(item for item in shared if item["execution_mode"] == "replay")
+        seed = json.loads(links.SEED.read_bytes())
+        seed["schema_version"] = 2
+        report = b"synthetic legacy report"
+        path = row["id"] + "/evaluation/report.html"
+        sha = hashlib.sha256(report).hexdigest()
+        seed["artifacts"].append({"path": path, "file": path, "size": len(report), "sha256": sha})
+        entries[path] = {
+            "kind": "file",
+            "size": len(report),
+            "sha256": sha,
+            "data": base64.b64encode(report).decode(),
+        }
+        manifest_path = row["id"] + "/evaluation/manifest.json"
+        manifest = json.loads(base64.b64decode(entries[manifest_path]["data"]))
+        manifest["artifact_sha256"]["report.html"] = sha
+        manifest_raw = json.dumps(manifest).encode()
+        manifest_sha = hashlib.sha256(manifest_raw).hexdigest()
+        entries[manifest_path] = {
+            "kind": "file",
+            "size": len(manifest_raw),
+            "sha256": manifest_sha,
+            "data": base64.b64encode(manifest_raw).decode(),
+        }
+        manifest_seed = next(item for item in seed["artifacts"] if item["path"] == manifest_path)
+        manifest_seed.update(size=len(manifest_raw), sha256=manifest_sha)
+        with tempfile.TemporaryDirectory() as folder:
+            seed_path = Path(folder) / "seed.json"
+            seed_path.write_text(json.dumps(seed), encoding="utf-8")
+            with patch.object(links, "SEED", seed_path):
+                provenance = links.shared_review_copy(row, entries)
+                self.assertEqual(set(provenance), {"seed_id", "seed_sha256", "artifacts_verified"})
+                self.assertEqual(provenance["artifacts_verified"], 6)
+                with patch.object(links.database, "query", return_value=json.dumps(row)):
+                    expected = links.completed_evidence(
+                        ["restored-db"], entries, database_schema=False
+                    )
+                self.assertEqual(expected[row["id"]]["report_sha256"], sha)
+                self.assertEqual(snapshot.probe.prefect_runs(expected), {})
+                without_report = dict(entries)
+                del without_report[path]
+                with self.assertRaises(KeyError):
+                    links.shared_review_copy(row, without_report)
+
+    def test_shared_provenance_v3_proof_cannot_weaken_v2_requirements(self):
+        run = {"flow_id": FLOW, "report_sha256": "a" * 64}
+        old = {"seed_id": "seed", "seed_sha256": "b" * 64, "artifacts_verified": 6}
+        self.assertEqual(
+            snapshot.probe.expected_runs({REQUEST: run | {"shared_review_copy": old}})[REQUEST][
+                "flow_id"
+            ],
+            FLOW,
+        )
+        proof = {"manifest_sha256": "c" * 64, "report_sha256": "a" * 64}
+        for invalid in (
+            old | {"artifacts_verified": 5},
+            old | {"legacy_report_proof": None},
+            old | {"legacy_report_proof": "bad"},
+            old | {"legacy_report_proof": proof | {"report_sha256": "f" * 64}},
+            old | {"legacy_report_proof": proof, "artifacts_verified": 4},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                snapshot.probe.expected_runs({REQUEST: run | {"shared_review_copy": invalid}})
+        valid = old | {"legacy_report_proof": proof, "artifacts_verified": 5}
+        self.assertEqual(
+            snapshot.probe.prefect_runs({REQUEST: run | {"shared_review_copy": valid}}), {}
+        )
+        database = {
+            "flow_id": FLOW,
+            "result_store": "database",
+            "manifest_sha256": "c" * 64,
+            "comparison_sha256": "d" * 64,
+        }
+        self.assertEqual(
+            snapshot.probe.prefect_runs({REQUEST: database | {"shared_review_copy": valid}}), {}
+        )
+        database["manifest_sha256"] = "e" * 64
+        with self.assertRaises(ValueError):
+            snapshot.probe.expected_runs({REQUEST: database | {"shared_review_copy": valid}})
 
     def test_empty_duplicate_unsupported_or_changed_db_evidence_fails(self):
         for rows in (
@@ -321,6 +698,12 @@ class LinkTests(unittest.TestCase):
 )
 class DockerLinkTests(unittest.TestCase):
     def test_encrypted_mysql_results_prefect_bundle_verifies_links_and_preserves_source(self):
+        self.verify_encrypted_bundle(mixed=False)
+
+    def test_encrypted_mixed_database_legacy_files_and_import_proof(self):
+        self.verify_encrypted_bundle(mixed=True)
+
+    def verify_encrypted_bundle(self, *, mixed):
         database = snapshot.database
         image = os.environ["OPS_DB_SNAPSHOT_MYSQL_IMAGE"]
         helper = os.environ["OPS_VOLUME_SNAPSHOT_TEST_IMAGE"]
@@ -410,6 +793,154 @@ CREATE TABLE evaluations_evaluationbudgetreservation (id int PRIMARY KEY, closed
                 command,
                 "INSERT INTO evaluations_evaluationrun VALUES (" + ",".join(literals) + ");",
             )
+            if mixed:
+                mixed_request = "34567890-1234-4234-8234-123456789abc"
+                mixed_flow = "45678901-1234-4234-8234-123456789abc"
+                mixed_evaluation = "b" * 32
+                mixed_row = dict(
+                    ROW,
+                    id=mixed_request.replace("-", ""),
+                    flow_id=mixed_flow.replace("-", ""),
+                    evaluation_run_id=mixed_evaluation,
+                )
+                mixed_values = [
+                    mixed_row[key]
+                    for key in (
+                        "id",
+                        "flow_id",
+                        "evaluation_run_id",
+                        "dataset_id",
+                        "execution_mode",
+                        "execution_spec",
+                        "execution_spec_sha256",
+                        "summary",
+                    )
+                ] + ["COMPLETED", "1"]
+                mixed_literals = [
+                    "_utf8mb4 0x"
+                    + (json.dumps(value) if isinstance(value, dict) else value).encode().hex()
+                    for value in mixed_values
+                ]
+                database.query(
+                    command,
+                    "INSERT INTO evaluations_evaluationrun VALUES ("
+                    + ",".join(mixed_literals)
+                    + ");",
+                )
+                database.query(
+                    command,
+                    """
+CREATE TABLE evaluations_evaluationartifact (
+ id BIGINT PRIMARY KEY AUTO_INCREMENT, run_id CHAR(32),
+ name VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+ content LONGBLOB, sha256 CHAR(64), byte_size BIGINT UNSIGNED, version BIGINT UNSIGNED);
+CREATE TABLE evaluations_evaluationartifactwriter (
+ run_id CHAR(32) PRIMARY KEY, journal_synced BOOL NOT NULL);
+CREATE TABLE evaluations_evaluationlegacyreportverification (
+ run_id CHAR(32) PRIMARY KEY, manifest_sha256 CHAR(64), report_sha256 CHAR(64));
+CREATE TABLE evaluations_evaluationartifactimportproof (
+ id SMALLINT PRIMARY KEY, complete BOOL, inventory JSON, inventory_sha256 CHAR(64));
+CREATE TABLE evaluations_evaluationbudgetcall (
+ id BIGINT PRIMARY KEY, reservation_id CHAR(32), sequence SMALLINT, settled_at DATETIME NULL);
+CREATE TABLE evaluations_evaluationusagecorrection (
+ call_id BIGINT PRIMARY KEY, evidence_sha256 CHAR(64), evidence_raw TEXT);
+""",
+                )
+
+                def payloads(row, request, flow, evaluation, *, html):
+                    marker = {
+                        key: row[key] for key in ("dataset_id", "execution_mode", "execution_spec")
+                    }
+                    marker.update(
+                        request_id=request,
+                        prefect_flow_run_id=flow,
+                        execution_spec_sha256=SPEC_HASH,
+                    )
+                    comparison = json.dumps(
+                        {"evaluation_run_id": evaluation, "current": SUMMARY}
+                    ).encode()
+                    manifest = {
+                        "status": "completed",
+                        "execution_spec_sha256": SPEC_HASH,
+                        "evaluation_run_id": evaluation,
+                        "artifact_sha256": {
+                            "comparison.json": hashlib.sha256(comparison).hexdigest()
+                        },
+                    }
+                    if html:
+                        manifest["artifact_sha256"]["report.html"] = hashlib.sha256(
+                            "<html>복원 검사 🧪</html>".encode()
+                        ).hexdigest()
+                    else:
+                        manifest.update(
+                            report_format="comparison-json-v1", report="comparison.json"
+                        )
+                    return {
+                        "request.json": json.dumps(marker).encode(),
+                        "evaluation/manifest.json": json.dumps(manifest).encode(),
+                        "evaluation/comparison.json": comparison,
+                    }
+
+                historical = payloads(ROW, REQUEST, FLOW, EVALUATION, html=True)
+                historical["capture/usage-0.json"] = base64.b64decode(
+                    synthetic_receipt("retired_synthetic_" + "z" * 40)["data"]
+                )
+                orphan_request = "56789012-1234-4234-8234-123456789abc"
+                orphan = {"inputs/고아.json": '{"질문":"보존"}'.encode()}
+                current = payloads(
+                    mixed_row, mixed_request, mixed_flow, mixed_evaluation, html=False
+                )
+                inventory = []
+                for run, records in (
+                    (REQUEST, historical),
+                    (mixed_request, current),
+                    (orphan_request, orphan),
+                ):
+                    for name, content in records.items():
+                        digest = hashlib.sha256(content).hexdigest()
+                        database.query(
+                            command,
+                            "INSERT INTO evaluations_evaluationartifact "
+                            "(run_id,name,content,sha256,byte_size,version) VALUES ("
+                            + ",".join(
+                                [
+                                    "_utf8mb4 0x" + run.replace("-", "").encode().hex(),
+                                    "_utf8mb4 0x" + name.encode().hex(),
+                                    "0x" + content.hex(),
+                                    "_utf8mb4 0x" + digest.encode().hex(),
+                                    str(len(content)),
+                                    "1",
+                                ]
+                            )
+                            + ");",
+                        )
+                        if run != mixed_request:
+                            inventory.append(
+                                {
+                                    "run_id": run.replace("-", ""),
+                                    "name": name,
+                                    "sha256": digest,
+                                    "byte_size": len(content),
+                                }
+                            )
+                inventory.sort(key=lambda item: (item["run_id"], item["name"]))
+                census = json.dumps(
+                    inventory, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                ).encode()
+                old_manifest = historical["evaluation/manifest.json"]
+                old_html_sha = hashlib.sha256("<html>복원 검사 🧪</html>".encode()).hexdigest()
+                database.query(
+                    command,
+                    "INSERT INTO evaluations_evaluationlegacyreportverification VALUES ("
+                    f"'{REQUEST.replace('-', '')}','{hashlib.sha256(old_manifest).hexdigest()}',"
+                    f"'{old_html_sha}');"
+                    "INSERT INTO evaluations_evaluationartifactwriter VALUES ("
+                    f"'{mixed_request.replace('-', '')}',1);"
+                    "INSERT INTO evaluations_evaluationartifactimportproof VALUES (1,1,"
+                    "_utf8mb4 0x" + census.hex() + ",'" + hashlib.sha256(census).hexdigest() + "');"
+                    "INSERT INTO evaluations_evaluationbudgetcall VALUES (1,"
+                    f"'{REQUEST.replace('-', '')}',0,NOW());",
+                )
             sql = database.dump(command)
             data = db_payload() | {
                 "mysql_image": image,
@@ -425,6 +956,26 @@ CREATE TABLE evaluations_evaluationbudgetreservation (id int PRIMARY KEY, closed
                     target = root / kind
                     target.mkdir()
                     stores[kind] = {"image": helper, "entries": fixture(target)}
+                if mixed:
+                    receipt_path = root / "results" / REQUEST / "capture" / "usage-0.json"
+                    receipt_path.parent.mkdir(parents=True)
+                    receipt_path.write_bytes(historical["capture/usage-0.json"])
+                    stores["results"]["entries"] = snapshot.files.collect(root / "results")
+                    with sqlite3.connect(root / "prefect/prefect.db") as db:
+                        db.execute(
+                            "INSERT INTO flow_run VALUES (?,?,?,?)",
+                            (
+                                mixed_flow.replace("-", ""),
+                                "COMPLETED",
+                                json.dumps({"request_id": mixed_request}),
+                                "deployment",
+                            ),
+                        )
+                        db.execute(
+                            "INSERT INTO flow_run_state VALUES (?,?,?)",
+                            ("state-two", mixed_flow, "COMPLETED"),
+                        )
+                    stores["prefect"]["entries"] = snapshot.files.collect(root / "prefect")
                 payload = {
                     "schema_version": 1,
                     "scope": snapshot.SCOPE,
@@ -446,7 +997,7 @@ CREATE TABLE evaluations_evaluationbudgetreservation (id int PRIMARY KEY, closed
                     database_login=True,
                 )
                 self.assertTrue(result["cross_store_business_links_verified"])
-                self.assertEqual(result["matched_completed_evaluations"], 1)
+                self.assertEqual(result["matched_completed_evaluations"], 2 if mixed else 1)
                 self.assertTrue(result["cleanup_complete"])
                 self.assertFalse(result["full_backup_verified"])
                 self.assertFalse(result["application_started"])
@@ -458,7 +1009,59 @@ CREATE TABLE evaluations_evaluationbudgetreservation (id int PRIMARY KEY, closed
                 self.assertTrue(login["wrong_passwords_rejected"])
                 self.assertFalse(login["source_grants_restored"])
                 for store in result["stores"].values():
-                    self.assertEqual(store["matched_executions"], 1)
+                    self.assertEqual(store["matched_executions"], 2 if mixed else 1)
+                if mixed:
+                    checks = result["runtime_key_checks"]
+                    self.assertEqual(checks["unauthenticated_usage_receipts"], 1)
+                    self.assertEqual(
+                        checks["usage_receipt_classification"]["unauthenticated_settled"], 1
+                    )
+                    self.assertEqual(checks["usage_receipt_classification"]["duplicate_copies"], 1)
+                    self.assertFalse(checks["usage_receipt_signatures_verified"])
+                    orphan_raw = orphan["inputs/고아.json"]
+                    orphan_name = "inputs/고아.json"
+                    orphan_id = database.query(
+                        command,
+                        "SELECT id FROM evaluations_evaluationartifact WHERE "
+                        f"run_id='{orphan_request.replace('-', '')}' AND "
+                        "BINARY name=BINARY _utf8mb4 0x" + orphan_name.encode().hex() + ";",
+                    )
+                    self.assertTrue(orphan_id.isdecimal())
+                    database.query(
+                        command,
+                        "DELETE FROM evaluations_evaluationartifact WHERE id=" + orphan_id + ";",
+                    )
+                    bad_sql = database.dump(command)
+                    bad_counts = database.inventory(command)
+                    database.query(
+                        command,
+                        "INSERT INTO evaluations_evaluationartifact "
+                        "(id,run_id,name,content,sha256,byte_size,version) VALUES ("
+                        + ",".join(
+                            [
+                                orphan_id,
+                                "_utf8mb4 0x" + orphan_request.replace("-", "").encode().hex(),
+                                "_utf8mb4 0x" + orphan_name.encode().hex(),
+                                "0x" + orphan_raw.hex(),
+                                "_utf8mb4 0x"
+                                + hashlib.sha256(orphan_raw).hexdigest().encode().hex(),
+                                str(len(orphan_raw)),
+                                "1",
+                            ]
+                        )
+                        + ");",
+                    )
+                    self.assertEqual(database.dump(command), sql)
+                    broken = copy.deepcopy(payload)
+                    broken["database"].update(
+                        sql=bad_sql,
+                        sql_sha256=hashlib.sha256(bad_sql.encode()).hexdigest(),
+                        table_counts=bad_counts,
+                    )
+                    bad_archive = root / "missing-orphan.enc"
+                    database.storage.exclusive(bad_archive, database.storage.seal(broken, key))
+                    with self.assertRaisesRegex(ValueError, "Migrated artifact is missing"):
+                        snapshot.verify(bad_archive, root / "key", completed_links=True)
                 self.assertNotIn(REQUEST, json.dumps(result))
                 self.assertNotIn(SPEC_HASH, json.dumps(result))
                 for password in (root_password, app_password):

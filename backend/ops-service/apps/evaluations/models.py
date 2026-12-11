@@ -84,6 +84,71 @@ class EvaluationRun(models.Model):
         ordering = ["-created_at"]
 
 
+class EvaluationJudgeResume(models.Model):
+    """각 원본 답변의 유료 판정 접수는 한 번만 허용한다."""
+
+    source = models.OneToOneField(
+        EvaluationRun, primary_key=True, on_delete=models.PROTECT, related_name="judge_resume"
+    )
+    run = models.OneToOneField(
+        EvaluationRun, on_delete=models.PROTECT, related_name="judge_resume_identity"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class EvaluationArtifact(models.Model):
+    """Immutable source bytes, including records without a matching run row."""
+
+    run_id = models.UUIDField()
+    name = models.CharField(max_length=255, db_collation="utf8mb4_bin")
+    content = models.BinaryField()
+    sha256 = models.CharField(max_length=64)
+    byte_size = models.PositiveBigIntegerField()
+    version = models.PositiveBigIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["run_id", "name"], name="evaluation_artifact_unique"),
+        ]
+
+
+class EvaluationArtifactWriter(models.Model):
+    """One authenticated worker owns all writes for a Prefect run."""
+
+    run_id = models.UUIDField(primary_key=True)
+    worker_id = models.UUIDField()
+    flow_id = models.UUIDField()
+    spec_hash = models.CharField(max_length=64, blank=True)
+    journal_synced = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class EvaluationArtifactImportProof(models.Model):
+    """All known legacy artifact bytes were copied before the old volume is retired."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    complete = models.BooleanField(default=False)
+    inventory = models.JSONField(default=list)
+    inventory_sha256 = models.CharField(max_length=64, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(id=1), name="single_artifact_import_proof")
+        ]
+
+
+class EvaluationLegacyReportVerification(models.Model):
+    """Evidence that a legacy HTML matched its manifest at import time."""
+
+    run_id = models.UUIDField(primary_key=True)
+    manifest_sha256 = models.CharField(max_length=64)
+    report_sha256 = models.CharField(max_length=64)
+    verified_at = models.DateTimeField(auto_now_add=True)
+
+
 class EvaluationScheduleSettings(models.Model):
     """정기 접수의 관리자 정책과 접수 transaction이 공유하는 잠금."""
 

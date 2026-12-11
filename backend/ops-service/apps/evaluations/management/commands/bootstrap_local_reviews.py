@@ -1,6 +1,5 @@
 """새 로컬 DB에 Git으로 공유한 사람 검토 이력을 한 번만 적재한다."""
 
-import gzip
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -14,7 +13,13 @@ from django.core.management import BaseCommand, CommandError, call_command
 from django.db import connection, transaction
 
 from apps.evaluations.execution_spec import digest
-from apps.evaluations.models import EvaluationBaseline, EvaluationRun
+from apps.evaluations.models import (
+    EvaluationArtifact,
+    EvaluationArtifactImportProof,
+    EvaluationBaseline,
+    EvaluationLegacyReportVerification,
+    EvaluationRun,
+)
 from apps.evaluations.quality import _PREVIOUS_POLICY, assessment_inputs, quality_pass
 from apps.evaluations.quality_policy import POLICY, judge
 from apps.evaluations.review_eligibility import current_approval
@@ -42,7 +47,6 @@ ACTORS = {
 }
 ARTIFACTS = {
     "request.json",
-    "evaluation/report.html",
     "evaluation/evidently.json",
     "evaluation/manifest.json",
     "evaluation/comparison.json",
@@ -52,7 +56,7 @@ ARTIFACTS = {
 
 def load_seed(directory=SEED_DIR):
     seed = json.loads((directory / "seed.json").read_text())
-    if seed["schema_version"] != 2 or str(UUID(seed["source_run_id"])) != seed["source_run_id"]:
+    if seed["schema_version"] != 3 or str(UUID(seed["source_run_id"])) != seed["source_run_id"]:
         raise CommandError("Unsupported local review seed")
     if not seed["reviewer"].startswith("공유 검토 기록 · "):
         raise CommandError("Shared reviewer provenance is required")
@@ -95,12 +99,10 @@ def load_seed(directory=SEED_DIR):
         raise CommandError("Missing or unexpected review artifacts")
     files = {}
     for item in seed["artifacts"]:
-        expected_file = item["path"] + (".gz" if item["path"].endswith(".html") else "")
-        if item["file"] != expected_file:
+        if item["file"] != item["path"]:
             raise CommandError("Invalid seed artifact path")
         path = directory / item["file"]
-        opener = gzip.open if path.suffix == ".gz" else open
-        with opener(path, "rb") as source:
+        with path.open("rb") as source:
             raw = source.read(8 * 1024 * 1024 + 1)
         if (
             len(raw) > 8 * 1024 * 1024
@@ -109,25 +111,58 @@ def load_seed(directory=SEED_DIR):
         ):
             raise CommandError("Local review artifact integrity check failed")
         files[item["path"]] = raw
+    proofs = seed.get("legacy_reports")
+    if not isinstance(proofs, list) or len(proofs) != len(run_ids):
+        raise CommandError("Missing legacy report verification")
+    seen = set()
+    for proof in proofs:
+        if not isinstance(proof, dict) or set(proof) != {
+            "run_id",
+            "manifest_sha256",
+            "report_sha256",
+        }:
+            raise CommandError("Invalid legacy report verification")
+        run_id = proof["run_id"]
+        if run_id not in run_ids or run_id in seen:
+            raise CommandError("Invalid legacy report verification")
+        manifest_raw = files[f"{run_id}/evaluation/manifest.json"]
+        try:
+            manifest = json.loads(manifest_raw)
+            if (
+                manifest["status"] != "completed"
+                or proof["manifest_sha256"] != hashlib.sha256(manifest_raw).hexdigest()
+                or proof["report_sha256"] != manifest["artifact_sha256"]["report.html"]
+                or not isinstance(proof["report_sha256"], str)
+                or len(proof["report_sha256"]) != 64
+                or any(c not in "0123456789abcdef" for c in proof["report_sha256"])
+            ):
+                raise ValueError("report verification differs")
+        except (KeyError, TypeError, ValueError, UnicodeDecodeError) as exc:
+            raise CommandError("Invalid legacy report verification") from exc
+        seen.add(run_id)
     return seed, files
 
 
-def copy_artifacts(files):
+def copy_artifacts(files, proofs):
+    """Import seed results and historical report verification without HTML files."""
     root = settings.LLMOPS_RESULTS_DIR
     for name, raw in files.items():
         target = root / PurePosixPath(name)
         if target.is_symlink() or not target.resolve().is_relative_to(root.resolve()):
             raise CommandError("Invalid local review artifact destination")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # A failed initial import may leave identical files. Never overwrite a different file.
-        try:
-            with target.open("xb") as output:
-                output.write(raw)
-        except FileExistsError:
-            if not target.is_file() or target.read_bytes() != raw:
-                raise CommandError(
-                    "Existing result file differs; nothing was overwritten"
-                ) from None
+        if target.exists() and (not target.is_file() or target.read_bytes() != raw):
+            raise CommandError("Existing result file differs; nothing was overwritten")
+    for name, raw in files.items():
+        run_id, relative = name.split("/", 1)
+        EvaluationArtifact.objects.create(
+            run_id=run_id,
+            name=relative,
+            content=raw,
+            sha256=hashlib.sha256(raw).hexdigest(),
+            byte_size=len(raw),
+        )
+    for proof in proofs:
+        EvaluationLegacyReportVerification.objects.create(**proof)
 
 
 def has_outdated_assessment(run):
@@ -188,11 +223,20 @@ def import_seed():
             is_active=False,
             is_staff=False,
         )
-        copy_artifacts(files)
+        copy_artifacts(files, seed["legacy_reports"])
         for item in serializers.deserialize("json", json.dumps(seed["records"])):
             item.save()
         for imported in EvaluationRun.objects.all():
             read_result(imported)
+        # A pristine local volume has no legacy files to import. Record the
+        # empty census so backups can distinguish it from a missing volume.
+        root = settings.LLMOPS_RESULTS_DIR
+        if root.is_dir() and not root.is_symlink() and not any(root.iterdir()):
+            EvaluationArtifactImportProof.objects.create(
+                complete=True,
+                inventory=[],
+                inventory_sha256=hashlib.sha256(b"[]").hexdigest(),
+            )
         run = EvaluationRun.objects.get(pk=seed["source_run_id"])
         baseline = EvaluationBaseline.objects.select_related("review").get(
             dataset_id=run.dataset_id

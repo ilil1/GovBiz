@@ -244,6 +244,113 @@ jobs:
           snapshot_ops_image=$(docker image inspect "$snapshot_ops_image" --format '{{.Id}}')
           OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest test_ops_state_links
           OPS_RUNTIME_KEY_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest test_ops_runtime_keys test_ops_database_login
+      - name: Verify Compose maintenance archive boundaries and isolated restore
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
+          snapshot_ops_image="$RESTORE_DOCKER_IMAGE"
+          test -n "$snapshot_mysql_image" && test -n "$snapshot_ops_image"
+          TMPDIR=/dev/shm GOVBIZ_EXTERNAL_TEST_ROOT="$HOME" OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
+            OPS_COMPOSE_MAINTENANCE_HELPER_IMAGE="$snapshot_ops_image" \
+            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src pipelines/.venv/bin/python -B -m unittest \
+            test_ops_compose_backup_size_limits test_ops_compose_maintenance_key \
+            test_ops_compose_maintenance_links test_ops_compose_maintenance_quiesce \
+            test_ops_compose_maintenance_schedule test_ops_compose_maintenance_sections \
+            test_ops_compose_maintenance_space test_ops_compose_maintenance_stream \
+            test_ops_compose_maintenance_volume test_ops_compose_maintenance_capture \
+            test_ops_compose_maintenance_operation test_ops_compose_maintenance_recovery \
+            test_ops_compose_maintenance_api_last test_ops_compose_upgrade_helper \
+            test_ops_compose_maintenance_inline test_ops_compose_upgrade_handoff \
+            test_ops_compose_external_backup test_ops_compose_external_backup_handoff \
+            test_ops_compose_vector_cache_cleanup \
+            test_ops_compose_vector_cache_staging test_ops_compose_vector_cache_journal \
+            test_ops_compose_vector_cache_runner test_ops_compose_vector_cache_volume \
+            test_ops_compose_vector_cache_recovery \
+            test_ops_compose_cutover_proof test_ops_compose_release_target test_ops_compose_web_switch \
+            test_ops_compose_release_switch test_ops_compose_release_plan test_ops_compose_release_resume \
+            test_ops_compose_release_commit test_ops_compose_release_runtime \
+            test_ops_compose_release_journal test_ops_compose_release_recovery \
+            test_ops_compose_html_cleanup test_ops_compose_cleanup_runner \
+            test_ops_compose_postcutover_cleanup test_ops_compose_postcutover_orchestration \
+            test_ops_compose_maintenance_restore \
+            test_ops_compose_maintenance_orchestration test_ops_compose_maintenance_integration
+          # The tmpfs E2E substitutes the volume Options and global writer guards;
+          # those production boundaries are tested separately by the unit suite.
+          TMPDIR=/dev/shm OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
+            OPS_COMPOSE_MAINTENANCE_HELPER_IMAGE="$snapshot_ops_image" \
+            PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest \
+            test_ops_compose_maintenance_capture_integration
+          TMPDIR=/dev/shm OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
+            OPS_COMPOSE_CLEANUP_OPS_IMAGE="$snapshot_ops_image" \
+            PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest \
+            test_ops_compose_cleanup_integration
+      - name: Verify isolated backup apply and admission resume
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
+          test -n "$snapshot_mysql_image" && test -n "$RESTORE_DOCKER_IMAGE"
+          TMPDIR=/dev/shm GOVBIZ_SYNTHETIC_PRIVATE_DIR="$HOME" \
+            OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
+            OPS_COMPOSE_MAINTENANCE_HELPER_IMAGE="$RESTORE_DOCKER_IMAGE" \
+            OPS_COMPOSE_MAINTENANCE_OPS_IMAGE="$RESTORE_DOCKER_IMAGE" \
+            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
+            pipelines/.venv/bin/python -B -m unittest \
+            test_ops_compose_backup_apply_integration.BackupApplyIntegrationTests.test_real_backup_apply_resumes_original_gate_and_writers \
+            test_ops_compose_backup_apply_integration.BackupApplyIntegrationTests.test_killed_before_database_capture_recovers_original_gate_and_writers
+      - name: Verify isolated DB-result migration and external backup recovery
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
+          test -n "$snapshot_mysql_image" && test -n "$RESTORE_DOCKER_IMAGE"
+          # This creates and removes only a randomly named test volume and labelled init helper.
+          TMPDIR=/dev/shm GOVBIZ_SYNTHETIC_PRIVATE_DIR="$HOME" \
+            OPS_COMPOSE_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
+            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
+            pipelines/.venv/bin/python -B -m unittest \
+            test_ops_compose_vector_cache_volume_integration.CacheVolumePreparationTests
+          # Both tests use only synthetic fixtures and replace the global writer guard;
+          # production execution guards stay disabled pending independent verification.
+          TMPDIR=/dev/shm OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
+            OPS_COMPOSE_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
+            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
+            pipelines/.venv/bin/python -B -m unittest \
+            test_ops_compose_external_backup_docker_integration.ExternalDockerIntegrationTests.test_external_copy_from_labelled_volume_restores_mysql \
+            test_ops_compose_vector_cache_integration.VectorCacheHandoffIntegrationTests.test_authenticated_vector_stage_and_migration \
+            test_ops_compose_vector_cache_integration.VectorCacheHandoffIntegrationTests.test_interrupted_stage_restores_original_before_recovery
+      - name: Verify isolated web Compose switch and rollback
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$RESTORE_DOCKER_IMAGE"
+          GOVBIZ_WEB_SYNTHETIC_TEST=1 GOVBIZ_TEST_CDIR="$RUNNER_TEMP" \
+            OPS_WEB_SYNTHETIC_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
+            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
+            pipelines/.venv/bin/python -B -m unittest test_ops_compose_web_integration
+      - name: Verify isolated Compose and MySQL admission rollback
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
+          test -n "$snapshot_mysql_image" && test -n "$RESTORE_DOCKER_IMAGE"
+          # Only this job's synthetic image is derived; no image is pushed.
+          printf 'FROM %s\nLABEL ai.govbiz.synthetic="rollback"\n' "$RESTORE_DOCKER_IMAGE" | \
+            docker build --pull=false -t govbiz-ci-rollback:synthetic -
+          trap 'docker image rm govbiz-ci-rollback:synthetic >/dev/null 2>&1 || true' EXIT
+          TMPDIR=/dev/shm GOVBIZ_SYNTHETIC_PRIVATE_DIR="$HOME" \
+            OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
+            OPS_COMPOSE_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
+            OPS_COMPOSE_ROLLBACK_TEST_IMAGE=govbiz-ci-rollback:synthetic \
+            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
+            pipelines/.venv/bin/python -B -m unittest \
+            test_ops_compose_switch_mysql_integration.ComposeGateMySQLTests.test_marker_before_failure_restores_gate_and_original_compose
       - name: Rehearse encrypted legacy Ops DB upgrade without changing its source
         timeout-minutes: 5
         shell: bash

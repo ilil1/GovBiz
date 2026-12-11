@@ -45,7 +45,7 @@ def read_receipt(run_id, sequence):
             raise ValueError
         payload = envelope["payload"]
         version = payload.get("version")
-        if type(version) is not int or version not in {1, 2}:
+        if type(version) is not int or version not in {1, 2, 3}:
             raise ValueError
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         signature = hmac.new(
@@ -70,7 +70,7 @@ def read_receipt(run_id, sequence):
         }
         fields |= (
             {"response_id", "response_status"}
-            if version == 1
+            if version in {1, 3}
             else {
                 "operation_id",
                 "operation_kind",
@@ -80,10 +80,12 @@ def read_receipt(run_id, sequence):
                 "provider_request_id",
             }
         )
+        if version == 3:
+            fields |= {"operation_id", "request_sha256", "output_sha256"}
         if (
             set(payload) != fields
             or payload["source"]
-            != ("WORKER_RESPONSE" if version == 1 else "WORKER_EMBEDDING_RESPONSE")
+            != ("WORKER_RESPONSE" if version in {1, 3} else "WORKER_EMBEDDING_RESPONSE")
             or type(payload["sequence"]) is not int
             or not 0 <= payload["sequence"] <= 511
             or payload["sequence"] != sequence
@@ -92,10 +94,19 @@ def read_receipt(run_id, sequence):
             or not re.fullmatch(r"[a-f0-9]{64}", payload["spec_hash"])
         ):
             raise ValueError
-        if version == 1:
+        if version in {1, 3}:
             if not re.fullmatch(r"resp_[A-Za-z0-9_-]{1,180}", payload["response_id"]) or payload[
                 "response_status"
             ] not in {"completed", "incomplete", "failed", "cancelled"}:
+                raise ValueError
+            if version == 3 and (
+                payload["response_status"] != "completed"
+                or not re.fullmatch(
+                    r"answer:[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", payload["operation_id"]
+                )
+                or not re.fullmatch(r"[a-f0-9]{64}", payload["request_sha256"])
+                or not re.fullmatch(r"[a-f0-9]{64}", payload["output_sha256"])
+            ):
                 raise ValueError
         else:
             kind = payload["operation_kind"]
@@ -218,7 +229,7 @@ def correct_usage(
             or reservation is None
             or reservation.closed_at is None
             or reservation.budget_id != budget.pk
-            or run.execution_mode != "live"
+            or run.execution_mode not in {"live", "judge"}
             or not run.execution_spec
             or digest(run.execution_spec) != run.execution_spec_sha256
             or evidence["spec_hash"] != run.execution_spec_sha256
@@ -269,9 +280,17 @@ def correct_usage(
         call = next(call for call in calls if call.sequence == sequence)
         input_cap, output_cap = call_limits(call)
         item = plan[sequence] if plan is not None else None
-        if evidence["version"] == 1:
+        if evidence["version"] in {1, 3}:
             if (
-                evidence["max_output_tokens"] != output_cap
+                (
+                    evidence["version"] == 3
+                    and (
+                        item is None
+                        or item["kind"] != "answer"
+                        or evidence["operation_id"] != call.operation_id
+                    )
+                )
+                or evidence["max_output_tokens"] != output_cap
                 or evidence["model"] != run.live_config.get("model")
                 or (
                     item is not None
@@ -308,7 +327,7 @@ def correct_usage(
             raise CorrectionUnavailable("사용량 관측 시각이 승인과 예약 종료 사이에 있어야 합니다.")
         identity = (
             {"response_id": evidence["response_id"]}
-            if evidence["version"] == 1
+            if evidence["version"] in {1, 3}
             else {"provider_request_id": evidence["provider_request_id"]}
         )
         if EvaluationUsageCorrection.objects.filter(**identity).exists():

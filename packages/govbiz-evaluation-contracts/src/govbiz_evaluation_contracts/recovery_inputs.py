@@ -1,6 +1,7 @@
 """Django와 실행기가 함께 검증하는 후처리 복구 입력. 모델·평가 SDK를 사용하지 않는다."""
 
 import json
+import math
 import re
 from hashlib import sha256
 from uuid import UUID
@@ -94,7 +95,7 @@ def read_recovery_inputs(
         ):
             raise ValueError("Recovery source differs")
         mode = marker.get("execution_mode", "replay")
-        if mode not in {"replay", "live", "recovery"}:
+        if mode not in {"replay", "live", "recovery", "judge"}:
             raise ValueError("Invalid source mode")
         reference_config = marker.get("reference_config", {})
         validate_reference_config(dataset["id"], marker["reference_capture_id"], reference_config)
@@ -103,10 +104,10 @@ def read_recovery_inputs(
             if mode == "recovery"
             else evidence_bytes(dataset["fixture"]),
             "capture": result_bytes("capture/capture.json")
-            if mode in {"live", "recovery"}
+            if mode in {"live", "recovery", "judge"}
             else evidence_bytes(candidate["path"]),
             "reference_capture": result_bytes("reference-capture.json")
-            if reference_config or mode == "recovery"
+            if reference_config or mode in {"recovery", "judge"}
             else evidence_bytes(reference["path"]),
         }
         config = {
@@ -153,6 +154,60 @@ def read_recovery_inputs(
             for name in inputs
         ):
             raise ValueError("Recovery snapshot differs from dispatch")
+        judge_provenance = None
+        source_config = marker.get("recovery_config", {})
+        if mode == "judge":
+            if (not isinstance(source_config, dict) or source_config.get("kind") != "saved-answer-judgement"
+                    or not isinstance(spec, dict) or spec.get("execution_mode") != "judge"
+                    or spec.get("recovery_config") != source_config or spec.get("live_config") != marker.get("live_config")
+                    or manifest.get("status") not in {"running", "failed", "completed"}
+                    or manifest.get("stage") not in {"report", "publish", "completed"}):
+                raise ValueError("Judgment source is incompatible")
+            judge_provenance = {
+                "source_run_id": source_config["source_run_id"],
+                "source_spec_sha256": source_config["source_spec_sha256"],
+                "source_capture_sha256": source_config["capture_sha256"],
+                "approval_sha256": source_config["approval_sha256"],
+            }
+        elif mode == "recovery" and isinstance(source_config, dict):
+            judge_provenance = source_config.get("judge_resume")
+        if judge_provenance is not None:
+            if (not isinstance(judge_provenance, dict)
+                    or set(judge_provenance) != {"source_run_id", "source_spec_sha256", "source_capture_sha256", "approval_sha256"}
+                    or str(UUID(judge_provenance["source_run_id"])) != judge_provenance["source_run_id"]
+                    or any(not isinstance(judge_provenance[key], str) or not re.fullmatch(r"[a-f0-9]{64}", judge_provenance[key])
+                           for key in ("source_spec_sha256", "source_capture_sha256", "approval_sha256"))
+                    or manifest.get("judge_resume") != judge_provenance):
+                raise ValueError("Judgment provenance is unavailable")
+            evaluated = json.loads(inputs["capture"])
+            for prefix, score_key, reasons_key in (
+                ("faithfulness", "semanticFaithfulness", "semanticFaithfulnessReasons"),
+                ("answerRelevancy", "semanticAnswerRelevancy", "semanticAnswerRelevancyReasons"),
+            ):
+                settings = evaluated.get(prefix + "Judge")
+                if (evaluated.get(prefix + "Completed") is not True or not isinstance(settings, dict)
+                        or evaluated.get(prefix + "JudgeSha256") != digest(settings)):
+                    raise ValueError("Required judgment is incomplete")
+                for case in evaluated["cases"]:
+                    score, reasons = case.get(score_key), case.get(reasons_key)
+                    if (score_key not in case or not isinstance(reasons, list)
+                            or any(not isinstance(reason, str) or len(reason) > 2000 for reason in reasons)
+                            or (score is not None and (type(score) not in (int, float)
+                                                       or not math.isfinite(score) or not 0 <= score <= 1))):
+                        raise ValueError("Required judgment is invalid")
+            if mode == "judge":
+                approved = marker["live_config"]
+                if (evaluated.get("model") != approved.get("model")
+                        or type(evaluated.get("modelApiCalls")) is not int
+                        or evaluated.get("modelApiCalls") != len(dataset["case_ids"])
+                        or type(evaluated.get("maxModelCalls")) is not int
+                        or evaluated.get("maxModelCalls") != len(dataset["case_ids"])
+                        or evaluated.get("maxInputTokens") != approved.get("max_input_tokens")
+                        or evaluated.get("maxOutputTokens") != approved.get("max_output_tokens")
+                        or manifest.get("fixture_sha256") != source_config.get("fixture_sha256")
+                        or manifest.get("reference_capture_sha256") != source_config.get("reference_capture_sha256")):
+                    raise ValueError("Judgment source differs from its approval")
+            config["judge_resume"] = judge_provenance
         if mode == "live":
             capture = json.loads(inputs["capture"])
             approved = marker["live_config"]

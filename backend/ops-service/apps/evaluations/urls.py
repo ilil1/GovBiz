@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import (
+    artifact_views,
     budget_admin_views,
     budget_views,
     dashboard,
@@ -65,9 +66,20 @@ urlpatterns = [
     ),
     path("api/v1/ops/runtime", runtime_views.runtime_status),
     path("api/v1/ops/evaluations/live-readiness", runtime_views.live_readiness),
+    path("api/v1/ops/evaluations/<uuid:run_id>/judge-resume", views.api_judge_resume),
     path("api/v1/ops/evaluations/<uuid:run_id>/cancel", views.api_cancel, name="evaluation-cancel"),
     path("api/v1/ops/evaluations/<uuid:run_id>/logs", views.api_run_logs),
     path("internal/llmops/evaluations/<uuid:run_id>/budget/<str:action>", budget_views.api_budget),
+    path("internal/llmops/evaluations/<uuid:run_id>/artifact-writer/claim", artifact_views.claim),
+    path("internal/llmops/evaluations/<uuid:run_id>/artifact-writer/finish", artifact_views.finish_journal),
+    path(
+        "internal/llmops/evaluations/<uuid:run_id>/artifacts/<path:name>",
+        artifact_views.put_artifact,
+    ),
+    path(
+        "internal/llmops/evaluations/<uuid:run_id>/artifact-inputs/<uuid:target_run_id>/<path:name>",
+        artifact_views.get_artifact,
+    ),
     path("api/v1/ops/evaluations/<uuid:run_id>/fixture-review", views.api_fixture_review),
     path("api/v1/ops/evaluations/<uuid:run_id>/quality", views.api_quality),
     path("", views.web_redirect),

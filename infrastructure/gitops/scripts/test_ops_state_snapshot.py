@@ -16,7 +16,9 @@ from uuid import uuid4
 import ops_state_snapshot as snapshot
 from test_ops_database_login import accounts
 from test_ops_db_snapshot import payload as db_payload
+from test_ops_runtime_keys import REQUEST as RECEIPT_REQUEST
 from test_ops_runtime_keys import payload as key_payload
+from test_ops_runtime_keys import receipt as synthetic_receipt
 
 files = snapshot.files
 IMAGE = "sha256:" + "a" * 64
@@ -162,6 +164,31 @@ class FileTests(unittest.TestCase):
         before = files.tree(self.source)
         with patch.object(files, "tree", side_effect=[before, {}]), self.assertRaises(ValueError):
             files.collect(self.source)
+
+    @unittest.skipUnless(os.name == "posix", "Ownership restoration requires Linux")
+    def test_empty_results_restore_requires_database_linked_evidence(self):
+        entries = files.collect(self.source, allow_empty=True)
+        self.assertTrue(files.results_inventory_empty(entries))
+        with self.assertRaises(ValueError):
+            files.restore(self.target, entries, "results")
+        request, flow = str(uuid4()), str(uuid4())
+        expected = {
+            request: {
+                "flow_id": flow,
+                "result_store": "database",
+                "manifest_sha256": "a" * 64,
+                "comparison_sha256": "b" * 64,
+            }
+        }
+        result = files.restore(self.target, entries, "results", expected)
+        self.assertEqual(result["files"], 0)
+        self.assertEqual(result["matched_executions"], 1)
+
+    def test_lock_only_inventory_is_treated_as_empty_results(self):
+        lock = self.source / ".journal" / ".locks" / (str(uuid4()) + ".lock")
+        lock.parent.mkdir(parents=True)
+        lock.write_bytes(b"")
+        self.assertTrue(files.results_inventory_empty(files.collect(self.source)))
 
     def test_existing_restore_directory_is_never_overwritten(self):
         entries = fixture(self.source, "results")
@@ -567,6 +594,121 @@ class ArchiveTests(unittest.TestCase):
             self.backup()
         self.assertEqual(self.output.read_bytes(), raw)
 
+    def test_empty_results_backup_requires_migration_proof_and_database_history(self):
+        empty = self.root / "empty-results"
+        empty.mkdir()
+        self.stores["results"]["entries"] = files.collect(empty, allow_empty=True)
+        request, flow = str(uuid4()), str(uuid4())
+        expected = {
+            request: {
+                "flow_id": flow,
+                "result_store": "database",
+                "manifest_sha256": "a" * 64,
+                "comparison_sha256": "b" * 64,
+            }
+        }
+        for database_ok, proof_error, evidence in (
+            (False, None, expected),
+            (True, ValueError("unfinished journal"), expected),
+            (True, None, {request: {**expected[request], "result_store": "filesystem-html"}}),
+        ):
+            with (
+                self.subTest(database_ok=database_ok, evidence=evidence),
+                self.mocks(),
+                patch.object(snapshot, "ARTIFACT_TABLES", set(self.db["table_counts"])),
+                patch.object(snapshot, "check_database_artifacts", return_value=database_ok),
+                patch.object(snapshot, "check_empty_results_proof", side_effect=proof_error),
+                patch.object(snapshot, "completed_evidence", return_value=evidence),
+                self.assertRaises(ValueError),
+            ):
+                self.backup()
+            self.assertFalse(self.output.exists())
+        with (
+            self.mocks(),
+            patch.object(snapshot, "ARTIFACT_TABLES", set(self.db["table_counts"])),
+            patch.object(snapshot, "check_database_artifacts", return_value=True),
+            patch.object(snapshot, "check_empty_results_proof") as checked,
+            patch.object(snapshot, "completed_evidence", return_value=expected),
+        ):
+            self.assertEqual(self.backup()["status"], "BACKED_UP")
+            checked.assert_called_once()
+
+        @contextmanager
+        def restored(_payload):
+            yield ["isolated-db"]
+
+        with (
+            patch.object(snapshot, "ARTIFACT_TABLES", set(self.db["table_counts"])),
+            patch.object(snapshot.database, "restored_database", side_effect=restored),
+            patch.object(snapshot.database, "restore_report", return_value={"status": "VERIFIED"}),
+            patch.object(snapshot, "check_database_artifacts", return_value=True),
+            patch.object(snapshot, "check_empty_results_proof") as checked,
+            patch.object(snapshot, "completed_evidence", return_value=expected),
+            patch.object(
+                snapshot, "volume_helper", return_value={"status": "VERIFIED"}
+            ) as restore_files,
+        ):
+            result = snapshot.verify(self.output, self.key)
+            self.assertTrue(result["cross_store_business_links_verified"])
+            checked.assert_called_once()
+            self.assertTrue(
+                all(call.kwargs["expected"] == expected for call in restore_files.call_args_list)
+            )
+
+    def test_empty_results_and_no_completed_evaluations_are_allowed_only_after_proof(self):
+        empty = self.root / "empty-clean-install"
+        empty.mkdir()
+        self.stores["results"]["entries"] = files.collect(empty, allow_empty=True)
+        with (
+            self.mocks(),
+            patch.object(snapshot, "ARTIFACT_TABLES", set(self.db["table_counts"])),
+            patch.object(snapshot, "check_database_artifacts", return_value=True),
+            patch.object(snapshot, "check_empty_results_proof") as checked,
+            patch.object(snapshot, "completed_evidence", return_value={}) as evidence,
+        ):
+            self.assertEqual(self.backup()["status"], "BACKED_UP")
+            checked.assert_called_once()
+            self.assertTrue(evidence.call_args.kwargs["allow_empty"])
+
+        @contextmanager
+        def restored(_payload):
+            yield ["isolated-db"]
+
+        with (
+            patch.object(snapshot, "ARTIFACT_TABLES", set(self.db["table_counts"])),
+            patch.object(snapshot.database, "restored_database", side_effect=restored),
+            patch.object(snapshot.database, "restore_report", return_value={"status": "VERIFIED"}),
+            patch.object(snapshot, "check_database_artifacts", return_value=True),
+            patch.object(snapshot, "check_empty_results_proof") as checked,
+            patch.object(snapshot, "completed_evidence", return_value={}) as evidence,
+            patch.object(
+                snapshot, "volume_helper", return_value={"status": "VERIFIED"}
+            ) as restored_stores,
+        ):
+            result = snapshot.verify(self.output, self.key)
+            self.assertTrue(result["cross_store_business_links_verified"])
+            self.assertEqual(result["matched_completed_evaluations"], 0)
+            checked.assert_called_once()
+            self.assertTrue(evidence.call_args.kwargs["allow_empty"])
+            self.assertTrue(
+                all(call.kwargs["expected"] == {} for call in restored_stores.call_args_list)
+            )
+
+    def test_nonempty_results_still_reject_missing_migrated_database_content(self):
+        with (
+            self.mocks(),
+            patch.object(snapshot, "ARTIFACT_TABLES", set(self.db["table_counts"])),
+            patch.object(
+                snapshot,
+                "check_database_artifacts",
+                side_effect=ValueError("Migrated artifact is missing"),
+            ) as checked,
+            self.assertRaisesRegex(ValueError, "missing"),
+        ):
+            self.backup()
+        checked.assert_called_once()
+        self.assertFalse(self.output.exists())
+
     def test_stale_db_writer_change_or_volume_change_prevents_publication(self):
         for name, options in (
             ("dump", {"side_effect": [self.db["sql"], "changed"]}),
@@ -753,6 +895,64 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(result["full_backup_verified"])
         for key in value["keys"].values():
             self.assertNotIn(key, json.dumps(result))
+
+    def test_rotated_budget_token_reports_historical_receipts_as_untrusted(self):
+        value = key_payload()
+        old = "retired_synthetic_" + "z" * 40
+        entries = {
+            sequence: synthetic_receipt(
+                value["keys"]["budget"] if sequence == 2 else old, sequence=sequence
+            )
+            for sequence in range(4)
+        }
+        folder = self.root / "results" / RECEIPT_REQUEST / "capture"
+        folder.mkdir(parents=True)
+        import base64
+
+        for sequence, entry in entries.items():
+            (folder / f"usage-{sequence}.json").write_bytes(base64.b64decode(entry["data"]))
+        corrected = base64.b64decode(entries[1]["data"])
+        ledger = {
+            (RECEIPT_REQUEST, 0): {"state": "settled"},
+            (RECEIPT_REQUEST, 1): {
+                "state": "corrected",
+                "raw": corrected,
+                "sha256": hashlib.sha256(corrected).hexdigest(),
+            },
+        }
+        self.stores["results"]["entries"] = files.collect(self.root / "results")
+        with (
+            self.mocks(),
+            patch.object(snapshot.runtime_keys, "capture", return_value=value),
+            patch.object(snapshot.runtime_keys, "run_probe", return_value={"synthetic": True}),
+        ):
+            snapshot.backup(
+                self.root, self.db_archive, self.key, self.output, include_runtime_keys=True
+            )
+
+        @contextmanager
+        def restored(_payload):
+            yield ["isolated-db"]
+
+        with (
+            patch.object(snapshot.database, "restored_database", side_effect=restored),
+            patch.object(snapshot.database, "restore_report", return_value={"status": "VERIFIED"}),
+            patch.object(snapshot, "receipt_ledger", return_value=ledger),
+            patch.object(snapshot, "volume_helper", return_value={"status": "VERIFIED"}),
+            patch.object(snapshot.runtime_keys, "run_probe", return_value={"status": "VERIFIED"}),
+        ):
+            result = snapshot.verify(self.output, self.key, verify_runtime_keys=True)
+        checks = result["runtime_key_checks"]
+        self.assertEqual(checks["signed_usage_receipts"], 1)
+        self.assertEqual(checks["unauthenticated_usage_receipts"], 3)
+        self.assertFalse(checks["usage_receipt_signatures_verified"])
+        self.assertEqual(checks["signature_verification_key_source"], "archive")
+        self.assertFalse(checks["signature_verification_key_freshness_verified"])
+        self.assertFalse(checks["usage_receipt_business_eligibility_verified"])
+        self.assertEqual(checks["usage_receipt_classification"]["unauthenticated_settled"], 1)
+        self.assertEqual(checks["usage_receipt_classification"]["unauthenticated_corrected"], 1)
+        self.assertEqual(checks["usage_receipt_classification"]["unauthenticated_unbound"], 1)
+        self.assertNotIn(old, json.dumps(result))
 
     def test_key_rotation_during_capture_prevents_archive_and_missing_keys_fail_before_restore(
         self,

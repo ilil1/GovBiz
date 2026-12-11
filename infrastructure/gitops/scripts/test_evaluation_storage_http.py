@@ -125,6 +125,7 @@ class StorageHttpTests(unittest.TestCase):
             ],
         }
         self.requests = []
+        self.database_markers = {}
         self.override = None
         artifact = self.artifacts.application(self.root, self.root, TOKEN)
 
@@ -179,6 +180,7 @@ class StorageHttpTests(unittest.TestCase):
             self.expected,
             self.entries,
             TOKEN,
+            database_markers=self.database_markers,
         )
 
     def test_real_artifact_app_authentication_and_completed_prefect_gets(self):
@@ -199,6 +201,50 @@ class StorageHttpTests(unittest.TestCase):
             )
         )
         self.assertNotIn(TOKEN, json.dumps(proof))
+
+    def test_database_and_legacy_files_are_verified_together_without_db_file_reads(self):
+        request = "44444444-4444-4444-8444-444444444444"
+        flow_id = "55555555-5555-4555-8555-555555555555"
+        marker = json.loads(base64.b64decode(self.entries[REQUEST + "/request.json"]["data"]))
+        marker["request_id"] = request
+        raw = json.dumps(marker).encode()
+        self.database_markers[request] = raw
+        self.expected[request] = {
+            "flow_id": flow_id, "result_store": "database", "request_sha256": hashlib.sha256(raw).hexdigest(),
+            "manifest_sha256": "a" * 64, "comparison_sha256": "b" * 64,
+        }
+        self.routes["/api/flow_runs/" + flow_id] = {
+            "id": flow_id, "flow_id": "flow-definition", "deployment_id": DEPLOYMENT,
+            "state_type": "COMPLETED", "state": {"type": "COMPLETED", "id": "db-state"},
+            "parameters": marker,
+        }
+        self.routes["/api/flow_run_states/?flow_run_id=" + flow_id] = [
+            {"id": "db-state", "type": "COMPLETED", "state_details": {"flow_run_id": flow_id}},
+        ]
+        proof = self.verify()
+        self.assertEqual(proof["matchedEvaluations"], 2)
+        self.assertEqual(proof["matchedDatabaseEvaluations"], 1)
+        self.assertEqual(proof["matchedReports"], 1)
+        self.assertEqual(proof["matchedArtifacts"], 4)
+        self.assertEqual(proof["matchedPrefectExecutions"], 2)
+        self.assertFalse(any(request in path and path.startswith("/v1/results/") for _, path, _ in self.requests))
+        self.database_markers[request] += b" "
+        with self.assertRaisesRegex(ValueError, "marker differs"):
+            self.verify()
+
+    def test_json_only_legacy_result_checks_manifest_and_comparison_without_html(self):
+        self.expected[REQUEST] = {
+            "flow_id": FLOW, "result_store": "filesystem-json",
+            "manifest_sha256": self.entries[REQUEST + "/evaluation/manifest.json"]["sha256"],
+            "comparison_sha256": self.entries[REQUEST + "/evaluation/comparison.json"]["sha256"],
+        }
+        self.entries.pop(REQUEST + "/evaluation/report.html")
+        proof = self.verify()
+        self.assertEqual(proof["matchedReports"], 0)
+        self.assertEqual(proof["matchedArtifacts"], 3)
+        self.expected[REQUEST]["manifest_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "authenticated evidence"):
+            self.verify()
 
     def test_shared_copy_still_verifies_reports_but_not_foreign_prefect_history(self):
         self.expected[REQUEST]["shared_review_copy"] = {

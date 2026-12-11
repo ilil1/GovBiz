@@ -141,3 +141,63 @@ def test_embedding_approval_sends_hash_dimensions_and_zero_output(monkeypatch, c
     assert calls == [("authorize", {"sequence": 12, "model": "text-embedding-3-small", "max_output_tokens": 0,
         "operation_id": "document_embedding:D1:12", "input_token_count": 500,
         "input_sha256": "a" * 64, "dimensions": 1536})]
+
+
+def test_receipt_remains_recoverable_when_database_upload_fails(client, tmp_path):
+    from support_program_evidence.integrations.artifact_client import ArtifactUnavailable
+
+    class UnavailableArtifacts:
+        def put(self, name, raw):
+            assert name == "capture/usage-0.json"
+            assert (tmp_path / "usage-0.json").read_bytes() == raw
+            raise ArtifactUnavailable("database unavailable")
+
+    client.artifacts = UnavailableArtifacts()
+    with pytest.raises(ArtifactUnavailable):
+        client.record_usage_receipt(tmp_path, 0, "test-model", 2000, 200, {
+            "id": "resp_test", "status": "completed", "usage": {
+                "input_tokens": 10, "output_tokens": 20, "total_tokens": 30,
+            },
+        })
+    assert json.loads((tmp_path / "usage-0.json").read_bytes())["payload"]["usage"]["total_tokens"] == 30
+
+
+def test_answer_receipt_v3_binds_operation_request_and_exact_output_without_text(client, tmp_path):
+    import hashlib
+    import hmac
+
+    output = '{"answer":"민감한 질문 답변","citationChunkIndexes":[0]}'
+    body = {"id": "resp_answer", "status": "completed", "usage": {
+        "input_tokens": 10, "output_tokens": 20, "total_tokens": 30,
+    }, "output": [{"type": "message", "role": "assistant", "status": "completed",
+                  "content": [{"type": "output_text", "text": output}]}]}
+    client.record_usage_receipt(tmp_path, 0, "test-model", 2000, 200, body,
+                                operation_id="answer:case1", request_sha256="b" * 64)
+    raw = (tmp_path / "usage-0.json").read_bytes()
+    envelope = json.loads(raw)
+    payload = envelope["payload"]
+    assert payload["version"] == 3
+    assert payload["operation_id"] == "answer:case1"
+    assert payload["request_sha256"] == "b" * 64
+    assert payload["output_sha256"] == hashlib.sha256(output.encode("utf-8")).hexdigest()
+    assert output.encode("utf-8") not in raw
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    assert hmac.compare_digest(envelope["signature"], hmac.new(
+        client.token.encode(), b"govbiz-budget-usage-v3\n" + canonical, hashlib.sha256).hexdigest())
+
+
+@pytest.mark.parametrize("content", [
+    [],
+    [{"type": "refusal", "refusal": "private"}],
+    [{"type": "output_text", "text": "a"}, {"type": "output_text", "text": "b"}],
+    [{"type": "output_text", "text": "a" * 20001}],
+])
+def test_ambiguous_answer_keeps_v1_usage_without_claiming_text_proof(client, tmp_path, content):
+    body = {"id": "resp_answer", "status": "completed", "usage": {
+        "input_tokens": 10, "output_tokens": 20, "total_tokens": 30,
+    }, "output": [{"type": "message", "role": "assistant", "status": "completed", "content": content}]}
+    client.record_usage_receipt(tmp_path, 0, "test-model", 2000, 200, body,
+                                operation_id="answer:case1", request_sha256="b" * 64)
+    payload = json.loads((tmp_path / "usage-0.json").read_bytes())["payload"]
+    assert payload["version"] == 1
+    assert "output_sha256" not in payload

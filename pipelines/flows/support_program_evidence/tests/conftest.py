@@ -8,6 +8,8 @@ import prefect.task_engine
 
 @pytest.fixture(autouse=True)
 def isolated_prefect_tasks(monkeypatch):
+    # Legacy file mode remains explicit in existing flow tests; DB-mode tests opt in separately.
+    monkeypatch.setenv("LLMOPS_ARTIFACT_MODE", "filesystem")
     original = prefect.task_engine.run_task
     stages = []
     names = {

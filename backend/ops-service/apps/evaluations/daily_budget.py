@@ -73,7 +73,9 @@ def _allocation(budget, start, end, exclude_run_id=None):
     reservations = EvaluationBudgetReservation.objects.filter(budget=budget)
     total = budget_totals(budget)
     missing = EvaluationRun.objects.filter(
-        execution_mode="live", budget_reservation__isnull=True, legacy_usage__isnull=True
+        execution_mode__in=["live", "judge"],
+        budget_reservation__isnull=True,
+        legacy_usage__isnull=True,
     )
     if exclude_run_id is not None:
         missing = missing.exclude(pk=exclude_run_id)

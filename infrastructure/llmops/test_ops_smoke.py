@@ -241,7 +241,7 @@ def test_missing_replay_profile_never_falls_back_to_live(replay_session, replay_
 def main_replay(monkeypatch, tmp_path):
     """Exercise the CLI success report with API responses, without a model or server."""
     run_id = "11111111-1111-4111-8111-111111111111"
-    report = "/api/v1/ops/evaluations/" + run_id + "/report"
+    detail = "/api/v1/ops/evaluations/" + run_id
     output = tmp_path / "smoke.json"
     run = {
         "id": run_id, "status": "COMPLETED", "model_api_calls": 0,
@@ -251,7 +251,7 @@ def main_replay(monkeypatch, tmp_path):
         "comparison": {"case_ids": ["case"], "comparison": "self-replay", "metrics": []},
         "summary": {"caseCount": 6, "statusAccuracy": 1,
                     "referenceCitationRecall": 1, "semanticFaithfulness": None},
-        "report_url": report, "detail_url": "/ops/evaluations/" + run_id,
+        "report_url": detail + "/report", "detail_url": "/ops/evaluations/" + run_id,
     }
     logged_in, submissions = False, 0
     calls = []
@@ -289,13 +289,13 @@ def main_replay(monkeypatch, tmp_path):
                 submissions += 1
                 status = 202 if submissions == 1 else 200
                 value = {"prefect_flow_run_id": "flow", "execution_spec_sha256": "a" * 64}
-        elif path == report:
-            value = "<html>" + "x" * 1100 + "</html>"
+        elif path == detail:
+            value = run
         else:
             raise AssertionError("Unexpected HTTP path in CLI fixture")
         response = io.BytesIO(value.encode() if isinstance(value, str) else json.dumps(value).encode())
         response.status = status
-        response.headers = {"Content-Security-Policy": "sandbox allow-scripts;"}
+        response.headers = {}
         return response
 
     monkeypatch.setattr(smoke, "loopback_client", lambda *args: SimpleNamespace(open=open_request))
@@ -320,7 +320,7 @@ def test_cli_never_reports_zero_when_api_call_count_is_unconfirmed(main_replay, 
     with pytest.raises(ValueError, match="confirmed zero model API calls"):
         smoke.main()
     assert not output.exists()
-    assert run["report_url"] not in calls
+    assert "/api/v1/ops/evaluations/" + run["id"] not in calls
     runtime.assert_not_called()
 
 
@@ -331,7 +331,7 @@ def test_cli_report_requires_actual_integer_zero_from_api(main_replay, capsys):
     assert report["model_api_calls"] == 0 and type(report["model_api_calls"]) is int
     assert json.loads(capsys.readouterr().out) == report
     assert report["request_id"] == run["id"] and report["core_logout_revokes_ops"] is True
-    assert calls.count(run["report_url"]) == 2
+    assert calls.count("/api/v1/ops/evaluations/" + run["id"]) == 2
     runtime.assert_called_once()
 
 

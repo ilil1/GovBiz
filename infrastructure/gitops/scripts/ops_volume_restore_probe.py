@@ -44,9 +44,7 @@ def tree(root):
             "gid": info.st_gid,
             "mtime_ns": info.st_mtime_ns,
             "size": size,
-            "sha256": None
-            if directory
-            else hashlib.sha256(path.read_bytes()).hexdigest(),
+            "sha256": None if directory else hashlib.sha256(path.read_bytes()).hexdigest(),
         }
     return result
 
@@ -77,11 +75,7 @@ def restore(source, target):
                 if member.name not in before or member.name in seen:
                     raise ValueError("Unexpected archive entry")
                 expected = before[member.name]
-                if not (
-                    member.isdir()
-                    if expected["kind"] == "directory"
-                    else member.isfile()
-                ):
+                if not (member.isdir() if expected["kind"] == "directory" else member.isfile()):
                     raise ValueError("Archive file type changed")
                 seen.add(member.name)
                 destination = target / member.name
@@ -106,25 +100,61 @@ def restore(source, target):
     return before
 
 
-def expected_runs(value):
-    if not isinstance(value, dict) or not value:
+def expected_runs(value, *, allow_empty=False):
+    if not isinstance(value, dict) or (not value and not allow_empty):
         raise ValueError("Completed execution evidence is required")
     for request, row in value.items():
         if str(UUID(request)) != request or str(UUID(row["flow_id"])) != row["flow_id"]:
             raise ValueError("Noncanonical execution identity")
-        if not re.fullmatch(r"[a-f0-9]{64}", row["report_sha256"]):
+        store = row.get("result_store", "filesystem-html")
+        if store in {"database", "filesystem-json"}:
+            if any(
+                not re.fullmatch(r"[a-f0-9]{64}", row.get(key, ""))
+                for key in ("comparison_sha256", "manifest_sha256")
+            ):
+                raise ValueError("Missing authenticated JSON result digest")
+        elif store != "filesystem-html" or not re.fullmatch(
+            r"[a-f0-9]{64}", row.get("report_sha256", "")
+        ):
             raise ValueError("Missing authenticated report digest")
         if "shared_review_copy" in row:
             copy = row["shared_review_copy"]
+            base_keys = {"seed_id", "seed_sha256", "artifacts_verified"}
+            if not isinstance(copy, dict) or set(copy) not in (
+                base_keys,
+                base_keys | {"legacy_report_proof"},
+            ):
+                raise ValueError("Incomplete shared review provenance")
+            has_proof = "legacy_report_proof" in copy
+            proof = copy.get("legacy_report_proof")
             if (
-                not isinstance(copy, dict)
-                or set(copy) != {"seed_id", "seed_sha256", "artifacts_verified"}
-                or not isinstance(copy["seed_id"], str)
+                not isinstance(copy["seed_id"], str)
                 or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", copy["seed_id"])
                 or not isinstance(copy["seed_sha256"], str)
                 or not re.fullmatch(r"[a-f0-9]{64}", copy["seed_sha256"])
                 or type(copy["artifacts_verified"]) is not int
-                or copy["artifacts_verified"] < 6
+                or (not has_proof and copy["artifacts_verified"] < 6)
+                or (
+                    has_proof
+                    and (
+                        copy["artifacts_verified"] < 5
+                        or not isinstance(proof, dict)
+                        or set(proof) != {"manifest_sha256", "report_sha256"}
+                        or any(
+                            not isinstance(proof[key], str)
+                            or not re.fullmatch(r"[a-f0-9]{64}", proof[key])
+                            for key in ("manifest_sha256", "report_sha256")
+                        )
+                        or (
+                            store in {"database", "filesystem-json"}
+                            and proof["manifest_sha256"] != row["manifest_sha256"]
+                        )
+                        or (
+                            store == "filesystem-html"
+                            and proof["report_sha256"] != row["report_sha256"]
+                        )
+                    )
+                )
             ):
                 raise ValueError("Incomplete shared review provenance")
     return value
@@ -153,25 +183,23 @@ def check_prefect(root, expected):
             raise ValueError("Prefect SQLite integrity check failed")
         if database.execute("PRAGMA foreign_key_check").fetchall():
             raise ValueError("Prefect SQLite reference check failed")
-        migrations = database.execute(
-            "SELECT version_num FROM alembic_version"
-        ).fetchall()
+        migrations = database.execute("SELECT version_num FROM alembic_version").fetchall()
         if not migrations or any(not row[0] for row in migrations):
             raise ValueError("Prefect migration history is missing")
         if database.execute(
             "SELECT COUNT(*) FROM deployment_schedule WHERE active != 0"
         ).fetchone()[0]:
-            raise ValueError(
-                "Active Prefect schedules cannot be restored for this rehearsal"
-            )
+            raise ValueError("Active Prefect schedules cannot be restored for this rehearsal")
         if database.execute(
-            "SELECT COUNT(*) FROM flow_run WHERE state_type IS NULL OR state_type NOT IN ('COMPLETED','FAILED','CANCELLED','CRASHED')"
+            "SELECT COUNT(*) FROM flow_run WHERE state_type IS NULL "
+            "OR state_type NOT IN ('COMPLETED','FAILED','CANCELLED','CRASHED')"
         ).fetchone()[0]:
             raise ValueError("Unfinished Prefect executions remain")
         for request, evidence in expected.items():
             flow = UUID(evidence["flow_id"]).hex
             rows = database.execute(
-                "SELECT state_type, parameters, deployment_id FROM flow_run WHERE replace(id, '-', '')=?",
+                "SELECT state_type, parameters, deployment_id FROM flow_run "
+                "WHERE replace(id, '-', '')=?",
                 (flow,),
             ).fetchall()
             if (
@@ -189,7 +217,8 @@ def check_prefect(root, expected):
             ):
                 raise ValueError("Prefect deployment was not preserved")
             if not database.execute(
-                "SELECT id FROM flow_run_state WHERE replace(flow_run_id, '-', '')=? AND type='COMPLETED'",
+                "SELECT id FROM flow_run_state WHERE replace(flow_run_id, '-', '')=? "
+                "AND type='COMPLETED'",
                 (flow,),
             ).fetchone():
                 raise ValueError("Prefect completed state history is missing")
@@ -201,9 +230,7 @@ def check_prefect(root, expected):
 
 
 def sqlite_digest(root):
-    with closing(
-        sqlite3.connect((root / "prefect.db").as_uri() + "?mode=ro", uri=True)
-    ) as db:
+    with closing(sqlite3.connect((root / "prefect.db").as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("PRAGMA query_only=ON")
         return hashlib.sha256("\n".join(sorted(db.iterdump())).encode()).hexdigest()
 
@@ -289,26 +316,20 @@ def check_prefect_api(root, expected):
             deadline = time.monotonic() + 90
             while True:
                 if server.poll() is not None:
-                    raise ValueError(
-                        "Restored Prefect server exited before verification"
-                    )
+                    raise ValueError("Restored Prefect server exited before verification")
                 try:
                     if prefect_json("/health") is not True:
                         raise ValueError("Invalid restored Prefect health response")
                     break
                 except (URLError, TimeoutError):
                     if time.monotonic() >= deadline:
-                        raise ValueError(
-                            "Restored Prefect API startup timed out"
-                        ) from None
+                        raise ValueError("Restored Prefect API startup timed out") from None
                     time.sleep(1)
             for request, evidence in expected.items():
-                flow = completed_prefect_execution(
-                    prefect_json, request, evidence["flow_id"]
-                )
-                if flow["parameters"].get("execution_mode") != "replay" or flow[
-                    "parameters"
-                ].get("live_config"):
+                flow = completed_prefect_execution(prefect_json, request, evidence["flow_id"])
+                if flow["parameters"].get("execution_mode") != "replay" or flow["parameters"].get(
+                    "live_config"
+                ):
                     raise ValueError("Restored Prefect API execution differs")
             if server.poll() is not None:
                 raise ValueError("Restored Prefect server exited during verification")
@@ -319,9 +340,7 @@ def check_prefect_api(root, expected):
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait(timeout=5)
-                raise ValueError(
-                    "Restored Prefect server did not stop cleanly"
-                ) from None
+                raise ValueError("Restored Prefect server did not stop cleanly") from None
             if code not in (0, -15, 143):
                 raise ValueError("Restored Prefect server exit was unsuccessful")
     if sqlite_digest(root) != before:
@@ -361,6 +380,22 @@ def results_response(path, token=None, *, method="GET"):
         ):
             raise ValueError("Unexpected restored results HTTP response")
         return response.status, response.headers, raw
+
+
+def result_artifacts(request, evidence):
+    """DB bytes are verified by the restored database; file results remain hashed."""
+    store = evidence.get("result_store", "filesystem-html")
+    if store == "database":
+        return ()
+    if store == "filesystem-json":
+        return tuple(
+            (request + "/evaluation/" + name, evidence[key])
+            for name, key in (
+                ("manifest.json", "manifest_sha256"),
+                ("comparison.json", "comparison_sha256"),
+            )
+        )
+    return ((request + "/evaluation/report.html", evidence["report_sha256"]),)
 
 
 def check_results_api(root, expected):
@@ -410,9 +445,7 @@ def check_results_api(root, expected):
             deadline = time.monotonic() + 30
             while True:
                 if server.poll() is not None:
-                    raise ValueError(
-                        "Restored results server exited before verification"
-                    )
+                    raise ValueError("Restored results server exited before verification")
                 try:
                     status, _, raw = results_response("/v1/status", token)
                     if status != 200 or json.loads(raw) != {
@@ -423,34 +456,31 @@ def check_results_api(root, expected):
                     break
                 except (URLError, TimeoutError):
                     if time.monotonic() >= deadline:
-                        raise ValueError(
-                            "Restored results API startup timed out"
-                        ) from None
+                        raise ValueError("Restored results API startup timed out") from None
                     time.sleep(1)
             for request, row in expected.items():
-                path = "/v1/results/" + request + "/evaluation/report.html"
-                for credential in (None, "invalid-restore-token"):
-                    status, _, raw = results_response(path, credential)
-                    if status != 401 or json.loads(raw) != {
-                        "code": "ARTIFACT_AUTH_REQUIRED"
-                    }:
-                        raise ValueError(
-                            "Restored results API accepted invalid credentials"
-                        )
-                for method in ("POST", "PUT", "DELETE"):
-                    status, headers, raw = results_response(path, token, method=method)
-                    if (
-                        status != 405
-                        or headers.get("Allow") != "GET"
-                        or json.loads(raw) != {"code": "READ_ONLY"}
-                    ):
-                        raise ValueError("Restored results API accepted a write method")
-                status, _, raw = results_response(path, token)
-                if (
-                    status != 200
-                    or hashlib.sha256(raw).hexdigest() != row["report_sha256"]
-                ):
-                    raise ValueError("Restored results HTTP report digest differs")
+                artifacts = result_artifacts(request, row)
+                # DB-owned results need no local file, but the read-only API's
+                # authentication and method restrictions still require testing.
+                probes = artifacts or ((request + "/evaluation/comparison.json", None),)
+                for name, digest in probes:
+                    path = "/v1/results/" + name
+                    for credential in (None, "invalid-restore-token"):
+                        status, _, raw = results_response(path, credential)
+                        if status != 401 or json.loads(raw) != {"code": "ARTIFACT_AUTH_REQUIRED"}:
+                            raise ValueError("Restored results API accepted invalid credentials")
+                    for method in ("POST", "PUT", "DELETE"):
+                        status, headers, raw = results_response(path, token, method=method)
+                        if (
+                            status != 405
+                            or headers.get("Allow") != "GET"
+                            or json.loads(raw) != {"code": "READ_ONLY"}
+                        ):
+                            raise ValueError("Restored results API accepted a write method")
+                    if digest is not None:
+                        status, _, raw = results_response(path, token)
+                        if status != 200 or hashlib.sha256(raw).hexdigest() != digest:
+                            raise ValueError("Restored results HTTP artifact digest differs")
             if server.poll() is not None:
                 raise ValueError("Restored results server exited during verification")
         finally:
@@ -460,16 +490,16 @@ def check_results_api(root, expected):
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait(timeout=5)
-                raise ValueError(
-                    "Restored results server did not stop cleanly"
-                ) from None
+                raise ValueError("Restored results server did not stop cleanly") from None
             if code not in (0, -15, 143):
                 raise ValueError("Restored results server exit was unsuccessful")
     if tree(root) != before:
         raise ValueError("Restored results API changed files")
     return {
         "status": "PASS",
-        "matched_reports": len(expected),
+        "matched_reports": sum(
+            bool(result_artifacts(request, row)) for request, row in expected.items()
+        ),
         "unauthenticated_rejected": True,
         "invalid_token_rejected": True,
         "writes_rejected": True,
@@ -488,17 +518,19 @@ def verify(source, target, kind, expected, *, api=False):
         "status": "PASS",
         "file_count": sum(row["kind"] == "file" for row in before.values()),
         "total_bytes": sum(row["size"] for row in before.values()),
-        "tree_sha256": hashlib.sha256(
-            json.dumps(before, sort_keys=True).encode()
-        ).hexdigest(),
+        "tree_sha256": hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest(),
         "permissions_preserved": True,
     }
     if kind == "results":
+        matched = 0
         for request, evidence in expected.items():
-            row = before.get(request + "/evaluation/report.html")
-            if not row or row["sha256"] != evidence["report_sha256"]:
-                raise ValueError("Authenticated report digest was not preserved")
-        result["matched_reports"] = len(expected)
+            artifacts = result_artifacts(request, evidence)
+            for name, digest in artifacts:
+                row = before.get(name)
+                if not row or row["sha256"] != digest:
+                    raise ValueError("Authenticated result digest was not preserved")
+            matched += bool(artifacts)
+        result["matched_reports"] = matched
     else:
         result.update(check_prefect(target, expected))
         if api:

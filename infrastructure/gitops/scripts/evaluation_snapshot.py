@@ -284,7 +284,7 @@ def collect(kube, source, kind, program):
         )
         from ops_volume_snapshot_files import validate
 
-        validate(result)
+        validate(result, allow_empty=kind == "results")
         return result
     finally:
         if uid is not None:

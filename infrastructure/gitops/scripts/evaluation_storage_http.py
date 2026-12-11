@@ -156,14 +156,34 @@ def response(port, path, token=None, *, limit=8 * 1024 * 1024):
         return incoming.status, incoming.headers, raw
 
 
-def verify(kube, pods, expected, entries, token):
-    """GET only: compare completed records and four registered artifacts per run."""
-    probe.expected_runs(expected)
+def verify(kube, pods, expected, entries, token, *, database_markers=None, allow_empty_database=False):
+    """Verify filesystem artifacts, DB-bound markers and completed Prefect history."""
+    probe.expected_runs(expected, allow_empty=allow_empty_database)
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
         raise ValueError("Invalid artifact token")
+    database_markers = database_markers or {}
+    database_runs = {request for request, row in expected.items() if row.get("result_store") == "database"}
+    if not isinstance(database_markers, dict) or set(database_markers) != database_runs:
+        raise ValueError("Missing or unexpected database request markers")
+    for request in database_runs:
+        raw = database_markers[request]
+        digest = expected[request].get("request_sha256", "")
+        if (not isinstance(raw, bytes) or not 0 < len(raw) <= 8 * 1024 * 1024
+                or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or hashlib.sha256(raw).hexdigest() != digest):
+            raise ValueError("Database request marker differs from verified evidence")
+        marker = json.loads(raw)
+        if not isinstance(marker, dict) or marker.get("request_id") != request:
+            raise ValueError("Database request marker identity differs")
     files = {}
+    legacy_reports = 0
     for request, row in expected.items():
-        for name in FILES:
+        store = row.get("result_store", "filesystem-html")
+        if store == "database":
+            continue
+        names = FILES[:3] if store == "filesystem-json" else FILES
+        legacy_reports += store == "filesystem-html"
+        for name in names:
             file = entries[request + "/" + name]
             if (
                 file["kind"] != "file"
@@ -171,13 +191,13 @@ def verify(kube, pods, expected, entries, token):
                 or not re.fullmatch(r"[a-f0-9]{64}", file["sha256"])
             ):
                 raise ValueError("Completed artifact is missing or exceeds its limit")
-            if (
-                name == "evaluation/report.html"
-                and file["sha256"] != row["report_sha256"]
-            ):
-                raise ValueError(
-                    "Completed report differs from the authenticated evidence"
-                )
+            expected_hash = {
+                "evaluation/report.html": row.get("report_sha256"),
+                "evaluation/manifest.json": row.get("manifest_sha256") if store == "filesystem-json" else None,
+                "evaluation/comparison.json": row.get("comparison_sha256") if store == "filesystem-json" else None,
+            }.get(name)
+            if expected_hash is not None and file["sha256"] != expected_hash:
+                raise ValueError("Completed artifact differs from authenticated evidence")
             files[request + "/" + name] = file
     deadline = time.monotonic() + 120
 
@@ -234,11 +254,12 @@ def verify(kube, pods, expected, entries, token):
             raise ValueError("Prefect health response differs")
         for request, row in local.items():
             flow = probe.completed_prefect_execution(prefect, request, row["flow_id"])
-            marker = json.loads(
-                base64.b64decode(
-                    entries[request + "/request.json"]["data"], validate=True
-                )
+            marker_raw = (
+                database_markers[request]
+                if row.get("result_store") == "database"
+                else base64.b64decode(entries[request + "/request.json"]["data"], validate=True)
             )
+            marker = json.loads(marker_raw)
             if any(
                 flow["parameters"].get(key) != marker.get(key)
                 for key in (
@@ -253,7 +274,9 @@ def verify(kube, pods, expected, entries, token):
     return {
         "status": "VERIFIED",
         "scope": "pod_loopback_port_forward",
-        "matchedReports": len(expected),
+        "matchedReports": legacy_reports,
+        "matchedEvaluations": len(expected),
+        "matchedDatabaseEvaluations": len(database_runs),
         "matchedArtifacts": len(files),
         "matchedPrefectExecutions": len(local),
         "sharedReviewCopies": len(expected) - len(local),

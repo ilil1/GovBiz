@@ -18,7 +18,16 @@ import ops_db_snapshot as database
 import ops_runtime_keys as runtime_keys
 import ops_volume_restore_probe as probe
 import ops_volume_snapshot_files as files
-from ops_state_links import completed_evidence
+from ops_state_links import (
+    ARTIFACT_TABLES,
+    IMPORT_PROOF_TABLE,
+    check_database_artifacts,
+    check_empty_results_proof,
+    completed_evidence,
+    database_artifacts,
+    database_receipts,
+    receipt_ledger,
+)
 
 storage = database.storage
 SCOPE = "kubernetes_ops_db_results_prefect"
@@ -161,13 +170,18 @@ def volume_helper(image, kind, *, source=None, entries=None, expected=None):
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", image):
         raise ValueError("Expected a local immutable helper image")
     if entries is not None:
-        files.validate(entries)
+        files.validate(entries, allow_empty=kind == "results")
+        if kind == "results" and files.results_inventory_empty(entries):
+            if expected is None or any(
+                row.get("result_store") != "database" for row in expected.values()
+            ):
+                raise ValueError("Empty result volume requires database-linked evidence")
     elif not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,80}", source):
         raise ValueError("Invalid named source volume")
     if expected is not None:
         if source is not None:
             raise ValueError("Link verification only reads a restored store")
-        probe.expected_runs(expected)
+        probe.expected_runs(expected, allow_empty=True)
     storage.run(["docker", "image", "inspect", image])
     # Mounting a missing named volume would create it; require it to exist first.
     if source is not None:
@@ -225,7 +239,7 @@ def volume_helper(image, kind, *, source=None, entries=None, expected=None):
             raise ValueError("Volume helper did not exit successfully")
         result = json.loads(raw)
         if source is not None:
-            files.validate(result)
+            files.validate(result, allow_empty=kind == "results")
         elif (
             not isinstance(result, dict)
             or result.get("status") != "VERIFIED"
@@ -273,7 +287,7 @@ def validate(payload):
             or not re.fullmatch(r"sha256:[a-f0-9]{64}", store["image"])
         ):
             raise ValueError("Missing immutable helper image")
-        files.validate(store["entries"])
+        files.validate(store["entries"], allow_empty=kind == "results")
         if kind == "prefect" and (
             store["entries"].get("prefect.db", {}).get("kind") != "file"
             or "profiles.toml" in store["entries"]
@@ -316,6 +330,18 @@ def backup(state, db_archive, key_file, output, *, include_runtime_keys=False):
         }
         for kind, source in sources.items()
     }
+    artifact_schema = bool((ARTIFACT_TABLES | {IMPORT_PROOF_TABLE}) & set(db["table_counts"]))
+    if artifact_schema and not check_database_artifacts(command):
+        raise ValueError("Missing source artifact schema")
+    if files.results_inventory_empty(stores["results"]["entries"]):
+        if not artifact_schema:
+            raise ValueError("Empty result volume requires database artifacts")
+        check_empty_results_proof(command)
+        expected = completed_evidence(
+            command, stores["results"]["entries"], database_schema=True, allow_empty=True
+        )
+        if any(row.get("result_store") != "database" for row in expected.values()):
+            raise ValueError("Empty result volume requires DB-linked completed evaluations")
     for kind, source in sources.items():
         if collect_source(state, settings, before, kind, source) != stores[kind]["entries"]:
             raise ValueError("Volume changed during capture")
@@ -393,6 +419,18 @@ def verify_current_source(state, payload):
                 raise ValueError("Archived runtime credentials changed")
 
     check_database()
+    artifact_schema = bool((ARTIFACT_TABLES | {IMPORT_PROOF_TABLE}) & set(db["table_counts"]))
+    if artifact_schema and not check_database_artifacts(command):
+        raise ValueError("Missing source artifact schema")
+    if files.results_inventory_empty(payload["stores"]["results"]["entries"]):
+        if not artifact_schema:
+            raise ValueError("Empty result volume requires database artifacts")
+        check_empty_results_proof(command)
+        expected = completed_evidence(
+            command, payload["stores"]["results"]["entries"], database_schema=True, allow_empty=True
+        )
+        if any(row.get("result_store") != "database" for row in expected.values()):
+            raise ValueError("Empty result volume requires DB-linked completed evaluations")
     check_keys()
     for kind, source in sources.items():
         store = payload["stores"][kind]
@@ -430,10 +468,53 @@ def verify(
         database.validate_accounts(payload["runtime_keys"].get("database_accounts"))
     expected = None
     login_checks = None
-    if completed_links or database_login:
+    receipt_counts = None
+    artifact_schema = bool(
+        (ARTIFACT_TABLES | {IMPORT_PROOF_TABLE}) & set(payload["database"]["table_counts"])
+    )
+    empty_results = files.results_inventory_empty(payload["stores"]["results"]["entries"])
+    volume_entries = payload["stores"]["results"]["entries"]
+    volume_receipts = any(
+        "/capture/usage-" in name and not name.endswith("/capture/usage-summary.json")
+        for name in volume_entries
+    )
+    if (
+        completed_links
+        or database_login
+        or artifact_schema
+        or empty_results
+        or (verify_runtime_keys and volume_receipts)
+    ):
         with database.restored_database(payload["database"]) as command:
-            if completed_links:
-                expected = completed_evidence(command, payload["stores"]["results"]["entries"])
+            if artifact_schema:
+                if not check_database_artifacts(command):
+                    raise ValueError("Missing restored artifact schema")
+            if verify_runtime_keys:
+                db_receipts = database_receipts(command) if artifact_schema else {}
+                if db_receipts or volume_receipts:
+                    receipt_counts = runtime_keys.classify_receipts(
+                        [db_receipts, volume_entries],
+                        payload["runtime_keys"]["keys"]["budget"],
+                        receipt_ledger(command),
+                    )
+            if empty_results:
+                if not artifact_schema:
+                    raise ValueError("Empty result volume requires database artifacts")
+                check_empty_results_proof(command)
+            if completed_links or empty_results:
+                if artifact_schema:
+                    expected = completed_evidence(
+                        command,
+                        payload["stores"]["results"]["entries"],
+                        database_schema=True,
+                        allow_empty=empty_results,
+                    )
+                else:
+                    expected = completed_evidence(command, payload["stores"]["results"]["entries"])
+                if empty_results and any(
+                    row.get("result_store") != "database" for row in expected.values()
+                ):
+                    raise ValueError("Empty result volume requires DB-linked completed evaluations")
             if database_login:
                 login_checks = database.verify_database_login(
                     command,
@@ -452,12 +533,22 @@ def verify(
     if verify_runtime_keys:
         key_data = payload["runtime_keys"]
         key_checks = runtime_keys.run_probe(key_data, "verify")
-        count = runtime_keys.receipt_signatures(
-            payload["stores"]["results"]["entries"], key_data["keys"]["budget"]
+        if receipt_counts is None:
+            receipt_counts = runtime_keys.classify_receipts(
+                [volume_entries], key_data["keys"]["budget"], {}
+            )
+        count = receipt_counts["authenticated"]
+        unauthenticated = sum(
+            value for name, value in receipt_counts.items() if name.startswith("unauthenticated_")
         )
         key_checks.update(
             signed_usage_receipts=count,
-            usage_receipt_signatures_verified=count > 0,
+            unauthenticated_usage_receipts=unauthenticated,
+            usage_receipt_classification=receipt_counts,
+            usage_receipt_signatures_verified=count > 0 and unauthenticated == 0,
+            signature_verification_key_source="archive",
+            signature_verification_key_freshness_verified=False,
+            usage_receipt_business_eligibility_verified=False,
             ops_budget_configured=key_data["ops_budget_configured"],
             database_login_verified=database_login,
             database_login_checks=login_checks,
@@ -473,11 +564,11 @@ def verify(
         "cleanup_complete": True,
         "full_backup_verified": False,
         "application_started": False,
-        "cross_store_business_links_verified": completed_links,
+        "cross_store_business_links_verified": completed_links or empty_results,
         "cross_store_scope": (
             "local_executions_and_shared_review_copies"
             if expected and any("shared_review_copy" in row for row in expected.values())
-            else ("completed_evaluations" if completed_links else None)
+            else ("completed_evaluations" if completed_links or empty_results else None)
         ),
         "matched_completed_evaluations": len(expected) if expected is not None else 0,
         "matched_prefect_executions": len(probe.prefect_runs(expected or {})),

@@ -75,7 +75,7 @@ const dashboardSchema = z.object({
     scope: z.literal('fixed-answer-context-only'),
     fixture_sha256: z.string(), evaluator_version: z.string(), case_ids: z.array(z.string()).min(1),
     points: z.array(z.object({
-      run_id: z.uuid(), source_run_id: z.uuid().nullable(), mode: z.enum(['live', 'recovery']),
+      run_id: z.uuid(), source_run_id: z.uuid().nullable(), mode: z.enum(['live', 'recovery', 'judge']),
       measured_at: z.iso.datetime({ offset: true }), evaluated_at: z.iso.datetime({ offset: true }), prompt_sha256: z.string().nullable(),
       generation_config_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable().default(null),
       values: dashboardMetricsSchema, samples: dashboardSamplesSchema, coverage: dashboardCoverageSchema,
@@ -220,16 +220,23 @@ const runSchema = z.object({
   baseline_version: z.number().int().positive().nullable().default(null),
   candidate_capture_id: z.string(), reference_capture_id: z.string(), candidate_label: z.string(), reference_label: z.string(),
   comparison: comparisonSchema.nullable(),
-  execution_mode: z.enum(['replay', 'live', 'recovery']), live_config: liveConfigSchema.nullable(),
+  execution_mode: z.enum(['replay', 'live', 'recovery', 'judge']), live_config: liveConfigSchema.nullable(),
   source_run_id: z.uuid().nullable().default(null),
-  recovery_kind: z.enum(['recovery', 'reassessment']).nullable().default(null),
+  recovery_kind: z.enum(['recovery', 'reassessment', 'judge']).nullable().default(null),
+  judge_approval_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable().default(null),
   source_evaluator_version: z.string().nullable().default(null),
   source_approved_evaluator_version: z.string().nullable().default(null),
   postprocessing: z.object({
     inputs_ready: z.boolean(), stage: z.enum(['unverified', 'report', 'publish', 'completed']),
     can_recover: z.boolean(), blocked_reason: z.string(),
     can_reassess: z.boolean().default(false), reassessment_blocked_reason: z.string().default(''),
-    attempts: z.array(z.object({ id: z.uuid(), status: z.string(), status_label: z.string(), recovery_kind: z.enum(['recovery', 'reassessment']).nullable().default(null) })),
+    judge_resume: z.object({
+      can_resume: z.boolean(), blocked_reason: z.string(), model: z.string().nullable(),
+      max_calls: z.number().int().positive().nullable(), max_input_tokens: z.number().int().positive().nullable(),
+      max_output_tokens: z.number().int().positive().nullable(), approval_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
+    }).refine((value) => !value.can_resume || (value.model !== null && value.max_calls !== null
+      && value.max_input_tokens !== null && value.max_output_tokens !== null && value.approval_sha256 !== null)).nullable().default(null),
+    attempts: z.array(z.object({ id: z.uuid(), status: z.string(), status_label: z.string(), recovery_kind: z.enum(['recovery', 'reassessment', 'judge']).nullable().default(null) })),
   }).nullable().default(null),
   status: z.enum(['REQUESTED', 'QUEUED', 'RUNNING', 'CANCELLING', 'COMPLETED', 'FAILED', 'CANCELLED', 'CRASHED', 'RESULT_ERROR']),
   status_label: z.string(), created_at: z.string(), started_at: z.string().nullable(),
@@ -628,7 +635,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
   // 접수가 불확실한 503에는 저장된 요청이 담긴다. 요청 ID를 보존해 재확인한다.
   if (!response.ok && !(dispatch && response.status === 503)) {
     const error = body
-    const message = response.status === 400 && error?.code === 'LIVE_BUDGET_UNAVAILABLE'
+    const message = error?.code === 'LIVE_BUDGET_UNAVAILABLE'
       ? '평가 예산 또는 실행 설정을 확인할 수 없어 접수하지 않았습니다.'
       : ['BUDGET_CHANGE_CONFLICT', 'DAILY_BUDGET_CHANGE_CONFLICT', 'LEGACY_USAGE_CONFLICT', 'SCHEDULE_SETTINGS_CONFLICT', 'SCHEDULE_DISABLED', 'SCHEDULE_BUDGET_UNAVAILABLE', 'EXECUTION_PROFILE_CHANGED', 'REVIEWED_BASELINE_REQUIRED', 'ACTIVE_SCHEDULE_EXISTS'].includes(error?.code) && typeof error?.detail === 'string'
         ? error.detail
@@ -639,6 +646,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
       : error?.code === 'INVALID_RAG_REVIEW' ? '검토 항목과 의견을 확인하세요. 미측정 항목은 판단 보류만 저장할 수 있습니다.'
       : error?.code === 'INVALID_RAG_REFERENCE_REVIEW' ? '전체 대상 자료의 확인과 참조 검토 근거를 입력하세요.'
       : error?.code === 'RAG_EVALUATION_RETIRED' ? '이전 근거 검색 평가는 더 이상 사용할 수 없습니다.'
+      : error?.code === 'JUDGE_RESUME_INPUTS_UNAVAILABLE' ? '저장된 답변이나 판정 조건을 확인하지 못했습니다. 상태와 사용량을 다시 확인해 주세요.'
       : error?.code === 'BUDGET_POLICY_CHANGED' ? '토큰 확보 방식이 변경되었습니다. 새로고침 후 조건을 다시 확인해 주세요.'
       : error?.code === 'CANCEL_FORBIDDEN' ? '평가를 요청한 계정만 취소할 수 있습니다.'
       : error?.code === 'CANCEL_CONFLICT' ? '이미 종료된 평가입니다. 상태를 다시 확인하세요.'
@@ -769,6 +777,7 @@ export const clearEvaluationBaseline = (id: string, version: number, reason: str
 export const cancelEvaluation = (id: string, owner: string) => post(`/evaluations/${encodeURIComponent(id)}/cancel`, {}, runSchema, false, owner)
 export const recoverEvaluation = (id: string, requestId: string) => post(`/evaluations/${encodeURIComponent(id)}/recover`, { request_id: requestId }, runSchema, true)
 export const reassessEvaluation = (id: string, requestId: string) => post(`/evaluations/${encodeURIComponent(id)}/reassess`, { request_id: requestId }, runSchema, true)
+export const resumeEvaluationJudge = (id: string, requestId: string, approvalSha256: string) => post(`/evaluations/${encodeURIComponent(id)}/judge-resume`, { request_id: requestId, confirm_paid_run: true, approval_sha256: approvalSha256 }, runSchema, true)
 export const submitEvaluation = (requestId: string, datasetId: string, candidateCaptureId: string, referenceCaptureId: string, liveConfig: z.infer<typeof liveConfigSchema> | null = null, baselineVersion: number | null = null, owner?: string, executionProfile: string | null = null, incrementalTokens?: boolean) => post('/evaluations', {
   request_id: requestId, dataset_id: datasetId, candidate_capture_id: candidateCaptureId, reference_capture_id: referenceCaptureId,
   execution_mode: liveConfig ? 'live' : 'replay', live_config: liveConfig ?? {}, confirm_paid_run: liveConfig !== null, baseline_version: baselineVersion, execution_profile: executionProfile,

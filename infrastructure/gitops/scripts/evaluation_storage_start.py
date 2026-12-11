@@ -525,13 +525,25 @@ def verify_started(
         entries = payload["stores"]["results"]["entries"]
         # The handoff check bound the frozen DB dump to this archive. Only read
         # completed records; the common post-check below also covers HTTP reads.
-        expected = snapshot.completed_evidence(command, entries)
+        empty_results = snapshot.files.results_inventory_empty(entries)
+        if empty_results:
+            if not snapshot.check_database_artifacts(command):
+                raise ValueError("Empty result volume requires database artifacts")
+            snapshot.check_empty_results_proof(command)
+        expected = snapshot.completed_evidence(command, entries, allow_empty=empty_results)
+        database_markers = {
+            request: snapshot.database_artifacts(command, request)[0]["request.json"]
+            for request, row in expected.items()
+            if row.get("result_store") == "database"
+        }
         proof = storage_http.verify(
             forward_kube,
             before["storageWorkloads"]["pods"],
             expected,
             entries,
             keys["keys"]["artifact"],
+            database_markers=database_markers,
+            allow_empty_database=empty_results,
         )
     if release.plan(root, fork, **options) != plan:
         raise ValueError("Storage rollout publication changed")

@@ -80,6 +80,25 @@ class FileTests(unittest.TestCase):
         self.assertNotIn(next(iter(self.expected)), json.dumps(result))
         self.assertFalse(list(self.target.rglob(".govbiz-pvc-write-probe")))
 
+    def test_empty_results_restore_requires_database_link_and_preserves_runtime_permissions(self):
+        empty = self.root / "empty-source"
+        empty.mkdir()
+        self.stores["results"] = probe.files.collect(empty, allow_empty=True)
+        original = copy.deepcopy(self.expected)
+        with self.assertRaises(ValueError):
+            probe.restore(self.stores, original, self.target)
+        self.assertEqual(list((self.target / "prefect").iterdir()), [])
+        for row in self.expected.values():
+            row.pop("report_sha256")
+            row.update(
+                result_store="database", manifest_sha256="a" * 64, comparison_sha256="b" * 64
+            )
+        evidence = probe.restore(self.stores, self.expected, self.target)
+        result = probe.verify(evidence, self.expected, self.target)
+        self.assertEqual(evidence["results"]["archive"]["files"], 0)
+        self.assertTrue(result["runtime_writable"])
+        self.assertEqual(result["matched_completed_evaluations"], 1)
+
     def test_existing_second_target_is_rejected_before_first_store_write(self):
         keep = self.target / "results" / "keep"
         keep.write_text("preserve")
@@ -212,9 +231,9 @@ class FileTests(unittest.TestCase):
             probe.recheck(self.stores, self.target)
         report.write_bytes(
             base64.b64decode(
-                self.stores["results"][
-                    report.relative_to(self.target / "results").as_posix()
-                ]["data"]
+                self.stores["results"][report.relative_to(self.target / "results").as_posix()][
+                    "data"
+                ]
             )
         )
         extra = self.target / "prefect" / "profiles.toml"
@@ -307,9 +326,7 @@ class KubernetesTests(unittest.TestCase):
             )
         if "storageclass" in args and "standard" in args:
             return {
-                "provisioner": "foreign"
-                if self.fail == "class"
-                else "rancher.io/local-path",
+                "provisioner": "foreign" if self.fail == "class" else "rancher.io/local-path",
                 "volumeBindingMode": "WaitForFirstConsumer",
                 "reclaimPolicy": "Delete",
             }
@@ -390,9 +407,7 @@ class KubernetesTests(unittest.TestCase):
                         "uid": "replaced-pv"
                         if self.fail == "pv_changed" and self.pv_reads > 2
                         else "uid-" + name,
-                        "annotations": {
-                            "pv.kubernetes.io/provisioned-by": "rancher.io/local-path"
-                        },
+                        "annotations": {"pv.kubernetes.io/provisioned-by": "rancher.io/local-path"},
                     },
                     "status": {"phase": "Bound"},
                     "spec": {
@@ -471,21 +486,15 @@ class KubernetesTests(unittest.TestCase):
         self.assertTrue(result["cleanup_complete"])
         self.assertFalse(result["production_storage_restored"])
         self.assertFalse(result["application_started"])
-        pods = [
-            value for _, value in self.events if value and value.get("kind") == "Pod"
-        ]
+        pods = [value for _, value in self.events if value and value.get("kind") == "Pod"]
         self.assertEqual(len(pods), 2)
         for index, item in enumerate(pods):
             spec = item["spec"]
-            self.assertEqual(
-                spec["securityContext"]["runAsUser"], 10001 if index else 0
-            )
+            self.assertEqual(spec["securityContext"]["runAsUser"], 10001 if index else 0)
             self.assertFalse(spec["automountServiceAccountToken"])
             self.assertNotIn("nodeName", spec)
             self.assertNotIn("hostNetwork", spec)
-            self.assertTrue(
-                all("hostPath" not in v and "secret" not in v for v in spec["volumes"])
-            )
+            self.assertTrue(all("hostPath" not in v and "secret" not in v for v in spec["volumes"]))
             container = spec["containers"][0]
             self.assertNotIn("env", container)
             self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
@@ -496,24 +505,16 @@ class KubernetesTests(unittest.TestCase):
         )
         deletes = [args for args, _ in self.events if "delete" in args]
         self.assertTrue(any("restore" in args and "pod" in args for args in deletes))
-        self.assertTrue(
-            any(self.namespace in args and "namespace" in args for args in deletes)
-        )
-        self.assertFalse(
-            any("--force" in args or "apply" in args for args, _ in self.events)
-        )
+        self.assertTrue(any(self.namespace in args and "namespace" in args for args in deletes))
+        self.assertFalse(any("--force" in args or "apply" in args for args, _ in self.events))
         claims = [
             value
             for _, value in self.events
             if value and value.get("kind") == "PersistentVolumeClaim"
         ]
         self.assertEqual(len(claims), 2)
-        self.assertTrue(
-            all(item["spec"]["storageClassName"] == self.namespace for item in claims)
-        )
-        self.assertTrue(
-            any("storageclass" in args and self.namespace in args for args in deletes)
-        )
+        self.assertTrue(all(item["spec"]["storageClassName"] == self.namespace for item in claims))
+        self.assertTrue(any("storageclass" in args and self.namespace in args for args in deletes))
         private = self.stores["prefect"]["prefect.db"]["data"]
         self.assertNotIn(private, json.dumps([args for args, _ in self.events]))
         self.assertNotIn(
@@ -537,22 +538,13 @@ class KubernetesTests(unittest.TestCase):
             self.fail = defect
             with self.subTest(defect=defect), self.assertRaises(ValueError):
                 self.rehearse()
-            deletes = [
-                args
-                for args, _ in self.events
-                if "delete" in args and "namespace" in args
-            ]
-            self.assertEqual(
-                bool(deletes), defect not in {"class", "collision", "owner"}
-            )
+            deletes = [args for args, _ in self.events if "delete" in args and "namespace" in args]
+            self.assertEqual(bool(deletes), defect not in {"class", "collision", "owner"})
             if defect in {"class", "collision", "pv"}:
                 self.assertFalse(any("exec" in args for args, _ in self.events))
             if defect in {"class_collision", "class_owner"}:
                 self.assertFalse(
-                    any(
-                        "delete" in args and "storageclass" in args
-                        for args, _ in self.events
-                    )
+                    any("delete" in args and "storageclass" in args for args, _ in self.events)
                 )
 
     def test_bad_input_rejected_without_cluster_calls(self):
@@ -583,16 +575,10 @@ class KubernetesTests(unittest.TestCase):
             self.assertFalse(
                 any("namespace" in args and "delete" in args for args, _ in self.events)
             )
-            self.assertTrue(
-                any("verify" in args and "delete" in args for args, _ in self.events)
-            )
+            self.assertTrue(any("verify" in args and "delete" in args for args, _ in self.events))
             raise ValueError("application failed")
-        self.assertTrue(
-            any("namespace" in args and "delete" in args for args, _ in self.events)
-        )
-        self.assertTrue(
-            any("storageclass" in args and "delete" in args for args, _ in self.events)
-        )
+        self.assertTrue(any("namespace" in args and "delete" in args for args, _ in self.events))
+        self.assertTrue(any("storageclass" in args and "delete" in args for args, _ in self.events))
 
     def test_cleanup_failure_updates_yielded_proof_without_retry_or_private_error(self):
         for diagnostic_fails in (False, True):
@@ -627,20 +613,15 @@ class KubernetesTests(unittest.TestCase):
             deletes = [args for args, _ in self.events if "delete" in args]
             self.assertEqual(sum("namespace" in args for args in deletes), 1)
             self.assertFalse(any("storageclass" in args for args in deletes))
-            self.assertFalse(
-                any("--force" in args or "patch" in args for args, _ in self.events)
-            )
+            self.assertFalse(any("--force" in args or "patch" in args for args, _ in self.events))
 
     def test_namespace_cleanup_allows_runtime_shutdown_and_pvc_release(self):
         # Runtime Pods may use their full shutdown grace before PVC protection
         # and namespace controllers can finish. A helper-only timeout is shorter.
         template = (
-            Path(__file__).resolve().parents[1]
-            / "charts/govbiz-evaluation/templates/workload.yaml"
+            Path(__file__).resolve().parents[1] / "charts/govbiz-evaluation/templates/workload.yaml"
         ).read_text()
-        grace = int(
-            template.split("terminationGracePeriodSeconds:", 1)[1].split()[0]
-        )
+        grace = int(template.split("terminationGracePeriodSeconds:", 1)[1].split()[0])
 
         def delayed_cleanup(args, **kwargs):
             if "delete" in args and "namespace" in args:
@@ -655,9 +636,7 @@ class KubernetesTests(unittest.TestCase):
                 self.assertLessEqual(seconds, 300)
             return self.command(args, **kwargs)
 
-        with patch.object(
-            restore.snapshot.storage, "run", side_effect=delayed_cleanup
-        ):
+        with patch.object(restore.snapshot.storage, "run", side_effect=delayed_cleanup):
             self.assertTrue(self.rehearse()["cleanup_complete"])
 
     def retained(self):
@@ -668,9 +647,7 @@ class KubernetesTests(unittest.TestCase):
     def test_retained_inspection_reads_current_identities_without_writes(self):
         report = self.retained()
         self.events.clear()
-        observed = restore.inspect_retained(
-            ["kubectl"], "fixture-control-plane", report
-        )
+        observed = restore.inspect_retained(["kubectl"], "fixture-control-plane", report)
         self.assertEqual(observed["claims"], report["claims"])
         self.assertTrue(observed["identity_verified"])
         self.assertTrue(observed["workloads_absent"])
@@ -680,25 +657,19 @@ class KubernetesTests(unittest.TestCase):
             "source_quiescence_verified",
         ):
             self.assertIs(observed[field], False)
-        self.assertTrue(
-            all("get" in args and value is None for args, value in self.events)
-        )
+        self.assertTrue(all("get" in args and value is None for args, value in self.events))
 
     def test_storage_identity_read_does_not_relax_initial_empty_namespace_guard(self):
         report = self.retained()
         self.events.clear()
         self.pods = {"unexpected": {"kind": "Pod", "metadata": {"name": "unexpected"}}}
-        observed = restore.inspect_retained_storage(
-            ["kubectl"], "fixture-control-plane", report
-        )
+        observed = restore.inspect_retained_storage(["kubectl"], "fixture-control-plane", report)
         self.assertTrue(observed["identity_verified"])
         self.assertNotIn("workloads_absent", observed)
         self.assertFalse(observed["data_reverified"])
         with self.assertRaisesRegex(ValueError, "already contains workloads"):
             restore.inspect_retained(["kubectl"], "fixture-control-plane", report)
-        self.assertTrue(
-            all("get" in args and value is None for args, value in self.events)
-        )
+        self.assertTrue(all("get" in args and value is None for args, value in self.events))
 
     def test_retained_inspection_rejects_stale_report_and_live_storage_changes(self):
         report = self.retained()
@@ -717,9 +688,7 @@ class KubernetesTests(unittest.TestCase):
             },
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
-                restore.inspect_retained(
-                    ["kubectl"], "fixture-control-plane", report | change
-                )
+                restore.inspect_retained(["kubectl"], "fixture-control-plane", report | change)
         mutations = [
             ("namespace", ["metadata", "deletionTimestamp"], "now"),
             ("namespace", ["status", "phase"], "Terminating"),
@@ -754,9 +723,7 @@ class KubernetesTests(unittest.TestCase):
                 self.assertRaises(ValueError),
             ):
                 restore.inspect_retained(["kubectl"], "fixture-control-plane", report)
-            self.assertTrue(
-                all("get" in args and value is None for args, value in self.events)
-            )
+            self.assertTrue(all("get" in args and value is None for args, value in self.events))
         for kind in ("Pod", "Deployment", "Job", "CronJob"):
             self.pods = {"writer": {"kind": kind}}
             with (
@@ -873,9 +840,7 @@ class KubernetesTests(unittest.TestCase):
             ),
         ):
             raise ValueError("caller failed")
-        self.assertTrue(
-            all("pod" in args for args, _ in self.events if "delete" in args)
-        )
+        self.assertTrue(all("pod" in args for args, _ in self.events if "delete" in args))
 
 
 class CleanupObservationTests(unittest.TestCase):
@@ -926,9 +891,7 @@ class CleanupObservationTests(unittest.TestCase):
             }
             for kind in ("Pod", "PersistentVolumeClaim", "Secret")
         ] + [{"kind": "Pod", "metadata": {"name": "private ready pod"}}]
-        with patch.object(
-            restore, "run", side_effect=[self.namespace(), {"items": rows}]
-        ) as run:
+        with patch.object(restore, "run", side_effect=[self.namespace(), {"items": rows}]) as run:
             result = self.observe()
         self.assertEqual(run.call_count, 2)
         for call in run.call_args_list:
@@ -939,9 +902,7 @@ class CleanupObservationTests(unittest.TestCase):
         self.assertTrue(result["ownershipVerified"])
         self.assertTrue(result["namespaceTerminating"])
         self.assertTrue(result["namespaceConditions"]["NamespaceContentRemaining"])
-        self.assertFalse(
-            result["namespaceConditions"]["NamespaceDeletionDiscoveryFailure"]
-        )
+        self.assertFalse(result["namespaceConditions"]["NamespaceDeletionDiscoveryFailure"])
         self.assertEqual(
             result["remainingResources"],
             {
@@ -999,20 +960,21 @@ class CleanupObservationTests(unittest.TestCase):
 class ArchiveTests(unittest.TestCase):
     def test_actual_pvc_smoke_is_mandatory_in_required_llmops_ci(self):
         workflow = yaml.safe_load(
-            (
-                restore.fork_cluster.REPOSITORY_ROOT / ".github/workflows/llmops-ci.yml"
-            ).read_text(encoding="utf-8")
+            (restore.fork_cluster.REPOSITORY_ROOT / ".github/workflows/llmops-ci.yml").read_text(
+                encoding="utf-8"
+            )
         )
         steps = workflow["jobs"]["kubernetes"]["steps"]
         checks = [
-            step
-            for step in steps
-            if "scripts/smoke_evaluation_pvc.py" in step.get("run", "")
+            step for step in steps if "scripts/smoke_evaluation_pvc.py" in step.get("run", "")
         ]
         self.assertEqual(len(checks), 1)
         self.assertNotIn("if", checks[0])
         self.assertNotIn("continue-on-error", checks[0])
-        self.assertEqual(workflow["jobs"]["merge-readiness"]["needs"], ["changes", "integration", "cancellation", "kubernetes"])
+        self.assertEqual(
+            workflow["jobs"]["merge-readiness"]["needs"],
+            ["changes", "integration", "cancellation", "kubernetes"],
+        )
 
     def test_only_store_data_and_db_verified_links_reach_kubernetes(self):
         events = []
@@ -1026,7 +988,7 @@ class ArchiveTests(unittest.TestCase):
             "database": {"sql": "private SQL"},
             "runtime_keys": {"key": "private key"},
             "stores": {
-                kind: {"entries": {"fixture": kind}} for kind in ("prefect", "results")
+                kind: {"entries": {"fixture": {"kind": "file"}}} for kind in ("prefect", "results")
             },
         }
 
@@ -1048,30 +1010,20 @@ class ArchiveTests(unittest.TestCase):
                 "load_settings",
                 return_value={"cluster": "fixture"},
             ),
-            patch.object(
-                restore.fork_cluster, "commands", return_value=(["kubectl"], [], [])
-            ),
+            patch.object(restore.fork_cluster, "commands", return_value=(["kubectl"], [], [])),
             patch.object(restore.fork_cluster, "verify_context"),
-            patch.object(
-                restore.snapshot.database, "read_archive", return_value=b"encrypted"
-            ),
+            patch.object(restore.snapshot.database, "read_archive", return_value=b"encrypted"),
             patch.object(restore.snapshot.storage, "key_bytes", return_value=b"key"),
-            patch.object(
-                restore.snapshot.storage, "open_payload", return_value=payload
-            ),
+            patch.object(restore.snapshot.storage, "open_payload", return_value=payload),
             patch.object(restore.snapshot, "validate", side_effect=lambda value: value),
-            patch.object(
-                restore.snapshot.database, "restored_database", side_effect=database
-            ),
+            patch.object(restore.snapshot.database, "restored_database", side_effect=database),
             patch.object(
                 restore.snapshot,
                 "completed_evidence",
                 return_value=links,
             ),
             patch.object(restore, "rehearse", side_effect=rehearse) as disposable,
-            patch.object(
-                restore, "retain_for_migration", side_effect=rehearse
-            ) as retained,
+            patch.object(restore, "retain_for_migration", side_effect=rehearse) as retained,
             patch.object(restore.snapshot, "verify_current_source") as source_check,
             patch.object(restore, "inspect_retained") as storage_check,
         ):
@@ -1081,9 +1033,7 @@ class ArchiveTests(unittest.TestCase):
             source_check.assert_not_called()
             storage_check.assert_not_called()
             events.clear()
-            retained_result = restore.verify_archive(
-                "state", "archive", "key", retain=True
-            )
+            retained_result = restore.verify_archive("state", "archive", "key", retain=True)
             retained.assert_called_once()
             self.assertEqual(source_check.call_count, 2)
             storage_check.assert_called_once()
@@ -1109,15 +1059,14 @@ class ArchiveTests(unittest.TestCase):
                 payload = {
                     "database": {},
                     "stores": {
-                        kind: {"entries": {}} for kind in ("prefect", "results")
+                        kind: {"entries": {"fixture": {"kind": "file"}}}
+                        for kind in ("prefect", "results")
                     },
                 }
 
                 def source(*args, events=events, failure=failure):
                     events.append("source")
-                    if failure == "before" or (
-                        failure == "after" and "restore" in events
-                    ):
+                    if failure == "before" or (failure == "after" and "restore" in events):
                         raise ValueError("private source state")
 
                 @contextmanager
@@ -1183,16 +1132,12 @@ class ArchiveTests(unittest.TestCase):
                     (restore, "inspect_retained", {"side_effect": inspect}),
                 ):
                     stack.enter_context(patch.object(module, name, **kwargs))
-                untouched = stack.enter_context(
-                    patch.object(restore.snapshot.storage, "run")
-                )
+                untouched = stack.enter_context(patch.object(restore.snapshot.storage, "run"))
                 if failure:
                     with self.assertRaises(ValueError):
                         restore.verify_archive("state", "archive", "key", retain=True)
                 else:
-                    result = restore.verify_archive(
-                        "state", "archive", "key", retain=True
-                    )
+                    result = restore.verify_archive("state", "archive", "key", retain=True)
                     self.assertTrue(result["archive_freshness_verified"])
                     self.assertFalse(result["production_cutover"])
                 self.assertEqual(events[0], "source")
@@ -1201,18 +1146,14 @@ class ArchiveTests(unittest.TestCase):
                     int(failure not in {"before", "destination"}),
                 )
                 if not failure:
-                    self.assertEqual(
-                        events, ["source", "database", "restore", "source", "inspect"]
-                    )
+                    self.assertEqual(events, ["source", "database", "restore", "source", "inspect"])
                 # No fallback, deletion, retry or service resume after a failed check.
                 untouched.assert_not_called()
 
     def test_cli_failure_does_not_expose_private_subprocess_details(self):
         with (
             patch("sys.argv", ["probe", "--archive", "private", "--key-file", "key"]),
-            patch.object(
-                restore, "verify_archive", side_effect=ValueError("private archive SQL")
-            ),
+            patch.object(restore, "verify_archive", side_effect=ValueError("private archive SQL")),
             patch("sys.stderr") as error,
             patch("builtins.print") as output,
             self.assertRaises(SystemExit) as result,
@@ -1246,9 +1187,7 @@ class ArchiveTests(unittest.TestCase):
             restore.main()
         self.assertEqual(result.exception.code, 1)
         self.assertTrue(verify.call_args.kwargs["retain"])
-        self.assertIn(
-            "storage was not automatically deleted", str(error.write.call_args_list)
-        )
+        self.assertIn("storage was not automatically deleted", str(error.write.call_args_list))
         self.assertNotIn("private archive SQL", str(error.write.call_args_list))
         output.assert_not_called()
 

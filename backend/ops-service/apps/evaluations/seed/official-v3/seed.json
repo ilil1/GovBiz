@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "seed_id": "human-reviewed-official-v3-gpt6-20261005",
   "source_run_id": "628ae52a-f417-4b53-b400-d90405e6a7d8",
   "provenance": "원본 개발 환경에서 사람이 직접 저장한 검토 이력의 공유 사본. 과거 비교 기준과 새 모델 기준을 함께 보존하며 검토자 개인정보만 제외함. 새 검토·판정·모델 호출을 생성하지 않음.",
@@ -1460,12 +1460,6 @@
       "sha256": "a9106c04d4514d44fed58091051c5e7c1cf7a41a74699f469d1a8f7c74ddc7fa"
     },
     {
-      "path": "628ae52a-f417-4b53-b400-d90405e6a7d8/evaluation/report.html",
-      "file": "628ae52a-f417-4b53-b400-d90405e6a7d8/evaluation/report.html.gz",
-      "size": 3709617,
-      "sha256": "e693f009d8c81c27dd4bbd9db5459b01c78bc7c439aee144b3e71b0e55fb1abd"
-    },
-    {
       "path": "628ae52a-f417-4b53-b400-d90405e6a7d8/evaluation/results.json",
       "file": "628ae52a-f417-4b53-b400-d90405e6a7d8/evaluation/results.json",
       "size": 1340,
@@ -1502,12 +1496,6 @@
       "sha256": "b98b87e1cf9c5e56122b9aa88e903b6ed492c924adadf358ee5cf3f63aedb4d1"
     },
     {
-      "path": "ec068da7-8d59-46fb-a8e4-2ab42dc39efe/evaluation/report.html",
-      "file": "ec068da7-8d59-46fb-a8e4-2ab42dc39efe/evaluation/report.html.gz",
-      "size": 3709617,
-      "sha256": "48143001a1521d4b3e1166bb129bf295182c01a54d90124b454099df97e2d948"
-    },
-    {
       "path": "ec068da7-8d59-46fb-a8e4-2ab42dc39efe/evaluation/results.json",
       "file": "ec068da7-8d59-46fb-a8e4-2ab42dc39efe/evaluation/results.json",
       "size": 1315,
@@ -1518,6 +1506,18 @@
       "file": "ec068da7-8d59-46fb-a8e4-2ab42dc39efe/request.json",
       "size": 4249,
       "sha256": "2718ed88a81852960315d7e157db73560dd64fd0381d3c3166e1fa84fd3912e0"
+    }
+  ],
+  "legacy_reports": [
+    {
+      "run_id": "628ae52a-f417-4b53-b400-d90405e6a7d8",
+      "manifest_sha256": "a9106c04d4514d44fed58091051c5e7c1cf7a41a74699f469d1a8f7c74ddc7fa",
+      "report_sha256": "e693f009d8c81c27dd4bbd9db5459b01c78bc7c439aee144b3e71b0e55fb1abd"
+    },
+    {
+      "run_id": "ec068da7-8d59-46fb-a8e4-2ab42dc39efe",
+      "manifest_sha256": "b98b87e1cf9c5e56122b9aa88e903b6ed492c924adadf358ee5cf3f63aedb4d1",
+      "report_sha256": "48143001a1521d4b3e1166bb129bf295182c01a54d90124b454099df97e2d948"
     }
   ]
 }

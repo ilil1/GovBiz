@@ -36,7 +36,8 @@ def operation_plan(run):
     relevancy = config.get("answer_relevancy_enabled", False)
     if (
         spec.get("evaluation_scope") != "fixed-answer-context-only"
-        or spec.get("execution_mode") != "live"
+        or spec.get("execution_mode") not in {"live", "judge"}
+        or spec.get("execution_mode") != run.execution_mode
         or spec.get("live_config") != config
         or not isinstance(cases, list)
         or not 1 <= len(cases) <= 12
@@ -53,7 +54,9 @@ def operation_plan(run):
         or (not relevancy and "answer_relevancy_version" in config)
         or (faithfulness and config.get("faithfulness_version") != "4.3.7")
         or (not faithfulness and "faithfulness_version" in config)
-        or config["max_model_calls"] != len(cases) * (1 + 3 * faithfulness + 2 * relevancy)
+        or (run.execution_mode == "judge" and not (faithfulness and relevancy))
+        or config["max_model_calls"]
+        != len(cases) * ((run.execution_mode == "live") + 3 * faithfulness + 2 * relevancy)
         or type(config.get("max_output_tokens")) is not int
         or config["max_output_tokens"] <= 0
         or not isinstance(config.get("model"), str)
@@ -64,21 +67,25 @@ def operation_plan(run):
         type(config["max_input_tokens"]) is not int or not 1 <= config["max_input_tokens"] <= 32768
     ):
         raise BudgetUnavailable
-    expected = [
-        {
-            "id": f"answer:{case}",
-            "kind": "answer",
-            "case_id": case,
-            "model": config["model"],
-            "max_output_tokens": config["max_output_tokens"],
-            **(
-                {"max_input_tokens": config["max_input_tokens"]}
-                if "max_input_tokens" in config
-                else {}
-            ),
-        }
-        for case in cases
-    ]
+    expected = (
+        [
+            {
+                "id": f"answer:{case}",
+                "kind": "answer",
+                "case_id": case,
+                "model": config["model"],
+                "max_output_tokens": config["max_output_tokens"],
+                **(
+                    {"max_input_tokens": config["max_input_tokens"]}
+                    if "max_input_tokens" in config
+                    else {}
+                ),
+            }
+            for case in cases
+        ]
+        if run.execution_mode == "live"
+        else []
+    )
     if faithfulness:
         if "max_input_tokens" not in config:
             raise BudgetUnavailable
@@ -206,7 +213,7 @@ def reservation_limits(reservation):
 
 def reserve(run, *, scheduled_on=None):
     """접수 transaction 안에서 호출한다. DB 한도 잠금은 모든 데이터셋이 공유한다."""
-    if run.execution_mode != "live":
+    if run.execution_mode not in {"live", "judge"}:
         return
     plan = operation_plan(run)
     max_input = (max(item.get("max_input_tokens", 0) for item in plan) or None) if plan else None
@@ -320,7 +327,7 @@ def worker_action(
     from .schedule_settings import live_enabled
 
     if (
-        run.execution_mode != "live"
+        run.execution_mode not in {"live", "judge"}
         or run.prefect_flow_run_id != flow_id
         or run.execution_spec_sha256 != spec_hash
         or not spec_hash
@@ -509,7 +516,7 @@ def worker_action(
 
 def close_after_cancellation(run):
     """종료를 확인한 취소 요청만 정리한다. 호출자는 run 행 잠금을 먼저 소유한다."""
-    if run.execution_mode != "live" or run.cancel_requested_at is None:
+    if run.execution_mode not in {"live", "judge"} or run.cancel_requested_at is None:
         return
     budget = EvaluationBudget.objects.select_for_update().filter(pk=1).first()
     reservation = EvaluationBudgetReservation.objects.select_for_update().filter(run=run).first()

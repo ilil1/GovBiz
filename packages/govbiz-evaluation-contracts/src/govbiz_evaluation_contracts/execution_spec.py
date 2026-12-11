@@ -64,6 +64,8 @@ PIPELINE_FILES = (
     PIPELINES + "evaluation/tasks.py",
     PIPELINES + "evaluation/clients.py",
     EVIDENCE + "budget_client.py",
+    EVIDENCE + "artifact_client.py",
+    EVIDENCE + "journal.py",
     EVIDENCE + "faithfulness.py",
     EVIDENCE + "answer_relevancy.py",
     OPS + "catalog.py",
@@ -245,13 +247,13 @@ def profile(release, dataset_id, mode, config):
         validate_prompt_snapshot(config["prompt"])
         generation = {**generation, "prompt": config["prompt"], "prompt_sha256": config["prompt"]["sha256"]}
     operations = []
-    if mode == "live":
+    if mode in {"live", "judge"}:
         operations = [
             {"id": f"answer:{case_id}", "kind": "answer", "case_id": case_id,
              "model": config["model"], "max_output_tokens": config["max_output_tokens"],
              **({"max_input_tokens": config["max_input_tokens"]} if "max_input_tokens" in config else {})}
             for case_id in dataset["case_ids"]
-        ]
+        ] if mode == "live" else []
         if config.get("faithfulness_enabled") is True:
             operations.extend([
                 {"id": f"faithfulness:{case_id}:{phase}", "kind": "faithfulness", "case_id": case_id,
@@ -276,7 +278,7 @@ def profile(release, dataset_id, mode, config):
         "evaluation": evaluation,
         "pipeline": release["pipeline"],
         "generation": generation,
-        "live_config": config if mode == "live" else {},
+        "live_config": config if mode in {"live", "judge"} else {},
         "model_operations": operations,
     }
 

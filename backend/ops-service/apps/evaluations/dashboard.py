@@ -84,7 +84,33 @@ def recovery_origin(run, sources):
             return current, False
         if current.execution_mode == "replay":
             return None, True
-        if current.execution_mode != "recovery" or not isinstance(current.recovery_config, dict):
+        if current.execution_mode not in {"recovery", "judge"} or not isinstance(
+            current.recovery_config, dict
+        ):
+            return None, False
+        if current.execution_mode == "judge":
+            config = current.recovery_config
+            provenance = {
+                "source_run_id": config.get("source_run_id"),
+                "source_spec_sha256": config.get("source_spec_sha256"),
+                "source_capture_sha256": config.get("capture_sha256"),
+                "approval_sha256": config.get("approval_sha256"),
+            }
+            if (
+                config.get("kind") != "saved-answer-judgement"
+                or config.get("source_run_id") != str(current.source_run_id)
+                or (
+                    current.status == "COMPLETED"
+                    and current.comparison.get("judge_resume") != provenance
+                )
+            ):
+                return None, False
+        if (
+            current.execution_mode == "recovery"
+            and current.status == "COMPLETED"
+            and current.recovery_config.get("judge_resume") is not None
+            and current.comparison.get("judge_resume") != current.recovery_config["judge_resume"]
+        ):
             return None, False
         if current.recovery_config.get("reassessment_kind") == "stored-response-reassessment":
             return None, True
@@ -312,7 +338,7 @@ def api_dashboard(request):
         missing = {
             run.source_run_id
             for run in sources.values()
-            if run.execution_mode == "recovery"
+            if run.execution_mode in {"recovery", "judge"}
             and run.source_run_id is not None
             and run.source_run_id not in sources
             and run.source_run_id not in attempted

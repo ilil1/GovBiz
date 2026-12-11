@@ -261,6 +261,16 @@ describe('성능 대시보드', () => {
     expect(range.queryByText(/최근 실측 · 고정 근거 답변/)).toBeNull()
   })
 
+  it('기존 답변의 AI 판정을 이어간 기록을 구분해서 표시한다', async () => {
+    const payload = data()
+    payload.series[0].points = [{ ...latest, mode: 'judge', source_run_id: old.run_id }]
+    vi.stubGlobal('fetch', vi.fn(async () => json(payload)))
+    mount()
+    const history = within(await screen.findByRole('region', { name: '실측 이력' }))
+    expect(history.getByText('판정 이어가기')).toBeTruthy()
+    expect(history.getByRole('link', { name: /평가 상세/ }).getAttribute('href')).toBe(`/ops/evaluations/${latest.run_id}`)
+  })
+
   it('실측 지표·퍼센트포인트 하락·표본과 상세 링크를 표시하며 조회만 한다', async () => {
     const fetch = vi.fn(async () => json(data())); vi.stubGlobal('fetch', fetch)
     mount()

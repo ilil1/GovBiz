@@ -32,16 +32,23 @@ def judge_fingerprint(settings):
     return sha256(json.dumps(settings, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _save(path, capture):
+def _save(path, capture, budget):
     temporary = path.with_suffix(".json.partial")
     temporary.write_text(json.dumps(capture, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     temporary.replace(path)
+    artifacts = getattr(budget, "artifacts", None)
+    if artifacts is not None:
+        artifacts.put("capture/capture.json", path.read_bytes())
 
 
-def evaluate_faithfulness(prepared, capture, output_dir, budget, model, *, client=None):
+def evaluate_faithfulness(prepared, capture, output_dir, budget, model, *, client=None, sequence_base=None):
     """답변별 최대 3회. 호출 전 승인·사용량 영수증·정산에 실패하면 판정을 중단한다."""
     if budget is None or not capture.get("completed") or len(capture["cases"]) != len(prepared):
         raise ValueError("Faithfulness requires completed answers and an active budget")
+    if sequence_base is None:
+        sequence_base = len(prepared)
+    if type(sequence_base) is not int or not 0 <= sequence_base <= 511:
+        raise ValueError("Invalid approved operation sequence")
     if version("deepeval") != VERSION:
         raise ValueError("DeepEval version differs from approved version")
     # DeepEval은 기본적으로 익명 통계를 전송하고 dotenv를 읽는다. 평가 자료 외 전송을 막는다.
@@ -59,7 +66,7 @@ def evaluate_faithfulness(prepared, capture, output_dir, budget, model, *, clien
     capture["faithfulnessJudge"] = settings
     capture["faithfulnessJudgeSha256"] = judge_fingerprint(settings)
     capture["faithfulnessCompleted"] = False
-    _save(output, capture)
+    _save(output, capture, budget)
     client = client or OpenAI(api_key=os.environ["OPENAI_API_KEY"], base_url="https://api.openai.com/v1", max_retries=0,
                               timeout=evaluate.DEFAULT_LLM_MODEL_TIMEOUT_SECONDS)
 
@@ -85,7 +92,7 @@ def evaluate_faithfulness(prepared, capture, output_dir, budget, model, *, clien
                 raise ValueError("Unexpected DeepEval evaluation step")
             if stage == "verdicts":
                 prompt = f"{prompt}\n\n{VERDICT_REASON_INSTRUCTION}"
-            sequence = len(prepared) + self.case_index * len(STAGES) + self.stage
+            sequence = sequence_base + self.case_index * len(STAGES) + self.stage
             operation = f"faithfulness:{self.case_id}:{stage}"
             payload = {"model": model, "input": prompt, "text": {"format": {"type": "json_object"}},
                        "reasoning": {"effort": "none"}}
@@ -121,7 +128,7 @@ def evaluate_faithfulness(prepared, capture, output_dir, budget, model, *, clien
         if not isinstance(answer, str) or not answer.strip():
             record["semanticFaithfulness"] = None
             record["semanticFaithfulnessReasons"] = []
-            _save(output, capture)
+            _save(output, capture, budget)
             continue
         judge = ApprovedJudge(case["id"], index)
         metric = FaithfulnessMetric(model=judge, include_reason=False, async_mode=False, eval_mode="llm",
@@ -136,7 +143,7 @@ def evaluate_faithfulness(prepared, capture, output_dir, budget, model, *, clien
                 raise ValueError("Invalid DeepEval faithfulness result")
         record["semanticFaithfulness"] = score
         record["semanticFaithfulnessReasons"] = [v.reason[:2000] for v in metric.verdicts if isinstance(v.reason, str) and v.reason.strip()]
-        _save(output, capture)
+        _save(output, capture, budget)
     capture["faithfulnessCompleted"] = True
-    _save(output, capture)
+    _save(output, capture, budget)
     return capture

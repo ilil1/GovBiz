@@ -159,7 +159,9 @@ def recovery_state(run):
                 "id": str(item.id),
                 "status": item.status,
                 "status_label": item.get_status_display(),
-                "recovery_kind": "reassessment"
+                "recovery_kind": "judge"
+                if item.execution_mode == "judge"
+                else "reassessment"
                 if item.recovery_config.get("reassessment_kind") == "stored-response-reassessment"
                 else "recovery",
             }

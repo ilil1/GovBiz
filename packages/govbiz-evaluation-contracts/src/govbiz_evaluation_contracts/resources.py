@@ -26,7 +26,7 @@ EVALUATION_MODULES = {
     **{name + ".py": "evaluators/" + name + ".py" for name in ("evaluate", "rag_evaluate")},
     **{name + ".py": "reports/" + name + ".py" for name in ("reporting",)},
     **{name + ".py": "integrations/" + name + ".py" for name in (
-        "budget_client", "embedding_budget", "rag_budget", "faithfulness", "answer_relevancy"
+        "budget_client", "artifact_client", "journal", "embedding_budget", "rag_budget", "faithfulness", "answer_relevancy"
     )},
     **{name + ".py": "preparation/" + name + ".py" for name in (
         "verify_flow", "official_snapshot", "revise_official_reference", "core_flow_rag"

@@ -281,13 +281,15 @@ def main():
     assert run["summary"]["statusAccuracy"] == 1
     assert run["summary"]["referenceCitationRecall"] == 1
     assert run["summary"]["semanticFaithfulness"] is None
-    status, body, headers = request(run["report_url"])
-    assert status == 200 and len(body) > 1000
-    assert "sandbox allow-scripts;" in headers["Content-Security-Policy"]
+    detail_api = f'/api/v1/ops/evaluations/{run["id"]}'
+    status, body, _ = request(detail_api)
+    detail = json.loads(body)
+    assert status == 200 and detail["id"] == run["id"]
+    assert detail["comparison"] == comparison and detail["summary"] == run["summary"]
     runtime = verify_runtime(request, run["id"], args.storage_transport)
     # Django 세션을 지우는 대신 Core 로그아웃 한 번으로 Ops도 차단되어야 한다.
     assert request("/api/v1/auth/logout", {}, csrf=False)[0] == 204
-    assert request(run["report_url"])[0] == 401
+    assert request(detail_api)[0] == 401
     assert request("/api/v1/ops/evaluations")[0] == 401
     assert request("/api/v1/ops/runtime")[0] == 401
     summary = {
@@ -300,7 +302,7 @@ def main():
         "core_admin_login": True, "core_logout_revokes_ops": True,
         "deployment_runtime_checks": runtime,
         "background_sync_without_detail": True, "source_run_id": run.get("source_run_id"),
-        "report_http_status": status, "model_api_calls": model_api_calls,
+        "result_http_status": status, "model_api_calls": model_api_calls,
         "detail_url": base + run["detail_url"],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

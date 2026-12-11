@@ -2,8 +2,9 @@ import re
 from urllib.parse import urlencode
 
 from django.conf import settings
+from django.db import IntegrityError
 from django.db.models import Q
-from django.http import Http404, HttpResponse
+from django.http import HttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -19,12 +20,12 @@ from rest_framework.response import Response
 from .admission import AdmissionUnavailable
 from .budget import BudgetUnavailable
 from .catalog import DATASETS, RAG_SCOPE, get_dataset, public_datasets, selection
+from .judge_resume import JudgeResumeUnavailable, judge_resume_preview, submit_judge_resume
 from .langfuse_prompts import PromptUnavailable
 from .models import EvaluationDatasetRevision, EvaluationRun
 from .prefect_client import PrefectUnavailable, read_logs
 from .quality import assess, normalize_fixture_review_comment
 from .recovery import ReassessmentAlreadyExists, recovery_state, submit_recovery
-from .report_layout import ReportLayoutUnavailable, compact_report
 from .reviews import (
     baseline_choices,
     clear_baseline,
@@ -44,7 +45,6 @@ from .services import (
     RequestConflict,
     ResultsUnavailable,
     cancel_run,
-    read_result,
     submit_run,
     sync_run,
 )
@@ -213,6 +213,11 @@ def run_data(run, viewer_id=None):
             else "recovery"
         )
         if run.execution_mode == "recovery"
+        else "judge"
+        if run.execution_mode == "judge"
+        else None,
+        "judge_approval_sha256": run.recovery_config.get("approval_sha256")
+        if run.execution_mode == "judge"
         else None,
         "source_evaluator_version": run.recovery_config.get("source_evaluator_version"),
         "source_approved_evaluator_version": run.recovery_config.get(
@@ -355,7 +360,9 @@ def api_runs(request):
 def api_run_detail(request, run_id):
     run = get_object_or_404(EvaluationRun.objects.select_related("requested_by"), pk=run_id)
     sync_run(run)
-    return Response({**run_data(run, request.user.pk), "postprocessing": recovery_state(run)})
+    postprocessing = recovery_state(run)
+    postprocessing["judge_resume"] = judge_resume_preview(run)
+    return Response({**run_data(run, request.user.pk), "postprocessing": postprocessing})
 
 
 class RunLogsQuerySerializer(serializers.Serializer):
@@ -414,6 +421,39 @@ def api_recover(request, run_id):
 @permission_classes([IsAuthenticated])
 def api_reassess(request, run_id):
     return _api_submit_recovery(request, run_id, reassessment=True)
+
+
+class JudgeResumeRequestSerializer(serializers.Serializer):
+    request_id = serializers.UUIDField()
+    approval_sha256 = serializers.RegexField(r"^[a-f0-9]{64}$")
+    confirm_paid_run = serializers.BooleanField()
+
+
+@never_cache
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def api_judge_resume(request, run_id):
+    source = get_object_or_404(EvaluationRun, pk=run_id)
+    serializer = JudgeResumeRequestSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    try:
+        run, created = submit_judge_resume(request.user, source, **serializer.validated_data)
+    except AdmissionUnavailable as error:
+        return Response({"code": error.code}, status=503)
+    except BudgetUnavailable:
+        return Response({"code": "LIVE_BUDGET_UNAVAILABLE"}, status=409)
+    except (RequestConflict, IntegrityError):
+        return Response({"code": "JUDGE_RESUME_CONFLICT"}, status=409)
+    except JudgeResumeUnavailable:
+        return Response({"code": "JUDGE_RESUME_INPUTS_UNAVAILABLE"}, status=409)
+    status = (
+        200
+        if run.cancel_requested_at
+        else 503
+        if run.prefect_flow_run_id is None
+        else (202 if created else 200)
+    )
+    return Response(run_data(run, request.user.pk), status=status)
 
 
 def _api_submit_recovery(request, run_id, *, reassessment):
@@ -637,29 +677,5 @@ def api_baseline(request, run_id):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def evaluation_report(request, run_id):
-    run = get_object_or_404(EvaluationRun, pk=run_id, status="COMPLETED")
-    try:
-        _, _, report, _ = read_result(run)
-        status = 200
-        if request.query_params.get("view") == "compact":
-            try:
-                report = compact_report(report)
-            except ReportLayoutUnavailable:
-                status = 422
-                report = (
-                    '<!doctype html><html lang="ko"><meta charset="utf-8">'
-                    "<title>보고서 보기</title><body>"
-                    "<p>이 보고서는 두 열 보기를 지원하지 않습니다.</p>"
-                    '<a href="?">저장된 원본 보고서 보기</a></body></html>'
-                )
-        response = HttpResponse(report, status=status, content_type="text/html; charset=utf-8")
-    except (ResultsUnavailable, OSError) as exc:
-        raise Http404("보고서를 확인할 수 없습니다.") from exc
-    # 생성 HTML의 스크립트가 Ops 쿠키·DOM·API를 읽을 수 없는 별도 origin sandbox.
-    response["Content-Security-Policy"] = (
-        "sandbox allow-scripts; default-src 'none'; "
-        "script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; "
-        "img-src data: blob:; font-src data:; connect-src 'none'"
-    )
-    response["Cache-Control"] = "private, no-store"
-    return response
+    # The HTML report route has been retired. Legacy HTML is only read to verify old results.
+    return HttpResponse(status=410)

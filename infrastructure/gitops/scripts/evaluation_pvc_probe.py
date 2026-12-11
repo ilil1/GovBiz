@@ -27,12 +27,21 @@ def runtime_tree(root):
 
 
 def restore(stores, expected, root):
-    probe.expected_runs(expected)
     if set(stores) != {"prefect", "results"}:
         raise ValueError("Both evaluation stores are required")
+    probe.expected_runs(expected, allow_empty=files.results_inventory_empty(stores["results"]))
     # Reject invalid input and nonempty targets before writing either store.
     for kind, entries in stores.items():
-        files.validate(entries)
+        files.validate(entries, allow_empty=kind == "results")
+        if (
+            kind == "results"
+            and files.results_inventory_empty(entries)
+            and (
+                expected is None
+                or any(row.get("result_store") != "database" for row in expected.values())
+            )
+        ):
+            raise ValueError("Empty result volume requires database-linked evidence")
         target = root / kind
         if target.is_symlink() or not target.is_dir() or any(target.iterdir()):
             raise ValueError("PVC restore requires new empty stores")
@@ -57,9 +66,11 @@ def restore(stores, expected, root):
 def verify(proof, expected, root):
     if (os.getuid(), os.getgid()) != (UID, GID):
         raise ValueError("Verification must use the evaluation runtime UID/GID")
-    probe.expected_runs(expected)
     if set(proof) != {"prefect", "results"}:
         raise ValueError("Both restored inventories are required")
+    probe.expected_runs(
+        expected, allow_empty=files.results_inventory_empty(proof["results"]["runtime_tree"])
+    )
     for kind, evidence in proof.items():
         target = root / kind
         if runtime_tree(target) != evidence["runtime_tree"]:
@@ -70,15 +81,20 @@ def verify(proof, expected, root):
                 raise ValueError("Prefect logical data changed")
         else:
             for request, row in expected.items():
-                if (
-                    evidence["runtime_tree"][request + "/evaluation/report.html"][
-                        "sha256"
-                    ]
-                    != row["report_sha256"]
-                ):
-                    raise ValueError(
-                        "Completed report differs from restored Ops evidence"
-                    )
+                store = row.get("result_store", "filesystem-html")
+                if store == "database":
+                    continue
+                names = (
+                    (("manifest.json", "manifest_sha256"), ("comparison.json", "comparison_sha256"))
+                    if store == "filesystem-json"
+                    else (("report.html", "report_sha256"),)
+                )
+                for name, digest_key in names:
+                    if (
+                        evidence["runtime_tree"][request + "/evaluation/" + name]["sha256"]
+                        != row[digest_key]
+                    ):
+                        raise ValueError("Completed report differs from restored Ops evidence")
         # Actually exercise the write path required by Prefect and the runner.
         # The read-only artifact server is verified by its own chart/API tests.
         check = target / ".govbiz-pvc-write-probe"
@@ -111,8 +127,8 @@ def recheck(stores, root):
         raise ValueError("Recheck must use the evaluation runtime UID/GID")
     if set(stores) != {"prefect", "results"}:
         raise ValueError("Both archived stores are required")
-    for entries in stores.values():
-        files.validate(entries)
+    for kind, entries in stores.items():
+        files.validate(entries, allow_empty=kind == "results")
     before = {kind: runtime_tree(root / kind) for kind in stores}
     sqlite_files = {"prefect.db", "prefect.db-wal", "prefect.db-shm"}
     for kind, entries in stores.items():

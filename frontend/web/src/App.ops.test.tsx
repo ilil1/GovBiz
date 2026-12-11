@@ -1946,6 +1946,163 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('저장 답변의 유료 판정은 한도를 확인하고 승인한 후에만 접수한다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    const child = '30000000-0000-4000-8000-000000000003'
+    const approval = 'a'.repeat(64)
+    const judged = { ...completed, id: child, execution_mode: 'judge', recovery_kind: 'judge', source_run_id: id,
+      judge_approval_sha256: approval, live_config: { ...liveConfig, max_model_calls: 5 } }
+    fetchMock.mockImplementation(async (path, options) => {
+      if (path === `/api/v1/ops/evaluations/${id}`) return json({ ...completed, execution_mode: 'live', live_config: liveConfig, status: 'FAILED', postprocessing: {
+        inputs_ready: false, stage: 'unverified', can_recover: false, blocked_reason: '', attempts: [],
+        judge_resume: { can_resume: true, blocked_reason: '', model: 'gpt-6-luna', max_calls: 5, max_input_tokens: 163840, max_output_tokens: 10000, approval_sha256: approval },
+      } })
+      if (path === `/api/v1/ops/evaluations/${id}/judge-resume`) return json(judged, 202)
+      if (path === `/api/v1/ops/evaluations/${child}`) return json(judged)
+      if (path === `/api/v1/ops/evaluations/${child}/review`) return json({ ...reviewDefaults, is_baseline: false, baseline_version: 0, baseline_history: [], reviews: [], material: null, material_error: '' })
+      return original(path, options)
+    })
+    open(`/ops/evaluations/${id}`)
+    fireEvent.click(await screen.findByRole('button', { name: '저장 답변 판정 이어가기' }))
+    const section = screen.getByRole('region', { name: '저장 답변 판정 이어가기' })
+    expect(within(section).getByText(/기존 답변을 다시 사용하며 새 답변은 만들지 않습니다/)).toBeTruthy()
+    expect(within(section).getByText('5회')).toBeTruthy()
+    expect(within(section).getByText('163,840토큰')).toBeTruthy()
+    expect(within(section).getByText('10,000토큰')).toBeTruthy()
+    const submit = within(section).getByRole('button', { name: '유료 판정 접수' })
+    expect(submit).toHaveProperty('disabled', true)
+    expect(fetchMock.mock.calls.some(([path]) => path.endsWith('/judge-resume'))).toBe(false)
+    fireEvent.click(within(section).getByRole('checkbox', { name: /위 모델과 최대 사용량/ }))
+    await act(async () => { fireEvent.click(submit) })
+    const options = fetchMock.mock.calls.find(([path]) => path.endsWith('/judge-resume'))![1]!
+    expect(JSON.parse(String(options.body))).toEqual({ request_id: id, confirm_paid_run: true, approval_sha256: approval })
+    expect(options.credentials).toBe('same-origin')
+    expect(options.headers).toMatchObject({ 'X-CSRFToken': 'rotated-token' })
+    expect(await screen.findByText(/기존 답변을 다시 사용해 AI 판정을 완료했어요/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: '원본 실행과 실패 기록 보기' }).getAttribute('href')).toBe(`/ops/evaluations/${id}`)
+  })
+
+  it('판정 접수 응답이 유실되면 같은 승인과 요청 번호로만 다시 확인한다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    const child = '30000000-0000-4000-8000-000000000003'
+    const approval = 'b'.repeat(64)
+    vi.mocked(crypto.randomUUID).mockReturnValue(child)
+    const requests: unknown[] = []
+    const pending = { ...completed, id: child, execution_mode: 'judge', recovery_kind: 'judge', source_run_id: id,
+      judge_approval_sha256: approval, live_config: { ...liveConfig, max_model_calls: 5 },
+      status: 'REQUESTED', can_retry: true, prefect_flow_run_id: null, report_url: null }
+    fetchMock.mockImplementation(async (path, options) => {
+      if (path === `/api/v1/ops/evaluations/${id}`) return json({ ...completed, execution_mode: 'live', live_config: liveConfig, status: 'FAILED', postprocessing: {
+        inputs_ready: false, stage: 'unverified', can_recover: false, blocked_reason: '', attempts: [],
+        judge_resume: { can_resume: true, blocked_reason: '', model: 'gpt-6-luna', max_calls: 5, max_input_tokens: 163840, max_output_tokens: 10000, approval_sha256: approval },
+      } })
+      if (path === `/api/v1/ops/evaluations/${id}/judge-resume`) {
+        requests.push(JSON.parse(String(options?.body)))
+        if (requests.length === 1) throw new TypeError('response lost')
+        return json(pending, 503)
+      }
+      if (path === `/api/v1/ops/evaluations/${child}`) return json(pending)
+      return original(path, options)
+    })
+    open(`/ops/evaluations/${id}`)
+    fireEvent.click(await screen.findByRole('button', { name: '저장 답변 판정 이어가기' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /위 모델과 최대 사용량/ }))
+    fireEvent.click(screen.getByRole('button', { name: '유료 판정 접수' }))
+    expect(await screen.findByText(/연결할 수 없습니다/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '유료 판정 접수' }))
+    await waitFor(() => expect(requests).toHaveLength(2))
+    const retry = await screen.findByRole('button', { name: '접수 다시 확인' })
+    await waitFor(() => expect(retry).toHaveProperty('disabled', false))
+    fireEvent.click(retry)
+    await waitFor(() => expect(requests).toHaveLength(3))
+    expect(requests).toEqual(Array(3).fill({ request_id: child, confirm_paid_run: true, approval_sha256: approval }))
+    expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/ops/evaluations')).toBe(false)
+  })
+
+  it('판정 재확인에 필요한 승인 해시가 없으면 새 답변을 접수하지 않는다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    const source = '30000000-0000-4000-8000-000000000003'
+    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
+      ? Promise.resolve(json({ ...completed, execution_mode: 'judge', recovery_kind: 'judge', source_run_id: source,
+        live_config: { ...liveConfig, max_model_calls: 5 }, status: 'REQUESTED', can_retry: true, prefect_flow_run_id: null, report_url: null }))
+      : original(path, options))
+    open(`/ops/evaluations/${id}`)
+    fireEvent.click(await screen.findByRole('button', { name: '접수 다시 확인' }))
+    expect(await screen.findByText('판정 접수 정보를 확인할 수 없습니다. 상태를 다시 확인해 주세요.')).toBeTruthy()
+    expect(fetchMock.mock.calls.some(([path]) => path.endsWith('/judge-resume') || path === '/api/v1/ops/evaluations')).toBe(false)
+  })
+
+  it('저장 응답 확인 이력에는 유료 판정 재개를 노출하지 않는다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
+      ? Promise.resolve(json({ ...completed, execution_mode: 'replay', status: 'FAILED', postprocessing: {
+        inputs_ready: false, stage: 'unverified', can_recover: false, blocked_reason: '', attempts: [],
+        judge_resume: { can_resume: true, blocked_reason: '', model: 'gpt-6-luna', max_calls: 5,
+          max_input_tokens: 163840, max_output_tokens: 10000, approval_sha256: 'a'.repeat(64) },
+      } })) : original(path, options))
+    open(`/ops/evaluations/${id}`)
+    const overview = within(await screen.findByRole('region', { name: '이번 평가 한눈에 보기' }))
+    expect(overview.queryByRole('button', { name: '저장 답변 판정 이어가기' })).toBeNull()
+    expect(overview.getByRole('link', { name: '새 평가 만들기' })).toBeTruthy()
+    expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+  })
+
+  it('사용량 확인이 필요한 판정은 새 답변을 권하지 않고 예산 관리로 안내한다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
+      ? Promise.resolve(json({ ...completed, execution_mode: 'live', live_config: liveConfig, status: 'FAILED', postprocessing: {
+        inputs_ready: false, stage: 'unverified', can_recover: false, blocked_reason: '', attempts: [],
+        judge_resume: { can_resume: false, blocked_reason: '사용량 보정을 먼저 확인해 주세요.', model: null, max_calls: null,
+          max_input_tokens: null, max_output_tokens: null, approval_sha256: null },
+      } })) : original(path, options))
+    open(`/ops/evaluations/${id}`)
+    const overview = within(await screen.findByRole('region', { name: '이번 평가 한눈에 보기' }))
+    expect(overview.getByText('사용량 보정을 먼저 확인해 주세요.')).toBeTruthy()
+    expect(overview.getByRole('link', { name: '예산 관리에서 확인' }).getAttribute('href')).toBe('/ops/budget')
+    expect(overview.queryByRole('link', { name: '새 평가 만들기' })).toBeNull()
+    expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+  })
+
+  it('접수된 판정 재개 이력을 결과 정리와 구분해서 표시한다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    const child = '30000000-0000-4000-8000-000000000003'
+    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
+      ? Promise.resolve(json({ ...completed, execution_mode: 'live', live_config: liveConfig, status: 'FAILED', postprocessing: {
+        inputs_ready: false, stage: 'unverified', can_recover: false, blocked_reason: '',
+        attempts: [{ id: child, status: 'COMPLETED', status_label: '완료', recovery_kind: 'judge' }],
+        judge_resume: { can_resume: false, blocked_reason: '이미 접수된 판정 재개 이력이 있습니다.', model: null, max_calls: null,
+          max_input_tokens: null, max_output_tokens: null, approval_sha256: null },
+      } })) : original(path, options))
+    open(`/ops/evaluations/${id}`)
+    const related = within(await screen.findByRole('region', { name: '관련 평가 기록' }))
+    expect(related.getByRole('link', { name: '1번째 판정 이어가기 · 완료' }).getAttribute('href')).toBe(`/ops/evaluations/${child}`)
+    expect(screen.queryByRole('button', { name: '저장 답변 판정 이어가기' })).toBeNull()
+  })
+
+  it('판정 조건이 바뀌어 거절되면 새 한도를 다시 확인하고 승인해야 한다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    let changed = false
+    fetchMock.mockImplementation(async (path, options) => {
+      if (path === `/api/v1/ops/evaluations/${id}`) return json({ ...completed, execution_mode: 'live', live_config: liveConfig, status: 'FAILED', postprocessing: {
+        inputs_ready: false, stage: 'unverified', can_recover: false, blocked_reason: '', attempts: [],
+        judge_resume: { can_resume: true, blocked_reason: '', model: 'gpt-6-luna', max_calls: changed ? 10 : 5,
+          max_input_tokens: changed ? 327680 : 163840, max_output_tokens: changed ? 20000 : 10000, approval_sha256: (changed ? 'c' : 'b').repeat(64) },
+      } })
+      if (path === `/api/v1/ops/evaluations/${id}/judge-resume`) { changed = true; return json({ code: 'JUDGE_RESUME_CONFLICT' }, 409) }
+      return original(path, options)
+    })
+    open(`/ops/evaluations/${id}`)
+    fireEvent.click(await screen.findByRole('button', { name: '저장 답변 판정 이어가기' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /위 모델과 최대 사용량/ }))
+    fireEvent.click(screen.getByRole('button', { name: '유료 판정 접수' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: '저장 답변 판정 이어가기' })).toBeNull())
+    fireEvent.click(await screen.findByRole('button', { name: '저장 답변 판정 이어가기' }))
+    const section = screen.getByRole('region', { name: '저장 답변 판정 이어가기' })
+    await waitFor(() => expect(within(section).getByText('10회')).toBeTruthy())
+    expect(within(section).getByRole('checkbox')).toHaveProperty('checked', false)
+    expect(within(section).getByRole('button', { name: '유료 판정 접수' })).toHaveProperty('disabled', true)
+  })
+
   it('실패 후처리를 새 이력으로 복구하고 원본 연결과 추가 호출 0회를 표시한다', async () => {
     const original = fetchMock.getMockImplementation()!
     const child = '30000000-0000-4000-8000-000000000003'

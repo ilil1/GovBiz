@@ -1,6 +1,7 @@
 """Restored reports must be readable through authenticated, read-only HTTP."""
 
 import copy
+import hashlib
 import json
 import os
 import subprocess
@@ -43,9 +44,7 @@ class ResultsApiTests(unittest.TestCase):
         self.addCleanup(mocker.stop)
 
     def verify(self):
-        with patch.object(
-            probe, "results_response", side_effect=self.responses
-        ) as http:
+        with patch.object(probe, "results_response", side_effect=self.responses) as http:
             result = probe.check_results_api(self.root, EXPECTED)
         return result, http
 
@@ -96,6 +95,46 @@ class ResultsApiTests(unittest.TestCase):
         self.server.terminate.assert_called_once_with()
         self.server.kill.assert_not_called()
 
+    def test_json_results_and_db_only_keep_authentication_checks(self):
+        manifest = b'{"status":"completed"}'
+        comparison = b'{"current":{"completed":true}}'
+        expected = {
+            REQUEST: {
+                "flow_id": EXPECTED[REQUEST]["flow_id"],
+                "result_store": "filesystem-json",
+                "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+                "comparison_sha256": hashlib.sha256(comparison).hexdigest(),
+            }
+        }
+        block = [
+            (401, {}, b'{"code":"ARTIFACT_AUTH_REQUIRED"}'),
+            (401, {}, b'{"code":"ARTIFACT_AUTH_REQUIRED"}'),
+            *[(405, {"Allow": "GET"}, b'{"code":"READ_ONLY"}') for _ in range(3)],
+        ]
+        with patch.object(
+            probe,
+            "results_response",
+            side_effect=[
+                self.responses[0],
+                *block,
+                (200, {}, manifest),
+                *block,
+                (200, {}, comparison),
+            ],
+        ) as http:
+            result = probe.check_results_api(self.root, expected)
+        self.assertEqual(result["matched_reports"], 1)
+        self.assertEqual(http.call_count, 13)
+        database = {REQUEST: expected[REQUEST] | {"result_store": "database"}}
+        with patch.object(
+            probe, "results_response", side_effect=[self.responses[0], *block]
+        ) as http:
+            result = probe.check_results_api(self.root, database)
+        self.assertEqual(result["matched_reports"], 0)
+        self.assertTrue(result["unauthenticated_rejected"])
+        self.assertTrue(result["writes_rejected"])
+        self.assertEqual(http.call_count, 6)
+
     def test_invalid_health_auth_write_contract_or_report_bytes_cannot_pass(self):
         original = copy.deepcopy(self.responses)
         changes = (
@@ -130,9 +169,7 @@ class ResultsApiTests(unittest.TestCase):
             self.server.reset_mock()
             with (
                 self.subTest(exited=exited),
-                patch.object(
-                    probe, "results_response", side_effect=URLError("unavailable")
-                ),
+                patch.object(probe, "results_response", side_effect=URLError("unavailable")),
                 patch.object(probe.time, "monotonic", side_effect=[0, 31]),
                 self.assertRaisesRegex(ValueError, "exited|timed out"),
             ):
@@ -147,9 +184,7 @@ class ResultsApiTests(unittest.TestCase):
             self.server.wait.return_value = 2
             with (
                 self.subTest(timeout=timeout),
-                self.assertRaisesRegex(
-                    ValueError, "stop cleanly|exit was unsuccessful"
-                ),
+                self.assertRaisesRegex(ValueError, "stop cleanly|exit was unsuccessful"),
             ):
                 self.verify()
         self.server.kill.assert_called_once_with()

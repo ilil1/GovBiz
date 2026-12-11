@@ -32,7 +32,7 @@ def terminal_evidence(run, remote):
         state = remote["state"]
         stamp = parse_datetime(state["timestamp"])
         if (
-            run.execution_mode != "live"
+            run.execution_mode not in {"live", "judge"}
             or not run.execution_spec
             or digest(run.execution_spec) != run.execution_spec_sha256
             or UUID(str(remote["id"])) != run.prefect_flow_run_id

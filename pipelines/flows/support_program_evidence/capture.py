@@ -13,14 +13,18 @@ from filelock import FileLock
 from prefect import flow
 from prefect.runtime import flow_run
 
-from support_program_evidence.reports.reporting import EVALUATOR_VERSION, validate_reassessment, write_json
+from support_program_evidence.reports.reporting import EVALUATOR_VERSION, validate_judge_resume, validate_reassessment, write_json
 from pipelines.flows.support_program_evidence.tasks import prepare, publish, render
 
 
 @flow(name="govbiz-evidence-capture-evaluation", retries=0, timeout_seconds=300, persist_result=False)
 def evaluate_capture(fixture: str, capture: str, reference: str, output_dir: str, case_ids: list[str] | None = None,
-                     execution_spec_sha256: str | None = None, reassessment: dict | None = None) -> dict:
+                     execution_spec_sha256: str | None = None, reassessment: dict | None = None,
+                     judge_resume: dict | None = None) -> dict:
     reassessment = validate_reassessment(reassessment)
+    judge_resume = validate_judge_resume(judge_resume)
+    if reassessment is not None and judge_resume is not None:
+        raise ValueError("conflicting evaluation provenance")
     lock_dir = Path(os.environ.get("LLMOPS_WORK_DIR", (ROOT or Path.cwd()) / "work/llmops"))
     lock_dir.mkdir(parents=True, exist_ok=True)
     # 수동 실행 프로세스도 같은 작업 디렉터리에서 겹치지 않는다. 배포 시에도 serve(limit=1)을 적용한다.
@@ -28,13 +32,18 @@ def evaluate_capture(fixture: str, capture: str, reference: str, output_dir: str
         output = Path(output_dir)
         output.mkdir(parents=True, exist_ok=False)
         manifest = {"status": "running", "prefect_flow_run_id": str(flow_run.id),
-                    "started_at": datetime.now(timezone.utc).isoformat(), "model_api_calls": 0}
+                    "started_at": datetime.now(timezone.utc).isoformat(), "model_api_calls": 0,
+                    "report_format": "comparison-json-v1"}
         if execution_spec_sha256:
             manifest["execution_spec_sha256"] = execution_spec_sha256
+        if judge_resume is not None:
+            manifest["judge_resume"] = judge_resume
         write_json(output / "manifest.json", manifest)
         try:
             current = prepare(fixture, capture, case_ids)
             baseline = prepare(fixture, reference, case_ids)
+            if judge_resume is not None:
+                current = {**current, "judge_resume": judge_resume}
             if reassessment is not None:
                 current = {**current, "reassessment": reassessment,
                            "run_id": sha256(f"stored-response-reassessment:{reassessment['source_run_id']}:{reassessment['target_evaluator_version']}:{current['run_id']}".encode()).hexdigest()[:32]}
@@ -47,12 +56,14 @@ def evaluate_capture(fixture: str, capture: str, reference: str, output_dir: str
             write_json(output / "manifest.json", manifest)
             current["frame"].to_json(output / "results.json", orient="records", force_ascii=False, indent=2)
             report = render(current, baseline, str(output))
+            if judge_resume is not None:
+                report["judge_resume"] = judge_resume
             write_json(output / "comparison.json", report)
             report["artifact_sha256"]["comparison.json"] = sha256((output / "comparison.json").read_bytes()).hexdigest()
             manifest["stage"] = "publish"
             write_json(output / "manifest.json", manifest)
             score_ids = publish(current)
-            manifest.update(status="completed", score_ids=score_ids, report="report.html",
+            manifest.update(status="completed", score_ids=score_ids, report="comparison.json",
                             artifact_sha256=report["artifact_sha256"])
             if not current["summary"]["completed"] or not baseline["summary"]["completed"]:
                 raise RuntimeError("Source evaluation is incomplete; partial results were preserved")

@@ -34,6 +34,8 @@ services:
       cancellation-probe: {condition: service_healthy}
     environment:
       OPENAI_API_KEY: offline-model-double-key
+      # 취소 장벽 probe는 DB artifact API가 없으므로 파일 journal 경로를 명시한다.
+      LLMOPS_ARTIFACT_MODE: filesystem
       LLMOPS_LIVE_ENABLED: "true"
       LLMOPS_RAG_LIVE_ENABLED: "true"
       LLMOPS_BUDGET_TOKEN: offline-cancellation-test-token-not-for-deployment

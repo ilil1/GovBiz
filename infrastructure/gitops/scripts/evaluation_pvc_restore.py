@@ -23,9 +23,7 @@ import yaml
 
 LABEL = "ai.govbiz.evaluation-restore"
 MIGRATION_NAMESPACE = "govbiz-evaluation"
-PREFECT_VALUES = (
-    Path(__file__).resolve().parents[1] / "environments/evaluation/prefect.yaml"
-)
+PREFECT_VALUES = Path(__file__).resolve().parents[1] / "environments/evaluation/prefect.yaml"
 BOOTSTRAP = (
     "import json,sys; v=json.load(sys.stdin); n={'__name__':'pvc_probe'}; "
     "exec(v.pop('program'),n); n['main'](v)"
@@ -86,11 +84,7 @@ def pod(namespace, token, name, node, image, *, reader=False):
                         "allowPrivilegeEscalation": False,
                         "capabilities": {
                             "drop": ["ALL"],
-                            **(
-                                {}
-                                if reader
-                                else {"add": ["CHOWN", "DAC_OVERRIDE", "FOWNER"]}
-                            ),
+                            **({} if reader else {"add": ["CHOWN", "DAC_OVERRIDE", "FOWNER"]}),
                         },
                     },
                     "volumeMounts": [
@@ -144,14 +138,10 @@ def bound_volumes(kube, nk, namespace, storage_name, token, claims, policy):
             or ref.get("name") != kind
             or pv["spec"].get("persistentVolumeReclaimPolicy") != policy
             or pv["spec"].get("storageClassName") != storage_name
-            or pv["metadata"]
-            .get("annotations", {})
-            .get("pv.kubernetes.io/provisioned-by")
+            or pv["metadata"].get("annotations", {}).get("pv.kubernetes.io/provisioned-by")
             != "rancher.io/local-path"
         ):
-            raise ValueError(
-                "PVC must have a new PV with the selected retention policy"
-            )
+            raise ValueError("PVC must have a new PV with the selected retention policy")
         volumes[kind] = {
             "claim_uid": claim_uid,
             "pv": name,
@@ -164,16 +154,11 @@ def bound_volumes(kube, nk, namespace, storage_name, token, claims, policy):
 
 def remove_retained_helpers(kube, nk, namespace, token, uid):
     """Stop only this restore's helpers; never remove retained storage on failure."""
-    require_owner(
-        run(kube + ["get", "namespace", namespace, "-o", "json"]), namespace, token, uid
-    )
+    require_owner(run(kube + ["get", "namespace", namespace, "-o", "json"]), namespace, token, uid)
     pods = run(nk + ["get", "pods", "-o", "json"])["items"]
     for item in pods:
         name = item.get("metadata", {}).get("name")
-        if (
-            name not in {"restore", "verify"}
-            or item["metadata"].get("namespace") != namespace
-        ):
+        if name not in {"restore", "verify"} or item["metadata"].get("namespace") != namespace:
             raise ValueError("Unexpected workload in retained restore namespace")
         require_owner(item, name, token)
     for item in pods:
@@ -181,10 +166,7 @@ def remove_retained_helpers(kube, nk, namespace, token, uid):
         current = run(nk + ["get", "pod", name, "-o", "json"])
         require_owner(current, name, token, item["metadata"]["uid"])
         snapshot.storage.run(
-            [
-                str(p)
-                for p in nk + ["delete", "pod", name, "--wait=true", "--timeout=60s"]
-            ],
+            [str(p) for p in nk + ["delete", "pod", name, "--wait=true", "--timeout=60s"]],
             timeout=75,
         )
 
@@ -195,8 +177,7 @@ def cleanup_observation(kube, namespace, token, uid):
     command = kube + ["--request-timeout=8s"]
     try:
         current = run(
-            command
-            + ["get", "namespace", namespace, "--ignore-not-found", "-o", "json"],
+            command + ["get", "namespace", namespace, "--ignore-not-found", "-o", "json"],
             timeout=10,
         )
         result["namespacePresent"] = bool(current)
@@ -204,9 +185,7 @@ def cleanup_observation(kube, namespace, token, uid):
             return result
         require_owner(current, namespace, token, uid)
         result["ownershipVerified"] = True
-        result["namespaceTerminating"] = bool(
-            current["metadata"].get("deletionTimestamp")
-        )
+        result["namespaceTerminating"] = bool(current["metadata"].get("deletionTimestamp"))
         conditions = {
             "NamespaceDeletionDiscoveryFailure",
             "NamespaceDeletionGroupVersionParsingFailure",
@@ -225,9 +204,9 @@ def cleanup_observation(kube, namespace, token, uid):
         result["diagnosticErrors"].append("namespace_inspection_failed")
         return result
     try:
-        rows = run(
-            command + ["-n", namespace, "get", "pods,pvc", "-o", "json"], timeout=10
-        )["items"]
+        rows = run(command + ["-n", namespace, "get", "pods,pvc", "-o", "json"], timeout=10)[
+            "items"
+        ]
         result["remainingResources"] = {
             kind: {
                 "count": sum(row.get("kind") == kind for row in rows),
@@ -237,8 +216,7 @@ def cleanup_observation(kube, namespace, token, uid):
                     for row in rows
                 ),
                 "withFinalizers": sum(
-                    row.get("kind") == kind
-                    and bool(row.get("metadata", {}).get("finalizers"))
+                    row.get("kind") == kind and bool(row.get("metadata", {}).get("finalizers"))
                     for row in rows
                 ),
             }
@@ -270,8 +248,7 @@ def restored_pvcs(kube, node, stores, expected, *, image=None, retain=False):
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]", node):
         raise ValueError("An explicit kind node is required")
     if retain and run(
-        kube
-        + ["get", "namespace", MIGRATION_NAMESPACE, "--ignore-not-found", "-o", "json"]
+        kube + ["get", "namespace", MIGRATION_NAMESPACE, "--ignore-not-found", "-o", "json"]
     ):
         raise ValueError("Retained namespace already exists")
     # This first implementation targets the repository's single-node kind setup.
@@ -355,14 +332,11 @@ def restored_pvcs(kube, node, stores, expected, *, image=None, retain=False):
         snapshot.storage.run(
             [
                 str(p)
-                for p in nk
-                + ["wait", "--for=condition=Ready", "pod/restore", "--timeout=180s"]
+                for p in nk + ["wait", "--for=condition=Ready", "pod/restore", "--timeout=180s"]
             ],
             timeout=195,
         )
-        volumes = bound_volumes(
-            kube, nk, namespace, storage_name, token, claims, policy
-        )
+        volumes = bound_volumes(kube, nk, namespace, storage_name, token, claims, policy)
         pv_names = [row["pv"] for row in volumes.values()]
         proof = run(
             nk
@@ -394,26 +368,14 @@ def restored_pvcs(kube, node, stores, expected, *, image=None, retain=False):
                 archive.get("status") != "VERIFIED"
                 or archive.get("permissions_verified") is not True
                 or archive.get("tree_sha256")
-                != hashlib.sha256(
-                    json.dumps(entries, sort_keys=True).encode()
-                ).hexdigest()
+                != hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
                 or archive.get("matched_executions")
-                != len(
-                    snapshot.probe.prefect_runs(expected)
-                    if kind == "prefect"
-                    else expected
-                )
+                != len(snapshot.probe.prefect_runs(expected) if kind == "prefect" else expected)
                 or (kind == "prefect" and archive.get("sqlite_integrity") is not True)
             ):
-                raise ValueError(
-                    "Restored archive evidence differs from source inventory"
-                )
+                raise ValueError("Restored archive evidence differs from source inventory")
         snapshot.storage.run(
-            [
-                str(p)
-                for p in nk
-                + ["delete", "pod", "restore", "--wait=true", "--timeout=60s"]
-            ],
+            [str(p) for p in nk + ["delete", "pod", "restore", "--wait=true", "--timeout=60s"]],
             timeout=75,
         )
         run(
@@ -421,11 +383,7 @@ def restored_pvcs(kube, node, stores, expected, *, image=None, retain=False):
             value=pod(namespace, token, "verify", node, image, reader=True),
         )
         snapshot.storage.run(
-            [
-                str(p)
-                for p in nk
-                + ["wait", "--for=condition=Ready", "pod/verify", "--timeout=90s"]
-            ],
+            [str(p) for p in nk + ["wait", "--for=condition=Ready", "pod/verify", "--timeout=90s"]],
             timeout=105,
         )
         result = run(
@@ -469,11 +427,7 @@ def restored_pvcs(kube, node, stores, expected, *, image=None, retain=False):
         ):
             raise ValueError("Incomplete runtime PVC verification")
         snapshot.storage.run(
-            [
-                str(p)
-                for p in nk
-                + ["delete", "pod", "verify", "--wait=true", "--timeout=60s"]
-            ],
+            [str(p) for p in nk + ["delete", "pod", "verify", "--wait=true", "--timeout=60s"]],
             timeout=75,
         )
         if retain:
@@ -483,10 +437,7 @@ def restored_pvcs(kube, node, stores, expected, *, image=None, retain=False):
                 token,
                 class_uid,
             )
-            if (
-                bound_volumes(kube, nk, namespace, storage_name, token, claims, policy)
-                != volumes
-            ):
+            if bound_volumes(kube, nk, namespace, storage_name, token, claims, policy) != volumes:
                 raise ValueError("Restored volume identity changed before retention")
             result = {
                 **result,
@@ -530,16 +481,13 @@ def restored_pvcs(kube, node, stores, expected, *, image=None, retain=False):
                     snapshot.storage.run(
                         [
                             str(p)
-                            for p in kube
-                            + ["wait", "--for=delete", "pv/" + name, "--timeout=90s"]
+                            for p in kube + ["wait", "--for=delete", "pv/" + name, "--timeout=90s"]
                         ],
                         timeout=105,
                     )
                 if class_uid is not None:
                     cleanup_stage = "storage_class_ownership"
-                    current_class = run(
-                        kube + ["get", "storageclass", storage_name, "-o", "json"]
-                    )
+                    current_class = run(kube + ["get", "storageclass", storage_name, "-o", "json"])
                     require_owner(current_class, storage_name, token, class_uid)
                     cleanup_stage = "storage_class_delete"
                     snapshot.storage.run(
@@ -611,10 +559,7 @@ def inspect_retained_storage(kube, node, report):
         or report.get("namespace") != MIGRATION_NAMESPACE
         or report.get("node") != node
         or report.get("reclaim_policy") != "Retain"
-        or any(
-            report.get(key) is not True
-            for key in ("resources_retained", "helpers_removed")
-        )
+        or any(report.get(key) is not True for key in ("resources_retained", "helpers_removed"))
         or any(
             report.get(key) is not False
             for key in ("application_started", "services_changed", "production_cutover")
@@ -666,10 +611,7 @@ def inspect_retained_storage(kube, node, report):
         ):
             raise ValueError("Retained volume is being replaced or deleted")
         terms = (
-            volume["spec"]
-            .get("nodeAffinity", {})
-            .get("required", {})
-            .get("nodeSelectorTerms", [])
+            volume["spec"].get("nodeAffinity", {}).get("required", {}).get("nodeSelectorTerms", [])
         )
         # Only the repository's single-node local-path provisioner is supported.
         # Do not interpret arbitrary OR/NOT affinity expressions as equivalent.
@@ -746,7 +688,19 @@ def verify_archive(state, archive, key_file, *, retain=False):
     stores = {name: store["entries"] for name, store in payload["stores"].items()}
     # Caller-provided IDs cannot stand in for evidence from the restored Ops DB.
     with snapshot.database.restored_database(payload["database"]) as command:
-        expected = snapshot.completed_evidence(command, stores["results"])
+        if snapshot.files.results_inventory_empty(stores["results"]):
+            if not snapshot.check_database_artifacts(command):
+                raise ValueError("Empty result volume requires database artifacts")
+            snapshot.check_empty_results_proof(command)
+        expected = snapshot.completed_evidence(
+            command,
+            stores["results"],
+            allow_empty=snapshot.files.results_inventory_empty(stores["results"]),
+        )
+        if snapshot.files.results_inventory_empty(stores["results"]) and any(
+            row.get("result_store") != "database" for row in expected.values()
+        ):
+            raise ValueError("Empty result volume requires DB-linked completed evaluations")
     if retain:
         if fork_cluster.load_settings(state) != settings:
             raise ValueError("Destination settings changed before retained restore")

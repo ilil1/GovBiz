@@ -63,8 +63,9 @@ class BudgetClient:
         if usage is None:
             raise BudgetUnavailable("Model usage is unknown; further calls are blocked")
 
-    def record_usage_receipt(self, directory, sequence, model, max_output_tokens, status, body):
-        """Persist allowlisted, authenticated usage before attempting the settlement HTTP call."""
+    def record_usage_receipt(self, directory, sequence, model, max_output_tokens, status, body,
+                             *, operation_id=None, request_sha256=None):
+        """Persist authenticated usage; bind eligible answer text without storing it here."""
         usage = body.get("usage") if isinstance(body, dict) else None
         if (status != 200 or not isinstance(usage, dict)
                 or body.get("status") not in {"completed", "incomplete", "failed", "cancelled"}
@@ -82,6 +83,29 @@ class BudgetClient:
             "response_status": body["status"], "usage": usage,
             "observed_at": datetime.now(timezone.utc).isoformat(),
         }
+        if (body["status"] == "completed"
+                and isinstance(operation_id, str)
+                and re.fullmatch(r"answer:[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", operation_id)
+                and isinstance(request_sha256, str)
+                and re.fullmatch(r"[a-f0-9]{64}", request_sha256)):
+            outputs = body.get("output")
+            messages = [item for item in outputs if isinstance(item, dict) and item.get("type") == "message"] if isinstance(outputs, list) else []
+            if len(messages) == 1:
+                message = messages[0]
+                content = message.get("content")
+                if (message.get("role") == "assistant" and message.get("status") == "completed"
+                        and message.get("phase") in (None, "final_answer")
+                        and isinstance(content, list) and len(content) == 1
+                        and isinstance(content[0], dict) and content[0].get("type") == "output_text"
+                        and isinstance(content[0].get("text"), str)
+                        and len(content[0]["text"]) <= 20_000):
+                    try:
+                        output_sha256 = hashlib.sha256(content[0]["text"].encode("utf-8")).hexdigest()
+                    except UnicodeEncodeError:
+                        pass  # Preserve usage as v1; malformed text is not answer evidence.
+                    else:
+                        payload.update(version=3, operation_id=operation_id, request_sha256=request_sha256,
+                                       output_sha256=output_sha256)
         self._write_usage_receipt(directory, sequence, payload)
 
     def record_embedding_usage_receipt(self, directory, sequence, operation, provider_request_id, usage):
@@ -136,6 +160,9 @@ class BudgetClient:
             raise BudgetUnavailable("Usage receipt could not be preserved") from error
         finally:
             temporary.unlink(missing_ok=True)
+        artifacts = getattr(self, "artifacts", None)
+        if artifacts is not None:
+            artifacts.put(f"capture/usage-{sequence}.json", raw)
 
     def close(self):
         self.request("close")

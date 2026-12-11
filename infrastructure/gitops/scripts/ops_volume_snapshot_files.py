@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 from ops_volume_restore_probe import MAX_BYTES, MAX_ENTRIES, check_prefect, expected_runs, tree
 
 
-def validate(entries):
+def validate(entries, *, allow_empty=False):
     if not isinstance(entries, dict) or not entries or len(entries) > MAX_ENTRIES:
         raise ValueError("Invalid volume inventory")
     total = 0
@@ -49,28 +49,33 @@ def validate(entries):
         for parent in path.parents:
             if entries.get(str(parent), {}).get("kind") != "directory":
                 raise ValueError("Missing directory or file used as a directory")
-    if entries.get(".", {}).get("kind") != "directory" or not files:
+    if entries.get(".", {}).get("kind") != "directory" or (not files and not allow_empty):
         raise ValueError("Volume needs a root directory and at least one file")
     return entries
 
 
-def collect(root):
+def collect(root, *, allow_empty=False):
     before = tree(root)
     entries = {}
     for name, row in before.items():
         entries[name] = dict(row)
         if row["kind"] == "file":
             entries[name]["data"] = base64.b64encode((root / name).read_bytes()).decode()
-    validate(entries)
+    validate(entries, allow_empty=allow_empty)
     if tree(root) != before:
         raise ValueError("Source volume changed during collection")
     return entries
 
 
 def restore(root, entries, kind, expected=None):
-    validate(entries)
+    validate(entries, allow_empty=kind == "results")
+    if kind == "results" and results_inventory_empty(entries):
+        if expected is None or any(
+            row.get("result_store") != "database" for row in expected.values()
+        ):
+            raise ValueError("Empty result volume requires verified database evidence")
     if expected is not None:
-        expected_runs(expected)
+        expected_runs(expected, allow_empty=True)
     if kind not in {"results", "prefect"}:
         raise ValueError("Unsupported store")
     if root.is_symlink() or not root.is_dir() or any(root.iterdir()):
@@ -92,7 +97,7 @@ def restore(root, entries, kind, expected=None):
         # After chown the helper no longer owns a non-root file. Preserve mode/time
         # first so restoration works with CHOWN and DAC_OVERRIDE, without FOWNER.
         os.chown(target, row["uid"], row["gid"])
-    if collect(root) != entries:
+    if collect(root, allow_empty=kind == "results") != entries:
         raise ValueError("Restored volume differs from the archive")
     result = {
         "status": "VERIFIED",
@@ -107,16 +112,50 @@ def restore(root, entries, kind, expected=None):
         result.update(check_prefect(root, expected or {}))
     elif expected is not None:
         for request, evidence in expected.items():
-            report = entries.get(request + "/evaluation/report.html", {})
-            if report.get("sha256") != evidence["report_sha256"]:
-                raise ValueError("Restored completed report differs from the DB-linked artifact")
+            store = evidence.get("result_store", "filesystem-html")
+            if store == "database":
+                continue  # DB bytes were checked in the separately restored MySQL.
+            names = (
+                (("manifest.json", "manifest_sha256"), ("comparison.json", "comparison_sha256"))
+                if store == "filesystem-json"
+                else (("report.html", "report_sha256"),)
+            )
+            for name, digest_key in names:
+                report = entries.get(request + "/evaluation/" + name, {})
+                if report.get("sha256") != evidence[digest_key]:
+                    raise ValueError(
+                        "Restored completed report differs from the DB-linked artifact"
+                    )
         result["matched_executions"] = len(expected)
     return result
 
 
+def results_inventory_empty(entries):
+    """A retained lock is not evidence that prior result bytes still exist."""
+    import re
+    from uuid import UUID
+
+    def is_lock(name, row):
+        match = re.fullmatch(r"\.journal/\.locks/([0-9a-f-]{36})\.lock", name)
+        if not match or row.get("size") != 0:
+            return False
+        try:
+            return str(UUID(match.group(1))) == match.group(1)
+        except ValueError:
+            return False
+
+    return not any(
+        row["kind"] == "file" and not is_lock(name, row) for name, row in entries.items()
+    )
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "collect":
-        print(json.dumps(collect(Path("/source")), sort_keys=True))
+        print(
+            json.dumps(
+                collect(Path("/source"), allow_empty=sys.argv[2] == "results"), sort_keys=True
+            )
+        )
     elif sys.argv[1] == "restore":
         value = json.load(sys.stdin)
         print(

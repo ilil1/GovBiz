@@ -1181,10 +1181,10 @@ React `/ops/schedules`의 **정기 평가 계획**에서 기존 Core 관리자 �
 실행을 복구합니다. Core 관리자 인증·CSRF가 필요하며 접수 불확실 시 같은 UUID로 재확인합니다.
 진행 중이거나 정상 완료한 실행, 불완전한 응답, 누락·변조된 입력은 거절합니다.
 
-- 새 `EvaluationRun`의 `execution_mode`는 `recovery`, `source_run`은 원본입니다. 원본 상태와 파일을
-  덮어쓰지 않으며 복구 시도마다 별도 UUID와 Prefect 실행·결과 폴더를 사용합니다.
+- 새 `EvaluationRun`의 `execution_mode`는 `recovery`, `source_run`은 원본입니다. 원본 상태와 결과를
+  덮어쓰지 않으며 복구 시도마다 별도 UUID와 Prefect 실행·DB 결과를 사용합니다.
 - 접수 시 `recovery_config`에 원본 요청·후보 응답·비교 기준·fixture의 SHA-256을 고정합니다.
-  실행기는 다시 검증한 바이트를 자기 폴더에 복사한 뒤 기존 평가 함수를 호출합니다.
+  실행기는 다시 검증한 바이트를 자기 실행 결과에 저장한 뒤 기존 평가 함수를 호출합니다.
 - 복구는 응답 생성 함수로 진입하지 않으며 `model_api_calls=0`은 **이 복구의 추가 호출 수**입니다.
   원본 유료 실행의 호출 횟수는 원본 이력·캡처에 보존합니다. 유료 실행을 꺼도 복구할 수 있습니다.
 - 원본 행의 DB 잠금으로 같은 원본에 진행 중인 복구를 하나만 허용합니다. 전송은 transaction 밖에서
@@ -1207,9 +1207,9 @@ fixture·캡처·비교 기준의 해시 및 전체 호출 응답을 확인합�
 
 Migration `0005_evaluationrun_recovery`는 원본 FK와 복구 명세를 추가합니다. 기존 행은 null/빈 명세로
 유지합니다. Ops와 평가 실행기를 함께 갱신해 Prefect deployment에 `recovery_config` 인자를 반영해야 합니다.
-Django는 공통 입력 검증 코드만 사용하고 pandas·Pandera·Evidently SDK는 실행기에만 유지합니다.
+Django는 공통 입력 검증 코드를 사용하고 pandas·Pandera는 실행기에서 결과 검증에 사용합니다.
 
-호출 흐름: `React 복구 요청 → Django 입력/접수 검증 → Prefect → 입력 스냅샷 → pandas/Pandera → Evidently·Langfuse`.
+호출 흐름: `React 복구 요청 → Django 입력/접수 검증 → Prefect → 저장된 입력 검증 → 결과 계산·Langfuse → Ops DB`.
 
 ## 빠른 시작 — Docker
 
@@ -1456,7 +1456,7 @@ scripts/check-image.py   배포 이미지 기본 명령·격리·상태 확인 �
 - `PREFECT_UI_URL`, `LANGFUSE_PROJECT_URL`: Prefect 상세·Langfuse 점수 등 원본 도구의 브라우저 링크
 - `LANGFUSE_BASE_URL`: Django에서 접근하는 Langfuse HTTP(S) origin. Compose는 `http://langfuse-web:3000`, Kubernetes는 내부 Service 주소
 - `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`: 조회 대상 프로젝트의 API 키. Ops 서버 Secret에만 주입하며 브라우저에 전달하지 않음
-- `LLMOPS_RESULTS_DIR`: 실행기 결과를 읽는 디렉터리; 기본 저장소 `work/llmops-ops`
+- `LLMOPS_RESULTS_DIR`: 기존 실행 파일의 이관 원본과 실행기 임시 복구 기록 경로; 기본값 `work/llmops-ops`. 신규 평가 결과는 Ops DB에 저장
 - `DJANGO_COOKIE_SECURE`: 기본값은 `not DJANGO_DEBUG`. 로컬 HTTP 개발에서만 `false`
 
 컨테이너 간 연결 주소와 브라우저 링크 주소는 다릅니다. 전용 Compose는 API에 `prefect:4200`,
@@ -1558,3 +1558,29 @@ HTTP 모드에서도 유지하며 인증된 원격 저장소 상태를 검사한
 관리자 API·브라우저에는 기존 보정 요약만 제공한다.
 HTTP 보정을 사용하려면 artifact 서버와 Ops 소비자를 함께 갱신한다. 서버를 먼저 갱신해도
 기존 결과 API는 유지되며, 구형 서버의 404는 정상 보정으로 처리하지 않는다.
+
+
+### 공유 검토 이력 초기화
+
+새 로컬 환경의 공유 검토 이력은 검증된 JSON 결과와 과거 HTML의 검증 해시만 DB에 기록합니다.
+과거 HTML 원문은 저장하거나 생성하지 않습니다. 기존 환경의 기록은 건드리지 않습니다.
+
+### 기존 평가 결과 DB 이관
+
+기존 결과 디렉터리를 읽기 전용으로 제공하고 `python manage.py migrate_evaluation_artifacts --source-dir /기존/결과/경로`로 먼저 미리보기와 충돌 여부를 확인합니다. `--apply`는 신규 접수가 중지되고 진행 중인 평가와 대기 정기 접수가 없을 때 원본을 유지한 채 DB에 복사합니다. 연결되지 않은 결과와 사용량 영수증도 보존하며 동일 원본 재실행은 안전합니다. 원본 HTML은 manifest와 해시가 맞는 경우에만 검증 기록을 저장합니다. 이 명령은 원본을 삭제하지 않습니다. 이관 결과를 검증하기 전에는 기존 파일을 제거하지 마세요.
+
+이관 결과의 `migration_proof_complete`가 `true`인 경우에만 알려진 기존 비 HTML 파일 전체가 DB와 일치했다는 증명을 기록합니다. 알 수 없는 루트 파일, 미확인 journal, 필수 파일 누락이나 검증되지 않은 완료 HTML이 있으면 증명은 완료되지 않습니다. 완료 증명이 기록된 후에는 원본 파일이 정리됐을 수 있으므로 이관 재적용을 차단하고 기존 증명을 보존합니다. 상태는 미리보기로 확인합니다. 빈 결과 볼륨의 백업·복원은 이 증명과 실행별 journal 동기화 완료, 완료 이력의 DB 연결이 모두 확인된 경우에만 허용합니다.
+
+
+### 보관된 답변의 AI 판정 재개
+
+답변 생성은 끝났지만 판정 시작 전에 실패한 실행은 상세 화면에서 기존 답변을 사용해
+근거 충실도와 질문 관련성 판정을 다시 접수할 수 있습니다. 원본이 실패 또는 중단 상태이고,
+모든 답변의 v3 서명 증거와 입력·출력 해시가 일치해야 합니다. v1/v2 사용량 영수증은
+기존 보정에 계속 사용할 수 있지만 답변 내용의 서명 증거로 취급하지 않습니다.
+
+원본 예산 예약이 열려 있으면 먼저 Prefect 종료 확인 후 `cleanup_evaluation_budget`로
+정리하고, 사용량 미확인 호출이 있으면 기존 사용량 보정 절차를 완료해야 합니다. 새로운
+접수는 답변 생성 없이 두 판정에 필요한 최대 5회 × 사례 수를 예산에서 다시 확보하며,
+접수 전 표시한 조건과 고정 입력의 해시가 바뀌면 거절합니다. 원본마다 유료 판정 재개는
+한 번만 접수하며, 이미 판정 호출이 시작된 원본이나 일부 답변만 있는 원본은 자동 재호출하지 않습니다.

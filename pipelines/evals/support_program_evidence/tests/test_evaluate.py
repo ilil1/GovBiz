@@ -435,7 +435,7 @@ def test_live_rejects_too_small_call_budget_before_client_creation(loaded, tmp_p
     assert not (tmp_path / "new").exists()
 
 
-@pytest.mark.parametrize("failure", ["authorize", "settle", "unknown", "timeout", "none", "duplicate-case"])
+@pytest.mark.parametrize("failure", ["authorize", "settle", "unknown", "timeout", "none", "duplicate-case", "artifact"])
 def test_ops_budget_precedes_http_and_uncertain_usage_blocks_next_case(loaded, tmp_path, monkeypatch, failure):
     from support_program_evidence.integrations.budget_client import BudgetClient, BudgetUnavailable
     monkeypatch.setenv("OPENAI_API_KEY", "offline-no-real-call")
@@ -443,6 +443,15 @@ def test_ops_budget_precedes_http_and_uncertain_usage_blocks_next_case(loaded, t
     monkeypatch.setenv("LLMOPS_BUDGET_TOKEN", "offline-test-budget-token-32-characters")
     monkeypatch.setenv("LLMOPS_OPS_API_URL", "http://127.0.0.1:18001")
     budget = BudgetClient(str(uuid4()), str(uuid4()), "a" * 64)
+    if failure == "artifact":
+        from support_program_evidence.integrations.artifact_client import ArtifactUnavailable
+
+        class FailingReceiptStore:
+            def put(self, name, raw):
+                if name.startswith("capture/usage-"):
+                    raise ArtifactUnavailable("offline")
+
+        budget.artifacts = FailingReceiptStore()
     events = []
     budget_fields = []
     def budget_request(action, **fields):
@@ -477,11 +486,34 @@ def test_ops_budget_precedes_http_and_uncertain_usage_blocks_next_case(loaded, t
             super().__init__(transport=httpx2.MockTransport(handler), **kwargs)
     monkeypatch.setattr(httpx2, "AsyncClient", MockClient)
     prepared = [loaded[1][0]] * 2 if failure == "duplicate-case" else loaded[1][:2]
-    capture = asyncio.run(evaluate.execute(prepared, loaded[2], tmp_path / "budget", budget=budget))
+    if failure in {"settle", "unknown", "artifact"}:
+        if failure == "artifact":
+            from support_program_evidence.integrations.artifact_client import ArtifactUnavailable
+            error = ArtifactUnavailable
+        else:
+            error = BudgetUnavailable
+        with pytest.raises(error):
+            asyncio.run(evaluate.execute(prepared, loaded[2], tmp_path / "budget", budget=budget))
+        capture = json.loads((tmp_path / "budget/capture.json").read_text(encoding="utf-8"))
+        assert capture["cases"][0]["outcome"] == "success"
+        assert capture["cases"][0]["response"]["answer"] == "검증용 응답"
+        if failure == "artifact":
+            assert (tmp_path / "budget/usage-0.json").is_file()
+    else:
+        capture = asyncio.run(evaluate.execute(prepared, loaded[2], tmp_path / "budget", budget=budget))
     assert len(attempts) == (0 if failure == "authorize" else 2 if failure == "none" else 1)
     assert capture["completed"] is (failure == "none")
     assert events[0] == "authorize"
     if failure == "none":
+        from hashlib import sha256
+        for index, record in enumerate(capture["cases"]):
+            evidence = json.loads((tmp_path / f"budget/usage-{index}.json").read_bytes())["payload"]
+            observation = capture["apiResponses"][record["apiResponseIndexes"][0]]
+            assert evidence["version"] == 3
+            assert evidence["operation_id"] == f"answer:{record['caseId']}"
+            assert evidence["request_sha256"] == record["requestSha256"]
+            assert evidence["response_id"] == observation["responseId"]
+            assert evidence["output_sha256"] == sha256(observation["outputTexts"][0].encode()).hexdigest()
         assert events == ["authorize", "http", "settle"] * 2
         assert [fields["operation_id"] for action, fields in budget_fields if action == "authorize"] == [
             f"answer:{case['id']}" for case, _ in loaded[1][:2]

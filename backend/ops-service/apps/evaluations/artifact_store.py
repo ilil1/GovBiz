@@ -1,13 +1,13 @@
 """Ops의 로컬 또는 내부 HTTP 저장소 읽기. 원격 장애 시 로컬 사본으로 대체하지 않는다."""
 
-import json
-import os
+import hashlib
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from django.conf import settings
+from django.db import DatabaseError
 
 from .artifact_files import (
     EVIDENCE_FILES,
@@ -22,6 +22,34 @@ from .artifact_files import (
 
 class ResultsUnavailable(Exception):
     pass
+
+
+def read_db_artifact(run_id, name, *, max_bytes=MAX_FILE_BYTES):
+    """Return verified original bytes; None alone means a legacy row is absent."""
+    from .models import EvaluationArtifact
+
+    try:
+        artifact = EvaluationArtifact.objects.filter(run_id=run_id, name=name).first()
+    except DatabaseError as exc:
+        raise ResultsUnavailable from exc
+    if artifact is None:
+        return None
+    raw = bytes(artifact.content)
+    if len(raw) > max_bytes or len(raw) != artifact.byte_size:
+        raise ResultsUnavailable
+    if hashlib.sha256(raw).hexdigest() != artifact.sha256:
+        raise ResultsUnavailable
+    return raw
+
+
+def legacy_fallback_allowed(run_id):
+    """A DB-owned run must never silently read a coincidentally stale file."""
+    from .models import EvaluationArtifactWriter
+
+    try:
+        return not EvaluationArtifactWriter.objects.filter(run_id=run_id).exists()
+    except DatabaseError as exc:
+        raise ResultsUnavailable from exc
 
 
 class NoArtifactRedirect(HTTPRedirectHandler):
@@ -69,10 +97,15 @@ def remote_read(path, *, max_bytes=MAX_FILE_BYTES):
 
 def read_artifact(run_id, name):
     try:
-        name = result_name(run_id, name)
+        qualified_name = result_name(run_id, name)
+        raw = read_db_artifact(run_id, name)
+        if raw is not None:
+            return raw
+        if not legacy_fallback_allowed(run_id):
+            raise ResultsUnavailable
         if settings.LLMOPS_ARTIFACT_URL:
-            return remote_read("/v1/results/" + name)
-        return read_file(settings.LLMOPS_RESULTS_DIR, name)
+            return remote_read("/v1/results/" + qualified_name)
+        return read_file(settings.LLMOPS_RESULTS_DIR, qualified_name)
     except (OSError, ValueError) as exc:
         raise ResultsUnavailable from exc
 
@@ -80,6 +113,11 @@ def read_artifact(run_id, name):
 def read_usage_receipt(run_id, sequence):
     try:
         name = receipt_name(run_id, sequence)
+        raw = read_db_artifact(run_id, name.split("/", 1)[1], max_bytes=MAX_RECEIPT_BYTES)
+        if raw is not None:
+            return raw
+        if not legacy_fallback_allowed(run_id):
+            raise ResultsUnavailable
         if settings.LLMOPS_ARTIFACT_URL:
             return remote_read(
                 f"/v1/usage-receipts/{run_id}/{sequence}", max_bytes=MAX_RECEIPT_BYTES
@@ -106,11 +144,9 @@ def read_evidence(name):
 
 def check_results():
     try:
-        if settings.LLMOPS_ARTIFACT_URL:
-            value = json.loads(remote_read("/v1/status"))
-            return value == {"schema_version": 1, "results_readable": True}
-        with os.scandir(settings.LLMOPS_RESULTS_DIR) as entries:
-            next(entries, None)
+        from .models import EvaluationArtifact
+
+        EvaluationArtifact.objects.exists()
         return True
-    except (OSError, ValueError, ResultsUnavailable):
+    except DatabaseError:
         return False

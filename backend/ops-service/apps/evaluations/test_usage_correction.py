@@ -97,6 +97,57 @@ class UsageReceiptTests(SimpleTestCase):
         self.assertNotIn(TOKEN, raw)
         self.assertNotIn("outputTexts", raw)
 
+    def test_v3_answer_receipt_verifies_its_bound_fields_and_rejects_modified_proof(self):
+        output = '{"answer":"민감한 답변"}'
+        self.runner.record_usage_receipt(
+            self.folder,
+            1,
+            "test-only",
+            2000,
+            200,
+            {
+                "id": "resp_bound",
+                "status": "completed",
+                "usage": USAGE,
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": output}],
+                    }
+                ],
+            },
+            operation_id="answer:case1",
+            request_sha256="b" * 64,
+        )
+        raw = (self.folder / "usage-1.json").read_bytes()
+        with patch("apps.evaluations.usage_correction.read_usage_receipt", return_value=raw):
+            _, _, value, _ = read_receipt(self.run_id, 1)
+        self.assertEqual(value["version"], 3)
+        self.assertEqual(value["operation_id"], "answer:case1")
+        self.assertEqual(value["request_sha256"], "b" * 64)
+        self.assertEqual(value["output_sha256"], hashlib.sha256(output.encode()).hexdigest())
+        self.assertNotIn(output.encode(), raw)
+        for key, bad in (
+            ("operation_id", "faithfulness:case1:truths"),
+            ("request_sha256", "invalid"),
+            ("output_sha256", "invalid"),
+            ("response_status", "incomplete"),
+        ):
+            payload = {**value, key: bad}
+            canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+            signature = hmac.new(
+                TOKEN.encode(), b"govbiz-budget-usage-v3\n" + canonical, hashlib.sha256
+            ).hexdigest()
+            altered = json.dumps({"payload": payload, "signature": signature}).encode()
+            with (
+                self.subTest(key=key),
+                patch("apps.evaluations.usage_correction.read_usage_receipt", return_value=altered),
+            ):
+                with self.assertRaises(CorrectionUnavailable):
+                    read_receipt(self.run_id, 1)
+
     def test_modified_signature_oversized_duplicate_or_invalid_receipts_are_rejected(self):
         original = json.loads(self.raw)
         invalid = [b"{}", b"x" * 8193, b"null", b"[]", b"\xff"]

@@ -17,9 +17,7 @@ import ops_volume_restore_probe as probe
 REQUEST = "11111111-1111-4111-8111-111111111111"
 FLOW = "22222222-2222-4222-8222-222222222222"
 RAW = "한글 복원 🧪\n<html>report</html>".encode()
-EXPECTED = {
-    REQUEST: {"flow_id": FLOW, "report_sha256": hashlib.sha256(RAW).hexdigest()}
-}
+EXPECTED = {REQUEST: {"flow_id": FLOW, "report_sha256": hashlib.sha256(RAW).hexdigest()}}
 
 
 class VolumeTests(unittest.TestCase):
@@ -79,9 +77,7 @@ class VolumeTests(unittest.TestCase):
 
     def test_archive_restores_all_bytes_permissions_ownership_and_timestamps(self):
         self.report_file()
-        (self.source / "입력.json").write_text(
-            '{"내용": [null, "한글"]}', encoding="utf-8"
-        )
+        (self.source / "입력.json").write_text('{"내용": [null, "한글"]}', encoding="utf-8")
         before = probe.tree(self.source)
         result = self.verify("results")
         self.assertEqual(result["matched_reports"], 1)
@@ -90,6 +86,43 @@ class VolumeTests(unittest.TestCase):
         self.assertEqual(probe.tree(self.target), before)
         self.assertEqual(result["file_count"], 2)
         self.assertNotIn("입력.json", json.dumps(result))
+
+    def test_json_results_are_verified_and_database_results_need_no_html(self):
+        result_dir = self.source / REQUEST / "evaluation"
+        result_dir.mkdir(parents=True)
+        manifest, comparison = b'{"status":"completed"}', b'{"current":{"completed":true}}'
+        (result_dir / "manifest.json").write_bytes(manifest)
+        (result_dir / "comparison.json").write_bytes(comparison)
+        evidence = {
+            REQUEST: {
+                "flow_id": FLOW,
+                "result_store": "filesystem-json",
+                "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+                "comparison_sha256": hashlib.sha256(comparison).hexdigest(),
+            }
+        }
+        result = probe.verify(self.source, self.target, "results", evidence)
+        self.assertEqual(result["matched_reports"], 1)
+        with tempfile.TemporaryDirectory() as target:
+            bad = {REQUEST: evidence[REQUEST] | {"comparison_sha256": "0" * 64}}
+            with self.assertRaisesRegex(ValueError, "digest"):
+                probe.verify(self.source, Path(target), "results", bad)
+        with tempfile.TemporaryDirectory() as target:
+            database = {REQUEST: evidence[REQUEST] | {"result_store": "database"}}
+            result = probe.verify(self.source, Path(target), "results", database)
+            self.assertEqual(result["matched_reports"], 0)
+
+    def test_empty_result_volume_without_db_import_proof_stays_rejected(self):
+        evidence = {
+            REQUEST: {
+                "flow_id": FLOW,
+                "result_store": "database",
+                "manifest_sha256": "a" * 64,
+                "comparison_sha256": "b" * 64,
+            }
+        }
+        with self.assertRaisesRegex(ValueError, "no files"):
+            probe.verify(self.source, self.target, "results", evidence)
 
     def test_existing_target_never_overwritten(self):
         self.report_file()
@@ -179,9 +212,7 @@ class VolumeTests(unittest.TestCase):
             {"seed_id": "x", "seed_sha256": "wrong", "artifacts_verified": 6},
         ):
             with self.subTest(proof=proof), self.assertRaises(ValueError):
-                probe.prefect_runs(
-                    {REQUEST: EXPECTED[REQUEST] | {"shared_review_copy": proof}}
-                )
+                probe.prefect_runs({REQUEST: EXPECTED[REQUEST] | {"shared_review_copy": proof}})
 
     def test_corrupt_or_missing_sqlite_database_fails(self):
         (self.source / "prefect.db").write_bytes(b"corrupt")
@@ -265,9 +296,7 @@ class VolumeTests(unittest.TestCase):
         server.wait.return_value = 0
         with (
             patch.object(probe.subprocess, "Popen", return_value=server) as start,
-            patch.object(
-                probe, "prefect_json", side_effect=self.api_responses()
-            ) as http,
+            patch.object(probe, "prefect_json", side_effect=self.api_responses()) as http,
             patch.dict(
                 os.environ,
                 {
@@ -291,14 +320,10 @@ class VolumeTests(unittest.TestCase):
         self.assertNotIn("PREFECT_API_URL", env)
         self.assertNotIn("OPENAI_API_KEY", env)
         self.assertTrue(
-            env["PREFECT_SERVER_DATABASE_CONNECTION_URL"].endswith(
-                str(self.source / "prefect.db")
-            )
+            env["PREFECT_SERVER_DATABASE_CONNECTION_URL"].endswith(str(self.source / "prefect.db"))
         )
         self.assertEqual(http.call_args_list[1].args, ("/flow_runs/" + FLOW,))
-        self.assertEqual(
-            http.call_args_list[3].args, ("/flow_run_states/?flow_run_id=" + FLOW,)
-        )
+        self.assertEqual(http.call_args_list[3].args, ("/flow_run_states/?flow_run_id=" + FLOW,))
         server.terminate.assert_called_once_with()
         server.kill.assert_not_called()
         self.assertEqual(probe.sqlite_digest(self.source), before)
@@ -334,15 +359,11 @@ class VolumeTests(unittest.TestCase):
     def test_api_startup_exit_and_timeout_are_failures(self):
         self.database().close()
         for exited in (True, False):
-            server = Mock(
-                poll=Mock(return_value=1 if exited else None), wait=Mock(return_value=0)
-            )
+            server = Mock(poll=Mock(return_value=1 if exited else None), wait=Mock(return_value=0))
             with (
                 self.subTest(exited=exited),
                 patch.object(probe.subprocess, "Popen", return_value=server),
-                patch.object(
-                    probe, "prefect_json", side_effect=URLError("unavailable")
-                ),
+                patch.object(probe, "prefect_json", side_effect=URLError("unavailable")),
                 patch.object(probe.time, "monotonic", side_effect=[0, 91]),
                 self.assertRaisesRegex(ValueError, "exited|timed out"),
             ):
@@ -381,9 +402,7 @@ class VolumeTests(unittest.TestCase):
 
         def stop(**kwargs):
             with sqlite3.connect(self.source / "prefect.db") as db:
-                db.execute(
-                    "UPDATE alembic_version SET version_num='unexpected-migration'"
-                )
+                db.execute("UPDATE alembic_version SET version_num='unexpected-migration'")
             return 0
 
         server = Mock(poll=Mock(return_value=None), wait=Mock(side_effect=stop))

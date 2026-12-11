@@ -83,7 +83,8 @@ def test_reviewed_baseline_is_snapshotted_for_free_replay(monkeypatch, tmp_path,
     assert (tmp_path / request_id / "reference-capture.json").read_bytes() == raw
     assert result["status"] == "completed" and result["model_api_calls"] == 0
     assert result["reference_capture_sha256"] == config["capture_sha256"]
-    assert (tmp_path / request_id / "evaluation/report.html").is_file()
+    assert (tmp_path / request_id / "evaluation/comparison.json").is_file()
+    assert not (tmp_path / request_id / "evaluation/report.html").exists()
     marker = json.loads((tmp_path / request_id / "request.json").read_text())
     assert marker["reference_config"] == config
 
@@ -385,7 +386,8 @@ def test_live_response_to_report_pipeline_uses_only_stub_transport(monkeypatch, 
     assert comparison["reference_execution"]["model"] == "gpt-5.6-luna"
     tokens = next(metric for metric in comparison["metrics"] if metric["key"] == "meanInputTokens")
     assert tokens == {"key": "meanInputTokens", "reference": None, "candidate": 120.0, "delta": None}
-    assert (tmp_path / request_id / "evaluation/report.html").is_file()
+    assert (tmp_path / request_id / "evaluation/comparison.json").is_file()
+    assert not (tmp_path / request_id / "evaluation/report.html").exists()
 
 
 @pytest.mark.anyio

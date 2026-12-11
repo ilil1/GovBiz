@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -191,6 +192,13 @@ def main():
     capture = str(ROOT / "pipelines/evals/support_program_evidence/datasets/runs/target-coverage-20260907-v1/capture.json")
     first = evaluate_capture(fixture, capture, capture, str(output / "first"))
     second = evaluate_capture(fixture, capture, capture, str(output / "replay"))
+    for name, run in [("first", first), ("replay", second)]:
+        raw = (output / name / "comparison.json").read_bytes()
+        comparison = json.loads(raw)
+        assert run["report_format"] == "comparison-json-v1" and run["report"] == "comparison.json"
+        assert sha256(raw).hexdigest() == run["artifact_sha256"]["comparison.json"]
+        assert comparison["evaluation_run_id"] == run["evaluation_run_id"]
+        assert not (output / name / "report.html").exists()
     assert first["evaluation_run_id"] == second["evaluation_run_id"]
     assert first["score_ids"] == second["score_ids"]
     bad = output / "invalid-capture.json"
@@ -210,7 +218,7 @@ def main():
     summary = {"python_version": sys.version.split()[0],
                "trace_checks": traces, "evaluation_run_id": first["evaluation_run_id"],
                "score_count": len(first["score_ids"]), "prefect_states": ["COMPLETED", "COMPLETED", "FAILED"],
-               "model_api_calls": 0, "report": "first/report.html"}
+               "model_api_calls": 0, "report": "first/comparison.json"}
     write_json(output / "verification.json", summary)
     print(json.dumps(summary, indent=2))
 

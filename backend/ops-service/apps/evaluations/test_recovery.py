@@ -230,7 +230,7 @@ class RecoveryTests(RecoveryFixture, TestCase):
         self.assertEqual(data["status"], "COMPLETED")
         self.assertEqual(data["model_api_calls"], 0)
         self.assertIn("/scores?", data["langfuse_url"])
-        self.assertEqual(self.client.get(url + "/report").status_code, 200)
+        self.assertEqual(self.client.get(url + "/report").status_code, 410)
         self.assertEqual(
             self.client.post(
                 url + "/recover", {"request_id": str(uuid4())}, format="json"
@@ -245,7 +245,7 @@ class RecoveryTests(RecoveryFixture, TestCase):
         (folder / "evaluation/report.html").write_bytes(report)
         self.assertEqual(self.client.get(url).json()["status"], "COMPLETED")
         (folder / "reference-capture.json").write_bytes(raw + b" ")
-        self.assertEqual(self.client.get(url + "/report").status_code, 404)
+        self.assertEqual(self.client.get(url + "/report").status_code, 410)
         self.assertIsNone(self.client.get(url + "/review").json()["material"])
 
     def test_dispatch_loss_retry_keeps_source_and_same_request_without_paid_consent(self):

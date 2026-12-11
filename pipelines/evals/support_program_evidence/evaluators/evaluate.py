@@ -9,6 +9,7 @@ import json
 from math import isfinite
 import os
 from pathlib import Path
+import re
 import sys
 from time import perf_counter
 
@@ -357,13 +358,27 @@ async def execute(prepared: list, fixture_hash: str, output_dir: Path, *,
     }
 
     active_operation_id = None
+    active_request = None
+    active_request_sha256 = None
     authorized_operations = set()
     counting_input = False
+    pending_storage_error = None
 
-    def save_capture() -> None:
+    def save_capture(*, publish=True) -> None:
         temporary = output_dir / "capture.partial.json"
         temporary.write_text(json.dumps(capture, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        with temporary.open("rb") as stream:
+            os.fsync(stream.fileno())
         temporary.replace(output_dir / "capture.json")
+        if os.name == "posix":
+            descriptor = os.open(output_dir, os.O_RDONLY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+        artifacts = getattr(budget, "artifacts", None)
+        if publish and artifacts is not None:
+            artifacts.put("capture/capture.json", (output_dir / "capture.json").read_bytes())
 
     async def record_attempt(request: httpx2.Request) -> None:
         nonlocal counting_input
@@ -380,6 +395,18 @@ async def execute(prepared: list, fixture_hash: str, output_dir: Path, *,
             and messages[1].get("role") == "user",
             "model instructions differ from approved prompt",
         )
+        require(active_request is not None and isinstance(messages[1].get("content"), str),
+                "model request is not bound to a case")
+        try:
+            sent_payload = json.loads(messages[1]["content"])
+        except (TypeError, ValueError) as error:
+            raise ValueError("model request payload is invalid") from error
+        expected_payload = {
+            "question": active_request.question,
+            "chunks": [{"index": index, **chunk.model_dump(by_alias=True, exclude={"id"})}
+                       for index, chunk in enumerate(active_request.chunks)],
+        }
+        require(sent_payload == expected_payload, "model request differs from approved case")
         require(str(request.url) == "https://api.openai.com/v1/responses"
                 and body.get("model") == model and body.get("max_output_tokens") == 2000
                 and body.get("store") is False and not body.get("tools")
@@ -416,6 +443,7 @@ async def execute(prepared: list, fixture_hash: str, output_dir: Path, *,
         save_capture()
 
     async def record_usage(response: httpx2.Response) -> None:
+        nonlocal pending_storage_error
         if str(response.request.url) == "https://api.openai.com/v1/responses/input_tokens":
             return
         await response.aread()
@@ -424,13 +452,25 @@ async def execute(prepared: list, fixture_hash: str, output_dir: Path, *,
         except ValueError:
             body = {}
         observation = response_record(response.status_code, body)
+        response_id = body.get("id") if isinstance(body, dict) else None
+        if isinstance(response_id, str) and re.fullmatch(r"resp_[A-Za-z0-9_-]{1,180}", response_id):
+            observation["responseId"] = response_id
         capture["apiResponses"].append(observation)
         if budget is not None:
             sequence, operation_id = response.request.extensions["llmops_budget"]
-            save_capture()
-            budget.record_usage_receipt(output_dir, sequence,
-                                        model, 2000, response.status_code, body)
-            await budget.settle(sequence, observation["usage"], operation_id=operation_id)
+            save_capture(publish=False)
+            from support_program_evidence.integrations.artifact_client import ArtifactUnavailable
+            from support_program_evidence.integrations.budget_client import BudgetUnavailable
+            try:
+                budget.record_usage_receipt(output_dir, sequence,
+                                            model, 2000, response.status_code, body,
+                                            operation_id=operation_id, request_sha256=active_request_sha256)
+                save_capture()
+                await budget.settle(sequence, observation["usage"], operation_id=operation_id)
+            except (ArtifactUnavailable, BudgetUnavailable) as error:
+                # Parse and durably preserve the already received answer first.
+                # Stop before any further paid model call; never mask the failure.
+                pending_storage_error = error
 
     client = AsyncOpenAI(
         api_key=key, base_url="https://api.openai.com/v1", max_retries=0,
@@ -450,7 +490,9 @@ async def execute(prepared: list, fixture_hash: str, output_dir: Path, *,
     try:
         for case, request in prepared:
             active_operation_id = f"answer:{case['id']}"
+            active_request = request
             record = {"caseId": case["id"], "requestSha256": request_digest(request)}
+            active_request_sha256 = record["requestSha256"]
             response_offset = len(capture["apiResponses"])
             started = perf_counter()
             try:
@@ -471,6 +513,12 @@ async def execute(prepared: list, fixture_hash: str, output_dir: Path, *,
             record["elapsedMs"] = round((perf_counter() - started) * 1000, 3)
             record["apiResponseIndexes"] = list(range(response_offset, len(capture["apiResponses"])))
             capture["cases"].append(record)
+            capture["completed"] = len(capture["cases"]) == len(prepared) and all(
+                item["outcome"] == "success" for item in capture["cases"]
+            )
+            if pending_storage_error is not None:
+                save_capture(publish=False)
+                raise pending_storage_error
             save_capture()
             if record["outcome"] == "error":
                 break
