@@ -78,7 +78,11 @@ def required_capacity(request):
     )
     if digest(spec) != request["execution_profile"]:
         raise ScheduleBlocked("EXECUTION_PROFILE_CHANGED")
-    plan = operation_plan(SimpleNamespace(execution_spec=spec, live_config=request["live_config"]))
+    plan = operation_plan(
+        SimpleNamespace(
+            execution_mode="live", execution_spec=spec, live_config=request["live_config"]
+        )
+    )
     if not plan or any(item.get("max_input_tokens") is None for item in plan):
         raise BudgetUnavailable
     return {

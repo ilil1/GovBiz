@@ -147,7 +147,9 @@ def live_readiness(request):
             config["prompt"] = selected_prompt
         spec = profile(read_release(dataset_id), dataset_id, "live", config)
         stamp = digest(spec)
-        plan = operation_plan(SimpleNamespace(execution_spec=spec, live_config=config))
+        plan = operation_plan(
+            SimpleNamespace(execution_mode="live", execution_spec=spec, live_config=config)
+        )
         if not plan or any(item.get("max_input_tokens") is None for item in plan):
             raise BudgetUnavailable
     except (OSError, ValueError, KeyError, TypeError, BudgetUnavailable):
