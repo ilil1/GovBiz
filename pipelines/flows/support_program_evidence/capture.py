@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import datetime, timezone
+from contextlib import nullcontext
 from hashlib import sha256
 import json
 import os
@@ -18,18 +19,22 @@ from pipelines.flows.support_program_evidence.tasks import prepare, publish, ren
 
 
 @flow(name="govbiz-evidence-capture-evaluation", retries=0, timeout_seconds=300, persist_result=False)
-def evaluate_capture(fixture: str, capture: str, reference: str, output_dir: str, case_ids: list[str] | None = None,
+def evaluate_capture(fixture, capture, reference, output_dir, case_ids: list[str] | None = None,
                      execution_spec_sha256: str | None = None, reassessment: dict | None = None,
                      judge_resume: dict | None = None) -> dict:
     reassessment = validate_reassessment(reassessment)
     judge_resume = validate_judge_resume(judge_resume)
     if reassessment is not None and judge_resume is not None:
         raise ValueError("conflicting evaluation provenance")
-    lock_dir = Path(os.environ.get("LLMOPS_WORK_DIR", (ROOT or Path.cwd()) / "work/llmops"))
-    lock_dir.mkdir(parents=True, exist_ok=True)
-    # 수동 실행 프로세스도 같은 작업 디렉터리에서 겹치지 않는다. 배포 시에도 serve(limit=1)을 적용한다.
-    with FileLock(str(lock_dir / "evaluation.lock"), timeout=0):
-        output = Path(output_dir)
+    memory = hasattr(output_dir, "files")
+    if memory:
+        lock = nullcontext()
+    else:
+        lock_dir = Path(os.environ.get("LLMOPS_WORK_DIR", (ROOT or Path.cwd()) / "work/llmops"))
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        lock = FileLock(str(lock_dir / "evaluation.lock"), timeout=0)
+    with lock:
+        output = output_dir if memory else Path(output_dir)
         output.mkdir(parents=True, exist_ok=False)
         manifest = {"status": "running", "prefect_flow_run_id": str(flow_run.id),
                     "started_at": datetime.now(timezone.utc).isoformat(), "model_api_calls": 0,
@@ -40,8 +45,11 @@ def evaluate_capture(fixture: str, capture: str, reference: str, output_dir: str
             manifest["judge_resume"] = judge_resume
         write_json(output / "manifest.json", manifest)
         try:
-            current = prepare(fixture, capture, case_ids)
-            baseline = prepare(fixture, reference, case_ids)
+            prepare_results = getattr(prepare, "fn", prepare) if memory else prepare
+            render_results = getattr(render, "fn", render) if memory else render
+            publish_results = getattr(publish, "fn", publish) if memory else publish
+            current = prepare_results(fixture, capture, case_ids)
+            baseline = prepare_results(fixture, reference, case_ids)
             if judge_resume is not None:
                 current = {**current, "judge_resume": judge_resume}
             if reassessment is not None:
@@ -51,18 +59,21 @@ def evaluate_capture(fixture: str, capture: str, reference: str, output_dir: str
                             scope=current["summary"]["scope"],
                             capture_sha256=current["capture_sha256"], reference_capture_sha256=baseline["capture_sha256"],
                             fixture_sha256=current["fixture_sha256"], evaluator_version=EVALUATOR_VERSION)
-            # 프로세스가 강제 종료되어도 검증된 입력과 실패 단계를 복구할 수 있게 먼저 기록한다.
+            # 보고서 단계와 검증된 입력을 기록한다.
             manifest["stage"] = "report"
             write_json(output / "manifest.json", manifest)
-            current["frame"].to_json(output / "results.json", orient="records", force_ascii=False, indent=2)
-            report = render(current, baseline, str(output))
+            if memory:
+                (output / "results.json").write_text(current["frame"].to_json(orient="records", force_ascii=False, indent=2))
+            else:
+                current["frame"].to_json(output / "results.json", orient="records", force_ascii=False, indent=2)
+            report = render_results(current, baseline, "" if memory else str(output))
             if judge_resume is not None:
                 report["judge_resume"] = judge_resume
             write_json(output / "comparison.json", report)
             report["artifact_sha256"]["comparison.json"] = sha256((output / "comparison.json").read_bytes()).hexdigest()
             manifest["stage"] = "publish"
             write_json(output / "manifest.json", manifest)
-            score_ids = publish(current)
+            score_ids = publish_results(current)
             manifest.update(status="completed", score_ids=score_ids, report="comparison.json",
                             artifact_sha256=report["artifact_sha256"])
             if not current["summary"]["completed"] or not baseline["summary"]["completed"]:

@@ -10,7 +10,11 @@ from support_program_evidence.integrations.answer_relevancy import (
 from test_faithfulness import FakeBudget, FakeClient, input_case
 
 
-def test_relevancy_uses_question_and_approved_two_calls(tmp_path):
+@pytest.mark.parametrize("in_memory", [False, True])
+def test_relevancy_uses_question_and_approved_two_calls(tmp_path, in_memory):
+    from pipelines.flows.support_program_evidence.memory_results import MemoryResults
+    if in_memory:
+        tmp_path = MemoryResults() / "capture"
     prepared, capture = input_case()
     budget = FakeBudget()
     client = FakeClient([

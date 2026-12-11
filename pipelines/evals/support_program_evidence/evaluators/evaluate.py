@@ -365,6 +365,13 @@ async def execute(prepared: list, fixture_hash: str, output_dir: Path, *,
     pending_storage_error = None
 
     def save_capture(*, publish=True) -> None:
+        if hasattr(output_dir, "files"):
+            raw = (json.dumps(capture, ensure_ascii=False, indent=2) + "\n").encode()
+            (output_dir / "capture.json").write_bytes(raw)
+            artifacts = getattr(budget, "artifacts", None)
+            if publish and artifacts is not None:
+                artifacts.put("capture/capture.json", raw)
+            return
         temporary = output_dir / "capture.partial.json"
         temporary.write_text(json.dumps(capture, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
         with temporary.open("rb") as stream:

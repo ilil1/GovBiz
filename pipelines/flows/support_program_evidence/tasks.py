@@ -12,7 +12,8 @@ from pipelines.flows.support_program_evidence.clients import publish_scores
 
 @task(name="validate-capture-and-results", retries=0, cache_policy=NO_CACHE, persist_result=False)
 def prepare(fixture: str, capture: str, case_ids: list[str] | None = None) -> dict:
-    return load_results(Path(fixture), Path(capture), case_ids)
+    return load_results(fixture if hasattr(fixture, "read_bytes") else Path(fixture),
+                        capture if hasattr(capture, "read_bytes") else Path(capture), case_ids)
 
 
 @task(name="evidently-comparison", retries=1, retry_delay_seconds=1, cache_policy=NO_CACHE, persist_result=False)

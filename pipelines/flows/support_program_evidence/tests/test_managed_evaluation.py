@@ -414,3 +414,54 @@ def test_stored_response_reassessment_preserves_source_and_never_calls_model(sna
     assert comparison["semantic_answer_relevancy"] == "unmeasured"
     assert (tmp_path / scored / "capture/capture.json").read_bytes() == capture_raw
     assert (source / "evaluation/manifest.json").read_bytes() == source_manifest
+
+
+def test_database_managed_replay_and_recovery_without_run_files(snapshot, tmp_path, monkeypatch):
+    from govbiz_evaluation_contracts import recovery_inputs
+    from hashlib import sha256
+
+    records = {}
+    class Artifacts:
+        def __init__(self, run_id, flow_id, spec_hash):
+            self.run_id = run_id
+            records.setdefault(run_id, {})
+        def claim(self):
+            pass
+        def put(self, name, raw):
+            records[self.run_id][name] = raw
+        def get(self, run_id, name):
+            return records[run_id][name]
+        def finish_journal(self, inventory):
+            assert inventory == {name: sha256(raw).hexdigest() for name, raw in records[self.run_id].items()}
+
+    release = build_release(ops_flow.ROOT)
+    dataset_id = snapshot["catalog"]["id"]
+    release["datasets"][dataset_id] = release_dataset(snapshot)
+    monkeypatch.setattr(recovery_inputs, "read_release", lambda *args: release)
+    monkeypatch.setenv("LLMOPS_ARTIFACT_MODE", "database")
+    monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
+    monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=str(uuid4())))
+    monkeypatch.setattr(ops_flow, "ArtifactClient", Artifacts)
+    monkeypatch.setattr(ops_flow, "evaluate_capture", llmops.evaluate_capture.fn)
+    monkeypatch.setattr(llmops, "prepare", llmops.prepare.fn)
+    monkeypatch.setattr(llmops, "render", llmops.render.fn)
+    monkeypatch.setattr(llmops, "publish", lambda current: [])
+    source = str(uuid4())
+    spec = make_spec(release, dataset_id, "replay", {}, "manual", "manual")
+    result = ops_flow.evaluate_saved_capture.fn(source, dataset_id, "manual", "manual",
+        execution_spec=spec, execution_spec_sha256=digest(spec))
+    assert result["status"] == "completed"
+    assert json.loads(records[source]["evaluation/comparison.json"])
+    with managed_snapshot_context(snapshot):
+        _, config, _ = recovery_inputs.read_recovery_inputs(
+            tmp_path, tmp_path, source,
+            artifact_reader=lambda name: records[source][name],
+            evidence_reader=lambda name: encoded(snapshot["fixture" if name.endswith("fixture.json") else "capture"]))
+    recovery = str(uuid4())
+    spec = make_spec(release, dataset_id, "recovery", {}, "manual", "manual", recovery_config=config)
+    result = ops_flow.evaluate_saved_capture.fn(recovery, dataset_id, "manual", "manual", "recovery",
+        recovery_config=config, execution_spec=spec, execution_spec_sha256=digest(spec))
+    assert result["status"] == "completed"
+    assert records[recovery]["capture/capture.json"] == encoded(snapshot["capture"])
+    assert records[recovery]["recovery-fixture.json"] == encoded(snapshot["fixture"])
+    assert list(tmp_path.iterdir()) == []

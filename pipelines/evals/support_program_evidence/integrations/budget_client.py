@@ -142,6 +142,12 @@ class BudgetClient:
                              hashlib.sha256).hexdigest()
         raw = json.dumps({"payload": payload, "signature": signature},
                          sort_keys=True, separators=(",", ":")).encode()
+        if hasattr(directory, "files"):
+            (directory / f"usage-{sequence}.json").write_bytes(raw)
+            artifacts = getattr(self, "artifacts", None)
+            if artifacts is not None:
+                artifacts.put(f"capture/usage-{sequence}.json", raw)
+            return
         temporary = directory / f".usage-{sequence}-{uuid4()}.tmp"
         try:
             with temporary.open("xb") as stream:

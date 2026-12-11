@@ -58,7 +58,8 @@ def evaluate_answer_relevancy(prepared, capture, output_dir, budget, model, *, c
     from deepeval.test_case import LLMTestCase
     from openai import OpenAI
 
-    output_dir = Path(output_dir)
+    if not hasattr(output_dir, "files"):
+        output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / "capture.json"
     settings = judge_settings(model)

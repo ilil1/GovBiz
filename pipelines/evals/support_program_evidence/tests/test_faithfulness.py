@@ -64,7 +64,11 @@ def input_case():
     ]}
 
 
-def test_approved_calls_are_counted_settled_and_recorded(tmp_path):
+@pytest.mark.parametrize("in_memory", [False, True])
+def test_approved_calls_are_counted_settled_and_recorded(tmp_path, in_memory):
+    from pipelines.flows.support_program_evidence.memory_results import MemoryResults
+    if in_memory:
+        tmp_path = MemoryResults() / "capture"
     prepared, capture = input_case()
     budget = FakeBudget()
     client = FakeClient([{"truths": ["강원 기업만 신청 가능"]}, {"claims": ["서울 기업 신청 가능"]},

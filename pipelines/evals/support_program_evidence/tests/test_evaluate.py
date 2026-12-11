@@ -161,6 +161,7 @@ def test_saved_capture_cli_reads_utf8_with_a_legacy_locale(loaded, tmp_path, mon
     assert json.loads(capsys.readouterr().out)["completed"]
 
 
+@pytest.mark.parametrize("in_memory", [False, True])
 @pytest.mark.parametrize("tracing_enabled", [False, True])
 @pytest.mark.parametrize("status,category", [
     (200, None), (429, "unknown"), ("invalid-citation", "unknown_citation"),
@@ -169,7 +170,7 @@ def test_saved_capture_cli_reads_utf8_with_a_legacy_locale(loaded, tmp_path, mon
     ("invalid-json-unknown-metadata", "invalid_json"),
 ])
 def test_execute_uses_production_agent_with_mock_http_only(
-    loaded, tmp_path, monkeypatch, status, category, tracing_enabled,
+    loaded, tmp_path, monkeypatch, status, category, tracing_enabled, in_memory,
 ):
     monkeypatch.setenv("LANGFUSE_ENABLED", str(tracing_enabled).lower())
     if tracing_enabled:
@@ -242,7 +243,8 @@ def test_execute_uses_production_agent_with_mock_http_only(
 
     monkeypatch.setattr(httpx2, "AsyncClient", MockClient)
     monkeypatch.setenv("OPENAI_API_KEY", "fake-key-never-sent")
-    output = tmp_path / "new-run"
+    from pipelines.flows.support_program_evidence.memory_results import MemoryResults
+    output = MemoryResults() / "new-run" if in_memory else tmp_path / "new-run"
     capture = asyncio.run(evaluate.execute(loaded[1], loaded[2], output))
     assert clients and all(client.is_closed for client in clients)
     assert len(requests) == (12 if status == 200 else 1)

@@ -201,3 +201,41 @@ def test_ambiguous_answer_keeps_v1_usage_without_claiming_text_proof(client, tmp
     payload = json.loads((tmp_path / "usage-0.json").read_bytes())["payload"]
     assert payload["version"] == 1
     assert "output_sha256" not in payload
+
+
+def test_database_receipt_is_kept_in_memory_and_stored(client):
+    from pipelines.flows.support_program_evidence.memory_results import MemoryResults
+
+    class Artifacts:
+        records = {}
+        def put(self, name, raw):
+            self.records[name] = raw
+
+    directory = MemoryResults() / "capture"
+    client.artifacts = Artifacts()
+    client.record_usage_receipt(directory, 0, "test-model", 2000, 200, {
+        "id": "resp_test", "status": "completed", "usage": {
+            "input_tokens": 10, "output_tokens": 20, "total_tokens": 30,
+        },
+    })
+    assert client.artifacts.records["capture/usage-0.json"] == (directory / "usage-0.json").read_bytes()
+
+
+def test_database_receipt_failure_does_not_write_files_or_settle(client, tmp_path):
+    from pipelines.flows.support_program_evidence.memory_results import MemoryResults
+    from support_program_evidence.integrations.artifact_client import ArtifactUnavailable
+
+    class UnavailableArtifacts:
+        def put(self, name, raw):
+            raise ArtifactUnavailable("database unavailable")
+
+    directory = MemoryResults() / "capture"
+    client.artifacts = UnavailableArtifacts()
+    with pytest.raises(ArtifactUnavailable):
+        client.record_usage_receipt(directory, 0, "test-model", 2000, 200, {
+            "id": "resp_test", "status": "completed", "usage": {
+                "input_tokens": 10, "output_tokens": 20, "total_tokens": 30,
+            },
+        })
+    assert (directory / "usage-0.json").read_bytes()
+    assert list(tmp_path.iterdir()) == []
