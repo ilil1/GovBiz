@@ -15,7 +15,9 @@ FROM python:3.12-slim-bookworm AS runtime
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    LLMOPS_EVIDENCE_DIR=/evaluation-data \
+    LLMOPS_LOCAL_EVIDENCE=true
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends libmariadb3 \
     && rm -rf /var/lib/apt/lists/* \
@@ -26,6 +28,7 @@ COPY --from=builder /app/.venv /app/.venv
 COPY --chown=govbiz:govbiz backend/ops-service/manage.py ./
 COPY --chown=govbiz:govbiz backend/ops-service/config ./config
 COPY --chown=govbiz:govbiz backend/ops-service/apps ./apps
+COPY --chown=govbiz:govbiz pipelines/evals/support_program_evidence/datasets /evaluation-data
 USER 10001:10001
 EXPOSE 8000
 # 개발 Compose만 runserver로 재정의합니다. DB migration은 별도 배포 작업입니다.

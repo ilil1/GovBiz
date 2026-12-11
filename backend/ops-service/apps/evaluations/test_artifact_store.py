@@ -95,6 +95,7 @@ class ArtifactStoreTests(ArtifactServerMixin, SimpleTestCase):
         (self.folder / "evaluation").mkdir(parents=True)
         override = override_settings(
             LLMOPS_ARTIFACT_URL=self.url,
+            LLMOPS_LOCAL_EVIDENCE=False,
             LLMOPS_ARTIFACT_TOKEN=TOKEN,
             LLMOPS_RESULTS_DIR=self.root / "not-mounted-results",
             LLMOPS_EVIDENCE_DIR=self.root / "not-mounted-evidence",

@@ -24,7 +24,11 @@ RUNNER_IGNORE = RUNNER_DOCKERFILE + ".dockerignore"
 RUNNER_RELEASE = "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/execution_release.json"
 SERVICE_PATHS = {
     "ai-service": ("backend/ai-service", "packages/govbiz-ai-runtime"),
-    "ops-service": ("backend/ops-service", "packages/govbiz-evaluation-contracts"),
+    "ops-service": (
+        "backend/ops-service",
+        "packages/govbiz-evaluation-contracts",
+        "pipelines/evals/support_program_evidence/datasets",
+    ),
 }
 WEB = "web"
 WEB_DOCKERFILE = "frontend/web/Dockerfile"

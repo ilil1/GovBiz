@@ -118,6 +118,16 @@ def main():
         )
         docker(
             "exec",
+            name,
+            "python",
+            "-c",
+            "import os; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings'); "
+            "import django; django.setup(); "
+            "from apps.evaluations.runtime_checks import check_evidence; "
+            "assert check_evidence(), 'Bundled evaluation evidence differs from the release'",
+        )
+        docker(
+            "exec",
             "--env",
             "OPS_TEST_GUNICORN_COMMAND=" + json.dumps(config["Cmd"]),
             name,

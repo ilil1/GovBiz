@@ -135,7 +135,7 @@ def read_evidence(name):
             return read_managed_evidence(name)
         if name not in EVIDENCE_FILES:
             raise ValueError("Unknown evidence")
-        if settings.LLMOPS_ARTIFACT_URL:
+        if settings.LLMOPS_ARTIFACT_URL and not settings.LLMOPS_LOCAL_EVIDENCE:
             return remote_read("/v1/evidence/" + quote(name, safe="/"))
         return read_file(settings.LLMOPS_EVIDENCE_DIR, name)
     except (OSError, ValueError, KeyError) as exc:
