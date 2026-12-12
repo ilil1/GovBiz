@@ -2,7 +2,6 @@ import re
 from urllib.parse import urlencode
 
 from django.conf import settings
-from django.db import IntegrityError
 from django.db.models import Q
 from django.http import HttpResponse
 from django.middleware.csrf import get_token
@@ -20,12 +19,10 @@ from rest_framework.response import Response
 from .admission import AdmissionUnavailable
 from .budget import BudgetUnavailable
 from .catalog import DATASETS, RAG_SCOPE, get_dataset, public_datasets, selection
-from .judge_resume import JudgeResumeUnavailable, judge_resume_preview, submit_judge_resume
 from .langfuse_prompts import PromptUnavailable
 from .models import EvaluationDatasetRevision, EvaluationRun
 from .prefect_client import PrefectUnavailable, read_logs
 from .quality import assess, normalize_fixture_review_comment
-from .recovery import ReassessmentAlreadyExists, recovery_state, submit_recovery
 from .reviews import (
     baseline_choices,
     clear_baseline,
@@ -180,6 +177,16 @@ class RunRequestSerializer(serializers.Serializer):
     execution_profile = serializers.RegexField(r"^[a-f0-9]{64}$", allow_null=True, default=None)
 
 
+def _recovery_kind(run):
+    if run.execution_mode == "judge":
+        return "judge"
+    if run.execution_mode == "recovery":
+        if run.recovery_config.get("reassessment_kind") == "stored-response-reassessment":
+            return "reassessment"
+        return "recovery"
+    return None
+
+
 def run_data(run, viewer_id=None):
     # 저장 캡처 점수에는 trace가 없어 session 상세가 존재하지 않을 수 있다.
     # Langfuse 4.46 UI의 점수 필터 계약을 사용하고 기본 1일 범위를 해제한다.
@@ -208,18 +215,7 @@ def run_data(run, viewer_id=None):
         "execution_mode": run.execution_mode,
         "evaluation_scope": run.execution_spec.get("evaluation_scope", comparison.get("scope")),
         "source_run_id": str(run.source_run_id) if run.source_run_id else None,
-        "recovery_kind": (
-            "reassessment"
-            if run.recovery_config.get("reassessment_kind") == "stored-response-reassessment"
-            else "recovery"
-        )
-        if run.execution_mode == "recovery"
-        else "judge"
-        if run.execution_mode == "judge"
-        else None,
-        "judge_approval_sha256": run.recovery_config.get("approval_sha256")
-        if run.execution_mode == "judge"
-        else None,
+        "recovery_kind": _recovery_kind(run),
         "source_evaluator_version": run.recovery_config.get("source_evaluator_version"),
         "source_approved_evaluator_version": run.recovery_config.get(
             "source_approved_evaluator_version"
@@ -230,7 +226,8 @@ def run_data(run, viewer_id=None):
         "execution_spec": run.execution_spec or None,
         "requested_by": run.requested_by.email or run.requested_by.get_username(),
         "requested_by_id": run.requested_by.get_username(),
-        "can_retry": bool(run.execution_spec)
+        "can_retry": run.execution_mode in {"live", "replay"}
+        and bool(run.execution_spec)
         and run.prefect_flow_run_id is None
         and run.requested_by_id == viewer_id
         and run.cancel_requested_at is None
@@ -360,8 +357,18 @@ def api_runs(request):
 def api_run_detail(request, run_id):
     run = get_object_or_404(EvaluationRun.objects.select_related("requested_by"), pk=run_id)
     sync_run(run)
-    postprocessing = recovery_state(run)
-    postprocessing["judge_resume"] = judge_resume_preview(run)
+    # 이전에 접수한 실행의 연결만 보존한다. 상세 조회에서 평가 입력을 다시 읽지 않는다.
+    postprocessing = {
+        "attempts": [
+            {
+                "id": str(item.id),
+                "status": item.status,
+                "status_label": item.get_status_display(),
+                "recovery_kind": _recovery_kind(item),
+            }
+            for item in run.recoveries.all()
+        ],
+    }
     return Response({**run_data(run, request.user.pk), "postprocessing": postprocessing})
 
 
@@ -403,85 +410,6 @@ def api_cancel(request, run_id):
     return Response(
         run_data(run, request.user.pk), status=202 if run.status == "CANCELLING" else 200
     )
-
-
-class RecoveryRequestSerializer(serializers.Serializer):
-    request_id = serializers.UUIDField()
-
-
-@never_cache
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-def api_recover(request, run_id):
-    return _api_submit_recovery(request, run_id, reassessment=False)
-
-
-@never_cache
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-def api_reassess(request, run_id):
-    return _api_submit_recovery(request, run_id, reassessment=True)
-
-
-class JudgeResumeRequestSerializer(serializers.Serializer):
-    request_id = serializers.UUIDField()
-    approval_sha256 = serializers.RegexField(r"^[a-f0-9]{64}$")
-    confirm_paid_run = serializers.BooleanField()
-
-
-@never_cache
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-def api_judge_resume(request, run_id):
-    source = get_object_or_404(EvaluationRun, pk=run_id)
-    serializer = JudgeResumeRequestSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    try:
-        run, created = submit_judge_resume(request.user, source, **serializer.validated_data)
-    except AdmissionUnavailable as error:
-        return Response({"code": error.code}, status=503)
-    except BudgetUnavailable:
-        return Response({"code": "LIVE_BUDGET_UNAVAILABLE"}, status=409)
-    except (RequestConflict, IntegrityError):
-        return Response({"code": "JUDGE_RESUME_CONFLICT"}, status=409)
-    except JudgeResumeUnavailable:
-        return Response({"code": "JUDGE_RESUME_INPUTS_UNAVAILABLE"}, status=409)
-    status = (
-        200
-        if run.cancel_requested_at
-        else 503
-        if run.prefect_flow_run_id is None
-        else (202 if created else 200)
-    )
-    return Response(run_data(run, request.user.pk), status=status)
-
-
-def _api_submit_recovery(request, run_id, *, reassessment):
-    source = get_object_or_404(EvaluationRun, pk=run_id)
-    serializer = RecoveryRequestSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    try:
-        run, created = submit_recovery(
-            request.user, source, serializer.validated_data["request_id"], reassessment=reassessment
-        )
-    except AdmissionUnavailable as error:
-        return Response({"code": error.code}, status=503)
-    except ReassessmentAlreadyExists:
-        return Response({"code": "REASSESSMENT_ALREADY_EXISTS"}, status=409)
-    except RagEvaluationRetired as error:
-        return Response({"code": "RAG_EVALUATION_RETIRED", "detail": str(error)}, status=400)
-    except RequestConflict:
-        return Response({"code": "RECOVERY_CONFLICT"}, status=409)
-    except ResultsUnavailable:
-        return Response({"code": "RECOVERY_INPUTS_UNAVAILABLE"}, status=409)
-    status = (
-        200
-        if run.cancel_requested_at
-        else 503
-        if run.prefect_flow_run_id is None
-        else (202 if created else 200)
-    )
-    return Response(run_data(run, request.user.pk), status=status)
 
 
 class ReviewRequestSerializer(serializers.Serializer):

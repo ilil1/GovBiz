@@ -192,6 +192,44 @@ class EvaluationTests(TestCase):
             status="QUEUED",
         )
 
+    @patch("apps.evaluations.views.sync_run")
+    def test_prior_attempts_are_read_only_and_normal_submission_can_be_confirmed(self, sync):
+        original = EvaluationRun.objects.create(
+            requested_by=self.operator, dataset_id=DATASET_ID, status="FAILED"
+        )
+        for mode, kind in (
+            ("judge", "judge"),
+            ("recovery", "recovery"),
+            ("recovery", "reassessment"),
+        ):
+            child = EvaluationRun.objects.create(
+                requested_by=self.operator,
+                dataset_id=DATASET_ID,
+                source_run=original,
+                execution_mode=mode,
+                recovery_config={"reassessment_kind": "stored-response-reassessment"}
+                if kind == "reassessment"
+                else {},
+                execution_spec={"version": 1},
+                status="REQUESTED",
+            )
+            data = self.client.get(f"/api/v1/ops/evaluations/{child.id}").json()
+            self.assertFalse(data["can_retry"])
+            self.assertEqual(data["recovery_kind"], kind)
+            self.assertNotIn("judge_approval_sha256", data)
+        detail = self.client.get(f"/api/v1/ops/evaluations/{original.id}").json()
+        self.assertEqual(set(detail["postprocessing"]), {"attempts"})
+        self.assertCountEqual(
+            [item["recovery_kind"] for item in detail["postprocessing"]["attempts"]],
+            ["judge", "recovery", "reassessment"],
+        )
+        original.status = "REQUESTED"
+        original.execution_spec = {"version": 1}
+        original.save()
+        self.assertTrue(
+            self.client.get(f"/api/v1/ops/evaluations/{original.id}").json()["can_retry"]
+        )
+
     def result_files(self, root, run):
         folder = root / str(run.id)
         (folder / "evaluation").mkdir(parents=True)

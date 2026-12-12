@@ -94,7 +94,6 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 import django
 django.setup()
 from apps.evaluations.models import EvaluationArtifact, EvaluationBudget, EvaluationRun
-from apps.evaluations.recovery import recovery_state
 from apps.evaluations.reviews import review_material
 from apps.evaluations.services import read_result
 completed=EvaluationRun.objects.get(status="COMPLETED")
@@ -102,7 +101,7 @@ failed=EvaluationRun.objects.get(status="FAILED")
 assert (Path('/results')/str(completed.id)/'evaluation'/'report.html').is_file()
 assert read_result(completed)[1]["completed"] is True
 assert review_material(completed)["cases"]
-assert recovery_state(failed)["can_recover"] is True
+assert failed.status == "FAILED"
 assert EvaluationArtifact.objects.count() >= 5
 budget=EvaluationBudget.objects.get(pk=1)
 assert budget.allocated_calls == 3 and budget.allocated_output_tokens == 100

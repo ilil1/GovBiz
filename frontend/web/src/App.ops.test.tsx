@@ -1237,8 +1237,7 @@ describe('React LLMOps 운영 화면', () => {
     await waitFor(() => expect(fetchMock.mock.calls.filter(([path]) => path.includes('/logs?'))).toHaveLength(1))
     expect(await within(panels[2].details).findByText('저장된 기록이 없습니다.')).toBeTruthy()
     const overview = screen.getByRole('region', { name: '이번 평가 한눈에 보기' })
-    expect(within(overview).getByRole('button', { name: '저장 답변 다시 평가' })).toBeTruthy()
-    expect(within(overview).getByText('AI를 추가로 호출하지 않고 별도 기록으로 저장해요.')).toBeTruthy()
+    expect(within(overview).queryByRole('button', { name: '저장 답변 다시 평가' })).toBeNull()
     expect(screen.queryByText('추가 작업과 처리 기록 보기')).toBeNull()
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
@@ -1272,30 +1271,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(within(overview).queryByText(/다시 평가: 평가가 종료된 후/)).toBeNull()
   })
 
-  it.each([
-    ['report', true, '보고서 생성'],
-    ['publish', false, '결과 등록'],
-    ['completed', true, '결과 정리 완료'],
-    ['unverified', false, '확인할 수 없음'],
-  ] as const)('실패한 평가의 %s 단계와 복구 자료 확인 여부 %s를 구분한다', async (stage, inputsReady, stageLabel) => {
-    const original = fetchMock.getMockImplementation()!
-    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
-      ? Promise.resolve(json({ ...completed, status: 'FAILED', status_label: '실패', postprocessing: {
-        inputs_ready: inputsReady, stage, can_recover: false, blocked_reason: '',
-        can_reassess: false, reassessment_blocked_reason: '', attempts: [],
-      } })) : original(path, options))
-    open(`/ops/evaluations/${id}`)
-    const technical = await screen.findByText('관리자용 기술 정보')
-    fireEvent.click(technical)
-    const info = within(technical.closest('details')!)
-    expect(info.getByText(`저장된 답변으로 결과를 다시 정리할 자료: ${inputsReady ? '확인됨' : '확인할 수 없음'}`)).toBeTruthy()
-    expect(info.getByText(`결과 처리에서 마지막으로 기록된 단계: ${stageLabel}`)).toBeTruthy()
-    expect(info.queryByText(/자료 확인:/)).toBeNull()
-    expect(info.queryByText(/마지막 단계:/)).toBeNull()
-    expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
-  })
-
-  it('완료된 평가에서 관련 이력과 실제 재평가 제한 사유는 보존한다', async () => {
+  it('완료된 평가에서 관련 이력은 보존한다', async () => {
     const original = fetchMock.getMockImplementation()!
     const child = '30000000-0000-4000-8000-000000000003'
     fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
@@ -1307,24 +1283,6 @@ describe('React LLMOps 운영 화면', () => {
     open(`/ops/evaluations/${id}`)
     const overview = await screen.findByRole('region', { name: '이번 평가 한눈에 보기' })
     expect(within(overview).getByRole('link', { name: '1번째 다시 평가 · 실패' }).getAttribute('href')).toBe(`/ops/evaluations/${child}`)
-    fireEvent.click(within(overview).getByText('관리자용 기술 정보'))
-    expect(within(overview).getByText(/같은 평가기로 재평가한 기록이 있습니다/)).toBeTruthy()
-  })
-
-  it.each([
-    { status_stale: true },
-    { error_code: 'PREFECT_STATUS_UNAVAILABLE' },
-    { can_retry: true },
-  ])('완료된 실행의 재평가 버튼은 기존 표시 조건을 유지한다: %j', async (changes) => {
-    const original = fetchMock.getMockImplementation()!
-    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
-      ? Promise.resolve(json({ ...completed, ...changes, postprocessing: {
-        inputs_ready: true, stage: 'completed', can_recover: false, blocked_reason: '',
-        can_reassess: true, reassessment_blocked_reason: '', attempts: [],
-      } })) : original(path, options))
-    open(`/ops/evaluations/${id}`)
-    const overview = await screen.findByRole('region', { name: '이번 평가 한눈에 보기' })
-    expect(within(overview).getAllByRole('button', { name: '저장 답변 다시 평가' })).toHaveLength(1)
   })
 
   it('완료 안내는 반복하지 않고 저장된 답변의 평가 정보를 구분한다', async () => {
@@ -1462,13 +1420,12 @@ describe('React LLMOps 운영 화면', () => {
       : original(path, options))
     open(`/ops/evaluations/${id}`)
     expect(await screen.findByRole('heading', { name: '평가를 끝내지 못했어요' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '결과 정리 다시 시도' })).toBeTruthy()
-    expect(screen.getByText('이미 만든 답변으로 결과를 다시 정리해요. AI를 추가로 호출하지 않아요.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: '새 평가 만들기' })).toBeTruthy()
     expect(screen.getByText('문제 자세히 보기').closest('details')).toHaveProperty('open', false)
     expect(screen.queryByRole('region', { name: '평가 결과' })).toBeNull()
   })
 
-  it.each(['FAILED', 'CRASHED'] as const)('%s에서는 결과 정리를 우선 안내하고 명시적으로 요청하기 전에는 실행하지 않는다', async (status) => {
+  it.each(['FAILED', 'CRASHED'] as const)('%s에서는 과거 서버가 재처리를 허용해도 새 평가만 안내한다', async (status) => {
     const original = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
       ? Promise.resolve(json({ ...completed, status, error_message: '보고서를 저장할 수 없습니다.', postprocessing: {
@@ -1478,14 +1435,14 @@ describe('React LLMOps 운영 화면', () => {
     open(`/ops/evaluations/${id}`)
     const overview = await screen.findByRole('region', { name: '이번 평가 한눈에 보기' })
     expect(within(overview).getByRole('heading', { name: '평가를 끝내지 못했어요' })).toBeTruthy()
-    expect(within(overview).getByRole('button', { name: '결과 정리 다시 시도' })).toBeTruthy()
+    expect(within(overview).queryByRole('button', { name: /결과 정리 다시 시도|저장 답변 판정 이어가기/ })).toBeNull()
     expect(within(overview).queryByRole('button', { name: '저장 답변 다시 평가' })).toBeNull()
-    expect(within(overview).queryByRole('link', { name: '새 평가 만들기' })).toBeNull()
+    expect(within(overview).getByRole('link', { name: '새 평가 만들기' })).toBeTruthy()
     expect(within(overview).getByText('문제 자세히 보기').closest('details')).toHaveProperty('open', false)
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
 
-  it('접수 확인이 필요하면 우선 안내하고 가능한 결과 정리도 보존한다', async () => {
+  it('접수 확인이 필요하면 접수 확인만 안내한다', async () => {
     const original = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
       ? Promise.resolve(json({ ...completed, status: 'FAILED', can_retry: true, postprocessing: {
@@ -1495,9 +1452,7 @@ describe('React LLMOps 운영 화면', () => {
     open(`/ops/evaluations/${id}`)
     const overview = await screen.findByRole('region', { name: '이번 평가 한눈에 보기' })
     const retry = within(overview).getByRole('button', { name: '접수 다시 확인' })
-    const recover = within(overview).getByRole('button', { name: '결과 정리 다시 시도' })
-    expect(retry.compareDocumentPosition(recover) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(within(overview).getByText('이미 만든 답변으로 결과를 다시 정리할 수도 있어요. AI를 추가로 호출하지 않아요.')).toBeTruthy()
+    expect(retry).toBeTruthy()
     expect(within(overview).queryByRole('button', { name: '저장 답변 다시 평가' })).toBeNull()
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
@@ -1514,9 +1469,6 @@ describe('React LLMOps 운영 화면', () => {
     expect(within(overview).getByRole('alert').textContent).toBe('평가 중 문제가 생겼어요.')
     expect(within(overview).getByText('평가를 다시 시작하려면 새 평가를 만들어 주세요.')).toBeTruthy()
     expect(within(overview).getByRole('link', { name: '새 평가 만들기' }).getAttribute('href')).toBe('/ops/evaluations/new')
-    const details = within(overview).getByText('문제 자세히 보기').closest('details')!
-    expect(details.open).toBe(false)
-    expect(within(details).getByText('지금은 결과를 다시 정리할 수 없어요. 자세한 내용은 관리자에게 확인해 주세요.')).toBeTruthy()
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
 
@@ -1535,28 +1487,6 @@ describe('React LLMOps 운영 화면', () => {
       expect(overview.getByText(/중단 원인은 다양할 수 있습니다/)).toBeTruthy()
     } else expect(budget).toBeNull()
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
-  })
-
-  it('결과 정리 요청 중 중복 요청을 막고 실패하면 화면과 다시 시도할 방법을 유지한다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    let finish: (response: Response) => void = () => {}
-    fetchMock.mockImplementation((path, options) => {
-      if (path === `/api/v1/ops/evaluations/${id}`) return Promise.resolve(json({ ...completed, status: 'FAILED', postprocessing: {
-        inputs_ready: true, stage: 'report', can_recover: true, blocked_reason: '', attempts: [],
-      } }))
-      if (path === `/api/v1/ops/evaluations/${id}/recover`) return new Promise<Response>((resolve) => { finish = resolve })
-      return original(path, options)
-    })
-    open(`/ops/evaluations/${id}`)
-    fireEvent.click(await screen.findByRole('button', { name: '결과 정리 다시 시도' }))
-    const submitting = await screen.findByRole('button', { name: '요청 중…' })
-    expect(submitting).toHaveProperty('disabled', true)
-    fireEvent.click(submitting)
-    expect(fetchMock.mock.calls.filter(([path]) => path.endsWith('/recover'))).toHaveLength(1)
-    await act(async () => finish(json({ detail: '다시 시도해 주세요.' }, 503)))
-    expect(await screen.findByRole('heading', { name: '평가를 끝내지 못했어요' })).toBeTruthy()
-    expect(await screen.findByRole('button', { name: '결과 정리 다시 시도' })).toHaveProperty('disabled', false)
-    expect(screen.getByText('운영 서버 응답을 확인할 수 없습니다.')).toBeTruthy()
   })
 
   it('평가 설정 오류는 쉬운 해결 방법을 먼저 보여주고 원본은 보존한다', async () => {
@@ -1753,12 +1683,9 @@ describe('React LLMOps 운영 화면', () => {
     const reassessment = overview.queryByText('필요한 자료를 확인하지 못해 다시 평가할 수 없어요.')
     if (status === 'CANCELLED') {
       expect(overview.getByText('취소된 평가의 결과는 확인할 수 없습니다.')).toBeTruthy()
-      expect(recovery).toBeNull()
-      expect(reassessment).toBeNull()
-    } else {
-      expect(recovery).toBeTruthy()
-      expect(reassessment).toBeTruthy()
     }
+    expect(recovery).toBeNull()
+    expect(reassessment).toBeNull()
   })
 
   it.each([
@@ -1781,19 +1708,6 @@ describe('React LLMOps 운영 화면', () => {
       expect(detail).toBeNull()
       expect(screen.queryByText('관리자용 원본 메시지')).toBeNull()
     }
-  })
-
-  it('취소된 평가에서도 다른 차단 사유는 표시한다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
-      ? Promise.resolve(json({ ...completed, status: 'CANCELLED', can_retry: false, report_url: null, postprocessing: {
-        inputs_ready: false, stage: 'unverified', can_recover: false,
-        blocked_reason: '진행 중인 복구 실행을 먼저 확인하세요.', can_reassess: false,
-        reassessment_blocked_reason: '같은 평가기로 재평가한 기록이 있습니다. 결과 또는 실패 원인을 확인해 주세요.', attempts: [],
-      } })) : original(path, options))
-    open(`/ops/evaluations/${id}`)
-    expect(await screen.findByText('이미 진행 중인 결과 정리를 먼저 확인해 주세요.')).toBeTruthy()
-    expect(screen.getByText('이미 다시 평가한 기록이 있어요. 아래 기록을 확인해 주세요.')).toBeTruthy()
   })
 
   it('취소 응답 유실을 완료로 표시하지 않고 같은 실행에 재요청할 수 있다', async () => {
@@ -1946,123 +1860,6 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('저장 답변의 유료 판정은 한도를 확인하고 승인한 후에만 접수한다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    const child = '30000000-0000-4000-8000-000000000003'
-    const approval = 'a'.repeat(64)
-    const judged = { ...completed, id: child, execution_mode: 'judge', recovery_kind: 'judge', source_run_id: id,
-      judge_approval_sha256: approval, live_config: { ...liveConfig, max_model_calls: 5 } }
-    fetchMock.mockImplementation(async (path, options) => {
-      if (path === `/api/v1/ops/evaluations/${id}`) return json({ ...completed, execution_mode: 'live', live_config: liveConfig, status: 'FAILED', postprocessing: {
-        inputs_ready: false, stage: 'unverified', can_recover: false, blocked_reason: '', attempts: [],
-        judge_resume: { can_resume: true, blocked_reason: '', model: 'gpt-6-luna', max_calls: 5, max_input_tokens: 163840, max_output_tokens: 10000, approval_sha256: approval },
-      } })
-      if (path === `/api/v1/ops/evaluations/${id}/judge-resume`) return json(judged, 202)
-      if (path === `/api/v1/ops/evaluations/${child}`) return json(judged)
-      if (path === `/api/v1/ops/evaluations/${child}/review`) return json({ ...reviewDefaults, is_baseline: false, baseline_version: 0, baseline_history: [], reviews: [], material: null, material_error: '' })
-      return original(path, options)
-    })
-    open(`/ops/evaluations/${id}`)
-    fireEvent.click(await screen.findByRole('button', { name: '저장 답변 판정 이어가기' }))
-    const section = screen.getByRole('region', { name: '저장 답변 판정 이어가기' })
-    expect(within(section).getByText(/기존 답변을 다시 사용하며 새 답변은 만들지 않습니다/)).toBeTruthy()
-    expect(within(section).getByText('5회')).toBeTruthy()
-    expect(within(section).getByText('163,840토큰')).toBeTruthy()
-    expect(within(section).getByText('10,000토큰')).toBeTruthy()
-    const submit = within(section).getByRole('button', { name: '유료 판정 접수' })
-    expect(submit).toHaveProperty('disabled', true)
-    expect(fetchMock.mock.calls.some(([path]) => path.endsWith('/judge-resume'))).toBe(false)
-    fireEvent.click(within(section).getByRole('checkbox', { name: /위 모델과 최대 사용량/ }))
-    await act(async () => { fireEvent.click(submit) })
-    const options = fetchMock.mock.calls.find(([path]) => path.endsWith('/judge-resume'))![1]!
-    expect(JSON.parse(String(options.body))).toEqual({ request_id: id, confirm_paid_run: true, approval_sha256: approval })
-    expect(options.credentials).toBe('same-origin')
-    expect(options.headers).toMatchObject({ 'X-CSRFToken': 'rotated-token' })
-    expect(await screen.findByText(/기존 답변을 다시 사용해 AI 판정을 완료했어요/)).toBeTruthy()
-    expect(screen.getByRole('link', { name: '원본 실행과 실패 기록 보기' }).getAttribute('href')).toBe(`/ops/evaluations/${id}`)
-  })
-
-  it('판정 접수 응답이 유실되면 같은 승인과 요청 번호로만 다시 확인한다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    const child = '30000000-0000-4000-8000-000000000003'
-    const approval = 'b'.repeat(64)
-    vi.mocked(crypto.randomUUID).mockReturnValue(child)
-    const requests: unknown[] = []
-    const pending = { ...completed, id: child, execution_mode: 'judge', recovery_kind: 'judge', source_run_id: id,
-      judge_approval_sha256: approval, live_config: { ...liveConfig, max_model_calls: 5 },
-      status: 'REQUESTED', can_retry: true, prefect_flow_run_id: null, report_url: null }
-    fetchMock.mockImplementation(async (path, options) => {
-      if (path === `/api/v1/ops/evaluations/${id}`) return json({ ...completed, execution_mode: 'live', live_config: liveConfig, status: 'FAILED', postprocessing: {
-        inputs_ready: false, stage: 'unverified', can_recover: false, blocked_reason: '', attempts: [],
-        judge_resume: { can_resume: true, blocked_reason: '', model: 'gpt-6-luna', max_calls: 5, max_input_tokens: 163840, max_output_tokens: 10000, approval_sha256: approval },
-      } })
-      if (path === `/api/v1/ops/evaluations/${id}/judge-resume`) {
-        requests.push(JSON.parse(String(options?.body)))
-        if (requests.length === 1) throw new TypeError('response lost')
-        return json(pending, 503)
-      }
-      if (path === `/api/v1/ops/evaluations/${child}`) return json(pending)
-      return original(path, options)
-    })
-    open(`/ops/evaluations/${id}`)
-    fireEvent.click(await screen.findByRole('button', { name: '저장 답변 판정 이어가기' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /위 모델과 최대 사용량/ }))
-    fireEvent.click(screen.getByRole('button', { name: '유료 판정 접수' }))
-    expect(await screen.findByText(/연결할 수 없습니다/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '유료 판정 접수' }))
-    await waitFor(() => expect(requests).toHaveLength(2))
-    const retry = await screen.findByRole('button', { name: '접수 다시 확인' })
-    await waitFor(() => expect(retry).toHaveProperty('disabled', false))
-    fireEvent.click(retry)
-    await waitFor(() => expect(requests).toHaveLength(3))
-    expect(requests).toEqual(Array(3).fill({ request_id: child, confirm_paid_run: true, approval_sha256: approval }))
-    expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/ops/evaluations')).toBe(false)
-  })
-
-  it('판정 재확인에 필요한 승인 해시가 없으면 새 답변을 접수하지 않는다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    const source = '30000000-0000-4000-8000-000000000003'
-    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
-      ? Promise.resolve(json({ ...completed, execution_mode: 'judge', recovery_kind: 'judge', source_run_id: source,
-        live_config: { ...liveConfig, max_model_calls: 5 }, status: 'REQUESTED', can_retry: true, prefect_flow_run_id: null, report_url: null }))
-      : original(path, options))
-    open(`/ops/evaluations/${id}`)
-    fireEvent.click(await screen.findByRole('button', { name: '접수 다시 확인' }))
-    expect(await screen.findByText('판정 접수 정보를 확인할 수 없습니다. 상태를 다시 확인해 주세요.')).toBeTruthy()
-    expect(fetchMock.mock.calls.some(([path]) => path.endsWith('/judge-resume') || path === '/api/v1/ops/evaluations')).toBe(false)
-  })
-
-  it('저장 응답 확인 이력에는 유료 판정 재개를 노출하지 않는다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
-      ? Promise.resolve(json({ ...completed, execution_mode: 'replay', status: 'FAILED', postprocessing: {
-        inputs_ready: false, stage: 'unverified', can_recover: false, blocked_reason: '', attempts: [],
-        judge_resume: { can_resume: true, blocked_reason: '', model: 'gpt-6-luna', max_calls: 5,
-          max_input_tokens: 163840, max_output_tokens: 10000, approval_sha256: 'a'.repeat(64) },
-      } })) : original(path, options))
-    open(`/ops/evaluations/${id}`)
-    const overview = within(await screen.findByRole('region', { name: '이번 평가 한눈에 보기' }))
-    expect(overview.queryByRole('button', { name: '저장 답변 판정 이어가기' })).toBeNull()
-    expect(overview.getByRole('link', { name: '새 평가 만들기' })).toBeTruthy()
-    expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
-  })
-
-  it('사용량 확인이 필요한 판정은 새 답변을 권하지 않고 예산 관리로 안내한다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
-      ? Promise.resolve(json({ ...completed, execution_mode: 'live', live_config: liveConfig, status: 'FAILED', postprocessing: {
-        inputs_ready: false, stage: 'unverified', can_recover: false, blocked_reason: '', attempts: [],
-        judge_resume: { can_resume: false, blocked_reason: '사용량 보정을 먼저 확인해 주세요.', model: null, max_calls: null,
-          max_input_tokens: null, max_output_tokens: null, approval_sha256: null },
-      } })) : original(path, options))
-    open(`/ops/evaluations/${id}`)
-    const overview = within(await screen.findByRole('region', { name: '이번 평가 한눈에 보기' }))
-    expect(overview.getByText('사용량 보정을 먼저 확인해 주세요.')).toBeTruthy()
-    expect(overview.getByRole('link', { name: '예산 관리에서 확인' }).getAttribute('href')).toBe('/ops/budget')
-    expect(overview.queryByRole('link', { name: '새 평가 만들기' })).toBeNull()
-    expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
-  })
-
   it('접수된 판정 재개 이력을 결과 정리와 구분해서 표시한다', async () => {
     const original = fetchMock.getMockImplementation()!
     const child = '30000000-0000-4000-8000-000000000003'
@@ -2077,122 +1874,6 @@ describe('React LLMOps 운영 화면', () => {
     const related = within(await screen.findByRole('region', { name: '관련 평가 기록' }))
     expect(related.getByRole('link', { name: '1번째 판정 이어가기 · 완료' }).getAttribute('href')).toBe(`/ops/evaluations/${child}`)
     expect(screen.queryByRole('button', { name: '저장 답변 판정 이어가기' })).toBeNull()
-  })
-
-  it('판정 조건이 바뀌어 거절되면 새 한도를 다시 확인하고 승인해야 한다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    let changed = false
-    fetchMock.mockImplementation(async (path, options) => {
-      if (path === `/api/v1/ops/evaluations/${id}`) return json({ ...completed, execution_mode: 'live', live_config: liveConfig, status: 'FAILED', postprocessing: {
-        inputs_ready: false, stage: 'unverified', can_recover: false, blocked_reason: '', attempts: [],
-        judge_resume: { can_resume: true, blocked_reason: '', model: 'gpt-6-luna', max_calls: changed ? 10 : 5,
-          max_input_tokens: changed ? 327680 : 163840, max_output_tokens: changed ? 20000 : 10000, approval_sha256: (changed ? 'c' : 'b').repeat(64) },
-      } })
-      if (path === `/api/v1/ops/evaluations/${id}/judge-resume`) { changed = true; return json({ code: 'JUDGE_RESUME_CONFLICT' }, 409) }
-      return original(path, options)
-    })
-    open(`/ops/evaluations/${id}`)
-    fireEvent.click(await screen.findByRole('button', { name: '저장 답변 판정 이어가기' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /위 모델과 최대 사용량/ }))
-    fireEvent.click(screen.getByRole('button', { name: '유료 판정 접수' }))
-    await waitFor(() => expect(screen.queryByRole('region', { name: '저장 답변 판정 이어가기' })).toBeNull())
-    fireEvent.click(await screen.findByRole('button', { name: '저장 답변 판정 이어가기' }))
-    const section = screen.getByRole('region', { name: '저장 답변 판정 이어가기' })
-    await waitFor(() => expect(within(section).getByText('10회')).toBeTruthy())
-    expect(within(section).getByRole('checkbox')).toHaveProperty('checked', false)
-    expect(within(section).getByRole('button', { name: '유료 판정 접수' })).toHaveProperty('disabled', true)
-  })
-
-  it('실패 후처리를 새 이력으로 복구하고 원본 연결과 추가 호출 0회를 표시한다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    const child = '30000000-0000-4000-8000-000000000003'
-    const recovered = { ...completed, id: child, execution_mode: 'recovery', source_run_id: id, report_url: `/api/v1/ops/evaluations/${child}/report` }
-    fetchMock.mockImplementation(async (path, options) => {
-      if (path === `/api/v1/ops/evaluations/${id}`) return json({ ...completed, status: 'FAILED', report_url: null, postprocessing: {
-        inputs_ready: true, stage: 'publish', can_recover: true, blocked_reason: '', attempts: [],
-      } })
-      if (path === `/api/v1/ops/evaluations/${id}/recover`) return json(recovered, 202)
-      if (path === `/api/v1/ops/evaluations/${child}`) return json(recovered)
-      if (path === `/api/v1/ops/evaluations/${child}/review`) return json({ ...reviewDefaults, is_baseline: false, baseline_version: 0, baseline_history: [], reviews: [], material: null, material_error: '' })
-      return original(path, options)
-    })
-    await act(async () => { open(`/ops/evaluations/${id}`) })
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '결과 정리 다시 시도' })) })
-    const link = screen.getByRole('link', { name: '원본 실행과 실패 기록 보기' })
-    expect(link.getAttribute('href')).toBe(`/ops/evaluations/${id}`)
-    expect(screen.getByText(/AI를 추가로 호출하지 않았어요/)).toBeTruthy()
-    const options = fetchMock.mock.calls.find(([path]) => path.endsWith('/recover'))![1]!
-    expect(Object.keys(JSON.parse(String(options.body)))).toEqual(['request_id'])
-    expect(options.credentials).toBe('same-origin')
-    expect(options.headers).toMatchObject({ 'X-CSRFToken': 'rotated-token' })
-    expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/ops/evaluations')).toBe(false)
-  })
-
-  it('복구 접수 응답 유실과 재확인 모두 같은 UUID와 복구 API를 사용한다', async () => {
-    vi.mocked(crypto.randomUUID).mockReturnValue('30000000-0000-4000-8000-000000000003')
-    const original = fetchMock.getMockImplementation()!
-    const requests: string[] = []
-    let child = ''
-    const pending = () => ({ ...completed, id: child, execution_mode: 'recovery', source_run_id: id,
-      status: 'REQUESTED', can_retry: true, prefect_flow_run_id: null, report_url: null })
-    fetchMock.mockImplementation(async (path, options) => {
-      if (path === `/api/v1/ops/evaluations/${id}`) return json({ ...completed, status: 'FAILED', postprocessing: {
-        inputs_ready: true, stage: 'report', can_recover: true, blocked_reason: '', attempts: [],
-      } })
-      if (path === `/api/v1/ops/evaluations/${id}/recover`) {
-        child = JSON.parse(String(options?.body)).request_id
-        requests.push(child)
-        if (requests.length === 1) throw new TypeError('response lost')
-        return json(pending(), 503)
-      }
-      if (child && path === `/api/v1/ops/evaluations/${child}`) return json(pending())
-      return original(path, options)
-    })
-    open(`/ops/evaluations/${id}`)
-    fireEvent.click(await screen.findByRole('button', { name: '결과 정리 다시 시도' }))
-    expect(await screen.findByText(/연결할 수 없습니다/)).toBeTruthy()
-    const recoverAgain = screen.getByRole('button', { name: '결과 정리 다시 시도' })
-    await waitFor(() => expect(recoverAgain).toHaveProperty('disabled', false))
-    fireEvent.click(recoverAgain)
-    await waitFor(() => expect(requests).toHaveLength(2))
-    const retry = await screen.findByRole('button', { name: '접수 다시 확인' })
-    await waitFor(() => expect(retry).toHaveProperty('disabled', false))
-    fireEvent.click(retry)
-    await waitFor(() => expect(requests).toHaveLength(3))
-    expect(new Set(requests).size).toBe(1)
-    expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/ops/evaluations')).toBe(false)
-  })
-
-  it('저장된 답변을 추가 모델 호출 없이 별도 재평가하고 원본·평가기 버전을 구분한다', async () => {
-    const original = fetchMock.getMockImplementation()!
-    const child = '30000000-0000-4000-8000-000000000003'
-    const reassessed = { ...completed, id: child, execution_mode: 'recovery', recovery_kind: 'reassessment', source_run_id: id,
-      source_evaluator_version: 'a'.repeat(64), source_approved_evaluator_version: 'b'.repeat(64),
-      execution_spec: { dataset: { case_ids: ['TC01'], fixture_sha256: 'c'.repeat(64) }, evaluation: { sha256: 'd'.repeat(64) }, generation: null },
-      report_url: `/api/v1/ops/evaluations/${child}/report` }
-    fetchMock.mockImplementation(async (path, options) => {
-      if (path === `/api/v1/ops/evaluations/${id}`) return json({ ...completed, status: 'FAILED', report_url: null, postprocessing: {
-        inputs_ready: false, stage: 'publish', can_recover: false, blocked_reason: '이전 평가기와 다릅니다.',
-        can_reassess: true, reassessment_blocked_reason: '', attempts: [],
-      } })
-      if (path === `/api/v1/ops/evaluations/${id}/reassess`) return json(reassessed, 202)
-      if (path === `/api/v1/ops/evaluations/${child}`) return json(reassessed)
-      if (path === `/api/v1/ops/evaluations/${child}/review`) return json({ ...reviewDefaults, is_baseline: false, baseline_version: 0, baseline_history: [], reviews: [], material: null, material_error: '' })
-      return original(path, options)
-    })
-    open(`/ops/evaluations/${id}`)
-    expect(await screen.findByText(/저장된 답변을 다시 평가해 별도 기록으로 남겨요/)).toBeTruthy()
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '저장 답변 다시 평가' })) })
-    const originalLink = await screen.findByRole('link', { name: '원본 실행과 실패 기록 보기' }, { timeout: 5000 })
-    expect(originalLink.getAttribute('href')).toBe(`/ops/evaluations/${id}`)
-    expect(within(screen.getByRole('region', { name: '이번 평가 한눈에 보기' })).getByText(/저장된 답변을 다시 평가했어요/)).toBeTruthy()
-    fireEvent.click(screen.getByText('관리자용 기술 정보'))
-    expect(screen.getByText('원본에 기록된 평가기 버전').nextElementSibling?.textContent).toBe('a'.repeat(64))
-    expect(screen.getByText('원본 접수 시 승인된 평가기 버전').nextElementSibling?.textContent).toBe('b'.repeat(64))
-    const options = fetchMock.mock.calls.find(([path]) => path.endsWith('/reassess'))![1]!
-    expect(Object.keys(JSON.parse(String(options.body)))).toEqual(['request_id'])
-    expect(options.credentials).toBe('same-origin')
-    expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/ops/evaluations')).toBe(false)
   })
 
   it('완료된 재평가에서 기준 응답의 버전이 없으면 미확인으로 표시한다', async () => {
@@ -2210,41 +1891,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.getByText('실행기: 미확인')).toBeTruthy()
   })
 
-  it('재평가 응답 유실과 접수 재확인에 같은 요청 ID와 재평가 API만 사용한다', async () => {
-    vi.mocked(crypto.randomUUID).mockReturnValue('30000000-0000-4000-8000-000000000003')
-    const original = fetchMock.getMockImplementation()!
-    const requests: string[] = []
-    let child = ''
-    const pending = () => ({ ...completed, id: child, execution_mode: 'recovery', recovery_kind: 'reassessment', source_run_id: id,
-      status: 'REQUESTED', can_retry: true, prefect_flow_run_id: null, report_url: null })
-    fetchMock.mockImplementation(async (path, options) => {
-      if (path === `/api/v1/ops/evaluations/${id}`) return json({ ...completed, status: 'FAILED', postprocessing: {
-        inputs_ready: false, stage: 'publish', can_recover: false, blocked_reason: '이전 평가기와 다릅니다.',
-        can_reassess: true, reassessment_blocked_reason: '', attempts: [],
-      } })
-      if (path === `/api/v1/ops/evaluations/${id}/reassess`) {
-        child = JSON.parse(String(options?.body)).request_id
-        requests.push(child)
-        if (requests.length === 1) throw new TypeError('response lost')
-        return json(pending(), 503)
-      }
-      if (child && path === `/api/v1/ops/evaluations/${child}`) return json(pending())
-      return original(path, options)
-    })
-    open(`/ops/evaluations/${id}`)
-    fireEvent.click(await screen.findByRole('button', { name: '저장 답변 다시 평가' }))
-    expect(await screen.findByText(/연결할 수 없습니다/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '저장 답변 다시 평가' }))
-    await waitFor(() => expect(requests).toHaveLength(2))
-    const retry = await screen.findByRole('button', { name: '접수 다시 확인' })
-    await waitFor(() => expect(retry).toHaveProperty('disabled', false))
-    fireEvent.click(retry)
-    await waitFor(() => expect(requests).toHaveLength(3))
-    expect(new Set(requests).size).toBe(1)
-    expect(fetchMock.mock.calls.some(([path]) => path.endsWith('/recover') || path === '/api/v1/ops/evaluations')).toBe(false)
-  })
-
-  it('같은 평가기로 이미 재평가했다면 재접수를 막고 그 이력을 보여 준다', async () => {
+  it('이전 재평가 이력을 조회할 수 있다', async () => {
     const original = fetchMock.getMockImplementation()!
     const child = '30000000-0000-4000-8000-000000000003'
     fetchMock.mockImplementation(async (path, options) => path === `/api/v1/ops/evaluations/${id}`
@@ -2254,10 +1901,7 @@ describe('React LLMOps 운영 화면', () => {
         attempts: [{ id: child, status: 'FAILED', status_label: '실패', recovery_kind: 'reassessment' }],
       } }) : original(path, options))
     open(`/ops/evaluations/${id}`)
-    expect(await screen.findByText('이미 다시 평가한 기록이 있어요. 아래 기록을 확인해 주세요.')).toBeTruthy()
-    expect(screen.getByText(/같은 평가기로 재평가한 기록이 있습니다/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: '저장 답변 다시 평가' })).toBeNull()
-    expect(screen.getByRole('link', { name: '1번째 다시 평가 · 실패' }).getAttribute('href')).toBe(`/ops/evaluations/${child}`)
+    expect((await screen.findByRole('link', { name: '1번째 다시 평가 · 실패' })).getAttribute('href')).toBe(`/ops/evaluations/${child}`)
   })
 
   it('불완전한 입력은 복구 버튼을 숨기고 이전 복구 이력을 보여 준다', async () => {
@@ -2269,9 +1913,8 @@ describe('React LLMOps 운영 화면', () => {
         attempts: [{ id: child, status: 'CRASHED', status_label: '실행 중단' }],
       } }) : original(path, options))
     open(`/ops/evaluations/${id}`)
-    expect(await screen.findByText(/완료된 응답을 확인할 수 없습니다/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: '결과 정리 다시 시도' })).toBeNull()
-    expect(screen.getByRole('link', { name: '1번째 결과 정리 · 실행 중단' }).getAttribute('href')).toBe(`/ops/evaluations/${child}`)
+    expect((await screen.findByRole('link', { name: '1번째 결과 정리 · 실행 중단' })).getAttribute('href')).toBe(`/ops/evaluations/${child}`)
   })
 
   it('기존 로그인 화면으로 갔다가 같은 Ops 상세로 돌아오고 Core 로그아웃을 실행한다', async () => {

@@ -384,25 +384,6 @@ jobs:
           export LLMOPS_LEGACY_FIXTURE_COMMAND="$(python -c 'import json,sys; print(json.dumps(sys.argv[1:]))' docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation exec -T ops-service python -c)"
           pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --seed-dev-accounts --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-verification.json
           pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --compare-captures --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-comparison-verification.json
-      - name: Verify failed publication recovery through Ops and Prefect without model calls
-        shell: bash
-        run: |
-          set -a
-          source infrastructure/llmops/.env.ops
-          set +a
-          export CORE_ADMIN_EMAIL=admin@govbiz.local
-          export CORE_ADMIN_PASSWORD="$OPS_ADMIN_PASSWORD"
-          dc() {
-            docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation "$@"
-          }
-          source_id=$(python -c 'from uuid import uuid4; print(uuid4())')
-          fixture="$PWD/infrastructure/llmops/recovery_smoke_fixture.py:/tmp/recovery_smoke_fixture.py:ro"
-          dc run --rm --no-deps -v "$fixture" -e OPENAI_API_KEY= -e LLMOPS_LIVE_ENABLED=false evaluation-runner /app/pipelines/.venv/bin/python /tmp/recovery_smoke_fixture.py prepare --source-id "$source_id"
-          dc run --rm --no-deps -v "$fixture" ops-service python /tmp/recovery_smoke_fixture.py register --source-id "$source_id" --operator-email "$CORE_ADMIN_EMAIL"
-          pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --recover-source "$source_id" --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-recovery-verification.json
-          recovery_id=$(python -c 'import json; print(json.load(open("work/llmops-ci/ops-recovery-verification.json"))["request_id"])')
-          dc run --rm -T --no-deps -v "$fixture" ops-service python /tmp/recovery_smoke_fixture.py export-recovered --source-id "$source_id" --recovery-id "$recovery_id" |
-            dc run --rm -T --no-deps -v "$fixture" -e OPENAI_API_KEY= -e LLMOPS_LIVE_ENABLED=false evaluation-runner /app/pipelines/.venv/bin/python /tmp/recovery_smoke_fixture.py verify --source-id "$source_id" --recovery-id "$recovery_id"
       - name: Stop this job's development containers
         # Earlier validation can fail before the Compose env files are created.
         if: ${{ always() && steps.development-credentials.outcome == 'success' }}

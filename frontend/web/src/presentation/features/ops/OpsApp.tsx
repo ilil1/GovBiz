@@ -1,7 +1,7 @@
 import { createRequestId } from './requestId'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { cancelEvaluation, getEvaluation, getEvaluationCatalog, getOpsSession, getPromptProfile, listEvaluations, OpsApiError, reassessEvaluation, recoverEvaluation, resumeEvaluationJudge, submitEvaluation, supportsMandatoryEvaluation } from '../../../data/ops/opsApi'
+import { cancelEvaluation, getEvaluation, getEvaluationCatalog, getOpsSession, getPromptProfile, listEvaluations, OpsApiError, submitEvaluation, supportsMandatoryEvaluation } from '../../../data/ops/opsApi'
 import { appContainer } from '../../../app/appContainer'
 import { useAppDispatch } from '../../../app/hooks'
 import { signedOut } from '../../shared/auth/state/authSlice'
@@ -45,19 +45,6 @@ const evaluationProblem = (code: string) => ({
   EVALUATION_CRASHED: '평가가 중단됐어요. 작업 기록을 확인해 주세요.',
   EVALUATION_CANCELLED: '평가가 취소됐어요.',
 } as Record<string, string>)[code] ?? '문제가 생겼어요. 자세한 내용은 아래 기록을 확인해 주세요.'
-const recoveryBlockedMessage = (reason: string) => ({
-  '진행 중인 복구 실행을 먼저 확인하세요.': '이미 진행 중인 결과 정리를 먼저 확인해 주세요.',
-  '완료 응답·입력 무결성 또는 원본 평가기 버전의 호환성을 확인할 수 없습니다.': '필요한 자료나 설정을 확인하지 못해 결과를 다시 정리할 수 없어요.',
-  '실행 종료 상태를 확인한 뒤 실패한 후처리만 복구할 수 있습니다.': '평가가 끝난 뒤 결과를 다시 정리할 수 있어요.',
-} as Record<string, string>)[reason] ?? '지금은 결과를 다시 정리할 수 없어요. 자세한 내용은 관리자에게 확인해 주세요.'
-const reassessmentBlockedMessage = (reason: string) => ({
-  '같은 평가기로 재평가한 기록이 있습니다. 결과 또는 실패 원인을 확인해 주세요.': '이미 다시 평가한 기록이 있어요. 아래 기록을 확인해 주세요.',
-  '진행 중인 복구 또는 재평가를 먼저 확인해 주세요.': '이미 진행 중인 작업을 먼저 확인해 주세요.',
-  '평가의 종료 상태를 확인할 수 없어 재평가할 수 없습니다.': '평가가 끝났는지 확인한 뒤 다시 평가할 수 있어요.',
-  '평가가 종료된 후 재평가할 수 있습니다.': '평가가 끝난 뒤 다시 평가할 수 있어요.',
-  '저장된 응답과 재평가 입력을 확인할 수 없습니다.': '필요한 자료를 확인하지 못해 다시 평가할 수 없어요.',
-} as Record<string, string>)[reason] ?? '지금은 다시 평가할 수 없어요. 자세한 내용은 관리자에게 확인해 주세요.'
-
 
 function Status({ run }: { run: EvaluationRun }) {
   return <span className={workspaceTagClassName(run.error_code || ['FAILED', 'CRASHED', 'RESULT_ERROR'].includes(run.status) ? 'danger' : run.status === 'COMPLETED' ? 'ok' : 'info')}>{run.status_label}</span>
@@ -659,17 +646,9 @@ function EvaluationDetailSection({ title, label, children }: { title: string; la
 
 function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => void; onReviewChanged: () => void }) {
   const { runId = '' } = useParams()
-  const navigate = useNavigate()
   const cancelInFlight = useRef(false)
   const readVersion = useRef(0)
   const [cancelError, setCancelError] = useState('')
-  const recoveryRequest = useRef<{ source: string; id: string } | null>(null)
-  const reassessmentRequest = useRef<{ source: string; id: string } | null>(null)
-  const reassessmentInFlight = useRef(false)
-  const judgeRequest = useRef<{ source: string; id: string; approval: string } | null>(null)
-  const judgeInFlight = useRef(false)
-  const [judgeOpen, setJudgeOpen] = useState(false)
-  const [judgeConsent, setJudgeConsent] = useState<string | null>(null)
   const [run, setRun] = useState<EvaluationRun | null>(null)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -679,23 +658,6 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
   const secondaryAction = `${styles.secondaryButton} min-h-11 !text-sm`
   const terminal = run !== null && ['COMPLETED', 'FAILED', 'CANCELLED', 'CRASHED'].includes(run.status)
   const failed = run !== null && ['FAILED', 'CRASHED'].includes(run.status) && !run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE'
-  const canRecover = !!run?.postprocessing?.can_recover
-  const canReassess = !!run?.postprocessing?.can_reassess
-  const judgePreview = run?.postprocessing?.judge_resume ?? null
-  const judgeApplies = run?.execution_mode === 'live' && ['FAILED', 'CRASHED'].includes(run.status)
-  const canJudge = judgeApplies && !!judgePreview?.can_resume && !run?.status_stale && run?.error_code !== 'PREFECT_STATUS_UNAVAILABLE'
-  const judgeBlockedReason = judgeApplies && !judgePreview?.can_resume ? judgePreview?.blocked_reason ?? '' : ''
-  const recoveryReason = run?.postprocessing?.blocked_reason ?? ''
-  const reassessmentReason = run?.postprocessing?.reassessment_blocked_reason ?? ''
-  const showRecoveryDetail = !!recoveryReason && !(run?.status === 'COMPLETED' && recoveryReason === '실행 종료 상태를 확인한 뒤 실패한 후처리만 복구할 수 있습니다.')
-  const showReassessmentDetail = !!reassessmentReason && !(run?.status === 'COMPLETED' && reassessmentReason === '평가가 종료된 후 재평가할 수 있습니다.')
-  const previousWorkNotice = recoveryReason === '진행 중인 복구 실행을 먼저 확인하세요.' ? recoveryBlockedMessage(recoveryReason)
-    : ['같은 평가기로 재평가한 기록이 있습니다. 결과 또는 실패 원인을 확인해 주세요.', '진행 중인 복구 또는 재평가를 먼저 확인해 주세요.'].includes(reassessmentReason) ? reassessmentBlockedMessage(reassessmentReason) : ''
-  const shownPreviousWorkNotice = !run?.can_retry && !canRecover && !canReassess ? previousWorkNotice : ''
-  const detailRecoveryReason = !canRecover && recoveryReason && recoveryBlockedMessage(recoveryReason) !== shownPreviousWorkNotice ? recoveryBlockedMessage(recoveryReason) : ''
-  const detailReassessmentReason = !canReassess && reassessmentReason && reassessmentBlockedMessage(reassessmentReason) !== shownPreviousWorkNotice ? reassessmentBlockedMessage(reassessmentReason) : ''
-  useEffect(() => { setJudgeOpen(false); setJudgeConsent(null) }, [runId])
-  useEffect(() => { setJudgeConsent(null) }, [judgePreview?.approval_sha256])
   useEffect(() => {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -716,17 +678,10 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
     return () => { controller.abort(); clearTimeout(timer) }
   }, [runId, refresh])
   const retry = async () => {
-    if (!run || busy) return
+    if (!run?.can_retry || busy || !['live', 'replay'].includes(run.execution_mode)) return
     setBusy(true)
     try {
-      if (run.execution_mode === 'judge') {
-        if (!run.source_run_id || !run.judge_approval_sha256) throw new Error('판정 접수 정보를 확인할 수 없습니다. 상태를 다시 확인해 주세요.')
-        setRun(await resumeEvaluationJudge(run.source_run_id, run.id, run.judge_approval_sha256))
-      } else {
-        setRun(run.execution_mode === 'recovery' && run.source_run_id
-          ? await (run.recovery_kind === 'reassessment' ? reassessEvaluation : recoverEvaluation)(run.source_run_id, run.id)
-          : await submitEvaluation(run.id, run.dataset_id, run.candidate_capture_id, run.reference_capture_id, run.live_config, run.baseline_version, undefined, run.execution_profile))
-      }
+      setRun(await submitEvaluation(run.id, run.dataset_id, run.candidate_capture_id, run.reference_capture_id, run.live_config, run.baseline_version, undefined, run.execution_profile))
       setRefresh((value) => value + 1)
     }
     catch (reason) {
@@ -746,50 +701,6 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
     } finally {
       cancelInFlight.current = false; setBusy(false); setRefresh((value) => value + 1)
     }
-  }
-  const recover = async () => {
-    if (!run || busy) return
-    if (recoveryRequest.current?.source !== run.id) recoveryRequest.current = { source: run.id, id: createRequestId() }
-    setBusy(true)
-    try {
-      const result = await recoverEvaluation(run.id, recoveryRequest.current.id)
-      setError(''); navigate(`${listPath}/${result.id}`)
-    } catch (reason) {
-      if (reason instanceof OpsApiError && (reason.status === 401 || reason.status === 403)) expiry.current()
-      else setError(message(reason))
-    } finally { setBusy(false) }
-  }
-  const reassess = async () => {
-    if (!run || busy || reassessmentInFlight.current) return
-    if (reassessmentRequest.current?.source !== run.id) reassessmentRequest.current = { source: run.id, id: createRequestId() }
-    reassessmentInFlight.current = true; setBusy(true)
-    try {
-      const result = await reassessEvaluation(run.id, reassessmentRequest.current.id)
-      setError(''); navigate(`${listPath}/${result.id}`)
-    } catch (reason) {
-      if (reason instanceof OpsApiError && (reason.status === 401 || reason.status === 403)) expiry.current()
-      else setError(message(reason))
-    } finally { reassessmentInFlight.current = false; setBusy(false) }
-  }
-  const resumeJudge = async () => {
-    const approval = judgePreview?.approval_sha256
-    if (!run || !canJudge || !approval || judgeConsent !== approval || busy || judgeInFlight.current) return
-    if (judgeRequest.current?.source !== run.id || judgeRequest.current.approval !== approval) {
-      judgeRequest.current = { source: run.id, id: createRequestId(), approval }
-    }
-    judgeInFlight.current = true; setBusy(true)
-    try {
-      const result = await resumeEvaluationJudge(run.id, judgeRequest.current.id, approval)
-      setError(''); navigate(`${listPath}/${result.id}`)
-    } catch (reason) {
-      if (reason instanceof OpsApiError && (reason.status === 401 || reason.status === 403)) expiry.current()
-      else {
-        setError(message(reason))
-        if (reason instanceof OpsApiError && reason.status === 409) {
-          judgeRequest.current = null; setJudgeConsent(null); setJudgeOpen(false); setRefresh((value) => value + 1)
-        }
-      }
-    } finally { judgeInFlight.current = false; setBusy(false) }
   }
   return <>
     <WorkspacePageHeader title="평가 이력 상세" parent={{ to: listPath, label: '평가 이력' }} actions={run && (run.status !== 'COMPLETED' || run.status_stale) ? <Status run={run} /> : undefined} />
@@ -811,26 +722,8 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
               {run.can_retry ? <>
                 <p className="text-sm leading-6">평가 요청이 접수됐는지 다시 확인해 주세요.</p>
                 <button className={primaryAction} disabled={busy} onClick={() => void retry()}>{busy ? '확인 중…' : '접수 다시 확인'}</button>
-                {canRecover && <>
-                  <p className="text-sm leading-6">이미 만든 답변으로 결과를 다시 정리할 수도 있어요. AI를 추가로 호출하지 않아요.</p>
-                  <button className={secondaryAction} disabled={busy} onClick={() => void recover()}>{busy ? '요청 중…' : '결과 정리 다시 시도'}</button>
-                </>}
-                {canJudge && <button className={secondaryAction} disabled={busy} onClick={() => setJudgeOpen(true)}>저장 답변 판정 이어가기</button>}
-              </> : canRecover ? <>
-                <p className="text-sm leading-6">이미 만든 답변으로 결과를 다시 정리해요. AI를 추가로 호출하지 않아요.</p>
-                <button className={primaryAction} disabled={busy} onClick={() => void recover()}>{busy ? '요청 중…' : '결과 정리 다시 시도'}</button>
-              </> : canReassess ? <>
-                <p className="text-sm leading-6">저장된 답변을 다시 평가해 별도 기록으로 남겨요. AI를 추가로 호출하지 않아요.</p>
-                <button className={primaryAction} disabled={busy} onClick={() => void reassess()}>{busy ? '요청 중…' : '저장 답변 다시 평가'}</button>
-              </> : canJudge ? <>
-                <p className="text-sm leading-6">저장된 답변으로 남은 AI 판정을 진행할 수 있어요.</p>
-                <button className={primaryAction} disabled={busy} onClick={() => setJudgeOpen(true)}>저장 답변 판정 이어가기</button>
-              </> : judgeBlockedReason ? <>
-                <p className="text-sm leading-6">{judgeBlockedReason}</p>
-                {/예산|사용량/.test(judgeBlockedReason) && <Link className={secondaryAction} to="/ops/budget">예산 관리에서 확인</Link>}
-                {judgeBlockedReason === '저장된 답변과 판정 재개 조건을 확인할 수 없습니다.' && <Link className={secondaryAction} to={`${listPath}/new`}>새 평가 만들기</Link>}
               </> : <>
-                <p className="text-sm leading-6">{shownPreviousWorkNotice || '평가를 다시 시작하려면 새 평가를 만들어 주세요.'}</p>
+                <p className="text-sm leading-6">평가를 다시 시작하려면 새 평가를 만들어 주세요.</p>
                 <Link className={primaryAction} to={`${listPath}/new`}>새 평가 만들기</Link>
                 {run.execution_mode === 'live' && (!run.error_code || run.error_code === 'EVALUATION_FAILED') && <>
                   <p className="text-sm leading-6">중단 원인은 다양할 수 있습니다. 전체 사용 한도와 작업 기록을 확인해 주세요.</p>
@@ -839,44 +732,21 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
               </>}
               {error && <button className={secondaryAction} onClick={() => setRefresh((value) => value + 1)}>상태 다시 확인</button>}
             </div>
-            {judgeOpen && canJudge && judgePreview && <section aria-label="저장 답변 판정 이어가기" className="grid gap-3 rounded-xl border border-line bg-surface-muted p-4 text-sm">
-              <h3 className="font-semibold">저장 답변 판정 이어가기</h3>
-              <p className="leading-6">기존 답변을 다시 사용하며 새 답변은 만들지 않습니다. 답변과 근거를 OpenAI에 전송해 근거 충실도와 질문 관련성을 판정하며, 실제 사용량에 따라 비용이 발생합니다.</p>
-              <dl className="grid gap-2 sm:grid-cols-2">
-                <div><dt className="text-ink-muted">판정 모델</dt><dd className="font-semibold">{judgePreview.model}</dd></div>
-                <div><dt className="text-ink-muted">최대 AI 요청</dt><dd className="font-semibold">{judgePreview.max_calls?.toLocaleString()}회</dd></div>
-                <div><dt className="text-ink-muted">최대 입력</dt><dd className="font-semibold">{judgePreview.max_input_tokens?.toLocaleString()}토큰</dd></div>
-                <div><dt className="text-ink-muted">최대 출력</dt><dd className="font-semibold">{judgePreview.max_output_tokens?.toLocaleString()}토큰</dd></div>
-              </dl>
-              <Link className="w-fit font-medium text-brand-primary underline underline-offset-4" to="/ops/budget">예산 관리에서 잔여 한도 확인</Link>
-              <label className="flex items-start gap-2 leading-6"><input type="checkbox" className="mt-1 shrink-0" disabled={busy} checked={judgeConsent === judgePreview.approval_sha256 && judgeConsent !== null} onChange={(event) => setJudgeConsent(event.target.checked ? judgePreview.approval_sha256 : null)} />위 모델과 최대 사용량을 확인하고 유료 판정을 승인합니다.</label>
-              <div className="flex flex-wrap gap-2"><button className={primaryAction} disabled={busy || !judgePreview.approval_sha256 || judgeConsent !== judgePreview.approval_sha256} onClick={() => void resumeJudge()}>{busy ? '접수 중…' : '유료 판정 접수'}</button><button className={secondaryAction} disabled={busy} onClick={() => { setJudgeOpen(false); setJudgeConsent(null) }}>닫기</button></div>
-            </section>}
-            {(run.error_message || detailRecoveryReason || detailReassessmentReason) && <details className="group rounded-xl border border-line text-sm">
+            {run.error_message && <details className="group rounded-xl border border-line text-sm">
               <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary [&::-webkit-details-marker]:hidden"><span>문제 자세히 보기</span><span aria-hidden="true" className="shrink-0 text-xs text-brand-primary"><span className="group-open:hidden">펼치기 +</span><span className="hidden group-open:inline">접기 −</span></span></summary>
               <div className="grid gap-3 border-t border-line p-4 leading-6">
                 {run.error_message && <details><summary className="cursor-pointer font-semibold">관리자용 원본 메시지</summary><p className="mt-2 whitespace-pre-wrap break-words text-ink-muted">{run.error_message}</p></details>}
-                {detailRecoveryReason && <p>{detailRecoveryReason}</p>}
-                {detailReassessmentReason && <p>{detailReassessmentReason}</p>}
               </div>
             </details>}
           </> : <>
-          {(!['COMPLETED', 'QUEUED'].includes(run.status) || run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE') && <p role={run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' || ['RESULT_ERROR', 'FAILED', 'CRASHED'].includes(run.status) ? 'alert' : undefined} className="text-sm leading-6">{run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' ? '상태를 다시 확인해 주세요. 평가가 끝났는지는 아직 알 수 없어요.' : run.status === 'CANCELLED' ? '취소된 평가의 결과는 확인할 수 없습니다.' : run.status === 'CANCELLING' ? '취소가 끝날 때까지 기다려 주세요.' : run.status === 'RESULT_ERROR' ? evaluationProblem(run.error_code) : ['FAILED', 'CRASHED'].includes(run.status) ? (canRecover ? '만들어진 답변으로 결과 정리를 다시 시도할 수 있어요.' : run.can_retry ? '평가 요청이 접수됐는지 다시 확인해 주세요.' : canReassess ? '저장된 답변을 다시 평가할 수 있어요.' : run.error_code ? evaluationProblem(run.error_code) : '오류 내용을 확인한 뒤 새 평가를 진행해 주세요.') : '완료되면 결과를 확인할 수 있어요.'}</p>}
+          {(!['COMPLETED', 'QUEUED'].includes(run.status) || run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE') && <p role={run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' || ['RESULT_ERROR', 'FAILED', 'CRASHED'].includes(run.status) ? 'alert' : undefined} className="text-sm leading-6">{run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' ? '상태를 다시 확인해 주세요. 평가가 끝났는지는 아직 알 수 없어요.' : run.status === 'CANCELLED' ? '취소된 평가의 결과는 확인할 수 없습니다.' : run.status === 'CANCELLING' ? '취소가 끝날 때까지 기다려 주세요.' : run.status === 'RESULT_ERROR' ? evaluationProblem(run.error_code) : ['FAILED', 'CRASHED'].includes(run.status) ? (run.can_retry ? '평가 요청이 접수됐는지 다시 확인해 주세요.' : run.error_code ? evaluationProblem(run.error_code) : '오류 내용을 확인한 뒤 새 평가를 진행해 주세요.') : '완료되면 결과를 확인할 수 있어요.'}</p>}
           {run.status === 'COMPLETED' && (run.execution_mode === 'replay' || run.recovery_kind === 'reassessment' || run.execution_mode === 'recovery' || run.execution_mode === 'judge' || run.evaluation_scope !== 'fixed-answer-context-only') && <p className="text-sm leading-6 text-ink-muted">{run.execution_mode === 'judge' ? '기존 답변을 다시 사용해 AI 판정을 완료했어요. 새 답변은 만들지 않았어요.' : run.execution_mode === 'replay' ? '저장된 답변을 확인한 결과예요. 현재 모델의 성능을 새로 측정한 것은 아니에요.' : run.recovery_kind === 'reassessment' ? '저장된 답변을 다시 평가했어요. AI를 추가로 호출하지 않았어요.' : run.execution_mode === 'recovery' ? '기존 답변으로 결과를 다시 정리했어요. AI를 추가로 호출하지 않았어요.' : null}{run.evaluation_scope !== 'fixed-answer-context-only' && ' 평가 범위를 확인할 수 없어요.'}</p>}
           {cancelError && <p role="alert" className="text-sm text-red-700">{cancelError}</p>}
           <div className="flex flex-wrap items-center gap-3">
             {run.can_retry && <button className={primaryAction} disabled={busy} onClick={() => void retry()}>{busy ? '확인 중…' : '접수 다시 확인'}</button>}
-            {!run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE' && canRecover && <button className={primaryAction} disabled={busy} onClick={() => void recover()}>{busy ? '요청 중…' : '결과 정리 다시 시도'}</button>}
-            {!run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE' && run.status !== 'COMPLETED' && !run.can_retry && !canRecover && canReassess && <button className={primaryAction} disabled={busy} onClick={() => void reassess()}>{busy ? '요청 중…' : '저장 답변 다시 평가'}</button>}
-            {run.status === 'COMPLETED' && canReassess && <button className={secondaryAction} disabled={busy} onClick={() => void reassess()}>{busy ? '재평가 접수 중…' : '저장 답변 다시 평가'}</button>}
-            {!run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE' && !run.can_retry && !canRecover && !canReassess && ['FAILED', 'CRASHED'].includes(run.status) && <Link className={primaryAction} to={`${listPath}/new`}>새 평가 만들기</Link>}
+            {!run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE' && !run.can_retry && ['FAILED', 'CRASHED'].includes(run.status) && <Link className={primaryAction} to={`${listPath}/new`}>새 평가 만들기</Link>}
             {(run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' || run.status === 'RESULT_ERROR' || !!error || !!cancelError || (!terminal && !run.prefect_flow_run_id && run.status !== 'CANCELLING' && !run.can_retry)) && <button className={secondaryAction} onClick={() => setRefresh((value) => value + 1)}>상태 다시 확인</button>}
           </div>
-          {canRecover && <p className="text-sm text-ink-muted">이미 만든 답변으로 결과를 정리합니다. 추가 AI 호출은 없습니다.</p>}
-          {run.status === 'COMPLETED' && canReassess && <p className="text-sm text-ink-muted">AI를 추가로 호출하지 않고 별도 기록으로 저장해요.</p>}
-          {run.status !== 'COMPLETED' && !run.can_retry && !canRecover && canReassess && <p className="text-sm text-ink-muted">저장된 답변을 다시 평가해 별도 기록으로 남겨요. AI를 추가로 호출하지 않아요.</p>}
-          {run.status !== 'COMPLETED' && ['FAILED', 'CRASHED', 'CANCELLED', 'RESULT_ERROR'].includes(run.status) && !canRecover && run.postprocessing?.blocked_reason && !(run.status === 'CANCELLED' && run.postprocessing.blocked_reason === '완료 응답·입력 무결성 또는 원본 평가기 버전의 호환성을 확인할 수 없습니다.') && <p className="text-sm text-ink-muted">{recoveryBlockedMessage(run.postprocessing.blocked_reason)}</p>}
-          {run.status !== 'COMPLETED' && ['FAILED', 'CRASHED', 'CANCELLED', 'RESULT_ERROR'].includes(run.status) && !run.can_retry && !canRecover && !canReassess && run.postprocessing?.reassessment_blocked_reason && !(run.status === 'CANCELLED' && run.postprocessing.reassessment_blocked_reason === '저장된 응답과 재평가 입력을 확인할 수 없습니다.') && <p className="text-sm text-ink-muted">{reassessmentBlockedMessage(run.postprocessing.reassessment_blocked_reason)}</p>}
           {run.error_message && !(run.status === 'CANCELLED' && run.error_code === 'EVALUATION_CANCELLED') && <details className="text-sm"><summary className="cursor-pointer font-semibold">문제 원인과 해결 방법</summary><p className="mt-2 leading-6">{evaluationProblem(run.error_code)}</p><details className="mt-3 text-ink-muted"><summary className="cursor-pointer">관리자용 원본 메시지</summary><p className="mt-2 whitespace-pre-wrap break-words">{run.error_message}</p></details></details>}
           </>}
           {run.can_cancel && <section aria-label="평가 취소하기" className="grid justify-items-start gap-3 rounded-xl border border-line p-4 text-sm">
@@ -910,14 +780,6 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
                 <span>관리자용 기술 정보</span><span aria-hidden="true" className="text-xs text-brand-primary"><span className="group-open:hidden">펼치기 +</span><span className="hidden group-open:inline">접기 −</span></span>
               </summary>
               <div className="grid min-w-0 gap-5 border-t border-line p-4 text-sm">
-                {run.postprocessing && (run.status !== 'COMPLETED' || showRecoveryDetail || showReassessmentDetail) && <section aria-label="처리 정보">
-                  <h3 className="font-semibold">처리 정보</h3>
-                  <div className="mt-2 grid gap-2 text-ink-muted">
-                    {run.status !== 'COMPLETED' && <><p>저장된 답변으로 결과를 다시 정리할 자료: {run.postprocessing.inputs_ready ? '확인됨' : '확인할 수 없음'}</p><p>결과 처리에서 마지막으로 기록된 단계: {{ unverified: '확인할 수 없음', report: '보고서 생성', publish: '결과 등록', completed: '결과 정리 완료' }[run.postprocessing.stage]}</p></>}
-                    {showRecoveryDetail && <p>결과 정리: {recoveryReason}</p>}
-                    {showReassessmentDetail && <p>다시 평가: {reassessmentReason}</p>}
-                  </div>
-                </section>}
                 <section aria-label="처리 시간">
                   <h3 className="font-semibold">처리 시간</h3>
                   <dl className="mt-2 divide-y divide-line">{([

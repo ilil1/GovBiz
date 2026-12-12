@@ -21,7 +21,6 @@ from .artifact_server import application
 from .catalog import DATASETS, LEGACY_DATASET_ID
 from .execution_spec import read_release
 from .models import EvaluationRun
-from .recovery import recovery_config
 from .reviews import review_material
 from .runtime_checks import inspect_runtime
 from .services import read_result
@@ -162,11 +161,10 @@ class ArtifactStoreTests(ArtifactServerMixin, SimpleTestCase):
             with error:
                 return error.code, error.read(), error.headers
 
-    def test_http_report_review_and_recovery_without_any_local_mount(self):
+    def test_http_report_and_review_without_local_files(self):
         report = self.write_complete()
         self.assertEqual(read_result(self.run)[2], report)
         self.assertTrue(review_material(self.run)["cases"])
-        self.assertEqual(recovery_config(self.run)["source_run_id"], str(self.run.id))
         self.assertFalse(settings.LLMOPS_RESULTS_DIR.exists())
         self.assertFalse(settings.LLMOPS_EVIDENCE_DIR.exists())
         # The verified report is returned from the same bytes, never re-opened after its hash check.
@@ -175,16 +173,12 @@ class ArtifactStoreTests(ArtifactServerMixin, SimpleTestCase):
         with self.assertRaises(artifact_store.ResultsUnavailable):
             read_result(self.run)
 
-    def test_comparison_and_recovery_tampering_remain_explicit_errors(self):
+    def test_comparison_tampering_is_rejected(self):
         self.write_complete()
         path = self.folder / "evaluation/comparison.json"
         path.write_bytes(path.read_bytes() + b" ")
         with self.assertRaises(artifact_store.ResultsUnavailable):
             read_result(self.run)
-        path = self.evidence / DATASETS[self.run.dataset_id]["captures"][0]["path"]
-        path.write_bytes(path.read_bytes() + b" ")
-        with self.assertRaises(artifact_store.ResultsUnavailable):
-            recovery_config(self.run)
 
     def test_new_json_report_requires_exact_comparison_digest(self):
         self.write_complete()

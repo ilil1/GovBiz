@@ -11,7 +11,6 @@ from rest_framework.test import APIClient
 from .catalog import RAG_SCOPE
 from .dataset_management import change_dataset
 from .models import EvaluationDataset, EvaluationDatasetRevision, EvaluationRun
-from .recovery import submit_recovery
 from .schedules import ScheduleBlocked, dispatch_due_schedules, require_enabled
 from .services import RagEvaluationRetired, submit_run
 
@@ -182,30 +181,6 @@ class RagRetirementTests(SimpleTestCase):
         blocked.update.assert_called_once()
         self.assertEqual(blocked.update.call_args.kwargs["status"], "BLOCKED")
         self.assertEqual(blocked.update.call_args.kwargs["reason_code"], "RAG_EVALUATION_RETIRED")
-
-    def test_new_recovery_is_rejected_without_syncing(self):
-        source = SimpleNamespace(execution_spec={"evaluation_scope": RAG_SCOPE}, comparison={})
-        with (
-            patch("apps.evaluations.recovery.EvaluationRun.objects.filter") as runs,
-            patch("apps.evaluations.recovery.sync_run") as sync,
-        ):
-            runs.return_value.first.return_value = None
-            with self.assertRaises(RagEvaluationRetired):
-                submit_recovery(SimpleNamespace(pk=1), source, uuid4())
-            sync.assert_not_called()
-
-    def test_existing_recovery_request_can_still_be_confirmed(self):
-        source = SimpleNamespace(pk=uuid4(), execution_spec={"evaluation_scope": RAG_SCOPE})
-        run = SimpleNamespace(source_run_id=source.pk, requested_by_id=1, recovery_config={})
-        with (
-            patch("apps.evaluations.recovery.EvaluationRun.objects.filter") as runs,
-            patch("apps.evaluations.recovery.dispatch_run", return_value=run) as dispatch,
-        ):
-            runs.return_value.first.return_value = run
-            result, created = submit_recovery(SimpleNamespace(pk=1), source, uuid4())
-        self.assertIs(result, run)
-        self.assertFalse(created)
-        dispatch.assert_called_once_with(run)
 
 
 class EvaluationListRetirementTests(TestCase):

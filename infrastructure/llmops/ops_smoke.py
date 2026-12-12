@@ -20,7 +20,7 @@ from urllib.request import (
     Request,
     build_opener,
 )
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 
 class LoopbackHTTPConnection(HTTPConnection):
@@ -150,9 +150,7 @@ def main():
     parser.add_argument("--base-url", default="http://localhost:5173")
     parser.add_argument("--seed-dev-accounts", action="store_true", help="격리 CI Core에서만 개발용 계정 생성")
     parser.add_argument("--legacy-contract", action="store_true", help="격리 테스트에서 숨겨진 과거 자료의 내부 계약 검증")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--compare-captures", action="store_true", help="기존 프롬프트 실행의 공통 E01 비교")
-    mode.add_argument("--recover-source", type=UUID, help="무료 fixture가 만든 실패 실행을 복구")
+    parser.add_argument("--compare-captures", action="store_true", help="기존 프롬프트 실행의 공통 E01 비교")
     parser.add_argument("--storage-transport", choices=["filesystem", "http"], default="filesystem")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -219,25 +217,15 @@ def main():
         catalog = with_legacy_contract(catalog, public_datasets())
     submit_path = "/api/v1/ops/evaluations"
     payload = {"request_id": str(uuid4()), "dataset_id": "target-coverage-20260907-v1"}
-    if args.recover_source:
-        source_id = str(args.recover_source)
-        source = wait_for_list_state(request, source_id, "FAILED")
-        status, body, _ = request(f"/api/v1/ops/evaluations/{source_id}")
-        assert status == 200 and json.loads(body)["postprocessing"]["can_recover"]
-        assert source["execution_mode"] == "replay" and source["model_api_calls"] == 0
-        submit_path = f"/api/v1/ops/evaluations/{source_id}/recover"
-        payload = {"request_id": payload["request_id"]}
     if args.compare_captures:
         payload.update(dataset_id="fixed-context-e01-v1",
                        candidate_capture_id="fixed-context-20260907-index-v1",
                        reference_capture_id="fixed-context-20260906-diagnostic-v1")
-    if not args.recover_source:
-        payload.update(replay_selection(session, catalog, payload["dataset_id"]))
+    payload.update(replay_selection(session, catalog, payload["dataset_id"]))
     assert request(submit_path, payload, csrf=False)[0] == 403
-    if not args.recover_source:
-        assert request(submit_path, {**payload, "dataset_id": "../../invalid"})[0] == 400
-        if args.legacy_contract:
-            seed_legacy_run(payload, session["user"]["id"])
+    assert request(submit_path, {**payload, "dataset_id": "../../invalid"})[0] == 400
+    if args.legacy_contract:
+        seed_legacy_run(payload, session["user"]["id"])
     # deployment 등록 직후의 접수 지연도 같은 요청 ID로 복구한다.
     deadline = time.monotonic() + 300
     while True:
@@ -259,13 +247,7 @@ def main():
     assert run["execution_spec_sha256"] == first["execution_spec_sha256"] == replay["execution_spec_sha256"]
     assert run["execution_spec"] and run["execution_spec"]["generation"] is None
     assert run["execution_spec"]["dataset"]["case_ids"] == run["comparison"]["case_ids"]
-    if not args.recover_source:
-        assert run["execution_profile"] == payload["execution_profile"]
-    if args.recover_source:
-        assert run["execution_mode"] == "recovery" and run["source_run_id"] == source_id
-        assert run["model_api_calls"] == 0
-        assert run["prefect_flow_run_id"] != source["prefect_flow_run_id"]
-        assert wait_for_list_state(request, source_id, "FAILED")["prefect_flow_run_id"] == source["prefect_flow_run_id"]
+    assert run["execution_profile"] == payload["execution_profile"]
     expected_count = 1 if args.compare_captures else 6
     assert run["summary"]["caseCount"] == expected_count
     comparison = run["comparison"]

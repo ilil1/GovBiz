@@ -8,7 +8,6 @@ from django.db import connection
 from apps.evaluations.models import EvaluationRun
 from apps.evaluations.services import read_result
 from apps.evaluations.reviews import review_material
-from apps.evaluations.recovery import recovery_state
 
 def digest_json(value):
     raw = json.dumps(value, sort_keys=True, ensure_ascii=False, default=str,
@@ -32,8 +31,6 @@ def cutover_runs():
         if run.status == 'COMPLETED':
             record['result'] = result_hash(visible_result, run)
             record['review_material'] = result_hash(review_material, run)
-        elif run.status in {'FAILED', 'CRASHED', 'CANCELLED', 'RESULT_ERROR'}:
-            record['recovery'] = result_hash(recovery_state, run)
         found[str(run.id)] = record
     return found
 

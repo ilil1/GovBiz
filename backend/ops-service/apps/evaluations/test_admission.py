@@ -29,7 +29,6 @@ from .models import (
 )
 from .prefect_client import PrefectUnavailable
 from .services import submit_run
-from .test_recovery import RecoveryFixture
 
 
 def change(accepting=False, version=0, request_id=None):
@@ -214,23 +213,6 @@ class AdmissionTests(TestCase):
         output = StringIO()
         call_command("evaluation_admission", "status", stdout=output)
         self.assertFalse(json.loads(output.getvalue())["accepting"])
-
-
-class AdmissionRecoveryTests(RecoveryFixture, TestCase):
-    def test_new_recovery_is_blocked_but_existing_recovery_is_preserved(self):
-        request_id = uuid4()
-        change()
-        rejected = self.post(request_id)
-        self.assertEqual(rejected.status_code, 503)
-        self.assertEqual(rejected.json()["code"], "EVALUATION_ADMISSION_PAUSED")
-        self.assertEqual(EvaluationRun.objects.count(), 1)
-        self.create.assert_not_called()
-        change(True, 1)
-        self.assertEqual(self.post(request_id).status_code, 202)
-        change(False, 2)
-        self.assertEqual(self.post(request_id).status_code, 200)
-        self.assertEqual(self.post().status_code, 503)
-        self.assertEqual(self.create.call_count, 1)
 
 
 @patch("apps.evaluations.services.require_new_dataset", new=lambda dataset_id: None)

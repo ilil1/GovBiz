@@ -223,19 +223,9 @@ const runSchema = z.object({
   execution_mode: z.enum(['replay', 'live', 'recovery', 'judge']), live_config: liveConfigSchema.nullable(),
   source_run_id: z.uuid().nullable().default(null),
   recovery_kind: z.enum(['recovery', 'reassessment', 'judge']).nullable().default(null),
-  judge_approval_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable().default(null),
   source_evaluator_version: z.string().nullable().default(null),
   source_approved_evaluator_version: z.string().nullable().default(null),
   postprocessing: z.object({
-    inputs_ready: z.boolean(), stage: z.enum(['unverified', 'report', 'publish', 'completed']),
-    can_recover: z.boolean(), blocked_reason: z.string(),
-    can_reassess: z.boolean().default(false), reassessment_blocked_reason: z.string().default(''),
-    judge_resume: z.object({
-      can_resume: z.boolean(), blocked_reason: z.string(), model: z.string().nullable(),
-      max_calls: z.number().int().positive().nullable(), max_input_tokens: z.number().int().positive().nullable(),
-      max_output_tokens: z.number().int().positive().nullable(), approval_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
-    }).refine((value) => !value.can_resume || (value.model !== null && value.max_calls !== null
-      && value.max_input_tokens !== null && value.max_output_tokens !== null && value.approval_sha256 !== null)).nullable().default(null),
     attempts: z.array(z.object({ id: z.uuid(), status: z.string(), status_label: z.string(), recovery_kind: z.enum(['recovery', 'reassessment', 'judge']).nullable().default(null) })),
   }).nullable().default(null),
   status: z.enum(['REQUESTED', 'QUEUED', 'RUNNING', 'CANCELLING', 'COMPLETED', 'FAILED', 'CANCELLED', 'CRASHED', 'RESULT_ERROR']),
@@ -775,9 +765,6 @@ export const saveEvaluationCaseReview = (id: string, caseId: string, decision: C
 export const promoteEvaluationBaseline = (id: string, reviewId: number, version: number) => post(`/evaluations/${encodeURIComponent(id)}/baseline`, { review_id: reviewId, baseline_version: version }, reviewSchema)
 export const clearEvaluationBaseline = (id: string, version: number, reason: string) => post(`/evaluations/${encodeURIComponent(id)}/baseline`, { baseline_version: version, reason }, reviewSchema, false, undefined, 'DELETE')
 export const cancelEvaluation = (id: string, owner: string) => post(`/evaluations/${encodeURIComponent(id)}/cancel`, {}, runSchema, false, owner)
-export const recoverEvaluation = (id: string, requestId: string) => post(`/evaluations/${encodeURIComponent(id)}/recover`, { request_id: requestId }, runSchema, true)
-export const reassessEvaluation = (id: string, requestId: string) => post(`/evaluations/${encodeURIComponent(id)}/reassess`, { request_id: requestId }, runSchema, true)
-export const resumeEvaluationJudge = (id: string, requestId: string, approvalSha256: string) => post(`/evaluations/${encodeURIComponent(id)}/judge-resume`, { request_id: requestId, confirm_paid_run: true, approval_sha256: approvalSha256 }, runSchema, true)
 export const submitEvaluation = (requestId: string, datasetId: string, candidateCaptureId: string, referenceCaptureId: string, liveConfig: z.infer<typeof liveConfigSchema> | null = null, baselineVersion: number | null = null, owner?: string, executionProfile: string | null = null, incrementalTokens?: boolean) => post('/evaluations', {
   request_id: requestId, dataset_id: datasetId, candidate_capture_id: candidateCaptureId, reference_capture_id: referenceCaptureId,
   execution_mode: liveConfig ? 'live' : 'replay', live_config: liveConfig ?? {}, confirm_paid_run: liveConfig !== null, baseline_version: baselineVersion, execution_profile: executionProfile,

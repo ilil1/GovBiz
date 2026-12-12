@@ -1,6 +1,4 @@
 from types import SimpleNamespace
-from unittest.mock import patch
-from uuid import uuid4
 
 from django.test import SimpleTestCase
 from govbiz_evaluation_contracts.execution_spec import profile
@@ -66,36 +64,3 @@ class JudgeOperationPlanTests(SimpleTestCase):
             operation_plan(
                 SimpleNamespace(execution_spec=spec, execution_mode="judge", live_config=incomplete)
             )
-
-
-class JudgeRecoveryLabelTests(SimpleTestCase):
-    def test_paid_judgement_is_not_labeled_as_free_recovery(self):
-        from .recovery import recovery_state
-        from .services import ResultsUnavailable
-
-        child = SimpleNamespace(
-            id=uuid4(),
-            status="COMPLETED",
-            execution_mode="judge",
-            recovery_config={"kind": "saved-answer-judgement"},
-            get_status_display=lambda: "완료",
-        )
-        source = SimpleNamespace(
-            id=uuid4(),
-            execution_mode="live",
-            status="FAILED",
-            error_code="",
-            execution_spec={"evaluation_scope": "fixed-answer-context-only"},
-            comparison={},
-            recoveries=SimpleNamespace(all=lambda: [child]),
-        )
-        with (
-            patch("apps.evaluations.recovery.recovery_config", side_effect=ResultsUnavailable),
-            patch(
-                "apps.evaluations.recovery.read_release",
-                return_value={"evaluation": {"version": "a" * 64}},
-            ),
-            patch("apps.evaluations.recovery.read_artifact", side_effect=ResultsUnavailable),
-        ):
-            result = recovery_state(source)
-        self.assertEqual(result["attempts"][0]["recovery_kind"], "judge")
