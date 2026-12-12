@@ -100,6 +100,10 @@ uv run --project pipelines --locked --no-editable govbiz-pipelines
 확인할 주장이나 문장이 없으면 해당 점수는 미측정이며, 판정 실패나 사용량 불명은 성공
 점수로 바꾸지 않는다. DeepEval 익명 통계 전송과 자동 dotenv 읽기는 비활성화한다.
 
+Langfuse에는 사례별 근거 충실도(`semanticFaithfulness`)와 질문 관련성(`semanticAnswerRelevancy`)을
+숫자 점수로 등록하고 저장 여부를 재조회한다. 0점은 등록하며 미측정 지표는 건너뛴다.
+답변 생성 Trace가 있으면 해당 Trace에, 없으면 평가 실행 ID를 사용한 세션에 연결한다.
+
 평가자는 같은 공고 자료와 판정 모델·설정 버전의 결과만 비교하며, 측정 사례가 다르면
 점수 차이를 계산하지 않는다. 과거 기록 재계산과 복구는 판정 모델을 새로 호출하지 않는다.
 아래 회귀 검증은 모델 호출을 대역으로 처리하며 유료 평가를 실행하지 않는다.

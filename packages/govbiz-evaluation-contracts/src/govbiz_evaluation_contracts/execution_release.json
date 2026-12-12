@@ -17,12 +17,12 @@
     "code_sha256": "5130f61b4f41a0eb32b261f6fee65779b0166992c9d5f26d60959b0d63724e30"
   },
   "evaluation": {
-    "sha256": "3f5e98f07aefbcb0dcb7e1073c4183c7faae74cfa17591932890a7e206fe2cd6",
+    "sha256": "7b6cb05c3e27890b63f15a89a94695fa93a4e2886d158b3f9838d2281f363ee2",
     "files": {
       "evaluation/support-program-evidence/evaluate.py": "85495053e9996a8b43a04670445d4e0b75fc736e0804fb0e9d865f0931a1ce8a",
       "evaluation/support-program-evidence/official_snapshot.py": "e3163fc4b2c56c36c3a765944b6a68958d6d54d2828980eaa252323a93d152e8",
       "evaluation/support-program-evidence/verify_flow.py": "a83ac932772386f206c4e89aeea84d96e701a454919ade9bb44704bd37621eed",
-      "evaluation/support-program-evidence/reporting.py": "6f584f8be75ae611bc5ffc0bfbee43a63bf7ad9c2ec9808865a84b780a4ce3b0",
+      "evaluation/support-program-evidence/reporting.py": "907e0d571527db9b0733c489ce1ca883fe9bf653e89beff42fb31b13079dedbd",
       "evaluation/support-program-evidence/faithfulness.py": "29fb2db7e66ba9e9c2b36ab3d6fb467f236e76ca096e49df8c51dd9b33c2367c",
       "evaluation/support-program-evidence/answer_relevancy.py": "99e915c11a9684e292194cd487e8c0dcd31bb141d1e0416636855a20d618d9b1",
       "backend/ops-service/apps/evaluations/managed_materials.py": "c037ffae6d10c146d3a4bf7dea188bd4f32d913d3c6e3e0527c67173af7f90da",
@@ -34,7 +34,7 @@
       "pipelines/pyproject.toml": "cc19bbbf9700535de13cfd2c1aec06a114ae843ef11baecfb7b9c7a6e8fe73c8",
       "pipelines/uv.lock": "eedc11eb4f48bc306e857d19e3cda99eb23348a75f6692ce2e617fbd4ddf0484"
     },
-    "version": "3f5e98f07aefbcb0dcb7e1073c4183c7faae74cfa17591932890a7e206fe2cd6",
+    "version": "7b6cb05c3e27890b63f15a89a94695fa93a4e2886d158b3f9838d2281f363ee2",
     "scope": "fixed-answer-context-only"
   },
   "generation": {

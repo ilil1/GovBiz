@@ -318,3 +318,33 @@ def test_comparison_is_json_serializable_without_chart_artifacts(tmp_path):
     assert comparison["artifact_sha256"] == {}
     assert not (tmp_path / "report.html").exists()
     assert not (tmp_path / "evidently.json").exists()
+
+
+def test_langfuse_scores_include_only_measured_deepeval_values(tmp_path):
+    from support_program_evidence.integrations import answer_relevancy, faithfulness
+
+    capture = json.loads(CAPTURE.read_text(encoding="utf-8"))
+    for key, judge in [("faithfulness", faithfulness), ("answerRelevancy", answer_relevancy)]:
+        settings = judge.judge_settings(capture["model"])
+        capture[key + "Judge"] = settings
+        capture[key + "JudgeSha256"] = judge.judge_fingerprint(settings)
+        capture[key + "Completed"] = True
+    for index, record in enumerate(capture["cases"]):
+        record.update(semanticFaithfulness=0.0 if index == 0 else None,
+                      semanticFaithfulnessReasons=["근거 부족"] if index == 0 else [],
+                      semanticAnswerRelevancy=0.75 if index == 0 else None,
+                      semanticAnswerRelevancyReasons=["질문과 관련됨"] if index == 0 else [])
+    capture["cases"][0]["traceId"] = "a" * 32
+    path = tmp_path / "judged.json"
+    path.write_text(json.dumps(capture), encoding="utf-8")
+    result = reporting.load_results(FIXTURE, path)
+    scores = [item for item in reporting.score_payloads(result, LangfuseSettings())
+              if item["name"] in {"semanticFaithfulness", "semanticAnswerRelevancy"}]
+    assert len(scores) == len({item["id"] for item in scores}) == 2
+    assert {item["name"]: item["value"] for item in scores} == {
+        "semanticFaithfulness": 0.0, "semanticAnswerRelevancy": 0.75,
+    }
+    for item in scores:
+        assert item["data_type"] == "NUMERIC"
+        assert item["trace_id"] == capture["cases"][0]["traceId"]
+        assert item["metadata"]["case_id"] == capture["cases"][0]["caseId"]

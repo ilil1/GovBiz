@@ -273,6 +273,8 @@ def score_payloads(result: dict, settings: LangfuseSettings) -> list[dict]:
     records = {case["caseId"]: case for case in result["capture"]["cases"]}
     for row in result["frame"].to_dict(orient="records"):
         for column, name in [("status_match", "statusMatch"), ("citation_recall", "referenceCitationRecall"),
+                             ("semantic_faithfulness", "semanticFaithfulness"),
+                             ("semantic_answer_relevancy", "semanticAnswerRelevancy"),
                              ("failed", "executionFailed"), ("missing", "caseMissing")]:
             if pd.isna(row[column]):
                 continue
