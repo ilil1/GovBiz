@@ -1,5 +1,6 @@
 package ai.govbiz.core.assistant.service
 
+import ai.govbiz.core._common.helper.AiPiiMaskingHelper
 import ai.govbiz.core._common.exception.AiServiceCallException
 import ai.govbiz.core.account.domain.Account
 import ai.govbiz.core.assistant.client.AiAssistantClient
@@ -121,8 +122,8 @@ class AssistantMessageService(
     private fun toRequest(account: Account?, question: AssistantQuestion): AiAssistantAnswerRequest =
         AiAssistantAnswerRequest(
             SCHEMA_VERSION,
-            AssistantPiiMasker.mask(question.message).take(MESSAGE_MAX),
-            question.history.map { AiAssistantHistoryMessage(it.role.name, AssistantPiiMasker.mask(it.content).take(HISTORY_MAX)) },
+            AiPiiMaskingHelper.mask(question.message).take(MESSAGE_MAX),
+            question.history.map { AiAssistantHistoryMessage(it.role.name, AiPiiMaskingHelper.mask(it.content).take(HISTORY_MAX)) },
             AiAssistantSession(account != null, account?.company != null),
             AiAssistantContext(question.context.route, question.context.programSelected),
             question.helpEntries.map {

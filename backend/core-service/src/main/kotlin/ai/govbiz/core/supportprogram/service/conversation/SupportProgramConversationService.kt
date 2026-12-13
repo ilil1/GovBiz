@@ -1,5 +1,6 @@
 package ai.govbiz.core.supportprogram.service.conversation
 
+import ai.govbiz.core._common.helper.AiPiiMaskingHelper
 import ai.govbiz.core._common.domain.RegionDictionary
 import ai.govbiz.core._common.exception.AiServiceCallException
 import ai.govbiz.core.aiusage.domain.AiUsageAttribution
@@ -47,9 +48,9 @@ class SupportProgramConversationService(
                 AiSupportProgramConversationRequest(
                     SCHEMA_VERSION,
                     referenceDate.toString(),
-                    message,
+                    AiPiiMaskingHelper.mask(message),
                     context.toRequest(),
-                    pendingClarification?.let { AiSupportProgramPendingClarificationRequest(it.question, it.draftContext.toRequest()) },
+                    pendingClarification?.let { AiSupportProgramPendingClarificationRequest(AiPiiMaskingHelper.mask(it.question), it.draftContext.toRequest()) },
                     pendingProposal?.toRequest(),
                     lastSearch?.let { AiSupportProgramConversationLastSearchRequest(it.context.toRequest(), it.resultCount) },
                 ),
@@ -152,9 +153,17 @@ class SupportProgramConversationService(
     }
 
     private fun SupportProgramConversationContext.toRequest() = AiSupportProgramConversationContextRequest(
-        query,
+        query?.let(AiPiiMaskingHelper::mask),
         acceptingOnly,
-        companyConditions.let { AiSupportProgramConversationCompanyConditionsRequest(it.region, it.industry, it.establishedOn?.toString(), it.supportPurpose, it.foundedYear) },
+        companyConditions.let {
+            AiSupportProgramConversationCompanyConditionsRequest(
+                it.region?.let(AiPiiMaskingHelper::mask),
+                it.industry?.let(AiPiiMaskingHelper::mask),
+                it.establishedOn?.toString(),
+                it.supportPurpose?.let(AiPiiMaskingHelper::mask),
+                it.foundedYear,
+            )
+        },
     )
 
     private fun validText(value: String, maximum: Int, multiline: Boolean = false): Boolean =

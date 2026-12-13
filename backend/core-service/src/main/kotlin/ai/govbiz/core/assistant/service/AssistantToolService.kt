@@ -1,5 +1,6 @@
 package ai.govbiz.core.assistant.service
 
+import ai.govbiz.core._common.helper.AiPiiMaskingHelper
 import ai.govbiz.core.account.repository.CompanyPartnerProfileRepository
 import ai.govbiz.core.account.repository.CompanyRepository
 import ai.govbiz.core.assistant.domain.AssistantCompanyProfile
@@ -105,7 +106,7 @@ class AssistantToolService(
 
     /** 개인정보를 가린 뒤 자릅니다. 잘린 본문은 끝에 줄임표를 붙여 모델이 문장이 끝난 것으로 오해하지 않게 합니다. */
     private fun clip(text: String, max: Int): String {
-        val masked = AssistantPiiMasker.mask(text.trim())
+        val masked = AiPiiMaskingHelper.mask(text.trim())
         return if (masked.length <= max) masked else masked.take(max).trimEnd() + "…"
     }
 

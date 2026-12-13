@@ -393,6 +393,8 @@ AI Service는 호스트에 포트를 게시하지 않습니다. MySQL·Qdrant·C
 
 ## 관리자 Gov 에이전트
 
+Core는 경로 분류, 검색 조건 해석, 공고 근거 질문마다 AI에 전달할 사용자 텍스트를 각각 마스킹합니다. 공고 근거 검색과 답변 생성은 같은 마스킹된 질문을 사용합니다. [AI 입력 보호 설계](ai-input-privacy.md)에서 경계별 검증 범위를 설명합니다.
+
 웹 관리자의 `/app/chat`은 Gov 에이전트로 표시하며 일반 회원의 기존 AI 대화 검색은 유지합니다.
 모바일도 서버가 확인한 `ADMIN` 계정의 검색 AI 모드를 Gov 에이전트로 표시합니다.
 `ChatScreen → shared GovAgent API → createApiFetch(Bearer, credentials: omit) → Core AdminPrincipal`로 같은 계약을 사용하며

@@ -1,12 +1,12 @@
 package ai.govbiz.core.govagent.service
 
+import ai.govbiz.core._common.helper.AiPiiMaskingHelper
 import ai.govbiz.core._common.domain.RegionDictionary
 import ai.govbiz.core._common.exception.AiServiceCallException
 import ai.govbiz.core.account.domain.Account
 import ai.govbiz.core.admin.service.exception.AdminAccessDeniedException
 import ai.govbiz.core.aiusage.domain.AiUsageFeature
 import ai.govbiz.core.aiusage.helper.AiUsageContextHelper
-import ai.govbiz.core.assistant.service.AssistantPiiMasker
 import ai.govbiz.core.govagent.client.AiGovAgentClient
 import ai.govbiz.core.govagent.client.dto.AiGovAgentRequest
 import ai.govbiz.core.govagent.client.dto.AiGovPartnerConditionPayload
@@ -77,11 +77,11 @@ class GovAgentService(
     }
 
     private fun decideAndRun(account: Account, clientIp: String, question: GovAgentQuestion, sampleProduction: Boolean): GovAgentResult {
-        val maskedMessage = AssistantPiiMasker.mask(question.message)
+        val maskedMessage = AiPiiMaskingHelper.mask(question.message)
         val decision = client.decide(AiGovAgentRequest(
             maskedMessage, question.selectedProgram != null,
-            question.context.query?.let(AssistantPiiMasker::mask),
-            question.pendingClarification?.question?.let(AssistantPiiMasker::mask),
+            question.context.query?.let(AiPiiMaskingHelper::mask),
+            question.pendingClarification?.question?.let(AiPiiMaskingHelper::mask),
         ))
         if (decision.action != "PARTNERS" && decision.partnerConditions != null) {
             throw AiServiceCallException.invalidResponse("Partner conditions outside PARTNERS", null)

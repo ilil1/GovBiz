@@ -86,6 +86,8 @@ private RDS TLS 검증, Secure 쿠키, 개발 로그인 비활성화, Nginx 고�
 
 ## 관리자 Gov 에이전트
 
+검색 조건 해석과 공고 근거 질문은 Core에서 AI 요청을 만들 때 이메일·전화번호·사업자등록번호·주민등록번호 패턴을 가립니다. [적용 범위와 검증 방법](../../docs/ai-input-privacy.md)을 참고하세요.
+
 `POST /api/v1/gov-agent/messages`는 `AdminPrincipal`의 서버 세션·관리자 권한 검사를 거칩니다.
 요청은 기존 조건 해석 계약인 `conversation`과 선택한 공고의 복합 식별자 `selectedProgram`(nullable)입니다.
 `Controller → GovAgentService → AiGovAgentClient → AI supervisor`에서 경로를 선택한 뒤

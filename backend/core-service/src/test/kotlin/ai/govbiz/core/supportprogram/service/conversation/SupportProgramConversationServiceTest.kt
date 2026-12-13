@@ -67,6 +67,27 @@ class SupportProgramConversationServiceTest {
     }
 
     @Test
+    fun masksPersonalDataInMessagesAndReusedSearchContexts() {
+        stub(response())
+        val initial = context.copy(
+            query = "수출 demo@example.invalid",
+            companyConditions = context.companyConditions.copy(supportPurpose = "인증 000-00-00000"),
+        )
+        val pending = SupportProgramPendingClarification("demo@example.invalid 확인", initial)
+        service.interpret("수출 010-0000-0000", initial, pending, lastSearch = SupportProgramConversationLastSearch(initial, 2))
+        val request = requireNotNull(sent)
+        assertEquals("수출 [전화번호]", request.message)
+        assertEquals("수출 [이메일]", request.context.query)
+        assertEquals("인증 [사업자등록번호]", request.context.companyConditions.supportPurpose)
+        assertEquals("[이메일] 확인", request.pendingClarification?.question)
+        assertEquals(request.context, request.pendingClarification?.draftContext)
+        assertEquals(request.context, request.lastSearch?.context)
+        assertEquals("서울", request.context.companyConditions.region)
+        service.interpret("확인", context, null, pendingProposal = initial)
+        assertEquals(request.context, sent?.pendingProposal)
+    }
+
+    @Test
     fun recordsDirectConversationAsSearchWhilePreservingExistingAttribution() {
         val observed = mutableListOf<AiUsageAttribution?>()
         Mockito.doAnswer { observed.add(AiUsageContextHelper.current()); response() }.`when`(client).interpret(anyRequest())
