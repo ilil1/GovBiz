@@ -68,7 +68,7 @@ it('첫 화면에서 실제 집계·기간과 상세 페이지 진입을 보여�
   expect(screen.getAllByRole('link', { name: '요청 통계 보기' }).every((link) => link.getAttribute('href') === '/ops/usage/requests')).toBe(true)
   expect((await screen.findByRole('link', { name: /수집된 모델 실행 오류/ })).textContent).toContain('1건')
   expect(screen.getByRole('link', { name: /수집된 모델 실행 오류/ }).textContent).toContain('수집 8건')
-  expect(screen.getByRole('link', { name: /수집된 모델 실행 오류/ }).textContent).toContain('최근 24시간')
+  expect(screen.getByRole('link', { name: /수집된 모델 실행 오류/ }).textContent).toContain('최근 7일 (UTC)')
   expect(screen.getByRole('link', { name: /앱 기록 추정 비용/ }).textContent).toContain('$0.012346')
   expect(screen.getByRole('link', { name: /앱 기록 추정 비용/ }).getAttribute('href')).toBe('/ops/usage/costs')
   expect(screen.queryByRole('link', { name: /완료된 작업/ })).toBeNull()
@@ -79,7 +79,12 @@ it('첫 화면에서 실제 집계·기간과 상세 페이지 진입을 보여�
   const urls = vi.mocked(globalThis.fetch).mock.calls.map(([input]) => new URL(String(input), 'http://localhost'))
   expect(urls.some((url) => url.pathname.endsWith('/jobs'))).toBe(false)
   const modelQuery = urls.find((url) => url.pathname.endsWith('/model-trace-metrics'))!
-  expect(Date.parse(modelQuery.searchParams.get('to_time')!) - Date.parse(modelQuery.searchParams.get('from_time')!)).toBe(86_400_000)
+  const requestQuery = urls.find((url) => url.pathname.endsWith('/ai-request-metrics'))!
+  const start = modelQuery.searchParams.get('from_time')!
+  const end = modelQuery.searchParams.get('to_time')!
+  expect(start).toBe(`${requestQuery.searchParams.get('from')}T00:00:00.000Z`)
+  expect(new Date(Date.parse(end) - 1).toISOString().slice(0, 10)).toBe(requestQuery.searchParams.get('to'))
+  expect(Date.parse(end) - Date.parse(start)).toBe(7 * 86_400_000)
 })
 
 it('지표 설명은 도움말을 눌렀을 때만 보이고 수치와 조회 상태는 유지된다', async () => {

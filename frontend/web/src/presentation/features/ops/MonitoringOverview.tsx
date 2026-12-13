@@ -112,13 +112,14 @@ export function MonitoringOverview({ onExpired }: { onExpired: () => void }) {
   useEffect(() => {
     const now = new Date()
     const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-    const from = new Date(today - 6 * 86_400_000).toISOString().slice(0, 10)
-    const to = new Date(today).toISOString().slice(0, 10)
+    const weekStart = today - 6 * dayMs
+    const from = utcDate(weekStart)
+    const to = utcDate(today)
     const query = new URLSearchParams({ from, to })
     const todayQuery = new URLSearchParams({ from: to, to })
     const environment = import.meta.env.DEV && import.meta.env.MODE === 'development' ? 'development' : 'production'
-    const fromTime = new Date(now.getTime() - 86_400_000).toISOString()
-    const toTime = now.toISOString()
+    const fromTime = new Date(weekStart).toISOString()
+    const toTime = new Date(today + dayMs).toISOString()
     const modelQuery = new URLSearchParams({ from_time: fromTime, to_time: toTime, environment })
     setRequests(startRefresh); setDaily(startRefresh); setModels(startRefresh)
     const calls = [createMonitoringRequest(), createMonitoringRequest(), createMonitoringRequest()]
@@ -286,7 +287,7 @@ export function MonitoringOverview({ onExpired }: { onExpired: () => void }) {
         </Link>
         <Link className={cardClass} to={`/ops/usage/requests?${new URLSearchParams({ ...(isExample ? { example: '1' } : {}), view: 'responses' })}`}><span className="text-sm font-semibold text-ink-muted">요청 응답 · 최근 7일 (UTC)</span><strong className={`mt-3 text-3xl font-bold tabular-nums ${requests.status === 'error' ? 'text-danger' : 'text-ink'}`}>{requestValue}</strong><span className="mt-2 text-sm leading-6 text-ink-muted">{requestTotals?.requests ? `정상 응답 ${requestTotals.success.toLocaleString('ko-KR')}건 · 서버 오류 ${requestTotals.errors.toLocaleString('ko-KR')}건` : '기록된 HTTP 응답 기준'}</span><span className="mt-1 text-xs leading-5 text-ink-muted">{requests.status === 'ready' ? `${requests.data.from} ~ ${requests.data.to} UTC` : '최근 7일 · UTC'}</span><SourceTime state={requests} />
           <span className="mt-auto pt-4 text-sm font-semibold text-brand-primary">응답 현황 보기 →</span></Link>
-        <Link className={cardClass} to={detail('models')}><span className="text-sm font-semibold text-ink-muted">수집된 모델 실행 오류</span><strong className={`mt-3 text-3xl font-bold tabular-nums ${models.status === 'error' || (modelTotals?.errors ?? 0) > 0 ? 'text-danger' : 'text-ink'}`}>{modelValue}</strong><span className="mt-2 text-sm leading-6 text-ink-muted">{modelTotals?.observed ? `수집 ${modelTotals.observed.toLocaleString('ko-KR')}건 · 종료 ${modelTotals.completed.toLocaleString('ko-KR')}건 중` : '추적 서버에 수집된 실행만'}</span><span className="mt-1 text-xs leading-5 text-ink-muted">최근 24시간 · {import.meta.env.DEV && import.meta.env.MODE === 'development' ? '개발' : '운영'} 환경</span><SourceTime state={models} /><span className="mt-auto pt-4 text-sm font-semibold text-brand-primary">모델 상세 보기 →</span></Link>
+        <Link className={cardClass} to={detail('models')}><span className="text-sm font-semibold text-ink-muted">수집된 모델 실행 오류 · 최근 7일 (UTC)</span><strong className={`mt-3 text-3xl font-bold tabular-nums ${models.status === 'error' || (modelTotals?.errors ?? 0) > 0 ? 'text-danger' : 'text-ink'}`}>{modelValue}</strong><span className="mt-2 text-sm leading-6 text-ink-muted">{modelTotals?.observed ? `수집 ${modelTotals.observed.toLocaleString('ko-KR')}건 · 종료 ${modelTotals.completed.toLocaleString('ko-KR')}건 중` : '추적 서버에 수집된 실행만'}</span><span className="mt-1 text-xs leading-5 text-ink-muted">{import.meta.env.DEV && import.meta.env.MODE === 'development' ? '개발' : '운영'} 환경</span><SourceTime state={models} /><span className="mt-auto pt-4 text-sm font-semibold text-brand-primary">모델 상세 보기 →</span></Link>
         <Link className={cardClass} to={detail('costs')}><span className="text-sm font-semibold text-ink-muted">앱 기록 추정 비용</span><strong className={`mt-3 break-all text-3xl font-bold tabular-nums ${costs.status === 'error' || costs.status === 'forbidden' ? 'text-danger' : 'text-ink'}`}>{costValue}</strong>{(containsTestData || costNote) && <span className="mt-2 text-sm leading-6 text-ink-muted">{[containsTestData && '테스트 기록 포함', costNote].filter(Boolean).join(' · ')}</span>}<span className="mt-1 text-xs leading-5 text-ink-muted">{costs.status === 'ready' ? `${costs.data.from} ~ ${costs.data.to} UTC` : '이번 달 · UTC'}</span><SourceTime state={costs} /><span className="mt-auto pt-4 text-sm font-semibold text-brand-primary">비용 상세 보기 →</span></Link>
       </nav>
     </section>
