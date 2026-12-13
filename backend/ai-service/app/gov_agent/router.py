@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from openai import APITimeoutError, OpenAIError
 
+from app.ai_security import inspect_text
 from app.gov_agent.agent import GovAgentSupervisor
 from app.gov_agent.models import GovAgentDecision, GovAgentRequest
 
@@ -17,6 +18,7 @@ def get_supervisor(request: Request) -> GovAgentSupervisor:
 async def decide(
     payload: GovAgentRequest, supervisor: Annotated[GovAgentSupervisor, Depends(get_supervisor)],
 ) -> GovAgentDecision:
+    inspect_text(payload, "input")
     try:
         return await supervisor.decide(payload)
     except (APITimeoutError, TimeoutError) as error:

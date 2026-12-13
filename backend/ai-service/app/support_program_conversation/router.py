@@ -4,6 +4,7 @@ from time import perf_counter
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from app.ai_security import inspect_text
 from app.support_program_conversation.errors import (
     SupportProgramConversationError, SupportProgramConversationTimeoutError,
 )
@@ -25,6 +26,7 @@ async def interpret_support_program_conversation(
     service: Annotated[SupportProgramConversationService, Depends(get_support_program_conversation_service)],
 ) -> SupportProgramConversationResponse:
     started = perf_counter()
+    inspect_text(payload, "input")
     try:
         return await service.interpret(payload)
     except SupportProgramConversationError as error:

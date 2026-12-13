@@ -1063,3 +1063,9 @@ Discovery configuration 응답은 두 값을 Core에 알려 Core read timeout(�
 
 
 공개 Google Form 질문 조회는 `skn-31`의 내부 읽기 전용 경로입니다. 별도 단기 stdio MCP를 사용하며 `DOCUMENT_INTERNAL_TOKEN`으로 Core ↔ AI 인증을 재사용합니다. 자세한 경계와 제한은 `docs/architecture.md`를 참고합니다.
+
+### AI 요청과 답변 보호
+
+[검사 규칙과 한계](../../docs/ai-input-privacy.md#ai-서비스의-요청응답-검사와-운영-통계)를 참고한다.
+`GET /internal/v1/security/summary`는 프로세스 시작 시각과 단계별·사유별 누적 차단 건수만 반환한다.
+운영 화면에는 Core 관리자 API를 통해 노출한다.

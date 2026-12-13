@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from app.ai_security import inspect_text
 from app.application_preparation.models import DiscoverFormsRequest, FormDiscoveryValidationError, InterpretRequest
 from app.application_preparation.service import ApplicationPreparationError, ApplicationPreparationService
 from app.application_preparation.models import DraftRequest
@@ -50,6 +51,8 @@ async def generate_document_file(request: Request, service: Annotated[Applicatio
         import asyncio
         async with asyncio.timeout(240):
             return await map_document(payload, service.agent) if mapping else await generate_document(payload, service.agent)
+    except HTTPException:
+        raise
     except (ValidationError, ValueError):
         raise HTTPException(422, detail={"code": "APPLICATION_DOCUMENT_VALIDATION_FAILED"}) from None
     except DocumentError as error:
@@ -71,6 +74,7 @@ async def generate_document_file(request: Request, service: Annotated[Applicatio
 
 @router.post("/document")
 async def place_document(payload: DocumentRequest, service: Annotated[ApplicationPreparationService, Depends(get_service)]):
+    inspect_text(payload.targets, "document")
     try:
         return await service.place_document(payload)
     except ApplicationPreparationError as error:
@@ -85,8 +89,11 @@ async def draft_configuration(service: Annotated[ApplicationPreparationService, 
 
 @router.post("/draft")
 async def draft(payload: DraftRequest, service: Annotated[ApplicationPreparationService, Depends(get_service)]):
+    inspect_text(payload, "document")
     try:
-        return await service.draft(payload)
+        result = await service.draft(payload)
+        inspect_text(result["content"], "output")
+        return result
     except ApplicationPreparationError as error:
         timed_out = str(error) == "APPLICATION_PREPARATION_TIMEOUT"
         logger.warning("application_draft_failed error_type=%s", type(error.__cause__ or error).__name__)
@@ -107,6 +114,7 @@ async def discovery_configuration(service: Annotated[ApplicationPreparationServi
 
 @router.post("/discovery")
 async def discover(payload: DiscoverFormsRequest, service: Annotated[ApplicationPreparationService, Depends(get_service)]):
+    inspect_text(payload.documents, "document")
     try:
         return await service.discover(payload)
     except ApplicationPreparationError as error:
@@ -139,6 +147,7 @@ async def discover(payload: DiscoverFormsRequest, service: Annotated[Application
 @router.post("/interpret")
 async def interpret(payload: InterpretRequest, service: Annotated[ApplicationPreparationService, Depends(get_service)]):
     started = perf_counter()
+    inspect_text(payload, "document")
     try:
         return await service.interpret(payload)
     except ApplicationPreparationError as error:

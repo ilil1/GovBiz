@@ -1,3 +1,4 @@
+import { AiSecurityPage } from './AiSecurityPage'
 import { createRequestId } from './requestId'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -116,6 +117,7 @@ const opsPageGroups = [
     { path: '/ops/usage', label: '실사용 모니터링', description: '요청·모델·비용의 전체 현황' },
     { path: '/ops/traces', label: 'AI 실행 추적', description: '개별 실행 단계와 오류 조사' },
     { path: '/ops/production-quality', label: '운영 표본 품질', description: '저장 표본의 근거·답변 검토' },
+    { path: '/ops/security', label: 'AI 보안 모니터링', description: '단계별 차단 건수와 사유' },
   ] },
   { id: 'testing', label: '테스트', pages: [
     { path: dashboardPath, label: '성능 대시보드', description: '평가 지표와 변화 추이' },
@@ -183,6 +185,7 @@ function OpsWorkspace({ session, onExpired, onReviewChanged, onPolicyChanged }: 
         <Route path={dashboardPath} element={<PerformanceDashboard onExpired={onExpired} />} />
         <Route path="/ops/traces" element={<TraceListPage onExpired={onExpired} />} />
         <Route path="/ops/traces/:traceId" element={<TraceDetailPage key={location.pathname} onExpired={onExpired} />} />
+        <Route path="/ops/security" element={<AiSecurityPage onExpired={onExpired} />} />
         <Route path="/ops/production-quality" element={<ProductionQualityPage owner={session.user!.id} onExpired={onExpired} />} />
         <Route path="/ops/usage" element={<MonitoringRoute onExpired={onExpired} />} />
         <Route path="/ops/usage/:section" element={<MonitoringRoute onExpired={onExpired} />} />

@@ -8,6 +8,7 @@ import httpx
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.ai_security import inspect_text
 from app.assistant_agent.errors import ToolCallError
 from app.assistant_agent.models import AssistantPrincipal
 from app.support_program_identity import MAX_CANONICAL_SOURCE_PROGRAM_ID_LENGTH
@@ -124,6 +125,7 @@ def build_tools(client: CoreToolClient, principal: AssistantPrincipal) -> list[S
 
 def _package(data: Any) -> tuple[str, Any]:
     sanitized = sanitize(data)
+    inspect_text(sanitized, "tool")
     return json.dumps(sanitized, ensure_ascii=False), sanitized
 
 

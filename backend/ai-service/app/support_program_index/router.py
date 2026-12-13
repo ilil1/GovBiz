@@ -1,5 +1,6 @@
 from typing import Annotated
 
+from app.ai_security import inspect_text
 from app.tracing import remote_parent
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -27,6 +28,7 @@ async def index_batch(
     payload: SupportProgramIndexBatchRequest,
     service: Annotated[SupportProgramIndexService, Depends(get_support_program_index_service)],
 ) -> SupportProgramIndexBatchResponse:
+    inspect_text(payload.documents, "document")
     try:
         return await service.index_batch(payload)
     except SupportProgramIndexError as error:
@@ -50,6 +52,7 @@ async def search_index(
     payload: SupportProgramIndexSearchRequest,
     service: Annotated[SupportProgramIndexService, Depends(get_support_program_index_service)],
 ) -> SupportProgramIndexSearchResponse:
+    inspect_text(payload.query, "input")
     try:
         with request.app.state.container.llm_tracing.observation(
             "search.semantic.request", **remote_parent(request.headers.get("traceparent")),

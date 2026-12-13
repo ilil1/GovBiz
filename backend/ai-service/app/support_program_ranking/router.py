@@ -2,6 +2,7 @@ from typing import Annotated
 import logging
 from time import perf_counter
 
+from app.ai_security import inspect_text
 from app.tracing import remote_parent
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -37,6 +38,8 @@ async def rank_support_programs(
         Depends(get_support_program_ranking_service),
     ],
 ) -> SupportProgramRankingResponse:
+    inspect_text(payload.original_query, "input")
+    inspect_text(payload.candidates, "document")
     started = perf_counter()
     try:
         with request.app.state.container.llm_tracing.observation(

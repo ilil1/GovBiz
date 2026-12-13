@@ -1600,3 +1600,10 @@ Manifest 순서의 PROVIDED Fact 중 공식 선택지와 일치하는 값만 포
 
 
 공개 Google Form 질문 조회는 `skn-31`의 내부 읽기 전용 경로이며, 구글 설문 답변 미리 채우기(`GET /api/v1/application-preparations/google-form`)도 같은 reader를 씁니다. 별도 단기 stdio MCP를 사용하며 `DOCUMENT_INTERNAL_TOKEN`으로 Core ↔ AI 인증을 재사용합니다. 자세한 경계와 제한은 [아키텍처 문서](../../docs/architecture.md)를 참고합니다. `PUBLIC_READ_SUPPORTED`는 공개 reader 시도 대상이라는 사전 판정이며 실제 공개 Form 여부는 inspection 결과로 확인합니다. `/edit` URL은 `REQUIRES_AUTH`입니다.
+
+### 관리자 AI 보안 통계
+
+관리자 세션으로 `GET /api/v1/admin/ai-security`를 호출하면 AI 서비스의 현재 프로세스 시작 시각과
+입력·문서·도구 결과·출력 차단 건수, 지시 변경·인증정보·개인정보 사유별 건수를 반환한다.
+두 집계의 합계가 다르거나 누락된 값이 있으면 조회 오류로 처리한다.
+[검사 범위와 보관 방식](../../docs/ai-input-privacy.md#ai-서비스의-요청응답-검사와-운영-통계)을 참고한다.

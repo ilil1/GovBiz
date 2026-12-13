@@ -4,6 +4,7 @@ from time import perf_counter
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from app.ai_security import inspect_text
 from app.assistant.errors import AssistantAnswerError, AssistantAnswerTimeoutError
 from app.assistant.models import AssistantAnswerRequest, AssistantAnswerResponse
 from app.assistant.service import AssistantService
@@ -23,8 +24,11 @@ async def answer_assistant_message(
     service: Annotated[AssistantService, Depends(get_assistant_service)],
 ) -> AssistantAnswerResponse:
     started = perf_counter()
+    inspect_text((payload.message, payload.history), "input")
     try:
-        return await service.answer(payload)
+        result = await service.answer(payload)
+        inspect_text(result.answer, "output")
+        return result
     except AssistantAnswerError as error:
         timed_out = isinstance(error, AssistantAnswerTimeoutError)
         # Only failure kind, exception class and elapsed time; never request/model text or a traceback.

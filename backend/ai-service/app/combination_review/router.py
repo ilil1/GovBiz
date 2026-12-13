@@ -2,6 +2,7 @@ import logging
 from time import perf_counter
 from typing import Annotated, Literal
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from app.ai_security import inspect_text
 from app.combination_review.models import AnalyzeRequest, AnalyzeRequestV3, CONTRACT_VERSION
 from app.combination_review.service import CombinationReviewError, CombinationReviewService
 from app.combination_review.prompt import PROMPT_VERSION, PROMPT_VERSION_V3
@@ -44,13 +45,16 @@ async def analyze(
     service: Annotated[CombinationReviewService, Depends(get_service)],
 ):
     started = perf_counter()
+    inspect_text(payload, "document")
     try:
         with request.app.state.container.llm_tracing.observation(
             "combination.review", **remote_parent(request.headers.get("traceparent")),
             metadata={"contract_version": payload.contractVersion, "program_count": len(payload.programs),
                       "prompt_version": PROMPT_VERSION_V3 if payload.contractVersion == "combination-review-v3" else PROMPT_VERSION},
         ):
-            return await service.analyze(payload)
+            result = await service.analyze(payload)
+            inspect_text(result, "output")
+            return result
     except CombinationReviewError as error:
         code = str(error)
         timed_out = code == "COMBINATION_REVIEW_TIMEOUT"

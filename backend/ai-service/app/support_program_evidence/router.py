@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from app.ai_security import inspect_text
 from app.support_program_evidence.answer_service import (
     SupportProgramEvidenceAnswerService,
 )
@@ -46,6 +47,7 @@ async def index_chunks(
         Depends(get_support_program_evidence_service),
     ],
 ) -> SupportProgramEvidenceBatchResponse:
+    inspect_text(payload.chunks, "document")
     try:
         return await service.index_chunks(payload, **remote_parent(request.headers.get("traceparent")))
     except SupportProgramEvidenceError as error:
@@ -64,6 +66,7 @@ async def search_evidence(
         Depends(get_support_program_evidence_service),
     ],
 ) -> SupportProgramEvidenceSearchResponse:
+    inspect_text(payload.question, "input")
     try:
         return await service.search(payload, **remote_parent(request.headers.get("traceparent")))
     except SupportProgramEvidenceError as error:
@@ -82,8 +85,12 @@ async def answer_with_evidence(
         Depends(get_support_program_evidence_answer_service),
     ],
 ) -> SupportProgramEvidenceAnswerResponse:
+    inspect_text(payload.question, "input")
+    inspect_text(payload.chunks, "document")
     try:
-        return await service.answer(payload, **remote_parent(request.headers.get("traceparent")))
+        result = await service.answer(payload, **remote_parent(request.headers.get("traceparent")))
+        inspect_text(result.answer, "output")
+        return result
     except SupportProgramEvidenceError as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

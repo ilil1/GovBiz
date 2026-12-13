@@ -1690,3 +1690,10 @@ Reader는 `docs.google.com/forms/.../viewform`과 `forms.gle`만 허용하고 �
 Capability의 `PUBLIC_READ_SUPPORTED`는 URL/provider가 공개 reader 시도 대상이라는 뜻이며 실제 조회 성공을 보장하지 않는다. `/edit`는 `REQUIRES_AUTH`, Google 외 URL은 `UNSUPPORTED_PROVIDER`다. `forms.gle` redirect의 최종 목적지는 MCP inspection에서 검증한다.
 
 `controlId`는 질문 순서와 label/type/options의 hash로 만든 snapshot 내부 식별자이며, 미리 채우기에는 별도 필드 `entryId`를 쓴다. `semanticFingerprint`는 제목과 질문 순서·label·required·type·options를 정규화한 값이며 HTML nonce와 무관하다. 날짜·시간·파일 업로드·표 형식·척도처럼 지원하지 않는 질문은 `UNKNOWN`(사유 포함)으로 반환한다. Manifest 매핑 경로는 이 경우 실패시켜 부분 매핑을 막고, 미리 채우기 경로는 그 문항만 `UNSUPPORTED`로 남겨 사용자가 직접 답하게 한다. 이 JSON은 공식 Forms API 계약이 아니므로 구조가 바뀌면 `SOURCE_CHANGED`·`PARSER_FAILED`로 명시적으로 실패한다. 로그인 필요 설문과 자동 제출은 지원하지 않는다.
+
+### AI 보안 검사와 모니터링
+
+AI 서비스의 요청 처리기는 모델 호출 전 사용자 입력과 공고 텍스트를 검사하고, 도우미는 도구 결과를 모델에 전달하기 전에 검사한다.
+생성된 주요 답변은 사용자에게 반환하기 전에 검사한다. [적용 범위](ai-input-privacy.md#ai-서비스의-요청응답-검사와-운영-통계)는 기능별로 다르다.
+관리자 화면 `/ops/security` → Core `GET /api/v1/admin/ai-security` → AI `GET /internal/v1/security/summary` 순으로
+현재 프로세스의 누적 차단 통계를 읽는다. 별도 모델 호출이나 DB 쓰기는 없다.

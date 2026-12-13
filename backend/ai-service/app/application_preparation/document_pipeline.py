@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 
 from pydantic import ValidationError
 
+from app.ai_security import inspect_text
 from app.application_preparation.document_adapters import HwpxDocumentAdapter, PdfDocumentAdapter, HwpDocumentAdapter, assist_with_kordoc
 from app.application_preparation.docx_adapter import DocxDocumentAdapter
 from app.application_preparation.xlsx_adapter import XlsxDocumentAdapter
@@ -371,6 +372,7 @@ async def map_document(request: MapDocumentRequest, agent) -> dict:
         source = base64.b64decode(request.sourceBase64, validate=True)
         path.write_bytes(source)
         document = await inspect_document(path, request)
+        inspect_text((request.scope, request.fields, document.targets), "document")
         # 여러 열에 나뉜 표 질문은 칸 하나에 넣을 수 없어 사람이 직접 작성할 문항으로 남기고, 나머지 문항만 매핑합니다.
         compound_ids: list[str] = []
         if request.format == "hwpx":
@@ -501,6 +503,7 @@ async def generate_document(request: GenerateDocumentRequest, agent) -> dict:
         path = Path(directory).resolve() / ("source." + request.format)
         path.write_bytes(source)
         document = await inspect_document(path, request)
+        inspect_text((request.scope, request.facts, document.targets), "document")
         skipped: list[SkippedFact] = []
         remaining_examples = 0
         if request.format == "pdf" and request.bindings and all(

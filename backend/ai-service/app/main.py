@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI
+from app.ai_security import router as security_router
 from app.combination_review.router import router as combination_review_router
 from app.application_preparation.agent import ApplicationPreparationAgent
 from app.application_preparation.router import router as application_preparation_router
@@ -71,6 +72,7 @@ def create_app(
     application.state.container = container
     application.add_middleware(OpenAIUsageMiddleware)
     application.include_router(health_router)
+    application.include_router(security_router)
     application.include_router(gov_agent_router)
     application.include_router(combination_review_router)
     application.include_router(application_preparation_router)
