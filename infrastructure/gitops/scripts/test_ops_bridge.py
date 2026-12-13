@@ -702,7 +702,7 @@ class ComposeBridgeTests(unittest.TestCase):
             result, {"PATH": "tool-path", "DOCKER_CONTEXT": "fixture-context"}
         )
 
-    def render_compose(self, with_bridge):
+    def render_compose(self, with_bridge, *, seed=False):
         directory = REPOSITORY_ROOT / "infrastructure/llmops"
         names = (
             "compose.yaml",
@@ -726,7 +726,9 @@ class ComposeBridgeTests(unittest.TestCase):
                     key + "=" + ("127.0.0.1" if key == "PREFECT_BIND_ADDRESS" else "x" * 64) + "\n"
                     for key in keys
                     if not key.startswith("GOVBIZ_OPS_BRIDGE_")
+                    and key != "LLMOPS_LOCAL_SEED_ENABLED"
                 )
+                + ("LLMOPS_LOCAL_SEED_ENABLED=true\n" if seed else "")
                 + bridge.environment(SETTINGS)
             )
             command = [
@@ -796,7 +798,7 @@ class ComposeBridgeTests(unittest.TestCase):
         )
         self.check_compose(config)
 
-    def test_local_compose_retains_review_bootstrap_before_workers_start(self):
+    def test_local_compose_initializes_schema_without_history_before_workers_start(self):
         config = self.render_compose(with_bridge=False)
         services = config["services"]
         for name in ("ops-service", "ops-sync", "evaluation-runner"):
@@ -810,9 +812,15 @@ class ComposeBridgeTests(unittest.TestCase):
             "service_healthy",
         )
         self.assertEqual(
-            services["ops-bootstrap"]["environment"]["LLMOPS_LOCAL_SEED_ENABLED"], "true"
+            services["ops-bootstrap"]["environment"]["LLMOPS_LOCAL_SEED_ENABLED"], "false"
         )
         self.check_compose(config)
+
+    def test_local_compose_can_explicitly_import_shared_reviews(self):
+        services = self.render_compose(with_bridge=False, seed=True)["services"]
+        self.assertEqual(
+            services["ops-bootstrap"]["environment"]["LLMOPS_LOCAL_SEED_ENABLED"], "true"
+        )
 
     def test_kind_preflight_rejects_direct_and_transitive_local_ops_dependencies(self):
         config = self.render_compose(with_bridge=True)

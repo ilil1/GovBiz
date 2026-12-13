@@ -345,6 +345,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onE
   const [storageError, setStorageError] = useState(restored.error)
   const [rejected, setRejected] = useState(false)
   const [budgetRejected, setBudgetRejected] = useState(false)
+  const [liveReady, setLiveReady] = useState(false)
   const [policyMismatch, setPolicyMismatch] = useState(false)
   const [confirmDiscardPending, setConfirmDiscardPending] = useState(false)
   const [submitError, setSubmitError] = useState('')
@@ -436,7 +437,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onE
     return () => controller.abort()
   }, [restored, finish])
   const submit = async () => {
-    if (step !== 3 || submitting.current || busy || storageError || (!pending && mode === 'live' && (policyMismatch || !approved || !liveEnabled || !canGenerate || !activeOption))) return
+    if (step !== 3 || submitting.current || busy || storageError || (!pending && mode === 'live' && (!liveReady || policyMismatch || !approved || !liveEnabled || !canGenerate || !activeOption))) return
     if (!pending && (!supported || selected?.unavailable_reason || !(mode === 'live' ? liveProfile : selected?.execution_profiles.replay))) return
     submitting.current = true; setBusy(true); setSubmitError(''); setRejected(false); setBudgetRejected(false)
     let retrying = false
@@ -622,11 +623,11 @@ function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onE
             {!liveEnabled && <p role="status" className="font-semibold">새 모델 평가가 비활성화되어 있습니다. 실행기의 API 키와 서버 설정을 준비해야 합니다.</p>}
             <label className="flex items-start gap-2 rounded-lg bg-white p-3 font-semibold"><input type="checkbox" className="mt-1 shrink-0" checked={approved} disabled={!liveEnabled || busy || policyMismatch || requestId.current !== null} onChange={(event) => setApproved(event.target.checked)} />위 자료의 OpenAI 전송과 최대 호출 예산, 토큰 확보 방식을 확인했습니다.</label>
           </section>}
-          {mode === 'live' && !pending && liveProfile && <div className="min-w-0 md:col-span-2"><LiveReadinessPanel key={`${dataset}:${model}:${liveProfile}`} datasetId={dataset} executionProfile={liveProfile} model={model} promptId={liveConfig?.prompt?.id} faithfulnessEnabled expectedIncremental={incrementalTokens} onPolicyMismatch={() => { setPolicyMismatch(true); setApproved(false) }} onExpired={onExpired} /></div>}
+          {mode === 'live' && !pending && liveProfile && <LiveReadinessPanel key={`${dataset}:${model}:${liveProfile}`} datasetId={dataset} executionProfile={liveProfile} model={model} promptId={liveConfig?.prompt?.id} faithfulnessEnabled expectedIncremental={incrementalTokens} onReadyChange={setLiveReady} onPolicyMismatch={() => { setPolicyMismatch(true); setApproved(false) }} onExpired={onExpired} />}
           {!pending && (!reference || !candidate) && <p role="status" className="text-sm text-amber-800 md:col-span-2">비교할 저장 답변이 없습니다. 이전 단계에서 다른 평가 자료를 선택해 주세요.</p>}
           <div className="flex flex-wrap gap-3 md:col-span-2">
             {!pending && <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => setStep(2)}>이전: 답변 확인 방법</button>}
-            <button type="submit" className={styles.primaryButton} disabled={busy || !!storageError || rejected || (!pending && (!supported || !!selected?.unavailable_reason || !dataset || !reference || !candidate || (mode === 'live' && (policyMismatch || !approved || !liveEnabled || !canGenerate || !activeOption))))}>{busy ? '접수 중…' : pending ? '같은 요청으로 재시도' : mode === 'live' ? '새 응답 생성 및 평가' : '평가 실행'}</button>
+            <button type="submit" className={styles.primaryButton} disabled={busy || !!storageError || rejected || (!pending && (!supported || !!selected?.unavailable_reason || !dataset || !reference || !candidate || (mode === 'live' && (!liveReady || policyMismatch || !approved || !liveEnabled || !canGenerate || !activeOption))))}>{busy ? '접수 중…' : pending ? '같은 요청으로 재시도' : mode === 'live' ? '새 응답 생성 및 평가' : '평가 실행'}</button>
           </div>
           </>}
         </form>

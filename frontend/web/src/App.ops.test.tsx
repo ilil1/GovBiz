@@ -54,6 +54,15 @@ beforeEach(() => {
   sessionStorage.clear()
   vi.spyOn(crypto, 'randomUUID').mockReturnValue(id)
   fetchMock = vi.fn(async (path: string, _options?: RequestInit) => {
+    if (path.includes('/live-readiness?')) {
+      const params = new URL(path, 'http://localhost').searchParams
+      return json({
+        as_of: '2026-10-03T01:00:00Z', dataset_id: params.get('dataset_id'), execution_profile: params.get('execution_profile'),
+        evaluation_scope: dataset.evaluation_scope, model: params.get('model'), state: 'checked',
+        required: { calls: 36, input_tokens: 1179648, output_tokens: 72000 },
+        remaining: { calls: 48, input_tokens: 1600000, output_tokens: 192000 }, blockers: [], warnings: [],
+      })
+    }
     if (path === '/api/v1/ops/session') return json(session())
     if (path.startsWith('/api/v1/ops/trace-metrics?')) return json({ from_time: '2026-10-01T00:00:00Z', to_time: '2026-10-08T00:00:00Z', scope: 'observed-root-traces', environment: 'production', results: [] })
     if (path.startsWith('/api/v1/ops/model-trace-metrics?')) { const query = new URL(path, 'http://localhost').searchParams; return json({ from_time: query.get('from_time'), to_time: query.get('to_time'), scope: 'observed-model-generations', environment: query.get('environment'), results: [] }) }
@@ -103,7 +112,9 @@ async function evaluationStep(target: 1 | 2 | 3) {
     if (!select.value) fireEvent.change(select, { target: { value: select.querySelector('option[value]:not([value=""])')!.getAttribute('value')! } })
     fireEvent.click(screen.getByRole('button', { name: '다음: 답변 확인 방법' }))
   }
-  if (target === 3 && screen.queryByRole('button', { name: '다음: 비교하고 실행' })) fireEvent.click(screen.getByRole('button', { name: '다음: 비교하고 실행' }))
+  if (target === 3 && screen.queryByRole('button', { name: '다음: 비교하고 실행' })) {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '다음: 비교하고 실행' })) })
+  }
 }
 
 describe('운영 세션과 평가 자료 조회 분리', () => {
@@ -118,7 +129,7 @@ describe('운영 세션과 평가 자료 조회 분리', () => {
     await evaluationStep(2)
     fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
     expect(screen.queryByRole('checkbox', { name: /답변의 근거 충실도 평가/ })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '다음: 비교하고 실행' }))
+    await evaluationStep(3)
     const summary = within(screen.getByRole('region', { name: '평가 설정 요약' }))
     expect(summary.getByText('근거 충실도 평가').nextElementSibling?.textContent).toBe('사용 · AI 추가 판정')
     expect(summary.getByText('질문 관련성 평가').nextElementSibling?.textContent).toBe('사용 · AI 추가 판정')
@@ -380,9 +391,8 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.getByRole('textbox', { name: '프롬프트 본문' })).toHaveProperty('value', prompt.text)
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: '프롬프트 본문' }))
     expect(fetchMock.mock.calls.filter(([path, options]) => path === '/api/v1/ops/prompts' && options?.method === 'POST')).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: '다음: 비교하고 실행' }))
+    await evaluationStep(3)
     expect(within(screen.getByRole('region', { name: '평가 설정 요약' })).getByText(`${prompt.name} · Langfuse v${prompt.version} · ${prompt.sha256}`)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
     await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => {
       const query = new URL(path, 'http://localhost').searchParams
       return path.includes('/live-readiness?') && query.get('prompt_id') === prompt.id && query.get('faithfulness_enabled') === 'true'
@@ -395,7 +405,7 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.change(screen.getByLabelText('평가 프롬프트 버전'), { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('평가 프롬프트 버전'), { target: { value: prompt.id } })
     await waitFor(() => expect(screen.getByRole('button', { name: '다음: 비교하고 실행' })).toHaveProperty('disabled', false))
-    fireEvent.click(screen.getByRole('button', { name: '다음: 비교하고 실행' }))
+    await evaluationStep(3)
     expect(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ })).toHaveProperty('checked', false)
     fireEvent.click(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ }))
     fireEvent.click(screen.getByRole('button', { name: '새 응답 생성 및 평가' }))
@@ -517,7 +527,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.getByLabelText('평가 자료')).toHaveProperty('value', comparisonDataset.id)
     fireEvent.click(screen.getByRole('button', { name: '다음: 답변 확인 방법' }))
     expect(screen.getByRole('radio', { name: '새 응답 생성' })).toHaveProperty('checked', true)
-    fireEvent.click(screen.getByRole('button', { name: '다음: 비교하고 실행' }))
+    await evaluationStep(3)
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: '3. 비교하고 실행' }))
     expect(screen.queryByRole('radio', { name: '새 응답 생성' })).toBeNull()
     const summary = within(screen.getByRole('region', { name: '평가 설정 요약' }))
@@ -529,7 +539,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(submit).toHaveProperty('disabled', false)
     fireEvent.click(screen.getByRole('button', { name: '이전: 답변 확인 방법' }))
     expect(screen.getByRole('radio', { name: '새 응답 생성' })).toHaveProperty('checked', true)
-    fireEvent.click(screen.getByRole('button', { name: '다음: 비교하고 실행' }))
+    await evaluationStep(3)
     expect(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ })).toHaveProperty('checked', true)
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
@@ -1044,7 +1054,7 @@ describe('React LLMOps 운영 화면', () => {
     const pending = new Promise<Response>((done) => { resolve = done })
     const original = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation(async (path, options) => {
-      if (path.includes('/live-readiness?')) return delayed ? pending : json(readiness)
+      if (path.includes('/live-readiness?')) return delayed && fetchMock.mock.calls.filter(([url]) => url.includes('/live-readiness?')).length === 1 ? pending : json(readiness)
       if (path.startsWith('/api/v1/ops/budget/reservations')) return json({
         as_of: at, count: 0, next: null, previous: null, results: [], summary: {
           state: 'consistent', limits_revision: 'a'.repeat(64), limits: readiness.remaining,
@@ -1072,8 +1082,6 @@ describe('React LLMOps 운영 화면', () => {
     await evaluationStep(2)
     fireEvent.click(await screen.findByRole('radio', { name: '새 응답 생성' }))
     await evaluationStep(3)
-    fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
-    if (!delayed) await screen.findByText('점검 완료')
     fireEvent.click(screen.getByRole('link', { name: '예산 관리' }))
     if (kind === 'limits') {
       fireEvent.click(await screen.findByRole('button', { name: '전체 한도 변경하기' }))
@@ -1096,10 +1104,34 @@ describe('React LLMOps 운영 화면', () => {
     if (delayed) await act(async () => { resolve(json(readiness)); await pending })
     expect(screen.queryByText('점검 완료')).toBeNull()
     await evaluationStep(3)
-    expect(await screen.findByRole('button', { name: '실행 설정·예산 점검' })).toHaveProperty('disabled', false)
-    expect(fetchMock.mock.calls.filter(([path]) => path.includes('/live-readiness?'))).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: '실행 설정·예산 점검' })).toBeNull()
+    expect(fetchMock.mock.calls.filter(([path]) => path.includes('/live-readiness?'))).toHaveLength(2)
     expect(fetchMock.mock.calls.some(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toBe(false)
     expect(screen.queryByRole('region', { name: '평가 예산' })).toBeNull()
+  })
+
+  it('새 응답은 자동 점검 중이거나 예산이 부족하면 동의해도 접수하지 않는다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    let resolve!: (response: Response) => void
+    const pending = new Promise<Response>((done) => { resolve = done })
+    fetchMock.mockImplementation((path, options) => path.includes('/live-readiness?') ? pending : original(path, options))
+    open()
+    await evaluationStep(2)
+    fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
+    await evaluationStep(3)
+    fireEvent.click(screen.getByRole('checkbox'))
+    const submit = screen.getByRole('button', { name: '새 응답 생성 및 평가' })
+    expect(submit).toHaveProperty('disabled', true)
+    resolve(json({
+      as_of: '2026-10-03T01:00:00Z', dataset_id: dataset.id, execution_profile: executionProfiles.live,
+      evaluation_scope: dataset.evaluation_scope, model: liveConfig.model, state: 'blocked',
+      required: { calls: 6, input_tokens: 196608, output_tokens: 12000 }, remaining: null,
+      blockers: [{ code: 'BUDGET_UNCONFIGURED', message: '예산 미설정' }], warnings: [],
+    }))
+    expect(await screen.findByRole('link', { name: '예산 관리로 이동' })).toBeTruthy()
+    expect(submit).toHaveProperty('disabled', true)
+    fireEvent.submit(submit.closest('form')!)
+    expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
 
   it('선택한 새 모델 평가의 설정·예산만 점검하고 전송 승인을 대신하지 않는다', async () => {
@@ -1117,8 +1149,6 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.click(live)
     expect(fetchMock.mock.calls.some(([path]) => path.includes('/live-readiness?'))).toBe(false)
     await evaluationStep(3)
-    fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
-    await screen.findByText('점검 완료')
     await evaluationStep(3)
     expect((screen.getByRole('button', { name: '새 응답 생성 및 평가' }) as HTMLButtonElement).disabled).toBe(true)
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
@@ -2227,12 +2257,6 @@ it.each([1, 2])('허용 모델 %i를 선택하면 해당 모델 설정과 실행
   const option = modelOptions[index]
   fetchMock.mockImplementation(async (path, options) => {
     if (path === '/api/v1/ops/evaluation-catalog') return json({ datasets: [{ ...dataset, live_options: modelOptions }] })
-    if (path.includes('/live-readiness?')) return json({
-      as_of: '2026-10-03T01:00:00Z', dataset_id: dataset.id, execution_profile: option.execution_profile,
-      evaluation_scope: dataset.evaluation_scope, model: option.live_config.model, state: 'checked',
-      required: { calls: 24, input_tokens: 786432, output_tokens: 96000 },
-      remaining: { calls: 48, input_tokens: 1600000, output_tokens: 192000 }, blockers: [], warnings: [],
-    })
     return original(path, options)
   })
   open()
@@ -2249,9 +2273,9 @@ it.each([1, 2])('허용 모델 %i를 선택하면 해당 모델 설정과 실행
   await evaluationStep(3)
   expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', true)
   await evaluationStep(3)
-  fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
-  await screen.findByText('점검 완료')
-  expect(fetchMock.mock.calls.find(([path]) => path.includes('/live-readiness?'))?.[0]).toBe(
+  const checks = fetchMock.mock.calls.filter(([path]) => path.includes('/live-readiness?'))
+  expect(checks).toHaveLength(2)
+  expect(checks[1][0]).toBe(
     `/api/v1/ops/evaluations/live-readiness?dataset_id=${dataset.id}&execution_profile=${option.execution_profile}&model=${option.live_config.model}&faithfulness_enabled=true`,
   )
   fireEvent.click(screen.getByRole('checkbox'))
@@ -2803,6 +2827,7 @@ it('호출별 확보 방식으로 동의한 새 평가는 같은 방식을 보�
   const original = fetchMock.getMockImplementation()!
   fetchMock.mockImplementation(async (path, options) => {
     if (path === '/api/v1/ops/session') return json({ ...session(), incremental_tokens: true })
+    if (path.includes('/live-readiness?')) return json({ ...await (await original(path, options)).json(), incremental_tokens: true })
     if (path === '/api/v1/ops/evaluations' && options?.method === 'POST') throw new TypeError('response lost')
     return original(path, options)
   })
@@ -2884,7 +2909,6 @@ it('점검 응답의 확보 방식이 세션과 다르면 새 유료 실행을 �
   fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
   await evaluationStep(3)
   fireEvent.click(screen.getByRole('checkbox', { name: /토큰 확보 방식을 확인/ }))
-  fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
   expect((await screen.findByRole('alert')).textContent).toContain('토큰 확보 방식이 변경되었습니다')
   expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', true)
   expect(fetchMock.mock.calls.some(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toBe(false)

@@ -437,7 +437,7 @@ Ops 응답의 `model_api_calls`는 새 응답 생성 단계의 `capture.modelApi
 
 ### 실행 전 설정·예산 점검
 
-React에서 **새 응답 생성 → 실행 설정·예산 점검**을 누르면
+React에서 **새 응답 생성 → 비교하고 실행** 단계에 들어가면 자동으로
 `GET /api/v1/ops/evaluations/live-readiness?dataset_id=...&execution_profile=...`로
 선택한 자료의 실행 계획과 현재 장부를 읽습니다. `execution_profile`은 session 응답의
 `execution_profiles.live`이며 서버 설정이 바뀌었으면 `409`로 새로고침을 요청합니다.
@@ -1032,8 +1032,10 @@ Migration `0008_case_reviews`는 사례별 이력과 실행의 검토 버전, �
 접수 당시 정책과 이전 판정은 덮어쓰지 않습니다. 기존 v1 합격은 변경 직전 정책·코드와 현재 자료·사례
 검토가 정확히 일치할 때만 호환 합격으로 인정합니다. 더 오래되었거나 근거가 달라진 판정은 재판정해야 합니다.
 
-빈 로컬 DB의 `bootstrap_local_reviews`는 Git의 실제 검토 이력을 원본 해시·작성자·시각 그대로
-가져옵니다. 직전 v1 정책과 코드 및 현재 근거가 정확히 일치하는 합격은 위의 호환 규칙을 따릅니다.
+로컬 Compose는 `bootstrap_local_reviews --allow-schema-only`를 실행해 빈 DB에 기본 스키마만 준비합니다.
+최초 실행 시 `LLMOPS_LOCAL_SEED_ENABLED=true`를 지정하면 Git의 실제 검토 이력을 원본 해시·작성자·시각 그대로
+가져옵니다. 이때 과거 호출의 사용량을 장부에 반영하기 전까지 입력 한도 설정이 제한됩니다.
+[로컬 검토 이력 선택 방법](../../docs/ops-local-review-copy.md)을 참고하세요. 직전 v1 정책과 코드 및 현재 근거가 정확히 일치하는 합격은 위의 호환 규칙을 따릅니다.
 더 오래된 판정이라도 정책 이전에 해당하고 자료·검토 근거가 일치하면 이력으로 가져오되
 `SHARED_REVIEWS_IMPORTED_REVIEW_REQUIRED`를 반환합니다. 이 경우 재판정하기 전에는 기존 기준
 이력만 보존하고 기준 선택·지정과 해당 기준을 사용하는 새 평가 접수를 차단합니다.

@@ -574,7 +574,9 @@ V59 `account_plan.ends_at`이 지나면 FREE 기준으로 돌아갑니다. 사�
 
 AI 비용은 `ai-service OpenAI 응답 → 사용량 헤더(X-GovBiz-OpenAI-Usage) → Core AiUsageRecordingInterceptor → AiUsageService(REQUIRES_NEW)
 → AiUsageRepository → MyBatis → MySQL(V63)` 순서로 요청마다 남고, 계정·기능은 AI를 부른 기능이 `AiUsageContextHelper`로 표시합니다.
-내부 AI 요청에 유효한 sampled `traceparent`가 있으면 사용량 행에도 trace ID를 저장합니다(V66).
+내부 AI 요청에 유효한 sampled `traceparent`가 있으면 사용량에 추적 ID를 저장합니다(V66).
+Gov 에이전트 분류와 검색 조건 해석은 부모가 없을 때 AI 응답의 `X-GovBiz-Usage-Trace-Id`로 연결합니다.
+목록과 상세의 앱 추정 비용은 같은 추적 ID에 연결된 전체 호출 기준입니다.
 관리자 추적 연결 현황은 저장된 앱 기록 중 추적 ID가 있는 호출을 기능별로 집계하며, Langfuse 수신 여부나 전체 사용자 요청 수를 의미하지 않습니다.
 추적 비활성·미전파·전송 실패 및 사용량 헤더 누락은 연결이 완전하지 않을 수 있습니다.
 중복 지원 검토는 큐 소비 시 Core `combination.total`에서 시작해 내부 HTTP의 `traceparent`로 AI의

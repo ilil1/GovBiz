@@ -263,12 +263,12 @@ describe('관리자 AI 실행 추적', () => {
     expect(screen.getByRole('link', { name: '← 조회하던 실행 목록으로' }).getAttribute('href')).toBe('/ops/traces')
   })
 
-  it.each([null, '', '   ', '상위 단계 모델'])('SPAN의 모델(%s) 대신 하위 호출의 모델과 비용을 목록에서 바로 보여준다', async (model) => {
+  it.each([null, '', '   ', '상위 단계 모델'])('SPAN의 모델(%s) 대신 하위 모델과 실행별 Langfuse 비용을 구분한다', async (model) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...page, results: [{ ...listRoot, model, total_cost: 99 }] })))
     mount(`/ops/traces?${new URLSearchParams({ name: 'support-program-search', from_time: from, to_time: to, cursor: 'list-2' })}`)
     const article = await screen.findByRole('article')
     expect(within(article).getByText('모델').nextElementSibling?.textContent).toBe('gpt-6-luna')
-    expect(within(article).getByText('기록된 비용 합계 (USD)').nextElementSibling?.textContent).toBe('$0.0001952')
+    expect(within(article).getByText('이 실행의 Langfuse 비용 (USD)').nextElementSibling?.textContent).toBe('$0.0001952')
     expect(within(article).getByText('모델 호출 1건')).toBeTruthy()
     expect(within(article).queryByText('모델 호출 단계에서 확인')).toBeNull()
     expect(within(article).queryByText('$0')).toBeNull()
@@ -288,7 +288,7 @@ describe('관리자 AI 실행 추적', () => {
     expect(within(article).getByText('gpt-6-luna')).toBeTruthy()
     expect(within(article).getByText('text-embedding-3-small')).toBeTruthy()
     expect(within(article).getByText('$0.00000001')).toBeTruthy()
-    expect(within(article).getByText('모델 호출 4건 · 모델명 미기록 1건 · 비용 미기록 2건')).toBeTruthy()
+    expect(within(article).getByText('모델 호출 4건 · 모델명 미기록 1건 · Langfuse 비용 미기록 2건')).toBeTruthy()
     expect(within(article).getByText(/비용이 기록된 호출만 합산한 금액/)).toBeTruthy()
   })
 
@@ -299,7 +299,7 @@ describe('관리자 AI 실행 추적', () => {
     const article = await screen.findByRole('article')
     expect(within(article).getByText('모델명 기록 없음')).toBeTruthy()
     expect(within(article).getByText('비용 기록 없음')).toBeTruthy()
-    expect(within(article).getByText('모델 호출 2건 · 모델명 미기록 2건 · 비용 미기록 2건')).toBeTruthy()
+    expect(within(article).getByText('모델 호출 2건 · 모델명 미기록 2건 · Langfuse 비용 미기록 2건')).toBeTruthy()
     expect(within(article).queryByText('기록된 모델 호출 없음')).toBeNull()
     expect(within(article).queryByText('$0')).toBeNull()
   })
@@ -362,7 +362,7 @@ describe('관리자 AI 실행 추적', () => {
     expect(modelStage.open).toBe(true)
     expect(modelStage.querySelector('summary')?.textContent).toContain(name)
     expect(within(modelStage).getByText('모델').nextElementSibling?.textContent).toBe(totalCost === null ? '기록 없음' : model)
-    expect(within(modelStage).getByText('기록된 비용 (USD)').nextElementSibling?.textContent).toBe(totalCost === null ? '기록 없음' : '$0')
+    expect(within(modelStage).getByText('단계별 Langfuse 비용 (USD)').nextElementSibling?.textContent).toBe(totalCost === null ? '기록 없음' : '$0')
     expect(within(modelStage).queryByText('모델 호출 단계에서 확인')).toBeNull()
     expect(within(modelStage).getByText('개발 (development)')).toBeTruthy()
     expect(within(modelStage).getByText('토큰 사용량').nextElementSibling?.textContent).toBe(JSON.stringify(child.usage_details, null, 2))
@@ -386,7 +386,7 @@ describe('관리자 AI 실행 추적', () => {
     expect(searchStage.querySelector('summary')?.textContent).toContain('search.semantic.request')
     const modelStage = within(stages).getByText('모델 호출 단계').closest('details')!
     expect(within(modelStage).getByText('모델').nextElementSibling?.textContent).toBe(child.model)
-    expect(within(modelStage).getByText('기록된 비용 (USD)').nextElementSibling?.textContent).toBe('$0.0001952')
+    expect(within(modelStage).getByText('단계별 Langfuse 비용 (USD)').nextElementSibling?.textContent).toBe('$0.0001952')
   })
 
   it.each(['/ops/traces', `/ops/traces/${traceId}`])('%s 조회 장애를 빈 결과로 숨기지 않고 재조회한다', async (url) => {
@@ -419,4 +419,31 @@ describe('관리자 AI 실행 추적', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('AI 실행 추적 응답을 확인할 수 없습니다.')
     expect(screen.queryByText(child.output)).toBeNull()
   })
+})
+
+it('같은 추적의 여러 실행에서 앱 비용을 한 번만 조회하고 상세와 같은 추정액을 표시한다', async () => {
+  const totals = { calls: 2, inputTokens: 36438, outputTokens: 3300, estimatedUsd: '0.006203', unpricedCalls: 0, incompleteUsageCalls: 0 }
+  const fetch = vi.fn().mockResolvedValueOnce(json({ ...page, results: [listRoot, { ...listRoot, id: 'other' }] }))
+    .mockResolvedValueOnce(json(totals)).mockResolvedValueOnce(json(detail)).mockResolvedValueOnce(json(totals))
+  vi.stubGlobal('fetch', fetch)
+  mount()
+  fireEvent.click((await screen.findAllByRole('button', { name: '앱 비용 조회' }))[0])
+  expect(await screen.findAllByText('추정 비용 $0.006203')).toHaveLength(2)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getAllByRole('link', { name: '호출 상세 보기 →' })[0])
+  fireEvent.click(await screen.findByRole('button', { name: '앱 사용량 조회' }))
+  expect(await screen.findByText('추정 비용 $0.006203')).toBeTruthy()
+  expect(screen.queryByText(/비용 미확정|사용량 불완전|비용을 계산하지 못했습니다|캐시 쓰기 토큰 정보/)).toBeNull()
+  expect(fetch.mock.calls[1][0]).toBe(`/api/v1/admin/ai-costs/traces/${traceId}`)
+  expect(fetch.mock.calls[3][0]).toBe(fetch.mock.calls[1][0])
+})
+
+it('가격 미확정인 호출만 있으면 앱 비용을 0원으로 표시하지 않는다', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json(page)).mockResolvedValueOnce(json({
+    calls: 1, inputTokens: 10, outputTokens: 5, estimatedUsd: '0.000000', unpricedCalls: 1, incompleteUsageCalls: 0,
+  })))
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: '앱 비용 조회' }))
+  expect(await screen.findByText('비용 미확정')).toBeTruthy()
+  expect(screen.queryByText(/\$0\.000000/)).toBeNull()
 })

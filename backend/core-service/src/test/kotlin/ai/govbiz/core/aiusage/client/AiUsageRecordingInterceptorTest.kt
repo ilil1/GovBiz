@@ -50,6 +50,29 @@ class AiUsageRecordingInterceptorTest {
     }
 
     @Test
+    fun connectsOnlyValidAiGeneratedTraceIdsForStandaloneOperations() {
+        val trace = "1234567890abcdef1234567890abcdef"
+        val cases = listOf(
+            Triple("gov-agent/decide", trace, trace),
+            Triple("support-program-conversation/interpret", trace, trace),
+            Triple("assistant/agent", trace, null),
+            Triple("gov-agent/decide", "0".repeat(32), null),
+            Triple("support-program-conversation/interpret", "invalid", null),
+        )
+        cases.forEach { (operation, id, _) ->
+            server.expect(requestTo("http://ai.test/internal/v1/$operation"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON)
+                    .header(AiUsageRecordingInterceptor.USAGE_HEADER, usage)
+                    .header(AiUsageRecordingInterceptor.TRACE_HEADER, id))
+        }
+        cases.forEach { (operation, _, expected) ->
+            client.post().uri("/internal/v1/$operation").retrieve().body(String::class.java)
+            Mockito.verify(service).record(Mockito.eq(operation) ?: "", anyList(), Mockito.isNull(), Mockito.eq(expected))
+        }
+        server.verify()
+    }
+
+    @Test
     fun recordsTheUsageHeaderWithTheCallersAccountAndFeature() {
         server.expect(requestTo("http://ai.test/internal/v1/support-program-rankings/rank")).andExpect(method(HttpMethod.POST))
             .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON).header(AiUsageRecordingInterceptor.USAGE_HEADER, usage))

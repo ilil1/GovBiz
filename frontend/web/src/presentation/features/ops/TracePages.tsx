@@ -5,7 +5,8 @@ import { getTrace, listTraces, type TraceDetail, type TracePage, type TraceSumma
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { MonitoringHelp } from './MonitoringHelp'
-import { TraceUsagePanel } from './TraceUsagePanel'
+import { TraceCost, TraceUsagePanel } from './TraceUsagePanel'
+import { useTraceUsage } from './useTraceUsage'
 
 const path = '/ops/traces'
 const names = [
@@ -63,11 +64,11 @@ function Metrics({ item }: { item: TraceSummary }) {
   return <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
     <div><dt className="text-ink-muted">모델</dt><dd className="mt-1 break-all">{item.model?.trim() || missingModelMetric}</dd></div>
     <div><dt className="text-ink-muted">소요 시간</dt><dd className="mt-1">{item.latency_seconds === null ? '기록 없음' : `${item.latency_seconds.toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초`}</dd></div>
-    <div><dt className="text-ink-muted">기록된 비용 (USD)</dt><dd className="mt-1">{item.total_cost === null ? missingModelMetric : `$${item.total_cost.toLocaleString('en-US', { maximumFractionDigits: 8 })}`}</dd></div>
+    <div><dt className="text-ink-muted">단계별 Langfuse 비용 (USD)</dt><dd className="mt-1">{item.total_cost === null ? missingModelMetric : `$${item.total_cost.toLocaleString('en-US', { maximumFractionDigits: 8 })}`}</dd></div>
     <div><dt className="text-ink-muted">환경</dt><dd className="mt-1 break-all">{environmentLabel(item.environment)}</dd></div>
   </dl>
 }
-function ListMetrics({ item }: { item: TracePage['results'][number] }) {
+function ListMetrics({ item, usage }: { usage: ReturnType<typeof useTraceUsage>; item: TracePage['results'][number] }) {
   const summary = item.call_summary
   const partial = summary.status === 'partial'
   return <>
@@ -76,16 +77,22 @@ function ListMetrics({ item }: { item: TracePage['results'][number] }) {
         ? <ul className="space-y-1">{summary.models.map((model) => <li key={model}>{model}</li>)}</ul>
         : summary.call_count ? '모델명 기록 없음' : partial ? '집계 미완료' : '기록된 모델 호출 없음'}</dd></div>
       <div><dt className="text-ink-muted">소요 시간</dt><dd className="mt-1">{item.latency_seconds === null ? '기록 없음' : `${item.latency_seconds.toLocaleString('ko-KR', { maximumFractionDigits: 3 })}초`}</dd></div>
-      <div><dt className="text-ink-muted">기록된 비용 합계 (USD)</dt><dd className="mt-1">{summary.recorded_cost === null ? '비용 기록 없음' : `$${summary.recorded_cost.toLocaleString('en-US', { maximumFractionDigits: 8 })}`}</dd></div>
+      <div><dt className="text-ink-muted">추적 전체 앱 비용 (USD)</dt><dd className="mt-1"><TraceCost traceId={item.trace_id} usage={usage} /></dd></div>
       <div><dt className="text-ink-muted">환경</dt><dd className="mt-1 break-all">{environmentLabel(item.environment)}</dd></div>
     </dl>
     <p className="text-xs text-ink-muted">{partial ? '현재 확인된 모델 호출' : '모델 호출'} {summary.call_count.toLocaleString('ko-KR')}건
       {summary.missing_model_count > 0 && ` · 모델명 미기록 ${summary.missing_model_count.toLocaleString('ko-KR')}건`}
-      {summary.missing_cost_count > 0 && ` · 비용 미기록 ${summary.missing_cost_count.toLocaleString('ko-KR')}건`}
+      {summary.missing_cost_count > 0 && ` · Langfuse 비용 미기록 ${summary.missing_cost_count.toLocaleString('ko-KR')}건`}
     </p>
-    {(partial || summary.missing_cost_count > 0) && <p className="rounded-lg bg-surface-muted p-3 text-xs text-ink-muted">{partial
-      ? `집계가 아직 완전하지 않습니다. ${summary.recorded_cost === null ? '확인된 비용 기록이 없습니다.' : '표시된 비용은 현재 확인된 금액입니다.'} 진행 중이거나 아직 조회되지 않은 호출은 반영 후 달라질 수 있습니다.`
-      : '비용이 기록된 호출만 합산한 금액입니다. 비용 미기록 호출은 0원으로 포함하지 않습니다.'}</p>}
+    <details className="text-xs text-ink-muted">
+      <summary className="cursor-pointer">실행별 Langfuse 비용 보기</summary>
+      <dl>
+        <div><dt className="text-ink-muted">이 실행의 Langfuse 비용 (USD)</dt><dd className="mt-1">{summary.recorded_cost === null ? '비용 기록 없음' : `$${summary.recorded_cost.toLocaleString('en-US', { maximumFractionDigits: 8 })}`}</dd></div>
+      </dl>
+      {(partial || summary.missing_cost_count > 0) && <p className="rounded-lg bg-surface-muted p-3 text-xs text-ink-muted">{partial
+        ? `집계가 아직 완전하지 않습니다. ${summary.recorded_cost === null ? '확인된 비용 기록이 없습니다.' : '표시된 비용은 현재 확인된 금액입니다.'} 진행 중이거나 아직 조회되지 않은 호출은 반영 후 달라질 수 있습니다.`
+        : '비용이 기록된 호출만 합산한 금액입니다. 비용 미기록 호출은 0원으로 포함하지 않습니다.'}</p>}
+    </details>
   </>
 }
 
@@ -93,6 +100,7 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
   const [search, setSearch] = useSearchParams()
   const query = listQuery(search).toString()
   const [data, setData] = useState<TracePage | null>(null)
+  const usage = useTraceUsage(onExpired, data)
   const [error, setError] = useState('')
   const [completedAt, setCompletedAt] = useState<number | null>(null)
   const [reload, setReload] = useState(0)
@@ -169,13 +177,14 @@ export function TraceListPage({ onExpired }: { onExpired: () => void }) {
       {error ? <ErrorNotice error={error} onRetry={() => setReload((value) => value + 1)} /> : !data ? <p role="status">실행 추적을 불러오고 있습니다.</p> : <>
         <section aria-label="AI 실행 목록" className={styles.card}>
           <h2 className={styles.cardTitle}>실행 목록 · <span className="sr-only">이 페이지 </span><span className="tabular-nums">{data.results.length.toLocaleString('ko-KR')}건</span></h2>
+          {data.results.length > 0 && <p className="text-sm text-ink-muted">앱 비용은 요청 전체의 추정액입니다. 같은 추적 ID를 공유하는 실행에는 동일한 금액이 표시됩니다.</p>}
           {!data.results.length ? <div><h3 className={styles.cardTitle}>이 기간에 기록된 실행이 없습니다.</h3><p className="text-sm text-ink-muted">기간이나 실행 이름을 바꿔 조회하세요. 최근 실행은 기록 반영까지 잠시 걸릴 수 있습니다.</p></div> : <ul className="divide-y divide-line">
             {data.results.map((item) => <li key={item.id} className="py-4"><article className="min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0"><h3 className="m-0 text-sm font-semibold text-ink"><Link className="break-words text-brand-primary underline underline-offset-4" to={`${path}/${encodeURIComponent(item.trace_id)}?${currentQuery}`}>{nameLabel(item.name)} · {item.id.slice(0, 8)}</Link></h3><p className="mt-1 text-xs text-ink-muted">{date(item.started_at)} · {item.type}{item.name && ` · ${item.name}`}</p></div>
                 <div className="flex flex-wrap items-center gap-3">{item.level.trim().toUpperCase() !== 'DEFAULT' && <Level value={item.level} />}<Link className={styles.secondaryButton} to={`${path}/${encodeURIComponent(item.trace_id)}?${currentQuery}`}>호출 상세 보기 →</Link></div>
               </div>
-              <div className="mt-3"><ListMetrics item={item} /></div>
+              <div className="mt-3"><ListMetrics item={item} usage={usage} /></div>
               {item.status_message && <p className="rounded-lg bg-surface-muted p-3 text-sm whitespace-pre-wrap break-words">실행 메시지: {item.status_message}</p>}
             </article></li>)}
           </ul>}
@@ -252,7 +261,7 @@ export function TraceDetailPage({ onExpired }: { onExpired: () => void }) {
       <p className="m-0 text-sm leading-6 text-ink-muted">이 실행에 연결된 앱 사용량과 아래 처리 단계의 오류를 함께 확인하세요. 전체 사용량·비용은 실사용 모니터링에서 볼 수 있습니다.</p>
       <TraceUsagePanel key={traceId} traceId={traceId} onExpired={onExpired} />
       {error ? <ErrorNotice error={error} onRetry={() => setReload((value) => value + 1)} /> : !data ? <p role="status">실행 단계를 불러오고 있습니다.</p> : <>
-        <p className="text-sm text-ink-muted">이 페이지 {data.observations.length}개 단계입니다. 모델 호출 단계(GENERATION·EMBEDDING)는 펼쳐 표시하며 모델·기록된 비용·토큰 사용량을 확인할 수 있습니다. 단계별 비용은 중첩될 수 있으므로 합산하지 않습니다.</p>
+        <p className="text-sm text-ink-muted">이 페이지 {data.observations.length}개 단계입니다. 모델 호출 단계(GENERATION·EMBEDDING)는 펼쳐 표시하며 모델·기록된 비용·토큰 사용량을 확인할 수 있습니다. 단계별 Langfuse 비용은 중첩될 수 있어 앱 비용에 더하지 않습니다.</p>
         <section aria-label="실행 단계" className="flex min-w-0 flex-col gap-3">
           {!data.observations.length && <p>이 페이지에 기록된 단계가 없습니다.</p>}
           {data.observations.map((item, index) => <details key={`${cursor ?? 'first'}:${item.id}`} open={index === 0 || isModelCall(item)} className={`${styles.card} min-w-0`}>

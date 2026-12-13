@@ -1,28 +1,26 @@
 # 팀원 로컬 Compose에서 검토 기록 재사용
 
-## 기본 사용: Git에서 받아 자동 초기화
+## 기본 시작과 공유 검토 이력 선택
 
-배포 서버나 별도 백업·복호화 키 없이 **같은 저장소의 공유 검토 데이터를 사용**한다.
-이 기능이 포함된 커밋을 받고 [기존 프로젝트 환경 설정](ops-monorepo-migration.md#로컬-개발-시작)을
-준비한 뒤, 평소처럼 저장소 루트에서 Compose를 실행한다. 별도 Ops 시작·자료 적재 명령은 필요 없다.
+루트 Compose의 `ops-bootstrap`은 MySQL 준비를 기다린 다음 빈 DB에 스키마를 생성한다.
+기본 설정에서는 과거 평가 실행이나 검토 기록을 가져오지 않는다. 기존 환경은 그대로 유지한다.
+[프로젝트 환경 설정](ops-monorepo-migration.md#로컬-개발-시작)을 마치고 다음 명령으로 시작한다.
 
 ```bash
-git pull
 docker compose --env-file .env.compose up -d --build
 ```
 
-루트 Compose에 포함된 `ops-bootstrap`이 MySQL 준비를 기다려 빈 DB에 migration과 공유 검토
-데이터를 적재한다. 이 작업이 성공해야 Ops API가 시작된다. 초기화 과정에서 모델을 호출하거나
-유료 평가를 활성화하지 않는다. **자신의 Core 관리자 계정**으로
-`http://localhost:5173/login`에 로그인하면 `/ops/evaluations`에서 저장된 기록을 확인할 수 있다.
-Compose 안의 웹은 `http://ops-service:8000`으로 자동 연결된다.
+공유 검토 기록이 필요한 경우에만 **빈 DB로 처음 시작할 때** 다음 명령을 사용한다.
 
-```text
-Git의 공유 검토 데이터 + 공개 원문·답변
-    → 기존 docker compose up → MySQL 준비 → ops-bootstrap 최초 적재
-    → Ops API 시작 (결과 볼륨 읽기 전용)
-    → Core 관리자 로그인 → React /ops/evaluations
+```bash
+LLMOPS_LOCAL_SEED_ENABLED=true docker compose --env-file .env.compose up -d --build
 ```
+
+공유 기록에는 과거 모델 호출 6회가 포함되지만 당시의 예산 장부는 포함되지 않는다.
+이 기록을 가져오면 과거 사용량을 확인해 장부에 반영하기 전까지 입력 한도 설정이 제한된다.
+초기화 자체는 모델을 호출하거나 유료 평가를 활성화하지 않는다.
+Core 관리자 계정으로 `http://localhost:5173/login`에 로그인하면
+`/ops/evaluations`에서 저장된 기록을 확인할 수 있다.
 
 검토 DB와 보고서는 각각 `ops-mysql-data`, `ops-results` 볼륨에 보존한다.
 루트 Compose의 기존 앱 실행 설정은 유지한다. Langfuse·Prefect·평가 실행기는 이 초기화의
@@ -30,6 +28,7 @@ Git의 공유 검토 데이터 + 공개 원문·답변
 
 ### 기존 LLMOps 분리 환경을 사용하는 경우
 
+분리 환경에서도 공유 검토 기록을 가져오려면 최초 시작 시 `LLMOPS_LOCAL_SEED_ENABLED=true pnpm dev:ops`를 사용한다.
 이미 `infrastructure/llmops`의 별도 환경을 쓰고 있다면 `pnpm dev:ops`도 계속 사용할 수 있다.
 이 명령은 없는 로컬 비밀 설정 파일만 생성하고, 기존처럼 Ops를 18001 포트에 시작한다.
 루트 Compose 환경으로 기존 DB를 자동 이동하지 않는다. 두 환경은 서로 다른 DB·결과 볼륨이다.
@@ -59,7 +58,7 @@ Git의 공유 검토 데이터 + 공개 원문·답변
 
 ### 기존 데이터와 재시작
 
-이미 실행·검토·예산 등 Ops 데이터가 있는 DB는 `EXISTING_DATA_PRESERVED`로 건너뛴다.
+공유 이력 가져오기를 선택해도 이미 실행·검토·예산 등 Ops 데이터가 있는 DB는 `EXISTING_DATA_PRESERVED`로 건너뛴다.
 팀원이 추가한 기록이나 철회한 기준을 덮어쓰지 않는다. 같은 환경을 재시작할 때도
 같은 Compose 명령을 사용한다. 기존 DB의 스키마가 오래된 경우에는
 [업그레이드 절차](ops-upgrade-runbook.md)에 따라 migration을 먼저 적용해야 한다.

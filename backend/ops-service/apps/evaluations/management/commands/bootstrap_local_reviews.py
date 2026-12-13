@@ -1,4 +1,4 @@
-"""새 로컬 DB에 Git으로 공유한 사람 검토 이력을 한 번만 적재한다."""
+"""로컬 DB의 스키마를 확인하고 선택한 경우에만 공유 검토 이력을 적재한다."""
 
 import hashlib
 import json
@@ -262,8 +262,15 @@ class Command(BaseCommand):
     help = "Initialize an empty local Ops DB from Git; preserve every existing environment."
     requires_system_checks = []
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--allow-schema-only",
+            action="store_true",
+            help="Initialize or check the local schema when shared review import is disabled.",
+        )
+
     def handle(self, *args, **options):
-        if not settings.LLMOPS_LOCAL_SEED_ENABLED:
+        if not settings.LLMOPS_LOCAL_SEED_ENABLED and not options["allow_schema_only"]:
             raise CommandError("Local review bootstrap must be explicitly enabled in local Compose")
         if connection.vendor != "mysql":
             raise CommandError("Local review bootstrap requires MySQL")
@@ -280,7 +287,7 @@ class Command(BaseCommand):
                 )
             elif not schema_is_ready():
                 raise CommandError("Existing Ops schema needs migrate_deployment before startup")
-            result = import_seed()
+            result = import_seed() if settings.LLMOPS_LOCAL_SEED_ENABLED else "SCHEMA_READY"
         finally:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT RELEASE_LOCK(%s)", [lock])

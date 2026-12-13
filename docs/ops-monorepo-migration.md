@@ -55,8 +55,7 @@ Python 패키지·health 응답은 `govbiz-ops-service`, 통합·단독 Compose 
 Ops만 단독 개발하려면 `backend/ops-service/README.md`를 따른다.
 
 루트 Compose는 `ops-mysql → ops-bootstrap → ops-service` 순서로 시작한다.
-빈 DB에는 migration과 Git의 공유 검토 기록을 자동 적재하므로 별도 `pnpm dev:ops`나
-적재 명령이 필요 없다. 검토 데이터와 보고서는 전용 `ops-mysql-data`·`ops-results` 볼륨에 남는다.
+빈 DB에는 migration을 적용한다. 공유 검토 이력은 최초 시작 시 `LLMOPS_LOCAL_SEED_ENABLED=true`를 지정한 경우에만 가져온다. 검토 데이터와 보고서는 전용 `ops-mysql-data`·`ops-results` 볼륨에 남는다.
 이미 기록이 있으면 덮어쓰지 않으며, 기존 DB의 오래된 스키마는 [업그레이드 절차](ops-upgrade-runbook.md)를
 먼저 따른다. [공유 범위와 팀원 사용 안내](ops-local-review-copy.md)를 참고한다.
 이전 루트 환경에서 컨테이너 내부의 기본 결과 경로나 사용자 지정 경로에 보고서를 저장했다면

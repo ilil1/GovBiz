@@ -189,3 +189,27 @@ def test_explicit_zero_cache_writes_are_known() -> None:
     assert call is not None
     assert call["cacheWriteInputTokens"] == 0
     assert call["cacheWrite12hInputTokens"] == 0
+
+
+@pytest.mark.parametrize("path", ["/internal/v1/gov-agent/decide", "/internal/v1/support-program-conversation/interpret"])
+@pytest.mark.parametrize("ids, sampled", [([17, 17], True), ([17, 18], True), ([17], False)])
+def test_standalone_usage_only_links_one_sampled_trace(path, ids, sampled):
+    from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags, use_span
+
+    app = FastAPI()
+    app.add_middleware(OpenAIUsageMiddleware)
+
+    @app.post(path)
+    async def invoke():
+        async with openai_client() as client:
+            for trace_id in ids:
+                context = SpanContext(trace_id, 1, False, TraceFlags(int(sampled)))
+                with use_span(NonRecordingSpan(context)):
+                    await client.responses.create(model="gpt-5.6-luna", input="test")
+        return {}
+
+    with TestClient(app) as client:
+        headers = client.post(path).headers
+    assert json.loads(headers[USAGE_HEADER])[0]["calls"] == len(ids)
+    expected = f"{17:032x}" if sampled and len(set(ids)) == 1 else None
+    assert headers.get("x-govbiz-usage-trace-id") == expected

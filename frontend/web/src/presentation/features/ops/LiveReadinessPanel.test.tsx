@@ -20,7 +20,7 @@ describe('실행 설정·예산 점검', () => {
   it('근거 충실도 평가에 입력 한도가 필요하면 예산 설정을 안내한다', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, state: 'blocked',
       blockers: [{ code: 'INPUT_BUDGET_REQUIRED', message: '입력 한도 필요' }] })))
-    mount(); fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
+    mount()
     expect(await screen.findByText(/근거 충실도 평가를 사용하려면/)).toBeTruthy()
     expect(screen.getByRole('link', { name: '예산 관리로 이동' }).getAttribute('href')).toBe('/ops/budget')
   })
@@ -29,8 +29,8 @@ describe('실행 설정·예산 점검', () => {
     const fetch = vi.fn(async (_path: string) => json(checked))
     vi.stubGlobal('fetch', fetch)
     render(<LiveReadinessPanel datasetId="fixed" executionProfile={profile} model="test-model" faithfulnessEnabled onExpired={vi.fn()} />, { wrapper: MemoryRouter })
-    fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
-    await screen.findByText('점검 완료')
+
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
     const url = new URL(fetch.mock.calls[0][0] as string, 'http://localhost')
     expect(url.searchParams.get('faithfulness_enabled')).toBe('true')
     expect(url.searchParams.get('execution_profile')).toBe(profile)
@@ -46,24 +46,15 @@ describe('실행 설정·예산 점검', () => {
     expect(new URL(fetch.mock.calls[0][0] as string, 'http://localhost').searchParams.get('faithfulness_enabled')).toBe('true')
     await expect(getPromptProfile('fixed', 'test-model', 'prompt-1')).rejects.toThrow()
   })
-  it('명시적인 GET 점검만 수행하며 폼 접수나 예산 예약을 하지 않는다', async () => {
-    const fetch = vi.fn(async () => json(checked)), submit = vi.fn((event) => event.preventDefault())
+  it('자동 GET 점검이 정상이면 별도 화면이나 폼 접수 없이 실행 준비만 완료한다', async () => {
+    const fetch = vi.fn(async () => json(checked)), submit = vi.fn(), ready = vi.fn()
     vi.stubGlobal('fetch', fetch)
-    render(<form onSubmit={submit}><LiveReadinessPanel datasetId="fixed" executionProfile={profile} onExpired={vi.fn()} /></form>, { wrapper: MemoryRouter })
-    expect(fetch).not.toHaveBeenCalled()
-    expect(screen.queryByText('점검 완료')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '실행 설정·예산 점검' }))
-    const badge = await screen.findByText('점검 완료')
-    expect(badge.getAttribute('role')).toBe('status')
-    expect(badge.parentElement?.contains(screen.getByRole('heading', { name: '실행 전 설정·예산 확인' }))).toBe(true)
-    expect(screen.queryByText('현재 점검에서 차단된 항목은 없어요.')).toBeNull()
+    const view = render(<form onSubmit={submit}><LiveReadinessPanel datasetId="fixed" executionProfile={profile} onExpired={vi.fn()} onReadyChange={ready} /></form>, { wrapper: MemoryRouter })
+    await waitFor(() => expect(ready).toHaveBeenCalledWith(true))
+    expect(view.container.querySelector('form')?.childElementCount).toBe(0)
     expect(submit).not.toHaveBeenCalled()
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(fetch).toHaveBeenCalledWith(`/api/v1/ops/evaluations/live-readiness?dataset_id=fixed&execution_profile=${profile}`, expect.objectContaining({ cache: 'no-store', credentials: 'same-origin' }))
-    fireEvent.click(screen.getByText('점검 상세 보기'))
-    const row = screen.getByRole('row', { name: '입력 토큰 196,608 400,000' })
-    expect(within(row).getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['196,608', '400,000'])
-    expect(screen.queryByText(/실제 사용량이나 청구 금액이 아닌 계획상 최대 가능량입니다/)).toBeNull()
   })
 
   it('미설정·미확인 사용량을 0으로 표시하지 않고 차단과 주의 사항을 구분한다', async () => {
@@ -71,10 +62,10 @@ describe('실행 설정·예산 점검', () => {
       blockers: [{ code: 'BUDGET_UNCONFIGURED', message: '누적 예산 한도를 설정하세요.' }],
       warnings: [{ code: 'INPUT_BUDGET_UNKNOWN', message: '미확인 과거 입력 사용량을 먼저 검토하세요.' }],
     })))
-    mount(); fireEvent.click(screen.getByRole('button'))
+    mount()
     await screen.findByText('전체 사용 한도를 먼저 설정해 주세요.')
-    fireEvent.click(screen.getByText('점검 상세 보기'))
-    expect(screen.getAllByText('확인 불가·미설정')).toHaveLength(3)
+    expect(screen.queryByText('점검 상세 보기')).toBeNull()
+    expect(screen.queryByText(/남음 0/)).toBeNull()
     expect(screen.getByText('이전 평가의 사용량을 먼저 확인해 주세요.')).toBeTruthy()
     expect(screen.getByRole('link', { name: '예산 관리로 이동' }).getAttribute('href')).toBe('/ops/budget')
     expect(screen.queryByText('점검 완료')).toBeNull()
@@ -84,7 +75,6 @@ describe('실행 설정·예산 점검', () => {
     const fetch = vi.fn(async () => json(checked))
     vi.stubGlobal('fetch', fetch)
     render(<LiveReadinessPanel datasetId="fixed" executionProfile={profile} model="other-model" onExpired={vi.fn()} />, { wrapper: MemoryRouter })
-    fireEvent.click(screen.getByRole('button'))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', '운영 서버 응답을 확인할 수 없습니다.')
     expect(fetch).toHaveBeenCalledWith(`/api/v1/ops/evaluations/live-readiness?dataset_id=fixed&execution_profile=${profile}&model=other-model`, expect.anything())
     expect(screen.queryByRole('table')).toBeNull()
@@ -93,38 +83,38 @@ describe('실행 설정·예산 점검', () => {
   it('모델을 바꾼 뒤 늦게 도착한 이전 모델의 예산 점검은 사용하지 않는다', async () => {
     let resolve!: (value: Response) => void
     const pending = new Promise<Response>((done) => { resolve = done })
-    vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(json({ ...checked, model: 'second-model' })))
+    vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(json({ ...checked, model: 'second-model', warnings: [{ code: 'NOTICE', message: '새 설정 안내' }] })))
     const view = render(<LiveReadinessPanel key="first-model" datasetId="fixed" executionProfile={profile} model="test-model" onExpired={vi.fn()} />, { wrapper: MemoryRouter })
-    fireEvent.click(screen.getByRole('button'))
     view.rerender(<LiveReadinessPanel key="second-model" datasetId="fixed" executionProfile={profile} model="second-model" onExpired={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button'))
-    await screen.findByText(/second-model/)
+
+    await screen.findByText('새 설정 안내')
+    fireEvent.click(screen.getByText('점검 상세 보기'))
     await act(async () => { resolve(json(checked)); await pending })
     expect(screen.queryByText(/test-model/)).toBeNull()
     expect(screen.getByText(/second-model/)).toBeTruthy()
   })
 
-  it('재점검 중 이전 성공을 지우고 오류를 표시한다', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json(checked)).mockResolvedValueOnce(json({ detail: '실행 설정이 변경됐습니다.' }, 409)))
-    mount(); fireEvent.click(screen.getByRole('button'))
-    await screen.findByRole('status')
-    fireEvent.click(screen.getByText('점검 상세 보기'))
-    await screen.findByRole('table')
-    fireEvent.click(screen.getByRole('button'))
-    expect(screen.queryByRole('table')).toBeNull()
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent', '평가 조건이나 검토 기록이 변경되었습니다. 새로고침 후 확인하세요.')
+  it('조회 실패 뒤 다시 확인하면 오류가 사라지고 실행할 수 있다', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(json({}, 503)).mockResolvedValueOnce(json(checked)))
+    const ready = vi.fn()
+    render(<LiveReadinessPanel datasetId="fixed" executionProfile={profile} onExpired={vi.fn()} onReadyChange={ready} />, { wrapper: MemoryRouter })
+    await screen.findByRole('alert')
+    expect(ready).not.toHaveBeenCalledWith(true)
+    fireEvent.click(screen.getByRole('button', { name: '다시 확인' }))
+    await waitFor(() => expect(ready).toHaveBeenCalledWith(true))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('새 자료 선택 뒤 도착한 이전 점검은 화면에 반영하지 않는다', async () => {
     let resolve!: (value: Response) => void
     const pending = new Promise<Response>((done) => { resolve = done })
-    vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(json({ ...checked, dataset_id: 'second', model: 'second-model' })))
+    vi.stubGlobal('fetch', vi.fn().mockReturnValueOnce(pending).mockResolvedValueOnce(json({ ...checked, dataset_id: 'second', model: 'second-model', warnings: [{ code: 'NOTICE', message: '새 설정 안내' }] })))
     const view = render(<LiveReadinessPanel key="first" datasetId="fixed" executionProfile={profile} onExpired={vi.fn()} />, { wrapper: MemoryRouter })
-    fireEvent.click(screen.getByRole('button'))
     view.rerender(<LiveReadinessPanel key="second" datasetId="second" executionProfile={profile} onExpired={vi.fn()} />)
     expect(screen.queryByRole('table')).toBeNull()
-    fireEvent.click(screen.getByRole('button'))
-    await screen.findByText(/second-model/)
+
+    await screen.findByText('새 설정 안내')
+    fireEvent.click(screen.getByText('점검 상세 보기'))
     await act(async () => { resolve(json(checked)); await pending })
     expect(screen.queryByText(/test-model/)).toBeNull()
     expect(screen.getByText(/second-model/)).toBeTruthy()
@@ -132,7 +122,7 @@ describe('실행 설정·예산 점검', () => {
 
   it.each([401, 403])('관리자 인증 오류 %i는 세션을 다시 확인한다', async (status) => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ detail: '관리자 로그인 필요' }, status)))
-    const expired = vi.fn(); mount(expired); fireEvent.click(screen.getByRole('button'))
+    const expired = vi.fn(); mount(expired)
     await waitFor(() => expect(expired).toHaveBeenCalledTimes(1))
     expect(screen.queryByRole('table')).toBeNull()
   })
@@ -151,10 +141,10 @@ describe('실행 설정·예산 점검', () => {
 
   it('고정 근거의 입력 한도 미설정은 경고와 함께 허용한다', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, remaining: { ...checked.remaining, input_tokens: null }, warnings: [{ code: 'INPUT_BUDGET_UNCONFIGURED', message: '입력 한도 미설정' }] })))
-    mount(); fireEvent.click(screen.getByRole('button'))
+    mount()
     expect(await screen.findByText('AI에 보내는 내용의 전체 한도가 설정되지 않았어요.')).toBeTruthy()
     fireEvent.click(screen.getByText('점검 상세 보기'))
-    expect(screen.getByRole('status').textContent).toContain('점검 완료')
+    expect(screen.queryByText('점검 완료')).toBeNull()
     expect(screen.getByText('확인 불가·미설정')).toBeTruthy()
     expect(screen.getByRole('link', { name: '예산 관리로 이동' })).toBeTruthy()
   })
@@ -166,10 +156,10 @@ describe('실행 설정·예산 점검', () => {
     ]
     const remaining = { calls: 12, input_tokens: 32768, output_tokens: 2000 }
     vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, remaining, warnings })))
-    mount(); fireEvent.click(screen.getByRole('button'))
+    mount()
     expect(await screen.findByText(warnings[0].message)).toBeTruthy()
     expect(screen.getByText(warnings[1].message)).toBeTruthy()
-    expect(screen.getByRole('status').textContent).toBe('점검 완료')
+    expect(screen.queryByText('점검 완료')).toBeNull()
     vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, remaining, warnings: [] })))
     await expect(getLiveReadiness('fixed', profile)).rejects.toThrow()
   })
@@ -187,7 +177,7 @@ describe('실행 설정·예산 점검', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, incremental_tokens: false })))
     const mismatch = vi.fn()
     render(<LiveReadinessPanel datasetId="fixed" executionProfile={profile} onExpired={vi.fn()} expectedIncremental onPolicyMismatch={mismatch} />, { wrapper: MemoryRouter })
-    fireEvent.click(screen.getByRole('button'))
+
     expect((await screen.findByRole('alert')).textContent).toContain('토큰 확보 방식이 변경되었습니다')
     expect(mismatch).toHaveBeenCalledOnce()
     expect(screen.queryByRole('table')).toBeNull()
@@ -208,8 +198,8 @@ describe('실행 설정·예산 점검', () => {
     ])
     const fetch = vi.fn(async (_url: string, _options?: RequestInit) => json({ ...checked, state: 'blocked', remaining: { calls: 1, input_tokens: 1000, output_tokens: 100 }, daily, blockers }))
     vi.stubGlobal('fetch', fetch)
-    mount(); fireEvent.click(screen.getByRole('button'))
-    expect(await screen.findByText('사용 한도를 확인해 주세요')).toBeTruthy()
+    mount()
+    expect(await screen.findByRole('region', { name: '예산 확인 결과' })).toBeTruthy()
     const overall = within(screen.getByText('전체 한도에서 부족한 항목').parentElement!)
     expect(overall.getByText('계획 최대 6회')).toBeTruthy()
     expect(overall.getByText('남음 1회')).toBeTruthy()
@@ -229,7 +219,7 @@ describe('실행 설정·예산 점검', () => {
 
   it('모델 비활성화만 있으면 예산 설정으로 해결할 수 있다고 안내하지 않는다', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, state: 'blocked', blockers: [{ code: 'LIVE_DISABLED', message: '모델 평가 비활성화' }] })))
-    mount(); fireEvent.click(screen.getByRole('button'))
+    mount()
     await screen.findByText('모델 평가 비활성화')
     expect(screen.queryByRole('link', { name: '예산 관리로 이동' })).toBeNull()
   })

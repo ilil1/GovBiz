@@ -5,7 +5,7 @@ from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 from uuid import uuid4
 
 from django.apps import apps
@@ -125,6 +125,20 @@ class SeedFileTests(SimpleTestCase):
                 with patch.object(seed.json, "loads", return_value=invalid):
                     with self.assertRaisesMessage(CommandError, "review artifacts"):
                         seed.load_seed()
+
+    @override_settings(LLMOPS_LOCAL_SEED_ENABLED=False)
+    def test_local_startup_initializes_empty_schema_without_importing_historical_calls(self):
+        with (
+            patch.object(seed, "connection") as db,
+            patch.object(seed, "call_command") as migrate,
+            patch.object(seed, "import_seed") as load,
+        ):
+            db.vendor = "mysql"
+            db.cursor.return_value.__enter__.return_value.fetchone.return_value = (1,)
+            db.introspection.table_names.return_value = []
+            call_command("bootstrap_local_reviews", "--allow-schema-only")
+            migrate.assert_called_once_with("migrate_deployment", stdout=ANY, verbosity=1)
+            load.assert_not_called()
 
     @override_settings(LLMOPS_LOCAL_SEED_ENABLED=False)
     def test_not_enabled_in_other_environments(self):

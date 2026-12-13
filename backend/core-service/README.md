@@ -280,7 +280,9 @@ DB 저장 실패 횟수도 같은 방식으로 제한해 본문 없이 로그로
 - **앱 기록:** `ai-service OpenAI 응답 → X-GovBiz-OpenAI-Usage → Core AiUsageRecordingInterceptor → AiUsageService.record(REQUIRES_NEW)
   → AiUsageRepository → MyBatis → ai_usage_record`입니다. 회원·기능은 `AiUsageContextHelper`로 전달합니다.
   AI 응답 헤더를 받기 전에 연결이 끊기거나 기록에 실패하면 앱 장부에 남지 않을 수 있습니다.
-  내부 AI 요청에 유효한 sampled `traceparent`가 전달된 경우에만 trace ID를 함께 저장합니다(V66).
+  내부 AI 요청에 유효한 sampled `traceparent`가 있으면 사용량에 추적 ID를 저장합니다(V66).
+Gov 에이전트 분류와 검색 조건 해석은 부모가 없을 때 AI 응답의 `X-GovBiz-Usage-Trace-Id`로 연결합니다.
+목록과 상세의 앱 추정 비용은 같은 추적 ID에 연결된 전체 호출 기준입니다.
   추적이 비활성이거나 문맥이 전파되지 않은 호출과 기존 기록은 연결되지 않으며,
   이 기록이 Langfuse 전송 성공이나 전체 요청의 사용량 수집을 보장하지는 않습니다.
 - **Core 밖 호출:** `AiCostSyncService → OpenAiUsageClient → OpenAI organization/usage/completions + organization/usage/embeddings`에서

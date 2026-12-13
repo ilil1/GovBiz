@@ -79,6 +79,7 @@ def main():
             ),
             secrets.token_hex(32),
         ),
+        "LLMOPS_LOCAL_SEED_ENABLED": "true",
         "LLMOPS_LIVE_ENABLED": "false",
         "LLMOPS_RAG_LIVE_ENABLED": "false",
         "LLMOPS_SCHEDULES_ENABLED": "false",

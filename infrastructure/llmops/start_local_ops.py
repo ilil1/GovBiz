@@ -1,4 +1,4 @@
-"""Start local Ops; Compose bootstraps Git-shared reviews only on an empty database."""
+"""Start local Ops; import Git-shared reviews only when explicitly enabled on an empty DB."""
 
 import subprocess
 import sys

@@ -23,9 +23,9 @@ services:
   ops-bootstrap:
     extends:
       service: ops-service
-    command: ["python", "manage.py", "bootstrap_local_reviews"]
+    command: ["python", "manage.py", "bootstrap_local_reviews", "--allow-schema-only"]
     environment:
-      LLMOPS_LOCAL_SEED_ENABLED: "true"
+      LLMOPS_LOCAL_SEED_ENABLED: ${LLMOPS_LOCAL_SEED_ENABLED:-false}
     ports: !reset []
     healthcheck:
       test: ["NONE"]

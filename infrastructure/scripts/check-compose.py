@@ -89,13 +89,14 @@ def validate(model, project):
     )
     bootstrap = services["ops-bootstrap"]
     require(
-        bootstrap["command"] == ["python", "manage.py", "bootstrap_local_reviews"]
-        and bootstrap["environment"]["LLMOPS_LOCAL_SEED_ENABLED"] == "true"
+        bootstrap["command"]
+        == ["python", "manage.py", "bootstrap_local_reviews", "--allow-schema-only"]
+        and bootstrap["environment"]["LLMOPS_LOCAL_SEED_ENABLED"] == "false"
         and set(bootstrap["depends_on"]) == {"ops-mysql"}
         and bootstrap["depends_on"]["ops-mysql"]["condition"] == "service_healthy"
         and not bootstrap.get("ports")
         and not bootstrap.get("profiles"),
-        "Default Compose must initialize reviews without a separate command or public port.",
+        "Default Compose must initialize the schema without importing historical evaluations.",
     )
     require(
         services["ops-service"]["environment"]["DB_HOST"] == "ops-mysql",
@@ -398,6 +399,8 @@ def main():
         if not args.smoke:
             return
 
+        # Exercise the opt-in review import and restart checks on this disposable project.
+        environment["LLMOPS_LOCAL_SEED_ENABLED"] = "true"
         run(base + ["build", "ops-service", "ops-bootstrap"], environment)
         started = False
         try:

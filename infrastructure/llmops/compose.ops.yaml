@@ -62,14 +62,14 @@ services:
       ops-mysql: {condition: service_healthy}
       ops-bootstrap: {condition: service_completed_successfully}
 
-  # 최초의 빈 DB만 Git의 공유 검토 기록으로 초기화한다. 기존 이력은 그대로 둔다.
+  # 빈 DB는 스키마만 준비하고 공유 검토 이력은 명시적으로 요청한 경우에만 불러온다.
   ops-bootstrap:
     <<: *ops-service
     ports: []
     environment:
       <<: *ops-environment
-      LLMOPS_LOCAL_SEED_ENABLED: "true"
-    command: ["python", "manage.py", "bootstrap_local_reviews"]
+      LLMOPS_LOCAL_SEED_ENABLED: ${LLMOPS_LOCAL_SEED_ENABLED:-false}
+    command: ["python", "manage.py", "bootstrap_local_reviews", "--allow-schema-only"]
     volumes:
       - ops-results:/results
       - ../../pipelines/evals/support_program_evidence/datasets:/evaluation-data:ro

@@ -842,7 +842,8 @@ AI API 이미지에 설치하지 않습니다. 저장 캡처로 다섯 도구를
 
 모든 OpenAI 호출(LangChain·openai-agents·임베딩)은 같은 OpenAI HTTP 클라이언트(`app.openai_usage.usage_http_client`)를 거칩니다.
 그 응답 훅이 성공한 Responses·Chat Completions·Embeddings 응답의 `usage`를 지금 요청 목록에 더하고, `OpenAIUsageMiddleware`가 응답 머리에
-`X-GovBiz-OpenAI-Usage`를 붙입니다. 값은 (모델, 처리 등급)별 합계의 JSON 배열
+`X-GovBiz-OpenAI-Usage`를 붙입니다. Gov 에이전트 분류와 검색 조건 해석에서는 수집한 모든 호출이
+하나의 sampled 추적에 속할 때만 내부 응답에 `X-GovBiz-Usage-Trace-Id`도 붙입니다. 값은 (모델, 처리 등급)별 합계의 JSON 배열
 `[{"model","serviceTier","calls","inputTokens","cachedInputTokens","cacheWriteInputTokens","cacheWrite12hInputTokens","outputTokens"}]`입니다.
 입력은 캐시 읽기와 쓰기를, 출력은 추론 토큰을 포함합니다. Responses/Chat의 `cache_write_tokens`는 현재 지원되는 30분 쓰기로 기록하고
 12시간 쓰기는 0입니다. 읽기·쓰기 계수가 없거나 TTL을 알 수 없으면 두 쓰기 필드를 null로 남겨 비용을 미확정으로 유지하고 합계에도 전파합니다. Embeddings는 둘 다 0입니다.

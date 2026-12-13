@@ -14,9 +14,24 @@ describe('추적에 연결된 앱 사용량', () => {
     render(<TraceUsagePanel traceId={traceId} onExpired={vi.fn()} />)
     expect(fetch).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '앱 사용량 조회' }))
-    expect(await screen.findByText(/추정 비용 \$0.001000 · 비용 미확정 1건/)).toBeTruthy()
+    expect(await screen.findByText('확인된 호출의 추정 비용 $0.001000')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('모델 호출 1건의 비용을 계산하지 못했습니다.')
     expect(fetch.mock.calls[0][0]).toBe(`/api/v1/admin/ai-costs/traces/${traceId}`)
     expect(screen.getByText(/Langfuse 기록 비용이나 실제 청구액과는 다를 수 있습니다/)).toBeTruthy()
+  })
+  it.each([0, 2])('캐시 정보 누락과 가격 미확정 %i건을 각각 구분한다', async (unpricedCalls) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ ...totals, unpricedCalls, incompleteUsageCalls: 1 })))
+    render(<TraceUsagePanel traceId={traceId} onExpired={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '앱 사용량 조회' }))
+    const warning = await screen.findByRole('status')
+    expect(warning.textContent).toContain('모델 호출 1건의 캐시 쓰기 토큰 정보가 누락됐습니다.')
+    if (unpricedCalls === 0) {
+      expect(warning.textContent).not.toContain('비용을 계산하지 못했습니다')
+      expect(screen.getByText(/추정 비용/)).toBeTruthy()
+    } else {
+      expect(warning.textContent).toContain('모델 호출 2건의 비용을 계산하지 못했습니다.')
+      expect(screen.queryByText(/추정 비용/)).toBeNull()
+    }
   })
   it('연결된 행이 없으면 0원으로 표시하지 않는다', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ ...totals, calls: 0, estimatedUsd: '0.000000' })))

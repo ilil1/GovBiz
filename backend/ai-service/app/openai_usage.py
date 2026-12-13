@@ -15,6 +15,7 @@ from typing import Any
 
 import httpx
 from openai import DefaultAsyncHttpxClient
+from opentelemetry.trace import TraceFlags, get_current_span
 
 USAGE_HEADER = "x-govbiz-openai-usage"
 _USAGE_PATHS = ("/responses", "/chat/completions", "/embeddings")
@@ -47,6 +48,9 @@ async def record_openai_usage(response: httpx.Response) -> None:
     if call is None:
         logger.warning("openai_usage_missing path=%s", response.request.url.path)
         return
+    context = get_current_span().get_span_context()
+    if context.is_valid and context.trace_flags & TraceFlags.SAMPLED:
+        call["traceId"] = f"{context.trace_id:032x}"
     calls.append(call)
 
 
@@ -136,6 +140,11 @@ class OpenAIUsageMiddleware:
             if message["type"] == "http.response.start" and calls:
                 headers = list(message.get("headers", []))
                 headers.append((USAGE_HEADER.encode("ascii"), usage_header(calls).encode("ascii")))
+                # Core에서 부모를 전달하지 않는 두 경로만 AI 자체 추적에 연결한다.
+                if scope["path"] in {"/internal/v1/gov-agent/decide", "/internal/v1/support-program-conversation/interpret"}:
+                    trace_ids = {call.get("traceId") for call in calls}
+                    if len(trace_ids) == 1 and None not in trace_ids:
+                        headers.append((b"x-govbiz-usage-trace-id", trace_ids.pop().encode("ascii")))
                 message = {**message, "headers": headers}
             await send(message)
 
