@@ -3,7 +3,6 @@
 import json
 import os
 import re
-from hashlib import sha256
 from pathlib import Path
 
 CAPTURE_PATH = Path("/tmp/govbiz-rag-capture.jsonl")
@@ -37,8 +36,7 @@ def fixture_request(operation, payload):
             not isinstance(chunks, list)
             or not chunks
             or not all(
-                isinstance(chunk, dict) and chunk.get("documentId") == PROGRAM
-                for chunk in chunks
+                isinstance(chunk, dict) and chunk.get("documentId") == PROGRAM for chunk in chunks
             )
         ):
             return False
@@ -85,9 +83,7 @@ class RagCaptureApp:
                         headers = dict(scope.get("headers", []))
                         parent = headers.get(b"traceparent", b"").decode("ascii")
                         if not re.fullmatch(r"00-[0-9a-f]{32}-[0-9a-f]{16}-01", parent):
-                            raise ValueError(
-                                "RAG capture requires an actual Core traceparent"
-                            )
+                            raise ValueError("RAG capture requires an actual Core traceparent")
                         record = {
                             "operation": operation,
                             "traceId": parent.split("-")[1],
@@ -95,11 +91,10 @@ class RagCaptureApp:
                             "status": status,
                             "response": json.loads(response_body),
                         }
-                        # Persist before the final response reaches Core; no recording endpoint is exposed.
+                        # Save before sending the final response to Core.
                         with self.path.open("a", encoding="utf-8") as stream:
                             stream.write(
-                                json.dumps(record, ensure_ascii=False, allow_nan=False)
-                                + "\n"
+                                json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n"
                             )
             await send(message)
 
@@ -111,18 +106,11 @@ def create_app():
     if (
         os.environ.get("RAG_CAPTURE_FIXTURE") != "true"
         or os.environ.get("OPENAI_API_KEY") != "catalog-verification-key-never-sent"
-        or not re.fullmatch(
-            r"http://govbiz-catalog-check-[0-9a-f]{12}-openai-stub-1:8002/v1", base
-        )
+        or not re.fullmatch(r"http://govbiz-catalog-check-[0-9a-f]{12}-openai-stub-1:8002/v1", base)
     ):
-        raise ValueError(
-            "RAG recorder requires the disposable catalog HTTP model fixture"
-        )
+        raise ValueError("RAG recorder requires the disposable catalog HTTP model fixture")
     from app.config import Settings
     from app.main import create_app as production_app
-    from app.support_program_evidence.prompt import (
-        SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS,
-    )
 
     # Restarting cannot silently append to another recorder's run.
     settings = Settings.from_environment()
@@ -130,10 +118,6 @@ def create_app():
         "kind": "integration-stub",
         "model": settings.openai_model,
         "embeddingModel": settings.openai_embedding_model,
-        "promptSha256": sha256(
-            SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS.encode()
-        ).hexdigest(),
-        "recorderSha256": sha256(Path(__file__).read_bytes()).hexdigest(),
         "paidModelApiCalls": 0,
     }
     with CAPTURE_PATH.open("x", encoding="utf-8") as stream:

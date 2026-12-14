@@ -115,10 +115,7 @@ runner 빌드에는 `serve_flow.py`, `embedding_budget.py`, `rag_budget.py`를 �
 실제 Ops HTTP+MySQL 혼합 검사는 별도 AI 프로세스와 격리 MySQL 8.4를 사용하는
 `rag_budget_http_checks.py`로 필수 Ops CI에 연결했습니다. 모델 호출은 무료 대역이며 실행법과
 검증 경계는 [통합 검사 안내](../../evaluation/answer-history/README.md#실제-ops-httpmysql-혼합-예산-검증)를
-따릅니다. `core_rag_budget_http_checks.py`는 실제 Core 수집 직후 준비 명세를 테스트 DB에 예약하고
-같은 HTTP 경로로 정산하는 필수 LLMOps CI 검사입니다. [입력·명령·검증 범위](../../evaluation/answer-history/README.md#core-캡처의-ops-예약정산-연결)를
-따릅니다. 실제 전송 작업·증거 입력/출력·장부를 대조한 `core-budget.json`도 원본 산출물과 함께 보존합니다.
-Prefect 및 실제 Kubernetes 환경의 혼합 실행은 후속 통합 검증 대상입니다.
+따릅니다. Prefect 및 실제 Kubernetes 환경의 혼합 실행은 후속 통합 검증 대상입니다.
 
 ### Compose 시작
 
@@ -988,57 +985,19 @@ LLMOps CI가 같은 기존 통합 단계에서 실행하고 `work/llmops-ci/core
 권한을 허용한 재실행에서 통과했습니다. 새 검사기 Ruff·포맷, 워크플로 YAML·Bash와 문서 링크도 확인했습니다.
 전체 잠금 환경·컨테이너 검증은 CI에 맡기며 Ops 전체 RAG 품질 평가와 사람 검토 기준 확보는 후속 범위입니다.
 
-### 실제 Core 다중 청크 캡처와 오프라인 평가
+### Core 다중 청크 검색과 인용 검증
 
-`--rag-capture-output`은 기존 상세 RAG 6건 검증 뒤 별도 다중 청크 자료를 실행합니다.
-같은 임시 DB 원문 행이 예상 해시와 일치할 때만 갱신하며 원문 버전 두 개와 총 10개 사례를 검사합니다.
-공식 HTML 수집 대신 고정 가상 DB 원문을 사용합니다. 실제 Core 청커·공개 응답, AI 요청/응답,
-Qdrant 검색 결과와 Langfuse 관측을 이어서 검증하고 [오프라인 평가기](../../evaluation/answer-history/README.md)로 재계산합니다.
+LLMOps CI에서 [검색 검증 도구](core_evidence_retrieval.py)는 격리된 Core와 AI Service에
+가상 공고 두 버전으로 총 10건을 요청합니다. 실제 Core가 만든 청크 6개 중 Qdrant가 반환한
+상위 5개의 ID·순위와 답변에 전달한 문단, 공개 응답의 인용을 대조합니다.
+검색에서 근거를 놓친 경우와 검색된 근거를 답변에서 인용하지 않은 경우를 구분하고,
+캐시 재사용·원문 변경·검색 및 답변 실패 시의 동작도 확인합니다.
 
-```bash
-# 저장소 루트, Python 3.12 AI 가상환경·명시적인 로컬 Langfuse 설정 필요
-set -a
-source infrastructure/llmops/.env
-set +a
-llm-evaluation-pipelines/.venv/bin/python -B infrastructure/scripts/verify-catalog-separation.py --config-only \
-  --search-traces-output work/core-search-rag-new.json \
-  --evidence-traces-output work/core-evidence-rag-new.json \
-  --rag-capture-output work/core-rag-new
-# 전체 서버 실행은 --config-only를 제외. 기존 개발 환경을 교체하지 않고 임시 프로젝트를 만듭니다.
-# 수집한 파일은 서버·모델 호출 없이 다시 계산할 수 있습니다.
-llm-evaluation-pipelines/.venv/bin/python -m support_program_evidence.evaluators.rag_evaluate \
-  --fixture work/core-rag-new/v1/fixture.json --capture work/core-rag-new/v1/capture.json
-# 전체 수집 성공 후 생성된 예산 준비 파일을 모델·Ops 호출 없이 대조합니다.
-llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/core_rag_budget.py check work/core-rag-new/v1
-```
-
-새 출력 폴더를 지정해야 하며 다른 추적 출력과 겹칠 수 없습니다. `--evidence-traces-output`과
-`--search-traces-output`이 필수입니다. 실제 실행은 Langfuse에 가상 시험 trace를 저장합니다.
-원문과 답변이 포함된 `wire.json`은 가상 시험 자료만 대상으로 하며 일반 운영 요청을 수집하는 기능이 아닙니다.
-`rag_capture_app.py`는 임시 AI에 읽기 전용으로 마운트하고 가짜 API 키·해당 프로젝트 모델 대역 주소를 검사합니다.
-production 이미지·서버 진입점·Ops 카탈로그는 변경하지 않습니다.
-
-첫 원문에서 정상·캐시·검색 누락·인용 누락·근거 부족·모델 오류·시간 초과·잘못된 인용·검색 오류를 확인합니다.
-두 번째 원문은 청크 ID 전환과 같은 질문 임베딩 재사용을 확인합니다. 정상 검색/인용 재현율 1/1,
-검색 누락 0/0, 인용 누락 1/0.5는 대역으로 의도한 결과이며 실제 모델 정확도가 아닙니다.
-`integration-stub` 출처, 미검토·기준 지정 불가 상태를 유지합니다.
-
-전체 수집 성공 후 버전별 `budget-plan.json`도 생성합니다. 실제 청크·질문·사례 순서를 기존 혼합
-예산 명세로 변환하고 원본 파일·Core 청커·실행 코드 해시를 고정합니다. 부분 수집에서는 생성하지 않으며
-실패 사례도 삭제하지 않습니다. 이 파일은 다음 실행의 준비 자료이며 Ops 예약·실행 승인·과거 호출 정산을
-만들지 않습니다. [검증 항목과 CLI](../../evaluation/answer-history/README.md#core-캡처에서-혼합-예산-명세-준비)를 따릅니다.
-
-CI는 `work/llmops-ci/core-rag/`의 전체/버전별 진행 상태·원시 기록·평가 입력·보고서를 실패 시에도 보존합니다.
-Core trace와 실제 Langfuse 관측 연결이 깨지면 통합 검사도 실패합니다. 로컬의 실제 Core 청커 단위 테스트,
-AI HTTP/SDK·메모리 Qdrant, 캡처 재계산·중단 기록·격리 설정 검증과 전체 서버 CI를 구분합니다.
-기준 `skn-74 / 4537e5f`의 필수 CI 5개는 성공했습니다. 후속 `skn-75 / b1d9f03`의
-[실제 서버 CI](https://github.com/ilil1/SKN34-4th-1Team/actions/runs/36662674423)에서 다중 청크
-v1 9건·v2 1건이 모두 통과했고 artifact의 `integration.json`, 버전별 보고서·trace를 확인했습니다.
-다만 해당 workflow는 이후 기존 취소 검증의 Prefect 생성 HTTP 503으로 실패했습니다.
-GovBiz CI도 `--config-only`가 Pydantic을 불러오는 의존성 회귀로 실패해 전체 성공으로 표시하지 않습니다.
-후속으로 RAG 평가기 import를 실제 수집 실행 직전으로 옮겨 표준 라이브러리만 사용하는 설정 검사를
-복구했습니다. 로컬 `python -S -B -m unittest discover -s infrastructure/scripts -p test_catalog_separation_config.py`
-4건에서 실패를 재현한 뒤 수정본 통과를 확인했습니다. 실제 수집의 AI 의존성 검사는 자원 생성 전에 유지합니다.
+`verify-catalog-separation.py`에 `--search-traces-output`, `--evidence-traces-output`과 함께
+`--evidence-retrieval-output work/llmops-ci/core-evidence-retrieval.json`을 지정합니다.
+각 경로는 서로 다른 새 파일이어야 합니다. 모델 호출에는 로컬 대역을 사용합니다.
+결과 JSON에는 사례별 검색·인용 재현율, 추적 ID와 검증 상태를 기록합니다.
+실제 모델 품질 측정과 Ops 평가 자료 등록은 이 검사에 포함되지 않습니다.
 
 ## 실제 AI Service 추적 활성화
 

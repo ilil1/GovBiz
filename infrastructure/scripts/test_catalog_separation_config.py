@@ -14,16 +14,16 @@ SPEC.loader.exec_module(checker)
 
 
 class CatalogSeparationEncodingTests(unittest.TestCase):
-    def test_rag_option_requires_evidence_and_fresh_distinct_output(self):
+    def test_retrieval_check_requires_evidence_and_fresh_distinct_output(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             existing = root / "existing"
             existing.mkdir()
             common = ["verify", "--config-only", "--search-traces-output", str(root / "search.json")]
             for args, error in (
-                (common + ["--rag-capture-output", str(root / "new")], "requires --evidence-traces-output"),
-                (common + ["--evidence-traces-output", str(root / "evidence.json"), "--rag-capture-output", str(existing)], "fresh RAG"),
-                (common + ["--evidence-traces-output", str(root / "new/evidence.json"), "--rag-capture-output", str(root / "new")], "distinct RAG"),
+                (common + ["--evidence-retrieval-output", str(root / "new")], "requires --evidence-traces-output"),
+                (common + ["--evidence-traces-output", str(root / "evidence.json"), "--evidence-retrieval-output", str(existing)], "new retrieval result"),
+                (common + ["--evidence-traces-output", str(root / "new.json"), "--evidence-retrieval-output", str(root / "new.json")], "distinct retrieval"),
             ):
                 with patch("sys.argv", args), patch.dict(checker.os.environ, {
                     "LANGFUSE_BASE_URL": "http://localhost:13000", "LANGFUSE_PUBLIC_KEY": "pk-test", "LANGFUSE_SECRET_KEY": "sk-test",
@@ -56,7 +56,7 @@ class CatalogSeparationEncodingTests(unittest.TestCase):
     def test_evidence_option_only_changes_disposable_fixture_settings(self):
         calls = []
         def config_import(name, *args, **kwargs):
-            self.assertNotEqual(name, "core_rag_capture", "Configuration rendering must not import the AI runtime")
+            self.assertNotEqual(name, "core_evidence_retrieval", "Configuration rendering must not import the AI runtime")
             return original_import(name, *args, **kwargs)
         def render(command, **kwargs):
             values = dict(line.split("=", 1) for line in Path(command[command.index("--env-file") + 1]).read_text(encoding="utf-8").splitlines())
@@ -79,7 +79,7 @@ class CatalogSeparationEncodingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.dict(checker.os.environ, {
             "LANGFUSE_BASE_URL": "http://localhost:13000", "LANGFUSE_PUBLIC_KEY": "pk-test", "LANGFUSE_SECRET_KEY": "sk-test",
         }), patch("sys.argv", ["verify", "--config-only", "--search-traces-output", directory + "/search.json",
-                              "--evidence-traces-output", directory + "/evidence.json", "--rag-capture-output", directory + "/rag"]), \
+                              "--evidence-traces-output", directory + "/evidence.json", "--evidence-retrieval-output", directory + "/retrieval.json"]), \
                 patch.object(checker.subprocess, "run", side_effect=render), patch.object(checker, "validate_boundaries") as validate, \
                 patch("builtins.__import__", side_effect=config_import):
             checker.main()

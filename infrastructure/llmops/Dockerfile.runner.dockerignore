@@ -24,7 +24,6 @@
 !llm-evaluation-pipelines/engine/evaluators/
 !llm-evaluation-pipelines/engine/evaluators/__init__.py
 !llm-evaluation-pipelines/engine/evaluators/evaluate.py
-!llm-evaluation-pipelines/engine/evaluators/rag_evaluate.py
 !llm-evaluation-pipelines/engine/reports/
 !llm-evaluation-pipelines/engine/reports/__init__.py
 !llm-evaluation-pipelines/engine/reports/reporting.py
@@ -41,7 +40,6 @@
 !llm-evaluation-pipelines/engine/preparation/__init__.py
 !llm-evaluation-pipelines/engine/preparation/official_snapshot.py
 !llm-evaluation-pipelines/engine/preparation/verify_flow.py
-!llm-evaluation-pipelines/engine/preparation/core_flow_rag.py
 !llm-evaluation-pipelines/engine/preparation/revise_official_reference.py
 **/__pycache__
 **/*.pyc

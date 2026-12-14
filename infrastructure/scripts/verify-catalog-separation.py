@@ -255,15 +255,15 @@ def main():
                         help="With --search-traces-output, also verify Core assistant HTTP traces")
     parser.add_argument("--evidence-traces-output", type=Path,
                         help="With --search-traces-output, verify detailed RAG using a synthetic DB source snapshot")
-    parser.add_argument("--rag-capture-output", type=Path,
-                        help="With --evidence-traces-output, collect and replay actual multichunk Core/AI captures")
+    parser.add_argument("--evidence-retrieval-output", type=Path,
+                        help="With --evidence-traces-output, check retrieval and citations across Core source versions")
     args = parser.parse_args()
     require(not args.assistant_traces_output or args.search_traces_output,
             "Assistant tracing requires --search-traces-output to share the isolated tracing fixture")
     require(not args.evidence_traces_output or args.search_traces_output,
             "Evidence tracing requires --search-traces-output to share the isolated tracing fixture")
-    require(not args.rag_capture_output or args.evidence_traces_output,
-            "RAG capture requires --evidence-traces-output and its disposable source fixture")
+    require(not args.evidence_retrieval_output or args.evidence_traces_output,
+            "Retrieval check requires --evidence-traces-output and its disposable source fixture")
     project = "govbiz-catalog-check-" + uuid.uuid4().hex[:12]
     values = fixture_env()
     if args.search_traces_output:
@@ -285,13 +285,12 @@ def main():
         require(all(args.evidence_traces_output.resolve() != path.resolve() for path in
                     (args.search_traces_output, args.assistant_traces_output) if path), "Use distinct trace evidence paths")
         values.update({"LLM_MODEL_TIMEOUT_SECONDS": "2", "LLM_RUN_TIMEOUT_SECONDS": "3"})
-    if args.rag_capture_output:
-        require(not args.rag_capture_output.exists(), "Use a fresh RAG capture directory")
-        for path in (args.search_traces_output, args.assistant_traces_output, args.evidence_traces_output):
-            if path:
-                require(path.resolve() != args.rag_capture_output.resolve()
-                        and args.rag_capture_output.resolve() not in path.resolve().parents
-                        and path.resolve() not in args.rag_capture_output.resolve().parents, "Use distinct RAG capture paths")
+    if args.evidence_retrieval_output:
+        output = args.evidence_retrieval_output
+        require(not output.exists(), "Use a new retrieval result file")
+        require(all(output.resolve() != path.resolve() for path in
+                    (args.search_traces_output, args.assistant_traces_output, args.evidence_traces_output) if path),
+                "Use distinct retrieval and trace paths")
     ports = iter(range(19080, 19086)) if args.config_only else None
     selected = set()
     port_keys = ["CORE_API_HOST_PORT", "MYSQL_HOST_PORT", "QDRANT_HOST_PORT", "WEB_HOST_PORT", "CATALOG_HOST_PORT"]
@@ -362,7 +361,7 @@ def main():
         if args.evidence_traces_output:
             # A cache regression must fail locally, never fetch the real official site.
             fixture_services["core-service"]["extra_hosts"] = {"www.bizinfo.go.kr": "127.0.0.1", "bizinfo.go.kr": "127.0.0.1"}
-        if args.rag_capture_output:
+        if args.evidence_retrieval_output:
             fixture_services["ai-service"]["environment"]["RAG_CAPTURE_FIXTURE"] = "true"
             fixture_services["ai-service"]["command"] = ["python", "-m", "uvicorn", "rag_capture_app:create_app", "--factory",
                                                          "--host", "0.0.0.0", "--port", "8000"]
@@ -387,7 +386,7 @@ def main():
 
         model = json.loads(run(compose + ["config", "--format", "json"], capture=True, timeout=30).stdout)
         validate_boundaries(model, project, search_traces=bool(args.search_traces_output),
-                            evidence_traces=bool(args.evidence_traces_output), rag_capture=bool(args.rag_capture_output))
+                            evidence_traces=bool(args.evidence_traces_output), rag_capture=bool(args.evidence_retrieval_output))
         print("PASS: isolated Compose, credentials, scheduler ownership and standalone source boundary", flush=True)
         # Explicit fixture activation must not mask an unsafe opt-in overlay default.
         # Keep the dummy credentials but render again without any writer activation flags.
@@ -404,10 +403,8 @@ def main():
         print("PASS: all Catalog source and index writers default to disabled", flush=True)
         if args.config_only:
             return
-        if args.rag_capture_output:
-            # Configuration checks remain stdlib-only. Load the AI contracts before
-            # creating any disposable resources, only when actually collecting RAG.
-            import core_rag_capture
+        if args.evidence_retrieval_output:
+            import core_evidence_retrieval
         # Never install a cleanup handler until proving that this project owns no existing resources.
         for arguments in (["ps", "--all", "--quiet"], ["network", "ls", "--quiet"], ["volume", "ls", "--quiet"]):
             output = run(["docker", *arguments, "--filter", "label=com.docker.compose.project=" + project], capture=True)
@@ -556,10 +553,10 @@ def main():
                             output=args.evidence_traces_output,
                             core_logs=lambda: run(compose + ["logs", "--no-color", "core-service"], capture=True, timeout=15).stdout,
                         )
-                    if args.rag_capture_output:
-                        core_rag_capture.verify_rag_capture(
+                    if args.evidence_retrieval_output:
+                        core_evidence_retrieval.verify_retrieval(
                             core_url=core_url, session_token=session_token, environment=os.environ, sql=sql, program=application,
-                            output=args.rag_capture_output,
+                            output=args.evidence_retrieval_output,
                             core_logs=lambda: run(compose + ["logs", "--no-color", "core-service"], capture=True, timeout=15).stdout,
                             read_wire=lambda: run(compose + ["exec", "-T", "ai-service", "python", "-c",
                                 "from pathlib import Path; print(Path('/tmp/govbiz-rag-capture.jsonl').read_text(encoding='utf-8'))"],

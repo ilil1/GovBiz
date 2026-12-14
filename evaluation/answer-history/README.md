@@ -16,7 +16,7 @@
 
 이 디렉터리에 평가 입력과 과거 실행 기록을 보존합니다. [평가 엔진](../../llm-evaluation-pipelines/engine/)의 역할은 다음과 같습니다.
 
-- `evaluators/`: 답변과 RAG 검색·인용을 평가하고 지표를 계산합니다.
+- `evaluators/`: 답변 상태와 필수 근거 인용 여부를 채점합니다.
 - `reports/`: 평가 결과의 비교 지표와 JSON 보고서를 만듭니다.
 - `integrations/`: 모델 응답 생성과 예산 연결 등 외부 실행을 담당합니다.
 - `preparation/`: 공고 원문 및 평가 자료 검증·준비 도구를 둡니다.
@@ -87,181 +87,14 @@ uv run --project llm-evaluation-pipelines --locked python -m support_program_evi
 과거 실행 원본은 그대로 보존한다. 새 평가가 필요하면 T1에서 공고 근거·질문·저장 답변을
 새 버전으로 등록한 뒤 해당 자료를 선택한다. 위 명령은 로컬 재현용이다.
 
-## 고정 원문·청크 검색 평가 제거
-
-Ops의 고정 원문 검색·답변 평가 실행 및 이력 상세 기능은 더 이상 제공하지 않습니다.
-아래 오프라인 Core RAG 계약 검증 도구는 실제 서비스 경로의 테스트를 위해 유지합니다.
-
-## 전체 RAG 오프라인 계약·평가기 — 2026-09-30 후속
-
-[rag_evaluate.py](../../llm-evaluation-pipelines/engine/evaluators/rag_evaluate.py)는 **고정 원문·청크 → 저장 검색 결과 → 저장 답변**을 대조하는
-무료 CLI입니다. production의 AI 요청·응답 모델을 재사용하고 검색 재현율과 답변 인용 재현율을
-독립적으로 계산합니다. 서버 실행·원문 수집·색인·임베딩·답변 생성·Langfuse 조회는 수행하지 않습니다.
-아래 합성 3사례는 오프라인 계약과 지표 계산을 검증하기 위한 자료입니다.
-고정 원문 검색 평가의 Ops 접수·검토·기준 지정 기능은 더 이상 제공하지 않습니다.
-
-```bash
-# 저장소 루트: 자료 검증만 수행. 모든 품질 지표는 null
-llm-evaluation-pipelines/.venv/bin/python -m support_program_evidence.evaluators.rag_evaluate \
-  --fixture llm-evaluation-pipelines/tests/fixtures/rag-fixture.json
-
-# API 키·DB·서버 없이 합성 기록의 점수 계산을 검증. 보고서는 표준 출력으로만 반환
-llm-evaluation-pipelines/.venv/bin/python -m support_program_evidence.evaluators.rag_evaluate \
-  --fixture llm-evaluation-pipelines/tests/fixtures/rag-fixture.json \
-  --capture llm-evaluation-pipelines/tests/fixtures/rag-synthetic-capture.json
-```
-
-[rag-fixture.json](../../llm-evaluation-pipelines/tests/fixtures/rag-fixture.json)은 **AI 작성 가상 공고 2개·수동 분할 청크 8개·질문 3개**입니다.
-첫 공고는 청크 6개 중 5개를 검색하도록 고정해 근거 누락을 표현합니다. 이 분할은 production
-청커를 실행한 산출물이 아닙니다. [합성 캡처](../../llm-evaluation-pipelines/tests/fixtures/rag-synthetic-capture.json)는 일부러 검색·인용을
-누락한 테스트 기록으로, 실제 OpenAI·Qdrant·Langfuse 실행 기록이 아닙니다.
-
-| 사례 | 의도적으로 고정한 상황 | 검색 재현율 | 답변 인용 재현율 |
-|---|---|---|---|
-| R01 | 기대 근거 2개를 모두 검색하고 1개만 인용 | 1.0 | 0.5 |
-| R02 | 기대 제출 서류 청크를 검색에서 누락하고 관련 없는 청크를 인용 | 0.0 | 0.0 |
-| R03 | 원문에 지원 금액이 없어 근거 부족 응답 | null | null |
-
-상태 일치율은 이 합성 예제에서 1.0이어도 답변 내용이 맞다는 뜻이 아닙니다. 답변 사실성은 항상
-`semanticFaithfulness=null`, `semanticReviewRequired=true`이며 `baselineEligible=false`입니다.
-
-### 버전과 실행 기록 계약
-
-- fixture schema는 `support-program-rag-fixture-v1`, capture는 `support-program-rag-capture-v1`,
-  report는 `support-program-rag-report-v1`이며 범위는 모두 `source-chunks-retrieval-answer`입니다.
-- fixture는 `datasetVersion`, 가상 자료·미검토 참조 표시, 원문·URL·`contentHash`, `chunkVersion`,
-  청크 원문·해시·순서와 질문별 `expectedEvidence`의 청크 ID·원문 구절을 고정합니다.
-  v1은 AI 작성 가상 자료만 허용하며 사람 검토나 실자료 승인을 만들어내지 않습니다.
-- 청크 ID는 Core의 `SHA256(documentId + NUL + sourceContentHash + NUL + order)` 규칙을 검증합니다.
-  공백을 제외한 원문 문자와 청크 문자 순서의 보존도 확인합니다. 청킹 알고리즘 실행 증명은 아닙니다.
-- capture는 **fixture 파일 바이트의 SHA-256**을 참조합니다. 사례마다 원문 해시, 청크 목록 해시,
-  색인 완료 개수, 실제 검색·답변 요청/응답 위치를 둡니다. 모든 질문에 성공 또는 실패 기록이 필요합니다.
-  누락·중복 사례, 다른 공고·버전의 청크, 순서가 잘못된 검색, 검색되지 않은 청크 인용은 거절합니다.
-- 검색은 현재 Core와 같은 `k=min(5, 청크 수)`를 사용하며 정확히 k개를 요구합니다. 점수 내림차순,
-  동점이면 ID 오름차순이고, 답변에는 검색 순서의 원문 청크만 전달돼야 합니다.
-- `execution.kind=synthetic`이면 모델·프롬프트·실행기 값과 모든 trace ID가 null이어야 합니다.
-  `recorded`이면 기록 당시 모델·임베딩 모델·프롬프트 해시·실행기 해시를 요구합니다.
-  trace ID는 제공된 32자리 소문자 16진 값을 그대로 보존하고 누락 시 null로 둡니다.
-  `recorded` 표시와 ID 형식 확인만으로 실제 호출·Langfuse 등록을 증명하지 않습니다.
-- 보고서는 fixture·capture·평가기·현재 AI 계약의 해시, 원문·청크 버전, 사례별 검색·답변 결과 해시를 남깁니다.
-  구조화된 값의 해시는 UTF-8 JSON에 `sort_keys=True`, `ensure_ascii=False`,
-  `separators=(",", ":")`, `allow_nan=False`를 적용합니다. 파일 해시와 구별합니다.
-
-### 실패와 지표 해석
-
-`failure`는 정상 시 null, 실패 시 `{ "stage": "search", "code": "timeout" }`처럼 기록합니다.
-단계는 `not_started`, `source`, `chunk`, `index`, `search`, `answer`입니다. 아직 시작하지 않은
-질문도 `not_started`로 명시하며 분모에서 삭제하지 않습니다. 실패한 단계의 성공 산출물과 이후
-산출물은 null이어야 합니다. 검색·답변에서 실패했다면 해당 요청은 보존하고 응답은 null로 둡니다.
-계약을 위반한 원시 응답을 성공으로 수용하지 않으며 실패 코드를 남깁니다.
-
-| 보고서 필드 | 해석 |
-|---|---|
-| `captureValidated` | 캡처가 계약을 만족함. 정상 완료나 품질 합격과 별개 |
-| `completed` | 모든 질문이 검증된 답변까지 도달함. 합성 기록도 true가 될 수 있음 |
-| `measurementKind` | 자료 검증만 / 합성 계산 검증 / 저장 실행 재계산을 구분 |
-| `retrievalRecallAtK` | 기대 근거 청크 중 검색된 비율. 기대 근거가 없거나 검색 실패면 null |
-| `answerCitationRecall` | 기대 근거 청크 중 인용된 비율. 기대 근거가 없거나 답변 실패면 null |
-| `answerStatusAccuracy` | 응답한 질문의 기대 답변 상태 일치 비율. 의미 정확도가 아님 |
-| `measuredCaseCount` / `eligibleCaseCount` | 평균에 실제 포함된 수 / 해당 지표 대상인 전체 질문 수 |
-| `coverage` | 검색·답변 측정 수, trace 보유 수, 실패 사례 수 |
-
-실패는 0점으로 바꾸지 않습니다. 평균은 측정된 사례만 사용하므로 반드시 대상 수·실패 수와 함께
-해석해야 합니다. 모든 사례가 실패하면 값은 null입니다. 인용 재현율은 불필요한 인용을 벌점주지 않습니다.
-입력 변조·계약 불일치는 종료 코드 1로 실패하며 점수 보고서를 출력하지 않습니다.
-
-로컬 Python 3.12에서 [무료 테스트](../../llm-evaluation-pipelines/engine/tests/test_rag_evaluate.py) 69건, 합성 캡처 CLI,
-Ruff 검사·포맷을 확인했습니다. `uv`가 PATH에 없어 기존 AI 가상환경으로 실행했습니다.
-이 최초 계약의 `skn-74 / 4537e5f`는 필수 CI 5개가 성공했습니다. 전체 테스트는 기존
-`.github/workflows/ci.yml`의 `Test evidence evaluation tools without model calls`에서 자동 발견합니다.
-실제 Core 기록 수집의 후속 구현은 아래와 같습니다. 호출별 누적 예산·취소, Ops 접수·검토 연동은 남아 있습니다.
-기존 공식 HTML 과거 캡처와 고정 근거 캡처를 이 형식으로 자동 승격하지 않습니다.
-
-### 실제 Core 다중 청크 기록 수집 — 무료 CI 연결
-
-[수집기](../../infrastructure/llmops/core_rag_capture.py)는 소유권을 검증한 임시 Compose의 Core HTTP를
-호출하고, [시험용 AI 기록 래퍼](../../infrastructure/llmops/rag_capture_app.py)가 실제 색인·검색·답변의
-요청/응답을 수집합니다. 가상 원문을 임시 DB에 고정하므로 공식 HTML 다운로드·추출은 이 검사의 범위가 아닙니다.
-래퍼는 production 이미지에 포함하지 않으며 시험 Compose에서만 읽기 전용 파일로 연결합니다.
-
-```text
-임시 DB의 가상 원문 → 실제 Core 청커(6개) → AI 색인·Qdrant 검색(최대 5개)
-→ HTTP 모델 대역 → Core 답변·인용 검증
-→ 실제 요청/응답 캡처 + Core trace로 Langfuse 재조회 → 오프라인 평가 보고서
-```
-
-Core 단위 테스트와 통합 검사가 같은 [가상 원문](../../backend/core-service/src/test/resources/support-program-evidence/rag-synthetic-source.json)을
-사용합니다. 기존 수동 분할 예제는 그대로 보존합니다. 첫 버전은 정상·동일 질문 캐시·검색 근거 누락·
-답변 인용 누락·근거 부족·답변 오류·시간 초과·잘못된 인용·검색 오류 9건, 변경된 원문은 정상 1건입니다.
-원문 변경 시 모든 청크 ID가 달라지고 이전 버전의 청크가 검색·인용에 섞이지 않는지 확인합니다.
-대역의 고정 벡터가 검색 순위를 만들므로 이 점수는 실제 임베딩이나 모델의 품질을 뜻하지 않습니다.
-
-- 실제 Core가 보낸 청크로 `fixture.json`을 구성하고, 고정 기대 구절을 유일한 청크에 연결합니다.
-  모델의 응답으로 정답을 만들지 않습니다. 기대 구절 자체도 AI 작성·사람 미검토 자료입니다.
-- `capture-v2`와 `report-v2`는 `integration-stub` / `integration-stub-replay`만 추가합니다.
-  실제 런타임의 모델·프롬프트·기록기 해시와 `paidModelApiCalls=0`을 요구하며 v1은 유지합니다.
-  `liveExecutionPerformed=false`는 **재계산기가 새 호출을 하지 않았다**는 뜻입니다.
-  캡처의 문자열 표시만으로 실행을 증명하지 않으며, CI 수집기가 실제 Langfuse 부모·오류·캐시를 별도 확인합니다.
-- `integration.json`과 버전별 `wire.json`, `fixture.json`, `capture.json`, `report.json`을 보존합니다.
-  아직 실행하지 않은 사례는 `not_started`, 오류 단계의 지표는 null입니다. 수집 실패는 비정상 종료하며
-  가능한 지점까지의 파일을 남깁니다. 정상·실패 모두 CI artifact 업로드 대상입니다.
-- `baselineEligible=false`, `semanticFaithfulness=null`을 유지합니다. Ops 등록·검토·기준 승인은 생성하지 않습니다.
-
-실행·격리 조건과 전체 서버 CI 확인 방법은 [LLMOps 실행 안내](../../infrastructure/llmops/README.md#실제-core-다중-청크-캡처와-오프라인-평가)를 따릅니다.
-로컬에서는 실제 Core 청커 단위 테스트, 실제 AI/SDK·로컬 HTTP 대역·메모리 Qdrant와 수집기 테스트를 검증했습니다.
-`skn-75 / b1d9f03`의 CI artifact에서 JVM·MySQL·Qdrant 서버·Langfuse를 거치는 두 원문 버전·10사례의
-통과를 확인했습니다. 검색 측정 9건·답변 측정 6건·실패 4건·trace 10건이며 실패 사례를 분모에서 삭제하지 않습니다.
-해당 SHA의 전체 CI는 설정 검사 의존성과 이후 취소 접수 503 문제로 실패했습니다. RAG 단계 통과와
-전체 workflow 성공을 구별하며, 후속 수정의 결과는 새 SHA에서 다시 확인해야 합니다.
-
-### Core 캡처에서 혼합 예산 명세 준비
-
-전체 Core 수집 검증이 성공하면 각 버전에 `budget-plan.json`을 추가합니다.
-[준비 도구](../../infrastructure/llmops/core_rag_budget.py)는 실제 수집된 원문·청크·질문을
-`make_rag_spec`에 전달하며 별도로 청킹하지 않습니다. 사례 순서와 실패 사례도 그대로 유지합니다.
-현재 수집기의 v1은 9사례·최대 27작업, v2는 1사례·최대 3작업입니다. 캐시로 생략될 호출도
-예약 전 상한에 포함하므로 이 수치를 실제 호출 수나 비용으로 해석하지 않습니다.
-
-```text
-Core 수집 완료 → fixture/capture/wire/integration 대조
-→ 현재 Core 청커 해시·원문·질문·순서 검증 → 혼합 예산 명세 + 원본 파일 해시
-→ budget-plan.json → 소비 시 원본·준비 코드·AI 실행 코드 재검증
-```
-
-- 원시 HTTP 기록에서 관측값을 재구성해 캡처와 비교합니다. 인용 URL, trace 연결, 사례 누락·순서도 검사합니다.
-- `sourceSha256`은 원본 4개 파일의 바이트를, `preparationSha256`은 준비·수집·평가 코드와 Core 청커를 고정합니다.
-  `executionSpec`은 현재 AI 모델·런타임 코드·질문·청크·작업 상한을 고정하고 `executionSpecSha256`으로 식별합니다.
-- 부분·실패 수집, 바뀐 Core 청커, 변경된 원문·질문·wire는 거절합니다. 기존 준비 파일은 덮어쓰지 않습니다.
-- 사용 시 파일과 현재 코드를 다시 대조합니다. 해시만 다시 쓴 명세 변조, JSON 중복 키와 타입 변경도 거절합니다.
-- 이 도구는 완료된 **무료 통합 캡처의 다음 실행 입력을 준비**합니다. 이전 호출의 사후 승인·정산이나
-  새 Ops 예약을 만들지 않습니다. `reservationCreated=false`, `paidModelApiCalls=0`, `baselineEligible=false`입니다.
-  원본 캡처의 모델 정보와 앞으로 실행할 현행 모델 명세는 별개이며, 사람 검토나 실제 모델 품질로 승격하지 않습니다.
-  파일 해시는 일관성 검사이며 임의 파일을 실제 Core 실행으로 인증하는 서명은 아닙니다.
-
-```bash
-# 저장소 루트, 모델·Ops·DB 호출 없이 이미 생성된 준비 파일 확인
-llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/core_rag_budget.py check work/core-rag-new/v1
-# 과거 완료 캡처에 준비 파일이 없을 때만 생성; 현행 Core 청커와 계약이 일치해야 합니다.
-llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/core_rag_budget.py prepare work/core-rag-old/v1
-```
-
-토큰 상한 계산에는 기존 tiktoken 인코딩 데이터를 사용합니다. 완전한 오프라인 실행은 캐시가 준비되어
-있어야 하며, 빈 환경에서는 최초에 공개 인코딩 파일을 내려받을 수 있습니다. 자료를 모델에 전송하지는 않습니다.
-
-무료 검사 worker의 `core-spec`은 stdin의 `{"directory":"/absolute/capture/v1"}`에서 준비 파일을 읽어
-검증된 `executionSpec`을 반환합니다. `run`에 `core_capture_directory`를 지정하면 Ops 연결 전에
-원본과 준비 파일을 재검증하고 예약 명세·해시를 대조합니다. 이 worker는 항상 모델 전송 대역만 사용합니다.
-
-로컬에서는 준비·변조 거절 17건과 기존 Core 캡처 12건, 총 29건을 확인했습니다. 로컬 Core HTTP·wire는
-테스트 대역이며 실제 AI/SDK·메모리 Qdrant를 사용한 검증과 구분합니다. 현재 변경의 실제 JVM/Core·MySQL·
-Qdrant·Langfuse 수집은 필수 LLMOps CI에 연결했습니다. 이후 추가한 실제 Ops 예약 검사는 아래
-[Core 캡처의 Ops 예약·정산 연결](#core-캡처의-ops-예약정산-연결)을 따릅니다.
-Prefect 실행·캡처 등록까지 한 번에 연결하는 작업은 후속입니다.
-
 ## Core 캡처와 Ops 평가 범위
 
-Core RAG 캡처는 오프라인 계약 검증에 사용할 수 있습니다. 해당 캡처를 Ops의 고정 원문
-검색 평가 자료로 등록하거나 재평가하는 기능은 제공하지 않습니다.
+Ops는 평가 자료에 등록된 공고 근거와 질문으로 답변을 평가합니다. 서비스가 검색한 문단과
+답변을 저장해 다시 채점하던 오프라인 RAG 평가기는 제거했습니다.
+
+- [공고 검색 품질 검증](../support-program-search/README.md)은 검색 순위와 관련성을 확인합니다.
+- [Core 다중 청크 검색과 인용 검증](../../infrastructure/llmops/README.md#core-다중-청크-검색과-인용-검증)은
+  가상 공고로 서비스의 검색 결과, 답변 입력, 인용이 일치하는지 확인합니다.
 
 ## Ops 평가 범위 고정 — 2026-09-30
 
@@ -421,8 +254,7 @@ AI Service와 같은 Python 3.12를 사용하며, 평가 의존성은
 
 Prefect에서는 실행 준비의 `validate-evaluation-inputs`, 새 응답 생성 시 예약 사용을 확인하는
 `claim-evaluation-budget`, 전체 응답 생성의 `generate-evaluation-responses`를 별도 Task로
-확인할 수 있습니다. 저장 응답 재평가는 마지막 두 Task를 실행하지 않습니다. RAG 후처리는
-`validate-rag-results`, `render-rag-comparison`, `publish-rag-scores`로 나뉩니다.
+확인할 수 있습니다. 저장 응답 재평가는 마지막 두 Task를 실행하지 않습니다.
 새 Task들은 자동 재시도와 결과 영속화를 사용하지 않습니다. 예산 예약은 접수 시 Ops에서
 이루어지며 모델 호출별 사용 승인과 정산은 기존과 같이 응답 생성 내부에서 수행합니다.
 
@@ -477,9 +309,7 @@ llm-evaluation-pipelines/.venv/bin/python -m support_program_evidence.evaluators
 
 관리자는 React의 **평가 자료 관리**(`/ops/datasets`)에서 원문·질문·채점 조건·저장 답변을 작성하고
 초안 저장 후 버전을 게시합니다. UI 순서와 보관·복원은 [Ops 자료 관리 안내](../../backend/ops-service/README.md#관리자-평가-자료-등록관리)를 따릅니다.
-관리자는 `fixed-answer-context-only` 또는 `source-chunks-retrieval-answer` 범위를 선택합니다.
-RAG는 등록된 원문과 문단 안에서 근거 검색·답변을 평가하며 운영 공고 검색·자동 청킹·첨부파일
-품질은 평가하지 않습니다.
+평가 범위는 `fixed-answer-context-only`입니다.
 
 - 게시 버전은 `managed-<UUID hex>-vN` ID를 가진 불변 DB 스냅샷입니다. 초안을 수정해 다시 게시하면
   새 버전이 생깁니다. 새 평가 선택지에는 보관되지 않은 자료의 최신 게시 버전을 추가하고,
@@ -488,10 +318,6 @@ RAG는 등록된 원문과 문단 안에서 근거 검색·답변을 평가하�
   `referenceSource=admin-authored`)와 capture v3(`measurementKind=admin-entered-answer`)를 생성합니다.
   수동 답변의 `model`은 `not-recorded`, 호출 수는 0이며 프롬프트·실행기 해시, 지연·토큰은 미기록입니다.
   실제 모델 사용량·trace를 수동 답변에 넣어 실측으로 표시하지 않습니다.
-- 고정 원문 RAG도 관리자 작성 fixture·capture v3를 생성하며, 기대 근거의 원문 구절과 수동 입력한
-  검색 순서·답변을 보존합니다. 수동 기록은 `admin-entered-rag`로 표시하고 실제 검색·모델 실측이나
-  품질 기준 자동 승격으로 취급하지 않습니다. 게시 후 Prefect의 무료 계획 작업을 실행해 토큰 배치를
-  고정하고 실행 직전에 동일한 계산을 다시 검증합니다.
 - 접수 시 자료 전체와 해시를 `execution_spec.dataset.managed_snapshot`에 고정합니다.
   실행기는 DB 없이 스냅샷을 재구성·대조하고 `inputs/managed/<자료 ID>/fixture.json`, `capture.json`을
   만든 뒤 기존 Pandera·Evidently 평가 경로를 사용합니다. 임의 파일 경로나 실행 코드는 받지 않습니다.
@@ -736,56 +562,6 @@ AI 하위 프로세스는 테스트용 키·Ops 주소를 사용하고 실행 �
 추가 실행 환경과 통합 검사 시간을 고려해 해당 작업의 제한은 25분입니다.
 Core·Prefect·외부 Qdrant·Kubernetes 및 관리자 UI 취소 경로는 이 검사의 범위가 아닙니다.
 
-### Core 캡처의 Ops 예약·정산 연결
-
-`core_rag_budget_http_checks.py`는 완료된 Core 수집의 `budget-plan.json`을 읽고 **실제 Ops 테스트 DB에
-새 내부 실행과 예약을 같은 transaction으로 생성**합니다. AI 프로세스는 같은 준비 파일과 예약 명세를
-다시 확인한 뒤 실제 Django HTTP로 claim·승인·정산·close를 수행합니다. 기존 예약·예산·HTTP 코드는
-대역으로 바꾸지 않으며, 실행 환경만 Django `TransactionTestCase`의 격리 MySQL 8.4입니다.
-
-```text
-Core의 실제 수집 산출물 → 준비 명세 재검증 → 테스트 DB의 실행+예산 예약
-→ 별도 AI 프로세스의 명세 재검증 → 무료 모델 대역
-→ 실제 Ops HTTP 승인·정산·종료 → MySQL 장부·작업 ID·사용량 증거 대조
-```
-
-- v1 9사례·v2 1사례를 각각 새 세션으로 실행합니다. 예약 상한은 27·3작업이고, 무료 대역의 캐시 적용 후
-  예상 장부는 각각 **18회·입력 914·출력 180**, **3회·입력 107·출력 20**입니다.
-  입력·출력 수치는 대역이 반환한 사용량으로 실제 모델 토큰 측정이 아닙니다.
-- 같은 실행의 재예약과 같은 소유자의 재종료가 중복 할당·차감을 만들지 않아야 합니다.
-  모델 전송 대역에 도달한 작업 ID·순서, 준비 명세와 예약 명세·해시, DB 사용량과 저장된 증거의
-  입력·출력 사용량을 대조합니다. 실행기는 DB에 예약된 명세를 worker에 전달합니다.
-- 첫 답변 승인 직전 취소 시 뒤 사례를 실행하지 않습니다. 답변 usage가 미확정이면 0으로 정산하지 않고
-  해당 호출의 상한을 유지합니다. 이미 확인된 문서·질문 임베딩 사용량은 정산합니다.
-- 한도가 부족하면 실행 생성과 예약을 함께 롤백합니다. 원본이 예약 전에 바뀌면 실행을 만들지 않고,
-  예약 후 바뀌면 claim·모델 호출 전에 거절하며 기존 예약을 임의로 반환하지 않습니다.
-
-이 검사는 과거 응답을 그대로 재생하는 품질 평가가 아닙니다. Core가 수집한 입력으로 새 무료 대역 세션을
-실행하며 원본 캡처의 실패 시나리오와 새 worker의 실패 주입은 별개입니다. 원본은 읽기 전용으로 보존하고,
-변조 검사는 사본만 바꿉니다. 공개 접수·관리자 UI·Prefect·현재 모델 품질 기준은 이 단계에 포함하지 않습니다.
-
-```bash
-# 저장소 루트, 별도 MySQL 8.4 테스트 서버의 DB_*와 DJANGO_SECRET_KEY를 지정한 환경
-# Core 수집 성공 후 생성된 원본·준비 파일이 모두 필요합니다.
-CORE_RAG_CAPTURE_ROOT="$PWD/work/core-rag-new" \
-CORE_RAG_BUDGET_REPORT="$PWD/work/core-budget.json" \
-RAG_BUDGET_AI_PYTHON="$PWD/llm-evaluation-pipelines/.venv/bin/python" \
-PYTHONPATH="$PWD/infrastructure/llmops" \
-backend/ops-service/.venv/bin/python backend/ops-service/manage.py test core_rag_budget_http_checks --noinput
-```
-
-Core 산출물이나 AI 환경이 없거나 MySQL 8.4가 아니면 실패합니다. 대체 자료로 통과시키거나 건너뛰지 않습니다.
-`llmops-ci.yml`은 같은 checkout에서 실제 Core 수집 직후 이 검사를 실행하고, 별도 MySQL 서비스의
-`test_govbiz_rag_budget_ci`를 생성·삭제합니다. 새 단계는 기존 필수 `integration` 작업에 포함하며,
-Ops 환경 설치·검사 시간을 위해 작업 제한을 90분으로 늘렸습니다. CI 전용 테스트 DB이며 운영 서비스 추가는 아닙니다.
-
-`CORE_RAG_CAPTURE_ROOT`는 완료된 수집의 절대 경로여야 합니다. `CORE_RAG_BUDGET_REPORT`는 선택 사항이며,
-지정하면 두 버전이 모두 통과했을 때 원본/명세 해시·새 테스트 실행 UUID·사례·전송 작업·확정 장부를 기록합니다.
-보고서는 `measurementKind=offline-budget-contract`, `paidModelApiCalls=0`, `baselineEligible=false`입니다.
-CI는 `core-budget.json`을 원본 Core 산출물과 함께 보존합니다. 이는 저장된 입력의 새 무료 예산 실행이며
-과거 실패 응답의 성공 처리나 실제 모델 품질·비용 측정이 아닙니다.
-
-
 ## 공식 HTML 전체 경로 재실행
 
 [Core 통합 테스트](../../backend/core-service/src/test/kotlin/ai/govbiz/core/supportprogram/service/evidence/SupportProgramEvidenceIntegrationTest.kt)는
@@ -854,17 +630,3 @@ HTTP API·원문 수집·DB·청킹·임베딩·Qdrant를 생략하므로 `scope
 청크 1개뿐이므로 이 결과로 다수 청크 중 검색 성능이나 일반적인 RAG 정확도를 주장하지 않습니다.
 
 첨부파일·PDF/OCR 확장과 새로운 제공처 추가는 이번 검수에 포함하지 않습니다.
-
-## Core HTTP 기록 오프라인 검증
-
-`core_flow_rag.py`는 Core의 공개 요청·응답과 저장 원문, 실제 색인·검색·답변 기록의 일치를
-오프라인으로 검증합니다. DB에 접속하거나 새 모델을 호출하지 않으며, Ops에 자료를 등록하지 않습니다.
-
-```bash
-llm-evaluation-pipelines/.venv/bin/python -m support_program_evidence.preparation.core_flow_rag \
-  --core-capture backend/core-service/build/reports/evidence-flow/capture.json \
-  --fixture backend/core-service/src/test/resources/support-program-evidence/official-sources.json
-```
-
-실제 모델 기록을 검증할 때는 해당 `--api-capture`도 지정합니다. 기록 검증은 현재 모델 품질이나
-사람 검토 완료를 의미하지 않습니다.

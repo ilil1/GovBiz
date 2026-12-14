@@ -1195,22 +1195,17 @@ flowchart LR
 새 모델 호출이 필요한 평가에는 승인된 호출·토큰 예산도 확인하고 예약합니다.
 이후 Prefect가 관리하는 별도 평가 실행기가 실제 평가와 점수·보고서 생성을 수행합니다.
 
-<img src="docs/assets/readme/evaluation-analysis-caption.svg" alt="평가 실행·분석 — 세 가지 방식 중 하나를 실행하고 공통 지표 계산으로 연결합니다." width="820">
+<img src="docs/assets/readme/evaluation-analysis-caption.svg" alt="평가 실행·분석 — 두 가지 방식 중 하나를 실행하고 공통 지표 계산으로 연결합니다." width="820">
 
 ```mermaid
 flowchart LR
     Runner["평가 실행기<br/>한 가지 방식 선택"] --> Replay["저장 응답 재평가<br/>새 모델 호출 없음"]
     Runner --> Answer["고정 근거 새 답변<br/>OpenAI 답변 생성"]
-    Runner --> Rag["새 RAG 실행<br/>질문 임베딩 · 검색 · 답변"]
-    Rag -. 색인·검색 .-> Qdrant[("격리된 메모리 Qdrant<br/>평가용 청크 벡터 재사용<br/>없는 벡터만 새로 생성")]
     Replay --> Analyze["pandas + Pandera<br/>변환 · 검증 · 지표 계산"]
     Answer --> Analyze
-    Rag --> Analyze
     Analyze -. 보존 .-> Artifacts[("결과 저장소<br/>답변 캡처 · 지표")]
     classDef execution fill:#f3f5f4,stroke:#a8b5af,color:#183d32
-    classDef vectorDb fill:#fce2ef,stroke:#c26493,color:#6b2f50
-    class Runner,Replay,Answer,Rag,Analyze,Artifacts execution
-    class Qdrant vectorDb
+    class Runner,Replay,Answer,Analyze,Artifacts execution
 ```
 
 <img src="docs/assets/readme/evaluation-review-caption.svg" alt="결과 확인·사람 검토 — 보고서와 추적을 확인하고, 검토·품질 판정을 거쳐 관리자가 비교 기준을 지정합니다. Langfuse의 실제 모델 호출 추적은 실행 중에도 수집합니다." width="820">
@@ -1242,89 +1237,31 @@ flowchart LR
    검토 기록과 품질 정책으로 판정한 뒤, 합격한 결과를 관리자가 비교 기준으로 지정합니다.
    다음 평가에서는 같은 자료의 이 기준과 새 결과를 비교합니다.
 
-### 9.3 세 가지 평가 방식
+### 9.3 두 가지 평가 방식
 
-**화면에서 세 가지 실행 경로 선택하기**
-
-관리자 메뉴의 **새 평가**(`/ops/evaluations/new`)에서 **실행 방식**과 **평가 자료**를 함께 선택합니다.
-실행 방식 메뉴에는 `저장 응답 재평가`와 `새 응답 생성` 두 옵션이 있으며,
-새 응답 생성은 선택한 자료가 **고정 근거 답변 자료인지 RAG 자료인지**에 따라 두 경로로 나뉩니다.
-①은 공통 진입 화면이며, ②~④는 실행 목적에 따라 선택하는 세 가지 예시입니다.
+관리자 메뉴의 **새 평가**(`/ops/evaluations/new`)에서 평가 자료를 선택하고 답변을 확인할 방법을 정합니다.
 
 <table width="100%">
   <tr>
-    <th width="50%">① 새 평가 화면 열기</th>
-    <th width="50%">② 저장 응답 재평가</th>
+    <th width="50%">저장 응답 재평가</th>
+    <th width="50%">새 응답 생성</th>
   </tr>
   <tr>
-    <td align="center" valign="top">
-      <a href="docs/assets/screenshots/evaluation-modes/00-new-evaluation.jpg"><img src="docs/assets/screenshots/evaluation-modes/00-new-evaluation.jpg" alt="관리자 메뉴에서 새 평가를 열어 평가 자료와 비교 대상 선택 안내를 확인하는 화면" width="400"></a>
-    </td>
     <td align="center" valign="top">
       <a href="docs/assets/screenshots/evaluation-modes/01-replay.jpg"><img src="docs/assets/screenshots/evaluation-modes/01-replay.jpg" alt="실행 방식에서 저장 응답 재평가를 선택하고 실제 공고 고정 근거 자료를 고른 화면" width="400"></a>
     </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <strong>공통 시작:</strong> 관리자 메뉴 → 새 평가<br><br>
-      평가 자료와 실행 방식, 비교 대상을 선택하는 화면입니다. 목적에 따라 나머지 세 컷 중 하나의 조합을 선택합니다.
-    </td>
-    <td valign="top">
-      <strong>선택:</strong> 저장 응답 재평가 · API 호출 없음<br><br>
-      저장된 기준·후보의 답변·검색 결과로 지표와 비교 보고서를 다시 생성합니다. 새 모델 호출은 없으며, 과거 응답은 당시 모델의 기록으로 표시합니다.
-    </td>
-  </tr>
-  <tr>
-    <th width="50%">③ 고정 근거로 새 답변 생성</th>
-    <th width="50%">④ 고정 원문으로 새 RAG 실행</th>
-  </tr>
-  <tr>
     <td align="center" valign="top">
       <a href="docs/assets/screenshots/evaluation-modes/02-fixed-context-live.jpg"><img src="docs/assets/screenshots/evaluation-modes/02-fixed-context-live.jpg" alt="새 응답 생성과 실제 공고 고정 근거 자료를 함께 선택한 화면" width="400"></a>
     </td>
-    <td align="center" valign="top">
-      <a href="docs/assets/screenshots/evaluation-modes/03-rag-live.jpg"><img src="docs/assets/screenshots/evaluation-modes/03-rag-live.jpg" alt="새 응답 생성과 실제 공고 RAG 연속 목록 보존 v2 자료를 함께 선택한 화면" width="400"></a>
-    </td>
   </tr>
   <tr>
-    <td valign="top">
-      <strong>선택:</strong> 새 응답 생성 + 고정 근거 답변 자료<br><br>
-      사진의 <strong>실제 공고 고정 근거 · 참조 보완 v3</strong>처럼 같은 질문·근거에서 모델이나 프롬프트 변경의 영향을 비교합니다. OpenAI로 답변만 새로 생성하며 검색·임베딩은 실행하지 않습니다.
-    </td>
-    <td valign="top">
-      <strong>선택:</strong> 새 응답 생성 + RAG 평가 자료<br><br>
-      사진의 <strong>실제 공고 RAG · 연속 목록 보존 v2</strong>처럼 평가용 청크 벡터를 준비하고 격리된 Qdrant에서 검색한 뒤 새 답변을 생성합니다. 같은 자료의 저장 벡터는 재사용하고 없는 벡터만 새로 만듭니다.
-    </td>
+    <td valign="top">기존 답변의 상태와 필수 근거 인용 여부를 다시 채점합니다. 추가 검색이나 모델 호출은 없습니다.</td>
+    <td valign="top">예산을 확인한 뒤 선택한 모델과 프롬프트로 같은 질문과 공고 근거에 대한 답변을 생성하고 채점합니다.</td>
   </tr>
 </table>
 
-사진은 실행 전 선택 화면입니다. 새 응답 생성은 서버의 실행 설정·예산 점검과 자료 전송·호출 예산 확인 후 요청합니다.
-세 경로의 결과는 9.2의 공통 지표 계산으로 이어집니다. 저장 응답 재평가는 현재 모델의 품질을 새로 측정하지 않습니다.
-
-**새 RAG 실행의 벡터 재사용**
-
-청크 벡터는 기존 평가 결과 저장소에 보존하고, 실행할 때 메모리 Qdrant에 복원합니다.
-운영 Qdrant의 공고 벡터를 가져오는 방식이 아니라 **평가 자료 전용 벡터를 재사용**하는 방식입니다.
-같은 자료로 답변 모델이나 프롬프트를 비교할 때 문서 임베딩을 반복하지 않아 검색 조건을 유지하고 호출을 줄입니다.
-
-| 조건 | 청크 벡터 준비 | 매번 새로 실행하는 부분 |
-| --- | --- | --- |
-| 처음 평가하는 자료 | 없는 벡터를 생성·저장. 같은 문서를 쓰는 사례끼리 공유 | 질문 임베딩 → 검색 → 답변 |
-| 동일한 원문·청크·임베딩 설정 | 저장한 벡터 재사용 | 질문 임베딩 → 검색 → 답변 |
-| 원문·청크·임베딩 모델·차원·전처리 변경 | 새 식별자의 벡터 생성·저장 | 질문 임베딩 → 검색 → 답변 |
-
-새 평가 화면의 **청크 벡터 준비 계획**에서 사례별 재사용·생성 여부와 그에 따른 호출·토큰 상한을 확인합니다.
-예를 들어 등록된 H01~H06 RAG 자료는 최초 실행에 최대 **14회**(문서 2 + 질문 6 + 답변 6),
-같은 벡터를 재사용하면 최대 **12회**(질문 6 + 답변 6)를 예약합니다. 답변 전 입력 토큰 계산 요청은 별도로 기록합니다.
-접수한 재사용 파일이 없어지거나 변경되면 추가 임베딩으로 대체하지 않고 중단합니다.
-
-새 RAG 실행은 **등록된 고정 원문·청크의 검색·답변**을 평가하며, 검색·인용·답변 지표를 구분합니다.
-공식 원문 재수집·Core 재청킹·운영 검색 색인의 성능은 포함하지 않습니다.
-벡터 최초 생성 비용과 재사용 시 비용, 자동 지표와 사람의 답변 검토는 각각 구분해 기록·해석합니다.
-
-Core HTTP의 저장 실행 기록도 요청·원문·검색·인용을 대조한 뒤 재평가 목록에 등록할 수 있습니다.
-무료 AI 대역과 당시 실제 모델의 저장 응답을 구분하며, 이 등록·재평가로 새 모델을 호출하지 않습니다.
-[Core HTTP 기록 연결](evaluation/answer-history/README.md#core-http-기록을-ops-rag-평가에-연결)
+서비스의 [공고 검색 품질](evaluation/support-program-search/README.md)과
+[원문 검색 결과 및 인용](infrastructure/llmops/README.md#core-다중-청크-검색과-인용-검증)은 별도로 검증합니다.
 
 ### 9.4 운영 화면에서 할 수 있는 일
 
@@ -1398,7 +1335,7 @@ flowchart LR
 | 평가 자료 관리 | 고정 근거 답변 평가의 공고 원문·질문·채점 조건·저장 답변을 입력해 초안을 저장하고 버전을 게시합니다. 게시한 버전과 이전 평가 이력은 보존하며 자료 보관·복원을 지원합니다. 관리자 입력 답변은 실제 모델 호출 기록과 구분하고, 자료 변경 후 사람 검토 승인은 자동 승계하지 않습니다. |
 | 평가 실행·이력 조회 | 평가 자료·실행 방식·비교 대상을 고르고 새 모델 평가에서는 허용된 모델 하나를 선택합니다. 실행 전 설정과 예산을 확인하고 요청합니다. 진행 상태·실패 단계·결과·사용량·비교 보고서를 조회하며, 같은 요청 재전송으로 실행을 중복 생성하지 않습니다. |
 | 실행 로그·보고서 조회 | 평가 상세에서 Prefect 실행 로그를 최신순 100개씩 조회·새로고침하고 실패 원인을 살펴봅니다. 평가 보고서에서는 자료·모델·질문·한글 지표 해설과 Evidently 원본 차트를 확인합니다. |
-| 근거와 답변 검토 | 질문·원문·참조 조건·후보 답변을 대조하고 사례별 판단과 사유를 저장합니다. RAG는 검색된 근거와 답변의 인용도 함께 확인합니다. |
+| 근거와 답변 검토 | 질문·원문·참조 조건·후보 답변을 대조하고 사례별 판단과 사유를 저장합니다. |
 | 품질 판정·비교 기준 | 자료 검토, 사례 검토, 실행 승인, 품질 판정과 기준 지정·해제·교체 이력을 보존합니다. 필요한 사람 검토가 없으면 합격·기준 지정을 차단하며, 자료·검토가 바뀌어 이전 승인이 유효하지 않으면 재검토·재판정이 필요합니다. |
 | 예산·취소 | 누적·일별 호출 수와 입력·출력 토큰 한도를 관리하고 변경 사유·이력을 남깁니다. 금액 한도는 아닙니다. 동시 요청에도 예약량을 합산하고, 사용량이 불명확한 호출을 0으로 정산하지 않습니다. 취소는 후속 호출을 중단하며 이미 발생한 사용량은 남습니다. |
 | 정기 평가 | 종료일이 있는 일 1회·최대 31일의 일정을 등록·중지하고 차단 사유·날짜별 접수 상태를 확인합니다. 기본값은 비활성화이며, 활성화해도 동일한 승인·예산 검사를 거칩니다. 지난 날짜의 실행은 자동 보충하지 않습니다. |

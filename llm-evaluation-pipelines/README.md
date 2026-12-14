@@ -10,7 +10,7 @@ llm-evaluation-pipelines/
 ├── serve.py                       # Prefect 등록과 실행 대기
 ├── engine/                        # govbiz-evaluation-engine
 │   ├── pyproject.toml, setup.py   # 평가 엔진 설치 및 패키징
-│   ├── evaluators/                # 답변 생성 요청, 상태·인용 채점, RAG 지표 계산
+│   ├── evaluators/                # 답변 생성 요청, 상태·인용 채점
 │   ├── reports/                   # 기준·후보 지표 비교 및 보고서 생성
 │   ├── integrations/              # DeepEval 판정, 예산 및 결과 저장 연동
 │   ├── preparation/               # 평가 입력 준비와 검증

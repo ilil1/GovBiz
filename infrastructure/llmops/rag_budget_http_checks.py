@@ -52,7 +52,7 @@ class QuietHandler(WSGIRequestHandler):
     LLMOPS_BUDGET_TOKEN=TOKEN,
     ALLOWED_HOSTS=["127.0.0.1", "testserver"],
 )
-class RagBudgetHttpTestCase(ArtifactServerMixin, TransactionTestCase):
+class RagBudgetHttpTests(ArtifactServerMixin, TransactionTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -193,9 +193,6 @@ class RagBudgetHttpTestCase(ArtifactServerMixin, TransactionTestCase):
 
     def execute(self, scenario="success"):
         self.new_run(scenario)
-        return self.run_reserved(scenario)
-
-    def run_reserved(self, scenario="success", *, core_capture_directory=None):
         result = self.worker(
             "run",
             {
@@ -206,11 +203,6 @@ class RagBudgetHttpTestCase(ArtifactServerMixin, TransactionTestCase):
                 "flow_id": str(self.run.prefect_flow_run_id),
                 "spec": self.run.execution_spec,
                 "spec_hash": self.run.execution_spec_sha256,
-                **(
-                    {"core_capture_directory": str(core_capture_directory)}
-                    if core_capture_directory is not None
-                    else {}
-                ),
             },
         )
         # reserve() cached the reverse relation before the HTTP worker changed it.
@@ -254,8 +246,6 @@ class RagBudgetHttpTestCase(ArtifactServerMixin, TransactionTestCase):
             with error:
                 return error.code
 
-
-class RagBudgetHttpTests(RagBudgetHttpTestCase):
     def test_mixed_execution_cache_and_http_close_match_real_ledger(self):
         result = self.execute()
         self.assertEqual(result["statuses"], [200] * 6)

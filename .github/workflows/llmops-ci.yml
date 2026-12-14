@@ -43,26 +43,11 @@ jobs:
     if: ${{ contains(fromJSON(needs.changes.outputs.selected), 'integration') }}
     name: Saved capture pipeline with local servers
     runs-on: ubuntu-24.04
-    # Core captures and their replay share state; independent recovery suites run below.
     timeout-minutes: 40
     env:
       # Host integration tools reuse AI test fixtures excluded from installed packages.
       # This path is not passed into the independently built service/runner containers.
       PYTHONPATH: ${{ github.workspace }}/backend/ai-service
-    services:
-      ragmysql:
-        image: mysql:8.4
-        env:
-          MYSQL_DATABASE: govbiz_rag_budget_ci
-          MYSQL_ROOT_PASSWORD: ci-only-rag-budget-password
-          MYSQL_ROOT_HOST: "%"
-        ports:
-          - 3306/tcp
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -83,6 +68,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          docker pull mysql:8.4
           snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
           test -n "$snapshot_mysql_image"
           OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_db_snapshot
@@ -91,7 +77,7 @@ jobs:
         run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_check_runner_runtime.py infrastructure/llmops/test_restore_image.py -q
       - name: Test smoke assertions and offline HTTP model fixtures
         working-directory: .
-        run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_ops_smoke.py infrastructure/llmops/test_cancellation_smoke.py infrastructure/llmops/test_search_trace_smoke.py infrastructure/llmops/test_core_search_trace.py infrastructure/llmops/test_core_assistant_trace.py infrastructure/llmops/test_core_evidence_trace.py infrastructure/llmops/test_core_rag_capture.py infrastructure/llmops/test_core_rag_budget.py infrastructure/scripts/test_catalog_separation_config.py -q
+        run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_ops_smoke.py infrastructure/llmops/test_cancellation_smoke.py infrastructure/llmops/test_search_trace_smoke.py infrastructure/llmops/test_core_search_trace.py infrastructure/llmops/test_core_assistant_trace.py infrastructure/llmops/test_core_evidence_trace.py infrastructure/llmops/test_core_evidence_retrieval.py infrastructure/scripts/test_catalog_separation_config.py -q
       - name: Verify default and LAN Prefect Compose settings
         run: python3 -B infrastructure/llmops/check_prefect_compose.py
       - name: Generate isolated development credentials
@@ -133,27 +119,7 @@ jobs:
           set -a
           source infrastructure/llmops/.env
           set +a
-          llm-evaluation-pipelines/.venv/bin/python -B infrastructure/scripts/verify-catalog-separation.py --search-traces-output work/llmops-ci/core-search-traces.json --assistant-traces-output work/llmops-ci/core-assistant-traces.json --evidence-traces-output work/llmops-ci/core-evidence-traces.json --rag-capture-output work/llmops-ci/core-rag
-      - name: Install locked Ops environment for Core budget integration
-        working-directory: backend/ops-service
-        run: |
-          sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev build-essential pkg-config
-          uv sync --locked
-      - name: Reserve actual Core plans and settle through Ops HTTP and MySQL
-        working-directory: backend/ops-service
-        env:
-          DJANGO_SECRET_KEY: ci-only-core-rag-budget-test-secret-not-for-deployment-2026
-          DJANGO_DEBUG: "false"
-          DB_NAME: govbiz_rag_budget_ci
-          DB_USER: root
-          DB_PASSWORD: ci-only-rag-budget-password
-          DB_HOST: 127.0.0.1
-          DB_PORT: ${{ job.services.ragmysql.ports['3306'] }}
-          PYTHONPATH: ${{ github.workspace }}/infrastructure/llmops
-          RAG_BUDGET_AI_PYTHON: ${{ github.workspace }}/llm-evaluation-pipelines/.venv/bin/python
-          CORE_RAG_CAPTURE_ROOT: ${{ github.workspace }}/work/llmops-ci/core-rag
-          CORE_RAG_BUDGET_REPORT: ${{ github.workspace }}/work/llmops-ci/core-budget.json
-        run: uv run --locked python manage.py test core_rag_budget_http_checks --noinput
+          llm-evaluation-pipelines/.venv/bin/python -B infrastructure/scripts/verify-catalog-separation.py --search-traces-output work/llmops-ci/core-search-traces.json --assistant-traces-output work/llmops-ci/core-assistant-traces.json --evidence-traces-output work/llmops-ci/core-evidence-traces.json --evidence-retrieval-output work/llmops-ci/core-evidence-retrieval.json
       - name: Preserve actual Core trace evidence including failed scenarios
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -163,8 +129,7 @@ jobs:
             work/llmops-ci/core-search-traces.json
             work/llmops-ci/core-assistant-traces.json
             work/llmops-ci/core-evidence-traces.json
-            work/llmops-ci/core-rag/
-            work/llmops-ci/core-budget.json
+            work/llmops-ci/core-evidence-retrieval.json
           if-no-files-found: warn
           retention-days: 7
       - name: Build isolated HTTP artifact storage, Core auth fixture, Ops and runner
