@@ -5,21 +5,14 @@
 {{- if not (regexMatch `^govbiz-evaluation(-[a-z0-9]+)*$` .Release.Namespace) -}}
   {{- fail "Use a separate govbiz-evaluation namespace" -}}
 {{- end -}}
-{{- $images := list .Values.image -}}
-{{- if eq $component "ops-artifacts" -}}
-  {{- $images = append $images .Values.evidenceImage -}}
-{{- else if .Values.evidenceImage -}}
-  {{- fail "evidenceImage is only used by ops-artifacts" -}}
-{{- end -}}
-{{- range $image := $images -}}
-  {{- if and $.Values.allowLocalImages (ne $component "prefect") -}}
-    {{- if not (regexMatch `^govbiz/[a-z0-9-]+:[a-z0-9][a-z0-9.-]+$` $image) -}}
-      {{- fail "Local CI images require an explicit govbiz/name:tag" -}}
-    {{- end -}}
-    {{- if hasSuffix ":latest" $image -}}{{- fail "latest is not allowed" -}}{{- end -}}
-  {{- else if not (regexMatch `^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$` $image) -}}
-    {{- fail "An immutable image@sha256 digest is required" -}}
+{{- $image := .Values.image -}}
+{{- if and .Values.allowLocalImages (ne $component "prefect") -}}
+  {{- if not (regexMatch `^govbiz/[a-z0-9-]+:[a-z0-9][a-z0-9.-]+$` $image) -}}
+    {{- fail "Local CI images require an explicit govbiz/name:tag" -}}
   {{- end -}}
+  {{- if hasSuffix ":latest" $image -}}{{- fail "latest is not allowed" -}}{{- end -}}
+{{- else if not (regexMatch `^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$` $image) -}}
+  {{- fail "An immutable image@sha256 digest is required" -}}
 {{- end -}}
 {{- if eq $component "evaluation-runner" -}}
   {{- range $url := list .Values.runner.opsApiUrl .Values.runner.langfuseUrl -}}
@@ -102,37 +95,6 @@ spec:
           volumeMounts:
             # SQLite may need WAL/SHM even for mode=ro. Use only a restored copy.
             - {name: data, mountPath: /data}
-            - {name: tmp, mountPath: /tmp}
-      {{- else if eq $component "ops-artifacts" }}
-      # The Ops image does not contain evaluation fixtures. Copy the matching
-      # runner image's immutable fixtures, never a host checkout or ConfigMap.
-      initContainers:
-        - name: evaluation-evidence
-          image: {{ .Values.evidenceImage | quote }}
-          imagePullPolicy: {{ ternary "Never" "IfNotPresent" .Values.allowLocalImages }}
-          command:
-            - /app/pipelines/.venv/bin/python
-            - -c
-            - |
-              import shutil
-              from pathlib import Path
-              from govbiz_evaluation_contracts.resources import evidence_root
-              source, target = evidence_root(), Path('/evidence')
-              # The mount root belongs to Kubernetes; only copy children we own.
-              for entry in source.iterdir():
-                  destination = target / entry.name
-                  if entry.is_dir():
-                      shutil.copytree(entry, destination, dirs_exist_ok=True)
-                  else:
-                      shutil.copy2(entry, destination)
-          resources:
-            {{- toYaml .Values.resources | nindent 12 }}
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: {drop: [ALL]}
-          volumeMounts:
-            - {name: evidence, mountPath: /evidence}
             - {name: tmp, mountPath: /tmp}
       {{- end }}
       containers:
@@ -217,9 +179,7 @@ spec:
             - name: data
               mountPath: {{ ternary "/data" "/results" (eq $component "prefect") }}
               readOnly: {{ eq $component "ops-artifacts" }}
-            {{- if eq $component "ops-artifacts" }}
-            - {name: evidence, mountPath: /evaluation-data, readOnly: true}
-            {{- else if eq $component "evaluation-runner" }}
+            {{- if eq $component "evaluation-runner" }}
             - {name: work, mountPath: /app/work}
             {{- end }}
       volumes:
@@ -229,10 +189,7 @@ spec:
             readOnly: {{ eq $component "ops-artifacts" }}
         - name: tmp
           emptyDir: {sizeLimit: 512Mi}
-        {{- if eq $component "ops-artifacts" }}
-        - name: evidence
-          emptyDir: {sizeLimit: 128Mi}
-        {{- else if eq $component "evaluation-runner" }}
+        {{- if eq $component "evaluation-runner" }}
         - name: work
           emptyDir: {sizeLimit: 512Mi}
         {{- end }}

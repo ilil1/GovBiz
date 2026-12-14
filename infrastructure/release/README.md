@@ -101,9 +101,9 @@ checkout·앱 코드·비밀 파일은 build context로 전달하지 않습니�
 
 - `infrastructure/llmops/Dockerfile.runner`
 - `packages/govbiz-ai-runtime/`, `packages/govbiz-evaluation-contracts/`
-- `pipelines/evals/`의 패키지 정보와 평가 코드
-- `pipelines/evals/support_program_evidence/datasets/`
-- `pipelines/`의 패키지 정보·잠금 파일·실행 코드
+- `llm-evaluation-pipelines/engine/`의 패키지 정보와 평가 코드
+- `evaluation/answer-history/`
+- `llm-evaluation-pipelines/`의 패키지 정보·잠금 파일·실행 코드
 - `infrastructure/llmops/bundle_runner_inputs.py`
 
 실제 목록은 `publish.py`의 `RUNNER_PATHS`이며 Dockerfile의 모든 `COPY` 입력과 일치하는지 테스트합니다.

@@ -236,7 +236,7 @@ def cancellation_evaluation(
     execution_spec: dict | None = None,
     execution_spec_sha256: str | None = None,
 ):
-    from pipelines.flows.support_program_evidence.flows import evaluate_saved_capture
+    from pipelines.orchestration.flows import evaluate_saved_capture
 
     marker_path(request_id).write_text(json.dumps(process_info(os.getpid())))
     install_http_double(request_id)

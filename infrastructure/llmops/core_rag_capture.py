@@ -9,7 +9,7 @@ import core_evidence_trace as trace
 from core_search_trace import read_observations, require
 
 ROOT = Path(__file__).resolve().parents[2]
-EVIDENCE = ROOT / "pipelines/evals/support_program_evidence/datasets"  # Source integration fixtures only.
+EVIDENCE = ROOT / "llm-evaluation-pipelines/tests/fixtures"  # Source integration fixtures only.
 from support_program_evidence.evaluators import rag_evaluate as rag
 SOURCE = (
     ROOT

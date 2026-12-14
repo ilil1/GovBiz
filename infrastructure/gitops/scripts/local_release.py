@@ -293,7 +293,6 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
             image=receipts["ops-service"]["repository"]
             + "@"
             + receipts["ops-service"]["digest"],
-            evidenceImage=runner_image,
         )
         rendered = render_bundle(
             evaluation,

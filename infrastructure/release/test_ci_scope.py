@@ -96,9 +96,12 @@ class AffectedJobsTests(unittest.TestCase):
 
     def test_pipeline_source_and_lock_require_evaluation_integrations(self):
         for path in (
-            "pipelines/flows/support_program_evidence/flows.py", "pipelines/uv.lock",
-            "pipelines/evals/support_program_evidence/evaluators/evaluate.py",
-            "pipelines/evals/pyproject.toml",
+            "llm-evaluation-pipelines/orchestration/flows.py", "llm-evaluation-pipelines/uv.lock",
+            "llm-evaluation-pipelines/engine/evaluators/evaluate.py",
+            "llm-evaluation-pipelines/engine/pyproject.toml",
+            "evaluation/answer-history/fixture.json",
+            "llm-evaluation-pipelines/serve.py",
+            "pipelines/serve.py",
         ):
             with self.subTest(path=path):
                 selected = policy.affected_jobs([path])
@@ -115,8 +118,8 @@ class AffectedJobsTests(unittest.TestCase):
         for path in (
             "evaluation/support-program-search/evaluate.py",
             "pipelines/evals/support_program_search/evaluate.py",
-            "pipelines/evals/support_program_search/tests/test_evaluate.py",
-            "pipelines/evals/support_program_search/tests/review/test_review_tools.py",
+            "evaluation/support-program-search/tests/test_evaluate.py",
+            "evaluation/support-program-search/tests/review/test_review_tools.py",
         ):
             with self.subTest(path=path):
                 selected = policy.affected_jobs([path])
@@ -135,9 +138,9 @@ class AffectedJobsTests(unittest.TestCase):
             "README.md", "AGENTS.md", "docs/guide.md", "docs/screenshot.png",
             "backend/ai-service/README.md", "frontend/web/README.md",
             "backend/ai-service/docs/agent-structure.md", "infrastructure/gitops/docs/web-kubernetes.md",
-            "pipelines/evals/support_program_evidence/datasets/README.md", "pipelines/evals/support_program_evidence/datasets/runs/README.md",
-            "pipelines/README.md",
-            "pipelines/evals/support_program_search/README.md",
+            "evaluation/answer-history/README.md", "evaluation/answer-history/runs/README.md",
+            "llm-evaluation-pipelines/README.md",
+            "evaluation/support-program-search/README.md",
         ])
         self.assertEqual(selected["infra-ci.yml"], {"repository", "fork-identity"})
         self.assertTrue(all(not jobs for name, jobs in selected.items() if name != "infra-ci.yml"))

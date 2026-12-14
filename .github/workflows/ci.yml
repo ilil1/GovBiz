@@ -180,7 +180,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             backend/ai-service/uv.lock
-            pipelines/uv.lock
+            llm-evaluation-pipelines/uv.lock
 
       - name: Check lock file
         run: uv lock --check
@@ -204,20 +204,20 @@ jobs:
       - name: Verify worker packages without backend source imports
         working-directory: .
         run: |
-          uv sync --project pipelines --locked --extra dev --no-editable
+          uv sync --project llm-evaluation-pipelines --locked --extra dev --no-editable
           cd /tmp
-          "$GITHUB_WORKSPACE/pipelines/.venv/bin/python" -I "$GITHUB_WORKSPACE/infrastructure/scripts/check-installed-pipelines.py"
+          "$GITHUB_WORKSPACE/llm-evaluation-pipelines/.venv/bin/python" -I "$GITHUB_WORKSPACE/infrastructure/scripts/check-installed-pipelines.py"
 
       - name: Test evidence evaluation tools without model calls
         working-directory: .
-        run: uv run --project pipelines --locked --extra dev --group integration --no-editable python -m pytest pipelines/evals/support_program_evidence/tests pipelines/tests pipelines/flows/support_program_evidence/tests backend/ai-service/integration
+        run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration --no-editable python -m pytest llm-evaluation-pipelines/engine/tests llm-evaluation-pipelines/tests llm-evaluation-pipelines/orchestration/tests backend/ai-service/integration
 
       - name: Test conversation evaluation cases and replay tools without model calls
         run: uv run --locked --extra dev python -m pytest ../../evaluation/support-program-conversation
 
       - name: Test Compose cleanup guards without Docker mutations
         working-directory: .
-        run: uv run --project pipelines --locked --extra dev python -B -m unittest discover -s infrastructure/scripts -p 'test_*.py'
+        run: uv run --project llm-evaluation-pipelines --locked --extra dev python -B -m unittest discover -s infrastructure/scripts -p 'test_*.py'
 
       - name: Test backend deployment guards without AWS or Docker mutations
         run: python -B -m unittest discover -s ../../infrastructure/codebuild -p 'test_*.py'
@@ -226,26 +226,26 @@ jobs:
         run: python -B -m unittest discover -s ../../infrastructure/release -p 'test_*.py'
 
       - name: Validate retrieval evaluation fixture and metrics
-        working-directory: pipelines/evals/support_program_search
-        run: ../../../backend/ai-service/.venv/bin/python -m unittest discover -s tests
+        working-directory: evaluation/support-program-search
+        run: ../../backend/ai-service/.venv/bin/python -m unittest discover -s tests
 
       - name: Test offline review tools
-        working-directory: pipelines/evals/support_program_search
+        working-directory: evaluation/support-program-search
         run: python -B -m unittest discover -s tests/review -p 'test_*.py'
 
       - name: Verify shared evaluation run without model calls
-        working-directory: pipelines/evals/support_program_search
+        working-directory: evaluation/support-program-search
         run: python -B review/verify-shared-run.py --run-dir runs/support-program-catalog-20260906-v1 --with-capture
 
       - name: Recheck saved lexical comparison without Elasticsearch or model calls
-        working-directory: pipelines/evals/support_program_search
+        working-directory: evaluation/support-program-search
         run: >-
           python -B compare_elasticsearch.py
           --fixture runs/support-program-catalog-20260906-v1/review-final-v1/fixture-labeled.json
           --verify-report runs/elasticsearch-nori-20260912-v1/report.json
 
       - name: Recheck expanded Korean questions without model calls
-        working-directory: pipelines/evals/support_program_search
+        working-directory: evaluation/support-program-search
         run: >-
           python -B compare_korean_queries.py
           --fixture runs/support-program-catalog-20260906-v1/review-final-v1/fixture-labeled.json

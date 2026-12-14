@@ -71,35 +71,35 @@ jobs:
         with:
           version: '0.12.5'
           python-version: '3.12'
-          working-directory: pipelines
-      - name: Bundle registered evaluation inputs
+          working-directory: llm-evaluation-pipelines
+      - name: Bundle runner dependency metadata
         run: python3 infrastructure/llmops/bundle_runner_inputs.py
       - name: Install locked evaluation dependencies
-        working-directory: pipelines
+        working-directory: llm-evaluation-pipelines
         run: uv sync --locked --extra dev --group integration
       - name: Verify execution release
-        run: pipelines/.venv/bin/python -m govbiz_evaluation_contracts.execution_spec --root "$PWD"
+        run: llm-evaluation-pipelines/.venv/bin/python -m govbiz_evaluation_contracts.execution_spec --root "$PWD"
       - name: Verify Kubernetes Ops DB archive guards and isolated MySQL restore
         shell: bash
         run: |
           set -euo pipefail
           snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
           test -n "$snapshot_mysql_image"
-          OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest test_ops_db_snapshot
+          OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_db_snapshot
       - name: Test offline runner preparation checks
         working-directory: .
-        run: uv run --project pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_check_runner_runtime.py infrastructure/llmops/test_restore_image.py -q
+        run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_check_runner_runtime.py infrastructure/llmops/test_restore_image.py -q
       - name: Test smoke assertions and offline HTTP model fixtures
         working-directory: .
-        run: uv run --project pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_ops_smoke.py infrastructure/llmops/test_cancellation_smoke.py infrastructure/llmops/test_search_trace_smoke.py infrastructure/llmops/test_core_search_trace.py infrastructure/llmops/test_core_assistant_trace.py infrastructure/llmops/test_core_evidence_trace.py infrastructure/llmops/test_core_rag_capture.py infrastructure/llmops/test_core_rag_budget.py infrastructure/scripts/test_catalog_separation_config.py -q
+        run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_ops_smoke.py infrastructure/llmops/test_cancellation_smoke.py infrastructure/llmops/test_search_trace_smoke.py infrastructure/llmops/test_core_search_trace.py infrastructure/llmops/test_core_assistant_trace.py infrastructure/llmops/test_core_evidence_trace.py infrastructure/llmops/test_core_rag_capture.py infrastructure/llmops/test_core_rag_budget.py infrastructure/scripts/test_catalog_separation_config.py -q
       - name: Verify default and LAN Prefect Compose settings
         run: python3 -B infrastructure/llmops/check_prefect_compose.py
       - name: Generate isolated development credentials
         id: development-credentials
         run: |
-          pipelines/.venv/bin/python infrastructure/llmops/init_env.py
-          pipelines/.venv/bin/python infrastructure/llmops/init_ops_env.py
-          pipelines/.venv/bin/python infrastructure/llmops/init_ops_env.py --artifacts
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/init_env.py
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/init_ops_env.py
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/init_ops_env.py --artifacts
       - name: Start local Langfuse and Prefect
         run: |
           docker compose --env-file infrastructure/llmops/.env -f infrastructure/llmops/compose.yaml --profile evaluation config --quiet
@@ -125,7 +125,7 @@ jobs:
           set -a
           source infrastructure/llmops/.env
           set +a
-          pipelines/.venv/bin/python infrastructure/llmops/smoke.py --output-dir work/llmops-ci
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/smoke.py --output-dir work/llmops-ci
       - name: Verify actual Core search, assistant and detailed RAG traces, failures and timeouts
         timeout-minutes: 30
         shell: bash
@@ -133,7 +133,7 @@ jobs:
           set -a
           source infrastructure/llmops/.env
           set +a
-          pipelines/.venv/bin/python -B infrastructure/scripts/verify-catalog-separation.py --search-traces-output work/llmops-ci/core-search-traces.json --assistant-traces-output work/llmops-ci/core-assistant-traces.json --evidence-traces-output work/llmops-ci/core-evidence-traces.json --rag-capture-output work/llmops-ci/core-rag
+          llm-evaluation-pipelines/.venv/bin/python -B infrastructure/scripts/verify-catalog-separation.py --search-traces-output work/llmops-ci/core-search-traces.json --assistant-traces-output work/llmops-ci/core-assistant-traces.json --evidence-traces-output work/llmops-ci/core-evidence-traces.json --rag-capture-output work/llmops-ci/core-rag
       - name: Install locked Ops environment for Core budget integration
         working-directory: backend/ops-service
         run: |
@@ -150,7 +150,7 @@ jobs:
           DB_HOST: 127.0.0.1
           DB_PORT: ${{ job.services.ragmysql.ports['3306'] }}
           PYTHONPATH: ${{ github.workspace }}/infrastructure/llmops
-          RAG_BUDGET_AI_PYTHON: ${{ github.workspace }}/pipelines/.venv/bin/python
+          RAG_BUDGET_AI_PYTHON: ${{ github.workspace }}/llm-evaluation-pipelines/.venv/bin/python
           CORE_RAG_CAPTURE_ROOT: ${{ github.workspace }}/work/llmops-ci/core-rag
           CORE_RAG_BUDGET_REPORT: ${{ github.workspace }}/work/llmops-ci/core-budget.json
         run: uv run --locked python manage.py test core_rag_budget_http_checks --noinput
@@ -178,17 +178,17 @@ jobs:
           docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation run --rm --no-deps evaluation-runner /app/pipelines/.venv/bin/python -c '
           from pathlib import Path
           from importlib.util import find_spec
-          from govbiz_evaluation_contracts.resources import evidence_root
+          from govbiz_evaluation_contracts import resources
           assert find_spec("app") is None and find_spec("apps") is None
           assert not Path("/app/backend").exists()
-          assert not list((evidence_root() / "runs").glob("official-flow-*"))
-          assert not list((evidence_root() / "runs").glob("core-rag-*"))
-          assert not list((evidence_root() / "runs").glob("core-official-*"))
-          assert (evidence_root() / "target-coverage-fixture.json").is_file()
+          metadata = Path(resources.__file__).parent / "_inputs"
+          assert (metadata / "pipelines/uv.lock").is_file()
+          assert not list(metadata.rglob("*.json"))
+          assert not Path("/app/llm-evaluation-pipelines/tests/fixtures").exists()
           '
       - name: Reject mismatched Ops and runner releases before model calls
         run: python3 infrastructure/llmops/spec_mismatch_smoke.py --output work/llmops-spec-mismatch.json
-      - name: Verify built runner tokenizer and fixed evaluation fixtures without a network
+      - name: Verify built runner tokenizer and metadata without a network
         timeout-minutes: 3
         run: |
           set -euo pipefail
@@ -231,8 +231,8 @@ jobs:
           pnpm --dir frontend/web exec playwright-core install --with-deps --only-shell chromium
           node --experimental-transform-types --test infrastructure/gitops/scripts/test_ops_restore_browser.mjs
           node --test infrastructure/gitops/scripts/test_ops_browser_login.mjs
-          OPS_STATUS_DOCKER_IMAGE="$RESTORE_DOCKER_IMAGE" PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest test_ops_status.DockerInspectionTests
-          OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest test_ops_state_snapshot
+          OPS_STATUS_DOCKER_IMAGE="$RESTORE_DOCKER_IMAGE" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_status.DockerInspectionTests
+          OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_state_snapshot
       - name: Verify encrypted Ops DB-result-Prefect links and recovered database credentials
         timeout-minutes: 5
         shell: bash
@@ -242,8 +242,8 @@ jobs:
           snapshot_ops_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q ops-service)
           test -n "$snapshot_mysql_image" && test -n "$snapshot_ops_image"
           snapshot_ops_image=$(docker image inspect "$snapshot_ops_image" --format '{{.Id}}')
-          OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest test_ops_state_links
-          OPS_RUNTIME_KEY_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest test_ops_runtime_keys test_ops_database_login
+          OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_state_links
+          OPS_RUNTIME_KEY_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_runtime_keys test_ops_database_login
       - name: Verify Compose maintenance archive boundaries and isolated restore
         timeout-minutes: 12
         shell: bash
@@ -254,7 +254,7 @@ jobs:
           test -n "$snapshot_mysql_image" && test -n "$snapshot_ops_image"
           TMPDIR=/dev/shm GOVBIZ_EXTERNAL_TEST_ROOT="$HOME" OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
             OPS_COMPOSE_MAINTENANCE_HELPER_IMAGE="$snapshot_ops_image" \
-            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src pipelines/.venv/bin/python -B -m unittest \
+            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_backup_size_limits test_ops_compose_maintenance_key \
             test_ops_compose_maintenance_links test_ops_compose_maintenance_quiesce \
             test_ops_compose_maintenance_schedule test_ops_compose_maintenance_sections \
@@ -280,11 +280,11 @@ jobs:
           # those production boundaries are tested separately by the unit suite.
           TMPDIR=/dev/shm OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
             OPS_COMPOSE_MAINTENANCE_HELPER_IMAGE="$snapshot_ops_image" \
-            PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest \
+            PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_maintenance_capture_integration
           TMPDIR=/dev/shm OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
             OPS_COMPOSE_CLEANUP_OPS_IMAGE="$snapshot_ops_image" \
-            PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest \
+            PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_cleanup_integration
       - name: Verify isolated backup apply and admission resume
         timeout-minutes: 6
@@ -298,7 +298,7 @@ jobs:
             OPS_COMPOSE_MAINTENANCE_HELPER_IMAGE="$RESTORE_DOCKER_IMAGE" \
             OPS_COMPOSE_MAINTENANCE_OPS_IMAGE="$RESTORE_DOCKER_IMAGE" \
             PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
-            pipelines/.venv/bin/python -B -m unittest \
+            llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_backup_apply_integration.BackupApplyIntegrationTests.test_real_backup_apply_resumes_original_gate_and_writers \
             test_ops_compose_backup_apply_integration.BackupApplyIntegrationTests.test_killed_before_database_capture_recovers_original_gate_and_writers
       - name: Verify isolated DB-result migration and external backup recovery
@@ -312,14 +312,14 @@ jobs:
           TMPDIR=/dev/shm GOVBIZ_SYNTHETIC_PRIVATE_DIR="$HOME" \
             OPS_COMPOSE_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
             PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
-            pipelines/.venv/bin/python -B -m unittest \
+            llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_vector_cache_volume_integration.CacheVolumePreparationTests
           # Both tests use only synthetic fixtures and replace the global writer guard;
           # production execution guards stay disabled pending independent verification.
           TMPDIR=/dev/shm OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
             OPS_COMPOSE_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
             PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
-            pipelines/.venv/bin/python -B -m unittest \
+            llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_external_backup_docker_integration.ExternalDockerIntegrationTests.test_external_copy_from_labelled_volume_restores_mysql \
             test_ops_compose_vector_cache_integration.VectorCacheHandoffIntegrationTests.test_authenticated_vector_stage_and_migration \
             test_ops_compose_vector_cache_integration.VectorCacheHandoffIntegrationTests.test_interrupted_stage_restores_original_before_recovery
@@ -332,7 +332,7 @@ jobs:
           GOVBIZ_WEB_SYNTHETIC_TEST=1 GOVBIZ_TEST_CDIR="$RUNNER_TEMP" \
             OPS_WEB_SYNTHETIC_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
             PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
-            pipelines/.venv/bin/python -B -m unittest test_ops_compose_web_integration
+            llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_compose_web_integration
       - name: Verify isolated Compose and MySQL admission rollback
         timeout-minutes: 8
         shell: bash
@@ -349,7 +349,7 @@ jobs:
             OPS_COMPOSE_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
             OPS_COMPOSE_ROLLBACK_TEST_IMAGE=govbiz-ci-rollback:synthetic \
             PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
-            pipelines/.venv/bin/python -B -m unittest \
+            llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_switch_mysql_integration.ComposeGateMySQLTests.test_marker_before_failure_restores_gate_and_original_compose
       - name: Rehearse encrypted legacy Ops DB upgrade without changing its source
         timeout-minutes: 5
@@ -357,7 +357,7 @@ jobs:
         run: |
           set -euo pipefail
           snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
-          OPS_DB_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest test_ops_db_upgrade
+          OPS_DB_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_db_upgrade
       - name: Verify first-rollout images, Compose inputs and legacy Prefect readiness
         timeout-minutes: 3
         # Runtime image and literal-input checks must also run when the unit suite
@@ -367,7 +367,7 @@ jobs:
           runner_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q evaluation-runner)
           test -n "$runner_image"
           runner_image=$(docker image inspect "$runner_image" --format '{{.Id}}')
-          OPS_INITIAL_RUNTIME_OPS_IMAGE="$RESTORE_DOCKER_IMAGE" OPS_INITIAL_RUNTIME_RUNNER_IMAGE="$runner_image" PYTHONPATH=infrastructure/gitops/scripts pipelines/.venv/bin/python -B -m unittest test_ops_initial_runtime.DockerTests
+          OPS_INITIAL_RUNTIME_OPS_IMAGE="$RESTORE_DOCKER_IMAGE" OPS_INITIAL_RUNTIME_RUNNER_IMAGE="$runner_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_initial_runtime.DockerTests
       - name: Start React development proxy
         run: |
           (cd frontend/web && VITE_DEV_PROXY_TARGET=http://127.0.0.1:18082 VITE_CORE_API_BASE_URL=/ exec node node_modules/vite/bin/vite.js --host 127.0.0.1) > /tmp/govbiz-ops-web.log 2>&1 &
@@ -382,8 +382,8 @@ jobs:
           export CORE_ADMIN_PASSWORD="$OPS_ADMIN_PASSWORD"
           export LLMOPS_ISOLATED_LEGACY_TEST=1
           export LLMOPS_LEGACY_FIXTURE_COMMAND="$(python -c 'import json,sys; print(json.dumps(sys.argv[1:]))' docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation exec -T ops-service python -c)"
-          pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --seed-dev-accounts --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-verification.json
-          pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --compare-captures --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-comparison-verification.json
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --seed-dev-accounts --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-verification.json
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --compare-captures --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-comparison-verification.json
       - name: Stop this job's development containers
         # Earlier validation can fail before the Compose env files are created.
         if: ${{ always() && steps.development-credentials.outcome == 'success' }}
@@ -410,16 +410,16 @@ jobs:
         with:
           version: '0.12.5'
           python-version: '3.12'
-          working-directory: pipelines
-      - name: Bundle registered evaluation inputs
+          working-directory: llm-evaluation-pipelines
+      - name: Bundle runner dependency metadata
         run: python3 infrastructure/llmops/bundle_runner_inputs.py
       - name: Install locked evaluation dependencies
-        working-directory: pipelines
+        working-directory: llm-evaluation-pipelines
         run: uv sync --locked --extra dev --group integration
       - name: Verify execution, cancellation and budget with offline model HTTP
         # Includes cold startup and 13 fixed-context scenarios; deadlines stay strict.
         timeout-minutes: 20
-        run: pipelines/.venv/bin/python infrastructure/llmops/cancellation_smoke.py --output work/llmops-ci/cancellation.json
+        run: llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/cancellation_smoke.py --output work/llmops-ci/cancellation.json
       - name: Preserve cancellation evidence including failed scenarios
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -444,11 +444,11 @@ jobs:
         with:
           version: '0.12.5'
           python-version: '3.12'
-          working-directory: pipelines
-      - name: Bundle registered evaluation inputs
+          working-directory: llm-evaluation-pipelines
+      - name: Bundle runner dependency metadata
         run: python3 infrastructure/llmops/bundle_runner_inputs.py
       - name: Install locked evaluation dependencies
-        working-directory: pipelines
+        working-directory: llm-evaluation-pipelines
         run: uv sync --locked --extra dev --group integration
       - name: Set up pnpm and Node.js
         uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
@@ -486,7 +486,7 @@ jobs:
           echo "$tool_dir" >> "$GITHUB_PATH"
       - name: Verify evaluation PVC restore, retention and replacement with synthetic WAL and reports
         timeout-minutes: 8
-        run: pipelines/.venv/bin/python -B infrastructure/gitops/scripts/smoke_evaluation_pvc.py --report work/llmops-ci/evaluation-pvc.json
+        run: llm-evaluation-pipelines/.venv/bin/python -B infrastructure/gitops/scripts/smoke_evaluation_pvc.py --report work/llmops-ci/evaluation-pvc.json
       - name: Preserve isolated evaluation PVC evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -498,7 +498,7 @@ jobs:
       - name: Verify Ops recovery and restored Kubernetes evaluation runtime
         # This smoke creates and cleans up its own cluster, images and synthetic data.
         timeout-minutes: 40
-        run: pipelines/.venv/bin/python -B infrastructure/gitops/scripts/smoke_ops_bridge.py --evaluate --evaluation-runtime --report work/llmops-ci/ops-bridge.json
+        run: llm-evaluation-pipelines/.venv/bin/python -B infrastructure/gitops/scripts/smoke_ops_bridge.py --evaluate --evaluation-runtime --report work/llmops-ci/ops-bridge.json
       - name: Preserve isolated Compose bridge evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

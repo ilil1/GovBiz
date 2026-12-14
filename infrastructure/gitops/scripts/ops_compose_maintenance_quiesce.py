@@ -45,7 +45,7 @@ def _evidence_source(items):
         if not workdir.endswith("/infrastructure/llmops"):
             raise ValueError("Unexpected Compose project directory")
         root = workdir[: -len("/infrastructure/llmops")]
-        source = root + "/pipelines/evals/support_program_evidence/datasets"
+        source = root + "/evaluation/answer-history"
         env = item["Config"].get("Env") or []
         evidence = [row.split("=", 1)[1] for row in env if row.startswith("LLMOPS_EVIDENCE_DIR=")]
         remote = [row.split("=", 1)[1] for row in env if row.startswith("LLMOPS_ARTIFACT_URL=")]

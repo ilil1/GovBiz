@@ -12,7 +12,7 @@ import dev
 
 def runner_production_modules(package):
     return sorted(module for module in package.rglob("*.py")
-                  if "tests" not in module.relative_to(package).parts)
+                  if not {"tests", "build"}.intersection(module.relative_to(package).parts))
 
 
 class DevTests(unittest.TestCase):
@@ -187,12 +187,19 @@ class DevTests(unittest.TestCase):
         shared.mkdir()
         module = shared / "contract.py"
         module.write_text("# contract\n")
+        fixture = self.root / "evaluation/answer-history/fixture.json"
+        fixture.parent.mkdir(parents=True)
+        fixture.write_text("{}")
         destination = self.root / "ops-snapshot"
         before = dev.snapshot(self.root, "ops-service", destination)
+        self.assertTrue((destination / fixture.relative_to(self.root)).is_file())
         self.assertTrue((destination / "packages/govbiz-evaluation-contracts/contract.py").is_file())
         self.assertFalse((destination / "packages/govbiz-ai-runtime").exists())
         module.write_text("# updated contract\n")
-        self.assertNotEqual(before, dev.snapshot(self.root, "ops-service"))
+        after = dev.snapshot(self.root, "ops-service")
+        self.assertNotEqual(before, after)
+        fixture.write_text('{"updated":true}')
+        self.assertNotEqual(after, dev.snapshot(self.root, "ops-service"))
 
     def test_shared_package_symlinks_are_rejected(self):
         link = self.shared / "src/govbiz_ai_runtime/private.py"
@@ -380,8 +387,8 @@ class DevTests(unittest.TestCase):
 
     def test_runner_build_context_includes_every_evaluation_module(self):
         root = dev.REPOSITORY_ROOT
-        packages = (root / "pipelines/evals/support_program_evidence",
-                    root / "pipelines/flows/support_program_evidence")
+        packages = (root / "llm-evaluation-pipelines/engine",
+                    root / "llm-evaluation-pipelines/orchestration")
         rules = (root / "infrastructure/llmops/Dockerfile.runner.dockerignore").read_text()
         modules = []
         for package in packages:
@@ -402,7 +409,7 @@ class DevTests(unittest.TestCase):
         root = dev.REPOSITORY_ROOT
         rules = (root / "infrastructure/llmops/Dockerfile.runner.dockerignore").read_text()
         for name in ("faithfulness.py", "answer_relevancy.py"):
-            source = root / "pipelines/evals/support_program_evidence/integrations" / name
+            source = root / "llm-evaluation-pipelines/engine/integrations" / name
             with self.subTest(judge=name):
                 self.assertTrue(source.is_file(), name)
                 self.assertTrue(dev.included(source.relative_to(root).as_posix(), rules))
@@ -423,8 +430,8 @@ class DevTests(unittest.TestCase):
     def test_runner_build_context_excludes_evaluation_tests(self):
         root = dev.REPOSITORY_ROOT
         rules = (root / "infrastructure/llmops/Dockerfile.runner.dockerignore").read_text()
-        for package in (root / "pipelines/evals/support_program_evidence",
-                        root / "pipelines/flows/support_program_evidence"):
+        for package in (root / "llm-evaluation-pipelines/engine",
+                        root / "llm-evaluation-pipelines/orchestration"):
             tests = sorted((package / "tests").rglob("*.py"))
             self.assertTrue(tests, f"The evaluation package must contain tests: {package}")
             for module in tests:
@@ -438,18 +445,21 @@ class DevTests(unittest.TestCase):
                     )
 
 
-    def test_runner_build_context_includes_registered_evaluation_inputs(self):
+    def test_only_ops_image_includes_retired_evaluation_inputs(self):
         root = dev.REPOSITORY_ROOT
         rules = (root / "infrastructure/llmops/Dockerfile.runner.dockerignore").read_text()
+        ops_rules = (root / "backend/ops-service/Dockerfile.dockerignore").read_text()
         catalog_path = root / "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/capture_catalog.json"
         catalog = json.loads(catalog_path.read_text())
         for dataset in catalog:
             inputs = [dataset["fixture"], *(capture["path"] for capture in dataset["captures"])]
             for path in inputs:
-                source = root / "pipelines/evals/support_program_evidence/datasets" / path
+                source = root / "evaluation/answer-history" / path
                 with self.subTest(path=path):
                     self.assertTrue(source.is_file(), path)
-                    self.assertTrue(dev.included(source.relative_to(root).as_posix(), rules), path)
+                    relative = source.relative_to(root).as_posix()
+                    self.assertFalse(dev.included(relative, rules), path)
+                    self.assertTrue(dev.included(relative, ops_rules), path)
 
 
 if __name__ == "__main__":

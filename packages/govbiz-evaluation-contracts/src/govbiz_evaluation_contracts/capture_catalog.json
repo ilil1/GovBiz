@@ -22,7 +22,8 @@
       {
         "id": "target-coverage-20260907-v1",
         "label": "지원 대상 평가 · 2026-09-07",
-        "path": "runs/target-coverage-20260907-v1/capture.json"
+        "path": "runs/target-coverage-20260907-v1/capture.json",
+        "sha256": "d81e58429bbb0daf8e6989d247372af195120b33bc11750e5fcc5f70852d323e"
       }
     ],
     "fixture_sha256": "7cc1224e143f772e80713f267ed9b3b6d0262cabe75383b64f3e6b77ad496f8b"
@@ -45,12 +46,14 @@
       {
         "id": "fixed-context-20260906-diagnostic-v1",
         "label": "청크 ID 프롬프트 · 2026-09-06 · E01",
-        "path": "runs/fixed-context-20260906-diagnostic-v1/capture.json"
+        "path": "runs/fixed-context-20260906-diagnostic-v1/capture.json",
+        "sha256": "a65531c20a71591a773e03900717dafd1c996ca889457138977712a1942039fc"
       },
       {
         "id": "fixed-context-20260907-index-v1",
         "label": "청크 순번 프롬프트 · 2026-09-07 · 4건 중 E01",
-        "path": "runs/fixed-context-20260907-index-v1/capture.json"
+        "path": "runs/fixed-context-20260907-index-v1/capture.json",
+        "sha256": "957e21e98c7509a154448b18f73f36db3a130a7a14b5e37ff7def0a351f393f4"
       }
     ],
     "fixture_sha256": "b61b3cb702d20e33cd797aa3d1b413210646b5f2fec87d42c87c77cd9aaf8621"
@@ -79,7 +82,8 @@
       {
         "id": "official-answer-20260907-v2",
         "label": "공식 HTML 과거 답변 · gpt-5.6-luna · 2026-09-07",
-        "path": "runs/official-answer-20260907-v2/capture.json"
+        "path": "runs/official-answer-20260907-v2/capture.json",
+        "sha256": "1ca19a920508f05edfec2c493781a3170bc3fa4f044027b0b3452a1a2c73e1e4"
       }
     ]
   },
@@ -107,7 +111,8 @@
       {
         "id": "official-answer-20260907-v3",
         "label": "공식 HTML 과거 답변 · 참조 보완 v3 · gpt-5.6-luna · 2026-09-07",
-        "path": "runs/official-answer-20260907-v3/capture.json"
+        "path": "runs/official-answer-20260907-v3/capture.json",
+        "sha256": "1f1b49c21249b2da29daceec650f789c53a19b9d346d171c4524bdd4fb05e523"
       }
     ]
   }

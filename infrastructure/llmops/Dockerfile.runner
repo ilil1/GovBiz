@@ -11,13 +11,12 @@ WORKDIR /build
 COPY backend/ai-service/pyproject.toml /build/backend/ai-service/pyproject.toml
 COPY packages/govbiz-ai-runtime /build/packages/govbiz-ai-runtime
 COPY packages/govbiz-evaluation-contracts /build/packages/govbiz-evaluation-contracts
-COPY pipelines/pyproject.toml pipelines/uv.lock pipelines/__init__.py pipelines/serve.py /build/pipelines/
-COPY pipelines/flows/__init__.py /build/pipelines/flows/__init__.py
-COPY pipelines/flows/support_program_evidence /build/pipelines/flows/support_program_evidence
-COPY pipelines/evals /build/pipelines/evals
+COPY llm-evaluation-pipelines/pyproject.toml llm-evaluation-pipelines/uv.lock llm-evaluation-pipelines/__init__.py llm-evaluation-pipelines/serve.py /build/llm-evaluation-pipelines/
+COPY llm-evaluation-pipelines/orchestration /build/llm-evaluation-pipelines/orchestration
+COPY llm-evaluation-pipelines/engine /build/llm-evaluation-pipelines/engine
 COPY infrastructure/llmops/bundle_runner_inputs.py /build/infrastructure/llmops/bundle_runner_inputs.py
 RUN python infrastructure/llmops/bundle_runner_inputs.py --root /build \
-    && uv sync --project pipelines --locked --no-dev --no-editable \
+    && uv sync --project llm-evaluation-pipelines --locked --no-dev --no-editable \
     && /app/pipelines/.venv/bin/python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 
 FROM python:3.12-slim-bookworm
@@ -32,7 +31,7 @@ RUN groupadd --gid 10001 govbiz \
     && mkdir -p /results /app/work/llmops \
     && chown -R govbiz:govbiz /results /app/work
 USER 10001:10001
-# Installed packages verify their actual code and approved input bytes offline.
+# Verify installed code and dependency metadata without an evaluation archive.
 RUN --network=none /app/pipelines/.venv/bin/python -m govbiz_evaluation_contracts.execution_spec
 RUN --network=none /app/pipelines/.venv/bin/python - <<'PY'
 from importlib.util import find_spec

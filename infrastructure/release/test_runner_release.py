@@ -82,7 +82,7 @@ class RunnerSourceTests(unittest.TestCase):
             if words and words[0] == "COPY" and not words[1].startswith("--from="):
                 inputs.update(words[1:-1])
         self.assertEqual(inputs, set(publish.RUNNER_PATHS))
-        self.assertNotIn("pipelines", inputs, "Do not copy the host pipeline environment")
+        self.assertNotIn("llm-evaluation-pipelines", inputs, "Do not copy the host pipeline environment")
         self.assertEqual(
             {path for path in inputs if path.startswith("backend/")},
             {"backend/ai-service/pyproject.toml"},
@@ -106,8 +106,8 @@ class RunnerSourceTests(unittest.TestCase):
         }
         self.assertIn("**", rules)
         for excluded in (
-            "**/.venv", "**/.pytest_cache", "**/.ruff_cache", "pipelines/tests",
-            "pipelines/flows/*/tests",
+            "**/.venv", "**/.pytest_cache", "**/.ruff_cache", "llm-evaluation-pipelines/tests",
+            "llm-evaluation-pipelines/orchestration/tests",
         ):
             self.assertIn(excluded, rules)
         # Dockerfiles and their ignore files are sent by the builder implicitly.
@@ -251,7 +251,7 @@ class RunnerPublishTests(unittest.TestCase):
                 in (
                     "backend/ai-service", "backend/ops-service",
                     "packages/govbiz-ai-runtime", "packages/govbiz-evaluation-contracts",
-                    "pipelines/flows/__init__.py", "pipelines/flows/support_program_evidence", "pipelines/evals",
+                    "llm-evaluation-pipelines/orchestration", "llm-evaluation-pipelines/engine",
                     "frontend/web",
                     "frontend/packages/shared",
                 )

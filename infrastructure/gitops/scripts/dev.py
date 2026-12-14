@@ -29,6 +29,7 @@ INPUTS = {
         "backend/ops-service/pyproject.toml", "backend/ops-service/uv.lock",
         "backend/ops-service/manage.py", "backend/ops-service/config", "backend/ops-service/apps",
         "packages/govbiz-evaluation-contracts",
+        "evaluation/answer-history",
     ),
 }
 ROOT_CONTEXT = frozenset({"ai-service", "ops-service"})

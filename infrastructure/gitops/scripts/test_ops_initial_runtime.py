@@ -51,7 +51,7 @@ def container(name):
                 "RW": False,
                 "Source": str(
                     rollout.database.REPOSITORY_ROOT
-                    / "pipelines/evals/support_program_evidence/datasets"
+                    / "evaluation/answer-history"
                 ),
             }
         )

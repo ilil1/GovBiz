@@ -19,21 +19,28 @@ def main():
     sys.meta_path.insert(0, RejectServiceImports())
     from govbiz_evaluation_contracts.artifact_files import comparison_bytes
     from govbiz_evaluation_contracts.execution_spec import build_release, read_release
-    from govbiz_evaluation_contracts.resources import evidence_root
+    from govbiz_evaluation_contracts.managed_materials import build_snapshot, materialize
+    from govbiz_evaluation_contracts import resources
 
     from pipelines import serve
-    from pipelines.flows.support_program_evidence import tasks
+    from pipelines.orchestration import tasks
 
     actual = build_release()
     if actual != read_release():
         raise ValueError("Installed code or resources differ from the accepted release")
-    evidence = evidence_root()
-    current = tasks.prepare.fn(
-        str(evidence / "target-coverage-fixture.json"),
-        str(evidence / "runs/target-coverage-20260907-v1/capture.json"),
-    )
-    assert current["summary"]["completed"]
+    inputs = Path(resources.__file__).parent / "_inputs"
+    if list(inputs.rglob("*.json")):
+        raise ValueError("Evaluation data must not be shipped in the runner")
+    # The source of this example is the test harness, never the installed package.
+    sample = Path(__file__).resolve().parents[2] / "llm-evaluation-pipelines/tests/fixtures/managed-answer.json"
+    snapshot = build_snapshot(json.loads(sample.read_bytes()), "managed-" + "1" * 32 + "-v1")
     with tempfile.TemporaryDirectory(prefix="govbiz-installed-report-") as temporary:
+        root = materialize(snapshot, temporary)
+        current = tasks.prepare.fn(
+            str(root / snapshot["catalog"]["fixture"]),
+            str(root / snapshot["catalog"]["captures"][0]["path"]),
+        )
+        assert current["summary"]["completed"]
         report = json.loads(comparison_bytes(tasks.render.fn(current, current, temporary)))
         assert report["evaluation_run_id"] == report["reference_run_id"] == current["run_id"]
         assert [case["case_id"] for case in report["cases"]] == current["frame"].case_id.tolist()
@@ -51,7 +58,7 @@ def main():
     (deployment,) = registration["deployments"]
     deployment_path = f"{deployment.flow_name}/{deployment.name}"
     assert deployment_path == "govbiz-ops-evidence-evaluation/answer-evaluation"
-    assert deployment.entrypoint == "pipelines.flows.support_program_evidence.flows.evaluate_saved_capture"
+    assert deployment.entrypoint == "pipelines.orchestration.flows.evaluate_saved_capture"
     assert registration["serve_options"] == {"limit": 1}
     assert not any(name.split(".", 1)[0] in {"app", "apps", "django"} for name in sys.modules)
     print(

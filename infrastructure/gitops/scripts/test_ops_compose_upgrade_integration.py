@@ -241,7 +241,7 @@ class UpgradeMySQLIntegrationTests(unittest.TestCase):
         self.run_app(SEED, writable=True)
 
     def prepare_synthetic_evidence(self):
-        source = runner.ROOT / "pipelines/evals/support_program_evidence/datasets"
+        source = runner.ROOT / "evaluation/answer-history"
         names = ("fixture.json", "runs/fixed-context-20260907-index-v1/capture.json")
         fixture = json.loads((source / names[0]).read_text(encoding="utf-8"))
         if fixture.get("dataType") != "synthetic":

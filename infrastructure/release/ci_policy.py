@@ -72,8 +72,8 @@ def affected_jobs(paths):
         selected[filename].update(jobs or WORKFLOW_JOBS[filename])
 
     for path in paths:
-        if (path in {"README.md", "AGENTS.md", "pipelines/README.md", "pipelines/evals/support_program_search/README.md"}
-                or path.startswith("pipelines/evals/support_program_evidence/datasets/") and path.endswith(".md")
+        if (path in {"README.md", "AGENTS.md", "llm-evaluation-pipelines/README.md", "evaluation/support-program-search/README.md"}
+                or path.startswith("evaluation/answer-history/") and path.endswith(".md")
                 or path.startswith(("docs/", "infrastructure/gitops/docs/", "backend/ai-service/docs/"))
                 and path.endswith((".md", ".png", ".jpg", ".svg"))
                 or re.fullmatch(r"(?:backend/[^/]+|frontend/[^/]+|infrastructure/[^/]+|evaluation/[^/]+)/README\.md", path)):
@@ -130,7 +130,7 @@ def affected_jobs(paths):
             add("llmops-ci.yml")
         elif path.startswith(("evaluation/support-program-search/", "pipelines/evals/support_program_search/")):
             add("ci.yml", "ai-service")
-        elif path.startswith(("infrastructure/llmops/", "evaluation/support-program-evidence/", "pipelines/")):
+        elif path.startswith(("infrastructure/llmops/", "evaluation/support-program-evidence/", "evaluation/answer-history/", "llm-evaluation-pipelines/", "pipelines/")):
             add("ci.yml", "ai-service")
             add("ops-ci.yml")
             add("llmops-ci.yml")

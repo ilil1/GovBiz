@@ -9,6 +9,8 @@ import pytest
 from support_program_evidence.evaluators import evaluate
 from integration import serve_flow
 
+FIXTURE = Path(__file__).resolve().parents[3] / "evaluation/answer-history/fixture.json"
+
 
 @pytest.mark.parametrize("url", [
     "https://127.0.0.1:6333", "http://example.com:6333", "http://127.0.0.1",
@@ -34,7 +36,7 @@ def test_requires_key_budget_and_new_output_dir(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("mode", ["success", "invalid-citation", "rate-limit"])
 def test_real_app_with_mock_http_enforces_budget_and_records_only_safe_data(tmp_path, monkeypatch, mode):
-    _, prepared, _ = evaluate.load_fixture(evaluate.HERE / "fixture.json")
+    _, prepared, _ = evaluate.load_fixture(FIXTURE)
     request = prepared[0][1]
     calls = []
     original_init = httpx2.AsyncClient.__init__
@@ -92,7 +94,7 @@ def test_real_app_with_mock_http_enforces_budget_and_records_only_safe_data(tmp_
 
 
 def test_unexpected_service_error_stops_the_run_and_preserves_http_500(tmp_path, monkeypatch):
-    _, prepared, _ = evaluate.load_fixture(evaluate.HERE / "fixture.json")
+    _, prepared, _ = evaluate.load_fixture(FIXTURE)
     original_init = httpx2.AsyncClient.__init__
 
     def forbidden(request):
@@ -143,7 +145,7 @@ def test_embedding_guard_is_wired_before_sdk_transmission(tmp_path, monkeypatch)
     monkeypatch.setattr(httpx2.AsyncClient, "__init__", init_with_mock_transport)
     monkeypatch.setenv("OPENAI_API_KEY", "offline-test-key")
     app = serve_flow.build_evaluation_app(tmp_path / "run", "http://127.0.0.1:1", 2, embedding_budget=guard)
-    _, prepared, _ = evaluate.load_fixture(evaluate.HERE / "fixture.json")
+    _, prepared, _ = evaluate.load_fixture(FIXTURE)
     with TestClient(app) as client:
         response = client.post("/internal/v1/support-program-evidence/answers", json=prepared[0][1].model_dump(by_alias=True))
         assert response.status_code == 503

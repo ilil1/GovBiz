@@ -178,7 +178,7 @@ test('locked Evidently standalone report renders under the real report sandbox',
   const directory = await mkdtemp(resolve(tmpdir(), 'govbiz-evidently-browser-'))
   try {
     const root = fileURLToPath(new URL('../../../', import.meta.url))
-    const python = resolve(root, 'pipelines/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+    const python = resolve(root, 'llm-evaluation-pipelines/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
     const reportPath = resolve(directory, 'report.html')
     const generated = spawnSync(python, ['-c', [
       'import sys', 'import pandas as pd', 'from evidently import Report', 'from evidently.metrics import RowCount',
@@ -202,7 +202,7 @@ test('legacy Evidently report lays out paired charts responsively in the report 
   let browser
   try {
     const root = fileURLToPath(new URL('../../../', import.meta.url))
-    const python = resolve(root, 'pipelines/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+    const python = resolve(root, 'llm-evaluation-pipelines/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
     const reportPath = resolve(directory, 'report.html')
     const generated = spawnSync(python, ['-c', [
       'import sys',

@@ -38,7 +38,7 @@ _runner_source = Path(
     os.environ.get(
         "OPS_TEST_BUDGET_CLIENT_PATH",
         settings.BASE_DIR.parent.parent
-        / "pipelines/evals/support_program_evidence/integrations/budget_client.py",
+        / "llm-evaluation-pipelines/engine/integrations/budget_client.py",
     )
 )
 if not _runner_source.is_absolute() or not _runner_source.is_file():
@@ -68,6 +68,12 @@ class UsageReceiptTests(SimpleTestCase):
         override = override_settings(LLMOPS_RESULTS_DIR=self.root, LLMOPS_ARTIFACT_URL="")
         override.enable()
         self.addCleanup(override.disable)
+        # These receipts come from the file-based runner. Keep the DB lookup
+        # out of this SimpleTestCase while exercising the actual file reader.
+        self.enterContext(patch.object(artifact_store, "read_db_artifact", return_value=None))
+        self.enterContext(
+            patch.object(artifact_store, "legacy_fallback_allowed", return_value=True)
+        )
         self.run_id = uuid4()
         self.folder = self.root / str(self.run_id) / "capture"
         self.folder.mkdir(parents=True)

@@ -1,0 +1,38 @@
+{
+  "title": "관리자 작성 사업 평가",
+  "description": "제공 근거의 지원 조건 확인",
+  "documents": [
+    {
+      "id": "sample",
+      "title": "예시 사업",
+      "source_url": "https://example.com/notice",
+      "chunks": [
+        "서울의 중소 제조기업을 지원합니다."
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "Q01",
+      "document_id": "sample",
+      "question": "지원 대상은 누구인가요?",
+      "expected_status": "ANSWERED",
+      "expected_citation_orders": [
+        0
+      ],
+      "reference_facts": [
+        "서울 중소 제조기업"
+      ],
+      "forbidden_claims": [
+        "전국 모든 기업"
+      ],
+      "answer": {
+        "text": "서울에 있는 중소 제조기업입니다.",
+        "status": "ANSWERED",
+        "citation_orders": [
+          0
+        ]
+      }
+    }
+  ]
+}

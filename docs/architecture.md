@@ -141,26 +141,25 @@ React 목록은 DB 결과와 마지막 확인 시각을 읽으며 상세 방문 
 `운영자 → React → /api/v1/ops 프록시 → Django 인증·평가 Service → Prefect API → 상시 평가 실행기 → Langfuse / Evidently`로 연결하며,
 평가는 HTTP 요청 밖에서 실행합니다. Django는 요청 UUID·기준/후보 캡처·실행 상태·요약·비교를 저장하고 상세 조회 때 Prefect 상태를 반영합니다.
 
-평가 실행 순서는 설치 가능한 `pipelines` 패키지에, 계산·보고서는 `govbiz-evaluation-engine`에
-둡니다. AI와 함께 사용하는 생성·검색 코드는 `packages/govbiz-ai-runtime`, Ops와 함께 사용하는
+`llm-evaluation-pipelines/`는 공고 답변 평가를 담당합니다. `serve.py`가 Prefect에 작업을 등록하고,
+`orchestration/`의 Flow가 `engine/`에 답변 생성과 채점·비교를 요청합니다.
+테스트용 예시 자료는 `tests/fixtures/`에서 관리합니다. 독립 실행하는 [검색 평가](../evaluation/support-program-search/README.md)는
+여러 공고의 검색 순위를 측정합니다.
+
+AI와 함께 사용하는 생성·검색 코드는 `packages/govbiz-ai-runtime`, Ops와 함께 사용하는
 불변 입력·실행 명세 검증은 `packages/govbiz-evaluation-contracts`가 소유합니다.
 실행기는 AI·Ops의 내부 모듈을 가져오거나 서비스 소스 디렉터리를 실행 경로에 추가하지 않습니다.
 AI HTTP 앱을 사용하는 통합 캡처 도구는 `backend/ai-service/integration`에 별도로 둡니다.
 
-실행기 이미지는 설치된 패키지와 승인 목록의 입력 JSON을 포함합니다. 저장소를 마운트하지 않아도
-저장 캡처 평가와 보고서 생성이 가능하며, 접수 명세는 실제 설치 코드·입력 바이트와 비교합니다.
-공통 패키지 의존성은 명시적으로 유지하고, 예산 승인·정산은 Ops HTTP API를 통해 처리합니다.
-DB 조회와 관리자 권한 판단은 Ops에 남습니다. 실행 방법은 [파이프라인 안내](../pipelines/README.md)를 따릅니다.
+관리자가 T1에서 자료를 등록하면 Ops는 초안과 게시 버전을 MySQL에 분리해 저장합니다.
+T3 수동 평가와 T6 정기 실행을 접수할 때 Ops가 선택한 버전의 공고 근거·문항·저장 답변을
+실행 설정과 함께 명세에 고정하고 Prefect에 Flow Run 생성을 요청합니다.
+실행기는 전달받은 명세와 설치된 코드, 입력 자료의 해시를 확인하고 메모리에서 평가를 준비합니다.
+예산 승인·정산과 결과 저장은 Ops HTTP API를 거칩니다. 실행기는 Ops DB에 직접 연결하지 않습니다.
 
-Ops와 실행기가 공유하는 캡처 목록으로 가상 6건 재현 또는 과거 두 실행의 공통 E01 비교를 선택합니다.
-원본 캡처를 먼저 검증한 뒤 지정된 같은 사례만 비교하고, 모델 호출 없이 지표 차이와 실행 정보를 React에 표시합니다.
-
-관리자 자료는 `React /ops/datasets → Django 관리자·CSRF 검증 → MySQL 초안·불변 게시 버전`으로
-등록합니다. 새 평가 접수는 해당 버전의 원문·질문·참조·수동 답변을 실행 명세에 고정하고,
-`Prefect → 스냅샷 검증·입력 파일 생성 → 기존 무료 평가 → ops-sync 결과 확인 → 사람 검토`로
-연결합니다. 실행기는 Django DB에 직접 연결하지 않습니다. 보관은 새 접수를 차단하고 기존 실행은
-보존하며, 수동 답변을 실제 모델 기록이나 검토 승인으로 표시하지 않습니다. 자료 등록은 유료 실행을
-활성화하지 않습니다. [자료 관리와 버전 규칙](../backend/ops-service/README.md#관리자-평가-자료-등록관리)을 참고하세요.
+[과거 평가 자료와 실행 기록](../evaluation/answer-history/)은 Ops에서 이력을 조회하거나 오프라인으로 재현할 때 사용합니다.
+실행기에는 이 자료를 넣지 않습니다. 실행 방법은 [파이프라인 안내](../llm-evaluation-pipelines/README.md)를,
+게시 버전과 보관 정책은 [자료 관리와 버전 규칙](../backend/ops-service/README.md#관리자-평가-자료-등록관리)을 참고하세요.
 
 새 응답 생성 모드는 `React 자료·예산 확인 → Django 관리자·CSRF·승인 조건 검증 → Prefect → 기존 평가 실행기 → Service → Agent → OpenAI`를 거칩니다.
 생성한 캡처를 위 비교 파이프라인에 전달하고 모델 호출 시도 수·토큰·지연·사례별 Langfuse 추적 링크를 표시합니다.
@@ -762,7 +761,7 @@ Web의 POST 검색은 `query`와 선택적인 `companyConditions`를 따로 보�
    이어 의미 검색 응답의 질의·ID·해시·중복·유한 점수·내림차순·개수를 검증합니다.
    의미 검색과 키워드의 1부터 시작하는 순위를 동일 가중치 RRF `1 / (1 + 순위)`로 합산하고,
    동점은 BM25 순위·제공처 포함 ID 오름차순으로 정렬해 중복 없는 최대 20개를 점수화에 전달합니다.
-   상위 순위의 차이를 반영합니다. [2026-10-15 후속 기록](../pipelines/evals/support_program_search/runs/semantic-focus-20261015-v1/README.md)은
+   상위 순위의 차이를 반영합니다. [2026-10-15 후속 기록](../evaluation/support-program-search/runs/semantic-focus-20261015-v1/README.md)은
    운영 적용을 보류한 지원 내용 중심 본문까지 포함한 실험이며 현재 본문을 유지하는 RRF 변경의 실측 성능은 아닙니다.
    어느 색인이든 실패하거나 잘못됐으면 오류를 반환합니다. 정상 키워드 일치가 없으면 의미 검색 순서를 유지합니다.
 5. AI Service는 전체 입력이 같은 검증된 랭킹 응답을 재사용하거나 모든 후보를 다시 평가합니다.
@@ -1010,7 +1009,7 @@ evaluation-capture profile (비웹 실행)
 `[A-Z][A-Z0-9_]{0,63}` 제공처 코드와 뒤의 원본 ID를 함께 사용합니다. 같은 Search Service가 만든
 후보·최종 결과를 기록하므로 평가 코드가 운영 검색 흐름을 별도로 재현하지 않습니다. 실제 AI Service를
 호출할 수 있으므로 기본 실행·CI에는 포함하지 않습니다. fixture 내보내기·라벨·캡처·평가 실행 규칙은
-[검색 평가 자료](../pipelines/evals/support_program_search/README.md)를 따릅니다.
+[검색 평가 자료](../evaluation/support-program-search/README.md)를 따릅니다.
 새 fixture/capture는 같은 준비된 제공처 범위를 사용합니다. 기존 고정 평가 스냅샷·원표·캡처는 당시의
 입력과 실행 결과로 보존하며, 이번 상태 필터를 소급 적용하거나 과거 지표를 다시 해석하지 않습니다.
 
@@ -1414,9 +1413,9 @@ Core의 Health는 프로세스 상태, AI Health는 AI Service의 정해진 Heal
 
 현재 제품은 공고 요약의 의미·키워드 결합 검색·구조화된 추천과, 기업마당·K-Startup 공식 상세 HTML의 공고별 근거 답변을 제공합니다.
 실제 검색 후보·최종 추천의 캡처, AI-only 참조 판정과 변경 전후 보고서는
-[공유 평가 자료](../pipelines/evals/support_program_search/runs/support-program-catalog-20260906-v1/README.md)에 있습니다.
+[공유 평가 자료](../evaluation/support-program-search/runs/support-program-catalog-20260906-v1/README.md)에 있습니다.
 평가 가능한 질문은 6개, 그중 양성 질문은 2개뿐이며 독립적인 사람 검토 품질 증거는 아닙니다.
-근거 답변은 [5단계 후속 검증](../pipelines/evals/support_program_evidence/datasets/runs/official-flow-20260907-v1/README.md)에서
+근거 답변은 [5단계 후속 검증](../evaluation/answer-history/runs/official-flow-20260907-v1/README.md)에서
 공식 HTML 2건·질문 6개의 실제 MySQL·Qdrant·모델 연결과 인용을 확인했습니다. 고정 HTML을 재생한
 소규모 AI-only 검토이며 공고당 청크 1개여서 일반적인 검색 품질 근거는 아닙니다.
 PDF·첨부·다른 제공처 확장은 후속 범위입니다.

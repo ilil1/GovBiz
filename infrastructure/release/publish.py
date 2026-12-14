@@ -27,7 +27,7 @@ SERVICE_PATHS = {
     "ops-service": (
         "backend/ops-service",
         "packages/govbiz-evaluation-contracts",
-        "pipelines/evals/support_program_evidence/datasets",
+        "evaluation/answer-history",
     ),
 }
 WEB = "web"
@@ -45,8 +45,8 @@ RUNNER_PATHS = (
     RUNNER_DOCKERFILE, RUNNER_IGNORE,
     "backend/ai-service/pyproject.toml",
     "packages/govbiz-ai-runtime", "packages/govbiz-evaluation-contracts",
-    "pipelines/pyproject.toml", "pipelines/uv.lock",
-    "pipelines/__init__.py", "pipelines/serve.py", "pipelines/flows/__init__.py", "pipelines/flows/support_program_evidence", "pipelines/evals",
+    "llm-evaluation-pipelines/pyproject.toml", "llm-evaluation-pipelines/uv.lock",
+    "llm-evaluation-pipelines/__init__.py", "llm-evaluation-pipelines/serve.py", "llm-evaluation-pipelines/orchestration", "llm-evaluation-pipelines/engine",
     "infrastructure/llmops/bundle_runner_inputs.py",
 )
 

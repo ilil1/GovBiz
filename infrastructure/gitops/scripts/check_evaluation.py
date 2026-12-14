@@ -90,8 +90,8 @@ def validate_bundle(values):
         raise ValueError("Runner and artifacts must share the same claim and node")
     if prefect["storage"]["existingClaim"] == runner["storage"]["existingClaim"]:
         raise ValueError("Prefect and evaluation results need separate claims")
-    if artifacts["evidenceImage"] != runner["image"]:
-        raise ValueError("Artifact fixtures must come from the exact runner image")
+    if "evidenceImage" in artifacts:
+        raise ValueError("The Ops image owns historical answers; remove evidenceImage")
     if len({value.get("allowLocalImages", False) for value in values.values()}) != 1:
         raise ValueError("Local image mode must be consistent across releases")
     if runner.get("replicas", 0) == 1 and any(

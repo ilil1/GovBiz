@@ -55,7 +55,7 @@ services:
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
     volumes:
       - ops-results:/results:ro
-      - ../../pipelines/evals/support_program_evidence/datasets:/evaluation-data:ro
+      - ../../evaluation/answer-history:/evaluation-data:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -72,7 +72,7 @@ services:
     command: ["python", "manage.py", "bootstrap_local_reviews", "--allow-schema-only"]
     volumes:
       - ops-results:/results
-      - ../../pipelines/evals/support_program_evidence/datasets:/evaluation-data:ro
+      - ../../evaluation/answer-history:/evaluation-data:ro
     depends_on:
       ops-mysql: {condition: service_healthy}
 

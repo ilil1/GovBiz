@@ -106,7 +106,6 @@ def bundle(images, node, observation_url):
             "existingClaim": "prefect" if name == "prefect" else "results",
             "node": node,
         }
-    values["ops-artifacts"]["evidenceImage"] = images["evaluation-runner"]
     values["evaluation-runner"]["runner"] = {
         "opsApiUrl": "http://ops-service.govbiz-msa.svc.cluster.local:8000",
         "langfuseUrl": observation_url,
@@ -281,7 +280,7 @@ def rollout(ek, component, evidence, *, seconds=240):
                 "Error",
                 "Completed",
             }
-            allowed = {component, "restored-prefect-database", "evaluation-evidence"}
+            allowed = {component, "restored-prefect-database"}
             for row in rows[:4]:
                 status = row.get("status", {})
                 pod = {

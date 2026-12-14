@@ -9,12 +9,15 @@ description = "Immutable evaluation contracts shared by GovBiz Ops and pipelines
 requires-python = ">=3.12,<3.13"
 dependencies = []
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
 where = ["src"]
 namespaces = false
 
 [tool.setuptools.package-data]
-govbiz_evaluation_contracts = ["*.json", "_inputs/**/*"]
+govbiz_evaluation_contracts = ["*.json", "_inputs/**/*.toml", "_inputs/**/*.lock"]
 
 [tool.uv]
 cache-keys = [

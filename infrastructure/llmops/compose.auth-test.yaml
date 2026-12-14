@@ -1,5 +1,11 @@
 # LLMOps CI에서만 쓰는 실제 Core 인증 fixture. 기존 개발 회원 DB와 볼륨을 공유하지 않는다.
 services:
+  # Only the isolated historical replay smoke requires archived inputs.
+  evaluation-runner:
+    environment:
+      LLMOPS_EVIDENCE_DIR: /test-history
+    volumes:
+      - ../../evaluation/answer-history:/test-history:ro
   auth-mysql:
     image: mysql:8.4
     environment:

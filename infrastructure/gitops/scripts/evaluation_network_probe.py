@@ -145,7 +145,6 @@ def chart_fixture(namespace, ops_namespace, observation_namespace, token, node, 
         for name in COMPONENTS
     }
     values["prefect"]["storage"]["existingClaim"] = "fixture-prefect"
-    values["ops-artifacts"]["evidenceImage"] = image
     values["evaluation-runner"]["runner"] = {
         "opsApiUrl": "http://ops-service.govbiz-msa.svc.cluster.local:8000",
         # Synthetic HTTP only; real Langfuse authentication/score persistence

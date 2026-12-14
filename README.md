@@ -814,7 +814,7 @@ flowchart LR
 의미검색과 BM25는 **제목 → 기관 → 지원대상 → 분야 → 지역 → 신청기간 → 지원내용**의 기존 본문과
 K-Startup 분류를 유지합니다. RRF 순위 계산 변경만으로 기존 벡터를 재생성하지 않으며,
 결합 후 AI 평가에 전달하는 후보는 최대 20건입니다.
-[본문·RRF 비교 실험](pipelines/evals/support_program_search/runs/semantic-focus-20261015-v1/README.md)의 지원 내용 중심 본문은
+[본문·RRF 비교 실험](evaluation/support-program-search/runs/semantic-focus-20261015-v1/README.md)의 지원 내용 중심 본문은
 평가용 비교안이며 운영 적용을 보류했습니다. 해당 수치는 새 본문까지 적용한 16문항의 AI 참조 판정 결과로,
 기존 벡터를 유지하는 이번 RRF 변경의 실측 성능이나 독립적인 품질 검증을 뜻하지 않습니다.
 
@@ -1324,7 +1324,7 @@ flowchart LR
 
 Core HTTP의 저장 실행 기록도 요청·원문·검색·인용을 대조한 뒤 재평가 목록에 등록할 수 있습니다.
 무료 AI 대역과 당시 실제 모델의 저장 응답을 구분하며, 이 등록·재평가로 새 모델을 호출하지 않습니다.
-[Core HTTP 기록 연결](pipelines/evals/support_program_evidence/datasets/README.md#core-http-기록을-ops-rag-평가에-연결)
+[Core HTTP 기록 연결](evaluation/answer-history/README.md#core-http-기록을-ops-rag-평가에-연결)
 
 ### 9.4 운영 화면에서 할 수 있는 일
 
@@ -1688,8 +1688,11 @@ SKN34-4th-1Team/
 │  ├─ ai-service/            내부 검색·AI·문서 도구
 │  └─ ops-service/           평가 운영 API·전용 DB
 ├─ packages/                 AI 실행 로직·평가 계약 공통 Python 패키지
-├─ evaluation/               평가 엔진·지표·자료·실험 기록
-├─ pipelines/                Prefect 평가 순서·작업·실행 진입점
+├─ evaluation/               독립 실행 평가와 과거 답변 기록(answer-history/)
+├─ llm-evaluation-pipelines/ Prefect 기반 공고 답변 평가
+│  ├─ engine/                답변 채점·AI 판정·지표 비교
+│  ├─ orchestration/         평가 순서 제어·결과 전달
+│  └─ tests/fixtures/        평가 테스트용 예시 자료
 ├─ infrastructure/
 │  ├─ llmops/                Langfuse·Prefect·실행기·복구 도구
 │  ├─ gitops/                Helm·kind·인프라 검증·기존 Argo 설정
@@ -1712,7 +1715,7 @@ SKN34-4th-1Team/
 | 웹·모바일 | [웹](frontend/web/README.md) · [모바일](frontend/mobile/README.md) · [공통 코드](docs/mobile-monorepo.md) · [앱 푸시](docs/mobile-report-push.md) |
 | 백엔드 | [Core](backend/core-service/README.md) · [Catalog](backend/catalog-service/README.md) · [AI](backend/ai-service/README.md) · [Ops](backend/ops-service/README.md) |
 | 신청 문서·중복 검토 | [문서 작성 구조·형식별 경계](docs/application-document-mcp-architecture.md) · [문서 도구 실행](docs/application-document-mcp-setup.md) · [중복 검토](docs/duplicate-support-review-design.md) |
-| LLMOps | [실행 환경](infrastructure/llmops/README.md) · [평가 자료·지표](pipelines/evals/support_program_evidence/datasets/README.md) · [검토 기록 재사용](docs/ops-local-review-copy.md) · [갱신·백업·복구](docs/ops-upgrade-runbook.md) |
+| LLMOps | [실행 환경](infrastructure/llmops/README.md) · [평가 자료·지표](evaluation/answer-history/README.md) · [검토 기록 재사용](docs/ops-local-review-copy.md) · [갱신·백업·복구](docs/ops-upgrade-runbook.md) |
 | Kubernetes·이미지 | [현재 지원 경로](infrastructure/gitops/README.md) · [개인 개발](docs/local-fork-development.md) · [이미지 발행](docs/msa-image-release.md) · [Windows 설치](docs/windows-kubernetes-setup.md) |
 
 각 검증 문서의 날짜·대상 커밋·환경을 함께 확인하세요. 과거 모델의 평가 결과나 배포 성공 기록을

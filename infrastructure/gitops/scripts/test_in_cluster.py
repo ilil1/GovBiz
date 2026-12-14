@@ -170,7 +170,6 @@ class InClusterConnectionsTests(unittest.TestCase):
                   "storage": {"existingClaim": "restored-results", "node": "fixture-node"}}
                   for name in ("prefect", "evaluation-runner", "ops-artifacts")}
         values["prefect"]["storage"]["existingClaim"] = "restored-prefect"
-        values["ops-artifacts"]["evidenceImage"] = values["evaluation-runner"]["image"]
         values["evaluation-runner"].update(yaml.safe_load(
             (PROFILE / "evaluation-runner.yaml").read_text()))
         resources = render_bundle(values, helm=HELM)

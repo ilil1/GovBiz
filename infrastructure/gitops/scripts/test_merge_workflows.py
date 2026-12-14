@@ -236,7 +236,7 @@ class WorkflowPolicyTests(unittest.TestCase):
             self.assertTrue(steps[0]["uses"].startswith("actions/checkout@"))
             installs = [step for step in steps if step.get("run", "").startswith("uv sync ")]
             self.assertEqual(len(installs), 1, identity)
-            self.assertEqual(installs[0].get("working-directory"), "pipelines")
+            self.assertEqual(installs[0].get("working-directory"), "llm-evaluation-pipelines")
             arguments = shlex.split(installs[0]["run"])
             self.assertIn("--locked", arguments)
             options = set(zip(arguments, arguments[1:]))

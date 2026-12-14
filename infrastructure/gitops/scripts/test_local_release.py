@@ -70,9 +70,10 @@ class LocalReleaseTests(unittest.TestCase):
                     files[item.relative_to(release.ROOT).as_posix()] = item.read_bytes()
         for name in release.SERVICES:
             files[f"backend/{name}/source.txt"] = name.encode()
+        files["evaluation/answer-history/fixture.json"] = b"{}"
         tree_paths = {
             "packages/govbiz-ai-runtime", "packages/govbiz-evaluation-contracts",
-            "pipelines/flows/__init__.py", "pipelines/flows/support_program_evidence", "pipelines/evals",
+            "llm-evaluation-pipelines/orchestration", "llm-evaluation-pipelines/engine",
             "frontend/web",
             "frontend/packages/shared",
         }

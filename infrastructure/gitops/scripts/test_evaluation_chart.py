@@ -2,8 +2,6 @@
 
 import io
 import json
-import os
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -12,7 +10,6 @@ import unittest
 from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
-from uuid import uuid4
 
 import check_evaluation as check
 import yaml
@@ -35,7 +32,6 @@ def bundle():
         "opsApiUrl": "http://ops-service.govbiz-msa.svc.cluster.local:8000",
         "langfuseUrl": "http://langfuse-web.govbiz-observability.svc.cluster.local:3000",
     }
-    values["ops-artifacts"]["evidenceImage"] = values["evaluation-runner"]["image"]
     return values
 
 
@@ -225,7 +221,7 @@ class EvaluationChartTests(unittest.TestCase):
                     self.render_one("evaluation-runner", values).returncode, 0
                 )
 
-    def test_shared_results_have_one_writer_and_matching_immutable_fixtures(self):
+    def test_shared_results_have_one_writer_and_no_runner_dependency_for_archives(self):
         pods = {
             name: workload(rows)["spec"]["template"]["spec"]
             for name, rows in self.resources.items()
@@ -246,74 +242,17 @@ class EvaluationChartTests(unittest.TestCase):
             pods["evaluation-runner"]["nodeSelector"],
             pods["ops-artifacts"]["nodeSelector"],
         )
-        self.assertEqual(
-            pods["ops-artifacts"]["initContainers"][0]["image"],
-            pods["evaluation-runner"]["containers"][0]["image"],
-        )
-        self.assertNotIn(
-            "data",
-            [
-                row["name"]
-                for row in pods["ops-artifacts"]["initContainers"][0]["volumeMounts"]
-            ],
-        )
+        self.assertFalse(pods["ops-artifacts"].get("initContainers"))
 
-    @unittest.skipUnless(os.name == "posix", "POSIX volume ownership regression")
-    def test_evidence_init_can_copy_into_writable_mount_owned_by_another_user(self):
-        # Kubernetes mounts an emptyDir owned by root with fsGroup write access.
-        # An unprivileged process may create files but cannot copystat that root.
-        # /tmp provides the same ownership restriction without root/chown access.
-        target = Path(tempfile.gettempdir())
-        before = target.stat()
-        if before.st_uid == os.getuid():
-            self.skipTest(
-                "Use an unprivileged test user with a root-owned temporary directory"
-            )
-        name = "govbiz-evidence-copy-" + uuid4().hex
-        outputs = [target / name, target / (name + ".json")]
-        self.assertTrue(all(not path.exists() for path in outputs))
-        container = workload(self.resources["ops-artifacts"])["spec"]["template"][
-            "spec"
-        ]["initContainers"][0]
-        try:
-            with tempfile.TemporaryDirectory(
-                prefix="govbiz-evidence-source-"
-            ) as directory:
-                source = Path(directory)
-                (source / name).mkdir()
-                content = "한글 평가 자료\n".encode()
-                (source / name / "fixture.txt").write_bytes(content)
-                (source / (name + ".json")).write_text(
-                    '{"fixture":true}', encoding="utf-8"
-                )
-                program = (
-                    container["command"][-1]
-                    .replace(
-                        "from govbiz_evaluation_contracts.resources import evidence_root",
-                        "def evidence_root(): return Path(" + repr(str(source)) + ")"
-                    )
-                    .replace("'/evidence'", repr(str(target)))
-                )
-                for _ in range(2):  # An init retry must safely reuse its own copies.
-                    result = subprocess.run(
-                        [sys.executable, "-B", "-c", program],
-                        capture_output=True,
-                        timeout=15,
-                        check=False,
-                    )
-                    self.assertEqual(result.returncode, 0, result.stderr.decode())
-                    self.assertEqual((outputs[0] / "fixture.txt").read_bytes(), content)
-                    self.assertEqual(outputs[1].read_text(), '{"fixture":true}')
-                self.assertEqual((source / name / "fixture.txt").read_bytes(), content)
-            after = target.stat()
-            self.assertEqual(
-                (after.st_uid, after.st_gid, after.st_mode),
-                (before.st_uid, before.st_gid, before.st_mode),
-            )
-        finally:
-            if outputs[0].exists():
-                shutil.rmtree(outputs[0])
-            outputs[1].unlink(missing_ok=True)
+    def test_ops_image_serves_its_archive_without_runner_copy_or_volume_overlay(self):
+        values = bundle()
+        pod = workload(check.render_bundle(values)["ops-artifacts"])["spec"]["template"]["spec"]
+        (artifacts,) = pod["containers"]
+        self.assertEqual(artifacts["image"], values["ops-artifacts"]["image"])
+        self.assertTrue(artifacts["securityContext"]["readOnlyRootFilesystem"])
+        self.assertIn({"name": "LLMOPS_EVIDENCE_DIR", "value": "/evaluation-data"}, artifacts["env"])
+        self.assertNotIn("/evaluation-data", {item["mountPath"] for item in artifacts["volumeMounts"]})
+        self.assertNotIn("evidence", {item["name"] for item in pod["volumes"]})
 
     def test_runner_is_free_only_and_secrets_do_not_enter_prefect_or_artifacts(self):
         envs = {
@@ -508,7 +447,6 @@ class EvaluationChartTests(unittest.TestCase):
             value["allowLocalImages"] = True
             if name != "prefect":
                 value["image"] = "govbiz/" + name + ":rehearsal"
-        values["ops-artifacts"]["evidenceImage"] = values["evaluation-runner"]["image"]
         for rows in check.render_bundle(values).values():
             pod = workload(rows)["spec"]["template"]["spec"]
             self.assertTrue(
@@ -524,9 +462,6 @@ class EvaluationChartTests(unittest.TestCase):
             for name, value in values.items():
                 value["allowLocalImages"] = True
                 value["image"] = "govbiz/" + name + ":rehearsal"
-            values["ops-artifacts"]["evidenceImage"] = values["evaluation-runner"][
-                "image"
-            ]
             values["prefect"]["image"] = image
             with (
                 self.subTest(image=image),

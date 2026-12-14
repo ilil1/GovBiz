@@ -280,7 +280,7 @@ Compose 실행기를 함께 확인한다. [진단 범위와 실행 명령](ops-r
 | 릴리스 | 배포 리소스 | 저장소 | 역할 |
 | --- | --- | --- | --- |
 | `prefect` | Deployment·ClusterIP Service·NetworkPolicy | 별도 복원한 Prefect PVC | 기존 SQLite 이력과 수동 평가 API |
-| `evaluation-runner` | Deployment·NetworkPolicy | 복원한 결과 PVC, 읽기/쓰기 | 기존 `pipelines/serve.py`의 단일 실행기 |
+| `evaluation-runner` | Deployment·NetworkPolicy | 복원한 결과 PVC, 읽기/쓰기 | 기존 `llm-evaluation-pipelines/serve.py`의 단일 실행기 |
 | `ops-artifacts` | Deployment·ClusterIP Service·NetworkPolicy | 같은 결과 PVC, 읽기 전용 | 기존 인증된 결과·평가 자료 HTTP 조회 |
 
 Chart는 PVC·PV·Secret·namespace·migration Job을 생성하거나 삭제하지 않는다. 기존 Compose named
@@ -312,12 +312,10 @@ Prefect용과 실행기용 writable 임시 경로는 용량을 제한한 emptyDi
 
 ## 이미지·연결·비밀
 
-실제 후보의 이미지는 `image@sha256:...`로 고정한다. Ops 이미지에는 평가 fixture가 포함되어
-있지 않으므로 결과 서버의 init container가 **동일한 runner 이미지**에서 자료를 emptyDir로 복사한다.
-결과 서버는 복사된 자료를 읽기 전용으로 사용하며 호스트 checkout을 mount하지 않는다.
-복사 init container는 마운트 루트의 소유권·권한을 보존하고 그 안의 파일·디렉터리만 복사한다.
-`copytree`로 마운트 자체의 메타데이터를 바꾸면 UID 10001에서 `Operation not permitted`로
-실패하므로 이 경로와 재시도를 비루트 프로세스로 검증한다.
+실제 후보의 이미지는 `image@sha256:...`로 고정한다. 결과 서버는 Ops 이미지에 포함된
+`/evaluation-data`에서 과거 답변 기록을 읽는다. 별도의 자료 복사 컨테이너나 호스트 마운트가 필요 없다.
+실행기는 Prefect를 통해 Ops가 고정한 자료 버전을 전달받는다. 기존에 지정한 `evidenceImage`는
+새 차트에서 제거한다.
 Ops·runner의 실행 명세 일치와 각 이미지의 CI·발행 증거는 실제 전환 전에 별도로 검증해야 한다.
 digest 문법 검사만으로 이미지를 신뢰하지 않는다. 실행기는 별도 `evaluation-images.yml`에서 발행하고,
 아래의 계획 도구가 기존 네 서비스 발행과 같은 SHA인지 확인한다. 실제 원격 발행 성공은 별도 확인한다.
@@ -389,10 +387,10 @@ cd infrastructure/gitops/scripts
 python3 -B -m unittest test_evaluation_chart
 ```
 
-검사기는 세 릴리스의 결과 PVC·노드·자료 이미지 일치, Prefect 저장소 분리, 실행기만 단독 활성화하는
+검사기는 세 릴리스의 결과 PVC·노드 일치, Prefect 저장소 분리, 실행기만 단독 활성화하는
 오류를 검사한 뒤 고정 Helm/Kubernetes 버전으로 렌더링한다. 성공은 `RENDERED_NOT_APPLIED`이며
 PVC 존재·복원 성공·실행기 생존·DNS·이미지 실행 명세·클러스터 자원 여유를 증명하지 않는다.
-`allowLocalImages: true`에서는 실행기·결과 서버와 자료 복사 이미지에 별도 격리 CI 클러스터에
+`allowLocalImages: true`에서는 실행기와 결과 서버에 별도 격리 CI 클러스터에
 미리 적재한 `govbiz/name:tag`를 사용한다. Prefect는 복원 helper가 사용한 원본 `image@sha256`
 참조를 유지하며 로컬 별칭을 허용하지 않는다. 모든 컨테이너의 pull policy는 `Never`다.
 실제 공개 이미지 검증의 대체 경로가 아니다.
@@ -433,7 +431,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_release.py \
 - v3의 13개 입력 Git 객체, publisher tree, input key, 실행 명세의 원본 바이트 SHA-256을 실제 커밋과
   대조한다. Ops와 runner는 같은 소스 SHA여야 하며 public receipt만 허용한다.
 - Chart·기본 values는 검증한 커밋에서 임시 디렉터리로 읽는다. 로컬 작업 파일이나 임의 이미지 입력을
-  사용하지 않는다. Prefect는 해당 소스의 고정 digest를 유지하고 결과 서버의 자료 이미지는 runner와 같다.
+  사용하지 않는다. Prefect는 해당 소스의 고정 digest를 유지하고 결과 서버는 해당 버전의 Ops 이미지를 사용한다.
 - `govbiz-evaluation` AppProject는 해당 포크와 namespace, Deployment·Service·NetworkPolicy만 허용한다.
   PV·PVC·Secret·namespace·Job을 소유하지 않는다. 세 Application은 전체 SHA·digest로 고정하며,
   자동 sync·prune·selfHeal은 false, retry는 0이다. 자동 namespace 생성과 삭제 finalizer도 넣지 않는다.
@@ -1265,7 +1263,7 @@ LLMOps CI의 기존 격리 통합 검증에 `--evaluation-runtime` 단계를 연
    검증한다. 앞의 최소 합성 SQLite 대신 실제 평가에 사용했던 Prefect 스키마를 그대로 사용한다.
 3. `environments/evaluation`의 배포용 values를 읽고 검증 전용 이미지·PVC·노드·연결 주소와 replica만
    바꾸어 렌더링한다. 실행기의 2Gi, 결과 서버의 256Mi 등 구성요소별 CPU·메모리 요청/한도를 유지한다.
-   결과 서버의 자료 복사 init container도 같은 제한을 사용한다. 공통 Chart 기본값만으로 검증하지 않는다.
+   결과 서버는 읽기 전용 파일 시스템에서 Ops 이미지의 과거 자료를 읽는다.
    복원 namespace의 `deny-all`을 제거하지 않고 Chart ingress·egress 허용만 추가한다.
    실행기·결과 서버만 로컬 태그로 kind에 적재한다. Prefect는 원본 Compose 이미지 ID와 고정 digest의
    이미지 ID가 같은지 검사하고, 복원 helper가 확보한 원본 참조를 그대로 사용한다.

@@ -25,8 +25,8 @@ from govbiz_ai_runtime.support_program_evidence.errors import SupportProgramEvid
 from govbiz_ai_runtime.tracing import LLMTracing
 from tests.langchain_stub import ResponsesChatStub, response_message
 from tests.support_program_evidence.test_agent import answer_request, valid_selection
-from pipelines.flows.support_program_evidence.capture import evaluate_capture
-from pipelines.flows.support_program_evidence.clients import wait_for_scores
+from pipelines.orchestration.capture import evaluate_capture
+from pipelines.orchestration.clients import wait_for_scores
 from support_program_evidence.reports.reporting import load_results, score_payloads, write_json
 from assistant_trace_smoke import assistant_trace_examples, verify_assistant_observations
 from evidence_trace_smoke import evidence_trace_examples, verify_evidence_observations
@@ -190,8 +190,8 @@ def main():
     wait_ready(os.environ["PREFECT_API_URL"], "/health")
     traces = asyncio.run(search_trace_examples(settings))
     verify_traces(settings, traces)
-    fixture = str(ROOT / "pipelines/evals/support_program_evidence/datasets/target-coverage-fixture.json")
-    capture = str(ROOT / "pipelines/evals/support_program_evidence/datasets/runs/target-coverage-20260907-v1/capture.json")
+    fixture = str(ROOT / "evaluation/answer-history/target-coverage-fixture.json")
+    capture = str(ROOT / "evaluation/answer-history/runs/target-coverage-20260907-v1/capture.json")
     first = evaluate_capture(fixture, capture, capture, str(output / "first"))
     second = evaluate_capture(fixture, capture, capture, str(output / "replay"))
     for name, run in [("first", first), ("replay", second)]:

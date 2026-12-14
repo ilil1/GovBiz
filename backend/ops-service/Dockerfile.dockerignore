@@ -12,11 +12,9 @@
 !packages/
 !packages/govbiz-evaluation-contracts/
 !packages/govbiz-evaluation-contracts/**
-!pipelines/
-!pipelines/evals/
-!pipelines/evals/support_program_evidence/
-!pipelines/evals/support_program_evidence/datasets/
-!pipelines/evals/support_program_evidence/datasets/**
+!evaluation/
+!evaluation/answer-history/
+!evaluation/answer-history/**
 
 **/.git
 **/.venv

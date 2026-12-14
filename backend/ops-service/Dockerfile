@@ -28,7 +28,7 @@ COPY --from=builder /app/.venv /app/.venv
 COPY --chown=govbiz:govbiz backend/ops-service/manage.py ./
 COPY --chown=govbiz:govbiz backend/ops-service/config ./config
 COPY --chown=govbiz:govbiz backend/ops-service/apps ./apps
-COPY --chown=govbiz:govbiz pipelines/evals/support_program_evidence/datasets /evaluation-data
+COPY --chown=govbiz:govbiz evaluation/answer-history /evaluation-data
 USER 10001:10001
 EXPOSE 8000
 # 개발 Compose만 runserver로 재정의합니다. DB migration은 별도 배포 작업입니다.

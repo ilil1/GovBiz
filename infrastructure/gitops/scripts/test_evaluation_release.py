@@ -24,11 +24,12 @@ class EvaluationReleaseTests(SourceFixture):
     def setUpClass(cls):
         super().setUpClass()
         files = dict(cls.source)
+        files["evaluation/answer-history/fixture.json"] = b"{}"
         for path in release.RUNNER_PATHS:
             if path in (
                 "packages/govbiz-ai-runtime",
                 "packages/govbiz-evaluation-contracts",
-                "pipelines/flows/__init__.py", "pipelines/flows/support_program_evidence", "pipelines/evals",
+                "llm-evaluation-pipelines/orchestration", "llm-evaluation-pipelines/engine",
             ):
                 files[path + "/fixture.txt"] = b"runner tree\n"
             else:
@@ -65,8 +66,7 @@ class EvaluationReleaseTests(SourceFixture):
             for path in (
                 "infrastructure/release",
                 *("backend/" + s for s in source.SERVICES),
-                "packages/govbiz-ai-runtime",
-                "packages/govbiz-evaluation-contracts",
+                *(path for paths in source.SERVICE_PATHS.values() for path in paths[1:]),
             )
         ]
 

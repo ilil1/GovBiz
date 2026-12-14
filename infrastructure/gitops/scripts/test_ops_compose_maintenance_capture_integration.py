@@ -64,7 +64,7 @@ class MaintenanceComposeCaptureTests(integration.MaintenanceRealMySQLTests):
         )
         self.addCleanup(self.evidence_temp.cleanup)
         self.evidence_root = (
-            Path(self.evidence_temp.name) / "pipelines/evals/support_program_evidence/datasets"
+            Path(self.evidence_temp.name) / "evaluation/answer-history"
         )
         self.evidence_root.mkdir(parents=True)
         if os.environ.get("WSL_DISTRO_NAME"):
@@ -74,7 +74,7 @@ class MaintenanceComposeCaptureTests(integration.MaintenanceRealMySQLTests):
         else:
             self.docker_project_root = self.evidence_temp.name
         self.docker_evidence = (
-            self.docker_project_root + "/pipelines/evals/support_program_evidence/datasets"
+            self.docker_project_root + "/evaluation/answer-history"
         )
         self.addCleanup(self.remove_volumes)
         self.addCleanup(self.remove_containers)

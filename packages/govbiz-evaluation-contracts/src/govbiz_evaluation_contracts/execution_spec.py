@@ -57,7 +57,6 @@ PIPELINE_FILES = (
     AI + "app/support_program_evidence/__init__.py",
     PIPELINES + "__init__.py",
     PIPELINES + "serve.py",
-    PIPELINES + "flows/__init__.py",
     PIPELINES + "evaluation/__init__.py",
     PIPELINES + "evaluation/flows.py",
     PIPELINES + "evaluation/capture.py",
@@ -181,20 +180,17 @@ def build_release(root=None):
     evaluation = fingerprint(EVALUATION_FILES)
     evaluation["version"] = evaluation["sha256"]
     evaluation["scope"] = EVALUATION_SCOPE
-    datasets = {}
+    # Retain identifiers and digests for past runs. The Ops archive is checked
+    # separately and is never opened to construct a runner's execution profile.
     catalog = json.loads(source_path(OPS + "capture_catalog.json", root).read_text())
-    for item in catalog:
-        fixture_hash = file_digest(source_path(EVIDENCE + item["fixture"], root))
-        if fixture_hash != item["fixture_sha256"]:
-            raise ValueError("Catalog fixture differs")
-        datasets[item["id"]] = {
-            "fixture_sha256": fixture_hash,
+    datasets = {
+        item["id"]: {
+            "fixture_sha256": item["fixture_sha256"],
             "case_ids": item["case_ids"],
-            "captures": {
-                capture["id"]: file_digest(source_path(EVIDENCE + capture["path"], root))
-                for capture in item["captures"]
-            },
+            "captures": {cap["id"]: cap["sha256"] for cap in item["captures"]},
         }
+        for item in catalog
+    }
     return {
         "schema_version": 1,
         "default_prompt": {"text": prompt_text, "sha256": prompt_sha256},

@@ -1,4 +1,4 @@
-"""The wheel receives only approved catalog bytes, never adjacent raw evidence."""
+"""Check archived evidence separately from the metadata-only runner bundle."""
 
 import hashlib
 import importlib.util
@@ -53,31 +53,28 @@ class RunnerInputBundleTests(unittest.TestCase):
         (self.owner / "capture_catalog.json").write_text(json.dumps(self.catalog))
         (self.owner / "execution_release.json").write_text(json.dumps(self.release))
 
-    def test_only_registered_bytes_and_dependency_records_are_included(self):
-        self.assertEqual(bundle.bundle(self.root), 2)
+    def test_only_dependency_metadata_is_included(self):
+        self.assertEqual(bundle.verify_history(self.root), 2)
+        self.assertEqual(bundle.bundle(self.root), len(bundle.METADATA))
         installed = self.owner / "_inputs"
-        self.assertEqual((installed / bundle.EVIDENCE_IDENTIFIER / "capture.json").read_bytes(), self.capture)
-        self.assertFalse((installed / bundle.EVIDENCE_IDENTIFIER / "raw-private.json").exists())
         self.assertEqual(
             (installed / "evaluation/pyproject.toml").read_text(),
-            (self.root / "pipelines/evals/pyproject.toml").read_text(),
+            (self.root / "llm-evaluation-pipelines/engine/pyproject.toml").read_text(),
         )
-        self.assertEqual(len(list(installed.rglob("*.*"))), len(bundle.METADATA) + 2)
+        self.assertEqual({p.relative_to(installed).as_posix() for p in installed.rglob("*") if p.is_file()},
+                         set(bundle.METADATA))
 
-    def test_tampered_capture_is_rejected_before_replacing_an_existing_bundle(self):
-        bundle.bundle(self.root)
+    def test_archive_drift_is_detected_without_affecting_the_runner(self):
         (self.root / bundle.EVIDENCE / "capture.json").write_text("changed")
         with self.assertRaisesRegex(ValueError, "differs from approved"):
-            bundle.bundle(self.root)
-        self.assertEqual(
-            (self.owner / "_inputs" / bundle.EVIDENCE_IDENTIFIER / "capture.json").read_bytes(), self.capture
-        )
+            bundle.verify_history(self.root)
+        self.assertEqual(bundle.bundle(self.root), len(bundle.METADATA))
 
     def test_catalog_cannot_select_outside_evidence(self):
         self.catalog[0]["fixture"] = "../../outside.json"
         self.save()
         with self.assertRaisesRegex(ValueError, "Invalid registered"):
-            bundle.bundle(self.root)
+            bundle.verify_history(self.root)
 
     def test_symlink_cannot_select_outside_evidence(self):
         path = self.root / bundle.EVIDENCE / "fixture.json"
@@ -86,19 +83,18 @@ class RunnerInputBundleTests(unittest.TestCase):
         outside.write_bytes(self.fixture)
         path.symlink_to(outside)
         with self.assertRaisesRegex(ValueError, "escapes evidence"):
-            bundle.bundle(self.root)
+            bundle.verify_history(self.root)
 
-    def test_later_catalog_registration_is_bundled_without_a_hardcoded_list(self):
+    def test_later_catalog_registration_is_verified_but_not_bundled(self):
         raw = b'{"new":true}'
         evidence = self.root / bundle.EVIDENCE
         (evidence / "new-capture.json").write_bytes(raw)
         self.catalog[0]["captures"].append({"id": "new", "path": "new-capture.json"})
         self.release["datasets"]["fixed"]["captures"]["new"] = hashlib.sha256(raw).hexdigest()
         self.save()
-        self.assertEqual(bundle.bundle(self.root), 3)
-        self.assertEqual(
-            (self.owner / "_inputs" / bundle.EVIDENCE_IDENTIFIER / "new-capture.json").read_bytes(), raw
-        )
+        self.assertEqual(bundle.verify_history(self.root), 3)
+        bundle.bundle(self.root)
+        self.assertFalse(list((self.owner / "_inputs").rglob("*.json")))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,131 @@
+# Prefect 기반 LLM 평가 파이프라인
+
+GovBiz는 공고에 대한 답변을 평가할 때 같은 실행기로 저장 답변을 다시 채점하거나 새 답변을 생성해 비교한다.
+`serve.py`가 Prefect에 평가 작업을 등록하고, 요청을 받은 실행기가 `orchestration/`에서 실행 순서를 제어한다.
+평가 로직은 `engine/`에서 관리하며 Prefect 없이도 저장 답변을 채점할 수 있다.
+
+```text
+llm-evaluation-pipelines/
+├── pyproject.toml, uv.lock        # 실행기 의존성과 잠금 파일
+├── serve.py                       # Prefect 등록과 실행 대기
+├── engine/                        # govbiz-evaluation-engine
+│   ├── pyproject.toml, setup.py   # 평가 엔진 설치 및 패키징
+│   ├── evaluators/                # 답변 생성 요청, 상태·인용 채점, RAG 지표 계산
+│   ├── reports/                   # 기준·후보 지표 비교 및 보고서 생성
+│   ├── integrations/              # DeepEval 판정, 예산 및 결과 저장 연동
+│   ├── preparation/               # 평가 입력 준비와 검증
+│   └── tests/
+├── orchestration/                 # govbiz-orchestration의 Prefect 실행 코드
+│   ├── flows.py                   # Ops 요청 처리, 실행 방식 선택, 복구
+│   ├── capture.py                 # 기준·후보 평가와 비교 순서
+│   ├── tasks.py                   # 평가 엔진 호출과 작업별 재시도
+│   ├── clients.py                 # Langfuse 점수 등록
+│   ├── memory_results.py          # 실행 기록 보관과 Ops 전송 준비
+│   └── tests/
+└── tests/                         # 설치 패키지, 실행 진입점, 리소스 경로 검증
+    └── fixtures/                  # 관리자 등록 자료 예시와 합성 테스트 입력
+```
+
+## 패키지와 평가 자료
+
+`govbiz-orchestration` 패키지는 `pipelines.serve`와 `pipelines.orchestration`을 설치한다.
+`govbiz-evaluation-engine`은 기존 `support_program_evidence` 모듈 이름을 유지한다.
+실행 흐름이 평가 엔진을 호출하며, 엔진은 Prefect나 `pipelines`를 가져오지 않는다.
+
+실행기와 AI 서비스는 `packages/govbiz-ai-runtime/`의 답변 생성 코드를 공유한다.
+Ops와 실행기는 `packages/govbiz-evaluation-contracts/`의 자료 카탈로그와 실행 명세를 공유한다.
+실행기는 서비스 내부 모듈을 직접 가져오지 않고 Ops HTTP API로 예산을 승인·정산하고 결과를 전송한다.
+
+여러 공고의 검색 순위를 평가하는 [검색 평가 도구](../evaluation/support-program-search/README.md)는
+별도 프로세스로 실행한다. 공고 수집과 일일 보고서는 구현되거나 Prefect에 등록된 작업이 없다.
+
+T3 수동 평가와 T6 정기 실행은 T1에서 게시한 자료 버전을 사용한다. Ops는 DB에서 해당 버전을
+읽고 질문·공고 근거·저장 답변을 실행 설정과 함께 실행 명세에 고정한다. Prefect의 Flow Run
+매개변수로 받은 명세를 `orchestration/flows.py`가 검증하고, 평가 엔진이 사용할 입력을
+메모리에 준비한다. 별도로 지정한 기준 답변과 복구 자료는 Ops에서 가져온다.
+
+실행기 이미지에 평가 원문이나 저장 답변을 포함하지 않는다. `bundle_runner_inputs.py`는 코드 검증에
+필요한 의존성 명세와 잠금 파일만 묶는다. `tests/fixtures/`는 테스트에서만 사용한다.
+[과거 답변과 실행 기록](../evaluation/answer-history/)은 Ops의 이력 조회와 오프라인 재현용이다.
+과거 기록의 식별자와 해시는 보존하고 원본 검증은 CI에서 별도로 수행한다.
+과거 접수 상태를 재현하는 격리 테스트에서만 실행기에 해당 기록을 읽기 전용으로 연결한다.
+
+실제 AI HTTP 앱을 띄우는 캡처 도구는 `backend/ai-service/integration/serve_flow.py`에
+있으며 실행기 패키지에는 포함하지 않는다.
+
+## 설치와 실행
+
+개발 환경에서는 저장소 루트에서 의존성을 설치한다. 실행 명세에 쓰는 의존성 파일은
+[LLMOps 운영 안내](../infrastructure/llmops/README.md)의 빌드 절차로 준비한다.
+
+```bash
+python3 infrastructure/llmops/bundle_runner_inputs.py
+uv sync --project llm-evaluation-pipelines --locked --no-editable --extra dev
+uv run --project llm-evaluation-pipelines --locked --no-editable govbiz-orchestration
+```
+
+가상환경을 활성화하면 어느 디렉터리에서든 `govbiz-orchestration`으로 실행기를 시작할 수 있다.
+Docker와 Kubernetes는 `python -m pipelines.serve`로 같은 함수를 실행한다. 새 평가의 입력·답변·판정·사용량은 실행 중
+메모리에서 처리하며 결과는 Ops DB에 저장한다. 새 실행기는 요청별 기록 권한을 확보한 뒤
+조건부 쓰기로 기록을 저장한다. 실행기가 파일을 다시 내려받는 대신 Ops가 마지막에 전달받은
+해시 목록을 DB의 전체 실행 기록과 일괄 대조한다. DB 저장이나 검증에 실패하면 평가를 실패로 처리하고
+확인되지 않은 사용량을 0으로 정산하지 않는다. DB 저장 전에 실행기가 종료되면 해당 메모리
+데이터는 사라지며, DB에 저장된 완료 답변만 기존 복구 절차로 다시 사용할 수 있다.
+
+이전 버전에서 남긴 `.journal`은 새 평가에 사용하지 않는다. 기존 저널 자동 동기화는 남은
+과거 기록의 복구를 위해 유지하며, 미확인 파일이나 `.partial`이 있으면 보존한다. 이 기록과
+관련 백업에는 공고·질문·답변이 있을 수 있으므로 본문을 로그나 공유 채널에 출력하지 않는다.
+공용 잠금 위치는 `LLMOPS_WORK_DIR`, Prefect 자체 저장 위치는 `PREFECT_HOME`으로 설정한다.
+
+`serve.py`는 `govbiz-ops-evidence-evaluation` Flow를 `answer-evaluation`이라는 이름으로
+Prefect에 등록한다. Ops는 `govbiz-ops-evidence-evaluation/answer-evaluation`으로 이 Deployment를
+찾는다. 실행기는 한 번에 한 건씩(`limit=1`) 처리하며 등록만으로 유료 평가를 시작하지 않는다.
+
+같은 Deployment에서 `execution_mode`로 저장 답변 확인(`replay`), 새 답변 생성·평가(`live`),
+저장 답변의 AI 판정 이어가기(`judge`), 결과 복구·재평가(`recovery`)를 구분한다.
+기존 환경은 [Prefect 평가 등록명 전환](../docs/ops-upgrade-runbook.md#prefect-평가-등록명-전환)을 참고한다.
+
+새 답변 평가는 DeepEval 4.3.7로 공고 내용에 대한 답변의 근거 충실도와 질문에 대한
+답변의 관련성을 항상 판정한다. 관련성 점수는 사실성이나 질문에 필요한 내용의 완전한
+포함을 보장하지 않으며, AI 판정은 사람 검토를 대체하지 않는다. 실제 공고 검색 성능은
+측정하지 않는다. 사례당 답변 생성 최대 1회, 충실도 판정 최대 3회, 관련성 판정 최대
+2회의 모델 호출을 승인 범위와 예산에 포함한다. 각 유료 호출의 입력 토큰을 전송 전에
+계수하고 예산 승인 및 사용량 정산을 거친다. 판정에는 누적 입력 토큰 한도가 필요하다.
+확인할 주장이나 문장이 없으면 해당 점수는 미측정이며, 판정 실패나 사용량 불명은 성공
+점수로 바꾸지 않는다. DeepEval 익명 통계 전송과 자동 dotenv 읽기는 비활성화한다.
+
+Langfuse에는 사례별 근거 충실도(`semanticFaithfulness`)와 질문 관련성(`semanticAnswerRelevancy`)을
+숫자 점수로 등록한다. 정상 응답에서는 요청한 점수 ID와 응답 ID가 일치하는지 확인한다.
+등록 요청이 시간 초과되면 해당 점수만 최대 60초 동안 재조회하며 자동 재전송은 하지 않는다.
+ID·지표명·값이 일치해야 다음 단계로 진행한다. 0점은 등록하며 미측정 지표는 건너뛴다.
+답변 생성 Trace가 있으면 해당 Trace에, 없으면 평가 실행 ID를 사용한 세션에 연결한다.
+
+평가자는 같은 공고 자료와 판정 모델·설정 버전의 결과만 비교하며, 측정 사례가 다르면
+점수 차이를 계산하지 않는다. 과거 기록 재계산과 복구는 판정 모델을 새로 호출하지 않는다.
+아래 회귀 검증은 모델 호출을 대역으로 처리하며 유료 평가를 실행하지 않는다.
+
+외부 모델 호출 없는 평가·파이프라인 회귀 검증:
+
+```bash
+uv run --project llm-evaluation-pipelines --locked --no-editable --extra dev python -m pytest llm-evaluation-pipelines/engine/tests llm-evaluation-pipelines/tests llm-evaluation-pipelines/orchestration/tests
+```
+
+검색 평가 검증은 근거 답변 평가와 별도 프로세스로 실행한다. 저장된 실행 기록은 자동 수집 대상에서 제외한다.
+
+```bash
+uv run --project backend/ai-service --locked --extra dev python -m unittest discover -s evaluation/support-program-search/tests
+python3 -B -m unittest discover -s evaluation/support-program-search/tests/review
+```
+
+AI HTTP 앱과의 통합 검증에는 테스트 전용 의존성 그룹을 별도로 설치한다.
+`integration` 그룹은 운영 실행기에는 설치하지 않는다.
+
+```bash
+uv sync --project llm-evaluation-pipelines --locked --no-editable --extra dev --group integration
+PYTHONPATH=backend/ai-service llm-evaluation-pipelines/.venv/bin/python -m pytest backend/ai-service/integration
+```
+
+실행 파일·의존성 잠금·공용 계약이 바뀌면 `execution_release.json`도 갱신하고 Ops와
+실행기를 같은 릴리스로 배포한다. 접수한 명세와 실제 설치 코드·입력 해시가 다르면
+모델 호출 전에 거절한다. 이전 코드로 접수한 미실행 요청은 새 명세로 다시 접수해야
+할 수 있다. 컨테이너·Compose·GitOps 설정은 `infrastructure/`에서 관리한다.

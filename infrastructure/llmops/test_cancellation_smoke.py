@@ -420,7 +420,7 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
     import httpx2
     import openai
 
-    evaluation_dir = HERE.parents[1] / "pipelines/evals/support_program_evidence/datasets"
+    evaluation_dir = HERE.parents[1] / "evaluation/answer-history"
     from support_program_evidence.evaluators import evaluate
     from support_program_evidence.integrations.budget_client import BudgetClient
     from support_program_evidence.integrations.faithfulness import evaluate_faithfulness

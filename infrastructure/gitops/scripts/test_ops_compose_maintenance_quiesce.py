@@ -229,7 +229,7 @@ class SourceTests(unittest.TestCase):
             self.items[self.ids[service]]["Mounts"].append(
                 {
                     "Type": "bind",
-                    "Source": "/work/govbiz/pipelines/evals/support_program_evidence/datasets",
+                    "Source": "/work/govbiz/evaluation/answer-history",
                     "Destination": "/evaluation-data",
                     "RW": False,
                 }
@@ -412,7 +412,7 @@ class SourceTests(unittest.TestCase):
         self.items[extra]["Mounts"] = [
             {
                 "Type": "bind",
-                "Source": "/work/govbiz/pipelines/evals",
+                "Source": "/work/govbiz/evaluation",
                 "Destination": "/somewhere",
                 "RW": True,
             }

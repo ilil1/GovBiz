@@ -22,7 +22,7 @@ _runner_source = Path(
     os.environ.get(
         "OPS_TEST_BUDGET_CLIENT_PATH",
         settings.BASE_DIR.parent.parent
-        / "pipelines/evals/support_program_evidence/integrations/budget_client.py",
+        / "llm-evaluation-pipelines/engine/integrations/budget_client.py",
     )
 )
 if not _runner_source.is_absolute() or not _runner_source.is_file():

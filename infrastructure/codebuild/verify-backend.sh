@@ -30,15 +30,15 @@ PY
   uv build
 )
 python3 infrastructure/llmops/bundle_runner_inputs.py
-uv run --project pipelines --locked --no-editable --extra dev python -m pytest pipelines/evals/support_program_evidence/tests pipelines/tests pipelines/flows/support_program_evidence/tests
-PYTHONPATH=backend/ai-service uv run --project pipelines --locked --no-editable --extra dev --group integration python -m pytest backend/ai-service/integration
+uv run --project llm-evaluation-pipelines --locked --no-editable --extra dev python -m pytest llm-evaluation-pipelines/engine/tests llm-evaluation-pipelines/tests llm-evaluation-pipelines/orchestration/tests
+PYTHONPATH=backend/ai-service uv run --project llm-evaluation-pipelines --locked --no-editable --extra dev --group integration python -m pytest backend/ai-service/integration
 cleanup_qdrant
 trap - EXIT
 python3 -B -m unittest discover -s infrastructure/scripts -p 'test_*.py'
 python3 -B -m unittest discover -s infrastructure/codebuild -p 'test_*.py'
 (
-  cd pipelines/evals/support_program_search
-  ../../../backend/ai-service/.venv/bin/python -m unittest discover -s tests
+  cd evaluation/support-program-search
+  ../../backend/ai-service/.venv/bin/python -m unittest discover -s tests
   python3 -B -m unittest discover -s tests/review -p 'test_*.py'
   python3 -B review/verify-shared-run.py --run-dir runs/support-program-catalog-20260906-v1 --with-capture
   python3 -B compare_elasticsearch.py --fixture runs/support-program-catalog-20260906-v1/review-final-v1/fixture-labeled.json --verify-report runs/elasticsearch-nori-20260912-v1/report.json

@@ -27,7 +27,7 @@ class ArtifactClientHttpIntegrationTests(LiveServerTestCase):
             os.environ.get(
                 "OPS_TEST_ARTIFACT_CLIENT_PATH",
                 settings.BASE_DIR.parent.parent
-                / "pipelines/evals/support_program_evidence/integrations/artifact_client.py",
+                / "llm-evaluation-pipelines/engine/integrations/artifact_client.py",
             )
         )
         self.assertTrue(source.is_absolute() and source.is_file())

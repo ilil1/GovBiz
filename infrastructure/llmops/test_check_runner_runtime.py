@@ -1,4 +1,4 @@
-"""Exercise real tokenizer cache loading and fixed-answer fixtures without model APIs."""
+"""Exercise real tokenizer cache loading and input isolation without model APIs."""
 
 import copy
 import hashlib
@@ -10,7 +10,7 @@ import tiktoken.load
 ROOT = Path(__file__).resolve().parents[2]
 
 import check_runner_runtime as check
-from govbiz_evaluation_contracts import catalog, execution_spec
+from govbiz_evaluation_contracts import execution_spec
 
 BLOB = "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken"
 CHECKSUM = "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7"
@@ -30,19 +30,19 @@ def cache(monkeypatch, tmp_path, tokenizer_bytes):
     return path
 
 
-def test_real_cached_tokenizer_and_fixtures_pass(cache):
+def test_real_cached_tokenizer_and_metadata_pass(cache):
     result = check.verify(ROOT)
     assert result["status"] == "PASS"
     assert result["tokenizer"] == "cl100k_base"
-    assert result["datasets"]["fixed-context-e01-v1"] == 1
+    assert result["bundled_evaluation_files"] == 0
     assert result["model_api_calls"] == 0 and result["evaluation_executed"] is False
 
 
-def test_installed_runner_prepares_packaged_inputs_outside_checkout(cache, monkeypatch, tmp_path):
+def test_installed_runner_prepares_without_repository_data(cache, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     result = check.verify()
     assert result["status"] == "PASS"
-    assert result["datasets"]["fixed-context-e01-v1"] == 1
+    assert result["bundled_evaluation_files"] == 0
     assert result["model_api_calls"] == 0
 
 
@@ -66,7 +66,12 @@ def test_release_drift_is_rejected_before_loading_tokenizer(cache, monkeypatch):
         check.verify(ROOT)
 
 
-def test_missing_dataset_cannot_pass(cache, monkeypatch):
-    monkeypatch.setattr(catalog, "DATASETS", {})
-    with pytest.raises(ValueError, match="No fixed evaluation fixtures"):
+def test_bundled_evaluation_data_is_rejected(cache, monkeypatch, tmp_path):
+    from govbiz_evaluation_contracts import resources
+
+    monkeypatch.setattr(resources, "__file__", str(tmp_path / "resources.py"))
+    inputs = tmp_path / "_inputs"
+    inputs.mkdir()
+    (inputs / "capture.json").write_text("{}")
+    with pytest.raises(ValueError, match="must not bundle"):
         check.verify(ROOT)

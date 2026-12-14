@@ -1,11 +1,14 @@
 # LLMOps 개발 환경과 실행
 
-[전략 문서](../../docs/langfuse-adoption-strategy.md) · [근거 답변 평가](../../pipelines/evals/support_program_evidence/datasets/README.md) · [파이프라인 실행](../../pipelines/README.md)
+[전략 문서](../../docs/langfuse-adoption-strategy.md) · [근거 답변 평가](../../evaluation/answer-history/README.md) · [파이프라인 실행](../../llm-evaluation-pipelines/README.md)
 
-평가 지표·자료·보고서 계산은 `pipelines/evals/support_program_evidence/`, Prefect flow·task와 Langfuse 점수 전송은
-`pipelines/flows/support_program_evidence/`에서 관리합니다. 실행기는 저장소 루트에서
-`uv run --project pipelines --locked python -m pipelines.serve`로 시작하며, Docker와 Kubernetes도
-같은 진입점을 사용합니다. Prefect 서버·Langfuse·저장소 구성은 이 디렉터리에 남습니다.
+`llm-evaluation-pipelines/` 아래에서 `engine/`은 평가 지표 계산과 보고서 생성을,
+`orchestration/`은 Prefect Flow·Task 실행과 Langfuse 점수 전송을 담당합니다.
+Ops가 등록 자료 버전을 읽어 공고 근거·질문·저장 답변을 실행 명세에 담아 Prefect로 전달합니다.
+테스트 자료는 `tests/fixtures/`에, 과거 실행 기록은 `evaluation/answer-history/`에 보관합니다. 실행기는 저장소 루트에서
+`uv run --project llm-evaluation-pipelines --locked --no-editable govbiz-orchestration`으로 시작합니다.
+Docker와 Kubernetes에서는 `python -m pipelines.serve`로 같은 함수를 실행합니다.
+Prefect 서버·Langfuse·저장소 구성은 이 디렉터리에서 관리합니다.
 
 Kubernetes 배포는 [내부 연결 values](../gitops/environments/in-cluster/README.md)를 기준으로 Ops·Prefect·
 평가 실행기·결과 서버·Langfuse를 연결합니다. 아래 Compose 명령과 과거 실행 기록은 로컬 개발·검증용으로 유지합니다.
@@ -60,7 +63,7 @@ AI 프로젝트는 `>=3.12,<3.13`으로 제한하며 `.python-version`과 `uv.lo
 
 상세 계약은 [Ops README](../../backend/ops-service/README.md#응답-검토와-비교-기준),
 화면 사용법은 [Web README](../../frontend/web/README.md#llmops-운영-화면--react--django),
-평가 입력·출력은 [평가 README](../../pipelines/evals/support_program_evidence/datasets/README.md#ops에서-새-응답-생성)에 둔다.
+평가 입력·출력은 [평가 README](../../evaluation/answer-history/README.md#ops에서-새-응답-생성)에 둔다.
 전체 도입 순서와 후속 범위는 [전략 문서](../../docs/langfuse-adoption-strategy.md)에서 관리한다.
 현재 작업 우선순위와 진입·완료 조건은 [LLMOps 후속 개발 전략](../../docs/llmops-next-development-plan.md)을 따른다.
 
@@ -94,14 +97,14 @@ Core부터 이어지는 전체 RAG 추적과 Ops 평가 연동, 운영 배포다
 
 runner 빌드에는 `serve_flow.py`, `embedding_budget.py`, `rag_budget.py`를 함께 포함합니다.
 이미 승인·예약된 내부 실행에 AI 색인·검색·답변과 Ops claim/승인/정산/close를 연결하는 CLI이며,
-기본 `pipelines/flows/support_program_evidence/flows.py` 실행이나 공개 RAG live 접수를 활성화하지 않습니다. 명세 인자·격리 Qdrant·
+기본 `llm-evaluation-pipelines/orchestration/flows.py` 실행이나 공개 RAG live 접수를 활성화하지 않습니다. 명세 인자·격리 Qdrant·
 증거 경로 및 무료 대역 검증 범위는
-[혼합 RAG 예산 세션](../../pipelines/evals/support_program_evidence/datasets/README.md#혼합-rag-예산-세션)을 따릅니다.
+[혼합 RAG 예산 세션](../../evaluation/answer-history/README.md#혼합-rag-예산-세션)을 따릅니다.
 실제 Ops HTTP+MySQL 혼합 검사는 별도 AI 프로세스와 격리 MySQL 8.4를 사용하는
 `rag_budget_http_checks.py`로 필수 Ops CI에 연결했습니다. 모델 호출은 무료 대역이며 실행법과
-검증 경계는 [통합 검사 안내](../../pipelines/evals/support_program_evidence/datasets/README.md#실제-ops-httpmysql-혼합-예산-검증)를
+검증 경계는 [통합 검사 안내](../../evaluation/answer-history/README.md#실제-ops-httpmysql-혼합-예산-검증)를
 따릅니다. `core_rag_budget_http_checks.py`는 실제 Core 수집 직후 준비 명세를 테스트 DB에 예약하고
-같은 HTTP 경로로 정산하는 필수 LLMOps CI 검사입니다. [입력·명령·검증 범위](../../pipelines/evals/support_program_evidence/datasets/README.md#core-캡처의-ops-예약정산-연결)를
+같은 HTTP 경로로 정산하는 필수 LLMOps CI 검사입니다. [입력·명령·검증 범위](../../evaluation/answer-history/README.md#core-캡처의-ops-예약정산-연결)를
 따릅니다. 실제 전송 작업·증거 입력/출력·장부를 대조한 `core-budget.json`도 원본 산출물과 함께 보존합니다.
 Prefect 및 실제 Kubernetes 환경의 혼합 실행은 후속 통합 검증 대상입니다.
 
@@ -360,7 +363,7 @@ Langfuse는 자체 로그인이 필요하며 Ops 로그인과 자동 공유하�
 Ops의 점수 링크는 해당 평가 ID의 `Session ID` 필터와 고정 조회 기간을 사용한다.
 가상 6건 재현은 점수 22개, E01 비교의 후보 실행은 점수 4개다.
 
-`pipelines/serve.py`는 `pipelines/flows/support_program_evidence/flows.py`의 평가 Flow를
+`llm-evaluation-pipelines/serve.py`는 `llm-evaluation-pipelines/orchestration/flows.py`의 평가 Flow를
 `govbiz-ops-evidence-evaluation/answer-evaluation`으로 등록하고 `serve(limit=1)`로 요청을 받는다.
 기존 환경은 [Prefect 평가 등록명 전환](../../docs/ops-upgrade-runbook.md#prefect-평가-등록명-전환)을 참고한다.
 Runner는 Prefect에 스케줄을 등록하지 않는다. Django는 Prefect HTTP API만 호출하며
@@ -403,11 +406,11 @@ Prefect 상태다. `ops-sync`가 브라우저와 독립적으로 이를 확인�
 
 ```bash
 # 기존 Core 관리자 이메일·비밀번호를 환경변수 CORE_ADMIN_EMAIL / CORE_ADMIN_PASSWORD에 설정한다.
-uv run --project pipelines --locked python infrastructure/llmops/ops_smoke.py --legacy-contract --base-url http://localhost:5173 \
+uv run --project llm-evaluation-pipelines --locked python infrastructure/llmops/ops_smoke.py --legacy-contract --base-url http://localhost:5173 \
   --output work/llmops-core-admin-verification.json
 
 # 같은 관리자 인증으로 기준·후보 비교 경로를 별도 검증한다.
-uv run --project pipelines --locked python infrastructure/llmops/ops_smoke.py --legacy-contract --base-url http://localhost:5173 \
+uv run --project llm-evaluation-pipelines --locked python infrastructure/llmops/ops_smoke.py --legacy-contract --base-url http://localhost:5173 \
   --compare-captures --output work/llmops-comparison-verification.json
 ```
 
@@ -458,12 +461,12 @@ Migration `0006_evaluationrun_sync_attempted_at`을 적용한 뒤 `ops-service`�
 
 ```bash
 cd backend/ai-service
-uv sync --project ../../pipelines --locked --extra dev
+uv sync --project ../../llm-evaluation-pipelines --locked --extra dev
 cd ../..
 set -a
 source infrastructure/llmops/.env
 set +a
-pipelines/.venv/bin/python infrastructure/llmops/smoke.py \
+llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/smoke.py \
   --output-dir work/llmops-verification-001
 ```
 
@@ -569,12 +572,12 @@ Ops 이미지와 실행기는 같은 `execution_release.json`을 사용해야 �
 PYTHONPATH=packages/govbiz-evaluation-contracts/src python3 -m govbiz_evaluation_contracts.execution_spec --root . --write
 # 기본 실행은 비교만 하며 불일치하면 실패한다.
 PYTHONPATH=packages/govbiz-evaluation-contracts/src python3 -m govbiz_evaluation_contracts.execution_spec --root .
-# 실행기에 필요한 등록 자료만 설치 패키지에 포함한다. 과거 실행 폴더 전체를 복사하지 않는다.
+# 실행 명세를 검증하는 데 필요한 의존성 파일만 설치 패키지에 포함한다.
 python3 infrastructure/llmops/bundle_runner_inputs.py
 ```
 
 Ops CI·LLMOps CI와 실행기 Docker 빌드에서 manifest가 소스와 일치하는지 검사한다.
-실행기는 설치된 공통 패키지의 코드·등록 자료를 실제 바이트로 읽어 접수 명세와 비교한다.
+실행기는 설치된 코드·의존성 파일과 요청별로 받은 자료의 해시를 접수 명세와 비교한다.
 `backend/ai-service`, `backend/ops-service` 소스 폴더를 실행기에 복사하지 않는다. 생성 경로만 바뀌면 무료
 저장 응답 재평가를 막지 않으며, 평가 코드·입력 변경은 재평가에서도 감지한다.
 
@@ -583,8 +586,8 @@ Ops CI·LLMOps CI와 실행기 Docker 빌드에서 manifest가 소스와 일치�
 실행 중 캐시가 없거나 손상되면 오프라인 환경에서 다운로드할 수 없으므로 준비 단계가 실패한다.
 LLMOps CI는 빌드한 실행기를 `--network none --read-only`로 별도 실행하고
 [준비 검사](check_runner_runtime.py)로 메모리 캐시를 비우고 다운로드를 차단한 상태에서 한글 토큰 변환을
-확인한다. 등록된 고정 근거 평가 자료의 입력 해시와 선택 사례 수를 실행 명세와 대조하며,
-모델 호출과 평가 실행은 하지 않는다.
+확인한다. 의존성 파일에 평가 자료 JSON이 섞이면 검사를 실패시킨다.
+과거 자료의 해시는 별도 테스트에서 확인한다. 준비 검사에는 모델 호출이나 평가 실행이 없다.
 이 단계는 전체 Compose 취소·예산 및 Kubernetes 복원 검증에 앞서 누락된 실행 자원을 발견하기 위한 검사다.
 
 해시 대상 Python 파일은 `.gitattributes`의 LF 설정을 유지한다. Windows의 자동 CRLF 변환만으로
@@ -624,10 +627,10 @@ Langfuse v4는 기록 날짜도 중복 판정에 사용한다.
 위 설치와 환경변수 설정 뒤 저장소 루트에서 실행한다.
 
 ```bash
-pipelines/.venv/bin/python -m pipelines.flows.support_program_evidence.capture \
-  --fixture pipelines/evals/support_program_evidence/datasets/target-coverage-fixture.json \
-  --capture pipelines/evals/support_program_evidence/datasets/runs/target-coverage-20260907-v1/capture.json \
-  --reference pipelines/evals/support_program_evidence/datasets/runs/target-coverage-20260907-v1/capture.json \
+llm-evaluation-pipelines/.venv/bin/python -m pipelines.orchestration.capture \
+  --fixture evaluation/answer-history/target-coverage-fixture.json \
+  --capture evaluation/answer-history/runs/target-coverage-20260907-v1/capture.json \
+  --reference evaluation/answer-history/runs/target-coverage-20260907-v1/capture.json \
   --output-dir work/llmops-evaluation-001
 ```
 
@@ -880,12 +883,12 @@ Langfuse에서 `support-program-evidence`로 필터하거나 Core의 `support_pr
 
 ```bash
 # backend/ai-service, Python 3.12. 평가 실행기와 API 경로는 별도 테스트로 확인합니다.
-uv run --project ../../pipelines --locked --extra dev python -m pytest \
+uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m pytest \
   tests/support_program_evidence/test_rag_tracing.py \
   ../../infrastructure/llmops/test_search_trace_smoke.py
-uv run --project ../../pipelines --locked --extra dev python -m pytest \
-  ../../pipelines/evals/support_program_evidence/tests/test_evaluate.py \
-  ../../pipelines/flows/support_program_evidence/tests/test_execution_spec.py
+uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m pytest \
+  ../../llm-evaluation-pipelines/engine/tests/test_evaluate.py \
+  ../../llm-evaluation-pipelines/orchestration/tests/test_execution_spec.py
 ```
 
 Core는 JDK 21에서 `SupportProgramEvidenceTracingTest`, 기존 근거 Service·Facade·Client,
@@ -978,23 +981,23 @@ LLMOps CI가 같은 기존 통합 단계에서 실행하고 `work/llmops-ci/core
 `--rag-capture-output`은 기존 상세 RAG 6건 검증 뒤 별도 다중 청크 자료를 실행합니다.
 같은 임시 DB 원문 행이 예상 해시와 일치할 때만 갱신하며 원문 버전 두 개와 총 10개 사례를 검사합니다.
 공식 HTML 수집 대신 고정 가상 DB 원문을 사용합니다. 실제 Core 청커·공개 응답, AI 요청/응답,
-Qdrant 검색 결과와 Langfuse 관측을 이어서 검증하고 [오프라인 평가기](../../pipelines/evals/support_program_evidence/datasets/README.md)로 재계산합니다.
+Qdrant 검색 결과와 Langfuse 관측을 이어서 검증하고 [오프라인 평가기](../../evaluation/answer-history/README.md)로 재계산합니다.
 
 ```bash
 # 저장소 루트, Python 3.12 AI 가상환경·명시적인 로컬 Langfuse 설정 필요
 set -a
 source infrastructure/llmops/.env
 set +a
-pipelines/.venv/bin/python -B infrastructure/scripts/verify-catalog-separation.py --config-only \
+llm-evaluation-pipelines/.venv/bin/python -B infrastructure/scripts/verify-catalog-separation.py --config-only \
   --search-traces-output work/core-search-rag-new.json \
   --evidence-traces-output work/core-evidence-rag-new.json \
   --rag-capture-output work/core-rag-new
 # 전체 서버 실행은 --config-only를 제외. 기존 개발 환경을 교체하지 않고 임시 프로젝트를 만듭니다.
 # 수집한 파일은 서버·모델 호출 없이 다시 계산할 수 있습니다.
-pipelines/.venv/bin/python -m support_program_evidence.evaluators.rag_evaluate \
+llm-evaluation-pipelines/.venv/bin/python -m support_program_evidence.evaluators.rag_evaluate \
   --fixture work/core-rag-new/v1/fixture.json --capture work/core-rag-new/v1/capture.json
 # 전체 수집 성공 후 생성된 예산 준비 파일을 모델·Ops 호출 없이 대조합니다.
-pipelines/.venv/bin/python infrastructure/llmops/core_rag_budget.py check work/core-rag-new/v1
+llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/core_rag_budget.py check work/core-rag-new/v1
 ```
 
 새 출력 폴더를 지정해야 하며 다른 추적 출력과 겹칠 수 없습니다. `--evidence-traces-output`과
@@ -1011,7 +1014,7 @@ production 이미지·서버 진입점·Ops 카탈로그는 변경하지 않습�
 전체 수집 성공 후 버전별 `budget-plan.json`도 생성합니다. 실제 청크·질문·사례 순서를 기존 혼합
 예산 명세로 변환하고 원본 파일·Core 청커·실행 코드 해시를 고정합니다. 부분 수집에서는 생성하지 않으며
 실패 사례도 삭제하지 않습니다. 이 파일은 다음 실행의 준비 자료이며 Ops 예약·실행 승인·과거 호출 정산을
-만들지 않습니다. [검증 항목과 CLI](../../pipelines/evals/support_program_evidence/datasets/README.md#core-캡처에서-혼합-예산-명세-준비)를 따릅니다.
+만들지 않습니다. [검증 항목과 CLI](../../evaluation/answer-history/README.md#core-캡처에서-혼합-예산-명세-준비)를 따릅니다.
 
 CI는 `work/llmops-ci/core-rag/`의 전체/버전별 진행 상태·원시 기록·평가 입력·보고서를 실패 시에도 보존합니다.
 Core trace와 실제 Langfuse 관측 연결이 깨지면 통합 검사도 실패합니다. 로컬의 실제 Core 청커 단위 테스트,
@@ -1051,11 +1054,11 @@ Linux에서는 두 Compose 네트워크의 연결 또는 호스트 게이트웨�
 
 ```bash
 cd backend/ai-service
-uv run --project ../../pipelines --locked --extra dev python -m pytest \
+uv run --project ../../llm-evaluation-pipelines --locked --no-editable --extra dev --group integration python -m pytest \
   tests/test_config.py tests/test_bootstrap.py tests/test_container_image_contract.py \
   tests/support_program_evidence/test_agent.py tests/support_program_evidence/test_tracing.py tests/test_search_tracing.py \
   ../../infrastructure/llmops/test_search_trace_smoke.py \
-  ../../pipelines/evals/support_program_evidence/datasets ../../pipelines/tests ../../pipelines/flows/support_program_evidence/tests
+  ../../llm-evaluation-pipelines/engine/tests ../../llm-evaluation-pipelines/tests ../../llm-evaluation-pipelines/orchestration/tests
 ```
 
 [GovBiz CI](../../.github/workflows/ci.yml)는 기존 전체 AI 검증과 평가 도구 무료 테스트를 유지한다.
@@ -1190,9 +1193,9 @@ C2는 실행기가 정산 전에 서명된 사용량 증거를 저장하고, 운
 - Python 3.12 검사 컨테이너·격리 MySQL 8.4의 `test_usage_correction`, `test_budget_reporting`,
   `test_budget_cleanup`: **55개** 통과(추가 회귀 재실행은 중복 합산하지 않음). `manage.py check` 및
   `makemigrations --check --dry-run`도 확인했다. 테스트 DB·컨테이너·네트워크만 정리했다.
-- `backend/ai-service`에서 `uv run --project ../../pipelines --locked --no-sync --extra dev python -m pytest`
-  `../../pipelines/evals/support_program_evidence/tests/{test_budget_client,test_evaluate}.py`와
-  `../../pipelines/flows/support_program_evidence/tests/{test_ops_flow,test_execution_spec}.py`:
+- `backend/ai-service`에서 `uv run --project ../../llm-evaluation-pipelines --locked --no-sync --extra dev python -m pytest`
+  `../../llm-evaluation-pipelines/engine/tests/{test_budget_client,test_evaluate}.py`와
+  `../../llm-evaluation-pipelines/orchestration/tests/{test_ops_flow,test_execution_spec}.py`:
   **126개** 통과. 모델 HTTP는 대역이며 정산 실패 후 증거 보존, 미확인 응답의 증거 미생성도 확인했다.
 - `../../infrastructure/llmops/test_cancellation_smoke.py`: **51개** 통과. 로컬 HTTP 대역의 소켓을
   허용한 환경에서 실행했으며 외부 모델 전송은 없었다.
@@ -1217,7 +1220,7 @@ migration 정합성, Compose 구문과 두 서비스 이미지 빌드도 확인�
 (`work/llmops-live-feature-replay-verification.json`, 요청 `7068d286-e16d-4594-9a48-b6d86d4dadf8`).
 브라우저에서 새 응답 생성 선택·자료별 1회/6회 예산·비활성화 상태를 확인했다.
 구현 당시에는 OpenAI 키와 별도 실행 승인이 없어 유료 호출 없이 검증했다. 이후 승인된 실제 호출 결과는 다음 절에 기록한다.
-변경된 평가 테스트는 기존 GovBiz CI의 `pipelines/evals/support_program_evidence/tests` 전체 테스트에 포함된다.
+변경된 평가 테스트는 기존 GovBiz CI의 `llm-evaluation-pipelines/engine/tests` 전체 테스트에 포함된다.
 이 기록은 로컬 검증 결과이며, 원격 CI 통과나 운영 배포 완료를 의미하지 않는다.
 
 
@@ -1498,7 +1501,7 @@ Ops는 Python 3.12의 검사 컨테이너와 격리 MySQL 8.4를 사용했다. �
 uv run --locked python manage.py test apps.evaluations.test_quality apps.evaluations.test_reviews apps.evaluations.test_case_reviews apps.evaluations.test_baselines apps.evaluations.test_execution_spec --noinput
 
 # backend/ai-service: 고정된 평가 의존성을 설치한 환경
-uv run --project ../../pipelines --locked --extra dev python -m pytest ../../pipelines/flows/support_program_evidence/tests/test_execution_spec.py ../../pipelines/flows/support_program_evidence/tests/test_ops_flow.py ../../pipelines/flows/support_program_evidence/tests/test_recovery.py -q
+uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m pytest ../../llm-evaluation-pipelines/orchestration/tests/test_execution_spec.py ../../llm-evaluation-pipelines/orchestration/tests/test_ops_flow.py ../../llm-evaluation-pipelines/orchestration/tests/test_recovery.py -q
 
 # frontend/web
 pnpm test src/App.ops.test.tsx
@@ -1585,10 +1588,10 @@ close HTTP 실패 직후 전체 예약이 유지되는지 확인한 뒤, 별도 
 
 ```bash
 # 저장소 루트: Python 3.12, Linux 컨테이너가 가능한 Docker Engine + Compose 필요
-pipelines/.venv/bin/python infrastructure/llmops/cancellation_smoke.py --output work/llmops-ci/cancellation.json
+llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/cancellation_smoke.py --output work/llmops-ci/cancellation.json
 
 # backend/ai-service: 서버/유료 API 없이 도구 계약과 SDK→HTTP 대역 확인
-uv run --project ../../pipelines --locked --extra dev python -m pytest ../../infrastructure/llmops/test_cancellation_smoke.py ../../infrastructure/llmops/test_ops_smoke.py -q
+uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m pytest ../../infrastructure/llmops/test_cancellation_smoke.py ../../infrastructure/llmops/test_ops_smoke.py -q
 ```
 
 실행 흐름은 `테스트 클라이언트 → Ops → MySQL 예약·Prefect 접수 → 실제 평가 실행기 →

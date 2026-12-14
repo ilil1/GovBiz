@@ -283,7 +283,7 @@ def plan(
     values[RUNNER]["image"] = runner_image
     values[RUNNER]["runner"] = {"opsApiUrl": ops_api_url, "langfuseUrl": langfuse_url}
     values["ops-artifacts"].update(
-        image=record["images"]["ops-service"], evidenceImage=runner_image
+        image=record["images"]["ops-service"]
     )
     with tempfile.TemporaryDirectory(
         prefix="govbiz-evaluation-publication-"
@@ -379,7 +379,7 @@ def plan(
                 expected_init = {
                     "prefect": [values["prefect"]["image"]],
                     RUNNER: [],
-                    "ops-artifacts": [runner_image],
+                    "ops-artifacts": [],
                 }[name]
                 if [c["image"] for c in pod.get("initContainers", [])] != expected_init:
                     raise ValueError(

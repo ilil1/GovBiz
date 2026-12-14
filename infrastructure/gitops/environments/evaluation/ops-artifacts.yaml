@@ -2,8 +2,7 @@ component: ops-artifacts
 replicas: 0
 # The verified Ops image, with the same execution release as the runner.
 image: ""
-# Must equal evaluation-runner.image; supplies fixtures through an init container.
-evidenceImage: ""
+# Archived answers are already present in the Ops image at /evaluation-data.
 storage:
   existingClaim: restored-results
   node: ""
