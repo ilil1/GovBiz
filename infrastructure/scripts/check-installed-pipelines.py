@@ -55,10 +55,13 @@ def main():
 
     serve.serve_deployments = capture_serve
     serve.main()
-    (deployment,) = registration["deployments"]
+    deployment, scheduled = registration["deployments"]
     deployment_path = f"{deployment.flow_name}/{deployment.name}"
     assert deployment_path == "govbiz-ops-evidence-evaluation/answer-evaluation"
     assert deployment.entrypoint == "pipelines.orchestration.flows.evaluate_saved_capture"
+    assert scheduled.flow_name == "govbiz-scheduled-answer-evaluation"
+    assert scheduled.name == "scheduled-answer-evaluation"
+    assert scheduled.entrypoint == "pipelines.orchestration.flows.evaluate_scheduled_answer"
     assert registration["serve_options"] == {"limit": 1}
     assert not any(name.split(".", 1)[0] in {"app", "apps", "django"} for name in sys.modules)
     print(

@@ -27,7 +27,7 @@ from .models import (
     EvaluationScheduleOccurrence,
 )
 from .schedule_views import ScheduleReasonSerializer, ScheduleSerializer
-from .schedules import dispatch_due_schedules, pause_schedule
+from .schedules import SEOUL, admit_scheduled_run, pause_schedule
 from .services import require_new_dataset
 from .test_budget import TOKEN
 from .test_reviews import ReviewFixture
@@ -103,10 +103,16 @@ class ScheduleFixture(ReviewFixture):
         self.addCleanup(clock.stop)
         super().setUp()
         dispatch = patch(
-            "apps.evaluations.prefect_client.create_run", side_effect=lambda _: uuid4()
+            "apps.evaluations.prefect_client.create_run",
+            side_effect=AssertionError("정기 평가에서 두 번째 Flow Run 생성"),
         )
-        self.dispatch = dispatch.start()
+        dispatch.start()
         self.addCleanup(dispatch.stop)
+        params = patch(
+            "apps.evaluations.prefect_client.run_parameters", wraps=prefect_client.run_parameters
+        )
+        self.parameters = params.start()
+        self.addCleanup(params.stop)
         self.promote()
         self.budget = EvaluationBudget.objects.create(
             call_limit=100, input_token_limit=10000000, output_token_limit=1000000
@@ -131,6 +137,14 @@ class ScheduleFixture(ReviewFixture):
             input_token_limit=1000000,
             output_token_limit=100000,
         )
+
+    def deliver_schedule(self, *, flow_id=None, scheduled_at=None):
+        plan = EvaluationSchedule.objects.get()
+        scheduled_at = scheduled_at or datetime.combine(
+            self.now.return_value.astimezone(SEOUL).date(), plan.daily_at, tzinfo=SEOUL
+        )
+        result = admit_scheduled_run(plan.pk, flow_id or uuid4(), scheduled_at)
+        return int(result["status"] != "SKIPPED")
 
     def payload(self, **changes):
         dataset = next(item for item in public_datasets() if item["id"] == self.dataset)
@@ -170,12 +184,12 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.assertEqual(self.client.post(URL, body, format="json").status_code, 200)
         # 승인 후 새 고정 기준이 지정되어도 기존 계획의 비교 답변을 바꾸지 않는다.
         EvaluationBaseline.objects.filter(pk=baseline.pk).update(review=review, version=2)
-        self.assertEqual(dispatch_due_schedules(), 1)
+        self.assertEqual(self.deliver_schedule(), 1)
         occurrence = schedule.occurrences.get()
         self.assertEqual(occurrence.status, "SUBMITTED")
         self.assertEqual(occurrence.run.reference_capture_id, self.capture_id)
         self.assertIsNone(occurrence.run.baseline_version)
-        self.dispatch.assert_called_once()
+        self.parameters.assert_called_once()
 
     def test_approval_reason_is_optional_and_empty_retries_are_idempotent(self):
         body = self.payload()
@@ -205,10 +219,10 @@ class ScheduleTests(ScheduleFixture, TestCase):
                 self.client.post(URL, {**body, "reason": "다른 요청"}, format="json").status_code,
                 409,
             )
-            self.assertEqual(dispatch_due_schedules(), 1)
+            self.assertEqual(self.deliver_schedule(), 1)
         self.assertEqual(EvaluationSchedule.objects.count(), 1)
         self.assertEqual(schedule.occurrences.get().status, "SUBMITTED")
-        self.dispatch.assert_called_once()
+        self.parameters.assert_called_once()
 
     def test_create_is_bounded_audited_idempotent_and_does_not_submit(self):
         schedule, body = self.create()
@@ -224,7 +238,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
         )
         self.assertEqual(EvaluationRun.objects.count(), 1)
         self.assertFalse(EvaluationScheduleOccurrence.objects.exists())
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
         self.assertEqual(
             self.client.post(URL, {**body, "reason": "다른 승인"}, format="json").status_code, 409
         )
@@ -246,7 +260,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
                 self.assertEqual(response.status_code, 409, response.json())
                 self.assertEqual(response.json()["code"], "EXECUTION_PROFILE_CHANGED")
         self.assertFalse(EvaluationSchedule.objects.exists())
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_legacy_schedule_stays_readable_but_cannot_dispatch_without_faithfulness(self):
         schedule, body = self.create()
@@ -266,12 +280,12 @@ class ScheduleTests(ScheduleFixture, TestCase):
         }
 
         self.assertEqual(self.client.post(URL, legacy_body, format="json").status_code, 200)
-        self.assertEqual(dispatch_due_schedules(), 1)
+        self.assertEqual(self.deliver_schedule(), 1)
         occurrence = schedule.occurrences.get()
         self.assertEqual(occurrence.status, "BLOCKED")
         self.assertEqual(EvaluationRun.objects.count(), 1)
         self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_invalid_dates_time_consent_and_unknown_model_are_rejected(self):
         for changes in (
@@ -299,7 +313,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.assertEqual(response.status_code, 201, response.json())
         self.assertTrue(EvaluationSchedule.objects.exists())
         self.assertFalse(EvaluationScheduleOccurrence.objects.exists())
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_disabled_or_missing_baseline_prevents_creation(self):
         with override_settings(LLMOPS_SCHEDULES_ENABLED=False):
@@ -317,7 +331,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
     def test_schedule_does_not_require_or_apply_daily_limits(self):
         self.daily.delete()
         self.create()
-        self.assertEqual(dispatch_due_schedules(), 1)
+        self.assertEqual(self.deliver_schedule(), 1)
         self.assertEqual(EvaluationScheduleOccurrence.objects.get().status, "SUBMITTED")
 
     def test_old_enabled_zero_daily_limits_do_not_block_schedule(self):
@@ -325,23 +339,23 @@ class ScheduleTests(ScheduleFixture, TestCase):
             call_limit=0, input_token_limit=0, output_token_limit=0
         )
         self.create()
-        self.assertEqual(dispatch_due_schedules(), 1)
+        self.assertEqual(self.deliver_schedule(), 1)
         self.assertEqual(EvaluationScheduleOccurrence.objects.get().status, "SUBMITTED")
 
     def test_due_once_uses_pinned_request_reserves_budget_and_links_ui_run(self):
         schedule, _ = self.create()
-        self.assertEqual(dispatch_due_schedules(), 1)
-        self.assertEqual(dispatch_due_schedules(), 0)
+        self.assertEqual(self.deliver_schedule(), 1)
+        self.assertEqual(self.deliver_schedule(), 0)
         occurrence = schedule.occurrences.get()
         self.assertEqual(occurrence.pk, uuid5(schedule.pk, "2026-10-03"))
         self.assertEqual(occurrence.status, "SUBMITTED")
         self.assertEqual(occurrence.run_id, occurrence.pk)
-        self.assertEqual(occurrence.run.status, "QUEUED")
+        self.assertEqual(occurrence.run.status, "RUNNING")
         self.assertEqual(occurrence.run.reference_capture_id, f"run:{self.run.pk}")
         self.assertEqual(occurrence.run.baseline_version, 1)
         self.assertEqual(occurrence.run.budget_reservation.max_calls, 6)
         self.assertIs(occurrence.run.live_config["faithfulness_enabled"], True)
-        self.dispatch.assert_called_once()
+        self.parameters.assert_called_once()
         data = self.client.get(URL).json()["results"][0]
         self.assertEqual(data["occurrences"][0]["run_id"], str(occurrence.pk))
 
@@ -353,43 +367,45 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.assertEqual(row["dataset_label"], dataset_label(self.dataset))
         self.assertEqual(self.client.post(URL, body, format="json").status_code, 200)
         self.assertEqual(EvaluationSchedule.objects.count(), 1)
-        self.assertEqual(dispatch_due_schedules(), 1)
-        self.assertEqual(dispatch_due_schedules(), 0)
+        self.assertEqual(self.deliver_schedule(), 1)
+        self.assertEqual(self.deliver_schedule(), 0)
         occurrence = schedule.occurrences.get()
         self.assertEqual(occurrence.status, "SUBMITTED")
         self.assertEqual(occurrence.run_id, uuid5(schedule.pk, "2026-10-03"))
-        self.dispatch.assert_called_once()
+        self.parameters.assert_called_once()
 
     def test_release_change_blocks_existing_schedule_before_any_paid_dispatch(self):
         schedule, body = self.create()
         changed_release = deepcopy(read_release(self.dataset))
         changed_release["pipeline"]["sha256"] = "0" * 64
         with patch("apps.evaluations.services.read_release", return_value=changed_release):
-            self.assertEqual(dispatch_due_schedules(), 1)
+            self.assertEqual(self.deliver_schedule(), 1)
         occurrence = schedule.occurrences.get()
         self.assertEqual(occurrence.status, "BLOCKED")
         self.assertEqual(occurrence.reason_code, "BASELINE_OR_PROFILE_CHANGED")
         self.assertEqual(EvaluationRun.objects.count(), 1)
         self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
         self.assertEqual(self.client.post(URL, body, format="json").status_code, 200)
 
-    def test_restart_recovers_pending_slot_and_prefect_uncertainty_keeps_same_request(self):
+    def test_restart_recovers_pending_slot_and_response_loss_keeps_same_flow(self):
         schedule, _ = self.create()
         occurrence = EvaluationScheduleOccurrence.objects.create(
             id=uuid5(schedule.pk, "2026-10-03"),
             schedule=schedule,
             scheduled_on=NOW.date(),
         )
-        self.dispatch.side_effect = prefect_client.PrefectUnavailable
-        dispatch_due_schedules()
+        flow_id = uuid4()
+        self.deliver_schedule(flow_id=flow_id)
         occurrence.refresh_from_db()
         self.assertEqual(occurrence.status, "SUBMITTED")
-        self.assertEqual(occurrence.run.error_code, "PREFECT_DISPATCH_UNCONFIRMED")
-        dispatch_due_schedules()
-        self.dispatch.assert_called_once()
+        self.assertEqual(occurrence.run.prefect_flow_run_id, flow_id)
+        self.assertEqual(self.deliver_schedule(flow_id=flow_id), 1)
+        self.assertEqual(self.deliver_schedule(), 0)
+        self.assertEqual(self.parameters.call_count, 2)
+        self.assertEqual(EvaluationBudgetReservation.objects.count(), 2)
         self.now.return_value += timedelta(days=1)
-        dispatch_due_schedules()
+        self.deliver_schedule()
         self.assertEqual(
             schedule.occurrences.order_by("-scheduled_on").first().reason_code,
             "PREVIOUS_RUN_UNFINISHED",
@@ -399,12 +415,12 @@ class ScheduleTests(ScheduleFixture, TestCase):
     def test_seoul_boundary_end_date_and_no_backfill(self):
         schedule, _ = self.create()
         self.now.return_value = NOW - timedelta(seconds=1)
-        self.assertEqual(dispatch_due_schedules(), 0)
+        self.assertEqual(self.deliver_schedule(), 0)
         self.now.return_value = NOW + timedelta(days=2)
-        self.assertEqual(dispatch_due_schedules(), 1)
+        self.assertEqual(self.deliver_schedule(), 1)
         self.assertEqual(str(schedule.occurrences.get().scheduled_on), "2026-10-05")
         self.now.return_value += timedelta(days=1)
-        self.assertEqual(dispatch_due_schedules(), 0)
+        self.assertEqual(self.deliver_schedule(), 0)
         self.assertEqual(self.client.get(URL).json()["results"][0]["state"], "expired")
 
     def test_restart_marks_old_pending_day_blocked_without_backfill(self):
@@ -415,29 +431,29 @@ class ScheduleTests(ScheduleFixture, TestCase):
             scheduled_on=NOW.date(),
         )
         self.now.return_value += timedelta(days=1)
-        dispatch_due_schedules()
+        self.deliver_schedule()
         old.refresh_from_db()
         self.assertEqual((old.status, old.reason_code), ("BLOCKED", "MISSED_SCHEDULE_DAY"))
         self.assertEqual(schedule.occurrences.filter(status="SUBMITTED").count(), 1)
-        self.dispatch.assert_called_once()
+        self.parameters.assert_called_once()
 
     def test_cancelled_settled_run_allows_next_day_without_reusing_budget(self):
         schedule, _ = self.create()
-        dispatch_due_schedules()
+        self.deliver_schedule()
         run = schedule.occurrences.get().run
         run.status = "CANCELLED"
         run.cancel_requested_at = NOW
         run.save()
         close_after_cancellation(run)
         self.now.return_value += timedelta(days=1)
-        dispatch_due_schedules()
+        self.deliver_schedule()
         self.assertEqual(schedule.occurrences.filter(status="SUBMITTED").count(), 2)
         self.budget.refresh_from_db()
         self.assertEqual(self.budget.allocated_calls, 6)
 
     def test_closed_run_with_unknown_usage_blocks_next_day(self):
         schedule, _ = self.create()
-        dispatch_due_schedules()
+        self.deliver_schedule()
         run = schedule.occurrences.get().run
         EvaluationBudgetCall.objects.create(
             reservation=run.budget_reservation,
@@ -451,14 +467,14 @@ class ScheduleTests(ScheduleFixture, TestCase):
         run.save()
         close_after_cancellation(run)
         self.now.return_value += timedelta(days=1)
-        dispatch_due_schedules()
+        self.deliver_schedule()
         self.assertEqual(
             schedule.occurrences.order_by("-scheduled_on").first().reason_code,
             "PREVIOUS_BUDGET_UNSETTLED",
         )
         self.budget.refresh_from_db()
         self.assertEqual(self.budget.allocated_calls, 1)
-        self.dispatch.assert_called_once()
+        self.parameters.assert_called_once()
 
     def test_midnight_between_validation_and_reservation_rolls_back_admission(self):
         schedule, _ = self.create(daily_at="23:59")
@@ -470,11 +486,11 @@ class ScheduleTests(ScheduleFixture, TestCase):
             return reserve(run, **kwargs)
 
         with patch("apps.evaluations.services.reserve", side_effect=after_midnight):
-            dispatch_due_schedules()
+            self.deliver_schedule()
         self.assertEqual(schedule.occurrences.get().status, "BLOCKED")
         self.assertEqual(EvaluationRun.objects.count(), 1)
         self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_baseline_revoked_before_due_blocks_without_reservation(self):
         schedule, _ = self.create()
@@ -482,10 +498,10 @@ class ScheduleTests(ScheduleFixture, TestCase):
             self.url + "/baseline", {"baseline_version": 1, "reason": "검토 철회"}, format="json"
         )
         self.assertEqual(response.status_code, 200)
-        dispatch_due_schedules()
+        self.deliver_schedule()
         self.assertEqual(schedule.occurrences.get().reason_code, "BASELINE_OR_PROFILE_CHANGED")
         self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_removed_model_blocks_and_never_follows_new_model(self):
         schedule, _ = self.create()
@@ -493,9 +509,9 @@ class ScheduleTests(ScheduleFixture, TestCase):
             os.environ,
             {"LLMOPS_LIVE_MODEL": "different-model", "LLMOPS_ALLOWED_MODELS": "different-model"},
         ):
-            dispatch_due_schedules()
+            self.deliver_schedule()
         self.assertEqual(schedule.occurrences.get().status, "BLOCKED")
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_schedule_keeps_selected_model_when_server_default_changes(self):
         dataset = next(item for item in public_datasets() if item["id"] == self.dataset)
@@ -504,22 +520,22 @@ class ScheduleTests(ScheduleFixture, TestCase):
         )
         schedule, _ = self.create(**option)
         with patch.dict(os.environ, {"LLMOPS_LIVE_MODEL": "gpt-5.6-luna"}):
-            dispatch_due_schedules()
+            self.deliver_schedule()
         occurrence = schedule.occurrences.get()
         self.assertEqual(occurrence.status, "SUBMITTED")
         self.assertEqual(occurrence.run.live_config["model"], "gpt-6-sol")
-        self.dispatch.assert_called_once()
+        self.parameters.assert_called_once()
 
     def test_budget_reduction_or_disable_blocks_and_does_not_retry_that_day(self):
         schedule, _ = self.create()
         self.budget.call_limit = 0
         self.budget.save()
-        dispatch_due_schedules()
+        self.deliver_schedule()
         self.assertEqual(schedule.occurrences.get().reason_code, "LIVE_BUDGET_UNAVAILABLE")
         self.budget.call_limit = 100
         self.budget.save()
-        dispatch_due_schedules()
-        self.dispatch.assert_not_called()
+        self.deliver_schedule()
+        self.parameters.assert_not_called()
 
     def test_pause_is_audited_replay_safe_and_replacement_requires_new_approval(self):
         schedule, body = self.create()
@@ -532,7 +548,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
             409,
         )
         self.assertEqual(self.client.post(URL, body, format="json").json()["state"], "paused")
-        self.assertEqual(dispatch_due_schedules(), 0)
+        self.assertEqual(self.deliver_schedule(), 0)
         schedule.refresh_from_db()
         self.assertEqual(schedule.paused_by, self.user)
         self.assertIsNone(schedule.active_dataset)
@@ -551,13 +567,13 @@ class ScheduleTests(ScheduleFixture, TestCase):
             return read_candidate(run)
 
         with patch("apps.evaluations.services.read_candidate", side_effect=pause_then_read):
-            dispatch_due_schedules()
+            self.deliver_schedule()
         self.assertEqual(schedule.occurrences.get().reason_code, "SCHEDULE_CLOSED")
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_pause_closes_pending_days_and_preserves_submitted_and_blocked_history(self):
         schedule, _ = self.create()
-        dispatch_due_schedules()
+        self.deliver_schedule()
         submitted = schedule.occurrences.get()
         run_before = EvaluationRun.objects.values().get(pk=submitted.run_id)
         reservation_before = list(EvaluationBudgetReservation.objects.values())
@@ -599,7 +615,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.assertEqual(self.client.post(url, payload, format="json").status_code, 200)
         pending.refresh_from_db()
         self.assertEqual(pending.updated_at, NOW + timedelta(minutes=1))
-        self.dispatch.assert_called_once()
+        self.parameters.assert_called_once()
 
     def test_matching_pause_retry_closes_legacy_pending_without_changing_audit(self):
         schedule, _ = self.create()
@@ -640,7 +656,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
             audit,
         )
         self.assertEqual(EvaluationRun.objects.count(), 1)
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_pause_and_pending_close_roll_back_together(self):
         schedule, _ = self.create()
@@ -668,7 +684,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.assertIsNone(schedule.paused_at)
         self.assertEqual(schedule.active_dataset, schedule.dataset_id)
         self.assertEqual(pending.status, "PENDING")
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_session_and_csrf_are_required_for_writes(self):
         client = APIClient(enforce_csrf_checks=True)
@@ -685,7 +701,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
         schedule, _ = self.create()
         with self.assertRaises(IntegrityError), transaction.atomic():
             EvaluationSchedule.objects.filter(pk=schedule.pk).update(active_dataset=None)
-        dispatch_due_schedules()
+        self.deliver_schedule()
         with self.assertRaises(IntegrityError), transaction.atomic():
             EvaluationScheduleOccurrence.objects.create(
                 id=uuid4(),
@@ -696,12 +712,13 @@ class ScheduleTests(ScheduleFixture, TestCase):
 
 @override_settings(LLMOPS_SCHEDULES_ENABLED=False)
 class ScheduleWorkerTests(SimpleTestCase):
-    def test_worker_disabled_policy_skips_schedule_processing(self):
+    def test_worker_only_synchronizes_definitions_without_creating_runs(self):
         # Worker는 연결을 정리하므로 TestCase의 열린 transaction 안에서 실행하지 않는다.
-        # 정책 조회와 다른 작업을 격리한다. 비활성일 때 일정·발생 행 접근은 허용하지 않는다.
+        # 동기화 프로세스가 직접 평가를 접수하지 않는지 확인한다.
         prefix = "apps.evaluations.management.commands.sync_evaluations."
         with (
-            patch("apps.evaluations.schedules.enabled", return_value=False) as policy,
+            patch(prefix + "sync_schedules", return_value=None) as register,
+            patch("apps.evaluations.schedules.submit_run") as submit,
             patch(prefix + "prune_expired_samples", return_value=0) as prune,
             patch(prefix + "process_pending_samples", return_value=0) as process,
             patch(prefix + "sync_pending_runs", return_value=0) as sync,
@@ -710,7 +727,8 @@ class ScheduleWorkerTests(SimpleTestCase):
         prune.assert_called_once_with()
         process.assert_called_once_with(batch_size=25)
         sync.assert_called_once_with(batch_size=25, interval_seconds=10)
-        policy.assert_called_once_with()
+        register.assert_called_once_with(None)
+        submit.assert_not_called()
 
 
 @override_settings(
@@ -740,7 +758,7 @@ class ConcurrentScheduleTests(ScheduleFixture, TransactionTestCase):
         self.assertCountEqual(results, [200, 200, 400, 400])
         self.assertEqual(EvaluationSchedule.objects.count(), 1)
         self.assertFalse(EvaluationScheduleOccurrence.objects.exists())
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_pause_racing_dispatch_leaves_no_pending_or_cancelled_submitted_run(self):
         schedule, _ = self.create()
@@ -755,7 +773,7 @@ class ConcurrentScheduleTests(ScheduleFixture, TransactionTestCase):
                         schedule.pk, self.user, request_id=uuid4(), reason="접수 경합 중지"
                     )
                 else:
-                    dispatch_due_schedules()
+                    self.deliver_schedule()
             finally:
                 close_old_connections()
 
@@ -768,10 +786,10 @@ class ConcurrentScheduleTests(ScheduleFixture, TransactionTestCase):
         self.assertIn(submitted, (0, 1))
         self.assertEqual(EvaluationRun.objects.count(), 1 + submitted)
         self.assertEqual(EvaluationBudgetReservation.objects.count(), 1 + submitted)
-        self.assertEqual(self.dispatch.call_count, submitted)
+        self.assertEqual(self.parameters.call_count, submitted)
         for occurrence in schedule.occurrences.all():
             if occurrence.status == "SUBMITTED":
-                self.assertEqual(occurrence.run.status, "QUEUED")
+                self.assertEqual(occurrence.run.status, "RUNNING")
                 self.assertIsNone(occurrence.run.cancel_requested_at)
             else:
                 self.assertEqual(
@@ -786,7 +804,7 @@ class ConcurrentScheduleTests(ScheduleFixture, TransactionTestCase):
             close_old_connections()
             try:
                 barrier.wait(timeout=10)
-                return dispatch_due_schedules()
+                return self.deliver_schedule()
             finally:
                 close_old_connections()
 
@@ -796,11 +814,12 @@ class ConcurrentScheduleTests(ScheduleFixture, TransactionTestCase):
         self.assertEqual(EvaluationRun.objects.count(), 2)
         self.assertEqual(EvaluationBudgetReservation.objects.count(), 2)
         self.assertEqual(schedule.occurrences.get().status, "SUBMITTED")
-        # 여러 HTTP 재전송은 Prefect가 요청 ID로 합친다. Ops DB 예약은 항상 한 건이다.
+        # 동일 회차에 서로 다른 Flow Run이 도착해도 한 실행에만 명세를 반환한다.
+        self.parameters.assert_called_once()
         self.assertTrue(
             all(
                 call.args[0].pk == schedule.occurrences.get().pk
-                for call in self.dispatch.call_args_list
+                for call in self.parameters.call_args_list
             )
         )
 

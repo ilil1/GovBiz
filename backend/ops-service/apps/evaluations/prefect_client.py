@@ -32,15 +32,17 @@ class PrefectUnavailable(Exception):
     pass
 
 
-def request_json(path, payload=None, *, expected_type=dict, max_bytes=None):
+def request_json(path, payload=None, *, expected_type=dict, max_bytes=None, method=None):
     request = Request(
         settings.PREFECT_API_URL + path,
         data=None if payload is None else json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"},
-        method="GET" if payload is None else "POST",
+        method=method or ("GET" if payload is None else "POST"),
     )
     try:
         with urlopen(request, timeout=3) as response:
+            if expected_type is type(None) and response.status == 204:
+                return None
             if max_bytes is None:
                 data = json.load(response)
             else:

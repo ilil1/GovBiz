@@ -9,6 +9,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from . import prefect_client
 from .admission import AdmissionUnavailable, lock_admission, require_open
 from .artifact_store import ResultsUnavailable
 from .baselines import lock_baseline
@@ -262,67 +263,68 @@ def require_previous_finished(dataset_id):
         raise ScheduleBlocked("PREVIOUS_BUDGET_UNSETTLED")
 
 
-def dispatch_due_schedules():
-    if not enabled():
-        return 0
+def admit_scheduled_run(schedule_id, flow_id, scheduled_at):
+    """Prefect가 시작한 한 회차만 승인한다. 지연된 다른 날짜의 실행은 넘겨받지 않는다."""
     now = timezone.now().astimezone(SEOUL)
-    stale_schedules = (
-        EvaluationScheduleOccurrence.objects.filter(status="PENDING", scheduled_on__lt=now.date())
-        .values_list("schedule_id", flat=True)
-        .distinct()
-    )
-    for schedule_id in list(stale_schedules):
-        with transaction.atomic():
-            EvaluationSchedule.objects.select_for_update().get(pk=schedule_id)
-            EvaluationScheduleOccurrence.objects.filter(
-                schedule_id=schedule_id, status="PENDING", scheduled_on__lt=now.date()
-            ).update(status="BLOCKED", reason_code="MISSED_SCHEDULE_DAY", updated_at=timezone.now())
-    ids = EvaluationSchedule.objects.filter(
-        paused_at__isnull=True,
-        starts_on__lte=now.date(),
-        ends_on__gte=now.date(),
-        daily_at__lte=now.time(),
-    ).values_list("id", flat=True)
-    count = 0
-    for schedule_id in list(ids):
-        with transaction.atomic():
-            schedule = EvaluationSchedule.objects.select_for_update().get(pk=schedule_id)
-            if schedule.paused_at is not None:
-                continue
-            occurrence, _ = EvaluationScheduleOccurrence.objects.get_or_create(
-                id=uuid5(schedule_id, now.date().isoformat()),
-                defaults={"schedule": schedule, "scheduled_on": now.date()},
-            )
-            if occurrence.status != "PENDING":
-                continue
-        try:
-            submit_run(
-                schedule.requested_by,
-                occurrence.pk,
-                **schedule.request,
-                schedule_occurrence_id=occurrence.pk,
-            )
-        except (
-            ScheduleBlocked,
-            BudgetUnavailable,
-            AdmissionUnavailable,
-            ResultsUnavailable,
-            RequestConflict,
-            ValueError,
-        ) as error:
-            if isinstance(error, RagEvaluationRetired):
-                code = "RAG_EVALUATION_RETIRED"
-            elif isinstance(error, (ScheduleBlocked, AdmissionUnavailable)):
-                code = error.code
-            elif isinstance(error, BudgetUnavailable):
-                code = "LIVE_BUDGET_UNAVAILABLE"
-            elif isinstance(error, ResultsUnavailable):
-                code = "RESULTS_UNAVAILABLE"
-            else:
-                code = "BASELINE_OR_PROFILE_CHANGED"
-            # 다른 dispatcher가 이미 접수한 결과는 덮어쓰지 않는다.
-            EvaluationScheduleOccurrence.objects.filter(pk=occurrence.pk, status="PENDING").update(
-                status="BLOCKED", reason_code=code, updated_at=timezone.now()
-            )
-        count += 1
-    return count
+    slot = scheduled_at.astimezone(SEOUL)
+    skipped = {"status": "SKIPPED"}
+    if not enabled() or slot.date() != now.date() or slot > now:
+        return skipped
+    with transaction.atomic():
+        schedule = EvaluationSchedule.objects.select_for_update().get(pk=schedule_id)
+        if (
+            schedule.paused_at is not None
+            or not schedule.starts_on <= slot.date() <= schedule.ends_on
+            or slot.time() != schedule.daily_at
+        ):
+            return skipped
+        schedule.occurrences.filter(status="PENDING", scheduled_on__lt=slot.date()).update(
+            status="BLOCKED", reason_code="MISSED_SCHEDULE_DAY", updated_at=timezone.now()
+        )
+        occurrence, _ = EvaluationScheduleOccurrence.objects.get_or_create(
+            id=uuid5(schedule_id, slot.date().isoformat()),
+            defaults={"schedule": schedule, "scheduled_on": slot.date()},
+        )
+        if occurrence.status == "SUBMITTED":
+            # 승인 응답을 받지 못한 동일 Flow Run만 같은 명세를 다시 받을 수 있다.
+            run = occurrence.run
+            if (
+                run.prefect_flow_run_id == flow_id
+                and run.status == "RUNNING"
+                and not run.cancel_requested_at
+            ):
+                return {"status": "SUBMITTED", "parameters": prefect_client.run_parameters(run)}
+            return skipped
+        if occurrence.status != "PENDING":
+            return skipped
+    try:
+        run, _ = submit_run(
+            schedule.requested_by,
+            occurrence.pk,
+            **schedule.request,
+            schedule_occurrence_id=occurrence.pk,
+            scheduled_flow_id=flow_id,
+        )
+    except (
+        ScheduleBlocked,
+        BudgetUnavailable,
+        AdmissionUnavailable,
+        ResultsUnavailable,
+        RequestConflict,
+        ValueError,
+    ) as error:
+        if isinstance(error, RagEvaluationRetired):
+            code = "RAG_EVALUATION_RETIRED"
+        elif isinstance(error, (ScheduleBlocked, AdmissionUnavailable)):
+            code = error.code
+        elif isinstance(error, BudgetUnavailable):
+            code = "LIVE_BUDGET_UNAVAILABLE"
+        elif isinstance(error, ResultsUnavailable):
+            code = "RESULTS_UNAVAILABLE"
+        else:
+            code = "BASELINE_OR_PROFILE_CHANGED"
+        changed = EvaluationScheduleOccurrence.objects.filter(
+            pk=occurrence.pk, status="PENDING"
+        ).update(status="BLOCKED", reason_code=code, updated_at=timezone.now())
+        return {"status": "BLOCKED", "code": code} if changed else skipped
+    return {"status": "SUBMITTED", "parameters": prefect_client.run_parameters(run)}

@@ -27,6 +27,8 @@ dev = [
 ]
 
 [tool.uv]
+# Prefect 3.8.6의 예약 실행 일괄 등록은 SQLAlchemy 2.1에서 실패한다. 서버 이미지와 맞춘다.
+constraint-dependencies = ["sqlalchemy==2.0.52"]
 cache-keys = [{ file = "pyproject.toml" }, { file = "__init__.py" }, { file = "serve.py" }, { file = "orchestration/*.py" }]
 required-version = "==0.12.5"
 

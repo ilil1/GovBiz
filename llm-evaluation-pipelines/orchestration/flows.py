@@ -5,7 +5,10 @@ from contextlib import ExitStack
 from hashlib import sha256
 import json
 import os
+from urllib.parse import urlsplit
 from uuid import UUID
+
+import httpx
 
 ROOT = None  # 명시적인 소스 검증에서만 checkout 경로를 지정한다.
 
@@ -435,3 +438,39 @@ def evaluate_saved_capture(
         raise
     flush_results(client, output)
     return result
+
+
+@task(name="admit-scheduled-evaluation", retries=2, retry_delay_seconds=2,
+      cache_policy=NO_CACHE, persist_result=False)
+def admit_schedule(schedule_id: str, flow_id: str) -> dict:
+    """정기 실행의 승인 응답만 재요청한다. 모델 호출과 결과 저장은 재시도하지 않는다."""
+    url = os.environ.get("LLMOPS_OPS_API_URL", "http://127.0.0.1:18001").rstrip("/")
+    token = os.environ.get("LLMOPS_BUDGET_TOKEN", "")
+    parsed = urlsplit(url)
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username
+            or parsed.password or parsed.path or parsed.query or parsed.fragment
+            or not 32 <= len(token) <= 256):
+        raise RuntimeError("Ops schedule connection is not configured")
+    response = httpx.post(
+        f"{url}/internal/llmops/schedules/{UUID(schedule_id)}/admit",
+        headers={"Authorization": "Bearer " + token}, json={"flow_id": str(UUID(flow_id))},
+        timeout=12, trust_env=False, follow_redirects=False,
+    )
+    response.raise_for_status()
+    result = response.json()
+    if result.get("status") in {"BLOCKED", "SKIPPED"}:
+        return result
+    params = result.get("parameters")
+    if (result.get("status") != "SUBMITTED" or not isinstance(params, dict)
+            or params.get("execution_mode") != "live" or not params.get("execution_spec")):
+        raise ValueError("Invalid Ops schedule admission")
+    return result
+
+
+@flow(name="govbiz-scheduled-answer-evaluation", retries=0, persist_result=False)
+def evaluate_scheduled_answer(schedule_id: str) -> dict:
+    """Prefect 일정의 실행 ID를 유지한 채 승인된 명세로 공통 평가를 진행한다."""
+    admission = admit_schedule(schedule_id, str(flow_run.id))
+    if admission["status"] != "SUBMITTED":
+        return admission
+    return evaluate_saved_capture.fn(**admission["parameters"])

@@ -21,7 +21,6 @@ from .models import (
     EvaluationScheduleSettingsChange,
 )
 from .schedule_settings import change_settings, lock_settings
-from .schedules import dispatch_due_schedules
 from .services import RequestConflict
 from .test_budget import TOKEN
 from .test_schedules import NOW, ScheduleFixture
@@ -253,31 +252,31 @@ class SchedulePolicyAdmissionTests(ScheduleFixture, TestCase):
     def test_off_blocks_new_plans_and_dispatch_preserves_existing_request_retry(self):
         schedule, body = self.create()
         self.change(False)
-        self.assertEqual(dispatch_due_schedules(), 0)
+        self.assertEqual(self.deliver_schedule(), 0)
         self.assertFalse(schedule.occurrences.exists())
         self.assertEqual(
             self.client.post("/api/v1/ops/schedules", body, format="json").status_code, 200
         )
         rejected = self.client.post("/api/v1/ops/schedules", self.payload(), format="json")
         self.assertEqual(rejected.json()["code"], "SCHEDULE_DISABLED")
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_policy_on_enables_paid_evaluation_with_legacy_off(self):
         with override_settings(LLMOPS_SCHEDULES_ENABLED=False, LLMOPS_LIVE_ENABLED=False):
             self.change(True)
             schedule, _ = self.create()
-            self.assertEqual(dispatch_due_schedules(), 1)
+            self.assertEqual(self.deliver_schedule(), 1)
         self.assertEqual(schedule.occurrences.get().status, "SUBMITTED")
 
     def test_enabled_policy_cannot_dispatch_existing_plan_when_paid_execution_is_off(self):
         schedule, _ = self.create()
         EvaluationScheduleSettings.objects.filter(pk=1).update(live_enabled=None)
         with override_settings(LLMOPS_LIVE_ENABLED=False):
-            self.assertEqual(dispatch_due_schedules(), 1)
+            self.assertEqual(self.deliver_schedule(), 1)
         self.assertEqual(schedule.occurrences.get().reason_code, "SCHEDULE_DISABLED")
         self.assertEqual(EvaluationRun.objects.count(), 1)
         self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_disable_after_initial_validation_prevents_plan_creation(self):
         from .schedules import baseline_choices
@@ -291,22 +290,22 @@ class SchedulePolicyAdmissionTests(ScheduleFixture, TestCase):
             response = self.client.post("/api/v1/ops/schedules", self.payload(), format="json")
         self.assertEqual(response.json()["code"], "SCHEDULE_DISABLED")
         self.assertFalse(EvaluationSchedule.objects.exists())
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_disabling_preserves_admitted_runs_and_skips_old_days_on_reenable(self):
         schedule, _ = self.create()
-        dispatch_due_schedules()
+        self.deliver_schedule()
         occurrence = schedule.occurrences.get()
         run_before = EvaluationRun.objects.values().get(pk=occurrence.run_id)
         reservation_before = list(EvaluationBudgetReservation.objects.values())
         self.change(False)
         self.now.return_value += timedelta(days=1)
-        self.assertEqual(dispatch_due_schedules(), 0)
+        self.assertEqual(self.deliver_schedule(), 0)
         self.assertEqual(EvaluationRun.objects.values().get(pk=occurrence.run_id), run_before)
         self.assertEqual(list(EvaluationBudgetReservation.objects.values()), reservation_before)
         self.now.return_value += timedelta(days=1)
         self.change(True)
-        dispatch_due_schedules()
+        self.deliver_schedule()
         self.assertEqual(
             list(
                 schedule.occurrences.order_by("scheduled_on").values_list("scheduled_on", flat=True)
@@ -364,7 +363,7 @@ class ConcurrentSchedulePolicyAdmissionTests(ScheduleFixture, TransactionTestCas
         def dispatch():
             close_old_connections()
             try:
-                return dispatch_due_schedules()
+                return self.deliver_schedule()
             finally:
                 close_old_connections()
 
@@ -386,7 +385,7 @@ class ConcurrentSchedulePolicyAdmissionTests(ScheduleFixture, TransactionTestCas
         self.assertEqual(schedule.occurrences.get().reason_code, "SCHEDULE_DISABLED")
         self.assertEqual(EvaluationRun.objects.count(), 1)
         self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
-        self.dispatch.assert_not_called()
+        self.parameters.assert_not_called()
 
     def test_admission_committed_before_disable_preserves_its_run_and_reservation(self):
         from .budget import reserve
@@ -403,7 +402,7 @@ class ConcurrentSchedulePolicyAdmissionTests(ScheduleFixture, TransactionTestCas
         def dispatch():
             close_old_connections()
             try:
-                return dispatch_due_schedules()
+                return self.deliver_schedule()
             finally:
                 close_old_connections()
 
@@ -437,9 +436,9 @@ class ConcurrentSchedulePolicyAdmissionTests(ScheduleFixture, TransactionTestCas
                 self.assertFalse(update.result(timeout=10)["enabled"])
         occurrence = schedule.occurrences.get()
         self.assertEqual(occurrence.status, "SUBMITTED")
-        self.assertEqual(occurrence.run.status, "QUEUED")
+        self.assertEqual(occurrence.run.status, "RUNNING")
         self.assertIsNone(occurrence.run.cancel_requested_at)
         self.assertEqual(EvaluationRun.objects.count(), 2)
         self.assertEqual(EvaluationBudgetReservation.objects.count(), 2)
-        self.assertEqual(dispatch_due_schedules(), 0)
-        self.dispatch.assert_called_once()
+        self.assertEqual(self.deliver_schedule(), 0)
+        self.parameters.assert_called_once()

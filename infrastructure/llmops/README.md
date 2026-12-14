@@ -25,12 +25,18 @@ AI 프로젝트는 `>=3.12,<3.13`으로 제한하며 `.python-version`과 `uv.lo
 
 ## 개발 반영 현황
 
-2026-10-03: 종료일을 지정하는 일별 정기 평가가 추가됐다. API와 `ops-sync`에
+T6 정기 평가는 Prefect의 `scheduled-answer-evaluation`에 계획별 일정을 등록한다. API와 `ops-sync`에
 `LLMOPS_SCHEDULES_ENABLED`를 함께 전달하며 기본값은 `false`다. 현재 Compose의 값을 바꾸거나
 실제 유료 예약을 생성하지 않는다. 기능을 사용하려면 `0028_daily_evaluation_schedules` migration 후
 자료에 저장된 비교 답변 또는 검토된 비교 기준, 누적 사용 한도, 유료 실행 설정을 갖추고 React에서 전송 자료와 기간별 최대 호출량을
-승인해야 한다. 기존 실행기·Prefect를 재사용하며 새 컨테이너를 추가하지 않는다.
+승인해야 한다. `ops-sync`는 계획을 Prefect의 일별 RRule과 동기화한다. Prefect가 예약한 실행에서
+Runner가 Ops에 회차 승인을 요청하고 실행 명세를 받는다. 수동·정기 작업은 같은 Runner에서 실행한다.
+Prefect 3.8.6의 일괄 예약을 위해 로컬 SQLAlchemy 버전도 서버 이미지의 2.0.52와 일치시킨다.
 [API·시각·중지·중복 방지 계약](../../backend/ops-service/README.md#종료일이-있는-일별-정기-평가)을 참고한다.
+
+전환할 때는 Ops API, `ops-sync`, 평가 실행기에 같은 버전의 실행 명세를 배포한다.
+기존 계획에서 승인한 실행 조건과 새 실행 명세가 다르면 Ops가 새 회차를 차단한다.
+이 경우 기존 계획을 중지하고 T6에서 변경된 조건을 확인한 뒤 새 계획을 승인한다.
 
 관리자 정기 접수 설정은 DB 정책이 `LLMOPS_SCHEDULES_ENABLED`보다 우선한다.
 정기 접수를 활성화해 저장하면 새 모델 평가도 함께 허용한다. 기존에 활성화된 정기 접수는
@@ -443,7 +449,7 @@ Migration `0006_evaluationrun_sync_attempted_at`을 적용한 뒤 `ops-service`�
   확인 시도가 오래된 실행부터 처리해 오류 한 건이 뒤의 실행을 계속 밀어내지 않게 한다.
 - `synced_at`은 마지막 성공 확인 시각, `sync_attempted_at`은 마지막 시도 시각이다.
   연결 실패는 기존 상태·성공 확인 시각을 유지하고 오류를 표시한다.
-- 접수 응답 유실은 UUID 기반 Prefect idempotency key와 저장된 인자로 기존 실행만 조회한다.
+- 수동 접수 응답 유실은 UUID 기반 Prefect idempotency key와 저장된 인자로 기존 실행만 조회한다.
   찾지 못하면 `REQUESTED`·접수 미확인으로 남긴다. 자동 생성·재시작·모델 호출은 하지 않는다.
 - 미완료 실행을 60초 이상 확인하지 못하면 API의 `status_stale`과 목록의 **상태 확인 지연**으로 표시한다.
   목록 API는 Prefect에 직접 연결하지 않아 서버 장애가 목록 요청을 길게 막지 않는다.

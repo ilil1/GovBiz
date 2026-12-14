@@ -61,12 +61,13 @@ assert not any(name.split(".", 1)[0] in {"prefect", "pipelines", "app", "apps"} 
 
 def test_entrypoint_serves_answer_evaluation_with_one_run(monkeypatch):
     from pipelines import serve
-    from pipelines.orchestration.flows import evaluate_saved_capture
+    from pipelines.orchestration.flows import evaluate_saved_capture, evaluate_scheduled_answer
 
     assert serve.evaluate_saved_capture is evaluate_saved_capture
     assert evaluate_saved_capture.name == "govbiz-ops-evidence-evaluation"
     registrations = []
     monkeypatch.setattr(evaluate_saved_capture, "to_deployment", lambda **options: ("evaluation", options))
+    monkeypatch.setattr(evaluate_scheduled_answer, "to_deployment", lambda **options: ("scheduled", options))
     monkeypatch.setattr(serve, "serve_deployments", lambda *deployments, **options: registrations.append((deployments, options)))
 
     (installed,) = distributions(name="govbiz-orchestration", path=[sysconfig.get_path("purelib")])
@@ -79,6 +80,7 @@ def test_entrypoint_serves_answer_evaluation_with_one_run(monkeypatch):
     from prefect.types.entrypoint import EntrypointType
     assert registrations == [((
         ("evaluation", {"name": "answer-evaluation", "entrypoint_type": EntrypointType.MODULE_PATH}),
+        ("scheduled", {"name": "scheduled-answer-evaluation", "entrypoint_type": EntrypointType.MODULE_PATH}),
     ), {"limit": 1})]
 
 
@@ -86,6 +88,7 @@ def test_entrypoint_serves_answer_evaluation_with_one_run(monkeypatch):
     "filename,function,name",
     [
         ("flows.py", "evaluate_saved_capture", "govbiz-ops-evidence-evaluation"),
+        ("flows.py", "evaluate_scheduled_answer", "govbiz-scheduled-answer-evaluation"),
         ("capture.py", "evaluate_capture", "govbiz-evidence-capture-evaluation"),
     ],
 )

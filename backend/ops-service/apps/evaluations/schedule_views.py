@@ -2,11 +2,14 @@
 
 from uuid import UUID
 
+from django.conf import settings
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.views.decorators.cache import never_cache
 from rest_framework import serializers
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from .admission import AdmissionUnavailable
@@ -14,9 +17,36 @@ from .artifact_store import ResultsUnavailable
 from .budget import BudgetUnavailable
 from .catalog import dataset_label, get_dataset
 from .models import EvaluationSchedule
+from .prefect_client import PrefectUnavailable
+from .prefect_schedules import scheduled_start
 from .schedule_settings import change_settings, enabled, status
-from .schedules import SEOUL, ScheduleBlocked, create_schedule, pause_schedule
+from .schedules import SEOUL, ScheduleBlocked, admit_scheduled_run, create_schedule, pause_schedule
 from .services import BuiltinDatasetRetired, RequestConflict
+
+
+@never_cache
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def admit_prefect_schedule(request, schedule_id):
+    token = settings.LLMOPS_BUDGET_TOKEN
+    if len(token) < 32 or not constant_time_compare(
+        request.headers.get("Authorization", ""), "Bearer " + token
+    ):
+        return Response({"code": "BUDGET_AUTH_REQUIRED"}, status=403)
+    if not isinstance(request.data, dict) or set(request.data) != {"flow_id"}:
+        return Response({"code": "INVALID_SCHEDULE_RUN"}, status=400)
+    try:
+        flow_id = UUID(str(request.data["flow_id"]))
+        start = scheduled_start(schedule_id, flow_id)
+    except PrefectUnavailable:
+        return Response({"code": "PREFECT_UNAVAILABLE"}, status=503)
+    except ValueError:
+        return Response({"code": "INVALID_SCHEDULE_RUN"}, status=409)
+    try:
+        return Response(admit_scheduled_run(schedule_id, flow_id, start))
+    except EvaluationSchedule.DoesNotExist:
+        return Response({"code": "SCHEDULE_NOT_FOUND"}, status=404)
 
 
 class ScheduleReasonSerializer(serializers.Serializer):

@@ -19,6 +19,7 @@ def test_prefect_only_exposes_fixed_answer_deployment(monkeypatch):
 
     deployments = []
     monkeypatch.setattr(serve.evaluate_saved_capture, "to_deployment", lambda **kw: kw["name"])
+    monkeypatch.setattr(serve.evaluate_scheduled_answer, "to_deployment", lambda **kw: kw["name"])
     monkeypatch.setattr(serve, "serve_deployments", lambda *items, **kw: deployments.extend(items))
     serve.main()
-    assert deployments == ["answer-evaluation"]
+    assert deployments == ["answer-evaluation", "scheduled-answer-evaluation"]

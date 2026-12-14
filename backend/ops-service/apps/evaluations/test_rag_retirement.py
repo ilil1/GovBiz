@@ -1,4 +1,5 @@
 from contextlib import nullcontext
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -11,7 +12,7 @@ from rest_framework.test import APIClient
 from .catalog import RAG_SCOPE
 from .dataset_management import change_dataset
 from .models import EvaluationDataset, EvaluationDatasetRevision, EvaluationRun
-from .schedules import ScheduleBlocked, dispatch_due_schedules, require_enabled
+from .schedules import SEOUL, ScheduleBlocked, admit_scheduled_run, require_enabled
 from .services import RagEvaluationRetired, submit_run
 
 
@@ -114,6 +115,7 @@ class RagRetirementTests(SimpleTestCase):
                             uuid4(),
                             "managed-example-v1",
                             schedule_occurrence_id=occurrence,
+                            scheduled_flow_id=uuid4() if occurrence else None,
                         )
                     dispatch.assert_not_called()
 
@@ -154,14 +156,20 @@ class RagRetirementTests(SimpleTestCase):
         schedule_id = uuid4()
         occurrence_id = uuid4()
         occurrence = SimpleNamespace(pk=occurrence_id, status="PENDING")
-        schedule = SimpleNamespace(paused_at=None, requested_by=SimpleNamespace(pk=1), request={})
-        stale = MagicMock()
-        stale.values_list.return_value.distinct.return_value = []
+        now = datetime.now(SEOUL)
+        schedule = SimpleNamespace(
+            paused_at=None,
+            requested_by=SimpleNamespace(pk=1),
+            request={},
+            occurrences=MagicMock(),
+            daily_at=now.time(),
+            starts_on=now.date(),
+            ends_on=now.date() + timedelta(days=1),
+        )
         blocked = MagicMock()
         with (
             patch("apps.evaluations.schedules.enabled", return_value=True),
             patch("apps.evaluations.schedules.transaction.atomic", return_value=nullcontext()),
-            patch("apps.evaluations.schedules.EvaluationSchedule.objects.filter") as schedules,
             patch(
                 "apps.evaluations.schedules.EvaluationSchedule.objects.select_for_update"
             ) as lock,
@@ -173,11 +181,10 @@ class RagRetirementTests(SimpleTestCase):
             ) as create,
             patch("apps.evaluations.schedules.submit_run", side_effect=RagEvaluationRetired()),
         ):
-            schedules.return_value.values_list.return_value = [schedule_id]
             lock.return_value.get.return_value = schedule
-            occurrences.side_effect = [stale, blocked]
+            occurrences.return_value = blocked
             create.return_value = (occurrence, True)
-            self.assertEqual(dispatch_due_schedules(), 1)
+            self.assertEqual(admit_scheduled_run(schedule_id, uuid4(), now)["status"], "BLOCKED")
         blocked.update.assert_called_once()
         self.assertEqual(blocked.update.call_args.kwargs["status"], "BLOCKED")
         self.assertEqual(blocked.update.call_args.kwargs["reason_code"], "RAG_EVALUATION_RETIRED")

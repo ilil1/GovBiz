@@ -10,7 +10,7 @@ from threading import Event, Thread
 from prefect import serve as serve_deployments
 from prefect.types.entrypoint import EntrypointType
 
-from pipelines.orchestration.flows import evaluate_saved_capture
+from pipelines.orchestration.flows import evaluate_saved_capture, evaluate_scheduled_answer
 from support_program_evidence.integrations.journal import replay_periodically
 
 
@@ -22,6 +22,9 @@ def main():
     try:
         serve_deployments(
             evaluate_saved_capture.to_deployment(name="answer-evaluation", entrypoint_type=EntrypointType.MODULE_PATH),
+            evaluate_scheduled_answer.to_deployment(
+                name="scheduled-answer-evaluation", entrypoint_type=EntrypointType.MODULE_PATH,
+            ),
             limit=1,
         )
     finally:

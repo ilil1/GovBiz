@@ -15,7 +15,7 @@ class ProductionSampleWorkerTests(SimpleTestCase):
             patch(prefix + "prune_expired_samples", return_value=2) as prune,
             patch(prefix + "process_pending_samples", return_value=3) as process,
             patch(prefix + "sync_pending_runs", return_value=1) as sync,
-            patch(prefix + "dispatch_due_schedules", return_value=0),
+            patch(prefix + "sync_schedules", return_value=0),
         ):
             output = StringIO()
             call_command("sync_evaluations", batch_size=7, stdout=output)
@@ -33,7 +33,8 @@ class ProductionSampleWorkerTests(SimpleTestCase):
             patch(prefix + "process_pending_samples", return_value=0),
             patch(prefix + "sync_pending_runs", side_effect=lambda **_: calls.append("run") or 0),
             patch(
-                prefix + "dispatch_due_schedules", side_effect=lambda: calls.append("schedule") or 0
+                prefix + "sync_schedules",
+                side_effect=lambda revision: calls.append("schedule") or 0,
             ),
         ):
             call_command("sync_evaluations", batch_size=100, stdout=StringIO())

@@ -88,8 +88,11 @@ def submit_run(
     execution_profile=None,
     schedule_occurrence_id=None,
     incremental_tokens=None,
+    scheduled_flow_id=None,
 ):
     config = live_config or {}
+    if (schedule_occurrence_id is None) != (scheduled_flow_id is None):
+        raise RequestConflict
 
     def check_request(run):
         if (
@@ -114,6 +117,10 @@ def submit_run(
     existing = EvaluationRun.objects.filter(pk=request_id).first()
     if existing:
         check_request(existing)
+        if scheduled_flow_id is not None:
+            if existing.prefect_flow_run_id != scheduled_flow_id:
+                raise RequestConflict
+            return existing, False
         return dispatch_run(existing), False
 
     if execution_mode == "live" and (
@@ -192,6 +199,8 @@ def submit_run(
         existing = EvaluationRun.objects.filter(pk=request_id).first()
         if existing:
             check_request(existing)
+            if occurrence is not None:
+                raise RequestConflict
             run, created = existing, False
         else:
             if (
@@ -299,11 +308,20 @@ def submit_run(
                 },
             )
             check_request(run)
+            if occurrence is not None:
+                if not created:
+                    raise RequestConflict
+                # Prefect가 이미 시작한 회차에 연결한다. 새 Flow Run을 만들지 않는다.
+                run.prefect_flow_run_id = scheduled_flow_id
+                run.status = "RUNNING"
+                run.save(update_fields=["prefect_flow_run_id", "status"])
             reserve(run, scheduled_on=occurrence.scheduled_on if occurrence else None)
             if occurrence is not None:
                 occurrence.run = run
                 occurrence.status = "SUBMITTED"
                 occurrence.save(update_fields=["run", "status", "updated_at"])
+    if occurrence is not None:
+        return run, created
     # 외부 전송은 기준 검증과 접수를 커밋한 다음 수행한다.
     return dispatch_run(run), created
 
