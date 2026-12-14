@@ -89,7 +89,7 @@ def _legacy_comparison(client, raw, manifest_path):
 
 
 def flush_journal(client, output):
-    """Upload and read back supported files, publishing a manifest only at the end."""
+    """Upload the manifest last and let Ops verify all stored records before cleanup."""
     output = Path(output)
     if output.is_symlink() or not output.is_dir():
         raise ArtifactUnavailable("Invalid evaluation journal")
@@ -123,10 +123,7 @@ def flush_journal(client, output):
             continue
         if name == "evaluation/manifest.json" and updated_manifest is not None:
             raw = updated_manifest
-        client.put(name, raw)
-        if client.get(client.run_id, name) != raw:
-            raise ArtifactUnavailable("Stored artifact verification failed")
-        inventory[name] = hashlib.sha256(raw).hexdigest()
+        inventory[name] = client.put(name, raw)
     if unsupported:
         raise ArtifactUnavailable("Unrecognized journal files were retained")
     client.finish_journal(inventory)
@@ -151,7 +148,7 @@ def replay_one(journal_root, run_id):
             spec_hash = marker.get("execution_spec_sha256", "")
             if not isinstance(spec_hash, str):
                 raise ValueError("spec mismatch")
-            client = ArtifactClient(identifier, flow, spec_hash)
+            client = ArtifactClient(identifier, flow, spec_hash, replay_journal=True)
             client.claim()
             flush_journal(client, output)
         except (OSError, KeyError, TypeError, ValueError) as error:

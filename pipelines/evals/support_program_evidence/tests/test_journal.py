@@ -14,10 +14,11 @@ class FakeClient:
     objects = {}
     writes = []
     failing = False
-    corrupted_read = False
+    corrupt_storage = False
     comparisons = []
 
-    def __init__(self, run_id, flow_id, spec_hash):
+    def __init__(self, run_id, flow_id, spec_hash, *, replay_journal):
+        assert replay_journal
         self.run_id = run_id
         self.flow_id = flow_id
         self.spec_hash = spec_hash
@@ -28,17 +29,19 @@ class FakeClient:
 
     def put(self, name, raw):
         self.writes.append(name)
-        self.objects[name] = raw
+        self.objects[name] = b"corrupt" if self.corrupt_storage and name == "request.json" else raw
+        return sha256(raw).hexdigest()
 
     def put_comparison(self, comparison):
         self.comparisons.append(comparison)
 
     def get(self, run_id, name, *, missing_ok=False):
-        return b"corrupt" if self.corrupted_read else self.objects.get(name)
+        assert name == "evaluation/comparison.json"
+        return self.objects.get(name)
 
     def finish_journal(self, inventory):
-        import hashlib
-        assert inventory == {name: hashlib.sha256(raw).hexdigest() for name, raw in self.objects.items()}
+        if inventory != {name: sha256(raw).hexdigest() for name, raw in self.objects.items()}:
+            raise ArtifactUnavailable("inventory mismatch")
 
 
 class JournalTests(unittest.TestCase):
@@ -61,7 +64,7 @@ class JournalTests(unittest.TestCase):
         FakeClient.objects = {}
         FakeClient.writes = []
         FakeClient.failing = False
-        FakeClient.corrupted_read = False
+        FakeClient.corrupt_storage = False
         FakeClient.comparisons = []
         mock = patch("support_program_evidence.integrations.journal.ArtifactClient", FakeClient)
         mock.start()
@@ -171,11 +174,12 @@ class JournalTests(unittest.TestCase):
         self.assertTrue(self.output.exists())
 
     def test_unverified_write_keeps_the_journal_for_retry(self):
-        FakeClient.corrupted_read = True
+        FakeClient.corrupt_storage = True
         replay_journals(self.root)
         self.assertTrue(self.output.exists())
-        self.assertNotIn("evaluation/manifest.json", FakeClient.objects)
-        FakeClient.corrupted_read = False
+        self.assertNotEqual((self.output / "request.json").read_bytes(), FakeClient.objects["request.json"])
+        self.assertEqual(FakeClient.writes[-1], "evaluation/manifest.json")
+        FakeClient.corrupt_storage = False
         replay_journals(self.root)
         self.assertFalse(self.output.exists())
 

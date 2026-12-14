@@ -21,4 +21,4 @@ def test_prefect_only_exposes_fixed_answer_deployment(monkeypatch):
     monkeypatch.setattr(serve.evaluate_saved_capture, "to_deployment", lambda **kw: kw["name"])
     monkeypatch.setattr(serve, "serve_deployments", lambda *items, **kw: deployments.extend(items))
     serve.main()
-    assert deployments == ["saved-capture"]
+    assert deployments == ["answer-evaluation"]

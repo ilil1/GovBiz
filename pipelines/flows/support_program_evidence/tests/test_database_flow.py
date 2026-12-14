@@ -15,6 +15,8 @@ class MemoryArtifacts:
         self.run_id = request_id
         self.records = {}
         self.writes = []
+        self.reads = []
+        self.finished = False
         self.claimed = False
         self.fail_on = None
         self.comparison = None
@@ -27,15 +29,19 @@ class MemoryArtifacts:
             raise ArtifactUnavailable("unavailable")
         self.writes.append(name)
         self.records[name] = raw
+        return sha256(raw).hexdigest()
 
     def put_comparison(self, report):
         self.comparison = report
 
     def get(self, run_id, name):
+        self.reads.append((run_id, name))
         return self.records[name]
 
     def finish_journal(self, inventory):
         assert inventory == {name: sha256(raw).hexdigest() for name, raw in self.records.items()}
+        assert not self.finished
+        self.finished = True
 
 
 @pytest.fixture
@@ -66,11 +72,25 @@ def test_database_flow_stores_memory_results_without_files(runner, monkeypatch, 
     client = runner[0]
     assert client.writes[0] == "request.json"
     assert client.writes[-1] == "evaluation/manifest.json"
+    assert client.reads == []
+    assert client.finished
     assert client.comparison["evaluation_run_id"] == result["evaluation_run_id"]
     assert result["status"] == "completed" and "comparison" not in result
     assert result == json.loads(client.records["evaluation/manifest.json"])
     assert "evaluation/comparison.json" not in client.records
     assert list(tmp_path.iterdir()) == []
+
+
+def test_ops_inventory_rejection_fails_the_flow_without_downloading_files(runner, monkeypatch):
+    def reject(self, inventory):
+        assert inventory["request.json"] == sha256(self.records["request.json"]).hexdigest()
+        raise ArtifactUnavailable("inventory mismatch")
+
+    monkeypatch.setattr(flows, "_evaluate_saved_capture", _make_output)
+    monkeypatch.setattr(MemoryArtifacts, "finish_journal", reject)
+    with pytest.raises(ArtifactUnavailable, match="inventory mismatch"):
+        flows.evaluate_saved_capture.fn(str(uuid4()), "dataset")
+    assert not runner[0].finished and runner[0].reads == []
 
 
 def test_comparison_delivery_error_is_recorded_as_failed(runner, monkeypatch):

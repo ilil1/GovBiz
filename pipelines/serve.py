@@ -21,7 +21,7 @@ def main():
     worker.start()
     try:
         serve_deployments(
-            evaluate_saved_capture.to_deployment(name="saved-capture", entrypoint_type=EntrypointType.MODULE_PATH),
+            evaluate_saved_capture.to_deployment(name="answer-evaluation", entrypoint_type=EntrypointType.MODULE_PATH),
             limit=1,
         )
     finally:

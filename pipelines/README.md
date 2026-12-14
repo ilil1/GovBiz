@@ -17,7 +17,7 @@ pipelines/
 │   │   ├── flows.py                 # Ops 요청 검증·실행·복구 순서
 │   │   ├── capture.py, rag.py       # 고정 근거·RAG 평가 흐름
 │   │   ├── tasks.py                 # Prefect 작업과 재시도 정책
-│   │   ├── clients.py               # Langfuse 점수 전송·저장 확인
+│   │   ├── clients.py               # Langfuse 점수 등록·시간 초과 시 조회
 │   │   └── tests/                   # 실행 순서·실패·복구 및 전용 Prefect 테스트 설정
 │   ├── catalog_ingestion/README.md   # 추후 검토 후 개발 예정
 │   └── daily_report/README.md       # 추후 검토 후 개발 예정
@@ -76,7 +76,9 @@ uv run --project pipelines --locked --no-editable govbiz-pipelines
 
 설치된 배포 환경에서는 작업 디렉터리와 관계없이 `govbiz-pipelines` 또는
 `python -m pipelines.serve`로 시작한다. 새 평가의 입력·답변·판정·사용량은 실행 중
-메모리에서 처리하며 결과는 Ops DB에 저장한다. DB 저장에 실패하면 평가를 실패로 처리하고
+메모리에서 처리하며 결과는 Ops DB에 저장한다. 새 실행기는 요청별 기록 권한을 확보한 뒤
+조건부 쓰기로 기록을 저장한다. 실행기가 파일을 다시 내려받는 대신 Ops가 마지막에 전달받은
+해시 목록을 DB의 전체 실행 기록과 일괄 대조한다. DB 저장이나 검증에 실패하면 평가를 실패로 처리하고
 확인되지 않은 사용량을 0으로 정산하지 않는다. DB 저장 전에 실행기가 종료되면 해당 메모리
 데이터는 사라지며, DB에 저장된 완료 답변만 기존 복구 절차로 다시 사용할 수 있다.
 
@@ -87,9 +89,13 @@ uv run --project pipelines --locked --no-editable govbiz-pipelines
 
 `catalog_ingestion/`과 `daily_report/`는 개발 예정 안내만 있으며 실행 코드나 Prefect 배포가 없다.
 
-현재는 `govbiz-ops-evidence-evaluation/saved-capture` 하나를 모듈 진입점으로 등록하고
-`limit=1`로 운영한다. 같은 Deployment에서 저장 캡처 재계산·승인된 실행·복구를
-처리하며, 등록만으로 유료 평가를 시작하지 않는다.
+`serve.py`는 `govbiz-ops-evidence-evaluation` Flow를 `answer-evaluation`이라는 이름으로
+Prefect에 등록한다. Ops는 `govbiz-ops-evidence-evaluation/answer-evaluation`으로 이 Deployment를
+찾는다. 실행기는 한 번에 한 건씩(`limit=1`) 처리하며 등록만으로 유료 평가를 시작하지 않는다.
+
+같은 Deployment에서 `execution_mode`로 저장 답변 확인(`replay`), 새 답변 생성·평가(`live`),
+저장 답변의 AI 판정 이어가기(`judge`), 결과 복구·재평가(`recovery`)를 구분한다.
+기존 환경은 [Prefect 평가 등록명 전환](../docs/ops-upgrade-runbook.md#prefect-평가-등록명-전환)을 참고한다.
 
 새 답변 평가는 DeepEval 4.3.7로 공고 내용에 대한 답변의 근거 충실도와 질문에 대한
 답변의 관련성을 항상 판정한다. 관련성 점수는 사실성이나 질문에 필요한 내용의 완전한
@@ -101,7 +107,9 @@ uv run --project pipelines --locked --no-editable govbiz-pipelines
 점수로 바꾸지 않는다. DeepEval 익명 통계 전송과 자동 dotenv 읽기는 비활성화한다.
 
 Langfuse에는 사례별 근거 충실도(`semanticFaithfulness`)와 질문 관련성(`semanticAnswerRelevancy`)을
-숫자 점수로 등록하고 저장 여부를 재조회한다. 0점은 등록하며 미측정 지표는 건너뛴다.
+숫자 점수로 등록한다. 정상 응답에서는 요청한 점수 ID와 응답 ID가 일치하는지 확인한다.
+등록 요청이 시간 초과되면 해당 점수만 최대 60초 동안 재조회하며 자동 재전송은 하지 않는다.
+ID·지표명·값이 일치해야 다음 단계로 진행한다. 0점은 등록하며 미측정 지표는 건너뛴다.
 답변 생성 Trace가 있으면 해당 Trace에, 없으면 평가 실행 ID를 사용한 세션에 연결한다.
 
 평가자는 같은 공고 자료와 판정 모델·설정 버전의 결과만 비교하며, 측정 사례가 다르면

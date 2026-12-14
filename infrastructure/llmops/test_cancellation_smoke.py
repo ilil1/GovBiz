@@ -24,6 +24,22 @@ import cancellation_probe as probe  # noqa: E402 - standalone tools live beside 
 import cancellation_smoke as smoke  # noqa: E402
 
 
+def test_readiness_waits_for_answer_evaluation_deployment():
+    client = smoke.Smoke(Mock())
+    client.api = Mock(side_effect=[
+        (200, {"live_enabled": True, "user": {"id": "core:1"}, "csrf_token": "test"}),
+        (200, {"datasets": []}),
+    ])
+    client.legacy_dataset = Mock(return_value={})
+    client.request = Mock(return_value=(200, {}))
+
+    client.ready()
+
+    client.request.assert_called_with(
+        client.prefect + "/deployments/name/govbiz-ops-evidence-evaluation/answer-evaluation"
+    )
+
+
 def test_legacy_dataset_uses_isolated_ops_contract():
     rows = [{"id": "old", "execution_profiles": {"live": "fixture"}}]
     compose = Mock(return_value=SimpleNamespace(stdout=json.dumps(rows)))

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.core.management import CommandError, call_command
+from django.db import DatabaseError
 from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.test import APIClient
@@ -40,12 +41,18 @@ class RuntimeChecksTests(SimpleTestCase):
         )
         self.settings.enable()
         self.addCleanup(self.settings.disable)
+        # The runtime probe checks DB reachability even when no results exist yet.
+        results = patch(
+            "apps.evaluations.models.EvaluationArtifact.objects.exists", return_value=False
+        )
+        self.results_query = results.start()
+        self.addCleanup(results.stop)
         self.transport = patch(
             "apps.evaluations.prefect_client.request_json",
             return_value={
                 "id": str(uuid4()),
                 "flow_id": str(uuid4()),
-                "name": "saved-capture",
+                "name": "answer-evaluation",
                 "paused": False,
             },
         )
@@ -60,7 +67,7 @@ class RuntimeChecksTests(SimpleTestCase):
         self.assertFalse(result["evaluation_executed"])
         self.assertFalse(result["runner_liveness_verified"])
         self.request.assert_called_once_with(
-            "/deployments/name/govbiz-ops-evidence-evaluation/saved-capture"
+            "/deployments/name/govbiz-ops-evidence-evaluation/answer-evaluation"
         )
         self.assertEqual(list(self.results.iterdir()), [])
 
@@ -75,8 +82,9 @@ class RuntimeChecksTests(SimpleTestCase):
         self.assertNotIn(str(self.root), json.dumps(result))
         self.assertFalse(target.exists())
 
-    def test_missing_results_is_not_created(self):
+    def test_unavailable_results_db_does_not_create_a_local_directory(self):
         self.results.rmdir()
+        self.results_query.side_effect = DatabaseError("unavailable")
         self.assertEqual(inspect_runtime()["checks"]["results_directory"], "FAIL")
         self.assertFalse(self.results.exists())
 
@@ -108,7 +116,12 @@ class RuntimeChecksTests(SimpleTestCase):
         self.request.assert_not_called()
 
     def test_invalid_paused_or_unreachable_deployment_is_failure(self):
-        for value in ({}, {"id": "bad"}, {**self.request.return_value, "paused": True}):
+        for value in (
+            {},
+            {"id": "bad"},
+            {**self.request.return_value, "paused": True},
+            {**self.request.return_value, "name": "saved-capture"},
+        ):
             self.request.return_value = value
             self.assertEqual(inspect_runtime()["checks"]["prefect_deployment"], "FAIL")
         self.request.side_effect = PrefectUnavailable("private endpoint")

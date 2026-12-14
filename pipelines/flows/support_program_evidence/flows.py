@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from hashlib import sha256
 import json
 import os
-from uuid import UUID, uuid4
+from uuid import UUID
 
 ROOT = None  # 명시적인 소스 검증에서만 checkout 경로를 지정한다.
 
@@ -423,8 +423,6 @@ def evaluate_saved_capture(
     memory = MemoryResults()
     output = memory / request_id
     client = ArtifactClient(request_id, str(flow_run.id), execution_spec_sha256)
-    # 재시작이나 중복 실행은 기존 작업자의 쓰기 권한을 다시 사용할 수 없다.
-    client.worker_id = str(uuid4())
     client.claim()
     try:
         result = _evaluate_saved_capture(*args, artifact_client=client, journal_root=memory)

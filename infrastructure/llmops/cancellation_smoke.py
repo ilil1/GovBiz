@@ -418,7 +418,7 @@ class Smoke:
         def deployment():
             try:
                 return self.request(
-                    self.prefect + "/deployments/name/govbiz-ops-evidence-evaluation/saved-capture"
+                    self.prefect + "/deployments/name/govbiz-ops-evidence-evaluation/answer-evaluation"
                 )
             except (URLError, OSError, ValueError):
                 return 0, {}

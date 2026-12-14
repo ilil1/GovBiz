@@ -113,9 +113,14 @@ class PrefectClientTests(SimpleTestCase):
     @patch("apps.evaluations.prefect_client.request_json")
     def test_dispatch_uses_same_idempotency_key_without_paths_or_secrets(self, request):
         run = EvaluationRun(id=uuid4(), dataset_id=DATASET_ID)
-        flow_id = uuid4()
-        request.side_effect = [{"id": str(uuid4())}, {"id": str(flow_id)}]
+        deployment_id, flow_id = uuid4(), uuid4()
+        request.side_effect = [{"id": str(deployment_id)}, {"id": str(flow_id)}]
         self.assertEqual(prefect_client.create_run(run), flow_id)
+        self.assertEqual(
+            request.call_args_list[0],
+            call("/deployments/name/govbiz-ops-evidence-evaluation/answer-evaluation"),
+        )
+        self.assertEqual(request.call_args.args[0], f"/deployments/{deployment_id}/create_flow_run")
         payload = request.call_args.args[1]
         self.assertEqual(payload["idempotency_key"], f"ops-{run.id}")
         self.assertEqual(
@@ -139,7 +144,9 @@ class PrefectClientTests(SimpleTestCase):
     def test_symlink_outside_run_directory_is_rejected(self):
         with (
             TemporaryDirectory() as directory,
-            override_settings(LLMOPS_RESULTS_DIR=Path(directory)),
+            override_settings(LLMOPS_RESULTS_DIR=Path(directory), LLMOPS_ARTIFACT_URL=""),
+            patch("apps.evaluations.artifact_store.read_db_artifact", return_value=None),
+            patch("apps.evaluations.artifact_store.legacy_fallback_allowed", return_value=True),
         ):
             run = EvaluationRun(id=uuid4())
             private = Path(directory) / "private.txt"

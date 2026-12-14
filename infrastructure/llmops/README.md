@@ -43,7 +43,7 @@ AI 프로젝트는 `>=3.12,<3.13`으로 제한하며 `.python-version`과 `uv.lo
 |---|---|
 | 실행 환경 | AI·Ops·평가 실행기·Prefect의 Python 3.12 통일, 의존성 잠금 파일, 별도 개발 Compose |
 | Langfuse 추적 | Core→AI 검색의 단계·캐시·선택·임베딩/랭킹 사용량과 근거 답변 HTTP/평가 실행기의 모델·지연·오류 연결. 본문 수집 제외 |
-| 평가 파이프라인 | Prefect → pandas/Pandera 검증 → 지표 재계산 → JSON 비교 결과·Langfuse 점수 등록 및 재조회 |
+| 평가 파이프라인 | Prefect → pandas/Pandera 검증 → 지표 재계산 → JSON 비교 결과·Langfuse 점수 등록 및 시간 초과 시 조회 |
 | 과거 응답 비교 | 저장된 가상 6건 재현, 과거 두 실행의 공통 E01 비교, 모델·프롬프트·지표 차이와 미측정 값 표시 |
 | 운영 화면·인증 | React `/ops/evaluations`, Django API, 기존 Core 관리자 로그인·공유 로그아웃, CSRF·일반 회원 접근 차단 |
 | 실행·결과 관리 | 요청 UUID 중복 방지, 백그라운드 상태 확인, 목록 자동 갱신·확인 지연 표시, 파일 해시 검증, 인증된 보고서·외부 기록 링크 |
@@ -360,8 +360,10 @@ Langfuse는 자체 로그인이 필요하며 Ops 로그인과 자동 공유하�
 Ops의 점수 링크는 해당 평가 ID의 `Session ID` 필터와 고정 조회 기간을 사용한다.
 가상 6건 재현은 점수 22개, E01 비교의 후보 실행은 점수 4개다.
 
-실행 진입점은 `pipelines/serve.py`이며, `pipelines/flows/support_program_evidence/flows.py`의 `govbiz-ops-evidence-evaluation/saved-capture` deployment를 등록하고
-`serve(limit=1)`로 요청을 받는다. 스케줄은 등록하지 않는다. Django는 Prefect HTTP API만 호출하며
+`pipelines/serve.py`는 `pipelines/flows/support_program_evidence/flows.py`의 평가 Flow를
+`govbiz-ops-evidence-evaluation/answer-evaluation`으로 등록하고 `serve(limit=1)`로 요청을 받는다.
+기존 환경은 [Prefect 평가 등록명 전환](../../docs/ops-upgrade-runbook.md#prefect-평가-등록명-전환)을 참고한다.
+Runner는 Prefect에 스케줄을 등록하지 않는다. Django는 Prefect HTTP API만 호출하며
 평가 의존성을 설치하지 않는다. UI는 저장된 가상 평가 6건 재현과 과거 프롬프트 실행의 공통 E01 비교를 제공한다.
 자료를 선택하면 허용된 기준·후보 실행과 비교 사례가 표시된다. 상세 화면에서는 지표 차이, 사례별 상태·인용,
 양쪽의 모델·프롬프트·실행기·캡처 식별자를 확인한다. 저장 응답 재평가 모드의 새 모델 호출은 0회다. 새 응답 생성은 아래 설정을 따른다.
@@ -506,8 +508,8 @@ Compose가 Ops와 실행기에 같은 값을 전달하고, 실행기는 `http://
 
 ### 고정 근거 답변의 새 모델 평가
 
-새 응답 생성은 기존 `govbiz-ops-evidence-evaluation/saved-capture` deployment의 명시적 live 모드다.
-기존 요청·북마크 호환을 위해 deployment 이름을 유지한다. 기본 실행 방식은 replay, live 활성화는 false다.
+새 응답을 생성할 때는 저장 답변 평가와 같은 `answer-evaluation` Deployment에
+`execution_mode=live`를 전달한다. 기본 실행 방식은 `replay`이며 새 모델 호출은 기본적으로 비활성화되어 있다.
 
 1. 위 `dc build` → `dc run --rm ops-service python manage.py migrate_deployment`로 최신 코드와 migration `0016_budget_operation_identity`까지 반영한다.
 2. 전송할 자료와 예산을 승인한 후 Git에서 제외된 `.env.ops`에
@@ -612,8 +614,10 @@ manifest와 React 상세에서 연결된다. 불일치 기록은 `preflight.json
 원본 요청·fixture·캡처·비교 기준 해시를 접수 시 고정하고 실행 직전 다시 확인한다.
 실행 중 사용한 비교 기준이 이후 철회되어도 원본에 보존된 스냅샷으로 비교한다.
 같은 캡처·평가 자료·사례·평가기 버전은 같은 점수 ID를 사용한다. Langfuse 점수 등록은 요청당
-20초를 기다리며 응답 시간 초과 시 재전송하지 않고 최대 60초 동안 저장 여부를 읽어 확인한다.
-ID·이름·값이 확인되지 않으면 실패로 남긴다. Langfuse v4는 기록 날짜도 중복 판정에 사용한다.
+20초를 기다린다. 정상 응답은 점수 ID가 일치하면 추가 조회 없이 처리한다. 시간 초과 시
+해당 점수만 재전송 없이 최대 60초 동안 조회하고 ID·이름·값을 확인하지 못하면 실패로 남긴다.
+실제 서버의 전체 점수 저장 확인은 별도의 `smoke.py`에서 수행한다.
+Langfuse v4는 기록 날짜도 중복 판정에 사용한다.
 
 ## 저장 캡처 평가
 

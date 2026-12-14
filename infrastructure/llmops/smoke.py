@@ -16,6 +16,7 @@ os.environ["PREFECT_SERVER_ANALYTICS_ENABLED"] = "false"
 os.environ.setdefault("PREFECT_HOME", str(ROOT / "work/llmops/prefect-client"))
 
 import httpx
+from langfuse.api.client import LangfuseAPI
 from govbiz_evaluation_contracts.execution_spec import digest
 from govbiz_ai_runtime.config import LangfuseSettings
 from govbiz_ai_runtime.support_program_evidence.agent import SupportProgramEvidenceAnswerAgent
@@ -25,7 +26,8 @@ from govbiz_ai_runtime.tracing import LLMTracing
 from tests.langchain_stub import ResponsesChatStub, response_message
 from tests.support_program_evidence.test_agent import answer_request, valid_selection
 from pipelines.flows.support_program_evidence.capture import evaluate_capture
-from support_program_evidence.reports.reporting import write_json
+from pipelines.flows.support_program_evidence.clients import wait_for_scores
+from support_program_evidence.reports.reporting import load_results, score_payloads, write_json
 from assistant_trace_smoke import assistant_trace_examples, verify_assistant_observations
 from evidence_trace_smoke import evidence_trace_examples, verify_evidence_observations
 
@@ -201,6 +203,15 @@ def main():
         assert not (output / name / "report.html").exists()
     assert first["evaluation_run_id"] == second["evaluation_run_id"]
     assert first["score_ids"] == second["score_ids"]
+    # 실제 저장 검증은 운영 Flow의 성공 경로와 별개로 수행한다.
+    expected = score_payloads(load_results(Path(fixture), Path(capture)), settings)
+    assert expected and [item["id"] for item in expected] == first["score_ids"]
+    with httpx.Client(timeout=20) as transport:
+        langfuse = LangfuseAPI(username=settings.public_key, password=settings.secret_key,
+                               base_url=settings.base_url, httpx_client=transport, timeout=20)
+        for start in range(0, len(expected), 100):
+            if not wait_for_scores(langfuse, expected[start:start + 100]):
+                raise RuntimeError("Langfuse score readback timed out")
     bad = output / "invalid-capture.json"
     bad.write_text("{}")
     try:

@@ -47,8 +47,7 @@ class MemoryResults:
 
 
 def flush_results(client, output):
-    """저장된 모든 결과를 검증한 다음 DB 쓰기를 종료한다."""
-    from hashlib import sha256
+    """실행 기록의 해시 목록을 Ops에 보내 DB 저장 결과를 일괄 검증한다."""
     from govbiz_evaluation_contracts.artifact_files import RESULT_FILES
     import re
 
@@ -66,9 +65,5 @@ def flush_results(client, output):
             raise RuntimeError("Unrecognized evaluation data in memory")
     inventory = {}
     for name in sorted(records, key=lambda value: (value == "evaluation/manifest.json", value)):
-        raw = records[name]
-        client.put(name, raw)
-        if client.get(client.run_id, name) != raw:
-            raise RuntimeError("Stored evaluation result differs")
-        inventory[name] = sha256(raw).hexdigest()
+        inventory[name] = client.put(name, records[name])
     client.finish_journal(inventory)

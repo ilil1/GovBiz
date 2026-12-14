@@ -17,6 +17,7 @@ class RejectServiceImports(importlib.abc.MetaPathFinder):
 
 def main():
     sys.meta_path.insert(0, RejectServiceImports())
+    from govbiz_evaluation_contracts.artifact_files import comparison_bytes
     from govbiz_evaluation_contracts.execution_spec import build_release, read_release
     from govbiz_evaluation_contracts.resources import evidence_root
 
@@ -33,27 +34,24 @@ def main():
     )
     assert current["summary"]["completed"]
     with tempfile.TemporaryDirectory(prefix="govbiz-installed-report-") as temporary:
-        report = tasks.render.fn(current, current, temporary)
-        assert (Path(temporary) / "report.html").is_file()
-        assert report["artifact_sha256"]
-    # Inspect the registration boundary without starting Prefect or a web server.
+        report = json.loads(comparison_bytes(tasks.render.fn(current, current, temporary)))
+        assert report["evaluation_run_id"] == report["reference_run_id"] == current["run_id"]
+        assert [case["case_id"] for case in report["cases"]] == current["frame"].case_id.tolist()
+        assert report["artifact_sha256"] == {}
+        assert not (Path(temporary) / "report.html").exists()
+    # Build the real Prefect definition, stopping before it is registered with the server.
     registration = {}
-    deployment = object()
-
-    def capture_deployment(**options):
-        registration["deployment_options"] = options
-        return deployment
 
     def capture_serve(*deployments, **options):
         registration["deployments"] = deployments
         registration["serve_options"] = options
 
-    serve.evaluate_saved_capture.to_deployment = capture_deployment
     serve.serve_deployments = capture_serve
     serve.main()
-    assert registration["deployment_options"]["name"] == "saved-capture"
-    assert registration["deployment_options"]["entrypoint_type"].value == "module_path"
-    assert registration["deployments"] == (deployment,)
+    (deployment,) = registration["deployments"]
+    deployment_path = f"{deployment.flow_name}/{deployment.name}"
+    assert deployment_path == "govbiz-ops-evidence-evaluation/answer-evaluation"
+    assert deployment.entrypoint == "pipelines.flows.support_program_evidence.flows.evaluate_saved_capture"
     assert registration["serve_options"] == {"limit": 1}
     assert not any(name.split(".", 1)[0] in {"app", "apps", "django"} for name in sys.modules)
     print(
@@ -64,7 +62,7 @@ def main():
                 "cases": len(current["frame"]),
                 "report_created": True,
                 "model_api_calls": 0,
-                "deployment": "govbiz-ops-evidence-evaluation/saved-capture",
+                "deployment": deployment_path,
             }
         )
     )

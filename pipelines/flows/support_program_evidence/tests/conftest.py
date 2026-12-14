@@ -26,6 +26,7 @@ def comparisons(monkeypatch, tmp_path):
             target = self.root / self.run_id / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(raw)
+            return sha256(raw).hexdigest()
 
         def get(self, run_id, name):
             return (self.root / run_id / name).read_bytes()

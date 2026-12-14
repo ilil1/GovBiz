@@ -191,11 +191,12 @@ def test_managed_replay_generates_report_without_database_or_model(snapshot, tmp
                                           execution_spec=spec, execution_spec_sha256=digest(spec))
 
 
-def test_managed_live_remains_disabled_and_preserves_no_call_receipt(snapshot, tmp_path, monkeypatch):
+def test_managed_live_without_model_key_preserves_no_call_receipt(snapshot, tmp_path, monkeypatch):
     spec = specification(snapshot, "live")
     request_id = str(uuid4())
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
-    monkeypatch.setenv("LLMOPS_LIVE_ENABLED", "false")
+    # 유료 실행 허용 여부는 Ops가 결정한다. 실행기 필수 설정은 로컬 환경과 분리한다.
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=str(uuid4())))
     monkeypatch.setattr(ops_flow.evaluate, "execute", lambda *a, **k: pytest.fail("No model calls"))
     monkeypatch.setattr(ops_flow, "BudgetClient", lambda *a, **k: pytest.fail("No paid reservation"))
@@ -432,6 +433,7 @@ def test_database_managed_replay_and_recovery_without_run_files(snapshot, tmp_pa
             pass
         def put(self, name, raw):
             records[self.run_id][name] = raw
+            return sha256(raw).hexdigest()
         def get(self, run_id, name):
             return records[run_id][name]
         def put_comparison(self, report):

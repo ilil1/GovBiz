@@ -1,4 +1,4 @@
-"""평가 계산의 독립 실행과 기존 Deployment 등록 계약을 검증한다."""
+"""평가 계산의 독립 실행과 공고 답변 평가 Deployment 등록 계약을 검증한다."""
 
 from pathlib import Path
 import subprocess
@@ -58,7 +58,7 @@ assert not any(name.split(".", 1)[0] in {"prefect", "pipelines", "app", "apps"} 
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
-def test_entrypoint_serves_existing_deployment_with_one_run(monkeypatch):
+def test_entrypoint_serves_answer_evaluation_with_one_run(monkeypatch):
     from pipelines import serve
     from pipelines.flows.support_program_evidence.flows import evaluate_saved_capture
 
@@ -72,7 +72,7 @@ def test_entrypoint_serves_existing_deployment_with_one_run(monkeypatch):
 
     from prefect.types.entrypoint import EntrypointType
     assert registrations == [((
-        ("evaluation", {"name": "saved-capture", "entrypoint_type": EntrypointType.MODULE_PATH}),
+        ("evaluation", {"name": "answer-evaluation", "entrypoint_type": EntrypointType.MODULE_PATH}),
     ), {"limit": 1})]
 
 

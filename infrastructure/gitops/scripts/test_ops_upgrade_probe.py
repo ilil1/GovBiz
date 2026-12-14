@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import ops_upgrade_probe as probe
 
-NAME = "govbiz-ops-evidence-evaluation/saved-capture"
+NAME = "govbiz-ops-evidence-evaluation/answer-evaluation"
 
 
 class PreflightTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class PreflightTests(unittest.TestCase):
         self.deployment = {
             "id": str(uuid4()),
             "flow_id": str(uuid4()),
-            "name": "saved-capture",
+            "name": "answer-evaluation",
             "paused": False,
             "schedules": [],
         }
@@ -198,11 +198,13 @@ class PreflightTests(unittest.TestCase):
 
     def test_checks_later_pages_and_old_deployments_of_same_flow(self):
         self.rows = [self.row() for _ in range(probe.PAGE_SIZE + 1)]
-        self.rows[-1].update(state_type="RUNNING", deployment_id=str(uuid4()))
-        result = self.inspect()
-        self.assertEqual(result["status"], "BLOCKED")
-        self.assertEqual(result["checks"]["unfinished_flows"], 1)
-        self.assertEqual(result["checks"]["inspected_flows"], len(self.rows))
+        for state in ("SCHEDULED", "RUNNING"):
+            with self.subTest(state=state):
+                self.rows[-1].update(state_type=state, deployment_id=str(uuid4()))
+                result = self.inspect()
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["checks"]["unfinished_flows"], 1)
+                self.assertEqual(result["checks"]["inspected_flows"], len(self.rows))
 
     def test_invalid_null_foreign_or_duplicate_flows_are_unknown(self):
         for rows in (

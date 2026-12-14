@@ -331,6 +331,9 @@ Langfuse 화면에서 직접 작성한 버전도 선택할 수 있습니다. Lan
   준비 조회(`evaluations/live-readiness`)는 선택한 `model`을 받으며 해당 모델의 실행 설정 해시를 확인합니다.
 - 후보는 `capture_catalog.json`의 기본 캡처, 관리자 게시 버전의 입력 답변 또는 승인된 새 응답 생성만 허용. 기준은 같은 자료 버전의 등록 캡처 또는 관리자가 검토 후 지정한 완료 실행을 허용
 - `EvaluationRun`: 요청 UUID, 요청자·자료·기준/후보·상태·시간, Prefect 실행 ID, 콘텐츠 평가 ID, 요약·비교 저장
+- Ops는 `PREFECT_DEPLOYMENT_NAME`에 지정한 `govbiz-ops-evidence-evaluation/answer-evaluation`으로
+  Deployment를 조회해 새 실행을 요청합니다. 이미 접수된 실행의 상태와 로그는 저장된 Flow Run ID로 조회합니다.
+  기존 환경의 [등록명 전환 절차](../../docs/ops-upgrade-runbook.md#prefect-평가-등록명-전환)도 확인하세요.
 - 요청 UUID를 DB 기본 키와 Prefect idempotency key로 사용; 같은 요청 재전송은 같은 실행을 반환
 - Prefect `create_flow_run`의 일시적 HTTP 503만 같은 deployment·요청 바이트·idempotency key로
   최대 3회 전송하며 0.5초·1초 간격을 둡니다. 계속 실패하면 접수 미확인 상태를 유지합니다.

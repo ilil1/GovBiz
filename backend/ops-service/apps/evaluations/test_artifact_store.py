@@ -239,7 +239,7 @@ class ArtifactStoreTests(ArtifactServerMixin, SimpleTestCase):
             return_value={
                 "id": str(uuid4()),
                 "flow_id": str(uuid4()),
-                "name": "saved-capture",
+                "name": "answer-evaluation",
                 "paused": False,
             },
         ):

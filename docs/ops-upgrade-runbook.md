@@ -113,6 +113,22 @@ GitOps에서 이 읽기 전용 검사가 성공해도 `--ops-image` 활성화나
 변경 전에 중단한다. 연결 기록이 없어도 현재 Ops에 Prefect URL이 설정돼 있으면 검사한다.
 Prefect가 비활성인 최초 bootstrap은 이 검사 대상이 아니며 journal의 `upgradePreflight`가 `null`이다.
 
+### Prefect 평가 등록명 전환
+
+평가 Flow 이름은 `govbiz-ops-evidence-evaluation`으로 유지하고 Deployment 등록명을
+`saved-capture`에서 `answer-evaluation`으로 변경한다. 새 등록은 별도 Deployment ID를 사용한다.
+기존 Flow Run ID와 평가 이력은 유지되며, 대기 요청은 새 등록으로 자동 이동하지 않는다.
+
+1. **전환 전** 신규 접수와 정기 계획을 중지하고 기존 실행기로 대기·진행 중인 요청을 마무리한다.
+   위 사전 검사로 같은 Flow의 미완료 실행과 미정산 예약이 없는지 확인한다. 기존 요청을 새 UUID로 다시 접수하지 않는다.
+2. **전환 시** 같은 실행 명세를 포함한 Runner·Ops API·`ops-sync`를 함께 갱신한다.
+   Runner가 `govbiz-ops-evidence-evaluation/answer-evaluation`을 등록한 뒤
+   `python manage.py check_evaluation_runtime --run-id <기존 완료 평가 UUID>`로 등록과 기존 결과를 확인한다.
+   기존 Deployment를 직접 호출하는 도구와 북마크도 새 등록으로 바꾼다.
+3. **재개 전** 아래 업무 검증 절차에 따라 무료 저장 답변 평가가 새 등록에서 완료되는지 확인한다.
+   `serve.py` 변경으로 실행 프로필 해시가 바뀌므로 계속 운영할 정기 계획은 새 조건을 확인하고 다시 등록한다.
+   전환에 실패하면 신규 접수를 중지한 상태로 세 구성 요소를 직전의 동일한 릴리스로 되돌린다.
+
 ### 실제 중지 전에 대상과 복구 순서 확인하기
 
 [`ops_maintenance_plan.py`](../infrastructure/gitops/scripts/ops_maintenance_plan.py)는 개인 dev 또는 GitOps 환경의

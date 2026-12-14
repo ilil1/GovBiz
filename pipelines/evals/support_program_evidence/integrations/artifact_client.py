@@ -8,7 +8,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from govbiz_evaluation_contracts.artifact_files import MAX_FILE_BYTES, comparison_bytes
 
@@ -23,10 +23,13 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class ArtifactClient:
-    def __init__(self, request_id, flow_id, spec_hash):
+    def __init__(self, request_id, flow_id, spec_hash, *, replay_journal=False):
         self.run_id = str(UUID(str(request_id)))
         self.flow_id = str(UUID(str(flow_id)))
-        self.worker_id = str(uuid5(NAMESPACE_URL, f"govbiz-artifact:{self.run_id}:{self.flow_id}"))
+        # 과거 저널만 기존 작업자 ID와 저장 버전을 복원한다. 새 실행은 매번 독립적으로 권한을 얻는다.
+        self.replay_journal = replay_journal
+        self.worker_id = str(uuid5(NAMESPACE_URL, f"govbiz-artifact:{self.run_id}:{self.flow_id}")
+                             if replay_journal else uuid4())
         self.spec_hash = spec_hash or ""
         if self.spec_hash and not re.fullmatch(r"[a-f0-9]{64}", self.spec_hash):
             raise ArtifactUnavailable("Invalid artifact execution identity")
@@ -118,10 +121,10 @@ class ArtifactClient:
             raise ArtifactUnavailable("Invalid artifact content")
         encoded = self._name(name)
         digest = hashlib.sha256(raw).hexdigest()
-        if name not in self.digests:
+        if self.replay_journal and name not in self.digests:
             previous = self.get(self.run_id, name, missing_ok=True)
             self.digests[name] = hashlib.sha256(previous).hexdigest() if previous is not None else None
-        previous = self.digests[name]
+        previous = self.digests.get(name)
         if previous == digest:
             return digest
         headers = {"Content-Type": "application/octet-stream", "X-Artifact-Sha256": digest}

@@ -20,6 +20,7 @@ PACKAGES = {
 
 
 PROBE = textwrap.dedent("""
+    import hashlib
     import importlib.abc
     import json
     import os
@@ -52,6 +53,8 @@ PROBE = textwrap.dedent("""
         DO_NOT_TRACK='1', PREFECT_SERVER_ANALYTICS_ENABLED='false',
         PREFECT_HOME=str(results / 'prefect'), LLMOPS_RESULTS_DIR=str(results),
         LLMOPS_LIVE_ENABLED='true', OPENAI_API_KEY='unused-installed-artifact-test-key',
+        LLMOPS_BUDGET_TOKEN='offline-installed-artifact-test-token',
+        LLMOPS_OPS_API_URL='http://ops.test',
         LANGFUSE_ENABLED='false',
     )
 
@@ -61,6 +64,7 @@ PROBE = textwrap.dedent("""
     )
     from govbiz_evaluation_contracts.resources import evidence_root, source_path
     from pipelines.flows.support_program_evidence import flows
+    from support_program_evidence.integrations.artifact_client import ArtifactUnavailable
 
     for package in ('govbiz_ai_runtime', 'govbiz_evaluation_contracts', 'support_program_evidence', 'pipelines'):
         assert Path(sys.modules[package].__file__).resolve().is_relative_to(installed)
@@ -101,8 +105,33 @@ PROBE = textwrap.dedent("""
     flows.BudgetClient = no_budget
     flows.evaluate.execute = no_model
     flows.flow_run = SimpleNamespace(id=str(uuid4()))
-    # Run the real flow body and nested preflight body without starting Prefect.
-    flows.task = lambda **options: lambda fn: fn
+    # Exercise the installed client and preflight without a Prefect server or Ops DB.
+    flows.task = lambda **options: lambda fn: SimpleNamespace(fn=fn)
+    records = {}
+    owners = set()
+    finished = []
+
+    def ops_request(self, method, suffix, data=None, headers=None, **kwargs):
+        assert self.run_id == params['request_id'] and self.flow_id == flows.flow_run.id
+        if (method, suffix) == ('POST', 'artifact-writer/claim'):
+            if owners and self.worker_id not in owners:
+                raise ArtifactUnavailable('writer conflict')
+            owners.add(self.worker_id)
+            return b'{"accepted":true}'
+        assert self.worker_id in owners
+        if method == 'PUT' and suffix.startswith('artifacts/'):
+            name = suffix.removeprefix('artifacts/')
+            assert name not in records and headers['If-None-Match'] == '*'
+            checksum = hashlib.sha256(data).hexdigest()
+            assert headers['X-Artifact-Sha256'] == checksum
+            records[name] = data
+            return json.dumps(dict(accepted=True, sha256=checksum, version=1)).encode()
+        assert (method, suffix) == ('POST', 'artifact-writer/finish')
+        assert json.loads(data) == {k: hashlib.sha256(v).hexdigest() for k, v in records.items()}
+        finished.append(self.worker_id)
+        return b'{"accepted":true}'
+
+    flows.ArtifactClient._request = ops_request
     try:
         flows.evaluate_saved_capture.fn(**params)
     except ExecutionSpecMismatch as error:
@@ -110,23 +139,23 @@ PROBE = textwrap.dedent("""
     else:
         raise AssertionError('Changed installed artifact was accepted: ' + changed)
 
-    folder = results / params['request_id']
-    preflight_path = folder / 'preflight.json'
-    preserved = preflight_path.read_bytes()
-    preflight = json.loads(preserved)
+    assert set(records) == {'request.json', 'preflight.json'}
+    assert len(finished) == 1 and set(finished) == owners
+    preserved = records.copy()
+    preflight = json.loads(records['preflight.json'])
     assert preflight == {
         'error_code': 'EXECUTION_SPEC_MISMATCH', 'phase': 'before_model_call',
         'model_api_calls': 0, 'execution_spec_sha256': params['execution_spec_sha256'],
     }
-    assert json.loads((folder / 'request.json').read_text())['execution_spec'] == accepted
-    assert not (folder / 'capture').exists()
+    assert json.loads(records['request.json'])['execution_spec'] == accepted
+    assert not (results / params['request_id']).exists()
     try:
         flows.evaluate_saved_capture.fn(**params)
-    except FileExistsError:
-        pass
+    except ArtifactUnavailable as error:
+        assert str(error) == 'Artifact writer could not be claimed'
     else:
-        raise AssertionError('Rejected request directory was reused')
-    assert preflight_path.read_bytes() == preserved
+        raise AssertionError('Rejected request writer was reused')
+    assert records == preserved and len(finished) == 1
     assert calls == {'budget': 0, 'model': 0, 'network': 0}, calls
     assert not any(name.split('.')[0] in {'app', 'apps', 'django'} for name in sys.modules)
     print(json.dumps({'changed': changed, 'calls': calls, 'preflight': preflight}))
