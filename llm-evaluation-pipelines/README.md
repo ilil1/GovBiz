@@ -50,6 +50,10 @@ T3 수동 평가와 T6 정기 실행은 T1에서 게시한 자료 버전을 사�
 과거 기록의 식별자와 해시는 보존하고 원본 검증은 CI에서 별도로 수행한다.
 과거 접수 상태를 재현하는 격리 테스트에서만 실행기에 해당 기록을 읽기 전용으로 연결한다.
 
+실행 명세의 파일 식별자는 디렉터리를 옮겨도 유지한다. 예를 들어 `pipelines/evaluation/flows.py`는
+현재 저장소의 `llm-evaluation-pipelines/orchestration/flows.py`와 설치된 `pipelines.orchestration.flows`를 가리킨다.
+검증에 필요한 파일이 누락되면 이전 디렉터리를 탐색하지 않고 검증을 중단한다.
+
 실제 AI HTTP 앱을 띄우는 캡처 도구는 `backend/ai-service/integration/serve_flow.py`에
 있으며 실행기 패키지에는 포함하지 않는다.
 

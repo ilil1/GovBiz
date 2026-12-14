@@ -73,10 +73,10 @@
     }
   },
   "pipeline": {
-    "sha256": "b486e23a5ac9287d2f32d2a8014d8a8a1e45e166b4d743648952b07544fd804d",
+    "sha256": "4a1379a2f3f869d0303351dfe5c37a101558610352cb675feddfcd0727f8ce21",
     "files": {
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/__init__.py": "dd97af2e88cbf83f4ea93a98e27b6146c1b08345a7d72f76d561b376752034f3",
-      "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py": "4e278985d518293c655afbc72a0cc06df27eacb8a90251b4669bf37b540d268f",
+      "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py": "9a896b5db2262b8837de964053ebce3718304bb9a8b2b9af3b3e334ddb3ed9e3",
       "packages/govbiz-ai-runtime/src/govbiz_ai_runtime/__init__.py": "5566df464695de0d865ee70e980b3b79a0655f1ab163735388c47508a9153f7c",
       "evaluation/support-program-evidence/__init__.py": "334926ca6b72479f8b18672ac2901d3597d1f212a9747601ba7a49e9c9c01311",
       "evaluation/support-program-evidence/evaluators/__init__.py": "0c2790b31ea45cbe851238b33e0607f52228198436764827294b042bf13d2dc0",
