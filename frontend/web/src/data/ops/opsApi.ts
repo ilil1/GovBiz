@@ -627,7 +627,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
     const error = body
     const message = error?.code === 'LIVE_BUDGET_UNAVAILABLE'
       ? '평가 예산 또는 실행 설정을 확인할 수 없어 접수하지 않았습니다.'
-      : ['BUDGET_CHANGE_CONFLICT', 'DAILY_BUDGET_CHANGE_CONFLICT', 'LEGACY_USAGE_CONFLICT', 'SCHEDULE_SETTINGS_CONFLICT', 'SCHEDULE_DISABLED', 'SCHEDULE_BUDGET_UNAVAILABLE', 'EXECUTION_PROFILE_CHANGED', 'REVIEWED_BASELINE_REQUIRED', 'ACTIVE_SCHEDULE_EXISTS'].includes(error?.code) && typeof error?.detail === 'string'
+      : ['BUDGET_CHANGE_CONFLICT', 'DAILY_BUDGET_CHANGE_CONFLICT', 'LEGACY_USAGE_CONFLICT', 'SCHEDULE_SETTINGS_CONFLICT', 'PREFECT_SCHEDULE_UNCONFIRMED', 'SCHEDULE_DISABLED', 'SCHEDULE_BUDGET_UNAVAILABLE', 'EXECUTION_PROFILE_CHANGED', 'REVIEWED_BASELINE_REQUIRED', 'ACTIVE_SCHEDULE_EXISTS'].includes(error?.code) && typeof error?.detail === 'string'
         ? error.detail
       : path.startsWith('/datasets') && ['DATASET_VALIDATION_ERROR', 'DATASET_CONFLICT'].includes(error?.code) && typeof error?.detail === 'string' ? error.detail
       : path.startsWith('/datasets/regression-candidates') && response.status === 404 ? '회귀 후보를 찾을 수 없습니다. 보존 기간이 지났는지 확인하고 목록을 다시 불러오세요.'

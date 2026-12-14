@@ -132,8 +132,8 @@ v2 `material`은 `question`, `contexts[{id,label,text}]`, `output`, `output_stat
 로컬에서 실제 웹 경로를 확인할 때는 Core·AI·Ops 이미지와 웹 소스를 함께 맞춥니다.
 운영 표본 수신 계약이나 구조 검사 코드를 변경할 때는 Ops 수신기에 먼저 반영하고 `ops-sync` 워커를
 재시작한 뒤 Core에 반영합니다. 개발 환경에서 소스를 bind mount해도 `sync_evaluations --watch`는
-변경된 Python 모듈을 자동으로 다시 읽지 않습니다. 워커 재시작 중에는 표본 검사와 평가 상태 확인,
-정기 계획의 등록·중지 내역을 Prefect에 반영하는 작업이 잠시 지연될 수 있습니다.
+변경된 Python 모듈을 자동으로 다시 읽지 않습니다. 워커 재시작 중에는 표본 검사와 평가 상태 확인이
+잠시 지연될 수 있습니다. 정기 계획 등록과 중지는 Ops API가 직접 처리합니다.
 새 양식 분석과 중복 검토는 RabbitMQ 및 Core의 `APPLICATION_FORM_DISCOVERY_QUEUE_ENABLED=true`,
 `COMBINATION_REVIEW_QUEUE_ENABLED=true`가 필요합니다. 큐가 꺼져 있으면 모델 호출 전에 접수를 거절합니다.
 검증용 환경에서는 관계없는 정기 리포트·메일·푸시 작업이 실행되지 않도록 별도 활성화 상태를 확인합니다.
@@ -1084,10 +1084,8 @@ Migration `0007_baseline_versions`는 해제해도 남는 데이터셋 기준 �
 ## 실행 상태의 백그라운드 확인
 
 `python manage.py sync_evaluations --watch`는 화면 방문과 독립적으로 미완료 실행을 확인합니다.
-승인된 정기 계획과 Prefect의 일별 일정도 동기화합니다. 예약 시각 계산과 회차 생성은 Prefect가 담당합니다.
-관리자 설정을 처음 저장하기 전에는 `LLMOPS_SCHEDULES_ENABLED`(기본 `false`)를 사용하며,
-저장 후에는 DB 정책을 API와 `ops-sync`가 함께 읽습니다. 비활성화하면 새 회차 승인을 차단하고
-Prefect의 정기 일정을 정리합니다. 이미 승인된 실행의 상태 동기화는 계속합니다.
+이 워커는 Prefect 실행 상태와 저장 결과를 대조하고 운영 표본을 검사하며 보존 기간이 지난 표본을 정리합니다.
+정기 접수를 중지해도 이미 승인된 실행의 상태 동기화는 계속합니다.
 기본 대기 간격은 10초, 배치 크기는 25건이며 `--interval`(2~300초), `--batch-size`(1~100)로 조절합니다.
 옵션 없이 실행하면 한 배치만 처리합니다. LLMOps Compose의 `ops-sync`가 같은 Django 이미지 구성으로 실행합니다.
 단독 Ops/루트 Compose에는 Prefect가 없으므로 자동 실행하지 않습니다. 별도 실행 시 DB·Prefect·결과 경로를 동일하게 지정합니다.
@@ -1100,9 +1098,9 @@ Kubernetes는 연결 설정을 갖춘 뒤 `opsSync.enabled=true`를 선택하면
 정기 접수를 활성화해 저장하면 새 모델 평가 허용도 함께 켜집니다. 정기 접수 비활성화는 새 모델 평가 허용 상태를 바꾸지 않습니다. 서버에서 모든 유료 실행을 강제로 차단해야 하면 API와 sync 양쪽의 `LLMOPS_LIVE_FORCE_DISABLED=true`로 설정하세요. 이 설정은 저장된 허용 상태보다 우선하며 호출별 예산 승인도 차단합니다. 초기 허용 상태는 기존 `LLMOPS_LIVE_ENABLED`를 따르고, 기존에 활성화된 정기 접수는 명시적으로 다시 저장하기 전까지 유료 허용을 변경하지 않습니다.
 
 React `/ops/schedules`의 **정기 평가 계획**에서 기존 Core 관리자 세션으로 등록·조회·중지합니다.
-1. Ops는 승인한 계획을 MySQL에 저장합니다. `ops-sync`가 계획 ID를 매개변수로 하는
-   `Asia/Seoul` 일별 RRule을 Prefect의 `govbiz-scheduled-answer-evaluation/scheduled-answer-evaluation`에
-   동기화합니다. 중지·만료된 계획의 일정은 삭제합니다.
+1. Ops API는 중복 계획과 1회분 예산을 확인하고 MySQL에 승인 조건을 저장합니다. 커밋 후 같은 HTTP 요청에서
+   Prefect의 `govbiz-scheduled-answer-evaluation/scheduled-answer-evaluation`에 일별 일정과
+   계획 ID를 직접 등록합니다. 일별 규칙은 `Asia/Seoul` 기준 시작 시각과 회차 수로 종료일을 제한합니다.
 2. Prefect는 시작일과 실행 횟수에 따라 Flow Run을 예약합니다. 실행기가 회차를 시작하면
    `POST /internal/llmops/schedules/{계획 UUID}/admit`에 현재 Flow Run ID를 보냅니다.
 3. Ops는 Prefect에서 실행 출처와 예정 시각을 확인합니다. 공통 `submit_run`에서 승인 조건과
@@ -1110,8 +1108,14 @@ React `/ops/schedules`의 **정기 평가 계획**에서 기존 Core 관리자 �
 4. 실행기는 승인 응답에서 명세를 받아 같은 Flow Run에서 평가합니다. T3 수동 평가에서는
    기존대로 Ops가 `answer-evaluation`에 새 Flow Run을 요청합니다.
 
-일정 등록이나 조회에 실패하면 `ops-sync`가 다음 동기화에서 다시 시도합니다. DB에 계획을 저장한
-시점과 Prefect에 일정이 반영되는 시점은 다를 수 있습니다. 중지는 DB에 반영되는 즉시 새 승인을 차단합니다.
+계획 등록·중지 및 정기 접수 설정 변경 시 Ops API가 현재 승인 목록과 Prefect의 `govbiz-t6-` 일정을
+대조합니다. 누락된 일정은 등록하고 중지·만료된 일정은 삭제한 뒤, Prefect에 승인 기간의 회차 예약을 요청합니다.
+계획과 설정 조회는 일정을 변경하지 않습니다. 중지는 DB에 반영되는 즉시 새 회차 승인을 차단합니다.
+
+DB 저장 후 Prefect 반영을 확인할 수 없으면 `503 PREFECT_SCHEDULE_UNCONFIRMED`를 반환합니다.
+화면에서 같은 요청 ID와 내용으로 재시도하면 현재 승인 상태를 기준으로 다시 반영합니다.
+Prefect 복구 후 원래 요청을 재전송할 수 없으면 Ops 환경에서 `python manage.py apply_prefect_schedules`를
+한 번 실행합니다. 유효한 유료 계획의 당일 회차도 예약될 수 있으므로 먼저 승인 조건을 확인합니다.
 
 정기 접수가 비활성화되어 있어도 자료·모델·비교 기준·서울 실행 시각·시작일·종료일·사유를 화면에서
 확인하고 입력할 수 있습니다. 입력만으로 계획을 저장하거나 유료 실행을 활성화하지 않습니다.
@@ -1124,7 +1128,8 @@ React `/ops/schedules`의 **정기 평가 계획**에서 기존 Core 관리자 �
 
 **정기 실행 활성화 설정**에서는 상태 선택 → 선택적 사유 입력 → 최종 확인으로 신규 정기 접수를
 허용하거나 중지합니다. 자료 목록 조회가 실패해도 이 설정은 별도로 사용할 수 있습니다.
-흐름은 `React → Core 관리자 인증·CSRF → Django 설정·변경 이력 저장 → ops-sync의 DB 설정 확인`입니다.
+흐름은 `React → Core 관리자 인증·CSRF → Ops API의 설정·변경 이력 저장 → Prefect 일정 반영`입니다.
+설정을 처음 저장하기 전에는 `LLMOPS_SCHEDULES_ENABLED`(기본 `false`)를 사용합니다.
 `0039_schedule_live_permission` migration을 API·sync 갱신 전에 적용해야 합니다. 기존 정책의 허용값은
 변경하지 않으며 신규 저장 전까지 서버 초기 설정을 따릅니다.
 
@@ -1135,7 +1140,7 @@ React `/ops/schedules`의 **정기 평가 계획**에서 기존 Core 관리자 �
   원래 변경 이력과 현재 상태를 반환하며 이후 설정을 되돌리지 않습니다.
 - 비활성 저장과 신규 정기 접수는 같은 정책 행 잠금으로 직렬화합니다. 저장 전에 접수된 실행은
   계속 진행하며 취소하려면 실행 상세에서 별도로 요청합니다. 개별 계획의 중지 상태는 바꾸지 않습니다.
-- 다시 활성화하면 아직 유효한 기존 승인 계획은 다음 확인부터 도래한 일정의 접수를 재개할 수 있습니다.
+- 다시 활성화하면 Ops API가 유효한 기존 승인 계획을 Prefect에 다시 등록합니다.
   지난 날짜를 몰아서 실행하지 않으며 그날 이미 차단된 기록은 자동 재시도하지 않습니다.
 - 활성화 저장은 유료 평가를 함께 허용합니다. 강제 차단 설정, 모델 키·예산·계획은 변경하지 않습니다.
   `LLMOPS_LIVE_FORCE_DISABLED=true`이면 활성화 저장 후에도 실제 모델 호출을 차단합니다.

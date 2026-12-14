@@ -377,6 +377,22 @@ describe('일별 정기 평가 계획', () => {
     expect(writes[0][1]).toMatchObject({ headers: { 'X-CSRFToken': 'schedule-csrf' }, credentials: 'same-origin' })
     expect(JSON.parse(writes[0][1]!.body as string)).toMatchObject({ ...initial, request_id: expect.any(String) })
   })
+  it('Prefect 등록을 확인하지 못하면 Ops 저장 사실을 알리고 같은 계획으로 재시도한다', async () => {
+    const writes: ScheduleInput[] = []
+    const detail = '변경 내용은 Ops에 저장됐지만 Prefect 일정 반영을 확인하지 못했습니다.'
+    setup({ write: async (input) => {
+      writes.push(input)
+      return writes.length === 1 ? json({ code: 'PREFECT_SCHEDULE_UNCONFIRMED', detail }, 503) : json(result(input))
+    } })
+    mount(); await fill()
+    fireEvent.click(screen.getByRole('button', { name: '확인한 정기 계획 저장' }))
+    expect((await screen.findByRole('alert')).textContent).toContain(detail)
+    expect(screen.queryByText(/정기 계획을 저장했습니다/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '확인한 정기 계획 저장' }))
+    await screen.findByText(/정기 계획을 저장했습니다/)
+    expect(writes).toHaveLength(2)
+    expect(writes[1]).toEqual(writes[0])
+  })
   it('응답 유실 후 같은 UUID와 조건으로 재시도하고 폼 변경을 막는다', async () => {
     const writes: ScheduleInput[] = []
     setup({ write: async (input) => { writes.push(input); if (writes.length === 1) throw new TypeError('network'); return json(result(input)) } })

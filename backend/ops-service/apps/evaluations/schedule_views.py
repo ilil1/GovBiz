@@ -18,7 +18,7 @@ from .budget import BudgetUnavailable
 from .catalog import dataset_label, get_dataset
 from .models import EvaluationSchedule
 from .prefect_client import PrefectUnavailable
-from .prefect_schedules import scheduled_start
+from .prefect_schedules import apply_schedules, scheduled_start
 from .schedule_settings import change_settings, enabled, status
 from .schedules import SEOUL, ScheduleBlocked, admit_scheduled_run, create_schedule, pause_schedule
 from .services import BuiltinDatasetRetired, RequestConflict
@@ -101,6 +101,24 @@ class ScheduleSettingsSerializer(ScheduleReasonSerializer):
     enabled = serializers.BooleanField()
 
 
+def schedule_write_response(data, *, created=False):
+    # 계획·정책 변경은 이미 커밋됐다. 같은 UUID를 다시 보내면 누락된 예약만 복구한다.
+    try:
+        apply_schedules()
+    except PrefectUnavailable:
+        return Response(
+            {
+                "code": "PREFECT_SCHEDULE_UNCONFIRMED",
+                "detail": (
+                    "변경 내용은 Ops에 저장됐지만 Prefect 일정 반영을 확인하지 못했습니다. "
+                    "잠시 후 같은 요청으로 다시 확인하세요."
+                ),
+            },
+            status=503,
+        )
+    return Response(data, status=201 if created else 200)
+
+
 @never_cache
 @api_view(["GET", "POST"])
 def api_schedule_settings(request):
@@ -126,7 +144,7 @@ def api_schedule_settings(request):
             },
             status=409,
         )
-    return Response(result)
+    return schedule_write_response(result)
 
 
 def schedule_data(schedule):
@@ -215,7 +233,7 @@ def api_schedules(request):
         return Response({"code": "RESULTS_UNAVAILABLE"}, status=503)
     except (ValueError, TypeError, KeyError):
         return Response({"code": "INVALID_SCHEDULE"}, status=400)
-    return Response(schedule_data(schedule), status=201 if created else 200)
+    return schedule_write_response(schedule_data(schedule), created=created)
 
 
 @never_cache
@@ -228,4 +246,4 @@ def api_pause_schedule(request, schedule_id):
         schedule = pause_schedule(schedule_id, request.user, **data.validated_data)
     except RequestConflict:
         return Response({"code": "SCHEDULE_CONFLICT"}, status=409)
-    return Response(schedule_data(schedule))
+    return schedule_write_response(schedule_data(schedule))

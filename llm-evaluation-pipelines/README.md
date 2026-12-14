@@ -45,13 +45,13 @@ T3와 T6 모두 Ops가 T1의 게시 버전에서 질문·공고 근거·저장 �
 | 평가 | Deployment | 실행 명세 전달 |
 | --- | --- | --- |
 | T3 수동 | `answer-evaluation` | Ops가 접수 후 명세를 Flow Run 매개변수로 보낸다. |
-| T6 정기 | `scheduled-answer-evaluation` | Prefect가 일별 일정으로 계획 ID만 담은 회차를 예약한다. 실행기는 Ops에 회차 승인을 요청해 명세를 받는다. |
+| T6 정기 | `scheduled-answer-evaluation` | Ops API가 일정을 직접 등록하면 Prefect가 계획 ID만 담은 회차를 예약한다. 실행기는 Ops에 회차 승인을 요청해 명세를 받는다. |
 
 정기 실행은 `evaluate_scheduled_answer`가 계획 ID와 현재 Flow Run ID로 Ops의 승인을 요청한다.
 Ops가 승인하면 `evaluate_saved_capture.fn`을 같은 실행 안에서 호출한다. 두 경로 모두
 `orchestration/flows.py`에서 명세를 검증하고 평가 입력을 메모리에 준비한다.
 차단되거나 중복된 회차는 모델 호출 없이 끝난다. 승인 요청의 통신 실패만 최대 두 번 재시도하며
-평가 Flow 자체는 자동 재시도하지 않는다. [Ops의 일정 동기화와 회차 승인](../backend/ops-service/README.md#종료일이-있는-일별-정기-평가)을 참고한다.
+평가 Flow 자체는 자동 재시도하지 않는다. [Ops의 일정 등록과 회차 승인](../backend/ops-service/README.md#종료일이-있는-일별-정기-평가)을 참고한다.
 
 실행기 이미지에 평가 원문이나 저장 답변을 포함하지 않는다. `bundle_runner_inputs.py`는 코드 검증에
 필요한 의존성 명세와 잠금 파일만 묶는다. `tests/fixtures/`는 테스트에서만 사용한다.

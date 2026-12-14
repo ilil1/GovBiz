@@ -25,11 +25,12 @@ AI 프로젝트는 `>=3.12,<3.13`으로 제한하며 `.python-version`과 `uv.lo
 
 ## 개발 반영 현황
 
-T6 정기 평가는 Prefect의 `scheduled-answer-evaluation`에 계획별 일정을 등록한다. API와 `ops-sync`에
-`LLMOPS_SCHEDULES_ENABLED`를 함께 전달하며 기본값은 `false`다. 현재 Compose의 값을 바꾸거나
+T6 정기 평가는 Ops API가 Prefect의 `scheduled-answer-evaluation`에 계획별 일정을 직접 등록한다.
+Ops API의 `LLMOPS_SCHEDULES_ENABLED` 기본값은 `false`다. 현재 Compose의 값을 바꾸거나
 실제 유료 예약을 생성하지 않는다. 기능을 사용하려면 `0028_daily_evaluation_schedules` migration 후
 자료에 저장된 비교 답변 또는 검토된 비교 기준, 누적 사용 한도, 유료 실행 설정을 갖추고 React에서 전송 자료와 기간별 최대 호출량을
-승인해야 한다. `ops-sync`는 계획을 Prefect의 일별 RRule과 동기화한다. Prefect가 예약한 실행에서
+승인해야 한다. 계획 등록·중지와 정기 접수 설정 변경 시 Ops API가 MySQL에 변경을 저장하고
+Prefect API에 일정을 반영한다. Prefect가 예약한 실행에서
 Runner가 Ops에 회차 승인을 요청하고 실행 명세를 받는다. 수동·정기 작업은 같은 Runner에서 실행한다.
 Prefect 3.8.6의 일괄 예약을 위해 로컬 SQLAlchemy 버전도 서버 이미지의 2.0.52와 일치시킨다.
 [API·시각·중지·중복 방지 계약](../../backend/ops-service/README.md#종료일이-있는-일별-정기-평가)을 참고한다.
@@ -37,6 +38,9 @@ Prefect 3.8.6의 일괄 예약을 위해 로컬 SQLAlchemy 버전도 서버 이�
 전환할 때는 Ops API, `ops-sync`, 평가 실행기에 같은 버전의 실행 명세를 배포한다.
 기존 계획에서 승인한 실행 조건과 새 실행 명세가 다르면 Ops가 새 회차를 차단한다.
 이 경우 기존 계획을 중지하고 T6에서 변경된 조건을 확인한 뒤 새 계획을 승인한다.
+Prefect 복원이나 Deployment 갱신 후에는 승인된 일정과 향후 회차를 확인한다. 특히 서버의 자동 예약이
+꺼진 환경에서 대기 회차가 사라졌다면 승인 범위를 확인한 뒤 Ops에서 `python manage.py apply_prefect_schedules`로
+다시 예약한다. `ops-sync`는 평가 상태 확인과 운영 표본 처리를 담당한다.
 
 관리자 정기 접수 설정은 DB 정책이 `LLMOPS_SCHEDULES_ENABLED`보다 우선한다.
 정기 접수를 활성화해 저장하면 새 모델 평가도 함께 허용한다. 기존에 활성화된 정기 접수는

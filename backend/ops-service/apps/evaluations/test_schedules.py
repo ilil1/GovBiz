@@ -108,6 +108,12 @@ class ScheduleFixture(ReviewFixture):
         )
         dispatch.start()
         self.addCleanup(dispatch.stop)
+        prefect = patch(
+            "apps.evaluations.prefect_schedules.request_json",
+            return_value={"id": str(uuid4()), "schedules": []},
+        )
+        self.prefect_api = prefect.start()
+        self.addCleanup(prefect.stop)
         params = patch(
             "apps.evaluations.prefect_client.run_parameters", wraps=prefect_client.run_parameters
         )
@@ -712,12 +718,12 @@ class ScheduleTests(ScheduleFixture, TestCase):
 
 @override_settings(LLMOPS_SCHEDULES_ENABLED=False)
 class ScheduleWorkerTests(SimpleTestCase):
-    def test_worker_only_synchronizes_definitions_without_creating_runs(self):
+    def test_worker_only_checks_running_evaluations_and_samples(self):
         # Worker는 연결을 정리하므로 TestCase의 열린 transaction 안에서 실행하지 않는다.
         # 동기화 프로세스가 직접 평가를 접수하지 않는지 확인한다.
         prefix = "apps.evaluations.management.commands.sync_evaluations."
         with (
-            patch(prefix + "sync_schedules", return_value=None) as register,
+            patch("apps.evaluations.prefect_schedules.apply_schedules") as register,
             patch("apps.evaluations.schedules.submit_run") as submit,
             patch(prefix + "prune_expired_samples", return_value=0) as prune,
             patch(prefix + "process_pending_samples", return_value=0) as process,
@@ -727,7 +733,7 @@ class ScheduleWorkerTests(SimpleTestCase):
         prune.assert_called_once_with()
         process.assert_called_once_with(batch_size=25)
         sync.assert_called_once_with(batch_size=25, interval_seconds=10)
-        register.assert_called_once_with(None)
+        register.assert_not_called()
         submit.assert_not_called()
 
 
