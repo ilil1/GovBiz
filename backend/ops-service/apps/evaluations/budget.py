@@ -328,7 +328,7 @@ def worker_action(
 
     if (
         run.execution_mode not in {"live", "judge"}
-        or run.prefect_flow_run_id != flow_id
+        or run.execution_id != flow_id
         or run.execution_spec_sha256 != spec_hash
         or not spec_hash
         or not run.execution_spec

@@ -233,7 +233,7 @@ def correct_usage(
             or not run.execution_spec
             or digest(run.execution_spec) != run.execution_spec_sha256
             or evidence["spec_hash"] != run.execution_spec_sha256
-            or evidence["flow_id"] != str(run.prefect_flow_run_id)
+            or evidence["flow_id"] != str(run.execution_id)
             or evidence["worker_id"] != str(reservation.worker_id)
             or reservation.max_input_tokens != run.live_config.get("max_input_tokens")
             or reservation.max_calls != run.live_config.get("max_model_calls")

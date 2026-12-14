@@ -14,6 +14,7 @@ from rest_framework.test import APIClient
 from . import prefect_schedules as prefect
 from .models import EvaluationBudgetReservation, EvaluationRun, EvaluationSchedule
 from .prefect_client import PrefectUnavailable, request_json
+from .schedules import apply_schedules
 from .test_budget import TOKEN
 from .test_schedules import NOW, URL, ScheduleFixture
 
@@ -117,7 +118,7 @@ class PrefectScheduleTests(ScheduleFixture, TestCase):
         existing = {"id": str(uuid4()), "slug": "other"}
         data = {"id": str(self.deployment), "schedules": [existing]}
         with patch.object(prefect, "request_json", return_value=data) as send:
-            prefect.apply_schedules()
+            apply_schedules()
             create = send.call_args_list[1]
             self.assertEqual(create.args[0], base + "/schedules")
             (spec,) = create.args[1]
@@ -134,13 +135,13 @@ class PrefectScheduleTests(ScheduleFixture, TestCase):
             remote_id = uuid4()
             data["schedules"].append({**spec, "id": str(remote_id)})
             send.reset_mock()
-            prefect.apply_schedules()
+            apply_schedules()
             self.assertEqual(send.call_count, 2)
             self.assertEqual(send.call_args.args[0], base + "/schedule")
             from .schedules import pause_schedule
 
             pause_schedule(self.plan.id, self.user, request_id=uuid4(), reason="중지")
-            prefect.apply_schedules()
+            apply_schedules()
             self.assertEqual(send.call_args.args[0], base + f"/schedules/{remote_id}")
             self.assertEqual(send.call_args.kwargs["method"], "DELETE")
         self.assertFalse(self.plan.occurrences.exists())
@@ -206,7 +207,7 @@ class PrefectScheduleTests(ScheduleFixture, TestCase):
             return data
 
         self.prefect_api.side_effect = send
-        prefect.apply_schedules()
+        apply_schedules()
         self.assertEqual(self.prefect_api.call_args.kwargs["method"], "DELETE")
         self.assertEqual(self.deliver_schedule(), 0)
 

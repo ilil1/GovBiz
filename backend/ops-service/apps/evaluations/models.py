@@ -69,6 +69,7 @@ class EvaluationRun(models.Model):
         related_name="evaluation_cancellations",
     )
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.REQUESTED)
+    # 기존 데이터와 관리 도구가 사용하는 영속 필드의 이름을 유지한다.
     prefect_flow_run_id = models.UUIDField(null=True, unique=True)
     evaluation_run_id = models.CharField(max_length=32, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -79,6 +80,24 @@ class EvaluationRun(models.Model):
     # 안정적인 코드만 저장한다. 외부 예외 본문·키·파일 경로는 노출하지 않는다.
     error_code = models.CharField(max_length=64, blank=True)
     summary = models.JSONField(default=dict)
+
+    @property
+    def execution_id(self):
+        return self.prefect_flow_run_id
+
+    @execution_id.setter
+    def execution_id(self, execution_id):
+        self.prefect_flow_run_id = execution_id
+
+    def bind_scheduled_execution(self, execution_id):
+        self.execution_id = execution_id
+        self.status = self.Status.RUNNING
+        self.save(update_fields=["prefect_flow_run_id", "status"])
+
+    @staticmethod
+    def execution_link(execution_id):
+        """실행 연결을 조회·갱신할 때 사용하는 기존 ORM 필드."""
+        return {"prefect_flow_run_id": execution_id}
 
     class Meta:
         ordering = ["-created_at"]

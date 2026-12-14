@@ -4,11 +4,11 @@ from uuid import UUID
 
 from django.db import transaction
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
 
-from . import prefect_client
+from . import orchestration
 from .budget import BudgetUnavailable, _close_reservation, call_limits, operation_plan
 from .budget_reporting import budget_totals, reservation_data
+from .execution_contract import run_parameters
 from .execution_spec import digest
 from .models import (
     EvaluationBudget,
@@ -22,41 +22,17 @@ class CleanupUnavailable(ValueError):
     pass
 
 
-def terminal_evidence(run, remote):
-    """외부 본문 전체 대신 고정 식별자와 파라미터 해시만 감사 기록에 보존한다."""
+def terminal_evidence(run):
+    if (
+        run.execution_mode not in {"live", "judge"}
+        or not run.execution_spec
+        or digest(run.execution_spec) != run.execution_spec_sha256
+    ):
+        raise CleanupUnavailable("평가 실행 명세를 확인할 수 없습니다.")
     try:
-        parameters = dict(remote["parameters"])
-        for key in ("recovery_config", "execution_spec", "execution_spec_sha256"):
-            if parameters.get(key) in (None, {}, ""):
-                parameters.pop(key, None)
-        state = remote["state"]
-        stamp = parse_datetime(state["timestamp"])
-        if (
-            run.execution_mode not in {"live", "judge"}
-            or not run.execution_spec
-            or digest(run.execution_spec) != run.execution_spec_sha256
-            or UUID(str(remote["id"])) != run.prefect_flow_run_id
-            or remote["idempotency_key"] != f"ops-{run.pk}"
-            or digest(parameters) != digest(prefect_client.run_parameters(run))
-            or remote["state_type"] not in {"COMPLETED", "FAILED", "CRASHED", "CANCELLED"}
-            or state["type"] != remote["state_type"]
-            or stamp is None
-            or timezone.is_naive(stamp)
-        ):
-            raise ValueError
-        return {
-            "source": "PREFECT",
-            "flow_id": str(run.prefect_flow_run_id),
-            "run_id": str(run.pk),
-            "spec_sha256": run.execution_spec_sha256,
-            "parameters_sha256": digest(parameters),
-            "state_id": str(UUID(str(state["id"]))),
-            "state_type": state["type"],
-            "state_timestamp": stamp.isoformat(),
-            "observed_at": timezone.now().isoformat(),
-        }
-    except (KeyError, ValueError, TypeError, AttributeError):
-        raise CleanupUnavailable("Prefect 종료 상태·요청·실행 명세를 확인할 수 없습니다.") from None
+        return orchestration.executions.terminal_evidence(run)
+    except ValueError:
+        raise CleanupUnavailable("종료 상태·요청·실행 명세를 확인할 수 없습니다.") from None
 
 
 def cleanup_data(record):
@@ -90,15 +66,15 @@ def cleanup_reservation(*, run_id, actor, reason, request_id, apply=False):
         return {"applied": True, "replayed": True, **cleanup_data(previous)}
     run = EvaluationRun.objects.filter(pk=run_id).first()
     reservation = EvaluationBudgetReservation.objects.filter(run_id=run_id).first()
-    if run is None or reservation is None or not run.prefect_flow_run_id:
-        raise CleanupUnavailable("실행·예약·Prefect 실행 ID가 모두 있어야 정리할 수 있습니다.")
+    if run is None or reservation is None or not run.execution_id:
+        raise CleanupUnavailable("실행·예약·외부 실행 ID가 모두 있어야 정리할 수 있습니다.")
     if reservation.closed_at:
         previous = _existing(request_id, run_id, actor, reason)
         if previous:
             return {"applied": True, "replayed": True, **cleanup_data(previous)}
         raise CleanupUnavailable("이미 닫힌 예약입니다. 새 정리 이력을 소급 생성하지 않습니다.")
     # No external request holds the database transaction open.
-    evidence = terminal_evidence(run, prefect_client.read_run(run.prefect_flow_run_id))
+    evidence = terminal_evidence(run)
     with transaction.atomic():
         # Same order as cancellation/dispatch: run → global budget → reservation.
         locked_run = EvaluationRun.objects.select_for_update().get(pk=run_id)
@@ -118,9 +94,8 @@ def cleanup_reservation(*, run_id, actor, reason, request_id, apply=False):
             or locked.incremental_tokens != reservation.incremental_tokens
             or locked.max_calls != locked_run.live_config.get("max_model_calls")
             or locked.max_output_tokens != locked_run.live_config.get("max_output_tokens")
-            or locked_run.prefect_flow_run_id != run.prefect_flow_run_id
-            or digest(prefect_client.run_parameters(locked_run))
-            != digest(prefect_client.run_parameters(run))
+            or locked_run.execution_id != run.execution_id
+            or digest(run_parameters(locked_run)) != digest(run_parameters(run))
         ):
             raise CleanupUnavailable("조회 중 실행·소유자·예약이 변경됐습니다. 다시 확인하세요.")
         totals = budget_totals(budget)

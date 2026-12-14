@@ -47,6 +47,10 @@ T3와 T6 모두 Ops가 T1의 게시 버전에서 질문·공고 근거·저장 �
 | T3 수동 | `answer-evaluation` | Ops가 접수 후 명세를 Flow Run 매개변수로 보낸다. |
 | T6 정기 | `scheduled-answer-evaluation` | Ops API가 일정을 직접 등록하면 Prefect가 계획 ID만 담은 회차를 예약한다. 실행기는 Ops에 회차 승인을 요청해 명세를 받는다. |
 
+Ops Service의 [실행 연동 모듈](../backend/ops-service/README.md#평가-실행-도구와-ops의-연동)은
+Prefect HTTP 요청과 상태 변환을 담당한다. 이 디렉터리의 `orchestration/`은 실행기 안에서
+Prefect SDK로 Flow와 Task를 실행한다. 채점 계산은 `engine/`에서 수행한다.
+
 정기 실행은 `evaluate_scheduled_answer`가 계획 ID와 현재 Flow Run ID로 Ops의 승인을 요청한다.
 Ops가 승인하면 `evaluate_saved_capture.fn`을 같은 실행 안에서 호출한다. 두 경로 모두
 `orchestration/flows.py`에서 명세를 검증하고 평가 입력을 메모리에 준비한다.

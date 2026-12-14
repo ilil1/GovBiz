@@ -115,7 +115,7 @@ class RagRetirementTests(SimpleTestCase):
                             uuid4(),
                             "managed-example-v1",
                             schedule_occurrence_id=occurrence,
-                            scheduled_flow_id=uuid4() if occurrence else None,
+                            scheduled_execution_id=uuid4() if occurrence else None,
                         )
                     dispatch.assert_not_called()
 

@@ -1,4 +1,4 @@
-"""화면 조회와 독립적으로 Prefect 실행 상태를 Ops DB에 반영한다."""
+"""화면 조회와 독립적으로 평가 실행 상태를 Ops DB에 반영한다."""
 
 import signal
 from threading import Event

@@ -41,6 +41,8 @@ Prefect 3.8.6의 일괄 예약을 위해 로컬 SQLAlchemy 버전도 서버 이�
 Prefect 복원이나 Deployment 갱신 후에는 승인된 일정과 향후 회차를 확인한다. 특히 서버의 자동 예약이
 꺼진 환경에서 대기 회차가 사라졌다면 승인 범위를 확인한 뒤 Ops에서 `python manage.py apply_prefect_schedules`로
 다시 예약한다. `ops-sync`는 평가 상태 확인과 운영 표본 처리를 담당한다.
+Ops API와 `ops-sync`는 [같은 실행 연동 모듈](../../backend/ops-service/README.md#평가-실행-도구와-ops의-연동)을 사용한다.
+Prefect 연결에 실패해도 워커는 보류된 실행을 완료 처리하지 않으며 운영 표본 검사와 만료 정리를 계속한다.
 
 관리자 정기 접수 설정은 DB 정책이 `LLMOPS_SCHEDULES_ENABLED`보다 우선한다.
 정기 접수를 활성화해 저장하면 새 모델 평가도 함께 허용한다. 기존에 활성화된 정기 접수는

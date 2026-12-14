@@ -351,8 +351,8 @@ Langfuse 화면에서 직접 작성한 버전도 선택할 수 있습니다. Lan
 - 실행기는 비교 결과 JSON을 `PUT /internal/llmops/evaluations/{run_id}/comparison`으로 전송합니다. 같은 실행에서 같은 결과를 재전송하면 성공하고, 다른 결과는 충돌(`409`)로 거절합니다.
 - 과거 캡처에는 trace가 없으므로 Langfuse 세션 상세 대신 평가 ID로 필터링한 점수 목록에 연결
 
-호출 흐름은 `React 운영 화면 → 같은 origin 프록시 → Django 인증·API → 평가 Service → Prefect HTTP API → 상시 평가 실행기`
-입니다. 인증 경로는 `Django → Core 관리자 API → AdminPrincipalArgumentResolver → AccountSessionService`입니다. 실행기는 기존 `pandas → Pandera → 지표 재계산 → Evidently / Langfuse` 흐름을 사용합니다.
+호출 흐름은 `React 운영 화면 → 같은 origin 프록시 → Django 인증·API → 평가 Service → 실행 연동 모듈 → Prefect HTTP API`입니다.
+상시 평가 실행기가 Prefect에서 대기 중인 작업을 조회합니다. 인증 경로는 `Django → Core 관리자 API → AdminPrincipalArgumentResolver → AccountSessionService`입니다. 실행기는 기존 `pandas → Pandera → 지표 재계산 → Evidently / Langfuse` 흐름을 사용합니다.
 Django HTTP 요청 안에서는 평가하지 않으며 Django에 평가 SDK 전체를 설치하지 않습니다.
 별도 Celery·Airflow·LLM provider는 추가하지 않았습니다. 저장 응답 재평가는 모델 호출 0회이며, 새 응답 생성은 아래 승인 계약을 따릅니다.
 
@@ -1080,6 +1080,27 @@ Migration `0007_baseline_versions`는 해제해도 남는 데이터셋 기준 �
 
 현재 배포 순서는 `Ops 이미지 빌드 → migration 0008까지 적용 → Ops API·ops-sync 갱신 → React 갱신`입니다.
 루트 README 대신 이 문서와 [LLMOps 운영 문서](../../infrastructure/llmops/README.md)에 계약을 기록합니다.
+
+## 평가 실행 도구와 Ops의 연동
+
+Ops API와 `ops-sync`는 [orchestration.py](apps/evaluations/orchestration.py)에서 연결한 모듈을 사용합니다.
+[execution_contract.py](apps/evaluations/execution_contract.py)에 실행 매개변수, 실행 상태와 시작·종료 시각,
+일별 계획, 조회 실패를 표현하는 공통 형식을 정의합니다.
+
+| 구분 | Ops가 결정하는 내용 | Prefect 연동 모듈의 역할 |
+| --- | --- | --- |
+| 수동 실행 | 실행 명세 확정과 예산 예약 | [prefect_client.py](apps/evaluations/prefect_client.py)에서 실행 생성, 동일 요청 조회 및 취소, 상태 변환과 로그 조회 |
+| 정기 평가 | 기간·시각·중지 여부와 회차별 승인 | [prefect_schedules.py](apps/evaluations/prefect_schedules.py)에서 일별 규칙 등록·삭제, 실행 출처와 예정 시각 확인 |
+| 완료와 정산 | 저장 결과 검증, 이력 갱신, 사용량 확인 | 실행 상태·시각을 Ops 형식으로 변환하고 예약 정리 시 종료 증거 확인 |
+
+예를 들어 Prefect의 `SCHEDULED`, `PENDING`, `PAUSED`는 Ops에서 `QUEUED`로 표시합니다.
+외부 상태가 불명확하면 마지막 확인 상태를 유지합니다. 취소 요청 후 실제 종료를 다시 확인하고,
+완료된 실행은 저장 결과가 명세와 일치할 때만 성공으로 기록합니다.
+
+실행 도구를 변경할 때는 위 두 연동 구현과 연결 지점, 실행기의 Flow·Task 등록과 배포 설정을 함께 검토합니다.
+기존 DB와 API·실행 기록의 `prefect_flow_run_id`, `prefect_url` 및 오류 코드는 호환을 위해 유지합니다.
+Ops 내부의 `execution_id`는 UUID입니다. 다른 형식의 외부 ID를 사용하려면 과거 실행까지 조회할 수 있도록
+ID 대응 관계를 보존해야 합니다. 전환 전에는 기존 대기 회차와 진행 중 실행의 처리 방식을 정합니다.
 
 ## 실행 상태의 백그라운드 확인
 

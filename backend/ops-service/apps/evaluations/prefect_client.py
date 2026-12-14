@@ -3,13 +3,16 @@
 import json
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 from uuid import UUID
 
 from django.conf import settings
 from django.utils.dateparse import parse_datetime
-from django.utils.timezone import is_aware
+from django.utils.timezone import is_aware, now
+
+from .execution_contract import TERMINAL, ExecutionStatus, ExecutionUnavailable, run_parameters
+from .execution_spec import digest
 
 LOG_PAGE_SIZE = 100
 MAX_DESCENDANT_FLOWS = 100
@@ -28,7 +31,7 @@ KNOWN_LOG_TASK_NAMES = (
 )
 
 
-class PrefectUnavailable(Exception):
+class PrefectUnavailable(ExecutionUnavailable):
     pass
 
 
@@ -57,25 +60,36 @@ def request_json(path, payload=None, *, expected_type=dict, max_bytes=None, meth
         raise PrefectUnavailable from exc
 
 
-def run_parameters(run):
-    return {
-        "request_id": str(run.id),
-        "dataset_id": run.dataset_id,
-        "candidate_capture_id": run.candidate_capture_id,
-        "reference_capture_id": run.reference_capture_id,
-        "reference_config": run.reference_config,
-        "execution_mode": run.execution_mode,
-        "live_config": run.live_config,
-        **({"recovery_config": run.recovery_config} if run.recovery_config else {}),
-        **(
-            {
-                "execution_spec": run.execution_spec,
-                "execution_spec_sha256": run.execution_spec_sha256,
-            }
-            if run.execution_spec
-            else {}
-        ),
-    }
+def check_connection():
+    try:
+        endpoint = urlsplit(settings.PREFECT_API_URL)
+        if (
+            endpoint.scheme not in {"http", "https"}
+            or not endpoint.hostname
+            or endpoint.hostname.endswith(".invalid")
+            or endpoint.username
+            or endpoint.password
+            or endpoint.query
+            or endpoint.fragment
+        ):
+            raise ValueError("Prefect is not configured")
+        deployment = request_json(
+            "/deployments/name/" + quote(settings.PREFECT_DEPLOYMENT_NAME, safe="/")
+        )
+        UUID(str(deployment["id"]))
+        UUID(str(deployment["flow_id"]))
+        if (
+            deployment["name"] != settings.PREFECT_DEPLOYMENT_NAME.rsplit("/", 1)[1]
+            or deployment["paused"] is not False
+        ):
+            raise ValueError("Expected an unpaused deployment")
+
+    except (ValueError, KeyError, TypeError, IndexError) as error:
+        raise PrefectUnavailable from error
+
+
+def run_url(execution_id: UUID) -> str:
+    return f"{settings.PREFECT_UI_URL}/v2/runs/flow-run/{execution_id}"
 
 
 def create_run(run):
@@ -140,6 +154,56 @@ def read_run(flow_run_id):
     except (KeyError, TypeError, ValueError) as exc:
         raise PrefectUnavailable from exc
     return data
+
+
+def read_status(execution_id: UUID) -> ExecutionStatus:
+    remote = read_run(execution_id)
+    state = remote.get("state_type")
+    if state in ("SCHEDULED", "PENDING", "PAUSED"):
+        state = "QUEUED"
+    elif not isinstance(state, str) or state not in TERMINAL | {"RUNNING", "CANCELLING"}:
+        raise PrefectUnavailable
+
+    def timestamp(key):
+        value = remote.get(key)
+        return parse_datetime(value) if isinstance(value, str) else None
+
+    return ExecutionStatus(state, timestamp("start_time"), timestamp("end_time"))
+
+
+def terminal_evidence(run):
+    """외부 본문 전체 대신 고정 식별자와 파라미터 해시만 감사 기록에 보존한다."""
+    remote = read_run(run.execution_id)
+    try:
+        parameters = dict(remote["parameters"])
+        for key in ("recovery_config", "execution_spec", "execution_spec_sha256"):
+            if parameters.get(key) in (None, {}, ""):
+                parameters.pop(key, None)
+        state = remote["state"]
+        stamp = parse_datetime(state["timestamp"])
+        if (
+            UUID(str(remote["id"])) != run.execution_id
+            or remote["idempotency_key"] != f"ops-{run.pk}"
+            or digest(parameters) != digest(run_parameters(run))
+            or remote["state_type"] not in TERMINAL
+            or state["type"] != remote["state_type"]
+            or stamp is None
+            or not is_aware(stamp)
+        ):
+            raise ValueError
+        return {
+            "source": "PREFECT",
+            "flow_id": str(run.execution_id),
+            "run_id": str(run.pk),
+            "spec_sha256": run.execution_spec_sha256,
+            "parameters_sha256": digest(parameters),
+            "state_id": str(UUID(str(state["id"]))),
+            "state_type": state["type"],
+            "state_timestamp": stamp.isoformat(),
+            "observed_at": now().isoformat(),
+        }
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise ValueError("Prefect 종료 상태·요청·실행 명세를 확인할 수 없습니다.") from None
 
 
 def descendant_flow_ids(flow_run_id):

@@ -46,7 +46,7 @@ class MandatoryRelevancyTests(SimpleTestCase):
             "answer_relevancy_version": "4.3.7",
         }
         spec = profile(release, "data", "live", config)
-        run = SimpleNamespace(execution_spec=spec, live_config=config)
+        run = SimpleNamespace(execution_mode="live", execution_spec=spec, live_config=config)
         plan = operation_plan(run)
         self.assertEqual(
             [entry["id"] for entry in plan],
@@ -64,11 +64,17 @@ class MandatoryRelevancyTests(SimpleTestCase):
         tampered = deepcopy(spec)
         tampered["model_operations"].pop()
         with self.assertRaises(BudgetUnavailable):
-            operation_plan(SimpleNamespace(execution_spec=tampered, live_config=config))
+            operation_plan(
+                SimpleNamespace(execution_mode="live", execution_spec=tampered, live_config=config)
+            )
         bad_config = {**config, "answer_relevancy_version": "wrong"}
         bad_spec = profile(release, "data", "live", bad_config)
         with self.assertRaises(BudgetUnavailable):
-            operation_plan(SimpleNamespace(execution_spec=bad_spec, live_config=bad_config))
+            operation_plan(
+                SimpleNamespace(
+                    execution_mode="live", execution_spec=bad_spec, live_config=bad_config
+                )
+            )
 
     @patch("apps.evaluations.services.EvaluationRun.objects.filter")
     def test_new_run_cannot_omit_relevancy(self, query):

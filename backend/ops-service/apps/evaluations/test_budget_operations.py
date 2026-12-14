@@ -32,7 +32,11 @@ def approved_spec():
 class BudgetOperationContractTests(SimpleTestCase):
     def test_operations_pin_each_case_model_and_limit_in_order(self):
         spec = approved_spec()
-        plan = operation_plan(SimpleNamespace(execution_spec=spec, live_config=spec["live_config"]))
+        plan = operation_plan(
+            SimpleNamespace(
+                execution_mode="live", execution_spec=spec, live_config=spec["live_config"]
+            )
+        )
         self.assertEqual([item["case_id"] for item in plan], spec["dataset"]["case_ids"])
         self.assertEqual(len(plan), spec["live_config"]["max_model_calls"])
         for item in plan:
@@ -45,7 +49,11 @@ class BudgetOperationContractTests(SimpleTestCase):
         spec = approved_spec()
         spec.pop("model_operations")
         self.assertIsNone(
-            operation_plan(SimpleNamespace(execution_spec=spec, live_config=spec["live_config"]))
+            operation_plan(
+                SimpleNamespace(
+                    execution_mode="live", execution_spec=spec, live_config=spec["live_config"]
+                )
+            )
         )
 
     def test_malformed_mixed_or_changed_plan_is_rejected(self):
@@ -80,7 +88,11 @@ class BudgetOperationContractTests(SimpleTestCase):
         for spec in changed:
             with self.subTest(spec=spec), self.assertRaises(BudgetUnavailable):
                 operation_plan(
-                    SimpleNamespace(execution_spec=spec, live_config=original["live_config"])
+                    SimpleNamespace(
+                        execution_mode="live",
+                        execution_spec=spec,
+                        live_config=original["live_config"],
+                    )
                 )
 
     def test_input_count_does_not_coerce_booleans_strings_or_floats(self):

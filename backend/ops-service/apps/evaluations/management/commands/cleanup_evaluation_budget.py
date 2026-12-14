@@ -5,7 +5,7 @@ import json
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.evaluations.budget_cleanup import cleanup_reservation
-from apps.evaluations.prefect_client import PrefectUnavailable
+from apps.evaluations.execution_contract import ExecutionUnavailable
 
 
 class Command(BaseCommand):
@@ -28,7 +28,7 @@ class Command(BaseCommand):
             )
         except (ValueError, AttributeError) as error:
             raise CommandError(str(error)) from None
-        except PrefectUnavailable:
+        except ExecutionUnavailable:
             raise CommandError(
                 "Prefect 종료 증거를 조회하지 못했습니다. 예약을 유지합니다."
             ) from None

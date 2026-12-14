@@ -43,14 +43,16 @@ class TerminalEvidenceTests(SimpleTestCase):
         )
         self.run.execution_spec_sha256 = digest(self.run.execution_spec)
 
+    def verify(self, response):
+        with patch.object(prefect_client, "read_run", return_value=response):
+            return terminal_evidence(self.run)
+
     def test_only_confirmed_terminal_states_accept_normalized_defaults(self):
         for state in ("COMPLETED", "FAILED", "CRASHED", "CANCELLED"):
-            self.assertEqual(
-                terminal_evidence(self.run, terminal(self.run, state))["state_type"], state
-            )
+            self.assertEqual(self.verify(terminal(self.run, state))["state_type"], state)
         for state in ("RUNNING", "CANCELLING", "PAUSED", "SCHEDULED", "PENDING"):
             with self.subTest(state=state), self.assertRaises(CleanupUnavailable):
-                terminal_evidence(self.run, terminal(self.run, state))
+                self.verify(terminal(self.run, state))
 
     def test_missing_conflicting_or_unbound_remote_evidence_is_rejected(self):
         original = terminal(self.run)
@@ -74,10 +76,10 @@ class TerminalEvidenceTests(SimpleTestCase):
         bad.append(boolean_spec)
         for response in bad:
             with self.subTest(response=response), self.assertRaises(CleanupUnavailable):
-                terminal_evidence(self.run, response)
+                self.verify(response)
         self.run.execution_spec_sha256 = "a" * 64
         with self.assertRaises(CleanupUnavailable):
-            terminal_evidence(self.run, original)
+            self.verify(original)
 
 
 @override_settings(LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN)

@@ -7,9 +7,8 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
 
-from . import prefect_client
+from . import orchestration
 from .admission import lock_admission, require_open
 from .artifact_files import RUN_COMPARISON_FORMAT
 from .artifact_store import (
@@ -31,6 +30,14 @@ from .catalog import (
     validate_execution,
     validate_reference_config,
 )
+from .execution_contract import (
+    CANCEL_UNCONFIRMED,
+    DISPATCH_UNCONFIRMED,
+    REQUEST_EXECUTION_ID,
+    STATUS_UNAVAILABLE,
+    TERMINAL,
+    ExecutionUnavailable,
+)
 from .execution_spec import EVALUATION_SCOPE, digest, make_spec, read_release
 from .models import (
     EvaluationBaseline,
@@ -42,7 +49,6 @@ from .review_eligibility import current_approval
 
 DATASET_ID = LEGACY_DATASET_ID
 DATASET_LABEL = DATASETS[DATASET_ID]["label"]
-TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "CRASHED"}
 PENDING_SYNC = {"REQUESTED", "QUEUED", "RUNNING", "CANCELLING", "RESULT_ERROR"}
 
 
@@ -88,10 +94,10 @@ def submit_run(
     execution_profile=None,
     schedule_occurrence_id=None,
     incremental_tokens=None,
-    scheduled_flow_id=None,
+    scheduled_execution_id=None,
 ):
     config = live_config or {}
-    if (schedule_occurrence_id is None) != (scheduled_flow_id is None):
+    if (schedule_occurrence_id is None) != (scheduled_execution_id is None):
         raise RequestConflict
 
     def check_request(run):
@@ -117,8 +123,8 @@ def submit_run(
     existing = EvaluationRun.objects.filter(pk=request_id).first()
     if existing:
         check_request(existing)
-        if scheduled_flow_id is not None:
-            if existing.prefect_flow_run_id != scheduled_flow_id:
+        if scheduled_execution_id is not None:
+            if existing.execution_id != scheduled_execution_id:
                 raise RequestConflict
             return existing, False
         return dispatch_run(existing), False
@@ -311,10 +317,8 @@ def submit_run(
             if occurrence is not None:
                 if not created:
                     raise RequestConflict
-                # Prefect가 이미 시작한 회차에 연결한다. 새 Flow Run을 만들지 않는다.
-                run.prefect_flow_run_id = scheduled_flow_id
-                run.status = "RUNNING"
-                run.save(update_fields=["prefect_flow_run_id", "status"])
+                # 정기 평가는 이미 시작된 실행에 연결하며 다시 접수하지 않는다.
+                run.bind_scheduled_execution(scheduled_execution_id)
             reserve(run, scheduled_on=occurrence.scheduled_on if occurrence else None)
             if occurrence is not None:
                 occurrence.run = run
@@ -357,30 +361,30 @@ def dispatch_run(run):
     run.refresh_from_db()
     if run.cancel_requested_at is not None or run.status not in {"REQUESTED", "QUEUED", "RUNNING"}:
         return run
-    if not run.execution_spec and run.prefect_flow_run_id is None:
+    if not run.execution_spec and run.execution_id is None:
         # 기존 접수의 응답 유실 여부를 확인할 수 있으므로 호출 수는 추정하지 않는다.
-        EvaluationRun.objects.filter(pk=run.pk, prefect_flow_run_id=None).update(
+        EvaluationRun.objects.filter(pk=run.pk, **run.execution_link(None)).update(
             error_code="EXECUTION_SPEC_REQUIRED"
         )
         run.refresh_from_db()
         return run
     if run.execution_mode in {"live", "judge"} and not hasattr(run, "budget_reservation"):
         raise BudgetUnavailable
-    if run.prefect_flow_run_id is None:
+    if run.execution_id is None:
         # DB transaction 밖에서 전송한다. 응답 유실 후에도 같은 요청 키로 복구한다.
         try:
-            flow_id = prefect_client.create_run(run)
-        except prefect_client.PrefectUnavailable:
+            execution_id = orchestration.executions.create_run(run)
+        except ExecutionUnavailable:
             EvaluationRun.objects.filter(
                 pk=run.pk,
-                prefect_flow_run_id=None,
+                **run.execution_link(None),
                 cancel_requested_at=None,
                 status="REQUESTED",
-            ).update(error_code="PREFECT_DISPATCH_UNCONFIRMED")
+            ).update(error_code=DISPATCH_UNCONFIRMED)
         else:
             # 전송 중 취소됐더라도 실행 ID는 연결하되 취소 의사를 덮어쓰지 않는다.
-            EvaluationRun.objects.filter(pk=run.pk, prefect_flow_run_id=None).update(
-                prefect_flow_run_id=flow_id
+            EvaluationRun.objects.filter(pk=run.pk, **run.execution_link(None)).update(
+                **run.execution_link(execution_id)
             )
             EvaluationRun.objects.filter(
                 pk=run.pk,
@@ -396,7 +400,7 @@ def read_request(run):
     if (
         request["request_id"] != str(run.id)
         or request["dataset_id"] != run.dataset_id
-        or request["prefect_flow_run_id"] != str(run.prefect_flow_run_id)
+        or request[REQUEST_EXECUTION_ID] != str(run.execution_id)
         or request.get("execution_mode", "replay") != run.execution_mode
         or request.get("live_config", {}) != run.live_config
         or request.get("reference_config", {}) != run.reference_config
@@ -767,51 +771,39 @@ def sync_run(run):
         "synced_at": run.synced_at,
         "sync_attempted_at": run.sync_attempted_at,
         "cancel_requested_at": run.cancel_requested_at,
-        "prefect_flow_run_id": run.prefect_flow_run_id,
+        **run.execution_link(run.execution_id),
     }
     values = {"sync_attempted_at": timezone.now()}
     cancellation_ended = False
     try:
-        flow_id = run.prefect_flow_run_id or prefect_client.find_run(run)
-        if flow_id is None:
+        execution_id = run.execution_id or orchestration.executions.find_run(run)
+        if execution_id is None:
             values["error_code"] = (
-                "PREFECT_CANCEL_UNCONFIRMED"
+                CANCEL_UNCONFIRMED
                 if run.cancel_requested_at
-                else "PREFECT_DISPATCH_UNCONFIRMED"
+                else DISPATCH_UNCONFIRMED
                 if run.execution_spec
                 else "EXECUTION_SPEC_REQUIRED"
             )
         else:
-            run.prefect_flow_run_id = flow_id
-            values["prefect_flow_run_id"] = flow_id
-            remote = prefect_client.read_run(run.prefect_flow_run_id)
-            state = remote["state_type"]
-            if run.cancel_requested_at and state not in TERMINAL | {"CANCELLING"}:
-                prefect_client.cancel_run(flow_id)
-                remote = prefect_client.read_run(flow_id)
-                state = remote["state_type"]
-            cancellation_ended = bool(run.cancel_requested_at and state in TERMINAL)
-            status = {
-                "SCHEDULED": "QUEUED",
-                "PENDING": "QUEUED",
-                "RUNNING": "RUNNING",
-                "COMPLETED": "COMPLETED",
-                "FAILED": "FAILED",
-                "CANCELLED": "CANCELLED",
-                "CRASHED": "CRASHED",
-                "CANCELLING": "CANCELLING",
-                "PAUSED": "QUEUED",
-            }.get(state)
-            if status is None:
-                raise prefect_client.PrefectUnavailable
-            if run.cancel_requested_at and state not in TERMINAL:
+            run.execution_id = execution_id
+            values.update(run.execution_link(execution_id))
+            remote = orchestration.observe_execution(
+                execution_id, cancel_requested=run.cancel_requested_at is not None
+            )
+            cancellation_ended = bool(run.cancel_requested_at and remote.status in TERMINAL)
+            status = remote.status
+            values.update(
+                synced_at=timezone.now(),
+                started_at=remote.started_at,
+                finished_at=remote.finished_at,
+                error_code="",
+            )
+            if run.cancel_requested_at and not cancellation_ended:
+                if status != "CANCELLING":
+                    values["error_code"] = CANCEL_UNCONFIRMED
                 status = "CANCELLING"
-            values.update(status=status, synced_at=timezone.now(), error_code="")
-            if run.cancel_requested_at and state not in TERMINAL | {"CANCELLING"}:
-                values["error_code"] = "PREFECT_CANCEL_UNCONFIRMED"
-            for source, target in [("start_time", "started_at"), ("end_time", "finished_at")]:
-                value = remote.get(source)
-                values[target] = parse_datetime(value) if isinstance(value, str) else None
+            values["status"] = status
             if status == "COMPLETED":
                 try:
                     evaluation_id, summary, _, comparison = read_result(run)
@@ -821,17 +813,15 @@ def sync_run(run):
                         observed["comparison"] = {}
                         values["comparison"] = comparison
                 except ResultsUnavailable:
-                    # Prefect만 완료되고 보고서를 읽지 못하면 Ops 완료로 표시하지 않는다.
+                    # 실행 종료 후에도 결과 검증을 통과해야 완료로 표시한다.
                     values.update(status="RESULT_ERROR", error_code="RESULTS_UNAVAILABLE")
             elif status in TERMINAL:
                 values["error_code"] = f"EVALUATION_{status}"
-    except (prefect_client.PrefectUnavailable, ValueError, TypeError, KeyError):
+    except (ExecutionUnavailable, ValueError, TypeError, KeyError):
         values = {
             "sync_attempted_at": values["sync_attempted_at"],
-            "error_code": "PREFECT_CANCEL_UNCONFIRMED"
-            if run.cancel_requested_at
-            else "PREFECT_STATUS_UNAVAILABLE",
-            "prefect_flow_run_id": run.prefect_flow_run_id,
+            "error_code": CANCEL_UNCONFIRMED if run.cancel_requested_at else STATUS_UNAVAILABLE,
+            **run.execution_link(run.execution_id),
         }
     if run.execution_mode in {"live", "judge"}:
         try:
@@ -873,7 +863,7 @@ def sync_pending_runs(*, batch_size=25, interval_seconds=10):
     cutoff = timezone.now() - timedelta(seconds=interval_seconds)
     runs = list(
         EvaluationRun.objects.filter(
-            Q(status__in=PENDING_SYNC) | Q(error_code="PREFECT_STATUS_UNAVAILABLE"),
+            Q(status__in=PENDING_SYNC) | Q(error_code=STATUS_UNAVAILABLE),
             Q(sync_attempted_at__isnull=True) | Q(sync_attempted_at__lte=cutoff),
         ).order_by(F("sync_attempted_at").asc(nulls_first=True), "created_at", "id")[:batch_size]
     )

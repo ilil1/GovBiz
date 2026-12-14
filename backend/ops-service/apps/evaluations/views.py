@@ -16,12 +16,13 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from . import orchestration
 from .admission import AdmissionUnavailable
 from .budget import BudgetUnavailable
 from .catalog import DATASETS, RAG_SCOPE, get_dataset, public_datasets, selection
+from .execution_contract import ExecutionUnavailable
 from .langfuse_prompts import PromptUnavailable
 from .models import EvaluationDatasetRevision, EvaluationRun
-from .prefect_client import PrefectUnavailable, read_logs
 from .quality import assess, normalize_fixture_review_comment
 from .reviews import (
     baseline_choices,
@@ -77,8 +78,8 @@ ERROR_MESSAGES = {
     "RESULTS_UNAVAILABLE": (
         "작업은 종료됐지만 결과 파일을 확인할 수 없습니다. 결과 저장소를 확인하세요."
     ),
-    "EVALUATION_FAILED": "평가 작업이 실패했습니다. Prefect 로그에서 실패 단계를 확인하세요.",
-    "EVALUATION_CRASHED": "평가 실행 프로세스가 중단됐습니다. Prefect 로그를 확인하세요.",
+    "EVALUATION_FAILED": "평가 작업이 실패했습니다. 실행 로그에서 실패 단계를 확인하세요.",
+    "EVALUATION_CRASHED": "평가 실행 프로세스가 중단됐습니다. 실행 로그를 확인하세요.",
     "EVALUATION_CANCELLED": "평가 실행이 취소됐습니다.",
 }
 
@@ -228,7 +229,7 @@ def run_data(run, viewer_id=None):
         "requested_by_id": run.requested_by.get_username(),
         "can_retry": run.execution_mode in {"live", "replay"}
         and bool(run.execution_spec)
-        and run.prefect_flow_run_id is None
+        and run.execution_id is None
         and run.requested_by_id == viewer_id
         and run.cancel_requested_at is None
         and run.status in {"REQUESTED", "QUEUED", "RUNNING"},
@@ -263,12 +264,10 @@ def run_data(run, viewer_id=None):
             if re.fullmatch(r"[a-f0-9]{32}", case["candidate"].get("trace_id") or "")
         ],
         "evaluation_run_id": run.evaluation_run_id or None,
-        "prefect_flow_run_id": str(run.prefect_flow_run_id) if run.prefect_flow_run_id else None,
-        "prefect_url": (
-            f"{settings.PREFECT_UI_URL}/v2/runs/flow-run/{run.prefect_flow_run_id}"
-            if run.prefect_flow_run_id
-            else None
-        ),
+        "prefect_flow_run_id": str(run.execution_id) if run.execution_id else None,
+        "prefect_url": orchestration.executions.run_url(run.execution_id)
+        if run.execution_id
+        else None,
         "langfuse_url": (
             f"{settings.LANGFUSE_PROJECT_URL}/scores?{score_query}"
             if run.evaluation_run_id
@@ -345,7 +344,7 @@ def api_runs(request):
         200
         if run.cancel_requested_at
         else 503
-        if run.prefect_flow_run_id is None
+        if run.execution_id is None
         else (202 if created else 200)
     )
     return Response(run_data(run, request.user.pk), status=status)
@@ -383,15 +382,13 @@ def api_run_logs(request, run_id):
     query = RunLogsQuerySerializer(data=request.query_params)
     query.is_valid(raise_exception=True)
     run = get_object_or_404(EvaluationRun, pk=run_id)
-    if run.prefect_flow_run_id is None:
+    if run.execution_id is None:
         return Response({"code": "PREFECT_RUN_NOT_SUBMITTED"}, status=409)
     try:
-        logs = read_logs(run.prefect_flow_run_id, query.validated_data["offset"])
-    except PrefectUnavailable:
+        logs = orchestration.executions.read_logs(run.execution_id, query.validated_data["offset"])
+    except ExecutionUnavailable:
         return Response({"code": "PREFECT_LOGS_UNAVAILABLE"}, status=503)
-    return Response(
-        {"run_id": str(run.id), "prefect_flow_run_id": str(run.prefect_flow_run_id), **logs}
-    )
+    return Response({"run_id": str(run.id), "prefect_flow_run_id": str(run.execution_id), **logs})
 
 
 @never_cache

@@ -81,7 +81,7 @@ def _locked_writer(run_id, identity, *, create=False):
     if run is None:
         raise InvalidWriter
     flow, worker, spec = identity
-    if run.prefect_flow_run_id != flow or run.execution_spec_sha256 != spec:
+    if run.execution_id != flow or run.execution_spec_sha256 != spec:
         raise InvalidWriter
     if (spec and not _HASH.fullmatch(spec)) or (
         run.execution_mode in {"live", "judge"} and not _HASH.fullmatch(spec)

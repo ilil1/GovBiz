@@ -109,7 +109,7 @@ def _identity(run):
         "execution_mode": run.execution_mode,
         "execution_spec": run.execution_spec,
         "execution_spec_sha256": run.execution_spec_sha256,
-        "flow_id": str(run.prefect_flow_run_id),
+        "flow_id": str(run.execution_id),
         "evaluation_run_id": run.evaluation_run_id,
         "source_run_id": str(run.source_run_id) if run.source_run_id else None,
         "live_config": run.live_config,
@@ -124,7 +124,7 @@ def _eligible(run):
         or run.error_code
         or run.execution_mode != "live"
         or run.source_run_id
-        or not run.prefect_flow_run_id
+        or not run.execution_id
     ):
         raise LegacyUsageUnavailable("예약이 없는 완료된 원본 live 실행만 대상입니다.")
     if not run.execution_spec and not run.execution_spec_sha256:

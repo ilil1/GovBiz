@@ -296,7 +296,7 @@ class RunLogViewTests(SimpleTestCase):
         self.client = APIClient()
 
     def test_requires_current_core_admin(self):
-        with patch("apps.evaluations.views.read_logs") as read:
+        with patch("apps.evaluations.orchestration.executions.read_logs") as read:
             self.assertEqual(self.client.get(self.url).status_code, 401)
             self.client.cookies["govbiz_session"] = "ordinary-user"
             with patch(
@@ -310,7 +310,7 @@ class RunLogViewTests(SimpleTestCase):
         logs = {"offset": 100, "next_offset": None, "results": []}
         with (
             patch("apps.evaluations.views.get_object_or_404", return_value=self.run),
-            patch("apps.evaluations.views.read_logs", return_value=logs) as read,
+            patch("apps.evaluations.orchestration.executions.read_logs", return_value=logs) as read,
             patch("apps.evaluations.views.sync_run") as sync,
         ):
             response = self.client.get(self.url, {"offset": 100, "flow_run_id": str(uuid4())})
@@ -323,7 +323,7 @@ class RunLogViewTests(SimpleTestCase):
 
     def test_invalid_offset_no_dispatch_and_safe_failure_response(self):
         self.client.force_authenticate(get_user_model()(username="operator"))
-        with patch("apps.evaluations.views.read_logs") as read:
+        with patch("apps.evaluations.orchestration.executions.read_logs") as read:
             for offset in (-1, "invalid", "1.5"):
                 self.assertEqual(self.client.get(self.url, {"offset": offset}).status_code, 400)
             read.assert_not_called()
@@ -349,7 +349,7 @@ class StoredRunLogTests(TestCase):
         client = APIClient()
         client.force_authenticate(user)
         with patch(
-            "apps.evaluations.views.read_logs",
+            "apps.evaluations.orchestration.executions.read_logs",
             return_value={"offset": 0, "next_offset": None, "results": []},
         ) as read:
             self.assertEqual(client.get(f"/api/v1/ops/evaluations/{run.id}/logs").status_code, 200)

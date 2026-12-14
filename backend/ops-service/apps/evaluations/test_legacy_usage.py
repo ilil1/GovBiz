@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from hashlib import sha256
 from io import StringIO
-from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -168,7 +167,7 @@ class PinnedEligibilityTests(SimpleTestCase):
             "baseline_review_id": None,
             "recovery_config": {},
         }
-        self.run = SimpleNamespace(
+        self.run = EvaluationRun(
             status="COMPLETED",
             error_code="",
             execution_mode="live",

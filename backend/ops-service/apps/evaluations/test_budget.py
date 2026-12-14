@@ -47,7 +47,7 @@ class BudgetContractTests(SimpleTestCase):
             "faithfulness_version": "4.3.7",
         }
         spec = profile(release, "data", "live", config)
-        run = SimpleNamespace(execution_spec=spec, live_config=config)
+        run = SimpleNamespace(execution_mode="live", execution_spec=spec, live_config=config)
         plan = operation_plan(run)
         self.assertEqual(
             [entry["id"] for entry in plan],
@@ -79,7 +79,9 @@ class BudgetContractTests(SimpleTestCase):
         }
         config = {"model": "gpt-6-luna", "max_model_calls": 1, "max_output_tokens": 2000}
         spec = profile(release, "data", "live", config)
-        plan = operation_plan(SimpleNamespace(execution_spec=spec, live_config=config))
+        plan = operation_plan(
+            SimpleNamespace(execution_mode="live", execution_spec=spec, live_config=config)
+        )
         self.assertEqual([entry["id"] for entry in plan], ["answer:one"])
 
     def test_live_config_keeps_existing_approvals_unchanged_and_pins_judge_opt_in(self):

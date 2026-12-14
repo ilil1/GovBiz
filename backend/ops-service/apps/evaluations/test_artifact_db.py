@@ -272,7 +272,7 @@ class ArtifactDetailIntegrityTests(ReviewFixture, TestCase):
         self.assertNotIn("tampered", json.dumps(rejected.json()))
         EvaluationArtifact.objects.filter(pk=row.pk).update(content=original)
         with patch(
-            "apps.evaluations.services.prefect_client.read_run",
+            "apps.evaluations.prefect_client.read_run",
             return_value={"state_type": "COMPLETED"},
         ):
             restored = self.client.get(self.url)
@@ -320,7 +320,7 @@ class ArtifactDetailIntegrityTests(ReviewFixture, TestCase):
             run_id=self.run.pk, worker_id=uuid4(), flow_id=self.run.prefect_flow_run_id
         )
         with patch(
-            "apps.evaluations.services.prefect_client.read_run",
+            "apps.evaluations.prefect_client.read_run",
             return_value={"state_type": "COMPLETED"},
         ):
             sync_run(self.run)

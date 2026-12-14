@@ -16,9 +16,7 @@ from . import (
 )
 
 urlpatterns = [
-    path(
-        "internal/llmops/schedules/<uuid:schedule_id>/admit", schedule_views.admit_prefect_schedule
-    ),
+    path("internal/llmops/schedules/<uuid:schedule_id>/admit", schedule_views.admit_schedule),
     path("api/v1/ops/prompts", prompt_views.api_prompts),
     path("api/v1/ops/prompts/default", prompt_views.api_default_prompt),
     path("api/v1/ops/prompt-profile", runtime_views.prompt_profile),

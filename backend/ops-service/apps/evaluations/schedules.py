@@ -3,13 +3,12 @@
 from datetime import timedelta
 from types import SimpleNamespace
 from uuid import uuid5
-from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from . import prefect_client
+from . import orchestration
 from .admission import AdmissionUnavailable, lock_admission, require_open
 from .artifact_store import ResultsUnavailable
 from .baselines import lock_baseline
@@ -17,6 +16,7 @@ from .budget import BudgetUnavailable, operation_plan
 from .budget_reporting import budget_summary
 from .catalog import LIVE_CAPTURE_ID, RAG_SCOPE, evaluation_scope, validate_execution
 from .dataset_management import lock_for_submission
+from .execution_contract import SEOUL, DailySchedule, ExecutionUnavailable, run_parameters
 from .execution_spec import digest, profile, read_release
 from .models import (
     EvaluationBudget,
@@ -40,7 +40,30 @@ from .services import (
     submit_run,
 )
 
-SEOUL = ZoneInfo("Asia/Seoul")
+
+def approved_schedules(today):
+    if not enabled():
+        return ()
+    plans = (
+        EvaluationSchedule.objects.filter(paused_at__isnull=True, ends_on__gte=today)
+        .order_by("id")
+        .values_list("id", "starts_on", "ends_on", "daily_at")
+    )
+    return tuple(DailySchedule(*plan) for plan in plans)
+
+
+def apply_schedules():
+    """DB에 저장한 현재 승인 상태만 전달한다. 외부 호출 동안 DB 잠금을 잡지 않는다."""
+    if not EvaluationSchedule.objects.exists():
+        return
+    for _ in range(2):
+        today = timezone.now().astimezone(SEOUL).date()
+        plans = approved_schedules(today)
+        orchestration.schedules.apply_schedules(plans, today)
+        # 통신 중 중지·활성화가 경합하면 최신 승인 상태로 한 번 더 반영한다.
+        if plans == approved_schedules(today):
+            return
+    raise ExecutionUnavailable
 
 
 class ScheduleBlocked(Exception):
@@ -263,8 +286,8 @@ def require_previous_finished(dataset_id):
         raise ScheduleBlocked("PREVIOUS_BUDGET_UNSETTLED")
 
 
-def admit_scheduled_run(schedule_id, flow_id, scheduled_at):
-    """Prefect가 시작한 한 회차만 승인한다. 지연된 다른 날짜의 실행은 넘겨받지 않는다."""
+def admit_scheduled_run(schedule_id, execution_id, scheduled_at):
+    """예약된 시각에 시작한 한 회차만 승인한다. 지연된 다른 날짜의 실행은 넘겨받지 않는다."""
     now = timezone.now().astimezone(SEOUL)
     slot = scheduled_at.astimezone(SEOUL)
     skipped = {"status": "SKIPPED"}
@@ -286,14 +309,14 @@ def admit_scheduled_run(schedule_id, flow_id, scheduled_at):
             defaults={"schedule": schedule, "scheduled_on": slot.date()},
         )
         if occurrence.status == "SUBMITTED":
-            # 승인 응답을 받지 못한 동일 Flow Run만 같은 명세를 다시 받을 수 있다.
+            # 승인 응답을 받지 못한 동일 실행만 같은 명세를 다시 받을 수 있다.
             run = occurrence.run
             if (
-                run.prefect_flow_run_id == flow_id
+                run.execution_id == execution_id
                 and run.status == "RUNNING"
                 and not run.cancel_requested_at
             ):
-                return {"status": "SUBMITTED", "parameters": prefect_client.run_parameters(run)}
+                return {"status": "SUBMITTED", "parameters": run_parameters(run)}
             return skipped
         if occurrence.status != "PENDING":
             return skipped
@@ -303,7 +326,7 @@ def admit_scheduled_run(schedule_id, flow_id, scheduled_at):
             occurrence.pk,
             **schedule.request,
             schedule_occurrence_id=occurrence.pk,
-            scheduled_flow_id=flow_id,
+            scheduled_execution_id=execution_id,
         )
     except (
         ScheduleBlocked,
@@ -327,4 +350,4 @@ def admit_scheduled_run(schedule_id, flow_id, scheduled_at):
             pk=occurrence.pk, status="PENDING"
         ).update(status="BLOCKED", reason_code=code, updated_at=timezone.now())
         return {"status": "BLOCKED", "code": code} if changed else skipped
-    return {"status": "SUBMITTED", "parameters": prefect_client.run_parameters(run)}
+    return {"status": "SUBMITTED", "parameters": run_parameters(run)}

@@ -2,8 +2,8 @@
 
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.evaluations.prefect_client import PrefectUnavailable
-from apps.evaluations.prefect_schedules import apply_schedules
+from apps.evaluations.execution_contract import ExecutionUnavailable
+from apps.evaluations.schedules import apply_schedules
 
 
 class Command(BaseCommand):
@@ -12,6 +12,6 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         try:
             apply_schedules()
-        except PrefectUnavailable:
+        except ExecutionUnavailable:
             raise CommandError("Prefect와 정기 평가 Deployment 상태를 확인하세요.") from None
         self.stdout.write("정기 평가 일정 반영을 완료했습니다.")

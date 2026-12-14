@@ -1,15 +1,14 @@
 """Read-only deployment diagnostics; never starts an evaluation or repairs files."""
 
 from hashlib import sha256
-from urllib.parse import quote, urlsplit
-from uuid import UUID
 
 from django.conf import settings
 from django.db import DatabaseError
 
-from . import prefect_client
+from . import orchestration
 from .artifact_store import ResultsUnavailable, check_results, read_evidence
 from .catalog import DATASETS
+from .execution_contract import ExecutionUnavailable
 from .execution_spec import read_release
 
 
@@ -43,29 +42,9 @@ def inspect_runtime(run_id=None):
         checks["evidence"] = "FAIL"
     checks["results_directory"] = "PASS" if check_results() else "FAIL"
     try:
-        endpoint = urlsplit(settings.PREFECT_API_URL)
-        if (
-            endpoint.scheme not in {"http", "https"}
-            or not endpoint.hostname
-            or endpoint.hostname.endswith(".invalid")
-            or endpoint.username
-            or endpoint.password
-            or endpoint.query
-            or endpoint.fragment
-        ):
-            raise ValueError("Prefect is not configured")
-        deployment = prefect_client.request_json(
-            "/deployments/name/" + quote(settings.PREFECT_DEPLOYMENT_NAME, safe="/")
-        )
-        UUID(str(deployment["id"]))
-        UUID(str(deployment["flow_id"]))
-        if (
-            deployment["name"] != settings.PREFECT_DEPLOYMENT_NAME.rsplit("/", 1)[1]
-            or deployment["paused"] is not False
-        ):
-            raise ValueError("Expected an unpaused deployment")
+        orchestration.executions.check_connection()
         checks["prefect_deployment"] = "PASS"
-    except (prefect_client.PrefectUnavailable, ValueError, KeyError, TypeError):
+    except ExecutionUnavailable:
         checks["prefect_deployment"] = "FAIL"
     checks["result_artifact"] = "NOT_CHECKED"
     if run_id is not None:

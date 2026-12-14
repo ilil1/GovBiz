@@ -12,15 +12,22 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from . import orchestration
 from .admission import AdmissionUnavailable
 from .artifact_store import ResultsUnavailable
 from .budget import BudgetUnavailable
 from .catalog import dataset_label, get_dataset
+from .execution_contract import ExecutionUnavailable
 from .models import EvaluationSchedule
-from .prefect_client import PrefectUnavailable
-from .prefect_schedules import apply_schedules, scheduled_start
 from .schedule_settings import change_settings, enabled, status
-from .schedules import SEOUL, ScheduleBlocked, admit_scheduled_run, create_schedule, pause_schedule
+from .schedules import (
+    SEOUL,
+    ScheduleBlocked,
+    admit_scheduled_run,
+    apply_schedules,
+    create_schedule,
+    pause_schedule,
+)
 from .services import BuiltinDatasetRetired, RequestConflict
 
 
@@ -28,7 +35,7 @@ from .services import BuiltinDatasetRetired, RequestConflict
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
-def admit_prefect_schedule(request, schedule_id):
+def admit_schedule(request, schedule_id):
     token = settings.LLMOPS_BUDGET_TOKEN
     if len(token) < 32 or not constant_time_compare(
         request.headers.get("Authorization", ""), "Bearer " + token
@@ -38,8 +45,8 @@ def admit_prefect_schedule(request, schedule_id):
         return Response({"code": "INVALID_SCHEDULE_RUN"}, status=400)
     try:
         flow_id = UUID(str(request.data["flow_id"]))
-        start = scheduled_start(schedule_id, flow_id)
-    except PrefectUnavailable:
+        start = orchestration.schedules.scheduled_start(schedule_id, flow_id)
+    except ExecutionUnavailable:
         return Response({"code": "PREFECT_UNAVAILABLE"}, status=503)
     except ValueError:
         return Response({"code": "INVALID_SCHEDULE_RUN"}, status=409)
@@ -105,7 +112,7 @@ def schedule_write_response(data, *, created=False):
     # 계획·정책 변경은 이미 커밋됐다. 같은 UUID를 다시 보내면 누락된 예약만 복구한다.
     try:
         apply_schedules()
-    except PrefectUnavailable:
+    except ExecutionUnavailable:
         return Response(
             {
                 "code": "PREFECT_SCHEDULE_UNCONFIRMED",

@@ -6,25 +6,23 @@ from uuid import UUID
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .models import EvaluationSchedule
+from .execution_contract import SEOUL, DailySchedule
 from .prefect_client import PrefectUnavailable, read_run, request_json
-from .schedule_settings import enabled
-from .schedules import SEOUL
 
 DEPLOYMENT = "govbiz-scheduled-answer-evaluation/scheduled-answer-evaluation"
 PREFIX = "govbiz-t6-"
 
 
-def schedule_definition(plan):
+def schedule_definition(plan: DailySchedule):
     start = datetime.combine(plan.starts_on, plan.daily_at)
     count = (plan.ends_on - plan.starts_on).days + 1
     return {
-        "slug": PREFIX + str(plan.pk),
+        "slug": PREFIX + str(plan.id),
         "schedule": {
             "rrule": f"DTSTART:{start:%Y%m%dT%H%M%S}\nRRULE:FREQ=DAILY;COUNT={count}",
             "timezone": SEOUL.key,
         },
-        "parameters": {"schedule_id": str(plan.pk)},
+        "parameters": {"schedule_id": str(plan.id)},
         "active": True,
     }
 
@@ -37,31 +35,10 @@ def deployment():
         raise PrefectUnavailable from error
 
 
-def approved_schedules(today):
-    if not enabled():
-        return {}
-    plans = EvaluationSchedule.objects.filter(paused_at__isnull=True, ends_on__gte=today).only(
-        "id", "starts_on", "ends_on", "daily_at"
-    )
-    return {PREFIX + str(plan.pk): schedule_definition(plan) for plan in plans}
-
-
-def apply_schedules():
-    """저장 트랜잭션을 끝낸 뒤 호출한다. 재전송 시에도 현재 승인 상태만 반영한다."""
-    if not EvaluationSchedule.objects.exists():
-        return
-    for _ in range(2):
-        deployment_id, data = deployment()
-        today = timezone.now().astimezone(SEOUL).date()
-        desired = approved_schedules(today)
-        _apply(deployment_id, data, desired, today)
-        # 통신 중 다른 요청이 계획을 중지하거나 접수 정책을 바꿨으면 최신 상태로 보정한다.
-        if desired == approved_schedules(today):
-            return
-    raise PrefectUnavailable
-
-
-def _apply(deployment_id, data, desired, today):
+def apply_schedules(plans: tuple[DailySchedule, ...], today):
+    """Ops가 승인한 기간과 시각을 Prefect 일별 규칙으로 변환한다."""
+    deployment_id, data = deployment()
+    desired = {PREFIX + str(plan.id): schedule_definition(plan) for plan in plans}
     path = f"/deployments/{deployment_id}"
     rows = data.get("schedules")
     if not isinstance(rows, list):

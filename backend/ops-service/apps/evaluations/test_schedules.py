@@ -115,7 +115,7 @@ class ScheduleFixture(ReviewFixture):
         self.prefect_api = prefect.start()
         self.addCleanup(prefect.stop)
         params = patch(
-            "apps.evaluations.prefect_client.run_parameters", wraps=prefect_client.run_parameters
+            "apps.evaluations.schedules.run_parameters", wraps=prefect_client.run_parameters
         )
         self.parameters = params.start()
         self.addCleanup(params.stop)
