@@ -3,13 +3,15 @@ import { createEvaluationPrompt, getDefaultEvaluationPrompt, getEvaluationPrompt
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 
 const field = 'min-h-11 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm focus:outline-2 focus:outline-brand-primary'
+const listRetryDelays = [3_000, 7_000, 15_000, 30_000]
 
 export function PromptVersionPicker({ owner, value, disabled, onChange, onExpired }: {
   owner: string; value: string; disabled: boolean; onChange: (id: string) => void; onExpired: () => void
 }) {
   const [prompts, setPrompts] = useState<EvaluationPrompt[]>([])
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [listState, setListState] = useState<'loading' | 'retrying' | 'idle'>('loading')
+  const loading = listState !== 'idle'
   const [saving, setSaving] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const [name, setName] = useState('')
@@ -27,19 +29,31 @@ export function PromptVersionPicker({ owner, value, disabled, onChange, onExpire
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true); setError('')
-    getEvaluationPrompts(controller.signal).then((result) => {
-      if (!controller.signal.aborted) {
+    let timer: number | undefined
+    const load = async (attempt: number) => {
+      setListState('loading'); setError('')
+      try {
+        const result = await getEvaluationPrompts(controller.signal)
+        if (controller.signal.aborted) return
         setPrompts(result.prompts)
         setUncertain(false)
+      } catch (reason) {
+        if (controller.signal.aborted) return
+        if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()
+        else if (reason instanceof OpsApiError && [0, 502, 503, 504].includes(reason.status)) {
+          const delay = listRetryDelays[attempt]
+          if (delay !== undefined) {
+            setListState('retrying')
+            timer = window.setTimeout(() => void load(attempt + 1), delay)
+            return
+          }
+          setError('프롬프트 버전 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.')
+        } else setError(reason instanceof Error ? reason.message : '프롬프트 버전을 불러오지 못했습니다.')
       }
-    }).catch((reason) => {
-      if (controller.signal.aborted) return
-      if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()
-      else if (reason instanceof OpsApiError && [0, 503].includes(reason.status)) setError('프롬프트 목록을 확인할 수 없습니다. Langfuse 연결을 확인한 뒤 다시 불러오세요.')
-      else setError(reason instanceof Error ? reason.message : '프롬프트 버전을 불러오지 못했습니다.')
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
-    return () => controller.abort()
+      setListState('idle')
+    }
+    void load(0)
+    return () => { controller.abort(); window.clearTimeout(timer) }
   }, [reload])
   useEffect(() => {
     if (!defaultOpen || value) return
@@ -82,8 +96,10 @@ export function PromptVersionPicker({ owner, value, disabled, onChange, onExpire
       </select>
     </label>
     <p className="text-ink-muted">새 버전은 Langfuse에 등록됩니다. 같은 평가 자료와 모델에서 지침을 바꿔 비교할 수 있으며, 저장한 버전의 내용은 변경할 수 없습니다.</p>
-    {loading && <p role="status">프롬프트 버전을 불러오고 있습니다.</p>}
-    {error && <div role="alert"><p className="text-red-700">{error}</p><button type="button" className={styles.secondaryButton} onClick={() => setReload((value) => value + 1)}>목록 다시 불러오기</button></div>}
+    {listState === 'loading' && <p role="status">프롬프트 버전을 불러오고 있습니다.</p>}
+    {listState === 'retrying' && <p role="status">프롬프트 목록을 불러오지 못해 잠시 후 자동으로 다시 조회합니다.</p>}
+    {error && <p role="alert" className="text-red-700">{error}</p>}
+    {(listState === 'retrying' || error) && <button type="button" className={`${styles.secondaryButton} justify-self-start`} onClick={() => setReload((value) => value + 1)}>목록 다시 불러오기</button>}
     {!value && <details onToggle={(event) => setDefaultOpen(event.currentTarget.open)}><summary className="cursor-pointer font-semibold">기본 프롬프트 내용 보기</summary>
       {defaultLoading && <p role="status" className="mt-2">기본 프롬프트를 불러오고 있습니다.</p>}
       {defaultError && <div role="alert" className="mt-2"><p className="text-red-700">{defaultError}</p><button type="button" className={styles.secondaryButton} onClick={() => setDefaultRetry((value) => value + 1)}>기본 프롬프트 다시 불러오기</button></div>}

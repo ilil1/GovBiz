@@ -493,14 +493,59 @@ describe('React LLMOps 운영 화면', () => {
     expect(fetchMock.mock.calls.filter(([path, options]) => path === '/api/v1/ops/prompts' && options?.method === 'POST')).toHaveLength(1)
   })
 
-  it('프롬프트 목록 연결 오류를 기본 프롬프트와 구분해 안내한다', async () => {
+  it.each(['자동', '수동'])('프롬프트 목록 일시 장애 뒤 %s 재조회로 버전을 복구하고 중복 요청하지 않는다', async (mode) => {
+    const original = fetchMock.getMockImplementation()!
+    const prompt = { id: '30000000-0000-4000-8000-000000000003', name: '후보', text: '지침', sha256: 'a'.repeat(64), created_at: '2026-12-05T00:00:00Z', source: 'langfuse', version: 3 }
+    let reads = 0
+    fetchMock.mockImplementation(async (path, options) => {
+      if (path !== '/api/v1/ops/prompts') return original(path, options)
+      if (++reads === 1) {
+        if (mode === '수동') throw new TypeError('Failed to fetch')
+        return json({ code: 'PROMPT_STORE_UNAVAILABLE' }, 503)
+      }
+      return json({ prompts: [prompt] })
+    })
+    open()
+    await evaluationStep(2)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await act(async () => { fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' })) })
+    expect(screen.getByText(/잠시 후 자동으로 다시 조회합니다/)).toBeTruthy()
+    expect(screen.getByRole('option', { name: '기본 프롬프트' })).toBeTruthy()
+    if (mode === '수동') fireEvent.click(screen.getByRole('button', { name: '목록 다시 불러오기' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(mode === '수동' ? 0 : 3_000) })
+    expect(screen.getByRole('option', { name: /후보 · Langfuse v3/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '목록 다시 불러오기' })).toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(reads).toBe(2)
+    expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+  })
+
+  it('프롬프트 목록 재시도를 기다리다 답변 확인 방법을 바꾸면 예약된 요청을 취소한다', async () => {
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((path, options) => path === '/api/v1/ops/prompts'
+      ? Promise.resolve(json({}, 504)) : original(path, options))
+    open()
+    await evaluationStep(2)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await act(async () => { fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' })) })
+    expect(screen.getByText(/잠시 후 자동으로 다시 조회합니다/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: '기존 답변 다시 확인' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+    expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/ops/prompts')).toHaveLength(1)
+  })
+
+  it('프롬프트 목록 장애가 계속되면 재시도를 끝내고 직접 다시 불러올 수 있다', async () => {
     const original = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation((path, options) => path === '/api/v1/ops/prompts'
       ? Promise.resolve(json({}, 503)) : original(path, options))
     open()
     await evaluationStep(2)
-    fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
-    expect(await screen.findByText(/프롬프트 목록을 확인할 수 없습니다. Langfuse 연결을 확인한 뒤/)).toBeTruthy()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await act(async () => { fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
+    expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/ops/prompts')).toHaveLength(5)
+    expect(screen.getByText(/프롬프트 버전 목록을 불러오지 못했습니다/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: '목록 다시 불러오기' })).toBeTruthy()
     expect(screen.getByRole('option', { name: '기본 프롬프트' })).toBeTruthy()
   })
 
