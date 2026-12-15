@@ -111,6 +111,17 @@ def completed_run(client, run_id):
 
 
 def report_hash(client, run):
+    if run.get("comparison"):
+        from govbiz_evaluation_contracts.artifact_files import comparison_bytes
+
+        route = BASE + "/api/v1/ops/evaluations/" + str(UUID(run["id"]))
+        status, headers, raw = response(client, route)
+        assert status == 200 and "no-store" in headers.get("Cache-Control", "")
+        detail = json.loads(raw)
+        assert detail["id"] == run["id"] and detail["comparison"] == run["comparison"]
+        assert detail["comparison"]["schema_version"] == 2
+        assert response(client, route + "/report", allow_error=True)[0] == 410
+        return hashlib.sha256(comparison_bytes(detail["comparison"])).hexdigest()
     status, headers, raw = response(client, BASE + run["report_url"])
     assert status == 200 and len(raw) > 1000
     assert "sandbox allow-scripts;" in headers["Content-Security-Policy"]
@@ -147,13 +158,16 @@ def check_access(password, expected_run, expected_hash, failed_checks=()):
             "result_artifact",
         )
     }
-    if failed_checks:
+    if run.get("comparison"):
+        # A storage outage must not hide a comparison already stored in MySQL.
+        assert report_hash(client, run) == expected_hash
+    elif failed_checks:
         status, _, raw = response(client, BASE + run["report_url"], allow_error=True)
         assert status == 404 and set(json.loads(raw)) == {"detail"}
     else:
         assert report_hash(client, run) == expected_hash
     return {
-        "report_http_status": 404 if failed_checks else 200,
+        "report_http_status": 410 if run.get("comparison") else 404 if failed_checks else 200,
         "runtime_http_status": 503 if failed_checks else 200,
         "checks": diagnostics["checks"],
         "probes": "PASS",
@@ -317,6 +331,57 @@ def require_disposable(nk, compose, env, project):
     ).strip()
     if owner != project:
         raise ValueError("Artifact faults require the matching disposable runner")
+
+
+def verify_database(nk, compose, env, password, expected_run, expected_hash, report):
+    """Exercise missing and corrupted results without committing any fixture change."""
+    require_disposable(nk, compose, env, report["compose_project"])
+    evidence = report["artifact_recovery"] = {"status": "FAIL", "scenarios": {}}
+    with rejected_token(nk), fork_web.forwards(nk):
+        evidence["scenarios"]["token_rejected"] = check_access(
+            password, expected_run, expected_hash, ("evidence", "results_directory")
+        )
+    program = """
+import os,json,sys,hashlib,django
+from uuid import UUID
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+django.setup()
+from django.db import transaction
+from apps.evaluations.models import EvaluationArtifact, EvaluationRun
+from apps.evaluations.artifact_store import ResultsUnavailable
+from apps.evaluations.services import read_result
+from govbiz_evaluation_contracts.artifact_files import comparison_bytes
+value = json.load(sys.stdin)
+run_id = UUID(value["id"])
+for fault in ("missing", "corrupt"):
+    with transaction.atomic():
+        run = EvaluationRun.objects.select_for_update().get(pk=run_id)
+        assert hashlib.sha256(comparison_bytes(read_result(run)[3])).hexdigest() == value["sha256"]
+        row = EvaluationArtifact.objects.select_for_update().get(run_id=run_id, name="evaluation/manifest.json")
+        if fault == "missing":
+            row.name = "held-manifest.json"
+            row.save(update_fields=["name"])
+        else:
+            row.content = bytes(row.content)[:-1] + b"!"
+            row.save(update_fields=["content"])
+        try:
+            read_result(run)
+        except ResultsUnavailable:
+            transaction.set_rollback(True)
+        else:
+            raise AssertionError("Invalid manifest accepted")
+    assert hashlib.sha256(comparison_bytes(read_result(EvaluationRun.objects.get(pk=run_id))[3])).hexdigest() == value["sha256"]
+print(json.dumps({"missing": "rejected", "corrupt": "rejected", "rollback": "verified"}))
+"""
+    proof = json.loads(execute(
+        nk + ["exec", "-i", "deployment/ops-service", "-c", "ops-service", "--", "python", "-c", program],
+        data=json.dumps({"id": expected_run["id"], "sha256": expected_hash}),
+    ))
+    assert proof == {"missing": "rejected", "corrupt": "rejected", "rollback": "verified"}
+    evidence["scenarios"]["database"] = proof
+    with fork_web.forwards(nk):
+        evidence["recovery"] = check_access(password, expected_run, expected_hash)
+    evidence["status"] = "PASS"
 
 
 def verify(nk, compose, env, password, expected_run, expected_hash, report):

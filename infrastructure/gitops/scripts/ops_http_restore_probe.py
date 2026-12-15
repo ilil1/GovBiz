@@ -556,8 +556,10 @@ def check_http(expected, progress=lambda _: None):
             )
             progress("REPORTS")
             reports = {}
+            report_routes = set()
             for request, row in expected.items():
                 route = "/api/v1/ops/evaluations/" + request + "/report"
+                report_routes.add(route)
                 for cookie, code in (
                     (None, 401),
                     ("invalid-fixture", 401),
@@ -568,6 +570,12 @@ def check_http(expected, progress=lambda _: None):
                             "Restored Ops accepted an unauthorized report request"
                         )
                 status, headers, raw = response(route, token)
+                if row.get("result_store") == "database":
+                    # check_management verified the comparison digest on the list
+                    # and detail endpoints. The HTML API must expose no body.
+                    if status != 410 or raw:
+                        raise ValueError("Retired HTML endpoint returned a document")
+                    continue
                 if (
                     status != 200
                     or hashlib.sha256(raw).hexdigest() != row["report_sha256"]
@@ -590,7 +598,7 @@ def check_http(expected, progress=lambda _: None):
                     },
                 }
             progress("BROWSER")
-            browser_requests(principal, set(management["responses"]) | set(reports))
+            browser_requests(principal, set(management["responses"]) | report_routes)
             progress("REVOCATION")
             # Revoke a real persisted session, then prove Ops cannot reuse it.
             if (
@@ -603,7 +611,12 @@ def check_http(expected, progress=lambda _: None):
             progress("ARTIFACT_OUTAGE")
             token, _ = core_login(principal, core_password)
             stop(servers.pop(0))
-            if response(route, token)[0] != 404:
+            if not reports:
+                status, _, raw = response("/api/v1/ops/runtime?run_id=" + request, token)
+                checks = json.loads(raw)["checks"]
+                if status != 503 or checks["results_directory"] != "FAIL" or checks["result_artifact"] != "PASS":
+                    raise ValueError("Storage diagnostics failed to distinguish database results from files")
+            elif response(next(iter(reports)), token)[0] != 404:
                 raise ValueError("Restored Ops concealed the artifact server outage")
         finally:
             errors = []
@@ -839,7 +852,7 @@ def verify(image, volume, expected, database):
                 "budget_view_verified": True,
                 "details_verified": len(expected),
                 "report_documents_verified": len(expected),
-                "report_sandbox_verified": True,
+                "report_sandbox_verified": bool(reports),
                 "report_denials_verified": len(expected),
                 "denied_view_verified": True,
                 "browser_rendered": True,
@@ -854,7 +867,7 @@ def verify(image, volume, expected, database):
                 "unauthorized_status_preserved": True,
                 "outage_rejected": True,
                 "document_served": True,
-                "report_documents_verified": len(expected),
+                "report_documents_verified": len(reports),
                 "servers_stopped": True,
                 "browser_rendered": False,
             },

@@ -176,6 +176,11 @@ def main():
         overlay = state / "smoke.yaml"
         overlay.write_text(
             "services:\n  prefect:\n    ports: !reset []\n  langfuse-web:\n    ports: !reset []\n"
+            "  evaluation-runner:\n"
+            "    environment:\n"
+            "      LLMOPS_OPS_API_URL: http://ops-service:30800\n"
+            "      LLMOPS_EVIDENCE_DIR: /test-history\n"
+            "    volumes:\n      - ../../evaluation/answer-history:/test-history:ro\n"
             + (
                 "  ops-artifacts:\n    image: " + json.dumps(args.ops_image) + "\n"
                 if args.ops_image

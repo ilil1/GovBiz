@@ -63,7 +63,48 @@ def unused_volumes(sources, containers):
             raise ValueError("Unexpected container uses the source volume")
 
 
+def export_result_files(nk, compose, env, project, expected):
+    """Exercise the file restore contract with a verified copy of each DB result."""
+    require_disposable(nk, compose, env, project)
+    reader = """
+import os,sys,json,base64,hashlib,django
+os.environ.setdefault('DJANGO_SETTINGS_MODULE','config.settings')
+django.setup()
+from apps.evaluations.artifact_store import read_artifact
+records = {}
+for request, row in json.load(sys.stdin).items():
+    records[request] = {}
+    for name in ('comparison', 'manifest'):
+        raw = read_artifact(request, 'evaluation/' + name + '.json')
+        assert hashlib.sha256(raw).hexdigest() == row[name + '_sha256']
+        records[request][name] = base64.b64encode(raw).decode()
+print(json.dumps(records))
+"""
+    writer = """
+import os,sys,json,base64
+from pathlib import Path
+from uuid import UUID
+for request, records in json.load(sys.stdin).items():
+    folder = Path(os.environ['LLMOPS_RESULTS_DIR']) / str(UUID(request))
+    folder.mkdir()
+    (folder / 'evaluation').mkdir()
+    for name in ('comparison', 'manifest'):
+        with (folder / 'evaluation' / (name + '.json')).open('xb') as target:
+            target.write(base64.b64decode(records[name], validate=True))
+"""
+    data = execute(nk + ["exec", "-i", "deployment/ops-service", "-c", "ops-service", "--", "python", "-c", reader],
+                   data=json.dumps(expected))
+    execute(compose + ["exec", "-T", "evaluation-runner", "python", "-c", writer], env=env, data=data)
+
+
+def volume_evidence(expected):
+    """Verify the exported JSON files independently from the restored DB."""
+    return {key: {**row, "result_store": "filesystem-json"} if row.get("result_store") == "database" else row
+            for key, row in expected.items()}
+
+
 def restore_volume(image, source, kind, expected, *, database=None):
+    file_evidence = volume_evidence(expected) if kind == "results" else expected
     name = "govbiz-volume-restore-" + uuid4().hex
     label = "govbiz.restore=" + name
     helpers = []
@@ -116,7 +157,7 @@ def restore_volume(image, source, kind, expected, *, database=None):
                 image,
                 "-B",
                 "-",
-                json.dumps({"kind": kind, "expected": expected}),
+                json.dumps({"kind": kind, "expected": file_evidence}),
             ]
         ).strip()
         if not re.fullmatch(r"[a-f0-9]{64}", identity):
@@ -196,7 +237,7 @@ def restore_volume(image, source, kind, expected, *, database=None):
                     "-B",
                     "-",
                     json.dumps(
-                        {"kind": kind, "expected": expected, "phase": "results-api"}
+                        {"kind": kind, "expected": file_evidence, "phase": "results-api"}
                     ),
                 ]
             ).strip()

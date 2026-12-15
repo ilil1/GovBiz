@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
@@ -21,6 +22,7 @@ import evaluation_network_probe
 import evaluation_pvc_restore as pvc
 import fork_cluster
 import fork_web
+import ops_http_restore_probe
 import ops_state_snapshot as snapshot
 import smoke_ops_artifacts as artifacts
 import smoke_ops_sync_recovery as sync
@@ -111,6 +113,27 @@ def bundle(images, node, observation_url):
         "langfuseUrl": observation_url,
     }
     return values
+
+
+def mount_replay_inputs(ek, deployment):
+    """Only this isolated replay needs the versioned archive outside the runner image."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        ops_http_restore_probe.copy_evidence(root)
+        files = sorted(path for path in root.rglob("*") if path.is_file())
+        items = [{"key": str(i), "path": path.relative_to(root).as_posix()}
+                 for i, path in enumerate(files)]
+        data = {str(i): base64.b64encode(path.read_bytes()).decode() for i, path in enumerate(files)}
+    name = "replay-inputs"
+    execute(ek + ["create", "-f", "-"], data=json.dumps({
+        "apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name},
+        "immutable": True, "binaryData": data,
+    }))
+    pod = deployment["spec"]["template"]["spec"]
+    pod["volumes"].append({"name": name, "configMap": {"name": name, "items": items}})
+    runner, = pod["containers"]
+    runner["volumeMounts"].append({"name": name, "mountPath": "/test-history", "readOnly": True})
+    runner["env"].append({"name": "LLMOPS_EVIDENCE_DIR", "value": "/test-history"})
 
 
 def switch_ops(nk, namespace):
@@ -573,7 +596,7 @@ def verify(
             [kind, "load", "docker-image", *local_images.values(), "--name", project],
             timeout=600,
         )
-        with pvc.restored_pvcs(kube, project + "-control-plane", stores, expected) as (
+        with pvc.restored_pvcs(kube, project + "-control-plane", stores, volumes.volume_evidence(expected)) as (
             namespace,
             proof,
         ):
@@ -613,6 +636,8 @@ def verify(
             )
             for component in ("prefect", "ops-artifacts", "evaluation-runner"):
                 for resource in rendered[component]:
+                    if component == "evaluation-runner" and resource["kind"] == "Deployment":
+                        mount_replay_inputs(ek, resource)
                     execute(ek + ["create", "-f", "-"], data=json.dumps(resource))
                 rollout(ek, component, evidence)
             evidence["pods"] = {name: pod_identity(ek, name) for name in images}

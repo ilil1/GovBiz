@@ -25,6 +25,11 @@ def validate_expected(expected, release_sha256):
 
 
 def verify_response(row, request, expected, digest):
+    if expected.get("result_store") == "database":
+        from govbiz_evaluation_contracts.artifact_files import comparison_bytes
+
+        if hashlib.sha256(comparison_bytes(row["comparison"])).hexdigest() != expected["comparison_sha256"]:
+            raise ValueError("Restored comparison differs from the execution manifest")
     if (
         row["id"] != request
         or row["prefect_flow_run_id"] != expected["flow_id"]
@@ -121,6 +126,19 @@ def inspect_database(expected, release_sha256):
         ).get(pk=request)
         row = json.loads(JSONRenderer().render(run_data(run, run.requested_by_id)))
         verify_response(row, request, expected_row, digest)
+        if expected_row.get("result_store") == "database":
+            from apps.evaluations.models import EvaluationArtifact, EvaluationArtifactWriter
+
+            writer = EvaluationArtifactWriter.objects.get(run_id=request)
+            manifest = EvaluationArtifact.objects.get(run_id=request, name="evaluation/manifest.json")
+            if not (
+                writer.result_verified and writer.journal_synced
+                and writer.flow_id == run.execution_id
+                and writer.spec_hash == run.execution_spec_sha256
+                and hashlib.sha256(manifest.content).hexdigest() == manifest.sha256 == expected_row["manifest_sha256"]
+                and json.loads(manifest.content)["comparison_sha256"] == expected_row["comparison_sha256"]
+            ):
+                raise ValueError("Restored result is incomplete or belongs to another execution")
 
     fixture = EvaluationRun.objects.select_related("requested_by").get(
         requested_by__username="backup-rehearsal-fixture"

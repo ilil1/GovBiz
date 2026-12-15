@@ -18,12 +18,18 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
   const locations = new Map()
   const ids = Object.keys(expected)
   assert.ok(ids.length > 0 && ids.length <= count)
-  assert.deepEqual(Object.keys(reports).sort(), ids.map((id) => `/api/v1/ops/evaluations/${id}/report`).sort())
+  const html = ids.filter((id) => expected[id].result_store !== 'database')
+  assert.deepEqual(Object.keys(reports).sort(), html.map((id) => `/api/v1/ops/evaluations/${id}/report`).sort())
   for (const id of ids) {
     assert.match(id, /^[a-f0-9-]{36}$/)
     const route = `/api/v1/ops/evaluations/${id}`
     assert.equal(responses[route]?.report_url, route + '/report')
-    assert.equal(createHash('sha256').update(reports[route + '/report'].body).digest('hex'), expected[id].report_sha256, 'Captured report hash differs')
+    if (expected[id].result_store === 'database') {
+      assert.equal(responses[route].comparison?.schema_version, 2)
+      assert.equal(responses[route].execution_spec_sha256, expected[id].execution_spec_sha256)
+    } else {
+      assert.equal(createHash('sha256').update(reports[route + '/report'].body).digest('hex'), expected[id].report_sha256, 'Captured report hash differs')
+    }
   }
   const failures = []
   onStage('LAUNCH')
@@ -158,6 +164,13 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
         if (responses[route].comparison?.schema_version === 2) {
           await view.getByRole('region', { name: '지표 해설' }).getByRole('heading', { name: '지표 한눈에 보기', exact: true }).waitFor()
         }
+        if (expected[id].result_store === 'database') {
+          const detail = await view.evaluate(async (path) => (await fetch(path, { cache: 'no-store' })).json(), route)
+          assert.deepEqual(detail.comparison, responses[route].comparison)
+          assert.equal(await view.getByRole('alert').count(), 0, 'Comparison view contains an error')
+          assert.deepEqual(failures, [])
+          continue
+        }
         // The UI no longer exposes the raw chart. Verify the unmodified API
         // artifact independently; the compact representation is derived.
         const raw = await view.evaluate(async (path) => {
@@ -232,7 +245,7 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
     status: 'PASS', response_source: 'captured_restore_http', browser_version: version,
     listed_run_count: count, pages_verified: pages, budget_view_verified: true,
     details_verified: ids.length, report_documents_verified: ids.length,
-    report_sandbox_verified: true, report_denials_verified: ids.length,
+    report_sandbox_verified: html.length > 0, report_denials_verified: ids.length,
     denied_view_verified: true, browser_rendered: true, browser_closed: true,
   }
 }

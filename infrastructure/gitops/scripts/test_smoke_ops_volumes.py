@@ -19,6 +19,17 @@ DATABASE = {"id": "d" * 64, "image": IMAGE, "password": "temporary-reader"}
 
 
 class VolumeSmokeTests(unittest.TestCase):
+    def test_database_proof_and_exported_file_proof_have_the_same_digests(self):
+        request, row = next(iter(EXPECTED.items()))
+        records = {request: {**row, "result_store": "database",
+                             "manifest_sha256": "a" * 64, "comparison_sha256": "b" * 64}}
+        exported = smoke.volume_evidence(records)
+        self.assertEqual(smoke.probe.result_artifacts(request, records[request]), ())
+        self.assertEqual(smoke.probe.result_artifacts(request, exported[request]), (
+            (request + "/evaluation/manifest.json", "a" * 64),
+            (request + "/evaluation/comparison.json", "b" * 64),
+        ))
+
     def setUp(self):
         self.events = []
         self.stopped = set()

@@ -1,8 +1,22 @@
 // Browser login against the caller's owned Core/Ops Vite server. No response replay.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '../../../frontend/web/node_modules/playwright-core/index.mjs'
+
+// Match comparison_bytes in the evaluation contract, including 1.0 vs 1.
+// Use the actual response text so the browser cannot round numbers first.
+export function comparisonHash(text) {
+  const { comparison } = JSON.parse(text, (_key, value, context) => {
+    if (typeof value === 'number') return JSON.rawJSON(context.source)
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+  })
+  assert.ok(comparison && typeof comparison === 'object')
+  const bytes = JSON.stringify(comparison).replace(/[\x7f-\uffff]/g, (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))
+  return createHash('sha256').update(bytes).digest('hex')
+}
 
 export async function checkBrowserLogin({ origin, email, password, expected }, progress = () => {}) {
   assert.ok(typeof origin === 'string' && /^http:\/\/(127\.0\.0\.1|localhost):[0-9]{4,5}$/.test(origin), 'Use an owned loopback Vite server')
@@ -13,7 +27,8 @@ export async function checkBrowserLogin({ origin, email, password, expected }, p
   assert.ok(ids.length > 0 && ids.length <= 10)
   for (const id of ids) {
     assert.match(id, /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/)
-    for (const key of ['execution_spec_sha256', 'report_sha256']) assert.match(expected[id][key], /^[a-f0-9]{64}$/)
+    assert.match(expected[id].execution_spec_sha256, /^[a-f0-9]{64}$/)
+    assert.match(expected[id].comparison_sha256 ?? expected[id].report_sha256, /^[a-f0-9]{64}$/)
   }
   const channel = process.env.RESTORE_BROWSER_CHANNEL
   assert.ok(channel === undefined || ['chrome', 'msedge'].includes(channel))
@@ -132,7 +147,6 @@ export async function checkBrowserLogin({ origin, email, password, expected }, p
       await page.locator('summary').getByText('AI 사용량 보기', { exact: true }).click()
       await page.getByRole('region', { name: '실행 예산 장부' }).getByText('이번 실행은 AI를 새로 호출하지 않았어요.', { exact: false }).waitFor()
       const reportPath = `/api/v1/ops/evaluations/${id}/report`
-      // The UI opens the explanation page; the immutable HTML remains at the API URL.
       await page.locator('summary').getByText('보고서와 Prefect 실행 로그 보기', { exact: true }).click()
       const reportLink = page.getByRole('link', { name: '평가 보고서 보기', exact: true })
       assert.equal(await reportLink.getAttribute('href'), `/ops/evaluations/${id}/report`)
@@ -145,8 +159,26 @@ export async function checkBrowserLogin({ origin, email, password, expected }, p
         const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (value) => value.toString(16).padStart(2, '0')).join('')
         return { status: reply.status, hash, csp: reply.headers.get('content-security-policy'), cache: reply.headers.get('cache-control') }
       }, reportPath)
-      assert.ok(report.status === 200 && report.hash === expected[id].report_sha256, 'Actual Ops report bytes differ')
-      assert.ok(report.csp?.includes('sandbox allow-scripts;') && report.cache?.includes('no-store'), 'Actual report security headers differ')
+      if (expected[id].comparison_sha256) {
+        assert.equal(report.status, 410, 'Retired HTML endpoint must stay unavailable')
+        const [view] = await Promise.all([context.waitForEvent('page'), reportLink.click()])
+        try {
+          await view.getByRole('region', { name: '평가 대상' }).getByText(`실행 ID: ${id}`, { exact: true }).waitFor()
+          await view.getByRole('heading', { name: '지표 한눈에 보기', exact: true }).waitFor()
+          assert.equal(await view.evaluate(() => window.opener === null), true)
+          const detail = await view.evaluate(async (path) => {
+            const reply = await fetch(path, { credentials: 'same-origin', cache: 'no-store' })
+            return { status: reply.status, cache: reply.headers.get('cache-control'), text: await reply.text() }
+          }, `/api/v1/ops/evaluations/${id}`)
+          assert.ok(detail.status === 200 && detail.cache?.includes('no-store'))
+          assert.equal(comparisonHash(detail.text), expected[id].comparison_sha256)
+        } finally {
+          await view.close()
+        }
+      } else {
+        assert.ok(report.status === 200 && report.hash === expected[id].report_sha256, 'Actual Ops report bytes differ')
+        assert.ok(report.csp?.includes('sandbox allow-scripts;') && report.cache?.includes('no-store'), 'Actual report security headers differ')
+      }
       assert.equal(await page.getByRole('alert').count(), 0, 'Management detail contains an error')
     }
     progress('LOGOUT')

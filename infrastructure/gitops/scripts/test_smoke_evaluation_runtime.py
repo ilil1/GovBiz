@@ -28,6 +28,38 @@ EXPECTED = {
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_replay_mount_contains_only_catalogued_inputs_and_is_read_only(self):
+        runner = {"volumeMounts": [], "env": []}
+        pod = {"containers": [runner], "volumes": []}
+        with patch.object(smoke, "execute") as command:
+            smoke.mount_replay_inputs(["kubectl"], {"spec": {"template": {"spec": pod}}})
+        config = json.loads(command.call_args.kwargs["data"])
+        self.assertTrue(config["immutable"])
+        self.assertTrue(runner["volumeMounts"][0]["readOnly"])
+        self.assertEqual(runner["volumeMounts"][0]["mountPath"], runner["env"][0]["value"])
+        items = pod["volumes"][0]["configMap"]["items"]
+        self.assertEqual({item["key"] for item in items}, set(config["binaryData"]))
+        self.assertTrue(items)
+        self.assertTrue(all(item["path"].endswith(".json") for item in items))
+        self.assertLess(len(json.dumps(config)), 1024 * 1024)
+
+    def test_result_writer_uses_disposable_cluster_and_secret_reference(self):
+        nk = ["kubectl", "--context", "kind-" + PROJECT]
+        with (
+            patch.object(evaluation.smoke_ops_artifacts, "require_disposable") as guard,
+            patch.object(evaluation, "execute") as command,
+        ):
+            evaluation.connect_result_writer(nk, ["docker"], {}, PROJECT)
+        guard.assert_called_once_with(nk, ["docker"], {}, PROJECT)
+        self.assertIn(PROJECT + "_default", command.call_args_list[0].args[0])
+        service = json.loads(command.call_args_list[1].kwargs["data"])
+        self.assertEqual(service["spec"]["ports"][0]["nodePort"], 30800)
+        update = json.loads(command.call_args_list[2].kwargs["data"])
+        writer, = update["spec"]["template"]["spec"]["containers"]
+        self.assertEqual(writer["name"], "ops-service")
+        self.assertEqual(writer["env"][0]["valueFrom"]["secretKeyRef"],
+                         {"name": "ops-runtime", "key": "LLMOPS_BUDGET_TOKEN"})
+
     def test_runtime_uses_deployment_resource_profiles_for_main_and_init_containers(
         self,
     ):

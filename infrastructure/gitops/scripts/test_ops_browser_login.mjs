@@ -11,10 +11,17 @@ import { PassThrough, Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { createServer as createViteServer } from '../../../frontend/web/node_modules/vite/dist/node/index.js'
-import { checkBrowserLogin } from './ops_browser_login.mjs'
+import { checkBrowserLogin, comparisonHash } from './ops_browser_login.mjs'
 import { runLiveRestore } from './ops_restore_live_browser.mjs'
 
 const email = 'admin@example.invalid', password = 'disposable-test-password'
+test('comparison digest preserves Korean text, key order and numeric precision across MySQL and HTTP', () => {
+  const canonical = '{"cases":[{"answer":"\\ud55c\\uae00","score":1.0}],"schema_version":2}'
+  const digest = createHash('sha256').update(canonical).digest('hex')
+  const response = '{"id":"test","comparison":{"schema_version":2,"cases":[{"score":1.0,"answer":"한글"}]}}'
+  assert.equal(comparisonHash(response), digest)
+  assert.notEqual(comparisonHash(response.replace('1.0', '1.1')), digest)
+})
 const id = '10000000-0000-4000-8000-000000000001'
 const body = '<html><body>합성 보고서</body></html>'
 const expected = { [id]: { execution_spec_sha256: 'a'.repeat(64), report_sha256: createHash('sha256').update(body).digest('hex') } }

@@ -22,6 +22,7 @@ import smoke_ops_artifacts
 import smoke_ops_backup
 import smoke_ops_replacement
 import smoke_ops_sync_recovery
+import smoke_ops_volumes
 import yaml
 from check_msa import NAMESPACE, REPOSITORY_ROOT, ROOT
 from ops_migration import run_migration
@@ -29,6 +30,38 @@ from portfolio_cluster import runtime_secrets
 from smoke_ops_bridge import execute
 
 BASE = "http://localhost:5173"
+
+
+def connect_result_writer(nk, compose, env, project):
+    """Route the disposable Compose runner to the real Ops writer in kind."""
+    smoke_ops_artifacts.require_disposable(nk, compose, env, project)
+    # The kind node publishes no host port. Only the test project's Docker
+    # network needs the ops-service DNS name used by the installed runner.
+    execute(["docker", "network", "connect", "--alias", "ops-service",
+             project + "_default", project + "-control-plane"])
+    service = {
+        "apiVersion": "v1", "kind": "Service", "metadata": {"name": "ops-writer-smoke"},
+        "spec": {
+            "type": "NodePort",
+            "selector": {"app.kubernetes.io/name": "ops-service"},
+            "ports": [{"port": 8000, "targetPort": "http", "nodePort": 30800}],
+        },
+    }
+    execute(nk + ["create", "-f", "-"], data=json.dumps(service))
+    writer = {
+        "name": "ops-service",
+        "env": [
+            {"name": "LLMOPS_BUDGET_TOKEN", "valueFrom": {"secretKeyRef": {
+                "name": "ops-runtime", "key": "LLMOPS_BUDGET_TOKEN",
+            }}},
+            {"name": "DJANGO_ALLOWED_HOSTS",
+             "value": f"localhost,127.0.0.1,ops-service,ops-service.{NAMESPACE}.svc.cluster.local"},
+        ],
+    }
+    patch = {"spec": {"template": {"spec": {"containers": [writer]}}}}
+    execute(nk + ["patch", "deployment/ops-service", "--type=strategic", "--patch-file=/dev/stdin"],
+            data=json.dumps(patch))
+    execute(nk + ["rollout", "status", "deployment/ops-service", "--timeout=180s"])
 
 
 def backup_evidence(original, recovered, fresh, original_hash, recovered_hash, fresh_hash):
@@ -60,16 +93,21 @@ def database_record(nk, run_id, *, artifact_url="http://ops-compose-artifacts:80
     program = (
         "import os,json,hashlib; os.environ.setdefault('DJANGO_SETTINGS_MODULE','config.settings'); "
         "import django; django.setup(); "
-        "from apps.evaluations.models import EvaluationRun; "
+        "from apps.evaluations.models import EvaluationRun,EvaluationArtifact,EvaluationArtifactWriter; "
         "from apps.evaluations.execution_spec import RELEASE_PATH; "
         "from django.conf import settings; "
         f"rows=list(EvaluationRun.objects.filter(pk='{run_id}').values("
         "'id','status','prefect_flow_run_id','execution_spec_sha256','model_api_calls')); "
         "assert len(rows)==1 and rows[0]['status']=='COMPLETED' and rows[0]['model_api_calls']==0; "
+        "writer=EvaluationArtifactWriter.objects.get(run_id=rows[0]['id']); "
+        "assert writer.result_verified and writer.journal_synced; "
+        "manifest=EvaluationArtifact.objects.get(run_id=writer.run_id,name='evaluation/manifest.json'); "
+        "assert hashlib.sha256(manifest.content).hexdigest()==manifest.sha256; "
         "assert settings.DATABASES['default']['HOST']=='ops-mysql'; "
         "assert settings.DATABASES['default']['NAME']=='govbiz_ops'; "
         f"assert settings.LLMOPS_ARTIFACT_URL=={artifact_url!r}; "
         "print(json.dumps({'run':rows[0],'db_host':'ops-mysql','db_name':'govbiz_ops',"
+        "'manifest_sha256':manifest.sha256,'comparison_sha256':json.loads(manifest.content)['comparison_sha256'],"
         "'execution_release_sha256':hashlib.sha256(RELEASE_PATH.read_bytes()).hexdigest()},default=str))"
     )
     return json.loads(
@@ -375,6 +413,11 @@ def verify(
                 continue
             if name == "core-runtime":
                 resource["stringData"]["ACCOUNT_DEV_LOGIN_PASSWORD"] = password
+            if name == "ops-runtime":
+                key = config["services"]["evaluation-runner"]["environment"]["LLMOPS_BUDGET_TOKEN"]
+                if not re.fullmatch("[a-f0-9]{64}", key):
+                    raise ValueError("Isolated result writer key missing")
+                resource["stringData"]["LLMOPS_BUDGET_TOKEN"] = key
             execute(kube + ["create", "-f", "-"], data=json.dumps(resource))
         mysql = execute(
             [
@@ -467,6 +510,7 @@ def verify(
         )
         report["activation"] = "PASS"
         report["repeated_activation_preserves_secrets"] = True
+        connect_result_writer(nk, compose, compose_env, project)
         verify_upgrade_probe_database(nk)
         report["upgrade_probe_mysql"] = "PASS"
         report["upgrade_preflight_before_evaluation"] = ops_runtime.upgrade_preflight(
@@ -550,7 +594,7 @@ def verify(
                     {
                         item["request_id"]: {
                             "execution_spec_sha256": item["execution_spec_sha256"],
-                            "report_sha256": report_hash,
+                            "comparison_sha256": report_hash,
                         }
                         for item, report_hash in (
                             (result, original_report),
@@ -632,7 +676,7 @@ def verify(
                                 raise
                             time.sleep(1)
                     assert restored_report == original_report
-                smoke_ops_artifacts.verify(
+                smoke_ops_artifacts.verify_database(
                     nk,
                     compose,
                     compose_env,
@@ -728,6 +772,12 @@ def verify(
             report["sync_recovery"]["report_sha256"],
             fresh_report,
         )
+        for record in (before, recovered_db, fresh_db):
+            row = backup_expected[record["run"]["id"]]
+            assert row["report_sha256"] == record["comparison_sha256"]
+            row.update(result_store="database", manifest_sha256=record["manifest_sha256"],
+                       comparison_sha256=record["comparison_sha256"])
+        smoke_ops_volumes.export_result_files(nk, compose, compose_env, project, backup_expected)
         runner_image_id = smoke_ops_backup.verify(
             state,
             settings,
@@ -743,6 +793,8 @@ def verify(
         if evaluation_runtime:
             import smoke_evaluation_runtime
 
+            execute(["docker", "network", "disconnect", project + "_default", project + "-control-plane"])
+            execute(nk + ["delete", "service", "ops-writer-smoke"])
             report["evaluation_phase"] = "kubernetes_evaluation_runtime"
             smoke_evaluation_runtime.verify(
                 state,
