@@ -24,11 +24,17 @@ Langfuse는 기존 전용 Chart를 사용합니다. 서비스 간 요청은 클�
 | 환경 파일 | 용도 |
 |---|---|
 | `.env` | 웹·Core·Catalog·AI 설정. `OPENAI_API_KEY`, 서버 간 공유할 32자 이상 `CATALOG_INTERNAL_TOKEN`과 필요한 제공처·문서·메일 설정 |
-| `backend/ops-service/.env` | Ops DB·Django 전용 설정 |
+| `backend/ops-service/.env` | Ops DB·Django·Langfuse 연결 설정 |
 | `.env.compose` | 위 두 환경 파일의 위치와 Compose 프로젝트명 |
 
 각 예시 파일(`.env.example`, `backend/ops-service/.env.example`, `.env.compose.example`)을
-**해당 파일이 없을 때만** 복사하고 로컬 값을 입력합니다. 설정을 준비한 뒤 저장소 루트에서 실행합니다.
+**해당 파일이 없을 때만** 복사하고 로컬 값을 입력합니다.
+
+루트 Compose는 외부 Langfuse를 사용합니다. AI와 Ops의 두 환경 파일에 같은 프로젝트의
+`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_ENVIRONMENT`와 컨테이너가 접근할 수 있는
+`LANGFUSE_BASE_URL`을 설정하세요. `ops-bootstrap`은 운영 이력이 비었을 때만 기본 프롬프트를 v1으로 등록합니다.
+Langfuse 없이 개발할 때는 두 파일 모두 `LLMOPS_PROMPT_RELEASES_ENABLED=false`로 설정하고 AI의
+`LANGFUSE_ENABLED`도 끕니다. 설정을 준비한 뒤 저장소 루트에서 실행합니다.
 
 ```bash
 python3 infrastructure/scripts/check-compose.py

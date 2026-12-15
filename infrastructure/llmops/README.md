@@ -1004,6 +1004,9 @@ Compose의 AI 서비스는 Langfuse 연결을 기본으로 활성화한다. `LAN
 
 **공고 답변 프롬프트 운영**은 AI와 Ops의 Compose에서 `LLMOPS_PROMPT_RELEASES_ENABLED=true`가 기본이다.
 기존 환경 파일에 명시한 값이 기본값보다 우선한다. 두 서비스에는 같은 Langfuse 프로젝트와 환경을 사용한다.
+`ops-bootstrap`은 MySQL과 Langfuse가 준비되면 DB를 초기화하고 운영 프롬프트를 확인한다.
+운영 이력이 비어 있을 때만 기본 지시문을 `production` 라벨의 v1으로 등록한다. 재시작 시 기존 버전을 유지하며,
+연결 오류나 기존 이력의 라벨 누락은 초기화 실패로 알린다.
 AI는 상세 공고 답변을 생성할 때, Ops는 정기 평가를 접수할 때 운영 버전을 조회한다.
 같은 Docker 네트워크에 연결된 컨테이너에서는 `http://langfuse-web:3000`을 사용한다.
 [T4 적용·복원 절차](../../backend/ops-service/README.md)에 따라 버전을 관리한다.

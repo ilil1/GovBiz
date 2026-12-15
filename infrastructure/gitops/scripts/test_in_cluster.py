@@ -130,6 +130,14 @@ class InClusterConnectionsTests(unittest.TestCase):
                         ops_sync_enabled=service == "ops-service"), [])
                 deployment = next(row for row in resources if row["kind"] == "Deployment")
                 pod = deployment["spec"]["template"]["spec"]
+                if service == "ops-service":
+                    job = next(row for row in resources if row["kind"] == "Job")
+                    template = job["spec"]["template"]
+                    bootstrap = template["spec"]["containers"][0]
+                    self.assertEqual(bootstrap["command"], ["python", "manage.py", "bootstrap_ops", "--migrate"])
+                    self.assertEqual(bootstrap["env"], pod["containers"][0]["env"])
+                    self.assertEqual(template["metadata"]["labels"], {"app.kubernetes.io/name": "ops-service"})
+                    self.assertIn("app.kubernetes.io/instance", deployment["spec"]["selector"]["matchLabels"])
                 for container in pod["containers"]:
                     self.assertEqual(container["imagePullPolicy"], "IfNotPresent")
                     env = {e["name"]: e.get("value") for e in container.get("env", [])}

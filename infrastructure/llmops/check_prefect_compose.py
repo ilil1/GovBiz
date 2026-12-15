@@ -63,6 +63,10 @@ def check(services, host, ui_url):
     assert services["ops-service"]["environment"]["PREFECT_UI_URL"] == ui_url
     for name in ("ops-service", "ops-sync", "ops-bootstrap"):
         assert services[name]["environment"]["LLMOPS_PROMPT_RELEASES_ENABLED"] == "true"
+    bootstrap = services["ops-bootstrap"]
+    assert bootstrap["command"] == ["python", "manage.py", "bootstrap_ops", "--local-reviews"]
+    assert bootstrap["depends_on"]["langfuse-web"]["condition"] == "service_healthy"
+    assert services["ops-service"]["depends_on"]["ops-bootstrap"]["condition"] == "service_completed_successfully"
     for name in ("ops-service", "ops-sync", "evaluation-runner"):
         assert services[name]["environment"]["PREFECT_API_URL"] == "http://prefect:4200/api"
         assert services[name]["environment"]["LLMOPS_EXECUTION_WEBHOOK_ENABLED"] == "true"

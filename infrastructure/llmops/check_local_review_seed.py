@@ -80,6 +80,7 @@ def main():
             secrets.token_hex(32),
         ),
         "LLMOPS_LOCAL_SEED_ENABLED": "true",
+        "LLMOPS_PROMPT_RELEASES_ENABLED": "false",  # 이 격리 테스트에는 Langfuse가 없다.
         "LLMOPS_LIVE_ENABLED": "false",
         "LLMOPS_RAG_LIVE_ENABLED": "false",
         "LLMOPS_SCHEDULES_ENABLED": "false",
@@ -110,6 +111,7 @@ def main():
     services = {
         key: rendered["services"][key] for key in ("ops-mysql", "ops-bootstrap", "ops-service")
     }
+    services["ops-bootstrap"]["depends_on"].pop("langfuse-web")
     for key in ("ops-bootstrap", "ops-service"):
         services[key].pop("build")
         services[key]["image"] = image

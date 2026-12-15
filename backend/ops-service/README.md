@@ -299,19 +299,29 @@ Docker Compose와 Langfuse가 연결된 Kubernetes 배포는 AI, Ops API, ops-sy
 Python으로 직접 실행할 때는 환경 파일에 활성화 값을 명시해야 합니다. 이후 프롬프트를 변경할 때는
 서비스를 재시작할 필요가 없습니다.
 
-**기본 프롬프트를 운영 v1으로 등록하기**
+**운영 프롬프트 최초 등록**
 
-운영 이력이 비어 있다면 현재 서비스의 기본 지시문을 그대로 Langfuse에 고정할 수 있습니다.
-Ops에서 기본 프롬프트의 SHA-256을 확인하고 AI 서비스와 같은 본문인지 대조한 뒤 실행합니다.
+Ops 초기화 시 `bootstrap_ops`가 Langfuse의 `govbiz-evidence-serving-{환경}`을 확인합니다.
+이력이 전혀 없으면 배포본에 포함된 기본 지시문의 SHA-256을 확인하고 `production` 라벨의
+v1으로 등록합니다. 변경자는 `ops-bootstrap`입니다. 모델 호출이나 평가·승인 기록 생성은 없습니다.
+
+- 통합·평가용 Compose는 `ops-bootstrap`에서 로컬 DB를 준비한 뒤 실행합니다. 기존 DB에서도 운영 버전을 확인합니다.
+  단독 Ops Compose에서는 별도 마이그레이션 후 `ops-bootstrap`이 프롬프트만 확인합니다.
+- Kubernetes는 배포 전 Job에서 `bootstrap_ops --migrate`로 DB 마이그레이션을 마친 뒤 확인합니다.
+  Argo CD에서는 `ops-service-release-prepare`가 같은 절차를 실행합니다.
+- 기존 운영 버전은 재배포하거나 코드의 기본 지시문을 바꿔도 유지됩니다. 같은 Ops MySQL을 쓰는
+  초기화 작업은 환경별 잠금을 얻은 뒤 다시 조회하므로 동시에 시작해도 중복 등록하지 않습니다.
+- 운영 이력이 있는데 `production` 라벨이 없거나 Langfuse에 연결할 수 없으면 초기화가 실패합니다.
+  연결 설정과 라벨을 확인한 뒤 재시도하세요. `LLMOPS_PROMPT_RELEASES_ENABLED=false`면 등록·조회를 건너뜁니다.
+
+자동 초기화를 사용하지 않는 환경에서는 본문 해시와 환경을 직접 지정해 최초 등록할 수도 있습니다.
 
 ```bash
 python manage.py register_default_prompt --environment development \
   --expected-sha256 "$DEFAULT_PROMPT_SHA256" --actor "$OPERATOR"
 ```
 
-환경, 기본 본문 해시, 최초 등록 여부를 확인한 뒤 `production` 라벨로 한 번만 저장합니다.
-평가나 승인을 생성하지 않습니다. 이후에는 코드의 기본값이 바뀌어도 운영 버전을 유지합니다.
-새 지시문은 다음 절차로 적용합니다.
+최초 등록 이후 새 지시문은 다음 절차로 적용합니다.
 
 1. **T3 새 평가**에서 Langfuse에 등록한 버전으로 새 답변을 평가합니다.
 2. **T4 평가 이력 → 해당 실행 → 전체·비교**에서 품질 판정과 전체 검토 승인을 마칩니다.
@@ -1081,7 +1091,7 @@ Migration `0008_case_reviews`는 사례별 이력과 실행의 검토 버전, �
 접수 당시 정책과 이전 판정은 덮어쓰지 않습니다. 기존 v1 합격은 변경 직전 정책·코드와 현재 자료·사례
 검토가 정확히 일치할 때만 호환 합격으로 인정합니다. 더 오래되었거나 근거가 달라진 판정은 재판정해야 합니다.
 
-로컬 Compose는 `bootstrap_local_reviews --allow-schema-only`를 실행해 빈 DB에 기본 스키마만 준비합니다.
+통합·평가용 Compose의 `bootstrap_ops --local-reviews`는 빈 DB에 기본 스키마만 준비한 뒤 운영 프롬프트를 확인합니다.
 최초 실행 시 `LLMOPS_LOCAL_SEED_ENABLED=true`를 지정하면 Git의 실제 검토 이력을 원본 해시·작성자·시각 그대로
 가져옵니다. 이때 과거 호출의 사용량을 장부에 반영하기 전까지 입력 한도 설정이 제한됩니다.
 [로컬 검토 이력 선택 방법](../../docs/ops-local-review-copy.md)을 참고하세요. 직전 v1 정책과 코드 및 현재 근거가 정확히 일치하는 합격은 위의 호환 규칙을 따릅니다.
@@ -1299,12 +1309,16 @@ Ops와 AI에 같은 `LANGFUSE_ENVIRONMENT`와 `LLMOPS_PROMPT_RELEASES_ENABLED`�
 단독 Ops Compose와 통합 Compose를 동시에 실행하면 포트가 충돌할 수 있습니다.
 
 Docker Desktop의 Linux 컨테이너 엔진이 실행되어 있어야 합니다.
+`.env`를 준비할 때 컨테이너에서 접근할 수 있는 `LANGFUSE_BASE_URL`과 프로젝트 키를 설정하세요.
+호스트에 노출한 Langfuse는 `http://host.docker.internal:13000`으로 연결합니다.
+Langfuse 없이 DB·API만 개발할 때는 `LLMOPS_PROMPT_RELEASES_ENABLED=false`를 명시하세요.
 
 PowerShell:
 
 ```powershell
 Copy-Item .env.example .env
-docker compose build ops-service
+# 위의 Langfuse 설정을 .env에 저장한 뒤 실행합니다.
+docker compose build ops-service ops-bootstrap
 docker compose up --detach --wait --wait-timeout 180 ops-mysql
 docker compose run --rm --no-deps ops-service python manage.py migrate_deployment
 docker compose up --detach --wait --wait-timeout 180 ops-service

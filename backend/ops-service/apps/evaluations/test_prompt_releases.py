@@ -1,20 +1,23 @@
 """실제 승인 절차와 Langfuse SDK를 사용하고 외부 HTTP 전송만 대체한다."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import StringIO
+from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connection
 from django.test import TestCase, override_settings
 
 from . import langfuse_prompts
 from .execution_spec import digest, make_spec, read_release
 from .langfuse_prompts import PromptUnavailable
-from .prompt_releases import scheduled_prompt
+from .prompt_releases import ensure_default_prompt, scheduled_prompt
 from .test_reviews import ReviewFixture
 
 URL = "/api/v1/ops/prompts/production"
@@ -172,6 +175,74 @@ class PromptReleaseTests(ReviewFixture, TestCase):
             actor="test-operator",
             stdout=StringIO(),
         )
+
+    def test_bootstrap_registers_once_and_keeps_the_approved_version_on_redeploy(self):
+        default = self.client.get(URL).json()["release"]
+        output = StringIO()
+        call_command("bootstrap_ops", stdout=output)
+        initial = self.client.get(URL).json()["release"]
+        self.assertEqual(initial["version"], 1)
+        self.assertEqual(initial["text"], default["text"])
+        self.assertEqual(initial["actor"], "ops-bootstrap")
+        self.assertEqual(self.releases[0]["config"]["govbiz_release"]["source"], "initial_default")
+        self.assertEqual(scheduled_prompt()["sha256"], default["sha256"])
+        call_command("bootstrap_ops", stdout=output)
+        self.assertEqual(len(self.releases), 1)
+        approval = self.review().json()["reviews"][0]["id"]
+        self.assertEqual(self.apply_prompt(self.run, approval, expected=1).status_code, 200)
+        with patch("apps.evaluations.prompt_releases.default_prompt", side_effect=AssertionError):
+            call_command("bootstrap_ops", stdout=output)
+        self.assertEqual(len(self.releases), 2)
+        self.assertEqual(scheduled_prompt()["version"], 2)
+        self.assertIn("v1 최초 등록", output.getvalue())
+        self.assertIn("v2 유지", output.getvalue())
+        self.assertNotIn(default["text"], output.getvalue())
+
+    def test_simultaneous_bootstraps_share_one_initial_release(self):
+        ready = Barrier(2, timeout=10)
+
+        def bootstrap():
+            try:
+                ready.wait()
+                release, created = ensure_default_prompt()
+                return release["version"], created
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = [pool.submit(bootstrap) for _ in range(2)]
+            self.assertCountEqual([task.result() for task in attempts], [(1, True), (1, False)])
+        self.assertEqual(len(self.releases), 1)
+
+    def test_bootstrap_never_creates_on_outage_or_missing_production_label(self):
+        self.offline = True
+        with self.assertRaises(CommandError):
+            call_command("bootstrap_ops", stdout=StringIO())
+        self.assertFalse(self.releases)
+        self.offline = False
+        call_command("bootstrap_ops", stdout=StringIO())
+        self.releases[0]["labels"] = ["latest"]
+        with self.assertRaises(CommandError):
+            call_command("bootstrap_ops", stdout=StringIO())
+        self.assertEqual(len(self.releases), 1)
+
+    def test_bootstrap_runs_after_database_preparation_and_skips_disabled_projects(self):
+        with patch("apps.health.management.commands.bootstrap_ops.call_command") as prepare:
+            prepare.side_effect = CommandError("migration failed")
+            with self.assertRaises(CommandError):
+                call_command("bootstrap_ops", "--migrate", stdout=StringIO())
+            self.assertEqual(prepare.call_args.args, ("migrate_deployment",))
+            self.assertFalse(self.urls)
+            prepare.side_effect = None
+            with self.settings(LLMOPS_PROMPT_RELEASES_ENABLED=False):
+                call_command("bootstrap_ops", "--local-reviews", stdout=StringIO())
+            self.assertEqual(
+                prepare.call_args.args, ("bootstrap_local_reviews", "--allow-schema-only")
+            )
+            self.assertFalse(self.urls)
+            call_command("bootstrap_ops", "--local-reviews", stdout=StringIO())
+            call_command("bootstrap_ops", "--migrate", stdout=StringIO())
+            self.assertEqual(len(self.releases), 1)
 
     def test_register_default_once_then_approve_and_restore_the_first_version(self):
         default = self.client.get(URL).json()["release"]

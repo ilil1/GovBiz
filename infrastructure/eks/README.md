@@ -29,6 +29,8 @@ Core·AI의 EKS 실행 추적과 Ops·AI의 운영 프롬프트 환경은 `gitop
 AI에는 `LANGFUSE_ENABLED=true`도 적용한다. Kustomize는 Argo CD가 기존 환경변수를 복원한 뒤
 이 공개 설정을 다시 적용한다. 기존 설정에 값이 없거나 꺼져 있어도 새 Pod에는 활성화되며,
 다른 환경변수와 Secret 참조는 보존한다. AI와 Ops의 Secret은 같은 Langfuse 프로젝트를 가리켜야 한다.
+배포 전 `ops-service-release-prepare` Job에도 같은 환경 설정을 적용한다. DB 마이그레이션이 끝나면
+`govbiz-evidence-serving-production`의 이력이 비어 있을 때만 기본 프롬프트를 운영 v1으로 등록한다.
 로컬 `in-cluster`는 `development` 환경에서 같은 기능을 사용한다.
 
 아래는 **다른 원본 클러스터의 기존 Argo CD 이전 절차와 기록**이다. 아래의 PVC 14개·Argo 앱

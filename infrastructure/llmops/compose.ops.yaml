@@ -72,12 +72,13 @@ services:
     environment:
       <<: *ops-environment
       LLMOPS_LOCAL_SEED_ENABLED: ${LLMOPS_LOCAL_SEED_ENABLED:-false}
-    command: ["python", "manage.py", "bootstrap_local_reviews", "--allow-schema-only"]
+    command: ["python", "manage.py", "bootstrap_ops", "--local-reviews"]
     volumes:
       - ops-results:/results
       - ../../evaluation/answer-history:/evaluation-data:ro
     depends_on:
       ops-mysql: {condition: service_healthy}
+      langfuse-web: {condition: service_healthy}
 
   ops-sync:
     <<: *ops-service

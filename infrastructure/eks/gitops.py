@@ -452,6 +452,8 @@ def bundle(root, record, tag, helm="helm"):
                             "govbiz.io/langfuse-environment"
                         ] = settings["services"][name]["env"]["LANGFUSE_ENVIRONMENT"]
                         transformers.append(langfuse_transformer(row, LANGFUSE_ENV_KEYS[name]))
+                    elif row["kind"] == "Job" and row["metadata"]["name"] == "ops-service-release-prepare":
+                        transformers.append(langfuse_transformer(row, LANGFUSE_ENV_KEYS["ops-service"]))
                     if row["kind"] == "Deployment" and name in bounds:
                         # EKS keeps one replica of each HTTP service per host. Drop
                         # one old replica before replacing it so a full three-node
@@ -704,11 +706,15 @@ def check_application(app, settings=None):
                 "kind": "Deployment", "name": "core-service", "namespace": "govbiz-msa"
             } and op["path"] == "/spec/template/spec/containers/0/env":
                 document_jobs.extend(item for item in op["value"] if item.get("name") == DOCUMENT_JOBS_FLAG)
-            if patch.get("target") in [
-                {"kind": "Deployment", "name": name, "namespace": "govbiz-msa"}
-                for name in LANGFUSE_CONTAINERS
-            ] and op["path"].endswith("/env"):
-                for key in LANGFUSE_ENV_KEYS[patch["target"]["name"]]:
+            target = patch.get("target", {})
+            if target == {"kind": "Job", "name": "ops-service-release-prepare", "namespace": "govbiz-msa"}:
+                langfuse_keys = LANGFUSE_ENV_KEYS["ops-service"]
+            elif target.get("kind") == "Deployment" and target.get("namespace") == "govbiz-msa":
+                langfuse_keys = LANGFUSE_ENV_KEYS.get(target.get("name"), ())
+            else:
+                langfuse_keys = ()
+            if op["path"].endswith("/env"):
+                for key in langfuse_keys:
                     entries = [item for item in op["value"] if item.get("name") == key]
                     release.require(
                         len(entries) <= 1

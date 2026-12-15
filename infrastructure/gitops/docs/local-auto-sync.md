@@ -34,7 +34,8 @@ AWS EKS·Vercel의 CodeBuild 배포는 [별도 운영 경로](../../eks/continuo
 
 PreSync Job의 `manage.py local_release prepare --release <태그>`는 기존 접수 잠금과 감사 이력을 사용합니다.
 접수 중지를 먼저 커밋한 뒤 `REQUESTED·QUEUED·RUNNING·CANCELLING` 실행이 하나라도 남으면 migration과 교체를 막습니다.
-기존 평가는 계속 종료·정산할 수 있습니다. 다음 재시도에서 실행이 모두 끝났으면 기존 MySQL 잠금이 있는 `migrate_deployment`를 실행합니다.
+기존 평가는 계속 종료·정산할 수 있습니다. 재시도 시 실행이 모두 끝났으면 `bootstrap_ops --migrate`로 DB를 갱신하고
+Langfuse에 운영 이력이 없을 때만 기본 프롬프트를 v1으로 등록합니다.
 빈 DB 최초 설치는 이 경로의 대상이 아닙니다.
 
 모든 배포 리소스가 Healthy가 된 뒤 PostSync Job이 `check_evaluation_runtime`으로 새 자료·결과 서버·Prefect 등록을 확인합니다.

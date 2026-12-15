@@ -178,9 +178,15 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
         migration = expected_pod["containers"][0]
         for name in ("ports", "startupProbe", "readinessProbe", "livenessProbe"):
             migration.pop(name, None)
-        migration.update(name="ops-migrate", command=["python", "manage.py", "migrate_deployment"])
+        initialize_prompts = env.get("LLMOPS_PROMPT_RELEASES_ENABLED") == "true"
+        if initialize_prompts:
+            require(ops_traces and env.get("LANGFUSE_BASE_URL"),
+                    "Ops prompt bootstrap requires Langfuse credentials and endpoint")
+        command = ["bootstrap_ops", "--migrate"] if initialize_prompts else ["migrate_deployment"]
+        migration.update(name="ops-migrate", command=["python", "manage.py", *command])
+        label = "ops-service" if initialize_prompts else "ops-service-migrate"
         expected = {"backoffLimit": 0, "activeDeadlineSeconds": 300,
-                    "template": {"metadata": {"labels": {"app.kubernetes.io/name": "ops-service-migrate"}},
+                    "template": {"metadata": {"labels": {"app.kubernetes.io/name": label}},
                                  "spec": expected_pod}}
         job = jobs[0]
         require(job.get("apiVersion") == "batch/v1" and job.get("spec") == expected,

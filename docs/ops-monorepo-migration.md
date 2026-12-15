@@ -32,6 +32,8 @@ Core의 계정·인증 테이블을 복제하거나 기존 Core·AI의 업무 �
 저장소 루트에서 실행한다. 기존 `.env`가 있다면 덮어쓰지 않는다.
 현재 루트 Compose는 Catalog 분리가 기본이다. 선택한 앱 환경 파일에 32자 이상의 무작위
 `CATALOG_INTERNAL_TOKEN`을 준비해야 한다. Core·Catalog에 같은 값이 전달되며 프론트에는 전달하지 않는다.
+AI·Ops의 [Langfuse 연결 설정](local-start.md#선택적-통합-compose-개발)을 먼저 맞춘다.
+운영 프롬프트 기능을 켜면 `ops-bootstrap`이 기존 운영 버전을 확인하고 이력이 없을 때만 v1을 등록한다.
 
 ```bash
 # 세 파일이 없을 때만 각 예시를 복사하고 로컬 설정을 입력한다.

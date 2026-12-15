@@ -26,6 +26,8 @@ T2 예산 설정과 호출별 승인을 계속 적용하며 별도 RAG 평가는
 
 AI와 Ops API, `ops-sync`의 `LLMOPS_PROMPT_RELEASES_ENABLED`는 기본 `true`다.
 AI의 `ai-runtime`과 Ops의 `ops-langfuse` Secret에 같은 Langfuse 프로젝트의 키를 연결한다.
+Ops 배포 전 Job은 DB 마이그레이션 후 `govbiz-evidence-serving-development`의 이력을 확인한다.
+이력이 비어 있으면 기본 프롬프트를 `production` 라벨의 v1으로 등록하고, 기존 운영 버전은 유지한다.
 AI는 상세 공고 답변 요청 시점에, Ops는 T6 회차 접수 시점에 해당 환경의 운영 버전을 읽는다.
 
 - Prefect는 T6 승인 일정에 따라 회차를 예약하고 웹훅으로 상태 변경을 알린다.

@@ -1,4 +1,5 @@
 {{- if eq .Values.serviceName "ops-service" }}
+{{- $initializePrompts := eq (toString (get .Values.env "LLMOPS_PROMPT_RELEASES_ENABLED")) "true" }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -13,7 +14,8 @@ spec:
   template:
     metadata:
       labels:
-        app.kubernetes.io/name: ops-service-migrate
+        # Allow Ops access to Langfuse without the instance label that selects HTTP traffic.
+        app.kubernetes.io/name: {{ ternary "ops-service" "ops-service-migrate" $initializePrompts }}
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
@@ -34,7 +36,11 @@ spec:
         - name: ops-migrate
           image: {{ include "govbiz.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if $initializePrompts }}
+          command: [python, manage.py, bootstrap_ops, --migrate]
+          {{- else }}
           command: [python, manage.py, migrate_deployment]
+          {{- end }}
           env:
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}

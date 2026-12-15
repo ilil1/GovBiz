@@ -68,7 +68,7 @@ def prepare(release):
         raise CommandError(
             "Active evaluations remain; admission stays paused. Retry after they finish."
         )
-    call_command("migrate_deployment")
+    call_command("bootstrap_ops", "--migrate")
     with transaction.atomic():
         state = lock_admission()
         own_pause(state, EvaluationAdmissionChange.objects.get(pk=pause_id))

@@ -259,6 +259,15 @@ class EksGitOpsTests(unittest.TestCase):
                     ["kubectl", "kustomize", str(path.parent)], text=True
                 ))
                 for row in rendered:
+                    if row["kind"] == "Job" and row["metadata"]["name"] == "ops-service-release-prepare":
+                        template = row["spec"]["template"]
+                        self.assertEqual(template["metadata"]["labels"], {"app.kubernetes.io/name": "ops-service"})
+                        container = template["spec"]["containers"][0]
+                        self.assertEqual(container["command"][2:4], ["argo_release", "prepare"])
+                        env = {item["name"]: item.get("value") for item in container["env"]}
+                        self.assertEqual(env["LANGFUSE_ENVIRONMENT"], "production")
+                        self.assertEqual(env["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
+                        self.assertEqual(env["PRIVATE_RUNTIME_MARKER"], "preserved")
                     if row["kind"] != "Deployment":
                         continue
                     name = row["metadata"]["name"]

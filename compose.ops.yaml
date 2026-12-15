@@ -19,11 +19,11 @@ services:
       ops-bootstrap:
         condition: service_completed_successfully
 
-  # 기본 프로젝트 실행에 포함한다. 빈 DB만 초기화하고 기존 검토·기준은 보존한다.
+  # 기존 검토 이력은 보존하고 Langfuse 운영 버전은 DB 상태와 별도로 확인한다.
   ops-bootstrap:
     extends:
       service: ops-service
-    command: ["python", "manage.py", "bootstrap_local_reviews", "--allow-schema-only"]
+    command: ["python", "manage.py", "bootstrap_ops", "--local-reviews"]
     environment:
       LLMOPS_LOCAL_SEED_ENABLED: ${LLMOPS_LOCAL_SEED_ENABLED:-false}
     ports: !reset []

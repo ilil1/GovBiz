@@ -99,7 +99,7 @@ def validate(model, project):
     )
     require(
         bootstrap["command"]
-        == ["python", "manage.py", "bootstrap_local_reviews", "--allow-schema-only"]
+        == ["python", "manage.py", "bootstrap_ops", "--local-reviews"]
         and bootstrap["environment"]["LLMOPS_LOCAL_SEED_ENABLED"] == "false"
         and set(bootstrap["depends_on"]) == {"ops-mysql"}
         and bootstrap["depends_on"]["ops-mysql"]["condition"] == "service_healthy"
@@ -421,6 +421,8 @@ def main():
 
         # Exercise the opt-in review import and restart checks on this disposable project.
         environment["LLMOPS_LOCAL_SEED_ENABLED"] = "true"
+        # This isolated DB/restart smoke has no Langfuse server or project credentials.
+        environment["LLMOPS_PROMPT_RELEASES_ENABLED"] = "false"
         run(base + ["build", "ops-service", "ops-bootstrap"], environment)
         started = False
         try:

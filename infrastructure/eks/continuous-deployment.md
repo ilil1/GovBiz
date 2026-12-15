@@ -260,8 +260,9 @@ Vercel 도메인 전환은 개인 사용자 조회가 필요한 CLI `promote` �
   유료·RAG·정기 실행을 임의로 활성화하지 않는다. DB·PVC·Secret은 Application 소유 대상이 아니다.
 - PreSync의 `manage.py argo_release prepare`가 접수를 중지하고 감사 이력을 커밋한다.
   접수·대기·실행·취소 중 평가가 있으면 migration과 앱 교체를 막고 종료 후 재시도를 기다린다.
-- 평가가 모두 끝난 뒤 기존 MySQL 잠금 기반 `migrate_deployment`를 실행한다. 앱 갱신 전에
-  migration이 완료돼야 하며, 기존 앱과 공존할 수 있는 스키마 변경만 이 경로에 포함한다.
+- 평가가 모두 끝난 뒤 `bootstrap_ops --migrate`가 기존 `migrate_deployment`를 실행하고 Langfuse의
+  운영 프롬프트를 확인한다. 이력이 비었을 때만 기본 프롬프트를 v1으로 등록한다. 앱 갱신 전에
+  두 절차가 모두 성공해야 하며, 기존 앱과 공존할 수 있는 스키마 변경만 이 경로에 포함한다.
   파괴적 migration·DB 역방향 rollback은 자동 실행하지 않는다.
 - Argo가 앱 갱신과 Healthy를 확인하면 PostSync가 새 자료·Prefect·보고서 연결을 검사한다.
   이후 해당 태그가 만든 접수 중지 버전만 이전 상태로 복구한다. 운영자의 기존 중지와 이후 변경은 유지한다.

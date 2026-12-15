@@ -307,6 +307,12 @@ class LocalReleaseTests(unittest.TestCase):
             actual = [row for row in yaml.safe_load_all(output) if row]
             self.assertEqual(len(actual), len(objects))
             for row in actual:
+                if row["kind"] == "Job" and row["metadata"]["name"] == "ops-service-release-prepare":
+                    container = row["spec"]["template"]["spec"]["containers"][0]
+                    env = {item["name"]: item.get("value") for item in container["env"]}
+                    self.assertEqual(container["command"][2:4], ["local_release", "prepare"])
+                    self.assertEqual(env["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
+                    self.assertEqual(env["LANGFUSE_ENVIRONMENT"], "development")
                 if row["kind"] != "Deployment":
                     continue
                 name = row["metadata"]["name"]

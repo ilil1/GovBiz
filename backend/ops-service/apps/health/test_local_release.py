@@ -80,7 +80,7 @@ class LocalReleaseDatabaseTests(TestCase):
     def test_open_admission_is_restored_and_postsync_replay_preserves_later_pause(self, migration):
         release.prepare(self.tag)
         self.assertFalse(status()["accepting"])
-        migration.assert_called_once_with("migrate_deployment")
+        migration.assert_called_once_with("bootstrap_ops", "--migrate")
         release.resume(self.tag)
         self.assertTrue(status()["accepting"])
         self.operator_change(False)

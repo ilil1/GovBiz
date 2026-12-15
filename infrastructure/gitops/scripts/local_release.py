@@ -217,19 +217,19 @@ def deployment_hooks(migration, tag, command="local_release"):
     return hooks
 
 
-def langfuse_transformer(deployment, keys):
+def langfuse_transformer(workload, keys):
     """Apply public Langfuse settings after Argo restores private env arrays."""
-    metadata = deployment["metadata"]
+    metadata = workload["metadata"]
     containers = []
-    for container in deployment["spec"]["template"]["spec"]["containers"]:
+    for container in workload["spec"]["template"]["spec"]["containers"]:
         env = {item["name"]: item.get("value") for item in container["env"]}
         containers.append({
             "name": container["name"],
             "env": [{"name": key, "value": env[key]} for key in keys],
         })
     patch = {
-        "apiVersion": "apps/v1",
-        "kind": "Deployment",
+        "apiVersion": workload["apiVersion"],
+        "kind": workload["kind"],
         "metadata": {"name": metadata["name"], "namespace": metadata["namespace"]},
         "spec": {"template": {"spec": {"containers": containers}}},
     }
@@ -315,7 +315,9 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
             if name == "ops-service":
                 migration = next(row for row in resources if row["kind"] == "Job")
                 resources.remove(migration)
-                resources.extend(deployment_hooks(migration, tag))
+                prepare, resume = deployment_hooks(migration, tag)
+                resources.extend((prepare, resume))
+                transformers.append(langfuse_transformer(prepare, PROMPT_ENV[name]))
             files[f"release/{name}.yaml"] = yaml.safe_dump_all(
                 resources, sort_keys=False
             ).encode()

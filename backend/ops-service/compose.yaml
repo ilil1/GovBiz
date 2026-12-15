@@ -31,12 +31,27 @@ services:
     depends_on:
       ops-mysql:
         condition: service_healthy
+      ops-bootstrap:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=8).close()"]
       interval: 10s
       timeout: 10s
       retries: 12
       start_period: 15s
+
+  # 단독 개발 환경에서는 DB 마이그레이션과 별도로 운영 버전만 확인한다.
+  ops-bootstrap:
+    extends:
+      service: ops-service
+    command: ["python", "manage.py", "bootstrap_ops"]
+    ports: !reset []
+    healthcheck:
+      test: ["NONE"]
+    depends_on: !override
+      ops-mysql:
+        condition: service_healthy
+    restart: "no"
 
   ops-mysql:
     image: mysql:8.4

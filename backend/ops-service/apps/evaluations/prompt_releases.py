@@ -1,4 +1,4 @@
-"""검토를 마친 공고 답변 지시문만 환경별 Langfuse 운영 이력에 추가한다."""
+"""기본 지시문 최초 등록과 검토를 마친 공고 답변 지시문의 운영 적용을 관리한다."""
 
 import re
 from contextlib import contextmanager
@@ -38,11 +38,11 @@ def _serving_name():
 
 
 @contextmanager
-def _release_lock():
+def _release_lock(*, wait_seconds=0):
     # MySQL 연결 잠금으로 Ops 복제본 간 변경을 직렬화한다. 원격 호출 중 DB 트랜잭션은 열지 않는다.
     name = "govbiz-evidence-release-" + settings.LANGFUSE_ENVIRONMENT
     with connection.cursor() as cursor:
-        cursor.execute("SELECT GET_LOCK(%s, 0)", [name])
+        cursor.execute("SELECT GET_LOCK(%s, %s)", [name, wait_seconds])
         if cursor.fetchone()[0] != 1:
             raise ReleaseConflict
     try:
@@ -250,21 +250,45 @@ def _publish(name, target, *, previous, restore, actor, reason):
 
 def register_default_prompt(*, environment, expected_sha256, actor):
     """운영 이력이 비어 있을 때만 현재 서비스 기본 지시문을 그대로 등록한다."""
-    if not settings.LLMOPS_PROMPT_RELEASES_ENABLED or environment != settings.LANGFUSE_ENVIRONMENT:
+    if (
+        not settings.LLMOPS_PROMPT_RELEASES_ENABLED
+        or environment != settings.LANGFUSE_ENVIRONMENT
+        or not expected_sha256
+        or not actor.strip()
+    ):
         raise ReleaseConflict
+    entry, _ = _register_initial(actor.strip(), expected_sha256=expected_sha256)
+    return entry
+
+
+def ensure_default_prompt():
+    """초기화 시 운영 이력이 있으면 기존 버전을 유지한다."""
+    if not settings.LLMOPS_PROMPT_RELEASES_ENABLED:
+        return None, False
+    return _register_initial("ops-bootstrap")
+
+
+def _register_initial(actor, *, expected_sha256=None):
     name = _serving_name()
-    with _release_lock():
+    # 동시 초기화는 먼저 시작한 작업이 끝난 뒤 같은 잠금 안에서 운영 버전을 다시 읽는다.
+    automatic = expected_sha256 is None
+    with _release_lock(wait_seconds=30 if automatic else 0):
         current = _load(name)
-        if current["version"] != 0 or current["sha256"] != expected_sha256 or not actor.strip():
+        if current["version"] != 0:
+            if automatic:
+                return current, False
             raise ReleaseConflict
-        return _publish(
+        if not automatic and current["sha256"] != expected_sha256:
+            raise ReleaseConflict
+        entry = _publish(
             name,
             current,
             previous=0,
             restore=None,
-            actor=actor.strip(),
+            actor=actor,
             reason="서비스 기본 프롬프트를 변경 없이 최초 운영 버전으로 등록",
         )
+        return entry, True
 
 
 def _change(name, data, actor):

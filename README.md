@@ -347,7 +347,7 @@ Ops MySQL의 Service는 **Headless** 방식입니다. 일반 Service처럼 별�
 
 최신 자동 배포 Job은 다음 순서로 동작합니다. 기본 `ops-service-migrate`와 아래 두 Job을 동시에 실행하지는 않습니다.
 
-1. **배포 전(`PreSync`) — `ops-service-release-prepare`**: 새 평가 접수를 잠시 막고 진행 중인 평가가 끝나기를 기다린 뒤, DB 구조를 갱신합니다(migration).
+1. **배포 전(`PreSync`) — `ops-service-release-prepare`** 작업은 새 평가 접수를 잠시 막고 진행 중인 평가가 끝나면 DB 구조를 갱신합니다. Langfuse에 운영 프롬프트 이력이 없을 때만 기본 지시문을 v1으로 등록합니다.
 2. **배포 후(`PostSync`) — `ops-service-release-resume`**: 연결 상태를 확인하고, 이번 배포를 위해 중지했던 평가 접수를 다시 엽니다.
 
 **설정과 저장소의 범위:** Secret은 비밀번호·토큰을, ConfigMap은 Nginx·ClickHouse 등의 일반 설정을 전달합니다. PVC·Secret·ConfigMap·Service는 Namespace별로 관리합니다. 서버인 Node, 저장 볼륨 정보인 PV, 볼륨 생성 규칙인 StorageClass는 클러스터 전체에서 관리합니다. EKS는 `govbiz-ebs-gp3` StorageClass를 사용해 AWS EBS의 `gp3` 볼륨을 만듭니다.
