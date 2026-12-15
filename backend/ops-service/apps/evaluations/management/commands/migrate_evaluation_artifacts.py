@@ -101,7 +101,6 @@ def _empty_journal(path):
     return True
 
 
-
 def _legacy_vector_cache(root, entry):
     """Recognize retired vector files without changing or importing them."""
     if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
@@ -119,6 +118,7 @@ def _legacy_vector_cache(root, entry):
         return len(names)
     except (OSError, ValueError, TypeError, KeyError):
         return None
+
 
 def inventory(root):
     """UUID 폴더 내 파일을 원본 바이트 기준으로 검사하되 이름·본문을 출력하지 않는다."""

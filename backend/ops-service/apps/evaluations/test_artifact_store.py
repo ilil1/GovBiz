@@ -374,6 +374,7 @@ class RemoteReviewTests(ArtifactServerMixin, ReviewFixture, TestCase):
         override = override_settings(
             LLMOPS_ARTIFACT_URL=url,
             LLMOPS_ARTIFACT_TOKEN=TOKEN,
+            LLMOPS_LOCAL_EVIDENCE=False,
             LLMOPS_RESULTS_DIR=self.root / "not-mounted-results",
             LLMOPS_EVIDENCE_DIR=self.root / "not-mounted-evidence",
         )

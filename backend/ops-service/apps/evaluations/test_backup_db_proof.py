@@ -5,16 +5,16 @@ import importlib.util
 import json
 import sys
 import types
-from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from django.conf import settings
 from django.db import connection
 from django.test import TestCase
 
 from .models import EvaluationArtifact, EvaluationArtifactImportProof, EvaluationArtifactWriter
 
-SCRIPTS = Path(__file__).resolve().parents[4] / "infrastructure/gitops/scripts"
+SCRIPTS = settings.BASE_DIR.parent.parent / "infrastructure/gitops/scripts"
 database_stub = types.ModuleType("ops_db_snapshot")
 database_stub.TABLES = (
     "SELECT TABLE_NAME FROM information_schema.TABLES "

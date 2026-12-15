@@ -64,7 +64,9 @@ class ComposeRunnerContractTest(unittest.TestCase):
         self.assertIn("run", test_call)
         self.assertIn("--rm", test_call)
         self.assertIn("--no-deps", test_call)
-        self.assertEqual(test_call.count("--volume"), 3)
+        self.assertEqual(test_call.count("--volume"), 4)
+        verifier = Path("infrastructure/gitops/scripts/ops_state_links.py")
+        self.assertIn(f"{check_compose.ROOT / verifier}:/{verifier}:ro", test_call)
         for variable, relative in (
             ("OPS_TEST_BUDGET_CLIENT_PATH", "engine/integrations/budget_client.py"),
             ("OPS_TEST_ARTIFACT_CLIENT_PATH", "engine/integrations/artifact_client.py"),
