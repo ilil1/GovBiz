@@ -640,6 +640,10 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
       : error?.code === 'BUDGET_POLICY_CHANGED' ? '토큰 확보 방식이 변경되었습니다. 새로고침 후 조건을 다시 확인해 주세요.'
       : error?.code === 'CANCEL_FORBIDDEN' ? '평가를 요청한 계정만 취소할 수 있습니다.'
       : error?.code === 'CANCEL_CONFLICT' ? '이미 종료된 평가입니다. 상태를 다시 확인하세요.'
+      : error?.code === 'PROMPT_RELEASES_DISABLED' ? '이 환경에서는 운영 프롬프트 관리가 꺼져 있습니다.'
+      : error?.code === 'PROMPT_RELEASE_CONFLICT' ? '운영 버전 또는 평가 승인이 변경되었습니다. 현재 버전과 승인 상태를 다시 확인해 주세요.'
+      : path.startsWith('/prompts/production') && error?.code === 'PROMPT_STORE_UNAVAILABLE' ? '운영 프롬프트를 확인할 수 없습니다. Langfuse 연결을 확인하고 현재 버전을 다시 조회해 주세요.'
+      : error?.code === 'INVALID_PROMPT_RELEASE' ? '적용할 버전과 변경 사유를 확인해 주세요.'
       : error?.code === 'RESULTS_UNAVAILABLE' ? '저장된 검토 자료와 평가 결과의 무결성을 확인할 수 없습니다. 운영자에게 확인해 주세요.'
       : error?.code === 'PREFECT_LOGS_UNAVAILABLE' ? '기록을 가져오지 못했습니다. 잠시 후 다시 확인하세요.'
       : error?.code === 'PREFECT_RUN_NOT_SUBMITTED' ? '아직 실행이 접수되지 않았습니다. 상태를 다시 확인하세요.'
@@ -651,6 +655,8 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
       : path.startsWith('/production-quality') && error?.code === 'REGRESSION_SCOPE_UNSUPPORTED' ? '이 기능은 사람 검토만 저장할 수 있으며 회귀 후보용 정답과 인용은 지원하지 않습니다.'
       : path.startsWith('/production-quality') && ['INVALID_SAMPLE_SCOPE', 'INVALID_SAMPLE_QUERY', 'INVALID_SAMPLE_PAGE'].includes(error?.code ?? '') ? '표본 조회 기능과 페이지 조건을 확인한 뒤 다시 조회하세요.'
       : path.startsWith('/production-quality') && response.status === 400 ? '검토 기준과 근거를 확인하세요. 회귀 후보를 작성했다면 참조 답변·기대 상태·인용 조건도 확인하세요.'
+      : path === '/session' && response.status === 502 ? '운영 서버에 연결할 수 없어 관리자 로그인을 확인하지 못했습니다.'
+      : path === '/session' && response.status === 504 ? '관리자 로그인 확인 시간이 초과되었습니다.'
       : response.status === 503 ? '관리자 인증 또는 운영 서버에 연결할 수 없습니다.'
       : response.status === 404 ? '평가 실행을 찾을 수 없습니다.'
       : response.status === 409 ? '평가 조건이나 검토 기록이 변경되었습니다. 새로고침 후 확인하세요.'
@@ -665,6 +671,25 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
 
 export const getOpsSession = (signal?: AbortSignal) => request('/session', sessionSchema, { signal })
 export const getEvaluationCatalog = (signal?: AbortSignal, managedOnly = false) => request(`/evaluation-catalog${managedOnly ? '?managed_only=1' : ''}`, evaluationCatalogSchema, { signal })
+const productionPromptSchema = z.object({
+  environment: z.string().min(1),
+  release: z.object({
+    version: z.number().int().nonnegative(), name: z.string().min(1), text: z.string().min(1),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/), evaluation_version: z.number().int().positive().nullable(),
+    run_id: z.uuid().nullable(), review_id: z.number().int().positive().nullable(),
+    previous_version: z.number().int().nonnegative().nullable(), restored_version: z.number().int().nonnegative().nullable(),
+    actor: z.string().nullable(), reason: z.string().nullable(), created_at: z.iso.datetime({ offset: true }).nullable(),
+  }),
+})
+export type ProductionPrompt = z.infer<typeof productionPromptSchema>
+type PromptChange = { expected_version: number; environment: string; target_sha256: string; reason: string }
+  & ({ run_id: string; review_id: number } | { restore_version: number })
+
+export const getProductionPrompt = (version?: number, signal?: AbortSignal) =>
+  request('/prompts/production' + (version === undefined ? '' : `?version=${version}`), productionPromptSchema, { signal })
+export const changeProductionPrompt = (change: PromptChange, owner: string) =>
+  post('/prompts/production', change, productionPromptSchema, false, owner)
+
 export const getEvaluationPrompts = (signal?: AbortSignal) => request('/prompts', z.object({ prompts: z.array(promptSchema) }), { signal })
 export const getDefaultEvaluationPrompt = (signal?: AbortSignal) => request('/prompts/default', z.object({ text: z.string().min(1), sha256: z.string().regex(/^[a-f0-9]{64}$/) }), { signal })
 export const createEvaluationPrompt = (name: string, text: string, owner: string) => post('/prompts', { name, text }, promptSchema, false, owner)

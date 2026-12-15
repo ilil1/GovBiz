@@ -1002,6 +1002,11 @@ LLMOps CI에서 [검색 검증 도구](core_evidence_retrieval.py)는 격리된 
 빌드 커밋을 확정한 경우 설정한다. 서버의 Langfuse 환경변수를 읽은 뒤 기존 AI Service 실행 명령을 사용한다.
 서비스용 `OPENAI_API_KEY` 등 기존 설정은 별도로 필요하다. smoke 검증에는 필요하지 않다.
 
+**공고 답변 프롬프트 운영**은 별도 설정이다. [T4 적용·복원 절차](../../backend/ops-service/README.md)를 사용하려면
+AI용 Compose와 Ops용 Compose의 환경 파일 양쪽에 `LLMOPS_PROMPT_RELEASES_ENABLED=true`를 지정한다.
+두 서비스가 같은 Langfuse 프로젝트와 `LANGFUSE_ENVIRONMENT`를 사용하고 AI에서 추적이 활성화됐는지 확인한다.
+기본 설정에서는 추적만 켜도 운영 지시문을 조회하지 않는다. 활성화하면 상세 답변을 생성할 때마다 Langfuse 연결이 필요하다.
+
 호출 흐름은 `HTTP /answers → AnswerService → AnswerAgent → LangChain → OpenAI`다.
 `evidence.answer` 아래 모델·토큰·지연의 `evidence.model`, 출력 검증 `evidence.validate_selection`,
 Service 인용 검증 `evidence.validate_response`를 기록한다. 색인·검색은 위 상세 RAG 단계를 사용한다.

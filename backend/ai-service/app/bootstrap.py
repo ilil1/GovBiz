@@ -19,6 +19,7 @@ from app.assistant_agent.tools import CoreToolClient
 
 from app.support_program_evidence.agent import SupportProgramEvidenceAnswerAgent
 from app.support_program_evidence.answer_service import SupportProgramEvidenceAnswerService
+from app.support_program_evidence.production_prompt import ProductionEvidencePrompts
 from app.support_program_evidence.service import SupportProgramEvidenceService
 from app.tracing import LLMTracing
 from app.support_program_ranking.agent import SupportProgramRecommendationAgent
@@ -49,11 +50,16 @@ class ApplicationContainer:
     assistant_tool_client: CoreToolClient | None = None
     llm_tracing: LLMTracing | None = None
     gov_agent_supervisor: GovAgentSupervisor | None = None
+    evidence_prompts: ProductionEvidencePrompts | None = None
 
     async def close(self) -> None:
         try:
-            if self.assistant_tool_client is not None:
-                await self.assistant_tool_client.aclose()
+            try:
+                if self.evidence_prompts is not None:
+                    await self.evidence_prompts.close()
+            finally:
+                if self.assistant_tool_client is not None:
+                    await self.assistant_tool_client.aclose()
         finally:
             try:
                 if self.qdrant_client is not None:
@@ -113,8 +119,10 @@ def build_application_container(
             reasoning_effort=settings.openai_ranking_reasoning_effort,
             service_tier=settings.openai_ranking_service_tier,
         )
+    evidence_prompts = None
     if evidence_answer_agent is None:
         assert general_model is not None
+        evidence_prompts = ProductionEvidencePrompts.from_environment(settings, general_model, llm_tracing)
         evidence_answer_agent = SupportProgramEvidenceAnswerAgent(
             tracing=llm_tracing,
             model=general_model,
@@ -213,6 +221,7 @@ def build_application_container(
             tracing=llm_tracing,
         )
     return ApplicationContainer(
+        evidence_prompts=evidence_prompts,
         llm_tracing=llm_tracing,
         combination_review_service=CombinationReviewService(combination_agent, settings.openai_model),
         application_preparation_service=ApplicationPreparationService(application_preparation_agent, settings.openai_model),

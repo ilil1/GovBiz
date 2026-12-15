@@ -118,6 +118,23 @@ async function evaluationStep(target: 1 | 2 | 3) {
 }
 
 describe('운영 세션과 평가 자료 조회 분리', () => {
+  it.each([
+    [502, '운영 서버에 연결할 수 없어 관리자 로그인을 확인하지 못했습니다.'],
+    [504, '관리자 로그인 확인 시간이 초과되었습니다.'],
+  ] as const)('실사용 모니터링 접속 시 세션 조회가 %s로 실패하면 연결을 다시 확인할 수 있다', async (status, message) => {
+    const original = fetchMock.getMockImplementation()!
+    let offline = true
+    fetchMock.mockImplementation((path, options) => path === '/api/v1/ops/session' && offline
+      ? Promise.resolve(new Response('Proxy error', { status }))
+      : original(path, options))
+    open('/ops/usage')
+    expect((await screen.findByRole('alert')).textContent).toContain(message)
+    expect(screen.queryByRole('region', { name: '주요 모니터링 수치' })).toBeNull()
+    offline = false
+    fireEvent.click(screen.getByRole('button', { name: '연결 다시 확인' }))
+    expect(await screen.findByRole('region', { name: '주요 모니터링 수치' })).toBeTruthy()
+  })
+
   it('faithfulness: 새 평가는 선택 없이 근거 충실도를 포함하고 전체 호출 한도를 승인해 접수한다', async () => {
     const original = fetchMock.getMockImplementation()!
     const config = liveConfig
@@ -1461,7 +1478,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(document.activeElement).toBe(help)
   })
 
-  it('실패하면 가능한 다음 행동과 오류 내용을 구분해서 보여준다', async () => {
+  it('실패하면 원본 오류 없이 가능한 다음 행동을 보여준다', async () => {
     const original = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
       ? Promise.resolve(json({ ...completed, status: 'FAILED', status_label: '실패', error_message: '보고서를 저장할 수 없습니다.', postprocessing: { inputs_ready: true, stage: 'report', can_recover: true, blocked_reason: '', attempts: [] } }))
@@ -1469,7 +1486,8 @@ describe('React LLMOps 운영 화면', () => {
     open(`/ops/evaluations/${id}`)
     expect(await screen.findByRole('heading', { name: '평가를 끝내지 못했어요' })).toBeTruthy()
     expect(screen.getByRole('link', { name: '새 평가 만들기' })).toBeTruthy()
-    expect(screen.getByText('문제 자세히 보기').closest('details')).toHaveProperty('open', false)
+    expect(screen.queryByText('문제 자세히 보기')).toBeNull()
+    expect(screen.queryByText('보고서를 저장할 수 없습니다.')).toBeNull()
     expect(screen.queryByRole('region', { name: '평가 결과' })).toBeNull()
   })
 
@@ -1486,7 +1504,8 @@ describe('React LLMOps 운영 화면', () => {
     expect(within(overview).queryByRole('button', { name: /결과 정리 다시 시도|저장 답변 판정 이어가기/ })).toBeNull()
     expect(within(overview).queryByRole('button', { name: '저장 답변 다시 평가' })).toBeNull()
     expect(within(overview).getByRole('link', { name: '새 평가 만들기' })).toBeTruthy()
-    expect(within(overview).getByText('문제 자세히 보기').closest('details')).toHaveProperty('open', false)
+    expect(within(overview).queryByText('문제 자세히 보기')).toBeNull()
+    expect(within(overview).queryByText('보고서를 저장할 수 없습니다.')).toBeNull()
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
 
@@ -1537,18 +1556,16 @@ describe('React LLMOps 운영 화면', () => {
     expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
 
-  it('평가 설정 오류는 쉬운 해결 방법을 먼저 보여주고 원본은 보존한다', async () => {
+  it('평가 설정 오류는 해결 방법만 표시하고 원본은 노출하지 않는다', async () => {
     const original = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
       ? Promise.resolve(json({ ...completed, status: 'FAILED', status_label: '실패', error_code: 'EXECUTION_SPEC_MISMATCH', error_message: '접수 당시 명세와 실행 환경이 달라 모델 호출 전에 차단했습니다.' }))
       : original(path, options))
     open(`/ops/evaluations/${id}`)
     expect((await screen.findByRole('alert')).textContent).toBe('평가 설정이 바뀌어 시작하지 못했어요. 설정을 확인한 뒤 새 평가를 만들어 주세요.')
-    fireEvent.click(screen.getByText('문제 자세히 보기'))
-    const originalMessage = screen.getByText('관리자용 원본 메시지')
-    expect(originalMessage.closest('details')).toHaveProperty('open', false)
-    fireEvent.click(originalMessage)
-    expect(screen.getByText('접수 당시 명세와 실행 환경이 달라 모델 호출 전에 차단했습니다.')).toBeTruthy()
+    expect(screen.queryByText('문제 자세히 보기')).toBeNull()
+    expect(screen.queryByText('관리자용 원본 메시지')).toBeNull()
+    expect(screen.queryByText('접수 당시 명세와 실행 환경이 달라 모델 호출 전에 차단했습니다.')).toBeNull()
   })
 
   it('상태 확인이 지연되면 실행 실패로 단정하지 않는다', async () => {
@@ -1737,6 +1754,7 @@ describe('React LLMOps 운영 화면', () => {
   })
 
   it.each([
+    { status: 'REQUESTED', error_code: 'PREFECT_DISPATCH_UNCONFIRMED', error_message: '실행 접수를 확인하지 못했습니다. 같은 요청으로 접수를 다시 확인하세요.', visible: true },
     { status: 'CANCELLED', error_code: 'EVALUATION_CANCELLED', error_message: '평가 실행이 취소됐습니다.', visible: false },
     { status: 'CANCELLED', error_code: 'EXECUTION_SPEC_MISMATCH', error_message: '평가 설정이 일치하지 않습니다.', visible: true },
     { status: 'RESULT_ERROR', error_code: 'RESULTS_UNAVAILABLE', error_message: '결과 파일을 확인할 수 없습니다.', visible: true },
@@ -1751,11 +1769,14 @@ describe('React LLMOps 운영 화면', () => {
     if (visible) {
       expect(detail).toBeTruthy()
       fireEvent.click(detail!)
-      expect(screen.getByText(error_message)).toBeTruthy()
+      if (status === 'REQUESTED') {
+        expect(screen.getByText('요청이 접수됐는지 확인하지 못했어요. 접수를 다시 확인해 주세요.')).toBeTruthy()
+      }
     } else {
       expect(detail).toBeNull()
-      expect(screen.queryByText('관리자용 원본 메시지')).toBeNull()
     }
+    expect(screen.queryByText('관리자용 원본 메시지')).toBeNull()
+    expect(screen.queryByText(error_message)).toBeNull()
   })
 
   it('취소 응답 유실을 완료로 표시하지 않고 같은 실행에 재요청할 수 있다', async () => {
@@ -2121,7 +2142,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(await screen.findByText('결과 확인 실패')).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toBe('결과를 가져오지 못했어요. 다시 확인하고 계속되면 관리자에게 알려 주세요.')
     fireEvent.click(screen.getByText('문제 원인과 해결 방법'))
-    expect(screen.getByText('결과 파일을 확인할 수 없습니다.')).toBeTruthy()
+    expect(screen.queryByText('결과 파일을 확인할 수 없습니다.')).toBeNull()
     expect(screen.queryByRole('link', { name: '평가 보고서 보기' })).toBeNull()
     expect(screen.queryByRole('region', { name: '평가 결과' })).toBeNull()
   })
@@ -3449,7 +3470,8 @@ it('명세 불일치와 접수 명세 ID를 표시하고 확인되지 않은 호
       error_message: '접수 당시 명세와 실행 환경이 달라 모델 호출 전에 차단했습니다.' })
     : original(path, options))
   open(`/ops/evaluations/${id}`)
-  expect(await screen.findByText('접수 당시 명세와 실행 환경이 달라 모델 호출 전에 차단했습니다.')).toBeTruthy()
+  expect(await screen.findByText('평가 설정이 바뀌어 시작하지 못했어요. 설정을 확인한 뒤 새 평가를 만들어 주세요.')).toBeTruthy()
+  expect(screen.queryByText('접수 당시 명세와 실행 환경이 달라 모델 호출 전에 차단했습니다.')).toBeNull()
   expect(screen.getByText('f'.repeat(64))).toBeTruthy()
   expect(screen.getByText('아직 확인되지 않음')).toBeTruthy()
 })

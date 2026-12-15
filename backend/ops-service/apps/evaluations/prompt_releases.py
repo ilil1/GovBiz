@@ -1,0 +1,267 @@
+"""검토를 마친 공고 답변 지시문만 환경별 Langfuse 운영 이력에 추가한다."""
+
+import re
+from contextlib import contextmanager
+from datetime import datetime
+from hashlib import sha256
+from uuid import UUID
+
+from django.conf import settings
+from django.db import connection
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from govbiz_evaluation_contracts.catalog import validate_prompt_snapshot
+from langfuse.api.commons.errors.not_found_error import NotFoundError
+from langfuse.api.prompts import CreateTextPromptRequest
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from .artifact_store import ResultsUnavailable
+from .langfuse_prompts import REQUEST_OPTIONS, PromptUnavailable, prompt_api
+from .models import EvaluationRun
+from .prompt_views import default_prompt
+from .reviews import review_material, review_state
+
+
+class ReleaseConflict(Exception):
+    pass
+
+
+@contextmanager
+def _release_lock():
+    # MySQL 연결 잠금으로 Ops 복제본 간 변경을 직렬화한다. 원격 호출 중 DB 트랜잭션은 열지 않는다.
+    name = "govbiz-evidence-release-" + settings.LANGFUSE_ENVIRONMENT
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT GET_LOCK(%s, 0)", [name])
+        if cursor.fetchone()[0] != 1:
+            raise ReleaseConflict
+    try:
+        yield
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT RELEASE_LOCK(%s)", [name])
+
+
+def _default():
+    return {
+        "version": 0,
+        "name": "서비스 기본 프롬프트",
+        **default_prompt(),
+        "evaluation_version": None,
+        "run_id": None,
+        "review_id": None,
+        "previous_version": None,
+        "restored_version": None,
+        "actor": None,
+        "reason": None,
+        "created_at": None,
+    }
+
+
+def _entry(item, name):
+    meta = item.config["govbiz_release"]
+    previous = meta["previous_version"]
+    restored = meta["restored_version"]
+    if meta["run_id"] is None:
+        if (
+            restored is None
+            or meta["review_id"] is not None
+            or meta["evaluation_version"] is not None
+        ):
+            raise PromptUnavailable
+    elif (
+        str(UUID(meta["run_id"])) != meta["run_id"]
+        or type(meta["review_id"]) is not int
+        or meta["review_id"] < 1
+        or type(meta["evaluation_version"]) is not int
+        or meta["evaluation_version"] < 1
+    ):
+        raise PromptUnavailable
+    if (
+        item.name != name
+        or item.type != "text"
+        or item.version < 1
+        or type(previous) is not int
+        or not 0 <= previous < item.version
+        or (restored is not None and (type(restored) is not int or not 0 <= restored < previous))
+        or not all(
+            isinstance(meta[k], str) and meta[k].strip() for k in ("name", "actor", "reason")
+        )
+        or len(meta["reason"]) > 300
+        or datetime.fromisoformat(meta["created_at"]).tzinfo is None
+        or not item.prompt.strip()
+        or len(item.prompt) > 12000
+        or sha256(item.prompt.encode()).hexdigest() != meta["sha256"]
+    ):
+        raise PromptUnavailable
+    fields = (
+        "name",
+        "sha256",
+        "evaluation_version",
+        "run_id",
+        "review_id",
+        "previous_version",
+        "restored_version",
+        "actor",
+        "reason",
+        "created_at",
+    )
+    return {**{key: meta[key] for key in fields}, "version": item.version, "text": item.prompt}
+
+
+def _load(name, version=None):
+    if version == 0:
+        return _default()
+    with prompt_api() as api:
+        selector = {"label": "production"} if version is None else {"version": version}
+        try:
+            item = api.prompts.get(name, **selector, resolve=False, request_options=REQUEST_OPTIONS)
+        except NotFoundError:
+            # 라벨 손실과 최초 사용을 구분한다. 저장소 장애를 기본 버전으로 숨기지 않는다.
+            if version is not None:
+                raise PromptUnavailable from None
+            page = api.prompts.list(name=name, limit=100, request_options=REQUEST_OPTIONS)
+            if page.data or page.meta.total_items:
+                raise PromptUnavailable from None
+            return _default()
+        if (version is None and "production" not in item.labels) or (
+            version is not None and item.version != version
+        ):
+            raise PromptUnavailable
+        return _entry(item, name)
+
+
+def _prior_release(name, current, version):
+    # 운영 프롬프트에 수동으로 작성한 초안이 있어도 복원 대상에 포함하지 않는다.
+    if version >= current["version"]:
+        raise ReleaseConflict
+    if version == 0:
+        return _default()
+    while current["previous_version"] >= version:
+        current = _load(name, current["previous_version"])
+        if current["version"] == version:
+            return current
+    raise ReleaseConflict
+
+
+def _approved(run_id, review_id):
+    run = EvaluationRun.objects.filter(pk=run_id, status="COMPLETED", execution_mode="live").first()
+    if not run:
+        raise ReleaseConflict
+    prompt = run.live_config.get("prompt")
+    generation = run.execution_spec.get("generation") or {}
+    try:
+        validate_prompt_snapshot(prompt)
+    except ValueError:
+        raise ReleaseConflict from None
+    if (
+        "version" not in prompt
+        or generation.get("prompt") != prompt
+        or generation.get("prompt_sha256") != prompt["sha256"]
+    ):
+        raise ReleaseConflict
+    material = review_material(run)
+    state = review_state(run, material)
+    if not state["can_promote"] or state["reviews"][0]["id"] != review_id:
+        raise ReleaseConflict
+    return {
+        "name": prompt["name"],
+        "sha256": prompt["sha256"],
+        "text": prompt["text"],
+        "evaluation_version": prompt["version"],
+        "run_id": str(run.pk),
+        "review_id": review_id,
+    }
+
+
+def _change(name, data, actor):
+    with _release_lock():
+        current = _load(name)
+        if current["version"] != data["expected_version"]:
+            raise ReleaseConflict
+        restore = data.get("restore_version")
+        if restore is None:
+            target = _approved(data["run_id"], data["review_id"])
+        else:
+            target = _prior_release(name, current, restore)
+        if target["sha256"] == current["sha256"] or target["sha256"] != data["target_sha256"]:
+            raise ReleaseConflict
+        metadata = {
+            **{
+                key: target[key]
+                for key in ("name", "evaluation_version", "run_id", "review_id", "sha256")
+            },
+            "previous_version": current["version"],
+            "restored_version": restore,
+            "actor": actor,
+            "reason": data["reason"].strip(),
+            "created_at": timezone.now().isoformat(),
+        }
+        # 운영 기록을 수정하거나 지우지 않는다. 롤백도 기존 본문을 담은 새 버전이다.
+        with prompt_api() as api:
+            item = api.prompts.create(
+                request=CreateTextPromptRequest(
+                    name=name,
+                    type="text",
+                    prompt=target["text"],
+                    labels=["production"],
+                    config={"govbiz_release": metadata},
+                ),
+                request_options=REQUEST_OPTIONS,
+            )
+            if item.config != {"govbiz_release": metadata} or "production" not in item.labels:
+                raise PromptUnavailable
+            return _entry(item, name)
+
+
+def _valid(data):
+    common = {"environment", "expected_version", "target_sha256", "reason"}
+    return (
+        isinstance(data, dict)
+        and type(data.get("expected_version")) is int
+        and data["expected_version"] >= 0
+        and isinstance(data.get("target_sha256"), str)
+        and re.fullmatch(r"[0-9a-f]{64}", data["target_sha256"])
+        and isinstance(data.get("reason"), str)
+        and 0 < len(data["reason"].strip()) <= 300
+        and (
+            set(data) == common | {"restore_version"}
+            and type(data["restore_version"]) is int
+            and data["restore_version"] >= 0
+            or set(data) == common | {"run_id", "review_id"}
+            and isinstance(data["run_id"], str)
+            and re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", data["run_id"])
+            and type(data["review_id"]) is int
+            and data["review_id"] > 0
+        )
+    )
+
+
+@never_cache
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def production_prompt(request):
+    if not settings.LLMOPS_PROMPT_RELEASES_ENABLED:
+        return Response({"code": "PROMPT_RELEASES_DISABLED"}, status=409)
+    environment = settings.LANGFUSE_ENVIRONMENT
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", environment):
+        return Response({"code": "PROMPT_STORE_UNAVAILABLE"}, status=503)
+    name = f"govbiz-evidence-serving-{environment}"
+    try:
+        if request.method == "POST":
+            if not _valid(request.data):
+                return Response({"code": "INVALID_PROMPT_RELEASE"}, status=400)
+            if request.data["environment"] != environment:
+                raise ReleaseConflict
+            entry = _change(name, request.data, request.user.get_username())
+        else:
+            version = request.query_params.get("version")
+            if version is not None and not re.fullmatch(r"0|[1-9][0-9]{0,8}", version):
+                return Response({"code": "INVALID_PROMPT_RELEASE"}, status=400)
+            entry = _load(name, int(version) if version is not None else None)
+        return Response({"environment": environment, "release": entry})
+    except (ReleaseConflict, ResultsUnavailable):
+        return Response({"code": "PROMPT_RELEASE_CONFLICT"}, status=409)
+    except (PromptUnavailable, OSError, KeyError, ValueError, TypeError):
+        return Response({"code": "PROMPT_STORE_UNAVAILABLE"}, status=503)

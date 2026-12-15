@@ -1113,6 +1113,28 @@ function readyForOverall(approved = false): EvaluationReview {
   return value
 }
 
+it.each([false, true])('전체 검토 승인 여부에 따라 운영 적용을 표시한다 (승인 %s)', async (approved) => {
+  const value = setCurrentQualityResult(readyForOverall(approved), 'PASS')
+  value.can_promote = approved
+  value.reviews = [{ id: 7, version: 1, decision: 'APPROVED', comment: '', capture_sha256: 'capture', fixture_sha256: 'fixture',
+    rubric_version: 'v1', case_review_ids: [1], reviewed_by: 'admin', created_at: '2026-10-03T00:00:00Z' }]
+  vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(value)
+  const read = vi.spyOn(opsApi, 'getProductionPrompt').mockResolvedValue({ environment: 'development', release: {
+    version: 0, name: '기본', text: '기본 본문', sha256: 'b'.repeat(64), evaluation_version: null, previous_version: null,
+    restored_version: null, actor: null, run_id: null, review_id: null, created_at: null, reason: null,
+  } })
+  const prompt = { id: 'prompt', name: '지원 대상', text: '질문 확인', version: 4, sha256: 'a'.repeat(64) }
+  render(<EvaluationReviewPanel runId="run" owner="admin" prompt={prompt} onExpired={vi.fn()} onChanged={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
+  if (approved) {
+    await screen.findByText('승인된 프롬프트 · 지원 대상 · 평가 v4')
+    expect(screen.getByRole('button', { name: '운영 적용 검토' })).toBeTruthy()
+  } else {
+    expect(read).not.toHaveBeenCalled()
+    expect(screen.queryByText('운영 적용 검토')).toBeNull()
+  }
+})
+
 it.each([
   ['미검토', false, false, '확인 전'],
   ['일부 확인', true, false, '확인 중'],

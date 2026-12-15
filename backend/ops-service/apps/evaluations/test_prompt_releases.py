@@ -1,0 +1,231 @@
+"""실제 승인 절차와 Langfuse SDK를 사용하고 외부 HTTP 전송만 대체한다."""
+
+import json
+from hashlib import sha256
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+from django.test import TestCase, override_settings
+
+from . import langfuse_prompts
+from .execution_spec import digest, make_spec, read_release
+from .test_reviews import ReviewFixture
+
+URL = "/api/v1/ops/prompts/production"
+NAME = "govbiz-evidence-serving-development"
+
+
+@override_settings(
+    LANGFUSE_BASE_URL="http://langfuse:3000",
+    LANGFUSE_PUBLIC_KEY="pk-lf-test",
+    LANGFUSE_SECRET_KEY="sk-lf-test",
+    LANGFUSE_ENVIRONMENT="development",
+    LLMOPS_PROMPT_RELEASES_ENABLED=True,
+)
+class PromptReleaseTests(ReviewFixture, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.releases = []
+        self.offline = False
+        self.urls = []
+        client = httpx.Client
+        transport = httpx.MockTransport(self.respond)
+        mock_client = patch.object(
+            langfuse_prompts.httpx,
+            "Client",
+            side_effect=lambda **kw: client(transport=transport, **kw),
+        )
+        mock_client.start()
+        self.addCleanup(mock_client.stop)
+        self.pin(self.run, 3)
+
+    def respond(self, request):
+        self.urls.append(request.url)
+        if self.offline:
+            return httpx.Response(503, json={"message": "unavailable"})
+        if request.method == "POST":
+            body = json.loads(request.content)
+            self.assertEqual(body["name"], NAME)
+            self.assertEqual(body["labels"], ["production"])
+            self.releases.append({**body, "version": len(self.releases) + 1, "tags": []})
+            return httpx.Response(200, json=self.releases[-1])
+        if request.url.path == "/api/public/v2/prompts":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [],
+                    "meta": {
+                        "page": 1,
+                        "limit": 100,
+                        "totalItems": len(self.releases),
+                        "totalPages": 0,
+                    },
+                },
+            )
+        self.assertEqual(request.url.path, "/api/public/v2/prompts/" + NAME)
+        if "version" not in request.url.params:
+            self.assertEqual(request.url.params["label"], "production")
+        active = next(
+            (r["version"] for r in reversed(self.releases) if "production" in r["labels"]), 0
+        )
+        index = int(request.url.params.get("version", active))
+        if not 1 <= index <= len(self.releases):
+            return httpx.Response(404, json={"message": "Not found"})
+        return httpx.Response(200, json=self.releases[index - 1])
+
+    def pin(self, run, version):
+        text = f"공고 원문 기준으로 답변하세요. 버전 {version}"
+        prompt = {
+            "id": str(uuid4()),
+            "name": f"지원 대상 {version}",
+            "text": text,
+            "sha256": sha256(text.encode()).hexdigest(),
+            "version": version,
+        }
+        run.live_config["prompt"] = prompt
+        spec = make_spec(
+            read_release(),
+            run.dataset_id,
+            "live",
+            run.live_config,
+            run.candidate_capture_id,
+            run.reference_capture_id,
+        )
+        run.execution_spec = spec
+        run.execution_spec_sha256 = digest(spec)
+        run.save()
+        folder = self.root / str(run.id)
+
+        def edit(path, **values):
+            original = json.loads((folder / path).read_bytes())
+            (folder / path).write_text(json.dumps({**original, **values}))
+            return sha256((folder / path).read_bytes()).hexdigest()
+
+        edit(
+            "request.json",
+            execution_spec=spec,
+            execution_spec_sha256=digest(spec),
+            live_config=run.live_config,
+        )
+        generation = spec["generation"]
+        capture_hash = edit(
+            "capture/capture.json",
+            scope=spec["evaluation_scope"],
+            promptSha256=prompt["sha256"],
+            runnerSha256=generation["files"]["evaluation/support-program-evidence/evaluate.py"],
+            modelTimeoutSeconds=generation["settings"]["model_timeout_seconds"],
+            runTimeoutSeconds=generation["settings"]["run_timeout_seconds"],
+        )
+        comparison = json.loads((folder / "evaluation/comparison.json").read_bytes())
+        comparison["candidate_execution"]["capture_sha256"] = capture_hash
+        comparison_hash = edit("evaluation/comparison.json", **comparison)
+        manifest = json.loads((folder / "evaluation/manifest.json").read_bytes())
+        manifest["artifact_sha256"]["comparison.json"] = comparison_hash
+        edit(
+            "evaluation/manifest.json",
+            execution_spec_sha256=digest(spec),
+            scope=spec["evaluation_scope"],
+            evaluator_version=spec["evaluation"]["version"],
+            capture_sha256=capture_hash,
+            artifact_sha256=manifest["artifact_sha256"],
+        )
+
+    def apply_prompt(self, run, review_id, expected=0, **changes):
+        return self.client.post(
+            URL,
+            {
+                "environment": "development",
+                "expected_version": expected,
+                "run_id": str(run.pk),
+                "review_id": review_id,
+                "reason": "지원 대상 누락 보완",
+                "target_sha256": run.live_config["prompt"]["sha256"],
+                **changes,
+            },
+            format="json",
+        )
+
+    def restore(self, current, target):
+        return self.client.post(
+            URL,
+            {
+                "environment": "development",
+                "expected_version": current,
+                "reason": "기존 응답 복원",
+                "restore_version": target["version"],
+                "target_sha256": target["sha256"],
+            },
+            format="json",
+        )
+
+    def test_approved_versions_restore_and_default_are_new_immutable_releases(self):
+        default = self.client.get(URL).json()["release"]
+        self.assertEqual(default["version"], 0)
+        approval = self.review().json()["reviews"][0]["id"]
+        first = self.apply_prompt(self.run, approval)
+        self.assertEqual(first.status_code, 200, first.content)
+        live = first.json()["release"]
+        self.assertEqual(live["evaluation_version"], 3)
+        self.assertEqual(live["text"], self.run.live_config["prompt"]["text"])
+        self.assertEqual(self.client.get(URL).json()["release"], live)
+        self.assertEqual(self.apply_prompt(self.run, approval).status_code, 409)
+        second = self.completed_run()
+        self.pin(second, 7)
+        approval = self.review(url=f"/api/v1/ops/evaluations/{second.pk}").json()["reviews"][0][
+            "id"
+        ]
+        self.assertEqual(self.apply_prompt(second, approval, 1).status_code, 200)
+        self.assertEqual(self.client.get(URL + "?version=1").json()["release"], live)
+        restored = self.restore(2, live).json()["release"]
+        self.assertEqual(restored["version"], 3)
+        self.assertEqual(restored["previous_version"], 2)
+        self.assertEqual(restored["restored_version"], 1)
+        self.assertEqual(restored["text"], live["text"])
+        self.assertEqual(restored["actor"], self.user.get_username())
+        self.assertEqual(self.restore(2, default).status_code, 409)
+        reset = self.restore(3, default).json()["release"]
+        self.assertEqual(reset["text"], default["text"])
+        self.assertEqual(reset["version"], 4)
+        self.assertEqual(len(self.releases), 4)
+
+    def test_unapproved_revoked_altered_and_stale_changes_never_publish(self):
+        self.assertEqual(self.apply_prompt(self.run, 1).status_code, 409)
+        review_id = self.review().json()["reviews"][0]["id"]
+        for data, code in (
+            ({"text": "변경"}, 400),
+            ({"reason": " "}, 400),
+            ({"target_sha256": "0" * 64}, 409),
+            ({"environment": "production"}, 409),
+            ({"restore_version": 0}, 400),
+        ):
+            self.assertEqual(self.apply_prompt(self.run, review_id, **data).status_code, code)
+        self.assertEqual(self.apply_prompt(self.run, review_id + 1).status_code, 409)
+        self.assertEqual(self.review("CHANGES_REQUESTED").status_code, 200)
+        self.assertEqual(self.apply_prompt(self.run, review_id).status_code, 409)
+        self.assertFalse(self.releases)
+
+    def test_broken_store_is_not_an_unpublished_prompt(self):
+        self.offline = True
+        self.assertEqual(self.client.get(URL).status_code, 503)
+        self.assertEqual(len(self.urls), 1)
+        self.client.force_authenticate(user=None)
+        self.assertIn(self.client.get(URL).status_code, (401, 403))
+
+    @override_settings(LLMOPS_PROMPT_RELEASES_ENABLED=False)
+    def test_tracing_only_environment_does_not_read_or_change_prompts(self):
+        self.assertEqual(self.client.get(URL).json()["code"], "PROMPT_RELEASES_DISABLED")
+        self.assertEqual(self.apply_prompt(self.run, 1).status_code, 409)
+        self.assertFalse(self.urls)
+
+    def test_rollback_skips_unpublished_versions_and_rejects_missing_label(self):
+        default = self.client.get(URL).json()["release"]
+        approval = self.review().json()["reviews"][0]["id"]
+        first = self.apply_prompt(self.run, approval).json()["release"]
+        self.releases.append({**self.releases[0], "version": 2, "labels": ["latest"]})
+        self.assertEqual(self.restore(1, default).json()["release"]["version"], 3)
+        self.assertEqual(self.restore(3, {**first, "version": 2}).status_code, 409)
+        self.assertEqual(self.restore(3, first).json()["release"]["version"], 4)
+        for item in self.releases:
+            item["labels"] = []
+        self.assertEqual(self.client.get(URL).status_code, 503)

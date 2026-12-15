@@ -21,6 +21,7 @@ services:
       LANGFUSE_ENVIRONMENT: production
   ops-service:
     env:
+      LANGFUSE_ENVIRONMENT: production
       DJANGO_COOKIE_SECURE: "true"
       OPS_WEB_URL: https://govbiz.vercel.app
       DJANGO_CSRF_TRUSTED_ORIGINS: https://govbiz.vercel.app

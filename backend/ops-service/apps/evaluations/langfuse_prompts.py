@@ -32,7 +32,7 @@ class PromptNotFound(Exception):
 
 
 @contextmanager
-def _api():
+def prompt_api():
     base = settings.LANGFUSE_BASE_URL
     public, secret = settings.LANGFUSE_PUBLIC_KEY, settings.LANGFUSE_SECRET_KEY
     try:
@@ -150,7 +150,7 @@ def _entry(prompt, seen=None):
 
 def list_versions():
     """전체 버전 확인에 실패하면 일부 목록을 정상 결과로 반환하지 않는다."""
-    with _api() as api:
+    with prompt_api() as api:
         versions = set()
         for page in range(1, MAX_PAGES + 1):
             result = api.prompts.list(
@@ -196,7 +196,7 @@ def get_version(identifier):
 def create_version(*, id, name, text, sha256, created_at):
     record = _record(str(id), name, text, sha256, created_at)
     metadata = {key: record[key] for key in ("id", "name", "sha256", "created_at")}
-    with _api() as api:
+    with prompt_api() as api:
         prompt = api.prompts.create(
             request=CreateTextPromptRequest(
                 name=PROMPT_NAME, prompt=text, type="text", labels=[], config={"govbiz": metadata}

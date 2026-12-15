@@ -1,4 +1,4 @@
-"""평가에서만 사용할 프롬프트 버전을 생성하고 조회한다."""
+"""평가용 프롬프트를 등록하고 릴리스의 기본 지시문과 버전을 조회한다."""
 
 from hashlib import sha256
 from unicodedata import category
@@ -36,25 +36,30 @@ def _valid_text(value, limit):
     )
 
 
+def default_prompt():
+    """평가와 운영 기본값 복원에 같은 릴리스의 본문을 사용한다."""
+    release = read_release()
+    prompt = release["default_prompt"]
+    if not isinstance(prompt, dict) or set(prompt) != {"text", "sha256"}:
+        raise ValueError
+    text, fingerprint = prompt["text"], prompt["sha256"]
+    if (
+        not isinstance(text, str)
+        or not text.strip()
+        or not isinstance(fingerprint, str)
+        or sha256(text.encode("utf-8")).hexdigest() != fingerprint
+        or release["generation"]["prompt_sha256"] != fingerprint
+    ):
+        raise ValueError
+    return prompt
+
+
 @never_cache
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def api_default_prompt(request):
-    """Show only the prompt pinned in the approved evaluation release."""
     try:
-        release = read_release()
-        prompt = release["default_prompt"]
-        if not isinstance(prompt, dict) or set(prompt) != {"text", "sha256"}:
-            raise ValueError
-        text, fingerprint = prompt["text"], prompt["sha256"]
-        if (
-            not isinstance(text, str)
-            or not text.strip()
-            or not isinstance(fingerprint, str)
-            or sha256(text.encode("utf-8")).hexdigest() != fingerprint
-            or release["generation"]["prompt_sha256"] != fingerprint
-        ):
-            raise ValueError
+        prompt = default_prompt()
     except (KeyError, TypeError, ValueError, OSError):
         return Response(
             {"code": "DEFAULT_PROMPT_UNAVAILABLE", "detail": "기본 프롬프트를 확인할 수 없습니다."},

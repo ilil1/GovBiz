@@ -102,6 +102,14 @@ class EksGitOpsTests(unittest.TestCase):
         rows = copy.deepcopy([r for r in self.rows if r["kind"] == "Deployment"])
         bounds = gitops.replica_bounds(settings) if settings is not None else {}
         for row in rows:
+            # Adoption preserves the existing cluster's free evaluation profile.
+            if row["metadata"]["name"] == "ops-service":
+                for container in row["spec"]["template"]["spec"]["containers"]:
+                    for item in container["env"]:
+                        if item["name"] in ("LLMOPS_LIVE_ENABLED", "LLMOPS_SCHEDULES_ENABLED"):
+                            item["value"] = "false"
+                        if item["name"] == "LLMOPS_LIVE_FORCE_DISABLED":
+                            item["value"] = "true"
             if settings is not None:
                 row["spec"]["template"]["spec"]["nodeSelector"] = gitops.node_selector(
                     settings, row["metadata"]["name"]
@@ -193,8 +201,16 @@ class EksGitOpsTests(unittest.TestCase):
         path.write_text("invalid dirty configuration")
         self.assertEqual(gitops.bundle(self.root, self.record, TAG), self.files)
 
+    def test_active_paid_runtime_is_not_silently_adopted(self):
+        runtime = self.runtime()
+        ops = next(r for r in runtime["items"] if r["metadata"]["name"] == "ops-service")
+        for container in ops["spec"]["template"]["spec"]["containers"]:
+            next(i for i in container["env"] if i["name"] == "LLMOPS_LIVE_ENABLED")["value"] = "true"
+        with self.assertRaisesRegex(ValueError, "free evaluation profile"):
+            gitops.application(runtime)
+
     def test_eks_trace_environment_is_production_without_changing_local_defaults(self):
-        for name in ("core-service", "ai-service"):
+        for name in ("core-service", "ai-service", "ops-service"):
             row = next(r for r in self.rows if r["kind"] == "Deployment" and r["metadata"]["name"] == name)
             self.assertEqual(row["metadata"]["annotations"]["govbiz.io/langfuse-environment"], "production")
             self.assertEqual(
@@ -209,7 +225,7 @@ class EksGitOpsTests(unittest.TestCase):
         for missing in (False, True):
             runtime = self.runtime()
             for row in runtime["items"]:
-                if row["metadata"]["name"] not in ("core-service", "ai-service"):
+                if row["metadata"]["name"] not in ("core-service", "ai-service", "ops-service"):
                     continue
                 environment = row["spec"]["template"]["spec"]["containers"][0]["env"]
                 environment[:] = [item for item in environment if item["name"] != "LANGFUSE_ENVIRONMENT"]
@@ -219,6 +235,8 @@ class EksGitOpsTests(unittest.TestCase):
                     {"name": "PRIVATE_RUNTIME_MARKER", "value": "preserved"},
                     {"name": "PRIVATE_TOKEN", "valueFrom": {"secretKeyRef": {"name": "runtime", "key": "token"}}},
                 ])
+                if row["metadata"]["name"] == "ops-service":
+                    row["spec"]["template"]["spec"]["containers"][1]["env"] = copy.deepcopy(environment)
             before = copy.deepcopy(runtime)
             app = gitops.application(runtime)[1]
             gitops.check_application(app)
@@ -251,7 +269,7 @@ class EksGitOpsTests(unittest.TestCase):
                             # The existing adoption path appends the document-jobs flag.
                             expected = [item for item in expected if item["name"] != gitops.DOCUMENT_JOBS_FLAG]
                             expected.append({"name": gitops.DOCUMENT_JOBS_FLAG, "value": "true"})
-                        if name in ("core-service", "ai-service"):
+                        if name in ("core-service", "ai-service", "ops-service"):
                             if missing:
                                 expected.append({"name": "LANGFUSE_ENVIRONMENT", "value": "production"})
                             else:
@@ -549,7 +567,7 @@ class EksGitOpsTests(unittest.TestCase):
             [{"name": "LANGFUSE_ENVIRONMENT", "value": "development"}] * 2,
             [{"name": "LANGFUSE_ENVIRONMENT", "value": None}],
         ]
-        for name in ("core-service", "ai-service"):
+        for name in ("core-service", "ai-service", "ops-service"):
             for entries in invalid:
                 app, _, _ = self.success()
                 entry, operations, environment = self.ops_environment(app, name, 0)
@@ -560,8 +578,8 @@ class EksGitOpsTests(unittest.TestCase):
                 ):
                     gitops.check_application(app)
 
-    def test_sync_requires_the_public_trace_environment_on_both_services(self):
-        for name in ("core-service", "ai-service"):
+    def test_sync_requires_the_public_langfuse_environment_on_all_services(self):
+        for name in ("core-service", "ai-service", "ops-service"):
             app, record, deployments = self.success()
             environment = deployments[name]["spec"]["template"]["spec"]["containers"][0]["env"]
             next(item for item in environment if item["name"] == "LANGFUSE_ENVIRONMENT")["value"] = "development"
@@ -784,10 +802,12 @@ class EksGitOpsTests(unittest.TestCase):
             lambda a, d: d["ops-service"]["spec"]["template"]["spec"]["containers"][1].update(
                 image="wrong"
             ),
-            lambda a, d: d["ops-artifacts"]["spec"]["template"]["spec"]["initContainers"][0].update(
+            lambda a, d: d["ops-artifacts"]["spec"]["template"]["spec"]["containers"][0].update(
                 image="wrong"
             ),
-            lambda a, d: d["ops-artifacts"]["spec"]["template"]["spec"].pop("initContainers"),
+            lambda a, d: d["ops-artifacts"]["spec"]["template"]["spec"].update(
+                initContainers=[{"image": "obsolete"}]
+            ),
         ):
             app, record, deployments = self.success()
             mutate(app, deployments)

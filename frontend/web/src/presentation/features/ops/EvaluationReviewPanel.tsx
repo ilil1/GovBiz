@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { clearEvaluationBaseline, getEvaluationReview, OpsApiError, promoteEvaluationBaseline, saveEvaluationCaseReview, saveEvaluationReview } from '../../../data/ops/opsApi'
-import type { CaseReviewDecision, EvaluationReview } from '../../../data/ops/opsApi'
+import type { CaseReviewDecision, EvaluationReview, EvaluationRun } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { QualityResultPanel } from './QualityReviewPanel'
 import { EvaluationReviewProgress } from './EvaluationReviewProgress'
 import { MonitoringHelp } from './MonitoringHelp'
+import { ProductionPromptPanel } from './ProductionPromptPanel'
 
 type ReviewPanel = 'answers' | 'overall'
 
@@ -33,7 +34,8 @@ function initialSelection(data: EvaluationReview): { panel: ReviewPanel; caseId?
   return pending ? { panel: 'answers', caseId: pending.id } : { panel: 'answers' }
 }
 
-export function EvaluationReviewPanel({ runId, onExpired, onChanged }: { runId: string; onExpired: () => void; onChanged: () => void }) {
+export function EvaluationReviewPanel({ runId, owner, prompt, onExpired, onChanged }: {
+  owner?: string; prompt?: NonNullable<EvaluationRun['live_config']>['prompt']; runId: string; onExpired: () => void; onChanged: () => void }) {
   const [data, setData] = useState<EvaluationReview | null>(null)
   const [loading, setLoading] = useState(true)
   const [comment, setComment] = useState('')
@@ -300,6 +302,10 @@ export function EvaluationReviewPanel({ runId, onExpired, onChanged }: { runId: 
           </> : overallForm : <p className="text-sm">검토할 자료를 확인할 수 없어요.</p>}
           {!!data.reviews.length && <details><summary className="cursor-pointer text-sm font-semibold">검토 이력 · {data.reviews.length}건</summary><ol className="mt-3 grid gap-3">{data.reviews.map((review) => <li key={review.id} className="rounded-xl bg-white p-3 text-sm"><p className="font-semibold">{review.decision === 'APPROVED' ? '검토 승인' : '수정 필요'} · {review.reviewed_by} · {new Date(review.created_at).toLocaleString('ko-KR')}</p><p className="mt-2 whitespace-pre-wrap">{review.comment}</p></li>)}</ol></details>}
         </section>
+        {activePanel === 'overall' && owner && prompt?.version && data.can_promote && data.approval_current &&
+          latest?.decision === 'APPROVED' && !locked && !hasUnsaved && !previousServerPolicy &&
+          <ProductionPromptPanel key={latest.id} owner={owner} onExpired={onExpired}
+            candidate={{ runId, reviewId: latest.id, name: prompt.name, version: prompt.version, sha256: prompt.sha256, text: prompt.text }} />}
         <section aria-label="다음 평가의 비교 기준" className="grid gap-3 rounded-xl border border-line p-4">
           <MonitoringHelp label="비교 기준" title={<h4 className="text-base font-bold">다음 평가의 비교 기준</h4>}><p>이 결과를 같은 자료로 진행하는 다음 평가의 비교 기준으로 사용해요. 이미 접수한 평가는 바뀌지 않아요. 이 실행에 새 검토를 저장하면 기준 지정이 해제됩니다.</p></MonitoringHelp>
           {data.is_baseline ? <>

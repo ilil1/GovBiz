@@ -45,6 +45,17 @@ supervisor가 직접 신청서·작업을 생성하지 않습니다. 제출 서�
 검색과 생성 사이의 Core 검증 경계를 유지하므로 Qdrant를 생성 Agent가 다시 조회하지 않습니다.
 Qdrant 클라이언트·OpenAI 임베딩의 원시 응답 검증, 컬렉션 이름과 현재 버전 필터는 그대로이며 데이터 재색인이 필요 없습니다.
 
+상세 공고 답변에 [T4에서 승인한 운영 프롬프트](../ops-service/README.md)를 적용할 수 있습니다.
+기본값인 `LLMOPS_PROMPT_RELEASES_ENABLED=false`에서는 Langfuse 추적 여부와 관계없이 코드의 기본 지시문을 사용합니다.
+활성화하려면 AI와 Ops에 같은 Langfuse 프로젝트와 `LANGFUSE_ENVIRONMENT`를 지정하고 양쪽 플래그를 `true`로 설정합니다.
+AI에는 `LANGFUSE_ENABLED=true`가 필요합니다.
+
+활성화한 경우 `POST /internal/v1/support-program-evidence/answers`에서 입력 검사를 마친 뒤 Langfuse의
+`govbiz-evidence-serving-{환경}`에서 `production` 라벨의 본문을 읽고 SHA-256을 확인합니다.
+운영 이력이 비어 있으면 기본 지시문을 사용합니다. 그 외에 라벨 누락, 본문 불일치, 조회 실패 또는 2초 초과가 발생하면
+답변 생성 모델을 호출하기 전에 HTTP 503과 `EVIDENCE_PROMPT_UNAVAILABLE`을 반환합니다.
+요청마다 지시문을 한 번 선택하므로 적용과 복원은 이후 요청부터 반영됩니다. 공고 검색·추천, 모델 설정과 Prefect 평가 명세는 유지됩니다.
+
 기존 `langchain-core`·`langchain-openai` 의존성을 사용합니다. 요청별 strict JSON Schema를 지정하고,
 완료 상태와 최종 응답 JSON을 Pydantic strict 모드로 검증합니다. Responses의 명시적인 `final_answer` 텍스트만 검증하며
 중간 `commentary`를 JSON에 합치지 않습니다. phase가 없는 기존 응답은 전체 텍스트를 검증하고, 최종 응답이 없는

@@ -11,6 +11,7 @@ import { readPendingEvaluation, storePendingEvaluation, clearPendingEvaluation }
 import type { EvaluationPage, EvaluationRun, EvaluationCatalog, OpsSession, EvaluationSubmission } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { EvaluationReviewPanel } from './EvaluationReviewPanel'
+import { ProductionPromptPanel } from './ProductionPromptPanel'
 import { EvaluationDatasetPicker } from './EvaluationDatasetPicker'
 import { PromptVersionPicker } from './PromptVersionPicker'
 import { BudgetOverview, RunBudgetPanel } from './BudgetPanel'
@@ -190,10 +191,10 @@ function OpsWorkspace({ session, onExpired, onReviewChanged, onPolicyChanged }: 
         <Route path="/ops/usage" element={<MonitoringRoute onExpired={onExpired} />} />
         <Route path="/ops/usage/:section" element={<MonitoringRoute onExpired={onExpired} />} />
         <Route path="/ops" element={<Navigate replace to={dashboardPath} />} />
-        <Route path="/ops/evaluations" element={<EvaluationList onExpired={onExpired} />} />
+        <Route path="/ops/evaluations" element={<EvaluationList owner={session.user!.id} onExpired={onExpired} />} />
         <Route path="/ops/datasets" element={<DatasetManagementPage owner={session.user!.id} onExpired={onExpired} />} />
         <Route path="/ops/evaluations/new" element={<EvaluationCatalogContent key="new" title="새 평가" onExpired={onExpired}>{(datasets) => <EvaluationCreate owner={session.user!.id} datasets={datasets} liveEnabled={session.live_enabled} incrementalTokens={session.incremental_tokens} onExpired={onExpired} draft={draft} onDraftChange={setDraft} />}</EvaluationCatalogContent>} />
-        <Route path="/ops/evaluations/:runId" element={<EvaluationDetail key={location.pathname} onExpired={onExpired} onReviewChanged={onReviewChanged} />} />
+        <Route path="/ops/evaluations/:runId" element={<EvaluationDetail owner={session.user!.id} key={location.pathname} onExpired={onExpired} onReviewChanged={onReviewChanged} />} />
         <Route path="/ops/evaluations/:runId/report" element={<EvaluationReport key={location.pathname} onExpired={onExpired} />} />
         <Route path="/ops/budget" element={<><WorkspacePageHeader title="예산 관리" /><div className={styles.content}><BudgetOverview onExpired={onExpired} refreshKey={0} operatorId={session.user!.id} /></div></>} />
         <Route path="/ops/schedules" element={<EvaluationSchedulesPage owner={session.user!.id} onExpired={onExpired} onPolicyChanged={onPolicyChanged} />} />
@@ -264,7 +265,8 @@ function EvaluationSchedulesPage({ owner, onExpired, onPolicyChanged }: { owner:
   </div></>
 }
 
-function EvaluationList({ onExpired }: { onExpired: () => void }) {
+function EvaluationList({ owner, onExpired }: { owner: string; onExpired: () => void }) {
+  const [showPrompt, setShowPrompt] = useState(false)
   const [search, setSearch] = useSearchParams()
   const pageValue = Number(search.get('page') ?? 1)
   const page = Number.isInteger(pageValue) && pageValue > 0 ? pageValue : 1
@@ -294,8 +296,9 @@ function EvaluationList({ onExpired }: { onExpired: () => void }) {
     return () => { controller.abort(); clearTimeout(timer) }
   }, [page, refresh])
   return <>
-    <WorkspacePageHeader title="평가 이력" actions={<><button className={styles.secondaryButton} onClick={() => setRefresh((value) => value + 1)}>목록 새로고침</button><Link className={styles.primaryButton} to={`${listPath}/new`}>새 평가 만들기</Link></>} />
+    <WorkspacePageHeader title="평가 이력" actions={<><button className={styles.secondaryButton} aria-expanded={showPrompt} onClick={() => setShowPrompt(!showPrompt)}>운영 프롬프트</button><button className={styles.secondaryButton} onClick={() => setRefresh((value) => value + 1)}>목록 새로고침</button><Link className={styles.primaryButton} to={`${listPath}/new`}>새 평가 만들기</Link></>} />
     <div className={styles.content}>
+      {showPrompt && <ProductionPromptPanel owner={owner} onExpired={onExpired} />}
       <section id="evaluation-history" className={`${styles.card} scroll-mt-28`} aria-label="평가 실행 이력">
         <div className="w-fit max-w-full"><MonitoringHelp label="평가 이력" title={<h2 className={styles.cardTitle}>평가 이력{data ? ` · ${data.count}건` : ''}</h2>}><p>자료를 선택하면 자세한 결과를 볼 수 있어요. 실행 완료가 품질 합격을 뜻하지는 않아요.</p></MonitoringHelp></div>
         {error && <p role="alert" className="text-sm text-red-700">{error} 기존 결과가 있으면 마지막으로 받은 상태를 유지합니다.</p>}
@@ -648,7 +651,7 @@ function EvaluationDetailSection({ title, label, children }: { title: string; la
   </details>
 }
 
-function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => void; onReviewChanged: () => void }) {
+function EvaluationDetail({ owner, onExpired, onReviewChanged }: { owner: string; onExpired: () => void; onReviewChanged: () => void }) {
   const { runId = '' } = useParams()
   const cancelInFlight = useRef(false)
   const readVersion = useRef(0)
@@ -736,12 +739,6 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
               </>}
               {error && <button className={secondaryAction} onClick={() => setRefresh((value) => value + 1)}>상태 다시 확인</button>}
             </div>
-            {run.error_message && <details className="group rounded-xl border border-line text-sm">
-              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary [&::-webkit-details-marker]:hidden"><span>문제 자세히 보기</span><span aria-hidden="true" className="shrink-0 text-xs text-brand-primary"><span className="group-open:hidden">펼치기 +</span><span className="hidden group-open:inline">접기 −</span></span></summary>
-              <div className="grid gap-3 border-t border-line p-4 leading-6">
-                {run.error_message && <details><summary className="cursor-pointer font-semibold">관리자용 원본 메시지</summary><p className="mt-2 whitespace-pre-wrap break-words text-ink-muted">{run.error_message}</p></details>}
-              </div>
-            </details>}
           </> : <>
           {(!['COMPLETED', 'QUEUED'].includes(run.status) || run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE') && <p role={run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' || ['RESULT_ERROR', 'FAILED', 'CRASHED'].includes(run.status) ? 'alert' : undefined} className="text-sm leading-6">{run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' ? '상태를 다시 확인해 주세요. 평가가 끝났는지는 아직 알 수 없어요.' : run.status === 'CANCELLED' ? '취소된 평가의 결과는 확인할 수 없습니다.' : run.status === 'CANCELLING' ? '취소가 끝날 때까지 기다려 주세요.' : run.status === 'RESULT_ERROR' ? evaluationProblem(run.error_code) : ['FAILED', 'CRASHED'].includes(run.status) ? (run.can_retry ? '평가 요청이 접수됐는지 다시 확인해 주세요.' : run.error_code ? evaluationProblem(run.error_code) : '오류 내용을 확인한 뒤 새 평가를 진행해 주세요.') : '완료되면 결과를 확인할 수 있어요.'}</p>}
           {run.status === 'COMPLETED' && (run.execution_mode === 'replay' || run.recovery_kind === 'reassessment' || run.execution_mode === 'recovery' || run.execution_mode === 'judge' || run.evaluation_scope !== 'fixed-answer-context-only') && <p className="text-sm leading-6 text-ink-muted">{run.execution_mode === 'judge' ? '기존 답변을 다시 사용해 AI 판정을 완료했어요. 새 답변은 만들지 않았어요.' : run.execution_mode === 'replay' ? '저장된 답변을 확인한 결과예요. 현재 모델의 성능을 새로 측정한 것은 아니에요.' : run.recovery_kind === 'reassessment' ? '저장된 답변을 다시 평가했어요. AI를 추가로 호출하지 않았어요.' : run.execution_mode === 'recovery' ? '기존 답변으로 결과를 다시 정리했어요. AI를 추가로 호출하지 않았어요.' : null}{run.evaluation_scope !== 'fixed-answer-context-only' && ' 평가 범위를 확인할 수 없어요.'}</p>}
@@ -751,7 +748,11 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
             {!run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE' && !run.can_retry && ['FAILED', 'CRASHED'].includes(run.status) && <Link className={primaryAction} to={`${listPath}/new`}>새 평가 만들기</Link>}
             {(run.status_stale || run.error_code === 'PREFECT_STATUS_UNAVAILABLE' || run.status === 'RESULT_ERROR' || !!error || !!cancelError || (!terminal && !run.prefect_flow_run_id && run.status !== 'CANCELLING' && !run.can_retry)) && <button className={secondaryAction} onClick={() => setRefresh((value) => value + 1)}>상태 다시 확인</button>}
           </div>
-          {run.error_message && !(run.status === 'CANCELLED' && run.error_code === 'EVALUATION_CANCELLED') && <details className="text-sm"><summary className="cursor-pointer font-semibold">문제 원인과 해결 방법</summary><p className="mt-2 leading-6">{evaluationProblem(run.error_code)}</p><details className="mt-3 text-ink-muted"><summary className="cursor-pointer">관리자용 원본 메시지</summary><p className="mt-2 whitespace-pre-wrap break-words">{run.error_message}</p></details></details>}
+          {run.error_message && !(run.status === 'CANCELLED' && run.error_code === 'EVALUATION_CANCELLED') &&
+            <details className="text-sm">
+              <summary className="cursor-pointer font-semibold">문제 원인과 해결 방법</summary>
+              <p className="mt-2 leading-6">{evaluationProblem(run.error_code)}</p>
+            </details>}
           </>}
           {run.can_cancel && <section aria-label="평가 취소하기" className="grid justify-items-start gap-3 rounded-xl border border-line p-4 text-sm">
               <p className="leading-6 text-ink-muted">앞으로의 AI 호출을 중단해요. 이미 시작된 호출에는 비용이 생길 수 있고, 확인되지 않은 사용량은 예산에 남아요.</p>
@@ -828,7 +829,7 @@ function EvaluationDetail({ onExpired, onReviewChanged }: { onExpired: () => voi
             { label: '질문 관련성', value: run.summary.semanticAnswerRelevancy == null ? '미측정' : `${Number((run.summary.semanticAnswerRelevancy * 100).toFixed(2))}%`, help: 'AI 평가자가 답변의 각 내용이 질문과 관련이 있는지 판단한 점수예요. 관련성이 높아도 필요한 내용을 빠짐없이 답했거나 사실에 맞는다는 보장은 없어요.' },
           ].map(({ label, value, help }) => <div className="min-w-0 rounded-xl bg-[#f3f7f5] p-4" key={label}><MonitoringHelp label={label} title={<p className="text-sm text-ink-muted">{label}</p>}><div>{help}</div></MonitoringHelp><strong className="mt-1 block text-2xl">{value}</strong></div>)}</div>
         </section>}
-        {run.status === 'COMPLETED' && run.evaluation_scope === 'fixed-answer-context-only' && <EvaluationReviewPanel runId={run.id} onExpired={onExpired} onChanged={onReviewChanged} />}
+        {run.status === 'COMPLETED' && run.evaluation_scope === 'fixed-answer-context-only' && <EvaluationReviewPanel runId={run.id} owner={owner} prompt={run.execution_mode === 'live' ? run.live_config?.prompt : undefined} onExpired={onExpired} onChanged={onReviewChanged} />}
         <EvaluationDetailSection title="AI 사용량 보기"><RunBudgetPanel runId={run.id} onExpired={onExpired} refreshKey={refresh} /></EvaluationDetailSection>
 
         {run.status === 'COMPLETED' && run.comparison && run.comparison.schema_version === 2 && <EvaluationDetailSection title="이전 결과와 비교하기"><ComparisonResult comparison={run.comparison} /></EvaluationDetailSection>}

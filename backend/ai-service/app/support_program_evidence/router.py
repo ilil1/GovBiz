@@ -88,6 +88,9 @@ async def answer_with_evidence(
     inspect_text(payload.question, "input")
     inspect_text(payload.chunks, "document")
     try:
+        prompts = getattr(request.app.state.container, "evidence_prompts", None)
+        if prompts is not None:
+            service = await prompts.resolve(service)
         result = await service.answer(payload, **remote_parent(request.headers.get("traceparent")))
         inspect_text(result.answer, "output")
         return result

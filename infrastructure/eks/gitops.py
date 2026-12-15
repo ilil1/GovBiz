@@ -48,6 +48,11 @@ SOURCE_PATHS = (
     "infrastructure/eks/gitops-values.yaml",
 )
 DOCUMENT_JOBS_FLAG = "APPLICATION_DOCUMENT_JOBS_ENABLED"
+LANGFUSE_CONTAINERS = {
+    "core-service": ("core-service",),
+    "ai-service": ("ai-service",),
+    "ops-service": ("ops-service", "ops-sync"),
+}
 OPS_TRACES_RUNTIME_ERROR = (
     "Ops trace runtime configuration is missing or invalid; prepare LANGFUSE_BASE_URL "
     "and ops-langfuse key references in the API, sync and both release hook environment patches"
@@ -417,9 +422,7 @@ def bundle(root, record, tag, helm="helm"):
         runner = record["images"]["evaluation-runner"]
         evaluation["evaluation-runner"]["image"] = runner
         evaluation["evaluation-runner"]["runner"]["langfuseUrl"] = LANGFUSE_ORIGIN
-        evaluation["ops-artifacts"].update(
-            image=record["images"]["ops-service"], evidenceImage=runner
-        )
+        evaluation["ops-artifacts"]["image"] = record["images"]["ops-service"]
         rendered = render_bundle(
             evaluation, "govbiz-evaluation", helm, chart=gitops / "charts/govbiz-evaluation"
         )
@@ -433,7 +436,7 @@ def bundle(root, record, tag, helm="helm"):
                     row["spec"]["template"].setdefault("metadata", {}).setdefault(
                         "annotations", {}
                     )["govbiz.io/source-sha"] = sha
-                    if row["kind"] == "Deployment" and name in ("core-service", "ai-service"):
+                    if row["kind"] == "Deployment" and name in LANGFUSE_CONTAINERS:
                         row["metadata"].setdefault("annotations", {})[
                             "govbiz.io/langfuse-environment"
                         ] = settings["services"][name]["env"]["LANGFUSE_ENVIRONMENT"]
@@ -516,12 +519,13 @@ def bundle(root, record, tag, helm="helm"):
                     "targets": [{
                         "select": {"kind": "Deployment", "name": name, "namespace": "govbiz-msa"},
                         "fieldPaths": [
-                            f"spec.template.spec.containers.[name={name}].env.[name=LANGFUSE_ENVIRONMENT].value"
+                            f"spec.template.spec.containers.[name={container}].env.[name=LANGFUSE_ENVIRONMENT].value"
+                            for container in LANGFUSE_CONTAINERS[name]
                         ],
                         "options": {"create": True},
                     }],
                 }
-                for name in ("core-service", "ai-service")
+                for name in LANGFUSE_CONTAINERS
             ],
         }
     ).encode()
@@ -708,8 +712,8 @@ def check_application(app, settings=None):
                 document_jobs.extend(item for item in op["value"] if item.get("name") == DOCUMENT_JOBS_FLAG)
             if patch.get("target") in [
                 {"kind": "Deployment", "name": name, "namespace": "govbiz-msa"}
-                for name in ("core-service", "ai-service")
-            ] and op["path"] == "/spec/template/spec/containers/0/env":
+                for name in LANGFUSE_CONTAINERS
+            ] and op["path"].endswith("/env"):
                 environments = [item for item in op["value"] if item.get("name") == "LANGFUSE_ENVIRONMENT"]
                 release.require(
                     len(environments) <= 1
@@ -893,20 +897,18 @@ def synced(app, record, deployments, settings=None):
             if item.get("name") == DOCUMENT_JOBS_FLAG
         ] != [{"name": DOCUMENT_JOBS_FLAG, "value": "true"}]:
             return False
-        if name in ("core-service", "ai-service") and [
-            item for item in pod["spec"]["containers"][0].get("env", [])
-            if item.get("name") == "LANGFUSE_ENVIRONMENT"
-        ] != [{"name": "LANGFUSE_ENVIRONMENT", "value": settings["services"][name]["env"]["LANGFUSE_ENVIRONMENT"]}]:
-            return False
+        if name in LANGFUSE_CONTAINERS:
+            expected = settings["services"][name]["env"]["LANGFUSE_ENVIRONMENT"]
+            for container in pod["spec"]["containers"]:
+                if container["name"] in LANGFUSE_CONTAINERS[name] and [
+                    item for item in container.get("env", []) if item.get("name") == "LANGFUSE_ENVIRONMENT"
+                ] != [{"name": "LANGFUSE_ENVIRONMENT", "value": expected}]:
+                    return False
         if any(images.get(c) != record["images"][image] for c, image in mapping.items()):
             return False
-        if name == "ops-artifacts":
-            initializers = pod["spec"].get("initContainers", [])
-            if (
-                len(initializers) != 1
-                or initializers[0]["image"] != record["images"]["evaluation-runner"]
-            ):
-                return False
+        if name == "ops-artifacts" and pod["spec"].get("initContainers"):
+            # Archived answers ship in the verified Ops image.
+            return False
     return True
 
 

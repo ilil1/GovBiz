@@ -6,5 +6,6 @@ env:
   LANGFUSE_ENABLED: "true"
   LANGFUSE_BASE_URL: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
   LANGFUSE_ENVIRONMENT: development
+  LLMOPS_PROMPT_RELEASES_ENABLED: "false"
 secretName: ai-runtime
 secretKeys: [OPENAI_API_KEY, DOCUMENT_INTERNAL_TOKEN, ASSISTANT_TOOLS_TOKEN, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY]

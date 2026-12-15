@@ -101,6 +101,7 @@ LLMOPS_INCREMENTAL_BUDGET_ENABLED = env.bool("LLMOPS_INCREMENTAL_BUDGET_ENABLED"
 LLMOPS_LOCAL_SEED_ENABLED = env.bool("LLMOPS_LOCAL_SEED_ENABLED", default=False)
 LLMOPS_RAG_LIVE_ENABLED = env.bool("LLMOPS_RAG_LIVE_ENABLED", default=False)
 LLMOPS_SCHEDULES_ENABLED = env.bool("LLMOPS_SCHEDULES_ENABLED", default=False)
+LLMOPS_PROMPT_RELEASES_ENABLED = env.bool("LLMOPS_PROMPT_RELEASES_ENABLED", default=False)
 # 운영 본문 표본은 별도 동의한 배포에서만 수집한다. 평가 실행기 토큰과 분리한다.
 LLMOPS_PRODUCTION_SAMPLES_ENABLED = env.bool("LLMOPS_PRODUCTION_SAMPLES_ENABLED", default=False)
 LLMOPS_PRODUCTION_SAMPLE_TOKEN = env("LLMOPS_PRODUCTION_SAMPLE_TOKEN", default="")
@@ -127,7 +128,8 @@ LANGFUSE_PROJECT_URL = env(
     "LANGFUSE_PROJECT_URL",
     default="http://localhost:13000/project/govbiz-evidence-development",
 ).rstrip("/")
-# 브라우저에 전달하지 않는 프로젝트 API 연결. 누락 시 실행 추적 조회만 503으로 거절한다.
+# 실행 추적과 프롬프트 관리에 쓰는 프로젝트 연결 정보는 서버에만 둔다.
+LANGFUSE_ENVIRONMENT = env("LANGFUSE_ENVIRONMENT", default="development")
 LANGFUSE_BASE_URL = env("LANGFUSE_BASE_URL", default="").rstrip("/")
 LANGFUSE_PUBLIC_KEY = env("LANGFUSE_PUBLIC_KEY", default="")
 LANGFUSE_SECRET_KEY = env("LANGFUSE_SECRET_KEY", default="")

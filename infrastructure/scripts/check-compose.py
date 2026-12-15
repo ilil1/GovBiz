@@ -213,6 +213,17 @@ def validate(model, project):
     )
     evidence_mount = django_mounts.get("/evaluation-data", {})
     for name in ("ops-service", "ops-bootstrap"):
+        contracts = next(
+            (v for v in services[name]["volumes"] if v["target"] == "/app/govbiz_evaluation_contracts"),
+            {},
+        )
+        require(
+            contracts.get("type") == "bind"
+            and contracts.get("read_only") is True
+            and Path(contracts["source"]).resolve()
+            == (ROOT / "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts").resolve(),
+            f"{name} must load the read-only evaluation contracts from the same checkout as Django.",
+        )
         results_mount = next(v for v in services[name]["volumes"] if v["target"] == "/results")
         require(
             services[name]["environment"]["LLMOPS_RESULTS_DIR"] == "/results"

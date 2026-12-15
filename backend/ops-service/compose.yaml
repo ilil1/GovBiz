@@ -24,6 +24,8 @@ services:
       - ./config:/app/config:ro
       - ./apps:/app/apps:ro
       - ./manage.py:/app/manage.py:ro
+      # runserver가 읽는 Django 코드와 평가 계약을 같은 체크아웃에서 가져온다.
+      - ../../packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts:/app/govbiz_evaluation_contracts:ro
       - ../../evaluation/answer-history:/evaluation-data:ro
     depends_on:
       ops-mysql:
