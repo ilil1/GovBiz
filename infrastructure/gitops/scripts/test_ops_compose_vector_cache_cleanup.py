@@ -1,9 +1,11 @@
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 import ops_compose_maintenance_restore as restore
@@ -13,6 +15,8 @@ import ops_compose_vector_cache_cleanup as cleanup
 @unittest.skipUnless(os.name == "posix", "Secure dirfd operations require POSIX")
 class VectorCachePreviewTests(unittest.TestCase):
     def setUp(self):
+        contracts = Path(__file__).resolve().parents[3] / "packages/govbiz-evaluation-contracts/src"
+        self.enterContext(patch.object(sys, "path", [str(contracts), *sys.path]))
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

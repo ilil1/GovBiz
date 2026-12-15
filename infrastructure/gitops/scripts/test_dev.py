@@ -409,7 +409,7 @@ class DevTests(unittest.TestCase):
         root = dev.REPOSITORY_ROOT
         rules = (root / "infrastructure/llmops/Dockerfile.runner.dockerignore").read_text()
         for name in ("faithfulness.py", "answer_relevancy.py"):
-            source = root / "llm-evaluation-pipelines/engine/integrations" / name
+            source = root / "llm-evaluation-pipelines/engine/evaluators" / name
             with self.subTest(judge=name):
                 self.assertTrue(source.is_file(), name)
                 self.assertTrue(dev.included(source.relative_to(root).as_posix(), rules))

@@ -397,7 +397,9 @@ def restore_mounts(state, readonly=False):
         )
         for part in (
             "--mount",
-            f"type=volume,src={state[name]},dst={destination}" + (",readonly" if readonly else ""),
+            # The image includes /evaluation-data. Only the archive may populate a restore volume.
+            f"type=volume,src={state[name]},dst={destination},volume-nocopy"
+            + (",readonly" if readonly else ""),
         )
     ]
 

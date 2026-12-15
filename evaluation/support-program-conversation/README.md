@@ -122,7 +122,8 @@ uv run --locked --extra dev python -m pytest ../../evaluation/support-program-co
 
 `replay.py`는 출력을 `FastAPI 라우터 → SupportProgramConversationService → SupportProgramConversationAgent →
 LangChain·OpenAI SDK` 경로로 보낸다. 모델의 HTTP 응답만 출력 문자열로 바꾸므로 strict JSON 파싱, 출력 모델 검증,
-인용·병합·READY 검증을 운영과 똑같이 통과해야 한다. 거부된 출력은 503으로 기록하고 실패로 센다. 출력이 없거나
+인용·병합·READY 검증을 운영과 똑같이 통과해야 한다. 모델 호출 전 차단된 입력은 422로, 거부된 출력은 503으로 기록한다.
+둘 다 실패로 집계하며 차단된 요청에 준비한 응답은 다음 문항에 사용하지 않는다. 출력이 없거나
 줄이 잘못되었거나 같은 id가 두 번 나오면 그 문항은 출력 없음으로 채점한다.
 
 수락된 출력은 실제 Service 병합 결과를 병합 기준(질문 초안 → 미확정 제안 → 확정 조건)과 비교해 바뀐 필드를 구한다.

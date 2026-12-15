@@ -100,12 +100,17 @@ def replay_http(pairs: list[tuple[dict, str]]) -> list[tuple[int, object]]:
                 stub.outputs.append([stub_module.response_message(text)])
                 calls = len(stub.calls)
                 response = client.post(INTERPRET_PATH, json=request)
-                if response.status_code == 422 or len(stub.calls) != calls + 1:
-                    raise RuntimeError("평가 요청이 AI Service 요청 검증을 통과하지 못했거나 모델 호출이 1회가 아님")
                 try:
                     body = response.json()
                 except ValueError:
                     body = None
+                if response.status_code == 422 and body == {"detail": {"code": "AI_SECURITY_BLOCKED"}}:
+                    if len(stub.calls) != calls or len(stub.outputs) != 1:
+                        raise RuntimeError("입력 차단 전에 모델 호출이 발생했거나 재생 대기열이 일치하지 않음")
+                    # 요청이 모델에 도달하지 않아 남은 응답을 다음 문항에 넘기지 않는다.
+                    stub.outputs.pop()
+                elif response.status_code == 422 or len(stub.calls) != calls + 1:
+                    raise RuntimeError("평가 요청이 AI Service 요청 검증을 통과하지 못했거나 모델 호출이 1회가 아님")
                 results.append((response.status_code, body))
         stub.assert_complete()
     finally:
@@ -211,7 +216,9 @@ def replay(cases: dict, run_dir: Path, out_dir: Path | None = None, core_fixture
             verdict = cases_module.judge(prepared[item.key], cases_module.predicted_from_output(prepared[item.key], output), "ACCEPTED")
         else:
             verdict = cases_module.judge(prepared[item.key], None, "REJECTED")
-            if status_code != 503:
+            if status_code == 422:
+                verdict.reasons = ["AI Service 입력 차단(422)"]
+            elif status_code != 503:
                 verdict.reasons = [f"AI Service 예상 밖 HTTP {status_code}"]
         results.append((item, verdict))
         records.append({"caseId": item.case_id, "turn": item.turn, "httpStatus": status_code, "response": body,
@@ -223,7 +230,7 @@ def replay(cases: dict, run_dir: Path, out_dir: Path | None = None, core_fixture
         "systemInstructionsSha256": sha256(SUPPORT_PROGRAM_CONVERSATION_INSTRUCTIONS.encode()).hexdigest(),
         "inputFingerprint": input_fingerprint(cases, run_dir),
         "outputIssues": issues,
-        "unexpectedHttpStatuses": dict(Counter(code for code, _ in responses.values() if code not in (200, 503))),
+        "unexpectedHttpStatuses": dict(Counter(code for code, _ in responses.values() if code not in (200, 422, 503))),
         **score(cases, results),
         "failures": [
             {"key": item.key, "categories": list(item.categories), "route": item.route, "outcome": verdict.outcome,

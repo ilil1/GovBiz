@@ -39,7 +39,7 @@ class LocalExternalHandoffTests(unittest.TestCase):
             host_free_bytes=2 * 1024**3,
             config={"archive_dir": self.archives, "key_dir": self.keys},
         )
-        self.enterContext(patch.dict(os.environ, {"WSL_DISTRO_NAME": "synthetic"}))
+        self.enterContext(patch.dict(os.environ, {"WSL_DISTRO_NAME": "synthetic", "HOME": str(self.root)}))
         self.enterContext(patch.object(handoff, "EXTERNAL_HANDOFF_VERIFIED", True))
         self.enterContext(patch.object(external, "EXTERNAL_COPY_VERIFIED", True))
         self.enterContext(patch.object(reader, "DOCKER_EXTERNAL_COPY_VERIFIED", True))

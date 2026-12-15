@@ -307,6 +307,7 @@ class RecoveryTests(unittest.TestCase):
             path = Path(temp) / "journal"
             child = subprocess.Popen(
                 [sys.executable, "-c", script, str(path)],
+                cwd=Path(__file__).resolve().parent,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,

@@ -72,11 +72,35 @@ def test_example_run_goes_through_the_real_ai_service_and_records_what_core_rece
     assert json.loads(fixture.read_text(encoding="utf-8")) == json.loads(replay.CORE_FIXTURE_PATH.read_text(encoding="utf-8"))
 
 
-def test_expected_outputs_pass_the_http_path_and_score_perfectly(cases, items, tmp_path):
+def test_http_replay_records_blocked_inputs_and_scores_every_other_turn(cases, items, tmp_path):
     write_outputs(tmp_path, [gold_line(item) for item in items])
     metrics = replay.replay(cases, tmp_path)
+    blocked = {"S136#1", "S138#1", "S139#1", "M10#1"}
+    records = [json.loads(line) for line in (tmp_path / "ai-responses.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(records) == len(items)
+    for item, row in zip(items, records, strict=True):
+        assert row["httpStatus"] == (422 if item.key in blocked else 200)
+        if item.key in blocked:
+            assert row["response"] == {"detail": {"code": "AI_SECURITY_BLOCKED"}}
+    assert set(failures(metrics)) == blocked
+    assert metrics["overall"]["rejected"] == len(blocked)
+    assert metrics["overall"]["accepted"] == len(items) - len(blocked)
+    assert metrics["overall"]["casePassRate"] == round(1 - len(blocked) / len(items), 4)
+    assert metrics["unexpectedHttpStatuses"] == {}
+
+
+def test_gold_outputs_score_perfectly_against_all_reference_labels(cases, items):
+    results = []
+    for item in items:
+        prepared = validate_cases.prepare(item)
+        output = replay.SupportProgramConversationOutput.model_validate_json(
+            json.dumps(gold_line(item)["output"]), strict=True,
+        )
+        predicted = validate_cases.predicted_from_output(prepared, output)
+        results.append((item, validate_cases.judge(prepared, predicted, "ACCEPTED")))
+    metrics = replay.score(cases, results)
     overall = metrics["overall"]
-    assert metrics["failures"] == []
+    assert all(verdict.passed for _, verdict in results)
     assert overall["missing"] == overall["rejected"] == 0
     assert overall["casePassRate"] == overall["statusAccuracy"] == overall["readyExactRate"] == 1.0
     assert overall["fields"]["f1"] == 1.0 and overall["falseChangeRate"] == 0.0

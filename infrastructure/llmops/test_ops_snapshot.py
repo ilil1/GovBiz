@@ -141,6 +141,16 @@ class EncryptionTests(unittest.TestCase):
 
 
 class FileTests(unittest.TestCase):
+    def test_restore_never_seeds_empty_volumes_from_the_image(self):
+        state = {"results": "new-results", "evidence": "new-evidence"}
+        for readonly in (False, True):
+            mounts = snapshot.restore_mounts(state, readonly)
+            self.assertEqual(mounts[::2], ["--mount", "--mount"])
+            for mount in mounts[1::2]:
+                options = mount.split(",")
+                self.assertIn("volume-nocopy", options)
+                self.assertEqual("readonly" in options, readonly)
+
     def test_paths_and_digests_are_checked_before_any_write(self):
         for name in (
             "/results/x",

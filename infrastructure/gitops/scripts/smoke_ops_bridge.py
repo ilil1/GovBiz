@@ -401,6 +401,10 @@ def main():
                 report["probe_errors"] = re.findall(
                     r"BRIDGE_[A-Z_0-9]+", error.stderr or ""
                 )
+                # Limit diagnostics to source line numbers. The child can handle
+                # login credentials, so its stderr must never be copied wholesale.
+                for line in re.findall(r'File "[^"\n]*/ops_smoke\.py", line (\d+)', error.stderr or ""):
+                    report["probe_errors"].append(f"BRIDGE_OPS_SMOKE_LINE_{line}")
                 print(
                     "Smoke failed: "
                     + ", ".join(

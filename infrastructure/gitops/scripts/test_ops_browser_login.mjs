@@ -334,7 +334,8 @@ test('restored browser uses the Python request validator over attached stdio', {
       `browser_requests({'email': ${JSON.stringify(email)}}, set(${JSON.stringify(routes)}))`,
       "print(json.dumps({'phase':'complete','result':{'status':'PASS'}}), flush=True)",
     ].join('\n')
-    const python = fileURLToPath(new URL(process.platform === 'win32' ? '../../../backend/ops-service/.venv/Scripts/python.exe' : '../../../backend/ops-service/.venv/bin/python', import.meta.url))
+    // The stdio validator only imports the standard library. CI runs Ops in Docker.
+    const python = process.platform === 'win32' ? 'python' : 'python3'
     const child = spawn(python, ['-B', '-u', '-c', 'import sys,json; exec(json.loads(sys.stdin.readline()))'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
     const result = await runLiveRestore({ ...input, program }, child, port)
     assert.equal(result.browser_login.revoked_session_rejected, true)

@@ -33,12 +33,14 @@ services:
       cancellation-probe: {condition: service_healthy}
     environment:
       OPENAI_API_KEY: offline-model-double-key
+      LLMOPS_EVIDENCE_DIR: /test-history
       LLMOPS_LIVE_ENABLED: "true"
       LLMOPS_BUDGET_TOKEN: offline-cancellation-test-token-not-for-deployment
       PREFECT_RUNNER_POLL_FREQUENCY: "1"
       PREFECT_RUNNER_PROCESS_LIMIT: "1"
     volumes:
       - ./cancellation_runner.py:/test/cancellation_runner.py:ro
+      - ../../evaluation/answer-history:/test-history:ro
   cancellation-probe:
     build:
       context: ../..

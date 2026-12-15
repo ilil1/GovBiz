@@ -71,7 +71,7 @@ class VolumeStreamTests(unittest.TestCase):
                 volume.restore(target, io.BytesIO(bad))
 
     def test_restore_destination_must_be_tmpfs(self):
-        with tempfile.TemporaryDirectory() as temp:
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as temp:
             volume.assert_tmpfs(temp)
         with self.assertRaisesRegex(ValueError, "tmpfs"):
             volume.assert_tmpfs("/src")

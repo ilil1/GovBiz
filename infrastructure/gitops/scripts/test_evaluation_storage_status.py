@@ -411,7 +411,7 @@ class StorageHttpBindingTests(unittest.TestCase):
         self.enterContext(
             patch.object(secrets.ops_runtime, "read_connection", return_value={})
         )
-        self.entries = {"fixture": "validated-entries"}
+        self.entries = {"fixture": {"kind": "file", "size": 1}}
         self.archive = self.enterContext(
             patch.object(
                 secrets,
@@ -434,7 +434,7 @@ class StorageHttpBindingTests(unittest.TestCase):
                 ),
             )
         )
-        self.expected = {"completed-record": "validated-evidence"}
+        self.expected = {"completed-record": {"result_store": "filesystem-json"}}
         self.evidence = self.enterContext(
             patch.object(
                 secrets.snapshot, "completed_evidence", return_value=self.expected
@@ -469,7 +469,7 @@ class StorageHttpBindingTests(unittest.TestCase):
         self.handoff.side_effect = lambda *a: (
             events.append("source") or {"archiveSha256": self.report["archive_sha256"]}
         )
-        self.http.side_effect = lambda *a: events.append("http") or proof
+        self.http.side_effect = lambda *a, **kw: events.append("http") or proof
         result = self.verify()
         self.assertEqual(events, ["source", "http", "source"])
         self.assertEqual(self.planner.call_count, 2)
@@ -492,6 +492,8 @@ class StorageHttpBindingTests(unittest.TestCase):
             self.expected,
             self.entries,
             "test-token-only-in-memory",
+            database_markers={},
+            allow_empty_database=False,
         )
         self.assertEqual(
             self.evidence.call_args.args[0][:9],
@@ -508,6 +510,18 @@ class StorageHttpBindingTests(unittest.TestCase):
             ],
         )
         self.assertNotIn("test-token-only-in-memory", json.dumps(result))
+
+    def test_database_result_passes_the_archived_request_to_http(self):
+        self.expected["completed-record"]["result_store"] = "database"
+        marker = b'{"status":"completed"}'
+        with patch.object(
+            dormant.evaluation_secrets.snapshot,
+            "database_artifacts",
+            return_value=({"request.json": marker}, None),
+        ) as artifacts:
+            self.verify()
+        artifacts.assert_called_once_with(self.evidence.call_args.args[0], "completed-record")
+        self.assertEqual(self.http.call_args.kwargs["database_markers"], {"completed-record": marker})
 
     def test_changed_archive_or_frozen_source_blocks_before_http(self):
         original = self.archive.return_value
@@ -547,7 +561,7 @@ class StorageHttpBindingTests(unittest.TestCase):
         original = self.report_path.read_bytes()
         for boundary in ("pod", "report", "publication"):
 
-            def change(*a, boundary=boundary):
+            def change(*a, boundary=boundary, **kw):
                 if boundary == "pod":
                     self.resource("Pod", "prefect-pod")["status"]["containerStatuses"][
                         0
