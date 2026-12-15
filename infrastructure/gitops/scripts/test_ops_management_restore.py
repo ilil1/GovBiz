@@ -75,7 +75,7 @@ class ManagementTests(unittest.TestCase):
         }
         for row in self.rows[:3]:
             route = "/api/v1/ops/evaluations/" + row["id"]
-            self.routes[route] = {**row, "postprocessing": {"can_recover": False}}
+            self.routes[route] = {**row, "is_scheduled": False, "postprocessing": {"attempts": []}}
             self.routes[route + "/budget"] = {
                 "state": "not_applicable",
                 "reservation": None,
@@ -232,6 +232,19 @@ class ManagementTests(unittest.TestCase):
 
             with self.subTest(defect=defect), self.assertRaises(ValueError):
                 self.verify(broken)
+
+    def test_manual_replay_detail_requires_matching_list_and_no_followup_runs(self):
+        route = "/api/v1/ops/evaluations/" + self.rows[0]["id"]
+        original = self.routes[route]
+        for change in (
+            {"is_scheduled": True},
+            {"postprocessing": {"can_recover": False}},
+            {"postprocessing": {"attempts": [{"status": "RUNNING"}]}},
+            {"status": "FAILED"},
+        ):
+            self.routes[route] = {**original, **change}
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "detail differs"):
+                self.verify()
 
     def test_http_200_with_missing_or_wrong_review_material_cannot_pass(self):
         route = "/api/v1/ops/evaluations/" + self.rows[0]["id"] + "/review"

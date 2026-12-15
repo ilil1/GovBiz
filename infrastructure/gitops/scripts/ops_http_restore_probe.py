@@ -375,11 +375,14 @@ def check_management(expected, principal, token, member_token, total_runs):
         verify_response(rows[request], request, row, digest)
         route = "/api/v1/ops/evaluations/" + request
         detail = get(route)
-        if {
-            key: value for key, value in detail.items() if key != "postprocessing"
-        } != rows[request] or detail.get("postprocessing", {}).get(
-            "can_recover"
-        ) is not False:
+        # These restored requests are manual replays without recovery attempts.
+        # The detail API adds both fields to the complete list representation.
+        if (
+            detail.get("is_scheduled") is not False
+            or detail.get("postprocessing") != {"attempts": []}
+            or {key: value for key, value in detail.items()
+                if key not in {"is_scheduled", "postprocessing"}} != rows[request]
+        ):
             raise ValueError("Restored management detail differs from its listing")
         if detail["report_url"] != route + "/report":
             raise ValueError("Restored management report route differs")

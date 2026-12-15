@@ -2,7 +2,7 @@
 
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -103,7 +103,8 @@ class UpgradeHandoffTests(unittest.TestCase):
                 raise ValueError("synthetic preview failure")
             return {"eligible": [{"synthetic": True}], "excluded": 0, "deletion_supported": False}
 
-        with (
+        # Keep the patches in one scope without nesting a Python block per patch.
+        patches = (
             patch.object(vector, "stage_in_helper", side_effect=stage),
             patch.object(vector, "restore_in_helper", side_effect=restore),
             patch.object(vector_journal, "conclude", side_effect=conclude),
@@ -113,7 +114,6 @@ class UpgradeHandoffTests(unittest.TestCase):
             patch.object(subject.operation, "SYNC_RECOVERY_VERIFIED", True),
             patch.object(subject.cleanup, "CLEANUP_HELPER_VERIFIED", True),
             patch.object(subject.cleanup, "preview_in_helper", side_effect=preview),
-            patch.object(subject.cleanup, "cleanup_in_helper") as deletion,
             patch.object(subject.capture, "mysql_query", return_value=lambda _: "0"),
             patch.object(subject.quiet, "suspend_writers", side_effect=frozen),
             patch.object(subject.quiet, "_check_volume_fingerprints"),
@@ -132,7 +132,11 @@ class UpgradeHandoffTests(unittest.TestCase):
                 "require_settled",
                 side_effect=lambda *_: self.events.append("settled"),
             ),
-        ):
+        )
+        with ExitStack() as stack:
+            for item in patches:
+                stack.enter_context(item)
+            deletion = stack.enter_context(patch.object(subject.cleanup, "cleanup_in_helper"))
             try:
                 return subject.snapshot_and_migrate(**self.args)
             finally:

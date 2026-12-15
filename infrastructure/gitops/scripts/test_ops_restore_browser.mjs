@@ -49,7 +49,7 @@ for (const index of [0, 24, 25]) {
   row.report_url = path + '/report'
   row.execution_spec_sha256 = String(index).padStart(64, 'a')
   row.evaluation_scope = 'fixed-answer-context-only'
-  responses[path] = { ...row }
+  responses[path] = { ...row, is_scheduled: false, postprocessing: { attempts: [] } }
   responses[path + '/budget'] = { as_of: at, state: 'not_applicable', reservation: null, calls: [] }
   responses[path + '/review'] = {
     is_baseline: false, material_error: '', baseline_version: 0, review_version: 0,

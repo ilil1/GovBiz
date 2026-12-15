@@ -97,6 +97,8 @@ class ScheduleReasonTests(SimpleTestCase):
 
 class ScheduleFixture(ReviewFixture):
     def setUp(self):
+        # 기본 일정은 저장된 지시문을 사용한다. 운영 버전 연동 테스트만 모의 Langfuse를 켠다.
+        self.enterContext(override_settings(LLMOPS_PROMPT_RELEASES_ENABLED=False))
         # 기존 기본 자료로 작성된 일정의 변경·실행 동작을 검증한다.
         legacy = patch("apps.evaluations.schedules.require_new_dataset")
         legacy.start()

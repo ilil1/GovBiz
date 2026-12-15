@@ -53,7 +53,9 @@ try {
       assert.equal(detail.execution_spec_sha256, expectation.execution_spec_sha256)
       assert.equal(detail.report_url, `/api/v1/ops/evaluations/${id}/report`)
       assert.equal(detail.model_api_calls, 0)
-      assert.deepEqual({ ...detail, postprocessing: null }, { ...runs.get(id), postprocessing: null })
+      assert.deepEqual(detail, {
+        ...runs.get(id), is_scheduled: false, postprocessing: { attempts: [] },
+      })
       stage = 'RUN_BUDGET'
       assert.equal((await getRunBudget(id)).state, 'not_applicable')
       stage = 'REVIEW'
