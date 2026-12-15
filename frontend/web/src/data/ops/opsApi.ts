@@ -438,8 +438,10 @@ const runBudgetSchema = z.object({
           && record.before.reservation_output_tokens - record.after.reservation_output_tokens === outputCap - record.output_tokens
       })
   })
+const qualityReasons = z.array(z.object({ code: z.string(), case_id: z.string().nullable(), message: z.string() }))
 const qualitySchema = z.object({
   status: z.enum(['NOT_EVALUATED', 'NEEDS_REVIEW', 'FAIL', 'PASS']), is_current: z.boolean(),
+  preview: z.object({ status: z.enum(['NEEDS_REVIEW', 'FAIL', 'PASS']), reasons: qualityReasons }).nullable().optional(),
   current_id: z.number().nullable(), input_sha256: z.string().nullable(), blocked_reason: z.string(),
   policy: z.object({ definition: z.object({ version: z.string() }), code_sha256: z.string() }).nullable(),
   fixture_version: z.number().int().nonnegative(), fixture_rubric_version: z.string(),
@@ -452,7 +454,7 @@ const qualitySchema = z.object({
     id: z.number(), status: z.enum(['PASS', 'FAIL', 'NEEDS_REVIEW']),
     policy: z.object({ definition: z.object({ version: z.string() }) }),
     policy_sha256: z.string(), input_sha256: z.string(), assessed_by: z.string(), created_at: z.string(),
-    reasons: z.array(z.object({ code: z.string(), case_id: z.string().nullable(), message: z.string() })),
+    reasons: qualityReasons,
   })),
   compatible_prior_pass: z.object({
     assessment_id: z.number().int().positive(), input_sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -598,6 +600,18 @@ export function hasCompatiblePriorPass(quality: EvaluationReview['quality']): bo
     && /^[a-f0-9]{64}$/.test(prior.input_sha256) && (!quality.is_current || quality.status === 'PASS') && quality.history.some((item) =>
     item.id === prior.assessment_id && item.status === 'PASS' && item.input_sha256 === prior.input_sha256
     && item.policy.definition.version === 'fixed-evidence-quality-v1' && prior.policy_version === item.policy.definition.version)
+}
+
+/** 미판정 이력의 계산값은 최종 승인에만 사용한다. 운영 적용은 저장된 합격 기록이 필요하다. */
+export function reviewQuality(quality: EvaluationReview['quality']) {
+  const current = quality?.is_current ? quality.history.find((item) => item.id === quality.current_id
+    && item.status === quality.status && item.input_sha256 === quality.input_sha256) : undefined
+  const compatible = !quality?.is_current && hasCompatiblePriorPass(quality)
+  const preview = !quality?.is_current && !compatible ? quality?.preview : null
+  const invalid = !quality?.input_sha256 || !!quality.blocked_reason || (quality.is_current
+    ? !current : !quality.history.length && quality.status !== 'NOT_EVALUATED')
+  const passed = !invalid && (current?.status === 'PASS' || compatible)
+  return { current, compatible, preview, invalid, passed, canApprove: passed || (!invalid && preview?.status === 'PASS') }
 }
 
 export class OpsApiError extends Error {

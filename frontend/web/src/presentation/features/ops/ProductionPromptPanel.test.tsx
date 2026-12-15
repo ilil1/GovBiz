@@ -45,16 +45,31 @@ it('추적만 사용하는 환경에서는 변경 버튼을 표시하지 않는�
   expect(screen.queryByRole('button')).toBeNull()
 })
 
+it.each([
+  ['환경 설정', new api.OpsApiError('비활성화', 409, 'PROMPT_RELEASES_DISABLED'), /운영 프롬프트 관리가 꺼져 있습니다/],
+  ['조회 실패', new api.OpsApiError('운영 버전 조회 실패', 503), /운영 버전 조회 실패/],
+] as const)('평가 상세의 운영 적용 버튼은 %s 사유와 함께 비활성화한다', async (_name, error, message) => {
+  vi.spyOn(api, 'getProductionPrompt').mockRejectedValue(error)
+  panel(true)
+  await screen.findByText(message)
+  expect(screen.getByRole('button', { name: '운영 적용 검토' })).toHaveProperty('disabled', true)
+  expect(screen.queryByLabelText('변경 사유')).toBeNull()
+})
+
 it('승인한 버전과 운영 환경을 확인하고 사유와 함께 확정해야 변경한다', async () => {
   vi.spyOn(api, 'getProductionPrompt').mockResolvedValue(saved(0))
   const change = vi.spyOn(api, 'changeProductionPrompt').mockResolvedValue(saved(1, 'c'))
   panel(true)
-  fireEvent.click(await screen.findByText('운영 적용 검토'))
+  expect(screen.getByRole('button', { name: '운영 적용 검토' })).toHaveProperty('disabled', true)
+  await screen.findByText('승인된 프롬프트 · 지원 대상 보완 · 평가 v17')
+  fireEvent.click(screen.getByRole('button', { name: '운영 적용 검토' }))
   expect(screen.getByText('운영 적용 확정')).toHaveProperty('disabled', true)
   expect(change).not.toHaveBeenCalled()
   fireEvent.change(screen.getByLabelText('변경 사유'), { target: { value: '  검토 완료  ' } })
   fireEvent.click(screen.getByText('운영 적용 확정'))
   await screen.findByText('현재 운영 버전과 본문이 같습니다.')
+  expect(screen.getByRole('button', { name: '운영 적용 검토' })).toHaveProperty('disabled', true)
+  expect(screen.queryByLabelText('변경 사유')).toBeNull()
   expect(change).toHaveBeenCalledWith({ expected_version: 0, environment: 'development', run_id: runId,
     review_id: 8, target_sha256: candidate.sha256, reason: '검토 완료' }, 'manager')
 })

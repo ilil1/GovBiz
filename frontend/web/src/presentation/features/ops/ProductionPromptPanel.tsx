@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { changeProductionPrompt, getProductionPrompt, OpsApiError, type ProductionPrompt } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
@@ -26,6 +26,34 @@ function PromptText({ value }: { value: Target }) {
     <summary className="cursor-pointer font-semibold text-brand-primary">본문 확인 · {value.sha256.slice(0, 10)}</summary>
     <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-white p-3 font-sans leading-6">{value.text}</pre>
   </details>
+}
+
+function PromptSection({ detail, action, children }: { detail: boolean; action?: ReactNode; children: ReactNode }) {
+  const title = '공고 답변 운영 프롬프트'
+  return <section aria-label={title} className={detail ? 'grid min-w-0 gap-3 rounded-xl border border-line bg-white p-4' : `${styles.card} grid min-w-0 gap-4`}>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      {detail ? <h4 className="text-base font-bold">{title}</h4> : <h3 className={styles.cardTitle}>{title}</h3>}
+      {action}
+    </div>
+    {children}
+  </section>
+}
+
+function PromptReviewAction({ reasons = [], onReview }: { reasons?: string[]; onReview?: () => void }) {
+  const descriptionId = useId()
+  return <>
+    {reasons.length > 0 && <ul id={descriptionId} aria-live="polite" className="grid list-disc gap-1 pl-5 text-sm leading-6 text-ink-muted">
+      {reasons.map((reason) => <li key={reason}>{reason}</li>)}
+    </ul>}
+    <button type="button" className={`${styles.primaryButton} min-h-11 justify-self-start !text-sm`}
+      aria-describedby={reasons.length ? descriptionId : undefined} disabled={!onReview || reasons.length > 0} onClick={onReview}>
+      운영 적용 검토
+    </button>
+  </>
+}
+
+export function BlockedPromptReview({ reasons }: { reasons: string[] }) {
+  return <PromptSection detail><PromptReviewAction reasons={reasons} /></PromptSection>
 }
 
 export function ProductionPromptPanel({ owner, onExpired, candidate }: {
@@ -90,17 +118,17 @@ export function ProductionPromptPanel({ owner, onExpired, candidate }: {
   const active = current?.release
   const previous = history.length ? history.at(-1)?.previous_version : active?.previous_version
   const disabled = busy || !!error || !!target
-  if (unavailable) return candidate ? null : <p role="status" className={`${styles.card} text-sm text-ink-muted`}>
-    이 환경에서는 운영 프롬프트 관리가 꺼져 있습니다. AI와 Ops 서비스의 운영 프롬프트 설정을 확인해 주세요.
-  </p>
-  return <section aria-label="공고 답변 운영 프롬프트" className={`${styles.card} grid min-w-0 gap-4`}>
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h3 className={styles.cardTitle}>공고 답변 운영 프롬프트</h3>
-      <button type="button" disabled={busy} className={styles.secondaryButton} onClick={() => setRevision((v) => v + 1)}>현재 버전 조회</button>
-    </div>
+  if (unavailable) {
+    const message = '이 환경에서는 운영 프롬프트 관리가 꺼져 있습니다. AI와 Ops 서비스의 운영 프롬프트 설정을 확인해 주세요.'
+    return candidate ? <BlockedPromptReview reasons={[message]} /> : <p role="status" className={`${styles.card} text-sm text-ink-muted`}>{message}</p>
+  }
+  return <PromptSection detail={!!candidate} action={
+    <button type="button" disabled={busy} className={styles.secondaryButton} onClick={() => setRevision((v) => v + 1)}>현재 버전 조회</button>
+  }>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {notice && <p role="status" className="text-sm font-semibold text-brand-primary">{notice}</p>}
     {!current && !error && <p role="status">현재 버전을 확인하고 있습니다.</p>}
+    {candidate && !active && <PromptReviewAction />}
     {current && active && <>
       <div className="grid min-w-0 gap-2 rounded-xl bg-surface-muted p-4 text-sm">
         <div className="flex flex-wrap items-center gap-2">
@@ -114,8 +142,8 @@ export function ProductionPromptPanel({ owner, onExpired, candidate }: {
       {candidate ? <div className="grid min-w-0 gap-2 text-sm">
         <strong className="break-all">승인된 프롬프트 · {label(candidate)}</strong>
         <PromptText value={candidate} />
-        {candidate.sha256 === active.sha256 ? <p className="text-brand-primary">현재 운영 버전과 본문이 같습니다.</p>
-          : <button type="button" className={`${styles.primaryButton} justify-self-start`} disabled={disabled} onClick={() => setTarget(candidate)}>운영 적용 검토</button>}
+        <PromptReviewAction reasons={candidate.sha256 === active.sha256 ? ['현재 운영 버전과 본문이 같습니다.'] : []}
+          onReview={disabled ? undefined : () => setTarget(candidate)} />
       </div> : <>
         {history.map((item) => <div className="grid min-w-0 gap-2 border-t border-line pt-3 text-sm" key={item.version}>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -147,5 +175,5 @@ export function ProductionPromptPanel({ owner, onExpired, candidate }: {
         </div>
       </div>}
     </>}
-  </section>
+  </PromptSection>
 }

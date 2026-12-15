@@ -212,13 +212,8 @@ class ReviewFixture:
                 self.assertEqual(response.status_code, 200)
                 data = response.json()
         if decision == "APPROVED":
-            response = self.client.post(
-                target + "/quality",
-                {"input_sha256": data["quality"]["input_sha256"]},
-                format="json",
-            )
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["quality"]["status"], "PASS")
+            self.assertTrue(data["quality"]["is_current"])
+            self.assertEqual(data["quality"]["status"], "PASS")
         comment = "근거·지역·법인 조건 확인 <script>실행 금지</script>"
         previous = data["reviews"][0] if data["reviews"] else None
         retry = previous and previous["decision"] == decision and previous["comment"] == comment
@@ -275,6 +270,11 @@ class ReviewTests(ReviewFixture, TestCase):
         retry = self.client.post(self.url + "/case-review", payload, format="json")
         self.assertEqual(retry.status_code, 200)
         self.assertEqual([item["id"] for item in retry.json()["case_reviews"]], [record["id"]])
+        self.assertTrue(response.json()["can_approve"])
+        self.assertFalse(response.json()["approval_current"])
+        self.assertEqual(response.json()["quality"]["status"], "PASS")
+        self.assertEqual(retry.json()["quality"], response.json()["quality"])
+        self.assertEqual(QualityAssessment.objects.filter(run=self.run).count(), 1)
 
     def test_fixture_review_impact_covers_other_runs_and_cleared_baseline(self):
         other_dataset = EvaluationRun.objects.create(requested_by=self.user, dataset_id="other")

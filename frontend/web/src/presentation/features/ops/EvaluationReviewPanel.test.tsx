@@ -91,7 +91,7 @@ function setCurrentQualityResult(value: EvaluationReview, status: 'PASS' | 'FAIL
   return value
 }
 
-it('이전 정책 합격은 원본 판정 이력과 일치할 때만 읽고 재판정을 별도로 요청한다', async () => {
+it('이전 정책 합격은 원본 판정 이력과 일치할 때만 읽고 중복으로 판정하지 않는다', async () => {
   const value = withQualityResult('PASS')
   const prior = value.quality!.history[0]
   prior.policy.definition.version = 'fixed-evidence-quality-v1'
@@ -105,8 +105,8 @@ it('이전 정책 합격은 원본 판정 이력과 일치할 때만 읽고 재�
   const result = within(document.getElementById('quality-review')!)
   expect(result.getByText('이전 정책 합격 유지')).toBeTruthy()
   expect(result.getByText(/이전 정책의 합격 결과는 유지됩니다/)).toBeTruthy()
-  fireEvent.click(result.getByRole('button', { name: '새 정책으로 판정하기' }))
-  await waitFor(() => expect(assess).toHaveBeenCalledExactlyOnceWith('run', 'new-policy-input'))
+  expect(result.queryByRole('button', { name: /판정하기/ })).toBeNull()
+  expect(assess).not.toHaveBeenCalled()
   expect(value.quality!.history[0].input_sha256).toBe('a'.repeat(64))
 })
 
@@ -124,7 +124,7 @@ it('원본 이력과 일치하는 이전 정책 합격 API 응답을 받아들�
 })
 
 it('이전 서버 정책이면 질문 검토는 허용하고 결과 판정·승인·비교 기준 지정은 막는다', async () => {
-  const value = readyForOverall(true)
+  const value = setCurrentQualityResult(readyForOverall(true), 'PASS')
   value.can_promote = true
   value.quality!.policy = { definition: { version: 'fixed-evidence-quality-v1' }, code_sha256: 'old' }
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(value)
@@ -139,10 +139,10 @@ it('이전 서버 정책이면 질문 검토는 허용하고 결과 판정·승�
   fireEvent.click(screen.getByRole('button', { name: 'E01 검토 저장' }))
   await waitFor(() => expect(saveCase).toHaveBeenCalledTimes(1))
   fireEvent.click(reviewArea('전체·비교'))
-  expect(screen.getByRole('button', { name: '결과 판정하기' })).toHaveProperty('disabled', true)
+  expect(screen.queryByRole('button', { name: /판정하기/ })).toBeNull()
   expect(screen.getByRole('button', { name: '비교 기준으로 지정' })).toHaveProperty('disabled', true)
   fireEvent.click(screen.getByText('검토 내용 변경하기'))
-  expect(screen.getByRole('button', { name: '검토 승인 저장' })).toHaveProperty('disabled', true)
+  expect(screen.getByRole('button', { name: '최종 승인' })).toHaveProperty('disabled', true)
   expect(assess).not.toHaveBeenCalled(); expect(promote).not.toHaveBeenCalled(); expect(approve).not.toHaveBeenCalled()
 })
 
@@ -175,7 +175,7 @@ it.each(['PASS', 'FAIL', 'NEEDS_REVIEW'] as const)('이미 현재 %s 결과가 �
   expect(assess).not.toHaveBeenCalled()
 })
 
-it('오래된 결과는 이전 기록을 보존하고 사용자가 눌렀을 때만 다시 판정한다', async () => {
+it('오래된 결과는 이전 기록을 보존하고 판정 이력을 임의로 갱신하지 않는다', async () => {
   const value = withQualityResult('FAIL', [{ code: 'STATUS_MISMATCH', case_id: 'E01', message: '답변 상태가 다릅니다.' }])
   value.quality!.is_current = false
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(value)
@@ -183,16 +183,14 @@ it('오래된 결과는 이전 기록을 보존하고 사용자가 눌렀을 때
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
   const result = document.getElementById('quality-review')!
-  expect(within(result).getByText('다시 판정 필요')).toBeTruthy()
+  expect(within(result).getByText('다시 확인 필요')).toBeTruthy()
   fireEvent.click(within(result).getByText('결과 확인 이력 · 1건'))
   expect(within(result).getByText(/답변 상태가 다릅니다/)).toBeTruthy()
-  const button = within(result).getByRole('button', { name: '결과 다시 판정하기' })
+  expect(within(result).queryByRole('button', { name: /판정하기/ })).toBeNull()
   expect(assess).not.toHaveBeenCalled()
-  fireEvent.click(button)
-  await waitFor(() => expect(assess).toHaveBeenCalledExactlyOnceWith('run', 'input'))
 })
 
-it.each([true, false])('기존 비교 기준 여부 %s에 따라 재판정 영향을 안내한다', async (baseline) => {
+it.each([true, false])('기존 비교 기준 여부 %s에 따라 답변 저장의 영향을 안내한다', async (baseline) => {
   const value = withQualityResult('PASS')
   value.quality!.is_current = false
   value.is_baseline = baseline
@@ -201,8 +199,8 @@ it.each([true, false])('기존 비교 기준 여부 %s에 따라 재판정 영�
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
   const result = document.getElementById('quality-review')!
-  expect(!!within(result).queryByText('판정 결과에 따라 현재 비교 기준이 해제될 수 있어요.')).toBe(baseline)
-  expect(within(result).getByRole('button', { name: '결과 다시 판정하기' })).toBeTruthy()
+  expect(!!screen.queryByText('답변 검토를 저장하면 현재 비교 기준이 해제돼요.')).toBe(baseline)
+  expect(within(result).queryByRole('button', { name: /판정하기/ })).toBeNull()
   expect(assess).not.toHaveBeenCalled()
 })
 
@@ -325,172 +323,107 @@ it.each(['id', 'status', 'hash'] as const)('현재 결과의 기록 %s가 맞지
   expect(assess).not.toHaveBeenCalled()
 })
 
+async function startCaseSave() {
+  fireEvent.change(await screen.findByLabelText('E01 판단'), { target: { value: 'SUITABLE' } })
+  const button = screen.getByRole('button', { name: 'E01 검토 저장' })
+  fireEvent.click(button)
+  return button
+}
+
 it.each([
-  ['PASS', '합격'], ['FAIL', '불합격'], ['NEEDS_REVIEW', '확인 필요'],
-] as const)('사용자가 판정한 %s 결과를 별도 성공 배너 없이 알린다', async (status, label) => {
-  const result = withQualityResult(status, status === 'NEEDS_REVIEW' ? [{ code: 'CASE_REVIEW_REQUIRED', case_id: 'E01', message: '확인이 필요합니다.' }] : [])
+  ['PASS', '합격'], ['FAIL', '불합격'], ['NEEDS_REVIEW', '검토 필요'],
+] as const)('질문 저장 응답에서 자동 판정 %s 결과를 표시하고 별도 판정 요청을 보내지 않는다', async (status, label) => {
+  const result = setCurrentQualityResult(readyForOverall(), status)
+  result.can_approve = status === 'PASS'
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(structuredClone(state))
-  const assess = vi.spyOn(opsApi, 'assessEvaluationQuality').mockResolvedValue(result)
+  const save = vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(result)
+  const assess = vi.spyOn(opsApi, 'assessEvaluationQuality')
   const changed = vi.fn()
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={changed} />)
-  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  const area = document.getElementById('quality-review')!
+  await startCaseSave()
+  await screen.findByText(`품질 판정 · ${label}`)
+  expect(changed).toHaveBeenCalledOnce()
+  expect(save).toHaveBeenCalledOnce()
   expect(assess).not.toHaveBeenCalled()
-  const button = within(area).getByRole('button', { name: '결과 판정하기' })
-  button.focus()
-  fireEvent.click(button)
-  await waitFor(() => expect(changed).toHaveBeenCalledOnce())
-  expect(assess).toHaveBeenCalledExactlyOnceWith('run', 'input')
-  expect(within(area).getByText(label)).toBeTruthy()
-  expect(screen.queryByText('결과를 확인했어요.')).toBeNull()
-  expect(within(area.parentElement!).getByRole('status').textContent).toContain(`판정 결과: ${label}`)
-  expect(document.activeElement).toBe(area)
+  fireEvent.click(screen.getByRole('button', { name: '평가 결과 및 최종 승인 보기' }))
+  const area = within(screen.getByRole('region', { name: '평가 결과 및 최종 승인' }))
+  expect(area.queryByRole('button', { name: /판정하기/ })).toBeNull()
+  expect(area.getByText('1 / 1개 적합')).toBeTruthy()
+  expect(area.getByText('1 / 1개 일치')).toBeTruthy()
+  expect(area.getByText('1 / 1개 충족')).toBeTruthy()
+  fireEvent.change(area.getByLabelText('검토 의견'), { target: { value: '관리자 확인' } })
+  fireEvent.click(area.getByLabelText('모든 질문과 공고 내용, 답변을 확인했어요.'))
+  expect(area.getByRole('button', { name: '최종 승인' })).toHaveProperty('disabled', status !== 'PASS')
+  expect(area.getByRole('button', { name: '수정 필요' })).toHaveProperty('disabled', false)
 })
 
-it('판정 중에는 중복 요청을 막고 대기 상태를 표시한다', async () => {
-  let resolve!: (value: EvaluationReview) => void
-  const pending = new Promise<EvaluationReview>((done) => { resolve = done })
+it.each([false, true])('자동 판정 중 중복 저장을 막고 사용자가 옮긴 초점을 빼앗지 않는다 (이동 %s)', async (moved) => {
+  let finish!: (value: EvaluationReview) => void
+  const pending = new Promise<EvaluationReview>((resolve) => { finish = resolve })
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(structuredClone(state))
-  const assess = vi.spyOn(opsApi, 'assessEvaluationQuality').mockReturnValue(pending)
-  render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
-  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  const area = document.getElementById('quality-review')!
-  const button = within(area).getByRole('button', { name: '결과 판정하기' })
+  const save = vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockReturnValue(pending)
+  render(<><button>외부</button><EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} /></>)
+  const button = await startCaseSave()
+  expect(button).toHaveProperty('disabled', true)
+  expect(screen.getByRole('status').textContent).toContain('저장 중이에요.')
   fireEvent.click(button)
-  const pendingButton = within(area).getByRole('button', { name: '판정 중…' })
-  expect(pendingButton).toHaveProperty('disabled', true)
-  fireEvent.click(pendingButton)
-  expect(assess).toHaveBeenCalledTimes(1)
-  await act(async () => { resolve(withQualityResult('PASS')); await pending })
+  const outside = screen.getByRole('button', { name: '외부' })
+  if (moved) outside.focus()
+  await act(async () => { finish(setCurrentQualityResult(readyForOverall(), 'PASS')); await pending })
+  expect(save).toHaveBeenCalledOnce()
+  expect(screen.getByText('품질 판정 · 합격')).toBeTruthy()
+  if (moved) expect(document.activeElement).toBe(outside)
+  expect(reviewArea('답변 확인').getAttribute('aria-pressed')).toBe('true')
 })
 
-it('판정 중 다른 곳으로 이동하면 완료 후 초점을 빼앗지 않는다', async () => {
-  let resolve!: (value: EvaluationReview) => void
-  const pending = new Promise<EvaluationReview>((done) => { resolve = done })
+it.each(['missing', 'id', 'status', 'record hash', 'input hash', 'capture', 'fixture'] as const)('자동 판정 응답의 %s 오류는 입력을 보존하고 승인과 재저장을 막는다', async (field) => {
+  const value = setCurrentQualityResult(readyForOverall(), 'PASS')
+  if (field === 'missing') value.quality = null
+  if (field === 'id') value.quality!.current_id = 2
+  if (field === 'status') value.quality!.status = 'FAIL'
+  if (field === 'record hash') value.quality!.history[0].input_sha256 = 'other'
+  if (field === 'input hash') value.quality!.input_sha256 = 'other'
+  if (field === 'capture') value.material!.capture_sha256 = 'other'
+  if (field === 'fixture') value.material!.fixture_sha256 = 'other'
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(structuredClone(state))
-  vi.spyOn(opsApi, 'assessEvaluationQuality').mockReturnValue(pending)
-  render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
-  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  const area = document.getElementById('quality-review')!
-  const button = within(area).getByRole('button', { name: '결과 판정하기' })
-  button.focus()
-  fireEvent.click(button)
-  const other = screen.getByRole('heading', { name: '답변 검토' })
-  other.setAttribute('tabindex', '-1')
-  other.focus()
-  await act(async () => { resolve(withQualityResult('PASS')); await pending })
-  expect(document.activeElement).toBe(other)
-})
-
-it.each([false, true])('판정 중 비활성 버튼에서 초점이 이탈할 때 사용자 조작 여부 %s를 고려한다', async (interacted) => {
-  let resolve!: (value: EvaluationReview) => void
-  const pending = new Promise<EvaluationReview>((done) => { resolve = done })
-  vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(structuredClone(state))
-  vi.spyOn(opsApi, 'assessEvaluationQuality').mockReturnValue(pending)
-  render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
-  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  const area = document.getElementById('quality-review')!
-  const button = within(area).getByRole('button', { name: '결과 판정하기' })
-  button.focus()
-  fireEvent.click(button)
-  document.body.tabIndex = -1
-  document.body.focus()
-  document.body.removeAttribute('tabindex')
-  expect(document.activeElement).toBe(document.body)
-  if (interacted) fireEvent.keyDown(document.body, { key: 'Tab' })
-  await act(async () => { resolve(withQualityResult('PASS')); await pending })
-  expect(document.activeElement).toBe(interacted ? document.body : area)
-})
-
-it.each([200, 409, 500, 401, 403])('판정 요청 오류 %s 이후 인증 만료를 제외하고 결과 영역으로 초점을 복원한다', async (status) => {
-  let reject!: (reason: Error) => void
-  const pending = new Promise<EvaluationReview>((_resolve, fail) => { reject = fail })
-  vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(structuredClone(state))
-  vi.spyOn(opsApi, 'assessEvaluationQuality').mockReturnValue(pending)
-  const expired = vi.fn()
-  render(<EvaluationReviewPanel runId="run" onExpired={expired} onChanged={vi.fn()} />)
-  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  const area = document.getElementById('quality-review')!
-  const button = within(area).getByRole('button', { name: '결과 판정하기' })
-  button.focus()
-  fireEvent.click(button)
-  document.body.tabIndex = -1
-  document.body.focus()
-  document.body.removeAttribute('tabindex')
-  await act(async () => { reject(new opsApi.OpsApiError('판정 실패', status)); try { await pending } catch { /* 화면에서 오류를 처리한다. */ } })
-  expect(document.activeElement).toBe(status === 401 || status === 403 ? document.body : area)
-  expect(expired).toHaveBeenCalledTimes(status === 401 || status === 403 ? 1 : 0)
-})
-
-it.each(['missing', 'id', 'status', 'record hash', 'request hash'] as const)('판정 응답의 %s가 잘못되면 오류를 알리고 입력을 보존하며 새로고침 전 저장을 막는다', async (field) => {
-  const result = withQualityResult('PASS')
-  if (field === 'missing') result.quality = null
-  if (field === 'id') result.quality!.current_id = 99
-  if (field === 'status') result.quality!.history[0].status = 'FAIL'
-  if (field === 'record hash') result.quality!.history[0].input_sha256 = 'old'
-  if (field === 'request hash') { result.quality!.input_sha256 = 'different'; result.quality!.history[0].input_sha256 = 'different' }
-  const previous = withQualityResult('FAIL', [{ code: 'STATUS_MISMATCH', case_id: 'E01', message: '이전 판정 이력' }])
-  previous.quality!.is_current = false
-  vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(previous)
-  const assess = vi.spyOn(opsApi, 'assessEvaluationQuality').mockResolvedValue(result)
+  const save = vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(value)
   const changed = vi.fn()
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={changed} />)
-  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
+  await screen.findByLabelText('E01 판단')
+  fireEvent.click(reviewArea('전체·비교'))
   fireEvent.change(screen.getByLabelText('검토 의견'), { target: { value: '저장하지 않은 의견' } })
-  const area = document.getElementById('quality-review')!
-  fireEvent.click(within(area).getByRole('button', { name: '결과 다시 판정하기' }))
-  expect((await within(area.parentElement!).findByRole('alert')).textContent).toContain('결과를 확인할 수 없어요. 검토를 새로고침해 주세요.')
+  fireEvent.click(reviewArea('답변 확인'))
+  const button = await startCaseSave()
+  await screen.findByText(/저장된 검토와 자동 판정 결과를 확인할 수 없어요/)
+  expect(screen.getByLabelText('E01 판단')).toHaveProperty('value', 'SUITABLE')
+  expect(button).toHaveProperty('disabled', true)
+  fireEvent.click(button)
+  expect(save).toHaveBeenCalledOnce()
   expect(changed).not.toHaveBeenCalled()
-  expect(screen.queryByText('결과를 확인했어요.')).toBeNull()
-  expect(within(area).getByRole('button', { name: '결과 다시 판정하기' })).toHaveProperty('disabled', true)
-  expect(assess).toHaveBeenCalledTimes(1)
-  fireEvent.click(within(area).getByText('결과 확인 이력 · 1건'))
-  expect(within(area).getByText(/이전 판정 이력/)).toBeTruthy()
   fireEvent.click(reviewArea('전체·비교'))
   expect(screen.getByLabelText('검토 의견')).toHaveProperty('value', '저장하지 않은 의견')
-  expect(screen.getByRole('button', { name: '수정 필요 저장' })).toHaveProperty('disabled', true)
+  expect(screen.getByRole('button', { name: '최종 승인' })).toHaveProperty('disabled', true)
 })
 
-it('성공 HTTP 응답의 형식이 잘못되어도 결과를 확정하지 않고 저장을 잠근다', async () => {
-  vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(structuredClone(state))
-  vi.spyOn(opsApi, 'assessEvaluationQuality').mockRejectedValue(new opsApi.OpsApiError('응답 형식 오류', 200))
-  const changed = vi.fn()
-  render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={changed} />)
-  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  const area = document.getElementById('quality-review')!
-  fireEvent.click(within(area).getByRole('button', { name: '결과 판정하기' }))
-  expect((await within(area.parentElement!).findByRole('alert')).textContent).toContain('검토를 새로고침해 주세요.')
-  expect(within(area).getByRole('button', { name: '결과 판정하기' })).toHaveProperty('disabled', true)
-  expect(changed).not.toHaveBeenCalled()
-})
-
-it.each([401, 403])('판정 요청에서 인증 오류 %s가 발생하면 세션 만료를 알린다', async (status) => {
-  vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(structuredClone(state))
-  vi.spyOn(opsApi, 'assessEvaluationQuality').mockRejectedValue(new opsApi.OpsApiError('접근할 수 없습니다', status))
-  const expired = vi.fn()
-  const changed = vi.fn()
-  render(<EvaluationReviewPanel runId="run" onExpired={expired} onChanged={changed} />)
-  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  fireEvent.click(screen.getByRole('button', { name: '결과 판정하기' }))
-  await waitFor(() => expect(expired).toHaveBeenCalledOnce())
-  expect(changed).not.toHaveBeenCalled()
-})
-
-it.each([409, 500])('판정 요청 실패 %s를 오류로 표시하고 기존 결과 이력을 유지한다', async (status) => {
+it.each([200, 409, 500, 401, 403])('저장과 자동 판정 실패 %s에서 인증 만료와 충돌을 구분하고 기존 이력을 보존한다', async (status) => {
   const input = withQualityResult('FAIL', [{ code: 'STATUS_MISMATCH', case_id: 'E01', message: '이전 결과' }])
-  input.quality!.is_current = false
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(input)
-  vi.spyOn(opsApi, 'assessEvaluationQuality').mockRejectedValue(new opsApi.OpsApiError('판정 요청 실패', status))
+  vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockRejectedValue(new opsApi.OpsApiError('판정 요청 실패', status))
   const changed = vi.fn()
-  render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={changed} />)
-  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  const area = document.getElementById('quality-review')!
-  fireEvent.click(within(area).getByRole('button', { name: '결과 다시 판정하기' }))
-  expect((await within(area.parentElement!).findByRole('alert')).textContent).toContain('판정 요청 실패')
+  const expired = vi.fn()
+  render(<EvaluationReviewPanel runId="run" onExpired={expired} onChanged={changed} />)
+  const button = await startCaseSave()
+  if ([401, 403].includes(status)) await waitFor(() => expect(expired).toHaveBeenCalledOnce())
+  else {
+    await screen.findByText('판정 요청 실패')
+    expect(button).toHaveProperty('disabled', [200, 409].includes(status))
+    expect(expired).not.toHaveBeenCalled()
+  }
   expect(changed).not.toHaveBeenCalled()
-  fireEvent.click(within(area).getByText('결과 확인 이력 · 1건'))
-  expect(within(area).getByText(/이전 결과/)).toBeTruthy()
-  if (status === 409) expect(within(area).getByRole('button', { name: '결과 다시 판정하기' })).toHaveProperty('disabled', true)
+  expect(screen.getByLabelText('E01 판단')).toHaveProperty('value', 'SUITABLE')
+  fireEvent.click(reviewArea('전체·비교'))
+  expect(screen.getByText('결과 확인 이력 · 1건')).toBeTruthy()
+  expect(document.getElementById('quality-review')!.textContent).toContain('이전 결과')
 })
 
 it('검토하지 않은 질문은 선택란만 보여주고 저장된 판단 문구를 표시하지 않는다', async () => {
@@ -817,7 +750,7 @@ it('유효한 비교 기준만 사용 중으로 표시하고 없는 경우 선�
   expect(within(summary).getByText('선택')).toBeTruthy()
 })
 
-it('전체 답변 결과는 전체 비교 안에 있고 별도 결과 탭은 없다', async () => {
+it('전체·비교 탭에 평가 결과와 최종 승인을 하나의 영역으로 표시한다', async () => {
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(state)
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   const answer = await screen.findByRole('button', { name: /^답변 확인 ·/ })
@@ -830,7 +763,10 @@ it('전체 답변 결과는 전체 비교 안에 있고 별도 결과 탭은 없
   expect(result.closest('[hidden]')).not.toBeNull()
   fireEvent.click(overall)
   expect(result.closest('[hidden]')).toBeNull()
-  expect(result.compareDocumentPosition(screen.getByRole('heading', { name: /^전체 검토$/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const area = screen.getByRole('region', { name: '평가 결과 및 최종 승인' })
+  expect(area.contains(result)).toBe(true)
+  expect(area.contains(screen.getByRole('button', { name: '최종 승인' }))).toBe(true)
+  expect(screen.queryByRole('heading', { name: /^(전체 검토|전체 답변 결과)$/ })).toBeNull()
 })
 
 
@@ -843,12 +779,12 @@ it('전체 답변 결과는 전체 비교 안에 있고 별도 결과 탭은 없
 
 
 
-it('문제 있는 답변을 저장해도 결과 판정은 선택 사항으로 남는다', async () => {
+it('문제 있는 답변을 저장하면 자동 판정 결과와 통합 영역으로 이어진다', async () => {
   const initial = approveFixture(structuredClone(state))
   const saved = structuredClone(initial)
   saved.case_reviews = [review('UNSUITABLE')]
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(initial)
-  const saveCase = vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(saved)
+  const saveCase = vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(setCurrentQualityResult(saved, saved.case_reviews[0]?.decision === 'UNSUITABLE' ? 'FAIL' : 'PASS'))
   const assess = vi.spyOn(opsApi, 'assessEvaluationQuality')
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^답변 확인 ·/ }))
@@ -872,7 +808,7 @@ it.each(['DEFERRED', 'MISSING'] as const)('보류 또는 확인 전 질문이 �
   const saved = structuredClone(initial)
   saved.case_reviews = [review(scenario === 'DEFERRED' ? 'DEFERRED' : 'SUITABLE')]
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(initial)
-  vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(saved)
+  vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(setCurrentQualityResult(saved, 'NEEDS_REVIEW'))
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^답변 확인 ·/ }))
   fireEvent.change(screen.getByLabelText('E01 판단'), { target: { value: scenario === 'DEFERRED' ? 'DEFERRED' : 'SUITABLE' } })
@@ -897,7 +833,7 @@ it.each([
   const saved = structuredClone(initial)
   saved.case_reviews = [review(decision, { case_id: currentId })]
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(initial)
-  const saveCase = vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(saved)
+  const saveCase = vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(setCurrentQualityResult(saved, saved.case_reviews[0]?.decision === 'UNSUITABLE' ? 'FAIL' : 'PASS'))
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^답변 확인 ·/ }))
   if (currentId !== 'E01') fireEvent.change(screen.getByLabelText('확인할 질문'), { target: { value: currentId } })
@@ -919,7 +855,7 @@ it.each(['OTHER_DRAFT', 'NO_INPUT'] as const)('판정이 잠기는 상태에서�
   saved.case_reviews.unshift(review('SUITABLE', { id: 3, version: 3 }))
   if (scenario === 'NO_INPUT') saved.quality!.input_sha256 = null
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(initial)
-  vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(saved)
+  vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(setCurrentQualityResult(saved, 'NEEDS_REVIEW'))
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^답변 확인 ·/ }))
   if (scenario === 'OTHER_DRAFT') {
@@ -931,8 +867,11 @@ it.each(['OTHER_DRAFT', 'NO_INPUT'] as const)('판정이 잠기는 상태에서�
   fireEvent.change(screen.getByLabelText('E01 판단'), { target: { value: 'SUITABLE' } })
   fireEvent.click(screen.getByRole('button', { name: 'E01 검토 저장' }))
   const article = document.getElementById('case-review-E01')!
-  await within(article).findByText('저장했어요.')
-  expect(within(article).queryByRole('button', { name: '전체 답변 결과 보기' })).toBeNull()
+  if (scenario === 'NO_INPUT') {
+    await screen.findByText(/저장된 검토와 자동 판정 결과를 확인할 수 없어요/)
+    expect(within(article).queryByText('저장했어요.')).toBeNull()
+  } else await within(article).findByText('저장했어요.')
+  expect(within(article).queryByRole('button', { name: '평가 결과 및 최종 승인 보기' })).toBeNull()
 })
 
 it('하나의 질문 카드에서 공고와 평가 조건, 답변을 함께 확인한다', async () => {
@@ -1113,26 +1052,86 @@ function readyForOverall(approved = false): EvaluationReview {
   return value
 }
 
-it.each([false, true])('전체 검토 승인 여부에 따라 운영 적용을 표시한다 (승인 %s)', async (approved) => {
-  const value = setCurrentQualityResult(readyForOverall(approved), 'PASS')
-  value.can_promote = approved
+const evaluationPrompt = { id: 'prompt', name: '지원 대상', text: '질문 확인', version: 4, sha256: 'a'.repeat(64) }
+
+function approvedReview() {
+  const value = setCurrentQualityResult(readyForOverall(true), 'PASS')
+  value.can_promote = true
   value.reviews = [{ id: 7, version: 1, decision: 'APPROVED', comment: '', capture_sha256: 'capture', fixture_sha256: 'fixture',
     rubric_version: 'v1', case_review_ids: [1], reviewed_by: 'admin', created_at: '2026-10-03T00:00:00Z' }]
-  vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(value)
+  return value
+}
+
+it('운영 적용에 필요한 판정과 승인을 각각 안내하고 저장 직후 검토를 활성화한다', async () => {
+  vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(readyForOverall())
+  vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(setCurrentQualityResult(readyForOverall(), 'PASS'))
+  vi.spyOn(opsApi, 'saveEvaluationReview').mockResolvedValue(approvedReview())
   const read = vi.spyOn(opsApi, 'getProductionPrompt').mockResolvedValue({ environment: 'development', release: {
     version: 0, name: '기본', text: '기본 본문', sha256: 'b'.repeat(64), evaluation_version: null, previous_version: null,
     restored_version: null, actor: null, run_id: null, review_id: null, created_at: null, reason: null,
   } })
-  const prompt = { id: 'prompt', name: '지원 대상', text: '질문 확인', version: 4, sha256: 'a'.repeat(64) }
-  render(<EvaluationReviewPanel runId="run" owner="admin" prompt={prompt} onExpired={vi.fn()} onChanged={vi.fn()} />)
+  const change = vi.spyOn(opsApi, 'changeProductionPrompt')
+  render(<EvaluationReviewPanel runId="run" owner="admin" executionMode="live" prompt={evaluationPrompt} onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  if (approved) {
-    await screen.findByText('승인된 프롬프트 · 지원 대상 · 평가 v4')
-    expect(screen.getByRole('button', { name: '운영 적용 검토' })).toBeTruthy()
-  } else {
-    expect(read).not.toHaveBeenCalled()
-    expect(screen.queryByText('운영 적용 검토')).toBeNull()
-  }
+  const reviewButton = () => screen.getByRole('button', { name: '운영 적용 검토' })
+  expect(reviewButton()).toHaveProperty('disabled', true)
+  const reasons = document.getElementById(reviewButton().getAttribute('aria-describedby')!)!
+  expect(reasons.textContent).toContain('품질 판정이 합격이어야 해요')
+  expect(reasons.textContent).toContain('최종 승인')
+  fireEvent.click(reviewButton())
+  expect(screen.queryByLabelText('변경 사유')).toBeNull()
+  fireEvent.click(reviewArea('답변 확인'))
+  await startCaseSave()
+  await screen.findByText('품질 판정 · 합격')
+  fireEvent.click(reviewArea('전체·비교'))
+  expect(screen.queryByText(/품질 판정이 합격이어야 해요/)).toBeNull()
+  expect(screen.getByText(/최종 승인을 저장해 주세요/)).toBeTruthy()
+  expect(reviewButton()).toHaveProperty('disabled', true)
+  expect(read).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('검토 의견'), { target: { value: '확인 완료' } })
+  fireEvent.click(screen.getByLabelText('모든 질문과 공고 내용, 답변을 확인했어요.'))
+  fireEvent.click(screen.getByRole('button', { name: '최종 승인' }))
+  await screen.findByText('승인된 프롬프트 · 지원 대상 · 평가 v4')
+  expect(reviewButton()).toHaveProperty('disabled', false)
+  fireEvent.click(reviewButton())
+  expect(screen.getByLabelText('변경 사유')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('검토 의견'), { target: { value: '승인 후 수정 중' } })
+  expect(reviewButton()).toHaveProperty('disabled', true)
+  expect(screen.queryByLabelText('변경 사유')).toBeNull()
+  expect(screen.getByText(/작성 중인 검토 내용을/)).toBeTruthy()
+  expect(change).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['기본 프롬프트', { executionMode: 'live' }, '기본 프롬프트를 사용한 평가'],
+  ['기존 DB 버전', { executionMode: 'live', prompt: { ...evaluationPrompt, version: undefined } }, 'Langfuse 버전이 없어요'],
+  ['정기 평가', { executionMode: 'live', isScheduled: true, prompt: evaluationPrompt }, '정기 평가'],
+  ['저장 답변', { executionMode: 'replay' }, '저장된 답변'],
+] as const)('%s는 승인 후에도 운영 적용 조건과 비활성 버튼을 표시한다', async (_name, props, message) => {
+  vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(approvedReview())
+  const read = vi.spyOn(opsApi, 'getProductionPrompt')
+  render(<EvaluationReviewPanel runId="run" owner="admin" {...props} onExpired={vi.fn()} onChanged={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
+  const area = screen.getByRole('region', { name: '공고 답변 운영 프롬프트' })
+  expect(area.textContent).toContain(message)
+  expect(within(area).getByRole('button', { name: '운영 적용 검토' })).toHaveProperty('disabled', true)
+  expect(read).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['승인 만료', { approval_current: false }, '최종 승인'],
+  ['불합격', { quality: withQualityResult('FAIL').quality }, '합격이어야'],
+  ['서버 승인 조건 미충족', {}, '운영 적용 조건을 확인할 수 없어요'],
+  ['검토 자료 누락', { material: null, reviews: [] }, '검토 새로고침'],
+] satisfies [string, Partial<EvaluationReview>, string][])('%s 시에도 운영 적용 사유를 표시하고 운영본을 조회하지 않는다', async (_name, stateChange, message) => {
+  vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue({ ...approvedReview(), ...stateChange, can_promote: false })
+  const read = vi.spyOn(opsApi, 'getProductionPrompt')
+  render(<EvaluationReviewPanel runId="run" owner="admin" executionMode="live" prompt={evaluationPrompt} onExpired={vi.fn()} onChanged={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
+  const area = screen.getByRole('region', { name: '공고 답변 운영 프롬프트' })
+  expect(area.textContent).toContain(message)
+  expect(within(area).getByRole('button', { name: '운영 적용 검토' })).toHaveProperty('disabled', true)
+  expect(read).not.toHaveBeenCalled()
 })
 
 it.each([
@@ -1157,7 +1156,7 @@ it.each([
   expect(questionArea.queryByText('미검토')).toBeNull()
   expect(questionArea.queryByText('승인 전')).toBeNull()
   fireEvent.click(reviewArea('전체·비교'))
-  expect(within(screen.getByRole('region', { name: '전체 검토' })).getByText('승인 전')).toBeTruthy()
+  expect(within(screen.getByRole('region', { name: '평가 결과 및 최종 승인' })).getByText('승인 전')).toBeTruthy()
   expect(save).not.toHaveBeenCalled()
   expect(approve).not.toHaveBeenCalled()
 })
@@ -1166,7 +1165,7 @@ it.each([
   [false, '이 결과를 비교 기준으로 사용 중이에요.'],
   [true, '비교 기준을 다시 확인해야 해요.'],
 ] as const)('전체 승인과 비교 기준 상태를 독립적으로 보여준다: 재확인 %s', async (stale, baselineText) => {
-  const value = readyForOverall(true)
+  const value = approvedReview()
   value.is_baseline = true
   value.baseline_requires_review = stale
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(value)
@@ -1176,7 +1175,7 @@ it.each([
   expect(answers.queryByText('검토 승인')).toBeNull()
   expect(answers.queryByText('지금 비교에 쓰는 결과')).toBeNull()
   fireEvent.click(reviewArea('전체·비교'))
-  expect(within(screen.getByRole('region', { name: '전체 검토' })).getByText('승인 완료')).toBeTruthy()
+  expect(within(screen.getByRole('region', { name: '평가 결과 및 최종 승인' })).getByText('승인 완료')).toBeTruthy()
   expect(within(screen.getByRole('region', { name: '다음 평가의 비교 기준' })).getByText(baselineText)).toBeTruthy()
 })
 
@@ -1188,7 +1187,7 @@ it('이전 전체 승인 기록은 질문 상태와 구분하고 전체 검토�
   fireEvent.click(await screen.findByRole('button', { name: /^답변 확인 ·/ }))
   expect(within(screen.getByRole('region', { name: '질문과 답변 검토하기' })).queryByText(/이전 승인/)).toBeNull()
   fireEvent.click(reviewArea('전체·비교'))
-  const overall = within(screen.getByRole('region', { name: '전체 검토' }))
+  const overall = within(screen.getByRole('region', { name: '평가 결과 및 최종 승인' }))
   expect(overall.getByText('다시 확인 필요')).toBeTruthy()
   fireEvent.click(overall.getByText('검토 이력 · 1건'))
   expect(overall.getByText('이전 승인')).toBeTruthy()
@@ -1206,7 +1205,7 @@ it('저장 충돌에서는 전체 검토를 다시 확인하도록 표시하고 
   fireEvent.click(screen.getByRole('button', { name: 'E01 검토 저장' }))
   await screen.findByText('저장 충돌')
   fireEvent.click(reviewArea('전체·비교'))
-  expect(within(screen.getByRole('region', { name: '전체 검토' })).getByText('다시 확인 필요')).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '평가 결과 및 최종 승인' }).parentElement!.textContent).toContain('다시 확인 필요')
   const baseline = within(screen.getByRole('region', { name: '다음 평가의 비교 기준' }))
   expect(baseline.getByText('비교 기준 상태를 다시 확인해 주세요.')).toBeTruthy()
   expect(baseline.queryByText('이 결과를 비교 기준으로 사용 중이에요.')).toBeNull()
@@ -1216,25 +1215,24 @@ it('저장 충돌에서는 전체 검토를 다시 확인하도록 표시하고 
 })
 
 it('전체 검토와 비교 기준을 구분하고 차단된 이유를 해당 작업에 보여준다', async () => {
-  const value = readyForOverall()
-  value.can_approve = false
+  const value = structuredClone(state)
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(value)
   const save = vi.spyOn(opsApi, 'saveEvaluationReview')
   const promote = vi.spyOn(opsApi, 'promoteEvaluationBaseline')
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  const overall = within(screen.getByRole('region', { name: '전체 검토' }))
+  const overall = within(screen.getByRole('region', { name: '평가 결과 및 최종 승인' }))
   const baseline = within(screen.getByRole('region', { name: '다음 평가의 비교 기준' }))
   expect(overall.getByText('승인하려면 모든 답변을 문제없음으로 저장해 주세요.')).toBeTruthy()
-  expect(overall.getByRole('button', { name: '검토 승인 저장' })).toHaveProperty('disabled', true)
-  expect(baseline.getByText('전체 검토를 승인한 뒤 지정할 수 있어요.')).toBeTruthy()
+  expect(overall.getByRole('button', { name: '최종 승인' })).toHaveProperty('disabled', true)
+  expect(baseline.getByText('품질 판정이 합격이고 최종 승인을 마친 뒤 지정할 수 있어요.')).toBeTruthy()
   expect(baseline.getByRole('button', { name: '비교 기준으로 지정' })).toHaveProperty('disabled', true)
   expect(save).not.toHaveBeenCalled()
   expect(promote).not.toHaveBeenCalled()
 })
 
 it('기준 해제 이유는 전체 의견과 분리하고 명시적인 해제에만 전송한다', async () => {
-  const value = readyForOverall()
+  const value = setCurrentQualityResult(readyForOverall(), 'PASS')
   value.is_baseline = true
   value.baseline_version = 3
   const result = { ...value, is_baseline: false, baseline_version: 4 }
@@ -1258,7 +1256,7 @@ it('기준 해제 이유는 전체 의견과 분리하고 명시적인 해제에
 })
 
 it('전체 검토 저장으로 비교 기준이 해제돼도 작성 중이던 해제 이유를 보존한다', async () => {
-  const value = readyForOverall()
+  const value = setCurrentQualityResult(readyForOverall(), 'PASS')
   value.is_baseline = true
   const result = { ...value, is_baseline: false, approval_current: true }
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(value)
@@ -1270,7 +1268,7 @@ it('전체 검토 저장으로 비교 기준이 해제돼도 작성 중이던 �
   fireEvent.click(screen.getByLabelText('모든 질문과 공고 내용, 답변을 확인했어요.'))
   fireEvent.click(screen.getByText('비교 기준 해제하기'))
   fireEvent.change(screen.getByLabelText('기준 해제 이유'), { target: { value: '미완성 해제 이유' } })
-  fireEvent.click(screen.getByRole('button', { name: '검토 승인 저장' }))
+  fireEvent.click(screen.getByRole('button', { name: '최종 승인' }))
   await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('run', 'APPROVED', '전체 검토 의견', expect.objectContaining({ review_version: 0 })))
   expect(screen.getByLabelText('기준 해제 이유')).toHaveProperty('value', '미완성 해제 이유')
   expect(screen.getByText('비교 기준이 해제되어 작성 중이던 이유는 저장되지 않았어요.')).toBeTruthy()
@@ -1311,8 +1309,8 @@ it('과거 기준 승인 이력과 오래된 합격 결과를 각각 보존한�
   await screen.findByRole('button', { name: /^답변 확인 ·/ })
   fireEvent.click(reviewArea('전체·비교'))
   expect(screen.getByText('이전 기준 확인 기록 · 1건')).toBeTruthy()
-  const resultHeader = within(document.getElementById('quality-review')!).getByRole('heading', { name: '전체 답변 결과' }).parentElement!
-  expect(resultHeader.textContent).toContain('다시 판정 필요')
+  const resultHeader = within(document.getElementById('quality-review')!).getByText('품질 판정').parentElement!
+  expect(resultHeader.textContent).toContain('다시 확인 필요')
   expect(resultHeader.textContent).not.toContain('합격')
 })
 
@@ -1398,8 +1396,8 @@ it('전체 검토로 이동하면 해당 단계만 열고, 접었다 열어도 �
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(value)
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  fireEvent.click(screen.getByRole('button', { name: '전체 검토 보기' }))
-  const overall = document.getElementById('overall-review')!
+  fireEvent.click(screen.getByRole('button', { name: '최종 승인 보기' }))
+  const overall = document.getElementById('quality-review')!
   await waitFor(() => expect(document.activeElement).toBe(overall))
   expect(reviewArea('전체·비교').getAttribute('aria-pressed')).toBe('true')
   expect(reviewArea('답변 확인').getAttribute('aria-pressed')).toBe('false')
@@ -1414,12 +1412,12 @@ it('결과로 이동하면 전체 비교가 열리고 전체 답변 결과에 �
   const assess = vi.spyOn(opsApi, 'assessEvaluationQuality')
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  fireEvent.click(screen.getByRole('button', { name: '전체 답변 결과 보기 (선택)' }))
+  fireEvent.click(screen.getByRole('button', { name: '평가 결과 보기' }))
   const final = document.getElementById('quality-review')!
   await waitFor(() => expect(document.activeElement).toBe(final))
   expect(reviewArea('답변 확인').getAttribute('aria-pressed')).toBe('false')
   expect(reviewArea('전체·비교').getAttribute('aria-pressed')).toBe('true')
-  expect(screen.getByRole('button', { name: '결과 판정하기' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /판정하기/ })).toBeNull()
   expect(assess).not.toHaveBeenCalled()
 })
 
@@ -1433,8 +1431,8 @@ it.each(['NOT_EVALUATED', 'STALE', 'FAIL'] as const)('비교 기준에 필요한
   fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
   const baseline = within(screen.getByRole('region', { name: '다음 평가의 비교 기준' }))
   expect(baseline.getByRole('button', { name: '비교 기준으로 지정' })).toHaveProperty('disabled', true)
-  expect(baseline.getByText(status === 'NOT_EVALUATED' ? '전체 답변 결과를 먼저 판정해 주세요.' : status === 'STALE' ? '전체 답변 결과를 다시 판정해 주세요.' : '전체 답변 결과가 합격이어야 지정할 수 있어요.')).toBeTruthy()
-  fireEvent.click(baseline.getByRole('button', { name: '전체 답변 결과로 이동' }))
+  expect(baseline.getByText('품질 판정이 합격이고 최종 승인을 마친 뒤 지정할 수 있어요.')).toBeTruthy()
+  fireEvent.click(baseline.getByRole('button', { name: '평가 결과로 이동' }))
   await waitFor(() => expect(document.activeElement?.id).toBe('quality-review'))
   expect(reviewArea('전체·비교').getAttribute('aria-pressed')).toBe('true')
   expect(assess).not.toHaveBeenCalled()
@@ -1455,23 +1453,26 @@ it('답변 확인 제목에 결과 바로가기는 없고 결과 상태는 전�
   expect(assess).not.toHaveBeenCalled()
 })
 
-it('질문을 아직 확인하지 않아도 결과로 바로 이동하고 사용자가 누를 때만 판정한다', async () => {
-  const input = structuredClone(state)
-  const result = withQualityResult('NEEDS_REVIEW')
+it('기존 검토는 조회로 이력을 쓰지 않고 미리 계산한 합격 결과로 최종 승인을 요청할 수 있다', async () => {
+  const input = readyForOverall()
+  input.quality!.preview = { status: 'PASS', reasons: [] }
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(input)
-  const assess = vi.spyOn(opsApi, 'assessEvaluationQuality').mockResolvedValue(result)
+  const approve = vi.spyOn(opsApi, 'saveEvaluationReview').mockResolvedValue(approvedReview())
+  const assess = vi.spyOn(opsApi, 'assessEvaluationQuality')
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
-  fireEvent.click(await screen.findByRole('button', { name: /^답변 확인 ·/ }))
-  expect(screen.getByLabelText('E01 판단')).toHaveProperty('value', '')
-  fireEvent.click(reviewArea('전체·비교'))
-  const final = document.getElementById('quality-review')!
-  expect(final.closest('[hidden]')).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
+  const area = within(screen.getByRole('region', { name: '평가 결과 및 최종 승인' }))
+  expect(area.getByText('합격')).toBeTruthy()
+  expect(area.getByText(/기존 검토를 현재 기준으로/)).toBeTruthy()
+  expect(area.queryByRole('button', { name: /판정하기/ })).toBeNull()
+  expect(approve).not.toHaveBeenCalled()
+  fireEvent.change(area.getByLabelText('검토 의견'), { target: { value: '확인' } })
+  fireEvent.click(area.getByLabelText('모든 질문과 공고 내용, 답변을 확인했어요.'))
+  fireEvent.click(area.getByRole('button', { name: '최종 승인' }))
+  await area.findByText('승인 완료')
+  expect(approve).toHaveBeenCalledOnce()
   expect(assess).not.toHaveBeenCalled()
-  const button = within(final).getByRole('button', { name: '결과 판정하기' })
-  expect(button).toHaveProperty('disabled', false)
-  fireEvent.click(button)
-  await waitFor(() => expect(assess).toHaveBeenCalledExactlyOnceWith('run', 'input'))
-  expect(within(final).getByText('확인 필요')).toBeTruthy()
+  expect(area.getByText('결과 확인 이력 · 1건')).toBeTruthy()
 })
 
 it.each(['material', 'quality'] as const)('%s 정보가 없어도 전체 결과 영역에 접근해 확인 불가를 본다', async (missing) => {
@@ -1484,7 +1485,7 @@ it.each(['material', 'quality'] as const)('%s 정보가 없어도 전체 결과 
   fireEvent.click(reviewArea('전체·비교'))
   const final = document.getElementById('quality-review')!
   expect(final.closest('[hidden]')).toBeNull()
-  expect(final.textContent).toContain(missing === 'quality' ? '결과를 확인할 수 없어요.' : '확인 불가')
+  expect(final.textContent).toContain('확인 불가')
   expect(assess).not.toHaveBeenCalled()
 })
 
@@ -1497,7 +1498,7 @@ it('저장하지 않은 답변이 있으면 판정을 잠그고 그 이유를 �
   fireEvent.change(screen.getByLabelText('E01 무엇을 더 확인해야 하나요?'), { target: { value: '공고 내용 확인 중' } })
   fireEvent.click(reviewArea('전체·비교'))
   const final = document.getElementById('quality-review')!
-  expect(within(final).getByRole('button', { name: '결과 판정하기' })).toHaveProperty('disabled', true)
+  expect(within(final).queryByRole('button', { name: /판정하기/ })).toBeNull()
   expect(within(final).getByText('작성 중인 답변은 결과에 반영되지 않았어요. 먼저 저장해 주세요.')).toBeTruthy()
   fireEvent.click(reviewArea('답변 확인'))
   expect(screen.getByLabelText('E01 무엇을 더 확인해야 하나요?')).toHaveProperty('value', '공고 내용 확인 중')
@@ -1540,9 +1541,9 @@ it('전체 검토와 다음 평가 기준의 버튼을 구분하고 같은 간�
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(readyForOverall())
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
-  const saveGroup = screen.getByRole('group', { name: '전체 검토 저장' })
-  const approval = within(saveGroup).getByRole('button', { name: '검토 승인 저장' })
-  const changes = within(saveGroup).getByRole('button', { name: '수정 필요 저장' })
+  const saveGroup = screen.getByRole('group', { name: '최종 승인 및 수정 요청' })
+  const approval = within(saveGroup).getByRole('button', { name: '최종 승인' })
+  const changes = within(saveGroup).getByRole('button', { name: '수정 필요' })
   const baseline = screen.getByRole('button', { name: '비교 기준으로 지정' })
   expect(saveGroup.className).toContain('gap-3')
   expect(baseline.closest('section')?.getAttribute('aria-label')).toBe('다음 평가의 비교 기준')
@@ -1557,10 +1558,7 @@ it('전체 검토와 다음 평가 기준의 버튼을 구분하고 같은 간�
 
 
 it('비교 기준의 교체 안내는 지정할 수 있을 때 보이고 상세 설명은 도움말로 연다', async () => {
-  const value = readyForOverall(true)
-  value.can_promote = true
-  value.quality!.status = 'PASS'
-  value.quality!.is_current = true
+  const value = approvedReview()
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(value)
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
@@ -1580,7 +1578,7 @@ it('관리자 작성 자료는 별도 기준 승인 없이 답변을 검토하�
   const saveFixture = vi.spyOn(opsApi, 'saveFixtureReview')
   const saved = structuredClone(value)
   saved.case_reviews = [review('SUITABLE')]
-  const saveCase = vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(saved)
+  const saveCase = vi.spyOn(opsApi, 'saveEvaluationCaseReview').mockResolvedValue(setCurrentQualityResult(saved, saved.case_reviews[0]?.decision === 'UNSUITABLE' ? 'FAIL' : 'PASS'))
   render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
   await screen.findByRole('button', { name: /^답변 확인 ·/ })
   expect(screen.getByText('관리자가 작성한 평가 조건')).toBeTruthy()

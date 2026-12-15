@@ -23,7 +23,7 @@ from .quality import (
 )
 from .quality_policy import judge
 from .reviews import promote_baseline, review_material
-from .services import RequestConflict
+from .services import RequestConflict, ResultsUnavailable
 from .test_reviews import ReviewFixture
 from .views import FixtureReviewSerializer
 
@@ -112,6 +112,103 @@ class FixtureReviewRequestTests(SimpleTestCase):
 class QualityTests(ReviewFixture, TestCase):
     def state(self):
         return self.client.get(self.url + "/review").json()
+
+    def post_review(self, state, decision, *, case=False, index=0):
+        payload = {
+            "decision": decision,
+            "comment": "검토 기록",
+            "capture_sha256": state["material"]["capture_sha256"],
+            "fixture_sha256": state["material"]["fixture_sha256"],
+            "rubric_version": state["rubric"]["version"],
+            "review_version": state["review_version"],
+        }
+        if case:
+            payload["case_id"] = state["material"]["cases"][index]["case_id"]
+        path = "/case-review" if case else "/review"
+        return self.client.post(self.url + path, payload, format="json")
+
+    def test_each_case_save_assesses_and_invalidates_the_previous_approval(self):
+        self.promote()
+        state = self.state()
+        for decision, expected in [
+            ("DEFERRED", "NEEDS_REVIEW"),
+            ("UNSUITABLE", "FAIL"),
+            ("SUITABLE", "PASS"),
+        ]:
+            before = state["quality"]["history"]
+            response = self.post_review(state, decision, case=True)
+            self.assertEqual(response.status_code, 200)
+            state = response.json()
+            self.assertTrue(state["quality"]["is_current"])
+            self.assertEqual(state["quality"]["status"], expected)
+            self.assertEqual(state["quality"]["history"][1:], before)
+            self.assertEqual(state["can_approve"], expected == "PASS")
+            self.assertFalse(state["approval_current"])
+            self.assertFalse(state["is_baseline"])
+            self.assertFalse(state["can_promote"])
+        self.assertEqual(self.post_review(state, "APPROVED").status_code, 200)
+        self.assertTrue(self.state()["can_promote"])
+
+    def test_pending_questions_are_assessed_on_each_save_without_automatic_approval(self):
+        material = review_material(self.run)
+        material["cases"].append({**material["cases"][0], "case_id": "E02"})
+        with (
+            patch("apps.evaluations.reviews.review_material", return_value=material),
+            patch("apps.evaluations.views.review_material", return_value=material),
+            patch(
+                "apps.evaluations.review_eligibility.get_dataset",
+                return_value={
+                    "case_ids": ["E01", "E02"],
+                    "fixture_sha256": material["fixture_sha256"],
+                },
+            ),
+        ):
+            state = self.post_review(self.state(), "SUITABLE", case=True).json()
+            self.assertEqual(state["quality"]["status"], "NEEDS_REVIEW")
+            self.assertEqual(state["quality"]["history"][0]["reasons"][0]["case_id"], "E02")
+            self.assertFalse(state["can_approve"])
+            result = self.post_review(state, "SUITABLE", case=True, index=1).json()
+            self.assertEqual(result["quality"]["status"], "PASS")
+            self.assertEqual(len(result["quality"]["history"]), 2)
+            self.assertTrue(result["can_approve"])
+            self.assertFalse(result["approval_current"])
+
+    def test_missing_required_citation_prevents_approval_even_if_all_answers_are_suitable(self):
+        material = review_material(self.run)
+        material["cases"][0]["cited_orders"] = []
+        material["cases"][0]["expected_citation_orders"] = [0]
+        with (
+            patch("apps.evaluations.reviews.review_material", return_value=material),
+            patch("apps.evaluations.views.review_material", return_value=material),
+        ):
+            state = self.post_review(self.state(), "SUITABLE", case=True).json()
+            self.assertEqual(state["quality"]["status"], "FAIL")
+            self.assertFalse(state["can_approve"])
+            self.assertEqual(self.post_review(state, "APPROVED").status_code, 409)
+            self.assertFalse(self.run.reviews.exists())
+            self.assertEqual(self.post_review(state, "CHANGES_REQUESTED").status_code, 200)
+
+    def test_failed_assessment_rolls_back_case_review_version_and_baseline(self):
+        self.promote()
+        before = self.state()
+        with patch("apps.evaluations.reviews.assess", side_effect=ResultsUnavailable):
+            response = self.post_review(before, "DEFERRED", case=True)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.state(), before)
+
+    def test_legacy_review_previews_without_writing_and_assesses_on_approval(self):
+        self.post_review(self.state(), "SUITABLE", case=True)
+        self.run.assessments.all().delete()
+        state = self.state()
+        self.assertEqual(state["quality"]["preview"]["status"], "PASS")
+        self.assertTrue(state["can_approve"])
+        self.assertFalse(state["can_promote"])
+        self.assertFalse(self.run.assessments.exists())
+        approved = self.post_review(state, "APPROVED").json()
+        self.assertIsNone(approved["quality"]["preview"])
+        self.assertEqual(approved["quality"]["status"], "PASS")
+        self.assertTrue(approved["can_promote"])
+        self.assertEqual(self.run.assessments.count(), 1)
 
     def test_different_scope_blocks_review_and_quality_even_with_matching_artifact_hash(self):
         current = self.state()

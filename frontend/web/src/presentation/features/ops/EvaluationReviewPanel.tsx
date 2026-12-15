@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { clearEvaluationBaseline, getEvaluationReview, OpsApiError, promoteEvaluationBaseline, saveEvaluationCaseReview, saveEvaluationReview } from '../../../data/ops/opsApi'
+import { clearEvaluationBaseline, getEvaluationReview, OpsApiError, promoteEvaluationBaseline, reviewQuality, saveEvaluationCaseReview, saveEvaluationReview } from '../../../data/ops/opsApi'
 import type { CaseReviewDecision, EvaluationReview, EvaluationRun } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { QualityResultPanel } from './QualityReviewPanel'
 import { EvaluationReviewProgress } from './EvaluationReviewProgress'
 import { MonitoringHelp } from './MonitoringHelp'
-import { ProductionPromptPanel } from './ProductionPromptPanel'
+import { BlockedPromptReview, ProductionPromptPanel } from './ProductionPromptPanel'
 
 type ReviewPanel = 'answers' | 'overall'
 
@@ -34,8 +34,11 @@ function initialSelection(data: EvaluationReview): { panel: ReviewPanel; caseId?
   return pending ? { panel: 'answers', caseId: pending.id } : { panel: 'answers' }
 }
 
-export function EvaluationReviewPanel({ runId, owner, prompt, onExpired, onChanged }: {
-  owner?: string; prompt?: NonNullable<EvaluationRun['live_config']>['prompt']; runId: string; onExpired: () => void; onChanged: () => void }) {
+export function EvaluationReviewPanel({ runId, owner, prompt, executionMode, isScheduled, onExpired, onChanged }: {
+  runId: string; owner?: string; prompt?: NonNullable<EvaluationRun['live_config']>['prompt']
+  executionMode?: EvaluationRun['execution_mode']; isScheduled?: boolean
+  onExpired: () => void; onChanged: () => void
+}) {
   const [data, setData] = useState<EvaluationReview | null>(null)
   const [loading, setLoading] = useState(true)
   const [comment, setComment] = useState('')
@@ -110,21 +113,51 @@ export function EvaluationReviewPanel({ runId, owner, prompt, onExpired, onChang
             : caseChecks.some((item) => !item.current) ? '확인 중'
               : caseChecks.some((item) => item.review?.decision === 'DEFERRED') ? '판단 보류'
                 : caseChecks.some((item) => item.review?.decision === 'UNSUITABLE') ? '문제 있음' : '확인 완료'
+  const quality = data?.quality ?? null
+  const result = reviewQuality(quality)
+  const suitableCount = caseChecks.filter((item) => item.current && item.review?.decision === 'SUITABLE').length
+  const allSuitable = caseItems.length > 0 && suitableCount === caseItems.length
+  const canApprove = data?.can_approve && allSuitable && result.canApprove
+  const approvalComplete = data?.approval_current && result.passed
   const overallStatus = !data?.material && !data?.is_baseline ? '확인 불가'
     : comment !== '' || confirmed || clearReason !== '' ? '작성 중'
     : loadFailed || conflict ? '다시 확인 필요'
       : data?.is_baseline ? data.baseline_requires_review ? '기준 재확인 필요' : '비교 기준 사용 중'
-        : data?.approval_current ? '검토 승인'
+        : approvalComplete ? '검토 승인'
           : latest?.decision === 'APPROVED' ? '다시 확인 필요'
             : latest?.decision === 'CHANGES_REQUESTED' ? '수정 의견 기록됨' : '선택'
   const overallReviewStatus = loading ? '확인 중'
     : loadFailed || conflict ? '다시 확인 필요'
       : !data?.material ? '확인 불가'
-        : data.approval_current ? '승인 완료'
+        : approvalComplete ? '승인 완료'
           : latest?.decision === 'APPROVED' ? '다시 확인 필요'
             : latest?.decision === 'CHANGES_REQUESTED' ? '수정 필요' : '승인 전'
-  const quality = data?.quality
+  const hasOverallReview = data && (!!data.material || data.is_baseline || data.reviews.length > 0 || data.baseline_history.length > 0)
   const previousServerPolicy = quality?.policy?.definition.version === 'fixed-evidence-quality-v1'
+  const renderPromptReview = () => {
+    const blocked = (...reasons: string[]) => <BlockedPromptReview reasons={reasons} />
+    if (isScheduled) return blocked('정기 평가는 운영 중인 프롬프트를 사용해요. 새 평가에서 적용할 버전을 직접 선택해 주세요.')
+    if (executionMode !== 'live') return blocked('저장된 답변을 사용한 평가예요. 새 평가에서 ‘새 응답 생성’을 선택하고 적용할 프롬프트 버전을 지정해 주세요.')
+    if (!prompt?.version) return blocked(prompt
+      ? '이 프롬프트에는 Langfuse 버전이 없어요. 새 평가에서 프롬프트를 새 버전으로 등록하고 평가해 주세요.'
+      : '기본 프롬프트를 사용한 평가예요. 새 평가에서 ‘새 응답 생성’을 선택하고 Langfuse에 등록한 프롬프트 버전으로 평가해 주세요.')
+    if (!owner) return blocked('관리자 로그인 상태를 확인해 주세요.')
+    if (busy || loading) return blocked('검토 기록을 갱신하고 있어요.')
+    if (confirmRefresh) return blocked('작성 중인 내용을 유지할지 먼저 선택해 주세요.')
+    if (loadFailed || conflict || !data?.material) return blocked('검토 새로고침으로 최신 검토 자료를 확인해 주세요.')
+    if (previousServerPolicy) return blocked('평가 서버를 업데이트한 뒤 검토를 새로고침해 주세요.')
+
+    const reasons: string[] = []
+    if (hasUnsaved) reasons.push('작성 중인 검토 내용을 저장하거나 입력을 지워 주세요.')
+    if (!allSuitable) reasons.push('모든 질문의 검토 결과가 적합이어야 해요.')
+    if (result.invalid) reasons.push('품질 판정 기록을 확인할 수 없어요. 검토를 새로고침해 주세요.')
+    else if (!result.canApprove) reasons.push('품질 판정이 합격이어야 해요. 평가 결과에서 판정 이유를 확인해 주세요.')
+    if (!approvalComplete || latest?.decision !== 'APPROVED') reasons.push('평가 결과를 확인하고 최종 승인을 저장해 주세요.')
+    if (reasons.length) return <BlockedPromptReview reasons={reasons} />
+    if (!data.can_promote || !latest) return blocked('운영 적용 조건을 확인할 수 없어요. 검토 새로고침으로 최신 판정과 승인을 확인해 주세요.')
+    return <ProductionPromptPanel key={latest.id} owner={owner} onExpired={onExpired}
+      candidate={{ runId, reviewId: latest.id, name: prompt.name, version: prompt.version, sha256: prompt.sha256, text: prompt.text }} />
+  }
   const otherDraftCase = Object.keys(caseDrafts).find((id) => id !== caseItems[selectedIndex]?.case_id)
   const canGuide = !hasDrafts && !locked && !error && !!data?.quality?.input_sha256
   const nextPendingCase = caseChecks.find((item) => item.id !== savedCase && !item.current)
@@ -142,18 +175,25 @@ export function EvaluationReviewPanel({ runId, owner, prompt, onExpired, onChang
     inFlight.current = true; setBusy(true); setError(''); setNotice('')
     try {
       const value = await saveEvaluationCaseReview(runId, caseId, draft.decision, draft.decision === 'SUITABLE' ? '' : draft.comment.trim(), stamp())
+      const assessed = reviewQuality(value.quality)
+      if (assessed.invalid || !assessed.current || !value.material?.cases.length ||
+          value.material.capture_sha256 !== data.material.capture_sha256 || value.material.fixture_sha256 !== data.material.fixture_sha256) {
+        setConflict(true); setError('저장된 검토와 자동 판정 결과를 확인할 수 없어요. 검토를 새로고침해 주세요.')
+        return
+      }
       setData(value); setConfirmed(false)
       setCaseDrafts((drafts) => Object.fromEntries(Object.entries(drafts).filter(([id]) => id !== caseId)))
       setNotice(`${caseId} 사례 검토를 저장했습니다.`); setSavedCase(caseId); onChanged()
       if (advance && caseItems[selectedIndex + 1]) navigateReview(`case-review-${caseItems[selectedIndex + 1].case_id}`)
     } catch (reason) {
-      if (reason instanceof OpsApiError && reason.status === 409) setConflict(true)
+      if (reason instanceof OpsApiError && (reason.status === 409 || (reason.status >= 200 && reason.status < 300))) setConflict(true)
       if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()
       else setError(reason instanceof Error ? reason.message : '사례 검토를 저장하지 못했습니다.')
     } finally { inFlight.current = false; setBusy(false) }
   }
   const mutate = async (decision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'CLEAR') => {
     if (inFlight.current || locked || !data || (decision !== 'CLEAR' && !data.material) || (!decision && !latest)) return
+    if (decision === 'APPROVED' && !canApprove) return
     if (previousServerPolicy && decision !== 'CLEAR') return
     if (decision !== 'CLEAR' && hasDrafts) return
     inFlight.current = true; setBusy(true); setError(''); setNotice('')
@@ -175,13 +215,13 @@ export function EvaluationReviewPanel({ runId, owner, prompt, onExpired, onChang
     } finally { inFlight.current = false; setBusy(false) }
   }
   const overallForm = data?.material && <div className="grid gap-3">
-    {!data.can_approve && <p className="text-sm text-amber-800">승인하려면 모든 답변을 문제없음으로 저장해 주세요.</p>}
+    {!allSuitable && <p className="text-sm text-amber-800">승인하려면 모든 답변을 문제없음으로 저장해 주세요.</p>}
     {data.is_baseline && <p className="text-sm text-amber-800">새 검토를 저장하면 이 비교 기준이 해제돼요.</p>}
     <label className="grid gap-2 text-sm font-semibold">검토 의견<textarea rows={3} maxLength={3000} required className="w-full rounded-xl border border-line p-3 font-normal" value={comment} disabled={locked} onChange={(event) => setComment(event.target.value)} placeholder="전체 답변을 확인한 의견을 적어 주세요." /></label>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="shrink-0" required checked={confirmed} disabled={locked} onChange={(event) => setConfirmed(event.target.checked)} />모든 질문과 공고 내용, 답변을 확인했어요.</label>
-    <div className="flex flex-wrap items-center gap-3" role="group" aria-label="전체 검토 저장">
-      <button className={`${styles.primaryButton} min-h-11 !text-sm`} disabled={locked || previousServerPolicy || hasDrafts || !data.can_approve || !confirmed || !comment.trim()} onClick={() => void mutate('APPROVED')}>검토 승인 저장</button>
-      <button className={`${styles.secondaryButton} min-h-11 !text-sm`} disabled={locked || previousServerPolicy || hasDrafts || !confirmed || !comment.trim()} onClick={() => void mutate('CHANGES_REQUESTED')}>수정 필요 저장</button>
+    <div className="flex flex-wrap items-center gap-3" role="group" aria-label="최종 승인 및 수정 요청">
+      <button className={`${styles.primaryButton} min-h-11 !text-sm`} disabled={locked || previousServerPolicy || hasDrafts || !canApprove || !confirmed || !comment.trim()} onClick={() => void mutate('APPROVED')}>최종 승인</button>
+      <button className={`${styles.secondaryButton} min-h-11 !text-sm`} disabled={locked || previousServerPolicy || hasDrafts || !confirmed || !comment.trim()} onClick={() => void mutate('CHANGES_REQUESTED')}>수정 필요</button>
     </div>
   </div>
   return <section className={styles.card} aria-label="응답 검토와 기준 지정">
@@ -195,9 +235,11 @@ export function EvaluationReviewPanel({ runId, owner, prompt, onExpired, onChang
     {loading && data && <p role="status" className="text-sm">최신 검토 자료를 불러오는 동안 저장을 중지합니다.</p>}
     {loadFailed && <p className="text-sm text-amber-800">최신 검토 자료를 확인하지 못했습니다. 새로고침에 성공한 뒤 판단을 저장하세요.</p>}
     {conflict && <p className="text-sm text-amber-800">다른 검토나 자료 변경이 있습니다. 입력은 보존했으며 저장을 중지했습니다. 검토 새로고침으로 최신 기록을 확인한 뒤 다시 판단하세요.</p>}
-    {!data ? loading && <p role="status">검토 자료를 불러오고 있습니다.</p> : <>
+    {!data && loading && <p role="status">검토 자료를 불러오고 있습니다.</p>}
+    {!data && loadFailed && <BlockedPromptReview reasons={['검토 새로고침으로 최신 검토 자료를 확인해 주세요.']} />}
+    {data && <>
       {data.material_error && <p role="alert" className="text-sm text-red-700">{data.material_error}</p>}
-      {previousServerPolicy && <p role="alert" className="text-sm text-amber-800">현재 평가 서버가 이전 판정 방식을 사용하고 있어요. 최신 서버로 업데이트한 뒤 전체 결과를 판정해 주세요.</p>}
+      {previousServerPolicy && <p role="alert" className="text-sm text-amber-800">현재 평가 서버가 이전 판정 방식을 사용하고 있어요. 최신 서버로 업데이트한 뒤 검토를 새로고침해 주세요.</p>}
       {data.baseline_requires_review && <p className="rounded-xl bg-amber-50 p-3 text-sm">이전에 지정한 비교 기준을 다시 검토해야 합니다. 검토와 품질 판정을 마치기 전에는 새 평가에 사용할 수 없습니다.</p>}
       {busy && <p role="status" className="text-sm">저장 중이에요.</p>}
       {activePanel === 'answers' && otherDraftCase && <p className="text-sm text-amber-800">다른 질문에 저장하지 않은 판단이 있어요. <button type="button" className="font-semibold underline focus-visible:outline-2 focus-visible:outline-brand-primary" disabled={locked} onClick={() => navigateReview(`case-review-${otherDraftCase}`)}>작성 중인 질문으로 이동</button></p>}
@@ -278,7 +320,7 @@ export function EvaluationReviewPanel({ runId, owner, prompt, onExpired, onChang
             {selectedIndex < caseItems.length - 1 && <button className={`${styles.primaryButton} min-h-11 !text-sm`} disabled={locked || !caseDrafts[item.case_id] || !draft.decision || (needsReason && !draft.comment.trim())} onClick={() => void saveCase(item.case_id, true)}>저장하고 다음 질문</button>}
             <button className={`${selectedIndex < caseItems.length - 1 ? styles.secondaryButton : styles.primaryButton} min-h-11 !text-sm`} disabled={locked || !caseDrafts[item.case_id] || !draft.decision || (needsReason && !draft.comment.trim())} onClick={() => void saveCase(item.case_id)}>{item.case_id} 검토 저장</button>
           </div>
-          {savedCase === item.case_id && !caseDrafts[item.case_id] && <div className="grid justify-items-start gap-3 rounded-lg bg-green-50 p-3 text-sm text-brand-primary"><p role="status">저장했어요.</p>{canGuide && nextPendingCase && <button type="button" className={`${styles.secondaryButton} min-h-11 !text-sm`} onClick={() => navigateReview(`case-review-${nextPendingCase.id}`)}>확인이 필요한 질문으로 이동</button>}</div>}
+          {savedCase === item.case_id && !caseDrafts[item.case_id] && <div className="grid justify-items-start gap-3 rounded-lg bg-green-50 p-3 text-sm text-brand-primary"><p role="status">저장했어요.</p>{result.current && <p>품질 판정 · {{ PASS: '합격', FAIL: '불합격', NEEDS_REVIEW: '검토 필요' }[result.current.status]}</p>}{canGuide && !nextPendingCase && <button type="button" className={`${styles.secondaryButton} min-h-11 !text-sm`} onClick={() => navigateReview('quality-review')}>평가 결과 및 최종 승인 보기</button>}{canGuide && nextPendingCase && <button type="button" className={`${styles.secondaryButton} min-h-11 !text-sm`} onClick={() => navigateReview(`case-review-${nextPendingCase.id}`)}>확인이 필요한 질문으로 이동</button>}</div>}
           {!!history.length && <details><summary className="cursor-pointer text-sm">{item.case_id} 검토 이력 · {history.length}건</summary><ol className="mt-2 space-y-2">{history.map((review) => <li key={review.id} className="rounded-xl bg-slate-50 p-3 text-sm"><p>{caseLabel(review.decision)} · {review.reviewed_by} · {new Date(review.created_at).toLocaleString('ko-KR')}</p>{review.comment && <p className="whitespace-pre-wrap">{review.comment}</p>}</li>)}</ol></details>}
         </div>
       </article>})}
@@ -287,25 +329,22 @@ export function EvaluationReviewPanel({ runId, owner, prompt, onExpired, onChang
       </div>
       </div>
       <div hidden={activePanel !== 'overall'}>
-      <section id="overall-review" aria-label="전체 검토와 비교 기준" tabIndex={-1} style={{ scrollMarginTop: 'calc(var(--workspace-header-h, 0px) + 1rem)' }} className="min-w-0 rounded-xl border border-line bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary">
-        <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-2 px-4 py-3 text-base font-bold text-ink"><h3>전체 검토와 비교 기준</h3><span className={`${workspaceTagClassName(overallStatus === '검토 승인' || overallStatus === '비교 기준 사용 중' ? 'ok' : overallStatus === '기준 재확인 필요' ? 'warn' : 'info')} !text-sm`}>{overallStatus}</span></div>
-        <div className="grid gap-4 border-t border-line p-4">
+      <section id="overall-review" aria-label="전체 검토와 비교 기준" tabIndex={-1} style={{ scrollMarginTop: 'calc(var(--workspace-header-h, 0px) + 1rem)' }} className="min-w-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary">
+        <div className="grid min-w-0 gap-4">
       {activePanel === 'overall' && <EvaluationReviewProgress data={data} hasDrafts={hasDrafts} draftCaseId={Object.keys(caseDrafts)[0]} disabled={locked || !!error} onNavigate={navigateReview} />}
-      <QualityResultPanel key={`result:${runId}:${refresh}`} runId={runId} data={data} busy={locked || hasDrafts || previousServerPolicy} navigationDisabled={busy} hasAnswerDrafts={hasDrafts && !locked} needsRefresh={loadFailed || conflict} active={inFlight} onBusy={setBusy} onNavigate={navigateReview} onConflict={() => setConflict(true)} onExpired={onExpired} onSaved={(value) => { setData(value); setConfirmed(false); onChanged() }} />
       {!!quality?.fixture_reviews.length && <details className="rounded-xl border border-line p-4 text-sm"><summary className="cursor-pointer font-semibold">이전 기준 확인 기록 · {quality.fixture_reviews.length}건</summary><ol className="mt-3 grid gap-3">{quality.fixture_reviews.map((review) => <li key={review.id} className="rounded-xl bg-slate-50 p-3"><p>{{ APPROVED: '승인', CHANGES_REQUESTED: '수정 필요', DEFERRED: '판단 보류' }[review.decision]} · {review.reviewed_by} · {new Date(review.created_at).toLocaleString('ko-KR')}</p>{review.comment && <p className="mt-2 whitespace-pre-wrap">{review.comment}</p>}</li>)}</ol></details>}
-        {(data.material || data.is_baseline || data.reviews.length > 0 || data.baseline_history.length > 0) ? <>
-        {(busy || loading || loadFailed || conflict || confirmRefresh || hasDrafts) && <p className="text-sm text-amber-800">{busy ? '저장 중이에요.' : loading ? '최신 검토 기록을 불러오고 있어요.' : loadFailed || conflict ? '최신 검토 기록을 다시 확인해 주세요.' : confirmRefresh ? '새로고침 여부를 먼저 선택해 주세요.' : '작성 중인 답변을 저장해야 전체 검토와 기준 지정을 할 수 있어요.'}</p>}
-        <section aria-label="전체 검토" className="grid gap-3 rounded-xl bg-slate-50 p-4">
-          <div className="flex min-w-0 flex-wrap items-center gap-2"><h4 className="text-base font-bold">전체 검토</h4><span className={`${workspaceTagClassName(overallReviewStatus === '승인 완료' ? 'ok' : overallReviewStatus === '수정 필요' || overallReviewStatus === '다시 확인 필요' ? 'warn' : 'info')} !text-sm`}>{overallReviewStatus}</span></div>
-          {data.material ? data.approval_current ? <>
+        <section aria-label="평가 결과 및 최종 승인" className="grid min-w-0 gap-4 rounded-xl border border-line bg-white p-4">
+        {(busy || loading || loadFailed || conflict || confirmRefresh || hasDrafts) && <p className="text-sm text-amber-800">{busy ? '저장 중이에요.' : loading ? '최신 검토 기록을 불러오고 있어요.' : loadFailed || conflict ? '최신 검토 기록을 다시 확인해 주세요.' : confirmRefresh ? '새로고침 여부를 먼저 선택해 주세요.' : '작성 중인 답변을 저장해야 최종 승인과 기준 지정을 할 수 있어요.'}</p>}
+          <div className="flex min-w-0 flex-wrap items-center gap-2"><h3 className="text-base font-bold">평가 결과 및 최종 승인</h3><span className={`${workspaceTagClassName(overallReviewStatus === '승인 완료' ? 'ok' : overallReviewStatus === '수정 필요' || overallReviewStatus === '다시 확인 필요' ? 'warn' : 'info')} !text-sm`}>{overallReviewStatus}</span></div>
+          <QualityResultPanel data={data} suitableCount={suitableCount} navigationDisabled={busy}
+            hasAnswerDrafts={hasDrafts && !locked} needsRefresh={loadFailed || conflict || loading} onNavigate={navigateReview} />
+          {data.material ? approvalComplete ? <>
             <details className="group rounded-lg border border-line bg-white"><summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 text-sm font-semibold [&::-webkit-details-marker]:hidden"><span>검토 내용 변경하기</span><span aria-hidden="true" className="shrink-0 whitespace-nowrap text-xs text-brand-primary"><span className="group-open:hidden">펼치기 +</span><span className="hidden group-open:inline">접기 −</span></span></summary><div className="border-t border-line p-3">{overallForm}</div></details>
           </> : overallForm : <p className="text-sm">검토할 자료를 확인할 수 없어요.</p>}
           {!!data.reviews.length && <details><summary className="cursor-pointer text-sm font-semibold">검토 이력 · {data.reviews.length}건</summary><ol className="mt-3 grid gap-3">{data.reviews.map((review) => <li key={review.id} className="rounded-xl bg-white p-3 text-sm"><p className="font-semibold">{review.decision === 'APPROVED' ? '검토 승인' : '수정 필요'} · {review.reviewed_by} · {new Date(review.created_at).toLocaleString('ko-KR')}</p><p className="mt-2 whitespace-pre-wrap">{review.comment}</p></li>)}</ol></details>}
         </section>
-        {activePanel === 'overall' && owner && prompt?.version && data.can_promote && data.approval_current &&
-          latest?.decision === 'APPROVED' && !locked && !hasUnsaved && !previousServerPolicy &&
-          <ProductionPromptPanel key={latest.id} owner={owner} onExpired={onExpired}
-            candidate={{ runId, reviewId: latest.id, name: prompt.name, version: prompt.version, sha256: prompt.sha256, text: prompt.text }} />}
+        {activePanel === 'overall' && renderPromptReview()}
+        {hasOverallReview &&
         <section aria-label="다음 평가의 비교 기준" className="grid gap-3 rounded-xl border border-line p-4">
           <MonitoringHelp label="비교 기준" title={<h4 className="text-base font-bold">다음 평가의 비교 기준</h4>}><p>이 결과를 같은 자료로 진행하는 다음 평가의 비교 기준으로 사용해요. 이미 접수한 평가는 바뀌지 않아요. 이 실행에 새 검토를 저장하면 기준 지정이 해제됩니다.</p></MonitoringHelp>
           {data.is_baseline ? <>
@@ -315,14 +354,13 @@ export function EvaluationReviewPanel({ runId, owner, prompt, onExpired, onChang
               <div className="grid gap-3 border-t border-line p-3"><label className="grid gap-2 text-sm font-semibold">기준 해제 이유<textarea rows={3} maxLength={3000} className="w-full rounded-xl border border-line p-3 font-normal" value={clearReason} disabled={locked} onChange={(event) => setClearReason(event.target.value)} placeholder="기준을 해제하는 이유를 적어 주세요." /></label><div><button className={`${styles.secondaryButton} min-h-11 !text-sm`} disabled={locked || !clearReason.trim()} onClick={() => void mutate('CLEAR')}>비교 기준 해제</button></div></div>
             </details>
           </> : <>
-            {!data.material ? <p className="text-sm text-ink-muted">자료를 확인하지 못해 비교 기준을 지정할 수 없어요.</p> : !data.approval_current ? <p className="text-sm text-ink-muted">전체 검토를 승인한 뒤 지정할 수 있어요.</p> : !data.can_promote ? <p className="text-sm text-ink-muted">{!quality?.input_sha256 ? '전체 답변 결과를 확인할 수 없어요.' : !quality.is_current ? quality.history.length > 0 || quality.status !== 'NOT_EVALUATED' ? '전체 답변 결과를 다시 판정해 주세요.' : '전체 답변 결과를 먼저 판정해 주세요.' : '전체 답변 결과가 합격이어야 지정할 수 있어요.'}</p> : <p className="text-sm text-ink-muted">새 기준을 지정하면 기존 기준이 바뀌어요.</p>}
-            {data.material && data.approval_current && !data.can_promote && !!quality?.input_sha256 && <button type="button" className="min-h-11 justify-self-start rounded-md text-left text-sm font-semibold text-brand-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:opacity-60" disabled={busy} onClick={() => navigateReview('quality-review')}>전체 답변 결과로 이동</button>}
-            <div><button className={`${styles.secondaryButton} min-h-11 !text-sm`} disabled={locked || previousServerPolicy || hasDrafts || !data.material || !data.approval_current || !data.can_promote} onClick={() => void mutate()}>비교 기준으로 지정</button></div>
+            {!data.material ? <p className="text-sm text-ink-muted">자료를 확인하지 못해 비교 기준을 지정할 수 없어요.</p> : !approvalComplete || !data.can_promote ? <p className="text-sm text-ink-muted">품질 판정이 합격이고 최종 승인을 마친 뒤 지정할 수 있어요.</p> : <p className="text-sm text-ink-muted">새 기준을 지정하면 기존 기준이 바뀌어요.</p>}
+            {data.material && data.approval_current && !data.can_promote && !!quality?.input_sha256 && <button type="button" className="min-h-11 justify-self-start rounded-md text-left text-sm font-semibold text-brand-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:opacity-60" disabled={busy} onClick={() => navigateReview('quality-review')}>평가 결과로 이동</button>}
+            <div><button className={`${styles.secondaryButton} min-h-11 !text-sm`} disabled={locked || previousServerPolicy || hasDrafts || !data.material || !approvalComplete || !data.can_promote} onClick={() => void mutate()}>비교 기준으로 지정</button></div>
             {clearReason !== '' && <div className="grid gap-2 rounded-lg bg-slate-50 p-3"><p className="text-sm">비교 기준이 해제되어 작성 중이던 이유는 저장되지 않았어요.</p><label className="grid gap-2 text-sm font-semibold">기준 해제 이유<textarea rows={3} maxLength={3000} className="w-full rounded-xl border border-line p-3 font-normal" value={clearReason} disabled={locked} onChange={(event) => setClearReason(event.target.value)} /></label><div><button className={`${styles.secondaryButton} min-h-11 !text-sm`} disabled={locked} onClick={() => setClearReason('')}>작성한 이유 지우기</button></div></div>}
           </>}
           {!!data.baseline_history.length && <details><summary className="cursor-pointer text-sm font-semibold">비교 기준 변경 이력 · {data.baseline_history.length}건</summary><ol className="mt-3 grid gap-3">{data.baseline_history.map((item) => <li key={item.version} className="rounded-xl bg-slate-50 p-3 text-sm"><p className="font-semibold">버전 {item.version} · {item.run_id ? item.previous_run_id ? '교체' : '지정' : '해제'} · {item.changed_by} · {new Date(item.created_at).toLocaleString('ko-KR')}</p><p className="break-all">{item.previous_run_id ?? '기준 없음'} → {item.run_id ?? '기준 없음'}</p><p className="mt-2 whitespace-pre-wrap">{item.reason}</p></li>)}</ol></details>}
-        </section>
-        </> : <p className="text-sm">확인할 전체 검토가 없어요.</p>}
+        </section>}
         </div>
       </section>
       </div>

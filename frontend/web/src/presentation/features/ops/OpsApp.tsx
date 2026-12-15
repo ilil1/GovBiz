@@ -11,7 +11,7 @@ import { readPendingEvaluation, storePendingEvaluation, clearPendingEvaluation }
 import type { EvaluationPage, EvaluationRun, EvaluationCatalog, OpsSession, EvaluationSubmission } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { EvaluationReviewPanel } from './EvaluationReviewPanel'
-import { ProductionPromptPanel } from './ProductionPromptPanel'
+import { BlockedPromptReview, ProductionPromptPanel } from './ProductionPromptPanel'
 import { EvaluationDatasetPicker } from './EvaluationDatasetPicker'
 import { PromptVersionPicker } from './PromptVersionPicker'
 import { BudgetOverview, RunBudgetPanel } from './BudgetPanel'
@@ -829,7 +829,10 @@ function EvaluationDetail({ owner, onExpired, onReviewChanged }: { owner: string
             { label: '질문 관련성', value: run.summary.semanticAnswerRelevancy == null ? '미측정' : `${Number((run.summary.semanticAnswerRelevancy * 100).toFixed(2))}%`, help: 'AI 평가자가 답변의 각 내용이 질문과 관련이 있는지 판단한 점수예요. 관련성이 높아도 필요한 내용을 빠짐없이 답했거나 사실에 맞는다는 보장은 없어요.' },
           ].map(({ label, value, help }) => <div className="min-w-0 rounded-xl bg-[#f3f7f5] p-4" key={label}><MonitoringHelp label={label} title={<p className="text-sm text-ink-muted">{label}</p>}><div>{help}</div></MonitoringHelp><strong className="mt-1 block text-2xl">{value}</strong></div>)}</div>
         </section>}
-        {run.status === 'COMPLETED' && run.evaluation_scope === 'fixed-answer-context-only' && <EvaluationReviewPanel runId={run.id} owner={owner} prompt={run.execution_mode === 'live' && !run.is_scheduled ? run.live_config?.prompt : undefined} onExpired={onExpired} onChanged={onReviewChanged} />}
+        {run.status === 'COMPLETED' && (run.evaluation_scope === 'fixed-answer-context-only'
+          ? <EvaluationReviewPanel runId={run.id} owner={owner} executionMode={run.execution_mode} isScheduled={run.is_scheduled}
+              prompt={run.live_config?.prompt} onExpired={onExpired} onChanged={onReviewChanged} />
+          : <BlockedPromptReview reasons={['이 평가에서는 답변을 검토할 수 없어요. 새 평가에서 적용할 프롬프트 버전을 선택해 주세요.']} />)}
         <EvaluationDetailSection title="AI 사용량 보기"><RunBudgetPanel runId={run.id} onExpired={onExpired} refreshKey={refresh} /></EvaluationDetailSection>
 
         {run.status === 'COMPLETED' && run.comparison && run.comparison.schema_version === 2 && <EvaluationDetailSection title="이전 결과와 비교하기"><ComparisonResult comparison={run.comparison} /></EvaluationDetailSection>}

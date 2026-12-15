@@ -5,9 +5,11 @@ from hashlib import sha256
 
 from django.db import transaction
 
+from . import quality_policy
 from .artifact_store import read_artifact, read_evidence
 from .baselines import change_baseline, lock_baseline
 from .catalog import get_dataset, selection
+from .execution_spec import digest
 from .models import (
     EvaluationBaseline,
     EvaluationCaseReview,
@@ -15,7 +17,7 @@ from .models import (
     EvaluationRun,
     QualityAssessment,
 )
-from .quality import quality_pass, quality_state
+from .quality import REASONS, assess, assessment_inputs, quality_pass, quality_state
 from .review_eligibility import (
     RUBRIC_CRITERIA,
     RUBRIC_VERSION,
@@ -154,6 +156,15 @@ def review_data(review):
     }
 
 
+def _assess_review(run, material, user):
+    # 질문 검토와 같은 트랜잭션에서 기존 판정 API와 동일한 입력 검증·이력 저장을 사용한다.
+    try:
+        inputs = assessment_inputs(run, material)
+        return assess(run, user, digest(inputs))
+    except OSError as exc:
+        raise ResultsUnavailable from exc
+
+
 def review_state(run, material=None):
     run.refresh_from_db(fields=["review_version", "status"])
     reviews = list(run.reviews.select_related("reviewed_by"))
@@ -167,10 +178,29 @@ def review_state(run, material=None):
         and current_approval(reviews[0], run)
     )
     quality = quality_state(run, material)
-    eligible = approved and (
-        (quality["is_current"] and quality["status"] == "PASS")
-        or quality["compatible_prior_pass"] is not None
-    )
+    passed = (quality["is_current"] and quality["status"] == "PASS") or quality.get(
+        "compatible_prior_pass"
+    ) is not None
+    eligible = approved and passed
+    # 자동 판정 도입 전에 검토한 답변은 조회 시 기록을 만들지 않고 현재 판정만 보여 준다.
+    preview = None
+    if (
+        run.review_version
+        and not quality["is_current"]
+        and not passed
+        and quality.get("input_sha256")
+    ):
+        try:
+            inputs = assessment_inputs(run, material)
+        except (ResultsUnavailable, OSError):
+            inputs = None
+        if inputs and digest(inputs) == quality["input_sha256"]:
+            status, reasons = quality_policy.judge(inputs)
+            preview = {
+                "status": status,
+                "reasons": [{**reason, "message": REASONS[reason["code"]]} for reason in reasons],
+            }
+    quality["preview"] = preview
     return {
         "quality": quality,
         "fixture_review_impact": {
@@ -201,6 +231,7 @@ def review_state(run, material=None):
         "can_approve": bool(
             material
             and run.status == "COMPLETED"
+            and (passed or (preview and preview["status"] == "PASS"))
             and suitable_case_reviews(run, material["capture_sha256"]) is not None
         ),
         "approval_current": approved,
@@ -265,8 +296,13 @@ def save_review(
         if locked.review_version != review_version:
             raise RequestConflict
         cases = suitable_case_reviews(locked, capture_sha256)
-        if decision == EvaluationReview.Decision.APPROVED and cases is None:
-            raise RequestConflict
+        if decision == EvaluationReview.Decision.APPROVED:
+            if cases is None:
+                raise RequestConflict
+            if not quality_pass(locked, material):
+                # 미판정 상태의 기존 검토도 승인 시점에 다시 확인하고 승인과 함께 저장한다.
+                if _assess_review(locked, material, user).status != "PASS":
+                    raise RequestConflict
         locked.review_version += 1
         locked.save(update_fields=["review_version"])
         review = EvaluationReview.objects.create(
@@ -356,6 +392,7 @@ def save_case_review(
             change_baseline(
                 baseline, None, user, f"사례별 검토 변경으로 기준 해제: {case_id} · {comment}"
             )
+        _assess_review(locked, material, user)
         return review
 
 
