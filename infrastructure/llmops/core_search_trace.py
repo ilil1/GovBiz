@@ -7,14 +7,20 @@ does not provision servers, approve evaluations, or measure model/search quality
 import base64
 import json
 import re
+import secrets
 import time
 import urllib.parse
 import urllib.request
-import uuid
 
 NETWORK = "govbiz-llmops_default"
 LOCAL_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 TRACE_PATTERN = re.compile(r"support_program_search trace_id=([0-9a-f]{32})")
+
+
+def fixture_nonce():
+    # Synthetic questions pass through Core's personal data masking. Keep
+    # the fixture identifier distinct from numeric phone and business IDs.
+    return "".join(secrets.choice("abcdef") for _ in range(32))
 
 
 def require(condition, message):
@@ -180,7 +186,7 @@ def verify_search_traces(
         )
 
     save()
-    nonce = uuid.uuid4().hex
+    nonce = fixture_nonce()
     try:
         for scenario, status in (
             ("ok", 200),

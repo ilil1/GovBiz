@@ -12,7 +12,7 @@ RUN chmod +x ./gradlew
 COPY src ./src
 
 RUN --mount=type=cache,target=/root/.gradle \
-    ./gradlew bootJar --no-daemon && \
+    ./gradlew bootJar --no-daemon -PuseMavenCentralMirror=true && \
     artifact="$(find build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar' -print -quit)" && \
     test -n "${artifact}" && \
     cp "${artifact}" /workspace/application.jar

@@ -2,12 +2,11 @@
 
 import json
 import time
-import uuid
 from hashlib import sha256
 from pathlib import Path
 
 import core_evidence_trace as trace
-from core_search_trace import read_observations, require
+from core_search_trace import fixture_nonce, read_observations, require
 from govbiz_ai_runtime.support_program_evidence.models import (
     SupportProgramEvidenceAnswerRequest,
     SupportProgramEvidenceAnswerResponse,
@@ -95,7 +94,7 @@ def check_retrieval(scenario, question, chunks, expected, calls, code, body, sou
     require(
         [row["operation"] for row in calls]
         == (["chunks", "search"] if scenario == "search-fail" else ["chunks", "search", "answers"]),
-        "Unexpected AI call sequence",
+        f"Unexpected AI call sequence for {scenario}: {[row['operation'] for row in calls]} (HTTP {code})",
     )
     index, search = calls[:2]
     require(
@@ -217,7 +216,7 @@ def verify_retrieval(
         "Invalid synthetic source",
     )
     previous = sha256(trace.SOURCE_TEXT.encode()).hexdigest()
-    nonce = uuid.uuid4().hex
+    nonce = fixture_nonce()
     seen_traces = set()
     previous_ids = set()
     try:

@@ -1371,9 +1371,10 @@ Langfuse를 거치는 여섯 사례는 기존 격리 CI에 `--evidence-traces-ou
 ./gradlew clean test --no-daemon
 ```
 
-`settings.gradle`의 플러그인 저장소는 Maven Central을 먼저 조회하고 Gradle Plugin Portal을 이어서 조회합니다.
-Kotlin·Spring Boot 플러그인의 하위 의존성을 Portal의 Maven Central 중계에만 의존하지 않도록 한 설정이며,
-`build.gradle`의 애플리케이션 의존성 저장소와는 별도로 적용됩니다.
+일반 Gradle 빌드는 플러그인을 Maven Central과 Gradle Plugin Portal 순으로 조회합니다.
+Docker 빌드는 공유 CI 환경에서 발생하는 Maven Central 요청 제한을 줄이기 위해
+`-PuseMavenCentralMirror=true`로 [Google Cloud의 Maven Central 미러](https://docs.cloud.google.com/docs/buildpacks/java)를
+먼저 조회합니다. 플러그인과 애플리케이션 의존성 모두에 적용하며, 미러에 없는 항목은 기존 저장소에서 찾습니다.
 
 `gradle.properties`에서 Kotlin 컴파일 데몬의 최대 힙을 2GiB로, Gradle worker를 최대 2개로 지정합니다.
 로컬·CI·Docker 빌드에 같은 설정을 적용해 전체 컴파일 시 기본 512MiB 힙의 메모리 부족을 방지합니다.

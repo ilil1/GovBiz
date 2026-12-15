@@ -5,9 +5,8 @@ import re
 import time
 import urllib.error
 import urllib.request
-import uuid
 
-from core_search_trace import LOCAL_HTTP, read_observations, require, tracing_env
+from core_search_trace import LOCAL_HTTP, fixture_nonce, read_observations, require, tracing_env
 
 TRACE_PATTERN = re.compile(r"assistant_request trace_id=([0-9a-f]{32})")
 
@@ -122,9 +121,7 @@ def verify_assistant_traces(*, core_url, session_token, stub_url, environment, c
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     save()
-    # Core masks digit runs that resemble personal identifiers before the AI call.
-    # Keep this synthetic marker hex-compatible but alphabetic so it survives masking.
-    nonce = "".join("abcdef"[int(char, 16) % 6] for char in uuid.uuid4().hex)
+    nonce = fixture_nonce()
     try:
         for scenario, expected_status in (("ok", 200), ("fail", 503), ("timeout", 504)):
             record = {"scenario": scenario, "status": "running"}

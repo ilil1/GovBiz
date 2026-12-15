@@ -183,7 +183,8 @@ def test_ai_retrieval_separates_citation_misses_failures_and_new_source_ids(
     )
     path = tmp_path / "wire.jsonl"
     path.write_text(json.dumps({"execution": metadata()}) + "\n")
-    nonce = uuid4().hex
+    nonce = retrieval.fixture_nonce()
+    assert len(nonce) == 32 and set(nonce) <= set("abcdef")
     replay = []
     try:
         with TestClient(recorder.RagCaptureApp(app, path)) as client:
@@ -283,7 +284,7 @@ def test_ai_retrieval_separates_citation_misses_failures_and_new_source_ids(
 
 def verify_retrieval_with_ai_responses(monkeypatch, tmp_path, nonce, replay):
     # Core HTTP and Langfuse are controlled here; the full JVM/MySQL/readback path is a CI check.
-    monkeypatch.setattr(retrieval.uuid, "uuid4", lambda: type("Nonce", (), {"hex": nonce})())
+    monkeypatch.setattr(retrieval, "fixture_nonce", lambda: nonce)
     updates = []
     monkeypatch.setattr(
         retrieval,

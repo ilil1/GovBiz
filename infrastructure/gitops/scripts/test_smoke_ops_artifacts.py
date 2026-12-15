@@ -431,6 +431,32 @@ class RecoveryEvidenceTests(unittest.TestCase):
                 )
             inject.assert_not_called()
 
+    def test_database_result_remains_available_while_file_access_is_rejected(self):
+        for remote_status in (401, 200):
+            report = {"compose_project": PROJECT}
+            with (
+                patch.object(smoke, "require_disposable"),
+                patch.object(smoke, "rejected_token", return_value=nullcontext()),
+                patch.object(smoke.fork_web, "forwards", return_value=nullcontext()),
+                patch.object(smoke, "artifact_response", return_value={"status": remote_status}),
+                patch.object(smoke, "check_access", return_value={"runtime_http_status": 200}) as check,
+                patch.object(smoke, "execute", return_value=json.dumps(
+                    {"missing": "rejected", "corrupt": "rejected", "rollback": "verified"}
+                )) as database,
+            ):
+                if remote_status == 401:
+                    smoke.verify_database(NK, [], {}, "password", RUN, FINGERPRINT, report)
+                    self.assertEqual(report["artifact_recovery"]["status"], "PASS")
+                    self.assertEqual(check.call_count, 2)
+                    for call in check.call_args_list:
+                        self.assertEqual(call.args, ("password", RUN, FINGERPRINT))
+                    database.assert_called_once()
+                else:
+                    with self.assertRaises(AssertionError):
+                        smoke.verify_database(NK, [], {}, "password", RUN, FINGERPRINT, report)
+                    self.assertEqual(report["artifact_recovery"]["status"], "FAIL")
+                    database.assert_not_called()
+
     def test_failed_fault_assertion_restores_and_never_reports_pass(self):
         restored = []
 

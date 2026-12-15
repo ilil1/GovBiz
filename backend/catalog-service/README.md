@@ -114,6 +114,10 @@ DB와 토큰을 준비한 뒤 이 디렉터리에서 `./gradlew bootRun`을 실�
 이 디렉터리 하나입니다. scheduler 활성화 시 공공 API·AI Service를 실제 호출하므로 승인된
 실행 환경과 비용 범위에서만 켭니다. 기본 실행은 외부 수집·색인을 시작하지 않습니다.
 
+Docker 빌드는 공유 CI 환경의 요청 제한을 줄이기 위해 `-PuseMavenCentralMirror=true`를 사용합니다.
+플러그인과 애플리케이션 의존성을 [Google Cloud의 Maven Central 미러](https://docs.cloud.google.com/docs/buildpacks/java)에서
+먼저 찾고, 미러에 없는 항목은 기존 저장소에서 조회합니다.
+
 기존 `catalog-sync-once` 프로필은 비용 상한 사전 검사·재실행 방지 receipt를 유지합니다.
 독립 DB migration은 미리 완료해야 하며 이 프로필 자체는 Flyway와 scheduler를 끕니다.
 `--spring.profiles.active=catalog-sync-once`에 `app.catalog-sync-once.sources`, `max-usd`,

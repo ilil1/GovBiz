@@ -37,6 +37,9 @@ kotlin {
 }
 
 repositories {
+    if (providers.gradleProperty('useMavenCentralMirror').getOrElse('false').toBoolean()) {
+        maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') }
+    }
     mavenCentral()
 }
 

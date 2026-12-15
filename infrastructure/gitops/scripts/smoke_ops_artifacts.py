@@ -337,10 +337,17 @@ def verify_database(nk, compose, env, password, expected_run, expected_hash, rep
     """Exercise missing and corrupted results without committing any fixture change."""
     require_disposable(nk, compose, env, report["compose_project"])
     evidence = report["artifact_recovery"] = {"status": "FAIL", "scenarios": {}}
+    report["evaluation_phase"] = "artifact_token_rejected"
     with rejected_token(nk), fork_web.forwards(nk):
+        # The gateway rejects the bad fixture credential. Ops still reads
+        # evidence from its own image and the completed evaluation from MySQL.
+        remote = artifact_response(nk, expected_run["id"])
+        assert remote["status"] == 401
         evidence["scenarios"]["token_rejected"] = check_access(
-            password, expected_run, expected_hash, ("evidence", "results_directory")
+            password, expected_run, expected_hash
         )
+        evidence["scenarios"]["token_rejected"]["artifact_http_status"] = remote["status"]
+    report["evaluation_phase"] = "database_artifact_recovery"
     program = """
 import os,json,sys,hashlib,django
 from uuid import UUID

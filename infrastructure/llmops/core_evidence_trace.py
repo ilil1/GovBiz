@@ -7,9 +7,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
 
-from core_search_trace import LOCAL_HTTP, read_observations, require, tracing_env
+from core_search_trace import LOCAL_HTTP, fixture_nonce, read_observations, require, tracing_env
 
 TRACE_PATTERN = re.compile(r"support_program_evidence trace_id=([0-9a-f]{32})")
 PROGRAM_ID = "PBLN_COMPOSE_EXPORT"
@@ -235,7 +234,7 @@ def verify_evidence_traces(*, core_url, session_token, stub_url, environment, co
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     save()
-    nonce = uuid.uuid4().hex
+    nonce = fixture_nonce()
     try:
         source_url = seed_source_document(sql, program)
         for scenario in SCENARIOS:

@@ -1,6 +1,8 @@
 pluginManagement {
     repositories {
-        // Resolve plugin dependencies directly instead of relying on the portal's Maven Central proxy.
+        if (providers.gradleProperty('useMavenCentralMirror').getOrElse('false').toBoolean()) {
+            maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') }
+        }
         mavenCentral()
         gradlePluginPortal()
     }

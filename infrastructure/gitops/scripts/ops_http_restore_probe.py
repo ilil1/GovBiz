@@ -450,6 +450,7 @@ def check_http(expected, progress=lambda _: None):
             "LLMOPS_ARTIFACT_TOKEN": artifact_token,
             "LLMOPS_RESULTS_DIR": str(empty),
             "LLMOPS_EVIDENCE_DIR": str(empty),
+            "LLMOPS_LOCAL_EVIDENCE": "false",
             "CORE_API_URL": "http://127.0.0.1:8080",
         }
         os.environ.clear()
@@ -614,7 +615,10 @@ def check_http(expected, progress=lambda _: None):
             if not reports:
                 status, _, raw = response("/api/v1/ops/runtime?run_id=" + request, token)
                 checks = json.loads(raw)["checks"]
-                if status != 503 or checks["results_directory"] != "FAIL" or checks["result_artifact"] != "PASS":
+                if (
+                    status != 503 or checks["evidence"] != "FAIL"
+                    or checks["results_directory"] != "PASS" or checks["result_artifact"] != "PASS"
+                ):
                     raise ValueError("Storage diagnostics failed to distinguish database results from files")
             elif response(next(iter(reports)), token)[0] != 404:
                 raise ValueError("Restored Ops concealed the artifact server outage")
