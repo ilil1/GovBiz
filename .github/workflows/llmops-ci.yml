@@ -305,10 +305,12 @@ jobs:
           set -euo pipefail
           snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
           test -n "$snapshot_mysql_image" && test -n "$RESTORE_DOCKER_IMAGE"
-          # Only this job's synthetic image is derived; no image is pushed.
-          printf 'FROM %s\nLABEL ai.govbiz.synthetic="rollback"\n' "$RESTORE_DOCKER_IMAGE" | \
+          # BuildKit treats a bare sha256:<id> in FROM as a Docker Hub image.
+          # Tag the verified local image for this job only.
+          docker image tag "$RESTORE_DOCKER_IMAGE" govbiz-ci-rollback:base
+          trap 'docker image rm govbiz-ci-rollback:synthetic govbiz-ci-rollback:base >/dev/null 2>&1 || true' EXIT
+          printf 'FROM govbiz-ci-rollback:base\nLABEL ai.govbiz.synthetic="rollback"\n' | \
             docker build --pull=false -t govbiz-ci-rollback:synthetic -
-          trap 'docker image rm govbiz-ci-rollback:synthetic >/dev/null 2>&1 || true' EXIT
           TMPDIR=/dev/shm GOVBIZ_SYNTHETIC_PRIVATE_DIR="$HOME" \
             OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
             OPS_COMPOSE_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \

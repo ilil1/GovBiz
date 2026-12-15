@@ -93,3 +93,40 @@ def test_noncanonical_or_multiple_images_are_rejected(image_step, canonical):
     result, exported, _ = image_step(IMAGE, canonical=canonical)
     assert result.returncode != 0
     assert not exported
+
+
+def test_rollback_build_uses_local_tag_and_cleans_up_on_build_failure(tmp_path):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/llmops-ci.yml").read_text())
+    step = next(
+        step
+        for step in workflow["jobs"]["integration"]["steps"]
+        if step.get("name") == "Verify isolated Compose and MySQL admission rollback"
+    )
+    docker = tmp_path / "docker"
+    docker.write_text(
+        """#!/bin/bash
+set -eu
+case "$1 $2" in
+    'image inspect') echo 'mysql@sha256:synthetic' ;;
+    'image tag') test "$3" = "$RESTORE_DOCKER_IMAGE"; echo "$4" > base ;;
+    'build --pull=false') cat > Dockerfile; exit 17 ;;
+    'image rm') printf '%s\\n' "${@:3}" > cleaned ;;
+    *) exit 2 ;;
+esac
+"""
+    )
+    docker.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=tmp_path,
+        env={
+            "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+            "RESTORE_DOCKER_IMAGE": IMAGE,
+        },
+    )
+    assert result.returncode == 17
+    base = (tmp_path / "base").read_text().strip()
+    assert not base.startswith("sha256:")
+    assert (tmp_path / "Dockerfile").read_text().splitlines()[0] == f"FROM {base}"
+    cleaned = (tmp_path / "cleaned").read_text().splitlines()
+    assert set(cleaned) == {base, "govbiz-ci-rollback:synthetic"}
