@@ -804,7 +804,7 @@ function EvaluationDetail({ owner, onExpired, onReviewChanged }: { owner: string
                     ...(run.execution_spec ? [
                       ['확인할 질문 번호', run.execution_spec.dataset.case_ids.join(', ') || '기록 없음'], ['평가기 버전', run.execution_spec.evaluation.sha256],
                       ...(run.recovery_kind === 'reassessment' ? [['원본에 기록된 평가기 버전', run.source_evaluator_version ?? '확인할 수 없음'], ['원본 접수 시 승인된 평가기 버전', run.source_approved_evaluator_version ?? '확인할 수 없음']] : []),
-                      ...(run.execution_spec.generation ? [['프롬프트 버전', run.execution_spec.generation.prompt_sha256], ...(run.execution_spec.generation.prompt ? [['프롬프트 이름', run.execution_spec.generation.prompt.name], ['프롬프트 ID', run.execution_spec.generation.prompt.id], ...(run.execution_spec.generation.prompt.version ? [['Langfuse 버전', `v${run.execution_spec.generation.prompt.version}`]] : []), ['프롬프트 본문 해시', run.execution_spec.generation.prompt.sha256]] : [])] : []),
+                      ...(run.execution_spec.generation ? [['프롬프트 버전', run.execution_spec.generation.prompt_sha256], ...(run.execution_spec.generation.prompt ? [['프롬프트 이름', run.execution_spec.generation.prompt.name], ['프롬프트 ID', run.execution_spec.generation.prompt.id], ...(run.execution_spec.generation.prompt.version ? [[run.is_scheduled ? '운영 프롬프트 버전' : 'Langfuse 버전', `v${run.execution_spec.generation.prompt.version}`]] : []), ['프롬프트 본문 해시', run.execution_spec.generation.prompt.sha256]] : [])] : []),
                     ] : []),
                   ] as [string, string][]).map(([label, value]) => <div key={label} className="grid min-w-0 grid-cols-[minmax(6rem,9rem)_minmax(0,1fr)] gap-3 py-2"><dt className="text-ink-muted">{label}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>
                 </section>
@@ -829,7 +829,7 @@ function EvaluationDetail({ owner, onExpired, onReviewChanged }: { owner: string
             { label: '질문 관련성', value: run.summary.semanticAnswerRelevancy == null ? '미측정' : `${Number((run.summary.semanticAnswerRelevancy * 100).toFixed(2))}%`, help: 'AI 평가자가 답변의 각 내용이 질문과 관련이 있는지 판단한 점수예요. 관련성이 높아도 필요한 내용을 빠짐없이 답했거나 사실에 맞는다는 보장은 없어요.' },
           ].map(({ label, value, help }) => <div className="min-w-0 rounded-xl bg-[#f3f7f5] p-4" key={label}><MonitoringHelp label={label} title={<p className="text-sm text-ink-muted">{label}</p>}><div>{help}</div></MonitoringHelp><strong className="mt-1 block text-2xl">{value}</strong></div>)}</div>
         </section>}
-        {run.status === 'COMPLETED' && run.evaluation_scope === 'fixed-answer-context-only' && <EvaluationReviewPanel runId={run.id} owner={owner} prompt={run.execution_mode === 'live' ? run.live_config?.prompt : undefined} onExpired={onExpired} onChanged={onReviewChanged} />}
+        {run.status === 'COMPLETED' && run.evaluation_scope === 'fixed-answer-context-only' && <EvaluationReviewPanel runId={run.id} owner={owner} prompt={run.execution_mode === 'live' && !run.is_scheduled ? run.live_config?.prompt : undefined} onExpired={onExpired} onChanged={onReviewChanged} />}
         <EvaluationDetailSection title="AI 사용량 보기"><RunBudgetPanel runId={run.id} onExpired={onExpired} refreshKey={refresh} /></EvaluationDetailSection>
 
         {run.status === 'COMPLETED' && run.comparison && run.comparison.schema_version === 2 && <EvaluationDetailSection title="이전 결과와 비교하기"><ComparisonResult comparison={run.comparison} /></EvaluationDetailSection>}

@@ -195,6 +195,34 @@ def test_paid_failure_never_writes_zero_call_preflight_receipt(runner, monkeypat
     budget.close.assert_called_once()
 
 
+def test_scheduled_flow_passes_the_pinned_production_prompt_to_generation(runner, monkeypatch):
+    from hashlib import sha256
+    from unittest.mock import AsyncMock, Mock
+
+    params = parameters()
+    dataset = params["dataset_id"]
+    instructions = "운영 지시문에 따라 지원 대상과 신청 기간을 인용하세요."
+    config = live_config(dataset, faithfulness_enabled=True, answer_relevancy_enabled=True)
+    config["prompt"] = {
+        "id": str(uuid4()), "name": "상세 공고", "version": 8,
+        "text": instructions, "sha256": sha256(instructions.encode()).hexdigest(),
+    }
+    spec = make_spec(read_release(), dataset, "live", config, params["candidate_capture_id"], dataset)
+    params.update(live_config=config, execution_spec=spec, execution_spec_sha256=digest(spec))
+    admission = Mock(return_value={"status": "SUBMITTED", "parameters": params})
+    monkeypatch.setattr(ops_flow, "admit_schedule", admission)
+    budget = Mock()
+    monkeypatch.setattr(ops_flow, "BudgetClient", lambda *args: budget)
+    generate = AsyncMock(return_value={"completed": False})
+    monkeypatch.setattr(ops_flow.evaluate, "execute", generate)
+    # 실제 모델과 심판을 호출하지 않고 답변 생성 함수에 전달한 내용을 확인한다.
+    with pytest.raises(ValueError, match="partial capture preserved"):
+        ops_flow.evaluate_scheduled_answer.fn(str(uuid4()))
+    budget.claim.assert_called_once()
+    generate.assert_awaited_once()
+    assert generate.await_args.kwargs["instructions"] == instructions
+
+
 @pytest.mark.parametrize("invalid", [None, "text", "sha256", "generation_sha256"])
 def test_selected_prompt_is_checked_before_budget_claim(runner, monkeypatch, invalid):
     from hashlib import sha256

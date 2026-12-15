@@ -370,7 +370,13 @@ def api_run_detail(request, run_id):
             for item in run.recoveries.all()
         ],
     }
-    return Response({**run_data(run, request.user.pk), "postprocessing": postprocessing})
+    return Response(
+        {
+            **run_data(run, request.user.pk),
+            "is_scheduled": hasattr(run, "evaluationscheduleoccurrence"),
+            "postprocessing": postprocessing,
+        }
+    )
 
 
 class RunLogsQuerySerializer(serializers.Serializer):
@@ -407,7 +413,11 @@ def api_cancel(request, run_id):
     # 취소 의사를 먼저 커밋해 다음 호출을 막고, 외부 종료를 별도로 확인한다.
     sync_run(run)
     return Response(
-        run_data(run, request.user.pk), status=202 if run.status == "CANCELLING" else 200
+        {
+            **run_data(run, request.user.pk),
+            "is_scheduled": hasattr(run, "evaluationscheduleoccurrence"),
+        },
+        status=202 if run.status == "CANCELLING" else 200,
     )
 
 

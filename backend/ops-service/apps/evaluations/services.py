@@ -38,7 +38,7 @@ from .execution_contract import (
     TERMINAL,
     ExecutionUnavailable,
 )
-from .execution_spec import EVALUATION_SCOPE, digest, make_spec, read_release
+from .execution_spec import EVALUATION_SCOPE, digest, make_spec, profile, read_release
 from .models import (
     EvaluationArtifactWriter,
     EvaluationBaseline,
@@ -102,7 +102,7 @@ def submit_run(
     if (schedule_occurrence_id is None) != (scheduled_execution_id is None):
         raise RequestConflict
 
-    def check_request(run):
+    def check_request(run, expected_profile=execution_profile):
         if (
             run.requested_by_id != user.pk
             or run.dataset_id != dataset_id
@@ -111,7 +111,7 @@ def submit_run(
             or run.execution_mode != execution_mode
             or run.live_config != config
             or run.baseline_version != baseline_version
-            or run.execution_spec.get("profile_sha256") != execution_profile
+            or run.execution_spec.get("profile_sha256") != expected_profile
         ):
             raise RequestConflict
         if (
@@ -153,7 +153,13 @@ def submit_run(
 
     # Resolve the immutable external version before acquiring database locks.
     verified_prompt = None
-    if isinstance(config, dict) and "prompt" in config:
+    if schedule_occurrence_id is not None:
+        from .prompt_releases import scheduled_prompt
+
+        if execution_mode != "live" or "prompt" in config:
+            raise ValueError("정기 평가의 프롬프트는 서비스 운영 설정에서 가져옵니다.")
+        verified_prompt = scheduled_prompt()
+    elif isinstance(config, dict) and "prompt" in config:
         if execution_mode != "live":
             raise ValueError("저장 응답 재평가에는 프롬프트를 지정할 수 없습니다.")
         from govbiz_evaluation_contracts.catalog import validate_prompt_snapshot
@@ -199,6 +205,9 @@ def submit_run(
                     "execution_profile": execution_profile,
                 },
             )
+            if verified_prompt is not None:
+                # 계획 원본을 보존하고 해당 회차에만 운영 프롬프트를 반영한다.
+                config = {**config, "prompt": verified_prompt}
         if dataset_id.startswith("managed-"):
             from .dataset_management import lock_for_submission
 
@@ -266,8 +275,9 @@ def submit_run(
             elif baseline_version is not None:
                 raise ValueError("저장 캡처에는 검토 기준 버전을 지정할 수 없습니다.")
             validate_reference_config(dataset_id, reference_capture_id, reference_config)
+            release = read_release(dataset_id)
             spec = make_spec(
-                read_release(dataset_id),
+                release,
                 dataset_id,
                 execution_mode,
                 config,
@@ -277,7 +287,11 @@ def submit_run(
                 baseline_version,
                 baseline.review_id if reference_config else None,
             )
-            if execution_profile != spec["profile_sha256"]:
+            approved_profile = spec["profile_sha256"]
+            if occurrence is not None and verified_prompt is not None:
+                # 운영 버전만 달라질 수 있다. 계획 승인 당시의 나머지 조건은 그대로 대조한다.
+                approved_profile = digest(profile(release, dataset_id, execution_mode, live_config))
+            if execution_profile != approved_profile:
                 raise ValueError("실행 명세가 변경되었습니다. 새로고침 후 다시 확인하세요.")
             # Acquire only after reference/artifact checks. Pause must not wait
             # for their HTTP reads; committing a new row still holds this lock.
@@ -291,13 +305,17 @@ def submit_run(
             require_open(lock_admission())
             if occurrence is not None:
                 from .schedules import (
+                    ScheduleBlocked,
+                    execution_capacity,
                     require_budget,
                     require_previous_finished,
-                    required_capacity,
                 )
 
                 require_previous_finished(dataset_id)
-                require_budget(required_capacity(occurrence.schedule.request))
+                required = execution_capacity(spec, config)
+                if required != occurrence.schedule.max_usage:
+                    raise ScheduleBlocked("EXECUTION_PROFILE_CHANGED")
+                require_budget(required)
             run, created = EvaluationRun.objects.get_or_create(
                 id=request_id,
                 defaults={
@@ -315,7 +333,7 @@ def submit_run(
                     "model_api_calls": None if execution_mode == "live" else 0,
                 },
             )
-            check_request(run)
+            check_request(run, spec["profile_sha256"])
             if occurrence is not None:
                 if not created:
                     raise RequestConflict

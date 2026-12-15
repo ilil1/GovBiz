@@ -10,6 +10,8 @@ from django.test import TestCase, override_settings
 
 from . import langfuse_prompts
 from .execution_spec import digest, make_spec, read_release
+from .langfuse_prompts import PromptUnavailable
+from .prompt_releases import scheduled_prompt
 from .test_reviews import ReviewFixture
 
 URL = "/api/v1/ops/prompts/production"
@@ -162,11 +164,17 @@ class PromptReleaseTests(ReviewFixture, TestCase):
     def test_approved_versions_restore_and_default_are_new_immutable_releases(self):
         default = self.client.get(URL).json()["release"]
         self.assertEqual(default["version"], 0)
+        self.assertIsNone(scheduled_prompt())
         approval = self.review().json()["reviews"][0]["id"]
         first = self.apply_prompt(self.run, approval)
         self.assertEqual(first.status_code, 200, first.content)
         live = first.json()["release"]
         self.assertEqual(live["evaluation_version"], 3)
+        snapshot = scheduled_prompt()
+        self.assertEqual(snapshot["version"], 1)
+        self.assertEqual(snapshot["text"], live["text"])
+        self.assertEqual(snapshot["sha256"], live["sha256"])
+        self.assertNotEqual(snapshot["id"], self.run.live_config["prompt"]["id"])
         self.assertEqual(live["text"], self.run.live_config["prompt"]["text"])
         self.assertEqual(self.client.get(URL).json()["release"], live)
         self.assertEqual(self.apply_prompt(self.run, approval).status_code, 409)
@@ -183,10 +191,16 @@ class PromptReleaseTests(ReviewFixture, TestCase):
         self.assertEqual(restored["restored_version"], 1)
         self.assertEqual(restored["text"], live["text"])
         self.assertEqual(restored["actor"], self.user.get_username())
+        restored_prompt = scheduled_prompt()
+        self.assertEqual(restored_prompt["text"], snapshot["text"])
+        self.assertEqual(restored_prompt["version"], 3)
+        self.assertNotEqual(restored_prompt["id"], snapshot["id"])
         self.assertEqual(self.restore(2, default).status_code, 409)
         reset = self.restore(3, default).json()["release"]
         self.assertEqual(reset["text"], default["text"])
         self.assertEqual(reset["version"], 4)
+        self.assertEqual(scheduled_prompt()["version"], 4)
+        self.assertEqual(scheduled_prompt()["text"], default["text"])
         self.assertEqual(len(self.releases), 4)
 
     def test_unapproved_revoked_altered_and_stale_changes_never_publish(self):
@@ -216,6 +230,7 @@ class PromptReleaseTests(ReviewFixture, TestCase):
     def test_tracing_only_environment_does_not_read_or_change_prompts(self):
         self.assertEqual(self.client.get(URL).json()["code"], "PROMPT_RELEASES_DISABLED")
         self.assertEqual(self.apply_prompt(self.run, 1).status_code, 409)
+        self.assertIsNone(scheduled_prompt())
         self.assertFalse(self.urls)
 
     def test_rollback_skips_unpublished_versions_and_rejects_missing_label(self):
@@ -229,3 +244,5 @@ class PromptReleaseTests(ReviewFixture, TestCase):
         for item in self.releases:
             item["labels"] = []
         self.assertEqual(self.client.get(URL).status_code, 503)
+        with self.assertRaises(PromptUnavailable):
+            scheduled_prompt()

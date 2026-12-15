@@ -15,6 +15,7 @@ const reasons: Record<string, string> = {
   SCHEDULE_CLOSED: '계획이 중지되었거나 승인 기간이 끝났습니다.',
   SCHEDULE_DISABLED: '정기 실행 또는 새 모델 평가가 비활성화되어 있습니다.',
   SCHEDULE_BUDGET_UNAVAILABLE: '유효한 전체 사용 한도가 필요합니다.',
+  PRODUCTION_PROMPT_UNAVAILABLE: '서비스의 운영 프롬프트를 확인할 수 없어 이번 회차를 실행하지 않았습니다.',
   PREVIOUS_RUN_UNFINISHED: '이 자료의 이전 실행이 아직 끝나지 않았습니다.',
   PREVIOUS_BUDGET_UNSETTLED: '이전 실행의 사용량 정산이 끝나지 않았습니다.',
   LIVE_BUDGET_UNAVAILABLE: '최대 호출량을 예약할 예산이 부족합니다.',
@@ -49,6 +50,7 @@ function ScheduleRow({ row, label, owner, onSaved, onError }: { row: EvaluationS
       {row.occurrences.length === 0 ? <p className="mt-2 text-sm text-ink-muted">아직 도래한 접수 기록이 없습니다.</p> : <ul className="mt-2 grid gap-2 text-sm" aria-label="날짜별 접수 기록">{row.occurrences.map((item) => <li className="flex flex-wrap gap-x-3 gap-y-1 rounded-lg bg-surface-muted px-3 py-2" key={item.id}>
         <span className="font-medium">{item.scheduled_on}</span><span>{item.status === 'BLOCKED' ? `접수 차단: ${reasons[item.reason_code] ?? item.reason_code}` : item.run_id
           ? <Link className={styles.mutedLink} to={`/ops/evaluations/${item.run_id}`}>실행 보기 · {item.run_status}</Link> : '접수 확인 중'}</span>
+        {item.run_id && item.production_prompt_version !== undefined && <span className="text-ink-muted">{item.production_prompt_version === null ? '서비스 기본 프롬프트' : `운영 프롬프트 v${item.production_prompt_version}`}</span>}
       </li>)}</ul>}
     </div>
     <details className="border-t border-line pt-3 text-sm">
@@ -255,6 +257,7 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
                 </select></label></div>
                 <div><dt className="text-xs text-ink-muted">비교 기준 답변</dt><dd className="mt-1 break-words font-semibold">{selected?.baseline ? `${selected.baseline.label} · 버전 ${selected.baseline.version}` : reference ? `평가 자료에 저장된 비교 답변 · ${reference.label}` : '선택 가능한 비교 답변 없음'}</dd></div>
               </dl>
+              <p>회차를 접수할 때 상세 공고 답변에 적용된 운영 프롬프트를 사용합니다. 변경하거나 복원한 버전은 다음 회차부터 반영됩니다.</p>
               {selected?.baseline?.id.startsWith('run:') && <Link className={styles.mutedLink} to={`/ops/evaluations/${selected.baseline.id.slice(4)}`}>선택된 비교 기준 보기</Link>}
             </div>
             <div className="grid gap-1"><label>매일 접수 시각 · 서울<input className={field} type="time" required value={dailyAt} onChange={(e) => setDailyAt(e.target.value)} /></label></div>
@@ -307,6 +310,7 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
       <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
         <div><dt className="text-ink-muted">평가 자료</dt><dd className="font-semibold">{datasets.find((item) => item.id === pending.dataset_id)?.label ?? pending.dataset_id}</dd></div>
         <div><dt className="text-ink-muted">모델과 비교 기준</dt><dd className="font-semibold">{pending.live_config.model} · {pending.baseline_version != null ? `기준 버전 ${pending.baseline_version}` : `평가 자료에 저장된 비교 답변 · ${datasets.find((item) => item.id === pending.dataset_id)?.captures.find((item) => item.id === pending.reference_capture_id)?.label ?? pending.reference_capture_id}`}</dd>{pending.baseline_version == null && <p className={help}>사람 검토를 거쳐 고정 기준으로 승인된 답변은 아닙니다.</p>}</div>
+        <div><dt className="text-ink-muted">프롬프트</dt><dd className="font-semibold">각 회차 접수 시점의 운영 버전</dd></div>
         <div><dt className="text-ink-muted">승인 기간과 접수 시각</dt><dd className="font-semibold">{pending.starts_on} ~ {pending.ends_on} · 서울 {pending.daily_at}</dd></div>
         <div><dt className="text-ink-muted">승인 사유</dt><dd className="break-words font-semibold">{pending.reason || '미입력'}</dd></div>
       </dl>

@@ -4,7 +4,7 @@ import re
 from contextlib import contextmanager
 from datetime import datetime
 from hashlib import sha256
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from django.conf import settings
 from django.db import connection
@@ -18,7 +18,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .artifact_store import ResultsUnavailable
-from .langfuse_prompts import REQUEST_OPTIONS, PromptUnavailable, prompt_api
+from .langfuse_prompts import PROMPT_NAMESPACE, REQUEST_OPTIONS, PromptUnavailable, prompt_api
 from .models import EvaluationRun
 from .prompt_views import default_prompt
 from .reviews import review_material, review_state
@@ -26,6 +26,13 @@ from .reviews import review_material, review_state
 
 class ReleaseConflict(Exception):
     pass
+
+
+def _serving_name():
+    environment = settings.LANGFUSE_ENVIRONMENT
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", environment):
+        raise PromptUnavailable
+    return f"govbiz-evidence-serving-{environment}"
 
 
 @contextmanager
@@ -132,6 +139,29 @@ def _load(name, version=None):
         return _entry(item, name)
 
 
+def scheduled_prompt():
+    """AI 서비스가 사용하는 운영 버전을 회차별 실행 명세에 고정한다."""
+    if not settings.LLMOPS_PROMPT_RELEASES_ENABLED:
+        return None
+    try:
+        name = _serving_name()
+        release = _load(name)
+        if release["version"] == 0:
+            # 운영 이력이 한 번도 없으면 AI 서비스도 기본 지시문을 사용한다.
+            return None
+        prompt = {
+            "id": str(uuid5(PROMPT_NAMESPACE, f"{name}:{release['version']}")),
+            "name": release["name"],
+            "version": release["version"],
+            "text": release["text"],
+            "sha256": release["sha256"],
+        }
+        validate_prompt_snapshot(prompt)
+        return prompt
+    except (OSError, KeyError, ValueError, TypeError) as exc:
+        raise PromptUnavailable from exc
+
+
 def _prior_release(name, current, version):
     # 운영 프롬프트에 수동으로 작성한 초안이 있어도 복원 대상에 포함하지 않는다.
     if version >= current["version"]:
@@ -146,7 +176,13 @@ def _prior_release(name, current, version):
 
 
 def _approved(run_id, review_id):
-    run = EvaluationRun.objects.filter(pk=run_id, status="COMPLETED", execution_mode="live").first()
+    # 정기 평가의 운영 버전을 수동 평가용 버전으로 다시 배포하지 않는다.
+    run = EvaluationRun.objects.filter(
+        pk=run_id,
+        status="COMPLETED",
+        execution_mode="live",
+        evaluationscheduleoccurrence__isnull=True,
+    ).first()
     if not run:
         raise ReleaseConflict
     prompt = run.live_config.get("prompt")
@@ -245,10 +281,8 @@ def production_prompt(request):
     if not settings.LLMOPS_PROMPT_RELEASES_ENABLED:
         return Response({"code": "PROMPT_RELEASES_DISABLED"}, status=409)
     environment = settings.LANGFUSE_ENVIRONMENT
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,39}", environment):
-        return Response({"code": "PROMPT_STORE_UNAVAILABLE"}, status=503)
-    name = f"govbiz-evidence-serving-{environment}"
     try:
+        name = _serving_name()
         if request.method == "POST":
             if not _valid(request.data):
                 return Response({"code": "INVALID_PROMPT_RELEASE"}, status=400)

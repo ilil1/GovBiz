@@ -18,6 +18,7 @@ from .catalog import LIVE_CAPTURE_ID, RAG_SCOPE, evaluation_scope, validate_exec
 from .dataset_management import lock_for_submission
 from .execution_contract import SEOUL, DailySchedule, ExecutionUnavailable, run_parameters
 from .execution_spec import digest, profile, read_release
+from .langfuse_prompts import PromptUnavailable
 from .models import (
     EvaluationBudget,
     EvaluationRun,
@@ -102,10 +103,12 @@ def required_capacity(request):
     )
     if digest(spec) != request["execution_profile"]:
         raise ScheduleBlocked("EXECUTION_PROFILE_CHANGED")
+    return execution_capacity(spec, request["live_config"])
+
+
+def execution_capacity(spec, config):
     plan = operation_plan(
-        SimpleNamespace(
-            execution_mode="live", execution_spec=spec, live_config=request["live_config"]
-        )
+        SimpleNamespace(execution_mode="live", execution_spec=spec, live_config=config)
     )
     if not plan or any(item.get("max_input_tokens") is None for item in plan):
         raise BudgetUnavailable
@@ -332,6 +335,7 @@ def admit_scheduled_run(schedule_id, execution_id, scheduled_at):
         ScheduleBlocked,
         BudgetUnavailable,
         AdmissionUnavailable,
+        PromptUnavailable,
         ResultsUnavailable,
         RequestConflict,
         ValueError,
@@ -342,6 +346,8 @@ def admit_scheduled_run(schedule_id, execution_id, scheduled_at):
             code = error.code
         elif isinstance(error, BudgetUnavailable):
             code = "LIVE_BUDGET_UNAVAILABLE"
+        elif isinstance(error, PromptUnavailable):
+            code = "PRODUCTION_PROMPT_UNAVAILABLE"
         elif isinstance(error, ResultsUnavailable):
             code = "RESULTS_UNAVAILABLE"
         else:

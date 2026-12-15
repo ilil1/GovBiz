@@ -520,6 +520,20 @@ describe('일별 정기 평가 계획', () => {
     const requests = fetch.mock.calls.filter(([, options]) => options?.method === 'POST').map(([, options]) => JSON.parse(options!.body as string))
     expect(requests[1]).toEqual(requests[0])
   })
+  it('날짜별로 실제 운영 버전과 서비스 기본값 및 조회 실패를 구분한다', async () => {
+    const row = result(initial)
+    row.occurrences = [
+      { id, scheduled_on: '2026-10-03', status: 'SUBMITTED', reason_code: '', run_id: id, run_status: 'COMPLETED', production_prompt_version: 7 },
+      { id: '20000000-0000-4000-8000-000000000002', scheduled_on: '2026-10-04', status: 'SUBMITTED', reason_code: '', run_id: id, run_status: 'RUNNING', production_prompt_version: null },
+      { id: '20000000-0000-4000-8000-000000000003', scheduled_on: '2026-10-05', status: 'BLOCKED', reason_code: 'PRODUCTION_PROMPT_UNAVAILABLE', run_id: null, run_status: null, production_prompt_version: null },
+    ]
+    setup({ rows: [row] }); mount([dataset], false)
+    expect(await screen.findByText('운영 프롬프트 v7')).toBeTruthy()
+    expect(screen.getAllByText('서비스 기본 프롬프트')).toHaveLength(1)
+    expect(screen.getByText(/운영 프롬프트를 확인할 수 없어/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: '새 정기 계획 만들기' }))
+    expect(screen.getByText(/변경하거나 복원한 버전은 다음 회차부터/)).toBeTruthy()
+  })
   it('차단 사유와 접수된 실행 링크를 함께 보여준다', async () => {
     const row = result(initial)
     row.occurrences = [{ id, scheduled_on: '2026-10-03', status: 'BLOCKED', reason_code: 'PREVIOUS_RUN_UNFINISHED', run_id: null, run_status: null },

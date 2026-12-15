@@ -1382,12 +1382,12 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.getByText(/문제 확인이나 기록 대조에 사용하는 번호/)).toBeTruthy()
   })
 
-  it.each(['langfuse', 'legacy', 'none'] as const)('실행 상세는 프롬프트 기록(%s)에 맞게 버전을 표시한다', async (kind) => {
+  it.each(['langfuse', 'scheduled', 'legacy', 'none'] as const)('실행 상세는 프롬프트 기록(%s)에 맞게 버전을 표시한다', async (kind) => {
     const original = fetchMock.getMockImplementation()!
-    const prompt = { id: '30000000-0000-4000-8000-000000000003', name: '인용 지침 v2', text: '지침', sha256: 'a'.repeat(64), ...(kind === 'langfuse' ? { version: 2 } : {}) }
+    const prompt = { id: '30000000-0000-4000-8000-000000000003', name: '인용 지침 v2', text: '지침', sha256: 'a'.repeat(64), ...(kind === 'langfuse' || kind === 'scheduled' ? { version: 2 } : {}) }
     const generation = { prompt_sha256: 'b'.repeat(64), ...(kind !== 'none' ? { prompt } : {}) }
     fetchMock.mockImplementation((path, options) => path === `/api/v1/ops/evaluations/${id}`
-      ? Promise.resolve(json({ ...completed, execution_spec: { dataset: { case_ids: ['TC01'], fixture_sha256: 'c'.repeat(64) }, evaluation: { sha256: 'd'.repeat(64) }, generation } })) : original(path, options))
+      ? Promise.resolve(json({ ...completed, is_scheduled: kind === 'scheduled', execution_spec: { dataset: { case_ids: ['TC01'], fixture_sha256: 'c'.repeat(64) }, evaluation: { sha256: 'd'.repeat(64) }, generation } })) : original(path, options))
     open(`/ops/evaluations/${id}`)
     const overview = await screen.findByRole('region', { name: '이번 평가 한눈에 보기' })
     fireEvent.click(within(overview).getByText('관리자용 기술 정보'))
@@ -1400,6 +1400,7 @@ describe('React LLMOps 운영 화면', () => {
     } else expect(info.queryByText('프롬프트 이름')).toBeNull()
     if (kind === 'langfuse') expect(info.getByText('Langfuse 버전').nextElementSibling?.textContent).toBe('v2')
     else expect(info.queryByText('Langfuse 버전')).toBeNull()
+    if (kind === 'scheduled') expect(info.getByText('운영 프롬프트 버전').nextElementSibling?.textContent).toBe('v2')
   })
 
   it('기술 정보는 평가 정보를 열지 않고 확인하며 미확인 호출을 0회로 표시하지 않는다', async () => {

@@ -205,6 +205,7 @@ const fixedComparisonSchema = z.object({
 })
 const comparisonSchema = fixedComparisonSchema
 const runSchema = z.object({
+  is_scheduled: z.boolean().optional(),
   evaluation_scope: z.string().nullable().default(null),
   can_cancel: z.boolean().default(false),
   cancel_requested_at: z.string().nullable().default(null),
@@ -559,6 +560,7 @@ const scheduleSchema = z.object({
   occurrences: z.array(z.object({
     id: z.uuid(), scheduled_on: z.iso.date(), status: z.enum(['PENDING', 'SUBMITTED', 'BLOCKED']),
     reason_code: z.string(), run_id: z.uuid().nullable(), run_status: z.string().nullable(),
+    production_prompt_version: z.number().int().positive().nullable().optional(),
   })),
 })
 const schedulesPageSchema = z.object({ enabled: z.boolean(), timezone: z.literal('Asia/Seoul'), page: z.number().int().positive(), total: z.number().int().nonnegative(), results: z.array(scheduleSchema) })

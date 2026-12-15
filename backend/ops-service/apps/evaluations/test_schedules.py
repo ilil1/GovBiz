@@ -2,6 +2,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from io import StringIO
 from threading import Barrier
 from unittest.mock import patch
@@ -15,7 +16,8 @@ from rest_framework.test import APIClient
 from . import prefect_client
 from .budget import close_after_cancellation
 from .catalog import dataset_label, live_config, public_datasets
-from .execution_spec import digest, profile, read_release
+from .execution_spec import digest, profile, read_release, verify_spec
+from .langfuse_prompts import PromptUnavailable
 from .models import (
     EvaluationBaseline,
     EvaluationBudget,
@@ -26,6 +28,7 @@ from .models import (
     EvaluationSchedule,
     EvaluationScheduleOccurrence,
 )
+from .prompt_releases import ReleaseConflict, _approved
 from .schedule_views import ScheduleReasonSerializer, ScheduleSerializer
 from .schedules import SEOUL, admit_scheduled_run, pause_schedule
 from .services import require_new_dataset
@@ -364,6 +367,124 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.parameters.assert_called_once()
         data = self.client.get(URL).json()["results"][0]
         self.assertEqual(data["occurrences"][0]["run_id"], str(occurrence.pk))
+
+    @override_settings(LLMOPS_PROMPT_RELEASES_ENABLED=True, LANGFUSE_ENVIRONMENT="production")
+    @patch("apps.evaluations.prompt_releases._load")
+    def test_daily_admission_pins_serving_version_and_reuses_it_after_rollback(self, load):
+        schedule, body = self.create()
+        load.assert_not_called()
+        for day, text in enumerate(
+            ("공고의 근거를 인용하세요.", "지원 대상을 먼저 답하세요.", "공고의 근거를 인용하세요.")
+        ):
+            version = day + 7
+            load.return_value = {
+                "name": "상세 공고",
+                "version": version,
+                "text": text,
+                "sha256": sha256(text.encode()).hexdigest(),
+            }
+            slot = self.now.return_value
+            flow = uuid4()
+            first = admit_scheduled_run(schedule.pk, flow, slot)
+            self.assertEqual(first["status"], "SUBMITTED", first)
+            load.assert_called_with("govbiz-evidence-serving-production")
+            params = first["parameters"]
+            prompt = params["live_config"]["prompt"]
+            self.assertEqual(prompt["text"], text)
+            self.assertEqual(prompt["version"], version)
+            spec = params["execution_spec"]
+            self.assertEqual(spec["generation"]["prompt"], prompt)
+            self.assertEqual(spec["generation"]["prompt_sha256"], prompt["sha256"])
+            self.assertNotEqual(spec["profile_sha256"], body["execution_profile"])
+            verify_spec(
+                spec,
+                params["execution_spec_sha256"],
+                read_release(),
+                dataset_id=self.dataset,
+                mode="live",
+                config=params["live_config"],
+                candidate_id=params["candidate_capture_id"],
+                reference_id=params["reference_capture_id"],
+                reference_config=params["reference_config"],
+            )
+            run = EvaluationRun.objects.get(pk=params["request_id"])
+            self.assertEqual(run.budget_reservation.max_calls, schedule.max_usage["calls"])
+            # 응답 유실 후 재접수는 운영 저장소가 중단돼도 원래 명세를 그대로 반환한다.
+            load.side_effect = PromptUnavailable
+            self.assertEqual(admit_scheduled_run(schedule.pk, flow, slot), first)
+            self.assertEqual(admit_scheduled_run(schedule.pk, uuid4(), slot), {"status": "SKIPPED"})
+            self.assertEqual(load.call_count, day + 1)
+            load.side_effect = None
+            run.status = "CANCELLED"
+            run.cancel_requested_at = slot
+            run.save()
+            close_after_cancellation(run)
+            self.now.return_value += timedelta(days=1)
+
+        schedule.refresh_from_db()
+        self.assertNotIn("prompt", schedule.request["live_config"])
+        self.assertEqual(schedule.request["execution_profile"], body["execution_profile"])
+        history = self.client.get(URL).json()["results"][0]["occurrences"]
+        self.assertEqual([row["production_prompt_version"] for row in history], [9, 8, 7])
+        detail = self.client.get(f"/api/v1/ops/evaluations/{run.id}").json()
+        self.assertTrue(detail["is_scheduled"])
+        self.assertEqual(detail["live_config"]["prompt"]["version"], 9)
+        run.status = "COMPLETED"
+        run.save()
+        with patch("apps.evaluations.prompt_releases.review_material") as material:
+            with self.assertRaises(ReleaseConflict):
+                _approved(run.pk, 1)
+            material.assert_not_called()
+
+    @override_settings(LLMOPS_PROMPT_RELEASES_ENABLED=True)
+    def test_missing_or_invalid_production_prompt_blocks_before_reservation(self):
+        schedule, _ = self.create()
+        with patch(
+            "apps.evaluations.prompt_releases._load",
+            side_effect=[
+                PromptUnavailable(),
+                {"name": "오류", "version": 2, "text": "지시문", "sha256": "0" * 64},
+            ],
+        ) as load:
+            for _ in range(2):
+                result = admit_scheduled_run(schedule.pk, uuid4(), self.now.return_value)
+                self.assertEqual(
+                    result, {"status": "BLOCKED", "code": "PRODUCTION_PROMPT_UNAVAILABLE"}
+                )
+                self.assertEqual(self.deliver_schedule(), 0)
+                self.now.return_value += timedelta(days=1)
+            self.assertEqual(load.call_count, 2)
+        self.assertEqual(EvaluationRun.objects.count(), 1)
+        self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
+        self.parameters.assert_not_called()
+
+    @override_settings(LLMOPS_PROMPT_RELEASES_ENABLED=True)
+    def test_serving_prompt_cannot_override_an_unapproved_execution_profile(self):
+        schedule, _ = self.create()
+        changed = deepcopy(read_release(self.dataset))
+        changed["pipeline"]["sha256"] = "1" * 64
+        with (
+            patch("apps.evaluations.services.read_release", return_value=changed),
+            patch(
+                "apps.evaluations.prompt_releases._load",
+                return_value={
+                    "name": "운영",
+                    "version": 1,
+                    "text": "인용",
+                    "sha256": sha256("인용".encode()).hexdigest(),
+                },
+            ),
+        ):
+            self.assertEqual(self.deliver_schedule(), 1)
+        self.assertEqual(schedule.occurrences.get().reason_code, "BASELINE_OR_PROFILE_CHANGED")
+        self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
+
+    def test_plan_cannot_supply_an_arbitrary_prompt(self):
+        config = {**self.payload()["live_config"], "prompt": {"text": "외부 입력"}}
+        response = self.client.post(URL, self.payload(live_config=config), format="json")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["code"], "CUSTOM_PROMPT_SCHEDULE_UNSUPPORTED")
+        self.assertFalse(EvaluationSchedule.objects.exists())
 
     def test_hidden_builtin_keeps_existing_schedule_and_matching_retry(self):
         schedule, body = self.create()

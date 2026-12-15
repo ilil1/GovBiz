@@ -184,6 +184,9 @@ def schedule_data(schedule):
                 "reason_code": item.reason_code,
                 "run_id": str(item.run_id) if item.run_id else None,
                 "run_status": item.run.status if item.run_id else None,
+                "production_prompt_version": (
+                    item.run.live_config.get("prompt", {}).get("version") if item.run_id else None
+                ),
             }
             for item in schedule.occurrences.select_related("run").order_by("-scheduled_on")
         ],
@@ -195,6 +198,7 @@ ERRORS = {
     "SCHEDULE_DISABLED": "정기 실행 또는 선택한 새 모델 평가가 비활성화되어 있습니다.",
     "SCHEDULE_BUDGET_UNAVAILABLE": "누적 평가 한도와 사용 내역을 확인하세요.",
     "EXECUTION_PROFILE_CHANGED": "실행 설정이 변경됐습니다. 화면을 새로고침하세요.",
+    "CUSTOM_PROMPT_SCHEDULE_UNSUPPORTED": "정기 평가에는 서비스에 적용된 프롬프트를 사용합니다.",
     "REVIEWED_BASELINE_REQUIRED": "사람 검토와 품질 판정을 통과한 현재 비교 기준이 필요합니다.",
     "ACTIVE_SCHEDULE_EXISTS": "이 자료의 기존 계획을 중지한 뒤 새 계획을 등록하세요.",
 }
