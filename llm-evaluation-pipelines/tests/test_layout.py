@@ -59,12 +59,24 @@ assert not any(name.split(".", 1)[0] in {"prefect", "pipelines", "app", "apps"} 
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
-def test_entrypoint_serves_answer_evaluation_with_one_run(monkeypatch):
+@pytest.mark.parametrize("registration_error", [False, True])
+def test_entrypoint_serves_answer_evaluation_with_one_run(monkeypatch, caplog, registration_error):
     from pipelines import serve
     from pipelines.orchestration.flows import evaluate_saved_capture, evaluate_scheduled_answer
 
     assert serve.evaluate_saved_capture is evaluate_saved_capture
     assert evaluate_saved_capture.name == "govbiz-ops-evidence-evaluation"
+    notifications = []
+
+    def configure(**kwargs):
+        notifications.append(kwargs)
+        if registration_error:
+            raise RuntimeError("private-webhook-details")
+
+    monkeypatch.setenv("LLMOPS_EXECUTION_WEBHOOK_ENABLED", "true")
+    monkeypatch.setenv("LLMOPS_OPS_API_URL", "http://ops-service:8000")
+    monkeypatch.setenv("LLMOPS_BUDGET_TOKEN", "k" * 32)
+    monkeypatch.setattr(serve, "configure_status_webhook", configure)
     registrations = []
     monkeypatch.setattr(evaluate_saved_capture, "to_deployment", lambda **options: ("evaluation", options))
     monkeypatch.setattr(evaluate_scheduled_answer, "to_deployment", lambda **options: ("scheduled", options))
@@ -76,6 +88,11 @@ def test_entrypoint_serves_answer_evaluation_with_one_run(monkeypatch):
     main = command.load()
     assert main is serve.main
     main()
+    assert notifications == [
+        {"enabled": True, "ops_url": "http://ops-service:8000", "shared_key": "k" * 32}
+    ]
+    assert "private-webhook-details" not in caplog.text
+    assert ("상태 알림 등록 실패" in caplog.text) == registration_error
 
     from prefect.types.entrypoint import EntrypointType
     assert registrations == [((

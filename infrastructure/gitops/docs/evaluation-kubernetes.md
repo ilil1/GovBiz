@@ -293,8 +293,9 @@ volume을 Pod에 직접 연결하지 않으며 hostPath도 사용하지 않는�
 시작 전 SQLite 무결성·참조·migration 이력과 필수 테이블을 확인한다. 미완료 실행·활성 스케줄의
 정리는 이전 직전 별도로 검사한다. 정상 운영 중 실행 중인 평가가 있다는 이유로 서버 재시작을
 막지 않는다.
-자동 migration·block 등록·백그라운드 서비스·스케줄러·UI는 비활성화한다. 이 초기 프로파일은
-기존 이력 조회와 명시적인 무료 수동 평가를 위한 구성이며 Prefect 전체 운영 기능이 아니다.
+초기 이전 당시에는 기존 이력 조회와 무료 수동 평가를 위해 백그라운드 서비스와 자동 예약을 껐다.
+현재는 웹훅 자동화를 실행하며 [in-cluster 운영 설정](../environments/in-cluster/README.md#수동-및-정기-ai-평가)에서
+Prefect 자동 스케줄러와 유료 평가를 함께 켠다. 자동 migration·기본 block 일괄 등록·UI는 계속 끈다.
 
 `evaluation-runner`와 `ops-artifacts`는 같은 `ReadWriteOnce` 결과 PVC와 같은 노드를 지정한다.
 `ReadWriteOnce`는 노드 단위이므로 같은 노드의 두 Pod가 접근할 수 있지만, `ReadWriteOncePod`는
@@ -328,7 +329,8 @@ digest 문법 검사만으로 이미지를 신뢰하지 않는다. 실행기는 
 | `govbiz-evaluation/llmops-artifacts` Secret | `LLMOPS_ARTIFACT_TOKEN` |
 | Kubernetes Ops의 기존 Secret | 결과 서버와 같은 artifact token, 기존 예산 token 유지 |
 
-유료 실행·RAG live·스케줄은 꺼져 있고 OpenAI 키를 주입하는 옵션은 없다. Langfuse 연결·점수
+무료 검증·복원 프로필에는 OpenAI 키를 주입하지 않는다. 운영 프로필의 실행기는 별도
+`govbiz-evaluation/llmops-openai` Secret의 `OPENAI_API_KEY`를 사용한다. Langfuse 연결·점수
 기록은 유지하므로 접근 가능한 Langfuse URL과 기존 키가 필요하다. Langfuse 자체의 Kubernetes
 이전은 별도 단계다. namespace나 ClusterIP만으로 네트워크 접근이 격리됐다고 간주하지 않는다.
 실제 배포 전 CNI의 NetworkPolicy 집행·Prefect API 접근 제한을 검증한다.
@@ -341,7 +343,11 @@ Ops API와 sync는 같은 Pod이므로 같은 허용 규칙을 사용한다. nam
 정책은 Argo sync wave -1로 Deployment보다 먼저 생성한다. 이미지·소스 계획 검증에서도 정책 누락,
 포트·peer 확대, 잘못된 selector와 적용 순서를 거부한다.
 
-Prefect·결과 서버는 새 outbound 연결을 허용하지 않는다. 실행기는 아래 목적지와 포트만 허용한다.
+Prefect는 상태 변경 알림을 전달하기 위해 CoreDNS와 `govbiz-msa/ops-service`의 TCP 8000만 호출할 수 있다.
+Prefect의 이벤트 처리와 자동화 서비스는 두 프로필에서 모두 실행한다. 자동 예약은 운영 프로필에서 켜며 지연 실행 검사는 계속 끈다.
+실행기와 in-cluster Ops에서 `LLMOPS_EXECUTION_WEBHOOK_ENABLED=true`를 사용한다. 업데이트 후
+`govbiz-evaluation-status` 자동화와 Ops의 실행 이력을 확인한다. 결과 서버는 새 outbound 연결을 허용하지 않는다.
+실행기는 아래 목적지와 포트만 허용한다.
 허용된 inbound 연결에 대한 응답은 별도의 outbound 허용 규칙을 추가하지 않는다.
 
 | 실행기 egress 목적지 | 허용 포트 | 대상 제한 |
@@ -350,6 +356,7 @@ Prefect·결과 서버는 새 outbound 연결을 허용하지 않는다. 실행�
 | Prefect | TCP 4200 | 같은 평가 namespace의 `app.kubernetes.io/name=prefect` Pod |
 | Ops API | TCP 8000 | `govbiz-msa` namespace의 `app.kubernetes.io/name=ops-service` Pod |
 | Langfuse | TCP 3000 | 아래 URL에서 결정한 단일 목적지 |
+| OpenAI API | TCP 443 | 운영 프로필에서 배포 시 확인한 `api.openai.com`의 공인 IPv4 주소별 `/32` |
 
 Ops URL은 `http://ops-service.govbiz-msa.svc.cluster.local:8000`으로 고정한다. Langfuse URL은
 `http://<RFC1918 사설 IPv4>:3000` 또는
@@ -791,7 +798,8 @@ DNS egress의 `kube-system/kube-dns` selector는 유지한다. Langfuse는 Kuber
 | 평가 namespace의 `evaluation-runner` | Ops 대역 / TCP 8000 | 허용 |
 | 평가 namespace의 `evaluation-runner` | 같은 namespace의 가짜 Ops / TCP 8000 | 차단 |
 | 평가 namespace의 `evaluation-runner` | Ops namespace의 다른 label Pod / TCP 8000 | 차단 |
-| Prefect 대역 | Ops 대역 / TCP 8000 | 차단 |
+| Prefect 대역 | Ops namespace의 Ops 대역 / TCP 8000 | 허용 |
+| Prefect 대역 | 같은 평가 namespace의 가짜 Ops / TCP 8000 | 차단 |
 | 결과 서버 대역 | Ops 대역 / TCP 8000 | 차단 |
 | 평가 namespace의 `evaluation-runner` | 관측 namespace의 `langfuse-web` 대역 / TCP 3000 | 허용 |
 | 평가 namespace의 `evaluation-runner` | 같은 평가 namespace의 가짜 `langfuse-web` / TCP 3000 | 차단 |
@@ -803,8 +811,8 @@ DNS egress의 `kube-system/kube-dns` selector는 유지한다. Langfuse는 Kuber
 응답도 확인한다.
 
 Prefect·결과 서버를 향하는 일곱 경로와 정상 Langfuse 대역 경로는
-**Pod IP·Service ClusterIP·Service DNS**를 각각 확인한다. 나머지 아홉 경로는 Pod IP로 검사한다.
-총 33개 검사에서 허용 13개·차단 20개가 기대 결과이며, 기존 Pod IP 키에
+**Pod IP·Service ClusterIP·Service DNS**를 각각 확인한다. 나머지 열 경로는 Pod IP로 검사한다.
+총 34개 검사에서 허용 14개·차단 20개가 기대 결과이며, 기존 Pod IP 키에
 `__cluster_ip`·`__service_dns` 접미사로 결과를 구분한다.
 Prefect·결과 Service는 같은 Chart의 selector·포트·이름 있는 `targetPort: http`를 그대로 사용한다.
 Langfuse 대역 Service는 TCP 3000의 정상 대역만 선택한다. 잘못된 Chart selector,
@@ -816,7 +824,7 @@ DNS 조회 실패·다른 IP 응답은 접근 차단 성공이 아니라 오류�
 계약이며 사용자 정의 클러스터 도메인·IPv6 검증으로 일반화하지 않는다.
 [Kubernetes Service DNS 형식](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#services)을 따른다.
 
-정책 전파는 최대 240초의 관찰 구간에서 전체 33개 결과가 세 번 연속 일치해야 통과한다.
+정책 전파는 최대 240초의 관찰 구간에서 전체 34개 결과가 세 번 연속 일치해야 통과한다.
 진행 중인 요청에는 별도의 제한 시간이 있다. 기존 기본 검사의 45초 관찰 구간은 유지한다.
 
 LLMOps CI의 기존 `--evaluation-runtime` 단계에서도 이 모드를 필수 실행한다. Chart 프로파일의

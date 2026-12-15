@@ -233,7 +233,7 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 |---|---|
 | **웹·모바일 접근** | 호스트 Vite(`5173`)가 Core(`8080`)·LLMOps Ops(`18001`)의 공개 포트로 프록시합니다. React Native·Expo 앱은 기기에서 접근 가능한 Core API와 Bearer 인증을 사용합니다. |
 | **서비스·데이터** | 업무·LLMOps를 별도 Compose 프로젝트로 실행합니다. 프로젝트 안에서는 서비스 이름으로 통신하고, DB·검색·큐·평가 결과는 named volume에 보존합니다. |
-| **평가·관측** | Prefect·평가 실행기·독립 `ops-sync`가 실행과 결과를 관리합니다. 기본 결과 조회는 공유 볼륨을 사용하며 `ops-artifacts` HTTP 방식은 선택 overlay입니다. Prefect(`14200`)·Langfuse(`13000`)는 로컬 공개 포트로 접근합니다. |
+| **평가·관측** | Prefect가 실행 상태 변경을 Ops에 알리면 Ops가 저장 결과를 검증합니다. `ops-sync`는 누락된 갱신을 복구합니다. 기본 결과 조회는 공유 볼륨을 사용하며 `ops-artifacts` HTTP 방식은 선택 overlay입니다. Prefect(`14200`)·Langfuse(`13000`)는 로컬 공개 포트로 접근합니다. |
 | **개발 반영** | 필요한 이미지를 빌드하고 Compose로 컨테이너를 갱신합니다. 웹은 Vite HMR, 앱은 Expo Fast Refresh를 사용합니다. 프로젝트 사이의 Core 인증·Langfuse 추적은 호스트 연결 주소를 설정합니다. |
 | **기본 통합 실행과의 구분** | 루트 `compose.yaml`은 웹·업무·Ops(`8001`)의 기본 통합 경로입니다. 그림의 LLMOps 전용 Ops(`18001`)는 별도 DB·결과 볼륨을 사용하므로 같은 실행 이력으로 취급하지 않습니다. |
 

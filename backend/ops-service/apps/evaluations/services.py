@@ -50,6 +50,7 @@ from .review_eligibility import current_approval
 DATASET_ID = LEGACY_DATASET_ID
 DATASET_LABEL = DATASETS[DATASET_ID]["label"]
 PENDING_SYNC = {"REQUESTED", "QUEUED", "RUNNING", "CANCELLING", "RESULT_ERROR"}
+WEBHOOK_RECOVERY_SECONDS = 120
 
 
 class RequestConflict(Exception):
@@ -858,14 +859,22 @@ def sync_run(run):
     return run
 
 
-def sync_pending_runs(*, batch_size=25, interval_seconds=10):
+def sync_pending_runs(*, batch_size=25, interval_seconds=10, recovery_only=False):
     """오래 확인하지 않은 미완료 실행을 제한된 수만 조회한다. 새 실행은 만들지 않는다."""
-    cutoff = timezone.now() - timedelta(seconds=interval_seconds)
+    cutoff = timezone.now() - timedelta(
+        seconds=WEBHOOK_RECOVERY_SECONDS if recovery_only else interval_seconds
+    )
+    pending = EvaluationRun.objects.filter(
+        Q(status__in=PENDING_SYNC) | Q(error_code=STATUS_UNAVAILABLE),
+        Q(sync_attempted_at__isnull=True) | Q(sync_attempted_at__lte=cutoff),
+    )
+    if recovery_only:
+        # 방금 접수한 실행은 첫 알림이 도착할 때까지 기다린다.
+        pending = pending.filter(created_at__lte=cutoff)
     runs = list(
-        EvaluationRun.objects.filter(
-            Q(status__in=PENDING_SYNC) | Q(error_code=STATUS_UNAVAILABLE),
-            Q(sync_attempted_at__isnull=True) | Q(sync_attempted_at__lte=cutoff),
-        ).order_by(F("sync_attempted_at").asc(nulls_first=True), "created_at", "id")[:batch_size]
+        pending.order_by(F("sync_attempted_at").asc(nulls_first=True), "created_at", "id")[
+            :batch_size
+        ]
     )
     for run in runs:
         sync_run(run)

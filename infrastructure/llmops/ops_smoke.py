@@ -118,7 +118,7 @@ def seed_legacy_run(payload, actor):
 
 
 def wait_for_list_state(request, run_id, expected="COMPLETED"):
-    # 상세 API 호출로 상태 갱신을 유발하지 않는다. ops-sync의 DB 반영을 검증한다.
+    # 상세 조회 없이 웹훅 또는 누락 복구로 Ops DB에 반영된 결과를 확인한다.
     deadline = time.monotonic() + 360
     while True:
         status, body, _ = request("/api/v1/ops/evaluations?page=1")

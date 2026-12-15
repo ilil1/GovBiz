@@ -234,6 +234,13 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
                 f"environments/{'local-msa' if name == WEB else 'portfolio'}/{name}.yaml"
             )
             value = merge(value, values(f"environments/in-cluster/{name}.yaml"))
+            if name == "ops-service":
+                # Local adoption preserves a free runner and does not deploy Prefect.
+                value["env"].update(
+                    LLMOPS_LIVE_ENABLED="false",
+                    LLMOPS_LIVE_FORCE_DISABLED="true",
+                    LLMOPS_SCHEDULES_ENABLED="false",
+                )
             receipt = receipts[name]
             value.update(
                 image={

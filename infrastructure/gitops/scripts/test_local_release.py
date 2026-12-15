@@ -90,9 +90,8 @@ class LocalReleaseTests(unittest.TestCase):
                 key = release.input_key(tree, publisher)
                 source = {"schemaVersion": 2, "sourceTree": tree}
             else:
-                paths = (
-                    release.SERVICE_PATHS[name] if name in release.SERVICE_PATHS
-                    else release.RUNNER_PATHS if name == release.RUNNER else release.WEB_PATHS
+                paths = release.SERVICE_PATHS.get(
+                    name, release.RUNNER_PATHS if name == release.RUNNER else release.WEB_PATHS
                 )
                 inputs = {path: cls.git_identity(path) for path in paths}
                 key = release.workspace_input_key(name, inputs, publisher)
@@ -244,6 +243,12 @@ class LocalReleaseTests(unittest.TestCase):
             if row["kind"] != "Deployment":
                 continue
             name = row["metadata"]["name"]
+            if name == "ops-service":
+                for container in row["spec"]["template"]["spec"]["containers"]:
+                    env = {item["name"]: item.get("value") for item in container["env"]}
+                    self.assertEqual(env["LLMOPS_LIVE_FORCE_DISABLED"], "true")
+                    self.assertEqual(env["LLMOPS_LIVE_ENABLED"], "false")
+                    self.assertEqual(env["LLMOPS_SCHEDULES_ENABLED"], "false")
             receipt = self.receipts["ops-service" if name == "ops-artifacts" else name]
             self.assertEqual(
                 row["spec"]["template"]["spec"]["containers"][0]["image"],

@@ -13,7 +13,7 @@ from urllib.parse import quote
 import evaluation_pvc_restore as pvc_restore
 import fork_cluster
 import yaml
-from check_evaluation import COMPONENTS, render_bundle, runner_egress
+from check_evaluation import COMPONENTS, prefect_egress, render_bundle, runner_egress
 from deployment import source_checks, verified_release
 from deployment_candidate import (
     KUBE_VERSION,
@@ -343,7 +343,7 @@ def plan(
                     "policyTypes": ["Ingress", "Egress"],
                     "egress": runner_egress(values[RUNNER]["runner"])
                     if name == RUNNER
-                    else [],
+                    else prefect_egress() if name == "prefect" else [],
                     "ingress": []
                     if name == RUNNER
                     else [

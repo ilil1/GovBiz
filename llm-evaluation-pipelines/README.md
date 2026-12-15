@@ -51,6 +51,12 @@ Ops Service의 [실행 연동 모듈](../backend/ops-service/README.md#평가-�
 Prefect HTTP 요청과 상태 변환을 담당한다. 이 디렉터리의 `orchestration/`은 실행기 안에서
 Prefect SDK로 Flow와 Task를 실행한다. 채점 계산은 `engine/`에서 수행한다.
 
+`LLMOPS_EXECUTION_WEBHOOK_ENABLED=true`이면 `serve.py`가 시작할 때 Prefect에
+`govbiz-evaluation-status` 자동화와 Webhook 블록을 등록하거나 갱신한다.
+Prefect는 두 평가 Deployment의 실행·취소 진행과 종료 이벤트를 감지해 Ops 내부 API에 실행 ID를 보낸다.
+Ops는 [최신 상태와 저장 결과를 확인](../backend/ops-service/README.md#실행-상태의-백그라운드-확인)한다.
+자동화 등록에 실패해도 평가 실행기는 기동하며, 등록 오류를 해결한 뒤 재기동하면 다시 등록한다.
+
 정기 실행은 `evaluate_scheduled_answer`가 계획 ID와 현재 Flow Run ID로 Ops의 승인을 요청한다.
 Ops가 승인하면 `evaluate_saved_capture.fn`을 같은 실행 안에서 호출한다. 두 경로 모두
 `orchestration/flows.py`에서 명세를 검증하고 평가 입력을 메모리에 준비한다.

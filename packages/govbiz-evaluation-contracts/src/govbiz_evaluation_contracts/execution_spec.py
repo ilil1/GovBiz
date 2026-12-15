@@ -51,6 +51,7 @@ GENERATION_FILES = (
 PIPELINE_FILES = (
     "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/__init__.py",
     "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py",
+    "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/execution_webhook.py",
     "packages/govbiz-ai-runtime/src/govbiz_ai_runtime/__init__.py",
     EVIDENCE + "__init__.py",
     *(EVIDENCE + part + "/__init__.py" for part in ("evaluators", "reports", "integrations", "preparation")),

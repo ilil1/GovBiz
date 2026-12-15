@@ -1,4 +1,10 @@
 {{- $component := .Values.component -}}
+{{- if and .Values.liveEvaluation (or .Values.allowLocalImages (eq $component "ops-artifacts")) -}}
+  {{- fail "Only verified Prefect and runner images support live evaluation" -}}
+{{- end -}}
+{{- if ne (and .Values.liveEvaluation (eq $component "evaluation-runner")) (not (empty .Values.runner.openaiIPv4)) -}}
+  {{- fail "Only the live runner requires OpenAI API addresses" -}}
+{{- end -}}
 {{- if ne .Release.Name $component -}}
   {{- fail "Use the component name as its independent release name" -}}
 {{- end -}}
@@ -103,7 +109,8 @@ spec:
           imagePullPolicy: {{ ternary "Never" "IfNotPresent" .Values.allowLocalImages }}
           {{- if eq $component "prefect" }}
           workingDir: /tmp
-          command: [prefect, server, start, --host, "0.0.0.0", --port, "4200", --no-services, --analytics-off]
+          # Automations handle state updates. Only the live profile schedules future runs.
+          command: [prefect, server, start, --host, "0.0.0.0", --port, "4200", --analytics-off]
           ports: [{name: http, containerPort: 4200}]
           env:
             - {name: HOME, value: /tmp}
@@ -112,7 +119,7 @@ spec:
             - {name: PREFECT_API_DATABASE_MIGRATE_ON_START, value: "false"}
             - {name: PREFECT_API_BLOCKS_REGISTER_ON_START, value: "false"}
             - {name: PREFECT_SERVER_ANALYTICS_ENABLED, value: "false"}
-            - {name: PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED, value: "false"}
+            - {name: PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED, value: {{ .Values.liveEvaluation | quote }}}
             - {name: PREFECT_SERVER_SERVICES_LATE_RUNS_ENABLED, value: "false"}
             - {name: PREFECT_SERVER_ALLOW_EPHEMERAL_MODE, value: "false"}
             - {name: PREFECT_SERVER_UI_ENABLED, value: "false"}
@@ -154,11 +161,18 @@ spec:
             - {name: PREFECT_SERVER_ANALYTICS_ENABLED, value: "false"}
             - {name: DO_NOT_TRACK, value: "1"}
             - {name: LLMOPS_RESULTS_DIR, value: /results}
-            - {name: LLMOPS_LIVE_ENABLED, value: "false"}
+            - {name: LLMOPS_LIVE_ENABLED, value: {{ .Values.liveEvaluation | quote }}}
             - {name: LLMOPS_RAG_LIVE_ENABLED, value: "false"}
-            - {name: LLMOPS_SCHEDULES_ENABLED, value: "false"}
+            - {name: LLMOPS_SCHEDULES_ENABLED, value: {{ .Values.liveEvaluation | quote }}}
+            {{- if .Values.liveEvaluation }}
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef: {name: llmops-openai, key: OPENAI_API_KEY}
+            {{- else }}
             - {name: OPENAI_API_KEY, value: ""}
+            {{- end }}
             - {name: LLMOPS_OPS_API_URL, value: {{ .Values.runner.opsApiUrl | quote }}}
+            - {name: LLMOPS_EXECUTION_WEBHOOK_ENABLED, value: "true"}
             - {name: LANGFUSE_ENABLED, value: "true"}
             - {name: LANGFUSE_BASE_URL, value: {{ .Values.runner.langfuseUrl | quote }}}
             - {name: LANGFUSE_ENVIRONMENT, value: development}

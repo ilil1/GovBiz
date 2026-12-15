@@ -1,0 +1,4 @@
+# Merge with the verified Prefect release. Preserve its PVC, image and replica count.
+component: prefect
+allowLocalImages: false
+liveEvaluation: true

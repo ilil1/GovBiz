@@ -17,13 +17,43 @@ Service와 복원된 PVC에 연결하는 추가 values다. 실제 클러스터·
 | 평가 결과·벡터 캐시 | 실행기와 결과 서버가 같은 결과 PVC를 사용. Ops는 인증된 HTTP로 조회 |
 | Langfuse | 기존 `govbiz-observability` Chart의 PostgreSQL·ClickHouse·Redis·MinIO Service/PVC 사용 |
 
-`ops-service.yaml`은 API와 같은 이미지·환경의 `ops-sync`를 켠다. `LLMOPS_LIVE_ENABLED`,
-`LLMOPS_RAG_LIVE_ENABLED`, `LLMOPS_SCHEDULES_ENABLED`는 모두 `false`다.
-`evaluation-runner.yaml`은 내부 주소만 고정하고 replica 0을 유지한다. 기존 실행기 Chart도
-유료 호출·정기 실행을 끄며 OpenAI 키를 주입하지 않는다. 이 설정으로 유료 RAG가 활성화되지는 않는다.
+## 수동 및 정기 AI 평가
 
-AI의 실제 모델 주소와 외부 수집·메일·큐 실행 여부는 원래 환경의 명시적 설정을 따른다.
-`local-msa`를 기반으로 렌더링하면 무료 OpenAI 대역·비활성 수집 설정이 유지된다. 실제 API 키나
+이 프로필은 T3 새 답변 생성과 AI 판정, T6 정기 평가를 기본 허용한다.
+Ops API와 `ops-sync`의 `LLMOPS_LIVE_ENABLED`와 `LLMOPS_SCHEDULES_ENABLED`는 `true`,
+`LLMOPS_LIVE_FORCE_DISABLED`는 `false`다. 기존 관리자가 중지한 계획이나 접수 설정은 유지한다.
+T2 예산 설정과 호출별 승인을 계속 적용하며 별도 RAG 평가는 비활성화한다.
+
+- Prefect는 T6 승인 일정에 따라 회차를 예약하고 웹훅으로 상태 변경을 알린다.
+  Ops가 등록 직후 같은 기간의 예약을 요청해도 같은 일정과 시각에는 한 건만 생성된다.
+- 실행기는 회차마다 Ops의 승인과 예산을 확인한다. `llmops-openai` Secret은 실행기에만 연결한다.
+  Prefect·Ops·결과 서버에는 모델 키를 주입하지 않는다.
+- `ops-sync`는 누락된 상태 갱신을 복구하고 운영 표본을 처리한다.
+
+저장소 루트에서 아래 명령으로 Prefect·실행기·결과 서버의 **배포용 values**를 준비한다.
+입력은 이미지 digest·복원 PVC·노드와 replica 수가 확정된 세 서비스의 values 디렉터리다.
+출력에는 원본의 replica 수가 유지된다. 복원용 0개 상태에서는 실행되지 않으며 실제 서비스 시에는
+세 구성요소를 각각 1개로 설정한다. 이 명령은 클러스터를 변경하거나 모델을 호출하지 않는다.
+
+```bash
+python3 infrastructure/gitops/scripts/check_evaluation.py \
+  --values-dir "${GOVBIZ_EVALUATION_VALUES:?검증한 평가 릴리스 values 디렉터리}" \
+  --in-cluster "${GOVBIZ_LIVE_VALUES:?새 출력 디렉터리}"
+```
+
+도구는 `prefect.yaml`과 `evaluation-runner.yaml`을 합치고 `api.openai.com`의 공인 IPv4 주소를
+조회해 `runner.openaiIPv4`에 기록한다. Helm 검증 후 출력한 파일을 각 릴리스의 values로 사용한다.
+실행기의 외부 통신은 이 주소별 `/32`의 TCP 443만 추가로 허용한다. IP 기반 정책이므로 다른 도메인이 같은
+주소를 쓸 수 있다. 클러스터와 같은 DNS 결과를 얻는 환경에서 준비하고, DNS 결과가 바뀌면 다시 생성해
+NetworkPolicy를 갱신한다. DNS 실패나 사설 주소가 반환되면 새 파일을 생성하지 않는다.
+
+전환 시 Ops API·sync, Prefect, 실행기를 함께 갱신한다. 기존 일정의 승인 기간과 잔여 예산을 먼저
+확인한다. 복원한 Prefect에 승인 일정이 없으면 실행기 등록 후 Ops의
+`python manage.py apply_prefect_schedules`로 현재 승인된 일정을 반영한다.
+CI·복원·무료 로컬 자동 배포용 설정은 유료 모델과 정기 평가를 계속 차단한다.
+
+평가와 별개로 AI Service의 모델 주소와 외부 수집·메일·큐 실행 여부는 해당 서비스 설정을 따른다.
+`local-msa` 기반 AI Service의 무료 OpenAI 대역과 비활성 수집 설정은 유지된다. 실제 API 키나
 호스트 `.env`를 이 디렉터리에 복사하지 않는다.
 
 ## 적용할 values와 이미지
@@ -57,6 +87,7 @@ Langfuse는 [관측 Chart](../../charts/govbiz-observability/README.md)를 사�
 | `ops-runtime` (`govbiz-msa`) | Django·DB 키, `LLMOPS_ARTIFACT_TOKEN`, `LLMOPS_BUDGET_TOKEN` |
 | `llmops-artifacts` (`govbiz-evaluation`) | Ops와 같은 `LLMOPS_ARTIFACT_TOKEN` |
 | `llmops-runner` (`govbiz-evaluation`) | Ops와 같은 예산 토큰, Langfuse 프로젝트의 public/secret key |
+| `llmops-openai` (`govbiz-evaluation`) | 실행기 전용 `OPENAI_API_KEY`. 기존 복원용 Secret과 분리해 주입 |
 | `core-runtime`, `ai-runtime` (`govbiz-msa`) | 기존 서비스별 키를 보존하고 프로젝트의 `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` 추가 |
 | `ops-langfuse` (`govbiz-msa`) | 기존 Langfuse 프로젝트의 `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`를 별도로 등록. Ops 관리자 추적 조회용 |
 | `core-mysql-runtime`, `catalog-mysql-runtime`, `ops-mysql-runtime` (`govbiz-msa`) | 복원 DB와 일치하는 `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`; 앱 DB 비밀번호와 대응 |
@@ -121,7 +152,7 @@ MySQL 초기화 환경변수는 기존 DB의 사용자·비밀번호를 바꾸�
 5. 정적 웹의 로그인·Ops 조회를 검증하고, 실행기를 별도로 활성화해 무료 평가·보고서·추적을 확인한다.
 6. 기존 Compose가 멈춘 상태에서도 같은 결과가 유지되는 것을 확인한 뒤 실제 이전 완료로 기록한다.
 
-자동 검증 범위는 Helm 4.3.0 렌더링·PVC 연결·내부 주소·Secret 참조·비활성 기본값이다.
+자동 검증 범위는 Helm 4.3.0 렌더링·PVC 연결·내부 주소·Secret 참조·평가 기능 설정·외부 IP 허용 범위다.
 `scripts/test_in_cluster.py`는 Infra CI의 기존 전체 테스트 검색에 포함된다. 이 검증만으로 실제
 데이터 이전·클러스터 배포·NetworkPolicy 집행·로그인·무료 평가·장애 복구 완료를 판단하지 않는다.
 

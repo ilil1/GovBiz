@@ -4,6 +4,7 @@ import argparse
 import ipaddress
 import json
 import re
+import socket
 import subprocess
 import tempfile
 from pathlib import Path
@@ -17,8 +18,38 @@ OPS_ORIGIN = "http://ops-service.govbiz-msa.svc.cluster.local:8000"
 LANGFUSE_ORIGIN = "http://langfuse-web.govbiz-observability.svc.cluster.local:3000"
 
 
+def prefect_egress():
+    """Prefect may resolve the Ops service and post evaluation notifications only."""
+    return [
+        {
+            "to": [
+                {
+                    "namespaceSelector": {
+                        "matchLabels": {"kubernetes.io/metadata.name": "kube-system"}
+                    },
+                    "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+                }
+            ],
+            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
+        },
+        {
+            "to": [
+                {
+                    "namespaceSelector": {
+                        "matchLabels": {"kubernetes.io/metadata.name": "govbiz-msa"}
+                    },
+                    "podSelector": {
+                        "matchLabels": {"app.kubernetes.io/name": "ops-service"}
+                    },
+                }
+            ],
+            "ports": [{"protocol": "TCP", "port": 8000}],
+        },
+    ]
+
+
 def runner_egress(runner):
-    """Allow the current Kubernetes peers and one exact Compose Langfuse address."""
+    """Allow internal peers and individually validated OpenAI API addresses."""
     if runner.get("opsApiUrl") != OPS_ORIGIN:
         raise ValueError("Runner Ops URL must match its Kubernetes egress peer")
     origin = runner.get("langfuseUrl", "")
@@ -42,39 +73,47 @@ def runner_egress(runner):
         ):
             raise ValueError("Compose Langfuse requires an RFC1918 IPv4 address")
         langfuse = {"ipBlock": {"cidr": str(address) + "/32"}}
-    return [
-        {
-            "to": [
-                {
-                    "namespaceSelector": {
-                        "matchLabels": {"kubernetes.io/metadata.name": "kube-system"}
-                    },
-                    "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-                }
-            ],
-            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
-        },
+    dns, ops = prefect_egress()
+    rules = [
+        dns,
         {
             "to": [
                 {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "prefect"}}}
             ],
             "ports": [{"protocol": "TCP", "port": 4200}],
         },
-        {
-            "to": [
-                {
-                    "namespaceSelector": {
-                        "matchLabels": {"kubernetes.io/metadata.name": "govbiz-msa"}
-                    },
-                    "podSelector": {
-                        "matchLabels": {"app.kubernetes.io/name": "ops-service"}
-                    },
-                }
-            ],
-            "ports": [{"protocol": "TCP", "port": 8000}],
-        },
+        ops,
         {"to": [langfuse], "ports": [{"protocol": "TCP", "port": 3000}]},
     ]
+    addresses = runner.get("openaiIPv4", [])
+    if addresses:
+        for address in addresses:
+            ip = ipaddress.IPv4Address(address)
+            if not ip.is_global or ip.is_multicast or str(ip) != address:
+                raise ValueError("OpenAI requires public IPv4 addresses")
+        rules.append(
+            {
+                "to": [{"ipBlock": {"cidr": f"{ip}/32"}} for ip in addresses],
+                "ports": [{"protocol": "TCP", "port": 443}],
+            }
+        )
+    return rules
+
+
+def enable_in_cluster_evaluation(values):
+    """Prepare the live overlay using deployment DNS, without making a model request."""
+    profile = CHART.parents[1] / "environments/in-cluster"
+    for name in ("prefect", "evaluation-runner"):
+        if values[name].get("allowLocalImages"):
+            raise ValueError("Live evaluation requires published images")
+        overlay = yaml.safe_load((profile / (name + ".yaml")).read_text(encoding="utf-8"))
+        values[name].update(overlay)
+    records = socket.getaddrinfo("api.openai.com", 443, socket.AF_INET, socket.SOCK_STREAM)
+    addresses = sorted({record[4][0] for record in records})
+    if not addresses:
+        raise ValueError("No OpenAI API addresses found")
+    values["evaluation-runner"]["runner"]["openaiIPv4"] = addresses
+    validate_bundle(values)
 
 
 def validate_bundle(values):
@@ -85,6 +124,13 @@ def validate_bundle(values):
         if value.get("component") != component:
             raise ValueError("Evaluation component differs from its release")
     prefect, runner, artifacts = (values[name] for name in COMPONENTS)
+    live = runner.get("liveEvaluation", False)
+    if (
+        prefect.get("liveEvaluation", False) != live
+        or live != bool(runner["runner"].get("openaiIPv4"))
+        or artifacts.get("liveEvaluation", False)
+    ):
+        raise ValueError("Prefect scheduling and live runner settings must match")
     runner_egress(runner["runner"])
     if runner["storage"] != artifacts["storage"]:
         raise ValueError("Runner and artifacts must share the same claim and node")
@@ -140,6 +186,12 @@ def main():
     parser.add_argument("--values-dir", type=Path, required=True)
     parser.add_argument("--namespace", default="govbiz-evaluation")
     parser.add_argument("--helm", default="helm")
+    parser.add_argument(
+        "--in-cluster",
+        type=Path,
+        metavar="NEW_DIRECTORY",
+        help="Resolve api.openai.com and write rendered, validated live Helm values",
+    )
     args = parser.parse_args()
     try:
         values = {
@@ -148,7 +200,15 @@ def main():
             )
             for name in COMPONENTS
         }
+        if args.in_cluster:
+            enable_in_cluster_evaluation(values)
         resources = render_bundle(values, args.namespace, args.helm)
+        if args.in_cluster:
+            args.in_cluster.mkdir(mode=0o700)
+            for name, value in values.items():
+                (args.in_cluster / (name + ".yaml")).write_text(
+                    yaml.safe_dump(value, sort_keys=False), encoding="utf-8"
+                )
     except Exception as error:  # noqa: BLE001 - Helm output may contain private values.
         print(
             json.dumps(

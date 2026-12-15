@@ -9,6 +9,22 @@ from django.test import SimpleTestCase, override_settings
 
 @override_settings(LLMOPS_PRODUCTION_SAMPLES_ENABLED=False)
 class ProductionSampleWorkerTests(SimpleTestCase):
+    @override_settings(LLMOPS_EXECUTION_WEBHOOK_ENABLED=True)
+    def test_watch_keeps_sample_interval_while_recovering_only_missed_notifications(self):
+        prefix = "apps.evaluations.management.commands.sync_evaluations."
+        with (
+            patch(prefix + "Event") as event,
+            patch(prefix + "prune_expired_samples") as prune,
+            patch(prefix + "process_pending_samples", return_value=0) as process,
+            patch(prefix + "sync_pending_runs", return_value=0) as sync,
+        ):
+            event.return_value.is_set.side_effect = [False, True]
+            call_command("sync_evaluations", watch=True, stdout=StringIO())
+        event.return_value.wait.assert_called_once_with(10)
+        prune.assert_called_once_with()
+        process.assert_called_once_with(batch_size=25)
+        sync.assert_called_once_with(batch_size=25, recovery_only=True)
+
     def test_collection_pause_keeps_existing_sample_checks_and_evaluation_sync_running(self):
         prefix = "apps.evaluations.management.commands.sync_evaluations."
         with (

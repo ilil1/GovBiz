@@ -869,7 +869,7 @@ SDK 무료 검증과 MySQL 검증은 분리합니다.
 최초 취소 요청자·시각을 보존하며 새 평가를 만들지 않습니다.
 
 흐름은 `React → Django 인증·요청자 확인 → 취소 의사 DB 커밋 → Prefect 취소 요청 →
-ops-sync/상세 조회의 실제 종료 확인 → 미사용 예약 정리`입니다. 새 production 의존성은 없습니다.
+상태 알림·누락 복구·상세 조회를 통한 실제 종료 확인 → 미사용 예약 정리`입니다. 새 production 의존성은 없습니다.
 
 - `0012_evaluation_cancellation` migration으로 `cancel_requested_at`, `cancel_requested_by`와
   `CANCELLING` 상태를 추가합니다. 과거 실행의 두 필드는 null이며 운영 데이터는 삭제하지 않습니다.
@@ -1101,10 +1101,18 @@ ID 대응 관계를 보존해야 합니다. 전환 전에는 기존 대기 회�
 
 ## 실행 상태의 백그라운드 확인
 
-`python manage.py sync_evaluations --watch`는 화면 방문과 독립적으로 미완료 실행을 확인합니다.
-이 워커는 Prefect 실행 상태와 저장 결과를 대조하고 운영 표본을 검사하며 보존 기간이 지난 표본을 정리합니다.
-정기 접수를 중지해도 이미 승인된 실행의 상태 동기화는 계속합니다.
-기본 대기 간격은 10초, 배치 크기는 25건이며 `--interval`(2~300초), `--batch-size`(1~100)로 조절합니다.
+LLMOps Compose와 Kubernetes의 in-cluster 설정에서는 Prefect가 수동·정기 평가 상태 변경을
+`POST /internal/llmops/evaluations/status`로 알립니다. 요청 본문은 `{"execution_id":"<UUID>"}`입니다.
+실행기와 Ops는 공유 키에서 알림 전용 인증값을 계산합니다. Prefect의 Webhook 블록에는 이 값만 저장합니다.
+
+- Ops는 연결된 미완료 실행만 조회합니다. 등록되지 않은 ID와 이미 종료된 실행의 알림은 무시합니다.
+- 알림을 받으면 `sync_run`이 최신 상태를 조회합니다. Prefect가 완료를 반환해도 저장된 결과와 명세가
+  일치해야 완료로 기록합니다. 검증 실패는 `RESULT_ERROR`로 남기고 다시 확인합니다.
+- `python manage.py sync_evaluations --watch`는 기본 10초마다 운영 표본을 검사하고 만료된 표본을 정리합니다.
+  웹훅을 사용하면 접수 또는 마지막 확인 시도 후 120초가 지난 미완료 실행만 복구합니다.
+  웹훅을 끄면 기존 주기 조회를 사용합니다. 배치 크기는 기본 25건입니다.
+- 목록의 상태 확인 지연 표시는 마지막 성공 확인 이후 웹훅 사용 시 180초, 미사용 시 60초가 기준입니다.
+  상세 화면을 열면 즉시 확인합니다. 정기 접수를 중지해도 진행 중인 실행은 계속 확인합니다.
 옵션 없이 실행하면 한 배치만 처리합니다. LLMOps Compose의 `ops-sync`가 같은 Django 이미지 구성으로 실행합니다.
 단독 Ops/루트 Compose에는 Prefect가 없으므로 자동 실행하지 않습니다. 별도 실행 시 DB·Prefect·결과 경로를 동일하게 지정합니다.
 Kubernetes는 연결 설정을 갖춘 뒤 `opsSync.enabled=true`를 선택하면 API와 같은 Pod에 동기화 컨테이너를 추가합니다.
@@ -1208,7 +1216,7 @@ Prefect 복구 후 원래 요청을 재전송할 수 없으면 Ops 환경에서 
 - 목록 API는 DB만 읽으며 React가 5초마다 갱신합니다. 결과 오류는 재확인하지만 이미 완료된 모든 파일을
   주기적으로 전수 검사하지는 않습니다. 파일 훼손은 상세·보고서 조회에서도 확인합니다.
 
-실행기는 비교 JSON을 Ops API에 전송하고 Ops는 실행별 `EvaluationRun.comparison`에 한 번 저장합니다. ops-sync는 Prefect 상태와 결과 해시를 확인해 실행 상태와 요약을 갱신하고, React 목록은 Ops MySQL에 반영된 결과를 조회합니다. 기존 파일 형식 이력은 해당 manifest와 원본 바이트로 검증합니다.
+실행기는 비교 JSON을 Ops API에 전송하고 Ops는 실행별 `EvaluationRun.comparison`에 한 번 저장합니다. Ops는 상태 알림 또는 복구 시 Prefect 상태와 결과 해시를 확인해 실행 상태와 요약을 갱신하고, React 목록은 Ops MySQL에 반영된 결과를 조회합니다. 기존 파일 형식 이력은 해당 manifest와 원본 바이트로 검증합니다.
 새 모델 실행·자동 후처리 복구·평가 스케줄 기능은 이 명령에 포함하지 않습니다.
 
 ## 실패한 평가 확인

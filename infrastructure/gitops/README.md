@@ -9,6 +9,7 @@ LLMOps 개발 순서는 [후속 개발 전략](../../docs/llmops-next-developmen
 
 [in-cluster values](environments/in-cluster/README.md)는 기존 Chart에 적용하는 Kubernetes 내부 연결 설정입니다.
 Ops·Prefect·결과 서버·Langfuse를 Service DNS로 연결하고, Core·AI의 추적과 정적 웹의 접속 주소를 맞춥니다.
+운영 프로필은 Prefect 자동 예약과 AI 평가를 지원합니다. [실행기 전용 키와 통신 설정](environments/in-cluster/README.md#수동-및-정기-ai-평가)을 함께 준비합니다.
 업무용 MySQL·Redis·Qdrant·Elasticsearch와 선택적 RabbitMQ는 복원된 기존 PVC를 참조할 수 있습니다.
 PVC·Secret·검증된 이미지가 준비되기 전에는 배포하지 않으며, 이 설정 추가를 실제 이전 완료로 취급하지 않습니다.
 기존 무료 로컬 초기화와 Compose 개발 경로는 명시적으로 선택할 때 계속 사용할 수 있습니다.

@@ -1,6 +1,8 @@
 # Ops와 평가 실행 환경의 연결 계약
 
 Kubernetes 기준 연결은 [in-cluster 설정](../environments/in-cluster/README.md)을 사용한다.
+운영 프로필은 새 답변 생성과 정기 평가를 허용한다. Prefect가 승인 일정을 예약하고 상태 변경을 알리며,
+실행기는 Ops의 예산 승인 후 실행기 전용 Secret으로 OpenAI를 호출한다.
 Ops API/sync가 Prefect·결과 서버의 내부 Service를 조회하므로 호스트 중계나 Compose 볼륨 마운트가 필요 없다.
 아래 Compose 연결은 이전 기간과 선택적 로컬 개발의 계약이며, 현재 실행 상태를 뜻하지 않는다.
 별도 환경의 실제 이전 기록은 [평가 Kubernetes 이전](evaluation-kubernetes.md)에 있다.
@@ -103,7 +105,10 @@ Helm의 `opsSync.enabled` 기본값은 `false`다. 연결 설정을 준비한 �
 `ops-service` Deployment의 **같은 Pod**에 `ops-sync` 일반 컨테이너가 추가된다.
 기존 `python manage.py sync_evaluations --watch`를 실행하며 새 평가나 모델 호출을 접수하지 않는다.
 실행 흐름은 `Ops migration Job 완료 → Ops API + ops-sync → Compose Prefect·결과 HTTP 조회 → Kubernetes Ops DB 갱신`이다.
-Prefect·평가 실행기·결과 볼륨은 Compose에 유지한다.
+이 연결 방식은 Prefect·평가 실행기·결과 볼륨을 Compose에 유지한다.
+`environments/in-cluster`에서는 Prefect가 상태 변경을 Ops에 직접 알린다.
+[상태 알림과 복구](../../../backend/ops-service/README.md#실행-상태의-백그라운드-확인) 설정에 따라
+`ops-sync`는 120초 이상 갱신이 없는 미완료 실행을 복구한다. 운영 표본 처리 주기는 그대로 유지한다.
 
 - API와 같은 이미지·DB 환경변수·`ops-runtime` Secret 참조·보안 설정을 사용한다.
   별도 DB, Kubernetes Service, hostPath, production 패키지를 추가하지 않는다.

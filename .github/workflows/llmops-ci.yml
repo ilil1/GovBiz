@@ -77,7 +77,7 @@ jobs:
         run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_check_runner_runtime.py infrastructure/llmops/test_restore_image.py -q
       - name: Test smoke assertions and offline HTTP model fixtures
         working-directory: .
-        run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_ops_smoke.py infrastructure/llmops/test_cancellation_smoke.py infrastructure/llmops/test_search_trace_smoke.py infrastructure/llmops/test_core_search_trace.py infrastructure/llmops/test_core_assistant_trace.py infrastructure/llmops/test_core_evidence_trace.py infrastructure/llmops/test_core_evidence_retrieval.py infrastructure/scripts/test_catalog_separation_config.py -q
+        run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_ops_smoke.py infrastructure/llmops/test_cancellation_smoke.py infrastructure/llmops/test_search_trace_smoke.py infrastructure/llmops/test_core_search_trace.py infrastructure/llmops/test_core_assistant_trace.py infrastructure/llmops/test_core_evidence_trace.py infrastructure/llmops/test_core_evidence_retrieval.py infrastructure/llmops/test_execution_webhook.py infrastructure/scripts/test_catalog_separation_config.py -q
       - name: Verify default and LAN Prefect Compose settings
         run: python3 -B infrastructure/llmops/check_prefect_compose.py
       - name: Generate isolated development credentials

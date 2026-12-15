@@ -120,16 +120,17 @@ class EvaluationChartTests(unittest.TestCase):
                 )
             self.assertEqual(rule["from"], peers)
 
-    def test_egress_denies_server_connections_and_limits_runner_peers(self):
+    def test_egress_limits_prefect_to_dns_and_ops_and_preserves_runner_peers(self):
         for component, rows in self.resources.items():
             policy = next(row for row in rows if row["kind"] == "NetworkPolicy")["spec"]
             expected = (
                 check.runner_egress(bundle()[component]["runner"])
                 if component == "evaluation-runner"
-                else []
+                else check.prefect_egress() if component == "prefect" else []
             )
             self.assertEqual(policy["egress"], expected)
         rules = check.runner_egress(bundle()["evaluation-runner"]["runner"])
+        self.assertEqual(check.prefect_egress(), [rules[0], rules[2]])
         self.assertEqual(
             [r["ports"] for r in rules],
             [
@@ -254,7 +255,7 @@ class EvaluationChartTests(unittest.TestCase):
         self.assertNotIn("/evaluation-data", {item["mountPath"] for item in artifacts["volumeMounts"]})
         self.assertNotIn("evidence", {item["name"] for item in pod["volumes"]})
 
-    def test_runner_is_free_only_and_secrets_do_not_enter_prefect_or_artifacts(self):
+    def test_default_runner_is_free_and_secrets_do_not_enter_prefect_or_artifacts(self):
         envs = {
             name: {
                 row["name"]: row
@@ -271,6 +272,7 @@ class EvaluationChartTests(unittest.TestCase):
         ):
             self.assertEqual(envs["evaluation-runner"][flag]["value"], "false")
         self.assertEqual(envs["evaluation-runner"]["OPENAI_API_KEY"]["value"], "")
+        self.assertEqual(envs["prefect"]["PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED"]["value"], "false")
         self.assertEqual(
             envs["evaluation-runner"]["PREFECT_API_URL"]["value"],
             "http://prefect:4200/api",
@@ -291,7 +293,8 @@ class EvaluationChartTests(unittest.TestCase):
         self.assertEqual(
             envs["prefect"]["PREFECT_API_DATABASE_MIGRATE_ON_START"]["value"], "false"
         )
-        self.assertIn(
+        self.assertEqual(envs["evaluation-runner"]["LLMOPS_EXECUTION_WEBHOOK_ENABLED"]["value"], "true")
+        self.assertNotIn(
             "--no-services",
             workload(self.resources["prefect"])["spec"]["template"]["spec"][
                 "containers"
@@ -329,11 +332,19 @@ class EvaluationChartTests(unittest.TestCase):
             ("prefect", {"storage": {"existingClaim": "claim", "node": ""}}),
             ("evaluation-runner", {"env": {"LLMOPS_LIVE_ENABLED": "true"}}),
             ("evaluation-runner", {"secretKeys": ["OPENAI_API_KEY"]}),
+            ("evaluation-runner", {"liveEvaluation": True}),
+            ("ops-artifacts", {"liveEvaluation": True}),
+            ("prefect", {"liveEvaluation": True, "allowLocalImages": True}),
             ("evaluation-runner", {"command": ["sh"]}),
             ("prefect", {"volumes": [{"hostPath": {"path": "/"}}]}),
             ("ops-artifacts", {"evidenceImage": "runner:latest"}),
             ("ops-artifacts", {"runner": {"opsApiUrl": "http://ops:8000"}}),
         ]
+        runner = bundle()["evaluation-runner"]["runner"]
+        for address in ("0.0.0.0/0", "10.0.0.1", "127.0.0.1", "169.254.169.254", "224.0.0.1"):
+            cases.append(("evaluation-runner", {
+                "liveEvaluation": True, "runner": {**runner, "openaiIPv4": [address]}
+            }))
         for url in (
             "http://localhost:8000",
             "http://127.0.0.1:8000",

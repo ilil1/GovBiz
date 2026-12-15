@@ -12,6 +12,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
+from govbiz_evaluation_contracts.execution_webhook import PATH, notification_token
 
 from . import prefect_client
 from .models import EvaluationRun
@@ -63,6 +64,91 @@ class EvaluationSyncTests(TransactionTestCase):
             dataset_id=DATASET_ID,
             **{"status": "QUEUED", "prefect_flow_run_id": uuid4(), **values},
         )
+
+    def notify(self, execution_id, *, token=None, **extra):
+        return self.client.post(
+            PATH,
+            {"execution_id": str(execution_id), **extra},
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer " + (token or notification_token("k" * 32)),
+        )
+
+    @override_settings(LLMOPS_EXECUTION_WEBHOOK_ENABLED=True, LLMOPS_BUDGET_TOKEN="k" * 32)
+    @patch("apps.evaluations.prefect_client.read_run")
+    def test_notification_accepts_only_authenticated_execution_ids(self, read):
+        run = self.run_record()
+        self.assertEqual(self.notify(run.execution_id, token="k" * 32).status_code, 403)
+        self.assertEqual(self.notify(run.execution_id, status="COMPLETED").status_code, 400)
+        self.assertEqual(self.notify("invalid").status_code, 400)
+        with override_settings(LLMOPS_EXECUTION_WEBHOOK_ENABLED=False):
+            self.assertEqual(self.notify(run.execution_id).status_code, 403)
+        with override_settings(LLMOPS_BUDGET_TOKEN=""):
+            self.assertEqual(self.notify(run.execution_id).status_code, 403)
+        self.assertEqual(self.notify(uuid4()).status_code, 204)
+        self.assertEqual(EvaluationRun.objects.count(), 1)
+        read.assert_not_called()
+
+    @override_settings(LLMOPS_EXECUTION_WEBHOOK_ENABLED=True, LLMOPS_BUDGET_TOKEN="k" * 32)
+    @patch("apps.evaluations.prefect_client.read_run")
+    def test_notifications_read_latest_state_and_require_verified_results(self, read):
+        with (
+            TemporaryDirectory() as directory,
+            override_settings(LLMOPS_RESULTS_DIR=Path(directory)),
+        ):
+            run = self.run_record()
+            read.return_value = {"state_type": "RUNNING"}
+            self.assertEqual(self.notify(run.execution_id).status_code, 204)
+            run.refresh_from_db()
+            self.assertEqual(run.status, "RUNNING")
+            read.return_value = {"state_type": "COMPLETED"}
+            self.assertEqual(self.notify(run.execution_id).status_code, 204)
+            run.refresh_from_db()
+            self.assertEqual(run.status, "RESULT_ERROR")
+            self.result_files(Path(directory), run)
+            self.assertEqual(self.notify(run.execution_id).status_code, 204)
+            read.reset_mock()
+            self.assertEqual(self.notify(run.execution_id).status_code, 204)
+            read.assert_not_called()
+            run.refresh_from_db()
+            self.assertEqual(run.status, "COMPLETED")
+            self.assertEqual(run.summary["caseCount"], 6)
+
+    @override_settings(LLMOPS_EXECUTION_WEBHOOK_ENABLED=True, LLMOPS_BUDGET_TOKEN="k" * 32)
+    @patch("apps.evaluations.prefect_client.read_run")
+    def test_failed_state_read_leaves_run_recoverable(self, read):
+        run = self.run_record(status="RUNNING")
+        read.side_effect = prefect_client.PrefectUnavailable
+        self.assertEqual(self.notify(run.execution_id).status_code, 503)
+        run.refresh_from_db()
+        self.assertEqual(run.status, "RUNNING")
+        self.assertEqual(run.error_code, "PREFECT_STATUS_UNAVAILABLE")
+        self.assertEqual(sync_pending_runs(recovery_only=True), 0)
+        old = timezone.now() - timedelta(seconds=130)
+        EvaluationRun.objects.filter(pk=run.pk).update(created_at=old, sync_attempted_at=old)
+        read.side_effect = None
+        read.return_value = {"state_type": "FAILED"}
+        self.assertEqual(sync_pending_runs(recovery_only=True), 1)
+        run.refresh_from_db()
+        self.assertEqual(run.status, "FAILED")
+        self.assertEqual(self.notify(run.execution_id).status_code, 204)
+        self.assertEqual(read.call_count, 2)
+
+    @override_settings(LLMOPS_EXECUTION_WEBHOOK_ENABLED=True)
+    @patch("apps.evaluations.prefect_client.read_run", return_value={"state_type": "RUNNING"})
+    def test_recovery_waits_for_first_event_and_skips_recent_updates(self, read):
+        run = self.run_record()
+        self.assertEqual(sync_pending_runs(recovery_only=True), 0)
+        old = timezone.now() - timedelta(seconds=130)
+        EvaluationRun.objects.filter(pk=run.pk).update(created_at=old)
+        run.refresh_from_db()
+        self.assertFalse(run_data(run)["status_stale"])
+        self.assertEqual(sync_pending_runs(recovery_only=True), 1)
+        self.assertEqual(sync_pending_runs(recovery_only=True), 0)
+        read.assert_called_once()
+        overdue = timezone.now() - timedelta(seconds=190)
+        EvaluationRun.objects.filter(pk=run.pk).update(synced_at=overdue)
+        run.refresh_from_db()
+        self.assertTrue(run_data(run)["status_stale"])
 
     def result_files(self, root, run):
         folder = root / str(run.id)

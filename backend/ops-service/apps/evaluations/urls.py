@@ -1,4 +1,5 @@
 from django.urls import path
+from govbiz_evaluation_contracts.execution_webhook import PATH as STATUS_WEBHOOK_PATH
 
 from . import (
     artifact_views,
@@ -7,6 +8,7 @@ from . import (
     dashboard,
     dashboard_reviews,
     dataset_views,
+    execution_webhook,
     production_views,
     prompt_views,
     runtime_views,
@@ -16,6 +18,7 @@ from . import (
 )
 
 urlpatterns = [
+    path(STATUS_WEBHOOK_PATH.lstrip("/"), execution_webhook.notify),
     path("internal/llmops/schedules/<uuid:schedule_id>/admit", schedule_views.admit_schedule),
     path("api/v1/ops/prompts", prompt_views.api_prompts),
     path("api/v1/ops/prompts/default", prompt_views.api_default_prompt),

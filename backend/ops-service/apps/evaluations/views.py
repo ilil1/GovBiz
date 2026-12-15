@@ -37,6 +37,7 @@ from .reviews import (
 from .services import (
     DATASET_ID,
     PENDING_SYNC,
+    WEBHOOK_RECOVERY_SECONDS,
     BudgetPolicyChanged,
     BuiltinDatasetRetired,
     RagEvaluationRetired,
@@ -250,7 +251,8 @@ def run_data(run, viewer_id=None):
         "synced_at": run.synced_at,
         "sync_attempted_at": run.sync_attempted_at,
         "status_stale": run.status in PENDING_SYNC
-        and (timezone.now() - (run.synced_at or run.created_at)).total_seconds() > 60,
+        and (timezone.now() - (run.synced_at or run.created_at)).total_seconds()
+        > 60 + (WEBHOOK_RECOVERY_SECONDS if settings.LLMOPS_EXECUTION_WEBHOOK_ENABLED else 0),
         "error_code": run.error_code,
         "error_message": ERROR_MESSAGES.get(run.error_code, ""),
         "summary": run.summary,

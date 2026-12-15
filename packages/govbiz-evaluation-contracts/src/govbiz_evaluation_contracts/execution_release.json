@@ -73,10 +73,11 @@
     }
   },
   "pipeline": {
-    "sha256": "d44adca85c61aabe5d5f773ad5750665f6c3047762bb033c7aaa65db09b2c2fd",
+    "sha256": "5cee568d9ec9468fbe2dc9831900166a92d0633939841a27b3e7a50bf131d857",
     "files": {
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/__init__.py": "dd97af2e88cbf83f4ea93a98e27b6146c1b08345a7d72f76d561b376752034f3",
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py": "3e80beea46ac8d79a4547032490864779bc0fd3ddcabfc270fc6c0b8231d1200",
+      "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/execution_webhook.py": "42d5c5b9bb7bd0d5ffc71726de160737998365c068b14233f25e0088e0c414d1",
       "packages/govbiz-ai-runtime/src/govbiz_ai_runtime/__init__.py": "5566df464695de0d865ee70e980b3b79a0655f1ab163735388c47508a9153f7c",
       "evaluation/support-program-evidence/__init__.py": "334926ca6b72479f8b18672ac2901d3597d1f212a9747601ba7a49e9c9c01311",
       "evaluation/support-program-evidence/evaluators/__init__.py": "0c2790b31ea45cbe851238b33e0607f52228198436764827294b042bf13d2dc0",
@@ -85,7 +86,7 @@
       "evaluation/support-program-evidence/preparation/__init__.py": "ed23b34b98b302c1954ba474b19cf132d1aa33941fd80a461e33775815d04735",
       "backend/ai-service/app/support_program_evidence/__init__.py": "0f45e7b877d789b6ae9c3bc9e27a1ed3bcfc2f5541b06a82a03ddc4ad5a21856",
       "pipelines/__init__.py": "fec847c3ba661f5cf68da6fd7d232caba1da56729030ddaa839175a540975db2",
-      "pipelines/serve.py": "e105cc81df1f55e270d51f893a7da8b0685b96c5d84e72bda69e58ef35a44171",
+      "pipelines/serve.py": "8bac7b53b36c47a3a84ec99739e851407443bcaa3ba2a63437ca3665f6929302",
       "pipelines/evaluation/__init__.py": "0352a71bf22699193053146bca08e0848d01d12146adf268aed383f4be565d94",
       "pipelines/evaluation/flows.py": "dfd643da716aab78f5074fba3f3fd56b1e62eef9f4a196f9efd2dd9bc6bd3f9d",
       "pipelines/evaluation/capture.py": "de3326f1eec7cb2780e8d38f3e3ffd3343f77018621c82beb341ca3565fa4b76",
@@ -99,7 +100,7 @@
       "evaluation/support-program-evidence/answer_relevancy.py": "99e915c11a9684e292194cd487e8c0dcd31bb141d1e0416636855a20d618d9b1",
       "backend/ops-service/apps/evaluations/catalog.py": "6425669a4c766324e878a5fb4df6b3287133c087307ea51c7090be3b31166ffd",
       "backend/ops-service/apps/evaluations/recovery_inputs.py": "7d079e74ad9e9417d40f58367d44413c76205e1c42e9aa42d06e64ccb8d62995",
-      "backend/ops-service/apps/evaluations/execution_spec.py": "3c2fd2fb67bf932f97257ef2bd8732a8ca8c7d6950817fb0720ebb0008e5df66",
+      "backend/ops-service/apps/evaluations/execution_spec.py": "aab9e0f5207b3b1c1583559206ae649bd693b30a63aa451e04a28b011758e2b8",
       "backend/ops-service/apps/evaluations/quality_policy.py": "5130f61b4f41a0eb32b261f6fee65779b0166992c9d5f26d60959b0d63724e30",
       "backend/ops-service/apps/evaluations/vector_cache.py": "d0a08e7922f4dcd47c19165a21bd700c9aa9128a24ddffc2b387b50078c15bb3",
       "backend/ops-service/apps/evaluations/artifact_files.py": "f9cb5e854f5410b95aa8eca0c1eee17a51c69a1dc49b356983846f251da931d3",

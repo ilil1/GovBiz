@@ -40,7 +40,7 @@ Prefect 3.8.6의 일괄 예약을 위해 로컬 SQLAlchemy 버전도 서버 이�
 이 경우 기존 계획을 중지하고 T6에서 변경된 조건을 확인한 뒤 새 계획을 승인한다.
 Prefect 복원이나 Deployment 갱신 후에는 승인된 일정과 향후 회차를 확인한다. 특히 서버의 자동 예약이
 꺼진 환경에서 대기 회차가 사라졌다면 승인 범위를 확인한 뒤 Ops에서 `python manage.py apply_prefect_schedules`로
-다시 예약한다. `ops-sync`는 평가 상태 확인과 운영 표본 처리를 담당한다.
+다시 예약한다. `ops-sync`는 누락된 상태 갱신을 복구하고 운영 표본을 처리한다.
 Ops API와 `ops-sync`는 [같은 실행 연동 모듈](../../backend/ops-service/README.md#평가-실행-도구와-ops의-연동)을 사용한다.
 Prefect 연결에 실패해도 워커는 보류된 실행을 완료 처리하지 않으며 운영 표본 검사와 만료 정리를 계속한다.
 
@@ -436,7 +436,7 @@ Core CORS·CSRF 설정을 바꾸지 않는다. 환경변수의 HTTP proxy와 리
 생성하지 않는다. 무료 실행 설정만으로 호출 횟수를 0으로 추정하지 않는다.
 실패·취소·접수 응답 유실·보고서 훼손·권한 오류는 Ops 단위/DB 통합 테스트에서도 검증한다.
 `--compare-captures`는 E01의 지연 변화 `+117.477ms`, 미측정 토큰, 원본 4건 중 E01 비교,
-같은 요청 UUID의 기준 변경 거절을 추가로 확인한다. 두 경로 모두 상세 API를 호출하지 않고 목록에서 완료 상태를 기다려 `ops-sync`를 검증한다. LLMOps CI에 연결되어 있다.
+같은 요청 UUID의 기준 변경 거절을 추가로 확인한다. 두 경로 모두 상세 API를 호출하지 않고 목록에서 완료 상태를 기다려 백그라운드 갱신을 검증한다. LLMOps CI에 연결되어 있다.
 
 종료는 `dc down`으로 한다. 기존 Langfuse·Prefect와 이번 Ops 컨테이너를 정리하지만 모든 named volume은 유지한다.
 운영 공개·여러 호스트의 결과 저장소·실제 모델 평가·정기 실행은 이 개발 구성에 포함하지 않는다.
@@ -447,14 +447,22 @@ Migration `0006_evaluationrun_sync_attempted_at`을 적용한 뒤 `ops-service`�
 `ops-sync`는 같은 Django 코드·이미지 구성으로 `python manage.py sync_evaluations --watch`를 실행한다.
 새 라이브러리·메시지 큐를 추가하지 않으며 Prefect SDK도 Django에 설치하지 않는다.
 
-- 기본 10초 대기 간격으로 최대 25건을 순차 확인한다. 조회 시간·대기 건수에 따라 반영 시간이 늘어날 수 있다.
-- `REQUESTED / QUEUED / RUNNING / RESULT_ERROR` 및 상태 서버 연결 오류를 재확인한다.
+LLMOps Compose에서는 `LLMOPS_EXECUTION_WEBHOOK_ENABLED=true`가 기본이다. Ops API·`ops-sync`·
+평가 실행기를 함께 갱신하고 동일한 `LLMOPS_BUDGET_TOKEN`을 사용한다. 실행기는 시작할 때
+이 키에서 알림 전용 인증값을 계산하고 Prefect에 `govbiz-evaluation-status` 자동화를 등록한다.
+실행 상태가 바뀌면 Prefect가 Ops에 실행 ID를 전송한다. Ops가 최신 상태와 저장 결과를 검증한 뒤 이력을 갱신한다.
+전송에 실패하면 `ops-sync`가 복구한다. 기본 주기 조회로 전환할 때는 세 서비스에 `false`를 적용하고
+재기동한다. 실행기는 기존 자동화를 일시 중지한다.
+
+- `ops-sync`는 기본 10초 주기로 운영 표본을 처리한다. 웹훅이 켜져 있으면 접수 및 마지막 상태 확인 시도로부터
+  120초 이상 경과한 미완료 실행만 최대 25건씩 조회한다.
+- `REQUESTED / QUEUED / RUNNING / CANCELLING / RESULT_ERROR` 및 상태 서버 연결 오류를 재확인한다.
   확인 시도가 오래된 실행부터 처리해 오류 한 건이 뒤의 실행을 계속 밀어내지 않게 한다.
 - `synced_at`은 마지막 성공 확인 시각, `sync_attempted_at`은 마지막 시도 시각이다.
   연결 실패는 기존 상태·성공 확인 시각을 유지하고 오류를 표시한다.
 - 수동 접수 응답 유실은 UUID 기반 Prefect idempotency key와 저장된 인자로 기존 실행만 조회한다.
   찾지 못하면 `REQUESTED`·접수 미확인으로 남긴다. 자동 생성·재시작·모델 호출은 하지 않는다.
-- 미완료 실행을 60초 이상 확인하지 못하면 API의 `status_stale`과 목록의 **상태 확인 지연**으로 표시한다.
+- 미완료 실행의 마지막 확인 후 180초(웹훅 미사용 시 60초)가 지나면 API의 `status_stale`과 목록의 **상태 확인 지연**으로 표시한다.
   목록 API는 Prefect에 직접 연결하지 않아 서버 장애가 목록 요청을 길게 막지 않는다.
 - 여러 조회가 겹치면 DB의 기존 상태·확인 시각·flow ID가 일치할 때만 반영한다.
   이미 확인한 완료를 늦게 도착한 실행 중 응답이나 연결 오류로 덮어쓰지 않는다.
@@ -495,7 +503,7 @@ llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/smoke.py \
 
 평가 요청자는 상세 화면에서 취소를 접수할 수 있다. Ops의 `0012_evaluation_cancellation`
 migration을 적용한 버전으로 기동하며, 별도 환경변수나 의존성은 추가하지 않는다.
-취소 의사가 DB에 저장되면 다음 유료 호출 승인부터 차단하고, `ops-sync`가 Prefect의 실제 종료를
+취소 의사가 DB에 저장되면 다음 유료 호출 승인부터 차단하고, Ops가 상태 알림이나 누락 복구를 통해 Prefect의 실제 종료를
 확인해 미사용 예산을 정리한다. `취소 요청 중`은 중단 완료가 아니며, 이미 승인된 호출과 사용량
 미확인 예약은 무료나 0으로 처리하지 않는다. 실행 ID를 확인할 수 없는 요청은 예약을 유지한다.
 API·권한·장애 계약은 [Ops 평가 취소](../../backend/ops-service/README.md#평가-취소)를 따른다.

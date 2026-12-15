@@ -3,6 +3,7 @@
 import signal
 from threading import Event
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, close_old_connections
 
@@ -23,6 +24,7 @@ class Command(BaseCommand):
         if not 2 <= interval <= 300 or not 1 <= batch_size <= 100:
             raise CommandError("interval은 2~300초, batch-size는 1~100이어야 합니다.")
         stopped = Event()
+        recovery_only = options["watch"] and settings.LLMOPS_EXECUTION_WEBHOOK_ENABLED
         previous = {}
         if options["watch"]:
             for signum in (signal.SIGTERM, signal.SIGINT):
@@ -33,7 +35,10 @@ class Command(BaseCommand):
                 try:
                     prune_expired_samples()
                     checked = process_pending_samples(batch_size=batch_size)
-                    count = sync_pending_runs(batch_size=batch_size, interval_seconds=interval)
+                    if recovery_only:
+                        count = sync_pending_runs(batch_size=batch_size, recovery_only=True)
+                    else:
+                        count = sync_pending_runs(batch_size=batch_size, interval_seconds=interval)
                 except DatabaseError:
                     raise CommandError("상태 동기화 DB 연결·migration을 확인하세요.") from None
                 finally:

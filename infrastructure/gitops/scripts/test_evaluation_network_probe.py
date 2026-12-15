@@ -138,6 +138,7 @@ class ProbeTests(unittest.TestCase):
             allow = (source, destination) in {
                 ("allowed", "server"),
                 ("ops", "prefect"),
+                ("prefect", "ops"),
                 ("ops", "ops-artifacts"),
                 ("evaluation-runner", "prefect"),
                 ("evaluation-runner", "ops"),
@@ -280,8 +281,10 @@ class ProbeTests(unittest.TestCase):
         result = probe.exercise(self.kube, "fixture-control-plane", helm="helm")
         self.assertEqual(result["status"], "ENFORCED")
         self.assertEqual(result["policyProfile"], "evaluation_chart")
-        self.assertEqual(sum(result["expectedReachability"].values()), 13)
-        self.assertEqual(len(result["policyChecks"]), 33)
+        self.assertTrue(result["expectedReachability"]["prefect_to_ops"])
+        self.assertFalse(result["expectedReachability"]["prefect_to_impostor_ops"])
+        self.assertEqual(sum(result["expectedReachability"].values()), 14)
+        self.assertEqual(len(result["policyChecks"]), 34)
         self.assertTrue(result["serviceClusterIPVerified"])
         self.assertTrue(result["serviceDnsVerified"])
         self.assertTrue(result["runnerClusterEgressVerified"])

@@ -35,6 +35,7 @@ services:
       DB_PORT: "3306"
       PREFECT_API_URL: http://prefect:4200/api
       PREFECT_UI_URL: ${PREFECT_UI_URL:-http://localhost:14200}
+      LLMOPS_EXECUTION_WEBHOOK_ENABLED: ${LLMOPS_EXECUTION_WEBHOOK_ENABLED:-true}
       LLMOPS_RESULTS_DIR: /results
       LLMOPS_EVIDENCE_DIR: /evaluation-data
       LLMOPS_BUDGET_TOKEN: ${LLMOPS_BUDGET_TOKEN:-}
@@ -107,6 +108,7 @@ services:
       LLMOPS_LIVE_MODEL: ${LLMOPS_LIVE_MODEL:-gpt-6-luna}
       LLMOPS_ALLOWED_MODELS: ${LLMOPS_ALLOWED_MODELS:-gpt-6-luna,gpt-6-sol,gpt-5.6-luna}
       LLMOPS_OPS_API_URL: http://ops-service:8000
+      LLMOPS_EXECUTION_WEBHOOK_ENABLED: ${LLMOPS_EXECUTION_WEBHOOK_ENABLED:-true}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     volumes: ["ops-results:/results"]
     depends_on:
