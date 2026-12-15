@@ -71,6 +71,7 @@ def quote(value):
 @unittest.skipUnless(IMAGE, "Explicit isolated MySQL image is required")
 class MaintenanceRealMySQLTests(unittest.TestCase):
     def setUp(self):
+        self.project = "synthetic" + uuid4().hex[:14]
         self.password = secrets.token_hex(32)
         self.containers = []
         self.env = {**os.environ, "MYSQL_ROOT_PASSWORD": self.password}
@@ -99,6 +100,8 @@ class MaintenanceRealMySQLTests(unittest.TestCase):
                     "create",
                     "--pull=never",
                     "--network=none",
+                    "--label",
+                    "ai.govbiz.synthetic=" + self.project,
                     "--memory=512m",
                     "--pids-limit=128",
                     "--tmpfs=/var/lib/mysql:rw,nosuid,size=384m",

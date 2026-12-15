@@ -1,4 +1,4 @@
-"""Synthetic Compose capture using tmpfs and two explicit guard substitutes.
+"""Synthetic Compose capture using tmpfs and the host's backup filesystem.
 
 Volume Options and global evidence-writer scanning are not production-guard tests.
 """
@@ -34,6 +34,12 @@ def check_host_space():
             raise RuntimeError("Synthetic test stopped: insufficient host disk space")
 
 
+def local_backup_free_bytes():
+    directory = os.environ.get("GOVBIZ_SYNTHETIC_PRIVATE_DIR", Path.home())
+    disk = os.statvfs(directory)
+    return disk.f_bavail * disk.f_frsize
+
+
 @unittest.skipUnless(IMAGE, "Explicit isolated MySQL image is required")
 class MaintenanceComposeCaptureTests(integration.MaintenanceRealMySQLTests):
     test_real_mysql_restore_with_legacy_and_database_artifacts_preserves_wal_and_defects = None
@@ -42,6 +48,12 @@ class MaintenanceComposeCaptureTests(integration.MaintenanceRealMySQLTests):
         if not HELPER:
             self.fail("Explicit isolated Python helper image is required")
         check_host_space()
+        # Native Linux CI stores the archive on its own disk. WSL still verifies
+        # the Windows drive through the production DrvFs check.
+        if not os.environ.get("WSL_DISTRO_NAME") and not Path("/mnt/c").exists():
+            self.enterContext(
+                patch.object(capture, "host_c_free_bytes", side_effect=local_backup_free_bytes)
+            )
         self.project = "synthetic" + uuid4().hex[:14]
         self.volumes = []
         self.containers = []

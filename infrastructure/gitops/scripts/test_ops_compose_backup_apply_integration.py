@@ -125,15 +125,6 @@ class BackupApplyIntegrationTests(fixture.MaintenanceComposeCaptureTests):
     def test_real_backup_apply_resumes_original_gate_and_writers(self):
         real_read_json = quiet.database.read_json
 
-        if not Path("/mnt/c").exists():
-            def local_host_free():
-                disk = os.statvfs(Path.home())
-                return disk.f_bavail * disk.f_frsize
-
-            self.enterContext(
-                patch.object(fixture.capture, "host_c_free_bytes", side_effect=local_host_free)
-            )
-
         def inspect_tmpfs(args):
             details = real_read_json(args)
             if args[:3] == ["docker", "volume", "inspect"] and args[3] in self.volumes:
@@ -219,15 +210,6 @@ class BackupApplyIntegrationTests(fixture.MaintenanceComposeCaptureTests):
 
     def test_killed_before_database_capture_recovers_original_gate_and_writers(self):
         real_read_json = quiet.database.read_json
-
-        if not Path("/mnt/c").exists():
-            def local_host_free():
-                disk = os.statvfs(Path.home())
-                return disk.f_bavail * disk.f_frsize
-
-            self.enterContext(
-                patch.object(fixture.capture, "host_c_free_bytes", side_effect=local_host_free)
-            )
 
         def inspect_tmpfs(args):
             details = real_read_json(args)
