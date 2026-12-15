@@ -12,6 +12,7 @@ from .catalog import DATASETS
 
 MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_RECEIPT_BYTES = 8 * 1024
+MAX_RESULT_BATCH_BYTES = 64 * 1024 * 1024
 RUN_COMPARISON_FORMAT = "evaluation-run-comparison-v1"
 RESULT_FILES = frozenset(
     {

@@ -41,50 +41,48 @@ def test_new_artifact_requires_create_condition_and_valid_ack(client, monkeypatc
     assert "request.json" not in client.digests
 
 
-@pytest.mark.parametrize("reply", [b'{"accepted":false}', b'{}', b'invalid'])
-def test_finish_requires_ops_confirmation_of_the_result_inventory(client, monkeypatch, reply):
-    inventory = {"request.json": hashlib.sha256(b"{}").hexdigest()}
-
-    def request(method, suffix, data, headers):
-        assert (method, suffix) == ("POST", "artifact-writer/finish")
-        assert headers == {"Content-Type": "application/json"}
-        assert json.loads(data) == inventory
-        return reply
-
-    monkeypatch.setattr(client, "_request", request)
-    with pytest.raises(ArtifactUnavailable, match="Result acknowledgement is invalid"):
-        client.finish_results(inventory)
-
-
 @pytest.mark.parametrize("name", ["../secret", "/absolute", "capture/../request.json", "a\\b", "a//b"])
 def test_invalid_artifact_names_are_rejected(client, name):
     with pytest.raises(ArtifactUnavailable):
         client.put(name, b"{}")
 
 
-def test_put_comparison_sends_digest_and_accepts_storage_confirmation(client, monkeypatch):
-    comparison = {"labels": ["검토"], "case_count": 3}
-    expected = json.dumps(comparison, sort_keys=True, separators=(",", ":")).encode()
-    digest = hashlib.sha256(expected).hexdigest()
+def test_finish_sends_one_batch_without_resending_saved_answers(client, monkeypatch):
+    checkpoint = b'{"answer":"saved"}'
+    client.digests["capture/capture.json"] = hashlib.sha256(checkpoint).hexdigest()
+    rows = '[{"case_id":"신청 자격"}]\n'
+    records = {"capture/capture.json": checkpoint, "evaluation/results.json": rows.encode()}
+    comparison = {"labels": ["검토"], "case_count": 1}
+    calls = []
 
     def request(method, suffix, data, headers):
-        assert (method, suffix, data) == ("PUT", "comparison", expected)
-        assert headers == {"Content-Type": "application/json", "X-Artifact-Sha256": digest}
+        calls.append((method, suffix))
+        assert headers == {"Content-Type": "application/json", "X-Artifact-Sha256": hashlib.sha256(data).hexdigest()}
+        assert json.loads(data) == {
+            "stored": client.digests, "records": {"evaluation/results.json": rows}, "comparison": comparison,
+        }
         return b'{"accepted":true}'
 
     monkeypatch.setattr(client, "_request", request)
-    client.put_comparison(comparison)
+    client.finish_results(records, comparison)
+    assert calls == [("POST", "artifact-writer/finish")]
 
 
-def test_put_comparison_accepts_previous_ops_response(client, monkeypatch):
-    monkeypatch.setattr(client, "_request", lambda *args: b'{"accepted":true,"sha256":"legacy"}')
-    client.put_comparison({"score": 1})
+def test_finish_includes_updated_checkpoint_and_previous_digest(client, monkeypatch):
+    client.digests["capture/capture.json"] = "a" * 64
+    def request(method, suffix, data, headers):
+        assert json.loads(data) == {
+            "stored": client.digests, "records": {"capture/capture.json": '{"completed":true}'}, "comparison": None,
+        }
+        return b'{"accepted":true}'
+    monkeypatch.setattr(client, "_request", request)
+    client.finish_results({"capture/capture.json": b'{"completed":true}'}, None)
 
 
 @pytest.mark.parametrize("reply", [
     b'{"accepted":false}', b'{"accepted":1}', b'{"accepted":"true"}', b'{}', b'null', b'[]', b'invalid',
 ])
-def test_put_comparison_requires_explicit_storage_confirmation(client, monkeypatch, reply):
+def test_finish_requires_explicit_storage_confirmation(client, monkeypatch, reply):
     monkeypatch.setattr(client, "_request", lambda *args: reply)
-    with pytest.raises(ArtifactUnavailable, match="Comparison acknowledgement is invalid"):
-        client.put_comparison({"score": 1})
+    with pytest.raises(ArtifactUnavailable, match="Result acknowledgement is invalid"):
+        client.finish_results({"request.json": b"{}"}, None)

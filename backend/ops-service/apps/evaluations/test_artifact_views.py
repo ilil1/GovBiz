@@ -115,42 +115,25 @@ class ArtifactBoundaryTests(SimpleTestCase):
                 artifact_views.put_artifact(request, self.run_id, "request.json").status_code, 409
             )
 
-    def test_completed_run_accepts_missing_result_before_finalization_but_rejects_rewrite(self):
+    def test_final_records_cannot_be_saved_by_checkpoint_endpoint(self):
         raw = b'{"status":"completed"}'
-        digest = hashlib.sha256(raw).hexdigest()
-        headers = {**self.headers, "HTTP_X_ARTIFACT_SHA256": digest, "HTTP_IF_NONE_MATCH": "*"}
-        run = SimpleNamespace(status="COMPLETED")
-        record = SimpleNamespace(content=raw, sha256=digest, byte_size=len(raw), version=1)
-        with (
-            patch.object(artifact_views.transaction, "atomic", return_value=nullcontext()),
-            patch.object(artifact_views, "_locked_writer", return_value=run),
-            patch.object(artifact_views.EvaluationArtifactWriter, "objects") as writers,
-            patch.object(artifact_views.EvaluationArtifact, "objects") as objects,
+        headers = {
+            **self.headers,
+            "HTTP_X_ARTIFACT_SHA256": hashlib.sha256(raw).hexdigest(),
+            "HTTP_IF_NONE_MATCH": "*",
+        }
+        for name in (
+            "evaluation/manifest.json",
+            "evaluation/results.json",
+            "evaluation/comparison.json",
         ):
-            writers.get.return_value = SimpleNamespace(journal_synced=False)
-            objects.select_for_update.return_value.filter.return_value.first.return_value = None
-            objects.create.return_value = record
-            request = self.factory.put("/", raw, content_type="application/octet-stream", **headers)
-            self.assertEqual(
-                artifact_views.put_artifact(
-                    request, self.run_id, "evaluation/manifest.json"
-                ).status_code,
-                200,
-            )
-            objects.select_for_update.return_value.filter.return_value.first.return_value = record
-            changed = b'{"status":"failed"}'
-            headers.update(
-                HTTP_X_ARTIFACT_SHA256=hashlib.sha256(changed).hexdigest(), HTTP_IF_MATCH=digest
-            )
-            request = self.factory.put(
-                "/", changed, content_type="application/octet-stream", **headers
-            )
-            self.assertEqual(
-                artifact_views.put_artifact(
-                    request, self.run_id, "evaluation/manifest.json"
-                ).status_code,
-                409,
-            )
+            with self.subTest(name=name):
+                request = self.factory.put(
+                    "/", raw, content_type="application/octet-stream", **headers
+                )
+                self.assertEqual(
+                    artifact_views.put_artifact(request, self.run_id, name).status_code, 409
+                )
 
     def test_source_run_access_requires_same_dataset_and_explicit_reference(self):
         source, stranger = uuid4(), uuid4()

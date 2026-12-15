@@ -16,18 +16,23 @@ from rest_framework.response import Response
 from .artifact_files import (
     MAX_FILE_BYTES,
     MAX_RECEIPT_BYTES,
+    MAX_RESULT_BATCH_BYTES,
     RESULT_FILES,
     RUN_COMPARISON_FORMAT,
-    comparison_bytes,
 )
-from .artifact_store import ResultsUnavailable, read_artifact, read_db_artifact
+from .artifact_store import (
+    ResultsUnavailable,
+    read_artifact,
+    read_db_artifact,
+    stored_comparison_bytes,
+)
 from .execution_spec import digest as json_digest
 from .models import EvaluationArtifact, EvaluationArtifactWriter, EvaluationRun
 
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
 _RECEIPT = re.compile(r"capture/usage-(0|[1-9][0-9]{0,2})\.json\Z")
 _WRITABLE = (RESULT_FILES - {"evaluation/report.html"}) | {"evaluation/results.json"}
-_MUTABLE = {"capture/capture.json", "evaluation/manifest.json"}
+_CHECKPOINTS = {"request.json", "capture/capture.json"}
 _ACTIVE = {"REQUESTED", "QUEUED", "RUNNING", "CANCELLING"}
 _SOURCE_FILES = {
     "request.json",
@@ -111,8 +116,6 @@ def _monotonic(name, before, after):
         for key in ("model_api_calls", "modelApiCalls"):
             if key in old and (not isinstance(new.get(key), int) or new[key] < old[key]):
                 return False
-        if name == "evaluation/manifest.json" and old.get("status") in {"completed", "failed"}:
-            return False
         if name == "capture/capture.json":
             old_cases, new_cases = old.get("cases", []), new.get("cases", [])
             if (
@@ -145,41 +148,31 @@ def claim(request, run_id):
     return Response({"accepted": True})
 
 
-@api_view(["PUT"])
-@authentication_classes([])
-@permission_classes([AllowAny])
-def put_comparison(request, run_id):
-    try:
-        identity = _identity(request)
-        raw, digest = _verified_body(request, MAX_FILE_BYTES)
-        comparison = json.loads(raw)
-        if not isinstance(comparison, dict) or not comparison:
+def _save_record(run, record, name, raw, digest, previous, *, sealed):
+    """Keep the same conditional-write rules for early and batched records."""
+    if record is None:
+        if sealed or previous is not None:
             raise InvalidWriter
-        # The producer sends canonical JSON. Check before MySQL normalizes key order.
-        if raw != comparison_bytes(comparison):
-            raise InvalidWriter
-        with transaction.atomic():
-            run = _locked_writer(run_id, identity)
-            if run.comparison:
-                if json_digest(run.comparison) != digest:
-                    raise InvalidWriter
-            else:
-                if (
-                    run.status == "COMPLETED"
-                    or EvaluationArtifact.objects.filter(
-                        run_id=run_id, name="evaluation/comparison.json"
-                    ).exists()
-                ):
-                    raise InvalidWriter
-                if EvaluationArtifactWriter.objects.filter(
-                    run_id=run_id, journal_synced=True
-                ).exists():
-                    raise InvalidWriter
-                run.comparison = comparison
-                run.save(update_fields=["comparison"])
-    except (InvalidWriter, ValueError, TypeError, RecursionError):
-        return Response({"code": "COMPARISON_WRITE_CONFLICT"}, status=409)
-    return Response({"accepted": True})
+        return EvaluationArtifact.objects.create(
+            run_id=run.pk, name=name, content=raw, sha256=digest, byte_size=len(raw)
+        )
+    current = bytes(record.content)
+    if len(current) != record.byte_size or hashlib.sha256(current).hexdigest() != record.sha256:
+        raise InvalidWriter
+    if current == raw:
+        return record
+    if (
+        sealed
+        or name != "capture/capture.json"
+        or run.status == "COMPLETED"
+        or previous != record.sha256
+        or not _monotonic(name, current, raw)
+    ):
+        raise InvalidWriter
+    record.content, record.sha256, record.byte_size = raw, digest, len(raw)
+    record.version += 1
+    record.save(update_fields=["content", "sha256", "byte_size", "version", "updated_at"])
+    return record
 
 
 @api_view(["PUT"])
@@ -188,7 +181,7 @@ def put_comparison(request, run_id):
 def put_artifact(request, run_id, name):
     try:
         identity = _identity(request)
-        if name == "evaluation/comparison.json":
+        if name not in _CHECKPOINTS and not _RECEIPT.fullmatch(name):
             raise InvalidWriter
         raw, digest = _verified_body(request, _name_limit(name))
         json.loads(raw)
@@ -200,89 +193,132 @@ def put_artifact(request, run_id, name):
                 .filter(run_id=run_id, name=name)
                 .first()
             )
-            if record is not None:
-                current = bytes(record.content)
-                if (
-                    len(current) != record.byte_size
-                    or hashlib.sha256(current).hexdigest() != record.sha256
-                ):
-                    raise InvalidWriter
-                if current != raw:
-                    if (
-                        owner.journal_synced
-                        or name not in _MUTABLE
-                        or run.status == "COMPLETED"
-                        or request.headers.get("If-Match") != record.sha256
-                        or not _monotonic(name, current, raw)
-                    ):
-                        raise InvalidWriter
-                    record.content, record.sha256, record.byte_size = raw, digest, len(raw)
-                    record.version += 1
-                    record.save(
-                        update_fields=["content", "sha256", "byte_size", "version", "updated_at"]
-                    )
-            else:
-                if owner.journal_synced or request.headers.get("If-None-Match") != "*":
-                    raise InvalidWriter
-                record = EvaluationArtifact.objects.create(
-                    run_id=run_id, name=name, content=raw, sha256=digest, byte_size=len(raw)
-                )
-    except (InvalidWriter, ValueError, TypeError, UnicodeError):
+            if record is None and request.headers.get("If-None-Match") != "*":
+                raise InvalidWriter
+            record = _save_record(
+                run,
+                record,
+                name,
+                raw,
+                digest,
+                request.headers.get("If-Match"),
+                sealed=owner.journal_synced,
+            )
+    except (InvalidWriter, ValueError, TypeError, RecursionError):
         return Response({"code": "ARTIFACT_WRITE_CONFLICT"}, status=409)
     return Response({"accepted": True, "sha256": record.sha256, "version": record.version})
+
+
+def _result_batch(request):
+    """Decode and validate the payload before acquiring any database locks."""
+    raw, _ = _verified_body(request, MAX_RESULT_BATCH_BYTES)
+    batch = json.loads(raw)
+    if not isinstance(batch, dict) or set(batch) != {"stored", "records", "comparison"}:
+        raise InvalidWriter
+    stored, records, comparison = batch["stored"], batch["records"], batch["comparison"]
+    if not isinstance(stored, dict) or not isinstance(records, dict):
+        raise InvalidWriter
+    names = stored.keys() | records.keys()
+    if "request.json" not in names or len(names) > 600 or "evaluation/comparison.json" in names:
+        raise InvalidWriter
+    for name, digest in stored.items():
+        _name_limit(name)
+        if name not in _CHECKPOINTS and not _RECEIPT.fullmatch(name):
+            raise InvalidWriter
+        if not isinstance(digest, str) or not _HASH.fullmatch(digest):
+            raise InvalidWriter
+
+    pending = {}
+    manifest = None
+    results = None
+    for name, content in records.items():
+        if not isinstance(content, str):
+            raise InvalidWriter
+        data = content.encode("utf-8")
+        if not 0 < len(data) <= _name_limit(name):
+            raise InvalidWriter
+        value = json.loads(data)
+        if name == "evaluation/manifest.json":
+            if not isinstance(value, dict):
+                raise InvalidWriter
+            manifest = value
+        elif name == "evaluation/results.json":
+            if not isinstance(value, list) or not value:
+                raise InvalidWriter
+            results = value
+        pending[name] = (data, hashlib.sha256(data).hexdigest())
+
+    # Preflight or execution failures may have diagnostics but no completed evaluation.
+    if comparison is None:
+        if results is not None or (manifest is not None and manifest.get("status") != "failed"):
+            raise InvalidWriter
+    elif (
+        not manifest
+        or manifest.get("status") != "completed"
+        or manifest.get("report_format") != RUN_COMPARISON_FORMAT
+        or len(stored_comparison_bytes(comparison, manifest)) > MAX_FILE_BYTES
+        or not results
+        or not manifest.get("evaluation_run_id")
+        or manifest["evaluation_run_id"] != comparison.get("evaluation_run_id")
+        or any(not isinstance(row, dict) or not row.get("case_id") for row in results)
+        or [row["case_id"] for row in results] != comparison.get("case_ids")
+    ):
+        raise InvalidWriter
+    return stored, pending, comparison
 
 
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
 def finish_results(request, run_id):
-    """Finalize only after all submitted results match the records in the database."""
+    """Commit final records, comparison and the write seal together."""
     try:
         identity = _identity(request)
-        length = int(request.headers.get("Content-Length", "-1"))
-        if not 0 < length <= 131072 or request.headers.get("Content-Encoding"):
-            raise InvalidWriter
-        body = request._request.read(length + 1)
-        if len(body) != length:
-            raise InvalidWriter
-        items = json.loads(body)
-        if not isinstance(items, dict) or len(items) > 600 or "request.json" not in items:
-            raise InvalidWriter
-        for name, digest in items.items():
-            _name_limit(name)
-            if not isinstance(digest, str) or not _HASH.fullmatch(digest):
-                raise InvalidWriter
+        stored, pending, comparison = _result_batch(request)
         with transaction.atomic():
             run = _locked_writer(run_id, identity)
             owner = EvaluationArtifactWriter.objects.get(run_id=run_id)
-            records = list(EvaluationArtifact.objects.select_for_update().filter(run_id=run_id))
-            if len(records) != len(items):
+            existing = {
+                row.name: row
+                for row in EvaluationArtifact.objects.select_for_update().filter(run_id=run_id)
+            }
+            if existing.keys() - stored.keys() - pending.keys() or stored.keys() - existing.keys():
                 raise InvalidWriter
-            for item in records:
-                raw = bytes(item.content)
+            for name in stored.keys() - pending.keys():
+                row = existing[name]
+                raw = bytes(row.content)
                 if (
-                    items.get(item.name) != item.sha256
-                    or len(raw) != item.byte_size
-                    or hashlib.sha256(raw).hexdigest() != item.sha256
+                    stored[name] != row.sha256
+                    or len(raw) != row.byte_size
+                    or hashlib.sha256(raw).hexdigest() != row.sha256
                 ):
                     raise InvalidWriter
-                if item.name == "evaluation/manifest.json":
-                    manifest = json.loads(raw)
-                    if not isinstance(manifest, dict):
-                        raise InvalidWriter
-                    if (
-                        manifest.get("status") == "completed"
-                        and manifest.get("report_format") == RUN_COMPARISON_FORMAT
-                        and (
-                            not run.comparison
-                            or manifest.get("comparison_sha256") != json_digest(run.comparison)
-                        )
-                    ):
-                        raise InvalidWriter
-            owner.journal_synced = True
-            owner.save(update_fields=["journal_synced"])
-    except (InvalidWriter, ValueError, TypeError, UnicodeError):
-        return Response({"code": "JOURNAL_SYNC_CONFLICT"}, status=409)
+
+            if owner.journal_synced or run.comparison:
+                if json_digest(run.comparison) != json_digest(comparison or {}):
+                    raise InvalidWriter
+            elif comparison is not None:
+                expected = (run.execution_spec.get("dataset") or {}).get("case_ids")
+                if run.status == "COMPLETED" or (expected and expected != comparison["case_ids"]):
+                    raise InvalidWriter
+                run.comparison = comparison
+                run.save(update_fields=["comparison"])
+
+            for name, (data, digest) in pending.items():
+                _save_record(
+                    run,
+                    existing.get(name),
+                    name,
+                    data,
+                    digest,
+                    stored.get(name),
+                    sealed=owner.journal_synced,
+                )
+            if not owner.journal_synced:
+                owner.journal_synced = True
+                owner.save(update_fields=["journal_synced"])
+    except (InvalidWriter, ResultsUnavailable, ValueError, TypeError, RecursionError):
+        return Response({"code": "RESULT_BATCH_CONFLICT"}, status=409)
     return Response({"accepted": True})
 
 

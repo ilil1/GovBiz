@@ -432,10 +432,10 @@ def test_database_managed_replay_and_recovery_without_run_files(snapshot, tmp_pa
             return sha256(raw).hexdigest()
         def get(self, run_id, name):
             return records[run_id][name]
-        def put_comparison(self, report):
-            reports[self.run_id] = report
-        def finish_results(self, inventory):
-            assert inventory == {name: sha256(raw).hexdigest() for name, raw in records[self.run_id].items()}
+        def finish_results(self, batch, comparison):
+            records[self.run_id].update(batch)
+            if comparison is not None:
+                reports[self.run_id] = comparison
 
     release = build_release(ops_flow.ROOT)
     dataset_id = snapshot["catalog"]["id"]

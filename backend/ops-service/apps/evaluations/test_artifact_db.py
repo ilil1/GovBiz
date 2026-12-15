@@ -4,8 +4,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.db import DatabaseError
 from django.test import TestCase, override_settings
 
+from .execution_spec import digest
 from .models import EvaluationArtifact, EvaluationArtifactWriter, EvaluationRun
 from .test_reviews import ReviewFixture
 
@@ -41,9 +43,10 @@ class ArtifactDatabaseTests(TestCase):
             **headers,
         )
 
-    def put_comparison(self, raw, **headers):
-        return self.client.put(
-            self.url + "/comparison",
+    def finish(self, batch, **headers):
+        raw = json.dumps(batch, ensure_ascii=False).encode()
+        return self.client.post(
+            self.url + "/artifact-writer/finish",
             raw,
             content_type="application/json",
             **{
@@ -53,44 +56,137 @@ class ArtifactDatabaseTests(TestCase):
             },
         )
 
-    def test_comparison_requires_owner_and_only_writes_the_run_once(self):
-        report = {"score": 1, "answer": "지원사업"}
-        raw = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
-        self.assertEqual(self.put_comparison(raw).status_code, 409)
+    def claim_and_checkpoint(self):
         self.assertEqual(
             self.client.post(self.url + "/artifact-writer/claim", **self.headers).status_code, 200
         )
+        records = {
+            "request.json": b'{"request":true}',
+            "capture/capture.json": b'{"completed":false,"cases":[]}',
+            "capture/usage-0.json": b'{"tokens":40}',
+        }
+        for name, raw in records.items():
+            self.assertEqual(self.put(name, raw, HTTP_IF_NONE_MATCH="*").status_code, 200)
+        return {name: hashlib.sha256(raw).hexdigest() for name, raw in records.items()}
+
+    def batch(self, stored, score=1):
+        comparison = {"evaluation_run_id": "a" * 32, "case_ids": ["지원"], "score": score}
+        manifest = {
+            "status": "completed",
+            "report_format": "evaluation-run-comparison-v1",
+            "comparison_sha256": digest(comparison),
+            "evaluation_run_id": comparison["evaluation_run_id"],
+        }
+        return {
+            "stored": stored,
+            "records": {
+                "capture/capture.json": '{"completed":true,"cases":[]}',
+                "evaluation/results.json": '[{"case_id":"지원"}]',
+                "evaluation/manifest.json": json.dumps(manifest),
+            },
+            "comparison": comparison,
+        }
+
+    def test_batch_requires_owner_and_valid_payload_and_commits_once(self):
+        self.assertEqual(self.finish(self.batch({})).status_code, 409)
+        stored = self.claim_and_checkpoint()
+        batch = self.batch(stored)
         for headers in (
             {"HTTP_X_ARTIFACT_SHA256": "0" * 64},
             {"HTTP_X_EVALUATION_WORKER_ID": str(uuid4())},
             {"HTTP_AUTHORIZATION": "Bearer wrong"},
         ):
             with self.subTest(headers=headers):
-                self.assertEqual(self.put_comparison(raw, **headers).status_code, 409)
-        self.assertEqual(self.put_comparison(b"{}").status_code, 409)
-        self.assertEqual(self.put_comparison(b"[]").status_code, 409)
-        saved = self.put_comparison(raw)
+                self.assertEqual(self.finish(batch, **headers).status_code, 409)
+        saved = self.finish(batch)
         self.assertEqual(saved.status_code, 200)
         self.assertEqual(saved.json(), {"accepted": True})
-        with patch.object(EvaluationRun, "save", side_effect=AssertionError("second write")):
-            repeated = self.put_comparison(raw)
-            self.assertEqual(repeated.status_code, 200)
-            self.assertEqual(repeated.json(), saved.json())
-            self.assertEqual(self.put_comparison(b'{"score":0}').status_code, 409)
+        with (
+            patch.object(EvaluationRun, "save", side_effect=AssertionError("second write")),
+            patch.object(
+                EvaluationArtifactWriter, "save", side_effect=AssertionError("second seal")
+            ),
+            patch.object(EvaluationArtifact, "save", side_effect=AssertionError("second artifact")),
+        ):
+            self.assertEqual(self.finish(batch).json(), saved.json())
+            self.assertEqual(self.finish(self.batch(stored, score=0)).status_code, 409)
+            batch["records"]["evaluation/results.json"] = '[{"case_id":"지원","new":1}]'
+            self.assertEqual(self.finish(batch).status_code, 409)
         self.run.refresh_from_db()
-        self.assertEqual(self.run.comparison, report)
-        self.assertEqual(
-            self.put("evaluation/comparison.json", raw, HTTP_IF_NONE_MATCH="*").status_code, 409
+        self.assertEqual(self.run.comparison, batch["comparison"])
+        self.assertEqual(self.run.status, "RUNNING")
+        self.assertTrue(EvaluationArtifactWriter.objects.get(run_id=self.run.id).journal_synced)
+        self.assertEqual(EvaluationArtifact.objects.filter(run_id=self.run.pk).count(), 5)
+        self.assertFalse(
+            EvaluationArtifact.objects.filter(name="evaluation/comparison.json").exists()
         )
-        self.assertFalse(EvaluationArtifact.objects.filter(run_id=self.run.pk).exists())
+        self.assertEqual(
+            self.put("capture/usage-1.json", b"{}", HTTP_IF_NONE_MATCH="*").status_code, 409
+        )
 
-    def test_first_comparison_cannot_replace_a_legacy_result(self):
+    def test_failure_at_last_write_rolls_back_final_results_but_keeps_checkpoints(self):
+        stored = self.claim_and_checkpoint()
+        batch = self.batch(stored)
+
+        def fail_seal(*args, **kwargs):
+            self.assertTrue(EvaluationRun.objects.get(pk=self.run.pk).comparison)
+            self.assertEqual(EvaluationArtifact.objects.filter(run_id=self.run.id).count(), 5)
+            raise DatabaseError("seal failed")
+
+        with patch.object(EvaluationArtifactWriter, "save", side_effect=fail_seal):
+            with self.assertRaisesMessage(DatabaseError, "seal failed"):
+                self.finish(batch)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.comparison, {})
+        self.assertFalse(EvaluationArtifactWriter.objects.get(run_id=self.run.id).journal_synced)
+        rows = EvaluationArtifact.objects.filter(run_id=self.run.pk)
         self.assertEqual(
-            self.client.post(self.url + "/artifact-writer/claim", **self.headers).status_code, 200
+            {r.name: hashlib.sha256(bytes(r.content)).hexdigest() for r in rows}, stored
         )
+        self.assertTrue(all(r.version == 1 for r in rows))
+        self.assertEqual(self.finish(batch).status_code, 200)
+
+    def test_incomplete_or_conflicting_batch_cannot_finalize(self):
+        stored = self.claim_and_checkpoint()
+        batch = self.batch(stored)
+        records = batch["records"]
+        for invalid in (
+            stored,
+            {**batch, "stored": {"request.json": stored["request.json"]}},
+            {**batch, "stored": {**stored, "request.json": "0" * 64}},
+            {**batch, "stored": {**stored, "capture/usage-1.json": "a" * 64}},
+            {**batch, "comparison": None},
+            {**batch, "comparison": []},
+            {**batch, "comparison": {**batch["comparison"], "score": 0}},
+            {**batch, "records": {**records, "evaluation/results.json": '[{"case_id":"other"}]'}},
+            {**batch, "records": {**records, "evaluation/manifest.json": "{}"}},
+            {**batch, "records": {**records, "evaluation/comparison.json": "{}"}},
+            {**batch, "records": {**records, "../x": "{}"}},
+            {**batch, "records": {**records, "capture/usage-1.json": " " * 8193}},
+            {
+                **batch,
+                "records": {k: v for k, v in records.items() if k != "evaluation/results.json"},
+            },
+            {
+                **batch,
+                "records": {k: v for k, v in records.items() if k != "evaluation/manifest.json"},
+            },
+        ):
+            with self.subTest(keys=tuple(invalid)):
+                self.assertEqual(self.finish(invalid).status_code, 409)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.comparison, {})
+        self.assertFalse(EvaluationArtifactWriter.objects.get(run_id=self.run.id).journal_synced)
+        self.assertEqual(EvaluationArtifact.objects.filter(run_id=self.run.pk).count(), 3)
+        self.run.execution_spec = {"dataset": {"case_ids": ["지원", "추가"]}}
+        self.run.save(update_fields=["execution_spec"])
+        self.assertEqual(self.finish(batch).status_code, 409)
+
+    def test_batch_cannot_replace_legacy_or_completed_results(self):
+        batch = self.batch(self.claim_and_checkpoint())
         self.run.status = "COMPLETED"
         self.run.save(update_fields=["status"])
-        self.assertEqual(self.put_comparison(b'{"new":true}').status_code, 409)
+        self.assertEqual(self.finish(batch).status_code, 409)
         self.run.status = "RUNNING"
         self.run.save(update_fields=["status"])
         raw = b'{"old":true}'
@@ -101,43 +197,23 @@ class ArtifactDatabaseTests(TestCase):
             sha256=hashlib.sha256(raw).hexdigest(),
             byte_size=len(raw),
         )
-        self.assertEqual(self.put_comparison(b'{"new":true}').status_code, 409)
+        self.assertEqual(self.finish(batch).status_code, 409)
         self.run.refresh_from_db()
         self.assertEqual(self.run.comparison, {})
 
-    def test_journal_checks_completed_manifest_against_stored_comparison(self):
-        self.assertEqual(
-            self.client.post(self.url + "/artifact-writer/claim", **self.headers).status_code, 200
-        )
-        raw = b'{"score":1}'
-        manifest = {
-            "status": "completed",
-            "report_format": "evaluation-run-comparison-v1",
-            "comparison_sha256": hashlib.sha256(raw).hexdigest(),
+    def test_failed_evaluation_preserves_diagnostics_without_publishing_results(self):
+        stored = self.claim_and_checkpoint()
+        batch = {
+            "stored": stored,
+            "records": {"evaluation/manifest.json": '{"status":"failed"}'},
+            "comparison": None,
         }
-        inventory = {}
-        for name, content in (
-            ("request.json", b"{}"),
-            ("evaluation/manifest.json", json.dumps(manifest).encode()),
-        ):
-            response = self.put(name, content, HTTP_IF_NONE_MATCH="*")
-            self.assertEqual(response.status_code, 200)
-            inventory[name] = response.json()["sha256"]
-
-        def finish():
-            return self.client.post(
-                self.url + "/artifact-writer/finish",
-                json.dumps(inventory),
-                content_type="application/json",
-                **self.headers,
-            ).status_code
-
-        self.assertEqual(finish(), 409)
-        self.assertEqual(self.put_comparison(raw).status_code, 200)
-        self.assertEqual(finish(), 200)
-        self.assertEqual(self.put_comparison(raw).status_code, 200)
-        EvaluationRun.objects.filter(pk=self.run.pk).update(comparison={"score": 0})
-        self.assertEqual(finish(), 409)
+        self.assertEqual(self.finish(batch).status_code, 200)
+        self.assertEqual(self.finish(batch).status_code, 200)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.comparison, {})
+        self.assertTrue(EvaluationArtifactWriter.objects.get(run_id=self.run.pk).journal_synced)
+        self.assertEqual(self.finish(self.batch(stored)).status_code, 409)
 
     def test_claim_write_idempotence_conflicts_and_terminal_journal(self):
         claim = self.url + "/artifact-writer/claim"
@@ -159,31 +235,19 @@ class ArtifactDatabaseTests(TestCase):
         self.run.status = "COMPLETED"
         self.run.save(update_fields=["status"])
         self.assertEqual(self.client.post(claim, **self.headers).status_code, 200)
-        self.assertEqual(self.put("preflight.json", b"{}", HTTP_IF_NONE_MATCH="*").status_code, 200)
+        self.assertEqual(
+            self.put("capture/usage-1.json", b"{}", HTTP_IF_NONE_MATCH="*").status_code, 200
+        )
         self.assertEqual(EvaluationArtifact.objects.filter(run_id=self.run.id).count(), 2)
         self.assertEqual(EvaluationArtifactWriter.objects.filter(run_id=self.run.id).count(), 1)
 
-    def test_finish_requires_complete_exact_inventory_and_prevents_later_changes(self):
-        self.assertEqual(
-            self.client.post(self.url + "/artifact-writer/claim", **self.headers).status_code, 200
+    def test_batch_rejects_changed_checkpoint_content_even_if_saved_digest_matches(self):
+        batch = self.batch(self.claim_and_checkpoint())
+        EvaluationArtifact.objects.filter(run_id=self.run.pk, name="request.json").update(
+            content=b'{"request":null}'
         )
-        raw = b'{"ok":true}'
-        self.assertEqual(self.put("request.json", raw, HTTP_IF_NONE_MATCH="*").status_code, 200)
-        finish = self.url + "/artifact-writer/finish"
-
-        def post(items):
-            return self.client.post(
-                finish, json.dumps(items), content_type="application/json", **self.headers
-            )
-
-        self.assertEqual(post({"request.json": "0" * 64}).status_code, 409)
-        self.assertFalse(EvaluationArtifactWriter.objects.get(run_id=self.run.id).journal_synced)
-        inventory = {"request.json": hashlib.sha256(raw).hexdigest()}
-        self.assertEqual(post(inventory).status_code, 200)
-        self.assertTrue(EvaluationArtifactWriter.objects.get(run_id=self.run.id).journal_synced)
-        self.assertEqual(post(inventory).status_code, 200)
-        self.assertEqual(self.put("request.json", raw, HTTP_IF_NONE_MATCH="*").status_code, 200)
-        self.assertEqual(self.put("preflight.json", b"{}", HTTP_IF_NONE_MATCH="*").status_code, 409)
+        self.assertEqual(self.finish(batch).status_code, 409)
+        self.assertFalse(EvaluationArtifactWriter.objects.get(run_id=self.run.pk).journal_synced)
 
     def test_flow_spec_and_source_access_are_bound(self):
         self.assertEqual(

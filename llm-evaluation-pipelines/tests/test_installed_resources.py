@@ -140,7 +140,11 @@ PROBE = textwrap.dedent("""
             records[name] = data
             return json.dumps(dict(accepted=True, sha256=checksum, version=1)).encode()
         assert (method, suffix) == ('POST', 'artifact-writer/finish')
-        assert json.loads(data) == {k: hashlib.sha256(v).hexdigest() for k, v in records.items()}
+        assert headers['X-Artifact-Sha256'] == hashlib.sha256(data).hexdigest()
+        batch = json.loads(data)
+        assert batch['stored'] == {k: hashlib.sha256(v).hexdigest() for k, v in records.items()}
+        assert batch['comparison'] is None and set(batch['records']) == {'preflight.json'}
+        records['preflight.json'] = batch['records']['preflight.json'].encode()
         finished.append(self.worker_id)
         return b'{"accepted":true}'
 

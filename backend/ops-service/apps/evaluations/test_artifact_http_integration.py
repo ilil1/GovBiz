@@ -12,7 +12,8 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import LiveServerTestCase, override_settings
 
-from .models import EvaluationArtifact, EvaluationRun
+from .execution_spec import digest
+from .models import EvaluationArtifact, EvaluationArtifactWriter, EvaluationRun
 
 
 @override_settings(
@@ -75,12 +76,47 @@ class ArtifactClientHttpIntegrationTests(LiveServerTestCase):
             client.put("capture/capture.json", large)
             self.assertEqual(client.get(run.pk, "capture/capture.json"), large)
 
-            comparison = {"schema_version": 2, "cases": [{"case_id": "지원 자격"}]}
-            client.put_comparison(comparison)
-            client.put_comparison(comparison)
+            comparison = {
+                "schema_version": 2,
+                "evaluation_run_id": "a" * 32,
+                "case_ids": ["지원 자격"],
+                "cases": [{"case_id": "지원 자격"}],
+            }
+            manifest = {
+                "status": "completed",
+                "report_format": "evaluation-run-comparison-v1",
+                "comparison_sha256": digest(comparison),
+                "evaluation_run_id": "a" * 32,
+            }
+            records = {
+                "request.json": raw,
+                "capture/capture.json": large,
+                "evaluation/manifest.json": json.dumps(manifest).encode(),
+                "evaluation/results.json": json.dumps(
+                    [{"case_id": "지원 자격", "padding": "y" * (3 * 1024 * 1024)}],
+                    ensure_ascii=False,
+                ).encode(),
+            }
+            with patch.object(client, "_request", wraps=client._request) as post:
+                client.finish_results(records, comparison)
+                post.assert_called_once()
+                self.assertEqual(post.call_args.args[:2], ("POST", "artifact-writer/finish"))
+                self.assertNotIn(
+                    "capture/capture.json", json.loads(post.call_args.args[2])["records"]
+                )
+            client.finish_results(records, comparison)
             with self.assertRaises(module.ArtifactUnavailable):
-                client.put_comparison({**comparison, "cases": []})
+                client.finish_results(records, {**comparison, "cases": []})
 
+        self.assertTrue(EvaluationArtifactWriter.objects.get(run_id=run.pk).journal_synced)
+        self.assertEqual(
+            bytes(
+                EvaluationArtifact.objects.get(
+                    run_id=run.pk, name="evaluation/results.json"
+                ).content
+            ),
+            records["evaluation/results.json"],
+        )
         run.refresh_from_db()
         self.assertEqual(run.comparison, comparison)
         self.assertFalse(

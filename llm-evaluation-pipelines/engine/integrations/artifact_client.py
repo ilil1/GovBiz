@@ -10,7 +10,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import UUID, uuid4
 
-from govbiz_evaluation_contracts.artifact_files import MAX_FILE_BYTES, comparison_bytes
+from govbiz_evaluation_contracts.artifact_files import MAX_FILE_BYTES, MAX_RESULT_BATCH_BYTES
 
 
 class ArtifactUnavailable(RuntimeError):
@@ -77,28 +77,34 @@ class ArtifactClient:
                     time.sleep(0.5)
         raise ArtifactUnavailable("Artifact writer could not be claimed") from last
 
-    def put_comparison(self, comparison):
-        raw = comparison_bytes(comparison)
-        if len(raw) > MAX_FILE_BYTES:
-            raise ArtifactUnavailable("Comparison exceeds the size limit")
+    def finish_results(self, records, comparison):
+        """Reference acknowledged checkpoints and send all remaining data in one request."""
+        stored = {}
+        pending = {}
+        for name, content in records.items():
+            if not isinstance(content, bytes) or len(content) > MAX_FILE_BYTES:
+                raise ArtifactUnavailable("Invalid artifact content")
+            previous = self.digests.get(name)
+            if previous is not None:
+                stored[name] = previous
+                if hashlib.sha256(content).hexdigest() == previous:
+                    continue
+            # Preserve the exact JSON bytes used by the evaluation manifest.
+            pending[name] = content.decode("utf-8")
+        raw = json.dumps(
+            {"stored": stored, "records": pending, "comparison": comparison},
+            ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        ).encode()
+        if len(raw) > MAX_RESULT_BATCH_BYTES:
+            raise ArtifactUnavailable("Result batch exceeds the size limit")
         headers = {
             "Content-Type": "application/json",
             "X-Artifact-Sha256": hashlib.sha256(raw).hexdigest(),
         }
-        response = self._request("PUT", "comparison", raw, headers)
+        response = self._request("POST", "artifact-writer/finish", raw, headers)
         try:
             receipt = json.loads(response)
             if not isinstance(receipt, dict) or receipt.get("accepted") is not True:
-                raise ValueError("Unexpected comparison acknowledgement")
-        except ValueError as error:
-            raise ArtifactUnavailable("Comparison acknowledgement is invalid") from error
-
-    def finish_results(self, inventory):
-        raw = json.dumps(inventory, sort_keys=True, separators=(",", ":")).encode()
-        try:
-            response = json.loads(self._request("POST", "artifact-writer/finish", raw,
-                                                {"Content-Type": "application/json"}))
-            if response != {"accepted": True}:
                 raise ValueError("Unexpected result acknowledgement")
         except (json.JSONDecodeError, ValueError) as error:
             raise ArtifactUnavailable("Result acknowledgement is invalid") from error

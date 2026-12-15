@@ -46,8 +46,8 @@ class MemoryResults:
         destination.write_bytes(self.files.pop(self.name))
 
 
-def flush_results(client, output):
-    """실행 기록의 해시 목록을 Ops에 보내 DB 저장 결과를 일괄 검증한다."""
+def flush_results(client, output, *, comparison=None):
+    """최종 결과를 한 번에 전송한다. 실패 시에는 진단에 필요한 기록만 남긴다."""
     from govbiz_evaluation_contracts.artifact_files import RESULT_FILES
     import re
 
@@ -63,7 +63,6 @@ def flush_results(client, output):
             records[name] = raw
         elif not re.fullmatch(r"inputs/managed/[^/]+/(?:fixture|capture)\.json", name):
             raise RuntimeError("Unrecognized evaluation data in memory")
-    inventory = {}
-    for name in sorted(records, key=lambda value: (value == "evaluation/manifest.json", value)):
-        inventory[name] = client.put(name, records[name])
-    client.finish_results(inventory)
+    if comparison is None:
+        records.pop("evaluation/results.json", None)
+    client.finish_results(records, comparison)

@@ -401,14 +401,6 @@ def _evaluate_saved_capture(
             manifest["reassessment"] = provenance
             write_json(manifest_path, manifest)
             result["reassessment"] = provenance
-        comparison = result.pop("comparison")
-        try:
-            artifact_client.put_comparison(comparison)
-        except Exception:
-            # Record a failed delivery before saving the manifest to Ops.
-            result.update(status="failed", stage="comparison")
-            write_json(output / "evaluation/manifest.json", result)
-            raise
         return result
 
 
@@ -436,7 +428,7 @@ def evaluate_saved_capture(
         except Exception as storage_error:
             error.add_note(f"Evaluation results could not be persisted: {type(storage_error).__name__}")
         raise
-    flush_results(client, output)
+    flush_results(client, output, comparison=result.pop("comparison"))
     return result
 
 

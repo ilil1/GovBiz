@@ -32,13 +32,12 @@ def comparisons(monkeypatch, tmp_path):
         def get(self, run_id, name):
             return (self.root / run_id / name).read_bytes()
 
-        def put_comparison(self, report):
-            assert self.run_id not in saved
-            saved[self.run_id] = report
-
-        def finish_results(self, inventory):
-            for name, digest in inventory.items():
-                assert sha256(self.get(self.run_id, name)).hexdigest() == digest
+        def finish_results(self, records, comparison):
+            for name, raw in records.items():
+                self.put(name, raw)
+            if comparison is not None:
+                assert self.run_id not in saved
+                saved[self.run_id] = comparison
 
     monkeypatch.setattr(flows, "ArtifactClient", TestArtifacts)
     return saved

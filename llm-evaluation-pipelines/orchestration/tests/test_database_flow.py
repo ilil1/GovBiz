@@ -18,29 +18,24 @@ class MemoryArtifacts:
         self.reads = []
         self.finished = False
         self.claimed = False
-        self.fail_on = None
         self.comparison = None
 
     def claim(self):
         self.claimed = True
 
     def put(self, name, raw):
-        if name == self.fail_on:
-            raise ArtifactUnavailable("unavailable")
         self.writes.append(name)
         self.records[name] = raw
         return sha256(raw).hexdigest()
-
-    def put_comparison(self, report):
-        self.comparison = report
 
     def get(self, run_id, name):
         self.reads.append((run_id, name))
         return self.records[name]
 
-    def finish_results(self, inventory):
-        assert inventory == {name: sha256(raw).hexdigest() for name, raw in self.records.items()}
+    def finish_results(self, records, comparison):
         assert not self.finished
+        self.records.update(records)
+        self.comparison = comparison
         self.finished = True
 
 
@@ -63,15 +58,16 @@ def _make_output(*args, artifact_client, results_root):
     (output / "request.json").write_text('{"request": true}')
     artifact_client.put("request.json", (output / "request.json").read_bytes())
     (output / "evaluation/manifest.json").write_text('{"status": "completed"}')
-    return {"status": "completed"}
+    (output / "evaluation/results.json").write_text('[{"case_id": "1"}]')
+    return {"status": "completed", "comparison": {"case_ids": ["1"]}}
 
 
 def test_database_flow_stores_memory_results_without_files(runner, monkeypatch, tmp_path):
     monkeypatch.setattr(capture, "publish", lambda current: [])
     result = flows.evaluate_saved_capture.fn(str(uuid4()), flows.DATASET_ID)
     client = runner[0]
-    assert client.writes[0] == "request.json"
-    assert client.writes[-1] == "evaluation/manifest.json"
+    assert client.writes == ["request.json"]
+    assert "evaluation/results.json" in client.records
     assert client.reads == []
     assert client.finished
     assert client.comparison["evaluation_run_id"] == result["evaluation_run_id"]
@@ -81,50 +77,34 @@ def test_database_flow_stores_memory_results_without_files(runner, monkeypatch, 
     assert list(tmp_path.iterdir()) == []
 
 
-def test_ops_inventory_rejection_fails_the_flow_without_downloading_files(runner, monkeypatch):
-    def reject(self, inventory):
-        assert inventory["request.json"] == sha256(self.records["request.json"]).hexdigest()
-        raise ArtifactUnavailable("inventory mismatch")
+def test_rejected_batch_fails_once_without_any_individual_final_writes(runner, monkeypatch, tmp_path):
+    attempts = []
+    def reject(self, records, comparison):
+        attempts.append(comparison)
+        assert set(records) == {"request.json", "evaluation/results.json", "evaluation/manifest.json"}
+        raise ArtifactUnavailable("batch rejected")
 
     monkeypatch.setattr(flows, "_evaluate_saved_capture", _make_output)
     monkeypatch.setattr(MemoryArtifacts, "finish_results", reject)
-    with pytest.raises(ArtifactUnavailable, match="inventory mismatch"):
+    with pytest.raises(ArtifactUnavailable, match="batch rejected"):
         flows.evaluate_saved_capture.fn(str(uuid4()), "dataset")
+    assert attempts == [{"case_ids": ["1"]}]
+    assert runner[0].writes == ["request.json"]
     assert not runner[0].finished and runner[0].reads == []
-
-
-def test_comparison_delivery_error_is_recorded_as_failed(runner, monkeypatch):
-    def unavailable(self, report):
-        raise ArtifactUnavailable("comparison upload failed")
-
-    monkeypatch.setattr(MemoryArtifacts, "put_comparison", unavailable)
-    monkeypatch.setattr(capture, "publish", lambda current: [])
-    with pytest.raises(ArtifactUnavailable, match="comparison upload failed"):
-        flows.evaluate_saved_capture.fn(str(uuid4()), flows.DATASET_ID)
-    manifest = json.loads(runner[0].records["evaluation/manifest.json"])
-    assert (manifest["status"], manifest["stage"]) == ("failed", "comparison")
-    assert "comparison" not in manifest
-
-
-def test_database_failure_does_not_create_journal(runner, monkeypatch, tmp_path):
-    def fail(*args, artifact_client, results_root):
-        value = _make_output(*args, artifact_client=artifact_client, results_root=results_root)
-        artifact_client.fail_on = "evaluation/manifest.json"
-        return value
-    monkeypatch.setattr(flows, "_evaluate_saved_capture", fail)
-    with pytest.raises(ArtifactUnavailable):
-        flows.evaluate_saved_capture.fn(str(uuid4()), "dataset")
     assert list(tmp_path.iterdir()) == []
 
 
 def test_flow_failure_persists_available_memory_records(runner, monkeypatch, tmp_path):
     def fail(*args, artifact_client, results_root):
         _make_output(*args, artifact_client=artifact_client, results_root=results_root)
+        (results_root / args[0] / "evaluation/manifest.json").write_text('{"status":"failed"}')
         raise RuntimeError("evaluation failed")
     monkeypatch.setattr(flows, "_evaluate_saved_capture", fail)
     with pytest.raises(RuntimeError, match="evaluation failed"):
         flows.evaluate_saved_capture.fn(str(uuid4()), "dataset")
     assert "evaluation/manifest.json" in runner[0].records
+    assert "evaluation/results.json" not in runner[0].records
+    assert runner[0].comparison is None
     assert list(tmp_path.iterdir()) == []
 
 
