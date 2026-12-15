@@ -33,7 +33,14 @@ from deployment_candidate import (
     tracked_files,
     write_files,
 )
-from local_release import deployment_hooks, merge, publish_tag, runtime_patches
+from local_release import (
+    PROMPT_ENV,
+    deployment_hooks,
+    langfuse_transformer,
+    merge,
+    publish_tag,
+    runtime_patches,
+)
 from repository import Fork
 
 NAME = "govbiz-eks"
@@ -52,6 +59,9 @@ LANGFUSE_CONTAINERS = {
     "core-service": ("core-service",),
     "ai-service": ("ai-service",),
     "ops-service": ("ops-service", "ops-sync"),
+}
+LANGFUSE_ENV_KEYS = {
+    name: ("LANGFUSE_ENVIRONMENT", *PROMPT_ENV.get(name, ())) for name in LANGFUSE_CONTAINERS
 }
 OPS_TRACES_RUNTIME_ERROR = (
     "Ops trace runtime configuration is missing or invalid; prepare LANGFUSE_BASE_URL "
@@ -427,6 +437,7 @@ def bundle(root, record, tag, helm="helm"):
             evaluation, "govbiz-evaluation", helm, chart=gitops / "charts/govbiz-evaluation"
         )
         files.update({name: rendered[name] for name in ("evaluation-runner", "ops-artifacts")})
+        transformers = []
         for name, rows in files.items():
             for row in rows:
                 if row["kind"] in ("Deployment", "Job"):
@@ -436,10 +447,11 @@ def bundle(root, record, tag, helm="helm"):
                     row["spec"]["template"].setdefault("metadata", {}).setdefault(
                         "annotations", {}
                     )["govbiz.io/source-sha"] = sha
-                    if row["kind"] == "Deployment" and name in LANGFUSE_CONTAINERS:
+                    if row["kind"] == "Deployment" and name in LANGFUSE_ENV_KEYS:
                         row["metadata"].setdefault("annotations", {})[
                             "govbiz.io/langfuse-environment"
                         ] = settings["services"][name]["env"]["LANGFUSE_ENVIRONMENT"]
+                        transformers.append(langfuse_transformer(row, LANGFUSE_ENV_KEYS[name]))
                     if row["kind"] == "Deployment" and name in bounds:
                         # EKS keeps one replica of each HTTP service per host. Drop
                         # one old replica before replacing it so a full three-node
@@ -508,25 +520,7 @@ def bundle(root, record, tag, helm="helm"):
             "apiVersion": "kustomize.config.k8s.io/v1beta1",
             "kind": "Kustomization",
             "resources": [name + ".yaml" for name in WORKLOADS],
-            # Replacements run after the Application's preserved environment patches.
-            # Restore only this public label; leave private values and Secret references intact.
-            "replacements": [
-                {
-                    "source": {
-                        "kind": "Deployment", "name": name, "namespace": "govbiz-msa",
-                        "fieldPath": r"metadata.annotations.govbiz\.io/langfuse-environment",
-                    },
-                    "targets": [{
-                        "select": {"kind": "Deployment", "name": name, "namespace": "govbiz-msa"},
-                        "fieldPaths": [
-                            f"spec.template.spec.containers.[name={container}].env.[name=LANGFUSE_ENVIRONMENT].value"
-                            for container in LANGFUSE_CONTAINERS[name]
-                        ],
-                        "options": {"create": True},
-                    }],
-                }
-                for name in LANGFUSE_CONTAINERS
-            ],
+            "transformers": transformers,
         }
     ).encode()
     result["release-record.json"] = encoded({**record, "tag": tag})
@@ -714,12 +708,13 @@ def check_application(app, settings=None):
                 {"kind": "Deployment", "name": name, "namespace": "govbiz-msa"}
                 for name in LANGFUSE_CONTAINERS
             ] and op["path"].endswith("/env"):
-                environments = [item for item in op["value"] if item.get("name") == "LANGFUSE_ENVIRONMENT"]
-                release.require(
-                    len(environments) <= 1
-                    and all(set(item) == {"name", "value"} and isinstance(item["value"], str) for item in environments),
-                    "Preserved LANGFUSE_ENVIRONMENT must be a single literal value or absent",
-                )
+                for key in LANGFUSE_ENV_KEYS[patch["target"]["name"]]:
+                    entries = [item for item in op["value"] if item.get("name") == key]
+                    release.require(
+                        len(entries) <= 1
+                        and all(set(item) == {"name", "value"} and isinstance(item["value"], str) for item in entries),
+                        f"Preserved {key} must be a single literal value or absent",
+                    )
             if op["path"] == "/spec/template/spec/nodeSelector":
                 target = patch.get("target", {})
                 name = target.get("name")
@@ -898,12 +893,14 @@ def synced(app, record, deployments, settings=None):
         ] != [{"name": DOCUMENT_JOBS_FLAG, "value": "true"}]:
             return False
         if name in LANGFUSE_CONTAINERS:
-            expected = settings["services"][name]["env"]["LANGFUSE_ENVIRONMENT"]
             for container in pod["spec"]["containers"]:
-                if container["name"] in LANGFUSE_CONTAINERS[name] and [
-                    item for item in container.get("env", []) if item.get("name") == "LANGFUSE_ENVIRONMENT"
-                ] != [{"name": "LANGFUSE_ENVIRONMENT", "value": expected}]:
-                    return False
+                if container["name"] in LANGFUSE_CONTAINERS[name]:
+                    for key in LANGFUSE_ENV_KEYS[name]:
+                        expected = settings["services"][name]["env"][key]
+                        if [item for item in container.get("env", []) if item.get("name") == key] != [
+                            {"name": key, "value": expected}
+                        ]:
+                            return False
         if any(images.get(c) != record["images"][image] for c, image in mapping.items()):
             return False
         if name == "ops-artifacts" and pod["spec"].get("initContainers"):

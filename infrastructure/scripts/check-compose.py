@@ -88,6 +88,15 @@ def validate(model, project):
         "Django must wait for its database and local review bootstrap.",
     )
     bootstrap = services["ops-bootstrap"]
+    for name in ("ai-service", "ops-service", "ops-bootstrap"):
+        require(
+            services[name]["environment"]["LLMOPS_PROMPT_RELEASES_ENABLED"] == "true",
+            f"Operational prompts must be enabled by default for {name}.",
+        )
+    require(
+        services["ai-service"]["environment"]["LANGFUSE_ENABLED"] == "true",
+        "AI must enable Langfuse for operational prompts.",
+    )
     require(
         bootstrap["command"]
         == ["python", "manage.py", "bootstrap_local_reviews", "--allow-schema-only"]

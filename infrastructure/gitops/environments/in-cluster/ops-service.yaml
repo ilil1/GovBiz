@@ -12,7 +12,7 @@ env:
   PREFECT_UI_URL: http://localhost:14200
   LLMOPS_ARTIFACT_URL: http://ops-artifacts.govbiz-evaluation.svc.cluster.local:8010
   LANGFUSE_ENVIRONMENT: development
-  LLMOPS_PROMPT_RELEASES_ENABLED: "false"
+  LLMOPS_PROMPT_RELEASES_ENABLED: "true"
   LANGFUSE_BASE_URL: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
   LLMOPS_LIVE_ENABLED: "true"
   LLMOPS_LIVE_FORCE_DISABLED: "false"

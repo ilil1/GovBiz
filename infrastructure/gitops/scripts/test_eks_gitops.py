@@ -227,10 +227,13 @@ class EksGitOpsTests(unittest.TestCase):
             for row in runtime["items"]:
                 if row["metadata"]["name"] not in ("core-service", "ai-service", "ops-service"):
                     continue
+                name = row["metadata"]["name"]
+                keys = gitops.LANGFUSE_ENV_KEYS[name]
                 environment = row["spec"]["template"]["spec"]["containers"][0]["env"]
-                environment[:] = [item for item in environment if item["name"] != "LANGFUSE_ENVIRONMENT"]
+                environment[:] = [item for item in environment if item["name"] not in keys]
                 if not missing:
                     environment.append({"name": "LANGFUSE_ENVIRONMENT", "value": "development"})
+                    environment.extend({"name": key, "value": "false"} for key in keys[1:])
                 environment.extend([
                     {"name": "PRIVATE_RUNTIME_MARKER", "value": "preserved"},
                     {"name": "PRIVATE_TOKEN", "valueFrom": {"secretKeyRef": {"name": "runtime", "key": "token"}}},
@@ -269,12 +272,18 @@ class EksGitOpsTests(unittest.TestCase):
                             # The existing adoption path appends the document-jobs flag.
                             expected = [item for item in expected if item["name"] != gitops.DOCUMENT_JOBS_FLAG]
                             expected.append({"name": gitops.DOCUMENT_JOBS_FLAG, "value": "true"})
-                        if name in ("core-service", "ai-service", "ops-service"):
-                            if missing:
-                                expected.append({"name": "LANGFUSE_ENVIRONMENT", "value": "production"})
-                            else:
-                                next(item for item in expected if item["name"] == "LANGFUSE_ENVIRONMENT")["value"] = "production"
-                        self.assertEqual(actual.get("env", []), expected)
+                        public = gitops.LANGFUSE_ENV_KEYS.get(name, ())
+                        actual_env = actual.get("env", [])
+                        self.assertEqual(
+                            [item for item in actual_env if item["name"] not in public],
+                            [item for item in expected if item["name"] not in public],
+                        )
+                        for key in public:
+                            value = "production" if key == "LANGFUSE_ENVIRONMENT" else "true"
+                            self.assertEqual(
+                                [item for item in actual_env if item["name"] == key],
+                                [{"name": key, "value": value}],
+                            )
 
     def test_single_writer_deployments_follow_their_database_nodes(self):
         deployments = {
@@ -584,6 +593,16 @@ class EksGitOpsTests(unittest.TestCase):
             environment = deployments[name]["spec"]["template"]["spec"]["containers"][0]["env"]
             next(item for item in environment if item["name"] == "LANGFUSE_ENVIRONMENT")["value"] = "development"
             with self.subTest(name=name):
+                self.assertFalse(gitops.synced(app, record, deployments))
+
+    def test_sync_requires_operational_prompts_on_ai_ops_and_sync(self):
+        for name, index in (("ai-service", 0), ("ops-service", 0), ("ops-service", 1)):
+            app, record, deployments = self.success()
+            env = deployments[name]["spec"]["template"]["spec"]["containers"][index]["env"]
+            flag = next(item for item in env if item["name"] == "LLMOPS_PROMPT_RELEASES_ENABLED")
+            self.assertEqual(flag["value"], "true")
+            flag["value"] = "false"
+            with self.subTest(name=name, index=index):
                 self.assertFalse(gitops.synced(app, record, deployments))
 
     def test_preserved_ops_trace_configuration_is_required_in_every_execution_path(self):

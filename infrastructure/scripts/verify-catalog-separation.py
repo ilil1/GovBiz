@@ -104,6 +104,8 @@ def fixture_env():
     values = {
         "OPENAI_API_KEY": "catalog-verification-key-never-sent",
         "OPENAI_BASE_URL": "http://openai-stub:8002/v1",
+        # Public catalog fixtures must not load a project's serving instructions.
+        "LLMOPS_PROMPT_RELEASES_ENABLED": "false",
         "OPENAI_EMBEDDING_MODEL": "text-embedding-3-small",
         "OPENAI_EMBEDDING_DIMENSIONS": "1536",
         "CATALOG_INTERNAL_TOKEN": TOKEN,

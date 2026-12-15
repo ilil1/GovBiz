@@ -24,6 +24,10 @@ Ops API와 `ops-sync`의 `LLMOPS_LIVE_ENABLED`와 `LLMOPS_SCHEDULES_ENABLED`는 
 `LLMOPS_LIVE_FORCE_DISABLED`는 `false`다. 기존 관리자가 중지한 계획이나 접수 설정은 유지한다.
 T2 예산 설정과 호출별 승인을 계속 적용하며 별도 RAG 평가는 비활성화한다.
 
+AI와 Ops API, `ops-sync`의 `LLMOPS_PROMPT_RELEASES_ENABLED`는 기본 `true`다.
+AI의 `ai-runtime`과 Ops의 `ops-langfuse` Secret에 같은 Langfuse 프로젝트의 키를 연결한다.
+AI는 상세 공고 답변 요청 시점에, Ops는 T6 회차 접수 시점에 해당 환경의 운영 버전을 읽는다.
+
 - Prefect는 T6 승인 일정에 따라 회차를 예약하고 웹훅으로 상태 변경을 알린다.
   Ops가 등록 직후 같은 기간의 예약을 요청해도 같은 일정과 시각에는 한 건만 생성된다.
 - 실행기는 회차마다 Ops의 승인과 예산을 확인한다. `llmops-openai` Secret은 실행기에만 연결한다.

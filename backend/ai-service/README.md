@@ -46,9 +46,10 @@ supervisor가 직접 신청서·작업을 생성하지 않습니다. 제출 서�
 Qdrant 클라이언트·OpenAI 임베딩의 원시 응답 검증, 컬렉션 이름과 현재 버전 필터는 그대로이며 데이터 재색인이 필요 없습니다.
 
 상세 공고 답변에 [T4에서 승인한 운영 프롬프트](../ops-service/README.md)를 적용할 수 있습니다.
-기본값인 `LLMOPS_PROMPT_RELEASES_ENABLED=false`에서는 Langfuse 추적 여부와 관계없이 코드의 기본 지시문을 사용합니다.
-활성화하려면 AI와 Ops에 같은 Langfuse 프로젝트와 `LANGFUSE_ENVIRONMENT`를 지정하고 양쪽 플래그를 `true`로 설정합니다.
-AI에는 `LANGFUSE_ENABLED=true`가 필요합니다.
+Docker Compose와 Langfuse가 연결된 Kubernetes 배포는 `LLMOPS_PROMPT_RELEASES_ENABLED=true`를 기본으로 사용합니다.
+AI와 Ops에 같은 Langfuse 프로젝트와 `LANGFUSE_ENVIRONMENT`를 지정하세요. AI에는 `LANGFUSE_ENABLED=true`와
+접속 주소, 프로젝트 키가 필요합니다. Python으로 직접 실행할 때 운영 프롬프트 설정을 생략하거나
+명시적으로 끄면 코드의 기본 지시문을 사용합니다.
 
 활성화한 경우 `POST /internal/v1/support-program-evidence/answers`에서 입력 검사를 마친 뒤 Langfuse의
 `govbiz-evidence-serving-{환경}`에서 `production` 라벨의 본문을 읽고 SHA-256을 확인합니다.

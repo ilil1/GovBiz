@@ -134,6 +134,11 @@ class InClusterConnectionsTests(unittest.TestCase):
                     self.assertEqual(container["imagePullPolicy"], "IfNotPresent")
                     env = {e["name"]: e.get("value") for e in container.get("env", [])}
                     self.assertFalse(any("host.docker.internal" in str(v) for v in env.values()))
+                    if service in {"ai-service", "ops-service"}:
+                        self.assertEqual(env["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
+                        self.assertEqual(env["LANGFUSE_ENVIRONMENT"], "development")
+                    if service == "ai-service":
+                        self.assertEqual(env["LANGFUSE_ENABLED"], "true")
                     if service == "ops-service":
                         self.assertEqual(env["LLMOPS_EXECUTION_WEBHOOK_ENABLED"], "true")
                         self.assertIn("ops-service.govbiz-msa.svc.cluster.local",

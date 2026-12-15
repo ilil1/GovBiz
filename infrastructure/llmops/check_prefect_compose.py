@@ -61,6 +61,8 @@ def check(services, host, ui_url):
     assert port["target"] == 4200
     assert prefect["environment"]["PREFECT_UI_API_URL"] == f"{ui_url}/api"
     assert services["ops-service"]["environment"]["PREFECT_UI_URL"] == ui_url
+    for name in ("ops-service", "ops-sync", "ops-bootstrap"):
+        assert services[name]["environment"]["LLMOPS_PROMPT_RELEASES_ENABLED"] == "true"
     for name in ("ops-service", "ops-sync", "evaluation-runner"):
         assert services[name]["environment"]["PREFECT_API_URL"] == "http://prefect:4200/api"
         assert services[name]["environment"]["LLMOPS_EXECUTION_WEBHOOK_ENABLED"] == "true"

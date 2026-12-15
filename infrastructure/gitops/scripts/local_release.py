@@ -43,6 +43,10 @@ from sync_images import api
 ROOT = Path(__file__).resolve().parents[3]
 COMPONENTS = (*SERVICES, WEB, RUNNER)
 WORKLOADS = (*SERVICES, WEB, RUNNER, "ops-artifacts")
+PROMPT_ENV = {
+    "ai-service": ("LLMOPS_PROMPT_RELEASES_ENABLED", "LANGFUSE_ENABLED"),
+    "ops-service": ("LLMOPS_PROMPT_RELEASES_ENABLED",),
+}
 TAG_PREFIX = "govbiz-local/"
 WORKFLOW = ".github/workflows/local-release.yml"
 SOURCE_PATHS = (
@@ -213,6 +217,31 @@ def deployment_hooks(migration, tag, command="local_release"):
     return hooks
 
 
+def langfuse_transformer(deployment, keys):
+    """Apply public Langfuse settings after Argo restores private env arrays."""
+    metadata = deployment["metadata"]
+    containers = []
+    for container in deployment["spec"]["template"]["spec"]["containers"]:
+        env = {item["name"]: item.get("value") for item in container["env"]}
+        containers.append({
+            "name": container["name"],
+            "env": [{"name": key, "value": env[key]} for key in keys],
+        })
+    patch = {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "metadata": {"name": metadata["name"], "namespace": metadata["namespace"]},
+        "spec": {"template": {"spec": {"containers": containers}}},
+    }
+    # Strategic merge preserves quoted strings even when the old env lacks a flag.
+    return yaml.safe_dump({
+        "apiVersion": "builtin",
+        "kind": "PatchTransformer",
+        "metadata": {"name": metadata["name"] + "-langfuse"},
+        "patch": yaml.safe_dump(patch),
+    })
+
+
 def bundle(root, fork, sha, tag, receipts, helm="helm"):
     """Render tested charts into one atomic Argo sync scope; no data resources."""
     if set(receipts) != set(COMPONENTS):
@@ -221,6 +250,7 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
         validate_receipt(root, fork, sha, name, receipt)
     source = tracked_files(root, sha, SOURCE_PATHS)
     files = {}
+    transformers = []
     with tempfile.TemporaryDirectory(prefix="govbiz-local-release-") as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, source)
@@ -271,6 +301,9 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
                 stderr=subprocess.PIPE,
             )
             resources = [row for row in yaml.safe_load_all(output) if row]
+            if name in PROMPT_ENV:
+                deployment = next(row for row in resources if row["kind"] == "Deployment")
+                transformers.append(langfuse_transformer(deployment, PROMPT_ENV[name]))
             if name in SERVICES:
                 errors = policy_errors(
                     name, resources, ops_sync_enabled=name == "ops-service"
@@ -316,6 +349,7 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
             "apiVersion": "kustomize.config.k8s.io/v1beta1",
             "kind": "Kustomization",
             "resources": [name + ".yaml" for name in WORKLOADS],
+            "transformers": transformers,
         },
         sort_keys=False,
     ).encode()

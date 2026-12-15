@@ -29,6 +29,8 @@ class ProductionConfigTest(unittest.TestCase):
             "GOVBIZ_PROXY_SECRET": "a" * 64, "ACCOUNT_JWT_SECRET": "b" * 64,
             "REDIS_PASSWORD": "c" * 64, "RABBITMQ_PASSWORD": "d" * 64, "QDRANT_API_KEY": "e" * 64,
             "OPENAI_API_KEY": "test-never-sent",
+            "LANGFUSE_BASE_URL": "https://langfuse.example.invalid",
+            "LANGFUSE_PUBLIC_KEY": "test-public", "LANGFUSE_SECRET_KEY": "test-private",
         })
         result = subprocess.run(["docker", "compose", "--env-file", os.devnull, "-f", str(checker.COMPOSE),
                                  "config", "--format", "json"], env=cls.env, capture_output=True, text=True, encoding="utf-8")
@@ -38,6 +40,17 @@ class ProductionConfigTest(unittest.TestCase):
 
     def test_valid_config(self):
         self.assertEqual(checker.validate(self.config), [])
+
+    def test_production_prompt_defaults_require_langfuse(self):
+        ai = self.config["services"]["ai-service"]["environment"]
+        self.assertEqual(ai["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
+        self.assertEqual(ai["LANGFUSE_ENABLED"], "true")
+        self.assertEqual(ai["LANGFUSE_ENVIRONMENT"], "production")
+        for key in ("LANGFUSE_ENABLED", "LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
+            with self.subTest(key=key):
+                config = copy.deepcopy(self.config)
+                config["services"]["ai-service"]["environment"][key] = ""
+                self.assertTrue(any("Langfuse" in error for error in checker.validate(config)))
 
     def test_document_token_reaches_core_and_ai_without_a_windows_bridge(self):
         token = "document-test-only-" * 3

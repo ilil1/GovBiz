@@ -293,9 +293,10 @@ Langfuse 화면에서 직접 작성한 버전도 선택할 수 있습니다. Lan
 
 **상세 공고 답변에 운영 프롬프트 적용하기**
 
-AI와 Ops에 같은 Langfuse 프로젝트와 `LANGFUSE_ENVIRONMENT`를 지정하고 양쪽에서
-`LLMOPS_PROMPT_RELEASES_ENABLED=true`를 설정합니다. 기본값은 `false`입니다.
-AI에는 `LANGFUSE_ENABLED=true`도 필요합니다. 두 서비스의 설정을 반영한 뒤에는 프롬프트를 바꿀 때마다
+Docker Compose와 Langfuse가 연결된 Kubernetes 배포는 AI, Ops API, ops-sync에
+`LLMOPS_PROMPT_RELEASES_ENABLED=true`를 기본으로 적용합니다. AI와 Ops에 같은 Langfuse 프로젝트와
+`LANGFUSE_ENVIRONMENT`를 지정하고 AI에서 `LANGFUSE_ENABLED=true`를 유지하세요.
+Python으로 직접 실행할 때는 환경 파일에 활성화 값을 명시해야 합니다. 이후 프롬프트를 변경할 때는
 서비스를 재시작할 필요가 없습니다.
 
 1. **T3 새 평가**에서 Langfuse에 등록한 버전으로 새 답변을 평가합니다.

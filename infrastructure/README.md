@@ -153,6 +153,11 @@ Docker Engine과 Compose v2가 필요합니다. 저장소 루트에서 `.env.exa
 Encoding 또는 Decoding 키를 사용할 수 있으며 Core API가 호출 전에 정규화합니다. `.env`는 Git에서
 제외되며 각 키는 필요한 컨테이너에만 전달됩니다.
 
+상세 공고 답변과 정기 평가의 운영 프롬프트는 기본으로 활성화됩니다. AI와 Ops의 환경 파일에
+같은 Langfuse 프로젝트의 `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`와
+동일한 `LANGFUSE_ENVIRONMENT`를 지정하세요. AI는 Langfuse 연결 설정이 없으면 시작하지 않습니다.
+[로컬 Langfuse 구성](llmops/README.md#실제-ai-service-추적-활성화)에서 컨테이너 주소를 확인할 수 있습니다.
+
 ```dotenv
 DATA_GO_KR_SERVICE_KEY=발급받은_인증키
 OPENAI_API_KEY=발급받은_OpenAI_API_키

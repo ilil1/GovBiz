@@ -263,6 +263,9 @@ class LocalReleaseTests(unittest.TestCase):
             pod = row["spec"]["template"]["spec"]
             for container in pod["containers"]:
                 container["image"] = "old-runtime-image:kept-out-of-patches"
+                for entry in container.get("env", []):
+                    if entry["name"] in release.PROMPT_ENV.get(row["metadata"]["name"], ()):
+                        entry["value"] = "false"
             if row["metadata"]["name"] == "core-service":
                 pod["containers"][0]["env"].append(
                     {"name": "CUSTOM_LOCAL_SETTING", "value": "preserved"}
@@ -320,6 +323,12 @@ class LocalReleaseTests(unittest.TestCase):
                         {"name": "CUSTOM_LOCAL_SETTING", "value": "preserved"},
                         pod["containers"][0]["env"],
                     )
+                if name in ("ai-service", "ops-service"):
+                    for container in pod["containers"]:
+                        env = {item["name"]: item.get("value") for item in container["env"]}
+                        self.assertEqual(env["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
+                        if name == "ai-service":
+                            self.assertEqual(env["LANGFUSE_ENABLED"], "true")
                 if name in (release.RUNNER, "ops-artifacts"):
                     self.assertEqual(
                         pod["volumes"][0]["persistentVolumeClaim"]["claimName"],

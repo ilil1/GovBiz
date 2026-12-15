@@ -37,6 +37,9 @@ export CNTRADE_NOTICE_SYNC_INITIAL_DELAY="PT0S"
 export CNTRADE_NOTICE_SYNC_FIXED_DELAY="PT2S"
 export OPENAI_API_KEY="compose-verification-key-never-sent"
 export OPENAI_BASE_URL="http://openai-stub:8002/v1"
+# This offline fixture has no Langfuse server or project credentials.
+export LANGFUSE_ENABLED="false"
+export LLMOPS_PROMPT_RELEASES_ENABLED="false"
 # Smoke scenarios create their own records and must start without optional demo data.
 export DEMO_SEED_ENABLED="false"
 export DEMO_SEED_FORCE="false"

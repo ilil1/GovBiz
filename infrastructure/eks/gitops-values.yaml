@@ -19,9 +19,12 @@ services:
       limits: {cpu: "2", memory: 1Gi}
     env:
       LANGFUSE_ENVIRONMENT: production
+      LANGFUSE_ENABLED: "true"
+      LLMOPS_PROMPT_RELEASES_ENABLED: "true"
   ops-service:
     env:
       LANGFUSE_ENVIRONMENT: production
+      LLMOPS_PROMPT_RELEASES_ENABLED: "true"
       DJANGO_COOKIE_SECURE: "true"
       OPS_WEB_URL: https://govbiz.vercel.app
       DJANGO_CSRF_TRUSTED_ORIGINS: https://govbiz.vercel.app

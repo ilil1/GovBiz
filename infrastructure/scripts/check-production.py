@@ -20,6 +20,11 @@ def validate(config):
         return errors
     core = services["core-service"]["environment"]
     ai = services["ai-service"]["environment"]
+    if ai.get("LLMOPS_PROMPT_RELEASES_ENABLED") == "true":
+        if ai.get("LANGFUSE_ENABLED") != "true" or not all(
+            ai.get(key, "").strip() for key in ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
+        ):
+            errors.append("운영 프롬프트를 사용하려면 AI에 Langfuse를 활성화하고 프로젝트 주소와 키를 설정하세요.")
     document_token = core.get("DOCUMENT_INTERNAL_TOKEN", "")
     ai_document_token = ai.get("DOCUMENT_INTERNAL_TOKEN", "")
     if document_token or ai_document_token:

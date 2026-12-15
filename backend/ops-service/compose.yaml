@@ -16,6 +16,7 @@ services:
       DB_HOST: ops-mysql
       DB_PORT: "3306"
       LLMOPS_EVIDENCE_DIR: /evaluation-data
+      LLMOPS_PROMPT_RELEASES_ENABLED: ${LLMOPS_PROMPT_RELEASES_ENABLED:-true}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

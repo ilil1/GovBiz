@@ -997,15 +997,16 @@ LLMOps CI에서 [검색 검증 도구](core_evidence_retrieval.py)는 격리된 
 
 ## 실제 AI Service 추적 활성화
 
-`LANGFUSE_ENABLED=false`가 기본값이다. 활성화 시 `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`,
-`LANGFUSE_SECRET_KEY`를 명시해야 한다. `LANGFUSE_ENVIRONMENT`는 기본 `development`, `GIT_SHA`는
+Compose의 AI 서비스는 Langfuse 연결을 기본으로 활성화한다. `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`,
+`LANGFUSE_SECRET_KEY`를 명시해야 한다. 로컬 `LANGFUSE_ENVIRONMENT`는 기본 `development`, `GIT_SHA`는
 빌드 커밋을 확정한 경우 설정한다. 서버의 Langfuse 환경변수를 읽은 뒤 기존 AI Service 실행 명령을 사용한다.
 서비스용 `OPENAI_API_KEY` 등 기존 설정은 별도로 필요하다. smoke 검증에는 필요하지 않다.
 
-**공고 답변 프롬프트 운영**은 별도 설정이다. [T4 적용·복원 절차](../../backend/ops-service/README.md)를 사용하려면
-AI용 Compose와 Ops용 Compose의 환경 파일 양쪽에 `LLMOPS_PROMPT_RELEASES_ENABLED=true`를 지정한다.
-두 서비스가 같은 Langfuse 프로젝트와 `LANGFUSE_ENVIRONMENT`를 사용하고 AI에서 추적이 활성화됐는지 확인한다.
-기본 설정에서는 추적만 켜도 운영 지시문을 조회하지 않는다. 활성화하면 상세 답변을 생성할 때마다 Langfuse 연결이 필요하다.
+**공고 답변 프롬프트 운영**은 AI와 Ops의 Compose에서 `LLMOPS_PROMPT_RELEASES_ENABLED=true`가 기본이다.
+기존 환경 파일에 명시한 값이 기본값보다 우선한다. 두 서비스에는 같은 Langfuse 프로젝트와 환경을 사용한다.
+AI는 상세 공고 답변을 생성할 때, Ops는 정기 평가를 접수할 때 운영 버전을 조회한다.
+같은 Docker 네트워크에 연결된 컨테이너에서는 `http://langfuse-web:3000`을 사용한다.
+[T4 적용·복원 절차](../../backend/ops-service/README.md)에 따라 버전을 관리한다.
 
 호출 흐름은 `HTTP /answers → AnswerService → AnswerAgent → LangChain → OpenAI`다.
 `evidence.answer` 아래 모델·토큰·지연의 `evidence.model`, 출력 검증 `evidence.validate_selection`,

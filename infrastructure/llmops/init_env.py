@@ -16,6 +16,7 @@ def main() -> None:
         LANGFUSE_SECRET_KEY="sk-lf-" + secrets.token_hex(32),
         LANGFUSE_BASE_URL="http://localhost:13000",
         LANGFUSE_ENABLED="true",
+        LLMOPS_PROMPT_RELEASES_ENABLED="true",
         LANGFUSE_ENVIRONMENT="development",
         PREFECT_API_URL="http://localhost:14200/api",
         PREFECT_SERVER_ANALYTICS_ENABLED="false",
