@@ -357,7 +357,9 @@ class DockerUpgradeTests(unittest.TestCase):
 
                 with patch.object(upgrade, "run_upgrade", side_effect=verify_initial_pause):
                     report = upgrade.rehearse(root / "archive", root / "key", image)
-                migrations = database.REPOSITORY_ROOT / "backend/ops-service/apps/evaluations/migrations"
+                migrations = (
+                    database.REPOSITORY_ROOT / "backend/ops-service/apps/evaluations/migrations"
+                )
                 latest = max(path.stem for path in migrations.glob("[0-9][0-9][0-9][0-9]_*.py"))
                 self.assertEqual(report["to_evaluations"], latest)
                 self.assertTrue(report["original_rows_preserved"])
