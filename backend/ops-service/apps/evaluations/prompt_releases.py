@@ -23,6 +23,8 @@ from .models import EvaluationRun
 from .prompt_views import default_prompt
 from .reviews import review_material, review_state
 
+DEFAULT_NAME = "서비스 기본 프롬프트"
+
 
 class ReleaseConflict(Exception):
     pass
@@ -53,7 +55,7 @@ def _release_lock():
 def _default():
     return {
         "version": 0,
-        "name": "서비스 기본 프롬프트",
+        "name": DEFAULT_NAME,
         **default_prompt(),
         "evaluation_version": None,
         "run_id": None,
@@ -71,10 +73,14 @@ def _entry(item, name):
     previous = meta["previous_version"]
     restored = meta["restored_version"]
     if meta["run_id"] is None:
-        if (
-            restored is None
-            or meta["review_id"] is not None
-            or meta["evaluation_version"] is not None
+        if meta["review_id"] is not None or meta["evaluation_version"] is not None:
+            raise PromptUnavailable
+        # 최초 등록은 평가 승인이나 롤백이 아니다. 이후 코드가 바뀌어도 v1 본문은 유지한다.
+        if restored is None and not (
+            item.version == 1
+            and previous == 0
+            and meta.get("source") == "initial_default"
+            and meta["name"] == DEFAULT_NAME
         ):
             raise PromptUnavailable
     elif (
@@ -211,6 +217,56 @@ def _approved(run_id, review_id):
     }
 
 
+def _publish(name, target, *, previous, restore, actor, reason):
+    metadata = {
+        **{
+            key: target[key]
+            for key in ("name", "evaluation_version", "run_id", "review_id", "sha256")
+        },
+        "previous_version": previous,
+        "restored_version": restore,
+        "actor": actor,
+        "reason": reason.strip(),
+        "created_at": timezone.now().isoformat(),
+    }
+    if previous == 0 and target["run_id"] is None and restore is None:
+        metadata["source"] = "initial_default"
+    # 운영 기록을 수정하거나 지우지 않는다. 롤백도 기존 본문을 담은 새 버전이다.
+    with prompt_api() as api:
+        item = api.prompts.create(
+            request=CreateTextPromptRequest(
+                name=name,
+                type="text",
+                prompt=target["text"],
+                labels=["production"],
+                config={"govbiz_release": metadata},
+            ),
+            request_options=REQUEST_OPTIONS,
+        )
+        if item.config != {"govbiz_release": metadata} or "production" not in item.labels:
+            raise PromptUnavailable
+        return _entry(item, name)
+
+
+def register_default_prompt(*, environment, expected_sha256, actor):
+    """운영 이력이 비어 있을 때만 현재 서비스 기본 지시문을 그대로 등록한다."""
+    if not settings.LLMOPS_PROMPT_RELEASES_ENABLED or environment != settings.LANGFUSE_ENVIRONMENT:
+        raise ReleaseConflict
+    name = _serving_name()
+    with _release_lock():
+        current = _load(name)
+        if current["version"] != 0 or current["sha256"] != expected_sha256 or not actor.strip():
+            raise ReleaseConflict
+        return _publish(
+            name,
+            current,
+            previous=0,
+            restore=None,
+            actor=actor.strip(),
+            reason="서비스 기본 프롬프트를 변경 없이 최초 운영 버전으로 등록",
+        )
+
+
 def _change(name, data, actor):
     with _release_lock():
         current = _load(name)
@@ -223,32 +279,14 @@ def _change(name, data, actor):
             target = _prior_release(name, current, restore)
         if target["sha256"] == current["sha256"] or target["sha256"] != data["target_sha256"]:
             raise ReleaseConflict
-        metadata = {
-            **{
-                key: target[key]
-                for key in ("name", "evaluation_version", "run_id", "review_id", "sha256")
-            },
-            "previous_version": current["version"],
-            "restored_version": restore,
-            "actor": actor,
-            "reason": data["reason"].strip(),
-            "created_at": timezone.now().isoformat(),
-        }
-        # 운영 기록을 수정하거나 지우지 않는다. 롤백도 기존 본문을 담은 새 버전이다.
-        with prompt_api() as api:
-            item = api.prompts.create(
-                request=CreateTextPromptRequest(
-                    name=name,
-                    type="text",
-                    prompt=target["text"],
-                    labels=["production"],
-                    config={"govbiz_release": metadata},
-                ),
-                request_options=REQUEST_OPTIONS,
-            )
-            if item.config != {"govbiz_release": metadata} or "production" not in item.labels:
-                raise PromptUnavailable
-            return _entry(item, name)
+        return _publish(
+            name,
+            target,
+            previous=current["version"],
+            restore=restore,
+            actor=actor,
+            reason=data["reason"],
+        )
 
 
 def _valid(data):

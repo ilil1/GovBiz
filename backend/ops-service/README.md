@@ -299,6 +299,20 @@ Docker Compose와 Langfuse가 연결된 Kubernetes 배포는 AI, Ops API, ops-sy
 Python으로 직접 실행할 때는 환경 파일에 활성화 값을 명시해야 합니다. 이후 프롬프트를 변경할 때는
 서비스를 재시작할 필요가 없습니다.
 
+**기본 프롬프트를 운영 v1으로 등록하기**
+
+운영 이력이 비어 있다면 현재 서비스의 기본 지시문을 그대로 Langfuse에 고정할 수 있습니다.
+Ops에서 기본 프롬프트의 SHA-256을 확인하고 AI 서비스와 같은 본문인지 대조한 뒤 실행합니다.
+
+```bash
+python manage.py register_default_prompt --environment development \
+  --expected-sha256 "$DEFAULT_PROMPT_SHA256" --actor "$OPERATOR"
+```
+
+환경, 기본 본문 해시, 최초 등록 여부를 확인한 뒤 `production` 라벨로 한 번만 저장합니다.
+평가나 승인을 생성하지 않습니다. 이후에는 코드의 기본값이 바뀌어도 운영 버전을 유지합니다.
+새 지시문은 다음 절차로 적용합니다.
+
 1. **T3 새 평가**에서 Langfuse에 등록한 버전으로 새 답변을 평가합니다.
 2. **T4 평가 이력 → 해당 실행 → 전체·비교**에서 품질 판정과 전체 검토 승인을 마칩니다.
    **운영 적용 검토**에서 현재 버전과 승인된 본문을 확인하고 사유를 입력한 뒤 **운영 적용 확정**을 누릅니다.

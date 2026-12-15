@@ -2,10 +2,13 @@
 
 import json
 from hashlib import sha256
+from io import StringIO
 from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
 from . import langfuse_prompts
@@ -160,6 +163,59 @@ class PromptReleaseTests(ReviewFixture, TestCase):
             },
             format="json",
         )
+
+    def register_default(self, fingerprint, environment="development"):
+        call_command(
+            "register_default_prompt",
+            environment=environment,
+            expected_sha256=fingerprint,
+            actor="test-operator",
+            stdout=StringIO(),
+        )
+
+    def test_register_default_once_then_approve_and_restore_the_first_version(self):
+        default = self.client.get(URL).json()["release"]
+        self.register_default(default["sha256"])
+        initial = self.client.get(URL).json()["release"]
+        self.assertEqual(initial["version"], 1)
+        self.assertEqual(initial["previous_version"], 0)
+        self.assertEqual(initial["text"], default["text"])
+        self.assertEqual(initial["actor"], "test-operator")
+        for key in ("run_id", "review_id", "evaluation_version", "restored_version"):
+            self.assertIsNone(initial[key])
+        self.assertEqual(scheduled_prompt()["version"], 1)
+        self.assertEqual(scheduled_prompt()["text"], default["text"])
+        with self.assertRaises(CommandError):
+            self.register_default(default["sha256"])
+        self.assertEqual(len(self.releases), 1)
+        self.assertEqual(self.apply_prompt(self.run, 1, expected=1).status_code, 409)
+        approval = self.review().json()["reviews"][0]["id"]
+        self.assertEqual(self.apply_prompt(self.run, approval, expected=1).status_code, 200)
+        restored = self.restore(2, initial).json()["release"]
+        self.assertEqual(restored["restored_version"], 1)
+        self.assertEqual(scheduled_prompt()["version"], 3)
+        self.assertEqual(scheduled_prompt()["text"], default["text"])
+
+    def test_initial_registration_requires_matching_environment_hash_and_empty_history(self):
+        default = self.client.get(URL).json()["release"]
+        with self.assertRaises(CommandError):
+            self.register_default(default["sha256"], "production")
+        with self.assertRaises(CommandError):
+            self.register_default("0" * 64)
+        with self.settings(LLMOPS_PROMPT_RELEASES_ENABLED=False), self.assertRaises(CommandError):
+            self.register_default(default["sha256"])
+        self.assertFalse(self.releases)
+        self.register_default(default["sha256"])
+        self.releases[0]["labels"] = ["latest"]
+        with self.assertRaises(CommandError):
+            self.register_default(default["sha256"])
+        self.assertEqual(len(self.releases), 1)
+        self.releases[0]["labels"] = ["production"]
+        self.releases[0]["version"] = 2
+        self.assertEqual(self.client.get(URL).status_code, 503)
+        self.releases[0]["version"] = 1
+        del self.releases[0]["config"]["govbiz_release"]["source"]
+        self.assertEqual(self.client.get(URL).status_code, 503)
 
     def test_approved_versions_restore_and_default_are_new_immutable_releases(self):
         default = self.client.get(URL).json()["release"]
