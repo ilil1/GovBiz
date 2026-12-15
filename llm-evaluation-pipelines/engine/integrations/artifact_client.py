@@ -81,11 +81,14 @@ class ArtifactClient:
         raw = comparison_bytes(comparison)
         if len(raw) > MAX_FILE_BYTES:
             raise ArtifactUnavailable("Comparison exceeds the size limit")
-        digest = hashlib.sha256(raw).hexdigest()
-        headers = {"Content-Type": "application/json", "X-Artifact-Sha256": digest}
+        headers = {
+            "Content-Type": "application/json",
+            "X-Artifact-Sha256": hashlib.sha256(raw).hexdigest(),
+        }
         response = self._request("PUT", "comparison", raw, headers)
         try:
-            if json.loads(response) != {"accepted": True, "sha256": digest}:
+            receipt = json.loads(response)
+            if not isinstance(receipt, dict) or receipt.get("accepted") is not True:
                 raise ValueError("Unexpected comparison acknowledgement")
         except ValueError as error:
             raise ArtifactUnavailable("Comparison acknowledgement is invalid") from error

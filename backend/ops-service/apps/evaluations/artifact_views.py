@@ -179,7 +179,7 @@ def put_comparison(request, run_id):
                 run.save(update_fields=["comparison"])
     except (InvalidWriter, ValueError, TypeError, RecursionError):
         return Response({"code": "COMPARISON_WRITE_CONFLICT"}, status=409)
-    return Response({"accepted": True, "sha256": digest})
+    return Response({"accepted": True})
 
 
 @api_view(["PUT"])

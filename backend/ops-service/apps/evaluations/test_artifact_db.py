@@ -69,12 +69,13 @@ class ArtifactDatabaseTests(TestCase):
                 self.assertEqual(self.put_comparison(raw, **headers).status_code, 409)
         self.assertEqual(self.put_comparison(b"{}").status_code, 409)
         self.assertEqual(self.put_comparison(b"[]").status_code, 409)
-        self.assertEqual(
-            self.put_comparison(raw).json(),
-            {"accepted": True, "sha256": hashlib.sha256(raw).hexdigest()},
-        )
+        saved = self.put_comparison(raw)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json(), {"accepted": True})
         with patch.object(EvaluationRun, "save", side_effect=AssertionError("second write")):
-            self.assertEqual(self.put_comparison(raw).status_code, 200)
+            repeated = self.put_comparison(raw)
+            self.assertEqual(repeated.status_code, 200)
+            self.assertEqual(repeated.json(), saved.json())
             self.assertEqual(self.put_comparison(b'{"score":0}').status_code, 409)
         self.run.refresh_from_db()
         self.assertEqual(self.run.comparison, report)

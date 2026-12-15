@@ -348,7 +348,11 @@ Langfuse 화면에서 직접 작성한 버전도 선택할 수 있습니다. Lan
   정상 조회의 빈 로그와 구분합니다. 브라우저의 `localhost:14200`이나 Prefect UI 공개는 필요하지 않습니다.
 - 연결 장애는 마지막 상태와 오류를 함께 표시. 실패·취소·프로세스 중단·결과 확인 실패를 구별
 - Prefect 완료 후 요청·선택 캡처 연결과 manifest의 비교 JSON 해시를 확인해야 Ops에서 완료 처리
-- 실행기는 비교 결과 JSON을 `PUT /internal/llmops/evaluations/{run_id}/comparison`으로 전송합니다. 같은 실행에서 같은 결과를 재전송하면 성공하고, 다른 결과는 충돌(`409`)로 거절합니다.
+- 실행기는 비교 결과 JSON과 그 해시를 `PUT /internal/llmops/evaluations/{run_id}/comparison`으로 전송합니다.
+  Ops는 수신한 본문의 해시를 확인하고 저장에 성공하면 `{"accepted": true}`를 반환합니다.
+  같은 실행에 같은 결과를 다시 보내면 기존 값을 유지하고 성공을 반환합니다. 다른 결과는 `409`로 거절합니다.
+  이전 실행기는 성공 응답에 `sha256`이 없으면 저장 실패로 처리합니다. 응답 형식을 전환할 때는 기존 실행을
+  마친 뒤 Ops와 실행기를 같은 릴리스로 갱신하세요.
 - 과거 캡처에는 trace가 없으므로 Langfuse 세션 상세 대신 평가 ID로 필터링한 점수 목록에 연결
 
 호출 흐름은 `React 운영 화면 → 같은 origin 프록시 → Django 인증·API → 평가 Service → 실행 연동 모듈 → Prefect HTTP API`입니다.

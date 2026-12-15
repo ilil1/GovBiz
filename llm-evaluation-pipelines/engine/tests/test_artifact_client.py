@@ -62,7 +62,7 @@ def test_invalid_artifact_names_are_rejected(client, name):
         client.put(name, b"{}")
 
 
-def test_put_comparison_sends_json_and_checks_digest(client, monkeypatch):
+def test_put_comparison_sends_digest_and_accepts_storage_confirmation(client, monkeypatch):
     comparison = {"labels": ["검토"], "case_count": 3}
     expected = json.dumps(comparison, sort_keys=True, separators=(",", ":")).encode()
     digest = hashlib.sha256(expected).hexdigest()
@@ -70,10 +70,21 @@ def test_put_comparison_sends_json_and_checks_digest(client, monkeypatch):
     def request(method, suffix, data, headers):
         assert (method, suffix, data) == ("PUT", "comparison", expected)
         assert headers == {"Content-Type": "application/json", "X-Artifact-Sha256": digest}
-        return json.dumps({"accepted": True, "sha256": digest}).encode()
+        return b'{"accepted":true}'
 
     monkeypatch.setattr(client, "_request", request)
     client.put_comparison(comparison)
-    monkeypatch.setattr(client, "_request", lambda *args: b'{"accepted":true}')
-    with pytest.raises(ArtifactUnavailable):
-        client.put_comparison(comparison)
+
+
+def test_put_comparison_accepts_previous_ops_response(client, monkeypatch):
+    monkeypatch.setattr(client, "_request", lambda *args: b'{"accepted":true,"sha256":"legacy"}')
+    client.put_comparison({"score": 1})
+
+
+@pytest.mark.parametrize("reply", [
+    b'{"accepted":false}', b'{"accepted":1}', b'{"accepted":"true"}', b'{}', b'null', b'[]', b'invalid',
+])
+def test_put_comparison_requires_explicit_storage_confirmation(client, monkeypatch, reply):
+    monkeypatch.setattr(client, "_request", lambda *args: reply)
+    with pytest.raises(ArtifactUnavailable, match="Comparison acknowledgement is invalid"):
+        client.put_comparison({"score": 1})
