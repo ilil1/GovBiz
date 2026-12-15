@@ -97,8 +97,10 @@ class ArtifactBoundaryTests(SimpleTestCase):
         with (
             patch.object(artifact_views.transaction, "atomic", return_value=nullcontext()),
             patch.object(artifact_views, "_locked_writer", return_value=run),
+            patch.object(artifact_views.EvaluationArtifactWriter, "objects") as writers,
             patch.object(artifact_views.EvaluationArtifact, "objects") as objects,
         ):
+            writers.get.return_value = SimpleNamespace(journal_synced=True)
             objects.select_for_update.return_value.filter.return_value.first.return_value = record
             request = self.factory.put("/", raw, content_type="application/octet-stream", **headers)
             response = artifact_views.put_artifact(request, self.run_id, "request.json")
@@ -113,7 +115,7 @@ class ArtifactBoundaryTests(SimpleTestCase):
                 artifact_views.put_artifact(request, self.run_id, "request.json").status_code, 409
             )
 
-    def test_completed_run_accepts_unwritten_journal_but_rejects_rewrite(self):
+    def test_completed_run_accepts_missing_result_before_finalization_but_rejects_rewrite(self):
         raw = b'{"status":"completed"}'
         digest = hashlib.sha256(raw).hexdigest()
         headers = {**self.headers, "HTTP_X_ARTIFACT_SHA256": digest, "HTTP_IF_NONE_MATCH": "*"}
@@ -122,8 +124,10 @@ class ArtifactBoundaryTests(SimpleTestCase):
         with (
             patch.object(artifact_views.transaction, "atomic", return_value=nullcontext()),
             patch.object(artifact_views, "_locked_writer", return_value=run),
+            patch.object(artifact_views.EvaluationArtifactWriter, "objects") as writers,
             patch.object(artifact_views.EvaluationArtifact, "objects") as objects,
         ):
+            writers.get.return_value = SimpleNamespace(journal_synced=False)
             objects.select_for_update.return_value.filter.return_value.first.return_value = None
             objects.create.return_value = record
             request = self.factory.put("/", raw, content_type="application/octet-stream", **headers)
@@ -151,7 +155,11 @@ class ArtifactBoundaryTests(SimpleTestCase):
     def test_source_run_access_requires_same_dataset_and_explicit_reference(self):
         source, stranger = uuid4(), uuid4()
         run = SimpleNamespace(
-            pk=self.run_id, source_run_id=source, reference_config={}, dataset_id="dataset"
+            pk=self.run_id,
+            source_run_id=source,
+            reference_config={},
+            dataset_id="dataset",
+            execution_mode="recovery",
         )
         with (
             patch.object(artifact_views.transaction, "atomic", return_value=nullcontext()),

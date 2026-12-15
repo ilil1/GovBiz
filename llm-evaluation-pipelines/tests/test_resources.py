@@ -31,6 +31,8 @@ def test_execution_identifiers_match_source_and_installed_bytes():
     ("pipelines/evaluation/flows.py", "llm-evaluation-pipelines/orchestration/flows.py"),
     ("evaluation/pyproject.toml", "llm-evaluation-pipelines/engine/pyproject.toml"),
     ("evaluation/support-program-evidence/evaluate.py", "llm-evaluation-pipelines/engine/evaluators/evaluate.py"),
+    ("evaluation/support-program-evidence/faithfulness.py", "llm-evaluation-pipelines/engine/evaluators/faithfulness.py"),
+    ("evaluation/support-program-evidence/answer_relevancy.py", "llm-evaluation-pipelines/engine/evaluators/answer_relevancy.py"),
     ("evaluation/support-program-evidence/runs/example/capture.json", "evaluation/answer-history/runs/example/capture.json"),
 ])
 def test_identifier_only_resolves_to_its_current_file(tmp_path, identifier, current):

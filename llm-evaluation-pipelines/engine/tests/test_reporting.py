@@ -3,7 +3,6 @@
 from copy import deepcopy
 import json
 from pathlib import Path
-import sys
 
 import pandas as pd
 import pandera.pandas as pa
@@ -93,7 +92,7 @@ def test_report_detects_known_change_and_preserves_run_ids(tmp_path):
 
 
 def test_faithfulness_records_coverage_and_never_compares_different_cases(tmp_path):
-    from support_program_evidence.integrations.faithfulness import judge_fingerprint, judge_settings
+    from support_program_evidence.evaluators.faithfulness import judge_fingerprint, judge_settings
     base = json.loads(CAPTURE.read_text(encoding="utf-8"))
     settings = judge_settings(base["model"])
     base.update(faithfulnessJudge=settings, faithfulnessJudgeSha256=judge_fingerprint(settings), faithfulnessCompleted=True)
@@ -119,7 +118,7 @@ def test_faithfulness_records_coverage_and_never_compares_different_cases(tmp_pa
 
 
 def test_relevancy_preserves_case_coverage_and_judge_identity(tmp_path):
-    from support_program_evidence.integrations.answer_relevancy import judge_fingerprint, judge_settings
+    from support_program_evidence.evaluators.answer_relevancy import judge_fingerprint, judge_settings
 
     capture = json.loads(CAPTURE.read_text(encoding="utf-8"))
     settings = judge_settings(capture["model"])
@@ -151,7 +150,7 @@ def test_relevancy_preserves_case_coverage_and_judge_identity(tmp_path):
 
 def test_recovery_ignores_incomplete_faithfulness_without_changing_capture(tmp_path):
     from hashlib import sha256
-    from support_program_evidence.integrations.faithfulness import judge_fingerprint, judge_settings
+    from support_program_evidence.evaluators.faithfulness import judge_fingerprint, judge_settings
 
     capture = json.loads(CAPTURE.read_text(encoding="utf-8"))
     settings = judge_settings(capture["model"])
@@ -321,7 +320,7 @@ def test_comparison_is_json_serializable_without_chart_artifacts(tmp_path):
 
 
 def test_langfuse_scores_include_only_measured_deepeval_values(tmp_path):
-    from support_program_evidence.integrations import answer_relevancy, faithfulness
+    from support_program_evidence.evaluators import answer_relevancy, faithfulness
 
     capture = json.loads(CAPTURE.read_text(encoding="utf-8"))
     for key, judge in [("faithfulness", faithfulness), ("answerRelevancy", answer_relevancy)]:

@@ -5,7 +5,6 @@ import json
 import os
 import signal
 import sys
-from hashlib import sha256
 from pathlib import Path
 from urllib.request import Request, urlopen
 from uuid import UUID
@@ -67,16 +66,12 @@ def install_http_double(run_id):
                 return httpx2.Response(
                     200, json={"object": "response.input_tokens", "input_tokens": 100}
                 )
-            endpoint = {
-                "https://api.openai.com/v1/responses": "model",
-                "https://api.openai.com/v1/embeddings": "embedding",
-            }.get(str(request.url))
-            if request.method != "POST" or endpoint is None:
+            if request.method != "POST" or str(request.url) != "https://api.openai.com/v1/responses":
                 raise RuntimeError("Test transport refused a non-allowlisted model URL")
             # 원본 request hook의 명세 검증·실제 예산 승인이 끝난 뒤 HTTP 대역으로 전송한다.
             forwarded = httpx2.Request(
                 "POST",
-                f"{PROBE}/{endpoint}/{run_id}",
+                f"{PROBE}/model/{run_id}",
                 content=request.content,
                 headers={"Content-Type": "application/json"},
                 extensions=request.extensions,
@@ -147,8 +142,6 @@ def install_http_double(run_id):
         *,
         operation_id,
         input_token_count,
-        input_sha256=None,
-        dimensions=None,
     ):
         await asyncio.to_thread(barrier, run_id, f"before_authorize_{sequence}")
         await original_authorize(
@@ -158,8 +151,6 @@ def install_http_double(run_id):
             max_output_tokens,
             operation_id=operation_id,
             input_token_count=input_token_count,
-            input_sha256=input_sha256,
-            dimensions=dimensions,
         )
 
     async def settle(self, sequence, usage, *, operation_id):
@@ -170,32 +161,9 @@ def install_http_double(run_id):
     BudgetClient.settle = settle
 
 
-def artifact_fingerprints(run_id):
-    folder = RESULTS / str(UUID(run_id))
-    paths = [
-        "request.json",
-        "capture/capture.json",
-        "recovery-fixture.json",
-        "reference-capture.json",
-        "evaluation/manifest.json",
-        "evaluation/comparison.json",
-        "evaluation/report.html",
-    ]
-    paths += [
-        path.relative_to(folder).as_posix() for path in (folder / "capture").glob("usage-*.json")
-    ]
-    return {
-        name: sha256((folder / name).read_bytes()).hexdigest()
-        for name in sorted(paths)
-        if (folder / name).is_file()
-    }
-
-
 def process_command():
     if sys.argv[1] == "alive":
         print(json.dumps(alive(marker_path(sys.argv[2]))))
-    elif sys.argv[1] == "artifacts":
-        print(json.dumps(artifact_fingerprints(sys.argv[2])))
     elif sys.argv[1] == "signal-parent":
         if not alive(PARENT)["alive"]:
             raise RuntimeError("Runner parent identity changed")

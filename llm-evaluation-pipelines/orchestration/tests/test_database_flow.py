@@ -1,4 +1,4 @@
-"""The runner persists its journal and preserves it on storage failures."""
+"""Verify the runner stores in-memory results through the Ops API."""
 import json
 from hashlib import sha256
 from types import SimpleNamespace
@@ -38,7 +38,7 @@ class MemoryArtifacts:
         self.reads.append((run_id, name))
         return self.records[name]
 
-    def finish_journal(self, inventory):
+    def finish_results(self, inventory):
         assert inventory == {name: sha256(raw).hexdigest() for name, raw in self.records.items()}
         assert not self.finished
         self.finished = True
@@ -57,9 +57,9 @@ def runner(monkeypatch, tmp_path):
     return clients
 
 
-def _make_output(*args, artifact_client, journal_root):
+def _make_output(*args, artifact_client, results_root):
     assert artifact_client.claimed
-    output = journal_root / args[0]
+    output = results_root / args[0]
     (output / "request.json").write_text('{"request": true}')
     artifact_client.put("request.json", (output / "request.json").read_bytes())
     (output / "evaluation/manifest.json").write_text('{"status": "completed"}')
@@ -87,7 +87,7 @@ def test_ops_inventory_rejection_fails_the_flow_without_downloading_files(runner
         raise ArtifactUnavailable("inventory mismatch")
 
     monkeypatch.setattr(flows, "_evaluate_saved_capture", _make_output)
-    monkeypatch.setattr(MemoryArtifacts, "finish_journal", reject)
+    monkeypatch.setattr(MemoryArtifacts, "finish_results", reject)
     with pytest.raises(ArtifactUnavailable, match="inventory mismatch"):
         flows.evaluate_saved_capture.fn(str(uuid4()), "dataset")
     assert not runner[0].finished and runner[0].reads == []
@@ -107,8 +107,8 @@ def test_comparison_delivery_error_is_recorded_as_failed(runner, monkeypatch):
 
 
 def test_database_failure_does_not_create_journal(runner, monkeypatch, tmp_path):
-    def fail(*args, artifact_client, journal_root):
-        value = _make_output(*args, artifact_client=artifact_client, journal_root=journal_root)
+    def fail(*args, artifact_client, results_root):
+        value = _make_output(*args, artifact_client=artifact_client, results_root=results_root)
         artifact_client.fail_on = "evaluation/manifest.json"
         return value
     monkeypatch.setattr(flows, "_evaluate_saved_capture", fail)
@@ -118,8 +118,8 @@ def test_database_failure_does_not_create_journal(runner, monkeypatch, tmp_path)
 
 
 def test_flow_failure_persists_available_memory_records(runner, monkeypatch, tmp_path):
-    def fail(*args, artifact_client, journal_root):
-        _make_output(*args, artifact_client=artifact_client, journal_root=journal_root)
+    def fail(*args, artifact_client, results_root):
+        _make_output(*args, artifact_client=artifact_client, results_root=results_root)
         raise RuntimeError("evaluation failed")
     monkeypatch.setattr(flows, "_evaluate_saved_capture", fail)
     with pytest.raises(RuntimeError, match="evaluation failed"):
@@ -160,9 +160,9 @@ def test_recovery_reads_remote_source_with_verified_reader(monkeypatch, tmp_path
 
 
 def test_unrecognized_memory_data_cannot_finalize(runner, monkeypatch, tmp_path):
-    def incomplete(*args, artifact_client, journal_root):
-        result = _make_output(*args, artifact_client=artifact_client, journal_root=journal_root)
-        (journal_root / args[0] / "evaluation/manifest.json.partial").write_text("partial")
+    def incomplete(*args, artifact_client, results_root):
+        result = _make_output(*args, artifact_client=artifact_client, results_root=results_root)
+        (results_root / args[0] / "evaluation/manifest.json.partial").write_text("partial")
         return result
     monkeypatch.setattr(flows, "_evaluate_saved_capture", incomplete)
     with pytest.raises(RuntimeError, match="Unrecognized evaluation data"):

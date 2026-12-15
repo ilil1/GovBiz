@@ -16,9 +16,9 @@
 
 이 디렉터리에 평가 입력과 과거 실행 기록을 보존합니다. [평가 엔진](../../llm-evaluation-pipelines/engine/)의 역할은 다음과 같습니다.
 
-- `evaluators/`: 답변 상태와 필수 근거 인용 여부를 채점합니다.
+- `evaluators/`에서 답변 상태와 필수 근거 인용 여부를 채점하고 DeepEval로 근거 충실도와 질문 관련성을 판정합니다.
 - `reports/`: 평가 결과의 비교 지표와 JSON 보고서를 만듭니다.
-- `integrations/`: 모델 응답 생성과 예산 연결 등 외부 실행을 담당합니다.
+- `integrations/`에서 Ops에 예산 승인·정산과 결과 저장을 요청합니다.
 - `preparation/`: 공고 원문 및 평가 자료 검증·준비 도구를 둡니다.
 - `llm-evaluation-pipelines/engine/tests/`: 평가 패키지 테스트입니다. 합성 테스트 자료는 [테스트 입력](../../llm-evaluation-pipelines/tests/fixtures/)에 있습니다.
 
@@ -417,150 +417,15 @@ Ops 정산은 생성 응답의 usage를 따릅니다. 누적 입력 한도는 CL
 후보·기준 캡처에서 읽습니다. 검토 승인은 별도 관리자 기록이며 AI 작성 참조의 출처나 미측정 의미 충실도 값을 바꾸지 않습니다.
 
 
-## 임베딩 배치 예산 연결: 내부 실행기
+## 과거 임베딩 사용량 기록
 
-`embedding_budget.py`는 기존 AI 서비스의 `prepare_embedding_batches`와 동일한 중복 제거·토큰 계산·
-전처리를 사용해 문서/질문 배치별 작업 ID, 모델, 차원, 입력 SHA-256, 최대 입력, 출력 0을 만듭니다.
-`EmbeddingBudget`을 `build_evaluation_app(..., embedding_budget=guard)`에 전달하면 기존 SDK의
-HTTP hook에서 배치를 대조하고 Ops 승인을 받은 뒤에만 전송합니다. production 의존성은 추가하지 않았습니다.
-가드는 `EmbeddingBudget(client, operations, receipt_directory=capture_directory)`로 생성합니다.
-호출자는 해당 실행의 `/results/{run UUID}/capture`가 최초 전송 전에 생성되고 Ops의 결과 볼륨과
-공유되도록 구성해야 합니다. `build_evaluation_app`의 `output_dir`로 같은 경로를 전달하면 앱 생성 시 준비합니다.
+이전 평가에서 발급한 임베딩 사용량 영수증(v2)은 Ops에서 계속 조회하고 보정할 수 있습니다.
+Ops는 기존 서명, 승인한 배치와 작업 ID, 요청 ID, 입력 사용량을 대조합니다.
+자세한 절차는 [사용량 보정 안내](../../backend/ops-service/README.md#증거-기반-미확인-사용량-보정)를 참고하세요.
 
-흐름: `고정 배치 계획 → 기존 Service의 임베딩 요청 → SDK 요청 검증 → BudgetClient → Ops 승인 →
-OpenAI 임베딩 → usage 검증 → v2 사용량 증거 저장 → Ops 정산 → Service 벡터 검증·캐시`.
-요청 URL·모델·입력·차원·추가 필드가 달라지면 전송하지 않습니다. 사용량 누락·상한 초과·timeout·
-승인/정산 실패는 다음 전송을 차단합니다. 사용량이 확인되고 벡터만 잘못된 경우 사용량을 정산하고
-Service가 결과·캐시 반영을 거절합니다.
-
-이 도구는 **내부 색인·검색 세션용 연결점**입니다. 예약 생성·claim·close 및 자료/예산 승인은 호출자가
-수행해야 합니다. 가드를 전달한 세션은 답변 생성을 거절하며, 답변 슬롯을 임베딩 캐시로 건너뛰지 않습니다.
-답변까지 포함하는 내부 CLI는 아래 혼합 RAG 예산 세션을 따릅니다.
-고정 원문 검색 평가의 Ops 실행 경로는 더 이상 제공하지 않습니다.
-
-캐시 적중으로 완전히 전송하지 않은 배치는 승인하지 않고 남겨 두며 종료 때 예약을 반환합니다.
-부분 캐시 적중으로 남은 문자열이 재배치되어 승인한 배치 해시와 달라지면 중단합니다. 이를 자동으로
-새 승인 계획으로 바꾸거나 넓은 상한만으로 전송하지 않습니다.
-
-임베딩 증거 v2는 실제 응답의 `x-request-id`·승인 배치 ID/종류·모델·차원·입력 해시·상한·사용량을
-보관합니다. 사용량은 `prompt_tokens`/`total_tokens`를 입력/전체로 정규화하며 출력은 0입니다.
-이 필드는 [OpenAI 임베딩 문서](https://developers.openai.com/api/docs/guides/embeddings)와
-[요청 ID 문서](https://developers.openai.com/api/reference/overview)의 응답 계약을 따릅니다.
-요청 ID는 불투명한 값이며 `req_` 접두사에 의존하지 않습니다. 현재 파일 계약은 1~200자의
-영문·숫자·`_`·`-`(첫 글자는 영문/숫자)만 허용하며 형식이 달라지면 증거를 생성하지 않습니다.
-원문·벡터·키는 저장하지 않고 답변 `response_id`를 임의 생성하지 않습니다.
-
-증거는 기존 `LLMOPS_BUDGET_TOKEN`과 v2 전용 도메인으로 서명해 `usage-{sequence}.json`에
-0600 권한·fsync·배타적 생성으로 저장합니다. 저장 실패는 정산 시도와 다음 전송을 막고,
-정산 실패에도 이미 저장한 파일은 남습니다. 유효한 요청 ID가 없으면 증거 없이 확인 사용량의 정산을
-시도하지만, 정산까지 유실되면 입력 예약을 유지합니다. 사용량 미확인을 0으로 기록하지 않습니다.
-닫힌 예약에서 기존 `correct_evaluation_usage`의 미리보기·증거 해시 확인 후 적용으로 복구하며
-[Ops 보정 계약](../../backend/ops-service/README.md#증거-기반-미확인-사용량-보정)을 따릅니다.
-이 파일은 실행기가 관측한 사용량의 서명 기록이며 제공자의 독립적인 청구 증명은 아닙니다.
-
-무료 검증은 실제 OpenAI SDK·기존 임베딩 Service와 HTTP 대역을 사용합니다. Ops의 실제 MySQL 장부
-테스트와 SDK 테스트는 각각 수행하며, 이 결과를 유료 API·전체 RAG/Prefect/Kubernetes 통합 완료로
-해석하지 않습니다. 기존 개발 DB migration이나 유료 평가를 자동 실행하지 않습니다.
-
-
-## 혼합 RAG 예산 세션
-
-`rag_budget.py`는 기존 AI HTTP 색인·검색·답변을 하나의 예약에 연결합니다. 새 프레임워크나
-모델 구현은 추가하지 않습니다. `make_rag_spec(cases)`는 1~12개 사례의 `case_id`, `chunks`,
-`question`, `limit`를 검증하고 전송 자료·문서/질문 배치·답변 작업·소스/잠금 파일 해시를 고정합니다.
-현재 모델은 `gpt-6-luna`, 임베딩은 `text-embedding-3-small`/1536차원이며 답변 입력은 최대
-32,768토큰, 출력은 최대 2,000토큰입니다. Ops가 작업 수와 각 작업 상한의 합계로 예약합니다.
-
-흐름은 `앱 시작 → Ops claim → 승인 자료의 PUT chunks → 문서 임베딩 승인·증거·정산 →
-POST search → 질문 임베딩 승인·증거·정산 → 실제 검색 결과의 POST answers → 입력 토큰 계산 →
-답변 승인·증거·정산 → 앱 종료 시 Ops close`입니다. 기존 Service·Agent·SDK·Qdrant를 사용합니다.
-
-- HTTP의 자료·질문·순서와 SDK의 모델·프롬프트·출력 스키마·상한을 모두 대조합니다.
-  검색 결과의 청크 ID·내용 해시·문서 ID·순서가 승인 자료와 같아야 하며 답변에는 실제 검색된
-  청크 순서만 전달합니다. 빈 검색 결과, 동시 요청, 누락·재전송·변조는 세션을 중단합니다.
-- 답변 전에 [OpenAI 입력 토큰 계산 API](https://developers.openai.com/api/docs/guides/token-counting)에
-  실제 요청의 메시지·스키마·추론 설정을 보내고, 계산값을 Ops 승인에 포함합니다. 이 요청은 추가
-  외부 요청이며 `inputTokenCountRequests`에 따로 기록합니다. 계산 실패·입력 초과·승인 거절이면
-  답변 생성 요청을 보내지 않습니다. SDK 자동 재시도는 사용하지 않습니다.
-  같은 입력 계산 요청을 두 번 전송할 수 없으며, 답변 출력 상한은 정수여야 합니다.
-- 완전히 캐시된 문서/질문 임베딩 작업만 생략할 수 있습니다. 동일한 문자열이어도 문서와 질문의
-  작업 종류를 구분하고 답변 작업은 생략하지 않습니다. 부분 캐시로 배치 해시가 바뀌면 중단합니다.
-- 확인한 사용량은 정산 HTTP 전에 기존 임베딩 v2·답변 v1 증거로 저장합니다. 정산 실패에도 증거가
-  남으며 원래 미정산 기록의 보정 절차를 사용할 수 있습니다. 응답 유실·사용량 미확정은 0이 아니며
-  다음 호출을 막습니다. 잘못된 답변 인용도 실제 관측한 사용량을 먼저 정산한 뒤 서비스가 거절합니다.
-  응답 모델과 상태도 승인 계약에 맞아야 합니다. 모델/상태 불일치와 상한 초과 사용량은
-  미확인으로 남기고, 유효한 사용량의 불완전 응답은 정산하되 다음 전송을 차단합니다.
-
-내부 `RagBudget(client, spec, receipt_directory=...)`를 `build_evaluation_app(..., rag_budget=guard)`에
-전달하거나 다음 CLI를 사용할 수 있습니다. **같은 명세 해시와 flow UUID로 이미 승인·예약된 내부
-Ops 실행**이 전제입니다. 이 명령은 실행 접수나 예산 승인·예약을 생성하지 않습니다.
-`LLMOPS_OPS_API_URL`, `LLMOPS_BUDGET_TOKEN`, `OPENAI_API_KEY`는 실행 환경에서 주입하고,
-자료 전송·모델 호출 승인을 받은 뒤 격리된 로컬 Qdrant와 새 출력 디렉터리를 지정합니다.
-
-```bash
-# backend/ai-service에서 실행. 아래 변수는 기존 승인/예약의 값이어야 합니다.
-uv run --project ../../llm-evaluation-pipelines --locked --group integration python -m integration.serve_flow \
-  --execute --output-dir "$RAG_CAPTURE_DIR" --qdrant-url http://127.0.0.1:16333 \
-  --max-api-calls "$RAG_MAX_MODEL_CALLS" --budget-spec "$RAG_SPEC_PATH" \
-  --request-id "$RAG_RUN_ID" --flow-id "$RAG_FLOW_ID" --spec-sha256 "$RAG_SPEC_SHA256"
-```
-
-예산 인자 4개는 함께 전달해야 하며 명세의 자료·모델·소스 해시가 현재 실행기와 다르면 시작하지
-않습니다. HTTP 도구의 명세는 공용 실행 코드 외에도 실제 불러온 AI 앱·라우터와
-`integration/serve_flow.py`의 해시를 별도로 고정합니다. `make_http_rag_spec`으로 만든 전체
-명세를 승인하며, 일반 평가 워커용 명세나 HTTP 지문이 없는 guard는 이 도구에서 거절합니다. `--max-api-calls`는 명세 작업 수와 같아야 합니다. 서버는 loopback에서만 열리고
-세션 종료 시 서버를 정상 종료해야 `close`를 시도합니다. claim/close 실패는 오류로 드러나며
-프로세스 강제 종료·close 유실 시 기존 Ops 종료 정리/보정 절차가 필요합니다. 출력 경로는
-artifact 조회를 사용하려면 해당 실행의 `/results/{run UUID}/capture`에 연결해야 합니다.
-runner 이미지에 모듈을 포함하지만 기본 `llm-evaluation-pipelines/orchestration/flows.py`가 자동으로 이 세션을 시작하지는 않습니다.
-
-무료 `test_rag_budget.py`는 실제 AI 앱·Service·Agent·SDK·메모리 Qdrant와 로컬 예산 HTTP 대역,
-모델 HTTP 대역으로 정상·캐시·계산/승인/정산 실패·취소 상태의 승인 거절·응답 유실·미확정 사용량·
-인용 오류·명세/CLI 변조를 검증합니다. 실제 Ops HTTP+MySQL 연결은 아래 별도 통합 검사를 따릅니다.
-Core 수집기를 포함한 실행 연결은 후속입니다.
-이 무료 테스트는 사람 검토·품질 합격 또는 유료 품질 측정 완료를 뜻하지 않습니다.
-
-## 실제 Ops HTTP·MySQL 혼합 예산 검증
-
-`infrastructure/llmops/rag_budget_http_checks.py`는 별도의 Python 3.12 AI 프로세스와 실제
-Django WSGI HTTP·serializer·예산 transaction·MySQL 8.4를 연결합니다. 테스트 데이터로
-내부 예약을 만들며 공개 RAG 접수 API를 열거나 운영 장부에 실행을 추가하지 않습니다.
-
-흐름: `AI HTTP → 기존 Service/Agent/SDK → 실제 BudgetClient HTTP → Django → MySQL`.
-모델 요청은 `rag_budget_http_worker.py`의 전송 대역이 모두 처리하고 Qdrant는 메모리 모드입니다.
-대역에 없는 모델 URL은 거절하며 production 예산 함수와 DB 동작은 대체하지 않습니다.
-
-검증 범위는 다음과 같습니다.
-
-- 같은 자료·질문 2회 실행: 문서·질문 캐시로 6개 예약 중 작업 0·1·2·5만 승인하고,
-  종료 후 실제 사용량인 호출 4회·입력 203·출력 40으로 장부가 일치해야 합니다.
-- 기존 취소 Service로 취소를 기록한 뒤 신규 승인은 거절합니다. 이미 전송된 답변의 확인된
-  사용량 정산은 허용하며 취소 상태를 완료 상태로 덮어쓰지 않습니다.
-- 승인 응답 유실, 정산 도착 전 실패, 정산 커밋 후 응답 유실을 구분합니다. 미확인 호출은
-  상한을 유지하고 이미 커밋한 사용량은 유지합니다. 어느 경우에도 추가 모델 전송을 재시도하지 않습니다.
-- 질문 임베딩의 정산 실패·사용량 누락은 이미 정산한 문서 사용량을 보존하면서 질문 입력 상한을
-  유지해야 합니다. 사용량을 확인하지 못한 질문이나 모델 전송 전 승인 응답 유실은 증거를 만들지 않습니다.
-- 실제 HTTP로 동시 claim·동일 작업 승인을 요청해 소유자와 호출 행이 한 번만 확정되는지 확인합니다.
-  잘못된 토큰·배치 해시도 거절하며 종료 실패 후 같은 소유자의 재종료는 중복 차감하지 않습니다.
-- 임베딩 v2·답변 v1 증거를 실제 artifact HTTP로 조회해 미리보기·해시 대조·일회 보정을 수행합니다.
-  확인된 차액만 반환하고 원래 미정산 호출 행은 보존합니다. 같은 요청의 재적용은 파일 없이도 재현합니다.
-  문서·질문 임베딩을 각각 검증하며 모든 호출의 작업 ID·상한과 정상 응답 증거의 입력·출력을 DB와 대조합니다.
-
-두 가상환경을 각 서비스의 잠금 파일로 설치한 뒤, **격리된 MySQL 8.4** 접속값을 지정하고 실행합니다.
-Django가 해당 서버에 `test_<DB_NAME>` DB를 생성·삭제하므로 개발·운영 DB 서버를 사용하지 않습니다.
-
-```bash
-# 저장소 루트. 실행기는 uv sync --project llm-evaluation-pipelines --locked --extra dev, Ops는 해당 디렉터리에서 uv sync --locked로 설치
-RAG_BUDGET_AI_PYTHON="$PWD/llm-evaluation-pipelines/.venv/bin/python" \
-PYTHONPATH="$PWD/infrastructure/llmops" \
-backend/ops-service/.venv/bin/python backend/ops-service/manage.py test rag_budget_http_checks --noinput
-```
-
-`RAG_BUDGET_AI_PYTHON` 누락·실제 MySQL 8.4 부재·`test_` 접두사가 아닌 DB는 실패이며 테스트를 건너뛰지 않습니다.
-AI 하위 프로세스는 테스트용 키·Ops 주소를 사용하고 실행 경로·토크나이저 캐시 외의 상위 환경을 상속하지 않습니다.
-`ops-ci.yml`의 필수 `checks` 작업이 두 환경을 설치하고 전체 Ops 테스트 뒤 이 검사를 수행합니다.
-추가 실행 환경과 통합 검사 시간을 고려해 해당 작업의 제한은 25분입니다.
-Core·Prefect·외부 Qdrant·Kubernetes 및 관리자 UI 취소 경로는 이 검사의 범위가 아닙니다.
+색인·검색·답변을 한 번에 예약하던 내부 RAG 예산 도구는 제거했습니다.
+현재 공고 답변 평가는 고정된 공고 근거를 사용합니다.
+검색 품질은 [검색 평가 도구](../support-program-search/README.md)로 별도 검증합니다.
 
 ## 공식 HTML 전체 경로 재실행
 

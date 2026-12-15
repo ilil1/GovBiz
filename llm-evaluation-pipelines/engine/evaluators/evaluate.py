@@ -13,26 +13,24 @@ import re
 import sys
 from time import perf_counter
 
+from govbiz_evaluation_contracts.resources import evidence_root
 
-MAX_INPUT_TOKENS = 32768
-
-from govbiz_evaluation_contracts.resources import evidence_root, source_path
-
-
-from govbiz_ai_runtime.config import (  # noqa: E402
+from govbiz_ai_runtime.config import (
     DEFAULT_LLM_MODEL_TIMEOUT_SECONDS,
     DEFAULT_LLM_RUN_TIMEOUT_SECONDS,
     DEFAULT_OPENAI_MODEL,
 )
-from govbiz_ai_runtime.support_program_evidence.models import (  # noqa: E402
+from govbiz_ai_runtime.support_program_evidence.models import (
     SupportProgramEvidenceAnswerRequest,
     SupportProgramEvidenceAnswerResponse,
     SupportProgramEvidenceAnswerSelection,
     SupportProgramEvidenceAnswerChunk,
 )
-from govbiz_ai_runtime.support_program_evidence.prompt import (  # noqa: E402
+from govbiz_ai_runtime.support_program_evidence.prompt import (
     SUPPORT_PROGRAM_EVIDENCE_ANSWER_INSTRUCTIONS,
 )
+
+MAX_INPUT_TOKENS = 32768
 
 
 def digest(value: bytes) -> str:
@@ -221,7 +219,7 @@ def report(fixture: dict, prepared: list, fixture_hash: str, capture: dict | Non
         result["statusAccuracy"] = matches / len(prepared)
         result["referenceCitationRecall"] = sum(citation_recalls) / len(citation_recalls) if citation_recalls else None
     if "faithfulnessJudge" in capture:
-        from support_program_evidence.integrations.faithfulness import judge_fingerprint, judge_settings
+        from support_program_evidence.evaluators.faithfulness import judge_fingerprint, judge_settings
         settings = capture["faithfulnessJudge"]
         require(not manual and not historical and complete and type(capture.get("faithfulnessCompleted")) is bool
                 and settings == judge_settings(capture["model"])
@@ -243,7 +241,7 @@ def report(fixture: dict, prepared: list, fixture_hash: str, capture: dict | Non
             result["faithfulnessJudgeSha256"] = capture["faithfulnessJudgeSha256"]
             result["faithfulnessMeasuredCount"] = len(scores)
     if "answerRelevancyJudge" in capture:
-        from support_program_evidence.integrations.answer_relevancy import judge_fingerprint, judge_settings
+        from support_program_evidence.evaluators.answer_relevancy import judge_fingerprint, judge_settings
         settings = capture["answerRelevancyJudge"]
         require(not manual and not historical and complete and type(capture.get("answerRelevancyCompleted")) is bool
                 and settings == judge_settings(capture["model"])

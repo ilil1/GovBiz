@@ -5,8 +5,6 @@ uv run --project llm-evaluation-pipelines --locked --no-editable govbiz-orchestr
 
 import logging
 import os
-from pathlib import Path
-from threading import Event, Thread
 from urllib.parse import urlsplit
 
 from govbiz_evaluation_contracts.execution_webhook import PATH, notification_token
@@ -17,7 +15,6 @@ from prefect.blocks.webhook import Webhook
 from prefect.events.actions import CallWebhook
 from prefect.events.schemas.automations import AutomationCore, EventTrigger
 from prefect.types.entrypoint import EntrypointType
-from support_program_evidence.integrations.journal import replay_periodically
 
 AUTOMATION_NAME = "govbiz-evaluation-status"
 MANUAL = "answer-evaluation"
@@ -107,24 +104,15 @@ def main():
             logging.getLogger(__name__).error(
                 "상태 알림 등록 실패(%s). ops-sync가 누락 상태를 복구합니다.", type(error).__name__
             )
-    stop = Event()
-    root = Path(os.environ.get("LLMOPS_RESULTS_DIR", Path.cwd() / "work/llmops-ops")).resolve()
-    worker = Thread(target=replay_periodically, args=(stop, root), daemon=True)
-    worker.start()
-    try:
-        serve_deployments(
-            evaluate_saved_capture.to_deployment(
-                name=MANUAL, entrypoint_type=EntrypointType.MODULE_PATH
-            ),
-            evaluate_scheduled_answer.to_deployment(
-                name=SCHEDULED,
-                entrypoint_type=EntrypointType.MODULE_PATH,
-            ),
-            limit=1,
-        )
-    finally:
-        stop.set()
-        worker.join(timeout=5)
+    serve_deployments(
+        evaluate_saved_capture.to_deployment(
+            name=MANUAL, entrypoint_type=EntrypointType.MODULE_PATH
+        ),
+        evaluate_scheduled_answer.to_deployment(
+            name=SCHEDULED, entrypoint_type=EntrypointType.MODULE_PATH
+        ),
+        limit=1,
+    )
 
 
 if __name__ == "__main__":

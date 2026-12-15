@@ -574,10 +574,11 @@ OpenAI `/v1/responses/input_tokens`로 실제 요청의 모델·메시지·지�
 일치해야 하므로 구형 요청을 새 계획으로 자동 실행하지 않습니다. 배포 시 migration 후 Ops와 실행기를
 같은 소스로 갱신해야 합니다. 서명 사용량 기록 v1의 실행·명세 해시·호출 번호는 그대로 해당 장부를 식별합니다.
 
-### 임베딩 배치별 예산: 내부 실행 계약
+### 과거 임베딩 예산과 사용량 보정
 
-`source-chunks-retrieval-answer`의 내부 작업 명세에 문서 임베딩·질문 임베딩·답변을 구분했습니다.
-내부 예산 계약 자체는 품질 판정을 수행하지 않으며 일반 서비스의 임베딩 호출에 자동 적용되지 않습니다.
+현재 평가 실행기는 답변 생성과 AI 판정에만 예산을 요청합니다.
+Ops에서는 과거 `source-chunks-retrieval-answer` 실행의 문서 임베딩·질문 임베딩·답변 장부를
+조회하고 사용량을 보정할 수 있습니다. 아래 규칙은 당시의 작업 명세와 정산 기록을 해석하는 기준입니다.
 
 - 실행 계획의 최대 가능량은 작업별 입력·출력 상한의 합계입니다. 호출별 예약은 입력 계수값을 검증한
   후 해당 작업의 입력·출력 상한을 확보합니다. 임베딩 출력 상한은 0이고 누적 입력 한도 설정이 필수입니다.
@@ -595,15 +596,8 @@ OpenAI `/v1/responses/input_tokens`로 실제 요청의 모델·메시지·지�
   제공자의 요청 ID를 대조해 입력 차액만 보정합니다. timeout·사용량/요청 ID 누락 등 증거가 없는
   미확인 호출은 입력 예약을 유지합니다. [보정 계약](#증거-기반-미확인-사용량-보정)을 따릅니다.
 
-실제 SDK 전송 검증은 [평가 실행기 임베딩 가드](../../evaluation/answer-history/README.md#임베딩-배치-예산-연결-내부-실행기)를 따릅니다.
-기존 AI 색인·검색·답변을 같은 예약으로 실행하는
-[혼합 RAG 예산 세션](../../evaluation/answer-history/README.md#혼합-rag-예산-세션)도 추가했습니다.
-이미 예약된 내부 명세를 받으며 claim/close, 실제 검색 근거 대조, 답변 입력 계산·승인·정산을 수행합니다.
-기존 실행기 단위 테스트의 예산 HTTP는 대역입니다. 별도의
-[실제 Ops HTTP·MySQL 통합 검사](../../evaluation/answer-history/README.md#실제-ops-httpmysql-혼합-예산-검증)는
-격리 MySQL 8.4와 별도 AI 프로세스로 정상·캐시·취소·동시 승인·정산 전후 응답 유실·증거 보정을
-검증하며 필수 Ops CI에 연결했습니다. 이 검사에서도 모델은 무료 전송 대역입니다.
-Core 원문 재수집·재청킹, runner→Kubernetes Ops 왕복 검증, 금액·월별 한도는 별도 범위입니다.
+[과거 임베딩 사용량 기록](../../evaluation/answer-history/README.md#과거-임베딩-사용량-기록)의
+조회 및 보정은 Ops 테스트에서 검증합니다.
 
 ## 예산 조회와 한도 변경 감사
 
@@ -1392,7 +1386,17 @@ $opsTestContainer = docker compose ps --quiet ops-service
 $opsTestImage = docker inspect --format '{{.Image}}' $opsTestContainer
 $opsTestCommand = docker image inspect --format '{{json .Config.Cmd}}' $opsTestImage
 $budgetClient = (Resolve-Path ../../llm-evaluation-pipelines/engine/integrations/budget_client.py).Path
-docker compose run --rm --no-deps -T --volume "${budgetClient}:/test-inputs/budget_client.py:ro" --env "OPS_TEST_GUNICORN_COMMAND=$opsTestCommand" --env OPS_TEST_BUDGET_CLIENT_PATH=/test-inputs/budget_client.py ops-service python manage.py test --noinput
+$artifactClient = (Resolve-Path ../../llm-evaluation-pipelines/engine/integrations/artifact_client.py).Path
+$memoryResults = (Resolve-Path ../../llm-evaluation-pipelines/orchestration/memory_results.py).Path
+docker compose run --rm --no-deps -T `
+  --volume "${budgetClient}:/test-inputs/budget_client.py:ro" `
+  --volume "${artifactClient}:/test-inputs/artifact_client.py:ro" `
+  --volume "${memoryResults}:/test-inputs/memory_results.py:ro" `
+  --env "OPS_TEST_GUNICORN_COMMAND=$opsTestCommand" `
+  --env OPS_TEST_BUDGET_CLIENT_PATH=/test-inputs/budget_client.py `
+  --env OPS_TEST_ARTIFACT_CLIENT_PATH=/test-inputs/artifact_client.py `
+  --env OPS_TEST_MEMORY_RESULTS_PATH=/test-inputs/memory_results.py `
+  ops-service python manage.py test --noinput
 ```
 
 WSGI 동시성 테스트는 로컬에서 Dockerfile의 기본 CMD를 사용합니다. Dockerfile이 없는
@@ -1400,11 +1404,9 @@ WSGI 동시성 테스트는 로컬에서 Dockerfile의 기본 CMD를 사용합�
 Compose의 `runserver` 재정의와 무관하게 배포 기본 Gunicorn 설정을 검증하며, 입력이 없거나
 잘못되면 생략하지 않고 실패합니다. 이 변수 역시 테스트 전용이며 CI 검증 도구가 자동 전달합니다.
 
-사용량 증거의 실행기→Ops 계약 테스트는 저장소의
-`llm-evaluation-pipelines/engine/integrations/budget_client.py`를 직접 읽습니다.
-격리된 컨테이너에서는 위 명령처럼 실제 소스 파일만 테스트 컨테이너에 읽기 전용으로 연결하고,
-테스트 전용 `OPS_TEST_BUDGET_CLIENT_PATH`에 그 절대 경로를 지정합니다. 소스가 없거나 경로가
-잘못되면 테스트를 생략하지 않고 실패합니다. 이 변수는 운영 설정이 아닙니다.
+사용량 영수증 발급과 결과 저장을 검증할 때는 실행기의 `budget_client.py`, `artifact_client.py`,
+`memory_results.py`를 직접 사용합니다. 위 명령은 세 파일을 일회용 테스트 컨테이너에만 읽기 전용으로
+연결합니다. 소스가 없거나 경로가 잘못되면 테스트가 실패합니다.
 DB가 필요 없는 서명·파일 검증은 `apps.evaluations.test_usage_correction.UsageReceiptTests`,
 격리된 MySQL 8.4의 보정·경합 검증은 `apps.evaluations.test_usage_correction`으로 선택합니다.
 
@@ -1584,4 +1586,4 @@ HTTP 보정을 사용하려면 artifact 서버와 Ops 소비자를 함께 갱신
 
 기존 결과 디렉터리를 읽기 전용으로 제공하고 `python manage.py migrate_evaluation_artifacts --source-dir /기존/결과/경로`로 먼저 미리보기와 충돌 여부를 확인합니다. `--apply`는 신규 접수가 중지되고 진행 중인 평가와 대기 정기 접수가 없을 때 원본을 유지한 채 DB에 복사합니다. 연결되지 않은 결과와 사용량 영수증도 보존하며 동일 원본 재실행은 안전합니다. 원본 HTML은 manifest와 해시가 맞는 경우에만 검증 기록을 저장합니다. 이 명령은 원본을 삭제하지 않습니다. 이관 결과를 검증하기 전에는 기존 파일을 제거하지 마세요.
 
-이관 결과의 `migration_proof_complete`가 `true`인 경우에만 알려진 기존 비 HTML 파일 전체가 DB와 일치했다는 증명을 기록합니다. 알 수 없는 루트 파일, 미확인 journal, 필수 파일 누락이나 검증되지 않은 완료 HTML이 있으면 증명은 완료되지 않습니다. 완료 증명이 기록된 후에는 원본 파일이 정리됐을 수 있으므로 이관 재적용을 차단하고 기존 증명을 보존합니다. 상태는 미리보기로 확인합니다. 빈 결과 볼륨의 백업·복원은 이 증명과 실행별 journal 동기화 완료, 완료 이력의 DB 연결이 모두 확인된 경우에만 허용합니다.
+이관 결과의 `migration_proof_complete`가 `true`인 경우에만 알려진 기존 비 HTML 파일 전체가 DB와 일치했다는 증명을 기록합니다. 알 수 없는 루트 파일, 미확인 journal, 필수 파일 누락이나 검증되지 않은 완료 HTML이 있으면 증명은 완료되지 않습니다. 완료 증명이 기록된 후에는 원본 파일이 정리됐을 수 있으므로 이관 재적용을 차단하고 기존 증명을 보존합니다. 상태는 미리보기로 확인합니다. 빈 결과 볼륨의 백업·복원은 이 증명과 실행별 결과 저장 검증 완료(`journal_synced`), 완료 이력의 DB 연결이 모두 확인된 경우에만 허용합니다.

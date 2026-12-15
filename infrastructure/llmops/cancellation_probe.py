@@ -117,29 +117,6 @@ def model_response(model, request=None):
     }
 
 
-def embedding_response(data):
-    # 벡터는 테스트 계약용이며 검색 품질을 나타내지 않는다.
-    if (
-        data.get("model") != "text-embedding-3-small"
-        or data.get("dimensions") != 1536
-        or data.get("encoding_format") != "float"
-        or not isinstance(data.get("input"), list)
-        or not data["input"]
-        or any(not isinstance(item, str) for item in data["input"])
-    ):
-        raise ValueError("Unexpected embedding test request")
-    count = len(data["input"])
-    return {
-        "object": "list",
-        "model": data["model"],
-        "data": [
-            {"object": "embedding", "index": index, "embedding": [1.0] + [0.0] * 1535}
-            for index in range(count)
-        ],
-        "usage": {"prompt_tokens": count, "total_tokens": count},
-    }
-
-
 class Probe:
     def __init__(self):
         self.lock = Lock()
@@ -224,8 +201,6 @@ def handler(probe):
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
-                if self.path.startswith("/embedding/"):
-                    self.send_header("x-request-id", "req_offline_" + uuid4().hex)
                 self.end_headers()
                 self.wfile.write(raw)
             except (BrokenPipeError, ConnectionResetError):
@@ -261,14 +236,6 @@ def handler(probe):
                 return 200, {"accepted": True}
             if len(parts) == 3 and parts[0] == "barrier":
                 probe.gate(parts[1], parts[2])
-                with probe.lock:
-                    fail_publish = (
-                        parts[2] == "before_rag_publish"
-                        and probe.runs[parts[1]]["config"].get("fault") == "publish_error"
-                    )
-                if fail_publish:
-                    probe.event(parts[1], "publish_rejected", status=503)
-                    return 503, {"code": "TEST_PUBLISH_FAILURE"}
                 return 200, {"accepted": True}
             if len(parts) == 2 and parts[0] == "model":
                 run_id = str(UUID(parts[1]))
@@ -276,13 +243,6 @@ def handler(probe):
                 with probe.lock:
                     lost = probe.runs[run_id]["config"].get("fault") == "model_lost"
                 return (None, b"") if lost else (200, model_response(data["model"], data))
-            if len(parts) == 2 and parts[0] == "embedding":
-                run_id = str(UUID(parts[1]))
-                response = embedding_response(data)
-                probe.gate(run_id, "embedding_sent")
-                with probe.lock:
-                    lost = probe.runs[run_id]["config"].get("fault") == "embedding_lost"
-                return (None, b"") if lost else (200, response)
             if len(parts) == 6 and parts[:3] == ["internal", "llmops", "evaluations"]:
                 run_id, _, action = parts[3:]
                 if parts[4] != "budget" or action not in {"claim", "authorize", "settle", "close"}:

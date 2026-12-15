@@ -1,6 +1,7 @@
 """평가 계산의 독립 실행과 공고 답변 평가 Deployment 등록 계약을 검증한다."""
 
 from importlib.metadata import distributions
+from importlib.util import find_spec
 from pathlib import Path
 import subprocess
 import sys
@@ -183,3 +184,12 @@ def test_installed_evaluation_package_uses_the_current_name(tmp_path):
         cwd=tmp_path, capture_output=True, text=True, timeout=60, check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_engine_installs_judges_and_only_the_current_ops_clients():
+    for judge in ("faithfulness", "answer_relevancy"):
+        assert find_spec(f"support_program_evidence.evaluators.{judge}") is not None
+    for client in ("artifact_client", "budget_client"):
+        assert find_spec(f"support_program_evidence.integrations.{client}") is not None
+    for module in ("faithfulness", "answer_relevancy", "rag_budget", "embedding_budget", "journal"):
+        assert find_spec(f"support_program_evidence.integrations.{module}") is None

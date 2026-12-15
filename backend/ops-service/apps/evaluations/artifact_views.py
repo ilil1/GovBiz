@@ -235,8 +235,8 @@ def put_artifact(request, run_id, name):
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
-def finish_journal(request, run_id):
-    """Finalize only after every journal artifact matches its durable DB bytes."""
+def finish_results(request, run_id):
+    """Finalize only after all submitted results match the records in the database."""
     try:
         identity = _identity(request)
         length = int(request.headers.get("Content-Length", "-1"))

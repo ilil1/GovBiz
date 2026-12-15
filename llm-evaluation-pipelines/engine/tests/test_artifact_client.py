@@ -1,6 +1,6 @@
 import hashlib
 import json
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import uuid4
 
 import pytest
 
@@ -31,26 +31,7 @@ def test_fresh_worker_uses_conditional_writes_without_reading_back(client, monke
     assert calls[1]["If-Match"] == first and final != first
 
 
-def test_journal_uses_previous_worker_and_optimistic_hash_and_retry_is_idempotent(client, monkeypatch):
-    client = ArtifactClient(client.run_id, client.flow_id, client.spec_hash, replay_journal=True)
-    assert client.worker_id == str(uuid5(NAMESPACE_URL, f"govbiz-artifact:{client.run_id}:{client.flow_id}"))
-    calls = []
-    old = b'{"completed":false}'
-    new = b'{"completed":true}'
-    monkeypatch.setattr(client, "get", lambda *args, **kwargs: old)
-    def request(method, suffix, data=None, headers=None, **kwargs):
-        calls.append((method, suffix, data, headers))
-        return json.dumps({"accepted": True, "sha256": hashlib.sha256(data).hexdigest(), "version": 2}).encode()
-    monkeypatch.setattr(client, "_request", request)
-    client.put("capture/capture.json", new)
-    client.put("capture/capture.json", new)
-    assert len(calls) == 1
-    assert calls[0][3]["If-Match"] == hashlib.sha256(old).hexdigest()
-    assert calls[0][3]["X-Artifact-Sha256"] == hashlib.sha256(new).hexdigest()
-
-
 def test_new_artifact_requires_create_condition_and_valid_ack(client, monkeypatch):
-    monkeypatch.setattr(client, "get", lambda *args, **kwargs: None)
     def request(method, suffix, data=None, headers=None, **kwargs):
         assert headers["If-None-Match"] == "*"
         return b'{"accepted":true,"sha256":"wrong","version":1}'
@@ -60,11 +41,25 @@ def test_new_artifact_requires_create_condition_and_valid_ack(client, monkeypatc
     assert "request.json" not in client.digests
 
 
+@pytest.mark.parametrize("reply", [b'{"accepted":false}', b'{}', b'invalid'])
+def test_finish_requires_ops_confirmation_of_the_result_inventory(client, monkeypatch, reply):
+    inventory = {"request.json": hashlib.sha256(b"{}").hexdigest()}
+
+    def request(method, suffix, data, headers):
+        assert (method, suffix) == ("POST", "artifact-writer/finish")
+        assert headers == {"Content-Type": "application/json"}
+        assert json.loads(data) == inventory
+        return reply
+
+    monkeypatch.setattr(client, "_request", request)
+    with pytest.raises(ArtifactUnavailable, match="Result acknowledgement is invalid"):
+        client.finish_results(inventory)
+
+
 @pytest.mark.parametrize("name", ["../secret", "/absolute", "capture/../request.json", "a\\b", "a//b"])
 def test_invalid_artifact_names_are_rejected(client, name):
     with pytest.raises(ArtifactUnavailable):
         client.put(name, b"{}")
-
 
 
 def test_put_comparison_sends_json_and_checks_digest(client, monkeypatch):

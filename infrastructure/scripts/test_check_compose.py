@@ -61,16 +61,20 @@ class ComposeRunnerContractTest(unittest.TestCase):
             check_compose.main()
 
         test_call = next(call for call in calls if "manage.py" in call and "test" in call)
-        source = (
-            check_compose.ROOT / "llm-evaluation-pipelines/engine/integrations/budget_client.py"
-        )
         self.assertIn("run", test_call)
         self.assertIn("--rm", test_call)
         self.assertIn("--no-deps", test_call)
-        self.assertIn(f"{source}:/test-inputs/budget_client.py:ro", test_call)
-        self.assertIn("OPS_TEST_BUDGET_CLIENT_PATH=/test-inputs/budget_client.py", test_call)
+        self.assertEqual(test_call.count("--volume"), 3)
+        for variable, relative in (
+            ("OPS_TEST_BUDGET_CLIENT_PATH", "engine/integrations/budget_client.py"),
+            ("OPS_TEST_ARTIFACT_CLIENT_PATH", "engine/integrations/artifact_client.py"),
+            ("OPS_TEST_MEMORY_RESULTS_PATH", "orchestration/memory_results.py"),
+        ):
+            source = check_compose.ROOT / "llm-evaluation-pipelines" / relative
+            self.assertTrue(source.is_file())
+            self.assertIn(f"{source}:/test-inputs/{source.name}:ro", test_call)
+            self.assertIn(f"{variable}=/test-inputs/{source.name}", test_call)
         self.assertIn('OPS_TEST_GUNICORN_COMMAND=["gunicorn"]', test_call)
-        self.assertTrue(source.is_file())
         self.assertTrue(all("--volume" not in call for call in calls if call is not test_call))
 
 

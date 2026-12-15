@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from support_program_evidence.integrations.answer_relevancy import (
+from support_program_evidence.evaluators.answer_relevancy import (
     evaluate_answer_relevancy, judge_fingerprint, judge_settings,
 )
 from test_faithfulness import FakeBudget, FakeClient, input_case

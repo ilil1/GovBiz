@@ -145,70 +145,6 @@ def verify_cleanup(record, before, after, *, unknown_calls, events_before, event
     ] == after["allocated"]
 
 
-def verify_rag_budget(before, after, *, calls, output, sent, events, unknown_calls=0):
-    """혼합 실행의 작업별 상한으로 계산한다. 임베딩 미확정을 답변 상한이나 0으로 바꾸지 않는다."""
-    plan, rows = after["operation_plan"], after["calls"]
-    assert after["closed"] and not after["corrections"]
-    assert len(plan) in (6, 8, 9) and len(rows) == calls
-    assert [item["kind"] for item in plan if item["kind"] != "document_embedding"] == ["query_embedding", "answer"] * 3
-    assert sum(item["kind"] == "document_embedding" for item in plan) == len(plan) - 6
-    assert [row["sequence"] for row in rows] == list(range(calls))
-    assert [row["sequence"] for row in rows if row["input_tokens"] is None] == list(
-        range(calls - unknown_calls, calls)
-    )
-    retained_input = retained_output = 0
-    for row in rows:
-        operation = plan[row["sequence"]]
-        assert row["operation_id"] == operation["id"]
-        assert row["counted_input_tokens"] == (
-            100 if operation["kind"] == "answer" else operation["max_input_tokens"]
-        )
-        assert (row["input_tokens"] is None) == (row["output_tokens"] is None)
-        for dimension in ("input", "output"):
-            amount, limit = row[f"{dimension}_tokens"], operation[f"max_{dimension}_tokens"]
-            assert amount is None or (type(amount) is int and 0 <= amount <= limit)
-        retained_input += (
-            row["input_tokens"]
-            if row["input_tokens"] is not None
-            else operation["max_input_tokens"]
-        )
-        retained_output += (
-            row["output_tokens"]
-            if row["output_tokens"] is not None
-            else operation["max_output_tokens"]
-        )
-    assert retained_output == output
-    assert after["allocated"] == [before["allocated"][0] + calls, before["allocated"][1] + output]
-    assert after["allocated_input"] == before["allocated_input"] + retained_input
-    assert after["reserved_input_tokens"] == sum(item["max_input_tokens"] for item in plan)
-    assert after["reserved_output_tokens"] == sum(item["max_output_tokens"] for item in plan)
-    assert not any(event["stage"] == "barrier_timeout" for event in events)
-    assert sum(event["stage"] in {"model_sent", "embedding_sent"} for event in events) == sent
-    assert sum(event["stage"] == "embedding_sent" for event in events) == sum(
-        plan[row["sequence"]]["kind"] != "answer" for row in rows
-    )
-    assert sum(event["stage"] == "model_sent" for event in events) == sum(
-        plan[row["sequence"]]["kind"] == "answer" for row in rows
-    )
-    assert (
-        sum(event["stage"] == "authorize" and event.get("status") == 200 for event in events)
-        == calls
-    )
-    assert sum(
-        event["stage"] == "settle" and event.get("status") == 200 for event in events
-    ) == sum(row["input_tokens"] is not None for row in rows)
-    return {
-        "retained_delta": [calls, output],
-        "retained_input_delta": retained_input,
-        "model_sends": sent,
-        "embedding_sends": sum(event["stage"] == "embedding_sent" for event in events),
-        "answer_sends": sum(event["stage"] == "model_sent" for event in events),
-        "unknown_calls": sum(row["input_tokens"] is None for row in rows),
-        "evidence_kind": "integration-stub-not-quality-evidence",
-        "paid_model_calls": 0,
-    }
-
-
 def verify_correction(record, before, after, *, events_before, events_after):
     assert record["applied"] is True and record["source"] == "WORKER_RESPONSE"
     assert before["closed"] and after["closed"]
@@ -223,70 +159,6 @@ def verify_correction(record, before, after, *, events_before, events_after):
     assert record["after"]["unknown_calls"] == 0
     assert record["after"]["global_output_tokens"] == after["allocated"][1]
     assert record["before"]["global_output_tokens"] == before["allocated"][1]
-
-
-def verify_rag_recovery(source, recovered, before, after, files, *, events):
-    """무료 복구의 입력 보존·예산 불변·전송 없음·출처를 함께 확인한다."""
-    assert source["status"] == "FAILED" and source["model_api_calls"] in (6, 8, 9)
-    assert recovered["status"] == "COMPLETED" and recovered["execution_mode"] == "recovery"
-    assert recovered["source_run_id"] == source["id"]
-    assert recovered["prefect_flow_run_id"] != source["prefect_flow_run_id"]
-    assert recovered["model_api_calls"] == 0
-    assert after["execution_mode"] == "recovery" and after["source_run_id"] == source["id"]
-    assert after["reservation_exists"] is False
-    assert before["allocated"] == after["allocated"]
-    assert before["allocated_input"] == after["allocated_input"]
-    assert files["source_before"] == files["source_after"], "Original evidence changed"
-    config = recovered["execution_spec"]["recovery_config"]
-    assert recovered["execution_spec"]["model_operations"] == []
-    assert recovered["execution_spec"]["generation"] is None
-    assert (
-        files["recovered"]["capture/capture.json"]
-        == files["source_before"]["capture/capture.json"]
-        == config["capture_sha256"]
-    )
-    assert files["source_before"]["request.json"] == config["source_request_sha256"]
-    assert files["recovered"]["recovery-fixture.json"] == config["fixture_sha256"]
-    assert files["recovered"]["reference-capture.json"] == config["reference_capture_sha256"]
-    report = recovered["comparison"]["current"]
-    assert report["captureSha256"] == config["capture_sha256"]
-    assert report["execution"] == config["recorded_execution"]
-    assert report["measurementKind"] == "recorded-capture-replay" and report["completed"]
-    assert report["liveExecutionPerformed"] is False and report["baselineEligible"] is False
-    assert not any(
-        event["stage"]
-        in {
-            "claim",
-            "authorize",
-            "settle",
-            "close",
-            "embedding_sent",
-            "model_sent",
-            "barrier_timeout",
-        }
-        for event in events
-    )
-    assert sum(event["stage"] == "before_rag_publish" for event in events) == 1
-    return {
-        "model_sends": 0,
-        "paid_model_calls": 0,
-        "retained_delta": [0, 0],
-        "retained_input_delta": 0,
-        "reservation_created": False,
-        "original_evidence_preserved": True,
-        "evidence_kind": "integration-stub-not-quality-evidence",
-    }
-
-
-def verify_recovery_history(attempts, recovered):
-    assert attempts == [
-        {
-            "id": recovered["id"],
-            "status": "COMPLETED",
-            "status_label": recovered["status_label"],
-            "recovery_kind": "recovery",
-        }
-    ]
 
 
 class Smoke:
@@ -477,8 +349,8 @@ class Smoke:
     def resume(self):
         self.runner("signal-parent", "CONT")
 
-    def start(self, name, *, dataset=None, **config):
-        dataset = self.dataset if dataset is None else dataset
+    def start(self, name, **config):
+        dataset = self.dataset
         self.active = {
             "scenario": name,
             "request_id": str(uuid4()),
@@ -826,7 +698,6 @@ def isolated_environment():
         LANGFUSE_PUBLIC_KEY="pk-lf-" + secrets.token_hex(16),
         LANGFUSE_SECRET_KEY="sk-lf-" + secrets.token_hex(32),
         LLMOPS_LIVE_ENABLED="true",
-        LLMOPS_RAG_LIVE_ENABLED="true",
         LLMOPS_LIVE_MODEL="gpt-6-luna",
         LLMOPS_BUDGET_TOKEN=TOKEN,
         OPENAI_API_KEY="offline-model-double-key",

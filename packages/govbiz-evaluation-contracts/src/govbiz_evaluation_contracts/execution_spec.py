@@ -66,7 +66,6 @@ PIPELINE_FILES = (
     PIPELINES + "evaluation/memory_results.py",
     EVIDENCE + "budget_client.py",
     EVIDENCE + "artifact_client.py",
-    EVIDENCE + "journal.py",
     EVIDENCE + "faithfulness.py",
     EVIDENCE + "answer_relevancy.py",
     OPS + "catalog.py",

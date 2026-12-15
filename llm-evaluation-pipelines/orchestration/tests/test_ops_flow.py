@@ -3,7 +3,6 @@ import json
 import inspect
 from hashlib import sha256
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -60,7 +59,6 @@ def reviewed_source(tmp_path):
 @pytest.mark.parametrize("source_mode", ["replay", "live", "recovery"])
 def test_reviewed_baseline_is_snapshotted_for_free_replay(monkeypatch, tmp_path, source_mode, comparisons):
     from pipelines.orchestration import capture as llmops
-    from support_program_evidence.reports import reporting
     config, candidate, raw = reviewed_source(tmp_path)
     if source_mode in {"live", "recovery"}:
         folder = tmp_path / config["run_id"]
@@ -339,7 +337,6 @@ def test_live_failure_preserves_capture_and_never_reexecutes(monkeypatch, tmp_pa
 def test_live_response_to_report_pipeline_uses_only_stub_transport(monkeypatch, tmp_path, stub_budget, model, comparisons):
     import httpx2
     from pipelines.orchestration import capture as llmops
-    from support_program_evidence.reports import reporting
     from govbiz_evaluation_contracts.catalog import LIVE_CAPTURE_ID, live_config
 
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))

@@ -434,7 +434,7 @@ def test_database_managed_replay_and_recovery_without_run_files(snapshot, tmp_pa
             return records[run_id][name]
         def put_comparison(self, report):
             reports[self.run_id] = report
-        def finish_journal(self, inventory):
+        def finish_results(self, inventory):
             assert inventory == {name: sha256(raw).hexdigest() for name, raw in records[self.run_id].items()}
 
     release = build_release(ops_flow.ROOT)

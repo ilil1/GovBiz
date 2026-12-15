@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from support_program_evidence.integrations.faithfulness import evaluate_faithfulness, judge_fingerprint, judge_settings
+from support_program_evidence.evaluators.faithfulness import evaluate_faithfulness, judge_fingerprint, judge_settings
 
 
 class FakeBudget:

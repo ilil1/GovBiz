@@ -16,6 +16,7 @@ from . import test_usage_correction as receipts
 from .artifact_files import MAX_RECEIPT_BYTES
 from .artifact_server import application
 from .test_artifact_store import TOKEN, ArtifactServerMixin
+from .test_embedding_receipts import legacy_embedding_receipt
 from .usage_correction import CorrectionUnavailable, read_receipt
 
 
@@ -56,14 +57,15 @@ class RemoteUsageReceiptTests(ArtifactServerMixin, receipts.UsageReceiptTests):
                 "max_input_tokens": 500,
                 "max_output_tokens": 0,
             }
-            self.runner.record_embedding_usage_receipt(
-                self.folder,
+            raw = legacy_embedding_receipt(
+                self.run_id,
+                self.runner.identity,
                 sequence,
                 operation,
                 f"req_embedding_{sequence}",
-                {"input_tokens": 100, "output_tokens": 0, "total_tokens": 100},
+                100,
             )
-            raw = (self.folder / f"usage-{sequence}.json").read_bytes()
+            (self.folder / f"usage-{sequence}.json").write_bytes(raw)
             text, digest, payload, _ = read_receipt(self.run_id, sequence)
             self.assertEqual(text.encode(), raw)
             self.assertEqual(digest, sha256(raw).hexdigest())

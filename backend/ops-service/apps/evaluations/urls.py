@@ -77,7 +77,7 @@ urlpatterns = [
     path("internal/llmops/evaluations/<uuid:run_id>/comparison", artifact_views.put_comparison),
     path(
         "internal/llmops/evaluations/<uuid:run_id>/artifact-writer/finish",
-        artifact_views.finish_journal,
+        artifact_views.finish_results,
     ),
     path(
         "internal/llmops/evaluations/<uuid:run_id>/artifacts/<path:name>",

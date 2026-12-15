@@ -3,7 +3,6 @@ from govbiz_evaluation_contracts.resources import evidence_root as packaged_evid
 
 import json
 from hashlib import sha256
-from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -198,7 +197,7 @@ def test_unknown_or_different_evaluator_blocks_recovery(source, tmp_path, versio
 
 def test_judgement_postprocessing_recovery_keeps_provenance_through_retry(source, monkeypatch, tmp_path):
     from govbiz_evaluation_contracts.execution_spec import digest, make_spec, read_release
-    from support_program_evidence.integrations import answer_relevancy, faithfulness
+    from support_program_evidence.evaluators import answer_relevancy, faithfulness
 
     source_id, _ = source
     folder = tmp_path / source_id

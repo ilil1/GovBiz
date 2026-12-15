@@ -66,4 +66,4 @@ def flush_results(client, output):
     inventory = {}
     for name in sorted(records, key=lambda value: (value == "evaluation/manifest.json", value)):
         inventory[name] = client.put(name, records[name])
-    client.finish_journal(inventory)
+    client.finish_results(inventory)

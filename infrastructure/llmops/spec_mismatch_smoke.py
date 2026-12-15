@@ -56,7 +56,7 @@ actual = build_release()
 assert actual["generation"] != parameters["execution_spec"]["generation"]
 assert actual["evaluation"] == parameters["execution_spec"]["evaluation"]
 try:
-    ops_flow._evaluate_saved_capture(**parameters, artifact_client=Mock(), journal_root=memory)
+    ops_flow._evaluate_saved_capture(**parameters, artifact_client=Mock(), results_root=memory)
 except ExecutionSpecMismatch as error:
     assert str(error) == "EXECUTION_SPEC_MISMATCH"
     assert isinstance(error.__cause__, ExecutionSpecMismatch), "Must fail at actual release comparison"

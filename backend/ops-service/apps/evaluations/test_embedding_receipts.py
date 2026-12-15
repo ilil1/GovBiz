@@ -1,9 +1,8 @@
-"""실제 실행기 영수증과 Ops 소비자·MySQL 단발성 보정 계약."""
+"""기존 임베딩 영수증의 Ops 조회 및 MySQL 단발성 보정 계약."""
 
 import hashlib
 import hmac
 import json
-import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from io import StringIO
@@ -30,7 +29,6 @@ from .test_artifact_store import TOKEN as ARTIFACT_TOKEN
 from .test_artifact_store import ArtifactServerMixin
 from .test_budget import TOKEN
 from .test_embedding_budget import mixed_spec
-from .test_usage_correction import _runner
 from .usage_correction import CorrectionUnavailable, correct_usage, read_receipt
 
 
@@ -40,6 +38,29 @@ def signed(payload, version=2):
         TOKEN.encode(), f"govbiz-budget-usage-v{version}\n".encode() + canonical, hashlib.sha256
     ).hexdigest()
     return json.dumps({"payload": payload, "signature": signature}).encode()
+
+
+def legacy_embedding_receipt(run_id, identity, sequence, operation, request_id, tokens):
+    """이전 실행기가 남긴 v2 영수증을 재현해 보정·조회 기능을 검증한다."""
+    return signed(
+        {
+            "version": 2,
+            "source": "WORKER_EMBEDDING_RESPONSE",
+            "run_id": str(run_id),
+            **identity,
+            "sequence": sequence,
+            "operation_id": operation["id"],
+            "operation_kind": operation["kind"],
+            "model": operation["model"],
+            "dimensions": operation["dimensions"],
+            "input_sha256": operation["input_sha256"],
+            "max_input_tokens": operation["max_input_tokens"],
+            "max_output_tokens": 0,
+            "provider_request_id": request_id,
+            "usage": {"input_tokens": tokens, "output_tokens": 0, "total_tokens": tokens},
+            "observed_at": timezone.now().isoformat(),
+        }
+    )
 
 
 @override_settings(LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN)
@@ -100,18 +121,19 @@ class EmbeddingReceiptTests(ArtifactServerMixin, TransactionTestCase):
         )
         directory = self.root / str(run.pk) / "capture"
         directory.mkdir(parents=True)
-        with patch.dict(os.environ, {"LLMOPS_BUDGET_TOKEN": TOKEN}):
-            client = _runner.BudgetClient(
-                str(run.pk), str(run.prefect_flow_run_id), run.execution_spec_sha256
-            )
-        client.identity["worker_id"] = str(worker)
-        client.record_embedding_usage_receipt(
-            directory,
+        receipt = legacy_embedding_receipt(
+            run.pk,
+            {
+                "worker_id": str(worker),
+                "flow_id": str(run.prefect_flow_run_id),
+                "spec_hash": run.execution_spec_sha256,
+            },
             sequence,
             operation,
             request_id,
-            {"input_tokens": tokens, "output_tokens": 0, "total_tokens": tokens},
+            tokens,
         )
+        (directory / f"usage-{sequence}.json").write_bytes(receipt)
         action("close")
         return run, directory / f"usage-{sequence}.json"
 

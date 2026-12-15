@@ -36,7 +36,7 @@ def comparisons(monkeypatch, tmp_path):
             assert self.run_id not in saved
             saved[self.run_id] = report
 
-        def finish_journal(self, inventory):
+        def finish_results(self, inventory):
             for name, digest in inventory.items():
                 assert sha256(self.get(self.run_id, name)).hexdigest() == digest
 

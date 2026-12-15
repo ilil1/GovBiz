@@ -10,9 +10,9 @@ llm-evaluation-pipelines/
 ├── serve.py                       # Prefect 등록과 실행 대기
 ├── engine/                        # govbiz-evaluation-engine
 │   ├── pyproject.toml, setup.py   # 평가 엔진 설치 및 패키징
-│   ├── evaluators/                # 답변 생성 요청, 상태·인용 채점
+│   ├── evaluators/                # 답변 생성 요청, 상태·인용 채점, DeepEval 판정
 │   ├── reports/                   # 기준·후보 지표 비교 및 보고서 생성
-│   ├── integrations/              # DeepEval 판정, 예산 및 결과 저장 연동
+│   ├── integrations/              # Ops 예산 승인·정산 및 결과 저장
 │   ├── preparation/               # 평가 입력 준비와 검증
 │   └── tests/
 ├── orchestration/                 # govbiz-orchestration의 Prefect 실행 코드
@@ -73,8 +73,13 @@ Ops가 승인하면 `evaluate_saved_capture.fn`을 같은 실행 안에서 호�
 현재 저장소의 `llm-evaluation-pipelines/orchestration/flows.py`와 설치된 `pipelines.orchestration.flows`를 가리킨다.
 검증에 필요한 파일이 누락되면 이전 디렉터리를 탐색하지 않고 검증을 중단한다.
 
-실제 AI HTTP 앱을 띄우는 캡처 도구는 `backend/ai-service/integration/serve_flow.py`에
-있으며 실행기 패키지에는 포함하지 않는다.
+새 답변 평가에서 `orchestration/flows.py`는 `engine/evaluators/faithfulness.py`와
+`answer_relevancy.py`를 차례로 호출한다. `evaluate.py`는 문항별 판정 결과를 검증하고
+점수를 집계한다. `engine/integrations/`의 `budget_client.py`와 `artifact_client.py`가
+Ops에 예산 승인·정산과 결과 저장을 요청한다.
+
+[AI HTTP 검증 도구](../backend/ai-service/integration/serve_flow.py)는 별도로 실행한다.
+이 도구는 호출 수를 제한하고 사용량을 기록하며 Prefect 실행기 이미지에는 포함하지 않는다.
 
 ## 설치와 실행
 
@@ -95,9 +100,8 @@ Docker와 Kubernetes는 `python -m pipelines.serve`로 같은 함수를 실행�
 확인되지 않은 사용량을 0으로 정산하지 않는다. DB 저장 전에 실행기가 종료되면 해당 메모리
 데이터는 사라지며, DB에 저장된 완료 답변만 기존 복구 절차로 다시 사용할 수 있다.
 
-이전 버전에서 남긴 `.journal`은 새 평가에 사용하지 않는다. 기존 저널 자동 동기화는 남은
-과거 기록의 복구를 위해 유지하며, 미확인 파일이나 `.partial`이 있으면 보존한다. 이 기록과
-관련 백업에는 공고·질문·답변이 있을 수 있으므로 본문을 로그나 공유 채널에 출력하지 않는다.
+실행기는 이전 버전의 `.journal` 디렉터리를 스캔하거나 DB로 자동 전송하지 않는다.
+이전 실행 기록이 남은 환경에서는 실행기 교체 전에 결과 볼륨의 미전송 기록을 확인한다.
 공용 잠금 위치는 `LLMOPS_WORK_DIR`, Prefect 자체 저장 위치는 `PREFECT_HOME`으로 설정한다.
 
 `serve.py`는 `govbiz-ops-evidence-evaluation` Flow를 `answer-evaluation`이라는 이름으로

@@ -118,7 +118,7 @@ def test_changed_answer_or_approval_evidence_is_rejected(tmp_path, monkeypatch, 
 
 def test_judge_flow_runs_only_approved_judges_without_new_answer(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from support_program_evidence.integrations import faithfulness, answer_relevancy
+    from support_program_evidence.evaluators import faithfulness, answer_relevancy
 
     events = []
     fixture = tmp_path / "fixture.json"

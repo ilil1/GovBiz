@@ -52,11 +52,10 @@ class BudgetClient:
     def claim(self):
         self.request("claim")
 
-    async def authorize(self, sequence, model, max_output_tokens, *, operation_id, input_token_count, input_sha256=None, dimensions=None):
-        embedding = {} if input_sha256 is None else {"input_sha256": input_sha256, "dimensions": dimensions}
+    async def authorize(self, sequence, model, max_output_tokens, *, operation_id, input_token_count):
         await asyncio.to_thread(self.request, "authorize", sequence=sequence,
                                 model=model, max_output_tokens=max_output_tokens, operation_id=operation_id,
-                                input_token_count=input_token_count, **embedding)
+                                input_token_count=input_token_count)
 
     async def settle(self, sequence, usage, *, operation_id):
         await asyncio.to_thread(self.request, "settle", sequence=sequence, usage=usage, operation_id=operation_id)
@@ -106,32 +105,6 @@ class BudgetClient:
                     else:
                         payload.update(version=3, operation_id=operation_id, request_sha256=request_sha256,
                                        output_sha256=output_sha256)
-        self._write_usage_receipt(directory, sequence, payload)
-
-    def record_embedding_usage_receipt(self, directory, sequence, operation, provider_request_id, usage):
-        """Keep the observed request ID, batch identity and usage; never invent a response ID."""
-        if (not isinstance(provider_request_id, str)
-                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,199}", provider_request_id)):
-            return  # Usage can settle normally; a lost settlement without this ID stays unknown.
-        if (operation.get("kind") not in {"document_embedding", "query_embedding"}
-                or type(sequence) is not int or not 0 <= sequence <= 511
-                or type(operation.get("max_input_tokens")) is not int
-                or not 1 <= operation["max_input_tokens"] <= 262112
-                or type(operation.get("max_output_tokens")) is not int or operation["max_output_tokens"] != 0
-                or not isinstance(usage, dict) or set(usage) != {"input_tokens", "output_tokens", "total_tokens"}
-                or any(type(value) is not int for value in usage.values())
-                or not 0 <= usage["input_tokens"] <= operation["max_input_tokens"]
-                or usage["output_tokens"] != 0 or usage["total_tokens"] != usage["input_tokens"]):
-            raise BudgetUnavailable("Invalid embedding usage receipt")
-        payload = {
-            "version": 2, "source": "WORKER_EMBEDDING_RESPONSE", "run_id": self.run_id,
-            **self.identity, "sequence": sequence, "operation_id": operation["id"],
-            "operation_kind": operation["kind"], "model": operation["model"],
-            "dimensions": operation["dimensions"], "input_sha256": operation["input_sha256"],
-            "max_input_tokens": operation["max_input_tokens"], "max_output_tokens": 0,
-            "provider_request_id": provider_request_id, "usage": usage,
-            "observed_at": datetime.now(timezone.utc).isoformat(),
-        }
         self._write_usage_receipt(directory, sequence, payload)
 
     def _write_usage_receipt(self, directory, sequence, payload):

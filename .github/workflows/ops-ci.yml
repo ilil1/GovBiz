@@ -148,21 +148,6 @@ jobs:
           connection.close()
           PY
           uv run --locked python scripts/check-schema.py --legacy-evaluations
-      - name: Bundle runner dependency metadata
-        working-directory: .
-        run: python3 infrastructure/llmops/bundle_runner_inputs.py
-      - name: Install locked pipeline environment for mixed RAG HTTP checks
-        working-directory: llm-evaluation-pipelines
-        run: uv sync --locked --extra dev --group integration
-      - name: Check mixed RAG integration sources
-        run: |
-          uv run --locked ruff check ../../infrastructure/llmops/rag_budget_http_checks.py ../../infrastructure/llmops/rag_budget_http_worker.py
-          uv run --locked ruff format --check ../../infrastructure/llmops/rag_budget_http_checks.py ../../infrastructure/llmops/rag_budget_http_worker.py
-      - name: Test real Ops HTTP and MySQL with offline RAG worker
-        env:
-          PYTHONPATH: ${{ github.workspace }}/infrastructure/llmops
-          RAG_BUDGET_AI_PYTHON: ${{ github.workspace }}/llm-evaluation-pipelines/.venv/bin/python
-        run: uv run --locked python manage.py test rag_budget_http_checks --noinput
 
   docker:
     if: ${{ contains(fromJSON(needs.changes.outputs.selected), 'docker') }}

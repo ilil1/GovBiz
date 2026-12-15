@@ -474,10 +474,17 @@ print('PASS: ordinary Compose restart preserved local revocation and result file
             run(base + ["exec", "-T", "ops-service", "python", "manage.py", "shell",
                         "-c", verify_preserved], environment)
             if not args.bootstrap_only:
-                # Mount only the real producer file into a disposable test container.
-                # The Ops image and the normal service do not depend on the runner.
-                runner_source = ROOT / "llm-evaluation-pipelines/engine/integrations/budget_client.py"
-                require(runner_source.is_file(), "The real runner budget client is required.")
+                # Only the disposable Ops test container reads these runner modules.
+                test_inputs = []
+                for variable, relative in (
+                    ("OPS_TEST_BUDGET_CLIENT_PATH", "engine/integrations/budget_client.py"),
+                    ("OPS_TEST_ARTIFACT_CLIENT_PATH", "engine/integrations/artifact_client.py"),
+                    ("OPS_TEST_MEMORY_RESULTS_PATH", "orchestration/memory_results.py"),
+                ):
+                    source = ROOT / "llm-evaluation-pipelines" / relative
+                    require(source.is_file(), f"Missing evaluation runner test input: {relative}")
+                    target = f"/test-inputs/{source.name}"
+                    test_inputs.extend(["--volume", f"{source}:{target}:ro", "--env", f"{variable}={target}"])
                 # Compose overrides CMD with runserver; inspect the built image's
                 # default CMD to retain the deployment concurrency regression test.
                 container = run(base + ["ps", "--quiet", "ops-service"],
@@ -489,9 +496,7 @@ print('PASS: ordinary Compose restart preserved local revocation and result file
                     environment, capture=True,
                 ).stdout.strip()
                 run(
-                    base + ["run", "--rm", "--no-deps", "-T", "--volume",
-                            f"{runner_source}:/test-inputs/budget_client.py:ro",
-                            "--env", "OPS_TEST_BUDGET_CLIENT_PATH=/test-inputs/budget_client.py",
+                    base + ["run", "--rm", "--no-deps", "-T", *test_inputs,
                             "--env", "OPS_TEST_GUNICORN_COMMAND=" + gunicorn_command,
                             "ops-service", "python", "manage.py", "test", "--noinput"],
                     environment,

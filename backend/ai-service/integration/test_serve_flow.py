@@ -125,30 +125,15 @@ def test_unexpected_service_error_stops_the_run_and_preserves_http_500(tmp_path,
     assert "PRIVATE-UNEXPECTED-ERROR" not in saved
 
 
-def test_embedding_guard_is_wired_before_sdk_transmission(tmp_path, monkeypatch):
-    from unittest.mock import Mock
-    from support_program_evidence.integrations.embedding_budget import EmbeddingBudget, embedding_operations
+def test_retired_budget_option_fails_before_starting_the_server(tmp_path, monkeypatch):
+    import sys
 
-    operations = embedding_operations(["hello"], kind="document_embedding", label="doc",
-        model="text-embedding-3-small", dimensions=1536, request_token_limit=8191)
-    budget = Mock(authorize=AsyncMock(), settle=AsyncMock())
-    guard = EmbeddingBudget(budget, operations, receipt_directory=tmp_path / "run")
-    original_init = httpx2.AsyncClient.__init__
-
-    def forbidden(request):
-        pytest.fail("a guarded embedding session must not send unbudgeted answers")
-
-    def init_with_mock_transport(self, *args, **kwargs):
-        kwargs["transport"] = httpx2.MockTransport(forbidden)
-        original_init(self, *args, **kwargs)
-
-    monkeypatch.setattr(httpx2.AsyncClient, "__init__", init_with_mock_transport)
-    monkeypatch.setenv("OPENAI_API_KEY", "offline-test-key")
-    app = serve_flow.build_evaluation_app(tmp_path / "run", "http://127.0.0.1:1", 2, embedding_budget=guard)
-    _, prepared, _ = evaluate.load_fixture(FIXTURE)
-    with TestClient(app) as client:
-        response = client.post("/internal/v1/support-program-evidence/answers", json=prepared[0][1].model_dump(by_alias=True))
-        assert response.status_code == 503
-        assert client.get("/health").json()["stopped"]
-    budget.authorize.assert_not_called()
-    assert guard.stopped
+    monkeypatch.setattr(sys, "argv", [
+        "serve_flow.py", "--execute", "--output-dir", str(tmp_path / "unused"),
+        "--qdrant-url", "http://127.0.0.1:6333", "--max-api-calls", "1",
+        "--budget-spec", "retired.json",
+    ])
+    monkeypatch.setattr(serve_flow, "build_evaluation_app", lambda *args: pytest.fail("unexpected startup"))
+    with pytest.raises(SystemExit) as error:
+        serve_flow.main()
+    assert error.value.code == 2

@@ -190,12 +190,12 @@ def _evaluate_saved_capture(
     reference_config: dict | None = None,
     recovery_config: dict | None = None,
     execution_spec: dict | None = None, execution_spec_sha256: str | None = None,
-    *, artifact_client, journal_root,
+    *, artifact_client, results_root,
 ) -> dict:
     request_id = str(UUID(request_id))
     config = live_config or {}
     reference_config = reference_config or {}
-    output = journal_root / request_id
+    output = results_root / request_id
     output.mkdir(parents=True, exist_ok=False)
     marker = {
         "request_id": request_id, "dataset_id": dataset_id,
@@ -348,14 +348,14 @@ def _evaluate_saved_capture(
                         ))
                     evaluate.require(capture["completed"], "Live capture incomplete; partial capture preserved")
                     if config.get("faithfulness_enabled") is True:
-                        from support_program_evidence.integrations.faithfulness import VERSION, evaluate_faithfulness
+                        from support_program_evidence.evaluators.faithfulness import VERSION, evaluate_faithfulness
                         evaluate.require(config.get("faithfulness_version") == VERSION, "Approved judge version differs")
                         evaluate_faithfulness(
                             prepared, capture, output / "capture", budget, config["model"],
                             **({"sequence_base": 0} if execution_mode == "judge" else {}),
                         )
                     if config.get("answer_relevancy_enabled") is True:
-                        from support_program_evidence.integrations.answer_relevancy import VERSION, evaluate_answer_relevancy
+                        from support_program_evidence.evaluators.answer_relevancy import VERSION, evaluate_answer_relevancy
                         evaluate.require(config.get("faithfulness_enabled") is True, "Faithfulness must precede relevancy")
                         evaluate.require(config.get("answer_relevancy_version") == VERSION, "Approved relevancy judge version differs")
                         evaluate_answer_relevancy(
@@ -405,7 +405,7 @@ def _evaluate_saved_capture(
         try:
             artifact_client.put_comparison(comparison)
         except Exception:
-            # A failed delivery must not leave a completed manifest in the journal.
+            # Record a failed delivery before saving the manifest to Ops.
             result.update(status="failed", stage="comparison")
             write_json(output / "evaluation/manifest.json", result)
             raise
@@ -429,7 +429,7 @@ def evaluate_saved_capture(
     client = ArtifactClient(request_id, str(flow_run.id), execution_spec_sha256)
     client.claim()
     try:
-        result = _evaluate_saved_capture(*args, artifact_client=client, journal_root=memory)
+        result = _evaluate_saved_capture(*args, artifact_client=client, results_root=memory)
     except BaseException as error:
         try:
             flush_results(client, output)

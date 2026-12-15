@@ -7,13 +7,11 @@ import json
 import socket
 import subprocess
 import sys
-from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
-from urllib.error import HTTPError
 from uuid import UUID, uuid4
 
 import pytest
@@ -112,28 +110,6 @@ def test_barrier_waits_for_explicit_release(server):
     finally:
         state.release(run_id)
         thread.join(timeout=2)
-
-
-def test_artifact_fingerprints_preserve_bytes_and_only_expose_hashes(tmp_path, monkeypatch):
-    from hashlib import sha256
-
-    runner = load_runner()
-    monkeypatch.setattr(runner, "RESULTS", tmp_path)
-    run_id = str(uuid4())
-    folder = tmp_path / run_id
-    (folder / "capture").mkdir(parents=True)
-    raw = ' {"answer": "한글 응답"}\n'.encode()
-    (folder / "capture/capture.json").write_bytes(raw)
-    (folder / "capture/usage-0.json").write_text("signed receipt")
-    (folder / "private.env").write_text("unrelated secret")
-    result = runner.artifact_fingerprints(run_id)
-    assert result == {
-        "capture/capture.json": sha256(raw).hexdigest(),
-        "capture/usage-0.json": sha256(b"signed receipt").hexdigest(),
-    }
-    assert (folder / "capture/capture.json").read_bytes() == raw
-    with pytest.raises(ValueError):
-        runner.artifact_fingerprints("../other")
 
 
 def test_lost_reply_forwards_once_but_never_returns_success(monkeypatch):
@@ -423,8 +399,8 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
     evaluation_dir = HERE.parents[1] / "evaluation/answer-history"
     from support_program_evidence.evaluators import evaluate
     from support_program_evidence.integrations.budget_client import BudgetClient
-    from support_program_evidence.integrations.faithfulness import evaluate_faithfulness
-    from support_program_evidence.integrations.answer_relevancy import evaluate_answer_relevancy
+    from support_program_evidence.evaluators.faithfulness import evaluate_faithfulness
+    from support_program_evidence.evaluators.answer_relevancy import evaluate_answer_relevancy
 
     runner = load_runner()
     state, base = server
@@ -508,261 +484,6 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
         )],
         "close",
     ]
-
-
-def rag_accounting():
-    plan = []
-    for case in range(3):
-        for kind in ("document_embedding", "query_embedding", "answer"):
-            plan.append(
-                {
-                    "id": f"{kind}:R0{case + 1}",
-                    "kind": kind,
-                    "max_input_tokens": 32768 if kind == "answer" else 243,
-                    "max_output_tokens": 2000 if kind == "answer" else 0,
-                }
-            )
-    before = {"allocated": [5, 200], "allocated_input": 700}
-    after = {
-        "allocated": [8, 2200],
-        "allocated_input": 700 + 4 + 32768,
-        "closed": True,
-        "corrections": [],
-        "operation_plan": plan,
-        "reserved_input_tokens": sum(row["max_input_tokens"] for row in plan),
-        "reserved_output_tokens": 6000,
-        "calls": [
-            {
-                "sequence": i,
-                "operation_id": plan[i]["id"],
-                "counted_input_tokens": 100 if i == 2 else 243,
-                "input_tokens": None if i == 2 else 2,
-                "output_tokens": None if i == 2 else 0,
-            }
-            for i in range(3)
-        ],
-    }
-    events = [{"stage": "authorize", "status": 200}] * 3 + [{"stage": "settle", "status": 200}] * 2
-    events += [{"stage": "embedding_sent"}] * 2 + [{"stage": "model_sent"}]
-    return before, after, events
-
-
-def test_rag_accounting_keeps_unknown_answer_cap_and_zero_embedding_output():
-    before, after, events = rag_accounting()
-    result = smoke.verify_rag_budget(
-        before, after, calls=3, output=2000, sent=3, events=events, unknown_calls=1
-    )
-    assert result["unknown_calls"] == 1 and result["retained_input_delta"] == 32772
-    assert result["evidence_kind"] == "integration-stub-not-quality-evidence"
-
-
-@pytest.mark.parametrize(
-    "defect",
-    [
-        "input_refund",
-        "output_refund",
-        "wrong_operation",
-        "duplicate_sequence",
-        "not_closed",
-        "missing_send",
-        "wrong_send_kind",
-        "missing_settle",
-        "negative_usage",
-        "wrong_reservation",
-    ],
-)
-def test_rag_accounting_rejects_false_success(defect):
-    before, after, events = deepcopy(rag_accounting())
-    if defect == "input_refund":
-        after["allocated_input"] -= 32768
-    elif defect == "output_refund":
-        after["allocated"][1] -= 2000
-    elif defect == "wrong_operation":
-        after["calls"][1]["operation_id"] = "answer:R01"
-    elif defect == "duplicate_sequence":
-        after["calls"][1]["sequence"] = 0
-    elif defect == "not_closed":
-        after["closed"] = False
-    elif defect == "missing_send":
-        events.pop()
-    elif defect == "wrong_send_kind":
-        events[-1] = {"stage": "embedding_sent"}
-    elif defect == "missing_settle":
-        events[:] = [event for event in events if event["stage"] != "settle"]
-    elif defect == "negative_usage":
-        after["calls"][0]["input_tokens"] = -1
-    else:
-        after["reserved_output_tokens"] = 18000  # Every operation incorrectly charged as an answer.
-    with pytest.raises(AssertionError):
-        smoke.verify_rag_budget(
-            before, after, calls=3, output=2000, sent=3, events=events, unknown_calls=1
-        )
-
-
-@pytest.mark.parametrize("false_zero_usage", [False, True])
-def test_rag_accounting_preserves_unknown_embedding_even_with_zero_output(false_zero_usage):
-    before, after, _ = rag_accounting()
-    after["calls"] = after["calls"][:1]
-    after["calls"][0].update(input_tokens=None, output_tokens=None)
-    after["allocated"] = [before["allocated"][0] + 1, before["allocated"][1]]
-    after["allocated_input"] = before["allocated_input"] + 243
-    events = [{"stage": "authorize", "status": 200}, {"stage": "embedding_sent"}]
-    if false_zero_usage:
-        # 전체 장부까지 0으로 잘못 정산하면 합계만 비교하는 검사로는 탐지하지 못한다.
-        after["calls"][0].update(input_tokens=0, output_tokens=0)
-        after["allocated_input"] = before["allocated_input"]
-        events.append({"stage": "settle", "status": 200})
-        with pytest.raises(AssertionError):
-            smoke.verify_rag_budget(
-                before, after, calls=1, output=0, sent=1, events=events, unknown_calls=1
-            )
-    else:
-        result = smoke.verify_rag_budget(
-            before, after, calls=1, output=0, sent=1, events=events, unknown_calls=1
-        )
-        assert result["retained_input_delta"] == 243 and result["unknown_calls"] == 1
-
-
-def recovery_evidence():
-    source = {
-        "id": "source",
-        "status": "FAILED",
-        "model_api_calls": 9,
-        "prefect_flow_run_id": "flow-source",
-    }
-    config = {
-        "capture_sha256": "a" * 64,
-        "fixture_sha256": "b" * 64,
-        "source_request_sha256": "c" * 64,
-        "reference_capture_sha256": "d" * 64,
-        "recorded_execution": {"kind": "recorded"},
-    }
-    run = {
-        "status": "COMPLETED",
-        "execution_mode": "recovery",
-        "source_run_id": "source",
-        "model_api_calls": 0,
-        "prefect_flow_run_id": "flow-recovered",
-        "execution_spec": {"recovery_config": config, "model_operations": [], "generation": None},
-        "comparison": {
-            "current": {
-                "captureSha256": "a" * 64,
-                "execution": {"kind": "recorded"},
-                "measurementKind": "recorded-capture-replay",
-                "completed": True,
-                "liveExecutionPerformed": False,
-                "baselineEligible": False,
-            }
-        },
-    }
-    before = {"allocated": [9, 150], "allocated_input": 330}
-    after = {
-        **deepcopy(before),
-        "execution_mode": "recovery",
-        "source_run_id": "source",
-        "reservation_exists": False,
-    }
-    original = {
-        "capture/capture.json": "a" * 64,
-        "request.json": "c" * 64,
-        "capture/usage-0.json": "e" * 64,
-    }
-    files = {
-        "source_before": original,
-        "source_after": deepcopy(original),
-        "recovered": {
-            "capture/capture.json": "a" * 64,
-            "recovery-fixture.json": "b" * 64,
-            "reference-capture.json": "d" * 64,
-        },
-    }
-    return source, run, before, after, files
-
-
-@pytest.mark.parametrize(
-    "defect",
-    [
-        None,
-        "model_call",
-        "budget_call",
-        "reservation",
-        "input_delta",
-        "output_delta",
-        "source_receipt",
-        "copied_capture",
-        "reference",
-        "source_request",
-        "live_report",
-        "approved",
-        "same_flow",
-        "missing_publish",
-    ],
-)
-def test_recovery_checker_rejects_regeneration_mutation_and_false_quality(defect):
-    source, run, before, after, files = recovery_evidence()
-    events = [{"stage": "before_rag_publish"}]
-    if defect == "model_call":
-        events.append({"stage": "embedding_sent"})
-    elif defect == "budget_call":
-        events.append({"stage": "claim", "status": 200})
-    elif defect == "reservation":
-        after["reservation_exists"] = True
-    elif defect == "input_delta":
-        after["allocated_input"] += 1
-    elif defect == "output_delta":
-        after["allocated"][1] += 1
-    elif defect == "source_receipt":
-        files["source_after"]["capture/usage-0.json"] = "f" * 64
-    elif defect == "copied_capture":
-        files["recovered"]["capture/capture.json"] = "f" * 64
-    elif defect == "reference":
-        files["recovered"]["reference-capture.json"] = "f" * 64
-    elif defect == "source_request":
-        run["execution_spec"]["recovery_config"]["source_request_sha256"] = "f" * 64
-    elif defect == "live_report":
-        run["comparison"]["current"]["liveExecutionPerformed"] = True
-    elif defect == "approved":
-        run["comparison"]["current"]["baselineEligible"] = True
-    elif defect == "same_flow":
-        run["prefect_flow_run_id"] = source["prefect_flow_run_id"]
-    elif defect == "missing_publish":
-        events.clear()
-    if defect:
-        with pytest.raises(AssertionError):
-            smoke.verify_rag_recovery(source, run, before, after, files, events=events)
-    else:
-        result = smoke.verify_rag_recovery(source, run, before, after, files, events=events)
-        assert result["original_evidence_preserved"] and result["model_sends"] == 0
-
-
-@pytest.mark.parametrize(
-    "defect", [None, "missing_kind", "reassessment", "different_run", "unfinished", "duplicate"]
-)
-def test_recovery_history_requires_one_completed_recovery(defect):
-    recovered = {"id": str(uuid4()), "status_label": "완료"}
-    attempts = [
-        {
-            "id": recovered["id"],
-            "status": "COMPLETED",
-            "status_label": "완료",
-            "recovery_kind": "recovery",
-        }
-    ]
-    if defect == "missing_kind":
-        attempts[0].pop("recovery_kind")
-    elif defect == "reassessment":
-        attempts[0]["recovery_kind"] = "reassessment"
-    elif defect == "different_run":
-        attempts[0]["id"] = str(uuid4())
-    elif defect == "unfinished":
-        attempts[0]["status"] = "RUNNING"
-    elif defect == "duplicate":
-        attempts.append(dict(attempts[0]))
-    if defect:
-        with pytest.raises(AssertionError):
-            smoke.verify_recovery_history(attempts, recovered)
-    else:
-        smoke.verify_recovery_history(attempts, recovered)
 
 
 def test_readiness_checks_real_langfuse_endpoint_without_model_calls(server, monkeypatch):

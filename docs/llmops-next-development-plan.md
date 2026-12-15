@@ -1560,10 +1560,8 @@ HTTP·serializer·예산 transaction·MySQL 8.4를 연결한다. 공개 RAG 접�
 - 임베딩 v2·답변 v1 증거를 실제 artifact HTTP에서 읽어 미리보기·해시·보정 차액을 검증한다.
   원래 미정산 호출 행과 감사 이력을 보존하고 같은 요청의 재적용은 다시 차감하지 않는다.
 
-`ops-ci.yml`의 필수 `checks` 작업에서 기존 전체 Ops 테스트 뒤 잠금 파일로 별도 AI 환경을 설치하고
-이 검사를 실행한다. 환경 누락과 MySQL 버전 불일치는 실패이며 건너뛰지 않는다. 작업 시간 제한은
-25분으로 조정하고 기존 필수 CI 종합 판정·이미지 발행 조건을 유지했다.
-[실행 방법과 범위](../evaluation/answer-history/README.md#실제-ops-httpmysql-혼합-예산-검증)를 따른다.
+당시 Ops CI에서 별도 AI 환경을 설치해 검증했다. 혼합 RAG 예산 도구와 해당 CI 단계는
+이후 제거했다. 과거 영수증의 조회와 보정은 Ops 테스트에서 계속 확인한다.
 
 로컬에서는 기존 Python 3.12 AI·Ops 컨테이너의 가상환경과 현재 소스를 읽기 전용으로 연결하고,
 외부 통신이 차단된 전용 Docker 네트워크·메모리 저장소의 MySQL 8.4로 검증했다.
@@ -1618,8 +1616,7 @@ CI 필수 판정·발행 조건 회귀 56건, 새 검사 코드의 Ops Ruff·포
   입력 계산·승인 응답 대기 중 동시 요청으로 중단돼도 대기 이후 다시 확인해 답변 전송을 막는다.
 
 호출 흐름은 `승인 자료의 AI HTTP → 기존 Service/Agent → SDK 요청 검증·입력 계산 →
-Ops 승인 → 모델 응답 → 증거 파일 → Ops 정산`이다. 상세 계약과 명령은
-[혼합 RAG 예산 세션](../evaluation/answer-history/README.md#혼합-rag-예산-세션)을 따른다.
+Ops 승인 → 모델 응답 → 증거 파일 → Ops 정산`이었다. 이 실험용 실행 경로는 이후 제거했다.
 **공개 RAG live 접수와 Prefect 실행 연결을 완료한 것은 아니다.** 무료 검증은 실제 AI 앱·SDK·
 메모리 Qdrant에 모델 HTTP 및 예산 HTTP 대역을 연결한다. 실제 모델 품질과 Ops MySQL 장부
 왕복은 이 결과로 판단하지 않는다. 기존 개발 DB·컨테이너는 변경하지 않았다.
@@ -1715,7 +1712,7 @@ Kubernetes DB·Prefect 단일 실행을 대조하고, Pod 재시작·컨테이�
 유실 복구는 `CLI 미리보기 → 해시 확인·적용 → MySQL 보정 이력/입력 차액 → 관리자 API → React`다.
 파일은 실행기가 관측한 사용량의 증거이며 OpenAI의 독립적인 청구 확인은 아니다.
 자세한 경계와 실행법은 [Ops 보정 계약](../backend/ops-service/README.md#증거-기반-미확인-사용량-보정)과
-[평가 실행기](../evaluation/answer-history/README.md#임베딩-배치-예산-연결-내부-실행기)에 기록했다.
+[과거 임베딩 사용량 기록](../evaluation/answer-history/README.md#과거-임베딩-사용량-기록)에 기록했다.
 
 로컬에서는 기존 Python 3.12 가상환경과 Node 24를 사용했다(`uv`가 PATH에 없음).
 평가 실행기 선택 100건 통과 후 SDK→실제 증거 파일 회귀를 추가해 해당 모듈 21건을 확인했다.
@@ -1754,8 +1751,8 @@ Ops 전체 MySQL 테스트, 평가 실행기 전체 pytest, Web 전체 검증이
 usage 검증·Ops 정산 → 벡터 검증·캐시 → 종료 후 미사용 예약 반환`.
 실제 API 대신 HTTP 대역을 사용했고 개발 DB·사용량·실제 승인 기록은 변경하지 않았다.
 
-검증 결과와 실행 제약은 [Ops README](../backend/ops-service/README.md#임베딩-배치별-예산-내부-실행-계약)와
-[평가 실행기 README](../evaluation/answer-history/README.md#임베딩-배치-예산-연결-내부-실행기)를 함께 따른다.
+과거 기록을 조회할 때는 [Ops의 임베딩 예산과 사용량 보정](../backend/ops-service/README.md#과거-임베딩-예산과-사용량-보정)과
+[과거 임베딩 사용량 기록](../evaluation/answer-history/README.md#과거-임베딩-사용량-기록)을 참고한다.
 이번 변경은 `skn-96`에 기록하며 최종 SHA의 전체 CI를 별도로 확인한다. 실제 Kubernetes 연결·현재 모델 품질 검증으로 판단하지 않는다.
 
 로컬 검증: 격리 MySQL 8.4의 예산·동시성·migration·복구·보정 82건, 평가 실행기 선택 pytest

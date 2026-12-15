@@ -15,7 +15,7 @@ Kubernetes 배포는 [내부 연결 values](../gitops/environments/in-cluster/RE
 설정 추가만으로 현재 실행 중인 Compose나 데이터가 이전되지는 않습니다.
 
 고정 원문 검색과 답변을 함께 평가하는 방식은 새 자료·평가·정기 실행에 제공하지 않습니다.
-기존 RAG 평가의 저장 자료·이력도 제거 대상이며, 실제 서비스의 검색과 추적 기능은 유지합니다.
+과거 임베딩 사용량 영수증은 Ops에서 조회·보정할 수 있습니다. 실제 서비스의 검색·임베딩과 추적 기능은 유지합니다.
 
 구현 범위는 근거 답변 추적, **저장 응답 확인·승인 기반 새 응답 생성 파이프라인**, React·Django 운영 화면과 관리자 응답 검토·비교 기준 지정이다.
 Langfuse 4.15.6, Prefect 3.8.6, pandas 3.0.6, Pandera 0.33.1, Evidently 0.7.23을
@@ -104,18 +104,6 @@ Core부터 이어지는 전체 RAG 추적과 Ops 평가 연동, 운영 배포다
 같은 백업을 재실행해도 승인을 중복 생성하지 않는다. 정기 접수 DB 설정·감사 이력은 백업 시점대로
 보존되지만 복원용 API는 `LLMOPS_LIVE_FORCE_DISABLED=true`로 강제 차단되며 자동 시작하지 않는다.
 재가동 전에 정기 접수 정책과 Core 관리자 연결을 확인한다. Git pull이나 DB migration만으로 기존 검토 데이터가 복사되지는 않는다.
-
-### 내부 혼합 RAG 예산 세션
-
-runner 빌드에는 `serve_flow.py`, `embedding_budget.py`, `rag_budget.py`를 함께 포함합니다.
-이미 승인·예약된 내부 실행에 AI 색인·검색·답변과 Ops claim/승인/정산/close를 연결하는 CLI이며,
-기본 `llm-evaluation-pipelines/orchestration/flows.py` 실행이나 공개 RAG live 접수를 활성화하지 않습니다. 명세 인자·격리 Qdrant·
-증거 경로 및 무료 대역 검증 범위는
-[혼합 RAG 예산 세션](../../evaluation/answer-history/README.md#혼합-rag-예산-세션)을 따릅니다.
-실제 Ops HTTP+MySQL 혼합 검사는 별도 AI 프로세스와 격리 MySQL 8.4를 사용하는
-`rag_budget_http_checks.py`로 필수 Ops CI에 연결했습니다. 모델 호출은 무료 대역이며 실행법과
-검증 경계는 [통합 검사 안내](../../evaluation/answer-history/README.md#실제-ops-httpmysql-혼합-예산-검증)를
-따릅니다. Prefect 및 실제 Kubernetes 환경의 혼합 실행은 후속 통합 검증 대상입니다.
 
 ### Compose 시작
 
@@ -1514,7 +1502,7 @@ Core의 관리자 응답은 테스트 대역으로 제공하며, 실제 Core 인
 모델 응답은 격리된 HTTP 대역으로 제공한다. 이 결과는 모델·검색·RAG 품질 측정이 아니다.
 
 읽기 전용으로 마운트한
-[cancellation_runner.py](cancellation_runner.py)가 실제 `ops_flow.evaluate_saved_capture.fn`을
+[cancellation_runner.py](cancellation_runner.py)가 실제 `pipelines.orchestration.flows.evaluate_saved_capture.fn`을
 Prefect flow 안에서 호출하고, 명세 검증과 예산 승인을 통과한 모델 요청만 대역으로 전달한다.
 [cancellation_probe.py](cancellation_probe.py)는 실제 Ops/Prefect HTTP 처리 전 실패 또는 처리 후
 응답 유실을 주입한다. 기존 개발용 `.env`는 읽지 않고 비밀값을 매번 생성하며, 모든 테스트 서비스는
@@ -1577,25 +1565,14 @@ uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m p
 Ops 승인 → HTTP 모델 대역 → Ops 정산`이다. 완료 시 실제 보고서 생성과 Langfuse 저장도 거친다.
 도구가 만든 프로젝트와 볼륨만 마지막에 정리하며 기존 개발 프로젝트는 변경하지 않는다.
 
-[LLMOps CI](../../.github/workflows/llmops-ci.yml)의 기존 필수 job 안에서 고정 근거 13개와 RAG 6개,
-총 19개 시나리오를 실행한다. 이번 확장의 실제 서버 통과 여부는 변경 SHA의 CI에서 확인해야 한다.
+[LLMOps CI](../../.github/workflows/llmops-ci.yml)의 `cancellation` 작업에서 고정 근거 답변의
+취소·예산·정산 시나리오 13개를 실행한다.
 후속 503 사례는 production Prefect 클라이언트의 제한 재시도를 거친다. 생성 요청의 503만 같은
 요청 바이트·키로 최대 3회 전송하며, 응답 유실·예산/모델 호출은 자동 재시도하지 않는다.
 접수 실패 시에도 `dispatch_http_status`를 보존한다. 재시도 상한을 넘긴 실패를 성공으로 처리하지 않는다.
 JSON에는 실행/flow ID, 단계 상태, 승인·전송·정산 횟수, 예산 전후 값, 프로세스 종료 증거를 남긴다.
-새 실행 명세의 사례별 `answer:{case_id}` 작업 ID와 실제 호출 장부 ID도 대조한다.
-사용량 미확인 호출을 포함해 ID 누락·사례 교체를 거절하며 취소 시험 실행기는 승인/정산에 같은 ID를 전달한다.
-RAG 검사는 고정 원문·청크와 실제 Service·Agent·SDK·메모리 Qdrant를 사용하며, 임베딩·답변 응답은
-무료 HTTP 대역이다. `compose.cancel-test.yaml`의 격리 API·runner에서만 RAG를 활성화하고 개발 환경
-설정은 바꾸지 않는다. 작업별 입력/출력 상한과 MySQL 장부를 대조하며 RAG 요약에
-`evidence_kind=integration-stub-not-quality-evidence`, `paid_model_calls=0`을 기록한다.
-완료 실행도 미검토·미판정 상태여야 하며 이 검사에서 사람 검토나 기준 지정은 수행하지 않는다.
-후처리 검사는 실제 보고서 작성 뒤 Langfuse 점수 전송 직전의 테스트 경계에서만 503을 주입한다.
-복구는 저장한 캡처·참조·fixture의 같은 바이트를 재사용해 실제 보고서·점수를 다시 생성한다.
-원본 요청·완료 캡처·사용량 영수증·실패 manifest는 해시로 보존을 확인하며 테스트 산출물에 원문을 복제하지 않는다.
-복구 동안 예산 예약이 생기지 않고 전역 장부와 원본 호출 행·전송 이벤트도 바뀌지 않아야 한다.
-복구 결과는 `recorded-capture-replay`, `liveExecutionPerformed=false`로 남으며 원본 FAILED를 완료로 덮어쓰지 않는다.
-Core 원문 수집·청킹·운영 색인 성능·실제 모델 품질·Kubernetes RAG live 검증은 포함하지 않는다.
+답변 생성과 DeepEval 판정 단계별로 승인과 정산에 같은 작업 ID를 전달한다.
+사용량이 확인되지 않은 호출도 포함해 실행 명세의 작업 순서와 실제 호출 장부를 대조한다.
 종료 예약 정리를 수행한 두 시나리오는 Prefect 상태 ID/시각·실행 파라미터 해시·정리 전후 장부와
 동일 요청 재전송 결과도 검사한다. 보정 두 시나리오는 `correction`에 증거 해시·응답 ID·전후 값도 남긴다.
 C1의 `skn-56 / 4fc3db7` 실제 서버 검증은 성공했으며, 이번 C2 확장본의 최신 SHA 실제 실행은 CI 확인 대상이다.
