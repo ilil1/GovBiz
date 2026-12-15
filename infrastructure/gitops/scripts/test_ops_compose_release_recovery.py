@@ -93,6 +93,13 @@ class PartialRollbackTests(unittest.TestCase):
             patch.object(release.journal, "_compose_name", return_value="ops-service-1"),
         ):
             release._target(self.saved, self.expected, self.service, self.new)
+            labels = item["Config"]["Labels"]
+            for wrong in (self.new, self.old[:12], "ops-sync-1", None):
+                labels["com.docker.compose.replace"] = wrong
+                with self.subTest(label=wrong), self.assertRaises(ValueError):
+                    release._target(self.saved, self.expected, self.service, self.new)
+            labels["com.docker.compose.replace"] = self.old
+            release._target(self.saved, self.expected, self.service, self.new)
             item["State"]["Running"] = True
             with self.assertRaises(ValueError):
                 release._target(self.saved, self.expected, self.service, self.new)

@@ -211,6 +211,18 @@ def _normalize_mount_order(host, mounts):
     host["Binds"] = sorted(binds)
     return host, sorted(mounts, key=lambda item: item["Destination"])
 
+def _matches_replacement(labels, replaced_id, compose_name):
+    # Compose 2.38 records the previous container ID, while newer releases
+    # record the service name and replica number. Both come from the journal.
+    return (
+        isinstance(replaced_id, str)
+        and ID.fullmatch(replaced_id) is not None
+        and isinstance(compose_name, str)
+        and bool(compose_name)
+        and labels.get("com.docker.compose.replace") in (replaced_id, compose_name)
+    )
+
+
 def _service_config(
     item, project, service, *, replacement=None, created_networks=None, original_oom=None
 ):
@@ -226,8 +238,8 @@ def _service_config(
     _normalize_environment(config)
     labels = dict(config.get("Labels") or {})
     if replacement is not None:
-        replaced_id, original_label = replacement
-        if labels.get("com.docker.compose.replace") != replaced_id:
+        replaced_id, compose_name, original_label = replacement
+        if not _matches_replacement(labels, replaced_id, compose_name):
             raise ValueError("Recreated service replacement identity differs")
         if original_label is None:
             labels.pop("com.docker.compose.replace", None)
@@ -460,13 +472,12 @@ def record_replacement_targets(output, key, identities):
         item = helper.storage.inspect(identities[service])
         inspected = _service_config(item, saved["project"], service)
         labels = item["Config"].get("Labels") or {}
+        original = saved["original_services"][service]
         if (
             inspected["id"] != identities[service]
             or inspected["image"] != saved["target_images"][service]
-            or labels.get("com.docker.compose.replace")
-            != saved["original_services"][service]["compose_name"]
-            or _compose_name(item, saved["project"], service)
-            != saved["original_services"][service]["compose_name"]
+            or not _matches_replacement(labels, original["id"], original["compose_name"])
+            or _compose_name(item, saved["project"], service) != original["compose_name"]
             or labels.get("com.docker.compose.config-hash") != rendered["service_hashes"][service]
         ):
             raise ValueError("Target service identity or configuration differs")
@@ -549,7 +560,11 @@ def verify_recreated_original(output, key, source):
             item,
             saved["project"],
             service,
-            replacement=(target["compose_names"][service], expected["replace_label"]),
+            replacement=(
+                target["identities"][service],
+                target["compose_names"][service],
+                expected["replace_label"],
+            ),
         )
         if (
             actual["id"] != source[service]

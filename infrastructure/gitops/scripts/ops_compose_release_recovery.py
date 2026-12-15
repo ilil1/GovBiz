@@ -75,7 +75,7 @@ def _target(saved, expected, service, identity):
         or seen["image"] != saved["target_images"][service]
         or labels.get("com.docker.compose.config-hash")
         != saved["target_render"]["service_hashes"][service]
-        or labels.get("com.docker.compose.replace") != expected["compose_name"]
+        or not journal._matches_replacement(labels, expected["id"], expected["compose_name"])
         or journal._compose_name(item, saved["project"], service) != expected["compose_name"]
         or state.get("Running") is not False
         or state.get("Restarting") is not False
@@ -242,7 +242,7 @@ def _rollback_service_locked(output, key, service, *, query, mysql_identity):
         item,
         saved["project"],
         service,
-        replacement=(expected["compose_name"], expected["replace_label"]),
+        replacement=(record["target"], expected["compose_name"], expected["replace_label"]),
         created_networks=networks,
         original_oom=expected["oom_kill_disable"],
     )
@@ -302,7 +302,7 @@ def verify_started_service(output, key, service, *, query):
         item,
         saved["project"],
         service,
-        replacement=(expected["compose_name"], expected["replace_label"]),
+        replacement=(receipt["target"], expected["compose_name"], expected["replace_label"]),
     )
     state = item.get("State") or {}
     if (

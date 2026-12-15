@@ -169,6 +169,20 @@ class ReleaseJournalTests(unittest.TestCase):
         ids = self.verify(original, observed)
         self.assertEqual(ids, {service: observed[service]["Id"] for service in self.services})
 
+    def test_rollback_id_label_must_match_the_target_being_replaced(self):
+        saved = self.saved()
+        observed = self.source("c")
+        for index, service in enumerate(self.services):
+            observed[service]["Config"]["Labels"]["com.docker.compose.replace"] = (
+                "b" * 63 + str(index)
+            )
+        ids = self.verify(saved, observed)
+        self.assertEqual(ids["ops-service"], observed["ops-service"]["Id"])
+        for wrong in (saved["original_services"]["ops-service"]["id"], ids["ops-service"], "b" * 12):
+            observed["ops-service"]["Config"]["Labels"]["com.docker.compose.replace"] = wrong
+            with self.subTest(label=wrong), self.assertRaisesRegex(ValueError, "replacement identity"):
+                self.verify(saved, observed)
+
     def test_changed_env_mount_image_or_project_is_rejected(self):
         original = self.saved()
         for mutator in (
@@ -318,6 +332,12 @@ class ReleaseJournalTests(unittest.TestCase):
         ):
             journal.record_replacement_targets("/private/archive", b"key", identities)
             write.assert_called_once()
+            for service, item in source.items():
+                item["Config"]["Labels"]["com.docker.compose.replace"] = (
+                    saved["original_services"][service]["id"]
+                )
+            journal.record_replacement_targets("/private/archive", b"key", identities)
+            self.assertEqual(write.call_count, 2)
             source["ops-service"]["Config"]["Labels"]["com.docker.compose.replace"] = "0" * 64
             with self.assertRaises(ValueError):
                 journal.record_replacement_targets("/private/archive", b"key", identities)

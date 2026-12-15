@@ -258,7 +258,7 @@ def verify_targets(output, key, identities, *, stopped_context=None, committed_r
             or item.get("Image") != saved["target_images"][service]
             or labels.get("com.docker.compose.config-hash")
             != saved["target_render"]["service_hashes"][service]
-            or labels.get("com.docker.compose.replace") != expected["compose_name"]
+            or not journal._matches_replacement(labels, expected["id"], expected["compose_name"])
             or journal._compose_name(item, saved["project"], service) != expected["compose_name"]
         ):
             raise ValueError("Target ownership differs")
