@@ -13,6 +13,7 @@ import re
 import sys
 from time import perf_counter
 
+from govbiz_evaluation_contracts.execution_spec import read_release
 from govbiz_evaluation_contracts.resources import evidence_root
 
 from govbiz_ai_runtime.config import (
@@ -42,8 +43,19 @@ def require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
+def _archived_capture_hashes(fixture_hash: str) -> set[str]:
+    """과거 공고는 등록된 자료와 해당 자료의 저장 답변만 재생한다."""
+    return {
+        capture_hash
+        for dataset in read_release()["datasets"].values()
+        if dataset["fixture_sha256"] == fixture_hash
+        for capture_hash in dataset["captures"].values()
+    }
+
+
 def load_fixture(path: Path) -> tuple[dict, list[tuple[dict, SupportProgramEvidenceAnswerRequest]], str]:
     raw = path.read_bytes()
+    fixture_hash = digest(raw)
     fixture = json.loads(raw)
     require(isinstance(fixture, dict), "fixture must be an object")
     official = fixture.get("schemaVersion") == "support-program-evidence-eval-v2"
@@ -52,8 +64,7 @@ def load_fixture(path: Path) -> tuple[dict, list[tuple[dict, SupportProgramEvide
     require(fixture.get("scope", "fixed-answer-context-only") == "fixed-answer-context-only", "unsupported fixture scope")
     require(fixture.get("dataType") == ("official-html-snapshot" if official else "admin-provided" if managed else "synthetic"), "fixture source type differs")
     if official:
-        from support_program_evidence.preparation.official_snapshot import validate_fixture
-        validate_fixture(fixture)
+        require(bool(_archived_capture_hashes(fixture_hash)), "unregistered historical fixture")
     require(fixture.get("referenceSource") == ("admin-authored" if managed else "ai-authored"), "reference source must be disclosed")
     documents = fixture.get("documents")
     cases = fixture.get("cases")
@@ -107,7 +118,7 @@ def load_fixture(path: Path) -> tuple[dict, list[tuple[dict, SupportProgramEvide
             require(isinstance(values, list) and (bool(values) or optional) and
                     all(isinstance(value, str) and bool(value.strip()) for value in values), f"{field} required")
         prepared_cases.append((case, request))
-    return fixture, prepared_cases, digest(raw)
+    return fixture, prepared_cases, fixture_hash
 
 
 def request_digest(request: SupportProgramEvidenceAnswerRequest) -> str:
@@ -158,8 +169,11 @@ def report(fixture: dict, prepared: list, fixture_hash: str, capture: dict | Non
         result["measurementKind"] = "admin-entered-answer"
         result["modelMeasured"] = False
     if historical:
-        from support_program_evidence.preparation.official_snapshot import validate_projection
-        validate_projection(fixture, capture)
+        # The archive stores UTF-8 JSON with two-space indentation and a final newline.
+        raw = (json.dumps(capture, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
+        require(fixture.get("schemaVersion") == "support-program-evidence-eval-v2"
+                and digest(raw) in _archived_capture_hashes(fixture_hash),
+                "unregistered historical capture")
         result["measurementKind"] = "historical-answer-projection"
         result["provenance"] = capture["provenance"]
     # v1 historical captures predate the explicit field; other scopes are never relabeled.

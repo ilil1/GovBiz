@@ -274,9 +274,10 @@ Web 첫 실행은 테스트 시작 전 worker timeout이었고 같은 명령의 
 
 ### 운영과 전체 RAG의 완료 증거
 
-전체 RAG는 [기존 검색 평가](../evaluation/support-program-search/README.md),
-[실제 흐름 실행](../backend/ai-service/integration/serve_flow.py),
-[흐름 검증](../llm-evaluation-pipelines/engine/preparation/verify_flow.py)을 재사용한다.
+[공고 검색 평가](../evaluation/support-program-search/README.md)로 검색 순위를 확인한다.
+Core가 검색한 문단과 답변 생성에 사용한 근거, 최종 인용은
+[다중 청크 검색과 인용 검증](../infrastructure/llmops/README.md#core-다중-청크-검색과-인용-검증)에서 대조한다.
+실제 모델 호출을 기록할 때는 [AI HTTP 실행 도구](../backend/ai-service/integration/serve_flow.py)를 사용한다.
 검색 후보·필터·순위·근거 선택·답변 지표를 분리하고 index/문서 snapshot·chunker/embedding/reranker 버전을
 해당 기능에 맞게 고정한다. Core부터 내부 요청에 추적 문맥을 전달해 검색 실패·근거 부족·모델 오류를 구분한다.
 추가 추적 의존성이 필요하면 구현 전에 알린다.

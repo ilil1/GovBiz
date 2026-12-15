@@ -90,21 +90,19 @@ TC01은 설립·근로자 기준 미기재와 출시일 기준 설명을 실제�
 - [공식 Core 캡처](core/capture.json) · [공식 OpenAI 캡처](api/api-capture.json)
 - [가상 질문·근거](../../target-coverage-fixture.json) · [공식 HTML 출처 메타데이터](../../../../backend/core-service/src/test/resources/support-program-evidence/official-sources.json)
 
-저장소 루트에서 다음을 실행합니다. API 키·서버·MySQL·Qdrant가 필요하지 않습니다.
+가상 공고의 저장 답변은 저장소 루트에서 다음 명령으로 재채점할 수 있습니다.
+실제 공고 6문항은 [고정 근거 재채점 안내](../../README.md#실제-공고의-과거-답변을-검토-자료로-사용)를 따릅니다.
+두 경우 모두 API 키·서버·MySQL·Qdrant가 필요하지 않습니다.
 
 ```bash
 uv run --project llm-evaluation-pipelines --locked python -m support_program_evidence.evaluators.evaluate \
   --fixture evaluation/answer-history/target-coverage-fixture.json \
   --capture evaluation/answer-history/runs/target-coverage-20260907-v1/capture.json
 
-uv run --project llm-evaluation-pipelines --locked python -m support_program_evidence.preparation.verify_flow \
-  --run-dir evaluation/answer-history/runs/official-flow-20260907-v2 \
-  --fixture backend/core-service/src/test/resources/support-program-evidence/official-sources.json
-
 uv run --project llm-evaluation-pipelines --locked --extra dev python -m pytest llm-evaluation-pipelines/engine/tests
 ```
 
-평가 도구 전체 **118개 테스트 통과**로 기존·신규 가상 캡처와 공식 v1/v2를 함께 재검사했습니다.
+2026년 9월 7일에는 기존·신규 가상 캡처와 공식 v1/v2를 함께 재검사했고 당시 평가 도구 테스트 **118개가 통과**했습니다.
 가상 자료는 캡처의 fixture 해시에 맞는 원문을 선택하며, 알려지지 않은 해시는 거부합니다.
 공식 라이브 통합 테스트의 공개 요청 6건도 통과했습니다. AI 전체 207개는 프롬프트 수정 직후 통과했고,
 이번 실제 실행 중 production 코드는 추가 변경하지 않았습니다.

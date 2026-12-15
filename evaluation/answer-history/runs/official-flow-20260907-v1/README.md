@@ -117,12 +117,12 @@ E10의 이번 표현 개선을 번호 선택 방식의 일반적 의미 품질 �
 | Core `./gradlew clean test --no-daemon`, JDK 21·MySQL 8.4 | 344개 통과, 실패·오류·건너뜀 0개 |
 | AI Service `./.venv/bin/python -m pytest` | 전체 206개 통과 |
 | `python -m pytest evaluation/support-program-evidence` | 103개 통과; 공유 기록 재계산·변조·호출 한도·비밀정보 보호 포함 |
-| `verify_flow.py --run-dir ...` | 공식 6건 무결성·인용·호출 수·토큰 재검증 통과 |
+| 당시 공식 공고 실행 기록 대조 | 6건의 원문·인용·호출 수·토큰 검증 통과 |
 | `git diff --check` | 통과 |
 
-[실행 안내](../../README.md)의 `python -m support_program_evidence.preparation.verify_flow --run-dir ...`는 원문·fixture·청크 해시, 공고 식별자,
-Core 각 요청/응답·인용, 공식 API 호출 순서·생성 출력·사용량을 검사합니다. 실패 원본을 포함한 가상
-캡처는 `python -m support_program_evidence.evaluators.evaluate --capture ...`로 재계산할 수 있습니다. 실패 캡처의 종료 코드 1은 보존된 미완료 실행입니다.
+당시 [Core 실행 기록](core/capture.json)과 [OpenAI 호출 기록](api/api-capture.json)에서
+공고 식별자, 원문과 청크의 해시, 요청·응답과 인용, 호출 순서와 사용량을 대조했습니다.
+가상 공고의 저장 답변은 [평가 안내](../../README.md)에 따라 재채점할 수 있습니다.
 
 API 요청은 본문 대신 SHA-256만 보존하므로 그 본문을 다시 해시할 수 없습니다. Core와 API 기록의 연결은
 순서·생성 출력 대조이며 외부 호출의 암호학적 증명이 아닙니다. `completed`는 실행 완료이고 의미 품질 합격이 아닙니다.

@@ -468,17 +468,12 @@ Frontend·Core·AI Service 자동 테스트와 스텁 기반 Compose 검증은 �
 
 ### 12.7 재현 방법과 후속 계획
 
-저장소 루트에서 아래 명령으로 **기존 기록**을 검증할 수 있습니다. 외부 API나 운영 DB를 호출하지 않으며 새로운 검색 성능을 측정하는 명령은 아닙니다.
+저장소 루트에서 다음 명령으로 **Nori v2의 저장 입력·순위·집계**를 검증할 수 있습니다. 외부 API나 운영 DB를 호출하지 않습니다.
 
 ```bash
-# Nori v2의 저장 입력·순위·집계 검증(Python 3.11 이상)
+# Python 3.11 이상
 python3 -B evaluation/support-program-search/compare_lexical_v2.py \
   --verify-report evaluation/support-program-search/runs/lexical-v2-20260913-v1/report.json
-
-# 공식 HTML RAG 캡처의 요청·응답·인용 경로 검증
-uv run --project llm-evaluation-pipelines --locked python -m support_program_evidence.preparation.verify_flow \
-  --run-dir evaluation/answer-history/runs/official-flow-20260907-v2 \
-  --fixture backend/core-service/src/test/resources/support-program-evidence/official-sources.json
 ```
 
 2026-09-17 재검사에서 한국어 48문항, 후보 예산 300문항, Nori v2 저장 보고서 검증이 통과했습니다. RRF 비교의 지표·입력 해시는 일치했으며 현재 평가기 소스 해시는 과거 실행 때와 달랐습니다. 지연 보고서는 생성 시각을 제외하고 재계산 결과가 일치했고, 가상 RAG와 공식 v1/v2 캡처 검사도 통과했습니다. 공식 RAG 녹화기 코드 역시 과거 실행 버전과 현재 버전이 달랐습니다. 이는 보존 자료의 계산·일관성 확인이며 과거 실행의 진위나 AI 라벨의 사실 정확도 인증은 아닙니다.

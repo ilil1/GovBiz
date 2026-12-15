@@ -6,7 +6,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
-from .resources import source_path
+from .resources import ENGINE_MODULES, source_path
 
 AI = "backend/ai-service/"
 OPS = "backend/ops-service/apps/evaluations/"
@@ -23,8 +23,6 @@ DEPENDENCIES = (
 )
 EVALUATION_FILES = (
     EVIDENCE + "evaluate.py",
-    EVIDENCE + "official_snapshot.py",
-    EVIDENCE + "verify_flow.py",
     EVIDENCE + "reporting.py",
     EVIDENCE + "faithfulness.py",
     EVIDENCE + "answer_relevancy.py",
@@ -35,8 +33,6 @@ EVALUATION_FILES = (
 )
 GENERATION_FILES = (
     EVIDENCE + "evaluate.py",
-    EVIDENCE + "official_snapshot.py",
-    EVIDENCE + "verify_flow.py",
     AI + "app/config.py",
     AI + "app/support_program_evidence/prompt.py",
     AI + "app/support_program_evidence/agent.py",
@@ -54,7 +50,7 @@ PIPELINE_FILES = (
     "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/execution_webhook.py",
     "packages/govbiz-ai-runtime/src/govbiz_ai_runtime/__init__.py",
     EVIDENCE + "__init__.py",
-    *(EVIDENCE + part + "/__init__.py" for part in ("evaluators", "reports", "integrations", "preparation")),
+    *(EVIDENCE + part + "/__init__.py" for part in ENGINE_MODULES),
     AI + "app/support_program_evidence/__init__.py",
     PIPELINES + "__init__.py",
     PIPELINES + "serve.py",

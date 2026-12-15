@@ -8,14 +8,15 @@ import pytest
 
 from support_program_evidence.evaluators import evaluate
 from support_program_evidence.reports import reporting
-from support_program_evidence.preparation import official_snapshot as official
-def test_projection_is_reproducible_and_preserves_recorded_requests_and_answers():
-    fixture, capture = official.build(SOURCE_ROOT)
-    assert (OUTPUT / "fixture.json").read_bytes() == official.encoded(fixture)
-    saved = json.loads((OUTPUT / "capture.json").read_bytes())
-    assert capture["runnerSha256"] == official.digest(Path(official.__file__).read_bytes())
-    assert {**capture, "runnerSha256": saved["runnerSha256"]} == saved
-    # Historical captures retain their original transformation fingerprint.
+
+RUNS = Path(__file__).resolve().parents[3] / "evaluation/answer-history/runs"
+SOURCE = RUNS / "official-flow-20260907-v2"
+OUTPUT = RUNS / "official-answer-20260907-v2"
+REVISED = RUNS / "official-answer-20260907-v3"
+
+
+def test_archived_projection_preserves_recorded_requests_and_answers():
+    capture = json.loads((OUTPUT / "capture.json").read_bytes())
     loaded = evaluate.load_fixture(OUTPUT / "fixture.json")
     core = json.loads((SOURCE / "core/capture.json").read_bytes())
     for (_, request), source, record in zip(loaded[1], core["cases"], capture["cases"], strict=True):
@@ -48,7 +49,7 @@ def test_tampered_or_mislabelled_fixture_is_rejected(tmp_path, change):
     fixture = json.loads((OUTPUT / "fixture.json").read_bytes())
     change(fixture)
     path = tmp_path / "fixture.json"
-    path.write_bytes(official.encoded(fixture))
+    path.write_text(json.dumps(fixture, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     with pytest.raises(ValueError):
         evaluate.load_fixture(path)
 
@@ -96,45 +97,54 @@ def test_new_answer_capture_uses_v1_and_keeps_official_source_identity():
     assert report["dataType"] == "official-html-snapshot"
     assert "measurementKind" not in report
 
-SOURCE_ROOT = Path(__file__).resolve().parents[3]
-OUTPUT = SOURCE_ROOT / "evaluation/answer-history/runs/official-answer-20260907-v2"
-SOURCE = SOURCE_ROOT / "evaluation/answer-history/runs/official-flow-20260907-v2"
 
-
-@pytest.mark.parametrize("revision", [False, True], ids=["original", "reference-revision"])
-@pytest.mark.parametrize("tamper", [None, "runnerSha256", "answer"])
-def test_historical_cli_checks_approved_bytes_before_recorder_compatible_replay(tmp_path, monkeypatch, revision, tamper):
-    from support_program_evidence.preparation import revise_official_reference
-    from govbiz_evaluation_contracts.resources import source_path
-
-    module = revise_official_reference if revision else official
-    dataset = "official-answer-20260907-v3" if revision else "official-answer-20260907-v2"
-    original = SOURCE_ROOT / "evaluation/answer-history/runs" / dataset
-    target = tmp_path / "evaluation/answer-history/runs" / dataset
-    target.mkdir(parents=True)
-    for name in ("fixture.json", "capture.json", "report.json"):
-        (target / name).write_bytes((original / name).read_bytes())
-    for name in ("capture_catalog.json", "execution_release.json"):
-        logical = "backend/ops-service/apps/evaluations/" + name
-        output = source_path(logical, tmp_path)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(source_path(logical, SOURCE_ROOT).read_bytes())
-    fixture = json.loads((target / "fixture.json").read_bytes())
-    regenerated = json.loads((target / "capture.json").read_bytes())
-    regenerated["runnerSha256"] = official.digest(Path(module.__file__).read_bytes())
-    monkeypatch.setattr(module, "build", lambda *_args, **_kwargs: (fixture, regenerated))
-    capture_path = target / "capture.json"
-    if tamper:
-        capture = json.loads(capture_path.read_bytes())
-        if tamper == "runnerSha256":
-            capture["runnerSha256"] = "0" * 64
-        else:
-            capture["cases"][0]["response"]["answer"] += " tampered"
-        capture_path.write_bytes(official.encoded(capture))
-    before = {name: (target / name).read_bytes() for name in ("fixture.json", "capture.json", "report.json")}
-    if tamper:
-        with pytest.raises(ValueError, match="registered historical capture hash differs"):
-            module.main(["--repository", str(tmp_path)])
+@pytest.mark.parametrize("archive", [OUTPUT, REVISED])
+@pytest.mark.parametrize("tamper", ["runnerSha256", "answer", "other-version"])
+def test_only_registered_captures_can_replay_for_their_fixture(archive, tamper):
+    loaded = evaluate.load_fixture(archive / "fixture.json")
+    capture = json.loads((archive / "capture.json").read_bytes())
+    if tamper == "runnerSha256":
+        capture["runnerSha256"] = "0" * 64
+    elif tamper == "answer":
+        capture["cases"][0]["response"]["answer"] += " tampered"
     else:
-        module.main(["--repository", str(tmp_path)])
-    assert before == {name: (target / name).read_bytes() for name in before}
+        other = REVISED if archive == OUTPUT else OUTPUT
+        capture = json.loads((other / "capture.json").read_bytes())
+    with pytest.raises(ValueError, match="unregistered historical capture"):
+        evaluate.report(*loaded, capture)
+
+
+def test_revision_preserves_history_and_only_changes_h01_reference_conditions():
+    fixture = json.loads((REVISED / "fixture.json").read_bytes())
+    capture = json.loads((REVISED / "capture.json").read_bytes())
+    old_fixture = json.loads((OUTPUT / "fixture.json").read_bytes())
+    old_capture = json.loads((OUTPUT / "capture.json").read_bytes())
+    assert fixture["referenceSource"] == "ai-authored"
+    assert fixture["documents"] == old_fixture["documents"]
+    assert fixture["cases"][1:] == old_fixture["cases"][1:]
+    before, after = old_fixture["cases"][0], fixture["cases"][0]
+    assert after["referenceFacts"][1:] == before["referenceFacts"]
+    assert after["referenceFacts"][0] == "지원 대상의 기업 규모·업종 범위는 중소·중견 제조기업"
+    assert after["forbiddenClaims"][:-1] == before["forbiddenClaims"]
+    def unchanged(case):
+        return {k: v for k, v in case.items() if k not in {"referenceFacts", "forbiddenClaims"}}
+    assert unchanged(before) == unchanged(after)
+    assert capture["cases"] == old_capture["cases"]
+    assert capture["apiResponses"] == old_capture["apiResponses"]
+    assert capture["provenance"]["previousProjectionSha256"] == evaluate.digest((OUTPUT / "capture.json").read_bytes())
+    assert capture["modelApiCalls"] == 0 and capture["model"] == "gpt-5.6-luna"
+    assert fixture["referenceRevision"]["changedCaseIds"] == ["H01"]
+    assert fixture["referenceRevision"]["sourceQuote"] in fixture["documents"][0]["source"]["content"]
+
+
+def test_registered_revision_reproduces_report_without_changing_model_input():
+    previous = evaluate.load_fixture(OUTPUT / "fixture.json")
+    current = evaluate.load_fixture(REVISED / "fixture.json")
+    saved = json.loads((REVISED / "capture.json").read_bytes())
+    assert [request.model_dump() for _, request in previous[1]] == [request.model_dump() for _, request in current[1]]
+    # Replaying history preserves the recorded transformer rather than relabelling it.
+    report = evaluate.report(*current, saved)
+    assert json.loads((REVISED / "report.json").read_bytes()) == report
+    assert report["semanticFaithfulness"] is None and report["semanticReviewRequired"]
+    assert report["measurementKind"] == "historical-answer-projection"
+    assert previous[2] != current[2]

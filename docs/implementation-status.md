@@ -343,7 +343,7 @@ TTL은 성공 후 재사용 기한이며 만료 즉시 물리 삭제를 보장�
 - [4단계 1차 후보 검색 비교](../evaluation/support-program-search/runs/support-program-catalog-20260906-v1/stage4-v1/README.md): 동일 질문의 RRF 결합 전후·제한시간 정렬
 - [4단계 2차 고정 후보 랭킹 비교](../evaluation/support-program-search/runs/support-program-catalog-20260906-v1/stage4-v2/README.md): 지원 목적 판단 전후·응답 지연·토큰 사용량
 - [4단계 요청 제한·최종 통합 검증](support-program-request-limits.md#4단계-최종-통합-검증-2026-09-06): 제한 구현과 전체 Compose 통과 기록
-- [5단계 HTML RAG 후속 검증](../evaluation/answer-history/runs/official-flow-20260907-v1/README.md): 인용 ID 오류 수정·공식 공고 전체 경로·AI-only 정성 검토·API 없는 기록 재검사
+- [5단계 HTML RAG 후속 검증](../evaluation/answer-history/runs/official-flow-20260907-v1/README.md)에서 인용 ID 오류 수정과 공식 공고 6문항의 실행 결과, AI 정성 검토 기록을 확인할 수 있습니다.
 - [5단계 대상 조건 요약 검증](../evaluation/answer-history/runs/official-flow-20260907-v2/README.md): H01 누락 보완·가상 6건 및 공식 6건·전후 조건/사용량 비교
 
 저장소를 받은 개발자는 공유 자료 안내의 `verify-shared-run.py --with-capture` 명령으로 API 키·DB·Excel 없이

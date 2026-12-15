@@ -28,7 +28,6 @@ ENGINE_MODULES = {
     "evaluators": ("evaluate", "faithfulness", "answer_relevancy"),
     "reports": ("reporting",),
     "integrations": ("budget_client", "artifact_client"),
-    "preparation": ("verify_flow", "official_snapshot", "revise_official_reference"),
 }
 SOURCES = {
     **METADATA,

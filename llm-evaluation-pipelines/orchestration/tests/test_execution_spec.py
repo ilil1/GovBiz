@@ -108,7 +108,7 @@ def test_langfuse_version_is_pinned_and_mismatch_is_rejected():
     EVIDENCE + "evaluators/__init__.py",
     EVIDENCE + "reports/__init__.py",
     EVIDENCE + "integrations/__init__.py",
-    EVIDENCE + "preparation/__init__.py",
+    EVIDENCE + "evaluate.py",
     OPS + "quality_policy.py",
     EVIDENCE + "target-coverage-fixture.json",
     EVIDENCE + "runs/target-coverage-20260907-v1/capture.json",

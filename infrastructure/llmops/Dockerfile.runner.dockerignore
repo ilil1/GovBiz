@@ -33,11 +33,6 @@
 !llm-evaluation-pipelines/engine/integrations/__init__.py
 !llm-evaluation-pipelines/engine/integrations/budget_client.py
 !llm-evaluation-pipelines/engine/integrations/artifact_client.py
-!llm-evaluation-pipelines/engine/preparation/
-!llm-evaluation-pipelines/engine/preparation/__init__.py
-!llm-evaluation-pipelines/engine/preparation/official_snapshot.py
-!llm-evaluation-pipelines/engine/preparation/verify_flow.py
-!llm-evaluation-pipelines/engine/preparation/revise_official_reference.py
 **/__pycache__
 **/*.pyc
 **/.env*

@@ -13,7 +13,6 @@ llm-evaluation-pipelines/
 │   ├── evaluators/                # 답변 생성 요청, 상태·인용 채점, DeepEval 판정
 │   ├── reports/                   # 기준·후보 지표 비교 및 보고서 생성
 │   ├── integrations/              # Ops 예산 승인·정산 및 결과 저장
-│   ├── preparation/               # 평가 입력 준비와 검증
 │   └── tests/
 ├── orchestration/                 # govbiz-orchestration의 Prefect 실행 코드
 │   ├── flows.py                   # Ops 요청 처리, 실행 방식 선택, 복구
@@ -66,7 +65,7 @@ Ops가 승인하면 `evaluate_saved_capture.fn`을 같은 실행 안에서 호�
 실행기 이미지에 평가 원문이나 저장 답변을 포함하지 않는다. `bundle_runner_inputs.py`는 코드 검증에
 필요한 의존성 명세와 잠금 파일만 묶는다. `tests/fixtures/`는 테스트에서만 사용한다.
 [과거 답변과 실행 기록](../evaluation/answer-history/)은 Ops의 이력 조회와 오프라인 재현용이다.
-과거 기록의 식별자와 해시는 보존하고 원본 검증은 CI에서 별도로 수행한다.
+과거 공고 답변을 재채점할 때는 등록된 자료와 저장 답변의 해시가 일치해야 한다.
 과거 접수 상태를 재현하는 격리 테스트에서만 실행기에 해당 기록을 읽기 전용으로 연결한다.
 
 실행 명세의 파일 식별자는 디렉터리를 옮겨도 유지한다. 예를 들어 `pipelines/evaluation/flows.py`는

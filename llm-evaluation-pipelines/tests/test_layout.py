@@ -161,9 +161,7 @@ def test_installed_evaluation_package_omits_flat_compatibility_modules(tmp_path)
             sys.executable, "-I", "-c",
             "import importlib.util; "
             "names = ('evaluate', 'reporting', "
-            "'budget_client', 'embedding_budget', 'rag_budget', "
-            "'verify_flow', 'official_snapshot', "
-            "'revise_official_reference'); "
+            "'budget_client', 'embedding_budget', 'rag_budget', 'preparation'); "
             "assert all(importlib.util.find_spec('support_program_evidence.' + n) is None for n in names)",
         ],
         cwd=tmp_path, capture_output=True, text=True, timeout=60, check=False,

@@ -312,7 +312,7 @@ Langfuse 화면에서 직접 작성한 버전도 선택할 수 있습니다. Lan
 이전 자료 ID·해시, 변경 사례, 사유, 원문 인용을 반환하며 React 상세에 표시합니다.
 기존 버전에는 이 필드가 null이고 이전 API에서 필드가 없어도 화면은 동작합니다.
 모델 응답은 과거 자료 그대로이며 이전 버전의 사람 승인·비교 기준을 승계하지 않습니다.
-[자료 생성·검증 방법](../../evaluation/answer-history/README.md#실제-공고의-과거-답변을-검토-자료로-사용)을 참고하세요.
+[저장 답변 재채점 방법](../../evaluation/answer-history/README.md#실제-공고의-과거-답변을-검토-자료로-사용)을 참고하세요.
 
 첫 전체 실행은 [LLMOps 개발 환경](../../infrastructure/llmops/README.md#django-운영-화면)을 따르세요.
 화면은 `frontend/web`의 React가 [localhost:5173/ops/evaluations](http://localhost:5173/ops/evaluations)에서
@@ -372,9 +372,9 @@ Django HTTP 요청 안에서는 평가하지 않으며 Django에 평가 SDK 전�
 
 ## 실제 공고의 과거 답변 검토
 
-`official-answer-20260907-v2`를 등록했다. 실제 기업마당 공고 2개·질문 6개를 고정 근거 범위로
-재평가하며, 과거 `gpt-5.6-luna` 응답을 현재 모델 결과로 표시하지 않는다. 기존 `replay` 접수·검토·
-품질 판정·기준 API를 사용한다. 새 DB migration·의존성·모델 호출은 필요 없다.
+`official-answer-20260907-v2`와 `official-answer-20260907-v3`는 실제 기업마당 공고 2개·질문 6개의
+과거 `gpt-5.6-luna` 답변을 보존한다. Ops에서 기존 이력과 검토 결과를 조회할 수 있다.
+오프라인에서는 등록된 자료와 답변을 다시 채점할 수 있다. T3·T6에서 새로 실행하려면 T1에 자료를 등록한다.
 
 `GET .../{id}/review`의 material에 선택 필드 `data_type`, `candidate_origin`, `recorded_model`,
 `recorded_at`을 추가했다. 사례의 `source`는 공식 URL·수집 시각·HTML/본문 해시·수집 범위를 담으며

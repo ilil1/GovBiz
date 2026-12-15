@@ -19,7 +19,6 @@
 - `evaluators/`에서 답변 상태와 필수 근거 인용 여부를 채점하고 DeepEval로 근거 충실도와 질문 관련성을 판정합니다.
 - `reports/`: 평가 결과의 비교 지표와 JSON 보고서를 만듭니다.
 - `integrations/`에서 Ops에 예산 승인·정산과 결과 저장을 요청합니다.
-- `preparation/`: 공고 원문 및 평가 자료 검증·준비 도구를 둡니다.
 - `llm-evaluation-pipelines/engine/tests/`: 평가 패키지 테스트입니다. 합성 테스트 자료는 [테스트 입력](../../llm-evaluation-pipelines/tests/fixtures/)에 있습니다.
 
 이전 실행 명세에 저장된 평가 파일의 논리 경로는 보존하되, 실행 시 해시는 이동한 실제
@@ -45,47 +44,34 @@ Core HTTP 호출·새 원문 수집·임베딩·답변 생성·사람 평가를 
 
 ## 실제 공고의 과거 답변을 검토 자료로 사용
 
-**참조 보완 v3:** `official-answer-20260907-v3`는 아래 v2의 H01 참조 조건에
-원문의 **중소·중견 제조기업** 범위를 추가한 별도 데이터셋이다. 기존 v2는 수정하지 않았으며
-원문·질문·청크·답변·당시 모델·사용량도 그대로다. 변경 사유·원문 인용·이전 자료 해시는
-`referenceRevision`에 보존하고 Ops 상세의 **참조 조건 변경 내용**에 표시한다.
-이는 AI 작성 참조의 보완이며 사람 승인이나 현재 모델 평가가 아니다. v2의 검토·기준을
-승계하지 않으므로 v3의 기준 자료와 모든 사례를 별도로 검토해야 한다.
+`official-answer-20260907-v2`는 [기업마당 공고 2개·질문 6개에 대한 실행 기록](runs/official-flow-20260907-v2/README.md)에서
+당시 답변에 사용한 근거와 청크 ID, 질문, 응답을 그대로 보존한 자료입니다. 고정된 근거로 답변 상태와
+인용 여부를 다시 채점할 수 있습니다. 이 결과로 검색 순위나 현재 모델의 성능을 판단할 수는 없습니다.
+
+`official-answer-20260907-v3`는 H01의 참조 조건에 원문의 **중소·중견 제조기업** 범위를 추가했습니다.
+질문·근거·모델 답변·사용량은 v2와 같습니다. Ops 상세의 **참조 조건 변경 내용**에서 변경 사유와
+원문 인용을 확인할 수 있습니다. 두 버전의 참조 조건은 AI가 작성했으며 v2의 사람 승인과 비교 기준은
+v3에 승계되지 않습니다.
+
+- 두 버전 모두 평가 자료와 답변의 파일 형식은 v2입니다. 엔진은 실행 명세에 등록된 평가 자료의 해시와
+  그 자료에 연결된 저장 답변의 해시를 확인합니다.
+- `measurementKind=historical-answer-projection`은 당시 `gpt-5.6-luna` 답변을 사용했다는 뜻입니다.
+  `runnerSha256`은 당시 변환 도구의 해시이며 원본 기록기 해시는 `provenance.sourceRecorderSha256`에 있습니다.
+- 기록된 사용량은 답변 6건의 입력 7,446토큰과 출력 494토큰입니다. 임베딩 사용량은 제외합니다.
+  확인할 수 없는 시간 제한과 전체 응답 지연은 `null`로 유지합니다.
+
+저장소 루트에서 다음 명령으로 두 버전의 보고서를 다시 계산할 수 있습니다.
+모델을 호출하거나 원본 파일과 사람 검토 기록을 변경하지 않습니다.
 
 ```bash
-uv run --project llm-evaluation-pipelines --locked python -m support_program_evidence.preparation.revise_official_reference --repository "$PWD"
+for version in v2 v3; do
+  run="evaluation/answer-history/runs/official-answer-20260907-${version}"
+  llm-evaluation-pipelines/.venv/bin/python -m support_program_evidence.evaluators.evaluate \
+    --fixture "$run/fixture.json" --capture "$run/capture.json"
+done
 ```
 
-위 명령은 저장한 v3를 재생성 결과와 대조한다. `--write`는 v3 파일만 작성하며 DB나 모델 API를
-호출하지 않는다. 기존 v2의 바이트가 변경되면 변환을 거절한다. v3의 등록도 아래와 같이
-Ops·실행기의 일치하는 release 반영을 필요로 한다.
-
-`official-answer-20260907-v2`는 저장해 둔 기업마당 **실제 공고 2개·질문 6개**의 고정 근거 자료다.
-[원본 실행](runs/official-flow-20260907-v2/README.md)을 먼저 검증한 뒤 당시 답변 요청의 청크 ID·본문과
-응답을 그대로 보존했다. RAG 전체 결과를 고정 근거 답변 범위로 투영한 것으로, 검색 품질은 평가하지 않는다.
-
-- fixture v2의 `dataType=official-html-snapshot`은 실제 출처를 표시한다. 참조 조건은 계속
-  `referenceSource=ai-authored`이며 사람 승인과 별개다. v1 가상 자료의 제한은 유지한다.
-- URL·수집 시점·저장 HTML 조각·해시·추출 본문·청크를 함께 고정하고 로더가 그 관계를 검증한다.
-  이 검증은 파일의 정합성을 확인하며 공식 서버의 진위 서명이나 최신 공고 재수집 증명이 아니다.
-- capture v2의 `measurementKind=historical-answer-projection`과 원본 Core/API/fixture 해시를 보존한다.
-  모델은 당시 `gpt-5.6-luna`다. 새로운 API 호출은 0회이며 현재 모델의 성능으로 해석하지 않는다.
-  `runnerSha256`은 **변환 도구**의 해시이고 당시 기록기 해시는 `provenance.sourceRecorderSha256`이다.
-- 당시 실행 설정을 캡처만으로 확정할 수 없는 timeout과 답변 전체 지연은 null로 둔다.
-  사용량은 당시 답변 6건(입력 7,446·출력 494)의 기록이며 임베딩 사용량은 답변 평가에서 제외한다.
-  새 누적 예산 장부에 과거 사용량을 자동 반영하지 않는다.
-- HTML 제목·본문 조각만 포함한다. 첨부파일·현재 사이트 변경·다중 청크 검색은 범위 밖이다.
-  특히 H01의 기존 AI 참조는 대상 규모 표현의 누락 가능성이 기록돼 있다. 자동 승인하지 말고
-  원문과 대조하여 보류/수정 필요를 판단한다. 참조 수정은 별도 자료 버전으로 만들어야 한다.
-
-무료 변환 검증(기존 원본이나 사람 검토 기록은 변경하지 않음):
-
-```bash
-uv run --project llm-evaluation-pipelines --locked python -m support_program_evidence.preparation.official_snapshot --repository "$PWD"
-```
-
-과거 실행 원본은 그대로 보존한다. 새 평가가 필요하면 T1에서 공고 근거·질문·저장 답변을
-새 버전으로 등록한 뒤 해당 자료를 선택한다. 위 명령은 로컬 재현용이다.
+새 평가가 필요하면 T1에서 공고 근거·질문·저장 답변을 새 버전으로 등록한 뒤 해당 자료를 선택합니다.
 
 ## Core 캡처와 Ops 평가 범위
 
@@ -183,7 +169,8 @@ Core·DB·Frontend 코드는 변경하지 않아 이번에는 해당 전체 회�
 - 추가 fixture SHA-256: `7cc1224e143f772e80713f267ed9b3b6d0262cabe75383b64f3e6b77ad496f8b`
 
 새 질문의 답변 6회와 공식 전체 경로 14회(답변 6 + 임베딩 8), 합계 20회를 사용했고 재시도는 없었습니다.
-사용량·의미 판정·전후 차이와 API 없는 재계산 명령은 [검증 보고서](runs/official-flow-20260907-v2/README.md)에 있습니다.
+사용량·의미 판정·전후 차이는 [검증 보고서](runs/official-flow-20260907-v2/README.md)에 있습니다.
+저장한 답변의 상태와 인용 여부는 [고정 근거 재채점 명령](#실제-공고의-과거-답변을-검토-자료로-사용)으로 다시 확인할 수 있습니다.
 기존 캡처는 덮지 않았으며, 이번 검증이 끝난 뒤 평가용 서버와 임시 Qdrant를 종료했습니다.
 
 관측 오류에 맞춘 명확한 지침과 별도 실제 모델 평가를 사용하는 방식은
@@ -468,13 +455,8 @@ Qdrant를 사용하면 호출 조건이 달라지므로 같은 조건 비교가 
 위 예제에서 직접 만든 컨테이너라면 `docker stop govbiz-rag-evaluation`으로 종료합니다.
 `--rm`이므로 임시 벡터는 제거되지만 별도 출력 경로의 캡처 파일은 유지됩니다.
 
-공유 결과는 API 없이 다시 검사할 수 있습니다.
-
-```bash
-llm-evaluation-pipelines/.venv/bin/python -m support_program_evidence.preparation.verify_flow \
-  --run-dir evaluation/answer-history/runs/official-flow-20260907-v1 \
-  --fixture backend/core-service/src/test/resources/support-program-evidence/official-sources.json
-```
+2026년 9월 7일에 저장한 [프롬프트 변경 전](runs/official-flow-20260907-v1/README.md)과
+[변경 후](runs/official-flow-20260907-v2/README.md)의 보고서에서 당시 원문·답변·인용 기록을 확인할 수 있습니다.
 
 원문 HTTPS 다운로드 자체는 별도로 확인했고, 반복 가능한 전체 흐름에서는 그때 받은 HTML 조각을
 공식 URL의 HTTP 응답으로 재생합니다. 따라서 최신 공식 사이트를 실시간으로 다시 수집한 평가와는 다릅니다.
