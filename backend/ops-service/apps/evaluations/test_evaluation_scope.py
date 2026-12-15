@@ -18,6 +18,35 @@ from .services import ResultsUnavailable, read_live_capture, read_result
 from .views import run_data
 
 
+def comparison_fixture(spec):
+    comparison = {
+        "schema_version": 2,
+        "scope": EVALUATION_SCOPE,
+        "retrieval_evaluated": False,
+        "evaluation_run_id": "a" * 32,
+        "reference_run_id": "b" * 32,
+        "fixture_sha256": spec["dataset"]["fixture_sha256"],
+        "case_ids": spec["dataset"]["case_ids"],
+        "current": {"completed": True},
+        "reference": {"completed": True},
+        "candidate_execution": {"run_id": "a" * 32},
+        "reference_execution": {"run_id": "b" * 32},
+    }
+    manifest = {
+        "status": "completed",
+        "scope": EVALUATION_SCOPE,
+        "execution_spec_sha256": digest(spec),
+        "evaluation_run_id": "a" * 32,
+        "reference_run_id": "b" * 32,
+        "model_api_calls": 0,
+        "evaluator_version": spec["evaluation"]["version"],
+        "fixture_sha256": spec["dataset"]["fixture_sha256"],
+        "capture_sha256": spec["candidate_sha256"],
+        "reference_capture_sha256": spec["reference_sha256"],
+    }
+    return comparison, manifest
+
+
 class EvaluationScopeTests(SimpleTestCase):
     def setUp(self):
         release = read_release()
@@ -33,31 +62,7 @@ class EvaluationScopeTests(SimpleTestCase):
             execution_spec=spec,
             execution_spec_sha256=digest(spec),
         )
-        self.comparison = {
-            "schema_version": 2,
-            "scope": EVALUATION_SCOPE,
-            "retrieval_evaluated": False,
-            "evaluation_run_id": "a" * 32,
-            "reference_run_id": "b" * 32,
-            "fixture_sha256": spec["dataset"]["fixture_sha256"],
-            "case_ids": spec["dataset"]["case_ids"],
-            "current": {"completed": True},
-            "reference": {"completed": True},
-            "candidate_execution": {"run_id": "a" * 32},
-            "reference_execution": {"run_id": "b" * 32},
-        }
-        self.manifest = {
-            "status": "completed",
-            "scope": EVALUATION_SCOPE,
-            "execution_spec_sha256": digest(spec),
-            "evaluation_run_id": "a" * 32,
-            "reference_run_id": "b" * 32,
-            "model_api_calls": 0,
-            "evaluator_version": spec["evaluation"]["version"],
-            "fixture_sha256": spec["dataset"]["fixture_sha256"],
-            "capture_sha256": spec["candidate_sha256"],
-            "reference_capture_sha256": spec["reference_sha256"],
-        }
+        self.comparison, self.manifest = comparison_fixture(spec)
 
     def read(self, comparison=None, manifest=None):
         comparison = self.comparison if comparison is None else comparison
@@ -80,9 +85,17 @@ class EvaluationScopeTests(SimpleTestCase):
             "evaluation/manifest.json": json.dumps(manifest).encode(),
             "evaluation/report.html": b"report",
         }
-        with patch(
-            "apps.evaluations.services.read_artifact", side_effect=lambda _, name: artifacts[name]
+        with (
+            patch(
+                "apps.evaluations.services.read_artifact",
+                side_effect=lambda _, name: artifacts[name],
+            ),
+            patch(
+                "apps.evaluations.services.EvaluationLegacyReportVerification.objects.filter"
+            ) as proofs,
         ):
+            # 원본 HTML이 있는 실행이다. 별도의 이관 증명 없이 원문 해시를 검증한다.
+            proofs.return_value.exists.return_value = False
             return read_result(self.run)
 
     def test_scope_is_pinned_and_exposed_without_claiming_retrieval(self):

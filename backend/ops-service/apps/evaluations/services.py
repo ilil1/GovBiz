@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from . import orchestration
 from .admission import lock_admission, require_open
-from .artifact_files import RUN_COMPARISON_FORMAT
+from .artifact_files import MAX_FILE_BYTES, RUN_COMPARISON_FORMAT
 from .artifact_store import (
     ResultsUnavailable,
     read_artifact,
@@ -40,6 +40,7 @@ from .execution_contract import (
 )
 from .execution_spec import EVALUATION_SCOPE, digest, make_spec, read_release
 from .models import (
+    EvaluationArtifactWriter,
     EvaluationBaseline,
     EvaluationBudget,
     EvaluationLegacyReportVerification,
@@ -396,8 +397,8 @@ def dispatch_run(run):
     return run
 
 
-def read_request(run):
-    request = json.loads(read_artifact(run.id, "request.json"))
+def read_request(run, *, read=None):
+    request = json.loads((read or read_artifact)(run.id, "request.json"))
     if (
         request["request_id"] != str(run.id)
         or request["dataset_id"] != run.dataset_id
@@ -417,9 +418,10 @@ def read_request(run):
     return request
 
 
-def read_live_capture(run):
-    read_request(run)
-    raw = read_artifact(run.id, "capture/capture.json")
+def read_live_capture(run, *, verified_request=None, read=None):
+    if verified_request is None:
+        read_request(run, read=read)
+    raw = (read or read_artifact)(run.id, "capture/capture.json")
     capture = json.loads(raw)
     if run.execution_spec.get("evaluation_scope") == RAG_SCOPE:
         raise ResultsUnavailable
@@ -475,8 +477,8 @@ def read_comparison_report(run, manifest, manifest_raw):
             # The worker may have published after the synchronizer loaded this run.
             run.refresh_from_db(fields=["comparison"])
         comparison = run.comparison
-        stored_comparison_bytes(comparison, manifest)
-        if comparison.get("schema_version") != 2:
+        raw = stored_comparison_bytes(comparison, manifest)
+        if len(raw) > MAX_FILE_BYTES or comparison.get("schema_version") != 2:
             raise ResultsUnavailable
         return comparison, None
 
@@ -505,14 +507,16 @@ def read_comparison_report(run, manifest, manifest_raw):
     return comparison, report
 
 
-def read_result(run):
+def read_result(run, *, read=None):
+    """일괄 저장할 원본과 이전에 저장한 결과에 동일한 평가 조건을 적용한다."""
+    read = read or read_artifact
     try:
-        request = read_request(run)
+        request = read_request(run, read=read)
         dataset, _, _ = selection(
             run.dataset_id, run.candidate_capture_id, run.reference_capture_id
         )
         dataset = run.execution_spec.get("dataset", dataset)
-        manifest_raw = read_artifact(run.id, "evaluation/manifest.json")
+        manifest_raw = read(run.id, "evaluation/manifest.json")
         manifest = json.loads(manifest_raw)
         if not isinstance(manifest, dict) or dataset.get("evaluation_scope") == RAG_SCOPE:
             raise ResultsUnavailable
@@ -542,7 +546,6 @@ def read_result(run):
                 and manifest.get("capture_sha256") != run.execution_spec["candidate_sha256"]
             )
             or manifest.get("reference_capture_sha256") != run.execution_spec["reference_sha256"]
-            or comparison.get("case_ids") != run.execution_spec["dataset"]["case_ids"]
         ):
             raise ResultsUnavailable
         if (
@@ -554,7 +557,7 @@ def read_result(run):
         ):
             raise ResultsUnavailable
         if run.execution_mode in {"live", "judge"}:
-            capture, capture_hash = read_live_capture(run)
+            capture, capture_hash = read_live_capture(run, verified_request=request, read=read)
             if (
                 capture["completed"] is not True
                 or capture["modelApiCalls"]
@@ -593,7 +596,7 @@ def read_result(run):
         if run.execution_mode == "judge":
             config = run.recovery_config
             source = run.source_run
-            original_raw = read_artifact(source.id, "capture/capture.json") if source else None
+            original_raw = read(source.id, "capture/capture.json") if source else None
             if (
                 source is None
                 or config.get("kind") != "saved-answer-judgement"
@@ -605,7 +608,7 @@ def read_result(run):
                 or manifest.get("fixture_sha256") != config.get("fixture_sha256")
                 or manifest.get("reference_capture_sha256")
                 != config.get("reference_capture_sha256")
-                or sha256(read_artifact(run.id, "reference-capture.json")).hexdigest()
+                or sha256(read(run.id, "reference-capture.json")).hexdigest()
                 != config.get("reference_capture_sha256")
             ):
                 raise ResultsUnavailable
@@ -672,11 +675,11 @@ def read_result(run):
                 or comparison["candidate_execution"]["capture_sha256"] != config["capture_sha256"]
                 or comparison["reference_execution"]["capture_sha256"]
                 != config["reference_capture_sha256"]
-                or sha256(read_artifact(run.id, "capture/capture.json")).hexdigest()
+                or sha256(read(run.id, "capture/capture.json")).hexdigest()
                 != config["capture_sha256"]
-                or sha256(read_artifact(run.id, "reference-capture.json")).hexdigest()
+                or sha256(read(run.id, "reference-capture.json")).hexdigest()
                 != config["reference_capture_sha256"]
-                or sha256(read_artifact(run.id, "recovery-fixture.json")).hexdigest()
+                or sha256(read(run.id, "recovery-fixture.json")).hexdigest()
                 != config["fixture_sha256"]
             ):
                 raise ResultsUnavailable
@@ -713,7 +716,7 @@ def read_result(run):
         ):
             raise ResultsUnavailable
         return manifest["evaluation_run_id"], comparison["current"], report, verified_comparison
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ResultsUnavailable from exc
 
 
@@ -754,10 +757,33 @@ def read_candidate(run):
         raise ResultsUnavailable from exc
 
 
+def _completed_result(run):
+    """새 실행은 저장 때 검증했으므로 실행 상태와 함께 공개할 ID와 요약만 가져온다."""
+    writer = EvaluationArtifactWriter.objects.filter(run_id=run.pk).first()
+    if writer is None or writer.result_verified is None:
+        # 일괄 검증 도입 전 기록에만 기존 파일 검증을 적용한다.
+        evaluation_id, summary, _, comparison = read_result(run)
+        return evaluation_id, summary, comparison
+    if (
+        not writer.result_verified
+        or not writer.journal_synced
+        or writer.flow_id != run.execution_id
+        or writer.spec_hash != run.execution_spec_sha256
+    ):
+        raise ResultsUnavailable
+    if not run.comparison:
+        # 상태 조회를 시작한 뒤 실행기가 결과를 커밋했을 수 있다.
+        run.refresh_from_db(fields=["comparison"])
+    try:
+        return run.comparison["evaluation_run_id"], run.comparison["current"], run.comparison
+    except (KeyError, TypeError) as exc:
+        raise ResultsUnavailable from exc
+
+
 def sync_run(run):
     if run.status == "COMPLETED" and not run.error_code:
         try:
-            read_result(run)
+            _completed_result(run)
         except ResultsUnavailable:
             EvaluationRun.objects.filter(pk=run.pk, status="COMPLETED").update(
                 status="RESULT_ERROR", error_code="RESULTS_UNAVAILABLE"
@@ -807,14 +833,14 @@ def sync_run(run):
             values["status"] = status
             if status == "COMPLETED":
                 try:
-                    evaluation_id, summary, _, comparison = read_result(run)
+                    evaluation_id, summary, comparison = _completed_result(run)
                     values.update(evaluation_run_id=evaluation_id, summary=summary)
                     # Only older workers need a first copy from a verified artifact.
                     if comparison and not run.comparison:
                         observed["comparison"] = {}
                         values["comparison"] = comparison
                 except ResultsUnavailable:
-                    # 실행 종료 후에도 결과 검증을 통과해야 완료로 표시한다.
+                    # 실패 진단만 저장한 실행은 평가 완료로 표시하지 않는다.
                     values.update(status="RESULT_ERROR", error_code="RESULTS_UNAVAILABLE")
             elif status in TERMINAL:
                 values["error_code"] = f"EVALUATION_{status}"
@@ -824,12 +850,16 @@ def sync_run(run):
             "error_code": CANCEL_UNCONFIRMED if run.cancel_requested_at else STATUS_UNAVAILABLE,
             **run.execution_link(run.execution_id),
         }
-    if run.execution_mode in {"live", "judge"}:
+    if run.execution_mode in {"live", "judge"} and values.get("status") != "RESULT_ERROR":
         try:
-            capture, _ = read_live_capture(run)
+            if values.get("status") != "COMPLETED":
+                capture, _ = read_live_capture(run)
             if run.live_config.get("faithfulness_enabled") is True:
                 if hasattr(run, "budget_reservation"):
                     values["model_api_calls"] = run.budget_reservation.calls.count()
+            elif values.get("status") == "COMPLETED":
+                # 판정 없는 완료 실행은 저장 시 캡처의 호출 수와 이 값의 일치를 확인했다.
+                values["model_api_calls"] = run.live_config["max_model_calls"]
             else:
                 values["model_api_calls"] = capture["modelApiCalls"]
         except (ResultsUnavailable, OSError, ValueError, KeyError, TypeError):

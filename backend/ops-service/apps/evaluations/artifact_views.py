@@ -24,10 +24,10 @@ from .artifact_store import (
     ResultsUnavailable,
     read_artifact,
     read_db_artifact,
-    stored_comparison_bytes,
 )
 from .execution_spec import digest as json_digest
 from .models import EvaluationArtifact, EvaluationArtifactWriter, EvaluationRun
+from .services import read_result
 
 _HASH = re.compile(r"[0-9a-f]{64}\Z")
 _RECEIPT = re.compile(r"capture/usage-(0|[1-9][0-9]{0,2})\.json\Z")
@@ -97,7 +97,7 @@ def _locked_writer(run_id, identity, *, create=False):
         if not create or run.status not in _ACTIVE:
             raise InvalidWriter
         owner = EvaluationArtifactWriter.objects.create(
-            run_id=run_id, worker_id=worker, flow_id=flow, spec_hash=spec
+            run_id=run_id, worker_id=worker, flow_id=flow, spec_hash=spec, result_verified=False
         )
     if (owner.worker_id, owner.flow_id, owner.spec_hash) != (worker, flow, spec):
         raise InvalidWriter
@@ -254,17 +254,31 @@ def _result_batch(request):
             raise InvalidWriter
     elif (
         not manifest
-        or manifest.get("status") != "completed"
         or manifest.get("report_format") != RUN_COMPARISON_FORMAT
-        or len(stored_comparison_bytes(comparison, manifest)) > MAX_FILE_BYTES
+        or not isinstance(comparison, dict)
         or not results
-        or not manifest.get("evaluation_run_id")
-        or manifest["evaluation_run_id"] != comparison.get("evaluation_run_id")
         or any(not isinstance(row, dict) or not row.get("case_id") for row in results)
         or [row["case_id"] for row in results] != comparison.get("case_ids")
     ):
         raise InvalidWriter
     return stored, pending, comparison
+
+
+def _judge_source(run_id, identity):
+    """재판정 원본은 외부 저장소에 있을 수 있어 쓰기 잠금을 잡기 전에 읽는다."""
+    flow, worker, spec = identity
+    writer = EvaluationArtifactWriter.objects.filter(
+        run_id=run_id, flow_id=flow, worker_id=worker, spec_hash=spec, journal_synced=False
+    )
+    source_id = (
+        EvaluationRun.objects.filter(pk__in=writer.values("run_id"), execution_mode="judge")
+        .values_list("source_run_id", flat=True)
+        .first()
+    )
+    if not source_id:
+        return {}
+    name = "capture/capture.json"
+    return {(source_id, name): read_artifact(source_id, name)}
 
 
 @api_view(["POST"])
@@ -275,6 +289,9 @@ def finish_results(request, run_id):
     try:
         identity = _identity(request)
         stored, pending, comparison = _result_batch(request)
+        inputs = {}
+        if comparison and comparison.get("judge_resume"):
+            inputs = _judge_source(run_id, identity)
         with transaction.atomic():
             run = _locked_writer(run_id, identity)
             owner = EvaluationArtifactWriter.objects.get(run_id=run_id)
@@ -293,15 +310,19 @@ def finish_results(request, run_id):
                     or hashlib.sha256(raw).hexdigest() != row.sha256
                 ):
                     raise InvalidWriter
+                inputs[run.pk, name] = raw
 
             if owner.journal_synced or run.comparison:
                 if json_digest(run.comparison) != json_digest(comparison or {}):
                     raise InvalidWriter
-            elif comparison is not None:
-                expected = (run.execution_spec.get("dataset") or {}).get("case_ids")
-                if run.status == "COMPLETED" or (expected and expected != comparison["case_ids"]):
+            if comparison is not None and not owner.journal_synced:
+                if run.status == "COMPLETED":
                     raise InvalidWriter
                 run.comparison = comparison
+                # 중간 기록과 새 원본을 함께 검증한다. 재전송은 기존 저장 내용과만 대조한다.
+                for name, (data, _) in pending.items():
+                    inputs[run.pk, name] = data
+                read_result(run, read=lambda target, name: inputs[target, name])
                 run.save(update_fields=["comparison"])
 
             for name, (data, digest) in pending.items():
@@ -316,7 +337,8 @@ def finish_results(request, run_id):
                 )
             if not owner.journal_synced:
                 owner.journal_synced = True
-                owner.save(update_fields=["journal_synced"])
+                owner.result_verified = comparison is not None
+                owner.save(update_fields=["journal_synced", "result_verified"])
     except (InvalidWriter, ResultsUnavailable, ValueError, TypeError, RecursionError):
         return Response({"code": "RESULT_BATCH_CONFLICT"}, status=409)
     return Response({"accepted": True})

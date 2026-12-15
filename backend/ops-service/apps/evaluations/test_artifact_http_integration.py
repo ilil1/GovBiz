@@ -12,8 +12,12 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import LiveServerTestCase, override_settings
 
-from .execution_spec import digest
+from .artifact_files import RUN_COMPARISON_FORMAT
+from .catalog import LEGACY_DATASET_ID
+from .execution_contract import run_parameters
+from .execution_spec import digest, make_spec, read_release
 from .models import EvaluationArtifact, EvaluationArtifactWriter, EvaluationRun
+from .test_evaluation_scope import comparison_fixture
 
 
 @override_settings(
@@ -38,13 +42,16 @@ class ArtifactClientHttpIntegrationTests(LiveServerTestCase):
 
         user = get_user_model().objects.create_user(username="artifact-http-test")
         flow = uuid4()
+        dataset = LEGACY_DATASET_ID
+        execution_spec = make_spec(read_release(), dataset, "replay", {}, dataset, dataset)
         run = EvaluationRun.objects.create(
-            dataset_id="test",
+            dataset_id=dataset,
             requested_by=user,
             prefect_flow_run_id=flow,
             execution_mode="replay",
             status="RUNNING",
-            execution_spec_sha256="",
+            execution_spec=execution_spec,
+            execution_spec_sha256=digest(execution_spec),
         )
         with patch.dict(
             os.environ,
@@ -53,10 +60,11 @@ class ArtifactClientHttpIntegrationTests(LiveServerTestCase):
                 "LLMOPS_OPS_API_URL": self.live_server_url,
             },
         ):
-            client = module.ArtifactClient(str(run.pk), str(flow), "")
+            client = module.ArtifactClient(str(run.pk), str(flow), run.execution_spec_sha256)
             client.claim()
             raw = json.dumps(
-                {"request_id": str(run.pk), "question": "신청 자격"}, ensure_ascii=False
+                {**run_parameters(run), "prefect_flow_run_id": str(flow), "question": "신청 자격"},
+                ensure_ascii=False,
             ).encode()
             self.assertEqual(client.put("request.json", raw), hashlib.sha256(raw).hexdigest())
             self.assertEqual(client.get(run.pk, "request.json"), raw)
@@ -76,24 +84,18 @@ class ArtifactClientHttpIntegrationTests(LiveServerTestCase):
             client.put("capture/capture.json", large)
             self.assertEqual(client.get(run.pk, "capture/capture.json"), large)
 
-            comparison = {
-                "schema_version": 2,
-                "evaluation_run_id": "a" * 32,
-                "case_ids": ["지원 자격"],
-                "cases": [{"case_id": "지원 자격"}],
-            }
-            manifest = {
-                "status": "completed",
-                "report_format": "evaluation-run-comparison-v1",
-                "comparison_sha256": digest(comparison),
-                "evaluation_run_id": "a" * 32,
-            }
+            comparison, manifest = comparison_fixture(execution_spec)
+            manifest.update(
+                report_format=RUN_COMPARISON_FORMAT, comparison_sha256=digest(comparison)
+            )
+            rows = [{"case_id": case} for case in comparison["case_ids"]]
+            rows[0]["padding"] = "y" * (3 * 1024 * 1024)
             records = {
                 "request.json": raw,
                 "capture/capture.json": large,
                 "evaluation/manifest.json": json.dumps(manifest).encode(),
                 "evaluation/results.json": json.dumps(
-                    [{"case_id": "지원 자격", "padding": "y" * (3 * 1024 * 1024)}],
+                    rows,
                     ensure_ascii=False,
                 ).encode(),
             }

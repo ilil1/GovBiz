@@ -6,10 +6,18 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError
 from django.test import TestCase, override_settings
+from govbiz_evaluation_contracts.execution_webhook import PATH, notification_token
 
-from .execution_spec import digest
+from .artifact_files import RUN_COMPARISON_FORMAT
+from .artifact_views import _judge_source
+from .catalog import LEGACY_DATASET_ID, LIVE_CAPTURE_ID, live_config
+from .execution_contract import run_parameters
+from .execution_spec import digest, make_spec, read_release
 from .models import EvaluationArtifact, EvaluationArtifactWriter, EvaluationRun
+from .services import sync_run
+from .test_evaluation_scope import comparison_fixture
 from .test_reviews import ReviewFixture
+from .views import run_data
 
 
 @override_settings(LLMOPS_BUDGET_TOKEN="x" * 32)
@@ -18,7 +26,7 @@ class ArtifactDatabaseTests(TestCase):
         self.worker, self.flow = uuid4(), uuid4()
         self.user = get_user_model().objects.create_user(username="artifact-test")
         self.run = EvaluationRun.objects.create(
-            dataset_id="test",
+            dataset_id=LEGACY_DATASET_ID,
             requested_by=self.user,
             prefect_flow_run_id=self.flow,
             execution_mode="replay",
@@ -57,11 +65,25 @@ class ArtifactDatabaseTests(TestCase):
         )
 
     def claim_and_checkpoint(self):
+        run = self.run
+        run.execution_spec = make_spec(
+            read_release(),
+            run.dataset_id,
+            run.execution_mode,
+            run.live_config,
+            run.candidate_capture_id,
+            run.reference_capture_id,
+        )
+        run.execution_spec_sha256 = digest(run.execution_spec)
+        run.save()
+        self.headers["HTTP_X_EVALUATION_SPEC_SHA256"] = run.execution_spec_sha256
         self.assertEqual(
             self.client.post(self.url + "/artifact-writer/claim", **self.headers).status_code, 200
         )
         records = {
-            "request.json": b'{"request":true}',
+            "request.json": json.dumps(
+                {**run_parameters(run), "prefect_flow_run_id": str(self.flow)}
+            ).encode(),
             "capture/capture.json": b'{"completed":false,"cases":[]}',
             "capture/usage-0.json": b'{"tokens":40}',
         }
@@ -70,25 +92,25 @@ class ArtifactDatabaseTests(TestCase):
         return {name: hashlib.sha256(raw).hexdigest() for name, raw in records.items()}
 
     def batch(self, stored, score=1):
-        comparison = {"evaluation_run_id": "a" * 32, "case_ids": ["지원"], "score": score}
-        manifest = {
-            "status": "completed",
-            "report_format": "evaluation-run-comparison-v1",
-            "comparison_sha256": digest(comparison),
-            "evaluation_run_id": comparison["evaluation_run_id"],
-        }
+        comparison, manifest = comparison_fixture(self.run.execution_spec)
+        comparison["score"] = score
+        manifest.update(report_format=RUN_COMPARISON_FORMAT, comparison_sha256=digest(comparison))
         return {
             "stored": stored,
             "records": {
                 "capture/capture.json": '{"completed":true,"cases":[]}',
-                "evaluation/results.json": '[{"case_id":"지원"}]',
+                "evaluation/results.json": json.dumps(
+                    [{"case_id": case} for case in comparison["case_ids"]]
+                ),
                 "evaluation/manifest.json": json.dumps(manifest),
             },
             "comparison": comparison,
         }
 
     def test_batch_requires_owner_and_valid_payload_and_commits_once(self):
-        self.assertEqual(self.finish(self.batch({})).status_code, 409)
+        self.assertEqual(
+            self.finish({"stored": {}, "records": {}, "comparison": None}).status_code, 409
+        )
         stored = self.claim_and_checkpoint()
         batch = self.batch(stored)
         for headers in (
@@ -102,6 +124,10 @@ class ArtifactDatabaseTests(TestCase):
         self.assertEqual(saved.status_code, 200)
         self.assertEqual(saved.json(), {"accepted": True})
         with (
+            patch(
+                "apps.evaluations.artifact_views.read_result",
+                side_effect=AssertionError("second validation"),
+            ),
             patch.object(EvaluationRun, "save", side_effect=AssertionError("second write")),
             patch.object(
                 EvaluationArtifactWriter, "save", side_effect=AssertionError("second seal")
@@ -123,6 +149,185 @@ class ArtifactDatabaseTests(TestCase):
         self.assertEqual(
             self.put("capture/usage-1.json", b"{}", HTTP_IF_NONE_MATCH="*").status_code, 409
         )
+
+    def test_completion_publishes_saved_summary_without_reading_artifacts_again(self):
+        batch = self.batch(self.claim_and_checkpoint())
+        self.assertEqual(self.finish(batch).status_code, 200)
+        writer = EvaluationArtifactWriter.objects.get(run_id=self.run.id)
+        self.assertTrue(writer.result_verified)
+        waiting = EvaluationRun.objects.get(pk=self.run.pk)
+        self.assertIsNone(run_data(waiting)["comparison"])
+        self.assertFalse(waiting.summary)
+        self.assertFalse(waiting.evaluation_run_id)
+        with (
+            patch(
+                "apps.evaluations.prefect_client.read_run", return_value={"state_type": "COMPLETED"}
+            ) as state,
+            patch(
+                "apps.evaluations.services.read_result",
+                side_effect=AssertionError("second validation"),
+            ),
+            patch(
+                "apps.evaluations.services.read_artifact", side_effect=AssertionError("second read")
+            ),
+        ):
+            # self.run was read before the batch committed.
+            self.assertEqual(sync_run(self.run).status, "COMPLETED")
+            self.assertEqual(sync_run(self.run).status, "COMPLETED")
+            state.assert_called_once()
+        self.assertEqual(self.run.summary, batch["comparison"]["current"])
+        self.assertEqual(self.run.evaluation_run_id, batch["comparison"]["evaluation_run_id"])
+
+    @override_settings(LLMOPS_EXECUTION_WEBHOOK_ENABLED=True)
+    def test_webhook_waits_for_verified_batch_then_recovers_without_rereading_results(self):
+        batch = self.batch(self.claim_and_checkpoint())
+
+        def notify():
+            response = self.client.post(
+                PATH,
+                {"execution_id": str(self.flow)},
+                content_type="application/json",
+                HTTP_AUTHORIZATION="Bearer " + notification_token("x" * 32),
+            )
+            self.assertEqual(response.status_code, 204)
+            self.run.refresh_from_db()
+            return self.run.status
+
+        with (
+            patch(
+                "apps.evaluations.prefect_client.read_run", return_value={"state_type": "COMPLETED"}
+            ) as state,
+            patch(
+                "apps.evaluations.services.read_result", side_effect=AssertionError("read at sync")
+            ),
+        ):
+            self.assertEqual(notify(), "RESULT_ERROR")
+            self.assertEqual(self.finish(batch).status_code, 200)
+            self.assertEqual(notify(), "COMPLETED")
+            self.assertFalse(self.run.error_code)
+            self.assertEqual(notify(), "COMPLETED")
+            self.assertEqual(state.call_count, 2)
+            EvaluationRun.objects.filter(pk=self.run.pk).update(comparison={})
+            self.run.refresh_from_db()
+            self.assertEqual(sync_run(self.run).status, "RESULT_ERROR")
+
+    def test_successful_storage_cannot_override_prefect_failure(self):
+        batch = self.batch(self.claim_and_checkpoint())
+        self.assertEqual(self.finish(batch).status_code, 200)
+        with patch(
+            "apps.evaluations.prefect_client.read_run", return_value={"state_type": "FAILED"}
+        ):
+            self.assertEqual(sync_run(self.run).status, "FAILED")
+        self.assertIsNone(run_data(self.run)["comparison"])
+        self.assertFalse(self.run.summary)
+
+    def test_validation_precedes_commit_and_preserves_checkpoints(self):
+        batch = self.batch(self.claim_and_checkpoint())
+        records = batch["records"]
+        manifest = json.loads(records["evaluation/manifest.json"])
+        for invalid in (
+            {"execution_spec_sha256": "0" * 64},
+            {"evaluator_version": "other"},
+            {"fixture_sha256": "0" * 64},
+            {"evaluation_run_id": "b" * 32},
+            {"comparison_sha256": "0" * 64},
+            {"model_api_calls": 1},
+        ):
+            with self.subTest(invalid=invalid):
+                records["evaluation/manifest.json"] = json.dumps({**manifest, **invalid})
+                self.assertEqual(self.finish(batch).status_code, 409)
+        self.run.refresh_from_db()
+        self.assertEqual(self.run.comparison, {})
+        writer = EvaluationArtifactWriter.objects.get(run_id=self.run.pk)
+        self.assertFalse(writer.journal_synced)
+        self.assertFalse(writer.result_verified)
+        self.assertEqual(EvaluationArtifact.objects.filter(run_id=self.run.id).count(), 3)
+        records["evaluation/manifest.json"] = json.dumps(manifest)
+        self.assertEqual(self.finish(batch).status_code, 200)
+
+    def test_live_judges_must_finish_before_storage_and_capture_is_not_read_at_completion(self):
+        run = self.run
+        run.execution_mode = "live"
+        run.candidate_capture_id = LIVE_CAPTURE_ID
+        run.live_config = live_config(
+            run.dataset_id, faithfulness_enabled=True, answer_relevancy_enabled=True
+        )
+        batch = self.batch(self.claim_and_checkpoint())
+        spec = run.execution_spec
+        generation = spec["generation"]
+        comparison = batch["comparison"]
+        records = batch["records"]
+        manifest = json.loads(records["evaluation/manifest.json"])
+        count = len(comparison["case_ids"])
+        capture = {
+            "completed": True,
+            "cases": [],
+            "model": run.live_config["model"],
+            "scope": comparison["scope"],
+            "fixtureSha256": comparison["fixture_sha256"],
+            "caseIds": comparison["case_ids"],
+            "maxModelCalls": count,
+            "modelApiCalls": count,
+            "maxOutputTokens": run.live_config["max_output_tokens"],
+            "promptSha256": generation["prompt_sha256"],
+            "runnerSha256": generation["files"]["evaluation/support-program-evidence/evaluate.py"],
+            "modelTimeoutSeconds": generation["settings"]["model_timeout_seconds"],
+            "runTimeoutSeconds": generation["settings"]["run_timeout_seconds"],
+            "faithfulnessJudge": {},
+            "faithfulnessJudgeSha256": "c" * 64,
+            "answerRelevancyJudge": {},
+            "answerRelevancyJudgeSha256": "d" * 64,
+        }
+        for faithfulness, relevancy, expected in (
+            (False, True, 409),
+            (True, False, 409),
+            (True, True, 200),
+        ):
+            capture.update(faithfulnessCompleted=faithfulness, answerRelevancyCompleted=relevancy)
+            raw = json.dumps(capture)
+            records["capture/capture.json"] = raw
+            capture_hash = hashlib.sha256(raw.encode()).hexdigest()
+            comparison["candidate_execution"].update(
+                model=capture["model"], capture_sha256=capture_hash
+            )
+            manifest.update(capture_sha256=capture_hash, comparison_sha256=digest(comparison))
+            records["evaluation/manifest.json"] = json.dumps(manifest)
+            self.assertEqual(self.finish(batch).status_code, expected)
+        with (
+            patch(
+                "apps.evaluations.prefect_client.read_run", return_value={"state_type": "COMPLETED"}
+            ),
+            patch(
+                "apps.evaluations.services.read_live_capture",
+                side_effect=AssertionError("second capture read"),
+            ),
+            patch(
+                "apps.evaluations.services.read_result",
+                side_effect=AssertionError("second validation"),
+            ),
+        ):
+            self.assertEqual(sync_run(run).status, "COMPLETED")
+
+    def test_judge_source_is_loaded_only_for_the_original_unsealed_writer(self):
+        self.claim_and_checkpoint()
+        source = EvaluationRun.objects.create(
+            dataset_id=self.run.dataset_id, requested_by=self.user
+        )
+        EvaluationRun.objects.filter(pk=self.run.id).update(
+            source_run=source, execution_mode="judge"
+        )
+        identity = (self.flow, self.worker, self.run.execution_spec_sha256)
+        with patch(
+            "apps.evaluations.artifact_views.read_artifact", return_value=b"original"
+        ) as read:
+            self.assertEqual(_judge_source(self.run.pk, (self.flow, uuid4(), identity[2])), {})
+            self.assertEqual(
+                _judge_source(self.run.pk, identity),
+                {(source.pk, "capture/capture.json"): b"original"},
+            )
+            EvaluationArtifactWriter.objects.filter(run_id=self.run.pk).update(journal_synced=True)
+            self.assertEqual(_judge_source(self.run.pk, identity), {})
+            read.assert_called_once_with(source.pk, "capture/capture.json")
 
     def test_failure_at_last_write_rolls_back_final_results_but_keeps_checkpoints(self):
         stored = self.claim_and_checkpoint()
@@ -214,6 +419,18 @@ class ArtifactDatabaseTests(TestCase):
         self.assertEqual(self.run.comparison, {})
         self.assertTrue(EvaluationArtifactWriter.objects.get(run_id=self.run.pk).journal_synced)
         self.assertEqual(self.finish(self.batch(stored)).status_code, 409)
+        self.assertFalse(EvaluationArtifactWriter.objects.get(run_id=self.run.pk).result_verified)
+        with (
+            patch(
+                "apps.evaluations.prefect_client.read_run", return_value={"state_type": "COMPLETED"}
+            ),
+            patch(
+                "apps.evaluations.services.read_result",
+                side_effect=AssertionError("read diagnostics"),
+            ),
+        ):
+            self.assertEqual(sync_run(self.run).status, "RESULT_ERROR")
+            self.assertEqual(self.run.error_code, "RESULTS_UNAVAILABLE")
 
     def test_claim_write_idempotence_conflicts_and_terminal_journal(self):
         claim = self.url + "/artifact-writer/claim"
@@ -349,8 +566,6 @@ class ArtifactDetailIntegrityTests(ReviewFixture, TestCase):
         from .artifact_store import read_artifact
         from .quality import assessment_inputs
         from .reviews import review_material
-        from .services import sync_run
-        from .views import run_data
 
         folder = self.root / str(self.run.pk)
         report_path = folder / "evaluation/comparison.json"

@@ -53,7 +53,8 @@ Prefect SDK로 Flow와 Task를 실행한다. 채점 계산은 `engine/`에서 �
 `LLMOPS_EXECUTION_WEBHOOK_ENABLED=true`이면 `serve.py`가 시작할 때 Prefect에
 `govbiz-evaluation-status` 자동화와 Webhook 블록을 등록하거나 갱신한다.
 Prefect는 두 평가 Deployment의 실행·취소 진행과 종료 이벤트를 감지해 Ops 내부 API에 실행 ID를 보낸다.
-Ops는 [최신 상태와 저장 결과를 확인](../backend/ops-service/README.md#실행-상태의-백그라운드-확인)한다.
+Ops는 [Prefect의 최신 상태를 조회해 평가 이력을 갱신](../backend/ops-service/README.md#실행-상태의-백그라운드-확인)한다.
+실행이 완료되면 일괄 저장 시 검증한 결과와 연결한다. 검증된 결과가 없으면 `RESULT_ERROR`로 표시한다.
 자동화 등록에 실패해도 평가 실행기는 기동하며, 등록 오류를 해결한 뒤 재기동하면 다시 등록한다.
 
 정기 실행은 `evaluate_scheduled_answer`가 계획 ID와 현재 Flow Run ID로 Ops의 승인을 요청한다.
@@ -75,7 +76,9 @@ Ops가 승인하면 `evaluate_saved_capture.fn`을 같은 실행 안에서 호�
 새 답변 평가에서 `orchestration/flows.py`는 `engine/evaluators/faithfulness.py`와
 `answer_relevancy.py`를 차례로 호출한다. `evaluate.py`는 문항별 판정 결과를 검증하고
 점수를 집계한다. `engine/integrations/`의 `budget_client.py`와 `artifact_client.py`가
-Ops에 예산 승인·정산과 결과 저장을 요청한다.
+Ops에 예산 승인·정산과 결과 저장을 요청한다. 실행기는 답변과 호출별 사용량을 중간에 저장하고
+문항별 결과·비교 결과·실행 기록은 한 번에 전송한다. Ops는 실행 조건과 결과를 대조한 뒤
+최종 결과와 검증 성공 표시를 한 트랜잭션으로 저장한다.
 
 [AI HTTP 검증 도구](../backend/ai-service/integration/serve_flow.py)는 별도로 실행한다.
 이 도구는 호출 수를 제한하고 사용량을 기록하며 Prefect 실행기 이미지에는 포함하지 않는다.

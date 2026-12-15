@@ -141,6 +141,8 @@ class EvaluationArtifactWriter(models.Model):
     flow_id = models.UUIDField()
     spec_hash = models.CharField(max_length=64, blank=True)
     journal_synced = models.BooleanField(default=False)
+    # 이전 실행은 NULL이다. 실패 기록만 저장해도 journal_synced는 참이 된다.
+    result_verified = models.BooleanField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
 
