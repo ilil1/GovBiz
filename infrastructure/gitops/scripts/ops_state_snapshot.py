@@ -24,10 +24,10 @@ from ops_state_links import (
     check_database_artifacts,
     check_empty_results_proof,
     completed_evidence,
-    database_artifacts,
     database_receipts,
     receipt_ledger,
 )
+from ops_state_links import database_artifacts as database_artifacts
 
 storage = database.storage
 SCOPE = "kubernetes_ops_db_results_prefect"
