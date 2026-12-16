@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { changeProductionPrompt, getProductionPrompt, OpsApiError, type ProductionPrompt } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
+import { PromptListSection, PromptVersionList } from './PromptVersionList'
 import { PromptReleaseSummary } from './PromptReleaseSummary'
 import { PromptComparison } from './PromptComparison'
 import { DirectPromptEditor, type DirectDraft } from './PromptEditor'
@@ -101,13 +102,14 @@ function RestoreReview({ active, target, environment }: { active: Release; targe
   </>
 }
 
-function PromptSection({ detail, badge, children }: {
-  detail: boolean; badge?: ReactNode; children: ReactNode
+function PromptSection({ detail, badge, count, children }: {
+  detail: boolean; badge?: ReactNode; count?: number; children: ReactNode
 }) {
   const title = '공고 답변 운영 프롬프트'
-  return <section aria-label={title} className={detail ? 'grid min-w-0 gap-3 rounded-xl border border-line bg-white p-4' : `${styles.card} min-w-0`}>
+  if (!detail) return <PromptListSection title={title} count={count} controls={badge}>{children}</PromptListSection>
+  return <section aria-label={title} className="grid min-w-0 gap-3 rounded-xl border border-line bg-white p-4">
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-      {detail ? <h4 className="text-base font-bold">{title}</h4> : <h2 className={styles.cardTitle}>{title}</h2>}
+      <h4 className="text-base font-bold">{title}</h4>
       {badge}
     </div>
     {children}
@@ -336,21 +338,18 @@ export function ProductionPromptPanel({ owner, onExpired, candidate, children }:
   const comparison = active && candidate ? comparePrompts(active, candidate) : undefined
   const canRestoreDefault = active?.run_id || active?.source === 'direct'
   const toolbar = !candidate && active && <>
-    {!previous && <span className={workspaceTagClassName('muted')}>{1 + history.length}개</span>}
-    <div className="ml-auto flex flex-wrap items-center gap-2 max-[520px]:w-full max-[520px]:[&>button]:grow max-[520px]:[&>button]:px-2">
-      <button type="button" className={styles.secondaryButton} disabled={disabled} aria-label="운영 목록 새로고침" onClick={() => setRevision((v) => v + 1)}>목록 새로고침</button>
-      <button type="button" className={styles.secondaryButton} disabled={disabled || !active.version} aria-expanded={comparing}
-        aria-label={comparing ? '운영 버전 비교 닫기' : '운영 버전 비교'} onClick={() => setComparing(!comparing)}>
-        {comparing ? '버전 비교 닫기' : '버전 비교'}
-      </button>
-      <button type="button" className={styles.primaryButton} disabled={disabled} onClick={(event) => startDraft('new', event.currentTarget)}>새 운영 버전 등록</button>
-    </div>
+    <button type="button" className={styles.secondaryButton} disabled={disabled} aria-label="운영 목록 새로고침" onClick={() => setRevision((v) => v + 1)}>목록 새로고침</button>
+    <button type="button" className={styles.secondaryButton} disabled={disabled || !active.version} aria-expanded={comparing}
+      aria-label={comparing ? '운영 버전 비교 닫기' : '운영 버전 비교'} onClick={() => setComparing(!comparing)}>
+      {comparing ? '버전 비교 닫기' : '버전 비교'}
+    </button>
+    <button type="button" className={styles.primaryButton} disabled={disabled} onClick={(event) => startDraft('new', event.currentTarget)}>새 운영 버전 등록</button>
   </>
   const editButton = <button type="button" className={`${styles.secondaryButton} ml-auto`} disabled={disabled} onClick={(event) => startDraft('edit', event.currentTarget)}>
     <svg aria-hidden="true" className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15z" /></svg>
     현재 버전 수정
   </button>
-  const section = <PromptSection detail={!!candidate} badge={comparison?.badge ?? toolbar}>
+  const section = <PromptSection detail={!!candidate} badge={comparison?.badge ?? toolbar} count={active && !previous ? 1 + history.length : undefined}>
     {error && <div className="flex flex-wrap items-center gap-3">
       <p role="alert" className="text-sm text-red-700">{error}</p>
       <button type="button" disabled={busy} className={styles.secondaryButton} onClick={() => setRevision((v) => v + 1)}>운영 버전 다시 조회</button>
@@ -364,20 +363,16 @@ export function ProductionPromptPanel({ owner, onExpired, candidate, children }:
         {draft && <DirectPromptEditor active={active} environment={environmentName(current.environment)} draft={draft} onChange={setDraft}
           onCancel={() => setDraft(undefined)} onConfirm={(value) => void save(value)} busy={busy} blocked={!!error} />}
         {comparing && (!loadingHistory || history.length > 0) && <PromptComparison releases={[active, ...history]} onExpired={onExpired} />}
-        <ul key={active.version} aria-label="운영 프롬프트 버전 목록" className="max-h-[38rem] divide-y divide-line overflow-y-auto rounded-xl border border-line">
-          <li className="min-w-0 p-4">
-            <PromptReleaseSummary release={active} environment={environmentName(current.environment)} action={editButton} />
-          </li>
-          {history.map((item) => <li key={item.version} className="min-w-0 p-4">
-            <PromptReleaseSummary historical release={item} environment={environmentName(current.environment)}
-              action={item.sha256 === active.sha256
-                ? <span className="text-ink-muted">현재와 본문 동일</span>
-                : <button type="button" disabled={disabled} className={styles.secondaryButton} onClick={(event) => {
-                  actionTrigger.current = event.currentTarget
-                  setComparing(false); setNotice(''); setTarget(item)
-                }}>운영 v{item.version} 복원</button>} />
-          </li>)}
-        </ul>
+        <PromptVersionList key={active.version} label="운영 프롬프트 버전 목록">
+          <PromptReleaseSummary release={active} environment={environmentName(current.environment)} action={editButton} />
+          {history.map((item) => <PromptReleaseSummary key={item.version} historical release={item} environment={environmentName(current.environment)}
+            action={item.sha256 === active.sha256
+              ? <span className="text-ink-muted">현재와 본문 동일</span>
+              : <button type="button" disabled={disabled} className={styles.secondaryButton} onClick={(event) => {
+                actionTrigger.current = event.currentTarget
+                setComparing(false); setNotice(''); setTarget(item)
+              }}>운영 v{item.version} 복원</button>} />)}
+        </PromptVersionList>
         {(!!previous || canRestoreDefault) && <div className="flex flex-wrap items-center gap-2 text-sm">
           {loadingHistory && <p role="status" className="text-ink-muted">이전 운영 버전을 불러오고 있습니다.</p>}
           {historyError && <>

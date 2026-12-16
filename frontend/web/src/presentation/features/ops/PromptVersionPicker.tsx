@@ -22,24 +22,20 @@ export function DefaultPromptStatus({ error, retry }: Pick<ReturnType<typeof use
   </div> : <p role="status" className="mt-2">기본 프롬프트를 불러오고 있습니다.</p>
 }
 
-export function PromptPreview({ prompt, onExpired, onCopy, disabled }: {
-  prompt?: EvaluationPrompt; onExpired: () => void; onCopy?: (text: string) => void; disabled?: boolean
+function PromptPreview({ prompt, onExpired }: {
+  prompt?: EvaluationPrompt; onExpired: () => void
 }) {
   const [open, setOpen] = useState(false)
   const base = useDefaultEvaluationPrompt(!prompt && open, onExpired)
   const body = prompt ?? base.prompt
   return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary className={onCopy ? 'cursor-pointer font-semibold text-brand-primary' : 'cursor-pointer font-semibold'}>
-      {onCopy ? '본문 보기' : prompt ? '선택한 프롬프트 내용 보기' : '기본 프롬프트 내용 보기'}
+    <summary className="cursor-pointer font-semibold">
+      {prompt ? '선택한 프롬프트 내용 보기' : '기본 프롬프트 내용 보기'}
     </summary>
     {open && !body && <DefaultPromptStatus {...base} />}
     {body && <div className="mt-3 grid min-w-0 gap-3">
-      {onCopy && prompt && <p className="break-all text-ink-muted">ID <code>{prompt.id}</code></p>}
       <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-muted p-4 font-sans leading-6 [overflow-wrap:anywhere]">{body.text}</pre>
       <p className="break-all text-xs text-ink-muted">SHA-256: {body.sha256}</p>
-      {onCopy && <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={disabled} onClick={() => onCopy(body.text)}>
-        {prompt ? '이 버전으로 새 버전 작성' : '기본 프롬프트로 새 버전 작성'}
-      </button>}
     </div>}
   </details>
 }

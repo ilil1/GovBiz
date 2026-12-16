@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { createEvaluationPrompt, OpsApiError, type ProductionPrompt } from '../../../data/ops/opsApi'
+import { createEvaluationPrompt, OpsApiError, type EvaluationPrompt, type ProductionPrompt } from '../../../data/ops/opsApi'
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
-import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
+import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 import { ProductionPromptPanel } from './ProductionPromptPanel'
-import { PromptListStatus, PromptPreview } from './PromptVersionPicker'
-import { useEvaluationPrompts } from './useEvaluationPrompts'
+import { DefaultPromptStatus, PromptListStatus } from './PromptVersionPicker'
+import { PromptListSection, PromptVersionHeading, PromptVersionInfo, PromptVersionList, PromptVersionRow } from './PromptVersionList'
+import { useDefaultEvaluationPrompt, useEvaluationPrompts } from './useEvaluationPrompts'
 import { PromptComparison } from './PromptComparison'
 import { PromptFields, type PromptDraft } from './PromptEditor'
 
@@ -64,28 +65,22 @@ function EvaluationPromptLibrary({ owner, onExpired, releases }: Props & { relea
     retry()
   }
 
-  return <section aria-label="평가용 프롬프트" className={`${styles.card} min-w-0 text-sm`}>
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-2">
-        <h2 className={styles.cardTitle}>평가용 프롬프트</h2>
-        {ready && <span className={workspaceTagClassName('muted')}>{prompts.length + 1}개</span>}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {ready && !uncertain && <button type="button" className={styles.secondaryButton} disabled={saving} onClick={reload}>목록 새로고침</button>}
-        <button type="button" className={styles.secondaryButton} aria-expanded={comparing} disabled={editing || (!comparing && !canCompare)} onClick={() => setComparing(!comparing)}>
-          {comparing ? '버전 비교 닫기' : '버전 비교'}
-        </button>
-        {!editing && <button type="button" disabled={uncertain} className={styles.primaryButton} onClick={() => start()}>새 프롬프트 버전 등록</button>}
-      </div>
-    </div>
+  const toolbar = <>
+    {ready && !uncertain && <button type="button" className={styles.secondaryButton} disabled={saving} onClick={reload}>목록 새로고침</button>}
+    <button type="button" className={styles.secondaryButton} aria-expanded={comparing} disabled={editing || (!comparing && !canCompare)} onClick={() => setComparing(!comparing)}>
+      {comparing ? '버전 비교 닫기' : '버전 비교'}
+    </button>
+    <button type="button" disabled={editing || uncertain} className={styles.primaryButton} onClick={() => start()}>새 평가 버전 등록</button>
+  </>
+  return <PromptListSection title="평가용 프롬프트" count={ready ? prompts.length + 1 : undefined} controls={toolbar}>
     <PromptListStatus {...list} />
     {notice && <p role="status" className="font-semibold text-brand-primary">{notice}</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {uncertain && <button type="button" className={`${styles.secondaryButton} self-start`} onClick={reload}>목록 다시 불러오기</button>}
     {comparing && <PromptComparison key={active?.version} releases={releases} prompts={prompts} onExpired={onExpired} />}
-    {draft && <form aria-label="새 프롬프트 버전 등록" className="grid min-w-0 gap-4 rounded-xl bg-surface-muted p-4" onSubmit={(event) => { event.preventDefault(); void save() }}>
+    {draft && <form aria-label="새 평가 버전 등록" className="grid min-w-0 gap-4 rounded-xl bg-surface-muted p-4" onSubmit={(event) => { event.preventDefault(); void save() }}>
       <div>
-        <h3 className="font-bold">새 프롬프트 버전 등록</h3>
+        <h3 className="text-base font-bold">새 평가 프롬프트 작성</h3>
         <p className="mt-1 leading-6 text-ink-muted">평가용 버전으로 저장합니다. 현재 공고 답변은 바뀌지 않습니다.</p>
       </div>
       <PromptFields draft={draft} onChange={setDraft} disabled={saving} />
@@ -95,23 +90,44 @@ function EvaluationPromptLibrary({ owner, onExpired, releases }: Props & { relea
         <button type="submit" className={styles.primaryButton} disabled={!canSave}>{saving ? '등록 중…' : '프롬프트 버전 등록'}</button>
       </div>
     </form>}
-    <ul className="max-h-[38rem] divide-y divide-line overflow-y-auto rounded-xl border border-line" aria-label="평가 프롬프트 버전 목록">
-      <li className="grid min-w-0 gap-2 p-4">
-        <div className="flex items-center gap-3">
-          <span className={workspaceTagClassName('muted')}>내장</span>
-          <strong>기본 프롬프트</strong>
-        </div>
-        <PromptPreview onExpired={onExpired} disabled={editing || uncertain} onCopy={(text) => start('기본 프롬프트 복사', text)} />
-      </li>
-      {prompts.map((prompt) => <li className="grid min-w-0 gap-2 p-4" key={prompt.id}>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-          <span className={workspaceTagClassName('info')}>{prompt.source === 'langfuse' ? `평가 v${prompt.version}` : '기존 DB 버전'}</span>
-          <strong className="[overflow-wrap:anywhere]">{prompt.name}</strong>
-          {active?.source_prompt_id === prompt.id && active.evaluation_version === prompt.version && active.sha256 === prompt.sha256 && <span className={workspaceTagClassName('ok')}>현재 운영 원본</span>}
-          <time className="text-ink-muted sm:ml-auto" dateTime={prompt.created_at}>{new Date(prompt.created_at).toLocaleString('ko-KR')}</time>
-        </div>
-        <PromptPreview prompt={prompt} onExpired={onExpired} disabled={editing || uncertain} onCopy={(text) => start(prompt.name, text)} />
-      </li>)}
-    </ul>
-  </section>
+    <PromptVersionList label="평가 프롬프트 버전 목록">
+      <EvaluationVersionRow onExpired={onExpired} onCopy={start} disabled={editing || uncertain} />
+      {prompts.map((prompt) => <EvaluationVersionRow key={prompt.id} prompt={prompt} onExpired={onExpired}
+        onCopy={start} disabled={editing || uncertain} current={active?.source_prompt_id === prompt.id
+          && active.evaluation_version === prompt.version && active.sha256 === prompt.sha256} />)}
+    </PromptVersionList>
+  </PromptListSection>
+}
+
+function EvaluationVersionRow({ prompt, current, disabled, onExpired, onCopy }: {
+  prompt?: EvaluationPrompt; current?: boolean; disabled: boolean; onExpired: () => void; onCopy: (name: string, text: string) => void
+}) {
+  const [request, setRequest] = useState<'preview' | 'copy'>()
+  const base = useDefaultEvaluationPrompt(!prompt && !!request, onExpired)
+  const body = prompt ?? base.prompt
+  const version = !prompt ? '내장' : prompt.source === 'langfuse' ? `평가 v${prompt.version}` : '기존 DB 버전'
+  const name = prompt?.name ?? '기본 프롬프트'
+  const source = !prompt ? '서비스 내장' : prompt.source === 'langfuse' ? 'Langfuse' : '기존 DB'
+  const copyName = prompt?.name ?? '기본 프롬프트 복사'
+
+  // 내장 본문은 사용자가 조회하거나 복사를 선택한 시점에만 요청한다.
+  useEffect(() => {
+    if (request !== 'copy' || (!disabled && !body && !base.error)) return
+    setRequest('preview')
+    if (!disabled && body) onCopy(copyName, body.text)
+  }, [request, disabled, body, base.error, copyName, onCopy])
+
+  const action = <button type="button" className={styles.secondaryButton} disabled={disabled || request === 'copy' || !!base.error}
+    onClick={() => body ? onCopy(copyName, body.text) : setRequest('copy')}>
+    <svg aria-hidden="true" className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+      <rect x="8" y="8" width="13" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+    </svg>
+    복사해 작성
+  </button>
+  return <PromptVersionRow label={`${version} · ${name}`} action={action} text={body?.text}
+    onOpen={() => { if (!prompt && !request) setRequest('preview') }}
+    status={request && !body && <DefaultPromptStatus {...base} />}
+    info={body && <PromptVersionInfo label="저장 위치" value={source} identifiers={prompt ? [[`${version} ID`, prompt.id]] : []} hash={body.sha256} />}>
+    <PromptVersionHeading version={version} name={name} highlighted={current} source={current ? '현재 운영 원본' : undefined} date={prompt?.created_at} />
+  </PromptVersionRow>
 }
