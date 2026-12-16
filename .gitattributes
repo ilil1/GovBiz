@@ -25,6 +25,6 @@ backend/ops-service/apps/evaluations/catalog.py text eol=lf
 backend/ops-service/apps/evaluations/execution_spec.py text eol=lf
 backend/ops-service/apps/evaluations/quality_policy.py text eol=lf
 backend/ops-service/apps/evaluations/quality.py text eol=lf
-backend/ops-service/apps/evaluations/recovery_inputs.py text eol=lf
+packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/model_operations.py text eol=lf
 packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/quality_policy.py text eol=lf
 llm-evaluation-pipelines/** text eol=lf

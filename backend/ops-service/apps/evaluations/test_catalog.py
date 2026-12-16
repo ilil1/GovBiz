@@ -27,9 +27,6 @@ class LiveModelCatalogTests(SimpleTestCase):
         environment.start()
         self.addCleanup(environment.stop)
         os.environ.pop("LLMOPS_ALLOWED_MODELS", None)
-        cache = patch("apps.evaluations.vector_cache.discover", return_value=None)
-        self.cache_lookup = cache.start()
-        self.addCleanup(cache.stop)
 
     def test_default_and_explicit_model_choices_keep_configured_model_first(self):
         self.assertEqual(allowed_models(), ["gpt-6-luna", "gpt-6-sol", "gpt-5.6-luna"])
@@ -104,9 +101,7 @@ class LiveModelCatalogTests(SimpleTestCase):
         config = live_config(LEGACY_DATASET_ID, faithfulness_enabled=False)
         self.assertNotIn("faithfulness_enabled", config)
         reference = DATASETS[LEGACY_DATASET_ID]["captures"][0]["id"]
-        result = validate_execution(
-            LEGACY_DATASET_ID, LIVE_CAPTURE_ID, reference, "live", config, pinned_vectors=True
-        )
+        result = validate_execution(LEGACY_DATASET_ID, LIVE_CAPTURE_ID, reference, "live", config)
         self.assertEqual(result[0]["id"], LEGACY_DATASET_ID)
 
     def test_selected_model_preserves_budget_and_fixture(self):
@@ -126,17 +121,11 @@ class LiveModelCatalogTests(SimpleTestCase):
 
     def test_unknown_or_removed_models_are_rejected_for_api_and_runner(self):
         config = live_config(LEGACY_DATASET_ID, model="gpt-6-sol")
-        for pinned in (False, True):
-            with patch.dict(os.environ, {"LLMOPS_ALLOWED_MODELS": "gpt-6-luna"}):
-                with self.assertRaises(ValueError):
-                    validate_execution(
-                        LEGACY_DATASET_ID,
-                        LIVE_CAPTURE_ID,
-                        LEGACY_DATASET_ID,
-                        "live",
-                        config,
-                        pinned_vectors=pinned,
-                    )
+        with patch.dict(os.environ, {"LLMOPS_ALLOWED_MODELS": "gpt-6-luna"}):
+            with self.assertRaises(ValueError):
+                validate_execution(
+                    LEGACY_DATASET_ID, LIVE_CAPTURE_ID, LEGACY_DATASET_ID, "live", config
+                )
         for model in ("unapproved-model", " gpt-6-luna", [], None):
             with self.subTest(model=model), self.assertRaises(ValueError):
                 validate_execution(
@@ -147,20 +136,20 @@ class LiveModelCatalogTests(SimpleTestCase):
                     {**config, "model": model},
                 )
 
-    def test_fixed_context_runner_ignores_vector_cache_changes(self):
+    def test_fixed_context_rejects_vector_settings_without_reading_old_cache(self):
         config = live_config(LEGACY_DATASET_ID, model="gpt-6-sol")
-        self.cache_lookup.return_value = "b" * 64
         reference = DATASETS[LEGACY_DATASET_ID]["captures"][0]["id"]
-        for pinned in (False, True):
-            validate_execution(
-                LEGACY_DATASET_ID,
-                LIVE_CAPTURE_ID,
-                reference,
-                "live",
-                config,
-                pinned_vectors=pinned,
-            )
-        self.cache_lookup.assert_not_called()
+        with patch("govbiz_evaluation_contracts.vector_cache.status") as lookup:
+            validate_execution(LEGACY_DATASET_ID, LIVE_CAPTURE_ID, reference, "live", config)
+            with self.assertRaises(ValueError):
+                validate_execution(
+                    LEGACY_DATASET_ID,
+                    LIVE_CAPTURE_ID,
+                    reference,
+                    "live",
+                    {**config, "document_vectors": {"one": "b" * 64}},
+                )
+        lookup.assert_not_called()
 
     def test_removed_search_evaluation_has_no_live_configuration(self):
         with self.assertRaises(KeyError):
@@ -180,10 +169,9 @@ class DatasetSelectionGuideTests(SimpleTestCase):
             force_authenticate(request, user=get_user_model()(username="offline-operator"))
         return api_evaluation_catalog(request)
 
-    @patch("apps.evaluations.vector_cache.discover", return_value=None)
     @patch("apps.evaluations.views.baseline_choices", return_value={})
     def test_catalog_groups_every_registered_dataset_and_preserves_execution_contract(
-        self, baselines, cache
+        self, baselines
     ):
         expected = {
             "target-coverage-20260907-v1": "development",
@@ -244,8 +232,7 @@ class DatasetSelectionGuideTests(SimpleTestCase):
         datasets.assert_not_called()
         baselines.assert_not_called()
 
-    @patch("apps.evaluations.vector_cache.discover", return_value=None)
-    def test_display_guidance_does_not_change_execution_options_or_approval_profiles(self, cache):
+    def test_display_guidance_does_not_change_execution_options_or_approval_profiles(self):
         original = public_datasets()
         without_guidance = deepcopy(DATASETS)
         for item in without_guidance.values():

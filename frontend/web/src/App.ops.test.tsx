@@ -1178,7 +1178,6 @@ describe('React LLMOps 운영 화면', () => {
           state: 'consistent', limits_revision: 'a'.repeat(64), limits: readiness.remaining,
           allocated: zero, remaining: readiness.remaining, breakdown: null,
           reservation_count: 0, legacy_live_run_count: 1, change_count: 0, recent_changes: [],
-          daily: { limits_revision: 'b'.repeat(64), state: 'disabled', timezone: 'Asia/Seoul', period_start: '2026-10-03T00:00:00+09:00', period_end: '2026-10-04T00:00:00+09:00', limits: null, current_day: null, carried: null, allocated: null, remaining: null, recent_changes: [] },
         },
       })
       if (path.includes('/unaccounted-runs')) return json({ as_of: at, count: 1, next: null, previous: null,

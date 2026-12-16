@@ -1,20 +1,12 @@
 from types import SimpleNamespace
 
 from django.test import SimpleTestCase
-from govbiz_evaluation_contracts.execution_spec import profile
 
-from .budget import BudgetUnavailable, operation_plan
+from .budget import BudgetUnavailable, operation_plan, recorded_operation_plan
 
 
 class JudgeOperationPlanTests(SimpleTestCase):
     def setUp(self):
-        self.release = {
-            "datasets": {"fixture": {"case_ids": ["one", "two"]}},
-            "evaluation": {"scope": "fixed-answer-context-only"},
-            "generation": {},
-            "quality_policy": {},
-            "pipeline": {},
-        }
         self.config = {
             "model": "test-model",
             "max_model_calls": 10,
@@ -26,10 +18,37 @@ class JudgeOperationPlanTests(SimpleTestCase):
             "answer_relevancy_version": "4.3.7",
         }
 
-    def test_judge_plan_is_paid_only_and_preserves_order(self):
-        spec = profile(self.release, "fixture", "judge", self.config)
+    def historical_spec(self, config):
+        return {
+            "dataset": {"case_ids": ["one", "two"]},
+            "evaluation_scope": "fixed-answer-context-only",
+            "execution_mode": "judge",
+            "live_config": config,
+            "generation": None,
+            "model_operations": [
+                {
+                    "kind": kind,
+                    "case_id": case,
+                    "id": f"{kind}:{case}:{stage}",
+                    "model": "test-model",
+                    "max_input_tokens": 32768,
+                    "max_output_tokens": 2000,
+                }
+                for kind, stages in [
+                    ("faithfulness", ("truths", "claims", "verdicts")),
+                    ("answer_relevancy", ("statements", "verdicts")),
+                ]
+                for case in ("one", "two")
+                for stage in stages
+            ],
+        }
+
+    def test_judge_history_preserves_order_but_cannot_authorize_new_calls(self):
+        spec = self.historical_spec(self.config)
         run = SimpleNamespace(execution_spec=spec, execution_mode="judge", live_config=self.config)
-        plan = operation_plan(run)
+        with self.assertRaises(BudgetUnavailable):
+            operation_plan(run)
+        plan = recorded_operation_plan(run)
         self.assertEqual(len(plan), 10)
         self.assertEqual(
             [row["id"] for row in plan],
@@ -50,17 +69,17 @@ class JudgeOperationPlanTests(SimpleTestCase):
         self.assertTrue(all(row["kind"] != "answer" for row in plan))
 
     def test_missing_or_changed_judgement_is_rejected(self):
-        spec = profile(self.release, "fixture", "judge", self.config)
+        spec = self.historical_spec(self.config)
         spec["model_operations"][0]["model"] = "other"
         with self.assertRaises(BudgetUnavailable):
-            operation_plan(
+            recorded_operation_plan(
                 SimpleNamespace(
                     execution_spec=spec, execution_mode="judge", live_config=self.config
                 )
             )
         incomplete = {**self.config, "answer_relevancy_enabled": False}
-        spec = profile(self.release, "fixture", "judge", incomplete)
+        spec = self.historical_spec(incomplete)
         with self.assertRaises(BudgetUnavailable):
-            operation_plan(
+            recorded_operation_plan(
                 SimpleNamespace(execution_spec=spec, execution_mode="judge", live_config=incomplete)
             )

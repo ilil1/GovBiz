@@ -263,35 +263,7 @@ const budgetChangeSchema = z.object({
   request_id: z.uuid(), actor: z.string(), source: z.enum(['CLI', 'CORE_ADMIN']), reason: z.string(),
   previous_limits: budgetAmountsSchema.nullable(), limits: budgetAmountsSchema, created_at: z.string(),
 })
-const dailyAmountsSchema = z.object({ calls: z.number().int().nonnegative(), input_tokens: z.number().int().nonnegative(), output_tokens: z.number().int().nonnegative() })
-const dailyPolicySchema = z.object({ enabled: z.boolean(), limits: dailyAmountsSchema })
-const dailyBudgetChangeSchema = z.object({
-  request_id: z.uuid(), source: z.enum(['CLI', 'CORE_ADMIN']), actor: z.string(), reason: z.string(),
-  expected_revision: z.string().regex(/^[a-f0-9]{64}$/).nullable().optional(),
-  previous: dailyPolicySchema.nullable(), policy: dailyPolicySchema, created_at: z.iso.datetime({ offset: true }),
-}).refine((value) => value.source === 'CLI' ? value.expected_revision == null : value.expected_revision != null)
-const dailyBudgetSchema = z.object({
-  limits_revision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  state: z.enum(['disabled', 'enforced', 'unknown', 'exceeded']), timezone: z.literal('Asia/Seoul'),
-  period_start: z.iso.datetime({ offset: true }), period_end: z.iso.datetime({ offset: true }),
-  limits: dailyAmountsSchema.nullable(), current_day: dailyAmountsSchema.nullable(), carried: dailyAmountsSchema.nullable(),
-  allocated: dailyAmountsSchema.nullable(), remaining: dailyAmountsSchema.nullable(),
-  recent_changes: z.array(dailyBudgetChangeSchema),
-}).refine((value) => {
-  if (Date.parse(value.period_end) - Date.parse(value.period_start) !== 86_400_000) return false
-  if (value.state === 'disabled' || value.state === 'unknown') return value.remaining === null
-    && value.allocated === null && value.current_day === null && value.carried === null
-    && (value.state === 'disabled' || value.limits !== null)
-  const { limits, current_day: today, carried, allocated, remaining } = value
-  if (!limits || !today || !carried || !allocated) return false
-  const keys = ['calls', 'input_tokens', 'output_tokens'] as const
-  if (!keys.every((key) => allocated[key] === today[key] + carried[key])) return false
-  return value.state === 'exceeded'
-    ? remaining === null && keys.some((key) => allocated[key] > limits[key])
-    : remaining !== null && keys.every((key) => limits[key] - allocated[key] === remaining[key])
-}, '일별 예산 장부가 일치하지 않습니다.')
 const budgetSummarySchema = z.object({
-  daily: dailyBudgetSchema.optional().catch(undefined),
   limits_revision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   input_state: z.enum(['enforced', 'unconfigured', 'legacy_unknown']).optional(),
   state: z.enum(['consistent', 'inconsistent', 'unconfigured']),
@@ -517,7 +489,6 @@ const readinessAmountsSchema = z.object({
 const readinessIssueSchema = z.object({ code: z.string().min(1), message: z.string().min(1) })
 const liveReadinessSchema = z.object({
   incremental_tokens: z.boolean().optional(),
-  daily: dailyBudgetSchema.optional().catch(undefined),
   as_of: z.iso.datetime({ offset: true }), dataset_id: z.string(), execution_profile: z.string().regex(/^[a-f0-9]{64}$/),
   evaluation_scope: z.literal('fixed-answer-context-only'), model: z.string().min(1),
   state: z.enum(['blocked', 'checked']),
@@ -527,23 +498,14 @@ const liveReadinessSchema = z.object({
 }).refine((value) => {
   if ((value.state === 'blocked') !== (value.blockers.length > 0)) return false
   if (value.state === 'blocked') return true
-  if (!value.incremental_tokens) {
-    const left = value.remaining
-    return left !== null && left.calls >= value.required.calls && left.output_tokens >= value.required.output_tokens
-      && (left.input_tokens === null
-        ? value.evaluation_scope === 'fixed-answer-context-only' && value.warnings.length > 0
-        : left.input_tokens >= value.required.input_tokens)
-  }
-  const supportsIncremental = (remaining: { calls: number; input_tokens: number | null; output_tokens: number }, prefix: string) => {
-    const warning = (key: 'INPUT_TOKENS' | 'OUTPUT_TOKENS') => value.warnings.some((issue) => issue.code === `${prefix}PARTIAL_${key}`)
-    return remaining.calls >= value.required.calls
-      && (remaining.output_tokens >= value.required.output_tokens || warning('OUTPUT_TOKENS'))
-      && (remaining.input_tokens === null
-        ? prefix === '' && value.evaluation_scope === 'fixed-answer-context-only' && value.warnings.length > 0
-        : remaining.input_tokens >= value.required.input_tokens || warning('INPUT_TOKENS'))
-  }
   const left = value.remaining
-  return left !== null && supportsIncremental(left, '')
+  if (!left || left.calls < value.required.calls) return false
+  const partial = (key: 'INPUT_TOKENS' | 'OUTPUT_TOKENS') =>
+    value.incremental_tokens === true && value.warnings.some((issue) => issue.code === `PARTIAL_${key}`)
+  return (left.output_tokens >= value.required.output_tokens || partial('OUTPUT_TOKENS'))
+    && (left.input_tokens === null
+      ? value.warnings.length > 0
+      : left.input_tokens >= value.required.input_tokens || partial('INPUT_TOKENS'))
 }, '실행 설정·예산 점검 결과가 일치하지 않습니다.')
 
 export type LiveReadiness = z.infer<typeof liveReadinessSchema>
@@ -643,7 +605,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
     const error = body
     const message = error?.code === 'LIVE_BUDGET_UNAVAILABLE'
       ? '평가 예산 또는 실행 설정을 확인할 수 없어 접수하지 않았습니다.'
-      : ['BUDGET_CHANGE_CONFLICT', 'DAILY_BUDGET_CHANGE_CONFLICT', 'LEGACY_USAGE_CONFLICT', 'SCHEDULE_SETTINGS_CONFLICT', 'PREFECT_SCHEDULE_UNCONFIRMED', 'SCHEDULE_DISABLED', 'SCHEDULE_BUDGET_UNAVAILABLE', 'EXECUTION_PROFILE_CHANGED', 'REVIEWED_BASELINE_REQUIRED', 'ACTIVE_SCHEDULE_EXISTS'].includes(error?.code) && typeof error?.detail === 'string'
+      : ['BUDGET_CHANGE_CONFLICT', 'LEGACY_USAGE_CONFLICT', 'SCHEDULE_SETTINGS_CONFLICT', 'PREFECT_SCHEDULE_UNCONFIRMED', 'SCHEDULE_DISABLED', 'SCHEDULE_BUDGET_UNAVAILABLE', 'EXECUTION_PROFILE_CHANGED', 'REVIEWED_BASELINE_REQUIRED', 'ACTIVE_SCHEDULE_EXISTS'].includes(error?.code) && typeof error?.detail === 'string'
         ? error.detail
       : path.startsWith('/datasets') && ['DATASET_VALIDATION_ERROR', 'DATASET_CONFLICT'].includes(error?.code) && typeof error?.detail === 'string' ? error.detail
       : path.startsWith('/datasets/regression-candidates') && response.status === 404 ? '회귀 후보를 찾을 수 없습니다. 보존 기간이 지났는지 확인하고 목록을 다시 불러오세요.'

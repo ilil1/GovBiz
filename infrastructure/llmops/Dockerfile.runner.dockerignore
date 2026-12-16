@@ -24,6 +24,7 @@
 !llm-evaluation-pipelines/engine/evaluators/
 !llm-evaluation-pipelines/engine/evaluators/__init__.py
 !llm-evaluation-pipelines/engine/evaluators/evaluate.py
+!llm-evaluation-pipelines/engine/evaluators/deepeval_judge.py
 !llm-evaluation-pipelines/engine/evaluators/faithfulness.py
 !llm-evaluation-pipelines/engine/evaluators/answer_relevancy.py
 !llm-evaluation-pipelines/engine/reports/

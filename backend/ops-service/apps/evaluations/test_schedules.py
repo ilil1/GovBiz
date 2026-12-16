@@ -23,7 +23,6 @@ from .models import (
     EvaluationBudget,
     EvaluationBudgetCall,
     EvaluationBudgetReservation,
-    EvaluationDailyBudget,
     EvaluationRun,
     EvaluationSchedule,
     EvaluationScheduleOccurrence,
@@ -140,13 +139,6 @@ class ScheduleFixture(ReviewFixture):
             closed_at=NOW,
             # 모델의 default=timezone.now는 import 때 함수를 보관하므로 patch를 따르지 않는다.
             created_at=NOW,
-        )
-        self.daily = EvaluationDailyBudget.objects.create(
-            budget=self.budget,
-            enabled=True,
-            call_limit=20,
-            input_token_limit=1000000,
-            output_token_limit=100000,
         )
 
     def deliver_schedule(self, *, flow_id=None, scheduled_at=None):
@@ -316,7 +308,7 @@ class ScheduleTests(ScheduleFixture, TestCase):
         self.assertEqual(response.json()["code"], "EXECUTION_PROFILE_CHANGED")
         self.assertFalse(EvaluationSchedule.objects.exists())
 
-    def test_future_reservation_does_not_apply_a_daily_budget(self):
+    def test_future_reservation_still_allows_registration_with_sufficient_total_budget(self):
         EvaluationBudgetReservation.objects.filter(run=self.run).update(
             created_at=NOW + timedelta(days=1)
         )
@@ -338,20 +330,6 @@ class ScheduleTests(ScheduleFixture, TestCase):
                 "REVIEWED_BASELINE_REQUIRED",
             )
         self.assertFalse(EvaluationSchedule.objects.exists())
-
-    def test_schedule_does_not_require_or_apply_daily_limits(self):
-        self.daily.delete()
-        self.create()
-        self.assertEqual(self.deliver_schedule(), 1)
-        self.assertEqual(EvaluationScheduleOccurrence.objects.get().status, "SUBMITTED")
-
-    def test_old_enabled_zero_daily_limits_do_not_block_schedule(self):
-        EvaluationDailyBudget.objects.filter(pk=self.daily.pk).update(
-            call_limit=0, input_token_limit=0, output_token_limit=0
-        )
-        self.create()
-        self.assertEqual(self.deliver_schedule(), 1)
-        self.assertEqual(EvaluationScheduleOccurrence.objects.get().status, "SUBMITTED")
 
     def test_due_once_uses_pinned_request_reserves_budget_and_links_ui_run(self):
         schedule, _ = self.create()

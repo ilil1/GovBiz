@@ -7,12 +7,10 @@ from django.test import TestCase
 from django.utils import timezone
 
 from .budget_reporting import budget_summary, ledger_totals, reservation_data
-from .daily_budget import daily_summary
 from .models import (
     EvaluationBudget,
     EvaluationBudgetCall,
     EvaluationBudgetReservation,
-    EvaluationDailyBudget,
     EvaluationRun,
     EvaluationUsageCorrection,
 )
@@ -135,16 +133,9 @@ class IncrementalBudgetReportingTests(TestCase):
         ):
             self.assertEqual(detail["breakdown"][key], 0)
 
-    def test_daily_summary_uses_incremental_allocation_and_close_releases_only_calls(self):
-        EvaluationDailyBudget.objects.create(
-            budget=self.budget,
-            enabled=True,
-            call_limit=20,
-            input_token_limit=1000,
-            output_token_limit=2000,
-        )
+    def test_incremental_close_releases_only_calls(self):
         self.assertEqual(
-            daily_summary(self.budget)["allocated"],
+            budget_summary(self.budget)["allocated"],
             {"calls": 7, "input_tokens": 460, "output_tokens": 840},
         )
         self.incremental.closed_at = timezone.now()
@@ -153,6 +144,6 @@ class IncrementalBudgetReportingTests(TestCase):
         self.budget.save(update_fields=["allocated_calls"])
         self.assertEqual(budget_summary(self.budget)["state"], "consistent")
         self.assertEqual(
-            daily_summary(self.budget)["allocated"],
+            budget_summary(self.budget)["allocated"],
             {"calls": 6, "input_tokens": 460, "output_tokens": 840},
         )

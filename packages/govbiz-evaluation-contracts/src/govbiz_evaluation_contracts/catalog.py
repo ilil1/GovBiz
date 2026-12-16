@@ -9,13 +9,14 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
+from .model_operations import DEEPEVAL_VERSION, MAX_INPUT_TOKENS, MAX_OUTPUT_TOKENS, model_operations
+
 DATASETS = {
     item["id"]: item
     for item in json.loads(Path(__file__).with_name("capture_catalog.json").read_text())
 }
 LEGACY_DATASET_ID = "target-coverage-20260907-v1"
 LIVE_CAPTURE_ID = "new-model-response"
-MAX_INPUT_TOKENS = 32768
 RAG_SCOPE = "source-chunks-retrieval-answer"
 DEFAULT_ALLOWED_MODELS = "gpt-6-luna,gpt-6-sol,gpt-5.6-luna"
 _managed_snapshot = ContextVar("managed_evaluation_snapshot", default=None)
@@ -23,14 +24,11 @@ _snapshot_reader = ContextVar("managed_evaluation_snapshot_reader", default=None
 
 
 @contextmanager
-def evaluation_context(*, snapshot_reader, vector_reader):
+def evaluation_context(*, snapshot_reader):
     """The caller supplies storage access; contracts never import a service or its settings."""
-    from .vector_cache import discovery_context
-
     token = _snapshot_reader.set(snapshot_reader)
     try:
-        with discovery_context(vector_reader):
-            yield
+        yield
     finally:
         _snapshot_reader.reset(token)
 
@@ -112,7 +110,7 @@ def evaluation_scope(dataset_id):
 
 
 def live_config(
-    dataset_id, *, model=None, document_vectors=None, faithfulness_enabled=False,
+    dataset_id, *, model=None, faithfulness_enabled=False,
     answer_relevancy_enabled=False,
 ):
     models = allowed_models()
@@ -128,19 +126,20 @@ def live_config(
         raise ValueError("질문 관련성 평가 설정을 확인하세요.")
     if answer_relevancy_enabled and not faithfulness_enabled:
         raise ValueError("질문 관련성 평가는 근거 충실도 평가와 함께 사용합니다.")
-    return {
+    config = {
         "model": model,
         "fixture_sha256": dataset["fixture_sha256"],
-        "max_model_calls": len(dataset["case_ids"]) * (1 + 3 * faithfulness_enabled + 2 * answer_relevancy_enabled),
-        "max_output_tokens": 2000,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
         "max_input_tokens": MAX_INPUT_TOKENS,
-        **({"faithfulness_enabled": True, "faithfulness_version": "4.3.7"} if faithfulness_enabled else {}),
-        **({"answer_relevancy_enabled": True, "answer_relevancy_version": "4.3.7"} if answer_relevancy_enabled else {}),
+        **({"faithfulness_enabled": True, "faithfulness_version": DEEPEVAL_VERSION} if faithfulness_enabled else {}),
+        **({"answer_relevancy_enabled": True, "answer_relevancy_version": DEEPEVAL_VERSION} if answer_relevancy_enabled else {}),
     }
+    config["max_model_calls"] = len(model_operations(dataset["case_ids"], config))
+    return config
 
 
 def validate_execution(
-    dataset_id, candidate_id, reference_id, execution_mode, config, *, pinned_vectors=False
+    dataset_id, candidate_id, reference_id, execution_mode, config
 ):
     selected = selection(dataset_id, candidate_id, reference_id)
     if execution_mode == "live":
@@ -158,7 +157,6 @@ def validate_execution(
             != live_config(
                 dataset_id,
                 model=config.get("model"),
-                document_vectors=config.get("document_vectors") if pinned_vectors else None,
                 faithfulness_enabled=config.get("faithfulness_enabled", False),
                 answer_relevancy_enabled=config.get("answer_relevancy_enabled", False),
             )

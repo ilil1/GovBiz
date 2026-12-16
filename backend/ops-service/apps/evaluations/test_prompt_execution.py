@@ -31,9 +31,6 @@ class PromptExecutionTests(TestCase):
         self.user = get_user_model().objects.create_user(username="prompt-execution-admin")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        cache = patch("apps.evaluations.vector_cache.discover", return_value=None)
-        cache.start()
-        self.addCleanup(cache.stop)
         self.versions = {}
         creating = patch(
             "apps.evaluations.prompt_views.create_version", side_effect=self.store_version

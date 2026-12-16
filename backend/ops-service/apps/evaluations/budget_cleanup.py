@@ -6,7 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from . import orchestration
-from .budget import BudgetUnavailable, _close_reservation, call_limits, operation_plan
+from .budget import BudgetUnavailable, _close_reservation, call_limits, recorded_operation_plan
 from .budget_reporting import budget_totals, reservation_data
 from .execution_contract import run_parameters
 from .execution_spec import digest
@@ -110,7 +110,7 @@ def cleanup_reservation(*, run_id, actor, reason, request_id, apply=False):
             raise CleanupUnavailable("전체 예산과 상세 장부가 일치하지 않아 정리를 거절했습니다.")
         calls = list(locked.calls.order_by("sequence"))
         try:
-            plan = operation_plan(locked_run)
+            plan = recorded_operation_plan(locked_run)
         except BudgetUnavailable:
             raise CleanupUnavailable("실행 작업 명세를 확인할 수 없습니다.") from None
         faithfulness = locked_run.live_config.get("faithfulness_enabled") is True

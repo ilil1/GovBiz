@@ -2,12 +2,20 @@
 
 from django.conf import settings
 from django.utils.crypto import constant_time_compare
+from govbiz_evaluation_contracts.model_operations import JUDGE_STAGES, MAX_INPUT_TOKENS
 from rest_framework import serializers
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from .budget import BudgetUnavailable, worker_action
+
+CASE_ID = r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}"
+# 기존에 승인한 임베딩 호출은 사용량 정산을 마칠 수 있다.
+OPERATION_IDS = [
+    rf"(?:answer|document_embedding|query_embedding):{CASE_ID}",
+    *(rf"{kind}:{CASE_ID}:(?:{'|'.join(stages)})" for kind, stages in JUDGE_STAGES),
+]
 
 
 class BudgetRequest(serializers.Serializer):
@@ -16,15 +24,13 @@ class BudgetRequest(serializers.Serializer):
     spec_hash = serializers.RegexField(r"^[a-f0-9]{64}$")
     sequence = serializers.IntegerField(min_value=0, max_value=511, required=False)
     usage = serializers.JSONField(required=False, allow_null=True)
-    input_token_count = serializers.IntegerField(min_value=0, max_value=262112, required=False)
-    input_sha256 = serializers.RegexField(r"^[a-f0-9]{64}$", required=False)
-    dimensions = serializers.IntegerField(min_value=1, max_value=3072, required=False)
+    input_token_count = serializers.IntegerField(
+        min_value=0, max_value=MAX_INPUT_TOKENS, required=False
+    )
     model = serializers.CharField(max_length=100, required=False)
     max_output_tokens = serializers.IntegerField(min_value=0, required=False)
     operation_id = serializers.RegexField(
-        r"^(?:(?:answer|document_embedding|query_embedding):[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}"
-        r"|faithfulness:[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}:(?:truths|claims|verdicts)"
-        r"|answer_relevancy:[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}:(?:statements|verdicts))\Z",
+        r"^(?:" + "|".join(OPERATION_IDS) + r")\Z",
         max_length=128,
         required=False,
         trim_whitespace=False,
@@ -35,10 +41,10 @@ class BudgetRequest(serializers.Serializer):
             raise serializers.ValidationError("정수 토큰 수가 필요합니다.")
         return value
 
-    def validate_dimensions(self, value):
-        if type(self.initial_data["dimensions"]) is not int:
-            raise serializers.ValidationError("정수 차원이 필요합니다.")
-        return value
+    def validate(self, attrs):
+        if "input_sha256" in self.initial_data or "dimensions" in self.initial_data:
+            raise serializers.ValidationError("임베딩 호출은 신규 승인할 수 없습니다.")
+        return attrs
 
 
 @api_view(["POST"])

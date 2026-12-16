@@ -12,3 +12,10 @@ class RetiredEvaluationActionsTests(SimpleTestCase):
         for action in ("recover", "reassess", "judge-resume"):
             with self.subTest(action=action), self.assertRaises(Resolver404):
                 resolve(f"{path}/{action}", urlconf=urls)
+
+    def test_retired_modes_are_rejected_before_dispatch_or_budget_reservation(self):
+        from .services import submit_run
+
+        for mode in ("judge", "recovery"):
+            with self.subTest(mode=mode), self.assertRaisesMessage(ValueError, "평가 실행 방식"):
+                submit_run(None, uuid4(), "retired", execution_mode=mode)

@@ -38,8 +38,7 @@ def cutover_budget_checksums():
     from apps.evaluations import models
     names = ('EvaluationBudget', 'EvaluationBudgetReservation', 'EvaluationBudgetCall',
              'EvaluationPreservedUsage', 'EvaluationLegacyUsage', 'EvaluationUsageCorrection',
-             'EvaluationDailyBudget', 'EvaluationDailyBudgetChange', 'EvaluationBudgetChange',
-             'EvaluationBudgetCleanup')
+             'EvaluationBudgetChange', 'EvaluationBudgetCleanup')
     result = {}
     with connection.cursor() as cursor:
         for name in names:

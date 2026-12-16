@@ -481,56 +481,8 @@ class EvaluationBudgetReservation(models.Model):
     incremental_tokens = models.BooleanField(default=False)
     worker_id = models.UUIDField(null=True)
     closed_at = models.DateTimeField(null=True)
-    # 일별 접수 검사와 같은 시각을 저장한다. 자정 경계에서 날짜가 달라지지 않는다.
+    # 정기 회차의 서울 날짜를 확인한 시각과 예약 시각을 일치시킨다.
     created_at = models.DateTimeField(default=timezone.now, editable=False)
-
-
-class EvaluationDailyBudget(models.Model):
-    """서울 날짜별 접수 한도. 사용량은 기존 예약 원장에서 계산한다."""
-
-    budget = models.OneToOneField(EvaluationBudget, primary_key=True, on_delete=models.PROTECT)
-    enabled = models.BooleanField(default=False)
-    call_limit = models.PositiveBigIntegerField()
-    input_token_limit = models.PositiveBigIntegerField()
-    output_token_limit = models.PositiveBigIntegerField()
-    updated_at = models.DateTimeField(auto_now=True)
-
-
-class EvaluationDailyBudgetChange(models.Model):
-    """CLI 또는 인증된 관리자의 일별 정책 변경 이력."""
-
-    request_id = models.UUIDField(unique=True)
-    policy = models.ForeignKey(EvaluationDailyBudget, on_delete=models.PROTECT)
-    actor = models.CharField(max_length=150)
-    source = models.CharField(max_length=10, default="CLI", editable=False)
-    authenticated_actor = models.ForeignKey(
-        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
-    )
-    expected_revision = models.CharField(max_length=64, null=True)
-    reason = models.CharField(max_length=1000)
-    previous = models.JSONField(null=True)
-    policy_snapshot = models.JSONField()
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["-id"]
-        constraints = [
-            models.CheckConstraint(
-                condition=~models.Q(actor="") & ~models.Q(reason=""),
-                name="daily_budget_change_attribution",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(
-                    source="CLI", authenticated_actor__isnull=True, expected_revision__isnull=True
-                )
-                | models.Q(
-                    source="CORE_ADMIN",
-                    authenticated_actor__isnull=False,
-                    expected_revision__isnull=False,
-                ),
-                name="daily_budget_change_actor_source",
-            ),
-        ]
 
 
 class EvaluationBudgetChange(models.Model):

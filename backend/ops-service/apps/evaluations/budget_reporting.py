@@ -8,7 +8,6 @@ from django.db.models import BigIntegerField, Count, F, Q, Sum
 from django.db.models.functions import Coalesce
 
 from .budget import call_limits, reservation_limits
-from .daily_budget import daily_summary
 from .execution_spec import digest
 from .models import (
     EvaluationBudget,
@@ -212,7 +211,6 @@ def budget_summary(budget, *, exclude_run_id=None):
     missing = missing_runs.count()
     if budget is None:
         return {
-            "daily": daily_summary(budget, retired=True),
             "state": "unconfigured",
             "limits_revision": limits_revision(budget),
             "input_state": "legacy_unknown" if missing else "unconfigured",
@@ -266,7 +264,6 @@ def budget_summary(budget, *, exclude_run_id=None):
         & same_input_limit
     )
     return {
-        "daily": daily_summary(budget, retired=True),
         "state": "consistent" if consistent else "inconsistent",
         "limits_revision": limits_revision(budget),
         "input_state": "legacy_unknown"

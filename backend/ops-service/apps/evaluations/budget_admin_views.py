@@ -77,15 +77,6 @@ def api_change_limits(request):
 
 @never_cache
 @api_view(["POST"])
-def api_change_daily_limits(request):
-    return Response(
-        {"code": "DAILY_BUDGET_RETIRED", "detail": "하루 평가 한도는 더 이상 사용하지 않습니다."},
-        status=410,
-    )
-
-
-@never_cache
-@api_view(["POST"])
 def api_apply_legacy_usage(request, run_id):
     get_object_or_404(EvaluationRun, pk=run_id)
     payload = _write_payload(request, LegacyUsageRequest)

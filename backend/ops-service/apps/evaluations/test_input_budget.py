@@ -82,19 +82,19 @@ class InputBudgetTests(TestCase):
         from unittest.mock import patch
 
         from .budget_cleanup import cleanup_reservation
-        from .daily_budget import change_daily_limits, daily_summary
         from .test_budget_cleanup import terminal
         from .test_usage_correction import _runner, signed
         from .usage_correction import CorrectionUnavailable, correct_usage
 
-        change_daily_limits(
-            calls=6,
-            input_tokens=196608,
-            output_tokens=12000,
-            actor="operator",
-            reason="일별 이월 보정 검증",
-            request_id=uuid4(),
-        )
+        def unknown_usage(at):
+            with patch("django.utils.timezone.now", return_value=at):
+                summary = budget_summary(self.budget)
+            self.assertNotIn("daily", summary)
+            return {
+                key: summary["breakdown"]["unknown_" + key]
+                for key in ("calls", "input_tokens", "output_tokens")
+            }
+
         next_day = timezone.now() + timedelta(days=1)
         self.authorize()
         with TemporaryDirectory() as folder, override_settings(LLMOPS_RESULTS_DIR=Path(folder)):
@@ -127,7 +127,7 @@ class InputBudgetTests(TestCase):
                 self.assertEqual(preview["after"], result["after"])
                 self.budget.refresh_from_db()
                 self.assertEqual(
-                    daily_summary(self.budget, at=next_day)["carried"],
+                    unknown_usage(next_day),
                     {
                         "calls": 1,
                         "input_tokens": 32768,
@@ -161,7 +161,7 @@ class InputBudgetTests(TestCase):
             self.assertIsNone(EvaluationBudgetCall.objects.get().settled_at)
             self.assertEqual(budget_summary(self.budget)["state"], "consistent")
             self.assertEqual(
-                daily_summary(self.budget, at=next_day)["carried"],
+                unknown_usage(next_day),
                 {
                     "calls": 0,
                     "input_tokens": 0,

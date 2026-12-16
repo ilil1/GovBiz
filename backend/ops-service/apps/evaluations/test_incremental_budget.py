@@ -13,13 +13,12 @@ from rest_framework.test import APIClient
 
 from .budget import BudgetUnavailable, reserve, worker_action
 from .budget_reporting import budget_summary
-from .daily_budget import daily_summary, day_bounds
+from .execution_contract import SEOUL
 from .execution_spec import digest
 from .models import (
     EvaluationBudget,
     EvaluationBudgetCall,
     EvaluationBudgetReservation,
-    EvaluationDailyBudget,
     EvaluationRun,
 )
 from .services import BudgetPolicyChanged, RequestConflict, submit_run
@@ -147,14 +146,7 @@ class IncrementalBudgetTests(TestCase):
         self.assertEqual(self.totals(), (6, 32768, 2000))
         self.assertIsNone(EvaluationBudgetCall.objects.get().settled_at)
 
-    def test_old_daily_remaining_does_not_block_authorization(self):
-        EvaluationDailyBudget.objects.create(
-            budget=self.budget,
-            enabled=True,
-            call_limit=6,
-            input_token_limit=32917,
-            output_token_limit=2050,
-        )
+    def test_authorization_uses_released_tokens_for_the_next_call(self):
         authorize(self.run, self.worker, 0, 200)
         call = EvaluationBudgetCall.objects.get()
         action(
@@ -166,10 +158,7 @@ class IncrementalBudgetTests(TestCase):
             usage={"input_tokens": 150, "output_tokens": 50, "total_tokens": 200},
         )
         self.budget.refresh_from_db()
-        self.assertEqual(
-            daily_summary(self.budget)["remaining"],
-            {"calls": 0, "input_tokens": 32767, "output_tokens": 2000},
-        )
+        self.assertEqual(self.totals(), (6, 150, 50))
         authorize(self.run, self.worker, 1, 100)
         self.assertEqual(EvaluationBudgetCall.objects.count(), 2)
         self.assertEqual(self.totals(), (6, 32918, 2050))
@@ -193,9 +182,8 @@ class IncrementalBudgetTests(TestCase):
         with self.assertRaises(BudgetUnavailable):
             action(self.run, self.worker, "claim")
 
-    def test_inconsistent_global_ledger_blocks_authorization_without_daily_policy(self):
+    def test_inconsistent_global_ledger_blocks_authorization(self):
         self.budget.refresh_from_db()
-        self.assertEqual(daily_summary(self.budget)["state"], "disabled")
         for field, corrupted in (
             ("allocated_calls", 5),
             ("allocated_input_tokens", 1),
@@ -241,7 +229,7 @@ class ExistingBudgetReservationTests(TestCase):
             call_limit=6, input_token_limit=196607, output_token_limit=12000
         )
         run = new_run(user)
-        scheduled_on = day_bounds(timezone.now())[0].date()
+        scheduled_on = timezone.now().astimezone(SEOUL).date()
         with self.assertRaises(BudgetUnavailable):
             reserve(run, scheduled_on=scheduled_on)
         self.assertFalse(EvaluationBudgetReservation.objects.exists())
@@ -302,49 +290,18 @@ class ExistingBudgetReservationTests(TestCase):
 
 @override_settings(
     LLMOPS_LIVE_ENABLED=True,
-    LLMOPS_RAG_LIVE_ENABLED=True,
     LLMOPS_INCREMENTAL_BUDGET_ENABLED=True,
     LLMOPS_BUDGET_TOKEN=TOKEN,
 )
 class IncrementalEmbeddingBudgetTests(TestCase):
-    def test_embedding_reserves_plan_input_and_zero_output(self):
+    def test_historical_embedding_releases_only_unused_input_tokens(self):
         user = get_user_model().objects.create_user("incremental-embedding")
         budget = EvaluationBudget.objects.create(
             call_limit=3, input_token_limit=1000, output_token_limit=2000
         )
-        config = {
-            "model": "gpt-6-luna",
-            "embedding_model": "text-embedding-3-small",
-            "embedding_dimensions": 1536,
-            "max_model_calls": 2,
-            "max_input_tokens": 32768,
-            "max_output_tokens": 2000,
-        }
-        spec = {
-            "dataset_id": "rag-test",
-            "evaluation_scope": "source-chunks-retrieval-answer",
-            "execution_mode": "live",
-            "live_config": config,
-            "model_operations": [
-                {
-                    "id": "document_embedding:D1:0",
-                    "kind": "document_embedding",
-                    "model": config["embedding_model"],
-                    "dimensions": 1536,
-                    "input_sha256": "a" * 64,
-                    "max_input_tokens": 500,
-                    "max_output_tokens": 0,
-                },
-                {
-                    "id": "answer:E01",
-                    "kind": "answer",
-                    "case_id": "E01",
-                    "model": config["model"],
-                    "max_input_tokens": 32768,
-                    "max_output_tokens": 2000,
-                },
-            ],
-        }
+        from .test_embedding_budget import historical_call, historical_reservation, mixed_spec
+
+        spec = mixed_spec()
         run = EvaluationRun.objects.create(
             requested_by=user,
             dataset_id="rag-test",
@@ -355,21 +312,9 @@ class IncrementalEmbeddingBudgetTests(TestCase):
             prefect_flow_run_id=uuid4(),
         )
         worker = uuid4()
-        reserve(run)
-        action(run, worker, "claim")
+        historical_reservation(run, worker, incremental=True)
         item = spec["model_operations"][0]
-        action(
-            run,
-            worker,
-            "authorize",
-            sequence=0,
-            operation_id=item["id"],
-            model=item["model"],
-            max_output_tokens=0,
-            input_token_count=300,
-            input_sha256=item["input_sha256"],
-            dimensions=item["dimensions"],
-        )
+        historical_call(run, 0, 300)
         budget.refresh_from_db()
         self.assertEqual((budget.allocated_input_tokens, budget.allocated_output_tokens), (500, 0))
         action(

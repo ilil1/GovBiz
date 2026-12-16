@@ -1476,8 +1476,8 @@ Ops는 Python 3.12의 검사 컨테이너와 격리 MySQL 8.4를 사용했다. �
 # backend/ops-service: 격리 MySQL 8.4에 연결한 환경
 uv run --locked python manage.py test apps.evaluations.test_quality apps.evaluations.test_reviews apps.evaluations.test_case_reviews apps.evaluations.test_baselines apps.evaluations.test_execution_spec --noinput
 
-# backend/ai-service: 고정된 평가 의존성을 설치한 환경
-uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m pytest ../../llm-evaluation-pipelines/orchestration/tests/test_execution_spec.py ../../llm-evaluation-pipelines/orchestration/tests/test_ops_flow.py ../../llm-evaluation-pipelines/orchestration/tests/test_recovery.py -q
+# backend/ai-service에서 현재 실행 경로와 중단된 모드의 신규 접수 차단을 확인
+uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m pytest ../../llm-evaluation-pipelines/orchestration/tests/test_execution_spec.py ../../llm-evaluation-pipelines/orchestration/tests/test_ops_flow.py ../../llm-evaluation-pipelines/orchestration/tests/test_retired_runner.py -q
 
 # frontend/web
 pnpm test src/App.ops.test.tsx

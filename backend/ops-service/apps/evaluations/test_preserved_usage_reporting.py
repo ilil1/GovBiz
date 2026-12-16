@@ -1,4 +1,4 @@
-"""삭제된 실행의 확정 사용량이 일별·전체 예산에 유지되는지 검증한다."""
+"""삭제된 실행의 확정 사용량이 누적 예산에 유지되는지 검증한다."""
 
 from datetime import timedelta
 from unittest.mock import patch
@@ -10,12 +10,10 @@ from django.test import TestCase
 from django.utils import timezone
 
 from .budget_reporting import budget_summary
-from .daily_budget import daily_summary
 from .models import (
     EvaluationBudget,
     EvaluationBudgetCall,
     EvaluationBudgetReservation,
-    EvaluationDailyBudget,
     EvaluationPreservedUsage,
     EvaluationRun,
 )
@@ -32,13 +30,6 @@ class PreservedUsageReportingTests(TestCase):
             allocated_calls=3,
             allocated_input_tokens=150,
             allocated_output_tokens=60,
-        )
-        EvaluationDailyBudget.objects.create(
-            budget=self.budget,
-            enabled=True,
-            call_limit=10,
-            input_token_limit=10000,
-            output_token_limit=10000,
         )
         self.run = EvaluationRun.objects.create(
             requested_by=self.user,
@@ -71,7 +62,7 @@ class PreservedUsageReportingTests(TestCase):
             budget = EvaluationBudget.objects.select_for_update().get(pk=self.budget.pk)
             before = budget_summary(budget)
             self.assertEqual(before["state"], "consistent")
-            self.assertEqual(before["daily"]["state"], "disabled")
+            self.assertNotIn("daily", before)
             usage_date = self.reservation.created_at.astimezone(ZoneInfo("Asia/Seoul")).date()
             EvaluationBudgetCall.objects.filter(reservation=self.reservation).delete()
             self.reservation.delete()
@@ -80,16 +71,14 @@ class PreservedUsageReportingTests(TestCase):
                 budget=budget, usage_date=usage_date, calls=3, input_tokens=150, output_tokens=60
             )
             after = budget_summary(budget)
-            for key in ("state", "input_state", "limits", "allocated", "remaining", "daily"):
+            for key in ("state", "input_state", "limits", "allocated", "remaining"):
                 self.assertEqual(after[key], before[key], key)
             self.assertEqual(after["breakdown"], before["breakdown"])
 
-    def test_today_usage_remains_in_overall_and_daily_budget(self):
+    def test_usage_keeps_overall_totals(self):
         self.assert_usage_reporting_unchanged()
 
     def test_previous_day_usage_is_not_charged_again_today(self):
         self.reservation.created_at = self.now - timedelta(days=2)
         self.reservation.save(update_fields=["created_at"])
-        self.assertEqual(daily_summary(self.budget, at=self.now)["current_day"]["calls"], 0)
         self.assert_usage_reporting_unchanged()
-        self.assertEqual(daily_summary(self.budget, at=self.now)["current_day"]["calls"], 0)

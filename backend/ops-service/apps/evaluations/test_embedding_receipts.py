@@ -12,6 +12,7 @@ from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import DatabaseError, IntegrityError, close_old_connections, transaction
@@ -21,14 +22,14 @@ from rest_framework.test import APIClient
 
 from .admission import change_admission
 from .artifact_server import application
-from .budget import reserve, worker_action
+from .budget import worker_action
 from .budget_reporting import budget_summary
 from .execution_spec import digest
 from .models import EvaluationBudget, EvaluationRun, EvaluationUsageCorrection
 from .test_artifact_store import TOKEN as ARTIFACT_TOKEN
 from .test_artifact_store import ArtifactServerMixin
 from .test_budget import TOKEN
-from .test_embedding_budget import mixed_spec
+from .test_embedding_budget import historical_call, historical_reservation, mixed_spec
 from .usage_correction import CorrectionUnavailable, correct_usage, read_receipt
 
 
@@ -104,21 +105,10 @@ class EmbeddingReceiptTests(ArtifactServerMixin, TransactionTestCase):
                 run.pk, worker, run.prefect_flow_run_id, run.execution_spec_sha256, name, **fields
             )
 
-        with transaction.atomic():
-            reserve(run)
-        action("claim")
         operation = spec["model_operations"][sequence]
         tokens = min(100, operation["max_input_tokens"])
-        action(
-            "authorize",
-            sequence=sequence,
-            operation_id=operation["id"],
-            model=operation["model"],
-            max_output_tokens=0,
-            input_token_count=tokens,
-            input_sha256=operation["input_sha256"],
-            dimensions=1536,
-        )
+        historical_reservation(run, worker, incremental=settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED)
+        historical_call(run, sequence, tokens)
         directory = self.root / str(run.pk) / "capture"
         directory.mkdir(parents=True)
         receipt = legacy_embedding_receipt(

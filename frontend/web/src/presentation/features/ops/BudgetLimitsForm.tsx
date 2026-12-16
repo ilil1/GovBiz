@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { getBudgetSummary, OpsApiError, setBudgetLimits, type BudgetLimitsInput, type BudgetSummary } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 import { BudgetPlanningPanel } from './BudgetPlanningPanel'
-import { displayBudgetChangeReason } from './budgetChangeReason'
+import { automaticBudgetReason, displayBudgetChangeReason } from './budgetChangeReason'
 
 const amount = (value: number | null | undefined, unit: string) => value == null ? '미설정' : `${value.toLocaleString('ko-KR')}${unit}`
 type AmountParts = { confirmed: number; unknown: number; reserved: number }
@@ -151,7 +151,7 @@ export function BudgetLimitsForm({ summary, owner, onSaved, onExpired }: {
     }
     setAttempted(false)
     setProposal({ request_id: createRequestId(), expected_revision: revision,
-      calls: nextCalls, output_tokens: nextOutput, input_tokens: nextInput, reason: reason.trim() || '자동 생성: AI 평가 사용량 한도 설정' })
+      calls: nextCalls, output_tokens: nextOutput, input_tokens: nextInput, reason: reason.trim() || automaticBudgetReason })
     setError('')
   }
   const applyRequired = (required: { calls: number; input_tokens: number; output_tokens: number }) => {

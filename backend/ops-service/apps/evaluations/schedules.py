@@ -1,7 +1,6 @@
 """서울 날짜당 한 번, 관리자가 승인한 종료일 안에서만 평가를 접수한다."""
 
 from datetime import timedelta
-from types import SimpleNamespace
 from uuid import uuid5
 
 from django.conf import settings
@@ -12,7 +11,7 @@ from . import orchestration
 from .admission import AdmissionUnavailable, lock_admission, require_open
 from .artifact_store import ResultsUnavailable
 from .baselines import lock_baseline
-from .budget import BudgetUnavailable, operation_plan
+from .budget import BudgetUnavailable, execution_capacity
 from .budget_reporting import budget_summary
 from .catalog import LIVE_CAPTURE_ID, RAG_SCOPE, evaluation_scope, validate_execution
 from .dataset_management import lock_for_submission
@@ -104,19 +103,6 @@ def required_capacity(request):
     if digest(spec) != request["execution_profile"]:
         raise ScheduleBlocked("EXECUTION_PROFILE_CHANGED")
     return execution_capacity(spec, request["live_config"])
-
-
-def execution_capacity(spec, config):
-    plan = operation_plan(
-        SimpleNamespace(execution_mode="live", execution_spec=spec, live_config=config)
-    )
-    if not plan or any(item.get("max_input_tokens") is None for item in plan):
-        raise BudgetUnavailable
-    return {
-        "calls": len(plan),
-        "input_tokens": sum(item["max_input_tokens"] for item in plan),
-        "output_tokens": sum(item["max_output_tokens"] for item in plan),
-    }
 
 
 def require_budget(required):

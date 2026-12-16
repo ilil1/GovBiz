@@ -6,8 +6,7 @@ import { workspacePageStyles as styles } from '../../shared/workspace/WorkspaceP
 const budgetIssues = new Set([
   'BUDGET_UNCONFIGURED', 'BUDGET_INCONSISTENT', 'INPUT_BUDGET_UNCONFIGURED', 'INPUT_BUDGET_UNKNOWN', 'INPUT_BUDGET_REQUIRED',
   'INSUFFICIENT_CALLS', 'INSUFFICIENT_INPUT_TOKENS', 'INSUFFICIENT_OUTPUT_TOKENS',
-  'DAILY_BUDGET_UNAVAILABLE', 'DAILY_INSUFFICIENT_CALLS', 'DAILY_INSUFFICIENT_INPUT_TOKENS', 'DAILY_INSUFFICIENT_OUTPUT_TOKENS',
-  'PARTIAL_INPUT_TOKENS', 'PARTIAL_OUTPUT_TOKENS', 'DAILY_PARTIAL_INPUT_TOKENS', 'DAILY_PARTIAL_OUTPUT_TOKENS',
+  'PARTIAL_INPUT_TOKENS', 'PARTIAL_OUTPUT_TOKENS',
 ])
 
 // A new selection or leaving this page aborts old checks; returning requires a fresh check.
@@ -61,13 +60,14 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, promptI
     ['INPUT_TOKENS', 'input_tokens', 'AI에 보내는 내용', '토큰'],
     ['OUTPUT_TOKENS', 'output_tokens', 'AI 답변', '토큰'],
   ] as const
+  const insufficient = amountItems.filter(([code]) =>
+    budgetBlockers.some((issue) => issue.code === `INSUFFICIENT_${code}`))
   const budgetMessages: Record<string, string> = {
     BUDGET_UNCONFIGURED: '전체 사용 한도를 먼저 설정해 주세요.',
     BUDGET_INCONSISTENT: '전체 사용 기록을 확인할 수 없어요. 예산 관리에서 확인해 주세요.',
     INPUT_BUDGET_UNCONFIGURED: 'AI에 보내는 내용의 전체 한도가 설정되지 않았어요.',
     INPUT_BUDGET_REQUIRED: '근거 충실도 평가를 사용하려면 AI에 보내는 내용의 전체 한도를 설정해 주세요.',
     INPUT_BUDGET_UNKNOWN: '이전 평가의 사용량을 먼저 확인해 주세요.',
-    DAILY_BUDGET_UNAVAILABLE: result.daily?.state === 'exceeded' ? '오늘 사용 한도를 초과했어요.' : '오늘 남은 한도를 확인할 수 없어요.',
   }
   return <div role="status" className="min-w-0 space-y-3 text-sm md:col-span-2">
     {(budgetBlockers.length > 0 || budgetWarnings.length > 0) && <section aria-label="예산 확인 결과" className="space-y-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-ink">
@@ -77,18 +77,17 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, promptI
         </div>
         <Link className="inline-flex min-h-11 items-center rounded-lg bg-white px-4 font-semibold text-brand-primary ring-1 ring-line focus-visible:outline-2 focus-visible:outline-brand-primary" to="/ops/budget">예산 관리로 이동</Link>
       </div>
-      {(['전체', '하루'] as const).map((scope) => {
-        const daily = scope === '하루'
-        const issues = budgetBlockers.filter((issue) => issue.code.startsWith(daily ? 'DAILY_INSUFFICIENT_' : 'INSUFFICIENT_'))
-        if (!issues.length) return null
-        const remaining = daily ? result.daily?.remaining : result.remaining
-        return <div key={scope} className="rounded-lg bg-white p-3">
-          <h5 className="font-bold">{scope} 한도에서 부족한 항목</h5>
-          <dl className="mt-2 grid gap-2 sm:grid-cols-3">{amountItems.filter(([code]) => issues.some((issue) => issue.code === `${daily ? 'DAILY_' : ''}INSUFFICIENT_${code}`)).map(([, key, label, unit]) => <div key={key} className="rounded-lg bg-surface-muted p-3">
-            <dt className="font-semibold">{label}</dt><dd className="mt-1">{result.incremental_tokens ? '계획 최대' : '필요'} {result.required[key].toLocaleString('ko-KR')}{unit}</dd><dd>남음 {remaining?.[key] == null ? '확인할 수 없음' : `${remaining[key].toLocaleString('ko-KR')}${unit}`}</dd>
-          </div>)}</dl>
-        </div>
-      })}
+      {insufficient.length > 0 && <div className="rounded-lg bg-white p-3">
+        <h5 className="font-bold">전체 한도에서 부족한 항목</h5>
+        <dl className="mt-2 grid gap-2 sm:grid-cols-3">{insufficient.map(([, key, label, unit]) => {
+          const remaining = result.remaining?.[key]
+          return <div key={key} className="rounded-lg bg-surface-muted p-3">
+            <dt className="font-semibold">{label}</dt>
+            <dd className="mt-1">{result.incremental_tokens ? '계획 최대' : '필요'} {result.required[key].toLocaleString('ko-KR')}{unit}</dd>
+            <dd>남음 {remaining == null ? '확인할 수 없음' : `${remaining.toLocaleString('ko-KR')}${unit}`}</dd>
+          </div>
+        })}</dl>
+      </div>}
     </section>}
     {otherBlockers.length > 0 && <ul className="list-disc space-y-1 pl-5 text-red-700" aria-label="점검 차단 사유">{otherBlockers.map((issue) => <li key={issue.code}>{issue.message}</li>)}</ul>}
     {otherWarnings.length > 0 && <ul className="list-disc space-y-1 pl-5 text-amber-800" aria-label="점검 주의 사항">{otherWarnings.map((issue) => <li key={issue.code}>{issue.message}</li>)}</ul>}

@@ -15,18 +15,13 @@ from filelock import FileLock
 from prefect import flow
 from prefect.runtime import flow_run
 
-from support_program_evidence.reports.reporting import EVALUATOR_VERSION, validate_judge_resume, validate_reassessment, write_json
+from support_program_evidence.reports.reporting import EVALUATOR_VERSION, write_json
 from pipelines.orchestration.tasks import prepare, publish, render
 
 
 @flow(name="govbiz-evidence-capture-evaluation", retries=0, timeout_seconds=300, persist_result=False)
 def evaluate_capture(fixture, capture, reference, output_dir, case_ids: list[str] | None = None,
-                     execution_spec_sha256: str | None = None, reassessment: dict | None = None,
-                     judge_resume: dict | None = None) -> dict:
-    reassessment = validate_reassessment(reassessment)
-    judge_resume = validate_judge_resume(judge_resume)
-    if reassessment is not None and judge_resume is not None:
-        raise ValueError("conflicting evaluation provenance")
+                     execution_spec_sha256: str | None = None) -> dict:
     memory = hasattr(output_dir, "files")
     if memory:
         lock = nullcontext()
@@ -42,8 +37,6 @@ def evaluate_capture(fixture, capture, reference, output_dir, case_ids: list[str
                     "report_format": RUN_COMPARISON_FORMAT}
         if execution_spec_sha256:
             manifest["execution_spec_sha256"] = execution_spec_sha256
-        if judge_resume is not None:
-            manifest["judge_resume"] = judge_resume
         write_json(output / "manifest.json", manifest)
         try:
             prepare_results = getattr(prepare, "fn", prepare) if memory else prepare
@@ -51,11 +44,6 @@ def evaluate_capture(fixture, capture, reference, output_dir, case_ids: list[str
             publish_results = getattr(publish, "fn", publish) if memory else publish
             current = prepare_results(fixture, capture, case_ids)
             baseline = prepare_results(fixture, reference, case_ids)
-            if judge_resume is not None:
-                current = {**current, "judge_resume": judge_resume}
-            if reassessment is not None:
-                current = {**current, "reassessment": reassessment,
-                           "run_id": sha256(f"stored-response-reassessment:{reassessment['source_run_id']}:{reassessment['target_evaluator_version']}:{current['run_id']}".encode()).hexdigest()[:32]}
             manifest.update(evaluation_run_id=current["run_id"], reference_run_id=baseline["run_id"],
                             scope=current["summary"]["scope"],
                             capture_sha256=current["capture_sha256"], reference_capture_sha256=baseline["capture_sha256"],
@@ -68,8 +56,6 @@ def evaluate_capture(fixture, capture, reference, output_dir, case_ids: list[str
             else:
                 current["frame"].to_json(output / "results.json", orient="records", force_ascii=False, indent=2)
             report = render_results(current, baseline, "" if memory else str(output))
-            if judge_resume is not None:
-                report["judge_resume"] = judge_resume
             comparison_sha256 = sha256(comparison_bytes(report)).hexdigest()
             manifest["stage"] = "publish"
             write_json(output / "manifest.json", manifest)
@@ -99,7 +85,6 @@ def main() -> None:
         parser.error("PREFECT_API_URL is required; start the local evaluation server first")
     result = evaluate_capture(*(str(path.resolve()) for path in [args.fixture, args.capture, args.reference, args.output_dir]))
     print(json.dumps(result, ensure_ascii=False, indent=2))
-
 
 
 if __name__ == "__main__":

@@ -7,7 +7,6 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
 from .catalog import public_datasets
-from .daily_budget import change_daily_limits
 from .models import (
     EvaluationAdmission,
     EvaluationBudget,
@@ -89,9 +88,6 @@ class LiveReadinessQueryTests(SimpleTestCase):
 )
 class LiveReadinessTests(TestCase):
     def setUp(self):
-        cache = patch("apps.evaluations.vector_cache.discover", return_value=None)
-        cache.start()
-        self.addCleanup(cache.stop)
         self.user = get_user_model().objects.create_user("readiness-operator")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
@@ -182,25 +178,17 @@ class LiveReadinessTests(TestCase):
         self.assertFalse(EvaluationRun.objects.exists())
         self.assertFalse(EvaluationBudgetReservation.objects.exists())
 
-    def test_old_daily_limits_do_not_block_readiness(self):
-        change_daily_limits(
-            calls=5,
-            input_tokens=196607,
-            output_tokens=11999,
-            actor="operator",
-            reason="일별 한도",
-            request_id=uuid4(),
-        )
+    def test_readiness_only_reports_cumulative_limits(self):
         data = self.read()
         self.assertEqual(data["state"], "checked")
-        self.assertEqual(data["daily"]["state"], "disabled")
+        self.assertNotIn("daily", data)
         self.assertFalse(any(issue["code"].startswith("DAILY_") for issue in data["blockers"]))
         self.assertFalse(any(issue["code"].startswith("DAILY_") for issue in data["warnings"]))
         EvaluationRun.objects.create(
             requested_by=self.user, execution_mode="live", dataset_id=FIXED
         )
         data = self.read()
-        self.assertEqual(data["daily"]["state"], "disabled")
+        self.assertNotIn("daily", data)
         self.assertIn("BUDGET_INCONSISTENT", {issue["code"] for issue in data["blockers"]})
 
     def test_reports_disabled_paused_and_worker_auth_without_exposing_secrets(self):

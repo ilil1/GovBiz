@@ -4,8 +4,6 @@ from hashlib import sha256
 import json
 from math import isfinite
 from pathlib import Path
-import re
-from uuid import UUID
 
 import pandas as pd
 import pandera.pandas as pa
@@ -210,46 +208,6 @@ def create_report(current: dict, reference: dict, _output: Path) -> dict:
             ]} | {"semanticAnswerRelevancy": reference["summary"].get("semanticAnswerRelevancy")}}
 
 
-def validate_reassessment(value: dict | None) -> dict | None:
-    """Validate the source and evaluator identity before recording reassessment provenance."""
-    if value is None:
-        return None
-    fields = {"source_run_id", "source_evaluator_version", "source_approved_evaluator_version", "target_evaluator_version"}
-    if not isinstance(value, dict) or set(value) != fields:
-        raise ValueError("invalid reassessment provenance")
-    try:
-        source = value["source_run_id"]
-        if not isinstance(source, str) or str(UUID(source)) != source:
-            raise ValueError
-        for key in fields - {"source_run_id"}:
-            if not isinstance(value[key], str) or not re.fullmatch(r"[a-f0-9]{64}", value[key]):
-                raise ValueError
-        if value["target_evaluator_version"] != EVALUATOR_VERSION:
-            raise ValueError
-    except (ValueError, AttributeError, TypeError):
-        raise ValueError("invalid reassessment provenance") from None
-    return dict(value)
-
-
-def validate_judge_resume(value: dict | None) -> dict | None:
-    """원본 답변에 대한 판정 재개 출처를 외부 점수와 보고서에 고정한다."""
-    if value is None:
-        return None
-    fields = {"source_run_id", "source_spec_sha256", "source_capture_sha256", "approval_sha256"}
-    if not isinstance(value, dict) or set(value) != fields:
-        raise ValueError("invalid judgment recovery provenance")
-    try:
-        source = value["source_run_id"]
-        if not isinstance(source, str) or str(UUID(source)) != source:
-            raise ValueError
-        for key in fields - {"source_run_id"}:
-            if not isinstance(value[key], str) or not re.fullmatch(r"[a-f0-9]{64}", value[key]):
-                raise ValueError
-    except (ValueError, AttributeError, TypeError):
-        raise ValueError("invalid judgment recovery provenance") from None
-    return dict(value)
-
-
 def score_payloads(result: dict, settings: LangfuseSettings) -> list[dict]:
     evaluate.require(result["summary"].get("scope") == "fixed-answer-context-only", "unsupported score scope")
     metadata = {"case_ids": result["frame"].case_id.tolist(),
@@ -261,14 +219,6 @@ def score_payloads(result: dict, settings: LangfuseSettings) -> list[dict]:
                 else "captured-model-evaluation" if "modelApiCalls" in result["capture"] else "saved-capture-recalculation",
                 "source_completed": result["summary"]["completed"],
                 "reference_source": result["summary"]["referenceSource"], "scope": result["summary"]["scope"], "retrieval_evaluated": False}
-    reassessment = validate_reassessment(result.get("reassessment"))
-    judge_resume = validate_judge_resume(result.get("judge_resume"))
-    if reassessment is not None and judge_resume is not None:
-        raise ValueError("conflicting evaluation provenance")
-    if reassessment is not None:
-        metadata.update(reassessment, record_kind="stored-response-reassessment")
-    if judge_resume is not None:
-        metadata.update(judge_resume, record_kind="saved-answer-judgement")
     payloads = []
     records = {case["caseId"]: case for case in result["capture"]["cases"]}
     for row in result["frame"].to_dict(orient="records"):

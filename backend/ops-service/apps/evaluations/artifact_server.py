@@ -49,7 +49,7 @@ def application(results, evidence, token):
                         results, receipt_name(run_id, int(sequence)), max_bytes=MAX_RECEIPT_BYTES
                     )
                 elif path.startswith("/v1/vector-cache/"):
-                    from .vector_cache import status as vector_status
+                    from govbiz_evaluation_contracts.vector_cache import status as vector_status
 
                     raw = json.dumps(
                         vector_status(results, path.removeprefix("/v1/vector-cache/"))

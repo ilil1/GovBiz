@@ -25,7 +25,7 @@ BUNDLED_NAMES = {path: key for key, path in METADATA.items()}
 
 # A key identifies one implementation. Never search for another copy on disk.
 ENGINE_MODULES = {
-    "evaluators": ("evaluate", "faithfulness", "answer_relevancy"),
+    "evaluators": ("evaluate", "deepeval_judge", "faithfulness", "answer_relevancy"),
     "reports": ("reporting",),
     "integrations": ("budget_client", "artifact_client"),
 }
@@ -47,7 +47,7 @@ SOURCES = {
         OPS + name: CONTRACTS + name
         for name in (
             "catalog.py", "execution_spec.py", "managed_materials.py", "quality_policy.py",
-            "artifact_files.py", "recovery_inputs.py", "vector_cache.py",
+            "artifact_files.py",
             "capture_catalog.json", "execution_release.json",
         )
     },

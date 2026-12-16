@@ -215,11 +215,11 @@ def test_judgments_flow_from_existing_fixture_into_comparison(tmp_path):
     assert report["cases"][0]["candidate"]["semantic_faithfulness_reasons"] == ["근거와 다릅니다."]
 
 
-def test_saved_answer_judgment_uses_new_reservation_sequences(tmp_path):
+def test_judge_sequences_follow_preceding_model_operations(tmp_path):
     prepared, capture = input_case()
     budget = FakeBudget()
     outputs = [{"truths": ["강원 기업만 신청 가능"]}, {"claims": ["서울 기업 신청 가능"]},
                {"verdicts": [{"verdict": "no", "reason": "공고와 다릅니다."}]}]
     evaluate_faithfulness(prepared, capture, tmp_path, budget, "test-model",
-                          client=FakeClient(outputs, budget), sequence_base=0)
-    assert [e[1] for e in budget.events if e[0] == "authorize"] == [0, 1, 2]
+                          client=FakeClient(outputs, budget))
+    assert [e[1] for e in budget.events if e[0] == "authorize"] == [1, 2, 3]

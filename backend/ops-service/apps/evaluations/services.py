@@ -18,7 +18,7 @@ from .artifact_store import (
     stored_comparison_bytes,
 )
 from .baselines import lock_baseline
-from .budget import BudgetUnavailable, close_after_cancellation, reserve
+from .budget import BudgetUnavailable, close_after_cancellation, execution_capacity, reserve
 from .catalog import (
     DATASETS,
     LEGACY_DATASET_ID,
@@ -98,6 +98,8 @@ def submit_run(
     incremental_tokens=None,
     scheduled_execution_id=None,
 ):
+    if execution_mode not in {"live", "replay"}:
+        raise ValueError("평가 실행 방식을 확인하세요.")
     config = live_config or {}
     if (schedule_occurrence_id is None) != (scheduled_execution_id is None):
         raise RequestConflict
@@ -306,7 +308,6 @@ def submit_run(
             if occurrence is not None:
                 from .schedules import (
                     ScheduleBlocked,
-                    execution_capacity,
                     require_budget,
                     require_previous_finished,
                 )

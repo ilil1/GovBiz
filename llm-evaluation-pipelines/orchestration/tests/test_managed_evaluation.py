@@ -250,13 +250,11 @@ def test_database_json_key_order_preserves_hashes_and_request_contract(snapshot,
     assert result["capture_sha256"] == sha256(encoded(snapshot["capture"])).hexdigest()
 
 
-def test_managed_replay_can_reuse_reviewed_source_and_recover_report(snapshot, tmp_path, monkeypatch):
-    from govbiz_evaluation_contracts import recovery_inputs
+def test_managed_replay_can_reuse_reviewed_source(snapshot, tmp_path, monkeypatch):
 
     release = build_release(ops_flow.ROOT)
     dataset_id = snapshot["catalog"]["id"]
     release["datasets"][dataset_id] = release_dataset(snapshot)
-    monkeypatch.setattr(recovery_inputs, "read_release", lambda *args: release)
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
     monkeypatch.setenv("LLMOPS_LIVE_ENABLED", "false")
     monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=str(uuid4())))
@@ -282,141 +280,8 @@ def test_managed_replay_can_reuse_reviewed_source_and_recover_report(snapshot, t
         reference_config=reference_config, execution_spec=spec, execution_spec_sha256=digest(spec))
     assert (tmp_path / request_id / "reference-capture.json").read_bytes() == encoded(snapshot["capture"])
 
-    # 후처리 재계산은 이미 완료된 응답 바이트를 복사하고 모델 경로를 거치지 않는다.
-    with managed_snapshot_context(snapshot):
-        _, recovery_config, _ = recovery_inputs.read_recovery_inputs(
-            tmp_path, tmp_path, source_id,
-            evidence_reader=lambda name: encoded(snapshot["fixture" if name.endswith("fixture.json") else "capture"]),
-        )
-    recovery_spec = make_spec(release, dataset_id, "recovery", {}, "manual", "manual",
-                             recovery_config=recovery_config)
-    recovery_id = str(uuid4())
-    result = ops_flow.evaluate_saved_capture.fn(recovery_id, dataset_id, "manual", "manual", "recovery",
-        recovery_config=recovery_config, execution_spec=recovery_spec, execution_spec_sha256=digest(recovery_spec))
-    assert result["status"] == "completed" and result["model_api_calls"] == 0
-    assert (tmp_path / recovery_id / "capture/capture.json").read_bytes() == encoded(snapshot["capture"])
-    assert (tmp_path / recovery_id / "recovery-fixture.json").read_bytes() == encoded(snapshot["fixture"])
 
-
-def test_stored_response_reassessment_preserves_source_and_never_calls_model(snapshot, tmp_path, monkeypatch, comparisons):
-    from govbiz_evaluation_contracts import recovery_inputs
-
-    dataset_id = snapshot["catalog"]["id"]
-    source_id = str(uuid4())
-    source = tmp_path / source_id
-    (source / "capture").mkdir(parents=True)
-    (source / "evaluation").mkdir()
-    materialize(snapshot, source / "inputs")
-    release = build_release(ops_flow.ROOT)
-    release["datasets"][dataset_id] = release_dataset(snapshot)
-    source_spec = specification(snapshot, "live")
-    config = source_spec["live_config"]
-    capture = deepcopy(snapshot["capture"])
-    capture.update(schemaVersion="support-program-evidence-capture-v1",
-        model=config["model"], modelApiCalls=1, maxModelCalls=1,
-        maxInputTokens=config["max_input_tokens"], maxOutputTokens=config["max_output_tokens"],
-        modelTimeoutSeconds=30, runTimeoutSeconds=60,
-        promptSha256=source_spec["generation"]["prompt_sha256"],
-        runnerSha256=source_spec["generation"]["files"]["evaluation/support-program-evidence/evaluate.py"],
-        apiResponses=[{"httpStatus": 200, "responseStatus": "completed", "usage": {
-            "input_tokens": 10, "output_tokens": 5, "total_tokens": 15}}])
-    capture["cases"][0]["apiResponseIndexes"] = [0]
-    capture_raw = encoded(capture)
-    (source / "capture/capture.json").write_bytes(capture_raw)
-    marker = {"request_id": source_id, "prefect_flow_run_id": str(uuid4()), "dataset_id": dataset_id,
-        "candidate_capture_id": "new-model-response", "reference_capture_id": "manual",
-        "execution_mode": "live", "live_config": config, "reference_config": {},
-        "execution_spec": source_spec, "execution_spec_sha256": digest(source_spec)}
-    (source / "request.json").write_text(json.dumps(marker), encoding="utf-8")
-    manifest = {"status": "failed", "stage": "publish", "scope": "fixed-answer-context-only",
-        "evaluator_version": "a" * 64, "execution_spec_sha256": digest(source_spec),
-        "model_api_calls": 0, "fixture_sha256": snapshot["catalog"]["fixture_sha256"],
-        "capture_sha256": sha256(capture_raw).hexdigest(),
-        "reference_capture_sha256": sha256(encoded(snapshot["capture"])).hexdigest()}
-    source_manifest = json.dumps(manifest).encode()
-    (source / "evaluation/manifest.json").write_bytes(source_manifest)
-    monkeypatch.setattr(recovery_inputs, "read_release", lambda *args: release)
-    with managed_snapshot_context(snapshot):
-        with pytest.raises(ValueError, match="incompatible"):
-            recovery_inputs.read_recovery_inputs(tmp_path, source / "inputs", source_id)
-        _, recovery_config, _ = recovery_inputs.read_recovery_inputs(tmp_path, source / "inputs", source_id, reassessment=True)
-    assert recovery_config["source_evaluator_version"] == "a" * 64
-    assert recovery_config["evaluator_version"] == release["evaluation"]["version"]
-    # Changed response bytes cannot be substituted after the original manifest was written.
-    (source / "capture/capture.json").write_bytes(capture_raw + b" ")
-    with managed_snapshot_context(snapshot), pytest.raises(ValueError, match="Recovery input changed"):
-        recovery_inputs.read_recovery_inputs(tmp_path, source / "inputs", source_id, reassessment=True)
-    (source / "capture/capture.json").write_bytes(capture_raw)
-    # Even if an altered capture hash is copied into a forged manifest, incomplete usage is rejected.
-    altered = deepcopy(capture)
-    altered["apiResponses"][0]["usage"]["total_tokens"] = 0
-    altered_raw = encoded(altered)
-    (source / "capture/capture.json").write_bytes(altered_raw)
-    altered_manifest = {**manifest, "capture_sha256": sha256(altered_raw).hexdigest()}
-    (source / "evaluation/manifest.json").write_text(json.dumps(altered_manifest), encoding="utf-8")
-    with managed_snapshot_context(snapshot), pytest.raises(ValueError, match="usage is incomplete"):
-        recovery_inputs.read_recovery_inputs(tmp_path, source / "inputs", source_id, reassessment=True)
-    (source / "capture/capture.json").write_bytes(capture_raw)
-    (source / "evaluation/manifest.json").write_bytes(source_manifest)
-    recovery_spec = make_spec(release, dataset_id, "recovery", {}, "new-model-response", "manual", recovery_config=recovery_config)
-    monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
-    monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=str(uuid4())))
-    monkeypatch.setattr(ops_flow, "EVALUATOR_VERSION", recovery_spec["evaluation"]["version"])
-    monkeypatch.setattr(ops_flow.evaluate, "execute", lambda *a, **k: pytest.fail("No model calls"))
-    monkeypatch.setattr(ops_flow, "BudgetClient", lambda *a, **k: pytest.fail("No paid reservation"))
-    def fake_evaluate(fixture, capture, reference, out, **kwargs):
-        assert kwargs["reassessment"] == {
-            "source_run_id": source_id, "source_evaluator_version": "a" * 64,
-            "source_approved_evaluator_version": source_spec["evaluation"]["version"],
-            "target_evaluator_version": release["evaluation"]["version"],
-        }
-        folder = out
-        folder.mkdir(parents=True)
-        result = {"status": "completed", "model_api_calls": 0, "evaluator_version": release["evaluation"]["version"]}
-        ops_flow.write_json(folder / "manifest.json", result)
-        return {**result, "comparison": {"completed": True}}
-    monkeypatch.setattr(ops_flow, "evaluate_capture", fake_evaluate)
-    # A long-lived worker must not evaluate with an unapproved in-memory version.
-    monkeypatch.setattr(ops_flow, "EVALUATOR_VERSION", "b" * 64)
-    with pytest.raises(ValueError, match="EXECUTION_SPEC_MISMATCH"):
-        ops_flow.evaluate_saved_capture.fn(str(uuid4()), dataset_id, "new-model-response", "manual", "recovery",
-            recovery_config=recovery_config, execution_spec=recovery_spec, execution_spec_sha256=digest(recovery_spec))
-    monkeypatch.setattr(ops_flow, "EVALUATOR_VERSION", recovery_spec["evaluation"]["version"])
-    attempt = str(uuid4())
-    result = ops_flow.evaluate_saved_capture.fn(attempt, dataset_id, "new-model-response", "manual", "recovery",
-        recovery_config=recovery_config, execution_spec=recovery_spec, execution_spec_sha256=digest(recovery_spec))
-    assert result["model_api_calls"] == 0
-    provenance = json.loads((tmp_path / attempt / "evaluation/manifest.json").read_bytes())["reassessment"]
-    assert provenance["source_run_id"] == source_id
-    assert provenance["source_evaluator_version"] == "a" * 64
-    assert provenance["evaluator_version"] == release["evaluation"]["version"]
-    assert (source / "evaluation/manifest.json").read_bytes() == source_manifest
-    assert (tmp_path / attempt / "capture/capture.json").read_bytes() == capture_raw
-
-    # Exercise the real scorer on the verified old answer, without invoking a judge
-    # or fabricating its missing historical scores.
-    from pipelines.orchestration import capture as capture_flow
-    from support_program_evidence.reports import reporting
-    monkeypatch.setattr(ops_flow, "evaluate_capture", capture_flow.evaluate_capture.fn)
-    monkeypatch.setattr(capture_flow, "prepare", capture_flow.prepare.fn)
-    monkeypatch.setattr(capture_flow, "render", capture_flow.render.fn)
-    monkeypatch.setattr(capture_flow, "publish", lambda current: [])
-    monkeypatch.setattr(capture_flow, "EVALUATOR_VERSION", release["evaluation"]["version"])
-    monkeypatch.setattr(reporting, "EVALUATOR_VERSION", release["evaluation"]["version"])
-    monkeypatch.setenv("LLMOPS_WORK_DIR", str(tmp_path / "locks"))
-    scored = str(uuid4())
-    result = ops_flow.evaluate_saved_capture.fn(scored, dataset_id, "new-model-response", "manual", "recovery",
-        recovery_config=recovery_config, execution_spec=recovery_spec, execution_spec_sha256=digest(recovery_spec))
-    assert result["status"] == "completed" and result["model_api_calls"] == 0
-    comparison = comparisons[scored]
-    assert comparison["semantic_faithfulness"] == "unmeasured"
-    assert comparison["semantic_answer_relevancy"] == "unmeasured"
-    assert (tmp_path / scored / "capture/capture.json").read_bytes() == capture_raw
-    assert (source / "evaluation/manifest.json").read_bytes() == source_manifest
-
-
-def test_database_managed_replay_and_recovery_without_run_files(snapshot, tmp_path, monkeypatch):
-    from govbiz_evaluation_contracts import recovery_inputs
+def test_database_managed_replay_without_run_files(snapshot, tmp_path, monkeypatch):
     from hashlib import sha256
 
     records = {}
@@ -440,7 +305,6 @@ def test_database_managed_replay_and_recovery_without_run_files(snapshot, tmp_pa
     release = build_release(ops_flow.ROOT)
     dataset_id = snapshot["catalog"]["id"]
     release["datasets"][dataset_id] = release_dataset(snapshot)
-    monkeypatch.setattr(recovery_inputs, "read_release", lambda *args: release)
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
     monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=str(uuid4())))
     monkeypatch.setattr(ops_flow, "ArtifactClient", Artifacts)
@@ -455,16 +319,4 @@ def test_database_managed_replay_and_recovery_without_run_files(snapshot, tmp_pa
     assert result["status"] == "completed"
     assert reports[source]["evaluation_run_id"] == result["evaluation_run_id"]
     assert "evaluation/comparison.json" not in records[source]
-    with managed_snapshot_context(snapshot):
-        _, config, _ = recovery_inputs.read_recovery_inputs(
-            tmp_path, tmp_path, source,
-            artifact_reader=lambda name: records[source][name],
-            evidence_reader=lambda name: encoded(snapshot["fixture" if name.endswith("fixture.json") else "capture"]))
-    recovery = str(uuid4())
-    spec = make_spec(release, dataset_id, "recovery", {}, "manual", "manual", recovery_config=config)
-    result = ops_flow.evaluate_saved_capture.fn(recovery, dataset_id, "manual", "manual", "recovery",
-        recovery_config=config, execution_spec=spec, execution_spec_sha256=digest(spec))
-    assert result["status"] == "completed"
-    assert records[recovery]["capture/capture.json"] == encoded(snapshot["capture"])
-    assert records[recovery]["recovery-fixture.json"] == encoded(snapshot["fixture"])
     assert list(tmp_path.iterdir()) == []

@@ -15,8 +15,7 @@ const capacity = { calls: 6, input_tokens: 196608, output_tokens: 12000 }
 const remaining = { calls: 10, input_tokens: 327680, output_tokens: 20000 }
 const readiness = { as_of: at, dataset_id: dataset.id, execution_profile: dataset.execution_profiles.live, evaluation_scope: dataset.evaluation_scope,
   model: config.model, state: 'checked', required: capacity, remaining, blockers: [], warnings: [],
-  daily: { limits_revision: 'd'.repeat(64), state: 'enforced', timezone: 'Asia/Seoul', period_start: '2026-10-03T00:00:00+09:00', period_end: '2026-10-04T00:00:00+09:00',
-    limits: remaining, allocated: { calls: 0, input_tokens: 0, output_tokens: 0 }, current_day: { calls: 0, input_tokens: 0, output_tokens: 0 }, carried: { calls: 0, input_tokens: 0, output_tokens: 0 }, remaining, recent_changes: [] } }
+}
 const result = (input: ScheduleInput): EvaluationSchedule => ({ id: input.request_id, dataset_id: input.dataset_id, requested_by: owner,
   request: { dataset_id: input.dataset_id, reference_capture_id: input.reference_capture_id, baseline_version: input.baseline_version,
     execution_profile: input.execution_profile, live_config: input.live_config, confirm_paid_run: true, execution_mode: 'live', candidate_capture_id: 'new-model-response' },
@@ -269,11 +268,13 @@ describe('일별 정기 평가 계획', () => {
     expect(screen.getByText(/정기 계획에는 누적 입력 토큰 한도가 필수/)).toBeTruthy()
     expect(within(screen.getByRole('list', { name: '정기 계획 주의 사항' })).getByText('누적 입력 토큰 한도가 설정되지 않았습니다.')).toBeTruthy()
   })
-  it.each(['missing', 'disabled', 'exhausted', 'invalid'] as const)('이전 하루 한도 상태 %s와 무관하게 전체 한도로 정기 계획을 승인한다', async (state) => {
-    const daily = state === 'missing' ? undefined : state === 'invalid' ? { invalid: true } : state === 'disabled'
-      ? { ...readiness.daily, state: 'disabled', remaining: null, allocated: null, current_day: null, carried: null }
-      : { ...readiness.daily, state: 'exceeded', remaining: null }
-    setup({ readinessResult: { ...readiness, daily } }); mount()
+  it.each([
+    ['없음', {}],
+    ['비활성', { daily: { state: 'disabled', remaining: null } }],
+    ['소진', { daily: { state: 'exceeded', remaining: null } }],
+    ['형식 오류', { daily: { invalid: true } }],
+  ] as const)('이전 하루 한도 정보가 %s인 경우에도 전체 한도로 정기 계획을 승인한다', async (_, extra) => {
+    setup({ readinessResult: { ...readiness, ...extra } }); mount()
     await waitFor(() => expect(screen.getByRole('checkbox')).toHaveProperty('disabled', false))
     expect(screen.queryByText(/일별 예산/)).toBeNull()
   })
@@ -289,7 +290,6 @@ describe('일별 정기 평가 계획', () => {
   it('전체 부족량과 차단 사유를 분리하고 실제 0과 미설정을 구분한다', async () => {
     const left = { calls: 0, input_tokens: 0, output_tokens: 0 }
     setup({ enabled: false, readinessResult: { ...readiness, state: 'blocked', remaining: { ...left, input_tokens: null },
-      daily: { ...readiness.daily, limits: left, remaining: left },
       blockers: [{ code: 'LIVE_DISABLED', message: '선택한 새 모델 평가가 비활성화되어 있습니다.' }],
       warnings: [{ code: 'INPUT_BUDGET_UNKNOWN', message: '미확인 과거 입력 사용량을 먼저 검토하세요.' }] } }); mount()
     const table = await screen.findByRole('table', { name: '회당 최대량과 전체 잔여 한도' })

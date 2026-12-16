@@ -1,7 +1,5 @@
 """Ops storage adapters for the shared immutable evaluation catalog."""
 
-from contextlib import contextmanager
-
 from govbiz_evaluation_contracts import catalog as _catalog
 from govbiz_evaluation_contracts.managed_materials import validate_snapshot
 
@@ -25,12 +23,8 @@ def _database_snapshot(dataset_id):
     return validate_snapshot(revision.snapshot)
 
 
-@contextmanager
 def contract_context():
-    from .vector_cache import discover
-
-    with _catalog.evaluation_context(snapshot_reader=_database_snapshot, vector_reader=discover):
-        yield
+    return _catalog.evaluation_context(snapshot_reader=_database_snapshot)
 
 
 def get_snapshot(dataset_id):
@@ -78,7 +72,6 @@ def live_config(
     dataset_id,
     *,
     model=None,
-    document_vectors=None,
     faithfulness_enabled=False,
     answer_relevancy_enabled=False,
 ):
@@ -86,7 +79,6 @@ def live_config(
         return _catalog.live_config(
             dataset_id,
             model=model,
-            document_vectors=document_vectors,
             faithfulness_enabled=faithfulness_enabled,
             answer_relevancy_enabled=answer_relevancy_enabled,
         )
@@ -99,7 +91,6 @@ def validate_execution(
     execution_mode,
     config,
     *,
-    pinned_vectors=False,
     verified_prompt=None,
 ):
     with contract_context():
@@ -117,7 +108,6 @@ def validate_execution(
             reference_id,
             execution_mode,
             config,
-            pinned_vectors=pinned_vectors,
         )
 
 

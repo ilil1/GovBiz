@@ -25,7 +25,6 @@ OPS_FILES = (
     "apps/evaluations/budget_admin_views.py",
     "apps/evaluations/budget_cleanup.py",
     "apps/evaluations/budget_reporting.py",
-    "apps/evaluations/daily_budget.py",
     "apps/evaluations/dashboard.py",
     "apps/evaluations/management/commands/bootstrap_local_reviews.py",
     "apps/evaluations/management/commands/migrate_evaluation_artifacts.py",
@@ -33,6 +32,7 @@ OPS_FILES = (
     "apps/evaluations/migrations/0041_artifact_backup_proof.py",
     "apps/evaluations/migrations/0042_evaluation_judge_resume.py",
     "apps/evaluations/migrations/0043_artifact_result_verified.py",
+    "apps/evaluations/migrations/0044_remove_daily_budget.py",
     "apps/evaluations/models.py",
     "apps/evaluations/reviews.py",
     "apps/evaluations/services.py",
@@ -93,6 +93,7 @@ allowed = {
     ("evaluations", "0041_artifact_backup_proof"),
     ("evaluations", "0042_evaluation_judge_resume"),
     ("evaluations", "0043_artifact_result_verified"),
+    ("evaluations", "0044_remove_daily_budget"),
 }
 executor = MigrationExecutor(connection)
 plan = executor.migration_plan(executor.loader.graph.leaf_nodes())

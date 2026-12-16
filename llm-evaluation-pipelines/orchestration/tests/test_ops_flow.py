@@ -56,11 +56,11 @@ def reviewed_source(tmp_path):
     return config, candidate["id"], raw
 
 
-@pytest.mark.parametrize("source_mode", ["replay", "live", "recovery"])
+@pytest.mark.parametrize("source_mode", ["replay", "live", "recovery", "judge"])
 def test_reviewed_baseline_is_snapshotted_for_free_replay(monkeypatch, tmp_path, source_mode, comparisons):
     from pipelines.orchestration import capture as llmops
     config, candidate, raw = reviewed_source(tmp_path)
-    if source_mode in {"live", "recovery"}:
+    if source_mode in {"live", "recovery", "judge"}:
         folder = tmp_path / config["run_id"]
         (folder / "capture").mkdir()
         (folder / "capture/capture.json").write_bytes(raw)

@@ -1,7 +1,5 @@
 """Authenticated operator diagnostics kept separate from Kubernetes probes."""
 
-from types import SimpleNamespace
-
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -11,7 +9,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from .budget import BudgetUnavailable, operation_plan
+from .budget import BudgetUnavailable, execution_capacity
 from .budget_reporting import budget_summary
 from .catalog import (
     allowed_models,
@@ -147,11 +145,7 @@ def live_readiness(request):
             config["prompt"] = selected_prompt
         spec = profile(read_release(dataset_id), dataset_id, "live", config)
         stamp = digest(spec)
-        plan = operation_plan(
-            SimpleNamespace(execution_mode="live", execution_spec=spec, live_config=config)
-        )
-        if not plan or any(item.get("max_input_tokens") is None for item in plan):
-            raise BudgetUnavailable
+        required = execution_capacity(spec, config)
     except (OSError, ValueError, KeyError, TypeError, BudgetUnavailable):
         return Response(
             {"code": "LIVE_PLAN_UNAVAILABLE", "detail": "서버의 실행 계획을 확인할 수 없습니다."},
@@ -165,23 +159,12 @@ def live_readiness(request):
             },
             status=409,
         )
-    required = {
-        "calls": len(plan),
-        "input_tokens": sum(item["max_input_tokens"] for item in plan),
-        "output_tokens": sum(item["max_output_tokens"] for item in plan),
-    }
-    # Incremental token reservation is activated only after all participants are upgraded.
-    incremental_tokens = getattr(settings, "LLMOPS_INCREMENTAL_BUDGET_ENABLED", False)
-    answers = [item for item in plan if item["kind"] == "answer"]
+    incremental_tokens = settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED
     minimum = (
         {
             "calls": required["calls"],
-            "input_tokens": max(
-                [plan[0]["max_input_tokens"]] + [item["max_input_tokens"] for item in answers]
-            ),
-            "output_tokens": max(
-                [plan[0]["max_output_tokens"]] + [item["max_output_tokens"] for item in answers]
-            ),
+            "input_tokens": config["max_input_tokens"],
+            "output_tokens": config["max_output_tokens"],
         }
         if incremental_tokens
         else required
@@ -289,7 +272,6 @@ def live_readiness(request):
             "state": "blocked" if blockers else "checked",
             "required": required,
             "remaining": remaining,
-            "daily": summary["daily"],
             "blockers": blockers,
             "warnings": warnings,
         }

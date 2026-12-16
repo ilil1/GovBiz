@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from .artifact_store import ResultsUnavailable, read_usage_receipt
-from .budget import BudgetUnavailable, call_limits, operation_plan, validate_usage
+from .budget import BudgetUnavailable, call_limits, recorded_operation_plan, validate_usage
 from .budget_reporting import budget_totals, reservation_data
 from .execution_spec import digest
 from .models import (
@@ -242,7 +242,7 @@ def correct_usage(
             raise CorrectionUnavailable("닫힌 예약의 실행·소유자·명세와 증거가 일치해야 합니다.")
         calls = list(reservation.calls.select_related("correction").order_by("sequence"))
         try:
-            plan = operation_plan(run)
+            plan = recorded_operation_plan(run)
         except BudgetUnavailable:
             raise CorrectionUnavailable("실행 작업 명세를 확인할 수 없습니다.") from None
         faithfulness = run.live_config.get("faithfulness_enabled") is True

@@ -183,20 +183,10 @@ describe('실행 설정·예산 점검', () => {
     expect(screen.queryByRole('table')).toBeNull()
   })
 
-  it('전체와 하루 한도의 부족 항목을 필요한 양과 남은 양으로 구분한다', async () => {
-    const daily = {
-      state: 'enforced', timezone: 'Asia/Seoul', period_start: '2026-10-04T00:00:00+09:00', period_end: '2026-10-05T00:00:00+09:00',
-      limits: { calls: 12, input_tokens: 400000, output_tokens: 24000 },
-      current_day: { calls: 6, input_tokens: 196608, output_tokens: 12000 },
-      carried: { calls: 1, input_tokens: 32768, output_tokens: 2000 },
-      allocated: { calls: 7, input_tokens: 229376, output_tokens: 14000 },
-      remaining: { calls: 5, input_tokens: 170624, output_tokens: 10000 }, recent_changes: [],
-    }
-    const blockers = ['CALLS', 'INPUT_TOKENS', 'OUTPUT_TOKENS'].flatMap((item) => [
-      { code: `INSUFFICIENT_${item}`, message: '전체 한도 부족' },
-      { code: `DAILY_INSUFFICIENT_${item}`, message: '하루 한도 부족' },
-    ])
-    const fetch = vi.fn(async (_url: string, _options?: RequestInit) => json({ ...checked, state: 'blocked', remaining: { calls: 1, input_tokens: 1000, output_tokens: 100 }, daily, blockers }))
+  it('전체 한도에서 부족한 항목별로 필요한 양과 남은 양을 표시한다', async () => {
+    const blockers = ['CALLS', 'INPUT_TOKENS', 'OUTPUT_TOKENS'].map((item) =>
+      ({ code: `INSUFFICIENT_${item}`, message: '전체 한도 부족' }))
+    const fetch = vi.fn(async (_url: string, _options?: RequestInit) => json({ ...checked, state: 'blocked', remaining: { calls: 1, input_tokens: 1000, output_tokens: 100 }, blockers }))
     vi.stubGlobal('fetch', fetch)
     mount()
     expect(await screen.findByRole('region', { name: '예산 확인 결과' })).toBeTruthy()
@@ -207,10 +197,7 @@ describe('실행 설정·예산 점검', () => {
     expect(overall.getByText('남음 1,000토큰')).toBeTruthy()
     expect(overall.getByText('계획 최대 12,000토큰')).toBeTruthy()
     expect(overall.getByText('남음 100토큰')).toBeTruthy()
-    const today = within(screen.getByText('하루 한도에서 부족한 항목').parentElement!)
-    expect(today.getByText('남음 5회')).toBeTruthy()
-    expect(today.getByText('남음 170,624토큰')).toBeTruthy()
-    expect(today.getByText('남음 10,000토큰')).toBeTruthy()
+    expect(screen.queryByText('하루 한도에서 부족한 항목')).toBeNull()
     expect(screen.getByRole('link', { name: '예산 관리로 이동' }).getAttribute('href')).toBe('/ops/budget')
     expect(screen.getByText('점검 상세 보기').closest('details')).toHaveProperty('open', false)
     expect(fetch).toHaveBeenCalledTimes(1)

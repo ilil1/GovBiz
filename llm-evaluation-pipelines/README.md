@@ -15,7 +15,7 @@ llm-evaluation-pipelines/
 │   ├── integrations/              # Ops 예산 승인·정산 및 결과 저장
 │   └── tests/
 ├── orchestration/                 # govbiz-orchestration의 Prefect 실행 코드
-│   ├── flows.py                   # Ops 요청 처리, 실행 방식 선택, 복구
+│   ├── flows.py                   # 수동·정기 요청 처리, 실행 명세 확인
 │   ├── capture.py                 # 기준·후보 평가와 비교 순서
 │   ├── tasks.py                   # 평가 엔진 호출과 작업별 재시도
 │   ├── clients.py                 # Langfuse 점수 등록
@@ -33,6 +33,8 @@ llm-evaluation-pipelines/
 
 실행기와 AI 서비스는 `packages/govbiz-ai-runtime/`의 답변 생성 코드를 공유한다.
 Ops와 실행기는 `packages/govbiz-evaluation-contracts/`의 자료 카탈로그와 실행 명세를 공유한다.
+공통 모듈 `model_operations.py`에 정의한 문항 순서와 판정 단계로 Ops는 최대 호출 수를 계산하고
+실행기는 해당 호출 번호로 승인을 요청한다. 미측정 문항의 번호는 비워 둔다.
 실행기는 서비스 내부 모듈을 직접 가져오지 않고 Ops HTTP API로 예산을 승인·정산하고 결과를 전송한다.
 
 여러 공고의 검색 순위를 평가하는 [검색 평가 도구](../evaluation/support-program-search/README.md)는
@@ -100,7 +102,7 @@ uv run --project llm-evaluation-pipelines --locked --no-editable govbiz-orchestr
 가상환경을 활성화하면 어느 디렉터리에서든 `govbiz-orchestration`으로 실행기를 시작할 수 있다.
 Docker와 Kubernetes는 `python -m pipelines.serve`로 같은 함수를 실행한다. 실행기는 요청별 기록 권한을
 확보하고 평가 도중 요청 정보, 생성된 답변과 사용량 증빙을 Ops에 저장한다. 종료 시점에 메모리에만
-남아 있던 데이터는 유실될 수 있다. 기존 복구 절차에서는 DB에 저장된 완료 답변만 다시 사용할 수 있다.
+남아 있던 데이터는 유실될 수 있다. 기존 실행의 답변과 사용량 증빙은 Ops에서 조회할 수 있다.
 
 채점과 Langfuse 점수 등록을 마치면 실행기는 문항별 결과·비교 결과·실행 기록을 한 번에 Ops로 보낸다.
 이미 저장한 기록은 변경된 경우에만 본문을 다시 전송한다. Ops는 한 트랜잭션에서 최종 결과를 저장하고
@@ -115,8 +117,9 @@ Docker와 Kubernetes는 `python -m pipelines.serve`로 같은 함수를 실행�
 Prefect에 등록한다. Ops는 `govbiz-ops-evidence-evaluation/answer-evaluation`으로 이 Deployment를
 찾는다. 실행기는 한 번에 한 건씩(`limit=1`) 처리하며 등록만으로 유료 평가를 시작하지 않는다.
 
-같은 Deployment에서 `execution_mode`로 저장 답변 확인(`replay`), 새 답변 생성·평가(`live`),
-저장 답변의 AI 판정 이어가기(`judge`), 결과 복구·재평가(`recovery`)를 구분한다.
+수동 평가에서는 저장 답변 확인(`replay`)과 새 답변 생성·평가(`live`)를 선택한다. 정기 평가는 `live`로 실행한다.
+과거 판정 전용(`judge`) 및 복구·재평가(`recovery`) 작업은 신규 실행을 중단했다.
+Ops에서 기존 이력을 조회하고 관리자가 승인한 기준 답변을 그대로 비교에 사용할 수 있다.
 기존 환경은 [Prefect 평가 등록명 전환](../docs/ops-upgrade-runbook.md#prefect-평가-등록명-전환)을 참고한다.
 
 새 답변 평가는 DeepEval 4.3.7로 공고 내용에 대한 답변의 근거 충실도와 질문에 대한
@@ -125,6 +128,8 @@ Prefect에 등록한다. Ops는 `govbiz-ops-evidence-evaluation/answer-evaluatio
 측정하지 않는다. 사례당 답변 생성 최대 1회, 충실도 판정 최대 3회, 관련성 판정 최대
 2회의 모델 호출을 승인 범위와 예산에 포함한다. 각 유료 호출의 입력 토큰을 전송 전에
 계수하고 예산 승인 및 사용량 정산을 거친다. 판정에는 누적 입력 토큰 한도가 필요하다.
+`engine/evaluators/deepeval_judge.py`가 두 지표의 호출 승인·사용량 증빙·정산·중간 저장을 담당한다.
+`faithfulness.py`는 공고 근거와 답변의 주장을 대조하고 `answer_relevancy.py`는 질문과 답변의 관련성을 판정한다.
 확인할 주장이나 문장이 없으면 해당 점수는 미측정이며, 판정 실패나 사용량 불명은 성공
 점수로 바꾸지 않는다. DeepEval 익명 통계 전송과 자동 dotenv 읽기는 비활성화한다.
 
@@ -135,7 +140,7 @@ ID·지표명·값이 일치해야 다음 단계로 진행한다. 0점은 등록
 답변 생성 Trace가 있으면 해당 Trace에, 없으면 평가 실행 ID를 사용한 세션에 연결한다.
 
 평가자는 같은 공고 자료와 판정 모델·설정 버전의 결과만 비교하며, 측정 사례가 다르면
-점수 차이를 계산하지 않는다. 과거 기록 재계산과 복구는 판정 모델을 새로 호출하지 않는다.
+점수 차이를 계산하지 않는다. 저장 답변을 다시 채점할 때는 모델을 호출하지 않는다.
 아래 회귀 검증은 모델 호출을 대역으로 처리하며 유료 평가를 실행하지 않는다.
 
 외부 모델 호출 없는 평가·파이프라인 회귀 검증:

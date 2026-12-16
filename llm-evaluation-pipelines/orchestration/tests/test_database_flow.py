@@ -121,24 +121,6 @@ def test_reviewed_reference_reads_remote_artifacts_without_local_source(tmp_path
     assert flows.reviewed_reference("dataset", config, tmp_path, client) == raw
 
 
-def test_recovery_reads_remote_source_with_verified_reader(monkeypatch, tmp_path):
-    source_id = str(uuid4())
-    client = MemoryArtifacts(source_id, str(uuid4()), "")
-    client.records["request.json"] = b"source marker"
-    config = {"source_run_id": source_id}
-    def read_inputs(root, here, source, *, artifact_reader, evidence_reader=None, reassessment):
-        assert source == source_id and artifact_reader("request.json") == b"source marker"
-        return ({"dataset_id": "dataset", "candidate_capture_id": "candidate",
-                 "reference_capture_id": "reference"}, config,
-                {"fixture": b"{}", "capture": b"{}", "reference_capture": b"{}"})
-    monkeypatch.setattr(flows, "read_recovery_inputs", read_inputs)
-    output = tmp_path / "output"
-    output.mkdir()
-    paths = flows.prepare_recovery(output, "dataset", "candidate", "reference", {}, config,
-                                   evidence_root=tmp_path, artifact_client=client)
-    assert all(path.read_bytes() == b"{}" for path in paths)
-
-
 def test_unrecognized_memory_data_cannot_finalize(runner, monkeypatch, tmp_path):
     def incomplete(*args, artifact_client, results_root):
         result = _make_output(*args, artifact_client=artifact_client, results_root=results_root)

@@ -38,9 +38,6 @@ class ManagedCatalogTests(TestCase):
         self.user = get_user_model().objects.create_user(username="managed-catalog-admin")
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        cache = patch("apps.evaluations.vector_cache.discover", return_value=None)
-        cache.start()
-        self.addCleanup(cache.stop)
         self.draft = self.create_and_publish()
         self.dataset_id = self.draft["revisions"][0]["id"]
 

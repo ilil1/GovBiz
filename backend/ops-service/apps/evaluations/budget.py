@@ -5,7 +5,15 @@ import re
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from govbiz_evaluation_contracts.catalog import RAG_SCOPE
+from govbiz_evaluation_contracts.execution_spec import EVALUATION_SCOPE
+from govbiz_evaluation_contracts.model_operations import (
+    DEEPEVAL_VERSION,
+    MAX_INPUT_TOKENS,
+    model_operations,
+)
 
+from .execution_contract import SEOUL
 from .models import (
     EvaluationBudget,
     EvaluationBudgetCall,
@@ -19,15 +27,20 @@ class BudgetUnavailable(Exception):
 
 
 def operation_plan(run):
-    """고정 근거 및 내부 RAG 작업을 검증한다. 과거 명세에 작업을 만들어 넣지 않는다."""
-    spec = run.execution_spec
-    if not isinstance(spec, dict):
+    """새 예약과 호출 승인은 고정 근거 답변 생성만 허용한다."""
+    if run.execution_mode != "live":
         raise BudgetUnavailable
-    if spec.get("evaluation_scope") == "source-chunks-retrieval-answer":
-        return rag_operation_plan(run)
+    return _fixed_operations(run.execution_spec, run.live_config)
+
+
+def _fixed_operations(spec, config, mode="live"):
+    if (
+        not isinstance(spec, dict)
+        or spec.get("evaluation_scope", EVALUATION_SCOPE) != EVALUATION_SCOPE
+    ):
+        raise BudgetUnavailable
     if "model_operations" not in spec:
         return None
-    config = run.live_config
     dataset = spec.get("dataset")
     if not isinstance(config, dict) or not isinstance(dataset, dict):
         raise BudgetUnavailable
@@ -35,9 +48,9 @@ def operation_plan(run):
     faithfulness = config.get("faithfulness_enabled", False)
     relevancy = config.get("answer_relevancy_enabled", False)
     if (
-        spec.get("evaluation_scope") != "fixed-answer-context-only"
+        spec.get("evaluation_scope") != EVALUATION_SCOPE
         or spec.get("execution_mode") not in {"live", "judge"}
-        or spec.get("execution_mode") != run.execution_mode
+        or spec.get("execution_mode") != mode
         or spec.get("live_config") != config
         or not isinstance(cases, list)
         or not 1 <= len(cases) <= 12
@@ -50,13 +63,11 @@ def operation_plan(run):
         or type(faithfulness) is not bool
         or type(relevancy) is not bool
         or (relevancy and not faithfulness)
-        or (relevancy and config.get("answer_relevancy_version") != "4.3.7")
+        or (relevancy and config.get("answer_relevancy_version") != DEEPEVAL_VERSION)
         or (not relevancy and "answer_relevancy_version" in config)
-        or (faithfulness and config.get("faithfulness_version") != "4.3.7")
+        or (faithfulness and config.get("faithfulness_version") != DEEPEVAL_VERSION)
         or (not faithfulness and "faithfulness_version" in config)
-        or (run.execution_mode == "judge" and not (faithfulness and relevancy))
-        or config["max_model_calls"]
-        != len(cases) * ((run.execution_mode == "live") + 3 * faithfulness + 2 * relevancy)
+        or (mode == "judge" and not (faithfulness and relevancy))
         or type(config.get("max_output_tokens")) is not int
         or config["max_output_tokens"] <= 0
         or not isinstance(config.get("model"), str)
@@ -64,65 +75,25 @@ def operation_plan(run):
     ):
         raise BudgetUnavailable
     if "max_input_tokens" in config and (
-        type(config["max_input_tokens"]) is not int or not 1 <= config["max_input_tokens"] <= 32768
+        type(config["max_input_tokens"]) is not int
+        or not 1 <= config["max_input_tokens"] <= MAX_INPUT_TOKENS
     ):
         raise BudgetUnavailable
-    expected = (
-        [
-            {
-                "id": f"answer:{case}",
-                "kind": "answer",
-                "case_id": case,
-                "model": config["model"],
-                "max_output_tokens": config["max_output_tokens"],
-                **(
-                    {"max_input_tokens": config["max_input_tokens"]}
-                    if "max_input_tokens" in config
-                    else {}
-                ),
-            }
-            for case in cases
-        ]
-        if run.execution_mode == "live"
-        else []
-    )
-    if faithfulness:
-        if "max_input_tokens" not in config:
-            raise BudgetUnavailable
-        expected.extend(
-            {
-                "id": f"faithfulness:{case}:{phase}",
-                "kind": "faithfulness",
-                "case_id": case,
-                "model": config["model"],
-                "max_input_tokens": config["max_input_tokens"],
-                "max_output_tokens": config["max_output_tokens"],
-            }
-            for case in cases
-            for phase in ("truths", "claims", "verdicts")
-        )
-    if relevancy:
-        if "max_input_tokens" not in config:
-            raise BudgetUnavailable
-        expected.extend(
-            {
-                "id": f"answer_relevancy:{case}:{phase}",
-                "kind": "answer_relevancy",
-                "case_id": case,
-                "model": config["model"],
-                "max_input_tokens": config["max_input_tokens"],
-                "max_output_tokens": config["max_output_tokens"],
-            }
-            for case in cases
-            for phase in ("statements", "verdicts")
-        )
-    if spec["model_operations"] != expected:
+    try:
+        expected = model_operations(cases, config, include_answers=mode == "live")
+    except ValueError:
+        raise BudgetUnavailable from None
+    if config["max_model_calls"] != len(expected) or spec["model_operations"] != expected:
         raise BudgetUnavailable
     return expected
 
 
-def rag_operation_plan(run):
-    """내부 RAG 작업 계약. 공개 접수·품질 정책은 이 범위를 아직 허용하지 않는다."""
+def recorded_operation_plan(run):
+    """기존 호출의 사용량 보정과 정리에만 과거 판정·임베딩 명세를 허용한다."""
+    if not isinstance(run.execution_spec, dict):
+        raise BudgetUnavailable
+    if run.execution_spec.get("evaluation_scope") != RAG_SCOPE:
+        return _fixed_operations(run.execution_spec, run.live_config, run.execution_mode)
     spec, config = run.execution_spec, run.live_config
     plan = spec.get("model_operations")
     if (
@@ -211,14 +182,50 @@ def reservation_limits(reservation):
     )
 
 
+def execution_capacity(spec, config):
+    """고정 근거 평가의 수동 미리보기와 정기 실행이 같은 최대 사용량을 사용한다."""
+    plan = _fixed_operations(spec, config)
+    if not plan or "max_input_tokens" not in config:
+        raise BudgetUnavailable
+    return {
+        "calls": len(plan),
+        "input_tokens": len(plan) * config["max_input_tokens"],
+        "output_tokens": len(plan) * config["max_output_tokens"],
+    }
+
+
+def _allocate(budget, calls, input_tokens, output_tokens):
+    """전역 한도 잠금 안에서 최초 예약과 호출별 추가 예약에 같은 한도를 적용한다."""
+    if (
+        budget.allocated_calls + calls > budget.call_limit
+        or budget.allocated_output_tokens + output_tokens > budget.output_token_limit
+        or (
+            budget.input_token_limit is not None
+            and (
+                input_tokens is None
+                or budget.allocated_input_tokens + input_tokens > budget.input_token_limit
+            )
+        )
+    ):
+        raise BudgetUnavailable
+    budget.allocated_calls += calls
+    budget.allocated_input_tokens += input_tokens or 0
+    budget.allocated_output_tokens += output_tokens
+    budget.save(
+        update_fields=[
+            "allocated_calls",
+            "allocated_input_tokens",
+            "allocated_output_tokens",
+            "updated_at",
+        ]
+    )
+
+
 def reserve(run, *, scheduled_on=None):
     """접수 transaction 안에서 호출한다. DB 한도 잠금은 모든 데이터셋이 공유한다."""
-    if run.execution_mode not in {"live", "judge"}:
+    if run.execution_mode == "replay":
         return
     plan = operation_plan(run)
-    max_input = (max(item.get("max_input_tokens", 0) for item in plan) or None) if plan else None
-    input_total = sum(item["max_input_tokens"] for item in plan) if max_input is not None else None
-    output_total = sum(item["max_output_tokens"] for item in plan) if plan else None
     budget = EvaluationBudget.objects.select_for_update().filter(pk=1).first()
     if budget is None or len(settings.LLMOPS_BUDGET_TOKEN) < 32:
         raise BudgetUnavailable
@@ -232,36 +239,22 @@ def reserve(run, *, scheduled_on=None):
     if budget_summary(budget, exclude_run_id=run.pk)["state"] != "consistent":
         raise BudgetUnavailable
     calls, output = run.live_config["max_model_calls"], run.live_config["max_output_tokens"]
-    if output_total is None:
-        output_total = calls * output
-    # 기존 명세에는 사전 계수 계약이 없으므로 과거 방식의 전체 예약을 유지한다.
+    # 과거 명세와 정기 회차는 접수할 때 전액을 확보한다.
+    max_input = run.live_config.get("max_input_tokens") if plan else None
     incremental = (
         settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED
         and scheduled_on is None
-        and plan is not None
         and max_input is not None
     )
-    reserved_input = 0 if incremental else input_total
-    reserved_output = 0 if incremental else output_total
-    if plan and any(item["kind"] != "answer" for item in plan) and budget.input_token_limit is None:
+    upfront_token_calls = 0 if incremental else calls
+    reserved_input = upfront_token_calls * max_input if max_input is not None else None
+    reserved_output = upfront_token_calls * output
+    if plan and run.live_config.get("faithfulness_enabled") and budget.input_token_limit is None:
         raise BudgetUnavailable
-    if (
-        budget.allocated_calls + calls > budget.call_limit
-        or budget.allocated_output_tokens + reserved_output > budget.output_token_limit
-        or (
-            budget.input_token_limit is not None
-            and (
-                max_input is None
-                or budget.allocated_input_tokens + reserved_input > budget.input_token_limit
-            )
-        )
-    ):
-        raise BudgetUnavailable
-    from .daily_budget import day_bounds
-
     admitted_at = timezone.now()
-    if scheduled_on is not None and day_bounds(admitted_at)[0].date() != scheduled_on:
+    if scheduled_on is not None and admitted_at.astimezone(SEOUL).date() != scheduled_on:
         raise BudgetUnavailable
+    _allocate(budget, calls, reserved_input, reserved_output)
     EvaluationBudgetReservation.objects.create(
         run=run,
         budget=budget,
@@ -273,17 +266,37 @@ def reserve(run, *, scheduled_on=None):
         incremental_tokens=incremental,
         created_at=admitted_at,
     )
-    budget.allocated_calls += calls
-    budget.allocated_output_tokens += reserved_output
-    budget.allocated_input_tokens += reserved_input or 0
-    budget.save(
-        update_fields=[
-            "allocated_calls",
-            "allocated_output_tokens",
-            "allocated_input_tokens",
-            "updated_at",
-        ]
-    )
+
+
+def _check_reservation(reservation, plan):
+    if plan is None:
+        if reservation.max_input_tokens is not None or reservation.incremental_tokens:
+            raise BudgetUnavailable
+        return
+    # 고정 근거 실행은 모든 호출의 모델과 한도가 같다. 저장 당시의 예약 방식을 따른다.
+    input_cap = plan[0].get("max_input_tokens")
+    output_cap = plan[0]["max_output_tokens"]
+    if (reservation.max_calls, reservation.max_input_tokens, reservation.max_output_tokens) != (
+        len(plan),
+        input_cap,
+        output_cap,
+    ):
+        raise BudgetUnavailable
+    count = len(plan)
+    if reservation.incremental_tokens:
+        approved = list(reservation.calls.values_list("max_input_tokens", "max_output_tokens"))
+        if (
+            input_cap is None
+            or len(approved) > count
+            or any(caps != (input_cap, output_cap) for caps in approved)
+        ):
+            raise BudgetUnavailable
+        count = len(approved)
+        actual = reservation.reserved_input_tokens, reservation.reserved_output_tokens
+    else:
+        actual = reservation_limits(reservation)
+    if actual != (count * input_cap if input_cap is not None else None, count * output_cap):
+        raise BudgetUnavailable
 
 
 def validate_usage(usage, max_output, max_input=None):
@@ -313,8 +326,6 @@ def worker_action(
     max_output_tokens=None,
     operation_id=None,
     input_token_count=None,
-    input_sha256=None,
-    dimensions=None,
 ):
     # 모든 작업은 budget → reservation 순서로 잠근다. 외부 통신은 transaction 밖이다.
     budget = EvaluationBudget.objects.select_for_update().filter(pk=1).first()
@@ -335,53 +346,8 @@ def worker_action(
     ):
         raise BudgetUnavailable
     if action in {"claim", "authorize"}:
-        if (
-            run.execution_spec.get("evaluation_scope") == "source-chunks-retrieval-answer"
-            and "dataset_id" in run.execution_spec
-            and not settings.LLMOPS_RAG_LIVE_ENABLED
-        ):
-            raise BudgetUnavailable
         plan = operation_plan(run)
-        if plan is None:
-            if reservation.max_input_tokens is not None:
-                raise BudgetUnavailable
-        else:
-            input_max = max(item.get("max_input_tokens", 0) for item in plan) or None
-            input_total = sum(item["max_input_tokens"] for item in plan) if input_max else None
-            output_max = max(item["max_output_tokens"] for item in plan)
-            output_total = sum(item["max_output_tokens"] for item in plan)
-            if (
-                len(plan) != reservation.max_calls
-                or input_max != reservation.max_input_tokens
-                or output_max != reservation.max_output_tokens
-                or (
-                    not reservation.incremental_tokens
-                    and (input_total, output_total) != reservation_limits(reservation)
-                )
-                or (
-                    reservation.incremental_tokens
-                    and (
-                        reservation.reserved_input_tokens is None
-                        or reservation.reserved_output_tokens is None
-                        or reservation.reserved_input_tokens > input_total
-                        or reservation.reserved_output_tokens > output_total
-                    )
-                )
-            ):
-                raise BudgetUnavailable
-        if reservation.incremental_tokens:
-            approved_caps = list(
-                reservation.calls.values_list("max_input_tokens", "max_output_tokens")
-            )
-            if (
-                any(
-                    input_cap is None or output_cap is None
-                    for input_cap, output_cap in approved_caps
-                )
-                or reservation.reserved_input_tokens != sum(cap[0] for cap in approved_caps)
-                or reservation.reserved_output_tokens != sum(cap[1] for cap in approved_caps)
-            ):
-                raise BudgetUnavailable
+        _check_reservation(reservation, plan)
     if action == "claim":
         if (
             not live_enabled()
@@ -411,8 +377,7 @@ def worker_action(
             or sequence < 0
             or (previous is not None and sequence <= previous.sequence)
             or (
-                run.execution_spec.get("evaluation_scope") != "source-chunks-retrieval-answer"
-                and not run.live_config.get("faithfulness_enabled", False)
+                not run.live_config.get("faithfulness_enabled", False)
                 and sequence != reservation.calls.count()
             )
             or sequence >= reservation.max_calls
@@ -440,35 +405,15 @@ def worker_action(
             or (budget.input_token_limit is not None and input_cap is None)
         ):
             raise BudgetUnavailable
-        if item and item["kind"] in {"document_embedding", "query_embedding"}:
-            if (
-                input_sha256 != item["input_sha256"]
-                or type(dimensions) is not int
-                or dimensions != item["dimensions"]
-            ):
-                raise BudgetUnavailable
-        elif input_sha256 is not None or dimensions is not None:
-            raise BudgetUnavailable
         if reservation.incremental_tokens:
             # 사전 계수값은 입력 검증에만 쓴다. 사용량 보고가 계수와 다를 가능성을
             # 고려해 입력·출력 모두 명세의 호출별 상한을 확보한다.
-            if input_cap is None or type(input_token_count) is not int:
-                raise BudgetUnavailable
             from .budget_reporting import budget_summary
 
             # 누적 카운터와 세부 원장의 불일치는 거절한다.
             if budget_summary(budget)["state"] != "consistent":
                 raise BudgetUnavailable
-            if budget.allocated_output_tokens + output_cap > budget.output_token_limit or (
-                budget.input_token_limit is not None
-                and budget.allocated_input_tokens + input_cap > budget.input_token_limit
-            ):
-                raise BudgetUnavailable
-            budget.allocated_input_tokens += input_cap
-            budget.allocated_output_tokens += output_cap
-            budget.save(
-                update_fields=["allocated_input_tokens", "allocated_output_tokens", "updated_at"]
-            )
+            _allocate(budget, 0, input_cap, output_cap)
             reservation.reserved_input_tokens += input_cap
             reservation.reserved_output_tokens += output_cap
             reservation.save(update_fields=["reserved_input_tokens", "reserved_output_tokens"])

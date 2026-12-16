@@ -141,10 +141,40 @@ def test_report_accepts_verified_judgments_and_preserves_legacy_output(tmp_path)
         report(fixture, prepared, fixture_hash, capture)
 
 
-def test_saved_answer_judgment_uses_new_reservation_sequences(tmp_path):
+def test_judge_sequences_follow_preceding_model_operations(tmp_path):
     prepared, capture = input_case()
     budget = FakeBudget()
     outputs = [{"statements": ["서울 기업"]}, {"verdicts": [{"verdict": "yes"}]}]
     evaluate_answer_relevancy(prepared, capture, tmp_path, budget, "test-model",
-                              client=FakeClient(outputs, budget), sequence_base=3)
-    assert [e[1] for e in budget.events if e[0] == "authorize"] == [3, 4]
+                              client=FakeClient(outputs, budget))
+    assert [e[1] for e in budget.events if e[0] == "authorize"] == [4, 5]
+
+
+def test_skipped_first_case_keeps_both_judges_aligned_with_ops_plan(tmp_path):
+    from govbiz_evaluation_contracts.model_operations import model_operations
+    from support_program_evidence.evaluators.faithfulness import evaluate_faithfulness
+
+    prepared, capture = input_case()
+    prepared.append(({"id": "case-2"}, prepared[0][1]))
+    capture["cases"].append({**capture["cases"][0], "caseId": "case-2"})
+    capture["cases"][0]["response"] = {"answer": ""}
+    budget = FakeBudget()
+    client = FakeClient([
+        {"truths": ["강원 기업만 신청 가능"]},
+        {"claims": ["서울 기업도 신청 가능"]},
+        {"verdicts": [{"verdict": "no", "reason": "공고와 다릅니다."}]},
+        {"statements": ["서울 기업도 신청 가능합니다."]},
+        {"verdicts": [{"verdict": "yes"}]},
+    ], budget)
+    for judge in (evaluate_faithfulness, evaluate_answer_relevancy):
+        judge(prepared, capture, tmp_path, budget, "test-model", client=client)
+    plan = model_operations(["case-1", "case-2"], {
+        "model": "test-model", "max_input_tokens": 32768, "max_output_tokens": 2000,
+        "faithfulness_enabled": True, "answer_relevancy_enabled": True,
+    })
+    assert [(e[1], e[2]) for e in budget.events if e[0] == "authorize"] == [
+        (index, plan[index]["id"]) for index in (5, 6, 7, 10, 11)
+    ]
+    for key in ("semanticFaithfulness", "semanticAnswerRelevancy"):
+        assert capture["cases"][0][key] is None
+        assert capture["cases"][1][key] is not None

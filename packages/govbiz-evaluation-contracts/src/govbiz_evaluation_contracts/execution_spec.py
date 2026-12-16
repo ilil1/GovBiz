@@ -6,6 +6,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
+from .model_operations import model_operations
 from .resources import ENGINE_MODULES, source_path
 
 AI = "backend/ai-service/"
@@ -22,8 +23,10 @@ DEPENDENCIES = (
     PIPELINES + "uv.lock",
 )
 EVALUATION_FILES = (
+    "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/model_operations.py",
     EVIDENCE + "evaluate.py",
     EVIDENCE + "reporting.py",
+    EVIDENCE + "deepeval_judge.py",
     EVIDENCE + "faithfulness.py",
     EVIDENCE + "answer_relevancy.py",
     OPS + "managed_materials.py",
@@ -62,13 +65,12 @@ PIPELINE_FILES = (
     PIPELINES + "evaluation/memory_results.py",
     EVIDENCE + "budget_client.py",
     EVIDENCE + "artifact_client.py",
+    EVIDENCE + "deepeval_judge.py",
     EVIDENCE + "faithfulness.py",
     EVIDENCE + "answer_relevancy.py",
     OPS + "catalog.py",
-    OPS + "recovery_inputs.py",
     OPS + "execution_spec.py",
     OPS + "quality_policy.py",
-    OPS + "vector_cache.py",
     OPS + "artifact_files.py",
     OPS + "managed_materials.py",
 )
@@ -229,6 +231,8 @@ def read_release(dataset_id=None):
 
 
 def profile(release, dataset_id, mode, config):
+    if mode not in {"live", "replay"}:
+        raise ValueError("Unsupported evaluation mode")
     dataset = release["datasets"][dataset_id]
     if dataset.get("evaluation_scope", EVALUATION_SCOPE) != EVALUATION_SCOPE:
         raise ValueError("Retired evaluation scope")
@@ -239,28 +243,7 @@ def profile(release, dataset_id, mode, config):
 
         validate_prompt_snapshot(config["prompt"])
         generation = {**generation, "prompt": config["prompt"], "prompt_sha256": config["prompt"]["sha256"]}
-    operations = []
-    if mode in {"live", "judge"}:
-        operations = [
-            {"id": f"answer:{case_id}", "kind": "answer", "case_id": case_id,
-             "model": config["model"], "max_output_tokens": config["max_output_tokens"],
-             **({"max_input_tokens": config["max_input_tokens"]} if "max_input_tokens" in config else {})}
-            for case_id in dataset["case_ids"]
-        ] if mode == "live" else []
-        if config.get("faithfulness_enabled") is True:
-            operations.extend([
-                {"id": f"faithfulness:{case_id}:{phase}", "kind": "faithfulness", "case_id": case_id,
-                 "model": config["model"], "max_output_tokens": config["max_output_tokens"],
-                 "max_input_tokens": config["max_input_tokens"]}
-                for case_id in dataset["case_ids"] for phase in ("truths", "claims", "verdicts")
-            ])
-        if config.get("answer_relevancy_enabled") is True:
-            operations.extend([
-                {"id": f"answer_relevancy:{case_id}:{phase}", "kind": "answer_relevancy", "case_id": case_id,
-                 "model": config["model"], "max_output_tokens": config["max_output_tokens"],
-                 "max_input_tokens": config["max_input_tokens"]}
-                for case_id in dataset["case_ids"] for phase in ("statements", "verdicts")
-            ])
+    operations = model_operations(dataset["case_ids"], config) if mode == "live" else []
     return {
         "schema_version": 2,
         "evaluation_scope": evaluation["scope"],
@@ -271,7 +254,7 @@ def profile(release, dataset_id, mode, config):
         "evaluation": evaluation,
         "pipeline": release["pipeline"],
         "generation": generation,
-        "live_config": config if mode in {"live", "judge"} else {},
+        "live_config": config if mode == "live" else {},
         "model_operations": operations,
     }
 
@@ -286,26 +269,21 @@ def make_spec(
     reference_config=None,
     baseline_version=None,
     baseline_review_id=None,
-    recovery_config=None,
 ):
     pinned = profile(release, dataset_id, mode, config)
     captures = pinned["dataset"]["captures"]
-    recovery = recovery_config or {}
     reference = reference_config or {}
     return {
         **pinned,
         "profile_sha256": digest(pinned),
         "candidate_capture_id": candidate_id,
         "reference_capture_id": reference_id,
-        "candidate_sha256": recovery.get("capture_sha256")
-        or (None if mode == "live" else captures[candidate_id]),
-        "reference_sha256": recovery.get("reference_capture_sha256")
-        or reference.get("capture_sha256")
-        or captures[reference_id],
+        "candidate_sha256": None if mode == "live" else captures[candidate_id],
+        "reference_sha256": reference.get("capture_sha256") or captures[reference_id],
         "reference_config": reference,
         "baseline_version": baseline_version,
         "baseline_review_id": baseline_review_id,
-        "recovery_config": recovery,
+        "recovery_config": {},  # 기존 실행 명세의 형식 유지
     }
 
 
