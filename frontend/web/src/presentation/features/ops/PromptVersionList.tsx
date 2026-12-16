@@ -17,7 +17,7 @@ export function PromptListSection({ title, count, controls, children }: {
 }
 
 export function PromptVersionList({ label, children }: { label: string; children: ReactNode }) {
-  return <ul aria-label={label} className="max-h-[38rem] divide-y divide-line overflow-y-auto rounded-xl border border-line">{children}</ul>
+  return <ul aria-label={label} className="max-h-[38rem] divide-y divide-line overflow-y-auto rounded-xl border border-line [scrollbar-gutter:stable]">{children}</ul>
 }
 
 export function PromptVersionHeading({ version, name, highlighted, source, date }: {
@@ -31,29 +31,37 @@ export function PromptVersionHeading({ version, name, highlighted, source, date 
   </div>
 }
 
-export function PromptVersionInfo({ label, value, identifiers, hash }: {
-  label: string; value: string; identifiers: [string, string | null | undefined][]; hash: string
+export function PromptVersionId({ label, id, missing = '확인 불가' }: {
+  label: string; id?: string | null; missing?: string
 }) {
-  const rows = [...identifiers, ['본문 해시 (SHA-256)', hash]]
-  return <dl className="grid min-w-0 gap-x-5 gap-y-3 rounded-xl bg-canvas p-4 text-sm @min-[56rem]/release:grid-cols-2">
-    <div><dt className="text-ink-muted">{label}</dt><dd>{value}</dd></div>
-    {rows.map(([title, id]) => <div key={title} className="min-w-0">
-      <dt className="text-ink-muted">{title}</dt>
-      <dd className="select-all break-all">{id ? <code className="text-[0.8125rem]">{id}</code> : '확인 불가'}</dd>
-    </div>)}
-  </dl>
+  return <div className="min-w-0">
+    <dt className="text-ink-muted">{label}</dt>
+    <dd className="select-all break-all">{id ? <code className="text-[0.8125rem]">{id}</code> : missing}</dd>
+  </div>
+}
+
+export function PromptVersionInfo({ storage, promptId, children }: {
+  storage: 'Langfuse' | '기존 DB' | '서비스 내장'; promptId?: string | null; children?: ReactNode
+}) {
+  return <div className="min-w-0 rounded-xl bg-canvas p-4 text-sm">
+    <dl className="grid gap-x-5 gap-y-3 @min-[56rem]/release:grid-cols-2">
+      <div><dt className="text-ink-muted">저장 위치</dt><dd>{storage}</dd></div>
+      <PromptVersionId label="프롬프트 ID" id={promptId} missing={storage === '서비스 내장' ? '없음' : '확인 불가'} />
+    </dl>
+    {children && <div className="mt-4 border-t border-line pt-3">{children}</div>}
+  </div>
 }
 
 const disclosure = 'inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 font-semibold hover:bg-surface-muted aria-expanded:bg-brand-soft aria-expanded:text-brand-hover focus-visible:outline-2 focus-visible:outline-brand-primary'
 
-export function PromptVersionRow({ label, children, action, text, info, onOpen, status }: {
+export function PromptVersionRow({ label, children, action, text, info, onOpenBody, status }: {
   label: string; children: ReactNode; action: ReactNode; text?: string; info: ReactNode
-  onOpen?: () => void; status?: ReactNode
+  onOpenBody?: () => void; status?: ReactNode
 }) {
   const [open, setOpen] = useState<'body' | 'info'>()
   const id = useId()
   function toggle(panel: 'body' | 'info') {
-    if (open !== panel) onOpen?.()
+    if (panel === 'body' && open !== panel) onOpenBody?.()
     setOpen(open === panel ? undefined : panel)
   }
   return <li className="min-w-0 p-4">

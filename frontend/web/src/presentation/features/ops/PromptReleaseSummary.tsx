@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { ProductionPrompt } from '../../../data/ops/opsApi'
-import { PromptVersionHeading, PromptVersionInfo, PromptVersionRow } from './PromptVersionList'
+import { PromptVersionHeading, PromptVersionId, PromptVersionInfo, PromptVersionRow } from './PromptVersionList'
 
 type Release = ProductionPrompt['release']
 
@@ -17,15 +17,6 @@ function sourceDescription(release: Release) {
   return ''
 }
 
-function ReleaseIdentifiers({ release, environment }: { release: Release; environment: string }) {
-  const rows: [string, string | null | undefined][] = []
-  if (release.version) rows.push([`운영 v${release.version} ID`, release.prompt_id])
-  if (release.evaluation_version) rows.push([`원본 평가 v${release.evaluation_version} ID`, release.source_prompt_id])
-  if (release.previous_version) rows.push([`이전 운영 v${release.previous_version} ID`, release.previous_prompt_id])
-  if (release.restored_version) rows.push([`복원한 운영 v${release.restored_version} ID`, release.restored_prompt_id])
-  return <PromptVersionInfo label="적용 환경" value={environment} identifiers={rows} hash={release.sha256} />
-}
-
 export function PromptReleaseSummary({ release, environment, historical = false, action }: {
   release: Release; environment: string; historical?: boolean; action: ReactNode
 }) {
@@ -35,7 +26,8 @@ export function PromptReleaseSummary({ release, environment, historical = false,
   const origin = release.restored_version !== null
     ? release.restored_version ? `운영 v${release.restored_version} 복원` : '기본값 복원'
     : release.source === 'direct' ? '직접 적용' : release.evaluation_version ? `평가 v${release.evaluation_version} 승인` : '최초 등록'
-  const info = <>
+  const info = <PromptVersionInfo storage={release.version ? 'Langfuse' : '서비스 내장'} promptId={release.prompt_id}>
+    <h4 className="mb-2 font-semibold">운영 적용 정보</h4>
     {historical && <div className="mb-2 flex flex-wrap gap-x-5 gap-y-2 leading-6 [overflow-wrap:anywhere]">
       <p><span className="text-ink-muted">적용자</span> {release.actor || '기록 없음'}</p>
       <p><span className="text-ink-muted">변경 사유</span> {release.reason || '기록 없음'}</p>
@@ -43,8 +35,13 @@ export function PromptReleaseSummary({ release, environment, historical = false,
         {version} 승인 평가 보기
       </Link>}
     </div>}
-    <ReleaseIdentifiers release={release} environment={environment} />
-  </>
+    <dl className="grid gap-x-5 gap-y-3 @min-[56rem]/release:grid-cols-2">
+      <div><dt className="text-ink-muted">적용 환경</dt><dd>{environment}</dd></div>
+      {!!release.evaluation_version && <PromptVersionId label={`원본 평가 v${release.evaluation_version} ID`} id={release.source_prompt_id} />}
+      {!!release.previous_version && <PromptVersionId label={`이전 운영 v${release.previous_version} ID`} id={release.previous_prompt_id} />}
+      {!!release.restored_version && <PromptVersionId label={`복원한 운영 v${release.restored_version} ID`} id={release.restored_prompt_id} />}
+    </dl>
+  </PromptVersionInfo>
   return <PromptVersionRow label={historical ? version : '현재 운영 프롬프트'} action={action} text={release.text} info={info}>
     <div className={historical ? '' : 'grid min-w-0 items-center gap-4 @min-[50rem]/release:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] @min-[50rem]/release:gap-7'}>
       <div className="min-w-0">

@@ -607,7 +607,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onE
               <div><dt className="text-ink-muted">확인 방법</dt><dd className="font-semibold">{mode === 'live' ? `새 응답 생성 · ${liveConfig?.model ?? '모델 선택 필요'}` : '기존 답변 다시 확인 · 추가 AI 호출 없음'}</dd></div>
               {mode === 'live' && <div><dt className="text-ink-muted">근거 충실도 평가</dt><dd className="font-semibold">{!liveConfig ? '설정 확인 중' : liveConfig.faithfulness_enabled ? '사용 · AI 추가 판정' : '사용 안 함'}</dd></div>}
               {mode === 'live' && <div><dt className="text-ink-muted">질문 관련성 평가</dt><dd className="font-semibold">{!liveConfig ? '설정 확인 중' : liveConfig.answer_relevancy_enabled ? '사용 · AI 추가 판정' : '사용 안 함'}</dd></div>}
-              {mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && <div><dt className="text-ink-muted">프롬프트 버전</dt><dd className="font-semibold break-all">{liveConfig?.prompt ? `${liveConfig.prompt.name} · ${liveConfig.prompt.version ? `평가 v${liveConfig.prompt.version}` : '기존 DB 버전'} · ${liveConfig.prompt.sha256}` : '기본 프롬프트'}</dd></div>}
+              {mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && <div><dt className="text-ink-muted">프롬프트 버전</dt><dd className="font-semibold break-all">{liveConfig?.prompt ? `${liveConfig.prompt.name} · ${liveConfig.prompt.version ? `평가 v${liveConfig.prompt.version}` : '기존 DB 버전'}` : '기본 프롬프트'}</dd></div>}
               <div><dt className="text-ink-muted">비교 기준 답변</dt><dd className="font-semibold">{(selected?.baseline?.id === reference ? selected.baseline.label : selected?.captures.find((item) => item.id === reference)?.label) ?? (pending ? `보관된 요청의 기준 · ${pending.reference_capture_id}` : '선택되지 않음')}</dd></div>
               {mode === 'replay' && <div><dt className="text-ink-muted">다시 확인할 답변</dt><dd className="font-semibold">{selected?.captures.find((item) => item.id === candidate)?.label ?? (pending ? `보관된 요청의 답변 · ${pending.candidate_capture_id}` : '선택되지 않음')}</dd></div>}
             </dl>
@@ -665,6 +665,7 @@ function EvaluationDetail({ owner, onExpired, onReviewChanged }: { owner: string
   const primaryAction = `${styles.primaryButton} min-h-11 !text-sm`
   const secondaryAction = `${styles.secondaryButton} min-h-11 !text-sm`
   const terminal = run !== null && ['COMPLETED', 'FAILED', 'CANCELLED', 'CRASHED'].includes(run.status)
+  const prompt = run?.execution_spec?.generation?.prompt
   const failed = run !== null && ['FAILED', 'CRASHED'].includes(run.status) && !run.status_stale && run.error_code !== 'PREFECT_STATUS_UNAVAILABLE'
   useEffect(() => {
     const controller = new AbortController()
@@ -805,7 +806,10 @@ function EvaluationDetail({ owner, onExpired, onReviewChanged }: { owner: string
                     ...(run.execution_spec ? [
                       ['확인할 질문 번호', run.execution_spec.dataset.case_ids.join(', ') || '기록 없음'], ['평가기 버전', run.execution_spec.evaluation.sha256],
                       ...(run.recovery_kind === 'reassessment' ? [['원본에 기록된 평가기 버전', run.source_evaluator_version ?? '확인할 수 없음'], ['원본 접수 시 승인된 평가기 버전', run.source_approved_evaluator_version ?? '확인할 수 없음']] : []),
-                      ...(run.execution_spec.generation ? [['프롬프트 버전', run.execution_spec.generation.prompt_sha256], ...(run.execution_spec.generation.prompt ? [['프롬프트 이름', run.execution_spec.generation.prompt.name], ['프롬프트 ID', run.execution_spec.generation.prompt.id], ...(run.execution_spec.generation.prompt.version ? [[run.is_scheduled ? '운영 프롬프트 버전' : 'Langfuse 버전', `v${run.execution_spec.generation.prompt.version}`]] : []), ['프롬프트 본문 해시', run.execution_spec.generation.prompt.sha256]] : [])] : []),
+                      ...(prompt ? [
+                        ['프롬프트 이름', prompt.name], ['프롬프트 ID', prompt.id],
+                        ...(prompt.version ? [[run.is_scheduled ? '운영 프롬프트 버전' : 'Langfuse 버전', `v${prompt.version}`]] : []),
+                      ] : []),
                     ] : []),
                   ] as [string, string][]).map(([label, value]) => <div key={label} className="grid min-w-0 grid-cols-[minmax(6rem,9rem)_minmax(0,1fr)] gap-3 py-2"><dt className="text-ink-muted">{label}</dt><dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd></div>)}</dl>
                 </section>
@@ -884,7 +888,7 @@ function ComparisonResult({ comparison }: { comparison: Extract<NonNullable<Eval
     <details className="group/compare rounded-xl border border-line">
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary [&::-webkit-details-marker]:hidden"><span>비교한 실행의 모델과 기록 보기</span><span aria-hidden="true" className="shrink-0 text-xs text-brand-primary"><span className="group-open/compare:hidden">펼치기 +</span><span className="hidden group-open/compare:inline">접기 −</span></span></summary>
       <div className="grid gap-4 border-t border-line p-4 md:grid-cols-2">{([['기준', comparison.reference_execution], ['이번 결과', comparison.candidate_execution]] as const).map(([label, execution]) => <div className="min-w-0 rounded-xl bg-surface-muted p-4 text-xs leading-6 [overflow-wrap:anywhere]" key={label}>
-        <h3 className="text-sm font-bold">{label} 실행 정보</h3><p>모델: {execution.model}</p><p>원 실행 시각: {date(execution.started_at)}</p><p>원본 사례: {execution.source_case_ids.join(', ')}</p><p>프롬프트: {execution.prompt_sha256 ?? '미확인'}</p><p>실행기: {execution.runner_sha256 ?? '미확인'}</p><p>캡처: {execution.capture_sha256}</p>
+        <h3 className="text-sm font-bold">{label} 실행 정보</h3><p>모델: {execution.model}</p><p>원 실행 시각: {date(execution.started_at)}</p><p>원본 사례: {execution.source_case_ids.join(', ')}</p><p>실행기: {execution.runner_sha256 ?? '미확인'}</p><p>캡처: {execution.capture_sha256}</p>
       </div>)}</div>
     </details>
     <details className="group/cases rounded-xl border border-line">

@@ -330,7 +330,9 @@ describe('React LLMOps 운영 화면', () => {
     expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/ops/prompts/default')).toBe(false)
     fireEvent.click(screen.getByText('기본 프롬프트 내용 보기'))
     expect(await screen.findByText('제공된 공고 근거만 사용하세요. 인용 번호를 확인하세요.')).toBeTruthy()
-    expect(screen.getByText(`SHA-256: ${prompt.sha256}`)).toBeTruthy()
+    const preview = screen.getByRole('region', { name: '평가 프롬프트' })
+    expect(preview.textContent).not.toContain('SHA-256')
+    expect(preview.textContent).not.toContain(prompt.sha256)
     expect(screen.queryByText('새 평가 버전 등록')).toBeNull()
     expect(screen.queryByText('복사해 작성')).toBeNull()
     expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/ops/prompts/production')).toBe(false)
@@ -341,11 +343,14 @@ describe('React LLMOps 운영 화면', () => {
     expect(onlyRow.getByText('기본 프롬프트')).toBeTruthy()
     expect(await library.findByText('1개')).toBeTruthy()
     expect(library.queryByText('기본 프롬프트 내용 보기')).toBeNull()
+    fireEvent.click(onlyRow.getByRole('button', { name: '버전 정보' }))
+    expect(onlyRow.getByText('저장 위치').nextElementSibling?.textContent).toBe('서비스 내장')
     expect(fetchMock.mock.calls.filter(([path]) => path === '/api/v1/ops/prompts/default')).toHaveLength(1)
     fireEvent.click(onlyRow.getByText('본문 보기'))
     await onlyRow.findByText('제공된 공고 근거만 사용하세요. 인용 번호를 확인하세요.')
     fireEvent.click(onlyRow.getByRole('button', { name: '버전 정보' }))
-    expect(onlyRow.getByText('본문 해시 (SHA-256)').nextElementSibling?.textContent).toBe(prompt.sha256)
+    expect(onlyRow.queryByText(/본문 해시|SHA-256/)).toBeNull()
+    expect(onlyRow.queryByText(prompt.sha256, { exact: false })).toBeNull()
     fireEvent.click(onlyRow.getByRole('button', { name: '복사해 작성' }))
     expect(screen.getByRole('textbox', { name: '프롬프트 본문' })).toHaveProperty('value', prompt.text)
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: '프롬프트 본문' }))
@@ -439,10 +444,13 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.change(screen.getByLabelText('평가 프롬프트 버전'), { target: { value: prompt.id } })
     expect(screen.getByLabelText('평가 프롬프트 버전')).toHaveProperty('value', prompt.id)
     fireEvent.click(screen.getByText('선택한 프롬프트 내용 보기'))
+    expect(screen.getByRole('region', { name: '평가 프롬프트' }).textContent).not.toContain(prompt.sha256)
     expect(screen.queryByText('복사해 작성')).toBeNull()
     await waitFor(() => expect(screen.getByRole('button', { name: '다음: 비교하고 실행' })).toHaveProperty('disabled', false))
     await evaluationStep(3)
-    expect(within(screen.getByRole('region', { name: '평가 설정 요약' })).getByText(`${prompt.name} · 평가 v${prompt.version} · ${prompt.sha256}`)).toBeTruthy()
+    const summary = screen.getByRole('region', { name: '평가 설정 요약' })
+    expect(within(summary).getByText(`${prompt.name} · 평가 v${prompt.version}`)).toBeTruthy()
+    expect(summary.textContent).not.toContain(prompt.sha256)
     await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => {
       const query = new URL(path, 'http://localhost').searchParams
       return path.includes('/live-readiness?') && query.get('prompt_id') === prompt.id && query.get('faithfulness_enabled') === 'true'
@@ -1467,11 +1475,12 @@ describe('React LLMOps 운영 화면', () => {
     const overview = await screen.findByRole('region', { name: '이번 평가 한눈에 보기' })
     fireEvent.click(within(overview).getByText('관리자용 기술 정보'))
     const info = within(overview)
-    expect(info.getByText('프롬프트 버전').nextElementSibling?.textContent).toBe(generation.prompt_sha256)
+    expect(overview.textContent).not.toContain(generation.prompt_sha256)
+    expect(overview.textContent).not.toContain(prompt.sha256)
+    expect(info.queryByText('프롬프트 본문 해시')).toBeNull()
     if (kind !== 'none') {
       expect(info.getByText('프롬프트 이름').nextElementSibling?.textContent).toBe(prompt.name)
       expect(info.getByText('프롬프트 ID').nextElementSibling?.textContent).toBe(prompt.id)
-      expect(info.getByText('프롬프트 본문 해시').nextElementSibling?.textContent).toBe(prompt.sha256)
     } else expect(info.queryByText('프롬프트 이름')).toBeNull()
     if (kind === 'langfuse') expect(info.getByText('Langfuse 버전').nextElementSibling?.textContent).toBe('v2')
     else expect(info.queryByText('Langfuse 버전')).toBeNull()
@@ -2026,7 +2035,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.queryByRole('button', { name: '저장 답변 판정 이어가기' })).toBeNull()
   })
 
-  it('완료된 재평가에서 기준 응답의 버전이 없으면 미확인으로 표시한다', async () => {
+  it('재평가 비교에서 프롬프트 해시는 숨기고 기준 실행기 버전이 없으면 미확인으로 표시한다', async () => {
     const original = fetchMock.getMockImplementation()!
     const execution = { run_id: 'a'.repeat(32), model: 'test-model', prompt_sha256: 'p'.repeat(64), runner_sha256: 'r'.repeat(64), capture_sha256: 'c'.repeat(64), started_at: null, source_case_ids: ['E01'] }
     const comparison = { schema_version: 2, comparison: 'candidate-reference', case_ids: ['E01'], candidate_execution: execution,
@@ -2037,7 +2046,8 @@ describe('React LLMOps 운영 화면', () => {
     expect(await screen.findByRole('region', { name: '평가 결과' })).toBeTruthy()
     fireEvent.click(screen.getByText('이전 결과와 비교하기'))
     fireEvent.click(screen.getByText('비교한 실행의 모델과 기록 보기'))
-    expect(screen.getByText('프롬프트: 미확인')).toBeTruthy()
+    expect(screen.queryByText('프롬프트: 미확인')).toBeNull()
+    expect(screen.queryByText(execution.prompt_sha256, { exact: false })).toBeNull()
     expect(screen.getByText('실행기: 미확인')).toBeTruthy()
   })
 

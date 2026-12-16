@@ -125,9 +125,9 @@ function EvaluationVersionRow({ prompt, current, disabled, onExpired, onCopy }: 
     복사해 작성
   </button>
   return <PromptVersionRow label={`${version} · ${name}`} action={action} text={body?.text}
-    onOpen={() => { if (!prompt && !request) setRequest('preview') }}
+    onOpenBody={() => { if (!prompt && !request) setRequest('preview') }}
     status={request && !body && <DefaultPromptStatus {...base} />}
-    info={body && <PromptVersionInfo label="저장 위치" value={source} identifiers={prompt ? [[`${version} ID`, prompt.id]] : []} hash={body.sha256} />}>
+    info={<PromptVersionInfo storage={source} promptId={prompt?.id} />}>
     <PromptVersionHeading version={version} name={name} highlighted={current} source={current ? '현재 운영 원본' : undefined} date={prompt?.created_at} />
   </PromptVersionRow>
 }

@@ -59,10 +59,14 @@ it('운영 요약에서 적용 원본과 이력을 먼저 보여주고 본문과
   fireEvent.click(area.getByRole('button', { name: '버전 정보' }))
   expect(area.getByText(candidate.text).closest('[hidden]')).toBeTruthy()
   expect(area.getByText(candidate.id).closest('[hidden]')).toBeNull()
+  expect(area.getByText('저장 위치').nextElementSibling?.textContent).toBe('Langfuse')
+  expect(area.getByText('프롬프트 ID').nextElementSibling?.textContent).toBe(servingIds[2])
+  expect(area.getByRole('heading', { name: '운영 적용 정보' })).toBeTruthy()
   expect(area.getByText('적용 환경').nextElementSibling?.textContent).toBe('개발 환경 (development)')
-  expect(area.getByText('운영 v2 ID').nextElementSibling?.textContent).toBe(servingIds[2])
+  expect(area.getByText('원본 평가 v17 ID').nextElementSibling?.textContent).toBe(candidate.id)
   expect(area.getByText('이전 운영 v1 ID').nextElementSibling?.textContent).toBe(servingIds[1])
-  expect(area.getByText('본문 해시 (SHA-256)').nextElementSibling?.textContent).toBe(candidate.sha256)
+  expect(area.queryByText(/본문 해시|SHA-256/)).toBeNull()
+  expect(area.queryByText(candidate.sha256, { exact: false })).toBeNull()
   expect(read.mock.calls.map(([version]) => version)).toEqual([undefined, 1])
 })
 
@@ -110,6 +114,8 @@ it('실제 이전 버전만 5개씩 조회하고 과거 이력 오류는 현재 
   fireEvent.click(more)
   const first = within(await screen.findByRole('article', { name: '운영 v1' }))
   fireEvent.click(first.getByRole('button', { name: '버전 정보' }))
+  expect(first.getByText('저장 위치').nextElementSibling?.textContent).toBe('Langfuse')
+  expect(first.getByText('프롬프트 ID').nextElementSibling?.textContent).toBe(servingIds[1])
   expect(first.getByRole('link', { name: '운영 v1 승인 평가 보기' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: '이전 버전 더 보기' })).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
@@ -221,8 +227,35 @@ it('평가용 목록도 본문과 버전 정보를 번갈아 펼치고 현재 �
   expect(source.getByText(original.text).closest('[hidden]')).toBeTruthy()
   expect(source.getByText(original.id).closest('[hidden]')).toBeNull()
   expect(source.getByText('저장 위치').nextElementSibling?.textContent).toBe('Langfuse')
-  expect(source.getByText('본문 해시 (SHA-256)').nextElementSibling?.textContent).toBe(original.sha256)
+  expect(source.getByText('프롬프트 ID').nextElementSibling?.textContent).toBe(original.id)
+  expect(source.queryByText('운영 적용 정보')).toBeNull()
+  expect(source.queryByText(/본문 해시|SHA-256/)).toBeNull()
+  expect(source.queryByText(original.sha256, { exact: false })).toBeNull()
   expect(read).not.toHaveBeenCalled()
+})
+
+it('운영·평가용 내장 버전은 같은 순서로 저장 위치와 ID 유무를 표시한다', async () => {
+  vi.spyOn(api, 'getProductionPrompt').mockResolvedValue(saved(0))
+  const read = vi.spyOn(api, 'getDefaultEvaluationPrompt')
+  management([])
+  for (const name of ['현재 운영 프롬프트', '내장 · 기본 프롬프트']) {
+    const row = await screen.findByRole('article', { name })
+    fireEvent.click(within(row).getByRole('button', { name: '버전 정보' }))
+    const info = within(row).getByText('저장 위치').closest('dl')!
+    expect(info.closest('[hidden]')).toBeNull()
+    expect(Array.from(info.querySelectorAll('dt, dd'), (node) => node.textContent))
+      .toEqual(['저장 위치', '서비스 내장', '프롬프트 ID', '없음'])
+  }
+  expect(read).not.toHaveBeenCalled()
+})
+
+it('ID와 버전이 같아도 본문 해시가 다르면 현재 운영 원본으로 표시하지 않는다', async () => {
+  vi.spyOn(api, 'getProductionPrompt').mockResolvedValueOnce(applied(2)).mockResolvedValueOnce(saved(1))
+  management([{ ...original, text: newer.text, sha256: newer.sha256 }])
+  await screen.findByText('운영 v2 사용 중')
+  const source = await screen.findByRole('article', { name: `평가 v17 · ${original.name}` })
+  expect(source.textContent).not.toContain('현재 운영 원본')
+  expect(source.textContent).not.toContain(newer.sha256)
 })
 
 it('기본 본문을 미리 펼치지 않아도 한 번만 조회해서 새 평가용 초안으로 복사한다', async () => {
@@ -267,6 +300,9 @@ it('운영 변경 기능이 꺼져 있어도 평가용 프롬프트와 기존 DB
   management([{ ...newer, text: same + '수정 지침' }, legacy])
   await screen.findByText(/운영 프롬프트 관리가 꺼져 있습니다/)
   const item = (await screen.findByText('기존 DB 버전')).closest('li')!
+  fireEvent.click(within(item).getByRole('button', { name: '버전 정보' }))
+  expect(within(item).getByText('저장 위치').nextElementSibling?.textContent).toBe('기존 DB')
+  expect(within(item).getByText('프롬프트 ID').nextElementSibling?.textContent).toBe(legacy.id)
   fireEvent.click(screen.getByRole('button', { name: '버전 비교' }))
   const area = screen.getByRole('region', { name: '프롬프트 본문 비교' })
   expect(area.querySelector('pre ins')?.textContent).toBe('기존 지침')

@@ -33,10 +33,7 @@ function PromptPreview({ prompt, onExpired }: {
       {prompt ? '선택한 프롬프트 내용 보기' : '기본 프롬프트 내용 보기'}
     </summary>
     {open && !body && <DefaultPromptStatus {...base} />}
-    {body && <div className="mt-3 grid min-w-0 gap-3">
-      <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-muted p-4 font-sans leading-6 [overflow-wrap:anywhere]">{body.text}</pre>
-      <p className="break-all text-xs text-ink-muted">SHA-256: {body.sha256}</p>
-    </div>}
+    {body && <pre className="mt-3 max-h-72 min-w-0 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-muted p-4 font-sans leading-6 [overflow-wrap:anywhere]">{body.text}</pre>}
   </details>
 }
 

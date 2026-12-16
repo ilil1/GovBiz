@@ -268,6 +268,8 @@ describe('성능 대시보드', () => {
     mount()
     const history = within(await screen.findByRole('region', { name: '실측 이력' }))
     expect(history.getByText('판정 이어가기')).toBeTruthy()
+    expect(history.queryByRole('columnheader', { name: '프롬프트' })).toBeNull()
+    expect(history.getByRole('table').textContent).not.toContain('a'.repeat(7))
     expect(history.getByRole('link', { name: /평가 상세/ }).getAttribute('href')).toBe(`/ops/evaluations/${latest.run_id}`)
   })
 
