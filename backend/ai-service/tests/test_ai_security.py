@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -27,6 +29,11 @@ def test_answer_boundary_blocks_without_echoing_or_calling_model_early(stage, ca
         summary = client.get("/internal/v1/security/summary")
         assert summary.json()[stage] == before + 1
     assert response.status_code == 422
+    rows = json.loads(response.headers["x-govbiz-ai-security"])
+    assert [row["stage"] for row in rows] == ["input", "document", "output"][:len(rows)]
+    assert rows[-1] == {"stage": stage, "checks": 1, "personal" if stage == "output" else "instruction": 1}
+    assert all(row == {"stage": row["stage"], "checks": 1} for row in rows[:-1])
+    assert "x-govbiz-ai-security" not in summary.headers
     assert response.json() == {"detail": {"code": "AI_SECURITY_BLOCKED"}}
     assert len(agent.requests) == int(stage == "output")
     for text in (instruction, private):
@@ -82,3 +89,39 @@ def test_gov_agent_does_not_call_model_on_rejected_input():
         })
     assert response.status_code == 422
     supervisor.decide.assert_not_awaited()
+
+
+def test_success_counts_one_check_per_group_without_text_or_cross_request_carryover():
+    body = valid_answer_body()
+    agent = FixedAnswerAgent(SupportProgramEvidenceAnswerOutput(
+        answerStatus="ANSWERED", answer="서류 접수가 가능합니다.", citationChunkIds=[body["chunks"][0]["id"]],
+    ))
+    expected = [{"stage": stage, "checks": 1} for stage in ("input", "document", "output")]
+    with TestClient(create_app(settings=TEST_SETTINGS, support_program_evidence_answer_agent=agent)) as client:
+        for _ in range(2):
+            response = client.post("/internal/v1/support-program-evidence/answers", json=body)
+            assert response.status_code == 200
+            assert json.loads(response.headers["x-govbiz-ai-security"]) == expected
+
+
+@pytest.mark.anyio
+async def test_concurrent_requests_keep_their_own_counts():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.ai_security import SecurityMetricsMiddleware
+
+    async def app(scope, receive, send):
+        for _ in range(scope["times"]):
+            inspect_text([{"label": "지원 대상"}, {"label": "접수 기간"}], "tool")
+            await asyncio.sleep(0)
+        await send({"type": "http.response.start", "status": 200})
+
+    async def request(times):
+        send = AsyncMock()
+        await SecurityMetricsMiddleware(app)({"type": "http", "times": times}, AsyncMock(), send)
+        return json.loads(dict(send.await_args.args[0]["headers"])[b"x-govbiz-ai-security"])
+
+    assert await asyncio.gather(request(1), request(3)) == [
+        [{"stage": "tool", "checks": 1}], [{"stage": "tool", "checks": 3}],
+    ]

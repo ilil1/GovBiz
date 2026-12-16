@@ -1079,5 +1079,7 @@ Discovery configuration 응답은 두 값을 Core에 알려 Core read timeout(�
 ### AI 요청과 답변 보호
 
 [검사 규칙과 한계](../../docs/ai-input-privacy.md#ai-서비스의-요청응답-검사와-운영-통계)를 참고한다.
-`GET /internal/v1/security/summary`는 프로세스 시작 시각과 단계별·사유별 누적 차단 건수만 반환한다.
-운영 화면에는 Core 관리자 API를 통해 노출한다.
+AI는 검사가 수행된 HTTP 응답에 `X-GovBiz-AI-Security` 헤더를 추가한다. 요청별로 단계와 검사·차단 수만 담는다.
+검사 단위는 최상위 `inspect_text` 호출 한 번이며 목록의 원소마다 중복해서 세지 않는다.
+Core가 이 헤더를 수집하여 관리자 화면에 제공한다. `GET /internal/v1/security/summary`는 별도로
+현재 프로세스의 시작 시각과 단계별·사유별 누적 차단 건수를 반환한다.

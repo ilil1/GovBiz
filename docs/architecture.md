@@ -1695,5 +1695,8 @@ Capability의 `PUBLIC_READ_SUPPORTED`는 URL/provider가 공개 reader 시도 �
 
 AI 서비스의 요청 처리기는 모델 호출 전 사용자 입력과 공고 텍스트를 검사하고, 도우미는 도구 결과를 모델에 전달하기 전에 검사한다.
 생성된 주요 답변은 사용자에게 반환하기 전에 검사한다. [적용 범위](ai-input-privacy.md#ai-서비스의-요청응답-검사와-운영-통계)는 기능별로 다르다.
-관리자 화면 `/ops/security` → Core `GET /api/v1/admin/ai-security` → AI `GET /internal/v1/security/summary` 순으로
-현재 프로세스의 누적 차단 통계를 읽는다. 별도 모델 호출이나 DB 쓰기는 없다.
+AI는 검사한 요청의 응답 헤더에 단계별 검사 수와 사유별 차단 수를 담는다.
+Core는 422를 포함한 AI 응답을 받으면 서울 시간 기준 일별 검사 수와 차단 건별 이력을 Core MySQL에 함께 저장한다.
+원래 업무가 취소되어도 이력은 유지된다. 모델을 추가로 호출하지 않는다.
+관리자 화면 `/ops/security`는 Core `GET /api/v1/admin/ai-security/overview`에서 기간별 지표와 차단 이력을 조회한다.
+관리자의 정상 차단·오탐·판단 보류 결정은 버전별로 남긴다. 단일 AI 프로세스 통계는 별도의 진단용 API로 유지한다.

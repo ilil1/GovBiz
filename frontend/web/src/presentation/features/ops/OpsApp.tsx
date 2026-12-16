@@ -120,7 +120,7 @@ const opsPageGroups = [
     { path: '/ops/traces', label: 'AI 실행 추적', description: '개별 실행 단계와 오류 조사' },
     { path: '/ops/production-quality', label: '운영 표본 품질', description: '저장 표본의 근거·답변 검토' },
     { path: '/ops/prompts', label: '프롬프트 관리', description: '버전 등록·비교와 이전 버전 복원' },
-    { path: '/ops/security', label: 'AI 보안 모니터링', description: '단계별 차단 건수와 사유' },
+    { path: '/ops/security', label: 'AI 보안 모니터링', description: '검사·차단 추이와 오탐 검토' },
   ] },
   { id: 'testing', label: '테스트', pages: [
     { path: dashboardPath, label: '성능 대시보드', description: '평가 지표와 변화 추이' },

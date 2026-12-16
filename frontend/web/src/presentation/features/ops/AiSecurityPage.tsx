@@ -1,57 +1,185 @@
 import { useEffect, useState } from 'react'
-import { getSecuritySummary, type SecuritySummary } from '../../../data/api/aiSecurityApi'
+import { getSecurityOverview, SecurityApiError, type SecurityFilters, type SecurityOverview } from '../../../data/api/aiSecurityApi'
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
+import { AiSecurityEvents } from './AiSecurityEvents'
+import { featureNames, number, rate, reasonNames, seoulTime, stageNames } from './aiSecurityLabels'
+import './AiSecurityPage.css'
 
-const stages = [['input', '사용자 입력'], ['document', '공고·신청 자료'], ['tool', '도구 결과'], ['output', '최종 답변']] as const
-const reasons = [['instruction', '지시 변경·내부 지침 노출'], ['credential', '인증정보'], ['personal', '답변 내 개인정보']] as const
+type Query = { days: 7 | 30; end: string; page: number; filters: SecurityFilters }
 
 export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
-  const [revision, setRevision] = useState(0)
-  const [data, setData] = useState<SecuritySummary | null>(null)
-  const [failed, setFailed] = useState(false)
+  const [query, setQuery] = useState<Query>({ days: 7, end: '', page: 1, filters: {} })
+  const [result, setResult] = useState<{ query: Query; data?: SecurityOverview; error?: string }>()
+  const [saved, setSaved] = useState('')
+  const [saving, setSaving] = useState(false)
+  const loading = result?.query !== query
+  const data = result?.data
+  const today = seoulTime(new Date().toISOString()).slice(0, 10)
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    void getSecuritySummary(signal, onExpired).then(result => {
-      if (!signal.aborted) setData(result)
-    }).catch(() => {
-      if (!signal.aborted) setFailed(true)
+    void getSecurityOverview(query, signal, onExpired).then(data => {
+      if (!signal.aborted) setResult({ query, data })
+    }).catch(error => {
+      if (!signal.aborted) setResult({ query, error: error instanceof SecurityApiError && error.status === 404
+        ? '보안 통계 API를 찾을 수 없습니다. Core 서비스 버전을 확인해 주세요.'
+        : '보안 통계를 불러오지 못했습니다. 다시 시도해 주세요.' })
     })
     return () => controller.abort()
-  }, [revision, onExpired])
-  const total = data ? data.input + data.document + data.tool + data.output : 0
+  }, [query, onExpired])
+
+  function change(next: Partial<Query>, message = '') {
+    setSaved(message)
+    setQuery({ ...query, page: 1, ...next })
+  }
+
   return <>
-    <WorkspacePageHeader title="AI 보안 모니터링" />
-    <div className={styles.content}>
-      <div className="flex items-center justify-between gap-4">
-        <p className="m-0 text-sm text-ink-muted">현재 조회한 AI 서버 프로세스의 누적 차단 건수입니다. 재시작하면 초기화됩니다.</p>
-        <button className={styles.secondaryButton} disabled={!data && !failed} onClick={() => {
-          setData(null)
-          setFailed(false)
-          setRevision(value => value + 1)
-        }}>새로고침</button>
+    <WorkspacePageHeader title="AI 보안 모니터링" actions={
+      <button className={styles.secondaryButton} disabled={saving || loading}
+        onClick={() => change({ page: data?.page ?? 1 })}>새로고침</button>
+    } />
+    <div className={styles.content + ' ai-security'}>
+      <div className="sec-row">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="sec-switch" role="group" aria-label="조회 기간">
+            {([7, 30] as const).map(days => <button key={days} disabled={saving} aria-pressed={days === query.days}
+              onClick={() => change({ days })}>{days}일</button>)}
+          </div>
+          <label className="flex items-center gap-2 text-sm text-ink-muted">종료일
+            <input type="date" min="1001-01-01" max={today} value={query.end || today} disabled={saving}
+              onChange={e => { if (e.target.validity.valid) change({ end: e.target.value }) }} />
+          </label>
+          {query.end && <button className="sec-link" disabled={saving} onClick={() => change({ end: '' })}>오늘로</button>}
+        </div>
+        <p className="sec-note" role="status">{loading ? '보안 통계를 불러오는 중입니다.' : data?.lastReceivedAt
+          ? '마지막 수집 ' + seoulTime(data.lastReceivedAt) + ' KST' : '서울 시간 기준'}</p>
       </div>
-      {failed ? <p role="alert">보안 통계를 불러오지 못했습니다. 다시 시도해 주세요.</p>
-        : !data ? <p role="status">보안 통계를 불러오는 중입니다.</p> : <>
-          <section className={styles.card} aria-label="단계별 차단">
-            <h2 className="m-0 text-lg font-bold">전체 차단 {total.toLocaleString()}건</h2>
-            <p className="mt-1 text-sm text-ink-muted">{new Date(data.startedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} KST부터 집계</p>
-            <dl className="mb-0 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {stages.map(([key, label]) => <div key={key} className="rounded-xl border border-line bg-white p-4">
-                <dt className="text-sm text-ink-muted">{label}</dt>
-                <dd className="m-0 mt-2 text-2xl font-bold tabular-nums">{data[key].toLocaleString()}건</dd>
-              </div>)}
-            </dl>
-          </section>
-          <section className={styles.card} aria-label="차단 사유">
-            <h2 className="m-0 text-lg font-bold">차단 사유</h2>
-            <p className="text-sm text-ink-muted">각 검사에서 처음 감지한 사유만 집계합니다. 질문과 답변 원문은 이 통계에 저장하지 않습니다.</p>
-            <dl className="m-0">{reasons.map(([key, label]) => <div key={key} className="flex justify-between border-t border-line py-3">
-              <dt>{label}</dt><dd className="m-0 font-bold tabular-nums">{data[key].toLocaleString()}건</dd>
-            </div>)}</dl>
-          </section>
-        </>}
+      {saved && !data && <p className="sec-saved" role="status">{saved}</p>}
+      {!loading && result?.error && <p role="alert" className={styles.card}>{result.error}</p>}
+      {data && <div aria-busy={loading} className="flex flex-col gap-5" inert={loading}>
+        <SecurityStats data={data} today={today} />
+        <div className="sec-charts">
+          <SecurityTrend key={data.daily[0].date} daily={data.daily} />
+          <Reasons reasons={data.reasons} />
+        </div>
+        <div className="sec-breakdowns">
+          <Breakdown title="기능별 차단" counts={data.features} labels={featureNames} activeOnly />
+          <Breakdown title="단계별 차단" counts={data.stages} labels={stageNames} />
+        </div>
+        <AiSecurityEvents data={data} filters={query.filters} onExpired={onExpired} saved={saved}
+          onFilter={filters => change({ filters })} onPage={page => change({ page })}
+          saving={saving} setSaving={setSaving}
+          onReload={message => change({ page: data.page }, message)} />
+      </div>}
     </div>
   </>
+}
+
+type Day = SecurityOverview['daily'][number]
+
+function SecurityStats({ data, today }: { data: SecurityOverview; today: string }) {
+  const { daily, unreviewed, verdicts } = data
+  const checks = daily.reduce((n, day) => n + day.checks, 0)
+  const blocked = daily.reduce((n, day) => n + day.blocked, 0)
+  const last = daily[daily.length - 1]
+  const previous = daily[daily.length - 2]
+  const comparison = daily.slice(-7, -1).filter(day => day.checks > 0)
+  const mean = comparison.reduce((n, day) => n + day.blocked, 0) / Math.max(1, comparison.length)
+  const increased = comparison.length >= 3 && last.blocked >= 5 && last.blocked >= 2 * mean
+  const label = last.date === today ? '오늘' : last.date.slice(5).replace('-', '/')
+  function change(key: 'checks' | 'blocked') {
+    if (!last.checks) return label + ' 수집 내역 없음'
+    const diff = last[key] - previous[key]
+    return label + ' ' + number(last[key]) + '건 · ' + (!previous.checks ? '전일 자료 없음'
+      : diff === 0 ? '전일과 동일' : '전일 대비 ' + (diff > 0 ? '+' : '') + number(diff) + '건')
+  }
+  return <>
+    {!checks && <p className="sec-empty">선택한 기간에 수집된 검사 기록이 없습니다. 수집 상태와 조회 기간을 확인해 주세요.</p>}
+    {increased && <p className="sec-warning" role="alert"><strong>차단 증가</strong> {label} {number(last.blocked)}건으로
+      직전 6일 중 검사 기록이 있는 {comparison.length}일의 평균({mean.toFixed(1)}건)보다 많습니다.
+      하루 5건 이상이면서 평균의 2배 이상이면 표시합니다.</p>}
+    <dl className="sec-metrics" aria-label="보안 운영 지표">
+      {[
+        ['전체 검사', number(checks) + '건', change('checks')],
+        ['전체 차단', number(blocked) + '건', change('blocked')],
+        ['차단율', rate(blocked, checks), '차단 건수 ÷ 전체 검사 횟수'],
+        ['미검토', number(unreviewed) + '건', '판단 보류 ' + number(verdicts.DEFERRED) + '건 · 오탐 ' + number(verdicts.FALSE_POSITIVE) + '건'],
+      ].map(([title, value, note]) => <div key={title} className={styles.card}>
+        <dt>{title}</dt><dd>{value}</dd><dd className="sec-note">{note}</dd>
+      </div>)}
+    </dl>
+  </>
+}
+
+function shortDate(date: string) {
+  return date.slice(5).replace('-', '/')
+}
+
+function SecurityTrend({ daily }: { daily: Day[] }) {
+  const [metric, setMetric] = useState<'blocked' | 'checks'>('blocked')
+  const [hover, setHover] = useState<number>()
+  const selected = daily[hover ?? daily.length - 1]
+  const max = Math.max(2, ...daily.map(day => day[metric]))
+  const unit = 10 ** Math.floor(Math.log10(max / 2))
+  const ceiling = 2 * Math.ceil(max / 2 / unit) * unit
+  return <section className={styles.card + ' sec-trend'} aria-label="일별 추이">
+    <div className="sec-row">
+      <h2>일별 추이</h2>
+      <div className="sec-switch" role="group" aria-label="그래프 지표">
+        <button aria-pressed={metric === 'blocked'} onClick={() => setMetric('blocked')}>차단</button>
+        <button aria-pressed={metric === 'checks'} onClick={() => setMetric('checks')}>전체 검사</button>
+      </div>
+    </div>
+    <p className="sec-note">{selected.date}　{selected.checks
+      ? '검사 ' + number(selected.checks) + '건 · 차단 ' + number(selected.blocked) + '건 · ' + rate(selected.blocked, selected.checks)
+      : '검사 기록 없음'}</p>
+    <div className="sec-plot" onMouseLeave={() => setHover(undefined)}>
+      <div className="sec-scale" aria-hidden="true"><span>{number(ceiling)}</span><span>{number(ceiling / 2)}</span><span>0</span></div>
+      <div className="sec-bars" data-metric={metric}>
+        {daily.map((day, index) => <button key={day.date} aria-label={day.date + (day.checks
+          ? ' 검사 ' + day.checks + '건 차단 ' + day.blocked + '건' : ' 검사 기록 없음')}
+          onFocus={() => setHover(index)} onMouseEnter={() => setHover(index)}
+          onBlur={() => setHover(undefined)} onClick={() => setHover(index)} aria-pressed={day === selected}>
+          <span className="sec-bar" style={{ height: day[metric] / ceiling * 100 + '%' }} />
+          {!day.checks && <span className="sec-gap">–</span>}
+          <span className="sec-tick" data-label={daily.length === 7 || index % 7 === 0 && index < 28 || index === daily.length - 1}>
+            {shortDate(day.date)}
+          </span>
+        </button>)}
+      </div>
+    </div>
+    <p className="sec-note">한 요청에서 여러 단계를 검사할 수 있습니다. 그래프의 ‘–’는 검사 기록이 없는 날입니다.</p>
+  </section>
+}
+
+function Reasons({ reasons }: { reasons: SecurityOverview['reasons'] }) {
+  const total = Object.values(reasons).reduce((n, v) => n + v, 0)
+  return <section className={styles.card} aria-label="차단 사유">
+    <h2>차단 사유</h2>
+    <dl className="sec-reasons">{(Object.keys(reasonNames) as (keyof typeof reasonNames)[]).map(key =>
+      <div key={key}>
+        <div className="sec-row"><dt>{reasonNames[key]}</dt><dd>{number(reasons[key])}건</dd></div>
+        <div className="sec-track"><span style={{ width: total ? reasons[key] / total * 100 + '%' : 0 }} /></div>
+      </div>)}
+    </dl>
+    <p className="sec-note">검사마다 처음 감지한 차단 사유를 한 건으로 집계합니다.</p>
+  </section>
+}
+
+function Breakdown<K extends string>({ title, counts, labels, activeOnly }: {
+  title: string; counts: Record<K, { checks: number; blocked: number }>; labels: Record<K, string>; activeOnly?: boolean
+}) {
+  const keys = (Object.keys(labels) as K[]).filter(key => !activeOnly || counts[key].checks)
+    .sort((a, b) => activeOnly ? counts[b].blocked - counts[a].blocked || counts[b].checks - counts[a].checks : 0)
+  return <section className={styles.card} aria-label={title}>
+    <h2>{title}</h2>
+    {keys.length ? <table className="sec-table">
+      <thead><tr><th>{activeOnly ? '기능' : '단계'}</th><th>검사</th><th>차단</th><th>차단율</th></tr></thead>
+      <tbody>{keys.map(key => <tr key={key}>
+        <th scope="row">{labels[key]}</th><td>{number(counts[key].checks)}</td>
+        <td><strong>{number(counts[key].blocked)}</strong></td><td>{rate(counts[key].blocked, counts[key].checks)}</td>
+      </tr>)}</tbody>
+    </table> : <p className="sec-note">검사 기록이 있는 기능이 없습니다.</p>}
+  </section>
 }

@@ -1,0 +1,162 @@
+package ai.govbiz.core.aisecurity.repository
+
+import ai.govbiz.core._common.test.MySqlTestContainerConfig
+import ai.govbiz.core.account.domain.AccountRole
+import ai.govbiz.core.account.helper.AccountTestHelper
+import ai.govbiz.core.account.service.AccountSessionService
+import ai.govbiz.core.admin.web.AdminPrincipalArgumentResolver
+import ai.govbiz.core.aisecurity.controller.SecurityMonitoringController
+import ai.govbiz.core.aisecurity.controller.dto.SecurityMonitoringResponse
+import ai.govbiz.core.aisecurity.domain.BlockReason
+import ai.govbiz.core.aisecurity.domain.ReviewVerdict
+import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
+import ai.govbiz.core.aisecurity.domain.SecurityFeature
+import ai.govbiz.core.aisecurity.domain.SecurityStage
+import ai.govbiz.core.aisecurity.domain.StageChecks
+import ai.govbiz.core.aisecurity.service.SecurityMonitoringService
+import ai.govbiz.core.aisecurity.service.SecurityReviewConflict
+import java.time.LocalDate
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import org.mockito.Mockito
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.test.web.client.MockRestServiceServer
+import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
+import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.springframework.test.web.servlet.setup.MockMvcBuilders
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.client.HttpClientErrorException
+import org.springframework.web.client.RestClient
+import tools.jackson.databind.ObjectMapper
+
+@SpringBootTest(properties = [
+    "app.account.jwt-secret=test-jwt-secret-0123456789abcdef0123456789",
+    "app.ai-service.base-url=http://127.0.0.1:1",
+    "app.bizinfo.sync.enabled=false", "app.support-program-index.enabled=false",
+    "app.application-document.jobs.enabled=false", "app.ai-cost.sync-enabled=false",
+])
+@Import(MySqlTestContainerConfig::class)
+class AiSecurityRepositoryIntegrationTest {
+    @Autowired private lateinit var repository: AiSecurityRepository
+    @Autowired private lateinit var service: SecurityMonitoringService
+    @Autowired private lateinit var transactionManager: PlatformTransactionManager
+    @Autowired private lateinit var aiServiceRestClient: RestClient
+    @Autowired private lateinit var json: ObjectMapper
+
+    @Test
+    fun reviewApiPersistsTheAdministratorsDecisionAndRejectsStaleChanges() {
+        val sessions = Mockito.mock(AccountSessionService::class.java)
+        Mockito.doReturn(AccountTestHelper.account(id = 47, role = AccountRole.ADMIN))
+            .`when`(sessions).requireAccount(null)
+        val mvc = MockMvcBuilders.standaloneSetup(SecurityMonitoringController(service))
+            .setCustomArgumentResolvers(AdminPrincipalArgumentResolver { sessions }).build()
+        val day = LocalDate.of(2004, 1, 15)
+        repository.record(day.atTime(12, 0), SecurityFeature.SEARCH,
+            listOf(StageChecks(SecurityStage.DOCUMENT, 2, mapOf(BlockReason.INSTRUCTION to 1))), null)
+        val path = "/api/v1/admin/ai-security"
+        val overview = mvc.perform(get("$path/overview").param("end", day.toString()).param("review", "PENDING"))
+            .andExpect(status().isOk).andExpect(jsonPath("$.matching").value(1)).andReturn()
+        val eventId = json.readTree(overview.response.contentAsByteArray)["events"][0]["id"].asString()
+        val reviews = "$path/events/$eventId/reviews"
+        mvc.perform(post(reviews).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"expectedVersion":0,"verdict":"FALSE_POSITIVE"}""")).andExpect(status().isNoContent)
+        mvc.perform(post(reviews).contentType(MediaType.APPLICATION_JSON)
+            .content("""{"expectedVersion":0,"verdict":"CONFIRMED"}""")).andExpect(status().isConflict)
+        mvc.perform(get(reviews)).andExpect(status().isOk)
+            .andExpect(jsonPath("$[0].verdict").value("FALSE_POSITIVE"))
+            .andExpect(jsonPath("$[0].reviewerId").value("47"))
+            .andExpect(jsonPath("$[0].version").value(1))
+        mvc.perform(get("$path/overview").param("end", day.toString()).param("review", "PENDING"))
+            .andExpect(status().isOk).andExpect(jsonPath("$.matching").value(0))
+            .andExpect(jsonPath("$.verdicts.FALSE_POSITIVE").value(1)).andExpect(jsonPath("$.daily[6].blocked").value(1))
+        mvc.perform(get("$path/overview").param("days", "3")).andExpect(status().isBadRequest)
+    }
+
+    @Test
+    fun configuredClientRecordsTheResponseOnceAndSerializesTheDashboard() {
+        val builder = aiServiceRestClient.mutate()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        val path = "http://ai.test/internal/v1/gov-agent/decide"
+        server.expect(requestTo(path)).andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+            .header("X-GovBiz-AI-Security", """[{"stage":"input","checks":1,"instruction":1}]"""))
+        val before = service.overview(7, null, 1, null, null, null, null)
+        assertThrows(HttpClientErrorException::class.java) { builder.build().get().uri(path).retrieve().toBodilessEntity() }
+        server.verify()
+        val after = service.overview(7, null, 1, null, null, null, null)
+        assertEquals(before.matching + 1, after.matching)
+        val payload = json.readTree(json.writeValueAsString(SecurityMonitoringResponse.from(after)))
+        assertEquals(7, payload["daily"].size())
+        assertEquals(after.features.getValue(SecurityFeature.GOV_AGENT).checks, payload["features"]["GOV_AGENT"]["checks"].asLong())
+        assertEquals("INPUT", payload["events"][0]["stage"].asString())
+        assertEquals(true, payload["events"][0]["verdict"].isNull)
+        assertEquals(true, payload["events"][0]["traceId"].isNull)
+    }
+
+    @Test
+    fun sharedChecksAcrossResponsesAndDaysRemainAfterBusinessRollback() {
+        val date = LocalDate.of(2002, 2, 28)
+        val time = date.atStartOfDay()
+        val checks = listOf(
+            StageChecks(SecurityStage.INPUT, 1, emptyMap()),
+            StageChecks(SecurityStage.TOOL, 3, mapOf(BlockReason.CREDENTIAL to 2)),
+        )
+        val trace = "a".repeat(32)
+        TransactionTemplate(transactionManager).executeWithoutResult {
+            repository.record(time, SecurityFeature.ASSISTANT, checks, null)
+            it.setRollbackOnly()
+        }
+        repository.record(time.plusHours(3), SecurityFeature.ASSISTANT, checks, trace)
+        repository.record(time.minusSeconds(1), SecurityFeature.EVIDENCE, checks, null)
+        repository.record(time.plusDays(1), SecurityFeature.GOV_AGENT, checks, null)
+        val data = service.overview(7, date, 1, null, null, null, null)
+        assertEquals(7, data.daily.size)
+        assertEquals(8L, data.daily.getValue(date).checks)
+        assertEquals(4L, data.daily.getValue(date).blocked)
+        assertEquals(2L, data.daily.getValue(date.minusDays(1)).blocked)
+        assertEquals(0L, data.daily.getValue(date.minusDays(2)).checks)
+        assertEquals(6L, data.unreviewed)
+        assertEquals(6L, data.reasons[BlockReason.CREDENTIAL])
+        assertEquals(trace, data.events.first().traceId)
+        assertNull(data.events.last().traceId)
+        assertEquals(time.plusHours(3), data.lastReceivedAt)
+        assertEquals(9L, data.stages.getValue(SecurityStage.TOOL).checks)
+        assertEquals(0L, data.features.getValue(SecurityFeature.GOV_AGENT).checks)
+    }
+
+    @Test
+    fun reviewVersionsAreAppendOnlyAndFilteringDoesNotChangeBlockCounts() {
+        val day = LocalDate.of(2003, 4, 5)
+        repository.record(day.atTime(14, 10), SecurityFeature.GOV_AGENT,
+            listOf(StageChecks(SecurityStage.INPUT, 14, mapOf(BlockReason.INSTRUCTION to 11))), null)
+        val data = service.overview(30, day, 1, null, null, null, "PENDING")
+        assertEquals(11L, data.matching)
+        assertEquals(10, data.events.size)
+        val id = data.events.first().id
+        repeat(2) { service.review(id, 0, ReviewVerdict.CONFIRMED, 18) }
+        assertThrows(SecurityReviewConflict::class.java) {
+            service.review(id, 0, ReviewVerdict.FALSE_POSITIVE, 19)
+        }
+        service.review(id, 1, ReviewVerdict.FALSE_POSITIVE, 19)
+        val revised = service.overview(7, day, 1, SecurityFeature.GOV_AGENT, SecurityStage.INPUT,
+            BlockReason.INSTRUCTION, "FALSE_POSITIVE")
+        assertEquals(11L, revised.daily.getValue(day).blocked)
+        assertEquals(10L, revised.unreviewed)
+        assertEquals(1L, revised.matching)
+        assertEquals(2, revised.events.single().version)
+        assertEquals(listOf(19L, 18L), service.history(id).map { it.reviewerId })
+        val filter = SecurityEventFilter(day.atStartOfDay(), day.plusDays(1).atStartOfDay(), unreviewed = true)
+        assertEquals(10L, repository.count(filter))
+        assertEquals(1, service.overview(7, day, 2, null, null, null, null).events.size)
+    }
+}

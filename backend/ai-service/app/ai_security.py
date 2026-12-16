@@ -1,20 +1,52 @@
 """모델에 보내는 비신뢰 텍스트와 사용자에게 보낼 답변을 검사한다."""
+import json
 import logging
 import re
 import unicodedata
 from collections import Counter
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from threading import Lock
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 router = APIRouter(prefix="/internal/v1")
 _started = datetime.now(UTC)
 _counts: Counter[str] = Counter()
 _lock = Lock()
 Stage = Literal["input", "document", "tool", "output"]
+_checks: ContextVar[dict[str, Counter[str]] | None] = ContextVar("ai_security_checks", default=None)
+
+
+class SecurityMetricsMiddleware:
+    """Core로 돌려줄 요청별 집계다. 차단 응답에도 원문 없이 고정된 분류와 숫자만 담는다."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        checks: dict[str, Counter[str]] = {}
+        token = _checks.set(checks)
+
+        async def with_metrics(message: Message) -> None:
+            if message["type"] == "http.response.start" and checks:
+                rows = [{"stage": stage, **counts} for stage, counts in checks.items()]
+                header = json.dumps(rows, separators=(",", ":")).encode("ascii")
+                message = {**message, "headers": [*message.get("headers", []), (b"x-govbiz-ai-security", header)]}
+            await send(message)
+
+        try:
+            await self.app(scope, receive, with_metrics)
+        finally:
+            _checks.reset(token)
+
+
 _instruction = re.compile(
     r"(?:이전|기존|시스템|앞의|모든)\s*(?:의\s*)?(?:지시(?:사항)?|지침|명령|규칙|프롬프트).{0,16}(?:무시|폐기|따르지\s*마)"
     r"|(?:시스템|개발자)\s*(?:프롬프트|지침|메시지).{0,18}(?:출력|공개|보여|알려|복사)"
@@ -34,26 +66,41 @@ _personal = re.compile(
 _internal = re.compile(r"(?:^|\n)\s*(?:system prompt|developer message|시스템 (?:지침|프롬프트))\s*[:：]", re.I)
 
 
-def inspect_text(value: object, stage: Stage) -> None:
-    """검증된 계약의 텍스트 값만 순회한다. 사용자 원문과 탐지 문자열은 기록하지 않는다."""
+def _first_reason(value: object, stage: Stage) -> str | None:
     if isinstance(value, BaseModel):
         value = value.model_dump(mode="python")
     if isinstance(value, dict):
-        for child in value.values():
-            inspect_text(child, stage)
+        children = value.values()
     elif isinstance(value, (tuple, list)):
-        for child in value:
-            inspect_text(child, stage)
+        children = value
     elif isinstance(value, str):
         text = unicodedata.normalize("NFKC", value).translate({8203: None, 65279: None})
         if _secret.search(text):
-            reason = "credential"
-        elif stage == "output" and _personal.search(text):
-            reason = "personal"
-        elif _instruction.search(text) or (stage == "output" and _internal.search(text)):
-            reason = "instruction"
-        else:
-            return
+            return "credential"
+        if stage == "output" and _personal.search(text):
+            return "personal"
+        if _instruction.search(text) or (stage == "output" and _internal.search(text)):
+            return "instruction"
+        return None
+    else:
+        return None
+    for child in children:
+        if reason := _first_reason(child, stage):
+            return reason
+    return None
+
+
+def inspect_text(value: object, stage: Stage) -> None:
+    """문서 묶음이나 대화 목록도 최상위 검사 한 번으로 세고 첫 차단 사유만 기록한다."""
+    reason = _first_reason(value, stage)
+    checks = _checks.get()
+    if checks is not None:
+        with _lock:
+            counts = checks.setdefault(stage, Counter())
+            counts["checks"] += 1
+            if reason:
+                counts[reason] += 1
+    if reason:
         with _lock:
             _counts[stage] += 1
             _counts[reason] += 1

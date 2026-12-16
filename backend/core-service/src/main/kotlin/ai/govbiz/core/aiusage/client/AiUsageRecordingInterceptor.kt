@@ -1,5 +1,6 @@
 package ai.govbiz.core.aiusage.client
 
+import ai.govbiz.core._common.helper.AiTraceIdHelper
 import ai.govbiz.core.aiusage.client.dto.AiServiceUsagePayload
 import ai.govbiz.core.aiusage.domain.AiModelUsage
 import ai.govbiz.core.aiusage.helper.AiUsageContextHelper
@@ -32,12 +33,7 @@ class AiUsageRecordingInterceptor(
                 AiModelUsage(it.model, it.serviceTier, it.calls, it.inputTokens, it.cachedInputTokens, it.outputTokens,
                     it.cacheWriteInputTokens, it.cacheWrite12hInputTokens)
             }
-            val parent = request.headers.getFirst("traceparent")
-            val traceId = if (parent == null && operation in AI_ROOT_OPERATIONS) {
-                response.headers.getFirst(TRACE_HEADER)?.takeIf { TRACE_ID.matches(it) && it.any { digit -> digit != '0' } }
-            } else {
-                traceIdOf(parent)
-            }
+            val traceId = AiTraceIdHelper.resolve(request, response)
             service.record(operation, usages, AiUsageContextHelper.current(), traceId)
         } catch (error: Exception) {
             log.warn("ai_usage_not_recorded operation={} error={}", operation, error.javaClass.simpleName)
@@ -47,18 +43,7 @@ class AiUsageRecordingInterceptor(
 
     companion object {
         const val USAGE_HEADER = "X-GovBiz-OpenAI-Usage"
-        const val TRACE_HEADER = "X-GovBiz-Usage-Trace-Id"
-        private val AI_ROOT_OPERATIONS = setOf("gov-agent/decide", "support-program-conversation/interpret")
-        private val TRACE_ID = Regex("[0-9a-f]{32}")
         private const val INTERNAL_PREFIX = "/internal/v1/"
-        private val TRACE_PARENT = Regex("^00-([0-9a-f]{32})-([0-9a-f]{16})-01$")
-
-        /** AI 서비스에 실제로 전파한 유효한 sampled trace만 연결합니다. */
-        fun traceIdOf(header: String?): String? {
-            val match = TRACE_PARENT.matchEntire(header ?: return null) ?: return null
-            val (traceId, spanId) = match.destructured
-            return traceId.takeIf { it.any { digit -> digit != '0' } && spanId.any { digit -> digit != '0' } }
-        }
 
         /** `/internal/v1/support-program-rankings/rank` → `support-program-rankings/rank` */
         fun operationOf(path: String): String = path.removePrefix(INTERNAL_PREFIX).take(80).ifBlank { "unknown" }

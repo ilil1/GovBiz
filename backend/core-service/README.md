@@ -1604,7 +1604,13 @@ Manifest 순서의 PROVIDED Fact 중 공식 선택지와 일치하는 값만 포
 
 ### 관리자 AI 보안 통계
 
-관리자 세션으로 `GET /api/v1/admin/ai-security`를 호출하면 AI 서비스의 현재 프로세스 시작 시각과
-입력·문서·도구 결과·출력 차단 건수, 지시 변경·인증정보·개인정보 사유별 건수를 반환한다.
-두 집계의 합계가 다르거나 누락된 값이 있으면 조회 오류로 처리한다.
+AI 응답의 `X-GovBiz-AI-Security`를 읽어 V68에서 추가한 `ai_security_metric`과 `ai_security_event`에
+검사 수와 차단 이력을 한 트랜잭션으로 저장한다. 업무 트랜잭션과 독립적으로 처리하며 저장 실패 시 기존 응답은 유지한다.
+
+- 관리자는 `GET /api/v1/admin/ai-security/overview?days=7&page=1`로 서울 기준 7일 또는 30일 통계를 조회한다.
+  `end`는 마지막 날짜(기본 오늘)다. `feature`, `stage`, `reason`, `review` 필터는 10건씩 반환하는 이력에만 적용된다.
+- `GET /api/v1/admin/ai-security/events/{id}/reviews`는 최신 검토부터 반환한다. 같은 경로에 POST로
+  `expectedVersion`과 `verdict`(`CONFIRMED`, `FALSE_POSITIVE`, `DEFERRED`)를 제출하면 버전을 확인하고
+  `ai_security_review`에 관리자와 판정 시각을 기록한다. 변경 충돌은 409다. 같은 관리자의 동일한 재전송은 중복 저장하지 않는다.
+- `GET /api/v1/admin/ai-security`는 기존 단일 AI 프로세스 진단용 통계다.
 [검사 범위와 보관 방식](../../docs/ai-input-privacy.md#ai-서비스의-요청응답-검사와-운영-통계)을 참고한다.

@@ -167,7 +167,7 @@ class AiServiceClientConfigIntegrationTest {
             URI.create("http://127.0.0.1:${server.address.port}"), CONNECT_TIMEOUT,
             Duration.ofSeconds(35), rankingReadTimeout = Duration.ofMillis(150),
         )
-        val client = HttpAiSupportProgramRankingClient(AiServiceClientConfig().aiRankingRestClient(RestClient.builder(), properties))
+        val client = HttpAiSupportProgramRankingClient(AiServiceClientConfig(null, null).aiRankingRestClient(RestClient.builder(), properties))
 
         val exception = assertThrows(AiServiceCallException::class.java) {
             client.rankSupportPrograms(AiSupportProgramRankingRequest("AI", "govbiz-support-program-ranking-v5", 1, emptyList()))
@@ -196,7 +196,7 @@ class AiServiceClientConfigIntegrationTest {
             Duration.ofSeconds(35), combinationReviewReadTimeout = Duration.ofMillis(150),
         )
         val client = AiCombinationReviewClient(
-            AiServiceClientConfig().aiCombinationReviewRestClient(RestClient.builder(), properties),
+            AiServiceClientConfig(null, null).aiCombinationReviewRestClient(RestClient.builder(), properties),
             mock(tools.jackson.databind.ObjectMapper::class.java),
         )
 
@@ -225,7 +225,7 @@ class AiServiceClientConfigIntegrationTest {
             Duration.ofSeconds(35), semanticSearchReadTimeout = Duration.ofMillis(150),
             rankingReadTimeout = Duration.ofSeconds(55),
         )
-        val client = AiServiceHealthClient(AiServiceClientConfig().aiSemanticSearchRestClient(RestClient.builder(), properties))
+        val client = AiServiceHealthClient(AiServiceClientConfig(null, null).aiSemanticSearchRestClient(RestClient.builder(), properties))
 
         val exception = assertThrows(AiServiceCallException::class.java) { client.getHealth() }
 
@@ -240,7 +240,7 @@ class AiServiceClientConfigIntegrationTest {
             CONNECT_TIMEOUT,
             readTimeout,
         )
-        val restClient = AiServiceClientConfig().aiServiceRestClient(
+        val restClient = AiServiceClientConfig(null, null).aiServiceRestClient(
             RestClient.builder(),
             properties,
         )

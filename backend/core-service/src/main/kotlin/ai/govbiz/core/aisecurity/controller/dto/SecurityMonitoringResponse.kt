@@ -1,0 +1,60 @@
+package ai.govbiz.core.aisecurity.controller.dto
+
+import ai.govbiz.core.aisecurity.domain.BlockReason
+import ai.govbiz.core.aisecurity.domain.ReviewVerdict
+import ai.govbiz.core.aisecurity.domain.SecurityFeature
+import ai.govbiz.core.aisecurity.domain.SecurityReview
+import ai.govbiz.core.aisecurity.domain.SecurityStage
+import ai.govbiz.core.aisecurity.service.dto.SecurityMonitoringResult
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+
+data class SecurityReviewRequest(val expectedVersion: Int?, val verdict: ReviewVerdict?)
+
+private fun LocalDateTime.seoul() = atZone(ZoneId.of("Asia/Seoul")).toOffsetDateTime()
+
+data class SecurityReviewResponse(
+    val version: Int, val verdict: ReviewVerdict, val reviewerId: String, val reviewedAt: OffsetDateTime,
+) {
+    companion object {
+        fun from(row: SecurityReview) = SecurityReviewResponse(row.version, row.verdict, row.reviewerId.toString(), row.reviewedAt.seoul())
+    }
+}
+
+data class SecurityEventResponse(
+    val id: String, val occurredAt: OffsetDateTime, val feature: SecurityFeature,
+    val stage: SecurityStage, val reason: BlockReason, val traceId: String?, val version: Int, val verdict: ReviewVerdict?,
+)
+
+data class SecurityDayResponse(val date: LocalDate, val checks: Long, val blocked: Long)
+data class SecurityCountResponse(val checks: Long, val blocked: Long)
+
+data class SecurityMonitoringResponse(
+    val daily: List<SecurityDayResponse>,
+    val stages: Map<SecurityStage, SecurityCountResponse>,
+    val features: Map<SecurityFeature, SecurityCountResponse>,
+    val reasons: Map<BlockReason, Long>,
+    val verdicts: Map<ReviewVerdict, Long>,
+    val unreviewed: Long,
+    val lastReceivedAt: OffsetDateTime?,
+    val events: List<SecurityEventResponse>,
+    val matching: Long,
+    val page: Int,
+    val pageSize: Int,
+) {
+    companion object {
+        fun from(result: SecurityMonitoringResult) = SecurityMonitoringResponse(
+            result.daily.map { (date, totals) -> SecurityDayResponse(date, totals.checks, totals.blocked) },
+            result.stages.mapValues { SecurityCountResponse(it.value.checks, it.value.blocked) },
+            result.features.mapValues { SecurityCountResponse(it.value.checks, it.value.blocked) },
+            result.reasons, result.verdicts, result.unreviewed, result.lastReceivedAt?.seoul(),
+            result.events.map {
+                SecurityEventResponse(it.id.toString(), it.occurredAt.seoul(), it.feature, it.stage, it.reason,
+                    it.traceId, it.version, it.verdict)
+            },
+            result.matching, result.page, result.pageSize,
+        )
+    }
+}

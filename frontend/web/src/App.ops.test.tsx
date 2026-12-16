@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import App from './App'
 import { appContainer } from './app/appContainer'
 import { sessionRestored } from './presentation/shared/auth/state/authSlice'
+import { securityFixture } from './presentation/features/ops/aiSecurity.fixture'
 import { createAppStore } from './app/store'
 import { readPendingEvaluation, storePendingEvaluation } from './data/ops/pendingEvaluation'
 import { getEvaluation, type EvaluationReview } from './data/ops/opsApi'
@@ -981,19 +982,16 @@ describe('React LLMOps 운영 화면', () => {
   it('AI 보안 모니터링은 차단 건수와 사유를 표시하고 조회 실패를 0건으로 표시하지 않는다', async () => {
     const original = fetchMock.getMockImplementation()!
     let failed = false
-    fetchMock.mockImplementation((path, options) => path.endsWith('/api/v1/admin/ai-security')
-      ? Promise.resolve(failed ? new Response(null, { status: 503 }) : json({
-        startedAt: '2026-01-02T00:00:00.699765+00:00', input: 1, document: 2, tool: 0, output: 1,
-        instruction: 3, credential: 0, personal: 1,
-      }))
+    fetchMock.mockImplementation((path, options) => path.includes('/api/v1/admin/ai-security/overview?')
+      ? Promise.resolve(failed ? new Response(null, { status: 503 }) : json(securityFixture()))
       : original(path, options))
     open('/ops/security')
-    expect(await screen.findByText('전체 차단 4건')).toBeTruthy()
+    expect((await screen.findByText('전체 차단')).nextElementSibling?.textContent).toBe('4건')
     expect(within(screen.getByRole('region', { name: '차단 사유' })).getByText('3건')).toBeTruthy()
     failed = true
     fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
     expect(await screen.findByText(/보안 통계를 불러오지 못했습니다/)).toBeTruthy()
-    expect(screen.queryByText('전체 차단 0건')).toBeNull()
+    expect(screen.queryByText('전체 차단')).toBeNull()
   })
 
   it('전체 모니터링과 개별 실행 조사를 오가며 각 화면의 데이터만 조회한다', async () => {

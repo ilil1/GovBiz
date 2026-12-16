@@ -1,5 +1,6 @@
 package ai.govbiz.core.aiusage.client
 
+import ai.govbiz.core._common.helper.AiTraceIdHelper
 import ai.govbiz.core.aiusage.domain.AiModelUsage
 import ai.govbiz.core.aiusage.domain.AiUsageAttribution
 import ai.govbiz.core.aiusage.domain.AiUsageFeature
@@ -43,10 +44,10 @@ class AiUsageRecordingInterceptorTest {
             .header("traceparent", "00-$trace-1234567890abcdef-01")
             .retrieve().body(String::class.java)
         Mockito.verify(service).record(Mockito.eq("assistant/agent") ?: "", anyList(), Mockito.isNull(), Mockito.eq(trace))
-        assertNull(AiUsageRecordingInterceptor.traceIdOf("00-$trace-1234567890abcdef-00"))
-        assertNull(AiUsageRecordingInterceptor.traceIdOf("00-${"0".repeat(32)}-1234567890abcdef-01"))
-        assertNull(AiUsageRecordingInterceptor.traceIdOf("00-$trace-${"0".repeat(16)}-01"))
-        assertNull(AiUsageRecordingInterceptor.traceIdOf("bad-value"))
+        assertNull(AiTraceIdHelper.traceIdOf("00-$trace-1234567890abcdef-00"))
+        assertNull(AiTraceIdHelper.traceIdOf("00-${"0".repeat(32)}-1234567890abcdef-01"))
+        assertNull(AiTraceIdHelper.traceIdOf("00-$trace-${"0".repeat(16)}-01"))
+        assertNull(AiTraceIdHelper.traceIdOf("bad-value"))
     }
 
     @Test
@@ -63,7 +64,7 @@ class AiUsageRecordingInterceptorTest {
             server.expect(requestTo("http://ai.test/internal/v1/$operation"))
                 .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON)
                     .header(AiUsageRecordingInterceptor.USAGE_HEADER, usage)
-                    .header(AiUsageRecordingInterceptor.TRACE_HEADER, id))
+                    .header(AiTraceIdHelper.TRACE_HEADER, id))
         }
         cases.forEach { (operation, _, expected) ->
             client.post().uri("/internal/v1/$operation").retrieve().body(String::class.java)

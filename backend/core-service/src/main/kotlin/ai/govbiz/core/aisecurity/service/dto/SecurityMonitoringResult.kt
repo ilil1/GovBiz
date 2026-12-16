@@ -1,0 +1,25 @@
+package ai.govbiz.core.aisecurity.service.dto
+
+import ai.govbiz.core.aisecurity.domain.BlockReason
+import ai.govbiz.core.aisecurity.domain.ReviewVerdict
+import ai.govbiz.core.aisecurity.domain.SecurityEvent
+import ai.govbiz.core.aisecurity.domain.SecurityFeature
+import ai.govbiz.core.aisecurity.domain.SecurityStage
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+data class SecurityTotals(val checks: Long, val blocked: Long)
+
+data class SecurityMonitoringResult(
+    val daily: Map<LocalDate, SecurityTotals>,
+    val stages: Map<SecurityStage, SecurityTotals>,
+    val features: Map<SecurityFeature, SecurityTotals>,
+    val reasons: Map<BlockReason, Long>,
+    val verdicts: Map<ReviewVerdict, Long>,
+    val unreviewed: Long,
+    val lastReceivedAt: LocalDateTime?,
+    val events: List<SecurityEvent>,
+    val matching: Long,
+    val page: Int,
+    val pageSize: Int,
+)
