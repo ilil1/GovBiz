@@ -306,8 +306,8 @@ llm-evaluation-pipelines/.venv/bin/python -m support_program_evidence.evaluators
   수동 답변의 `model`은 `not-recorded`, 호출 수는 0이며 프롬프트·실행기 해시, 지연·토큰은 미기록입니다.
   실제 모델 사용량·trace를 수동 답변에 넣어 실측으로 표시하지 않습니다.
 - 접수 시 자료 전체와 해시를 `execution_spec.dataset.managed_snapshot`에 고정합니다.
-  실행기는 DB 없이 스냅샷을 재구성·대조하고 `inputs/managed/<자료 ID>/fixture.json`, `capture.json`을
-  만든 뒤 기존 Pandera·Evidently 평가 경로를 사용합니다. 임의 파일 경로나 실행 코드는 받지 않습니다.
+  실행기는 명세에 고정한 자료와 답변을 메모리에서 준비해 Pandera로 검증하고 지표를 계산합니다.
+  임의 파일 경로나 실행 코드는 받지 않습니다.
   JSON 객체 키 순서가 DB에서 바뀌어도 파일 해시는 같도록 정렬된 직렬화를 사용하며,
   요청 해시는 기존 Pydantic 요청 계약과 대조합니다.
 - 관리자 입력 자료에서 금지할 주장 예시는 선택 사항이다. 입력하지 않았다는 것은 해당 예시를
@@ -328,7 +328,8 @@ llm-evaluation-pipelines/.venv/bin/python -m support_program_evidence.evaluators
 ## Ops에서 저장 캡처 비교
 
 [React 운영 화면](../../infrastructure/llmops/README.md#django-운영-화면)에서 자료·기준·후보를 선택하면
-`Django → Prefect → 원본 검증 → pandas/Pandera → 지표 재계산 → Evidently/Langfuse`로 진행합니다.
+Ops가 Prefect에 실행을 요청합니다. 실행기는 원본을 검증한 뒤 같은 문항에 대한 기준·후보의 점수를 다시 계산합니다.
+문항별 점수는 Langfuse에 등록하고 비교 결과는 Ops에 JSON으로 전송합니다.
 신규 평가 자료는 Ops가 관리하는 게시 버전에서 읽습니다. `capture_catalog.json`에는
 과거 이력을 조회하거나 오프라인으로 다시 확인할 때 사용하는 자료의 식별자와 해시가 남아 있습니다.
 
@@ -395,8 +396,8 @@ Ops 정산은 생성 응답의 usage를 따릅니다. 누적 입력 한도는 CL
 
 새 Ops 접수는 품질 정책 내용·코드 해시도 명세에 포함하며 실행 직전 동일 여부를 검사합니다.
 완료 응답의 정책 판정은 Django에서 수행합니다. 평가 기준 자료 검토와 후보 답변 검토를 분리하고
-현재 근거의 명시적 재판정 이력을 저장합니다. 새 모델 호출이나 기존 Langfuse 점수·Evidently 보고서의
-수정은 없으며 계약은 [Ops 품질 판정](../../backend/ops-service/README.md#평가-기준-검토와-품질-판정)을 따릅니다.
+현재 근거의 명시적 재판정 이력을 저장합니다. 이때 새 모델을 호출하지 않으며 기존 Langfuse 점수와 비교 결과도 유지합니다.
+자세한 조건은 [Ops 품질 판정](../../backend/ops-service/README.md#평가-기준-검토와-품질-판정)을 따릅니다.
 
 2026-09-27 승인된 `gpt-6-luna` 실제 API 테스트는 E01 가상 질문 한 건·1회로 수행했습니다.
 토큰·Langfuse trace/점수·보고서 확인 결과와 한계는 [실제 호출 기록](../../infrastructure/llmops/README.md#gpt-6-luna-실제-api-1회-검증)에 보존합니다.

@@ -112,7 +112,7 @@ flowchart LR
 | 평가 운영 API | Django, Django REST Framework |
 | 데이터 저장·검색 | MySQL 8.4, Elasticsearch(Nori/BM25), Qdrant |
 | 캐시·비동기 처리 | Redis, RabbitMQ |
-| LLMOps | Langfuse, Prefect, Pandera, Evidently, pandas |
+| LLMOps | Prefect, Langfuse, DeepEval, pandas, Pandera |
 | 로컬 실행·컨테이너 | Docker Compose, Kubernetes(kind), Helm |
 | AWS 인프라 | Amazon EKS, Amazon EC2(워커 노드), Amazon EBS(gp3), Amazon VPC |
 | API 진입·프록시 | Amazon CloudFront, Application Load Balancer(ALB), Nginx |
@@ -191,7 +191,8 @@ flowchart LR
 ```mermaid
 flowchart LR
     Admin["React Web<br/>LLMOps 관리자 화면"] --> Ops["ops-service<br/>예산 · 실행 관리 · 검토"]
-    Ops -->|평가 접수| Evaluation["Prefect + 평가 실행기<br/>평가 · 지표 계산<br/>Evidently 비교 보고서 생성"]
+    Ops -->|평가 요청| Evaluation["Prefect + 평가 실행기<br/>문항별 채점 · 기준과 후보 비교"]
+    Evaluation -->|문항별 결과 · 비교 JSON · 실행 기록| Ops
     Evaluation -->|trace · 점수 등록| Langfuse["Langfuse<br/>모델 호출 추적 · 평가 점수"]
     Ops -->|관리자 세션 확인| Core["core-service<br/>계정 · 권한"]
     Ops -.-> OpsDB[("Ops MySQL<br/>실행 · 검토 · 예산")]
@@ -225,15 +226,15 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 
 <img src="docs/assets/readme/architecture-compose-caption.svg" alt="5.2.1 Docker Compose 로컬 전체 구성도 — 호스트의 React/Vite 웹에 업무 Compose와 별도 LLMOps Compose를 연결한 전체 평가 실행 경로입니다." width="820">
 
-![GovBiz Docker Compose 로컬 전체 구성도](docs/assets/architecture/govbiz-compose-architecture.png?v=127a77d72a67)
+![GovBiz Docker Compose 로컬 전체 구성도](docs/assets/architecture/govbiz-compose-architecture.png?v=d7aa2f61d984)
 
-[이미지 크게 보기](docs/assets/architecture/govbiz-compose-architecture.png?v=127a77d72a67) · [SVG 원본](docs/assets/architecture/govbiz-compose-architecture.svg?v=8b508bff3504)
+[이미지 크게 보기](docs/assets/architecture/govbiz-compose-architecture.png?v=d7aa2f61d984) · [SVG 원본](docs/assets/architecture/govbiz-compose-architecture.svg?v=ec2285a9265c)
 
 | 구분 | Docker Compose 구성 |
 |---|---|
 | **웹·모바일 접근** | 호스트 Vite(`5173`)가 Core(`8080`)·LLMOps Ops(`18001`)의 공개 포트로 프록시합니다. React Native·Expo 앱은 기기에서 접근 가능한 Core API와 Bearer 인증을 사용합니다. |
 | **서비스·데이터** | 업무·LLMOps를 별도 Compose 프로젝트로 실행합니다. 프로젝트 안에서는 서비스 이름으로 통신하고, DB·검색·큐·평가 결과는 named volume에 보존합니다. |
-| **평가·관측** | Prefect가 실행 상태 변경을 Ops에 알리면 Ops가 저장 결과를 검증합니다. `ops-sync`는 누락된 갱신을 복구합니다. 기본 결과 조회는 공유 볼륨을 사용하며 `ops-artifacts` HTTP 방식은 선택 overlay입니다. Prefect(`14200`)·Langfuse(`13000`)는 로컬 공개 포트로 접근합니다. |
+| **평가·관측** | 실행기는 문항별 점수를 Langfuse에 등록하고 최종 결과를 Ops에 전송합니다. Ops는 결과를 검증해 MySQL에 일괄 저장합니다. Prefect가 상태 변경을 알리면 Ops가 평가 이력을 갱신하고, 누락된 상태 변경은 `ops-sync`가 확인합니다. 로컬에서 Prefect(`14200`)와 Langfuse(`13000`)에 접속할 수 있습니다. |
 | **개발 반영** | 필요한 이미지를 빌드하고 Compose로 컨테이너를 갱신합니다. 웹은 Vite HMR, 앱은 Expo Fast Refresh를 사용합니다. 프로젝트 사이의 Core 인증·Langfuse 추적은 호스트 연결 주소를 설정합니다. |
 | **기본 통합 실행과의 구분** | 루트 `compose.yaml`은 웹·업무·Ops(`8001`)의 기본 통합 경로입니다. 그림의 LLMOps 전용 Ops(`18001`)는 별도 DB·결과 볼륨을 사용하므로 같은 실행 이력으로 취급하지 않습니다. |
 
@@ -243,9 +244,9 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 
 <img src="docs/assets/readme/architecture-kubernetes-caption.svg" alt="5.2.2 Kubernetes 로컬 전체 구성도 — 개발 PC의 kind 클러스터에 업무 서비스와 LLMOps를 함께 실행합니다. 업무·평가·관측은 Namespace로 구분하고, GitOps 전환 시 argocd에서 배포를 관리합니다. 서비스는 ClusterIP·내부 DNS로 통신하며 데이터는 PVC에 보존합니다." width="820">
 
-![GovBiz 로컬 전체 구성도 — kind 기반 업무·평가·관측과 Argo CD](docs/assets/architecture/govbiz-local-architecture.png?v=c4108a043e43)
+![GovBiz 로컬 전체 구성도 — kind 기반 업무·평가·관측과 Argo CD](docs/assets/architecture/govbiz-local-architecture.png?v=48c4cfa3aa5b)
 
-[이미지 크게 보기](docs/assets/architecture/govbiz-local-architecture.png?v=c4108a043e43) · [SVG 원본](docs/assets/architecture/govbiz-local-architecture.svg?v=06115cccb76a)
+[이미지 크게 보기](docs/assets/architecture/govbiz-local-architecture.png?v=48c4cfa3aa5b) · [SVG 원본](docs/assets/architecture/govbiz-local-architecture.svg?v=dec1aa12eb01)
 
 | 구분 | 로컬 구성 |
 |---|---|
@@ -263,9 +264,9 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 
 **GovBiz 사용자·Ops 화면은 Vercel**, 새로 설치한 **Argo CD 배포 관리 화면은 EKS의 `argocd-server` Pod**에서 제공합니다. Argo 관리자는 CloudFront의 `/argocd/`로 직접 접속하고, 기존 내부 ALB·Gateway를 거쳐 `argocd` Namespace의 Service·Pod에 연결됩니다. 그림의 ⑥이 이 관리 웹 경로입니다.
 
-![GovBiz 운영 전체 구성도 — Vercel·AWS EKS와 자동 배포](docs/assets/architecture/govbiz-aws-eks-architecture.png?v=5a5281882bad)
+![GovBiz 운영 전체 구성도 — Vercel·AWS EKS와 자동 배포](docs/assets/architecture/govbiz-aws-eks-architecture.png?v=0c296f08db85)
 
-[이미지 크게 보기](docs/assets/architecture/govbiz-aws-eks-architecture.png?v=5a5281882bad) · [SVG 원본](docs/assets/architecture/govbiz-aws-eks-architecture.svg?v=b4966f58bd63)
+[이미지 크게 보기](docs/assets/architecture/govbiz-aws-eks-architecture.png?v=0c296f08db85) · [SVG 원본](docs/assets/architecture/govbiz-aws-eks-architecture.svg?v=d77d391c41fa)
 
 | 구분 | 운영 구성 |
 |---|---|
@@ -445,7 +446,7 @@ EKS 노드는 배포 파일에 지정된 이미지를 ECR에서 가져와 Pod로
 | **Amazon ECR** | 이미지를 비공개로 보관합니다. EKS는 배포 설정에 기록된 digest의 이미지를 받아 실행합니다. |
 | **Helm** | 공통 Chart와 환경별 설정값으로 Kubernetes 배포 YAML을 만듭니다. |
 | **Argo CD** | Git 배포 설정을 EKS에 동기화하고, 배포 전후 Job과 앱 교체 순서를 관리합니다. |
-| **EKS** | Deployment 설정에 따라 Pod를 생성·교체하고 서비스를 실행합니다. 보고서 서버도 Ops 이미지를 사용하므로 이미지 5개로 Deployment 6개를 갱신합니다. |
+| **EKS** | Deployment 설정에 따라 Pod를 생성·교체하고 서비스를 실행합니다. 기존 평가 자료를 제공하는 `ops-artifacts`도 Ops 이미지를 사용하므로 이미지 5개로 Deployment 6개를 갱신합니다. |
 | **Vercel** | 백엔드 배포 성공 후 웹을 빌드하고, 동일 커밋의 CI를 다시 확인한 뒤 `govbiz.vercel.app`으로 전환합니다. |
 
 필수 CI 실패·취소·누락 또는 배포 대상 `main` 변경이 확인되면 새 이미지·배포 태그 발행이나 웹 전환을 차단합니다.
@@ -1153,10 +1154,9 @@ flowchart LR
 예를 들어 같은 공고의 지원 대상 질문을 이전 모델과 새 모델에 적용하고,
 답변에서 빠진 조건이나 잘못 인용한 근거를 확인한 후 다음 평가의 비교 기준을 정할 수 있습니다.
 
-평가 도구는 **Langfuse + Prefect + Pandera + Evidently + pandas**로 구성하고,
-**React는 운영 화면, Django는 인증·실행 관리 API**를 담당합니다.
+**React**에서 평가를 요청하고 결과를 검토합니다. **Django Ops**는 관리자 인증과 평가 이력·예산을 관리합니다.
 
-### 9.1 다섯 도구의 역할
+### 9.1 평가 도구와 역할
 
 | 도구 | 담당하는 일 | 확인할 수 있는 결과 |
 |---|---|---|
@@ -1164,10 +1164,11 @@ flowchart LR
 | **Prefect** | 평가 작업 실행과 단계·상태 관리 | 실행 상태·실패 단계·작업 로그 |
 | **pandas** | 사례별 결과를 표로 정리하고 집계 | 비교·지표 계산에 사용하는 데이터 |
 | **Pandera** | ID·상태·수치 범위 등 데이터 형식 검증 | 잘못된 입력·결과의 조기 거절 |
-| **Evidently** | 후보와 기준의 지표를 비교해 보고서 생성 | 비교 HTML 보고서 |
+| **DeepEval** | 새 답변이 공고 근거와 질문에 부합하는지 AI로 판정 | 근거 충실도·질문 관련성 점수와 판정 이유 |
 
-프로젝트 평가기가 지표를 계산하고, Django의 품질 정책과 사람 검토로 합격·비교 기준을 결정합니다.
-데이터 형식 검증이나 작업 성공만으로 답변의 정확성을 승인하지 않습니다.
+[평가 엔진](llm-evaluation-pipelines/engine/reports/reporting.py)이 같은 평가 자료와 문항에 대한 후보·기준 점수와 문항별 차이를 계산합니다.
+실행기가 비교 결과를 JSON으로 전송하면 Ops가 MySQL에 저장합니다. React는 이 데이터를 읽어 평가 보고서를 표시합니다.
+관리자는 문항별 답변과 근거를 검토하고 품질 기준을 통과한 결과를 다음 평가의 비교 기준으로 지정할 수 있습니다.
 
 ### 9.2 전체 처리 흐름
 
@@ -1193,47 +1194,45 @@ flowchart LR
 예를 들어 관리자가 저장된 답변 6건의 재평가를 요청하면, `ops-service`는 관리자 권한과
 평가 자료·실행 방식·비교 대상을 확인하고 Ops MySQL에 실행 기록을 저장한 뒤 Prefect에 작업 생성을 요청합니다.
 새 모델 호출이 필요한 평가에는 승인된 호출·토큰 예산도 확인하고 예약합니다.
-이후 Prefect가 관리하는 별도 평가 실행기가 실제 평가와 점수·보고서 생성을 수행합니다.
+상시 실행기는 Prefect에서 대기 중인 작업을 가져와 답변을 채점하고 비교 결과를 계산합니다.
 
 <img src="docs/assets/readme/evaluation-analysis-caption.svg" alt="평가 실행·분석 — 두 가지 방식 중 하나를 실행하고 공통 지표 계산으로 연결합니다." width="820">
 
 ```mermaid
 flowchart LR
     Runner["평가 실행기<br/>한 가지 방식 선택"] --> Replay["저장 응답 재평가<br/>새 모델 호출 없음"]
-    Runner --> Answer["고정 근거 새 답변<br/>OpenAI 답변 생성"]
+    Runner --> Answer["고정 근거 새 답변<br/>OpenAI 답변 생성 · DeepEval 판정"]
     Replay --> Analyze["pandas + Pandera<br/>변환 · 검증 · 지표 계산"]
     Answer --> Analyze
-    Analyze -. 보존 .-> Artifacts[("결과 저장소<br/>답변 캡처 · 지표")]
+    Analyze -->|문항별 점수| Langfuse[Langfuse]
+    Analyze -->|최종 결과 일괄 전송| Ops["ops-service<br/>검증 후 Ops MySQL에 저장"]
     classDef execution fill:#f3f5f4,stroke:#a8b5af,color:#183d32
-    class Runner,Replay,Answer,Analyze,Artifacts execution
+    class Runner,Replay,Answer,Analyze,Langfuse,Ops execution
 ```
 
 <img src="docs/assets/readme/evaluation-review-caption.svg" alt="결과 확인·사람 검토 — 보고서와 추적을 확인하고, 검토·품질 판정을 거쳐 관리자가 비교 기준을 지정합니다. Langfuse의 실제 모델 호출 추적은 실행 중에도 수집합니다." width="820">
 
 ```mermaid
 flowchart LR
-    Results["Evidently · Langfuse<br/>보고서·추적·점수"] --> Review["React Web<br/>사람 검토·기준 선택"]
-    Review -->|판정·지정 요청| Ops["ops-service<br/>정책·승인 확인"]
-    Ops -. 보존 .-> OpsDB[("Ops MySQL<br/>검토·판정·비교 기준")]
+    Review["React Web<br/>평가 보고서 · 문항별 검토"] -->|비교 결과 조회 · 검토 저장| Ops["ops-service<br/>검토 · 승인 · 기준 지정"]
+    Ops --> OpsDB[("Ops MySQL<br/>문항별 결과 · 비교 JSON · 검토 이력")]
     classDef client fill:#e8f3fa,stroke:#91b9cd,color:#183d32
     classDef service fill:#e7f5eb,stroke:#92bda6,color:#183d32
-    classDef execution fill:#f3f5f4,stroke:#a8b5af,color:#183d32
     classDef mysql fill:#fff4df,stroke:#c8ad72,color:#183d32
-    class Results execution
     class Review client
     class Ops service
     class OpsDB mysql
 ```
 
-1. **관리자 실행 요청:** 기존 Core 관리자 계정으로 로그인하고 React의 `/ops/evaluations`에서
+1. **관리자 실행 요청** 단계에서 기존 Core 관리자 계정으로 로그인하고 React의 `/ops/evaluations`에서
    자료·실행 방식·비교 대상을 선택합니다. Django Ops가 관리자 권한과 실행 명세를 확인하고,
    새 모델 호출이 있으면 승인된 호출·토큰 한도를 검사해 예산을 예약합니다.
-2. **평가 실행:** Prefect가 별도 평가 실행기에 작업을 전달하고, 실행기는 9.3에서 선택한 방식으로 평가합니다.
-   Django의 HTTP 요청 안에서 모델 평가를 수행하지 않습니다.
-3. **결과 분석:** 실행기는 **pandas**로 데이터를 정리하고 **Pandera**로 형식을 검증해 지표를 계산합니다.
-   **Evidently**는 비교 보고서, **Langfuse**는 모델 호출 추적·사용량 관측·평가 점수를 제공합니다.
-   호출 추적은 실행 중에도 수집하며, 과거 저장 응답에 없던 trace를 새로 만들지는 않습니다.
-4. **사람 검토와 기준 지정:** 관리자가 자료와 사례별 답변을 검토하고 실행 검토를 승인합니다.
+2. **평가 실행**은 상시 실행기가 담당합니다. Prefect에서 대기 중인 작업을 가져와 9.3에서 선택한 방식으로 답변을 준비합니다.
+3. **결과 분석** 단계에서 실행기는 **pandas**로 데이터를 정리하고 **Pandera**로 형식을 검증합니다.
+   평가 엔진이 점수와 비교 결과를 계산하면 실행기는 문항별 점수를 **Langfuse**에 등록하고
+   문항별 결과·비교 결과·실행 기록을 **Ops**에 한 번에 전송합니다.
+   Langfuse는 실제 모델 호출의 지연·사용량도 추적합니다. 저장 응답을 다시 평가하면 새 모델 호출은 발생하지 않습니다.
+4. **검토와 기준 지정** 단계에서 관리자가 자료와 문항별 답변을 확인하고 전체 검토를 승인합니다.
    검토 기록과 품질 정책으로 판정한 뒤, 합격한 결과를 관리자가 비교 기준으로 지정합니다.
    다음 평가에서는 같은 자료의 이 기준과 새 결과를 비교합니다.
 
@@ -1334,7 +1333,7 @@ flowchart LR
 | 운영 표본 품질·회귀 후보 | 상세 공고·통합 도우미·검색·문서 생성·중복 검토의 저장 표본을 기능별로 조회하고 입력·근거·결과와 사람 검토 이력을 확인합니다. 표본 접수 상태·일별 저장 한도·보존 범위·구조 검사를 표시하며, 실제 서비스 수집 설정은 별도입니다. 회귀 후보 저장·JSON 다운로드는 검토와 참조 답변·기대 상태·유효한 인용을 갖춘 상세 공고 답변에만 지원합니다. |
 | 평가 자료 관리 | 고정 근거 답변 평가의 공고 원문·질문·채점 조건·저장 답변을 입력해 초안을 저장하고 버전을 게시합니다. 게시한 버전과 이전 평가 이력은 보존하며 자료 보관·복원을 지원합니다. 관리자 입력 답변은 실제 모델 호출 기록과 구분하고, 자료 변경 후 사람 검토 승인은 자동 승계하지 않습니다. |
 | 평가 실행·이력 조회 | 평가 자료·실행 방식·비교 대상을 고르고 새 모델 평가에서는 허용된 모델 하나를 선택합니다. 실행 전 설정과 예산을 확인하고 요청합니다. 진행 상태·실패 단계·결과·사용량·비교 보고서를 조회하며, 같은 요청 재전송으로 실행을 중복 생성하지 않습니다. |
-| 실행 로그·보고서 조회 | 평가 상세에서 Prefect 실행 로그를 최신순 100개씩 조회·새로고침하고 실패 원인을 살펴봅니다. 평가 보고서에서는 자료·모델·질문·한글 지표 해설과 Evidently 원본 차트를 확인합니다. |
+| 실행 로그·보고서 조회 | 평가 상세에서 Prefect 실행 로그를 최신순 100개씩 조회하고 실패 원인을 살펴봅니다. 평가 보고서에서 자료·모델·질문과 기준·후보의 지표별 점수와 문항별 변화를 확인합니다. |
 | 근거와 답변 검토 | 질문·원문·참조 조건·후보 답변을 대조하고 사례별 판단과 사유를 저장합니다. |
 | 품질 판정·비교 기준 | 자료 검토, 사례 검토, 실행 승인, 품질 판정과 기준 지정·해제·교체 이력을 보존합니다. 필요한 사람 검토가 없으면 합격·기준 지정을 차단하며, 자료·검토가 바뀌어 이전 승인이 유효하지 않으면 재검토·재판정이 필요합니다. |
 | 예산·취소 | 누적·일별 호출 수와 입력·출력 토큰 한도를 관리하고 변경 사유·이력을 남깁니다. 금액 한도는 아닙니다. 동시 요청에도 예약량을 합산하고, 사용량이 불명확한 호출을 0으로 정산하지 않습니다. 취소는 후속 호출을 중단하며 이미 발생한 사용량은 남습니다. |
@@ -1479,11 +1478,11 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>⑤ 평가 이력 · 사례별 결과와 Evidently 보고서</strong></summary>
+<summary><strong>⑤ 평가 이력 · 사례별 결과와 비교 보고서</strong></summary>
 
-기존 실행의 6개 사례 실측 결과, 질문·근거·후보 답변과 비교표를 살펴보고 Evidently 평가 보고서의 지표 해설을 확인합니다.
+기존 실행의 6개 사례에서 질문·근거·후보 답변과 비교표를 확인하는 당시 화면입니다. 현재 화면은 Ops에 저장한 비교 데이터로 지표와 문항별 변화를 표시합니다.
 
-<img src="docs/assets/demos/llmops/2026-10-15/ops-evaluations.gif" alt="기존 평가 실행의 사례별 질문·근거·후보 답변과 비교표·Evidently 보고서를 조회하는 화면" width="1200" loading="lazy">
+<img src="docs/assets/demos/llmops/2026-10-15/ops-evaluations.gif" alt="기존 평가 실행의 사례별 질문·근거·후보 답변과 비교표·평가 보고서를 조회하는 화면" width="1200" loading="lazy">
 
 </details>
 

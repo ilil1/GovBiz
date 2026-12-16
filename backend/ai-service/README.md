@@ -846,9 +846,9 @@ HTTP 경로와 평가 실행기 모두 같은 추적 객체를 사용합니다. 
 기존 근거 API의 상세정보 없는 503 계약은 유지합니다. 새 trace를 품질 점수나 사람 검토로 취급하지 않습니다.
 [상세 RAG 검증 범위](../../infrastructure/llmops/README.md#상세-공고-rag-추적-검증)를 참고하세요.
 
-`langfuse`는 런타임 의존성입니다. pandas·Pandera·Evidently·Prefect는 `evaluation` 의존성 그룹으로 분리하고
-AI API 이미지에 설치하지 않습니다. 저장 캡처로 다섯 도구를 연결하는 무료 배치와 실제 개발 서버 검증은
-[LLMOps 실행 안내](../../infrastructure/llmops/README.md)를 따릅니다.
+AI Service는 모델 호출을 추적하기 위해 런타임에 `langfuse`를 사용합니다.
+Prefect·pandas·Pandera·DeepEval은 [평가 실행기](../../llm-evaluation-pipelines/README.md)에서 관리합니다.
+저장 응답 재평가와 개발 서버 검증 절차는 [LLMOps 실행 안내](../../infrastructure/llmops/README.md)를 따릅니다.
 
 ## 요청별 OpenAI 사용량 헤더
 

@@ -74,7 +74,7 @@ def test_reviewed_baseline_is_snapshotted_for_free_replay(monkeypatch, tmp_path,
     monkeypatch.setattr(ops_flow.evaluate, "execute", lambda *a, **k: pytest.fail("no paid calls"))
     monkeypatch.setattr(ops_flow, "evaluate_capture", llmops.evaluate_capture.fn)
     monkeypatch.setattr(llmops, "prepare", llmops.prepare.fn)
-    monkeypatch.setattr(llmops, "render", llmops.render.fn)
+    monkeypatch.setattr(llmops, "compare", llmops.compare.fn)
     monkeypatch.setattr(llmops, "publish", lambda current: [])
     result = ops_flow.evaluate_saved_capture.fn(request_id, "fixed-context-e01-v1", candidate,
         f"run:{config['run_id']}", reference_config=config)
@@ -370,7 +370,7 @@ def test_live_response_to_report_pipeline_uses_only_stub_transport(monkeypatch, 
     monkeypatch.setattr(httpx2, "AsyncClient", MockClient)
     monkeypatch.setattr(ops_flow, "evaluate_capture", llmops.evaluate_capture.fn)
     monkeypatch.setattr(llmops, "prepare", llmops.prepare.fn)
-    monkeypatch.setattr(llmops, "render", llmops.render.fn)
+    monkeypatch.setattr(llmops, "compare", llmops.compare.fn)
     monkeypatch.setattr(llmops, "publish", lambda current: [])
     request_id = str(uuid4())
     result = run_live(request_id, "fixed-context-e01-v1", LIVE_CAPTURE_ID,

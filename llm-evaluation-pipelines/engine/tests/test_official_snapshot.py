@@ -69,9 +69,9 @@ def test_projection_cannot_claim_new_measurement_or_invent_missing_settings(chan
         evaluate.report(*loaded, capture)
 
 
-def test_free_comparison_retains_history_and_unknown_latency(tmp_path):
+def test_free_comparison_retains_history_and_unknown_latency():
     result = reporting.load_results(OUTPUT / "fixture.json", OUTPUT / "capture.json")
-    comparison = reporting.create_report(result, result, tmp_path)
+    comparison = reporting.create_report(result, result)
     assert comparison["comparison"] == "self-replay"
     assert comparison["data_type"] == "official-html-snapshot"
     assert comparison["retrieval_evaluated"] is False

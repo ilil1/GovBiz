@@ -178,6 +178,11 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           node --experimental-transform-types --test infrastructure/gitops/scripts/test_ops_restore_proxy.mjs
+      - name: Verify saved comparison data and restored history in Chromium
+        timeout-minutes: 8
+        run: |
+          pnpm --dir frontend/web exec playwright-core install --with-deps --only-shell chromium
+          node --experimental-transform-types --test infrastructure/gitops/scripts/test_ops_restore_browser.mjs
       - name: Resolve immutable Ops image for restore checks
         shell: bash
         run: |
@@ -190,11 +195,9 @@ jobs:
             exit 1
           fi
           printf 'RESTORE_DOCKER_IMAGE=%s\n' "$RESTORE_DOCKER_IMAGE" >> "$GITHUB_ENV"
-      - name: Install Chromium and verify restore views and browser login contracts
+      - name: Verify browser login, Ops image inspection and volume snapshots
         timeout-minutes: 8
         run: |
-          pnpm --dir frontend/web exec playwright-core install --with-deps --only-shell chromium
-          node --experimental-transform-types --test infrastructure/gitops/scripts/test_ops_restore_browser.mjs
           node --test infrastructure/gitops/scripts/test_ops_browser_login.mjs
           OPS_STATUS_DOCKER_IMAGE="$RESTORE_DOCKER_IMAGE" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_status.DockerInspectionTests
           OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_state_snapshot
@@ -339,7 +342,7 @@ jobs:
         run: |
           (cd frontend/web && VITE_DEV_PROXY_TARGET=http://127.0.0.1:18082 VITE_CORE_API_BASE_URL=/ exec node node_modules/vite/bin/vite.js --host 127.0.0.1) > /tmp/govbiz-ops-web.log 2>&1 &
           echo "$!" > /tmp/govbiz-ops-web.pid
-      - name: Verify Core admin login, Ops CSRF, duplicate requests, reports and shared logout
+      - name: Verify Core admin login, Ops CSRF, duplicate requests, comparison JSON and shared logout
         shell: bash
         run: |
           set -a

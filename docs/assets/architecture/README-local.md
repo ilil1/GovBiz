@@ -7,12 +7,12 @@
 Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개발 모드에서 자동으로 앱을 관리한다는 뜻은 아닙니다.
 기존 그림의 Compose 평가 영역과 외부 HTTP 브리지를 Kubernetes Service·PVC로 교체했습니다.
 
-![GovBiz 업무·평가·관측과 Argo CD를 포함한 로컬 Kubernetes 구성](govbiz-local-architecture.png?v=c4108a043e43)
+![GovBiz 업무·평가·관측과 Argo CD를 포함한 로컬 Kubernetes 구성](govbiz-local-architecture.png?v=48c4cfa3aa5b)
 
 ## 파일
 
-- [PNG](govbiz-local-architecture.png?v=c4108a043e43): 5,600 × 7,720, GitHub·발표 첨부용.
-- [SVG](govbiz-local-architecture.svg?v=06115cccb76a): 2,800 × 3,860, 로고가 내장된 편집 가능한 원본.
+- [PNG](govbiz-local-architecture.png?v=48c4cfa3aa5b): 5,600 × 7,720, GitHub·발표 첨부용.
+- [SVG](govbiz-local-architecture.svg?v=dec1aa12eb01): 2,800 × 3,860, 로고가 내장된 편집 가능한 원본.
 - [생성 스크립트](build-local.mjs): 기존 로컬 로고를 사용하며 클러스터·GHCR에 접근하지 않습니다.
 - 로고 출처·해시는 [Kubernetes 로고 목록](kubernetes-logo-sources.json), [RabbitMQ·MyBatis·OpenAI 로고 목록](logo-sources.json), [로고별 라이선스 안내](README.md#로고-출처)를 따릅니다.
 
@@ -63,14 +63,15 @@ Argo CD의 4개 Pod도 같은 노드에서 실행하며 EKS의 application·obse
 
 ```text
 React Ops → Ops API → Core 관리자 세션 확인 / Ops MySQL
-                   → Prefect → evaluation-runner
-                                 ├─ pandas·Pandera·프로젝트 지표·Evidently → 결과 PVC
-                                 ├─ Langfuse 내부 Service → 관측 전용 저장소
-                                 └─ Ops 내부 API → 승인·예산 계약
+                   → Prefect에 실행 요청
+평가 실행기 → Prefect에서 작업 조회
+           → 평가 엔진에서 문항별 채점과 기준·후보 비교
+           → Langfuse에 문항별 점수 등록
+           → Ops 내부 API로 최종 결과 전송 → Ops MySQL에 일괄 저장
 
-Ops API / ops-sync → Prefect 상태 조회
-                  → ops-artifacts 인증 조회 → 결과 PVC·평가 자료
-                  → Ops MySQL 갱신 → React 보고서·사람 검토·비교 기준
+Prefect → 상태 변경 웹훅 → Ops API → Prefect 상태 조회 → 평가 이력 갱신
+ops-sync → 누락된 상태 변경 확인
+React 보고서 → Ops API에서 비교 결과 조회
 
 AI Service → Langfuse 내부 Service (SDK 활성화·키 설정 시)
 ```

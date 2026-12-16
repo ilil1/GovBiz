@@ -8,7 +8,7 @@ const taskNames: Record<string, string> = {
   'claim-evaluation-budget': '예산 사용 권한 확인',
   'generate-evaluation-responses': '평가 답변 생성',
   'validate-capture-and-results': '입력·결과 검증',
-  'evidently-comparison': '비교 보고서 생성',
+  'compare-evaluation-results': '평가 결과 비교',
   'langfuse-scores-and-readback': '점수 등록·확인',
 }
 const taskLabel = (name?: string | null) => {

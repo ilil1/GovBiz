@@ -1,6 +1,7 @@
 # Langfuse 기반 LLMOps 도입 전략
 
 > 현재 코드는 Prefect 실행 순서를 `llm-evaluation-pipelines/orchestration/`, 평가 계산을 `llm-evaluation-pipelines/engine/`에서 관리하고, 평가 자료와 기록은 `evaluation/answer-history/`에 보관합니다. 아래 과거 검증 기록의 `ops_flow.py`와 `llmops.py`는 분리 전 파일명입니다. 최신 실행 방법은 [파이프라인 안내](../llm-evaluation-pipelines/README.md)를 따릅니다.
+> 이 문서의 HTML 보고서는 당시 구현과 검증 이력을 설명합니다. 현재는 평가 엔진이 만든 비교 JSON을 Ops에 저장하고 React에서 지표와 문항별 변화를 표시합니다.
 
 **현재 우선순위와 완료 기준은 [LLMOps 후속 개발 전략](llmops-next-development-plan.md)을 따른다.**
 이 문서는 최초 설계와 커밋별 구현·검증 이력을 보존한다. 아래 과거 계획을 현재 미구현 목록으로 해석하지 않는다.

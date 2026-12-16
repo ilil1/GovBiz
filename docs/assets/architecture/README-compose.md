@@ -6,9 +6,9 @@
 2026-10-12 저장소의 Compose·프록시 설정을 기준으로 작성했습니다. 실제 컨테이너를 시작하거나
 현재 데이터·포트·환경변수를 변경해 검증한 기록은 아닙니다.
 
-![GovBiz Docker Compose 로컬 전체 구성도](govbiz-compose-architecture.png?v=127a77d72a67)
+![GovBiz Docker Compose 로컬 전체 구성도](govbiz-compose-architecture.png?v=d7aa2f61d984)
 
-[PNG 크게 보기](govbiz-compose-architecture.png?v=127a77d72a67) · [SVG 원본](govbiz-compose-architecture.svg?v=8b508bff3504) · [생성 스크립트](build-compose.mjs)
+[PNG 크게 보기](govbiz-compose-architecture.png?v=d7aa2f61d984) · [SVG 원본](govbiz-compose-architecture.svg?v=ec2285a9265c) · [생성 스크립트](build-compose.mjs)
 
 ## 그림에서 선택한 실행 경로
 
@@ -47,15 +47,15 @@
 | 검색·비동기 | Core는 Redis에 검색 결과·조건을 저장하고 Elasticsearch를 조회합니다. Catalog는 Elasticsearch 색인을 준비하며 AI는 Qdrant를 사용합니다. Core의 발행기·소비자는 RabbitMQ와 연결합니다. |
 | Ops → Core 인증 | 기본 `host.docker.internal:8080`으로 관리자 세션을 확인합니다. Docker Desktop 호스트 연결 기준이며 Linux의 host-gateway·바인딩은 실행 환경에 맞게 확인합니다. |
 | Core·AI → Langfuse | 추적 활성화·키와 호스트 접근 주소를 설정한 경우에 연결합니다. Docker Desktop 주소 예시는 `http://host.docker.internal:13000`입니다. 기본 업무 Compose에서 자동 활성화되지 않습니다. |
-| 평가 실행·결과 | Ops → Prefect → 실행기. 실행기는 `ops-results`에 쓰고 Ops API·sync는 읽기 전용으로 조회합니다. 원본 평가 자료는 별도 bind mount이며 HTTP overlay에서는 결과 서버가 제공합니다. |
-| 상태·예산 | `ops-sync`가 Prefect 상태와 결과를 Ops MySQL에 반영합니다. 실행기는 같은 LLMOps 네트워크의 Ops 내부 API로 승인·예산 계약을 확인합니다. |
+| 평가 실행·결과 | Ops가 Prefect에 실행을 요청하면 상시 실행기가 작업을 가져옵니다. 실행기는 기준·후보를 비교하고 문항별 점수를 Langfuse에 등록합니다. Ops가 최종 결과를 검증해 MySQL에 저장합니다. |
+| 상태·예산 | 실행기는 Ops 내부 API로 승인과 예산을 확인합니다. Prefect 웹훅을 받은 Ops가 실행 상태를 갱신하고 `ops-sync`가 누락된 변경을 확인합니다. |
 | 관측 저장 | Langfuse Web·Worker는 전용 PostgreSQL·ClickHouse·Redis·MinIO와 네 개의 named volume을 사용합니다. 업무 DB·Redis와 공유하지 않습니다. |
 | Prefect 저장 | `prefect-data`에 SQLite를 보존합니다. Langfuse PostgreSQL을 Prefect DB로 사용하지 않습니다. |
 
 UI 공개 포트는 Prefect `14200`, Langfuse `13000`입니다. 기본 Compose의 호스트 포트는
 loopback에 제한되므로 모바일 실기기에 PC의 `localhost` 주소를 그대로 넣지 않습니다.
-새 답변·RAG·정기 평가는 승인·예산·명시적인 실행 설정이 필요한 별도 경로입니다.
-Evidently는 실행기가 만드는 보고서이며 독립 상시 서버가 아닙니다.
+새 답변 생성과 정기 평가는 승인·예산·실행 설정이 필요합니다.
+React는 Ops에 저장된 비교 데이터로 지표별 점수와 문항별 변화를 표시합니다.
 
 ## 개발 반영과 Kubernetes와의 차이
 

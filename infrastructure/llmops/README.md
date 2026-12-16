@@ -2,7 +2,7 @@
 
 [전략 문서](../../docs/langfuse-adoption-strategy.md) · [근거 답변 평가](../../evaluation/answer-history/README.md) · [파이프라인 실행](../../llm-evaluation-pipelines/README.md)
 
-`llm-evaluation-pipelines/` 아래에서 `engine/`은 평가 지표 계산과 보고서 생성을,
+`llm-evaluation-pipelines/` 아래에서 `engine/`은 문항별 채점과 기준·후보 비교를,
 `orchestration/`은 Prefect Flow·Task 실행과 Langfuse 점수 전송을 담당합니다.
 Ops가 등록 자료 버전을 읽어 공고 근거·질문·저장 답변을 실행 명세에 담아 Prefect로 전달합니다.
 테스트 자료는 `tests/fixtures/`에, 과거 실행 기록은 `evaluation/answer-history/`에 보관합니다. 실행기는 저장소 루트에서
@@ -18,8 +18,8 @@ Kubernetes 배포는 [내부 연결 values](../gitops/environments/in-cluster/RE
 과거 임베딩 사용량 영수증은 Ops에서 조회·보정할 수 있습니다. 실제 서비스의 검색·임베딩과 추적 기능은 유지합니다.
 
 구현 범위는 근거 답변 추적, **저장 응답 확인·승인 기반 새 응답 생성 파이프라인**, React·Django 운영 화면과 관리자 응답 검토·비교 기준 지정이다.
-Langfuse 4.15.6, Prefect 3.8.6, pandas 3.0.6, Pandera 0.33.1, Evidently 0.7.23을
-AI Service의 `uv.lock`으로 고정한다. 요청 처리에는 Langfuse만 설치하고 나머지는 `evaluation` 그룹으로 설치한다.
+평가 실행기는 Prefect 3.8.6, Langfuse 4.15.6, pandas 3.0.6, Pandera 0.33.1, DeepEval 4.3.7을 사용한다.
+평가 패키지 버전은 [실행기 잠금 파일](../../llm-evaluation-pipelines/uv.lock)에서 관리한다. AI Service는 자체 의존성으로 Langfuse를 설치한다.
 AI Service·Django Ops의 로컬·CI·Docker와 평가 실행기·Prefect 서버는 모두 Python 3.12를 사용한다.
 AI 프로젝트는 `>=3.12,<3.13`으로 제한하며 `.python-version`과 `uv.lock`에 맞춰 설치한다.
 
@@ -61,7 +61,7 @@ Prefect 연결에 실패해도 워커는 보류된 실행을 완료 처리하지
 | 평가 파이프라인 | Prefect → pandas/Pandera 검증 → 지표 재계산 → JSON 비교 결과·Langfuse 점수 등록 및 시간 초과 시 조회 |
 | 과거 응답 비교 | 저장된 가상 6건 재현, 과거 두 실행의 공통 E01 비교, 모델·프롬프트·지표 차이와 미측정 값 표시 |
 | 운영 화면·인증 | React `/ops/evaluations`, Django API, 기존 Core 관리자 로그인·공유 로그아웃, CSRF·일반 회원 접근 차단 |
-| 실행·결과 관리 | 요청 UUID 중복 방지, 백그라운드 상태 확인, 목록 자동 갱신·확인 지연 표시, 파일 해시 검증, 인증된 보고서·외부 기록 링크 |
+| 실행·결과 관리 | 요청 UUID 중복 방지, 실행 상태 갱신, 최종 결과 일괄 저장, React 비교 보고서와 외부 기록 조회 |
 | 새 모델 평가 | 자료·모델·호출 수·출력 토큰 예산 확인 후 새 응답 생성, 중복 유료 실행 차단, 실패 시 부분 캡처·호출 시도 수 보존 |
 | GPT-6 Luna 실제 호출 | 환경변수 반영 후 E01 한 건을 실제 1회 호출. 토큰·trace·점수·보고서 확인. 전체 품질 평가로 해석하지 않음 |
 | 관리자 검토·비교 기준 | 질문·근거·후보/기준 답변 조회, 승인·수정 필요 의견과 검토자·이력 저장, 데이터셋별 기준 지정, 접수 시 기준 해시 고정·실행별 원본 복사 |
@@ -322,7 +322,7 @@ dc exec -T ops-service python manage.py check_evaluation_runtime
 
 | 무료 검증 | 실행 ID | 확인 결과 |
 |---|---|---|
-| 가상 TC01~TC06 재평가 | `da6c2183-e080-43de-a5ae-ebdd8d19c75c` | 6/6 완료, 모델 호출 0회, Evidently 브라우저 표시, Langfuse 점수 22개 재조회 |
+| 가상 TC01~TC06 재평가 | `da6c2183-e080-43de-a5ae-ebdd8d19c75c` | 6/6 완료, 모델 호출 0회, 당시 HTML 보고서 표시, Langfuse 점수 22개 재조회 |
 | 과거 프롬프트 공통 E01 비교 | `05f30b8d-8ced-4dfa-aa5d-4adc226f6ea1` | 완료 전에 목록으로 이동한 뒤 자동 완료 반영, ops-sync 처리 로그, 점수 4개 재조회, 모델 호출 0회 |
 
 Ops·sync·실행기는 현재 작업 트리로 재빌드했고 Ops/실행기 release 파일의 SHA-256 일치를 확인했다.
@@ -354,7 +354,7 @@ Django 계정 생성은 필요하지 않으며 이전 운영자 계정·이력·
 다른 Core를 사용할 때는 Vite의 `VITE_DEV_PROXY_TARGET`과 Compose의 `OPS_CORE_API_URL`을
 같은 Core 서버로 맞춘다. Core가 `127.0.0.1`에만 바인딩된 호스트 환경에서는
 Docker Desktop의 호스트 연결 지원 여부도 확인한다.
-`평가 실행 → 상세 화면 → 결과 요약 → Evidently 보고서 / Langfuse 점수 / Prefect 로그` 순서로 확인한다.
+`평가 실행 → 상세 화면 → 결과 요약 → 평가 보고서 / Langfuse 점수 / Prefect 로그` 순서로 확인한다.
 Langfuse는 자체 로그인이 필요하며 Ops 로그인과 자동 공유하지 않는다.
 과거 캡처는 모델 trace를 새로 만들지 않으므로 Langfuse 세션 상세가 존재하지 않을 수 있다.
 Ops의 점수 링크는 해당 평가 ID의 `Session ID` 필터와 고정 조회 기간을 사용한다.
@@ -379,25 +379,24 @@ flowchart LR
     UI -->|/api/v1/ops · 세션 / CSRF| OPS[Django · 인증 / 실행 이력 API]
     OPS -->|매 요청 관리자 세션 검증| C
     OPS -->|실행 요청 UUID| P[Prefect API]
-    P --> R[상시 평가 실행기]
-    R --> E[pandas / Pandera / 기존 지표 계산]
-    E --> L[Langfuse 점수]
-    E --> V[Evidently 보고서]
-    V --> F[공유 결과 볼륨]
-    F -->|읽기 전용 · 요청 연결과 해시 검증| OPS
-    SYNC[ops-sync · Django 상태 확인] -->|기존 실행 조회| P
-    SYNC -->|상태·확인 시각 저장| DB[(Ops MySQL)]
-    DB --> OPS
+    R[상시 평가 실행기] -->|대기 중인 실행 조회| P
+    R --> E[평가 엔진 · 문항별 채점과 기준 비교]
+    E -->|비교 결과 반환| R
+    R -->|문항별 점수 등록| L[Langfuse]
+    R -->|문항별 결과 · 비교 JSON · 실행 기록| OPS
+    OPS -->|일괄 저장| DB[(Ops MySQL)]
+    P -->|상태 변경 웹훅| OPS
+    OPS -->|최신 상태 조회| P
+    SYNC[ops-sync] -->|누락된 상태 변경 확인| P
+    SYNC -->|평가 이력 갱신| DB
 ```
 
-`ops-results` 볼륨의 `{요청 UUID}/request.json`이 Django 요청·기준/후보와 Prefect 실행을 연결하며,
-`evaluation/` 아래에 기존 manifest·비교 요약·보고서를 보존한다. Django의 상태는 마지막으로 확인한
-Prefect 상태다. `ops-sync`가 브라우저와 독립적으로 이를 확인하고 목록은 5초마다 DB 결과를 다시 읽는다.
-상세 페이지의 진행 상태 조회도 유지한다. 확인 시각·연결 오류·60초 이상 미확인 상태를 구분해 표시한다.
-실행기가 꺼지면 새 요청은 대기 상태로 남고, Prefect 연결 실패·결과 파일 누락을 완료로 표시하지 않는다.
-보고서 URL은 운영자만 접근할 수 있고 HTML에는 동일 출처 접근을 허용하지 않는 CSP sandbox를 적용한다.
-비교 JSON과 보고서의 해시를 확인한 뒤 결과를 제공한다. `0002` migration을 먼저 적용하고 Ops·실행기를
-갱신한다. 기존 이력·보고서는 유지되며, 이전 실행은 비교 상세가 없는 것으로 표시한다.
+실행기는 답변과 호출별 사용량을 중간에 저장한다. 평가가 끝나면 Ops가 최종 결과를 검증하고 한 트랜잭션으로 저장한다.
+React는 평가 상세 응답의 `comparison`으로 후보·기준 점수와 문항별 변화를 표시한다.
+비교 데이터가 없는 과거 실행에는 해당 안내를 표시한다. 별도 HTML 보고서가 필요하지 않다.
+
+Prefect가 웹훅으로 실행 ID를 보내면 Ops가 최신 상태를 조회해 평가 이력을 갱신한다.
+`ops-sync`는 누락된 상태 변경을 확인한다. 실행기가 꺼지면 새 요청은 대기 상태로 남는다.
 
 격리 테스트 환경의 React 개발 서버 프록시를 경유한 기존 Core 관리자 로그인·CSRF·중복 요청·상태·보고서·공유 로그아웃 검증:
 
@@ -418,7 +417,7 @@ Core CORS·CSRF 설정을 바꾸지 않는다. 환경변수의 HTTP proxy와 리
 인증 오류와 기존 15초 제한 시간은 실패로 전달한다.
 
 이 검증은 새 평가 요청 1건을 생성하고 같은 요청을 재전송한다. `COMPLETED`, 가상 사례 6건의 요약,
-동일 Prefect 실행 ID, 보고서 HTTP 200을 확인한다. 결과는 JSON에 보존하고 비밀번호는 출력하지 않는다.
+동일 Prefect 실행 ID와 평가 상세 API의 비교 데이터·요약 일치를 확인한다. 결과는 JSON에 보존하고 비밀번호는 출력하지 않는다.
 일반 재생·기준 비교 모두 완료 목록 응답의 `model_api_calls`가 실제 정수 `0`인지
 확인한 뒤 그 값을 보고서에 기록한다. 누락·null·문자열·불리언·소수·0이 아닌 값은 성공 보고서를
 생성하지 않는다. 무료 실행 설정만으로 호출 횟수를 0으로 추정하지 않는다.
@@ -550,14 +549,16 @@ flowchart LR
     V -->|일치| A["기존 Service → Agent → OpenAI"]
     V -->|불일치| F["호출 전 차단 · 실패 사유 기록"]
     A --> C["새 capture.json: 응답·호출 시도·토큰·지연·trace ID"]
-    C --> E["pandas/Pandera → 기준 비교 → Evidently/Langfuse"]
-    E --> R["React: 결과·변화량·사례별 추적"]
+    C --> E["pandas/Pandera → 문항별 채점 · 기준 비교"]
+    E -->|문항별 점수| L[Langfuse]
+    E -->|최종 결과 일괄 저장| OPS
+    R["React · 결과와 문항별 변화"] -->|비교 JSON 조회| OPS
 ```
 
-같은 요청 UUID는 DB/Prefect에서 중복 접수를 막고 실행기도 새 UUID 디렉터리를 배타 생성한다.
+Ops와 Prefect는 같은 요청 UUID로 중복 접수를 막는다. 실행기는 평가를 시작하기 전에 Ops에서 결과 기록 권한을 받는다.
 수동 Prefect 재실행도 기존 요청의 모델 호출을 반복하지 않는다. 모델 실패·timeout은 부분 캡처를 남기고
 작업 실패로 표시한다. 호출 시도 수는 요청 전송 직전에 저장하며 과금 확정 횟수는 아니다.
-보고서나 점수 등록이 실패하면 평가 이력에서 오류를 확인한 뒤 필요한 경우 새 평가를 만든다.
+결과 비교나 점수 등록이 실패하면 평가 이력에서 오류를 확인한 뒤 필요한 경우 새 평가를 만든다.
 새 캡처의 자동 기준 승격·자동 품질 합격·정기 평가는 포함하지 않는다. 품질 판정은 자료와 응답을
 검토한 후 명시적으로 저장하며 [품질 판정 계약](../../backend/ops-service/README.md#평가-기준-검토와-품질-판정)을 따른다.
 
@@ -648,8 +649,8 @@ llm-evaluation-pipelines/.venv/bin/python -m pipelines.orchestration.capture \
 과거 캡처에는 새 모델 trace를 만들지 않고 평가 실행 ID에 session 점수를 연결한다.
 새 평가의 실제 `traceId`가 있으면 해당 trace에 연결한다.
 평가 실행 ID는 fixture·캡처·평가 코드 해시로 정하고 점수 ID에는 사례와 지표 이름도 포함한다.
-등록·보고서 작업은 저장 결과로 한 번 재시도한다. 모델 실행 단계는 이 flow에 없으므로 모델 호출 예산은 0이다.
-한 checkout의 수동 평가는 파일 잠금으로 동시 실행을 차단한다. 여러 호스트 배포·스케줄·전역 동시성 제어는 후속 범위다.
+이 명령으로 실행하는 Prefect Flow는 비교 계산이 실패하면 한 번 재시도한다. Langfuse 점수 등록 작업은 자동 재시도하지 않는다.
+같은 작업 디렉터리에서 명령을 동시에 실행하면 파일 잠금으로 중복 실행을 막는다. 저장 답변을 사용하므로 모델 호출은 없다.
 
 새 캡처는 사례별 `apiResponseIndexes`로 토큰 기록을 연결한다. 과거 캡처처럼 사례와 API 사용량의 연결 정보가 없으면
 토큰은 `null`로 둔다. 지연·토큰 미제공을 0으로 집계하지 않는다.
@@ -1064,14 +1065,14 @@ Prefect 개발 컨테이너도 Python 3.12.14 이미지로 갱신했고, 통일 
 AI/평가 관련 선택 테스트 31개가 통과했다. 점수 링크를 수정한 뒤 관련 완료·보고서 테스트도 재검증했다.
 Ruff 검사·포맷, 잠금 파일, migration 정합성, Compose 설정을 확인했다.
 `work/llmops-ops-verification.json`은 실제 HTTP 로그인·CSRF·중복 접수·6건 평가·보고서 200 검증 기록이다.
-브라우저에서도 로그인과 평가 버튼, 완료 요약, Evidently 차트, Langfuse 점수 22개를 확인했다.
+브라우저에서도 로그인과 평가 버튼, 완료 요약, 당시 HTML 차트, Langfuse 점수 22개를 확인했다.
 새 Ops·평가 실행기 이미지는 로컬에서 빌드·실행했다. 이전 Django 템플릿 구현 커밋 `4f28a05`의 원격 CI 5개는 통과했으며 운영 배포는 수행하지 않았다.
 
 2026-09-27 React 전환은 Node 24.19.0/pnpm 11.22.0에서 React 운영·기존 라우팅·계정·프록시 관련
 선택 테스트 186건과 타입·빌드를 확인했다. Django 평가·JSON 인증·CSRF 테스트 16건은 격리 MySQL 8.4에서
 통과했다. Ruff, Oxlint, 워크플로 YAML 구문을 확인했다. `work/llmops-react-proxy-verification.json`은
 Vite 프록시를 거친 실제 로그인·중복 접수·6건 평가·보고서·로그아웃 검증 기록이다.
-브라우저에서 기존 Django 북마크의 React 이동, 기존 이력 유지, 새 평가 완료와 Evidently 차트를 확인했다.
+브라우저에서 기존 Django 북마크의 React 이동, 기존 이력 유지, 새 평가 완료와 당시 HTML 차트를 확인했다.
 React 전환 변경의 원격 CI와 운영 배포는 아직 수행하지 않았다.
 
 2026-09-27 Core 관리자 연동 후 JDK 21의 Core 인증 선택 테스트 21건, 실제 MySQL 8.4의
@@ -1213,7 +1214,7 @@ migration 정합성, Compose 구문과 두 서비스 이미지 빌드도 확인�
 - 답변 처리 시간: 8,271.214ms. Prefect 대기·보고서 생성 시간은 제외
 - E01 기대 상태·인용 일치: 각각 1.0. 의미 충실도 자동 지표는 여전히 null
 - Langfuse trace: `540514392ebc4b08a694a344f41dd0b3`; 관측 2개와 같은 trace에 연결된 점수 4개 재조회 확인
-- 인증된 Evidently 보고서 HTTP 200 및 React 완료 화면 확인
+- 인증된 HTML 보고서 HTTP 200 및 React 완료 화면 확인
 - 로컬 검증 기록: `work/llmops-live-gpt6-luna-verification.json`, `work/llmops-live-gpt6-luna-capture.json`
 
 [실제 평가 결과](http://localhost:5173/ops/evaluations/e2d30b0f-eb78-4adb-a616-d179f9712dc7)에서 확인한다.
@@ -1239,7 +1240,7 @@ migration 정합성·이미지 빌드·`git diff --check`를 확인하고 로컬
 
 실제 저장 형식에 맞춰 답변은 `capture.json`, 고정 근거는 fixture에서 읽고 양쪽 캡처·자료의 해시를
 확인한다. 무료 테스트에서 검토·기준 지정·철회·중복 재시도·잘못된 자료 차단과 기준 스냅샷을 사용한
-Evidently 보고서 생성을 검증했다. 브라우저에서는 기존 GPT-6 Luna E01 결과의 질문·후보/기준 답변,
+HTML 보고서 생성을 검증했다. 브라우저에서는 기존 GPT-6 Luna E01 결과의 질문·후보/기준 답변,
 근거 3개·인용 청크 0번·검토 입력 화면을 확인했다. 이 개발 검증에서는 추가 유료 호출이나 실제
 관리자 승인 기록을 생성하지 않았으며, 기존 결과는 미검토 상태로 유지했다.
 
@@ -1255,7 +1256,7 @@ Ruff·포맷·TypeScript·Oxlint, migration 정합성, Ops·실행기 이미지 
 실제 서버에서는 저장된 가상 TC01~TC06의 Langfuse 등록 직전에 의도적으로 실패를 발생시켰다.
 해당 검증 프로세스는 OpenAI 키와 유료 실행을 비활성화하고 모델 호출 함수를 차단했다.
 React에서 **후처리 다시 실행**을 눌러 새 Prefect 실행의 완료, 추가 모델 호출 0회,
-Langfuse 점수 22개 등록·재조회와 Evidently 보고서의 후보/기준 6행 표시를 확인했다.
+Langfuse 점수 22개 등록·재조회와 HTML 보고서의 후보/기준 6행 표시를 확인했다.
 
 - 원본 실패 실행: `0b0845b3-3339-4b2e-ad9e-e0b8573c8a48` — `FAILED` 보존
 - [복구 실행](http://localhost:5173/ops/evaluations/bc69e1a5-a800-4eca-9e19-44dbd48ac5af): `bc69e1a5-a800-4eca-9e19-44dbd48ac5af`
@@ -1571,7 +1572,7 @@ uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m p
 ```
 
 실행 흐름은 `테스트 클라이언트 → Ops → MySQL 예약·Prefect 접수 → 실제 평가 실행기 →
-Ops 승인 → HTTP 모델 대역 → Ops 정산`이다. 완료 시 실제 보고서 생성과 Langfuse 저장도 거친다.
+Ops 승인 → HTTP 모델 대역 → Ops 정산`이다. 완료 시 비교 JSON 생성과 Langfuse 점수 등록도 확인한다.
 도구가 만든 프로젝트와 볼륨만 마지막에 정리하며 기존 개발 프로젝트는 변경하지 않는다.
 
 [LLMOps CI](../../.github/workflows/llmops-ci.yml)의 `cancellation` 작업에서 고정 근거 답변의

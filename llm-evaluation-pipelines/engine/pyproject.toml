@@ -12,7 +12,6 @@ dependencies = [
     "govbiz-evaluation-contracts==0.1.0",
     "pandas==3.0.6",
     "pandera[pandas]==0.33.1",
-    "evidently==0.7.23",
     "deepeval==4.3.7",
 ]
 

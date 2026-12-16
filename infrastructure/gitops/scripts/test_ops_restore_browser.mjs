@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -86,10 +86,29 @@ test('real browser opens restored history with an empty user catalog, then denie
   context.diagnostic('Browser version: ' + result.browser_ui.browser_version)
 })
 
-test('report page hides the raw chart while the report API preserves its sandbox', { timeout: 120000 }, async () => {
-  const id = Object.keys(expected)[0], path = `/api/v1/ops/evaluations/${id}`
-  const snapshot = { '/api/v1/ops/session': responses['/api/v1/ops/session'], [path]: responses[path] }
-  const report = { [path + '/report']: reports[path + '/report'] }
+test('React displays the stored candidate and reference scores without an HTML report', { timeout: 120000 }, async () => {
+  const id = runs[0].id, path = `/api/v1/ops/evaluations/${id}`
+  const execution = {
+    model: 'fixture', prompt_sha256: null, runner_sha256: null, capture_sha256: 'a'.repeat(64),
+    started_at: at, source_case_ids: ['E01'],
+  }
+  const comparison = {
+    schema_version: 2, scope: 'fixed-answer-context-only', retrieval_evaluated: false,
+    comparison: 'candidate-reference', case_ids: ['E01'],
+    candidate_execution: { ...execution, run_id: 'a'.repeat(32) },
+    reference_execution: { ...execution, run_id: 'b'.repeat(32), capture_sha256: 'b'.repeat(64) },
+    metrics: [{ key: 'statusAccuracy', candidate: 1, reference: 0, delta: 1 }],
+    cases: [{
+      case_id: 'E01',
+      candidate: { outcome: 'success', status_match: 1, citation_recall: null },
+      reference: { outcome: 'success', status_match: 0, citation_recall: null },
+    }],
+  }
+  const snapshot = {
+    '/api/v1/ops/session': responses['/api/v1/ops/session'],
+    [path]: { ...responses[path], comparison },
+    [path + '/review']: responses[path + '/review'],
+  }
   await withRestoreProxy(snapshot, async (origin) => {
     const channel = process.env.RESTORE_BROWSER_CHANNEL
     assert.ok(channel === undefined || ['chrome', 'msedge'].includes(channel))
@@ -100,37 +119,13 @@ test('report page hides the raw chart while the report API preserves its sandbox
       const page = await context.newPage()
       await page.goto(origin + `/ops/evaluations/${id}/report`, { waitUntil: 'domcontentloaded' })
       await page.getByRole('heading', { name: '평가 보고서', exact: true }).waitFor()
-      await page.getByRole('region', { name: '평가 대상' }).waitFor()
-      assert.equal(await page.getByRole('region', { name: 'Evidently 원본 차트' }).count(), 0)
-      assert.equal(await page.getByRole('link', { name: '원본 차트 새 탭에서 보기 ↗', exact: true }).count(), 0)
-      const raw = await page.evaluate(async (url) => {
-        const response = await fetch(url, { credentials: 'same-origin' })
-        const bytes = await response.arrayBuffer()
-        const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (value) => value.toString(16).padStart(2, '0')).join('')
-        return { status: response.status, hash }
-      }, path + '/report')
-      assert.deepEqual(raw, { status: 200, hash: expected[id].report_sha256 })
-      const [popup, reply] = await Promise.all([
-        context.waitForEvent('page'), context.waitForEvent('response', { predicate: (response) => response.url() === origin + path + '/report?view=compact' }),
-        page.evaluate((url) => { window.open(url, '_blank', 'noopener,noreferrer') }, path + '/report?view=compact'),
-      ])
-      assert.equal(reply.status(), 200)
-      assert.equal((await reply.body()).toString(), report[path + '/report'].body + '\n<!-- compact fixture -->')
-      for (const [name, value] of Object.entries(report[path + '/report'].headers)) assert.equal(await reply.headerValue(name), value)
-      await popup.waitForLoadState('load')
-      assert.equal(popup.url(), origin + path + '/report?view=compact')
-      assert.deepEqual(await popup.evaluate(() => {
-        const blocked = (read) => { try { read(); return false } catch (error) { return error.name === 'SecurityError' } }
-        return { opener: window.opener === null, cookie: blocked(() => document.cookie), storage: blocked(() => localStorage.length) }
-      }), { opener: true, cookie: true, storage: true })
-      await context.clearCookies()
-      await context.addCookies([{ name: 'govbiz_session', value: 'member-fixture', url: origin, httpOnly: true, sameSite: 'Lax' }])
-      for (const suffix of ['/report', '/report?view=compact']) {
-        assert.equal(await page.evaluate(async (url) => (await fetch(url, { credentials: 'same-origin' })).status, path + suffix), 403)
-      }
+      const metric = page.getByRole('article', { name: '답변 상태 일치율', exact: true })
+      await metric.waitFor()
+      assert.match(await metric.innerText(), /후보\s+100(?:\.0+)?%\s+비교 대상\s+0(?:\.0+)?%/)
+      assert.equal(await page.locator('iframe').count(), 0)
     } finally { await browser.close() }
     return { status: 'PASS' }
-  }, report)
+  })
 })
 
 test('tampered report bytes or missing reports cannot launch the browser', async () => {
@@ -172,83 +167,6 @@ test('report script errors fail verification and still remove owned listeners an
 test('browser inspection rejects a non-owned origin before launching', async () => {
   await assert.rejects(checkRestoreBrowser('https://external.invalid', responses))
   await assert.rejects(checkRestoreBrowser('http://localhost:5173', responses))
-})
-
-test('locked Evidently standalone report renders under the real report sandbox', { timeout: 120000 }, async () => {
-  const directory = await mkdtemp(resolve(tmpdir(), 'govbiz-evidently-browser-'))
-  try {
-    const root = fileURLToPath(new URL('../../../', import.meta.url))
-    const python = resolve(root, 'llm-evaluation-pipelines/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
-    const reportPath = resolve(directory, 'report.html')
-    const generated = spawnSync(python, ['-c', [
-      'import sys', 'import pandas as pd', 'from evidently import Report', 'from evidently.metrics import RowCount',
-      'Report([RowCount()], include_tests=False).run(current_data=pd.DataFrame({"value":[1,2]})).save_html(sys.argv[1])',
-    ].join('\n'), reportPath], { env: { ...process.env, DO_NOT_TRACK: '1' }, encoding: 'utf8', timeout: 60000, windowsHide: true })
-    assert.equal(generated.status, 0, 'Locked evaluation Python must generate an offline report')
-    const id = Object.keys(expected)[0], path = `/api/v1/ops/evaluations/${id}`
-    const body = await readFile(reportPath, 'utf8')
-    const report = { [path + '/report']: { ...reports[path + '/report'], body } }
-    const hashes = { [id]: { ...expected[id], report_sha256: createHash('sha256').update(body).digest('hex') } }
-    const snapshot = Object.fromEntries(Object.entries(responses).filter(([key]) => !key.startsWith('/api/v1/ops/evaluations/') || key.startsWith(path)))
-    await withRestoreProxy(snapshot, (origin) => checkRestoreBrowser(origin, snapshot, hashes, report), report)
-  } finally {
-    assert.ok(directory.startsWith(resolve(tmpdir()) + sep + 'govbiz-evidently-browser-'))
-    await rm(directory, { recursive: true, force: true })
-  }
-})
-
-test('legacy Evidently report lays out paired charts responsively in the report sandbox', { timeout: 120000 }, async () => {
-  const directory = await mkdtemp(resolve(tmpdir(), 'govbiz-evidently-layout-'))
-  let browser
-  try {
-    const root = fileURLToPath(new URL('../../../', import.meta.url))
-    const python = resolve(root, 'llm-evaluation-pipelines/.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
-    const reportPath = resolve(directory, 'report.html')
-    const generated = spawnSync(python, ['-c', [
-      'import sys',
-      'import pandas as pd', 'from evidently import Report', 'from evidently.metrics import MeanValue, RowCount',
-      // Recreate the former renderer only for this legacy migration fixture.
-      // Production no longer imports Evidently or emits HTML reports.
-      'from evidently.legacy.renderers.html_widgets import WidgetSize',
-      'def compact_report_charts(snapshot, expected):',
-      '    charts = [widget for widget in snapshot._widgets if widget.type == "big_graph"]',
-      '    if len(charts) != expected or any(widget.size != WidgetSize.FULL for widget in charts): raise RuntimeError("Unexpected legacy report layout")',
-      '    for chart in charts: chart.size = WidgetSize.HALF.value',
-      's = Report([RowCount(), MeanValue(column="score"), MeanValue(column="second")], include_tests=False).run(current_data=pd.DataFrame({"score": [0, 1], "second": [1, 0]}), reference_data=pd.DataFrame({"score": [1, 1], "second": [0, 0]}))',
-      'compact_report_charts(s, 2)', 's.save_html(sys.argv[1])',
-    ].join('\n'), reportPath], { cwd: root, env: { ...process.env, DO_NOT_TRACK: '1', PYTHONUTF8: '1' }, encoding: 'utf8', timeout: 60000, windowsHide: true })
-    assert.equal(generated.status, 0, `Evidently report generation failed: ${generated.stderr}`)
-    const html = await readFile(reportPath, 'utf8')
-    const channel = process.env.RESTORE_BROWSER_CHANNEL
-    assert.ok(channel === undefined || ['chrome', 'msedge'].includes(channel))
-    browser = await chromium.launch({ headless: true, ...(channel ? { channel } : {}) })
-    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
-    const errors = []
-    page.on('pageerror', error => errors.push(error.message))
-    await page.route('**/*', route => route.request().url() === 'http://127.0.0.1/report'
-      ? route.fulfill({ status: 200, contentType: 'text/html', headers: {
-          'content-security-policy': "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'",
-        }, body: html })
-      : route.abort())
-    await page.goto('http://127.0.0.1/report')
-    const charts = page.locator('.js-plotly-plot')
-    await charts.nth(1).waitFor()
-    const first = await charts.nth(0).boundingBox(), second = await charts.nth(1).boundingBox()
-    assert.ok(first && second && first.width > 0 && second.width > 0)
-    assert.ok(Math.abs(first.y - second.y) < 2 && second.x > first.x + first.width, 'Desktop charts must appear side by side')
-    await page.setViewportSize({ width: 390, height: 900 })
-    await page.waitForFunction(() => {
-      const plots = document.querySelectorAll('.js-plotly-plot')
-      return plots.length >= 2 && plots[1].getBoundingClientRect().y > plots[0].getBoundingClientRect().bottom
-    })
-    const mobileFirst = await charts.nth(0).boundingBox(), mobileSecond = await charts.nth(1).boundingBox()
-    assert.ok(mobileFirst && mobileSecond && mobileFirst.x + mobileFirst.width <= 390 && mobileSecond.x + mobileSecond.width <= 390)
-    assert.deepEqual(errors, [])
-  } finally {
-    if (browser) await browser.close()
-    assert.ok(directory.startsWith(resolve(tmpdir()) + sep + 'govbiz-evidently-layout-'))
-    await rm(directory, { recursive: true, force: true })
-  }
 })
 
 test('restore contract CLI records only a fixed failure phase', async () => {

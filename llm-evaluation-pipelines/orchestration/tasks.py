@@ -16,9 +16,9 @@ def prepare(fixture: str, capture: str, case_ids: list[str] | None = None) -> di
                         capture if hasattr(capture, "read_bytes") else Path(capture), case_ids)
 
 
-@task(name="evidently-comparison", retries=1, retry_delay_seconds=1, cache_policy=NO_CACHE, persist_result=False)
-def render(current: dict, reference: dict, output: str) -> dict:
-    return create_report(current, reference, Path(output))
+@task(name="compare-evaluation-results", retries=1, retry_delay_seconds=1, cache_policy=NO_CACHE, persist_result=False)
+def compare(current: dict, reference: dict) -> dict:
+    return create_report(current, reference)
 
 
 @task(name="langfuse-scores-and-readback", retries=0, cache_policy=NO_CACHE, persist_result=False)

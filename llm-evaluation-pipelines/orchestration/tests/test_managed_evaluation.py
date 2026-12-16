@@ -166,7 +166,7 @@ def test_managed_replay_generates_report_without_database_or_model(snapshot, tmp
     monkeypatch.setattr(ops_flow, "BudgetClient", lambda *a, **k: pytest.fail("No paid reservation"))
     monkeypatch.setattr(ops_flow, "evaluate_capture", llmops.evaluate_capture.fn)
     monkeypatch.setattr(llmops, "prepare", llmops.prepare.fn)
-    monkeypatch.setattr(llmops, "render", llmops.render.fn)
+    monkeypatch.setattr(llmops, "compare", llmops.compare.fn)
     monkeypatch.setattr(llmops, "publish", lambda current: [])
     result = ops_flow.evaluate_saved_capture.fn(
         request_id, snapshot["catalog"]["id"], "manual", "manual",
@@ -262,7 +262,7 @@ def test_managed_replay_can_reuse_reviewed_source(snapshot, tmp_path, monkeypatc
     monkeypatch.setattr(ops_flow, "BudgetClient", lambda *a, **k: pytest.fail("No paid reservation"))
     monkeypatch.setattr(ops_flow, "evaluate_capture", llmops.evaluate_capture.fn)
     monkeypatch.setattr(llmops, "prepare", llmops.prepare.fn)
-    monkeypatch.setattr(llmops, "render", llmops.render.fn)
+    monkeypatch.setattr(llmops, "compare", llmops.compare.fn)
     monkeypatch.setattr(llmops, "publish", lambda current: [])
     source_id = str(uuid4())
     source_spec = make_spec(release, dataset_id, "replay", {}, "manual", "manual")
@@ -310,7 +310,7 @@ def test_database_managed_replay_without_run_files(snapshot, tmp_path, monkeypat
     monkeypatch.setattr(ops_flow, "ArtifactClient", Artifacts)
     monkeypatch.setattr(ops_flow, "evaluate_capture", llmops.evaluate_capture.fn)
     monkeypatch.setattr(llmops, "prepare", llmops.prepare.fn)
-    monkeypatch.setattr(llmops, "render", llmops.render.fn)
+    monkeypatch.setattr(llmops, "compare", llmops.compare.fn)
     monkeypatch.setattr(llmops, "publish", lambda current: [])
     source = str(uuid4())
     spec = make_spec(release, dataset_id, "replay", {}, "manual", "manual")

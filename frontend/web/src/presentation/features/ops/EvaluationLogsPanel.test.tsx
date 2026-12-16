@@ -49,7 +49,7 @@ describe('관리자 실행 로그', () => {
     { task_name: null, expected: '일반 실행 로그' },
     { task_name: undefined, expected: '일반 실행 로그' },
     { task_name: 'unknown-task-123', expected: '일반 실행 로그' },
-    { task_name: 'evidently-comparison-abc', expected: '작업: 비교 보고서 생성' },
+    { task_name: 'compare-evaluation-results-abc', expected: '작업: 평가 결과 비교' },
     { task_name: 'langfuse-scores-and-readback', expected: '작업: 점수 등록·확인' },
     { task_name: 'validate-evaluation-inputs', expected: '작업: 평가 입력·설정 확인' },
     { task_name: 'claim-evaluation-budget', expected: '작업: 예산 사용 권한 확인' },

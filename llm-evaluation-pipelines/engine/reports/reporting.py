@@ -116,18 +116,12 @@ def write_json(path: Path, value) -> None:
     temporary.replace(path)
 
 
-def create_report(current: dict, reference: dict, _output: Path) -> dict:
+def create_report(current: dict, reference: dict) -> dict:
+    """동일한 평가 자료와 문항에 대한 후보·기준 결과를 JSON으로 전송할 수 있게 정리한다."""
     evaluate.require(current["summary"].get("scope") == reference["summary"].get("scope") == "fixed-answer-context-only",
                      "comparison scopes differ or are unsupported")
     evaluate.require(current["fixture_sha256"] == reference["fixture_sha256"], "comparison fixtures differ")
     evaluate.require(current["frame"].case_id.tolist() == reference["frame"].case_id.tolist(), "comparison cases differ")
-    # 부분 캡처의 성공 행만으로 품질 평균을 내지 않는다. 실패·누락은 선택 사례 전체가 분모다.
-    columns = ["failed", "missing"]
-    if current["summary"]["completed"] and reference["summary"]["completed"]:
-        columns += [name for name in ["status_match", "citation_recall"]
-                    if current["frame"][name].notna().any() and reference["frame"][name].notna().any()]
-    columns += [name for name in ["elapsed_ms", "input_tokens", "output_tokens"]
-                if current["frame"][name].notna().all() and reference["frame"][name].notna().all()]
     metadata = {"schema_version": 2, "fixture_sha256": current["fixture_sha256"],
                 "case_ids": current["frame"].case_id.tolist(), "evaluation_run_id": current["run_id"], "reference_run_id": reference["run_id"],
                 "evaluator_version": EVALUATOR_VERSION, "scope": current["summary"]["scope"],
@@ -137,9 +131,7 @@ def create_report(current: dict, reference: dict, _output: Path) -> dict:
                 "semantic_answer_relevancy": "measured" if current["summary"].get("semanticAnswerRelevancy") is not None else "unmeasured",
                 "data_type": current["summary"]["dataType"],
                 "comparison": "self-replay" if current["run_id"] == reference["run_id"] else "candidate-reference"}
-    # 비교 결과는 호출자가 직렬화한 뒤 정확한 바이트의 SHA-256을 manifest에 기록한다.
-    # 더 이상 사용자 화면에서 제공하지 않는 차트나 HTML을 만들지 않는다.
-    artifacts = {}
+
     def execution(result):
         return {"run_id": result["run_id"], "model": result["capture"]["model"],
                 "prompt_sha256": result["capture"]["promptSha256"],
@@ -199,7 +191,7 @@ def create_report(current: dict, reference: dict, _output: Path) -> dict:
         )
         cases.append({"case_id": after["case_id"], "reference": observation(before), "candidate": candidate_observation})
     return {**metadata, "candidate_execution": execution(current), "reference_execution": execution(reference),
-            "metrics": metrics, "cases": cases, "artifact_sha256": artifacts, "reported_columns": columns,
+            "metrics": metrics, "cases": cases,
             "current": {key: current["summary"][key] for key in [
                 "caseCount", "observedCaseCount", "completed", "statusAccuracy", "referenceCitationRecall", "semanticFaithfulness",
             ]} | {"semanticAnswerRelevancy": current["summary"].get("semanticAnswerRelevancy")},

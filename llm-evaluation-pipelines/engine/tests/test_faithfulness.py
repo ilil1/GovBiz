@@ -208,7 +208,7 @@ def test_judgments_flow_from_existing_fixture_into_comparison(tmp_path):
     evaluate_faithfulness(prepared, capture, output, budget, capture["model"], client=FakeClient(outputs, budget))
     current = load_results(fixture, output / "capture.json")
     before = load_results(fixture, reference)
-    report = create_report(current, before, tmp_path)
+    report = create_report(current, before)
     metric = next(item for item in report["metrics"] if item["key"] == "semanticFaithfulness")
     assert metric["candidate"] == 0 and metric["reference"] is None and metric["delta"] is None
     assert report["candidate_execution"]["faithfulness_judge_sha256"] == capture["faithfulnessJudgeSha256"]

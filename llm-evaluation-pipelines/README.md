@@ -85,6 +85,13 @@ Ops에 예산 승인·정산과 결과 저장을 요청한다. 실행기는 답�
 문항별 결과·비교 결과·실행 기록은 한 번에 전송한다. Ops는 실행 조건과 결과를 대조한 뒤
 최종 결과와 검증 성공 표시를 한 트랜잭션으로 저장한다.
 
+`orchestration/tasks.py`의 `compare-evaluation-results` 작업이
+[`engine/reports/reporting.py`](engine/reports/reporting.py)의 `create_report`를 호출한다.
+평가 자료와 문항이 같은지 확인하고 후보·기준의 지표와 문항별 결과를 JSON으로 정리한다.
+`orchestration/clients.py`는 문항별 점수를 Langfuse에 등록한다.
+React 평가 보고서는 Ops에 저장된 `comparison`을 조회해 점수와 문항별 변화를 표시한다.
+이 화면을 열 때 모델을 다시 호출하거나 HTML 파일을 생성하지 않는다.
+
 [AI HTTP 검증 도구](../backend/ai-service/integration/serve_flow.py)는 별도로 실행한다.
 이 도구는 호출 수를 제한하고 사용량을 기록하며 Prefect 실행기 이미지에는 포함하지 않는다.
 

@@ -127,9 +127,9 @@ node docs/assets/architecture/build-kubernetes-resources.mjs --render
 
 ## Vercel + AWS EKS 전체 구성 — 2026-10-13
 
-![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=5a5281882bad)
+![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=0c296f08db85)
 
-- [PNG 크게 보기](govbiz-aws-eks-architecture.png?v=5a5281882bad) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=b4966f58bd63)
+- [PNG 크게 보기](govbiz-aws-eks-architecture.png?v=0c296f08db85) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=d77d391c41fa)
 - [요청·저장소·노드·배포 경로와 검증 범위](README-aws-eks.md)
 - [생성 스크립트](build-aws-eks.mjs) · [AWS 로고 출처·해시](aws-logo-sources.json)
 
@@ -148,9 +148,9 @@ HPA의 Pod 조절 → 배치 대기 → Cluster Autoscaler의 application EC2 �
 
 ## Docker Compose 로컬 전체 구성 — 2026-10-12
 
-![GovBiz Docker Compose 로컬 전체 구성](govbiz-compose-architecture.png?v=127a77d72a67)
+![GovBiz Docker Compose 로컬 전체 구성](govbiz-compose-architecture.png?v=d7aa2f61d984)
 
-- [PNG 크게 보기](govbiz-compose-architecture.png?v=127a77d72a67) · [SVG 원본](govbiz-compose-architecture.svg?v=8b508bff3504)
+- [PNG 크게 보기](govbiz-compose-architecture.png?v=d7aa2f61d984) · [SVG 원본](govbiz-compose-architecture.svg?v=ec2285a9265c)
 - [실행 경로·저장소·프로젝트 간 연결](README-compose.md) · [생성 스크립트](build-compose.mjs)
 
 호스트 Vite·Expo, Catalog 분리형 업무 Compose와 LLMOps 전용 Compose를 표시합니다.
@@ -159,9 +159,9 @@ Kubernetes의 namespace·PVC·port-forward와 다른 실행 경로이며 두 그
 
 ## Kubernetes 로컬 전체 구성 — 2026-10-13
 
-![GovBiz 업무·평가·관측과 Argo CD를 포함한 로컬 Kubernetes 구성](govbiz-local-architecture.png?v=c4108a043e43)
+![GovBiz 업무·평가·관측과 Argo CD를 포함한 로컬 Kubernetes 구성](govbiz-local-architecture.png?v=48c4cfa3aa5b)
 
-- [전환 후 구성 PNG](govbiz-local-architecture.png?v=c4108a043e43) · [SVG 원본](govbiz-local-architecture.svg?v=06115cccb76a)
+- [전환 후 구성 PNG](govbiz-local-architecture.png?v=48c4cfa3aa5b) · [SVG 원본](govbiz-local-architecture.svg?v=dec1aa12eb01)
 - [namespace·데이터·내부 통신·접근 방식](README-local.md)
 - [생성 스크립트](build-local.mjs) · [Kubernetes 로고 출처·해시](kubernetes-logo-sources.json) · [RabbitMQ·MyBatis 로고 출처·해시](logo-sources.json)
 

@@ -7,9 +7,9 @@
 현재 저장소의 운영 설정을 표시하고 실제 배포·자동 축소 관찰 결과는 아래 기록과 구분합니다.
 로컬 그림과 과거 EC2·RDS 배포 그림은 그대로 보존합니다.
 
-![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=5a5281882bad)
+![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=0c296f08db85)
 
-[PNG 크게 보기](govbiz-aws-eks-architecture.png?v=5a5281882bad) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=b4966f58bd63) · [생성 스크립트](build-aws-eks.mjs)
+[PNG 크게 보기](govbiz-aws-eks-architecture.png?v=0c296f08db85) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=d77d391c41fa) · [생성 스크립트](build-aws-eks.mjs)
 
 ## 그림의 기준
 
@@ -61,8 +61,8 @@ Vercel은 서버에서 프록시 비밀값을 추가하며 앱에는 이 값을 
 | 모바일 → API 중계 → Core | Vercel origin 사용 시 위 점선 경로로 Nginx까지 거쳐 같은 Core API·계정 데이터를 사용합니다. 사용자 Bearer 인증은 중계되며, 앱 기기와 운영 프록시를 함께 거치는 검증은 별도입니다. |
 | Core·Catalog → 저장소 | 두 서비스는 MyBatis로 각자의 MySQL을 사용합니다. Core는 Redis와 Elasticsearch를 조회하며, Catalog는 공고·색인을 준비합니다. Core의 Outbox 발행기·소비자가 RabbitMQ를 사용합니다. |
 | AI → 검색·관측 | Qdrant에서 벡터·원문 근거를 조회하고 OpenAI를 호출합니다. Langfuse SDK를 활성화한 경로의 trace를 내부 Langfuse에 보냅니다. |
-| Ops → 평가 | Prefect·실행기가 평가하고 pandas·Pandera·지표 계산·Evidently 보고서·Langfuse 점수 등록을 이어갑니다. Evidently는 실행기가 생성하는 보고서이며 별도 상시 서버가 아닙니다. |
-| 결과 → 관리자 | `ops-artifacts`는 결과 PVC를 읽기 전용으로 제공하고, `ops-sync`가 상태·결과를 반영합니다. 관리자는 같은 React 웹에서 검토·판정·비교 기준을 관리합니다. |
+| Ops → 평가 | Ops가 Prefect에 실행을 요청합니다. 상시 실행기는 작업을 가져와 기준·후보 점수를 비교하고 문항별 점수를 Langfuse에 등록합니다. |
+| 결과 → 관리자 | Ops는 실행기가 보낸 최종 결과를 검증해 MySQL에 일괄 저장합니다. 관리자는 React에서 비교 결과를 검토하고 다음 평가의 기준을 지정합니다. |
 | 도구 UI | Prefect·Langfuse는 EKS 권한을 가진 관리자가 loopback port-forward로 접속합니다. Argo는 기존 CloudFront `/argocd/` → 내부 ALB·Gateway → ClusterIP `8080` 경로이며 관리자 IPv4·전용 origin 비밀값·`admin` 인증으로 제한합니다. |
 
 ### Argo CD의 실행 위치와 배포 제어

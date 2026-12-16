@@ -30,9 +30,9 @@ def test_capture_cli_prints_json_for_saved_answers(monkeypatch, tmp_path, capsys
     assert json.loads(capsys.readouterr().out) == result
 
 
-@pytest.mark.parametrize("stage", ["prepare", "render", "publish"])
+@pytest.mark.parametrize("stage", ["prepare", "compare", "publish"])
 def test_required_step_failure_is_not_marked_completed(monkeypatch, tmp_path, stage):
-    for name in ["prepare", "render", "publish"]:
+    for name in ["prepare", "compare", "publish"]:
         monkeypatch.setattr(capture, name, getattr(capture, name).fn)
     def fail(*args):
         raise RuntimeError("test failure")
@@ -47,7 +47,7 @@ def test_required_step_failure_is_not_marked_completed(monkeypatch, tmp_path, st
 
 def test_non_json_comparison_is_rejected_before_publishing_scores(monkeypatch, tmp_path):
     monkeypatch.setattr(capture, "prepare", capture.prepare.fn)
-    monkeypatch.setattr(capture, "render", lambda *args: {"metric": float("nan")})
+    monkeypatch.setattr(capture, "compare", lambda *args: {"metric": float("nan")})
     monkeypatch.setattr(capture, "publish", lambda *args: pytest.fail("invalid scores were published"))
     with pytest.raises(ValueError):
         capture.evaluate_capture.fn(str(FIXTURE), str(CAPTURE), str(CAPTURE), str(tmp_path / "run"))

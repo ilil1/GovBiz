@@ -14,7 +14,6 @@ dependencies = [
     "prefect==3.8.6",
     "pandas==3.0.6",
     "pandera[pandas]==0.33.1",
-    "evidently==0.7.23",
     "filelock==4.0.3",
     "httpx>=0.28,<1",
     "langfuse==4.15.6",

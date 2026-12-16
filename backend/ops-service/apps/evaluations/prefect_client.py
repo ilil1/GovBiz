@@ -23,7 +23,7 @@ KNOWN_LOG_TASK_NAMES = (
     "claim-evaluation-budget",
     "generate-evaluation-responses",
     "validate-capture-and-results",
-    "evidently-comparison",
+    "compare-evaluation-results",
     "langfuse-scores-and-readback",
     "validate-rag-results",
     "render-rag-comparison",

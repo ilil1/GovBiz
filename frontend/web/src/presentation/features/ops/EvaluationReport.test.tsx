@@ -67,12 +67,11 @@ describe('평가 보고서 해설', () => {
     expect(document.activeElement).toBe(latencyButton)
   })
 
-  it('평가 지표를 보여주고 원본 차트 섹션은 표시하지 않는다', async () => {
+  it('저장된 비교 지표와 답변을 함께 표시한다', async () => {
     mount()
     await screen.findByText(question)
     expect(screen.getByRole('region', { name: '지표 해설' })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Evidently 원본 차트' })).toBeNull()
-    expect(screen.queryByRole('link', { name: /원본 차트/ })).toBeNull()
+    expect(screen.getByRole('article', { name: '답변 상태 일치율' })).toBeTruthy()
   })
 
   it('질문 관련성 점수와 미측정 비교 대상을 구분하고 도움말을 보여준다', async () => {
@@ -166,11 +165,10 @@ describe('평가 보고서 해설', () => {
     mount()
     await screen.findByText('아직 완료된 평가 보고서가 없습니다.')
     expect(screen.queryByRole('region', { name: '지표 해설' })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Evidently 원본 차트' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '보고서 새로고침' }))
     await screen.findByText(/비교 기록이 없습니다/)
     expect(screen.getByText(/평가 상세에서 결과를 확인해 주세요/)).toBeTruthy()
-    expect(screen.queryByRole('link', { name: /원본 차트/ })).toBeNull()
+    expect(screen.queryByRole('region', { name: '지표 해설' })).toBeNull()
   })
 
   it.each([401, 403])('자료 조회의 인증 오류 %s는 기존 인증 흐름으로 돌린다', async (status) => {

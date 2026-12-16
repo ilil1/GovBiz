@@ -59,9 +59,12 @@ def test_partial_capture_preserves_missing_rows_and_no_overall_quality(tmp_path)
     assert current["frame"].outcome.tolist() == ["success", "error", "missing", "missing", "missing", "missing"]
     assert current["summary"]["statusAccuracy"] is None
     assert current["frame"].status_match.notna().sum() == 1
-    report = reporting.create_report(current, reporting.load_results(FIXTURE, CAPTURE), tmp_path)
-    assert "status_match" not in report["reported_columns"]
-    assert "citation_recall" not in report["reported_columns"]
+    report = reporting.create_report(current, reporting.load_results(FIXTURE, CAPTURE))
+    metrics = {item["key"]: item for item in report["metrics"]}
+    for key in ("statusAccuracy", "referenceCitationRecall"):
+        assert metrics[key]["candidate"] is None and metrics[key]["delta"] is None
+    assert metrics["failureRate"]["candidate"] == pytest.approx(1 / 6)
+    assert metrics["missingRate"]["candidate"] == pytest.approx(4 / 6)
     assert report["current"]["completed"] is False
 
 
@@ -72,7 +75,7 @@ def test_report_detects_known_change_and_preserves_run_ids(tmp_path):
     candidate = tmp_path / "candidate.json"
     candidate.write_text(json.dumps(capture))
     current = reporting.load_results(FIXTURE, candidate)
-    report = reporting.create_report(current, baseline, tmp_path)
+    report = reporting.create_report(current, baseline)
     assert report["scope"] == "fixed-answer-context-only"
     assert report["retrieval_evaluated"] is False
     assert report["current"]["statusAccuracy"] == pytest.approx(5 / 6)
@@ -86,9 +89,6 @@ def test_report_detects_known_change_and_preserves_run_ids(tmp_path):
     assert unmeasured["delta"] is unmeasured["candidate"] is unmeasured["reference"] is None
     relevancy = next(item for item in report["metrics"] if item["key"] == "semanticAnswerRelevancy")
     assert relevancy["delta"] is relevancy["candidate"] is relevancy["reference"] is None
-    assert report["artifact_sha256"] == {}
-    assert not (tmp_path / "report.html").exists()
-    assert not (tmp_path / "evidently.json").exists()
 
 
 def test_faithfulness_records_coverage_and_never_compares_different_cases(tmp_path):
@@ -109,7 +109,7 @@ def test_faithfulness_records_coverage_and_never_compares_different_cases(tmp_pa
     after_file = tmp_path / "after.json"
     after_file.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
     after = reporting.load_results(FIXTURE, after_file)
-    report = reporting.create_report(after, before, tmp_path)
+    report = reporting.create_report(after, before)
     metric = next(item for item in report["metrics"] if item["key"] == "semanticFaithfulness")
     assert metric["candidate"] == 1.0 and metric["reference"] == 0.5
     assert metric["delta"] is None
@@ -131,7 +131,7 @@ def test_relevancy_preserves_case_coverage_and_judge_identity(tmp_path):
     before_file.write_text(json.dumps(capture, ensure_ascii=False), encoding="utf-8")
     before = reporting.load_results(FIXTURE, before_file)
     assert before["summary"]["semanticAnswerRelevancy"] == 0.5
-    same = reporting.create_report(before, before, tmp_path)
+    same = reporting.create_report(before, before)
     same_metric = next(item for item in same["metrics"] if item["key"] == "semanticAnswerRelevancy")
     assert same_metric["delta"] == 0
     capture["cases"][0]["semanticAnswerRelevancy"] = None
@@ -140,7 +140,7 @@ def test_relevancy_preserves_case_coverage_and_judge_identity(tmp_path):
     after_file = tmp_path / "after-relevancy.json"
     after_file.write_text(json.dumps(capture, ensure_ascii=False), encoding="utf-8")
     after = reporting.load_results(FIXTURE, after_file)
-    report = reporting.create_report(after, before, tmp_path)
+    report = reporting.create_report(after, before)
     metric = next(item for item in report["metrics"] if item["key"] == "semanticAnswerRelevancy")
     assert metric["candidate"] == 1.0 and metric["reference"] == 0.5
     assert metric["delta"] is None  # Different measured cases are not comparable.
@@ -162,7 +162,7 @@ def test_recovery_ignores_incomplete_faithfulness_without_changing_capture(tmp_p
     original = path.read_bytes()
 
     current = reporting.load_results(FIXTURE, path)
-    report = reporting.create_report(current, reporting.load_results(FIXTURE, CAPTURE), tmp_path)
+    report = reporting.create_report(current, reporting.load_results(FIXTURE, CAPTURE))
     metric = next(item for item in report["metrics"] if item["key"] == "semanticFaithfulness")
     assert metric["candidate"] is None and metric["delta"] is None
     assert report["candidate_execution"]["faithfulness_judge_sha256"] is None
@@ -172,13 +172,12 @@ def test_recovery_ignores_incomplete_faithfulness_without_changing_capture(tmp_p
     assert path.read_bytes() == original
 
 
-def test_comparison_rejects_different_cases_before_writing(tmp_path):
+def test_comparison_rejects_different_cases():
     current = reporting.load_results(FIXTURE, CAPTURE)
     other = deepcopy(current)
     other["frame"] = other["frame"].iloc[:1]
     with pytest.raises(ValueError, match="cases differ"):
-        reporting.create_report(current, other, tmp_path)
-    assert not (tmp_path / "report.html").exists()
+        reporting.create_report(current, other)
 
 
 @pytest.mark.parametrize("scope", [None, "full-rag", "core-http-mysql-frozen-html-ai-evidence-flow"])
@@ -191,15 +190,14 @@ def test_other_capture_scopes_are_not_relabeled_as_fixed_context(tmp_path, scope
         reporting.load_results(FIXTURE, target)
 
 
-def test_mixed_scopes_never_produce_reports_or_scores(tmp_path):
+def test_mixed_scopes_never_produce_reports_or_scores():
     fixed = reporting.load_results(FIXTURE, CAPTURE)
     other = deepcopy(fixed)
     other["summary"]["scope"] = "full-rag"
     with pytest.raises(ValueError, match="scopes"):
-        reporting.create_report(fixed, other, tmp_path)
+        reporting.create_report(fixed, other)
     with pytest.raises(ValueError, match="score scope"):
         reporting.score_payloads(other, LangfuseSettings())
-    assert not (tmp_path / "report.html").exists()
 
 
 def test_other_fixture_scope_is_rejected_before_loading_capture(tmp_path):
@@ -221,7 +219,7 @@ def test_invalid_recorded_duration_is_rejected(tmp_path, value):
         reporting.load_results(FIXTURE, path)
 
 
-def test_existing_prompt_versions_compare_same_case_without_editing_source(tmp_path):
+def test_existing_prompt_versions_compare_same_case_without_editing_source():
     from hashlib import sha256
     fixture = HERE / "fixture.json"
     old_path = HERE / "runs/fixed-context-20260906-diagnostic-v1/capture.json"
@@ -229,7 +227,7 @@ def test_existing_prompt_versions_compare_same_case_without_editing_source(tmp_p
     before = new_path.read_bytes()
     old = reporting.load_results(fixture, old_path, ["E01"])
     new = reporting.load_results(fixture, new_path, ["E01"])
-    report = reporting.create_report(new, old, tmp_path)
+    report = reporting.create_report(new, old)
     assert report["comparison"] == "candidate-reference"
     assert report["case_ids"] == ["E01"]
     assert report["current"]["caseCount"] == report["reference"]["caseCount"] == 1
@@ -246,7 +244,7 @@ def test_existing_prompt_versions_compare_same_case_without_editing_source(tmp_p
     full = reporting.load_results(fixture, new_path)
     assert full["run_id"] != new["run_id"]
     with pytest.raises(ValueError, match="cases differ"):
-        reporting.create_report(full, old, tmp_path)
+        reporting.create_report(full, old)
     with pytest.raises(ValueError, match="absent"):
         reporting.load_results(fixture, old_path, ["E02"])
 
@@ -272,13 +270,12 @@ def test_unknown_usage_is_not_zero_or_a_partial_average(tmp_path):
     path = tmp_path / "missing-usage.json"
     path.write_text(json.dumps(data))
     result = reporting.load_results(FIXTURE, path)
-    report = reporting.create_report(result, reporting.load_results(FIXTURE, baseline), tmp_path)
+    report = reporting.create_report(result, reporting.load_results(FIXTURE, baseline))
     metric = next(item for item in report["metrics"] if item["key"] == "meanInputTokens")
     assert metric["reference"] > 0 and metric["candidate"] is None and metric["delta"] is None
-    assert "input_tokens" not in report["reported_columns"]
 
 
-def test_comparison_keeps_unmeasured_cases_and_rejects_misaligned_ids(tmp_path):
+def test_comparison_keeps_unmeasured_cases_and_rejects_misaligned_ids():
     current = reporting.load_results(FIXTURE, CAPTURE)
     reference = deepcopy(current)
     current["frame"]["semantic_answer_relevancy"] = [0.8, None, 0.2, None, None, None]
@@ -287,7 +284,7 @@ def test_comparison_keeps_unmeasured_cases_and_rejects_misaligned_ids(tmp_path):
         result["summary"]["answerRelevancyJudgeSha256"] = "a" * 64
     current["summary"]["semanticAnswerRelevancy"] = 0.5
     reference["summary"]["semanticAnswerRelevancy"] = 0.45
-    report = reporting.create_report(current, reference, tmp_path)
+    report = reporting.create_report(current, reference)
     metric = next(item for item in report["metrics"] if item["key"] == "semanticAnswerRelevancy")
     assert metric["candidate"] == 0.5 and metric["reference"] == 0.45
     assert metric["delta"] is None  # Different measured cases cannot be compared.
@@ -295,28 +292,24 @@ def test_comparison_keeps_unmeasured_cases_and_rejects_misaligned_ids(tmp_path):
     assert report["cases"][1]["candidate"]["semantic_answer_relevancy"] is None
     reference["frame"] = reference["frame"].iloc[::-1]
     with pytest.raises(ValueError, match="cases differ"):
-        reporting.create_report(current, reference, tmp_path)
+        reporting.create_report(current, reference)
 
 
 
-def test_unmeasured_judgments_are_not_converted_to_zero(tmp_path):
+def test_unmeasured_judgments_are_not_converted_to_zero():
     current = reporting.load_results(FIXTURE, CAPTURE)
-    comparison = reporting.create_report(current, current, tmp_path)
+    comparison = reporting.create_report(current, current)
     metric = next(item for item in comparison["metrics"] if item["key"] == "semanticAnswerRelevancy")
     assert metric["candidate"] is None and metric["reference"] is None and metric["delta"] is None
     assert all(case["candidate"]["semantic_answer_relevancy"] is None for case in comparison["cases"])
 
 
-
-def test_comparison_is_json_serializable_without_chart_artifacts(tmp_path):
+def test_comparison_contains_serializable_metrics_and_cases():
     current = reporting.load_results(FIXTURE, CAPTURE)
-    comparison = reporting.create_report(current, current, tmp_path)
+    comparison = reporting.create_report(current, current)
     assert comparison["case_ids"] == current["frame"].case_id.tolist()
     assert comparison["metrics"] and comparison["cases"]
     assert json.loads(json.dumps(comparison, allow_nan=False))["evaluation_run_id"] == current["run_id"]
-    assert comparison["artifact_sha256"] == {}
-    assert not (tmp_path / "report.html").exists()
-    assert not (tmp_path / "evidently.json").exists()
 
 
 def test_langfuse_scores_include_only_measured_deepeval_values(tmp_path):

@@ -191,6 +191,7 @@ class PrefectLogClientTests(SimpleTestCase):
             "validate-evaluation-inputs",
             "claim-evaluation-budget",
             "generate-evaluation-responses",
+            "compare-evaluation-results",
             "validate-rag-results",
             "render-rag-comparison",
             "publish-rag-scores",

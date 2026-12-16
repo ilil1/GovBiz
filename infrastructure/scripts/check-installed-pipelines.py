@@ -41,11 +41,11 @@ def main():
             str(root / snapshot["catalog"]["captures"][0]["path"]),
         )
         assert current["summary"]["completed"]
-        report = json.loads(comparison_bytes(tasks.render.fn(current, current, temporary)))
+        report = json.loads(comparison_bytes(tasks.compare.fn(current, current)))
         assert report["evaluation_run_id"] == report["reference_run_id"] == current["run_id"]
         assert [case["case_id"] for case in report["cases"]] == current["frame"].case_id.tolist()
-        assert report["artifact_sha256"] == {}
-        assert not (Path(temporary) / "report.html").exists()
+        assert report["comparison"] == "self-replay"
+        assert report["metrics"] and all(item["delta"] in (0, None) for item in report["metrics"])
     # Build the real Prefect definition, stopping before it is registered with the server.
     registration = {}
 
@@ -70,7 +70,7 @@ def main():
                 "status": "PASS",
                 "installed_release_verified": True,
                 "cases": len(current["frame"]),
-                "report_created": True,
+                "comparison_verified": True,
                 "model_api_calls": 0,
                 "deployment": deployment_path,
             }

@@ -159,8 +159,7 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
         await view.getByRole('region', { name: '평가 대상' }).getByText(`실행 ID: ${id}`, { exact: true }).waitFor()
         assert.equal(view.url(), origin + viewPath)
         assert.equal(await view.evaluate(() => window.opener === null), true)
-        assert.equal(await view.getByRole('region', { name: 'Evidently 원본 차트' }).count(), 0)
-        assert.equal(await view.getByRole('link', { name: '원본 차트 새 탭에서 보기 ↗', exact: true }).count(), 0)
+        assert.equal(await view.locator('iframe').count(), 0)
         if (responses[route].comparison?.schema_version === 2) {
           await view.getByRole('region', { name: '지표 해설' }).getByRole('heading', { name: '지표 한눈에 보기', exact: true }).waitFor()
         }
@@ -171,29 +170,19 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
           assert.deepEqual(failures, [])
           continue
         }
-        // The UI no longer exposes the raw chart. Verify the unmodified API
-        // artifact independently; the compact representation is derived.
-        const raw = await view.evaluate(async (path) => {
-          const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store' })
-          const bytes = await response.arrayBuffer()
-          const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (value) => value.toString(16).padStart(2, '0')).join('')
-          return { status: response.status, hash }
-        }, route + '/report')
-        assert.deepEqual(raw, { status: 200, hash: expected[id].report_sha256 }, 'Original report bytes differ')
-        // Open the API directly from this same-origin report page, without
-        // reintroducing a product link. This still verifies the browser's real
-        // response, sandbox headers, opaque origin and JavaScript failures.
+        // Only historical snapshots contain a separate document. Verify the
+        // archived bytes and their browser isolation without rendering new charts.
         const [report, reply] = await Promise.all([
           context.waitForEvent('page'),
-          context.waitForEvent('response', { predicate: (reply) => reply.url() === origin + route + '/report?view=compact' }),
-          view.evaluate((path) => { window.open(path, '_blank', 'noopener,noreferrer') }, route + '/report?view=compact'),
+          context.waitForEvent('response', { predicate: (reply) => reply.url() === origin + route + '/report' }),
+          view.evaluate((path) => { window.open(path, '_blank', 'noopener,noreferrer') }, route + '/report'),
         ])
         try {
           assert.equal(reply.status(), 200)
           for (const [name, value] of Object.entries(reports[route + '/report'].headers)) assert.equal(await reply.headerValue(name), value)
-          assert.equal((await reply.body()).toString(), reports[route + '/report'].body + '\n<!-- compact fixture -->', 'Browser received different compact fixture bytes')
+          assert.equal((await reply.body()).toString(), reports[route + '/report'].body, 'Browser received different archived bytes')
           await report.waitForLoadState('load')
-          assert.equal(report.url(), origin + route + '/report?view=compact')
+          assert.equal(report.url(), origin + route + '/report')
           await report.waitForFunction(() => Boolean(document.body?.innerText.trim()), null, { timeout: 30000 })
           const isolation = await report.evaluate(() => {
             const blocked = (read) => { try { read(); return false } catch (error) { return error.name === 'SecurityError' } }
@@ -224,17 +213,11 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
       await page.goto(origin + `/ops/evaluations/${id}/report`, { waitUntil: 'domcontentloaded' })
       await page.getByRole('alert').getByText('관리자 계정만 운영 화면을 이용할 수 있습니다.', { exact: false }).waitFor()
       assert.equal(await page.getByRole('region', { name: '평가 대상' }).count(), 0)
-      assert.equal(await page.getByRole('link', { name: '원본 차트 새 탭에서 보기 ↗', exact: true }).count(), 0)
       const denied = await page.evaluate(async (route) => {
         const reply = await fetch(route, { credentials: 'same-origin' })
         return { status: reply.status, cache: reply.headers.get('cache-control'), body: await reply.text() }
       }, `/api/v1/ops/evaluations/${id}/report`)
       assert.deepEqual(denied, { status: 403, cache: 'private, no-store', body: '{}' })
-      const deniedCompact = await page.evaluate(async (route) => {
-        const reply = await fetch(route, { credentials: 'same-origin' })
-        return { status: reply.status, cache: reply.headers.get('cache-control'), body: await reply.text() }
-      }, `/api/v1/ops/evaluations/${id}/report?view=compact`)
-      assert.deepEqual(deniedCompact, { status: 403, cache: 'private, no-store', body: '{}' })
     }
     assert.deepEqual(failures, [])
   } finally {

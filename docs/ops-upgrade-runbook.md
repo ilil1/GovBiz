@@ -944,11 +944,11 @@ Core는 이 Vite Origin만 허용하며, Ops Host는 같은 Origin의 호스트�
 `volume_restore.results.ops_http.browser_login`의 `response_source=restored_core_ops_http`,
 `transport=docker_attached_stdio`로 범위를 표시한다. 이는 일회용 복원 서버의 인증·조회 경로이며
 개인 Kubernetes, 운영 Ingress/TLS, 기존 서명 키·세션 연속성 또는 전체 백업 복구 성공의 증거는 아니다.
-보고서 차트/샌드박스 렌더링은 기존 응답 재생 검사에서 별도로 수행한다.
+React 비교 화면과 과거 HTML의 격리 동작은 저장된 응답을 재생해 별도로 확인한다.
 
 로컬은 실제 React/Vite/Chrome·임시 HTTP 인증 서버·별도 통신 프로세스로 연결과 실패 정리를 확인한다.
 Docker·MySQL·복원 Core/Ops 이미지의 통합 검증은 CI에서 수행한다.
-잠긴 Evidently 버전으로 생성한 무료 합성 보고서의 브라우저 렌더링 검사도 CI에 포함한다.
+CI에서 합성 비교 JSON으로 React가 후보·기준 점수를 표시하는지 확인한다.
 복원 화면 실패는 `BRIDGE_RESTORE_WEB_*`, 실제 연결 실패는 `BRIDGE_RESTORE_LIVE_<단계>`로
 기록한다. 원문·쿠키를 공개하지 않고 `ops-bridge.json`의 `probe_errors`에서 실패 단계를 확인한다.
 실제 연결 단계는 `HELPER_CORE_LOGIN`, `HELPER_MANAGEMENT`, `BROWSER_PASSWORD_LOGIN`, `BROWSER_DETAIL`,
@@ -1049,10 +1049,9 @@ Prefect를 중지한다. 컨테이너 ID·이미지·Compose 소유권·볼륨 �
   실행 예산 장부도 확인한다. 고정 답변 평가의 검토 자료가 로드되고 화면 오류가 없어야 한다.
   RAG 상세의 지연 조회 버튼도 눌러 모든 사례를 선택하고 원문·청크를 펼친다. 자료가 조회되기 전의
   빈 패널이나 보고서 표시만으로 RAG 복원 화면 검증을 통과시키지 않는다.
-  상세 화면의 Evidently 보고서 링크는 `noopener noreferrer`가 있는 새 탭으로 열려야 한다.
-  복원 HTTP에서 수집한 HTML 원문·Content-Type·Cache-Control·CSP를 그대로 재생하고,
-  브라우저가 받은 본문의 SHA-256을 복원 기대값과 대조한다. 본문 표시와 새 탭의 opener 차단,
-  sandbox에 의한 쿠키·localStorage 접근 거절을 확인한다. 개별 차트·지표의 의미나 시각 품질 판정은 아니다.
+  상세 화면의 평가 보고서 링크는 `noopener noreferrer`가 있는 새 탭으로 열려야 한다.
+  DB로 복원한 실행은 React가 평가 상세 응답의 비교 데이터를 읽어 표시하는지 확인한다.
+  과거 HTML이 들어 있는 백업만 별도로 원본과 응답 헤더를 재생해 바이트 일치와 브라우저 격리를 확인한다.
   일반 회원 검사용 쿠키로 다시 열면 403 안내가 나오고 이력·보고서 링크가 없어야 한다.
   같은 브라우저에서 보고서 경로를 GET해 3건 모두 403·no-store이며 HTML이 노출되지 않는지도 확인한다.
   브라우저는 이 Vite origin의 GET만 허용하며 다른 주소·쓰기 요청·예상하지 않은 JS 오류는 실패다.
@@ -1094,8 +1093,8 @@ Prefect를 중지한다. 컨테이너 ID·이미지·Compose 소유권·볼륨 �
 별도 `browser_ui`는 실제 브라우저 버전·목록 건수·페이지 수·예산·권한 화면·정리 결과,
 `details_verified`, `report_documents_verified`, `report_sandbox_verified`, `report_denials_verified`와
 `browser_rendered=true`를 기록한다. 이 증거가 있어야 `management_web_contract.browser_rendered=true`가 된다.
-로컬 브라우저 회귀 테스트는 합성 목록 26건과 상세·보고서 3건을 사용한다. 보고서는 스크립트로 본문을
-표시하는 검증용 HTML이며 실제 Evidently 차트의 검증으로 보고하지 않는다. 변조된 HTML·누락 보고서·
+로컬 브라우저 회귀 테스트는 합성 목록 26건과 상세·보고서 3건을 사용한다. 과거 백업 형식의 검증에는
+스크립트로 본문을 표시하는 테스트용 HTML을 사용한다. 바뀐 HTML·누락된 보고서·
 약화된 CSP·캐시 허용·추가 쿠키 헤더는 성공 처리하지 않는다.
 무료 프록시·브라우저 회귀 테스트는 LLMOps CI에서 잠금 의존성 및 대응 Chromium headless shell 설치 후
 필수 실행한다. Kubernetes 복원 단계에서는 실제 복원 HTTP에서 수집한 응답으로 다시 수행한다.

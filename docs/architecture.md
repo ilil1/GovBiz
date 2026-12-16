@@ -139,8 +139,9 @@ Django는 데이터셋 기준 행 잠금으로 기준 변경과 접수를 직렬
 평가의 기준 스냅샷은 보존합니다. 기존 전체 승인만 있는 기준은 재검토 전 새 접수에 사용할 수 없습니다.
 React 목록은 DB 결과와 마지막 확인 시각을 읽으며 상세 방문 없이 갱신됩니다. 새 모델 실행을 생성하지 않습니다.
 
-`운영자 → React → /api/v1/ops 프록시 → Django 인증·평가 Service → Prefect API → 상시 평가 실행기 → Langfuse / Evidently`로 연결하며,
-평가는 HTTP 요청 밖에서 실행합니다. Django는 요청 UUID·기준/후보 캡처·실행 상태·요약·비교를 저장하고 상세 조회 때 Prefect 상태를 반영합니다.
+운영자가 React에서 평가를 요청하면 Django Ops가 인증과 실행 조건을 확인하고 Prefect에 실행을 요청합니다.
+상시 실행기는 Prefect에서 대기 중인 작업을 가져와 답변을 채점하고 문항별 점수를 Langfuse에 등록합니다.
+Ops는 문항별 결과·비교 JSON·실행 기록을 한 트랜잭션으로 저장합니다. React 평가 보고서는 이 비교 데이터를 사용합니다.
 
 `llm-evaluation-pipelines/`는 공고 답변 평가를 담당합니다. `serve.py`가 Prefect에 작업을 등록하고,
 `orchestration/`의 Flow가 `engine/`에 답변 생성과 채점·비교를 요청합니다.

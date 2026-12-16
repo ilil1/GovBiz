@@ -16,7 +16,7 @@ from prefect import flow
 from prefect.runtime import flow_run
 
 from support_program_evidence.reports.reporting import EVALUATOR_VERSION, write_json
-from pipelines.orchestration.tasks import prepare, publish, render
+from pipelines.orchestration.tasks import compare, prepare, publish
 
 
 @flow(name="govbiz-evidence-capture-evaluation", retries=0, timeout_seconds=300, persist_result=False)
@@ -40,7 +40,7 @@ def evaluate_capture(fixture, capture, reference, output_dir, case_ids: list[str
         write_json(output / "manifest.json", manifest)
         try:
             prepare_results = getattr(prepare, "fn", prepare) if memory else prepare
-            render_results = getattr(render, "fn", render) if memory else render
+            compare_results = getattr(compare, "fn", compare) if memory else compare
             publish_results = getattr(publish, "fn", publish) if memory else publish
             current = prepare_results(fixture, capture, case_ids)
             baseline = prepare_results(fixture, reference, case_ids)
@@ -55,13 +55,12 @@ def evaluate_capture(fixture, capture, reference, output_dir, case_ids: list[str
                 (output / "results.json").write_text(current["frame"].to_json(orient="records", force_ascii=False, indent=2))
             else:
                 current["frame"].to_json(output / "results.json", orient="records", force_ascii=False, indent=2)
-            report = render_results(current, baseline, "" if memory else str(output))
+            report = compare_results(current, baseline)
             comparison_sha256 = sha256(comparison_bytes(report)).hexdigest()
             manifest["stage"] = "publish"
             write_json(output / "manifest.json", manifest)
             score_ids = publish_results(current)
-            manifest.update(status="completed", score_ids=score_ids, comparison_sha256=comparison_sha256,
-                            artifact_sha256=report["artifact_sha256"])
+            manifest.update(status="completed", score_ids=score_ids, comparison_sha256=comparison_sha256)
             if not current["summary"]["completed"] or not baseline["summary"]["completed"]:
                 raise RuntimeError("Source evaluation is incomplete; partial results were preserved")
             manifest["stage"] = "completed"
