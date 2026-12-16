@@ -1,11 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
-import { getEvaluationPrompts, OpsApiError, type EvaluationPrompt } from '../../../data/ops/opsApi'
+import { getDefaultEvaluationPrompt, getEvaluationPrompts, OpsApiError, type EvaluationPrompt } from '../../../data/ops/opsApi'
 
 const listRetryDelays = [3_000, 7_000, 15_000, 30_000]
 
 export function evaluationPromptLabel(prompt: EvaluationPrompt) {
   const version = prompt.source === 'langfuse' ? `평가 v${prompt.version}` : '기존 DB 버전'
   return `${prompt.name} · ${version} · ID ${prompt.id.slice(0, 8)}`
+}
+
+export function useDefaultEvaluationPrompt(enabled: boolean, onExpired: () => void) {
+  const [prompt, setPrompt] = useState<Awaited<ReturnType<typeof getDefaultEvaluationPrompt>>>()
+  const [error, setError] = useState('')
+  const [reload, setReload] = useState(0)
+  const expiry = useRef(onExpired); expiry.current = onExpired
+  useEffect(() => {
+    setPrompt(undefined); setError('')
+    if (!enabled) return
+    const controller = new AbortController()
+    getDefaultEvaluationPrompt(controller.signal).then((result) => {
+      if (!controller.signal.aborted) setPrompt(result)
+    }).catch((reason) => {
+      if (controller.signal.aborted) return
+      if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()
+      else setError('기본 프롬프트를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.')
+    })
+    return () => controller.abort()
+  }, [enabled, reload])
+  return { prompt, error, retry: () => setReload((value) => value + 1) }
 }
 
 export function useEvaluationPrompts(onExpired: () => void) {

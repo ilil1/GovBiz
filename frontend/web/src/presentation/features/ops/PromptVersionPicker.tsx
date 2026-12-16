@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router'
-import { evaluationPromptLabel, useEvaluationPrompts } from './useEvaluationPrompts'
-import { getDefaultEvaluationPrompt, OpsApiError } from '../../../data/ops/opsApi'
+import { evaluationPromptLabel, useDefaultEvaluationPrompt, useEvaluationPrompts } from './useEvaluationPrompts'
+import type { EvaluationPrompt } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 
 const field = 'min-h-11 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm focus:outline-2 focus:outline-brand-primary'
@@ -15,35 +15,32 @@ export function PromptListStatus({ listState, error, retry }: Pick<ReturnType<ty
   </>
 }
 
-export function DefaultPromptPreview({ onExpired, onCopy }: { onExpired: () => void; onCopy?: (text: string) => void }) {
-  const [defaultOpen, setDefaultOpen] = useState(false)
-  const [defaultPrompt, setDefaultPrompt] = useState<{ text: string; sha256: string } | null>(null)
-  const [defaultError, setDefaultError] = useState('')
-  const [defaultLoading, setDefaultLoading] = useState(false)
-  const [defaultRetry, setDefaultRetry] = useState(0)
-  const expiry = useRef(onExpired); expiry.current = onExpired
-  useEffect(() => {
-    if (!defaultOpen) return
-    const controller = new AbortController()
-    setDefaultPrompt(null); setDefaultError(''); setDefaultLoading(true)
-    getDefaultEvaluationPrompt(controller.signal).then((result) => {
-      if (!controller.signal.aborted) setDefaultPrompt(result)
-    }).catch((reason) => {
-      if (controller.signal.aborted) return
-      if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expiry.current()
-      else setDefaultError('기본 프롬프트를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.')
-    }).finally(() => { if (!controller.signal.aborted) setDefaultLoading(false) })
-    return () => controller.abort()
-  }, [defaultOpen, defaultRetry])
-  return <details onToggle={(event) => setDefaultOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer font-semibold">기본 프롬프트 내용 보기</summary>
-    {defaultLoading && <p role="status" className="mt-2">기본 프롬프트를 불러오고 있습니다.</p>}
-    {defaultError && <div role="alert" className="mt-2"><p className="text-red-700">{defaultError}</p><button type="button" className={styles.secondaryButton} onClick={() => setDefaultRetry((value) => value + 1)}>기본 프롬프트 다시 불러오기</button></div>}
-    {defaultPrompt && <>
-      <p className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words">{defaultPrompt.text}</p>
-      <p className="mt-2 break-all text-xs text-ink-muted">SHA-256: {defaultPrompt.sha256}</p>
-      {onCopy && <button type="button" className={`${styles.secondaryButton} mt-3`} onClick={() => onCopy(defaultPrompt.text)}>기본 프롬프트로 새 버전 작성</button>}
-    </>}
+export function DefaultPromptStatus({ error, retry }: Pick<ReturnType<typeof useDefaultEvaluationPrompt>, 'error' | 'retry'>) {
+  return error ? <div role="alert" className="mt-2">
+    <p className="text-red-700">{error}</p>
+    <button type="button" className={styles.secondaryButton} onClick={retry}>기본 프롬프트 다시 불러오기</button>
+  </div> : <p role="status" className="mt-2">기본 프롬프트를 불러오고 있습니다.</p>
+}
+
+export function PromptPreview({ prompt, onExpired, onCopy, disabled }: {
+  prompt?: EvaluationPrompt; onExpired: () => void; onCopy?: (text: string) => void; disabled?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const base = useDefaultEvaluationPrompt(!prompt && open, onExpired)
+  const body = prompt ?? base.prompt
+  return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary className={onCopy ? 'cursor-pointer font-semibold text-brand-primary' : 'cursor-pointer font-semibold'}>
+      {onCopy ? '본문 보기' : prompt ? '선택한 프롬프트 내용 보기' : '기본 프롬프트 내용 보기'}
+    </summary>
+    {open && !body && <DefaultPromptStatus {...base} />}
+    {body && <div className="mt-3 grid min-w-0 gap-3">
+      {onCopy && prompt && <p className="break-all text-ink-muted">ID <code>{prompt.id}</code></p>}
+      <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-muted p-4 font-sans leading-6 [overflow-wrap:anywhere]">{body.text}</pre>
+      <p className="break-all text-xs text-ink-muted">SHA-256: {body.sha256}</p>
+      {onCopy && <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={disabled} onClick={() => onCopy(body.text)}>
+        {prompt ? '이 버전으로 새 버전 작성' : '기본 프롬프트로 새 버전 작성'}
+      </button>}
+    </div>}
   </details>
 }
 
@@ -64,12 +61,7 @@ export function PromptVersionPicker({ value, disabled, onChange, onExpired }: {
     <PromptListStatus {...list} />
     <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 flex-1 basis-60">
-        {!value && <DefaultPromptPreview onExpired={onExpired} />}
-        {selected && <details key={selected.id}>
-          <summary className="cursor-pointer font-semibold">선택한 프롬프트 내용 보기</summary>
-          <p className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words">{selected.text}</p>
-          <p className="mt-2 break-all text-xs text-ink-muted">SHA-256: {selected.sha256}</p>
-        </details>}
+        {(!value || selected) && <PromptPreview key={value} prompt={selected} onExpired={onExpired} />}
       </div>
       {!disabled && <Link className="font-semibold text-brand-primary underline underline-offset-4" to="/ops/prompts">프롬프트 관리로 이동</Link>}
     </div>

@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import type { EvaluationPrompt, ProductionPrompt } from '../../../data/ops/opsApi'
 import { workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
-import { evaluationPromptLabel } from './useEvaluationPrompts'
+import { DefaultPromptStatus } from './PromptVersionPicker'
+import { evaluationPromptLabel, useDefaultEvaluationPrompt } from './useEvaluationPrompts'
 
-type Version = { key: string; label: string; text: string }
+type Version = { key: string; label: string; text?: string }
+const defaultKey = 'evaluation-default'
 
 // 공통 단어를 순서대로 맞춰 중간에 한 문장을 넣어도 뒤의 본문은 변경으로 표시하지 않는다.
 function differences(before: string, after: string) {
@@ -48,8 +50,8 @@ function differences(before: string, after: string) {
       if (match > from) {
         const change = tokens.slice(from, match).join('')
         parts.push(tokens.slice(plain, from).join(''), side === 0
-          ? <del key={from} className="bg-red-100 text-red-900">{change}</del>
-          : <ins key={from} className="bg-green-100 text-green-900">{change}</ins>)
+          ? <del key={from} className="bg-red-100 text-red-900 no-underline">{change}</del>
+          : <ins key={from} className="bg-green-100 text-green-900 no-underline">{change}</ins>)
         plain = match
       }
       from = match + 1
@@ -60,8 +62,8 @@ function differences(before: string, after: string) {
   return [highlight(left, 0, endA), highlight(right, 1, endB)]
 }
 
-export function PromptComparison({ releases, prompts }: {
-  releases: ProductionPrompt['release'][]; prompts: EvaluationPrompt[]
+export function PromptComparison({ releases, prompts, onExpired }: {
+  releases: ProductionPrompt['release'][]; prompts: EvaluationPrompt[]; onExpired: () => void
 }) {
   const versions: Version[] = [
     ...releases.map((item, index) => ({
@@ -70,12 +72,17 @@ export function PromptComparison({ releases, prompts }: {
     })),
     ...prompts.map((item) => ({ key: item.id, text: item.text, label: evaluationPromptLabel(item) })),
   ]
+  // 최초 운영 등록 전에는 서비스 기본값이 이미 같은 지시문을 가리킨다.
+  if (releases[0]?.version !== 0) versions.push({ key: defaultKey, label: '기본 프롬프트' })
   const [left, setLeft] = useState(versions[0]?.key)
   const [right, setRight] = useState(prompts.find((p) => p.id !== left)?.id ?? versions[1]?.key)
+  const base = useDefaultEvaluationPrompt(left === defaultKey || right === defaultKey, onExpired)
   const before = versions.find((item) => item.key === left)
   const after = versions.find((item) => item.key === right)
-  const same = before && after && before.text === after.text
-  const diff = before && after && !same ? differences(before.text, after.text) : null
+  const beforeText = before?.key === defaultKey ? base.prompt?.text : before?.text
+  const afterText = after?.key === defaultKey ? base.prompt?.text : after?.text
+  const same = beforeText !== undefined && beforeText === afterText
+  const diff = beforeText !== undefined && afterText !== undefined && !same ? differences(beforeText, afterText) : null
   const column = (item: Version | undefined, index: 0 | 1, select: (value: string) => void) =>
     <div className="grid min-w-0 content-start gap-2">
       <label className="grid min-w-0 gap-2 font-semibold">{index === 0 ? '기준 버전' : '비교할 버전'}
@@ -89,14 +96,14 @@ export function PromptComparison({ releases, prompts }: {
           {versions.map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}
         </select>
       </label>
-      {item && <pre className="min-w-0 whitespace-pre-wrap rounded-xl bg-white p-4 font-sans leading-6 [overflow-wrap:anywhere]">{diff?.[index] ?? item.text}</pre>}
+      {item && (item.key === defaultKey && !base.prompt
+        ? <DefaultPromptStatus {...base} />
+        : <pre className="min-w-0 whitespace-pre-wrap rounded-xl bg-white p-4 font-sans leading-6 [overflow-wrap:anywhere]">{diff?.[index] ?? (index === 0 ? beforeText : afterText)}</pre>)}
     </div>
   return <section aria-label="프롬프트 본문 비교" className="grid min-w-0 gap-3 rounded-xl bg-surface-muted p-4">
     <div className="flex flex-wrap items-center gap-3">
       <h3 className="font-bold">프롬프트 본문 비교</h3>
-      {before && after && (same ? <span className={workspaceTagClassName('ok')}>본문 동일</span> : <>
-        <span className="text-red-800"><del>삭제</del></span><span className="text-green-800"><ins>추가</ins></span>
-      </>)}
+      {same && <span className={workspaceTagClassName('ok')}>본문 동일</span>}
     </div>
     {!!releases.at(-1)?.previous_version && <p className="text-ink-muted">운영 변경 이력에서 ‘이전 버전 보기’를 누르면 비교할 수 있는 운영 버전이 추가됩니다.</p>}
     <div className="grid max-h-[65vh] min-w-0 gap-3 overflow-y-auto md:grid-cols-2">

@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
 import { createEvaluationPrompt, OpsApiError, type ProductionPrompt } from '../../../data/ops/opsApi'
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { ProductionPromptPanel } from './ProductionPromptPanel'
-import { DefaultPromptPreview, PromptListStatus } from './PromptVersionPicker'
+import { PromptListStatus, PromptPreview } from './PromptVersionPicker'
 import { useEvaluationPrompts } from './useEvaluationPrompts'
 import { PromptComparison } from './PromptComparison'
 
@@ -15,7 +14,7 @@ const field = 'min-h-11 w-full rounded-xl border border-line bg-white px-3 py-2 
 
 export function PromptManagementPage({ owner, onExpired }: Props) {
   return <>
-    <WorkspacePageHeader title="프롬프트 관리" actions={<Link className={styles.secondaryButton} to="/ops/evaluations/new">새 평가 만들기</Link>} />
+    <WorkspacePageHeader title="프롬프트 관리" />
     <div className={styles.content}>
       <ProductionPromptPanel owner={owner} onExpired={onExpired}>
         {(releases) => <EvaluationPromptLibrary owner={owner} onExpired={onExpired} releases={releases} />}
@@ -37,6 +36,7 @@ function EvaluationPromptLibrary({ owner, onExpired, releases }: Props & { relea
   const nameInput = useRef<HTMLInputElement>(null)
   const bodyInput = useRef<HTMLTextAreaElement>(null)
   const active = releases[0]
+  const canCompare = prompts.length > 0 || !!active?.version
   const canSave = ready && !saving && !uncertain && !!draft?.name.trim() && !!draft.text.trim()
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const editing = !!draft
@@ -75,11 +75,11 @@ function EvaluationPromptLibrary({ owner, onExpired, releases }: Props & { relea
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-2">
         <h2 className={styles.cardTitle}>평가용 프롬프트</h2>
-        {ready && <span className={workspaceTagClassName('muted')}>{prompts.length}개</span>}
+        {ready && <span className={workspaceTagClassName('muted')}>{prompts.length + 1}개</span>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {ready && !uncertain && <button type="button" className={styles.secondaryButton} disabled={saving} onClick={reload}>목록 새로고침</button>}
-        <button type="button" className={styles.secondaryButton} aria-expanded={comparing} disabled={editing || (!comparing && releases.length + prompts.length < 2)} onClick={() => setComparing(!comparing)}>
+        <button type="button" className={styles.secondaryButton} aria-expanded={comparing} disabled={editing || (!comparing && !canCompare)} onClick={() => setComparing(!comparing)}>
           {comparing ? '버전 비교 닫기' : '버전 비교'}
         </button>
         {!editing && <button type="button" disabled={uncertain} className={styles.primaryButton} onClick={() => start()}>새 프롬프트 버전 등록</button>}
@@ -89,7 +89,7 @@ function EvaluationPromptLibrary({ owner, onExpired, releases }: Props & { relea
     {notice && <p role="status" className="font-semibold text-brand-primary">{notice}</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {uncertain && <button type="button" className={`${styles.secondaryButton} self-start`} onClick={reload}>목록 다시 불러오기</button>}
-    {comparing && <PromptComparison key={active?.version} releases={releases} prompts={prompts} />}
+    {comparing && <PromptComparison key={active?.version} releases={releases} prompts={prompts} onExpired={onExpired} />}
     {draft && <form aria-label="새 프롬프트 버전 등록" className="grid min-w-0 gap-4 rounded-xl bg-surface-muted p-4" onSubmit={(event) => { event.preventDefault(); void save() }}>
       <div>
         <h3 className="font-bold">새 프롬프트 버전 등록</h3>
@@ -107,9 +107,14 @@ function EvaluationPromptLibrary({ owner, onExpired, releases }: Props & { relea
         <button type="submit" className={styles.primaryButton} disabled={!canSave}>{saving ? '등록 중…' : '프롬프트 버전 등록'}</button>
       </div>
     </form>}
-    <DefaultPromptPreview onExpired={onExpired} onCopy={editing || uncertain ? undefined : (text) => start('기본 프롬프트 복사', text)} />
-    {ready && prompts.length === 0 && <p className="rounded-xl bg-surface-muted p-4 text-ink-muted">등록된 평가용 프롬프트가 없습니다.</p>}
-    {prompts.length > 0 && <ul className="max-h-[38rem] divide-y divide-line overflow-y-auto rounded-xl border border-line" aria-label="평가 프롬프트 버전 목록">
+    <ul className="max-h-[38rem] divide-y divide-line overflow-y-auto rounded-xl border border-line" aria-label="평가 프롬프트 버전 목록">
+      <li className="grid min-w-0 gap-2 p-4">
+        <div className="flex items-center gap-3">
+          <span className={workspaceTagClassName('muted')}>내장</span>
+          <strong>기본 프롬프트</strong>
+        </div>
+        <PromptPreview onExpired={onExpired} disabled={editing || uncertain} onCopy={(text) => start('기본 프롬프트 복사', text)} />
+      </li>
       {prompts.map((prompt) => <li className="grid min-w-0 gap-2 p-4" key={prompt.id}>
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           <span className={workspaceTagClassName('info')}>{prompt.source === 'langfuse' ? `평가 v${prompt.version}` : '기존 DB 버전'}</span>
@@ -117,16 +122,8 @@ function EvaluationPromptLibrary({ owner, onExpired, releases }: Props & { relea
           {active?.source_prompt_id === prompt.id && active.evaluation_version === prompt.version && active.sha256 === prompt.sha256 && <span className={workspaceTagClassName('ok')}>현재 운영 원본</span>}
           <time className="text-ink-muted sm:ml-auto" dateTime={prompt.created_at}>{new Date(prompt.created_at).toLocaleString('ko-KR')}</time>
         </div>
-        <details>
-          <summary className="cursor-pointer font-semibold text-brand-primary">본문 보기</summary>
-          <div className="mt-3 grid min-w-0 gap-3">
-            <p className="break-all text-ink-muted">ID <code>{prompt.id}</code></p>
-            <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-muted p-4 font-sans leading-6 [overflow-wrap:anywhere]">{prompt.text}</pre>
-            <p className="break-all text-xs text-ink-muted">SHA-256: {prompt.sha256}</p>
-            <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={editing || uncertain} onClick={() => start(prompt.name, prompt.text)}>이 버전으로 새 버전 작성</button>
-          </div>
-        </details>
+        <PromptPreview prompt={prompt} onExpired={onExpired} disabled={editing || uncertain} onCopy={(text) => start(prompt.name, text)} />
       </li>)}
-    </ul>}
+    </ul>
   </section>
 }
