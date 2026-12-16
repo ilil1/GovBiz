@@ -36,6 +36,15 @@ def _valid_text(value, limit):
     )
 
 
+def valid_prompt_content(data):
+    return (
+        isinstance(data, dict)
+        and set(data) == {"name", "text"}
+        and _valid_text(data["name"], 150)
+        and _valid_text(data["text"], 12000)
+    )
+
+
 def default_prompt():
     """평가와 운영 기본값 복원에 같은 릴리스의 본문을 사용한다."""
     release = read_release()
@@ -100,12 +109,7 @@ def api_prompts(request):
         return Response({"prompts": [{**item, "source": "langfuse"} for item in versions] + legacy})
 
     data = request.data
-    if (
-        not isinstance(data, dict)
-        or set(data) != {"name", "text"}
-        or not _valid_text(data["name"], 150)
-        or not _valid_text(data["text"], 12000)
-    ):
+    if not valid_prompt_content(data):
         return Response(
             {"code": "PROMPT_VALIDATION_ERROR", "detail": "이름과 프롬프트 내용을 확인하세요."},
             status=400,

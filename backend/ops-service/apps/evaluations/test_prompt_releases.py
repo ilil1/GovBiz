@@ -167,6 +167,82 @@ class PromptReleaseTests(ReviewFixture, TestCase):
             format="json",
         )
 
+    def publish_direct(
+        self, expected=0, text="인용한 공고의 지원 대상과 기한을 알려주세요.", **changes
+    ):
+        return self.client.post(
+            URL,
+            {
+                "environment": "development",
+                "expected_version": expected,
+                "direct_prompt": {"name": "  지원 대상 안내  ", "text": text},
+                "reason": "  변경된 접수 조건 반영  ",
+                **changes,
+            },
+            format="json",
+        )
+
+    def test_direct_create_edit_and_restore_keep_history_without_an_approval(self):
+        first = self.publish_direct().json()["release"]
+        self.assertEqual(first["version"], 1)
+        self.assertEqual(first["source"], "direct")
+        self.assertEqual(first["name"], "지원 대상 안내")
+        self.assertEqual(first["actor"], self.user.get_username())
+        self.assertEqual(first["reason"], "변경된 접수 조건 반영")
+        self.assertEqual(first["sha256"], sha256(first["text"].encode()).hexdigest())
+        for key in ("run_id", "review_id", "evaluation_version", "source_prompt_id"):
+            self.assertIsNone(first[key])
+        current, created = ensure_default_prompt()
+        self.assertFalse(created)
+        self.assertEqual(current["text"], first["text"])
+        edited = self.publish_direct(1, "대상을 명시하세요.\n근거도 인용하세요.").json()["release"]
+        self.assertEqual(edited["version"], 2)
+        self.assertEqual(edited["previous_prompt_id"], first["prompt_id"])
+        self.assertEqual(self.client.get(URL + "?version=1").json()["release"], first)
+        self.assertEqual(scheduled_prompt()["text"], edited["text"])
+        restored = self.restore(2, first).json()["release"]
+        self.assertEqual(restored["source"], "direct")
+        self.assertEqual(restored["version"], 3)
+        self.assertEqual(restored["restored_version"], 1)
+        self.assertIsNone(restored["run_id"])
+        self.assertEqual(scheduled_prompt()["text"], first["text"])
+        default = self.client.get(URL + "?version=0").json()["release"]
+        self.assertEqual(self.restore(3, default).json()["release"]["source"], "default")
+
+    def test_direct_change_and_reviewed_change_keep_separate_sources(self):
+        self.assertEqual(ensure_default_prompt()[0]["source"], "default")
+        direct = self.publish_direct(1).json()["release"]
+        self.assertEqual(direct["source"], "direct")
+        approval = self.review().json()["reviews"][0]["id"]
+        approved = self.apply_prompt(self.run, approval, expected=2).json()["release"]
+        self.assertEqual(approved["source"], "evaluation")
+        self.assertEqual(approved["run_id"], str(self.run.pk))
+        self.assertEqual(self.restore(3, direct).json()["release"]["source"], "direct")
+
+    def test_direct_change_rejects_invalid_content_mixed_actions_stale_or_same_version(self):
+        for changes in (
+            {"reason": " "},
+            {"reason": "가" * 301},
+            {"text": " "},
+            {"text": "가" * 12001},
+            {"text": "지시문\x00"},
+            {"direct_prompt": {"name": " ", "text": "본문"}},
+            {"direct_prompt": {"name": "가" * 151, "text": "본문"}},
+            {"direct_prompt": {"name": "제목", "text": "본문", "actor": "다른 사용자"}},
+            {"run_id": str(self.run.pk), "review_id": 1, "target_sha256": "a" * 64},
+            {"restore_version": 0, "target_sha256": "a" * 64},
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.publish_direct(**changes).status_code, 400)
+        self.assertEqual(self.publish_direct(environment="production").status_code, 409)
+        self.assertFalse(self.urls)
+        self.assertEqual(self.publish_direct().status_code, 200)
+        self.assertEqual(self.publish_direct(0, "다른 본문").status_code, 409)
+        self.assertEqual(self.publish_direct(1).status_code, 409)
+        self.client.force_authenticate(user=None)
+        self.assertIn(self.publish_direct(1, "다른 본문").status_code, (401, 403))
+        self.assertEqual(len(self.releases), 1)
+
     def register_default(self, fingerprint, environment="development"):
         call_command(
             "register_default_prompt",

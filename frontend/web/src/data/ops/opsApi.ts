@@ -659,7 +659,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
       : error?.code === 'PROMPT_RELEASES_DISABLED' ? '이 환경에서는 운영 프롬프트 관리가 꺼져 있습니다.'
       : error?.code === 'PROMPT_RELEASE_CONFLICT' ? '운영 버전 또는 평가 승인이 변경되었습니다. 현재 버전과 승인 상태를 다시 확인해 주세요.'
       : path.startsWith('/prompts/production') && error?.code === 'PROMPT_STORE_UNAVAILABLE' ? '운영 프롬프트를 확인할 수 없습니다. Langfuse 연결을 확인하고 현재 버전을 다시 조회해 주세요.'
-      : error?.code === 'INVALID_PROMPT_RELEASE' ? '적용할 버전과 변경 사유를 확인해 주세요.'
+      : error?.code === 'INVALID_PROMPT_RELEASE' ? '적용할 프롬프트와 변경 사유를 확인해 주세요.'
       : error?.code === 'RESULTS_UNAVAILABLE' ? '저장된 검토 자료와 평가 결과의 무결성을 확인할 수 없습니다. 운영자에게 확인해 주세요.'
       : error?.code === 'PREFECT_LOGS_UNAVAILABLE' ? '기록을 가져오지 못했습니다. 잠시 후 다시 확인하세요.'
       : error?.code === 'PREFECT_RUN_NOT_SUBMITTED' ? '아직 실행이 접수되지 않았습니다. 상태를 다시 확인하세요.'
@@ -691,6 +691,7 @@ const productionPromptSchema = z.object({
   environment: z.string().min(1),
   release: z.object({
     version: z.number().int().nonnegative(), name: z.string().min(1), text: z.string().min(1),
+    source: z.enum(['direct', 'evaluation', 'default']).optional(),
     prompt_id: z.uuid().nullish(), source_prompt_id: z.uuid().nullish(),
     previous_prompt_id: z.uuid().nullish(), restored_prompt_id: z.uuid().nullish(),
     sha256: z.string().regex(/^[a-f0-9]{64}$/), evaluation_version: z.number().int().positive().nullable(),
@@ -700,8 +701,10 @@ const productionPromptSchema = z.object({
   }),
 })
 export type ProductionPrompt = z.infer<typeof productionPromptSchema>
-type PromptChange = { expected_version: number; environment: string; target_sha256: string; reason: string }
-  & ({ run_id: string; review_id: number } | { restore_version: number })
+type PromptChange = { expected_version: number; environment: string; reason: string }
+  & ({ run_id: string; review_id: number; target_sha256: string }
+    | { restore_version: number; target_sha256: string }
+    | { direct_prompt: { name: string; text: string } })
 
 export const getProductionPrompt = (version?: number, signal?: AbortSignal) =>
   request('/prompts/production' + (version === undefined ? '' : `?version=${version}`), productionPromptSchema, { signal })

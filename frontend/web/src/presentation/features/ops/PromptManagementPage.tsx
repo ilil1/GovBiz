@@ -6,11 +6,9 @@ import { ProductionPromptPanel } from './ProductionPromptPanel'
 import { PromptListStatus, PromptPreview } from './PromptVersionPicker'
 import { useEvaluationPrompts } from './useEvaluationPrompts'
 import { PromptComparison } from './PromptComparison'
+import { PromptFields, type PromptDraft } from './PromptEditor'
 
 type Props = { owner: string; onExpired: () => void }
-type Draft = { name: string; text: string }
-
-const field = 'min-h-11 w-full rounded-xl border border-line bg-white px-3 py-2 font-normal focus:outline-2 focus:outline-brand-primary'
 
 export function PromptManagementPage({ owner, onExpired }: Props) {
   return <>
@@ -26,23 +24,18 @@ export function PromptManagementPage({ owner, onExpired }: Props) {
 function EvaluationPromptLibrary({ owner, onExpired, releases }: Props & { releases: ProductionPrompt['release'][] }) {
   const list = useEvaluationPrompts(onExpired)
   const { prompts, ready, retry, add } = list
-  const [draft, setDraft] = useState<Draft>()
+  const [draft, setDraft] = useState<PromptDraft>()
   const [saving, setSaving] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [comparing, setComparing] = useState(false)
   const mounted = useRef(true)
-  const nameInput = useRef<HTMLInputElement>(null)
-  const bodyInput = useRef<HTMLTextAreaElement>(null)
   const active = releases[0]
   const canCompare = prompts.length > 0 || !!active?.version
   const canSave = ready && !saving && !uncertain && !!draft?.name.trim() && !!draft.text.trim()
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const editing = !!draft
-  useEffect(() => {
-    if (editing) (bodyInput.current?.value ? bodyInput.current : nameInput.current)?.focus()
-  }, [editing])
 
   function start(name = '', text = '') {
     setNotice(''); setError(''); setComparing(false)
@@ -93,14 +86,9 @@ function EvaluationPromptLibrary({ owner, onExpired, releases }: Props & { relea
     {draft && <form aria-label="새 프롬프트 버전 등록" className="grid min-w-0 gap-4 rounded-xl bg-surface-muted p-4" onSubmit={(event) => { event.preventDefault(); void save() }}>
       <div>
         <h3 className="font-bold">새 프롬프트 버전 등록</h3>
-        <p className="mt-1 leading-6 text-ink-muted">Langfuse에 평가용 버전으로 저장합니다. 운영 반영은 평가 이력에서 최종 승인 후 진행합니다.</p>
+        <p className="mt-1 leading-6 text-ink-muted">평가용 버전으로 저장합니다. 현재 공고 답변은 바뀌지 않습니다.</p>
       </div>
-      <label className="grid gap-2 font-semibold">버전 이름
-        <input ref={nameInput} required className={field} value={draft.name} maxLength={150} disabled={saving} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-      </label>
-      <label className="grid gap-2 font-semibold">프롬프트 본문
-        <textarea ref={bodyInput} required className={`${field} leading-6`} rows={8} value={draft.text} maxLength={12000} disabled={saving} onChange={(event) => setDraft({ ...draft, text: event.target.value })} />
-      </label>
+      <PromptFields draft={draft} onChange={setDraft} disabled={saving} />
       <div className="flex flex-wrap items-center justify-end gap-2">
         <span className="mr-auto text-ink-muted">{draft.text.length.toLocaleString('ko-KR')} / 12,000자</span>
         <button type="button" className={styles.secondaryButton} disabled={saving} onClick={() => { setDraft(undefined); if (!uncertain) setError('') }}>취소</button>

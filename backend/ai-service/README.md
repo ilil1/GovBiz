@@ -45,7 +45,7 @@ supervisor가 직접 신청서·작업을 생성하지 않습니다. 제출 서�
 검색과 생성 사이의 Core 검증 경계를 유지하므로 Qdrant를 생성 Agent가 다시 조회하지 않습니다.
 Qdrant 클라이언트·OpenAI 임베딩의 원시 응답 검증, 컬렉션 이름과 현재 버전 필터는 그대로이며 데이터 재색인이 필요 없습니다.
 
-상세 공고 답변에 [T4에서 승인한 운영 프롬프트](../ops-service/README.md)를 적용할 수 있습니다.
+상세 공고 답변에는 [프롬프트 관리에서 직접 적용하거나 T4 평가를 거쳐 승인한 운영 프롬프트](../ops-service/README.md)를 사용합니다.
 Docker Compose와 Langfuse가 연결된 Kubernetes 배포는 `LLMOPS_PROMPT_RELEASES_ENABLED=true`를 기본으로 사용합니다.
 AI와 Ops에 같은 Langfuse 프로젝트와 `LANGFUSE_ENVIRONMENT`를 지정하세요. AI에는 `LANGFUSE_ENABLED=true`와
 접속 주소, 프로젝트 키가 필요합니다. Python으로 직접 실행할 때 운영 프롬프트 설정을 생략하거나

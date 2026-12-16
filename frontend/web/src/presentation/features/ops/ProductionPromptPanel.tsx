@@ -2,8 +2,12 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { changeProductionPrompt, getProductionPrompt, OpsApiError, type ProductionPrompt } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
+import { PromptReleaseSummary } from './PromptReleaseSummary'
+import { PromptComparison } from './PromptComparison'
+import { DirectPromptEditor, type DirectDraft } from './PromptEditor'
 
 type Release = ProductionPrompt['release']
+const historyPageSize = 5
 type Candidate = Pick<Release, 'name' | 'text' | 'sha256'> & { id: string; version: number; runId: string; reviewId: number }
 type Target = Candidate | Release
 
@@ -31,7 +35,7 @@ function PromptId({ id, label = 'ID' }: { id?: string | null; label?: string }) 
   </span>
 }
 
-function ReleaseInfo({ release, showApprovalLink = false, historical = false }: { release: Release; showApprovalLink?: boolean; historical?: boolean }) {
+function ReleaseInfo({ release, showApprovalLink = false }: { release: Release; showApprovalLink?: boolean }) {
   if (!release.created_at) return null
   const approvalRunId = showApprovalLink && release.run_id
   return <dl className="flex flex-wrap gap-x-6 gap-y-2 text-sm leading-6 [overflow-wrap:anywhere]">
@@ -62,7 +66,7 @@ function ReleaseInfo({ release, showApprovalLink = false, historical = false }: 
         <span>{release.reason || '기록 없음'}</span>
         {approvalRunId && <Link to={`/ops/evaluations/${approvalRunId}`}
           className="inline-flex items-center gap-1 border-b border-current font-semibold leading-5 text-brand-primary no-underline [word-break:keep-all]">
-          {historical ? `운영 v${release.version} 승인 평가 보기` : '현재 운영 버전을 승인한 평가 보기'}
+          현재 운영 버전을 승인한 평가 보기
           <span aria-hidden="true">→</span>
         </Link>}
       </dd>
@@ -74,36 +78,37 @@ function PromptBody({ value }: { value: Target }) {
   return <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-lg bg-white p-3 font-sans leading-6">{value.text}</pre>
 }
 
-function PromptText({ value }: { value: Release }) {
-  return <details className="min-w-0 text-sm">
-    <summary className="cursor-pointer font-semibold text-brand-primary">본문 확인 · {value.sha256.slice(0, 10)}</summary>
-    <PromptBody value={value} />
-  </details>
+function RestoreReview({ active, target, environment }: { active: Release; target: Release; environment: string }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { heading.current?.focus() }, [])
+  return <>
+    <h3 ref={heading} tabIndex={-1} className="scroll-mt-28 text-base font-bold focus:outline-none">복원할 프롬프트 확인</h3>
+    <dl className="grid min-w-0 gap-3 rounded-xl border border-line bg-white p-4 [overflow-wrap:anywhere] @min-[34rem]/restore:grid-cols-2">
+      <div>
+        <dt className="text-ink-muted">현재 사용 중</dt>
+        <dd className="mt-1 font-semibold">{label(active)}</dd>
+      </div>
+      <div className="border-t border-line pt-3 @min-[34rem]/restore:border-t-0 @min-[34rem]/restore:border-l @min-[34rem]/restore:pt-0 @min-[34rem]/restore:pl-4">
+        <dt className="text-brand-hover">복원할 본문</dt>
+        <dd className="mt-1 font-semibold">{label(target)}</dd>
+      </div>
+    </dl>
+    <p className="leading-6 [word-break:keep-all]">확정하면 {environment}에서 다음 공고 답변부터 복원한 본문을 사용합니다. 기존 이력은 유지되고 새 운영 버전이 생성됩니다.</p>
+    <details className="min-w-0">
+      <summary className="cursor-pointer font-semibold text-brand-primary">복원할 본문 보기</summary>
+      <PromptBody value={target} />
+    </details>
+  </>
 }
 
-function ReleaseOrigin({ release }: { release: Release }) {
-  return <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-    <strong className="text-base [overflow-wrap:anywhere]">{label(release)}</strong>
-    {!!release.version && <PromptId id={release.prompt_id} />}
-    {release.evaluation_version && <>
-      <span className="font-semibold">원본 프롬프트 · 평가 v{release.evaluation_version}</span>
-      <PromptId id={release.source_prompt_id} />
-    </>}
-  </div>
-}
-
-function PromptSection({ detail, environment, badge, children }: {
-  detail: boolean; environment?: string; badge?: ReactNode; children: ReactNode
+function PromptSection({ detail, badge, children }: {
+  detail: boolean; badge?: ReactNode; children: ReactNode
 }) {
   const title = '공고 답변 운영 프롬프트'
-  return <section aria-label={title} className={detail ? 'grid min-w-0 gap-3 rounded-xl border border-line bg-white p-4' : `${styles.card} grid min-w-0 gap-4`}>
+  return <section aria-label={title} className={detail ? 'grid min-w-0 gap-3 rounded-xl border border-line bg-white p-4' : `${styles.card} min-w-0`}>
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
       {detail ? <h4 className="text-base font-bold">{title}</h4> : <h2 className={styles.cardTitle}>{title}</h2>}
       {badge}
-      {!detail && environment && <dl className="flex min-w-0 flex-wrap items-baseline gap-x-2 rounded-lg bg-surface-muted px-3 py-1.5 text-sm">
-        <dt className="text-ink-muted">적용 환경</dt>
-        <dd className="font-semibold [overflow-wrap:anywhere]">{environmentName(environment)}</dd>
-      </dl>}
     </div>
     {children}
   </section>
@@ -217,6 +222,11 @@ export function ProductionPromptPanel({ owner, onExpired, candidate, children }:
 }) {
   const [current, setCurrent] = useState<ProductionPrompt>()
   const [history, setHistory] = useState<Release[]>([])
+  const [historyLimit, setHistoryLimit] = useState(historyPageSize)
+  const [historyError, setHistoryError] = useState(false)
+  const [comparing, setComparing] = useState(false)
+  const actionTrigger = useRef<HTMLButtonElement>(null)
+  const [draft, setDraft] = useState<DirectDraft>()
   const [target, setTarget] = useState<Target>()
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
@@ -227,6 +237,13 @@ export function ProductionPromptPanel({ owner, onExpired, candidate, children }:
   const expiry = useRef(onExpired)
   expiry.current = onExpired
 
+  useEffect(() => {
+    if (!target && !draft && actionTrigger.current && !busy) {
+      actionTrigger.current.focus()
+      actionTrigger.current = null
+    }
+  }, [target, draft, busy])
+
   function failed(cause: unknown) {
     if (cause instanceof OpsApiError && [401, 403].includes(cause.status)) expiry.current()
     else if (cause instanceof OpsApiError && cause.code === 'PROMPT_RELEASES_DISABLED') setUnavailable(true)
@@ -235,45 +252,80 @@ export function ProductionPromptPanel({ owner, onExpired, candidate, children }:
 
   useEffect(() => {
     const controller = new AbortController()
-    setError(''); setNotice(''); setHistory([]); setCurrent(undefined); setTarget(undefined); setReason('')
+    setError(''); setNotice(''); setHistory([]); setComparing(false); setCurrent(undefined); setTarget(undefined); setReason('')
+    setHistoryLimit(historyPageSize); setHistoryError(false)
     getProductionPrompt(undefined, controller.signal).then((data) => {
       if (!controller.signal.aborted) setCurrent(data)
     }).catch((cause) => { if (!controller.signal.aborted) failed(cause) })
     return () => controller.abort()
   }, [revision])
 
-  async function earlier(version: number, restore = false) {
+  const active = current?.release
+  const previous = (history.at(-1) ?? active)?.previous_version
+  const loadingHistory = !candidate && !!previous && history.length < historyLimit && !historyError
+  // 운영에 쓰이지 않은 중간 버전은 건너뛰고 실제로 적용한 이력만 순서대로 읽는다.
+  useEffect(() => {
+    if (!current || !loadingHistory || !previous) return
+    const controller = new AbortController()
+    getProductionPrompt(previous, controller.signal).then(({ environment, release }) => {
+      if (controller.signal.aborted) return
+      if (environment !== current.environment || release.version !== previous ||
+          (release.previous_version !== null && release.previous_version >= previous)) throw new Error()
+      setHistory((items) => [...items, release])
+    }).catch((cause) => {
+      if (controller.signal.aborted) return
+      if (cause instanceof OpsApiError && [401, 403].includes(cause.status)) expiry.current()
+      else setHistoryError(true)
+    })
+    return () => controller.abort()
+  }, [current, loadingHistory, previous])
+
+  async function reviewDefault() {
     if (!current || busy) return
     setBusy(true); setNotice('')
     try {
-      const item = await getProductionPrompt(version)
-      if (item.environment !== current.environment || item.release.version !== version) throw new Error()
-      if (restore) setTarget(item.release)
-      else setHistory([...history, item.release])
+      const item = await getProductionPrompt(0)
+      if (item.environment !== current.environment || item.release.version !== 0) throw new Error()
+      if (item.release.sha256 === current.release.sha256) setNotice('서비스 기본값과 현재 운영 중인 본문이 같습니다.')
+      else setTarget(item.release)
     } catch (cause) { failed(cause) }
     finally { setBusy(false) }
   }
 
-  async function save() {
-    if (!current || !target || busy || !reason.trim()) return
+  function startDraft(mode: DirectDraft['mode'], trigger: HTMLButtonElement) {
+    if (!current) return
+    actionTrigger.current = trigger
+    setNotice(''); setComparing(false)
+    setDraft(mode === 'edit' ? { mode, name: current.release.name, text: current.release.text } : { mode, name: '', text: '' })
+  }
+
+  async function save(changeReason: string) {
+    const value = draft ?? target
+    if (!current || !value || busy || error || !changeReason.trim()) return
     setBusy(true)
     try {
+      const action = 'mode' in value
+        ? { direct_prompt: { name: value.name.trim(), text: value.text } }
+        : 'runId' in value
+          ? { run_id: value.runId, review_id: value.reviewId, target_sha256: value.sha256 }
+          : { restore_version: value.version, target_sha256: value.sha256 }
       const updated = await changeProductionPrompt({
         expected_version: current.release.version, environment: current.environment,
-        reason: reason.trim(), target_sha256: target.sha256,
-        ...('runId' in target ? { run_id: target.runId, review_id: target.reviewId } : { restore_version: target.version }),
+        reason: changeReason.trim(), ...action,
       }, owner)
-      if (updated.environment !== current.environment || updated.release.sha256 !== target.sha256 ||
+      const matches = 'mode' in value
+        ? updated.release.source === 'direct' && updated.release.text === value.text && updated.release.name === value.name.trim()
+        : updated.release.sha256 === value.sha256
+      if (!matches || updated.environment !== current.environment || updated.release.version <= current.release.version ||
           updated.release.previous_version !== current.release.version) throw new Error()
-      setCurrent(updated); setTarget(undefined); setReason(''); setHistory([])
-      setNotice(`운영 v${updated.release.version} · ‘${target.name}’ 프롬프트를 ${'runId' in target ? '적용' : '복원'}했습니다.`)
+      if (!candidate && current.release.version) setHistory([current.release, ...history].slice(0, historyLimit))
+      setCurrent(updated); setDraft(undefined); setTarget(undefined); setReason(''); setComparing(false)
+      setNotice(`운영 v${updated.release.version} · ‘${value.name.trim()}’ 프롬프트를 ${'restore_version' in action ? '복원' : '적용'}했습니다.`)
     } catch (cause) { failed(cause) }
     finally { setBusy(false) }
   }
 
-  const active = current?.release
-  const previous = history.length ? history.at(-1)?.previous_version : active?.previous_version
-  const disabled = busy || !!error || !!target
+  const disabled = busy || !!error || !!target || !!draft
   if (unavailable) {
     const message = '이 환경에서는 운영 프롬프트 관리가 꺼져 있습니다. AI와 Ops 서비스의 운영 프롬프트 설정을 확인해 주세요.'
     return candidate ? <BlockedPromptReview reasons={[message]} /> : <>
@@ -282,7 +334,23 @@ export function ProductionPromptPanel({ owner, onExpired, candidate, children }:
     </>
   }
   const comparison = active && candidate ? comparePrompts(active, candidate) : undefined
-  const section = <PromptSection detail={!!candidate} environment={current?.environment} badge={comparison?.badge}>
+  const canRestoreDefault = active?.run_id || active?.source === 'direct'
+  const toolbar = !candidate && active && <>
+    {!previous && <span className={workspaceTagClassName('muted')}>{1 + history.length}개</span>}
+    <div className="ml-auto flex flex-wrap items-center gap-2 max-[520px]:w-full max-[520px]:[&>button]:grow max-[520px]:[&>button]:px-2">
+      <button type="button" className={styles.secondaryButton} disabled={disabled} aria-label="운영 목록 새로고침" onClick={() => setRevision((v) => v + 1)}>목록 새로고침</button>
+      <button type="button" className={styles.secondaryButton} disabled={disabled || !active.version} aria-expanded={comparing}
+        aria-label={comparing ? '운영 버전 비교 닫기' : '운영 버전 비교'} onClick={() => setComparing(!comparing)}>
+        {comparing ? '버전 비교 닫기' : '버전 비교'}
+      </button>
+      <button type="button" className={styles.primaryButton} disabled={disabled} onClick={(event) => startDraft('new', event.currentTarget)}>새 운영 버전 등록</button>
+    </div>
+  </>
+  const editButton = <button type="button" className={`${styles.secondaryButton} ml-auto`} disabled={disabled} onClick={(event) => startDraft('edit', event.currentTarget)}>
+    <svg aria-hidden="true" className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15z" /></svg>
+    현재 버전 수정
+  </button>
+  const section = <PromptSection detail={!!candidate} badge={comparison?.badge ?? toolbar}>
     {error && <div className="flex flex-wrap items-center gap-3">
       <p role="alert" className="text-sm text-red-700">{error}</p>
       <button type="button" disabled={busy} className={styles.secondaryButton} onClick={() => setRevision((v) => v + 1)}>운영 버전 다시 조회</button>
@@ -293,42 +361,48 @@ export function ProductionPromptPanel({ owner, onExpired, candidate, children }:
     {current && active && <>
       {comparison ? <ApprovedPromptReview key={active.version} comparison={comparison}
         onReview={disabled ? undefined : () => setTarget(comparison.candidate)} /> : <>
-        <div className="grid min-w-0 gap-3 rounded-xl border border-brand-primary/20 bg-[#f3f7f5] p-4 text-sm">
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <span className={workspaceTagClassName('ok')}>현재 사용 중</span>
-            <ReleaseOrigin release={active} />
-          </div>
-          <ReleaseInfo release={active} showApprovalLink />
-          <PromptText value={active} />
-        </div>
-        {(!!previous || history.length > 0) && <h3 className="text-sm font-bold">운영 변경 이력</h3>}
-        {history.map((item) => <div className="grid min-w-0 gap-2 border-t border-line pt-3 text-sm" key={item.version}>
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <ReleaseOrigin release={item} />
-            <button type="button" disabled={disabled || item.sha256 === active.sha256} className={styles.secondaryButton} onClick={() => setTarget(item)}>운영 v{item.version} 복원</button>
-          </div>
-          <ReleaseInfo release={item} showApprovalLink historical />
-          <PromptText value={item} />
-        </div>)}
-        <div className="flex flex-wrap gap-2">
-          {!!previous && <button type="button" disabled={disabled} className={styles.secondaryButton} onClick={() => void earlier(previous)}>이전 버전 보기</button>}
-          {active.run_id && <button type="button" disabled={disabled} className={styles.secondaryButton} onClick={() => void earlier(0, true)}>서비스 기본값으로 복원</button>}
-          {!active.version && <p className="text-sm text-ink-muted">새 응답 평가에서 품질 판정을 통과하고 최종 승인한 프롬프트를 평가 이력 상세에서 적용할 수 있습니다.</p>}
-        </div>
+        {draft && <DirectPromptEditor active={active} environment={environmentName(current.environment)} draft={draft} onChange={setDraft}
+          onCancel={() => setDraft(undefined)} onConfirm={(value) => void save(value)} busy={busy} blocked={!!error} />}
+        {comparing && (!loadingHistory || history.length > 0) && <PromptComparison releases={[active, ...history]} onExpired={onExpired} />}
+        <ul key={active.version} aria-label="운영 프롬프트 버전 목록" className="max-h-[38rem] divide-y divide-line overflow-y-auto rounded-xl border border-line">
+          <li className="min-w-0 p-4">
+            <PromptReleaseSummary release={active} environment={environmentName(current.environment)} action={editButton} />
+          </li>
+          {history.map((item) => <li key={item.version} className="min-w-0 p-4">
+            <PromptReleaseSummary historical release={item} environment={environmentName(current.environment)}
+              action={item.sha256 === active.sha256
+                ? <span className="text-ink-muted">현재와 본문 동일</span>
+                : <button type="button" disabled={disabled} className={styles.secondaryButton} onClick={(event) => {
+                  actionTrigger.current = event.currentTarget
+                  setComparing(false); setNotice(''); setTarget(item)
+                }}>운영 v{item.version} 복원</button>} />
+          </li>)}
+        </ul>
+        {(!!previous || canRestoreDefault) && <div className="flex flex-wrap items-center gap-2 text-sm">
+          {loadingHistory && <p role="status" className="text-ink-muted">이전 운영 버전을 불러오고 있습니다.</p>}
+          {historyError && <>
+            <p role="alert" className="text-red-700">이전 운영 버전을 불러오지 못했습니다.</p>
+            <button type="button" className={styles.secondaryButton} onClick={() => setHistoryError(false)}>이전 버전 다시 불러오기</button>
+          </>}
+          {!!previous && !loadingHistory && !historyError && <button type="button" className={styles.secondaryButton}
+            onClick={() => setHistoryLimit(historyLimit + historyPageSize)}>이전 버전 더 보기</button>}
+          {canRestoreDefault && <button type="button" disabled={disabled} className={`${styles.cardTextLink} ml-auto text-sm disabled:opacity-60`} onClick={(event) => {
+            actionTrigger.current = event.currentTarget
+            setComparing(false); void reviewDefault()
+          }}>{busy && !draft && !target ? '서비스 기본값 확인 중…' : '서비스 기본값으로 복원'}</button>}
+        </div>}
       </>}
-      {target && <div className="grid min-w-0 gap-3 rounded-xl border border-brand-primary/30 bg-[#f3f7f5] p-4 text-sm">
-        <strong className="[overflow-wrap:anywhere]">{'runId' in target ? `‘${target.name}’ (평가 v${target.version}) 적용 검토` : `${label(target)} 복원 검토`}</strong>
-        <p className="[overflow-wrap:anywhere]">확정하면 {environmentName(current.environment)}에서 다음 공고 답변부터 이 본문을 사용합니다. 모델과 진행 중인 요청은 그대로 유지됩니다.</p>
-        {!('runId' in target) && <>
-          <p>복원할 본문을 새 운영 버전으로 등록합니다. 이전 운영 이력은 유지됩니다.</p>
-          <PromptText value={target} />
-        </>}
+      {target && <div className="@container/restore grid min-w-0 gap-3 rounded-xl border border-brand-primary/30 bg-[#f3f7f5] p-4 text-sm">
+        {'runId' in target ? <>
+          <strong className="[overflow-wrap:anywhere]">{`‘${target.name}’ (평가 v${target.version}) 적용 검토`}</strong>
+          <p className="[overflow-wrap:anywhere]">확정하면 {environmentName(current.environment)}에서 다음 공고 답변부터 이 본문을 사용합니다. 모델과 진행 중인 요청은 그대로 유지됩니다.</p>
+        </> : <RestoreReview active={active} target={target} environment={environmentName(current.environment)} />}
         <label className="grid gap-2 font-semibold">변경 사유
-          <textarea className="w-full rounded-xl border border-line bg-white p-3 font-normal" rows={2} maxLength={300}
+          <textarea className="w-full rounded-xl border border-line bg-white p-3 font-normal" rows={2} maxLength={300} required
             disabled={busy} value={reason} onChange={(event) => setReason(event.target.value)} />
         </label>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={styles.primaryButton} disabled={busy || !reason.trim() || !!error || active.sha256 === target.sha256} onClick={() => void save()}>
+          <button type="button" className={styles.primaryButton} disabled={busy || !reason.trim() || !!error || active.sha256 === target.sha256} onClick={() => void save(reason)}>
             {'runId' in target ? '운영 적용 확정' : '복원 확정'}
           </button>
           <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => { setTarget(undefined); setReason('') }}>취소</button>

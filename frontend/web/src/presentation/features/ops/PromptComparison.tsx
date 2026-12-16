@@ -62,20 +62,38 @@ function differences(before: string, after: string) {
   return [highlight(left, 0, endA), highlight(right, 1, endB)]
 }
 
+const bodyStyle = 'min-w-0 whitespace-pre-wrap rounded-xl bg-white p-4 font-sans leading-6 [overflow-wrap:anywhere]'
+
+export function PromptDraftComparison({ active, draft }: {
+  active: ProductionPrompt['release']; draft: { name: string; text: string }
+}) {
+  const [before, after] = differences(active.text, draft.text)
+  return <div className="grid max-h-[44vh] min-w-0 gap-3 overflow-y-auto md:grid-cols-2">
+    <div className="grid min-w-0 content-start gap-2">
+      <h4 className="font-semibold [overflow-wrap:anywhere]">현재 {active.version ? `운영 v${active.version}` : '서비스 기본값'} · {active.name}</h4>
+      <pre className={bodyStyle}>{before}</pre>
+    </div>
+    <div className="grid min-w-0 content-start gap-2">
+      <h4 className="font-semibold text-brand-hover [overflow-wrap:anywhere]">새 운영 버전 · {draft.name}</h4>
+      <pre className={bodyStyle}>{after}</pre>
+    </div>
+  </div>
+}
+
 export function PromptComparison({ releases, prompts, onExpired }: {
-  releases: ProductionPrompt['release'][]; prompts: EvaluationPrompt[]; onExpired: () => void
+  releases: ProductionPrompt['release'][]; prompts?: EvaluationPrompt[]; onExpired: () => void
 }) {
   const versions: Version[] = [
     ...releases.map((item, index) => ({
       key: `production-${item.version}`, text: item.text,
       label: `${item.version ? `운영 v${item.version}` : '서비스 기본값'}${index === 0 ? ' (현재)' : ''} · ${item.name}`,
     })),
-    ...prompts.map((item) => ({ key: item.id, text: item.text, label: evaluationPromptLabel(item) })),
+    ...(prompts ?? []).map((item) => ({ key: item.id, text: item.text, label: evaluationPromptLabel(item) })),
   ]
   // 최초 운영 등록 전에는 서비스 기본값이 이미 같은 지시문을 가리킨다.
   if (releases[0]?.version !== 0) versions.push({ key: defaultKey, label: '기본 프롬프트' })
   const [left, setLeft] = useState(versions[0]?.key)
-  const [right, setRight] = useState(prompts.find((p) => p.id !== left)?.id ?? versions[1]?.key)
+  const [right, setRight] = useState(prompts?.find((p) => p.id !== left)?.id ?? versions[1]?.key)
   const base = useDefaultEvaluationPrompt(left === defaultKey || right === defaultKey, onExpired)
   const before = versions.find((item) => item.key === left)
   const after = versions.find((item) => item.key === right)
@@ -98,14 +116,13 @@ export function PromptComparison({ releases, prompts, onExpired }: {
       </label>
       {item && (item.key === defaultKey && !base.prompt
         ? <DefaultPromptStatus {...base} />
-        : <pre className="min-w-0 whitespace-pre-wrap rounded-xl bg-white p-4 font-sans leading-6 [overflow-wrap:anywhere]">{diff?.[index] ?? (index === 0 ? beforeText : afterText)}</pre>)}
+        : <pre className={bodyStyle}>{diff?.[index] ?? (index === 0 ? beforeText : afterText)}</pre>)}
     </div>
   return <section aria-label="프롬프트 본문 비교" className="grid min-w-0 gap-3 rounded-xl bg-surface-muted p-4">
     <div className="flex flex-wrap items-center gap-3">
       <h3 className="font-bold">프롬프트 본문 비교</h3>
       {same && <span className={workspaceTagClassName('ok')}>본문 동일</span>}
     </div>
-    {!!releases.at(-1)?.previous_version && <p className="text-ink-muted">운영 변경 이력에서 ‘이전 버전 보기’를 누르면 비교할 수 있는 운영 버전이 추가됩니다.</p>}
     <div className="grid max-h-[65vh] min-w-0 gap-3 overflow-y-auto md:grid-cols-2">
       {column(before, 0, setLeft)}
       {column(after, 1, setRight)}

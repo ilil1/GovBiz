@@ -1,4 +1,4 @@
-"""기본 지시문 최초 등록과 검토를 마친 공고 답변 지시문의 운영 적용을 관리한다."""
+"""공고 답변 지시문의 직접 적용, 평가 승인 후 적용과 이전 버전 복원을 관리한다."""
 
 import re
 from contextlib import contextmanager
@@ -20,7 +20,7 @@ from rest_framework.response import Response
 from .artifact_store import ResultsUnavailable
 from .langfuse_prompts import PROMPT_NAMESPACE, REQUEST_OPTIONS, PromptUnavailable, prompt_api
 from .models import EvaluationRun
-from .prompt_views import default_prompt
+from .prompt_views import default_prompt, valid_prompt_content
 from .reviews import review_material, review_state
 
 DEFAULT_NAME = "서비스 기본 프롬프트"
@@ -55,6 +55,7 @@ def _release_lock(*, wait_seconds=0):
 def _default():
     return {
         "version": 0,
+        "source": "default",
         "name": DEFAULT_NAME,
         **default_prompt(),
         "evaluation_version": None,
@@ -72,11 +73,16 @@ def _entry(item, name):
     meta = item.config["govbiz_release"]
     previous = meta["previous_version"]
     restored = meta["restored_version"]
+    direct = meta.get("source") == "direct"
     if meta["run_id"] is None:
         if meta["review_id"] is not None or meta["evaluation_version"] is not None:
             raise PromptUnavailable
-        # 최초 등록은 평가 승인이나 롤백이 아니다. 이후 코드가 바뀌어도 v1 본문은 유지한다.
-        if restored is None and not (
+        if direct:
+            if restored == 0 or not valid_prompt_content(
+                {"name": meta["name"], "text": item.prompt}
+            ):
+                raise PromptUnavailable
+        elif restored is None and not (
             item.version == 1
             and previous == 0
             and meta.get("source") == "initial_default"
@@ -84,7 +90,8 @@ def _entry(item, name):
         ):
             raise PromptUnavailable
     elif (
-        str(UUID(meta["run_id"])) != meta["run_id"]
+        direct
+        or str(UUID(meta["run_id"])) != meta["run_id"]
         or type(meta["review_id"]) is not int
         or meta["review_id"] < 1
         or type(meta["evaluation_version"]) is not int
@@ -120,7 +127,12 @@ def _entry(item, name):
         "reason",
         "created_at",
     )
-    return {**{key: meta[key] for key in fields}, "version": item.version, "text": item.prompt}
+    return {
+        **{key: meta[key] for key in fields},
+        "version": item.version,
+        "text": item.prompt,
+        "source": "direct" if direct else "evaluation" if meta["run_id"] else "default",
+    }
 
 
 def _load(name, version=None):
@@ -255,7 +267,10 @@ def _publish(name, target, *, previous, restore, actor, reason):
         "reason": reason.strip(),
         "created_at": timezone.now().isoformat(),
     }
-    if previous == 0 and target["run_id"] is None and restore is None:
+    if target.get("source") == "direct":
+        # 직접 작성한 버전을 복원해도 원본의 출처는 유지한다.
+        metadata["source"] = "direct"
+    elif previous == 0 and target["run_id"] is None and restore is None:
         metadata["source"] = "initial_default"
     # 운영 기록을 수정하거나 지우지 않는다. 롤백도 기존 본문을 담은 새 버전이다.
     with prompt_api() as api:
@@ -323,11 +338,24 @@ def _change(name, data, actor):
         if current["version"] != data["expected_version"]:
             raise ReleaseConflict
         restore = data.get("restore_version")
-        if restore is None:
+        if "direct_prompt" in data:
+            draft = data["direct_prompt"]
+            target = {
+                "source": "direct",
+                "name": draft["name"].strip(),
+                "text": draft["text"],
+                "sha256": sha256(draft["text"].encode()).hexdigest(),
+                "run_id": None,
+                "review_id": None,
+                "evaluation_version": None,
+            }
+        elif restore is None:
             target = _approved(data["run_id"], data["review_id"])
         else:
             target = _prior_release(name, current, restore)
-        if target["sha256"] == current["sha256"] or target["sha256"] != data["target_sha256"]:
+        if target["sha256"] == current["sha256"] or (
+            "direct_prompt" not in data and target["sha256"] != data["target_sha256"]
+        ):
             raise ReleaseConflict
         return _publish(
             name,
@@ -340,25 +368,29 @@ def _change(name, data, actor):
 
 
 def _valid(data):
-    common = {"environment", "expected_version", "target_sha256", "reason"}
+    common = {"environment", "expected_version", "reason"}
+    if (
+        not isinstance(data, dict)
+        or type(data.get("expected_version")) is not int
+        or data["expected_version"] < 0
+        or not isinstance(data.get("reason"), str)
+        or not 0 < len(data["reason"].strip()) <= 300
+    ):
+        return False
+    if set(data) == common | {"direct_prompt"}:
+        return valid_prompt_content(data["direct_prompt"])
+    if not isinstance(data.get("target_sha256"), str) or not re.fullmatch(
+        r"[0-9a-f]{64}", data["target_sha256"]
+    ):
+        return False
+    if set(data) == common | {"restore_version", "target_sha256"}:
+        return type(data["restore_version"]) is int and data["restore_version"] >= 0
     return (
-        isinstance(data, dict)
-        and type(data.get("expected_version")) is int
-        and data["expected_version"] >= 0
-        and isinstance(data.get("target_sha256"), str)
-        and re.fullmatch(r"[0-9a-f]{64}", data["target_sha256"])
-        and isinstance(data.get("reason"), str)
-        and 0 < len(data["reason"].strip()) <= 300
-        and (
-            set(data) == common | {"restore_version"}
-            and type(data["restore_version"]) is int
-            and data["restore_version"] >= 0
-            or set(data) == common | {"run_id", "review_id"}
-            and isinstance(data["run_id"], str)
-            and re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", data["run_id"])
-            and type(data["review_id"]) is int
-            and data["review_id"] > 0
-        )
+        set(data) == common | {"run_id", "review_id", "target_sha256"}
+        and isinstance(data["run_id"], str)
+        and re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", data["run_id"])
+        and type(data["review_id"]) is int
+        and data["review_id"] > 0
     )
 
 
