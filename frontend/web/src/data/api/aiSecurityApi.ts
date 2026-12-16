@@ -23,7 +23,7 @@ const overview = z.object({
   features: z.record(feature, totals),
   reasons: z.record(reason, count),
   protection: z.object({
-    nemoChecks: count, presidioChecks: count, masked: count, blocks: z.record(engine, count),
+    nemoChecks: count, presidioChecks: count, jointChecks: count.nullish(), masked: count, blocks: z.record(engine, count),
   }),
   verdicts: z.record(verdict, count),
   unreviewed: count,
@@ -74,7 +74,7 @@ export async function getSecurityOverview(
   const data = overview.parse(await response.json())
   const checks = data.daily.reduce((n, day) => n + day.checks, 0)
   const blocked = data.daily.reduce((n, day) => n + day.blocked, 0)
-  const { nemoChecks, presidioChecks, masked, blocks } = data.protection
+  const { nemoChecks, presidioChecks, jointChecks, masked, blocks } = data.protection
   const consistent = [data.daily, Object.values(data.features), Object.values(data.stages)].every(rows =>
     rows.every(row => row.blocked <= row.checks)
     && rows.reduce((n, row) => n + row.checks, 0) === checks
@@ -82,6 +82,8 @@ export async function getSecurityOverview(
   )
   if (!consistent || data.daily.length !== query.days
     || nemoChecks > checks || presidioChecks > checks || masked > presidioChecks
+    || (jointChecks != null && (jointChecks > Math.min(nemoChecks, presidioChecks)
+      || nemoChecks - jointChecks > checks - presidioChecks))
     || blocks.NEMO > nemoChecks || blocks.PRESIDIO + masked > presidioChecks
     || blocks.GOVBIZ + blocks.NEMO + blocks.PRESIDIO !== blocked
     || masked > data.stages.TOOL.checks - data.stages.TOOL.blocked

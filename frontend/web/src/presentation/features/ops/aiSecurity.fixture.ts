@@ -14,7 +14,7 @@ export function securityFixture(days = 7): SecurityOverview {
     features: { GOV_AGENT: { checks: 500, blocked: 2 }, SEARCH: { checks: 200, blocked: 2 },
       EVIDENCE: none, ASSISTANT: none, APPLICATION: none, COMBINATION: none, INDEX: none, OTHER: none },
     reasons: { INSTRUCTION: 3, CREDENTIAL: 0, PERSONAL: 1, POLICY: 0 },
-    protection: { nemoChecks: 680, presidioChecks: 215, masked: 3, blocks: { NEMO: 2, PRESIDIO: 1, GOVBIZ: 1 } },
+    protection: { nemoChecks: 680, presidioChecks: 215, jointChecks: 200, masked: 3, blocks: { NEMO: 2, PRESIDIO: 1, GOVBIZ: 1 } },
     verdicts: { CONFIRMED: 1, FALSE_POSITIVE: 0, DEFERRED: 1 },
     unreviewed: 2,
     lastReceivedAt: '2026-12-16T07:10:01Z',

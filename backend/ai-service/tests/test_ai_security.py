@@ -32,8 +32,8 @@ def test_answer_boundary_blocks_without_echoing_or_calling_model_early(stage, ca
     rows = json.loads(response.headers["x-govbiz-ai-security"])
     assert [row["stage"] for row in rows] == ["input", "document", "output"][:len(rows)]
     decision = {"presidio": 1, "personal": 1} if stage == "output" else {"nemo": 1, "instruction": 1}
-    assert rows[-1] == {"stage": stage, "checks": 1, **decision}
-    assert all(row == {"stage": row["stage"], "checks": 1, "nemo": 1} for row in rows[:-1])
+    assert rows[-1] == {"stage": stage, "checks": 1, "joint": 0, **decision}
+    assert all(row == {"stage": row["stage"], "checks": 1, "nemo": 1, "joint": 0} for row in rows[:-1])
     assert "x-govbiz-ai-security" not in summary.headers
     assert response.json() == {"detail": {"code": "AI_SECURITY_BLOCKED"}}
     assert len(agent.requests) == int(stage == "output")
@@ -100,8 +100,8 @@ def test_success_counts_one_check_per_group_without_text_or_cross_request_carryo
     agent = FixedAnswerAgent(SupportProgramEvidenceAnswerOutput(
         answerStatus="ANSWERED", answer="서류 접수가 가능합니다.", citationChunkIds=[body["chunks"][0]["id"]],
     ))
-    expected = [{"stage": stage, "checks": 1, "nemo": 1} for stage in ("input", "document", "output")]
-    expected[-1]["presidio"] = 1
+    expected = [{"stage": stage, "checks": 1, "nemo": 1, "joint": 0} for stage in ("input", "document")]
+    expected.append({"stage": "output", "checks": 1, "nemo": 1, "presidio": 1, "joint": 1})
     with TestClient(create_app(settings=TEST_SETTINGS, support_program_evidence_answer_agent=agent)) as client:
         for _ in range(2):
             response = client.post("/internal/v1/support-program-evidence/answers", json=body)
@@ -128,5 +128,25 @@ async def test_concurrent_requests_keep_their_own_counts():
         return json.loads(dict(send.await_args.args[0]["headers"])[b"x-govbiz-ai-security"])
 
     assert await asyncio.gather(request(1), request(3)) == [
-        [{"stage": "tool", "checks": 1, "nemo": 1, "presidio": 1}], [{"stage": "tool", "checks": 3, "nemo": 3, "presidio": 3}],
+        [{"stage": "tool", "checks": 1, "nemo": 1, "presidio": 1, "joint": 1}],
+        [{"stage": "tool", "checks": 3, "nemo": 3, "presidio": 3, "joint": 3}],
     ]
+
+
+@pytest.mark.anyio
+async def test_joint_checks_count_only_simultaneous_participation_within_a_stage():
+    from unittest.mock import AsyncMock
+
+    from app.ai_security import SecurityMetricsMiddleware, _record
+
+    async def app(scope, receive, send):
+        _record("tool", None, nemo=True)
+        _record("tool", None, presidio=True)
+        _record("tool", None, nemo=True, presidio=True)
+        _record("tool", None)
+        await send({"type": "http.response.start", "status": 200})
+
+    send = AsyncMock()
+    await SecurityMetricsMiddleware(app)({"type": "http"}, AsyncMock(), send)
+    header = dict(send.await_args.args[0]["headers"])[b"x-govbiz-ai-security"]
+    assert json.loads(header) == [{"stage": "tool", "checks": 4, "nemo": 2, "presidio": 2, "joint": 1}]

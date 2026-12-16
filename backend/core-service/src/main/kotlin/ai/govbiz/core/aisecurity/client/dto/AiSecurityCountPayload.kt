@@ -10,4 +10,5 @@ data class AiSecurityCountPayload(
     val nemo: Int = 0,
     val presidio: Int = 0,
     val masked: Int = 0,
+    val joint: Int? = null,
 )

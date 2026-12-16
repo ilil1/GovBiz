@@ -17,6 +17,28 @@ import java.nio.file.Path
 /** 빈 DB와 기존 대화용 V19 DB를 실제 MySQL 8.4에서 검증합니다. 개발 DB·적용 이력은 변경하지 않습니다. */
 class FlywayMigrationIntegrationTest {
     @Test
+    fun jointSecurityChecksAreBackfilledOnlyWhenTheOverlapIsKnown() = withDatabase { mysql, jdbc ->
+        migration(mysql, "69").migrate()
+        jdbc.update("""INSERT INTO ai_security_metric
+            (metric_date, feature, stage, check_count, nemo_checks, presidio_checks, last_received_at) VALUES
+            ('2026-12-16', 'EVIDENCE', 'INPUT', 3, 3, 0, NOW()),
+            ('2026-12-16', 'EVIDENCE', 'DOCUMENT', 3, 3, 0, NOW()),
+            ('2026-12-16', 'EVIDENCE', 'OUTPUT', 3, 2, 3, NOW()),
+            ('2026-12-16', 'ASSISTANT', 'INPUT', 2, 2, 0, NOW()),
+            ('2026-12-16', 'ASSISTANT', 'TOOL_CALL', 2, 2, 0, NOW()),
+            ('2026-12-16', 'ASSISTANT', 'TOOL', 2, 2, 1, NOW()),
+            ('2026-12-16', 'ASSISTANT', 'OUTPUT', 1, 1, 1, NOW()),
+            ('2026-12-15', 'ASSISTANT', 'TOOL', 4, 2, 2, NOW())""")
+        assertEquals(1, migration(mysql, "70").migrate().migrationsExecuted)
+        val rows = jdbc.queryForList("""SELECT check_count, nemo_checks, presidio_checks, joint_checks
+            FROM ai_security_metric WHERE metric_date = '2026-12-16'""")
+        assertEquals(listOf(16L, 15L, 5L, 4L), listOf("check_count", "nemo_checks", "presidio_checks", "joint_checks")
+            .map { column -> rows.sumOf { it.getValue(column) as Long } })
+        assertEquals(1, jdbc.queryForObject("""SELECT COUNT(*) FROM ai_security_metric
+            WHERE metric_date = '2026-12-15' AND joint_checks IS NULL""", Int::class.java))
+    }
+
+    @Test
     fun demoSeedKeysPreserveUserWorkAndOnlyDeduplicateDemoRows() = withDatabase { mysql, jdbc ->
         migration(mysql, "34").migrate()
         jdbc.update("""INSERT INTO account (email, password_hash, terms_agreed_at)

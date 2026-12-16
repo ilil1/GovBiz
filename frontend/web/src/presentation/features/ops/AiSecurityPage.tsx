@@ -80,18 +80,23 @@ export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
 type Day = SecurityOverview['daily'][number]
 
 function ProtectionStats({ protection }: { protection: SecurityOverview['protection'] }) {
-  const { nemoChecks, presidioChecks, masked, blocks } = protection
+  const { nemoChecks, presidioChecks, jointChecks, masked, blocks } = protection
   return <section aria-label="보안 엔진별 처리 현황" className={styles.card}>
     <div className="sec-row">
-      <h2>보안 엔진별 처리 현황</h2>
-      <p className="sec-note">하나의 검사에 두 엔진이 함께 참여할 수 있습니다.</p>
+      <div className="sec-engine-heading">
+        <h2>보안 엔진별 처리 현황</h2>
+        <span className="sec-joint">공동 검사 {jointChecks == null ? '집계 불가' : number(jointChecks) + '건'}</span>
+      </div>
+      <p className="sec-note">{jointChecks == null
+        ? '일부 기록에서 두 엔진의 공동 참여 여부를 확인할 수 없습니다.'
+        : '공동 검사는 보안 검사 1건으로 세고, 각 엔진의 참여 건수에 한 번씩 포함합니다.'}</p>
     </div>
     <div className="sec-engines">
       <div>
         <h3>NeMo Guardrails</h3>
         <p className="sec-note">지시 변경과 내부 지침 노출, 도구 호출 인자와 응답 일치를 검사합니다.</p>
         <dl>
-          <div><dt>검사</dt><dd>{number(nemoChecks)}건</dd></div>
+          <div><dt>검사 참여</dt><dd>{number(nemoChecks)}건</dd></div>
           <div><dt>차단</dt><dd>{number(blocks.NEMO)}건</dd></div>
         </dl>
       </div>
@@ -99,7 +104,7 @@ function ProtectionStats({ protection }: { protection: SecurityOverview['protect
         <h3>Presidio</h3>
         <p className="sec-note">도구 결과의 개인정보는 가리고, 최종 답변에 개인정보가 남으면 차단합니다.</p>
         <dl>
-          <div><dt>검사</dt><dd>{number(presidioChecks)}건</dd></div>
+          <div><dt>검사 참여</dt><dd>{number(presidioChecks)}건</dd></div>
           <div><dt>마스킹</dt><dd>{number(masked)}건</dd></div>
           <div><dt>차단</dt><dd>{number(blocks.PRESIDIO)}건</dd></div>
         </dl>
@@ -133,9 +138,9 @@ function SecurityStats({ data, today }: { data: SecurityOverview; today: string 
       하루 5건 이상이면서 평균의 2배 이상이면 표시합니다.</p>}
     <dl className="sec-metrics" aria-label="보안 운영 지표">
       {[
-        ['전체 검사', number(checks) + '건', change('checks')],
+        ['보안 검사', number(checks) + '건', change('checks')],
         ['전체 차단', number(blocked) + '건', change('blocked')],
-        ['차단율', rate(blocked, checks), '차단 건수 ÷ 전체 검사 횟수'],
+        ['차단율', rate(blocked, checks), '차단 건수 ÷ 보안 검사 건수'],
         ['미검토', number(unreviewed) + '건', '판단 보류 ' + number(verdicts.DEFERRED) + '건 · 오탐 ' + number(verdicts.FALSE_POSITIVE) + '건'],
       ].map(([title, value, note]) => <div key={title} className={styles.card}>
         <dt>{title}</dt><dd>{value}</dd><dd className="sec-note">{note}</dd>
@@ -160,7 +165,7 @@ function SecurityTrend({ daily }: { daily: Day[] }) {
       <h2>일별 추이</h2>
       <div className="sec-switch" role="group" aria-label="그래프 지표">
         <button aria-pressed={metric === 'blocked'} onClick={() => setMetric('blocked')}>차단</button>
-        <button aria-pressed={metric === 'checks'} onClick={() => setMetric('checks')}>전체 검사</button>
+        <button aria-pressed={metric === 'checks'} onClick={() => setMetric('checks')}>보안 검사</button>
       </div>
     </div>
     <p className="sec-note">{selected.date}　{selected.checks

@@ -28,11 +28,12 @@ enum class ReviewVerdict { CONFIRMED, FALSE_POSITIVE, DEFERRED }
 
 data class StageChecks(
     val stage: SecurityStage, val checks: Int, val blocked: Map<BlockReason, Int>,
-    val nemo: Int = 0, val presidio: Int = 0, val masked: Int = 0,
+    val nemo: Int = 0, val presidio: Int = 0, val masked: Int = 0, val joint: Int? = null,
 ) {
     init {
         require(checks > 0 && blocked.values.all { it >= 0 })
         require(nemo in 0..checks && presidio in 0..checks && masked in 0..presidio)
+        require(joint == null || (joint in 0..minOf(nemo, presidio) && nemo - joint <= checks - presidio))
         require(masked == 0 || stage == SecurityStage.TOOL)
         require(blocked.values.sumOf { it.toLong() } + masked <= checks)
         require(stage == SecurityStage.OUTPUT || blocked.getOrDefault(BlockReason.PERSONAL, 0) == 0)
@@ -40,6 +41,14 @@ data class StageChecks(
         require(policy == 0 || (stage == SecurityStage.TOOL_CALL || stage == SecurityStage.TOOL) && policy <= nemo)
         require(nemo == 0 || policy.toLong() + blocked.getOrDefault(BlockReason.INSTRUCTION, 0) <= nemo)
         require(presidio == 0 || blocked.getOrDefault(BlockReason.PERSONAL, 0) <= presidio)
+    }
+
+    // 구버전 응답은 한 엔진이 전부 참여했거나 하나도 참여하지 않았을 때만 교집합이 확정된다.
+    fun jointChecks(): Int? = joint ?: when {
+        nemo == 0 || presidio == 0 -> 0
+        nemo == checks -> presidio
+        presidio == checks -> nemo
+        else -> null
     }
 
     // 구버전 AI가 보낸 검사에는 엔진 카운터가 없다. 새 엔진의 실적으로 소급하지 않는다.
@@ -59,6 +68,7 @@ data class SecurityMetric(
     val nemo: Long,
     val presidio: Long,
     val masked: Long,
+    val joint: Long?,
 )
 
 data class BlockCount(

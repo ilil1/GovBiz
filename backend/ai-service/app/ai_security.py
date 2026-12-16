@@ -87,6 +87,8 @@ def _record(
                 counts["nemo"] += 1
             if presidio:
                 counts["presidio"] += 1
+            # 같은 단계의 서로 다른 검사에 참여한 경우와 구분해 0도 전송한다.
+            counts["joint"] += int(nemo and presidio)
             if masked and not reason:
                 counts["masked"] += 1
             if reason:

@@ -24,7 +24,7 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
     fun record(at: LocalDateTime, feature: SecurityFeature, checks: List<StageChecks>, traceId: String?) {
         mapper.increment(checks.sortedBy { it.stage }.map {
             SecurityMetricDbRow(at.toLocalDate(), feature, it.stage, it.checks.toLong(), at,
-                it.nemo.toLong(), it.presidio.toLong(), it.masked.toLong())
+                it.nemo.toLong(), it.presidio.toLong(), it.masked.toLong(), it.jointChecks()?.toLong())
         })
         val events = checks.flatMap { check ->
             check.blocked.flatMap { (reason, count) ->
@@ -39,7 +39,7 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
 
     fun metrics(from: LocalDate, to: LocalDate) = mapper.metrics(from, to).map {
         SecurityMetric(requireNotNull(it.date), requireNotNull(it.feature), requireNotNull(it.stage),
-            it.checks, requireNotNull(it.lastReceivedAt), it.nemo, it.presidio, it.masked)
+            it.checks, requireNotNull(it.lastReceivedAt), it.nemo, it.presidio, it.masked, it.joint)
     }
 
     fun blocks(from: LocalDate, to: LocalDate) =

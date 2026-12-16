@@ -20,6 +20,7 @@ data class SecurityMetricDbRow(
     var nemo: Long = 0,
     var presidio: Long = 0,
     var masked: Long = 0,
+    var joint: Long? = null,
 )
 
 data class SecurityBlockCountDbRow(

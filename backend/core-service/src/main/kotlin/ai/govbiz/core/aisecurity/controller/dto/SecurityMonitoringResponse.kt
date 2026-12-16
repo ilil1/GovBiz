@@ -33,7 +33,8 @@ data class SecurityEventResponse(
 data class SecurityDayResponse(val date: LocalDate, val checks: Long, val blocked: Long)
 data class SecurityCountResponse(val checks: Long, val blocked: Long)
 data class SecurityProtectionResponse(
-    val nemoChecks: Long, val presidioChecks: Long, val masked: Long, val blocks: Map<SecurityEngine, Long>,
+    val nemoChecks: Long, val presidioChecks: Long, val jointChecks: Long?,
+    val masked: Long, val blocks: Map<SecurityEngine, Long>,
 )
 
 data class SecurityMonitoringResponse(
@@ -61,7 +62,8 @@ data class SecurityMonitoringResponse(
                     it.traceId, it.version, it.verdict, it.engine)
             },
             result.matching, result.page, result.pageSize,
-            SecurityProtectionResponse(result.nemoChecks, result.presidioChecks, result.masked, result.engineBlocks),
+            SecurityProtectionResponse(result.nemoChecks, result.presidioChecks, result.jointChecks,
+                result.masked, result.engineBlocks),
         )
     }
 }

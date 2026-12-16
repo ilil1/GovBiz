@@ -11,6 +11,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
@@ -64,16 +65,30 @@ class AiSecurityRecordingInterceptorTest {
     fun keepsTheToolAndFinalAnswerCountersFromOneResponse() {
         val url = "http://ai.test/internal/v1/assistant/agent"
         val header = """[{"stage":"tool_call","checks":1,"nemo":1},""" +
-            """{"stage":"tool","checks":2,"nemo":2,"presidio":1,"masked":1},""" +
+            """{"stage":"tool","checks":2,"nemo":2,"presidio":1,"masked":1,"joint":1},""" +
             """{"stage":"output","checks":1,"presidio":1,"personal":1}]"""
         server.expect(requestTo(url)).andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT)
             .header("X-GovBiz-AI-Security", header))
         assertThrows(HttpClientErrorException::class.java) { client.post().uri(url).retrieve().toBodilessEntity() }
         Mockito.verify(repository).record(at, SecurityFeature.ASSISTANT, listOf(
             counts(SecurityStage.TOOL_CALL).copy(nemo = 1),
-            counts(SecurityStage.TOOL).copy(checks = 2, nemo = 2, presidio = 1, masked = 1),
+            counts(SecurityStage.TOOL).copy(checks = 2, nemo = 2, presidio = 1, masked = 1, joint = 1),
             counts(SecurityStage.OUTPUT, 1).copy(presidio = 1),
         ), null)
+    }
+
+    @Test
+    fun distinguishesZeroJointChecksFromUnknownParticipationInLegacyHeaders() {
+        val header = """[{"stage":"tool","checks":2,"nemo":1,"presidio":1,"joint":0},""" +
+            """{"stage":"output","checks":3,"nemo":2,"presidio":3}]"""
+        server.expect(requestTo(path)).andRespond(withStatus(HttpStatus.OK).header("X-GovBiz-AI-Security", header))
+        client.post().uri(path).retrieve().toBodilessEntity()
+        val tool = counts(SecurityStage.TOOL).copy(checks = 2, nemo = 1, presidio = 1, joint = 0)
+        val output = counts(SecurityStage.OUTPUT).copy(checks = 3, nemo = 2, presidio = 3)
+        Mockito.verify(repository).record(at, SecurityFeature.EVIDENCE, listOf(tool, output), null)
+        assertEquals(0, tool.jointChecks())
+        assertNull(tool.copy(joint = null).jointChecks())
+        assertEquals(2, output.jointChecks())
     }
 
     @Test
@@ -86,6 +101,9 @@ class AiSecurityRecordingInterceptorTest {
             """[{"stage":"tool","checks":1,"presidio":1,"masked":1,"nemo":1,"policy":1}]""",
             """[{"stage":"input","checks":1,"nemo":1,"policy":1}]""",
             """[{"stage":"output","checks":1,"presidio":2}]""",
+            """[{"stage":"tool","checks":3,"nemo":2,"presidio":1,"joint":-1}]""",
+            """[{"stage":"tool","checks":3,"nemo":2,"presidio":1,"joint":2}]""",
+            """[{"stage":"output","checks":1,"nemo":1,"presidio":1,"joint":0}]""",
             """[{"stage":"unknown","checks":1}]""",
         )
         invalid.forEach { server.expect(requestTo(path)).andRespond(withStatus(HttpStatus.OK).header("X-GovBiz-AI-Security", it)) }

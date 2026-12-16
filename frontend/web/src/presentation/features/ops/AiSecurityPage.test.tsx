@@ -36,8 +36,11 @@ describe('AI 보안 모니터링', () => {
     })
     await screen.findByText(/마지막 수집 2026-12-16 16:10:01 KST/)
     expect(metric('차단율')).toBe('0.57%')
-    expect(metric('전체 검사')).toBe('700건')
+    expect(metric('보안 검사')).toBe('700건')
+    expect(screen.getByRole('button', { name: '보안 검사' })).toBeTruthy()
     const engines = within(screen.getByRole('region', { name: '보안 엔진별 처리 현황' }))
+    expect(engines.getByText('공동 검사 200건')).toBeTruthy()
+    expect(engines.getAllByText('검사 참여').map(label => label.nextElementSibling?.textContent)).toEqual(['680건', '215건'])
     expect(engines.getByRole('heading', { name: 'NeMo Guardrails' })).toBeTruthy()
     expect(engines.getByText('680건')).toBeTruthy()
     expect(engines.getByRole('heading', { name: 'Presidio' })).toBeTruthy()
@@ -103,12 +106,30 @@ describe('AI 보안 모니터링', () => {
       item.checks = item.blocked = 0
     }
     data.reasons = { INSTRUCTION: 0, PERSONAL: 0, CREDENTIAL: 0, POLICY: 0 }
-    data.protection = { nemoChecks: 0, presidioChecks: 0, masked: 0, blocks: { NEMO: 0, PRESIDIO: 0, GOVBIZ: 0 } }
+    data.protection = { nemoChecks: 0, presidioChecks: 0, jointChecks: 0, masked: 0, blocks: { NEMO: 0, PRESIDIO: 0, GOVBIZ: 0 } }
     data.verdicts = { CONFIRMED: 0, DEFERRED: 0, FALSE_POSITIVE: 0 }
     mount(() => response({ ...data, unreviewed: 0, lastReceivedAt: null, matching: 0, events: [] }))
     await screen.findByText(/선택한 기간에 수집된 검사 기록이 없습니다/)
     expect(metric('차단율')).toBe('—')
+    expect(screen.getByText('공동 검사 0건')).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each([null, undefined])('공동 검사 수가 %s이면 0건으로 추정하지 않고 다른 통계를 유지한다', async jointChecks => {
+    const data = securityFixture()
+    data.protection.jointChecks = jointChecks
+    mount(() => response(data))
+    await screen.findByText('공동 검사 집계 불가')
+    expect(metric('보안 검사')).toBe('700건')
+    expect(metric('차단율')).toBe('0.57%')
+  })
+
+  it.each([194, 216])('참여 수와 양립할 수 없는 공동 검사 %i건을 거부한다', async jointChecks => {
+    const data = securityFixture()
+    data.protection.jointChecks = jointChecks
+    mount(() => response(data))
+    await screen.findByText(/보안 통계를 불러오지 못했습니다/)
+    expect(screen.queryByText('보안 검사')).toBeNull()
   })
 
   it('최근 차단이 늘어난 경우 집계 근거를 표시하고 불일치하는 집계를 거부한다', async () => {

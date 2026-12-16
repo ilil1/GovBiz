@@ -25,6 +25,7 @@ data class SecurityMonitoringResult(
     val pageSize: Int,
     val nemoChecks: Long,
     val presidioChecks: Long,
+    val jointChecks: Long?,
     val masked: Long,
     val engineBlocks: Map<SecurityEngine, Long>,
 )

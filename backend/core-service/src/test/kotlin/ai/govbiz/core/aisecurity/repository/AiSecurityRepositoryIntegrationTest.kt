@@ -63,7 +63,7 @@ class AiSecurityRepositoryIntegrationTest {
         repeat(2) {
             repository.record(at.plusMinutes(it + 1L), feature, listOf(
                 StageChecks(SecurityStage.TOOL_CALL, 2, mapOf(BlockReason.POLICY to 1), nemo = 2),
-                StageChecks(SecurityStage.TOOL, 2, emptyMap(), nemo = 2, presidio = 1, masked = 1),
+                StageChecks(SecurityStage.TOOL, 2, emptyMap(), nemo = 2, presidio = 1, masked = 1, joint = 1),
                 StageChecks(SecurityStage.OUTPUT, 1, mapOf(BlockReason.PERSONAL to 1), presidio = 1),
             ), null)
         }
@@ -74,11 +74,36 @@ class AiSecurityRepositoryIntegrationTest {
         assertEquals(5L, view.daily.getValue(day).blocked)
         assertEquals(8L, data["protection"]["nemoChecks"].asLong())
         assertEquals(4L, data["protection"]["presidioChecks"].asLong())
+        assertEquals(2L, data["protection"]["jointChecks"].asLong())
         assertEquals(2L, data["protection"]["masked"].asLong())
         assertEquals(1L, data["protection"]["blocks"]["GOVBIZ"].asLong())
         assertEquals(2L, data["protection"]["blocks"]["PRESIDIO"].asLong())
         assertEquals(2L, data["protection"]["blocks"]["NEMO"].asLong())
         assertEquals("NEMO", data["events"][0]["engine"].asString())
+    }
+
+    @Test
+    fun sumsExplicitJointChecksAndDoesNotReportPartialLegacyTotals() {
+        val day = LocalDate.of(2006, 6, 10)
+        val at = day.atTime(12, 0)
+        val feature = SecurityFeature.ASSISTANT
+        val mixed = StageChecks(SecurityStage.TOOL, 4, emptyMap(), nemo = 2, presidio = 2, joint = 1)
+        fun overview(days: Int) = service.overview(days, day, 1, null, null, null, null)
+
+        assertEquals(0L, overview(7).jointChecks)
+        repository.record(at, feature, listOf(mixed), null)
+        repository.record(at.plusMinutes(1), feature, listOf(mixed.copy(joint = 0)), null)
+        repository.record(at.minusDays(1), feature,
+            listOf(StageChecks(SecurityStage.OUTPUT, 3, emptyMap(), nemo = 2, presidio = 3)), null)
+        assertEquals(3L, overview(7).jointChecks)
+
+        repository.record(at.minusDays(10), feature, listOf(mixed.copy(joint = null)), null)
+        repository.record(at.minusDays(10).plusMinutes(1), feature, listOf(mixed), null)
+        assertEquals(3L, overview(7).jointChecks)
+        val month = overview(30)
+        assertNull(month.jointChecks)
+        assertEquals(10L, month.nemoChecks)
+        assertEquals(11L, month.presidioChecks)
     }
 
     @Test

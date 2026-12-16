@@ -35,7 +35,7 @@ class AiSecurityRecordingInterceptor(
                     BlockReason.CREDENTIAL to it.credential,
                     BlockReason.PERSONAL to it.personal,
                     BlockReason.POLICY to it.policy,
-                ), it.nemo, it.presidio, it.masked)
+                ), it.nemo, it.presidio, it.masked, it.joint)
             }
             service.record(feature, checks, AiTraceIdHelper.resolve(request, response))
         } catch (error: Exception) {

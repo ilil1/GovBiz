@@ -10,6 +10,7 @@
         <result property="nemo" column="nemo_checks"/>
         <result property="presidio" column="presidio_checks"/>
         <result property="masked" column="masked_count"/>
+        <result property="joint" column="joint_checks"/>
     </resultMap>
     <resultMap id="blockCount" type="ai.govbiz.core.aisecurity.repository.mapper.SecurityBlockCountDbRow">
         <result property="date" column="metric_date"/>
@@ -41,11 +42,11 @@
 
     <insert id="increment">
         INSERT INTO ai_security_metric (metric_date, feature, stage, check_count, last_received_at,
-            nemo_checks, presidio_checks, masked_count)
+            nemo_checks, presidio_checks, masked_count, joint_checks)
         VALUES
         <foreach collection="rows" item="row" separator=",">
             (#{row.date}, #{row.feature}, #{row.stage}, #{row.checks}, #{row.lastReceivedAt},
-             #{row.nemo}, #{row.presidio}, #{row.masked})
+             #{row.nemo}, #{row.presidio}, #{row.masked}, #{row.joint,jdbcType=BIGINT})
         </foreach>
         AS incoming
         ON DUPLICATE KEY UPDATE
@@ -53,6 +54,7 @@
             nemo_checks = ai_security_metric.nemo_checks + incoming.nemo_checks,
             presidio_checks = ai_security_metric.presidio_checks + incoming.presidio_checks,
             masked_count = ai_security_metric.masked_count + incoming.masked_count,
+            joint_checks = ai_security_metric.joint_checks + incoming.joint_checks,
             last_received_at = GREATEST(ai_security_metric.last_received_at, incoming.last_received_at)
     </insert>
     <insert id="insertEvents">
@@ -63,7 +65,7 @@
         </foreach>
     </insert>
     <select id="metrics" resultMap="metric">
-        SELECT metric_date, feature, stage, check_count, last_received_at, nemo_checks, presidio_checks, masked_count
+        SELECT metric_date, feature, stage, check_count, last_received_at, nemo_checks, presidio_checks, masked_count, joint_checks
         FROM ai_security_metric WHERE metric_date BETWEEN #{from} AND #{to}
     </select>
     <sql id="eventsWithLatestReview">
