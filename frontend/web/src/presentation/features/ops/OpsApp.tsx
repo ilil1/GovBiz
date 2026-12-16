@@ -1,3 +1,4 @@
+import { PromptExperimentPage } from './PromptExperimentPage'
 import { AiSecurityPage } from './AiSecurityPage'
 import { createRequestId } from './requestId'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -116,7 +117,7 @@ const opsPageGroups = [
     { path: '/ops/usage', label: '실사용 모니터링', description: '요청·모델·비용의 전체 현황' },
     { path: '/ops/traces', label: 'AI 실행 추적', description: '개별 실행 단계와 오류 조사' },
     { path: '/ops/production-quality', label: '운영 표본 품질', description: '저장 표본의 근거·답변 검토' },
-    { path: '/ops/prompts', label: '프롬프트 관리', description: '버전 등록·비교와 이전 버전 복원' },
+    { path: '/ops/prompts', label: '프롬프트 관리', description: '버전 등록·비교·복원' },
     { path: '/ops/security', label: 'AI 보안 모니터링', description: '검사·차단 추이와 오탐 검토' },
   ] },
   { id: 'testing', label: '테스트', pages: [
@@ -124,6 +125,7 @@ const opsPageGroups = [
     { path: listPath, label: '평가 이력', description: '결과 조회와 답변 검토' },
     { path: '/ops/datasets', label: '평가 자료 관리', description: '원문·질문·채점 조건 등록' },
     { path: `${listPath}/new`, label: '새 평가', description: '자료 선택과 실행 접수' },
+    { path: '/ops/experiments', label: '프롬프트 비교', description: '실제 공고로 전후 자동 평가' },
     { path: '/ops/budget', label: '예산 관리', description: '평가 사용량과 한도 관리' },
     { path: '/ops/schedules', label: '정기 실행', description: '평가 일정과 중지 관리' },
   ] },
@@ -166,19 +168,17 @@ function OpsWorkspace({ session, onExpired, onReviewChanged, onPolicyChanged }: 
         </section>)}
       </nav>
       </details>}
-      <div className={compactEvaluationMenu ? 'hidden lg:block' : undefined}>
-      <nav aria-label="LLMOps 작업 메뉴" className="space-y-5 p-3 lg:sticky lg:top-0 lg:px-4 lg:py-8">
-        {opsPageGroups.map((group) => <section key={group.id} aria-labelledby={`ops-menu-${group.id}`} className="border-t border-line pt-5 first:border-t-0 first:pt-0">
+      <nav aria-label="LLMOps 작업 메뉴" className={`space-y-5 p-3 lg:sticky lg:top-0 lg:max-h-dvh lg:space-y-3 lg:overflow-y-auto lg:p-4 ${compactEvaluationMenu ? 'hidden lg:block' : ''}`}>
+        {opsPageGroups.map((group) => <section key={group.id} aria-labelledby={`ops-menu-${group.id}`} className="border-t border-line pt-5 first:border-t-0 first:pt-0 lg:pt-3">
           <h2 id={`ops-menu-${group.id}`} className="mb-2 px-3 text-xs font-bold tracking-wide text-ink-muted">{group.label}</h2>
-          <div className="grid grid-cols-2 gap-1 lg:grid-cols-1 lg:gap-2">
+          <div className="grid grid-cols-2 gap-1 lg:grid-cols-1 lg:gap-0.5">
             {group.pages.map((page) => <Link key={page.path} to={page.path === '/ops/usage' && monitoringExample ? '/ops/usage?example=1' : page.path} aria-label={page.label} aria-current={current.path === page.path ? 'page' : undefined}
-              className={`min-w-0 rounded-lg border-l-[3px] px-3 py-3 text-sm no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary ${current.path === page.path ? 'border-brand-primary bg-brand-soft font-bold text-brand-primary' : 'border-transparent text-ink-muted hover:bg-surface-muted hover:text-ink'}`}>
-              <span className="block">{page.label}</span><span className="mt-1 hidden text-xs font-normal lg:block">{page.description}</span>
+              className={`min-w-0 rounded-lg border-l-[3px] px-3 py-3 text-sm no-underline lg:flex lg:min-h-10 lg:flex-col lg:justify-center lg:py-1.5 lg:[@media(min-height:60rem)]:py-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary ${current.path === page.path ? 'border-brand-primary bg-brand-soft font-bold text-brand-primary' : 'border-transparent text-ink-muted hover:bg-surface-muted hover:text-ink'}`}>
+              <span className="block">{page.label}</span><span className="mt-0.5 hidden text-xs font-normal lg:[@media(min-height:50rem)]:block">{page.description}</span>
             </Link>)}
           </div>
         </section>)}
       </nav>
-      </div>
     </aside>
     <main id="ops-main" tabIndex={-1} className="min-w-0 focus-visible:outline-2 focus-visible:outline-brand-primary">
       {legacyPath ? <Navigate replace to={legacyPath} /> : <Routes>
@@ -192,6 +192,7 @@ function OpsWorkspace({ session, onExpired, onReviewChanged, onPolicyChanged }: 
         <Route path="/ops/usage/:section" element={<MonitoringRoute onExpired={onExpired} />} />
         <Route path="/ops" element={<Navigate replace to={dashboardPath} />} />
         <Route path="/ops/evaluations" element={<EvaluationList onExpired={onExpired} />} />
+        <Route path="/ops/experiments" element={<PromptExperimentPage owner={session.user!.id} liveEnabled={session.live_enabled} onExpired={onExpired} />} />
         <Route path="/ops/datasets" element={<DatasetManagementPage owner={session.user!.id} onExpired={onExpired} />} />
         <Route path="/ops/evaluations/new" element={<EvaluationCatalogContent key="new" title="새 평가" onExpired={onExpired}>{(datasets) => <EvaluationCreate owner={session.user!.id} datasets={datasets} liveEnabled={session.live_enabled} onExpired={onExpired} draft={draft} onDraftChange={setDraft} />}</EvaluationCatalogContent>} />
         <Route path="/ops/evaluations/:runId" element={<EvaluationDetail owner={session.user!.id} key={location.pathname} onExpired={onExpired} onReviewChanged={onReviewChanged} />} />

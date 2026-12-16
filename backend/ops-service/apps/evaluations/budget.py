@@ -11,6 +11,7 @@ from govbiz_evaluation_contracts.model_operations import (
     MAX_INPUT_TOKENS,
     model_operations,
 )
+from govbiz_evaluation_contracts.question_materials import check_preparation
 
 from .execution_contract import SEOUL
 from .models import (
@@ -26,7 +27,14 @@ class BudgetUnavailable(Exception):
 
 
 def operation_plan(run):
-    """새 예약과 호출 승인은 고정 근거 답변 생성만 허용한다."""
+    """공고별 자료 준비와 실제 답변 평가의 호출 명세를 구분한다."""
+    if run.execution_mode == "prepare":
+        if not run.experiment_id:
+            raise BudgetUnavailable
+        try:
+            return check_preparation(run.execution_spec, run.execution_spec_sha256, run.live_config)
+        except (ValueError, KeyError, TypeError):
+            raise BudgetUnavailable from None
     if run.execution_mode != "live":
         raise BudgetUnavailable
     return _fixed_operations(run.execution_spec, run.live_config)
@@ -89,8 +97,12 @@ def _fixed_operations(spec, config, mode="live"):
 
 def verify_recorded_calls(run, reservation, calls):
     """정리와 보정은 저장된 순서대로 확인한다. 생략할 수 있는 호출은 AI 판정뿐이다."""
-    plan = _fixed_operations(run.execution_spec, run.live_config, run.execution_mode)
-    limit = reservation.max_calls
+    if run.execution_mode == "prepare":
+        plan = operation_plan(run)
+        limit = len(plan)
+    else:
+        plan = _fixed_operations(run.execution_spec, run.live_config, run.execution_mode)
+        limit = reservation.max_calls
     if (plan is not None and len(plan) != limit) or len(calls) > limit:
         raise BudgetUnavailable
     if plan is None and run.live_config.get("faithfulness_enabled"):
@@ -102,7 +114,10 @@ def verify_recorded_calls(run, reservation, calls):
         if plan is not None and call.operation_id != plan[call.sequence]["id"]:
             raise BudgetUnavailable
         if call.sequence != expected and (
-            plan is None or any(item["kind"] == "answer" for item in plan[expected : call.sequence])
+            plan is None
+            or any(
+                item["kind"] in {"answer", "generate"} for item in plan[expected : call.sequence]
+            )
         ):
             raise BudgetUnavailable
         expected = call.sequence + 1
@@ -195,6 +210,10 @@ def reserve(run, *, scheduled_on=None):
     max_input = run.live_config.get("max_input_tokens") if plan else None
     reserved_input = calls * max_input if max_input is not None else None
     reserved_output = calls * output
+    if run.execution_mode == "prepare":
+        if budget.input_token_limit is None:
+            raise BudgetUnavailable
+        reserved_output = run.execution_spec["capacity"]["output_tokens"]
     if plan and run.live_config.get("faithfulness_enabled") and budget.input_token_limit is None:
         raise BudgetUnavailable
     admitted_at = timezone.now()
@@ -271,7 +290,7 @@ def worker_action(
     from .schedule_settings import live_enabled
 
     if (
-        run.execution_mode != "live"
+        run.execution_mode not in {"live", "prepare"}
         or not isinstance(run.execution_spec, dict)
         or run.execution_spec.get("evaluation_scope", EVALUATION_SCOPE) != EVALUATION_SCOPE
         or run.execution_id != flow_id
@@ -282,7 +301,15 @@ def worker_action(
         raise BudgetUnavailable
     if action in {"claim", "authorize"}:
         plan = operation_plan(run)
-        _check_reservation(reservation, plan)
+        if run.execution_mode == "prepare":
+            capacity = run.execution_spec["capacity"]
+            if reservation.max_calls != capacity["calls"] or reservation_limits(reservation) != (
+                capacity["input_tokens"],
+                capacity["output_tokens"],
+            ):
+                raise BudgetUnavailable
+        else:
+            _check_reservation(reservation, plan)
     if action == "claim":
         if (
             not live_enabled()
@@ -312,16 +339,18 @@ def worker_action(
             or sequence < 0
             or (previous is not None and sequence <= previous.sequence)
             or (
-                not run.live_config.get("faithfulness_enabled", False)
+                run.execution_mode != "prepare"
+                and not run.live_config.get("faithfulness_enabled", False)
                 and sequence != reservation.calls.count()
             )
             or sequence >= reservation.max_calls
+            or (plan is not None and sequence >= len(plan))
             or reservation.calls.filter(settled_at__isnull=True).exists()
             or type(max_output_tokens) is not int
         ):
             raise BudgetUnavailable
         if plan is not None and any(
-            item["kind"] == "answer"
+            item["kind"] in {"answer", "generate"}
             for item in plan[(previous.sequence + 1 if previous else 0) : sequence]
         ):
             raise BudgetUnavailable  # 응답 생성은 건너뛸 수 없다.
@@ -370,7 +399,7 @@ def worker_action(
             timezone.now(),
         )
         call.save(update_fields=["input_tokens", "output_tokens", "settled_at"])
-    elif action == "close":
+    elif action == "close" and run.execution_mode != "prepare":
         _close_reservation(budget, reservation)
     else:
         raise BudgetUnavailable
@@ -378,8 +407,13 @@ def worker_action(
 
 def close_after_cancellation(run):
     """종료를 확인한 취소 요청만 정리한다. 호출자는 run 행 잠금을 먼저 소유한다."""
-    if run.execution_mode != "live" or run.cancel_requested_at is None:
+    if run.execution_mode not in {"live", "prepare"} or run.cancel_requested_at is None:
         return
+    close_run_reservation(run)
+
+
+def close_run_reservation(run):
+    """취소 또는 문항 준비 종료 시 남은 예약을 같은 트랜잭션에서 반환한다."""
     budget = EvaluationBudget.objects.select_for_update().filter(pk=1).first()
     reservation = EvaluationBudgetReservation.objects.select_for_update().filter(run=run).first()
     if budget is not None and reservation is not None and reservation.closed_at is None:

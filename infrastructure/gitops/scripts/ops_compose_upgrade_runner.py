@@ -35,6 +35,7 @@ OPS_FILES = (
     "apps/evaluations/migrations/0044_remove_daily_budget.py",
     "apps/evaluations/migrations/0045_remove_incremental_tokens.py",
     "apps/evaluations/migrations/0046_remove_judge_resume.py",
+    "apps/evaluations/migrations/0047_prompt_experiments.py",
     "apps/evaluations/models.py",
     "apps/evaluations/reviews.py",
     "apps/evaluations/services.py",
@@ -98,6 +99,7 @@ allowed = {
     ("evaluations", "0044_remove_daily_budget"),
     ("evaluations", "0045_remove_incremental_tokens"),
     ("evaluations", "0046_remove_judge_resume"),
+    ("evaluations", "0047_prompt_experiments"),
 }
 executor = MigrationExecutor(connection)
 plan = executor.migration_plan(executor.loader.graph.leaf_nodes())

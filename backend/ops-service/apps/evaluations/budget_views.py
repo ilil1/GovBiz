@@ -12,7 +12,9 @@ from .budget import BudgetUnavailable, worker_action
 
 CASE_ID = r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}"
 OPERATION_IDS = [
+    r"material:[0-9]{1,2}:(?:generate|verify)",
     rf"answer:{CASE_ID}",
+    rf"pair:{CASE_ID}:(?:ab|ba)",
     *(rf"{kind}:{CASE_ID}:(?:{'|'.join(stages)})" for kind, stages in JUDGE_STAGES),
 ]
 

@@ -222,7 +222,7 @@ def validate_content(content, *, publish=False):
     return result
 
 
-def build_snapshot(content, dataset_id):
+def build_snapshot(content, dataset_id, *, automatic=False):
     if not isinstance(dataset_id, str) or not MANAGED_ID.fullmatch(dataset_id):
         raise ValueError("관리 자료 버전 식별자가 올바르지 않습니다.")
     content = validate_content(content, publish=True)
@@ -251,14 +251,14 @@ def build_snapshot(content, dataset_id):
     fixture = {
         "schemaVersion": "support-program-evidence-eval-v3",
         "scope": "fixed-answer-context-only",
-        "dataType": "admin-provided",
-        "referenceSource": "admin-authored",
+        "dataType": "official-body" if automatic == "ai" else "official-excerpts" if automatic else "admin-provided",
+        "referenceSource": "ai-generated" if automatic == "ai" else "rule-extracted" if automatic else "admin-authored",
         "documents": documents,
         "cases": [
             {
                 "id": case["id"],
                 "documentId": f"ADMIN:{case['document_id']}",
-                "category": "administrator-material",
+                "category": "official-body" if automatic == "ai" else "official-excerpts" if automatic else "administrator-material",
                 "question": case["question"],
                 "expectedStatus": case["expected_status"],
                 "expectedCitationOrders": case["expected_citation_orders"],
@@ -305,7 +305,7 @@ def build_snapshot(content, dataset_id):
     capture = {
         "schemaVersion": "support-program-evidence-capture-v3",
         "scope": "fixed-answer-context-only",
-        "measurementKind": "admin-entered-answer",
+        "measurementKind": "generated-example" if automatic == "ai" else "extracted-example" if automatic else "admin-entered-answer",
         "fixtureSha256": fixture_hash,
         "model": "not-recorded",
         "promptSha256": None,
@@ -341,6 +341,18 @@ def build_snapshot(content, dataset_id):
             }
         ],
     }
+    if automatic == "ai":
+        catalog["selection_guide"].update(
+            material="공식 본문을 읽은 AI가 질문과 기대 답변을 만들고 별도 AI 요청으로 검증한 자료입니다.",
+            limitations="첨부파일과 검색 과정은 제외하며 사람이 검토한 정답은 아닙니다.",
+        )
+        catalog["captures"][0]["label"] = "AI가 생성하고 검증한 기대 답변"
+    elif automatic:
+        catalog["selection_guide"].update(
+            material="공식 공고 본문에서 항목별로 추출한 근거와 자동 생성한 질문·예시 답변입니다.",
+            limitations="첨부파일과 검색 과정은 제외합니다. 자동 추출한 조건은 사람의 검토를 거치지 않았습니다.",
+        )
+        catalog["captures"][0]["label"] = "원문에서 자동 생성한 예시 답변"
     return {"catalog": catalog, "fixture": fixture, "capture": capture}
 
 
@@ -554,7 +566,7 @@ def validate_snapshot(snapshot):
             ],
             "cases": cases,
         }
-        if build_snapshot(content, catalog["id"]) != snapshot:
+        if build_snapshot(content, catalog["id"], automatic="ai" if fixture.get("dataType") == "official-body" else fixture.get("dataType") == "official-excerpts") != snapshot:
             raise ValueError("관리 자료 스냅샷의 내용 또는 해시가 일치하지 않습니다.")
     except (KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise ValueError("관리 자료 스냅샷을 확인할 수 없습니다.") from exc

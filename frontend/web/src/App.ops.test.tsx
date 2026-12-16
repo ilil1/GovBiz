@@ -72,6 +72,7 @@ beforeEach(() => {
     if (path.includes('/api/v1/admin/ai-request-metrics/jobs?')) { const query = new URL(path, 'http://localhost').searchParams; return json({ from: query.get('from'), to: query.get('to'), scope: 'stored-ai-jobs', features: [] }) }
     if (path.includes('/api/v1/admin/ai-request-metrics/daily?')) { const query = new URL(path, 'http://localhost').searchParams; return json({ from: query.get('from'), to: query.get('to'), scope: 'core-http-requests', days: [] }) }
     if (path.includes('/api/v1/admin/ai-request-metrics?')) { const query = new URL(path, 'http://localhost').searchParams; return json({ from: query.get('from'), to: query.get('to'), scope: 'core-http-requests', features: [] }) }
+    if (path === '/api/v1/ops/experiments') return json({ models: ['gpt-6-luna'], experiments: [] })
     if (path === '/api/v1/ops/prompts') return json({ prompts: [] })
     if (path === '/api/v1/ops/prompts/production') return json({ environment: 'development', release: {
       version: 0, name: '서비스 기본 프롬프트', text: '등록 전 기본 지침', sha256: 'c'.repeat(64),
@@ -1308,6 +1309,7 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.click(menu)
     expect(menu.closest('details')).toHaveProperty('open', true)
     expect(within(menu.closest('details')!).getByRole('link', { name: '평가 이력' })).toHaveProperty('pathname', '/ops/evaluations')
+    expect(within(menu.closest('details')!).getByRole('link', { name: '프롬프트 비교' })).toHaveProperty('pathname', '/ops/experiments')
   })
 
   it('실행 상세에서 평가 개요와 결과를 먼저 안내한다', async () => {
@@ -3640,6 +3642,13 @@ it('작업 메뉴마다 해당 기능만 표시하고 다른 기능의 조회를
   expect(screen.queryByRole('region', { name: '평가 예산' })).toBeNull()
   expect(screen.queryByRole('region', { name: '정기 평가 계획' })).toBeNull()
   expect(fetchMock.mock.calls.some(([path]) => path.includes('/budget/') || path.includes('/schedules?'))).toBe(false)
+  const compare = within(menu.getByRole('region', { name: '테스트' })).getByRole('link', { name: '프롬프트 비교' })
+  expect(compare.getAttribute('href')).toBe('/ops/experiments')
+  expect(fetchMock.mock.calls.some(([path]) => path.includes('/ops/experiments'))).toBe(false)
+  fireEvent.click(compare)
+  await screen.findByRole('heading', { level: 1, name: '프롬프트 비교' })
+  expect(compare.getAttribute('aria-current')).toBe('page')
+  expect(await screen.findByRole('button', { name: '공고 자동 선택' })).toBeTruthy()
   const manage = within(menu.getByRole('region', { name: '운영' })).getByRole('link', { name: '프롬프트 관리' })
   expect(manage.getAttribute('href')).toBe('/ops/prompts')
   fireEvent.click(manage)
@@ -3668,7 +3677,7 @@ it.each([
   ['/ops/evaluations#evaluation-budget', '예산 관리'],
   ['/ops/evaluations#evaluation-schedules', '정기 실행'],
   ['/ops/evaluations#new-evaluation', '새 평가'],
-  ['/ops/budget', '예산 관리'], ['/ops/schedules', '정기 실행'],
+  ['/ops/budget', '예산 관리'], ['/ops/schedules', '정기 실행'], ['/ops/experiments', '프롬프트 비교'],
 ])('기존 바로가기와 직접 주소 %s는 %s 화면을 연다', async (path, heading) => {
   open(path)
   expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeTruthy()

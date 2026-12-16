@@ -9,6 +9,7 @@ from . import (
     dashboard_reviews,
     dataset_views,
     execution_webhook,
+    experiment_views,
     production_views,
     prompt_releases,
     prompt_views,
@@ -19,6 +20,10 @@ from . import (
 )
 
 urlpatterns = [
+    path("api/v1/ops/experiments", experiment_views.experiments),
+    path("api/v1/ops/experiments/source", experiment_views.source),
+    path("api/v1/ops/experiments/preview", experiment_views.preview),
+    path("api/v1/ops/experiments/<uuid:experiment_id>", experiment_views.detail),
     path(STATUS_WEBHOOK_PATH.lstrip("/"), execution_webhook.notify),
     path("internal/llmops/schedules/<uuid:schedule_id>/admit", schedule_views.admit_schedule),
     path("api/v1/ops/prompts", prompt_views.api_prompts),

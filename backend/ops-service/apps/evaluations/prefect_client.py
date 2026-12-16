@@ -94,7 +94,11 @@ def run_url(execution_id: UUID) -> str:
 
 def create_run(run):
     # 이전 복구·판정 요청은 find_run으로 기존 실행만 확인할 수 있다.
-    if run.execution_mode not in {"live", "replay"} or run.recovery_config:
+    if (
+        run.execution_mode not in {"live", "replay", "prepare"}
+        or run.recovery_config
+        or (run.execution_mode == "prepare" and not run.experiment_id)
+    ):
         raise PrefectUnavailable
     try:
         deployment = request_json(

@@ -138,6 +138,20 @@ def live_config(
     return config
 
 
+def experiment_config(config, case_ids, experiment):
+    if (not isinstance(experiment, dict) or set(experiment) != {"judge_model", "before_id"}
+            or experiment.get("judge_model") not in allowed_models()
+            or config.get("faithfulness_enabled") is not True
+            or config.get("answer_relevancy_enabled") is not True):
+        raise ValueError("비교 평가의 판정 모델과 지표를 확인하세요.")
+    before_id = experiment["before_id"]
+    if before_id is not None and (not isinstance(before_id, str) or str(UUID(before_id)) != before_id):
+        raise ValueError("비교 대상 실행 ID를 확인하세요.")
+    result = {**config, "experiment": experiment}
+    result["max_model_calls"] = len(model_operations(case_ids, result))
+    return result
+
+
 def validate_execution(
     dataset_id, candidate_id, reference_id, execution_mode, config
 ):
@@ -149,17 +163,18 @@ def validate_execution(
             if evaluation_scope(dataset_id) == RAG_SCOPE:
                 raise ValueError("프롬프트 버전은 고정 근거 평가에서만 선택할 수 있습니다.")
         base_config = {key: value for key, value in config.items() if key != "prompt"} if isinstance(config, dict) else config
+        if not isinstance(config, dict) or config.get("model") not in allowed_models():
+            raise ValueError("허용된 모델을 선택하세요.")
+        expected = live_config(
+            dataset_id, model=config["model"],
+            faithfulness_enabled=config.get("faithfulness_enabled", False),
+            answer_relevancy_enabled=config.get("answer_relevancy_enabled", False),
+        )
+        if "experiment" in config:
+            expected = experiment_config(expected, selected[0]["case_ids"], config["experiment"])
         if (
             candidate_id != LIVE_CAPTURE_ID
-            or not isinstance(config, dict)
-            or config.get("model") not in allowed_models()
-            or base_config
-            != live_config(
-                dataset_id,
-                model=config.get("model"),
-                faithfulness_enabled=config.get("faithfulness_enabled", False),
-                answer_relevancy_enabled=config.get("answer_relevancy_enabled", False),
-            )
+            or base_config != expected
             or type(config.get("max_model_calls")) is not int
             or type(config.get("max_output_tokens")) is not int
             or type(config.get("max_input_tokens")) is not int

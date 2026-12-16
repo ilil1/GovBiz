@@ -85,7 +85,10 @@ def _locked_writer(run_id, identity, *, create=False):
     run = EvaluationRun.objects.select_for_update().filter(pk=run_id).first()
     if (
         run is None
-        or run.execution_mode not in {"live", "replay"}
+        or run.execution_mode not in {"live", "replay", "prepare"}
+        or (
+            run.execution_mode == "prepare" and (not run.experiment_id or run.status not in _ACTIVE)
+        )
         or not isinstance(run.execution_spec, dict)
         or run.execution_spec.get("evaluation_scope", EVALUATION_SCOPE) != EVALUATION_SCOPE
     ):
@@ -93,7 +96,7 @@ def _locked_writer(run_id, identity, *, create=False):
     flow, worker, spec = identity
     if run.execution_id != flow or run.execution_spec_sha256 != spec:
         raise InvalidWriter
-    if (spec or run.execution_mode == "live") and not _HASH.fullmatch(spec):
+    if (spec or run.execution_mode in {"live", "prepare"}) and not _HASH.fullmatch(spec):
         raise InvalidWriter
     owner = EvaluationArtifactWriter.objects.select_for_update().filter(run_id=run_id).first()
     if owner is None:
@@ -190,6 +193,8 @@ def put_artifact(request, run_id, name):
         json.loads(raw)
         with transaction.atomic():
             run = _locked_writer(run_id, identity)
+            if run.execution_mode == "prepare" and name == "request.json":
+                raise InvalidWriter
             owner = EvaluationArtifactWriter.objects.get(run_id=run_id)
             record = (
                 EvaluationArtifact.objects.select_for_update()
@@ -280,6 +285,8 @@ def finish_results(request, run_id):
             raise InvalidWriter
         with transaction.atomic():
             run = _locked_writer(run_id, identity)
+            if run.execution_mode == "prepare":
+                raise InvalidWriter
             owner = EvaluationArtifactWriter.objects.get(run_id=run_id)
             existing = {
                 row.name: row
@@ -339,7 +346,24 @@ def get_artifact(request, run_id, target_run_id, name):
         _name_limit(name)
         with transaction.atomic():
             run = _locked_writer(run_id, identity)
-            if target_run_id != run_id and (
+            if run.execution_mode == "prepare" and (
+                target_run_id != run_id or name != "request.json"
+            ):
+                raise InvalidWriter
+            paired = (getattr(run, "live_config", {}).get("experiment") or {}).get("before_id")
+            if paired and str(target_run_id) == paired:
+                if (
+                    not run.experiment_id
+                    or name != "capture/capture.json"
+                    or not EvaluationRun.objects.filter(
+                        pk=target_run_id,
+                        experiment_id=run.experiment_id,
+                        dataset_id=run.dataset_id,
+                        status="COMPLETED",
+                    ).exists()
+                ):
+                    raise InvalidWriter
+            elif target_run_id != run_id and (
                 str(target_run_id) != (run.reference_config or {}).get("run_id")
                 or name not in _SOURCE_FILES
                 or not EvaluationRun.objects.filter(
@@ -348,7 +372,12 @@ def get_artifact(request, run_id, target_run_id, name):
             ):
                 raise InvalidWriter
         raw = read_db_artifact(target_run_id, name, max_bytes=_name_limit(name))
-        if raw is None and target_run_id != run_id and name in RESULT_FILES:
+        if (
+            raw is None
+            and target_run_id != run_id
+            and str(target_run_id) != paired
+            and name in RESULT_FILES
+        ):
             raw = read_artifact(target_run_id, name)
         if raw is None:
             return Response({"code": "ARTIFACT_NOT_FOUND"}, status=404)

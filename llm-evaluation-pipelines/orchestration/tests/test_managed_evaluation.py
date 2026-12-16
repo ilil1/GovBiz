@@ -320,3 +320,102 @@ def test_database_managed_replay_without_run_files(snapshot, tmp_path, monkeypat
     assert reports[source]["evaluation_run_id"] == result["evaluation_run_id"]
     assert "evaluation/comparison.json" not in records[source]
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("mode, origin, kind", [
+    (True, "rule-extracted", "extracted-example"),
+    ("ai", "ai-generated", "generated-example"),
+])
+def test_paired_live_runs_use_identical_material_and_blind_both_orders(snapshot, tmp_path, monkeypatch, comparisons,
+                                                                     mode, origin, kind):
+    """호출만 대체하고 명세 검증, 두 지표, 두 방향 판정, 일괄 저장을 실행한다."""
+    import openai
+    from govbiz_evaluation_contracts.catalog import LIVE_CAPTURE_ID, live_config, experiment_config
+    from support_program_evidence.evaluators import deepeval_judge
+
+    monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
+    monkeypatch.setenv("OPENAI_API_KEY", "offline-stub")
+    monkeypatch.setattr(openai, "OpenAI", lambda **kwargs: object())
+    monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=str(uuid4())))
+    monkeypatch.setattr(ops_flow, "BudgetClient", lambda *args: SimpleNamespace(claim=lambda: None, close=lambda: None))
+    monkeypatch.setattr(llmops, "publish", lambda current: [])
+    dataset = snapshot["catalog"]["id"]
+    content = Path(__file__).resolve().parents[2] / "tests/fixtures/managed-answer.json"
+    snapshot = build_snapshot(json.loads(content.read_bytes()), dataset, automatic=mode)
+    assert snapshot["fixture"]["referenceSource"] == origin
+    assert snapshot["capture"]["measurementKind"] == kind
+    release = build_release(ops_flow.ROOT)
+    release["datasets"][dataset] = release_dataset(snapshot)
+    with managed_snapshot_context(snapshot):
+        base = live_config(dataset, model="gpt-6-luna", faithfulness_enabled=True, answer_relevancy_enabled=True)
+    old, new = str(uuid4()), str(uuid4())
+    calls = []
+
+    async def execute(prepared, fixture_hash, output, *, model, instructions, **options):
+        capture = deepcopy(snapshot["capture"])
+        capture.update(schemaVersion="support-program-evidence-capture-v1", model=model,
+                       promptSha256=sha256(instructions.encode()).hexdigest(), runnerSha256="b"*64,
+                       modelTimeoutSeconds=3, runTimeoutSeconds=60, modelApiCalls=1, maxModelCalls=1,
+                       maxOutputTokens=2000, caseIds=["Q01"])
+        capture.pop("measurementKind", None)
+        capture["cases"][0]["response"]["answer"] = "서울 중소 제조기업" if instructions == "새 지침" else "전국 모든 기업"
+        return capture
+
+    def judge(client, budget, output_dir, model, sequence, operation, prompt, **kwargs):
+        assert model == "gpt-6-sol"
+        calls.append(sequence)
+        if operation.startswith("pair:"):
+            assert "새 지침" not in prompt and "gpt-" not in prompt
+            data = json.loads(prompt)
+            good = "B" if operation.endswith(":ab") else "A"
+            assert data[good] == "서울 중소 제조기업"
+            return json.dumps({"winner": good, **{k: {"facts": [k == good], "violations": [k != good]} for k in "AB"}})
+        stage = operation.split(":")[-1]
+        return json.dumps({stage: [{"verdict":"yes"}] if stage == "verdicts" else ["서울 중소 제조기업"]})
+
+    monkeypatch.setattr(evaluate, "execute", execute)
+    monkeypatch.setattr(deepeval_judge, "_judge_response", judge)
+    for request, previous in ((old, None), (new, old)):
+        config = experiment_config(base, ["Q01"], {"judge_model":"gpt-6-sol", "before_id":previous})
+        if previous:
+            config["prompt"] = {"id": str(uuid4()), "name": "개선", "text": "새 지침",
+                                "sha256": sha256("새 지침".encode()).hexdigest()}
+        spec = make_spec(release, dataset, "live", config, LIVE_CAPTURE_ID, "manual")
+        result = ops_flow.evaluate_saved_capture.fn(request, dataset, LIVE_CAPTURE_ID, "manual", "live", config,
+                                                   execution_spec=spec, execution_spec_sha256=digest(spec))
+        assert result["status"] == "completed"
+    assert calls == [1,2,3,4,5,1,2,3,4,5,6,7]
+    assert "pair_verdict" not in comparisons[old]["cases"][0]["candidate"]
+    assert comparisons[new]["cases"][0]["candidate"]["pair_verdict"] == {
+        "winner": "after", "before": {"facts":[False], "violations":[True]},
+        "after": {"facts":[True], "violations":[False]},
+    }
+
+
+def test_prepare_verifies_original_before_model_and_only_publishes_capture(monkeypatch):
+    from govbiz_evaluation_contracts.question_materials import preparation_spec
+    from govbiz_evaluation_contracts.execution_spec import ExecutionSpecMismatch
+    from support_program_evidence.evaluators import question_generation
+
+    source = [{"title": "제조 혁신", "chunks": ["경북 제조업체"]}]
+    pipeline = digest(build_release(ops_flow.ROOT)["pipeline"])
+    spec = preparation_spec(1, 2, "model", "judge", digest(source), pipeline)
+    request = str(uuid4())
+    saved = {}
+    calls = []
+    monkeypatch.setattr(ops_flow, "flow_run", SimpleNamespace(id=str(uuid4())))
+    monkeypatch.setattr(ops_flow, "ArtifactClient", lambda *args: SimpleNamespace(
+        claim=lambda: None, get=lambda key, name: encoded(source), put=saved.__setitem__,
+    ))
+    monkeypatch.setattr(ops_flow, "BudgetClient", lambda *args: SimpleNamespace(claim=lambda: calls.append("claim")))
+    monkeypatch.setattr(question_generation, "generate_materials",
+                        lambda sources, ops, *args: calls.append((sources, ops)) or {"documents": []})
+    params = dict(request_id=request, dataset_id="experiment", execution_mode="prepare",
+                  live_config=spec["live_config"], execution_spec=spec, execution_spec_sha256=digest(spec))
+    assert ops_flow.evaluate_saved_capture.fn(**params) == {"request_id": request, "documents": 1}
+    assert saved == {"capture/capture.json": encoded({"documents": []})}
+    assert calls == ["claim", (source, spec["model_operations"])]
+    source[0]["chunks"] = ["변경된 원문"]
+    with pytest.raises(ExecutionSpecMismatch):
+        ops_flow.evaluate_saved_capture.fn(**params)
+    assert len(calls) == 2

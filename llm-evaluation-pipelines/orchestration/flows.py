@@ -26,7 +26,7 @@ from pipelines.orchestration.capture import evaluate_capture
 
 from govbiz_evaluation_contracts.catalog import LEGACY_DATASET_ID, selection, validate_execution, validate_reference_config
 from govbiz_evaluation_contracts.execution_spec import (
-    ExecutionSpecMismatch, build_release, file_digest, verify_spec,
+    ExecutionSpecMismatch, build_release, digest, file_digest, verify_spec,
 )
 from govbiz_evaluation_contracts.catalog import RAG_SCOPE, evaluation_scope
 from govbiz_evaluation_contracts.catalog import managed_snapshot_context
@@ -186,19 +186,27 @@ def _evaluate_saved_capture(
                         max_model_calls=len(prepared), budget=budget, instructions=instructions,
                     ))
                     evaluate.require(capture["completed"], "Live capture incomplete; partial capture preserved")
+                    experiment = config.get("experiment")
+                    judge_model = experiment["judge_model"] if experiment else config["model"]
+                    if experiment:
+                        capture["judgeModel"] = judge_model
                     if config.get("faithfulness_enabled") is True:
                         from support_program_evidence.evaluators.faithfulness import VERSION, evaluate_faithfulness
                         evaluate.require(config.get("faithfulness_version") == VERSION, "Approved judge version differs")
                         evaluate_faithfulness(
-                            prepared, capture, output / "capture", budget, config["model"],
+                            prepared, capture, output / "capture", budget, judge_model,
                         )
                     if config.get("answer_relevancy_enabled") is True:
                         from support_program_evidence.evaluators.answer_relevancy import VERSION, evaluate_answer_relevancy
                         evaluate.require(config.get("faithfulness_enabled") is True, "Faithfulness must precede relevancy")
                         evaluate.require(config.get("answer_relevancy_version") == VERSION, "Approved relevancy judge version differs")
                         evaluate_answer_relevancy(
-                            prepared, capture, output / "capture", budget, config["model"],
+                            prepared, capture, output / "capture", budget, judge_model,
                         )
+                    if experiment and experiment["before_id"]:
+                        from support_program_evidence.evaluators.deepeval_judge import compare_answers
+                        original = artifact_client.get(experiment["before_id"], "capture/capture.json")
+                        compare_answers(prepared, original, capture, output / "capture", budget, config)
                 finally:
                     # 모델 전송이 끝난 뒤에만 미전송 몫을 반환한다. 미확인 전송은 예약을 유지한다.
                     budget.close()
@@ -212,6 +220,25 @@ def _evaluate_saved_capture(
         )
 
 
+def _prepare_materials(client, request_id, config, spec, fingerprint, output):
+    from govbiz_evaluation_contracts.question_materials import check_preparation
+    from support_program_evidence.evaluators.question_generation import generate_materials
+
+    operations = check_preparation(spec, fingerprint, config)
+    sources = json.loads(client.get(request_id, "request.json"))
+    if (not isinstance(sources, list) or len(sources) != config["documents"]
+            or digest(sources) != spec["sources_sha256"]
+            or digest(build_release(ROOT)["pipeline"]) != spec["pipeline"]):
+        raise ExecutionSpecMismatch("공고 원문 또는 문항 생성 버전이 변경되었습니다.")
+    budget = BudgetClient(request_id, str(flow_run.id), fingerprint)
+    budget.artifacts = client
+    budget.claim()
+    result = generate_materials(sources, operations, budget, output / "capture")
+    client.put("capture/capture.json", encoded(result))
+    # 전체 비교 예산은 Ops가 종료 상태를 확인한 뒤 확정 문항에 배분한다.
+    return {"request_id": request_id, "documents": len(sources)}
+
+
 @flow(name="govbiz-ops-evidence-evaluation", retries=0, persist_result=False)
 def evaluate_saved_capture(
     request_id: str, dataset_id: str,
@@ -223,7 +250,7 @@ def evaluate_saved_capture(
 ) -> dict:
     request_id = str(UUID(request_id))
     # 이전 Prefect 등록에서 전달하는 빈 매개변수만 허용한다.
-    if execution_mode not in {"live", "replay"} or recovery_config:
+    if execution_mode not in {"live", "replay", "prepare"} or recovery_config:
         raise ValueError("Unsupported evaluation mode or recovery configuration")
     args = (request_id, dataset_id, candidate_capture_id, reference_capture_id, execution_mode,
             live_config, reference_config, execution_spec, execution_spec_sha256)
@@ -231,6 +258,8 @@ def evaluate_saved_capture(
     output = memory / request_id
     client = ArtifactClient(request_id, str(flow_run.id), execution_spec_sha256)
     client.claim()
+    if execution_mode == "prepare":
+        return _prepare_materials(client, request_id, live_config, execution_spec, execution_spec_sha256, output)
     try:
         result = _evaluate_saved_capture(*args, artifact_client=client, results_root=memory)
     except BaseException as error:

@@ -12,7 +12,7 @@ from apps.evaluations.services import sync_pending_runs
 
 
 class Command(BaseCommand):
-    help = "평가 상태 동기화와 운영 표본의 무료 검사·보존 기간 정리를 수행합니다."
+    help = "승인된 자동 비교를 전송하고 평가 상태를 동기화하며 운영 표본을 검사·정리합니다."
 
     def add_arguments(self, parser):
         parser.add_argument("--watch", action="store_true")

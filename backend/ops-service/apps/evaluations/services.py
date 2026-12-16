@@ -92,10 +92,22 @@ def submit_run(
     execution_profile=None,
     schedule_occurrence_id=None,
     scheduled_execution_id=None,
+    *,
+    experiment=None,
+    experiment_prompt=None,
 ):
     if execution_mode not in {"live", "replay"}:
         raise ValueError("평가 실행 방식을 확인하세요.")
     config = live_config or {}
+    if not isinstance(config, dict) or ("experiment" in config) != (experiment is not None):
+        raise ValueError("자동 비교는 전용 접수에서만 실행할 수 있습니다.")
+    if experiment is not None and (
+        execution_mode != "live"
+        or schedule_occurrence_id is not None
+        or not transaction.get_connection().in_atomic_block
+        or reference_capture_id != "manual"
+    ):
+        raise ValueError("자동 비교의 실행 조건이 잘못되었습니다.")
     if (schedule_occurrence_id is None) != (scheduled_execution_id is None):
         raise RequestConflict
 
@@ -114,6 +126,8 @@ def submit_run(
 
     existing = EvaluationRun.objects.filter(pk=request_id).first()
     if existing:
+        if experiment is not None or existing.experiment_id:
+            raise RequestConflict
         check_request(existing)
         if scheduled_execution_id is not None:
             if existing.execution_id != scheduled_execution_id:
@@ -157,7 +171,9 @@ def submit_run(
         from .catalog import prompt_snapshot
 
         validate_prompt_snapshot(config["prompt"])
-        verified_prompt = prompt_snapshot(config["prompt"]["id"])
+        verified_prompt = (
+            experiment_prompt if experiment is not None else prompt_snapshot(config["prompt"]["id"])
+        )
         if verified_prompt != config["prompt"]:
             raise ValueError("선택한 프롬프트 버전이 변경되었거나 존재하지 않습니다.")
 
@@ -297,6 +313,7 @@ def submit_run(
                 id=request_id,
                 defaults={
                     "requested_by": user,
+                    "experiment": experiment,
                     "dataset_id": dataset_id,
                     "candidate_capture_id": candidate_capture_id,
                     "reference_capture_id": reference_capture_id,
@@ -321,7 +338,7 @@ def submit_run(
                 occurrence.run = run
                 occurrence.status = "SUBMITTED"
                 occurrence.save(update_fields=["run", "status", "updated_at"])
-    if occurrence is not None:
+    if occurrence is not None or experiment is not None:
         return run, created
     # 외부 전송은 기준 검증과 접수를 커밋한 다음 수행한다.
     return dispatch_run(run), created
@@ -337,7 +354,7 @@ def cancel_run(run, user):
         if locked.status not in {"REQUESTED", "QUEUED", "RUNNING", "CANCELLING"}:
             raise RequestConflict
         # run → budget 순서. worker는 run 행을 잠그지 않으며, 이 커밋 뒤 승인을 거절한다.
-        if locked.execution_mode == "live":
+        if locked.execution_mode in {"live", "prepare"}:
             EvaluationBudget.objects.select_for_update().filter(pk=1).first()
         locked.cancel_requested_at = timezone.now()
         locked.cancel_requested_by = user
@@ -351,6 +368,13 @@ def cancel_run(run, user):
                 "error_code",
             ]
         )
+        if locked.experiment_id and not locked.execution_id and locked.sync_attempted_at is None:
+            # 아직 Prefect로 보내지 않은 실험은 외부 취소 없이 예약 전액을 반환한다.
+            locked.status = "CANCELLED"
+            locked.finished_at = timezone.now()
+            locked.model_api_calls = 0
+            locked.save(update_fields=["status", "finished_at", "model_api_calls"])
+            close_after_cancellation(locked)
     return locked
 
 
@@ -365,7 +389,7 @@ def dispatch_run(run):
         )
         run.refresh_from_db()
         return run
-    if run.execution_mode == "live" and not hasattr(run, "budget_reservation"):
+    if run.execution_mode in {"prepare", "live"} and not hasattr(run, "budget_reservation"):
         raise BudgetUnavailable
     if run.execution_id is None:
         # DB transaction 밖에서 전송한다. 응답 유실 후에도 같은 요청 키로 복구한다.
@@ -664,6 +688,10 @@ def read_result(run, *, read=None):
                 or manifest["fixture_sha256"] != run.live_config["fixture_sha256"]
             ):
                 raise ResultsUnavailable
+        if run.execution_mode == "live" and run.live_config.get("experiment"):
+            from .experiments import validate_pair
+
+            validate_pair(run, comparison, capture)
         if run.execution_mode in {"judge", "recovery"}:
             _verify_archived_result(run, manifest, comparison, capture)
         verified_comparison = {}
@@ -764,6 +792,10 @@ def _completed_result(run):
 
 
 def sync_run(run):
+    if run.execution_mode == "prepare" and run.status in TERMINAL:
+        return run
+    if run.experiment_id and not run.execution_id and run.sync_attempted_at is None:
+        return run
     if run.status == "COMPLETED" and not run.error_code:
         try:
             _completed_result(run)
@@ -814,7 +846,11 @@ def sync_run(run):
                     values["error_code"] = CANCEL_UNCONFIRMED
                 status = "CANCELLING"
             values["status"] = status
-            if status == "COMPLETED":
+            if run.execution_mode == "prepare":
+                values["model_api_calls"] = run.budget_reservation.calls.count()
+                if status in TERMINAL and status != "COMPLETED":
+                    values["error_code"] = f"EVALUATION_{status}"
+            elif status == "COMPLETED":
                 try:
                     evaluation_id, summary, comparison = _completed_result(run)
                     values.update(evaluation_run_id=evaluation_id, summary=summary)
@@ -866,20 +902,31 @@ def sync_run(run):
     # 동시에 조회한 오래된 RUNNING 응답이 이미 완료된 상태를 되돌리지 않도록 한다.
     with transaction.atomic():
         updated = EvaluationRun.objects.filter(**observed).update(**values)
-        if updated and cancellation_ended:
+        if updated and run.execution_mode == "prepare" and values.get("status") in TERMINAL:
+            from .experiments import finish_preparation
+
+            run.refresh_from_db()
+            finish_preparation(run)
+        elif updated and cancellation_ended:
             close_after_cancellation(run)
     run.refresh_from_db()
     return run
 
 
 def sync_pending_runs(*, batch_size=25, interval_seconds=10, recovery_only=False):
-    """오래 확인하지 않은 미완료 실행을 제한된 수만 조회한다. 새 실행은 만들지 않는다."""
+    """미리 승인·예약된 비교 실행을 전달하고 미완료 실행 상태를 확인한다."""
+    from .experiments import dispatch_experiments
+
+    dispatch_experiments(batch_size)
     cutoff = timezone.now() - timedelta(
         seconds=WEBHOOK_RECOVERY_SECONDS if recovery_only else interval_seconds
     )
     pending = EvaluationRun.objects.filter(
         Q(status__in=PENDING_SYNC) | Q(error_code=STATUS_UNAVAILABLE),
         Q(sync_attempted_at__isnull=True) | Q(sync_attempted_at__lte=cutoff),
+    )
+    pending = pending.exclude(
+        experiment__isnull=False, prefect_flow_run_id__isnull=True, status="REQUESTED"
     )
     if recovery_only:
         # 방금 접수한 실행은 첫 알림이 도착할 때까지 기다린다.

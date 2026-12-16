@@ -191,7 +191,7 @@ def correct_usage(
             or reservation is None
             or reservation.closed_at is None
             or reservation.budget_id != budget.pk
-            or run.execution_mode not in {"live", "judge"}
+            or run.execution_mode not in {"live", "judge", "prepare"}
             or not run.execution_spec
             or digest(run.execution_spec) != run.execution_spec_sha256
             or evidence["spec_hash"] != run.execution_spec_sha256
@@ -214,7 +214,7 @@ def correct_usage(
         item = plan[sequence] if plan is not None else None
         if (
             evidence["max_output_tokens"] != output_cap
-            or evidence["model"] != run.live_config.get("model")
+            or evidence["model"] != (item["model"] if item else run.live_config.get("model"))
             or (
                 evidence["version"] == 3
                 and (

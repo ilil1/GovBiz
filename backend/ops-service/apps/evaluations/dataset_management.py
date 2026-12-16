@@ -63,7 +63,15 @@ def _previous(request_id, user, payload_sha256):
 
 
 def change_dataset(
-    *, user, request_id, expected_version, action, dataset_id=None, content=None, archived=None
+    *,
+    user,
+    request_id,
+    expected_version,
+    action,
+    dataset_id=None,
+    content=None,
+    archived=None,
+    automatic=False,
 ):
     if action not in {"CREATE", "UPDATE", "PUBLISH", "ARCHIVE"}:
         raise ValueError("평가 자료 변경 작업을 확인하세요.")
@@ -103,7 +111,7 @@ def change_dataset(
                         )
                     number = (dataset.revisions.values_list("number", flat=True).first() or 0) + 1
                     identifier = f"managed-{dataset.pk.hex}-v{number}"
-                    snapshot = build_snapshot(dataset.draft, identifier)
+                    snapshot = build_snapshot(dataset.draft, identifier, automatic=automatic)
                     EvaluationDatasetRevision.objects.create(
                         id=identifier,
                         dataset=dataset,

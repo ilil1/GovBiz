@@ -116,6 +116,7 @@ const promptSchema = promptSnapshotSchema.extend({
 }).refine((prompt) => prompt.source === 'langfuse' ? prompt.version !== undefined : prompt.version === undefined)
 export type EvaluationPrompt = z.infer<typeof promptSchema>
 const liveConfigSchema = z.object({
+  experiment: z.object({ judge_model: z.string(), before_id: z.string().nullable() }).optional(),
   faithfulness_enabled: z.literal(true).optional(), faithfulness_version: z.literal('4.3.7').optional(),
   answer_relevancy_enabled: z.literal(true).optional(), answer_relevancy_version: z.literal('4.3.7').optional(),
   prompt: promptSnapshotSchema.optional(),
@@ -457,9 +458,9 @@ const reviewSchema = z.object({
   })),
   material: z.object({
     capture_sha256: z.string(), fixture_sha256: z.string(),
-    data_type: z.enum(['synthetic', 'official-html-snapshot', 'admin-provided']).optional(),
-    reference_source: z.enum(['ai-authored', 'admin-authored']).optional(),
-    candidate_origin: z.enum(['recorded-answer', 'historical-answer-projection', 'admin-entered-answer']).optional(),
+    data_type: z.enum(['synthetic', 'official-html-snapshot', 'admin-provided', 'official-excerpts', 'official-body']).optional(),
+    reference_source: z.enum(['ai-authored', 'admin-authored', 'rule-extracted', 'ai-generated']).optional(),
+    candidate_origin: z.enum(['recorded-answer', 'historical-answer-projection', 'admin-entered-answer', 'extracted-example', 'generated-example']).optional(),
     recorded_model: z.string().optional(), recorded_at: z.string().nullable().optional(),
     reference_revision: z.object({
       previous_dataset_id: z.string(), previous_fixture_sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -611,6 +612,7 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
       ? '평가 예산 또는 실행 설정을 확인할 수 없어 접수하지 않았습니다.'
       : ['BUDGET_CHANGE_CONFLICT', 'LEGACY_USAGE_CONFLICT', 'SCHEDULE_SETTINGS_CONFLICT', 'PREFECT_SCHEDULE_UNCONFIRMED', 'SCHEDULE_DISABLED', 'SCHEDULE_BUDGET_UNAVAILABLE', 'EXECUTION_PROFILE_CHANGED', 'REVIEWED_BASELINE_REQUIRED', 'ACTIVE_SCHEDULE_EXISTS'].includes(error?.code) && typeof error?.detail === 'string'
         ? error.detail
+      : path.startsWith('/experiments') && typeof error?.detail === 'string' ? error.detail
       : path.startsWith('/datasets') && ['DATASET_VALIDATION_ERROR', 'DATASET_CONFLICT'].includes(error?.code) && typeof error?.detail === 'string' ? error.detail
       : path.startsWith('/datasets/regression-candidates') && response.status === 404 ? '회귀 후보를 찾을 수 없습니다. 보존 기간이 지났는지 확인하고 목록을 다시 불러오세요.'
       : path.startsWith('/datasets') && response.status === 404 ? '평가 자료를 찾을 수 없습니다. 목록을 새로고침하세요.'
@@ -789,3 +791,36 @@ export const evaluationSubmissionSchema = z.object({
   live_config: liveConfigSchema.nullable(), baseline_version: z.number().int().positive().nullable(),
 })
 export type EvaluationSubmission = z.infer<typeof evaluationSubmissionSchema>
+
+const experimentHistory = z.object({ id: z.string(), created_at: z.string(), prompts: z.array(z.string()) })
+const experimentSource = z.object({ token: z.string(), title: z.string(), url: z.string(), sha256: z.string(), characters: z.number() })
+const experimentMaterial = z.object({
+  title: z.string(), url: z.string(), error: z.string().nullable(),
+  questions: z.array(z.object({
+    type: z.enum(['fact', 'eligibility', 'reasoning', 'insufficient']),
+    question: z.string(), answer: z.string(), facts: z.array(z.string()), forbidden: z.array(z.string()),
+    evidence: z.array(z.object({ chunk: z.number().int().nonnegative(), quote: z.string() })),
+  })),
+})
+const experimentPlan = z.object({
+  preparation_calls: z.number().optional(), preparation_calls_used: z.number().optional(),
+  preparation_error: z.string().optional(), materials: z.array(experimentMaterial).optional(),
+  sources: z.array(z.object({ title: z.string(), url: z.string(), source: z.string(), sha256: z.string() })),
+  prompts: z.array(z.object({ name: z.string(), sha256: z.string(), version: z.number().optional() })),
+  model: z.string(), judge_model: z.string(), repeats: z.number(), cases: z.number(), datasets: z.number(), usage: scheduleUsageSchema,
+})
+const experimentResult = z.object({
+  id: z.string(), created_at: z.string(), state: z.enum(['RUNNING', 'COMPLETED', 'FAILED']), complete: z.number(),
+  plan: experimentPlan,
+  pairs: z.array(z.object({ dataset: z.string(), repeat: z.number(), before: z.string(), after: z.string(), statuses: z.array(z.string()), errors: z.array(z.string()) })),
+  metrics: z.array(z.object({ key: z.string(), before: z.number().nullable(), after: z.number().nullable(), delta: z.number().nullable(), measured: z.number(), total: z.number() })),
+  wins: z.object({ before: z.number(), after: z.number(), tie: z.number(), uncertain: z.number() }).nullable(),
+  cases: z.array(z.object({ pair: z.number(), case_id: z.string(), question: z.string(), winner: z.string(), before_status: z.number().nullable(), after_status: z.number().nullable() })),
+})
+export type ExperimentSelection = { sources: string[]; before: string | null; after: string | null; model: string; judge_model: string; repeats: number }
+export type ExperimentResult = z.infer<typeof experimentResult>
+export const getExperiments = (signal?: AbortSignal) => request('/experiments', z.object({ models: z.array(z.string()), experiments: z.array(experimentHistory) }), { signal })
+export const getExperiment = (id: string, signal?: AbortSignal) => request(`/experiments/${encodeURIComponent(id)}`, experimentResult.refine((value) => value.id === id), { signal })
+export const getExperimentSource = (source_code: string, source_id: string, owner: string, signal?: AbortSignal) => post('/experiments/source', { source_code, source_id }, experimentSource, false, owner, 'POST', signal)
+export const previewExperiment = (data: ExperimentSelection, owner: string) => post('/experiments/preview', data, experimentPlan.extend({ plan_hash: z.string() }), false, owner)
+export const startExperiment = (data: ExperimentSelection & { request_id: string; plan_hash: string; confirm_paid_run: true }, owner: string) => post('/experiments', data, experimentResult.refine((value) => value.id === data.request_id), false, owner)

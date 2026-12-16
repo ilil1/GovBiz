@@ -62,10 +62,13 @@ def load_fixture(path: Path) -> tuple[dict, list[tuple[dict, SupportProgramEvide
     managed = fixture.get("schemaVersion") == "support-program-evidence-eval-v3"
     require(official or managed or fixture.get("schemaVersion") == "support-program-evidence-eval-v1", "unsupported fixture schema")
     require(fixture.get("scope", "fixed-answer-context-only") == "fixed-answer-context-only", "unsupported fixture scope")
-    require(fixture.get("dataType") == ("official-html-snapshot" if official else "admin-provided" if managed else "synthetic"), "fixture source type differs")
+    generated = managed and fixture.get("dataType") == "official-body"
+    extracted = managed and fixture.get("dataType") == "official-excerpts"
+    expected_type = "official-html-snapshot" if official else "admin-provided" if managed else "synthetic"
+    require(generated or extracted or fixture.get("dataType") == expected_type, "fixture source type differs")
     if official:
         require(bool(_archived_capture_hashes(fixture_hash)), "unregistered historical fixture")
-    require(fixture.get("referenceSource") == ("admin-authored" if managed else "ai-authored"), "reference source must be disclosed")
+    require(fixture.get("referenceSource") == ("ai-generated" if generated else "rule-extracted" if extracted else "admin-authored" if managed else "ai-authored"), "reference source must be disclosed")
     documents = fixture.get("documents")
     cases = fixture.get("cases")
     require(isinstance(documents, list) and 1 <= len(documents) <= 3, "expected 1 to 3 documents")
@@ -159,14 +162,15 @@ def report(fixture: dict, prepared: list, fixture_hash: str, capture: dict | Non
     manual = capture.get("schemaVersion") == "support-program-evidence-capture-v3"
     require(historical or manual or capture.get("schemaVersion") == "support-program-evidence-capture-v1", "unsupported capture schema")
     if manual:
+        kind = "generated-example" if fixture.get("referenceSource") == "ai-generated" else "extracted-example" if fixture.get("referenceSource") == "rule-extracted" else "admin-entered-answer"
         require(fixture.get("schemaVersion") == "support-program-evidence-eval-v3"
-                and capture.get("measurementKind") == "admin-entered-answer"
+                and capture.get("measurementKind") == kind
                 and capture.get("model") == "not-recorded"
                 and type(capture.get("modelApiCalls")) is int and capture["modelApiCalls"] == 0
                 and capture.get("completed") is True
                 and not capture.get("apiResponses") and capture.get("startedAt") is None,
                 "manual answers must not claim recorded model execution")
-        result["measurementKind"] = "admin-entered-answer"
+        result["measurementKind"] = kind
         result["modelMeasured"] = False
     if historical:
         # The archive stores UTF-8 JSON with two-space indentation and a final newline.
@@ -236,7 +240,7 @@ def report(fixture: dict, prepared: list, fixture_hash: str, capture: dict | Non
         from support_program_evidence.evaluators.faithfulness import judge_fingerprint, judge_settings
         settings = capture["faithfulnessJudge"]
         require(not manual and not historical and complete and type(capture.get("faithfulnessCompleted")) is bool
-                and settings == judge_settings(capture["model"])
+                and settings == judge_settings(capture.get("judgeModel", capture["model"]))
                 and capture.get("faithfulnessJudgeSha256") == judge_fingerprint(settings),
                 "invalid faithfulness judge provenance")
         if capture["faithfulnessCompleted"]:
@@ -258,7 +262,7 @@ def report(fixture: dict, prepared: list, fixture_hash: str, capture: dict | Non
         from support_program_evidence.evaluators.answer_relevancy import judge_fingerprint, judge_settings
         settings = capture["answerRelevancyJudge"]
         require(not manual and not historical and complete and type(capture.get("answerRelevancyCompleted")) is bool
-                and settings == judge_settings(capture["model"])
+                and settings == judge_settings(capture.get("judgeModel", capture["model"]))
                 and capture.get("answerRelevancyJudgeSha256") == judge_fingerprint(settings),
                 "invalid answer relevancy judge provenance")
         if capture["answerRelevancyCompleted"]:

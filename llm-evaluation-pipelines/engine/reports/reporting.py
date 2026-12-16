@@ -183,6 +183,8 @@ def create_report(current: dict, reference: dict) -> dict:
         candidate_observation = observation(after)
         record = next(item for item in current["capture"]["cases"] if item["caseId"] == after["case_id"]) if after["outcome"] != "missing" else {}
         candidate_observation["trace_id"] = record.get("traceId")
+        if "pairVerdict" in record:
+            candidate_observation["pair_verdict"] = record["pairVerdict"]
         candidate_observation["semantic_faithfulness_reasons"] = (
             record.get("semanticFaithfulnessReasons", []) if current["summary"].get("faithfulnessJudgeSha256") else []
         )
@@ -207,7 +209,7 @@ def score_payloads(result: dict, settings: LangfuseSettings) -> list[dict]:
                 "fixture_sha256": result["fixture_sha256"], "evaluator_version": EVALUATOR_VERSION,
                 "prompt_sha256": result["capture"]["promptSha256"], "model": result["capture"]["model"],
                 "source_started_at": result["capture"].get("startedAt"),
-                "record_kind": "admin-entered-answer" if result["summary"].get("measurementKind") == "admin-entered-answer"
+                "record_kind": result["summary"]["measurementKind"] if result["summary"].get("measurementKind") in {"admin-entered-answer", "extracted-example", "generated-example"}
                 else "captured-model-evaluation" if "modelApiCalls" in result["capture"] else "saved-capture-recalculation",
                 "source_completed": result["summary"]["completed"],
                 "reference_source": result["summary"]["referenceSource"], "scope": result["summary"]["scope"], "retrieval_evaluated": False}

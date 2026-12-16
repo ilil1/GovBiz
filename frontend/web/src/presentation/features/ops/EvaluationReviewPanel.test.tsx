@@ -945,6 +945,8 @@ it('긴 공고는 미리 보기를 표시하고 전체 내용을 펼쳐 확인�
 
 it.each([
   ['admin-authored', '관리자가 작성한 평가 조건'],
+  ['ai-generated', 'AI가 생성하고 검증한 평가 조건'],
+  ['rule-extracted', '공고에서 자동 생성한 평가 조건'],
   ['ai-authored', 'AI가 작성한 평가 조건'],
   [undefined, '평가 조건'],
 ] as const)('기준 출처 %s와 조건을 질문 카드에 표시한다', async (source, heading) => {

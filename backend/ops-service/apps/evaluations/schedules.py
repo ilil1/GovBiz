@@ -88,7 +88,7 @@ def required_capacity(request):
         or request["live_config"].get("answer_relevancy_enabled") is not True
     ):
         raise ScheduleBlocked("EXECUTION_PROFILE_CHANGED")
-    if "prompt" in request["live_config"]:
+    if "prompt" in request["live_config"] or "experiment" in request["live_config"]:
         raise ScheduleBlocked("CUSTOM_PROMPT_SCHEDULE_UNSUPPORTED")
     validate_execution(
         request["dataset_id"],

@@ -105,7 +105,7 @@ export function EvaluationReport({ onExpired }: { onExpired: () => void }) {
           <h2 className="text-xl font-bold break-words">{run.dataset_label}</h2>
           <p className="text-sm leading-6">{comparison ? '고정된 근거를 제공했을 때의 답변 평가입니다. 검색·임베딩 성능은 이 보고서에 포함되지 않습니다.' : '저장된 평가 실행의 보고서입니다.'}</p>
           <p className="text-sm text-ink-muted">평가 사례 {comparison ? `${comparison.case_ids.length}건 · ${comparison.case_ids.join(', ')}` : '확인 불가'} · 실행 상태 {run.status_label}</p>
-          <p className="text-xs text-ink-muted">완료 시각 {run.finished_at ? new Date(run.finished_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) + ' (서울)' : '기록 없음'} · 원문 자료 {dataType === 'official-html-snapshot' ? '공식 공고 HTML 스냅샷' : dataType === 'synthetic' ? '합성 자료' : dataType === 'admin-provided' ? '관리자 입력 자료' : materialError || !comparison ? '확인 불가' : material ? '유형 미기록' : '확인 중'}</p>
+          <p className="text-xs text-ink-muted">완료 시각 {run.finished_at ? new Date(run.finished_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) + ' (서울)' : '기록 없음'} · 원문 자료 {dataType === 'official-html-snapshot' ? '공식 공고 HTML 스냅샷' : dataType === 'synthetic' ? '합성 자료' : dataType === 'official-body' ? '공식 공고 본문 · AI 문항 생성 및 검증' : dataType === 'official-excerpts' ? '공식 공고 본문 발췌' : dataType === 'admin-provided' ? '관리자 입력 자료' : materialError || !comparison ? '확인 불가' : material ? '유형 미기록' : '확인 중'}</p>
           <p className="text-xs break-all text-ink-muted">실행 ID: {run.id}</p>
         </section>
         {comparison ? <>

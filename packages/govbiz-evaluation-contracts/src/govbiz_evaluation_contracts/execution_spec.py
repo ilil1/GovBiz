@@ -48,6 +48,8 @@ GENERATION_FILES = (
     *DEPENDENCIES,
 )
 PIPELINE_FILES = (
+    "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/question_materials.py",
+    EVIDENCE + "question_generation.py",
     "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/__init__.py",
     "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/resources.py",
     "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/execution_webhook.py",

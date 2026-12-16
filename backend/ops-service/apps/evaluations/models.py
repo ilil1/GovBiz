@@ -28,7 +28,21 @@ class EvaluationAdmissionChange(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class PromptExperiment(models.Model):
+    """공고와 프롬프트를 함께 고정한 자동 비교. 사람의 평가 승인은 별도로 관리한다."""
+
+    id = models.UUIDField(primary_key=True)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    request_hash = models.CharField(max_length=64)
+    plan = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class EvaluationRun(models.Model):
+    experiment = models.ForeignKey(
+        PromptExperiment, null=True, on_delete=models.PROTECT, related_name="runs"
+    )
+
     class Status(models.TextChoices):
         REQUESTED = "REQUESTED", "접수 중"
         QUEUED = "QUEUED", "실행 대기"

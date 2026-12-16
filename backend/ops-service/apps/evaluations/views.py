@@ -225,7 +225,8 @@ def run_data(run, viewer_id=None):
         "execution_spec": run.execution_spec or None,
         "requested_by": run.requested_by.email or run.requested_by.get_username(),
         "requested_by_id": run.requested_by.get_username(),
-        "can_retry": run.execution_mode in {"live", "replay"}
+        "can_retry": not run.experiment_id
+        and run.execution_mode in {"live", "replay"}
         and bool(run.execution_spec)
         and run.execution_id is None
         and run.requested_by_id == viewer_id
@@ -304,7 +305,9 @@ def api_runs(request):
             if item.get("evaluation_scope") == RAG_SCOPE
         }
         runs = paginator.paginate_queryset(
-            EvaluationRun.objects.select_related("requested_by").exclude(
+            EvaluationRun.objects.exclude(execution_mode="prepare")
+            .select_related("requested_by")
+            .exclude(
                 (
                     Q(execution_spec__has_key="evaluation_scope")
                     & Q(execution_spec__evaluation_scope=RAG_SCOPE)
@@ -351,7 +354,10 @@ def api_runs(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def api_run_detail(request, run_id):
-    run = get_object_or_404(EvaluationRun.objects.select_related("requested_by"), pk=run_id)
+    run = get_object_or_404(
+        EvaluationRun.objects.exclude(execution_mode="prepare").select_related("requested_by"),
+        pk=run_id,
+    )
     sync_run(run)
     # 이전에 접수한 실행의 연결만 보존한다. 상세 조회에서 평가 입력을 다시 읽지 않는다.
     postprocessing = {

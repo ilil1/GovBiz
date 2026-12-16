@@ -92,7 +92,7 @@ class ArtifactBoundaryTests(SimpleTestCase):
         raw = b'{"ok":true}'
         digest = hashlib.sha256(raw).hexdigest()
         record = SimpleNamespace(content=raw, sha256=digest, byte_size=len(raw), version=1)
-        run = SimpleNamespace(status="FAILED")
+        run = SimpleNamespace(status="FAILED", execution_mode="live")
         headers = {**self.headers, "HTTP_X_ARTIFACT_SHA256": digest, "HTTP_IF_NONE_MATCH": "*"}
         with (
             patch.object(artifact_views.transaction, "atomic", return_value=nullcontext()),

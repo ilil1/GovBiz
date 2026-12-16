@@ -29,6 +29,9 @@ def model_operations(case_ids, config, *, include_answers=True):
         operations.extend(
             {"id": f"answer:{case}", "kind": "answer", "case_id": case, **limits} for case in case_ids
         )
+    experiment = config.get("experiment")
+    if experiment:
+        limits["model"] = experiment["judge_model"]
     for kind, stages in JUDGE_STAGES:
         if config.get(f"{kind}_enabled") is True:
             if "max_input_tokens" not in limits:
@@ -38,4 +41,33 @@ def model_operations(case_ids, config, *, include_answers=True):
                 for case in case_ids
                 for stage in stages
             )
+    if experiment and experiment["before_id"]:
+        for case in case_ids:
+            for order in ("ab", "ba"):
+                operations.append({"id": f"pair:{case}:{order}", "kind": "pair", "case_id": case, **limits})
     return operations
+
+
+def paired_verdict(votes, case):
+    """두 판정의 표시 순서를 복원하고 일치한 항목만 집계한다."""
+    if not isinstance(votes, list) or len(votes) != 2:
+        raise ValueError("두 방향의 비교 결과가 필요합니다.")
+    winners = []
+    for vote, sides in zip(votes, (("before", "after"), ("after", "before")), strict=True):
+        if not isinstance(vote, dict) or vote.get("winner") not in ("A", "B", "tie"):
+            raise ValueError("잘못된 비교 결과입니다.")
+        winners.append(dict(A=sides[0], B=sides[1], tie="tie")[vote["winner"]])
+        for side in ("A", "B"):
+            result = vote.get(side)
+            for key, field in (("facts", "referenceFacts"), ("violations", "forbiddenClaims")):
+                values = result.get(key) if isinstance(result, dict) else None
+                if (not isinstance(values, list) or len(values) != len(case[field])
+                        or any(type(value) is not bool for value in values)):
+                    raise ValueError("비교 판정 항목이 문항의 조건과 다릅니다.")
+    output = {"winner": winners[0] if winners[0] == winners[1] else "uncertain"}
+    for side, first, second in (("before", "A", "B"), ("after", "B", "A")):
+        output[side] = {
+            key: [a if a == b else None for a, b in zip(votes[0][first][key], votes[1][second][key], strict=True)]
+            for key in ("facts", "violations")
+        }
+    return output
