@@ -5,10 +5,14 @@ export const featureNames: Record<SecurityEvent['feature'], string> = {
   APPLICATION: '신청 준비', COMBINATION: '중복 지원 검토', INDEX: '공고 색인', OTHER: '기타',
 }
 export const stageNames: Record<SecurityEvent['stage'], string> = {
-  INPUT: '사용자 입력', DOCUMENT: '공고·신청 자료', TOOL: '도구 결과', OUTPUT: '최종 답변',
+  INPUT: '사용자 입력', DOCUMENT: '공고·신청 자료', TOOL_CALL: '도구 호출', TOOL: '도구 결과', OUTPUT: '최종 답변',
 }
 export const reasonNames: Record<SecurityEvent['reason'], string> = {
   INSTRUCTION: '지시 변경·내부 지침 노출', CREDENTIAL: '인증정보', PERSONAL: '답변 내 개인정보',
+  POLICY: '도구 호출·응답 규칙 위반',
+}
+export const engineNames: Record<SecurityEvent['engine'], string> = {
+  NEMO: 'NeMo Guardrails', PRESIDIO: 'Presidio', GOVBIZ: 'GovBiz 자체 규칙',
 }
 export const verdictNames: Record<SecurityVerdict, string> = {
   CONFIRMED: '정상 차단', FALSE_POSITIVE: '오탐', DEFERRED: '판단 보류',

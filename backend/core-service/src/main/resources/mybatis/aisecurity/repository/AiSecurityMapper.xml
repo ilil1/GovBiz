@@ -7,6 +7,9 @@
         <result property="stage" column="stage"/>
         <result property="checks" column="check_count"/>
         <result property="lastReceivedAt" column="last_received_at"/>
+        <result property="nemo" column="nemo_checks"/>
+        <result property="presidio" column="presidio_checks"/>
+        <result property="masked" column="masked_count"/>
     </resultMap>
     <resultMap id="blockCount" type="ai.govbiz.core.aisecurity.repository.mapper.SecurityBlockCountDbRow">
         <result property="date" column="metric_date"/>
@@ -15,6 +18,7 @@
         <result property="reason" column="reason"/>
         <result property="verdict" column="verdict"/>
         <result property="count" column="block_count"/>
+        <result property="engine" column="engine"/>
     </resultMap>
     <resultMap id="event" type="ai.govbiz.core.aisecurity.repository.mapper.SecurityEventDbRow">
         <id property="id" column="id"/>
@@ -23,6 +27,7 @@
         <result property="stage" column="stage"/>
         <result property="reason" column="reason"/>
         <result property="traceId" column="trace_id"/>
+        <result property="engine" column="engine"/>
         <result property="version" column="review_version"/>
         <result property="verdict" column="verdict"/>
     </resultMap>
@@ -35,25 +40,30 @@
     </resultMap>
 
     <insert id="increment">
-        INSERT INTO ai_security_metric (metric_date, feature, stage, check_count, last_received_at)
+        INSERT INTO ai_security_metric (metric_date, feature, stage, check_count, last_received_at,
+            nemo_checks, presidio_checks, masked_count)
         VALUES
         <foreach collection="rows" item="row" separator=",">
-            (#{row.date}, #{row.feature}, #{row.stage}, #{row.checks}, #{row.lastReceivedAt})
+            (#{row.date}, #{row.feature}, #{row.stage}, #{row.checks}, #{row.lastReceivedAt},
+             #{row.nemo}, #{row.presidio}, #{row.masked})
         </foreach>
         AS incoming
         ON DUPLICATE KEY UPDATE
             check_count = ai_security_metric.check_count + incoming.check_count,
+            nemo_checks = ai_security_metric.nemo_checks + incoming.nemo_checks,
+            presidio_checks = ai_security_metric.presidio_checks + incoming.presidio_checks,
+            masked_count = ai_security_metric.masked_count + incoming.masked_count,
             last_received_at = GREATEST(ai_security_metric.last_received_at, incoming.last_received_at)
     </insert>
     <insert id="insertEvents">
-        INSERT INTO ai_security_event (occurred_at, feature, stage, reason, trace_id)
+        INSERT INTO ai_security_event (occurred_at, feature, stage, reason, trace_id, engine)
         VALUES
         <foreach collection="rows" item="row" separator=",">
-            (#{row.occurredAt}, #{row.feature}, #{row.stage}, #{row.reason}, #{row.traceId})
+            (#{row.occurredAt}, #{row.feature}, #{row.stage}, #{row.reason}, #{row.traceId}, #{row.engine})
         </foreach>
     </insert>
     <select id="metrics" resultMap="metric">
-        SELECT metric_date, feature, stage, check_count, last_received_at
+        SELECT metric_date, feature, stage, check_count, last_received_at, nemo_checks, presidio_checks, masked_count
         FROM ai_security_metric WHERE metric_date BETWEEN #{from} AND #{to}
     </select>
     <sql id="eventsWithLatestReview">
@@ -61,10 +71,10 @@
         LEFT JOIN ai_security_review r ON r.event_id = e.id AND r.version = e.review_version
     </sql>
     <select id="blocks" resultMap="blockCount">
-        SELECT DATE(e.occurred_at) AS metric_date, e.feature, e.stage, e.reason, r.verdict, COUNT(*) AS block_count
+        SELECT DATE(e.occurred_at) AS metric_date, e.feature, e.stage, e.reason, e.engine, r.verdict, COUNT(*) AS block_count
         <include refid="eventsWithLatestReview"/>
         WHERE e.occurred_at &gt;= #{start} AND e.occurred_at &lt; #{until}
-        GROUP BY DATE(e.occurred_at), e.feature, e.stage, e.reason, r.verdict
+        GROUP BY DATE(e.occurred_at), e.feature, e.stage, e.reason, e.engine, r.verdict
     </select>
     <sql id="filtered">
         <include refid="eventsWithLatestReview"/>
@@ -79,7 +89,7 @@
         SELECT COUNT(*) <include refid="filtered"/>
     </select>
     <select id="events" resultMap="event">
-        SELECT e.id, e.occurred_at, e.feature, e.stage, e.reason, e.trace_id, e.review_version, r.verdict
+        SELECT e.id, e.occurred_at, e.feature, e.stage, e.reason, e.engine, e.trace_id, e.review_version, r.verdict
         <include refid="filtered"/>
         ORDER BY e.occurred_at DESC, e.id DESC LIMIT #{size} OFFSET #{offset}
     </select>

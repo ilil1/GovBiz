@@ -24,10 +24,10 @@ async def answer_assistant_message(
     service: Annotated[AssistantService, Depends(get_assistant_service)],
 ) -> AssistantAnswerResponse:
     started = perf_counter()
-    inspect_text((payload.message, payload.history), "input")
+    await inspect_text((payload.message, payload.history), "input")
     try:
         result = await service.answer(payload)
-        inspect_text(result.answer, "output")
+        await inspect_text(result.answer, "output")
         return result
     except AssistantAnswerError as error:
         timed_out = isinstance(error, AssistantAnswerTimeoutError)

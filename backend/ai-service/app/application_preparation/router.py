@@ -74,7 +74,7 @@ async def generate_document_file(request: Request, service: Annotated[Applicatio
 
 @router.post("/document")
 async def place_document(payload: DocumentRequest, service: Annotated[ApplicationPreparationService, Depends(get_service)]):
-    inspect_text(payload.targets, "document")
+    await inspect_text(payload.targets, "document")
     try:
         return await service.place_document(payload)
     except ApplicationPreparationError as error:
@@ -89,10 +89,10 @@ async def draft_configuration(service: Annotated[ApplicationPreparationService, 
 
 @router.post("/draft")
 async def draft(payload: DraftRequest, service: Annotated[ApplicationPreparationService, Depends(get_service)]):
-    inspect_text(payload, "document")
+    await inspect_text(payload, "document")
     try:
         result = await service.draft(payload)
-        inspect_text(result["content"], "output")
+        await inspect_text(result["content"], "output")
         return result
     except ApplicationPreparationError as error:
         timed_out = str(error) == "APPLICATION_PREPARATION_TIMEOUT"
@@ -114,7 +114,7 @@ async def discovery_configuration(service: Annotated[ApplicationPreparationServi
 
 @router.post("/discovery")
 async def discover(payload: DiscoverFormsRequest, service: Annotated[ApplicationPreparationService, Depends(get_service)]):
-    inspect_text(payload.documents, "document")
+    await inspect_text(payload.documents, "document")
     try:
         return await service.discover(payload)
     except ApplicationPreparationError as error:
@@ -147,7 +147,7 @@ async def discover(payload: DiscoverFormsRequest, service: Annotated[Application
 @router.post("/interpret")
 async def interpret(payload: InterpretRequest, service: Annotated[ApplicationPreparationService, Depends(get_service)]):
     started = perf_counter()
-    inspect_text(payload, "document")
+    await inspect_text(payload, "document")
     try:
         return await service.interpret(payload)
     except ApplicationPreparationError as error:

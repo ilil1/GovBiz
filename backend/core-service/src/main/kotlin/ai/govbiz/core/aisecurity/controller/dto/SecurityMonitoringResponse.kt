@@ -2,6 +2,7 @@ package ai.govbiz.core.aisecurity.controller.dto
 
 import ai.govbiz.core.aisecurity.domain.BlockReason
 import ai.govbiz.core.aisecurity.domain.ReviewVerdict
+import ai.govbiz.core.aisecurity.domain.SecurityEngine
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityReview
 import ai.govbiz.core.aisecurity.domain.SecurityStage
@@ -26,10 +27,14 @@ data class SecurityReviewResponse(
 data class SecurityEventResponse(
     val id: String, val occurredAt: OffsetDateTime, val feature: SecurityFeature,
     val stage: SecurityStage, val reason: BlockReason, val traceId: String?, val version: Int, val verdict: ReviewVerdict?,
+    val engine: SecurityEngine,
 )
 
 data class SecurityDayResponse(val date: LocalDate, val checks: Long, val blocked: Long)
 data class SecurityCountResponse(val checks: Long, val blocked: Long)
+data class SecurityProtectionResponse(
+    val nemoChecks: Long, val presidioChecks: Long, val masked: Long, val blocks: Map<SecurityEngine, Long>,
+)
 
 data class SecurityMonitoringResponse(
     val daily: List<SecurityDayResponse>,
@@ -43,6 +48,7 @@ data class SecurityMonitoringResponse(
     val matching: Long,
     val page: Int,
     val pageSize: Int,
+    val protection: SecurityProtectionResponse,
 ) {
     companion object {
         fun from(result: SecurityMonitoringResult) = SecurityMonitoringResponse(
@@ -52,9 +58,10 @@ data class SecurityMonitoringResponse(
             result.reasons, result.verdicts, result.unreviewed, result.lastReceivedAt?.seoul(),
             result.events.map {
                 SecurityEventResponse(it.id.toString(), it.occurredAt.seoul(), it.feature, it.stage, it.reason,
-                    it.traceId, it.version, it.verdict)
+                    it.traceId, it.version, it.verdict, it.engine)
             },
             result.matching, result.page, result.pageSize,
+            SecurityProtectionResponse(result.nemoChecks, result.presidioChecks, result.masked, result.engineBlocks),
         )
     }
 }

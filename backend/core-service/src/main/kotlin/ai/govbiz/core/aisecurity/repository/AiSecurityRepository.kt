@@ -23,12 +23,14 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun record(at: LocalDateTime, feature: SecurityFeature, checks: List<StageChecks>, traceId: String?) {
         mapper.increment(checks.sortedBy { it.stage }.map {
-            SecurityMetricDbRow(at.toLocalDate(), feature, it.stage, it.checks.toLong(), at)
+            SecurityMetricDbRow(at.toLocalDate(), feature, it.stage, it.checks.toLong(), at,
+                it.nemo.toLong(), it.presidio.toLong(), it.masked.toLong())
         })
         val events = checks.flatMap { check ->
             check.blocked.flatMap { (reason, count) ->
                 List(count) {
-                    SecurityEventDbRow(occurredAt = at, feature = feature, stage = check.stage, reason = reason, traceId = traceId)
+                    SecurityEventDbRow(occurredAt = at, feature = feature, stage = check.stage, reason = reason,
+                        traceId = traceId, engine = check.engine(reason))
                 }
             }
         }
@@ -37,20 +39,20 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
 
     fun metrics(from: LocalDate, to: LocalDate) = mapper.metrics(from, to).map {
         SecurityMetric(requireNotNull(it.date), requireNotNull(it.feature), requireNotNull(it.stage),
-            it.checks, requireNotNull(it.lastReceivedAt))
+            it.checks, requireNotNull(it.lastReceivedAt), it.nemo, it.presidio, it.masked)
     }
 
     fun blocks(from: LocalDate, to: LocalDate) =
         mapper.blocks(from.atStartOfDay(), to.plusDays(1).atStartOfDay()).map {
             BlockCount(requireNotNull(it.date), requireNotNull(it.feature), requireNotNull(it.stage),
-                requireNotNull(it.reason), it.verdict, it.count)
+                requireNotNull(it.reason), it.verdict, it.count, requireNotNull(it.engine))
         }
 
     fun count(filter: SecurityEventFilter) = mapper.count(filter)
 
     fun events(filter: SecurityEventFilter, offset: Long, size: Int) = mapper.events(filter, offset, size).map {
         SecurityEvent(it.id, requireNotNull(it.occurredAt), requireNotNull(it.feature), requireNotNull(it.stage),
-            requireNotNull(it.reason), it.traceId, it.version, it.verdict)
+            requireNotNull(it.reason), it.traceId, it.version, it.verdict, requireNotNull(it.engine))
     }
 
     fun version(id: Long) = mapper.version(id)

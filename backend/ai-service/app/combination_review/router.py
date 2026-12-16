@@ -45,7 +45,7 @@ async def analyze(
     service: Annotated[CombinationReviewService, Depends(get_service)],
 ):
     started = perf_counter()
-    inspect_text(payload, "document")
+    await inspect_text(payload, "document")
     try:
         with request.app.state.container.llm_tracing.observation(
             "combination.review", **remote_parent(request.headers.get("traceparent")),
@@ -53,7 +53,7 @@ async def analyze(
                       "prompt_version": PROMPT_VERSION_V3 if payload.contractVersion == "combination-review-v3" else PROMPT_VERSION},
         ):
             result = await service.analyze(payload)
-            inspect_text(result, "output")
+            await inspect_text(result, "output")
             return result
     except CombinationReviewError as error:
         code = str(error)

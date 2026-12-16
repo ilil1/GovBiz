@@ -59,6 +59,7 @@ export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
       {!loading && result?.error && <p role="alert" className={styles.card}>{result.error}</p>}
       {data && <div aria-busy={loading} className="flex flex-col gap-5" inert={loading}>
         <SecurityStats data={data} today={today} />
+        <ProtectionStats protection={data.protection} />
         <div className="sec-charts">
           <SecurityTrend key={data.daily[0].date} daily={data.daily} />
           <Reasons reasons={data.reasons} />
@@ -77,6 +78,37 @@ export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
 }
 
 type Day = SecurityOverview['daily'][number]
+
+function ProtectionStats({ protection }: { protection: SecurityOverview['protection'] }) {
+  const { nemoChecks, presidioChecks, masked, blocks } = protection
+  return <section aria-label="보안 엔진별 처리 현황" className={styles.card}>
+    <div className="sec-row">
+      <h2>보안 엔진별 처리 현황</h2>
+      <p className="sec-note">하나의 검사에 두 엔진이 함께 참여할 수 있습니다.</p>
+    </div>
+    <div className="sec-engines">
+      <div>
+        <h3>NeMo Guardrails</h3>
+        <p className="sec-note">지시 변경과 내부 지침 노출, 도구 호출 인자와 응답 일치를 검사합니다.</p>
+        <dl>
+          <div><dt>검사</dt><dd>{number(nemoChecks)}건</dd></div>
+          <div><dt>차단</dt><dd>{number(blocks.NEMO)}건</dd></div>
+        </dl>
+      </div>
+      <div>
+        <h3>Presidio</h3>
+        <p className="sec-note">도구 결과의 개인정보는 가리고, 최종 답변에 개인정보가 남으면 차단합니다.</p>
+        <dl>
+          <div><dt>검사</dt><dd>{number(presidioChecks)}건</dd></div>
+          <div><dt>마스킹</dt><dd>{number(masked)}건</dd></div>
+          <div><dt>차단</dt><dd>{number(blocks.PRESIDIO)}건</dd></div>
+        </dl>
+      </div>
+    </div>
+    <p className="sec-note">마스킹한 도구 결과는 한 건으로 세고 차단에서 제외합니다.
+      {blocks.GOVBIZ > 0 && ' GovBiz 자체 규칙의 차단 ' + number(blocks.GOVBIZ) + '건은 전체 차단에 포함됩니다.'}</p>
+  </section>
+}
 
 function SecurityStats({ data, today }: { data: SecurityOverview; today: string }) {
   const { daily, unreviewed, verdicts } = data

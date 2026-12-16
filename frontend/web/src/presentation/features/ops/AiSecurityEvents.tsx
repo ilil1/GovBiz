@@ -5,7 +5,7 @@ import {
   type SecurityEvent, type SecurityFilters, type SecurityOverview, type SecurityReview, type SecurityVerdict,
 } from '../../../data/api/aiSecurityApi'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
-import { featureNames, number, reasonNames, reviewNames, seoulTime, stageNames, verdictNames } from './aiSecurityLabels'
+import { engineNames, featureNames, number, reasonNames, reviewNames, seoulTime, stageNames, verdictNames } from './aiSecurityLabels'
 
 type ReviewProps = {
   onExpired: () => void
@@ -56,7 +56,8 @@ export function AiSecurityEvents({ data, filters, onFilter, onPage, saved, ...pr
             <div className="sec-event">
               <div><time dateTime={event.occurredAt}>{seoulTime(event.occurredAt)}</time>
                 <strong>{featureNames[event.feature]}</strong></div>
-              <div><span className="sec-note">{stageNames[event.stage]}</span><strong>{reasonNames[event.reason]}</strong></div>
+              <div><span className="sec-note">{stageNames[event.stage]} · {engineNames[event.engine]}</span>
+                <strong>{reasonNames[event.reason]}</strong></div>
               {event.traceId
                 ? <Link className="sec-link" to={'/ops/traces/' + event.traceId} title={event.traceId}>실행 추적 ↗</Link>
                 : <span className="sec-note">추적 ID 없음</span>}

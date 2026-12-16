@@ -6,7 +6,9 @@ from time import perf_counter
 from typing import Any
 
 from langchain_core.messages import ToolMessage
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
+from app.ai_security import inspect_tool_call, inspect_tool_reply
 from app.assistant_agent.errors import AssistantAgentError
 from app.assistant_agent.state import AgentState, ToolResult
 from app.assistant_agent.tools import CoreToolClient, build_tools
@@ -24,7 +26,12 @@ async def run_tools(
     if principal is None:
         raise AssistantAgentError("tools require a principal")
     tools = {tool.name: tool for tool in build_tools(tool_client, principal)}
+    schemas = [convert_to_openai_tool(tool) for tool in tools.values()]
     calls = state.get("pending_tool_calls", [])
+
+    # 모델이 제안한 호출 전체를 먼저 확인한다. 거부된 인자를 다음 모델 요청에 다시 넣지 않는다.
+    for call in calls:
+        await inspect_tool_call(call, schemas)
 
     async def run(call: dict[str, Any]) -> tuple[ToolMessage, ToolResult]:
         started = perf_counter()
@@ -35,6 +42,7 @@ async def run_tools(
                 message = await tools[call["name"]].ainvoke(call)
                 if not isinstance(message, ToolMessage):
                     raise AssistantAgentError("tool must return a ToolMessage")
+                await inspect_tool_reply(call, message.tool_call_id, message.name, message.content)
                 ok = True
                 data = message.artifact
         except asyncio.CancelledError:

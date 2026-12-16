@@ -1079,7 +1079,13 @@ Discovery configuration 응답은 두 값을 Core에 알려 Core read timeout(�
 ### AI 요청과 답변 보호
 
 [검사 규칙과 한계](../../docs/ai-input-privacy.md#ai-서비스의-요청응답-검사와-운영-통계)를 참고한다.
-AI는 검사가 수행된 HTTP 응답에 `X-GovBiz-AI-Security` 헤더를 추가한다. 요청별로 단계와 검사·차단 수만 담는다.
-검사 단위는 최상위 `inspect_text` 호출 한 번이며 목록의 원소마다 중복해서 세지 않는다.
+FastAPI가 시작할 때 NeMo Guardrails를 초기화하며 종료 시 작업 큐를 닫는다. 기존 OpenAI 호출은 그대로 유지한다.
+NeMo는 입력·출력 패턴과 도구 인자 스키마, 요청과 응답의 연결을 검사한다.
+Presidio의 한국어 패턴 인식기와 익명화 엔진은 도구 결과를 마스킹한다. 주요 답변에 개인 식별 패턴이 남으면 차단한다.
+보안 검사에 별도 모델이나 추가 API 키가 필요하지 않다.
+
+검사를 수행한 HTTP 응답의 `X-GovBiz-AI-Security`에 단계별로 전체 검사 수(`checks`),
+엔진이 참여한 검사 수(`nemo`, `presidio`), 마스킹한 결과 수(`masked`)와 사유별 차단 수를 담는다.
+원문은 포함하지 않는다. 텍스트 묶음, 도구 호출, 도구 결과 내용, 호출과 응답의 연결을 각각 한 건으로 센다.
 Core가 이 헤더를 수집하여 관리자 화면에 제공한다. `GET /internal/v1/security/summary`는 별도로
 현재 프로세스의 시작 시각과 단계별·사유별 누적 차단 건수를 반환한다.

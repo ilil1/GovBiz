@@ -21,15 +21,32 @@ enum class SecurityFeature {
     }
 }
 
-enum class SecurityStage { INPUT, DOCUMENT, TOOL, OUTPUT }
-enum class BlockReason { INSTRUCTION, CREDENTIAL, PERSONAL }
+enum class SecurityStage { INPUT, DOCUMENT, TOOL_CALL, TOOL, OUTPUT }
+enum class BlockReason { INSTRUCTION, CREDENTIAL, PERSONAL, POLICY }
+enum class SecurityEngine { GOVBIZ, NEMO, PRESIDIO }
 enum class ReviewVerdict { CONFIRMED, FALSE_POSITIVE, DEFERRED }
 
-data class StageChecks(val stage: SecurityStage, val checks: Int, val blocked: Map<BlockReason, Int>) {
+data class StageChecks(
+    val stage: SecurityStage, val checks: Int, val blocked: Map<BlockReason, Int>,
+    val nemo: Int = 0, val presidio: Int = 0, val masked: Int = 0,
+) {
     init {
         require(checks > 0 && blocked.values.all { it >= 0 })
-        require(blocked.values.sumOf { it.toLong() } <= checks)
+        require(nemo in 0..checks && presidio in 0..checks && masked in 0..presidio)
+        require(masked == 0 || stage == SecurityStage.TOOL)
+        require(blocked.values.sumOf { it.toLong() } + masked <= checks)
         require(stage == SecurityStage.OUTPUT || blocked.getOrDefault(BlockReason.PERSONAL, 0) == 0)
+        val policy = blocked.getOrDefault(BlockReason.POLICY, 0)
+        require(policy == 0 || (stage == SecurityStage.TOOL_CALL || stage == SecurityStage.TOOL) && policy <= nemo)
+        require(nemo == 0 || policy.toLong() + blocked.getOrDefault(BlockReason.INSTRUCTION, 0) <= nemo)
+        require(presidio == 0 || blocked.getOrDefault(BlockReason.PERSONAL, 0) <= presidio)
+    }
+
+    // 구버전 AI가 보낸 검사에는 엔진 카운터가 없다. 새 엔진의 실적으로 소급하지 않는다.
+    fun engine(reason: BlockReason): SecurityEngine = when (reason) {
+        BlockReason.INSTRUCTION, BlockReason.POLICY -> if (nemo > 0) SecurityEngine.NEMO else SecurityEngine.GOVBIZ
+        BlockReason.PERSONAL -> if (presidio > 0) SecurityEngine.PRESIDIO else SecurityEngine.GOVBIZ
+        BlockReason.CREDENTIAL -> SecurityEngine.GOVBIZ
     }
 }
 
@@ -39,6 +56,9 @@ data class SecurityMetric(
     val stage: SecurityStage,
     val checks: Long,
     val lastReceivedAt: LocalDateTime,
+    val nemo: Long,
+    val presidio: Long,
+    val masked: Long,
 )
 
 data class BlockCount(
@@ -48,6 +68,7 @@ data class BlockCount(
     val reason: BlockReason,
     val verdict: ReviewVerdict?,
     val count: Long,
+    val engine: SecurityEngine,
 )
 
 data class SecurityEvent(
@@ -59,6 +80,7 @@ data class SecurityEvent(
     val traceId: String?,
     val version: Int,
     val verdict: ReviewVerdict?,
+    val engine: SecurityEngine,
 )
 
 data class SecurityReview(

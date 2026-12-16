@@ -47,7 +47,7 @@ async def index_chunks(
         Depends(get_support_program_evidence_service),
     ],
 ) -> SupportProgramEvidenceBatchResponse:
-    inspect_text(payload.chunks, "document")
+    await inspect_text(payload.chunks, "document")
     try:
         return await service.index_chunks(payload, **remote_parent(request.headers.get("traceparent")))
     except SupportProgramEvidenceError as error:
@@ -66,7 +66,7 @@ async def search_evidence(
         Depends(get_support_program_evidence_service),
     ],
 ) -> SupportProgramEvidenceSearchResponse:
-    inspect_text(payload.question, "input")
+    await inspect_text(payload.question, "input")
     try:
         return await service.search(payload, **remote_parent(request.headers.get("traceparent")))
     except SupportProgramEvidenceError as error:
@@ -85,14 +85,14 @@ async def answer_with_evidence(
         Depends(get_support_program_evidence_answer_service),
     ],
 ) -> SupportProgramEvidenceAnswerResponse:
-    inspect_text(payload.question, "input")
-    inspect_text(payload.chunks, "document")
+    await inspect_text(payload.question, "input")
+    await inspect_text(payload.chunks, "document")
     try:
         prompts = getattr(request.app.state.container, "evidence_prompts", None)
         if prompts is not None:
             service = await prompts.resolve(service)
         result = await service.answer(payload, **remote_parent(request.headers.get("traceparent")))
-        inspect_text(result.answer, "output")
+        await inspect_text(result.answer, "output")
         return result
     except SupportProgramEvidenceError as error:
         raise HTTPException(

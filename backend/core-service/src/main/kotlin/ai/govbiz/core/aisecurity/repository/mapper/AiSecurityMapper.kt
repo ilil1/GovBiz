@@ -2,6 +2,7 @@ package ai.govbiz.core.aisecurity.repository.mapper
 
 import ai.govbiz.core.aisecurity.domain.BlockReason
 import ai.govbiz.core.aisecurity.domain.ReviewVerdict
+import ai.govbiz.core.aisecurity.domain.SecurityEngine
 import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityStage
@@ -16,6 +17,9 @@ data class SecurityMetricDbRow(
     var stage: SecurityStage? = null,
     var checks: Long = 0,
     var lastReceivedAt: LocalDateTime? = null,
+    var nemo: Long = 0,
+    var presidio: Long = 0,
+    var masked: Long = 0,
 )
 
 data class SecurityBlockCountDbRow(
@@ -25,6 +29,7 @@ data class SecurityBlockCountDbRow(
     var reason: BlockReason? = null,
     var verdict: ReviewVerdict? = null,
     var count: Long = 0,
+    var engine: SecurityEngine? = null,
 )
 
 data class SecurityEventDbRow(
@@ -34,6 +39,7 @@ data class SecurityEventDbRow(
     var stage: SecurityStage? = null,
     var reason: BlockReason? = null,
     var traceId: String? = null,
+    var engine: SecurityEngine? = null,
     var version: Int = 0,
     var verdict: ReviewVerdict? = null,
 )

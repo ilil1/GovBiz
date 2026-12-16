@@ -37,6 +37,14 @@ describe('AI 보안 모니터링', () => {
     await screen.findByText(/마지막 수집 2026-12-16 16:10:01 KST/)
     expect(metric('차단율')).toBe('0.57%')
     expect(metric('전체 검사')).toBe('700건')
+    const engines = within(screen.getByRole('region', { name: '보안 엔진별 처리 현황' }))
+    expect(engines.getByRole('heading', { name: 'NeMo Guardrails' })).toBeTruthy()
+    expect(engines.getByText('680건')).toBeTruthy()
+    expect(engines.getByRole('heading', { name: 'Presidio' })).toBeTruthy()
+    expect(engines.getByText('215건')).toBeTruthy()
+    expect(metric('마스킹')).toBe('3건')
+    expect(screen.getByText('최종 답변 · Presidio')).toBeTruthy()
+    expect(screen.getByText('공고·신청 자료 · GovBiz 자체 규칙')).toBeTruthy()
     const trend = screen.getByRole('region', { name: '일별 추이' })
     fireEvent.click(within(trend).getByRole('button', { name: /2026-12-12 검사/ }))
     expect(within(trend).getByText(/2026-12-12.*차단 1건/)).toBeTruthy()
@@ -94,7 +102,8 @@ describe('AI 보안 모니터링', () => {
     for (const item of [...data.daily, ...Object.values(data.stages), ...Object.values(data.features)]) {
       item.checks = item.blocked = 0
     }
-    data.reasons = { INSTRUCTION: 0, PERSONAL: 0, CREDENTIAL: 0 }
+    data.reasons = { INSTRUCTION: 0, PERSONAL: 0, CREDENTIAL: 0, POLICY: 0 }
+    data.protection = { nemoChecks: 0, presidioChecks: 0, masked: 0, blocks: { NEMO: 0, PRESIDIO: 0, GOVBIZ: 0 } }
     data.verdicts = { CONFIRMED: 0, DEFERRED: 0, FALSE_POSITIVE: 0 }
     mount(() => response({ ...data, unreviewed: 0, lastReceivedAt: null, matching: 0, events: [] }))
     await screen.findByText(/선택한 기간에 수집된 검사 기록이 없습니다/)
@@ -108,6 +117,7 @@ describe('AI 보안 모니터링', () => {
     data.stages.OUTPUT.blocked += 3
     data.features.GOV_AGENT.blocked += 3
     data.reasons.PERSONAL += 3
+    data.protection.blocks.PRESIDIO += 3
     data.unreviewed += 3
     mount(() => response(data))
     await screen.findByText('차단 증가')
@@ -115,6 +125,14 @@ describe('AI 보안 모니터링', () => {
     fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
     await screen.findByText(/보안 통계를 불러오지 못했습니다/)
     expect(screen.queryByText('전체 차단')).toBeNull()
+  })
+
+  it('마스킹 집계가 정상 처리한 도구 결과 수를 넘으면 표시하지 않는다', async () => {
+    const data = securityFixture()
+    data.protection.masked = data.stages.TOOL.checks + 1
+    mount(() => response(data))
+    await screen.findByText(/보안 통계를 불러오지 못했습니다/)
+    expect(screen.queryByText('마스킹')).toBeNull()
   })
 
   it('권한 오류를 관리자 세션에 전달한다', async () => {

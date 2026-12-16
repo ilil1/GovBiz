@@ -31,6 +31,18 @@ class AiSecurityServiceTest {
     }
 
     @Test
+    fun includesToolCallsAndPolicyBlocksFromTheAiService() {
+        val body = """{"startedAt":"2026-01-01T00:00:00Z","input":0,"document":0,"tool_call":1,"tool":0,
+            "output":0,"instruction":0,"credential":0,"personal":0,"policy":1}"""
+        server.expect(requestTo("http://ai/internal/v1/security/summary"))
+            .andRespond(withSuccess(body, MediaType.APPLICATION_JSON))
+        val summary = service.summary()
+        assertEquals(1L, summary.toolCall)
+        assertEquals(1L, summary.policy)
+        server.verify()
+    }
+
+    @Test
     fun rejectsInconsistentCounts() {
         respond(0)
         assertThrows(AiServiceCallException::class.java) { service.summary() }

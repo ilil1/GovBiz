@@ -86,6 +86,13 @@ async def test_tools_return_tool_messages_with_sanitized_artifacts():
     assert profile.artifact["companyName"] == "데이터브릿지 주식회사"
 
 
+def test_presidio_keeps_the_existing_tool_redaction_formats():
+    fields = ["sample%team@example.invalid", "1110000000", "111-0000000", "11100-00000"]
+    assert sanitize(fields) == ["[이메일]", "[사업자등록번호]", "[사업자등록번호]", "[사업자등록번호]"]
+    # 두 형식 모두에 해당하는 값은 구체적인 전화번호 패턴을 우선한다.
+    assert sanitize("0000000000") == "[전화번호]"
+
+
 def test_sanitize_masks_pii_strips_urls_truncates_and_keeps_identifiers():
     value = {
         "id": 21, "sourceProgramId": "PBLN_0101234567", "recruitmentDeadline": "2026-09-20",

@@ -55,6 +55,33 @@ class AiSecurityRepositoryIntegrationTest {
     @Autowired private lateinit var json: ObjectMapper
 
     @Test
+    fun engineTotalsKeepLegacyBlocksSeparateAndCountMaskedToolResultsOnce() {
+        val day = LocalDate.of(2005, 3, 14)
+        val at = day.atTime(10, 0)
+        val feature = SecurityFeature.ASSISTANT
+        repository.record(at, feature, listOf(StageChecks(SecurityStage.OUTPUT, 1, mapOf(BlockReason.PERSONAL to 1))), null)
+        repeat(2) {
+            repository.record(at.plusMinutes(it + 1L), feature, listOf(
+                StageChecks(SecurityStage.TOOL_CALL, 2, mapOf(BlockReason.POLICY to 1), nemo = 2),
+                StageChecks(SecurityStage.TOOL, 2, emptyMap(), nemo = 2, presidio = 1, masked = 1),
+                StageChecks(SecurityStage.OUTPUT, 1, mapOf(BlockReason.PERSONAL to 1), presidio = 1),
+            ), null)
+        }
+        val view = service.overview(7, day, 1, null, SecurityStage.TOOL_CALL, BlockReason.POLICY, null)
+        val data = json.readTree(json.writeValueAsString(SecurityMonitoringResponse.from(view)))
+        assertEquals(2L, view.matching)
+        assertEquals(11L, view.daily.getValue(day).checks)
+        assertEquals(5L, view.daily.getValue(day).blocked)
+        assertEquals(8L, data["protection"]["nemoChecks"].asLong())
+        assertEquals(4L, data["protection"]["presidioChecks"].asLong())
+        assertEquals(2L, data["protection"]["masked"].asLong())
+        assertEquals(1L, data["protection"]["blocks"]["GOVBIZ"].asLong())
+        assertEquals(2L, data["protection"]["blocks"]["PRESIDIO"].asLong())
+        assertEquals(2L, data["protection"]["blocks"]["NEMO"].asLong())
+        assertEquals("NEMO", data["events"][0]["engine"].asString())
+    }
+
+    @Test
     fun reviewApiPersistsTheAdministratorsDecisionAndRejectsStaleChanges() {
         val sessions = Mockito.mock(AccountSessionService::class.java)
         Mockito.doReturn(AccountTestHelper.account(id = 47, role = AccountRole.ADMIN))
@@ -89,7 +116,7 @@ class AiSecurityRepositoryIntegrationTest {
         val server = MockRestServiceServer.bindTo(builder).build()
         val path = "http://ai.test/internal/v1/gov-agent/decide"
         server.expect(requestTo(path)).andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT)
-            .header("X-GovBiz-AI-Security", """[{"stage":"input","checks":1,"instruction":1}]"""))
+            .header("X-GovBiz-AI-Security", """[{"stage":"input","checks":1,"nemo":1,"instruction":1}]"""))
         val before = service.overview(7, null, 1, null, null, null, null)
         assertThrows(HttpClientErrorException::class.java) { builder.build().get().uri(path).retrieve().toBodilessEntity() }
         server.verify()
@@ -99,6 +126,7 @@ class AiSecurityRepositoryIntegrationTest {
         assertEquals(7, payload["daily"].size())
         assertEquals(after.features.getValue(SecurityFeature.GOV_AGENT).checks, payload["features"]["GOV_AGENT"]["checks"].asLong())
         assertEquals("INPUT", payload["events"][0]["stage"].asString())
+        assertEquals("NEMO", payload["events"][0]["engine"].asString())
         assertEquals(true, payload["events"][0]["verdict"].isNull)
         assertEquals(true, payload["events"][0]["traceId"].isNull)
     }

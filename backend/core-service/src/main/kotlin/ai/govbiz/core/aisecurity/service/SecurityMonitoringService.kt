@@ -2,6 +2,7 @@ package ai.govbiz.core.aisecurity.service
 
 import ai.govbiz.core.aisecurity.domain.BlockReason
 import ai.govbiz.core.aisecurity.domain.ReviewVerdict
+import ai.govbiz.core.aisecurity.domain.SecurityEngine
 import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityReview
@@ -64,6 +65,8 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
             ReviewVerdict.entries.associateWith { key -> blocks.filter { it.verdict == key }.sumOf { it.count } },
             blocks.filter { it.verdict == null }.sumOf { it.count }, metrics.maxOfOrNull { it.lastReceivedAt },
             repository.events(filter, (currentPage - 1L) * PAGE_SIZE, PAGE_SIZE), total, currentPage, PAGE_SIZE,
+            metrics.sumOf { it.nemo }, metrics.sumOf { it.presidio }, metrics.sumOf { it.masked },
+            SecurityEngine.entries.associateWith { engine -> blocks.filter { it.engine == engine }.sumOf { it.count } },
         )
     }
 

@@ -9,4 +9,6 @@ data class AiSecurityPayload(
     val instruction: Long?,
     val credential: Long?,
     val personal: Long?,
+    @param:com.fasterxml.jackson.annotation.JsonProperty("tool_call") val toolCall: Long = 0,
+    val policy: Long = 0,
 )

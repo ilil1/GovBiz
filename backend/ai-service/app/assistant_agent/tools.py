@@ -8,6 +8,7 @@ import httpx
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.ai_guardrails import mask_tool_text
 from app.ai_security import inspect_text
 from app.assistant_agent.errors import ToolCallError
 from app.assistant_agent.models import AssistantPrincipal
@@ -27,10 +28,6 @@ IDENTIFIER_KEYS = frozenset({
     "recruitmentDeadline", "programApplicationEndDate", "applicationEndDate",
 })
 
-_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_RESIDENT_NUMBER = re.compile(r"(?<![0-9])[0-9]{6}-?[1-4][0-9]{6}(?![0-9])")
-_BUSINESS_NUMBER = re.compile(r"(?<![0-9])[0-9]{3}-?[0-9]{2}-?[0-9]{5}(?![0-9])")
-_PHONE_NUMBER = re.compile(r"(?<![0-9])0[0-9]{1,2}[-. ]?[0-9]{3,4}[-. ]?[0-9]{4}(?![0-9])")
 _URL = re.compile(r"https?://\S+")
 
 
@@ -92,16 +89,16 @@ def build_tools(client: CoreToolClient, principal: AssistantPrincipal) -> list[S
     """요청 하나의 principal에 묶인 도구 목록. 이름과 인자 스키마는 계획 모델이 보는 계약이다."""
 
     async def get_my_company_profile() -> tuple[str, Any]:
-        return _package(await client.get("/company-profile", principal))
+        return await _package(await client.get("/company-profile", principal))
 
     async def search_partner_recruitments(
         region: str | None = None, seekingRole: str | None = None, keyword: str | None = None,
     ) -> tuple[str, Any]:
         params = {"region": region or "", "seekingRole": seekingRole or "", "keyword": keyword or ""}
-        return _package(await client.get("/recruitments", principal, params))
+        return await _package(await client.get("/recruitments", principal, params))
 
     async def list_saved_programs() -> tuple[str, Any]:
-        return _package(await client.get("/saved-programs", principal))
+        return await _package(await client.get("/saved-programs", principal))
 
     return [
         StructuredTool.from_function(
@@ -123,31 +120,32 @@ def build_tools(client: CoreToolClient, principal: AssistantPrincipal) -> list[S
     ]
 
 
-def _package(data: Any) -> tuple[str, Any]:
-    sanitized = sanitize(data)
-    inspect_text(sanitized, "tool")
+async def _package(data: Any) -> tuple[str, Any]:
+    masks: list[bool] = []
+    sanitized = sanitize(data, masks=masks)
+    await inspect_text(sanitized, "tool", tool_masked=any(masks) if masks else None)
     return json.dumps(sanitized, ensure_ascii=False), sanitized
 
 
-def sanitize(value: Any, depth: int = 0) -> Any:
+def sanitize(value: Any, depth: int = 0, *, masks: list[bool] | None = None) -> Any:
     """Core가 이미 가린 결과를 한 번 더 검사한다: 개인정보·URL 제거, 문자열·목록 절단, 깊이 제한."""
     if depth > MAX_NESTING:
         return None
     if isinstance(value, str):
         text = _URL.sub("[링크]", value)
-        text = _EMAIL.sub("[이메일]", text)
-        text = _RESIDENT_NUMBER.sub("[주민등록번호]", text)
-        text = _BUSINESS_NUMBER.sub("[사업자등록번호]", text)
-        text = _PHONE_NUMBER.sub("[전화번호]", text)
+        redacted = mask_tool_text(text)
+        if masks is not None:
+            masks.append(redacted != text)
+        text = redacted
         text = "".join(character for character in text if character in "\n\t" or (character.isprintable()))
         return text if len(text) <= MAX_TEXT_LENGTH else text[:MAX_TEXT_LENGTH].rstrip() + "…"
     if isinstance(value, bool) or value is None or isinstance(value, (int, float)):
         return value
     if isinstance(value, list):
-        return [sanitize(item, depth + 1) for item in value[:MAX_LIST_ITEMS]]
+        return [sanitize(item, depth + 1, masks=masks) for item in value[:MAX_LIST_ITEMS]]
     if isinstance(value, dict):
         return {
-            str(key)[:64]: (item[:MAX_CANONICAL_SOURCE_PROGRAM_ID_LENGTH] if key in IDENTIFIER_KEYS and isinstance(item, str) else sanitize(item, depth + 1))
+            str(key)[:64]: (item[:MAX_CANONICAL_SOURCE_PROGRAM_ID_LENGTH] if key in IDENTIFIER_KEYS and isinstance(item, str) else sanitize(item, depth + 1, masks=masks))
             for key, item in list(value.items())[:40]
         }
     return None

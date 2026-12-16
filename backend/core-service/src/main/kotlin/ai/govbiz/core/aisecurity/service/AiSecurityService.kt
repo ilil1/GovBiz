@@ -20,9 +20,10 @@ class AiSecurityService(private val client: AiSecurityClient) {
         val result = AiSecurityResponse(
             start, count(data.input), count(data.document), count(data.tool), count(data.output),
             count(data.instruction), count(data.credential), count(data.personal),
+            count(data.toolCall), count(data.policy),
         )
         with(result) {
-            if (input + document + tool + output != instruction + credential + personal) invalid()
+            if (input + document + toolCall + tool + output != instruction + credential + personal + policy) invalid()
         }
         return result
     }

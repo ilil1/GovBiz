@@ -9,4 +9,6 @@ data class AiSecurityResponse(
     val instruction: Long,
     val credential: Long,
     val personal: Long,
+    val toolCall: Long = 0,
+    val policy: Long = 0,
 )

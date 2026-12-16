@@ -1606,9 +1606,12 @@ Manifest 순서의 PROVIDED Fact 중 공식 선택지와 일치하는 값만 포
 
 AI 응답의 `X-GovBiz-AI-Security`를 읽어 V68에서 추가한 `ai_security_metric`과 `ai_security_event`에
 검사 수와 차단 이력을 한 트랜잭션으로 저장한다. 업무 트랜잭션과 독립적으로 처리하며 저장 실패 시 기존 응답은 유지한다.
+V69부터 단계별로 NeMo Guardrails·Presidio 검사 수와 마스킹 수를 누적하고 차단 이벤트에 처리 엔진을 기록한다.
+기존 이력은 `GOVBIZ`로 유지한다. 도구 호출은 `TOOL_CALL`, 결과는 `TOOL`, 호출·응답 형식 위반은 `POLICY`로 구분한다.
 
 - 관리자는 `GET /api/v1/admin/ai-security/overview?days=7&page=1`로 서울 기준 7일 또는 30일 통계를 조회한다.
   `end`는 마지막 날짜(기본 오늘)다. `feature`, `stage`, `reason`, `review` 필터는 10건씩 반환하는 이력에만 적용된다.
+  `protection`에 엔진별 검사·차단 수와 마스킹 수를, `events[].engine`에 해당 차단을 결정한 엔진을 반환한다.
 - `GET /api/v1/admin/ai-security/events/{id}/reviews`는 최신 검토부터 반환한다. 같은 경로에 POST로
   `expectedVersion`과 `verdict`(`CONFIRMED`, `FALSE_POSITIVE`, `DEFERRED`)를 제출하면 버전을 확인하고
   `ai_security_review`에 관리자와 판정 시각을 기록한다. 변경 충돌은 409다. 같은 관리자의 동일한 재전송은 중복 저장하지 않는다.

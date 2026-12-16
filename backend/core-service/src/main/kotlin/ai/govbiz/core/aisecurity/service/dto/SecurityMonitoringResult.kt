@@ -2,6 +2,7 @@ package ai.govbiz.core.aisecurity.service.dto
 
 import ai.govbiz.core.aisecurity.domain.BlockReason
 import ai.govbiz.core.aisecurity.domain.ReviewVerdict
+import ai.govbiz.core.aisecurity.domain.SecurityEngine
 import ai.govbiz.core.aisecurity.domain.SecurityEvent
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityStage
@@ -22,4 +23,8 @@ data class SecurityMonitoringResult(
     val matching: Long,
     val page: Int,
     val pageSize: Int,
+    val nemoChecks: Long,
+    val presidioChecks: Long,
+    val masked: Long,
+    val engineBlocks: Map<SecurityEngine, Long>,
 )

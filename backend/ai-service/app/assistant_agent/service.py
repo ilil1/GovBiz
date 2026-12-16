@@ -9,6 +9,7 @@ from langgraph.graph.state import CompiledStateGraph
 from openai import APITimeoutError
 from pydantic import ValidationError
 
+from app.ai_security import SecurityBlocked
 from app.assistant_agent.errors import AssistantAgentError, AssistantAgentTimeoutError
 from app.assistant_agent.models import SCHEMA_VERSION, AssistantAgentRequest, AssistantAgentResponse
 from app.assistant_agent.usage import AssistantModelUsage
@@ -70,7 +71,7 @@ class AssistantAgentService:
             except (TimeoutError, APITimeoutError) as error:
                 outcome = "timeout"
                 raise AssistantAgentTimeoutError() from error
-            except AssistantAgentError:
+            except (AssistantAgentError, SecurityBlocked):
                 raise
             except asyncio.CancelledError:
                 outcome = "cancelled"

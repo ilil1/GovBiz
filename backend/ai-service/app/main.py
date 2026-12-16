@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 import logging
 
 from fastapi import FastAPI
+from app.ai_guardrails import create_guardrails
 from app.ai_security import SecurityMetricsMiddleware, router as security_router
 from app.combination_review.router import router as combination_review_router
 from app.application_preparation.agent import ApplicationPreparationAgent
@@ -59,8 +60,11 @@ def create_app(
             handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
             application_logger.addHandler(handler)
         try:
-            yield
+            async with create_guardrails() as guardrails:
+                application.state.security_rails = guardrails
+                yield
         finally:
+            application.state.security_rails = None
             await application.state.container.close()
 
     application = FastAPI(

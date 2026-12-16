@@ -3,6 +3,7 @@ import logging
 import re
 
 import pytest
+from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.assistant_agent.errors import AssistantAgentError, AssistantAgentTimeoutError
@@ -11,13 +12,16 @@ from app.assistant_agent.models import SCHEMA_VERSION, AssistantAgentRequest
 from app.assistant_agent.nodes.verify import NO_COMPANY_ANSWER, TOOL_FAILURE_ANSWER
 from app.assistant_agent.service import AssistantAgentService
 from app.assistant_agent.tools import CoreToolClient
+from app.main import create_app
 from tests.assistant_agent.fakes import (
+    COMPANY_PROFILE,
     HANG,
     FakeCoreTools,
     FakeRetriever,
     ScriptedChatModel,
     tool_call_message,
 )
+from tests.assistant_agent.test_router import PATH, SETTINGS
 
 PROFILE_CALL = ("get_my_company_profile", {})
 SEARCH_CALL = ("search_partner_recruitments", {"region": "서울", "seekingRole": "PARTICIPANT"})
@@ -54,6 +58,41 @@ class Harness:
     def assert_complete(self) -> None:
         self.classify_model.assert_complete()
         self.agent_model.assert_complete()
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_tool_policy_and_redaction_are_counted_at_the_http_boundary(
+    request_data, empty_classification, monkeypatch, valid,
+):
+    import asyncio
+
+    private = "sample@example.invalid"
+    monkeypatch.setitem(COMPANY_PROFILE, "introduction", private)
+    call = PROFILE_CALL if valid else ("search_partner_recruitments", {"region": []})
+    harness = Harness(
+        classify=[{**empty_classification, "intent": "PARTNER_MATCH"}],
+        agent=[tool_call_message(call), READY, partner_answer()] if valid else [tool_call_message(call)],
+    )
+    try:
+        with TestClient(create_app(settings=SETTINGS, assistant_agent_service=harness.service)) as client:
+            response = client.post(PATH, json=request_data)
+    finally:
+        asyncio.run(harness.client.aclose())
+    header = response.headers["x-govbiz-ai-security"]
+    rows = {row.pop("stage"): row for row in json.loads(header)}
+    assert private not in header + response.text
+    assert "document" not in rows
+    if valid:
+        assert response.status_code == 200
+        assert rows["tool_call"] == {"checks": 1, "nemo": 1}
+        assert rows["tool"] == {"checks": 2, "nemo": 2, "presidio": 1, "masked": 1}
+        content = next(m.content for m in harness.agent_model.calls[1] if isinstance(m, ToolMessage))
+        assert "[이메일]" in content and private not in content
+    else:
+        assert response.status_code == 422
+        assert rows["tool_call"] == {"checks": 1, "nemo": 1, "policy": 1}
+        assert "tool" not in rows
+        assert harness.fake.requests == []
 
 
 @pytest.mark.anyio

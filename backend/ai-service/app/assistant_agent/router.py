@@ -29,11 +29,11 @@ async def answer_with_agent(
     service: Annotated[AssistantAgentService, Depends(get_assistant_agent_service)],
 ) -> AssistantAgentResponse:
     started = perf_counter()
-    inspect_text((payload.message, payload.history), "input")
-    inspect_text(payload.saved_program_documents, "document")
+    await inspect_text((payload.message, payload.history), "input")
+    await inspect_text(payload.saved_program_documents, "document")
     try:
         result = await service.answer(payload, **remote_parent(request.headers.get("traceparent")))
-        inspect_text(result.answer, "output")
+        await inspect_text(result.answer, "output")
         return result
     except AssistantAnswerError as error:
         timed_out = isinstance(error, AssistantAnswerTimeoutError)

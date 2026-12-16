@@ -38,8 +38,8 @@ async def rank_support_programs(
         Depends(get_support_program_ranking_service),
     ],
 ) -> SupportProgramRankingResponse:
-    inspect_text(payload.original_query, "input")
-    inspect_text(payload.candidates, "document")
+    await inspect_text(payload.original_query, "input")
+    await inspect_text(payload.candidates, "document")
     started = perf_counter()
     try:
         with request.app.state.container.llm_tracing.observation(

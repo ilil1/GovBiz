@@ -3,15 +3,16 @@ import { getCoreApiBaseUrl } from './coreApiConfig'
 import { coreFetch } from './coreFetch'
 
 const feature = z.enum(['GOV_AGENT', 'SEARCH', 'EVIDENCE', 'ASSISTANT', 'APPLICATION', 'COMBINATION', 'INDEX', 'OTHER'])
-const stage = z.enum(['INPUT', 'DOCUMENT', 'TOOL', 'OUTPUT'])
-const reason = z.enum(['INSTRUCTION', 'CREDENTIAL', 'PERSONAL'])
+const stage = z.enum(['INPUT', 'DOCUMENT', 'TOOL_CALL', 'TOOL', 'OUTPUT'])
+const reason = z.enum(['INSTRUCTION', 'CREDENTIAL', 'PERSONAL', 'POLICY'])
+const engine = z.enum(['NEMO', 'PRESIDIO', 'GOVBIZ'])
 const verdict = z.enum(['CONFIRMED', 'FALSE_POSITIVE', 'DEFERRED'])
 const count = z.number().int().nonnegative()
 const id = z.string().regex(/^[1-9][0-9]*$/)
 const timestamp = z.iso.datetime({ offset: true })
 const totals = z.object({ checks: count, blocked: count })
 const event = z.object({
-  id, occurredAt: timestamp, feature, stage, reason,
+  id, occurredAt: timestamp, feature, stage, reason, engine,
   traceId: z.string().regex(/^[0-9a-f]{32}$/).nullable(),
   version: count, verdict: verdict.nullable(),
 })
@@ -21,6 +22,9 @@ const overview = z.object({
   stages: z.record(stage, totals),
   features: z.record(feature, totals),
   reasons: z.record(reason, count),
+  protection: z.object({
+    nemoChecks: count, presidioChecks: count, masked: count, blocks: z.record(engine, count),
+  }),
   verdicts: z.record(verdict, count),
   unreviewed: count,
   lastReceivedAt: timestamp.nullable(),
@@ -70,12 +74,17 @@ export async function getSecurityOverview(
   const data = overview.parse(await response.json())
   const checks = data.daily.reduce((n, day) => n + day.checks, 0)
   const blocked = data.daily.reduce((n, day) => n + day.blocked, 0)
+  const { nemoChecks, presidioChecks, masked, blocks } = data.protection
   const consistent = [data.daily, Object.values(data.features), Object.values(data.stages)].every(rows =>
     rows.every(row => row.blocked <= row.checks)
     && rows.reduce((n, row) => n + row.checks, 0) === checks
     && rows.reduce((n, row) => n + row.blocked, 0) === blocked,
   )
   if (!consistent || data.daily.length !== query.days
+    || nemoChecks > checks || presidioChecks > checks || masked > presidioChecks
+    || blocks.NEMO > nemoChecks || blocks.PRESIDIO + masked > presidioChecks
+    || blocks.GOVBIZ + blocks.NEMO + blocks.PRESIDIO !== blocked
+    || masked > data.stages.TOOL.checks - data.stages.TOOL.blocked
     || Object.values(data.reasons).reduce((n, v) => n + v, 0) !== blocked
     || Object.values(data.verdicts).reduce((n, v) => n + v, data.unreviewed) !== blocked) {
     throw new Error('보안 검사 집계 불일치')

@@ -35,7 +35,7 @@ class AiSecurityRecordingInterceptorTest {
     private val trace = "d".repeat(32)
     private val at = LocalDateTime.now(clock)
     private fun counts(stage: SecurityStage, personal: Int = 0) = StageChecks(stage, 1, mapOf(
-        BlockReason.INSTRUCTION to 0, BlockReason.CREDENTIAL to 0, BlockReason.PERSONAL to personal,
+        BlockReason.INSTRUCTION to 0, BlockReason.CREDENTIAL to 0, BlockReason.PERSONAL to personal, BlockReason.POLICY to 0,
     ))
 
     @Test
@@ -61,11 +61,31 @@ class AiSecurityRecordingInterceptorTest {
     }
 
     @Test
+    fun keepsTheToolAndFinalAnswerCountersFromOneResponse() {
+        val url = "http://ai.test/internal/v1/assistant/agent"
+        val header = """[{"stage":"tool_call","checks":1,"nemo":1},""" +
+            """{"stage":"tool","checks":2,"nemo":2,"presidio":1,"masked":1},""" +
+            """{"stage":"output","checks":1,"presidio":1,"personal":1}]"""
+        server.expect(requestTo(url)).andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+            .header("X-GovBiz-AI-Security", header))
+        assertThrows(HttpClientErrorException::class.java) { client.post().uri(url).retrieve().toBodilessEntity() }
+        Mockito.verify(repository).record(at, SecurityFeature.ASSISTANT, listOf(
+            counts(SecurityStage.TOOL_CALL).copy(nemo = 1),
+            counts(SecurityStage.TOOL).copy(checks = 2, nemo = 2, presidio = 1, masked = 1),
+            counts(SecurityStage.OUTPUT, 1).copy(presidio = 1),
+        ), null)
+    }
+
+    @Test
     fun inconsistentOrDuplicateStagesDoNotCreatePartialStatistics() {
         val invalid = listOf(
             """[{"stage":"input","checks":1,"credential":2}]""",
             """[{"stage":"input","checks":1},{"stage":"input","checks":1}]""",
             """[{"stage":"tool","checks":1,"personal":1}]""",
+            """[{"stage":"tool","checks":1,"masked":1}]""",
+            """[{"stage":"tool","checks":1,"presidio":1,"masked":1,"nemo":1,"policy":1}]""",
+            """[{"stage":"input","checks":1,"nemo":1,"policy":1}]""",
+            """[{"stage":"output","checks":1,"presidio":2}]""",
             """[{"stage":"unknown","checks":1}]""",
         )
         invalid.forEach { server.expect(requestTo(path)).andRespond(withStatus(HttpStatus.OK).header("X-GovBiz-AI-Security", it)) }
