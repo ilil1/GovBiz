@@ -155,7 +155,7 @@ it('자료·답변 확인을 마치면 자동 판정과 최종 승인 및 비교
   const navigate = vi.fn()
   const view = render(<EvaluationReviewProgress data={data} hasDrafts={false} disabled={false} onNavigate={navigate} />)
   expect(screen.getByRole('heading', { name: '답변 검토를 마쳤어요' })).toBeTruthy()
-  expect(screen.getByText('질문별 검토를 저장하면 자동으로 품질을 판정해요.')).toBeTruthy()
+  expect(screen.queryByText('질문별 검토를 저장하면 자동으로 품질을 판정해요.')).toBeNull()
   expect(screen.getByRole('button', { name: '평가 결과 보기' })).toBeTruthy()
   expect(navigate).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: '최종 승인 보기' })).toBeNull()
@@ -322,7 +322,7 @@ it('이전 결과의 이력이 있으면 다시 판정할 상태로 표시한다
   show(data)
   expect(status('품질 판정')).toBe('다시 확인 필요')
   expect(screen.getByRole('heading', { name: '답변 검토를 마쳤어요' })).toBeTruthy()
-  expect(screen.getByText('질문별 검토를 저장하면 자동으로 품질을 판정해요.')).toBeTruthy()
+  expect(screen.queryByText('질문별 검토를 저장하면 자동으로 품질을 판정해요.')).toBeNull()
   expect(screen.getByRole('button', { name: '평가 결과 보기' })).toBeTruthy()
 })
 

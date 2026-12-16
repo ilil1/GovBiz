@@ -1052,7 +1052,7 @@ function readyForOverall(approved = false): EvaluationReview {
   return value
 }
 
-const evaluationPrompt = { id: 'prompt', name: '지원 대상', text: '질문 확인', version: 4, sha256: 'a'.repeat(64) }
+const evaluationPrompt = { id: 'be171820-c888-4f9b-bd82-e390f221193f', name: '지원 대상', text: '질문 확인', version: 4, sha256: 'a'.repeat(64) }
 
 function approvedReview() {
   const value = setCurrentQualityResult(readyForOverall(true), 'PASS')
@@ -1091,7 +1091,13 @@ it('운영 적용에 필요한 판정과 승인을 각각 안내하고 저장 �
   fireEvent.change(screen.getByLabelText('검토 의견'), { target: { value: '확인 완료' } })
   fireEvent.click(screen.getByLabelText('모든 질문과 공고 내용, 답변을 확인했어요.'))
   fireEvent.click(screen.getByRole('button', { name: '최종 승인' }))
-  await screen.findByText('승인된 프롬프트 · 지원 대상 · 평가 v4')
+  await screen.findByText('평가 당시 답변 생성에 사용한 프롬프트 버전')
+  const promptArea = within(screen.getByRole('region', { name: '공고 답변 운영 프롬프트' }))
+  expect(promptArea.getByText('평가 v4')).toBeTruthy()
+  expect(promptArea.getByText(evaluationPrompt.id)).toBeTruthy()
+  expect(promptArea.queryByText(evaluationPrompt.name)).toBeNull()
+  expect(promptArea.getByText('프롬프트 서로 다름')).toBeTruthy()
+  expect(promptArea.getByText('서비스 기본값')).toBeTruthy()
   expect(reviewButton()).toHaveProperty('disabled', false)
   fireEvent.click(reviewButton())
   expect(screen.getByLabelText('변경 사유')).toBeTruthy()
@@ -1214,7 +1220,7 @@ it('저장 충돌에서는 전체 검토를 다시 확인하도록 표시하고 
   expect(screen.getByLabelText('E01 어떤 문제가 있나요?')).toHaveProperty('value', '확인할 내용')
 })
 
-it('전체 검토와 비교 기준을 구분하고 차단된 이유를 해당 작업에 보여준다', async () => {
+it('미검토 상태는 중복 안내 없이 최종 승인과 비교 기준 지정을 막는다', async () => {
   const value = structuredClone(state)
   vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(value)
   const save = vi.spyOn(opsApi, 'saveEvaluationReview')
@@ -1223,7 +1229,9 @@ it('전체 검토와 비교 기준을 구분하고 차단된 이유를 해당 �
   fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
   const overall = within(screen.getByRole('region', { name: '평가 결과 및 최종 승인' }))
   const baseline = within(screen.getByRole('region', { name: '다음 평가의 비교 기준' }))
-  expect(overall.getByText('승인하려면 모든 답변을 문제없음으로 저장해 주세요.')).toBeTruthy()
+  expect(overall.queryByText('승인하려면 모든 답변을 문제없음으로 저장해 주세요.')).toBeNull()
+  expect(overall.queryByText('질문별 검토를 저장하면 자동으로 품질을 판정해요.')).toBeNull()
+  fireEvent.click(overall.getByRole('checkbox'))
   expect(overall.getByRole('button', { name: '최종 승인' })).toHaveProperty('disabled', true)
   expect(baseline.getByText('품질 판정이 합격이고 최종 승인을 마친 뒤 지정할 수 있어요.')).toBeTruthy()
   expect(baseline.getByRole('button', { name: '비교 기준으로 지정' })).toHaveProperty('disabled', true)
@@ -1451,6 +1459,29 @@ it('답변 확인 제목에 결과 바로가기는 없고 결과 상태는 전�
   fireEvent.click(reviewArea('전체·비교'))
   expect(within(document.getElementById('quality-review')!).getByText('합격')).toBeTruthy()
   expect(assess).not.toHaveBeenCalled()
+})
+
+it('합격한 평가는 전체 확인 후 의견 없이 승인할 수 있고 수정 요청은 사유가 필요하다', async () => {
+  vi.spyOn(opsApi, 'getEvaluationReview').mockResolvedValue(setCurrentQualityResult(readyForOverall(), 'PASS'))
+  const save = vi.spyOn(opsApi, 'saveEvaluationReview').mockResolvedValue(approvedReview())
+  render(<EvaluationReviewPanel runId="run" onExpired={vi.fn()} onChanged={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: /^전체·비교/ }))
+  const area = within(screen.getByRole('region', { name: '평가 결과 및 최종 승인' }))
+  const comment = area.getByRole('textbox', { name: '검토 의견', description: '최종 승인 시 선택 · 수정 요청 시 필수' })
+  const approve = area.getByRole('button', { name: '최종 승인' })
+  const changes = area.getByRole('button', { name: '수정 필요' })
+  expect(comment).toHaveProperty('required', false)
+  expect(approve).toHaveProperty('disabled', true)
+  fireEvent.click(area.getByRole('checkbox'))
+  expect(approve).toHaveProperty('disabled', false)
+  expect(changes).toHaveProperty('disabled', true)
+  fireEvent.change(comment, { target: { value: '내용 보완' } })
+  expect(changes).toHaveProperty('disabled', false)
+  fireEvent.change(comment, { target: { value: '   ' } })
+  expect(changes).toHaveProperty('disabled', true)
+  fireEvent.click(approve)
+  await area.findByText('승인 완료')
+  expect(save).toHaveBeenCalledExactlyOnceWith('run', 'APPROVED', '', expect.objectContaining({ review_version: 0 }))
 })
 
 it('기존 검토는 조회로 이력을 쓰지 않고 미리 계산한 합격 결과로 최종 승인을 요청할 수 있다', async () => {

@@ -691,6 +691,8 @@ const productionPromptSchema = z.object({
   environment: z.string().min(1),
   release: z.object({
     version: z.number().int().nonnegative(), name: z.string().min(1), text: z.string().min(1),
+    prompt_id: z.uuid().nullish(), source_prompt_id: z.uuid().nullish(),
+    previous_prompt_id: z.uuid().nullish(), restored_prompt_id: z.uuid().nullish(),
     sha256: z.string().regex(/^[a-f0-9]{64}$/), evaluation_version: z.number().int().positive().nullable(),
     run_id: z.uuid().nullable(), review_id: z.number().int().positive().nullable(),
     previous_version: z.number().int().nonnegative().nullable(), restored_version: z.number().int().nonnegative().nullable(),

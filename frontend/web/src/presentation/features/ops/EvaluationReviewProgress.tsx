@@ -43,7 +43,7 @@ export function EvaluationReviewProgress({ data, hasDrafts, draftCaseId, disable
     : result.invalid ? { title: '결과 기록을 확인할 수 없어요', description: '검토를 새로고침해 주세요.', target: 'quality-review', label: '결과 확인하기' }
     : !result.canApprove && !status && data.is_baseline ? { title: '비교 기준을 다시 확인해 주세요', description: '기존 판정이 유효하지 않아요. 답변 검토와 판정 기록을 확인해 주세요.', target: 'quality-review', label: '평가 결과로 이동' }
     : !result.canApprove && !status && unsuitable ? { title: '문제가 있는 답변이 있어요', description: '검토한 질문과 판정 근거를 확인해 주세요.', target: 'quality-review', label: '평가 결과 보기' }
-    : !result.canApprove && !status ? { title: '답변 검토를 마쳤어요', description: '질문별 검토를 저장하면 자동으로 품질을 판정해요.', target: 'quality-review', label: '평가 결과 보기' }
+    : !result.canApprove && !status ? { title: '답변 검토를 마쳤어요', target: 'quality-review', label: '평가 결과 보기' }
     : !result.canApprove ? { title: '평가 결과에서 확인할 내용이 있어요', description: '판정 이유를 확인하고 필요한 내용을 다시 살펴봐 주세요.', target: 'quality-review', label: '판정 이유 보기' }
     : result.preview ? { title: '기존 검토로 품질을 확인했어요', description: '최종 승인할 때 판정 결과도 함께 저장돼요.', target: 'quality-review', label: '평가 결과 보기' }
     : !data.is_baseline && data.can_promote ? { title: '검토가 끝났어요', description: '필요하면 이 결과를 다음 평가의 비교 기준으로 사용할 수 있어요. 선택 사항이에요.', target: 'overall-review', label: '비교 기준 설정 확인하기' }

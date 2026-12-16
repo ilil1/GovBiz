@@ -182,6 +182,9 @@ class PromptReleaseTests(ReviewFixture, TestCase):
         call_command("bootstrap_ops", stdout=output)
         initial = self.client.get(URL).json()["release"]
         self.assertEqual(initial["version"], 1)
+        self.assertEqual(initial["prompt_id"], scheduled_prompt()["id"])
+        self.assertIsNone(initial["source_prompt_id"])
+        self.assertIsNone(initial["previous_prompt_id"])
         self.assertEqual(initial["text"], default["text"])
         self.assertEqual(initial["actor"], "ops-bootstrap")
         self.assertEqual(self.releases[0]["config"]["govbiz_release"]["source"], "initial_default")
@@ -291,6 +294,8 @@ class PromptReleaseTests(ReviewFixture, TestCase):
     def test_approved_versions_restore_and_default_are_new_immutable_releases(self):
         default = self.client.get(URL).json()["release"]
         self.assertEqual(default["version"], 0)
+        self.assertIsNone(default["prompt_id"])
+        self.assertIsNone(default["source_prompt_id"])
         self.assertIsNone(scheduled_prompt())
         approval = self.review().json()["reviews"][0]["id"]
         first = self.apply_prompt(self.run, approval)
@@ -302,6 +307,10 @@ class PromptReleaseTests(ReviewFixture, TestCase):
         self.assertEqual(snapshot["text"], live["text"])
         self.assertEqual(snapshot["sha256"], live["sha256"])
         self.assertNotEqual(snapshot["id"], self.run.live_config["prompt"]["id"])
+        self.assertEqual(live["prompt_id"], snapshot["id"])
+        self.assertEqual(live["source_prompt_id"], self.run.live_config["prompt"]["id"])
+        self.assertIsNone(live["previous_prompt_id"])
+        self.assertIsNone(live["restored_prompt_id"])
         self.assertEqual(live["text"], self.run.live_config["prompt"]["text"])
         self.assertEqual(self.client.get(URL).json()["release"], live)
         self.assertEqual(self.apply_prompt(self.run, approval).status_code, 409)
@@ -310,7 +319,11 @@ class PromptReleaseTests(ReviewFixture, TestCase):
         approval = self.review(url=f"/api/v1/ops/evaluations/{second.pk}").json()["reviews"][0][
             "id"
         ]
-        self.assertEqual(self.apply_prompt(second, approval, 1).status_code, 200)
+        changed = self.apply_prompt(second, approval, 1)
+        self.assertEqual(changed.status_code, 200)
+        current = changed.json()["release"]
+        self.assertEqual(current["previous_prompt_id"], live["prompt_id"])
+        self.assertEqual(current["source_prompt_id"], second.live_config["prompt"]["id"])
         self.assertEqual(self.client.get(URL + "?version=1").json()["release"], live)
         restored = self.restore(2, live).json()["release"]
         self.assertEqual(restored["version"], 3)
@@ -322,13 +335,32 @@ class PromptReleaseTests(ReviewFixture, TestCase):
         self.assertEqual(restored_prompt["text"], snapshot["text"])
         self.assertEqual(restored_prompt["version"], 3)
         self.assertNotEqual(restored_prompt["id"], snapshot["id"])
+        self.assertEqual(restored["prompt_id"], restored_prompt["id"])
+        self.assertEqual(restored["source_prompt_id"], live["source_prompt_id"])
+        self.assertEqual(restored["previous_prompt_id"], current["prompt_id"])
+        self.assertEqual(restored["restored_prompt_id"], live["prompt_id"])
         self.assertEqual(self.restore(2, default).status_code, 409)
         reset = self.restore(3, default).json()["release"]
         self.assertEqual(reset["text"], default["text"])
         self.assertEqual(reset["version"], 4)
+        self.assertIsNone(reset["restored_prompt_id"])
+        self.assertIsNone(reset["source_prompt_id"])
         self.assertEqual(scheduled_prompt()["version"], 4)
         self.assertEqual(scheduled_prompt()["text"], default["text"])
         self.assertEqual(len(self.releases), 4)
+
+    def test_missing_or_mismatched_evaluation_is_not_reported_as_the_source(self):
+        approval = self.review().json()["reviews"][0]["id"]
+        live = self.apply_prompt(self.run, approval).json()["release"]
+        meta = self.releases[0]["config"]["govbiz_release"]
+        for changes in ({"run_id": str(uuid4())}, {"evaluation_version": 17}):
+            with self.subTest(changes=changes), patch.dict(meta, changes):
+                release = self.client.get(URL).json()["release"]
+                self.assertIsNone(release["source_prompt_id"])
+                self.assertEqual(release["prompt_id"], live["prompt_id"])
+        self.pin(self.run, 4)
+        with patch.dict(meta, {"evaluation_version": 4}):
+            self.assertIsNone(self.client.get(URL).json()["release"]["source_prompt_id"])
 
     def test_unapproved_revoked_altered_and_stale_changes_never_publish(self):
         self.assertEqual(self.apply_prompt(self.run, 1).status_code, 409)

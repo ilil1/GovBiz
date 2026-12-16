@@ -45,8 +45,7 @@ export function QualityResultPanel({ data, suitableCount, navigationDisabled, ha
       : !resultAvailable ? <p className="text-amber-800">판정할 질문이나 자료를 확인할 수 없어요.</p>
       : result.invalid ? <p className="text-amber-800">결과 기록을 확인할 수 없어요. 검토를 다시 불러와 주세요.</p>
       : result.compatible ? <p>이전 정책의 합격 결과는 유지됩니다.</p>
-      : result.preview ? <p>기존 검토를 현재 기준으로 계산한 결과예요. 최종 승인할 때 판정 기록도 함께 저장해요.</p>
-      : !current && <p>질문별 검토를 저장하면 자동으로 품질을 판정해요.</p>}
+      : result.preview && <p>기존 검토를 현재 기준으로 계산한 결과예요. 최종 승인할 때 판정 기록도 함께 저장해요.</p>}
     {current && resultAvailable && !needsRefresh && current.status === 'NEEDS_REVIEW' && current.reasons.length === 0 && <p role="alert" className="text-sm text-amber-800">확인할 내용을 불러오지 못했어요. 검토를 새로고침해 주세요.</p>}
     {current && resultAvailable && !needsRefresh && current.reasons.length > 0 && <div className="grid gap-2 text-sm"><p className="font-semibold">{current.status === 'NEEDS_REVIEW' ? '판정은 끝났지만 확인할 내용이 남았어요.' : '결과 이유'}</p><ul className="grid gap-3">{current.reasons.map((reason, index) => {
       const target = questionReasonCodes.has(reason.code) && reason.case_id && data.material?.cases.some((item) => item.case_id === reason.case_id) ? `case-review-${reason.case_id}` : null

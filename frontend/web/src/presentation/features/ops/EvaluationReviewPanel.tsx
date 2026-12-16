@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { clearEvaluationBaseline, getEvaluationReview, OpsApiError, promoteEvaluationBaseline, reviewQuality, saveEvaluationCaseReview, saveEvaluationReview } from '../../../data/ops/opsApi'
 import type { CaseReviewDecision, EvaluationReview, EvaluationRun } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
@@ -41,6 +41,7 @@ export function EvaluationReviewPanel({ runId, owner, prompt, executionMode, isS
 }) {
   const [data, setData] = useState<EvaluationReview | null>(null)
   const [loading, setLoading] = useState(true)
+  const commentId = useId()
   const [comment, setComment] = useState('')
   const [clearReason, setClearReason] = useState('')
   const [confirmed, setConfirmed] = useState(false)
@@ -156,7 +157,7 @@ export function EvaluationReviewPanel({ runId, owner, prompt, executionMode, isS
     if (reasons.length) return <BlockedPromptReview reasons={reasons} />
     if (!data.can_promote || !latest) return blocked('운영 적용 조건을 확인할 수 없어요. 검토 새로고침으로 최신 판정과 승인을 확인해 주세요.')
     return <ProductionPromptPanel key={latest.id} owner={owner} onExpired={onExpired}
-      candidate={{ runId, reviewId: latest.id, name: prompt.name, version: prompt.version, sha256: prompt.sha256, text: prompt.text }} />
+      candidate={{ runId, reviewId: latest.id, id: prompt.id, name: prompt.name, version: prompt.version, sha256: prompt.sha256, text: prompt.text }} />
   }
   const otherDraftCase = Object.keys(caseDrafts).find((id) => id !== caseItems[selectedIndex]?.case_id)
   const canGuide = !hasDrafts && !locked && !error && !!data?.quality?.input_sha256
@@ -215,12 +216,19 @@ export function EvaluationReviewPanel({ runId, owner, prompt, executionMode, isS
     } finally { inFlight.current = false; setBusy(false) }
   }
   const overallForm = data?.material && <div className="grid gap-3">
-    {!allSuitable && <p className="text-sm text-amber-800">승인하려면 모든 답변을 문제없음으로 저장해 주세요.</p>}
     {data.is_baseline && <p className="text-sm text-amber-800">새 검토를 저장하면 이 비교 기준이 해제돼요.</p>}
-    <label className="grid gap-2 text-sm font-semibold">검토 의견<textarea rows={3} maxLength={3000} required className="w-full rounded-xl border border-line p-3 font-normal" value={comment} disabled={locked} onChange={(event) => setComment(event.target.value)} placeholder="전체 답변을 확인한 의견을 적어 주세요." /></label>
+    <div className="grid gap-2 text-sm">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <label htmlFor={commentId} className="font-semibold">검토 의견</label>
+        <span id={`${commentId}-hint`} className="text-ink-muted">최종 승인 시 선택 · 수정 요청 시 필수</span>
+      </div>
+      <textarea id={commentId} aria-describedby={`${commentId}-hint`} rows={3} maxLength={3000}
+        className="w-full rounded-xl border border-line p-3" value={comment} disabled={locked}
+        onChange={(event) => setComment(event.target.value)} />
+    </div>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="shrink-0" required checked={confirmed} disabled={locked} onChange={(event) => setConfirmed(event.target.checked)} />모든 질문과 공고 내용, 답변을 확인했어요.</label>
     <div className="flex flex-wrap items-center gap-3" role="group" aria-label="최종 승인 및 수정 요청">
-      <button className={`${styles.primaryButton} min-h-11 !text-sm`} disabled={locked || previousServerPolicy || hasDrafts || !canApprove || !confirmed || !comment.trim()} onClick={() => void mutate('APPROVED')}>최종 승인</button>
+      <button className={`${styles.primaryButton} min-h-11 !text-sm`} disabled={locked || previousServerPolicy || hasDrafts || !canApprove || !confirmed} onClick={() => void mutate('APPROVED')}>최종 승인</button>
       <button className={`${styles.secondaryButton} min-h-11 !text-sm`} disabled={locked || previousServerPolicy || hasDrafts || !confirmed || !comment.trim()} onClick={() => void mutate('CHANGES_REQUESTED')}>수정 필요</button>
     </div>
   </div>
@@ -341,7 +349,7 @@ export function EvaluationReviewPanel({ runId, owner, prompt, executionMode, isS
           {data.material ? approvalComplete ? <>
             <details className="group rounded-lg border border-line bg-white"><summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 text-sm font-semibold [&::-webkit-details-marker]:hidden"><span>검토 내용 변경하기</span><span aria-hidden="true" className="shrink-0 whitespace-nowrap text-xs text-brand-primary"><span className="group-open:hidden">펼치기 +</span><span className="hidden group-open:inline">접기 −</span></span></summary><div className="border-t border-line p-3">{overallForm}</div></details>
           </> : overallForm : <p className="text-sm">검토할 자료를 확인할 수 없어요.</p>}
-          {!!data.reviews.length && <details><summary className="cursor-pointer text-sm font-semibold">검토 이력 · {data.reviews.length}건</summary><ol className="mt-3 grid gap-3">{data.reviews.map((review) => <li key={review.id} className="rounded-xl bg-white p-3 text-sm"><p className="font-semibold">{review.decision === 'APPROVED' ? '검토 승인' : '수정 필요'} · {review.reviewed_by} · {new Date(review.created_at).toLocaleString('ko-KR')}</p><p className="mt-2 whitespace-pre-wrap">{review.comment}</p></li>)}</ol></details>}
+          {!!data.reviews.length && <details><summary className="cursor-pointer text-sm font-semibold">검토 이력 · {data.reviews.length}건</summary><ol className="mt-3 grid gap-3">{data.reviews.map((review) => <li key={review.id} className="rounded-xl bg-white p-3 text-sm"><p className="font-semibold">{review.decision === 'APPROVED' ? '검토 승인' : '수정 필요'} · {review.reviewed_by} · {new Date(review.created_at).toLocaleString('ko-KR')}</p>{review.comment && <p className="mt-2 whitespace-pre-wrap">{review.comment}</p>}</li>)}</ol></details>}
         </section>
         {activePanel === 'overall' && renderPromptReview()}
         {hasOverallReview &&

@@ -145,6 +145,32 @@ def _load(name, version=None):
         return _entry(item, name)
 
 
+def _serving_prompt_id(name, version):
+    # 등록 전 기본값(v0)에는 운영 프롬프트 ID가 없다.
+    return str(uuid5(PROMPT_NAMESPACE, f"{name}:{version}")) if version else None
+
+
+def _source_prompt_id(release):
+    """기존 운영 이력도 적용 당시 평가 명세에서 원본 ID를 확인한다."""
+    if release["run_id"] is None:
+        return None
+    prompt = (
+        EvaluationRun.objects.filter(pk=release["run_id"], execution_mode="live")
+        .values_list("execution_spec__generation__prompt", flat=True)
+        .first()
+    )
+    try:
+        validate_prompt_snapshot(prompt)
+    except ValueError:
+        return None
+    if (
+        prompt.get("version") != release["evaluation_version"]
+        or prompt["sha256"] != release["sha256"]
+    ):
+        return None
+    return prompt["id"]
+
+
 def scheduled_prompt():
     """AI 서비스가 사용하는 운영 버전을 회차별 실행 명세에 고정한다."""
     if not settings.LLMOPS_PROMPT_RELEASES_ENABLED:
@@ -156,7 +182,7 @@ def scheduled_prompt():
             # 운영 이력이 한 번도 없으면 AI 서비스도 기본 지시문을 사용한다.
             return None
         prompt = {
-            "id": str(uuid5(PROMPT_NAMESPACE, f"{name}:{release['version']}")),
+            "id": _serving_prompt_id(name, release["version"]),
             "name": release["name"],
             "version": release["version"],
             "text": release["text"],
@@ -356,7 +382,18 @@ def production_prompt(request):
             if version is not None and not re.fullmatch(r"0|[1-9][0-9]{0,8}", version):
                 return Response({"code": "INVALID_PROMPT_RELEASE"}, status=400)
             entry = _load(name, int(version) if version is not None else None)
-        return Response({"environment": environment, "release": entry})
+        return Response(
+            {
+                "environment": environment,
+                "release": {
+                    **entry,
+                    "prompt_id": _serving_prompt_id(name, entry["version"]),
+                    "source_prompt_id": _source_prompt_id(entry),
+                    "previous_prompt_id": _serving_prompt_id(name, entry["previous_version"]),
+                    "restored_prompt_id": _serving_prompt_id(name, entry["restored_version"]),
+                },
+            }
+        )
     except (ReleaseConflict, ResultsUnavailable):
         return Response({"code": "PROMPT_RELEASE_CONFLICT"}, status=409)
     except (PromptUnavailable, OSError, KeyError, ValueError, TypeError):

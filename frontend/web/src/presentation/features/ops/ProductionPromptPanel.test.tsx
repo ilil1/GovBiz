@@ -6,14 +6,23 @@ import * as api from '../../../data/ops/opsApi'
 import { ProductionPromptPanel } from './ProductionPromptPanel'
 
 const runId = '07957816-0fb0-4235-9c3a-2f44458dc7b2'
-const candidate = { runId, reviewId: 8, name: '지원 대상 보완', version: 17, text: '근거를 확인하세요.', sha256: 'c'.repeat(64) }
+const candidate = { id: '550a79ed-573b-4a83-bb30-159e5d8ba0f8', runId, reviewId: 8, name: '지원 대상 보완', version: 17, text: '근거를 확인하세요.', sha256: 'c'.repeat(64) }
+const servingIds = [null, 'cc39e748-f9d1-5a04-81ed-ecc527267ced', '46a2ca2d-dd2c-5145-891a-08f37a63368d',
+  'bc1f419c-194c-5b8e-bfe4-2fec4cdb5ccb', 'e7c25d1c-f27c-5a16-95cf-a007ee9f5435']
 function saved(version: number, hash = 'a'): api.ProductionPrompt {
   return { environment: 'development', release: {
+    prompt_id: servingIds[version], previous_prompt_id: servingIds[version - 1] ?? null,
+    source_prompt_id: version ? '71ec16fb-83a0-443a-8ccf-d5cf7a0f56c1' : null, restored_prompt_id: null,
     name: version ? '공고 답변' : '서비스 기본 프롬프트', version, text: '지시문', sha256: hash.repeat(64),
     evaluation_version: version ? 5 : null, previous_version: version ? version - 1 : null,
     restored_version: null, actor: 'operator', run_id: version ? runId : null, review_id: version ? 9 : null,
     created_at: '2026-12-15T12:00:00Z', reason: '회귀 확인',
   } }
+}
+function applied(version: number): api.ProductionPrompt {
+  const data = saved(version, 'c')
+  return { ...data, release: { ...data.release, name: candidate.name, text: candidate.text,
+    run_id: candidate.runId, review_id: candidate.reviewId, evaluation_version: candidate.version, source_prompt_id: candidate.id } }
 }
 function panel(enableCandidate = false) {
   render(<MemoryRouter><ProductionPromptPanel owner="manager" onExpired={vi.fn()} candidate={enableCandidate ? candidate : undefined} /></MemoryRouter>)
@@ -56,18 +65,183 @@ it.each([
   expect(screen.queryByLabelText('변경 사유')).toBeNull()
 })
 
+it('운영 버전은 자동으로 불러오고 조회에 실패한 경우에만 재조회 버튼을 표시한다', async () => {
+  const read = vi.spyOn(api, 'getProductionPrompt')
+    .mockRejectedValueOnce(new api.OpsApiError('운영 버전 조회 실패', 503))
+    .mockResolvedValueOnce(applied(2))
+  const change = vi.spyOn(api, 'changeProductionPrompt')
+  panel(true)
+  expect(screen.queryByRole('button', { name: /운영 버전.*조회/ })).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: '운영 버전 다시 조회' }))
+  await screen.findByText('운영 적용 완료')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByRole('button', { name: /운영 버전.*조회/ })).toBeNull()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(change).not.toHaveBeenCalled()
+})
+
+it('현재 승인으로 적용한 프롬프트는 버전별 역할과 적용 기록을 먼저 보여주고 본문만 접는다', async () => {
+  vi.spyOn(api, 'getProductionPrompt').mockResolvedValue(applied(2))
+  const change = vi.spyOn(api, 'changeProductionPrompt')
+  panel(true)
+  const badge = await screen.findByText('운영 적용 완료')
+  expect(screen.getByRole('heading', { name: '공고 답변 운영 프롬프트' }).nextElementSibling).toBe(badge)
+  expect(screen.queryByRole('button', { name: /운영 버전.*조회/ })).toBeNull()
+  expect(screen.queryByText(candidate.name)).toBeNull()
+  expect(screen.queryByText('적용 환경')).toBeNull()
+  expect(screen.queryByText(/development/)).toBeNull()
+  const evaluated = screen.getByText('평가 당시 답변 생성에 사용한 프롬프트 버전').nextElementSibling!
+  const serving = screen.getByText('현재 공고 답변에 사용하는 버전').nextElementSibling!
+  expect(evaluated.textContent).toContain('평가 v17')
+  expect(evaluated.querySelector('code')?.textContent).toBe(candidate.id)
+  expect(serving.textContent).toContain('운영 v2')
+  expect(serving.querySelector('code')?.textContent).toBe(servingIds[2])
+  expect(serving.nextElementSibling?.querySelector('code')?.textContent).toBe(candidate.id)
+  expect(screen.getByText('원본 일치')).toBeTruthy()
+  expect(screen.getByText('적용 일시').nextElementSibling?.querySelector('time')?.dateTime).toBe('2026-12-15T12:00:00Z')
+  const previous = screen.getByText('이전 버전').nextElementSibling!
+  expect(previous.textContent).toContain('운영 v1')
+  expect(previous.querySelector('code')?.textContent).toBe(servingIds[1])
+  expect(screen.getByText('적용자').nextElementSibling?.textContent).toBe('operator')
+  expect(screen.getByText('변경 사유').nextElementSibling?.textContent).toBe('회귀 확인')
+  expect(screen.queryByRole('link')).toBeNull()
+  const review = screen.getByRole('button', { name: '운영 적용 검토', description: /평가 v17의 본문을 운영 v2에서 그대로 사용 중.*다시 적용할 필요가 없습니다.*번호와 ID를 따로 부여합니다/ })
+  expect(review).toHaveProperty('disabled', true)
+  const details = screen.getByRole('button', { name: '프롬프트 본문 펼치기', expanded: false })
+  expect(screen.getByText(candidate.text).closest('[hidden]')).toBeTruthy()
+  expect(screen.getByText('회귀 확인').closest('[hidden]')).toBeNull()
+  fireEvent.click(details)
+  expect(screen.getByRole('button', { name: '프롬프트 본문 접기', expanded: true })).toBe(details)
+  expect(screen.getAllByText(candidate.text)).toHaveLength(1)
+  expect(screen.getByText(candidate.text).closest('[hidden]')).toBeNull()
+  expect(change).not.toHaveBeenCalled()
+})
+
+it('제목 옆에 프롬프트 차이를 표시하고 변경 사유 옆에서 운영 버전을 승인한 평가 상세로 연결한다', async () => {
+  const data = saved(2)
+  data.release.run_id = '631020a0-ec2f-47fa-b30f-953b6abc8773'
+  vi.spyOn(api, 'getProductionPrompt').mockResolvedValue(data)
+  panel(true)
+  const badge = await screen.findByText('프롬프트 서로 다름')
+  expect(screen.getByRole('heading', { name: '공고 답변 운영 프롬프트' }).nextElementSibling).toBe(badge)
+  expect(screen.queryByText(candidate.name)).toBeNull()
+  expect(screen.queryByText(data.release.name)).toBeNull()
+  expect(screen.getByText('평가 v17').parentElement?.querySelector('code')?.textContent).toBe(candidate.id)
+  expect(screen.getByText('운영 v2').parentElement?.querySelector('code')?.textContent).toBe(data.release.prompt_id)
+  const link = screen.getByRole('link', { name: '현재 운영 버전을 승인한 평가 보기' })
+  expect(link.textContent).toContain('→')
+  expect(link.getAttribute('href')).toBe(`/ops/evaluations/${data.release.run_id}`)
+  expect(link.previousElementSibling?.textContent).toBe(data.release.reason)
+  expect(link.closest('dd')).toBe(screen.getByText('변경 사유').nextElementSibling)
+})
+
+it.each([
+  ['production', '운영 환경 (production)'],
+  ['staging', '검증 환경 (staging)'],
+  ['client-demo', 'client-demo'],
+])('평가 상세에서 적용 환경(%s)은 운영 적용 검토를 열었을 때만 안내한다', async (environment, displayName) => {
+  vi.spyOn(api, 'getProductionPrompt').mockResolvedValue({ ...saved(2), environment })
+  panel(true)
+  await screen.findByText('프롬프트 서로 다름')
+  expect(screen.queryByText('적용 환경')).toBeNull()
+  expect(screen.queryByText(displayName, { exact: false })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '운영 적용 검토' }))
+  expect(screen.getByText(/확정하면 .*에서 다음 공고 답변부터/).textContent).toContain(displayName)
+  fireEvent.click(screen.getByRole('button', { name: '취소' }))
+  expect(screen.queryByText(displayName, { exact: false })).toBeNull()
+})
+
+it.each([
+  { run_id: 'e107f6d0-3aa9-43f7-87bd-6321f3cc5605' },
+  { review_id: 99 },
+  { evaluation_version: 18 },
+  { source_prompt_id: '713580a6-c1b0-480d-b386-ab96bdf6c6e8' },
+  { source_prompt_id: null },
+])('본문만 같고 승인 출처가 다르면 적용 완료로 표시하지 않는다 (%o)', async (source) => {
+  const data = applied(2)
+  data.release = { ...data.release, ...source }
+  vi.spyOn(api, 'getProductionPrompt').mockResolvedValue(data)
+  panel(true)
+  await screen.findByText('본문 동일')
+  expect(screen.queryByText(candidate.name)).toBeNull()
+  expect(screen.queryByText('운영 적용 완료')).toBeNull()
+  if ('source_prompt_id' in source) {
+    expect(screen.queryByText('원본 일치')).toBeNull()
+    expect(screen.getAllByText(candidate.id)).toHaveLength(1)
+    if (source.source_prompt_id) expect(screen.getByText(source.source_prompt_id)).toBeTruthy()
+    else expect(screen.getByText(/확인 불가/)).toBeTruthy()
+  }
+  expect(screen.getByRole('button', { name: '운영 적용 검토', description: /다시 적용할 필요가 없습니다/ })).toHaveProperty('disabled', true)
+  fireEvent.click(screen.getByRole('button', { name: '프롬프트 본문 펼치기' }))
+  expect(screen.getAllByText(candidate.text)).toHaveLength(1)
+  if ('run_id' in source) {
+    expect(screen.getByText('원본 일치')).toBeTruthy()
+    expect(screen.getByText(/다른 평가에서 적용한 프롬프트/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: '현재 운영 버전을 승인한 평가 보기' }).getAttribute('href')).toBe(`/ops/evaluations/${source.run_id}`)
+  }
+})
+
+it('이름은 달라도 기본값과 본문이 같으면 이름을 생략하고 중복 적용을 막는다', async () => {
+  const data = saved(0, 'c')
+  data.release = { ...data.release, text: candidate.text, created_at: null, reason: null, actor: null }
+  vi.spyOn(api, 'getProductionPrompt').mockResolvedValue(data)
+  panel(true)
+  await screen.findByText('본문 동일')
+  expect(screen.queryByText(candidate.name)).toBeNull()
+  expect(screen.queryByText(data.release.name)).toBeNull()
+  expect(screen.queryByText('운영 적용 완료')).toBeNull()
+  expect(screen.queryByText('운영 v0')).toBeNull()
+  expect(screen.queryByText('원본 프롬프트 ID')).toBeNull()
+  expect(screen.getByText('서비스 기본값').parentElement?.querySelector('code')).toBeNull()
+  expect(screen.getByRole('button', { name: '운영 적용 검토' })).toHaveProperty('disabled', true)
+  fireEvent.click(screen.getByRole('button', { name: '프롬프트 본문 펼치기' }))
+  expect(screen.getAllByText(candidate.text)).toHaveLength(1)
+})
+
+it('같은 평가에서 나온 운영 버전을 복원하면 직접 적용과 구분한다', async () => {
+  const data = applied(4)
+  data.release.restored_version = 2
+  data.release.restored_prompt_id = servingIds[2]
+  vi.spyOn(api, 'getProductionPrompt').mockResolvedValue(data)
+  panel(true)
+  await screen.findByText('복원 후 운영 중')
+  expect(screen.queryByText('운영 적용 완료')).toBeNull()
+  expect(screen.getByText('운영 v4')).toBeTruthy()
+  expect(screen.getByRole('button', { name: '운영 적용 검토' })).toHaveProperty('disabled', true)
+  expect(screen.getByText('복원한 버전').nextElementSibling?.textContent).toContain('운영 v2')
+  expect(screen.getByText('복원한 버전').nextElementSibling?.querySelector('code')?.textContent).toBe(servingIds[2])
+  expect(screen.getByText('이전 버전').nextElementSibling?.textContent).toContain('운영 v3')
+  expect(screen.getByText('이전 버전').nextElementSibling?.querySelector('code')?.textContent).toBe(servingIds[3])
+})
+
 it('승인한 버전과 운영 환경을 확인하고 사유와 함께 확정해야 변경한다', async () => {
-  vi.spyOn(api, 'getProductionPrompt').mockResolvedValue(saved(0))
-  const change = vi.spyOn(api, 'changeProductionPrompt').mockResolvedValue(saved(1, 'c'))
+  const initial = saved(0)
+  initial.release.created_at = null
+  vi.spyOn(api, 'getProductionPrompt').mockResolvedValue(initial)
+  const change = vi.spyOn(api, 'changeProductionPrompt').mockResolvedValue(applied(1))
   panel(true)
   expect(screen.getByRole('button', { name: '운영 적용 검토' })).toHaveProperty('disabled', true)
-  await screen.findByText('승인된 프롬프트 · 지원 대상 보완 · 평가 v17')
+  await screen.findByText('프롬프트 서로 다름')
+  expect(screen.getByText('평가 v17')).toBeTruthy()
+  expect(screen.getByText('서비스 기본값')).toBeTruthy()
+  expect(screen.queryByText('현재 운영 버전의 적용 기록')).toBeNull()
+  expect(screen.queryByText(candidate.name)).toBeNull()
+  expect(screen.queryByText(/development/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '두 프롬프트 본문 비교 펼치기' }))
+  expect(screen.getByText('평가 당시 답변 생성에 사용한 본문 · 평가 v17').nextElementSibling?.textContent).toBe(candidate.text)
+  expect(screen.getByText('현재 사용하는 본문 · 서비스 기본값').nextElementSibling?.textContent).toBe('지시문')
+  expect(screen.getByText('지시문')).toBeTruthy()
+  expect(screen.getByText(candidate.text)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '운영 적용 검토' }))
+  expect(screen.getByText(`‘${candidate.name}’ (평가 v17) 적용 검토`)).toBeTruthy()
+  expect(screen.getByText(/확정하면 개발 환경 \(development\)에서/)).toBeTruthy()
   expect(screen.getByText('운영 적용 확정')).toHaveProperty('disabled', true)
   expect(change).not.toHaveBeenCalled()
   fireEvent.change(screen.getByLabelText('변경 사유'), { target: { value: '  검토 완료  ' } })
   fireEvent.click(screen.getByText('운영 적용 확정'))
-  await screen.findByText('현재 운영 버전과 본문이 같습니다.')
+  await screen.findByText('운영 적용 완료')
+  expect(screen.queryByText(/development/)).toBeNull()
+  expect(screen.getByRole('button', { name: '프롬프트 본문 펼치기', expanded: false })).toBeTruthy()
   expect(screen.getByRole('button', { name: '운영 적용 검토' })).toHaveProperty('disabled', true)
   expect(screen.queryByLabelText('변경 사유')).toBeNull()
   expect(change).toHaveBeenCalledWith({ expected_version: 0, environment: 'development', run_id: runId,
@@ -79,6 +253,7 @@ it('이전 운영 버전으로 복원하고 새 운영 번호를 표시한다', 
   const change = vi.spyOn(api, 'changeProductionPrompt').mockResolvedValue(saved(3, 'b'))
   panel()
   fireEvent.click(await screen.findByText('이전 버전 보기'))
+  expect(screen.getByText('적용 환경').nextElementSibling?.textContent).toBe('개발 환경 (development)')
   fireEvent.click(await screen.findByText('운영 v1 복원'))
   fireEvent.change(screen.getByLabelText('변경 사유'), { target: { value: '인용 누락' } })
   fireEvent.click(screen.getByText('복원 확정'))
@@ -97,7 +272,9 @@ it('기본값 복원 중 다른 관리자가 먼저 바꾸면 재조회 전까�
   await screen.findByText('변경 충돌')
   expect(screen.getByText('복원 확정')).toHaveProperty('disabled', true)
   expect(change).toHaveBeenCalledWith(expect.objectContaining({ restore_version: 0 }), 'manager')
-  fireEvent.click(screen.getByText('현재 버전 조회'))
+  fireEvent.click(screen.getByRole('button', { name: '운영 버전 다시 조회' }))
   await waitFor(() => expect(screen.queryByText('복원 확정')).toBeNull())
   await screen.findByText('공고 답변 · 운영 v2')
+  expect(screen.queryByRole('button', { name: /운영 버전.*조회/ })).toBeNull()
+  expect(change).toHaveBeenCalledTimes(1)
 })

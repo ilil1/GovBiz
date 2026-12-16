@@ -319,7 +319,8 @@ def save_review(
             review.case_reviews.set(cases.values())
         # 새 검토 뒤에는 재지정해야 한다. 기존 평가가 고정한 기준은 변경하지 않는다.
         if baseline.review_id and baseline.review.run_id == run.pk:
-            change_baseline(baseline, None, user, f"새 검토로 기준 해제: {comment}")
+            reason = f"새 검토로 기준 해제: {comment}" if comment else "새 검토로 기준 해제"
+            change_baseline(baseline, None, user, reason)
         return review
 
 
@@ -422,7 +423,9 @@ def promote_baseline(run, user, review_id, baseline_version):
         if baseline.version != baseline_version:
             raise RequestConflict
         if baseline.review_id != latest.id:
-            change_baseline(baseline, latest, user, latest.comment)
+            change_baseline(
+                baseline, latest, user, latest.comment or "최종 승인한 평가를 기준으로 지정"
+            )
 
 
 def clear_baseline(run, user, baseline_version, reason):

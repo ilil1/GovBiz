@@ -39,6 +39,58 @@ class CaseReviewTests(ReviewFixture, TestCase):
         payload["decision"] = "APPROVED"
         return self.client.post(self.url + "/review", payload, format="json")
 
+    def test_approval_without_comment_keeps_review_and_baseline_history(self):
+        self.save()
+        payload = self.payload(decision="APPROVED")
+        del payload["case_id"], payload["comment"]
+        response = self.client.post(self.url + "/review", payload, format="json")
+        self.assertEqual(response.status_code, 200)
+        state = response.json()
+        self.assertTrue(state["approval_current"])
+        self.assertTrue(state["can_promote"])
+        review = state["reviews"][0]
+        self.assertEqual(review["comment"], "")
+        retry = self.client.post(self.url + "/review", {**payload, "comment": "  "}, format="json")
+        self.assertEqual(retry.json()["reviews"], [review])
+        promote_baseline(self.run, self.user, review["id"], state["baseline_version"])
+        updated = self.approve(comment="").json()
+        self.assertTrue(updated["approval_current"])
+        self.assertFalse(updated["is_baseline"])
+        self.assertEqual(updated["baseline_history"][0]["reason"], "새 검토로 기준 해제")
+        self.assertEqual(
+            updated["baseline_history"][1]["reason"], "최종 승인한 평가를 기준으로 지정"
+        )
+
+    def test_change_request_still_requires_a_reason(self):
+        payload = self.payload(decision="CHANGES_REQUESTED")
+        del payload["case_id"], payload["comment"]
+        for fields in ({}, {"comment": ""}, {"comment": "  "}):
+            with self.subTest(fields=fields):
+                response = self.client.post(
+                    self.url + "/review", {**payload, **fields}, format="json"
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("comment", response.json())
+        self.assertFalse(self.run.reviews.exists())
+
+    def test_status_mismatch_blocks_approval_even_without_comment(self):
+        material = review_material(self.run)
+        material["cases"][0].update(
+            answer_status="ANSWERED", expected_status="INSUFFICIENT_EVIDENCE"
+        )
+        with (
+            patch("apps.evaluations.reviews.review_material", return_value=material),
+            patch("apps.evaluations.views.review_material", return_value=material),
+        ):
+            state = self.save().json()
+            self.assertEqual(state["quality"]["status"], "FAIL")
+            self.assertEqual(
+                state["quality"]["history"][0]["reasons"][0]["code"], "STATUS_MISMATCH"
+            )
+            self.assertFalse(state["can_approve"])
+            self.assertEqual(self.approve(comment="").status_code, 409)
+            self.assertFalse(self.run.reviews.exists())
+
     def test_missing_deferred_and_unsuitable_cases_cannot_be_approved(self):
         self.assertEqual(self.approve().status_code, 409)
         for decision in ["DEFERRED", "UNSUITABLE"]:

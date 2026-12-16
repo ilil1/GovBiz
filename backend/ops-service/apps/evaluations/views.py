@@ -423,11 +423,16 @@ def api_cancel(request, run_id):
 
 class ReviewRequestSerializer(serializers.Serializer):
     decision = serializers.ChoiceField(choices=["APPROVED", "CHANGES_REQUESTED"])
-    comment = serializers.CharField(max_length=3000, allow_blank=False)
+    comment = serializers.CharField(max_length=3000, allow_blank=True, required=False, default="")
     capture_sha256 = serializers.RegexField(r"^[a-f0-9]{64}$")
     fixture_sha256 = serializers.RegexField(r"^[a-f0-9]{64}$")
     rubric_version = serializers.CharField(max_length=40)
     review_version = serializers.IntegerField(min_value=0)
+
+    def validate(self, attrs):
+        if attrs["decision"] == "CHANGES_REQUESTED" and not attrs["comment"]:
+            raise serializers.ValidationError({"comment": "수정이 필요한 이유를 입력해 주세요."})
+        return attrs
 
 
 class FixtureReviewSerializer(serializers.Serializer):
