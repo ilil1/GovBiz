@@ -342,7 +342,11 @@ class PlanTests(unittest.TestCase):
         filename = "llmops-ci.yml"
         run = run_record(filename)
         response = job_response(run, scoped=True)
-        old_names = {"Saved capture pipeline with local servers", policy.SUMMARY_NAMES[filename], policy.SCOPE_NAMES[filename]}
+        old_names = {
+            *policy.WORKFLOW_JOBS[filename]["integration"],
+            policy.SUMMARY_NAMES[filename],
+            policy.SCOPE_NAMES[filename],
+        }
         response["jobs"] = [job for job in response["jobs"] if job["name"] in old_names]
         response["total_count"] = len(response["jobs"])
         get, _ = fixture_api({"feature": [run]}, {BASE: comparison(files=["README.md"])}, {run["id"]: response})

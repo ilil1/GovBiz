@@ -41,7 +41,7 @@ jobs:
   integration:
     needs: changes
     if: ${{ contains(fromJSON(needs.changes.outputs.selected), 'integration') }}
-    name: Saved capture pipeline with local servers
+    name: Answer evaluation pipeline with local servers
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:

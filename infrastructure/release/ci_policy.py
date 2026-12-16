@@ -37,7 +37,7 @@ WORKFLOW_JOBS = {
         "helm-gitops": ("helm-gitops",),
     },
     "llmops-ci.yml": {
-        "integration": ("Saved capture pipeline with local servers",),
+        "integration": ("Answer evaluation pipeline with local servers",),
         "cancellation": ("Offline cancellation and budget recovery",),
         "kubernetes": ("Kubernetes evaluation and restore",),
     },
