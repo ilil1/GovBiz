@@ -135,14 +135,13 @@ class ArtifactBoundaryTests(SimpleTestCase):
                     artifact_views.put_artifact(request, self.run_id, name).status_code, 409
                 )
 
-    def test_source_run_access_requires_same_dataset_and_explicit_reference(self):
+    def test_baseline_access_requires_same_dataset_and_explicit_reference(self):
         source, stranger = uuid4(), uuid4()
         run = SimpleNamespace(
             pk=self.run_id,
-            source_run_id=source,
-            reference_config={},
+            reference_config={"run_id": str(source)},
             dataset_id="dataset",
-            execution_mode="recovery",
+            execution_mode="live",
         )
         with (
             patch.object(artifact_views.transaction, "atomic", return_value=nullcontext()),

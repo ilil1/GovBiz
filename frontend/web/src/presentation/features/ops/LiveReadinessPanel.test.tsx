@@ -8,7 +8,7 @@ import { LiveReadinessPanel } from './LiveReadinessPanel'
 const profile = 'a'.repeat(64)
 const checked = {
   as_of: '2026-10-03T01:00:00Z', dataset_id: 'fixed', execution_profile: profile,
-  evaluation_scope: 'fixed-answer-context-only', model: 'test-model', state: 'checked', incremental_tokens: true,
+  evaluation_scope: 'fixed-answer-context-only', model: 'test-model', state: 'checked',
   required: { calls: 6, input_tokens: 196608, output_tokens: 12000 },
   remaining: { calls: 12, input_tokens: 400000, output_tokens: 24000 }, blockers: [], warnings: [],
 }
@@ -139,48 +139,36 @@ describe('실행 설정·예산 점검', () => {
     await expect(getLiveReadiness('fixed', profile)).rejects.toThrow()
   })
 
-  it('고정 근거의 입력 한도 미설정은 경고와 함께 허용한다', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, remaining: { ...checked.remaining, input_tokens: null }, warnings: [{ code: 'INPUT_BUDGET_UNCONFIGURED', message: '입력 한도 미설정' }] })))
-    mount()
-    expect(await screen.findByText('AI에 보내는 내용의 전체 한도가 설정되지 않았어요.')).toBeTruthy()
+  it('입력 한도 미설정은 실행을 차단하고 예산 설정을 안내한다', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, state: 'blocked', remaining: { ...checked.remaining, input_tokens: null }, blockers: [{ code: 'INPUT_BUDGET_REQUIRED', message: '입력 한도 미설정' }] })))
+    const onReadyChange = vi.fn()
+    render(<LiveReadinessPanel datasetId="fixed" executionProfile={profile} faithfulnessEnabled onExpired={vi.fn()} onReadyChange={onReadyChange} />, { wrapper: MemoryRouter })
+    expect(await screen.findByText(/근거 충실도 평가를 사용하려면/)).toBeTruthy()
+    expect(onReadyChange).toHaveBeenCalledWith(false)
     fireEvent.click(screen.getByText('점검 상세 보기'))
     expect(screen.queryByText('점검 완료')).toBeNull()
     expect(screen.getByText('확인 불가·미설정')).toBeTruthy()
     expect(screen.getByRole('link', { name: '예산 관리로 이동' })).toBeTruthy()
   })
 
-  it('전체 최대치보다 작은 토큰 한도는 경고하고 중간 중단 가능성을 보여준다', async () => {
-    const warnings = [
-      { code: 'PARTIAL_INPUT_TOKENS', message: '입력 한도가 최대 가능량보다 작아 실행 중 중단될 수 있습니다.' },
-      { code: 'PARTIAL_OUTPUT_TOKENS', message: '출력 한도가 최대 가능량보다 작아 실행 중 중단될 수 있습니다.' },
-    ]
-    const remaining = { calls: 12, input_tokens: 32768, output_tokens: 2000 }
-    vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, remaining, warnings })))
-    mount()
-    expect(await screen.findByText(warnings[0].message)).toBeTruthy()
-    expect(screen.getByText(warnings[1].message)).toBeTruthy()
-    expect(screen.queryByText('점검 완료')).toBeNull()
-    vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, remaining, warnings: [] })))
+  it.each([
+    ['입력 미설정', { calls: 6, input_tokens: null, output_tokens: 12000 }],
+    ['호출', { calls: 5, input_tokens: 196608, output_tokens: 12000 }],
+    ['입력', { calls: 6, input_tokens: 196607, output_tokens: 12000 }],
+    ['출력', { calls: 6, input_tokens: 196608, output_tokens: 11999 }],
+  ] as const)('%s 한도가 한 번의 평가에 부족한데 점검을 통과한 응답은 거절한다', async (_, remaining) => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, remaining,
+      warnings: [{ code: 'BUDGET_WARNING', message: '한도 부족' }] })))
     await expect(getLiveReadiness('fixed', profile)).rejects.toThrow()
   })
 
-  it('이전 서버나 비활성 설정의 준비 상태는 전체 최대 예약량을 기준으로 검증한다', async () => {
-    const remaining = { calls: 12, input_tokens: 32768, output_tokens: 2000 }
-    for (const incremental of [undefined, false]) {
-      vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, incremental_tokens: incremental, remaining,
-        warnings: [{ code: 'PARTIAL_INPUT_TOKENS', message: '부족' }, { code: 'PARTIAL_OUTPUT_TOKENS', message: '부족' }] })))
-      await expect(getLiveReadiness('fixed', profile)).rejects.toThrow()
-    }
-  })
-
-  it('세션과 점검의 토큰 확보 방식이 다르면 제출을 위해 사용할 수 없다', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, incremental_tokens: false })))
-    const mismatch = vi.fn()
-    render(<LiveReadinessPanel datasetId="fixed" executionProfile={profile} onExpired={vi.fn()} expectedIncremental onPolicyMismatch={mismatch} />, { wrapper: MemoryRouter })
-
-    expect((await screen.findByRole('alert')).textContent).toContain('토큰 확보 방식이 변경되었습니다')
-    expect(mismatch).toHaveBeenCalledOnce()
-    expect(screen.queryByRole('table')).toBeNull()
+  it('잔여 한도가 최대 예약량과 같으면 실행할 수 있다', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ...checked, remaining: checked.required })))
+    const ready = vi.fn()
+    render(<LiveReadinessPanel datasetId="fixed" executionProfile={profile} onExpired={vi.fn()} onReadyChange={ready} />, { wrapper: MemoryRouter })
+    await waitFor(() => expect(ready).toHaveBeenCalledWith(true))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText('점검 상세 보기')).toBeNull()
   })
 
   it('전체 한도에서 부족한 항목별로 필요한 양과 남은 양을 표시한다', async () => {
@@ -191,11 +179,11 @@ describe('실행 설정·예산 점검', () => {
     mount()
     expect(await screen.findByRole('region', { name: '예산 확인 결과' })).toBeTruthy()
     const overall = within(screen.getByText('전체 한도에서 부족한 항목').parentElement!)
-    expect(overall.getByText('계획 최대 6회')).toBeTruthy()
+    expect(overall.getByText('필요 6회')).toBeTruthy()
     expect(overall.getByText('남음 1회')).toBeTruthy()
-    expect(overall.getByText('계획 최대 196,608토큰')).toBeTruthy()
+    expect(overall.getByText('필요 196,608토큰')).toBeTruthy()
     expect(overall.getByText('남음 1,000토큰')).toBeTruthy()
-    expect(overall.getByText('계획 최대 12,000토큰')).toBeTruthy()
+    expect(overall.getByText('필요 12,000토큰')).toBeTruthy()
     expect(overall.getByText('남음 100토큰')).toBeTruthy()
     expect(screen.queryByText('하루 한도에서 부족한 항목')).toBeNull()
     expect(screen.getByRole('link', { name: '예산 관리로 이동' }).getAttribute('href')).toBe('/ops/budget')

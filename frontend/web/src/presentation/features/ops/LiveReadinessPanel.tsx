@@ -6,31 +6,24 @@ import { workspacePageStyles as styles } from '../../shared/workspace/WorkspaceP
 const budgetIssues = new Set([
   'BUDGET_UNCONFIGURED', 'BUDGET_INCONSISTENT', 'INPUT_BUDGET_UNCONFIGURED', 'INPUT_BUDGET_UNKNOWN', 'INPUT_BUDGET_REQUIRED',
   'INSUFFICIENT_CALLS', 'INSUFFICIENT_INPUT_TOKENS', 'INSUFFICIENT_OUTPUT_TOKENS',
-  'PARTIAL_INPUT_TOKENS', 'PARTIAL_OUTPUT_TOKENS',
 ])
 
 // A new selection or leaving this page aborts old checks; returning requires a fresh check.
-export function LiveReadinessPanel({ datasetId, executionProfile, model, promptId, faithfulnessEnabled, onExpired, expectedIncremental, onReadyChange, onPolicyMismatch }: {
-  datasetId: string; executionProfile: string; model?: string; promptId?: string; faithfulnessEnabled?: boolean; onExpired: () => void; expectedIncremental?: boolean; onReadyChange?: (ready: boolean) => void; onPolicyMismatch?: () => void
+export function LiveReadinessPanel({ datasetId, executionProfile, model, promptId, faithfulnessEnabled, expectedCalls, onExpired, onReadyChange }: {
+  datasetId: string; executionProfile: string; model?: string; promptId?: string; faithfulnessEnabled?: boolean; expectedCalls?: number; onExpired: () => void; onReadyChange?: (ready: boolean) => void
 }) {
   const [result, setResult] = useState<LiveReadiness | null>(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const expire = useEffectEvent(onExpired)
-  const mismatch = useEffectEvent(() => onPolicyMismatch?.())
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     setResult(null)
     setError('')
-    getLiveReadiness(datasetId, executionProfile, signal, model, promptId, faithfulnessEnabled)
+    getLiveReadiness(datasetId, executionProfile, signal, model, promptId, faithfulnessEnabled, expectedCalls)
       .then((value) => {
         if (signal.aborted) return
-        if (expectedIncremental !== undefined && (value.incremental_tokens ?? false) !== expectedIncremental) {
-          setError('토큰 확보 방식이 변경되었습니다. 새로고침 후 다시 확인해 주세요.')
-          mismatch()
-          return
-        }
         setResult(value)
         onReadyChange?.(value.state === 'checked')
       })
@@ -43,7 +36,7 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, promptI
       controller.abort()
       onReadyChange?.(false)
     }
-  }, [datasetId, executionProfile, model, promptId, faithfulnessEnabled, expectedIncremental, retry, onReadyChange])
+  }, [datasetId, executionProfile, model, promptId, faithfulnessEnabled, expectedCalls, retry, onReadyChange])
 
   if (error) return <div className="flex flex-wrap items-center gap-3 text-sm md:col-span-2">
     <p role="alert" className="text-red-700">{error}</p>
@@ -83,7 +76,7 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, promptI
           const remaining = result.remaining?.[key]
           return <div key={key} className="rounded-lg bg-surface-muted p-3">
             <dt className="font-semibold">{label}</dt>
-            <dd className="mt-1">{result.incremental_tokens ? '계획 최대' : '필요'} {result.required[key].toLocaleString('ko-KR')}{unit}</dd>
+            <dd className="mt-1">필요 {result.required[key].toLocaleString('ko-KR')}{unit}</dd>
             <dd>남음 {remaining == null ? '확인할 수 없음' : `${remaining.toLocaleString('ko-KR')}${unit}`}</dd>
           </div>
         })}</dl>
@@ -94,12 +87,12 @@ export function LiveReadinessPanel({ datasetId, executionProfile, model, promptI
     {result.remaining && <details className="text-sm text-ink-muted"><summary className="min-h-10 cursor-pointer py-2 font-semibold focus-visible:outline-2 focus-visible:outline-brand-primary">점검 상세 보기</summary>
       <p className="text-xs">조회 시각: {new Date(result.as_of).toLocaleString('ko-KR')} · 모델: {result.model}</p>
       <table className="mt-2 w-full text-left"><caption className="sr-only">이번 실행의 최대량과 조회 시점 잔여 한도</caption>
-        <thead><tr><th scope="col">항목</th><th scope="col">{result.incremental_tokens ? '계획 최대 가능량' : '이번 최대 예약량'}</th><th scope="col">잔여 한도</th></tr></thead>
+        <thead><tr><th scope="col">항목</th><th scope="col">이번 최대 예약량</th><th scope="col">잔여 한도</th></tr></thead>
         <tbody>{([['calls', '모델 호출 수'], ['input_tokens', '입력 토큰'], ['output_tokens', '출력 토큰']] as const).map(([key, label]) => <tr key={key}>
           <th scope="row">{label}</th><td>{result.required[key].toLocaleString()}</td><td>{result.remaining?.[key]?.toLocaleString() ?? '확인 불가·미설정'}</td>
         </tr>)}</tbody>
       </table>
-      {!result.incremental_tokens && <p className="mt-2 text-xs">실제 사용량이나 청구 금액이 아닌 최대 필요량입니다. 접수할 때 현재 한도를 다시 확인합니다.</p>}
+      <p className="mt-2 text-xs">평가 접수 시 잔여 한도를 다시 확인하고 최대 필요량을 예약합니다.</p>
     </details>}
   </div>
 }

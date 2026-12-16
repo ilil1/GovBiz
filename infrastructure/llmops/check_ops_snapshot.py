@@ -73,7 +73,7 @@ assert baseline.review_id == review.pk and baseline.changes.count() == 1
 assert EvaluationBudget.objects.get(pk=1).allocated_calls == 8
 assert Path('/results/evaluation/report.html').read_text() == '가상 보고서 🧪'
 assert Path('/evaluation-data/fixture.json').read_text() == '{"synthetic":true}'
-assert not settings.LLMOPS_LIVE_ENABLED and not settings.LLMOPS_RAG_LIVE_ENABLED
+assert not settings.LLMOPS_LIVE_ENABLED
 assert not settings.LLMOPS_SCHEDULES_ENABLED
 assert settings.LLMOPS_LIVE_FORCE_DISABLED
 from apps.evaluations.schedule_settings import live_enabled

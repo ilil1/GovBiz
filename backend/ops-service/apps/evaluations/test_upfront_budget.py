@@ -1,4 +1,4 @@
-"""호출별 토큰 예약과 기존 예약의 공존을 격리 DB에서 검증한다."""
+"""평가 접수 시 일괄 예약과 종료 시 정산을 격리 DB에서 검증한다."""
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -21,7 +21,7 @@ from .models import (
     EvaluationBudgetReservation,
     EvaluationRun,
 )
-from .services import BudgetPolicyChanged, RequestConflict, submit_run
+from .services import submit_run
 from .test_budget import TOKEN
 from .test_budget_operations import approved_spec
 from .test_dataset_management import content
@@ -59,14 +59,12 @@ def authorize(run, worker, sequence, count):
     )
 
 
-@override_settings(
-    LLMOPS_LIVE_ENABLED=True, LLMOPS_INCREMENTAL_BUDGET_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN
-)
-class IncrementalBudgetTests(TestCase):
+@override_settings(LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN)
+class UpfrontBudgetTests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user("incremental-operator")
+        self.user = get_user_model().objects.create_user("upfront-operator")
         self.budget = EvaluationBudget.objects.create(
-            call_limit=12, input_token_limit=33000, output_token_limit=3000
+            call_limit=12, input_token_limit=196608, output_token_limit=12000
         )
         self.run = new_run(self.user)
         self.worker = uuid4()
@@ -83,18 +81,17 @@ class IncrementalBudgetTests(TestCase):
 
     def test_reserve_authorize_settle_and_unknown_close_are_idempotent(self):
         reservation = self.run.budget_reservation
-        self.assertTrue(reservation.incremental_tokens)
         self.assertEqual(
-            (reservation.reserved_input_tokens, reservation.reserved_output_tokens), (0, 0)
+            (reservation.reserved_input_tokens, reservation.reserved_output_tokens), (196608, 12000)
         )
-        self.assertEqual(self.totals(), (6, 0, 0))
+        self.assertEqual(self.totals(), (6, 196608, 12000))
         self.assertEqual(budget_summary(self.budget)["state"], "consistent")
 
         authorize(self.run, self.worker, 0, 200)
         call = EvaluationBudgetCall.objects.get(reservation=reservation, sequence=0)
         self.assertEqual((call.max_input_tokens, call.max_output_tokens), (32768, 2000))
         self.assertEqual(call.counted_input_tokens, 200)
-        self.assertEqual(self.totals(), (6, 32768, 2000))
+        self.assertEqual(self.totals(), (6, 196608, 12000))
         usage = {"input_tokens": 150, "output_tokens": 100, "total_tokens": 250}
         for _ in range(2):
             action(
@@ -105,11 +102,11 @@ class IncrementalBudgetTests(TestCase):
                 operation_id=call.operation_id,
                 usage=usage,
             )
-        self.assertEqual(self.totals(), (6, 150, 100))
+        self.assertEqual(self.totals(), (6, 196608, 12000))
         self.assertEqual(budget_summary(self.budget)["state"], "consistent")
 
         authorize(self.run, self.worker, 1, 450)
-        self.assertEqual(self.totals(), (6, 32918, 2100))
+        self.assertEqual(self.totals(), (6, 196608, 12000))
         for _ in range(2):
             action(self.run, self.worker, "close")
         self.assertEqual(self.totals(), (2, 32918, 2100))
@@ -118,19 +115,12 @@ class IncrementalBudgetTests(TestCase):
         self.assertEqual(summary["breakdown"]["unknown_input_tokens"], 32768)
         self.assertEqual(summary["breakdown"]["unknown_output_tokens"], 2000)
 
-    def test_insufficient_budget_and_invalid_count_do_not_create_call(self):
+    def test_invalid_count_or_usage_does_not_consume_an_extra_reservation(self):
         for count in (None, True, -1, 32769):
             with self.subTest(count=count), self.assertRaises(BudgetUnavailable):
                 authorize(self.run, self.worker, 0, count)
-        self.assertEqual(self.totals(), (6, 0, 0))
+        self.assertEqual(self.totals(), (6, 196608, 12000))
         self.assertFalse(EvaluationBudgetCall.objects.exists())
-        self.budget.input_token_limit = 32767
-        self.budget.save(update_fields=["input_token_limit"])
-        with self.assertRaises(BudgetUnavailable):
-            authorize(self.run, self.worker, 0, 1)
-        self.assertFalse(EvaluationBudgetCall.objects.exists())
-        self.budget.input_token_limit = 33000
-        self.budget.save(update_fields=["input_token_limit"])
         authorize(self.run, self.worker, 0, 0)
         call = EvaluationBudgetCall.objects.get()
         self.assertEqual((call.max_input_tokens, call.counted_input_tokens), (32768, 0))
@@ -143,10 +133,10 @@ class IncrementalBudgetTests(TestCase):
                 operation_id=call.operation_id,
                 usage={"input_tokens": 32769, "output_tokens": 0, "total_tokens": 32769},
             )
-        self.assertEqual(self.totals(), (6, 32768, 2000))
+        self.assertEqual(self.totals(), (6, 196608, 12000))
         self.assertIsNone(EvaluationBudgetCall.objects.get().settled_at)
 
-    def test_authorization_uses_released_tokens_for_the_next_call(self):
+    def test_settled_slack_is_not_available_to_another_run_before_close(self):
         authorize(self.run, self.worker, 0, 200)
         call = EvaluationBudgetCall.objects.get()
         action(
@@ -157,22 +147,28 @@ class IncrementalBudgetTests(TestCase):
             operation_id=call.operation_id,
             usage={"input_tokens": 150, "output_tokens": 50, "total_tokens": 200},
         )
-        self.budget.refresh_from_db()
-        self.assertEqual(self.totals(), (6, 150, 50))
-        authorize(self.run, self.worker, 1, 100)
-        self.assertEqual(EvaluationBudgetCall.objects.count(), 2)
-        self.assertEqual(self.totals(), (6, 32918, 2050))
+        self.budget.input_token_limit = 196608 + 150
+        self.budget.output_token_limit = 12000 + 50
+        self.budget.save(update_fields=["input_token_limit", "output_token_limit"])
+        with self.assertRaises(BudgetUnavailable), transaction.atomic():
+            reserve(new_run(self.user))
+        self.assertEqual(self.totals(), (6, 196608, 12000))
+        action(self.run, self.worker, "close")
+        self.assertEqual(self.totals(), (1, 150, 50))
+        reserve(new_run(self.user))
+        self.assertEqual(self.totals(), (7, 196758, 12050))
 
     def test_corrupted_reserved_totals_block_claim_and_authorization(self):
         reservation = self.run.budget_reservation
         for field in ("reserved_input_tokens", "reserved_output_tokens"):
+            original = getattr(reservation, field)
             setattr(reservation, field, 1)
             reservation.save(update_fields=[field])
             with self.subTest(field=field), self.assertRaises(BudgetUnavailable):
                 action(self.run, self.worker, "claim")
             with self.subTest(field=field), self.assertRaises(BudgetUnavailable):
                 authorize(self.run, self.worker, 0, 1)
-            setattr(reservation, field, 0)
+            setattr(reservation, field, original)
             reservation.save(update_fields=[field])
         self.assertFalse(EvaluationBudgetCall.objects.exists())
         authorize(self.run, self.worker, 0, 100)
@@ -182,7 +178,7 @@ class IncrementalBudgetTests(TestCase):
         with self.assertRaises(BudgetUnavailable):
             action(self.run, self.worker, "claim")
 
-    def test_inconsistent_global_ledger_blocks_authorization(self):
+    def test_inconsistent_global_ledger_blocks_new_reservation(self):
         self.budget.refresh_from_db()
         for field, corrupted in (
             ("allocated_calls", 5),
@@ -192,29 +188,29 @@ class IncrementalBudgetTests(TestCase):
             original = getattr(self.budget, field)
             setattr(self.budget, field, corrupted)
             self.budget.save(update_fields=[field])
-            with self.subTest(field=field), self.assertRaises(BudgetUnavailable):
-                authorize(self.run, self.worker, 0, 100)
+            with (
+                self.subTest(field=field),
+                self.assertRaises(BudgetUnavailable),
+                transaction.atomic(),
+            ):
+                reserve(new_run(self.user))
             self.assertFalse(EvaluationBudgetCall.objects.exists())
             setattr(self.budget, field, original)
             self.budget.save(update_fields=[field])
         authorize(self.run, self.worker, 0, 100)
-        self.assertEqual(self.totals(), (6, 32768, 2000))
+        self.assertEqual(self.totals(), (6, 196608, 12000))
 
 
-@override_settings(
-    LLMOPS_LIVE_ENABLED=True, LLMOPS_INCREMENTAL_BUDGET_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN
-)
+@override_settings(LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN)
 class ExistingBudgetReservationTests(TestCase):
-    @override_settings(LLMOPS_INCREMENTAL_BUDGET_ENABLED=False)
-    def test_disabled_flag_creates_a_legacy_full_reservation(self):
-        user = get_user_model().objects.create_user("disabled-incremental")
+    def test_manual_reservation_at_exact_limits(self):
+        user = get_user_model().objects.create_user("manual-full-reservation")
         budget = EvaluationBudget.objects.create(
             call_limit=6, input_token_limit=196608, output_token_limit=12000
         )
         run = new_run(user)
         reserve(run)
         reservation = run.budget_reservation
-        self.assertFalse(reservation.incremental_tokens)
         self.assertEqual(
             (reservation.reserved_input_tokens, reservation.reserved_output_tokens), (196608, 12000)
         )
@@ -223,7 +219,7 @@ class ExistingBudgetReservationTests(TestCase):
             (budget.allocated_input_tokens, budget.allocated_output_tokens), (196608, 12000)
         )
 
-    def test_scheduled_reservation_requires_full_capacity_even_when_enabled(self):
+    def test_scheduled_reservation_requires_full_capacity(self):
         user = get_user_model().objects.create_user("scheduled-full-reservation")
         budget = EvaluationBudget.objects.create(
             call_limit=6, input_token_limit=196607, output_token_limit=12000
@@ -237,7 +233,6 @@ class ExistingBudgetReservationTests(TestCase):
         budget.save(update_fields=["input_token_limit"])
         reserve(run, scheduled_on=scheduled_on)
         reservation = run.budget_reservation
-        self.assertFalse(reservation.incremental_tokens)
         self.assertEqual(
             (reservation.reserved_input_tokens, reservation.reserved_output_tokens), (196608, 12000)
         )
@@ -262,7 +257,6 @@ class ExistingBudgetReservationTests(TestCase):
             reserved_input_tokens=196608,
             reserved_output_tokens=12000,
         )
-        self.assertFalse(reservation.incremental_tokens)
         worker = uuid4()
         action(run, worker, "claim")
         authorize(run, worker, 0, 100)
@@ -290,71 +284,23 @@ class ExistingBudgetReservationTests(TestCase):
 
 @override_settings(
     LLMOPS_LIVE_ENABLED=True,
-    LLMOPS_INCREMENTAL_BUDGET_ENABLED=True,
     LLMOPS_BUDGET_TOKEN=TOKEN,
 )
-class IncrementalEmbeddingBudgetTests(TestCase):
-    def test_historical_embedding_releases_only_unused_input_tokens(self):
-        user = get_user_model().objects.create_user("incremental-embedding")
+class ConcurrentTokenBudgetTests(TransactionTestCase):
+    def test_concurrent_submissions_cannot_exceed_remaining_input_budget(self):
+        user = get_user_model().objects.create_user("concurrent-input")
         budget = EvaluationBudget.objects.create(
-            call_limit=3, input_token_limit=1000, output_token_limit=2000
+            call_limit=12, input_token_limit=393215, output_token_limit=24000
         )
-        from .test_embedding_budget import historical_call, historical_reservation, mixed_spec
-
-        spec = mixed_spec()
-        run = EvaluationRun.objects.create(
-            requested_by=user,
-            dataset_id="rag-test",
-            execution_mode="live",
-            execution_spec=spec,
-            execution_spec_sha256=digest(spec),
-            live_config=spec["live_config"],
-            prefect_flow_run_id=uuid4(),
-        )
-        worker = uuid4()
-        historical_reservation(run, worker, incremental=True)
-        item = spec["model_operations"][0]
-        historical_call(run, 0, 300)
-        budget.refresh_from_db()
-        self.assertEqual((budget.allocated_input_tokens, budget.allocated_output_tokens), (500, 0))
-        action(
-            run,
-            worker,
-            "settle",
-            sequence=0,
-            operation_id=item["id"],
-            usage={"input_tokens": 450, "output_tokens": 0, "total_tokens": 450},
-        )
-        budget.refresh_from_db()
-        self.assertEqual((budget.allocated_input_tokens, budget.allocated_output_tokens), (450, 0))
-        self.assertEqual(budget_summary(budget)["state"], "consistent")
-
-
-@override_settings(
-    LLMOPS_LIVE_ENABLED=True, LLMOPS_INCREMENTAL_BUDGET_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN
-)
-class IncrementalConcurrentBudgetTests(TransactionTestCase):
-    def test_concurrent_calls_cannot_exceed_remaining_input_budget(self):
-        user = get_user_model().objects.create_user("concurrent-incremental")
-        budget = EvaluationBudget.objects.create(
-            call_limit=12, input_token_limit=40000, output_token_limit=4000
-        )
-        runs = []
-        workers = [uuid4(), uuid4()]
-        for worker in workers:
-            with transaction.atomic():
-                run = new_run(user)
-                reserve(run)
-            runs.append(run)
-            action(run, worker, "claim")
         barrier = Barrier(2)
 
-        def attempt(index):
+        def attempt(_):
             close_old_connections()
             try:
                 barrier.wait(timeout=10)
                 try:
-                    authorize(runs[index], workers[index], 0, 200)
+                    with transaction.atomic():
+                        reserve(new_run(user))
                     return "accepted"
                 except BudgetUnavailable:
                     return "blocked"
@@ -366,16 +312,16 @@ class IncrementalConcurrentBudgetTests(TransactionTestCase):
         self.assertCountEqual(results, ["accepted", "blocked"])
         budget.refresh_from_db()
         self.assertEqual(
-            (budget.allocated_input_tokens, budget.allocated_output_tokens), (32768, 2000)
+            (budget.allocated_input_tokens, budget.allocated_output_tokens), (196608, 12000)
         )
-        self.assertEqual(EvaluationBudgetCall.objects.count(), 1)
+        self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
         self.assertEqual(budget_summary(budget)["state"], "consistent")
 
 
 @override_settings(LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN)
-class IncrementalPolicyAgreementTests(TestCase):
+class UpfrontAdmissionTests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user("policy-operator")
+        self.user = get_user_model().objects.create_user("admission-operator")
         EvaluationBudget.objects.create(
             call_limit=12, input_token_limit=196608, output_token_limit=12000
         )
@@ -410,47 +356,42 @@ class IncrementalPolicyAgreementTests(TestCase):
         }
 
     @patch("apps.evaluations.prefect_client.create_run", return_value=uuid4())
-    def test_new_live_request_requires_current_mode_but_retry_keeps_original(self, dispatch):
-        with override_settings(LLMOPS_INCREMENTAL_BUDGET_ENABLED=True):
-            for mode in (None, False):
-                with self.subTest(mode=mode), self.assertRaises(BudgetPolicyChanged):
-                    submit_run(**self.payload, incremental_tokens=mode)
-            self.assertFalse(EvaluationRun.objects.filter(pk=self.payload["request_id"]).exists())
-            dispatch.assert_not_called()
-            run, created = submit_run(**self.payload, incremental_tokens=True)
-            self.assertTrue(created)
-            self.assertTrue(run.budget_reservation.incremental_tokens)
-        with override_settings(LLMOPS_INCREMENTAL_BUDGET_ENABLED=False):
-            retry, created = submit_run(**self.payload, incremental_tokens=True)
-            self.assertFalse(created)
-            self.assertEqual(retry.pk, run.pk)
-            with self.assertRaises(RequestConflict):
-                submit_run(**self.payload, incremental_tokens=False)
-            with self.assertRaises(BudgetPolicyChanged):
-                submit_run(**{**self.payload, "request_id": uuid4()}, incremental_tokens=True)
+    def test_request_retry_reuses_the_full_reservation(self, dispatch):
+        run, created = submit_run(**self.payload)
+        self.assertTrue(created)
+        retry, created = submit_run(**self.payload)
+        self.assertFalse(created)
+        self.assertEqual(retry.pk, run.pk)
+        dispatch.assert_called_once()
+        self.assertEqual(EvaluationBudgetReservation.objects.count(), 1)
+        self.assertEqual(
+            budget_summary(EvaluationBudget.objects.get())["allocated"],
+            {"calls": 6, "input_tokens": 196608, "output_tokens": 12000},
+        )
 
-    @override_settings(LLMOPS_INCREMENTAL_BUDGET_ENABLED=True)
     @patch("apps.evaluations.prefect_client.create_run")
-    def test_session_and_api_expose_policy_change_without_dispatch(self, dispatch):
-        self.assertTrue(self.client.get("/api/v1/ops/session").json()["incremental_tokens"])
+    def test_insufficient_capacity_rejects_before_dispatch(self, dispatch):
+        self.assertNotIn("incremental_tokens", self.client.get("/api/v1/ops/session").json())
         payload = {key: value for key, value in self.payload.items() if key != "user"}
         payload["request_id"] = str(payload["request_id"])
-        response = self.client.post("/api/v1/ops/evaluations", payload, format="json")
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json()["code"], "BUDGET_POLICY_CHANGED")
-        self.assertFalse(EvaluationRun.objects.filter(pk=self.payload["request_id"]).exists())
+        for field, limit in (
+            ("call_limit", 5),
+            ("input_token_limit", 196607),
+            ("output_token_limit", 11999),
+        ):
+            with self.subTest(field=field):
+                limits = dict(call_limit=6, input_token_limit=196608, output_token_limit=12000)
+                limits[field] = limit
+                EvaluationBudget.objects.update(**limits)
+                response = self.client.post("/api/v1/ops/evaluations", payload, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["code"], "LIVE_BUDGET_UNAVAILABLE")
+                self.assertFalse(
+                    EvaluationRun.objects.filter(pk=self.payload["request_id"]).exists()
+                )
+                self.assertFalse(EvaluationBudgetReservation.objects.exists())
+                self.assertEqual(
+                    budget_summary(EvaluationBudget.objects.get())["allocated"],
+                    {"calls": 0, "input_tokens": 0, "output_tokens": 0},
+                )
         dispatch.assert_not_called()
-
-    @patch("apps.evaluations.prefect_client.create_run", return_value=uuid4())
-    def test_legacy_request_without_mode_stays_retryable_after_policy_change(self, dispatch):
-        with override_settings(LLMOPS_INCREMENTAL_BUDGET_ENABLED=False):
-            with self.assertRaises(BudgetPolicyChanged):
-                submit_run(**self.payload, incremental_tokens=True)
-            dispatch.assert_not_called()
-            run, created = submit_run(**self.payload)
-            self.assertTrue(created)
-            self.assertFalse(run.budget_reservation.incremental_tokens)
-        with override_settings(LLMOPS_INCREMENTAL_BUDGET_ENABLED=True):
-            retry, created = submit_run(**self.payload)
-            self.assertFalse(created)
-            self.assertEqual(retry.pk, run.pk)

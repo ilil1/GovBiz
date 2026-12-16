@@ -18,7 +18,6 @@ from .usage_correction import CorrectionUnavailable, correct_usage, read_receipt
 @override_settings(
     LLMOPS_LIVE_ENABLED=True,
     LLMOPS_BUDGET_TOKEN=TOKEN,
-    LLMOPS_INCREMENTAL_BUDGET_ENABLED=False,
     MEDIA_URL="/media/",
     STATIC_URL="/static/",
 )

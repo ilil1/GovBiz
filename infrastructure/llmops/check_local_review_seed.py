@@ -82,7 +82,6 @@ def main():
         "LLMOPS_LOCAL_SEED_ENABLED": "true",
         "LLMOPS_PROMPT_RELEASES_ENABLED": "false",  # 이 격리 테스트에는 Langfuse가 없다.
         "LLMOPS_LIVE_ENABLED": "false",
-        "LLMOPS_RAG_LIVE_ENABLED": "false",
         "LLMOPS_SCHEDULES_ENABLED": "false",
         "OPENAI_API_KEY": "",
         "LLMOPS_BUDGET_TOKEN": "",

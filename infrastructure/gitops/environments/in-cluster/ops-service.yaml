@@ -16,7 +16,6 @@ env:
   LANGFUSE_BASE_URL: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
   LLMOPS_LIVE_ENABLED: "true"
   LLMOPS_LIVE_FORCE_DISABLED: "false"
-  LLMOPS_RAG_LIVE_ENABLED: "false"
   LLMOPS_SCHEDULES_ENABLED: "true"
 secretName: ops-runtime
 # Helm replaces arrays: retain DB/auth keys as well as both internal tokens.

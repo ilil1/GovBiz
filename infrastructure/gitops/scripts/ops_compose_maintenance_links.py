@@ -30,7 +30,7 @@ QUERIES = {
     "reservations": """SELECT JSON_OBJECT('id', run_id, 'budget_id', budget_id,
       'max_calls', max_calls, 'max_input_tokens', max_input_tokens,
       'max_output_tokens', max_output_tokens, 'reserved_input_tokens', reserved_input_tokens,
-      'reserved_output_tokens', reserved_output_tokens, 'incremental_tokens', incremental_tokens,
+      'reserved_output_tokens', reserved_output_tokens,
       'worker_id', worker_id, 'closed_at', closed_at)
       FROM evaluations_evaluationbudgetreservation ORDER BY run_id LIMIT 100001;""",
     "writers": """SELECT JSON_OBJECT('id', run_id, 'flow_id', flow_id,

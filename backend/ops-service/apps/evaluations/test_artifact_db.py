@@ -9,7 +9,6 @@ from django.test import TestCase, override_settings
 from govbiz_evaluation_contracts.execution_webhook import PATH, notification_token
 
 from .artifact_files import RUN_COMPARISON_FORMAT
-from .artifact_views import _judge_source
 from .catalog import LEGACY_DATASET_ID, LIVE_CAPTURE_ID, live_config
 from .execution_contract import run_parameters
 from .execution_spec import digest, make_spec, read_release
@@ -308,26 +307,21 @@ class ArtifactDatabaseTests(TestCase):
         ):
             self.assertEqual(sync_run(run).status, "COMPLETED")
 
-    def test_judge_source_is_loaded_only_for_the_original_unsealed_writer(self):
-        self.claim_and_checkpoint()
-        source = EvaluationRun.objects.create(
-            dataset_id=self.run.dataset_id, requested_by=self.user
-        )
-        EvaluationRun.objects.filter(pk=self.run.id).update(
-            source_run=source, execution_mode="judge"
-        )
-        identity = (self.flow, self.worker, self.run.execution_spec_sha256)
-        with patch(
-            "apps.evaluations.artifact_views.read_artifact", return_value=b"original"
-        ) as read:
-            self.assertEqual(_judge_source(self.run.pk, (self.flow, uuid4(), identity[2])), {})
-            self.assertEqual(
-                _judge_source(self.run.pk, identity),
-                {(source.pk, "capture/capture.json"): b"original"},
-            )
-            EvaluationArtifactWriter.objects.filter(run_id=self.run.pk).update(journal_synced=True)
-            self.assertEqual(_judge_source(self.run.pk, identity), {})
-            read.assert_called_once_with(source.pk, "capture/capture.json")
+    def test_retired_modes_cannot_write_or_fetch_source_artifacts(self):
+        stored = self.claim_and_checkpoint()
+        batch = self.batch(stored)
+        for mode in ("judge", "recovery"):
+            with self.subTest(mode=mode):
+                EvaluationRun.objects.filter(pk=self.run.pk).update(execution_mode=mode)
+                self.assertEqual(self.finish(batch).status_code, 409)
+                self.assertEqual(
+                    self.client.post(
+                        self.url + "/artifact-writer/claim", **self.headers
+                    ).status_code,
+                    409,
+                )
+        self.assertFalse(EvaluationArtifactWriter.objects.get(run_id=self.run.pk).journal_synced)
+        self.assertFalse(EvaluationRun.objects.get(pk=self.run.pk).comparison)
 
     def test_failure_at_last_write_rolls_back_final_results_but_keeps_checkpoints(self):
         stored = self.claim_and_checkpoint()

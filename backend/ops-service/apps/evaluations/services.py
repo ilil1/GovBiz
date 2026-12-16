@@ -3,7 +3,6 @@ import re
 from datetime import timedelta
 from hashlib import sha256
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
@@ -37,6 +36,7 @@ from .execution_contract import (
     STATUS_UNAVAILABLE,
     TERMINAL,
     ExecutionUnavailable,
+    historical_judgement,
 )
 from .execution_spec import EVALUATION_SCOPE, digest, make_spec, profile, read_release
 from .models import (
@@ -55,10 +55,6 @@ WEBHOOK_RECOVERY_SECONDS = 120
 
 
 class RequestConflict(Exception):
-    pass
-
-
-class BudgetPolicyChanged(Exception):
     pass
 
 
@@ -95,7 +91,6 @@ def submit_run(
     baseline_version=None,
     execution_profile=None,
     schedule_occurrence_id=None,
-    incremental_tokens=None,
     scheduled_execution_id=None,
 ):
     if execution_mode not in {"live", "replay"}:
@@ -114,13 +109,6 @@ def submit_run(
             or run.live_config != config
             or run.baseline_version != baseline_version
             or run.execution_spec.get("profile_sha256") != expected_profile
-        ):
-            raise RequestConflict
-        if (
-            run.execution_mode == "live"
-            and incremental_tokens is not None
-            and hasattr(run, "budget_reservation")
-            and run.budget_reservation.incremental_tokens != incremental_tokens
         ):
             raise RequestConflict
 
@@ -222,18 +210,6 @@ def submit_run(
                 raise RequestConflict
             run, created = existing, False
         else:
-            if (
-                execution_mode == "live"
-                and occurrence is None
-                and (
-                    (incremental_tokens is None and settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED)
-                    or (
-                        incremental_tokens is not None
-                        and incremental_tokens != settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED
-                    )
-                )
-            ):
-                raise BudgetPolicyChanged
             validate_execution(
                 dataset_id,
                 candidate_capture_id,
@@ -361,7 +337,7 @@ def cancel_run(run, user):
         if locked.status not in {"REQUESTED", "QUEUED", "RUNNING", "CANCELLING"}:
             raise RequestConflict
         # run → budget 순서. worker는 run 행을 잠그지 않으며, 이 커밋 뒤 승인을 거절한다.
-        if locked.execution_mode in {"live", "judge"}:
+        if locked.execution_mode == "live":
             EvaluationBudget.objects.select_for_update().filter(pk=1).first()
         locked.cancel_requested_at = timezone.now()
         locked.cancel_requested_by = user
@@ -389,7 +365,7 @@ def dispatch_run(run):
         )
         run.refresh_from_db()
         return run
-    if run.execution_mode in {"live", "judge"} and not hasattr(run, "budget_reservation"):
+    if run.execution_mode == "live" and not hasattr(run, "budget_reservation"):
         raise BudgetUnavailable
     if run.execution_id is None:
         # DB transaction 밖에서 전송한다. 응답 유실 후에도 같은 요청 키로 복구한다.
@@ -526,6 +502,81 @@ def read_comparison_report(run, manifest, manifest_raw):
     return comparison, report
 
 
+def _verify_archived_result(run, manifest, comparison, capture):
+    """이전 방식으로 완료된 결과를 검토하거나 기준으로 지정할 때 원본을 대조한다."""
+    config = run.recovery_config
+
+    def file_hash(name):
+        return sha256(read_artifact(run.id, name)).hexdigest()
+
+    if (
+        str(run.source_run_id) != config["source_run_id"]
+        or manifest["fixture_sha256"] != config["fixture_sha256"]
+        or manifest["reference_capture_sha256"] != config["reference_capture_sha256"]
+        or file_hash("reference-capture.json") != config["reference_capture_sha256"]
+    ):
+        raise ResultsUnavailable
+    judgement = run.execution_mode == "judge"
+    provenance = historical_judgement(config) if judgement else config.get("judge_resume")
+    if provenance is not None and (
+        manifest.get("judge_resume") != provenance or comparison.get("judge_resume") != provenance
+    ):
+        raise ResultsUnavailable
+    if judgement:
+        source = run.source_run
+        if (
+            source is None
+            or config.get("kind") != "saved-answer-judgement"
+            or str(source.id) != config["source_run_id"]
+            or source.execution_spec_sha256 != config["source_spec_sha256"]
+            or digest(source.execution_spec) != config["source_spec_sha256"]
+        ):
+            raise ResultsUnavailable
+        original_raw = read_artifact(source.id, "capture/capture.json")
+        if not original_raw or sha256(original_raw).hexdigest() != config["capture_sha256"]:
+            raise ResultsUnavailable
+        original = json.loads(original_raw)
+        if (
+            not isinstance(original, dict)
+            or not isinstance(capture, dict)
+            or any(capture.get(key) != value for key, value in original.items() if key != "cases")
+            or not isinstance(original.get("cases"), list)
+            or not isinstance(capture.get("cases"), list)
+            or len(original["cases"]) != len(capture["cases"])
+            or any(
+                not isinstance(before, dict)
+                or not isinstance(after, dict)
+                or any(after.get(key) != value for key, value in before.items())
+                for before, after in zip(original["cases"], capture["cases"], strict=True)
+            )
+        ):
+            raise ResultsUnavailable
+        return
+    if config.get("reassessment_kind") == "stored-response-reassessment":
+        fields = (
+            "source_run_id",
+            "source_evaluator_version",
+            "source_approved_evaluator_version",
+            "evaluator_version",
+            "capture_sha256",
+            "source_manifest_sha256",
+        )
+        if (
+            manifest.get("reassessment") != {key: config[key] for key in fields}
+            or manifest.get("evaluator_version") != config["evaluator_version"]
+        ):
+            raise ResultsUnavailable
+    if (
+        manifest["capture_sha256"] != config["capture_sha256"]
+        or comparison.get("schema_version") != 2
+        or comparison["candidate_execution"]["capture_sha256"] != config["capture_sha256"]
+        or comparison["reference_execution"]["capture_sha256"] != config["reference_capture_sha256"]
+        or file_hash("capture/capture.json") != config["capture_sha256"]
+        or file_hash("recovery-fixture.json") != config["fixture_sha256"]
+    ):
+        raise ResultsUnavailable
+
+
 def read_result(run, *, read=None):
     """일괄 저장할 원본과 이전에 저장한 결과에 동일한 평가 조건을 적용한다."""
     read = read or read_artifact
@@ -575,6 +626,7 @@ def read_result(run, *, read=None):
             or comparison["current"]["completed"] is not True
         ):
             raise ResultsUnavailable
+        capture = None
         if run.execution_mode in {"live", "judge"}:
             capture, capture_hash = read_live_capture(run, verified_request=request, read=read)
             if (
@@ -612,96 +664,8 @@ def read_result(run, *, read=None):
                 or manifest["fixture_sha256"] != run.live_config["fixture_sha256"]
             ):
                 raise ResultsUnavailable
-        if run.execution_mode == "judge":
-            config = run.recovery_config
-            source = run.source_run
-            original_raw = read(source.id, "capture/capture.json") if source else None
-            if (
-                source is None
-                or config.get("kind") != "saved-answer-judgement"
-                or config.get("source_run_id") != str(source.id)
-                or source.execution_spec_sha256 != config.get("source_spec_sha256")
-                or digest(source.execution_spec) != config.get("source_spec_sha256")
-                or not original_raw
-                or sha256(original_raw).hexdigest() != config.get("capture_sha256")
-                or manifest.get("fixture_sha256") != config.get("fixture_sha256")
-                or manifest.get("reference_capture_sha256")
-                != config.get("reference_capture_sha256")
-                or sha256(read(run.id, "reference-capture.json")).hexdigest()
-                != config.get("reference_capture_sha256")
-            ):
-                raise ResultsUnavailable
-            provenance = {
-                "source_run_id": config["source_run_id"],
-                "source_spec_sha256": config["source_spec_sha256"],
-                "source_capture_sha256": config["capture_sha256"],
-                "approval_sha256": config["approval_sha256"],
-            }
-            if (
-                manifest.get("judge_resume") != provenance
-                or comparison.get("judge_resume") != provenance
-            ):
-                raise ResultsUnavailable
-            original = json.loads(original_raw)
-            if (
-                not isinstance(original, dict)
-                or not isinstance(capture, dict)
-                or any(
-                    capture.get(key) != value for key, value in original.items() if key != "cases"
-                )
-                or not isinstance(original.get("cases"), list)
-                or not isinstance(capture.get("cases"), list)
-                or len(original["cases"]) != len(capture["cases"])
-            ):
-                raise ResultsUnavailable
-            for before, after in zip(original["cases"], capture["cases"], strict=True):
-                if (
-                    not isinstance(before, dict)
-                    or not isinstance(after, dict)
-                    or any(after.get(key) != value for key, value in before.items())
-                ):
-                    raise ResultsUnavailable
-        if run.execution_mode == "recovery":
-            config = run.recovery_config
-            if config.get("judge_resume") is not None and (
-                manifest.get("judge_resume") != config["judge_resume"]
-                or comparison.get("judge_resume") != config["judge_resume"]
-            ):
-                raise ResultsUnavailable
-            if config.get("reassessment_kind") == "stored-response-reassessment":
-                provenance = {
-                    key: config[key]
-                    for key in (
-                        "source_run_id",
-                        "source_evaluator_version",
-                        "source_approved_evaluator_version",
-                        "evaluator_version",
-                        "capture_sha256",
-                        "source_manifest_sha256",
-                    )
-                }
-                if (
-                    manifest.get("reassessment") != provenance
-                    or manifest.get("evaluator_version") != config["evaluator_version"]
-                ):
-                    raise ResultsUnavailable
-            if (
-                str(run.source_run_id) != config["source_run_id"]
-                or manifest["capture_sha256"] != config["capture_sha256"]
-                or manifest["reference_capture_sha256"] != config["reference_capture_sha256"]
-                or manifest["fixture_sha256"] != config["fixture_sha256"]
-                or comparison.get("schema_version") != 2
-                or comparison["candidate_execution"]["capture_sha256"] != config["capture_sha256"]
-                or comparison["reference_execution"]["capture_sha256"]
-                != config["reference_capture_sha256"]
-                or sha256(read(run.id, "capture/capture.json")).hexdigest()
-                != config["capture_sha256"]
-                or sha256(read(run.id, "reference-capture.json")).hexdigest()
-                != config["reference_capture_sha256"]
-                or sha256(read(run.id, "recovery-fixture.json")).hexdigest()
-                != config["fixture_sha256"]
-            ):
-                raise ResultsUnavailable
+        if run.execution_mode in {"judge", "recovery"}:
+            _verify_archived_result(run, manifest, comparison, capture)
         verified_comparison = {}
         if comparison.get("schema_version") == 2:
             if (
@@ -869,7 +833,7 @@ def sync_run(run):
             "error_code": CANCEL_UNCONFIRMED if run.cancel_requested_at else STATUS_UNAVAILABLE,
             **run.execution_link(run.execution_id),
         }
-    if run.execution_mode in {"live", "judge"} and values.get("status") != "RESULT_ERROR":
+    if run.execution_mode == "live" and values.get("status") != "RESULT_ERROR":
         try:
             if values.get("status") != "COMPLETED":
                 capture, _ = read_live_capture(run)

@@ -28,7 +28,10 @@ def verify_response(row, request, expected, digest):
     if expected.get("result_store") == "database":
         from govbiz_evaluation_contracts.artifact_files import comparison_bytes
 
-        if hashlib.sha256(comparison_bytes(row["comparison"])).hexdigest() != expected["comparison_sha256"]:
+        if (
+            hashlib.sha256(comparison_bytes(row["comparison"])).hexdigest()
+            != expected["comparison_sha256"]
+        ):
             raise ValueError("Restored comparison differs from the execution manifest")
     if (
         row["id"] != request
@@ -62,11 +65,14 @@ def inspect_database(expected, release_sha256):
         DB_PASSWORD=password,
         LLMOPS_LIVE_ENABLED="false",
         LLMOPS_LIVE_FORCE_DISABLED="true",
-        LLMOPS_RAG_LIVE_ENABLED="false",
     )
     import django
 
     django.setup()
+    from django.db import DatabaseError, connection, transaction
+    from django.test import Client
+    from rest_framework.renderers import JSONRenderer
+
     from apps.evaluations.execution_spec import RELEASE_PATH, digest
     from apps.evaluations.models import (
         EvaluationAdmission,
@@ -76,9 +82,6 @@ def inspect_database(expected, release_sha256):
         EvaluationRun,
     )
     from apps.evaluations.views import run_data
-    from django.db import DatabaseError, connection, transaction
-    from django.test import Client
-    from rest_framework.renderers import JSONRenderer
 
     if hashlib.sha256(RELEASE_PATH.read_bytes()).hexdigest() != release_sha256:
         raise ValueError("Restored Ops execution release differs")
@@ -88,9 +91,7 @@ def inspect_database(expected, release_sha256):
             "GRANT USAGE ON *.* TO `ops_restore_reader`@`%`",
             "GRANT SELECT, LOCK TABLES ON `govbiz_ops`.* TO `ops_restore_reader`@`%`",
         }:
-            raise ValueError(
-                "Restore reader must have only SELECT and LOCK TABLES grants"
-            )
+            raise ValueError("Restore reader must have only SELECT and LOCK TABLES grants")
         for statement in (
             "UPDATE evaluations_evaluationadmission SET version=version WHERE id=1",
             "UPDATE evaluations_evaluationbudget SET allocated_calls=allocated_calls WHERE id=1",
@@ -99,17 +100,13 @@ def inspect_database(expected, release_sha256):
                 cursor.execute(statement)
             except DatabaseError as error:
                 if not error.args or error.args[0] != 1142:
-                    raise ValueError(
-                        "Unexpected restore reader write failure"
-                    ) from None
+                    raise ValueError("Unexpected restore reader write failure") from None
             else:
                 raise ValueError("Restore reader accepted a database write")
     # Budget GETs hold this lock for a consistent ledger snapshot. LOCK TABLES
     # permits FOR UPDATE in MySQL without granting any data-changing privilege.
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT id FROM evaluations_evaluationbudget WHERE id=1 FOR UPDATE"
-        )
+        cursor.execute("SELECT id FROM evaluations_evaluationbudget WHERE id=1 FOR UPDATE")
         if cursor.fetchone() != (1,):
             raise ValueError("Restored budget lock target is missing")
     # Exercise the real URL, view and migration/column checks, without a web server
@@ -121,22 +118,28 @@ def inspect_database(expected, release_sha256):
     }:
         raise ValueError("Restored Ops schema is not ready")
     for request, expected_row in expected.items():
-        run = EvaluationRun.objects.select_related(
-            "requested_by", "cancel_requested_by"
-        ).get(pk=request)
+        run = EvaluationRun.objects.select_related("requested_by", "cancel_requested_by").get(
+            pk=request
+        )
         row = json.loads(JSONRenderer().render(run_data(run, run.requested_by_id)))
         verify_response(row, request, expected_row, digest)
         if expected_row.get("result_store") == "database":
             from apps.evaluations.models import EvaluationArtifact, EvaluationArtifactWriter
 
             writer = EvaluationArtifactWriter.objects.get(run_id=request)
-            manifest = EvaluationArtifact.objects.get(run_id=request, name="evaluation/manifest.json")
+            manifest = EvaluationArtifact.objects.get(
+                run_id=request, name="evaluation/manifest.json"
+            )
             if not (
-                writer.result_verified and writer.journal_synced
+                writer.result_verified
+                and writer.journal_synced
                 and writer.flow_id == run.execution_id
                 and writer.spec_hash == run.execution_spec_sha256
-                and hashlib.sha256(manifest.content).hexdigest() == manifest.sha256 == expected_row["manifest_sha256"]
-                and json.loads(manifest.content)["comparison_sha256"] == expected_row["comparison_sha256"]
+                and hashlib.sha256(manifest.content).hexdigest()
+                == manifest.sha256
+                == expected_row["manifest_sha256"]
+                and json.loads(manifest.content)["comparison_sha256"]
+                == expected_row["comparison_sha256"]
             ):
                 raise ValueError("Restored result is incomplete or belongs to another execution")
 
@@ -144,9 +147,7 @@ def inspect_database(expected, release_sha256):
         requested_by__username="backup-rehearsal-fixture"
     )
     review = EvaluationReview.objects.select_related("reviewed_by").get(run=fixture)
-    reservation = EvaluationBudgetReservation.objects.select_related("budget").get(
-        run=fixture
-    )
+    reservation = EvaluationBudgetReservation.objects.select_related("budget").get(run=fixture)
     if (
         fixture.requested_by.username != "backup-rehearsal-fixture"
         or fixture.status != "CANCELLED"

@@ -112,7 +112,7 @@ class RuntimeTests(unittest.TestCase):
                 env = {row["name"]: row.get("value") for row in container["env"]}
                 self.assertEqual(env["OPENAI_API_KEY"], "")
                 self.assertEqual(env["LLMOPS_LIVE_ENABLED"], "false")
-                self.assertEqual(env["LLMOPS_RAG_LIVE_ENABLED"], "false")
+                self.assertNotIn("LLMOPS_RAG_LIVE_ENABLED", env)
             if name == "prefect":
                 self.assertEqual(pod["initContainers"][0]["image"], PREFECT_IMAGE)
                 self.assertEqual(pod["initContainers"][0]["imagePullPolicy"], "Never")

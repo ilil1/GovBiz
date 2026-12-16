@@ -11,9 +11,8 @@ from rest_framework.response import Response
 from .budget import BudgetUnavailable, worker_action
 
 CASE_ID = r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}"
-# 기존에 승인한 임베딩 호출은 사용량 정산을 마칠 수 있다.
 OPERATION_IDS = [
-    rf"(?:answer|document_embedding|query_embedding):{CASE_ID}",
+    rf"answer:{CASE_ID}",
     *(rf"{kind}:{CASE_ID}:(?:{'|'.join(stages)})" for kind, stages in JUDGE_STAGES),
 ]
 

@@ -162,7 +162,6 @@ spec:
             - {name: DO_NOT_TRACK, value: "1"}
             - {name: LLMOPS_RESULTS_DIR, value: /results}
             - {name: LLMOPS_LIVE_ENABLED, value: {{ .Values.liveEvaluation | quote }}}
-            - {name: LLMOPS_RAG_LIVE_ENABLED, value: "false"}
             - {name: LLMOPS_SCHEDULES_ENABLED, value: {{ .Values.liveEvaluation | quote }}}
             {{- if .Values.liveEvaluation }}
             - name: OPENAI_API_KEY

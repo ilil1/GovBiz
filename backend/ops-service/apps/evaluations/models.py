@@ -103,18 +103,6 @@ class EvaluationRun(models.Model):
         ordering = ["-created_at"]
 
 
-class EvaluationJudgeResume(models.Model):
-    """각 원본 답변의 유료 판정 접수는 한 번만 허용한다."""
-
-    source = models.OneToOneField(
-        EvaluationRun, primary_key=True, on_delete=models.PROTECT, related_name="judge_resume"
-    )
-    run = models.OneToOneField(
-        EvaluationRun, on_delete=models.PROTECT, related_name="judge_resume_identity"
-    )
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
 class EvaluationArtifact(models.Model):
     """Immutable source bytes, including records without a matching run row."""
 
@@ -477,8 +465,6 @@ class EvaluationBudgetReservation(models.Model):
     max_input_tokens = models.PositiveIntegerField(null=True)
     reserved_input_tokens = models.PositiveBigIntegerField(null=True)
     reserved_output_tokens = models.PositiveBigIntegerField(null=True)
-    # 신규 명세는 호출 직전에 해당 작업의 입력·출력 상한을 단계적으로 예약한다.
-    incremental_tokens = models.BooleanField(default=False)
     worker_id = models.UUIDField(null=True)
     closed_at = models.DateTimeField(null=True)
     # 정기 회차의 서울 날짜를 확인한 시각과 예약 시각을 일치시킨다.

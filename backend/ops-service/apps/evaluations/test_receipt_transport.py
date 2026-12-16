@@ -16,7 +16,6 @@ from . import test_usage_correction as receipts
 from .artifact_files import MAX_RECEIPT_BYTES
 from .artifact_server import application
 from .test_artifact_store import TOKEN, ArtifactServerMixin
-from .test_embedding_receipts import legacy_embedding_receipt
 from .usage_correction import CorrectionUnavailable, read_receipt
 
 
@@ -44,33 +43,10 @@ class RemoteUsageReceiptTests(ArtifactServerMixin, receipts.UsageReceiptTests):
             with error:
                 return error.code, error.read(), error.headers
 
-    def test_answer_and_embedding_bytes_are_identical_without_a_local_mount(self):
+    def test_answer_bytes_are_identical_without_a_local_mount(self):
         self.assertFalse(settings.LLMOPS_RESULTS_DIR.exists())
         self.assertEqual(read_receipt(self.run_id, 0)[0].encode(), self.raw)
-        for sequence, kind in ((1, "document_embedding"), (511, "query_embedding")):
-            operation = {
-                "id": f"{kind}:sample",
-                "kind": kind,
-                "model": "text-embedding-3-small",
-                "dimensions": 1536,
-                "input_sha256": "c" * 64,
-                "max_input_tokens": 500,
-                "max_output_tokens": 0,
-            }
-            raw = legacy_embedding_receipt(
-                self.run_id,
-                self.runner.identity,
-                sequence,
-                operation,
-                f"req_embedding_{sequence}",
-                100,
-            )
-            (self.folder / f"usage-{sequence}.json").write_bytes(raw)
-            text, digest, payload, _ = read_receipt(self.run_id, sequence)
-            self.assertEqual(text.encode(), raw)
-            self.assertEqual(digest, sha256(raw).hexdigest())
-            self.assertEqual(payload["operation_kind"], kind)
-            self.assertNotIn("response_id", payload)
+        self.assertEqual(read_receipt(self.run_id, 0)[1], sha256(self.raw).hexdigest())
         # A valid receipt at the wrong location must fail its signed run/sequence contract.
         (self.folder / "usage-2.json").write_bytes(self.raw)
         with self.assertRaises(CorrectionUnavailable):
@@ -185,7 +161,7 @@ class RemoteUsageReceiptTests(ArtifactServerMixin, receipts.UsageReceiptTests):
         self.folder.symlink_to(self.root / "original-capture", target_is_directory=True)
         self.assertEqual(self.request(f"/v1/usage-receipts/{self.run_id}/0")[0], 404)
 
-    def test_wrong_embedding_signature_domain_is_rejected(self):
+    def test_retired_receipt_version_is_rejected(self):
         # The v1 inherited case also checks modified JSON and duplicate signature keys.
         payload = json.loads(self.raw)["payload"]
         payload["version"] = 2

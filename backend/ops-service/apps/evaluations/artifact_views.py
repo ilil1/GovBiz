@@ -25,6 +25,7 @@ from .artifact_store import (
     read_artifact,
     read_db_artifact,
 )
+from .execution_spec import EVALUATION_SCOPE
 from .execution_spec import digest as json_digest
 from .models import EvaluationArtifact, EvaluationArtifactWriter, EvaluationRun
 from .services import read_result
@@ -39,7 +40,6 @@ _SOURCE_FILES = {
     "evaluation/manifest.json",
     "capture/capture.json",
     "reference-capture.json",
-    "recovery-fixture.json",
 }
 
 
@@ -83,14 +83,17 @@ def _verified_body(request, limit):
 
 def _locked_writer(run_id, identity, *, create=False):
     run = EvaluationRun.objects.select_for_update().filter(pk=run_id).first()
-    if run is None:
+    if (
+        run is None
+        or run.execution_mode not in {"live", "replay"}
+        or not isinstance(run.execution_spec, dict)
+        or run.execution_spec.get("evaluation_scope", EVALUATION_SCOPE) != EVALUATION_SCOPE
+    ):
         raise InvalidWriter
     flow, worker, spec = identity
     if run.execution_id != flow or run.execution_spec_sha256 != spec:
         raise InvalidWriter
-    if (spec and not _HASH.fullmatch(spec)) or (
-        run.execution_mode in {"live", "judge"} and not _HASH.fullmatch(spec)
-    ):
+    if (spec or run.execution_mode == "live") and not _HASH.fullmatch(spec):
         raise InvalidWriter
     owner = EvaluationArtifactWriter.objects.select_for_update().filter(run_id=run_id).first()
     if owner is None:
@@ -264,23 +267,6 @@ def _result_batch(request):
     return stored, pending, comparison
 
 
-def _judge_source(run_id, identity):
-    """재판정 원본은 외부 저장소에 있을 수 있어 쓰기 잠금을 잡기 전에 읽는다."""
-    flow, worker, spec = identity
-    writer = EvaluationArtifactWriter.objects.filter(
-        run_id=run_id, flow_id=flow, worker_id=worker, spec_hash=spec, journal_synced=False
-    )
-    source_id = (
-        EvaluationRun.objects.filter(pk__in=writer.values("run_id"), execution_mode="judge")
-        .values_list("source_run_id", flat=True)
-        .first()
-    )
-    if not source_id:
-        return {}
-    name = "capture/capture.json"
-    return {(source_id, name): read_artifact(source_id, name)}
-
-
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -291,7 +277,7 @@ def finish_results(request, run_id):
         stored, pending, comparison = _result_batch(request)
         inputs = {}
         if comparison and comparison.get("judge_resume"):
-            inputs = _judge_source(run_id, identity)
+            raise InvalidWriter
         with transaction.atomic():
             run = _locked_writer(run_id, identity)
             owner = EvaluationArtifactWriter.objects.get(run_id=run_id)
@@ -310,7 +296,7 @@ def finish_results(request, run_id):
                     or hashlib.sha256(raw).hexdigest() != row.sha256
                 ):
                     raise InvalidWriter
-                inputs[run.pk, name] = raw
+                inputs[name] = raw
 
             if owner.journal_synced or run.comparison:
                 if json_digest(run.comparison) != json_digest(comparison or {}):
@@ -321,8 +307,8 @@ def finish_results(request, run_id):
                 run.comparison = comparison
                 # 중간 기록과 새 원본을 함께 검증한다. 재전송은 기존 저장 내용과만 대조한다.
                 for name, (data, _) in pending.items():
-                    inputs[run.pk, name] = data
-                read_result(run, read=lambda target, name: inputs[target, name])
+                    inputs[name] = data
+                read_result(run, read=lambda _target, name: inputs[name])
                 run.save(update_fields=["comparison"])
 
             for name, (data, digest) in pending.items():
@@ -353,28 +339,14 @@ def get_artifact(request, run_id, target_run_id, name):
         _name_limit(name)
         with transaction.atomic():
             run = _locked_writer(run_id, identity)
-            allowed = {
-                str(run.pk),
-                str(run.source_run_id),
-                str((run.reference_config or {}).get("run_id")),
-            }
-            if str(target_run_id) not in allowed:
-                raise InvalidWriter
-            if target_run_id != run_id:
-                receipt = _RECEIPT.fullmatch(name)
-                allowed_receipt = (
-                    run.execution_mode == "judge"
-                    and target_run_id == run.source_run_id
-                    and receipt is not None
-                    and int(receipt.group(1))
-                    < len((run.execution_spec.get("dataset") or {}).get("case_ids", []))
-                )
-                if (
-                    name not in _SOURCE_FILES and not allowed_receipt
-                ) or not EvaluationRun.objects.filter(
+            if target_run_id != run_id and (
+                str(target_run_id) != (run.reference_config or {}).get("run_id")
+                or name not in _SOURCE_FILES
+                or not EvaluationRun.objects.filter(
                     pk=target_run_id, dataset_id=run.dataset_id
-                ).exists():
-                    raise InvalidWriter
+                ).exists()
+            ):
+                raise InvalidWriter
         raw = read_db_artifact(target_run_id, name, max_bytes=_name_limit(name))
         if raw is None and target_run_id != run_id and name in RESULT_FILES:
             raw = read_artifact(target_run_id, name)

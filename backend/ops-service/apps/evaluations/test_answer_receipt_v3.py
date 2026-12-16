@@ -20,9 +20,7 @@ from .test_usage_correction import _runner
 from .usage_correction import CorrectionUnavailable, correct_usage
 
 
-@override_settings(
-    LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN, LLMOPS_INCREMENTAL_BUDGET_ENABLED=False
-)
+@override_settings(LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN)
 class AnswerReceiptV3CorrectionTests(TransactionTestCase):
     def setUp(self):
         folder = TemporaryDirectory()

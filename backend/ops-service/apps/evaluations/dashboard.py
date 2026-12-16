@@ -10,6 +10,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .catalog import allowed_models, dataset_label
+from .execution_contract import historical_judgement
 from .execution_spec import digest
 from .models import EvaluationDatasetRevision, EvaluationRun
 
@@ -90,12 +91,10 @@ def recovery_origin(run, sources):
             return None, False
         if current.execution_mode == "judge":
             config = current.recovery_config
-            provenance = {
-                "source_run_id": config.get("source_run_id"),
-                "source_spec_sha256": config.get("source_spec_sha256"),
-                "source_capture_sha256": config.get("capture_sha256"),
-                "approval_sha256": config.get("approval_sha256"),
-            }
+            try:
+                provenance = historical_judgement(config)
+            except KeyError:
+                return None, False
             if (
                 config.get("kind") != "saved-answer-judgement"
                 or config.get("source_run_id") != str(current.source_run_id)

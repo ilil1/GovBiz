@@ -18,8 +18,6 @@ class FaithfulnessBudgetRequestTests(SimpleTestCase):
         identity = {"worker_id": uuid4(), "flow_id": uuid4(), "spec_hash": "a" * 64}
         allowed = [
             "answer:Q01",
-            "document_embedding:doc1",
-            "query_embedding:Q01",
             "faithfulness:Q01:truths",
             "faithfulness:Q01:claims",
             "faithfulness:Q01:verdicts",
@@ -31,6 +29,8 @@ class FaithfulnessBudgetRequestTests(SimpleTestCase):
             f"answer_relevancy:{'A' * 100}:statements",
         ]
         rejected = [
+            "document_embedding:doc1",
+            "query_embedding:Q01",
             "faithfulness:Q01",
             "faithfulness:Q01:reason",
             "faithfulness::truths",

@@ -1,7 +1,7 @@
 import { createRequestId } from './requestId'
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useLocation } from 'react-router'
-import { createEvaluationSchedule, getEvaluationSchedules, getLiveReadiness, OpsApiError, pauseEvaluationSchedule, supportsMandatoryEvaluation } from '../../../data/ops/opsApi'
+import { createEvaluationSchedule, getEvaluationSchedules, getLiveReadiness, OpsApiError, pauseEvaluationSchedule, liveOptions } from '../../../data/ops/opsApi'
 import type { EvaluationSchedule, LiveReadiness, EvaluationCatalog, ScheduleInput, SchedulesPage } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { MonitoringHelp } from './MonitoringHelp'
@@ -70,9 +70,6 @@ function ScheduleRow({ row, label, owner, onSaved, onError }: { row: EvaluationS
   </article>
 }
 
-const liveOptions = (dataset: EvaluationCatalog['datasets'][number] | undefined) => (dataset?.live_options
-  ?? (dataset?.live_config && dataset.execution_profiles.live ? [{ live_config: dataset.live_config, execution_profile: dataset.execution_profiles.live }] : []))
-  .filter((option) => supportsMandatoryEvaluation(option.live_config, dataset?.case_ids.length ?? 0))
 
 export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKey }: { owner: string; datasets: EvaluationCatalog['datasets']; onExpired: () => void; refreshKey: number }) {
   const helpId = useId()
@@ -169,7 +166,7 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
   useEffect(() => {
     const controller = new AbortController()
     setCheck(null); setConsent(false)
-    if (profile && model) getLiveReadiness(datasetId, profile, controller.signal, model).then((value) => {
+    if (profile && model) getLiveReadiness(datasetId, profile, controller.signal, model, undefined, false, liveConfig?.max_model_calls).then((value) => {
       if (!controller.signal.aborted) setCheck({ key: readinessKey, value, error: '' })
     }).catch((reason) => {
       if (controller.signal.aborted) return
@@ -177,17 +174,13 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
       if (reason instanceof OpsApiError && [401, 403].includes(reason.status)) expired.current()
     })
     return () => controller.abort()
-  }, [datasetId, profile, model, readinessKey])
+  }, [datasetId, profile, model, readinessKey, liveConfig?.max_model_calls])
   const days = (Date.parse(endsOn) - Date.parse(startsOn)) / 86400000 + 1
   const latestStart = new Date(Date.parse(today) + 30 * 86400000).toISOString().slice(0, 10)
   const latestEnd = Number.isFinite(Date.parse(startsOn)) ? new Date(Date.parse(startsOn) + 30 * 86400000).toISOString().slice(0, 10) : latestStart
   const validDates = Number.isInteger(days) && days >= 1 && days <= 31 && startsOn >= today && startsOn <= latestStart
-  const coversMaximum = (remaining: { calls: number; input_tokens: number | null; output_tokens: number } | null | undefined) =>
-    !!(readiness && remaining && remaining.input_tokens != null && remaining.calls >= readiness.required.calls
-      && remaining.input_tokens >= readiness.required.input_tokens && remaining.output_tokens >= readiness.required.output_tokens)
-  const scheduleBudgetReady = coversMaximum(readiness?.remaining)
   const ready = !!(currentData?.enabled && reference && readiness?.state === 'checked'
-    && scheduleBudgetReady && readiness.dataset_id === datasetId && readiness.execution_profile === profile && readiness.model === model)
+    && readiness.dataset_id === datasetId && readiness.execution_profile === profile && readiness.model === model)
   const pendingMatches = !!(pending && pending.dataset_id === datasetId && pending.execution_profile === profile
     && pending.reference_capture_id === reference?.id && pending.baseline_version === baselineVersion
     && JSON.stringify(pending.live_config) === JSON.stringify(liveConfig))
@@ -267,7 +260,6 @@ export function EvaluationSchedulesPanel({ owner, datasets, onExpired, refreshKe
             <div className="grid gap-1"><label>정기 계획 승인 사유<input aria-describedby={`${helpId}-reason`} className={`${field} h-14 py-3`} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label><p id={`${helpId}-reason`} className={help}>선택 사항입니다. 무엇을 확인하려는지와 승인 범위를 500자 이내로 남길 수 있습니다. 예: 답변 지침 변경 후 H01~H06을 3일간 비교하고 결과를 매일 검토.</p></div>
             {readiness && <div className="rounded-xl bg-surface-muted p-4 text-sm leading-6"><p className="font-semibold">예상 가능한 최대 사용량</p><p>회당 최대 {number(readiness.required.calls)}회 / 입력 {number(readiness.required.input_tokens)} / 출력 {number(readiness.required.output_tokens)} 토큰</p>{Number.isInteger(days) && days > 0 && days <= 31 && <p>{days}일 전체 최대 {number(readiness.required.calls * days)}회 / 입력 {number(readiness.required.input_tokens * days)} / 출력 {number(readiness.required.output_tokens * days)} 토큰</p>}<p className={help}>실제 사용량·금액 견적이나 기간 전체 예약을 뜻하지 않습니다.</p></div>}
             {!ready && <p role="status">정기 접수 활성화·비교 기준·전체 입력 한도와 예산 점검이 모두 준비되어야 유료 실행 동의와 등록을 진행할 수 있습니다.</p>}
-            {readiness?.state === 'checked' && !scheduleBudgetReady && <p role="status">정기 평가는 회당 최대량을 전부 예약하므로 전체 잔여 한도가 최대량 이상이어야 합니다.</p>}
             <label className="flex items-start gap-2 text-sm"><input className="mt-1 shrink-0" type="checkbox" disabled={!ready} checked={consent} onChange={(e) => setConsent(e.target.checked)} /><span>선택한 평가 자료를 OpenAI에 전송하고 위 기간·모델·호출 및 토큰 상한 내의 유료 실행을 승인합니다.</span></label>
             <button className={styles.secondaryButton} disabled={!ready || !consent || !validDates} type="submit">정기 계획 내용 확인</button>
           </fieldset>

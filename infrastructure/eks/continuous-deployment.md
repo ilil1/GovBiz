@@ -122,7 +122,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 완료된 태그의 환경변수 변경으로 자동 동기화가 다시 시작되면 PreSync가 기존 배포 이력의 재사용을 차단한다.
 운영 소스와 현재 main SHA·필수 CI를 확인한 뒤 새 정식 release를 발행한다. 소스가 다르면 추가 배포 범위도 확인한다.
 완료 태그의 반복 실행·선택적 동기화·DB 배포 이력 변경으로 이 검사를 우회하지 않는다.
-`LLMOPS_RAG_LIVE_ENABLED`와 `LLMOPS_SCHEDULES_ENABLED`는 `false`를 유지하며,
+정기 평가는 `LLMOPS_SCHEDULES_ENABLED` 설정과 관리자가 승인한 실행 계획을 따르며,
 각 수동 실행의 자료·모델·호출 및 토큰 상한 확인과 누적 예산 검사는 그대로 적용한다.
 
 OpenAI 키는 `govbiz-evaluation/llmops-openai` Secret의 `OPENAI_API_KEY`를 실행기만

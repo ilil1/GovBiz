@@ -44,9 +44,7 @@ class PolicyFixture:
         }
 
 
-@override_settings(
-    LLMOPS_SCHEDULES_ENABLED=False, LLMOPS_LIVE_ENABLED=False, LLMOPS_RAG_LIVE_ENABLED=False
-)
+@override_settings(LLMOPS_SCHEDULES_ENABLED=False, LLMOPS_LIVE_ENABLED=False)
 class ScheduleSettingsTests(PolicyFixture, TestCase):
     def test_get_preserves_empty_database_and_environment_fallback(self):
         for value in (False, True):

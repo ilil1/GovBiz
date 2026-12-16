@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 from . import prefect_client
 from .budget import BudgetUnavailable, reserve, worker_action
 from .budget_cleanup import CleanupUnavailable, cleanup_reservation, terminal_evidence
+from .budget_reporting import budget_summary
 from .execution_spec import digest
 from .models import (
     EvaluationBudget,
@@ -361,7 +362,6 @@ class BudgetCleanupTests(TransactionTestCase):
 @override_settings(
     LLMOPS_LIVE_ENABLED=True,
     LLMOPS_BUDGET_TOKEN=TOKEN,
-    LLMOPS_INCREMENTAL_BUDGET_ENABLED=True,
 )
 class FaithfulnessBudgetCleanupTests(TransactionTestCase):
     max_calls = 8
@@ -463,9 +463,7 @@ class FaithfulnessBudgetCleanupTests(TransactionTestCase):
         self.setup_skipped_verdict()
         self.run.budget_reservation.calls.filter(sequence=0).delete()
         self.budget.refresh_from_db()
-        self.budget.allocated_input_tokens -= USAGE["input_tokens"]
-        self.budget.allocated_output_tokens -= USAGE["output_tokens"]
-        self.budget.save()
+        self.assertEqual(budget_summary(self.budget)["state"], "consistent")
         with self.assertRaises(CleanupUnavailable):
             cleanup_reservation(**self.request)
         self.assertFalse(EvaluationBudgetCleanup.objects.exists())

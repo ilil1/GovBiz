@@ -57,3 +57,13 @@ def run_parameters(run):
             else {}
         ),
     }
+
+
+def historical_judgement(config):
+    """과거 판정 기록과 대시보드가 같은 원본 식별 정보를 대조한다."""
+    return {
+        "source_run_id": config["source_run_id"],
+        "source_spec_sha256": config["source_spec_sha256"],
+        "source_capture_sha256": config["capture_sha256"],
+        "approval_sha256": config["approval_sha256"],
+    }

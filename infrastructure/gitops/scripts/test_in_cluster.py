@@ -161,7 +161,7 @@ class InClusterConnectionsTests(unittest.TestCase):
                         self.assertEqual(env["LLMOPS_LIVE_ENABLED"], "true")
                         self.assertEqual(env["LLMOPS_LIVE_FORCE_DISABLED"], "false")
                         self.assertEqual(env["LLMOPS_SCHEDULES_ENABLED"], "true")
-                        self.assertEqual(env["LLMOPS_RAG_LIVE_ENABLED"], "false")
+                        self.assertNotIn("LLMOPS_RAG_LIVE_ENABLED", env)
                         self.assertNotIn("OPENAI_API_KEY", env)
                     if service in {"core-service", "ai-service", "ops-service"}:
                         self.assertEqual(env["LANGFUSE_BASE_URL"],
@@ -224,7 +224,7 @@ class InClusterConnectionsTests(unittest.TestCase):
                 continue
             for flag in ("LIVE", "SCHEDULES", "EXECUTION_WEBHOOK"):
                 self.assertEqual(env["LLMOPS_" + flag + "_ENABLED"], "true")
-            self.assertEqual(env["LLMOPS_RAG_LIVE_ENABLED"], "false")
+            self.assertNotIn("LLMOPS_RAG_LIVE_ENABLED", env)
             key = next(e for e in container["env"] if e["name"] == "OPENAI_API_KEY")
             self.assertEqual(key["valueFrom"]["secretKeyRef"],
                              {"name": "llmops-openai", "key": "OPENAI_API_KEY"})

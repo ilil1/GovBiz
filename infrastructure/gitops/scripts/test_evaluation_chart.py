@@ -265,11 +265,8 @@ class EvaluationChartTests(unittest.TestCase):
             }
             for name, objects in self.resources.items()
         }
-        for flag in (
-            "LLMOPS_LIVE_ENABLED",
-            "LLMOPS_RAG_LIVE_ENABLED",
-            "LLMOPS_SCHEDULES_ENABLED",
-        ):
+        self.assertNotIn("LLMOPS_RAG_LIVE_ENABLED", envs["evaluation-runner"])
+        for flag in ("LLMOPS_LIVE_ENABLED", "LLMOPS_SCHEDULES_ENABLED"):
             self.assertEqual(envs["evaluation-runner"][flag]["value"], "false")
         self.assertEqual(envs["evaluation-runner"]["OPENAI_API_KEY"]["value"], "")
         self.assertEqual(envs["prefect"]["PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED"]["value"], "false")

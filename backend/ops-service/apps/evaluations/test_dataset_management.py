@@ -54,7 +54,7 @@ def content():
     }
 
 
-@override_settings(LLMOPS_LIVE_ENABLED=False, LLMOPS_RAG_LIVE_ENABLED=False)
+@override_settings(LLMOPS_LIVE_ENABLED=False)
 class DatasetManagementTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="dataset-admin")

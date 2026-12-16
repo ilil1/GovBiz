@@ -205,7 +205,7 @@ CREATE TABLE evaluations_evaluationscheduleoccurrence(id char(32) primary key, s
  scheduled_on date, status varchar(10), reason_code varchar(64), run_id char(32));
 CREATE TABLE evaluations_evaluationbudgetreservation(run_id char(32) primary key, budget_id int,
  max_calls int, max_input_tokens int, max_output_tokens int, reserved_input_tokens int,
- reserved_output_tokens int, incremental_tokens boolean, worker_id char(32), closed_at datetime);
+ reserved_output_tokens int, worker_id char(32), closed_at datetime);
 CREATE TABLE evaluations_evaluationartifactwriter(run_id char(32) primary key, flow_id char(32),
  spec_hash varchar(64), journal_synced boolean);
 CREATE TABLE evaluations_evaluationlegacyreportverification(run_id char(32) primary key,
@@ -241,7 +241,7 @@ INSERT INTO auth_user VALUES(1,'합성 관리자',true);
             self.source,
             "INSERT INTO evaluations_evaluationbudgetreservation VALUES ("
             f"{quote(UUID(self.ids[5]).hex)},"
-            "1,5,32768,2000,163840,10000,false,NULL,NULL)",
+            "1,5,32768,2000,163840,10000,NULL,NULL)",
         )
         self.query(
             self.source,

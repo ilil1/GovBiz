@@ -60,7 +60,9 @@ beforeEach(() => {
       return json({
         as_of: '2026-10-03T01:00:00Z', dataset_id: params.get('dataset_id'), execution_profile: params.get('execution_profile'),
         evaluation_scope: dataset.evaluation_scope, model: params.get('model'), state: 'checked',
-        required: { calls: 36, input_tokens: 1179648, output_tokens: 72000 },
+        required: params.get('dataset_id') === comparisonDataset.id
+          ? { calls: comparisonDataset.live_config.max_model_calls, input_tokens: 196608, output_tokens: 12000 }
+          : { calls: liveConfig.max_model_calls, input_tokens: 1179648, output_tokens: 72000 },
         remaining: { calls: 48, input_tokens: 1600000, output_tokens: 192000 }, blockers: [], warnings: [],
       })
     }
@@ -167,6 +169,29 @@ describe('운영 세션과 평가 자료 조회 분리', () => {
     const request = fetchMock.mock.calls.find(([path]) => path === '/api/v1/ops/evaluations')!
     expect(JSON.parse(request[1]!.body as string)).toMatchObject({ live_config: config, execution_profile: profile, confirm_paid_run: true })
   })
+  it.each([42, 36])('서버 호출 계획 42회와 점검 결과 %i회를 대조해 실행을 제어한다', async (calls) => {
+    const original = fetchMock.getMockImplementation()!
+    const config = { ...liveConfig, max_model_calls: 42 }
+    fetchMock.mockImplementation((path, options) => {
+      if (path === '/api/v1/ops/evaluation-catalog') return Promise.resolve(json({ datasets: [{ ...dataset, live_config: config }] }))
+      if (path.includes('/live-readiness?')) return Promise.resolve(json({
+        as_of: '2026-10-03T01:00:00Z', dataset_id: dataset.id, execution_profile: executionProfiles.live,
+        evaluation_scope: dataset.evaluation_scope, model: config.model, state: 'checked',
+        required: { calls, input_tokens: calls * 32768, output_tokens: calls * 2000 },
+        remaining: { calls: 48, input_tokens: 1600000, output_tokens: 192000 }, blockers: [], warnings: [],
+      }))
+      return original(path, options)
+    })
+    open()
+    await evaluationStep(2)
+    fireEvent.click(await screen.findByRole('radio', { name: '새 응답 생성' }))
+    await evaluationStep(3)
+    expect(screen.getByText('최대 호출').parentElement?.textContent).toContain('42회')
+    fireEvent.click(screen.getByRole('checkbox', { name: /위 자료의 OpenAI 전송/ }))
+    if (calls !== 42) await screen.findByRole('alert')
+    await waitFor(() => expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', calls !== 42))
+  })
+
   it.each([
     { model: liveConfig.model, fixture_sha256: liveConfig.fixture_sha256, max_output_tokens: liveConfig.max_output_tokens, max_model_calls: 6 },
     { ...liveConfig, max_model_calls: 6 },
@@ -1242,7 +1267,7 @@ describe('React LLMOps 운영 화면', () => {
     resolve(json({
       as_of: '2026-10-03T01:00:00Z', dataset_id: dataset.id, execution_profile: executionProfiles.live,
       evaluation_scope: dataset.evaluation_scope, model: liveConfig.model, state: 'blocked',
-      required: { calls: 6, input_tokens: 196608, output_tokens: 12000 }, remaining: null,
+      required: { calls: liveConfig.max_model_calls, input_tokens: 1179648, output_tokens: 72000 }, remaining: null,
       blockers: [{ code: 'BUDGET_UNCONFIGURED', message: '예산 미설정' }], warnings: [],
     }))
     expect(await screen.findByRole('link', { name: '예산 관리로 이동' })).toBeTruthy()
@@ -2850,7 +2875,7 @@ it('확인할 수 없는 자료를 승인하거나 기준으로 지정하지 않
   expect(screen.queryByRole('button', { name: '비교 기준으로 지정' })).toBeNull()
 })
 
-const pendingRequest = () => ({ execution_profile: executionProfiles.live, request_id: id, dataset_id: dataset.id, candidate_capture_id: 'new-model-response', reference_capture_id: capture.id, live_config: liveConfig, baseline_version: null, incremental_tokens: false })
+const pendingRequest = () => ({ execution_profile: executionProfiles.live, request_id: id, dataset_id: dataset.id, candidate_capture_id: 'new-model-response', reference_capture_id: capture.id, live_config: liveConfig, baseline_version: null })
 
 it('이전 검색 평가의 보관 요청이 차단되면 이유를 보이고 요청 확인 상태를 유지한다', async () => {
   const pending = { ...pendingRequest(), dataset_id: 'previous-rag' }
@@ -2945,19 +2970,13 @@ it('선택 목록에서 빠진 저장 답변 재평가 요청은 두 답변 식�
   expect(fetchMock.mock.calls.some(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toBe(false)
 })
 
-it('기존 탭에 보관된 방식 미기록 요청도 그대로 읽는다', () => {
-  const { incremental_tokens: _ignored, ...legacy } = pendingRequest()
-  storePendingEvaluation('core:99', legacy)
-  expect(readPendingEvaluation('core:99')).toEqual(legacy)
-})
-
-it('기존 방식 미기록 요청을 새 모드 세션에서 재확인할 때 모드를 임의로 추가하지 않는다', async () => {
-  const { incremental_tokens: _ignored, ...legacy } = pendingRequest()
-  storePendingEvaluation('core:99', legacy)
+it('이전 탭의 요청은 사용하지 않는 필드를 제외하고 요청 번호와 평가 조건을 유지한다', async () => {
+  const legacy = { ...pendingRequest(), incremental_tokens: false }
+  sessionStorage.setItem('govbiz.ops.pending.v1.core%3A99', JSON.stringify(legacy))
+  expect(readPendingEvaluation('core:99')).toEqual(pendingRequest())
   const original = fetchMock.getMockImplementation()!
   let posted = false
   fetchMock.mockImplementation(async (path, options) => {
-    if (path === '/api/v1/ops/session') return json({ ...session(), incremental_tokens: true })
     if (path === `/api/v1/ops/evaluations/${id}` && !posted) return json({}, 404)
     if (path === '/api/v1/ops/evaluations' && options?.method === 'POST') {
       expect(JSON.parse(String(options.body))).not.toHaveProperty('incremental_tokens')
@@ -2971,57 +2990,28 @@ it('기존 방식 미기록 요청을 새 모드 세션에서 재확인할 때 �
   expect(posted).toBe(true)
 })
 
-it('호출별 확보 방식으로 동의한 새 평가는 같은 방식을 보관하고 전송한다', async () => {
+it('일괄 예약에 동의한 새 평가는 요청 번호와 평가 조건을 보관하고 전송한다', async () => {
   const original = fetchMock.getMockImplementation()!
   fetchMock.mockImplementation(async (path, options) => {
-    if (path === '/api/v1/ops/session') return json({ ...session(), incremental_tokens: true })
-    if (path.includes('/live-readiness?')) return json({ ...await (await original(path, options)).json(), incremental_tokens: true })
     if (path === '/api/v1/ops/evaluations' && options?.method === 'POST') throw new TypeError('response lost')
     return original(path, options)
   })
   open(); await evaluationStep(2)
   fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
   await evaluationStep(3)
-  expect(screen.getByText(/각 호출 전에 입력·출력 상한을 확보/)).toBeTruthy()
-  fireEvent.click(screen.getByRole('checkbox', { name: /토큰 확보 방식을 확인/ }))
+  expect(screen.getByText(/전체 호출 수와 최대 입력·출력 토큰을 한 번에 예약/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('checkbox', { name: /토큰 예약량을 확인/ }))
   fireEvent.click(screen.getByRole('button', { name: '새 응답 생성 및 평가' }))
   await screen.findByRole('button', { name: '같은 요청으로 재시도' })
-  expect(readPendingEvaluation('core:99')?.incremental_tokens).toBe(true)
+  expect(readPendingEvaluation('core:99')).not.toHaveProperty('incremental_tokens')
   const post = fetchMock.mock.calls.find(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')!
-  expect(JSON.parse(String(post[1]?.body)).incremental_tokens).toBe(true)
-})
-
-it('보관한 요청은 세션 방식이 바뀌어도 원래 승인한 방식으로 재확인한다', async () => {
-  storePendingEvaluation('core:99', { ...pendingRequest(), incremental_tokens: true })
-  const original = fetchMock.getMockImplementation()!
-  let posted: boolean | undefined
-  fetchMock.mockImplementation(async (path, options) => {
-    if (path === `/api/v1/ops/evaluations/${id}` && posted === undefined) return json({}, 404)
-    if (path === '/api/v1/ops/evaluations' && options?.method === 'POST') posted = JSON.parse(String(options.body)).incremental_tokens
-    return original(path, options)
-  })
-  open(); await screen.findByText(/아직 접수된 요청을 찾지 못했습니다/)
-  fireEvent.click(screen.getByRole('button', { name: '같은 요청으로 재시도' }))
-  await screen.findByRole('heading', { name: '평가 이력 상세' })
-  expect(posted).toBe(true)
-})
-
-it('서버가 확보 방식 변경을 거절하면 새로고침을 안내하고 다시 전송하지 않는다', async () => {
-  const original = fetchMock.getMockImplementation()!
-  fetchMock.mockImplementation(async (path, options) => path === '/api/v1/ops/evaluations' && options?.method === 'POST'
-    ? json({ code: 'BUDGET_POLICY_CHANGED' }, 409) : original(path, options))
-  open(); await evaluationStep(2)
-  fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
-  await evaluationStep(3)
-  fireEvent.click(screen.getByRole('checkbox', { name: /토큰 확보 방식을 확인/ }))
-  fireEvent.click(screen.getByRole('button', { name: '새 응답 생성 및 평가' }))
-  expect((await screen.findByRole('alert')).textContent).toContain('토큰 확보 방식이 변경되었습니다')
-  expect(screen.getByRole('button', { name: '접수되지 않은 조건 다시 선택' })).toBeTruthy()
-  expect(fetchMock.mock.calls.filter(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toHaveLength(1)
+  const body = JSON.parse(String(post[1]?.body))
+  expect(body).not.toHaveProperty('incremental_tokens')
+  expect(body.request_id).toBe(readPendingEvaluation('core:99')?.request_id)
 })
 
 it.each([400, 409])('보관 요청 재시도에서 GET 404 후 %i가 와도 지연 접수 가능성을 보존한다', async (status) => {
-  const stored = { ...pendingRequest(), incremental_tokens: true }
+  const stored = pendingRequest()
   storePendingEvaluation('core:99', stored)
   const original = fetchMock.getMockImplementation()!
   let accepted = false
@@ -3029,7 +3019,7 @@ it.each([400, 409])('보관 요청 재시도에서 GET 404 후 %i가 와도 지�
     if (path === `/api/v1/ops/evaluations/${id}` && !accepted) return json({}, 404)
     if (path === '/api/v1/ops/evaluations' && options?.method === 'POST') {
       accepted = true
-      return json({ code: status === 409 ? 'BUDGET_POLICY_CHANGED' : 'LIVE_BUDGET_UNAVAILABLE' }, status)
+      return json({ code: status === 409 ? 'REQUEST_CONFLICT' : 'LIVE_BUDGET_UNAVAILABLE' }, status)
     }
     return original(path, options)
   })
@@ -3045,19 +3035,20 @@ it.each([400, 409])('보관 요청 재시도에서 GET 404 후 %i가 와도 지�
   expect(fetchMock.mock.calls.filter(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toHaveLength(1)
 })
 
-it('점검 응답의 확보 방식이 세션과 다르면 새 유료 실행을 막는다', async () => {
+it('모델 호출 한 번만 가능한 잔여 토큰으로는 새 평가를 접수하지 않는다', async () => {
   const original = fetchMock.getMockImplementation()!
   fetchMock.mockImplementation(async (path, options) => path.includes('/live-readiness?') ? json({
     as_of: '2026-10-03T01:00:00Z', dataset_id: dataset.id, execution_profile: executionProfiles.live,
-    evaluation_scope: dataset.evaluation_scope, model: liveConfig.model, state: 'checked', incremental_tokens: true,
-    required: { calls: 6, input_tokens: 196608, output_tokens: 12000 },
-    remaining: { calls: 12, input_tokens: 400000, output_tokens: 24000 }, blockers: [], warnings: [],
+    evaluation_scope: dataset.evaluation_scope, model: liveConfig.model, state: 'blocked',
+    required: { calls: 36, input_tokens: 1179648, output_tokens: 72000 },
+    remaining: { calls: 48, input_tokens: 32768, output_tokens: 2000 },
+    blockers: [{ code: 'INSUFFICIENT_INPUT_TOKENS', message: '입력 부족' }, { code: 'INSUFFICIENT_OUTPUT_TOKENS', message: '출력 부족' }], warnings: [],
   }) : original(path, options))
   open(); await evaluationStep(2)
   fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
   await evaluationStep(3)
-  fireEvent.click(screen.getByRole('checkbox', { name: /토큰 확보 방식을 확인/ }))
-  expect((await screen.findByRole('alert')).textContent).toContain('토큰 확보 방식이 변경되었습니다')
+  fireEvent.click(screen.getByRole('checkbox', { name: /토큰 예약량을 확인/ }))
+  await screen.findByText('전체 한도에서 부족한 항목')
   expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', true)
   expect(fetchMock.mock.calls.some(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toBe(false)
 })
@@ -3704,7 +3695,7 @@ it('예산 화면을 다녀와도 평가 선택은 유지하고 유료 전송 �
   await evaluationStep(2)
   fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
   await evaluationStep(3)
-  fireEvent.click(screen.getByLabelText('위 자료의 OpenAI 전송과 최대 호출 예산, 토큰 확보 방식을 확인했습니다.'))
+  fireEvent.click(screen.getByLabelText('위 자료의 OpenAI 전송과 최대 호출 수, 입력·출력 토큰 예약량을 확인했습니다.'))
   fireEvent.click(screen.getByRole('link', { name: '예산 관리' }))
   await screen.findByRole('region', { name: '평가 예산' })
   fireEvent.click(screen.getByRole('link', { name: '새 평가' }))
@@ -3713,7 +3704,7 @@ it('예산 화면을 다녀와도 평가 선택은 유지하고 유료 전송 �
   await evaluationStep(2)
   expect(screen.getByRole('radio', { name: '새 응답 생성' })).toHaveProperty('checked', true)
   await evaluationStep(3)
-  expect(screen.getByLabelText('위 자료의 OpenAI 전송과 최대 호출 예산, 토큰 확보 방식을 확인했습니다.')).toHaveProperty('checked', false)
+  expect(screen.getByLabelText('위 자료의 OpenAI 전송과 최대 호출 수, 입력·출력 토큰 예약량을 확인했습니다.')).toHaveProperty('checked', false)
   await evaluationStep(3)
   expect(screen.getByRole('button', { name: '새 응답 생성 및 평가' })).toHaveProperty('disabled', true)
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)

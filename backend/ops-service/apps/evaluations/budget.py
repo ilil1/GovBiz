@@ -5,7 +5,6 @@ import re
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from govbiz_evaluation_contracts.catalog import RAG_SCOPE
 from govbiz_evaluation_contracts.execution_spec import EVALUATION_SCOPE
 from govbiz_evaluation_contracts.model_operations import (
     DEEPEVAL_VERSION,
@@ -88,71 +87,25 @@ def _fixed_operations(spec, config, mode="live"):
     return expected
 
 
-def recorded_operation_plan(run):
-    """기존 호출의 사용량 보정과 정리에만 과거 판정·임베딩 명세를 허용한다."""
-    if not isinstance(run.execution_spec, dict):
+def verify_recorded_calls(run, reservation, calls):
+    """정리와 보정은 저장된 순서대로 확인한다. 생략할 수 있는 호출은 AI 판정뿐이다."""
+    plan = _fixed_operations(run.execution_spec, run.live_config, run.execution_mode)
+    limit = reservation.max_calls
+    if (plan is not None and len(plan) != limit) or len(calls) > limit:
         raise BudgetUnavailable
-    if run.execution_spec.get("evaluation_scope") != RAG_SCOPE:
-        return _fixed_operations(run.execution_spec, run.live_config, run.execution_mode)
-    spec, config = run.execution_spec, run.live_config
-    plan = spec.get("model_operations")
-    if (
-        spec.get("execution_mode") != "live"
-        or spec.get("live_config") != config
-        or not isinstance(config, dict)
-        or not isinstance(plan, list)
-        or not 1 <= len(plan) <= 512
-        or config.get("max_model_calls") != len(plan)
-        or type(config.get("max_model_calls")) is not int
-        or type(config.get("max_input_tokens")) is not int
-        or type(config.get("max_output_tokens")) is not int
-    ):
+    if plan is None and run.live_config.get("faithfulness_enabled"):
         raise BudgetUnavailable
-    seen = set()
-    for item in plan:
-        if not isinstance(item, dict):
+    expected = 0
+    for call in calls:
+        if not expected <= call.sequence < limit:
             raise BudgetUnavailable
-        kind = item.get("kind")
-        if not isinstance(kind, str):
+        if plan is not None and call.operation_id != plan[call.sequence]["id"]:
             raise BudgetUnavailable
-        embedding = kind in {"document_embedding", "query_embedding"}
-        fields = {"id", "kind", "model", "max_input_tokens", "max_output_tokens"}
-        fields |= {"input_sha256", "dimensions"} if embedding else {"case_id"}
-        if (
-            kind not in {"answer", "document_embedding", "query_embedding"}
-            or set(item) != fields
-            or not isinstance(item.get("id"), str)
-            or not re.fullmatch(kind + r":[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", item["id"])
-            or item["id"] in seen
-            or type(item.get("max_input_tokens")) is not int
-            or not 1 <= item["max_input_tokens"] <= (262112 if embedding else 32768)
-            or type(item.get("max_output_tokens")) is not int
-            or item["max_output_tokens"] != (0 if embedding else 2000)
-            or item.get("model") != config.get("embedding_model" if embedding else "model")
-            or not isinstance(item.get("model"), str)
-            or not item["model"]
+        if call.sequence != expected and (
+            plan is None or any(item["kind"] == "answer" for item in plan[expected : call.sequence])
         ):
             raise BudgetUnavailable
-        if embedding:
-            if (
-                not isinstance(item.get("input_sha256"), str)
-                or not re.fullmatch(r"[a-f0-9]{64}", item["input_sha256"])
-                or type(item.get("dimensions")) is not int
-                or item["model"] not in {"text-embedding-3-small", "text-embedding-3-large"}
-                or type(config.get("embedding_dimensions")) is not int
-                or not 1
-                <= item["dimensions"]
-                <= (1536 if item["model"] == "text-embedding-3-small" else 3072)
-                or item["dimensions"] != config.get("embedding_dimensions")
-            ):
-                raise BudgetUnavailable
-        elif not isinstance(item.get("case_id"), str) or item["id"] != "answer:" + item["case_id"]:
-            raise BudgetUnavailable
-        seen.add(item["id"])
-    if config.get("max_input_tokens") != max(
-        item["max_input_tokens"] for item in plan
-    ) or config.get("max_output_tokens") != max(item["max_output_tokens"] for item in plan):
-        raise BudgetUnavailable
+        expected = call.sequence + 1
     return plan
 
 
@@ -195,7 +148,7 @@ def execution_capacity(spec, config):
 
 
 def _allocate(budget, calls, input_tokens, output_tokens):
-    """전역 한도 잠금 안에서 최초 예약과 호출별 추가 예약에 같은 한도를 적용한다."""
+    """접수 시 평가 전체의 최대 사용량을 누적 한도 안에서 한 번에 확보한다."""
     if (
         budget.allocated_calls + calls > budget.call_limit
         or budget.allocated_output_tokens + output_tokens > budget.output_token_limit
@@ -239,16 +192,9 @@ def reserve(run, *, scheduled_on=None):
     if budget_summary(budget, exclude_run_id=run.pk)["state"] != "consistent":
         raise BudgetUnavailable
     calls, output = run.live_config["max_model_calls"], run.live_config["max_output_tokens"]
-    # 과거 명세와 정기 회차는 접수할 때 전액을 확보한다.
     max_input = run.live_config.get("max_input_tokens") if plan else None
-    incremental = (
-        settings.LLMOPS_INCREMENTAL_BUDGET_ENABLED
-        and scheduled_on is None
-        and max_input is not None
-    )
-    upfront_token_calls = 0 if incremental else calls
-    reserved_input = upfront_token_calls * max_input if max_input is not None else None
-    reserved_output = upfront_token_calls * output
+    reserved_input = calls * max_input if max_input is not None else None
+    reserved_output = calls * output
     if plan and run.live_config.get("faithfulness_enabled") and budget.input_token_limit is None:
         raise BudgetUnavailable
     admitted_at = timezone.now()
@@ -263,17 +209,15 @@ def reserve(run, *, scheduled_on=None):
         max_input_tokens=max_input,
         reserved_input_tokens=reserved_input,
         reserved_output_tokens=reserved_output,
-        incremental_tokens=incremental,
         created_at=admitted_at,
     )
 
 
 def _check_reservation(reservation, plan):
     if plan is None:
-        if reservation.max_input_tokens is not None or reservation.incremental_tokens:
+        if reservation.max_input_tokens is not None:
             raise BudgetUnavailable
         return
-    # 고정 근거 실행은 모든 호출의 모델과 한도가 같다. 저장 당시의 예약 방식을 따른다.
     input_cap = plan[0].get("max_input_tokens")
     output_cap = plan[0]["max_output_tokens"]
     if (reservation.max_calls, reservation.max_input_tokens, reservation.max_output_tokens) != (
@@ -283,19 +227,8 @@ def _check_reservation(reservation, plan):
     ):
         raise BudgetUnavailable
     count = len(plan)
-    if reservation.incremental_tokens:
-        approved = list(reservation.calls.values_list("max_input_tokens", "max_output_tokens"))
-        if (
-            input_cap is None
-            or len(approved) > count
-            or any(caps != (input_cap, output_cap) for caps in approved)
-        ):
-            raise BudgetUnavailable
-        count = len(approved)
-        actual = reservation.reserved_input_tokens, reservation.reserved_output_tokens
-    else:
-        actual = reservation_limits(reservation)
-    if actual != (count * input_cap if input_cap is not None else None, count * output_cap):
+    expected = (count * input_cap if input_cap is not None else None, count * output_cap)
+    if reservation_limits(reservation) != expected:
         raise BudgetUnavailable
 
 
@@ -338,7 +271,9 @@ def worker_action(
     from .schedule_settings import live_enabled
 
     if (
-        run.execution_mode not in {"live", "judge"}
+        run.execution_mode != "live"
+        or not isinstance(run.execution_spec, dict)
+        or run.execution_spec.get("evaluation_scope", EVALUATION_SCOPE) != EVALUATION_SCOPE
         or run.execution_id != flow_id
         or run.execution_spec_sha256 != spec_hash
         or not spec_hash
@@ -405,18 +340,6 @@ def worker_action(
             or (budget.input_token_limit is not None and input_cap is None)
         ):
             raise BudgetUnavailable
-        if reservation.incremental_tokens:
-            # 사전 계수값은 입력 검증에만 쓴다. 사용량 보고가 계수와 다를 가능성을
-            # 고려해 입력·출력 모두 명세의 호출별 상한을 확보한다.
-            from .budget_reporting import budget_summary
-
-            # 누적 카운터와 세부 원장의 불일치는 거절한다.
-            if budget_summary(budget)["state"] != "consistent":
-                raise BudgetUnavailable
-            _allocate(budget, 0, input_cap, output_cap)
-            reservation.reserved_input_tokens += input_cap
-            reservation.reserved_output_tokens += output_cap
-            reservation.save(update_fields=["reserved_input_tokens", "reserved_output_tokens"])
         # 같은 sequence의 승인을 재발급하지 않는다. 응답 유실도 미확인 시도로 보존한다.
         EvaluationBudgetCall.objects.create(
             reservation=reservation,
@@ -438,13 +361,7 @@ def worker_action(
             if (call.input_tokens, call.output_tokens) != (input_tokens, output_tokens):
                 raise BudgetUnavailable
             return
-        if reservation.incremental_tokens:
-            budget.allocated_input_tokens -= input_cap - input_tokens
-            budget.allocated_output_tokens -= output_cap - output_tokens
-            budget.save(
-                update_fields=["allocated_input_tokens", "allocated_output_tokens", "updated_at"]
-            )
-        elif input_cap is None:
+        if input_cap is None:
             budget.allocated_input_tokens += input_tokens
             budget.save(update_fields=["allocated_input_tokens", "updated_at"])
         call.input_tokens, call.output_tokens, call.settled_at = (
@@ -461,7 +378,7 @@ def worker_action(
 
 def close_after_cancellation(run):
     """종료를 확인한 취소 요청만 정리한다. 호출자는 run 행 잠금을 먼저 소유한다."""
-    if run.execution_mode not in {"live", "judge"} or run.cancel_requested_at is None:
+    if run.execution_mode != "live" or run.cancel_requested_at is None:
         return
     budget = EvaluationBudget.objects.select_for_update().filter(pk=1).first()
     reservation = EvaluationBudgetReservation.objects.select_for_update().filter(run=run).first()
@@ -472,14 +389,13 @@ def close_after_cancellation(run):
 def _close_reservation(budget, reservation):
     calls = list(reservation.calls.all())
     input_capacity, output_capacity = reservation_limits(reservation)
-    # 종료 후 신규 승인은 금지한다. 미전송 몫과 확인된 출력 차액만 반환한다.
+    # 미승인 몫과 정산된 호출의 차액을 반환하고 사용량 미확인 호출은 상한을 유지한다.
     charged_output = sum(
         call.output_tokens if call.settled_at else call_limits(call)[1] for call in calls
     )
     budget.allocated_calls -= reservation.max_calls - len(calls)
-    if not reservation.incremental_tokens:
-        budget.allocated_output_tokens -= output_capacity - charged_output
-    if not reservation.incremental_tokens and input_capacity is not None:
+    budget.allocated_output_tokens -= output_capacity - charged_output
+    if input_capacity is not None:
         charged_input = sum(
             call.input_tokens if call.settled_at else call_limits(call)[0] for call in calls
         )

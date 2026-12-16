@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from .artifact_store import ResultsUnavailable, read_usage_receipt
-from .budget import BudgetUnavailable, call_limits, recorded_operation_plan, validate_usage
+from .budget import BudgetUnavailable, call_limits, validate_usage, verify_recorded_calls
 from .budget_reporting import budget_totals, reservation_data
 from .execution_spec import digest
 from .models import (
@@ -45,7 +45,7 @@ def read_receipt(run_id, sequence):
             raise ValueError
         payload = envelope["payload"]
         version = payload.get("version")
-        if type(version) is not int or version not in {1, 2, 3}:
+        if type(version) is not int or version not in {1, 3}:
             raise ValueError
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         signature = hmac.new(
@@ -68,24 +68,12 @@ def read_receipt(run_id, sequence):
             "usage",
             "observed_at",
         }
-        fields |= (
-            {"response_id", "response_status"}
-            if version in {1, 3}
-            else {
-                "operation_id",
-                "operation_kind",
-                "dimensions",
-                "input_sha256",
-                "max_input_tokens",
-                "provider_request_id",
-            }
-        )
+        fields |= {"response_id", "response_status"}
         if version == 3:
             fields |= {"operation_id", "request_sha256", "output_sha256"}
         if (
             set(payload) != fields
-            or payload["source"]
-            != ("WORKER_RESPONSE" if version in {1, 3} else "WORKER_EMBEDDING_RESPONSE")
+            or payload["source"] != "WORKER_RESPONSE"
             or type(payload["sequence"]) is not int
             or not 0 <= payload["sequence"] <= 511
             or payload["sequence"] != sequence
@@ -94,50 +82,24 @@ def read_receipt(run_id, sequence):
             or not re.fullmatch(r"[a-f0-9]{64}", payload["spec_hash"])
         ):
             raise ValueError
-        if version in {1, 3}:
-            if not re.fullmatch(r"resp_[A-Za-z0-9_-]{1,180}", payload["response_id"]) or payload[
-                "response_status"
-            ] not in {"completed", "incomplete", "failed", "cancelled"}:
-                raise ValueError
-            if version == 3 and (
-                payload["response_status"] != "completed"
-                or not re.fullmatch(
-                    r"answer:[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", payload["operation_id"]
-                )
-                or not re.fullmatch(r"[a-f0-9]{64}", payload["request_sha256"])
-                or not re.fullmatch(r"[a-f0-9]{64}", payload["output_sha256"])
-            ):
-                raise ValueError
-        else:
-            kind = payload["operation_kind"]
-            if (
-                kind not in {"document_embedding", "query_embedding"}
-                or not re.fullmatch(
-                    kind + r":[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", payload["operation_id"]
-                )
-                or payload["model"] not in {"text-embedding-3-small", "text-embedding-3-large"}
-                or type(payload["dimensions"]) is not int
-                or not 1
-                <= payload["dimensions"]
-                <= (1536 if payload["model"].endswith("small") else 3072)
-                or not re.fullmatch(r"[a-f0-9]{64}", payload["input_sha256"])
-                or type(payload["max_input_tokens"]) is not int
-                or not 1 <= payload["max_input_tokens"] <= 262112
-                or payload["max_output_tokens"] != 0
-                or not re.fullmatch(
-                    r"[A-Za-z0-9][A-Za-z0-9_-]{0,199}", payload["provider_request_id"]
-                )
-            ):
-                raise ValueError
+        if not re.fullmatch(r"resp_[A-Za-z0-9_-]{1,180}", payload["response_id"]) or payload[
+            "response_status"
+        ] not in {"completed", "incomplete", "failed", "cancelled"}:
+            raise ValueError
+        if version == 3 and (
+            payload["response_status"] != "completed"
+            or not re.fullmatch(r"answer:[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}", payload["operation_id"])
+            or not re.fullmatch(r"[a-f0-9]{64}", payload["request_sha256"])
+            or not re.fullmatch(r"[a-f0-9]{64}", payload["output_sha256"])
+        ):
+            raise ValueError
         for key in ("worker_id", "flow_id"):
             if str(UUID(payload[key])) != payload[key]:
                 raise ValueError
         stamp = parse_datetime(payload["observed_at"])
         if stamp is None or timezone.is_naive(stamp):
             raise ValueError
-        validate_usage(
-            payload["usage"], payload["max_output_tokens"], payload.get("max_input_tokens")
-        )
+        validate_usage(payload["usage"], payload["max_output_tokens"])
         return raw.decode("utf-8"), hashlib.sha256(raw).hexdigest(), payload, stamp
     except (
         OSError,
@@ -242,95 +204,34 @@ def correct_usage(
             raise CorrectionUnavailable("닫힌 예약의 실행·소유자·명세와 증거가 일치해야 합니다.")
         calls = list(reservation.calls.select_related("correction").order_by("sequence"))
         try:
-            plan = recorded_operation_plan(run)
+            plan = verify_recorded_calls(run, reservation, calls)
         except BudgetUnavailable:
             raise CorrectionUnavailable("실행 작업 명세를 확인할 수 없습니다.") from None
-        faithfulness = run.live_config.get("faithfulness_enabled") is True
-        sequences = {call.sequence for call in calls}
-        if (
-            (
-                run.execution_spec.get("evaluation_scope") != "source-chunks-retrieval-answer"
-                and not faithfulness
-                and [call.sequence for call in calls] != list(range(len(calls)))
-            )
-            or (
-                faithfulness
-                and (
-                    plan is None
-                    or (
-                        bool(calls)
-                        and any(
-                            index not in sequences
-                            and plan[index]["kind"] not in {"faithfulness", "answer_relevancy"}
-                            for index in range(min(calls[-1].sequence + 1, len(plan)))
-                        )
-                    )
-                )
-            )
-            or (plan is not None and len(plan) != reservation.max_calls)
-            or len(calls) > reservation.max_calls
-            or not any(call.sequence == sequence for call in calls)
-            or any(
-                call.sequence >= reservation.max_calls
-                or (plan is not None and call.operation_id != plan[call.sequence]["id"])
-                for call in calls
-            )
-        ):
+        call = next((call for call in calls if call.sequence == sequence), None)
+        if call is None:
             raise CorrectionUnavailable("승인된 호출 번호를 확인할 수 없습니다.")
-        call = next(call for call in calls if call.sequence == sequence)
         input_cap, output_cap = call_limits(call)
         item = plan[sequence] if plan is not None else None
-        if evidence["version"] in {1, 3}:
-            if (
-                (
-                    evidence["version"] == 3
-                    and (
-                        item is None
-                        or item["kind"] != "answer"
-                        or evidence["operation_id"] != call.operation_id
-                    )
-                )
-                or evidence["max_output_tokens"] != output_cap
-                or evidence["model"] != run.live_config.get("model")
-                or (
-                    item is not None
-                    and item["kind"] not in {"answer", "faithfulness", "answer_relevancy"}
-                )
-            ):
-                raise CorrectionUnavailable("답변 생성 응답의 승인 상한과 증거가 일치해야 합니다.")
-        elif (
-            item is None
-            or item["kind"] not in {"document_embedding", "query_embedding"}
-            or evidence["operation_id"] != call.operation_id
-            or evidence["operation_kind"] != item["kind"]
-            or evidence["model"] != item["model"]
-            or evidence["dimensions"] != item["dimensions"]
-            or evidence["input_sha256"] != item["input_sha256"]
-            or evidence["max_input_tokens"] != input_cap
-            or input_cap != item["max_input_tokens"]
+        if (
+            evidence["max_output_tokens"] != output_cap
+            or evidence["model"] != run.live_config.get("model")
             or (
-                reservation.incremental_tokens
+                evidence["version"] == 3
                 and (
-                    type(call.counted_input_tokens) is not int
-                    or not 0 <= call.counted_input_tokens <= input_cap
+                    item is None
+                    or item["kind"] != "answer"
+                    or evidence["operation_id"] != call.operation_id
                 )
             )
-            or evidence["max_output_tokens"] != output_cap
-            or output_cap != item["max_output_tokens"]
         ):
-            raise CorrectionUnavailable("임베딩 배치의 승인 명세·상한과 증거가 일치해야 합니다.")
+            raise CorrectionUnavailable("답변 생성 응답의 승인 상한과 증거가 일치해야 합니다.")
         if call.settled_at or hasattr(call, "correction"):
             raise CorrectionUnavailable(
                 "이미 정산·보정된 호출입니다. 원래 보정 요청 ID를 재사용하세요."
             )
         if not call.authorized_at <= observed_at <= reservation.closed_at:
             raise CorrectionUnavailable("사용량 관측 시각이 승인과 예약 종료 사이에 있어야 합니다.")
-        identity = (
-            {"response_id": evidence["response_id"]}
-            if evidence["version"] in {1, 3}
-            else {"provider_request_id": evidence["provider_request_id"]}
-        )
-        if EvaluationUsageCorrection.objects.filter(**identity).exists():
+        if EvaluationUsageCorrection.objects.filter(response_id=evidence["response_id"]).exists():
             raise CorrectionUnavailable("이미 다른 호출에 반영한 응답 증거입니다.")
         if EvaluationUsageCorrection.objects.filter(evidence_sha256=evidence_hash).exists():
             raise CorrectionUnavailable("이미 반영한 사용량 증거입니다.")
@@ -381,8 +282,7 @@ def correct_usage(
             reason=reason,
             evidence_sha256=evidence_hash,
             evidence_raw=raw,
-            response_id=evidence.get("response_id"),
-            provider_request_id=evidence.get("provider_request_id"),
+            response_id=evidence["response_id"],
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             original_call={

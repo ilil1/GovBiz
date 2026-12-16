@@ -425,20 +425,14 @@ describe('관리자 예산 장부', () => {
     expect(result.calls[0].counted_input_tokens).toBe(0)
   })
 
-  it.each([false, true])('예약 방식 %s에 맞는 예산 확보 설명을 보여준다', async (incremental) => {
+  it('평가에 예약한 양이 0인 과거 기록을 그대로 표시한다', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...detail,
-      reservation: { ...reservation, incremental_tokens: incremental, reserved_input_tokens: 0, reserved_output_tokens: 0 },
+      reservation: { ...reservation, reserved_input_tokens: 0, reserved_output_tokens: 0 },
     })))
     render(<MemoryRouter><RunBudgetPanel runId={id} onExpired={vi.fn()} refreshKey={0} /></MemoryRouter>)
     fireEvent.click(await screen.findByText('이번 평가의 한도 내역'))
-    if (incremental) {
-      expect(screen.getByRole('region', { name: '호출별 예산 확보' })).toBeTruthy()
-      expect(screen.getByText(/입력과 출력 토큰은 각 호출 직전에 확보해요/)).toBeTruthy()
-      expect(screen.queryByRole('region', { name: '처음 확보한 최대량' })).toBeNull()
-    } else {
-      expect(screen.getByRole('region', { name: '처음 확보한 최대량' })).toBeTruthy()
-      expect(screen.queryByRole('region', { name: '호출별 예산 확보' })).toBeNull()
-    }
+    const original = within(screen.getByRole('region', { name: '평가에 예약한 양' }))
+    expect(original.getAllByText('0토큰')).toHaveLength(2)
   })
 
   it('확정·미확인·미승인·반환 대기와 CLI 감사 출처를 구분하고 GET만 사용한다', async () => {
@@ -499,7 +493,7 @@ describe('관리자 예산 장부', () => {
     for (const label of ['확정 사용량:', '과거 저장 응답 반영:', '승인 후 사용량 미확인:', '아직 승인하지 않은 예약:', '종료 전 반환 대기:']) {
       expect(screen.getByText(label)).toBeTruthy()
     }
-    expect(screen.getByText(/호출별 토큰 확보 방식/)).toBeTruthy()
+    expect(screen.getByText(/평가 접수 시 최대 사용량을 예약/)).toBeTruthy()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(help.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(help)
@@ -763,7 +757,7 @@ describe('관리자 예산 장부', () => {
     const disclosure = screen.getByText('이번 평가의 한도 내역')
     expect(disclosure.closest('details')).toHaveProperty('open', false)
     fireEvent.click(disclosure)
-    const original = within(screen.getByRole('region', { name: '처음 확보한 최대량' }))
+    const original = within(screen.getByRole('region', { name: '평가에 예약한 양' }))
     expect(original.getByText('AI 요청').nextElementSibling?.textContent).toBe('6회')
     expect(original.getAllByText('기록 없음')).toHaveLength(2)
     expect(screen.getByText(/실제 사용량이나 전체에서 남은 한도, 청구 금액을 뜻하지 않아요/)).toBeTruthy()
@@ -814,7 +808,7 @@ describe('관리자 예산 장부', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json(value)))
     render(<RunBudgetPanel runId={id} onExpired={vi.fn()} refreshKey={0} />)
     fireEvent.click(await screen.findByText('이번 평가의 한도 내역'))
-    const original = within(screen.getByRole('region', { name: '처음 확보한 최대량' }))
+    const original = within(screen.getByRole('region', { name: '평가에 예약한 양' }))
     expect(original.getAllByText('0토큰')).toHaveLength(2)
     const actual = within(screen.getByRole('region', { name: '확인된 사용량' }))
     expect(actual.getAllByText('0토큰')).toHaveLength(2)

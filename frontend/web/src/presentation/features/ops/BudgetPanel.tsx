@@ -186,7 +186,7 @@ export function BudgetOverview({ onExpired, refreshKey, operatorId, onBudgetChan
                     <li><strong>아직 승인하지 않은 예약:</strong> 평가를 위해 확보했지만 개별 AI 요청은 승인되지 않은 양</li>
                     <li><strong>종료 전 반환 대기:</strong> 정산 후 남았지만 평가 예약을 정리할 때까지 한도에 포함되는 양</li>
                   </ul>
-                  <p className="mt-2">AI 요청 횟수와 입력·출력 토큰으로 표시합니다. 호출별 토큰 확보 방식에서는 확인된 사용량을 정산할 때 남은 토큰을 바로 돌려놓습니다.</p>
+                  <p className="mt-2">AI 요청 횟수와 입력·출력 토큰으로 표시합니다. 평가 접수 시 최대 사용량을 예약하고 종료 시 미사용분을 반환합니다. 사용량을 확인하지 못한 호출은 상한만큼 유지합니다.</p>
                 </MonitoringHelp>
                 {summary.breakdown ? <OverviewBreakdown value={summary.breakdown} legacyRunCount={summary.legacy_accounted_run_count} /> : <p className="text-ink-muted">상세 내역을 확인할 수 없습니다.</p>}
                 </>}
@@ -328,16 +328,13 @@ export function RunBudgetPanel({ runId, onExpired, refreshKey }: { runId: string
         <details className={detailClass}><summary className={summaryClass}><span>이번 평가의 한도 내역</span>{disclosureState}</summary><div className="grid gap-4 border-t border-line p-4">
           <p className="text-sm leading-6">사용량은 기록에서 확인한 양이에요. 확보한 양은 이 평가를 위해 한도에서 미리 잡아 둔 양이에요. 토큰은 AI가 처리한 내용의 양을 나타내는 단위예요.</p>
           <p className="text-sm leading-6">한도에 반영된 전체는 실제 사용량이나 전체에서 남은 한도, 청구 금액을 뜻하지 않아요.</p>
-          <section aria-label={data.reservation.incremental_tokens ? '호출별 예산 확보' : '처음 확보한 최대량'} className="grid gap-3 rounded-lg bg-surface-muted p-3 text-sm">
-            <h4 className="font-semibold">{data.reservation.incremental_tokens ? '호출별 예산 확보' : '처음 확보한 최대량'}</h4>
-            {data.reservation.incremental_tokens && <p className="text-ink-muted">AI 요청 {count(data.reservation.max_calls)}회를 먼저 확보하고, 입력과 출력 토큰은 각 호출 직전에 확보해요.</p>}
-            {!data.reservation.incremental_tokens && <>
+          <section aria-label="평가에 예약한 양" className="grid gap-3 rounded-lg bg-surface-muted p-3 text-sm">
+            <h4 className="font-semibold">평가에 예약한 양</h4>
             <dl className="grid grid-cols-3 gap-2">{([
               ['AI 요청', `${count(data.reservation.max_calls)}회`],
               ['AI에 보내는 양', data.reservation.reserved_input_tokens == null ? '기록 없음' : inputCount(data.reservation.reserved_input_tokens)],
               ['AI가 만드는 양', data.reservation.reserved_output_tokens == null ? '기록 없음' : `${count(data.reservation.reserved_output_tokens)}토큰`],
             ] as [string, string][]).map(([label, amount]) => <div key={label} className="min-w-0"><dt className="text-xs text-ink-muted">{label}</dt><dd className="mt-1 font-semibold [overflow-wrap:anywhere]">{amount}</dd></div>)}</dl>
-            </>}
           </section>
           <p className="text-sm">한도 정리: {data.reservation.closed_at ? `완료 · ${date(data.reservation.closed_at)}` : '아직 정리 전'} · 평가 종료 여부와는 별개예요.</p>
           <details className="text-sm"><summary className="cursor-pointer font-semibold">한 번에 보내는 양의 한도 보기</summary><p className="mt-2">요청별로 정한 입력 한도 중 가장 큰 값: {data.reservation.max_input_tokens == null ? '기록 없음' : inputCount(data.reservation.max_input_tokens)}</p></details>

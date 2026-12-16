@@ -203,7 +203,6 @@ class UsageReceiptTests(SimpleTestCase):
 @override_settings(
     LLMOPS_LIVE_ENABLED=True,
     LLMOPS_BUDGET_TOKEN=TOKEN,
-    LLMOPS_INCREMENTAL_BUDGET_ENABLED=False,
 )
 class FaithfulnessUsageCorrectionTests(TransactionTestCase):
     max_calls = 8

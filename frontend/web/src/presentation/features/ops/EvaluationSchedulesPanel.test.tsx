@@ -260,13 +260,13 @@ describe('일별 정기 평가 계획', () => {
     expect(screen.getByLabelText('정기 평가 자료')).toHaveProperty('value', dataset.id)
   })
   it('입력 한도가 없으면 정기 계획 승인을 차단한다', async () => {
-    const value = { ...readiness, remaining: { ...remaining, input_tokens: null }, warnings: [{ code: 'INPUT_BUDGET_UNCONFIGURED', message: '누적 입력 토큰 한도가 설정되지 않았습니다.' }] }
+    const value = { ...readiness, state: 'blocked', remaining: { ...remaining, input_tokens: null }, blockers: [{ code: 'INPUT_BUDGET_REQUIRED', message: '누적 입력 토큰 한도가 설정되지 않았습니다.' }] }
     setup({ readinessResult: value }); mount()
-    await screen.findByText('설정·예산 점검: 조회 완료')
+    await screen.findByText('설정·예산 점검: 조회 완료 · 부족 조건 있음')
     expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
     expect(screen.getByRole('button', { name: '정기 계획 내용 확인' })).toHaveProperty('disabled', true)
     expect(screen.getByText(/정기 계획에는 누적 입력 토큰 한도가 필수/)).toBeTruthy()
-    expect(within(screen.getByRole('list', { name: '정기 계획 주의 사항' })).getByText('누적 입력 토큰 한도가 설정되지 않았습니다.')).toBeTruthy()
+    expect(within(screen.getByRole('list', { name: '정기 계획 차단 사유' })).getByText('누적 입력 토큰 한도가 설정되지 않았습니다.')).toBeTruthy()
   })
   it.each([
     ['없음', {}],
@@ -278,14 +278,16 @@ describe('일별 정기 평가 계획', () => {
     await waitFor(() => expect(screen.getByRole('checkbox')).toHaveProperty('disabled', false))
     expect(screen.queryByText(/일별 예산/)).toBeNull()
   })
-  it('호출별 예약 점검이 통과해도 전체 한도가 최대량 미만이면 정기 승인을 차단한다', async () => {
-    const required = { calls: 2, input_tokens: 65536, output_tokens: 4000 }
+  it('한 번 실행할 최대량보다 잔여 토큰이 적으면 정기 승인을 차단한다', async () => {
+    const required = capacity
     const small = { calls: 10, input_tokens: 32768, output_tokens: 2000 }
-    const warnings = ['INPUT_TOKENS', 'OUTPUT_TOKENS'].map((item) => ({ code: `PARTIAL_${item}`, message: '실행 중 중단될 수 있습니다.' }))
-    setup({ readinessResult: { ...readiness, incremental_tokens: true, required, warnings, remaining: small } }); mount()
-    await screen.findByText('설정·예산 점검: 조회 완료')
+    const blockers = [{ code: 'INSUFFICIENT_INPUT_TOKENS', message: '입력 토큰 한도 부족' },
+      { code: 'INSUFFICIENT_OUTPUT_TOKENS', message: '출력 토큰 한도 부족' }]
+    setup({ readinessResult: { ...readiness, state: 'blocked', required, blockers, remaining: small } }); mount()
+    await screen.findByText('설정·예산 점검: 조회 완료 · 부족 조건 있음')
     expect(screen.getByRole('checkbox')).toHaveProperty('disabled', true)
-    expect(screen.getByText(/정기 평가는 회당 최대량을 전부 예약하므로/)).toBeTruthy()
+    expect(screen.getByText('입력 토큰 한도 부족')).toBeTruthy()
+    expect(screen.getByText('출력 토큰 한도 부족')).toBeTruthy()
   })
   it('전체 부족량과 차단 사유를 분리하고 실제 0과 미설정을 구분한다', async () => {
     const left = { calls: 0, input_tokens: 0, output_tokens: 0 }

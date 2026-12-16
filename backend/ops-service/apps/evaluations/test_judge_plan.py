@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 
-from .budget import BudgetUnavailable, operation_plan, recorded_operation_plan
+from .budget import BudgetUnavailable, operation_plan, verify_recorded_calls
 
 
 class JudgeOperationPlanTests(SimpleTestCase):
@@ -48,7 +48,7 @@ class JudgeOperationPlanTests(SimpleTestCase):
         run = SimpleNamespace(execution_spec=spec, execution_mode="judge", live_config=self.config)
         with self.assertRaises(BudgetUnavailable):
             operation_plan(run)
-        plan = recorded_operation_plan(run)
+        plan = verify_recorded_calls(run, SimpleNamespace(max_calls=10), [])
         self.assertEqual(len(plan), 10)
         self.assertEqual(
             [row["id"] for row in plan],
@@ -72,14 +72,20 @@ class JudgeOperationPlanTests(SimpleTestCase):
         spec = self.historical_spec(self.config)
         spec["model_operations"][0]["model"] = "other"
         with self.assertRaises(BudgetUnavailable):
-            recorded_operation_plan(
+            verify_recorded_calls(
                 SimpleNamespace(
                     execution_spec=spec, execution_mode="judge", live_config=self.config
-                )
+                ),
+                SimpleNamespace(max_calls=10),
+                [],
             )
         incomplete = {**self.config, "answer_relevancy_enabled": False}
         spec = self.historical_spec(incomplete)
         with self.assertRaises(BudgetUnavailable):
-            recorded_operation_plan(
-                SimpleNamespace(execution_spec=spec, execution_mode="judge", live_config=incomplete)
+            verify_recorded_calls(
+                SimpleNamespace(
+                    execution_spec=spec, execution_mode="judge", live_config=incomplete
+                ),
+                SimpleNamespace(max_calls=10),
+                [],
             )

@@ -1754,7 +1754,7 @@ Ops 전체 MySQL 테스트, 평가 실행기 전체 pytest, Web 전체 검증이
 usage 검증·Ops 정산 → 벡터 검증·캐시 → 종료 후 미사용 예약 반환`.
 실제 API 대신 HTTP 대역을 사용했고 개발 DB·사용량·실제 승인 기록은 변경하지 않았다.
 
-과거 기록을 조회할 때는 [Ops의 임베딩 예산과 사용량 보정](../backend/ops-service/README.md#과거-임베딩-예산과-사용량-보정)과
+과거 기록을 조회할 때는 [Ops의 과거 임베딩 사용량](../backend/ops-service/README.md#과거-임베딩-사용량)과
 [과거 임베딩 사용량 기록](../evaluation/answer-history/README.md#과거-임베딩-사용량-기록)을 참고한다.
 이번 변경은 `skn-96`에 기록하며 최종 SHA의 전체 CI를 별도로 확인한다. 실제 Kubernetes 연결·현재 모델 품질 검증으로 판단하지 않는다.
 

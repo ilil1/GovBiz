@@ -996,7 +996,6 @@ def manifest_destination(config, image_map, vercel_origin=None):
                             key: "false"
                             for key in (
                                 "LLMOPS_LIVE_ENABLED",
-                                "LLMOPS_RAG_LIVE_ENABLED",
                                 "LLMOPS_SCHEDULES_ENABLED",
                             )
                         }

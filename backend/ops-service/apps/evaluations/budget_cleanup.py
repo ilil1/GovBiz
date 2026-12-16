@@ -6,7 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from . import orchestration
-from .budget import BudgetUnavailable, _close_reservation, call_limits, recorded_operation_plan
+from .budget import BudgetUnavailable, _close_reservation, call_limits, verify_recorded_calls
 from .budget_reporting import budget_totals, reservation_data
 from .execution_contract import run_parameters
 from .execution_spec import digest
@@ -91,7 +91,6 @@ def cleanup_reservation(*, run_id, actor, reason, request_id, apply=False):
             or locked.max_input_tokens != reservation.max_input_tokens
             or locked.reserved_input_tokens != reservation.reserved_input_tokens
             or locked.reserved_output_tokens != reservation.reserved_output_tokens
-            or locked.incremental_tokens != reservation.incremental_tokens
             or locked.max_calls != locked_run.live_config.get("max_model_calls")
             or locked.max_output_tokens != locked_run.live_config.get("max_output_tokens")
             or locked_run.execution_id != run.execution_id
@@ -110,51 +109,16 @@ def cleanup_reservation(*, run_id, actor, reason, request_id, apply=False):
             raise CleanupUnavailable("전체 예산과 상세 장부가 일치하지 않아 정리를 거절했습니다.")
         calls = list(locked.calls.order_by("sequence"))
         try:
-            plan = recorded_operation_plan(locked_run)
+            verify_recorded_calls(locked_run, locked, calls)
         except BudgetUnavailable:
             raise CleanupUnavailable("실행 작업 명세를 확인할 수 없습니다.") from None
-        faithfulness = locked_run.live_config.get("faithfulness_enabled") is True
-        sequences = {call.sequence for call in calls}
-        if (
-            (
-                locked_run.execution_spec.get("evaluation_scope")
-                != "source-chunks-retrieval-answer"
-                and not faithfulness
-                and [call.sequence for call in calls] != list(range(len(calls)))
+        if (calls and locked.worker_id is None) or any(
+            call.settled_at
+            and (
+                call.output_tokens > call_limits(call)[1]
+                or (call_limits(call)[0] is not None and call.input_tokens > call_limits(call)[0])
             )
-            or (
-                faithfulness
-                and (
-                    plan is None
-                    or (
-                        bool(calls)
-                        and any(
-                            index not in sequences
-                            and plan[index]["kind"] not in {"faithfulness", "answer_relevancy"}
-                            for index in range(min(calls[-1].sequence + 1, len(plan)))
-                        )
-                    )
-                )
-            )
-            or (plan is not None and len(plan) != locked.max_calls)
-            or any(
-                call.sequence >= locked.max_calls
-                or (plan is not None and call.operation_id != plan[call.sequence]["id"])
-                for call in calls
-            )
-            or len(calls) > locked.max_calls
-            or (calls and locked.worker_id is None)
-            or any(
-                call.settled_at
-                and (
-                    call.output_tokens > call_limits(call)[1]
-                    or (
-                        call_limits(call)[0] is not None
-                        and call.input_tokens > call_limits(call)[0]
-                    )
-                )
-                for call in calls
-            )
+            for call in calls
         ):
             raise CleanupUnavailable("소유자·호출 번호·출력 장부를 확인할 수 없습니다.")
         breakdown = reservation_data(locked)["breakdown"]

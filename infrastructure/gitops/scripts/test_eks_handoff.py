@@ -645,7 +645,6 @@ class HandoffTests(unittest.TestCase):
                     "DJANGO_COOKIE_SECURE": "true",
                     "LLMOPS_LIVE_ENABLED": "false",
                     "LLMOPS_LIVE_FORCE_DISABLED": "true",
-                    "LLMOPS_RAG_LIVE_ENABLED": "false",
                     "LLMOPS_SCHEDULES_ENABLED": "false",
                 },
             ),

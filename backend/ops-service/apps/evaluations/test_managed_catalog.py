@@ -32,7 +32,7 @@ CATALOG = "/api/v1/ops/evaluation-catalog"
 DATASET_URL = "/api/v1/ops/datasets"
 
 
-@override_settings(LLMOPS_LIVE_ENABLED=False, LLMOPS_RAG_LIVE_ENABLED=False)
+@override_settings(LLMOPS_LIVE_ENABLED=False)
 class ManagedCatalogTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="managed-catalog-admin")

@@ -128,16 +128,15 @@ const liveConfigSchema = z.object({
   max_total_input_tokens: z.number().int().positive().optional(), max_total_output_tokens: z.number().int().positive().optional(),
   model: z.string(), fixture_sha256: z.string(), max_model_calls: z.number().int().positive(), max_output_tokens: z.number().int().positive(),
 })
-export const supportsMandatoryEvaluation = (config: z.infer<typeof liveConfigSchema>, caseCount: number) =>
+export const supportsMandatoryEvaluation = (config: z.infer<typeof liveConfigSchema>, expectedCalls?: number) =>
   config.faithfulness_enabled === true && config.faithfulness_version === '4.3.7'
   && config.answer_relevancy_enabled === true && config.answer_relevancy_version === '4.3.7'
-  && config.max_model_calls === caseCount * 6
+  && (expectedCalls === undefined || config.max_model_calls === expectedCalls)
 
 const sessionSchema = z.object({
   user: z.object({ id: z.string(), username: z.string() }).nullable(),
   csrf_token: z.string(),
   live_enabled: z.boolean(),
-  incremental_tokens: z.boolean().default(false),
   search_traces_url: z.url().refine((value) => /^https?:\/\//.test(value)).nullable().default(null),
 })
 const evaluationCatalogSchema = z.object({
@@ -274,7 +273,6 @@ const budgetSummarySchema = z.object({
   recent_changes: z.array(budgetChangeSchema),
 })
 const budgetReservationSchema = z.object({
-  incremental_tokens: z.boolean().optional(),
   max_input_tokens: z.number().int().positive().nullable().optional(),
   reserved_input_tokens: z.number().int().nonnegative().nullable().optional(),
   reserved_output_tokens: z.number().int().nonnegative().optional(),
@@ -488,7 +486,6 @@ const readinessAmountsSchema = z.object({
 })
 const readinessIssueSchema = z.object({ code: z.string().min(1), message: z.string().min(1) })
 const liveReadinessSchema = z.object({
-  incremental_tokens: z.boolean().optional(),
   as_of: z.iso.datetime({ offset: true }), dataset_id: z.string(), execution_profile: z.string().regex(/^[a-f0-9]{64}$/),
   evaluation_scope: z.literal('fixed-answer-context-only'), model: z.string().min(1),
   state: z.enum(['blocked', 'checked']),
@@ -499,18 +496,25 @@ const liveReadinessSchema = z.object({
   if ((value.state === 'blocked') !== (value.blockers.length > 0)) return false
   if (value.state === 'blocked') return true
   const left = value.remaining
-  if (!left || left.calls < value.required.calls) return false
-  const partial = (key: 'INPUT_TOKENS' | 'OUTPUT_TOKENS') =>
-    value.incremental_tokens === true && value.warnings.some((issue) => issue.code === `PARTIAL_${key}`)
-  return (left.output_tokens >= value.required.output_tokens || partial('OUTPUT_TOKENS'))
-    && (left.input_tokens === null
-      ? value.warnings.length > 0
-      : left.input_tokens >= value.required.input_tokens || partial('INPUT_TOKENS'))
+  return left !== null && left.input_tokens !== null
+    && left.calls >= value.required.calls
+    && left.input_tokens >= value.required.input_tokens
+    && left.output_tokens >= value.required.output_tokens
 }, '실행 설정·예산 점검 결과가 일치하지 않습니다.')
 
 export type LiveReadiness = z.infer<typeof liveReadinessSchema>
 export type OpsSession = z.infer<typeof sessionSchema>
 export type EvaluationCatalog = z.infer<typeof evaluationCatalogSchema>
+
+// 모델과 프롬프트는 같은 자료에 대해 서버가 정한 호출 계획을 사용한다.
+export function liveOptions(dataset?: EvaluationCatalog['datasets'][number]) {
+  if (!dataset) return []
+  const { live_config, live_options, execution_profiles } = dataset
+  const options = live_options ?? (live_config && execution_profiles.live
+    ? [{ live_config, execution_profile: execution_profiles.live }] : [])
+  return options.filter((option) => supportsMandatoryEvaluation(option.live_config, live_config?.max_model_calls))
+}
+
 const scheduleSchema = z.object({
   id: z.uuid(), dataset_id: z.string(), dataset_label: z.string().optional(), requested_by: z.string(),
   request: z.object({
@@ -614,8 +618,6 @@ async function request<T>(path: string, schema: z.ZodType<T>, options: RequestIn
       : error?.code === 'INVALID_RAG_REVIEW' ? '검토 항목과 의견을 확인하세요. 미측정 항목은 판단 보류만 저장할 수 있습니다.'
       : error?.code === 'INVALID_RAG_REFERENCE_REVIEW' ? '전체 대상 자료의 확인과 참조 검토 근거를 입력하세요.'
       : error?.code === 'RAG_EVALUATION_RETIRED' ? '이전 근거 검색 평가는 더 이상 사용할 수 없습니다.'
-      : error?.code === 'JUDGE_RESUME_INPUTS_UNAVAILABLE' ? '저장된 답변이나 판정 조건을 확인하지 못했습니다. 상태와 사용량을 다시 확인해 주세요.'
-      : error?.code === 'BUDGET_POLICY_CHANGED' ? '토큰 확보 방식이 변경되었습니다. 새로고침 후 조건을 다시 확인해 주세요.'
       : error?.code === 'CANCEL_FORBIDDEN' ? '평가를 요청한 계정만 취소할 수 있습니다.'
       : error?.code === 'CANCEL_CONFLICT' ? '이미 종료된 평가입니다. 상태를 다시 확인하세요.'
       : error?.code === 'PROMPT_RELEASES_DISABLED' ? '이 환경에서는 운영 프롬프트 관리가 꺼져 있습니다.'
@@ -716,9 +718,10 @@ export const createEvaluationSchedule = (data: ScheduleInput, owner: string) => 
 export const pauseEvaluationSchedule = (id: string, data: { request_id: string; reason: string }, owner: string) => post(`/schedules/${encodeURIComponent(id)}/pause`, data,
   scheduleSchema.refine((value) => value.id === id && value.state === 'paused' && value.paused_by === owner && value.pause_reason === data.reason), false, owner)
 export const getBudgetSummary = (signal?: AbortSignal) => request('/budget', budgetSummarySchema.extend({ as_of: z.string() }), { signal })
-export const getLiveReadiness = (datasetId: string, executionProfile: string, signal?: AbortSignal, model?: string, promptId?: string, faithfulnessEnabled = false) => request(
+export const getLiveReadiness = (datasetId: string, executionProfile: string, signal?: AbortSignal, model?: string, promptId?: string, faithfulnessEnabled = false, expectedCalls?: number) => request(
   `/evaluations/live-readiness?${new URLSearchParams({ dataset_id: datasetId, execution_profile: executionProfile, ...(model ? { model } : {}), ...(promptId ? { prompt_id: promptId } : {}), ...(faithfulnessEnabled ? { faithfulness_enabled: 'true' } : {}) })}`,
-  liveReadinessSchema.refine((value) => value.dataset_id === datasetId && value.execution_profile === executionProfile && (!model || value.model === model), '선택한 실행 설정과 점검 결과가 다릅니다.'), { signal },
+  liveReadinessSchema.refine((value) => value.dataset_id === datasetId && value.execution_profile === executionProfile && (!model || value.model === model)
+    && (expectedCalls === undefined || value.required.calls === expectedCalls), '선택한 실행 설정과 점검 결과가 다릅니다.'), { signal },
 )
 export const getBudgetReservations = (page: number, signal?: AbortSignal) => request(`/budget/reservations?page=${page}`, budgetPageSchema, { signal })
 export const getUnaccountedRuns = (page: number, signal?: AbortSignal) => request(`/budget/unaccounted-runs?page=${page}`, unaccountedRunsSchema, { signal })
@@ -773,10 +776,9 @@ export const saveEvaluationCaseReview = (id: string, caseId: string, decision: C
 export const promoteEvaluationBaseline = (id: string, reviewId: number, version: number) => post(`/evaluations/${encodeURIComponent(id)}/baseline`, { review_id: reviewId, baseline_version: version }, reviewSchema)
 export const clearEvaluationBaseline = (id: string, version: number, reason: string) => post(`/evaluations/${encodeURIComponent(id)}/baseline`, { baseline_version: version, reason }, reviewSchema, false, undefined, 'DELETE')
 export const cancelEvaluation = (id: string, owner: string) => post(`/evaluations/${encodeURIComponent(id)}/cancel`, {}, runSchema, false, owner)
-export const submitEvaluation = (requestId: string, datasetId: string, candidateCaptureId: string, referenceCaptureId: string, liveConfig: z.infer<typeof liveConfigSchema> | null = null, baselineVersion: number | null = null, owner?: string, executionProfile: string | null = null, incrementalTokens?: boolean) => post('/evaluations', {
+export const submitEvaluation = (requestId: string, datasetId: string, candidateCaptureId: string, referenceCaptureId: string, liveConfig: z.infer<typeof liveConfigSchema> | null = null, baselineVersion: number | null = null, owner?: string, executionProfile: string | null = null) => post('/evaluations', {
   request_id: requestId, dataset_id: datasetId, candidate_capture_id: candidateCaptureId, reference_capture_id: referenceCaptureId,
   execution_mode: liveConfig ? 'live' : 'replay', live_config: liveConfig ?? {}, confirm_paid_run: liveConfig !== null, baseline_version: baselineVersion, execution_profile: executionProfile,
-  ...(liveConfig && incrementalTokens !== undefined ? { incremental_tokens: incrementalTokens } : {}),
 }, runSchema, true, owner)
 
 
@@ -784,7 +786,6 @@ export const evaluationSubmissionSchema = z.object({
   request_id: z.uuid(), dataset_id: z.string().min(1).max(100),
   candidate_capture_id: z.string().min(1).max(100), reference_capture_id: z.string().min(1).max(100),
   execution_profile: z.string().regex(/^[a-f0-9]{64}$/).nullable().default(null),
-  incremental_tokens: z.boolean().optional(),
   live_config: liveConfigSchema.nullable(), baseline_version: z.number().int().positive().nullable(),
-}).strict()
+})
 export type EvaluationSubmission = z.infer<typeof evaluationSubmissionSchema>

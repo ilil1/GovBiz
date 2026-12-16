@@ -82,9 +82,7 @@ class LiveReadinessQueryTests(SimpleTestCase):
 
 @override_settings(
     LLMOPS_LIVE_ENABLED=True,
-    LLMOPS_RAG_LIVE_ENABLED=True,
     LLMOPS_BUDGET_TOKEN=TOKEN,
-    LLMOPS_INCREMENTAL_BUDGET_ENABLED=True,
 )
 class LiveReadinessTests(TestCase):
     def setUp(self):
@@ -230,7 +228,7 @@ class LiveReadinessTests(TestCase):
         self.assertIn("INPUT_BUDGET_REQUIRED", {issue["code"] for issue in self.read()["blockers"]})
         self.assertIsNone(self.read()["remaining"]["input_tokens"])
 
-    def test_maximum_is_informational_and_only_minimum_shortages_block(self):
+    def test_maximum_is_required_for_calls_input_and_output(self):
         required = self.read()["required"]
         self.budget.call_limit = required["calls"]
         self.budget.input_token_limit = required["input_tokens"]
@@ -243,11 +241,11 @@ class LiveReadinessTests(TestCase):
         self.budget.save()
         data = self.read()
         self.assertEqual(data["state"], "blocked")
-        self.assertEqual({row["code"] for row in data["blockers"]}, {"INSUFFICIENT_CALLS"})
         self.assertEqual(
-            {row["code"] for row in data["warnings"]},
-            {"PARTIAL_INPUT_TOKENS", "PARTIAL_OUTPUT_TOKENS"},
+            {row["code"] for row in data["blockers"]},
+            {"INSUFFICIENT_CALLS", "INSUFFICIENT_INPUT_TOKENS", "INSUFFICIENT_OUTPUT_TOKENS"},
         )
+        self.assertEqual(data["warnings"], [])
         self.budget.call_limit = required["calls"]
         self.budget.input_token_limit = 0
         self.budget.output_token_limit = 1999
@@ -258,14 +256,13 @@ class LiveReadinessTests(TestCase):
             {"INSUFFICIENT_INPUT_TOKENS", "INSUFFICIENT_OUTPUT_TOKENS"},
         )
 
-    @override_settings(LLMOPS_INCREMENTAL_BUDGET_ENABLED=False)
-    def test_legacy_mode_requires_total_maximum_and_reports_its_policy(self):
+    def test_one_call_capacity_cannot_cover_the_whole_evaluation(self):
         self.budget.call_limit = 36
         self.budget.input_token_limit = 32768
         self.budget.output_token_limit = 2000
         self.budget.save()
         data = self.read()
-        self.assertFalse(data["incremental_tokens"])
+        self.assertNotIn("incremental_tokens", data)
         self.assertEqual(
             {issue["code"] for issue in data["blockers"]},
             {"INSUFFICIENT_INPUT_TOKENS", "INSUFFICIENT_OUTPUT_TOKENS"},
@@ -307,7 +304,6 @@ class LiveReadinessTests(TestCase):
                     "reference_capture_id": FIXED,
                     "execution_mode": "live",
                     "confirm_paid_run": True,
-                    "incremental_tokens": True,
                     **option,
                 },
                 format="json",
@@ -320,8 +316,12 @@ class LiveReadinessTests(TestCase):
         )
         reservation = run.budget_reservation
         self.assertEqual(response.data["required"]["calls"], reservation.max_calls)
-        self.assertEqual(reservation.reserved_input_tokens, 0)
-        self.assertEqual(reservation.reserved_output_tokens, 0)
+        self.assertEqual(
+            reservation.reserved_input_tokens, response.data["required"]["input_tokens"]
+        )
+        self.assertEqual(
+            reservation.reserved_output_tokens, response.data["required"]["output_tokens"]
+        )
 
     def test_model_profile_mismatch_or_removed_model_never_becomes_ready(self):
         response = self.client.get(URL, self.query(model="gpt-6-sol"))
