@@ -70,6 +70,11 @@ beforeEach(() => {
     if (path.includes('/api/v1/admin/ai-request-metrics/daily?')) { const query = new URL(path, 'http://localhost').searchParams; return json({ from: query.get('from'), to: query.get('to'), scope: 'core-http-requests', days: [] }) }
     if (path.includes('/api/v1/admin/ai-request-metrics?')) { const query = new URL(path, 'http://localhost').searchParams; return json({ from: query.get('from'), to: query.get('to'), scope: 'core-http-requests', features: [] }) }
     if (path === '/api/v1/ops/prompts') return json({ prompts: [] })
+    if (path === '/api/v1/ops/prompts/production') return json({ environment: 'development', release: {
+      version: 0, name: '서비스 기본 프롬프트', text: '등록 전 기본 지침', sha256: 'c'.repeat(64),
+      evaluation_version: null, previous_version: null, restored_version: null, actor: null, run_id: null,
+      review_id: null, created_at: null, reason: null,
+    } })
     if (path === '/api/v1/ops/evaluation-catalog') return json({ datasets: [dataset, comparisonDataset] })
     if (path === '/api/v1/ops/datasets') return json({ datasets: [], builtin_count: 10 })
     if (path.includes('/api/v1/admin/ai-costs?')) { const query = new URL(path, 'http://localhost').searchParams; return json({ ...serviceUsage, from: query.get('from'), to: query.get('to') }) }
@@ -313,7 +318,7 @@ describe('운영 세션과 평가 자료 조회 분리', () => {
 })
 
 describe('React LLMOps 운영 화면', () => {
-  it('기본 프롬프트의 본문과 해시를 확인하고 새 버전 작성란에 복사한다', async () => {
+  it('새 평가는 기본 프롬프트를 조회만 하고 운영 메뉴에서 새 버전으로 복사한다', async () => {
     const original = fetchMock.getMockImplementation()!
     const prompt = { text: '제공된 공고 근거만 사용하세요.\n인용 번호를 확인하세요.', sha256: 'a'.repeat(64) }
     fetchMock.mockImplementation((path, options) => path === '/api/v1/ops/prompts/default'
@@ -325,6 +330,13 @@ describe('React LLMOps 운영 화면', () => {
     fireEvent.click(screen.getByText('기본 프롬프트 내용 보기'))
     expect(await screen.findByText('제공된 공고 근거만 사용하세요. 인용 번호를 확인하세요.')).toBeTruthy()
     expect(screen.getByText(`SHA-256: ${prompt.sha256}`)).toBeTruthy()
+    expect(screen.queryByText('새 프롬프트 버전 등록')).toBeNull()
+    expect(screen.queryByText('기본 프롬프트로 새 버전 작성')).toBeNull()
+    expect(fetchMock.mock.calls.some(([path]) => path === '/api/v1/ops/prompts/production')).toBe(false)
+    fireEvent.click(screen.getByRole('link', { name: '프롬프트 관리로 이동' }))
+    await screen.findByRole('heading', { name: '프롬프트 관리', level: 1 })
+    fireEvent.click(screen.getByText('기본 프롬프트 내용 보기'))
+    await screen.findByText(`SHA-256: ${prompt.sha256}`)
     fireEvent.click(screen.getByRole('button', { name: '기본 프롬프트로 새 버전 작성' }))
     expect(screen.getByRole('textbox', { name: '프롬프트 본문' })).toHaveProperty('value', prompt.text)
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: '프롬프트 본문' }))
@@ -376,7 +388,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.getByText(prompt.text)).toBeTruthy()
   })
 
-  it('프롬프트 버전을 등록하고 선택한 설정으로 점검 및 평가한다', async () => {
+  it('운영 메뉴에서 등록한 평가용 버전은 운영에 반영되지 않고 새 평가에서 선택한 설정으로 점검 및 평가한다', async () => {
     const original = fetchMock.getMockImplementation()!
     const prompt = { id: '30000000-0000-4000-8000-000000000003', name: '인용 지침 v2', text: '근거 순번을 명확히 인용하세요.', sha256: 'a'.repeat(64), created_at: '2026-12-05T00:00:00Z', source: 'langfuse', version: 2 }
     const snapshot = { id: prompt.id, name: prompt.name, text: prompt.text, sha256: prompt.sha256, version: prompt.version }
@@ -389,27 +401,34 @@ describe('React LLMOps 운영 화면', () => {
       if (path.startsWith('/api/v1/ops/prompt-profile?')) return Promise.resolve(json({ live_config: customConfig, execution_profile: customProfile }))
       return original(path, options)
     })
-    open()
-    await evaluationStep(2)
-    fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
-    fireEvent.click(screen.getByText('새 프롬프트 버전 등록'))
+    open('/ops/prompts')
+    fireEvent.click(await screen.findByRole('button', { name: '새 프롬프트 버전 등록' }))
     fireEvent.change(screen.getByRole('textbox', { name: '버전 이름' }), { target: { value: prompt.name } })
     fireEvent.change(screen.getByRole('textbox', { name: '프롬프트 본문' }), { target: { value: prompt.text } })
     await waitFor(() => expect(screen.getByRole('button', { name: '프롬프트 버전 등록' })).toHaveProperty('disabled', false))
     fireEvent.click(screen.getByRole('button', { name: '프롬프트 버전 등록' }))
-    await waitFor(() => expect(screen.getByLabelText('평가 프롬프트 버전')).toHaveProperty('value', prompt.id))
-    expect(screen.getByRole('option', { name: /인용 지침 v2 · Langfuse v2/ })).toBeTruthy()
-    await waitFor(() => expect(screen.getByRole('button', { name: '다음: 비교하고 실행' })).toHaveProperty('disabled', false))
+    await screen.findByText(/평가 v2 등록 완료/)
     const create = fetchMock.mock.calls.find(([path, options]) => path === '/api/v1/ops/prompts' && options?.method === 'POST')!
     expect(JSON.parse(create[1]!.body as string)).toEqual({ name: prompt.name, text: prompt.text })
-    fireEvent.click(screen.getByText('선택한 프롬프트 내용 보기'))
+    fireEvent.click(screen.getByText('본문 보기'))
     fireEvent.click(screen.getByRole('button', { name: '이 버전으로 새 버전 작성' }))
     expect(screen.getByRole('textbox', { name: '버전 이름' })).toHaveProperty('value', prompt.name)
     expect(screen.getByRole('textbox', { name: '프롬프트 본문' })).toHaveProperty('value', prompt.text)
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: '프롬프트 본문' }))
     expect(fetchMock.mock.calls.filter(([path, options]) => path === '/api/v1/ops/prompts' && options?.method === 'POST')).toHaveLength(1)
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '취소' }))
+    fireEvent.click(screen.getByRole('link', { name: '새 평가 만들기' }))
+    await evaluationStep(2)
+    fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
+    await screen.findByRole('option', { name: /인용 지침 v2 · 평가 v2/ })
+    fireEvent.change(screen.getByLabelText('평가 프롬프트 버전'), { target: { value: prompt.id } })
+    expect(screen.getByLabelText('평가 프롬프트 버전')).toHaveProperty('value', prompt.id)
+    fireEvent.click(screen.getByText('선택한 프롬프트 내용 보기'))
+    expect(screen.queryByText('이 버전으로 새 버전 작성')).toBeNull()
+    await waitFor(() => expect(screen.getByRole('button', { name: '다음: 비교하고 실행' })).toHaveProperty('disabled', false))
     await evaluationStep(3)
-    expect(within(screen.getByRole('region', { name: '평가 설정 요약' })).getByText(`${prompt.name} · Langfuse v${prompt.version} · ${prompt.sha256}`)).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: '평가 설정 요약' })).getByText(`${prompt.name} · 평가 v${prompt.version} · ${prompt.sha256}`)).toBeTruthy()
     await waitFor(() => expect(fetchMock.mock.calls.some(([path]) => {
       const query = new URL(path, 'http://localhost').searchParams
       return path.includes('/live-readiness?') && query.get('prompt_id') === prompt.id && query.get('faithfulness_enabled') === 'true'
@@ -476,10 +495,8 @@ describe('React LLMOps 운영 화면', () => {
       if (path === '/api/v1/ops/prompts') return Promise.resolve(json({ prompts: submitted ? [prompt] : [] }))
       return original(path, options)
     })
-    open()
-    await evaluationStep(2)
-    fireEvent.click(screen.getByRole('radio', { name: '새 응답 생성' }))
-    fireEvent.click(screen.getByText('새 프롬프트 버전 등록'))
+    open('/ops/prompts')
+    fireEvent.click(await screen.findByRole('button', { name: '새 프롬프트 버전 등록' }))
     fireEvent.change(screen.getByRole('textbox', { name: '버전 이름' }), { target: { value: prompt.name } })
     fireEvent.change(screen.getByRole('textbox', { name: '프롬프트 본문' }), { target: { value: prompt.text } })
     const save = screen.getByRole('button', { name: '프롬프트 버전 등록' })
@@ -488,7 +505,9 @@ describe('React LLMOps 운영 화면', () => {
     expect(await screen.findByText(/프롬프트 등록 결과를 확인하지 못했습니다/)).toBeTruthy()
     expect(save).toHaveProperty('disabled', true)
     fireEvent.click(screen.getByRole('button', { name: '목록 다시 불러오기' }))
-    expect(await screen.findByRole('option', { name: /후보 · Langfuse v3/ })).toBeTruthy()
+    const list = await screen.findByRole('list', { name: '평가 프롬프트 버전 목록' })
+    expect(within(list).getByText('후보')).toBeTruthy()
+    expect(within(list).getByText('평가 v3')).toBeTruthy()
     expect(save).toHaveProperty('disabled', false)
     expect(fetchMock.mock.calls.filter(([path, options]) => path === '/api/v1/ops/prompts' && options?.method === 'POST')).toHaveLength(1)
   })
@@ -513,7 +532,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(screen.getByRole('option', { name: '기본 프롬프트' })).toBeTruthy()
     if (mode === '수동') fireEvent.click(screen.getByRole('button', { name: '목록 다시 불러오기' }))
     await act(async () => { await vi.advanceTimersByTimeAsync(mode === '수동' ? 0 : 3_000) })
-    expect(screen.getByRole('option', { name: /후보 · Langfuse v3/ })).toBeTruthy()
+    expect(screen.getByRole('option', { name: /후보 · 평가 v3/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '목록 다시 불러오기' })).toBeNull()
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
     expect(reads).toBe(2)
@@ -3603,10 +3622,20 @@ it('작업 메뉴마다 해당 기능만 표시하고 다른 기능의 조회를
   await screen.findByRole('region', { name: '평가 실행 이력' })
   const menu = within(screen.getByRole('navigation', { name: 'LLMOps 작업 메뉴' }))
   expect(menu.getByRole('link', { name: '평가 이력' }).getAttribute('aria-current')).toBe('page')
+  expect(screen.queryByRole('button', { name: '운영 프롬프트' })).toBeNull()
+  expect(fetchMock.mock.calls.some(([path]) => path.includes('/ops/prompts'))).toBe(false)
   expect(screen.queryByRole('region', { name: '평가 실행' })).toBeNull()
   expect(screen.queryByRole('region', { name: '평가 예산' })).toBeNull()
   expect(screen.queryByRole('region', { name: '정기 평가 계획' })).toBeNull()
   expect(fetchMock.mock.calls.some(([path]) => path.includes('/budget/') || path.includes('/schedules?'))).toBe(false)
+  const manage = within(menu.getByRole('region', { name: '운영' })).getByRole('link', { name: '프롬프트 관리' })
+  expect(manage.getAttribute('href')).toBe('/ops/prompts')
+  fireEvent.click(manage)
+  await screen.findByRole('heading', { level: 1, name: '프롬프트 관리' })
+  expect(manage.getAttribute('aria-current')).toBe('page')
+  expect(document.title).toBe('GovBiz · 프롬프트 관리')
+  expect(screen.queryByRole('region', { name: '평가 실행 이력' })).toBeNull()
+  expect(fetchMock.mock.calls.some(([path]) => path.includes('/evaluation-catalog'))).toBe(false)
   fireEvent.click(menu.getByRole('link', { name: '새 평가' }))
   await screen.findByRole('region', { name: '평가 실행' })
   expect(screen.queryByRole('region', { name: '평가 실행 이력' })).toBeNull()

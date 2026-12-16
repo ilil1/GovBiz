@@ -142,7 +142,7 @@ export function EvaluationReviewPanel({ runId, owner, prompt, executionMode, isS
     if (isScheduled) return blocked('정기 평가는 운영 중인 프롬프트를 사용해요. 새 평가에서 적용할 버전을 직접 선택해 주세요.')
     if (executionMode !== 'live') return blocked('저장된 답변을 사용한 평가예요. 새 평가에서 ‘새 응답 생성’을 선택하고 적용할 프롬프트 버전을 지정해 주세요.')
     if (!prompt?.version) return blocked(prompt
-      ? '이 프롬프트에는 Langfuse 버전이 없어요. 새 평가에서 프롬프트를 새 버전으로 등록하고 평가해 주세요.'
+      ? '이 프롬프트에는 Langfuse 버전이 없어요. 운영 메뉴의 ‘프롬프트 관리’에서 새 버전으로 등록한 뒤 ‘새 평가’에서 선택해 주세요.'
       : '기본 프롬프트를 사용한 평가예요. 새 평가에서 ‘새 응답 생성’을 선택하고 Langfuse에 등록한 프롬프트 버전으로 평가해 주세요.')
     if (!owner) return blocked('관리자 로그인 상태를 확인해 주세요.')
     if (busy || loading) return blocked('검토 기록을 갱신하고 있어요.')

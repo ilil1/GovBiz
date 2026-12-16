@@ -1117,7 +1117,7 @@ it('운영 적용에 필요한 판정과 승인을 각각 안내하고 저장 �
 
 it.each([
   ['기본 프롬프트', { executionMode: 'live' }, '기본 프롬프트를 사용한 평가'],
-  ['기존 DB 버전', { executionMode: 'live', prompt: { ...evaluationPrompt, version: undefined } }, 'Langfuse 버전이 없어요'],
+  ['기존 DB 버전', { executionMode: 'live', prompt: { ...evaluationPrompt, version: undefined } }, 'Langfuse 버전이 없어요. 운영 메뉴의 ‘프롬프트 관리’에서 새 버전으로 등록'],
   ['정기 평가', { executionMode: 'live', isScheduled: true, prompt: evaluationPrompt }, '정기 평가'],
   ['저장 답변', { executionMode: 'replay' }, '저장된 답변'],
 ] as const)('%s는 승인 후에도 운영 적용 조건과 비활성 버튼을 표시한다', async (_name, props, message) => {

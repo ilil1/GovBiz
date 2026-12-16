@@ -31,7 +31,7 @@ function PromptId({ id, label = 'ID' }: { id?: string | null; label?: string }) 
   </span>
 }
 
-function ReleaseInfo({ release, showApprovalLink = false }: { release: Release; showApprovalLink?: boolean }) {
+function ReleaseInfo({ release, showApprovalLink = false, historical = false }: { release: Release; showApprovalLink?: boolean; historical?: boolean }) {
   if (!release.created_at) return null
   const approvalRunId = showApprovalLink && release.run_id
   return <dl className="flex flex-wrap gap-x-6 gap-y-2 text-sm leading-6 [overflow-wrap:anywhere]">
@@ -62,7 +62,7 @@ function ReleaseInfo({ release, showApprovalLink = false }: { release: Release; 
         <span>{release.reason || '기록 없음'}</span>
         {approvalRunId && <Link to={`/ops/evaluations/${approvalRunId}`}
           className="inline-flex items-center gap-1 border-b border-current font-semibold leading-5 text-brand-primary no-underline [word-break:keep-all]">
-          현재 운영 버전을 승인한 평가 보기
+          {historical ? `운영 v${release.version} 승인 평가 보기` : '현재 운영 버전을 승인한 평가 보기'}
           <span aria-hidden="true">→</span>
         </Link>}
       </dd>
@@ -81,13 +81,24 @@ function PromptText({ value }: { value: Release }) {
   </details>
 }
 
+function ReleaseOrigin({ release }: { release: Release }) {
+  return <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+    <strong className="text-base [overflow-wrap:anywhere]">{label(release)}</strong>
+    {!!release.version && <PromptId id={release.prompt_id} />}
+    {release.evaluation_version && <>
+      <span className="font-semibold">원본 프롬프트 · 평가 v{release.evaluation_version}</span>
+      <PromptId id={release.source_prompt_id} />
+    </>}
+  </div>
+}
+
 function PromptSection({ detail, environment, badge, children }: {
   detail: boolean; environment?: string; badge?: ReactNode; children: ReactNode
 }) {
   const title = '공고 답변 운영 프롬프트'
   return <section aria-label={title} className={detail ? 'grid min-w-0 gap-3 rounded-xl border border-line bg-white p-4' : `${styles.card} grid min-w-0 gap-4`}>
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-      {detail ? <h4 className="text-base font-bold">{title}</h4> : <h3 className={styles.cardTitle}>{title}</h3>}
+      {detail ? <h4 className="text-base font-bold">{title}</h4> : <h2 className={styles.cardTitle}>{title}</h2>}
       {badge}
       {!detail && environment && <dl className="flex min-w-0 flex-wrap items-baseline gap-x-2 rounded-lg bg-surface-muted px-3 py-1.5 text-sm">
         <dt className="text-ink-muted">적용 환경</dt>
@@ -200,8 +211,9 @@ function ApprovedPromptReview({ comparison, onReview }: {
   </div>
 }
 
-export function ProductionPromptPanel({ owner, onExpired, candidate }: {
+export function ProductionPromptPanel({ owner, onExpired, candidate, children }: {
   owner: string; onExpired: () => void; candidate?: Candidate
+  children?: (releases: Release[]) => ReactNode
 }) {
   const [current, setCurrent] = useState<ProductionPrompt>()
   const [history, setHistory] = useState<Release[]>([])
@@ -264,10 +276,13 @@ export function ProductionPromptPanel({ owner, onExpired, candidate }: {
   const disabled = busy || !!error || !!target
   if (unavailable) {
     const message = '이 환경에서는 운영 프롬프트 관리가 꺼져 있습니다. AI와 Ops 서비스의 운영 프롬프트 설정을 확인해 주세요.'
-    return candidate ? <BlockedPromptReview reasons={[message]} /> : <p role="status" className={`${styles.card} text-sm text-ink-muted`}>{message}</p>
+    return candidate ? <BlockedPromptReview reasons={[message]} /> : <>
+      <p role="status" className={`${styles.card} text-sm text-ink-muted`}>{message}</p>
+      {children?.([])}
+    </>
   }
   const comparison = active && candidate ? comparePrompts(active, candidate) : undefined
-  return <PromptSection detail={!!candidate} environment={current?.environment} badge={comparison?.badge}>
+  const section = <PromptSection detail={!!candidate} environment={current?.environment} badge={comparison?.badge}>
     {error && <div className="flex flex-wrap items-center gap-3">
       <p role="alert" className="text-sm text-red-700">{error}</p>
       <button type="button" disabled={busy} className={styles.secondaryButton} onClick={() => setRevision((v) => v + 1)}>운영 버전 다시 조회</button>
@@ -278,36 +293,36 @@ export function ProductionPromptPanel({ owner, onExpired, candidate }: {
     {current && active && <>
       {comparison ? <ApprovedPromptReview key={active.version} comparison={comparison}
         onReview={disabled ? undefined : () => setTarget(comparison.candidate)} /> : <>
-        <div className="grid min-w-0 gap-2 rounded-xl bg-surface-muted p-4 text-sm">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="grid min-w-0 gap-3 rounded-xl border border-brand-primary/20 bg-[#f3f7f5] p-4 text-sm">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             <span className={workspaceTagClassName('ok')}>현재 사용 중</span>
-            <strong className="break-all">{label(active)}</strong>
-            {!!active.version && <PromptId id={active.prompt_id} />}
+            <ReleaseOrigin release={active} />
           </div>
           <ReleaseInfo release={active} showApprovalLink />
           <PromptText value={active} />
         </div>
+        {(!!previous || history.length > 0) && <h3 className="text-sm font-bold">운영 변경 이력</h3>}
         {history.map((item) => <div className="grid min-w-0 gap-2 border-t border-line pt-3 text-sm" key={item.version}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-              <strong className="break-all">{label(item)}</strong>
-              <PromptId id={item.prompt_id} />
-            </div>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <ReleaseOrigin release={item} />
             <button type="button" disabled={disabled || item.sha256 === active.sha256} className={styles.secondaryButton} onClick={() => setTarget(item)}>운영 v{item.version} 복원</button>
           </div>
-          <ReleaseInfo release={item} />
+          <ReleaseInfo release={item} showApprovalLink historical />
           <PromptText value={item} />
         </div>)}
         <div className="flex flex-wrap gap-2">
           {!!previous && <button type="button" disabled={disabled} className={styles.secondaryButton} onClick={() => void earlier(previous)}>이전 버전 보기</button>}
           {active.run_id && <button type="button" disabled={disabled} className={styles.secondaryButton} onClick={() => void earlier(0, true)}>서비스 기본값으로 복원</button>}
-          {!active.version && <p className="text-sm text-ink-muted">새 응답 평가에서 품질 판정과 전체 검토 승인을 마친 프롬프트를 평가 상세에서 적용할 수 있습니다.</p>}
+          {!active.version && <p className="text-sm text-ink-muted">새 응답 평가에서 품질 판정을 통과하고 최종 승인한 프롬프트를 평가 이력 상세에서 적용할 수 있습니다.</p>}
         </div>
       </>}
       {target && <div className="grid min-w-0 gap-3 rounded-xl border border-brand-primary/30 bg-[#f3f7f5] p-4 text-sm">
         <strong className="[overflow-wrap:anywhere]">{'runId' in target ? `‘${target.name}’ (평가 v${target.version}) 적용 검토` : `${label(target)} 복원 검토`}</strong>
         <p className="[overflow-wrap:anywhere]">확정하면 {environmentName(current.environment)}에서 다음 공고 답변부터 이 본문을 사용합니다. 모델과 진행 중인 요청은 그대로 유지됩니다.</p>
-        {!('runId' in target) && <PromptText value={target} />}
+        {!('runId' in target) && <>
+          <p>복원할 본문을 새 운영 버전으로 등록합니다. 이전 운영 이력은 유지됩니다.</p>
+          <PromptText value={target} />
+        </>}
         <label className="grid gap-2 font-semibold">변경 사유
           <textarea className="w-full rounded-xl border border-line bg-white p-3 font-normal" rows={2} maxLength={300}
             disabled={busy} value={reason} onChange={(event) => setReason(event.target.value)} />
@@ -321,4 +336,5 @@ export function ProductionPromptPanel({ owner, onExpired, candidate }: {
       </div>}
     </>}
   </PromptSection>
+  return <>{section}{children?.(active ? [active, ...history] : [])}</>
 }

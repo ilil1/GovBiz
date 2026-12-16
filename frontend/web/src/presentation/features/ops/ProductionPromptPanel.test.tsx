@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as api from '../../../data/ops/opsApi'
 import { ProductionPromptPanel } from './ProductionPromptPanel'
+import { PromptManagementPage } from './PromptManagementPage'
 
 const runId = '07957816-0fb0-4235-9c3a-2f44458dc7b2'
 const candidate = { id: '550a79ed-573b-4a83-bb30-159e5d8ba0f8', runId, reviewId: 8, name: '지원 대상 보완', version: 17, text: '근거를 확인하세요.', sha256: 'c'.repeat(64) }
@@ -28,6 +29,65 @@ function panel(enableCandidate = false) {
   render(<MemoryRouter><ProductionPromptPanel owner="manager" onExpired={vi.fn()} candidate={enableCandidate ? candidate : undefined} /></MemoryRouter>)
 }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+const original: api.EvaluationPrompt = { ...candidate, source: 'langfuse', created_at: '2026-12-14T00:00:00Z' }
+const newer: api.EvaluationPrompt = {
+  ...original, id: '2ba1b186-1cd6-429f-acc8-eb8218a25e56', version: 18, sha256: 'e'.repeat(64),
+  text: '근거와 인용을 확인하세요.', created_at: '2026-12-15T02:00:00Z',
+}
+function management(prompts: api.EvaluationPrompt[]) {
+  vi.spyOn(api, 'getEvaluationPrompts').mockResolvedValue({ prompts })
+  render(<MemoryRouter><PromptManagementPage owner="manager" onExpired={vi.fn()} /></MemoryRouter>)
+}
+
+it('프롬프트 관리에서 운영 원본과 승인 이력을 연결하고 현재·이전 운영본과 평가본의 변경 부분을 비교한다', async () => {
+  vi.spyOn(api, 'getProductionPrompt').mockResolvedValueOnce(applied(2)).mockResolvedValueOnce(saved(1))
+  const change = vi.spyOn(api, 'changeProductionPrompt')
+  management([newer, original])
+  const source = await screen.findByText('현재 운영 원본')
+  expect(source.closest('li')?.textContent).toContain('평가 v17')
+  expect(screen.getByRole('link', { name: '현재 운영 버전을 승인한 평가 보기' }).getAttribute('href')).toBe(`/ops/evaluations/${runId}`)
+  expect(screen.queryByRole('button', { name: '운영 적용 검토' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '버전 비교' }))
+  const area = screen.getByRole('region', { name: '프롬프트 본문 비교' })
+  const left = within(area).getByRole('combobox', { name: '기준 버전' })
+  const right = within(area).getByRole('combobox', { name: '비교할 버전' })
+  expect(left).toHaveProperty('value', 'production-2')
+  expect(right).toHaveProperty('value', newer.id)
+  expect(Array.from(area.querySelectorAll('pre'), (pre) => pre.textContent)).toEqual([original.text, newer.text])
+  expect(area.querySelector('pre del')?.textContent).toBe('근거를')
+  expect(area.querySelector('pre ins')?.textContent).toBe('근거와 인용을')
+  fireEvent.change(right, { target: { value: original.id } })
+  expect(within(area).getByText('본문 동일')).toBeTruthy()
+  expect(area.querySelector('del,ins')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '이전 버전 보기' }))
+  await screen.findByRole('button', { name: '운영 v1 복원' })
+  fireEvent.change(left, { target: { value: 'production-1' } })
+  expect(area.querySelector('pre del')?.textContent).toBe('지시문')
+  expect(area.querySelector('pre ins')?.textContent).toBe(original.text)
+  fireEvent.change(right, { target: { value: 'production-1' } })
+  expect(left).toHaveProperty('value', original.id)
+  expect(right).toHaveProperty('value', 'production-1')
+  expect(change).not.toHaveBeenCalled()
+})
+
+it('운영 변경 기능이 꺼져 있어도 평가용 프롬프트와 기존 DB 버전을 비교하고 복사할 수 있다', async () => {
+  vi.spyOn(api, 'getProductionPrompt').mockRejectedValue(new api.OpsApiError('비활성화', 409, 'PROMPT_RELEASES_DISABLED'))
+  const same = '공고를 확인합니다.\n'.repeat(600)
+  const legacy: api.EvaluationPrompt = { ...original, source: 'legacy', version: undefined, text: same + '기존 지침' }
+  management([{ ...newer, text: same + '수정 지침' }, legacy])
+  await screen.findByText(/운영 프롬프트 관리가 꺼져 있습니다/)
+  const item = (await screen.findByText('기존 DB 버전')).closest('li')!
+  fireEvent.click(screen.getByRole('button', { name: '버전 비교' }))
+  const area = screen.getByRole('region', { name: '프롬프트 본문 비교' })
+  expect(area.querySelector('pre ins')?.textContent).toBe('기존 지침')
+  expect(area.querySelector('pre del')?.textContent).toBe('수정 지침')
+  fireEvent.click(within(item).getByText('본문 보기'))
+  fireEvent.click(within(item).getByRole('button', { name: '이 버전으로 새 버전 작성' }))
+  expect(screen.queryByRole('region', { name: '프롬프트 본문 비교' })).toBeNull()
+  expect(screen.getByRole('textbox', { name: '프롬프트 본문' })).toHaveProperty('value', legacy.text)
+  expect(screen.queryByRole('button', { name: /복원/ })).toBeNull()
+})
 
 it('운영 API는 세션을 재확인하고 본문 대신 승인 ID와 해시를 전송한다', async () => {
   const response = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
@@ -249,15 +309,20 @@ it('승인한 버전과 운영 환경을 확인하고 사유와 함께 확정해
 })
 
 it('이전 운영 버전으로 복원하고 새 운영 번호를 표시한다', async () => {
-  vi.spyOn(api, 'getProductionPrompt').mockResolvedValueOnce(saved(2)).mockResolvedValueOnce(saved(1, 'b'))
+  vi.spyOn(api, 'getProductionPrompt').mockResolvedValueOnce(applied(2)).mockResolvedValueOnce(saved(1, 'b'))
   const change = vi.spyOn(api, 'changeProductionPrompt').mockResolvedValue(saved(3, 'b'))
-  panel()
+  management([original])
   fireEvent.click(await screen.findByText('이전 버전 보기'))
   expect(screen.getByText('적용 환경').nextElementSibling?.textContent).toBe('개발 환경 (development)')
+  fireEvent.click(screen.getByRole('button', { name: '버전 비교' }))
+  expect(screen.getByText('현재 운영 원본')).toBeTruthy()
   fireEvent.click(await screen.findByText('운영 v1 복원'))
+  expect(screen.getByText('복원 확정')).toHaveProperty('disabled', true)
   fireEvent.change(screen.getByLabelText('변경 사유'), { target: { value: '인용 누락' } })
   fireEvent.click(screen.getByText('복원 확정'))
   await screen.findByText('공고 답변 · 운영 v3')
+  expect(screen.getByRole('combobox', { name: '기준 버전' })).toHaveProperty('value', 'production-3')
+  expect(screen.queryByText('현재 운영 원본')).toBeNull()
   expect(change).toHaveBeenCalledWith({ expected_version: 2, environment: 'development', restore_version: 1,
     target_sha256: 'b'.repeat(64), reason: '인용 누락' }, 'manager')
 })

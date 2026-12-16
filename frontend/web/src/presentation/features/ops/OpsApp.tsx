@@ -11,7 +11,8 @@ import { readPendingEvaluation, storePendingEvaluation, clearPendingEvaluation }
 import type { EvaluationPage, EvaluationRun, EvaluationCatalog, OpsSession, EvaluationSubmission } from '../../../data/ops/opsApi'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { EvaluationReviewPanel } from './EvaluationReviewPanel'
-import { BlockedPromptReview, ProductionPromptPanel } from './ProductionPromptPanel'
+import { BlockedPromptReview } from './ProductionPromptPanel'
+import { PromptManagementPage } from './PromptManagementPage'
 import { EvaluationDatasetPicker } from './EvaluationDatasetPicker'
 import { PromptVersionPicker } from './PromptVersionPicker'
 import { BudgetOverview, RunBudgetPanel } from './BudgetPanel'
@@ -118,6 +119,7 @@ const opsPageGroups = [
     { path: '/ops/usage', label: '실사용 모니터링', description: '요청·모델·비용의 전체 현황' },
     { path: '/ops/traces', label: 'AI 실행 추적', description: '개별 실행 단계와 오류 조사' },
     { path: '/ops/production-quality', label: '운영 표본 품질', description: '저장 표본의 근거·답변 검토' },
+    { path: '/ops/prompts', label: '프롬프트 관리', description: '버전 등록·비교와 이전 버전 복원' },
     { path: '/ops/security', label: 'AI 보안 모니터링', description: '단계별 차단 건수와 사유' },
   ] },
   { id: 'testing', label: '테스트', pages: [
@@ -188,10 +190,11 @@ function OpsWorkspace({ session, onExpired, onReviewChanged, onPolicyChanged }: 
         <Route path="/ops/traces/:traceId" element={<TraceDetailPage key={location.pathname} onExpired={onExpired} />} />
         <Route path="/ops/security" element={<AiSecurityPage onExpired={onExpired} />} />
         <Route path="/ops/production-quality" element={<ProductionQualityPage owner={session.user!.id} onExpired={onExpired} />} />
+        <Route path="/ops/prompts" element={<PromptManagementPage owner={session.user!.id} onExpired={onExpired} />} />
         <Route path="/ops/usage" element={<MonitoringRoute onExpired={onExpired} />} />
         <Route path="/ops/usage/:section" element={<MonitoringRoute onExpired={onExpired} />} />
         <Route path="/ops" element={<Navigate replace to={dashboardPath} />} />
-        <Route path="/ops/evaluations" element={<EvaluationList owner={session.user!.id} onExpired={onExpired} />} />
+        <Route path="/ops/evaluations" element={<EvaluationList onExpired={onExpired} />} />
         <Route path="/ops/datasets" element={<DatasetManagementPage owner={session.user!.id} onExpired={onExpired} />} />
         <Route path="/ops/evaluations/new" element={<EvaluationCatalogContent key="new" title="새 평가" onExpired={onExpired}>{(datasets) => <EvaluationCreate owner={session.user!.id} datasets={datasets} liveEnabled={session.live_enabled} incrementalTokens={session.incremental_tokens} onExpired={onExpired} draft={draft} onDraftChange={setDraft} />}</EvaluationCatalogContent>} />
         <Route path="/ops/evaluations/:runId" element={<EvaluationDetail owner={session.user!.id} key={location.pathname} onExpired={onExpired} onReviewChanged={onReviewChanged} />} />
@@ -265,8 +268,7 @@ function EvaluationSchedulesPage({ owner, onExpired, onPolicyChanged }: { owner:
   </div></>
 }
 
-function EvaluationList({ owner, onExpired }: { owner: string; onExpired: () => void }) {
-  const [showPrompt, setShowPrompt] = useState(false)
+function EvaluationList({ onExpired }: { onExpired: () => void }) {
   const [search, setSearch] = useSearchParams()
   const pageValue = Number(search.get('page') ?? 1)
   const page = Number.isInteger(pageValue) && pageValue > 0 ? pageValue : 1
@@ -296,9 +298,8 @@ function EvaluationList({ owner, onExpired }: { owner: string; onExpired: () => 
     return () => { controller.abort(); clearTimeout(timer) }
   }, [page, refresh])
   return <>
-    <WorkspacePageHeader title="평가 이력" actions={<><button className={styles.secondaryButton} aria-expanded={showPrompt} onClick={() => setShowPrompt(!showPrompt)}>운영 프롬프트</button><button className={styles.secondaryButton} onClick={() => setRefresh((value) => value + 1)}>목록 새로고침</button><Link className={styles.primaryButton} to={`${listPath}/new`}>새 평가 만들기</Link></>} />
+    <WorkspacePageHeader title="평가 이력" actions={<><button className={styles.secondaryButton} onClick={() => setRefresh((value) => value + 1)}>목록 새로고침</button><Link className={styles.primaryButton} to={`${listPath}/new`}>새 평가 만들기</Link></>} />
     <div className={styles.content}>
-      {showPrompt && <ProductionPromptPanel owner={owner} onExpired={onExpired} />}
       <section id="evaluation-history" className={`${styles.card} scroll-mt-28`} aria-label="평가 실행 이력">
         <div className="w-fit max-w-full"><MonitoringHelp label="평가 이력" title={<h2 className={styles.cardTitle}>평가 이력{data ? ` · ${data.count}건` : ''}</h2>}><p>자료를 선택하면 자세한 결과를 볼 수 있어요. 실행 완료가 품질 합격을 뜻하지는 않아요.</p></MonitoringHelp></div>
         {error && <p role="alert" className="text-sm text-red-700">{error} 기존 결과가 있으면 마지막으로 받은 상태를 유지합니다.</p>}
@@ -581,7 +582,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onE
             </select>
           </div>}
           {mode === 'live' && !pending && !selectedOption && <p role="alert" className="text-sm text-red-700 md:col-span-2">선택했던 모델을 현재 자료에서 사용할 수 없습니다. 허용된 평가 모델을 다시 선택하세요.</p>}
-          {mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && <PromptVersionPicker owner={owner} value={promptId} disabled={busy || requestId.current !== null} onChange={(id) => { setApproved(false); setPromptProfile(null); setPromptId(id) }} onExpired={onExpired} />}
+          {mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && <PromptVersionPicker value={promptId} disabled={busy || requestId.current !== null} onChange={(id) => { setApproved(false); setPromptProfile(null); setPromptId(id) }} onExpired={onExpired} />}
           {customPrompt && !activeOption && <p role={promptError ? 'alert' : 'status'} className="text-sm md:col-span-2">{promptError ? <>프롬프트 실행 설정을 확인하지 못했습니다. {promptError} <button type="button" className={styles.secondaryButton} onClick={() => setPromptRetry((value) => value + 1)}>다시 확인</button></> : '프롬프트 실행 설정을 확인하고 있습니다.'}</p>}
           {mode === 'live' && !liveEnabled && <p role="status" className="text-sm text-amber-800 md:col-span-2">새 응답 생성이 비활성화되어 있습니다. 실행기와 서버 설정을 확인하거나 기존 답변 확인을 선택해 주세요.</p>}
           <div className="flex flex-wrap gap-3 md:col-span-2">
@@ -606,7 +607,7 @@ function EvaluationCreate({ owner, datasets, liveEnabled, incrementalTokens, onE
               <div><dt className="text-ink-muted">확인 방법</dt><dd className="font-semibold">{mode === 'live' ? `새 응답 생성 · ${liveConfig?.model ?? '모델 선택 필요'}` : '기존 답변 다시 확인 · 추가 AI 호출 없음'}</dd></div>
               {mode === 'live' && <div><dt className="text-ink-muted">근거 충실도 평가</dt><dd className="font-semibold">{!liveConfig ? '설정 확인 중' : liveConfig.faithfulness_enabled ? '사용 · AI 추가 판정' : '사용 안 함'}</dd></div>}
               {mode === 'live' && <div><dt className="text-ink-muted">질문 관련성 평가</dt><dd className="font-semibold">{!liveConfig ? '설정 확인 중' : liveConfig.answer_relevancy_enabled ? '사용 · AI 추가 판정' : '사용 안 함'}</dd></div>}
-              {mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && <div><dt className="text-ink-muted">프롬프트 버전</dt><dd className="font-semibold break-all">{liveConfig?.prompt ? `${liveConfig.prompt.name}${liveConfig.prompt.version ? ` · Langfuse v${liveConfig.prompt.version}` : ''} · ${liveConfig.prompt.sha256}` : '기본 프롬프트'}</dd></div>}
+              {mode === 'live' && selected?.evaluation_scope === 'fixed-answer-context-only' && <div><dt className="text-ink-muted">프롬프트 버전</dt><dd className="font-semibold break-all">{liveConfig?.prompt ? `${liveConfig.prompt.name} · ${liveConfig.prompt.version ? `평가 v${liveConfig.prompt.version}` : '기존 DB 버전'} · ${liveConfig.prompt.sha256}` : '기본 프롬프트'}</dd></div>}
               <div><dt className="text-ink-muted">비교 기준 답변</dt><dd className="font-semibold">{(selected?.baseline?.id === reference ? selected.baseline.label : selected?.captures.find((item) => item.id === reference)?.label) ?? (pending ? `보관된 요청의 기준 · ${pending.reference_capture_id}` : '선택되지 않음')}</dd></div>
               {mode === 'replay' && <div><dt className="text-ink-muted">다시 확인할 답변</dt><dd className="font-semibold">{selected?.captures.find((item) => item.id === candidate)?.label ?? (pending ? `보관된 요청의 답변 · ${pending.candidate_capture_id}` : '선택되지 않음')}</dd></div>}
             </dl>

@@ -1,0 +1,107 @@
+import { useState } from 'react'
+import type { EvaluationPrompt, ProductionPrompt } from '../../../data/ops/opsApi'
+import { workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
+import { evaluationPromptLabel } from './useEvaluationPrompts'
+
+type Version = { key: string; label: string; text: string }
+
+// 공통 단어를 순서대로 맞춰 중간에 한 문장을 넣어도 뒤의 본문은 변경으로 표시하지 않는다.
+function differences(before: string, after: string) {
+  let left = before.split(/(\s+)/u)
+  let right = after.split(/(\s+)/u)
+  // 긴 지시문은 줄 단위로 비교해 표의 크기를 제한한다.
+  if (left.length * right.length > 1_000_000) {
+    left = before.split(/(?<=\n)/u)
+    right = after.split(/(?<=\n)/u)
+  }
+  let start = 0
+  let endA = left.length
+  let endB = right.length
+  while (start < endA && start < endB && left[start] === right[start]) start++
+  while (endA > start && endB > start && left[endA - 1] === right[endB - 1]) { endA--; endB-- }
+  const rows = endA - start
+  const cols = endB - start
+  const common: [number, number][] = []
+  if (rows && cols && (rows + 1) * (cols + 1) <= 1_000_000) {
+    const lengths = Array.from({ length: rows + 1 }, () => new Uint16Array(cols + 1))
+    for (let i = rows - 1; i >= 0; i--) {
+      for (let j = cols - 1; j >= 0; j--) {
+        lengths[i][j] = left[start + i] === right[start + j]
+          ? lengths[i + 1][j + 1] + 1 : Math.max(lengths[i + 1][j], lengths[i][j + 1])
+      }
+    }
+    let i = 0
+    let j = 0
+    while (i < rows && j < cols) {
+      if (left[start + i] === right[start + j]) {
+        common.push([start + i, start + j])
+        i++; j++
+      } else if (lengths[i + 1][j] >= lengths[i][j + 1]) i++
+      else j++
+    }
+  }
+  function highlight(tokens: string[], side: 0 | 1, end: number) {
+    const parts = []
+    let from = start
+    let plain = 0
+    for (const match of [...common.map((pair) => pair[side]), end]) {
+      if (match > from) {
+        const change = tokens.slice(from, match).join('')
+        parts.push(tokens.slice(plain, from).join(''), side === 0
+          ? <del key={from} className="bg-red-100 text-red-900">{change}</del>
+          : <ins key={from} className="bg-green-100 text-green-900">{change}</ins>)
+        plain = match
+      }
+      from = match + 1
+    }
+    parts.push(tokens.slice(plain).join(''))
+    return parts
+  }
+  return [highlight(left, 0, endA), highlight(right, 1, endB)]
+}
+
+export function PromptComparison({ releases, prompts }: {
+  releases: ProductionPrompt['release'][]; prompts: EvaluationPrompt[]
+}) {
+  const versions: Version[] = [
+    ...releases.map((item, index) => ({
+      key: `production-${item.version}`, text: item.text,
+      label: `${item.version ? `운영 v${item.version}` : '서비스 기본값'}${index === 0 ? ' (현재)' : ''} · ${item.name}`,
+    })),
+    ...prompts.map((item) => ({ key: item.id, text: item.text, label: evaluationPromptLabel(item) })),
+  ]
+  const [left, setLeft] = useState(versions[0]?.key)
+  const [right, setRight] = useState(prompts.find((p) => p.id !== left)?.id ?? versions[1]?.key)
+  const before = versions.find((item) => item.key === left)
+  const after = versions.find((item) => item.key === right)
+  const same = before && after && before.text === after.text
+  const diff = before && after && !same ? differences(before.text, after.text) : null
+  const column = (item: Version | undefined, index: 0 | 1, select: (value: string) => void) =>
+    <div className="grid min-w-0 content-start gap-2">
+      <label className="grid min-w-0 gap-2 font-semibold">{index === 0 ? '기준 버전' : '비교할 버전'}
+        <select className="min-h-11 w-full min-w-0 rounded-xl border border-line bg-white px-3" value={item?.key ?? ''} onChange={(event) => {
+          const key = event.target.value
+          if (index === 0 && key === right) setRight(left)
+          if (index === 1 && key === left) setLeft(right)
+          select(key)
+        }}>
+          <option value="" disabled>버전을 선택해 주세요</option>
+          {versions.map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}
+        </select>
+      </label>
+      {item && <pre className="min-w-0 whitespace-pre-wrap rounded-xl bg-white p-4 font-sans leading-6 [overflow-wrap:anywhere]">{diff?.[index] ?? item.text}</pre>}
+    </div>
+  return <section aria-label="프롬프트 본문 비교" className="grid min-w-0 gap-3 rounded-xl bg-surface-muted p-4">
+    <div className="flex flex-wrap items-center gap-3">
+      <h3 className="font-bold">프롬프트 본문 비교</h3>
+      {before && after && (same ? <span className={workspaceTagClassName('ok')}>본문 동일</span> : <>
+        <span className="text-red-800"><del>삭제</del></span><span className="text-green-800"><ins>추가</ins></span>
+      </>)}
+    </div>
+    {!!releases.at(-1)?.previous_version && <p className="text-ink-muted">운영 변경 이력에서 ‘이전 버전 보기’를 누르면 비교할 수 있는 운영 버전이 추가됩니다.</p>}
+    <div className="grid max-h-[65vh] min-w-0 gap-3 overflow-y-auto md:grid-cols-2">
+      {column(before, 0, setLeft)}
+      {column(after, 1, setRight)}
+    </div>
+  </section>
+}
