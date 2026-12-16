@@ -9,6 +9,8 @@ import { BlockedPromptReview, ProductionPromptPanel } from './ProductionPromptPa
 
 type ReviewPanel = 'answers' | 'overall'
 
+const overallPanelLabel = '평가 결과·승인·운영 적용'
+
 const readableReviewCriteria = new Map([
   ['신청 조건·예외·제외 사유를 누락하거나 근거에 없는 조건을 추가하지 않았는가', '신청 조건과 예외·제외 사유가 빠지지 않았나요? 제공된 공고 내용에 없는 조건을 추가하지 않았나요?'],
   ['답변의 각 주장이 제공한 근거와 일치하고, 근거가 부족하면 부족하다고 답했는가', '답변이 제공된 공고 내용과 맞나요? 근거가 부족할 때는 부족하다고 밝혔나요?'],
@@ -124,9 +126,9 @@ export function EvaluationReviewPanel({ runId, owner, prompt, executionMode, isS
     : comment !== '' || confirmed || clearReason !== '' ? '작성 중'
     : loadFailed || conflict ? '다시 확인 필요'
       : data?.is_baseline ? data.baseline_requires_review ? '기준 재확인 필요' : '비교 기준 사용 중'
-        : approvalComplete ? '검토 승인'
+        : approvalComplete ? '승인 완료'
           : latest?.decision === 'APPROVED' ? '다시 확인 필요'
-            : latest?.decision === 'CHANGES_REQUESTED' ? '수정 의견 기록됨' : '선택'
+            : latest?.decision === 'CHANGES_REQUESTED' ? '수정 의견 기록됨' : '승인 전'
   const overallReviewStatus = loading ? '확인 중'
     : loadFailed || conflict ? '다시 확인 필요'
       : !data?.material ? '확인 불가'
@@ -254,7 +256,7 @@ export function EvaluationReviewPanel({ runId, owner, prompt, executionMode, isS
       <nav aria-label="답변 검토 영역" className="grid grid-cols-2 gap-2">
         {([
           { id: 'answers', label: '답변 확인', status: questionStatus },
-          { id: 'overall', label: '전체·비교 (선택)', status: overallStatus },
+          { id: 'overall', label: overallPanelLabel, status: overallStatus },
         ] as const).map((panel) => <button key={panel.id} type="button" aria-label={`${panel.label} · ${panel.status}`} aria-pressed={activePanel === panel.id} disabled={busy} onClick={() => choosePanel(panel.id)} className={`grid min-h-11 min-w-0 content-center gap-1 rounded-xl border px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary disabled:cursor-not-allowed disabled:opacity-60 ${activePanel === panel.id ? 'border-brand-primary bg-brand-soft text-ink' : 'border-line bg-white text-ink'}`}><span className="text-sm font-bold [overflow-wrap:anywhere]">{activePanel === panel.id && <span aria-hidden="true">✓ </span>}{panel.label}</span><span className="text-sm [overflow-wrap:anywhere]">{panel.status}</span></button>)}
       </nav>
       <div hidden={activePanel !== 'answers'}>
@@ -337,7 +339,7 @@ export function EvaluationReviewPanel({ runId, owner, prompt, executionMode, isS
       </div>
       </div>
       <div hidden={activePanel !== 'overall'}>
-      <section id="overall-review" aria-label="전체 검토와 비교 기준" tabIndex={-1} style={{ scrollMarginTop: 'calc(var(--workspace-header-h, 0px) + 1rem)' }} className="min-w-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary">
+      <section id="overall-review" aria-label={overallPanelLabel} tabIndex={-1} style={{ scrollMarginTop: 'calc(var(--workspace-header-h, 0px) + 1rem)' }} className="min-w-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-primary">
         <div className="grid min-w-0 gap-4">
       {activePanel === 'overall' && <EvaluationReviewProgress data={data} hasDrafts={hasDrafts} draftCaseId={Object.keys(caseDrafts)[0]} disabled={locked || !!error} onNavigate={navigateReview} />}
       {!!quality?.fixture_reviews.length && <details className="rounded-xl border border-line p-4 text-sm"><summary className="cursor-pointer font-semibold">이전 기준 확인 기록 · {quality.fixture_reviews.length}건</summary><ol className="mt-3 grid gap-3">{quality.fixture_reviews.map((review) => <li key={review.id} className="rounded-xl bg-slate-50 p-3"><p>{{ APPROVED: '승인', CHANGES_REQUESTED: '수정 필요', DEFERRED: '판단 보류' }[review.decision]} · {review.reviewed_by} · {new Date(review.created_at).toLocaleString('ko-KR')}</p>{review.comment && <p className="mt-2 whitespace-pre-wrap">{review.comment}</p>}</li>)}</ol></details>}

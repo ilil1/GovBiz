@@ -2109,7 +2109,7 @@ describe('React LLMOps 운영 화면', () => {
     expect(requests[0]).toBe(requests[1])
   })
 
-  it('실행 중 상태를 조회하다 완료되면 자동 조회를 멈추고 전체·비교에서 운영 프롬프트를 표시한다', async () => {
+  it('실행 중 상태를 조회하다 완료되면 자동 조회를 멈추고 평가 결과 탭에서 운영 프롬프트를 표시한다', async () => {
     const original = fetchMock.getMockImplementation()!
     let reads = 0
     fetchMock.mockImplementation(async (path, options) => {
@@ -2124,7 +2124,7 @@ describe('React LLMOps 운영 화면', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
     expect(screen.queryByText('실행 중')).toBeNull()
     expect(screen.getByRole('region', { name: '평가 결과' })).toBeTruthy()
-    selectFixedReviewArea('전체·비교')
+    selectFixedReviewArea('평가 결과')
     const prompt = screen.getByRole('region', { name: '공고 답변 운영 프롬프트' })
     expect(within(prompt).getByRole('button', { name: '운영 적용 검토' })).toHaveProperty('disabled', true)
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
@@ -2512,7 +2512,7 @@ const passedQuality: NonNullable<EvaluationReview['quality']> = {
     assessed_by: 'operator@example.com', created_at: completed.created_at, reasons: [] }],
 }
 
-function selectFixedReviewArea(name: '답변 확인' | '전체·비교') {
+function selectFixedReviewArea(name: '답변 확인' | '평가 결과') {
   const navigation = screen.getByRole('navigation', { name: '답변 검토 영역' })
   fireEvent.click(within(navigation).getByRole('button', { name: new RegExp(`^${name}`) }))
 }
@@ -2538,7 +2538,7 @@ it.each(['case', 'overall'] as const)('검토 새로고침은 %s 초안을 확�
   await act(async () => { open(`/ops/evaluations/${id}`) })
   const panel = within(screen.getByRole('region', { name: '응답 검토와 기준 지정' }))
   if (kind === 'case') selectFixedReviewArea('답변 확인')
-  if (kind === 'overall') selectFixedReviewArea('전체·비교')
+  if (kind === 'overall') selectFixedReviewArea('평가 결과')
   const label = { case: /^E01 (어떤 문제가 있나요|무엇을 더 확인해야 하나요)\?$/, overall: '검토 의견' }[kind]
   if (kind === 'case') fireEvent.change(panel.getByLabelText('E01 판단'), { target: { value: 'DEFERRED' } })
   fireEvent.change(panel.getByLabelText(label), { target: { value: '검토 중인 근거' } })
@@ -2572,7 +2572,7 @@ it('검토 재조회 중과 실패 후에는 이전 자료의 판정·기준 지
   })
   open(`/ops/evaluations/${id}`)
   await screen.findByRole('navigation', { name: '답변 검토 영역' })
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   const promote = screen.getByRole('button', { name: '비교 기준으로 지정' })
   expect(promote).toHaveProperty('disabled', false)
   fireEvent.click(screen.getByRole('button', { name: '검토 새로고침' }))
@@ -2616,7 +2616,7 @@ it.each(['DEFERRED', 'UNSUITABLE'] as const)('검토 및 자동 판정 %s 저장
   expect(fetchMock.mock.calls.filter(([path]) => path.endsWith(endpoint))).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', { name: '검토 새로고침' }))
   fireEvent.click(screen.getByRole('button', { name: '입력 버리고 새로고침' }))
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   await waitFor(() => expect(screen.getByLabelText('E01 판단')).toHaveProperty('disabled', false))
   expect(screen.queryByRole('button', { name: /판정하기/ })).toBeNull()
   expect(screen.queryByLabelText(/^E01 (어떤 문제가 있나요|무엇을 더 확인해야 하나요)\?$/)).toBeNull()
@@ -2632,7 +2632,7 @@ it.each([false, true])('전체 검토와 기준 해제(%s) 충돌은 사유를 �
   })
   open(`/ops/evaluations/${id}`)
   await screen.findByRole('navigation', { name: '답변 검토 영역' })
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   if (clear) fireEvent.click(screen.getByText('비교 기준 해제하기'))
   const reason = clear ? '기준 해제 이유' : '검토 의견'
   fireEvent.change(await screen.findByLabelText(reason), { target: { value: '수정할 조건을 재확인해야 함' } })
@@ -2657,7 +2657,7 @@ it('답변과 평가 조건을 먼저 확인할 수 있고 보기만 해서는 �
   expect(within(navigation).getByRole('button', { name: /^답변 확인 ·/ }).getAttribute('aria-pressed')).toBe('true')
   expect(within(navigation).queryByRole('button', { name: /^평가 기준 ·/ })).toBeNull()
   expect(screen.queryByRole('button', { name: '평가 기준 확인하기' })).toBeNull()
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   expect(screen.queryByRole('button', { name: '평가 기준 저장' })).toBeNull()
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
 })
@@ -2681,7 +2681,7 @@ it('보류한 답변은 검토 저장 한 번으로 품질 판정과 사유를 �
   })
   open(`/ops/evaluations/${id}`)
   await screen.findByRole('navigation', { name: '답변 검토 영역' })
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   const finalResult = document.getElementById('quality-review')!
   expect(screen.getByRole('region', { name: '평가 결과' })).toBeTruthy()
   expect(finalResult.textContent).toContain('확인 전')
@@ -2690,13 +2690,13 @@ it('보류한 답변은 검토 저장 한 번으로 품질 판정과 사유를 �
   fireEvent.change(screen.getByLabelText('E01 무엇을 더 확인해야 하나요?'), { target: { value: '공고 확인 중' } })
   fireEvent.click(screen.getByRole('button', { name: 'E01 검토 저장' }))
   await screen.findByText('품질 판정 · 검토 필요')
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   expect(finalResult.textContent).toContain('확인 필요')
   expect(fetchMock.mock.calls.filter(([path]) => path.endsWith('/case-review'))).toHaveLength(1)
   expect(fetchMock.mock.calls.some(([path]) => path.endsWith('/quality'))).toBe(false)
   expect(within(finalResult).queryByRole('button', { name: /결과 .*판정하기/ })).toBeNull()
   expect(within(finalResult).getByRole('button', { name: 'E01 답변 확인하기' })).toBeTruthy()
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   expect(screen.getByRole('button', { name: '비교 기준으로 지정' })).toHaveProperty('disabled', true)
   expect(fetchMock.mock.calls.some(([path, options]) => path === '/api/v1/ops/evaluations' && options?.method === 'POST')).toBe(false)
 })
@@ -2710,7 +2710,7 @@ it('평가 기준 확인을 별도로 요구하거나 승인 요청을 보내지
   })
   open(`/ops/evaluations/${id}`)
   await screen.findByRole('navigation', { name: '답변 검토 영역' })
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   expect(screen.queryByLabelText('평가 기준이 맞나요?')).toBeNull()
   expect(screen.queryByRole('button', { name: '평가 기준 저장' })).toBeNull()
   expect(fetchMock.mock.calls.some(([path]) => path.endsWith('/fixture-review'))).toBe(false)
@@ -2726,10 +2726,10 @@ it('과거 품질 합격이 있어도 근거가 바뀌면 기준 지정이 차�
   fetchMock.mockImplementation(async (path, options) => path.endsWith('/review') ? json(state) : original(path, options))
   open(`/ops/evaluations/${id}`)
   await screen.findByRole('navigation', { name: '답변 검토 영역' })
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   expect(within(document.getElementById('quality-review')!).getByText('다시 확인 필요')).toBeTruthy()
   expect(screen.getByText('결과 확인 이력 · 1건')).toBeTruthy()
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   expect(screen.getByRole('button', { name: '비교 기준으로 지정' })).toHaveProperty('disabled', true)
 })
 
@@ -2762,7 +2762,7 @@ it('근거·응답을 검토한 후 의견과 승인 기록을 저장하고 기�
   expect(await screen.findByText('서울 소재 법인만 가능합니다.')).toBeTruthy()
   expect(screen.getByText('<script>후보 답변은 텍스트로 표시</script>')).toBeTruthy()
   expect(document.querySelector('script')).toBeNull()
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   const approve = screen.getByRole('button', { name: '최종 승인' })
   const promote = screen.getByRole('button', { name: '비교 기준으로 지정' })
   expect(approve).toHaveProperty('disabled', true)
@@ -2772,7 +2772,7 @@ it('근거·응답을 검토한 후 의견과 승인 기록을 저장하고 기�
   expect(approve).toHaveProperty('disabled', true)
   fireEvent.click(screen.getByRole('button', { name: 'E01 검토 저장' }))
   expect(await screen.findByText('E01 사례 검토를 저장했습니다.')).toBeTruthy()
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   fireEvent.change(screen.getByLabelText('검토 의견'), { target: { value: '지역과 법인 조건을 확인했습니다.' } })
   fireEvent.click(screen.getByLabelText('모든 질문과 공고 내용, 답변을 확인했어요.'))
   fireEvent.click(approve)
@@ -3396,7 +3396,7 @@ it.each([true, false])('자료 확인 가능 여부(%s)와 무관하게 기준 �
   })
   open(`/ops/evaluations/${id}`)
   await screen.findByRole('navigation', { name: '답변 검토 영역' })
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   fireEvent.click(screen.getByText('비교 기준 해제하기'))
   fireEvent.change(screen.getByLabelText('기준 해제 이유'), { target: { value: '조건 오류 재검토' } })
   fireEvent.click(screen.getByRole('button', { name: '비교 기준 해제' }))
@@ -3415,7 +3415,7 @@ it.each(['UNSUITABLE', 'DEFERRED'] as const)('사례 판단이 %s이면 전체 �
   selectFixedReviewArea('답변 확인')
   expect(screen.getByLabelText('E01 판단')).toHaveProperty('value', decision)
   expect(screen.queryByText(/저장된 판단:/)).toBeNull()
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   fireEvent.change(screen.getByLabelText('검토 의견'), { target: { value: '전체 의견' } })
   fireEvent.click(screen.getByLabelText('모든 질문과 공고 내용, 답변을 확인했어요.'))
   expect(screen.getByRole('button', { name: '최종 승인' })).toHaveProperty('disabled', true)
@@ -3505,7 +3505,7 @@ it('과거 전체 승인을 사례별 승인으로 표시하지 않고 기존 �
   selectFixedReviewArea('답변 확인')
   expect(screen.getByLabelText('E01 판단')).toHaveProperty('value', '')
   expect(screen.queryByText(/저장된 판단:/)).toBeNull()
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   expect(within(screen.getByRole('region', { name: '평가 결과 및 최종 승인' })).getByText('다시 확인 필요')).toBeTruthy()
   expect(screen.getByRole('button', { name: '최종 승인' })).toHaveProperty('disabled', true)
 })
@@ -3592,7 +3592,7 @@ it.each([false, true])('실제 공고의 참조 보완 여부(%s)와 관계없�
   expect(screen.getAllByRole('link', { name: '공고 출처 보기' })).toHaveLength(1)
   expect(screen.queryByText(/자동 수집 없음/)).toBeNull()
   expect(screen.queryByRole('region', { name: '참조 조건 변경 내용' })).toBeNull()
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   expect(screen.getByRole('button', { name: '최종 승인' })).toHaveProperty('disabled', true)
   expect(screen.getByRole('button', { name: '비교 기준으로 지정' })).toHaveProperty('disabled', true)
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
@@ -3696,7 +3696,7 @@ it('사례를 한 건씩 보여주며 사례 전환 후에도 저장 전 판단�
   fireEvent.click(screen.getByRole('button', { name: '이전 질문' }))
   expect(screen.getByLabelText('E01 판단')).toHaveProperty('value', 'DEFERRED')
   expect(screen.getByLabelText(/^E01 (어떤 문제가 있나요|무엇을 더 확인해야 하나요)\?$/)).toHaveProperty('value', '첨부 원문 확인 중')
-  selectFixedReviewArea('전체·비교')
+  selectFixedReviewArea('평가 결과')
   expect(screen.getByRole('button', { name: '최종 승인' })).toHaveProperty('disabled', true)
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
 })
@@ -3732,7 +3732,7 @@ it.each([true, false])('저장 후 다음 사례는 저장 성공(%s)일 때만 
     if (success) {
       await screen.findByLabelText('E02 판단')
       expect(document.activeElement?.id).toBe('case-review-E02')
-      selectFixedReviewArea('전체·비교')
+      selectFixedReviewArea('평가 결과')
       expect(screen.getByRole('button', { name: '최종 승인' })).toHaveProperty('disabled', true)
     } else {
       expect(screen.getByLabelText(/^E01 (어떤 문제가 있나요|무엇을 더 확인해야 하나요)\?$/)).toHaveProperty('value', '지원 대상 누락')

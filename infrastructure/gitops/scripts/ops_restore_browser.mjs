@@ -142,7 +142,7 @@ export async function checkRestoreBrowser(origin, responses, expected, reports, 
       const route = `/api/v1/ops/evaluations/${id}`
       if (responses[route].evaluation_scope === 'fixed-answer-context-only') {
         const review = page.getByRole('region', { name: '응답 검토와 기준 지정' })
-        await review.getByRole('button', { name: /^전체·비교 \(선택\)/ }).click()
+        await review.getByRole('button', { name: /^평가 결과·승인·운영 적용 · / }).click()
         await review.getByRole('region', { name: '검토 진행 안내' }).waitFor()
       }
       assert.equal(await page.getByRole('alert').count(), 0, 'Detail view contains an error')
