@@ -6,7 +6,6 @@ import json
 import os
 import secrets
 import sys
-from pathlib import Path
 
 SALT = "govbiz-ops-runtime-key-recovery-v1"
 
@@ -15,7 +14,6 @@ def exercise(action, keys, proof=None):
     from django.conf import settings
     from django.core import signing
 
-    from apps.evaluations.artifact_server import application
 
     # Never inherit model credentials, database routes or Django fallback keys.
     os.environ.clear()
@@ -46,37 +44,11 @@ def exercise(action, keys, proof=None):
         pass
     else:
         raise ValueError("Wrong Django key was accepted")
-    root = Path("/tmp/key-probe")
-    root.mkdir()
-    app = application(root, root, keys["artifact"])
-    for token, expected in (
-        (keys["artifact"], "200 OK"),
-        ("wrong-token", "401 Unauthorized"),
-        ("", "401 Unauthorized"),
-    ):
-        statuses = []
-        body = b"".join(
-            app(
-                {
-                    "HTTP_AUTHORIZATION": "Bearer " + token,
-                    "REQUEST_METHOD": "GET",
-                    "QUERY_STRING": "",
-                    "PATH_INFO": "/v1/status",
-                },
-                lambda status, headers, statuses=statuses: statuses.append(status),
-            )
-        )
-        if statuses != [expected] or (
-            expected == "200 OK"
-            and json.loads(body) != {"schema_version": 1, "results_readable": True}
-        ):
-            raise ValueError("Recovered artifact token was not enforced")
     if action == "capture":
         return {"nonce": nonce, "tags": tags, "django_signature": signed}
     return {
         "status": "VERIFIED",
         "django_signature_verified": True,
-        "artifact_wsgi_auth_verified": True,
         "key_count": len(tags),
     }
 

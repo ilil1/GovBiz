@@ -1,5 +1,5 @@
 {{- $component := .Values.component -}}
-{{- if and .Values.liveEvaluation (or .Values.allowLocalImages (eq $component "ops-artifacts")) -}}
+{{- if and .Values.liveEvaluation .Values.allowLocalImages -}}
   {{- fail "Only verified Prefect and runner images support live evaluation" -}}
 {{- end -}}
 {{- if ne (and .Values.liveEvaluation (eq $component "evaluation-runner")) (not (empty .Values.runner.openaiIPv4)) -}}
@@ -133,23 +133,6 @@ spec:
             httpGet: {path: /api/health, port: http}
             periodSeconds: 5
             timeoutSeconds: 3
-          {{- else if eq $component "ops-artifacts" }}
-          command: [gunicorn, "apps.evaluations.artifact_server:create_app()", --bind, "0.0.0.0:8010", --workers, "2", --timeout, "15", --worker-tmp-dir, /tmp, --error-logfile, "-"]
-          ports: [{name: http, containerPort: 8010}]
-          env:
-            - {name: LLMOPS_RESULTS_DIR, value: /results}
-            - {name: LLMOPS_EVIDENCE_DIR, value: /evaluation-data}
-            - name: LLMOPS_ARTIFACT_TOKEN
-              valueFrom:
-                secretKeyRef: {name: llmops-artifacts, key: LLMOPS_ARTIFACT_TOKEN}
-          readinessProbe:
-            exec:
-              command:
-                - python
-                - -c
-                - "import json,os,urllib.request; c=urllib.request.build_opener(urllib.request.ProxyHandler({})); r=urllib.request.Request('http://127.0.0.1:8010/v1/status',headers={'Authorization':'Bearer '+os.environ['LLMOPS_ARTIFACT_TOKEN']}); assert json.load(c.open(r,timeout=2))['results_readable'] is True"
-            periodSeconds: 5
-            timeoutSeconds: 3
           {{- else }}
           workingDir: /app
           command: [/app/pipelines/.venv/bin/python, -m, pipelines.serve]
@@ -191,7 +174,7 @@ spec:
             - {name: tmp, mountPath: /tmp}
             - name: data
               mountPath: {{ ternary "/data" "/results" (eq $component "prefect") }}
-              readOnly: {{ eq $component "ops-artifacts" }}
+              readOnly: false
             {{- if eq $component "evaluation-runner" }}
             - {name: work, mountPath: /app/work}
             {{- end }}
@@ -199,7 +182,7 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.storage.existingClaim }}
-            readOnly: {{ eq $component "ops-artifacts" }}
+            readOnly: false
         - name: tmp
           emptyDir: {sizeLimit: 512Mi}
         {{- if eq $component "evaluation-runner" }}
@@ -218,6 +201,6 @@ spec:
   selector: {app.kubernetes.io/name: {{ $component }}}
   ports:
     - name: http
-      port: {{ ternary 4200 8010 (eq $component "prefect") }}
+      port: 4200
       targetPort: http
 {{- end }}

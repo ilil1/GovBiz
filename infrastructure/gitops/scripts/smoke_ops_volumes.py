@@ -9,7 +9,7 @@ from uuid import uuid4
 import fork_cluster
 import ops_http_restore_probe
 import ops_volume_restore_probe as probe
-from smoke_ops_artifacts import require_disposable
+from smoke_ops_results import require_disposable
 from smoke_ops_bridge import execute
 
 INSPECT = (
@@ -18,7 +18,6 @@ INSPECT = (
 )
 SERVICES = {
     "evaluation-runner": ("/results", "ops-results", True),
-    "ops-artifacts": ("/results", "ops-results", False),
     "prefect": ("/var/lib/prefect", "prefect-data", True),
 }
 
@@ -206,75 +205,10 @@ def restore_volume(image, source, kind, expected, *, database=None):
                 or api.get("automatic_migrations") is not False
             ):
                 raise ValueError("Incomplete restored Prefect API evidence")
-        else:
-            # The copy helper needs ownership privileges; the HTTP reader does not.
-            # It sees only the restored copy, mounted read-only, as the runtime user.
-            reader = execute(
-                [
-                    "docker",
-                    "create",
-                    "--interactive",
-                    "--network",
-                    "none",
-                    "--read-only",
-                    "--user",
-                    "10001:10001",
-                    "--cap-drop",
-                    "ALL",
-                    "--security-opt",
-                    "no-new-privileges:true",
-                    "--memory",
-                    "256m",
-                    "--pids-limit",
-                    "64",
-                    "--tmpfs",
-                    "/tmp:rw,noexec,nosuid,size=32m,mode=1777",
-                    "--mount",
-                    "type=volume,source=" + name + ",target=/restore,readonly",
-                    "--entrypoint",
-                    "python",
-                    image,
-                    "-B",
-                    "-",
-                    json.dumps(
-                        {"kind": kind, "expected": file_evidence, "phase": "results-api"}
-                    ),
-                ]
-            ).strip()
-            if not re.fullmatch(r"[a-f0-9]{64}", reader):
-                raise ValueError("Invalid restored results reader identity")
-            helpers.append(reader)
-            raw = execute(
-                ["docker", "start", "--attach", "--interactive", reader],
-                data=Path(probe.__file__).read_text(encoding="utf-8"),
-                timeout=90,
+        elif database is not None:
+            result["ops_http"] = ops_http_restore_probe.verify(
+                image, name, expected, database
             )
-            state = json.loads(
-                execute(["docker", "inspect", "--format", "{{json .State}}", reader])
-            )
-            if state["Running"] or state["ExitCode"] != 0 or state["OOMKilled"]:
-                raise ValueError("Restored results reader did not exit successfully")
-            api = json.loads(raw)
-            required_api = {
-                "status": "PASS",
-                "matched_reports": len(expected),
-                "unauthenticated_rejected": True,
-                "invalid_token_rejected": True,
-                "writes_rejected": True,
-                "files_unchanged": True,
-                "server_stopped": True,
-                "runtime_uid": 10001,
-            }
-            if not isinstance(api, dict) or any(
-                type(api.get(key)) is not type(value) or api[key] != value
-                for key, value in required_api.items()
-            ):
-                raise ValueError("Incomplete restored results API evidence")
-            result["api"] = api
-            if database is not None:
-                result["ops_http"] = ops_http_restore_probe.verify(
-                    image, name, expected, database
-                )
     finally:
         # Attempt both removals even if one fails; never target a source volume.
         try:
@@ -305,7 +239,6 @@ def verify(state, settings, compose, env, expected, report, *, database):
         "backup_verified": False,
         "personal_environment_verified": False,
         "prefect_server_started": None,
-        "results_server_started": None,
         "model_api_calls": 0,
     }
     expected = probe.expected_runs(expected)
@@ -344,7 +277,7 @@ def verify(state, settings, compose, env, expected, report, *, database):
             raise ValueError("Source fixture is not running")
         containers[service] = value
     sources = {
-        project + "_ops-results": {"evaluation-runner", "ops-artifacts"},
+        project + "_ops-results": {"evaluation-runner"},
         project + "_prefect-data": {"prefect"},
     }
     for volume in sources:
@@ -376,7 +309,7 @@ def verify(state, settings, compose, env, expected, report, *, database):
             raise ValueError(f"Source writer did not stop cleanly: {service}")
     unused_volumes(sources, containers)
     evidence["writers_stopped"] = True
-    image = containers["ops-artifacts"]["Image"]
+    image = database["image"]
     evidence["results"] = restore_volume(
         image, project + "_ops-results", "results", expected, database=database
     )
@@ -388,7 +321,6 @@ def verify(state, settings, compose, env, expected, report, *, database):
         network_isolated=True,
         cleanup_complete=True,
         prefect_server_started=True,
-        results_server_started=True,
     )
     # Preserve the already verified runner identity before the caller's cleanup.
     return containers["evaluation-runner"]["Image"]

@@ -13,7 +13,6 @@ TARGETS = (
         "ops-service",
         {"ops-service": "ops-service", "ops-sync": "ops-service"},
     ),
-    ("govbiz-evaluation", "ops-artifacts", {"ops-artifacts": "ops-service"}),
     (
         "govbiz-evaluation",
         "evaluation-runner",

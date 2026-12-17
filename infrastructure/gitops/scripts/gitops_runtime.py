@@ -48,7 +48,7 @@ def argo_observation(state, settings, *, stopped_ops=False):
     # Its three Applications must not invalidate the existing Ops backup source.
     evaluation_names = {
         "govbiz-evaluation-" + name
-        for name in ("prefect", "ops-artifacts", "evaluation-runner")
+        for name in ("prefect", "evaluation-runner")
     }
     applications = [
         app

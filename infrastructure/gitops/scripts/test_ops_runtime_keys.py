@@ -15,7 +15,6 @@ import ops_runtime_keys as keys
 from test_ops_database_login import accounts
 
 IMAGE = "sha256:" + "a" * 64
-ARTIFACT = "b" * 64
 RUNNER = "c" * 64
 IDENTITY = "d" * 64
 REQUEST = "12345678-1234-4234-8234-123456789abc"
@@ -58,9 +57,6 @@ class CaptureTests(unittest.TestCase):
             "pod_uid": "mysql",
             "writers": {RUNNER: {"service": "evaluation-runner", "image": IMAGE}},
         }
-        self.volumes = {
-            "results": {"consumers": {ARTIFACT: {"service": "ops-artifacts", "image": IMAGE}}}
-        }
         self.secrets = {}
         for name, data in (
             (
@@ -68,7 +64,6 @@ class CaptureTests(unittest.TestCase):
                 {
                     "DJANGO_SECRET_KEY": values["django"],
                     "DB_PASSWORD": values["database"],
-                    "LLMOPS_ARTIFACT_TOKEN": values["artifact"],
                     "LLMOPS_BUDGET_TOKEN": values["budget"],
                 },
             ),
@@ -138,7 +133,6 @@ class CaptureTests(unittest.TestCase):
                 },
             }
             for identity, service, name, value in (
-                (ARTIFACT, "ops-artifacts", "LLMOPS_ARTIFACT_TOKEN", values["artifact"]),
                 (RUNNER, "evaluation-runner", "LLMOPS_BUDGET_TOKEN", values["budget"]),
             )
         }
@@ -164,7 +158,7 @@ class CaptureTests(unittest.TestCase):
             ),
             patch.object(keys.database, "read_accounts", return_value=accounts()) as authentication,
         ):
-            result = keys.capture(["kubectl", "scoped"], self.source, self.volumes)
+            result = keys.capture(["kubectl", "scoped"], self.source)
         authentication.assert_called_once_with(
             [
                 "kubectl",
@@ -231,7 +225,7 @@ class CaptureTests(unittest.TestCase):
             self.capture()
 
     def test_mismatched_tokens_password_and_foreign_container_are_rejected(self):
-        for identity in (ARTIFACT, RUNNER):
+        for identity in (RUNNER,):
             old = copy.deepcopy(self.containers[identity])
             self.containers[identity]["Config"]["Env"][0] += "changed"
             with self.assertRaises(ValueError):
@@ -387,13 +381,24 @@ class ReceiptTests(unittest.TestCase):
 
 
 class HelperTests(unittest.TestCase):
+    def test_previous_signed_backup_can_still_be_read(self):
+        value = payload()
+        self.assertEqual(set(value["keys"]), {"django", "database", "mysql_root", "budget"})
+        value["keys"]["artifact"] = "a" * 40
+        with self.assertRaises(ValueError):
+            keys.validate(value)
+        value["proof"] = {"tags": {key: "0" * 64 for key in value["keys"]}}
+        self.assertEqual(keys.validate(value), value)
+        value["keys"]["other"] = "b" * 40
+        with self.assertRaises(ValueError):
+            keys.validate(value)
+
     def test_keys_use_only_private_stdin_and_cleanup_failure_blocks_success(self):
         value = payload()
         result = {
             "status": "VERIFIED",
             "django_signature_verified": True,
-            "artifact_wsgi_auth_verified": True,
-            "key_count": 5,
+            "key_count": 4,
         }
         for failure in (None, "proof", "exit", "cleanup"):
             events = []
@@ -439,7 +444,7 @@ class HelperTests(unittest.TestCase):
     os.environ.get("OPS_RUNTIME_KEY_TEST_IMAGE"), "Explicit local Ops image required"
 )
 class DockerKeyTests(unittest.TestCase):
-    def test_encrypted_keys_recover_django_and_artifact_auth_and_reject_changed_keys(self):
+    def test_encrypted_keys_recover_django_and_reject_changed_keys(self):
         value = payload() | {"image": os.environ["OPS_RUNTIME_KEY_TEST_IMAGE"]}
         value["proof"] = keys.run_probe(value, "capture")
         with tempfile.TemporaryDirectory() as directory:
@@ -452,8 +457,7 @@ class DockerKeyTests(unittest.TestCase):
             recovered = keys.storage.open_payload(raw, encryption_key)
             result = keys.run_probe(recovered, "verify")
             self.assertTrue(result["django_signature_verified"])
-            self.assertTrue(result["artifact_wsgi_auth_verified"])
-            self.assertEqual(result["key_count"], 5)
+            self.assertEqual(result["key_count"], 4)
             for key in value["keys"].values():
                 self.assertNotIn(key, json.dumps(result))
             recovered["keys"]["django"] += "changed"

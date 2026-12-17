@@ -6,6 +6,17 @@ CodeBuild는 이미지 빌드·ECR 발행·검증된 Git 배포 태그 발행을
 클러스터 앱 변경은 Argo CD가 수행하며 CodeBuild는 결과만 조회합니다.
 웹은 Vercel을 유지하고, Argo의 정확한 배포 revision·두 hook·앱 이미지가 확인돼야 전환합니다.
 
+## 현재 배포 대상
+
+`govbiz-eks`는 Core·Catalog·AI·Ops와 평가 실행기까지 Deployment 5개를 갱신합니다.
+웹은 Vercel, Prefect는 별도로 관리합니다. 아래의 과거 배포 기록은 당시 구성을 기준으로 합니다.
+
+기존 환경 전환 시 평가 접수를 잠시 중지하고 진행 중인 실행이 끝난 뒤
+[파일 기반 결과의 DB 이관](../../backend/ops-service/README.md#기존-평가-결과-db-이관)을 확인합니다.
+자동 삭제가 꺼져 있으므로 기존 조회 전용 Deployment·Service·전용 네트워크 정책과
+PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 별도로 정리합니다.
+실행기와 Prefect의 PVC 및 원본 파일은 보존합니다. 전환 후 동기화 상태와 평가 접수 상태를 확인합니다.
+
 ## 구현과 실제 적용 상태
 
 - `gitops.py`: 검증된 소스의 Helm 렌더링, 불변 `govbiz-eks/v1.RUN.ATTEMPT` 태그 발행,
@@ -67,7 +78,6 @@ Application을 다시 생성할 때 이 Job 배치도 반영해야 합니다. `g
 기본 출력에는 이 클러스터의 자원 여유를 반영한 Job 배치가 포함되지 않습니다.
 기존 앱 6개의 환경변수·자원·명령·PVC·노드 배치와 Service 5개의 selector·포트를 대조했습니다.
 배포되는 NetworkPolicy 2개도 기존 허용 통신과 같음을 확인했습니다.
-`ops-artifacts`의 근거 자료 초기화 이미지도 이번 인계에서 같은 배포의 평가 실행기 이미지로 갱신했습니다.
 운영 환경이 포함된 Application·수집 JSON은 비공개로 보관하고 Git에 추가하지 않습니다.
 
 ### 2026-10-13 운영 대시보드 추가
@@ -121,17 +131,17 @@ Core·AI는 HPA가 replica 수를 관리하므로 Application의 해당 두 Depl
 3. `argocd` namespace가 준비되면 관리자 권한으로 `release-rbac.yaml`을 적용합니다.
    기존 `govbiz-eks-release` Role을 덮어써 쓰기 권한을 제거하고, 다른 RoleBinding·EKS access policy가
    추가 쓰기 권한을 주지 않는지 확인합니다. 실제 CodeBuild 역할의 preflight가 이 조건을 검사합니다.
-4. 6개 Deployment만 읽어 비공개 JSON으로 보관하고 `gitops.py application`을 실행합니다.
+4. 5개 Deployment만 읽어 비공개 JSON으로 보관하고 `gitops.py application`을 실행합니다.
    결과에는 운영 환경 설정값이 들어갈 수 있으므로 Git·이슈·CI artifact에 올리지 않습니다.
 
    ```sh
    umask 077
-   # runtime.json 형식: {"cluster":"govbiz-eks.ap-southeast-2.eksctl.io","items":[...6개 Deployment...]}
+   # runtime.json 형식: {"cluster":"govbiz-eks.ap-southeast-2.eksctl.io","items":[...5개 Deployment...]}
    python -B infrastructure/eks/gitops.py application \
      --runtime .data/eks-argo/runtime.json --output .data/eks-argo/application.yaml
    ```
 
-   업무 namespace의 Core·Catalog·AI·Ops, 평가 namespace의 실행기·결과 서버가 대상입니다.
+   업무 namespace의 Core·Catalog·AI·Ops, 평가 namespace의 실행기가 대상입니다.
    다른 클러스터, 기존 Argo 소유권, 바뀐 selector, 정지된 앱, 미복구 배포 표시,
    활성 유료·정기 평가 설정은 자동 인계를 거절합니다. 기존 환경·Secret 참조·결과 PVC·노드 배치를 보존합니다.
    Helm 결과와 보존 patch를 오프라인 렌더링해 기존 Service selector·포트·자원·볼륨과 대조합니다.
@@ -151,7 +161,7 @@ Core·AI는 HPA가 replica 수를 관리하므로 Application의 해당 두 Depl
    Git contents write 토큰은 이 단계에 필요하며, 코드가 배포 브랜치·기존 태그를 갱신하지 않도록 제한합니다.
    원격 태그 보호 정책은 저장소에서 별도로 적용해야 합니다.
 7. Argo PreSync가 접수를 중지하고 진행 중인 평가 종료를 확인한 뒤 migration을 수행합니다.
-   앱 6개 동기화와 Healthy 이후 PostSync가 평가 연결을 검증하고 자기 접수 중지만 복구합니다.
+   앱 5개 동기화와 Healthy 이후 PostSync가 평가 연결을 검증하고 자기 접수 중지만 복구합니다.
    CodeBuild는 Git revision·hook 성공·앱 generation·Ready·컨테이너 digest를 읽어 대조합니다.
    이후 Vercel 운영 전환과 관리자 로그인·기존 평가 이력·보고서 보존을 확인합니다.
 

@@ -1,6 +1,5 @@
 """Paused first rollout contracts, failure journals and opt-in real image/Compose checks."""
 
-import base64
 import copy
 import hashlib
 import io
@@ -30,35 +29,19 @@ PROJECT = "fixture-project"
 
 
 def container(name):
-    runner = name == "evaluation-runner"
     networks = {PROJECT + "_default": {"NetworkID": "network"}}
     mounts = [
         {
             "Type": "volume",
             "Name": PROJECT + "_ops-results",
             "Destination": "/results",
-            "RW": runner,
+            "RW": True,
         }
     ]
-    if not runner:
-        networks[rollout.runtime.ops_bridge.network_name(SETTINGS)] = {
-            "NetworkID": "network"
-        }
-        mounts.append(
-            {
-                "Type": "bind",
-                "Destination": "/evaluation-data",
-                "RW": False,
-                "Source": str(
-                    rollout.database.REPOSITORY_ROOT
-                    / "evaluation/answer-history"
-                ),
-            }
-        )
     return {
-        "Id": ("e" if runner else "f") * 64,
+        "Id": "e" * 64,
         "Image": IMAGE,
-        "State": {"Running": not runner},
+        "State": {"Running": False},
         "Config": {
             "User": "10001:10001",
             "Entrypoint": None,
@@ -67,18 +50,11 @@ def container(name):
                 "/app/pipelines/.venv/bin/python",
                 "-m",
                 "pipelines.serve",
-            ]
-            if runner
-            else [
-                "gunicorn",
-                "apps.evaluations.artifact_server:create_app()",
-                "--bind",
-                "0.0.0.0:8010",
             ],
             "Env": [
                 "LLMOPS_LIVE_ENABLED=false",
                 "OPENAI_API_KEY=",
-                "LLMOPS_ARTIFACT_TOKEN=private$token",
+                "LLMOPS_BUDGET_TOKEN=private$token",
                 "PATH=/image/default",
             ],
             "Labels": {
@@ -89,7 +65,7 @@ def container(name):
         },
         "HostConfig": {
             "Init": True,
-            "ReadonlyRootfs": not runner,
+            "ReadonlyRootfs": False,
             "RestartPolicy": {"Name": "unless-stopped"},
         },
         "Mounts": mounts,
@@ -132,26 +108,24 @@ class ComposeTests(unittest.TestCase):
                 self.assertIn("'-m','govbiz_evaluation_contracts.execution_spec'", program)
 
     def setUp(self):
-        self.items = {name: container(name) for name in rollout.SERVICES}
-        self.images = {"ops-artifacts": IMAGE, "evaluation-runner": RUNNER}
+        self.items = {"evaluation-runner": container("evaluation-runner")}
 
     def definition(self):
         with patch.object(
             rollout.database, "read_json", side_effect=inspected_resource
         ):
             return rollout.compose_definition(
-                SETTINGS, PROJECT, self.items, self.images
+                PROJECT, self.items["evaluation-runner"], RUNNER
             )
 
-    def test_only_two_services_reuse_external_stores_and_networks(self):
+    def test_runner_reuses_external_volume_and_network(self):
         result = self.definition()
-        self.assertEqual(set(result["services"]), set(rollout.SERVICES))
+        self.assertEqual(set(result["services"]), {"evaluation-runner"})
         self.assertEqual(
             result["volumes"]["ops-results"],
             {"external": True, "name": PROJECT + "_ops-results"},
         )
         self.assertTrue(all(value["external"] for value in result["networks"].values()))
-        self.assertTrue(result["services"]["ops-artifacts"]["volumes"][0]["read_only"])
         self.assertFalse(
             result["services"]["evaluation-runner"]["volumes"][0]["read_only"]
         )
@@ -161,7 +135,7 @@ class ComposeTests(unittest.TestCase):
             self.assertNotIn("ports", service)
             self.assertNotIn("PATH", service["environment"])
             self.assertEqual(
-                service["environment"]["LLMOPS_ARTIFACT_TOKEN"], "private$token"
+                service["environment"]["LLMOPS_BUDGET_TOKEN"], "private$token"
             )
         env = result["services"]["evaluation-runner"]["environment"]
         self.assertTrue(all(env[name] == "false" for name in rollout.storage.FLAGS))
@@ -183,7 +157,7 @@ class ComposeTests(unittest.TestCase):
             ),
         ):
             with self.subTest(change=change):
-                self.items = {name: container(name) for name in rollout.SERVICES}
+                self.items = {"evaluation-runner": container("evaluation-runner")}
                 change(self.items["evaluation-runner"])
                 with self.assertRaises(ValueError):
                     self.definition()
@@ -209,8 +183,8 @@ class ComposeTests(unittest.TestCase):
         ):
             rollout.verify_compose_input(definition)
         resolved = copy.deepcopy(definition)
-        resolved["services"]["ops-artifacts"]["environment"][
-            "LLMOPS_ARTIFACT_TOKEN"
+        resolved["services"]["evaluation-runner"]["environment"][
+            "LLMOPS_BUDGET_TOKEN"
         ] = "changed"
         with (
             patch.object(
@@ -220,31 +194,6 @@ class ComposeTests(unittest.TestCase):
         ):
             rollout.verify_compose_input(definition)
 
-    def test_desktop_path_requires_exact_same_directory_and_never_mounts_reported_path(
-        self,
-    ):
-        translated = (
-            "/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/Ubuntu/" + "9" * 64
-        )
-        self.items["ops-artifacts"]["Mounts"][1]["Source"] = translated
-        with patch.object(
-            rollout.storage, "run", side_effect=[b"[114,1234]", b"[114,1234]"]
-        ) as run:
-            self.definition()
-        probe = run.call_args_list[0].args[0]
-        self.assertIn("--network=none", probe)
-        self.assertIn("--read-only", probe)
-        self.assertFalse(any(translated in str(arg) for arg in probe))
-        for values in ([b"[114,1234]", b"[114,9999]"], [b"[]", b"[]"]):
-            with (
-                patch.object(rollout.storage, "run", side_effect=values),
-                self.assertRaises(ValueError),
-            ):
-                self.definition()
-        self.items["ops-artifacts"]["Mounts"][1]["Source"] = "/etc"
-        with patch.object(rollout.storage, "run") as run, self.assertRaises(ValueError):
-            self.definition()
-        run.assert_not_called()
 
 
 class EvidenceTests(unittest.TestCase):
@@ -553,7 +502,7 @@ class RolloutTests(unittest.TestCase):
                 },
             },
         }
-        self.items = {name: container(name) for name in rollout.SERVICES}
+        self.items = {"evaluation-runner": container("evaluation-runner")}
         self.source = {
             "compose_project": PROJECT,
             "writers": {
@@ -612,16 +561,12 @@ class RolloutTests(unittest.TestCase):
         )
         self.definition = {
             "name": PROJECT,
-            "services": {
-                name: {"image": RUNNER if name == "evaluation-runner" else IMAGE}
-                for name in rollout.SERVICES
-            },
+            "services": {"evaluation-runner": {"image": RUNNER}},
         }
         mock(rollout, "compose_definition", return_value=self.definition)
         mock(rollout, "verify_compose_input")
         mock(rollout, "wait_prefect_ready")
         mock(rollout.runtime.ops_bridge, "connect")
-        mock(rollout.runtime, "verify_artifact_token")
         mock(rollout.runtime, "verify_release", return_value={"imageId": IMAGE})
         mock(rollout.runtime, "check_runtime")
         mock(rollout.runtime, "upgrade_preflight", return_value={"status": "PASS"})
@@ -630,14 +575,6 @@ class RolloutTests(unittest.TestCase):
         def read_json(arguments):
             if arguments[0] == "docker":
                 return [{"Id": arguments[-1]}]
-            if "secret" in arguments:
-                return {
-                    "data": {
-                        "LLMOPS_ARTIFACT_TOKEN": base64.b64encode(
-                            b"private$token"
-                        ).decode()
-                    }
-                }
             return self.deployment
 
         mock(rollout.database, "read_json", side_effect=read_json)
@@ -669,12 +606,13 @@ class RolloutTests(unittest.TestCase):
         self.args.execute = True
         result = rollout.rollout(self.args)
         self.assertEqual(result["status"], "ROLLED_OUT_PAUSED")
+        self.assertEqual(result["containers"], {"evaluation-runner": self.items["evaluation-runner"]["Id"]})
         self.assertFalse(result["admission_resumed"])
         self.assertFalse(result["evaluation_executed"])
         self.assertEqual(self.calls[0][0], ["docker", "start", "a" * 64])
         self.assertEqual(
             [cmd[-1] for cmd, _ in self.calls if "compose" in cmd],
-            list(rollout.SERVICES),
+            ["evaluation-runner"],
         )
         for cmd, _ in self.calls:
             self.assertNotIn("down", cmd)
@@ -857,15 +795,12 @@ http.server.HTTPServer(('127.0.0.1', 4200), Handler).serve_forever()
             os.environ["OPS_INITIAL_RUNTIME_RUNNER_IMAGE"], runner=True
         )
         self.assertEqual(ops["release_sha256"], runner["release_sha256"])
-        items = {name: container(name) for name in rollout.SERVICES}
+        item = container("evaluation-runner")
         with patch.object(
             rollout.database, "read_json", side_effect=inspected_resource
         ):
             definition = rollout.compose_definition(
-                SETTINGS,
-                PROJECT,
-                items,
-                {"ops-artifacts": IMAGE, "evaluation-runner": RUNNER},
+                PROJECT, item, RUNNER,
             )
         rollout.verify_compose_input(definition)
 

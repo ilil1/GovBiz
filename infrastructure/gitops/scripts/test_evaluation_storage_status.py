@@ -159,7 +159,7 @@ class StorageRolloutTests(unittest.TestCase):
                         {
                             "name": "http",
                             "protocol": "TCP",
-                            "port": 4200 if name == "prefect" else 8010,
+                            "port": 4200,
                         }
                     ],
                     "endpoints": [
@@ -340,7 +340,7 @@ class StorageRolloutTests(unittest.TestCase):
 
     def test_extra_runner_or_unrelated_pod_is_rejected(self):
         self.live.append({"kind": "Pod", "metadata": {"name": "runner"}})
-        with self.assertRaisesRegex(ValueError, "two storage Pods"):
+        with self.assertRaisesRegex(ValueError, "Prefect Pod"):
             self.observe()
 
     def test_wrong_endpoint_owner_target_address_port_or_readiness_is_rejected(self):
@@ -419,7 +419,7 @@ class StorageHttpBindingTests(unittest.TestCase):
                 return_value=(
                     {"stores": {"results": {"entries": self.entries}}},
                     self.report["archive_sha256"],
-                    {"keys": {"artifact": "test-token-only-in-memory"}},
+                    {"keys": {}},
                     {"id": "frozen-source"},
                 ),
             )
@@ -491,7 +491,6 @@ class StorageHttpBindingTests(unittest.TestCase):
             result["observation"]["storageWorkloads"]["pods"],
             self.expected,
             self.entries,
-            "test-token-only-in-memory",
             database_markers={},
             allow_empty_database=False,
         )

@@ -299,7 +299,7 @@ class EvaluationApplicationTests(unittest.TestCase):
     def test_dormant_healthy_applications_are_not_runtime_or_publication_proof(self):
         report = status.evaluation_applications(evaluation_apps(), "alice/project")
         self.assertEqual(report["status"], "OBSERVED")
-        self.assertEqual(len(report["applications"]), 3)
+        self.assertEqual(len(report["applications"]), 2)
         self.assertTrue(all(not item["issues"] for item in report["applications"]))
         for key in (
             "runtime_verified",

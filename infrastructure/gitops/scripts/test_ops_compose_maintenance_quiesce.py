@@ -394,13 +394,13 @@ class SourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Nested evidence mounts"):
             self.check()
 
-    def test_writable_or_remote_evidence_is_rejected(self):
+    def test_writable_or_misconfigured_evidence_is_rejected(self):
         service = self.items[self.ids["ops-service"]]
         service["Mounts"][0]["RW"] = True
         with self.assertRaisesRegex(ValueError, "evidence bind"):
             self.check()
         service["Mounts"][0]["RW"] = False
-        service["Config"]["Env"].append("LLMOPS_ARTIFACT_URL=http://external")
+        service["Config"]["Env"].append("LLMOPS_EVIDENCE_DIR=/unexpected")
         with self.assertRaisesRegex(ValueError, "evidence configuration"):
             self.check()
 

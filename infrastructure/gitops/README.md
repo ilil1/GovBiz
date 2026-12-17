@@ -8,7 +8,7 @@ LLMOps 개발 순서는 [후속 개발 전략](../../docs/llmops-next-developmen
 ## Compose 없이 연결하는 배포 설정
 
 [in-cluster values](environments/in-cluster/README.md)는 기존 Chart에 적용하는 Kubernetes 내부 연결 설정입니다.
-Ops·Prefect·결과 서버·Langfuse를 Service DNS로 연결하고, Core·AI의 추적과 정적 웹의 접속 주소를 맞춥니다.
+Ops·Prefect·Langfuse를 Service DNS로 연결하고, Core·AI의 추적과 정적 웹의 접속 주소를 맞춥니다.
 운영 프로필은 Prefect 자동 예약과 AI 평가를 지원합니다. [실행기 전용 키와 통신 설정](environments/in-cluster/README.md#수동-및-정기-ai-평가)을 함께 준비합니다.
 업무용 MySQL·Redis·Qdrant·Elasticsearch와 선택적 RabbitMQ는 복원된 기존 PVC를 참조할 수 있습니다.
 PVC·Secret·검증된 이미지가 준비되기 전에는 배포하지 않으며, 이 설정 추가를 실제 이전 완료로 취급하지 않습니다.
@@ -23,7 +23,7 @@ Kubernetes와 Compose를 함께 쓰는 구조는 로컬 개발용입니다. 개�
 | 배포 범위 | 최종 기준 |
 | --- | --- |
 | 웹·업무 서비스 | 배포용 웹과 Core·Catalog·AI·Ops API/sync를 Kubernetes에서 실행하고 외부 접근·인증 경로 검증 |
-| 평가 실행 | Prefect·evaluation-runner·ops-artifacts를 독립 배포하고 클러스터 내부 Service로 연결 |
+| 평가 실행 | Prefect와 evaluation-runner를 독립 배포하고 실행기가 Ops에 결과 전송 |
 | 관측 | Langfuse 웹·worker와 PostgreSQL·ClickHouse·Redis·객체 저장소까지 이전 |
 | 업무 데이터·기반 서비스 | 서비스별 MySQL, 검색·벡터 저장소, 캐시와 사용하는 큐의 영속성·복원·접근 제어 검증 |
 | 배포·복구 | 검증된 이미지·설정을 Argo CD로 관리하고 migration·중지·재개·백업 복원·재시작 후 보존을 검증 |
@@ -58,19 +58,19 @@ OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합�
 | Argo 입력 준비 | `deployment.py plan-gitops`: 검증된 공개 이미지·소스 SHA로 고정한 수동 동기화 계획 출력 |
 | 평가 Argo 최초 동기화 요청 | `evaluation_release.py --request-dormant-sync`: 검증한 기존 세 Application에 replica 0 수동 sync 요청. 완료·실행 검증은 별도 |
 | 평가 Argo 적용 완료 확인 | `evaluation_dormant_status.py`: 같은 발행본의 Synced/Healthy·실제 선언·보존 PVC·Pod 부재를 읽기 전용으로 대조. 기동 승인은 별도 |
-| 평가 저장 서비스 기동 요청 | `evaluation_storage_start.py --request-start`: 데이터·원본·인증·정책 재검증 후 Prefect·결과 서버만 replica 1로 수동 sync 요청. 실행기·Ops 전환과 rollout 검증은 별도 |
+| 평가 저장 서비스 기동 요청 | `evaluation_storage_start.py --request-start`: 데이터·원본·인증·정책 재검증 후 Prefect만 replica 1로 수동 sync 요청. 실행기·Ops 전환과 rollout 검증은 별도 |
 | 평가 저장 서비스 기동 관측 | `evaluation_storage_start.py --verify-started`: 수동 동기화 완료·두 Ready Pod·Service 연결 대조. 실행기는 replica 0 유지, 실제 HTTP·데이터 검증과 Ops 전환은 별도 |
 | 평가 저장 서비스 HTTP 검증 | `evaluation_storage_start.py --verify-http`: 검증된 Pod의 임시 loopback 포워딩으로 결과 인증·보고서 해시·Prefect 완료 이력을 백업과 대조. 클러스터 내부 통신·실행기 활성화·Ops 전환은 별도 |
 | 발행본 기준 연결 설정 비교 | `deployment.py review-published-runtime --state-dir ...`: 공개 발행 Chart·values로 기존 연결 설정을 재현하고 전후 발행 검증 |
 | 기존 환경 전환 파일 준비 | `gitops_transition.py`: dev 환경 또는 안정된 수동 Argo 환경의 기존 설정과 공개 발행본으로 개인 state의 비공개 파일 생성. 적용·동기화 없음 |
 | 저장된 전환 파일 재검증 | `gitops_transition.py --verify`: 현재 발행본·환경으로 계획을 다시 생성해 파일 전체와 비교. 파일 갱신·적용 없음 |
-| Ops 백업 전 중지·복구 계획 | `ops_maintenance_plan.py`: dev 또는 안정된 수동 Argo 환경에서 대상·원래 실행 상태를 조회. `--runtime-keys`는 로컬 Ops·결과 서버 이미지 일치도 확인. 접수 중지·백업·서비스 변경 없음 |
+| Ops 백업 전 중지·복구 계획 | `ops_maintenance_plan.py`: dev 또는 안정된 수동 Argo 환경에서 대상·원래 실행 상태를 조회. `--runtime-keys`는 로컬 Ops 이미지 일치도 확인. 접수 중지·백업·서비스 변경 없음 |
 | 개인 환경 Argo 인계 | 2026-10-07 공개 이미지 4개를 수동 동기화해 `Synced/Healthy` 확인. 아래 실행 기록 참고 |
 | 전환 후 평가 데이터 백업 | `ops_db_snapshot.py backup --kubernetes-evaluation` → 기존 통합 백업. 새 PVC 데이터의 실제 MySQL·임시 Kubernetes PVC 복원 완료 |
 | 개인 환경 평가 서비스 이전 | 2026-10-10 Prefect·실행기·결과 서버와 Ops 연결을 실제 전환. 무료 평가 6사례·보고서 조회 성공, 원본 Compose 평가 서비스 3개 중지·볼륨 보존 |
 | 개인 환경 Langfuse 이전 | 2026-10-10 web/worker·저장소 4개 기동 및 실행기의 내부 Service 연결 완료. 무료 평가 6사례·점수 22개 갱신 확인. 원본 Compose 6개 중지·볼륨 보존. 새 설치의 기본 replica는 0 유지 |
 | 웹 배포 구성 | 정적 웹 이미지·Core/Ops 프록시·기존 서비스 Chart의 웹 values 추가. 개인 환경의 실제 웹 주소 전환과 공개 이미지 발행은 후속 단계 |
-| Argo 자동 배포 | `Local Argo release`: 같은 최신 main의 CI·6개 이미지 receipt 검증 → 불변 배포 태그 → 웹·업무·평가 7개 Deployment의 단일 Application 자동 sync. 기존 환경의 최초 인계 필요. prune·selfHeal 비활성 |
+| Argo 자동 배포 | `Local Argo release`: 같은 최신 main의 CI·6개 이미지 receipt 검증 → 불변 배포 태그 → 웹·업무·평가 6개 Deployment의 단일 Application 자동 sync. 기존 환경의 최초 인계 필요. prune·selfHeal 비활성 |
 | 과거 snapshot | 읽기·검증 및 오프라인 정책 테스트 보존 |
 
 `MSA_PROMOTION_ENABLED=false`를 유지합니다. GHCR `up`은 별도 배포 브랜치 없이

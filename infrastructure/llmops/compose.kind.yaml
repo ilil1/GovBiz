@@ -1,14 +1,21 @@
-# Add after compose.artifacts.yaml. No host ports or shared default kind network.
+# Add after compose.ops.yaml. No host ports or shared default kind network.
 services:
+  ops-service:
+    environment:
+      LLMOPS_LIVE_ENABLED: "false"
+      LLMOPS_LIVE_FORCE_DISABLED: "true"
+  ops-sync:
+    environment:
+      LLMOPS_LIVE_ENABLED: "false"
+      LLMOPS_LIVE_FORCE_DISABLED: "true"
   prefect:
     networks:
       default: {}
       ops-bridge: {}
-  ops-artifacts:
-    networks:
-      default: {}
-      ops-bridge: {}
   evaluation-runner:
+    environment:
+      LLMOPS_LIVE_ENABLED: "false"
+      OPENAI_API_KEY: ""
     # Ops and its DB run in Kubernetes. Keep Prefect/Langfuse readiness dependencies,
     # but do not initialize or start a second Ops database through the local seed job.
     depends_on:

@@ -323,9 +323,7 @@ Docker Desktop 재시작은 Kubernetes·Compose 연결을 끊으므로 사용 �
 재시작 후에는 기존 PVC 식별자·배포 이미지를 확인하고 포트포워딩을 다시 시작합니다. Compose 서비스는
 재시작 정책에 따라 자동 복구되지 않을 수 있으며, 이전부터 중지된 서비스를 일괄 시작하지 않습니다.
 `ops_bridge.py check`가 IP 변경을 보고하면 같은 state·Compose 프로젝트로 `connect` 후 다시 검사합니다.
-Ops 런타임의 `evidence`만 실패한다면 근거 자료 서버의 `/evaluation-data` bind mount가 비었는지 확인합니다.
-호스트 원본이 존재하면 기존 Compose 설정·이미지·환경값·결과 볼륨을 비교한 뒤 `ops-artifacts`만
-`--no-deps --no-build --pull never --force-recreate`로 재생성하고 브리지·런타임을 재검증합니다.
+Ops 런타임의 `evidence`만 실패한다면 게시한 평가 자료 버전과 실행기에 연결된 입력 경로를 확인합니다.
 복구 성공과 최신 소스 배포·새 평가 실행·백업 복원 성공은 별개입니다.
 
 ## 실제 확인한 범위

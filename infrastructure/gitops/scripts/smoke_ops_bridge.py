@@ -1,7 +1,6 @@
 """Disposable kind/Compose HTTP smoke, optionally including a free Kubernetes evaluation."""
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -22,37 +21,19 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
         return None
 http=build_opener(ProxyHandler({}),NoRedirect())
-artifact="http://ops-compose-artifacts:8010"
-headers={"Authorization":"Bearer "+os.environ["LLMOPS_ARTIFACT_TOKEN"]}
 deadline=time.monotonic()+90
 while True:
     try:
         stage="PREFECT_HTTP"
         with http.open("http://ops-compose-prefect:4200/api/health",timeout=3) as response:
             assert response.status==200
-        stage="ARTIFACT_HTTP"
-        with http.open(Request(artifact+"/v1/status",headers=headers),timeout=3) as response:
-            assert json.load(response)=={"schema_version":1,"results_readable":True}
         break
     except (HTTPError,URLError,OSError) as error:
         if time.monotonic()>deadline:
             code=str(error.code) if isinstance(error,HTTPError) else type(getattr(error,"reason",error)).__name__.upper()
             raise SystemExit("BRIDGE_"+stage+"_"+code) from None
         time.sleep(2)
-for request,expected in [(Request(artifact+"/v1/status"),401),
-                         (Request(artifact+"/v1/status",headers={"Authorization":"Bearer incorrect"}),401),
-                         (Request(artifact+"/v1/status",headers=headers,method="POST"),405)]:
-    try:
-        http.open(request,timeout=3)
-        raise SystemExit("Artifact authorization/read-only check failed")
-    except HTTPError as error:
-        assert error.code==expected
-with http.open(Request(artifact+"/v1/evidence/"+os.environ["EVIDENCE_FILE"],headers=headers),timeout=3) as response:
-    raw=response.read(8*1024*1024+1)
-    assert len(raw)<=8*1024*1024
-    assert hashlib.sha256(raw).hexdigest()==os.environ["EVIDENCE_SHA256"]
-print(json.dumps({"prefect_http":True,"artifact_http":True,"artifact_auth_rejected":True,
-                  "artifact_read_only":True,"evidence_sha256":True,"evaluation_executed":False,"model_api_calls":0}))
+print(json.dumps({"prefect_http":True,"evaluation_executed":False,"model_api_calls":0}))
 """
 
 
@@ -94,7 +75,7 @@ def main():
     parser.add_argument(
         "--evaluation-runtime",
         action="store_true",
-        help="After --evaluate, restore and run all three evaluation components in Kubernetes",
+        help="After --evaluate, restore and run Prefect and the evaluation runner in Kubernetes",
     )
     args = parser.parse_args()
     if args.evaluation_runtime and not args.evaluate:
@@ -138,7 +119,6 @@ def main():
         names = (
             "compose.yaml",
             "compose.ops.yaml",
-            "compose.artifacts.yaml",
             "compose.kind.yaml",
         )
         keys = set(
@@ -148,16 +128,13 @@ def main():
             )
         )
         compose_env = compose_environment(keys)
-        token = secrets.token_hex(32)
         env = state / ".env"
         env.write_text(
             "".join(
                 key
                 + "="
                 + (
-                    token
-                    if key == "LLMOPS_ARTIFACT_TOKEN"
-                    else "pk-lf-" + secrets.token_hex(16)
+                    "pk-lf-" + secrets.token_hex(16)
                     if key == "LANGFUSE_PUBLIC_KEY"
                     else "sk-lf-" + secrets.token_hex(32)
                     if key == "LANGFUSE_SECRET_KEY"
@@ -169,6 +146,7 @@ def main():
                 + "\n"
                 for key in keys
                 if not key.startswith("GOVBIZ_OPS_BRIDGE_")
+                and key not in {"LLMOPS_LIVE_ENABLED", "LLMOPS_LIVE_FORCE_DISABLED", "OPENAI_API_KEY", "LLMOPS_LIVE_API_KEY"}
             )
             + ops_bridge.environment(settings)
         )
@@ -181,11 +159,6 @@ def main():
             "      LLMOPS_OPS_API_URL: http://ops-service:30800\n"
             "      LLMOPS_EVIDENCE_DIR: /test-history\n"
             "    volumes:\n      - ../../evaluation/answer-history:/test-history:ro\n"
-            + (
-                "  ops-artifacts:\n    image: " + json.dumps(args.ops_image) + "\n"
-                if args.ops_image
-                else ""
-            )
         )
         compose = ["docker", "compose", "--project-name", project, "--env-file", env]
         for name in names:
@@ -201,7 +174,7 @@ def main():
         nk = kube + ["-n", NAMESPACE]
         try:
             print(
-                "Starting isolated Compose Prefect and read-only artifact server",
+                "Starting isolated Compose Prefect",
                 flush=True,
             )
             compose_started = True
@@ -211,19 +184,16 @@ def main():
                     "up",
                     "-d",
                     "--no-deps",
-                    *([] if args.ops_image else ["--build"]),
                     "prefect",
-                    "ops-artifacts",
                 ],
                 timeout=900,
                 env=compose_env,
             )
-            artifact_id = execute(
-                compose + ["ps", "-q", "ops-artifacts"], env=compose_env
-            ).strip()
-            image_id = execute(
-                ["docker", "inspect", "--format", "{{.Image}}", artifact_id]
-            ).strip()
+            if args.ops_image:
+                image_id = args.ops_image
+            else:
+                execute(compose + ["build", "ops-service"], env=compose_env, timeout=900)
+                image_id = project + "-ops-service"
             image = "govbiz-ops-service:bridge-" + identity
             execute(["docker", "image", "tag", image_id, image])
             print(
@@ -266,12 +236,6 @@ def main():
                         "stateId": settings["stateId"],
                     },
                 },
-                {
-                    "apiVersion": "v1",
-                    "kind": "Secret",
-                    "metadata": {"name": "ops-bridge-probe", "namespace": NAMESPACE},
-                    "stringData": {"LLMOPS_ARTIFACT_TOKEN": token},
-                },
             ):
                 execute(kube + ["create", "-f", "-"], data=json.dumps(resource))
             ops_bridge.connect(state, settings, project)
@@ -282,7 +246,7 @@ def main():
                 + [
                     "patch",
                     "endpointslice",
-                    "ops-compose-artifacts",
+                    "ops-compose-prefect",
                     "--type=json",
                     "-p",
                     json.dumps(
@@ -306,17 +270,6 @@ def main():
             ops_bridge.connect(state, settings, project)
             ops_bridge.connect(state, settings, project, check=True)
             report["stale_route_rejected_and_refreshed"] = True
-            fixture = json.loads(
-                (
-                    REPOSITORY_ROOT
-                    / "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/capture_catalog.json"
-                ).read_text()
-            )[0]["fixture"]
-            digest = hashlib.sha256(
-                (
-                    REPOSITORY_ROOT / "evaluation/answer-history" / fixture
-                ).read_bytes()
-            ).hexdigest()
             probe = {
                 "apiVersion": "v1",
                 "kind": "Pod",
@@ -344,19 +297,6 @@ def main():
                                 "requests": {"cpu": "10m", "memory": "32Mi"},
                                 "limits": {"cpu": "200m", "memory": "128Mi"},
                             },
-                            "env": [
-                                {
-                                    "name": "LLMOPS_ARTIFACT_TOKEN",
-                                    "valueFrom": {
-                                        "secretKeyRef": {
-                                            "name": "ops-bridge-probe",
-                                            "key": "LLMOPS_ARTIFACT_TOKEN",
-                                        }
-                                    },
-                                },
-                                {"name": "EVIDENCE_FILE", "value": fixture},
-                                {"name": "EVIDENCE_SHA256", "value": digest},
-                            ],
                         }
                     ],
                 },
@@ -395,7 +335,7 @@ def main():
                 )
             report["status"] = "PASS"
             print(
-                "PASS: real Pod DNS, Prefect HTTP, artifact authentication/read-only access and evidence SHA-256",
+                "PASS: real Pod DNS, Prefect HTTP and route recovery",
                 flush=True,
             )
         except (OSError, ValueError, subprocess.SubprocessError) as error:

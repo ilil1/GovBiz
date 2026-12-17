@@ -153,7 +153,7 @@ def chart_fixture(namespace, ops_namespace, observation_namespace, token, node, 
     }
     rendered = render_bundle(values, namespace, helm)
     if set(rendered) != set(COMPONENTS):
-        raise ValueError("All three evaluation policy releases are required")
+        raise ValueError("Both evaluation policy releases are required")
     resources, hashes, services = [], {}, []
     for component, rows in rendered.items():
         service_rows = [row for row in rows if row["kind"] == "Service"]
@@ -179,7 +179,7 @@ def chart_fixture(namespace, ops_namespace, observation_namespace, token, node, 
                 != [
                     {
                         "name": "http",
-                        "port": 4200 if component == "prefect" else 8010,
+                        "port": 4200,
                         "targetPort": "http",
                     }
                 ]
@@ -230,7 +230,6 @@ def chart_fixture(namespace, ops_namespace, observation_namespace, token, node, 
     pods = []
     for ns, name, component, port in (
         (namespace, "prefect", "prefect", 4200),
-        (namespace, "ops-artifacts", "ops-artifacts", 8010),
         (namespace, "evaluation-runner", "evaluation-runner", PORT),
         (namespace, "impostor-ops", "ops-service", 8000),
         (ops_namespace, "ops", "ops-service", 8000),
@@ -265,23 +264,8 @@ def chart_fixture(namespace, ops_namespace, observation_namespace, token, node, 
     # must be reachable before policy creation and again after policy removal.
     routes = {
         "ops_to_prefect": (ops_namespace, "ops", "prefect", 4200, True),
-        "ops_to_artifacts": (ops_namespace, "ops", "ops-artifacts", 8010, True),
         "runner_to_prefect": (namespace, "evaluation-runner", "prefect", 4200, True),
-        "runner_to_artifacts": (
-            namespace,
-            "evaluation-runner",
-            "ops-artifacts",
-            8010,
-            False,
-        ),
         "impostor_ops_to_prefect": (namespace, "impostor-ops", "prefect", 4200, False),
-        "impostor_ops_to_artifacts": (
-            namespace,
-            "impostor-ops",
-            "ops-artifacts",
-            8010,
-            False,
-        ),
         "foreign_runner_to_prefect": (
             ops_namespace,
             "foreign-runner",
@@ -307,7 +291,6 @@ def chart_fixture(namespace, ops_namespace, observation_namespace, token, node, 
         ),
         "prefect_to_ops": (namespace, "prefect", "ops", 8000, True),
         "prefect_to_impostor_ops": (namespace, "prefect", "impostor-ops", 8000, False),
-        "artifacts_to_ops": (namespace, "ops-artifacts", "ops", 8000, False),
         "runner_to_langfuse": (
             namespace,
             "evaluation-runner",
@@ -339,7 +322,7 @@ def chart_fixture(namespace, ops_namespace, observation_namespace, token, node, 
     }
     servers = [
         (namespace, name, port)
-        for name, port in (("prefect", 4200), ("ops-artifacts", 8010), ("evaluation-runner", PORT))
+        for name, port in (("prefect", 4200), ("evaluation-runner", PORT))
     ]
     servers.extend(
         [
@@ -398,7 +381,7 @@ def request(kube, namespace, source, address, token, *, port=PORT, dns_expected_
     if dns_expected_ip is None:
         ipaddress.ip_address(address)
     elif ipaddress.ip_address(dns_expected_ip).version != 4 or not re.fullmatch(
-        r"(?:(?:prefect|ops-artifacts)\.govbiz-evaluation-net-probe-[a-f0-9]{12}-a"
+        r"(?:prefect\.govbiz-evaluation-net-probe-[a-f0-9]{12}-a"
         r"|langfuse-web\.govbiz-evaluation-net-probe-[a-f0-9]{12}-c)"
         r"\.svc\.cluster\.local\.",
         address,

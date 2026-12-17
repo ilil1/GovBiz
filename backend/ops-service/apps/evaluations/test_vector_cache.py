@@ -7,17 +7,14 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase
 from govbiz_evaluation_contracts import vector_cache
 
-from .artifact_server import application
-from .artifact_store import ResultsUnavailable, remote_read
 from .catalog import LEGACY_DATASET_ID, live_config
 from .execution_spec import make_spec, read_release
-from .test_artifact_store import TOKEN, ArtifactServerMixin
 
 
-class VectorCacheTests(ArtifactServerMixin, SimpleTestCase):
+class VectorCacheTests(SimpleTestCase):
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -61,23 +58,6 @@ class VectorCacheTests(ArtifactServerMixin, SimpleTestCase):
             vector_cache.status(self.root, self.key)
         with self.assertRaises(ValueError):
             vector_cache.status(self.root, "../secret")
-
-    def test_http_storage_returns_only_authenticated_identity_and_fails_closed(self):
-        fingerprint = self.write_historical_file()
-
-        def status(key):
-            return json.loads(remote_read("/v1/vector-cache/" + key, max_bytes=1024))
-
-        url = self.serve(application(self.root, self.root, TOKEN))
-        with override_settings(LLMOPS_ARTIFACT_URL=url, LLMOPS_ARTIFACT_TOKEN=TOKEN):
-            self.assertEqual(status(self.key), {"key": self.key, "sha256": fingerprint})
-            self.assertEqual(status("b" * 64), {"key": "b" * 64, "sha256": None})
-            (self.root / vector_cache.cache_name(self.key)).write_text("broken")
-            with self.assertRaises(ResultsUnavailable):
-                status(self.key)
-        with override_settings(LLMOPS_ARTIFACT_URL=url, LLMOPS_ARTIFACT_TOKEN="wrong"):
-            with self.assertRaises(ResultsUnavailable):
-                status("b" * 64)
 
     def test_fixed_context_plan_does_not_use_the_vector_cache(self):
         dataset = LEGACY_DATASET_ID

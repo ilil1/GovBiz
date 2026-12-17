@@ -1,4 +1,4 @@
-"""Review, request or observe the first Argo start of the two storage services."""
+"""Review, request or observe the first Argo start of Prefect."""
 
 import argparse
 import copy
@@ -13,12 +13,12 @@ import evaluation_network_probe as network
 import evaluation_storage_http as storage_http
 
 release = dormant.release
-COMPONENTS = ("prefect", "ops-artifacts")
+COMPONENTS = ("prefect",)
 ANNOTATION = "ai.govbiz/evaluation-storage-start-sha256"
 
 
 def transition(root, plan, helm):
-    """Render the published chart; change only the two storage service replicas."""
+    """Render the published chart; change only the Prefect replica count."""
     resources = release.registration_resources(plan)
     started = copy.deepcopy(resources)
     values = {}
@@ -152,7 +152,7 @@ def request(
         "sourceSha": plan["sourceSha"],
         "restoreReportSha256": report_sha,
         "storageStartSha256": fingerprint,
-        "desiredReplicas": {"prefect": 1, "ops-artifacts": 1, "evaluation-runner": 0},
+        "desiredReplicas": {"prefect": 1, "evaluation-runner": 0},
         "images": plan["images"],
         "progress": progress,
         "syncRequested": False,
@@ -541,7 +541,6 @@ def verify_started(
             before["storageWorkloads"]["pods"],
             expected,
             entries,
-            keys["keys"]["artifact"],
             database_markers=database_markers,
             allow_empty_database=empty_results,
         )
@@ -572,7 +571,7 @@ def verify_started(
         "restoreReportSha256": report_sha,
         "storageStartSha256": fingerprint,
         "observation": after,
-        "desiredReplicas": {"prefect": 1, "ops-artifacts": 1, "evaluation-runner": 0},
+        "desiredReplicas": {"prefect": 1, "evaluation-runner": 0},
         "syncCompleted": True,
         "storagePodsReady": True,
         "serviceEndpointsVerified": True,

@@ -56,7 +56,7 @@ flowchart LR
     D --> E[불변 Git 배포 태그]
     E --> F[Argo CD 자동 동기화]
     F --> G[PreSync 접수 중지 · 진행 평가 확인 · migration]
-    G --> H[EKS 앱 6개 갱신]
+    G --> H[EKS 앱 5개 갱신]
     H --> I[PostSync 평가 연결 확인 · 접수 복구]
     I --> J[정확한 Git revision · hook · 이미지 확인]
     J --> K[Vercel 빌드 · CI 재확인 · promote]
@@ -95,8 +95,8 @@ flowchart LR
 - CI 재확인: CodeBuild 내부에서도 GitHub Actions가 제공한 수명이 짧은 토큰으로
   동일 SHA·최신 main·필수 CI를 다시 확인한다. 토큰은 로그·이미지·AWS Secret으로 저장하지 않는다.
   CI 실패·재실행·누락·API 오류는 발행·배포를 중단한다.
-- 배포 대상: Core·Catalog·AI·Ops(ops-sync 포함), 평가 실행기, 보고서 서비스다. 보고서 서비스는
-  같은 Ops 이미지를 사용한다. DB·큐·검색 엔진·Langfuse·PVC·네트워크 구성은 자동 교체하지 않는다.
+- EKS에서는 Core·Catalog·AI·Ops·평가 실행기까지 Deployment 5개를 갱신한다.
+  `ops-sync`는 Ops Pod에서 함께 실행한다. DB·큐·검색 엔진·Langfuse·PVC·네트워크 기반 자원은 별도 관리한다.
 - Vercel: 동일 커밋의 웹·shared 소스만 Production 설정으로 빌드하고 `--skip-domain`으로
   운영 주소 전환을 보류한다. 빌드 후 main SHA와 필수 CI를 다시 검사한 뒤 `promote`한다.
   [`vercel.json`](../../frontend/web/vercel.json)의 `git.deploymentEnabled.main=false`는
@@ -106,7 +106,7 @@ flowchart LR
 오래된 SHA는 이미지·태그 발행 및 Vercel 전환 전에 거절한다. 같은 SHA의 이미지는 재사용하지만,
 새 workflow 실행·attempt는 새 배포 태그와 hook 감사 이력을 만든다. 기존 태그의 성공을 새 배포 성공으로 사용하지 않는다.
 `gitops.py wait`는 정확한 Git revision의 Synced/Healthy, PreSync·PostSync 성공,
-6개 Deployment의 관측 generation·Ready·모든 컨테이너 이미지 및 자료 초기화 이미지를 확인한다.
+5개 Deployment의 관측 generation·Ready·컨테이너별 이미지 digest를 확인한다.
 실패·시간 초과·main 변경 시 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.
 
@@ -148,7 +148,7 @@ DNS와 내부 서비스 통신은 기존 정책을 사용한다. 이 별도 정�
    새 VPC·노드·DB·OIDC provider는 만들지 않는다. 기존 동명 ECR 저장소를 삭제해서 맞추지 않는다.
 4. [Argo CD 최초 인계](argo-cd.md)에 따라 고정 버전의 Argo CD와 AppProject·Application을 준비한다.
    관리자 kubeconfig로 [`release-rbac.yaml`](release-rbac.yaml)을 적용해 CodeBuild 권한을
-   지정한 6개 Deployment와 `argocd/govbiz-eks` Application의 `get`만으로 축소한다.
+   지정한 5개 Deployment와 `argocd/govbiz-eks` Application의 `get`만으로 축소한다.
    기존 patch·scale·Pod exec·Job 생성 권한을 제거하고 실제 CodeBuild 역할로 거절 여부를 확인한다.
 5. 개인 GitHub 저장소 `ilil1/SKN34-4th-1Team`의 **Settings → Environments → `eks-production`**을 만들고
    deployment branch를 **`main`만** 허용한다. CodeBuild 프로젝트와 GitHub App도 이 저장소로 제한한다.

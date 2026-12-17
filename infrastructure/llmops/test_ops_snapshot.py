@@ -275,10 +275,9 @@ class PreflightTests(unittest.TestCase):
             ):
                 snapshot.preflight(self.ops, self.mysql)
 
-    def test_remote_storage_live_active_runs_reservations_schedules_rejected(self):
+    def test_live_active_runs_reservations_schedules_rejected(self):
         for setting in (
             *[name + "=true" for name in snapshot.FLAGS],
-            "LLMOPS_ARTIFACT_URL=http://remote",
         ):
             ops = copy.deepcopy(self.ops)
             ops["Config"]["Env"].append(setting)

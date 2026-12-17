@@ -85,7 +85,6 @@ jobs:
         run: |
           llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/init_env.py
           llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/init_ops_env.py
-          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/init_ops_env.py --artifacts
       - name: Start local Langfuse and Prefect
         run: |
           docker compose --env-file infrastructure/llmops/.env -f infrastructure/llmops/compose.yaml --profile evaluation config --quiet
@@ -132,15 +131,15 @@ jobs:
             work/llmops-ci/core-evidence-retrieval.json
           if-no-files-found: warn
           retention-days: 7
-      - name: Build isolated HTTP artifact storage, Core auth fixture, Ops and runner
+      - name: Build isolated Core auth fixture, Ops and evaluation runner
         run: |
-          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation config --format json | python3 infrastructure/llmops/check_artifact_compose.py
-          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation up -d --build auth-core ops-artifacts ops-service evaluation-runner
+          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation config --format json | python3 infrastructure/llmops/check_ops_compose.py
+          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation up -d --build auth-core ops-service evaluation-runner
       - name: Apply isolated Ops migrations
-        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation exec -T ops-service python manage.py migrate_deployment
+        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation exec -T ops-service python manage.py migrate_deployment
       - name: Verify evaluation image excludes raw capture evidence
         run: |
-          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation run --rm --no-deps evaluation-runner /app/pipelines/.venv/bin/python -c '
+          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation run --rm --no-deps evaluation-runner /app/pipelines/.venv/bin/python -c '
           from pathlib import Path
           from importlib.util import find_spec
           from govbiz_evaluation_contracts import resources
@@ -157,14 +156,14 @@ jobs:
         timeout-minutes: 3
         run: |
           set -euo pipefail
-          image_id=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q evaluation-runner)
+          image_id=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q evaluation-runner)
           test -n "$image_id"
           docker run --rm --interactive --network none --read-only --memory 768m --pids-limit 64 \
             --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
             --entrypoint /app/pipelines/.venv/bin/python "$image_id" -B - \
             < infrastructure/llmops/check_runner_runtime.py
       - name: Start background Ops status synchronization after migrations
-        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation up -d --build ops-sync
+        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation up -d --build ops-sync
       - name: Set up pnpm and Node.js
         uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
         with:
@@ -187,7 +186,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          restore_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q ops-service)
+          restore_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q ops-service)
           test -n "$restore_image"
           RESTORE_DOCKER_IMAGE=$(docker image inspect --format '{{.Id}}' "$restore_image")
           if [[ ! "$RESTORE_DOCKER_IMAGE" =~ ^sha256:[a-f0-9]{64}$ ]]; then
@@ -207,7 +206,7 @@ jobs:
         run: |
           set -euo pipefail
           snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
-          snapshot_ops_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q ops-service)
+          snapshot_ops_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q ops-service)
           test -n "$snapshot_mysql_image" && test -n "$snapshot_ops_image"
           snapshot_ops_image=$(docker image inspect "$snapshot_ops_image" --format '{{.Id}}')
           OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_state_links
@@ -334,7 +333,7 @@ jobs:
         # skips its opt-in Docker cases; these use the already-built CI images.
         run: |
           set -euo pipefail
-          runner_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q evaluation-runner)
+          runner_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q evaluation-runner)
           test -n "$runner_image"
           runner_image=$(docker image inspect "$runner_image" --format '{{.Id}}')
           OPS_INITIAL_RUNTIME_OPS_IMAGE="$RESTORE_DOCKER_IMAGE" OPS_INITIAL_RUNTIME_RUNNER_IMAGE="$runner_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_initial_runtime.DockerTests
@@ -351,13 +350,13 @@ jobs:
           export CORE_ADMIN_EMAIL=admin@govbiz.local
           export CORE_ADMIN_PASSWORD="$OPS_ADMIN_PASSWORD"
           export LLMOPS_ISOLATED_LEGACY_TEST=1
-          export LLMOPS_LEGACY_FIXTURE_COMMAND="$(python -c 'import json,sys; print(json.dumps(sys.argv[1:]))' docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation exec -T ops-service python -c)"
-          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --seed-dev-accounts --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-verification.json
-          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --compare-captures --base-url http://localhost:5173 --storage-transport http --output work/llmops-ci/ops-comparison-verification.json
+          export LLMOPS_LEGACY_FIXTURE_COMMAND="$(python -c 'import json,sys; print(json.dumps(sys.argv[1:]))' docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation exec -T ops-service python -c)"
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --seed-dev-accounts --base-url http://localhost:5173 --output work/llmops-ci/ops-verification.json
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --compare-captures --base-url http://localhost:5173 --output work/llmops-ci/ops-comparison-verification.json
       - name: Stop this job's development containers
         # Earlier validation can fail before the Compose env files are created.
         if: ${{ always() && steps.development-credentials.outcome == 'success' }}
-        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops --env-file infrastructure/llmops/.env.artifacts -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.artifacts.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation down
+        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation down
       - name: Stop this job's initial web proxy
         if: always()
         run: |

@@ -1,11 +1,11 @@
 # 개인 Kubernetes Ops + Compose 갱신·복구 절차
 
-대상은 기존 개인 PC의 Kubernetes Ops API·sync·MySQL과 Compose Prefect·실행기·결과 서버다.
+대상은 기존 개인 PC의 Kubernetes Ops API·sync·MySQL과 Compose Prefect·실행기다.
 기존 [연결·활성화 도구](../infrastructure/gitops/docs/ops-runtime.md)를 사용한다.
 클라우드의 빈 Docker 환경이나 임시 테스트 통과를 개인 PC 갱신 완료로 기록하지 않는다.
 백업·접수 중지·업무 검증은 운영자가 수행하는 필수 단계이며 자동화됐다는 뜻이 아니다.
 
-2026-10-10 개인 환경의 Prefect·실행기·결과 서버는 Kubernetes로 이전했다.
+2026-10-10 개인 환경의 Prefect·실행기는 Kubernetes로 이전했다.
 [현재 이전 상태와 데이터 보존 범위](../infrastructure/gitops/docs/evaluation-kubernetes.md#개인-환경의-실제-이전-완료-범위--2026-10-10)를
 먼저 확인한다. 이 문서의 Compose 볼륨 백업·writer 재개 명령은 **전환 전 구성용**이며 새 평가
 PVC의 최신 데이터를 포함하지 않는다. 새 대상에 쓰기가 생긴 뒤 원본 Compose를 단순 재개하지 않는다.
@@ -138,7 +138,7 @@ WSL에서 개인 state 경로를 지정하며 서비스·DB·Secret을 변경하
 ```bash
 python3 -B infrastructure/gitops/scripts/ops_maintenance_plan.py --state-dir "$OPS_STATE_DIR"
 
-# 실행 키를 포함하는 백업: 중지 전에 호스트 Ops 이미지와 결과 서버 이미지도 확인
+# 실행 키를 포함하는 백업은 중지 전에 호스트의 Ops API·sync 이미지 일치 여부도 확인
 python3 -B infrastructure/gitops/scripts/ops_maintenance_plan.py \
   --state-dir "$OPS_STATE_DIR" --runtime-keys
 ```
@@ -151,7 +151,7 @@ python3 -B infrastructure/gitops/scripts/ops_maintenance_plan.py \
   고정 SHA의 `Synced/Healthy`, 마지막 operation의 `Succeeded`, 자동 동기화·prune·self-heal
   비활성화와 재시도 0이 필요하다. 대기 중 operation이나 프로젝트·Application UID·명세 변경은
   거절한다. `argo_observation`에는 UID·소스 SHA·명세 지문만 기록한다.
-  평가 이전용 `govbiz-evaluation-{prefect,ops-artifacts,evaluation-runner}` Application은
+  평가 이전용 `govbiz-evaluation-{prefect,evaluation-runner}` Application은
   `argocd`에 있고 프로젝트와 대상 namespace가 모두 `govbiz-evaluation`인 경우에만 이 업무
   서비스 목록에서 제외한다. 평가 Application 등록 후에도 중지한 Ops 원본을 확인하기 위한
   구분이며, 평가 영역의 소유권·상태 확인은 기존 평가 인계 도구가 담당한다.
@@ -165,14 +165,13 @@ python3 -B infrastructure/gitops/scripts/ops_maintenance_plan.py \
 - `stop_order`는 Kubernetes Ops API/sync와 현재 실행 중인 Compose 쓰기 컨테이너만 포함한다.
   Prefect는 쓰기 실행기 다음에 중지하고 먼저 재개한다. `resume_order`는 원래 실행 중이던 대상만
   되살리는 순서다. `leave_stopped`에 있는 기존 중지 컨테이너는 시작하지 않는다.
-  MySQL·결과 조회 서버와 관련 없는 Langfuse 구성 요소는 중지 대상에서 제외한다.
+  MySQL과 별도로 실행 중인 Langfuse 구성 요소는 중지 대상에서 제외한다.
 - 복원용으로 원본과 정확히 같은 MySQL digest가 Docker에 있어야 `status=PLANNED`를 반환한다.
   이미지가 없거나 확인할 수 없으면 `BLOCKED`와 종료 코드 1을 반환하며 자동 pull하지 않는다.
-  `--runtime-keys`는 API/sync의 이미지가 **호스트 Docker**에 있고 같은 image ID로 해석되며,
-  같은 Compose 프로젝트의 유일한 `ops-artifacts`와도 image ID가 일치하는지 확인한다.
+  `--runtime-keys`는 API/sync의 이미지가 **호스트 Docker**에 있고 같은 image ID로 해석되는지 확인한다.
   Kubernetes 노드에만 있는 이미지는 키 검증용 로컬 컨테이너에서 사용할 수 없다.
   누락·서로 다른 이미지·불명확한 컨테이너 소유권은 고정된 `blockers`로 보고한다. 조회 도중
-  image ID나 결과 서버 컨테이너 ID가 바뀌어도 중단하며 자동 pull·재생성·Secret 조회는 하지 않는다.
+  image ID가 바뀌어도 중단하며 자동 pull·재생성·Secret 조회는 하지 않는다.
   이 옵션 없이 실행하면 `runtime_key_images.status=NOT_CHECKED`다. 옵션을 사용해 `VERIFIED`여도
   이미지 준비만 확인한 것이며 실제 키 일치·DB 로그인·암호화 백업은 아래 절차에서 별도로 검증한다.
   `PLANNED`도 관찰 결과일 뿐 백업·갱신 승인이나 중지 완료가 아니다.
@@ -300,7 +299,7 @@ python3 -B infrastructure/gitops/scripts/ops_initial_migration.py \
 `migration` 단계에서 중단되면 DB 적용 여부는 불확실하다. Job·Pod·DB 이력과 실제 schema를
 확인하고 수정된 전진 작업 또는 검증된 복구를 선택한다. 이전 앱을 자동으로 켜거나 원본 DB를
 덮어쓰지 않는다. `MIGRATED_PAUSED` 뒤에도 쓰기는 중지 상태로 유지해야 한다. 일치하는 API/sync·
-실행기·결과 서버로 교체하고 연결·기존 이력·관리자 화면·무료 평가를 확인한 뒤 접수를 재개하는
+실행기로 교체하고 연결·기존 이력·관리자 화면·무료 평가를 확인한 뒤 접수를 재개하는
 런타임 전환은 아래 별도 단계로 수행한다. 기존 `ops_runtime.py`의 접수 제어 미지원 차단은 그대로 유지한다.
 
 Infra CI는 전용 명령의 소스 사전 점검·오프라인 Helm·중지/백업/CI 차단·실패 기록 테스트를 자동 탐색한다.
@@ -311,7 +310,7 @@ LLMOps CI의 실제 MySQL 업그레이드 테스트는 원본 DB 접수 중지�
 
 [`ops_initial_runtime.py`](../infrastructure/gitops/scripts/ops_initial_runtime.py)는 개인 WSL/kind의
 `MIGRATED_PAUSED` 기록과 실제 중지 상태를 함께 확인한 뒤 동일 소스의 앱으로 전환한다.
-호출 흐름은 `최초 migration 증거 확인 → 기존 Prefect 시작 → 결과 서버·실행기 교체 → 브리지 갱신
+호출 흐름은 `최초 migration 증거 확인 → 기존 Prefect 시작 → 실행기 교체 → 브리지 갱신
 → Kubernetes API/sync 전환 → 접수 중지·런타임 진단 → baseline 기록`이다.
 이 단계는 원본 migration을 다시 실행하거나 접수를 재개하지 않는다.
 
@@ -341,14 +340,12 @@ python3 -B infrastructure/gitops/scripts/ops_initial_runtime.py \
   거절한다. 최대 120초 동안 대기하며 개별 Docker 명령은 최대 5초, HTTP 연결은 2초로 제한한다.
   환경변수의 프록시와 HTTP 리디렉션을 사용하지 않고 응답 본문·인증값을 출력하지 않는다.
   Prefect 이미지·컨테이너 설정·저장소는 교체하지 않는다.
-- 결과 서버와 실행기 두 서비스만 현재 설정에서 재구성한다. 기존 결과 볼륨과 네트워크는 external로
+- 실행기만 현재 설정에서 재구성한다. 기존 결과 볼륨과 네트워크는 external로
   참조하고 `--no-deps --no-build --pull never`로 교체한다. 기존 중지 Compose Ops API/sync는 켜지 않는다.
-- 결과는 실행기만 쓰며 결과 서버는 읽기 전용이다. 데이터 bind mount는 현재 checkout의 평가 디렉터리로
-  제한한다. Docker Desktop의 변환 경로는 저장소 경로만 연결한 임시 컨테이너와 기존 컨테이너의
-  장치·inode가 같아야 허용한다. 변환 경로라는 이유만으로 임의의 호스트 경로를 허용하지 않는다.
+- 실행기는 기존 결과 볼륨에 작업 파일을 기록한다. 다른 마운트나 예상하지 않은 네트워크가 있으면 전환을 중단한다.
 - 환경변수는 메모리·표준입력으로 전달한다. Compose의 `$` 보간으로 인증 값이 달라지지 않는지 검사하고
   비밀 값이나 병합 설정을 파일·로그에 저장하지 않는다. 유료/RAG/스케줄 실행은 비활성으로 유지한다.
-- 컨테이너 교체 후 새 주소로 브리지를 갱신하고 결과 서버 인증 및 runner release를 확인한다.
+- 컨테이너 교체 후 브리지와 실행기의 release를 확인한다.
 - Kubernetes Deployment의 UID·resourceVersion·replicas 0을 JSON patch로 비교한 뒤 두 앱 이미지와
   replicas만 바꾼다. DB·Secret·환경변수 참조를 바꾸지 않는다. 동시 변경은 거절한다.
 - rollout·런타임·갱신 사전 검사·같은 접수 중지가 모두 확인된 뒤에만 baseline의 Ops 이미지를 갱신한다.
@@ -556,8 +553,8 @@ OPS_DB_SNAPSHOT_MYSQL_IMAGE='mysql@sha256:<로컬 이미지 digest>' \
 
 1. 동일한 개인 GitOps 클러스터에서 Argo 수동 동기화·고정 revision을 확인하고 원래 Deployment
    명세와 replica를 기록한다. 미완료 평가·열린 예산 예약·활성 일정을 비운 뒤 접수를 닫는다.
-2. `govbiz-msa/ops-service`와 `govbiz-evaluation`의 `evaluation-runner`, `prefect`,
-   `ops-artifacts`를 replica 0으로 만들고 Pod 종료를 기다린다. MySQL·원본 PVC는 유지한다.
+2. `govbiz-msa/ops-service`와 `govbiz-evaluation`의 `evaluation-runner`, `prefect`를
+   replica 0으로 만들고 Pod 종료를 기다린다. MySQL·원본 PVC는 유지한다.
    백업 중 다른 sync·수동 쓰기를 실행하지 않는다. CLI가 서비스나 접수를 대신 중지하지 않는다.
 3. 기존 `init-key` 절차로 준비한 키와 **새 출력 파일**을 사용한다. 원본 MySQL·Ops·Prefect의
    고정 digest 이미지는 호스트 Docker에 미리 준비되어 있어야 한다.
@@ -593,7 +590,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_pvc_restore.py \
 Prefect는 현재 Chart의 `/data/prefect.db` SQLite와 `/tmp/prefect` 홈 구성을 지원한다.
 
 DB·파일·원본 식별자·Argo/Deployment 명세·키를 캡처 전후 대조하고, 암호화·복원 형식은 기존
-Compose 백업과 공유한다. `--runtime-keys`는 Ops/MySQL Secret과 Kubernetes 결과 서버·실행기의
+Compose 백업과 공유한다. `--runtime-keys`는 Ops/MySQL Secret과 Kubernetes 실행기의
 참조 토큰을 대조한다. **전체 Secret이나 Langfuse 키·Core 인증은 포함하지 않는다.**
 다른 수동 작성자까지 잠그는 도구가 아니며 원격 복사·주기 백업·전체 서비스 재구축은 별도다.
 [2026-10-10 실제 백업·복원 결과](../infrastructure/gitops/docs/evaluation-kubernetes.md#전환-후-kubernetes-데이터-백업복원--2026-10-10)를 참고한다.
@@ -619,7 +616,6 @@ python3 -B infrastructure/gitops/scripts/ops_state_snapshot.py verify \
 - 원본 DB 백업과 같은 키를 사용하며 원본 파일을 수정하지 않는다. 출력은 새 파일만 허용한다.
 - 프로젝트 소유의 기본 local Docker volume만 지원한다. bind/NFS 등 driver 옵션이 있는
   볼륨, 알 수 없는 소비 컨테이너, 실행 중인 쓰기 컨테이너는 거절한다.
-  `ops-artifacts`만 읽기 전용 마운트 상태로 계속 실행할 수 있다.
 - 각 볼륨을 읽기 전용으로 수집하고 두 번 대조한다. 마지막에 DB 덤프·볼륨 식별자·쓰기 중지
   상태를 다시 확인한 뒤에만 암호화 파일을 생성한다. 다른 수동 작성자까지 잠그는 기능은 아니다.
 - 파일뿐 아니라 빈 디렉터리, 소유 UID/GID, 권한, 수정 시각을 보존한다. 링크·특수 파일·
@@ -673,7 +669,7 @@ OPS_VOLUME_SNAPSHOT_TEST_IMAGE='sha256:<로컬 Ops 이미지 ID>' \
 
 `backup --runtime-keys`는 같은 쓰기 중지 상태의 저장소 묶음에 다음 값만 암호화해 포함한다.
 
-- Kubernetes `ops-runtime`의 Django 키·DB 비밀번호·결과 서버 토큰
+- Kubernetes `ops-runtime`의 Django 키·DB 비밀번호
 - Kubernetes `ops-mysql-runtime`의 앱·root DB 비밀번호(앱 비밀번호는 Ops 값과 일치해야 함)
 - 원본 MySQL의 `root@localhost`, `govbiz_ops@%` 인증 해시와 지원 여부를 확인할 계정 속성
 - 해당 Compose 실행기의 예산 토큰. Ops에도 설정돼 있다면 같은 값인지 확인한다.
@@ -695,13 +691,12 @@ python3 -B infrastructure/gitops/scripts/ops_state_snapshot.py verify \
 Langfuse 키와 OpenAI 키는 수집하지 않는다. 복원한 키를 기존 Secret이나 서비스에 적용하지 않는다.
 
 Ops API·sync와 MySQL의 Secret 참조, Secret UID·버전, DB 비밀번호, Compose 소비자와 토큰을
-확인한다. Ops와 결과 서버의 로컬 immutable 이미지가 같아야 한다. 알 수 없는 Secret 키·간접
+확인한다. API와 sync의 로컬 이미지 ID가 같아야 한다. 알 수 없는 Secret 키·간접
 환경 주입·불일치·수집 중 변경은 거절한다. 백업 전에 새 `ops-bootstrap`도 종료돼 있어야 한다.
 초기 데이터를 적재하는 이 서비스 역시 DB와 결과 볼륨의 작성자다.
 
 원본 키로 만든 일회용 서명 증거를 암호화 파일에 함께 저장한다. 검증은 별도 Ops 컨테이너에서
-복원한 키로 Django 서명을 읽고, 다른 키는 거절하는지 확인한다. 실제 결과 서버 WSGI 코드도
-정상 토큰은 허용하고 잘못된 토큰은 거절해야 한다. 이는 HTTP 배포·Core 관리자 로그인 검증이 아니다.
+복원한 키로 Django 서명을 읽고 다른 키로는 검증을 거절하는지 확인한다.
 `--database-login`을 생략하면 DB 비밀번호는 같은 값의 복구 여부만 대조한다.
 
 `verify --runtime-keys --database-login`은 SQL·행 수·완료 평가 연결 검사가 끝난 격리 MySQL에
@@ -823,7 +818,7 @@ tag로 대체 이미지를 받거나 다른 아키텍처 이미지로 자동 교
   새 Core DB에서 다른 사람에게 배정될 수 있으므로 이메일만 보고 기존 감사 주체를 바꾸지 않는다.
   검증한 Core 연결과 네트워크 설정을 적용한 뒤 수동으로 API를 연다. 생성된 API는 manual-api
   profile, 기본 포트 127.0.0.1:18002이며 실제 로그인 연결은 별도 단계다.
-- Prefect·Langfuse 자체 DB/실행·trace 기록, Core DB, HTTP artifact store, Kubernetes PVC는
+- Prefect·Langfuse 자체 DB/실행·trace 기록, Core DB, Kubernetes PVC는
   이 도구의 백업 범위가 아니다. 해당 이력까지 옮기려면 위 전체 백업 절차를 함께 수행한다.
 - 원본과 복원본 양쪽에서 유료 실행을 켜면 예산 장부가 갈라진다. 운영 전환 때는 하나의 장부만
   활성화한다. 과거 승인은 보존되지만 정책·자료·모델 변경 후 새 결과의 승인을 대신하지 않는다.
@@ -923,7 +918,7 @@ RESTORE_BROWSER_CHANNEL=chrome node --test infrastructure/gitops/scripts/test_op
 
 ### CI에서 수행하는 복원 서버 브라우저 로그인 검증
 
-복원된 Core·Ops·결과 HTTP 서버가 실행 중일 때 `ops_restore_live_browser.mjs`가 새 브라우저를 연다.
+복원된 Core·Ops 서버가 실행 중일 때 `ops_restore_live_browser.mjs`가 새 브라우저를 연다.
 로그인 폼 → 실제 Core 세션 발급 → Ops 목록 전체 페이지 → 복원 평가 3건의 상세·보고서 해시 →
 로그아웃 → 익명 및 폐기된 쿠키의 401을 같은 브라우저 검사로 확인한다. 응답을 재생하지 않는다.
 
@@ -936,7 +931,7 @@ Core는 이 Vite Origin만 허용하며, Ops Host는 같은 Origin의 호스트�
 - 외부 주소·임의 포트·Ops 쓰기·다른 Origin·헤더 개행·과도한 요청/응답은 거절한다.
 - HTTP 상태, Set-Cookie, 보고서 보안 헤더와 본문 바이트를 전달한다. 비밀번호·쿠키·HTML은
   프로세스 메모리/파이프로만 다루며 CI 증거에 포함하지 않는다.
-- 브라우저 종료 후 기존 세션 폐기·결과 서버 장애 검사와 파일 무변경 검사를 계속 수행한다.
+- 브라우저 종료 후 기존 세션 폐기 검사와 파일 무변경 검사를 계속 수행한다.
   이후 Ops 전체 덤프 대조도 유지한다. Core 사본의 테스트 세션 쓰기만 허용된다.
 - 임시 Vite·통로 서버·캐시·보조 프로세스의 정리 및 정상 종료가 확인돼야 성공한다.
   전송 중단·잘못된 메시지·실패 종료를 정상 응답으로 처리하지 않는다.
@@ -969,11 +964,7 @@ HTTP 실패 시 로컬 파일로 대체하지 않는다. 검사 후 결과 파�
 이는 버전 관리되는 평가 입력을 다시 제공하는 절차이며, 해당 디렉터리를 결과 볼륨에서 복원했다고
 해석하면 안 된다. 다른 릴리스의 이미지에는 그 이미지와 일치하는 입력 자료가 필요하다.
 
-`skn-164`·`4456327`의 복원 경로는 Artifact 서버의 `LLMOPS_EVIDENCE_DIR`도 빈 디렉터리로
-지정했다. 따라서 보고서 HTTP 200·SHA 검증과 로그인은 성공해도 `/review`는 HTTP 200 안에
-`material=null`, `material_error`, `quality.blocked_reason`을 반환했고 상세 화면에 오류가 표시됐다.
-격리 MySQL 8.4·실제 Core/Ops·저장 캡처로 생성한 Evidently 보고서로 이 실패를 재현했다.
-같은 입력을 Artifact 서버에 연결하면 상세·보고서 렌더링·로그아웃·세션 폐기 검증이 통과했다.
+검토 입력이 누락되면 HTTP 200이어도 상세 화면에 자료 오류가 표시될 수 있다.
 HTTP 검사도 검토 자료·fixture 해시·전체 사례 목록과 품질 판정 준비 상태를 확인하여 이 결함을
 브라우저 실행 전 차단한다. 사람 검토나 품질 합격을 요구하거나 자동 승인하는 검사는 아니다.
 이 로컬 재현은 고정 근거 답변 자료와 기존 로컬 Core 이미지로 수행했으며, 최신 이미지의 전체
@@ -981,33 +972,23 @@ Kubernetes·RAG·Prefect 복원 검증 완료는 수정 커밋의 CI 결과로 �
 
 ### CI에서 수행하는 결과·Prefect 볼륨 복원 검증
 
-복원 DB의 조회 검증을 통과하고 Ops API·sync Pod가 종료된 상태에서 같은 시험 프로젝트의 실행기·결과 서버·
+복원 DB의 조회 검증을 통과하고 Ops API·sync Pod가 종료된 상태에서 같은 시험 프로젝트의 실행기·
 Prefect를 중지한다. 컨테이너 ID·이미지·Compose 소유권·볼륨 사용자와 정상 종료를 확인하며,
 다른 컨테이너가 볼륨을 사용하면 중단한다. 개인 환경의 컨테이너는 중지 대상으로 허용하지 않는다.
-실행기는 종료 중 Prefect API로 deployment를 정리하므로 실행기 → 결과 서버 → Prefect 순서로 종료한다.
+실행기는 종료 중 Prefect API로 deployment를 정리하므로 실행기 → Prefect 순서로 종료한다.
 각 서비스의 정상 종료를 확인한 뒤 다음 서비스를 중지하고, 종료 코드·OOM 여부를
 `volume_restore.source_shutdown`에 남긴다. 비정상 종료는 계속 복원 중단 조건이다.
 
 - `ops-results`와 `prefect-data`를 각각 읽기 전용 원본으로 연결하고 새 임시 볼륨에 복원한다.
   파일 복사는 Python 표준 라이브러리를 사용하며 도우미에는 네트워크·공개 포트가 없다.
-  결과 볼륨은 기존 결과 서버 이미지, Prefect 볼륨은 기존 Prefect의 정확한 이미지 ID를 사용한다.
+  결과 볼륨은 복원 검사에 사용한 Ops 이미지, Prefect 볼륨은 원본 Prefect 이미지 ID를 사용한다.
 - 정지된 원본 전체를 임시 tar로 묶어 복원하고 파일 SHA-256·경로·크기·권한·UID/GID·수정 시각을
   대조한다. 기존 대상 덮어쓰기, 심볼릭/하드 링크, 특수 파일·권한을 거절한다.
   볼륨당 64 MiB·10,000개 항목을 넘으면 실패하며 개인 데이터용 범용 백업 도구로 사용하지 않는다.
 - 최초 고정 근거 평가 1건과 교체 전후 RAG 평가 2건의 인증 보고서 SHA-256을 복원 파일과 대조한다.
-- 파일 복원 후 같은 결과 서버 이미지의 별도 컨테이너를 UID/GID 10001로 시작한다. 복원 사본만
-  읽기 전용으로 연결하고 원본 볼륨·기존 환경변수·DB/모델 자격 증명은 전달하지 않는다.
-  모든 capability를 제거하고 네트워크·호스트 포트를 차단한다.
-- 이 컨테이너의 Gunicorn 결과 서버는 내부 `127.0.0.1:8010`에서만 실행하며 매번 새 검사 토큰을 쓴다.
-  인증된 상태 조회와 3건의 보고서 GET·SHA-256, 무인증/잘못된 토큰의 401, POST/PUT/DELETE의
-  405를 검증한다. 응답 크기·캐시 금지 헤더를 검사하며 프록시·redirect는 허용하지 않는다.
-  파일 읽기 권한 오류·기동 시간 초과·비정상 종료·검사 중 파일 변경·도우미 정리 실패는 전체 실패다.
-- 이어서 복원 DB의 격리된 네트워크 공간에 별도 Ops HTTP 검사 컨테이너를 연결한다.
-  같은 Ops 이미지·UID/GID 10001·조회/잠금 계정을 사용하고, 복원 결과 볼륨만 읽기 전용으로 연결한다.
-  외부 통신·호스트 포트·원본 볼륨 연결은 없으며 기존 모델/API 자격 증명을 전달하지 않는다.
-- 실제 Gunicorn Ops API와 결과 서버를 내부 loopback에서 실행한다. `Ops HTTP → 복원 MySQL 조회 →
-  결과 서버 HTTP → 복원 보고서` 경로로 완료 평가 3건의 SHA-256·캐시 금지·CSP를 확인한다.
-  Ops의 로컬 결과 경로는 빈 디렉터리로 두므로 HTTP 저장소를 실제로 거쳐야 성공한다.
+- 복원한 결과 볼륨과 입력 자료를 읽기 전용으로 연결한다. 원본 볼륨과 모델 키는 전달하지 않는다.
+- 격리 환경에서 Gunicorn으로 Ops API를 실행한다. Ops가 복원 MySQL과 기존 파일을 읽어
+  완료된 평가 결과를 제공하는지 확인한다. 결과 해시와 캐시 금지 등 응답 정책도 확인한다.
 - 같은 시험 클러스터의 Core Pod도 종료하고 Core DB 전체를 격리 MySQL의 별도 `govbiz_core` DB로
   복사한다. 가져오기 직후 덤프를 대조한 다음 배포에 사용한 실제 Core 이미지로 실행한다.
   Core에는 이 DB에만 쓰기 가능한 별도 계정을 주며, Ops는 계속 `govbiz_ops`의 조회/잠금 계정만 쓴다.
@@ -1062,8 +1043,8 @@ Prefect를 중지한다. 컨테이너 ID·이미지·Compose 소유권·볼륨 �
   접수·검토 저장·기준 지정 버튼은 조작하지 않는다. 실제 API 인증·보고서 검사는 앞 단계와 구분한다.
   JSON·보고서 HTML 원문·쿠키·브라우저 프로필은 최종 증거에 저장하지 않는다. 임시 브라우저·응답 파일·Vite 캐시·
   서버를 정리하고 fetch와 K8S 환경변수를 복원한다. 렌더링·파서·라우팅·장애 검사·정리 실패는 전체 실패다.
-- 실제 Core 로그아웃 후 같은 세션으로 보고서를 요청하면 401이어야 한다. 다시 비밀번호로 로그인한 뒤
-  결과 서버를 종료하면 보고서 요청은 404여야 한다. 종료 실패·결과 파일 변경·Ops DB 덤프 변경은
+- 실제 Core 로그아웃 후 같은 세션으로 보고서를 요청하면 401이어야 한다.
+  검사 프로세스 종료 실패·결과 파일 변경·Ops DB 덤프 변경은
   전체 실패다. Core 사본에는 로그인·로그아웃에 따른 세션 쓰기를 허용하고 원본 Core 덤프는 보존한다.
   검사 토큰·로그인 비밀번호·DB 비밀번호·서명 키는 보고서에 넣지 않는다.
 - 결과 파일 보존 확인과 별도로 Prefect 저장소를 검사한다.
@@ -1081,9 +1062,9 @@ Prefect를 중지한다. 컨테이너 ID·이미지·Compose 소유권·볼륨 �
   실패·정리 오류는 전체 실패로 남기며 정지한 시험 프로젝트는 최상위 정리 단계에서 제거한다.
 
 `ops-bridge.json`의 `volume_restore.scope=disposable_ops_report_http_and_prefect_api`와 `status=PASS`는
-이 파일·Ops/결과 HTTP·SQLite·Prefect API 검증의 성공만 뜻한다. `results`와 `prefect`에 대조 건수·해시·정리 결과를,
+이 파일·Ops HTTP·SQLite·Prefect API 검증의 성공만 뜻한다. `results`와 `prefect`에 대조 건수·해시·정리 결과를,
 `results.api`에 인증·쓰기 거절·파일 무변경·일반 사용자 실행·정상 종료 결과를,
-`results.ops_http`에 실제 Core 인증·세션 폐기·Ops 보고서·결과 서버 장애 거절·파일/Ops DB 무변경 결과를,
+`results.ops_http`에 실제 Core 인증·세션 폐기·Ops 보고서·파일/Ops DB 무변경 결과를,
 `prefect.api`에 API 대조·DB 무변경·정상 종료 결과를 남긴다.
 별도 `core_auth_restore`에는 Core 이미지 ID·복사 직후 덤프 일치·원본 보존·정리 결과를 남긴다.
 `results.ops_http.management_http`에는 관리 API의 세션·목록·상세·예산·권한 검사 결과를,
@@ -1124,8 +1105,7 @@ CI에 연결된 코드가 있어도 최신 SHA의 실제 통합 작업이 이 �
 
 선행 `skn-140 / f718ea0`의 필수 CI 5개와
 [LLMOps 실제 서버 검사](https://github.com/ilil1/SKN34-4th-1Team/actions/runs/37031288852)는 통과했다.
-그 실행의 증거는 DB 27개 테이블·166개 행, 결과 보고서 3건과 Prefect API 복원을 포함하며,
-이번에 추가한 복원 결과 서버 HTTP 검사는 포함하지 않는다. 새 변경 SHA에서 별도로 검증한다.
+그 실행의 증거는 DB 27개 테이블·166개 행, 결과 보고서 3건과 Prefect API 복원을 포함한다. 이후 변경은 최신 SHA에서 별도로 검증한다.
 
 ## 3. 같은 소스에서 빌드하고 갱신
 
@@ -1141,8 +1121,8 @@ Pod 상태와 Compose 컨테이너·브리지 상태를 함께 확인한다. Pre
 OPS_SOURCE_SHA=$(git rev-parse HEAD)
 OPS_TARGET_IMAGE="govbiz-ops-service:sha-$OPS_SOURCE_SHA"
 docker build --tag "$OPS_TARGET_IMAGE" backend/ops-service
-dc_bridge config --format json | python3 infrastructure/llmops/check_artifact_compose.py
-dc_bridge build evaluation-runner ops-artifacts
+dc_bridge config --format json | python3 infrastructure/llmops/check_ops_compose.py
+dc_bridge build evaluation-runner
 ```
 
 접수·스케줄 중지와 백업 검증이 끝난 뒤 진행한다. API·sync는 Kubernetes 소속이므로 Compose의
@@ -1150,11 +1130,11 @@ dc_bridge build evaluation-runner ops-artifacts
 별도로 검토한다. 보류·실패 평가가 자동 재실행되지 않는지도 확인한다.
 
 ```bash
-LLMOPS_LIVE_ENABLED=false OPENAI_API_KEY= dc_bridge up -d --no-deps prefect ops-artifacts evaluation-runner
+LLMOPS_LIVE_ENABLED=false OPENAI_API_KEY= dc_bridge up -d --no-deps prefect evaluation-runner
 python3 -B infrastructure/gitops/scripts/ops_bridge.py connect \
   --state-dir "$OPS_STATE_DIR" --compose-project "$OPS_COMPOSE_PROJECT"
 python3 -B infrastructure/gitops/scripts/ops_runtime.py \
-  --state-dir "$OPS_STATE_DIR" --artifact-env "$OPS_ARTIFACT_ENV" \
+  --state-dir "$OPS_STATE_DIR" \
   --ops-image "$OPS_TARGET_IMAGE"
 ```
 
@@ -1181,7 +1161,7 @@ API·sync를 함께 교체한다. `0015` 등 과거 번호에서 임의로 멈�
 기록을 쓸 수 없으면 다음 변경을 진행하지 않는다. 실패 Job은 조사 후 명시적으로 처리하며
 성공 기록을 만들기 위해 Job·장부를 무작정 지우지 않는다.
 
-**이미지 rollback**은 전진 schema와 호환되는 이전 API/sync·실행기·결과 서버를 함께 선택하는 것이다.
+**이미지 rollback**은 전진 schema와 호환되는 이전 API/sync·실행기를 함께 선택하는 것이다.
 이전 앱 실행만으로 DB가 과거로 돌아가지는 않는다. 호환성 근거가 없으면 forward fix를 검토한다.
 **DB 복원**은 보존 시점 이후 쓰기를 잃을 수 있는 별도 작업이다. 쓰기 중지·복원 범위·결과/Prefect의
 동일 시점·새 저장소 복원 검증·전환 승인을 따로 확보한다. 도구는 둘 다 자동 실행하지 않는다.
@@ -1193,7 +1173,7 @@ API·sync를 함께 교체한다. `0015` 등 과거 번호에서 임의로 멈�
 ## 5. 업무 검증 후 접수 재개
 
 1. `ops_runtime.py --check --run-id "$OPS_EXISTING_RUN_ID"`에 기존 `--state-dir`를 지정해
-   API·sync·runner·artifact 소스 일치, 실제 schema, 기존 결과를 확인한다.
+   API·sync·runner 소스 일치, 실제 schema, 기존 결과를 확인한다.
    다른 결과 해시·평가·검토·장부도 백업 기준과 대조한다.
 2. 외부 접수 통제를 유지한 채 `evaluation_admission status`로 현재 버전을 확인한다.
    새 재개 UUID와 현재 버전·변경자·사유로 `evaluation_admission resume`을 실행해 검증 담당자만

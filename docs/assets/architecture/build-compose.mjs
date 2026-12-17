@@ -51,7 +51,7 @@ function label(x, y, value, max=360, fill=muted) {
 
 parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="title desc">
 <title id="title">GovBiz Docker Compose 로컬 전체 구성 — 업무 · 평가 · 관측</title>
-<desc id="desc">호스트 React Vite와 Expo, Catalog 분리형 업무 Compose, 별도 govbiz-llmops Compose를 연결한 로컬 전체 실행 경로. 루트 기본 Compose의 Ops와 LLMOps 전용 Ops는 서로 다른 DB를 쓰는 대안이다. 이 그림은 전용 Ops 경로를 표시한다. 프로젝트 안에서는 Compose DNS로 통신하고 프로젝트 사이는 설정된 호스트 주소로 연결한다. Prefect와 실행기, 독립 ops-sync, 결과 named volume, Langfuse 전용 저장소를 사용한다. ops-artifacts는 선택 HTTP overlay다. 새 모델 호출과 정기 실행은 승인·예산·설정 후 활성화한다.</desc>
+<desc id="desc">호스트 React Vite와 Expo, Catalog 분리형 업무 Compose, 별도 govbiz-llmops Compose를 연결한 로컬 전체 실행 경로. 루트 기본 Compose의 Ops와 LLMOps 전용 Ops는 서로 다른 DB를 쓰는 대안이다. 이 그림은 전용 Ops 경로를 표시한다. 프로젝트 안에서는 Compose DNS로 통신하고 프로젝트 사이는 설정된 호스트 주소로 연결한다. Prefect와 실행기, 독립 ops-sync, 결과 named volume, Langfuse 전용 저장소를 사용한다. 최종 결과는 Ops Service가 MySQL에 저장한다. 새 모델 호출과 정기 실행은 승인·예산·설정 후 활성화한다.</desc>
 <defs>${Object.entries(colors).map(([name,color])=>`<marker id="${name}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1L9 5L1 9Z" fill="${color}"/></marker>`).join('')}</defs>
 <style>text{font-family:Arial,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif}</style>
 <rect width="${W}" height="${H}" rx="36" fill="#FFFFFF"/>`);
@@ -173,9 +173,9 @@ edge('M2120 1155H2155V1380H2180');
 text(1630,1411,'기동: ops-mysql → ops-bootstrap',{size:22,fill:muted,max:490});
 text(1630,1449,'초기화 후 Ops·sync·실행기 시작',{size:22,fill:muted,max:490});
 card(1630,1480,1040,180,'#FFFFFF','#D6CBE4',18);
-text(1653,1525,'선택 overlay · ops-artifacts :8010',{size:28,weight:700,max:992});
-text(1653,1570,'Ops / sync → 인증 HTTP → 결과 서버 → 같은 ops-results 볼륨',{size:23,max:992});
-text(1653,1617,'이 방식에서는 Ops의 결과·자료 mount 제거 · 모델 호출 비활성',{size:22,fill:muted,max:992});
+text(1653,1525,'평가 결과 저장 · Ops MySQL',{size:28,weight:700,max:992});
+text(1653,1570,'평가 실행기 → Ops Service → Ops MySQL',{size:23,max:992});
+text(1653,1617,'기존 파일은 Ops에서 읽기 전용으로 조회',{size:22,fill:muted,max:992});
 edge('M2425 1435V1480','config');
 card(1630,1730,1040,445,'#F2F8F6','#BDD7CE',22);
 text(1653,1772,'Langfuse · 관측 전용 구성',{size:27,weight:700,max:992});

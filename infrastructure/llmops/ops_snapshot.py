@@ -248,7 +248,6 @@ def preflight(ops, mysql, *, allow_running=False):
     if (
         any(config.get(flag, "false").lower() != "false" for flag in FLAGS)
         or config.get("LLMOPS_LIVE_FORCE_DISABLED", "false").lower() != "true"
-        or config.get("LLMOPS_ARTIFACT_URL")
         or config.get("DB_NAME") != db_config.get("MYSQL_DATABASE")
         or config.get("DB_HOST") != "ops-mysql"
         or config.get("LLMOPS_RESULTS_DIR") != "/results"

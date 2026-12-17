@@ -174,7 +174,7 @@ GovBiz의 기본 역할 분리는 다음과 같습니다.
 | 위치 | 고정 역할과 API 배치 |
 |---|---|
 | 기본 application | 업무 DB·검색·큐·Catalog·Ops, Core·AI 각각 1개 |
-| 기본 observability | Langfuse·관측 저장소·Argo CD·Prefect·평가 실행기·결과 저장소, Core·AI 각각 1개 |
+| 기본 observability | Langfuse·관측 저장소·Argo CD·Prefect·평가 실행기, Core·AI 각각 1개 |
 | 추가 application | 확장된 Core·AI·Gateway 배치 가능. 기본 역할의 단일 실행 서비스가 따라오도록 늘리는 구성은 아님 |
 
 EC2가 기본 두 대인 정상 상태에서는 Core·AI가 각각 두 노드에 분산됩니다. EC2가 세 대인 확장 상태에서는

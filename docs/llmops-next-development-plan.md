@@ -1,7 +1,7 @@
 # LLMOps 개발 현황과 후속 전략 — 누적 예산을 적용한 E01 실평가
 
 > 현재 코드는 Prefect 실행 순서를 `llm-evaluation-pipelines/orchestration/`, 평가 계산을 `llm-evaluation-pipelines/engine/`에서 관리하고, 평가 자료와 기록은 `evaluation/answer-history/`에 보관합니다. 아래 과거 검증 기록의 `ops_flow.py`와 `llmops.py`는 분리 전 파일명입니다. 최신 실행 방법은 [파이프라인 안내](../llm-evaluation-pipelines/README.md)를 따릅니다.
-> 이 문서의 HTML 보고서는 당시 구현과 검증 이력을 설명합니다. 현재는 평가 엔진이 만든 비교 JSON을 Ops에 저장하고 React에서 지표와 문항별 변화를 표시합니다.
+> 이 문서의 HTML 보고서와 조회 전용 서버는 당시 구현과 검증 이력을 설명합니다. 현재는 Ops Service가 비교 JSON과 실행 기록을 MySQL에 저장하고 React에서 지표와 문항별 변화를 표시합니다.
 
 [문서 목록](README.md) · [도입·구현 이력](langfuse-adoption-strategy.md) · [Ops API](../backend/ops-service/README.md) · [실행 안내](../infrastructure/llmops/README.md)
 

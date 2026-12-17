@@ -211,8 +211,6 @@ def import_seed():
     ):
         return "EXISTING_DATA_PRESERVED"
     seed, files = load_seed()
-    if settings.LLMOPS_ARTIFACT_URL:
-        raise CommandError("Local seed requires local results storage")
     with transaction.atomic():
         if get_user_model().objects.filter(username=seed["reviewer"]).exists():
             raise CommandError("Shared reviewer identity already exists without its history")

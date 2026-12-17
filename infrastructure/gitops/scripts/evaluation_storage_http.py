@@ -59,7 +59,7 @@ def require_pod(kube, expected):
 @contextmanager
 def forward(kube, expected, remote):
     """Use kubectl's allocated port, never an existing listener or a Service selector."""
-    if remote not in (4200, 8010) or not re.fullmatch(
+    if remote != 4200 or not re.fullmatch(
         r"[a-z0-9][a-z0-9.-]{0,252}", expected["name"]
     ):
         raise ValueError("Invalid storage forward target")
@@ -111,8 +111,7 @@ def forward(kube, expected, remote):
                     process.wait(timeout=5)
 
 
-def response(port, path, token=None, *, limit=8 * 1024 * 1024):
-    # Redirects/proxies must never receive the artifact token or report contents.
+def response(port, path, *, limit=8 * 1024 * 1024):
     class NoRedirect(HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
             return None
@@ -120,16 +119,13 @@ def response(port, path, token=None, *, limit=8 * 1024 * 1024):
     if (
         type(port) is not int
         or not 1024 <= port <= 65535
-        or not path.startswith(("/api/", "/v1/"))
+        or not path.startswith("/api/")
         or any(c in path for c in ("\r", "\n", "\\", "#"))
     ):
         raise ValueError("Invalid storage HTTP route")
-    if token is not None and not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
-        raise ValueError("Invalid artifact token")
     request = Request(
         f"http://127.0.0.1:{port}" + path,
         method="GET",
-        headers={} if token is None else {"Authorization": "Bearer " + token},
     )
     deadline = time.monotonic() + 10
     try:
@@ -156,11 +152,9 @@ def response(port, path, token=None, *, limit=8 * 1024 * 1024):
         return incoming.status, incoming.headers, raw
 
 
-def verify(kube, pods, expected, entries, token, *, database_markers=None, allow_empty_database=False):
+def verify(kube, pods, expected, entries, *, database_markers=None, allow_empty_database=False):
     """Verify filesystem artifacts, DB-bound markers and completed Prefect history."""
     probe.expected_runs(expected, allow_empty=allow_empty_database)
-    if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
-        raise ValueError("Invalid artifact token")
     database_markers = database_markers or {}
     database_runs = {request for request, row in expected.items() if row.get("result_store") == "database"}
     if not isinstance(database_markers, dict) or set(database_markers) != database_runs:
@@ -201,45 +195,11 @@ def verify(kube, pods, expected, entries, token, *, database_markers=None, allow
             files[request + "/" + name] = file
     deadline = time.monotonic() + 120
 
-    def read(port, process, path, credential=None, *, artifact=False):
+    def read(port, process, path):
         if time.monotonic() >= deadline or process.poll() is not None:
-            raise ValueError("Storage HTTP session expired or stopped")
-        status, headers, raw = response(port, path, credential)
-        if artifact and (
-            headers.get("Cache-Control") != "no-store"
-            or headers.get("X-Content-Type-Options") != "nosniff"
-            or headers.get("Content-Length") != str(len(raw))
-        ):
-            raise ValueError("Artifact response protection headers differ")
+            raise ValueError("Prefect HTTP session expired or stopped")
+        status, _, raw = response(port, path)
         return status, raw
-
-    with forward(kube, pods["ops-artifacts"], 8010) as (port, process):
-        invalid = ("A" if token[0] != "A" else "B") + token[1:]
-        paths = ["/v1/status"] + ["/v1/results/" + path for path in files]
-        for path in paths:
-            for credential in (None, invalid):
-                status, raw = read(port, process, path, credential, artifact=True)
-                if status != 401 or json.loads(raw) != {
-                    "code": "ARTIFACT_AUTH_REQUIRED"
-                }:
-                    raise ValueError(
-                        "Artifact server accepted unauthenticated or invalid credentials"
-                    )
-            status, raw = read(port, process, path, token, artifact=True)
-            if status != 200:
-                raise ValueError("Authenticated artifact retrieval failed")
-            if path == "/v1/status":
-                if json.loads(raw) != {"schema_version": 1, "results_readable": True}:
-                    raise ValueError("Artifact storage health response differs")
-            else:
-                file = files[path.removeprefix("/v1/results/")]
-                if (
-                    len(raw) != file["size"]
-                    or hashlib.sha256(raw).hexdigest() != file["sha256"]
-                ):
-                    raise ValueError(
-                        "HTTP artifact differs from its authenticated archive"
-                    )
 
     local = probe.prefect_runs(expected)
     with forward(kube, pods["prefect"], 4200) as (port, process):
@@ -280,7 +240,6 @@ def verify(kube, pods, expected, entries, token, *, database_markers=None, allow
         "matchedArtifacts": len(files),
         "matchedPrefectExecutions": len(local),
         "sharedReviewCopies": len(expected) - len(local),
-        "artifactAuthenticationVerified": True,
         "prefectHealthVerified": True,
         "forwardsClosed": True,
         "modelApiCalls": 0,

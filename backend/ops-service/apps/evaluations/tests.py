@@ -147,7 +147,7 @@ class PrefectClientTests(SimpleTestCase):
     def test_symlink_outside_run_directory_is_rejected(self):
         with (
             TemporaryDirectory() as directory,
-            override_settings(LLMOPS_RESULTS_DIR=Path(directory), LLMOPS_ARTIFACT_URL=""),
+            override_settings(LLMOPS_RESULTS_DIR=Path(directory)),
             patch("apps.evaluations.artifact_store.read_db_artifact", return_value=None),
             patch("apps.evaluations.artifact_store.legacy_fallback_allowed", return_value=True),
         ):

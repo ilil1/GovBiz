@@ -133,16 +133,6 @@ spec:
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: ops-artifacts-singleton
-  namespace: govbiz-evaluation
-spec:
-  minAvailable: 1
-  selector:
-    matchLabels: {app.kubernetes.io/name: ops-artifacts}
----
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
   name: prefect-singleton
   namespace: govbiz-evaluation
 spec:

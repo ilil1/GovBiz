@@ -113,22 +113,18 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
         require(containers[1] == expected_sync,
                 "Ops sync must use the API image, environment, secrets and security without HTTP probes")
         sync_env = {item["name"]: item.get("value", "") for item in container["env"]}
-        for name in ("PREFECT_API_URL", "LLMOPS_ARTIFACT_URL"):
-            try:
-                url = urlsplit(sync_env.get(name, ""))
-                valid = (url.scheme in {"http", "https"} and bool(url.hostname)
-                         and not (url.username or url.password or url.query or url.fragment)
-                         and not url.hostname.endswith(".invalid")
-                         and url.hostname not in {"localhost", "::1"}
-                         and not url.hostname.startswith("127.")
-                         and not any(char.isspace() or char == "\\" for char in url.geturl()))
-                _ = url.port
-            except ValueError:
-                valid = False
-            require(valid, "Ops sync requires a configured remote " + name)
-        token = next((item for item in container["env"] if item["name"] == "LLMOPS_ARTIFACT_TOKEN"), {})
-        require(token.get("valueFrom") == {"secretKeyRef": {"name": "ops-runtime", "key": "LLMOPS_ARTIFACT_TOKEN"}}
-                and "value" not in token, "Ops sync requires an ops-runtime artifact token reference")
+        try:
+            url = urlsplit(sync_env.get("PREFECT_API_URL", ""))
+            valid = (url.scheme in {"http", "https"} and bool(url.hostname)
+                     and not (url.username or url.password or url.query or url.fragment)
+                     and not url.hostname.endswith(".invalid")
+                     and url.hostname not in {"localhost", "::1"}
+                     and not url.hostname.startswith("127.")
+                     and not any(char.isspace() or char == "\\" for char in url.geturl()))
+            _ = url.port
+        except ValueError:
+            valid = False
+        require(valid, "Ops sync requires a configured remote PREFECT_API_URL")
     require(container["securityContext"]["readOnlyRootFilesystem"] is True, "read-only image required")
     require(not container["securityContext"]["allowPrivilegeEscalation"], "privilege escalation forbidden")
     require(not container["image"].endswith(":latest"), "mutable latest tag forbidden")

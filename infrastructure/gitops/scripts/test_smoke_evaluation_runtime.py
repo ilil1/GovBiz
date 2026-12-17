@@ -1,6 +1,5 @@
 """Offline rendering and failure boundaries for the owned runtime CI fixture."""
 
-import base64
 import copy
 import json
 import subprocess
@@ -46,7 +45,7 @@ class RuntimeTests(unittest.TestCase):
     def test_result_writer_uses_disposable_cluster_and_secret_reference(self):
         nk = ["kubectl", "--context", "kind-" + PROJECT]
         with (
-            patch.object(evaluation.smoke_ops_artifacts, "require_disposable") as guard,
+            patch.object(evaluation.smoke_ops_results, "require_disposable") as guard,
             patch.object(evaluation, "execute") as command,
         ):
             evaluation.connect_result_writer(nk, ["docker"], {}, PROJECT)
@@ -184,7 +183,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_both_ops_containers_receive_new_routes_in_one_patch(self):
         with patch.object(smoke, "execute") as command:
-            url = smoke.switch_ops(["kubectl"], "govbiz-evaluation-restore-test")
+            smoke.switch_ops(["kubectl"], "govbiz-evaluation-restore-test")
         change = json.loads(command.call_args_list[0].kwargs["data"])["spec"]
         self.assertEqual(change["replicas"], 1)
         containers = change["template"]["spec"]["containers"]
@@ -193,7 +192,6 @@ class RuntimeTests(unittest.TestCase):
         )
         for row in containers:
             env = {item["name"]: item["value"] for item in row["env"]}
-            self.assertEqual(env["LLMOPS_ARTIFACT_URL"], url)
             self.assertIn(
                 "prefect.govbiz-evaluation-restore-test.svc.cluster.local",
                 env["PREFECT_API_URL"],
@@ -296,17 +294,17 @@ class RuntimeTests(unittest.TestCase):
                 if bad:
                     with self.assertRaises(ValueError):
                         smoke.preserved(
-                            [], "secret", EXPECTED, "http://new-artifacts:8010"
+                            [], "secret", EXPECTED
                         )
                 else:
                     self.assertEqual(
                         smoke.preserved(
-                            [], "secret", EXPECTED, "http://new-artifacts:8010"
+                            [], "secret", EXPECTED
                         ),
                         {ID: record},
                     )
                     database.assert_called_once_with(
-                        [], ID, artifact_url="http://new-artifacts:8010"
+                        [], ID
                     )
 
     def test_restart_requires_new_uid_and_same_image(self):
@@ -535,16 +533,6 @@ class RuntimeTests(unittest.TestCase):
                     return '{"items":[]}'
                 if "events" in args:
                     return '{"items":[]}'
-                if "secret" in args:
-                    return json.dumps(
-                        {
-                            "data": {
-                                "LLMOPS_ARTIFACT_TOKEN": base64.b64encode(
-                                    b"token"
-                                ).decode()
-                            }
-                        }
-                    )
             if args[:3] == ["docker", "image", "inspect"]:
                 return IMAGE_ID
             if args[:3] == ["docker", "image", "rm"]:
@@ -558,7 +546,6 @@ class RuntimeTests(unittest.TestCase):
         env = {
             key: "token"
             for key in (
-                "LLMOPS_ARTIFACT_TOKEN",
                 "LLMOPS_BUDGET_TOKEN",
                 "LANGFUSE_PUBLIC_KEY",
                 "LANGFUSE_SECRET_KEY",
@@ -655,16 +642,12 @@ class RuntimeTests(unittest.TestCase):
                 *(["diagnosed"] if at_rollout else []),
                 "pvc-deleted",
                 "tag-deleted",
-                "tag-deleted",
             ],
         )
         values = render.call_args.args[0]
         self.assertEqual(values["prefect"]["image"], PREFECT_IMAGE)
         commands = [call.args[0] for call in execute.call_args_list]
-        local_images = [
-            f"govbiz/{name}:{PROJECT}"
-            for name in ("evaluation-runner", "ops-artifacts")
-        ]
+        local_images = [f"govbiz/evaluation-runner:{PROJECT}"]
         self.assertEqual(
             [args for args in commands if args[:3] == ["docker", "image", "tag"]],
             [["docker", "image", "tag", IMAGE_ID, image] for image in local_images],

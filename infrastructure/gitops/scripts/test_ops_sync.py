@@ -20,9 +20,8 @@ CONNECTED = {
     "opsSync": {"enabled": True},
     "env": {
         "PREFECT_API_URL": "http://prefect.internal:4200/api",
-        "LLMOPS_ARTIFACT_URL": "http://artifacts.internal:8010",
     },
-    "secretKeys": ["DJANGO_SECRET_KEY", "DB_PASSWORD", "LLMOPS_ARTIFACT_TOKEN"],
+    "secretKeys": ["DJANGO_SECRET_KEY", "DB_PASSWORD"],
 }
 
 
@@ -109,9 +108,8 @@ class OpsSyncChartTests(unittest.TestCase):
             {"ghcr.io/alice/project-ops-service@sha256:" + "a" * 64},
         )
 
-    def test_missing_token_wrong_service_and_non_boolean_enable_are_rejected(self):
+    def test_wrong_secret_or_service_and_non_boolean_enable_are_rejected(self):
         for change, service in (
-            ({"secretKeys": ["DJANGO_SECRET_KEY", "DB_PASSWORD"]}, "ops-service"),
             ({"secretName": "core-runtime"}, "ops-service"),
             ({"opsSync": {"enabled": "false"}}, "ops-service"),
             ({}, "core-service"),
@@ -123,13 +121,13 @@ class OpsSyncChartTests(unittest.TestCase):
                     connected_render(values, service)
 
     def test_absent_placeholder_loopback_and_credential_urls_are_rejected(self):
-        for key in ("PREFECT_API_URL", "LLMOPS_ARTIFACT_URL"):
+        for key in ("PREFECT_API_URL",):
             for url in (
                 "",
                 "http://disabled-prefect.invalid/api",
                 "http://localhost:4200/api",
-                "http://127.0.0.1:8010",
-                "http://[::1]:8010",
+                "http://127.0.0.1:4200",
+                "http://[::1]:4200",
                 "ftp://remote/path",
                 "http://user:password@remote",
                 "http://remote?token=value",
@@ -162,12 +160,11 @@ class OpsSyncChartTests(unittest.TestCase):
         pod(objects)["containers"].append(copy.deepcopy(pod(objects)["containers"][1]))
         self.assertTrue(policy_errors("ops-service", objects))
 
-    def test_policy_rechecks_connection_and_secret_after_rendering(self):
+    def test_policy_rechecks_connection_after_rendering(self):
         for key, value in (
             ("PREFECT_API_URL", "http://disabled-prefect.invalid/api"),
-            ("LLMOPS_ARTIFACT_URL", ""),
-            ("LLMOPS_ARTIFACT_URL", "http://remote:bad"),
-            ("LLMOPS_ARTIFACT_TOKEN", "inline-secret"),
+            ("PREFECT_API_URL", ""),
+            ("PREFECT_API_URL", "http://remote:bad"),
         ):
             with self.subTest(key=key):
                 objects = copy.deepcopy(self.resources)

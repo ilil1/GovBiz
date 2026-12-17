@@ -316,7 +316,7 @@ def dashboard_data(runs, total, sources=None):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def api_dashboard(request):
-    # 산출물 서버·Prefect·OpenAI 호출이나 상태 동기화 없이 DB의 검증된 요약만 읽는다.
+    # Prefect·OpenAI 호출이나 상태 동기화 없이 DB의 검증된 요약만 읽는다.
     # 기본 자료와의 과거 실행은 그대로 보존하되, 관리자가 게시한 자료의 이력만 집계한다.
     revisions = EvaluationDatasetRevision.objects.values("id")
     runs = (

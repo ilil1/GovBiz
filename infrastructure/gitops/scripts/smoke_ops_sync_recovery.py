@@ -8,7 +8,7 @@ from urllib.request import Request
 from uuid import UUID, uuid4
 
 import fork_web
-import smoke_ops_artifacts as artifacts
+import smoke_ops_results as artifacts
 from smoke_ops_bridge import execute
 
 BASE = artifacts.BASE

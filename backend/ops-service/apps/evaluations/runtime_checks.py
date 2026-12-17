@@ -2,7 +2,6 @@
 
 from hashlib import sha256
 
-from django.conf import settings
 from django.db import DatabaseError
 
 from . import orchestration
@@ -61,7 +60,7 @@ def inspect_runtime(run_id=None):
             checks["result_artifact"] = "FAIL"
     return {
         "scope": "deployment_configuration",
-        "storage_transport": "http" if settings.LLMOPS_ARTIFACT_URL else "filesystem",
+        "storage_transport": "database",
         "status": "FAIL" if "FAIL" in checks.values() else "PASS",
         "checks": checks,
         "evaluation_executed": False,

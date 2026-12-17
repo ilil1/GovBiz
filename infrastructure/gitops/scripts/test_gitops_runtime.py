@@ -207,7 +207,7 @@ class RuntimePreflightTests(unittest.TestCase):
                 },
             },
         }
-        for name in ("prefect", "ops-artifacts", "evaluation-runner"):
+        for name in ("prefect", "evaluation-runner"):
             app = copy.deepcopy(evaluation)
             app["metadata"]["name"] = "govbiz-evaluation-" + name
             self.apps.append(app)
@@ -752,13 +752,13 @@ class RuntimePreflightTests(unittest.TestCase):
         env["PREFECT_API_URL"]["value"] = "https://PRIVATE-prefect/?token=PRIVATE"
         env["DB_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] = "PRIVATE-secret"
         env.pop("DB_HOST")
-        env["LLMOPS_ARTIFACT_TOKEN"] = {
-            "name": "LLMOPS_ARTIFACT_TOKEN",
+        env["EXTRA_TOKEN"] = {
+            "name": "EXTRA_TOKEN",
             "value": "PRIVATE-token",
         }
-        env["LLMOPS_ARTIFACT_URL"] = {
-            "name": "LLMOPS_ARTIFACT_URL",
-            "value": "https://PRIVATE-artifacts",
+        env["EXTRA_URL"] = {
+            "name": "EXTRA_URL",
+            "value": "https://PRIVATE-service",
         }
         container["env"] = list(reversed(env.values()))
         report = runtime.preflight(self.state, FORK)
@@ -767,7 +767,7 @@ class RuntimePreflightTests(unittest.TestCase):
             details["environmentChanges"]["ops-service"],
             {
                 "changed": ["DB_PASSWORD", "PREFECT_API_URL"],
-                "runtimeOnly": ["LLMOPS_ARTIFACT_TOKEN", "LLMOPS_ARTIFACT_URL"],
+                "runtimeOnly": ["EXTRA_TOKEN", "EXTRA_URL"],
                 "missing": ["DB_HOST"],
             },
         )

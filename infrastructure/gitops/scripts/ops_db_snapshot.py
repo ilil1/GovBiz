@@ -198,7 +198,6 @@ def frozen_source(state, settings, *, kubernetes_evaluation=False):
             raise ValueError("Ops deployment does not use the supported database")
         endpoints = {
             "PREFECT_API_URL": "http://prefect.govbiz-evaluation.svc.cluster.local:4200/api",
-            "LLMOPS_ARTIFACT_URL": "http://ops-artifacts.govbiz-evaluation.svc.cluster.local:8010",
         }
         if kubernetes_evaluation:
             if any(

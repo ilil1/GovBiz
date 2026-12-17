@@ -171,7 +171,7 @@ def require_backup_source(state, settings, payload):
     keys = {
         key: value for key, value in payload["runtime_keys"].items() if key != "proof"
     }
-    if runtime_keys.capture(namespaced, source, sources) != keys:
+    if runtime_keys.capture(namespaced, source) != keys:
         raise ValueError("Original runtime keys changed since backup")
     if database.frozen_source(state, settings)[1] != source:
         raise ValueError("Source writers changed during verification")

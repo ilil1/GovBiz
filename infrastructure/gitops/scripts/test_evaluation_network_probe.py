@@ -139,7 +139,6 @@ class ProbeTests(unittest.TestCase):
                 ("allowed", "server"),
                 ("ops", "prefect"),
                 ("prefect", "ops"),
-                ("ops", "ops-artifacts"),
                 ("evaluation-runner", "prefect"),
                 ("evaluation-runner", "ops"),
                 ("evaluation-runner", "langfuse-web"),
@@ -283,25 +282,25 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(result["policyProfile"], "evaluation_chart")
         self.assertTrue(result["expectedReachability"]["prefect_to_ops"])
         self.assertFalse(result["expectedReachability"]["prefect_to_impostor_ops"])
-        self.assertEqual(sum(result["expectedReachability"].values()), 14)
-        self.assertEqual(len(result["policyChecks"]), 34)
+        self.assertEqual(sum(result["expectedReachability"].values()), 11)
+        self.assertEqual(len(result["policyChecks"]), 24)
         self.assertTrue(result["serviceClusterIPVerified"])
         self.assertTrue(result["serviceDnsVerified"])
         self.assertTrue(result["runnerClusterEgressVerified"])
         self.assertTrue(result["langfuseClusterEgressVerified"])
         self.assertFalse(result["langfuseEgressVerified"])
         self.assertEqual(result["addressModes"], ["pod_ip", "cluster_ip", "service_dns"])
-        self.assertEqual(len(result["chartPolicySpecSha256"]), 3)
+        self.assertEqual(len(result["chartPolicySpecSha256"]), 2)
         self.assertFalse(result["evaluationRuntimeVerified"])
         self.assertFalse(self.resources)
         policies = [r for r in self.created if r["kind"] == "NetworkPolicy"]
         pods = [r for r in self.created if r["kind"] == "Pod"]
-        self.assertEqual(len(policies), 3)
-        self.assertEqual(len(pods), 10)
+        self.assertEqual(len(policies), 2)
+        self.assertEqual(len(pods), 9)
         services = [r for r in self.created if r["kind"] == "Service"]
         self.assertEqual(
             {s["metadata"]["name"] for s in services},
-            {"prefect", "ops-artifacts", "langfuse-web"},
+            {"prefect", "langfuse-web"},
         )
         for service in services:
             self.assertEqual(service["spec"]["type"], "ClusterIP")
@@ -348,7 +347,7 @@ class ProbeTests(unittest.TestCase):
                         )
         self.assertEqual(
             {p["spec"]["containers"][0]["command"][-1] for p in pods},
-            {"3000", "3001", "4200", "8000", "8010", "8090"},
+            {"3000", "3001", "4200", "8000", "8090"},
         )
         runner_policy = next(p for p in policies if p["metadata"]["name"] == "evaluation-runner")
         dns, prefect, ops, langfuse = runner_policy["spec"]["egress"]

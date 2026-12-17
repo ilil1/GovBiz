@@ -135,7 +135,6 @@ def manifest_configuration():
         ("govbiz-msa", "ai-service"),
         ("govbiz-msa", "web"),
         ("govbiz-evaluation", "evaluation-runner"),
-        ("govbiz-evaluation", "ops-artifacts"),
         ("govbiz-evaluation", "prefect"),
         ("govbiz-observability", "langfuse-web"),
     ):
@@ -394,21 +393,13 @@ class HandoffTests(unittest.TestCase):
         apps = {
             a["metadata"]["name"]: a for a in out["50-workloads-stopped.json"]["items"]
         }
-        for name in ("evaluation-runner", "ops-artifacts"):
-            spec = apps[name]["spec"]
-            self.assertEqual(
-                spec["template"]["spec"]["nodeSelector"],
-                {handoff.POOL_LABEL: "observability"},
-            )
-            self.assertEqual(spec["strategy"], {"type": "Recreate"})
-            terms = spec["template"]["spec"]["affinity"]["podAffinity"][
-                "requiredDuringSchedulingIgnoredDuringExecution"
-            ]
-            self.assertEqual(terms[0]["topologyKey"], "kubernetes.io/hostname")
-            self.assertEqual(
-                terms[0]["labelSelector"]["matchLabels"],
-                {"govbiz.io/evaluation-volume": "shared"},
-            )
+        spec = apps["evaluation-runner"]["spec"]
+        self.assertEqual(
+            spec["template"]["spec"]["nodeSelector"],
+            {handoff.POOL_LABEL: "observability"},
+        )
+        self.assertEqual(spec["strategy"], {"type": "Recreate"})
+        self.assertNotIn("podAffinity", spec["template"]["spec"].get("affinity", {}))
         for name in ("web", "ai-service", "langfuse-web", "prefect"):
             self.assertEqual(
                 apps[name]["spec"]["template"]["spec"]["nodeSelector"],
@@ -432,7 +423,7 @@ class HandoffTests(unittest.TestCase):
         for claim in out["10-claims.json"]["items"]:
             self.assertNotIn("volumeName", claim["spec"])
         self.assertEqual(out["startup-plan.json"]["automaticStart"], False)
-        self.assertEqual(len(out["startup-plan.json"]["workloads"]), 7)
+        self.assertEqual(len(out["startup-plan.json"]["workloads"]), 6)
         self.assertEqual(
             {
                 row["pool"] for row in out["startup-plan.json"]["workloads"]

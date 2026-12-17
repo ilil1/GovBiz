@@ -1,13 +1,11 @@
 """Inspect Ops in dev/GitOps; activate local development images only in dev."""
 
 import argparse
-import base64
 import hashlib
 import io
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 from contextlib import redirect_stdout
@@ -163,34 +161,12 @@ def upgrade_preflight(state, settings):
     return result
 
 
-def read_artifact_token(path):
-    path = Path(path)
-    info = path.lstat()
-    if (
-        not stat.S_ISREG(info.st_mode)
-        or (hasattr(os, "getuid") and info.st_uid != os.getuid())
-        or (os.name != "nt" and stat.S_IMODE(info.st_mode) != 0o600)
-    ):
-        raise ValueError("Use your regular private mode-0600 artifact env file")
-    entries = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        match = re.fullmatch(r"\s*LLMOPS_ARTIFACT_TOKEN=(\S+)\s*", line)
-        if match:
-            entries.append(match[1])
-    if len(entries) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", entries[0]):
-        raise ValueError(
-            "Expected one literal LLMOPS_ARTIFACT_TOKEN in the artifact env file"
-        )
-    return entries[0]
-
-
-def prepare_secret(nk, token):
+def check_ops_secret(nk):
     resource = json.loads(quiet(nk + ["get", "secret", "ops-runtime", "-o", "json"]))
     metadata = resource.get("metadata", {})
     data = resource.get("data", {})
     if (
         not metadata.get("resourceVersion")
-        or resource.get("immutable")
         or any(not data.get(key) for key in ("DJANGO_SECRET_KEY", "DB_PASSWORD"))
         or any(
             key.startswith("argocd.argoproj.io/")
@@ -198,42 +174,7 @@ def prepare_secret(nk, token):
             for key in metadata.get(field, {})
         )
     ):
-        raise ValueError("Existing Ops Secret is incomplete, immutable or Argo-managed")
-    encoded = base64.b64encode(token.encode()).decode()
-    if data.get("LLMOPS_ARTIFACT_TOKEN") not in (None, encoded):
-        raise ValueError(
-            "Existing artifact token differs; explicit token rotation is required"
-        )
-    if data.get("LLMOPS_ARTIFACT_TOKEN") == encoded:
-        return None
-    # Compare-and-swap only this key; never replace or regenerate DB/Django credentials.
-    return {
-        "metadata": {"resourceVersion": metadata["resourceVersion"]},
-        "data": {"LLMOPS_ARTIFACT_TOKEN": encoded},
-    }
-
-
-def verify_artifact_token(settings, project, token):
-    snapshot = ops_bridge.topology(settings, project)
-    program = (
-        "import sys,json; from urllib.request import Request,build_opener,ProxyHandler; "
-        "token=sys.stdin.read(); "
-        "response=build_opener(ProxyHandler({})).open(Request("
-        "'http://127.0.0.1:8010/v1/status',headers={'Authorization':'Bearer '+token}),timeout=3); "
-        "assert json.load(response)=={'schema_version':1,'results_readable':True}"
-    )
-    quiet(
-        [
-            "docker",
-            "exec",
-            "-i",
-            snapshot["containers"]["ops-artifacts"],
-            "python",
-            "-c",
-            program,
-        ],
-        token,
-    )
+        raise ValueError("Existing Ops Secret is incomplete or Argo-managed")
 
 
 def evaluation_runner(project):
@@ -528,10 +469,6 @@ def check_runtime(state, settings, run_id=None, *, expected_image=None):
                 "/app/pipelines/.venv/bin/python",
             ],
         ),
-        (
-            "ops-artifacts",
-            ["docker", "exec", snapshot["containers"]["ops-artifacts"], "python"],
-        ),
     ]
     for name, command in targets:
         program = (
@@ -545,9 +482,9 @@ def check_runtime(state, settings, run_id=None, *, expected_image=None):
             raise ValueError(
                 "Execution release differs from this checkout: "
                 + name
-                + "; rebuild and update matching Ops, runner and artifacts"
+                + "; rebuild and update matching Ops and runner"
             )
-        if name != "ops-artifacts" and (
+        if (
             result.get("free") is not True
             or (name in {"ops-service", "ops-sync"} and result.get("forced") is not True)
         ):
@@ -565,7 +502,7 @@ def check_runtime(state, settings, run_id=None, *, expected_image=None):
     if (
         diagnostics.get("schema_ready") is not True
         or diagnostics.get("runtime", {}).get("status") != "PASS"
-        or diagnostics["runtime"].get("storage_transport") != "http"
+        or diagnostics["runtime"].get("storage_transport") != "database"
     ):
         raise ValueError("Ops database schema or evaluation configuration is not ready")
     latest = json.loads(
@@ -616,7 +553,7 @@ def check_runtime(state, settings, run_id=None, *, expected_image=None):
 
 
 def activate(
-    state, settings, artifact_env, helm="helm", *, ops_image=None, kind="kind"
+    state, settings, helm="helm", *, ops_image=None, kind="kind"
 ):
     require_dev(state, settings)
     state = Path(state)
@@ -698,9 +635,7 @@ def activate(
     release = verify_release(image, project)
     if ops_image is not None:
         load_image(SimpleNamespace(kind=kind), settings, image, state)
-    token = read_artifact_token(artifact_env)
-    patch = prepare_secret(nk, token)
-    verify_artifact_token(settings, project, token)
+    check_ops_secret(nk)
     require_dev(state, settings)
     ops_bridge.connect(state, settings, project, check=True)
     if verify_release(image, project) != release:
@@ -763,21 +698,6 @@ def activate(
         write_json(journal, attempt)
 
     try:
-        if patch:
-            stage(
-                "artifact_secret",
-                lambda: quiet(
-                    nk
-                    + [
-                        "patch",
-                        "secret",
-                        "ops-runtime",
-                        "--type=merge",
-                        "--patch-file=/dev/stdin",
-                    ],
-                    json.dumps(patch),
-                ),
-            )
         for job in (item for item in resources if item["kind"] == "Job"):
             stage("migration", lambda job=job: run_migration(job, kube, nk, run))
         stage(
@@ -849,7 +769,6 @@ def activate(
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, default=STATE)
-    parser.add_argument("--artifact-env", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--check",
@@ -873,14 +792,10 @@ def main():
     )
     parser.add_argument("--kind", default="kind")
     args = parser.parse_args()
-    if (args.check or args.preflight) and (
-        args.artifact_env is not None or args.ops_image is not None
-    ):
+    if (args.check or args.preflight) and args.ops_image is not None:
         parser.error("Read-only checks cannot be combined with activation inputs")
     if args.run_id is not None and not args.check:
         parser.error("--run-id requires --check")
-    if not (args.check or args.preflight) and args.artifact_env is None:
-        parser.error("Activation requires --artifact-env; --run-id requires --check")
     if os.name == "nt":
         parser.error(
             "Run Ops checks and activation inside WSL2 with Linux Python, as for fork_cluster.py"
@@ -904,7 +819,6 @@ def main():
             activate(
                 args.state_dir,
                 settings,
-                args.artifact_env,
                 args.helm,
                 ops_image=args.ops_image,
                 kind=args.kind,

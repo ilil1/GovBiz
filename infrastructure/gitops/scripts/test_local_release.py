@@ -39,9 +39,8 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
                        "value": "http://ops-service.govbiz-msa.svc.cluster.local:8000"},
                       {"name": "LANGFUSE_BASE_URL", "value": release.LANGFUSE_ORIGIN}]
         runtime = {"items": [deployment("ops-service", flags),
-                             deployment(release.RUNNER, runner_env),
-                             deployment("ops-artifacts", [])]}
-        workloads = ("ops-service", release.RUNNER, "ops-artifacts")
+                             deployment(release.RUNNER, runner_env)]}
+        workloads = ("ops-service", release.RUNNER)
         self.assertTrue(release.runtime_patches(runtime, workloads))
         for value in (None, "false"):
             with self.subTest(value=value):
@@ -249,7 +248,7 @@ class LocalReleaseTests(unittest.TestCase):
                     self.assertEqual(env["LLMOPS_LIVE_FORCE_DISABLED"], "true")
                     self.assertEqual(env["LLMOPS_LIVE_ENABLED"], "false")
                     self.assertEqual(env["LLMOPS_SCHEDULES_ENABLED"], "false")
-            receipt = self.receipts["ops-service" if name == "ops-artifacts" else name]
+            receipt = self.receipts[name]
             self.assertEqual(
                 row["spec"]["template"]["spec"]["containers"][0]["image"],
                 receipt["repository"] + "@" + receipt["digest"],
@@ -270,7 +269,7 @@ class LocalReleaseTests(unittest.TestCase):
                 pod["containers"][0]["env"].append(
                     {"name": "CUSTOM_LOCAL_SETTING", "value": "preserved"}
                 )
-            if row["metadata"]["name"] in (release.RUNNER, "ops-artifacts"):
+            if row["metadata"]["name"] == release.RUNNER:
                 pod["nodeSelector"] = {"kubernetes.io/hostname": "existing-local-node"}
                 pod["volumes"][0]["persistentVolumeClaim"]["claimName"] = (
                     "existing-local-results"
@@ -318,7 +317,7 @@ class LocalReleaseTests(unittest.TestCase):
                 name = row["metadata"]["name"]
                 pod = row["spec"]["template"]["spec"]
                 receipt = self.receipts[
-                    "ops-service" if name == "ops-artifacts" else name
+                    name
                 ]
                 self.assertEqual(
                     pod["containers"][0]["image"],
@@ -335,7 +334,7 @@ class LocalReleaseTests(unittest.TestCase):
                         self.assertEqual(env["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
                         if name == "ai-service":
                             self.assertEqual(env["LANGFUSE_ENABLED"], "true")
-                if name in (release.RUNNER, "ops-artifacts"):
+                if name == release.RUNNER:
                     self.assertEqual(
                         pod["volumes"][0]["persistentVolumeClaim"]["claimName"],
                         "existing-local-results",

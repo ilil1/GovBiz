@@ -8,7 +8,7 @@ from uuid import uuid4
 import ops_db_snapshot as database
 
 NAMESPACE = "govbiz-evaluation"
-COMPONENTS = ("prefect", "evaluation-runner", "ops-artifacts")
+COMPONENTS = ("prefect", "evaluation-runner")
 
 
 def fingerprint(value):
@@ -31,8 +31,8 @@ def observe(kube, settings):
         raise ValueError("Unexpected evaluation controllers may write during backup")
     rows = database.read_json(nk + ["get", "deployments", "-o", "json"])["items"]
     deployments = {row["metadata"]["name"]: row for row in rows}
-    if len(rows) != 3 or set(deployments) != set(COMPONENTS):
-        raise ValueError("Expected exactly the three evaluation Deployments")
+    if len(rows) != len(COMPONENTS) or set(deployments) != set(COMPONENTS):
+        raise ValueError("Expected exactly the Prefect and runner Deployments")
     observed = {}
     for name, item in deployments.items():
         meta, spec, status = item["metadata"], item["spec"], item.get("status", {})

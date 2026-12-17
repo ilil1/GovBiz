@@ -7,13 +7,13 @@
 현재 저장소의 운영 설정을 표시하고 실제 배포·자동 축소 관찰 결과는 아래 기록과 구분합니다.
 로컬 그림과 과거 EC2·RDS 배포 그림은 그대로 보존합니다.
 
-![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=0c296f08db85)
+![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=b58d9717978a)
 
-[PNG 크게 보기](govbiz-aws-eks-architecture.png?v=0c296f08db85) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=d77d391c41fa) · [생성 스크립트](build-aws-eks.mjs)
+[PNG 크게 보기](govbiz-aws-eks-architecture.png?v=b58d9717978a) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=c0183997bc43) · [생성 스크립트](build-aws-eks.mjs)
 
 ## 그림의 기준
 
-**2026-10-13 확인한 저장소의 인프라 구성과 자동 배포 워크플로**를 기준으로 작성했습니다.
+**현재 저장소의 인프라 구성과 자동 배포 워크플로**를 기준으로 작성했습니다.
 그림에는 기본 EC2 2대·최대 3대의 운영 설정을 표시하고, 실제 전환·실행 여부는 아래 검증 기록에 남깁니다.
 그림 수정은 배포 설정·운영 데이터·실행 중인 서비스를 변경하지 않습니다.
 
@@ -22,7 +22,7 @@
 | 웹·API 진입 | Vercel React 웹 → 서버 미들웨어 → CloudFront VPC origin → 내부 ALB → EKS Nginx | [실배포 기록](../../../infrastructure/eks/sydney-demo.md), [API 진입점](../../../infrastructure/eks/api-entrypoint.md), [Vercel 미들웨어](../../../frontend/web/middleware.ts) |
 | Argo 관리 웹 | 관리자 브라우저 → CloudFront `/argocd/` → 기존 내부 ALB·Gateway → Argo ClusterIP Service → EKS `argocd-server` Pod | [대시보드 배치·접속](../../../infrastructure/eks/argocd-dashboard.md), [Gateway Argo 분기](../../../infrastructure/eks/api-gateway/argocd.conf.template) |
 | 컴퓨팅·네트워크 | 시드니 EKS, private EC2 기본 2대·최대 3대, NAT 1개, EKS API의 사설 접근·관리 IP 제한 | [클러스터 설정](../../../infrastructure/eks/cluster.sydney-demo.yaml), [자동 확장 설정](../../../infrastructure/eks/autoscaling/README.md) |
-| 노드 배치 | 업무 DB·Catalog·Ops는 application, Prefect·평가 실행기·결과 저장소·Langfuse·Argo CD는 observability. 기본 두 노드에서는 Core·AI를 각각 1개씩 배치 | [EKS 서비스 설정](../../../infrastructure/eks/gitops-values.yaml), [배포 YAML 생성](../../../infrastructure/eks/gitops.py), [Argo 설치·배치 기록](../../../infrastructure/eks/argo-cd.md#현재-argo-자원-배치) |
+| 노드 배치 | 업무 DB·Catalog·Ops는 application, Prefect·평가 실행기·Langfuse·Argo CD는 observability. 기본 두 노드에서는 Core·AI를 각각 1개씩 배치 | [EKS 서비스 설정](../../../infrastructure/eks/gitops-values.yaml), [배포 YAML 생성](../../../infrastructure/eks/gitops.py), [Argo 설치·배치 기록](../../../infrastructure/eks/argo-cd.md#현재-argo-자원-배치) |
 | 로드밸런싱 | 내부 ALB → 정상 Gateway Pod IP → 업무 API는 Core·Ops Service, 관리 웹은 Argo Service로 분기. Core → AI Service로 연결하며 Core·AI Service는 준비된 Pod로 분산 | [API 진입점](../../../infrastructure/eks/api-entrypoint.md) |
 | Pod·EC2 자동확장 | HPA: CPU requests 대비 평균 사용률 60%, Core·AI 각각 2\~3개·Gateway 1\~3개. 배치 대기 Pod가 생기면 Cluster Autoscaler가 application EC2를 최대 1대 추가 | [자동 확장 설정](../../../infrastructure/eks/autoscaling/README.md) |
 | 데이터 | 기존 DB·색인·큐·평가·관측 데이터를 EBS gp3 PVC에 복원, S3에는 암호화한 이전 백업 보관 | [이전 기록](../../../infrastructure/eks/sydney-demo.md), [StorageClass](../../../infrastructure/eks/storage-class.yaml) |
@@ -91,8 +91,8 @@ Argo 서버 인증서를 검증해 ClusterIP `8080`으로 연결합니다. 별�
 로컬 터널은 진단용이며 앱 내 브라우저는 자체 서명 인증서를 차단할 수 있습니다.
 [설치 리소스와 관리자 접속 절차](../../../infrastructure/eks/argocd-dashboard.md)를 따릅니다.
 로컬 kind의 Argo CD Core는 상시 웹 서버 없이 Pod 4개를 유지합니다.
-대시보드에서 조회·관리하는 `govbiz-eks`는 Core·Catalog·AI·Ops·평가 실행기·결과 서버의
-앱 Deployment 6개와 관련 배포 리소스를 소유하며, DB·PVC·Secret·Argo 자체를 관리 범위에 추가하지 않습니다.
+대시보드에서 조회·관리하는 `govbiz-eks`는 Core·Catalog·AI·Ops·평가 실행기의
+앱 Deployment 5개와 관련 배포 리소스를 소유하며, DB·PVC·Secret·Argo 자체를 관리 범위에 추가하지 않습니다.
 그림의 하단 자동 배포 흐름과 EKS 내부 `argocd` 영역은 **동일한 Argo를 서로 다른 관점에서 표시**합니다.
 Git을 조회한 Argo controller가 EKS 관리형 Kubernetes API를 통해 위 업무·평가 워크로드를 갱신합니다.
 Kubernetes API는 AWS 관리형 제어면이며 observability EC2의 Pod가 아닙니다.
@@ -138,7 +138,7 @@ Core의 Google·Kakao OAuth, Bizno 사업자 조회, SMTP 메일, 기업마당 �
 | 구성 | 범위 |
 |---|---|
 | EKS 워커 | 기본은 `application`과 `observability`의 `m7i-flex.large` 각 1대입니다. `application`은 최대 2대, `observability`는 1대를 유지해 전체 EC2는 2\~3대입니다. Namespace와 노드 풀은 서로 다른 구분입니다. |
-| 기본 두 노드의 배치 | application은 업무 DB·검색·큐·Catalog·Ops, observability는 Langfuse·관측 저장소·Argo CD·Prefect·평가 실행기·결과 저장소를 실행합니다. 기본 두 노드에서는 Core·AI를 각각 1개씩 배치합니다. 기존 PVC를 보존하며 평가 실행기와 결과 API는 같은 노드에서 결과 PVC를 공유합니다. |
+| 기본 두 노드의 배치 | application은 업무 DB·검색·큐·Catalog·Ops, observability는 Langfuse·관측 저장소·Argo CD·Prefect·평가 실행기를 실행합니다. 기본 두 노드에서는 Core·AI를 각각 1개씩 배치합니다. Prefect와 실행기는 별도의 PVC를 사용합니다. 평가 결과는 Ops MySQL에 저장합니다. |
 | Pod·노드 자동 확장 | Core·AI HPA는 각각 2\~3개이며 같은 서비스의 Pod는 필수 anti-affinity로 노드당 1개만 배치합니다. 세 번째 Pod가 대기하면 Cluster Autoscaler가 application EC2 1대를 추가합니다. Gateway는 HPA 1\~3개입니다. 부하 감소 후 Pod가 줄고 남은 Pod를 안전하게 옮길 수 있어야 추가 노드를 제거합니다. |
 | Core·AI 교체 | `RollingUpdate`에서 `maxSurge: 0`, `maxUnavailable: 1`로 최대 1개씩 교체합니다. 최대 3대 상태에서 네 번째 노드를 요구하지 않도록 설정합니다. |
 | 가용 영역 | 제어면 서브넷은 2개 AZ를 사용하지만 두 워커는 `ap-southeast-2a`에 있습니다. 다중 AZ 고가용성 구성으로 표시하지 않습니다. |
@@ -175,10 +175,10 @@ CodeBuild는 Helm으로 배포 YAML을 만들고 CI 근거·이미지 digest와 
 서비스 이미지 5개를 immutable `git-SHA` 태그로 발행하고 digest를 고정해 배포합니다.
 Argo PreSync가 평가 접수를 중지하고 실행 종료·Ops migration을 확인한 뒤 앱을 동기화합니다.
 PostSync가 평가 연결을 검증하고 해당 배포가 중지한 접수 상태만 복구합니다.
-CodeBuild에서 정확한 Git revision·두 hook·앱 6개의 실제 이미지를 확인해야
+CodeBuild에서 정확한 Git revision·두 hook·앱 5개의 실제 이미지를 확인해야
 같은 SHA의 웹·shared를 빌드하고 CI를 다시 확인한 뒤 Vercel 운영 주소를 전환합니다.
 
-자동 갱신 범위는 애플리케이션·평가 실행기·결과 서버입니다.
+자동 갱신 범위는 애플리케이션·평가 실행기입니다.
 DB·PVC·네트워크·Langfuse는 별도로 관리합니다.
 
 | 도구 | 운영 구성에서의 역할 |

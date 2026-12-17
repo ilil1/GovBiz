@@ -146,7 +146,7 @@ class SeedFileTests(SimpleTestCase):
             call_command("bootstrap_local_reviews")
 
 
-@override_settings(LLMOPS_ARTIFACT_URL="", CORE_ACCOUNT_NAMESPACE="")
+@override_settings(CORE_ACCOUNT_NAMESPACE="")
 class LocalReviewSeedTests(TestCase):
     def setUp(self):
         directory = TemporaryDirectory()

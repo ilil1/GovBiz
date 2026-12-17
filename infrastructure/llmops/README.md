@@ -11,7 +11,7 @@ Docker와 Kubernetes에서는 `python -m pipelines.serve`로 같은 함수를 �
 Prefect 서버·Langfuse·저장소 구성은 이 디렉터리에서 관리합니다.
 
 Kubernetes 배포는 [내부 연결 values](../gitops/environments/in-cluster/README.md)를 기준으로 Ops·Prefect·
-평가 실행기·결과 서버·Langfuse를 연결합니다. 아래 Compose 명령과 과거 실행 기록은 로컬 개발·검증용으로 유지합니다.
+평가 실행기·Langfuse를 연결합니다. 아래 Compose 명령과 과거 실행 기록은 로컬 개발·검증용으로 유지합니다.
 설정 추가만으로 현재 실행 중인 Compose나 데이터가 이전되지는 않습니다.
 
 고정 원문 검색과 답변을 함께 평가하는 방식은 새 자료·평가·정기 실행에 제공하지 않습니다.
@@ -203,53 +203,15 @@ docker compose --env-file infrastructure/llmops/.env \
 이 검사는 flow 생성·유료 호출·파일 수정을 하지 않으며 실행기의 생존이나 새 평가 성공을 뜻하지 않습니다.
 [Ops와 Compose 연결 계약](../gitops/docs/ops-runtime.md)을 참고하세요.
 
-## 내부 HTTP로 결과 조회
+## 평가 결과 저장과 조회
 
-Kubernetes Ops가 Compose named volume을 직접 mount하지 않아도 결과·평가 자료를 읽도록
-인증된 읽기 전용 `ops-artifacts` 프로세스를 추가했다. 기존 파일 방식은 기본값으로 유지한다.
-[연결 계약과 남은 Kubernetes 작업](../gitops/docs/ops-runtime.md)을 먼저 확인한다.
+평가 실행기는 문항별 중간 기록과 최종 평가 결과를 Ops Service로 전송합니다.
+Ops가 최종 비교 결과와 실행 기록을 MySQL에 함께 저장하고, 화면에서는 Ops를 통해 조회합니다.
+`compose.ops.yaml`에서 실행기는 `ops-results`에 쓰고 Ops는 이전 파일과 근거 자료를 읽기 전용으로 연결합니다.
+기존 파일만 남아 있다면 [이관 명령](../../backend/ops-service/README.md#기존-평가-결과-db-이관)으로 확인합니다.
 
-다음 overlay는 무료 평가용이며 Ops API와 `ops-sync`의 결과·평가 자료 mount를 제거한다.
-실행기와 결과 서버는 같은 기존 `ops-results` 볼륨을 각각 읽기/쓰기·읽기 전용으로 사용한다.
-새 외부 저장소·DB를 추가하지 않으며 기존 결과를 이동하거나 삭제하지 않는다.
-Compose 2.24.4 이상을 사용하고 [공식 `!reset` 병합 규칙](https://docs.docker.com/reference/compose-file/merge/#reset-value)에
-따라 mount가 실제로 제거되었는지 아래 검사로 확인한다.
-
-```bash
-# .env와 .env.ops는 기존 개발 서버 절차로 준비한다.
-# .env.artifacts가 이미 있으면 생성 명령은 생략한다. 기존 비밀값을 덮어쓰지 않는다.
-python3 infrastructure/llmops/init_ops_env.py --artifacts
-
-dc_artifacts() {
-  docker compose --env-file infrastructure/llmops/.env \
-    --env-file infrastructure/llmops/.env.ops \
-    --env-file infrastructure/llmops/.env.artifacts \
-    -f infrastructure/llmops/compose.yaml \
-    -f infrastructure/llmops/compose.ops.yaml \
-    -f infrastructure/llmops/compose.artifacts.yaml --profile evaluation "$@"
-}
-dc_artifacts config --format json | python3 infrastructure/llmops/check_artifact_compose.py
-dc_artifacts build ops-service ops-sync ops-artifacts evaluation-runner
-dc_artifacts run --rm ops-service python manage.py migrate_deployment
-dc_artifacts up -d ops-artifacts ops-service ops-sync evaluation-runner
-dc_artifacts exec -T ops-service python manage.py check_evaluation_runtime
-```
-
-`.env.artifacts`는 Git에서 제외된다. 결과 서버에는 DB·Core·OpenAI 인증정보를 주입하지 않고 호스트 포트도
-공개하지 않는다. 토큰이 없으면 서버 시작 또는 조회가 실패한다. HTTP 장애를 로컬 파일로 대체하지 않는다.
-보고서·비교·검토에는 기존 무결성 검증이 그대로 적용되며 파일당 최대 크기는 8 MiB다.
-사용량 보정 CLI도 같은 HTTP 저장소를 사용한다. 전용
-`GET /v1/usage-receipts/{run UUID}/{sequence}`는 답변 v1·임베딩 v2 증거를 8 KiB까지만 전달하고,
-Ops가 기존 서명·승인 명세·미리보기 해시를 검증한다. 인증 토큰은 `LLMOPS_ARTIFACT_TOKEN`,
-서명 검증 키는 `LLMOPS_BUDGET_TOKEN`이며 artifact 서버에는 서명 키를 주입하지 않는다.
-artifact 서버와 Ops를 함께 갱신해야 하며 기존 로컬 증거 파일의 이동·재서명은 필요 없다.
-조회 실패 시 기존 미확정 예약을 유지한다. [미리보기·적용 절차](../../backend/ops-service/README.md#증거-기반-미확인-사용량-보정)를 따른다.
-이 연결 추가로 위 무료 평가 overlay의 live 비활성화 설정을 변경하지 않는다.
-`check_evaluation_runtime`의 `storage_transport=http`는 HTTP 경로 사용을 뜻하며 새 평가 성공을 뜻하지 않는다.
-Kubernetes의 개인 kind 개발 환경에는 [전용 내부 네트워크와 서비스 경로](../gitops/docs/ops-runtime.md#로컬-kind와-compose의-전용-통신-경로)를
-선택적으로 구성할 수 있다. `compose.kind.yaml`을 추가하고 `ops_bridge.py`로 소유권을 확인해 연결한다.
-Pod에는 `ops-compose-prefect`·`ops-compose-artifacts` 주소를 제공하며 Compose 서비스 이름 자체를 사용하지 않는다.
-컨테이너 교체 시 경로 갱신이 필요하다. 이 통신 구성만으로 Ops 설정·Secret 반영이나 새 평가 E2E가 완료되지는 않는다.
+Kubernetes의 Ops를 Compose에 연결하는 경우 `ops_bridge.py`는 Prefect만 내부망에 연결합니다.
+`ops-compose-prefect`를 통해 실행 상태를 확인하고, 평가 결과는 Ops DB에서 조회합니다.
 
 ## Django 운영 화면
 

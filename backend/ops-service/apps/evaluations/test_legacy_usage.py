@@ -281,7 +281,7 @@ class LegacyFixture(ReviewFixture):
         )
 
 
-@override_settings(LLMOPS_ARTIFACT_URL="", LLMOPS_BUDGET_TOKEN=TOKEN, LLMOPS_LIVE_ENABLED=True)
+@override_settings(LLMOPS_BUDGET_TOKEN=TOKEN, LLMOPS_LIVE_ENABLED=True)
 class LegacyUsageTests(LegacyFixture, TestCase):
     def test_preview_is_read_only_and_apply_keeps_original_and_provenance(self):
         original = EvaluationRun.objects.filter(pk=self.run.pk).values().get()
@@ -580,7 +580,6 @@ class LegacyUsageTests(LegacyFixture, TestCase):
         self.assertEqual(EvaluationLegacyUsage.objects.count(), 1)
 
 
-@override_settings(LLMOPS_ARTIFACT_URL="")
 class LegacyConcurrencyTests(LegacyFixture, TransactionTestCase):
     def test_two_operators_cannot_charge_same_run_twice(self):
         preview = self.preview()

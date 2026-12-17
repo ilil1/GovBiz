@@ -39,7 +39,6 @@ def live_credentials(kube, settings, source, keys):
     ):
         raise ValueError("Unexpected source Secret")
     expected = {
-        "LLMOPS_ARTIFACT_TOKEN": keys["keys"]["artifact"],
         "LLMOPS_BUDGET_TOKEN": keys["keys"]["budget"]
         if keys["ops_budget_configured"]
         else "",
@@ -208,7 +207,6 @@ def secret_resources(settings, retained, archive_hash, keys, current):
             },
         }
         for name, values in (
-            ("llmops-artifacts", {"LLMOPS_ARTIFACT_TOKEN": keys["keys"]["artifact"]}),
             (
                 "llmops-runner",
                 {

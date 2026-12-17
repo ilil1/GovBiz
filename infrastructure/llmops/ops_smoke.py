@@ -134,11 +134,11 @@ def wait_for_list_state(request, run_id, expected="COMPLETED"):
         time.sleep(3)
 
 
-def verify_runtime(request, run_id, expected_transport="filesystem"):
+def verify_runtime(request, run_id):
     status, body, _ = request("/api/v1/ops/runtime?run_id=" + run_id)
     runtime = json.loads(body)
     assert status == 200 and runtime["status"] == "PASS"
-    assert runtime["storage_transport"] == expected_transport
+    assert runtime["storage_transport"] == "database"
     assert set(runtime["checks"]) == {"evidence", "results_directory", "prefect_deployment", "result_artifact"}
     assert all(value == "PASS" for value in runtime["checks"].values())
     assert runtime["result_artifact_verified"] is True and runtime["evaluation_executed"] is False
@@ -151,7 +151,6 @@ def main():
     parser.add_argument("--seed-dev-accounts", action="store_true", help="격리 CI Core에서만 개발용 계정 생성")
     parser.add_argument("--legacy-contract", action="store_true", help="격리 테스트에서 숨겨진 과거 자료의 내부 계약 검증")
     parser.add_argument("--compare-captures", action="store_true", help="기존 프롬프트 실행의 공통 E01 비교")
-    parser.add_argument("--storage-transport", choices=["filesystem", "http"], default="filesystem")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     base = args.base_url.rstrip("/")
@@ -268,7 +267,7 @@ def main():
     detail = json.loads(body)
     assert status == 200 and detail["id"] == run["id"]
     assert detail["comparison"] == comparison and detail["summary"] == run["summary"]
-    runtime = verify_runtime(request, run["id"], args.storage_transport)
+    runtime = verify_runtime(request, run["id"])
     # Django 세션을 지우는 대신 Core 로그아웃 한 번으로 Ops도 차단되어야 한다.
     assert request("/api/v1/auth/logout", {}, csrf=False)[0] == 204
     assert request(detail_api)[0] == 401

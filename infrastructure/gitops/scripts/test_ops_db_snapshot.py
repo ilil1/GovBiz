@@ -280,10 +280,6 @@ class GitOpsSourceTests(SourceTests):
                     "name": "PREFECT_API_URL",
                     "value": "http://prefect.govbiz-evaluation.svc.cluster.local:4200/api",
                 },
-                {
-                    "name": "LLMOPS_ARTIFACT_URL",
-                    "value": "http://ops-artifacts.govbiz-evaluation.svc.cluster.local:8010",
-                },
             ]
         with self.assertRaisesRegex(ValueError, "kubernetes-evaluation"):
             self.source()

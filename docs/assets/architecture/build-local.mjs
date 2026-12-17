@@ -53,7 +53,7 @@ function label(x, y, value, max=360, fill=muted) {
 
 parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="title desc">
 <title id="title">GovBiz 로컬 아키텍처 — LLMOps·Argo CD Kubernetes 통합</title>
-<desc id="desc">2026-10-13 저장소의 로컬 Kubernetes·GitOps 전환 구성. React/Vite 웹과 React Native/Expo 모바일 앱은 같은 Core API와 shared 계약을 사용하며 관리자 Ops는 웹에서 접근한다. 모바일은 기기에서 접근 가능한 API origin과 Bearer 인증으로 연결한다. 같은 kind 클러스터 안에서 govbiz-msa는 Core·Catalog·AI·Django Ops와 업무 저장소를, govbiz-evaluation은 Prefect·평가 실행기·결과 서버와 PVC를, govbiz-observability는 Langfuse web/worker와 PostgreSQL·ClickHouse·Redis·MinIO 전용 PVC를 소유한다. GitOps 전환 시 argocd Namespace에 Argo CD Core의 Pod 4개를 설치하고 같은 단일 kind 노드에서 실행한다. 설치·인계·활성화 후 Git의 검증 태그를 읽어 로컬 Kubernetes API로 웹·업무·평가 앱을 동기화한다. 기본 개발 모드의 dev.py와 같은 Deployment를 동시에 관리하지 않는다. 서비스는 ClusterIP와 내부 DNS로 연결하고 도구 UI는 loopback port-forward로 접근한다. 전환 후 배치 구조이며 실시간 가동 상태나 유료 평가 완료를 뜻하지 않는다.</desc>
+<desc id="desc">2026-10-13 저장소의 로컬 Kubernetes·GitOps 전환 구성. React/Vite 웹과 React Native/Expo 모바일 앱은 같은 Core API와 shared 계약을 사용하며 관리자 Ops는 웹에서 접근한다. 모바일은 기기에서 접근 가능한 API origin과 Bearer 인증으로 연결한다. 같은 kind 클러스터 안에서 govbiz-msa는 Core·Catalog·AI·Django Ops와 업무 저장소를, govbiz-evaluation은 Prefect·평가 실행기와 PVC를, govbiz-observability는 Langfuse web/worker와 PostgreSQL·ClickHouse·Redis·MinIO 전용 PVC를 소유한다. GitOps 전환 시 argocd Namespace에 Argo CD Core의 Pod 4개를 설치하고 같은 단일 kind 노드에서 실행한다. 설치·인계·활성화 후 Git의 검증 태그를 읽어 로컬 Kubernetes API로 웹·업무·평가 앱을 동기화한다. 기본 개발 모드의 dev.py와 같은 Deployment를 동시에 관리하지 않는다. 서비스는 ClusterIP와 내부 DNS로 연결하고 도구 UI는 loopback port-forward로 접근한다. 전환 후 배치 구조이며 실시간 가동 상태나 유료 평가 완료를 뜻하지 않는다.</desc>
 <defs>${Object.entries(colors).map(([name,color])=>`<marker id="${name}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1L9 5L1 9Z" fill="${color}"/></marker>`).join('')}</defs>
 <style>text{font-family:Arial,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif}</style>
 <rect width="${W}" height="${H}" rx="36" fill="#FFFFFF"/>`);
@@ -228,9 +228,9 @@ edge('M2010 1380H1845V1545H1220V1580','config');
 label(1710,1527,'승인·결과 저장 → Ops',360);
 edge('M2343 1425V1490'); label(2470,1463,'실행 파일',195);
 card(2010,1490,665,155,'#FFFFFF','#D6CBE4');
-text(2035,1532,'ops-artifacts · :8010 / 결과 PVC',{size:28,weight:700,max:615});
-text(2035,1575,'전용 토큰 인증 · 기존 평가 자료 읽기',{size:24,max:615});
-text(2035,1616,'결과 PVC: 실행기 쓰기 · 결과 서버 읽기 전용',{size:22,fill:muted,max:615});
+text(2035,1532,'평가 실행기 전용 PVC',{size:28,weight:700,max:615});
+text(2035,1575,'실행 파일과 중간 작업 내역 보관',{size:24,max:615});
+text(2035,1616,'최종 결과는 Ops Service가 MySQL에 저장',{size:22,fill:muted,max:615});
 
 card(1980,1720,730,390,'#F2F8F6','#BDD7CE',24);
 text(2007,1765,'govbiz-observability · 관측',{size:28,weight:700,max:678});
@@ -248,7 +248,7 @@ text(2035,2069,'업무용 MySQL · Redis 및 Prefect SQLite와 분리',{size:20,
 // Draw cross-namespace calls above the namespace backgrounds so arrowheads stay visible.
 edge('M1925 1635H1950V1100H2010');
 edge('M1925 1730H1965V1565H2010');
-text(100,2146,'평가 PVC: Prefect / 결과 분리 · 실행기와 결과 서버는 같은 노드에서 RWO PVC 공유 · 외부 도구 UI는 loopback 포워딩',{size:23,fill:muted,max:2600});
+text(100,2146,'평가 PVC: Prefect DB와 실행기 작업 파일 분리 · 외부 도구 UI는 loopback 포워딩',{size:23,fill:muted,max:2600});
 
 // GitOps bootstrap is optional; Argo shares the local kind node, not an EKS node pool.
 card(85,2190,1570,420,'#FDF8F0','#E1CBA9',24);
@@ -274,8 +274,8 @@ text(1805,2372,'같은 kind 노드의 API server에 배포 요청',{size:24,max:
 text(1805,2404,'로컬 Node에서 실행 · 사용자 API 경로와 분리',{size:22,fill:muted,max:875});
 edge('M2242 2425V2470','deploy');
 card(1780,2470,925,115,'#FFFFFF','#D3DEE5',20);
-text(1805,2510,'govbiz-local Application → 앱 7개',{size:27,weight:700,max:875});
-text(1805,2548,'web · Core · Catalog · AI · Ops · 실행기 · 결과 서버',{size:23,max:875});
+text(1805,2510,'govbiz-local Application → 앱 6개',{size:27,weight:700,max:875});
+text(1805,2548,'web · Core · Catalog · AI · Ops · 실행기',{size:23,max:875});
 text(1780,2620,'최초 설치·인계·자동 동기화 활성화 후 사용',{size:23,fill:muted,max:925});
 
 parts.push('<g transform="translate(0 480)">');

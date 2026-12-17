@@ -140,7 +140,7 @@ def service_status(service, deployment, pods, expected_image):
 
 
 def evaluation_applications(applications, repository):
-    """Observe the three evaluation declarations; never certify a running workload."""
+    """Observe the two evaluation declarations; never certify a running workload."""
     observations = []
     for component in COMPONENTS:
         name = "govbiz-evaluation-" + component

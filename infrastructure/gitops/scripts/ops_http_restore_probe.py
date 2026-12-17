@@ -432,10 +432,7 @@ def check_http(expected, progress=lambda _: None):
     evidence_before = tree(Path("/evidence"))
     password, path = os.environ["DB_PASSWORD"], os.environ["PATH"]
     core_password = os.environ["CORE_LOGIN_PASSWORD"]
-    artifact_token = secrets.token_hex(32)
     with tempfile.TemporaryDirectory(prefix="ops-http-restore-") as home:
-        empty = Path(home) / "empty"
-        empty.mkdir()
         env = {
             "PATH": path,
             "HOME": home,
@@ -449,11 +446,8 @@ def check_http(expected, progress=lambda _: None):
             "DB_USER": "ops_restore_reader",
             "DB_PASSWORD": password,
             "LLMOPS_LIVE_ENABLED": "false",
-            "LLMOPS_ARTIFACT_URL": "http://127.0.0.1:8010",
-            "LLMOPS_ARTIFACT_TOKEN": artifact_token,
-            "LLMOPS_RESULTS_DIR": str(empty),
-            "LLMOPS_EVIDENCE_DIR": str(empty),
-            "LLMOPS_LOCAL_EVIDENCE": "false",
+            "LLMOPS_RESULTS_DIR": "/restore",
+            "LLMOPS_EVIDENCE_DIR": "/evidence",
             "CORE_API_URL": "http://127.0.0.1:8080",
         }
         os.environ.clear()
@@ -481,52 +475,34 @@ def check_http(expected, progress=lambda _: None):
         connection.close()
         progress("CORE_LOGIN")
         token, member_token = core_login(principal, core_password)
-        servers = []
+        progress("SERVERS")
+        server = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                "-m",
+                "gunicorn",
+                "config.wsgi:application",
+                "--bind",
+                "127.0.0.1:8000",
+                "--workers",
+                "1",
+                "--timeout",
+                "15",
+                "--graceful-timeout",
+                "5",
+                "--worker-tmp-dir",
+                home,
+            ],
+            env=env,
+            cwd="/app",
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         try:
-            progress("SERVERS")
-            for app, port, server_env in (
-                (
-                    "apps.evaluations.artifact_server:create_app()",
-                    "8010",
-                    {
-                        "PATH": path,
-                        "HOME": home,
-                        "PYTHONDONTWRITEBYTECODE": "1",
-                        "LLMOPS_RESULTS_DIR": "/restore",
-                        "LLMOPS_EVIDENCE_DIR": "/evidence",
-                        "LLMOPS_ARTIFACT_TOKEN": artifact_token,
-                    },
-                ),
-                ("config.wsgi:application", "8000", env),
-            ):
-                servers.append(
-                    subprocess.Popen(
-                        [
-                            sys.executable,
-                            "-B",
-                            "-m",
-                            "gunicorn",
-                            app,
-                            "--bind",
-                            "127.0.0.1:" + port,
-                            "--workers",
-                            "1",
-                            "--timeout",
-                            "15",
-                            "--graceful-timeout",
-                            "5",
-                            "--worker-tmp-dir",
-                            home,
-                        ],
-                        env=server_env,
-                        cwd="/app",
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
-                )
             deadline = time.monotonic() + 30
             while True:
-                if any(server.poll() is not None for server in servers):
+                if server.poll() is not None:
                     raise ValueError("Restored HTTP server exited before verification")
                 try:
                     status, _, raw = response("/api/v1/health/ready")
@@ -535,20 +511,6 @@ def check_http(expected, progress=lambda _: None):
                         "checks": {"database": "UP", "schema": "UP"},
                     }:
                         raise ValueError("Restored Ops HTTP is not ready")
-                    # Artifact startup can lag Ops startup; wait for its own TCP readiness.
-                    client = build_opener(ProxyHandler({}))
-                    with client.open(
-                        Request(
-                            "http://127.0.0.1:8010/v1/status",
-                            headers={"Authorization": "Bearer " + artifact_token},
-                        ),
-                        timeout=3,
-                    ) as reply:
-                        if json.load(reply) != {
-                            "schema_version": 1,
-                            "results_readable": True,
-                        }:
-                            raise ValueError("Restored artifact HTTP is not ready")
                     break
                 except (URLError, TimeoutError):
                     if time.monotonic() >= deadline:
@@ -612,28 +574,8 @@ def check_http(expected, progress=lambda _: None):
                 raise ValueError("Restored Core logout failed")
             if response(route, token)[0] != 401:
                 raise ValueError("Restored Ops accepted a revoked Core session")
-            progress("ARTIFACT_OUTAGE")
-            token, _ = core_login(principal, core_password)
-            stop(servers.pop(0))
-            if not reports:
-                status, _, raw = response("/api/v1/ops/runtime?run_id=" + request, token)
-                checks = json.loads(raw)["checks"]
-                if (
-                    status != 503 or checks["evidence"] != "FAIL"
-                    or checks["results_directory"] != "PASS" or checks["result_artifact"] != "PASS"
-                ):
-                    raise ValueError("Storage diagnostics failed to distinguish database results from files")
-            elif response(next(iter(reports)), token)[0] != 404:
-                raise ValueError("Restored Ops concealed the artifact server outage")
         finally:
-            errors = []
-            for server in reversed(servers):
-                try:
-                    stop(server)
-                except (ValueError, OSError, subprocess.SubprocessError) as error:
-                    errors.append(error)
-            if errors:
-                raise errors[0]
+            stop(server)
     progress("FILES")
     if tree(Path("/restore")) != before or tree(Path("/evidence")) != evidence_before:
         raise ValueError("Restored Ops HTTP changed result files")
@@ -644,7 +586,6 @@ def check_http(expected, progress=lambda _: None):
         "auth_contract": "restored_core_password_login",
         "core_admin_auth_verified": True,
         "unauthorized_rejected": True,
-        "artifact_outage_rejected": True,
         "revoked_session_rejected": True,
         "files_unchanged": True,
         "servers_stopped": True,
@@ -750,7 +691,6 @@ def verify(image, volume, expected, database):
             "auth_contract": "restored_core_password_login",
             "core_admin_auth_verified": True,
             "unauthorized_rejected": True,
-            "artifact_outage_rejected": True,
             "revoked_session_rejected": True,
             "files_unchanged": True,
             "servers_stopped": True,

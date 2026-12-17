@@ -10,7 +10,6 @@ env:
   PREFECT_API_URL: http://prefect.govbiz-evaluation.svc.cluster.local:4200/api
   LLMOPS_EXECUTION_WEBHOOK_ENABLED: "true"
   PREFECT_UI_URL: http://localhost:14200
-  LLMOPS_ARTIFACT_URL: http://ops-artifacts.govbiz-evaluation.svc.cluster.local:8010
   LANGFUSE_ENVIRONMENT: development
   LLMOPS_PROMPT_RELEASES_ENABLED: "true"
   LANGFUSE_BASE_URL: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
@@ -18,5 +17,5 @@ env:
   LLMOPS_LIVE_FORCE_DISABLED: "false"
   LLMOPS_SCHEDULES_ENABLED: "true"
 secretName: ops-runtime
-# Helm replaces arrays: retain DB/auth keys as well as both internal tokens.
-secretKeys: [DJANGO_SECRET_KEY, DB_PASSWORD, LLMOPS_ARTIFACT_TOKEN, LLMOPS_BUDGET_TOKEN]
+# Helm replaces arrays: retain DB/auth keys as well as the evaluation budget token.
+secretKeys: [DJANGO_SECRET_KEY, DB_PASSWORD, LLMOPS_BUDGET_TOKEN]

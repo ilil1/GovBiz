@@ -18,7 +18,7 @@ from urllib.request import ProxyHandler, build_opener
 import fork_cluster
 import fork_web
 import ops_runtime
-import smoke_ops_artifacts
+import smoke_ops_results
 import smoke_ops_backup
 import smoke_ops_replacement
 import smoke_ops_sync_recovery
@@ -34,7 +34,7 @@ BASE = "http://localhost:5173"
 
 def connect_result_writer(nk, compose, env, project):
     """Route the disposable Compose runner to the real Ops writer in kind."""
-    smoke_ops_artifacts.require_disposable(nk, compose, env, project)
+    smoke_ops_results.require_disposable(nk, compose, env, project)
     # The kind node publishes no host port. Only the test project's Docker
     # network needs the ops-service DNS name used by the installed runner.
     execute(["docker", "network", "connect", "--alias", "ops-service",
@@ -85,7 +85,7 @@ def backup_evidence(original, recovered, fresh, original_hash, recovered_hash, f
     }
 
 
-def database_record(nk, run_id, *, artifact_url="http://ops-compose-artifacts:8010"):
+def database_record(nk, run_id):
     # UUID comes from a verified smoke result, never from shell interpolation.
     from uuid import UUID
 
@@ -105,7 +105,6 @@ def database_record(nk, run_id, *, artifact_url="http://ops-compose-artifacts:80
         "assert hashlib.sha256(manifest.content).hexdigest()==manifest.sha256; "
         "assert settings.DATABASES['default']['HOST']=='ops-mysql'; "
         "assert settings.DATABASES['default']['NAME']=='govbiz_ops'; "
-        f"assert settings.LLMOPS_ARTIFACT_URL=={artifact_url!r}; "
         "print(json.dumps({'run':rows[0],'db_host':'ops-mysql','db_name':'govbiz_ops',"
         "'manifest_sha256':manifest.sha256,'comparison_sha256':json.loads(manifest.content)['comparison_sha256'],"
         "'execution_release_sha256':hashlib.sha256(RELEASE_PATH.read_bytes()).hexdigest()},default=str))"
@@ -261,8 +260,6 @@ def free_evaluation(output, password, web_env, *, nk, seed=False):
             *(["--seed-dev-accounts"] if seed else []),
             "--base-url",
             BASE,
-            "--storage-transport",
-            "http",
             "--output",
             output,
         ],
@@ -364,7 +361,7 @@ def verify(
             execute(compose + ["config", "--format", "json"], env=compose_env)
         )
         runpy.run_path(
-            str(REPOSITORY_ROOT / "infrastructure/llmops/check_artifact_compose.py")
+            str(REPOSITORY_ROOT / "infrastructure/llmops/check_ops_compose.py")
         )["check"](config)
         # Only runner/observability services start here. Compose Ops and its DB remain absent.
         report["evaluation_phase"] = "compose_runner_start"
@@ -480,16 +477,16 @@ def verify(
         fork_cluster.write_json(
             state / "baseline.json", {"source": "local", "images": images}
         )
-        # Real production activation: checks ownership/routes, patches only token, migrates, applies and diagnoses.
+        # Real production activation: checks ownership/routes, migrates, applies and diagnoses.
         report["evaluation_phase"] = "ops_activation"
         secret_before = json.loads(
             ops_runtime.quiet(nk + ["get", "secret", "ops-runtime", "-o", "json"])
         )["data"]
-        ops_runtime.activate(state, settings, state / ".env", helm)
+        ops_runtime.activate(state, settings, helm)
         secret_after = json.loads(
             ops_runtime.quiet(nk + ["get", "secret", "ops-runtime", "-o", "json"])
         )["data"]
-        assert all(secret_after[key] == value for key, value in secret_before.items())
+        assert secret_after == secret_before
         report["upgrade_preflight_open_admission"] = ops_runtime.upgrade_preflight(
             state, settings
         )
@@ -501,7 +498,7 @@ def verify(
         assert open_preflight["admission_version"] == 0
         assert open_preflight["checks"]["open_admission"] == 1
         report["admission_pause"] = set_admission(nk, "pause", 0)
-        ops_runtime.activate(state, settings, state / ".env", helm)
+        ops_runtime.activate(state, settings, helm)
         assert (
             json.loads(
                 ops_runtime.quiet(nk + ["get", "secret", "ops-runtime", "-o", "json"])
@@ -585,7 +582,7 @@ def verify(
                     before["run"]["prefect_flow_run_id"]
                     == result["prefect_flow_run_id"]
                 )
-                original_report = smoke_ops_artifacts.read_completed_report(
+                original_report = smoke_ops_results.read_completed_report(
                     password, result["request_id"]
                 )
                 report["evaluation_phase"] = "kubernetes_browser_login"
@@ -667,7 +664,7 @@ def verify(
                         if web.poll() is not None:
                             raise ValueError("Restart verification Vite process exited")
                         try:
-                            restored_report = smoke_ops_artifacts.read_completed_report(
+                            restored_report = smoke_ops_results.read_completed_report(
                                 password, result["request_id"]
                             )
                             break
@@ -676,7 +673,7 @@ def verify(
                                 raise
                             time.sleep(1)
                     assert restored_report == original_report
-                smoke_ops_artifacts.verify_database(
+                smoke_ops_results.verify_database(
                     nk,
                     compose,
                     compose_env,
@@ -715,7 +712,7 @@ def verify(
                     fresh = free_evaluation(
                         state / "replacement-evaluation.json", password, web_env, nk=nk
                     )
-                    fresh_report = smoke_ops_artifacts.read_completed_report(
+                    fresh_report = smoke_ops_results.read_completed_report(
                         password, fresh["request_id"]
                     )
                 assert fresh["request_id"] not in {

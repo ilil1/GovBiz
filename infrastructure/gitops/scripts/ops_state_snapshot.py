@@ -102,7 +102,7 @@ def volume_sources(source):
                 or labels.get("com.docker.compose.project") != project
                 or str(labels.get("com.docker.compose.oneoff", "false")).lower() != "false"
                 or name
-                not in ({"prefect"} if kind == "prefect" else storage.WRITERS | {"ops-artifacts"})
+                not in ({"prefect"} if kind == "prefect" else storage.WRITERS)
             ):
                 raise ValueError("Unknown container uses the source volume")
             mounts = [mount for mount in item["Mounts"] if mount.get("Name") == volume]
@@ -110,11 +110,10 @@ def volume_sources(source):
                 len(mounts) != 1
                 or mounts[0].get("Type") != "volume"
                 or mounts[0].get("Destination") != destination
-                or (name == "ops-artifacts" and mounts[0].get("RW") is not False)
             ):
                 raise ValueError("Unexpected source mount")
             state = item["State"]
-            if name != "ops-artifacts" and (
+            if (
                 state.get("Running")
                 or state.get("Paused")
                 or state.get("Restarting")
@@ -321,7 +320,7 @@ def backup(state, db_archive, key_file, output, *, include_runtime_keys=False):
     if database.dump(command) != db["sql"]:
         raise ValueError("Source DB has changed since its archive")
     sources = volume_sources(before)
-    key_data = runtime_keys.capture(namespaced, before, sources) if include_runtime_keys else None
+    key_data = runtime_keys.capture(namespaced, before) if include_runtime_keys else None
     key_proof = runtime_keys.run_probe(key_data, "capture") if key_data is not None else None
     stores = {
         kind: {
@@ -352,7 +351,7 @@ def backup(state, db_archive, key_file, output, *, include_runtime_keys=False):
     ):
         raise ValueError("Source stores or writers changed during capture")
     if key_data is not None:
-        if runtime_keys.capture(namespaced, before, sources) != key_data:
+        if runtime_keys.capture(namespaced, before) != key_data:
             raise ValueError("Runtime keys changed during capture")
         if database.frozen_source(state, settings, **options)[1] != before:
             raise ValueError("Source writers changed after the final key read")
@@ -415,7 +414,7 @@ def verify_current_source(state, payload):
     def check_keys():
         if "runtime_keys" in payload:
             archived = {k: v for k, v in payload["runtime_keys"].items() if k != "proof"}
-            if runtime_keys.capture(namespaced, before, sources) != archived:
+            if runtime_keys.capture(namespaced, before) != archived:
                 raise ValueError("Archived runtime credentials changed")
 
     check_database()

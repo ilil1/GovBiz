@@ -939,29 +939,6 @@ def manifest_destination(config, image_map, vercel_origin=None):
                 "persistentVolumeClaim" in v for v in pod.get("volumes", [])
             ):
                 spec["strategy"] = {"type": "Recreate"}
-            if ns == "govbiz-evaluation" and name in {
-                "evaluation-runner",
-                "ops-artifacts",
-            }:
-                # Node-group replacement can briefly have two nodes. RWO sharing
-                # still needs the exact same host, not just the same pool label.
-                spec["template"].setdefault("metadata", {}).setdefault("labels", {})[
-                    "govbiz.io/evaluation-volume"
-                ] = "shared"
-                pod["affinity"] = {
-                    "podAffinity": {
-                        "requiredDuringSchedulingIgnoredDuringExecution": [
-                            {
-                                "labelSelector": {
-                                    "matchLabels": {
-                                        "govbiz.io/evaluation-volume": "shared"
-                                    }
-                                },
-                                "topologyKey": "kubernetes.io/hostname",
-                            }
-                        ]
-                    }
-                }
             for c in pod.get("containers", []) + pod.get("initContainers", []):
                 c["image"] = image_map[c["image"]]
                 c["imagePullPolicy"] = "IfNotPresent"

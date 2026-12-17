@@ -10,11 +10,11 @@ Service와 복원된 PVC에 연결하는 추가 values다. 실제 클러스터·
 | --- | --- |
 | 정적 웹 | `govbiz-msa`의 `web:8080` → 같은 namespace의 `core-service:8080`, `ops-service:8000` |
 | Core·Catalog·AI | 기존 서비스별 DB·Catalog·Qdrant·Elasticsearch·Redis Service 사용 |
-| Ops API·sync | `core-service.govbiz-msa`로 관리자 인증, `prefect.govbiz-evaluation`로 실행 관리, `ops-artifacts.govbiz-evaluation`로 결과 조회 |
-| 평가 실행기 | 같은 namespace의 Prefect·결과 PVC, `ops-service.govbiz-msa` 예산 API, `langfuse-web.govbiz-observability` 추적 |
+| Ops API·sync | `core-service.govbiz-msa`로 관리자 인증, `prefect.govbiz-evaluation`로 실행 관리, Ops MySQL에서 결과 조회 |
+| 평가 실행기 | 같은 namespace의 Prefect·결과 PVC, `ops-service.govbiz-msa` 예산·결과 저장 API, `langfuse-web.govbiz-observability` 추적 |
 | Core·AI 추적 | `langfuse-web.govbiz-observability.svc.cluster.local:3000` |
 | Ops 관리자 추적 조회 | 같은 내부 Langfuse 주소의 Observations v2 API. GovBiz 관리자 세션으로 조회하며 별도 Langfuse 로그인 불필요 |
-| 평가 결과·벡터 캐시 | 실행기와 결과 서버가 같은 결과 PVC를 사용. Ops는 인증된 HTTP로 조회 |
+| 평가 결과·벡터 캐시 | 평가 결과는 Ops MySQL에 저장하고 실행기 작업 파일은 별도 PVC에 보관 |
 | Langfuse | 기존 `govbiz-observability` Chart의 PostgreSQL·ClickHouse·Redis·MinIO Service/PVC 사용 |
 
 ## 수동 및 정기 AI 평가
@@ -33,11 +33,11 @@ AI는 상세 공고 답변 요청 시점에, Ops는 T6 회차 접수 시점에 �
 - Prefect는 T6 승인 일정에 따라 회차를 예약하고 웹훅으로 상태 변경을 알린다.
   Ops가 등록 직후 같은 기간의 예약을 요청해도 같은 일정과 시각에는 한 건만 생성된다.
 - 실행기는 회차마다 Ops의 승인과 예산을 확인한다. `llmops-openai` Secret은 실행기에만 연결한다.
-  Prefect·Ops·결과 서버에는 모델 키를 주입하지 않는다.
+  Prefect·Ops에는 모델 키를 주입하지 않는다.
 - `ops-sync`는 누락된 상태 갱신을 복구하고 운영 표본을 처리한다.
 
-저장소 루트에서 아래 명령으로 Prefect·실행기·결과 서버의 **배포용 values**를 준비한다.
-입력은 이미지 digest·복원 PVC·노드와 replica 수가 확정된 세 서비스의 values 디렉터리다.
+저장소 루트에서 아래 명령으로 Prefect·실행기의 **배포용 values**를 준비한다.
+입력은 이미지 digest·복원 PVC·노드와 replica 수가 확정된 두 서비스의 values 디렉터리다.
 출력에는 원본의 replica 수가 유지된다. 복원용 0개 상태에서는 실행되지 않으며 실제 서비스 시에는
 세 구성요소를 각각 1개로 설정한다. 이 명령은 클러스터를 변경하거나 모델을 호출하지 않는다.
 
@@ -80,9 +80,9 @@ helm template ops-service infrastructure/gitops/charts/govbiz-service \
 ```
 
 기존 Argo 환경에서는 같은 순서의 `valueFiles` 또는 검토한 `valuesObject`로 반영하며,
-같은 Deployment를 별도 Helm 명령으로 동시에 관리하지 않는다. Ops와 평가 실행기·결과 서버는
+같은 Deployment를 별도 Helm 명령으로 동시에 관리하지 않는다. Ops와 평가 실행기는
 동일 소스의 실행 release가 일치해야 한다. 실행기 overlay는 [평가 발행 계획](../../docs/evaluation-kubernetes.md)의
-검증된 values 위에 합치고 `check_evaluation.py`로 세 release를 함께 검증한다.
+검증된 values 위에 합치고 `check_evaluation.py`로 두 release를 함께 검증한다.
 Langfuse는 [관측 Chart](../../charts/govbiz-observability/README.md)를 사용한다.
 
 필수 Secret 참조는 다음과 같다. `secretKeys`는 Helm에서 배열 전체가 교체되므로 기존 환경의
@@ -90,8 +90,7 @@ Langfuse는 [관측 Chart](../../charts/govbiz-observability/README.md)를 사�
 
 | Secret | 기존 값에 추가·보존할 키 |
 | --- | --- |
-| `ops-runtime` (`govbiz-msa`) | Django·DB 키, `LLMOPS_ARTIFACT_TOKEN`, `LLMOPS_BUDGET_TOKEN` |
-| `llmops-artifacts` (`govbiz-evaluation`) | Ops와 같은 `LLMOPS_ARTIFACT_TOKEN` |
+| `ops-runtime` (`govbiz-msa`) | Django·DB 키, `LLMOPS_BUDGET_TOKEN` |
 | `llmops-runner` (`govbiz-evaluation`) | Ops와 같은 예산 토큰, Langfuse 프로젝트의 public/secret key |
 | `llmops-openai` (`govbiz-evaluation`) | 실행기 전용 `OPENAI_API_KEY`. 기존 복원용 Secret과 분리해 주입 |
 | `core-runtime`, `ai-runtime` (`govbiz-msa`) | 기존 서비스별 키를 보존하고 프로젝트의 `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` 추가 |
@@ -154,7 +153,7 @@ MySQL 초기화 환경변수는 기존 DB의 사용자·비밀번호를 바꾸�
 1. 같은 소스의 필수 CI·이미지·Ops 실행 release를 검증한다.
 2. `govbiz-msa`, `govbiz-evaluation`, `govbiz-observability`의 Secret과 복원 PVC를 준비한다.
 3. 데이터 서비스와 Langfuse 저장소·웹·worker를 기동해 읽기·인증·보존을 확인한다.
-4. Core·Catalog·AI와 Prefect·결과 서버를 연결한 뒤 Ops migration·API·sync를 반영한다.
+4. Core·Catalog·AI와 Prefect를 연결한 뒤 Ops migration·API·sync를 반영한다.
 5. 정적 웹의 로그인·Ops 조회를 검증하고, 실행기를 별도로 활성화해 무료 평가·보고서·추적을 확인한다.
 6. 기존 Compose가 멈춘 상태에서도 같은 결과가 유지되는 것을 확인한 뒤 실제 이전 완료로 기록한다.
 

@@ -96,7 +96,6 @@ def verify(proof, expected, root):
                     ):
                         raise ValueError("Completed report differs from restored Ops evidence")
         # Actually exercise the write path required by Prefect and the runner.
-        # The read-only artifact server is verified by its own chart/API tests.
         check = target / ".govbiz-pvc-write-probe"
         before = target.stat()
         with check.open("xb") as stream:

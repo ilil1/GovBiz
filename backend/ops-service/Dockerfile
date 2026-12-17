@@ -16,8 +16,7 @@ FROM python:3.12-slim-bookworm AS runtime
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    LLMOPS_EVIDENCE_DIR=/evaluation-data \
-    LLMOPS_LOCAL_EVIDENCE=true
+    LLMOPS_EVIDENCE_DIR=/evaluation-data
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends libmariadb3 \
     && rm -rf /var/lib/apt/lists/* \

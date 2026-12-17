@@ -29,7 +29,7 @@ class LegacyUsageReadPermissionsTests(SimpleTestCase):
             client.cookies.clear()
 
 
-@override_settings(LLMOPS_ARTIFACT_URL="", LLMOPS_BUDGET_TOKEN=TOKEN, LLMOPS_LIVE_ENABLED=True)
+@override_settings(LLMOPS_BUDGET_TOKEN=TOKEN, LLMOPS_LIVE_ENABLED=True)
 class LegacyUsageReadTests(LegacyFixture, TestCase):
     def setUp(self):
         super().setUp()

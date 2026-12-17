@@ -392,7 +392,7 @@ class EvaluationReleaseTests(SourceFixture):
                 {"group": "networking.k8s.io", "kind": "NetworkPolicy"},
             ],
         )
-        self.assertEqual(len(apps), 3)
+        self.assertEqual(len(apps), 2)
         for name, app in zip(release.COMPONENTS, apps, strict=True):
             spec = app["spec"]
             self.assertEqual(spec["destination"]["namespace"], "govbiz-evaluation")

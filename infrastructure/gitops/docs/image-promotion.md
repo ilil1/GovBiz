@@ -259,7 +259,7 @@ python3 -B infrastructure/gitops/scripts/deployment.py plan-gitops \
 
 `runtimePreflight.preservationReview.helmPreservation`은 네 서비스의 환경변수와 Ops API/sync의
 동일 환경을 재현한 뒤 실행·저장소·probe·자원·보안·노드 배치·Service 선언을 다시 비교한다. RabbitMQ 큐,
-개인 관리자 로그인, Compose Prefect·결과 서버 연결을 기본값으로 덮지 않고 표현할 수 있는지
+개인 관리자 로그인, Compose Prefect 연결을 기본값으로 덮지 않고 표현할 수 있는지
 검토하는 단계다. Secret의 실제 값은 조회하지 않는다. 추가·누락된 컨테이너, `envFrom`, 평문
 비밀번호·토큰, Chart가 표현할 수 없는 참조, API와 다른 sync 환경·이미지는 재현 대상으로 인정하지 않는다.
 sync의 명령·마운트·보안·자원 차이도 비교하므로 컨테이너 이름만 같다고 일치로 처리하지 않는다.
@@ -311,7 +311,7 @@ python3 -B infrastructure/gitops/scripts/deployment.py review-published-runtime 
 ### 기존 환경의 비공개 전환 파일 준비
 
 `review-published-runtime`은 값이 없는 비교 보고서만 출력한다. 기존 RabbitMQ·개인 로그인·
-Compose Prefect·결과 서버 연결을 보존한 실제 Argo 입력을 검토하려면 다음 명령을 사용한다.
+Compose Prefect 연결을 보존한 실제 Argo 입력을 검토하려면 다음 명령을 사용한다.
 Windows에서는 기존 state가 있는 WSL Linux 파일시스템에서 실행한다.
 
 ```bash

@@ -148,7 +148,7 @@ class EvaluationSyncTests(unittest.TestCase):
             if "patch" in a and "--dry-run=server" not in a
         ]
 
-    def test_three_requests_keep_exact_sources_zero_replicas_and_no_prune_or_force(
+    def test_two_requests_keep_exact_sources_zero_replicas_and_no_prune_or_force(
         self,
     ):
         before = copy.deepcopy(self.objects)
@@ -160,8 +160,8 @@ class EvaluationSyncTests(unittest.TestCase):
         self.assertFalse(result["activationRequested"])
         self.assertFalse(result["deploymentAuthorized"])
         self.assertTrue(result["retainedStorageIdentityVerified"])
-        self.assertEqual(len(self.writes()), 3)
-        self.assertEqual(len(self.progress["acknowledged"]), 3)
+        self.assertEqual(len(self.writes()), 2)
+        self.assertEqual(len(self.progress["acknowledged"]), 2)
         self.assertEqual(self.planner.call_count, 2)
         self.publication.assert_called_once()
         for args, payload in self.writes():
@@ -293,8 +293,8 @@ class EvaluationSyncTests(unittest.TestCase):
         self.publication.side_effect = ValueError("Source advanced")
         with self.assertRaises(ValueError):
             self.request()
-        self.assertEqual(len(self.writes()), 3)
-        self.assertEqual(len(self.progress["acknowledged"]), 3)
+        self.assertEqual(len(self.writes()), 2)
+        self.assertEqual(len(self.progress["acknowledged"]), 2)
         self.assertFalse(any("delete" in a for a, _ in self.commands))
 
     def test_publication_only_recheck_still_rejects_changed_source(self):
@@ -305,7 +305,7 @@ class EvaluationSyncTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "plan changed after request"):
             self.request()
-        self.assertEqual(len(self.progress["acknowledged"]), 3)
+        self.assertEqual(len(self.progress["acknowledged"]), 2)
 
     @unittest.skipUnless(os.name == "posix", "Sync CLI uses WSL/Linux stdin")
     def test_cli_requires_explicit_action_and_reports_uncertain_sync_without_private_error(

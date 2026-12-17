@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2384" height="926" viewBox="0 0 960 373" role="img">
+<title>GovBiz Kubernetes 적용 아키텍처</title>
+<desc>두 EC2의 Pod와 ClusterIP Service, Ops의 Prefect 요청, 평가 실행기의 결과 전송 경로.</desc>
+<defs>
+<marker id="green" markerWidth="6" markerHeight="6" refX="5.8" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#048950"/></marker>
+<marker id="violet" markerWidth="6" markerHeight="6" refX="5.8" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#8b42be"/></marker>
+<marker id="amber" markerWidth="6" markerHeight="6" refX="5.8" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#c86d0d"/></marker>
+<marker id="blue" markerWidth="6" markerHeight="6" refX="5.8" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#316bff"/></marker>
+</defs>
+<rect width="960" height="373" fill="#ffffff"/>
+<g font-family="Apple SD Gothic Neo, Noto Sans CJK KR, Malgun Gothic, sans-serif">
+<rect x="116" y="3.5" width="841" height="366.4" rx="12" stroke="#316bff" stroke-width=".85" fill="#fff"/>
+<text x="132.5" y="27.4" font-size="15" text-anchor="start" font-weight="700" fill="#316bff">EKS · Pod는 EC2에서 실행 / Service는 논리 주소이며, 표시 위치는 실행 위치를 뜻하지 않음</text>
+<rect x="3.5" y="14" width="100" height="29.2" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="53.5" y="34.002" font-size="14.8" text-anchor="middle" font-weight="700" fill="#242927">CloudFront</text>
+<rect x="3.5" y="63" width="100" height="31.5" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="53.5" y="84.298" font-size="15.2" text-anchor="middle" font-weight="700" fill="#242927">내부 ALB</text>
+<path d="M53.5 43.2V57.5" fill="none" stroke="#048950" stroke-width="1.35" marker-end="url(#green)"/>
+<text x="3.5" y="150" font-size="14.5" text-anchor="start" font-weight="700" fill="#048950">외부 연결</text>
+<text x="3.5" y="174" font-size="11.7" text-anchor="start" font-weight="450" fill="#242927">Catalog → 공고 API</text>
+<text x="3.5" y="187.7" font-size="11.7" text-anchor="start" font-weight="450" fill="#242927">AI → OpenAI</text>
+<text x="3.5" y="201.4" font-size="11.7" text-anchor="start" font-weight="450" fill="#242927">NAT를 거쳐 접속</text>
+<text x="3.5" y="261.5" font-size="14.6" text-anchor="start" font-weight="700" fill="#316bff">표시 의미</text>
+<text x="3.5" y="286.2" font-size="11.2" text-anchor="start" font-weight="450" fill="#465651">Service: 접속 주소</text>
+<text x="3.5" y="299.59999999999997" font-size="11.2" text-anchor="start" font-weight="450" fill="#465651">Pod: 실행 단위</text>
+<text x="3.5" y="313" font-size="11.2" text-anchor="start" font-weight="450" fill="#465651">PVC: 저장 공간 요청</text>
+<rect x="132.4" y="40.7" width="330" height="323" rx="12" stroke="#316bff" stroke-width=".85" fill="#eef3ff"/>
+<text x="145.3" y="66.1" font-size="18" text-anchor="start" font-weight="700" fill="#316bff">application EC2</text>
+<rect x="630" y="40.7" width="312" height="323" rx="12" stroke="#316bff" stroke-width=".85" fill="#eef3ff"/>
+<text x="643" y="66.1" font-size="18" text-anchor="start" font-weight="700" fill="#316bff">observability EC2</text>
+<text x="643" y="92" font-size="12.5" text-anchor="start" font-weight="450" fill="#465651">Core·AI는 두 노드에 각각 1개씩 실행</text>
+<text x="547.8" y="66" font-size="14.6" text-anchor="middle" font-weight="700" fill="#048950">ClusterIP Service</text>
+<text x="547.8" y="82.3" font-size="11.2" text-anchor="middle" font-weight="500" fill="#465651">공통 주소 · 별도 서버 아님</text>
+<rect x="145.2" y="75.9" width="145.2" height="30" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="217.79999999999998" y="95.718" font-size="13.2" text-anchor="middle" font-weight="700" fill="#242927">Nginx Gateway Pod</text>
+<path d="M103.5 78.4H127.5V90.6H140" fill="none" stroke="#048950" stroke-width="1.35" marker-end="url(#green)"/>
+<path d="M290.4 90.6H547.8V103.3" fill="none" stroke="#048950" stroke-width="1.35" marker-end="url(#green)"/>
+<path d="M290.4 90.6H455V171.8H547.8V180.8" fill="none" stroke="#048950" stroke-width="1.35" marker-end="url(#green)"/>
+<text x="145.2" y="122" font-size="11.65" text-anchor="start" font-weight="450" fill="#048950">업무 → Core·Ops Service</text>
+<text x="145.2" y="139" font-size="11.65" text-anchor="start" font-weight="700" fill="#c86d0d">주황: 관리 화면 접속</text>
+<text x="145.2" y="164" font-size="11.65" text-anchor="start" font-weight="700" fill="#316bff">파랑: Core의 내부 호출</text>
+<text x="145.2" y="185" font-size="11.65" text-anchor="start" font-weight="450" fill="#316bff">Core ①의 호출 경로 표시</text>
+<text x="145.2" y="199" font-size="11.65" text-anchor="start" font-weight="450" fill="#316bff">Core ②도 같은 Service 사용</text>
+<text x="145.2" y="221" font-size="11.65" text-anchor="start" font-weight="700" fill="#8b42be">보라: 평가 요청·결과 저장</text>
+<text x="145.2" y="240" font-size="10.1" text-anchor="start" font-weight="450" fill="#242927">Ops → Core (인증)</text>
+<text x="145.2" y="251" font-size="10.1" text-anchor="start" font-weight="450" fill="#242927">Catalog → 검색 색인</text>
+<rect x="308" y="103.5" width="141.5" height="24.3" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="378.75" y="120.76" font-size="14" text-anchor="middle" font-weight="700" fill="#242927">Core Pod ①</text>
+<rect x="480.1" y="103.5" width="135.2" height="24.3" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="547.7" y="120.76" font-size="14" text-anchor="middle" font-weight="700" fill="#242927">Core Service</text>
+<path d="M475.6 115.7H455" fill="none" stroke="#048950" stroke-width="1.35" marker-end="url(#green)"/>
+<rect x="643" y="103.5" width="286.5" height="24.3" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="786.25" y="120.79650000000001" font-size="14.1" text-anchor="middle" font-weight="700" fill="#242927">Core Pod ②</text>
+<path d="M615.3 115.7H637.8" fill="none" stroke="#048950" stroke-width="1.35" marker-end="url(#green)"/>
+<rect x="308" y="142" width="141.5" height="24.3" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="378.75" y="159.26" font-size="14" text-anchor="middle" font-weight="700" fill="#242927">AI Pod ①</text>
+<rect x="480.1" y="142" width="135.2" height="24.3" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="547.7" y="159.26" font-size="14" text-anchor="middle" font-weight="700" fill="#242927">AI Service</text>
+<path d="M475.6 154.2H455" fill="none" stroke="#048950" stroke-width="1.35" marker-end="url(#green)"/>
+<rect x="643" y="142" width="286.5" height="24.3" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="786.25" y="159.2965" font-size="14.1" text-anchor="middle" font-weight="700" fill="#242927">AI Pod ②</text>
+<path d="M615.3 154.2H637.8" fill="none" stroke="#048950" stroke-width="1.35" marker-end="url(#green)"/>
+<rect x="308" y="180.6" width="141.5" height="24.3" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="378.75" y="197.349" font-size="12.6" text-anchor="middle" font-weight="700" fill="#242927">Ops Pod (API·sync)</text>
+<rect x="480.1" y="180.6" width="135.2" height="24.3" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="547.7" y="197.86" font-size="14" text-anchor="middle" font-weight="700" fill="#242927">Ops Service</text>
+<path d="M475.6 192.79999999999998H455" fill="none" stroke="#048950" stroke-width="1.35" marker-end="url(#green)"/>
+<rect x="308" y="219.4" width="141.5" height="24.3" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="378.75" y="236.66000000000003" font-size="14" text-anchor="middle" font-weight="700" fill="#242927">Catalog Pod</text>
+<rect x="480.1" y="219.4" width="135.2" height="24.3" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="547.7" y="236.66000000000003" font-size="14" text-anchor="middle" font-weight="700" fill="#242927">Catalog Service</text>
+<path d="M475.6 231.6H455" fill="none" stroke="#048950" stroke-width="1.35" marker-end="url(#green)"/>
+<path d="M407.9 127.8V134.2H585V142" fill="none" stroke="#316bff" stroke-width="1.35" marker-end="url(#blue)"/>
+<path d="M468.8 134.2V211.4H585V219.4" fill="none" stroke="#316bff" stroke-width="1.35" marker-end="url(#blue)"/>
+<rect x="145.4" y="253.8" width="304" height="73.5" rx="12" stroke="#c86d0d" stroke-width=".85" fill="#fffbf3"/>
+<text x="153.5" y="273.4" font-size="14.6" text-anchor="start" font-weight="700" fill="#c86d0d">업무 저장소 · 각각 별도 Pod</text>
+<text x="153.5" y="294.1" font-size="11.6" text-anchor="start" font-weight="450" fill="#242927">Core·Catalog·Ops MySQL / Redis·Qdrant</text>
+<text x="153.5" y="307.1" font-size="11.6" text-anchor="start" font-weight="450" fill="#242927">Elasticsearch·RabbitMQ</text>
+<text x="153.5" y="320.1" font-size="11.6" text-anchor="start" font-weight="450" fill="#242927">저장소 Pod → PVC → EBS 볼륨</text>
+<rect x="643" y="171.1" width="286.5" height="90" rx="12" stroke="#316bff" stroke-width=".85" fill="#fff"/>
+<text x="651" y="188.2" font-size="13" text-anchor="start" font-weight="700" fill="#316bff">govbiz-evaluation · 평가</text>
+<rect x="652.6" y="192.7" width="123.5" height="19.4" rx="12" stroke="#8b42be" stroke-width=".85" fill="#f4edfa"/>
+<text x="714.35" y="206.634" font-size="11.6" text-anchor="middle" font-weight="700" fill="#242927">Prefect Service</text>
+<rect x="799.1" y="192.7" width="121.8" height="19.4" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="860" y="206.67049999999998" font-size="11.7" text-anchor="middle" font-weight="700" fill="#242927">Prefect Pod</text>
+<path d="M776.1 202.3H796" fill="none" stroke="#8b42be" stroke-width="1.35" marker-end="url(#violet)"/>
+<path d="M449.5 198H464V250H625V202.3H649" fill="none" stroke="#8b42be" stroke-width="1.35" marker-end="url(#violet)"/>
+<rect x="799.1" y="219.2" width="121.8" height="19.4" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="860" y="233.09749999999997" font-size="11.5" text-anchor="middle" font-weight="700" fill="#242927">평가 실행기 Pod</text>
+<path d="M799.1 224H755V212.1" fill="none" stroke="#8b42be" stroke-width="1.35" marker-end="url(#violet)"/>
+<text x="659" y="226" font-size="9.55" text-anchor="start" font-weight="600" fill="#8b42be">실행 요청 조회</text>
+<path d="M799.1 233.3H619V197.4H615.3" fill="none" stroke="#8b42be" stroke-width="1.35" marker-end="url(#violet)"/>
+<text x="651.5" y="248.8" font-size="10.2" text-anchor="start" font-weight="550" fill="#242927">실행기 → Ops Service → Ops MySQL</text>
+<text x="651.5" y="258.5" font-size="9.6" text-anchor="start" font-weight="450" fill="#465651">Prefect DB와 실행기 작업 파일은 별도 PVC 사용</text>
+<rect x="643" y="266.7" width="286.5" height="52.4" rx="12" stroke="#316bff" stroke-width=".85" fill="#fff"/>
+<text x="651" y="281.9" font-size="12.4" text-anchor="start" font-weight="700" fill="#316bff">govbiz-observability · 관측</text>
+<rect x="652.4" y="286.3" width="123.6" height="17.5" rx="12" stroke="#c86d0d" stroke-width=".85" fill="#fffbf3"/>
+<text x="714.1999999999999" y="298.919" font-size="10.6" text-anchor="middle" font-weight="700" fill="#242927">langfuse-web Service</text>
+<rect x="799.1" y="286.3" width="121.9" height="17.5" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="860.0500000000001" y="299.1745" font-size="11.3" text-anchor="middle" font-weight="700" fill="#242927">web Pod</text>
+<path d="M776 295.09999999999997H796" fill="none" stroke="#c86d0d" stroke-width="1.35" marker-end="url(#amber)"/>
+<rect x="643" y="323.2" width="286.5" height="40.3" rx="12" stroke="#316bff" stroke-width=".85" fill="#fff"/>
+<text x="651" y="338.4" font-size="12.4" text-anchor="start" font-weight="700" fill="#316bff">argocd · Argo CD 대시보드</text>
+<rect x="652.4" y="342.8" width="123.6" height="17.5" rx="12" stroke="#c86d0d" stroke-width=".85" fill="#fffbf3"/>
+<text x="714.1999999999999" y="355.419" font-size="10.6" text-anchor="middle" font-weight="700" fill="#242927">argocd-server Service</text>
+<rect x="799.1" y="342.8" width="121.9" height="17.5" rx="12" stroke="#048950" stroke-width=".85" fill="#e9f5ee"/>
+<text x="860.0500000000001" y="355.6745" font-size="11.3" text-anchor="middle" font-weight="700" fill="#242927">server Pod</text>
+<path d="M776 351.59999999999997H796" fill="none" stroke="#c86d0d" stroke-width="1.35" marker-end="url(#amber)"/>
+<text x="651" y="315.8" font-size="9.1" text-anchor="start" font-weight="450" fill="#242927">worker 별도 / PostgreSQL·ClickHouse·Redis·MinIO 각 Pod·PVC</text>
+<path d="M145.2 99H139V351.6H649" fill="none" stroke="#c86d0d" stroke-width="1.35" marker-end="url(#amber)"/>
+<path d="M622.3 351.6V295H649" fill="none" stroke="#c86d0d" stroke-width="1.35" marker-end="url(#amber)"/>
+<text x="153.5" y="343" font-size="11.4" text-anchor="start" font-weight="450" fill="#c86d0d">관리 화면: 접근 제한 및 로그인 적용</text>
+<text x="547" y="266.8" font-size="12.4" text-anchor="middle" font-weight="700" fill="#048950">Core·AI 요청은</text>
+<text x="547" y="279.8" font-size="12.4" text-anchor="middle" font-weight="700" fill="#048950">준비된 Pod 한 곳으로</text>
+<text x="547" y="309.9" font-size="11.45" text-anchor="middle" font-weight="500" fill="#316bff">별도 제어 Pod 4개</text>
+<text x="547" y="323.4" font-size="11.45" text-anchor="middle" font-weight="500" fill="#316bff">Kubernetes API로</text>
+<text x="547" y="336.9" font-size="11.45" text-anchor="middle" font-weight="500" fill="#316bff">배포 상태 제어</text>
+</g>
+</svg>

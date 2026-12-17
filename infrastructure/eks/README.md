@@ -230,7 +230,7 @@ kubectl --kubeconfig $targetKube apply -f "$rendered/50-applications.json"
 다음 순서로 하나씩 sync하고 각 Application이 Synced/Healthy인지 확인한다.
 
 1. `govbiz-observability`: DB·큐·객체 저장소와 웹/worker. 기존 복원 init 검사·probe를 유지한다.
-2. `govbiz-evaluation-prefect`, `govbiz-evaluation-ops-artifacts`.
+2. `govbiz-evaluation-prefect`.
 3. `govbiz-fork-ai-service`, `govbiz-fork-catalog-service`, `govbiz-fork-core-service`, `govbiz-fork-ops-service`.
    Ops PreSync migration은 동일 기존 이미지·복원 DB에 적용하며 버전 업그레이드를 함께 하지 않는다.
 4. `govbiz-evaluation-evaluation-runner`, `govbiz-fork-web`.

@@ -18,7 +18,7 @@
 | EKS 반영·웹 전환 | [PNG](govbiz-deployment-release.png) · [SVG](govbiz-deployment-release.svg) | Argo CD → PreSync Job → EKS → PostSync·상태 확인 → Vercel |
 
 - Helm 렌더링은 CodeBuild에서 수행하며, Argo CD는 발행된 Git 배포 태그의 YAML을 적용합니다.
-- 이미지는 5종이고, Ops 이미지를 쓰는 결과 서버를 포함해 앱 Deployment 6개를 갱신합니다.
+- Core·Catalog·AI·Ops와 평가 실행기에 각각 이미지를 지정해 EKS Deployment 5개를 갱신합니다.
 - 아이콘은 [AWS 공식 세트](https://aws.amazon.com/architecture/icons/),
   [GitHub Brand Toolkit](https://brand.github.com/foundations/logo),
   [CNCF Artwork](https://github.com/cncf/artwork), [Vercel Geist](https://vercel.com/geist/brands),
@@ -63,9 +63,9 @@ PNG는 2,384×926px이며, 메인 README의 `?v=`에는 파일 SHA-256 앞 12자
 
 | 그림 | 파일 | 읽는 순서 |
 |---|---|---|
-| Namespace별 전체 배치 | [PNG](govbiz-kubernetes-resources-overview.png?v=7d1c9d8f8c22) · [SVG](govbiz-kubernetes-resources-overview.svg?v=17ca7f7f13b2) | 업무 → 평가 → 관측 → Argo CD. EKS의 실행 개수와 물리 노드 배치를 함께 표시하며 Namespace와 Node를 구분합니다. |
+| Namespace별 전체 배치 | [PNG](govbiz-kubernetes-resources-overview.png?v=4309a2a47752) · [SVG](govbiz-kubernetes-resources-overview.svg?v=eb91ab17ea08) | 업무 → 평가 → 관측 → Argo CD. EKS의 실행 개수와 물리 노드 배치를 함께 표시하며 Namespace와 Node를 구분합니다. |
 | Ops의 리소스 관계 | [PNG](govbiz-kubernetes-resources-flow.png) · [SVG](govbiz-kubernetes-resources-flow.svg) | 생성·관리 → 실제 요청 → 데이터 보존. 행마다 반복한 Ops·MySQL Pod는 같은 예시입니다. |
-| 플랫폼 기반 구성 | [PNG](govbiz-kubernetes-resources-platform.png?v=bd6814f7aa99) · [SVG](govbiz-kubernetes-resources-platform.svg?v=19382a66453b) | Argo·Control Plane·Node → EKS 진입과 업무 API·Argo 웹 분기 → Metrics Server·HPA → 대기 Pod·Cluster Autoscaler·EC2 → 기반 기능 → 설정·접근 제어. |
+| 플랫폼 기반 구성 | [PNG](govbiz-kubernetes-resources-platform.png?v=ea4c7501bc8a) · [SVG](govbiz-kubernetes-resources-platform.svg?v=435ef92ebbdb) | Argo·Control Plane·Node → EKS 진입과 업무 API·Argo 웹 분기 → Metrics Server·HPA → 대기 Pod·Cluster Autoscaler·EC2 → 기반 기능 → 설정·접근 제어. |
 
 - **파란 실선**: 생성·배포·실행 관리와 자동확장 제어. **초록 실선**: 실제 요청. **황색 점선**: 마운트·바인딩.
 - EKS Core·AI는 HPA 각각 최소 2개·최대 3개, Gateway는 최소 1개·최대 3개이며 CPU requests 대비 평균 사용률 목표는 60%입니다.
@@ -77,7 +77,7 @@ PNG는 2,384×926px이며, 메인 README의 `?v=`에는 파일 SHA-256 앞 12자
   대시보드 `argocd-server`도 Deployment이며 CloudFront `/argocd/` → 기존 내부 ALB·Gateway → ClusterIP `8080` → 서버 Pod로 접속합니다.
   GovBiz 업무 웹은 Vercel에서 제공하고 Argo 웹은 EKS에서 제공합니다. 플랫폼 그림에 Gateway의 두 경로를 별도 화살표로 표시합니다.
   관리자 IPv4·전용 origin 비밀값·HTTPS·`admin` 인증을 사용하며 별도 PVC·ALB·프록시 Pod·EC2는 추가하지 않습니다. 로컬 kind는 웹 서버 없는 Core Pod 4개입니다.
-  플랫폼 그림의 Argo는 EKS의 5개 Pod를 요약하며 `govbiz-eks`가 Kubernetes API로 업무·평가 앱 Deployment 6개와 관련 배포 리소스를 관리합니다.
+  플랫폼 그림의 Argo는 EKS의 5개 Pod를 요약하며 `govbiz-eks`가 Kubernetes API로 업무·평가 앱 Deployment 5개와 관련 배포 리소스를 관리합니다.
 - Headless Service는 중계 서버로 그리지 않습니다. CoreDNS가 알려준 Pod IP로 직접 접속합니다.
 - Chart·배포 코드의 구조이며, 실제 Argo 인계·자동 배포 완료나 현재 Pod 개수를 증명하지 않습니다.
 - 기본 Chart의 migration Job과 자동 배포 시 이를 교체하는 prepare·resume Job을 구분합니다.
@@ -127,9 +127,9 @@ node docs/assets/architecture/build-kubernetes-resources.mjs --render
 
 ## Vercel + AWS EKS 전체 구성 — 2026-10-13
 
-![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=0c296f08db85)
+![GovBiz Vercel·AWS EKS 전체 구성도](govbiz-aws-eks-architecture.png?v=b58d9717978a)
 
-- [PNG 크게 보기](govbiz-aws-eks-architecture.png?v=0c296f08db85) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=d77d391c41fa)
+- [PNG 크게 보기](govbiz-aws-eks-architecture.png?v=b58d9717978a) · [SVG 원본](govbiz-aws-eks-architecture.svg?v=c0183997bc43)
 - [요청·저장소·노드·배포 경로와 검증 범위](README-aws-eks.md)
 - [생성 스크립트](build-aws-eks.mjs) · [AWS 로고 출처·해시](aws-logo-sources.json)
 
@@ -148,9 +148,9 @@ HPA의 Pod 조절 → 배치 대기 → Cluster Autoscaler의 application EC2 �
 
 ## Docker Compose 로컬 전체 구성 — 2026-10-12
 
-![GovBiz Docker Compose 로컬 전체 구성](govbiz-compose-architecture.png?v=d7aa2f61d984)
+![GovBiz Docker Compose 로컬 전체 구성](govbiz-compose-architecture.png?v=5ddfbcabf5e6)
 
-- [PNG 크게 보기](govbiz-compose-architecture.png?v=d7aa2f61d984) · [SVG 원본](govbiz-compose-architecture.svg?v=ec2285a9265c)
+- [PNG 크게 보기](govbiz-compose-architecture.png?v=5ddfbcabf5e6) · [SVG 원본](govbiz-compose-architecture.svg?v=a1cd78fb8a4c)
 - [실행 경로·저장소·프로젝트 간 연결](README-compose.md) · [생성 스크립트](build-compose.mjs)
 
 호스트 Vite·Expo, Catalog 분리형 업무 Compose와 LLMOps 전용 Compose를 표시합니다.
@@ -159,9 +159,9 @@ Kubernetes의 namespace·PVC·port-forward와 다른 실행 경로이며 두 그
 
 ## Kubernetes 로컬 전체 구성 — 2026-10-13
 
-![GovBiz 업무·평가·관측과 Argo CD를 포함한 로컬 Kubernetes 구성](govbiz-local-architecture.png?v=48c4cfa3aa5b)
+![GovBiz 업무·평가·관측과 Argo CD를 포함한 로컬 Kubernetes 구성](govbiz-local-architecture.png?v=b2f2fe6608fd)
 
-- [전환 후 구성 PNG](govbiz-local-architecture.png?v=48c4cfa3aa5b) · [SVG 원본](govbiz-local-architecture.svg?v=dec1aa12eb01)
+- [전환 후 구성 PNG](govbiz-local-architecture.png?v=b2f2fe6608fd) · [SVG 원본](govbiz-local-architecture.svg?v=4ed582fc2150)
 - [namespace·데이터·내부 통신·접근 방식](README-local.md)
 - [생성 스크립트](build-local.mjs) · [Kubernetes 로고 출처·해시](kubernetes-logo-sources.json) · [RabbitMQ·MyBatis 로고 출처·해시](logo-sources.json)
 
@@ -169,10 +169,10 @@ LLMOps까지 Kubernetes로 전환한 구조입니다. 하나의 kind 클러스�
 평가(`govbiz-evaluation`), 관측(`govbiz-observability`) namespace를 구분합니다.
 로컬 배포는 필수 CI·GHCR 검증 → 불변 배포 태그 → Argo 자동 동기화로 연결합니다. 기존 환경의 최초 인계·활성화는 별도입니다.
 GitOps 전환 시 같은 kind 단일 노드에서 실행하는 `argocd` Namespace·Pod 4개와
-로컬 Kubernetes API를 통한 앱 7개 배포 제어를 표시합니다. EKS의 observability EC2 배치는 적용하지 않습니다.
+로컬 Kubernetes API를 통한 앱 6개 배포 제어를 표시합니다. EKS의 observability EC2 배치는 적용하지 않습니다.
 기본 개발 모드에서는 Argo가 업무 서비스를 소유하지 않으며 `dev.py`와 같은 Deployment를 동시에 관리하지 않습니다.
 React/Vite 웹과 React Native·Expo 모바일 앱은 같은 Core API·공통 계약을 사용하고, 관리자 Ops는 웹에서 접근합니다.
-Prefect·실행기·결과 서버·Langfuse와 저장소를 내부 Service·PVC로 연결하고, 도구 UI는 port-forward로 접근합니다.
+Prefect·실행기·Langfuse와 저장소를 내부 Service·PVC로 연결하고, 도구 UI는 port-forward로 접근합니다.
 외부 API 영역에는 Catalog → 공고 제공처 API, AI Service → OpenAI와 개발 PC를 통한 인터넷 출구를 표시합니다.
 보라색 화살표는 주요 외부 호출이며, 현재 비활성인 평가 실행기의 직접 모델 호출과 구분합니다.
 실제 이전 기록과 그림의 범위는 [그림 설명](README-local.md#그림의-기준)을 따릅니다.

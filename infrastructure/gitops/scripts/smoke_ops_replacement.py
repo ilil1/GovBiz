@@ -8,7 +8,7 @@ from uuid import UUID
 import fork_cluster
 import fork_web
 import ops_bridge
-import smoke_ops_artifacts as artifacts
+import smoke_ops_results as artifacts
 from smoke_ops_bridge import execute
 
 
@@ -35,7 +35,6 @@ def container(identity, project, service, network_name, network_id):
     assert str(labels.get("com.docker.compose.oneoff", "false")).lower() == "false"
     target, volume, writable = {
         "prefect": ("/var/lib/prefect", "prefect-data", True),
-        "ops-artifacts": ("/results", "ops-results", False),
     }[service]
     mounts = [mount for mount in raw["Mounts"] if mount["Destination"] == target]
     assert len(mounts) == 1
@@ -82,41 +81,6 @@ def replace_endpoints(compose, env, project, network_name, before):
     for key in ("image", "volume"):
         assert new["prefect"][key] == old["prefect"][key]
 
-    # Keep the old read-only endpoint alive until its replacement has a distinct IP.
-    # This proves real address churn even when Docker would reuse a released address.
-    execute(
-        compose
-        + [
-            "up",
-            "-d",
-            "--no-deps",
-            "--no-build",
-            "--pull",
-            "never",
-            "--no-recreate",
-            "--scale",
-            "ops-artifacts=2",
-            "ops-artifacts",
-        ],
-        env=env,
-        timeout=120,
-    )
-    identities = execute(compose + ["ps", "-q", "ops-artifacts"], env=env).split()
-    assert len(identities) == 2 and len(set(identities)) == 2
-    assert old["ops-artifacts"]["id"] in identities
-    replacement = next(
-        identity for identity in identities if identity != old["ops-artifacts"]["id"]
-    )
-    new["ops-artifacts"] = read(replacement, "ops-artifacts")
-    for key in ("image", "volume"):
-        assert new["ops-artifacts"][key] == old["ops-artifacts"][key]
-    assert new["ops-artifacts"]["address"] != old["ops-artifacts"]["address"]
-    assert read(old["ops-artifacts"]["id"], "ops-artifacts") == old["ops-artifacts"]
-    # Only this verified fixture container is removed; named volumes are preserved.
-    execute(["docker", "rm", "--force", old["ops-artifacts"]["id"]], timeout=60)
-    assert execute(compose + ["ps", "-q", "ops-artifacts"], env=env).split() == [
-        replacement
-    ]
     return old, new
 
 
@@ -159,7 +123,7 @@ def wait_runtime(nk, run_id):
                 ) from None
             time.sleep(3)
             continue
-        assert result["status"] == "PASS" and result["storage_transport"] == "http"
+        assert result["status"] == "PASS" and result["storage_transport"] == "database"
         assert result["result_artifact_verified"] is True
         assert all(value == "PASS" for value in result["checks"].values())
         return result
@@ -174,7 +138,7 @@ def verify(
     ops_bridge.connect(state, settings, project, check=True)
     before = ops_bridge.topology(settings, project)
     services_before = service_identities(nk, settings, project, before["addresses"])
-    assert len(services_before) == 2
+    assert len(services_before) == 1
     evidence = {"status": "FAIL"}
     report["replacement_recovery"] = evidence
     report["evaluation_phase"] = "compose_endpoint_replacement"
@@ -191,23 +155,21 @@ def verify(
     }
     evidence.update(old_endpoints=old, new_endpoints=new)
 
-    report["evaluation_phase"] = "stale_replacement_route"
-    try:
-        ops_bridge.connect(state, settings, project, check=True)
-    except ValueError as error:
-        if "address changed" not in str(error):
-            raise
-    else:
-        raise AssertionError("A real endpoint address change was not rejected")
-    # The read-only check must not repair the stale route.
-    desired = ops_bridge.manifests(settings, project, before["addresses"])
-    resources = ops_bridge.existing_resources(nk, desired)
-    for item in desired:
-        if item["kind"] == "EndpointSlice":
-            assert (
-                resources[(item["kind"], item["metadata"]["name"])]["endpoints"]
-                == item["endpoints"]
-            )
+    changed = before["addresses"] != after["addresses"]
+    if changed:
+        report["evaluation_phase"] = "stale_replacement_route"
+        try:
+            ops_bridge.connect(state, settings, project, check=True)
+        except ValueError as error:
+            if "address changed" not in str(error):
+                raise
+        else:
+            raise AssertionError("A real endpoint address change was not rejected")
+        desired = ops_bridge.manifests(settings, project, before["addresses"])
+        resources = ops_bridge.existing_resources(nk, desired)
+        for item in desired:
+            if item["kind"] == "EndpointSlice":
+                assert resources[(item["kind"], item["metadata"]["name"])]["endpoints"] == item["endpoints"]
 
     report["evaluation_phase"] = "replacement_route_refresh"
     ops_bridge.connect(state, settings, project)
@@ -222,8 +184,8 @@ def verify(
         )
     evidence.update(
         container_ids_changed=True,
-        artifact_address_changed=True,
-        stale_check_read_only=True,
+        prefect_address_changed=changed,
+        stale_check_read_only=changed,
         services_preserved=True,
         volumes_preserved=True,
         original_report_sha256=expected_hash,

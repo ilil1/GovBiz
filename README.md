@@ -226,9 +226,9 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 
 <img src="docs/assets/readme/architecture-compose-caption.svg" alt="5.2.1 Docker Compose 로컬 전체 구성도 — 호스트의 React/Vite 웹에 업무 Compose와 별도 LLMOps Compose를 연결한 전체 평가 실행 경로입니다." width="820">
 
-![GovBiz Docker Compose 로컬 전체 구성도](docs/assets/architecture/govbiz-compose-architecture.png?v=d7aa2f61d984)
+![GovBiz Docker Compose 로컬 전체 구성도](docs/assets/architecture/govbiz-compose-architecture.png?v=5ddfbcabf5e6)
 
-[이미지 크게 보기](docs/assets/architecture/govbiz-compose-architecture.png?v=d7aa2f61d984) · [SVG 원본](docs/assets/architecture/govbiz-compose-architecture.svg?v=ec2285a9265c)
+[이미지 크게 보기](docs/assets/architecture/govbiz-compose-architecture.png?v=5ddfbcabf5e6) · [SVG 원본](docs/assets/architecture/govbiz-compose-architecture.svg?v=a1cd78fb8a4c)
 
 | 구분 | Docker Compose 구성 |
 |---|---|
@@ -244,9 +244,9 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 
 <img src="docs/assets/readme/architecture-kubernetes-caption.svg" alt="5.2.2 Kubernetes 로컬 전체 구성도 — 개발 PC의 kind 클러스터에 업무 서비스와 LLMOps를 함께 실행합니다. 업무·평가·관측은 Namespace로 구분하고, GitOps 전환 시 argocd에서 배포를 관리합니다. 서비스는 ClusterIP·내부 DNS로 통신하며 데이터는 PVC에 보존합니다." width="820">
 
-![GovBiz 로컬 전체 구성도 — kind 기반 업무·평가·관측과 Argo CD](docs/assets/architecture/govbiz-local-architecture.png?v=48c4cfa3aa5b)
+![GovBiz 로컬 전체 구성도 — kind 기반 업무·평가·관측과 Argo CD](docs/assets/architecture/govbiz-local-architecture.png?v=b2f2fe6608fd)
 
-[이미지 크게 보기](docs/assets/architecture/govbiz-local-architecture.png?v=48c4cfa3aa5b) · [SVG 원본](docs/assets/architecture/govbiz-local-architecture.svg?v=dec1aa12eb01)
+[이미지 크게 보기](docs/assets/architecture/govbiz-local-architecture.png?v=b2f2fe6608fd) · [SVG 원본](docs/assets/architecture/govbiz-local-architecture.svg?v=4ed582fc2150)
 
 | 구분 | 로컬 구성 |
 |---|---|
@@ -254,7 +254,7 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 | **관리·관측** | 같은 웹에서 관리자 Ops 화면을 제공하며, Prefect·Langfuse UI는 각각 port-forward로 접근합니다. |
 | **외부 API 연결** | Catalog는 기업마당·K-Startup·과기정통부·충남 수출지원 공고 API를, AI Service는 OpenAI를 호출합니다. kind 네트워크에서 개발 PC의 인터넷 연결을 거쳐 나가는 경로이며, API 키와 기능별 실행 설정이 필요합니다. |
 | **자동 배포** | GitOps 최초 인계·활성화 후 소스 동기화 → 필수 CI → GHCR 이미지 발행 → Helm 배포 YAML 생성·태그 발행 → Argo CD 자동 동기화로 연결합니다. Helm은 Chart·로컬 설정값·검증된 이미지 digest로 배포 설정을 만들고, Argo CD는 이를 kind에 반영합니다. 진행 중인 평가가 있으면 교체를 보류하고 DB·PVC·Secret은 보존합니다. |
-| **Argo 실행·관리 범위** | GitOps 전환 시 `argocd` Namespace에 Argo CD Core의 Pod 4개를 설치하며 같은 kind 단일 노드에서 실행합니다. 로컬 Kubernetes API로 웹·업무·평가 앱 Deployment 7개를 관리합니다. 기본 개발 모드의 `dev.py`와 같은 Deployment를 동시에 관리하지 않습니다. |
+| **Argo 실행·관리 범위** | GitOps 전환 시 `argocd` Namespace에 Argo CD Core의 Pod 4개를 설치하며 같은 kind 단일 노드에서 실행합니다. 로컬 Kubernetes API로 웹·업무·평가 앱 Deployment 6개를 관리합니다. 기본 개발 모드의 `dev.py`와 같은 Deployment를 동시에 관리하지 않습니다. |
 
 [로컬 배치·저장소·접근 방식 상세](docs/assets/architecture/README-local.md) · [자동 배포 설정·최초 전환](infrastructure/gitops/docs/local-auto-sync.md)
 
@@ -264,14 +264,14 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 
 **GovBiz 사용자·Ops 화면은 Vercel**, 새로 설치한 **Argo CD 배포 관리 화면은 EKS의 `argocd-server` Pod**에서 제공합니다. Argo 관리자는 CloudFront의 `/argocd/`로 직접 접속하고, 기존 내부 ALB·Gateway를 거쳐 `argocd` Namespace의 Service·Pod에 연결됩니다. 그림의 ⑥이 이 관리 웹 경로입니다.
 
-![GovBiz 운영 전체 구성도 — Vercel·AWS EKS와 자동 배포](docs/assets/architecture/govbiz-aws-eks-architecture.png?v=0c296f08db85)
+![GovBiz 운영 전체 구성도 — Vercel·AWS EKS와 자동 배포](docs/assets/architecture/govbiz-aws-eks-architecture.png?v=b58d9717978a)
 
-[이미지 크게 보기](docs/assets/architecture/govbiz-aws-eks-architecture.png?v=0c296f08db85) · [SVG 원본](docs/assets/architecture/govbiz-aws-eks-architecture.svg?v=d77d391c41fa)
+[이미지 크게 보기](docs/assets/architecture/govbiz-aws-eks-architecture.png?v=b58d9717978a) · [SVG 원본](docs/assets/architecture/govbiz-aws-eks-architecture.svg?v=c0183997bc43)
 
 | 구분 | 운영 구성 |
 |---|---|
 | **웹·API 접근** | Vercel의 `/api` 서버 미들웨어 → CloudFront VPC origin → 내부 ALB → EKS Nginx를 거쳐 Core·Ops로 분기합니다. 모바일의 API 주소를 Vercel origin으로 설정하면 같은 중계 경로를 거쳐 Core를 호출합니다. 모바일 운영 실기기 연결 검증은 별도입니다. |
-| **서비스 실행·배치** | application에는 업무 DB·Catalog·Ops, observability에는 Langfuse·Argo CD·Prefect·평가 실행기·결과 저장소를 배치합니다. Core·AI는 같은 서비스의 Pod를 서로 다른 EC2에 배치하며, 기본 EC2 2대 상태에서는 각 노드에 Core·AI가 하나씩 실행됩니다. 단일 AZ 구성입니다. |
+| **서비스 실행·배치** | application에는 업무 DB·Catalog·Ops, observability에는 Langfuse·Argo CD·Prefect·평가 실행기를 배치합니다. Core·AI는 같은 서비스의 Pod를 서로 다른 EC2에 배치하며, 기본 EC2 2대 상태에서는 각 노드에 Core·AI가 하나씩 실행됩니다. 단일 AZ 구성입니다. |
 | **로드밸런싱** | 내부 ALB가 정상 상태의 Nginx Gateway Pod로 HTTP 요청을 분산합니다. Gateway는 업무 API를 Core·Ops Service로, `/argocd/`를 Argo Service로 전달합니다. Core는 필요할 때 AI Service를 호출합니다. Core·AI의 Service는 준비된 Pod로 연결을 분산하며, Ops·Argo 웹은 각각 단일 Pod로 전달합니다. |
 | **Pod 오토스케일링 — HPA** | 컨테이너 CPU 요청량 대비 평균 사용률 60%를 기준으로 Core·AI는 각각 2\~3개, Gateway는 1\~3개로 조절합니다. Catalog·Ops·DB·평가 서비스는 단일 실행을 유지합니다. 부하 감소 시에는 5분 안정화 구간을 거쳐 Pod를 줄입니다. |
 | **EC2 오토스케일링 — Cluster Autoscaler** | application은 1\~2대, observability는 1대로 전체 EC2를 기본 2대·최대 3대로 설정합니다. 기존 노드의 자원·분산 조건을 만족하지 못해 Pod가 대기하면 application 노드를 추가합니다. 세 번째 Core 또는 AI Pod는 분산 규칙상 세 번째 EC2가 필요합니다. 추가 노드가 불필요해진 상태로 10분이 지나고 남은 Pod를 안전하게 옮길 수 있으면 축소합니다. |
@@ -279,7 +279,7 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 | **데이터 보존** | MySQL·검색·큐·평가·관측 데이터는 EBS gp3 PVC에 보존합니다. S3는 암호화한 이전 백업을 보관합니다. |
 | **자동 배포** | 개인 main의 같은 최신 SHA에 대한 필수 CI 통과 → CodeBuild 빌드·ECR 발행 → Helm 배포 YAML·불변 Git 태그 발행 → Argo CD의 EKS 동기화 → Vercel 웹 전환 순서입니다. |
 | **배포 도구** | Helm은 Chart·EKS 설정·이미지 digest로 YAML을 만듭니다. EKS의 `argocd` Namespace에는 Core 4개와 상시 대시보드 `argocd-server` 1개, 총 Pod 5개를 observability 노드에 배치합니다. Git의 배포 설정을 읽어 Kubernetes API로 앱·배포 hook을 동기화하고 CodeBuild는 결과를 조회합니다. |
-| **배포 대시보드** | [운영 HTTPS 주소](https://d1kn7p1kr532sh.cloudfront.net/argocd/)에서 관리자 IPv4 제한과 `admin` 인증으로 접속합니다. 기존 CloudFront·내부 ALB·API Gateway를 통해 Argo의 ClusterIP `8080`에 연결하며 별도 EC2·ALB·프록시 Pod는 추가하지 않습니다. `govbiz-eks`의 업무·평가 앱 Deployment 6개와 관련 배포 리소스를 조회·관리합니다. [접속 절차](infrastructure/eks/argocd-dashboard.md) |
+| **배포 대시보드** | [운영 HTTPS 주소](https://d1kn7p1kr532sh.cloudfront.net/argocd/)에서 관리자 IPv4 제한과 `admin` 인증으로 접속합니다. 기존 CloudFront·내부 ALB·API Gateway를 통해 Argo의 ClusterIP `8080`에 연결하며 별도 EC2·ALB·프록시 Pod는 추가하지 않습니다. `govbiz-eks`의 업무·평가 앱 Deployment 5개와 관련 배포 리소스를 조회·관리합니다. [접속 절차](infrastructure/eks/argocd-dashboard.md) |
 | **관리·관측** | 관리자 Ops는 같은 React 웹에서 이용합니다. Langfuse는 전용 CloudFront HTTPS 주소에서 접근 제한과 로그인을 거쳐 접속하며, Prefect UI는 EKS 권한을 가진 사용자가 port-forward로 접근합니다. |
 
 [운영 구성·적용 및 검증 기록](docs/assets/architecture/README-aws-eks.md) · [로드밸런싱·API 진입 경로](infrastructure/eks/api-entrypoint.md) · [오토스케일링 설정](infrastructure/eks/autoscaling/README.md) · [자동 배포 상세](infrastructure/eks/continuous-deployment.md) · [서비스 호출 상세](docs/architecture.md)
@@ -288,11 +288,11 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 
 <a id="524-kubernetes-적용-아키텍처"></a>
 
-<img src="docs/assets/readme/architecture-application-caption.svg?v=6f5a23098ce0" alt="5.2.4 Kubernetes 적용 아키텍처 — 두 EC2의 Pod 배치와 Service를 통한 요청 경로입니다. Core의 AI·Catalog 호출, Ops의 Prefect·결과 API 연결, Nginx의 Langfuse·Argo CD 접속을 함께 표시했습니다." width="820">
+<img src="docs/assets/readme/architecture-application-caption.svg?v=6553a4abbda0" alt="5.2.4 Kubernetes 적용 아키텍처 — 두 EC2의 Pod 배치와 Service를 통한 요청 경로입니다. Core의 AI·Catalog 호출, Ops의 Prefect 요청과 실행기의 결과 전송, Nginx의 Langfuse·Argo CD 접속을 함께 표시했습니다." width="820">
 
-![GovBiz Kubernetes 적용 아키텍처 — EC2별 Pod 배치와 업무·평가·관리 화면의 Service 연결](docs/assets/architecture/govbiz-kubernetes-application.png?v=e22322110015)
+![GovBiz Kubernetes 적용 아키텍처 — EC2별 Pod 배치와 업무·평가·관리 화면의 Service 연결](docs/assets/architecture/govbiz-kubernetes-application.png?v=7e426c26c568)
 
-[이미지 크게 보기](docs/assets/architecture/govbiz-kubernetes-application.png?v=e22322110015)
+[이미지 크게 보기](docs/assets/architecture/govbiz-kubernetes-application.png?v=7e426c26c568) · [SVG 원본](docs/assets/architecture/govbiz-kubernetes-application.svg)
 
 Gateway 1개를 application EC2에 둔 배치 예시입니다. **Service는 Pod에 연결하는 논리 주소**이며, 그림에서 Service가 표시된 위치는 실행 서버를 뜻하지 않습니다. **Pod는 실제 컨테이너를 실행하는 단위**로, Ops Pod에는 API와 상태 동기화(`ops-sync`) 컨테이너 2개가 들어 있습니다.
 
@@ -305,9 +305,9 @@ Gateway 1개를 application EC2에 둔 배치 예시입니다. **Service는 Pod�
 
 **전체 Namespace와 워크로드 배치**
 
-![Kubernetes Namespace별 전체 리소스 배치 — 공식 아이콘으로 구분한 업무·평가·관측·Argo CD 구성](docs/assets/architecture/govbiz-kubernetes-resources-overview.png?v=7d1c9d8f8c22)
+![Kubernetes Namespace별 전체 리소스 배치 — 공식 아이콘으로 구분한 업무·평가·관측·Argo CD 구성](docs/assets/architecture/govbiz-kubernetes-resources-overview.png?v=4309a2a47752)
 
-[크게 보기](docs/assets/architecture/govbiz-kubernetes-resources-overview.png?v=7d1c9d8f8c22) · [SVG 원본](docs/assets/architecture/govbiz-kubernetes-resources-overview.svg?v=17ca7f7f13b2)
+[크게 보기](docs/assets/architecture/govbiz-kubernetes-resources-overview.png?v=4309a2a47752) · [SVG 원본](docs/assets/architecture/govbiz-kubernetes-resources-overview.svg?v=eb91ab17ea08)
 
 **Namespace는 관련 프로그램과 설정을 이름으로 묶는 공간**입니다. 이 프로젝트는 업무 서비스(`govbiz-msa`), 평가 도구(`govbiz-evaluation`), 실행 기록을 수집·조회하는 관측 도구(`govbiz-observability`), 배포 관리 도구(`argocd`)를 나누어 관리합니다. 실제 프로그램이 실행되는 서버는 **Node**, 그 서버에서 컨테이너를 실행하는 단위는 **Pod**입니다. Namespace 하나가 서버 한 대를 뜻하지는 않습니다.
 
@@ -338,7 +338,7 @@ Ops MySQL의 Service는 **Headless** 방식입니다. 일반 Service처럼 별�
 | `govbiz-msa` / Catalog·Ops | 서비스별 `Deployment → ReplicaSet → Pod`, 각각 1개 | ClusterIP로 호출합니다. Ops Pod 안에서는 API와 `ops-sync`가 함께 실행됩니다. 각각 `catalog-mysql`·`ops-mysql`과 같은 Node에 배치합니다. |
 | `govbiz-msa` / 로컬 `web` · EKS `api-gateway` | 각각 `Deployment → ReplicaSet → Pod`, EKS Gateway는 HPA 최소 1개·최대 3개 | Nginx가 Core·Ops의 Service로 업무 API 요청을 전달합니다. EKS에서는 ALB가 정상 gateway Pod IP로 요청을 분산하며, `/argocd/`는 별도 Namespace의 Argo Service로 전달합니다. GovBiz 사용자·Ops 화면은 Vercel, 배포 관리 화면은 EKS `argocd-server` Pod에서 제공합니다. |
 | `govbiz-msa` / Core·Catalog·Ops MySQL, Redis·Qdrant·Elasticsearch·RabbitMQ | 저장소별 `StatefulSet → Pod`, 각각 1개 | `govbiz-local-data` Chart로 배포합니다. Headless Service로 각 Pod의 접속 주소를 찾고, PVC로 연결한 볼륨에 데이터를 보관합니다. EKS에서는 RabbitMQ를 포함한 업무 저장소 7개가 application에 배치됩니다. |
-| `govbiz-evaluation` / `prefect`·`evaluation-runner`·`ops-artifacts` | 각각 `Deployment → ReplicaSet → Pod`, observability 배치 | 평가 작업을 관리하는 Prefect(`4200`)와 결과 조회 API(`8010`)에 Service가 있습니다. 실행기는 별도 Service 없이 Prefect 작업을 가져와 처리합니다. Prefect DB는 전용 PVC를 사용합니다. 실행기와 결과 API는 같은 Node에서 결과 PVC를 공유하며, 실행기는 쓰고 결과 API는 읽기만 합니다. |
+| `govbiz-evaluation` / `prefect`·`evaluation-runner` | 각각 `Deployment → ReplicaSet → Pod`, observability 배치 | 실행기는 Prefect Service(`4200`)에서 작업을 받아 평가하고 Ops Service로 결과를 전송합니다. Ops가 MySQL에 결과를 저장합니다. Prefect DB와 실행기 작업 파일은 별도 PVC를 사용합니다. |
 | `govbiz-observability` / `langfuse-web`·`langfuse-worker` | 각각 `Deployment → ReplicaSet → Pod` | 화면과 백그라운드 처리 프로그램에 각각 ClusterIP Service가 있고, 아래 관측용 저장소에 연결합니다. |
 | `govbiz-observability` / PostgreSQL·ClickHouse·Redis·MinIO | 저장소별 `StatefulSet → Pod` | 일반 ClusterIP Service로 접속합니다. 데이터를 복원해 둔 기존 PVC를 연결해 사용합니다. |
 | `argocd` / `argocd-application-controller` | `StatefulSet → Pod`, 1개 | observability Node에서 실행합니다. Git의 배포 설정과 실제 상태를 비교하고 Kubernetes API로 동기화합니다. 현재 Core 설치는 임시 `emptyDir`를 사용하며 PVC를 만들지 않습니다. |
@@ -361,9 +361,9 @@ Ops MySQL의 Service는 **Headless** 방식입니다. 일반 Service처럼 별�
 
 **클러스터 관리·네트워크·실행 기반**
 
-![Kubernetes 플랫폼 구성 — 배포·Node·Ingress·네트워크·설정·접근 제어](docs/assets/architecture/govbiz-kubernetes-resources-platform.png?v=bd6814f7aa99)
+![Kubernetes 플랫폼 구성 — 배포·Node·Ingress·네트워크·설정·접근 제어](docs/assets/architecture/govbiz-kubernetes-resources-platform.png?v=ea4c7501bc8a)
 
-[크게 보기](docs/assets/architecture/govbiz-kubernetes-resources-platform.png?v=bd6814f7aa99) · [SVG 원본](docs/assets/architecture/govbiz-kubernetes-resources-platform.svg?v=19382a66453b)
+[크게 보기](docs/assets/architecture/govbiz-kubernetes-resources-platform.png?v=ea4c7501bc8a) · [SVG 원본](docs/assets/architecture/govbiz-kubernetes-resources-platform.svg?v=435ef92ebbdb)
 
 이 그림도 **파란색은 배포·실행 관리와 자동확장 제어**, **초록색은 HTTP 요청**입니다. Argo CD는 위 Namespace 그림과 같은 EKS의 5개 Pod(Core 4개·대시보드 1개)이며, Worker Node의 Pod에서 EKS 관리형 Kubernetes API를 호출해 Git의 배포 설정을 반영합니다. 그림의 `Argo → Control Plane → Worker Node`는 배포 제어 순서이며 Argo가 클러스터 밖에 있다는 뜻은 아닙니다. Ingress는 “들어온 요청을 어디로 보낼지” 정하는 규칙이고, AWS Load Balancer Controller는 그 규칙에 맞춰 ALB를 설정합니다. 실제 요청을 받아 gateway Pod로 전달하는 것은 **ALB**입니다.
 
@@ -374,13 +374,13 @@ Ops MySQL의 Service는 **Headless** 방식입니다. 일반 Service처럼 별�
 
 | 구성 요소 | 하는 일과 이 프로젝트의 설정 |
 |---|---|
-| **Argo CD·Application·AppProject** | `argocd` Namespace에서 Git의 배포 설정을 반영합니다. EKS는 observability Node에 Core 4개·상시 대시보드 1개를, 로컬은 kind Node에 Core 4개를 배치합니다. Application·AppProject는 Pod가 아닌 Argo의 설정 리소스이며, 각각 배포 대상과 허용할 저장소·배포 위치 등을 정합니다. 로컬 `govbiz-local`은 웹을 포함한 앱 Deployment 7개, EKS `govbiz-eks`는 Core·Catalog·AI·Ops·평가 실행기·결과 서버 6개와 관련 Service·NetworkPolicy·Core/AI HPA·배포 hook Job을 관리합니다. 대시보드 추가로 이 관리 범위를 넓히지는 않습니다. Core·AI의 `/spec/replicas`는 HPA가 조절하도록 Argo가 덮어쓰지 않습니다. DB·PVC·Secret·Prefect·Langfuse·API Gateway·PDB·Cluster Autoscaler와 Argo 자체 설치는 이 Application의 관리 범위 밖입니다. |
+| **Argo CD·Application·AppProject** | `argocd` Namespace에서 Git의 배포 설정을 반영합니다. EKS는 observability Node에 Core 4개·상시 대시보드 1개를, 로컬은 kind Node에 Core 4개를 배치합니다. Application·AppProject는 Pod가 아닌 Argo의 설정 리소스이며, 각각 배포 대상과 허용할 저장소·배포 위치 등을 정합니다. 로컬 `govbiz-local`은 웹을 포함한 앱 Deployment 6개, EKS `govbiz-eks`는 Core·Catalog·AI·Ops·평가 실행기 5개와 관련 Service·NetworkPolicy·Core/AI HPA·배포 hook Job을 관리합니다. 대시보드 추가로 이 관리 범위를 넓히지는 않습니다. Core·AI의 `/spec/replicas`는 HPA가 조절하도록 Argo가 덮어쓰지 않습니다. DB·PVC·Secret·Prefect·Langfuse·API Gateway·PDB·Cluster Autoscaler와 Argo 자체 설치는 이 Application의 관리 범위 밖입니다. |
 | **Ingress·AWS Load Balancer Controller** | EKS의 `api-gateway` Ingress에 연결 대상 Service를 적으면 Controller가 내부 ALB를 구성합니다. `target-type: ip` 설정에 따라 ALB가 gateway Pod IP로 직접 요청을 보냅니다. 로컬에서는 `port-forward`로 PC의 포트를 웹 Service에 연결해 접속합니다. |
 | **CoreDNS·EndpointSlice·kube-proxy·CNI** | CoreDNS는 서비스 이름을 IP 주소로 바꿔 알려줍니다. EndpointSlice는 연결 대상 Pod의 주소·준비 상태 목록입니다. kube-proxy는 일반 Service로 들어온 요청을 Pod로 전달할 네트워크 규칙을 관리하고, CNI는 Pod 사이의 네트워크 연결을 구성합니다. EKS 설정은 VPC CNI와 통신 제한 기능(NetworkPolicy)을 켜도록 작성돼 있습니다. |
 | **NetworkPolicy** | “어떤 Pod와 통신할 수 있는지” 정합니다. 평가 도구는 들어오고 나가는 통신을 제한하고, 관측 도구는 기본 차단 후 필요한 통신을 허용합니다. Gateway는 ALB에서 들어오는 요청과 Core·Ops·DNS·Argo 서버로 나가는 연결을 허용합니다. Argo 대시보드는 Gateway Pod에서 들어오는 TLS `8080`만 허용합니다. 정책이 없는 업무 Pod까지 자동으로 보호되지는 않으며, 실제 차단은 이를 지원하는 CNI가 수행해야 합니다. |
 | **ServiceAccount·RBAC·AWS Pod Identity** | ServiceAccount는 Pod가 사용하는 Kubernetes 계정이고, Role·RoleBinding 등 RBAC 설정은 그 계정이 할 수 있는 일을 정합니다. 업무 Pod에는 Kubernetes API 토큰을 자동으로 넣지 않습니다. EBS CSI·ALB Controller·Cluster Autoscaler가 AWS 자원을 다룰 권한은 별도로 IAM·Pod Identity로 연결합니다. `release-rbac.yaml`은 CodeBuild에 지정 Deployment·Application을 조회하는 권한만 줍니다. |
 | **StorageClass·CSI·PV·PVC** | StorageClass는 새 볼륨의 생성 규칙이며, CSI 드라이버는 실제 볼륨 생성·연결을 처리합니다. EKS의 `govbiz-ebs-gp3`는 EBS CSI로 암호화된 `gp3` 볼륨을 만듭니다. Pod가 배치될 위치를 고려해 볼륨을 준비하고(`WaitForFirstConsumer`), PVC를 삭제해도 볼륨은 남깁니다(`Retain`). 남은 볼륨을 다시 사용하는 데는 별도 복구 절차가 필요합니다. 기존 볼륨을 복원해 연결하는 경우와 새 볼륨을 만드는 경우를 구분합니다. |
-| **Node·DaemonSet·Pod 배치** | Node는 Pod가 실행되는 서버입니다. DaemonSet은 필요한 Node마다 네트워크·스토리지 연결용 프로그램 등을 실행합니다. 업무 앱은 Deployment·StatefulSet이 관리합니다. EKS Core·AI는 필수 Pod anti-affinity로 같은 서비스끼리 노드를 분리하므로 세 번째 Pod에는 세 번째 EC2가 필요합니다. Gateway도 노드 간 분산 제약을 적용합니다. Catalog·Ops는 각각 업무 DB와 같은 Node, 평가 실행기·결과 API·Prefect는 observability에 배치하며 Namespace는 유지합니다. 결과 PVC를 공유하는 실행기와 결과 API는 같은 Node에 배치합니다. |
+| **Node·DaemonSet·Pod 배치** | Node는 Pod가 실행되는 서버입니다. DaemonSet은 필요한 Node마다 네트워크·스토리지 연결용 프로그램 등을 실행합니다. 업무 앱은 Deployment·StatefulSet이 관리합니다. EKS Core·AI는 필수 Pod anti-affinity로 같은 서비스끼리 노드를 분리하므로 세 번째 Pod에는 세 번째 EC2가 필요합니다. Gateway도 노드 간 분산 제약을 적용합니다. Catalog·Ops는 각각 업무 DB와 같은 Node, 평가 실행기·Prefect는 observability에 배치하며 Namespace는 유지합니다. |
 | **Metrics Server·HPA** | Metrics Server가 제공하는 리소스 지표를 HPA가 사용합니다. **컨테이너 CPU requests 대비 평균 사용률 60%**를 기준으로 Core·AI 각각 최소 2개·최대 3개, Gateway 최소 1개·최대 3개로 Pod 수를 조절합니다. EC2 전체 CPU나 요청 수를 직접 기준으로 삼지 않습니다. HPA는 Deployment의 실행 개수를 바꾸며 축소 시 5분 안정화 구간을 둡니다. |
 | **Cluster Autoscaler** | `kube-system`의 Deployment이며 observability에서 실행합니다. 자원·배치 조건 때문에 대기하는 Pod가 있으면 application 노드를 1→2대로 늘립니다. observability 1대를 합해 EC2는 기본 2대·최대 3대입니다. 추가 노드가 10분간 불필요하고, 남은 Pod를 안전하게 옮길 수 있어야 제거합니다. |
 | **PodDisruptionBudget(PDB)** | Core·AI는 각각 `minAvailable: 1`로 자발적 퇴거 중 마지막 실행본을 보호합니다. Catalog·Ops·업무 저장소·평가 서비스의 단일 실행 Pod에도 최소 1개 보호가 있어 노드 축소를 제한할 수 있습니다. Deployment의 순차 교체나 갑작스러운 노드 장애를 막는 기능은 아니며 DB 고가용성을 제공하지 않습니다. |
@@ -434,9 +434,9 @@ EKS 노드는 배포 파일에 지정된 이미지를 ECR에서 가져와 Pod로
 
 **② EKS 반영·상태 확인·웹 전환**
 
-![Argo CD가 배포 Job과 EKS 앱 교체를 수행하고 Vercel 웹을 전환하는 흐름](docs/assets/architecture/govbiz-deployment-release.png?v=16a75e3cf8b0)
+![Argo CD가 배포 Job과 EKS 앱 교체를 수행하고 Vercel 웹을 전환하는 흐름](docs/assets/architecture/govbiz-deployment-release.png?v=5210211fedca)
 
-[크게 보기](docs/assets/architecture/govbiz-deployment-release.png?v=16a75e3cf8b0) · [SVG 원본](docs/assets/architecture/govbiz-deployment-release.svg?v=b5855044afca)
+[크게 보기](docs/assets/architecture/govbiz-deployment-release.png?v=5210211fedca) · [SVG 원본](docs/assets/architecture/govbiz-deployment-release.svg?v=e771d718c42a)
 
 | 도구 | 이 배포 흐름에서 맡는 역할 |
 |---|---|
@@ -446,7 +446,7 @@ EKS 노드는 배포 파일에 지정된 이미지를 ECR에서 가져와 Pod로
 | **Amazon ECR** | 이미지를 비공개로 보관합니다. EKS는 배포 설정에 기록된 digest의 이미지를 받아 실행합니다. |
 | **Helm** | 공통 Chart와 환경별 설정값으로 Kubernetes 배포 YAML을 만듭니다. |
 | **Argo CD** | Git 배포 설정을 EKS에 동기화하고, 배포 전후 Job과 앱 교체 순서를 관리합니다. |
-| **EKS** | Deployment 설정에 따라 Pod를 생성·교체하고 서비스를 실행합니다. 기존 평가 자료를 제공하는 `ops-artifacts`도 Ops 이미지를 사용하므로 이미지 5개로 Deployment 6개를 갱신합니다. |
+| **EKS** | Core·Catalog·AI·Ops와 평가 실행기에 각각 지정된 이미지로 Deployment 5개를 갱신합니다. Prefect는 별도로 관리합니다. |
 | **Vercel** | 백엔드 배포 성공 후 웹을 빌드하고, 동일 커밋의 CI를 다시 확인한 뒤 `govbiz.vercel.app`으로 전환합니다. |
 
 필수 CI 실패·취소·누락 또는 배포 대상 `main` 변경이 확인되면 새 이미지·배포 태그 발행이나 웹 전환을 차단합니다.

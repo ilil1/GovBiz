@@ -77,11 +77,10 @@ class BridgePolicyTests(unittest.TestCase):
         responses = [
             json.dumps([network]), json.dumps(node),
             "prefect-id", json.dumps(containers["prefect"]),
-            "artifacts-id", json.dumps(containers["ops-artifacts"]),
         ]
         with patch.object(bridge, "run", side_effect=responses) as run:
             bridge.topology(SETTINGS, PROJECT)
-        self.assertEqual(len(run.call_args_list), 6)
+        self.assertEqual(len(run.call_args_list), 4)
         for call in run.call_args_list:
             self.assertEqual(call.kwargs["timeout"], 15)
             self.assertNotIn(".Config.Env", " ".join(call.args[0]))
@@ -90,7 +89,7 @@ class BridgePolicyTests(unittest.TestCase):
         network, node, containers = fixture()
         self.assertEqual(
             bridge.validate_network(SETTINGS, PROJECT, network, node, containers),
-            {"prefect": "172.28.0.2", "ops-artifacts": "172.28.0.3"},
+            {"prefect": "172.28.0.2"},
         )
         self.assertNotIn("TOKEN", bridge.environment(SETTINGS))
         self.assertEqual(bridge.values()["env"]["LLMOPS_LIVE_ENABLED"], "false")
@@ -114,9 +113,6 @@ class BridgePolicyTests(unittest.TestCase):
             ),
             lambda n, node, c: c["prefect"]["Ports"].update(
                 {"4200/tcp": [{"HostIp": "0.0.0.0"}]}
-            ),
-            lambda n, node, c: c["ops-artifacts"]["Ports"].update(
-                {"8010/tcp": [{"HostIp": "127.0.0.1"}]}
             ),
         ):
             with self.subTest(mutate=mutate):
@@ -148,9 +144,9 @@ class BridgePolicyTests(unittest.TestCase):
 
     def test_service_dns_has_only_private_ipv4_endpoints_and_no_pod_selector(self):
         resources = bridge.manifests(
-            SETTINGS, PROJECT, {"prefect": "172.28.0.2", "ops-artifacts": "172.28.0.3"}
+            SETTINGS, PROJECT, {"prefect": "172.28.0.2"}
         )
-        self.assertEqual(len(resources), 4)
+        self.assertEqual(len(resources), 2)
         for service, endpoint in zip(resources[::2], resources[1::2], strict=True):
             self.assertEqual(service["spec"]["type"], "ClusterIP")
             self.assertNotIn("selector", service["spec"])
@@ -193,8 +189,8 @@ class BridgeConnectTests(unittest.TestCase):
             "networkId": "network-id",
             "nodeId": "node-id",
             "nodeConnected": False,
-            "addresses": {"prefect": "172.28.0.2", "ops-artifacts": "172.28.0.3"},
-            "containers": {"prefect": "prefect-id", "ops-artifacts": "artifacts-id"},
+            "addresses": {"prefect": "172.28.0.2"},
+            "containers": {"prefect": "prefect-id"},
         }
         for patcher in (
             patch.object(bridge, "run", side_effect=self.execute),
@@ -271,7 +267,7 @@ class BridgeConnectTests(unittest.TestCase):
 
     def test_connect_refresh_and_read_only_check(self):
         bridge.connect(self.state, SETTINGS, PROJECT)
-        self.assertEqual(len(self.resources), 4)
+        self.assertEqual(len(self.resources), 2)
         self.assertTrue((self.state / "ops-bridge-values.json").is_file())
         before = len(self.calls)
         bridge.connect(self.state, SETTINGS, PROJECT, check=True)
@@ -433,7 +429,6 @@ class BridgeConnectTests(unittest.TestCase):
         self.snapshot["subnets"] = ["172.28.0.0/16"]
         self.snapshot["addresses"] = {
             "prefect": "172.28.0.8",
-            "ops-artifacts": "172.28.0.9",
         }
         self.calls.clear()
         patcher = patch.object(bridge, "verify_context")
@@ -456,12 +451,12 @@ class BridgeConnectTests(unittest.TestCase):
         files = {path.name: path.read_bytes() for path in self.state.iterdir()}
         before = copy.deepcopy(self.resources)
         bridge.refresh(self.state, settings, PROJECT)
-        self.assertEqual(len(self.real_patches()), 2)
+        self.assertEqual(len(self.real_patches()), 1)
         self.assertTrue(all("get" in call or "patch" in call for call in self.calls))
         for key, resource in self.resources.items():
             expected = copy.deepcopy(before[key])
             if key[0] == "EndpointSlice":
-                service = "prefect" if key[1].endswith("prefect") else "ops-artifacts"
+                service = "prefect"
                 expected["endpoints"][0]["addresses"] = [
                     self.snapshot["addresses"][service]
                 ]
@@ -494,7 +489,7 @@ class BridgeConnectTests(unittest.TestCase):
             with self.subTest(failure=failure):
                 self.resources = copy.deepcopy(original)
                 self.calls.clear()
-                key = ("EndpointSlice", "ops-compose-artifacts")
+                key = ("EndpointSlice", "ops-compose-prefect")
                 resource = self.resources[key]
                 if failure == "missing":
                     del self.resources[key]
@@ -536,7 +531,7 @@ class BridgeConnectTests(unittest.TestCase):
         settings = self.prepare_refresh()
 
         def fail(command, **kwargs):
-            if "--dry-run=server" in command and "ops-compose-artifacts" in command:
+            if "--dry-run=server" in command and "ops-compose-prefect" in command:
                 raise subprocess.CalledProcessError(1, "kubectl")
             return self.execute(command, **kwargs)
 
@@ -582,39 +577,6 @@ class BridgeConnectTests(unittest.TestCase):
             ["172.28.0.2"],
         )
 
-    def test_gitops_refresh_partial_failure_is_not_rolled_back_and_can_resume(self):
-        settings = self.prepare_refresh()
-        original = copy.deepcopy(
-            self.resources[("EndpointSlice", "ops-compose-artifacts")]
-        )
-
-        def fail(command, **kwargs):
-            if (
-                "patch" in command
-                and "--dry-run=server" not in command
-                and "ops-compose-artifacts" in command
-            ):
-                raise subprocess.CalledProcessError(1, "kubectl")
-            return self.execute(command, **kwargs)
-
-        with (
-            patch.object(bridge, "run", side_effect=fail),
-            self.assertRaises(subprocess.CalledProcessError),
-        ):
-            bridge.refresh(self.state, settings, PROJECT)
-        self.assertEqual(
-            self.resources[("EndpointSlice", "ops-compose-prefect")]["endpoints"][0][
-                "addresses"
-            ],
-            ["172.28.0.8"],
-        )
-        self.assertEqual(
-            self.resources[("EndpointSlice", "ops-compose-artifacts")], original
-        )
-        self.calls.clear()
-        bridge.refresh(self.state, settings, PROJECT)
-        self.assertEqual(len(self.real_patches()), 1)
-
     def test_extra_endpoint_slice_prevents_route_update(self):
         bridge.connect(self.state, SETTINGS, PROJECT)
         extra = copy.deepcopy(self.resources[("EndpointSlice", "ops-compose-prefect")])
@@ -629,7 +591,7 @@ class BridgeConnectTests(unittest.TestCase):
         changed = {
             **self.snapshot,
             "nodeConnected": True,
-            "containers": {"prefect": "new-id", "ops-artifacts": "artifacts-id"},
+            "containers": {"prefect": "new-id"},
         }
         with (
             patch.object(
@@ -677,8 +639,8 @@ class BridgeConnectTests(unittest.TestCase):
 
 class ComposeBridgeTests(unittest.TestCase):
     def setUp(self):
-        path = REPOSITORY_ROOT / "infrastructure/llmops/check_artifact_compose.py"
-        spec = importlib.util.spec_from_file_location("artifact_compose", path)
+        path = REPOSITORY_ROOT / "infrastructure/llmops/check_ops_compose.py"
+        spec = importlib.util.spec_from_file_location("ops_compose", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         self.check_compose = module.check
@@ -689,14 +651,14 @@ class ComposeBridgeTests(unittest.TestCase):
             {
                 "PATH": "tool-path",
                 "DOCKER_CONTEXT": "fixture-context",
-                "LLMOPS_ARTIFACT_TOKEN": "real-token",
+                "LLMOPS_BUDGET_TOKEN": "real-token",
                 "GOVBIZ_OPS_BRIDGE_NETWORK": "real-network",
                 "COMPOSE_PROFILES": "unrelated",
             },
             clear=True,
         ):
             result = smoke_ops_bridge.compose_environment(
-                {"LLMOPS_ARTIFACT_TOKEN", "GOVBIZ_OPS_BRIDGE_NETWORK"}
+                {"LLMOPS_BUDGET_TOKEN", "GOVBIZ_OPS_BRIDGE_NETWORK"}
             )
         self.assertEqual(
             result, {"PATH": "tool-path", "DOCKER_CONTEXT": "fixture-context"}
@@ -707,7 +669,6 @@ class ComposeBridgeTests(unittest.TestCase):
         names = (
             "compose.yaml",
             "compose.ops.yaml",
-            "compose.artifacts.yaml",
         )
         if with_bridge:
             names += ("compose.kind.yaml",)
@@ -726,8 +687,10 @@ class ComposeBridgeTests(unittest.TestCase):
                     key + "=" + ("127.0.0.1" if key == "PREFECT_BIND_ADDRESS" else "x" * 64) + "\n"
                     for key in keys
                     if not key.startswith("GOVBIZ_OPS_BRIDGE_")
+                and key not in {"LLMOPS_LIVE_ENABLED", "LLMOPS_LIVE_FORCE_DISABLED", "OPENAI_API_KEY", "LLMOPS_LIVE_API_KEY"}
                     and key != "LLMOPS_LOCAL_SEED_ENABLED"
                 )
+                + "LLMOPS_LIVE_ENABLED=false\nLLMOPS_LIVE_FORCE_DISABLED=true\n"
                 + ("LLMOPS_LOCAL_SEED_ENABLED=true\n" if seed else "")
                 + bridge.environment(SETTINGS)
             )
@@ -750,7 +713,7 @@ class ComposeBridgeTests(unittest.TestCase):
             )
         return config
 
-    def test_real_compose_merge_keeps_only_two_endpoints_on_private_bridge(self):
+    def test_real_compose_merge_keeps_only_prefect_on_private_bridge(self):
         config = self.render_compose(with_bridge=True)
         self.check_compose(config)
         for name in ("langfuse-web", "langfuse-worker"):
@@ -824,7 +787,7 @@ class ComposeBridgeTests(unittest.TestCase):
 
     def test_kind_preflight_rejects_direct_and_transitive_local_ops_dependencies(self):
         config = self.render_compose(with_bridge=True)
-        for parent in ("evaluation-runner", "prefect", "langfuse-worker", "ops-artifacts"):
+        for parent in ("evaluation-runner", "prefect", "langfuse-worker"):
             for dependency in (
                 "ops-bootstrap", "ops-mysql", "ops-service", "ops-sync", "auth-core", "auth-mysql"
             ):

@@ -170,7 +170,7 @@ Endpoint 조건·포트 해석은 [Kubernetes EndpointSlice API](https://kuberne
 
 ### Kubernetes와 Compose의 Ops 연결 상태 확인
 
-Ops를 Compose 평가 실행기와 연결한 환경에서는 Pod Ready 외에 Prefect·결과 서버·실행기와
+Ops를 Compose 평가 실행기와 연결한 환경에서는 Pod Ready 외에 Prefect·실행기와
 브리지도 확인합니다. Docker가 실행 중일 때 다음 읽기 전용 옵션을 사용합니다.
 기존 연결 기록을 보존한 `dev`와 `gitops` 모드에서 사용할 수 있습니다. Argo 소유권을 해제하거나
 서비스를 개발 모드로 되돌릴 필요는 없습니다.
@@ -180,10 +180,10 @@ python -B infrastructure/gitops/scripts/fork_cluster.py status --json --ops-deta
   --state-dir /실제/개인/state/경로
 ```
 
-- `ops_details.containers`는 연결 기록의 Compose 프로젝트에서 `prefect`, `ops-artifacts`,
+- `ops_details.containers`는 연결 기록의 Compose 프로젝트에서 `prefect`와
   `evaluation-runner`를 각각 조회합니다. 중지·누락·중복·일시 정지·재시작 중·불량 health 상태와
   Docker 조회 실패를 구분합니다. 과거 `restart_count`가 양수라는 이유만으로 실패시키지는 않습니다.
-- `ops_details.bridge_verified`는 세 컨테이너가 준비된 뒤 기존 브리지 검사로 소유권·내부망·노드
+- `ops_details.bridge_verified`는 두 컨테이너가 준비된 뒤 기존 브리지 검사로 소유권·내부망·노드
   연결·Kubernetes Service/EndpointSlice와 실제 컨테이너 주소 일치를 확인한 경우에만 true입니다.
   검사 전후 컨테이너가 교체되거나 재시작 횟수가 바뀌면 실패합니다.
 - `status=FAIL`은 컨테이너 또는 브리지 검사 실패, `UNKNOWN`은 연결 기록 누락·불일치 또는
@@ -204,12 +204,9 @@ python -B infrastructure/gitops/scripts/fork_cluster.py status --json --ops-deta
 기본 `status --json`은 계속 Docker 없이 동작하고 `--image-details`와 함께 사용할 수도 있습니다.
 
 Docker Desktop 복귀 후 프로세스·브리지 진단이 통과해도 `check_evaluation_runtime`의 `evidence`가
-실패할 수 있습니다. 결과 서버의 `/evaluation-data`가 비어 있다면 먼저 원래 호스트 자료 경로와
-배포된 Ops release의 파일 SHA-256을 대조합니다. 원본이 정상인데 컨테이너에서만 비어 있으면
-진행 중 평가가 없는지 확인하고 소유권을 확인한 **결과 서버 하나만** 재시작해 마운트를 다시 확인합니다.
-자료가 없거나 해시가 다르면 파일을 임의로 생성·교체하지 않고 갱신 절차로 원인을 조사합니다.
-재시작 후 브리지 주소를 재검사하고 기존 완료 UUID로 `check_evaluation_runtime --run-id <UUID>`를
-실행해 자료·저장소·Prefect와 기존 보고서를 확인합니다. 이 점검은 새 평가 성공을 뜻하지 않습니다.
+실패할 수 있습니다. 게시한 평가 자료 버전과 Ops DB의 실행 기록, 실행기의 입력 경로를 확인합니다.
+기존 완료 UUID로 `check_evaluation_runtime --run-id <UUID>`를 실행해 자료·저장소·Prefect와
+기존 보고서를 확인합니다. 이 점검은 새 평가 성공을 뜻하지 않습니다.
 Prefect 재시작 정책과 준비 상태 대기는 [Compose 시작 안내](../infrastructure/llmops/README.md#compose-시작)를
 따릅니다. 이 구성의 PostgreSQL은 Langfuse용이며 Prefect는 자체 SQLite 볼륨을 사용합니다.
 

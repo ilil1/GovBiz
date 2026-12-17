@@ -3,6 +3,8 @@ services:
   # Only the isolated historical replay smoke requires archived inputs.
   evaluation-runner:
     environment:
+      LLMOPS_LIVE_ENABLED: "false"
+      OPENAI_API_KEY: ""
       LLMOPS_EVIDENCE_DIR: /test-history
     volumes:
       - ../../evaluation/answer-history:/test-history:ro
@@ -43,3 +45,9 @@ services:
   ops-service:
     environment:
       CORE_API_URL: http://auth-core:8080
+      LLMOPS_LIVE_ENABLED: "false"
+      LLMOPS_LIVE_FORCE_DISABLED: "true"
+  ops-sync:
+    environment:
+      LLMOPS_LIVE_ENABLED: "false"
+      LLMOPS_LIVE_FORCE_DISABLED: "true"

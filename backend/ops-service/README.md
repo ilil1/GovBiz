@@ -209,7 +209,7 @@ Core는 공고 근거 사본의 전화번호·이메일을 먼저 `[REDACTED]`�
 
 React `/ops/dashboard`는 기존 Core 관리자 인증을 거쳐 `GET /api/v1/ops/dashboard`를 호출합니다.
 흐름은 `React → 같은 origin 프록시 → Django 관리자 인증 → EvaluationRun DB 요약 → 지표·추이`입니다.
-집계 시 Prefect·산출물 서버·모델을 호출하거나 평가·예산·검토 데이터를 변경하지 않습니다.
+집계 시 Prefect·모델을 호출하거나 평가·예산·검토 데이터를 변경하지 않습니다.
 
 - 최근 요청 200건을 조회하고 전체 건수·제한 여부·조회 시각·실행 상태와 제외 사유별 건수를 제공합니다.
   실행 상태 집계는 화면의 모델·자료·기간 필터 적용 전 범위입니다.
@@ -871,12 +871,7 @@ LLMOps CI에서 검증합니다. 해당 CI 성공 전에는 실제 서버 통합
   응답 유실·사용량 누락·이 기능 도입 전 기록에는 과거 증거를 소급 생성하지 않습니다.
 - Ops는 서버가 구성한 저장소에서 고정 경로의 8 KiB 이하 파일만 읽습니다. symlink·중복 JSON 키·잘못된 서명·
   다른 실행/명세/소유자·승인 이전 또는 종료 이후 관측·출력 상한 초과는 거절합니다.
-- `LLMOPS_ARTIFACT_URL`을 설정하면 별도 `LLMOPS_ARTIFACT_TOKEN`으로
-  `GET /v1/usage-receipts/{run UUID}/{sequence}`를 조회합니다. 호출 번호는 0~511이며
-  임의 경로·업로드·목록 조회는 제공하지 않습니다. 서버와 클라이언트 모두 8 KiB를 제한하고,
-  리다이렉트·압축·부분/불완전 응답·인증 실패·시간 초과는 보정을 중단합니다.
-  원격 장애 시 로컬 파일을 읽거나 미확정 사용량을 0으로 처리하지 않습니다.
-  artifact 서버는 서명 키를 받지 않으며 최종 v1/v3 서명 검증은 Ops가 기존 예산 키로 수행합니다.
+- 서명 원본은 내부 보정 명령만 읽습니다. Ops가 예산 키로 서명을 검증하고 관리자 화면에는 보정 요약만 제공합니다.
 - 최초 적용은 현재 토큰으로 검증합니다. 토큰 교체 후 이전 키의 미적용 증거는 거절하며
   수동으로 재서명하거나 새 worker로 재실행해 해소하지 않습니다. 키 보관/회전 확장은 별도 과제입니다.
 
@@ -911,9 +906,8 @@ uv run --locked python manage.py correct_evaluation_usage \
 동일 요청 UUID·실행·번호·담당자·사유·증거 해시는 기존 결과를 반환하며 파일 삭제/키 교체 후에도
 이미 적용된 결과를 다시 반환합니다. 다른 요청 UUID로 같은 호출을 보정하거나 이미 정산된 값을
 변경하는 작업은 거절합니다. 미리보기 후 파일이 달라지면 재검토해야 합니다.
-접수 중지 상태에서도 기존 닫힌 예약의 보정은 허용합니다. HTTP 조회 실패·증거 변경·서명 검증
-실패는 장부와 감사 이력을 바꾸지 않습니다. 적용된 동일 요청은 저장된 이력을 반환하므로
-artifact 서버 장애 중에도 재전송할 수 있습니다.
+접수 중지 상태에서도 기존 닫힌 예약의 보정은 허용합니다. 증거를 읽을 수 없거나 서명 검증에 실패하면
+장부와 감사 이력은 그대로 유지합니다. 이미 적용된 동일 요청은 저장된 이력을 반환합니다.
 
 예산 총계와 예약 목록의 확정 사용량에는 보정을 포함합니다. 상세 `calls`는 원래 정산 값을 유지하고,
 새 `corrections` 배열과 React 이력에 보정값·출처·증거 해시·담당자/사유·차액을 표시합니다.
@@ -1664,25 +1658,15 @@ Argo CD가 이 서비스의 Deployment를 동기화했습니다. 교육기관 �
 [Gunicorn 설정](https://gunicorn.org/reference/settings/),
 [Django 배포 체크리스트](https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/).
 
-### 내부 HTTP 평가 저장소
+### 평가 결과 저장과 조회
 
-새 실행의 비교 결과는 Ops가 `EvaluationRun.comparison`에서 읽는다. 나머지 실행 산출물은 Ops의 DB에서 조회한다.
-이전 파일 기반 실행 이력은 `LLMOPS_ARTIFACT_URL`이 비어 있으면 기존 파일 저장소에서 읽는다.
-URL과 별도 `LLMOPS_ARTIFACT_TOKEN`을 지정하면 결과 HTTP 서버를 통해 이전 결과와 사용량 증거를 읽는다.
-보고서·비교·검토·복구 입력의 기존 무결성 검증은 유지하며 원격 장애 시 파일 방식으로 대체하지 않는다.
-결과 서버는 같은 이미지에서 `gunicorn 'apps.evaluations.artifact_server:create_app()'`로 실행하고,
-Django 설정·DB·평가 SDK·모델 키를 필요로 하지 않는다. 호스트 포트는 공개하지 않는다.
+실행기가 Ops Service에 최종 결과를 보내면 비교 결과와 실행 기록을 하나의 DB 트랜잭션으로 저장합니다.
+비교 결과는 `EvaluationRun.comparison`, 나머지 산출물은 `EvaluationArtifact`에서 조회합니다.
+이전 파일 기반 기록은 Ops가 접근할 수 있는 경로에서만 읽습니다. DB 이관 절차는 아래에 있습니다.
 
-[Compose 실행 방법](../../infrastructure/llmops/README.md#내부-http로-결과-조회)과
-[Kubernetes 연결 조건](../../infrastructure/gitops/docs/ops-runtime.md)을 참고한다.
-진단 응답의 `storage_transport`로 실제 선택한 방식을 확인한다. `results_directory`는 호환성을 위해
-HTTP 모드에서도 유지하며 인증된 원격 저장소 상태를 검사한다. 일반 결과는 파일당 8 MiB,
-사용량 증거는 별도 `/v1/usage-receipts/{run UUID}/{sequence}` 경로에서 8 KiB로 제한한다.
-일반 `/v1/results` 경로로 사용량 증거를 조회할 수 없다. 서명 원본은 내부 CLI 소비자만 읽고
-관리자 API·브라우저에는 기존 보정 요약만 제공한다.
-HTTP 보정을 사용하려면 artifact 서버와 Ops 소비자를 함께 갱신한다. 서버를 먼저 갱신해도
-기존 결과 API는 유지되며, 구형 서버의 404는 정상 보정으로 처리하지 않는다.
-
+[Compose 연결](../../infrastructure/llmops/README.md#평가-결과-저장과-조회)과
+[Kubernetes 연결 조건](../../infrastructure/gitops/docs/ops-runtime.md)을 참고하세요.
+진단 응답의 `storage_transport`는 `database`입니다.
 
 ### 공유 검토 이력 초기화
 

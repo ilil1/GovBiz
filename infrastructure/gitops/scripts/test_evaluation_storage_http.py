@@ -1,14 +1,11 @@
-"""Real loopback HTTP against the artifact app; bounded, read-only Pod forwarding."""
+"""Bounded, read-only Pod forwarding against a loopback Prefect API fixture."""
 
 import base64
 import copy
 import hashlib
-import importlib
-import importlib.util
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import threading
 import unittest
@@ -22,7 +19,6 @@ import evaluation_storage_http as http
 REQUEST = "11111111-1111-4111-8111-111111111111"
 FLOW = "22222222-2222-4222-8222-222222222222"
 DEPLOYMENT = "33333333-3333-4333-8333-333333333333"
-TOKEN = "private-test-token-" + "x" * 32
 
 
 class QuietHandler(WSGIRequestHandler):
@@ -31,38 +27,6 @@ class QuietHandler(WSGIRequestHandler):
 
 
 class StorageHttpTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        # Load the stdlib-only source contract without installing the Python 3.12 runtime.
-        # Keep any contract modules loaded by another test intact when this class finishes.
-        package = "_storage_http_artifacts"
-        contract = "govbiz_evaluation_contracts"
-        owned = (package, contract)
-        saved = {name: module for name, module in sys.modules.items()
-                 if any(name == prefix or name.startswith(prefix + ".") for prefix in owned)}
-
-        def cleanup():
-            for name in list(sys.modules):
-                if any(name == prefix or name.startswith(prefix + ".") for prefix in owned):
-                    del sys.modules[name]
-            sys.modules.update(saved)
-
-        cls.addClassCleanup(cleanup)
-        for name in saved:
-            del sys.modules[name]
-        root = Path(__file__).resolve().parents[3]
-        for name, directory in (
-            (contract, root / "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts"),
-            (package, root / "backend/ops-service/apps/evaluations"),
-        ):
-            spec = importlib.util.spec_from_file_location(
-                name, directory / "__init__.py", submodule_search_locations=[str(directory)],
-            )
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[name] = module
-            spec.loader.exec_module(module)
-        cls.artifacts = importlib.import_module(package + ".artifact_server")
-
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -127,7 +91,6 @@ class StorageHttpTests(unittest.TestCase):
         self.requests = []
         self.database_markers = {}
         self.override = None
-        artifact = self.artifacts.application(self.root, self.root, TOKEN)
 
         def app(environ, start_response):
             path = environ["PATH_INFO"]
@@ -142,8 +105,6 @@ class StorageHttpTests(unittest.TestCase):
                     status, headers, raw = answer
                     start_response(status, headers)
                     return [raw]
-            if path.startswith("/v1/"):
-                return artifact(environ, start_response)
             raw = json.dumps(self.routes.get(path)).encode()
             start_response("200 OK", [("Content-Length", str(len(raw)))])
             return [raw]
@@ -176,22 +137,20 @@ class StorageHttpTests(unittest.TestCase):
     def verify(self):
         return http.verify(
             ["kubectl"],
-            {"prefect": "prefect-pod", "ops-artifacts": "artifact-pod"},
+            {"prefect": "prefect-pod"},
             self.expected,
             self.entries,
-            TOKEN,
             database_markers=self.database_markers,
         )
 
-    def test_real_artifact_app_authentication_and_completed_prefect_gets(self):
+    def test_completed_prefect_gets(self):
         proof = self.verify()
         self.assertEqual(proof["matchedArtifacts"], 4)
         self.assertEqual(proof["matchedPrefectExecutions"], 1)
         self.assertEqual(proof["scope"], "pod_loopback_port_forward")
-        self.assertTrue(proof["artifactAuthenticationVerified"])
         self.assertTrue(proof["forwardsClosed"])
         self.assertEqual(proof["modelApiCalls"], 0)
-        self.assertEqual(len(self.requests), 19)
+        self.assertEqual(len(self.requests), 4)
         self.assertTrue(all(method == "GET" for method, _, _ in self.requests))
         self.assertTrue(
             all(
@@ -200,7 +159,6 @@ class StorageHttpTests(unittest.TestCase):
                 if path.startswith("/api/")
             )
         )
-        self.assertNotIn(TOKEN, json.dumps(proof))
 
     def test_database_and_legacy_files_are_verified_together_without_db_file_reads(self):
         request = "44444444-4444-4444-8444-444444444444"
@@ -227,7 +185,6 @@ class StorageHttpTests(unittest.TestCase):
         self.assertEqual(proof["matchedReports"], 1)
         self.assertEqual(proof["matchedArtifacts"], 4)
         self.assertEqual(proof["matchedPrefectExecutions"], 2)
-        self.assertFalse(any(request in path and path.startswith("/v1/results/") for _, path, _ in self.requests))
         self.database_markers[request] += b" "
         with self.assertRaisesRegex(ValueError, "marker differs"):
             self.verify()
@@ -261,37 +218,11 @@ class StorageHttpTests(unittest.TestCase):
             ["/api/health"],
         )
 
-    def test_modified_or_missing_artifact_fails_and_closes_session(self):
-        path = self.root / REQUEST / "evaluation/report.html"
-        for raw in (b"tampered", None):
-            with self.subTest(raw=raw):
-                if raw is None:
-                    path.unlink()
-                else:
-                    path.write_bytes(raw)
-                with self.assertRaises(ValueError):
-                    self.verify()
-                self.assertEqual(self.sessions[-1][2], "closed")
-                self.assertFalse(
-                    any(path.startswith("/api/") for _, path, _ in self.requests)
-                )
-
-    def test_authentication_bypass_or_missing_response_protection_blocks(self):
-        for status, headers in (
-            (
-                "200 OK",
-                [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")],
-            ),
-            ("401 Unauthorized", []),
-        ):
-            raw = b'{"code":"ARTIFACT_AUTH_REQUIRED"}'
-            self.override = lambda e, p, s=status, h=headers, r=raw: (
-                s,
-                h + [("Content-Length", str(len(r)))],
-                r,
-            )
-            with self.subTest(status=status), self.assertRaises(ValueError):
-                self.verify()
+    def test_changed_file_digest_blocks_prefect_lookup(self):
+        self.entries[REQUEST + "/evaluation/report.html"]["sha256"] = "a" * 64
+        with self.assertRaisesRegex(ValueError, "authenticated evidence"):
+            self.verify()
+        self.assertEqual(self.sessions, [])
 
     def test_prefect_state_parameters_deployment_and_history_must_match(self):
         original = copy.deepcopy(self.routes)
@@ -330,11 +261,11 @@ class StorageHttpTests(unittest.TestCase):
                 self.verify()
             self.assertEqual(self.sessions, [])
 
-    def test_redirect_does_not_forward_token_and_environment_proxy_is_ignored(self):
+    def test_redirect_is_not_followed_and_environment_proxy_is_ignored(self):
         self.override = lambda e, p: (
             "302 Found",
             [
-                ("Location", f"http://127.0.0.1:{self.port}/v1/sink"),
+                ("Location", f"http://127.0.0.1:{self.port}/api/sink"),
                 ("Content-Length", "0"),
             ],
             b"",
@@ -342,23 +273,19 @@ class StorageHttpTests(unittest.TestCase):
         with patch.dict(
             os.environ, {"http_proxy": "http://127.0.0.1:1", "no_proxy": ""}
         ):
-            status, _, _ = http.response(self.port, "/v1/status", TOKEN)
+            status, _, _ = http.response(self.port, "/api/health")
         self.assertEqual(status, 302)
         self.assertEqual(len(self.requests), 1)
-        self.assertEqual(self.requests[0][1], "/v1/status")
+        self.assertEqual(self.requests[0][1], "/api/health")
 
     def test_oversized_body_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "limit"):
-            http.response(self.port, "/v1/status", TOKEN, limit=4)
+            http.response(self.port, "/api/health", limit=3)
 
-    def test_invalid_route_or_header_credential_never_contacts_server(self):
-        for path, token in (
-            ("//external", TOKEN),
-            ("/api/health\r\nX: 1", TOKEN),
-            ("/v1/status", "bad\nheader"),
-        ):
+    def test_invalid_route_never_contacts_server(self):
+        for path in ("//external", "/api/health\r\nX: 1", "/unrelated"):
             with self.subTest(path=path), self.assertRaises(ValueError):
-                http.response(self.port, path, token)
+                http.response(self.port, path)
         self.assertEqual(self.requests, [])
 
     def test_short_body_or_total_response_deadline_blocks(self):

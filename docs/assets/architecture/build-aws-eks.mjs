@@ -295,9 +295,9 @@ edge('M2010 1380H1845V1545H1220V1580','config');
 label(1710,1527,'승인·결과 저장 → Ops',360);
 edge('M2343 1425V1490'); label(2470,1463,'실행 파일',195);
 card(2010,1490,665,155,'#FFFFFF','#D6CBE4');
-text(2035,1532,'ops-artifacts · :8010 / 결과 PVC',{size:28,weight:700,max:615});
-text(2035,1575,'전용 토큰 인증 · 기존 평가 자료 읽기',{size:24,max:615});
-text(2035,1616,'결과 PVC: 실행기 쓰기 · 결과 서버 읽기 전용',{size:22,fill:muted,max:615});
+text(2035,1532,'평가 실행기 전용 PVC',{size:28,weight:700,max:615});
+text(2035,1575,'실행 파일과 중간 작업 내역 보관',{size:24,max:615});
+text(2035,1616,'최종 결과는 Ops Service가 MySQL에 저장',{size:22,fill:muted,max:615});
 
 card(1980,1720,730,390,'#F2F8F6','#BDD7CE',24);
 text(2007,1765,'govbiz-observability · 관측',{size:28,weight:700,max:678});
@@ -315,7 +315,7 @@ text(2035,2069,'업무용 MySQL · Redis 및 Prefect SQLite와 분리',{size:20,
 // Draw cross-namespace calls above the namespace backgrounds so arrowheads stay visible.
 edge('M1925 1635H1950V1100H2010');
 edge('M1925 1730H1965V1565H2010');
-text(100,2146,'저장소 → ③ EBS gp3 · Prefect / 결과 PVC 분리 · 실행기와 결과 서버는 같은 노드에서 RWO 공유 · 실행 이미지는 ④ ECR에서 pull',{size:23,fill:muted,max:2600});
+text(100,2146,'저장소 → ③ EBS gp3 · Prefect와 평가 실행기 PVC 분리 · 실행 이미지는 ④ ECR에서 pull',{size:23,fill:muted,max:2600});
 
 
 parts.push('</g>');
@@ -350,8 +350,8 @@ text(1845,3197,'Argo의 권한을 확인하고 원하는 리소스 상태 반영
 text(1845,3237,'observability EC2에서 실행하는 Pod가 아님',{size:22,fill:muted,max:965});
 edge('M2325 3265V3300','deploy');
 card(1820,3300,1015,130,'#FFFFFF','#D3DEE5',20);
-text(1845,3340,'govbiz-eks · 업무·평가 앱 Deployment 6개',{size:27,weight:700,max:965});
-text(1845,3378,'Core · Catalog · AI · Ops · 평가 실행기 · 결과 서버',{size:23,max:965});
+text(1845,3340,'govbiz-eks · 업무·평가 앱 Deployment 5개',{size:27,weight:700,max:965});
+text(1845,3378,'Core · Catalog · AI · Ops · 평가 실행기',{size:23,max:965});
 text(1845,3410,'Deployment · Service · 배포 hook 등 동기화',{size:22,fill:muted,max:965});
 text(1820,3470,'배포 제어 경로 · 사용자 API 요청은 Argo를 거치지 않음',{size:22,fill:muted,max:1015});
 parts.push('<g transform="translate(0 1100)">');
@@ -471,7 +471,7 @@ edge('M1030 3411H2637V3331','image');
 text(1775,3394,'EKS 노드가 배포 파일에 지정된 이미지를 가져옴',{size:25,weight:700,fill:colors.image,anchor:'middle',max:1450});
 icon('vercel',1502,3423,27);
 text(1545,3446,'EKS 배포 성공 확인 후 → 같은 SHA의 Vercel 웹 전환',{size:23,fill:'#98631F',max:1350});
-text(90,3488,'자동 교체 범위: 애플리케이션·평가 실행기·결과 서버 · DB / PVC / 네트워크 / Langfuse는 별도 관리',{size:22,fill:muted,max:2800});
+text(90,3488,'자동 교체 범위: 애플리케이션·평가 실행기 · DB / PVC / 네트워크 / Langfuse는 별도 관리',{size:22,fill:muted,max:2800});
 
 parts.push('<path d="M70 3520H2930" stroke="#E4EBF0" stroke-width="2"/>');
 for(const [x,kind,name] of [[80,'runtime','요청 · 데이터'],[550,'scaling','자동확장 제어'],[1030,'config','조건부 연결'],[1490,'external','외부 API 호출'],[1980,'deploy','배포 파일 반영'],[2450,'image','이미지 저장·가져오기']]) {

@@ -282,9 +282,6 @@ def plan(
         }
     values[RUNNER]["image"] = runner_image
     values[RUNNER]["runner"] = {"opsApiUrl": ops_api_url, "langfuseUrl": langfuse_url}
-    values["ops-artifacts"].update(
-        image=record["images"]["ops-service"]
-    )
     with tempfile.TemporaryDirectory(
         prefix="govbiz-evaluation-publication-"
     ) as directory:
@@ -343,7 +340,7 @@ def plan(
                     "policyTypes": ["Ingress", "Egress"],
                     "egress": runner_egress(values[RUNNER]["runner"])
                     if name == RUNNER
-                    else prefect_egress() if name == "prefect" else [],
+                    else prefect_egress(),
                     "ingress": []
                     if name == RUNNER
                     else [
@@ -352,7 +349,7 @@ def plan(
                             "ports": [
                                 {
                                     "protocol": "TCP",
-                                    "port": 4200 if name == "prefect" else 8010,
+                                    "port": 4200,
                                 }
                             ],
                         }
@@ -379,7 +376,6 @@ def plan(
                 expected_init = {
                     "prefect": [values["prefect"]["image"]],
                     RUNNER: [],
-                    "ops-artifacts": [],
                 }[name]
                 if [c["image"] for c in pod.get("initContainers", [])] != expected_init:
                     raise ValueError(

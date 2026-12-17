@@ -71,7 +71,7 @@
     }
   },
   "pipeline": {
-    "sha256": "a346e1f81c3244322524d3e79c804bbb8917cda0036bd0e6606668e08d8dcf03",
+    "sha256": "c66789d55f64bfd254e8b5ba4e688d789063b9498ba389354e8343e9e66414cc",
     "files": {
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/question_materials.py": "853650a45b9258a3dd3c11a3261b3d3b616f06b856cfe4b8dbf1711704f7a2e8",
       "evaluation/support-program-evidence/question_generation.py": "baa0806f76b9adc0145ad75301b062970131c3c45c15868aa666ad5b58940f98",
@@ -100,7 +100,7 @@
       "backend/ops-service/apps/evaluations/catalog.py": "c9e97437a45bfd3b21878499355e9cdf5d68cda48a067b9f4e8c0133dbbb13ab",
       "backend/ops-service/apps/evaluations/execution_spec.py": "aeb21439649bf63b98084dc24e9e0d20420586ea1470c6929003ae4677a6d7f5",
       "backend/ops-service/apps/evaluations/quality_policy.py": "5130f61b4f41a0eb32b261f6fee65779b0166992c9d5f26d60959b0d63724e30",
-      "backend/ops-service/apps/evaluations/artifact_files.py": "146ed5e4ebabaa7499f9ee7ac6ce272439b19aa99f667297f8b1d5f5368e0207",
+      "backend/ops-service/apps/evaluations/artifact_files.py": "8476a032d747b467ea71bf84d4b773b4d1ab71e020fcbc27a88549ee96a3ee9d",
       "backend/ops-service/apps/evaluations/managed_materials.py": "a2c64d7e3829cce4c03897eda1db47ffa0faa73c5cc82cbca7a333ffe52a4052"
     }
   },

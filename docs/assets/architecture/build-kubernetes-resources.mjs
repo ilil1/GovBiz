@@ -94,15 +94,15 @@ icon('svc',82,504,36); text(132,531,'앱: ClusterIP · 데이터: Headless',{siz
 icon('job',858,504,36); text(908,531,'배포 Job: prepare / resume',{size:24,max:455});
 text(80,577,'EKS: Core·AI는 공유 노드에 분산 · Catalog·Ops는 각각 업무 DB와 같은 application 노드',{size:24,fill:palette.muted,max:1280});
 
-namespace(624,350,'govbiz-evaluation','평가 실행 · 결과 조회');
+namespace(624,350,'govbiz-evaluation','평가 일정 관리 · 실행');
 card(72,706,762,142,'deploy','Deployment → ReplicaSet → Pod',[
-  'prefect · evaluation-runner · ops-artifacts',
+  'prefect · evaluation-runner',
 ],{size:28});
 card(858,706,510,142,'pvc','PVC · 보존 데이터',[
-  'Prefect DB / 실행·결과 공유 볼륨',
+  'Prefect DB / 실행기 작업 파일',
 ],{fill:'#FFFBF3',size:27});
-icon('svc',82,867,36); text(132,894,'Prefect :4200 · 결과 API :8010 · 실행기는 Service 없음',{size:25,max:1190});
-text(80,944,'EKS: observability · 실행기·결과 API는 같은 Node에서 결과 PVC 공유 · Prefect DB는 별도 PVC',{size:24,fill:palette.muted,max:1280});
+icon('svc',82,867,36); text(132,894,'Prefect :4200 · 실행기는 Service 없음',{size:25,max:1190});
+text(80,944,'EKS: observability · 실행기는 결과를 Ops에 전송 · Prefect DB와 실행기 PVC는 분리',{size:24,fill:palette.muted,max:1280});
 
 namespace(998,350,'govbiz-observability','관측 · 추적 저장소');
 card(72,1080,762,142,'deploy','Deployment → ReplicaSet → Pod',[
@@ -133,7 +133,7 @@ card(858,1650,510,176,'svc','ClusterIP Service',[
 ],{fill:'#F4FBFA',size:26});
 text(80,1864,'관리자 → CloudFront /argocd/ → 기존 ALB·Gateway → 위 Service·Pod',{size:24,fill:palette.muted,max:1280});
 text(80,1906,'관리자 IP·로그인 제한 · repo-server·Redis도 내부 Service 사용 · Argo Pod는 PVC 없음',{size:24,fill:palette.muted,max:1280});
-text(80,1948,'EKS: observability Node · govbiz-eks는 업무·평가 앱 Deployment 6개 관리',{size:24,fill:palette.muted,max:1280});
+text(80,1948,'EKS: observability Node · govbiz-eks는 업무·평가 앱 Deployment 5개 관리',{size:24,fill:palette.muted,max:1280});
 
 rect(48,2002,1344,126,{fill:'#EDF3FE',stroke:'#BFCFF2'});
 icon('ns',72,2024,58);
@@ -184,7 +184,7 @@ card(80,266,372,162,'argocd','Argo CD',['argocd · observability','Core 4개 + �
 card(534,266,372,162,'control-plane','Control Plane',['API · etcd · 컨트롤러','Scheduler · EKS: AWS 관리'],{size:26});
 card(988,266,372,162,'node','Worker Node',['kubelet · containerd','Pod 실행·상태 보고']);
 arrow(460,346,520,346); arrow(914,346,974,346);
-text(80,462,'Argo도 Worker Node의 Pod · govbiz-eks는 업무·평가 앱 Deployment 6개를 관리합니다.',{size:24,fill:palette.muted,max:1270});
+text(80,462,'Argo도 Worker Node의 Pod · govbiz-eks는 업무·평가 앱 Deployment 5개를 관리합니다.',{size:24,fill:palette.muted,max:1270});
 text(80,501,'Argo의 배포 제어와 대시보드 접속은 별도 경로입니다. 실제 웹 요청은 아래 B를 따릅니다.',{size:23,fill:palette.muted,max:1270});
 text(80,540,'EKS는 상시 Pod 5개 · 기존 HTTPS 진입점 사용 · 로컬은 웹 서버 없는 Core Pod 4개',{size:24,fill:palette.muted,max:1270});
 

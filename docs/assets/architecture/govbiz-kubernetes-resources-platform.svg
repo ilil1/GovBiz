@@ -26,7 +26,7 @@
 <text x="1010" y="402" font-size="25" font-weight="400" fill="#52647B" text-anchor="start" data-max-width="328">Pod 실행·상태 보고</text>
 <path d="M460 346L520 346" fill="none" stroke="#326CE5" stroke-width="3" marker-end="url(#blue)"/>
 <path d="M914 346L974 346" fill="none" stroke="#326CE5" stroke-width="3" marker-end="url(#blue)"/>
-<text x="80" y="462" font-size="24" font-weight="400" fill="#52647B" text-anchor="start" data-max-width="1270">Argo도 Worker Node의 Pod · govbiz-eks는 업무·평가 앱 Deployment 6개를 관리합니다.</text>
+<text x="80" y="462" font-size="24" font-weight="400" fill="#52647B" text-anchor="start" data-max-width="1270">Argo도 Worker Node의 Pod · govbiz-eks는 업무·평가 앱 Deployment 5개를 관리합니다.</text>
 <text x="80" y="501" font-size="23" font-weight="400" fill="#52647B" text-anchor="start" data-max-width="1270">Argo의 배포 제어와 대시보드 접속은 별도 경로입니다. 실제 웹 요청은 아래 B를 따릅니다.</text>
 <text x="80" y="540" font-size="24" font-weight="400" fill="#52647B" text-anchor="start" data-max-width="1270">EKS는 상시 Pod 5개 · 기존 HTTPS 진입점 사용 · 로컬은 웹 서버 없는 Core Pod 4개</text>
 <g transform="translate(0 88)">

@@ -48,8 +48,7 @@ def _evidence_source(items):
         source = root + "/evaluation/answer-history"
         env = item["Config"].get("Env") or []
         evidence = [row.split("=", 1)[1] for row in env if row.startswith("LLMOPS_EVIDENCE_DIR=")]
-        remote = [row.split("=", 1)[1] for row in env if row.startswith("LLMOPS_ARTIFACT_URL=")]
-        if evidence != ["/evaluation-data"] or len(remote) > 1 or any(remote):
+        if evidence != ["/evaluation-data"]:
             raise ValueError("Unsupported evaluation evidence configuration")
         mounts = [row for row in item["Mounts"] if row.get("Destination") == "/evaluation-data"]
         if any(

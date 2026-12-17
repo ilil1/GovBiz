@@ -25,7 +25,6 @@ from fork_cluster import (
 
 ENDPOINTS = {
     "prefect": ("ops-compose-prefect", 4200),
-    "ops-artifacts": ("ops-compose-artifacts", 8010),
 }
 MANAGER = "govbiz-ops-bridge"
 STATE_KEY = "dev.govbiz.state-id"
@@ -55,12 +54,11 @@ def values():
             "DJANGO_COOKIE_SECURE": "false",
             "OPS_WEB_URL": "http://localhost:5173",
             "PREFECT_API_URL": "http://ops-compose-prefect:4200/api",
-            "LLMOPS_ARTIFACT_URL": "http://ops-compose-artifacts:8010",
             "LLMOPS_LIVE_ENABLED": "false",
             "LLMOPS_LIVE_FORCE_DISABLED": "true",
         },
         "secretName": "ops-runtime",
-        "secretKeys": ["DJANGO_SECRET_KEY", "DB_PASSWORD", "LLMOPS_ARTIFACT_TOKEN"],
+        "secretKeys": ["DJANGO_SECRET_KEY", "DB_PASSWORD"],
     }
 
 
@@ -132,8 +130,6 @@ def validate_network(settings, project, network, node, containers):
         ):
             raise ValueError("Expected one running Compose container for " + service)
         ports = container.get("Ports") or {}
-        if service == "ops-artifacts" and ports:
-            raise ValueError("Artifacts must not publish host ports")
         if any(
             binding.get("HostIp") != "127.0.0.1"
             for bindings in ports.values()
@@ -439,7 +435,7 @@ def connect(state, settings, project, *, check=False):
     from ops_runtime import BRIDGE, connection
     write_json(Path(state) / BRIDGE, connection(settings, project))
     print(
-        "Connected private Compose routes. Ops values written to ops-bridge-values.json; Run ops_runtime.py with the private artifact env file to activate local-image Ops."
+        "Connected private Compose routes. Ops values written to ops-bridge-values.json; Run ops_runtime.py to activate local-image Ops."
     )
 
 

@@ -6,9 +6,9 @@
 2026-10-12 저장소의 Compose·프록시 설정을 기준으로 작성했습니다. 실제 컨테이너를 시작하거나
 현재 데이터·포트·환경변수를 변경해 검증한 기록은 아닙니다.
 
-![GovBiz Docker Compose 로컬 전체 구성도](govbiz-compose-architecture.png?v=d7aa2f61d984)
+![GovBiz Docker Compose 로컬 전체 구성도](govbiz-compose-architecture.png?v=5ddfbcabf5e6)
 
-[PNG 크게 보기](govbiz-compose-architecture.png?v=d7aa2f61d984) · [SVG 원본](govbiz-compose-architecture.svg?v=ec2285a9265c) · [생성 스크립트](build-compose.mjs)
+[PNG 크게 보기](govbiz-compose-architecture.png?v=5ddfbcabf5e6) · [SVG 원본](govbiz-compose-architecture.svg?v=a1cd78fb8a4c) · [생성 스크립트](build-compose.mjs)
 
 ## 그림에서 선택한 실행 경로
 
@@ -17,7 +17,6 @@
 | 호스트 웹 | `pnpm dev:web`으로 React/Vite를 실행합니다. [Vite](../../../frontend/web/vite.config.ts)는 기본적으로 Core `localhost:8080`, LLMOps Ops `127.0.0.1:18001`에 프록시합니다. |
 | 업무 Compose | [업무 서비스](../../../infrastructure/compose.yaml)에 [Catalog overlay](../../../infrastructure/compose.catalog.yaml)를 합친 Core·Catalog·AI와 저장소입니다. 호스트 Vite를 사용할 때 같은 포트의 Compose `web`은 함께 시작하지 않습니다. |
 | LLMOps Compose | [관측·Prefect](../../../infrastructure/llmops/compose.yaml)와 [Ops·실행기](../../../infrastructure/llmops/compose.ops.yaml)를 `evaluation` profile로 실행합니다. `ops-mysql`·`ops-bootstrap`으로 초기화를 확인하고 Django Ops·ops-sync·평가 실행기를 각각 독립 컨테이너로 시작합니다. |
-| 선택 결과 서버 | [artifact overlay](../../../infrastructure/llmops/compose.artifacts.yaml)를 추가하면 Ops API·sync의 결과·평가 자료 mount를 제거하고 인증 HTTP로 조회합니다. 무료 평가용이며 모델 호출은 비활성화합니다. |
 | 모바일 | 호스트 Expo·iOS/Android 앱에서 같은 Core API를 사용합니다. API origin·Bearer 인증·USB reverse 등은 [모바일 실행 안내](../../../frontend/mobile/README.md#로컬-실행)를 따릅니다. |
 
 업무 Compose에서는 Core·Catalog·AI·Qdrant 등 필요한 서비스만 선택합니다. LLMOps는 별도 프로젝트로

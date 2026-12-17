@@ -40,7 +40,7 @@ const diagrams = [
     cards:[
       {step:'06', role:'배포 감지', icons:['argo'], title:'Argo CD', lines:['Git 배포 태그 감지','해당 YAML 동기화 시작'], fill:'#F0F5FF'},
       {step:'07', role:'배포 전 준비', icons:['job'], title:'PreSync Job', lines:['평가 접수 보호','진행 평가 확인','DB migration']},
-      {step:'08', role:'앱 교체', icons:['eks'], title:'Amazon EKS', lines:['지정한 ECR 이미지 사용','Deployment 6개 갱신','Pod 준비 상태 확인'], fill:'#F0F5FF'},
+      {step:'08', role:'앱 교체', icons:['eks'], title:'Amazon EKS', lines:['지정한 ECR 이미지 사용','Deployment 5개 갱신','Pod 준비 상태 확인'], fill:'#F0F5FF'},
       {step:'09', role:'배포 후 확인', icons:['job','codebuild'], title:'PostSync · 검증', lines:['평가 연결 확인·접수 복구','CodeBuild가 동기화와','앱 실행 상태 최종 확인']},
       {step:'10', role:'웹 운영 전환', icons:['vercel'], title:'Vercel', lines:['같은 커밋의 웹 빌드','최신 main·CI 재확인','govbiz.vercel.app 전환'], fill:'#F0F5FF'},
     ],

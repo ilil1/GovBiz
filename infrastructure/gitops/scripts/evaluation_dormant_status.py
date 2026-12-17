@@ -90,7 +90,7 @@ def observe(kube, ak, plan, report, rendered, *, started_resources=None):
     )
     replicas = {
         name: int(
-            started_resources is not None and name in ("prefect", "ops-artifacts")
+            started_resources is not None and name == "prefect"
         )
         for name in release.COMPONENTS
     }
@@ -341,14 +341,14 @@ def observe(kube, ak, plan, report, rendered, *, started_resources=None):
 
 
 def storage_workloads(kube, live, active_sets, node):
-    """Observe two Ready storage Pods and their exact Service destinations; no traffic."""
-    if set(active_sets) != {"prefect", "ops-artifacts"}:
+    """Observe the Ready Prefect Pod and its Service destination; no traffic."""
+    if set(active_sets) != {"prefect"}:
         raise ValueError(
-            "Both storage ReplicaSets must be ready; runner must stay stopped"
+            "The Prefect ReplicaSet must be ready; runner must stay stopped"
         )
     pods = [row for row in live if row["kind"] == "Pod"]
-    if len(pods) != 2:
-        raise ValueError("Only the two storage Pods may be present")
+    if len(pods) != 1:
+        raise ValueError("Only the Prefect Pod may be present")
     observed = {}
     for pod in pods:
         meta, spec, status = pod["metadata"], pod["spec"], pod.get("status", {})

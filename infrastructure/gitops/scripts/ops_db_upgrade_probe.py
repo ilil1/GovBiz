@@ -95,8 +95,6 @@ def configure(password):
         DB_PASSWORD=password,
         CORE_API_URL="http://disabled-core.invalid",
         PREFECT_API_URL="http://disabled-prefect.invalid/api",
-        LLMOPS_ARTIFACT_URL="",
-        LLMOPS_ARTIFACT_TOKEN="",
         LLMOPS_BUDGET_TOKEN="",
         LLMOPS_RESULTS_DIR="/tmp/results",
         LLMOPS_EVIDENCE_DIR="/tmp/evidence",

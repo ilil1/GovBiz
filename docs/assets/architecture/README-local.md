@@ -2,17 +2,17 @@
 
 [Docker Compose 로컬 구성](README-compose.md) · [아키텍처 이미지 목록](README.md)
 
-**2026-10-13 기준, LLMOps Kubernetes 통합과 GitOps 전환 후의 자동 배포 구성**입니다.
+**현재 저장소 기준, LLMOps Kubernetes 통합과 GitOps 전환 후의 자동 배포 구성**입니다.
 업무 서비스·평가 실행·관측 저장소와 Argo CD를 같은 kind 클러스터 안에 배치하고 Namespace로 구분했습니다.
 Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개발 모드에서 자동으로 앱을 관리한다는 뜻은 아닙니다.
 기존 그림의 Compose 평가 영역과 외부 HTTP 브리지를 Kubernetes Service·PVC로 교체했습니다.
 
-![GovBiz 업무·평가·관측과 Argo CD를 포함한 로컬 Kubernetes 구성](govbiz-local-architecture.png?v=48c4cfa3aa5b)
+![GovBiz 업무·평가·관측과 Argo CD를 포함한 로컬 Kubernetes 구성](govbiz-local-architecture.png?v=b2f2fe6608fd)
 
 ## 파일
 
-- [PNG](govbiz-local-architecture.png?v=48c4cfa3aa5b): 5,600 × 7,720, GitHub·발표 첨부용.
-- [SVG](govbiz-local-architecture.svg?v=dec1aa12eb01): 2,800 × 3,860, 로고가 내장된 편집 가능한 원본.
+- [PNG](govbiz-local-architecture.png?v=b2f2fe6608fd): 5,600 × 7,720, GitHub·발표 첨부용.
+- [SVG](govbiz-local-architecture.svg?v=4ed582fc2150): 2,800 × 3,860, 로고가 내장된 편집 가능한 원본.
 - [생성 스크립트](build-local.mjs): 기존 로컬 로고를 사용하며 클러스터·GHCR에 접근하지 않습니다.
 - 로고 출처·해시는 [Kubernetes 로고 목록](kubernetes-logo-sources.json), [RabbitMQ·MyBatis·OpenAI 로고 목록](logo-sources.json), [로고별 라이선스 안내](README.md#로고-출처)를 따릅니다.
 
@@ -21,7 +21,7 @@ Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개�
 | namespace | 실행 서비스 | 보존 데이터 |
 |---|---|---|
 | `govbiz-msa` | Core·Catalog·AI·Ops API와 같은 Pod의 `ops-sync` | Core·Catalog·Ops MySQL, 업무용 Redis·Elasticsearch·Qdrant·RabbitMQ의 PVC |
-| `govbiz-evaluation` | Prefect·`evaluation-runner`·`ops-artifacts` | Prefect SQLite 전용 PVC, 보고서·캡처·요약을 담는 결과 PVC |
+| `govbiz-evaluation` | Prefect·`evaluation-runner` | Prefect SQLite 전용 PVC, 평가 실행기 작업용 PVC |
 | `govbiz-observability` | Langfuse web·worker | PostgreSQL·ClickHouse·Redis·MinIO의 전용 StatefulSet·PVC 4개 |
 | `argocd` (GitOps 전환 시) | Argo CD Core의 application-controller·repo-server·ApplicationSet controller·Redis, 각각 Pod 1개 | 현재 Core 설치는 Argo용 PVC를 사용하지 않습니다. Git의 배포 설정과 Kubernetes의 Application·AppProject 리소스로 관리합니다. |
 
@@ -30,7 +30,7 @@ Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개�
 - Redis는 캐시·임시 상태 저장소, Elasticsearch는 검색 색인 저장소, RabbitMQ는 비동기 메시지 브로커로 구분합니다.
 - Core는 Redis에 검색 결과·조건을 저장·복원하고 Elasticsearch에서 키워드 후보를 조회합니다. Catalog는 Elasticsearch 색인을 생성·갱신합니다.
 - Ops는 Core 관리자 세션으로 권한을 확인하며, 평가·검토·예산은 별도 Ops MySQL에 보존합니다.
-- 실행기와 결과 서버는 같은 노드의 결과 RWO PVC를 공유합니다. 실행기는 쓰고 결과 서버는 읽기 전용으로 접근합니다.
+- Prefect DB와 평가 실행기의 작업 파일은 별도 PVC에 보관합니다. 최종 결과는 Ops가 MySQL에 저장합니다.
 - Langfuse 저장소는 업무 DB·Redis 및 Prefect SQLite와 분리합니다. 평가·관측 PVC는 복원·보존 절차와 `Retain` 정책을 유지합니다.
 
 근거: [서비스 Chart](../../../infrastructure/gitops/charts/),
@@ -48,8 +48,8 @@ Argo CD의 4개 Pod도 같은 노드에서 실행하며 EKS의 application·obse
 `repo-server`·`applicationset-controller`·Redis는 각각 Deployment입니다.
 현재 Core 설치에는 Argo용 PVC와 상시 `argocd-server` 웹 서버 Pod가 없습니다.
 
-`Git 배포 태그 → Argo → 로컬 Kubernetes API → 앱 Deployment 7개`가 배포 제어 경로입니다.
-자동 Application은 `govbiz-local` 하나이며 웹·Core·Catalog·AI·Ops·평가 실행기·결과 서버를 관리합니다.
+`Git 배포 태그 → Argo → 로컬 Kubernetes API → 앱 Deployment 6개`가 배포 제어 경로입니다.
+자동 Application은 `govbiz-local` 하나이며 웹·Core·Catalog·AI·Ops·평가 실행기를 관리합니다.
 기반 저장소·Prefect·Langfuse와 Argo 자체 설치는 이 자동 Application의 관리 범위 밖입니다.
 기본 개발 모드에서는 Argo가 업무 서비스를 소유하지 않으며, GitOps 전환 시 watcher 종료와
 최초 인계가 필요합니다. 과거 서비스별 Application 4개를 만드는 경로와 새 자동 경로를 혼용하지 않습니다.
@@ -77,8 +77,7 @@ AI Service → Langfuse 내부 Service (SDK 활성화·키 설정 시)
 ```
 
 namespace 사이의 요청은 **ClusterIP와 Service DNS**를 사용합니다.
-Ops는 `prefect.govbiz-evaluation.svc.cluster.local:4200`과
-`ops-artifacts.govbiz-evaluation.svc.cluster.local:8010`에 연결합니다.
+Ops는 `prefect.govbiz-evaluation.svc.cluster.local:4200`에 연결합니다.
 실행기는 `ops-service.govbiz-msa.svc.cluster.local:8000` 및
 `langfuse-web.govbiz-observability.svc.cluster.local:3000`을 사용합니다.
 NetworkPolicy로 통신 범위를 제한하고 인증값은 Secret으로 주입합니다.
@@ -157,7 +156,7 @@ Android 에뮬레이터는 `http://10.0.2.2:18080`을 앱의 API origin으로 �
 Chart가 리소스의 틀을 정의하고 `values`가 환경별 설정을 채웁니다.
 이 경로에서 Helm은 CI에서 배포 YAML을 생성하며, 실제 클러스터 반영은 Argo CD가 담당합니다.
 
-한 Application이 웹·업무·평가 앱 7개를 관리합니다. 접수 중지·진행 평가 확인·migration 후 교체하고,
+한 Application이 웹·업무·평가 앱 6개를 관리합니다. 접수 중지·진행 평가 확인·migration 후 교체하고,
 정상 상태와 평가 연결을 확인한 뒤 접수를 복구합니다. 자동 prune·selfHeal은 끕니다.
 기존 수동 Application의 최초 인계와 원격 활성화는 [자동 배포 안내](../../../infrastructure/gitops/docs/local-auto-sync.md)를 따릅니다.
 Prefect 서버·Langfuse·데이터 저장소의 설치 및 업그레이드는 별도이며 기존 실행 상태를 유지합니다.

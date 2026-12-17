@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import stat
 from contextlib import ExitStack
 from pathlib import Path
@@ -38,11 +37,6 @@ EVIDENCE_FILES = frozenset(
 def comparison_bytes(value):
     """Use the same bytes on the wire and after MySQL normalizes JSON object keys."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
-
-
-def validate_token(token):
-    if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
-        raise ValueError("A separate random artifact token of 32 to 256 characters is required")
 
 
 def result_name(run_id, name):

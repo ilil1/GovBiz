@@ -156,8 +156,6 @@ class InClusterConnectionsTests(unittest.TestCase):
                             "http://core-service.govbiz-msa.svc.cluster.local:8080")
                         self.assertEqual(env["PREFECT_API_URL"],
                             "http://prefect.govbiz-evaluation.svc.cluster.local:4200/api")
-                        self.assertEqual(env["LLMOPS_ARTIFACT_URL"],
-                            "http://ops-artifacts.govbiz-evaluation.svc.cluster.local:8010")
                         self.assertEqual(env["LLMOPS_LIVE_ENABLED"], "true")
                         self.assertEqual(env["LLMOPS_LIVE_FORCE_DISABLED"], "false")
                         self.assertEqual(env["LLMOPS_SCHEDULES_ENABLED"], "true")
@@ -194,7 +192,7 @@ class InClusterConnectionsTests(unittest.TestCase):
     def evaluation_values():
         values = {name: {"component": name, "image": "ghcr.io/fixture/" + name + DIGEST,
                   "replicas": 1, "storage": {"existingClaim": "restored-results", "node": "fixture-node"}}
-                  for name in ("prefect", "evaluation-runner", "ops-artifacts")}
+                  for name in ("prefect", "evaluation-runner")}
         values["prefect"]["storage"]["existingClaim"] = "restored-prefect"
         return values
 

@@ -50,7 +50,6 @@ MANAGEMENT = {
 
 class HttpTests(unittest.TestCase):
     def setUp(self):
-        self.artifact = Mock(poll=Mock(return_value=None), wait=Mock(return_value=0))
         self.ops = Mock(poll=Mock(return_value=None), wait=Mock(return_value=0))
         self.revoked = False
         self.defect = None
@@ -99,8 +98,6 @@ class HttpTests(unittest.TestCase):
             return 401, {}, b"{}"
         if token == "real-member-token":
             return 403, {}, b"{}"
-        if self.artifact.terminate.called:
-            return (200 if self.defect == "artifact_outage" else 404), {}, b"{}"
         return (
             200,
             {
@@ -112,9 +109,6 @@ class HttpTests(unittest.TestCase):
         )
 
     def run_probe(self):
-        reply = io.BytesIO(b'{"schema_version":1,"results_readable":true}')
-        client = Mock()
-        client.open.return_value = reply
         with (
             patch.dict(sys.modules, self.modules),
             patch.dict(
@@ -151,29 +145,24 @@ class HttpTests(unittest.TestCase):
                 return_value={"evidence": MANAGEMENT, "responses": {}},
             ),
             patch.object(probe, "response", side_effect=self.response),
-            patch.object(probe, "build_opener", return_value=client),
             patch.object(
-                probe.subprocess, "Popen", side_effect=[self.artifact, self.ops]
+                probe.subprocess, "Popen", return_value=self.ops
             ) as start,
         ):
             result = probe.check_http(RUNS, self.stages.append)
-            artifact_env = start.call_args_list[0].kwargs["env"]
-            ops_env = start.call_args_list[1].kwargs["env"]
-            self.assertNotIn("DB_PASSWORD", artifact_env)
+            ops_env = start.call_args.kwargs["env"]
             self.assertNotIn("OPENAI_API_KEY", ops_env)
             self.assertNotIn("CORE_LOGIN_PASSWORD", ops_env)
             self.assertEqual(ops_env["CORE_API_URL"], "http://127.0.0.1:8080")
-            self.assertEqual(artifact_env["LLMOPS_RESULTS_DIR"], "/restore")
-            self.assertEqual(artifact_env["LLMOPS_EVIDENCE_DIR"], "/evidence")
-            self.assertNotEqual(ops_env["LLMOPS_EVIDENCE_DIR"], "/evidence")
+            self.assertEqual(ops_env["LLMOPS_RESULTS_DIR"], "/restore")
+            self.assertEqual(ops_env["LLMOPS_EVIDENCE_DIR"], "/evidence")
             evidence.assert_called_once_with(Path("/evidence"))
-            self.assertNotEqual(ops_env["LLMOPS_RESULTS_DIR"], "/restore")
             self.assertEqual(ops_env["DB_USER"], "ops_restore_reader")
             self.assertEqual(browser.call_args.args[0]["email"], self.user.email)
             self.assertEqual(browser.call_args.args[1], set(result["report_responses"]))
             return result
 
-    def test_reports_real_auth_revocation_outage_and_cleanup(self):
+    def test_reports_real_auth_revocation_and_cleanup(self):
         result = self.run_probe()
         self.assertEqual(
             self.stages,
@@ -185,14 +174,12 @@ class HttpTests(unittest.TestCase):
                 "REPORTS",
                 "BROWSER",
                 "REVOCATION",
-                "ARTIFACT_OUTAGE",
                 "FILES",
             ],
         )
         self.assertEqual(result["matched_reports"], 3)
         self.assertTrue(result["core_admin_auth_verified"])
         self.assertEqual(result["auth_contract"], "restored_core_password_login")
-        self.assertTrue(result["artifact_outage_rejected"])
         self.assertTrue(result["revoked_session_rejected"])
         self.assertEqual(result["management_http"], MANAGEMENT)
         for request in RUNS:
@@ -202,7 +189,6 @@ class HttpTests(unittest.TestCase):
                 ],
                 {"body": REPORT.decode(), "headers": REPORT_HEADERS},
             )
-        self.assertTrue(self.artifact.terminate.called)
         self.assertTrue(self.ops.terminate.called)
 
     def test_http_defects_and_mutated_files_cannot_pass(self):
@@ -210,7 +196,6 @@ class HttpTests(unittest.TestCase):
             "readiness",
             "auth",
             "report",
-            "artifact_outage",
             "revoked",
             "files",
             "evidence_files",
@@ -221,14 +206,12 @@ class HttpTests(unittest.TestCase):
             with self.subTest(defect=defect), self.assertRaises(ValueError):
                 self.run_probe()
             self.assertTrue(self.ops.terminate.called)
-            self.assertTrue(self.artifact.terminate.called)
             self.assertEqual(
                 self.stages[-1],
                 {
                     "readiness": "SERVERS",
                     "auth": "REPORTS",
                     "report": "REPORTS",
-                    "artifact_outage": "ARTIFACT_OUTAGE",
                     "revoked": "REVOCATION",
                     "files": "FILES",
                     "evidence_files": "FILES",
@@ -287,7 +270,6 @@ class ContainerTests(unittest.TestCase):
             "auth_contract": "restored_core_password_login",
             "core_admin_auth_verified": True,
             "unauthorized_rejected": True,
-            "artifact_outage_rejected": True,
             "revoked_session_rejected": True,
             "files_unchanged": True,
             "servers_stopped": True,
@@ -773,7 +755,7 @@ class BrowserTransportTests(unittest.TestCase):
         }
         for key, value in (
             ("port", True),
-            ("port", 8010),
+            ("port", 9999),
             ("method", "POST"),
             ("path", "http://external.invalid"),
             ("path", "/api/v1/ops/unknown"),

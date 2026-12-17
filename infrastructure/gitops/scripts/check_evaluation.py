@@ -13,7 +13,7 @@ import yaml
 from deployment_candidate import HELM_VERSION, KUBE_VERSION
 
 CHART = Path(__file__).resolve().parents[1] / "charts/govbiz-evaluation"
-COMPONENTS = ("prefect", "evaluation-runner", "ops-artifacts")
+COMPONENTS = ("prefect", "evaluation-runner")
 OPS_ORIGIN = "http://ops-service.govbiz-msa.svc.cluster.local:8000"
 LANGFUSE_ORIGIN = "http://langfuse-web.govbiz-observability.svc.cluster.local:3000"
 
@@ -119,31 +119,24 @@ def enable_in_cluster_evaluation(values):
 def validate_bundle(values):
     """Check relationships that a single independent Helm release cannot check."""
     if set(values) != set(COMPONENTS):
-        raise ValueError("All three independent evaluation releases are required")
+        raise ValueError("Both independent evaluation releases are required")
     for component, value in values.items():
         if value.get("component") != component:
             raise ValueError("Evaluation component differs from its release")
-    prefect, runner, artifacts = (values[name] for name in COMPONENTS)
+    prefect, runner = (values[name] for name in COMPONENTS)
     live = runner.get("liveEvaluation", False)
     if (
         prefect.get("liveEvaluation", False) != live
         or live != bool(runner["runner"].get("openaiIPv4"))
-        or artifacts.get("liveEvaluation", False)
     ):
         raise ValueError("Prefect scheduling and live runner settings must match")
     runner_egress(runner["runner"])
-    if runner["storage"] != artifacts["storage"]:
-        raise ValueError("Runner and artifacts must share the same claim and node")
     if prefect["storage"]["existingClaim"] == runner["storage"]["existingClaim"]:
         raise ValueError("Prefect and evaluation results need separate claims")
-    if "evidenceImage" in artifacts:
-        raise ValueError("The Ops image owns historical answers; remove evidenceImage")
     if len({value.get("allowLocalImages", False) for value in values.values()}) != 1:
         raise ValueError("Local image mode must be consistent across releases")
-    if runner.get("replicas", 0) == 1 and any(
-        value.get("replicas", 0) != 1 for value in (prefect, artifacts)
-    ):
-        raise ValueError("A runner requires both Prefect and artifact replicas")
+    if runner.get("replicas", 0) == 1 and prefect.get("replicas", 0) != 1:
+        raise ValueError("A runner requires a Prefect replica")
 
 
 def render_bundle(values, namespace="govbiz-evaluation", helm="helm", *, chart=CHART):

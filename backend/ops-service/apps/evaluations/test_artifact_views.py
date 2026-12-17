@@ -79,14 +79,12 @@ class ArtifactBoundaryTests(SimpleTestCase):
             patch.object(artifact_store, "read_db_artifact", return_value=None),
             patch.object(artifact_store, "legacy_fallback_allowed", return_value=False),
             patch.object(artifact_store, "read_file") as legacy_file,
-            patch.object(artifact_store, "remote_read") as remote,
         ):
             with self.assertRaises(ResultsUnavailable):
                 artifact_store.read_artifact(self.run_id, "request.json")
             with self.assertRaises(ResultsUnavailable):
                 artifact_store.read_usage_receipt(self.run_id, 0)
             legacy_file.assert_not_called()
-            remote.assert_not_called()
 
     def test_idempotent_put_ignores_precondition_but_different_bytes_conflict(self):
         raw = b'{"ok":true}'

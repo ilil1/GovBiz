@@ -52,9 +52,7 @@ class PreservationTests(unittest.TestCase):
                 values["opsSync"] = {"enabled": True}
                 values["env"].update(
                     PREFECT_API_URL="http://PRIVATE-prefect:4200/api",
-                    LLMOPS_ARTIFACT_URL="http://PRIVATE-artifacts:8010",
                 )
-                values["secretKeys"].append("LLMOPS_ARTIFACT_TOKEN")
             rows = [
                 {"name": key, "value": value} for key, value in values["env"].items()
             ]

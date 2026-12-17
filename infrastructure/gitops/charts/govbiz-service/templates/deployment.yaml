@@ -53,18 +53,16 @@
   {{- if ne .Values.serviceName "ops-service" -}}
     {{- fail "opsSync is only supported by ops-service" -}}
   {{- end -}}
-  {{- range $key := list "PREFECT_API_URL" "LLMOPS_ARTIFACT_URL" -}}
-    {{- $url := toString (default "" (index $.Values.env $key)) -}}
-    {{- if not (regexMatch `^https?://[^/?#@[:space:]\\]+(/[^?#[:space:]\\]*)?$` $url) -}}
-      {{- fail (printf "opsSync requires an HTTP(S) %s without credentials, query or fragment" $key) -}}
-    {{- end -}}
-    {{- $host := (urlParse $url).host -}}
-    {{- if regexMatch `(?i)(\.invalid|^localhost|^127\.[0-9.]+|^\[::1\])(:[0-9]+)?$` $host -}}
-      {{- fail (printf "opsSync requires a reachable remote %s, not a placeholder or loopback" $key) -}}
-    {{- end -}}
+  {{- $url := toString (default "" .Values.env.PREFECT_API_URL) -}}
+  {{- if not (regexMatch `^https?://[^/?#@[:space:]\\]+(/[^?#[:space:]\\]*)?$` $url) -}}
+    {{- fail "opsSync requires an HTTP(S) PREFECT_API_URL without credentials, query or fragment" -}}
   {{- end -}}
-  {{- if or (ne .Values.secretName "ops-runtime") (not (has "LLMOPS_ARTIFACT_TOKEN" .Values.secretKeys)) -}}
-    {{- fail "opsSync requires LLMOPS_ARTIFACT_TOKEN in ops-runtime secretKeys" -}}
+  {{- $host := (urlParse $url).host -}}
+  {{- if regexMatch `(?i)(\.invalid|^localhost|^127\.[0-9.]+|^\[::1\])(:[0-9]+)?$` $host -}}
+    {{- fail "opsSync requires a reachable remote PREFECT_API_URL, not a placeholder or loopback" -}}
+  {{- end -}}
+  {{- if ne .Values.secretName "ops-runtime" -}}
+    {{- fail "opsSync requires ops-runtime" -}}
   {{- end -}}
 {{- end -}}
 apiVersion: apps/v1

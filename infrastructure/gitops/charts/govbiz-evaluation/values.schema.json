@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "required": ["component", "replicas", "image", "allowLocalImages", "imagePullSecrets", "storage", "runner", "resources"],
   "properties": {
-    "component": {"enum": ["prefect", "evaluation-runner", "ops-artifacts"]},
+    "component": {"enum": ["prefect", "evaluation-runner"]},
     "replicas": {"type": "integer", "minimum": 0, "maximum": 1},
     "image": {"type": "string", "minLength": 1},
     "allowLocalImages": {"type": "boolean"},

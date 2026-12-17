@@ -5,7 +5,6 @@ and records partial failures without automatic image rollback or database restor
 """
 
 import argparse
-import base64
 import hashlib
 import inspect
 import io
@@ -26,7 +25,7 @@ from ops_db_upgrade_probe import source_digest
 database = initial.database
 cluster = initial.cluster
 storage = database.storage
-SERVICES = ("ops-artifacts", "evaluation-runner")
+RUNNER = "evaluation-runner"
 PREFECT_HEALTH_PROBE = """import http.client
 connection = http.client.HTTPConnection('127.0.0.1', 4200, timeout=2)
 try:
@@ -195,145 +194,106 @@ def image_release(image, *, runner=False):
     return {"image_id": identity, "release_sha256": digest}
 
 
-def compose_definition(settings, project, items, images):
+def compose_definition(project, item, image):
     """Preserve inspected runtime inputs; create no networks, stores or dependencies."""
     definition = {"name": project, "services": {}, "volumes": {}, "networks": {}}
-    evidence_path = str(
-        (database.REPOSITORY_ROOT / "evaluation/answer-history").resolve()
-    )
-    for name in SERVICES:
-        item = items[name]
-        config, host = item["Config"], item["HostConfig"]
-        labels = config.get("Labels") or {}
-        env = storage.environment(item)
-        if (
-            labels.get("com.docker.compose.project") != project
-            or labels.get("com.docker.compose.service") != name
-            or str(labels.get("com.docker.compose.oneoff", "false")).lower() != "false"
-            or config.get("User") != "10001:10001"
-            or config.get("Entrypoint")
-            or config.get("Healthcheck")
-            or len(config["Env"]) != len(env)
-            or host.get("Privileged")
-            or host.get("PortBindings")
-            or host.get("CapAdd")
-            or host.get("Devices")
-            or host.get("Sysctls")
-            or host.get("ExtraHosts")
-            or host.get("PidMode")
-            or host.get("IpcMode") not in (None, "private")
-            or not host.get("Init")
-            or host.get("RestartPolicy", {}).get("Name") != "unless-stopped"
-            or any(env.get(flag, "false").lower() != "false" for flag in storage.FLAGS)
-            or env.get("OPENAI_API_KEY")
-        ):
-            raise ValueError("Unsupported or non-free Compose runtime configuration")
-        base = database.read_json(["docker", "image", "inspect", item["Image"]])[0]
-        defaults = dict(row.split("=", 1) for row in base["Config"].get("Env", []))
-        env = {key: value for key, value in env.items() if defaults.get(key) != value}
-        if name == "evaluation-runner":
-            env.update({flag: "false" for flag in storage.FLAGS})
-            env["OPENAI_API_KEY"] = ""
-        mounts = item["Mounts"]
-        results = [row for row in mounts if row["Destination"] == "/results"]
-        if (
-            len(results) != 1
-            or results[0].get("Type") != "volume"
-            or results[0].get("Name") != project + "_ops-results"
-            or results[0].get("RW") is not (name == "evaluation-runner")
-        ):
-            raise ValueError("Result volume identity or write ownership changed")
-        volumes = [
-            {
-                "type": "volume",
-                "source": "ops-results",
-                "target": "/results",
-                "read_only": name == "ops-artifacts",
-            }
-        ]
-        if name == "ops-artifacts":
-            evidence = [
-                row for row in mounts if row["Destination"] == "/evaluation-data"
-            ]
-            if (
-                len(mounts) != 2
-                or len(evidence) != 1
-                or evidence[0].get("Type") != "bind"
-                or evidence[0].get("RW") is not False
-            ):
-                raise ValueError(
-                    "Artifact evidence must be this checkout's read-only data"
-                )
-            verify_evidence_mount(
-                item, evidence[0]["Source"], evidence_path, images[name]
-            )
-            volumes.append(
-                {
-                    "type": "bind",
-                    "source": evidence_path,
-                    "target": "/evaluation-data",
-                    "read_only": True,
-                    "bind": {"create_host_path": False},
-                }
-            )
-            if (
-                config.get("Cmd", [])[:2]
-                != ["gunicorn", "apps.evaluations.artifact_server:create_app()"]
-                or host.get("ReadonlyRootfs") is not True
-            ):
-                raise ValueError("Unexpected artifact process or writable root")
-        elif (
-            len(mounts) != 1
-            or config.get("Cmd")
-            != [
-                "/app/pipelines/.venv/bin/python",
-                "-m",
-                "pipelines.serve",
-            ]
-            or config.get("WorkingDir") != "/app"
-        ):
-            raise ValueError("Unexpected runner command, working directory or mount")
-        networks = item["NetworkSettings"]["Networks"]
-        required = {project + "_default"}
-        if name == "ops-artifacts":
-            required.add(runtime.ops_bridge.network_name(settings))
-        if set(networks) != required:
-            raise ValueError("Unexpected Compose network attachment")
-        for network in required:
-            actual = database.read_json(["docker", "network", "inspect", network])[0]
-            allowed_ids = {actual["Id"]} | (
-                {""} if not item["State"]["Running"] else set()
-            )
-            if (
-                networks[network]["NetworkID"] not in allowed_ids
-                or actual.get("Labels", {}).get("com.docker.compose.project") != project
-            ):
-                raise ValueError("Compose network ownership changed")
-            definition["networks"][network] = {"external": True, "name": network}
-        service = {
-            "image": images[name],
-            "init": True,
-            "user": config["User"],
-            "working_dir": config["WorkingDir"],
-            "command": config["Cmd"],
-            "environment": env,
-            "volumes": volumes,
-            "networks": {network: {} for network in sorted(required)},
-            "read_only": bool(host.get("ReadonlyRootfs")),
-            "restart": "unless-stopped",
-            "cap_drop": host.get("CapDrop") or [],
-            "security_opt": host.get("SecurityOpt") or [],
+    config, host = item["Config"], item["HostConfig"]
+    labels = config.get("Labels") or {}
+    env = storage.environment(item)
+    if (
+        labels.get("com.docker.compose.project") != project
+        or labels.get("com.docker.compose.service") != RUNNER
+        or str(labels.get("com.docker.compose.oneoff", "false")).lower() != "false"
+        or config.get("User") != "10001:10001"
+        or config.get("Entrypoint")
+        or config.get("Healthcheck")
+        or len(config["Env"]) != len(env)
+        or host.get("Privileged")
+        or host.get("PortBindings")
+        or host.get("CapAdd")
+        or host.get("Devices")
+        or host.get("Sysctls")
+        or host.get("ExtraHosts")
+        or host.get("PidMode")
+        or host.get("IpcMode") not in (None, "private")
+        or not host.get("Init")
+        or host.get("RestartPolicy", {}).get("Name") != "unless-stopped"
+        or any(env.get(flag, "false").lower() != "false" for flag in storage.FLAGS)
+        or env.get("OPENAI_API_KEY")
+    ):
+        raise ValueError("Unsupported or non-free Compose runtime configuration")
+    base = database.read_json(["docker", "image", "inspect", item["Image"]])[0]
+    defaults = dict(row.split("=", 1) for row in base["Config"].get("Env", []))
+    env = {key: value for key, value in env.items() if defaults.get(key) != value}
+    env.update({flag: "false" for flag in storage.FLAGS})
+    env["OPENAI_API_KEY"] = ""
+    mounts = item["Mounts"]
+    results = [row for row in mounts if row["Destination"] == "/results"]
+    if (
+        len(results) != 1
+        or results[0].get("Type") != "volume"
+        or results[0].get("Name") != project + "_ops-results"
+        or results[0].get("RW") is not True
+    ):
+        raise ValueError("Result volume identity or write ownership changed")
+    volumes = [
+        {
+            "type": "volume",
+            "source": "ops-results",
+            "target": "/results",
+            "read_only": False,
         }
-        if host.get("Tmpfs"):
-            service["tmpfs"] = [
-                name + ":" + value for name, value in host["Tmpfs"].items()
-            ]
-        for source, target in (("Memory", "mem_limit"), ("PidsLimit", "pids_limit")):
-            if host.get(source):
-                service[target] = host[source]
-        if host.get("NanoCpus"):
-            service["cpus"] = host["NanoCpus"] / 1_000_000_000
-        definition["services"][name] = service
+    ]
+    if (
+        len(mounts) != 1
+        or config.get("Cmd")
+        != [
+            "/app/pipelines/.venv/bin/python",
+            "-m",
+            "pipelines.serve",
+        ]
+        or config.get("WorkingDir") != "/app"
+    ):
+        raise ValueError("Unexpected runner command, working directory or mount")
+    networks = item["NetworkSettings"]["Networks"]
+    required = {project + "_default"}
+    if set(networks) != required:
+        raise ValueError("Unexpected Compose network attachment")
+    for network in required:
+        actual = database.read_json(["docker", "network", "inspect", network])[0]
+        allowed_ids = {actual["Id"]} | (
+            {""} if not item["State"]["Running"] else set()
+        )
+        if (
+            networks[network]["NetworkID"] not in allowed_ids
+            or actual.get("Labels", {}).get("com.docker.compose.project") != project
+        ):
+            raise ValueError("Compose network ownership changed")
+        definition["networks"][network] = {"external": True, "name": network}
+    service = {
+        "image": image,
+        "init": True,
+        "user": config["User"],
+        "working_dir": config["WorkingDir"],
+        "command": config["Cmd"],
+        "environment": env,
+        "volumes": volumes,
+        "networks": {network: {} for network in sorted(required)},
+        "read_only": bool(host.get("ReadonlyRootfs")),
+        "restart": "unless-stopped",
+        "cap_drop": host.get("CapDrop") or [],
+        "security_opt": host.get("SecurityOpt") or [],
+    }
+    if host.get("Tmpfs"):
+        service["tmpfs"] = [
+            name + ":" + value for name, value in host["Tmpfs"].items()
+        ]
+    for source, target in (("Memory", "mem_limit"), ("PidsLimit", "pids_limit")):
+        if host.get(source):
+            service[target] = host[source]
+    if host.get("NanoCpus"):
+        service["cpus"] = host["NanoCpus"] / 1_000_000_000
+    definition["services"][RUNNER] = service
     volume = database.read_json(
         ["docker", "volume", "inspect", project + "_ops-results"]
     )[0]
@@ -349,64 +309,6 @@ def compose_definition(settings, project, items, images):
     return definition
 
 
-def verify_evidence_mount(item, mounted_source, evidence_path, image):
-    if str(Path(mounted_source).resolve()) == evidence_path:
-        return
-    # Docker Desktop rewrites WSL paths. Never trust the rewritten prefix alone:
-    # compare the existing mount's device/inode with a probe of ONLY repo data.
-    if not item["State"]["Running"] or not re.fullmatch(
-        r"/run/desktop/mnt/host/wsl/docker-desktop-bind-mounts/[^/]+/[a-f0-9]{64}",
-        mounted_source,
-    ):
-        raise ValueError("Artifact data mount is not this checkout")
-    program = (
-        "import os,json,stat;s=os.stat('/evaluation-data',follow_symlinks=False);"
-        "assert stat.S_ISDIR(s.st_mode);print(json.dumps([s.st_dev,s.st_ino]))"
-    )
-    expected = json.loads(
-        storage.run(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "--pull=never",
-                "--network=none",
-                "--read-only",
-                "--cap-drop=ALL",
-                "--security-opt=no-new-privileges:true",
-                "--mount",
-                "type=bind,source="
-                + evidence_path
-                + ",target=/evaluation-data,readonly",
-                "--entrypoint",
-                "python",
-                image,
-                "-B",
-                "-c",
-                program,
-            ]
-        )
-    )
-    actual = json.loads(
-        storage.run(
-            [
-                "docker",
-                "exec",
-                item["Id"],
-                "python",
-                "-B",
-                "-c",
-                program,
-            ]
-        )
-    )
-    if (
-        not isinstance(expected, list)
-        or len(expected) != 2
-        or any(type(value) is not int or value <= 0 for value in expected)
-        or actual != expected
-    ):
-        raise ValueError("Docker Desktop mount differs from this checkout's data")
 
 
 def verify_compose_input(definition):
@@ -429,14 +331,13 @@ def verify_compose_input(definition):
             data=json.dumps(escaped).encode(),
         )
     )
-    for name in SERVICES:
-        for field in ("environment", "image", "command"):
-            # `config` retains escaped dollars; Compose unescapes them at create.
-            # The opt-in Docker test checks the actual container environment too.
-            if resolved["services"][name][field] != escaped["services"][name][field]:
-                raise ValueError(
-                    "Compose interpolation changed the private runtime inputs"
-                )
+    for field in ("environment", "image", "command"):
+        # `config` retains escaped dollars; Compose unescapes them at create.
+        # The opt-in Docker test checks the actual container environment too.
+        if resolved["services"][RUNNER][field] != escaped["services"][RUNNER][field]:
+            raise ValueError(
+                "Compose interpolation changed the private runtime inputs"
+            )
 
 
 def compose_input(value):
@@ -599,26 +500,15 @@ def rollout(args):
     if ops["image_id"] != record["target_image_id"]:
         raise ValueError("Migration target image changed")
     project = source["compose_project"]
-    items = {name: service_container(project, name) for name in SERVICES}
-    if items["evaluation-runner"]["Id"] not in source["writers"]:
+    item = service_container(project, RUNNER)
+    if item["Id"] not in source["writers"]:
         raise ValueError("Runner differs from the frozen migration source")
-    images = {"ops-artifacts": ops["image_id"], "evaluation-runner": runner["image_id"]}
-    definition = compose_definition(settings, project, items, images)
+    image = runner["image_id"]
+    definition = compose_definition(project, item, image)
     verify_compose_input(definition)
     prefect_id = next(
         key for key, row in source["writers"].items() if row["service"] == "prefect"
     )
-    secret = database.read_json(
-        namespaced + ["get", "secret", "ops-runtime", "-o", "json"]
-    )
-    token = base64.b64decode(
-        secret["data"]["LLMOPS_ARTIFACT_TOKEN"], validate=True
-    ).decode()
-    if (
-        storage.environment(items["ops-artifacts"]).get("LLMOPS_ARTIFACT_TOKEN")
-        != token
-    ):
-        raise ValueError("Artifact authentication differs from Ops")
     report = {
         "schema_version": 1,
         "scope": "ops_initial_runtime",
@@ -626,7 +516,7 @@ def rollout(args):
         "migration_request_id": record["pause"]["request_id"],
         "state_id": settings["stateId"],
         "source_sha": record["source_sha"],
-        "images": images,
+        "images": {RUNNER: image},
         "release_sha256": ops["release_sha256"],
         "ci": evidence,
         "stages": {},
@@ -655,15 +545,11 @@ def rollout(args):
             raise ValueError("CI changed during rollout verification")
         if json.loads(baseline_path.read_text()) != baseline:
             raise ValueError("Local baseline changed")
-        for name in SERVICES:
-            if (
-                service_container(project, name) != items[name]
-                or database.read_json(["docker", "image", "inspect", images[name]])[0][
-                    "Id"
-                ]
-                != images[name]
-            ):
-                raise ValueError("Compose runtime changed before rollout")
+        if (
+            service_container(project, RUNNER) != item
+            or database.read_json(["docker", "image", "inspect", image])[0]["Id"] != image
+        ):
+            raise ValueError("Compose runtime changed before rollout")
         initial.verify_pause(command, record["pause"])
         require_loaded_image(state, settings, record)
         require_completed_job(namespaced, record)
@@ -685,40 +571,36 @@ def rollout(args):
         verify_frozen()
         stage("prefect_start", lambda: storage.run(["docker", "start", prefect_id]))
         stage("prefect_health", lambda: wait_prefect_ready(prefect_id))
-        for service in SERVICES:
-            stage(
-                service + "_replace",
-                lambda service=service: storage.run(
-                    [
-                        "docker",
-                        "compose",
-                        "--env-file",
-                        "/dev/null",
-                        "--project-name",
-                        project,
-                        "-f",
-                        "-",
-                        "up",
-                        "-d",
-                        "--no-deps",
-                        "--no-build",
-                        "--pull",
-                        "never",
-                        "--force-recreate",
-                        service,
-                    ],
-                    data=json.dumps(compose_input(definition)).encode(),
-                    timeout=180,
-                ),
-            )
-        actual = {name: service_container(project, name) for name in SERVICES}
+        stage(
+            RUNNER + "_replace",
+            lambda: storage.run(
+                [
+                    "docker",
+                    "compose",
+                    "--env-file",
+                    "/dev/null",
+                    "--project-name",
+                    project,
+                    "-f",
+                    "-",
+                    "up",
+                    "-d",
+                    "--no-deps",
+                    "--no-build",
+                    "--pull",
+                    "never",
+                    "--force-recreate",
+                    RUNNER,
+                ],
+                data=json.dumps(compose_input(definition)).encode(),
+                timeout=180,
+            ),
+        )
+        actual = service_container(project, RUNNER)
         if (
-            any(
-                actual[name]["Image"] != images[name]
-                or not actual[name]["State"]["Running"]
-                for name in SERVICES
-            )
-            or compose_definition(settings, project, actual, images) != definition
+            actual["Image"] != image
+            or not actual["State"]["Running"]
+            or compose_definition(project, actual, image) != definition
         ):
             raise ValueError(
                 "Recreated Compose runtime differs from the verified inputs"
@@ -732,10 +614,6 @@ def rollout(args):
         stage(
             "bridge_refresh",
             lambda: runtime.ops_bridge.connect(state, settings, project),
-        )
-        stage(
-            "artifact_auth",
-            lambda: runtime.verify_artifact_token(settings, project, token),
         )
         require_same_database(namespaced, source)
         require_loaded_image(state, settings, record)
@@ -824,7 +702,7 @@ def rollout(args):
         )
         report.update(
             status="ROLLED_OUT_PAUSED",
-            containers={name: item["Id"] for name, item in actual.items()},
+            containers={RUNNER: actual["Id"]},
         )
         cluster.write_json(journal, report)
     except BaseException as error:

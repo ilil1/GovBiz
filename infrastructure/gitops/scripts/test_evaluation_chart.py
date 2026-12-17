@@ -96,7 +96,7 @@ class EvaluationChartTests(unittest.TestCase):
             rule = spec["ingress"][0]
             self.assertEqual(
                 rule["ports"],
-                [{"protocol": "TCP", "port": 4200 if component == "prefect" else 8010}],
+                [{"protocol": "TCP", "port": 4200}],
             )
             peers = [
                 {
@@ -222,40 +222,15 @@ class EvaluationChartTests(unittest.TestCase):
                     self.render_one("evaluation-runner", values).returncode, 0
                 )
 
-    def test_shared_results_have_one_writer_and_no_runner_dependency_for_archives(self):
-        pods = {
-            name: workload(rows)["spec"]["template"]["spec"]
-            for name, rows in self.resources.items()
-        }
-        for name, readonly in (("evaluation-runner", False), ("ops-artifacts", True)):
-            data = next(row for row in pods[name]["volumes"] if row["name"] == "data")
-            mount = next(
-                row
-                for row in pods[name]["containers"][0]["volumeMounts"]
-                if row["name"] == "data"
-            )
-            self.assertEqual(
-                data["persistentVolumeClaim"],
-                {"claimName": "restored-results", "readOnly": readonly},
-            )
-            self.assertEqual(mount["readOnly"], readonly)
-        self.assertEqual(
-            pods["evaluation-runner"]["nodeSelector"],
-            pods["ops-artifacts"]["nodeSelector"],
-        )
-        self.assertFalse(pods["ops-artifacts"].get("initContainers"))
+    def test_runner_owns_the_results_claim(self):
+        self.assertEqual(set(self.resources), {"prefect", "evaluation-runner"})
+        pod = workload(self.resources["evaluation-runner"])["spec"]["template"]["spec"]
+        data = next(row for row in pod["volumes"] if row["name"] == "data")
+        mount = next(row for row in pod["containers"][0]["volumeMounts"] if row["name"] == "data")
+        self.assertEqual(data["persistentVolumeClaim"], {"claimName": "restored-results", "readOnly": False})
+        self.assertFalse(mount["readOnly"])
 
-    def test_ops_image_serves_its_archive_without_runner_copy_or_volume_overlay(self):
-        values = bundle()
-        pod = workload(check.render_bundle(values)["ops-artifacts"])["spec"]["template"]["spec"]
-        (artifacts,) = pod["containers"]
-        self.assertEqual(artifacts["image"], values["ops-artifacts"]["image"])
-        self.assertTrue(artifacts["securityContext"]["readOnlyRootFilesystem"])
-        self.assertIn({"name": "LLMOPS_EVIDENCE_DIR", "value": "/evaluation-data"}, artifacts["env"])
-        self.assertNotIn("/evaluation-data", {item["mountPath"] for item in artifacts["volumeMounts"]})
-        self.assertNotIn("evidence", {item["name"] for item in pod["volumes"]})
-
-    def test_default_runner_is_free_and_secrets_do_not_enter_prefect_or_artifacts(self):
+    def test_default_runner_is_free_and_secrets_do_not_enter_prefect(self):
         envs = {
             name: {
                 row["name"]: row
@@ -276,7 +251,6 @@ class EvaluationChartTests(unittest.TestCase):
         )
         expected = {
             "prefect": set(),
-            "ops-artifacts": {"LLMOPS_ARTIFACT_TOKEN"},
             "evaluation-runner": {
                 "LLMOPS_BUDGET_TOKEN",
                 "LANGFUSE_PUBLIC_KEY",
@@ -330,12 +304,9 @@ class EvaluationChartTests(unittest.TestCase):
             ("evaluation-runner", {"env": {"LLMOPS_LIVE_ENABLED": "true"}}),
             ("evaluation-runner", {"secretKeys": ["OPENAI_API_KEY"]}),
             ("evaluation-runner", {"liveEvaluation": True}),
-            ("ops-artifacts", {"liveEvaluation": True}),
             ("prefect", {"liveEvaluation": True, "allowLocalImages": True}),
             ("evaluation-runner", {"command": ["sh"]}),
             ("prefect", {"volumes": [{"hostPath": {"path": "/"}}]}),
-            ("ops-artifacts", {"evidenceImage": "runner:latest"}),
-            ("ops-artifacts", {"runner": {"opsApiUrl": "http://ops:8000"}}),
         ]
         runner = bundle()["evaluation-runner"]["runner"]
         for address in ("0.0.0.0/0", "10.0.0.1", "127.0.0.1", "169.254.169.254", "224.0.0.1"):
@@ -418,23 +389,14 @@ class EvaluationChartTests(unittest.TestCase):
 
     def test_cross_release_mismatch_is_rejected_before_helm(self):
         for change in (
-            "claim",
-            "node",
             "prefect_claim",
-            "fixtures",
             "missing",
             "mode",
             "runner_only",
         ):
             values = bundle()
-            if change in {"claim", "node"}:
-                values["ops-artifacts"]["storage"][
-                    "existingClaim" if change == "claim" else "node"
-                ] = "different"
-            elif change == "prefect_claim":
+            if change == "prefect_claim":
                 values["prefect"]["storage"]["existingClaim"] = "restored-results"
-            elif change == "fixtures":
-                values["ops-artifacts"]["evidenceImage"] = "different"
             elif change == "missing":
                 del values["prefect"]
             elif change == "mode":

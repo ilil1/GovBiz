@@ -422,7 +422,7 @@ def bundle(root, record, tag, helm="helm"):
                 values(f"environments/evaluation/{name}.yaml"),
                 settings["evaluation"].get(name, {}),
             )
-            for name in ("prefect", "evaluation-runner", "ops-artifacts")
+            for name in ("prefect", "evaluation-runner")
         }
         for name, value in evaluation.items():
             value["replicas"] = 1
@@ -432,11 +432,10 @@ def bundle(root, record, tag, helm="helm"):
         runner = record["images"]["evaluation-runner"]
         evaluation["evaluation-runner"]["image"] = runner
         evaluation["evaluation-runner"]["runner"]["langfuseUrl"] = LANGFUSE_ORIGIN
-        evaluation["ops-artifacts"]["image"] = record["images"]["ops-service"]
         rendered = render_bundle(
             evaluation, "govbiz-evaluation", helm, chart=gitops / "charts/govbiz-evaluation"
         )
-        files.update({name: rendered[name] for name in ("evaluation-runner", "ops-artifacts")})
+        files["evaluation-runner"] = rendered["evaluation-runner"]
         transformers = []
         for name, rows in files.items():
             for row in rows:
@@ -497,22 +496,6 @@ def bundle(root, record, tag, helm="helm"):
                                 ]
                             }
                         }
-                    if name in ("evaluation-runner", "ops-artifacts"):
-                        # A node-group replacement may temporarily have two nodes.
-                        # The two RWO consumers must stay on the same host, not only pool.
-                        template = row["spec"]["template"]
-                        labels = {"govbiz.io/evaluation-volume": "shared"}
-                        template["metadata"].setdefault("labels", {}).update(labels)
-                        template["spec"]["affinity"] = {
-                            "podAffinity": {
-                                "requiredDuringSchedulingIgnoredDuringExecution": [
-                                    {
-                                        "labelSelector": {"matchLabels": labels},
-                                        "topologyKey": "kubernetes.io/hostname",
-                                    }
-                                ]
-                            }
-                        }
     result = {
         f"release/{name}.yaml": yaml.safe_dump_all(rows, sort_keys=False).encode()
         for name, rows in files.items()
@@ -539,7 +522,7 @@ def application(runtime, settings=None):
     bounds = replica_bounds(settings)
     ignores = replica_ignores(settings)
     rows = runtime["items"]
-    release.require(len(rows) == len(WORKLOADS), "Export only the six application Deployments")
+    release.require(len(rows) == len(WORKLOADS), "Export only the five application Deployments")
     for row in rows:
         name = row["metadata"]["name"]
         release.require(name in WORKLOADS, "Unexpected workload")
@@ -909,9 +892,6 @@ def synced(app, record, deployments, settings=None):
                             return False
         if any(images.get(c) != record["images"][image] for c, image in mapping.items()):
             return False
-        if name == "ops-artifacts" and pod["spec"].get("initContainers"):
-            # Archived answers ship in the verified Ops image.
-            return False
     return True
 
 
@@ -950,7 +930,7 @@ def wait(sha, receipt, timeout=1200):
             )
             with diagnostic_stage("wait.final_ci"):
                 release.check(sha)
-            print("Argo CD synced the exact release; both hooks and all six Deployments succeeded.")
+            print("Argo CD synced the exact release; both hooks and all five Deployments succeeded.")
             return
         time.sleep(15)
     with diagnostic_stage("wait.timeout"):

@@ -110,7 +110,7 @@ AWS 자원은 실행 중인 동안 비용이 발생한다. 7일 종료 시 자�
 | 노드 풀 | 배치할 서비스 | 변경 후 노드별 CPU 요청 상한 / 할당 가능 |
 | --- | --- | --- |
 | `application` | 업무 저장소 7개, Catalog·Ops, Core·AI 각 1개 | 1690m / 1930m |
-| `observability` | Langfuse·전용 저장소, Prefect·평가 실행기·결과 서버, Core·AI 각 1개 | 1890m / 1930m |
+| `observability` | Langfuse·전용 저장소, Prefect·평가 실행기, Core·AI 각 1개 | 1790m / 1930m |
 
 최초 EKS 이전 설정은 평가 3종을 application에 두었다. 위 표는 평가를 observability로 모으고
 Core·AI를 두 기본 노드에 분산하는 변경 목표이며, 실제 적용 결과와 구분한다.
@@ -127,8 +127,8 @@ Argo controller 50m·repo-server 25m·Autoscaler 25m 조정과 노드당 Core·A
   `govbiz.io/workload-pool` 라벨로 배치해 노드 교체에도 같은 풀을 선택한다.
 - 제어 영역에는 두 AZ를 사용하되 데이터 노드는 모두 `ap-southeast-2a`에 둔다.
   단일 AZ이며 DB는 단일 replica다. Core·AI의 복제만으로 전체 시스템의 HA가 제공되지는 않는다.
-- 평가 실행기와 보고서 서비스는 같은 RWO PVC를 사용한다. 같은 풀 지정에 더해 필수 Pod affinity로
-  동일 노드에 배치하며, PVC를 쓰는 Deployment는 `Recreate`로 갱신한다.
+- 평가 실행기와 Prefect는 각각 전용 PVC를 사용하고 `Recreate`로 갱신한다.
+  실행기가 평가 결과를 Ops Service에 보내면 Ops가 MySQL에 저장한다.
 - gp3는 암호화·Retain·WaitForFirstConsumer를 사용한다. 복원 Pod도 대상 노드 풀을 지정한다.
 - 현재 사용 중인 PVC 13개는 20GiB씩 요청한다. 이전 시 ClickHouse·MinIO는 최소 30GiB를
   확보하므로 데이터 280GiB, 노드 루트 80GiB씩을 합해 총 440GiB를 계획한다.

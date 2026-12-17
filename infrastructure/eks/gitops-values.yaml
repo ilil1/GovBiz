@@ -33,10 +33,6 @@ evaluation:
     resources:
       requests: {cpu: 100m, memory: 256Mi}
       limits: {cpu: "1", memory: 1Gi}
-  ops-artifacts:
-    resources:
-      requests: {cpu: 100m, memory: 256Mi}
-      limits: {cpu: "1", memory: 1Gi}
 # HTTP replicas use both roles; evaluation and its two PVCs belong to observability.
 httpNodeSelector: {govbiz.io/http-pool: shared}
 placement:
@@ -45,5 +41,4 @@ placement:
   ai-service: observability
   ops-service: application
   evaluation-runner: observability
-  ops-artifacts: observability
 resultsClaim: results-cutover

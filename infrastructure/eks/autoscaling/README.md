@@ -31,13 +31,13 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
 - Core·AI CPU 요청은 기존 운영값인 각각 100m를 유지한다. CPU 사용 상한과 다른 값이며,
   HPA·스케줄러·노드 확장이 동일한 요청량을 사용한다. 기존 100m를 200m로 늘리면 총합이
   두 노드 용량 안이어도 개별 노드의 빈 공간에 배치되지 않아 세 번째 노드가 상시 필요해진다.
-- 평가 실행기·결과 저장소·Prefect와 기존 결과·Prefect PVC는 observability로 모은다.
+- 평가 실행기·Prefect와 기존 결과·Prefect PVC는 observability로 모은다.
   각 서비스의 기존 CPU 요청 100m와 메모리·사용 상한을 유지한다. Application controller
   50m, repo-server 25m, Cluster Autoscaler 25m로 제어 도구의 CPU 요청을 조정하며,
   메모리·CPU 상한은 유지한다. Application 1개·노드 최대 3개인 현재 규모의 관측 CPU는
   각각 2~3m·1m·2m다. 이 값은 고부하 성능 측정이 아니므로 운영 규모 변경 시 다시 산정한다.
 - 변경 후 Core·AI 각 하나와 Gateway 최대 두 개를 포함한 정상 CPU 요청은
-  application **1690m / 1930m**, observability **1890m / 1930m**다. 관측 노드의 여유 40m는
+  application **1690m / 1930m**, observability **1790m / 1930m**다. 관측 노드의 여유 140m는
   repo-server·Autoscaler 각각의 25m 롤링 교체를 수용한다. 동시에 교체하면 한쪽이 잠시
   대기할 수 있다. 종료 중 Pod와 신규 시스템 애드온은 추가 자원을 사용하므로 따로 확인한다.
 - Core·AI 롤링 배포는 `maxSurge: 0`, `maxUnavailable: 1`로 최대 3노드에서도 교체할
@@ -46,7 +46,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
 - 두 기존 노드 그룹에 `govbiz.io/http-pool=shared` 라벨을 추가한다. Gateway·Core·AI만
   이 라벨로 배치하며, 새 application 노드에도 EKS가 같은 라벨을 부여한다.
 - Catalog·Ops·업무 DB는 application, 평가·Langfuse는 observability에서 단일 실행을 유지한다.
-  평가 실행기와 결과 서버의 동일 호스트 affinity를 유지한다. 평가 이전 시 기존 RWO 볼륨을
+  평가 이전 시 기존 RWO 볼륨을
   같은 AZ의 observability 노드에 재부착하며 PVC·PV·데이터는 삭제하거나 새로 만들지 않는다.
 - Catalog·Ops는 각각 `catalog-mysql`·`ops-mysql`과 같은 노드에 배치한다. 기존 노드와
   추가 노드가 같은 application 라벨을 사용하므로 라벨만으로 제한하면 이 두 단일 실행
@@ -93,11 +93,11 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
 7. 전환 중 배포 workflow를 잠시 보류한다. Argo 비공개 Kustomize patch에서는 Core·AI만
    공용 HTTP 라벨로 바꾸고 Core graceful shutdown 환경값도 반영한다.
    `/spec/replicas` 무시는 Core·AI에만 적용하고 `RespectIgnoreDifferences=true`를 유지한다.
-   평가 두 Deployment의 nodeSelector patch도 observability로 바꿔 공개 배치값을 덮어쓰지
-   않게 한다. Prefect는 Argo의 6개 앱 관리 범위 밖이며 최초 배치는 `eks_handoff.py`에서
+   평가 실행기 Deployment의 nodeSelector patch도 observability로 바꿔 공개 배치값을 덮어쓰지
+   않게 한다. Prefect는 Argo의 5개 앱 관리 범위 밖이며 최초 배치는 `eks_handoff.py`에서
    정한다. 기존 클러스터는 평가 접수를 잠시 닫고 진행 중 실행이 없는 것을 확인한 뒤,
-   실행기·결과 서버·Prefect를 정상 정지하고 기존 PVC를 observability에 재부착한다.
-   Prefect·결과 서버·실행기 순서로 재개하고 연결·데이터 보존을 확인한 뒤 접수를 복구한다.
+   실행기·Prefect를 정상 정지하고 기존 PVC를 observability에 재부착한다.
+   Prefect·실행기 순서로 재개하고 연결·데이터 보존을 확인한 뒤 접수를 복구한다.
 8. 기존 최소 1개 구성에서 처음 전환할 때는 Core·AI의 HPA 최소값을 먼저 2로 올리고
    **각각 2개 이상 Ready**를 확인한 뒤 분산 템플릿을 배포한다. HPA 적용 직후만 확인하고
    진행하면 `maxUnavailable: 1`이 마지막 기존 Pod를 종료할 수 있다. 이 초기 확대에는

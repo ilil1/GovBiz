@@ -109,14 +109,14 @@ class EvaluationRegistrationTests(unittest.TestCase):
             if "create" in command and "--dry-run=server" not in command
         ]
 
-    def test_creates_only_four_dormant_argo_objects_and_retries_without_writes(self):
+    def test_creates_only_three_dormant_argo_objects_and_retries_without_writes(self):
         result = self.register()
         self.assertEqual(result["status"], "REGISTERED_NOT_SYNCED")
         self.assertTrue(result["clusterChanged"])
-        self.assertEqual(len(result["registeredResources"]), 4)
+        self.assertEqual(len(result["registeredResources"]), 3)
         self.assertEqual(
             [row["kind"] for row in self.writes()],
-            ["AppProject", "Application", "Application", "Application"],
+            ["AppProject", "Application", "Application"],
         )
         self.assertEqual(self.planner.call_count, 3)
         for row in self.writes()[1:]:
@@ -153,7 +153,7 @@ class EvaluationRegistrationTests(unittest.TestCase):
         self.commands.clear()
         self.progress = {"creationAttempts": [], "created": []}
         self.register()
-        self.assertEqual(len(self.writes()), 3)
+        self.assertEqual(len(self.writes()), 2)
         self.assertEqual(
             self.objects[("AppProject", release.PROJECT)]["metadata"]["uid"],
             retained_uid,
@@ -233,7 +233,7 @@ class EvaluationRegistrationTests(unittest.TestCase):
             ]
             with self.subTest(when=when), self.assertRaises(ValueError):
                 self.register()
-            self.assertEqual(len(self.writes()), 4 if when == 2 else 0)
+            self.assertEqual(len(self.writes()), 3 if when == 2 else 0)
             self.assertEqual(len(self.objects), len(self.writes()))
 
     def test_plan_change_after_preflight_is_rejected(self):

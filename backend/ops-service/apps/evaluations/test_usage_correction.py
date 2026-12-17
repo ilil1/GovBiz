@@ -23,12 +23,9 @@ from rest_framework.test import APIClient
 
 from . import artifact_store
 from .admission import change_admission
-from .artifact_server import application
 from .budget import BudgetUnavailable, reserve, worker_action
 from .execution_spec import digest
 from .models import EvaluationBudget, EvaluationRun, EvaluationUsageCorrection
-from .test_artifact_store import TOKEN as ARTIFACT_TOKEN
-from .test_artifact_store import ArtifactServerMixin
 from .test_budget import TOKEN, USAGE
 from .usage_correction import CorrectionUnavailable, correct_usage, read_receipt
 
@@ -65,7 +62,7 @@ class UsageReceiptTests(SimpleTestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        override = override_settings(LLMOPS_RESULTS_DIR=self.root, LLMOPS_ARTIFACT_URL="")
+        override = override_settings(LLMOPS_RESULTS_DIR=self.root)
         override.enable()
         self.addCleanup(override.disable)
         # These receipts come from the file-based runner. Keep the DB lookup
@@ -93,6 +90,46 @@ class UsageReceiptTests(SimpleTestCase):
         )
         self.path = self.folder / "usage-0.json"
         self.raw = self.path.read_bytes()
+
+    def test_invalid_selection_does_not_open_files(self):
+        for run, sequence in (
+            (self.run_id, True),
+            (self.run_id, -1),
+            (self.run_id, 512),
+            (self.run_id, "0"),
+            (self.run_id, 0.0),
+            ("../private", 0),
+        ):
+            with patch.object(artifact_store, "read_file") as build:
+                with self.assertRaises(CorrectionUnavailable):
+                    read_receipt(run, sequence)
+                build.assert_not_called()
+
+    def test_exact_size_boundary_and_oversize(self):
+        bounded = self.raw + b" " * (artifact_store.MAX_RECEIPT_BYTES - len(self.raw))
+        self.path.write_bytes(bounded)
+        self.assertEqual(read_receipt(self.run_id, 0)[0].encode(), bounded)
+        self.path.write_bytes(bounded + b" ")
+        with self.assertRaises(CorrectionUnavailable):
+            read_receipt(self.run_id, 0)
+
+    def test_symlinked_capture_or_run_directory_is_not_served(self):
+        alias = uuid4()
+        (self.root / str(alias)).symlink_to(self.root / str(self.run_id), target_is_directory=True)
+        with self.assertRaises(CorrectionUnavailable):
+            read_receipt(alias, 0)
+        self.folder.rename(self.root / "original-capture")
+        self.folder.symlink_to(self.root / "original-capture", target_is_directory=True)
+        with self.assertRaises(CorrectionUnavailable):
+            read_receipt(self.run_id, 0)
+
+    def test_retired_receipt_version_is_rejected(self):
+        # The v1 inherited case also checks modified JSON and duplicate signature keys.
+        payload = json.loads(self.raw)["payload"]
+        payload["version"] = 2
+        self.path.write_bytes(signed(payload))
+        with self.assertRaises(CorrectionUnavailable):
+            read_receipt(self.run_id, 0)
 
     def test_real_worker_receipt_verifies_and_preserves_only_allowlisted_metadata(self):
         raw, sha, payload, stamp = read_receipt(self.run_id, 0)
@@ -215,7 +252,7 @@ class FaithfulnessUsageCorrectionTests(TransactionTestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
-        override = override_settings(LLMOPS_RESULTS_DIR=root, LLMOPS_ARTIFACT_URL="")
+        override = override_settings(LLMOPS_RESULTS_DIR=root)
         override.enable()
         self.addCleanup(override.disable)
         user = get_user_model().objects.create_user("faithfulness-correction-operator")
@@ -382,12 +419,12 @@ class RelevancyUsageCorrectionTests(FaithfulnessUsageCorrectionTests):
 
 
 @override_settings(LLMOPS_LIVE_ENABLED=True, LLMOPS_BUDGET_TOKEN=TOKEN)
-class UsageCorrectionTests(ArtifactServerMixin, TransactionTestCase):
+class UsageCorrectionTests(TransactionTestCase):
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        override = override_settings(LLMOPS_RESULTS_DIR=self.root, LLMOPS_ARTIFACT_URL="")
+        override = override_settings(LLMOPS_RESULTS_DIR=self.root)
         override.enable()
         self.addCleanup(override.disable)
         self.user = get_user_model().objects.create_user("correction-operator")
@@ -456,7 +493,7 @@ class UsageCorrectionTests(ArtifactServerMixin, TransactionTestCase):
         self.budget.refresh_from_db()
         return self.budget.allocated_calls, self.budget.allocated_output_tokens
 
-    def test_remote_correction_while_paused_preserves_unknown_until_verified(self):
+    def test_legacy_file_correction_while_paused_preserves_unknown_until_verified(self):
         change_admission(
             accepting=False,
             expected_version=0,
@@ -464,22 +501,14 @@ class UsageCorrectionTests(ArtifactServerMixin, TransactionTestCase):
             actor="operator",
             reason="갱신 중 기존 미확인 사용량 보정",
         )
-        url = self.serve(application(self.root, self.root, ARTIFACT_TOKEN))
-        remote_read = artifact_store.remote_read
+        read_file = artifact_store.read_file
 
         def read_without_transaction(*args, **kwargs):
             self.assertFalse(connection.in_atomic_block)
-            return remote_read(*args, **kwargs)
+            return read_file(*args, **kwargs)
 
-        with (
-            override_settings(
-                LLMOPS_ARTIFACT_URL=url,
-                LLMOPS_ARTIFACT_TOKEN=ARTIFACT_TOKEN,
-                LLMOPS_RESULTS_DIR=self.root / "not-mounted-results",
-            ),
-            patch.object(artifact_store, "remote_read", side_effect=read_without_transaction),
-        ):
-            with override_settings(LLMOPS_ARTIFACT_TOKEN="wrong"):
+        with patch.object(artifact_store, "read_file", side_effect=read_without_transaction):
+            with override_settings(LLMOPS_RESULTS_DIR=self.root / "missing"):
                 with self.assertRaises(CorrectionUnavailable):
                     self.apply()
             self.assertEqual(self.amounts(), (1, 2000))
@@ -497,7 +526,7 @@ class UsageCorrectionTests(ArtifactServerMixin, TransactionTestCase):
                 EvaluationUsageCorrection.objects.get().evidence_raw.encode(), self.raw
             )
             self.assertIsNone(self.run.budget_reservation.calls.get().settled_at)
-            with patch.object(artifact_store, "build_opener") as build:
+            with patch.object(artifact_store, "read_file") as build:
                 self.assertTrue(self.apply()["replayed"])
                 build.assert_not_called()
             self.assertEqual(EvaluationUsageCorrection.objects.count(), 1)

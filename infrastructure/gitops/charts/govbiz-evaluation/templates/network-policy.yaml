@@ -32,16 +32,13 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: govbiz-msa}
           podSelector:
             matchLabels: {app.kubernetes.io/name: ops-service}
-        {{- if eq $component "prefect" }}
         # podSelector alone is restricted to this evaluation namespace.
         - podSelector:
             matchLabels: {app.kubernetes.io/name: evaluation-runner}
-        {{- end }}
       ports:
         - protocol: TCP
-          port: {{ ternary 4200 8010 (eq $component "prefect") }}
+          port: 4200
   {{- end }}
-  {{- if or (eq $component "evaluation-runner") (eq $component "prefect") }}
   egress:
     - to:
         - namespaceSelector:
@@ -90,6 +87,3 @@ spec:
         - {protocol: TCP, port: 443}
     {{- end }}
     {{- end }}
-  {{- else }}
-  egress: []
-  {{- end }}

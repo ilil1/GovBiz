@@ -341,7 +341,7 @@ class StorageStartTests(unittest.TestCase):
         for name, digest in self.transition[3].items():
             self.assertEqual(hashes[name], digest)
 
-    def test_start_dry_runs_both_before_patching_only_storage_apps(self):
+    def test_start_dry_runs_before_patching_only_prefect(self):
         before = copy.deepcopy(self.apps)
         result = self.request()
         self.assertEqual(result["status"], "STORAGE_START_REQUESTED")
@@ -359,7 +359,7 @@ class StorageStartTests(unittest.TestCase):
         self.assertEqual(self.progress["acknowledged"], names)
         patches = [(a, v) for a, v in self.commands if "patch" in a]
         self.assertEqual(
-            ["--dry-run=server" in a for a, _ in patches], [True, True, False, False]
+            ["--dry-run=server" in a for a, _ in patches], [True, False]
         )
         for args, payload in patches:
             self.assertEqual(
@@ -388,7 +388,7 @@ class StorageStartTests(unittest.TestCase):
         self.assertEqual(before[runner], self.apps[runner])
         self.assertTrue(self.dormant.call_args_list[0].kwargs["verify_storage"])
         self.assertNotIn("verify_storage", self.dormant.call_args_list[1].kwargs)
-        self.assertEqual(self.handoff.call_count, 4)
+        self.assertEqual(self.handoff.call_count, 3)
 
     def test_missing_data_or_archive_prerequisite_blocks_network_and_argo(self):
         for field in (

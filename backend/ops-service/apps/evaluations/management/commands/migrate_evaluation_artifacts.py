@@ -333,10 +333,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        source_dir = options.get("source_dir")
-        if not source_dir and settings.LLMOPS_ARTIFACT_URL:
-            raise CommandError("원격 결과 저장소는 --source-dir로 원본 마운트를 명시해야 합니다.")
-        source_dir = source_dir or settings.LLMOPS_RESULTS_DIR
+        source_dir = options.get("source_dir") or settings.LLMOPS_RESULTS_DIR
         try:
             previous_inventory = []
             if options["apply"]:

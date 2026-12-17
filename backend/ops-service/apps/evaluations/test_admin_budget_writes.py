@@ -6,7 +6,7 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, close_old_connections, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import TestCase, TransactionTestCase
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
 
@@ -42,7 +42,6 @@ class AdminBudgetFixture(LegacyFixture):
         return self.url + "/legacy-usage"
 
 
-@override_settings(LLMOPS_ARTIFACT_URL="")
 class AdminBudgetWriteTests(AdminBudgetFixture, TestCase):
     def test_unchanged_limits_are_rejected_without_changing_history_or_revision(self):
         before = self.client.get("/api/v1/ops/budget").json()
@@ -305,7 +304,6 @@ class AdminBudgetWriteTests(AdminBudgetFixture, TestCase):
             EvaluationLegacyUsage.objects.update(actor_source="CORE_ADMIN")
 
 
-@override_settings(LLMOPS_ARTIFACT_URL="")
 class AdminBudgetConcurrencyTests(AdminBudgetFixture, TransactionTestCase):
     def test_two_initial_editors_cannot_silently_overwrite_each_other(self):
         self.budget.delete()

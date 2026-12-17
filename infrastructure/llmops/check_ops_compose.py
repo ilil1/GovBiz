@@ -36,58 +36,24 @@ def check(config):
             .get("condition")
             == "service_healthy"
         ), "Evaluation runner must wait for Langfuse web and worker health"
-    gateway = services["ops-artifacts"]
-    assert not gateway.get("ports"), "Artifact service must not publish host ports"
-    assert gateway.get("read_only") is True, "Artifact image must remain read-only"
-    assert gateway.get("cap_drop") == ["ALL"], "Artifact capabilities must be dropped"
-    assert "no-new-privileges:true" in gateway.get("security_opt", []), (
-        "Privilege guard missing"
-    )
-    assert set(gateway["environment"]) == {
-        "LLMOPS_ARTIFACT_TOKEN",
-        "LLMOPS_RESULTS_DIR",
-        "LLMOPS_EVIDENCE_DIR",
-    }, "Storage service must not receive database or model credentials"
-    token = gateway["environment"]["LLMOPS_ARTIFACT_TOKEN"]
-    assert re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token), (
-        "Artifact token is missing or invalid"
-    )
-    mounts = {item["target"]: item for item in gateway["volumes"]}
-    assert set(mounts) == {"/results", "/evaluation-data"}, "Unexpected storage mounts"
-    assert all(item.get("read_only") is True for item in mounts.values()), (
-        "Read-only mounts required"
-    )
     writer = next(
         item
         for item in services["evaluation-runner"]["volumes"]
         if item["target"] == "/results"
     )
-    assert writer["type"] == mounts["/results"]["type"] == "volume", (
-        "Named results volume required"
-    )
-    assert writer["source"] == mounts["/results"]["source"], (
-        "Reader and writer storage differs"
-    )
-    assert not writer.get("read_only"), "Runner must retain output write access"
+    assert writer["type"] == "volume" and not writer.get("read_only"), "Writable runner results volume required"
     for name in ("ops-service", "ops-sync"):
         service = services[name]
-        assert not service.get("volumes"), (
-            "HTTP consumers must not retain filesystem mounts"
-        )
-        assert (
-            service["environment"]["LLMOPS_ARTIFACT_URL"] == "http://ops-artifacts:8010"
-        ), "Wrong artifact endpoint"
-        assert service["environment"]["LLMOPS_ARTIFACT_TOKEN"] == token, (
-            "Artifact token mismatch"
+        mounts = {item["target"]: item for item in service.get("volumes", [])}
+        assert mounts["/results"]["source"] == writer["source"], "Unexpected result volume"
+        assert all(mounts[path].get("read_only") for path in ("/results", "/evaluation-data")), (
+            "Ops must only read the legacy results and evidence mounts"
         )
         assert service["environment"]["LLMOPS_LIVE_ENABLED"] == "false", (
             "Paid evaluation forbidden"
         )
         assert service["environment"].get("LLMOPS_LIVE_FORCE_DISABLED") == "true", (
             "Paid evaluation force-disable required"
-        )
-        assert service["build"]["context"] == gateway["build"]["context"], (
-            "Ops and storage images must match"
         )
     runner = services["evaluation-runner"]["environment"]
     assert runner["LLMOPS_LIVE_ENABLED"] == "false" and not runner.get(
@@ -110,8 +76,8 @@ def check(config):
             for name, service in services.items()
             if "ops-bridge" in service.get("networks", {})
         }
-        assert members == {"prefect", "ops-artifacts"}, (
-            "Only Prefect and artifacts may join the bridge"
+        assert members == {"prefect"}, (
+            "Only Prefect may join the bridge"
         )
         assert all("default" in services[name]["networks"] for name in members), (
             "Compose internal routes must remain"
@@ -125,7 +91,7 @@ def check(config):
         local_ops = {
             "ops-bootstrap", "ops-service", "ops-sync", "ops-mysql", "auth-core", "auth-mysql"
         }
-        pending = {"evaluation-runner", "ops-artifacts"}
+        pending = {"evaluation-runner"}
         visited = set()
         while pending:
             name = pending.pop()
@@ -145,5 +111,5 @@ if __name__ == "__main__":
         )
         raise SystemExit(message) from None
     print(
-        "PASS: private read-only artifact server, shared writer volume, unmounted HTTP consumers"
+        "PASS: Ops database, local read-only evidence and isolated evaluation runner"
     )

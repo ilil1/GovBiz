@@ -1,6 +1,5 @@
 """Connection activation must preserve credentials and refuse mixed environments."""
 
-import base64
 import copy
 import hashlib
 import io
@@ -148,51 +147,14 @@ class ConnectionTests(unittest.TestCase):
                 apply.assert_not_called()
                 load.assert_not_called()
 
-    def test_only_literal_single_token_is_accepted(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / ".env"
-            path.write_text("LLMOPS_ARTIFACT_TOKEN=" + TOKEN + "\n")
-            path.chmod(0o600)
-            self.assertEqual(runtime.read_artifact_token(path), TOKEN)
-            for value in (
-                "",
-                "x",
-                "$(printenv)",
-                "`credential`",
-                TOKEN + "\nLLMOPS_ARTIFACT_TOKEN=" + TOKEN,
-            ):
-                path.write_text("LLMOPS_ARTIFACT_TOKEN=" + value + "\n")
-                with self.subTest(value=value), self.assertRaises(ValueError):
-                    runtime.read_artifact_token(path)
-
-    def test_secret_patch_is_compare_and_swap_of_artifact_key_only(self):
-        with patch.object(runtime, "quiet", return_value=json.dumps(SECRET)):
-            result = runtime.prepare_secret(["kubectl"], TOKEN)
-        self.assertEqual(
-            result,
-            {
-                "metadata": {"resourceVersion": "7"},
-                "data": {
-                    "LLMOPS_ARTIFACT_TOKEN": base64.b64encode(TOKEN.encode()).decode()
-                },
-            },
-        )
-        self.assertNotIn("DB_PASSWORD", result["data"])
-
-    def test_identical_token_does_not_write_and_different_token_is_not_rotated(self):
-        resource = copy.deepcopy(SECRET)
-        resource["data"]["LLMOPS_ARTIFACT_TOKEN"] = base64.b64encode(
-            TOKEN.encode()
-        ).decode()
-        with patch.object(runtime, "quiet", return_value=json.dumps(resource)):
-            self.assertIsNone(runtime.prepare_secret([], TOKEN))
-            with self.assertRaisesRegex(ValueError, "rotation"):
-                runtime.prepare_secret([], "y" * 64)
+    def test_activation_only_reads_existing_credentials(self):
+        with patch.object(runtime, "quiet", return_value=json.dumps(SECRET | {"immutable": True})) as get:
+            runtime.check_ops_secret([])
+        get.assert_called_once_with(["get", "secret", "ops-runtime", "-o", "json"])
 
     def test_partial_secret_or_argo_ownership_is_rejected(self):
         for change in (
             {"data": {"DB_PASSWORD": "secret"}},
-            {"immutable": True},
             {
                 "metadata": {
                     "resourceVersion": "7",
@@ -207,7 +169,7 @@ class ConnectionTests(unittest.TestCase):
                 ),
                 self.assertRaises(ValueError),
             ):
-                runtime.prepare_secret([], TOKEN)
+                runtime.check_ops_secret([])
 
     def test_real_helm_uses_same_image_and_credentials_for_api_sync_and_migration(self):
         rendered = fork_cluster.render_services(
@@ -375,15 +337,14 @@ class UpgradePreflightTests(unittest.TestCase):
                 patch.object(runtime, "run") as run,
                 patch.object(runtime, "load_image") as load,
                 patch.object(runtime, "run_migration") as migrate,
-                patch.object(runtime, "read_artifact_token") as token,
                 patch.object(runtime, "upgrade_preflight") as preflight,
             ):
                 with self.assertRaisesRegex(ValueError, "GitOps owns"):
-                    runtime.activate(self.state, settings, self.state / "absent.env", ops_image=image)
+                    runtime.activate(self.state, settings, ops_image=image)
                 if image is not None:
                     with self.assertRaisesRegex(ValueError, "cannot override"):
                         runtime.check_runtime(self.state, settings, expected_image=image)
-            for command in (quiet, run, load, migrate, token, preflight):
+            for command in (quiet, run, load, migrate, preflight):
                 command.assert_not_called()
 
     def test_gitops_cli_outputs_one_json_and_preserves_non_success_exit(self):
@@ -569,9 +530,6 @@ class ActivationTests(unittest.TestCase):
             ("ops-bridge-values.json", ops_bridge.values()),
         ):
             (self.state / name).write_text(json.dumps(value))
-        self.env = self.state / ".env"
-        self.env.write_text("LLMOPS_ARTIFACT_TOKEN=" + TOKEN)
-        self.env.chmod(0o600)
         self.workload = {
             "metadata": {"resourceVersion": "12", "uid": "owned-ops"},
             "spec": {
@@ -618,7 +576,6 @@ class ActivationTests(unittest.TestCase):
             "run": {"side_effect": self.execute},
             "quiet": {"side_effect": self.secret_execute},
             "render_services": {"return_value": {"ops-service": self.rendered}},
-            "verify_artifact_token": {},
             "verify_release": {
                 "return_value": {
                     "imageId": "sha256:" + "a" * 64,
@@ -654,7 +611,7 @@ class ActivationTests(unittest.TestCase):
                 self.subTest(report=report),
                 self.assertRaisesRegex(ValueError, "preflight"),
             ):
-                runtime.activate(self.state, SETTINGS, self.env)
+                runtime.activate(self.state, SETTINGS)
             self.assertEqual(self.events, [])
             self.assertFalse((self.state / "ops-updates").exists())
             self.mocks["run_migration"].assert_not_called()
@@ -665,14 +622,14 @@ class ActivationTests(unittest.TestCase):
         )
         self.mocks["upgrade_preflight"].side_effect = ValueError("unavailable")
         with self.assertRaisesRegex(ValueError, "unavailable"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertEqual(self.events, [])
 
     def test_successful_upgrade_preserves_preflight_evidence_in_journal(self):
         (self.state / runtime.PROFILE).write_text(
             json.dumps(runtime.connection(SETTINGS, "fixture"))
         )
-        runtime.activate(self.state, SETTINGS, self.env)
+        runtime.activate(self.state, SETTINGS)
         self.mocks["upgrade_preflight"].assert_called_once_with(self.state, SETTINGS)
         self.assertEqual(self.journal()["upgradePreflight"], {"status": "PASS"})
 
@@ -683,7 +640,7 @@ class ActivationTests(unittest.TestCase):
         ]
         self.mocks["upgrade_preflight"].return_value = {"status": "UNKNOWN"}
         with self.assertRaisesRegex(ValueError, "preflight"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertEqual(self.events, [])
 
     def test_workload_change_during_upgrade_probe_stops_before_mutations(self):
@@ -697,7 +654,7 @@ class ActivationTests(unittest.TestCase):
 
         self.mocks["upgrade_preflight"].side_effect = changed
         with self.assertRaisesRegex(ValueError, "workload or baseline changed"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertEqual(self.events, [])
 
     def save_baseline(self):
@@ -721,15 +678,11 @@ class ActivationTests(unittest.TestCase):
     def secret_execute(self, command, data=None):
         if "get" in command:
             return json.dumps(SECRET)
-        self.events.append("secret")
-        payload = json.loads(data)
-        self.assertEqual(set(payload["data"]), {"LLMOPS_ARTIFACT_TOKEN"})
-        self.assertNotIn(TOKEN, " ".join(map(str, command)))
-        return ""
+        self.fail("Ops activation must not update secrets")
 
     def test_activation_orders_checks_secret_migration_apply_and_diagnostics(self):
-        runtime.activate(self.state, SETTINGS, self.env)
-        self.assertEqual(self.events, ["secret", "migration", "apply", "diagnostics"])
+        runtime.activate(self.state, SETTINGS)
+        self.assertEqual(self.events, ["migration", "apply", "diagnostics"])
         self.assertTrue((self.state / runtime.PROFILE).exists())
         self.assertEqual(self.connect.call_count, 2)
 
@@ -741,7 +694,7 @@ class ActivationTests(unittest.TestCase):
     def test_journal_distinguishes_activation_from_evaluation_and_contains_no_secrets(
         self,
     ):
-        runtime.activate(self.state, SETTINGS, self.env)
+        runtime.activate(self.state, SETTINGS)
         record = self.journal()
         self.assertEqual(record["status"], "ACTIVATED")
         self.assertEqual(record["stages"]["migration"], "COMPLETED")
@@ -756,7 +709,7 @@ class ActivationTests(unittest.TestCase):
     def test_failure_keeps_migration_uncertain_and_never_records_workload_success(self):
         self.mocks["run_migration"].side_effect = ValueError("sensitive input " + TOKEN)
         with self.assertRaises(ValueError):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         record = self.journal()
         self.assertEqual(record["status"], "FAILED")
         self.assertEqual(record["stages"]["migration"], "RUNNING")
@@ -773,7 +726,7 @@ class ActivationTests(unittest.TestCase):
 
         self.mocks["run"].side_effect = execute
         with self.assertRaises(ValueError):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         record = self.journal()
         self.assertEqual(record["status"], "FAILED")
         self.assertEqual(record["stages"]["migration"], "COMPLETED")
@@ -783,7 +736,7 @@ class ActivationTests(unittest.TestCase):
     def test_interruption_is_not_reported_as_completion(self):
         self.mocks["run_migration"].side_effect = KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         record = self.journal()
         self.assertEqual(record["status"], "FAILED")
         self.assertEqual(record["errorType"], "KeyboardInterrupt")
@@ -793,19 +746,19 @@ class ActivationTests(unittest.TestCase):
             patch.object(runtime, "write_json", side_effect=OSError("disk full")),
             self.assertRaises(OSError),
         ):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertEqual(self.events, [])
         (self.state / "ops-updates").symlink_to(self.state, target_is_directory=True)
         with self.assertRaisesRegex(ValueError, "symlink"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertEqual(self.events, [])
 
     def test_explicit_retry_keeps_previous_failure_record(self):
         self.mocks["run_migration"].side_effect = ValueError("migration failed")
         with self.assertRaises(ValueError):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.mocks["run_migration"].side_effect = None
-        runtime.activate(self.state, SETTINGS, self.env)
+        runtime.activate(self.state, SETTINGS)
         records = [
             json.loads(path.read_text())
             for path in (self.state / "ops-updates").glob("*.json")
@@ -817,7 +770,7 @@ class ActivationTests(unittest.TestCase):
     def test_migration_failure_does_not_apply_or_record_success(self):
         self.mocks["run_migration"].side_effect = ValueError("migration failed")
         with self.assertRaisesRegex(ValueError, "migration"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertNotIn("apply", self.events)
         self.assertFalse((self.state / runtime.PROFILE).exists())
 
@@ -829,35 +782,28 @@ class ActivationTests(unittest.TestCase):
 
         self.mocks["run"].side_effect = execute
         with self.assertRaisesRegex(ValueError, "runtime failed"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertIn("apply", self.events)
         self.assertFalse((self.state / runtime.PROFILE).exists())
 
-    def test_bad_auth_or_bridge_prevents_secret_and_workload_writes(self):
-        self.mocks["verify_artifact_token"].side_effect = ValueError(
-            "authentication failed"
-        )
-        with self.assertRaisesRegex(ValueError, "authentication"):
-            runtime.activate(self.state, SETTINGS, self.env)
-        self.assertEqual(self.events, [])
-        self.mocks["verify_artifact_token"].side_effect = None
+    def test_bad_bridge_prevents_workload_writes(self):
         self.connect.side_effect = ValueError("address changed")
         with self.assertRaisesRegex(ValueError, "address"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertEqual(self.events, [])
 
     def test_published_baseline_or_other_current_image_is_rejected(self):
         self.baseline["source"] = "ghcr"
         self.save_baseline()
         with self.assertRaisesRegex(ValueError, "published"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.baseline["source"] = "local"
         self.save_baseline()
         self.workload["spec"]["template"]["spec"]["containers"][0]["image"] = (
             "other:image"
         )
         with self.assertRaisesRegex(ValueError, "baseline"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertEqual(self.events, [])
 
     def test_existing_database_cannot_be_silently_replaced(self):
@@ -865,7 +811,7 @@ class ActivationTests(unittest.TestCase):
             "value"
         ] = "another-db"
         with self.assertRaisesRegex(ValueError, "switch databases"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertEqual(self.events, [])
 
     def test_tampered_values_are_not_applied(self):
@@ -873,7 +819,7 @@ class ActivationTests(unittest.TestCase):
         values["env"]["DB_HOST"] = "other-db"
         (self.state / "ops-bridge-values.json").write_text(json.dumps(values))
         with self.assertRaisesRegex(ValueError, "values changed"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertEqual(self.events, [])
 
     def target_image(self):
@@ -891,7 +837,7 @@ class ActivationTests(unittest.TestCase):
         self.save_baseline()
         target = self.target_image()
         runtime.activate(
-            self.state, SETTINGS, self.env, ops_image=target, kind="owned-kind"
+            self.state, SETTINGS, ops_image=target, kind="owned-kind"
         )
         saved = json.loads((self.state / "baseline.json").read_text())
         self.assertEqual(
@@ -914,7 +860,7 @@ class ActivationTests(unittest.TestCase):
         self.mocks["verify_release"].side_effect = ValueError("release differs")
         with self.assertRaisesRegex(ValueError, "release differs"):
             runtime.activate(
-                self.state, SETTINGS, self.env, ops_image=self.target_image()
+                self.state, SETTINGS, ops_image=self.target_image()
             )
         self.mocks["load_image"].assert_not_called()
         self.assertEqual(self.events, [])
@@ -931,7 +877,7 @@ class ActivationTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "changed during activation"):
             runtime.activate(
-                self.state, SETTINGS, self.env, ops_image=self.target_image()
+                self.state, SETTINGS, ops_image=self.target_image()
             )
         self.assertEqual(self.events, [])
 
@@ -950,14 +896,14 @@ class ActivationTests(unittest.TestCase):
 
         self.mocks["run"].side_effect = execute
         with self.assertRaisesRegex(ValueError, "workload or baseline changed"):
-            runtime.activate(self.state, SETTINGS, self.env)
+            runtime.activate(self.state, SETTINGS)
         self.assertEqual(self.events, [])
 
     def test_upgrade_migration_failure_preserves_baseline_and_workload(self):
         self.mocks["run_migration"].side_effect = ValueError("migration failed")
         with self.assertRaisesRegex(ValueError, "migration failed"):
             runtime.activate(
-                self.state, SETTINGS, self.env, ops_image=self.target_image()
+                self.state, SETTINGS, ops_image=self.target_image()
             )
         self.assertEqual(
             json.loads((self.state / "baseline.json").read_text()), self.baseline
@@ -975,15 +921,15 @@ class ActivationTests(unittest.TestCase):
 
         self.mocks["run"].side_effect = execute
         with self.assertRaisesRegex(ValueError, "runtime failed"):
-            runtime.activate(self.state, SETTINGS, self.env, ops_image=target)
+            runtime.activate(self.state, SETTINGS, ops_image=target)
         self.assertEqual(
             json.loads((self.state / "baseline.json").read_text()), self.baseline
         )
         self.assertFalse((self.state / runtime.PROFILE).exists())
         self.mocks["run"].side_effect = self.execute
         with self.assertRaisesRegex(ValueError, "baseline"):
-            runtime.activate(self.state, SETTINGS, self.env)
-        runtime.activate(self.state, SETTINGS, self.env, ops_image=target)
+            runtime.activate(self.state, SETTINGS)
+        runtime.activate(self.state, SETTINGS, ops_image=target)
         self.assertEqual(
             json.loads((self.state / "baseline.json").read_text())["images"][
                 "ops-service"
@@ -998,7 +944,7 @@ class ActivationTests(unittest.TestCase):
             {**copy.deepcopy(containers[0]), "name": "ops-sync", "image": target}
         )
         with self.assertRaisesRegex(ValueError, "baseline"):
-            runtime.activate(self.state, SETTINGS, self.env, ops_image=target)
+            runtime.activate(self.state, SETTINGS, ops_image=target)
         self.assertEqual(self.events, [])
 
     def test_invalid_target_tags_do_not_load_or_write(self):
@@ -1011,7 +957,7 @@ class ActivationTests(unittest.TestCase):
                 self.subTest(image=image),
                 self.assertRaisesRegex(ValueError, "tagged local"),
             ):
-                runtime.activate(self.state, SETTINGS, self.env, ops_image=image)
+                runtime.activate(self.state, SETTINGS, ops_image=image)
         self.mocks["load_image"].assert_not_called()
         self.assertEqual(self.events, [])
 
@@ -1265,14 +1211,13 @@ class ReadOnlyRuntimeTests(unittest.TestCase):
                 "ops-service",
                 "ops-sync",
                 "evaluation-runner",
-                "ops-artifacts",
             )
         }
         self.diagnostics = {
             "schema_ready": True,
             "runtime": {
                 "status": "PASS",
-                "storage_transport": "http",
+                "storage_transport": "database",
                 "result_artifact_verified": False,
             },
         }
@@ -1298,7 +1243,7 @@ class ReadOnlyRuntimeTests(unittest.TestCase):
         patcher = patch.object(
             ops_bridge,
             "topology",
-            return_value={"containers": {"ops-artifacts": "artifact-id"}},
+            return_value={"containers": {"prefect": "prefect-id"}},
         )
         self.topology = patcher.start()
         self.addCleanup(patcher.stop)
@@ -1326,7 +1271,7 @@ class ReadOnlyRuntimeTests(unittest.TestCase):
         if "schema_is_ready" in command[-1]:
             return json.dumps(self.diagnostics)
         name = (
-            ("evaluation-runner" if command[2] == "runner-id" else "ops-artifacts")
+            "evaluation-runner"
             if command[0] == "docker"
             else command[command.index("-c") + 1]
         )
@@ -1438,7 +1383,7 @@ class ReadOnlyRuntimeTests(unittest.TestCase):
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(json.loads(baseline_path.read_text()), previous)
 
-    def test_matching_runtime_reads_all_components_without_mutations_or_artifact_env(
+    def test_matching_runtime_reads_all_components_without_mutations(
         self,
     ):
         before = {
@@ -1456,7 +1401,7 @@ class ReadOnlyRuntimeTests(unittest.TestCase):
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(
             result["checked_components"],
-            ["ops-service", "ops-sync", "evaluation-runner", "ops-artifacts"],
+            ["ops-service", "ops-sync", "evaluation-runner"],
         )
         self.assertEqual(result["release_sha256"], self.digest)
         self.assertFalse(result["evaluation_executed"])
@@ -1509,15 +1454,13 @@ class ReadOnlyRuntimeTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "not free-only: " + name):
                     self.check()
                 self.target_results[name]["free"] = True
-        self.target_results["ops-artifacts"]["free"] = False
-        self.assertEqual(self.check()["status"], "PASS")
 
     def test_unready_schema_or_failed_diagnostics_or_filesystem_transport_is_rejected(
         self,
     ):
         for change in (
             {"schema_ready": False},
-            {"runtime": {"status": "FAIL", "storage_transport": "http"}},
+            {"runtime": {"status": "FAIL", "storage_transport": "database"}},
             {"runtime": {"status": "PASS", "storage_transport": "filesystem"}},
         ):
             with self.subTest(change=change):
@@ -1594,8 +1537,8 @@ class ReadOnlyRuntimeTests(unittest.TestCase):
             self.check()
         self.mocks["evaluation_runner"].side_effect = None
         self.topology.side_effect = [
-            {"containers": {"ops-artifacts": "artifact-id"}},
-            {"containers": {"ops-artifacts": "replacement"}},
+            {"containers": {"prefect": "prefect-id"}},
+            {"containers": {"prefect": "replacement"}},
         ]
         with self.assertRaisesRegex(ValueError, "changed during"):
             self.check()
@@ -1608,7 +1551,7 @@ class ReadOnlyRuntimeTests(unittest.TestCase):
             self.check()
         self.assertEqual(self.commands, [])
 
-    def test_check_cli_does_not_require_artifact_credentials(self):
+    def test_check_cli_needs_no_activation_inputs(self):
         from contextlib import nullcontext, redirect_stdout
         from io import StringIO
 
@@ -1641,15 +1584,11 @@ class ReadOnlyRuntimeTests(unittest.TestCase):
         from io import StringIO
 
         for args in (
-            ["--check", "--artifact-env", "secret.env"],
             ["--check", "--ops-image", IMAGE],
             [
                 "--run-id",
                 "7f5ea1ca-6c60-4bca-a6a3-8af661a241c6",
-                "--artifact-env",
-                "secret.env",
             ],
-            [],
         ):
             with (
                 self.subTest(args=args),

@@ -25,30 +25,29 @@ def resources():
     for name in evaluation.COMPONENTS:
         container = {"name": name, "image": IMAGE, "env": []}
         spec = {"containers": [container]}
-        if name != "ops-artifacts":
-            kind, path = ("prefect", "/data") if name == "prefect" else ("results", "/results")
-            container["volumeMounts"] = [{"name": "data", "mountPath": path}]
-            if name == "prefect":
-                container["env"] = [
-                    {"name": "PREFECT_HOME", "value": "/tmp/prefect"},
-                    {
-                        "name": "PREFECT_SERVER_DATABASE_CONNECTION_URL",
-                        "value": "sqlite+aiosqlite:////data/prefect.db",
-                    },
-                ]
-            spec["volumes"] = [{"name": "data", "persistentVolumeClaim": {"claimName": kind}}]
-            rows["pvc", kind] = {
-                "metadata": {"uid": kind},
-                "status": {"phase": "Bound"},
-                "spec": {"volumeName": "pv-" + kind},
-            }
-            rows["pv", "pv-" + kind] = {
-                "metadata": {"name": "pv-" + kind, "uid": "pv-" + kind},
-                "spec": {
-                    "persistentVolumeReclaimPolicy": "Retain",
-                    "claimRef": {"uid": kind, "name": kind, "namespace": evaluation.NAMESPACE},
+        kind, path = ("prefect", "/data") if name == "prefect" else ("results", "/results")
+        container["volumeMounts"] = [{"name": "data", "mountPath": path}]
+        if name == "prefect":
+            container["env"] = [
+                {"name": "PREFECT_HOME", "value": "/tmp/prefect"},
+                {
+                    "name": "PREFECT_SERVER_DATABASE_CONNECTION_URL",
+                    "value": "sqlite+aiosqlite:////data/prefect.db",
                 },
-            }
+            ]
+        spec["volumes"] = [{"name": "data", "persistentVolumeClaim": {"claimName": kind}}]
+        rows["pvc", kind] = {
+            "metadata": {"uid": kind},
+            "status": {"phase": "Bound"},
+            "spec": {"volumeName": "pv-" + kind},
+        }
+        rows["pv", "pv-" + kind] = {
+            "metadata": {"name": "pv-" + kind, "uid": "pv-" + kind},
+            "spec": {
+                "persistentVolumeReclaimPolicy": "Retain",
+                "claimRef": {"uid": kind, "name": kind, "namespace": evaluation.NAMESPACE},
+            },
+        }
         deployments.append(
             {
                 "metadata": {
@@ -208,7 +207,6 @@ class EvaluationSnapshotTests(unittest.TestCase):
     def test_token_capture_uses_kubernetes_consumers_and_rejects_rotation(self):
         source = {"namespace": "govbiz-msa", "evaluation": self.observe()}
         for key, name, secret, env_name in (
-            ("artifact", "ops-artifacts", "llmops-artifacts", "LLMOPS_ARTIFACT_TOKEN"),
             ("budget", "evaluation-runner", "llmops-runner", "LLMOPS_BUDGET_TOKEN"),
         ):
             deployment = next(
@@ -240,13 +238,13 @@ class EvaluationSnapshotTests(unittest.TestCase):
 
         with patch.object(evaluation.database, "read_json", side_effect=read):
             values, versions = keys.evaluation_tokens(
-                ["kubectl", "-n", "govbiz-msa"], source, {"image"}
+                ["kubectl", "-n", "govbiz-msa"], source
             )
             self.assertEqual(values["budget"], "budget" + "x" * 40)
             self.assertEqual(versions["llmops-runner"]["version"], "1")
             self.rows["deployment", "evaluation-runner"]["spec"]["replicas"] = 1
             with self.assertRaises(ValueError):
-                keys.evaluation_tokens(["kubectl", "-n", "govbiz-msa"], source, {"image"})
+                keys.evaluation_tokens(["kubectl", "-n", "govbiz-msa"], source)
 
     def test_archive_capture_dispatches_pvc_without_touching_compose(self):
         before = {"evaluation": self.observe()}

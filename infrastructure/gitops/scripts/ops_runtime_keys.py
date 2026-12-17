@@ -12,7 +12,7 @@ import ops_db_snapshot as database
 
 storage = database.storage
 PROBE = Path(__file__).with_name("ops_key_restore_probe.py").read_text(encoding="utf-8")
-KEYS = {"django", "database", "mysql_root", "artifact", "budget"}
+KEYS = {"django", "database", "mysql_root", "budget"}
 
 
 def validate(value):
@@ -21,23 +21,30 @@ def validate(value):
         or value.get("schema_version") != 1
         or type(value.get("schema_version")) is not int
         or not re.fullmatch(r"sha256:[a-f0-9]{64}", value.get("image", ""))
-        or set(value.get("keys", {})) != KEYS
         or type(value.get("ops_budget_configured")) is not bool
     ):
         raise ValueError("Unsupported Ops runtime key bundle")
-    for name, key in value["keys"].items():
+    # Older encrypted backups include a fifth key in their signed proof. Verify it
+    # with the archive, but never collect it for a new snapshot.
+    keys = value.get("keys")
+    if not isinstance(keys, dict) or (
+        set(keys) != KEYS
+        and not (set(keys) == KEYS | {"artifact"} and "proof" in value)
+    ):
+        raise ValueError("Unexpected Ops runtime key set")
+    for name, key in keys.items():
         if name == "budget" and key == "" and not value["ops_budget_configured"]:
             continue
         if not isinstance(key, str) or not 16 <= len(key) <= 4096 or "\x00" in key:
             raise ValueError("Invalid runtime key")
-        if name in {"artifact", "budget"} and not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", key):
+        if name in {"budget", "artifact"} and not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", key):
             raise ValueError("Invalid service token")
     if "database_accounts" in value:
         database.validate_accounts(value["database_accounts"])
     return value
 
 
-def capture(namespaced, source, volumes):
+def capture(namespaced, source):
     """Caller must hold/recheck the frozen DB and volume source before publication."""
     secrets = {}
     versions = {}
@@ -62,7 +69,6 @@ def capture(namespaced, source, volumes):
     if set(ops) - {
         "DJANGO_SECRET_KEY",
         "DB_PASSWORD",
-        "LLMOPS_ARTIFACT_TOKEN",
         "LLMOPS_BUDGET_TOKEN",
     } or set(mysql) != {"MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD"}:
         raise ValueError("Unknown runtime keys require an explicit recovery scope")
@@ -83,7 +89,7 @@ def capture(namespaced, source, volumes):
             raise ValueError("Indirect or repeated runtime environment")
         if mapping.get("DB_USER") != {"name": "DB_USER", "value": "govbiz_ops"}:
             raise ValueError("Only the dedicated govbiz_ops database account is supported")
-        required = {"DJANGO_SECRET_KEY", "DB_PASSWORD", "LLMOPS_ARTIFACT_TOKEN"}
+        required = {"DJANGO_SECRET_KEY", "DB_PASSWORD"}
         if ops.get("LLMOPS_BUDGET_TOKEN"):
             required.add("LLMOPS_BUDGET_TOKEN")
         for name in required:
@@ -122,11 +128,11 @@ def capture(namespaced, source, volumes):
         } not in mysql_env:
             raise ValueError("MySQL does not reference the captured key")
     if "evaluation" in source:
-        values, evaluation_versions = evaluation_tokens(namespaced, source, images)
+        values, evaluation_versions = evaluation_tokens(namespaced, source)
         versions.update(evaluation_versions)
     else:
-        values = compose_tokens(source, volumes, images)
-    if not hmac.compare_digest(ops["LLMOPS_ARTIFACT_TOKEN"], values["artifact"]) or (
+        values = compose_tokens(source)
+    if (
         ops.get("LLMOPS_BUDGET_TOKEN")
         and not hmac.compare_digest(ops["LLMOPS_BUDGET_TOKEN"], values["budget"])
     ):
@@ -159,90 +165,67 @@ def capture(namespaced, source, volumes):
     )
 
 
-def compose_tokens(source, volumes, images):
-    artifacts = [
-        (identity, row)
-        for identity, row in volumes["results"]["consumers"].items()
-        if row["service"] == "ops-artifacts"
-    ]
+def compose_tokens(source):
     runners = [
         (identity, row)
         for identity, row in source["writers"].items()
         if row["service"] == "evaluation-runner"
     ]
-    if len(artifacts) != 1 or len(runners) != 1:
-        raise ValueError("One artifact server and runner are required")
-    if artifacts[0][1]["image"] not in images:
-        raise ValueError("Ops and artifact server images differ")
-    values = {}
-    for name, (identity, record), token_name in (
-        ("artifact", artifacts[0], "LLMOPS_ARTIFACT_TOKEN"),
-        ("budget", runners[0], "LLMOPS_BUDGET_TOKEN"),
+    if len(runners) != 1:
+        raise ValueError("One evaluation runner is required")
+    identity, record = runners[0]
+    item = storage.inspect(identity)
+    labels = item["Config"].get("Labels") or {}
+    if (
+        item["Id"] != identity
+        or item["Image"] != record["image"]
+        or labels.get("com.docker.compose.project") != source["compose_project"]
+        or labels.get("com.docker.compose.service") != record["service"]
     ):
-        item = storage.inspect(identity)
-        labels = item["Config"].get("Labels") or {}
-        if (
-            item["Id"] != identity
-            or item["Image"] != record["image"]
-            or labels.get("com.docker.compose.project") != source["compose_project"]
-            or labels.get("com.docker.compose.service") != record["service"]
-        ):
-            raise ValueError("Runtime token consumer changed")
-        values[name] = storage.environment(item).get(token_name, "")
-    return values
+        raise ValueError("Runtime token consumer changed")
+    return {"budget": storage.environment(item).get("LLMOPS_BUDGET_TOKEN", "")}
 
 
-def evaluation_tokens(namespaced, source, images):
+def evaluation_tokens(namespaced, source):
     import evaluation_snapshot
 
     nk = list(namespaced)
     index = nk.index(source["namespace"])
     nk[index] = evaluation_snapshot.NAMESPACE
-    values, versions = {}, {}
-    for key, component, secret_name, token_name in (
-        ("artifact", "ops-artifacts", "llmops-artifacts", "LLMOPS_ARTIFACT_TOKEN"),
-        ("budget", "evaluation-runner", "llmops-runner", "LLMOPS_BUDGET_TOKEN"),
+    component, secret_name, token_name = "evaluation-runner", "llmops-runner", "LLMOPS_BUDGET_TOKEN"
+    deployment = database.read_json(nk + ["get", "deployment", component, "-o", "json"])
+    expected = source["evaluation"]["deployments"][component]
+    if (
+        deployment["metadata"]["uid"] != expected["uid"]
+        or evaluation_snapshot.fingerprint(deployment["spec"]) != expected["spec_sha256"]
     ):
-        deployment = database.read_json(nk + ["get", "deployment", component, "-o", "json"])
-        expected = source["evaluation"]["deployments"][component]
-        if (
-            deployment["metadata"]["uid"] != expected["uid"]
-            or evaluation_snapshot.fingerprint(deployment["spec"]) != expected["spec_sha256"]
-        ):
-            raise ValueError("Kubernetes token consumer changed")
-        container = deployment["spec"]["template"]["spec"]["containers"][0]
-        env = container.get("env", [])
-        mapping = {row["name"]: row for row in env}
-        if (
-            container.get("envFrom")
-            or len(mapping) != len(env)
-            or mapping.get(token_name)
-            != {
-                "name": token_name,
-                "valueFrom": {"secretKeyRef": {"name": secret_name, "key": token_name}},
-            }
-        ):
-            raise ValueError("Evaluation consumer does not reference the captured token")
-        if (
-            key == "artifact"
-            and database.read_json(["docker", "image", "inspect", container["image"]])[0]["Id"]
-            not in images
-        ):
-            raise ValueError("Ops and artifact server images differ")
-        item = database.read_json(nk + ["get", "secret", secret_name, "-o", "json"])
-        meta = item["metadata"]
-        if (
-            meta["name"] != secret_name
-            or meta["namespace"] != evaluation_snapshot.NAMESPACE
-            or not meta.get("uid")
-            or not meta.get("resourceVersion")
-            or meta.get("deletionTimestamp")
-            or item.get("type") != "Opaque"
-        ):
-            raise ValueError("Unexpected evaluation Secret identity")
-        values[key] = base64.b64decode(item["data"][token_name], validate=True).decode("utf-8")
-        versions[secret_name] = {"uid": meta["uid"], "version": meta["resourceVersion"]}
-    return values, versions
+        raise ValueError("Kubernetes token consumer changed")
+    container = deployment["spec"]["template"]["spec"]["containers"][0]
+    env = container.get("env", [])
+    mapping = {row["name"]: row for row in env}
+    if (
+        container.get("envFrom")
+        or len(mapping) != len(env)
+        or mapping.get(token_name)
+        != {
+            "name": token_name,
+            "valueFrom": {"secretKeyRef": {"name": secret_name, "key": token_name}},
+        }
+    ):
+        raise ValueError("Evaluation consumer does not reference the captured token")
+    item = database.read_json(nk + ["get", "secret", secret_name, "-o", "json"])
+    meta = item["metadata"]
+    if (
+        meta["name"] != secret_name
+        or meta["namespace"] != evaluation_snapshot.NAMESPACE
+        or not meta.get("uid")
+        or not meta.get("resourceVersion")
+        or meta.get("deletionTimestamp")
+        or item.get("type") != "Opaque"
+    ):
+        raise ValueError("Unexpected evaluation Secret identity")
+    token = base64.b64decode(item["data"][token_name], validate=True).decode("utf-8")
+    return {"budget": token}, {secret_name: {"uid": meta["uid"], "version": meta["resourceVersion"]}}
 
 
 def run_probe(value, action):
@@ -295,7 +278,6 @@ def run_probe(value, action):
         if action == "verify" and result != {
             "status": "VERIFIED",
             "django_signature_verified": True,
-            "artifact_wsgi_auth_verified": True,
             "key_count": sum(bool(key) for key in value["keys"].values()),
         }:
             raise ValueError("Incomplete key verification")

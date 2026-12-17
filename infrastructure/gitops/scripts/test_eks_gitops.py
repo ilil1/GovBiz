@@ -150,12 +150,12 @@ class EksGitOpsTests(unittest.TestCase):
         }
         return app, record, {r["metadata"]["name"]: r for r in runtime["items"]}
 
-    def test_rendered_release_contains_only_six_apps_and_safe_hooks(self):
+    def test_rendered_release_contains_only_five_apps_and_safe_hooks(self):
         kinds = {r["kind"] for r in self.rows}
         self.assertEqual(kinds, {"Deployment", "Service", "Job", "NetworkPolicy"})
         self.assertEqual(
             {r["metadata"]["name"] for r in self.rows if r["kind"] == "Deployment"},
-            set(gitops.WORKLOADS),
+            {"core-service", "catalog-service", "ai-service", "ops-service", "evaluation-runner"},
         )
         for row in self.rows:
             if row["kind"] in {"Deployment", "Job"}:
@@ -164,19 +164,14 @@ class EksGitOpsTests(unittest.TestCase):
                 self.assertFalse(pod["automountServiceAccountToken"])
                 for c in pod["containers"]:
                     self.assertIn(c["image"], self.record["images"].values())
-                if row["metadata"]["name"] in ("evaluation-runner", "ops-artifacts"):
+                if row["metadata"]["name"] == "evaluation-runner":
                     self.assertEqual(
                         pod["nodeSelector"], {"govbiz.io/workload-pool": "observability"}
                     )
                     self.assertEqual(
                         pod["containers"][0]["resources"]["requests"]["memory"], "256Mi"
                     )
-                    rule = pod["affinity"]["podAffinity"][
-                        "requiredDuringSchedulingIgnoredDuringExecution"
-                    ][0]
-                    self.assertEqual(rule["topologyKey"], "kubernetes.io/hostname")
-                    for key, value in rule["labelSelector"]["matchLabels"].items():
-                        self.assertEqual(row["spec"]["template"]["metadata"]["labels"][key], value)
+                    self.assertNotIn("podAffinity", pod.get("affinity", {}))
             if row["kind"] == "Job":
                 pod = row["spec"]["template"]["spec"]
                 self.assertIn("argo_release", pod["containers"][0]["command"])
@@ -352,7 +347,7 @@ class EksGitOpsTests(unittest.TestCase):
                 http = row["metadata"]["name"] in ("core-service", "ai-service")
                 pool = (
                     "observability"
-                    if row["metadata"]["name"] in ("evaluation-runner", "ops-artifacts")
+                    if row["metadata"]["name"] == "evaluation-runner"
                     else "application"
                 )
                 self.assertEqual(
@@ -452,7 +447,7 @@ class EksGitOpsTests(unittest.TestCase):
             entry["patch"] = json.dumps(operations)
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "node selector"):
                 gitops.check_application(wrong, settings)
-        for name, replicas in (("core-service", 0), ("core-service", 4), ("ops-artifacts", 2)):
+        for name, replicas in (("core-service", 0), ("core-service", 4), ("evaluation-runner", 2)):
             wrong = copy.deepcopy(runtime)
             next(r for r in wrong["items"] if r["metadata"]["name"] == name)["spec"]["replicas"] = replicas
             with self.subTest(name=name, replicas=replicas), self.assertRaises(ValueError):
@@ -830,11 +825,8 @@ class EksGitOpsTests(unittest.TestCase):
             lambda a, d: d["ops-service"]["spec"]["template"]["spec"]["containers"][1].update(
                 image="wrong"
             ),
-            lambda a, d: d["ops-artifacts"]["spec"]["template"]["spec"]["containers"][0].update(
+            lambda a, d: d["evaluation-runner"]["spec"]["template"]["spec"]["containers"][0].update(
                 image="wrong"
-            ),
-            lambda a, d: d["ops-artifacts"]["spec"]["template"]["spec"].update(
-                initContainers=[{"image": "obsolete"}]
             ),
         ):
             app, record, deployments = self.success()
@@ -1068,7 +1060,7 @@ class EksGitOpsTests(unittest.TestCase):
             "tool": "gh", "exit_code": 1, "http_status": 403,
         })
         self.assertNotIn(secret, stdout + stderr)
-        self.assertNotIn("all six Deployments succeeded", stdout)
+        self.assertNotIn("all five Deployments succeeded", stdout)
 
     def test_github_query_and_changed_main_stop_before_success(self):
         for error, code, error_type in (
@@ -1129,7 +1121,7 @@ class EksGitOpsTests(unittest.TestCase):
         result, stdout, stderr, calls = self.wait_cli()
         self.assertEqual((result, stderr, calls), (0, "", 2))
         self.assertEqual(json.loads(stdout.splitlines()[0])["stage"], "wait.argo_verified")
-        self.assertIn("all six Deployments succeeded", stdout)
+        self.assertIn("all five Deployments succeeded", stdout)
 
     def test_ci_policy_rejection_at_either_gate_cannot_report_success(self):
         error = ValueError("Required CI is not ready: ci_run_changed:infra-ci.yml")
@@ -1142,7 +1134,7 @@ class EksGitOpsTests(unittest.TestCase):
                 self.assertEqual(diagnostic["code"], "REQUIRED_CI_NOT_READY")
                 self.assertEqual(diagnostic["reason"], "ci_run_changed")
                 self.assertEqual(diagnostic["workflow"], "infra-ci.yml")
-                self.assertNotIn("all six Deployments succeeded", stdout)
+                self.assertNotIn("all five Deployments succeeded", stdout)
 
 
 class EksGitOpsDiagnosticRedactionTests(unittest.TestCase):

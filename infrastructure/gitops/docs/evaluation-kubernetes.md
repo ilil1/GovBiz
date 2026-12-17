@@ -9,9 +9,11 @@ Service를 사용한다. 2026-10-11 웹 배포까지 전체 Argo Application은 
 개인 환경의 이 전환과 웹·운영 데이터·외부 접근을 포함한 전체 이전 완료는 구분하며,
 [전체 Kubernetes 배포 기준](../README.md#최종-배포-목표와-완료-기준)을 적용한다.
 
+현재 배포 설정은 Prefect와 평가 실행기로 구성한다. 최종 결과는 Ops MySQL에 저장한다. 아래의 날짜별 기록은 당시 이전 작업을 설명한다.
+
 ## 개인 환경의 실제 이전 완료 범위 — 2026-10-10
 
-`govbiz-evaluation`에서 Prefect·evaluation-runner·ops-artifacts가 각각 `1/1 Ready`로 실행된다.
+당시 `govbiz-evaluation`에서 Prefect·평가 실행기·이전 파일 조회 서버가 각각 `1/1 Ready`로
 Ops API·sync도 새 내부 주소로 전환했고, 업무·평가 7개와 관측 1개의 Argo Application이 모두
 `Synced/Healthy`이며 마지막 수동 동기화가 성공했다. 자동 동기화·prune는 활성화하지 않았다.
 
@@ -33,7 +35,7 @@ Core·Catalog·AI는 기존 `e7898ec` 배포를 유지했고, Ops와 평가 실�
   통신을 확인했다. `ops-service.govbiz-msa.svc.cluster.local`을 개인 Ops의 허용 Host에 추가했다.
 - 접수는 버전 12로 재개했다. 기존 웹 `http://localhost:5173/`의 Core·Ops 포워딩도 새 Pod로
   연결했다. 새 실행 경로는 `관리 화면 → Kubernetes Ops → Prefect → 실행기 → 결과 PVC →
-  ops-artifacts → Ops sync/보고서 조회`다. 이 단계의 Langfuse 점수 기록은 Compose를 이용했고,
+  당시 조회 전용 서비스 → Ops sync/보고서 조회`였다. 이 단계의 Langfuse 점수 기록은 Compose를 이용했고,
   이후 위 Langfuse 이전에서 Kubernetes 내부 Service로 전환하고 접수를 버전 20으로 재개했다.
 - 무료 평가 `cfa53e06-c659-4b69-bd89-466eb774133a`가 사례 6개·모델 호출 0회로 완료됐다.
   Prefect flow는 `c275984e-9140-4ba4-8db3-71c491064731`이며, 관리자 로그인·CSRF·동일 요청의
@@ -42,7 +44,7 @@ Core·Catalog·AI는 기존 `e7898ec` 배포를 유지했고, Ops와 평가 실�
   두 번째 평가는 완료됐지만 확인 클라이언트의 목록 조회가 15초 제한에 걸렸다. 응답 회복 후
   **완료된 동일 요청 ID를 재사용해** 기존 smoke의 나머지 검증을 통과했다. 시간 제한을 늘리거나
   실패 기록을 삭제하지 않았다. 평가 부하 중 응답 지연의 근본 원인과 재발 여부는 후속 확인 대상이다.
-- 원본 Compose의 `prefect`, `evaluation-runner`, `ops-artifacts`는 모두 중지했고 볼륨은 유지했다.
+- 당시 원본 Compose 평가 컨테이너는 모두 중지했고 볼륨은 유지했다.
   당시 Langfuse 웹·worker·PostgreSQL·ClickHouse·Redis·MinIO는 유지했으며,
   후속 Langfuse 전환을 마친 현재는 이 원본 여섯 서비스도 중지 상태다.
 
@@ -281,7 +283,6 @@ Compose 실행기를 함께 확인한다. [진단 범위와 실행 명령](ops-r
 | --- | --- | --- | --- |
 | `prefect` | Deployment·ClusterIP Service·NetworkPolicy | 별도 복원한 Prefect PVC | 기존 SQLite 이력과 수동 평가 API |
 | `evaluation-runner` | Deployment·NetworkPolicy | 복원한 결과 PVC, 읽기/쓰기 | 기존 `llm-evaluation-pipelines/serve.py`의 단일 실행기 |
-| `ops-artifacts` | Deployment·ClusterIP Service·NetworkPolicy | 같은 결과 PVC, 읽기 전용 | 기존 인증된 결과·평가 자료 HTTP 조회 |
 
 Chart는 PVC·PV·Secret·namespace·migration Job을 생성하거나 삭제하지 않는다. 기존 Compose named
 volume을 Pod에 직접 연결하지 않으며 hostPath도 사용하지 않는다. 별도 PVC를 준비하고 복원·검증한
@@ -297,10 +298,9 @@ volume을 Pod에 직접 연결하지 않으며 hostPath도 사용하지 않는�
 현재는 웹훅 자동화를 실행하며 [in-cluster 운영 설정](../environments/in-cluster/README.md#수동-및-정기-ai-평가)에서
 Prefect 자동 스케줄러와 유료 평가를 함께 켠다. 자동 migration·기본 block 일괄 등록·UI는 계속 끈다.
 
-`evaluation-runner`와 `ops-artifacts`는 같은 `ReadWriteOnce` 결과 PVC와 같은 노드를 지정한다.
-`ReadWriteOnce`는 노드 단위이므로 같은 노드의 두 Pod가 접근할 수 있지만, `ReadWriteOncePod`는
-이 구성에 사용할 수 없다. 초기 목표는 단일 노드이며 HA·분산 실행을 제공하지 않는다.
-[Kubernetes 접근 모드](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes)를 참고한다.
+`evaluation-runner`가 작업 파일용 PVC를 사용한다. Prefect의 SQLite PVC와 분리한다.
+최종 결과와 실행 기록은 Ops MySQL에서 조회한다. 이전 파일만 있는 실행은
+[결과 이관 절차](../../../backend/ops-service/README.md#기존-평가-결과-db-이관)를 먼저 확인한다.
 
 모든 릴리스는 `replicas: 0`으로 준비하고 활성화 시에도 최대 1개·`Recreate`만 허용한다.
 이는 각 Deployment의 중복 기동을 줄일 뿐 Compose 실행기와의 동시 실행을 막아주지는 않는다.
@@ -313,10 +313,8 @@ Prefect용과 실행기용 writable 임시 경로는 용량을 제한한 emptyDi
 
 ## 이미지·연결·비밀
 
-실제 후보의 이미지는 `image@sha256:...`로 고정한다. 결과 서버는 Ops 이미지에 포함된
-`/evaluation-data`에서 과거 답변 기록을 읽는다. 별도의 자료 복사 컨테이너나 호스트 마운트가 필요 없다.
-실행기는 Prefect를 통해 Ops가 고정한 자료 버전을 전달받는다. 기존에 지정한 `evidenceImage`는
-새 차트에서 제거한다.
+실제 후보의 이미지는 `image@sha256:...`로 고정한다. Prefect가 실행을 예약하고
+평가 실행기는 Ops가 고정한 자료 버전으로 평가한다.
 Ops·runner의 실행 명세 일치와 각 이미지의 CI·발행 증거는 실제 전환 전에 별도로 검증해야 한다.
 digest 문법 검사만으로 이미지를 신뢰하지 않는다. 실행기는 별도 `evaluation-images.yml`에서 발행하고,
 아래의 계획 도구가 기존 네 서비스 발행과 같은 SHA인지 확인한다. 실제 원격 발행 성공은 별도 확인한다.
@@ -326,8 +324,7 @@ digest 문법 검사만으로 이미지를 신뢰하지 않는다. 실행기는 
 | 위치 | 주입 항목 |
 | --- | --- |
 | `govbiz-evaluation/llmops-runner` Secret | `LLMOPS_BUDGET_TOKEN`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` |
-| `govbiz-evaluation/llmops-artifacts` Secret | `LLMOPS_ARTIFACT_TOKEN` |
-| Kubernetes Ops의 기존 Secret | 결과 서버와 같은 artifact token, 기존 예산 token 유지 |
+| Kubernetes Ops의 기존 Secret | 기존 예산 토큰 유지 |
 
 무료 검증·복원 프로필에는 OpenAI 키를 주입하지 않는다. 운영 프로필의 실행기는 별도
 `govbiz-evaluation/llmops-openai` Secret의 `OPENAI_API_KEY`를 사용한다. Langfuse 연결·점수
@@ -335,9 +332,8 @@ digest 문법 검사만으로 이미지를 신뢰하지 않는다. 실행기는 
 이전은 별도 단계다. namespace나 ClusterIP만으로 네트워크 접근이 격리됐다고 간주하지 않는다.
 실제 배포 전 CNI의 NetworkPolicy 집행·Prefect API 접근 제한을 검증한다.
 
-세 릴리스는 component별 ingress·egress NetworkPolicy를 함께 렌더링한다. Prefect의 TCP 4200은 같은
-평가 namespace의 `evaluation-runner`와 `govbiz-msa`의 `ops-service` Pod만 허용한다. 결과 서버의
-TCP 8010은 `govbiz-msa/ops-service`만 허용하고, 실행기로 들어오는 Pod 트래픽은 모두 차단한다.
+두 릴리스는 component별 ingress·egress NetworkPolicy를 함께 렌더링한다. Prefect의 TCP 4200은 같은
+평가 namespace의 `evaluation-runner`와 `govbiz-msa`의 `ops-service` Pod만 허용한다. 실행기로 들어오는 Pod 트래픽은 모두 차단한다.
 Ops API와 sync는 같은 Pod이므로 같은 허용 규칙을 사용한다. namespaceSelector와 podSelector는
 하나의 peer에서 동시에 만족해야 하며, 다른 namespace에서 같은 Pod label을 붙여도 허용하지 않는다.
 정책은 Argo sync wave -1로 Deployment보다 먼저 생성한다. 이미지·소스 계획 검증에서도 정책 누락,
@@ -346,7 +342,7 @@ Ops API와 sync는 같은 Pod이므로 같은 허용 규칙을 사용한다. nam
 Prefect는 상태 변경 알림을 전달하기 위해 CoreDNS와 `govbiz-msa/ops-service`의 TCP 8000만 호출할 수 있다.
 Prefect의 이벤트 처리와 자동화 서비스는 두 프로필에서 모두 실행한다. 자동 예약은 운영 프로필에서 켜며 지연 실행 검사는 계속 끈다.
 실행기와 in-cluster Ops에서 `LLMOPS_EXECUTION_WEBHOOK_ENABLED=true`를 사용한다. 업데이트 후
-`govbiz-evaluation-status` 자동화와 Ops의 실행 이력을 확인한다. 결과 서버는 새 outbound 연결을 허용하지 않는다.
+`govbiz-evaluation-status` 자동화와 Ops의 실행 이력을 확인한다.
 실행기는 아래 목적지와 포트만 허용한다.
 허용된 inbound 연결에 대한 응답은 별도의 outbound 허용 규칙을 추가하지 않는다.
 
@@ -373,14 +369,13 @@ Chart의 명시적인 ingress·egress 규칙만 추가하면 필요한 통신을
 다른 정책이 추가한 허용·hostNetwork·노드 접근까지 통제했다고 보고하지 않는다. DNS 이름별 필터나
 HTTP 경로별 제한도 아니다. 기존 개인 환경에 바로 적용하지 않고 검증된 SHA의 수동 Argo 동기화에 포함한다.
 
-전환 후 경로는 `Ops API → Prefect Service → 실행기 → 결과 PVC → 결과 서버 → Ops API/sync`다.
-실행기에서 Ops로의 예산·사용량 요청과 Langfuse 점수 기록도 유지한다.
-Ops에서 사용할 주소는 `http://prefect.govbiz-evaluation.svc.cluster.local:4200/api`,
-`http://ops-artifacts.govbiz-evaluation.svc.cluster.local:8010`이다. 아직 기존 Ops 주소를 변경하지 않았다.
+Ops는 `http://prefect.govbiz-evaluation.svc.cluster.local:4200/api`로 평가를 요청한다.
+평가 실행기는 Prefect에서 실행 요청을 확인하고 Ops에 예산 승인과 중간 기록·최종 결과 저장을 요청한다.
+Ops가 MySQL에 결과를 저장한다. 실행기는 문항별 점수를 Langfuse에 등록한다.
 
 ## 오프라인 준비와 검증
 
-[`environments/evaluation`](../environments/evaluation/prefect.yaml)의 세 values를 Git 제외 개인
+[`environments/evaluation`](../environments/evaluation/prefect.yaml)의 두 values를 Git 제외 개인
 디렉터리로 복사한 뒤 검증한 이미지·복원 대상 claim·노드·Langfuse 주소를 채운다.
 공유 템플릿은 이미지·노드가 비어 있어 그대로 렌더링되지 않는다. Secret 값은 넣지 않는다.
 
@@ -394,22 +389,21 @@ cd infrastructure/gitops/scripts
 python3 -B -m unittest test_evaluation_chart
 ```
 
-검사기는 세 릴리스의 결과 PVC·노드 일치, Prefect 저장소 분리, 실행기만 단독 활성화하는
-오류를 검사한 뒤 고정 Helm/Kubernetes 버전으로 렌더링한다. 성공은 `RENDERED_NOT_APPLIED`이며
+검사기는 두 릴리스의 PVC가 분리됐는지, 실행기만 단독으로 활성화되지 않았는지 검사한 뒤 고정 Helm/Kubernetes 버전으로 렌더링한다. 성공은 `RENDERED_NOT_APPLIED`이며
 PVC 존재·복원 성공·실행기 생존·DNS·이미지 실행 명세·클러스터 자원 여유를 증명하지 않는다.
-`allowLocalImages: true`에서는 실행기와 결과 서버에 별도 격리 CI 클러스터에
+`allowLocalImages: true`에서는 격리 CI 클러스터의 실행기에
 미리 적재한 `govbiz/name:tag`를 사용한다. Prefect는 복원 helper가 사용한 원본 `image@sha256`
 참조를 유지하며 로컬 별칭을 허용하지 않는다. 모든 컨테이너의 pull policy는 `Never`다.
 실제 공개 이미지 검증의 대체 경로가 아니다.
 
 Infra CI의 기존 `test_*.py` 검색에 Chart·PVC 복원 단위 테스트가 포함된다. 이 검사는 오프라인 검증이다.
 LLMOps CI에는 아래의 실제 PVC 복원 smoke와 별도 평가 런타임 통합 검증이 연결됐다.
-세 Helm 릴리스의 기동·평가 성공은 최신 SHA의 해당 CI 결과로 확인한다.
+두 Helm 릴리스의 기동·평가 성공은 최신 SHA의 해당 CI 결과로 확인한다.
 
 ## 공개 발행 검증과 수동 Argo 계획
 
 [`evaluation_release.py`](../scripts/evaluation_release.py)는 개인 포크 기본 브랜치의 검증된 발행을
-읽어 **평가 namespace 전용** AppProject와 세 Application을 JSON 보고서에 만든다.
+읽어 **평가 namespace 전용** AppProject와 두 Application을 JSON 보고서에 만든다.
 기존 네 업무 Application·프로젝트는 변경하지 않는다. 수동 노드·PVC 입력의 계획 모드는 원격 Git
 읽기와 익명 GHCR manifest 조회만 수행하며 Docker·kubectl은 호출하지 않는다. 복원 보고서 모드는
 클러스터 상태도 조회한다. 소스 커밋이 로컬에 없으면 `git fetch`로 객체만 가져온다.
@@ -427,7 +421,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_release.py \
 
 `--ops-api-url`의 기본값은 `http://ops-service.govbiz-msa.svc.cluster.local:8000`이다.
 두 URL은 비밀번호·토큰·경로 없는 HTTP(S) origin이어야 한다. Secret 값은 인자로 받지 않는다.
-업무 API 주소나 기존 Ops의 Prefect·결과 서버 연결을 변경하지 않는다.
+업무 API 주소나 기존 Ops의 Prefect 연결을 변경하지 않는다.
 
 검증 흐름은 `현재 소스·필수 CI → 네 업무 이미지 receipt → 실행기 v3 receipt → Git 입력·실행 명세
 대조 → 공개 GHCR manifest 확인 → 같은 소스 Chart 렌더링 → 두 발행 기록·CI 재확인`이다.
@@ -438,9 +432,9 @@ python3 -B infrastructure/gitops/scripts/evaluation_release.py \
 - v3의 13개 입력 Git 객체, publisher tree, input key, 실행 명세의 원본 바이트 SHA-256을 실제 커밋과
   대조한다. Ops와 runner는 같은 소스 SHA여야 하며 public receipt만 허용한다.
 - Chart·기본 values는 검증한 커밋에서 임시 디렉터리로 읽는다. 로컬 작업 파일이나 임의 이미지 입력을
-  사용하지 않는다. Prefect는 해당 소스의 고정 digest를 유지하고 결과 서버는 해당 버전의 Ops 이미지를 사용한다.
+  사용하지 않는다. Prefect는 해당 소스의 고정 digest를 유지한다.
 - `govbiz-evaluation` AppProject는 해당 포크와 namespace, Deployment·Service·NetworkPolicy만 허용한다.
-  PV·PVC·Secret·namespace·Job을 소유하지 않는다. 세 Application은 전체 SHA·digest로 고정하며,
+  PV·PVC·Secret·namespace·Job을 소유하지 않는다. 두 Application은 전체 SHA·digest로 고정하며,
   자동 sync·prune·selfHeal은 false, retry는 0이다. 자동 namespace 생성과 삭제 finalizer도 넣지 않는다.
 - 모든 replica는 0이고 유료 호출·스케줄은 비활성화한다. 별도의 배포 브랜치·PR·자동 적용은 없다.
 
@@ -463,14 +457,14 @@ Infra CI의 기존 `test_*.py` 검색이 새 검증을 포함한다. 실제 클�
 ## 평가 Argo Application 상태 조회
 
 기존 `fork_cluster.py status --json --state-dir <개인-state>`의 `argocd.evaluation`에서
-평가용 세 Application을 별도로 확인한다. 기존 업무 서비스의 `argocd.applications` 범위와
+평가용 두 Application을 별도로 확인한다. 기존 업무 서비스의 `argocd.applications` 범위와
 상태 명령의 종료 코드 기준은 유지한다. 클러스터 소유권 확인 후 기존 Application 목록 조회를
 재사용하며 추가 배포·Secret 조회·워크로드 변경을 수행하지 않는다.
 
-- `NOT_INSTALLED`: 예상한 세 Application이 모두 없다. 각 항목에 `APPLICATION_MISSING`을 표시한다.
+- `NOT_INSTALLED`: 예상한 두 Application이 모두 없다. 각 항목에 `APPLICATION_MISSING`을 표시한다.
 - `ATTENTION`: 일부 누락, 저장소·프로젝트·목적지·Chart·릴리스 불일치, 자동 동기화 설정,
   고정되지 않은 SHA, 소스와 동기화 SHA의 차이, 구성요소 간 SHA 불일치, 비정상 상태·진행 중 작업 등이 있다.
-- `OBSERVED`: 세 Application의 선언과 Argo의 보고 상태에서 위 문제가 관찰되지 않았다.
+- `OBSERVED`: 두 Application의 선언과 Argo의 보고 상태에서 위 문제가 관찰되지 않았다.
   replica 0인 준비 단계도 이 상태가 될 수 있으므로 실행 성공이나 이전 완료를 뜻하지 않는다.
 
 예상한 Application 이름이 다른 namespace나 클러스터를 가리켜도 누락시키지 않고 불일치로 표시한다.
@@ -652,7 +646,7 @@ Infra CI의 기존 테스트 검색과 LLMOps CI의 합성 PVC 복원 단계에�
 ## 평가 Secret 준비
 
 [`evaluation_secrets.py`](../scripts/evaluation_secrets.py)는 보존 PVC를 만든 **같은 암호화 백업**과
-현재 인증값을 대조해 `govbiz-evaluation`의 Secret 두 개를 준비한다. WSL/Linux에서 실행하며
+현재 인증값을 대조해 `govbiz-evaluation`의 실행기 Secret 한 개를 준비한다. WSL/Linux에서 실행하며
 기본 동작은 조회·검증이다. `--create`를 명시해야 누락된 Secret을 생성한다.
 
 ```bash
@@ -672,8 +666,6 @@ python3 -B infrastructure/gitops/scripts/evaluation_secrets.py \
 백업에 기록된 실행기 컨테이너가 교체됐거나 인증값이 달라지면 새 백업·복원 기준을 확정해야 한다.
 기존 컨테이너를 중지하거나 새로 시작하는 기능은 없다.
 
-- `llmops-artifacts`: 암호화 백업의 `LLMOPS_ARTIFACT_TOKEN` 한 개. 현재 Ops Secret 및 API/sync의
-  `secretKeyRef`도 같은 값을 사용하는지 확인한다.
 - `llmops-runner`: 백업의 `LLMOPS_BUDGET_TOKEN`과 원본 실행기의 `LANGFUSE_PUBLIC_KEY`,
   `LANGFUSE_SECRET_KEY`. Langfuse 키는 기존 백업에 포함되지 않으므로 기록된 원본 실행기의
   ID·이미지·Compose 소유권을 확인한 뒤 읽는다. 원본 실행기의 budget 토큰도 백업과 대조한다.
@@ -687,11 +679,11 @@ python3 -B infrastructure/gitops/scripts/evaluation_secrets.py \
   `LANGFUSE_INIT_PROJECT_ID`가 없는 수동 초기화·외부 Langfuse 구성은 이 이전 도구의 지원 범위가 아니다.
 - 인증키는 `docker exec -i`의 stdin으로만 전달한다. 리다이렉트·프록시·임의 URL을 사용하지 않고
   응답은 16KiB, 요청당 총 5초로 제한한다. 원문 응답과 오류를 기록하지 않으며 인증 전후 컨테이너
-  교체·재시작·IP·프로젝트 변경도 거부한다. 인증 실패 시 두 Secret 모두 생성하지 않는다.
+  교체·재시작·IP·프로젝트 변경도 거부한다. 인증 실패 시 실행기 Secret을 생성하지 않는다.
 - DB 비밀번호·Django 키·OpenAI 키는 복사하지 않는다. 비밀값은 메모리와 kubectl stdin으로만
   전달하며 평문 manifest·명령 인자·도구 로그·보고서로 내보내지 않는다.
 - 새 Secret은 `Opaque`, `immutable: true`이며 복원 namespace UID·백업 해시·개인 state에 연결한다.
-  기존 두 이름을 모두 검사한 뒤 생성하고 정확히 같은 값·소유 정보만 재사용한다. 값 회전·삭제·
+  기존 이름을 검사한 뒤 생성하고 정확히 같은 값·소유 정보만 재사용한다. 값 회전·삭제·
   덮어쓰기는 제공하지 않는다. 변경이 필요하면 별도 중지·교체 절차가 필요하다
   ([Kubernetes immutable Secret](https://kubernetes.io/docs/concepts/configuration/secret/#immutable-secrets)).
 - 각 생성 전후에 현재 인증값과 저장소를 다시 확인한다. 부분 실패와 응답 유실은 생성 시도·확인
@@ -762,12 +754,12 @@ NetworkPolicy 객체 생성만으로 차단이 보장되지 않는다. 정책을
 세 번 연속 기대 결과와 일치했다. 임시 namespace 두 개와 하위 리소스도 정리됐다.
 관측된 네트워크 DaemonSet은 `kindnet`·`kube-proxy`, kindnet 이미지는
 `docker.io/kindest/kindnetd:v20260820-69b56db7`였다. 이 결과를 다른 kind 버전이나 노드에 일반화하지 않는다.
-새 Chart의 실제 Prefect·Ops·결과 서버 통신 검증은 최신 SHA CI와 실제 배포에서 별도로 확인한다.
+새 Chart의 실제 Prefect·Ops 통신 검증은 최신 SHA CI와 실제 배포에서 별도로 확인한다.
 
 ### 실제 Chart 정책의 합성 통신 검증
 
 기본 검사는 CNI의 일반적인 ingress·egress 집행을 확인한다. `--evaluation-chart`를 지정하면
-같은 Helm Chart에서 렌더링한 평가용 NetworkPolicy 세 개를 새 임시 환경에서 검사한다.
+같은 Helm Chart에서 렌더링한 평가용 NetworkPolicy 두 개를 새 임시 환경에서 검사한다.
 
 ```bash
 python3 -B infrastructure/gitops/scripts/evaluation_network_probe.py \
@@ -775,8 +767,8 @@ python3 -B infrastructure/gitops/scripts/evaluation_network_probe.py \
   --evaluation-chart --helm helm > /private-backups/evaluation-chart-network.json
 ```
 
-이 모드는 임시 namespace 세 개, 합성 HTTP Pod 열 개, Chart의 ClusterIP Service 두 개와
-Langfuse 대역 Service 한 개를 사용한다. 실제 Prefect·실행기·결과 서버·Langfuse 프로세스,
+이 모드는 임시 namespace 세 개, 합성 HTTP Pod 아홉 개, Chart의 ClusterIP Service 한 개와
+Langfuse 대역 Service 한 개를 사용한다. 실제 Prefect·실행기·Langfuse 프로세스,
 Secret, PVC는 생성하지 않는다. 평가 namespace와 `govbiz-msa`·`govbiz-observability`를 임시
 namespace로 바꾸며 Pod selector·허용 포트·ingress·egress 규칙은 렌더링 결과를 사용한다.
 DNS egress의 `kube-system/kube-dns` selector는 유지한다. Langfuse는 Kubernetes URL로 렌더링하며
@@ -788,11 +780,8 @@ DNS egress의 `kube-system/kube-dns` selector는 유지한다. Langfuse는 Kuber
 | 출발 Pod | 대상 | 정책 적용 중 기대 결과 |
 | --- | --- | --- |
 | Ops namespace의 `ops-service` | Prefect / TCP 4200 | 허용 |
-| Ops namespace의 `ops-service` | 결과 서버 / TCP 8010 | 허용 |
 | 평가 namespace의 `evaluation-runner` | Prefect / TCP 4200 | 허용 |
-| 평가 namespace의 `evaluation-runner` | 결과 서버 / TCP 8010 | 차단 |
 | 평가 namespace의 가짜 `ops-service` | Prefect / TCP 4200 | 차단 |
-| 평가 namespace의 가짜 `ops-service` | 결과 서버 / TCP 8010 | 차단 |
 | 다른 namespace의 `evaluation-runner` | Prefect / TCP 4200 | 차단 |
 | Ops namespace의 `ops-service` | 실행기 대역 / TCP 8090 | 차단 |
 | 평가 namespace의 `evaluation-runner` | Ops 대역 / TCP 8000 | 허용 |
@@ -800,21 +789,20 @@ DNS egress의 `kube-system/kube-dns` selector는 유지한다. Langfuse는 Kuber
 | 평가 namespace의 `evaluation-runner` | Ops namespace의 다른 label Pod / TCP 8000 | 차단 |
 | Prefect 대역 | Ops namespace의 Ops 대역 / TCP 8000 | 허용 |
 | Prefect 대역 | 같은 평가 namespace의 가짜 Ops / TCP 8000 | 차단 |
-| 결과 서버 대역 | Ops 대역 / TCP 8000 | 차단 |
 | 평가 namespace의 `evaluation-runner` | 관측 namespace의 `langfuse-web` 대역 / TCP 3000 | 허용 |
 | 평가 namespace의 `evaluation-runner` | 같은 평가 namespace의 가짜 `langfuse-web` / TCP 3000 | 차단 |
 | 평가 namespace의 `evaluation-runner` | 관측 namespace의 다른 label Pod / TCP 3000 | 차단 |
 | 평가 namespace의 `evaluation-runner` | 관측 namespace의 `langfuse-web` label 대역 / TCP 3001 | 차단 |
 
 실행기 대역은 TCP 8090에서 의도적으로 응답하므로 차단 결과를 실제 실행기의 열린 포트 부재로
-혼동하지 않는다. 모든 경로는 정책 적용 전·제거 후에 연결되어야 하며, 열 개 대상 서버의 loopback
+혼동하지 않는다. 모든 경로는 정책 적용 전·제거 후에 연결되어야 하며, 아홉 개 대상 서버의 loopback
 응답도 확인한다.
 
-Prefect·결과 서버를 향하는 일곱 경로와 정상 Langfuse 대역 경로는
-**Pod IP·Service ClusterIP·Service DNS**를 각각 확인한다. 나머지 열 경로는 Pod IP로 검사한다.
-총 34개 검사에서 허용 14개·차단 20개가 기대 결과이며, 기존 Pod IP 키에
+Prefect를 향하는 네 경로와 정상 Langfuse 대역 경로는
+**Pod IP·Service ClusterIP·Service DNS**를 각각 확인한다. 나머지 아홉 경로는 Pod IP로 검사한다.
+총 24개 검사에서 허용 11개·차단 13개가 기대 결과이며, 기존 Pod IP 키에
 `__cluster_ip`·`__service_dns` 접미사로 결과를 구분한다.
-Prefect·결과 Service는 같은 Chart의 selector·포트·이름 있는 `targetPort: http`를 그대로 사용한다.
+Prefect Service는 같은 Chart의 selector·포트·이름 있는 `targetPort: http`를 그대로 사용한다.
 Langfuse 대역 Service는 TCP 3000의 정상 대역만 선택한다. 잘못된 Chart selector,
 외부 IP, 추가 Service, 예상하지 않은 포트·namespace는 리소스 생성 전에 거부한다.
 
@@ -824,7 +812,7 @@ DNS 조회 실패·다른 IP 응답은 접근 차단 성공이 아니라 오류�
 계약이며 사용자 정의 클러스터 도메인·IPv6 검증으로 일반화하지 않는다.
 [Kubernetes Service DNS 형식](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/#services)을 따른다.
 
-정책 전파는 최대 240초의 관찰 구간에서 전체 34개 결과가 세 번 연속 일치해야 통과한다.
+정책 전파는 최대 240초의 관찰 구간에서 전체 24개 결과가 세 번 연속 일치해야 통과한다.
 진행 중인 요청에는 별도의 제한 시간이 있다. 기존 기본 검사의 45초 관찰 구간은 유지한다.
 
 LLMOps CI의 기존 `--evaluation-runtime` 단계에서도 이 모드를 필수 실행한다. Chart 프로파일의
@@ -881,7 +869,7 @@ Linux에서 `test_evaluation_network_probe`, `test_smoke_evaluation_runtime`, `t
 
 ## 평가 Argo 선언 등록
 
-복원 보고서 모드에 `--register-argo`를 추가하면 검증된 AppProject 한 개와 Application 세 개를
+복원 보고서 모드에 `--register-argo`를 추가하면 검증된 AppProject 한 개와 Application 두 개를
 기존 개인 GitOps 클러스터의 `argocd` namespace에 등록한다. 저장한 계획 JSON을 그대로 적용하지
 않고 같은 SHA의 필수 CI·공개 이미지 발행·Helm 정책·보존 PVC를 새로 검증한다.
 
@@ -917,7 +905,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_release.py \
 
 ## 최초 수동 동기화 요청
 
-등록을 마친 뒤 WSL/Linux에서 `--request-dormant-sync`를 명시하면 세 평가 Application에
+등록을 마친 뒤 WSL/Linux에서 `--request-dormant-sync`를 명시하면 두 평가 Application에
 **replica 0의 최초 수동 동기화**를 요청한다. 기본 계획 조회와 `--register-argo`는 계속 동기화를
 요청하지 않으며, 두 변경 옵션은 동시에 사용할 수 없다.
 
@@ -932,10 +920,10 @@ python3 -B infrastructure/gitops/scripts/evaluation_release.py \
 호출 흐름은 `현재 CI·공개 이미지·보존 PVC 재검증 → 기존 Argo 선언 대조 → 서버 dry-run →
 계획 재검증 → 각 Application의 operation 요청 → 발행 증거 재확인`이다.
 
-- AppProject와 세 Application이 모두 먼저 등록되어 있어야 한다. 같은 복원 namespace UID·보고서
+- AppProject와 두 Application이 모두 먼저 등록되어 있어야 한다. 같은 복원 namespace UID·보고서
   해시·계획 해시와 전체 선언이 일치해야 하며, 다른 Application 소유권·이전 동기화 이력·진행 중
   작업·자동 동기화·replica 변경은 차단한다. 기존 대상 Deployment·Service·NetworkPolicy도 자동 채택하지 않는다.
-- 서버 측 dry-run 세 개를 먼저 통과한 뒤에만 실제 요청을 보낸다. JSON Patch는 UID·resourceVersion·
+- 서버 측 dry-run 두 개를 먼저 통과한 뒤에만 실제 요청을 보낸다. JSON Patch는 UID·resourceVersion·
   전체 spec을 원자적으로 검사하고 `operation`만 추가한다. 패치는 파일로 저장하거나 인자에 넣지 않고
   `/dev/stdin`으로 전달한다. 중간에 대상이나 설정이 바뀌면 덮어쓰기·재시도하지 않는다.
 - [Argo CD 3.5.3 Operation 계약](https://github.com/argoproj/argo-cd/blob/v3.5.3/pkg/apis/application/v1alpha1/types.go)에
@@ -946,7 +934,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_release.py \
   유지한다. Argo가 실제로 적용을 끝냈는지와 Pod가 없는지는 별도 조회로 확인해야 한다. 종료 코드 0이
   `Synced/Healthy`나 평가 실행 성공을 뜻하지 않는다.
 - 요청 전 `attempted`를 기록하므로 응답 유실 시 `syncRequested`·`clusterChanged`가 null일 수 있다.
-  중간 실패 시 나머지 요청을 멈추고 이미 요청한 작업을 취소·롤백·삭제하지 않는다. 세 Application에
+  중간 실패 시 나머지 요청을 멈추고 이미 요청한 작업을 취소·롤백·삭제하지 않는다. 두 Application에
   대한 요청은 하나의 트랜잭션이 아니다. 결과를 저장하고 Argo 상태를 확인한다.
 - 이 명령은 최초 요청 전용이다. 일부 요청이 접수됐거나 workload가 생성됐으면 같은 명령을 반복해
   나머지를 자동 처리하지 않는다. 동기화 오류·완료 상태와 현재 선언을 확인한 뒤 복구 범위를 정한다.
@@ -973,7 +961,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_dormant_status.py \
 검사 흐름은 `현재 발행·필수 CI 재검증 → 발행 SHA의 Chart 재렌더링 → 보존 PVC·Argo·실제 리소스 조회
 → 발행 증거 재확인 → 입력·클러스터·리소스 재조회`다.
 
-- AppProject와 세 Application의 전체 선언·복원 결합 annotation·소유권을 대조한다.
+- AppProject와 두 Application의 전체 선언·복원 결합 annotation·소유권을 대조한다.
   `Synced/Healthy`, 최신 작업 `Succeeded`, 비교 대상과 마지막 sync 결과의 같은 소스 SHA를 모두 요구한다.
   진행 중 operation, 오류·경고 condition, 누락·중복·정리 대상 리소스와 다른 Argo 소유권은 거부한다.
 - 발행 SHA의 Chart·values로 Deployment·Service·NetworkPolicy를 재현한다. Deployment 전체 spec을
@@ -1000,7 +988,7 @@ Secret 인증, egress를 포함한 접근 통제와 Ops 전환을 별도로 검�
 ### 동기화 후 원본 최신성과 준비된 인증값 재검증
 
 같은 명령에 `--archive`와 `--key-file`을 함께 지정하면 WSL/Linux에서 보존 복원에 사용한
-암호화 백업과 **현재 중지된 원본**, 이미 준비된 두 Secret을 다시 대조한다. 먼저 replica 0·Pod 부재와
+암호화 백업과 **현재 중지된 원본**, 이미 준비된 실행기 Secret을 다시 대조한다. 먼저 replica 0·Pod 부재와
 Argo·PVC 소유권 검사를 통과해야 하며, 이 경로도 서비스를 중지·기동하거나 Secret을 생성하지 않는다.
 
 ```bash
@@ -1020,8 +1008,8 @@ python3 -B infrastructure/gitops/scripts/evaluation_dormant_status.py \
   기존 원본 최신성 검사로 Ops DB 덤프·테이블 개수, Prefect·결과 파일과 runtime key를 대조한다.
   접수·writer가 재개됐거나 데이터가 달라졌으면 실패한다. 파일 비교에는 원본 볼륨을 읽기 전용으로
   마운트하는 임시 Docker helper를 사용하며, 원본 서비스·데이터와 Kubernetes는 수정하지 않는다.
-- 현재 Ops 토큰·참조와 기존 runner 인증값을 `llmops-artifacts`·`llmops-runner`에 대조한다.
-  두 Secret이 모두 존재하고 immutable·namespace UID·백업 해시·state 연결까지 일치해야 한다.
+- 기존 실행기의 예산 토큰과 Langfuse 인증값을 `llmops-runner`에 대조한다.
+  실행기 Secret이 존재하고 immutable·namespace UID·백업 해시·state 연결까지 일치해야 한다.
   누락·교체·값 변경은 자동 복구하지 않는다. 기존 Langfuse 프로젝트 인증도 다시 확인한다.
 - Secret 값과 평문 SQL은 출력하지 않는다. 결과의 `sourceHandoff`에는 백업 해시·리소스 식별자와
   인증 결과만 남긴다. 두 검사 사이에 식별자·인증 상태·발행·설정·복원 보고서·workload가 바뀌면 실패한다.
@@ -1078,9 +1066,9 @@ Infra CI는 실제 SQLite/WAL·파일 비교와 Pod 소유권·읽기 전용 mou
 6개를 다시 통과했다. 기존 개인 클러스터의 서버 dry-run에서도 보안·마운트 기본값 일치를 확인했다.
 이 dry-run은 기존 업무 namespace에서 API 수용 여부만 확인했으며 Pod 생성·스케줄링·PVC 읽기는 수행하지 않았다.
 
-### Prefect·결과 서버의 첫 기동 요청
+### Prefect의 첫 기동 요청
 
-`evaluation_storage_start.py`는 위 replica 0 동기화가 검증된 환경에서 **Prefect와 결과 서버만**
+`evaluation_storage_start.py`는 위 replica 0 동기화가 검증된 환경에서 **Prefect만**
 기동하도록 Argo에 요청한다. 평가 실행기는 replica 0을 유지하며 Ops 접수·URL·원본 Compose
 서비스를 변경하지 않는다. 원본 중지·최신 백업·보존 복원·Secret 준비를 먼저 완료해야 한다.
 
@@ -1102,31 +1090,24 @@ python3 -B infrastructure/gitops/scripts/evaluation_storage_start.py \
 
 1. 같은 SHA의 필수 CI·공개 이미지·발행 증거와 Argo replica 0 동기화, 원본 writer 중지·백업
    최신성·준비된 Secret을 검증한다. 대상 PVC는 위 읽기 전용 임시 Pod로 다시 검사하고 정리를 확인한다.
-2. **발행 SHA의 Chart**로 Prefect·결과 서버의 replica만 1로 바꾼 구성을 렌더링한다. 이미지·
+2. **발행 SHA의 Chart**로 Prefect의 replica만 1로 바꾼 구성을 렌더링한다. 이미지·
    실행 명령·저장소·연결 설정은 유지하며 실행기는 0이다. 렌더링 결과에서 replica만 0으로 되돌린
    해시가 원래 발행 계획과 같아야 하므로, 기동 시에만 추가되는 Pod 설정·리소스도 거부한다.
    최초 복원 연결 annotation은 보존하고,
-   두 Application에 기동 계획 해시 `ai.govbiz/evaluation-storage-start-sha256`를 추가한다.
-3. 같은 노드의 임시 namespace·합성 HTTP Pod로 기존 Chart 통신 검사를 실행한다. 허용·차단,
-   Service DNS·ClusterIP, 정리가 모두 성공하고 **두 저장 서비스 정책 해시가 발행 Chart와 같아야**
-   진행한다. 실제 서비스 인증·runner의 Compose Langfuse egress를 검증했다고 보고하지 않는다.
-4. 검사 후 원본·Secret·Argo·PVC 상태와 발행을 다시 확인한다. 두 Application 모두 서버 dry-run을
-   통과한 뒤 `prefect → ops-artifacts` 순서로 수동 sync를 요청한다. UID·resourceVersion·전체
-   spec·annotation을 JSON Patch의 test 조건으로 검사하므로, 조회 이후 바뀐 선언을 덮어쓰지 않는다.
-5. 각 요청 전과 마지막에 현재 발행·복원 보고서·원본·인증값·Argo 소유권을 확인한다. 실제 Service·
-   NetworkPolicy의 추가·교체·spec 변경, 실행기 Deployment 변경·replica 증가·Pod 출현도 차단한다.
-   아직 요청하지 않은 Application은 원래 완료된 replica 0 동기화 상태여야 한다. 첫 요청의 실패·오류·
-   중단 상태가 관찰되면 두 번째 요청을 보내지 않는다.
+   Prefect Application에만 변경을 반영한다. 실행기는 replica 0을 유지한다.
+3. 발행 상태와 복원 데이터, 원본·인증값·Argo 소유권을 재확인한다.
+4. 서버 dry-run을 통과한 뒤 Prefect에 수동 sync를 요청한다. UID·resourceVersion·전체
+   spec·annotation을 JSON Patch의 test 조건으로 확인한다. 기존 선언이나 실행기 상태가 달라지면 중단한다.
 
 동기화 revision은 검증한 SHA로 고정하고 자동 sync·prune·force는 끄며 retry limit은 0이다.
 Deployment를 직접 scale하지 않는다. 로컬 state 잠금과 API의 조건부 갱신은 다른 운영자의 모든
 클러스터 변경을 막는 전역 잠금이 아니므로 검사 이후 상태까지 보장하지 않는다.
 
 성공은 `STORAGE_START_REQUESTED`, `syncRequested=true`, `clusterChanged=true`다.
-이는 **두 요청의 API 응답을 확인했다는 뜻**이며 rollout·HTTP 인증·데이터 보존·평가 성공은 별도다.
+이는 **Prefect 요청의 API 응답을 확인했다는 뜻**이며 rollout·Prefect API 응답·데이터 보존·평가 성공은 별도다.
 `syncCompleted=null`, `runtimeVerified=false`, `runnerActivationRequested=false`,
 `opsRoutingChanged=false`를 유지한다. `storagePolicyEnforcementVerified=true`의 범위도 위
-합성 검사에 한정된다. 이후 실제 Prefect·결과 서버 상태와 인증·데이터를 검증하고 실행기·Ops를 전환한다.
+합성 검사에 한정된다. 이후 실제 Prefect 상태와 인증·데이터를 검증하고 실행기·Ops를 전환한다.
 
 실패는 종료 코드 1과 `BLOCKED`로 반환한다. `progress.attempted`는 전송을 시도한 Application,
 `acknowledged`는 원하는 선언과 operation을 응답에서 확인한 Application이다. 응답 유실 때
@@ -1161,19 +1142,19 @@ python3 -B infrastructure/gitops/scripts/evaluation_storage_start.py \
 검사 흐름은 `현재 CI·발행·Chart 확인 → Argo·저장소·workload·EndpointSlice 관측 →
 원본·백업·Secret 및 발행 재확인 → 같은 리소스 재관측`이다.
 
-- 두 Application은 기동 계획 annotation과 replica 1 선언에 일치하고, 세 Application 모두
-  동일 SHA의 `Synced/Healthy`와 최신 작업 `Succeeded`를 만족해야 한다. 진행 중 operation,
+- Prefect Application은 기동 계획과 replica 1 선언에 일치해야 한다. 두 Application 모두
+  동일 SHA의 `Synced/Healthy`와 최신 작업 `Succeeded`를 만족해야 한다.
   과거 replica 0의 sync 결과, 조건 오류·누락·다른 소유권은 거부한다.
-- 실제 Deployment 전체 spec을 발행 Chart와 비교한다. Prefect·결과 서버의 관측 generation과
+- 실제 Deployment 전체 spec을 발행 Chart와 비교한다. Prefect의 관측 generation과
   전체·updated·ready·available replica는 모두 1이어야 하며, unavailable·terminating은 0이다.
   실행기 Deployment와 그 ReplicaSet은 계속 0이고 실행기 Pod도 없어야 한다.
-- 각 저장 서비스의 활성 ReplicaSet 하나와 Ready Pod 하나만 허용한다. Deployment → ReplicaSet →
+- Prefect의 활성 ReplicaSet 하나와 Ready Pod 하나만 허용한다. Deployment → ReplicaSet →
   Pod의 owner UID, template·selector·label·노드·Pod 설정을 대조한다. 알려진 API 기본값만 정규화하며,
   추가 컨테이너·볼륨·권한·임의 ServiceAccount·변경된 label은 허용하지 않는다.
 - 일반 컨테이너의 Running·Ready와 init container의 종료 코드 0을 요구한다. 컨테이너 ID·image ID·
   재시작 횟수를 관측해 검사 도중 변경을 거부한다. image ID 기록 자체를 registry의 플랫폼별 manifest
   digest 검증으로 보고하지 않는다.
-- 두 Service의 EndpointSlice 소유권과 실제 Ready Pod UID·이름·namespace·IP·포트를 대조한다.
+- Prefect Service의 EndpointSlice 소유권과 실제 Ready Pod UID·이름·namespace·IP·포트를 대조한다.
   과거 Pod를 가리키는 연결, 누락·다른 대상·준비되지 않은 연결은 차단한다. Service·NetworkPolicy와
   namespace·PVC·PV·StorageClass도 기존 선언과 복원 소유권을 유지해야 한다.
 - 원본 writer 중지·백업 최신성·준비된 Secret을 재검증하고, 두 관측 사이 리소스 식별자·spec·Pod
@@ -1184,7 +1165,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_storage_start.py \
 `serviceEndpointsVerified`, `runnerStopped`가 true다. `clusterChanged=false`,
 `syncRequested=false`이며 `runtimeVerified`, `httpTrafficVerified`,
 `networkPolicyEnforcementVerified`, `storageDataReverified`는 false로 유지한다.
-기동 후 변경될 수 있는 대상 SQLite를 과거 백업과 다시 비교하지 않으며, 실제 HTTP 인증·결과 조회·
+기동 후 변경될 수 있는 대상 SQLite를 과거 백업과 다시 비교하지 않으며, 실제 Prefect API 응답·이력 조회·
 데이터 보존 검증을 대신하지 않는다. 접수·원본 중지를 유지한 **실행기 및 Ops 전환 전 단계 전용 검사**다.
 
 미완료·변경·오류는 종료 코드 1과 `BLOCKED`로 반환하고 자동 복구하지 않는다. 보고서에는
@@ -1197,10 +1178,9 @@ python3 -B infrastructure/gitops/scripts/evaluation_storage_start.py \
 기존 업무 namespace에서 Pod 수용 여부만 검사했으며 Pod 생성·스케줄링·실제 rollout은 수행하지 않았다.
 새 조회 명령으로 개인 평가 환경의 실제 rollout을 검증하는 작업은 보존 인계와 기동 이후에 남아 있다.
 
-## 기동한 저장 서비스의 HTTP 인증·완료 결과 검증
+## Prefect API와 완료 이력 검증
 
-`evaluation_storage_start.py --verify-http`는 위 rollout 검증을 통과한 두 저장 Pod에
-임시 loopback 포트 포워딩을 열어 **GET 요청으로** 인증과 완료 결과를 확인한다.
+`evaluation_storage_start.py --verify-http`는 검증된 Prefect Pod에 loopback 포트 포워딩을 열어 완료 이력을 조회한다.
 `--request-start`, `--verify-started`와 함께 사용할 수 없으며, 실행기는 replica 0이고
 Ops 접수·원본 writer는 중지된 전환 전 단계에서만 사용한다.
 
@@ -1223,16 +1203,13 @@ DB 조회에는 기존 고정 SELECT만 사용하며 별도 DB 복원이나 migr
 - 포워딩은 관측한 정확한 Pod 이름을 지정하고 `--address=127.0.0.1`과 임의 할당 포트를 사용한다.
   기존 로컬 리스너나 Service 선택자를 재사용하지 않는다. 시작 전·준비 직후·검사 후 Pod UID,
   spec, 컨테이너 ID·image ID·재시작 횟수와 Ready 상태가 같아야 한다.
-- 결과 서버의 `/v1/status` 및 완료 평가별 `request.json`, `evaluation/manifest.json`,
-  `evaluation/comparison.json`, `evaluation/report.html`에 대해 익명·잘못된 토큰의 401 거절과
-  올바른 토큰의 200 응답을 확인한다. 보호 응답 헤더와 파일 크기·SHA-256은 인증된 백업과 대조한다.
+- 백업에서 검증한 파일 기록과 DB 실행 정보를 대조한다.
 - Prefect의 health, 완료 실행의 ID·상태·실행 명세·데이터셋, deployment 연결과 현재 완료 상태
   이력을 조회한다. 출처가 검증된 공유 검토 복제본도 결과 파일은 검사하지만, 다른 환경의 Prefect
   이력을 현재 서버에 요구하거나 로컬 실행으로 집계하지 않는다.
   완료 실행·deployment·상태 이력의 판정은 격리 복원 검사와 공통 함수를 사용한다. 격리 복원의
   replay 전용 조건과 현재 환경의 백업 실행 명세 대조는 각 경로에서 유지한다.
-- 토큰은 메모리에서 읽어 loopback 인증 헤더에만 전달하며 명령 인자·보고서에 남기지 않는다.
-  프록시와 리다이렉트를 사용하지 않고 응답 크기·시간을 제한한다. 검사 실패 시에도 자신이 만든
+- 프록시와 리다이렉트를 사용하지 않고 응답 크기·시간을 제한한다. 검사 실패 시에도 자신이 만든
   포워딩 프로세스만 종료하며, 정리 실패는 성공으로 처리하지 않는다.
 - 새 Pod·namespace 생성, Argo 동기화, scale, 평가 접수·재실행, Ops URL 변경을 수행하지 않는다.
   기존 원본 검증의 읽기 전용 Docker helper와 Langfuse 인증 조회는 유지한다. 유료 모델 호출은 없다.
@@ -1243,12 +1220,12 @@ DB 조회에는 기존 고정 SELECT만 사용하며 별도 DB 복원이나 migr
 
 이는 Kubernetes API 포워딩을 통한 **해당 Pod의 HTTP 응답** 검증이다. Service DNS·ClusterIP 및
 업무 Pod 간 실제 통신을 검증한 결과가 아니므로 `clusterServiceTrafficVerified=false`,
-`networkPolicyEnforcementVerified=false`를 유지한다. 네 파일 이외 결과·전체 PVC·대상 SQLite의
+`networkPolicyEnforcementVerified=false`를 유지한다. 전체 평가 파일·전체 PVC·대상 SQLite의
 재검증이나 새 평가 실행도 아니므로 `storageDataReverified=false`, `runtimeVerified=false`다.
 실제 전환에는 이후 통신 검증·실행기 활성화·Ops URL 전환이 필요하다.
 
-Infra CI의 기존 `test_*.py` 검색에 새 테스트가 포함된다. 로컬 테스트는 실제 결과 WSGI 앱의
-임시 HTTP 서버, 합성 Prefect 응답과 Kubernetes 명령 대역으로 인증·변조·재시작·정리 실패를
+Infra CI의 `test_*.py` 검색에 해당 테스트가 포함된다. 로컬에서는 임시 HTTP 서버의 Prefect 응답과
+Kubernetes 명령 대역으로 이력 불일치·응답 크기 초과·재시작·정리 실패를
 검증한다. **개인 Kubernetes의 이 HTTP 검사는 아직 실행하지 않았으며**, 보존 PVC 인계·저장
 서비스 기동과 해당 SHA의 필수 CI·발행 검증 이후 실제 환경에서 수행해야 한다.
 
@@ -1259,7 +1236,7 @@ LLMOps CI의 기존 격리 통합 검증에 `--evaluation-runtime` 단계를 연
 도구가 직접 만든 클러스터·Compose 프로젝트만 사용한다. 개인 클러스터를 지정하는 옵션은 없다.
 
 실행 흐름은 `관리자 HTTP 로그인 → Kubernetes Ops API → Kubernetes Prefect → Kubernetes 실행기
-→ 결과 PVC → Kubernetes 결과 서버 → Ops sync·인증 보고서 조회`다. Langfuse는 이 검증의
+→ Ops 결과 저장 → Ops MySQL → 인증된 결과 조회`다. Langfuse는 이 검증의
 격리 Compose에 유지하며, 관측 서비스까지 Kubernetes로 이전했다고 보고하지 않는다.
 
 1. 기존 격리 MySQL·볼륨 복원 검증을 먼저 완료한다. Ops API·sync와 Compose 평가 writer가 정지한
@@ -1270,18 +1247,17 @@ LLMOps CI의 기존 격리 통합 검증에 `--evaluation-runtime` 단계를 연
    도구로 새 namespace·StorageClass·PVC 2개에 복원하고 실행 ID·보고서 해시·권한을
    검증한다. 앞의 최소 합성 SQLite 대신 실제 평가에 사용했던 Prefect 스키마를 그대로 사용한다.
 3. `environments/evaluation`의 배포용 values를 읽고 검증 전용 이미지·PVC·노드·연결 주소와 replica만
-   바꾸어 렌더링한다. 실행기의 2Gi, 결과 서버의 256Mi 등 구성요소별 CPU·메모리 요청/한도를 유지한다.
-   결과 서버는 읽기 전용 파일 시스템에서 Ops 이미지의 과거 자료를 읽는다.
+   바꾸어 렌더링한다. 실행기 2Gi 등 구성요소별 CPU·메모리 요청/한도를 유지한다.
    복원 namespace의 `deny-all`을 제거하지 않고 Chart ingress·egress 허용만 추가한다.
-   실행기·결과 서버만 로컬 태그로 kind에 적재한다. Prefect는 원본 Compose 이미지 ID와 고정 digest의
+   실행기만 로컬 태그로 kind에 적재한다. Prefect는 원본 Compose 이미지 ID와 고정 digest의
    이미지 ID가 같은지 검사하고, 복원 helper가 확보한 원본 참조를 그대로 사용한다.
-   같은 이미지로 렌더링한 Prefect·결과 서버를 먼저 기동하고 실행기 1개를 시작한다. 자동 migration은
-   계속 비활성화한다. Ops API와 sync의 두 URL을 함께 바꾼다. 앞선 Core DB 복원 검증이 원본 보존을
+   같은 이미지로 렌더링한 Prefect를 먼저 기동하고 실행기 1개를 시작한다. 자동 migration은
+   계속 비활성화한다. Ops API와 sync의 Prefect URL을 바꾼다. 앞선 Core DB 복원 검증이 원본 보존을
    위해 중지했던 격리 Core는 복원 검증 성공·원본 보존·복원 컨테이너 정리를 확인한 뒤 재개한다.
    replica 0과 resourceVersion 조건으로 1개만 기동하고 rollout 완료 후 격리 접수와 웹 검증을 재개한다.
 4. 기존 완료 이력을 확인하고 무료 평가를 접수한다. 동일 요청 재전송의 flow 일치, 백그라운드 상태
    반영, 인증 보고서 조회와 모델 호출 0회를 확인한다.
-5. 실행기를 정지한 뒤 Prefect·결과 서버 Pod를 교체하고 실행기를 다시 시작한다. 실제 Pod UID 변경,
+5. 실행기를 정지한 뒤 Prefect Pod를 교체하고 실행기를 다시 시작한다. 실제 Pod UID 변경,
    이미지 동일성, DB 실행 ID·명세·보고서 해시 보존을 대조하고 새 무료 평가를 한 번 더 실행한다.
 6. 원본 Compose 볼륨이 변경되지 않았는지 다시 읽어 비교한다. 임시 namespace·PVC·PV·StorageClass와
    이미지 태그를 정리하고, 바깥 실행기가 격리 클러스터·Compose 프로젝트를 제거한다. 검증 실패도
@@ -1302,7 +1278,7 @@ Pod 로그와 이벤트는 크기·시간 제한 안에서 읽고, 권한·읽�
 메모리/디스크 압박·프로브 연결 거부 등의 **고정 진단 코드**만 `signals`에 기록한다.
 로그 원문, Pod spec, 환경변수·Secret 값, 이벤트 원문은 artifact에 저장하지 않는다.
 진단 조회 자체가 실패하면 `diagnostic_errors`로 구분하고 원래 rollout 오류를 그대로 반환한다.
-최초 기동·Prefect/결과 서버 재시작의 240초와 실행기 재기동의 180초 제한, CI 실패 판정,
+최초 기동·Prefect 재시작의 240초와 실행기 재기동의 180초 제한, CI 실패 판정,
 임시 PVC·태그 정리 경로는 유지한다. 진단 정보가 없거나 일부만 수집됐다고 정상으로 처리하지 않는다.
 
 임시 PVC 정리가 실패하면 `evaluation_kubernetes_runtime.restored_pvc.cleanup_failure`에
@@ -1316,7 +1292,7 @@ Pod 로그와 이벤트는 크기·시간 제한 안에서 읽고, 권한·읽�
 최신 SHA의 실제 LLMOps CI를 함께 확인한다. 별도 합성 데이터로 수행한 로컬 Prefect 기동 성공은
 CI의 전체 Ops 복구·평가 실행·Pod 교체 성공을 대체하지 않는다.
 
-`4103390`의 LLMOps CI에서는 세 평가 Pod의 최초 기동까지 통과했지만, 후속 웹 포트포워드 시작에
+`4103390`의 LLMOps CI에서는 두 평가 Pod의 최초 기동까지 통과했지만, 후속 웹 포트포워드 시작에
 실패했다. Core DB 복원 도구가 `core-service`를 replica 0으로 남긴 뒤 평가 런타임 경로가 이를
 재개하지 않은 결함을 수정했다. `evaluation_kubernetes_runtime.core_resume`에 재개 결과를 기록하며
 실제 전체 통과 여부는 이 수정이 포함된 최신 SHA의 CI로 확인한다. 개인 Core를 자동 재시작하는 기능은 아니다.

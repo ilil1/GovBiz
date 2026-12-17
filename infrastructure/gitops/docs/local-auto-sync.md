@@ -13,7 +13,7 @@ flowchart LR
   Verify --> Tag[govbiz-local/v1.RUN.ATTEMPT 태그]
   Tag --> Argo[Argo CD 자동 동기화]
   Argo --> Pre[PreSync: 접수 중지 · 진행 실행 확인 · migration]
-  Pre --> Sync[웹 · 백엔드 · 실행기 · 결과 서버 교체]
+  Pre --> Sync[웹 · 백엔드 · 실행기 교체]
   Sync --> Post[PostSync: 정상 상태 · 평가 연결 확인 · 접수 복구]
 ```
 
@@ -23,7 +23,7 @@ flowchart LR
 | 발행 직전 확인 | 개인 포크의 최신 main, 원본 병합, 필수 CI 및 receipt를 다시 확인합니다. 바뀌거나 일부 발행이 실패하면 태그를 만들지 않습니다. |
 | Git 배포 입력 | [local_release.py](../scripts/local_release.py)가 테스트된 소스의 Chart를 렌더링합니다. snapshot에는 이미지 digest·원본 SHA·receipt·CI 근거를 보관하며 기존 태그를 덮어쓰지 않습니다. |
 | Argo 추적 | Argo CD **3.5.3**의 `tagPrefix: govbiz-local/`와 `targetRevision: '>=1.0.0 <2.0.0'`으로 최신 배포 태그를 추적합니다. [공식 태그 추적 설명](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/) |
-| 자동 적용 범위 | 하나의 `govbiz-local` Application이 웹·Core·Catalog·AI·Ops(`ops-sync` 포함)·평가 실행기·결과 서버의 Deployment 7개와 관련 Service·NetworkPolicy·Job을 관리합니다. |
+| 자동 적용 범위 | 하나의 `govbiz-local` Application이 웹·Core·Catalog·AI·Ops(`ops-sync` 포함)·평가 실행기의 Deployment 6개와 관련 Service·NetworkPolicy·Job을 관리합니다. |
 | 데이터·기반 도구 | DB·PVC·Secret·namespace와 Prefect 서버·Langfuse는 기존 설치를 유지합니다. 자동 앱 배포에 저장소 이전이나 기반 도구 업그레이드를 섞지 않습니다. |
 | 동기화 설정 | `automated.enabled=true`, `prune=false`, `selfHeal=false`. 새 Git 배포 입력은 자동 적용하며 리소스 자동 삭제와 같은 revision의 무한 복구는 끕니다. 실패한 sync는 30초부터 최대 5분 간격으로 5회 재시도합니다. |
 | 개발 반영 | Vite HMR·Expo Fast Refresh는 그대로 사용할 수 있습니다. 클러스터의 같은 Deployment에 `dev.py`와 Argo를 동시에 연결하지 않습니다. |
@@ -38,7 +38,7 @@ PreSync Job의 `manage.py local_release prepare --release <태그>`는 기존 �
 Langfuse에 운영 이력이 없을 때만 기본 프롬프트를 v1으로 등록합니다.
 빈 DB 최초 설치는 이 경로의 대상이 아닙니다.
 
-모든 배포 리소스가 Healthy가 된 뒤 PostSync Job이 `check_evaluation_runtime`으로 새 자료·결과 서버·Prefect 등록을 확인합니다.
+모든 배포 리소스가 Healthy가 된 뒤 PostSync Job이 `check_evaluation_runtime`으로 게시된 자료·Ops DB 결과 테이블·Prefect 등록을 확인합니다.
 그다음 해당 태그가 만든 접수 중지 버전이 그대로인 경우에만 이전 접수 상태를 복구합니다.
 원래 관리자가 접수를 중지했다면 계속 중지합니다. 예전 PostSync 재전송으로 나중의 관리 중지를 해제하지 않습니다.
 Job에는 Kubernetes API 토큰·클러스터 수정 권한을 주지 않으며 모델을 호출하지 않습니다.
@@ -69,11 +69,11 @@ python -B infrastructure/gitops/scripts/local_release.py application \
   --output infrastructure/gitops/.local/auto-sync/application.yaml
 ```
 
-출력은 서비스 환경변수·Secret **참조**, 실행기·결과 서버의 기존 결과 PVC와 노드를 Kustomize patch로 보존합니다.
+출력은 서비스 환경변수·Secret **참조**, 실행기의 기존 결과 PVC와 노드를 Kustomize patch로 보존합니다.
 이미지·실행 명령을 patch하지 않으므로 다음 태그의 이미지 갱신을 막지 않습니다. Secret 값 자체를 조회하지 않습니다.
 자원 한도·probe 등 나머지 항목은 테스트된 Chart를 따릅니다. 적용 전에 새 렌더링과 현재 리소스의 차이를 검토해야 합니다.
 
-5. 로컬 watcher를 종료하고 기존 웹·업무 4개·실행기·결과 서버 Application의 자동 sync를 끈 뒤 진행 중인 operation이 없는지 확인합니다. 해당 Application만 **리소스를 남기는 orphan 방식**으로 해제하고 기존 Argo tracking annotation/label도 해당 업무 리소스에서만 정리합니다. Prefect·관측·데이터 Application은 유지합니다. `FailOnSharedResource=true`를 끄거나 강제 동기화로 충돌을 무시하지 않습니다.
+5. 로컬 watcher를 종료하고 기존 웹·업무 4개·실행기 Application의 자동 sync를 끈 뒤 진행 중인 operation이 없는지 확인합니다. 해당 Application만 **리소스를 남기는 orphan 방식**으로 해제하고 기존 Argo tracking annotation/label도 해당 업무 리소스에서만 정리합니다. Prefect·관측·데이터 Application은 유지합니다. `FailOnSharedResource=true`를 끄거나 강제 동기화로 충돌을 무시하지 않습니다.
 6. 확인한 자동 Application YAML을 Argo에 적용합니다. 이 최초 관리권 이전은 별도 작업이며 생성 명령은 클러스터를 변경하지 않습니다. 이후 새로운 검증 태그는 자동 동기화됩니다.
 7. `govbiz-local`의 Synced/Healthy, 두 hook 성공, 실제 digest, Ops 접수 상태, 기존 관리자 로그인·보고서·평가 이력 보존을 확인합니다. 이미지 발행이나 오프라인 렌더링 성공만으로 이 검증을 완료했다고 보고하지 않습니다.
 

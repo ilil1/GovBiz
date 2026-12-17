@@ -26,7 +26,7 @@ class AnswerReceiptV3CorrectionTests(TransactionTestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
-        override = override_settings(LLMOPS_RESULTS_DIR=root, LLMOPS_ARTIFACT_URL="")
+        override = override_settings(LLMOPS_RESULTS_DIR=root)
         override.enable()
         self.addCleanup(override.disable)
         user = get_user_model().objects.create_user("v3-correction-operator")

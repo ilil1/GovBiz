@@ -81,7 +81,6 @@ class EvaluationSecretTests(unittest.TestCase):
             "data": {
                 name: base64.b64encode(self.keys["keys"][key].encode()).decode()
                 for name, key in (
-                    ("LLMOPS_ARTIFACT_TOKEN", "artifact"),
                     ("LLMOPS_BUDGET_TOKEN", "budget"),
                 )
             },
@@ -222,13 +221,10 @@ class EvaluationSecretTests(unittest.TestCase):
         result = self.prepare(create=True)
         self.assertEqual(result["status"], "PREPARED_NOT_ACTIVATED")
         self.assertEqual(result["missingSecrets"], [])
-        self.assertEqual(set(self.objects), {"llmops-artifacts", "llmops-runner"})
+        self.assertEqual(set(self.objects), {"llmops-runner"})
         self.assertEqual(
             set(self.objects["llmops-runner"]["data"]),
             {"LLMOPS_BUDGET_TOKEN", *prepare.LANGFUSE_KEYS},
-        )
-        self.assertEqual(
-            set(self.objects["llmops-artifacts"]["data"]), {"LLMOPS_ARTIFACT_TOKEN"}
         )
         for item in self.objects.values():
             self.assertTrue(item["immutable"])
@@ -293,7 +289,6 @@ class EvaluationSecretTests(unittest.TestCase):
     ):
         originals = copy.deepcopy((self.ops, self.deployment, self.runner))
         for defect in (
-            "artifact",
             "budget",
             "reference",
             "runner",
@@ -301,7 +296,7 @@ class EvaluationSecretTests(unittest.TestCase):
             "langfuse",
         ):
             self.ops, self.deployment, self.runner = copy.deepcopy(originals)
-            if defect in ("artifact", "budget"):
+            if defect == "budget":
                 self.ops["data"]["LLMOPS_" + defect.upper() + "_TOKEN"] = (
                     base64.b64encode(b"wrong-token").decode()
                 )
@@ -325,7 +320,7 @@ class EvaluationSecretTests(unittest.TestCase):
         self.keys["ops_budget_configured"] = False
         self.ops["data"].pop("LLMOPS_BUDGET_TOKEN")
         for container in self.deployment["spec"]["template"]["spec"]["containers"]:
-            container["env"] = [reference("LLMOPS_ARTIFACT_TOKEN", "ops-runtime")]
+            container["env"] = []
         self.prepare(create=True)
         self.assertNotIn("LLMOPS_BUDGET_TOKEN", self.ops["data"])
         self.assertEqual(
@@ -335,9 +330,8 @@ class EvaluationSecretTests(unittest.TestCase):
             self.keys["keys"]["budget"],
         )
 
-    def test_existing_conflict_blocks_both_creates(self):
+    def test_existing_conflict_blocks_creation(self):
         self.prepare(create=True)
-        self.objects.pop("llmops-artifacts")
         self.objects["llmops-runner"]["data"]["LANGFUSE_SECRET_KEY"] = "changed"
         self.calls.clear()
         with self.assertRaises(ValueError):
@@ -352,13 +346,13 @@ class EvaluationSecretTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.prepare(create=True)
         self.assertEqual(
-            self.progress, {"creationAttempts": ["llmops-artifacts"], "created": []}
+            self.progress, {"creationAttempts": ["llmops-runner"], "created": []}
         )
         self.after_create = None
         self.calls.clear()
         self.progress = {"creationAttempts": [], "created": []}
         self.prepare(create=True)
-        self.assertEqual(len(self.writes()), 1)
+        self.assertEqual(self.writes(), [])
 
     def test_source_or_retained_storage_change_stops_between_secrets(self):
         for defect in ("secret", "storage"):
@@ -407,7 +401,7 @@ class EvaluationSecretTests(unittest.TestCase):
         self.inspect.assert_not_called()
         self.assertEqual(self.storage_check.call_count, 2)
         self.assertEqual(self.writes(), [])
-        self.assertEqual(len(result["secretIdentities"]), 2)
+        self.assertEqual(len(result["secretIdentities"]), 1)
         self.assertEqual(result["archiveSha256"], self.report["archive_sha256"])
         for value in [*self.keys["keys"].values(), *self.env.values()]:
             self.assertNotIn(value, json.dumps(result))
@@ -453,7 +447,7 @@ class EvaluationSecretTests(unittest.TestCase):
         self.handoff_fixture()
 
         def replace(*args):
-            self.objects["llmops-artifacts"]["metadata"]["uid"] = "replaced"
+            self.objects["llmops-runner"]["metadata"]["uid"] = "replaced"
             return {"status": "VERIFIED"}
 
         self.authentication.side_effect = replace
@@ -496,7 +490,7 @@ class EvaluationSecretTests(unittest.TestCase):
         output = io.StringIO()
 
         def fail(*args, progress, **kwargs):
-            progress["creationAttempts"].append("llmops-artifacts")
+            progress["creationAttempts"].append("llmops-runner")
             raise ValueError("private SQL Langfuse token")
 
         with (

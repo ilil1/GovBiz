@@ -9,7 +9,6 @@ liveEvaluation: false
 imagePullSecrets: []
 storage:
   existingClaim: ""
-  # The runner and artifact server share one ReadWriteOnce claim on this node.
   node: ""
 runner:
   opsApiUrl: ""

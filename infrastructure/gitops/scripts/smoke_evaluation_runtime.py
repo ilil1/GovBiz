@@ -24,7 +24,7 @@ import fork_cluster
 import fork_web
 import ops_http_restore_probe
 import ops_state_snapshot as snapshot
-import smoke_ops_artifacts as artifacts
+import smoke_ops_results as artifacts
 import smoke_ops_sync_recovery as sync
 import smoke_ops_volumes as volumes
 import yaml
@@ -55,7 +55,6 @@ def stopped_sources(compose, env, project):
         "writers": {
             row["Id"]: {"service": service, "image": row["Image"]}
             for service, row in containers.items()
-            if service != "ops-artifacts"
         },
     }
     return containers, snapshot.volume_sources(source)
@@ -140,7 +139,6 @@ def switch_ops(nk, namespace):
     """The fixture is stopped; route both API and sync before resuming either."""
     routes = {
         "PREFECT_API_URL": f"http://prefect.{namespace}.svc.cluster.local:4200/api",
-        "LLMOPS_ARTIFACT_URL": f"http://ops-artifacts.{namespace}.svc.cluster.local:8010",
     }
     patch = {
         "spec": {
@@ -176,7 +174,6 @@ def switch_ops(nk, namespace):
         nk + ["rollout", "status", "deployment/ops-service", "--timeout=300s"],
         timeout=315,
     )
-    return routes["LLMOPS_ARTIFACT_URL"]
 
 
 def resume_core(nk, report):
@@ -457,12 +454,12 @@ def web_session(nk, web_env):
                 web.wait(timeout=5)
 
 
-def preserved(nk, password, expected, artifact_url):
+def preserved(nk, password, expected):
     from smoke_ops_evaluation import database_record
 
     records = {}
     for request_id, row in expected.items():
-        record = database_record(nk, request_id, artifact_url=artifact_url)
+        record = database_record(nk, request_id)
         run = record["run"]
         flows = sync.prefect_runs(nk, request_id)
         if (
@@ -549,17 +546,6 @@ def verify(
     runner_env = snapshot.storage.environment(
         snapshot.storage.inspect(containers["evaluation-runner"]["Id"])
     )
-    artifact_env = snapshot.storage.environment(
-        snapshot.storage.inspect(containers["ops-artifacts"]["Id"])
-    )
-    secret = json.loads(execute(nk + ["get", "secret", "ops-runtime", "-o", "json"]))
-    token = base64.b64decode(
-        secret["data"]["LLMOPS_ARTIFACT_TOKEN"], validate=True
-    ).decode()
-    if not token or token != artifact_env.get("LLMOPS_ARTIFACT_TOKEN"):
-        raise ValueError(
-            "Ops and the restored artifact service must share their fixture token"
-        )
     evidence["langfuse_authentication"] = evaluation_langfuse.verify(
         project, runner_env
     )
@@ -579,10 +565,7 @@ def verify(
     ):
         raise ValueError("Evaluation chart network enforcement and cleanup must pass")
     observation_url = langfuse_url(compose, compose_env, project)
-    local_images = {
-        name: "govbiz/" + name + ":" + project
-        for name in ("evaluation-runner", "ops-artifacts")
-    }
+    local_images = {"evaluation-runner": "govbiz/evaluation-runner:" + project}
     # The restore helper pulls this original reference. Kubelet credential
     # records are repository-scoped: retagging it as govbiz/prefect can make
     # Never reject the cached image even when the alias exists in CRI.
@@ -605,7 +588,6 @@ def verify(
             # Keep the restore's deny-all policy: only the chart's explicit
             # ingress/egress permissions may enable runtime traffic.
             for name, data in (
-                ("llmops-artifacts", {"LLMOPS_ARTIFACT_TOKEN": token}),
                 (
                     "llmops-runner",
                     {
@@ -634,14 +616,14 @@ def verify(
                 namespace,
                 helm,
             )
-            for component in ("prefect", "ops-artifacts", "evaluation-runner"):
+            for component in ("prefect", "evaluation-runner"):
                 for resource in rendered[component]:
                     if component == "evaluation-runner" and resource["kind"] == "Deployment":
                         mount_replay_inputs(ek, resource)
                     execute(ek + ["create", "-f", "-"], data=json.dumps(resource))
                 rollout(ek, component, evidence)
             evidence["pods"] = {name: pod_identity(ek, name) for name in images}
-            artifact_url = switch_ops(nk, namespace)
+            switch_ops(nk, namespace)
             # restored_core intentionally leaves the source scaled to zero after
             # proving its copied DB. Both web forwards need a running target.
             evidence["core_resume"] = resume_core(nk, report)
@@ -649,7 +631,7 @@ def verify(
                 nk, "resume", report["backup_admission_pause"]["version"]
             )
             with web_session(nk, web_env):
-                before = preserved(nk, password, expected, artifact_url)
+                before = preserved(nk, password, expected)
                 evidence["restored_evaluations"] = len(before)
                 fresh = free_evaluation(
                     state / "kubernetes-evaluation.json", password, web_env, nk=nk
@@ -677,7 +659,7 @@ def verify(
                         ),
                     },
                 }
-                before = preserved(nk, password, completed, artifact_url)
+                before = preserved(nk, password, completed)
                 evidence["replacements"] = {}
                 # Stop the only writer before replacing its database server.
                 execute(ek + ["scale", "deployment/evaluation-runner", "--replicas=0"])
@@ -693,7 +675,7 @@ def verify(
                     ],
                     timeout=135,
                 )
-                for component in ("prefect", "ops-artifacts"):
+                for component in ("prefect",):
                     evidence["replacements"][component] = restart(
                         ek, component, evidence
                     )
@@ -710,7 +692,7 @@ def verify(
                     "before": old_runner,
                     "after": new_runner,
                 }
-                if preserved(nk, password, completed, artifact_url) != before:
+                if preserved(nk, password, completed) != before:
                     raise ValueError(
                         "Pod replacement changed completed execution records"
                     )
@@ -727,7 +709,7 @@ def verify(
                         "Restarted runner did not accept a distinct evaluation"
                     )
                 evidence["evaluation_after_restart"] = after
-                if preserved(nk, password, completed, artifact_url) != before:
+                if preserved(nk, password, completed) != before:
                     raise ValueError("New evaluation changed preserved records")
                 preserved(
                     nk,
@@ -741,7 +723,6 @@ def verify(
                             ),
                         }
                     },
-                    artifact_url,
                 )
             # No rollback to the old Compose database after new writes. This
             # fixture cluster is about to be deleted by the outer smoke owner.

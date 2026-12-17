@@ -42,7 +42,7 @@ from sync_images import api
 
 ROOT = Path(__file__).resolve().parents[3]
 COMPONENTS = (*SERVICES, WEB, RUNNER)
-WORKLOADS = (*SERVICES, WEB, RUNNER, "ops-artifacts")
+WORKLOADS = (*SERVICES, WEB, RUNNER)
 PROMPT_ENV = {
     "ai-service": ("LLMOPS_PROMPT_RELEASES_ENABLED", "LANGFUSE_ENABLED"),
     "ops-service": ("LLMOPS_PROMPT_RELEASES_ENABLED",),
@@ -323,7 +323,7 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
             ).encode()
         evaluation = {
             name: values(f"environments/evaluation/{name}.yaml")
-            for name in ("prefect", RUNNER, "ops-artifacts")
+            for name in ("prefect", RUNNER)
         }
         runner_image = receipts[RUNNER]["repository"] + "@" + receipts[RUNNER]["digest"]
         for value in evaluation.values():
@@ -331,21 +331,15 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
             value["storage"]["node"] = "govbiz-local-control-plane"
         evaluation[RUNNER]["image"] = runner_image
         evaluation[RUNNER]["runner"]["langfuseUrl"] = LANGFUSE_ORIGIN
-        evaluation["ops-artifacts"].update(
-            image=receipts["ops-service"]["repository"]
-            + "@"
-            + receipts["ops-service"]["digest"],
-        )
         rendered = render_bundle(
             evaluation,
             "govbiz-evaluation",
             helm,
             chart=gitops / "charts/govbiz-evaluation",
         )
-        for name in (RUNNER, "ops-artifacts"):
-            files[f"release/{name}.yaml"] = yaml.safe_dump_all(
-                rendered[name], sort_keys=False
-            ).encode()
+        files[f"release/{RUNNER}.yaml"] = yaml.safe_dump_all(
+            rendered[RUNNER], sort_keys=False
+        ).encode()
     files["release/kustomization.yaml"] = yaml.safe_dump(
         {
             "apiVersion": "kustomize.config.k8s.io/v1beta1",
@@ -385,7 +379,7 @@ def runtime_patches(
     for name in workloads:
         row = by_name[name]
         namespace = (
-            "govbiz-evaluation" if name in (RUNNER, "ops-artifacts") else "govbiz-msa"
+            "govbiz-evaluation" if name == RUNNER else "govbiz-msa"
         )
         minimum, maximum = (replica_bounds or {}).get(name, (1, 1))
         desired = row["spec"].get("replicas")
@@ -487,21 +481,6 @@ def runtime_patches(
                         "patch": json.dumps(ops[:1]),
                     }
                 )
-    if (
-        by_name[RUNNER]["spec"]["template"]["spec"]["nodeSelector"]
-        != by_name["ops-artifacts"]["spec"]["template"]["spec"]["nodeSelector"]
-    ):
-        raise ValueError("Runner and artifacts must share their results node")
-    claims = [
-        next(
-            v["persistentVolumeClaim"]["claimName"]
-            for v in by_name[n]["spec"]["template"]["spec"]["volumes"]
-            if v["name"] == "data"
-        )
-        for n in (RUNNER, "ops-artifacts")
-    ]
-    if claims[0] != claims[1]:
-        raise ValueError("Runner and artifacts must share their results claim")
     return patches
 
 
