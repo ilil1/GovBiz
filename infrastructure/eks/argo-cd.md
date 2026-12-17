@@ -11,9 +11,10 @@ CodeBuild는 이미지 빌드·ECR 발행·검증된 Git 배포 태그 발행을
 `govbiz-eks`는 Core·Catalog·AI·Ops와 평가 실행기까지 Deployment 5개를 갱신합니다.
 Argo CD는 `release/kustomization.yaml`에 기존 운영 설정을 반영합니다. 웹은 Vercel이 담당합니다.
 [DB·Prefect·Langfuse](../gitops/docs/platform-argo.md)는 Helm, API Gateway는 Kustomize로 별도 Application에서
-관리합니다. 각각 `govbiz-platform-eks/<프로필>/`의 최신 배포 태그를 자동으로 추적합니다.
-Qdrant·Prefect Server·Langfuse는 제품별 Helm 차트의 배포용 사본을 `release/official/<프로필>/`에서 읽습니다.
-기존 공통 차트에서 이 경로로 옮기거나 고정 SHA 방식에서 태그 추적으로 바꿀 때는 [대상별로 한 번 전환](../gitops/docs/platform-argo.md#최초-등록과-기존-application-전환)합니다.
+관리합니다. Gateway와 공통 Helm 차트는 `govbiz-platform-eks/<프로필>/` 태그를 추적합니다.
+Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `deploy/values/eks/<제품>/<차트 버전>`의
+values를 연결합니다. 기존 설치와 다르면 [개별 전환](../gitops/docs/platform-argo.md#최초-등록과-기존-application-전환)을 차단합니다.
+신규 설치에는 [제품별 `--fresh` 모드](../gitops/docs/platform-argo.md#공식-차트-신규-설치)를 사용합니다.
 기존 업무 앱은 [Kustomize 전환 절차](#기존-application을-kustomize로-전환)를 따릅니다.
 
 [자동 배포 workflow](../../.github/workflows/eks-release.yml)는 `ilil1/SKN34-4th-1Team`의 `main`과

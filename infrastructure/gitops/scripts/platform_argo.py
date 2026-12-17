@@ -28,6 +28,7 @@ VERSIONS = {
     "HorizontalPodAutoscaler": "autoscaling/v2", "Ingress": "networking.k8s.io/v1",
     "StatefulSet": "apps/v1", "Deployment": "apps/v1", "Service": "v1",
     "NetworkPolicy": "networking.k8s.io/v1", "ConfigMap": "v1",
+    "PersistentVolumeClaim": "v1", "Secret": "v1", "ServiceAccount": "v1",
 }
 ARGO = "argoproj.io/v1alpha1"
 
@@ -139,12 +140,14 @@ def profile_values(profile, layout, app_name, inventory, used):
 
 
 def project_and_application(name, namespace, source, kinds):
+    multiple = isinstance(source, list)
+    repos = [item["repoURL"] for item in source] if multiple else [source["repoURL"]]
     destination = {"server": SERVER, "namespace": namespace}
     metadata = {"name": name, "namespace": "argocd"}
     project = {
         "apiVersion": ARGO, "kind": "AppProject", "metadata": dict(metadata),
         "spec": {
-            "sourceRepos": [source["repoURL"]], "destinations": [dict(destination)],
+            "sourceRepos": repos, "destinations": [dict(destination)],
             "clusterResourceWhitelist": [],
             "namespaceResourceWhitelist": [
                 {"group": VERSIONS[kind].partition("/")[0] if "/" in VERSIONS[kind] else "", "kind": kind}
@@ -155,7 +158,7 @@ def project_and_application(name, namespace, source, kinds):
     app = {
         "apiVersion": ARGO, "kind": "Application", "metadata": dict(metadata),
         "spec": {
-            "project": name, "source": source, "destination": destination,
+            "project": name, ("sources" if multiple else "source"): source, "destination": destination,
             "syncPolicy": {
                 "automated": {"enabled": True, "prune": False, "selfHeal": False},
                 "syncOptions": ["FailOnSharedResource=true"], "retry": {"limit": 0},
@@ -234,7 +237,7 @@ def gateway_plan(root, repo, revision, rows):
     return [project, app]
 
 
-def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment="eks"):
+def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment="eks", fresh=False, secret_names=frozenset()):
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Use a reviewed full Git commit")
     version = subprocess.check_output(
@@ -242,8 +245,13 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
     ).strip()
     if version != HELM_VERSION:
         raise ValueError("Use the pinned Helm version")
-    inventory = index_inventory(rows)
+    if fresh and (not selected or len(selected) != 1 or selected[0] not in official.CHARTS):
+        raise ValueError("Fresh installs require one upstream profile")
+    namespaces = {row["metadata"]["name"] for row in rows if row["kind"] == "Namespace"
+                  and not row["metadata"].get("deletionTimestamp")}
+    inventory = index_inventory([row for row in rows if row["kind"] != "Namespace"] if fresh else rows)
     manifests = []
+    blocked = []
     used = set()
     with tempfile.TemporaryDirectory(prefix="govbiz-platform-") as tmp:
         checkout = Path(tmp).resolve()
@@ -266,18 +274,31 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
             name = {"prefect": "govbiz-evaluation-prefect", "langfuse": "govbiz-observability"}.get(
                 profile, "govbiz-data-" + profile
             )
-            values, wanted = profile_values(profile, layout, name, inventory, used)
-            path = CHART
-            options = {"releaseName": name}
-            args = []
+            if not fresh:
+                values, wanted = profile_values(profile, layout, name, inventory, used)
             if profile in official.CHARTS:
-                path = f"{official.RELEASE}/{profile}"
-                write_files(checkout / path, official.chart_files(files, profile, layout))
-                values = official.values_for_release(checkout, files, profile, namespace, name, values, wanted, helm)
-                options["valueFiles"] = ["govbiz-values.yaml"]
-                args = ["-f", str(checkout / path / "govbiz-values.yaml")]
+                if layout.get("imageDigests"):
+                    raise ValueError("Manage chart images through environment values")
+                sources = official.sources(files, profile, environment, repo, name)
+                documents = official.render(checkout, sources, namespace, helm)
+                if fresh:
+                    if namespace not in namespaces:
+                        raise official.ChartMismatch(f"{profile}: missing namespace inventory")
+                    for kind in ("Application", "AppProject"):
+                        if ("argocd", kind, name) in inventory:
+                            raise official.ChartMismatch(f"{profile}: existing Argo {kind}")
+                    official.check_fresh(profile, namespace, documents, inventory, secret_names, environment)
+                    manifests.extend(project_and_application(name, namespace, sources, official.FRESH[profile]))
+                    continue
+                try:
+                    official.check_installation(profile, namespace, documents, wanted)
+                except official.ChartMismatch as error:
+                    blocked.append(str(error))
+                    continue
+                manifests.extend(project_and_application(name, namespace, sources, layout["resources"]))
+                continue
             rendered = subprocess.check_output(
-                [helm, "template", name, str(checkout / path), "--namespace", namespace, *args, "-f", "-"],
+                [helm, "template", name, str(chart), "--namespace", namespace, "-f", "-"],
                 input=json.dumps(values).encode(), stderr=subprocess.PIPE, timeout=30,
             )
             documents = [row for row in yaml.safe_load_all(rendered) if row]
@@ -286,9 +307,11 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                     or any(key not in actual or json.dumps(obj, sort_keys=True) != json.dumps(actual[key], sort_keys=True)
                            for key, obj in wanted.items())):
                 raise ValueError("Helm render changed an installed resource; no Application written")
-            source = {"repoURL": repo, **tracking(environment, profile), "path": path,
-                      "helm": {**options, "valuesObject": values}}
+            source = {"repoURL": repo, **tracking(environment, profile), "path": CHART,
+                      "helm": {"releaseName": name, "valuesObject": values}}
             manifests.extend(project_and_application(name, namespace, source, layout["resources"]))
+    if blocked:
+        raise official.ChartMismatch("\n".join(blocked))
     return manifests
 
 
@@ -298,8 +321,7 @@ def migration_patch(current, desired, *, legacy_values=None):
     spec = current["spec"]
     source = dict(spec["source"])
     pinned = source.pop("targetRevision")
-    target = dict(desired["spec"]["source"])
-    tracking_fields = {key: target.pop(key) for key in ("targetRevision", "tagPrefix")}
+    sources = desired["spec"].get("sources")
     policy = spec.get("syncPolicy", {})
     automated = policy.get("automated")
     if (current.get("kind") != "Application" or current["metadata"].get("deletionTimestamp")
@@ -310,24 +332,36 @@ def migration_patch(current, desired, *, legacy_values=None):
         raise ValueError("Existing Application does not match the reviewed destination and sync options")
     manual = (re.fullmatch("[0-9a-f]{40}", pinned) and pinned == current["status"]["sync"]["revision"]
               and (automated is None or (automated.get("enabled") is False and not any(automated.values()))))
-    if target["path"].startswith(official.RELEASE + "/"):
-        profile = target["helm"]["valuesObject"]["govbiz"]["profile"]
-        previous = {"repoURL": target["repoURL"], "path": CHART,
-                    "helm": {"releaseName": target["helm"]["releaseName"], "valuesObject": legacy_values}}
+    if sources:
+        chart, ref = sources
+        profile = legacy_values["profile"]
+        environment = ref["targetRevision"].split("/")[2]
+        tracking_fields = tracking(environment, profile)
+        previous = {"repoURL": ref["repoURL"], "path": CHART,
+                    "helm": {"releaseName": chart["helm"]["releaseName"], "valuesObject": legacy_values}}
+        if source.get("path") == "release/official/" + profile:
+            previous["path"] = source["path"]
+            previous["helm"]["valueFiles"] = ["govbiz-values.yaml"]
+            old = source["helm"]["valuesObject"]
+            if (old["govbiz"]["profile"] != profile or old["govbiz"]["existingClaims"] != legacy_values["existingClaims"]):
+                raise ValueError("Unexpected previous PVC bindings")
+            previous["helm"]["valuesObject"] = old
         if not manual:
             previous["tagPrefix"] = tracking_fields["tagPrefix"]
             if (pinned != tracking_fields["targetRevision"] or not automated or not automated.get("enabled")
                     or automated.get("prune") or automated.get("selfHeal") or automated.get("allowEmpty")):
                 raise ValueError("Review the existing automatic sync policy")
-        if (not legacy_values or legacy_values["profile"] != profile or source != previous
-                or target["path"] != f"{official.RELEASE}/{profile}" or policy.get("retry", {}).get("limit", 0) != 0):
+        if source != previous or policy.get("retry", {}).get("limit", 0) != 0:
             raise ValueError("Existing platform values differ from the reviewed installation")
         # A merge patch would keep stale Helm keys and interpret explicit nulls as deletions.
         return [
             {"op": "test", "path": "/metadata/resourceVersion", "value": version},
-            {"op": "replace", "path": "/spec/source", "value": desired["spec"]["source"]},
+            {"op": "remove", "path": "/spec/source"},
+            {"op": "add", "path": "/spec/sources", "value": sources},
             {"op": "add", "path": "/spec/syncPolicy/automated", "value": desired["spec"]["syncPolicy"]["automated"]},
         ]
+    target = dict(desired["spec"]["source"])
+    tracking_fields = {key: target.pop(key) for key in ("targetRevision", "tagPrefix")}
     if not manual or source != target:
         raise ValueError("Existing Application differs from the reviewed manual configuration")
     return {
@@ -346,9 +380,16 @@ def main():
     mode.add_argument("--profile", action="append", help="Repeat for specific installed components")
     parser.add_argument("--current-application", type=Path,
                         help="Export of one existing Application. Write a guarded patch only")
+    parser.add_argument("--fresh", action="store_true", help="Prepare one new upstream install without adoption")
+    parser.add_argument("--secret-names", type=Path, help="Langfuse only, output of kubectl get secrets -o name")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--helm", default="helm")
     args = parser.parse_args()
+    if args.fresh and (args.current_application or args.gateway or len(args.profile or []) != 1
+                       or args.profile[0] not in official.CHARTS):
+        parser.error("--fresh requires one official --profile and cannot migrate an Application")
+    if bool(args.secret_names) != (args.fresh and args.profile == ["langfuse"]):
+        parser.error("--secret-names is required only for a fresh Langfuse install")
     if args.gateway and args.environment != "eks":
         parser.error("The API gateway only belongs to EKS")
     try:
@@ -362,17 +403,23 @@ def main():
         if args.gateway:
             docs = gateway_plan(ROOT, repo, args.revision, rows)
         else:
-            docs = plan(ROOT, repo, args.revision, rows, args.helm, args.profile, environment=args.environment)
+            names = set()
+            if args.secret_names:
+                for line in args.secret_names.read_text().splitlines():
+                    if not re.fullmatch(r"secret/[a-z0-9.-]+", line):
+                        raise ValueError("Supply only Secret resource names")
+                    names.add(line.split("/")[1])
+            docs = plan(ROOT, repo, args.revision, rows, args.helm, args.profile,
+                        environment=args.environment, fresh=args.fresh, secret_names=names)
         verify_baseline(ROOT, args.revision, args.environment, docs)
         if args.current_application:
             if len(docs) != 2:
                 raise ValueError("Migrate one Application at a time")
             current = json.loads(args.current_application.read_bytes())
             desired = docs[1]
-            source = desired["spec"]["source"]
             legacy = None
-            if source["path"].startswith(official.RELEASE + "/"):
-                profile = source["helm"]["valuesObject"]["govbiz"]["profile"]
+            if "sources" in desired["spec"]:
+                profile = desired["spec"]["sources"][1]["targetRevision"].split("/")[3]
                 path = CHART + "/profiles.yaml"
                 layout = yaml.safe_load(tracked_files(ROOT, args.revision, (path,))[path])[profile]
                 legacy, _ = profile_values(profile, layout, desired["metadata"]["name"], index_inventory(rows), set())
@@ -386,6 +433,8 @@ def main():
             stream.write(payload)
         print(f"Prepared a private migration patch (--type={patch_type}); nothing applied." if args.current_application
               else f"Prepared {len(docs) // 2} private Argo Applications; nothing applied.")
+    except official.ChartMismatch as error:
+        raise SystemExit(f"전환 차단 · {error} · 변경 파일을 생성하지 않았습니다.") from None
     except (ValueError, TypeError, KeyError, AttributeError, OSError, subprocess.SubprocessError, tarfile.TarError, yaml.YAMLError) as error:
         raise SystemExit(f"Platform inventory or render rejected ({type(error).__name__}); no sync requested.") from None
 

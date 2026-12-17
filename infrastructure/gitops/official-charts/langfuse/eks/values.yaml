@@ -1,0 +1,79 @@
+# eks · langfuse
+fullnameOverride: langfuse
+langfuse:
+  web:
+    pdb:
+      create: false
+    image:
+      repository: docker.langfuse.com/langfuse/langfuse
+      tag: 4.46.0@sha256:755b821ba8f73a20d43d90e68f2b75d2f597dd164c55890f67a05f5a8d0f0e24
+      pullPolicy: IfNotPresent
+  worker:
+    pdb:
+      create: false
+    image:
+      repository: docker.langfuse.com/langfuse/langfuse-worker
+      tag: 4.46.0@sha256:3568d2d1eb5dd570f4087b37972ddffa3f6ae4f872553e0b0e2eedf4896a29e9
+      pullPolicy: IfNotPresent
+  serviceAccount:
+    create: false
+    automountServiceAccountToken: false
+  salt:
+    secretKeyRef:
+      name: langfuse-runtime
+      key: SALT
+  encryptionKey:
+    secretKeyRef:
+      name: langfuse-runtime
+      key: ENCRYPTION_KEY
+  nextauth:
+    secret:
+      secretKeyRef:
+        name: langfuse-runtime
+        key: NEXTAUTH_SECRET
+    url: http://localhost:13000
+  features:
+    telemetryEnabled: false
+postgresql:
+  deploy: false
+  host: postgres
+  auth:
+    existingSecret: langfuse-storage
+    secretKeys:
+      userPasswordKey: POSTGRES_PASSWORD
+redis:
+  deploy: false
+  host: redis
+  auth:
+    existingSecret: langfuse-runtime
+    existingSecretPasswordKey: REDIS_AUTH
+clickhouse:
+  deploy: false
+  host: clickhouse
+  auth:
+    existingSecret: langfuse-runtime
+    existingSecretKey: CLICKHOUSE_PASSWORD
+    username: langfuse
+  cluster:
+    enabled: false
+  migration:
+    url: clickhouse://clickhouse:9000
+s3:
+  deploy: false
+  bucket: langfuse
+  endpoint: http://minio:9000
+  accessKeyId:
+    value: langfuse
+  secretAccessKey:
+    secretKeyRef:
+      name: langfuse-runtime
+      key: LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY
+  eventUpload:
+    prefix: events/
+  mediaUpload:
+    prefix: media/
+    secretAccessKey:
+      secretKeyRef:
+        name: langfuse-runtime
+        key: LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY
+nameOverride: langfuse-web

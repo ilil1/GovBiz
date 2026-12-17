@@ -4,7 +4,6 @@ import copy
 import io
 import json
 import subprocess
-import tarfile
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -81,7 +80,6 @@ class PlatformArgoTests(unittest.TestCase):
             for directory in (argo.CHART, argo.GATEWAY, official.UPSTREAM)
             for path in (argo.ROOT / directory).rglob("*") if path.is_file()
         }
-        cls.files[official.BUILDER] = (argo.ROOT / official.BUILDER).read_bytes()
         cls.sha = commit_tree(cls.root, cls.files)
         git_bytes(cls.root, "tag", "govbiz-platform-eks/core-mysql/v1.11.1", cls.sha)
 
@@ -140,11 +138,13 @@ class PlatformArgoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             argo.gateway_plan(self.root, REPO, self.sha, rows)
 
-    def test_preserve_all_stores_prefect_and_langfuse_with_independent_auto_sync(self):
+    def test_preserve_common_stores_with_independent_auto_sync(self):
         original = copy.deepcopy(self.rows)
-        result = argo.plan(self.root, REPO, self.sha, self.rows)
+        profiles = yaml.safe_load(self.files[argo.CHART + "/profiles.yaml"])
+        selected = list(profiles.keys() - official.CHARTS.keys())
+        result = argo.plan(self.root, REPO, self.sha, self.rows, selected=selected)
         self.assertEqual(self.rows, original)
-        self.assertEqual(len(result), 18)
+        self.assertEqual(len(result), 12)
         claims = []
         prefixes = set()
         for project, app in zip(result[::2], result[1::2], strict=True):
@@ -159,25 +159,14 @@ class PlatformArgoTests(unittest.TestCase):
             self.assertEqual(spec["source"]["targetRevision"], ">=1.0.0 <2.0.0")
             helm = spec["source"]["helm"]
             values = helm["valuesObject"]
-            if "govbiz" in values:
-                values = values["govbiz"]
-                profile = values["profile"]
-                self.assertEqual(spec["source"]["path"], f"release/official/{profile}")
-                self.assertEqual(helm["valueFiles"], ["govbiz-values.yaml"])
-                self.assertEqual(set(values["patches"]), set(official.MANAGED[profile].values()))
-                self.assertNotIn("Deployment/evaluation-runner", values["patches"])
-                self.assertNotIn("evaluation-runner", [r["metadata"]["name"] for r in values["retained"]])
-            else:
-                self.assertEqual(spec["source"]["path"], argo.CHART)
-                self.assertNotIn(values["profile"], official.CHARTS)
-                self.assertNotIn("evaluation-runner", values["resources"].get("Deployment", {}))
+            self.assertEqual(spec["source"]["path"], argo.CHART)
+            self.assertNotIn(values["profile"], official.CHARTS)
             self.assertEqual(spec["source"]["tagPrefix"], "govbiz-platform-eks/" + values["profile"] + "/")
             prefixes.add(spec["source"]["tagPrefix"])
             claims.extend(values["existingClaims"].values())
-        self.assertEqual(len(prefixes), 9)
-        self.assertEqual(len(claims), 12)
+        self.assertEqual(len(prefixes), 6)
+        self.assertEqual(len(claims), 6)
         self.assertIn("restored-core-mysql", claims)
-        self.assertIn("restored-prefect", claims)
 
     def test_switch_a_synced_application_without_overwriting_existing_values_or_hpa(self):
         mysql = argo.plan(self.root, REPO, self.sha, self.rows, selected=["core-mysql"])[1]
@@ -210,142 +199,202 @@ class PlatformArgoTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     argo.migration_patch(invalid, desired)
 
-    def test_official_release_from_git_preserves_installed_objects_and_only_replaces_the_reviewed_source(self):
-        layouts = yaml.safe_load(self.files[argo.CHART + "/profiles.yaml"])
-        charts = {key: official.chart_files(self.files, key, layouts[key]) for key in official.CHARTS}
-        revision = official.release_commit(self.root, self.sha, charts)
-        for profile in charts:
-            git_bytes(self.root, "tag", f"govbiz-platform-eks/{profile}/v1.12.1", revision)
-        docs = argo.plan(self.root, REPO, self.sha, self.rows, selected=list(charts))
-        argo.verify_baseline(self.root, self.sha, "eks", docs)
-        tree = git_bytes(self.root, "archive", revision, "--", official.RELEASE)
-        with tempfile.TemporaryDirectory() as tmp, tarfile.open(fileobj=io.BytesIO(tree)) as archive:
-            archive.extractall(tmp, filter="data")
-            for app in docs[1::2]:
-                name = app["metadata"]["name"]
-                source = app["spec"]["source"]
-                values = source["helm"]["valuesObject"]
-                profile = values["govbiz"]["profile"]
-                chart = Path(tmp) / source["path"]
-                layout = layouts[profile]
-                legacy, expected = argo.profile_values(profile, layout, name, argo.index_inventory(self.rows), set())
-                options = ("-f", str(chart / "govbiz-values.yaml"))
-                deployed = render(chart, name, layout["namespace"], values, *options)
-                self.assertEqual(len(deployed), len(expected))
-                self.assertEqual({argo.identity(row): row for row in deployed}, expected)
-                self.assertFalse(any(row["kind"] in ("Secret", "PersistentVolumeClaim") for row in deployed))
-                self.assertNotIn("restored-", str(charts[profile]))
-                broken = copy.deepcopy(values)
-                claims = broken["govbiz"]["existingClaims"]
-                claims[next(iter(claims))] = "new-empty-claim"
-                with self.subTest(profile=profile), self.assertRaises(subprocess.CalledProcessError):
-                    render(chart, name, layout["namespace"], broken, *options)
+    def test_fresh_install_with_stock_helm_for_each_environment(self):
+        profiles = yaml.safe_load(self.files[argo.CHART + "/profiles.yaml"])
+        secrets = {"langfuse-runtime", "langfuse-storage"}
+        for profile, kinds in official.FRESH.items():
+            ns = profiles[profile]["namespace"]
+            rows = [{"kind": "Namespace", "metadata": {"name": ns}}]
+            if profile == "langfuse":
+                rows += [row for row in self.rows if row["kind"] == "Service"
+                         and row["metadata"]["namespace"] == ns
+                         and row["metadata"]["name"] in ("postgres", "redis", "minio", "clickhouse")]
+            for environment in ("eks", "local"):
+                with self.subTest(profile=profile, environment=environment):
+                    project, app = argo.plan(self.root, REPO, self.sha, rows, selected=[profile],
+                                             environment=environment, fresh=True, secret_names=secrets)
+                    self.assertEqual({r["kind"] for r in project["spec"]["namespaceResourceWhitelist"]}, set(kinds))
+                    self.assertNotIn("source", app["spec"])
+                    self.assertTrue(app["spec"]["syncPolicy"]["automated"]["enabled"])
+                    self.assertFalse(app["spec"]["syncPolicy"]["automated"]["prune"])
+                    sources = app["spec"]["sources"]
+                    self.assertNotIn("valuesObject", sources[0]["helm"])
+                    docs = official.render(argo.ROOT, sources, ns)
+                    for obj in docs:
+                        if obj["kind"] not in ("Deployment", "StatefulSet"):
+                            continue
+                        pod = obj["spec"]["template"]
+                        expected = {"qdrant": "qdrant", "prefect": "prefect", "langfuse": "langfuse-web"}
+                        self.assertEqual(pod["metadata"]["labels"]["app.kubernetes.io/name"], expected[profile])
+                        env = {v["name"]: v.get("value") for v in pod["spec"]["containers"][0].get("env", [])}
+                        if profile == "prefect":
+                            self.assertEqual(env["PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED"], "true")
+                        if profile == "langfuse":
+                            self.assertEqual(env["CLICKHOUSE_USER"], "langfuse")
+                            self.assertEqual(env["TELEMETRY_ENABLED"], "false")
+                    inventory = argo.index_inventory(rows[1:])
+                    if profile == "langfuse":
+                        for seen in [set(), secrets | {"langfuse-app"}]:
+                            with self.assertRaises(official.ChartMismatch):
+                                official.check_fresh(profile, ns, docs, inventory, seen, environment)
+                        with self.assertRaises(official.ChartMismatch):
+                            official.check_fresh(profile, ns, docs, {}, secrets, environment)
+                    else:
+                        claim = "prefect-sqlite" if profile == "prefect" else "qdrant-storage-qdrant-0"
+                        with self.assertRaises(official.ChartMismatch):
+                            official.check_fresh(profile, ns, docs, {(ns, "PersistentVolumeClaim", claim): {}},
+                                                 secrets, environment)
+            with self.assertRaisesRegex(official.ChartMismatch, "already exists"):
+                argo.plan(self.root, REPO, self.sha, [rows[0], *self.rows], selected=[profile],
+                          fresh=True, secret_names=secrets)
 
-                previous = copy.deepcopy(app)
-                previous["metadata"]["resourceVersion"] = "322"
-                previous["spec"]["source"].update(path=argo.CHART, helm={
-                    "releaseName": name, "valuesObject": copy.deepcopy(legacy),
-                })
-                previous["status"] = {
-                    "sync": {"status": "Synced", "revision": self.sha}, "health": {"status": "Healthy"},
-                    "operationState": {"phase": "Succeeded", "syncResult": {"revision": self.sha}},
-                }
-                patch_set = argo.migration_patch(previous, app, legacy_values=legacy)
-                self.assertEqual(patch_set, [
-                    {"op": "test", "path": "/metadata/resourceVersion", "value": "322"},
-                    {"op": "replace", "path": "/spec/source", "value": source},
-                    {"op": "add", "path": "/spec/syncPolicy/automated", "value": app["spec"]["syncPolicy"]["automated"]},
-                ])
-                if profile == "qdrant":
-                    self.check_official_cli(Path(tmp), previous, patch_set)
-                for change in (
-                    lambda obj: obj["spec"]["source"]["helm"]["valuesObject"].update(existingClaims={}),
-                    lambda obj: obj["spec"]["source"].update(tagPrefix="unrelated/"),
-                    lambda obj: obj["spec"]["syncPolicy"]["automated"].update(prune=True),
-                    lambda obj: obj["status"]["sync"].update(status="OutOfSync"),
-                ):
-                    invalid = copy.deepcopy(previous)
-                    change(invalid)
-                    with self.assertRaises(ValueError):
-                        argo.migration_patch(invalid, app, legacy_values=legacy)
-                previous["spec"]["source"].pop("tagPrefix")
-                previous["spec"]["source"]["targetRevision"] = self.sha
-                previous["spec"]["syncPolicy"]["automated"]["enabled"] = False
-                self.assertEqual(argo.migration_patch(previous, app, legacy_values=legacy), patch_set)
+    def test_fresh_cli_generates_only_after_published_baseline(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(argo, "ROOT", self.root):
+            ns = "govbiz-observability"
+            rows = [{"kind": "Namespace", "metadata": {"name": ns}}] + [
+                row for row in self.rows if row["kind"] == "Service" and row["metadata"]["namespace"] == ns
+                and row["metadata"]["name"] in {"postgres", "redis", "minio", "clickhouse"}]
+            inventory_file = Path(directory) / "input.json"
+            names = Path(directory) / "secret-names"
+            out = Path(directory) / "app.yaml"
+            inventory_file.write_text(json.dumps({"kind": "List", "items": rows}))
+            names.write_text("secret/langfuse-runtime\nsecret/langfuse-storage\n")
+            args = ["platform_argo", "--inventory", str(inventory_file), "--profile", "langfuse",
+                    "--fresh", "--secret-names", str(names), "--revision", self.sha, "--output", str(out)]
+            version = yaml.safe_load(self.files[official.UPSTREAM + "/langfuse/chart.lock.yaml"])["version"]
+            ref = "refs/remotes/origin/" + official.branch("langfuse", "eks", version)
+            git_bytes(self.root, "update-ref", ref, self.sha)
+            with patch("sys.argv", args), redirect_stdout(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    argo.main()
+                self.assertFalse(out.exists())
+                git_bytes(self.root, "tag", "govbiz-values-eks/langfuse/v1.12.1", self.sha)
+                argo.main()
+            project, application = yaml.safe_load_all(out.read_bytes())
+            self.assertEqual(out.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(project["spec"]["sourceRepos"], [official.CHARTS["langfuse"][1], REPO])
+            self.assertEqual(application["spec"]["sources"][1]["ref"], "values")
+            self.assertNotIn("valuesObject", out.read_text())
 
-    def check_official_cli(self, directory, current, expected):
-        inventory_file, existing, output = [directory / f"{name}.json" for name in ("inventory", "current", "patch")]
-        inventory_file.write_text(json.dumps({"kind": "List", "items": self.rows}))
-        existing.write_text(json.dumps(current))
-        args = ["platform_argo", "--inventory", str(inventory_file), "--profile", "qdrant",
-                "--revision", self.sha, "--current-application", str(existing), "--output", str(output)]
-        log = io.StringIO()
-        with patch.object(argo, "ROOT", self.root), patch("sys.argv", args), redirect_stdout(log):
-            argo.main()
-        self.assertIn("--type=json", log.getvalue())
-        self.assertNotIn("restored-qdrant", log.getvalue())
-        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(json.loads(output.read_bytes()), json.loads(json.dumps(expected)))
+    def test_fresh_cli_requires_explicit_profile_and_no_existing_application(self):
+        for selected in ([], ["redis"], ["qdrant", "prefect"]):
+            with self.assertRaises(ValueError):
+                argo.plan(self.root, REPO, self.sha, [], selected=selected, fresh=True)
+        rows = [{"kind": "Namespace", "metadata": {"name": MSA}},
+                {"kind": "Application", "metadata": {"name": "govbiz-data-qdrant", "namespace": "argocd"}}]
+        with self.assertRaisesRegex(official.ChartMismatch, "existing Argo"):
+            argo.plan(self.root, REPO, self.sha, rows, selected=["qdrant"], fresh=True)
 
-    def test_active_official_workloads_preserve_settings_and_require_complete_storage(self):
+    def test_upstream_sources_use_only_the_environment_file_and_reject_installed_drift(self):
+        profiles = yaml.safe_load(self.files[argo.CHART + "/profiles.yaml"])
+        reasons = {"qdrant": "volumeClaimTemplates", "prefect": "volumes", "langfuse": "Secret/langfuse-app"}
+        for environment in ("local", "eks"):
+            for profile, (chart, repo) in official.CHARTS.items():
+                with self.subTest(environment=environment, profile=profile):
+                    sources = official.sources(self.files, profile, environment, REPO, profile)
+                    version = yaml.safe_load(self.files[f"{official.UPSTREAM}/{profile}/chart.lock.yaml"])["version"]
+                    self.assertEqual(sources, [
+                        {"repoURL": repo, "chart": chart, "targetRevision": version,
+                         "helm": {"releaseName": profile, "valueFiles": [
+                             f"$values/{official.UPSTREAM}/{profile}/{environment}/values.yaml"]}},
+                        {"repoURL": REPO, "ref": "values",
+                         "targetRevision": f"deploy/values/{environment}/{profile}/{version}"},
+                    ])
+                    layout = profiles[profile]
+                    project, app = argo.project_and_application(profile, layout["namespace"], sources, layout["resources"])
+                    self.assertEqual(project["spec"]["sourceRepos"], [repo, REPO])
+                    self.assertNotIn("source", app["spec"])
+                    self.assertEqual(app["spec"]["sources"], sources)
+                    self.assertEqual(app["spec"]["syncPolicy"]["automated"],
+                                     {"enabled": True, "prune": False, "selfHeal": False})
+                    with self.assertRaisesRegex(official.ChartMismatch, reasons[profile]):
+                        argo.plan(self.root, REPO, self.sha, self.rows, selected=[profile], environment=environment)
+
+    def test_active_installation_checks_all_three_products_and_retains_existing_settings(self):
         rows = copy.deepcopy(self.rows)
-        image = yaml.safe_load((HELM.parent / "environments/evaluation/prefect.yaml").read_bytes())["image"]
         for row in rows:
-            namespace, kind, name = argo.identity(row)
-            if kind not in ("StatefulSet", "Deployment") or (namespace == MSA and name != "qdrant"):
-                continue
-            row["spec"]["replicas"] = 1
-            pod = row["spec"]["template"]["spec"]
-            pod["nodeSelector"] = {"pool": "existing-node"}
-            if name == "prefect":
-                for container in pod["containers"] + pod.get("initContainers", []):
-                    container["image"] = image
+            if row["kind"] in {"Deployment", "StatefulSet"}:
+                row["spec"]["replicas"] = 1
+                pod = row["spec"]["template"]["spec"]
+                pod["nodeSelector"] = {"pool": "existing"}
                 pod["containers"][0].setdefault("env", []).append({"name": "KEEP_ME", "value": "001"})
-        apps = argo.plan(self.root, REPO, self.sha, rows, selected=list(official.CHARTS))[1::2]
-        self.assertEqual(len(apps), 3)
-        for app in apps:
-            helm = app["spec"]["source"]["helm"]
-            values = helm["valuesObject"]
-            config = values["govbiz"]
-            profile = config["profile"]
-            if profile == "prefect":
-                self.assertEqual(values["global"]["prefect"]["image"]["prefectTag"], image.split(":", 1)[1])
-                self.assertIn("KEEP_ME", str(config))
-            layout = yaml.safe_load(self.files[argo.CHART + "/profiles.yaml"])[profile]
-            with tempfile.TemporaryDirectory() as tmp:
-                chart = Path(tmp) / profile
-                argo.write_files(chart, official.chart_files(self.files, profile, layout))
-                if profile == "langfuse":
-                    config["retained"].pop()
-                else:
-                    config["existingClaims"]["unexpected"] = "extra-volume"
-                with self.subTest(profile=profile), self.assertRaises(subprocess.CalledProcessError):
-                    render(chart, helm["releaseName"], layout["namespace"], values, "-f", str(chart / "govbiz-values.yaml"))
+        original = copy.deepcopy(rows)
+        with self.assertRaises(official.ChartMismatch) as error:
+            argo.plan(self.root, REPO, self.sha, rows)
+        for profile in official.CHARTS:
+            self.assertIn(profile + ":", str(error.exception))
+        self.assertNotIn("KEEP_ME", str(error.exception))
+        self.assertEqual(rows, original)
 
-    def test_digest_update_changes_only_the_image_and_keeps_private_settings(self):
-        project, app = argo.plan(self.root, REPO, self.sha, self.rows, selected=["prefect"], environment="local")
-        self.assertEqual(app["spec"]["source"]["tagPrefix"], "govbiz-platform-local/prefect/")
-        name, namespace = project["metadata"]["name"], "govbiz-evaluation"
-        values = app["spec"]["source"]["helm"]["valuesObject"]
-        layout = yaml.safe_load(self.files[argo.CHART + "/profiles.yaml"])["prefect"]
-        with tempfile.TemporaryDirectory() as tmp:
-            chart = Path(tmp).resolve() / "prefect"
+    def test_refuse_to_write_private_output_on_real_chart_difference(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(argo, "ROOT", self.root):
+            source, output = Path(directory) / "inventory.json", Path(directory) / "patch.json"
+            source.write_text(json.dumps({"kind": "List", "items": self.rows}))
+            args = ["platform_argo", "--inventory", str(source), "--profile", "qdrant",
+                    "--revision", self.sha, "--output", str(output)]
+            with patch("sys.argv", args), self.assertRaisesRegex(SystemExit, "volumeClaimTemplates") as failure:
+                argo.main()
+            self.assertFalse(output.exists())
+            self.assertNotIn("restored-", str(failure.exception))
 
-            def deploy():
-                argo.write_files(chart, official.chart_files(self.files, "prefect", layout))
-                return render(chart, name, namespace, values, "-f", str(chart / "govbiz-values.yaml"))
-
-            original = deploy()
-            pod = next(o for o in original if o["kind"] == "Deployment")["spec"]["template"]["spec"]
-            digest = "sha256:" + ("d" if pod["containers"][0]["image"].endswith("e") else "e") * 64
-            for container in pod["containers"] + pod["initContainers"]:
-                container["image"] = container["image"].split("@")[0] + "@" + digest
-            layout["imageDigests"] = {"prefect": digest}
-            self.assertEqual(deploy(), original)
-            for invalid in ({"prefect": "latest"}, {"other": digest}):
-                layout["imageDigests"] = invalid
-                with self.assertRaises((ValueError, subprocess.CalledProcessError)):
-                    deploy()
+    def test_exact_match_only_and_in_place_migration_for_both_previous_formats(self):
+        profiles = yaml.safe_load(self.files[argo.CHART + "/profiles.yaml"])
+        claims = []
+        for profile in official.CHARTS:
+            layout = profiles[profile]
+            name = {"qdrant": "govbiz-data-qdrant", "prefect": "govbiz-evaluation-prefect",
+                    "langfuse": "govbiz-observability"}[profile]
+            legacy, expected = argo.profile_values(profile, layout, name, argo.index_inventory(self.rows), set())
+            claims.extend(legacy["existingClaims"].values())
+            # Model a future chart whose complete output matches the pre-existing inventory.
+            with patch.object(official, "render", return_value=list(expected.values())):
+                _, app = argo.plan(self.root, REPO, self.sha, self.rows, selected=[profile])
+            self.assertNotIn("restored-", str(app))
+            previous = copy.deepcopy(app)
+            sources = previous["spec"].pop("sources")
+            previous["spec"]["source"] = {
+                "repoURL": REPO, "path": argo.CHART, **argo.tracking("eks", profile),
+                "helm": {"releaseName": name, "valuesObject": copy.deepcopy(legacy)},
+            }
+            previous["metadata"]["resourceVersion"] = "322"
+            previous["status"] = {
+                "sync": {"status": "Synced", "revision": self.sha}, "health": {"status": "Healthy"},
+                "operationState": {"phase": "Succeeded", "syncResult": {"revision": self.sha}},
+            }
+            ops = argo.migration_patch(previous, app, legacy_values=legacy)
+            self.assertEqual(ops[:3], [
+                {"op": "test", "path": "/metadata/resourceVersion", "value": "322"},
+                {"op": "remove", "path": "/spec/source"},
+                {"op": "add", "path": "/spec/sources", "value": sources},
+            ])
+            manual = copy.deepcopy(previous)
+            manual["spec"]["source"].pop("tagPrefix")
+            manual["spec"]["source"]["targetRevision"] = self.sha
+            manual["spec"]["syncPolicy"]["automated"]["enabled"] = False
+            self.assertEqual(argo.migration_patch(manual, app, legacy_values=legacy), ops)
+            previous["spec"]["source"].update(path="release/official/" + profile, helm={
+                "releaseName": name, "valueFiles": ["govbiz-values.yaml"],
+                "valuesObject": {"govbiz": {"profile": profile, "existingClaims": legacy["existingClaims"]}},
+            })
+            self.assertEqual(argo.migration_patch(previous, app, legacy_values=legacy), ops)
+            for change in (
+                lambda obj: obj["spec"]["source"]["helm"]["valuesObject"]["govbiz"].update(existingClaims={}),
+                lambda obj: obj["spec"]["source"].update(tagPrefix="unrelated/"),
+                lambda obj: obj["spec"]["syncPolicy"]["automated"].update(prune=True),
+                lambda obj: obj["status"]["sync"].update(status="OutOfSync"),
+            ):
+                invalid = copy.deepcopy(previous)
+                change(invalid)
+                with self.assertRaises(ValueError):
+                    argo.migration_patch(invalid, app, legacy_values=legacy)
+            for field in ("selector", "replicas"):
+                broken = copy.deepcopy(list(expected.values()))
+                workload = next(item for item in broken if item["kind"] in ("Deployment", "StatefulSet"))
+                workload["spec"].pop(field)
+                with self.assertRaises(official.ChartMismatch):
+                    official.check_installation(profile, layout["namespace"], broken, expected)
+        self.assertEqual(len(claims), 6)
+        self.assertIn("restored-prefect", claims)
 
     def test_live_metadata_excluded_immutable_service_and_pod_settings_preserved(self):
         rows = copy.deepcopy(self.rows)

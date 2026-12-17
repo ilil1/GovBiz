@@ -72,8 +72,8 @@ flowchart LR
 정책이 영향 없음을 별도로 입증한 job의 생략만 기존 CI 정책대로 처리한다.
 
 같은 검증을 통과한 `platform` 작업은 GitHub 실행기에서 [Gateway와 데이터 저장소·외부 도구](../gitops/docs/platform-argo.md)의
-입력을 비교하고 변경된 대상에만 태그를 발행한다. Qdrant·Prefect Server·Langfuse는 검증한 소스에
-[공식 차트와 기존 설정을 보존하는 템플릿](../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)을 추가한 배포 커밋을 추적한다.
+입력을 비교하고 변경된 대상에만 태그를 발행한다. Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
+고정 버전 차트와 제품별 values 브랜치를 연결한다. 기존 설치와 일치하는 경우에만 전환 파일을 생성한다.
 Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다.
 이 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
 Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과를 기준으로 한다.

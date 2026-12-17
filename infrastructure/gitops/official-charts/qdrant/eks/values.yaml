@@ -1,0 +1,19 @@
+# eks · qdrant
+fullnameOverride: qdrant
+replicaCount: 1
+updateVolumeFsOwnership: false
+config:
+  cluster:
+    enabled: false
+  telemetry_disabled: true
+snapshotPersistence:
+  enabled: false
+podDisruptionBudget:
+  enabled: false
+image:
+  repository: qdrant/qdrant
+  tag: v1.17.1
+  pullPolicy: IfNotPresent
+persistence:
+  size: 10Gi
+  storageClassName: govbiz-ebs-gp3

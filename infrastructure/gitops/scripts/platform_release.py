@@ -35,7 +35,7 @@ def tracking(environment, profile):
 
 def release_inputs(root, sha, environment):
     """Compare the inputs used by each Application, including its own profile section."""
-    paths = (CHART, official.UPSTREAM, official.BUILDER) + ((GATEWAY,) if environment == "eks" else ())
+    paths = (CHART, official.UPSTREAM) + ((GATEWAY,) if environment == "eks" else ())
     files = tracked_files(root, sha, paths)
     profiles = yaml.load(files.pop(PROFILES), Loader=UniqueLoader)
     common = {k: v for k, v in files.items() if k.startswith(CHART + "/") and not k.endswith(".md")}
@@ -49,10 +49,12 @@ def release_inputs(root, sha, environment):
         for name, digest in layout.get("imageDigests", {}).items():
             if name not in workloads or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
                 raise ValueError("Invalid platform workload or image digest")
-        # Old source tags predate official packages. Compare them with the new inputs
-        # once, without coupling future upstream releases to the generic chart.
-        upstream = official.inputs(files, profile) if profile in official.CHARTS else {}
-        inputs[profile] = (upstream or common, layout)
+        if profile in official.CHARTS:
+            if layout.get("imageDigests"):
+                raise ValueError("Configure upstream images in the environment values file")
+            inputs[profile] = (official.inputs(files, profile, environment), layout)
+        else:
+            inputs[profile] = (common, layout)
     if environment == "eks":
         gateway = {k: v for k, v in files.items() if k.startswith(GATEWAY + "/") and not k.endswith(".md")}
         if GATEWAY + "/kustomization.yaml" not in gateway:
@@ -63,14 +65,19 @@ def release_inputs(root, sha, environment):
 
 def latest_tags(root, environment):
     prefix = "refs/tags/" + tag_root(environment)
-    rows = git_bytes(root, "for-each-ref", "--format=%(refname) %(objectname) %(objecttype)", prefix)
+    values = f"refs/tags/govbiz-values-{environment}/"
+    rows = git_bytes(root, "for-each-ref", "--format=%(refname) %(objectname) %(objecttype)", prefix, values)
     latest = {}
     for row in rows.decode().splitlines():
         ref, sha, kind = row.split()
-        match = re.fullmatch(r"([a-z][a-z0-9-]*)/v1\.([1-9]\d*)\.([1-9]\d*)", ref.removeprefix(prefix))
+        match = re.fullmatch(r"([a-z][a-z0-9-]*)/v1\.([1-9]\d*)\.([1-9]\d*)", ref.removeprefix(prefix).removeprefix(values))
         if not match or kind != "commit":
             raise ValueError("Unexpected platform tag")
         profile, run_id, attempt = match.groups()
+        if (profile in official.CHARTS) != ref.startswith(values):
+            if ref.startswith(prefix):
+                continue  # Freeze the old path-based Applications on their last compatible tag.
+            raise ValueError("Unexpected values release")
         version = (int(run_id), int(attempt))
         if profile not in latest or version > latest[profile][0]:
             latest[profile] = (version, sha)
@@ -88,7 +95,7 @@ def changed_profiles(root, sha, environment, selected=None):
         raise ValueError("Review retired platform Applications before removing a profile")
     for profile in official.CHARTS:
         lock = f"{official.UPSTREAM}/{profile}/chart.lock.yaml"
-        if profile not in current or not {official.BUILDER, lock} <= current[profile][0].keys():
+        if profile not in current or not {official.values_path(profile, environment), lock} <= current[profile][0].keys():
             raise ValueError("Incomplete official platform chart inputs")
     for profile in sorted(current if selected is None else selected):
         version, previous = latest.get(profile, ((0, 0), None))
@@ -100,24 +107,27 @@ def verify_baseline(root, sha, environment, docs):
     profiles = set()
     for doc in docs:
         if doc["kind"] == "Application":
-            source = doc["spec"]["source"]
-            if source["path"] == GATEWAY:
-                profiles.add("api-gateway")
-            elif source["path"].startswith(official.RELEASE + "/"):
-                profile = source["helm"]["valuesObject"]["govbiz"]["profile"]
-                if profile not in official.CHARTS or source["path"] != f"{official.RELEASE}/{profile}":
-                    raise ValueError("Unknown official chart source")
-                profiles.add(profile)
+            spec = doc["spec"]
+            if "sources" in spec:
+                chart, ref = spec["sources"]
+                profile = next((key for key, (name, _) in official.CHARTS.items() if name == chart["chart"]), None)
+                if not profile or "source" in spec:
+                    raise ValueError("Unexpected multiple sources")
+                files, _ = release_inputs(root, sha, environment)[profile]
+                expected = official.sources(files, profile, environment, ref["repoURL"], doc["metadata"]["name"])
+                if spec["sources"] != expected:
+                    raise ValueError("Unexpected chart or Git values reference")
+                tip = git_bytes(root, "rev-parse", "refs/remotes/origin/" + ref["targetRevision"]).decode().strip()
+                if tip != latest_tags(root, environment).get(profile, (None, None))[1]:
+                    raise ValueError("Fetch and review the published values branch and tag")
             else:
-                profiles.add(source["helm"]["valuesObject"]["profile"])
+                source = spec["source"]
+                profile = "api-gateway" if source["path"] == GATEWAY else source["helm"]["valuesObject"]["profile"]
+                if profile in official.CHARTS:
+                    raise ValueError("These profiles require multiple sources")
+            profiles.add(profile)
     if not profiles or any(changed_profiles(root, sha, environment, profiles)):
         raise ValueError("Fetch release tags and review the latest released inputs before adoption")
-    if profiles & official.CHARTS.keys():
-        latest = latest_tags(root, environment)
-        current = release_inputs(root, sha, environment)
-        for profile in profiles & official.CHARTS.keys():
-            files, layout = current[profile]
-            official.verify_tree(root, latest[profile][1], profile, official.chart_files(files, profile, layout))
 
 
 def publish(root, url, sha, environment, run_id, attempt, recheck):
@@ -129,19 +139,20 @@ def publish(root, url, sha, environment, run_id, attempt, recheck):
     for profile, previous in changed_profiles(root, sha, environment):
         if (run_id, attempt) <= previous:
             raise ValueError("Refusing to supersede a newer platform release")
-        tags[profile] = tracking(environment, profile)["tagPrefix"] + f"v1.{run_id}.{attempt}"
+        prefix = (f"govbiz-values-{environment}/{profile}/" if profile in official.CHARTS
+                  else tracking(environment, profile)["tagPrefix"])
+        tags[profile] = prefix + f"v1.{run_id}.{attempt}"
     if tags:
-        charts = {}
+        refs = [f"{sha}:refs/tags/{tag}" for tag in tags.values()]
         if tags.keys() & official.CHARTS.keys():
             current = release_inputs(root, sha, environment)
             for profile in sorted(tags.keys() & official.CHARTS.keys()):
-                files, layout = current[profile]
-                charts[profile] = official.chart_files(files, profile, layout)
-        revision = official.release_commit(root, sha, charts)
+                files, _ = current[profile]
+                lock, _ = official.package(files, profile)
+                branch = official.branch(profile, environment, lock["version"])
+                refs.append(f"{sha}:refs/heads/{branch}")
         recheck()
-        git_bytes(root, "push", "--atomic", url, *(
-            f"{revision if profile in charts else sha}:refs/tags/{tag}" for profile, tag in tags.items()
-        ))
+        git_bytes(root, "push", "--atomic", url, *refs)
     return list(tags.values())
 
 

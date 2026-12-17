@@ -7,17 +7,17 @@ LLMOps 개발 순서는 [후속 개발 전략](../../docs/llmops-next-developmen
 
 ## Argo CD 배포 단위
 
-필수 CI를 통과한 커밋에서 배포 태그를 발행합니다. 각 Application을 등록한 뒤에는 Argo CD가 정해진 태그를 자동 추적합니다.
+필수 CI를 통과한 커밋에서 배포 태그를 발행합니다. 각 Application을 등록한 뒤에는 Argo CD가 설정된 태그 또는 브랜치를 자동 추적합니다.
 
-| 배포 대상 | 구성 도구 | 추적하는 태그 |
+| 배포 대상 | 구성 도구 | 추적하는 Git 참조 |
 |---|---|---|
 | [EKS 업무 서비스 4개와 평가 실행기](../eks/argo-cd.md) | Kustomize | `govbiz-eks/` |
 | [로컬 업무 서비스·실행기·웹](docs/local-auto-sync.md) | Kustomize | `govbiz-local/` |
 | [EKS API Gateway](../eks/api-gateway/) | Kustomize | `govbiz-platform-eks/api-gateway/` |
 | [MySQL 3개·Redis·Elasticsearch·RabbitMQ](charts/govbiz-platform/) | 공통 Helm 차트 | `govbiz-platform-eks/<프로필>/` 또는 `govbiz-platform-local/<프로필>/` |
-| [Qdrant·Prefect Server·Langfuse](docs/platform-argo.md#공식-차트와-기존-운영-설정) | [제품별 Helm 차트](official-charts/)와 설치별 보정 | `govbiz-platform-eks/<프로필>/` 또는 `govbiz-platform-local/<프로필>/` |
+| [Qdrant·Prefect Server·Langfuse](docs/platform-argo.md#공식-차트와-기존-운영-설정) | [공식 Helm 저장소와 Git values](official-charts/) | `deploy/values/<환경>/<제품>/<차트 버전>` |
 
-기존 DB와 외부 서비스는 각자 설치 설정과 PVC 연결을 유지합니다.
+제품별 차트는 기존 설정과 PVC 연결이 다르면 전환을 차단합니다. 기존 데이터 없이 시작할 때는 [공식 차트 신규 설치](docs/platform-argo.md#공식-차트-신규-설치) 절차를 따릅니다.
 [최초 등록과 기존 Application 전환](docs/platform-argo.md#최초-등록과-기존-application-전환)에서 변경 범위를 확인할 수 있습니다.
 
 ## 초기 설치와 복원용 내부 연결 설정

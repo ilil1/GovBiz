@@ -16,21 +16,23 @@ EKS는 기존 운영 저장소에서, 로컬은 해당 클러스터의 승인된
 
 ## 공식 차트와 기존 운영 설정
 
-| 공식 차트 | 차트 버전 | 차트의 앱 버전 | 기존 환경에서 유지할 설정 |
-|---|---|---|---|
-| [Qdrant](https://github.com/qdrant/qdrant-helm) | [1.17.1](../official-charts/qdrant/chart.lock.yaml) | v1.17.1 | 기존 PVC를 직접 마운트하고 단일 노드의 Service와 셀렉터를 유지합니다. |
-| [Prefect Server](https://github.com/PrefectHQ/prefect-helm) | [2026.9.14141910](../official-charts/prefect/chart.lock.yaml) | 3.8.6 | SQLite PVC, 초기화 컨테이너, 백그라운드 서비스와 통신 정책을 유지합니다. |
-| [Langfuse](https://github.com/langfuse/langfuse-k8s) | [2.1.3](../official-charts/langfuse/chart.lock.yaml) | 4.46.0 | 웹과 worker에서 기존 저장소 4개를 사용합니다. 내장 DB와 S3 설치는 끕니다. |
+[Argo CD Multiple Sources](https://argo-cd.readthedocs.io/en/release-3.5/user-guide/multiple_sources/)를 사용합니다.
+첫 번째 source는 공식 저장소의 고정 버전 차트이고, 두 번째는 `ref: values`로 지정한 Git 저장소입니다.
+`$values/infrastructure/gitops/official-charts/<제품>/<환경>/values.yaml` 한 파일만 전달합니다.
+기존 설정을 자동으로 덮어쓰거나 차트 템플릿을 수정하지 않습니다.
 
-Langfuse는 [공식 설치 가이드](https://langfuse.com/self-hosting/deployment/kubernetes-helm)에서 안내하는
-[커뮤니티 관리 차트](https://github.com/langfuse/langfuse-k8s)를 사용합니다.
+| 제품 | 고정 차트 버전 | 기존 GovBiz 설치 예시에서 전환을 차단하는 차이 |
+|---|---|---|
+| [Qdrant](https://github.com/qdrant/qdrant-helm) | [1.17.1](../official-charts/qdrant/chart.lock.yaml) | StatefulSet의 `volumeClaimTemplates`가 기존 데이터 PVC 직접 연결과 다름 |
+| [Prefect Server](https://github.com/PrefectHQ/prefect-helm) | [2026.9.14141910](../official-charts/prefect/chart.lock.yaml) | SQLite PVC 이름이 `prefect-sqlite`로 고정되고 기존 NetworkPolicy가 렌더링되지 않음 |
+| [Langfuse](https://langfuse.com/self-hosting/deployment/kubernetes-helm) | [2.1.3](../official-charts/langfuse/chart.lock.yaml) | 별도 Secret 생성, 기존 저장소 4개·worker Service·네트워크 정책 등 누락 |
 
-[배포 패키지](../official-charts/)는 제품별 `chart.lock.yaml`에 원본 URL, 차트 버전, 앱 버전과 SHA-256을 고정합니다.
-[배포 준비 코드](../scripts/official_charts.py)가 원본을 검증하고 배포용 사본에 [기존 설정을 보존하는 템플릿](../official-charts/_govbiz.tpl)을 추가합니다.
-Qdrant의 자동 PVC 생성과 Prefect의 고정된 SQLite 볼륨 이름을 그대로 사용하면 기존 데이터에 연결할 수 없습니다.
-따라서 설치된 리소스와 공식 렌더링을 비교해 이름·셀렉터·환경변수·마운트 등 차이가 나는 필드만 보정합니다.
-새 Secret과 보조 Service 등 설치 범위 밖의 기본 리소스는 제외합니다. 기존 NetworkPolicy와 Langfuse 저장소 등은
-같은 Application이 계속 관리합니다. 나머지 MySQL 3개, Redis, Elasticsearch, RabbitMQ는 [공통 차트](../charts/govbiz-platform/)를 사용합니다.
+Langfuse 공식 설치 가이드가 안내하는 [커뮤니티 관리 차트](https://github.com/langfuse/langfuse-k8s)를 사용합니다.
+[제품별 원본 패키지](../official-charts/)는 로컬 및 CI에서 SHA-256과 버전을 검증하고 렌더링하는 용도입니다.
+Argo CD는 배포 시 외부 저장소에서 고정 버전을 직접 가져옵니다. 오프라인 검증은 원격 패키지의 불변성을 보장하지 않습니다.
+
+**기존 데이터를 인계하는 방식은 현재 세 제품의 설치 예시에서 모두 차단됩니다.** 데이터를 이전할 필요가 없으면 아래 신규 설치 절차를 사용합니다.
+실제 인벤토리와 렌더링 결과가 일치해야 전환 파일을 생성합니다. 다른 제품은 `--profile`로 따로 검증할 수 있습니다.
 
 ## 어떤 변경이 자동으로 반영되는가
 
@@ -43,19 +45,19 @@ Qdrant의 자동 PVC 생성과 Prefect의 고정된 SQLite 볼륨 이름을 그�
 |---|---|
 | `infrastructure/eks/api-gateway/`의 Kustomize 설정·프록시 파일 | EKS의 `govbiz-api-gateway` |
 | `profiles.yaml`의 한 프로필 | 해당 Helm Application |
-| `official-charts/<프로필>/`의 패키지·버전·values | 해당 제품의 Application |
-| `_govbiz.tpl` 또는 `official_charts.py` | Qdrant·Prefect Server·Langfuse의 각 Application |
+| `official-charts/<제품>/<환경>/values.yaml` | 해당 제품의 해당 환경만 갱신 |
+| 공식 차트 버전 변경 | 새 버전 전용 브랜치 발행 후 전환 재검토 |
 | `govbiz-platform` 공통 템플릿 | MySQL 3개·Redis·Elasticsearch·RabbitMQ |
-| 업무 코드·평가 실행기 코드·안내 문서만 변경 | 위 대상의 태그는 유지 |
+| 업무 코드·평가 실행기 코드·안내 문서만 변경 | 위 대상의 태그 유지 |
 
-각 Application은 [Argo CD의 태그 추적](https://argo-cd.readthedocs.io/en/release-3.5/user-guide/tracking_strategies/)을 사용합니다.
-`tagPrefix`는 `govbiz-platform-eks/<프로필>/` 또는 `govbiz-platform-local/<프로필>/`이며
-Gateway 프로필 이름은 `api-gateway`입니다. `targetRevision`은 `>=1.0.0 <2.0.0`입니다.
-태그 버전은 `v1.<Actions 실행 ID>.<시도 번호>`입니다. 공식 차트 3종은 검증한 커밋을 부모로 두고
-변경한 제품의 공개 배포 파일만 `release/official/<프로필>/`에 추가한 커밋을 가리킵니다.
-Argo CD는 태그의 해당 경로에서 Helm으로 렌더링합니다. 다른 프로필은 검증한 소스 커밋을 직접 가리킵니다.
-운영 환경에서 가져온 차이와 PVC 참조는 비공개 Application에만 저장합니다.
-GitHub에서 두 태그 경로의 생성 권한을 배포 작업으로 한정하고 기존 태그의 수정·삭제를 제한합니다.
+Gateway와 공통 차트는 `govbiz-platform-<환경>/<프로필>/`의 `>=1.0.0 <2.0.0` 태그를 추적합니다.
+제품별 차트는 `deploy/values/<환경>/<제품>/<차트 버전>` 브랜치를 추적합니다.
+`platform` 작업은 검증한 소스 커밋에 해당 브랜치와 이력 태그 `govbiz-values-<환경>/<제품>/v1.<실행 ID>.<시도 번호>`를
+한 번에 발행합니다. 기존 `release/official/` 경로를 읽던 세 제품의 태그는 갱신하지 않습니다.
+같은 버전의 values 변경은 전환된 Application에 자동 반영됩니다. 기존 설치와의 비교는 최초 전환 시에 수행합니다.
+새 차트 버전을 발행해도 기존 Application은 검토 후 변경할 때까지 기존 버전과 브랜치를 유지합니다.
+
+GitHub에서 위 브랜치와 태그의 쓰기 권한을 배포 작업으로 한정하고 강제 푸시와 태그 수정·삭제를 제한합니다.
 태그 발행 결과와 각 Application의 `Synced/Healthy` 상태는 따로 확인합니다.
 
 ## 인계 전에 확인할 사항
@@ -72,12 +74,62 @@ GitHub에서 두 태그 경로의 생성 권한을 배포 작업으로 한정하
 - 내보낸 파일에는 내부 주소와 환경 설정이 포함될 수 있습니다. Secret을 내보내지 않습니다.
   평문 자격 증명이 없고 필요한 값이 Secret 참조인지 검토합니다. 입력·출력은 Git·로그·CI 산출물에 넣지 않습니다.
 
-## Helm Application 생성
+## 공식 차트 신규 설치
+
+`--fresh`는 한 제품씩 새 AppProject와 Application을 만듭니다. 기존 설치의 데이터와 설정을 복사하지 않습니다.
+기존 Application과 AppProject, 새 차트와 이름이 겹치는 워크로드·Service·PVC 등은 먼저 별도로 정리해야 합니다.
+기존 관리자가 리소스를 다시 만들지 않는지 확인합니다. 도구는 삭제·강제 교체·클러스터 변경을 수행하지 않습니다.
+검사는 제공한 목록을 기준으로 하므로 등록 직전 새 목록으로 다시 확인합니다.
+
+| 제품 | 설치 조건 | 설치 후 |
+|---|---|---|
+| Qdrant | `govbiz-msa`에서 StatefulSet이 `qdrant-storage-qdrant-0` 볼륨을 새로 생성할 수 있어야 함 | 빈 10Gi 데이터 볼륨에서 시작하며 검색용 공고 재색인 필요 |
+| Prefect Server | `govbiz-evaluation`에 `prefect-sqlite` PVC가 없어야 함 | 1Gi SQLite 볼륨으로 시작. 실행기 재등록과 기존 정기 일정 재설정 필요 |
+| Langfuse | `govbiz-observability`에 PostgreSQL·Redis·ClickHouse·MinIO 및 Secret 2개 필요 | 웹·worker를 새로 설치하고 외부 저장소에 연결. 해당 저장소의 데이터를 비우지 않음 |
+
+EKS는 `govbiz-ebs-gp3`, 로컬은 기본 StorageClass를 사용합니다. 각 namespace와 필요한 NetworkPolicy는
+미리 준비합니다. Langfuse의 접근 URL은 환경별 `langfuse.nextauth.url`로 지정합니다. 기본값은 `http://localhost:13000`입니다.
+`langfuse-runtime`, `langfuse-storage`의 키와 MinIO 버킷 `langfuse`, 서비스 연결 및 초기화 권한을 확인합니다.
+새 차트는 DB 마이그레이션을 실행할 수 있으므로 새 설치 전용 저장소를 준비합니다.
+도구는 Service 이름·포트와 Secret 이름만 검사합니다. Secret 본문은 내보내지 않습니다.
+
+```sh
+set -e
+umask 077
+dir="$(mktemp -d)"
+git fetch origin --tags 'refs/heads/deploy/values/*:refs/remotes/origin/deploy/values/*'
+environment=eks
+profile=qdrant
+case "$profile" in
+  qdrant) ns=govbiz-msa ;;
+  prefect) ns=govbiz-evaluation ;;
+  langfuse) ns=govbiz-observability ;;
+  *) exit 1 ;;
+esac
+kubectl get namespace "$ns" -o json > "$dir/namespace.json"
+kubectl -n "$ns" get deployment,statefulset,service,serviceaccount,configmap,pvc -o json > "$dir/resources.json"
+kubectl -n argocd get applications.argoproj.io,appprojects.argoproj.io -o json > "$dir/argo.json"
+set --
+if [ "$profile" = langfuse ]; then
+  kubectl -n "$ns" get secrets -o name > "$dir/names.txt"
+  set -- --secret-names "$dir/names.txt"
+fi
+python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$environment" \
+  --fresh --profile "$profile" --revision "$(git rev-parse HEAD)" \
+  --inventory "$dir/namespace.json" "$dir/resources.json" "$dir/argo.json" \
+  "$@" --output "$dir/$profile.yaml"
+kubectl create --dry-run=server -f "$dir/$profile.yaml"
+```
+
+위 명령은 파일 생성과 서버 측 검토까지만 진행합니다. 권한 범위와 두 소스를 검토하고 승인한 신규 설치에만
+`kubectl create -f "$dir/$profile.yaml"`을 사용합니다. Application 등록 후에는 자동 동기화가 시작됩니다.
+
+## 기존 Helm Application 인계
 
 ```sh
 umask 077
 dir="$(mktemp -d)"
-git fetch origin --tags
+git fetch origin --tags 'refs/heads/deploy/values/*:refs/remotes/origin/deploy/values/*'
 environment=eks  # 개인 포크의 로컬 클러스터는 local
 revision="$(git rev-parse HEAD)"
 kubectl -n govbiz-msa get deployment,statefulset,service,pvc -o json > "$dir/stores.json"
@@ -95,8 +147,7 @@ python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$enviro
 RabbitMQ가 발견되면 이 저장소도 검증합니다.
 
 기존 설정을 유지하기 위해 [프로필](../charts/govbiz-platform/profiles.yaml)에 명시한 리소스만 사용합니다.
-차트와 프로필은 Git에서 읽고, 설치별 워크로드·Service·정책 설정은 각 Application의 `spec.source.helm.valuesObject`에
-보관합니다. 기존 이름·이미지 digest·환경변수·Secret 참조·노드 배치·Service 할당 주소를 유지합니다.
+공통 차트만 설치별 설정을 `spec.source.helm.valuesObject`에 보관합니다. 제품별 차트는 Git의 환경별 values만 읽습니다. 기존 이름·이미지 digest·환경변수·Secret 참조·노드 배치·Service 할당 주소를 유지합니다.
 Helm 렌더링과 입력을 대조할 때 Kubernetes의 상태·리소스 버전·기존 관리 도구의 기록은 제외합니다.
 리소스가 없거나 렌더링 결과가 다르면 파일 생성을 중단합니다.
 
@@ -104,7 +155,7 @@ Helm 렌더링과 입력을 대조할 때 Kubernetes의 상태·리소스 버전
 일치하는 마운트와 연결된 PV 이름이 필요합니다. 다른 writer와 PV가 겹치거나 PVC가 삭제 중이거나
 `volumeClaimTemplates`·삭제 정책을 사용하면 중단합니다. 해당 검사는 제공된 목록 안에서만 수행합니다.
 PVC의 실제 데이터, 백업, 노드 접근성과 실행 중인 외부 writer는 별도 확인합니다.
-평가 실행기의 결과 PVC는 앱 Application이 참조합니다. 어떤 프로필도 PVC·PV·Secret을 생성하거나 관리하지 않습니다.
+평가 실행기의 결과 PVC는 앱 Application이 참조합니다. 기존 설치 인계 모드에서는 PVC·PV·Secret을 생성하거나 관리하지 않습니다.
 
 ## EKS Gateway의 Kustomize Application 생성
 
@@ -126,10 +177,9 @@ python3 -B infrastructure/gitops/scripts/platform_argo.py --environment eks --ga
 Application의 저장소·태그·워크로드 설정·PVC 이름을 대조합니다. 승인한 파일만 기존 클러스터에 등록합니다.
 등록 직후부터 Argo CD가 자동으로 동기화할 수 있습니다.
 
-### 기존 공통 차트에서 공식 차트로 전환
+### 기존 단일 소스에서 Multiple Sources로 전환
 
-기존 Application이 이미 자동 동기화 중이어도 새 차트 경로와 비공개 값을 **처음 한 번** 변경합니다.
-환경별 최신 태그의 전체 차트 파일과 검토한 커밋에서 생성한 파일이 일치해야 진행합니다.
+환경별 최신 이력 태그와 values 브랜치의 커밋이 같고 검토한 입력과 일치해야 진행합니다.
 이전 Application이 `Synced`·`Healthy`이고 마지막 동기화가 성공한 시점에 한 제품씩 전환합니다.
 
 | 프로필 | 기존 Application | 위에서 준비한 입력 파일 |
@@ -149,8 +199,10 @@ kubectl -n argocd patch application "$app" --type=json --patch-file "$dir/$profi
 ```
 
 위 예에서 제품별로 `profile`·`app`·`--inventory`를 표에 맞게 변경합니다. 비공개 JSON Patch는
-`resourceVersion`을 검사하고 `spec.source` 전체와 자동 동기화 설정만 교체합니다. 기존 Application과
-AppProject는 유지합니다. 이전 차트 값과 설치 상태가 다르면 중단합니다. 승인한 뒤에만 마지막 명령에서
+`resourceVersion`을 검사하고 `spec.source`를 제거한 뒤 `spec.sources`와 자동 동기화 설정을 적용합니다.
+검증이 실패하면 패치 파일이 생성되지 않습니다. 이때는 후속 명령을 실행하지 않습니다.
+검증을 통과한 경우 기존 AppProject의 `spec.sourceRepos`에 Git URL을 유지하고 해당 제품의 `chart.lock.yaml`에 있는
+`repository` 주소만 추가합니다. repo-server의 공식 저장소 접근도 확인합니다. 승인한 뒤에만 마지막 명령에서
 `--dry-run=server`를 뺍니다. 동기화가 끝나면 기존 PVC·PV 이름, Pod의 마운트와 데이터 접근을 대조합니다.
 
 ### 공통 차트와 Gateway의 수동 Application 전환
@@ -176,14 +228,12 @@ Gateway의 경우 `--gateway`와 `gateway.json`을 사용합니다. 기존 Appli
 ## 운영 중 변경
 
 - 공식 차트를 갱신할 때는 공식 저장소 인덱스와 패키지의 SHA-256 및 버전을 대조하고 해당 제품의 `.tgz`와
-  `chart.lock.yaml`을 함께 교체합니다. 설치별 보정 값은 Application에 남으므로 기존 값으로도 새 차트를
-  렌더링해 변경 범위를 확인합니다. 새 버전이 공개돼도 고정한 패키지를 변경하기 전까지는 자동 업그레이드하지 않습니다.
-
+  `chart.lock.yaml`을 함께 교체합니다. 새 버전에 적용할 환경별 values를 검토하고 검증 후 두 source를 함께 변경합니다.
 - `automated.enabled=true`로 새 배포 입력을 자동 반영합니다. `prune=false`, `selfHeal=false`,
   `retry.limit=0`을 유지합니다. 이전 Gateway ConfigMap 등 불필요해진 리소스는 사용 여부를 확인한 뒤 따로 정리합니다.
   다른 Application이 추적 중인 리소스는 `FailOnSharedResource=true`로 보호합니다.
-- 이미지를 바꿀 때는 [프로필](../charts/govbiz-platform/profiles.yaml) 안에 `imageDigests`를 설정합니다.
-  예를 들어 `prefect.imageDigests.prefect`의 값은 `sha256:` 뒤에 64자리 소문자 16진수를 붙인 digest입니다.
+- 제품별 차트는 환경별 `values.yaml`에서 이미지를 지정합니다. 공통 차트의 이미지를 바꿀 때는 [프로필](../charts/govbiz-platform/profiles.yaml) 안에 `imageDigests`를 설정합니다.
+  예를 들어 `redis.imageDigests.redis`의 값은 `sha256:` 뒤에 64자리 소문자 16진수를 붙인 digest입니다.
   기존 단일 컨테이너의 이미지 경로를 유지하며 다른 워크로드, 환경변수, Secret 참조, PVC 연결은 바꾸지 않습니다.
   지정하지 않은 이미지는 Application에 저장한 설치 당시 값을 사용합니다.
 - 변경 전 DB 버전 호환성과 복원 방법을 검토하고, 동기화 후 Ready 상태·기존 데이터·PVC/PV 연결과 통신을 확인합니다.

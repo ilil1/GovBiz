@@ -446,7 +446,7 @@ EKS 노드는 배포 파일에 지정된 이미지를 ECR에서 가져와 Pod로
 | **CodeBuild** | 임시 GitHub Actions 실행기로 동작하며 Docker 빌드·ECR 업로드·Git 배포 태그 발행을 수행합니다. EKS에서는 지정한 배포 상태를 조회합니다. |
 | **Amazon ECR** | 이미지를 비공개로 보관합니다. EKS는 배포 설정에 기록된 digest의 이미지를 받아 실행합니다. |
 | **Kustomize** | 업무 서비스와 평가 실행기의 배포 YAML을 만들고 환경별 운영 설정을 반영합니다. API Gateway는 전용 Application에서 자동 동기화합니다. |
-| **Helm** | Qdrant·Prefect Server·Langfuse는 각 공식 문서에서 안내하는 차트에 기존 설정과 PVC 연결을 반영합니다. MySQL·Redis·Elasticsearch·RabbitMQ는 공통 차트로 관리합니다. [대상별 배포 태그](infrastructure/gitops/docs/platform-argo.md)를 Argo CD가 자동으로 동기화합니다. |
+| **Helm** | Qdrant·Prefect Server·Langfuse는 [Argo CD Multiple Sources](infrastructure/gitops/docs/platform-argo.md)로 공식 저장소의 고정 버전 차트와 환경별 Git values를 연결합니다. 신규 설치와 기존 PVC를 보존하는 인계 절차를 구분합니다. MySQL·Redis·Elasticsearch·RabbitMQ는 공통 차트를 사용합니다. |
 | **Argo CD** | Git 배포 설정을 EKS에 동기화하고, 배포 전후 Job과 앱 교체 순서를 관리합니다. |
 | **EKS** | Core·Catalog·AI·Ops와 평가 실행기에 각각 지정된 이미지로 Deployment 5개를 갱신합니다. Prefect는 별도로 관리합니다. |
 | **Vercel** | 백엔드 배포 성공 후 웹을 빌드하고, 동일 커밋의 CI를 다시 확인한 뒤 `govbiz.vercel.app`으로 전환합니다. |

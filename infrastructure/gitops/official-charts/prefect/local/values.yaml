@@ -1,0 +1,41 @@
+# local · prefect
+fullnameOverride: prefect
+server:
+  automountServiceAccountToken: false
+  updateStrategy:
+    type: Recreate
+  env:
+  - name: PREFECT_SERVER_ANALYTICS_ENABLED
+    value: 'false'
+  - name: PREFECT_SERVER_UI_ENABLED
+    value: 'false'
+  - name: PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED
+    value: 'true'
+  - name: PREFECT_SERVER_SERVICES_LATE_RUNS_ENABLED
+    value: 'false'
+  - name: PREFECT_SERVER_ALLOW_EPHEMERAL_MODE
+    value: 'false'
+serviceAccount:
+  create: false
+postgresql:
+  enabled: false
+redis:
+  enabled: false
+sqlite:
+  enabled: true
+  persistence:
+    enabled: true
+    size: 1Gi
+migrations:
+  enabled: false
+secret:
+  create: false
+backgroundServices:
+  runAsSeparateDeployment: false
+global:
+  prefect:
+    image:
+      repository: prefecthq/prefect
+      prefectTag: 3.8.6-python3.12@sha256:ec9e58deaf30002dd65ebb755ca3d9eb5f169902882abf18c79261a4aa95bfe3
+      pullPolicy: IfNotPresent
+nameOverride: prefect
