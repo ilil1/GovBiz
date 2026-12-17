@@ -12,14 +12,10 @@ import zipfile
 from pathlib import Path
 
 import yaml
-from chart_paths import EVALUATION_CHARTS, SERVICE_CHARTS, service_chart
-from check_evaluation import LANGFUSE_ORIGIN, render_runner
-from check_msa import policy_errors
+from app_manifests import APP_PATH, release_files, render_apps, render_release, runtime_overlay, synced_version
+from check_evaluation import LANGFUSE_ORIGIN
 from deployment import commit_tree, source_checks
 from deployment_candidate import (
-    HELM_VERSION,
-    KUBE_VERSION,
-    PREFIX,
     SERVICES,
     digest,
     encoded,
@@ -50,15 +46,7 @@ PROMPT_ENV = {
 }
 TAG_PREFIX = "govbiz-local/"
 WORKFLOW = ".github/workflows/local-release.yml"
-SOURCE_PATHS = (
-    PREFIX + "charts/govbiz-release",
-    *SERVICE_CHARTS,
-    EVALUATION_CHARTS["evaluation-runner"],
-    PREFIX + "environments/portfolio",
-    PREFIX + "environments/in-cluster",
-    PREFIX + "environments/evaluation/evaluation-runner.yaml",
-    PREFIX + "environments/local-msa/web.yaml",
-)
+SOURCE_PATHS = (APP_PATH,)
 
 
 def release_tag(run_id, attempt):
@@ -184,17 +172,6 @@ def receipts_for_run(root, fork, sha, run_id, attempt, get=api):
     return receipts
 
 
-def merge(base, override):
-    result = copy.deepcopy(base)
-    for key, value in override.items():
-        result[key] = (
-            merge(result[key], value)
-            if isinstance(value, dict) and isinstance(result.get(key), dict)
-            else value
-        )
-    return result
-
-
 def deployment_hooks(migration, tag, command="local_release"):
     hooks = []
     for phase, hook in (("prepare", "PreSync"), ("resume", "PostSync")):
@@ -219,131 +196,23 @@ def deployment_hooks(migration, tag, command="local_release"):
     return hooks
 
 
-def helm_release_files(source, workloads, managed_env):
-    """Package verified resources and public keys only. Never read the installed values here."""
-    chart = PREFIX + "charts/govbiz-release/"
-    files = {
-        "release/" + path: source[chart + path]
-        for path in ("Chart.yaml", "values.schema.json", "templates/resources.yaml")
-    }
-    for name, resources in workloads.items():
-        keys = list(managed_env.get(name, ()))
-        for row in resources:
-            if row["kind"] not in ("Deployment", "Job"):
-                continue
-            pod = row["spec"]["template"]["spec"]
-            for container in pod["containers"]:
-                managed = [item for item in container.get("env", []) if item["name"] in keys]
-                if (
-                    len(managed) != len(keys)
-                    or {item["name"] for item in managed} != set(keys)
-                    or any(set(item) != {"name", "value"} or not isinstance(item["value"], str)
-                           for item in managed)
-                ):
-                    raise ValueError("Expected one literal Helm value per managed environment variable")
-            if name == RUNNER:
-                # The standalone chart needs a render-time claim. The release must use the
-                # installed claim exclusively, even if the standalone default changes.
-                results_claim(pod)
-                data = next(volume for volume in pod["volumes"] if volume["name"] == "data")
-                del data["persistentVolumeClaim"]["claimName"]
-        files[f"release/workloads/{name}.yaml"] = yaml.safe_dump(
-            {"managedKeys": keys, "resources": resources}, sort_keys=False
-        ).encode()
-    return files
-
-
-def render_release(files, values, helm="helm"):
-    """Check the same chart Argo CD uses. Keep private values out of Git, argv and logs."""
-    with tempfile.TemporaryDirectory(prefix="govbiz-release-check-") as directory:
-        root = Path(directory).resolve()
-        write_files(root, files)
-        output = subprocess.check_output(
-            [helm, "template", "govbiz", str(root / "release"), "--namespace", "govbiz-msa",
-             "--kube-version", KUBE_VERSION, "--values", "-"],
-            input=json.dumps(values).encode(), stderr=subprocess.PIPE, timeout=30,
-        )
-    return [row for row in yaml.safe_load_all(output) if row]
-
-
-def bundle(root, fork, sha, tag, receipts, helm="helm"):
-    """Render tested charts into one atomic Argo sync scope; no data resources."""
+def bundle(root, fork, sha, tag, receipts, kubectl="kubectl"):
+    """One atomic Kustomize release containing only the verified apps."""
     if set(receipts) != set(COMPONENTS):
         raise ValueError("Incomplete local release")
     for name, receipt in receipts.items():
         validate_receipt(root, fork, sha, name, receipt)
-    source = tracked_files(root, sha, SOURCE_PATHS)
-    files = {}
+    images = {name: r["repository"] + "@" + r["digest"] for name, r in receipts.items()}
     with tempfile.TemporaryDirectory(prefix="govbiz-local-release-") as directory:
         checkout = Path(directory).resolve()
-        write_files(checkout, source)
-        gitops = checkout / PREFIX
-
-        def values(path):
-            return yaml.safe_load((gitops / path).read_text())
-
-        for name in (*SERVICES, WEB):
-            value = values(
-                f"environments/{'local-msa' if name == WEB else 'portfolio'}/{name}.yaml"
-            )
-            value = merge(value, values(f"environments/in-cluster/{name}.yaml"))
-            if name == "ops-service":
-                # Local adoption preserves a free runner and does not deploy Prefect.
-                value["env"].update(
-                    LLMOPS_LIVE_ENABLED="false",
-                    LLMOPS_LIVE_FORCE_DISABLED="true",
-                    LLMOPS_SCHEDULES_ENABLED="false",
-                )
-            receipt = receipts[name]
-            value.update(
-                image={
-                    "repository": receipt["repository"],
-                    "digest": receipt["digest"],
-                    "tag": "",
-                    "pullPolicy": "IfNotPresent",
-                },
-                imagePullSecrets=[],
-                localMode=False,
-            )
-            path = checkout / "values.yaml"
-            path.write_text(yaml.safe_dump(value))
-            output = subprocess.check_output(
-                [
-                    helm,
-                    "template",
-                    name,
-                    str(checkout / service_chart(name)),
-                    "--namespace",
-                    "govbiz-msa",
-                    "--kube-version",
-                    KUBE_VERSION,
-                    "--values",
-                    str(path),
-                ],
-                timeout=30,
-                stderr=subprocess.PIPE,
-            )
-            resources = [row for row in yaml.safe_load_all(output) if row]
-            if name in SERVICES:
-                errors = policy_errors(
-                    name, resources, ops_sync_enabled=name == "ops-service"
-                )
-                if errors:
-                    raise ValueError(
-                        "Local service policy failed: " + "; ".join(errors)
-                    )
-            if name == "ops-service":
-                migration = next(row for row in resources if row["kind"] == "Job")
-                resources.remove(migration)
-                resources.extend(deployment_hooks(migration, tag))
-            files[name] = resources
-        runner = values("environments/evaluation/evaluation-runner.yaml")
-        runner["replicas"] = 1
-        runner["storage"]["node"] = "govbiz-local-control-plane"
-        runner["image"] = receipts[RUNNER]["repository"] + "@" + receipts[RUNNER]["digest"]
-        runner["runner"]["langfuseUrl"] = LANGFUSE_ORIGIN
-        files[RUNNER] = render_runner(runner, helm, root=checkout)
-    files = helm_release_files(source, files, PROMPT_ENV)
+        write_files(checkout, tracked_files(root, sha, SOURCE_PATHS))
+        apps = render_apps(checkout, "local", images, kubectl=kubectl)
+    ops = apps["ops-service"]
+    migration = next(row for row in ops if row["kind"] == "Job")
+    ops.remove(migration)
+    ops.extend(deployment_hooks(migration, tag))
+    files = release_files(apps, PROMPT_ENV)
+    render_release(files, kubectl=kubectl)
     files["release-record.json"] = encoded(
         {
             "schema": "govbiz-local-release-v1",
@@ -383,7 +252,7 @@ def runtime_environment(env, managed):
         if key not in managed:
             kept.append(item)
         elif set(item) != {"name", "value"} or not isinstance(item["value"], str):
-            raise ValueError("A Helm-managed variable conflicts with a runtime reference")
+            raise ValueError("A public variable conflicts with a runtime reference")
     return kept
 
 
@@ -519,7 +388,7 @@ def application(fork, runtime):
                     "path": "release",
                     "tagPrefix": TAG_PREFIX,
                     "targetRevision": ">=1.0.0 <2.0.0",
-                    "helm": {"valuesObject": {"runtime": runtime_values(runtime)}},
+                    "kustomize": runtime_overlay(runtime_values(runtime)),
                 },
                 "syncPolicy": {
                     "automated": {"enabled": True, "prune": False, "selfHeal": False},
@@ -536,6 +405,26 @@ def application(fork, runtime):
             },
         },
     ]
+
+
+def migrate_kustomize(fork, app, runtime):
+    """Prepare a version-guarded merge patch for an installed local Helm Application."""
+    version = synced_version(app)
+    desired = application(fork, runtime)[1]
+    source = desired["spec"]["source"]
+    legacy = copy.deepcopy(app["spec"].get("source", {}))
+    helm = legacy.pop("helm", {})
+    if (app.get("kind") != "Application" or app.get("operation") or app["spec"].get("sources")
+            or any(app["metadata"].get(k) != v for k, v in desired["metadata"].items())
+            or any(app["spec"].get(k) != desired["spec"][k] for k in ("project", "destination"))
+            or legacy != {k: v for k, v in source.items() if k != "kustomize"}):
+        raise ValueError("Unexpected local Argo CD target or source")
+    if helm != {"valuesObject": {"runtime": runtime_values(runtime)}}:
+        raise ValueError("Installed environment, node placement or results PVC differs from Helm")
+    return {
+        "metadata": {"resourceVersion": version},
+        "spec": {"source": {"helm": None, "kustomize": source["kustomize"]}},
+    }
 
 
 def publish_tag(root, fork, sha, tag, files, recheck, *, tag_prefix=TAG_PREFIX):
@@ -566,20 +455,25 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     publish = sub.add_parser("publish")
     publish.add_argument("--sha", required=True)
-    publish.add_argument("--helm", default="helm")
-    app = sub.add_parser("application")
-    app.add_argument("--runtime", type=Path, required=True)
-    app.add_argument("--output", type=Path, required=True)
+    publish.add_argument("--kubectl", default="kubectl")
+    migrate = sub.add_parser("migrate-kustomize")
+    migrate.add_argument("--application", type=Path, required=True)
+    for command in (sub.add_parser("application"), migrate):
+        command.add_argument("--runtime", type=Path, required=True)
+        command.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.action == "application":
-        resources = application(
-            from_origin(ROOT).require_personal_publish(),
-            json.loads(args.runtime.read_text()),
-        )
+    if args.action != "publish":
+        fork = from_origin(ROOT).require_personal_publish()
+        runtime = json.loads(args.runtime.read_text())
+        if args.action == "application":
+            payload = yaml.safe_dump_all(application(fork, runtime), sort_keys=False)
+        else:
+            patch = migrate_kustomize(fork, json.loads(args.application.read_text()), runtime)
+            payload = json.dumps(patch) + "\n"
         # Env values may contain private configuration. Never print or publish them.
         fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as output:
-            yaml.safe_dump_all(resources, output, sort_keys=False)
+            output.write(payload)
         print("Automatic Argo configuration prepared; cluster unchanged.")
         return
     fork = from_ci().require_personal_publish()
@@ -589,11 +483,6 @@ def main():
         or git_bytes(ROOT, "rev-parse", "HEAD").decode().strip() != args.sha
     ):
         raise ValueError("Publication requires the opted-in, tested Actions checkout")
-    version = subprocess.check_output(
-        [args.helm, "version", "--short"], text=True
-    ).strip()
-    if version.split("+")[0] != HELM_VERSION:
-        raise ValueError("Pinned Helm is required")
     run_id, attempt = (
         int(os.environ["GITHUB_RUN_ID"]),
         int(os.environ["GITHUB_RUN_ATTEMPT"]),
@@ -601,7 +490,7 @@ def main():
     checks = source_checks(fork, args.sha)
     receipts = receipts_for_run(ROOT, fork, args.sha, run_id, attempt)
     tag = release_tag(run_id, attempt)
-    files = bundle(ROOT, fork, args.sha, tag, receipts, args.helm)
+    files = bundle(ROOT, fork, args.sha, tag, receipts, args.kubectl)
     files["source-checks.json"] = encoded(checks)
 
     def recheck():

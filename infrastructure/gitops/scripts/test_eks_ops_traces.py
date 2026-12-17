@@ -117,6 +117,22 @@ def apply_patch(document, operations):
 
 
 class OpsTraceRepairTests(unittest.TestCase):
+    def test_kustomize_preserves_placement_and_claim_while_repairing_both_hooks(self):
+        from app_manifests import HOOKS, overlay_values, runtime_overlay
+
+        original = application()
+        source = original["spec"]["source"]
+        values = source.pop("helm")["valuesObject"]["runtime"]
+        values["evaluation-runner"]["env"] = []
+        source["kustomize"] = runtime_overlay(values)
+        updated = apply_patch(original, repair.application_patch(original))
+        actual = overlay_values(updated["spec"]["source"]["kustomize"], values)
+        for name in ("ops-service", *HOOKS):
+            self.assertEqual(actual[name]["env"], values["ops-service"]["env"][:2] + repair.TRACE_ENV)
+            self.assertEqual(actual[name]["nodeSelector"], values[name]["nodeSelector"])
+        self.assertEqual(actual["evaluation-runner"], values["evaluation-runner"])
+        self.assertEqual(len(repair.application_patch(updated)), 1)
+
     def test_shared_and_explicit_hook_environments_repaired_and_other_settings_preserved(self):
         original = application()
         untouched = copy.deepcopy(original)

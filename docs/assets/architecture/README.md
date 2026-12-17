@@ -14,10 +14,10 @@
 
 | 그림 | 파일 | 읽는 순서 |
 |---|---|---|
-| 검증·이미지·배포 설정 | [PNG](govbiz-deployment-build.png) · [SVG](govbiz-deployment-build.svg) | GitHub main → 필수 CI → CodeBuild → ECR → Helm·Git 배포 태그 |
+| 검증·이미지·배포 설정 | [PNG](govbiz-deployment-build.png) · [SVG](govbiz-deployment-build.svg) | 기존 GitHub main → 필수 CI → CodeBuild → ECR → Helm·Git 배포 태그 |
 | EKS 반영·웹 전환 | [PNG](govbiz-deployment-release.png) · [SVG](govbiz-deployment-release.svg) | Argo CD → PreSync Job → EKS → PostSync·상태 확인 → Vercel |
 
-- Helm 렌더링은 CodeBuild에서 수행하며, Argo CD는 발행된 Git 배포 태그의 YAML을 적용합니다.
+- 그림의 ⑤는 전환 전 구성입니다. [현재 앱 배포](../../../infrastructure/gitops/README.md#argo-cd-배포-단위)는 Kustomize로 Git 배포 태그를 만들고, DB·외부 서비스에는 별도 Helm Application을 사용합니다.
 - Core·Catalog·AI·Ops와 평가 실행기에 각각 이미지를 지정해 EKS Deployment 5개를 갱신합니다.
 - 아이콘은 [AWS 공식 세트](https://aws.amazon.com/architecture/icons/),
   [GitHub Brand Toolkit](https://brand.github.com/foundations/logo),
@@ -137,7 +137,7 @@ node docs/assets/architecture/build-kubernetes-resources.mjs --render
 MySQL은 EKS 내부에 유지하며, 모바일·MyBatis·업무·평가·관측 연결과 저장소별 색상을 보존했습니다.
 Catalog → 공고 제공처 API, AI Service → OpenAI의 외부 호출은 별도 보라색 영역에서 표시합니다.
 사설 Pod의 NAT Gateway → Internet Gateway 출구와 VPC 밖 API를 구분합니다.
-개인 main의 CI 통과 → CodeBuild·ECR → Helm·Git 태그 → Argo CD·EKS → Vercel 자동 배포 흐름을 표시합니다.
+이전의 CI 통과 → CodeBuild·ECR → Helm·Git 태그 → Argo CD·EKS → Vercel 흐름입니다. 앱의 배포 설정 생성 단계는 Kustomize로 변경했습니다.
 EKS 내부 `argocd` 영역에는 observability 노드에 배치하는 Core 4개·상시 대시보드 1개와
 Kubernetes API를 통한 배포 제어 경로를 표시합니다. 대시보드는 기존 CloudFront `/argocd/`·내부 ALB·Gateway를 거쳐 관리자 IPv4 제한·HTTPS·`admin` 인증으로 접근합니다.
 하단 배포 흐름의 Argo와 같은 구성이며 로컬 Core Pod 4개와 구분합니다.

@@ -1,5 +1,0 @@
-apiVersion: v2
-name: govbiz-release
-description: Apply the installed environment to the verified GovBiz services and evaluation runner.
-type: application
-version: 0.1.0

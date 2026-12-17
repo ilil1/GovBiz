@@ -1,5 +1,8 @@
 # Kubernetes 내부 연결과 기존 데이터 사용
 
+이 문서는 초기 설치와 복원에 사용하는 Helm 설정입니다. 기존 앱의 자동 배포는 [Kustomize](../../applications/)와 Argo CD를 사용합니다.
+기존 DB·외부 솔루션은 [Helm 인계 절차](../../docs/platform-argo.md)를 따릅니다.
+
 Compose의 호스트 주소·공유 볼륨을 배포 설정에 가져오지 않고, 기존 Helm Chart를 Kubernetes
 Service와 복원된 PVC에 연결하는 추가 values다. 실제 클러스터·Secret·PVC를 만들거나 데이터를
 이전하는 도구가 아니며, 기존 Argo Application이나 개발 환경에 자동 적용되지 않는다.

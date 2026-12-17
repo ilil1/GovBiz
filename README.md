@@ -113,13 +113,13 @@ flowchart LR
 | 데이터 저장·검색 | MySQL 8.4, Elasticsearch(Nori/BM25), Qdrant |
 | 캐시·비동기 처리 | Redis, RabbitMQ |
 | LLMOps | Prefect, Langfuse, DeepEval, pandas, Pandera |
-| 로컬 실행·컨테이너 | Docker Compose, Kubernetes(kind), Helm |
+| 로컬 실행·컨테이너 | Docker Compose, Kubernetes(kind), Kustomize, Helm |
 | AWS 인프라 | Amazon EKS, Amazon EC2(워커 노드), Amazon EBS(gp3), Amazon VPC |
 | API 진입·프록시 | Amazon CloudFront, Application Load Balancer(ALB), Nginx |
 | 웹 배포 | Vercel |
 | 검증·이미지 관리 | GitHub Actions, GitHub Container Registry(GHCR), Amazon ECR |
 | AWS 배포 도구 | AWS CloudFormation, eksctl, AWS CodeConnections, AWS CodeBuild |
-| GitOps 배포 | Helm, Argo CD |
+| GitOps 배포 | Kustomize, Helm, Argo CD |
 | 모노레포·공통 계약 | pnpm workspace, 웹·앱 공통 TypeScript 계약 |
 
 버전 기준은 [루트 설정](package.json), [웹](frontend/web/package.json), [모바일](frontend/mobile/package.json),
@@ -253,7 +253,7 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 | **웹·모바일 접근** | 개발 중에는 Vite에서 Core·Ops로 port-forward하고, 배포한 웹은 Kubernetes의 Nginx에서 내부 API로 연결합니다. React Native·Expo 앱은 기기에서 접근 가능한 Core API 주소와 Bearer 인증을 사용합니다. |
 | **관리·관측** | 같은 웹에서 관리자 Ops 화면을 제공하며, Prefect·Langfuse UI는 각각 port-forward로 접근합니다. |
 | **외부 API 연결** | Catalog는 기업마당·K-Startup·과기정통부·충남 수출지원 공고 API를, AI Service는 OpenAI를 호출합니다. kind 네트워크에서 개발 PC의 인터넷 연결을 거쳐 나가는 경로이며, API 키와 기능별 실행 설정이 필요합니다. |
-| **자동 배포** | GitOps 최초 인계·활성화 후 소스 동기화 → 필수 CI → GHCR 이미지 발행 → Helm 배포 YAML 생성·태그 발행 → Argo CD 자동 동기화로 연결합니다. Helm은 Chart·로컬 설정값·검증된 이미지 digest로 배포 설정을 만들고, Argo CD는 이를 kind에 반영합니다. 진행 중인 평가가 있으면 교체를 보류하고 DB·PVC·Secret은 보존합니다. |
+| **자동 배포** | GitOps 최초 인계·활성화 후 소스 동기화 → 필수 CI → GHCR 이미지 발행 → Kustomize 배포 설정 생성·태그 발행 → Argo CD 자동 동기화로 연결합니다. Helm은 Chart·로컬 설정값·검증된 이미지 digest로 배포 설정을 만들고, Argo CD는 이를 kind에 반영합니다. 진행 중인 평가가 있으면 교체를 보류하고 DB·PVC·Secret은 보존합니다. |
 | **Argo 실행·관리 범위** | GitOps 전환 시 `argocd` Namespace에 Argo CD Core의 Pod 4개를 설치하며 같은 kind 단일 노드에서 실행합니다. 로컬 Kubernetes API로 웹·업무·평가 앱 Deployment 6개를 관리합니다. 기본 개발 모드의 `dev.py`와 같은 Deployment를 동시에 관리하지 않습니다. |
 
 [로컬 배치·저장소·접근 방식 상세](docs/assets/architecture/README-local.md) · [자동 배포 설정·최초 전환](infrastructure/gitops/docs/local-auto-sync.md)
@@ -277,8 +277,8 @@ Core·Catalog·Ops의 MySQL은 같은 색을 사용하고, 서비스별 소유�
 | **EC2 오토스케일링 — Cluster Autoscaler** | application은 1\~2대, observability는 1대로 전체 EC2를 기본 2대·최대 3대로 설정합니다. 기존 노드의 자원·분산 조건을 만족하지 못해 Pod가 대기하면 application 노드를 추가합니다. 세 번째 Core 또는 AI Pod는 분산 규칙상 세 번째 EC2가 필요합니다. 추가 노드가 불필요해진 상태로 10분이 지나고 남은 Pod를 안전하게 옮길 수 있으면 축소합니다. |
 | **외부 API 연결** | Catalog → 공고 제공처 API, AI Service → OpenAI의 요청은 **Private Subnet의 Pod → Public Subnet의 NAT Gateway → VPC 경계의 Internet Gateway → VPC 밖 API**로 나갑니다. Public Subnet에는 Internet Gateway로 직접 나가는 경로가 있어 인터넷 통신용 NAT를 이곳에 둡니다. 요청의 응답은 돌아오지만 외부에서 이 NAT 경로로 Pod에 새 연결을 시작할 수는 없습니다. 사용자 요청이 들어오는 ALB 경로와 구분합니다. |
 | **데이터 보존** | MySQL·검색·큐·평가·관측 데이터는 EBS gp3 PVC에 보존합니다. S3는 암호화한 이전 백업을 보관합니다. |
-| **자동 배포** | 개인 main의 같은 최신 SHA에 대한 필수 CI 통과 → CodeBuild 빌드·ECR 발행 → Helm 배포 YAML·불변 Git 태그 발행 → Argo CD의 EKS 동기화 → Vercel 웹 전환 순서입니다. |
-| **배포 도구** | Helm은 Chart·EKS 설정·이미지 digest로 YAML을 만듭니다. EKS의 `argocd` Namespace에는 Core 4개와 상시 대시보드 `argocd-server` 1개, 총 Pod 5개를 observability 노드에 배치합니다. Git의 배포 설정을 읽어 Kubernetes API로 앱·배포 hook을 동기화하고 CodeBuild는 결과를 조회합니다. |
+| **자동 배포** | 개인 main의 같은 최신 SHA에 대한 필수 CI 통과 → CodeBuild 빌드·ECR 발행 → Kustomize 배포 설정·불변 Git 태그 발행 → Argo CD의 EKS 동기화 → Vercel 웹 전환 순서입니다. |
+| **배포 도구** | Kustomize로 업무 서비스·평가 실행기를 구성하고 DB·Prefect·Langfuse는 별도 Helm Application으로 관리합니다. EKS의 `argocd` Namespace에는 Core 4개와 상시 대시보드 `argocd-server` 1개, 총 Pod 5개를 observability 노드에 배치합니다. Git의 배포 설정을 읽어 Kubernetes API로 앱·배포 hook을 동기화하고 CodeBuild는 결과를 조회합니다. |
 | **배포 대시보드** | [운영 HTTPS 주소](https://d1kn7p1kr532sh.cloudfront.net/argocd/)에서 관리자 IPv4 제한과 `admin` 인증으로 접속합니다. 기존 CloudFront·내부 ALB·API Gateway를 통해 Argo의 ClusterIP `8080`에 연결하며 별도 EC2·ALB·프록시 Pod는 추가하지 않습니다. `govbiz-eks`의 업무·평가 앱 Deployment 5개와 관련 배포 리소스를 조회·관리합니다. [접속 절차](infrastructure/eks/argocd-dashboard.md) |
 | **관리·관측** | 관리자 Ops는 같은 React 웹에서 이용합니다. Langfuse는 전용 CloudFront HTTPS 주소에서 접근 제한과 로그인을 거쳐 접속하며, Prefect UI는 EKS 권한을 가진 사용자가 port-forward로 접근합니다. |
 
@@ -393,7 +393,7 @@ Ops MySQL의 Service는 **Headless** 방식입니다. 일반 Service처럼 별�
 <details>
 <summary>구조도 근거·공식 문서·아이콘 출처</summary>
 
-[Core·Catalog·AI 공통 차트](infrastructure/gitops/charts/govbiz-service/templates) · [Ops·마이그레이션 Job](infrastructure/gitops/charts/govbiz-ops/templates) · [업무 데이터 StatefulSet](infrastructure/gitops/charts/govbiz-local-data/templates) · [평가 실행기](infrastructure/gitops/charts/govbiz-evaluation-runner/templates) · [Prefect 서버](infrastructure/gitops/charts/govbiz-evaluation/templates) · [관측 리소스](infrastructure/gitops/charts/govbiz-observability/templates) · [EKS API gateway·Ingress](infrastructure/eks/api-gateway)
+[업무 서비스·평가 실행기](infrastructure/gitops/applications/base/) · [환경별 Kustomize 설정](infrastructure/gitops/applications/overlays/) · [데이터 저장소·외부 서비스 Helm 차트](infrastructure/gitops/charts/govbiz-platform/) · [기존 환경과 PVC 유지 절차](infrastructure/gitops/docs/platform-argo.md) · [EKS API Gateway·Ingress](infrastructure/eks/api-gateway)
 
 [EKS 노드·addon 설정](infrastructure/eks/cluster.sydney-demo.yaml) · [EBS StorageClass](infrastructure/eks/storage-class.yaml) · [배포 조회 RBAC](infrastructure/eks/release-rbac.yaml) · [자동 배포 Job 생성](infrastructure/gitops/scripts/local_release.py) · [로컬 자동 배포 범위](infrastructure/gitops/docs/local-auto-sync.md) · [EKS 자동 배포 범위](infrastructure/eks/argo-cd.md)
 
@@ -416,7 +416,9 @@ Ops MySQL의 Service는 **Headless** 방식입니다. 일반 Service처럼 별�
 
 **① 검증·이미지 빌드·배포 설정 생성**
 
-![GitHub main에서 필수 CI·CodeBuild·ECR·Helm을 거쳐 Git 배포 태그를 발행하는 흐름](docs/assets/architecture/govbiz-deployment-build.png?v=9ca9e3e4cb13)
+그림의 ⑤는 이전 Helm 배포 방식입니다. 현재는 [Kustomize 구성](infrastructure/gitops/applications/)으로 앱 배포 태그를 만듭니다.
+
+![이전 배포 방식에서 필수 CI·CodeBuild·ECR·Helm을 거쳐 Git 배포 태그를 발행한 흐름](docs/assets/architecture/govbiz-deployment-build.png?v=9ca9e3e4cb13)
 
 [크게 보기](docs/assets/architecture/govbiz-deployment-build.png?v=9ca9e3e4cb13) · [SVG 원본](docs/assets/architecture/govbiz-deployment-build.svg?v=bf60ffb71331)
 
@@ -424,11 +426,10 @@ Ops MySQL의 Service는 **Headless** 방식입니다. 일반 Service처럼 별�
 이미지를 만들고 `git-<전체 커밋 SHA>` 태그로 ECR에 올립니다. 같은 태그가 이미 있으면 해당 이미지를 재사용하며,
 실제 배포 설정에는 이미지 내용을 고정하는 **digest(`sha256:…`)**를 기록합니다.
 
-Core·Catalog·AI는 공통 Helm 차트를 사용하고, Ops와 평가 실행기는 각자 전용 차트를 사용합니다.
-CodeBuild는 각 차트에 EKS 설정값과 이미지 digest를 적용해 Kubernetes 리소스를 생성합니다.
-다섯 Deployment와 관련 리소스를 `release/` 아래의 배포용 Helm 차트로 묶어 별도의 Git 배포 커밋을 만들고, 그 커밋을 가리키는
+CodeBuild는 Core·Catalog·AI·Ops·평가 실행기의 Kustomize base에 EKS 설정과 이미지 digest를 적용합니다.
+Deployment 5개와 관련 리소스를 `release/`에 묶어 배포 커밋을 만들고 그 커밋을 가리키는
 `govbiz-eks/v1.RUN.ATTEMPT` 형식의 불변 Git 태그를 발행합니다.
-Argo CD는 규칙에 맞는 가장 높은 버전의 태그를 자동 감지하고, 해당 커밋의 `release/` 배포 파일을 읽어 EKS에 적용합니다.
+Argo CD는 규칙에 맞는 가장 높은 버전의 태그를 자동 감지하고, 기존 환경변수·Secret 참조·노드 배치·결과 PVC 이름을 패치로 반영해 EKS에 적용합니다.
 EKS 노드는 배포 파일에 지정된 이미지를 ECR에서 가져와 Pod로 실행합니다.
 즉, **Git은 배포 파일을 보관하고, ECR은 실행할 이미지를 보관**합니다.
 
@@ -444,7 +445,8 @@ EKS 노드는 배포 파일에 지정된 이미지를 ECR에서 가져와 Pod로
 | **CodeConnections** | GitHub와 AWS를 연결해 지정한 배포 작업이 CodeBuild 실행기로 전달되게 합니다. |
 | **CodeBuild** | 임시 GitHub Actions 실행기로 동작하며 Docker 빌드·ECR 업로드·Git 배포 태그 발행을 수행합니다. EKS에서는 지정한 배포 상태를 조회합니다. |
 | **Amazon ECR** | 이미지를 비공개로 보관합니다. EKS는 배포 설정에 기록된 digest의 이미지를 받아 실행합니다. |
-| **Helm** | Core·Catalog·AI 공통 차트와 Ops·평가 실행기 각각의 전용 차트로 배포 YAML을 만듭니다. |
+| **Kustomize** | 업무 서비스와 평가 실행기의 배포 YAML을 만들고 환경별 운영 설정을 반영합니다. API Gateway는 별도 Application으로 관리합니다. |
+| **Helm** | 기존 DB·검색 저장소·Prefect·Langfuse의 설치 설정과 PVC 참조를 유지합니다. 각 Application의 변경은 수동으로 동기화합니다. |
 | **Argo CD** | Git 배포 설정을 EKS에 동기화하고, 배포 전후 Job과 앱 교체 순서를 관리합니다. |
 | **EKS** | Core·Catalog·AI·Ops와 평가 실행기에 각각 지정된 이미지로 Deployment 5개를 갱신합니다. Prefect는 별도로 관리합니다. |
 | **Vercel** | 백엔드 배포 성공 후 웹을 빌드하고, 동일 커밋의 CI를 다시 확인한 뒤 `govbiz.vercel.app`으로 전환합니다. |
@@ -1631,7 +1633,7 @@ SKN34-4th-1Team/
 │  └─ tests/fixtures/        평가 테스트용 예시 자료
 ├─ infrastructure/
 │  ├─ llmops/                Langfuse·Prefect·실행기·복구 도구
-│  ├─ gitops/                Helm·kind·인프라 검증·기존 Argo 설정
+│  ├─ gitops/                Kustomize·Helm·Argo CD와 인프라 검증
 │  └─ …                      Compose·이미지 발행·기존 AWS 배포 템플릿
 ├─ .github/workflows/        앱·Catalog·Ops·LLMOps·인프라 CI
 ├─ docs/                     기능·운영 안내와 구조도·검증 기록

@@ -52,9 +52,9 @@ EKS 앱 적용은 Argo CD가 담당한다. `release.py rollout`과 기존 직접
 flowchart LR
     A[main · 동일 SHA 필수 CI] --> B[CodeConnections · CodeBuild]
     B --> C[ECR 이미지 5개 · 고정 digest]
-    C --> D[Helm 렌더링 · CI/ECR 재확인]
-    D --> E[불변 Git 태그에 배포용 Helm 차트 발행]
-    E --> F[Argo CD가 운영 설정을 넣어 Helm 차트 렌더링]
+    C --> D[Kustomize 렌더링 · CI/ECR 재확인]
+    D --> E[불변 Git 태그에 앱 Kustomization 발행]
+    E --> F[Argo CD가 Kustomize로 운영 설정 반영]
     F --> G[PreSync 접수 중지 · 진행 평가 확인 · migration]
     G --> H[EKS 앱 5개 갱신]
     H --> I[PostSync 평가 연결 확인 · 접수 복구]
@@ -86,16 +86,16 @@ flowchart LR
 - ECR: Core·Catalog·AI·Ops·evaluation-runner를 `git-<전체 SHA>` immutable 태그로 발행한다.
   같은 태그가 있으면 digest를 재사용하며, Kubernetes에는 태그가 아닌 digest를 전달한다.
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
-- Git 배포 설정: `gitops.py publish`가 검증된 소스 SHA의 Helm Chart와 `gitops-values.yaml`을 렌더링해
+- Git 배포 설정: `gitops.py publish`가 검증된 소스 SHA의 Kustomize 구성과 `gitops-values.yaml`을 렌더링해
   `govbiz-eks/v1.RUN.ATTEMPT` 불변 태그를 발행한다. 기존 태그 덮어쓰기·배포 브랜치 갱신은 하지 않는다.
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: `govbiz-eks` Application이 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
-  태그의 `release/` Helm 차트와 Application의 `spec.source.helm.valuesObject.runtime`을 함께 렌더링한다.
-  기존 환경변수·Secret 참조·노드 배치와 실행기의 `existingClaim`을 보존한다.
+  태그의 `release/` Kustomization과 Application의 `spec.source.kustomize.patches`을 함께 렌더링한다.
+  기존 환경변수·Secret 참조·노드 배치와 실행기의 기존 PVC 이름을 보존한다.
   `gitops-values.yaml`의 `services.<서비스>.env`가 같은 이름의 예전 문자열보다 우선한다.
   Ops API와 `ops-sync`가 한 환경 설정을 사용하고 PreSync·PostSync Job도 기본적으로 이를 상속한다.
   이미지와 실행 명령은 검증된 태그에서 읽는다. API Gateway는 기존 Kustomize 구성을 별도로 유지한다.
-  [기존 Application 전환 안내](argo-cd.md#기존-application을-helm으로-전환)를 따른다.
+  [기존 Application 전환 안내](argo-cd.md#기존-application을-kustomize로-전환)를 따른다.
 - CI 재확인: CodeBuild 내부에서도 GitHub Actions가 제공한 수명이 짧은 토큰으로
   동일 SHA·최신 main·필수 CI를 다시 확인한다. 토큰은 로그·이미지·AWS Secret으로 저장하지 않는다.
   CI 실패·재실행·누락·API 오류는 발행·배포를 중단한다.
@@ -111,20 +111,20 @@ flowchart LR
 새 workflow 실행·attempt는 새 배포 태그와 hook 감사 이력을 만든다. 기존 태그의 성공을 새 배포 성공으로 사용하지 않는다.
 `gitops.py wait`는 정확한 Git revision의 Synced/Healthy, PreSync·PostSync 성공,
 5개 Deployment의 관측 generation·Ready·컨테이너별 이미지 digest를 확인한다.
-업무 서비스는 각 컨테이너에 Helm이 관리하는 환경변수가 정확한 값으로 한 번씩 있는지도 확인한다.
+업무 서비스는 각 컨테이너에 Git에서 관리하는 공개 환경변수가 정확한 값으로 한 번씩 있는지도 확인한다.
 배포 전후에 설치 환경별 설정·Secret 참조·노드 배치와 평가 결과 PVC 이름을 Application과 대조한다.
 실패·시간 초과·main 변경 시 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.
 
 ### 고정 근거 수동 평가 활성화 유지
 
-운영자가 승인한 새 모델 평가는 `argocd/govbiz-eks`의 비공개 Helm 값 `runtime.ops-service.env`와 `runtime.evaluation-runner.env`에서
+운영자가 승인한 새 모델 평가는 `argocd/govbiz-eks`의 `spec.source.kustomize.patches`에 있는 Ops와 평가 실행기의 환경변수에서
 `LLMOPS_LIVE_ENABLED=true`로 유지한다. 이는 저장된 유료 허용이 없을 때의 초기값이며
 정기 접수 활성화 저장으로 DB의 유료 허용을 켤 수 있다. 전체 유료 실행을 강제 차단할 때는
 `LLMOPS_LIVE_FORCE_DISABLED=true`를 Ops API와 `ops-sync`에 함께 적용한다.
 초기 설정 대상은 Ops API·`ops-sync`·두 release hook과 `evaluation-runner`이며,
 실행 모델도 API와 실행기에 동일하게 지정한다. Deployment만 변경하면
-다음 자동 동기화에서 보존된 환경변수가 다시 적용되므로 Application의 Helm 값을 함께 갱신한다. 별도 환경변수를 지정한 Job도 확인한다.
+다음 자동 동기화에서 보존된 환경변수가 다시 적용되므로 Application의 Kustomize 패치를 함께 갱신한다. 별도 환경변수를 지정한 Job도 확인한다.
 완료된 태그의 환경변수 변경으로 자동 동기화가 다시 시작되면 PreSync가 기존 배포 이력의 재사용을 차단한다.
 운영 소스와 현재 main SHA·필수 CI를 확인한 뒤 새 정식 release를 발행한다. 소스가 다르면 추가 배포 범위도 확인한다.
 완료 태그의 반복 실행·선택적 동기화·DB 배포 이력 변경으로 이 검사를 우회하지 않는다.
@@ -174,7 +174,7 @@ DNS와 내부 서비스 통신은 기존 정책을 사용한다. 이 별도 정�
    새 workflow·배포 코드가 main에 병합되고 필수 CI가 모두 통과한 뒤에만
    repository variable `EKS_RELEASE_ENABLED=true`로 활성화한다.
 9. main에서 첫 workflow dispatch를 실행한다. CodeBuild job 기동 → 고정 digest ECR 발행 →
-   Helm 렌더링·Git 태그 발행 → Argo 동기화·두 hook·실제 이미지 검증 → Vercel Ready·promote까지 확인한다.
+   Kustomize 렌더링·Git 태그 발행 → Argo 동기화·두 hook·실제 이미지 검증 → Vercel Ready·promote까지 확인한다.
    이후 main 병합의 CI 완료 이벤트가 같은 경로를 실행한다. 오래된 SHA는 배포하지 않는다.
 
 `workflow_run`의 실행 주체가 허용한 GitHub ID와 다르면 CodeBuild가 시작되지 않을 수 있다.
@@ -280,7 +280,7 @@ Vercel 도메인 전환은 개인 사용자 조회가 필요한 CLI `promote` �
 ## 검증 범위
 
 `test_eks_release.py`는 허용 저장소·브랜치·CI·ECR·소스 archive·workflow/IAM과 직접 배포 차단을 검사한다.
-`test_eks_gitops.py`는 실제 Helm 렌더링, 기존 Application 변환과 env/PVC 보존, 잘못된 배포 대상·이미지 override 차단,
+`test_eks_gitops.py`는 실제 Kustomize 렌더링, 기존 Application 변환과 env/PVC 보존, 잘못된 배포 대상·이미지 override 차단,
 정확한 Argo revision·hook·이미지·시간 초과 및 Vercel 차단 조건을 검사한다.
 Ops의 `test_local_release.py`는 local·EKS 두 태그에 대해 접수 보호·재시도·관리자 중지 보존을 검증한다.
 실제 MySQL 8.4 감사 이력·트랜잭션 검증은 Ops CI에서 실행한다.

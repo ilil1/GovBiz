@@ -1,0 +1,50 @@
+{{- /* The inventory is shipped with the chart. Never evaluate an installed value as a template. */ -}}
+{{- $profiles := .Files.Get "profiles.yaml" | fromYaml -}}
+{{- $profile := required "Unknown platform profile" (get $profiles .Values.profile) -}}
+{{- if ne .Release.Namespace $profile.namespace }}{{ fail "Unexpected platform namespace" }}{{ end -}}
+{{- $versions := dict "Deployment" "apps/v1" "StatefulSet" "apps/v1" "Service" "v1" "ConfigMap" "v1" "NetworkPolicy" "networking.k8s.io/v1" -}}
+{{- $seen := dict -}}
+{{- if ne (len $profile.resources) (len .Values.resources) }}{{ fail "Unexpected resource kinds" }}{{ end -}}
+{{- range $kind, $names := $profile.resources }}
+  {{- $objects := required "Missing resource kind" (get $.Values.resources $kind) }}
+  {{- if ne (len $objects) (len $names) }}{{ fail "Unexpected resource count" }}{{ end }}
+  {{- range $name := $names }}
+    {{- $item := required "Incomplete platform inventory" (get $objects $name) }}
+    {{- $metadata := dict "name" $name "namespace" $profile.namespace }}
+    {{- range $key := list "labels" "annotations" }}
+      {{- if get $item $key }}{{- $_ := set $metadata $key (get $item $key) }}{{- end }}
+    {{- end }}
+    {{- $object := dict "apiVersion" (get $versions $kind) "kind" $kind "metadata" $metadata }}
+    {{- if eq $kind "ConfigMap" }}
+      {{- $_ := set $object "data" (required "Missing ClickHouse config" $item.data) }}
+    {{- else }}
+      {{- $spec := deepCopy (required "Missing platform spec" $item.spec) }}
+      {{- if or (eq $kind "StatefulSet") (eq $kind "Deployment") }}
+        {{- if or $spec.volumeClaimTemplates (not (has (toString $spec.replicas) (list "0" "1"))) }}
+          {{- fail "Only existing volumes and zero or one replica are supported" }}
+        {{- end }}
+        {{- if eq $kind "StatefulSet" }}
+          {{- $retention := default dict $spec.persistentVolumeClaimRetentionPolicy }}
+          {{- range $key := list "whenDeleted" "whenScaled" }}
+            {{- if ne (default "Retain" (get $retention $key)) "Retain" }}{{ fail "Unsafe retention" }}{{ end }}
+          {{- end }}
+        {{- end }}
+        {{- $needsData := or (eq $kind "StatefulSet") (eq $name "prefect") }}
+        {{- range $vol := $spec.template.spec.volumes }}
+          {{- if hasKey $vol "persistentVolumeClaim" }}
+            {{- $claim := required "Missing bound PVC" (get $.Values.existingClaims $name) }}
+            {{- if or (not $needsData) (hasKey $seen $name) (has $claim (values $seen)) (ne $claim $vol.persistentVolumeClaim.claimName) }}
+              {{- fail "Unexpected, reused or changed PVC" }}
+            {{- end }}
+            {{- $_ := set $seen $name $claim }}
+          {{- end }}
+        {{- end }}
+        {{- if and $needsData (not (hasKey $seen $name)) }}{{ fail "Missing data volume" }}{{ end }}
+      {{- end }}
+      {{- $_ := set $object "spec" $spec }}
+    {{- end }}
+---
+{{ toYaml $object }}
+  {{- end }}
+{{- end }}
+{{- if ne (len $seen) (len .Values.existingClaims) }}{{ fail "Unreferenced PVC" }}{{ end }}

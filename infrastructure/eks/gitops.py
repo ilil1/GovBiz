@@ -20,16 +20,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "infrastructure/eks"))
 import deploy
 import release
-from ops_traces import TRACE_ENV
+from ops_traces import TRACE_ENV, LANGFUSE_ORIGIN
 
 sys.path.insert(0, str(ROOT / "infrastructure/gitops/scripts"))
-from chart_paths import EVALUATION_CHARTS, SERVICE_CHARTS, service_chart
-from check_evaluation import LANGFUSE_ORIGIN, render_runner
-from check_msa import policy_errors
+from app_manifests import (
+    APP_PATH, HOOKS, overlay_values, release_files, render_apps, render_release, runtime_overlay, synced_version,
+)
 from deployment_candidate import (
-    HELM_VERSION,
-    KUBE_VERSION,
-    PREFIX,
     encoded,
     git_bytes,
     tracked_files,
@@ -39,11 +36,8 @@ from local_release import (
     PROMPT_ENV,
     deployment_hooks,
     has_extra_settings,
-    helm_release_files,
-    merge,
     publish_tag,
     runtime_environment,
-    render_release,
     results_claim,
     runtime_values,
 )
@@ -52,15 +46,7 @@ from repository import Fork
 NAME = "govbiz-eks"
 TAG_PREFIX = "govbiz-eks/"
 WORKLOADS = tuple(name for _, name, _ in deploy.TARGETS)
-SOURCE_PATHS = (
-    PREFIX + "charts/govbiz-release",
-    *SERVICE_CHARTS,
-    EVALUATION_CHARTS["evaluation-runner"],
-    PREFIX + "environments/portfolio",
-    PREFIX + "environments/in-cluster",
-    PREFIX + "environments/evaluation/evaluation-runner.yaml",
-    "infrastructure/eks/gitops-values.yaml",
-)
+SOURCE_PATHS = (APP_PATH, "infrastructure/eks/gitops-values.yaml")
 DOCUMENT_JOBS_FLAG = "APPLICATION_DOCUMENT_JOBS_ENABLED"
 OPS_TRACES_RUNTIME_ERROR = (
     "Ops trace runtime configuration is missing or invalid; prepare LANGFUSE_BASE_URL "
@@ -171,7 +157,7 @@ def diagnostic_stage(stage, resource=None):
         raise GitOpsDiagnosticError(stage, error, resource) from None
 
 
-def helm_environment(settings):
+def public_environment(settings):
     """Only explicit EKS values supersede installed settings, never portfolio defaults."""
     managed = {name: service.get("env", {}) for name, service in settings["services"].items()}
     release.require(
@@ -179,24 +165,21 @@ def helm_environment(settings):
             isinstance(env, dict) and all(isinstance(v, str) for v in env.values())
             for env in managed.values()
         ),
-        "Helm environment values must be strings",
+        "Public environment values must be strings",
     )
     for name in ("core-service", "ai-service", "ops-service"):
         required = {"LANGFUSE_ENVIRONMENT", *PROMPT_ENV.get(name, ())}
         release.require(required <= managed[name].keys(), "Missing EKS trace or prompt settings")
     release.require(
         managed["core-service"].get(DOCUMENT_JOBS_FLAG) == "true",
-        "Enable document jobs in EKS Helm values before publishing",
+        "Enable document jobs in EKS settings before publishing",
     )
     return managed
 
 
-HOOKS = ("ops-service-release-prepare", "ops-service-release-resume")
-
-
 def check_runtime_values(values, settings):
     """Only the installed env, scheduling and existing runner claim can be supplied by Argo."""
-    managed = helm_environment(settings)
+    managed = public_environment(settings)
     release.require(
         isinstance(values, dict) and set(WORKLOADS) <= values.keys() <= set(WORKLOADS + HOOKS),
         "Missing service environment or unknown workload",
@@ -226,7 +209,7 @@ def check_runtime_values(values, settings):
                 "Missing or invalid results PVC",
             )
         if name in HOOKS and "env" not in config:
-            continue  # Inherit the already-checked Ops environment.
+            continue  # Pre-migration Helm hooks could inherit the Ops environment.
         env = config.get("env")
         error = OPS_TRACES_RUNTIME_ERROR if service == "ops-service" else "Missing service environment"
         release.require(isinstance(env, list) and env and all(isinstance(i, dict) for i in env), error)
@@ -339,7 +322,7 @@ def release_tag(run_id, attempt):
     return f"{TAG_PREFIX}v1.{run_id}.{attempt}"
 
 
-def bundle(root, record, tag, helm="helm"):
+def bundle(root, record, tag, kubectl="kubectl"):
     """Use only tested Git blobs and pinned ECR images; never include live environment values."""
     sha = record["sourceSha"]
     source = tracked_files(root, sha, SOURCE_PATHS)
@@ -347,75 +330,18 @@ def bundle(root, record, tag, helm="helm"):
     with tempfile.TemporaryDirectory(prefix="govbiz-eks-render-") as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, source)
-        gitops = checkout / PREFIX
         settings = read_settings(checkout)
-        managed = helm_environment(settings)
+        managed = public_environment(settings)
         bounds = replica_bounds(settings)
         release.require(
             all(minimum >= 2 for minimum, _ in bounds.values()),
             "EKS distributed HTTP services require at least two replicas for rolling updates",
         )
-
-        def values(path):
-            return yaml.safe_load((gitops / path).read_text())
-
-        for name in release.COMPONENTS[:-1]:
-            value = merge(
-                values(f"environments/portfolio/{name}.yaml"),
-                values(f"environments/in-cluster/{name}.yaml"),
-            )
-            value = merge(value, settings["services"][name])
-            repository, digest = record["images"][name].split("@")
-            value.update(
-                image={
-                    "repository": repository,
-                    "digest": digest,
-                    "tag": "",
-                    "pullPolicy": "IfNotPresent",
-                },
-                imagePullSecrets=[],
-                localMode=False,
-            )
-            path = checkout / "values.yaml"
-            path.write_text(yaml.safe_dump(value))
-            output = subprocess.check_output(
-                [
-                    helm,
-                    "template",
-                    name,
-                    str(checkout / service_chart(name)),
-                    "--namespace",
-                    "govbiz-msa",
-                    "--kube-version",
-                    KUBE_VERSION,
-                    "-f",
-                    str(path),
-                ],
-                timeout=30,
-                stderr=subprocess.PIPE,
-            )
-            rows = [r for r in yaml.safe_load_all(output) if r]
-            errors = policy_errors(
-                name,
-                rows,
-                ops_sync_enabled=name == "ops-service",
-                autoscaling=value.get("autoscaling"),
-            )
-            release.require(not errors, "EKS service policy failed: " + "; ".join(errors))
-            if name == "ops-service":
-                migration = next(r for r in rows if r["kind"] == "Job")
-                rows.remove(migration)
-                rows.extend(deployment_hooks(migration, tag, "argo_release"))
-            files[name] = rows
-        runner = merge(
-            values("environments/evaluation/evaluation-runner.yaml"),
-            settings["evaluation"].get("evaluation-runner", {}),
-        )
-        runner["replicas"] = 1
-        runner["storage"]["node"] = "eks-render-placeholder"
-        runner["image"] = record["images"]["evaluation-runner"]
-        runner["runner"]["langfuseUrl"] = LANGFUSE_ORIGIN
-        files["evaluation-runner"] = render_runner(runner, helm, root=checkout)
+        files = render_apps(checkout, "eks", record["images"], settings, kubectl)
+        ops = files["ops-service"]
+        migration = next(r for r in ops if r["kind"] == "Job")
+        ops.remove(migration)
+        ops.extend(deployment_hooks(migration, tag, "argo_release"))
         for name, rows in files.items():
             for row in rows:
                 if row["kind"] in ("Deployment", "Job"):
@@ -430,50 +356,7 @@ def bundle(root, record, tag, helm="helm"):
                         row["metadata"].setdefault("annotations", {})[
                             "govbiz.io/langfuse-environment"
                         ] = env["LANGFUSE_ENVIRONMENT"]
-                    if row["kind"] == "Deployment" and name in bounds:
-                        # EKS keeps one replica of each HTTP service per host. Drop
-                        # one old replica before replacing it so a full three-node
-                        # pool does not need a fourth host just for a rolling update.
-                        row["spec"]["strategy"] = {
-                            "type": "RollingUpdate",
-                            "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1},
-                        }
-                        pod = row["spec"]["template"]["spec"]
-                        pod.pop("topologySpreadConstraints", None)
-                        pod["affinity"] = {
-                            "podAntiAffinity": {
-                                "requiredDuringSchedulingIgnoredDuringExecution": [
-                                    {
-                                        "labelSelector": row["spec"]["selector"],
-                                        "namespaces": [row["metadata"]["namespace"]],
-                                        "topologyKey": "kubernetes.io/hostname",
-                                    }
-                                ]
-                            }
-                        }
-                    if row["kind"] == "Deployment" and name in (
-                        "catalog-service", "ops-service"
-                    ):
-                        # Keep singleton writers with their database so they cannot
-                        # strand a temporary HTTP node behind a singleton PDB.
-                        database = {
-                            "catalog-service": "catalog-mysql",
-                            "ops-service": "ops-mysql",
-                        }[name]
-                        row["spec"]["template"]["spec"]["affinity"] = {
-                            "podAffinity": {
-                                "requiredDuringSchedulingIgnoredDuringExecution": [
-                                    {
-                                        "labelSelector": {
-                                            "matchLabels": {"app.kubernetes.io/name": database}
-                                        },
-                                        "namespaces": [row["metadata"]["namespace"]],
-                                        "topologyKey": "kubernetes.io/hostname",
-                                    }
-                                ]
-                            }
-                        }
-    result = helm_release_files(source, files, managed)
+    result = release_files(files, managed)
     result["release-record.json"] = encoded({**record, "tag": tag})
     return result
 
@@ -505,14 +388,14 @@ def installed_values(runtime, settings, *, migrating=False):
             labels["app.kubernetes.io/instance"] = name
         release.require(
             row["spec"]["selector"] == {"matchLabels": labels},
-            "Immutable selector differs from the Helm contract",
+            "Immutable selector differs from the deployment contract",
         )
         release.require(
             row["spec"]["template"]["spec"].get("nodeSelector")
             == node_selector(settings, name),
             "Unexpected EKS workload placement",
         )
-    managed = helm_environment(settings)
+    managed = public_environment(settings)
     values = runtime_values(
         runtime, WORKLOADS, replica_bounds=bounds,
         managed_env=managed, require_free=not migrating,
@@ -565,7 +448,7 @@ def application(runtime, settings=None):
                     "path": "release",
                     "tagPrefix": TAG_PREFIX,
                     "targetRevision": ">=1.0.0 <2.0.0",
-                    "helm": {"valuesObject": {"runtime": values}},
+                    "kustomize": runtime_overlay(values),
                 },
                 "syncPolicy": {
                     "automated": {"enabled": True, "prune": False, "selfHeal": False},
@@ -623,10 +506,7 @@ def check_application(app, settings=None):
     release.require(
         not spec.get("sources")
         and isinstance(source, dict)
-        and set(source) == {"repoURL", "path", "tagPrefix", "targetRevision", "helm"}
-        and isinstance(source["helm"], dict) and set(source["helm"]) == {"valuesObject"}
-        and isinstance(source["helm"]["valuesObject"], dict)
-        and set(source["helm"]["valuesObject"]) == {"runtime"},
+        and set(source) == {"repoURL", "path", "tagPrefix", "targetRevision", "kustomize"},
         "Argo source overrides must not replace the tested Git inputs",
     )
     release.require(
@@ -651,87 +531,50 @@ def check_application(app, settings=None):
         and spec.get("ignoreDifferences", []) == ignores,
         "Unexpected Argo sync policy",
     )
-    values = source["helm"]["valuesObject"]["runtime"]
+    values = overlay_values(source["kustomize"], WORKLOADS)
     check_runtime_values(values, settings)
     return values
 
 
-def migrate_helm(app, runtime, settings=None):
+def migrate_kustomize(app, runtime, settings=None):
     """Convert a healthy legacy Application offline. Never apply or publish this private patch."""
     settings = read_settings() if settings is None else settings
-    status = app.get("status", {})
-    operation = status.get("operationState", {})
-    revision = status.get("sync", {}).get("revision")
-    version = app["metadata"].get("resourceVersion")
-    release.require(
-        not app.get("operation") and status.get("sync", {}).get("status") == "Synced"
-        and status.get("health", {}).get("status") == "Healthy"
-        and operation.get("phase") == "Succeeded" and revision
-        and operation.get("syncResult", {}).get("revision") == revision and version,
-        "Export a healthy, fully synced Application with its resourceVersion",
-    )
+    version = synced_version(app)
     candidate = copy.deepcopy(app)
     source = candidate["spec"]["source"]
-    legacy = source.pop("kustomize", {})
-    release.require(
-        "helm" not in source and set(legacy) == {"patches"} and isinstance(legacy["patches"], list),
-        "Expected the installed Kustomize Application",
-    )
     values = installed_values(runtime, settings, migrating=True)
-    managed = helm_environment(settings)
-    remaining = set(WORKLOADS + HOOKS)
-    for patch in legacy["patches"]:
-        target = patch.get("target", {})
-        name = target.get("name")
-        hook = name in HOOKS
-        runner = name == "evaluation-runner"
+    managed = public_environment(settings)
+    if "helm" in source:
+        helm = source.pop("helm")
         release.require(
-            set(patch) == {"target", "patch"} and name in remaining
-            and target == {"name": name, "kind": "Job" if hook else "Deployment",
-                           "namespace": "govbiz-evaluation" if runner else "govbiz-msa"},
-            "Unexpected or duplicate legacy target",
+            "kustomize" not in source and isinstance(helm, dict) and set(helm) == {"valuesObject"}
+            and set(helm["valuesObject"]) == {"runtime"}, "Unexpected Helm source overrides",
         )
-        remaining.remove(name)
-        fields = {}
-        for op in json.loads(patch["patch"]):
-            path = op["path"].removeprefix("/spec/template/spec/")
-            release.require(
-                op["path"].startswith("/spec/template/spec/") and path not in fields
-                and set(op) == {"op", "path", "value"} and op["op"] in ("add", "replace"),
-                "Unexpected legacy operation",
-            )
-            fields[path] = op["value"]
-        service = "ops-service" if hook else name
-        expected = values[service]
-        override = {}
-        if "nodeSelector" in fields:
-            selector = fields.pop("nodeSelector")
-            if hook and selector != expected["nodeSelector"]:
-                override["nodeSelector"] = selector
-            else:
-                release.require(selector == expected["nodeSelector"], "Installed placement differs")
-        if runner:
-            release.require(
-                fields.pop("volumes/0/persistentVolumeClaim/claimName", None) == expected["existingClaim"],
-                "Installed results PVC differs from the Application",
-            )
-        if not runner or "containers/0/env" in fields:
-            # Verify both Ops containers. Jobs may have their own retained values.
-            for index in range(2 if name == "ops-service" else 1):
-                env = fields.pop(f"containers/{index}/env", None)
-                keys = managed.get(service, ())
-                if private_env(env, keys) != private_env(expected["env"], keys):
-                    release.require(hook, "Installed environment differs from the Application")
-                    override["env"] = runtime_environment(env, keys)
-        release.require(not fields, "Unsupported legacy overrides")
-        if override:
-            values[name] = override
-    release.require(not remaining, "Missing legacy workload or hook")
-    source["helm"] = {"valuesObject": {"runtime": values}}
+        previous = helm["valuesObject"]["runtime"]
+        check_runtime_values(previous, settings)
+    else:
+        previous = overlay_values(source.pop("kustomize", {}), WORKLOADS, legacy=True)
+    for name, original in previous.items():
+        if name in HOOKS:
+            values[name] = copy.deepcopy(original)
+            if "env" in original:
+                values[name]["env"] = runtime_environment(original["env"], managed["ops-service"])
+            continue
+        expected = values[name]
+        if "nodeSelector" in original:
+            release.require(original["nodeSelector"] == expected["nodeSelector"], "Installed placement differs")
+        if name == "evaluation-runner":
+            release.require(original.get("existingClaim") == expected["existingClaim"],
+                            "Installed results PVC differs from the Application")
+        if "env" in original:
+            keys = managed.get(name, ())
+            release.require(private_env(original["env"], keys) == private_env(expected["env"], keys),
+                            "Installed environment differs from the Application")
+    source["kustomize"] = runtime_overlay(values)
     check_application(candidate, settings)
     return {
         "metadata": {"resourceVersion": version},
-        "spec": {"source": {"kustomize": None, "helm": source["helm"]}},
+        "spec": {"source": {"helm": None, "kustomize": source["kustomize"]}},
     }
 
 
@@ -740,7 +583,7 @@ def check_installation(settings):
     bounds = replica_bounds(settings)
     app = kube("argocd", "application", NAME)
     values = check_application(app, settings)
-    managed = helm_environment(settings)
+    managed = public_environment(settings)
     release.require(
         not app.get("operation")
         and app.get("status", {}).get("operationState", {}).get("phase") != "Running",
@@ -813,7 +656,37 @@ def preflight():
         )
 
 
-def publish(sha, receipt, helm="helm"):
+def public_matches(container, managed):
+    return all(
+        [item for item in container.get("env", []) if item.get("name") == key]
+        == [{"name": key, "value": value}]
+        for key, value in managed.items()
+    )
+
+
+def validate_rendered_runtime(resources, values, settings):
+    """Check the final manifest after the private overlay and public env transformers ran."""
+    managed = public_environment(settings)
+    expected = {("Deployment", name) for name in WORKLOADS} | {("Job", name) for name in HOOKS}
+    for row in resources:
+        kind, name = row["kind"], row["metadata"]["name"]
+        if kind not in ("Deployment", "Job"):
+            continue
+        release.require((kind, name) in expected, "Unexpected workload in the rendered release")
+        expected.remove((kind, name))
+        service = "ops-service" if name in HOOKS else name
+        config = {**values[service], **values.get(name, {})}
+        public = managed.get(service, {})
+        pod = row["spec"]["template"]["spec"]
+        release.require(
+            runtime_matches(pod, config, public)
+            and all(public_matches(container, public) for container in pod["containers"]),
+            "The release must preserve env, placement and results PVC for all apps and hooks",
+        )
+    release.require(not expected, "Missing workload or hook in the rendered release")
+
+
+def publish(sha, receipt, kubectl="kubectl"):
     checks = []
     release.check(sha, evidence=checks)
     release.require(
@@ -821,12 +694,10 @@ def publish(sha, receipt, helm="helm"):
         and git_bytes(ROOT, "rev-parse", "HEAD").decode().strip() == sha,
         "Publish from the tested Actions checkout",
     )
-    version = subprocess.check_output([helm, "version", "--short"], text=True).strip()
-    release.require(version.split("+")[0] == HELM_VERSION, "Pinned Helm is required")
     record = json.loads(receipt.read_text())
     validate_record(record, sha)
     tag = release_tag(int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"]))
-    files = bundle(ROOT, record, tag, helm)
+    files = bundle(ROOT, record, tag, kubectl)
     files["source-checks.json"] = encoded(checks)
 
     def recheck():
@@ -839,16 +710,8 @@ def publish(sha, receipt, helm="helm"):
             )
         settings = read_settings(ROOT, sha)
         values = check_installation(settings)
-        resources = render_release(files, {"runtime": values}, helm)
-        deployments = {r["metadata"]["name"]: r for r in resources if r["kind"] == "Deployment"}
-        managed = helm_environment(settings)
-        release.require(
-            set(deployments) == set(WORKLOADS) and all(
-                runtime_matches(row["spec"]["template"]["spec"], values[name], managed.get(name, ()))
-                for name, row in deployments.items()
-            ),
-            "The release chart must preserve every installed environment, placement and results PVC",
-        )
+        resources = render_release(files, runtime_overlay(values), kubectl)
+        validate_rendered_runtime(resources, values, settings)
         confirmed = []
         release.check(sha, evidence=confirmed)
         release.require(confirmed == checks, "Required CI evidence changed before tag publication")
@@ -893,7 +756,7 @@ def synced(app, record, deployments, settings=None):
         for phase in ("prepare", "resume")
     ):
         return False
-    managed = helm_environment(settings)
+    managed = public_environment(settings)
     for _, name, mapping in deploy.TARGETS:
         row = deployments[name]
         if not deployment_ready(row, bounds):
@@ -907,13 +770,9 @@ def synced(app, record, deployments, settings=None):
         if not runtime_matches(pod["spec"], values[name], managed.get(name, ())):
             return False
         images = {c["name"]: c["image"] for c in pod["spec"]["containers"]}
-        for container in pod["spec"]["containers"]:
-            if container["name"] in mapping:
-                for key, expected in managed.get(name, {}).items():
-                    if [item for item in container.get("env", []) if item.get("name") == key] != [
-                        {"name": key, "value": expected}
-                    ]:
-                        return False
+        if any(c["name"] in mapping and not public_matches(c, managed.get(name, {}))
+               for c in pod["spec"]["containers"]):
+            return False
         if any(images.get(c) != record["images"][image] for c, image in mapping.items()):
             return False
     return True
@@ -964,7 +823,7 @@ def wait(sha, receipt, timeout=1200):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=(
-        "application", "migrate-helm", "preflight", "publish", "wait"
+        "application", "migrate-kustomize", "preflight", "publish", "wait"
     ))
     parser.add_argument("--sha")
     parser.add_argument("--receipt", type=Path)
@@ -979,10 +838,10 @@ def main():
             with os.fdopen(fd, "w") as out:
                 yaml.safe_dump_all(resources, out, sort_keys=False)
             print("Prepared private Argo adoption configuration; cluster unchanged.")
-        elif args.command == "migrate-helm":
+        elif args.command == "migrate-kustomize":
             if not args.application or not args.runtime or not args.output:
-                parser.error("migrate-helm requires --application, --runtime and --output")
-            patch = migrate_helm(
+                parser.error("migrate-kustomize requires --application, --runtime and --output")
+            patch = migrate_kustomize(
                 json.loads(args.application.read_text(encoding="utf-8")),
                 json.loads(args.runtime.read_text(encoding="utf-8")),
             )

@@ -273,7 +273,13 @@ Compose 실행기를 함께 확인한다. [진단 범위와 실행 명령](ops-r
 검증 보고서는 저장소 밖에 보관하며 위 두 실행으로 원본 데이터가 추가됐으므로 이전 백업을
 최신 인계 백업으로 재사용하지 않는다.
 
-## 이번 구현: 독립 배포와 저장소 계약
+## 실행기와 Prefect 서버의 배포 단위
+
+자동 배포에서는 [평가 실행기](../applications/base/evaluation-runner/)를 업무 서비스와 함께 Kustomize로 관리합니다.
+[Prefect 서버](platform-argo.md)는 전용 Helm Application에서 관리합니다. 두 PVC의 소유권은 기존 환경에 남습니다.
+아래의 두 차트와 검증 절차는 독립적인 초기 설치·복원과 과거 실행 재현에 사용합니다.
+
+### 초기 설치와 저장소 계약
 
 [Prefect 서버 차트](../charts/govbiz-evaluation/Chart.yaml)와
 [평가 실행기 차트](../charts/govbiz-evaluation-runner/Chart.yaml)를 각각 관리한다.

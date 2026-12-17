@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from app_manifests import check_runner, overlay_values
 import local_release as release
 import yaml
 from deployment import commit_tree
@@ -21,6 +22,24 @@ TAG = "govbiz-local/v1.123.1"
 
 
 class FreeOpsRuntimePolicyTests(unittest.TestCase):
+    def test_runner_uses_one_existing_volume_and_preserves_internal_peers(self):
+        base = release.ROOT / release.APP_PATH / "base/evaluation-runner"
+        runner = yaml.safe_load((base / "deployment.yaml").read_text())
+        policy = yaml.safe_load((base / "network-policy.yaml").read_text())
+        check_runner(runner, policy)
+        for change in (
+            lambda s: s.update(replicas=2),
+            lambda s: s["template"]["spec"]["volumes"].append({"persistentVolumeClaim": {}}),
+            lambda s: s["template"]["spec"]["containers"][0].update(volumeMounts=[]),
+        ):
+            row = copy.deepcopy(runner)
+            change(row["spec"])
+            with self.assertRaisesRegex(ValueError, "one writer"):
+                check_runner(row, policy)
+        policy["spec"]["egress"].pop()
+        with self.assertRaisesRegex(ValueError, "network peers"):
+            check_runner(runner, policy)
+
     def test_ops_adoption_requires_force_disabled(self):
         def deployment(name, env):
             names = [name, "ops-sync"] if name == "ops-service" else [name]
@@ -215,19 +234,14 @@ class LocalReleaseTests(unittest.TestCase):
             release.receipts_for_run(self.root, FORK, self.sha, 123, 2, get)
 
     def rendered(self):
-        self.assertIsNotNone(shutil.which("helm"), "Pinned Helm is required")
+        self.assertIsNotNone(shutil.which("kubectl"), "kubectl is required")
         return release.bundle(self.root, FORK, self.sha, TAG, self.receipts)
 
-    def test_real_helm_bundle_covers_all_images_and_bounds_hooks_without_data_ownership(
+    def test_real_kustomize_bundle_covers_all_images_and_bounds_hooks_without_data_ownership(
         self,
     ):
         files = self.rendered()
-        objects = [
-            row
-            for name, payload in files.items()
-            if name.startswith("release/workloads/")
-            for row in yaml.safe_load(payload)["resources"]
-        ]
+        objects = release.render_release(files)
         self.assertEqual(
             {row["kind"] for row in objects},
             {"Deployment", "Service", "Job", "NetworkPolicy"},
@@ -284,17 +298,36 @@ class LocalReleaseTests(unittest.TestCase):
         self.assertTrue(app["spec"]["syncPolicy"]["automated"]["enabled"])
         self.assertFalse(app["spec"]["syncPolicy"]["automated"]["prune"])
         self.assertEqual(app["spec"]["source"]["tagPrefix"], release.TAG_PREFIX)
-        self.assertNotIn("kustomize", app["spec"]["source"])
-        self.assertIn("release/Chart.yaml", files)
-        self.assertNotIn("release/kustomization.yaml", files)
-        values = app["spec"]["source"]["helm"]["valuesObject"]
+        self.assertNotIn("helm", app["spec"]["source"])
+        self.assertNotIn("release/Chart.yaml", files)
+        self.assertIn("release/kustomization.yaml", files)
+        values = app["spec"]["source"]["kustomize"]
         self.assertNotIn("old-runtime-image", json.dumps(values))
         self.assertNotIn(b"existing-local-results", b"".join(files.values()))
-        for name, config in values["runtime"].items():
+        for name, config in overlay_values(values, release.WORKLOADS).items():
             self.assertTrue(set(release.PROMPT_ENV.get(name, ())).isdisjoint(
                 entry["name"] for entry in config["env"]
             ))
             self.assertTrue(config.keys() <= {"env", "nodeSelector", "existingClaim"})
+        old = copy.deepcopy(app)
+        old["metadata"]["resourceVersion"] = "18"
+        old["status"] = {
+            "sync": {"status": "Synced", "revision": "abc"}, "health": {"status": "Healthy"},
+            "operationState": {"phase": "Succeeded", "syncResult": {"revision": "abc"}},
+        }
+        previous = release.runtime_values(runtime)
+        del old["spec"]["source"]["kustomize"]
+        old["spec"]["source"]["helm"] = {"valuesObject": {"runtime": previous}}
+        self.assertEqual(release.migrate_kustomize(FORK, old, runtime), {
+            "metadata": {"resourceVersion": "18"},
+            "spec": {"source": {"helm": None, "kustomize": values}},
+        })
+        previous[release.RUNNER]["existingClaim"] = "other"
+        with self.assertRaisesRegex(ValueError, "PVC"):
+            release.migrate_kustomize(FORK, old, runtime)
+        old["status"]["operationState"]["phase"] = "Running"
+        with self.assertRaisesRegex(ValueError, "fully synced"):
+            release.migrate_kustomize(FORK, old, runtime)
         wrong = copy.deepcopy(runtime)
         wrong["items"].pop()
         with self.assertRaises(ValueError):

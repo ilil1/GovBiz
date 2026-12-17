@@ -76,24 +76,15 @@ jobs:
           aws --version
           gh --version
           docker info >/dev/null
-      - name: Install GitOps renderer and pinned Helm
-        run: |
-          set -euo pipefail
-          python -m pip install --requirement infrastructure/gitops/scripts/requirements.txt
-          tool_dir="$(mktemp -d)"
-          cd "$tool_dir"
-          curl -fsSLO https://get.helm.sh/helm-v4.3.0-linux-amd64.tar.gz
-          curl -fsSLO https://get.helm.sh/helm-v4.3.0-linux-amd64.tar.gz.sha256sum
-          sha256sum --check helm-v4.3.0-linux-amd64.tar.gz.sha256sum
-          tar -xzf helm-v4.3.0-linux-amd64.tar.gz
-          echo "$tool_dir/linux-amd64" >> "$GITHUB_PATH"
+      - name: Install the GitOps manifest parser
+        run: python -m pip install --requirement infrastructure/gitops/scripts/requirements.txt
       - name: Require Argo ownership and a read-only cluster observer before building
         run: python3 -B infrastructure/eks/gitops.py preflight
       - name: Recheck the exact main commit before publication
         run: python3 -B infrastructure/eks/release.py check --sha "$SOURCE_SHA"
       - name: Publish five immutable ECR images from the tested Git source
         run: python3 -B infrastructure/eks/release.py publish --sha "$SOURCE_SHA" --output "$RUNNER_TEMP/release.json"
-      - name: Publish tested Helm manifests as an immutable Git release
+      - name: Publish tested Kustomize manifests as an immutable Git release
         run: |
           gh auth setup-git
           python3 -B infrastructure/eks/gitops.py publish --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json"

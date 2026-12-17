@@ -1,5 +1,7 @@
 # 운영 Langfuse HTTPS 연결
 
+Gateway의 기존 Kustomize 구성을 [전용 Argo CD Application으로 인계](../../gitops/docs/platform-argo.md)할 수 있습니다. 인계 후 Gateway 동기화는 해당 Application에서만 진행합니다.
+
 ## GovBiz 관리자 계정으로 실행 추적 조회
 
 GovBiz의 **AI 실행 추적**은 `/ops/traces`에서 제공합니다. 기존 GovBiz 관리자 세션을
@@ -18,8 +20,7 @@ GovBiz 관리자 → /ops/traces → /api/v1/ops/traces
 `in-cluster/ops-service.yaml`의 `opsTraces.enabled=true`가 API·sync·migration에 같은 전용
 Secret 참조를 제공합니다.
 `langfuse-web-ingress`는 `govbiz-msa`의 `ops-service`에서 3000 포트로 들어오는 요청을 허용합니다.
-Ops API와 `ops-sync`는 Argo CD Application의 `spec.source.helm.valuesObject.runtime.ops-service.env`를
-공유합니다. 두 배포 Job에 별도 환경변수를 지정한 경우에도 같은 추적 설정이 필요합니다.
+Ops API와 `ops-sync`는 Argo CD Application의 `spec.source.kustomize.patches`에서 같은 환경변수 목록을 사용합니다. 두 배포 Job에 별도 환경변수를 지정한 경우에도 같은 추적 설정이 필요합니다.
 기존 환경변수와 다른 Secret 참조를 유지하고 Langfuse 두 키만 `ops-langfuse`로 참조합니다. 관측 서비스 NetworkPolicy는
 앱 자동 배포 대상에 포함되지 않으므로 해당 정책 변경도 별도로 적용합니다.
 실제 앱 배포는 동일 main SHA의 필수 CI와 기존 Argo·Vercel
@@ -30,7 +31,7 @@ GovBiz 추적 조회는 이 주소나 고정 IP 허용 규칙에 의존하지 �
 
 ### 기존 운영 환경의 추적 연결 설정 보완
 
-앱 이미지가 최신이어도 Application의 Helm 값에 추적 설정이 없으면
+앱 이미지가 최신이어도 Application의 운영 패치에 추적 설정이 없으면
 `/api/v1/ops/traces`가 `503`을 반환합니다. `ops-langfuse` Secret과 Langfuse ingress 허용도
 함께 필요합니다. EKS 배포 전 검사는 Ops 공통 설정 또는 개별 Job의 추적 설정이 잘못된 경우
 `OPS_TRACES_RUNTIME_CONFIG_MISSING`으로 중단합니다.
@@ -138,7 +139,7 @@ Langfuse DB·Redis·MinIO·ClickHouse와 Prefect에는 외부 경로를 추가�
 4. Langfuse 웹과 worker의 `NEXTAUTH_URL`을 새 HTTPS 루트로 맞추고 순서대로 교체해 Ready를 확인한다.
    기존 Secret·DB·볼륨·프로젝트 ID는 유지한다.
 5. Ops `LANGFUSE_PROJECT_URL`을 프로젝트 기본 주소로 바꾼다. Argo가 관리하는 운영 Ops는
-   `govbiz-eks` Application의 `spec.source.helm.valuesObject.runtime.ops-service.env`에도
+   `govbiz-eks` Application의 `spec.source.kustomize.patches`에서 Ops API·sync와 두 Job에도
    같은 값을 보존한다. 다른 환경변수·Secret 참조·노드 배치를 유지하면서 해당 키만 갱신하고
    동기화한다. Deployment만 직접 바꾸면 후속 배포에서 기존 주소로 돌아갈 수 있다.
 6. 관리자 IPv4를 설정하고 Langfuse 자체 HTTPS 로그인·프로젝트 traces 조회를 확인한다.

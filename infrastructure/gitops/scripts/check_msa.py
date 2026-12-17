@@ -28,7 +28,7 @@ def render(service, helm="helm", extra=()):
 
 
 def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_enabled=None,
-                  autoscaling=None):
+                  autoscaling=None, eks=False):
     errors = []
 
     def require(condition, message):
@@ -58,14 +58,24 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
     if scaled:
         require(service in {"core-service", "ai-service", "web"},
                 "only reviewed HTTP services may autoscale")
-        require("replicas" not in spec and spec["strategy"] == {
-            "type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}},
-            "HPA must own replicas and rolling updates must retain ready capacity")
-        require(pod.get("topologySpreadConstraints") == [{
-            "maxSkew": 1, "topologyKey": "kubernetes.io/hostname",
-            "whenUnsatisfiable": "ScheduleAnyway",
-            "labelSelector": {"matchLabels": spec["selector"]["matchLabels"]},
-        }], "autoscaled HTTP Pods must prefer spreading without blocking single-node use")
+        if eks:
+            require("replicas" not in spec and spec["strategy"] == {
+                "type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}},
+                "EKS must roll one replica at a time without requiring a spare node")
+            require(pod.get("affinity") == {"podAntiAffinity": {
+                "requiredDuringSchedulingIgnoredDuringExecution": [{
+                    "labelSelector": spec["selector"], "namespaces": [NAMESPACE],
+                    "topologyKey": "kubernetes.io/hostname",
+                }]}}, "EKS HTTP replicas must run on separate nodes")
+        else:
+            require("replicas" not in spec and spec["strategy"] == {
+                "type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}},
+                "HPA must own replicas and rolling updates must retain ready capacity")
+            require(pod.get("topologySpreadConstraints") == [{
+                "maxSkew": 1, "topologyKey": "kubernetes.io/hostname",
+                "whenUnsatisfiable": "ScheduleAnyway",
+                "labelSelector": {"matchLabels": spec["selector"]["matchLabels"]},
+            }], "autoscaled HTTP Pods must prefer spreading without blocking single-node use")
         lower, upper = autoscaling.get("minReplicas", 1), autoscaling.get("maxReplicas", 3)
         target = autoscaling.get("targetCPUUtilizationPercentage", 70)
         require(all(type(value) is int for value in (lower, upper, target))
@@ -169,6 +179,8 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
         require(not any("DATASOURCE" in key or key.startswith("DB_") for key in env), "AI must not get SQL credentials")
     if jobs and service == "ops-service":
         expected_pod = copy.deepcopy(pod)
+        if eks:
+            expected_pod.pop("affinity", None)  # Only the long-running Ops Pod follows its DB.
         expected_pod["restartPolicy"] = "Never"
         expected_pod["containers"] = [copy.deepcopy(container)]
         migration = expected_pod["containers"][0]

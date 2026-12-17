@@ -5,9 +5,11 @@
 필수 CI와 이미지 발행 검증은 유지합니다. [제거 범위와 현재 상태](docs/deployment-candidates.md)를 참고하세요.
 LLMOps 개발 순서는 [후속 개발 전략](../../docs/llmops-next-development-plan.md)을 따릅니다.
 
-## Compose 없이 연결하는 배포 설정
+[Argo CD 배포 단위](#argo-cd-배포-단위)에서 현재 배포 경로와 기존 환경의 전환 방법을 확인할 수 있습니다.
 
-[in-cluster values](environments/in-cluster/README.md)는 기존 Chart에 적용하는 Kubernetes 내부 연결 설정입니다.
+## 초기 설치와 복원용 내부 연결 설정
+
+[in-cluster values](environments/in-cluster/README.md)는 초기 설치용 Chart에 적용하는 Kubernetes 내부 연결 설정입니다.
 Ops·Prefect·Langfuse를 Service DNS로 연결하고, Core·AI의 추적과 정적 웹의 접속 주소를 맞춥니다.
 운영 프로필은 Prefect 자동 예약과 AI 평가를 지원합니다. [실행기 전용 키와 통신 설정](environments/in-cluster/README.md#수동-및-정기-ai-평가)을 함께 준비합니다.
 업무용 MySQL·Redis·Qdrant·Elasticsearch와 선택적 RabbitMQ는 복원된 기존 PVC를 참조할 수 있습니다.
@@ -51,7 +53,7 @@ OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합�
 
 | 항목 | 지원 범위 |
 | --- | --- |
-| 서비스 | 서비스별 Helm Deployment·Service, Ops PreSync migration Job |
+| 서비스 | 자동 배포용 Kustomize Deployment·Service, Ops PreSync·PostSync Job |
 | 로컬 Kubernetes | 로컬 소스의 `up --local-images` 또는 현재 CI·발행·receipt를 검증하는 GHCR `up` |
 | 이미지 발행 | 개인 포크의 같은 소스 SHA에 대한 필수 CI와 이미지 검증 후 GHCR 발행 |
 | 별도 배포 PR | 제거. 자동 브랜치 생성·PR 생성·검사 dispatch 없음 |
@@ -120,27 +122,13 @@ Langfuse·전용 저장소는 Kubernetes에서 실행되며, 원본 Compose 서�
 [Ops 연결 계약](docs/ops-runtime.md)과 [스키마·migration 계약](docs/ops-migration.md)을 따릅니다.
 전환 전 원본 볼륨은 보존하지만, 전환 후 생성된 데이터는 새 Kubernetes PVC에 있습니다.
 
-## Helm 차트별 관리 범위
-
-| 차트 | 대상 | 관리하는 리소스와 설정 |
-|---|---|---|
-| [govbiz-service](charts/govbiz-service/) | Core·Catalog·AI, 로컬 웹 | 서비스별 Deployment·Service, 설정에 따른 HPA |
-| [govbiz-ops](charts/govbiz-ops/) | Ops | API와 `ops-sync`를 실행하는 단일 Pod, Service, 마이그레이션 Job |
-| [govbiz-evaluation-runner](charts/govbiz-evaluation-runner/) | 평가 실행기 | 실행기 Deployment·NetworkPolicy, 기존 결과 PVC 연결 |
-| [govbiz-evaluation](charts/govbiz-evaluation/) | Prefect 서버 | 서버 Deployment·Service·NetworkPolicy, 기존 Prefect PVC 연결 |
-| [govbiz-release](charts/govbiz-release/) | 로컬·EKS 자동 배포 | 태그에 담긴 앱 리소스에 설치 환경별 설정을 적용 |
-
-[차트 경로](scripts/chart_paths.py)는 배포 설정 생성과 Argo CD 검증에 함께 사용합니다.
-서비스별 차트를 분리한 뒤에도 자동 배포에서는 각 차트의 렌더링 결과를 한 태그에 묶습니다.
-Argo CD가 배포 전에 평가 접수를 중지하고 모든 앱이 준비되면 접수를 재개합니다.
-Prefect 서버는 별도로 관리하므로 앱 배포 태그를 만들 때는 실행기 차트만 읽습니다.
-
 ## 구조
 
 ```text
 infrastructure/gitops/
 ├─ argocd/                  과거/격리 검증 Application / AppProject
-├─ charts/                  서비스·평가·자동 배포(govbiz-release)·로컬 데이터 Helm 차트
+├─ applications/            직접 개발한 앱의 Kustomize base·components·overlays
+├─ charts/                  DB·외부 서비스 Helm 차트 및 기존 환경의 초기화·검증 차트
 ├─ environments/
 │  ├─ local-msa/            로컬 적재 이미지용 네 서비스 values
 │  ├─ portfolio/            이전 비공개 GHCR digest·receipt 보존

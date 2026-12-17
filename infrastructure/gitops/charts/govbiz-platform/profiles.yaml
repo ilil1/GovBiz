@@ -1,0 +1,50 @@
+# Names are fixed. A release may own only the resources in one profile.
+core-mysql:
+  namespace: govbiz-msa
+  resources:
+    StatefulSet: [core-mysql]
+    Service: [core-mysql]
+catalog-mysql:
+  namespace: govbiz-msa
+  resources:
+    StatefulSet: [catalog-mysql]
+    Service: [catalog-mysql]
+ops-mysql:
+  namespace: govbiz-msa
+  resources:
+    StatefulSet: [ops-mysql]
+    Service: [ops-mysql]
+redis:
+  namespace: govbiz-msa
+  resources:
+    StatefulSet: [redis]
+    Service: [redis]
+qdrant:
+  namespace: govbiz-msa
+  resources:
+    StatefulSet: [qdrant]
+    Service: [qdrant]
+elasticsearch:
+  namespace: govbiz-msa
+  resources:
+    StatefulSet: [elasticsearch]
+    Service: [elasticsearch]
+rabbitmq:
+  namespace: govbiz-msa
+  resources:
+    StatefulSet: [rabbitmq]
+    Service: [rabbitmq]
+prefect:
+  namespace: govbiz-evaluation
+  resources:
+    Deployment: [prefect]
+    Service: [prefect]
+    NetworkPolicy: [prefect]
+langfuse:
+  namespace: govbiz-observability
+  resources:
+    StatefulSet: [postgres, clickhouse, redis, minio]
+    Deployment: [langfuse-web, langfuse-worker]
+    Service: [postgres, clickhouse, redis, minio, langfuse-web, langfuse-worker]
+    ConfigMap: [clickhouse-memory]
+    NetworkPolicy: [deny-all, langfuse-web-ingress, langfuse-app-egress, postgres-ingress, clickhouse-ingress, redis-ingress, minio-ingress]

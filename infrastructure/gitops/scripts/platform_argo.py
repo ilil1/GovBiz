@@ -1,0 +1,302 @@
+"""Prepare private, manual Argo CD Applications for installed stores and external services.
+
+Read an offline inventory and a pinned Git tree. No cluster mutations or Secret exports.
+"""
+
+import argparse
+import copy
+import json
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+import yaml
+
+from app_manifests import build
+from deployment_candidate import HELM_VERSION, PREFIX, tracked_files, write_files
+from local_release import runtime_environment
+from repository import from_origin
+
+ROOT = Path(__file__).resolve().parents[3]
+CHART = PREFIX + "charts/govbiz-platform"
+GATEWAY = "infrastructure/eks/api-gateway"
+SERVER = "https://kubernetes.default.svc"
+VERSIONS = {
+    "HorizontalPodAutoscaler": "autoscaling/v2", "Ingress": "networking.k8s.io/v1",
+    "StatefulSet": "apps/v1", "Deployment": "apps/v1", "Service": "v1",
+    "NetworkPolicy": "networking.k8s.io/v1", "ConfigMap": "v1",
+}
+ARGO = "argoproj.io/v1alpha1"
+
+
+def identity(row):
+    return row["metadata"]["namespace"], row["kind"], row["metadata"]["name"]
+
+
+def installed_annotations(row, app_name):
+    metadata = row["metadata"]
+    if metadata.get("deletionTimestamp") or metadata.get("ownerReferences"):
+        raise ValueError("Resource is deleting or controlled by another owner")
+    annotations = dict(metadata.get("annotations", {}))
+    owner = annotations.pop("argocd.argoproj.io/tracking-id", "")
+    if owner and not owner.startswith(app_name + ":"):
+        raise ValueError("Another Argo Application already tracks this resource")
+    if any(
+        key.startswith("meta.helm.sh/")
+        or (key.startswith("argocd.argoproj.io/") and key != "argocd.argoproj.io/sync-wave")
+        for key in annotations
+    ):
+        raise ValueError("Review existing Helm ownership or Argo overrides before adoption")
+    for key in ("kubectl.kubernetes.io/last-applied-configuration", "deployment.kubernetes.io/revision"):
+        annotations.pop(key, None)
+    return annotations
+
+
+def clean(row, app_name):
+    metadata = row["metadata"]
+    annotations = installed_annotations(row, app_name)
+    result = {"apiVersion": row["apiVersion"], "kind": row["kind"],
+              "metadata": {"name": metadata["name"], "namespace": metadata["namespace"]}}
+    if metadata.get("labels"):
+        result["metadata"]["labels"] = metadata["labels"]
+    if annotations:
+        result["metadata"]["annotations"] = annotations
+    if row["kind"] == "ConfigMap":
+        if row.get("binaryData") or set(row["data"]) != {"memory.xml"}:
+            raise ValueError("Only the existing ClickHouse memory configuration is supported")
+        result["data"] = row["data"]
+        if "immutable" in row:
+            raise ValueError("Review immutable ConfigMap ownership")
+    else:
+        result["spec"] = row["spec"]
+    return result
+
+
+def validate_workload(row, inventory, used):
+    namespace, kind, name = identity(row)
+    spec = row["spec"]
+    if spec.get("volumeClaimTemplates") or spec["replicas"] not in (0, 1):
+        raise ValueError("A retained platform requires explicit existing claims and single writers")
+    if any(value != "Retain" for value in spec.get("persistentVolumeClaimRetentionPolicy", {}).values()):
+        raise ValueError("PVC retention must be Retain")
+    pod = spec["template"]["spec"]
+    for container in pod["containers"] + pod.get("initContainers", []):
+        runtime_environment(container.get("env", []), ())
+        if not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", container["image"]):
+            raise ValueError("Pin the installed platform images by digest before adoption")
+    if any("hostPath" in vol for vol in pod.get("volumes", [])):
+        raise ValueError("Host-bound storage cannot be adopted")
+    volumes = [vol for vol in pod.get("volumes", []) if "persistentVolumeClaim" in vol]
+    needs_claim = kind == "StatefulSet" or name == "prefect"
+    if len(volumes) != int(needs_claim):
+        raise ValueError("Expected the installed data volume")
+    if not volumes:
+        return None
+    volume = volumes[0]
+    claim = volume["persistentVolumeClaim"]["claimName"]
+    if not any(m["name"] == volume["name"] for c in pod["containers"] for m in c.get("volumeMounts", [])):
+        raise ValueError("Data volume is not mounted")
+    pvc = inventory.get((namespace, "PersistentVolumeClaim", claim))
+    if (not pvc or pvc["metadata"].get("deletionTimestamp") or pvc.get("status", {}).get("phase") != "Bound"
+            or not pvc.get("spec", {}).get("volumeName")):
+        raise ValueError("Existing PVC must be present and Bound")
+    for (ns, other_kind, other_name), other in inventory.items():
+        if (ns != namespace or other_kind not in ("StatefulSet", "Deployment")
+                or (other_kind, other_name) == (kind, name)):
+            continue
+        volumes = other["spec"]["template"]["spec"].get("volumes", [])
+        if any(v.get("persistentVolumeClaim", {}).get("claimName") == claim for v in volumes):
+            raise ValueError("Another installed workload uses the data PVC")
+    volume_name = pvc["spec"]["volumeName"]
+    if volume_name in used:
+        raise ValueError("Storage volume already assigned to a different workload")
+    used.add(volume_name)
+    return claim
+
+
+def profile_values(profile, layout, app_name, inventory, used):
+    values = {"profile": profile, "resources": {}, "existingClaims": {}}
+    wanted = {}
+    for kind, names in layout["resources"].items():
+        for name in names:
+            key = layout["namespace"], kind, name
+            if key not in inventory or inventory[key]["apiVersion"] != VERSIONS[kind]:
+                raise ValueError("Missing or incompatible platform resource " + "/".join(key))
+            obj = clean(inventory[key], app_name)
+            wanted[key] = obj
+            if kind in ("StatefulSet", "Deployment"):
+                claim = validate_workload(obj, inventory, used)
+                if claim:
+                    values["existingClaims"][name] = claim
+            data = {k: v for k, v in obj["metadata"].items() if k in ("annotations", "labels")}
+            field = "data" if kind == "ConfigMap" else "spec"
+            data[field] = copy.deepcopy(obj[field])
+            values["resources"].setdefault(kind, {})[name] = data
+    return values, wanted
+
+
+def project_and_application(name, namespace, source, kinds):
+    destination = {"server": SERVER, "namespace": namespace}
+    metadata = {"name": name, "namespace": "argocd"}
+    project = {
+        "apiVersion": ARGO, "kind": "AppProject", "metadata": dict(metadata),
+        "spec": {
+            "sourceRepos": [source["repoURL"]], "destinations": [dict(destination)],
+            "clusterResourceWhitelist": [],
+            "namespaceResourceWhitelist": [
+                {"group": VERSIONS[kind].partition("/")[0] if "/" in VERSIONS[kind] else "", "kind": kind}
+                for kind in sorted(kinds)
+            ],
+        },
+    }
+    app = {
+        "apiVersion": ARGO, "kind": "Application", "metadata": dict(metadata),
+        "spec": {
+            "project": name, "source": source, "destination": destination,
+            "syncPolicy": {
+                "automated": {"enabled": False, "prune": False, "selfHeal": False},
+                "syncOptions": ["FailOnSharedResource=true"], "retry": {"limit": 0},
+            },
+        },
+    }
+    return project, app
+
+
+def index_inventory(rows):
+    inventory = {}
+    for row in rows:
+        if row["kind"] == "Secret":
+            raise ValueError("Do not export Secrets")
+        key = identity(row)
+        if key in inventory:
+            raise ValueError("Duplicate cluster object")
+        inventory[key] = row
+    return inventory
+
+
+def gateway_plan(root, repo, revision, rows):
+    """Adopt the existing ingress only. Refuse to create a new load balancer."""
+    name, namespace = "govbiz-api-gateway", "govbiz-msa"
+    kinds = {"Deployment", "Service", "Ingress", "ConfigMap", "HorizontalPodAutoscaler", "NetworkPolicy"}
+    inventory = index_inventory(rows)
+    with tempfile.TemporaryDirectory(prefix="govbiz-gateway-") as tmp:
+        checkout = Path(tmp).resolve()
+        write_files(checkout, tracked_files(root, revision, (GATEWAY,)))
+        desired = build(checkout / GATEWAY)
+    if len(desired) != len(kinds) or {r["kind"] for r in desired} != kinds:
+        raise ValueError("Unexpected gateway resources")
+    for row in desired:
+        ns, kind, resource = identity(row)
+        installed = inventory.get((ns, kind, resource))
+        if (ns != namespace or not installed or installed["apiVersion"] != VERSIONS[kind]
+                or (kind != "ConfigMap" and resource != "api-gateway")):
+            raise ValueError("The gateway must already be installed")
+        annotations = installed_annotations(installed, name)
+        if kind == "Ingress" and any(
+                annotations.get(key) != value for key, value in row["metadata"]["annotations"].items()):
+            raise ValueError("Review installed ingress settings")
+        if kind == "ConfigMap" and installed.get("data") != row["data"]:
+            raise ValueError("Review installed gateway configuration")
+        if kind == "Deployment":
+            current = installed["spec"]["template"]["spec"]
+            pod = row["spec"]["template"]["spec"]
+            if (len(current["containers"]) != 1 or current.get("initContainers")
+                    or current.get("nodeSelector") != pod.get("nodeSelector")
+                    or current["containers"][0].get("env") != pod["containers"][0]["env"]
+                    or current["containers"][0].get("image") != pod["containers"][0]["image"]
+                    or current["containers"][0].get("envFrom")
+                    or any("persistentVolumeClaim" in vol for vol in current["volumes"])):
+                raise ValueError("Review installed gateway runtime")
+    source = {"repoURL": repo, "targetRevision": revision, "path": GATEWAY, "kustomize": {}}
+    project, app = project_and_application(name, namespace, source, kinds)
+    app["spec"]["ignoreDifferences"] = [{
+        "group": "apps", "kind": "Deployment", "namespace": namespace,
+        "name": "api-gateway", "jsonPointers": ["/spec/replicas"],
+    }]
+    app["spec"]["syncPolicy"]["syncOptions"].append("RespectIgnoreDifferences=true")
+    return [project, app]
+
+
+def plan(root, repo, revision, rows, helm="helm", selected=None):
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError("Use a reviewed full Git commit")
+    version = subprocess.check_output(
+        [helm, "version", "--template", "{{.Version}}"], text=True, timeout=15
+    ).strip()
+    if version != HELM_VERSION:
+        raise ValueError("Use the pinned Helm version")
+    inventory = index_inventory(rows)
+    manifests = []
+    used = set()
+    with tempfile.TemporaryDirectory(prefix="govbiz-platform-") as tmp:
+        checkout = Path(tmp).resolve()
+        files = tracked_files(root, revision, (CHART,))
+        write_files(checkout, files)
+        chart = checkout / CHART
+        profiles = yaml.safe_load((chart / "profiles.yaml").read_bytes())
+        if yaml.safe_load((chart / "Chart.yaml").read_bytes()).get("dependencies"):
+            raise ValueError("Untracked platform dependencies are forbidden")
+        if selected and set(selected) - profiles.keys():
+            raise ValueError("Unknown platform profile")
+        for profile, layout in profiles.items():
+            if selected and profile not in selected:
+                continue
+            namespace = layout["namespace"]
+            if (not selected and profile == "rabbitmq"
+                    and not any((namespace, kind, profile) in inventory for kind in ("StatefulSet", "Service"))):
+                continue
+            name = {"prefect": "govbiz-evaluation-prefect", "langfuse": "govbiz-observability"}.get(
+                profile, "govbiz-data-" + profile
+            )
+            values, wanted = profile_values(profile, layout, name, inventory, used)
+            rendered = subprocess.check_output(
+                [helm, "template", name, str(chart), "--namespace", namespace, "-f", "-"],
+                input=json.dumps(values).encode(), stderr=subprocess.PIPE, timeout=30,
+            )
+            documents = [row for row in yaml.safe_load_all(rendered) if row]
+            actual = {identity(row): row for row in documents}
+            if (len(documents) != len(wanted)
+                    or any(key not in actual or json.dumps(obj, sort_keys=True) != json.dumps(actual[key], sort_keys=True)
+                           for key, obj in wanted.items())):
+                raise ValueError("Helm render changed an installed resource; no Application written")
+            source = {"repoURL": repo, "targetRevision": revision, "path": CHART,
+                      "helm": {"releaseName": name, "valuesObject": values}}
+            manifests.extend(project_and_application(name, namespace, source, layout["resources"]))
+    return manifests
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--inventory", type=Path, required=True, nargs="+")
+    parser.add_argument("--revision", required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--gateway", action="store_true", help="Prepare only the existing EKS Kustomize gateway")
+    mode.add_argument("--profile", action="append", help="Repeat for specific installed components")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--helm", default="helm")
+    args = parser.parse_args()
+    try:
+        if args.output.resolve().is_relative_to(ROOT):
+            raise ValueError("Keep the private Application file outside Git")
+        rows = []
+        for path in args.inventory:
+            data = json.loads(path.read_bytes())
+            rows.extend(data["items"] if data.get("kind", "").endswith("List") else [data])
+        repo = from_origin(ROOT).require_personal_publish().url
+        if args.gateway:
+            docs = gateway_plan(ROOT, repo, args.revision, rows)
+        else:
+            docs = plan(ROOT, repo, args.revision, rows, args.helm, args.profile)
+        payload = yaml.safe_dump_all(docs, sort_keys=False)
+        fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+        print(f"Prepared {len(docs) // 2} private Argo Applications; nothing applied.")
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, subprocess.SubprocessError, yaml.YAMLError) as error:
+        raise SystemExit(f"Platform inventory or render rejected ({type(error).__name__}); no sync requested.") from None
+
+
+if __name__ == "__main__":
+    main()

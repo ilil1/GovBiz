@@ -1,6 +1,8 @@
 # Argo CD 구성 경계
 
-현재 자동 배포는 [로컬 자동 동기화](../docs/local-auto-sync.md)의 `govbiz-local` 단일 Application을 사용합니다.
+EKS는 [업무 서비스와 실행기](../../eks/argo-cd.md) 5개를 `govbiz-eks`에서 Kustomize로 관리합니다.
+[데이터 저장소·외부 서비스](../docs/platform-argo.md)는 별도 Helm Application, Gateway는 별도 Kustomize Application으로 관리합니다.
+로컬 자동 배포는 [로컬 자동 동기화](../docs/local-auto-sync.md)의 `govbiz-local` 단일 Application을 사용합니다.
 검증된 배포 태그를 자동 추적하고 앱 6개를 평가 접수 보호 hook과 함께 갱신합니다.
 아래 서비스별 `local/`·`portfolio/` 및 이전 `gitops` 명령 설명은 과거/격리 검증 경로이며 새 활성화 절차가 아닙니다.
 
