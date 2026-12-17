@@ -393,7 +393,7 @@ Ops MySQL의 Service는 **Headless** 방식입니다. 일반 Service처럼 별�
 <details>
 <summary>구조도 근거·공식 문서·아이콘 출처</summary>
 
-[업무 서비스·평가 실행기](infrastructure/gitops/applications/base/) · [환경별 Kustomize 설정](infrastructure/gitops/applications/overlays/) · [데이터 저장소·외부 서비스 Helm 차트](infrastructure/gitops/charts/govbiz-platform/) · [기존 환경과 PVC 유지 절차](infrastructure/gitops/docs/platform-argo.md) · [EKS API Gateway·Ingress](infrastructure/eks/api-gateway)
+[업무 서비스·평가 실행기](infrastructure/gitops/applications/base/) · [환경별 Kustomize 설정](infrastructure/gitops/applications/overlays/) · [공통 Helm 차트](infrastructure/gitops/charts/govbiz-platform/) · [Qdrant·Prefect Server·Langfuse 차트](infrastructure/gitops/official-charts/) · [기존 환경과 PVC 유지 절차](infrastructure/gitops/docs/platform-argo.md) · [EKS API Gateway·Ingress](infrastructure/eks/api-gateway)
 
 [EKS 노드·addon 설정](infrastructure/eks/cluster.sydney-demo.yaml) · [EBS StorageClass](infrastructure/eks/storage-class.yaml) · [배포 조회 RBAC](infrastructure/eks/release-rbac.yaml) · [자동 배포 Job 생성](infrastructure/gitops/scripts/local_release.py) · [로컬 자동 배포 범위](infrastructure/gitops/docs/local-auto-sync.md) · [EKS 자동 배포 범위](infrastructure/eks/argo-cd.md)
 
@@ -446,7 +446,7 @@ EKS 노드는 배포 파일에 지정된 이미지를 ECR에서 가져와 Pod로
 | **CodeBuild** | 임시 GitHub Actions 실행기로 동작하며 Docker 빌드·ECR 업로드·Git 배포 태그 발행을 수행합니다. EKS에서는 지정한 배포 상태를 조회합니다. |
 | **Amazon ECR** | 이미지를 비공개로 보관합니다. EKS는 배포 설정에 기록된 digest의 이미지를 받아 실행합니다. |
 | **Kustomize** | 업무 서비스와 평가 실행기의 배포 YAML을 만들고 환경별 운영 설정을 반영합니다. API Gateway는 전용 Application에서 자동 동기화합니다. |
-| **Helm** | 기존 DB·검색 저장소·Prefect·Langfuse의 설치 설정과 PVC 참조를 유지합니다. [대상별 배포 태그](infrastructure/gitops/docs/platform-argo.md)를 Argo CD가 자동으로 동기화합니다. |
+| **Helm** | Qdrant·Prefect Server·Langfuse는 각 공식 문서에서 안내하는 차트에 기존 설정과 PVC 연결을 반영합니다. MySQL·Redis·Elasticsearch·RabbitMQ는 공통 차트로 관리합니다. [대상별 배포 태그](infrastructure/gitops/docs/platform-argo.md)를 Argo CD가 자동으로 동기화합니다. |
 | **Argo CD** | Git 배포 설정을 EKS에 동기화하고, 배포 전후 Job과 앱 교체 순서를 관리합니다. |
 | **EKS** | Core·Catalog·AI·Ops와 평가 실행기에 각각 지정된 이미지로 Deployment 5개를 갱신합니다. Prefect는 별도로 관리합니다. |
 | **Vercel** | 백엔드 배포 성공 후 웹을 빌드하고, 동일 커밋의 CI를 다시 확인한 뒤 `govbiz.vercel.app`으로 전환합니다. |

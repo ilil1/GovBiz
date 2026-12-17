@@ -1,0 +1,11 @@
+fullnameOverride: qdrant
+replicaCount: 1
+updateVolumeFsOwnership: false
+config:
+  cluster:
+    enabled: false
+  telemetry_disabled: true
+snapshotPersistence:
+  enabled: false
+podDisruptionBudget:
+  enabled: false

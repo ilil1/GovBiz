@@ -26,6 +26,11 @@ class PlatformReleaseTests(unittest.TestCase):
         self.gateway = release.GATEWAY + "/kustomization.yaml"
         self.profiles = yaml.safe_load((release.ROOT / release.PROFILES).read_bytes())
         self.files = {self.chart: b"chart", self.gateway: b"gateway"}
+        self.files.update({
+            str(path.relative_to(release.ROOT)): path.read_bytes()
+            for path in (release.ROOT / release.official.UPSTREAM).rglob("*") if path.is_file()
+        })
+        self.files[release.official.BUILDER] = (release.ROOT / release.official.BUILDER).read_bytes()
         self.commit()
         self.recheck = Mock()
 
@@ -66,8 +71,71 @@ class PlatformReleaseTests(unittest.TestCase):
         self.files[self.chart] = b"changed common template"
         self.commit()
         tags = self.push(12, attempt=2)
-        self.assertEqual({tag.split("/")[1] for tag in tags}, set(self.profiles))
+        self.assertEqual({tag.split("/")[1] for tag in tags}, set(self.profiles) - release.official.CHARTS.keys())
         self.assertEqual(self.push(13), [])
+
+    def test_first_transition_from_generic_chart_publishes_only_the_three_new_sources(self):
+        upstream = release.official
+        previous = commit_tree(self.root, {
+            k: v for k, v in self.files.items() if not k.startswith(upstream.UPSTREAM + "/") and k != upstream.BUILDER
+        })
+        for profile in [*self.profiles, "api-gateway"]:
+            git_bytes(self.root, "tag", f"govbiz-platform-eks/{profile}/v1.10.1", previous)
+        self.assertEqual(self.push(11), [
+            "govbiz-platform-eks/langfuse/v1.11.1", "govbiz-platform-eks/prefect/v1.11.1",
+            "govbiz-platform-eks/qdrant/v1.11.1",
+        ])
+        del self.files[f"{upstream.UPSTREAM}/qdrant/chart.lock.yaml"]
+        self.commit()
+        with self.assertRaisesRegex(ValueError, "Incomplete official"):
+            self.push(12)
+
+    def test_official_tags_include_only_the_required_chart_and_preserve_source_checkout(self):
+        upstream = release.official
+        self.push(20)
+        docs = []
+        for profile, (_, revision) in release.latest_tags(self.root, "eks").items():
+            if profile not in upstream.CHARTS:
+                self.assertEqual(revision, self.sha)
+                continue
+            self.assertEqual(git_bytes(self.root, "rev-parse", revision + "^").decode().strip(), self.sha)
+            path = f"{upstream.RELEASE}/{profile}"
+            chart = yaml.safe_load(git_bytes(self.root, "show", f"{revision}:{path}/Chart.yaml"))
+            lock = yaml.safe_load(self.files[f"{upstream.UPSTREAM}/{profile}/chart.lock.yaml"])
+            for key in ("name", "version", "appVersion"):
+                self.assertEqual(str(chart[key]), lock[key])
+            docs.append({"kind": "Application", "spec": {"source": {
+                "path": path, "helm": {"valuesObject": {"govbiz": {"profile": profile}}},
+            }}})
+        self.assertFalse((self.root / upstream.RELEASE).exists())
+        self.assertEqual(git_bytes(self.root, "ls-tree", self.sha, "--", upstream.RELEASE), b"")
+        release.verify_baseline(self.root, self.sha, "eks", docs)
+
+        self.files[f"{upstream.UPSTREAM}/qdrant/values.yaml"] += b"\n# reviewed value change\n"
+        self.commit()
+        self.assertEqual(self.push(21), ["govbiz-platform-eks/qdrant/v1.21.1"])
+        revision = release.latest_tags(self.root, "eks")["qdrant"][1]
+        self.assertEqual(git_bytes(self.root, "ls-tree", "--name-only", revision + ":" + upstream.RELEASE),
+                         b"qdrant\n")
+        release.verify_baseline(self.root, self.sha, "eks", docs)
+        git_bytes(self.root, "tag", "govbiz-platform-eks/qdrant/v1.22.1", self.sha)
+        with self.assertRaisesRegex(ValueError, "Published Helm chart"):
+            release.verify_baseline(self.root, self.sha, "eks", docs)
+
+    def test_reject_changed_upstream_package_before_any_tag_is_pushed(self):
+        upstream = release.official
+        for profile in upstream.CHARTS:
+            files = dict(self.files)
+            archive = next(k for k in files if k.startswith(f"{upstream.UPSTREAM}/{profile}/") and k.endswith(".tgz"))
+            files[archive] += b"tampered"
+            with self.subTest(profile=profile), self.assertRaisesRegex(ValueError, "digest mismatch"):
+                upstream.chart_files(files, profile, self.profiles[profile])
+        self.files = files
+        self.commit()
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            self.push(10)
+        self.recheck.assert_not_called()
+        self.assertEqual(git_bytes(self.root, "ls-remote", "--tags", self.origin), b"")
 
     def test_require_released_baseline_for_each_reviewed_component(self):
         docs = [{"kind": "Application", "spec": {"source": {

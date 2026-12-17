@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -17,6 +18,7 @@ import yaml
 from app_manifests import build, synced_version
 from deployment_candidate import HELM_VERSION, tracked_files, write_files
 from local_release import runtime_environment
+import official_charts as official
 from platform_release import CHART, GATEWAY, tracking, verify_baseline
 from repository import from_origin
 
@@ -245,7 +247,8 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
     used = set()
     with tempfile.TemporaryDirectory(prefix="govbiz-platform-") as tmp:
         checkout = Path(tmp).resolve()
-        files = tracked_files(root, revision, (CHART,))
+        paths = (CHART, official.UPSTREAM) if not selected or official.CHARTS.keys() & set(selected) else (CHART,)
+        files = tracked_files(root, revision, paths)
         write_files(checkout, files)
         chart = checkout / CHART
         profiles = yaml.safe_load((chart / "profiles.yaml").read_bytes())
@@ -264,8 +267,17 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                 profile, "govbiz-data-" + profile
             )
             values, wanted = profile_values(profile, layout, name, inventory, used)
+            path = CHART
+            options = {"releaseName": name}
+            args = []
+            if profile in official.CHARTS:
+                path = f"{official.RELEASE}/{profile}"
+                write_files(checkout / path, official.chart_files(files, profile, layout))
+                values = official.values_for_release(checkout, files, profile, namespace, name, values, wanted, helm)
+                options["valueFiles"] = ["govbiz-values.yaml"]
+                args = ["-f", str(checkout / path / "govbiz-values.yaml")]
             rendered = subprocess.check_output(
-                [helm, "template", name, str(chart), "--namespace", namespace, "-f", "-"],
+                [helm, "template", name, str(checkout / path), "--namespace", namespace, *args, "-f", "-"],
                 input=json.dumps(values).encode(), stderr=subprocess.PIPE, timeout=30,
             )
             documents = [row for row in yaml.safe_load_all(rendered) if row]
@@ -274,14 +286,14 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                     or any(key not in actual or json.dumps(obj, sort_keys=True) != json.dumps(actual[key], sort_keys=True)
                            for key, obj in wanted.items())):
                 raise ValueError("Helm render changed an installed resource; no Application written")
-            source = {"repoURL": repo, **tracking(environment, profile), "path": CHART,
-                      "helm": {"releaseName": name, "valuesObject": values}}
+            source = {"repoURL": repo, **tracking(environment, profile), "path": path,
+                      "helm": {**options, "valuesObject": values}}
             manifests.extend(project_and_application(name, namespace, source, layout["resources"]))
     return manifests
 
 
-def migration_patch(current, desired):
-    """Switch an existing pinned Application in place, without rewriting its private values."""
+def migration_patch(current, desired, *, legacy_values=None):
+    """Guard an in-place source switch with the reviewed inventory and resourceVersion."""
     version = synced_version(current)
     spec = current["spec"]
     source = dict(spec["source"])
@@ -292,11 +304,31 @@ def migration_patch(current, desired):
     automated = policy.get("automated")
     if (current.get("kind") != "Application" or current["metadata"].get("deletionTimestamp")
             or any(current["metadata"].get(k) != v for k, v in desired["metadata"].items())
-            or not re.fullmatch("[0-9a-f]{40}", pinned) or pinned != current["status"]["sync"]["revision"]
-            or spec.get("sources") or source != target
+            or spec.get("sources")
             or any(spec.get(k) != desired["spec"].get(k) for k in ("project", "destination", "ignoreDifferences"))
-            or policy.get("syncOptions") != desired["spec"]["syncPolicy"]["syncOptions"]
-            or (automated is not None and (automated.get("enabled") is not False or any(automated.values())))):
+            or policy.get("syncOptions") != desired["spec"]["syncPolicy"]["syncOptions"]):
+        raise ValueError("Existing Application does not match the reviewed destination and sync options")
+    manual = (re.fullmatch("[0-9a-f]{40}", pinned) and pinned == current["status"]["sync"]["revision"]
+              and (automated is None or (automated.get("enabled") is False and not any(automated.values()))))
+    if target["path"].startswith(official.RELEASE + "/"):
+        profile = target["helm"]["valuesObject"]["govbiz"]["profile"]
+        previous = {"repoURL": target["repoURL"], "path": CHART,
+                    "helm": {"releaseName": target["helm"]["releaseName"], "valuesObject": legacy_values}}
+        if not manual:
+            previous["tagPrefix"] = tracking_fields["tagPrefix"]
+            if (pinned != tracking_fields["targetRevision"] or not automated or not automated.get("enabled")
+                    or automated.get("prune") or automated.get("selfHeal") or automated.get("allowEmpty")):
+                raise ValueError("Review the existing automatic sync policy")
+        if (not legacy_values or legacy_values["profile"] != profile or source != previous
+                or target["path"] != f"{official.RELEASE}/{profile}" or policy.get("retry", {}).get("limit", 0) != 0):
+            raise ValueError("Existing platform values differ from the reviewed installation")
+        # A merge patch would keep stale Helm keys and interpret explicit nulls as deletions.
+        return [
+            {"op": "test", "path": "/metadata/resourceVersion", "value": version},
+            {"op": "replace", "path": "/spec/source", "value": desired["spec"]["source"]},
+            {"op": "add", "path": "/spec/syncPolicy/automated", "value": desired["spec"]["syncPolicy"]["automated"]},
+        ]
+    if not manual or source != target:
         raise ValueError("Existing Application differs from the reviewed manual configuration")
     return {
         "metadata": {"resourceVersion": version},
@@ -313,7 +345,7 @@ def main():
     mode.add_argument("--gateway", action="store_true", help="Prepare only the existing EKS Kustomize gateway")
     mode.add_argument("--profile", action="append", help="Repeat for specific installed components")
     parser.add_argument("--current-application", type=Path,
-                        help="Export of one existing manual Application. Write a guarded merge patch only")
+                        help="Export of one existing Application. Write a guarded patch only")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--helm", default="helm")
     args = parser.parse_args()
@@ -336,15 +368,25 @@ def main():
             if len(docs) != 2:
                 raise ValueError("Migrate one Application at a time")
             current = json.loads(args.current_application.read_bytes())
-            payload = json.dumps(migration_patch(current, docs[1]), indent=2) + "\n"
+            desired = docs[1]
+            source = desired["spec"]["source"]
+            legacy = None
+            if source["path"].startswith(official.RELEASE + "/"):
+                profile = source["helm"]["valuesObject"]["govbiz"]["profile"]
+                path = CHART + "/profiles.yaml"
+                layout = yaml.safe_load(tracked_files(ROOT, args.revision, (path,))[path])[profile]
+                legacy, _ = profile_values(profile, layout, desired["metadata"]["name"], index_inventory(rows), set())
+            patch = migration_patch(current, desired, legacy_values=legacy)
+            patch_type = "json" if isinstance(patch, list) else "merge"
+            payload = json.dumps(patch, indent=2) + "\n"
         else:
             payload = yaml.safe_dump_all(docs, sort_keys=False)
         fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(payload)
-        print("Prepared a private migration patch; nothing applied." if args.current_application
+        print(f"Prepared a private migration patch (--type={patch_type}); nothing applied." if args.current_application
               else f"Prepared {len(docs) // 2} private Argo Applications; nothing applied.")
-    except (ValueError, TypeError, KeyError, AttributeError, OSError, subprocess.SubprocessError, yaml.YAMLError) as error:
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, subprocess.SubprocessError, tarfile.TarError, yaml.YAMLError) as error:
         raise SystemExit(f"Platform inventory or render rejected ({type(error).__name__}); no sync requested.") from None
 
 

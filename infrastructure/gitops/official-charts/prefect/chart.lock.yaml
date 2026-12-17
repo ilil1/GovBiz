@@ -1,0 +1,6 @@
+repository: https://prefecthq.github.io/prefect-helm
+name: prefect-server
+version: 2026.9.14141910
+appVersion: 3.8.6
+url: https://prefecthq.github.io/prefect-helm/charts/prefect-server-2026.9.14141910.tgz
+sha256: 63289950a8137c4ba30194134850b72d1b3cee9290b49d303f3d33adbb0e0af9

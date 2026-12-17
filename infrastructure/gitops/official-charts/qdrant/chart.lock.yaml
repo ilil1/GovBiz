@@ -1,0 +1,6 @@
+repository: https://qdrant.github.io/qdrant-helm
+name: qdrant
+version: 1.17.1
+appVersion: v1.17.1
+url: https://github.com/qdrant/qdrant-helm/releases/download/qdrant-1.17.1/qdrant-1.17.1.tgz
+sha256: 9efc09d5e8f8aed1f9bdab3b6666d100bde7adcd74ddbf64a90872c2755590dc

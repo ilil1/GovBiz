@@ -1,0 +1,47 @@
+fullnameOverride: langfuse
+langfuse:
+  web:
+    pdb: {create: false}
+  worker:
+    pdb: {create: false}
+  serviceAccount:
+    create: false
+    automountServiceAccountToken: false
+  salt:
+    secretKeyRef: {name: langfuse-runtime, key: SALT}
+  encryptionKey:
+    secretKeyRef: {name: langfuse-runtime, key: ENCRYPTION_KEY}
+  nextauth:
+    secret:
+      secretKeyRef: {name: langfuse-runtime, key: NEXTAUTH_SECRET}
+postgresql:
+  deploy: false
+  host: postgres
+  auth:
+    existingSecret: langfuse-storage
+    secretKeys:
+      userPasswordKey: POSTGRES_PASSWORD
+redis:
+  deploy: false
+  host: redis
+  auth:
+    existingSecret: langfuse-runtime
+    existingSecretPasswordKey: REDIS_AUTH
+clickhouse:
+  deploy: false
+  host: clickhouse
+  auth:
+    existingSecret: langfuse-runtime
+    existingSecretKey: CLICKHOUSE_PASSWORD
+  cluster:
+    enabled: false
+  migration:
+    url: clickhouse://clickhouse:9000
+s3:
+  deploy: false
+  bucket: langfuse
+  endpoint: http://minio:9000
+  accessKeyId:
+    value: langfuse
+  secretAccessKey:
+    secretKeyRef: {name: langfuse-runtime, key: LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY}

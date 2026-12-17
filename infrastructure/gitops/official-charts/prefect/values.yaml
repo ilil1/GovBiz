@@ -1,0 +1,22 @@
+fullnameOverride: prefect
+server:
+  automountServiceAccountToken: false
+  updateStrategy:
+    type: Recreate
+serviceAccount:
+  create: false
+postgresql:
+  enabled: false
+redis:
+  enabled: false
+sqlite:
+  enabled: true
+  # The installed claim is mounted directly. Never provision a chart-owned PVC.
+  persistence:
+    enabled: false
+migrations:
+  enabled: false
+secret:
+  create: false
+backgroundServices:
+  runAsSeparateDeployment: false

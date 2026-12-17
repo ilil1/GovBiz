@@ -2,16 +2,35 @@
 
 [앱 자동 배포](../README.md#argo-cd-배포-단위)와 별도로 기존 리소스를 관리합니다. [생성 도구](../scripts/platform_argo.py)는
 내보낸 JSON과 로컬 Git 커밋·태그를 읽습니다. 클러스터에 접속하거나 리소스를 적용하지 않습니다.
-원본 저장소의 검토된 커밋에 [govbiz-platform 차트](../charts/govbiz-platform/)와 필요한 템플릿이 있어야 합니다.
+검토한 커밋에서 [프로필](../charts/govbiz-platform/profiles.yaml)과 각 제품의 차트를 읽습니다.
 EKS는 기존 운영 저장소에서, 로컬은 해당 클러스터의 승인된 포크에서 생성합니다. `repoURL`은 체크아웃의 `origin`입니다.
 
 | 프로필 | Application 이름 | 범위 |
 |---|---|---|
 | `core-mysql`, `catalog-mysql`, `ops-mysql` | `govbiz-data-<프로필>` | 각 MySQL의 StatefulSet·Service |
-| `redis`, `qdrant`, `elasticsearch`, `rabbitmq` | `govbiz-data-<프로필>` | 저장소별 StatefulSet·Service. RabbitMQ는 설치한 경우만 포함 |
+| `qdrant` | `govbiz-data-qdrant` | 기존 단일 노드 StatefulSet·Service와 데이터 PVC 참조 |
+| `redis`, `elasticsearch`, `rabbitmq` | `govbiz-data-<프로필>` | 저장소별 StatefulSet·Service. RabbitMQ는 설치한 경우만 포함 |
 | `prefect` | `govbiz-evaluation-prefect` | Prefect 서버·Service·NetworkPolicy와 SQLite PVC 참조 |
 | `langfuse` | `govbiz-observability` | Langfuse 웹·worker, PostgreSQL·ClickHouse·Redis·MinIO, 기존 네트워크 정책·ClickHouse 메모리 설정 |
 | `--gateway` | `govbiz-api-gateway` | 기존 EKS API Gateway·Ingress·ConfigMap·Service·HPA·NetworkPolicy |
+
+## 공식 차트와 기존 운영 설정
+
+| 공식 차트 | 차트 버전 | 차트의 앱 버전 | 기존 환경에서 유지할 설정 |
+|---|---|---|---|
+| [Qdrant](https://github.com/qdrant/qdrant-helm) | [1.17.1](../official-charts/qdrant/chart.lock.yaml) | v1.17.1 | 기존 PVC를 직접 마운트하고 단일 노드의 Service와 셀렉터를 유지합니다. |
+| [Prefect Server](https://github.com/PrefectHQ/prefect-helm) | [2026.9.14141910](../official-charts/prefect/chart.lock.yaml) | 3.8.6 | SQLite PVC, 초기화 컨테이너, 백그라운드 서비스와 통신 정책을 유지합니다. |
+| [Langfuse](https://github.com/langfuse/langfuse-k8s) | [2.1.3](../official-charts/langfuse/chart.lock.yaml) | 4.46.0 | 웹과 worker에서 기존 저장소 4개를 사용합니다. 내장 DB와 S3 설치는 끕니다. |
+
+Langfuse는 [공식 설치 가이드](https://langfuse.com/self-hosting/deployment/kubernetes-helm)에서 안내하는
+[커뮤니티 관리 차트](https://github.com/langfuse/langfuse-k8s)를 사용합니다.
+
+[배포 패키지](../official-charts/)는 제품별 `chart.lock.yaml`에 원본 URL, 차트 버전, 앱 버전과 SHA-256을 고정합니다.
+[배포 준비 코드](../scripts/official_charts.py)가 원본을 검증하고 배포용 사본에 [기존 설정을 보존하는 템플릿](../official-charts/_govbiz.tpl)을 추가합니다.
+Qdrant의 자동 PVC 생성과 Prefect의 고정된 SQLite 볼륨 이름을 그대로 사용하면 기존 데이터에 연결할 수 없습니다.
+따라서 설치된 리소스와 공식 렌더링을 비교해 이름·셀렉터·환경변수·마운트 등 차이가 나는 필드만 보정합니다.
+새 Secret과 보조 Service 등 설치 범위 밖의 기본 리소스는 제외합니다. 기존 NetworkPolicy와 Langfuse 저장소 등은
+같은 Application이 계속 관리합니다. 나머지 MySQL 3개, Redis, Elasticsearch, RabbitMQ는 [공통 차트](../charts/govbiz-platform/)를 사용합니다.
 
 ## 어떤 변경이 자동으로 반영되는가
 
@@ -24,13 +43,18 @@ EKS는 기존 운영 저장소에서, 로컬은 해당 클러스터의 승인된
 |---|---|
 | `infrastructure/eks/api-gateway/`의 Kustomize 설정·프록시 파일 | EKS의 `govbiz-api-gateway` |
 | `profiles.yaml`의 한 프로필 | 해당 Helm Application |
-| `govbiz-platform` 공통 템플릿 | 차트를 함께 사용하는 각 Helm Application |
+| `official-charts/<프로필>/`의 패키지·버전·values | 해당 제품의 Application |
+| `_govbiz.tpl` 또는 `official_charts.py` | Qdrant·Prefect Server·Langfuse의 각 Application |
+| `govbiz-platform` 공통 템플릿 | MySQL 3개·Redis·Elasticsearch·RabbitMQ |
 | 업무 코드·평가 실행기 코드·안내 문서만 변경 | 위 대상의 태그는 유지 |
 
 각 Application은 [Argo CD의 태그 추적](https://argo-cd.readthedocs.io/en/release-3.5/user-guide/tracking_strategies/)을 사용합니다.
 `tagPrefix`는 `govbiz-platform-eks/<프로필>/` 또는 `govbiz-platform-local/<프로필>/`이며
 Gateway 프로필 이름은 `api-gateway`입니다. `targetRevision`은 `>=1.0.0 <2.0.0`입니다.
-`v1.<Actions 실행 ID>.<시도 번호>` 태그는 검증한 소스 커밋을 직접 가리킵니다.
+태그 버전은 `v1.<Actions 실행 ID>.<시도 번호>`입니다. 공식 차트 3종은 검증한 커밋을 부모로 두고
+변경한 제품의 공개 배포 파일만 `release/official/<프로필>/`에 추가한 커밋을 가리킵니다.
+Argo CD는 태그의 해당 경로에서 Helm으로 렌더링합니다. 다른 프로필은 검증한 소스 커밋을 직접 가리킵니다.
+운영 환경에서 가져온 차이와 PVC 참조는 비공개 Application에만 저장합니다.
 GitHub에서 두 태그 경로의 생성 권한을 배포 작업으로 한정하고 기존 태그의 수정·삭제를 제한합니다.
 태그 발행 결과와 각 Application의 `Synced/Healthy` 상태는 따로 확인합니다.
 
@@ -56,8 +80,8 @@ dir="$(mktemp -d)"
 git fetch origin --tags
 environment=eks  # 개인 포크의 로컬 클러스터는 local
 revision="$(git rev-parse HEAD)"
-kubectl -n govbiz-msa get statefulset,service,pvc -o json > "$dir/stores.json"
-kubectl -n govbiz-evaluation get deployment,service,networkpolicy,pvc -o json > "$dir/evaluation.json"
+kubectl -n govbiz-msa get deployment,statefulset,service,pvc -o json > "$dir/stores.json"
+kubectl -n govbiz-evaluation get deployment,statefulset,service,networkpolicy,pvc -o json > "$dir/evaluation.json"
 kubectl -n govbiz-observability get deployment,statefulset,service,networkpolicy,pvc -o json > "$dir/observability.json"
 kubectl -n govbiz-observability get configmap clickhouse-memory -o json > "$dir/clickhouse.json"
 python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$environment" \
@@ -102,7 +126,36 @@ python3 -B infrastructure/gitops/scripts/platform_argo.py --environment eks --ga
 Application의 저장소·태그·워크로드 설정·PVC 이름을 대조합니다. 승인한 파일만 기존 클러스터에 등록합니다.
 등록 직후부터 Argo CD가 자동으로 동기화할 수 있습니다.
 
-**이미 같은 이름의 수동 Application이 있는 경우**에는 한 번에 하나씩 전환합니다.
+### 기존 공통 차트에서 공식 차트로 전환
+
+기존 Application이 이미 자동 동기화 중이어도 새 차트 경로와 비공개 값을 **처음 한 번** 변경합니다.
+환경별 최신 태그의 전체 차트 파일과 검토한 커밋에서 생성한 파일이 일치해야 진행합니다.
+이전 Application이 `Synced`·`Healthy`이고 마지막 동기화가 성공한 시점에 한 제품씩 전환합니다.
+
+| 프로필 | 기존 Application | 위에서 준비한 입력 파일 |
+|---|---|---|
+| `qdrant` | `govbiz-data-qdrant` | `stores.json` |
+| `prefect` | `govbiz-evaluation-prefect` | `evaluation.json` |
+| `langfuse` | `govbiz-observability` | `observability.json`과 `clickhouse.json` |
+
+```sh
+profile=qdrant
+app=govbiz-data-qdrant
+kubectl -n argocd get application "$app" -o json > "$dir/$profile-current.json"
+python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$environment" \
+  --profile "$profile" --revision "$revision" --inventory "$dir/stores.json" \
+  --current-application "$dir/$profile-current.json" --output "$dir/$profile-patch.json"
+kubectl -n argocd patch application "$app" --type=json --patch-file "$dir/$profile-patch.json" --dry-run=server
+```
+
+위 예에서 제품별로 `profile`·`app`·`--inventory`를 표에 맞게 변경합니다. 비공개 JSON Patch는
+`resourceVersion`을 검사하고 `spec.source` 전체와 자동 동기화 설정만 교체합니다. 기존 Application과
+AppProject는 유지합니다. 이전 차트 값과 설치 상태가 다르면 중단합니다. 승인한 뒤에만 마지막 명령에서
+`--dry-run=server`를 뺍니다. 동기화가 끝나면 기존 PVC·PV 이름, Pod의 마운트와 데이터 접근을 대조합니다.
+
+### 공통 차트와 Gateway의 수동 Application 전환
+
+기존 수동 Application은 한 번에 하나씩 전환합니다.
 다음은 Core MySQL의 기존 Application에서 태그 추적과 자동 동기화만 변경하는 예입니다.
 
 ```sh
@@ -121,6 +174,10 @@ Gateway의 경우 `--gateway`와 `gateway.json`을 사용합니다. 기존 Appli
 비공개 Helm 값, Gateway의 HPA 설정과 기존 AppProject는 패치에 포함하지 않습니다.
 
 ## 운영 중 변경
+
+- 공식 차트를 갱신할 때는 공식 저장소 인덱스와 패키지의 SHA-256 및 버전을 대조하고 해당 제품의 `.tgz`와
+  `chart.lock.yaml`을 함께 교체합니다. 설치별 보정 값은 Application에 남으므로 기존 값으로도 새 차트를
+  렌더링해 변경 범위를 확인합니다. 새 버전이 공개돼도 고정한 패키지를 변경하기 전까지는 자동 업그레이드하지 않습니다.
 
 - `automated.enabled=true`로 새 배포 입력을 자동 반영합니다. `prune=false`, `selfHeal=false`,
   `retry.limit=0`을 유지합니다. 이전 Gateway ConfigMap 등 불필요해진 리소스는 사용 여부를 확인한 뒤 따로 정리합니다.
