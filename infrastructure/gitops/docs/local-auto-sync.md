@@ -24,8 +24,8 @@ flowchart LR
 | Git 배포 입력 | [local_release.py](../scripts/local_release.py)가 검증한 [로컬 Kustomize 구성](../applications/overlays/local/)을 렌더링해 `release/`에 묶습니다. 태그에는 이미지 digest·원본 SHA·receipt·CI 근거를 보관하며 기존 태그를 덮어쓰지 않습니다. |
 | Argo 추적 | Argo CD **3.5.3**의 `tagPrefix: govbiz-local/`와 `targetRevision: '>=1.0.0 <2.0.0'`으로 최신 배포 태그를 추적합니다. [공식 태그 추적 설명](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/) |
 | 자동 적용 범위 | 하나의 `govbiz-local` Application이 웹·Core·Catalog·AI·Ops(`ops-sync` 포함)·평가 실행기의 Deployment 6개와 관련 Service·NetworkPolicy·Job을 관리합니다. |
-| 데이터·기반 도구 | [DB·Prefect 서버·Langfuse](platform-argo.md)는 별도 Helm Application으로 인계할 수 있습니다. PVC·Secret·namespace는 기존 설치를 유지합니다. 자동 앱 배포에 저장소 이전이나 기반 도구 업그레이드를 섞지 않습니다. |
-| 동기화 설정 | `automated.enabled=true`, `prune=false`, `selfHeal=false`. 새 Git 배포 입력은 자동 적용하며 리소스 자동 삭제와 같은 revision의 무한 복구는 끕니다. 실패한 sync는 30초부터 최대 5분 간격으로 5회 재시도합니다. |
+| 데이터·기반 도구 | [DB·Prefect 서버·Langfuse](platform-argo.md)는 별도 Helm Application에서 `govbiz-platform-local/<프로필>/` 태그를 자동 추적합니다. PVC·Secret·namespace는 기존 설치를 유지합니다. |
+| 업무 앱 동기화 설정 | `automated.enabled=true`, `prune=false`, `selfHeal=false`. 새 Git 배포 입력은 자동 적용하며 리소스 자동 삭제와 같은 revision의 무한 복구는 끕니다. 실패한 sync는 30초부터 최대 5분 간격으로 5회 재시도합니다. |
 | 개발 반영 | Vite HMR·Expo Fast Refresh는 그대로 사용할 수 있습니다. 클러스터의 같은 Deployment에 `dev.py`와 Argo를 동시에 연결하지 않습니다. |
 
 AWS EKS·Vercel의 CodeBuild 배포는 [별도 운영 경로](../../eks/continuous-deployment.md)이며 이 workflow가 AWS를 변경하지 않습니다.

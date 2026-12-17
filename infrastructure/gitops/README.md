@@ -5,7 +5,19 @@
 필수 CI와 이미지 발행 검증은 유지합니다. [제거 범위와 현재 상태](docs/deployment-candidates.md)를 참고하세요.
 LLMOps 개발 순서는 [후속 개발 전략](../../docs/llmops-next-development-plan.md)을 따릅니다.
 
-[Argo CD 배포 단위](#argo-cd-배포-단위)에서 현재 배포 경로와 기존 환경의 전환 방법을 확인할 수 있습니다.
+## Argo CD 배포 단위
+
+필수 CI를 통과한 커밋에서 배포 태그를 발행합니다. 각 Application을 등록한 뒤에는 Argo CD가 정해진 태그를 자동 추적합니다.
+
+| 배포 대상 | 구성 도구 | 추적하는 태그 |
+|---|---|---|
+| [EKS 업무 서비스 4개와 평가 실행기](../eks/argo-cd.md) | Kustomize | `govbiz-eks/` |
+| [로컬 업무 서비스·실행기·웹](docs/local-auto-sync.md) | Kustomize | `govbiz-local/` |
+| [EKS API Gateway](../eks/api-gateway/) | Kustomize | `govbiz-platform-eks/api-gateway/` |
+| [MySQL 3개·Redis·Qdrant·Elasticsearch·RabbitMQ·Prefect·Langfuse](docs/platform-argo.md) | Helm | `govbiz-platform-eks/<프로필>/` 또는 `govbiz-platform-local/<프로필>/` |
+
+기존 DB와 외부 서비스는 각자 설치 설정과 PVC 연결을 유지합니다.
+[최초 등록과 기존 Application 전환](docs/platform-argo.md#최초-등록과-기존-application-전환)에서 변경 범위를 확인할 수 있습니다.
 
 ## 초기 설치와 복원용 내부 연결 설정
 

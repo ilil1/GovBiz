@@ -51,6 +51,9 @@ EKS 앱 적용은 Argo CD가 담당한다. `release.py rollout`과 기존 직접
 ```mermaid
 flowchart LR
     A[main · 동일 SHA 필수 CI] --> B[CodeConnections · CodeBuild]
+    A --> L[GitHub Actions · 변경된 대상별 Git 태그 발행]
+    L --> M[Argo CD · Gateway Kustomize 자동 동기화]
+    L --> N[Argo CD · DB와 외부 서비스별 Helm 자동 동기화]
     B --> C[ECR 이미지 5개 · 고정 digest]
     C --> D[Kustomize 렌더링 · CI/ECR 재확인]
     D --> E[불변 Git 태그에 앱 Kustomization 발행]
@@ -67,6 +70,11 @@ flowchart LR
 동일 SHA의 필수 job·최신 재실행·변경 범위 증거를 모두 확인한다. PR 검사, 다른 브랜치,
 학교 저장소나 다른 포크, main의 이전 SHA, 필수 검증 누락·실패·취소는 발행·배포를 허용하지 않는다.
 정책이 영향 없음을 별도로 입증한 job의 생략만 기존 CI 정책대로 처리한다.
+
+같은 검증을 통과한 `platform` 작업은 GitHub 실행기에서 [Gateway와 데이터 저장소·외부 도구](../gitops/docs/platform-argo.md)의
+입력을 비교한다. 변경된 대상별로 최신 CI를 확인한 커밋에 태그를 발행한다.
+이 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
+Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과를 기준으로 한다.
 
 - GitHub Actions: 동일 main SHA의 필수 CI가 통과한 뒤에만 `backend` job을 요청한다.
   `runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}`로

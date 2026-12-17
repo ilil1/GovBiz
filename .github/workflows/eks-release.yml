@@ -37,6 +37,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B infrastructure/eks/release.py gate
 
+  platform:
+    needs: gate
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: eks-production
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ needs.gate.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+      - name: Install the GitOps manifest parser
+        run: python -m pip install --requirement infrastructure/gitops/scripts/requirements.txt
+      - name: Recheck required CI and tag only changed platform Applications
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          python3 -B infrastructure/gitops/scripts/platform_release.py --environment eks --sha "$SOURCE_SHA"
+
   backend:
     needs: gate
     if: needs.gate.outputs.ready == 'true'

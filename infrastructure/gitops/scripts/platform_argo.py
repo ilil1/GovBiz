@@ -1,6 +1,6 @@
-"""Prepare private, manual Argo CD Applications for installed stores and external services.
+"""Prepare independent auto-sync Applications for existing stores, services and Gateway.
 
-Read an offline inventory and a pinned Git tree. No cluster mutations or Secret exports.
+Check an offline inventory against a reviewed Git tree. No cluster mutations or Secret exports.
 """
 
 import argparse
@@ -14,14 +14,13 @@ from pathlib import Path
 
 import yaml
 
-from app_manifests import build
-from deployment_candidate import HELM_VERSION, PREFIX, tracked_files, write_files
+from app_manifests import build, synced_version
+from deployment_candidate import HELM_VERSION, tracked_files, write_files
 from local_release import runtime_environment
+from platform_release import CHART, GATEWAY, tracking, verify_baseline
 from repository import from_origin
 
 ROOT = Path(__file__).resolve().parents[3]
-CHART = PREFIX + "charts/govbiz-platform"
-GATEWAY = "infrastructure/eks/api-gateway"
 SERVER = "https://kubernetes.default.svc"
 VERSIONS = {
     "HorizontalPodAutoscaler": "autoscaling/v2", "Ingress": "networking.k8s.io/v1",
@@ -156,7 +155,7 @@ def project_and_application(name, namespace, source, kinds):
         "spec": {
             "project": name, "source": source, "destination": destination,
             "syncPolicy": {
-                "automated": {"enabled": False, "prune": False, "selfHeal": False},
+                "automated": {"enabled": True, "prune": False, "selfHeal": False},
                 "syncOptions": ["FailOnSharedResource=true"], "retry": {"limit": 0},
             },
         },
@@ -174,6 +173,19 @@ def index_inventory(rows):
             raise ValueError("Duplicate cluster object")
         inventory[key] = row
     return inventory
+
+
+def matches_declared_fields(desired, installed):
+    """Check every Kustomize field, allowing API defaults such as the allocated clusterIP."""
+    if isinstance(desired, dict):
+        return isinstance(installed, dict) and all(
+            key in installed and matches_declared_fields(value, installed[key]) for key, value in desired.items()
+        )
+    if isinstance(desired, list):
+        return isinstance(installed, list) and len(desired) == len(installed) and all(
+            matches_declared_fields(value, actual) for value, actual in zip(desired, installed, strict=True)
+        )
+    return desired == installed
 
 
 def gateway_plan(root, repo, revision, rows):
@@ -199,17 +211,18 @@ def gateway_plan(root, repo, revision, rows):
             raise ValueError("Review installed ingress settings")
         if kind == "ConfigMap" and installed.get("data") != row["data"]:
             raise ValueError("Review installed gateway configuration")
+        if kind != "ConfigMap" and not matches_declared_fields(row["spec"], installed["spec"]):
+            raise ValueError("Review installed Gateway settings before enabling automatic sync")
         if kind == "Deployment":
             current = installed["spec"]["template"]["spec"]
             pod = row["spec"]["template"]["spec"]
-            if (len(current["containers"]) != 1 or current.get("initContainers")
+            if (current.get("initContainers")
                     or current.get("nodeSelector") != pod.get("nodeSelector")
                     or current["containers"][0].get("env") != pod["containers"][0]["env"]
-                    or current["containers"][0].get("image") != pod["containers"][0]["image"]
                     or current["containers"][0].get("envFrom")
                     or any("persistentVolumeClaim" in vol for vol in current["volumes"])):
                 raise ValueError("Review installed gateway runtime")
-    source = {"repoURL": repo, "targetRevision": revision, "path": GATEWAY, "kustomize": {}}
+    source = {"repoURL": repo, **tracking("eks", "api-gateway"), "path": GATEWAY, "kustomize": {}}
     project, app = project_and_application(name, namespace, source, kinds)
     app["spec"]["ignoreDifferences"] = [{
         "group": "apps", "kind": "Deployment", "namespace": namespace,
@@ -219,7 +232,7 @@ def gateway_plan(root, repo, revision, rows):
     return [project, app]
 
 
-def plan(root, repo, revision, rows, helm="helm", selected=None):
+def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment="eks"):
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Use a reviewed full Git commit")
     version = subprocess.check_output(
@@ -261,22 +274,51 @@ def plan(root, repo, revision, rows, helm="helm", selected=None):
                     or any(key not in actual or json.dumps(obj, sort_keys=True) != json.dumps(actual[key], sort_keys=True)
                            for key, obj in wanted.items())):
                 raise ValueError("Helm render changed an installed resource; no Application written")
-            source = {"repoURL": repo, "targetRevision": revision, "path": CHART,
+            source = {"repoURL": repo, **tracking(environment, profile), "path": CHART,
                       "helm": {"releaseName": name, "valuesObject": values}}
             manifests.extend(project_and_application(name, namespace, source, layout["resources"]))
     return manifests
 
 
+def migration_patch(current, desired):
+    """Switch an existing pinned Application in place, without rewriting its private values."""
+    version = synced_version(current)
+    spec = current["spec"]
+    source = dict(spec["source"])
+    pinned = source.pop("targetRevision")
+    target = dict(desired["spec"]["source"])
+    tracking_fields = {key: target.pop(key) for key in ("targetRevision", "tagPrefix")}
+    policy = spec.get("syncPolicy", {})
+    automated = policy.get("automated")
+    if (current.get("kind") != "Application" or current["metadata"].get("deletionTimestamp")
+            or any(current["metadata"].get(k) != v for k, v in desired["metadata"].items())
+            or not re.fullmatch("[0-9a-f]{40}", pinned) or pinned != current["status"]["sync"]["revision"]
+            or spec.get("sources") or source != target
+            or any(spec.get(k) != desired["spec"].get(k) for k in ("project", "destination", "ignoreDifferences"))
+            or policy.get("syncOptions") != desired["spec"]["syncPolicy"]["syncOptions"]
+            or (automated is not None and (automated.get("enabled") is not False or any(automated.values())))):
+        raise ValueError("Existing Application differs from the reviewed manual configuration")
+    return {
+        "metadata": {"resourceVersion": version},
+        "spec": {"source": tracking_fields, "syncPolicy": {"automated": {"enabled": True}}},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory", type=Path, required=True, nargs="+")
-    parser.add_argument("--revision", required=True)
+    parser.add_argument("--revision", required=True, help="Full SHA for the offline preservation check")
+    parser.add_argument("--environment", choices=("eks", "local"), default="eks")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--gateway", action="store_true", help="Prepare only the existing EKS Kustomize gateway")
     mode.add_argument("--profile", action="append", help="Repeat for specific installed components")
+    parser.add_argument("--current-application", type=Path,
+                        help="Export of one existing manual Application. Write a guarded merge patch only")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--helm", default="helm")
     args = parser.parse_args()
+    if args.gateway and args.environment != "eks":
+        parser.error("The API gateway only belongs to EKS")
     try:
         if args.output.resolve().is_relative_to(ROOT):
             raise ValueError("Keep the private Application file outside Git")
@@ -288,12 +330,20 @@ def main():
         if args.gateway:
             docs = gateway_plan(ROOT, repo, args.revision, rows)
         else:
-            docs = plan(ROOT, repo, args.revision, rows, args.helm, args.profile)
-        payload = yaml.safe_dump_all(docs, sort_keys=False)
+            docs = plan(ROOT, repo, args.revision, rows, args.helm, args.profile, environment=args.environment)
+        verify_baseline(ROOT, args.revision, args.environment, docs)
+        if args.current_application:
+            if len(docs) != 2:
+                raise ValueError("Migrate one Application at a time")
+            current = json.loads(args.current_application.read_bytes())
+            payload = json.dumps(migration_patch(current, docs[1]), indent=2) + "\n"
+        else:
+            payload = yaml.safe_dump_all(docs, sort_keys=False)
         fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(payload)
-        print(f"Prepared {len(docs) // 2} private Argo Applications; nothing applied.")
+        print("Prepared a private migration patch; nothing applied." if args.current_application
+              else f"Prepared {len(docs) // 2} private Argo Applications; nothing applied.")
     except (ValueError, TypeError, KeyError, AttributeError, OSError, subprocess.SubprocessError, yaml.YAMLError) as error:
         raise SystemExit(f"Platform inventory or render rejected ({type(error).__name__}); no sync requested.") from None
 

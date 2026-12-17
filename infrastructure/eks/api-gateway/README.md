@@ -1,6 +1,7 @@
 # 운영 Langfuse HTTPS 연결
 
-Gateway의 기존 Kustomize 구성을 [전용 Argo CD Application으로 인계](../../gitops/docs/platform-argo.md)할 수 있습니다. 인계 후 Gateway 동기화는 해당 Application에서만 진행합니다.
+Gateway의 기존 Kustomize 구성을 [전용 Argo CD Application으로 인계](../../gitops/docs/platform-argo.md)할 수 있습니다. 인계 후 `govbiz-api-gateway`는
+`govbiz-platform-eks/api-gateway/` 태그를 자동 동기화합니다. Pod 수는 기존 HPA가 관리합니다.
 
 ## GovBiz 관리자 계정으로 실행 추적 조회
 

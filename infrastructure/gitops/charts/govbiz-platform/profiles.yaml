@@ -1,4 +1,6 @@
 # Names are fixed. A release may own only the resources in one profile.
+# Optional imageDigests maps a workload name to sha256:<64 hex digits>.
+# An omitted workload keeps the installed image and private configuration.
 core-mysql:
   namespace: govbiz-msa
   resources:

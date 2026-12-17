@@ -4,6 +4,8 @@
 {{- if ne .Release.Namespace $profile.namespace }}{{ fail "Unexpected platform namespace" }}{{ end -}}
 {{- $versions := dict "Deployment" "apps/v1" "StatefulSet" "apps/v1" "Service" "v1" "ConfigMap" "v1" "NetworkPolicy" "networking.k8s.io/v1" -}}
 {{- $seen := dict -}}
+{{- $digests := default dict $profile.imageDigests -}}
+{{- $updated := dict -}}
 {{- if ne (len $profile.resources) (len .Values.resources) }}{{ fail "Unexpected resource kinds" }}{{ end -}}
 {{- range $kind, $names := $profile.resources }}
   {{- $objects := required "Missing resource kind" (get $.Values.resources $kind) }}
@@ -40,6 +42,16 @@
           {{- end }}
         {{- end }}
         {{- if and $needsData (not (hasKey $seen $name)) }}{{ fail "Missing data volume" }}{{ end }}
+        {{- if hasKey $digests $name }}
+          {{- $digest := get $digests $name }}
+          {{- if or (ne (len $spec.template.spec.containers) 1) (not (regexMatch "^sha256:[0-9a-f]{64}$" $digest)) }}
+            {{- fail "A digest update requires one container and a valid SHA-256 digest" }}
+          {{- end }}
+          {{- $container := first $spec.template.spec.containers }}
+          {{- if not (regexMatch "^[^@ ]+@sha256:[0-9a-f]{64}$" $container.image) }}{{ fail "Unpinned image" }}{{ end }}
+          {{- $_ := set $container "image" (printf "%s@%s" (first (splitList "@" $container.image)) $digest) }}
+          {{- $_ := set $updated $name true }}
+        {{- end }}
       {{- end }}
       {{- $_ := set $object "spec" $spec }}
     {{- end }}
@@ -48,3 +60,4 @@
   {{- end }}
 {{- end }}
 {{- if ne (len $seen) (len .Values.existingClaims) }}{{ fail "Unreferenced PVC" }}{{ end }}
+{{- if ne (len $updated) (len $digests) }}{{ fail "Unknown image update target" }}{{ end }}
