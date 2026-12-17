@@ -21,50 +21,23 @@ spec.loader.exec_module(repair)
 
 
 def application():
-    patches = [
-        {
-            "target": {
-                "kind": "Deployment",
-                "name": "core-service",
-                "namespace": "govbiz-msa",
-            },
-            "patch": '[{"op":"add","path":"/spec/replicas","value":2}]',
-        }
-    ]
-    for (kind, name), indexes in repair.TARGETS.items():
-        operations = [
-            {
-                "op": "add",
-                "path": f"/spec/template/spec/containers/{index}/env",
-                "value": [
-                    {
-                        "name": "DB_PASSWORD",
-                        "valueFrom": {
-                            "secretKeyRef": {
-                                "name": "ops-runtime",
-                                "key": "DB_PASSWORD",
-                            }
-                        },
-                    },
-                    {"name": "LLMOPS_LIVE_ENABLED", "value": "false"},
-                    {"name": "LANGFUSE_BASE_URL", "value": "http://old-host.invalid"},
-                ],
-            }
-            for index in indexes
-        ]
-        operations.append(
-            {
-                "op": "add",
-                "path": "/spec/template/spec/nodeSelector",
-                "value": {"pool": "existing"},
-            }
-        )
-        patches.append(
-            {
-                "target": {"kind": kind, "name": name, "namespace": "govbiz-msa"},
-                "patch": json.dumps(operations),
-            }
-        )
+    ops = {
+        "env": [
+            {"name": "DB_PASSWORD", "valueFrom": {
+                "secretKeyRef": {"name": "ops-runtime", "key": "DB_PASSWORD"},
+            }},
+            {"name": "LLMOPS_LIVE_ENABLED", "value": "false"},
+            {"name": "LANGFUSE_BASE_URL", "value": "http://old-host.invalid"},
+        ],
+        "nodeSelector": {"pool": "existing"},
+    }
+    runtime = {
+        "core-service": {"env": [{"name": "KEEP", "value": "unchanged"}]},
+        "ops-service": ops,
+        "ops-service-release-prepare": copy.deepcopy(ops),
+        "ops-service-release-resume": {"nodeSelector": {"pool": "other"}},
+        "evaluation-runner": {"existingClaim": "keep-pvc"},
+    }
     return {
         "apiVersion": "argoproj.io/v1alpha1",
         "kind": "Application",
@@ -76,7 +49,7 @@ def application():
         "spec": {
             "source": {
                 "targetRevision": "approved-sha",
-                "kustomize": {"patches": patches},
+                "helm": {"valuesObject": {"runtime": runtime}},
             }
         },
         "status": {"operationState": {"phase": "Succeeded"}},
@@ -144,25 +117,18 @@ def apply_patch(document, operations):
 
 
 class OpsTraceRepairTests(unittest.TestCase):
-    def test_all_four_environments_repaired_and_every_other_setting_preserved(self):
+    def test_shared_and_explicit_hook_environments_repaired_and_other_settings_preserved(self):
         original = application()
         untouched = copy.deepcopy(original)
         updated = apply_patch(original, repair.application_patch(original))
         self.assertEqual(original, untouched)
-        before = original["spec"]["source"]["kustomize"]["patches"]
-        after = updated["spec"]["source"]["kustomize"]["patches"]
-        self.assertEqual(before[0], after[0])
-        count = 0
-        for old, new in zip(before[1:], after[1:]):
-            self.assertEqual(old["target"], new["target"])
-            old_ops, new_ops = json.loads(old["patch"]), json.loads(new["patch"])
-            self.assertEqual(old_ops[-1], new_ops[-1])
-            for old_op, new_op in zip(old_ops[:-1], new_ops[:-1]):
-                self.assertEqual(old_op["path"], new_op["path"])
-                self.assertEqual(new_op["value"][:2], old_op["value"][:2])
-                self.assertEqual(new_op["value"][2:], repair.TRACE_ENV)
-                count += 1
-        self.assertEqual(count, 4)
+        before = original["spec"]["source"]["helm"]["valuesObject"]["runtime"]
+        after = updated["spec"]["source"]["helm"]["valuesObject"]["runtime"]
+        for name in ("core-service", "ops-service-release-resume", "evaluation-runner"):
+            self.assertEqual(before[name], after[name])
+        for name in ("ops-service", "ops-service-release-prepare"):
+            self.assertEqual(before[name]["nodeSelector"], after[name]["nodeSelector"])
+            self.assertEqual(after[name]["env"], before[name]["env"][:2] + repair.TRACE_ENV)
         self.assertEqual(
             repair.application_patch(updated),
             [{"op": "test", "path": "/metadata/resourceVersion", "value": "10"}],
@@ -185,40 +151,25 @@ class OpsTraceRepairTests(unittest.TestCase):
         item["metadata"]["namespace"] = "other"
         cases.append(item)
         item = application()
-        item["spec"]["source"]["kustomize"]["patches"].pop()
+        item["spec"]["source"]["kustomize"] = {"patches": []}
         cases.append(item)
         item = application()
-        item["spec"]["source"]["kustomize"]["patches"].append(
-            copy.deepcopy(item["spec"]["source"]["kustomize"]["patches"][1])
-        )
+        item["spec"]["source"]["helm"]["parameters"] = []
         cases.append(item)
-        for change in (
-            "duplicate-env",
-            "wrong-env-path",
-            "container-replace",
-            "remove-env",
-            "selector",
-        ):
+        for change in ("duplicate-env", "missing-ops", "container-replace", "remove-env", "selector"):
             item = application()
-            target = item["spec"]["source"]["kustomize"]["patches"][1]
-            operations = json.loads(target["patch"])
+            runtime = item["spec"]["source"]["helm"]["valuesObject"]["runtime"]
             if change == "duplicate-env":
-                operations[0]["value"].append(copy.deepcopy(operations[0]["value"][0]))
-            if change == "wrong-env-path":
-                operations[0]["path"] = "/spec/template/spec/containers/2/env"
+                env = runtime["ops-service-release-prepare"]["env"]
+                env.append(copy.deepcopy(env[0]))
+            if change == "missing-ops":
+                runtime.pop("ops-service")
             if change == "container-replace":
-                operations.append(
-                    {
-                        "op": "replace",
-                        "path": "/spec/template/spec/containers/0",
-                        "value": {},
-                    }
-                )
+                runtime["ops-service"]["containers"] = []
             if change == "remove-env":
-                operations[0]["op"] = "remove"
+                runtime["ops-service"].pop("env")
             if change == "selector":
-                target["target"]["labelSelector"] = "app=ops-service"
-            target["patch"] = json.dumps(operations)
+                runtime["ops-.*"] = {}
             cases.append(item)
         for item in cases:
             with (

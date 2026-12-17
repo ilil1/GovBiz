@@ -1,0 +1,5 @@
+apiVersion: v2
+name: govbiz-evaluation-runner
+description: GovBiz LLM evaluation runner and its network policy
+type: application
+version: 0.1.0

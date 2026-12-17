@@ -90,11 +90,10 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
    마지막 실행본을 보호한다.
    기존 PVC나 Pod template을 변경하지 않는다. `cluster-autoscaler.yaml`을 적용하고
    Pod Identity 인증·ASG 발견을 확인한다. 수동 drain 때도 PDB를 존중하며 강제로 무시하지 않는다.
-7. 전환 중 배포 workflow를 잠시 보류한다. Argo 비공개 Kustomize patch에서는 Core·AI만
+7. 전환 중 배포 workflow를 잠시 보류한다. Argo CD의 `spec.source.helm.valuesObject.runtime`에서 Core·AI의 `nodeSelector`만
    공용 HTTP 라벨로 바꾼다. Core의 정상 종료 설정은 `gitops-values.yaml`에서 관리한다.
    `/spec/replicas` 무시는 Core·AI에만 적용하고 `RespectIgnoreDifferences=true`를 유지한다.
-   평가 실행기 Deployment의 nodeSelector patch도 observability로 바꿔 공개 배치값을 덮어쓰지
-   않게 한다. Prefect는 Argo의 5개 앱 관리 범위 밖이며 최초 배치는 `eks_handoff.py`에서
+   `runtime.evaluation-runner.nodeSelector`도 observability로 맞춘다. Prefect는 Argo의 5개 앱 관리 범위 밖이며 최초 배치는 `eks_handoff.py`에서
    정한다. 기존 클러스터는 평가 접수를 잠시 닫고 진행 중 실행이 없는 것을 확인한 뒤,
    실행기·Prefect를 정상 정지하고 기존 PVC를 observability에 재부착한다.
    Prefect·실행기 순서로 재개하고 연결·데이터 보존을 확인한 뒤 접수를 복구한다.
@@ -113,7 +112,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
 ## 복구
 
 HPA와 Autoscaler를 먼저 정지하고 Core·AI·Gateway를 각각 1개로 되돌린다.
-저장해 둔 selector와 Argo runtime patch를 복구한 뒤 준비 상태를 확인한다.
+저장해 둔 selector와 Argo CD의 기존 Helm 값을 복구한 뒤 준비 상태를 확인한다.
 추가 application 노드에 업무 Pod가 없는지 확인한 후 해당 풀을 min/max/desired 1로 되돌린다.
 기존 두 노드 그룹의 역할·런치 템플릿·PVC를 삭제하지 않는다.
 

@@ -7,8 +7,9 @@
 ## 통합 저장소 기준
 
 공통 [fork_cluster.py](../scripts/fork_cluster.py)는 로컬 `origin`의 실제 개인 포크와 기본 브랜치를 읽어
-네 Application과 제한된 AppProject를 생성합니다. Chart 경로는
-`infrastructure/gitops/charts/govbiz-service`, values는 `../../environments/fork/<서비스>.yaml`입니다.
+네 Application과 제한된 AppProject를 생성합니다. Core·Catalog·AI는 `infrastructure/gitops/charts/govbiz-service`,
+Ops는 `infrastructure/gitops/charts/govbiz-ops`를 사용합니다. 각 차트의 설정 파일은
+`../../environments/fork/<서비스>.yaml`입니다.
 `gitops` 명령 전에는 Argo Application을 만들지 않습니다. 초기화한 전용 kind의 kubeconfig·node·소유권 표식을 확인하고,
 이전 `govbiz-portfolio`나 다른 계정 환경을 인수하지 않습니다. [실행 절차](../docs/portfolio-gitops.md)를 따릅니다.
 
@@ -33,7 +34,7 @@ Core 설치는 웹 UI 없이 동기화 엔진을 검증하는 방식이다. 테�
 - 로컬 검증 후 운영 연결로 전환하는 부트스트랩·권한·복구 절차
 
 과거 로컬 검증 Application은 `../environments/local-msa/`, 새 개인 포크 Application은 검증된 `../environments/fork/`를 읽는다.
-둘 다 `../charts/govbiz-service`를 사용한다. 대상 namespace는 `govbiz-msa`이며 Deployment·Service만 허용한다. 기존 Ops Kustomize
+두 구성 모두 위 서비스별 차트를 사용한다. 대상 namespace는 `govbiz-msa`이며 Deployment와 Service, Ops 배포용 Job을 허용한다. 기존 Ops Kustomize
 예제의 `govbiz-local`과 분리하고 Secret·PVC·클러스터 관리 권한을 앱에 주지 않는다.
 
 ## 연결 전 통과 조건

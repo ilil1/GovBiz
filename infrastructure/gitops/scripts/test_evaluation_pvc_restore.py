@@ -618,10 +618,14 @@ class KubernetesTests(unittest.TestCase):
     def test_namespace_cleanup_allows_runtime_shutdown_and_pvc_release(self):
         # Runtime Pods may use their full shutdown grace before PVC protection
         # and namespace controllers can finish. A helper-only timeout is shorter.
-        template = (
-            Path(__file__).resolve().parents[1] / "charts/govbiz-evaluation/templates/workload.yaml"
-        ).read_text()
-        grace = int(template.split("terminationGracePeriodSeconds:", 1)[1].split()[0])
+        from chart_paths import EVALUATION_CHARTS
+
+        root = Path(__file__).resolve().parents[3]
+        grace = max(
+            int((root / chart / "templates/workload.yaml").read_text()
+                .split("terminationGracePeriodSeconds:", 1)[1].split()[0])
+            for chart in EVALUATION_CHARTS.values()
+        )
 
         def delayed_cleanup(args, **kwargs):
             if "delete" in args and "namespace" in args:

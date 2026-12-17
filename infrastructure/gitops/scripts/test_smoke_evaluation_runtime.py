@@ -70,10 +70,9 @@ class RuntimeTests(unittest.TestCase):
             smoke.bundle(images, PROJECT + "-control-plane", "http://172.20.0.2:3000"),
             "govbiz-evaluation-restore-abc123",
         )
-        defaults = yaml.safe_load(
-            (check_evaluation.CHART / "values.yaml").read_text(encoding="utf-8")
-        )
         for name, resources in rows.items():
+            chart = check_evaluation.ROOT / check_evaluation.EVALUATION_CHARTS[name]
+            defaults = yaml.safe_load((chart / "values.yaml").read_text(encoding="utf-8"))
             profile = yaml.safe_load(
                 smoke.pvc.PREFECT_VALUES.with_name(name + ".yaml").read_text(
                     encoding="utf-8"

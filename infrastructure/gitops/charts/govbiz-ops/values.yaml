@@ -1,0 +1,23 @@
+# Ops has a single writer. The database and credentials are managed separately.
+serviceName: ops-service
+localMode: false
+image: {repository: "", digest: "", tag: "", pullPolicy: IfNotPresent}
+# References only; create pull credentials outside Git/Helm in the same namespace.
+imagePullSecrets: []
+port: 8000
+replicas: 1
+env: {}
+secretName: ""
+secretKeys: []
+# Enable after the Prefect endpoint and Ops database credentials are configured.
+opsSync: {enabled: false}
+# Dedicated trace credentials stay outside the Ops database/recovery Secret.
+opsTraces: {enabled: false}
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: "1", memory: 1Gi}
+runAsUser: 10001
+runAsGroup: 10001
+healthPath: /api/v1/health
+readyPath: /api/v1/health/ready
+temporaryStorage: 256Mi

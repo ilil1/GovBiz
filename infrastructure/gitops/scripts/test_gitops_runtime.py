@@ -444,10 +444,7 @@ class RuntimePreflightTests(unittest.TestCase):
         self.assertEqual(list(self.state.iterdir()), [])
 
     def published_files(self):
-        return {
-            runtime.CHART_PATH + "/" + name: payload
-            for name, payload in runtime.chart_inputs().items()
-        } | {
+        return runtime.chart_inputs() | {
             f"infrastructure/gitops/environments/fork/{service}.yaml": runtime.portfolio_defaults(
                 service
             )[0]
@@ -568,10 +565,7 @@ class RuntimePreflightTests(unittest.TestCase):
                 self.assertNotIn("private", json.dumps(report))
 
     def publication_files(self):
-        files = {
-            runtime.CHART_PATH + "/" + name: payload
-            for name, payload in runtime.chart_inputs().items()
-        }
+        files = runtime.chart_inputs()
         files.update(
             {
                 f"infrastructure/gitops/environments/fork/{service}.yaml": runtime.portfolio_defaults(
@@ -612,7 +606,7 @@ class RuntimePreflightTests(unittest.TestCase):
         files = self.publication_files()
 
         def change(*args):
-            files[runtime.CHART_PATH + "/values.yaml"] += b"\n"
+            files[runtime.service_chart("core-service") + "/values.yaml"] += b"\n"
             return {"status": "MATCHES_INSPECTED_FIELDS"}
 
         with (
@@ -1491,10 +1485,10 @@ class RuntimePreflightTests(unittest.TestCase):
             chart_path = Path(command[3])
             temporary_roots.append(chart_path.parent)
             self.assertNotEqual(
-                chart_path, runtime.cluster.ROOT / "charts/govbiz-service"
+                chart_path, runtime.cluster.REPOSITORY_ROOT / runtime.service_chart(service)
             )
             self.assertEqual(
-                (chart_path / "values.yaml").read_bytes(), chart["values.yaml"]
+                (chart_path / "values.yaml").read_bytes(), chart[runtime.service_chart(service) + "/values.yaml"]
             )
             self.assertEqual(Path(command[-1]).read_bytes(), references[service][0])
             self.assertEqual(

@@ -11,6 +11,7 @@ from urllib.parse import quote
 from urllib.request import urlopen
 
 import yaml
+from chart_paths import OPS_CHART
 from deployment_candidate import (
     DEPLOYMENT_BRANCH,
     MANIFEST,
@@ -173,6 +174,8 @@ def admit(root, fork, files, helm="helm", get=api):
         raise ValueError(
             "Create a new candidate with the required Ops migration contract"
         )
+    if OPS_CHART + "/Chart.yaml" not in files:
+        raise ValueError("Create a new candidate with the dedicated Ops chart")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         policy_sha = git_bytes(root, "rev-parse", "HEAD").decode().strip()
         if policy_sha != manifest["sourceSha"]:

@@ -55,7 +55,7 @@ spec:
   source:
     repoURL: https://github.com/SKNETWORKS-FAMILY-AICAMP/SKN34-4th-1Team.git
     targetRevision: main
-    path: infrastructure/gitops/charts/govbiz-service
+    path: infrastructure/gitops/charts/govbiz-ops
     helm:
       releaseName: ops-service
       valueFiles: [../../environments/local-msa/ops-service.yaml]

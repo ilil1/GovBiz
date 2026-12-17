@@ -27,8 +27,9 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
             pod = {
                 "containers": [{"name": item, "env": copy.deepcopy(env)} for item in names],
                 "nodeSelector": {"purpose": "evaluation"},
-                "volumes": [{"name": "data", "persistentVolumeClaim": {"claimName": "results"}}],
             }
+            if name == release.RUNNER:
+                pod["volumes"] = [{"name": "data", "persistentVolumeClaim": {"claimName": "results"}}]
             namespace = "govbiz-msa" if name == "ops-service" else "govbiz-evaluation"
             return {"kind": "Deployment", "metadata": {"name": name, "namespace": namespace},
                     "spec": {"replicas": 1, "template": {"spec": pod}}}
@@ -41,7 +42,13 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
         runtime = {"items": [deployment("ops-service", flags),
                              deployment(release.RUNNER, runner_env)]}
         workloads = ("ops-service", release.RUNNER)
-        self.assertTrue(release.runtime_patches(runtime, workloads))
+        self.assertTrue(release.runtime_values(runtime, workloads))
+        extra = copy.deepcopy(runtime)
+        extra["items"][0]["spec"]["template"]["spec"]["volumes"] = [
+            {"name": "data", "persistentVolumeClaim": {"claimName": "unmanaged"}}
+        ]
+        with self.assertRaisesRegex(ValueError, "volumes"):
+            release.runtime_values(extra, workloads)
         for value in (None, "false"):
             with self.subTest(value=value):
                 unsafe = copy.deepcopy(runtime)
@@ -51,7 +58,7 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
                     if value is not None:
                         container["env"].append({"name": "LLMOPS_LIVE_FORCE_DISABLED", "value": value})
                 with self.assertRaisesRegex(ValueError, "free evaluation profile"):
-                    release.runtime_patches(unsafe, workloads)
+                    release.runtime_values(unsafe, workloads)
 
 
 class LocalReleaseTests(unittest.TestCase):
@@ -218,8 +225,8 @@ class LocalReleaseTests(unittest.TestCase):
         objects = [
             row
             for name, payload in files.items()
-            if name.endswith(".yaml") and "kustomization" not in name
-            for row in yaml.safe_load_all(payload)
+            if name.startswith("release/workloads/")
+            for row in yaml.safe_load(payload)["resources"]
         ]
         self.assertEqual(
             {row["kind"] for row in objects},
@@ -261,10 +268,9 @@ class LocalReleaseTests(unittest.TestCase):
         for row in runtime["items"]:
             pod = row["spec"]["template"]["spec"]
             for container in pod["containers"]:
-                container["image"] = "old-runtime-image:kept-out-of-patches"
+                container["image"] = "old-runtime-image:kept-out-of-values"
                 for key in release.PROMPT_ENV.get(row["metadata"]["name"], ()):
-                    self.assertNotIn(key, [entry["name"] for entry in container["env"]])
-                    container["env"].append({"name": key, "value": "false"})
+                    next(entry for entry in container["env"] if entry["name"] == key)["value"] = "false"
             if row["metadata"]["name"] == "core-service":
                 pod["containers"][0]["env"].append(
                     {"name": "CUSTOM_LOCAL_SETTING", "value": "preserved"}
@@ -278,78 +284,60 @@ class LocalReleaseTests(unittest.TestCase):
         self.assertTrue(app["spec"]["syncPolicy"]["automated"]["enabled"])
         self.assertFalse(app["spec"]["syncPolicy"]["automated"]["prune"])
         self.assertEqual(app["spec"]["source"]["tagPrefix"], release.TAG_PREFIX)
-        self.assertNotIn("helm", app["spec"]["source"])
-        patches = app["spec"]["source"]["kustomize"]["patches"]
-        for item in patches:
-            target = item["target"]
-            service = "ops-service" if target["kind"] == "Job" else target["name"]
-            for op in json.loads(item["patch"]):
-                if op["path"].endswith("/env"):
-                    self.assertTrue(
-                        set(release.PROMPT_ENV.get(service, ())).isdisjoint(
-                            entry["name"] for entry in op["value"]
-                        )
-                    )
-            self.assertTrue(
-                all(
-                    "image" not in op["path"] and "command" not in op["path"]
-                    for op in json.loads(item["patch"])
-                )
-            )
+        self.assertNotIn("kustomize", app["spec"]["source"])
+        self.assertIn("release/Chart.yaml", files)
+        self.assertNotIn("release/kustomization.yaml", files)
+        values = app["spec"]["source"]["helm"]["valuesObject"]
+        self.assertNotIn("old-runtime-image", json.dumps(values))
+        self.assertNotIn(b"existing-local-results", b"".join(files.values()))
+        for name, config in values["runtime"].items():
+            self.assertTrue(set(release.PROMPT_ENV.get(name, ())).isdisjoint(
+                entry["name"] for entry in config["env"]
+            ))
+            self.assertTrue(config.keys() <= {"env", "nodeSelector", "existingClaim"})
         wrong = copy.deepcopy(runtime)
         wrong["items"].pop()
         with self.assertRaises(ValueError):
             release.application(FORK, wrong)
-        # Render the exact Argo Kustomize input with runtime preservation patches.
-        kubectl = shutil.which("kubectl")
-        self.assertIsNotNone(kubectl, "kubectl is required by Infra CI")
-        with tempfile.TemporaryDirectory() as directory:
-            release.write_files(Path(directory).resolve(), files)
-            path = Path(directory).resolve() / "release/kustomization.yaml"
-            config = yaml.safe_load(path.read_text())
-            config["patches"] = patches
-            path.write_text(yaml.safe_dump(config))
-            output = release.subprocess.check_output(
-                [kubectl, "kustomize", str(path.parent)]
+        actual = release.render_release(files, values)
+        self.assertEqual(len(actual), len(objects))
+        for row in actual:
+            if row["kind"] == "Job":
+                container = row["spec"]["template"]["spec"]["containers"][0]
+                env = {item["name"]: item.get("value") for item in container["env"]}
+                self.assertEqual(len(env), len(container["env"]))
+                phase = row["metadata"]["name"].removeprefix("ops-service-release-")
+                self.assertEqual(container["command"][2:4], ["local_release", phase])
+                self.assertEqual(env["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
+                self.assertEqual(env["LANGFUSE_ENVIRONMENT"], "development")
+            if row["kind"] != "Deployment":
+                continue
+            name = row["metadata"]["name"]
+            pod = row["spec"]["template"]["spec"]
+            receipt = self.receipts[
+                name
+            ]
+            self.assertEqual(
+                pod["containers"][0]["image"],
+                receipt["repository"] + "@" + receipt["digest"],
             )
-            actual = [row for row in yaml.safe_load_all(output) if row]
-            self.assertEqual(len(actual), len(objects))
-            for row in actual:
-                if row["kind"] == "Job":
-                    container = row["spec"]["template"]["spec"]["containers"][0]
-                    env = {item["name"]: item.get("value") for item in container["env"]}
-                    self.assertEqual(len(env), len(container["env"]))
-                    phase = row["metadata"]["name"].removeprefix("ops-service-release-")
-                    self.assertEqual(container["command"][2:4], ["local_release", phase])
-                    self.assertEqual(env["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
-                    self.assertEqual(env["LANGFUSE_ENVIRONMENT"], "development")
-                if row["kind"] != "Deployment":
-                    continue
-                name = row["metadata"]["name"]
-                pod = row["spec"]["template"]["spec"]
-                receipt = self.receipts[
-                    name
-                ]
-                self.assertEqual(
-                    pod["containers"][0]["image"],
-                    receipt["repository"] + "@" + receipt["digest"],
+            if name == "core-service":
+                self.assertIn(
+                    {"name": "CUSTOM_LOCAL_SETTING", "value": "preserved"},
+                    pod["containers"][0]["env"],
                 )
-                if name == "core-service":
-                    self.assertIn(
-                        {"name": "CUSTOM_LOCAL_SETTING", "value": "preserved"},
-                        pod["containers"][0]["env"],
-                    )
-                if name in ("ai-service", "ops-service"):
-                    for container in pod["containers"]:
-                        env = {item["name"]: item.get("value") for item in container["env"]}
-                        self.assertEqual(env["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
-                        if name == "ai-service":
-                            self.assertEqual(env["LANGFUSE_ENABLED"], "true")
-                if name == release.RUNNER:
-                    self.assertEqual(
-                        pod["volumes"][0]["persistentVolumeClaim"]["claimName"],
-                        "existing-local-results",
-                    )
+            if name in ("ai-service", "ops-service"):
+                for container in pod["containers"]:
+                    env = {item["name"]: item.get("value") for item in container["env"]}
+                    self.assertEqual(env["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
+                    if name == "ai-service":
+                        self.assertEqual(env["LANGFUSE_ENABLED"], "true")
+            if name == release.RUNNER:
+                self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "existing-local-node"})
+                self.assertEqual(
+                    pod["volumes"][0]["persistentVolumeClaim"]["claimName"],
+                    "existing-local-results",
+                )
 
     def test_stale_source_or_ci_prevents_tag_push(self):
         def git(root, *args):

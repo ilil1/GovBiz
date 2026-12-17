@@ -15,6 +15,7 @@ from pathlib import Path
 import deployment
 import gitops_runtime as runtime
 import yaml
+from chart_paths import service_chart
 from check_msa import policy_errors
 from deployment_candidate import (
     HELM_VERSION,
@@ -23,6 +24,7 @@ from deployment_candidate import (
     SERVICES,
     digest,
     encoded,
+    write_files,
 )
 from repository import from_origin
 
@@ -115,11 +117,8 @@ def build_plan(fork, publication, observed, values, helm="helm"):
         raise ValueError("Pinned Helm is required")
     rendered = {}
     with tempfile.TemporaryDirectory(prefix="govbiz-transition-") as directory:
-        root = Path(directory)
-        for name, payload in chart.items():
-            path = root / "chart" / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(payload)
+        root = Path(directory).resolve()
+        write_files(root, chart)
         for service, application in zip(SERVICES, plan["resources"][1:], strict=True):
             original = yaml.safe_load(
                 files[PREFIX + f"environments/fork/{service}.yaml"]
@@ -127,7 +126,9 @@ def build_plan(fork, publication, observed, values, helm="helm"):
             preserved = yaml.safe_load(values[service])
             # Only the narrowly captured configuration may override publication.
             # In particular the image, migration, storage and security stay fixed.
-            allowed = {"env", "secretKeys", "opsSync"}
+            allowed = {"env", "secretKeys"}
+            if service == "ops-service":
+                allowed.add("opsSync")
             if {k: v for k, v in original.items() if k not in allowed} != {
                 k: v for k, v in preserved.items() if k not in allowed
             } or not {"env", "secretKeys"} <= preserved.keys():
@@ -139,7 +140,7 @@ def build_plan(fork, publication, observed, values, helm="helm"):
                     helm,
                     "template",
                     service,
-                    str(root / "chart"),
+                    str(root / service_chart(service)),
                     "--namespace",
                     runtime.cluster.NAMESPACE,
                     "--kube-version",

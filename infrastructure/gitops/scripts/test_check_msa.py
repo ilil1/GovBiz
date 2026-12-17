@@ -17,6 +17,18 @@ class MsaChartTests(unittest.TestCase):
             with self.subTest(service=service):
                 self.assertEqual(policy_errors(service, render(service, HELM)), [])
 
+    def test_http_and_ops_charts_reject_swapped_values_and_ops_autoscaling(self):
+        for chart, service in (("govbiz-service", "ops-service"), ("govbiz-ops", "core-service")):
+            with self.subTest(chart=chart):
+                result = subprocess.run(
+                    [HELM, "template", service, str(ROOT / "charts" / chart),
+                     "-f", str(ROOT / "environments/local-msa" / (service + ".yaml"))],
+                    timeout=30, capture_output=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+        with self.assertRaises(subprocess.CalledProcessError):
+            render("ops-service", HELM, ["--set", "autoscaling.enabled=true"])
+
     def test_web_reuses_service_chart_without_database_secrets_or_migration(self):
         resources = render("web", HELM)
         self.assertEqual({r["kind"] for r in resources}, {"Deployment", "Service"})

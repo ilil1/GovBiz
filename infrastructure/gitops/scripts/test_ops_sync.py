@@ -196,10 +196,8 @@ class OpsSyncBootstrapTests(unittest.TestCase):
     def test_published_render_requires_the_worker_selected_by_source_values(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            shutil.copytree(
-                fork_cluster.ROOT / "charts/govbiz-service",
-                root / "charts/govbiz-service",
-            )
+            for chart in ("govbiz-service", "govbiz-ops"):
+                shutil.copytree(fork_cluster.ROOT / "charts" / chart, root / "charts" / chart)
             target = root / "environments/fork"
             target.mkdir(parents=True)
             for service in fork_cluster.SERVICES:

@@ -56,7 +56,7 @@ OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합�
 | 이미지 발행 | 개인 포크의 같은 소스 SHA에 대한 필수 CI와 이미지 검증 후 GHCR 발행 |
 | 별도 배포 PR | 제거. 자동 브랜치 생성·PR 생성·검사 dispatch 없음 |
 | Argo 입력 준비 | `deployment.py plan-gitops`: 검증된 공개 이미지·소스 SHA로 고정한 수동 동기화 계획 출력 |
-| 평가 Argo 최초 동기화 요청 | `evaluation_release.py --request-dormant-sync`: 검증한 기존 세 Application에 replica 0 수동 sync 요청. 완료·실행 검증은 별도 |
+| 평가 Argo 최초 동기화 요청 | `evaluation_release.py --request-dormant-sync`: 검증한 Prefect와 평가 실행기 두 Application에 replica 0 수동 sync 요청. 완료·실행 검증은 별도 |
 | 평가 Argo 적용 완료 확인 | `evaluation_dormant_status.py`: 같은 발행본의 Synced/Healthy·실제 선언·보존 PVC·Pod 부재를 읽기 전용으로 대조. 기동 승인은 별도 |
 | 평가 저장 서비스 기동 요청 | `evaluation_storage_start.py --request-start`: 데이터·원본·인증·정책 재검증 후 Prefect만 replica 1로 수동 sync 요청. 실행기·Ops 전환과 rollout 검증은 별도 |
 | 평가 저장 서비스 기동 관측 | `evaluation_storage_start.py --verify-started`: 수동 동기화 완료·두 Ready Pod·Service 연결 대조. 실행기는 replica 0 유지, 실제 HTTP·데이터 검증과 Ops 전환은 별도 |
@@ -103,7 +103,7 @@ Service의 selector·포트·노출 설정과 Deployment 라벨·selector를 비
 현재 Service의 실제 연결 대상은 `fork_cluster.py status --json --network-details`로 별도 확인할 수 있습니다.
 EndpointSlice와 준비된 Pod의 UID·IP·포트를 대조하며 HTTP 통신 성공은 검증하지 않습니다.
 [연결 대상 진단 안내](../../docs/local-fork-development.md#kubernetes-service의-실제-연결-대상-확인)를 참고하세요.
-`status --json`의 `argocd.evaluation`은 평가용 세 Application의 누락·선언·동기화 상태를 별도로
+`status --json`의 `argocd.evaluation`은 Prefect와 평가 실행기 두 Application의 누락·선언·동기화 상태를 별도로
 표시합니다. replica 0의 준비 상태도 관찰 대상이며 실제 실행·이전 완료를 증명하지 않습니다.
 [평가 Application 진단 범위](docs/evaluation-kubernetes.md#평가-argo-application-상태-조회)를 참고하세요.
 
@@ -120,12 +120,27 @@ Langfuse·전용 저장소는 Kubernetes에서 실행되며, 원본 Compose 서�
 [Ops 연결 계약](docs/ops-runtime.md)과 [스키마·migration 계약](docs/ops-migration.md)을 따릅니다.
 전환 전 원본 볼륨은 보존하지만, 전환 후 생성된 데이터는 새 Kubernetes PVC에 있습니다.
 
+## Helm 차트별 관리 범위
+
+| 차트 | 대상 | 관리하는 리소스와 설정 |
+|---|---|---|
+| [govbiz-service](charts/govbiz-service/) | Core·Catalog·AI, 로컬 웹 | 서비스별 Deployment·Service, 설정에 따른 HPA |
+| [govbiz-ops](charts/govbiz-ops/) | Ops | API와 `ops-sync`를 실행하는 단일 Pod, Service, 마이그레이션 Job |
+| [govbiz-evaluation-runner](charts/govbiz-evaluation-runner/) | 평가 실행기 | 실행기 Deployment·NetworkPolicy, 기존 결과 PVC 연결 |
+| [govbiz-evaluation](charts/govbiz-evaluation/) | Prefect 서버 | 서버 Deployment·Service·NetworkPolicy, 기존 Prefect PVC 연결 |
+| [govbiz-release](charts/govbiz-release/) | 로컬·EKS 자동 배포 | 태그에 담긴 앱 리소스에 설치 환경별 설정을 적용 |
+
+[차트 경로](scripts/chart_paths.py)는 배포 설정 생성과 Argo CD 검증에 함께 사용합니다.
+서비스별 차트를 분리한 뒤에도 자동 배포에서는 각 차트의 렌더링 결과를 한 태그에 묶습니다.
+Argo CD가 배포 전에 평가 접수를 중지하고 모든 앱이 준비되면 접수를 재개합니다.
+Prefect 서버는 별도로 관리하므로 앱 배포 태그를 만들 때는 실행기 차트만 읽습니다.
+
 ## 구조
 
 ```text
 infrastructure/gitops/
 ├─ argocd/                  과거/격리 검증 Application / AppProject
-├─ charts/                  서비스 Helm Chart·로컬 데이터 Chart
+├─ charts/                  서비스·평가·자동 배포(govbiz-release)·로컬 데이터 Helm 차트
 ├─ environments/
 │  ├─ local-msa/            로컬 적재 이미지용 네 서비스 values
 │  ├─ portfolio/            이전 비공개 GHCR digest·receipt 보존

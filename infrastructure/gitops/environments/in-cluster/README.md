@@ -72,7 +72,7 @@ CI·복원·무료 로컬 자동 배포용 설정은 유료 모델과 정기 평
 확보한 이미지 repository/digest와 환경별 설정을 담은 파일의 경로다. 비밀값은 담지 않는다.
 
 ```bash
-helm template ops-service infrastructure/gitops/charts/govbiz-service \
+helm template ops-service infrastructure/gitops/charts/govbiz-ops \
   --namespace govbiz-msa \
   -f infrastructure/gitops/environments/local-msa/ops-service.yaml \
   -f infrastructure/gitops/environments/in-cluster/ops-service.yaml \

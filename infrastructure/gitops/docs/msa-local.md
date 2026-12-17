@@ -9,7 +9,8 @@ Ops 관리자 인증·LLMOps 업무, AWS 운영·고가용성까지 완성했다
 
 ## 배포 구성
 
-- `charts/govbiz-service`: 서비스 하나당 Deployment·ClusterIP Service. 네 서비스는 각자 별도 릴리스다.
+- Core·Catalog·AI는 `charts/govbiz-service`를 사용해 서비스별 Deployment와 ClusterIP Service를 생성한다.
+- Ops는 `charts/govbiz-ops`에서 API·동기화 프로세스·마이그레이션 Job을 관리한다. 네 서비스의 릴리스 이름은 각각 유지한다.
 - `environments/local-msa/*.yaml`: 서비스별 이미지·환경 설정·자원·probe·자기 Secret의 참조.
 - `charts/govbiz-local-data`: 로컬 검증 전용 Core/Catalog/Ops MySQL과 Elasticsearch/Qdrant/Redis.
   명시적인 `allowDisposableData=true`가 필요하며 운영 DB 차트로 사용하지 않는다.

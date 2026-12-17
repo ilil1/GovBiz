@@ -2,19 +2,6 @@
 {{- if not (kindIs "bool" .Values.autoscaling.enabled) -}}
   {{- fail "autoscaling.enabled must be a boolean" -}}
 {{- end -}}
-{{- if not (kindIs "bool" .Values.opsTraces.enabled) -}}
-  {{- fail "opsTraces.enabled must be a boolean" -}}
-{{- end -}}
-{{- if .Values.opsTraces.enabled -}}
-  {{- if ne .Values.serviceName "ops-service" -}}
-    {{- fail "opsTraces is only supported by ops-service" -}}
-  {{- end -}}
-  {{- range $key := list "LANGFUSE_PUBLIC_KEY" "LANGFUSE_SECRET_KEY" -}}
-    {{- if or (hasKey $.Values.env $key) (has $key $.Values.secretKeys) -}}
-      {{- fail (printf "opsTraces provides %s through ops-langfuse; duplicate env/secretKeys are forbidden" $key) -}}
-    {{- end -}}
-  {{- end -}}
-{{- end -}}
 {{- if ne (int .Values.replicas) 1 -}}
   {{- fail "replicas must remain 1; use autoscaling for reviewed stateless services" -}}
 {{- end -}}
@@ -38,31 +25,12 @@
     {{- fail "autoscaling requires a positive resources.requests.cpu" -}}
   {{- end -}}
 {{- end -}}
-{{- if not (has .Values.serviceName (list "core-service" "catalog-service" "ai-service" "ops-service" "web")) -}}
+{{- if not (has .Values.serviceName (list "core-service" "catalog-service" "ai-service" "web")) -}}
   {{- fail "Unknown GovBiz serviceName" -}}
 {{- end -}}
 {{- range $key, $value := .Values.env -}}
   {{- if regexMatch "(?i)(PASSWORD|SECRET|TOKEN|API_KEY|SERVICE_KEY|PRIVATE_KEY)$" $key -}}
     {{- fail (printf "%s must be injected through secretKeys, not env" $key) -}}
-  {{- end -}}
-{{- end -}}
-{{- if not (kindIs "bool" .Values.opsSync.enabled) -}}
-  {{- fail "opsSync.enabled must be a boolean" -}}
-{{- end -}}
-{{- if .Values.opsSync.enabled -}}
-  {{- if ne .Values.serviceName "ops-service" -}}
-    {{- fail "opsSync is only supported by ops-service" -}}
-  {{- end -}}
-  {{- $url := toString (default "" .Values.env.PREFECT_API_URL) -}}
-  {{- if not (regexMatch `^https?://[^/?#@[:space:]\\]+(/[^?#[:space:]\\]*)?$` $url) -}}
-    {{- fail "opsSync requires an HTTP(S) PREFECT_API_URL without credentials, query or fragment" -}}
-  {{- end -}}
-  {{- $host := (urlParse $url).host -}}
-  {{- if regexMatch `(?i)(\.invalid|^localhost|^127\.[0-9.]+|^\[::1\])(:[0-9]+)?$` $host -}}
-    {{- fail "opsSync requires a reachable remote PREFECT_API_URL, not a placeholder or loopback" -}}
-  {{- end -}}
-  {{- if ne .Values.secretName "ops-runtime" -}}
-    {{- fail "opsSync requires ops-runtime" -}}
   {{- end -}}
 {{- end -}}
 apiVersion: apps/v1
@@ -131,7 +99,7 @@ spec:
           {{- end }}
           ports:
             - {name: http, containerPort: {{ .Values.port }}}
-          {{- if or .Values.env .Values.secretKeys .Values.opsTraces.enabled }}
+          {{- if or .Values.env .Values.secretKeys }}
           env:
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
@@ -144,7 +112,6 @@ spec:
                   name: {{ required "secretName is required for secretKeys" $.Values.secretName }}
                   key: {{ . }}
             {{- end }}
-            {{- include "govbiz.opsTraceCredentials" . | nindent 12 }}
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
@@ -178,33 +145,6 @@ spec:
             failureThreshold: 3
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
-      {{- if .Values.opsSync.enabled }}
-        - name: ops-sync
-          image: {{ $image | quote }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: [python, manage.py, sync_evaluations, --watch]
-          env:
-            {{- range $key, $value := .Values.env }}
-            - name: {{ $key }}
-              value: {{ $value | quote }}
-            {{- end }}
-            {{- range .Values.secretKeys }}
-            - name: {{ . }}
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $.Values.secretName }}
-                  key: {{ . }}
-            {{- end }}
-            {{- include "govbiz.opsTraceCredentials" . | nindent 12 }}
-          resources:
-            {{- toYaml .Values.resources | nindent 12 }}
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: {drop: [ALL]}
-          volumeMounts:
-            - {name: tmp, mountPath: /tmp}
-      {{- end }}
       volumes:
         - name: tmp
           emptyDir: {sizeLimit: {{ .Values.temporaryStorage }}}

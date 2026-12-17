@@ -34,7 +34,8 @@ Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개�
 - Langfuse 저장소는 업무 DB·Redis 및 Prefect SQLite와 분리합니다. 평가·관측 PVC는 복원·보존 절차와 `Retain` 정책을 유지합니다.
 
 근거: [서비스 Chart](../../../infrastructure/gitops/charts/),
-[평가 Chart](../../../infrastructure/gitops/charts/govbiz-evaluation/),
+[Prefect 서버 차트](../../../infrastructure/gitops/charts/govbiz-evaluation/),
+[평가 실행기 차트](../../../infrastructure/gitops/charts/govbiz-evaluation-runner/),
 [관측 Chart·PVC 계약](../../../infrastructure/gitops/charts/govbiz-observability/README.md).
 
 ### Argo CD도 kind 안에서 실행
@@ -110,8 +111,8 @@ SMTP 메일, 기업마당 원문·첨부 조회 등 기능별 보조 연동은 �
 [로컬 Catalog 설정](../../../infrastructure/gitops/environments/local-msa/catalog-service.yaml) ·
 [AI OpenAI 클라이언트](../../../backend/ai-service/app/bootstrap.py) ·
 [AI Secret 참조](../../../infrastructure/gitops/environments/in-cluster/ai-service.yaml) ·
-[평가 실행기 설정](../../../infrastructure/gitops/charts/govbiz-evaluation/templates/workload.yaml) ·
-[평가 통신 정책](../../../infrastructure/gitops/charts/govbiz-evaluation/templates/network-policy.yaml) ·
+[평가 실행기 설정](../../../infrastructure/gitops/charts/govbiz-evaluation-runner/templates/workload.yaml) ·
+[평가 통신 정책](../../../infrastructure/gitops/charts/govbiz-evaluation-runner/templates/network-policy.yaml) ·
 [Core 보조 연동 설정](../../../backend/core-service/src/main/resources/application.properties).
 
 ## 3. 로컬 화면 접근
@@ -149,12 +150,12 @@ Android 에뮬레이터는 `http://10.0.2.2:18080`을 앱의 API origin으로 �
 | **1. 소스 · 개인 포크** | 원본 main에 PR을 병합하고 개인 포크 main을 동기화합니다. 애플리케이션 소스와 Helm Chart를 같은 저장소에서 관리합니다. |
 | **2. 필수 CI 5개** | 최신 main의 같은 소스 SHA에 대해 GovBiz·Catalog·Ops·LLMOps·Infra 필수 작업이 모두 통과해야 이미지 발행으로 진행합니다. |
 | **3. GHCR 이미지 발행** | 웹·백엔드·평가 실행기 이미지를 빌드·검증·발행하고, 내용이 고정된 이미지 식별자인 digest를 배포에 사용합니다. |
-| **4. Helm 배포 YAML 생성** | 검증된 소스의 Chart 템플릿에 로컬 환경의 `values`와 이미지 digest를 넣고 `helm template`으로 Deployment·Service·Job 등의 Kubernetes YAML을 생성합니다. CI 워크플로가 이 결과를 불변 Git 태그 `govbiz-local/v1.RUN.ATTEMPT`로 발행합니다. |
-| **5. Argo CD 자동 동기화** | 검증된 배포 태그의 YAML에 Kustomize로 기존 환경·Secret 참조·PVC 연결을 반영한 뒤 kind에 자동 동기화합니다. 접수 중지·migration·앱 갱신을 거쳐 정상 상태와 평가 연결을 확인하면 접수를 재개합니다. |
+| **4. Helm 배포 YAML 생성** | 검증된 소스의 Chart 템플릿에 로컬 환경의 `values`와 이미지 digest를 넣고 `helm template`으로 Deployment·Service·Job 등의 Kubernetes YAML을 생성합니다. CI가 이 결과를 배포 차트로 묶어 불변 Git 태그 `govbiz-local/v1.RUN.ATTEMPT`로 발행합니다. |
+| **5. Argo CD 자동 동기화** | Argo CD가 배포 태그의 Helm 차트에 기존 환경변수·Secret 참조·PVC 이름을 전달해 kind에 자동 동기화합니다. 접수 중지·migration·앱 갱신을 거쳐 정상 상태와 평가 연결을 확인하면 접수를 재개합니다. |
 
 **Helm은 Kubernetes 배포 설정을 재사용할 수 있는 Chart로 관리하는 도구**입니다.
 Chart가 리소스의 틀을 정의하고 `values`가 환경별 설정을 채웁니다.
-이 경로에서 Helm은 CI에서 배포 YAML을 생성하며, 실제 클러스터 반영은 Argo CD가 담당합니다.
+CI는 서비스별 Helm 차트를 렌더링해 검증하고, Argo CD는 운영 설정을 적용한 최종 Helm 렌더링과 클러스터 동기화를 담당합니다.
 
 한 Application이 웹·업무·평가 앱 6개를 관리합니다. 접수 중지·진행 평가 확인·migration 후 교체하고,
 정상 상태와 평가 연결을 확인한 뒤 접수를 복구합니다. 자동 prune·selfHeal은 끕니다.

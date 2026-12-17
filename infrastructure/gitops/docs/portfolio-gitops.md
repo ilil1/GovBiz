@@ -76,7 +76,7 @@ python -B scripts/fork_cluster.py status
 고정 checksum의 Argo CD Core를 설치한 뒤 다음 값으로 네 Application을 생성합니다.
 
 - Git: 로컬 `origin`의 본인 포크, 초기화 시 선택한 브랜치(기본은 origin 기본 브랜치).
-- Chart: `infrastructure/gitops/charts/govbiz-service`.
+- Core·Catalog·AI는 `infrastructure/gitops/charts/govbiz-service`, Ops는 `infrastructure/gitops/charts/govbiz-ops`를 사용합니다.
 - Values: `../../environments/fork/<서비스>.yaml`.
 - 대상: 전용 kind 클러스터의 `govbiz-msa` namespace.
 - 권한: 네 서비스 Deployment·Service만 관리. Secret·DB·cluster 권한은 주지 않음.

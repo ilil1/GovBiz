@@ -16,7 +16,8 @@ Core·Ops의 웹 주소를 설정한다. 2026-10-12 활성 PVC 13개를 복원�
 [CloudFront·내부 ALB·Core/Ops 프록시](api-entrypoint.md)는 실제 AWS에 적용했다.
 GitHub OIDC 제한에 대응해 자동 배포 코드를 **CodeConnections·CodeBuild 임시 Actions 실행기**로
 전환했다. 후속 자동 배포는 **CodeBuild 빌드·ECR 발행 → Helm·Git 배포 태그 → Argo CD 동기화**로 구성한다.
-[Argo CD 최초 인계](argo-cd.md), main의 필수 CI와 첫 실제 자동 실행 검증이 끝나야 전환 완료다.
+기존 Application에는 [Helm 전환 절차](argo-cd.md#기존-application을-helm으로-전환)를 한 번 적용한다.
+API Gateway는 기존 Kustomize로 관리하며 앱 배포에서 제외한다. main의 필수 CI와 첫 실제 자동 실행을 확인한다.
 아래 시드니 최초 이전 기록의 직접 배포는 과거 실행 방식이며 새 자동 배포 코드는 직접 앱 교체를 차단한다.
 
 운영 화면의 **AI 실행 추적**은 [Langfuse HTTPS 연결 안내](api-gateway/README.md)를 따른다.
@@ -26,8 +27,8 @@ Langfuse 전용 CloudFront 호스트의 루트(`/`)를 사용하고 기존 VPC o
 
 Core·AI의 EKS 실행 추적과 Ops·AI의 운영 프롬프트 환경은 `gitops-values.yaml`의 `LANGFUSE_ENVIRONMENT: production`으로
 구분한다. AI와 Ops API, ops-sync에는 `LLMOPS_PROMPT_RELEASES_ENABLED=true`를 적용하고,
-AI에는 `LANGFUSE_ENABLED=true`도 적용한다. Kustomize는 Argo CD가 기존 환경변수를 복원한 뒤
-이 공개 설정을 다시 적용한다. 기존 설정에 값이 없거나 꺼져 있어도 새 Pod에는 활성화되며,
+AI에는 `LANGFUSE_ENABLED=true`도 적용한다. Argo CD는 배포 태그의 `release/` Helm 차트에
+Application의 `helm.valuesObject.runtime`을 전달한다. 차트가 공개 설정을 이름별로 우선 적용한다. 기존 설정에 값이 없거나 꺼져 있어도 새 Pod에는 활성화되며,
 다른 환경변수와 Secret 참조는 보존한다. AI와 Ops의 Secret은 같은 Langfuse 프로젝트를 가리켜야 한다.
 배포 전 `ops-service-release-prepare` Job에도 같은 환경 설정을 적용한다. DB 마이그레이션이 끝나면
 `govbiz-evidence-serving-production`의 이력이 비어 있을 때만 기본 프롬프트를 운영 v1으로 등록한다.

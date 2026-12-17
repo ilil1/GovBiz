@@ -31,12 +31,12 @@ def transition(root, plan, helm):
         if name in COMPONENTS:
             value["replicas"] = 1
         values[name] = value
-    files = release.tracked_files(root, plan["sourceSha"], (release.CHART,))
+    files = release.tracked_files(root, plan["sourceSha"], tuple(release.EVALUATION_CHARTS.values()))
     with tempfile.TemporaryDirectory(prefix="govbiz-storage-start-") as directory:
-        checkout = Path(directory)
+        checkout = Path(directory).resolve()
         release.write_files(checkout, files)
         rendered = release.render_bundle(
-            values, release.NAMESPACE, helm, chart=checkout / release.CHART
+            values, release.NAMESPACE, helm, root=checkout
         )
     if set(rendered) != set(values):
         raise ValueError("Storage start rendered components changed")

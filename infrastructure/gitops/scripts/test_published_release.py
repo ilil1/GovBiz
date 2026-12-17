@@ -208,7 +208,7 @@ class PublishedReleaseTests(SourceFixture):
                 {
                     name: payload
                     for name, payload in files.items()
-                    if name.startswith(bundle.CHART_PATH + "/")
+                    if any(name.startswith(base + "/") for base in bundle.SERVICE_CHARTS)
                 },
             )
             for service, app in zip(bundle.SERVICES, apps, strict=True):
@@ -216,7 +216,7 @@ class PublishedReleaseTests(SourceFixture):
                 helm = source["helm"]
                 self.assertEqual(source["targetRevision"], sha)
                 self.assertEqual(source["repoURL"], FORK.url)
-                self.assertEqual(source["path"], bundle.CHART_PATH)
+                self.assertEqual(source["path"], bundle.service_chart(service))
                 self.assertEqual(
                     set(helm), {"releaseName", "kubeVersion", "valuesObject"}
                 )

@@ -123,7 +123,7 @@ class ConnectedRuntimeTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("helm"), "Helm render checks run in the dedicated Helm CI job")
     def test_real_helm_manifests_preserve_msa_policy(self):
         for service, values in connected.overrides(self.profile()).items():
-            raw = subprocess.check_output(["helm", "template", service, str(ROOT / "charts/govbiz-service"), "-n", "govbiz-msa",
+            raw = subprocess.check_output(["helm", "template", service, str(connected.service_chart_dir(ROOT, service)), "-n", "govbiz-msa",
                                            "-f", str(ROOT / f"environments/fork/{service}.yaml"), "-f", "-"],
                                           input=yaml.safe_dump(values), text=True)
             self.assertEqual(policy_errors(service, list(yaml.safe_load_all(raw))), [])

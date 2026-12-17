@@ -18,10 +18,7 @@ from repository import Fork
 
 class PublishedReferenceTests(unittest.TestCase):
     def setUp(self):
-        self.files = {
-            runtime.CHART_PATH + "/" + name: payload
-            for name, payload in runtime.chart_inputs().items()
-        }
+        self.files = runtime.chart_inputs()
         for service in runtime.cluster.SERVICES:
             self.files[self.path(service)] = runtime.portfolio_defaults(service)[0]
 
@@ -40,7 +37,8 @@ class PublishedReferenceTests(unittest.TestCase):
         ):
             references, chart = runtime.published_defaults(self.files)
         self.assertEqual(set(references), set(runtime.cluster.SERVICES))
-        self.assertIn("templates/deployment.yaml", chart)
+        for base in runtime.SERVICE_CHARTS:
+            self.assertIn(base + "/templates/deployment.yaml", chart)
         for service, (payload, _) in references.items():
             self.assertEqual(payload, self.files[self.path(service)])
         self.assertEqual(before, self.files)
@@ -55,9 +53,11 @@ class PublishedReferenceTests(unittest.TestCase):
         self.files[self.path("core-service")] = runtime.portfolio_defaults(
             "core-service"
         )[0]
-        del self.files[runtime.CHART_PATH + "/Chart.yaml"]
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            runtime.published_defaults(self.files)
+        for base in runtime.SERVICE_CHARTS:
+            files = dict(self.files)
+            del files[base + "/Chart.yaml"]
+            with self.subTest(base=base), self.assertRaisesRegex(ValueError, "incomplete"):
+                runtime.published_defaults(files)
 
     def test_unsafe_chart_paths_are_rejected_before_temporary_writes(self):
         for name in (
@@ -69,7 +69,7 @@ class PublishedReferenceTests(unittest.TestCase):
             "x//escape",
         ):
             with self.subTest(name=name):
-                files = self.files | {runtime.CHART_PATH + "/" + name: b"PRIVATE"}
+                files = self.files | {runtime.service_chart("core-service") + "/" + name: b"PRIVATE"}
                 with self.assertRaisesRegex(ValueError, "Invalid published chart path"):
                     runtime.published_defaults(files)
 
@@ -82,7 +82,7 @@ class PublishedReferenceTests(unittest.TestCase):
         values = yaml.safe_load(self.files[self.path("core-service")])
         values["resources"]["limits"]["memory"] = "900Mi"
         self.files[self.path("core-service")] = yaml.safe_dump(values).encode()
-        name = runtime.CHART_PATH + "/templates/deployment.yaml"
+        name = runtime.service_chart("core-service") + "/templates/deployment.yaml"
         self.assertIn(b"timeoutSeconds: 8", self.files[name])
         self.files[name] = self.files[name].replace(
             b"timeoutSeconds: 8", b"timeoutSeconds: 20"

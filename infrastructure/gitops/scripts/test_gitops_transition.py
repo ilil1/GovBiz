@@ -27,10 +27,7 @@ class TransitionPlanTests(unittest.TestCase):
         fixtures.PreservationTests.setUpClass()
         cls.fork = Fork("alice/project", "main")
         cls.sha = "a" * 40
-        cls.files = {
-            runtime.CHART_PATH + "/" + name: payload
-            for name, payload in fixtures.PreservationTests.chart.items()
-        }
+        cls.files = dict(fixtures.PreservationTests.chart)
         cls.images = {}
         for i, service in enumerate(transition.SERVICES):
             values = yaml.safe_load(runtime.portfolio_defaults(service)[0])
@@ -216,7 +213,7 @@ class TransitionPlanTests(unittest.TestCase):
                 self.build()
 
     def test_missing_migration_hook_blocks_even_when_deployments_match(self):
-        self.publication[1].pop(runtime.CHART_PATH + "/templates/ops-migration.yaml")
+        self.publication[1].pop(runtime.service_chart("ops-service") + "/templates/ops-migration.yaml")
         with self.assertRaisesRegex(ValueError, "transition policy"):
             self.build()
 

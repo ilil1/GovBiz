@@ -12,7 +12,8 @@ import zipfile
 from pathlib import Path
 
 import yaml
-from check_evaluation import LANGFUSE_ORIGIN, render_bundle
+from chart_paths import EVALUATION_CHARTS, SERVICE_CHARTS, service_chart
+from check_evaluation import LANGFUSE_ORIGIN, render_runner
 from check_msa import policy_errors
 from deployment import commit_tree, source_checks
 from deployment_candidate import (
@@ -50,11 +51,12 @@ PROMPT_ENV = {
 TAG_PREFIX = "govbiz-local/"
 WORKFLOW = ".github/workflows/local-release.yml"
 SOURCE_PATHS = (
-    PREFIX + "charts/govbiz-service",
-    PREFIX + "charts/govbiz-evaluation",
+    PREFIX + "charts/govbiz-release",
+    *SERVICE_CHARTS,
+    EVALUATION_CHARTS["evaluation-runner"],
     PREFIX + "environments/portfolio",
     PREFIX + "environments/in-cluster",
-    PREFIX + "environments/evaluation",
+    PREFIX + "environments/evaluation/evaluation-runner.yaml",
     PREFIX + "environments/local-msa/web.yaml",
 )
 
@@ -217,37 +219,51 @@ def deployment_hooks(migration, tag, command="local_release"):
     return hooks
 
 
-def helm_env_transformer(workload, keys):
-    """Move Helm-owned entries into the final name-based merge, after Argo's runtime patch."""
-    metadata = workload["metadata"]
-    containers = []
-    for container in workload["spec"]["template"]["spec"]["containers"]:
-        env = container["env"]
-        managed = [item for item in env if item["name"] in keys]
-        if (
-            len(managed) != len(keys)
-            or {item["name"] for item in managed} != set(keys)
-            or any(
-                set(item) != {"name", "value"} or not isinstance(item["value"], str)
-                for item in managed
-            )
-        ):
-            raise ValueError("Expected one literal Helm value per managed environment variable")
-        container["env"] = [item for item in env if item["name"] not in keys]
-        containers.append({"name": container["name"], "env": managed})
-    patch = {
-        "apiVersion": workload["apiVersion"],
-        "kind": workload["kind"],
-        "metadata": {"name": metadata["name"], "namespace": metadata["namespace"]},
-        "spec": {"template": {"spec": {"containers": containers}}},
+def helm_release_files(source, workloads, managed_env):
+    """Package verified resources and public keys only. Never read the installed values here."""
+    chart = PREFIX + "charts/govbiz-release/"
+    files = {
+        "release/" + path: source[chart + path]
+        for path in ("Chart.yaml", "values.schema.json", "templates/resources.yaml")
     }
-    # Existing Applications can still contain stale literals. Merge by name, never by index.
-    return yaml.safe_dump({
-        "apiVersion": "builtin",
-        "kind": "PatchTransformer",
-        "metadata": {"name": metadata["name"] + "-helm-env"},
-        "patch": yaml.safe_dump(patch),
-    })
+    for name, resources in workloads.items():
+        keys = list(managed_env.get(name, ()))
+        for row in resources:
+            if row["kind"] not in ("Deployment", "Job"):
+                continue
+            pod = row["spec"]["template"]["spec"]
+            for container in pod["containers"]:
+                managed = [item for item in container.get("env", []) if item["name"] in keys]
+                if (
+                    len(managed) != len(keys)
+                    or {item["name"] for item in managed} != set(keys)
+                    or any(set(item) != {"name", "value"} or not isinstance(item["value"], str)
+                           for item in managed)
+                ):
+                    raise ValueError("Expected one literal Helm value per managed environment variable")
+            if name == RUNNER:
+                # The standalone chart needs a render-time claim. The release must use the
+                # installed claim exclusively, even if the standalone default changes.
+                results_claim(pod)
+                data = next(volume for volume in pod["volumes"] if volume["name"] == "data")
+                del data["persistentVolumeClaim"]["claimName"]
+        files[f"release/workloads/{name}.yaml"] = yaml.safe_dump(
+            {"managedKeys": keys, "resources": resources}, sort_keys=False
+        ).encode()
+    return files
+
+
+def render_release(files, values, helm="helm"):
+    """Check the same chart Argo CD uses. Keep private values out of Git, argv and logs."""
+    with tempfile.TemporaryDirectory(prefix="govbiz-release-check-") as directory:
+        root = Path(directory).resolve()
+        write_files(root, files)
+        output = subprocess.check_output(
+            [helm, "template", "govbiz", str(root / "release"), "--namespace", "govbiz-msa",
+             "--kube-version", KUBE_VERSION, "--values", "-"],
+            input=json.dumps(values).encode(), stderr=subprocess.PIPE, timeout=30,
+        )
+    return [row for row in yaml.safe_load_all(output) if row]
 
 
 def bundle(root, fork, sha, tag, receipts, helm="helm"):
@@ -258,7 +274,6 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
         validate_receipt(root, fork, sha, name, receipt)
     source = tracked_files(root, sha, SOURCE_PATHS)
     files = {}
-    transformers = []
     with tempfile.TemporaryDirectory(prefix="govbiz-local-release-") as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, source)
@@ -297,7 +312,7 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
                     helm,
                     "template",
                     name,
-                    str(gitops / "charts/govbiz-service"),
+                    str(checkout / service_chart(name)),
                     "--namespace",
                     "govbiz-msa",
                     "--kube-version",
@@ -321,41 +336,14 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
                 migration = next(row for row in resources if row["kind"] == "Job")
                 resources.remove(migration)
                 resources.extend(deployment_hooks(migration, tag))
-            if name in PROMPT_ENV:
-                for row in resources:
-                    if row["kind"] in ("Deployment", "Job"):
-                        transformers.append(helm_env_transformer(row, PROMPT_ENV[name]))
-            files[f"release/{name}.yaml"] = yaml.safe_dump_all(
-                resources, sort_keys=False
-            ).encode()
-        evaluation = {
-            name: values(f"environments/evaluation/{name}.yaml")
-            for name in ("prefect", RUNNER)
-        }
-        runner_image = receipts[RUNNER]["repository"] + "@" + receipts[RUNNER]["digest"]
-        for value in evaluation.values():
-            value["replicas"] = 1
-            value["storage"]["node"] = "govbiz-local-control-plane"
-        evaluation[RUNNER]["image"] = runner_image
-        evaluation[RUNNER]["runner"]["langfuseUrl"] = LANGFUSE_ORIGIN
-        rendered = render_bundle(
-            evaluation,
-            "govbiz-evaluation",
-            helm,
-            chart=gitops / "charts/govbiz-evaluation",
-        )
-        files[f"release/{RUNNER}.yaml"] = yaml.safe_dump_all(
-            rendered[RUNNER], sort_keys=False
-        ).encode()
-    files["release/kustomization.yaml"] = yaml.safe_dump(
-        {
-            "apiVersion": "kustomize.config.k8s.io/v1beta1",
-            "kind": "Kustomization",
-            "resources": [name + ".yaml" for name in WORKLOADS],
-            "transformers": transformers,
-        },
-        sort_keys=False,
-    ).encode()
+            files[name] = resources
+        runner = values("environments/evaluation/evaluation-runner.yaml")
+        runner["replicas"] = 1
+        runner["storage"]["node"] = "govbiz-local-control-plane"
+        runner["image"] = receipts[RUNNER]["repository"] + "@" + receipts[RUNNER]["digest"]
+        runner["runner"]["langfuseUrl"] = LANGFUSE_ORIGIN
+        files[RUNNER] = render_runner(runner, helm, root=checkout)
+    files = helm_release_files(source, files, PROMPT_ENV)
     files["release-record.json"] = encoded(
         {
             "schema": "govbiz-local-release-v1",
@@ -382,6 +370,16 @@ def runtime_environment(env, managed):
         if key in seen:
             raise ValueError("Duplicate environment variable in the installed workload")
         seen.add(key)
+        if (
+            set(item) - {"name", "value", "valueFrom"}
+            or not isinstance(item.get("value", ""), str)
+            or ("valueFrom" in item and (
+                "value" in item or not isinstance(item["valueFrom"], dict) or not item["valueFrom"]
+            ))
+        ):
+            raise ValueError("Invalid environment variable or reference")
+        if key.endswith(("_API_KEY", "_PASSWORD", "_SECRET", "_SECRET_KEY", "_TOKEN")) and item.get("value"):
+            raise ValueError("Installed credentials must use Secret references")
         if key not in managed:
             kept.append(item)
         elif set(item) != {"name", "value"} or not isinstance(item["value"], str):
@@ -389,13 +387,29 @@ def runtime_environment(env, managed):
     return kept
 
 
-def runtime_patches(
+def results_claim(pod):
+    data = [volume for volume in pod.get("volumes", []) if volume["name"] == "data"]
+    claim = data[0].get("persistentVolumeClaim", {}).get("claimName") if len(data) == 1 else None
+    if not isinstance(claim, str) or not claim.strip():
+        raise ValueError("Expected a single data volume referencing the existing results PVC")
+    return claim
+
+
+def has_extra_settings(pod, runner):
+    """Never silently discard a second claim or a bulk environment source."""
+    return any(c.get("envFrom") for c in pod["containers"]) or any(
+        "persistentVolumeClaim" in volume and (not runner or volume["name"] != "data")
+        for volume in pod.get("volumes", [])
+    )
+
+
+def runtime_values(
     runtime,
     workloads=WORKLOADS,
     *,
-    preserve_placement=False,
     replica_bounds=None,
     managed_env=PROMPT_ENV,
+    require_free=True,
 ):
     """Keep installed environment/Secret references and results PVC, never images."""
     deployments = [
@@ -407,7 +421,7 @@ def runtime_patches(
     by_name = {row["metadata"]["name"]: row for row in deployments}
     if len(deployments) != len(workloads) or set(by_name) != set(workloads):
         raise ValueError("Export all installed application Deployments")
-    patches = []
+    values = {}
     for name in workloads:
         row = by_name[name]
         namespace = (
@@ -420,17 +434,19 @@ def runtime_patches(
             or type(desired) is not int
             or not minimum <= desired <= maximum
         ):
-            raise ValueError("Only an installed, running local stack can be adopted")
+            raise ValueError("Only installed workloads within replica bounds can be adopted")
         pod = row["spec"]["template"]["spec"]
         containers = pod["containers"]
         expected = [name, "ops-sync"] if name == "ops-service" else [name]
         if [container["name"] for container in containers] != expected:
             raise ValueError("Unexpected container layout; review before adoption")
+        if has_extra_settings(pod, name == RUNNER):
+            raise ValueError("Review extra environment sources or volumes before adoption")
         if name in ("ops-service", RUNNER):
             environment = {
                 item["name"]: item.get("value") for item in containers[0].get("env", [])
             }
-            if any(
+            if require_free and any(
                 environment.get(flag, "false") != "false"
                 for flag in (
                     "LLMOPS_LIVE_ENABLED",
@@ -438,11 +454,11 @@ def runtime_patches(
                 )
             ):
                 raise ValueError(
-                    "Automatic local releases currently require the free evaluation profile"
+                    "Initial adoption requires the free evaluation profile"
                 )
-            if name == "ops-service" and environment.get("LLMOPS_LIVE_FORCE_DISABLED") != "true":
+            if require_free and name == "ops-service" and environment.get("LLMOPS_LIVE_FORCE_DISABLED") != "true":
                 raise ValueError(
-                    "Automatic local releases currently require the free evaluation profile"
+                    "Initial adoption requires the free evaluation profile"
                 )
             if name == RUNNER and (
                 environment.get("LLMOPS_OPS_API_URL")
@@ -452,70 +468,18 @@ def runtime_patches(
                 raise ValueError(
                     "Complete the in-cluster evaluation migration before adoption"
                 )
-        ops = []
-        if name in (*SERVICES, WEB):
-            environments = [
-                runtime_environment(container.get("env", []), managed_env.get(name, ()))
-                for container in containers
-            ]
-            if name == "ops-service" and environments[0] != environments[1]:
-                raise ValueError("Ops API and sync environment must agree")
-            for index, environment in enumerate(environments):
-                ops.append(
-                    {
-                        "op": "add",
-                        "path": f"/spec/template/spec/containers/{index}/env",
-                        "value": environment,
-                    }
-                )
-            if preserve_placement:
-                ops.append(
-                    {
-                        "op": "add",
-                        "path": "/spec/template/spec/nodeSelector",
-                        "value": pod["nodeSelector"],
-                    }
-                )
-        else:
-            # Do not carry runner flags/API keys across releases: its free-only contract is in Git.
-            claim = next(
-                volume["persistentVolumeClaim"]
-                for volume in pod["volumes"]
-                if volume["name"] == "data"
-            )
-            ops.extend(
-                [
-                    {
-                        "op": "add",
-                        "path": "/spec/template/spec/nodeSelector",
-                        "value": pod["nodeSelector"],
-                    },
-                    {
-                        "op": "replace",
-                        "path": "/spec/template/spec/volumes/0/persistentVolumeClaim/claimName",
-                        "value": claim["claimName"],
-                    },
-                ]
-            )
-        patches.append(
-            {
-                "target": {"kind": "Deployment", "name": name, "namespace": namespace},
-                "patch": json.dumps(ops),
-            }
-        )
-        if name == "ops-service":
-            for phase in ("prepare", "resume"):
-                patches.append(
-                    {
-                        "target": {
-                            "kind": "Job",
-                            "name": "ops-service-release-" + phase,
-                            "namespace": namespace,
-                        },
-                        "patch": json.dumps(ops[:1]),
-                    }
-                )
-    return patches
+        environments = [
+            runtime_environment(container.get("env", []), managed_env.get(name, ()))
+            for container in containers
+        ]
+        if name == "ops-service" and environments[0] != environments[1]:
+            raise ValueError("Ops API and sync environment must agree")
+        values[name] = {"env": environments[0]}
+        if name == RUNNER or pod.get("nodeSelector"):
+            values[name]["nodeSelector"] = pod["nodeSelector"]
+        if name == RUNNER:
+            values[name]["existingClaim"] = results_claim(pod)
+    return values
 
 
 def application(fork, runtime):
@@ -555,7 +519,7 @@ def application(fork, runtime):
                     "path": "release",
                     "tagPrefix": TAG_PREFIX,
                     "targetRevision": ">=1.0.0 <2.0.0",
-                    "kustomize": {"patches": runtime_patches(runtime)},
+                    "helm": {"valuesObject": {"runtime": runtime_values(runtime)}},
                 },
                 "syncPolicy": {
                     "automated": {"enabled": True, "prune": False, "selfHeal": False},

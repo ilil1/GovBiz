@@ -13,6 +13,7 @@ from urllib.parse import quote
 import evaluation_pvc_restore as pvc_restore
 import fork_cluster
 import yaml
+from chart_paths import EVALUATION_CHARTS
 from check_evaluation import COMPONENTS, prefect_egress, render_bundle, runner_egress
 from deployment import source_checks, verified_release
 from deployment_candidate import (
@@ -36,7 +37,6 @@ REPORTS = {
     "evaluation-publication-evaluation-runner",
     "evaluation-publication-result",
 }
-CHART = "infrastructure/gitops/charts/govbiz-evaluation"
 VALUES = "infrastructure/gitops/environments/evaluation"
 NAMESPACE = "govbiz-evaluation"
 PROJECT = "govbiz-evaluation"
@@ -212,7 +212,7 @@ def argo_plan(fork, sha, values):
                     "source": {
                         "repoURL": fork.url,
                         "targetRevision": sha,
-                        "path": CHART,
+                        "path": EVALUATION_CHARTS[name],
                         "helm": {
                             "releaseName": name,
                             "kubeVersion": KUBE_VERSION,
@@ -269,7 +269,7 @@ def plan(
     receipt = checked_runner_receipt(root, fork, sha, release, get)
     runner_image = receipt["repository"] + "@" + receipt["digest"]
     verify_pull_rights(None, None, {"images": {RUNNER: runner_image}})
-    files = tracked_files(root, sha, (CHART, VALUES))
+    files = tracked_files(root, sha, (*EVALUATION_CHARTS.values(), VALUES))
     values = {
         name: yaml.load(files[VALUES + "/" + name + ".yaml"], Loader=UniqueLoader)
         for name in COMPONENTS
@@ -285,12 +285,13 @@ def plan(
     with tempfile.TemporaryDirectory(
         prefix="govbiz-evaluation-publication-"
     ) as directory:
-        checkout = Path(directory)
+        checkout = Path(directory).resolve()
         write_files(checkout, files)
-        metadata = yaml.load(files[CHART + "/Chart.yaml"], Loader=UniqueLoader)
-        if metadata.get("dependencies"):
-            raise ValueError("Evaluation chart cannot fetch untracked dependencies")
-        rendered = render_bundle(values, NAMESPACE, helm, chart=checkout / CHART)
+        for chart in EVALUATION_CHARTS.values():
+            metadata = yaml.load(files[chart + "/Chart.yaml"], Loader=UniqueLoader)
+            if metadata.get("dependencies"):
+                raise ValueError("Evaluation chart cannot fetch untracked dependencies")
+        rendered = render_bundle(values, NAMESPACE, helm, root=checkout)
     if set(rendered) != set(COMPONENTS):
         raise ValueError("All evaluation releases must be rendered")
     for name, rows in rendered.items():

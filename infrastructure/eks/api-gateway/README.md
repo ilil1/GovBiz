@@ -18,9 +18,9 @@ GovBiz 관리자 → /ops/traces → /api/v1/ops/traces
 `in-cluster/ops-service.yaml`의 `opsTraces.enabled=true`가 API·sync·migration에 같은 전용
 Secret 참조를 제공합니다.
 `langfuse-web-ingress`는 `govbiz-msa`의 `ops-service`에서 3000 포트로 들어오는 요청을 허용합니다.
-기존 Argo Application이 환경변수 목록을 별도 patch로 보존하는 배포에서는 동일한 설정을
-Ops API·sync와 두 release hook의 보존 env patch에도 추가해야 합니다. 기존 env 배열·다른 Secret
-참조를 유지하고 Langfuse 두 키만 `ops-langfuse`로 참조합니다. 관측 서비스 NetworkPolicy는
+Ops API와 `ops-sync`는 Argo CD Application의 `spec.source.helm.valuesObject.runtime.ops-service.env`를
+공유합니다. 두 배포 Job에 별도 환경변수를 지정한 경우에도 같은 추적 설정이 필요합니다.
+기존 환경변수와 다른 Secret 참조를 유지하고 Langfuse 두 키만 `ops-langfuse`로 참조합니다. 관측 서비스 NetworkPolicy는
 앱 자동 배포 대상에 포함되지 않으므로 해당 정책 변경도 별도로 적용합니다.
 실제 앱 배포는 동일 main SHA의 필수 CI와 기존 Argo·Vercel
 배포 경로를 따릅니다. 연결 설정이 없거나 Langfuse 장애가 있으면 빈 목록 대신 오류를 표시합니다.
@@ -30,13 +30,13 @@ GovBiz 추적 조회는 이 주소나 고정 IP 허용 규칙에 의존하지 �
 
 ### 기존 운영 환경의 추적 연결 설정 보완
 
-앱 이미지가 최신이어도 Argo의 환경변수 보존 패치에 추적 설정이 없으면
+앱 이미지가 최신이어도 Application의 Helm 값에 추적 설정이 없으면
 `/api/v1/ops/traces`가 `503`을 반환합니다. `ops-langfuse` Secret과 Langfuse ingress 허용도
-함께 필요합니다. EKS 배포 전 검사는 네 환경 패치가 잘못된 경우
+함께 필요합니다. EKS 배포 전 검사는 Ops 공통 설정 또는 개별 Job의 추적 설정이 잘못된 경우
 `OPS_TRACES_RUNTIME_CONFIG_MISSING`으로 중단합니다.
 
 [수정안 준비 도구](../ops_traces.py)는 저장한 JSON만 읽고 클러스터를 변경하지 않습니다.
-기존 다른 환경변수·패치를 보존한 Application 수정안, Ops의 TCP 3000 접근만 추가하는 정책
+다른 환경변수·노드 배치·PVC 참조를 보존한 Application 수정안, Ops의 TCP 3000 접근만 추가하는 정책
 수정안, 기존 Core 프로젝트의 두 키만 복사한 전용 Secret을 생성합니다.
 다음 명령은 관리 API에 접근할 수 있는 운영자가 저장소 루트에서 실행합니다.
 
@@ -138,8 +138,8 @@ Langfuse DB·Redis·MinIO·ClickHouse와 Prefect에는 외부 경로를 추가�
 4. Langfuse 웹과 worker의 `NEXTAUTH_URL`을 새 HTTPS 루트로 맞추고 순서대로 교체해 Ready를 확인한다.
    기존 Secret·DB·볼륨·프로젝트 ID는 유지한다.
 5. Ops `LANGFUSE_PROJECT_URL`을 프로젝트 기본 주소로 바꾼다. Argo가 관리하는 운영 Ops는
-   `govbiz-eks` Application의 `spec.source.kustomize.patches` 안에 있는 Ops 환경설정 패치에도
-   **같은 값을 보존**한다. 다른 환경변수·Secret 참조·배치 패치를 유지하면서 해당 키만 갱신하고
+   `govbiz-eks` Application의 `spec.source.helm.valuesObject.runtime.ops-service.env`에도
+   같은 값을 보존한다. 다른 환경변수·Secret 참조·노드 배치를 유지하면서 해당 키만 갱신하고
    동기화한다. Deployment만 직접 바꾸면 후속 배포에서 기존 주소로 돌아갈 수 있다.
 6. 관리자 IPv4를 설정하고 Langfuse 자체 HTTPS 로그인·프로젝트 traces 조회를 확인한다.
    허용하지 않은 IP와 잘못된 origin 비밀값의 요청은 차단되는지 함께 확인한다.

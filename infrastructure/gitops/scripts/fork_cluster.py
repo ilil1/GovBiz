@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 import uuid
 
 import yaml
+from chart_paths import service_chart_dir
 
 from check_msa import ROOT, REPOSITORY_ROOT, SERVICES, NAMESPACE, policy_errors
 from check_portfolio import free_runtime_errors
@@ -281,7 +282,7 @@ def render_services(helm, images=None, root=ROOT, overlay=None, services=SERVICE
             extra = ["--set", "localMode=true", "--set-json", "imagePullSecrets=[]", "--set-string", "image.repository=" + repository,
                      "--set-string", "image.tag=" + tag, "--set-string", "image.digest=", "--set-string", "image.pullPolicy=Never"]
         override = (overlay or {}).get(service)
-        output = run([helm, "template", service, root / "charts/govbiz-service", "-n", NAMESPACE, "-f", values, *extra,
+        output = run([helm, "template", service, service_chart_dir(root, service), "-n", NAMESPACE, "-f", values, *extra,
                       *(["-f", "-"] if override else [])],
                      **({"data": yaml.safe_dump(override)} if override else {}), capture=True)
         sync_values = dict(source_values.get("opsSync", {}))

@@ -1,0 +1,52 @@
+{{- /* Only read approved resources from the tag. Never evaluate runtime values as templates. */ -}}
+{{- $files := .Files.Glob "workloads/*.yaml" }}
+{{- range $name := list "core-service" "catalog-service" "ai-service" "ops-service" "evaluation-runner" }}
+  {{- if not (hasKey $.Values.runtime $name) }}{{- fail "Missing installed workload" }}{{- end }}
+  {{- if not ($.Files.Get (printf "workloads/%s.yaml" $name)) }}{{- fail "Incomplete release" }}{{- end }}
+{{- end }}
+{{- range $path, $_ := $files }}
+  {{- $workload := $.Files.Get $path | fromYaml }}
+  {{- $name := trimSuffix ".yaml" (base $path) }}
+  {{- $runtime := required (printf "Missing runtime for %s" $name) (index $.Values.runtime $name) }}
+  {{- range $row := required "Empty release workload" $workload.resources }}
+    {{- if or (eq $row.kind "Deployment") (eq $row.kind "Job") }}
+      {{- $pod := $row.spec.template.spec }}
+      {{- $config := $runtime }}
+      {{- if eq $row.kind "Job" }}
+        {{- /* The two hooks inherit Ops values unless the installation has a distinct setting. */}}
+        {{- $hook := default dict (index $.Values.runtime $row.metadata.name) }}
+        {{- $config = mergeOverwrite (deepCopy $runtime) $hook }}
+      {{- end }}
+      {{- with $config.nodeSelector }}{{- $_ := set $pod "nodeSelector" . }}{{- end }}
+      {{- if eq $name "evaluation-runner" }}
+        {{- $claim := required "Missing installed results PVC" $runtime.existingClaim }}
+        {{- range $volume := $pod.volumes }}
+          {{- if eq $volume.name "data" }}
+            {{- $_ := set $volume.persistentVolumeClaim "claimName" $claim }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+      {{- range $container := $pod.containers }}
+        {{- $env := list }}
+        {{- range $entry := $container.env }}
+          {{- if has $entry.name $workload.managedKeys }}
+            {{- $env = append $env $entry }}
+          {{- end }}
+        {{- end }}
+        {{- $seen := dict }}
+        {{- range $entry := $config.env }}
+          {{- if hasKey $seen $entry.name }}{{- fail "Duplicate installed environment variable" }}{{- end }}
+          {{- $_ := set $seen $entry.name true }}
+          {{- if has $entry.name $workload.managedKeys }}
+            {{- if hasKey $entry "valueFrom" }}{{- fail "Public setting conflicts with a runtime reference" }}{{- end }}
+          {{- else }}
+            {{- $env = append $env $entry }}
+          {{- end }}
+        {{- end }}
+        {{- $_ := set $container "env" $env }}
+      {{- end }}
+    {{- end }}
+---
+{{ toYaml $row }}
+  {{- end }}
+{{- end }}

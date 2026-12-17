@@ -5,8 +5,9 @@ import re
 import subprocess
 
 import yaml
+from chart_paths import service_chart, service_chart_dir
 
-from check_msa import ROOT, SERVICES, NAMESPACE, REPOSITORY_URL, REPOSITORY_BRANCH, CHART_PATH, policy_errors
+from check_msa import ROOT, SERVICES, NAMESPACE, REPOSITORY_URL, REPOSITORY_BRANCH, policy_errors
 
 
 def free_runtime_errors(service, values):
@@ -55,7 +56,7 @@ def errors(root=ROOT, helm="helm"):
         spec = app["spec"]
         if (spec["project"] != "govbiz-portfolio" or spec["destination"] != expected
                 or spec["source"] != {"repoURL": project["sourceRepos"][0], "targetRevision": REPOSITORY_BRANCH,
-                    "path": CHART_PATH, "helm": {"releaseName": service,
+                    "path": service_chart(service), "helm": {"releaseName": service,
                     "valueFiles": [f"../../environments/portfolio/{service}.yaml"]}}
                 or spec["syncPolicy"] != {"automated": {"enabled": False, "prune": False, "selfHeal": False},
                     "syncOptions": ["FailOnSharedResource=true"],
@@ -78,7 +79,7 @@ def errors(root=ROOT, helm="helm"):
         if service == "catalog-service" and any(values["env"].get(s + "_SYNC_ENABLED") != "false"
                 for s in ("BIZINFO", "KSTARTUP", "MSIT", "CNTRADE_NOTICE")):
             problems.append("Real data collection must be configured separately")
-        result = subprocess.check_output([helm, "template", service, str(root / "charts/govbiz-service"),
+        result = subprocess.check_output([helm, "template", service, str(service_chart_dir(root, service)),
                                          "-n", NAMESPACE, "-f", str(path)], text=True, timeout=30)
         problems.extend(policy_errors(service, list(yaml.safe_load_all(result))))
     return problems
@@ -112,7 +113,7 @@ def fork_errors(fork, root=ROOT, helm="helm"):
             if values != expected:
                 problems.append(service + ": personal values differ from the safe local-runtime contract or verified digest")
                 continue
-            rendered = subprocess.check_output([helm, "template", service, str(root / "charts/govbiz-service"),
+            rendered = subprocess.check_output([helm, "template", service, str(service_chart_dir(root, service)),
                                                 "-n", NAMESPACE, "-f", str(path)], text=True, timeout=30)
             problems.extend(policy_errors(service, list(yaml.safe_load_all(rendered))))
     except (ValueError, KeyError, TypeError, FileNotFoundError) as error:

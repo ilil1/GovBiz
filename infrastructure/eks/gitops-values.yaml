@@ -42,4 +42,3 @@ placement:
   ai-service: observability
   ops-service: application
   evaluation-runner: observability
-resultsClaim: results-cutover

@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["component", "replicas", "image", "allowLocalImages", "imagePullSecrets", "storage", "runner", "resources"],
+  "required": ["component", "replicas", "image", "allowLocalImages", "imagePullSecrets", "storage", "resources"],
   "properties": {
-    "component": {"enum": ["prefect", "evaluation-runner"]},
+    "component": {"const": "prefect"},
     "replicas": {"type": "integer", "minimum": 0, "maximum": 1},
     "image": {"type": "string", "minLength": 1},
     "allowLocalImages": {"type": "boolean"},
@@ -16,17 +16,6 @@
       "properties": {
         "existingClaim": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"},
         "node": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"}
-      }
-    },
-    "runner": {
-      "type": "object", "additionalProperties": false,
-      "required": ["opsApiUrl", "langfuseUrl"],
-      "properties": {
-        "opsApiUrl": {"type": "string"}, "langfuseUrl": {"type": "string"},
-        "openaiIPv4": {
-          "type": "array", "uniqueItems": true, "maxItems": 32,
-          "items": {"type": "string", "format": "ipv4"}
-        }
       }
     },
     "resources": {

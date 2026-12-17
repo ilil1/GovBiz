@@ -1,0 +1,19 @@
+# One release per component. No PVC, Secret, namespace or migration ownership.
+component: evaluation-runner
+replicas: 0
+image: ""
+# Disposable CI clusters only. Real candidates require immutable image references.
+allowLocalImages: false
+# Only the in-cluster evaluation profile enables scheduling and model calls.
+liveEvaluation: false
+imagePullSecrets: []
+storage:
+  existingClaim: ""
+  node: ""
+runner:
+  opsApiUrl: ""
+  langfuseUrl: ""
+  openaiIPv4: []
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: "1", memory: 1Gi}

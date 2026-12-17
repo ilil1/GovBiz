@@ -9,7 +9,10 @@ CodeBuild는 이미지 빌드·ECR 발행·검증된 Git 배포 태그 발행을
 ## 현재 배포 대상
 
 `govbiz-eks`는 Core·Catalog·AI·Ops와 평가 실행기까지 Deployment 5개를 갱신합니다.
-웹은 Vercel, Prefect는 별도로 관리합니다. 아래의 과거 배포 기록은 당시 구성을 기준으로 합니다.
+Argo CD는 배포 태그의 `release/` Helm 차트를 렌더링합니다. API Gateway는 별도
+[Kustomize 구성](api-gateway/kustomization.yaml)을 유지합니다. 웹은 Vercel, Prefect는 별도로 관리합니다.
+기존 Application의 [Helm 전환](#기존-application을-helm으로-전환)은 한 번만 진행합니다.
+아래의 과거 배포 기록은 당시 구성을 기준으로 합니다.
 
 기존 환경 전환 시 평가 접수를 잠시 중지하고 진행 중인 실행이 끝난 뒤
 [파일 기반 결과의 DB 이관](../../backend/ops-service/README.md#기존-평가-결과-db-이관)을 확인합니다.
@@ -74,8 +77,8 @@ Application의 기존 Kustomize patch에 `/spec/template/spec/nodeSelector`를 �
 현재는 두 Job을 확장 가능한 `govbiz.io/workload-pool=application`에 배치하여
 고정 관측 노드의 CPU 예약 공간이 부족해도 배포를 진행할 수 있습니다. 두 Job은 순서대로 실행하며,
 업무 Deployment의 배치와 Git에서 정한 이미지·명령·자원 요청은 유지합니다.
-Application을 다시 생성할 때 이 Job 배치도 반영해야 합니다. `gitops.py application`의
-기본 출력에는 이 클러스터의 자원 여유를 반영한 Job 배치가 포함되지 않습니다.
+새 배포 차트에서 두 Job은 기본적으로 Ops의 배치 설정을 상속합니다.
+기존 Job에 별도로 지정한 노드는 전환 시 해당 Job의 `nodeSelector`에 보존합니다.
 기존 앱 6개의 환경변수·자원·명령·PVC·노드 배치와 Service 5개의 selector·포트를 대조했습니다.
 배포되는 NetworkPolicy 2개도 기존 허용 통신과 같음을 확인했습니다.
 운영 환경이 포함된 Application·수집 JSON은 비공개로 보관하고 Git에 추가하지 않습니다.
@@ -115,7 +118,7 @@ Application을 다시 생성할 때 이 Job 배치도 반영해야 합니다. `g
 
 기존 두 노드에 자동 확장을 적용할 때는 [자동 확장 안내](autoscaling/README.md)를 먼저 따른다.
 Core·AI는 HPA가 replica 수를 관리하므로 Application의 해당 두 Deployment에만
-`/spec/replicas` 무시와 `RespectIgnoreDifferences=true`를 적용한다. 기존 비공개 patch의 노드 선택을 갱신한다.
+`/spec/replicas` 무시와 `RespectIgnoreDifferences=true`를 적용한다. 비공개 Helm 값의 `nodeSelector`를 갱신한다.
 Core의 정상 종료 설정은 `gitops-values.yaml`에서 관리한다. 자동 배포는 평가·DB의
 단일 실행 조건과 정확한 이미지·소스·최종 준비 상태 검증을 계속 유지한다.
 
@@ -144,9 +147,9 @@ Core의 정상 종료 설정은 `gitops-values.yaml`에서 관리한다. 자동 
    업무 namespace의 Core·Catalog·AI·Ops, 평가 namespace의 실행기가 대상입니다.
    다른 클러스터, 기존 Argo 소유권, 바뀐 selector, 정지된 앱, 미복구 배포 표시,
    활성 유료·정기 평가 설정은 자동 인계를 거절합니다. 기존 환경·Secret 참조·결과 PVC·노드 배치를 보존합니다.
-   Helm 결과와 보존 patch를 오프라인 렌더링해 기존 Service selector·포트·자원·볼륨과 대조합니다.
-   이미지·실행 명령은 Git에서 갱신되도록 보존 patch에서 제외합니다.
-   `gitops-values.yaml`의 `services.<서비스>.env`에 선언한 이름은 새 비공개 patch에서 제외합니다.
+   차트와 Application의 Helm 값을 함께 렌더링해 기존 Service selector·포트·자원·볼륨과 대조합니다.
+   이미지·실행 명령과 `gitops-values.yaml`의 `services.<서비스>.env`에 선언한 항목은
+   검증한 Git 태그에서 가져옵니다.
    나머지 환경변수와 Secret 참조는 기존 순서대로 보존합니다. 운영 Secret 값은 Git 태그에 포함하지 않습니다.
 5. 생성한 AppProject·Application을 검토해 적용합니다. DB·PVC·Secret·StatefulSet과
    Prefect·Langfuse·API Gateway는 이 Application이 소유하지 않습니다.
@@ -155,7 +158,7 @@ Core의 정상 종료 설정은 `gitops-values.yaml`에서 관리한다. 자동 
    태그가 이미 있으면 적용 전에 해당 소스·CI·이미지를 확인해야 합니다.
 6. 새 코드가 개인 main에 반영되고 같은 SHA의 필수 CI 5개가 통과한 뒤 활성화합니다.
    CodeBuild는 먼저 Argo source·자동 sync 설정과 자신의 앱 교체 권한 부재를 검사합니다.
-   ECR 발행 후 Helm 4.3.0으로 YAML을 만들고 CI run/attempt와 ECR digest를 재확인해 Git 태그를 발행합니다.
+   ECR 발행 후 Helm 4.3.0으로 배포 차트를 검증하고 CI run/attempt와 ECR digest를 재확인해 Git 태그를 발행합니다.
    Git contents write 토큰은 이 단계에 필요하며, 코드가 배포 브랜치·기존 태그를 갱신하지 않도록 제한합니다.
    원격 태그 보호 정책은 저장소에서 별도로 적용해야 합니다.
 7. Argo PreSync가 접수를 중지하고 진행 중인 평가 종료를 확인한 뒤 migration을 수행합니다.
@@ -165,72 +168,67 @@ Core의 정상 종료 설정은 `gitops-values.yaml`에서 관리한다. 자동 
 
 ## 환경변수 관리
 
-| 변경 대상 | 수정 위치 |
+CodeBuild는 검증된 소스의 [공통 HTTP 차트](../gitops/charts/govbiz-service/)로 Core·Catalog·AI를,
+[Ops 전용 차트](../gitops/charts/govbiz-ops/)와 [평가 실행기 전용 차트](../gitops/charts/govbiz-evaluation-runner/)로
+나머지 두 Deployment를 렌더링합니다. 이미지 digest를 고정하고 배포 정책을 검사합니다.
+Prefect 서버의 차트와 저장소는 앱 배포 대상에서 제외합니다. 검증된 리소스와 [배포 차트](../gitops/charts/govbiz-release)를
+불변 Git 태그의 `release/`에 묶습니다. 태그 발행 직전에는 Application의 운영 설정을 넣어
+다시 렌더링하고 5개 Deployment의 환경변수·노드 배치·기존 결과 PVC 참조를 대조합니다.
+Argo CD도 이 차트에 같은 값을 넣어 PreSync, 서비스 갱신, PostSync를 한 번의 동기화로 처리합니다.
+
+| 항목 | 관리 위치 |
 |---|---|
-| Core 문서 생성·종료 설정, 외부 웹 주소, Langfuse 환경, 운영 프롬프트 설정 | [EKS Helm values](gitops-values.yaml)의 `services.<서비스>.env` |
-| 설치 환경별 DB 연결, 평가 실행 허용 여부, Secret 참조 | 비공개 Argo CD Application의 Kustomize patch |
-| 비밀번호와 API 키 원문 | 해당 namespace의 Kubernetes Secret |
+| Core 문서 생성·종료 설정, 외부 웹 주소, Langfuse 환경, 운영 프롬프트 | [EKS Helm values](gitops-values.yaml)의 `services.<서비스>.env` |
+| DB 연결, 평가 실행 허용 여부, Secret 참조, 노드 배치 | 비공개 Application의 `spec.source.helm.valuesObject.runtime.<서비스>` |
+| 평가 실행기의 기존 결과 PVC 이름 | `runtime.evaluation-runner.existingClaim` |
+| 비밀번호와 API 키 원문 | 각 namespace의 Kubernetes Secret |
 
-CodeBuild는 Helm으로 렌더링한 공개 환경변수를 서비스별로 추출해
-`release/kustomization.yaml`의 `PatchTransformer`에 한 번만 기록합니다.
-Argo CD가 먼저 기존 환경변수와 Secret 참조를 적용하고, 마지막에 공개 설정을 이름별로 병합합니다.
-예를 들어 기존 Core 설정에 예전 웹 주소가 남아 있어도 새 태그의 주소를 사용합니다.
-Ops API·`ops-sync`와 배포 전후 Job에도 같은 Ops 값을 적용합니다.
-평가 실행기는 별도 평가 Chart에서 환경변수를 관리합니다.
+차트는 공개 설정을 이름별로 한 번만 넣고 설치 환경별 변수와 Secret 참조의 순서를 보존합니다.
+같은 이름의 과거 문자열이 있으면 공개 설정을 적용합니다. 중복 이름이나 공개 설정과 충돌하는
+`valueFrom`은 거절합니다. Ops API와 `ops-sync`는 `runtime.ops-service.env`를 공유합니다.
+두 Job도 기본적으로 이 값을 사용합니다. 기존 Job에 별도 설정이 있을 때만 해당 Job의 값을 보존합니다.
 
-서비스별 YAML 하나만 보면 최종 환경변수를 확인할 수 없습니다. 검토할 때는
-`release/` 디렉터리 전체와 Application patch를 함께 렌더링합니다.
-공개 설정과 같은 이름의 Secret 참조가 있거나 한 컨테이너에 같은 이름이 중복되면 배포를 중단합니다.
-기존 patch에서 비공개로 관리하던 항목을 공개 설정으로 전환할 때는 먼저 값의 공개 가능 여부를 검토합니다.
+결과 PVC는 평가 실행기의 `data` 볼륨에서 이름으로 찾습니다. 차트는 기존 PVC를 연결하며
+PVC·PV·Secret·DB 리소스를 만들거나 삭제하지 않습니다. 별도 PVC나 `envFrom`이 발견되면 누락을
+막기 위해 인계를 중단합니다. 새 배포에서 사용하지 않는 과거 태그도 그대로 둡니다.
 
-### 기존 Application의 중복 값 정리
+## 기존 Application을 Helm으로 전환
 
-새 배포 태그가 먼저 동기화되면 기존 비공개 patch에 남은 같은 이름의 문자열은 더 이상 관리할 필요가 없습니다.
-정리는 선택 사항입니다. 새 태그에 적용한 소스와 해당 배포 커밋이 모두 로컬 Git에 있는 상태에서 진행합니다.
-공개 키를 나중에 삭제하려면 이전 값이 다시 적용되지 않도록 기존 patch를 먼저 확인합니다.
+1. 기존 Kustomize 방식의 `govbiz-eks` Application이 `Synced / Healthy`이고 마지막 동기화가
+   성공했는지 확인합니다. 배포 workflow 발행을 잠시 보류하고 진행 중인 작업이 끝날 때까지 기다립니다.
+   운영 DB와 결과 PVC 백업, 현재 Application과 배포 태그를 보관합니다.
+2. 시드니 EKS 전용 kubeconfig의 대상과 계정을 확인한 뒤 현재 Application과 5개 Deployment를
+   비공개 경로에 저장합니다. `runtime.json`은 [최초 인계](#최초-인계-순서)와 같은 형식입니다.
+   `govbiz-msa`의 Core·Catalog·AI·Ops와 `govbiz-evaluation`의 평가 실행기만 포함합니다.
 
-```sh
-umask 077
-GOVBIZ_EKS_KUBECONFIG=/path/to/eks-kubeconfig
-kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" config current-context
-mkdir -p .data/eks-argo
-kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" -n argocd get application govbiz-eks -o json \
-  > .data/eks-argo/application.json
-python -B infrastructure/eks/gitops.py prune-helm-env \
-  --application .data/eks-argo/application.json --output .data/eks-argo/prune.patch.json
-```
+   ```sh
+   umask 077
+   mkdir -p .data/eks-argo
+   kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" -n argocd get application govbiz-eks -o json \
+     > .data/eks-argo/application.json
+   python -B infrastructure/eks/gitops.py migrate-helm \
+     --application .data/eks-argo/application.json \
+     --runtime .data/eks-argo/runtime.json \
+     --output .data/eks-argo/helm.patch.json
+   ```
 
-도구는 클러스터에 접속하지 않습니다. 내보낸 Application의 동기화 성공 여부와 revision을 확인하고
-해당 Git 커밋을 `kubectl kustomize`로 정리 전후 두 번 렌더링합니다. 결과가 달라지면 파일을 만들지 않습니다.
-출력 파일은 기존 설정과 `resourceVersion`을 담은 비공개 merge patch입니다.
-입력과 출력 모두 Git·이슈·CI artifact에 올리지 않습니다. 기존 파일은 덮어쓰지 않습니다.
+3. 도구는 클러스터에 접속하지 않습니다. 기존 설정과 Deployment가 다르거나 대상이 모호하면
+   변환을 중단합니다. 기존 허용 상태와 Secret 참조는 그대로 유지합니다.
+   출력은 `resourceVersion` 검사를 포함하는 비공개 merge patch입니다. `spec.source.kustomize`를
+   제거하고 `spec.source.helm.valuesObject`를 추가합니다. 입력과 출력은 Git·로그·CI artifact에 올리지 않습니다.
+4. 같은 소스 SHA의 필수 CI 통과와 기존 설정 대비 차이를 검토한 뒤 운영자가 적용합니다.
+   Application이 변경되면 최신 입력을 다시 내보내야 합니다. CodeBuild의 읽기 권한은 유지합니다.
 
-관리자가 변경 내용을 확인한 뒤 필요한 경우에만 적용합니다. 중복 항목이 없으면 적용을 생략합니다.
-그 사이 Application이 바뀌면 새로 내보낸 파일로 다시 확인합니다. CodeBuild에는 쓰기 권한을 추가하지 않습니다.
+   ```sh
+   kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" -n argocd patch application govbiz-eks \
+     --type merge --patch-file .data/eks-argo/helm.patch.json
+   ```
 
-```sh
-kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" -n argocd patch application govbiz-eks \
-  --type merge --patch-file .data/eks-argo/prune.patch.json
-```
-
-### 문서 생성 비활성화 복구
-
-`503 APPLICATION_DOCUMENT_GENERATION_UNAVAILABLE`가 발생하면 먼저 Core Deployment에서
-`APPLICATION_DOCUMENT_JOBS_ENABLED`와 동기화한 Git 버전을 확인합니다. 새 배포에서는
-`gitops-values.yaml`에 선언한 `"true"`를 검증하고 동기화 후 Core의 실제 값과 대조합니다.
-
-이전 배포의 비공개 patch에 문서 생성 비활성화 값이 남아 최초 배포 사전 검사가 차단될 때만
-`enable-document-jobs`를 사용합니다. 위와 같이 현재 Application을 내보낸 후 아래 명령으로
-복구 파일을 만듭니다. 기존 변수만 Helm 값으로 맞추며 새 Application에는 이 변수를 추가하지 않습니다.
-
-```sh
-python -B infrastructure/eks/gitops.py enable-document-jobs \
-  --application .data/eks-argo/application.json --output .data/eks-argo/enable.patch.json
-```
-
-관리자가 복구 파일을 검토하고 같은 방식으로 적용한 뒤 Core 교체와 문서 생성 활성화를 확인합니다.
-기존 작업은 worker의 만료 규칙을 따릅니다. 실제 생성 성공 여부는 승인된 QA 작성본을 사용해
-접수부터 파일 다운로드와 열기까지 별도로 확인합니다.
+5. 이전 태그에는 `release/Chart.yaml`이 없어 첫 Helm 태그가 발행되기 전까지 비교 오류가 표시될 수 있습니다.
+   기존 태그를 재동기화하지 않고 새 배포 workflow를 진행합니다. 새 태그 발행 전 전환을 취소할 때는
+   보관한 기존 source 설정을 복원합니다. 새 태그 발행 후에는 해당 형식과 호환되는 새 수정 태그로 복구합니다.
+6. 배포가 끝나면 정확한 Git revision, 두 Job 성공, 5개 Deployment의 이미지·환경변수·배치,
+   결과 PVC 이름과 기존 평가 이력 조회를 확인합니다. `prune=false`와 `selfHeal=false`를 유지합니다.
 
 ## 실패 시
 
@@ -267,7 +265,7 @@ Argo 배포 검사는 통과했지만 최종 CI 검사는 실패한 것입니다
 
 ## 검증
 
-Infra CI는 ECR·CI 검증, 실제 Helm·Kustomize 렌더링, 태그 불변성, 관리권·patch 제한,
+Infra CI는 ECR·CI 검증, 앱 Helm 렌더링과 Gateway Kustomize 렌더링, 태그 불변성, 관리권·설정 제한,
 동기화 revision·hook·이미지·시간 초과와 읽기 전용 RBAC를 검사합니다.
 Ops CI는 MySQL 8.4에서 local·EKS 태그의 접수 보호·migration 실패·재시도·관리자 중지 보존을 검사합니다.
 오프라인 테스트와 실제 Argo 설치·자동 배포 검증은 별도로 보고합니다.

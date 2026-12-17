@@ -11,7 +11,7 @@ flowchart LR
   CI[최신 main SHA · 필수 CI 5개] --> Images[웹 · 백엔드 4개 · 실행기 이미지]
   Images --> Verify[receipt · Git 입력 · Helm 정책 검증]
   Verify --> Tag[govbiz-local/v1.RUN.ATTEMPT 태그]
-  Tag --> Argo[Argo CD 자동 동기화]
+  Tag --> Argo[Argo CD가 Helm 차트에 기존 환경 설정 반영]
   Argo --> Pre[PreSync: 접수 중지 · 진행 실행 확인 · migration]
   Pre --> Sync[웹 · 백엔드 · 실행기 교체]
   Sync --> Post[PostSync: 정상 상태 · 평가 연결 확인 · 접수 복구]
@@ -21,7 +21,7 @@ flowchart LR
 |---|---|
 | 이미지 발행 | [Local Argo release](../../../.github/workflows/local-release.yml)가 기존 발행기를 사용합니다. 6개 이미지 모두 같은 SHA·실행 attempt의 receipt가 있어야 합니다. 이미 검증한 입력의 이미지는 재사용합니다. |
 | 발행 직전 확인 | 개인 포크의 최신 main, 원본 병합, 필수 CI 및 receipt를 다시 확인합니다. 바뀌거나 일부 발행이 실패하면 태그를 만들지 않습니다. |
-| Git 배포 입력 | [local_release.py](../scripts/local_release.py)가 테스트된 소스의 Chart를 렌더링합니다. snapshot에는 이미지 digest·원본 SHA·receipt·CI 근거를 보관하며 기존 태그를 덮어쓰지 않습니다. |
+| Git 배포 입력 | [local_release.py](../scripts/local_release.py)가 테스트된 서비스·평가 차트를 렌더링해 [배포 차트](../charts/govbiz-release)에 묶습니다. 태그에는 이미지 digest·원본 SHA·receipt·CI 근거를 보관하며 기존 태그를 덮어쓰지 않습니다. |
 | Argo 추적 | Argo CD **3.5.3**의 `tagPrefix: govbiz-local/`와 `targetRevision: '>=1.0.0 <2.0.0'`으로 최신 배포 태그를 추적합니다. [공식 태그 추적 설명](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/) |
 | 자동 적용 범위 | 하나의 `govbiz-local` Application이 웹·Core·Catalog·AI·Ops(`ops-sync` 포함)·평가 실행기의 Deployment 6개와 관련 Service·NetworkPolicy·Job을 관리합니다. |
 | 데이터·기반 도구 | DB·PVC·Secret·namespace와 Prefect 서버·Langfuse는 기존 설치를 유지합니다. 자동 앱 배포에 저장소 이전이나 기반 도구 업그레이드를 섞지 않습니다. |
@@ -69,11 +69,14 @@ python -B infrastructure/gitops/scripts/local_release.py application \
   --output infrastructure/gitops/.local/auto-sync/application.yaml
 ```
 
-출력은 설치 환경별 변수·Secret **참조**, 실행기의 기존 결과 PVC와 노드를 Kustomize patch로 보존합니다.
-AI와 Ops의 `LLMOPS_PROMPT_RELEASES_ENABLED`, AI의 `LANGFUSE_ENABLED`는 Helm 값을 따릅니다.
-새 Application의 비공개 patch에서는 이 변수를 제외합니다. 기존 patch에 값이 남아 있어도
-Kustomize가 이름별로 Helm 값을 반영합니다. Ops API·sync와 배포 전후 두 Job에 동일하게 적용합니다.
-이미지·실행 명령을 patch하지 않으므로 다음 태그의 이미지 갱신을 막지 않습니다. Secret 값 자체를 조회하지 않습니다.
+Argo CD는 배포 태그의 `release/` Helm 차트에 `spec.source.helm.valuesObject.runtime`을 전달합니다.
+이 값으로 기존 환경변수와 Secret 참조, 노드 배치, 실행기의 결과 PVC 이름을 유지합니다. 차트는 PVC를 생성하지 않습니다.
+AI와 Ops의 `LLMOPS_PROMPT_RELEASES_ENABLED`, AI의 `LANGFUSE_ENABLED`는 검증한 Helm 값을 따릅니다.
+Ops API·sync와 배포 전후 두 Job에 동일한 설정을 적용합니다. 이미지·명령은 검증된 태그에서 읽습니다.
+기존 `govbiz-local` 단일 Application을 전환할 때는 발행과 자동 동기화를 잠시 보류하고
+진행 중인 작업이 끝난 뒤 설정을 백업합니다. 기존 `spec.source.kustomize`를 제거하고 위에서 만든
+`spec.source.helm`을 같은 변경으로 반영합니다. 새 Helm 태그를 확인한 후 자동 동기화를 재개합니다.
+이 경우 아래의 서비스별 Application 관리권 이전 단계는 생략합니다.
 자원 한도·probe 등 나머지 항목은 테스트된 Chart를 따릅니다. 적용 전에 새 렌더링과 현재 리소스의 차이를 검토해야 합니다.
 
 5. 로컬 watcher를 종료하고 기존 웹·업무 4개·실행기 Application의 자동 sync를 끈 뒤 진행 중인 operation이 없는지 확인합니다. 해당 Application만 **리소스를 남기는 orphan 방식**으로 해제하고 기존 Argo tracking annotation/label도 해당 업무 리소스에서만 정리합니다. Prefect·관측·데이터 Application은 유지합니다. `FailOnSharedResource=true`를 끄거나 강제 동기화로 충돌을 무시하지 않습니다.
@@ -85,6 +88,6 @@ workflow의 실패한 job만 재실행하면 이전 attempt receipt를 사용하
 
 ## 검증
 
-- Infra CI: 모든 receipt의 소스·정책·플랫폼·digest·attempt·archive checksum 검증, 불완전 발행 차단, 태그 덮어쓰기 금지, 실제 Helm·Kustomize 렌더링, env/PVC patch가 이미지 갱신을 가리지 않는지 검사합니다.
+- Infra CI: 모든 receipt의 소스·정책·플랫폼·digest·attempt·archive checksum 검증, 불완전 발행 차단, 태그 덮어쓰기 금지, 배포용 Helm 차트 렌더링, 기존 환경변수·PVC 연결 및 이미지 갱신을 검사합니다.
 - Ops CI: 실제 MySQL 8.4에서 접수 감사 이력·진행 실행 차단·동일 태그 재시도·관리자 중지 보존·다른 태그의 인수 금지를 검증합니다.
 - 로컬 단위·오프라인 검사와 원격 CI·실제 Argo 배포 성공은 각각 구분해 기록합니다.

@@ -56,7 +56,8 @@ class StorageStartTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[3]
         cls.files = {
             path.relative_to(root).as_posix(): path.read_bytes()
-            for path in (root / release.CHART).rglob("*")
+            for chart in release.EVALUATION_CHARTS.values()
+            for path in (root / chart).rglob("*")
             if path.is_file()
         }
         with patch.object(release, "tracked_files", return_value=cls.files):

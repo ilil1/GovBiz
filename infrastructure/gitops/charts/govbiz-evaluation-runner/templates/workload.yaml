@@ -1,0 +1,116 @@
+{{- if and .Values.liveEvaluation .Values.allowLocalImages -}}
+  {{- fail "Only verified Prefect and runner images support live evaluation" -}}
+{{- end -}}
+{{- if ne .Values.liveEvaluation (not (empty .Values.runner.openaiIPv4)) -}}
+  {{- fail "Only the live runner requires OpenAI API addresses" -}}
+{{- end -}}
+{{- if ne .Release.Name "evaluation-runner" -}}
+  {{- fail "Use the component name as its independent release name" -}}
+{{- end -}}
+{{- if not (regexMatch `^govbiz-evaluation(-[a-z0-9]+)*$` .Release.Namespace) -}}
+  {{- fail "Use a separate govbiz-evaluation namespace" -}}
+{{- end -}}
+{{- $image := .Values.image -}}
+{{- if .Values.allowLocalImages -}}
+  {{- if not (regexMatch `^govbiz/[a-z0-9-]+:[a-z0-9][a-z0-9.-]+$` $image) -}}
+    {{- fail "Local CI images require an explicit govbiz/name:tag" -}}
+  {{- end -}}
+  {{- if hasSuffix ":latest" $image -}}{{- fail "latest is not allowed" -}}{{- end -}}
+{{- else if not (regexMatch `^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$` $image) -}}
+  {{- fail "An immutable image@sha256 digest is required" -}}
+{{- end -}}
+{{- range $url := list .Values.runner.opsApiUrl .Values.runner.langfuseUrl -}}
+  {{- if not (regexMatch `^https?://[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]+)?$` $url) -}}
+    {{- fail "Runner endpoints require an HTTP origin without credentials or a path" -}}
+  {{- end -}}
+  {{- if regexMatch `(?i)^https?://(localhost|127\.[0-9.]+|[^/:]*\.invalid)(:[0-9]+)?$` $url -}}
+    {{- fail "Runner endpoints must be reachable service addresses" -}}
+  {{- end -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evaluation-runner
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: {{ .Values.replicas }}
+  strategy: {type: Recreate}
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 600
+  selector:
+    matchLabels: {app.kubernetes.io/name: evaluation-runner}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: evaluation-runner}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      nodeSelector:
+        kubernetes.io/hostname: {{ .Values.storage.node | quote }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: evaluation-runner
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: {{ ternary "Never" "IfNotPresent" .Values.allowLocalImages }}
+          workingDir: /app
+          command: [/app/pipelines/.venv/bin/python, -m, pipelines.serve]
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: PREFECT_HOME, value: /tmp/prefect}
+            - {name: PREFECT_API_URL, value: "http://prefect:4200/api"}
+            - {name: PREFECT_SERVER_ALLOW_EPHEMERAL_MODE, value: "false"}
+            - {name: PREFECT_SERVER_ANALYTICS_ENABLED, value: "false"}
+            - {name: DO_NOT_TRACK, value: "1"}
+            - {name: LLMOPS_RESULTS_DIR, value: /results}
+            - {name: LLMOPS_LIVE_ENABLED, value: {{ .Values.liveEvaluation | quote }}}
+            - {name: LLMOPS_SCHEDULES_ENABLED, value: {{ .Values.liveEvaluation | quote }}}
+            {{- if .Values.liveEvaluation }}
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef: {name: llmops-openai, key: OPENAI_API_KEY}
+            {{- else }}
+            - {name: OPENAI_API_KEY, value: ""}
+            {{- end }}
+            - {name: LLMOPS_OPS_API_URL, value: {{ .Values.runner.opsApiUrl | quote }}}
+            - {name: LLMOPS_EXECUTION_WEBHOOK_ENABLED, value: "true"}
+            - {name: LANGFUSE_ENABLED, value: "true"}
+            - {name: LANGFUSE_BASE_URL, value: {{ .Values.runner.langfuseUrl | quote }}}
+            - {name: LANGFUSE_ENVIRONMENT, value: development}
+            {{- range $key := list "LLMOPS_BUDGET_TOKEN" "LANGFUSE_PUBLIC_KEY" "LANGFUSE_SECRET_KEY" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef: {name: llmops-runner, key: {{ $key }}}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - name: data
+              mountPath: /results
+              readOnly: false
+            - {name: work, mountPath: /app/work}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.storage.existingClaim }}
+            readOnly: false
+        - name: tmp
+          emptyDir: {sizeLimit: 512Mi}
+        - name: work
+          emptyDir: {sizeLimit: 512Mi}

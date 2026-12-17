@@ -16,10 +16,6 @@ autoscaling:
 env: {}
 secretName: ""
 secretKeys: []
-# Enable after the Prefect endpoint and Ops database credentials are configured.
-opsSync: {enabled: false}
-# Dedicated trace credentials stay outside the Ops database/recovery Secret.
-opsTraces: {enabled: false}
 resources:
   requests: {cpu: 100m, memory: 256Mi}
   limits: {cpu: "1", memory: 1Gi}

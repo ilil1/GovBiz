@@ -541,9 +541,9 @@ def verify(
         **options,
     )
     bound = {**plan, "retainedStorage": storage, "restoreReportSha256": report_sha}
-    files = release.tracked_files(root, plan["sourceSha"], (release.CHART,))
+    files = release.tracked_files(root, plan["sourceSha"], tuple(release.EVALUATION_CHARTS.values()))
     with tempfile.TemporaryDirectory(prefix="govbiz-dormant-review-") as directory:
-        checkout = Path(directory)
+        checkout = Path(directory).resolve()
         release.write_files(checkout, files)
         values = {
             r["spec"]["source"]["helm"]["releaseName"]: r["spec"]["source"]["helm"][
@@ -555,7 +555,7 @@ def verify(
             values,
             release.NAMESPACE,
             options.get("helm", "helm"),
-            chart=checkout / release.CHART,
+            root=checkout,
         )
     if {
         name: release.digest(release.encoded(rows)) for name, rows in rendered.items()

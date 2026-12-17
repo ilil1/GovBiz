@@ -21,11 +21,7 @@ TRACE_ENV = [
         for key in TRACE_KEYS
     ],
 ]
-TARGETS = {
-    ("Deployment", "ops-service"): (0, 1),
-    ("Job", "ops-service-release-prepare"): (0,),
-    ("Job", "ops-service-release-resume"): (0,),
-}
+OPS_VALUES = ("ops-service", "ops-service-release-prepare", "ops-service-release-resume")
 OPS_PEER = {
     "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "govbiz-msa"}},
     "podSelector": {"matchLabels": {"app.kubernetes.io/name": "ops-service"}},
@@ -53,7 +49,7 @@ def version_test(metadata):
 
 
 def application_patch(application):
-    """Repair only the four retained Ops env arrays; guard concurrent Argo changes."""
+    """Repair shared Ops values and any explicit hook environments, guarded by resourceVersion."""
     metadata = resource(
         application, "argoproj.io/v1alpha1", "Application", "argocd", "govbiz-eks"
     )
@@ -67,81 +63,35 @@ def application_patch(application):
     spec = application.get("spec")
     require(isinstance(spec, dict) and "sources" not in spec)
     source = spec.get("source")
-    require(isinstance(source, dict) and isinstance(source.get("kustomize"), dict))
-    original = source["kustomize"].get("patches")
-    require(isinstance(original, list))
-    patches = copy.deepcopy(original)
-    found = set()
+    require(isinstance(source, dict) and source.keys() <= {
+        "repoURL", "path", "tagPrefix", "targetRevision", "helm",
+    })
+    helm = source.get("helm")
+    require(isinstance(helm, dict) and set(helm) == {"valuesObject"})
+    values = helm["valuesObject"]
+    require(isinstance(values, dict) and set(values) == {"runtime"})
+    runtime = values["runtime"]
+    require(isinstance(runtime, dict) and "ops-service" in runtime)
+    require(runtime.keys() <= {*OPS_VALUES, "core-service", "ai-service", "catalog-service", "evaluation-runner"})
+    patch = [guard]
     trace_names = {entry["name"] for entry in TRACE_ENV}
-    for patch in patches:
-        require(isinstance(patch, dict) and isinstance(patch.get("target"), dict))
-        target = patch["target"]
-        # Selector/wildcard patches can also replace Ops env arrays; do not guess their scope.
-        require(set(target) == {"kind", "name", "namespace"})
-        require(all(isinstance(value, str) and value for value in target.values()))
-        require(all(char.isalnum() or char == "-" for char in target["name"]))
-        key = (target["kind"], target["name"])
-        if target["name"] not in {name for _, name in TARGETS}:
-            continue
-        require(
-            key in TARGETS and target["namespace"] == "govbiz-msa" and key not in found
-        )
-        found.add(key)
-        require(isinstance(patch.get("patch"), str))
-        operations = json.loads(patch["patch"])
-        require(
-            isinstance(operations, list)
-            and all(isinstance(op, dict) for op in operations)
-        )
-        expected_paths = {
-            f"/spec/template/spec/containers/{index}/env" for index in TARGETS[key]
-        }
-        seen = set()
-        for op in operations:
-            path = op.get("path")
-            require(isinstance(path, str))
-            if path not in expected_paths:
-                require(
-                    "/env" not in path
-                    and not any(
-                        env_path.startswith(path + "/") for env_path in expected_paths
-                    )
-                )
-                require("from" not in op)
-                continue
-            require(path not in seen and op.get("op") in ("add", "replace"))
-            seen.add(path)
-            env = op.get("value")
-            require(
-                isinstance(env, list) and all(isinstance(item, dict) for item in env)
-            )
-            names = [item.get("name") for item in env]
-            require(all(isinstance(name, str) and bool(name) for name in names))
-            require(len(set(names)) == len(names))
-            # Preserve existing order and values for every unrelated variable.
-            if [item for item in env if item["name"] in trace_names] != TRACE_ENV:
-                repaired = [
-                    copy.deepcopy(item)
-                    for item in env
-                    if item["name"] not in trace_names
-                ]
-                repaired.extend(copy.deepcopy(TRACE_ENV))
-                op["value"] = repaired
-        require(seen == expected_paths)
-        if operations != json.loads(patch["patch"]):
-            patch["patch"] = json.dumps(operations, ensure_ascii=False)
-    require(found == set(TARGETS))
-    return [guard] + (
-        [
-            {
+    for name in OPS_VALUES:
+        config = runtime.get(name, {})
+        require(isinstance(config, dict) and config.keys() <= {"env", "nodeSelector"})
+        if name != "ops-service" and "env" not in config:
+            continue  # The chart inherits the Ops environment for this hook.
+        env = config.get("env")
+        require(isinstance(env, list) and env and all(isinstance(item, dict) for item in env))
+        names = [item.get("name") for item in env]
+        require(all(isinstance(key, str) and key for key in names) and len(set(names)) == len(names))
+        if [item for item in env if item["name"] in trace_names] != TRACE_ENV:
+            repaired = [copy.deepcopy(item) for item in env if item["name"] not in trace_names]
+            patch.append({
                 "op": "replace",
-                "path": "/spec/source/kustomize/patches",
-                "value": patches,
-            }
-        ]
-        if patches != original
-        else []
-    )
+                "path": f"/spec/source/helm/valuesObject/runtime/{name}/env",
+                "value": repaired + copy.deepcopy(TRACE_ENV),
+            })
+    return patch
 
 
 def network_policy_patch(policy):

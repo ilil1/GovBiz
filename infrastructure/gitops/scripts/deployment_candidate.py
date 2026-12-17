@@ -12,7 +12,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "release"))
 
-from check_msa import CHART_PATH, NAMESPACE, SERVICES, policy_errors
+from chart_paths import HTTP_CHART, OPS_CHART, PREFIX, SERVICE_CHARTS, service_chart
+from check_msa import NAMESPACE, SERVICES, policy_errors
 from check_portfolio import free_runtime_errors
 from gate import valid_sha
 from promote_image import UniqueLoader, validate_receipt, validate_source
@@ -26,9 +27,8 @@ MANIFEST = "infrastructure/gitops/deployment.json"
 ARGO = "infrastructure/gitops/argocd/fork/applications.yaml"
 HELM_VERSION = "v4.3.0"
 KUBE_VERSION = "1.36.4"
-PREFIX = "infrastructure/gitops/"
 SOURCE_PATHS = (
-    CHART_PATH,
+    *SERVICE_CHARTS,
     PREFIX + "environments/portfolio",
     PREFIX + "environments/fork",
     CHECK_WORKFLOW,
@@ -108,7 +108,12 @@ def directory_files(root):
     return result
 
 
-def argo_resources(fork, *, ops_migration=True):
+def _snapshot_chart(service, shared_ops):
+    """Only pre-split snapshots rendered all four services from the HTTP chart."""
+    return HTTP_CHART if shared_ops else service_chart(service)
+
+
+def argo_resources(fork, *, ops_migration=True, shared_ops=False):
     if fork.branch == DEPLOYMENT_BRANCH:
         raise ValueError("Source and deployment branches must be distinct")
     destination = {"server": "https://kubernetes.default.svc", "namespace": NAMESPACE}
@@ -140,7 +145,7 @@ def argo_resources(fork, *, ops_migration=True):
                 "source": {
                     "repoURL": fork.url,
                     "targetRevision": DEPLOYMENT_BRANCH,
-                    "path": CHART_PATH,
+                    "path": _snapshot_chart(service, shared_ops),
                     "helm": {
                         "releaseName": service,
                         "kubeVersion": KUBE_VERSION,
@@ -169,22 +174,20 @@ def argo_resources(fork, *, ops_migration=True):
     return [project, *apps]
 
 
-def render(root, helm="helm", *, require_ops_migration=True):
+def render(root, helm="helm", *, require_ops_migration=True, shared_ops=False):
     version = subprocess.check_output(
         [helm, "version", "--template", "{{.Version}}"], text=True, timeout=30
     ).strip()
     if version != HELM_VERSION:
         raise ValueError("Use pinned Helm " + HELM_VERSION)
-    chart = yaml.load(
-        (root / "charts/govbiz-service/Chart.yaml").read_text(encoding="utf-8"),
-        Loader=UniqueLoader,
-    )
-    if chart.get("dependencies"):
-        raise ValueError(
-            "Deployment chart dependencies must not fetch untracked inputs"
-        )
     result = {}
     for service in SERVICES:
+        chart = root / _snapshot_chart(service, shared_ops).removeprefix(PREFIX)
+        metadata = yaml.load(
+            (chart / "Chart.yaml").read_text(encoding="utf-8"), Loader=UniqueLoader
+        )
+        if metadata.get("dependencies"):
+            raise ValueError("Deployment chart dependencies must not fetch untracked inputs")
         values_path = root / f"environments/fork/{service}.yaml"
         values = yaml.load(values_path.read_text(encoding="utf-8"), Loader=UniqueLoader)
         problems = free_runtime_errors(service, values)
@@ -192,7 +195,7 @@ def render(root, helm="helm", *, require_ops_migration=True):
             [
                 helm,
                 "lint",
-                str(root / "charts/govbiz-service"),
+                str(chart),
                 "--strict",
                 "-f",
                 str(values_path),
@@ -206,7 +209,7 @@ def render(root, helm="helm", *, require_ops_migration=True):
                 helm,
                 "template",
                 service,
-                str(root / "charts/govbiz-service"),
+                str(chart),
                 "-n",
                 NAMESPACE,
                 "--kube-version",
@@ -269,11 +272,17 @@ def release_files(
     helm="helm",
     *,
     require_ops_migration=True,
+    shared_ops=False,
 ):
     """Render verified images using only the published commit's tracked inputs."""
     if not valid_sha(source_sha) or type(publisher_id) is not int or publisher_id <= 0:
         raise ValueError("Invalid published source or publisher identity")
     source = tracked_files(root, source_sha, SOURCE_PATHS)
+    if shared_ops:
+        if any(path.startswith(OPS_CHART + "/") for path in source):
+            raise ValueError("Shared Ops snapshot differs from the source charts")
+    elif OPS_CHART + "/Chart.yaml" not in source:
+        raise ValueError("A new release requires the dedicated Ops chart")
     if len(receipts) != 4 or {item["service"] for item in receipts} != set(SERVICES):
         raise ValueError("Four image receipts are required")
     for receipt in receipts:
@@ -320,11 +329,13 @@ def release_files(
         marker = gitops / "environments/fork/release.json"
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_bytes(encoded(record))
-        rendered = render(gitops, helm, require_ops_migration=require_ops_migration)
+        rendered = render(
+            gitops, helm, require_ops_migration=require_ops_migration, shared_ops=shared_ops
+        )
         files = {
             name: value
             for name, value in source.items()
-            if name.startswith(CHART_PATH + "/")
+            if any(name.startswith(path + "/") for path in SERVICE_CHARTS)
         }
         for service in SERVICES:
             name = PREFIX + f"environments/fork/{service}.yaml"
@@ -354,6 +365,7 @@ def build(
     helm="helm",
     *,
     schema=SCHEMA,
+    shared_ops=False,
 ):
     """Read only Git blobs; never execute candidate scripts or copy untracked files."""
     if (
@@ -376,9 +388,11 @@ def build(
         receipts,
         helm,
         require_ops_migration=schema == SCHEMA,
+        shared_ops=shared_ops,
     )
     files[ARGO] = yaml.safe_dump_all(
-        argo_resources(fork, ops_migration=schema == SCHEMA), sort_keys=False
+        argo_resources(fork, ops_migration=schema == SCHEMA, shared_ops=shared_ops),
+        sort_keys=False,
     ).encode()
     manifest = {
         "schema": schema,
@@ -448,6 +462,7 @@ def verify(root, fork, files, helm="helm"):
         receipts,
         helm,
         schema=manifest["schema"],
+        shared_ops=not any(path.startswith(OPS_CHART + "/") for path in files),
     )
     if files != expected:
         raise ValueError(

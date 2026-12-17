@@ -281,7 +281,7 @@ class EvaluationChartTests(unittest.TestCase):
                     "helm",
                     "template",
                     release or component,
-                    str(check.CHART),
+                    str(check.ROOT / check.EVALUATION_CHARTS[component]),
                     "-n",
                     namespace,
                     "-f",
@@ -292,6 +292,16 @@ class EvaluationChartTests(unittest.TestCase):
                 text=True,
                 timeout=15,
             )
+
+    def test_runner_is_independent_of_prefect_and_rejects_swapped_components(self):
+        values = bundle()
+        self.assertNotEqual(*check.EVALUATION_CHARTS.values())
+        self.assertEqual(check.render_runner(values["evaluation-runner"]), self.resources["evaluation-runner"])
+        for name, other in (("prefect", "evaluation-runner"), ("evaluation-runner", "prefect")):
+            with self.subTest(name=name):
+                self.assertNotEqual(self.render_one(name, values[other], release=other).returncode, 0)
+                self.assertNotEqual(self.render_one(name, {**values[name], "component": other}).returncode, 0)
+        self.assertNotEqual(self.render_one("prefect", {**values["prefect"], "runner": {}}).returncode, 0)
 
     def test_chart_rejects_unsafe_and_unsupported_inputs(self):
         cases = [
@@ -360,7 +370,7 @@ class EvaluationChartTests(unittest.TestCase):
     def test_shared_templates_keep_prefect_version_and_require_real_candidate_inputs(
         self,
     ):
-        root = check.CHART.parents[1]
+        root = check.ROOT / "infrastructure/gitops"
         templates = {
             name: yaml.safe_load(
                 (root / "environments/evaluation" / (name + ".yaml")).read_text()

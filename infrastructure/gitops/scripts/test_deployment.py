@@ -61,7 +61,7 @@ class SourceFixture(unittest.TestCase):
         cls.root = Path(cls.directory.name).resolve()
         bundle.git_bytes(cls.root, "init", "--quiet")
         cls.source = {}
-        for directory in (bundle.CHART_PATH, bundle.PREFIX + "environments/portfolio"):
+        for directory in (*bundle.SERVICE_CHARTS, bundle.PREFIX + "environments/portfolio"):
             for path in (REPOSITORY_ROOT / directory).rglob("*"):
                 if path.is_file():
                     cls.source[path.relative_to(REPOSITORY_ROOT).as_posix()] = (
@@ -148,10 +148,40 @@ class SnapshotTests(SourceFixture):
         self.assertFalse(
             any("valuesObject" in app["spec"]["source"]["helm"] for app in apps[1:])
         )
+        for app in apps[1:]:
+            source = app["spec"]["source"]
+            self.assertEqual(source["path"], bundle.service_chart(source["helm"]["releaseName"]))
+
+    def test_pre_split_approval_can_be_verified_but_not_republished(self):
+        # Recreate the old single-chart layout in a pinned Git tree, without using
+        # the working tree or requiring Git history in shallow CI checkouts.
+        http, ops = bundle.SERVICE_CHARTS
+        source = {k: v for k, v in self.source.items() if not k.startswith(ops + "/")}
+        del source[http + "/values.schema.json"]
+        source[http + "/values.yaml"] += b"\nopsSync: {enabled: false}\nopsTraces: {enabled: false}\n"
+        source[http + "/templates/_helpers.tpl"] += self.source[ops + "/templates/_helpers.tpl"]
+        for file in ("/templates/deployment.yaml", "/templates/ops-migration.yaml"):
+            source[http + file] = (
+                b'{{ if eq .Values.serviceName "ops-service" }}\n'
+                + self.source[ops + file]
+                + b"\n{{ else }}\n"
+                + source.get(http + file, b"")
+                + b"\n{{ end }}\n"
+            )
+        sha = deploy.commit_tree(self.root, source, self.sha)
+        args = (self.root, FORK, sha, BASE, 123, CHECKS, self.receipts_for(sha))
+        files = bundle.build(*args, shared_ops=True)
+        apps = list(yaml.safe_load_all(files[bundle.ARGO]))[1:]
+        self.assertEqual({app["spec"]["source"]["path"] for app in apps}, {http})
+        self.assertEqual(bundle.verify(self.root, FORK, files)["sourceSha"], sha)
+        with self.assertRaisesRegex(ValueError, "dedicated Ops chart"):
+            bundle.build(*args)
+        with self.assertRaisesRegex(ValueError, "dedicated Ops chart"):
+            deploy.admit(self.root, FORK, files)
 
     def test_v1_history_remains_verifiable_but_cannot_be_newly_admitted(self):
         legacy_source = dict(self.source)
-        del legacy_source[bundle.CHART_PATH + "/templates/ops-migration.yaml"]
+        del legacy_source[bundle.service_chart("ops-service") + "/templates/ops-migration.yaml"]
         sha = deploy.commit_tree(self.root, legacy_source, self.sha)
         receipts = self.receipts_for(sha)
         files = bundle.build(
@@ -177,7 +207,7 @@ class SnapshotTests(SourceFixture):
 
     def test_recomputed_hash_cannot_authorize_tampered_chart_values_or_rendering(self):
         paths = [
-            bundle.CHART_PATH + "/Chart.yaml",
+            *(chart + "/Chart.yaml" for chart in bundle.SERVICE_CHARTS),
             bundle.PREFIX + "environments/fork/core-service.yaml",
             bundle.PREFIX + "rendered/core-service.json",
             bundle.ARGO,
@@ -316,7 +346,7 @@ class SnapshotTests(SourceFixture):
                 expected["repository"] + "@" + expected["digest"],
             )
         source = dict(self.source)
-        name = bundle.CHART_PATH + "/templates/deployment.yaml"
+        name = bundle.service_chart("ai-service") + "/templates/deployment.yaml"
         # Values remain disabled; the template changes only the actual rendered endpoint.
         source[name] = source[name].replace(
             b"value: {{ $value | quote }}",

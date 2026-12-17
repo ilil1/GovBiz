@@ -1,41 +1,20 @@
-{{- $component := .Values.component -}}
 {{- if and .Values.liveEvaluation .Values.allowLocalImages -}}
   {{- fail "Only verified Prefect and runner images support live evaluation" -}}
 {{- end -}}
-{{- if ne (and .Values.liveEvaluation (eq $component "evaluation-runner")) (not (empty .Values.runner.openaiIPv4)) -}}
-  {{- fail "Only the live runner requires OpenAI API addresses" -}}
-{{- end -}}
-{{- if ne .Release.Name $component -}}
+{{- if ne .Release.Name "prefect" -}}
   {{- fail "Use the component name as its independent release name" -}}
 {{- end -}}
 {{- if not (regexMatch `^govbiz-evaluation(-[a-z0-9]+)*$` .Release.Namespace) -}}
   {{- fail "Use a separate govbiz-evaluation namespace" -}}
 {{- end -}}
 {{- $image := .Values.image -}}
-{{- if and .Values.allowLocalImages (ne $component "prefect") -}}
-  {{- if not (regexMatch `^govbiz/[a-z0-9-]+:[a-z0-9][a-z0-9.-]+$` $image) -}}
-    {{- fail "Local CI images require an explicit govbiz/name:tag" -}}
-  {{- end -}}
-  {{- if hasSuffix ":latest" $image -}}{{- fail "latest is not allowed" -}}{{- end -}}
-{{- else if not (regexMatch `^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$` $image) -}}
+{{- if not (regexMatch `^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$` $image) -}}
   {{- fail "An immutable image@sha256 digest is required" -}}
-{{- end -}}
-{{- if eq $component "evaluation-runner" -}}
-  {{- range $url := list .Values.runner.opsApiUrl .Values.runner.langfuseUrl -}}
-    {{- if not (regexMatch `^https?://[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]+)?$` $url) -}}
-      {{- fail "Runner endpoints require an HTTP origin without credentials or a path" -}}
-    {{- end -}}
-    {{- if regexMatch `(?i)^https?://(localhost|127\.[0-9.]+|[^/:]*\.invalid)(:[0-9]+)?$` $url -}}
-      {{- fail "Runner endpoints must be reachable service addresses" -}}
-    {{- end -}}
-  {{- end -}}
-{{- else if or .Values.runner.opsApiUrl .Values.runner.langfuseUrl -}}
-  {{- fail "Runner endpoints must not be passed to other components" -}}
 {{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ $component }}
+  name: prefect
   namespace: {{ .Release.Namespace }}
 spec:
   replicas: {{ .Values.replicas }}
@@ -43,10 +22,10 @@ spec:
   revisionHistoryLimit: 3
   progressDeadlineSeconds: 600
   selector:
-    matchLabels: {app.kubernetes.io/name: {{ $component }}}
+    matchLabels: {app.kubernetes.io/name: prefect}
   template:
     metadata:
-      labels: {app.kubernetes.io/name: {{ $component }}}
+      labels: {app.kubernetes.io/name: prefect}
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 120
@@ -65,7 +44,6 @@ spec:
         fsGroup: 10001
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile: {type: RuntimeDefault}
-      {{- if eq $component "prefect" }}
       initContainers:
         - name: restored-prefect-database
           image: {{ .Values.image | quote }}
@@ -102,12 +80,10 @@ spec:
             # SQLite may need WAL/SHM even for mode=ro. Use only a restored copy.
             - {name: data, mountPath: /data}
             - {name: tmp, mountPath: /tmp}
-      {{- end }}
       containers:
-        - name: {{ $component }}
+        - name: prefect
           image: {{ .Values.image | quote }}
           imagePullPolicy: {{ ternary "Never" "IfNotPresent" .Values.allowLocalImages }}
-          {{- if eq $component "prefect" }}
           workingDir: /tmp
           # Automations handle state updates. Only the live profile schedules future runs.
           command: [prefect, server, start, --host, "0.0.0.0", --port, "4200", --analytics-off]
@@ -133,37 +109,6 @@ spec:
             httpGet: {path: /api/health, port: http}
             periodSeconds: 5
             timeoutSeconds: 3
-          {{- else }}
-          workingDir: /app
-          command: [/app/pipelines/.venv/bin/python, -m, pipelines.serve]
-          env:
-            - {name: HOME, value: /tmp}
-            - {name: PREFECT_HOME, value: /tmp/prefect}
-            - {name: PREFECT_API_URL, value: "http://prefect:4200/api"}
-            - {name: PREFECT_SERVER_ALLOW_EPHEMERAL_MODE, value: "false"}
-            - {name: PREFECT_SERVER_ANALYTICS_ENABLED, value: "false"}
-            - {name: DO_NOT_TRACK, value: "1"}
-            - {name: LLMOPS_RESULTS_DIR, value: /results}
-            - {name: LLMOPS_LIVE_ENABLED, value: {{ .Values.liveEvaluation | quote }}}
-            - {name: LLMOPS_SCHEDULES_ENABLED, value: {{ .Values.liveEvaluation | quote }}}
-            {{- if .Values.liveEvaluation }}
-            - name: OPENAI_API_KEY
-              valueFrom:
-                secretKeyRef: {name: llmops-openai, key: OPENAI_API_KEY}
-            {{- else }}
-            - {name: OPENAI_API_KEY, value: ""}
-            {{- end }}
-            - {name: LLMOPS_OPS_API_URL, value: {{ .Values.runner.opsApiUrl | quote }}}
-            - {name: LLMOPS_EXECUTION_WEBHOOK_ENABLED, value: "true"}
-            - {name: LANGFUSE_ENABLED, value: "true"}
-            - {name: LANGFUSE_BASE_URL, value: {{ .Values.runner.langfuseUrl | quote }}}
-            - {name: LANGFUSE_ENVIRONMENT, value: development}
-            {{- range $key := list "LLMOPS_BUDGET_TOKEN" "LANGFUSE_PUBLIC_KEY" "LANGFUSE_SECRET_KEY" }}
-            - name: {{ $key }}
-              valueFrom:
-                secretKeyRef: {name: llmops-runner, key: {{ $key }}}
-            {{- end }}
-          {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
@@ -173,11 +118,8 @@ spec:
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
             - name: data
-              mountPath: {{ ternary "/data" "/results" (eq $component "prefect") }}
+              mountPath: /data
               readOnly: false
-            {{- if eq $component "evaluation-runner" }}
-            - {name: work, mountPath: /app/work}
-            {{- end }}
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -185,22 +127,16 @@ spec:
             readOnly: false
         - name: tmp
           emptyDir: {sizeLimit: 512Mi}
-        {{- if eq $component "evaluation-runner" }}
-        - name: work
-          emptyDir: {sizeLimit: 512Mi}
-        {{- end }}
-{{- if ne $component "evaluation-runner" }}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ $component }}
+  name: prefect
   namespace: {{ .Release.Namespace }}
 spec:
   type: ClusterIP
-  selector: {app.kubernetes.io/name: {{ $component }}}
+  selector: {app.kubernetes.io/name: prefect}
   ports:
     - name: http
       port: 4200
       targetPort: http
-{{- end }}

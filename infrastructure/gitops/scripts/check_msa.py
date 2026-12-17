@@ -8,19 +8,19 @@ import subprocess
 from urllib.parse import urlsplit
 
 import yaml
+from chart_paths import service_chart, service_chart_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = ROOT.parents[1]
 REPOSITORY_URL = "https://github.com/SKNETWORKS-FAMILY-AICAMP/SKN34-4th-1Team.git"
 REPOSITORY_BRANCH = "main"
-CHART_PATH = "infrastructure/gitops/charts/govbiz-service"
 SERVICES = ("core-service", "catalog-service", "ai-service", "ops-service")
 NAMESPACE = "govbiz-msa"
 
 
 def render(service, helm="helm", extra=()):
     result = subprocess.run(
-        [helm, "template", service, str(ROOT / "charts/govbiz-service"),
+        [helm, "template", service, str(service_chart_dir(ROOT, service)),
          "--namespace", NAMESPACE, "--values", str(ROOT / f"environments/local-msa/{service}.yaml"),
          *extra], check=True, capture_output=True, text=True, timeout=30,
     )
@@ -216,7 +216,7 @@ def argo_errors(root=ROOT):
         source = spec["source"]
         if spec["project"] != "govbiz-local-msa" or spec["destination"] != expected_destination:
             errors.append("Application escaped local project")
-        if source["repoURL"] != project["sourceRepos"][0] or source["path"] != CHART_PATH or source["targetRevision"] != REPOSITORY_BRANCH:
+        if source["repoURL"] != project["sourceRepos"][0] or source["path"] != service_chart(service) or source["targetRevision"] != REPOSITORY_BRANCH:
             errors.append("Application source mismatch")
         if source["helm"] != {"releaseName": service, "valueFiles": [f"../../environments/local-msa/{service}.yaml"]}:
             errors.append("Application must render exactly one service values file")

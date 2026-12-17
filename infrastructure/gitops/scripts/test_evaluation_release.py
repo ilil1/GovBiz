@@ -35,7 +35,7 @@ class EvaluationReleaseTests(SourceFixture):
             else:
                 files[path] = b"runner blob\n"
         files[release.RUNNER_RELEASE] = b'{"fixture": "execution release"}\n'
-        for directory in (release.CHART, release.VALUES):
+        for directory in (*release.EVALUATION_CHARTS.values(), release.VALUES):
             for path in (REPOSITORY_ROOT / directory).rglob("*"):
                 if path.is_file():
                     files[path.relative_to(REPOSITORY_ROOT).as_posix()] = (
@@ -352,7 +352,7 @@ class EvaluationReleaseTests(SourceFixture):
         self.assertEqual(self.calls, [])
 
     def test_real_source_ci_and_helm_plan_is_manual_dormant_and_separate(self):
-        dirty = self.root / release.CHART / "templates/dirty.yaml"
+        dirty = self.root / release.EVALUATION_CHARTS["evaluation-runner"] / "templates/dirty.yaml"
         dirty.parent.mkdir(parents=True)
         dirty.write_text("not a valid chart {{", encoding="utf-8")
         self.addCleanup(dirty.unlink)
@@ -397,7 +397,7 @@ class EvaluationReleaseTests(SourceFixture):
             spec = app["spec"]
             self.assertEqual(spec["destination"]["namespace"], "govbiz-evaluation")
             self.assertEqual(spec["source"]["targetRevision"], self.sha)
-            self.assertEqual(spec["source"]["path"], release.CHART)
+            self.assertEqual(spec["source"]["path"], release.EVALUATION_CHARTS[name])
             self.assertEqual(spec["source"]["helm"]["releaseName"], name)
             value = spec["source"]["helm"]["valuesObject"]
             self.assertEqual(value["replicas"], 0)

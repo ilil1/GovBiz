@@ -16,6 +16,7 @@ import subprocess
 import uuid
 
 import yaml
+from chart_paths import service_chart, service_chart_dir
 
 from check_msa import ROOT, SERVICES, NAMESPACE, policy_errors
 
@@ -191,7 +192,7 @@ def configure(args, state, settings):
     overlay = overrides(profile)
     # Validate exactly what will run, without relaxing base release/ownership checks.
     for service, value in overlay.items():
-        rendered = run([args.helm, "template", service, ROOT / "charts/govbiz-service", "-n", NAMESPACE,
+        rendered = run([args.helm, "template", service, service_chart_dir(ROOT, service), "-n", NAMESPACE,
                         "-f", ROOT / f"environments/fork/{service}.yaml", "-f", "-"], data=yaml.safe_dump(value), capture=True)
         errors = policy_errors(service, list(yaml.safe_load_all(rendered)))
         if errors:
@@ -217,7 +218,7 @@ def configure(args, state, settings):
                 raise ValueError("Approved deployment configuration must change through a deployment PR, not valuesObject")
             if (source["repoURL"] != "https://github.com/" + settings["repository"] + ".git"
                     or source["targetRevision"] != settings["branch"]
-                    or source["path"] != "infrastructure/gitops/charts/govbiz-service"
+                    or source["path"] != service_chart(service)
                     or source["helm"].get("valuesObject", {}) != previous.get(service, {})
                     or any(key in source["helm"] for key in ("values", "parameters", "fileParameters"))):
                 raise ValueError("Unexpected Argo source/overrides: refusing to overwrite other changes")

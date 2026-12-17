@@ -6,6 +6,7 @@ import re
 from uuid import uuid4
 
 import ops_db_snapshot as database
+from chart_paths import EVALUATION_CHARTS
 
 NAMESPACE = "govbiz-evaluation"
 COMPONENTS = ("prefect", "evaluation-runner")
@@ -80,7 +81,7 @@ def observe(kube, settings):
             not in (None, {"enabled": False, "prune": False, "selfHeal": False})
             or "sources" in declaration
             or source.get("repoURL") != "https://github.com/" + settings["repository"] + ".git"
-            or source.get("path") != "infrastructure/gitops/charts/govbiz-evaluation"
+            or source.get("path") != EVALUATION_CHARTS[name]
             or not re.fullmatch(r"[a-f0-9]{40}", source.get("targetRevision", ""))
             or app.get("status", {}).get("operationState", {}).get("phase") != "Succeeded"
         ):

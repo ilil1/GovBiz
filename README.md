@@ -393,7 +393,7 @@ Ops MySQL의 Service는 **Headless** 방식입니다. 일반 Service처럼 별�
 <details>
 <summary>구조도 근거·공식 문서·아이콘 출처</summary>
 
-[업무 Deployment·Service·migration Job](infrastructure/gitops/charts/govbiz-service/templates) · [업무 데이터 StatefulSet](infrastructure/gitops/charts/govbiz-local-data/templates) · [평가 실행 리소스](infrastructure/gitops/charts/govbiz-evaluation/templates/workload.yaml) · [관측 리소스](infrastructure/gitops/charts/govbiz-observability/templates) · [EKS API gateway·Ingress](infrastructure/eks/api-gateway)
+[Core·Catalog·AI 공통 차트](infrastructure/gitops/charts/govbiz-service/templates) · [Ops·마이그레이션 Job](infrastructure/gitops/charts/govbiz-ops/templates) · [업무 데이터 StatefulSet](infrastructure/gitops/charts/govbiz-local-data/templates) · [평가 실행기](infrastructure/gitops/charts/govbiz-evaluation-runner/templates) · [Prefect 서버](infrastructure/gitops/charts/govbiz-evaluation/templates) · [관측 리소스](infrastructure/gitops/charts/govbiz-observability/templates) · [EKS API gateway·Ingress](infrastructure/eks/api-gateway)
 
 [EKS 노드·addon 설정](infrastructure/eks/cluster.sydney-demo.yaml) · [EBS StorageClass](infrastructure/eks/storage-class.yaml) · [배포 조회 RBAC](infrastructure/eks/release-rbac.yaml) · [자동 배포 Job 생성](infrastructure/gitops/scripts/local_release.py) · [로컬 자동 배포 범위](infrastructure/gitops/docs/local-auto-sync.md) · [EKS 자동 배포 범위](infrastructure/eks/argo-cd.md)
 
@@ -424,9 +424,9 @@ Ops MySQL의 Service는 **Headless** 방식입니다. 일반 Service처럼 별�
 이미지를 만들고 `git-<전체 커밋 SHA>` 태그로 ECR에 올립니다. 같은 태그가 이미 있으면 해당 이미지를 재사용하며,
 실제 배포 설정에는 이미지 내용을 고정하는 **digest(`sha256:…`)**를 기록합니다.
 
-Helm은 **Chart(공통 배포 양식) + EKS 설정값 + 이미지 digest**를 합쳐 YAML을 생성합니다.
-CodeBuild 환경에서 Helm과 배포 스크립트를 실행합니다. Helm이 만든 YAML을 배포 스크립트가
-`release/` 폴더에 저장해 별도의 Git 배포 커밋을 만들고, 그 커밋을 가리키는
+Core·Catalog·AI는 공통 Helm 차트를 사용하고, Ops와 평가 실행기는 각자 전용 차트를 사용합니다.
+CodeBuild는 각 차트에 EKS 설정값과 이미지 digest를 적용해 Kubernetes 리소스를 생성합니다.
+다섯 Deployment와 관련 리소스를 `release/` 아래의 배포용 Helm 차트로 묶어 별도의 Git 배포 커밋을 만들고, 그 커밋을 가리키는
 `govbiz-eks/v1.RUN.ATTEMPT` 형식의 불변 Git 태그를 발행합니다.
 Argo CD는 규칙에 맞는 가장 높은 버전의 태그를 자동 감지하고, 해당 커밋의 `release/` 배포 파일을 읽어 EKS에 적용합니다.
 EKS 노드는 배포 파일에 지정된 이미지를 ECR에서 가져와 Pod로 실행합니다.
@@ -444,7 +444,7 @@ EKS 노드는 배포 파일에 지정된 이미지를 ECR에서 가져와 Pod로
 | **CodeConnections** | GitHub와 AWS를 연결해 지정한 배포 작업이 CodeBuild 실행기로 전달되게 합니다. |
 | **CodeBuild** | 임시 GitHub Actions 실행기로 동작하며 Docker 빌드·ECR 업로드·Git 배포 태그 발행을 수행합니다. EKS에서는 지정한 배포 상태를 조회합니다. |
 | **Amazon ECR** | 이미지를 비공개로 보관합니다. EKS는 배포 설정에 기록된 digest의 이미지를 받아 실행합니다. |
-| **Helm** | 공통 Chart와 환경별 설정값으로 Kubernetes 배포 YAML을 만듭니다. |
+| **Helm** | Core·Catalog·AI 공통 차트와 Ops·평가 실행기 각각의 전용 차트로 배포 YAML을 만듭니다. |
 | **Argo CD** | Git 배포 설정을 EKS에 동기화하고, 배포 전후 Job과 앱 교체 순서를 관리합니다. |
 | **EKS** | Core·Catalog·AI·Ops와 평가 실행기에 각각 지정된 이미지로 Deployment 5개를 갱신합니다. Prefect는 별도로 관리합니다. |
 | **Vercel** | 백엔드 배포 성공 후 웹을 빌드하고, 동일 커밋의 CI를 다시 확인한 뒤 `govbiz.vercel.app`으로 전환합니다. |

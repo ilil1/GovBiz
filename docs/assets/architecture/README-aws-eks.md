@@ -27,7 +27,7 @@
 | Pod·EC2 자동확장 | HPA: CPU requests 대비 평균 사용률 60%, Core·AI 각각 2\~3개·Gateway 1\~3개. 배치 대기 Pod가 생기면 Cluster Autoscaler가 application EC2를 최대 1대 추가 | [자동 확장 설정](../../../infrastructure/eks/autoscaling/README.md) |
 | 데이터 | 기존 DB·색인·큐·평가·관측 데이터를 EBS gp3 PVC에 복원, S3에는 암호화한 이전 백업 보관 | [이전 기록](../../../infrastructure/eks/sydney-demo.md), [StorageClass](../../../infrastructure/eks/storage-class.yaml) |
 | 변경 배포 | 같은 최신 main의 필수 CI → CodeBuild·ECR → Helm·Git 태그 → Argo CD·EKS → Vercel | [자동 배포 구성·검증 상태](../../../infrastructure/eks/continuous-deployment.md), [워크플로](../../../.github/workflows/eks-release.yml) |
-| Helm·Argo CD | Helm으로 만든 배포 YAML을 Git에 보관하고 Argo CD가 EKS 앱에 반영합니다. Helm은 AWS Load Balancer Controller 설치에도 사용합니다. | [Argo 최초 인계](../../../infrastructure/eks/argo-cd.md), [Controller 설치 절차](../../../infrastructure/eks/api-entrypoint.md#실제-적용-전-준비) |
+| Helm·Argo CD | Argo CD가 Git 태그의 Helm 차트에 기존 운영 설정과 결과 PVC 이름을 전달해 EKS 앱을 갱신합니다. Helm은 AWS Load Balancer Controller 설치에도 사용합니다. | [Argo 최초 인계](../../../infrastructure/eks/argo-cd.md), [Controller 설치 절차](../../../infrastructure/eks/api-entrypoint.md#실제-적용-전-준비) |
 | 모바일 | React Native·Expo 화면은 기기에서 실행합니다. API origin이 Vercel이면 `/api` 서버 미들웨어를 거쳐 웹과 같은 API 진입 경로를 사용합니다. | [모바일 API 클라이언트](../../../frontend/mobile/src/api/client.ts), [모바일 안내](../../../frontend/mobile/README.md) |
 
 ## 요청·데이터 흐름
@@ -129,8 +129,8 @@ Core의 Google·Kakao OAuth, Bizno 사업자 조회, SMTP 메일, 기업마당 �
 근거: [Catalog 제공처·수집 설정](../../../backend/catalog-service/src/main/resources/application.properties) ·
 [AI OpenAI 클라이언트](../../../backend/ai-service/app/bootstrap.py) ·
 [EKS private 노드·NAT 설정](../../../infrastructure/eks/cluster.sydney-demo.yaml) ·
-[평가 실행기 설정](../../../infrastructure/gitops/charts/govbiz-evaluation/templates/workload.yaml) ·
-[평가 통신 정책](../../../infrastructure/gitops/charts/govbiz-evaluation/templates/network-policy.yaml) ·
+[평가 실행기 설정](../../../infrastructure/gitops/charts/govbiz-evaluation-runner/templates/workload.yaml) ·
+[평가 통신 정책](../../../infrastructure/gitops/charts/govbiz-evaluation-runner/templates/network-policy.yaml) ·
 [Core 보조 연동 설정](../../../backend/core-service/src/main/resources/application.properties).
 
 ## AWS 저장·실행 경계
@@ -168,7 +168,8 @@ EC2가 세 대일 때 필수 분산은 서로 다른 노드를 보장하지만 �
 
 개인 저장소 main의 **같은 최신 SHA**에 대한 필수 CI가 모두 통과하면 GitHub Actions가
 CodeConnections로 연결한 CodeBuild 임시 실행기에 빌드·ECR 발행을 맡깁니다.
-CodeBuild는 Helm으로 배포 YAML을 만들고 CI 근거·이미지 digest와 함께 불변 Git 태그에 저장합니다.
+CodeBuild는 Core·Catalog·AI 공통 차트, Ops 전용 차트와 평가 실행기 전용 차트를 렌더링하고 결과를 배포용 Helm 차트로 묶어
+CI 근거·이미지 digest와 함께 불변 Git 태그에 저장합니다.
 [Argo CD 연결 스크립트](../../../infrastructure/eks/gitops.py)는 기존 환경을 보존하는 Application을 생성하고,
 배포 시에는 Argo 동기화 결과를 읽기 전용으로 확인합니다.
 
@@ -178,15 +179,15 @@ PostSync가 평가 연결을 검증하고 해당 배포가 중지한 접수 상�
 CodeBuild에서 정확한 Git revision·두 hook·앱 5개의 실제 이미지를 확인해야
 같은 SHA의 웹·shared를 빌드하고 CI를 다시 확인한 뒤 Vercel 운영 주소를 전환합니다.
 
-자동 갱신 범위는 애플리케이션·평가 실행기입니다.
-DB·PVC·네트워크·Langfuse는 별도로 관리합니다.
+자동 갱신 범위는 업무 서비스 4개와 평가 실행기입니다. API Gateway는 기존 Kustomize 구성을 유지합니다.
+DB·PVC·네트워크 기반 자원·Langfuse는 별도로 관리합니다.
 
 | 도구 | 운영 구성에서의 역할 |
 |---|---|
 | **CodeBuild** | 검증된 소스로 이미지 5개를 빌드·ECR 발행하고 배포 Git 태그를 만듭니다. EKS 권한은 지정한 앱과 Argo Application의 조회로 제한합니다. |
-| **Helm** | Chart·EKS 설정·이미지 digest를 결합해 배포 YAML을 만듭니다. 생성한 파일은 배포 스크립트로 전달합니다. AWS Load Balancer Controller 설치에도 사용합니다. |
-| **배포 스크립트** | 생성된 YAML을 `release/` 폴더에 저장해 별도의 Git 배포 커밋을 만들고, 그 커밋을 가리키는 배포 태그를 발행합니다. |
-| **Argo CD** | `govbiz-eks/v1.RUN.ATTEMPT` 규칙에 맞는 최신 배포 태그를 자동 감지하고, 태그가 가리키는 커밋의 `release/` 배포 파일을 읽어 EKS에 적용합니다. 평가 접수 보호·migration·연결 검증을 hook으로 수행하며 데이터 리소스는 소유하지 않습니다. |
+| **Helm** | CI에서 서비스별 리소스를 생성하고, Argo CD에서 운영 설정·Secret 참조·기존 PVC 이름을 반영해 최종 YAML을 만듭니다. AWS Load Balancer Controller 설치에도 사용합니다. |
+| **배포 스크립트** | 검증한 리소스와 배포용 Helm 차트를 `release/` 폴더에 저장해 별도의 Git 배포 커밋을 만들고, 그 커밋을 가리키는 배포 태그를 발행합니다. |
+| **Argo CD** | `govbiz-eks/v1.RUN.ATTEMPT` 규칙에 맞는 최신 배포 태그를 자동 감지하고, Application의 `helm.valuesObject.runtime`을 넣어 렌더링한 결과를 EKS에 적용합니다. 평가 접수 보호·migration·연결 검증을 hook으로 수행하며 데이터 리소스는 소유하지 않습니다. |
 | **ECR / EKS 노드** | ECR은 실행 이미지를 보관합니다. EKS 노드는 Git의 배포 파일에 지정된 ECR 이미지를 가져와 Pod로 실행합니다. |
 
 기존 환경의 최초 관리권 이전과 자동 배포 활성화는 [전환 절차](../../../infrastructure/eks/argo-cd.md)를 따릅니다.

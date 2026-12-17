@@ -117,6 +117,16 @@ class PreservationTests(unittest.TestCase):
         self.deployments, self.services = copy.deepcopy((self.base, self.base_services))
         self.assertEqual(self.review()["status"], "MATCHES_INSPECTED_FIELDS")
 
+    def test_only_ops_receives_sync_values_during_runtime_preservation(self):
+        for service, original in self.references.items():
+            payload, _ = preservation.reference(service, self.deployments[service], original)
+            config = yaml.safe_load(payload)
+            with self.subTest(service=service):
+                if service == "ops-service":
+                    self.assertEqual(config["opsSync"], {"enabled": True})
+                else:
+                    self.assertNotIn("opsSync", config)
+
     def test_preserved_reference_retains_secret_refs_instead_of_values(self):
         result, rows = preservation.reference(
             "core-service",

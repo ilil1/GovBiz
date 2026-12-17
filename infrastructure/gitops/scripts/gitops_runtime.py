@@ -13,8 +13,8 @@ import connected_runtime
 import fork_cluster as cluster
 import ops_runtime
 import yaml
-from check_msa import CHART_PATH
-from deployment_candidate import KUBE_VERSION, argo_resources, digest, encoded
+from chart_paths import SERVICE_CHARTS, service_chart
+from deployment_candidate import KUBE_VERSION, argo_resources, digest, encoded, write_files
 from gitops_service import service_review
 from repository import Fork
 
@@ -133,7 +133,7 @@ def argo_observation(state, settings, *, stopped_ops=False):
             or set(source) != {"repoURL", "path", "targetRevision", "helm"}
             or source.get("repoURL")
             != "https://github.com/" + settings["repository"] + ".git"
-            or source.get("path") != CHART_PATH
+            or source.get("path") != service_chart(service)
             or not isinstance(revision, str)
             or not re.fullmatch(r"[a-f0-9]{40}", revision)
             or set(helm) != {"releaseName", "kubeVersion", "valuesObject"}
@@ -166,10 +166,10 @@ def argo_observation(state, settings, *, stopped_ops=False):
 
 
 def chart_inputs():
-    chart = cluster.ROOT / "charts/govbiz-service"
     return {
-        path.relative_to(chart).as_posix(): path.read_bytes()
-        for path in sorted(chart.rglob("*"))
+        path.relative_to(cluster.REPOSITORY_ROOT).as_posix(): path.read_bytes()
+        for chart in SERVICE_CHARTS
+        for path in sorted((cluster.REPOSITORY_ROOT / chart).rglob("*"))
         if path.is_file()
     }
 
@@ -179,11 +179,8 @@ def rendered_defaults(helm, references, chart):
     deployments = {}
     services = {}
     with tempfile.TemporaryDirectory(prefix="govbiz-runtime-review-") as directory:
-        root = Path(directory)
-        for name, payload in chart.items():
-            path = root / "chart" / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(payload)
+        root = Path(directory).resolve()
+        write_files(root, chart)
         for service, (payload, rows) in references.items():
             values = root / f"{service}.yaml"
             values.write_bytes(payload)
@@ -192,7 +189,7 @@ def rendered_defaults(helm, references, chart):
                     helm,
                     "template",
                     service,
-                    str(root / "chart"),
+                    str(root / service_chart(service)),
                     "-n",
                     cluster.NAMESPACE,
                     "--kube-version",
@@ -511,9 +508,10 @@ def published_defaults(files):
         references[service] = values_reference(payload)
     chart = {}
     for path, payload in files.items():
-        if not path.startswith(CHART_PATH + "/"):
+        prefix = next((base + "/" for base in SERVICE_CHARTS if path.startswith(base + "/")), None)
+        if prefix is None:
             continue
-        name = path[len(CHART_PATH) + 1 :]
+        name = path.removeprefix(prefix)
         parsed = PurePosixPath(name)
         if (
             not name
@@ -524,8 +522,8 @@ def published_defaults(files):
             or ":" in name
         ):
             raise ValueError("Invalid published chart path")
-        chart[name] = payload
-    if not {"Chart.yaml", "values.yaml"} <= chart.keys():
+        chart[path] = payload
+    if any(not {base + "/Chart.yaml", base + "/values.yaml"} <= chart.keys() for base in SERVICE_CHARTS):
         raise ValueError("Published chart is incomplete")
     return references, chart
 

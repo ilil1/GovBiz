@@ -26,7 +26,8 @@ def reference(service, deployment, original):
             raise ValueError("ops_sync_environment_differs")
         if sync.get("image") != primary.get("image"):
             raise ValueError("ops_sync_image_differs")
-    values["opsSync"] = {"enabled": sync is not None}
+    if service == "ops-service":
+        values["opsSync"] = {"enabled": sync is not None}
     values["env"], values["secretKeys"] = {}, []
     for name, row in sorted(rows.items()):
         if "value" in row:

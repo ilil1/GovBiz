@@ -73,7 +73,7 @@ def resources():
                 "source": {
                     "repoURL": "https://github.com/alice/project.git",
                     "targetRevision": "b" * 40,
-                    "path": "infrastructure/gitops/charts/govbiz-evaluation",
+                    "path": evaluation.EVALUATION_CHARTS[name],
                     "helm": {"valuesObject": {"image": IMAGE}},
                 },
                 "syncPolicy": {"automated": {"enabled": False, "prune": False, "selfHeal": False}},

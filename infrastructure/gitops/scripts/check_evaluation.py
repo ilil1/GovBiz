@@ -10,10 +10,11 @@ import tempfile
 from pathlib import Path
 
 import yaml
+from chart_paths import EVALUATION_CHARTS
 from deployment_candidate import HELM_VERSION, KUBE_VERSION
 
-CHART = Path(__file__).resolve().parents[1] / "charts/govbiz-evaluation"
-COMPONENTS = ("prefect", "evaluation-runner")
+ROOT = Path(__file__).resolve().parents[3]
+COMPONENTS = tuple(EVALUATION_CHARTS)
 OPS_ORIGIN = "http://ops-service.govbiz-msa.svc.cluster.local:8000"
 LANGFUSE_ORIGIN = "http://langfuse-web.govbiz-observability.svc.cluster.local:3000"
 
@@ -102,7 +103,7 @@ def runner_egress(runner):
 
 def enable_in_cluster_evaluation(values):
     """Prepare the live overlay using deployment DNS, without making a model request."""
-    profile = CHART.parents[1] / "environments/in-cluster"
+    profile = ROOT / "infrastructure/gitops/environments/in-cluster"
     for name in ("prefect", "evaluation-runner"):
         if values[name].get("allowLocalImages"):
             raise ValueError("Live evaluation requires published images")
@@ -139,8 +140,19 @@ def validate_bundle(values):
         raise ValueError("A runner requires a Prefect replica")
 
 
-def render_bundle(values, namespace="govbiz-evaluation", helm="helm", *, chart=CHART):
+def render_bundle(values, namespace="govbiz-evaluation", helm="helm", *, root=ROOT):
+    """Storage setup and recovery require a matched Prefect server and runner."""
     validate_bundle(values)
+    return _render(values, namespace, helm, root)
+
+
+def render_runner(value, helm="helm", *, root=ROOT):
+    """An application release only owns the runner, never the installed Prefect server."""
+    runner_egress(value["runner"])
+    return _render({"evaluation-runner": value}, "govbiz-evaluation", helm, root)["evaluation-runner"]
+
+
+def _render(values, namespace, helm, root):
     version = subprocess.check_output(
         [helm, "version", "--template", "{{.Version}}"],
         text=True,
@@ -151,15 +163,15 @@ def render_bundle(values, namespace="govbiz-evaluation", helm="helm", *, chart=C
         raise ValueError("Pinned Helm is required")
     resources = {}
     with tempfile.TemporaryDirectory(prefix="govbiz-evaluation-render-") as directory:
-        for component in COMPONENTS:
+        for component, value in values.items():
             path = Path(directory) / (component + ".yaml")
-            path.write_text(yaml.safe_dump(values[component]), encoding="utf-8")
+            path.write_text(yaml.safe_dump(value), encoding="utf-8")
             output = subprocess.check_output(
                 [
                     helm,
                     "template",
                     component,
-                    str(chart),
+                    str(root / EVALUATION_CHARTS[component]),
                     "--namespace",
                     namespace,
                     "--kube-version",
