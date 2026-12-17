@@ -262,9 +262,9 @@ class LocalReleaseTests(unittest.TestCase):
             pod = row["spec"]["template"]["spec"]
             for container in pod["containers"]:
                 container["image"] = "old-runtime-image:kept-out-of-patches"
-                for entry in container.get("env", []):
-                    if entry["name"] in release.PROMPT_ENV.get(row["metadata"]["name"], ()):
-                        entry["value"] = "false"
+                for key in release.PROMPT_ENV.get(row["metadata"]["name"], ()):
+                    self.assertNotIn(key, [entry["name"] for entry in container["env"]])
+                    container["env"].append({"name": key, "value": "false"})
             if row["metadata"]["name"] == "core-service":
                 pod["containers"][0]["env"].append(
                     {"name": "CUSTOM_LOCAL_SETTING", "value": "preserved"}
@@ -281,6 +281,15 @@ class LocalReleaseTests(unittest.TestCase):
         self.assertNotIn("helm", app["spec"]["source"])
         patches = app["spec"]["source"]["kustomize"]["patches"]
         for item in patches:
+            target = item["target"]
+            service = "ops-service" if target["kind"] == "Job" else target["name"]
+            for op in json.loads(item["patch"]):
+                if op["path"].endswith("/env"):
+                    self.assertTrue(
+                        set(release.PROMPT_ENV.get(service, ())).isdisjoint(
+                            entry["name"] for entry in op["value"]
+                        )
+                    )
             self.assertTrue(
                 all(
                     "image" not in op["path"] and "command" not in op["path"]
@@ -306,10 +315,12 @@ class LocalReleaseTests(unittest.TestCase):
             actual = [row for row in yaml.safe_load_all(output) if row]
             self.assertEqual(len(actual), len(objects))
             for row in actual:
-                if row["kind"] == "Job" and row["metadata"]["name"] == "ops-service-release-prepare":
+                if row["kind"] == "Job":
                     container = row["spec"]["template"]["spec"]["containers"][0]
                     env = {item["name"]: item.get("value") for item in container["env"]}
-                    self.assertEqual(container["command"][2:4], ["local_release", "prepare"])
+                    self.assertEqual(len(env), len(container["env"]))
+                    phase = row["metadata"]["name"].removeprefix("ops-service-release-")
+                    self.assertEqual(container["command"][2:4], ["local_release", phase])
                     self.assertEqual(env["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
                     self.assertEqual(env["LANGFUSE_ENVIRONMENT"], "development")
                 if row["kind"] != "Deployment":

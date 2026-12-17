@@ -88,9 +88,12 @@ flowchart LR
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
 - Git 배포 설정: `gitops.py publish`가 검증된 소스 SHA의 Helm Chart와 `gitops-values.yaml`을 렌더링해
   `govbiz-eks/v1.RUN.ATTEMPT` 불변 태그를 발행한다. 기존 태그 덮어쓰기·배포 브랜치 갱신은 하지 않는다.
-  원본 SHA·ECR digest·CI run/attempt 근거를 보관하며 운영 환경변수 값은 태그에 넣지 않는다.
+  원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: `govbiz-eks` Application이 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
-  초기 환경·Secret 참조·결과 PVC·노드 배치를 비공개 Application patch로 보존한다.
+  비공개 Application patch는 설치 환경별 설정·Secret 참조·결과 PVC·노드 배치를 보존한다.
+  `gitops-values.yaml`의 `services.<서비스>.env`는 Helm에서 한 번만 설정한다.
+  Kustomize가 이 값을 변수 이름으로 병합하므로 기존 patch에 남은 값이 새 설정을 가리지 않는다.
+  Ops API와 `ops-sync`, PreSync·PostSync Job은 같은 Ops 설정을 사용한다.
   앱 이미지·실행 명령을 patch로 덮어쓰지 않으므로 이후 Git 변경이 적용된다.
 - CI 재확인: CodeBuild 내부에서도 GitHub Actions가 제공한 수명이 짧은 토큰으로
   동일 SHA·최신 main·필수 CI를 다시 확인한다. 토큰은 로그·이미지·AWS Secret으로 저장하지 않는다.
@@ -107,6 +110,7 @@ flowchart LR
 새 workflow 실행·attempt는 새 배포 태그와 hook 감사 이력을 만든다. 기존 태그의 성공을 새 배포 성공으로 사용하지 않는다.
 `gitops.py wait`는 정확한 Git revision의 Synced/Healthy, PreSync·PostSync 성공,
 5개 Deployment의 관측 generation·Ready·컨테이너별 이미지 digest를 확인한다.
+업무 서비스는 각 컨테이너에 Helm이 관리하는 환경변수가 정확한 값으로 한 번씩 있는지도 확인한다.
 실패·시간 초과·main 변경 시 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.
 

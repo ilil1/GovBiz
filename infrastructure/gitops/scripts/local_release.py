@@ -217,27 +217,35 @@ def deployment_hooks(migration, tag, command="local_release"):
     return hooks
 
 
-def langfuse_transformer(workload, keys):
-    """Apply public Langfuse settings after Argo restores private env arrays."""
+def helm_env_transformer(workload, keys):
+    """Move Helm-owned entries into the final name-based merge, after Argo's runtime patch."""
     metadata = workload["metadata"]
     containers = []
     for container in workload["spec"]["template"]["spec"]["containers"]:
-        env = {item["name"]: item.get("value") for item in container["env"]}
-        containers.append({
-            "name": container["name"],
-            "env": [{"name": key, "value": env[key]} for key in keys],
-        })
+        env = container["env"]
+        managed = [item for item in env if item["name"] in keys]
+        if (
+            len(managed) != len(keys)
+            or {item["name"] for item in managed} != set(keys)
+            or any(
+                set(item) != {"name", "value"} or not isinstance(item["value"], str)
+                for item in managed
+            )
+        ):
+            raise ValueError("Expected one literal Helm value per managed environment variable")
+        container["env"] = [item for item in env if item["name"] not in keys]
+        containers.append({"name": container["name"], "env": managed})
     patch = {
         "apiVersion": workload["apiVersion"],
         "kind": workload["kind"],
         "metadata": {"name": metadata["name"], "namespace": metadata["namespace"]},
         "spec": {"template": {"spec": {"containers": containers}}},
     }
-    # Strategic merge preserves quoted strings even when the old env lacks a flag.
+    # Existing Applications can still contain stale literals. Merge by name, never by index.
     return yaml.safe_dump({
         "apiVersion": "builtin",
         "kind": "PatchTransformer",
-        "metadata": {"name": metadata["name"] + "-langfuse"},
+        "metadata": {"name": metadata["name"] + "-helm-env"},
         "patch": yaml.safe_dump(patch),
     })
 
@@ -301,9 +309,6 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
                 stderr=subprocess.PIPE,
             )
             resources = [row for row in yaml.safe_load_all(output) if row]
-            if name in PROMPT_ENV:
-                deployment = next(row for row in resources if row["kind"] == "Deployment")
-                transformers.append(langfuse_transformer(deployment, PROMPT_ENV[name]))
             if name in SERVICES:
                 errors = policy_errors(
                     name, resources, ops_sync_enabled=name == "ops-service"
@@ -315,9 +320,11 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
             if name == "ops-service":
                 migration = next(row for row in resources if row["kind"] == "Job")
                 resources.remove(migration)
-                prepare, resume = deployment_hooks(migration, tag)
-                resources.extend((prepare, resume))
-                transformers.append(langfuse_transformer(prepare, PROMPT_ENV[name]))
+                resources.extend(deployment_hooks(migration, tag))
+            if name in PROMPT_ENV:
+                for row in resources:
+                    if row["kind"] in ("Deployment", "Job"):
+                        transformers.append(helm_env_transformer(row, PROMPT_ENV[name]))
             files[f"release/{name}.yaml"] = yaml.safe_dump_all(
                 resources, sort_keys=False
             ).encode()
@@ -362,8 +369,33 @@ def bundle(root, fork, sha, tag, receipts, helm="helm"):
     return files
 
 
+def runtime_environment(env, managed):
+    """Keep installation-specific entries in order. Never silently drop a reference."""
+    if not isinstance(env, list):
+        raise ValueError("The installed environment must be an array")
+    kept = []
+    seen = set()
+    for item in env:
+        key = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(key, str) or not key:
+            raise ValueError("Missing name in the installed environment")
+        if key in seen:
+            raise ValueError("Duplicate environment variable in the installed workload")
+        seen.add(key)
+        if key not in managed:
+            kept.append(item)
+        elif set(item) != {"name", "value"} or not isinstance(item["value"], str):
+            raise ValueError("A Helm-managed variable conflicts with a runtime reference")
+    return kept
+
+
 def runtime_patches(
-    runtime, workloads=WORKLOADS, *, preserve_placement=False, replica_bounds=None
+    runtime,
+    workloads=WORKLOADS,
+    *,
+    preserve_placement=False,
+    replica_bounds=None,
+    managed_env=PROMPT_ENV,
 ):
     """Keep installed environment/Secret references and results PVC, never images."""
     deployments = [
@@ -420,18 +452,20 @@ def runtime_patches(
                 raise ValueError(
                     "Complete the in-cluster evaluation migration before adoption"
                 )
-        if name == "ops-service" and containers[0].get("env", []) != containers[1].get(
-            "env", []
-        ):
-            raise ValueError("Ops API and sync environment must agree")
         ops = []
         if name in (*SERVICES, WEB):
-            for index, container in enumerate(containers):
+            environments = [
+                runtime_environment(container.get("env", []), managed_env.get(name, ()))
+                for container in containers
+            ]
+            if name == "ops-service" and environments[0] != environments[1]:
+                raise ValueError("Ops API and sync environment must agree")
+            for index, environment in enumerate(environments):
                 ops.append(
                     {
                         "op": "add",
                         "path": f"/spec/template/spec/containers/{index}/env",
-                        "value": container.get("env", []),
+                        "value": environment,
                     }
                 )
             if preserve_placement:

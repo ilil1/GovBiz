@@ -115,8 +115,8 @@ Application을 다시 생성할 때 이 Job 배치도 반영해야 합니다. `g
 
 기존 두 노드에 자동 확장을 적용할 때는 [자동 확장 안내](autoscaling/README.md)를 먼저 따른다.
 Core·AI는 HPA가 replica 수를 관리하므로 Application의 해당 두 Deployment에만
-`/spec/replicas` 무시와 `RespectIgnoreDifferences=true`를 적용한다. 기존 비공개 patch의
-노드 선택과 Core graceful shutdown 환경값도 함께 갱신한다. 자동 배포는 평가·DB의
+`/spec/replicas` 무시와 `RespectIgnoreDifferences=true`를 적용한다. 기존 비공개 patch의 노드 선택을 갱신한다.
+Core의 정상 종료 설정은 `gitops-values.yaml`에서 관리한다. 자동 배포는 평가·DB의
 단일 실행 조건과 정확한 이미지·소스·최종 준비 상태 검증을 계속 유지한다.
 
 1. `EKS_RELEASE_ENABLED=false`를 유지하고 기존 CodeBuild 배포가 종료됐는지 확인합니다.
@@ -146,10 +146,8 @@ Core·AI는 HPA가 replica 수를 관리하므로 Application의 해당 두 Depl
    활성 유료·정기 평가 설정은 자동 인계를 거절합니다. 기존 환경·Secret 참조·결과 PVC·노드 배치를 보존합니다.
    Helm 결과와 보존 patch를 오프라인 렌더링해 기존 Service selector·포트·자원·볼륨과 대조합니다.
    이미지·실행 명령은 Git에서 갱신되도록 보존 patch에서 제외합니다.
-   업무 서비스의 환경변수 배열은 최초 인계 patch가 보존하므로 이후 환경 설정 변경은 해당 patch도
-   함께 검토·갱신해야 합니다. 운영 Secret 값은 Git 배포 태그에 포함하지 않습니다.
-   문서 생성은 EKS values와 Core 보존 patch에서 `APPLICATION_DOCUMENT_JOBS_ENABLED=true`로
-   명시합니다. 최초 인계 도구는 이 값만 활성화하고 다른 환경변수와 Secret 참조를 보존합니다.
+   `gitops-values.yaml`의 `services.<서비스>.env`에 선언한 이름은 새 비공개 patch에서 제외합니다.
+   나머지 환경변수와 Secret 참조는 기존 순서대로 보존합니다. 운영 Secret 값은 Git 태그에 포함하지 않습니다.
 5. 생성한 AppProject·Application을 검토해 적용합니다. DB·PVC·Secret·StatefulSet과
    Prefect·Langfuse·API Gateway는 이 Application이 소유하지 않습니다.
    `automated.enabled=true`, `prune=false`, `selfHeal=false`, `FailOnSharedResource=true`를 유지합니다.
@@ -165,49 +163,74 @@ Core·AI는 HPA가 replica 수를 관리하므로 Application의 해당 두 Depl
    CodeBuild는 Git revision·hook 성공·앱 generation·Ready·컨테이너 digest를 읽어 대조합니다.
    이후 Vercel 운영 전환과 관리자 로그인·기존 평가 이력·보고서 보존을 확인합니다.
 
-## 문서 생성 비활성화 복구
+## 환경변수 관리
 
-`503 APPLICATION_DOCUMENT_GENERATION_UNAVAILABLE`는 Core가 작업 접수 전에 문서 생성 비활성화를
-확인해 반환하는 오류입니다. 이 상태에서는 새 작업·파일이 생성되지 않습니다. 웹·모바일은 같은
-Core 생성 서비스를 사용하므로 APK 재설치나 모바일 API 주소 변경으로 해결되지 않습니다.
-기존 Core 환경변수 배열이 Application의 비공개 Kustomize patch에 보존되어 있으면 새 이미지나
-Helm values만 변경해도 `false`가 계속 적용될 수 있습니다.
+| 변경 대상 | 수정 위치 |
+|---|---|
+| Core 문서 생성·종료 설정, 외부 웹 주소, Langfuse 환경, 운영 프롬프트 설정 | [EKS Helm values](gitops-values.yaml)의 `services.<서비스>.env` |
+| 설치 환경별 DB 연결, 평가 실행 허용 여부, Secret 참조 | 비공개 Argo CD Application의 Kustomize patch |
+| 비밀번호와 API 키 원문 | 해당 namespace의 Kubernetes Secret |
 
-운영 담당자는 먼저 현재 Application의 배포 대상 커밋·필수 CI·이미지와 진행 중인 동기화가 없는지
-확인합니다. 다음 명령은 현재 Application을 읽어 **문서 생성 플래그만 바꾸는 merge patch 파일**을
-준비합니다. 다른 환경변수·Secret 참조·이미지·명령·PVC·노드 배치·배포 revision은 변경하지 않으며,
-도구 자체는 클러스터에 접근하거나 적용하지 않습니다. 출력에는 기존 비공개 설정이 포함되므로
-Git·이슈·CI artifact에 올리지 않습니다.
+CodeBuild는 Helm으로 렌더링한 공개 환경변수를 서비스별로 추출해
+`release/kustomization.yaml`의 `PatchTransformer`에 한 번만 기록합니다.
+Argo CD가 먼저 기존 환경변수와 Secret 참조를 적용하고, 마지막에 공개 설정을 이름별로 병합합니다.
+예를 들어 기존 Core 설정에 예전 웹 주소가 남아 있어도 새 태그의 주소를 사용합니다.
+Ops API·`ops-sync`와 배포 전후 Job에도 같은 Ops 값을 적용합니다.
+평가 실행기는 별도 평가 Chart에서 환경변수를 관리합니다.
+
+서비스별 YAML 하나만 보면 최종 환경변수를 확인할 수 없습니다. 검토할 때는
+`release/` 디렉터리 전체와 Application patch를 함께 렌더링합니다.
+공개 설정과 같은 이름의 Secret 참조가 있거나 한 컨테이너에 같은 이름이 중복되면 배포를 중단합니다.
+기존 patch에서 비공개로 관리하던 항목을 공개 설정으로 전환할 때는 먼저 값의 공개 가능 여부를 검토합니다.
+
+### 기존 Application의 중복 값 정리
+
+새 배포 태그가 먼저 동기화되면 기존 비공개 patch에 남은 같은 이름의 문자열은 더 이상 관리할 필요가 없습니다.
+정리는 선택 사항입니다. 새 태그에 적용한 소스와 해당 배포 커밋이 모두 로컬 Git에 있는 상태에서 진행합니다.
+공개 키를 나중에 삭제하려면 이전 값이 다시 적용되지 않도록 기존 patch를 먼저 확인합니다.
 
 ```sh
 umask 077
-# 실제 운영 전용 kubeconfig 경로를 지정한다. 다른 클러스터에 적용하지 않는다.
 GOVBIZ_EKS_KUBECONFIG=/path/to/eks-kubeconfig
 kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" config current-context
-mkdir -p .data/document-jobs
+mkdir -p .data/eks-argo
 kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" -n argocd get application govbiz-eks -o json \
-  > .data/document-jobs/application.json
-python -B infrastructure/eks/gitops.py enable-document-jobs \
-  --application .data/document-jobs/application.json --output .data/document-jobs/enable.patch.json
+  > .data/eks-argo/application.json
+python -B infrastructure/eks/gitops.py prune-helm-env \
+  --application .data/eks-argo/application.json --output .data/eks-argo/prune.patch.json
 ```
 
-검토한 patch를 관리자 권한으로 적용하면 기존 Argo 자동 동기화가 Core 설정을 반영합니다.
-읽은 뒤 Application이 바뀌면 `resourceVersion` 충돌로 적용을 거절하므로 새로 조회해 준비합니다.
-이 절차를 위해 CodeBuild에 쓰기 권한을 추가하지 않습니다.
+도구는 클러스터에 접속하지 않습니다. 내보낸 Application의 동기화 성공 여부와 revision을 확인하고
+해당 Git 커밋을 `kubectl kustomize`로 정리 전후 두 번 렌더링합니다. 결과가 달라지면 파일을 만들지 않습니다.
+출력 파일은 기존 설정과 `resourceVersion`을 담은 비공개 merge patch입니다.
+입력과 출력 모두 Git·이슈·CI artifact에 올리지 않습니다. 기존 파일은 덮어쓰지 않습니다.
+
+관리자가 변경 내용을 확인한 뒤 필요한 경우에만 적용합니다. 중복 항목이 없으면 적용을 생략합니다.
+그 사이 Application이 바뀌면 새로 내보낸 파일로 다시 확인합니다. CodeBuild에는 쓰기 권한을 추가하지 않습니다.
 
 ```sh
 kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" -n argocd patch application govbiz-eks \
-  --type merge --patch-file .data/document-jobs/enable.patch.json
-kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" -n govbiz-msa rollout status deployment/core-service --timeout=300s
-kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" -n govbiz-msa get deployment core-service \
-  -o 'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="APPLICATION_DOCUMENT_JOBS_ENABLED")].value}'
+  --type merge --patch-file .data/eks-argo/prune.patch.json
 ```
 
-최종 값이 `true`이고 Argo의 해당 revision 동기화·Core 교체가 끝났는지 확인합니다. 기존 작업은
-worker의 만료 규칙으로 정리되는지 확인하고 DB에서 임의 삭제하지 않습니다. 승인된 QA 작성본으로
-접수 202 → 실행 → 완료/명시적인 실패 → 파일 다운로드·실제 열기까지 별도 확인합니다. 설정·Pod
-Ready만으로 실제 파일 생성 성공을 선언하지 않습니다. 배포 preflight와 완료 확인도 비공개 Core
-patch와 실제 Deployment의 생성 활성화 값을 대조하며 비활성화 상태를 성공으로 처리하지 않습니다.
+### 문서 생성 비활성화 복구
+
+`503 APPLICATION_DOCUMENT_GENERATION_UNAVAILABLE`가 발생하면 먼저 Core Deployment에서
+`APPLICATION_DOCUMENT_JOBS_ENABLED`와 동기화한 Git 버전을 확인합니다. 새 배포에서는
+`gitops-values.yaml`에 선언한 `"true"`를 검증하고 동기화 후 Core의 실제 값과 대조합니다.
+
+이전 배포의 비공개 patch에 문서 생성 비활성화 값이 남아 최초 배포 사전 검사가 차단될 때만
+`enable-document-jobs`를 사용합니다. 위와 같이 현재 Application을 내보낸 후 아래 명령으로
+복구 파일을 만듭니다. 기존 변수만 Helm 값으로 맞추며 새 Application에는 이 변수를 추가하지 않습니다.
+
+```sh
+python -B infrastructure/eks/gitops.py enable-document-jobs \
+  --application .data/eks-argo/application.json --output .data/eks-argo/enable.patch.json
+```
+
+관리자가 복구 파일을 검토하고 같은 방식으로 적용한 뒤 Core 교체와 문서 생성 활성화를 확인합니다.
+기존 작업은 worker의 만료 규칙을 따릅니다. 실제 생성 성공 여부는 승인된 QA 작성본을 사용해
+접수부터 파일 다운로드와 열기까지 별도로 확인합니다.
 
 ## 실패 시
 

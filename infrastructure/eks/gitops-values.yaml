@@ -1,4 +1,5 @@
-# Public desired configuration. Runtime environment/Secret references are adopted privately.
+# services.*.env is the sole source for these public keys, including Ops sync and hooks.
+# Installation-specific values and Secret references stay in the private Application.
 services:
   core-service:
     autoscaling: {enabled: true, minReplicas: 2, maxReplicas: 3, targetCPUUtilizationPercentage: 60}

@@ -91,7 +91,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
    기존 PVC나 Pod template을 변경하지 않는다. `cluster-autoscaler.yaml`을 적용하고
    Pod Identity 인증·ASG 발견을 확인한다. 수동 drain 때도 PDB를 존중하며 강제로 무시하지 않는다.
 7. 전환 중 배포 workflow를 잠시 보류한다. Argo 비공개 Kustomize patch에서는 Core·AI만
-   공용 HTTP 라벨로 바꾸고 Core graceful shutdown 환경값도 반영한다.
+   공용 HTTP 라벨로 바꾼다. Core의 정상 종료 설정은 `gitops-values.yaml`에서 관리한다.
    `/spec/replicas` 무시는 Core·AI에만 적용하고 `RespectIgnoreDifferences=true`를 유지한다.
    평가 실행기 Deployment의 nodeSelector patch도 observability로 바꿔 공개 배치값을 덮어쓰지
    않게 한다. Prefect는 Argo의 5개 앱 관리 범위 밖이며 최초 배치는 `eks_handoff.py`에서

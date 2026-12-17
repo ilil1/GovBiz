@@ -36,9 +36,10 @@ from deployment_candidate import (
 from local_release import (
     PROMPT_ENV,
     deployment_hooks,
-    langfuse_transformer,
+    helm_env_transformer,
     merge,
     publish_tag,
+    runtime_environment,
     runtime_patches,
 )
 from repository import Fork
@@ -55,14 +56,6 @@ SOURCE_PATHS = (
     "infrastructure/eks/gitops-values.yaml",
 )
 DOCUMENT_JOBS_FLAG = "APPLICATION_DOCUMENT_JOBS_ENABLED"
-LANGFUSE_CONTAINERS = {
-    "core-service": ("core-service",),
-    "ai-service": ("ai-service",),
-    "ops-service": ("ops-service", "ops-sync"),
-}
-LANGFUSE_ENV_KEYS = {
-    name: ("LANGFUSE_ENVIRONMENT", *PROMPT_ENV.get(name, ())) for name in LANGFUSE_CONTAINERS
-}
 OPS_TRACES_RUNTIME_ERROR = (
     "Ops trace runtime configuration is missing or invalid; prepare LANGFUSE_BASE_URL "
     "and ops-langfuse key references in the API, sync and both release hook environment patches"
@@ -172,97 +165,149 @@ def diagnostic_stage(stage, resource=None):
         raise GitOpsDiagnosticError(stage, error, resource) from None
 
 
-def document_jobs_patches(patches):
-    """Enable only document generation in the private Core environment patch."""
-    patches = copy.deepcopy(patches)
-    environments = [
-        op
-        for patch in patches
-        if patch.get("target") == {
-            "kind": "Deployment", "name": "core-service", "namespace": "govbiz-msa"
-        }
-        for op in json.loads(patch["patch"])
-        if op.get("path") == "/spec/template/spec/containers/0/env"
-    ]
-    release.require(len(environments) == 1, "Review the single Core environment patch before enabling document jobs")
-    for patch in patches:
-        if patch.get("target") != {
-            "kind": "Deployment", "name": "core-service", "namespace": "govbiz-msa"
-        }:
-            continue
-        operations = json.loads(patch["patch"])
-        for op in operations:
-            if op.get("path") == "/spec/template/spec/containers/0/env":
-                release.require(isinstance(op.get("value"), list), "Core environment must be an array")
-                op["value"] = [item for item in op["value"] if item.get("name") != DOCUMENT_JOBS_FLAG]
-                op["value"].append({"name": DOCUMENT_JOBS_FLAG, "value": "true"})
-        patch["patch"] = json.dumps(operations)
-    return patches
-
-
-def check_ops_trace_patches(patches):
-    """Reject preserved environment arrays that would erase the trace connection."""
-    targets = (
-        ("Deployment", "ops-service", 0),
-        ("Deployment", "ops-service", 1),
-        ("Job", "ops-service-release-prepare", 0),
-        ("Job", "ops-service-release-resume", 0),
+def helm_environment(settings):
+    """Only explicit EKS values supersede installed settings, never portfolio defaults."""
+    managed = {name: service.get("env", {}) for name, service in settings["services"].items()}
+    release.require(
+        all(
+            isinstance(env, dict) and all(isinstance(v, str) for v in env.values())
+            for env in managed.values()
+        ),
+        "Helm environment values must be strings",
     )
-    literal_targets = [
-        {"kind": "Deployment", "name": name, "namespace": namespace}
-        for namespace, name, _ in deploy.TARGETS
-    ] + [
-        {"kind": "Job", "name": name, "namespace": "govbiz-msa"}
-        for kind, name, _ in targets if kind == "Job"
-    ]
-    for patch in patches:
-        if any(op.get("path", "").endswith("/env") for op in json.loads(patch["patch"])):
-            # A later regex/selector patch could otherwise erase a valid Ops environment.
-            release.require(patch.get("target") in literal_targets, OPS_TRACES_RUNTIME_ERROR)
-    expected = [
+    for name in ("core-service", "ai-service", "ops-service"):
+        required = {"LANGFUSE_ENVIRONMENT", *PROMPT_ENV.get(name, ())}
+        release.require(required <= managed[name].keys(), "Missing EKS trace or prompt settings")
+    release.require(
+        managed["core-service"].get(DOCUMENT_JOBS_FLAG) == "true",
+        "Enable document jobs in EKS Helm values before publishing",
+    )
+    return managed
+
+
+def patch_service(target):
+    if target.get("kind") == "Job" and target.get("name") in (
+        "ops-service-release-prepare", "ops-service-release-resume"
+    ):
+        return "ops-service"
+    return target.get("name")
+
+
+def check_environment_patches(patches, managed):
+    """Validate each runtime array once, including both Ops containers and sync hooks."""
+    remaining = {
+        (name, f"/spec/template/spec/containers/{index}/env")
+        for namespace, name, mapping in deploy.TARGETS if namespace == "govbiz-msa"
+        for index in range(len(mapping))
+    }
+    remaining.update(
+        (f"ops-service-release-{phase}", "/spec/template/spec/containers/0/env")
+        for phase in ("prepare", "resume")
+    )
+    traces = [
         {"name": "LANGFUSE_BASE_URL", "value": LANGFUSE_ORIGIN},
         *[
             {"name": key, "valueFrom": {"secretKeyRef": {"name": "ops-langfuse", "key": key}}}
             for key in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
         ],
     ]
-    for kind, name, index in targets:
-        environments = [
-            op.get("value")
-            for patch in patches
-            if patch.get("target") == {"kind": kind, "name": name, "namespace": "govbiz-msa"}
-            for op in json.loads(patch["patch"])
-            if op.get("path") == f"/spec/template/spec/containers/{index}/env"
-        ]
-        release.require(
-            len(environments) == 1 and isinstance(environments[0], list),
-            OPS_TRACES_RUNTIME_ERROR,
-        )
-        environment = environments[0]
-        release.require(all(isinstance(item, dict) for item in environment), OPS_TRACES_RUNTIME_ERROR)
-        for entry in expected:
+    for patch in patches:
+        target = patch.get("target", {})
+        name = target.get("name")
+        service = patch_service(target)
+        error = OPS_TRACES_RUNTIME_ERROR if service == "ops-service" else "Invalid service environment patch"
+        for op in json.loads(patch["patch"]):
+            path = op.get("path", "")
+            if not path.endswith("/env"):
+                continue
+            # Never allow selectors or a second patch to overwrite a checked array.
+            kind = "Deployment" if name in WORKLOADS else "Job"
             release.require(
-                [item for item in environment if item.get("name") == entry["name"]] == [entry],
+                target == {"kind": kind, "name": name, "namespace": "govbiz-msa"}
+                and (name, path) in remaining,
                 OPS_TRACES_RUNTIME_ERROR,
             )
+            remaining.remove((name, path))
+            env = op.get("value")
+            release.require(isinstance(env, list) and all(isinstance(i, dict) for i in env), error)
+            if service == "ops-service":
+                for entry in traces:
+                    release.require(
+                        [item for item in env if item.get("name") == entry["name"]] == [entry],
+                        OPS_TRACES_RUNTIME_ERROR,
+                    )
+            # Legacy literal copies are safe to merge. A valueFrom would conflict.
+            runtime_environment(env, managed[service])
+    release.require(
+        not any(name.startswith("ops-service") for name, _ in remaining), OPS_TRACES_RUNTIME_ERROR
+    )
+    release.require(not remaining, "Missing service environment patch")
 
 
-def document_jobs_patch(app):
-    """Prepare a version-checked merge patch; do not contact or change the cluster."""
+def render_release_environment(files, patches):
+    """Render the tagged release offline without printing the private Application."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        write_files(root, files)
+        path = root / "release/kustomization.yaml"
+        config = yaml.safe_load(path.read_text())
+        config["patches"] = patches
+        path.write_text(yaml.safe_dump(config))
+        return subprocess.check_output(
+            ["kubectl", "kustomize", str(path.parent)], stderr=subprocess.PIPE, timeout=30
+        )
+
+
+def environment_patch(app, *, legacy_document_jobs=False):
+    """Prepare an offline, version-guarded edit to an installed Application."""
+    status = app.get("status", {})
+    operation = status.get("operationState", {})
+    revision = status.get("sync", {}).get("revision")
     release.require(
         not app.get("operation")
-        and app.get("status", {}).get("operationState", {}).get("phase") != "Running",
-        "Finish the existing Argo operation before enabling document jobs",
+        and status.get("sync", {}).get("status") == "Synced"
+        and status.get("health", {}).get("status") == "Healthy"
+        and operation.get("phase") == "Succeeded"
+        and revision
+        and operation.get("syncResult", {}).get("revision") == revision,
+        "Finish syncing the current Argo revision before changing environment settings",
     )
     version = app.get("metadata", {}).get("resourceVersion")
     release.require(bool(version), "Export the current Argo Application with its resourceVersion")
-    updated = copy.deepcopy(app)
-    source = updated["spec"]["source"]
-    source["kustomize"]["patches"] = document_jobs_patches(source["kustomize"]["patches"])
-    check_application(updated)
+    settings = read_settings()
+    check_application(app, settings)
+    managed = helm_environment(settings)
+    original = app["spec"]["source"]["kustomize"]["patches"]
+    patches = copy.deepcopy(original)
+    for patch in patches:
+        service = patch_service(patch.get("target", {}))
+        operations = json.loads(patch["patch"])
+        for op in operations:
+            if not op["path"].endswith("/env"):
+                continue
+            if legacy_document_jobs:
+                # Older tags may need this repair to pass the first release preflight.
+                # Never introduce the key into a clean Application.
+                if service == "core-service":
+                    for item in op["value"]:
+                        if item["name"] == DOCUMENT_JOBS_FLAG:
+                            item["value"] = managed[service][DOCUMENT_JOBS_FLAG]
+            else:
+                op["value"] = runtime_environment(op["value"], managed[service])
+        if operations != json.loads(patch["patch"]):
+            patch["patch"] = json.dumps(operations)
+    if legacy_document_jobs:
+        release.require(patches != original, "No legacy document jobs override to repair")
+    elif patches != original:
+        # Dropping a previously required value must never change the live manifest.
+        files = tracked_files(ROOT, revision, ("release",))
+        release.require(
+            render_release_environment(files, original) == render_release_environment(files, patches),
+            "Pruning would change the active release. Sync the Helm-managed release first",
+        )
     return {
         "metadata": {"resourceVersion": version},
-        "spec": {"source": {"kustomize": {"patches": source["kustomize"]["patches"]}}},
+        "spec": {"source": {"kustomize": {"patches": patches}}},
     }
 
 
@@ -360,6 +405,7 @@ def bundle(root, record, tag, helm="helm"):
         write_files(checkout, source)
         gitops = checkout / PREFIX
         settings = read_settings(checkout)
+        managed = helm_environment(settings)
         bounds = replica_bounds(settings)
         release.require(
             all(minimum >= 2 for minimum, _ in bounds.values()),
@@ -446,13 +492,13 @@ def bundle(root, record, tag, helm="helm"):
                     row["spec"]["template"].setdefault("metadata", {}).setdefault(
                         "annotations", {}
                     )["govbiz.io/source-sha"] = sha
-                    if row["kind"] == "Deployment" and name in LANGFUSE_ENV_KEYS:
+                    env = managed.get(name, {})
+                    if row["kind"] == "Deployment" and "LANGFUSE_ENVIRONMENT" in env:
                         row["metadata"].setdefault("annotations", {})[
                             "govbiz.io/langfuse-environment"
-                        ] = settings["services"][name]["env"]["LANGFUSE_ENVIRONMENT"]
-                        transformers.append(langfuse_transformer(row, LANGFUSE_ENV_KEYS[name]))
-                    elif row["kind"] == "Job" and row["metadata"]["name"] == "ops-service-release-prepare":
-                        transformers.append(langfuse_transformer(row, LANGFUSE_ENV_KEYS["ops-service"]))
+                        ] = env["LANGFUSE_ENVIRONMENT"]
+                    if env:
+                        transformers.append(helm_env_transformer(row, env))
                     if row["kind"] == "Deployment" and name in bounds:
                         # EKS keeps one replica of each HTTP service per host. Drop
                         # one old replica before replacing it so a full three-node
@@ -547,10 +593,11 @@ def application(runtime, settings=None):
             == node_selector(settings, name),
             "Unexpected EKS workload placement",
         )
-    patches = document_jobs_patches(runtime_patches(
-        runtime, WORKLOADS, preserve_placement=True, replica_bounds=bounds
-    ))
-    check_ops_trace_patches(patches)
+    managed = helm_environment(settings)
+    patches = runtime_patches(
+        runtime, WORKLOADS, preserve_placement=True, replica_bounds=bounds, managed_env=managed,
+    )
+    check_environment_patches(patches, managed)
     return [
         {
             "apiVersion": "argoproj.io/v1alpha1",
@@ -678,32 +725,13 @@ def check_application(app, settings=None):
     allowed = re.compile(
         r"/spec/template/spec/(?:containers/[01]/env|nodeSelector|volumes/0/persistentVolumeClaim/claimName)"
     )
-    document_jobs = []
-    for patch in source.get("kustomize", {}).get("patches", []):
+    patches = source.get("kustomize", {}).get("patches", [])
+    for patch in patches:
         for op in json.loads(patch["patch"]):
             release.require(
                 op.get("op") in {"add", "replace"} and allowed.fullmatch(op.get("path", "")),
                 "Argo runtime patch must not override release images or commands",
             )
-            if patch.get("target") == {
-                "kind": "Deployment", "name": "core-service", "namespace": "govbiz-msa"
-            } and op["path"] == "/spec/template/spec/containers/0/env":
-                document_jobs.extend(item for item in op["value"] if item.get("name") == DOCUMENT_JOBS_FLAG)
-            target = patch.get("target", {})
-            if target == {"kind": "Job", "name": "ops-service-release-prepare", "namespace": "govbiz-msa"}:
-                langfuse_keys = LANGFUSE_ENV_KEYS["ops-service"]
-            elif target.get("kind") == "Deployment" and target.get("namespace") == "govbiz-msa":
-                langfuse_keys = LANGFUSE_ENV_KEYS.get(target.get("name"), ())
-            else:
-                langfuse_keys = ()
-            if op["path"].endswith("/env"):
-                for key in langfuse_keys:
-                    entries = [item for item in op["value"] if item.get("name") == key]
-                    release.require(
-                        len(entries) <= 1
-                        and all(set(item) == {"name", "value"} and isinstance(item["value"], str) for item in entries),
-                        f"Preserved {key} must be a single literal value or absent",
-                    )
             if op["path"] == "/spec/template/spec/nodeSelector":
                 target = patch.get("target", {})
                 name = target.get("name")
@@ -722,11 +750,7 @@ def check_application(app, settings=None):
                     op.get("value") in permitted,
                     "Argo node selector must preserve the configured workload boundary",
                 )
-    check_ops_trace_patches(source.get("kustomize", {}).get("patches", []))
-    release.require(
-        document_jobs == [{"name": DOCUMENT_JOBS_FLAG, "value": "true"}],
-        "Enable document jobs in the preserved Core environment before publishing; use enable-document-jobs",
-    )
+    check_environment_patches(patches, helm_environment(settings))
 
 
 def preflight():
@@ -865,6 +889,7 @@ def synced(app, record, deployments, settings=None):
         for phase in ("prepare", "resume")
     ):
         return False
+    managed = helm_environment(settings)
     for _, name, mapping in deploy.TARGETS:
         row = deployments[name]
         if not deployment_ready(row, bounds):
@@ -876,20 +901,13 @@ def synced(app, record, deployments, settings=None):
         ):
             return False
         images = {c["name"]: c["image"] for c in pod["spec"]["containers"]}
-        if name == "core-service" and [
-            item for item in pod["spec"]["containers"][0].get("env", [])
-            if item.get("name") == DOCUMENT_JOBS_FLAG
-        ] != [{"name": DOCUMENT_JOBS_FLAG, "value": "true"}]:
-            return False
-        if name in LANGFUSE_CONTAINERS:
-            for container in pod["spec"]["containers"]:
-                if container["name"] in LANGFUSE_CONTAINERS[name]:
-                    for key in LANGFUSE_ENV_KEYS[name]:
-                        expected = settings["services"][name]["env"][key]
-                        if [item for item in container.get("env", []) if item.get("name") == key] != [
-                            {"name": key, "value": expected}
-                        ]:
-                            return False
+        for container in pod["spec"]["containers"]:
+            if container["name"] in mapping:
+                for key, expected in managed.get(name, {}).items():
+                    if [item for item in container.get("env", []) if item.get("name") == key] != [
+                        {"name": key, "value": expected}
+                    ]:
+                        return False
         if any(images.get(c) != record["images"][image] for c, image in mapping.items()):
             return False
     return True
@@ -939,7 +957,9 @@ def wait(sha, receipt, timeout=1200):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("application", "enable-document-jobs", "preflight", "publish", "wait"))
+    parser.add_argument("command", choices=(
+        "application", "prune-helm-env", "enable-document-jobs", "preflight", "publish", "wait"
+    ))
     parser.add_argument("--sha")
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--runtime", type=Path)
@@ -953,14 +973,17 @@ def main():
             with os.fdopen(fd, "w") as out:
                 yaml.safe_dump_all(resources, out, sort_keys=False)
             print("Prepared private Argo adoption configuration; cluster unchanged.")
-        elif args.command == "enable-document-jobs":
+        elif args.command in ("prune-helm-env", "enable-document-jobs"):
             if not args.application or not args.output:
-                parser.error("enable-document-jobs requires --application and --output")
-            patch = document_jobs_patch(json.loads(args.application.read_text(encoding="utf-8")))
+                parser.error(f"{args.command} requires --application and --output")
+            patch = environment_patch(
+                json.loads(args.application.read_text(encoding="utf-8")),
+                legacy_document_jobs=args.command == "enable-document-jobs",
+            )
             fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as out:
                 json.dump(patch, out)
-            print("Prepared private document-jobs patch; cluster unchanged.")
+            print("Prepared private Application patch; cluster unchanged.")
         elif args.command == "preflight":
             preflight()
         elif args.command == "publish":

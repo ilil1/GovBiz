@@ -46,6 +46,20 @@ def receipt(sha):
     }
 
 
+def render_release(files, app=None):
+    """Render the same release directory and inline patches that repo-server uses."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        gitops.write_files(root, files)
+        path = root / "release/kustomization.yaml"
+        if app:
+            config = yaml.safe_load(path.read_text())
+            config["patches"] = app["spec"]["source"]["kustomize"]["patches"]
+            path.write_text(yaml.safe_dump(config))
+        rendered = subprocess.check_output(["kubectl", "kustomize", str(path.parent)], text=True)
+        return list(yaml.safe_load_all(rendered))
+
+
 class EksGitOpsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -68,12 +82,7 @@ class EksGitOpsTests(unittest.TestCase):
         git_bytes(cls.root, "update-ref", "HEAD", cls.sha)
         cls.record = receipt(cls.sha)
         cls.files = gitops.bundle(cls.root, cls.record, TAG)
-        cls.rows = [
-            r
-            for name, payload in cls.files.items()
-            if name.endswith(".yaml") and "kustomization" not in name
-            for r in yaml.safe_load_all(payload)
-        ]
+        cls.rows = render_release(cls.files)
 
     def setUp(self):
         read_settings = gitops.read_settings
@@ -216,78 +225,101 @@ class EksGitOpsTests(unittest.TestCase):
             local = yaml.safe_load((ROOT / f"infrastructure/gitops/environments/in-cluster/{name}.yaml").read_text())
             self.assertEqual(local["env"]["LANGFUSE_ENVIRONMENT"], "development")
 
-    def test_public_trace_environment_wins_after_private_patches_without_changing_other_env(self):
-        for missing in (False, True):
-            runtime = self.runtime()
-            for row in runtime["items"]:
-                if row["metadata"]["name"] not in ("core-service", "ai-service", "ops-service"):
-                    continue
-                name = row["metadata"]["name"]
-                keys = gitops.LANGFUSE_ENV_KEYS[name]
-                environment = row["spec"]["template"]["spec"]["containers"][0]["env"]
-                environment[:] = [item for item in environment if item["name"] not in keys]
-                if not missing:
-                    environment.append({"name": "LANGFUSE_ENVIRONMENT", "value": "development"})
-                    environment.extend({"name": key, "value": "false"} for key in keys[1:])
-                environment.extend([
+    def test_helm_env_wins_for_new_and_legacy_applications_including_both_hooks(self):
+        runtime = self.runtime()
+        managed = gitops.helm_environment(self.settings)
+        for row in runtime["items"]:
+            name = row["metadata"]["name"]
+            if name not in managed:
+                continue
+            for container in row["spec"]["template"]["spec"]["containers"]:
+                env = container["env"]
+                for item in env:
+                    if item["name"] in managed[name]:
+                        item["value"] = "stale"
+                env.extend([
                     {"name": "PRIVATE_RUNTIME_MARKER", "value": "preserved"},
                     {"name": "PRIVATE_TOKEN", "valueFrom": {"secretKeyRef": {"name": "runtime", "key": "token"}}},
                 ])
-                if row["metadata"]["name"] == "ops-service":
-                    row["spec"]["template"]["spec"]["containers"][1]["env"] = copy.deepcopy(environment)
-            before = copy.deepcopy(runtime)
-            app = gitops.application(runtime)[1]
-            gitops.check_application(app)
-            self.assertEqual(runtime, before)
-            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                for name, contents in self.files.items():
-                    path = root / name
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(contents)
-                path = root / "release/kustomization.yaml"
-                value = yaml.safe_load(path.read_text())
-                # Argo inserts source.kustomize.patches into this same release root.
-                value["patches"] = app["spec"]["source"]["kustomize"]["patches"]
-                path.write_text(yaml.safe_dump(value))
-                rendered = yaml.safe_load_all(subprocess.check_output(
-                    ["kubectl", "kustomize", str(path.parent)], text=True
-                ))
-                for row in rendered:
-                    if row["kind"] == "Job" and row["metadata"]["name"] == "ops-service-release-prepare":
-                        template = row["spec"]["template"]
-                        self.assertEqual(template["metadata"]["labels"], {"app.kubernetes.io/name": "ops-service"})
-                        container = template["spec"]["containers"][0]
-                        self.assertEqual(container["command"][2:4], ["argo_release", "prepare"])
-                        env = {item["name"]: item.get("value") for item in container["env"]}
-                        self.assertEqual(env["LANGFUSE_ENVIRONMENT"], "production")
-                        self.assertEqual(env["LLMOPS_PROMPT_RELEASES_ENABLED"], "true")
-                        self.assertEqual(env["PRIVATE_RUNTIME_MARKER"], "preserved")
-                    if row["kind"] != "Deployment":
+        before = copy.deepcopy(runtime)
+        app = gitops.application(runtime)[1]
+        self.assertEqual(runtime, before)
+        for entry in app["spec"]["source"]["kustomize"]["patches"]:
+            name = entry["target"]["name"]
+            service = "ops-service" if entry["target"]["kind"] == "Job" else name
+            for op in json.loads(entry["patch"]):
+                if op["path"].endswith("/env"):
+                    self.assertTrue(set(managed[service]).isdisjoint(item["name"] for item in op["value"]))
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                candidate = copy.deepcopy(app)
+                if legacy:
+                    self.add_stale_values(candidate)
+                gitops.check_application(candidate)
+                for row in render_release(self.files, candidate):
+                    if row["kind"] not in ("Deployment", "Job"):
                         continue
                     name = row["metadata"]["name"]
-                    original = next(r for r in before["items"] if r["metadata"]["name"] == name)
-                    for actual, previous in zip(
-                        row["spec"]["template"]["spec"]["containers"],
-                        original["spec"]["template"]["spec"]["containers"], strict=True,
-                    ):
-                        expected = copy.deepcopy(previous.get("env", []))
-                        if name == "core-service":
-                            # The existing adoption path appends the document-jobs flag.
-                            expected = [item for item in expected if item["name"] != gitops.DOCUMENT_JOBS_FLAG]
-                            expected.append({"name": gitops.DOCUMENT_JOBS_FLAG, "value": "true"})
-                        public = gitops.LANGFUSE_ENV_KEYS.get(name, ())
-                        actual_env = actual.get("env", [])
+                    service = "ops-service" if row["kind"] == "Job" else name
+                    if service not in managed:
+                        continue
+                    original = next(r for r in before["items"] if r["metadata"]["name"] == service)
+                    previous = original["spec"]["template"]["spec"]["containers"][0]["env"]
+                    template = row["spec"]["template"]
+                    if row["kind"] == "Job":
+                        self.assertEqual(template["metadata"]["labels"], {"app.kubernetes.io/name": "ops-service"})
+                        self.assertEqual(template["spec"]["containers"][0]["command"][2:4],
+                                         ["argo_release", name.split("-")[-1]])
+                    public = managed[service]
+                    for container in template["spec"]["containers"]:
+                        actual = container["env"]
+                        self.assertEqual(len(actual), len({item["name"] for item in actual}))
                         self.assertEqual(
-                            [item for item in actual_env if item["name"] not in public],
-                            [item for item in expected if item["name"] not in public],
+                            [item for item in actual if item["name"] not in public],
+                            [item for item in previous if item["name"] not in public],
                         )
-                        for key in public:
-                            value = "production" if key == "LANGFUSE_ENVIRONMENT" else "true"
-                            self.assertEqual(
-                                [item for item in actual_env if item["name"] == key],
-                                [{"name": key, "value": value}],
-                            )
+                        self.assertCountEqual(
+                            [item for item in actual if item["name"] in public],
+                            [{"name": k, "value": v} for k, v in public.items()],
+                        )
+
+    def test_new_values_reach_an_existing_application_without_updating_private_patches(self):
+        app, _, _ = self.success()
+        settings = copy.deepcopy(self.settings)
+        settings["services"]["core-service"]["env"]["SERVER_SHUTDOWN"] = "immediate"
+        settings["services"]["catalog-service"]["env"] = {"CUSTOM_PUBLIC_FLAG": "false"}
+        settings["services"]["ops-service"]["env"]["OPS_WEB_URL"] = "https://new.example.org"
+        files = dict(self.source_files)
+        files["infrastructure/eks/gitops-values.yaml"] = yaml.safe_dump(settings).encode()
+        sha = commit_tree(self.root, files)
+        gitops.check_application(app, settings)
+        rendered = render_release(gitops.bundle(self.root, receipt(sha), TAG), app)
+        checked = []
+        for row in rendered:
+            if row["kind"] not in ("Deployment", "Job"):
+                continue
+            name = row["metadata"]["name"]
+            service = "ops-service" if row["kind"] == "Job" else name
+            if service not in settings["services"]:
+                continue
+            for container in row["spec"]["template"]["spec"]["containers"]:
+                checked.append((name, container["name"]))
+                for key, value in settings["services"][service]["env"].items():
+                    self.assertEqual(
+                        [item for item in container["env"] if item["name"] == key],
+                        [{"name": key, "value": value}],
+                    )
+        self.assertEqual(len(checked), 7)
+
+    def test_ops_adoption_compares_the_retained_env_and_rejects_private_drift(self):
+        runtime = self.runtime()
+        ops = next(row for row in runtime["items"] if row["metadata"]["name"] == "ops-service")
+        sync = ops["spec"]["template"]["spec"]["containers"][1]["env"]
+        next(item for item in sync if item["name"] == "OPS_WEB_URL")["value"] = "outdated"
+        gitops.check_application(gitops.application(runtime)[1])
+        sync.append({"name": "ONLY_ON_SYNC", "value": "unexpected"})
+        with self.assertRaisesRegex(ValueError, "environment must agree"):
+            gitops.application(runtime)
 
     def test_single_writer_deployments_follow_their_database_nodes(self):
         deployments = {
@@ -522,47 +554,34 @@ class EksGitOpsTests(unittest.TestCase):
         self.assertIn({"name": gitops.DOCUMENT_JOBS_FLAG, "value": "false"}, core_env)
         gitops.check_application(app)
         self.assertEqual(project["spec"]["clusterResourceWhitelist"], [])
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            for name, data in self.files.items():
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(data)
-            path = root / "release/kustomization.yaml"
-            value = yaml.safe_load(path.read_text())
-            value["patches"] = app["spec"]["source"]["kustomize"]["patches"]
-            path.write_text(yaml.safe_dump(value))
-            output = subprocess.check_output(["kubectl", "kustomize", str(path.parent)], text=True)
-            rows = list(yaml.safe_load_all(output))
-            for row in rows:
-                if row["kind"] == "Job":
-                    self.assertIn(
-                        {"name": "SAFE_RUNTIME_MARKER", "value": "preserved"},
-                        row["spec"]["template"]["spec"]["containers"][0]["env"],
+        for row in render_release(self.files, app):
+            if row["kind"] == "Job":
+                self.assertIn(
+                    {"name": "SAFE_RUNTIME_MARKER", "value": "preserved"},
+                    row["spec"]["template"]["spec"]["containers"][0]["env"],
+                )
+            if row["kind"] == "Deployment":
+                for c in row["spec"]["template"]["spec"]["containers"]:
+                    self.assertIn(c["image"], self.record["images"].values())
+                if row["metadata"]["name"] == "core-service":
+                    environment = row["spec"]["template"]["spec"]["containers"][0]["env"]
+                    self.assertEqual(
+                        [item for item in environment if item["name"] == gitops.DOCUMENT_JOBS_FLAG],
+                        [{"name": gitops.DOCUMENT_JOBS_FLAG, "value": "true"}],
                     )
-                if row["kind"] == "Deployment":
-                    for c in row["spec"]["template"]["spec"]["containers"]:
-                        self.assertIn(c["image"], self.record["images"].values())
-                    if row["metadata"]["name"] == "core-service":
-                        environment = row["spec"]["template"]["spec"]["containers"][0]["env"]
-                        self.assertEqual(
-                            [item for item in environment if item["name"] == gitops.DOCUMENT_JOBS_FLAG],
-                            [{"name": gitops.DOCUMENT_JOBS_FLAG, "value": "true"}],
-                        )
-                        self.assertIn(core_env[-1], environment)
+                    self.assertIn(core_env[-1], environment)
 
-    def disabled_document_jobs_application(self):
-        app, _, _ = self.success()
-        app["metadata"]["resourceVersion"] = "42"
-        patches = app["spec"]["source"]["kustomize"]["patches"]
-        core = next(p for p in patches if p["target"]["name"] == "core-service")
-        operations = json.loads(core["patch"])
-        environment = next(op["value"] for op in operations if op["path"].endswith("/env"))
-        next(item for item in environment if item["name"] == gitops.DOCUMENT_JOBS_FLAG)["value"] = "false"
-        core["patch"] = json.dumps(operations)
-        return app
+    def add_stale_values(self, app):
+        for patch in app["spec"]["source"]["kustomize"]["patches"]:
+            service = "ops-service" if patch["target"]["kind"] == "Job" else patch["target"]["name"]
+            managed = self.settings["services"].get(service, {}).get("env", {})
+            operations = json.loads(patch["patch"])
+            for op in operations:
+                if op["path"].endswith("/env"):
+                    op["value"].extend({"name": key, "value": "stale"} for key in managed)
+            patch["patch"] = json.dumps(operations)
 
-    def ops_environment(self, app, name, index):
+    def patch_environment(self, app, name, index):
         entry = next(
             item for item in app["spec"]["source"]["kustomize"]["patches"]
             if item["target"]["name"] == name
@@ -583,11 +602,11 @@ class EksGitOpsTests(unittest.TestCase):
         for name in ("core-service", "ai-service", "ops-service"):
             for entries in invalid:
                 app, _, _ = self.success()
-                entry, operations, environment = self.ops_environment(app, name, 0)
+                entry, operations, environment = self.patch_environment(app, name, 0)
                 environment["value"] = [item for item in environment["value"] if item["name"] != "LANGFUSE_ENVIRONMENT"] + entries
                 entry["patch"] = json.dumps(operations)
                 with self.subTest(name=name, entries=entries), self.assertRaisesRegex(
-                    ValueError, "Preserved LANGFUSE_ENVIRONMENT"
+                    ValueError, "runtime reference|Duplicate environment variable"
                 ):
                     gitops.check_application(app)
 
@@ -618,7 +637,7 @@ class EksGitOpsTests(unittest.TestCase):
         ):
             for key in ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
                 app, _, _ = self.success()
-                entry, operations, environment = self.ops_environment(app, name, index)
+                entry, operations, environment = self.patch_environment(app, name, index)
                 environment["value"] = [item for item in environment["value"] if item["name"] != key]
                 entry["patch"] = json.dumps(operations)
                 before = copy.deepcopy(app)
@@ -645,7 +664,7 @@ class EksGitOpsTests(unittest.TestCase):
         ]
         for changed in changes:
             app, _, _ = self.success()
-            entry, operations, environment = self.ops_environment(app, "ops-service", 0)
+            entry, operations, environment = self.patch_environment(app, "ops-service", 0)
             environment["value"] = [
                 changed if item["name"] == changed["name"] else item for item in environment["value"]
             ]
@@ -659,7 +678,7 @@ class EksGitOpsTests(unittest.TestCase):
             )
         for duplicate_operation in (False, True):
             app, _, _ = self.success()
-            entry, operations, environment = self.ops_environment(app, "ops-service", 0)
+            entry, operations, environment = self.patch_environment(app, "ops-service", 0)
             if duplicate_operation:
                 operations.append(copy.deepcopy(environment))
             else:
@@ -674,7 +693,7 @@ class EksGitOpsTests(unittest.TestCase):
 
     def test_ops_trace_configuration_rejects_missing_environment_patch(self):
         app, _, _ = self.success()
-        entry, operations, environment = self.ops_environment(app, "ops-service-release-resume", 0)
+        entry, operations, environment = self.patch_environment(app, "ops-service-release-resume", 0)
         operations.remove(environment)
         entry["patch"] = json.dumps(operations)
         with self.assertRaisesRegex(ValueError, "Ops trace runtime configuration"):
@@ -715,7 +734,7 @@ class EksGitOpsTests(unittest.TestCase):
 
     def test_missing_preserved_ops_trace_configuration_stops_preflight(self):
         app, _, _ = self.success()
-        entry, operations, environment = self.ops_environment(app, "ops-service", 0)
+        entry, operations, environment = self.patch_environment(app, "ops-service", 0)
         environment["value"] = [item for item in environment["value"] if not item["name"].startswith("LANGFUSE_")]
         entry["patch"] = json.dumps(operations)
         with (
@@ -728,45 +747,107 @@ class EksGitOpsTests(unittest.TestCase):
         kube.assert_called_once_with("argocd", "application", "govbiz-eks")
         run.assert_not_called()
 
-    def test_document_jobs_recovery_changes_only_the_flag_and_requires_the_exported_version(self):
-        app = self.disabled_document_jobs_application()
+    def test_pruning_only_removes_helm_copies_and_requires_the_exported_version(self):
+        app, _, _ = self.success()
+        app["metadata"]["resourceVersion"] = "42"
+        revision = commit_tree(self.root, self.files)
+        app["status"]["sync"]["revision"] = revision
+        app["status"]["operationState"]["syncResult"]["revision"] = revision
+        clean = copy.deepcopy(app)
+        self.add_stale_values(app)
         before = copy.deepcopy(app)
-        patch = gitops.document_jobs_patch(app)
+        with patch.object(gitops, "ROOT", self.root):
+            result = gitops.environment_patch(app)
         self.assertEqual(app, before)
-        self.assertEqual(patch["metadata"], {"resourceVersion": "42"})
-        self.assertEqual(set(patch["spec"]), {"source"})
-        self.assertEqual(set(patch["spec"]["source"]), {"kustomize"})
-        updated = copy.deepcopy(app)
-        updated["spec"]["source"]["kustomize"] = patch["spec"]["source"]["kustomize"]
-        gitops.check_application(updated)
-        for original, changed in zip(
-            before["spec"]["source"]["kustomize"]["patches"],
-            updated["spec"]["source"]["kustomize"]["patches"],
-            strict=True,
-        ):
-            self.assertEqual(original["target"], changed["target"])
-            original_ops, changed_ops = json.loads(original["patch"]), json.loads(changed["patch"])
-            if original["target"]["name"] == "core-service":
-                for operations in (original_ops, changed_ops):
-                    for op in operations:
-                        if op["path"].endswith("/env"):
-                            op["value"] = [item for item in op["value"] if item["name"] != gitops.DOCUMENT_JOBS_FLAG]
-            self.assertEqual(original_ops, changed_ops)
+        self.assertEqual(result, {
+            "metadata": {"resourceVersion": "42"},
+            "spec": {"source": {"kustomize": clean["spec"]["source"]["kustomize"]}},
+        })
+        self.assertEqual(gitops.environment_patch(clean), result)
         for mutation in (
             lambda a: a["metadata"].pop("resourceVersion"),
             lambda a: a.update(operation={"sync": {}}),
             lambda a: a["status"]["operationState"].update(phase="Running"),
+            lambda a: a["status"]["sync"].update(revision="a" * 40),
             lambda a: a["spec"]["source"].update(repoURL="https://github.com/other/project.git"),
         ):
             wrong = copy.deepcopy(app)
             mutation(wrong)
             with self.assertRaises(ValueError):
-                gitops.document_jobs_patch(wrong)
+                gitops.environment_patch(wrong)
 
-    def test_disabled_preserved_document_jobs_cannot_authorize_a_release(self):
-        app = self.disabled_document_jobs_application()
+    def test_legacy_document_jobs_repair_does_not_create_a_second_source(self):
+        app, _, _ = self.success()
+        app["metadata"]["resourceVersion"] = "42"
+        with self.assertRaisesRegex(ValueError, "No legacy"):
+            gitops.environment_patch(app, legacy_document_jobs=True)
+        entry, operations, environment = self.patch_environment(app, "core-service", 0)
+        environment["value"].append({"name": gitops.DOCUMENT_JOBS_FLAG, "value": "false"})
+        entry["patch"] = json.dumps(operations)
+        before = copy.deepcopy(app)
+        result = gitops.environment_patch(app, legacy_document_jobs=True)
+        self.assertEqual(app, before)
+        environment["value"][-1]["value"] = self.settings["services"]["core-service"]["env"][gitops.DOCUMENT_JOBS_FLAG]
+        entry["patch"] = json.dumps(operations)
+        self.assertEqual(result["spec"]["source"]["kustomize"], app["spec"]["source"]["kustomize"])
+
+    def test_pruning_refuses_a_tag_that_still_depends_on_the_private_values(self):
+        app, _, _ = self.success()
+        app["metadata"]["resourceVersion"] = "42"
+        self.add_stale_values(app)
+        old = dict(self.files)
+        config = yaml.safe_load(old["release/kustomization.yaml"])
+        config.pop("transformers")
+        old["release/kustomization.yaml"] = yaml.safe_dump(config).encode()
+        revision = commit_tree(self.root, old)
+        app["status"]["sync"]["revision"] = revision
+        app["status"]["operationState"]["syncResult"]["revision"] = revision
+        with patch.object(gitops, "ROOT", self.root), self.assertRaisesRegex(ValueError, "Pruning would change"):
+            gitops.environment_patch(app)
+
+    def test_adoption_keeps_references_private_and_rejects_helm_name_collisions(self):
+        runtime = self.runtime()
+        core = next(row for row in runtime["items"] if row["metadata"]["name"] == "core-service")
+        env = core["spec"]["template"]["spec"]["containers"][0]["env"]
+        entry = next(item for item in env if item["name"] == "SERVER_SHUTDOWN")
+        del entry["value"]
+        entry["valueFrom"] = {"secretKeyRef": {"name": "runtime", "key": "private"}}
+        with self.assertRaisesRegex(ValueError, "runtime reference"):
+            gitops.application(runtime)
+
+    def test_missing_private_environment_cannot_revert_to_portfolio_defaults(self):
+        app, _, _ = self.success()
+        for name in ("core-service", "catalog-service", "ai-service"):
+            wrong = copy.deepcopy(app)
+            entry, operations, environment = self.patch_environment(wrong, name, 0)
+            operations.remove(environment)
+            entry["patch"] = json.dumps(operations)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Missing service environment"):
+                gitops.check_application(wrong)
+
+    def test_document_jobs_policy_is_enforced_in_the_helm_values(self):
+        app, _, _ = self.success()
+        settings = copy.deepcopy(self.settings)
+        settings["services"]["core-service"]["env"][gitops.DOCUMENT_JOBS_FLAG] = "false"
         with self.assertRaisesRegex(ValueError, "Enable document jobs"):
-            gitops.check_application(app)
+            gitops.check_application(app, settings)
+
+    def test_required_helm_keys_cannot_silently_fall_back_to_private_patches(self):
+        for name, key in (
+            ("ai-service", "LANGFUSE_ENABLED"),
+            ("ops-service", "LLMOPS_PROMPT_RELEASES_ENABLED"),
+            ("core-service", "LANGFUSE_ENVIRONMENT"),
+        ):
+            settings = copy.deepcopy(self.settings)
+            del settings["services"][name]["env"][key]
+            with self.subTest(name=name, key=key), self.assertRaisesRegex(ValueError, "Missing EKS"):
+                gitops.helm_environment(settings)
+
+    def test_sync_detects_a_stale_non_trace_helm_value(self):
+        app, record, deployments = self.success()
+        env = deployments["ops-service"]["spec"]["template"]["spec"]["containers"][1]["env"]
+        next(item for item in env if item["name"] == "OPS_WEB_URL")["value"] = "stale"
+        self.assertFalse(gitops.synced(app, record, deployments))
 
     def test_live_disabled_document_jobs_block_preflight_and_success(self):
         app, record, deployments = self.success()

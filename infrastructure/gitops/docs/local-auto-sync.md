@@ -69,7 +69,10 @@ python -B infrastructure/gitops/scripts/local_release.py application \
   --output infrastructure/gitops/.local/auto-sync/application.yaml
 ```
 
-출력은 서비스 환경변수·Secret **참조**, 실행기의 기존 결과 PVC와 노드를 Kustomize patch로 보존합니다.
+출력은 설치 환경별 변수·Secret **참조**, 실행기의 기존 결과 PVC와 노드를 Kustomize patch로 보존합니다.
+AI와 Ops의 `LLMOPS_PROMPT_RELEASES_ENABLED`, AI의 `LANGFUSE_ENABLED`는 Helm 값을 따릅니다.
+새 Application의 비공개 patch에서는 이 변수를 제외합니다. 기존 patch에 값이 남아 있어도
+Kustomize가 이름별로 Helm 값을 반영합니다. Ops API·sync와 배포 전후 두 Job에 동일하게 적용합니다.
 이미지·실행 명령을 patch하지 않으므로 다음 태그의 이미지 갱신을 막지 않습니다. Secret 값 자체를 조회하지 않습니다.
 자원 한도·probe 등 나머지 항목은 테스트된 Chart를 따릅니다. 적용 전에 새 렌더링과 현재 리소스의 차이를 검토해야 합니다.
 
