@@ -11,8 +11,11 @@ llm-evaluation-pipelines/
 ├── engine/                        # govbiz-evaluation-engine
 │   ├── pyproject.toml, setup.py   # 평가 엔진 설치 및 패키징
 │   ├── evaluators/                # 답변 생성 요청, 상태·인용 채점, DeepEval 판정
+│   ├── prompt_comparison/         # 관리자 프롬프트 비교 전용
+│   │   ├── question_generation.py  # 공고별 문항·기대 답변 생성과 검증
+│   │   └── pair_judge.py          # 변경 전후 답변의 순서를 바꿔 A/B 판정
 │   ├── reports/                   # 기준·후보 지표 비교 및 보고서 생성
-│   ├── integrations/              # Ops 예산 승인·정산 및 결과 저장
+│   ├── integrations/              # OpenAI 호출, Ops 예산 승인·정산 및 결과 저장
 │   └── tests/
 ├── orchestration/                 # govbiz-orchestration의 Prefect 실행 코드
 │   ├── flows.py                   # 수동·정기 요청 처리, 실행 명세 확인
@@ -99,7 +102,7 @@ React 평가 보고서는 Ops에 저장된 `comparison`을 조회해 점수와 �
 
 [관리 화면과 접수 API](../backend/ops-service/README.md#실제-공고로-프롬프트-변경-전후-비교)는
 공식 공고 본문을 고정하고 유료 실행 승인 후 기존 `answer-evaluation`에 자료 준비를 요청한다.
-`engine/evaluators/question_generation.py`는 공고별로 한 번씩 맞춤 질문 4개와 기대 답변, 핵심 조건,
+`engine/prompt_comparison/question_generation.py`는 공고별로 한 번씩 맞춤 질문 4개와 기대 답변, 핵심 조건,
 금지 주장, 원문 인용을 생성한다. 지정 문단에서 연속된 인용문이 확인되어야 하며 복합 조건은 근거가 둘 이상,
 근거 부족 문항은 인용이 없어야 한다. 형식과 인용 검사를 통과하면 판정 모델에 별도 요청을 보낸다.
 질문별 구체성, 답변, 조건, 금지 주장, 근거의 5개 항목이 모두 통과한 공고에 한해 Ops가 원문과 호출
@@ -109,9 +112,11 @@ React 평가 보고서는 Ops에 저장된 `comparison`을 조회해 점수와 �
 전달한다. 변경 전 실행이 실패·취소되면 대기 중인 후속 실행을 취소하고 그 예약을 반환한다.
 응답을 확인할 수 없는 전송에는 처음 요청한 실행의 멱등성 키를 재사용한다.
 
-- 양쪽 모두 답변 상태와 필수 근거 인용 여부를 검사하고 DeepEval로 충실도와 질문 관련성을 측정한다.
-- 변경 후 실행기는 같은 실험·자료에 묶인 변경 전 실행의 저장 답변만 읽는다. 문항과 요청 해시를 확인하고
-  판정 모델에 두 답변을 제시한다. 프롬프트·버전·모델 이름을 가리고 순서를 바꿔 두 번 판정한다.
+- 변경 전과 변경 후에 각각 일반 새 답변 평가와 같은 `engine/evaluators/`의 채점 코드를 실행한다.
+  답변 상태와 필수 근거 인용 여부를 검사하고 DeepEval로 근거 충실도와 질문 관련성을 측정한다.
+- 변경 후 실행에서만 `orchestration/flows.py`가 같은 실험의 변경 전 답변을 읽어
+  `engine/prompt_comparison/pair_judge.py`에 전달한다. 이 모듈은 문항과 요청 해시를 확인한 뒤
+  프롬프트·버전·모델 이름을 가리고 두 답변의 순서를 바꿔 OpenAI 판정 모델에 두 번 제시한다.
   두 판정이 같은 답변을 고른 경우에만 우세로 집계한다. 양쪽 모두 동률이면 동률로, 나머지는 불일치로 표시한다.
 - 핵심 조건 충족률은 공고별로 생성하고 검증한 조건을 충족한 비율이고, 금지 주장 위반율은 근거 없는 단정 등
   지정한 위반 항목에 해당한 비율이다. 근거 부족 문항은 본문만으로 확인할 수 없다고 안내하는지를 검사한다.
@@ -165,7 +170,10 @@ Ops에서 기존 이력을 조회하고 관리자가 승인한 기준 답변을 
 측정하지 않는다. 사례당 답변 생성 최대 1회, 충실도 판정 최대 3회, 관련성 판정 최대
 2회의 모델 호출을 승인 범위와 예산에 포함한다. 각 유료 호출의 입력 토큰을 전송 전에
 계수하고 예산 승인 및 사용량 정산을 거친다. 판정에는 누적 입력 토큰 한도가 필요하다.
-`engine/evaluators/deepeval_judge.py`가 두 지표의 호출 승인·사용량 증빙·정산·중간 저장을 담당한다.
+`engine/evaluators/deepeval_judge.py`는 두 지표의 판정 단계와 점수 범위를 검증한다.
+`engine/integrations/openai_client.py`는 DeepEval 판정, 문항 생성·검증, A/B 판정에 공통으로 쓰인다.
+입력 토큰을 계산하고 `budget_client.py`로 호출 승인을 받은 뒤 OpenAI에 요청해 사용량을 기록하고 정산한다.
+답변 생성은 `govbiz-ai-runtime`을 사용한다. 두 지표와 A/B 판정의 중간 결과는 `artifact_client.py`로 저장한다.
 `faithfulness.py`는 공고 근거와 답변의 주장을 대조하고 `answer_relevancy.py`는 질문과 답변의 관련성을 판정한다.
 확인할 주장이나 문장이 없으면 해당 점수는 미측정이며, 판정 실패나 사용량 불명은 성공
 점수로 바꾸지 않는다. DeepEval 익명 통계 전송과 자동 dotenv 읽기는 비활성화한다.

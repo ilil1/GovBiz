@@ -204,7 +204,7 @@ def _evaluate_saved_capture(
                             prepared, capture, output / "capture", budget, judge_model,
                         )
                     if experiment and experiment["before_id"]:
-                        from support_program_evidence.evaluators.deepeval_judge import compare_answers
+                        from support_program_evidence.prompt_comparison.pair_judge import compare_answers
                         original = artifact_client.get(experiment["before_id"], "capture/capture.json")
                         compare_answers(prepared, original, capture, output / "capture", budget, config)
                 finally:
@@ -222,7 +222,7 @@ def _evaluate_saved_capture(
 
 def _prepare_materials(client, request_id, config, spec, fingerprint, output):
     from govbiz_evaluation_contracts.question_materials import check_preparation
-    from support_program_evidence.evaluators.question_generation import generate_materials
+    from support_program_evidence.prompt_comparison.question_generation import generate_materials
 
     operations = check_preparation(spec, fingerprint, config)
     sources = json.loads(client.get(request_id, "request.json"))

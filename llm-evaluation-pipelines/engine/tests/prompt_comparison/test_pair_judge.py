@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 from govbiz_evaluation_contracts.model_operations import paired_verdict
-from support_program_evidence.evaluators.deepeval_judge import compare_answers
+from support_program_evidence.prompt_comparison.pair_judge import compare_answers
 from test_faithfulness import FakeBudget, FakeClient, input_case
 
 
@@ -23,6 +23,7 @@ def test_position_bias_and_disputed_conditions_remain_unmeasured(tmp_path):
     assert [e[0] for e in budget.events] == ["authorize", "receipt", "settle"] * 2
     assert [e[2] for e in budget.events if e[0] == "authorize"] == ["pair:case-1:ab", "pair:case-1:ba"]
     result = capture["cases"][0]["pairVerdict"]
+    assert json.loads((tmp_path / "capture.json").read_bytes()) == capture
     assert result["winner"] == "uncertain"
     assert result["after"] == result["before"] == {"facts": [None], "violations": [False]}
     with pytest.raises(ValueError):

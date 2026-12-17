@@ -16,7 +16,13 @@ dependencies = [
 ]
 
 [tool.setuptools]
-packages = ["support_program_evidence", "support_program_evidence.evaluators", "support_program_evidence.reports", "support_program_evidence.integrations"]
+packages = [
+    "support_program_evidence",
+    "support_program_evidence.evaluators",
+    "support_program_evidence.prompt_comparison",
+    "support_program_evidence.reports",
+    "support_program_evidence.integrations",
+]
 package-dir = { support_program_evidence = "." }
 include-package-data = false
 
@@ -25,4 +31,8 @@ govbiz-ai-runtime = { path = "../../packages/govbiz-ai-runtime" }
 govbiz-evaluation-contracts = { path = "../../packages/govbiz-evaluation-contracts" }
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "setup.py" }, { file = "__init__.py" }, { file = "evaluators/*.py" }, { file = "reports/*.py" }, { file = "integrations/*.py" }]
+cache-keys = [
+    { file = "pyproject.toml" }, { file = "setup.py" }, { file = "__init__.py" },
+    { file = "evaluators/*.py" }, { file = "prompt_comparison/*.py" },
+    { file = "reports/*.py" }, { file = "integrations/*.py" },
+]

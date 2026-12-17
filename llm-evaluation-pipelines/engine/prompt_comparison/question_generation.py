@@ -1,12 +1,10 @@
 """공고 원문으로 평가 기준을 만들고 독립된 두 번째 요청으로 검증한다."""
 
 import json
-import os
 
-from govbiz_ai_runtime.config import DEFAULT_LLM_MODEL_TIMEOUT_SECONDS
 from govbiz_evaluation_contracts.question_materials import CHECKS, KINDS, draft_error
 
-from .deepeval_judge import _judge_response
+from ..integrations import openai_client
 
 
 def _object(**fields):
@@ -52,16 +50,11 @@ reasoning은 두 근거를 함께 사용해야만 풀리는지 확인하라. ins
 
 
 def generate_materials(sources, operations, budget, output_dir, *, client=None):
-    from openai import OpenAI
-
-    client = client or OpenAI(
-        api_key=os.environ["OPENAI_API_KEY"], base_url="https://api.openai.com/v1",
-        max_retries=0, timeout=DEFAULT_LLM_MODEL_TIMEOUT_SECONDS,
-    )
+    client = client or openai_client.create_client()
 
     def ask(sequence, payload, instructions, schema):
         operation = operations[sequence]
-        text = _judge_response(
+        text = openai_client.request_json_text(
             client, budget, output_dir, operation["model"], sequence, operation["id"],
             json.dumps(payload, ensure_ascii=False), instructions=instructions,
             output_limit=operation["max_output_tokens"],

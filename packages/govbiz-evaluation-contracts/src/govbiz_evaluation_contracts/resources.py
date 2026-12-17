@@ -25,9 +25,10 @@ BUNDLED_NAMES = {path: key for key, path in METADATA.items()}
 
 # A key identifies one implementation. Never search for another copy on disk.
 ENGINE_MODULES = {
-    "evaluators": ("evaluate", "deepeval_judge", "faithfulness", "answer_relevancy", "question_generation"),
+    "evaluators": ("evaluate", "deepeval_judge", "faithfulness", "answer_relevancy"),
+    "prompt_comparison": ("question_generation", "pair_judge"),
     "reports": ("reporting",),
-    "integrations": ("budget_client", "artifact_client"),
+    "integrations": ("budget_client", "artifact_client", "openai_client"),
 }
 SOURCES = {
     **METADATA,

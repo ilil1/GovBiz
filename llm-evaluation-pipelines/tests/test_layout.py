@@ -184,10 +184,13 @@ def test_installed_evaluation_package_uses_the_current_name(tmp_path):
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
-def test_engine_installs_judges_and_only_the_current_ops_clients():
+def test_engine_installs_shared_evaluators_and_prompt_comparison():
     for judge in ("faithfulness", "answer_relevancy"):
         assert find_spec(f"support_program_evidence.evaluators.{judge}") is not None
-    for client in ("artifact_client", "budget_client"):
+    for module in ("question_generation", "pair_judge"):
+        assert find_spec(f"support_program_evidence.prompt_comparison.{module}") is not None
+        assert find_spec(f"support_program_evidence.evaluators.{module}") is None
+    for client in ("artifact_client", "budget_client", "openai_client"):
         assert find_spec(f"support_program_evidence.integrations.{client}") is not None
     for module in ("faithfulness", "answer_relevancy", "rag_budget", "embedding_budget", "journal"):
         assert find_spec(f"support_program_evidence.integrations.{module}") is None

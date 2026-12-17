@@ -331,7 +331,7 @@ def test_paired_live_runs_use_identical_material_and_blind_both_orders(snapshot,
     """호출만 대체하고 명세 검증, 두 지표, 두 방향 판정, 일괄 저장을 실행한다."""
     import openai
     from govbiz_evaluation_contracts.catalog import LIVE_CAPTURE_ID, live_config, experiment_config
-    from support_program_evidence.evaluators import deepeval_judge
+    from support_program_evidence.integrations import openai_client
 
     monkeypatch.setenv("LLMOPS_RESULTS_DIR", str(tmp_path))
     monkeypatch.setenv("OPENAI_API_KEY", "offline-stub")
@@ -363,7 +363,7 @@ def test_paired_live_runs_use_identical_material_and_blind_both_orders(snapshot,
 
     def judge(client, budget, output_dir, model, sequence, operation, prompt, **kwargs):
         assert model == "gpt-6-sol"
-        calls.append(sequence)
+        calls.append((sequence, operation))
         if operation.startswith("pair:"):
             assert "새 지침" not in prompt and "gpt-" not in prompt
             data = json.loads(prompt)
@@ -374,7 +374,7 @@ def test_paired_live_runs_use_identical_material_and_blind_both_orders(snapshot,
         return json.dumps({stage: [{"verdict":"yes"}] if stage == "verdicts" else ["서울 중소 제조기업"]})
 
     monkeypatch.setattr(evaluate, "execute", execute)
-    monkeypatch.setattr(deepeval_judge, "_judge_response", judge)
+    monkeypatch.setattr(openai_client, "request_json_text", judge)
     for request, previous in ((old, None), (new, old)):
         config = experiment_config(base, ["Q01"], {"judge_model":"gpt-6-sol", "before_id":previous})
         if previous:
@@ -384,7 +384,14 @@ def test_paired_live_runs_use_identical_material_and_blind_both_orders(snapshot,
         result = ops_flow.evaluate_saved_capture.fn(request, dataset, LIVE_CAPTURE_ID, "manual", "live", config,
                                                    execution_spec=spec, execution_spec_sha256=digest(spec))
         assert result["status"] == "completed"
-    assert calls == [1,2,3,4,5,1,2,3,4,5,6,7]
+    metrics = [
+        (1, "faithfulness:Q01:truths"),
+        (2, "faithfulness:Q01:claims"),
+        (3, "faithfulness:Q01:verdicts"),
+        (4, "answer_relevancy:Q01:statements"),
+        (5, "answer_relevancy:Q01:verdicts"),
+    ]
+    assert calls == metrics * 2 + [(6, "pair:Q01:ab"), (7, "pair:Q01:ba")]
     assert "pair_verdict" not in comparisons[old]["cases"][0]["candidate"]
     assert comparisons[new]["cases"][0]["candidate"]["pair_verdict"] == {
         "winner": "after", "before": {"facts":[False], "violations":[True]},
@@ -395,7 +402,7 @@ def test_paired_live_runs_use_identical_material_and_blind_both_orders(snapshot,
 def test_prepare_verifies_original_before_model_and_only_publishes_capture(monkeypatch):
     from govbiz_evaluation_contracts.question_materials import preparation_spec
     from govbiz_evaluation_contracts.execution_spec import ExecutionSpecMismatch
-    from support_program_evidence.evaluators import question_generation
+    from support_program_evidence.prompt_comparison import question_generation
 
     source = [{"title": "제조 혁신", "chunks": ["경북 제조업체"]}]
     pipeline = digest(build_release(ops_flow.ROOT)["pipeline"])

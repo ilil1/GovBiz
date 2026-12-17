@@ -13,6 +13,17 @@ from uuid import UUID, uuid4
 from govbiz_evaluation_contracts.artifact_files import MAX_FILE_BYTES, MAX_RESULT_BATCH_BYTES
 
 
+def save_judged_capture(output_dir, capture, artifacts):
+    """DeepEval과 프롬프트 비교의 문항별 판정 결과를 저장하고 Ops에 전달한다."""
+    path = output_dir / "capture.json"
+    temporary = path.with_suffix(".json.partial")
+    raw = (json.dumps(capture, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode()
+    temporary.write_bytes(raw)
+    temporary.replace(path)
+    if artifacts is not None:
+        artifacts.put("capture/capture.json", raw)
+
+
 class ArtifactUnavailable(RuntimeError):
     """The DB artifact service could not safely persist or read an artifact."""
 

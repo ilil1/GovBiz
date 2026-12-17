@@ -8,7 +8,7 @@ import pytest
 from govbiz_evaluation_contracts.question_materials import (
     CHECKS, KINDS, draft_error, material_error, preparation_operations,
 )
-from support_program_evidence.evaluators.question_generation import generate_materials
+from support_program_evidence.prompt_comparison.question_generation import generate_materials
 from test_faithfulness import FakeBudget, FakeClient
 
 
