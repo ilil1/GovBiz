@@ -84,7 +84,7 @@ class PlatformReleaseTests(unittest.TestCase):
             group = {k: v for k, v in self.profiles.items() if release.DATA_CHARTS.get(k) == chart}
             old[chart + "/profiles.yaml"] = yaml.safe_dump(group).encode()
             old[chart + "/values.yaml"] = b"# previous defaults"
-            for template in ("service.yaml", "statefulset.yaml", "_helpers.tpl", "_legacy.tpl"):
+            for template in ("service.yaml", "statefulset.yaml", "_helpers.tpl"):
                 del old[chart + "/templates/" + template]
             old[chart + "/templates/resources.yaml"] = b"# previous combined template"
         with self.assertRaisesRegex(ValueError, "Incomplete data chart"):

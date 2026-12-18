@@ -169,7 +169,6 @@ python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$enviro
 RabbitMQ가 발견되면 이 저장소도 검증합니다.
 
 전환 도구는 `govbiz-msa`에서 프로필과 이름이 같은 Service와 StatefulSet을 찾아 현재 이미지 주소와 digest를 읽고 Git에 있는 환경별 values로 차트를 렌더링합니다.
-기존 인라인 설정은 `templates/_legacy.tpl`에서 별도로 검증합니다. 환경별 파일을 이미 참조하는 Application의 경로는 그대로 유지합니다.
 기존 PVC 이름이나 Secret 참조 등이 다르면 해당 환경의 파일과 설치 내역을 대조한 뒤 변경이 필요한 설정을 Git에서 검토합니다.
 실제 PVC와 Secret을 변경하지 않습니다.
 Helm 렌더링과 입력을 대조할 때 Kubernetes의 상태·리소스 버전·기존 관리 도구의 기록은 제외합니다.
@@ -231,11 +230,10 @@ kubectl -n argocd patch application "$app" --type=json --patch-file "$dir/$profi
 
 ### 기존 데이터 서비스와 Gateway의 Application 전환
 
-기존 `govbiz-platform` 차트용 데이터 태그 발행은 중단합니다. 기존 Application은 호환되는 마지막 태그를 유지합니다.
-새 `govbiz-data-<환경>/<프로필>/` 태그 발행 후 기존 Application을 한 번에 하나씩 전환합니다.
-기존 `valuesObject` 방식은 태그만 갱신해도 그대로 유지됩니다. 환경별 values 파일을 적용하려면
-기존 설정과 설치 내역이 일치하는지 확인하고 JSON Patch로 `spec.source`를 한 번 교체합니다.
-이때 기존 인라인 설정이 남지 않도록 합니다. 수동으로 고정된 Application은 자동 동기화도 활성화합니다.
+이 절차는 커밋에 고정된 수동 Application을 서비스별 태그 추적과 자동 동기화로 전환합니다.
+데이터 서비스는 환경별 `helm.valueFiles`와 이미지 설정이 일치해야 합니다.
+이전 `valuesObject.resources`로 Service와 StatefulSet 전체를 넘기는 구성은 렌더링과 자동 전환을 지원하지 않습니다.
+이런 Application이 남아 있다면 새 태그를 발행하기 전에 현재 설정을 환경별 파일과 대조하고 배포 소스를 정리합니다.
 아래는 Core MySQL의 예입니다. 다른 저장소는 Application 이름과 `--profile`을 함께 바꿉니다.
 
 ```sh
@@ -244,11 +242,11 @@ kubectl -n argocd get application "$app" -o json > "$dir/current.json"
 python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$environment" \
   --profile core-mysql --revision "$revision" --inventory "$dir/stores.json" \
   --current-application "$dir/current.json" --output "$dir/sync-patch.json"
-kubectl -n argocd patch application "$app" --type=json --patch-file "$dir/sync-patch.json" --dry-run=server
+kubectl -n argocd patch application "$app" --type=merge --patch-file "$dir/sync-patch.json" --dry-run=server
 ```
 
 서버 검토 후 승인된 전환 시에만 마지막 명령에서 `--dry-run=server`를 뺍니다.
-Gateway는 `--gateway`와 `gateway.json`을 사용합니다. Gateway 또는 이미 파일 기반으로 전환된 수동 Application은 도구가 안내하는 `--type=merge`를 사용합니다. 기존 Application은 동기화와
+Gateway는 `--gateway`와 `gateway.json`을 사용합니다. 기존 Application은 동기화와
 상태 확인을 마쳤고 마지막 동기화가 성공했어야 합니다. 현재 설정·대상·PVC 참조가 다르면 생성을 중단하며,
 패치에는 `resourceVersion`을 넣어 검토 이후 수정된 Application에 덮어쓰지 않도록 합니다.
 비공개 Helm 값, Gateway의 HPA 설정과 기존 AppProject는 패치에 포함하지 않습니다.

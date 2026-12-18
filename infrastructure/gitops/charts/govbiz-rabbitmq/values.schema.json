@@ -5,7 +5,10 @@
   "required": [
     "profile",
     "existingClaims",
-    "imageDigests"
+    "imageDigests",
+    "image",
+    "container",
+    "nodeSelector"
   ],
   "properties": {
     "profile": {
@@ -23,38 +26,6 @@
         "maxLength": 253
       },
       "maxProperties": 1
-    },
-    "resources": {
-      "type": "object",
-      "minProperties": 1,
-      "additionalProperties": {
-        "type": "object",
-        "minProperties": 1,
-        "additionalProperties": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "labels": {
-              "type": "object"
-            },
-            "annotations": {
-              "type": "object"
-            },
-            "spec": {
-              "type": "object"
-            }
-          },
-          "required": [
-            "spec"
-          ]
-        },
-        "maxProperties": 1
-      },
-      "required": [
-        "Service",
-        "StatefulSet"
-      ],
-      "maxProperties": 2
     },
     "image": {
       "type": "string",
@@ -102,43 +73,5 @@
         "pattern": "^sha256:[0-9a-f]{64}$"
       }
     }
-  },
-  "oneOf": [
-    {
-      "required": [
-        "resources"
-      ],
-      "not": {
-        "anyOf": [
-          {
-            "required": [
-              "image"
-            ]
-          },
-          {
-            "required": [
-              "nodeSelector"
-            ]
-          },
-          {
-            "required": [
-              "container"
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "required": [
-        "image",
-        "container",
-        "nodeSelector"
-      ],
-      "not": {
-        "required": [
-          "resources"
-        ]
-      }
-    }
-  ]
+  }
 }

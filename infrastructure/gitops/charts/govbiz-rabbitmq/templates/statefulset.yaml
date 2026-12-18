@@ -4,9 +4,6 @@ kind: StatefulSet
 metadata:
   name: {{ .Values.profile }}
   namespace: {{ .Release.Namespace }}
-{{- if .Values.resources }}
-  {{- include "govbiz.legacyResource" (dict "root" . "kind" "StatefulSet") }}
-{{- else }}
 spec:
   serviceName: {{ .Values.profile }}
   replicas: 1
@@ -66,4 +63,3 @@ spec:
       - name: data
         persistentVolumeClaim:
           claimName: {{ required "Missing existing PVC" (get .Values.existingClaims .Values.profile) | quote }}
-{{- end }}

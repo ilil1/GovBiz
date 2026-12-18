@@ -4,9 +4,6 @@ kind: Service
 metadata:
   name: {{ .Values.profile }}
   namespace: {{ .Release.Namespace }}
-{{- if .Values.resources }}
-  {{- include "govbiz.legacyResource" (dict "root" . "kind" "Service") }}
-{{- else }}
 spec:
   clusterIP: None
   selector:
@@ -15,4 +12,3 @@ spec:
   - name: store
     port: 9200
     targetPort: store
-{{- end }}

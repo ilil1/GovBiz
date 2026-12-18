@@ -59,7 +59,8 @@ MySQL·Redis·Elasticsearch·RabbitMQ의 운영 설정은 각 차트의 `environ
 [values.schema.json](charts/govbiz-elasticsearch/values.schema.json)에서 허용하는 항목을 확인합니다.
 차트 루트의 [values.yaml](charts/govbiz-elasticsearch/values.yaml)은 프로필별 이미지 digest를 지정할 때 사용합니다.
 
-이전 단일 차트나 인라인 설정을 사용하는 Application은 [데이터 서비스 전환 절차](docs/platform-argo.md#기존-데이터-서비스와-gateway의-application-전환)를 한 번 거쳐야 합니다.
+Argo CD는 환경별 파일을 `helm.valueFiles`로 읽고 이미지 주소를 `helm.parameters`로 전달합니다.
+[수동 Application의 자동 동기화 전환](docs/platform-argo.md#기존-데이터-서비스와-gateway의-application-전환)은 현재 배포 설정과 일치할 때만 가능합니다.
 
 외부 공식 차트는 기존 설정과 PVC 연결이 다르면 전환을 차단합니다. 기존 데이터 없이 시작할 때는 [공식 차트 신규 설치](docs/platform-argo.md#공식-차트-신규-설치) 절차를 따릅니다.
 [최초 등록과 기존 Application 전환](docs/platform-argo.md#최초-등록과-기존-application-전환)에서 변경 범위를 확인할 수 있습니다.

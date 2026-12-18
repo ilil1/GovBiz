@@ -20,7 +20,7 @@ from deployment_candidate import HELM_VERSION, tracked_files, write_files
 from local_release import runtime_environment
 import official_charts as official
 from platform_release import (
-    DATA_CHARTS, DATA_PATHS, GATEWAY, LEGACY_CHART, chart_profiles, data_layout, data_source, tracking, verify_baseline,
+    DATA_CHARTS, DATA_PATHS, GATEWAY, LEGACY_CHART, chart_profiles, data_source, tracking, verify_baseline,
 )
 from repository import from_origin
 
@@ -120,8 +120,8 @@ def validate_workload(row, inventory, used):
     return claim
 
 
-def profile_values(profile, layout, app_name, inventory, used):
-    values = {"profile": profile, "resources": {}, "existingClaims": {}}
+def installed_resources(layout, app_name, inventory, used):
+    claims = {}
     wanted = {}
     for kind, names in layout["resources"].items():
         for name in names:
@@ -133,12 +133,19 @@ def profile_values(profile, layout, app_name, inventory, used):
             if kind in ("StatefulSet", "Deployment"):
                 claim = validate_workload(obj, inventory, used)
                 if claim:
-                    values["existingClaims"][name] = claim
-            data = {k: v for k, v in obj["metadata"].items() if k in ("annotations", "labels")}
-            field = "data" if kind == "ConfigMap" else "spec"
-            data[field] = copy.deepcopy(obj[field])
-            values["resources"].setdefault(kind, {})[name] = data
-    return values, wanted
+                    claims[name] = claim
+    return wanted, claims
+
+
+def previous_official_values(profile, wanted, claims):
+    """Reconstruct only the old single source for an official Multiple Sources switch."""
+    resources = {}
+    for (_, kind, name), obj in wanted.items():
+        data = {k: v for k, v in obj["metadata"].items() if k in ("annotations", "labels")}
+        field = "data" if kind == "ConfigMap" else "spec"
+        data[field] = copy.deepcopy(obj[field])
+        resources.setdefault(kind, {})[name] = data
+    return {"profile": profile, "resources": resources, "existingClaims": claims}
 
 
 def project_and_application(name, namespace, source, kinds):
@@ -290,7 +297,7 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                 profile, "govbiz-data-" + profile
             )
             if not fresh:
-                _, wanted = profile_values(profile, layout, name, inventory, used)
+                wanted, _ = installed_resources(layout, name, inventory, used)
             if profile in official.CHARTS:
                 if layout.get("imageDigests"):
                     raise ValueError("Manage chart images through environment values")
@@ -373,27 +380,6 @@ def migration_patch(current, desired, *, legacy_values=None):
         ]
     target = dict(desired["spec"]["source"])
     tracking_fields = {key: target.pop(key) for key in ("targetRevision", "tagPrefix")}
-    if "helm" in target and "valuesObject" in source.get("helm", {}):
-        profile = desired["metadata"]["name"].removeprefix("govbiz-data-")
-        if not legacy_values or legacy_values["profile"] != profile or target["path"] != DATA_CHARTS[profile]:
-            raise ValueError("Review the installed data profile")
-        prefix = tracking_fields["tagPrefix"]
-        if source["path"] == LEGACY_CHART:
-            prefix = prefix.replace("govbiz-data-", "govbiz-platform-", 1)
-            target["path"] = LEGACY_CHART
-        target["helm"] = {"releaseName": target["helm"]["releaseName"], "valuesObject": legacy_values}
-        if not manual:
-            if (source.pop("tagPrefix", None) != prefix or pinned != tracking_fields["targetRevision"]
-                    or automated != desired["spec"]["syncPolicy"]["automated"]
-                    or policy.get("retry", {}).get("limit", 0) != 0):
-                raise ValueError("Review the existing automatic sync policy")
-        if source != target:
-            raise ValueError("Existing platform values differ from the reviewed installation")
-        return [
-            {"op": "test", "path": "/metadata/resourceVersion", "value": version},
-            {"op": "replace", "path": "/spec/source", "value": desired["spec"]["source"]},
-            {"op": "add", "path": "/spec/syncPolicy/automated", "value": desired["spec"]["syncPolicy"]["automated"]},
-        ]
     if not manual or source != target:
         raise ValueError("Existing Application differs from the reviewed manual configuration")
     return {
@@ -450,16 +436,12 @@ def main():
             current = json.loads(args.current_application.read_bytes())
             desired = docs[1]
             legacy = None
-            layout = None
             if "sources" in desired["spec"]:
                 profile = desired["spec"]["sources"][1]["targetRevision"].split("/")[3]
                 path = official.UPSTREAM + "/profiles.yaml"
                 layout = yaml.safe_load(tracked_files(ROOT, args.revision, (path,))[path])[profile]
-            elif "helm" in desired["spec"]["source"]:
-                profile = desired["metadata"]["name"].removeprefix("govbiz-data-")
-                layout = data_layout(profile)
-            if layout:
-                legacy, _ = profile_values(profile, layout, desired["metadata"]["name"], index_inventory(rows), set())
+                wanted, claims = installed_resources(layout, desired["metadata"]["name"], index_inventory(rows), set())
+                legacy = previous_official_values(profile, wanted, claims)
             patch = migration_patch(current, desired, legacy_values=legacy)
             patch_type = "json" if isinstance(patch, list) else "merge"
             payload = json.dumps(patch, indent=2) + "\n"
