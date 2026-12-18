@@ -6,6 +6,7 @@ import { defaultProgramSelectionFilters } from '../../shared/support-program/cat
 import { archiveManagedDataset, createManagedDataset, getDatasetRegressionCandidates, getManagedDataset, getManagedDatasets, importDatasetRegressionCandidate, OpsApiError, publishManagedDataset, saveManagedDataset, type DatasetRegressionCandidate, type ManagedDataset, type ManagedDatasetContent } from '../../../data/ops/opsApi'
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
+import { documentLabel, useDocumentTitles } from './useDocumentTitles'
 import { createRequestId } from './requestId'
 
 const field = 'min-h-11 w-full min-w-0 rounded-xl border border-line bg-white px-3 py-2 text-sm font-normal focus:outline-2 focus:outline-brand-primary'
@@ -29,6 +30,7 @@ function RegressionCandidates({ owner, onExpired, onImported, onCreate, createDi
   const [page, setPage] = useState(1)
   const [retry, setRetry] = useState(0)
   const [result, setResult] = useState<{ results: DatasetRegressionCandidate[]; page: number; has_next: boolean } | null>(null)
+  const documentTitles = useDocumentTitles(opened ? result?.results : undefined)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -93,14 +95,35 @@ function RegressionCandidates({ owner, onExpired, onImported, onCreate, createDi
         {loading && <p role="status">회귀 후보를 불러오고 있습니다.</p>}
         {error && <div role="alert" className="grid gap-2 rounded-lg bg-red-50 p-3 text-red-700"><p>{error}</p>{!pendingId && <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={busy} onClick={() => setRetry((value) => value + 1)}>목록 다시 불러오기</button>}</div>}
         {result && !result.results.length && <p className="text-ink-muted">저장된 회귀 후보가 없습니다.</p>}
-        {result && result.results.length > 0 && <ul className="grid gap-2">{result.results.map((candidate) => <li key={candidate.id} className="rounded-xl border border-line p-4"><details open={pendingId === candidate.id ? true : undefined}><summary aria-disabled={busy || !!pendingId} onClick={(event) => { if (busy || pendingId) event.preventDefault() }} className="cursor-pointer font-semibold aria-disabled:cursor-not-allowed">{candidate.question || '질문 내용 없음'}</summary><div className="mt-3 grid gap-3">
-          <p className="text-xs text-ink-muted">수집 {date(candidate.captured_at)} · 보존 기한 {date(candidate.expires_at)}</p>
-          <div><h3 className="font-semibold">검토한 비교 답변</h3><p className="mt-1 whitespace-pre-wrap break-words">{candidate.reference_answer}</p></div>
-          {!candidate.imported_dataset_id && Array.from(candidate.reference_answer).length > 1200 && <label className="grid gap-2 font-semibold">평가 자료에 사용할 비교 답변 · 1,200자 이내<textarea className={field} rows={5} disabled={busy || !!pendingId} value={editedAnswers[candidate.id] ?? candidate.reference_answer} onChange={(event) => setEditedAnswers((values) => ({ ...values, [candidate.id]: event.target.value }))} /><span className="text-xs font-normal text-ink-muted">원래 답변이 길어 평가 자료에 맞게 직접 수정해 주세요. {Array.from(editedAnswers[candidate.id] ?? candidate.reference_answer).length} / 1,200자</span></label>}
-          <p><span className="font-semibold">답변 상태</span> · {candidate.expected_status === 'ANSWERED' ? '답변 가능' : '근거 부족'}</p>
-          <div><h3 className="font-semibold">공고 내용과 선택한 출처</h3><ul className="mt-2 grid gap-2">{candidate.chunks.map((chunk, index) => <li key={chunk.id} className="rounded-lg bg-surface-muted p-3"><p className="font-semibold">공고 내용 {index + 1}{candidate.expected_citation_ids.includes(chunk.id) ? ' · 선택한 출처' : ''}</p><p className="mt-1 whitespace-pre-wrap break-words">{chunk.text}</p></li>)}</ul></div>
-          <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={busy || (!!pendingId && pendingId !== candidate.id)} onClick={() => void openDraft(candidate)}>{candidate.imported_dataset_id ? '가져온 평가 자료 열기' : pendingId === candidate.id ? '가져오기 다시 확인' : '평가 자료 초안으로 가져오기'}</button>
-        </div></details></li>)}</ul>}
+        {result && result.results.length > 0 && <ul aria-label="운영 회귀 후보 목록" className="grid min-w-0 gap-2">{result.results.map((candidate) => {
+          const source = candidate.source_document_id
+          const title = source && documentTitles[source]
+          return <li key={candidate.id} className="min-w-0 rounded-xl border border-line p-3">
+            <details className="group" open={pendingId === candidate.id ? true : undefined}>
+              <summary aria-disabled={busy || !!pendingId} onClick={(event) => { if (busy || pendingId) event.preventDefault() }}
+                className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-brand-primary aria-disabled:cursor-not-allowed [&::-webkit-details-marker]:hidden">
+                <span className="grid min-w-0 flex-1 basis-64 gap-1 [overflow-wrap:anywhere]">
+                  <span className="text-base font-semibold text-brand-primary underline underline-offset-2">{title || (source && documentLabel(source)) || '공고 정보 없음'}</span>
+                  <span className="whitespace-pre-wrap font-medium">{candidate.question || '질문 내용 없음'}</span>
+                  <span className="text-xs leading-5 text-ink-muted">
+                    {title && source && <>{documentLabel(source)} · </>}{candidate.expected_status === 'ANSWERED' ? '답변 가능' : '근거 부족'} · 공고 내용 {candidate.chunks.length}개 · 선택한 출처 {candidate.expected_citation_ids.length}개
+                  </span>
+                  <span className="text-xs leading-5 text-ink-muted">수집 {date(candidate.captured_at)} · 보존 기한 {date(candidate.expires_at)}</span>
+                </span>
+                <span className="flex items-center gap-3">
+                  <span className={workspaceTagClassName(candidate.imported_dataset_id ? 'ok' : 'info')}>{candidate.imported_dataset_id ? '가져옴' : pendingId === candidate.id ? (busy ? '가져오는 중' : '결과 확인 필요') : '가져오기 전'}</span>
+                  <svg aria-hidden="true" viewBox="0 0 20 20" className="size-5 text-ink-muted group-open:rotate-180" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="m5 8 5 5 5-5" /></svg>
+                </span>
+              </summary>
+              <div className="mt-3 grid min-w-0 gap-3 border-t border-line pt-3">
+                <div><h3 className="font-semibold">검토한 비교 답변</h3><p className="mt-1 whitespace-pre-wrap break-words">{candidate.reference_answer}</p></div>
+                {!candidate.imported_dataset_id && Array.from(candidate.reference_answer).length > 1200 && <label className="grid gap-2 font-semibold">평가 자료에 사용할 비교 답변 · 1,200자 이내<textarea className={field} rows={5} disabled={busy || !!pendingId} value={editedAnswers[candidate.id] ?? candidate.reference_answer} onChange={(event) => setEditedAnswers((values) => ({ ...values, [candidate.id]: event.target.value }))} /><span className="text-xs font-normal text-ink-muted">원래 답변이 길어 평가 자료에 맞게 직접 수정해 주세요. {Array.from(editedAnswers[candidate.id] ?? candidate.reference_answer).length} / 1,200자</span></label>}
+                <div><h3 className="font-semibold">공고 내용과 선택한 출처</h3><ul className="mt-2 grid gap-2">{candidate.chunks.map((chunk, index) => <li key={chunk.id} className="rounded-lg bg-surface-muted p-3"><p className="font-semibold">공고 내용 {index + 1}{candidate.expected_citation_ids.includes(chunk.id) ? ' · 선택한 출처' : ''}</p><p className="mt-1 whitespace-pre-wrap break-words">{chunk.text}</p></li>)}</ul></div>
+                <button type="button" className={`${styles.secondaryButton} justify-self-start`} disabled={busy || (!!pendingId && pendingId !== candidate.id)} onClick={() => void openDraft(candidate)}>{candidate.imported_dataset_id ? '가져온 평가 자료 열기' : pendingId === candidate.id ? '가져오기 다시 확인' : '평가 자료 초안으로 가져오기'}</button>
+              </div>
+            </details>
+          </li>
+        })}</ul>}
         {result && <div className="flex flex-wrap items-center gap-2"><button type="button" className={styles.secondaryButton} disabled={busy || !!pendingId || page <= 1} onClick={() => setPage((value) => value - 1)}>이전 후보</button><span>{page} 페이지</span><button type="button" className={styles.secondaryButton} disabled={busy || !!pendingId || !result.has_next} onClick={() => setPage((value) => value + 1)}>다음 후보</button></div>}
     </div>
   </div>

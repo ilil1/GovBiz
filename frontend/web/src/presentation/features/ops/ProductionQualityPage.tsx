@@ -4,16 +4,12 @@ import { Link, useSearchParams } from 'react-router'
 import { getProductionQuality, getProductionSample, OpsApiError, productionScopes, saveProductionRegressionCandidate, saveProductionReview } from '../../../data/ops/opsApi'
 import type { ProductionQuality, ProductionReviewInput, ProductionSample, ProductionScope } from '../../../data/ops/opsApi'
 import { resolveLangfuseUrl } from '../../../data/ops/langfuseUrl'
-import { createSupportProgramClient } from '@govbiz/shared/data/api/supportProgramClient'
-import { getCoreApiBaseUrl } from '../../../data/api/coreApiConfig'
-import { catalogSourceLabels } from '../../../domain/entities/SupportProgramCatalog'
+import { documentLabel, useDocumentTitles } from './useDocumentTitles'
 import { workspacePageStyles as styles, workspaceTagClassName } from '../../shared/workspace/WorkspacePage.styles'
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
 import { MonitoringHelp } from './MonitoringHelp'
 
 const field = 'min-h-11 w-full rounded-xl border border-line bg-white px-3 py-2 text-sm focus:outline-2 focus:outline-brand-primary'
-// 공개 공고 조회 실패가 운영자 세션을 변경하지 않도록 기존 검증 계약과 별도의 fetch를 사용한다.
-const publicProgramClient = createSupportProgramClient({ baseUrl: getCoreApiBaseUrl, credentials: 'include', fetch: (...args) => globalThis.fetch(...args) })
 const date = (value: string) => new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
 const dayMs = 86_400_000
 const utcDay = (time: number) => new Date(time).toISOString().slice(0, 10)
@@ -61,18 +57,6 @@ function candidateDraftFrom(sample: ProductionSample): CandidateDraft | null {
   }
   return { reference_answer: sample.material.answer, expected_status: sample.material.answer_status, expected_citation_ids: [...sample.material.citation_chunk_ids] }
 }
-const documentIdentity = (value: string) => {
-  const match = /^([A-Z][A-Z0-9_]{0,63}):(.{1,255})$/u.exec(value)
-  if (!match || match[2].trim() !== match[2] || /\p{C}/u.test(match[2])) return null
-  return { sourceCode: match[1], sourceProgramId: match[2] }
-}
-const documentLabel = (value: string) => {
-  if (!value) return ''
-  const identity = documentIdentity(value)
-  if (!identity) return `공고 식별자 ${value}`
-  const source = (catalogSourceLabels as Record<string, string>)[identity.sourceCode] ?? `출처 ${identity.sourceCode}`
-  return `${source} · 공고 번호 ${identity.sourceProgramId}`
-}
 
 export function ProductionQualityPage({ owner, onExpired }: { owner: string; onExpired: () => void }) {
   const [params, setParams] = useSearchParams()
@@ -91,7 +75,7 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
   const [completedAt, setCompletedAt] = useState<number | null>(null)
   const updatePage = (nextPage: number, sample?: string) => setParams({ page: String(nextPage), ...(scope ? { scope } : {}), ...appliedPeriod, ...(sample ? { sample } : {}) })
   const [data, setData] = useState<ProductionQuality | null>(null)
-  const [documentTitles, setDocumentTitles] = useState<Record<string, string>>({})
+  const documentTitles = useDocumentTitles(data?.results)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const expiry = useRef(onExpired); expiry.current = onExpired
@@ -106,30 +90,6 @@ export function ProductionQualityPage({ owner, onExpired }: { owner: string; onE
     return () => controller.abort()
   }, [page, revision, scope, appliedFrom, appliedTo])
   useEffect(() => { setPeriod({ from: appliedFrom, to: appliedTo }); setPeriodError('') }, [appliedFrom, appliedTo])
-  useEffect(() => {
-    const controller = new AbortController()
-    setDocumentTitles({})
-    const ids = [...new Set((data?.results ?? []).map((sample) => sample.source_document_id))].filter((id) => {
-      const identity = documentIdentity(id)
-      return identity && Object.prototype.hasOwnProperty.call(catalogSourceLabels, identity.sourceCode)
-    })
-    let cursor = 0
-    const load = async () => {
-      while (!controller.signal.aborted && cursor < ids.length) {
-        const id = ids[cursor++]
-        const identity = documentIdentity(id)!
-        try {
-          const detail = await publicProgramClient.getDetail(identity, controller.signal)
-          const title = detail?.title.trim()
-          if (!controller.signal.aborted && title) setDocumentTitles((current) => ({ ...current, [id]: title }))
-        } catch {
-          // 현재 공고를 조회할 수 없어도 저장된 표본과 식별자는 그대로 보여준다.
-        }
-      }
-    }
-    void Promise.all(Array.from({ length: Math.min(4, ids.length) }, () => load()))
-    return () => controller.abort()
-  }, [data])
   return <>
     <WorkspacePageHeader title="운영 표본 품질" actions={<button className={styles.secondaryButton} onClick={() => setRevision((value) => value + 1)}>표본 목록 새로고침</button>} />
     <div className={styles.content}>

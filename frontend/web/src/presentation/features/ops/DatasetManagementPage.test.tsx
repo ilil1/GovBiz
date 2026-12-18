@@ -108,6 +108,24 @@ describe('운영 회귀 후보 가져오기', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('같은 질문도 펼치기 전에 공고와 근거 수, 가져오기 상태로 구분한다', async () => {
+    const other = { ...candidate, id: '20000000-0000-4000-8000-000000000002', source_document_id: null,
+      expected_status: 'INSUFFICIENT_EVIDENCE', expected_citation_ids: [], imported_dataset_id: id }
+    const fetch = setupCandidates({ rows: [candidate, other] }); open()
+    fireEvent.click(await screen.findByRole('button', { name: '운영 회귀 후보에서 가져오기' }))
+    const list = await screen.findByRole('list', { name: '운영 회귀 후보 목록' })
+    const rows = list.querySelectorAll('summary')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].textContent).toContain('기업마당 · 공고 번호 one')
+    expect(rows[0].textContent).toContain('답변 가능 · 공고 내용 1개 · 선택한 출처 1개')
+    expect(rows[0].textContent).toContain('가져오기 전')
+    expect(rows[1].textContent).toContain('공고 정보 없음')
+    expect(rows[1].textContent).toContain('근거 부족 · 공고 내용 1개 · 선택한 출처 0개')
+    expect(rows[1].textContent).toContain('가져옴')
+    expect(list.querySelector('details[open]')).toBeNull()
+    expect(writes(fetch)).toHaveLength(0)
+  })
+
   it('저장한 후보 내용을 확인하고 평가 자료 초안으로 가져온다', async () => {
     const fetch = setupCandidates(); open()
     await screen.findByText('아직 직접 만든 자료가 없습니다.')
