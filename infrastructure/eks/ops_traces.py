@@ -155,13 +155,15 @@ def kustomize_patch(source, guard):
             require(all(isinstance(name, str) and bool(name) for name in names))
             require(len(set(names)) == len(names))
             # Preserve existing order and values for every unrelated variable.
-            if [item for item in env if item["name"] in trace_names] != TRACE_ENV:
+            # New releases manage the origin in Git and only retain references here.
+            expected = TRACE_ENV if any("value" in item for item in env) else TRACE_ENV[1:]
+            if [item for item in env if item["name"] in trace_names] != expected:
                 repaired = [
                     copy.deepcopy(item)
                     for item in env
                     if item["name"] not in trace_names
                 ]
-                repaired.extend(copy.deepcopy(TRACE_ENV))
+                repaired.extend(copy.deepcopy(expected))
                 op["value"] = repaired
         require(seen == expected_paths)
         if operations != json.loads(patch["patch"]):

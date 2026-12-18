@@ -117,19 +117,21 @@ def apply_patch(document, operations):
 
 
 class OpsTraceRepairTests(unittest.TestCase):
-    def test_kustomize_preserves_placement_and_claim_while_repairing_both_hooks(self):
+    def test_kustomize_repairs_references_only_and_preserves_claim(self):
         from app_manifests import HOOKS, overlay_values, runtime_overlay
 
         original = application()
         source = original["spec"]["source"]
         values = source.pop("helm")["valuesObject"]["runtime"]
         values["evaluation-runner"]["env"] = []
+        for name in ("ops-service", *HOOKS):
+            values[name] = {"env": values["ops-service"]["env"][:1]}
         source["kustomize"] = runtime_overlay(values)
         updated = apply_patch(original, repair.application_patch(original))
         actual = overlay_values(updated["spec"]["source"]["kustomize"], values)
         for name in ("ops-service", *HOOKS):
-            self.assertEqual(actual[name]["env"], values["ops-service"]["env"][:2] + repair.TRACE_ENV)
-            self.assertEqual(actual[name]["nodeSelector"], values[name]["nodeSelector"])
+            self.assertEqual(actual[name]["env"], values["ops-service"]["env"] + repair.TRACE_ENV[1:])
+            self.assertNotIn("nodeSelector", actual[name])
         self.assertEqual(actual["evaluation-runner"], values["evaluation-runner"])
         self.assertEqual(len(repair.application_patch(updated)), 1)
 

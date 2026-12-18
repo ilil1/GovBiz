@@ -37,36 +37,6 @@ spec:
         - -m
         - pipelines.serve
         env:
-        - name: HOME
-          value: /tmp
-        - name: PREFECT_HOME
-          value: /tmp/prefect
-        - name: PREFECT_API_URL
-          value: http://prefect:4200/api
-        - name: PREFECT_SERVER_ALLOW_EPHEMERAL_MODE
-          value: 'false'
-        - name: PREFECT_SERVER_ANALYTICS_ENABLED
-          value: 'false'
-        - name: DO_NOT_TRACK
-          value: '1'
-        - name: LLMOPS_RESULTS_DIR
-          value: /results
-        - name: LLMOPS_LIVE_ENABLED
-          value: 'false'
-        - name: LLMOPS_SCHEDULES_ENABLED
-          value: 'false'
-        - name: OPENAI_API_KEY
-          value: ''
-        - name: LLMOPS_OPS_API_URL
-          value: http://ops-service.govbiz-msa.svc.cluster.local:8000
-        - name: LLMOPS_EXECUTION_WEBHOOK_ENABLED
-          value: 'true'
-        - name: LANGFUSE_ENABLED
-          value: 'true'
-        - name: LANGFUSE_BASE_URL
-          value: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
-        - name: LANGFUSE_ENVIRONMENT
-          value: development
         - name: LLMOPS_BUDGET_TOKEN
           valueFrom:
             secretKeyRef:

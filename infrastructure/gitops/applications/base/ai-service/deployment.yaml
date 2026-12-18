@@ -37,20 +37,6 @@ spec:
         - name: http
           containerPort: 8000
         env:
-        - name: ASSISTANT_TOOLS_BASE_URL
-          value: http://core-service.govbiz-msa.svc.cluster.local:8080
-        - name: LANGFUSE_BASE_URL
-          value: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
-        - name: LANGFUSE_ENABLED
-          value: 'true'
-        - name: LANGFUSE_ENVIRONMENT
-          value: development
-        - name: LLMOPS_PROMPT_RELEASES_ENABLED
-          value: 'true'
-        - name: OPENAI_BASE_URL
-          value: http://disabled-openai.invalid/v1
-        - name: QDRANT_URL
-          value: http://qdrant.govbiz-msa.svc.cluster.local:6333
         - name: OPENAI_API_KEY
           valueFrom:
             secretKeyRef:

@@ -22,9 +22,22 @@ replacements:
       name: ops-service-migrate
     fieldPaths:
     - spec.template.spec.containers.[name=ops-migrate].env
+- source:
+    kind: Deployment
+    name: ops-service
+    fieldPath: spec.template.spec.nodeSelector
+  targets:
+  - select:
+      kind: Job
+      name: ops-service-migrate
+    fieldPaths:
+    - spec.template.spec.nodeSelector
+    options:
+      create: true
 patches:
 - path: catalog-service-placement.yaml
 - path: ops-service-placement.yaml
+- path: runtime.yaml
 components:
 - ../../components/core-service
 - ../../components/ai-service

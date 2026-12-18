@@ -24,7 +24,8 @@ from ops_traces import TRACE_ENV, LANGFUSE_ORIGIN
 
 sys.path.insert(0, str(ROOT / "infrastructure/gitops/scripts"))
 from app_manifests import (
-    APP_PATH, HOOKS, overlay_values, release_files, render_apps, render_release, runtime_overlay, synced_version,
+    APP_PATH, HOOKS, overlay_values, release_files, render_apps, render_release,
+    runtime_overlay, runtime_settings, synced_version,
 )
 from deployment_candidate import (
     encoded,
@@ -37,8 +38,9 @@ from local_release import (
     deployment_hooks,
     has_extra_settings,
     publish_tag,
-    runtime_environment,
+    references,
     results_claim,
+    runtime_environment,
     runtime_values,
 )
 from repository import Fork
@@ -159,7 +161,7 @@ def diagnostic_stage(stage, resource=None):
 
 def public_environment(settings):
     """Only explicit EKS values supersede installed settings, never portfolio defaults."""
-    managed = {name: service.get("env", {}) for name, service in settings["services"].items()}
+    managed = {name: service["env"] for name, service in settings["runtime"].items()}
     release.require(
         all(
             isinstance(env, dict) and all(isinstance(v, str) for v in env.values())
@@ -174,11 +176,12 @@ def public_environment(settings):
         managed["core-service"].get(DOCUMENT_JOBS_FLAG) == "true",
         "Enable document jobs in EKS settings before publishing",
     )
+    release.require(managed["ops-service"].get("LANGFUSE_BASE_URL") == LANGFUSE_ORIGIN, OPS_TRACES_RUNTIME_ERROR)
     return managed
 
 
-def check_runtime_values(values, settings):
-    """Only the installed env, scheduling and existing runner claim can be supplied by Argo."""
+def check_runtime_values(values, settings, *, legacy=False):
+    """New Applications own references and the existing runner claim only."""
     managed = public_environment(settings)
     release.require(
         isinstance(values, dict) and set(WORKLOADS) <= values.keys() <= set(WORKLOADS + HOOKS),
@@ -186,16 +189,16 @@ def check_runtime_values(values, settings):
     )
     for name, config in values.items():
         service = "ops-service" if name in HOOKS else name
-        fields = {"env", "nodeSelector"}
+        fields = {"env", "nodeSelector"} if legacy else {"env"}
         if name == "evaluation-runner":
             fields.add("existingClaim")
         release.require(
             isinstance(config, dict) and config.keys() <= fields,
             "Argo values must not override release images or commands",
         )
-        permitted = [node_selector(settings, service)]
-        if name in HOOKS:
-            permitted.extend([None, {"govbiz.io/workload-pool": "observability"}])
+        permitted = [None, node_selector(settings, service)]
+        if legacy and name in HOOKS:
+            permitted.append({"govbiz.io/workload-pool": "observability"})
         release.require(
             config.get("nodeSelector") in permitted,
             "Argo node selector must preserve the configured workload boundary",
@@ -214,12 +217,18 @@ def check_runtime_values(values, settings):
         error = OPS_TRACES_RUNTIME_ERROR if service == "ops-service" else "Missing service environment"
         release.require(isinstance(env, list) and env and all(isinstance(i, dict) for i in env), error)
         if service == "ops-service":
-            for entry in TRACE_ENV:
+            for entry in TRACE_ENV[1:]:
                 release.require(
                     [item for item in env if item.get("name") == entry["name"]] == [entry],
                     OPS_TRACES_RUNTIME_ERROR,
                 )
-        runtime_environment(env, managed.get(service, ()))
+            if not legacy:
+                release.require(not any(i.get("name") == "LANGFUSE_BASE_URL" for i in env), OPS_TRACES_RUNTIME_ERROR)
+        if not legacy:
+            references(env, managed[service])
+            release.require(all("valueFrom" in item for item in env), "Move literals to runtime.yaml")
+        else:
+            runtime_environment(env, managed[service])
 
 
 def private_env(env, managed):
@@ -228,9 +237,9 @@ def private_env(env, managed):
             for item in runtime_environment(env, managed)]
 
 
-def runtime_matches(pod, config, managed):
+def runtime_matches(pod, config, managed, selector):
     runner = "existingClaim" in config
-    if pod.get("nodeSelector") != config["nodeSelector"] or has_extra_settings(pod, runner):
+    if pod.get("nodeSelector") != selector or has_extra_settings(pod, runner):
         return False
     if runner and results_claim(pod) != config["existingClaim"]:
         return False
@@ -242,7 +251,18 @@ def read_settings(root=None, sha=None):
     path = "infrastructure/eks/gitops-values.yaml"
     root = root or ROOT
     contents = git_bytes(root, "show", f"{sha}:{path}") if sha else (root / path).read_bytes()
-    return yaml.safe_load(contents)
+    settings = yaml.safe_load(contents)
+    release.require(
+        not ({"placement", "httpNodeSelector", "runtime"} & settings.keys())
+        and not any({"env", "nodeSelector"} & v.keys()
+                    for v in (*settings["services"].values(), *settings["evaluation"].values())),
+        "Define environment and node placement in overlays/eks/runtime.yaml only",
+    )
+    path = APP_PATH + "/overlays/eks/runtime.yaml"
+    data = git_bytes(root, "show", f"{sha}:{path}") if sha else (root / path).read_bytes()
+    settings["runtime"] = runtime_settings(data)
+    release.require(set(settings["runtime"]) == set(WORKLOADS), "Missing EKS runtime patch")
+    return settings
 
 
 def replica_bounds(settings):
@@ -282,14 +302,12 @@ def replica_ignores(settings):
 
 
 def node_selector(settings, name):
-    if name in replica_bounds(settings) and "httpNodeSelector" in settings:
-        selector = settings["httpNodeSelector"]
-        release.require(
-            selector == {"govbiz.io/http-pool": "shared"},
-            "Autoscaled HTTP services require the shared HTTP node label",
-        )
-        return selector
-    return {"govbiz.io/workload-pool": settings["placement"][name]}
+    selector = settings["runtime"][name]["nodeSelector"]
+    release.require(bool(selector), "Missing EKS placement")
+    if name in replica_bounds(settings):
+        release.require(selector == {"govbiz.io/http-pool": "shared"},
+                        "Autoscaled HTTP services require the shared HTTP node label")
+    return selector
 
 
 def running_replicas(row, bounds):
@@ -345,9 +363,8 @@ def bundle(root, record, tag, kubectl="kubectl"):
         for name, rows in files.items():
             for row in rows:
                 if row["kind"] in ("Deployment", "Job"):
-                    row["spec"]["template"]["spec"]["nodeSelector"] = node_selector(
-                        settings, name
-                    )
+                    release.require(row["spec"]["template"]["spec"].get("nodeSelector") == node_selector(settings, name),
+                                    "Rendered placement differs from runtime.yaml")
                     row["spec"]["template"].setdefault("metadata", {}).setdefault(
                         "annotations", {}
                     )["govbiz.io/source-sha"] = sha
@@ -400,7 +417,17 @@ def installed_values(runtime, settings, *, migrating=False):
         runtime, WORKLOADS, replica_bounds=bounds,
         managed_env=managed, require_free=not migrating,
     )
+    for config in values.values():
+        config.pop("nodeSelector", None)
     check_runtime_values(values, settings)
+    if migrating:
+        for row in rows:
+            name = row["metadata"]["name"]
+            for container in row["spec"]["template"]["spec"]["containers"]:
+                for entry in container["env"]:
+                    key = entry["name"]
+                    if key in managed[name] and entry.get("value", "") != managed[name][key]:
+                        raise ValueError(f"Installed {name} differs from runtime.yaml: {key}")
     return values
 
 
@@ -551,18 +578,18 @@ def migrate_kustomize(app, runtime, settings=None):
             and set(helm["valuesObject"]) == {"runtime"}, "Unexpected Helm source overrides",
         )
         previous = helm["valuesObject"]["runtime"]
-        check_runtime_values(previous, settings)
+        check_runtime_values(previous, settings, legacy=True)
     else:
         previous = overlay_values(source.pop("kustomize", {}), WORKLOADS, legacy=True)
     for name, original in previous.items():
         if name in HOOKS:
-            values[name] = copy.deepcopy(original)
+            values[name] = {}
             if "env" in original:
-                values[name]["env"] = runtime_environment(original["env"], managed["ops-service"])
+                values[name]["env"] = references(original["env"], managed["ops-service"])
             continue
         expected = values[name]
         if "nodeSelector" in original:
-            release.require(original["nodeSelector"] == expected["nodeSelector"], "Installed placement differs")
+            release.require(original["nodeSelector"] == node_selector(settings, name), "Installed placement differs")
         if name == "evaluation-runner":
             release.require(original.get("existingClaim") == expected["existingClaim"],
                             "Installed results PVC differs from the Application")
@@ -595,8 +622,20 @@ def check_installation(settings):
             running_replicas(row, bounds),
             "A stopped or out-of-bounds workload must not be changed by a release",
         )
+        template = row["spec"]["template"]
+        pod = template["spec"]
+        selector = node_selector(settings, name)
+        if pod.get("nodeSelector") != selector:
+            # A placement change must start from the previously released selector.
+            revision = template.get("metadata", {}).get("annotations", {}).get("govbiz.io/source-sha", "")
+            release.require(re.fullmatch(r"[a-f0-9]{40}", revision), "Installed placement differs")
+            try:
+                previous = read_settings(ROOT, revision)
+            except (subprocess.CalledProcessError, ValueError, KeyError) as exc:
+                raise ValueError("Installed placement differs; verify the previous source revision") from exc
+            selector = node_selector(previous, name)
         release.require(
-            runtime_matches(row["spec"]["template"]["spec"], values[name], managed.get(name, ())),
+            runtime_matches(pod, values[name], managed[name], selector),
             "Installed environment, placement or results PVC differs from the Application",
         )
         if name == "core-service":
@@ -679,7 +718,7 @@ def validate_rendered_runtime(resources, values, settings):
         public = managed.get(service, {})
         pod = row["spec"]["template"]["spec"]
         release.require(
-            runtime_matches(pod, config, public)
+            runtime_matches(pod, config, public, node_selector(settings, service))
             and all(public_matches(container, public) for container in pod["containers"]),
             "The release must preserve env, placement and results PVC for all apps and hooks",
         )
@@ -767,7 +806,7 @@ def synced(app, record, deployments, settings=None):
             != record["sourceSha"]
         ):
             return False
-        if not runtime_matches(pod["spec"], values[name], managed.get(name, ())):
+        if not runtime_matches(pod["spec"], values[name], managed[name], node_selector(settings, name)):
             return False
         images = {c["name"]: c["image"] for c in pod["spec"]["containers"]}
         if any(c["name"] in mapping and not public_matches(c, managed.get(name, {}))

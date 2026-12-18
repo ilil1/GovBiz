@@ -55,6 +55,26 @@ def check_runner(deployment, policy):
         raise ValueError("Unexpected runner network peers")
 
 
+def runtime_settings(contents):
+    """Read the same strategic merge patches used by kubectl, including at a pinned SHA."""
+    result = {}
+    for row in yaml.safe_load_all(contents):
+        name = row["metadata"]["name"]
+        pod = row["spec"]["template"]["spec"]
+        container, = pod["containers"]
+        env = {}
+        for entry in container["env"]:
+            key = entry["name"]
+            if (set(entry) != {"name", "value"} or not isinstance(entry["value"], str)
+                    or key in env or key.endswith(("_API_KEY", "_PASSWORD", "_SECRET", "_SECRET_KEY", "_TOKEN"))):
+                raise ValueError("Expected unique public string settings in runtime.yaml")
+            env[key] = entry["value"]
+        if name in result or container["name"] != name or not isinstance(pod.get("nodeSelector", {}), dict):
+            raise ValueError("Unexpected workload or placement in runtime.yaml")
+        result[name] = {"env": env, "nodeSelector": pod.get("nodeSelector", {})}
+    return result
+
+
 def render_apps(checkout, profile, images, settings=None, kubectl="kubectl"):
     """Render only the tested tree. Private environment values are applied later, by Argo."""
     overlay = checkout / APP_PATH / "overlays" / profile
@@ -77,8 +97,6 @@ def render_apps(checkout, profile, images, settings=None, kubectl="kubectl"):
             patch = {"name": name}
             if "resources" in values:
                 patch["resources"] = values["resources"]
-            if values.get("env"):
-                patch["env"] = [{"name": k, "value": v} for k, v in values["env"].items()]
             if len(patch) > 1:
                 data = {
                     "apiVersion": "apps/v1", "kind": "Deployment",
@@ -168,8 +186,6 @@ def runtime_overlay(values):
         fields = {"containers/0/env": settings["env"]}
         if name == OPS:
             fields["containers/1/env"] = settings["env"]
-        if "nodeSelector" in settings:
-            fields["nodeSelector"] = settings["nodeSelector"]
         if name == RUNNER:
             fields[CLAIM] = settings["existingClaim"]
         operations = [
@@ -210,7 +226,7 @@ def overlay_values(overlay, workloads, *, legacy=False):
             if name == OPS and fields.pop(POD + "containers/1/env", None) != env:
                 raise ValueError("Ops API and sync environment must agree")
             value["env"] = env
-        if POD + "nodeSelector" in fields:
+        if legacy and POD + "nodeSelector" in fields:
             value["nodeSelector"] = fields.pop(POD + "nodeSelector")
         if name == RUNNER:
             claim = fields.pop(POD + CLAIM, None)
@@ -233,7 +249,8 @@ def public_transformer(row, keys):
         if (len(entries) != len(keys) or {e["name"] for e in entries} != set(keys)
                 or any(set(e) != {"name", "value"} or not isinstance(e["value"], str) for e in entries)):
             raise ValueError("Missing public environment setting or conflicting reference")
-        entries.sort(key=lambda entry: entry["name"])
+        if any(entry["value"] != keys[entry["name"]] for entry in entries):
+            raise ValueError("Rendered environment differs from runtime.yaml")
         containers.append({"name": container["name"], "env": entries})
         container["env"] = [e for e in container["env"] if e["name"] not in keys]
     metadata = row["metadata"]

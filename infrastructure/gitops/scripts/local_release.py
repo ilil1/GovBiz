@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 import yaml
-from app_manifests import APP_PATH, release_files, render_apps, render_release, runtime_overlay, synced_version
+from app_manifests import APP_PATH, overlay_values, runtime_settings, release_files, render_apps, render_release, runtime_overlay, synced_version
 from check_evaluation import LANGFUSE_ORIGIN
 from deployment import commit_tree, source_checks
 from deployment_candidate import (
@@ -206,12 +206,13 @@ def bundle(root, fork, sha, tag, receipts, kubectl="kubectl"):
     with tempfile.TemporaryDirectory(prefix="govbiz-local-release-") as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, tracked_files(root, sha, SOURCE_PATHS))
+        settings = local_settings(checkout)
         apps = render_apps(checkout, "local", images, kubectl=kubectl)
     ops = apps["ops-service"]
     migration = next(row for row in ops if row["kind"] == "Job")
     ops.remove(migration)
     ops.extend(deployment_hooks(migration, tag))
-    files = release_files(apps, PROMPT_ENV)
+    files = release_files(apps, {k: v["env"] for k, v in settings.items()})
     render_release(files, kubectl=kubectl)
     files["release-record.json"] = encoded(
         {
@@ -249,6 +250,8 @@ def runtime_environment(env, managed):
             raise ValueError("Invalid environment variable or reference")
         if key.endswith(("_API_KEY", "_PASSWORD", "_SECRET", "_SECRET_KEY", "_TOKEN")) and item.get("value"):
             raise ValueError("Installed credentials must use Secret references")
+        if key == "OPENAI_API_KEY" and "valueFrom" not in item and not item.get("value"):
+            continue  # Old free runner used an empty placeholder.
         if key not in managed:
             kept.append(item)
         elif set(item) != {"name", "value"} or not isinstance(item["value"], str):
@@ -344,11 +347,33 @@ def runtime_values(
         if name == "ops-service" and environments[0] != environments[1]:
             raise ValueError("Ops API and sync environment must agree")
         values[name] = {"env": environments[0]}
-        if name == RUNNER or pod.get("nodeSelector"):
+        if pod.get("nodeSelector"):
             values[name]["nodeSelector"] = pod["nodeSelector"]
         if name == RUNNER:
             values[name]["existingClaim"] = results_claim(pod)
     return values
+
+
+def local_settings(root):
+    return runtime_settings((root / APP_PATH / "overlays/local/runtime.yaml").read_bytes())
+
+
+def references(env, managed):
+    retained = runtime_environment(env, managed)
+    for entry in retained:
+        if "valueFrom" not in entry:
+            raise ValueError("Installed environment differs from runtime.yaml, review variable " + entry["name"])
+    return retained
+
+
+def local_overlay(runtime):
+    settings = local_settings(ROOT)
+    values = runtime_values(runtime, managed_env={k: v["env"] for k, v in settings.items()})
+    for name, config in values.items():
+        config["env"] = references(config["env"], ())
+        if config.pop("nodeSelector", {}) != settings.get(name, {}).get("nodeSelector", {}):
+            raise ValueError("Review installed node placement in local/runtime.yaml")
+    return runtime_overlay(values)
 
 
 def application(fork, runtime):
@@ -388,7 +413,7 @@ def application(fork, runtime):
                     "path": "release",
                     "tagPrefix": TAG_PREFIX,
                     "targetRevision": ">=1.0.0 <2.0.0",
-                    "kustomize": runtime_overlay(runtime_values(runtime)),
+                    "kustomize": local_overlay(runtime),
                 },
                 "syncPolicy": {
                     "automated": {"enabled": True, "prune": False, "selfHeal": False},
@@ -414,12 +439,24 @@ def migrate_kustomize(fork, app, runtime):
     source = desired["spec"]["source"]
     legacy = copy.deepcopy(app["spec"].get("source", {}))
     helm = legacy.pop("helm", {})
+    patches = legacy.pop("kustomize", None)
     if (app.get("kind") != "Application" or app.get("operation") or app["spec"].get("sources")
             or any(app["metadata"].get(k) != v for k, v in desired["metadata"].items())
             or any(app["spec"].get(k) != desired["spec"][k] for k in ("project", "destination"))
             or legacy != {k: v for k, v in source.items() if k != "kustomize"}):
         raise ValueError("Unexpected local Argo CD target or source")
-    if helm != {"valuesObject": {"runtime": runtime_values(runtime)}}:
+    if patches is not None and not helm:
+        previous = overlay_values(patches, WORKLOADS, legacy=True)
+        expected = overlay_values(source["kustomize"], WORKLOADS)
+        settings = local_settings(ROOT)
+        for name, config in previous.items():
+            service = "ops-service" if name.startswith("ops-service-release-") else name
+            public = settings.get(service, {})
+            if (config.get("nodeSelector", {}) != public.get("nodeSelector", {})
+                    or config.get("existingClaim") != expected[name].get("existingClaim")
+                    or references(config["env"], public.get("env", {})) != expected[name]["env"]):
+                raise ValueError("Installed environment, node placement or results PVC differs")
+    elif patches is not None or helm != {"valuesObject": {"runtime": runtime_values(runtime)}}:
         raise ValueError("Installed environment, node placement or results PVC differs from Helm")
     return {
         "metadata": {"resourceVersion": version},

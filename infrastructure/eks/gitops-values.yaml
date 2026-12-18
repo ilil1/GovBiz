@@ -1,44 +1,36 @@
-# services.*.env is the sole source for these public keys, including Ops sync and hooks.
-# Installation-specific values and Secret references stay in the private Application.
+# Runtime settings live in gitops/applications/overlays/eks/runtime.yaml.
 services:
   core-service:
-    autoscaling: {enabled: true, minReplicas: 2, maxReplicas: 3, targetCPUUtilizationPercentage: 60}
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 3
+      targetCPUUtilizationPercentage: 60
     resources:
-      requests: {cpu: 100m, memory: 512Mi}
-    env:
-      APPLICATION_DOCUMENT_JOBS_ENABLED: "true"
-      LANGFUSE_ENVIRONMENT: production
-      ACCOUNT_OAUTH_FRONTEND_BASE_URL: https://govbiz.vercel.app
-      DAILY_REPORT_FRONTEND_BASE_URL: https://govbiz.vercel.app
-      SERVER_SHUTDOWN: graceful
-      SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE: 270s
+      requests:
+        cpu: 100m
+        memory: 512Mi
   catalog-service: {}
   ai-service:
-    autoscaling: {enabled: true, minReplicas: 2, maxReplicas: 3, targetCPUUtilizationPercentage: 60}
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 3
+      targetCPUUtilizationPercentage: 60
     resources:
-      requests: {cpu: 100m, memory: 512Mi}
-      limits: {cpu: "2", memory: 1Gi}
-    env:
-      LANGFUSE_ENVIRONMENT: production
-      LANGFUSE_ENABLED: "true"
-      LLMOPS_PROMPT_RELEASES_ENABLED: "true"
-  ops-service:
-    env:
-      LANGFUSE_ENVIRONMENT: production
-      LLMOPS_PROMPT_RELEASES_ENABLED: "true"
-      DJANGO_COOKIE_SECURE: "true"
-      OPS_WEB_URL: https://govbiz.vercel.app
-      DJANGO_CSRF_TRUSTED_ORIGINS: https://govbiz.vercel.app
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        cpu: '2'
+        memory: 1Gi
+  ops-service: {}
 evaluation:
   evaluation-runner:
     resources:
-      requests: {cpu: 100m, memory: 256Mi}
-      limits: {cpu: "1", memory: 1Gi}
-# HTTP replicas use both roles; evaluation and its two PVCs belong to observability.
-httpNodeSelector: {govbiz.io/http-pool: shared}
-placement:
-  core-service: application
-  catalog-service: application
-  ai-service: observability
-  ops-service: application
-  evaluation-runner: observability
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: '1'
+        memory: 1Gi

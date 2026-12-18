@@ -26,6 +26,9 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
         base = release.ROOT / release.APP_PATH / "base/evaluation-runner"
         runner = yaml.safe_load((base / "deployment.yaml").read_text())
         policy = yaml.safe_load((base / "network-policy.yaml").read_text())
+        container = runner["spec"]["template"]["spec"]["containers"][0]
+        public = release.local_settings(release.ROOT)[release.RUNNER]["env"]
+        container["env"].extend({"name": k, "value": v} for k, v in public.items())
         check_runner(runner, policy)
         for change in (
             lambda s: s.update(replicas=2),
@@ -287,10 +290,9 @@ class LocalReleaseTests(unittest.TestCase):
                     next(entry for entry in container["env"] if entry["name"] == key)["value"] = "false"
             if row["metadata"]["name"] == "core-service":
                 pod["containers"][0]["env"].append(
-                    {"name": "CUSTOM_LOCAL_SETTING", "value": "preserved"}
+                    {"name": "CUSTOM_LOCAL_SETTING", "valueFrom": {"secretKeyRef": {"name": "local", "key": "test"}}}
                 )
             if row["metadata"]["name"] == release.RUNNER:
-                pod["nodeSelector"] = {"kubernetes.io/hostname": "existing-local-node"}
                 pod["volumes"][0]["persistentVolumeClaim"]["claimName"] = (
                     "existing-local-results"
                 )
@@ -308,13 +310,15 @@ class LocalReleaseTests(unittest.TestCase):
             self.assertTrue(set(release.PROMPT_ENV.get(name, ())).isdisjoint(
                 entry["name"] for entry in config["env"]
             ))
-            self.assertTrue(config.keys() <= {"env", "nodeSelector", "existingClaim"})
+            self.assertTrue(config.keys() <= {"env", "existingClaim"})
+            self.assertTrue(all("valueFrom" in item for item in config["env"]))
         old = copy.deepcopy(app)
         old["metadata"]["resourceVersion"] = "18"
         old["status"] = {
             "sync": {"status": "Synced", "revision": "abc"}, "health": {"status": "Healthy"},
             "operationState": {"phase": "Succeeded", "syncResult": {"revision": "abc"}},
         }
+        self.assertEqual(release.migrate_kustomize(FORK, old, runtime)["spec"]["source"]["kustomize"], values)
         previous = release.runtime_values(runtime)
         del old["spec"]["source"]["kustomize"]
         old["spec"]["source"]["helm"] = {"valuesObject": {"runtime": previous}}
@@ -356,7 +360,7 @@ class LocalReleaseTests(unittest.TestCase):
             )
             if name == "core-service":
                 self.assertIn(
-                    {"name": "CUSTOM_LOCAL_SETTING", "value": "preserved"},
+                    {"name": "CUSTOM_LOCAL_SETTING", "valueFrom": {"secretKeyRef": {"name": "local", "key": "test"}}},
                     pod["containers"][0]["env"],
                 )
             if name in ("ai-service", "ops-service"):
@@ -366,7 +370,7 @@ class LocalReleaseTests(unittest.TestCase):
                     if name == "ai-service":
                         self.assertEqual(env["LANGFUSE_ENABLED"], "true")
             if name == release.RUNNER:
-                self.assertEqual(pod["nodeSelector"], {"kubernetes.io/hostname": "existing-local-node"})
+                self.assertNotIn("nodeSelector", pod)
                 self.assertEqual(
                     pod["volumes"][0]["persistentVolumeClaim"]["claimName"],
                     "existing-local-results",

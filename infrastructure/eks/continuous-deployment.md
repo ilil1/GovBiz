@@ -101,8 +101,8 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: `govbiz-eks` Application이 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
   태그의 `release/` Kustomization과 Application의 `spec.source.kustomize.patches`을 함께 렌더링한다.
-  기존 환경변수·Secret 참조·노드 배치와 실행기의 기존 PVC 이름을 보존한다.
-  `gitops-values.yaml`의 `services.<서비스>.env`가 같은 이름의 예전 문자열보다 우선한다.
+  일반 환경변수와 노드 배치는 [EKS Overlay](../gitops/applications/overlays/eks/runtime.yaml)에서 읽는다.
+  Application은 기존 Secret 참조와 실행기 결과 PVC 이름을 유지한다.
   Ops API와 `ops-sync`가 한 환경 설정을 사용하고 PreSync·PostSync Job도 기본적으로 이를 상속한다.
   이미지와 실행 명령은 검증된 태그에서 읽는다. API Gateway는 기존 Kustomize 구성을 별도로 유지한다.
   [기존 Application 전환 안내](argo-cd.md#기존-application을-kustomize로-전환)를 따른다.
@@ -122,19 +122,16 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 `gitops.py wait`는 정확한 Git revision의 Synced/Healthy, PreSync·PostSync 성공,
 5개 Deployment의 관측 generation·Ready·컨테이너별 이미지 digest를 확인한다.
 업무 서비스는 각 컨테이너에 Git에서 관리하는 공개 환경변수가 정확한 값으로 한 번씩 있는지도 확인한다.
-배포 전후에 설치 환경별 설정·Secret 참조·노드 배치와 평가 결과 PVC 이름을 Application과 대조한다.
+배포 전후에 노드 배치를 Overlay와 대조하고 Secret 참조·평가 결과 PVC 이름을 Application과 대조한다.
 실패·시간 초과·main 변경 시 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.
 
 ### 고정 근거 수동 평가 활성화 유지
 
-운영자가 승인한 새 모델 평가는 `argocd/govbiz-eks`의 `spec.source.kustomize.patches`에 있는 Ops와 평가 실행기의 환경변수에서
-`LLMOPS_LIVE_ENABLED=true`로 유지한다. 이는 저장된 유료 허용이 없을 때의 초기값이며
-정기 접수 활성화 저장으로 DB의 유료 허용을 켤 수 있다. 전체 유료 실행을 강제 차단할 때는
-`LLMOPS_LIVE_FORCE_DISABLED=true`를 Ops API와 `ops-sync`에 함께 적용한다.
-초기 설정 대상은 Ops API·`ops-sync`·두 release hook과 `evaluation-runner`이며,
-실행 모델도 API와 실행기에 동일하게 지정한다. Deployment만 변경하면
-다음 자동 동기화에서 보존된 환경변수가 다시 적용되므로 Application의 Kustomize 패치를 함께 갱신한다. 별도 환경변수를 지정한 Job도 확인한다.
+EKS Overlay의 초기값은 유료 평가와 정기 실행을 끈 상태다. 기존 운영 환경에서 승인한 설정이 다르면
+전환 전에 Ops와 평가 실행기의 `LLMOPS_LIVE_ENABLED`, `LLMOPS_SCHEDULES_ENABLED`, 실행 모델과
+Ops의 `LLMOPS_LIVE_FORCE_DISABLED`를 검토해 Git에 반영한다. API 키는 기존 Secret을 참조한다.
+Ops의 설정은 API와 `ops-sync`, 배포 전후 두 Job에 함께 적용한다.
 완료된 태그의 환경변수 변경으로 자동 동기화가 다시 시작되면 PreSync가 기존 배포 이력의 재사용을 차단한다.
 운영 소스와 현재 main SHA·필수 CI를 확인한 뒤 새 정식 release를 발행한다. 소스가 다르면 추가 배포 범위도 확인한다.
 완료 태그의 반복 실행·선택적 동기화·DB 배포 이력 변경으로 이 검사를 우회하지 않는다.

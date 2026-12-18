@@ -126,8 +126,8 @@ Application의 기존 Kustomize patch에 `/spec/template/spec/nodeSelector`를 �
 
 기존 두 노드에 자동 확장을 적용할 때는 [자동 확장 안내](autoscaling/README.md)를 먼저 따른다.
 Core·AI는 HPA가 replica 수를 관리하므로 Application의 해당 두 Deployment에만
-`/spec/replicas` 무시와 `RespectIgnoreDifferences=true`를 적용한다. 비공개 Kustomize 패치의 `nodeSelector`를 갱신한다.
-Core의 정상 종료 설정은 `gitops-values.yaml`에서 관리한다. 자동 배포는 평가·DB의
+`/spec/replicas` 무시와 `RespectIgnoreDifferences=true`를 적용한다. EKS Overlay에서 `nodeSelector`를 관리한다.
+Core의 정상 종료 설정은 [EKS Overlay](../gitops/applications/overlays/eks/runtime.yaml)에서 관리한다. 자동 배포는 평가·DB의
 단일 실행 조건과 정확한 이미지·소스·최종 준비 상태 검증을 계속 유지한다.
 
 1. `EKS_RELEASE_ENABLED=false`를 유지하고 기존 CodeBuild 배포가 종료됐는지 확인합니다.
@@ -154,11 +154,8 @@ Core의 정상 종료 설정은 `gitops-values.yaml`에서 관리한다. 자동 
 
    업무 namespace의 Core·Catalog·AI·Ops, 평가 namespace의 실행기가 대상입니다.
    다른 클러스터, 기존 Argo 소유권, 바뀐 selector, 정지된 앱, 미복구 배포 표시,
-   활성 유료·정기 평가 설정은 자동 인계를 거절합니다. 기존 환경·Secret 참조·결과 PVC·노드 배치를 보존합니다.
-   태그와 Application의 Kustomize 패치를 함께 렌더링해 기존 Service selector·포트·자원·볼륨과 대조합니다.
-   이미지·실행 명령과 `gitops-values.yaml`의 `services.<서비스>.env`에 선언한 항목은
-   검증한 Git 태그에서 가져옵니다.
-   나머지 환경변수와 Secret 참조는 기존 순서대로 보존합니다. 운영 Secret 값은 Git 태그에 포함하지 않습니다.
+   활성 유료·정기 평가 설정은 자동 인계를 거절합니다. 기존 Secret 참조와 실행기 결과 PVC 연결을 유지합니다.
+   태그와 Application 패치를 함께 렌더링해 기존 환경변수·배치·Service selector·포트·자원·볼륨과 대조합니다.
 5. 생성한 AppProject·Application을 검토해 적용합니다. DB·PVC·Secret·StatefulSet과
    Prefect·Langfuse·API Gateway는 이 Application이 소유하지 않습니다.
    `automated.enabled=true`, `prune=false`, `selfHeal=false`, `FailOnSharedResource=true`를 유지합니다.
@@ -183,16 +180,20 @@ Deployment 5개의 환경변수·노드 배치·결과 PVC 참조를 대조합�
 
 | 항목 | 관리 위치 |
 |---|---|
-| Core 문서 생성·종료 설정, 외부 웹 주소, Langfuse 환경, 운영 프롬프트 | [EKS 설정](gitops-values.yaml)의 `services.<서비스>.env` |
-| DB 연결, 평가 실행 허용 여부, Secret 참조, 노드 배치 | 비공개 Application의 `spec.source.kustomize.patches` |
+| 일반 환경변수, 서비스 주소, 평가 실행 설정, 노드 선택자 | [EKS Overlay](../gitops/applications/overlays/eks/runtime.yaml) |
+| Catalog·Ops와 DB의 노드 배치 조건 | [EKS 배치 패치](../gitops/applications/overlays/eks/) |
+| CPU·메모리와 HPA | [리소스 설정](gitops-values.yaml) |
+| 설치별 Secret 등 `valueFrom` 참조 | 비공개 Application의 `spec.source.kustomize.patches` |
 | 실행기의 결과 PVC 이름 | `evaluation-runner` 패치의 `data` 볼륨 `persistentVolumeClaim.claimName` |
 | 비밀번호와 API 키 원문 | 각 namespace의 Kubernetes Secret |
 
-[앱 배포 도구](../gitops/scripts/app_manifests.py)가 설치별 환경변수를 기존 순서대로 보존하고, 공개 설정은
+[앱 배포 도구](../gitops/scripts/app_manifests.py)가 설치별 참조를 기존 순서대로 보존하고, 공개 설정은
 이름별로 한 번만 반영합니다. 중복된 이름이나 공개 설정과 충돌하는 `valueFrom`은 거절합니다.
 Ops API와 `ops-sync`에는 같은 환경 배열을 적용합니다. 두 Job도 기본적으로 이를 사용합니다.
-기존 Job에 별도 설정이 있으면 해당 값도 유지합니다. 추가 PVC나 `envFrom`이 있으면 누락을 막기 위해 인계를 중단합니다.
+기존 Job별 Secret 참조는 유지하고 노드 선택자는 Ops에서 가져옵니다. 추가 PVC나 `envFrom`이 있으면 누락을 막기 위해 인계를 중단합니다.
 기존 데이터와 PVC는 [플랫폼 인계](../gitops/docs/platform-argo.md)에서도 생성·삭제 대상에서 제외합니다.
+
+노드 선택자를 변경할 때 배포 전 검사는 현재 Pod 템플릿의 `govbiz.io/source-sha`에 해당하는 Git 설정과 기존 배치를 대조합니다. 해당 커밋을 읽을 수 없거나 배치가 다르면 전환을 중단합니다. 배포 후에는 새 태그의 설정을 검사합니다.
 
 ## 기존 Application을 Kustomize로 전환
 
@@ -215,10 +216,14 @@ Ops API와 `ops-sync`에는 같은 환경 배열을 적용합니다. 두 Job도 
    ```
 
 3. 도구는 클러스터에 접속하지 않습니다. 기존 설정과 Deployment가 다르거나 대상이 모호하면
-   변환을 중단합니다. 기존 허용 상태와 Secret 참조는 그대로 유지합니다.
+   변환을 중단합니다. 기존 일반 환경변수와 Overlay의 차이는 이름만 표시합니다.
+   운영 설정을 먼저 대조하고 공개 가능한 값만 Git에 반영합니다. 저장소의 초기 설정은 외부 OpenAI 호출과
+   유료·정기 평가가 비활성화된 상태입니다. API 키와 비밀번호는 Secret 참조로 유지합니다.
    출력은 `resourceVersion` 검사를 포함하는 비공개 merge patch입니다. 기존 `spec.source.helm`을
    제거하고 `spec.source.kustomize.patches`로 전환합니다. 입력과 출력은 Git·로그·CI artifact에 올리지 않습니다.
-4. 같은 소스 SHA의 필수 CI 통과와 기존 설정 대비 차이를 검토한 뒤 운영자가 적용합니다.
+4. 기존 태그에 새 참조 전용 패치가 자동 적용되면 일반 환경변수가 누락될 수 있습니다.
+   전환 중 동기화 창으로 기존 태그의 자동 동기화를 차단하고 첫 새 태그의 렌더링을 검토한 뒤 동기화를 재개합니다.
+   같은 소스 SHA의 필수 CI 통과와 기존 설정 대비 차이를 검토한 뒤 운영자가 적용합니다.
    Application이 변경되면 최신 입력을 다시 내보내야 합니다. CodeBuild의 읽기 권한은 유지합니다.
 
    ```sh
