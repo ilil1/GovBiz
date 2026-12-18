@@ -17,7 +17,7 @@ class PortfolioPolicies(unittest.TestCase):
     def check_change(self, relative, mutate):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("bootstrap", "local/environments/portfolio", "local/argocd/portfolio"):
+            for name in ("bootstrap/charts", "bootstrap/environments/portfolio"):
                 shutil.copytree(ROOT / name, root / name)
             path = root / relative
             data = yaml.safe_load(path.read_text())
@@ -29,30 +29,27 @@ class PortfolioPolicies(unittest.TestCase):
         self.assertEqual(errors(), [])
 
     def test_private_pull_reference_required(self):
-        self.check_change("local/environments/portfolio/ai-service.yaml", lambda v: v.update(imagePullSecrets=[]))
+        self.check_change("bootstrap/environments/portfolio/ai-service.yaml", lambda v: v.update(imagePullSecrets=[]))
 
     def test_registry_and_receipt_identity_required(self):
-        self.check_change("local/environments/portfolio/ai-service.yaml", lambda v: v["image"].update(repository="evil.example/image"))
+        self.check_change("bootstrap/environments/portfolio/ai-service.yaml", lambda v: v["image"].update(repository="evil.example/image"))
 
     def test_no_paid_llm_or_external_collection(self):
-        self.check_change("local/environments/portfolio/ai-service.yaml", lambda v: v["env"].update(OPENAI_BASE_URL="https://api.openai.com/v1"))
-        self.check_change("local/environments/portfolio/catalog-service.yaml", lambda v: v["env"].update(BIZINFO_SYNC_ENABLED="true"))
-
-    def test_argo_cannot_manage_cluster_or_secrets(self):
-        self.check_change("local/argocd/portfolio/project.yaml", lambda v: v["spec"].update(clusterResourceWhitelist=[{"group": "*", "kind": "*"}]))
+        self.check_change("bootstrap/environments/portfolio/ai-service.yaml", lambda v: v["env"].update(OPENAI_BASE_URL="https://api.openai.com/v1"))
+        self.check_change("bootstrap/environments/portfolio/catalog-service.yaml", lambda v: v["env"].update(BIZINFO_SYNC_ENABLED="true"))
 
 
 @unittest.skipUnless(shutil.which("helm"), "Helm required for rendered policy tests")
 class ForkPolicies(unittest.TestCase):
     def prepare(self, root, fork):
-        shutil.copytree(ROOT / "bootstrap", root / "bootstrap")
-        shutil.copytree(ROOT / "local/environments/portfolio", root / "local/environments/portfolio")
-        destination = root / "local/environments/fork"
+        shutil.copytree(ROOT / "bootstrap/charts", root / "bootstrap/charts")
+        shutil.copytree(ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
+        destination = root / "bootstrap/environments/fork"
         destination.mkdir()
         record = {"repository": fork.repository, "branch": fork.branch, "verifiedRevision": "a" * 40,
                   "runId": 123, "runUrl": f"https://github.com/{fork.repository}/actions/runs/123", "images": {}}
         for service in ("core-service", "catalog-service", "ai-service", "ops-service"):
-            values = yaml.safe_load((root / f"local/environments/portfolio/{service}.yaml").read_text())
+            values = yaml.safe_load((root / f"bootstrap/environments/portfolio/{service}.yaml").read_text())
             values["image"]["repository"] = fork.image(service)
             values["image"]["digest"] = "sha256:" + "b" * 64
             record["images"][service] = fork.image(service) + "@" + values["image"]["digest"]
@@ -114,7 +111,7 @@ class ForkPolicies(unittest.TestCase):
                 fork = Fork("alice/project")
                 self.prepare(root, fork)
                 for environment in ("portfolio", "fork"):
-                    path = root / f"local/environments/{environment}/{service}.yaml"
+                    path = root / f"bootstrap/environments/{environment}/{service}.yaml"
                     values = yaml.safe_load(path.read_text())
                     values["env"][setting] = value
                     path.write_text(yaml.safe_dump(values))
@@ -124,7 +121,7 @@ class ForkPolicies(unittest.TestCase):
 class FreeRuntimePolicies(unittest.TestCase):
     def test_current_templates_are_free_and_queue_toggle_is_rejected(self):
         for service in ("core-service", "catalog-service", "ai-service", "ops-service"):
-            values = yaml.safe_load((ROOT / f"local/environments/portfolio/{service}.yaml").read_text())
+            values = yaml.safe_load((ROOT / f"bootstrap/environments/portfolio/{service}.yaml").read_text())
             self.assertEqual(free_runtime_errors(service, values), [])
         for force in (None, "false"):
             with self.subTest(force=force):

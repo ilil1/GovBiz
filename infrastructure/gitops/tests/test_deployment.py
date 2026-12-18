@@ -61,7 +61,7 @@ class SourceFixture(unittest.TestCase):
         cls.root = Path(cls.directory.name).resolve()
         bundle.git_bytes(cls.root, "init", "--quiet")
         cls.source = {}
-        for directory in (*bundle.SERVICE_CHARTS, bundle.PREFIX + "local/environments/portfolio"):
+        for directory in (*bundle.SERVICE_CHARTS, bundle.PREFIX + "bootstrap/environments/portfolio"):
             for path in (REPOSITORY_ROOT / directory).rglob("*"):
                 if path.is_file():
                     cls.source[path.relative_to(REPOSITORY_ROOT).as_posix()] = (
@@ -127,19 +127,22 @@ class SourceFixture(unittest.TestCase):
 
 class SnapshotTests(SourceFixture):
     def test_pinned_release_uses_the_paths_at_its_own_revision(self):
-        source = {bundle.previous_path(path): value for path, value in self.source.items()}
-        sha = deploy.commit_tree(self.root, source)
-        with self.mocked_renderer():
-            files = bundle.build(self.root, FORK, sha, BASE, 123, CHECKS, self.receipts_for(sha))
-            self.assertEqual(bundle.verify(self.root, FORK, files)["sourceSha"], sha)
-        for app in list(yaml.safe_load_all(files[bundle.ARGO]))[1:]:
-            spec = app["spec"]["source"]
-            self.assertIn(spec["path"] + "/Chart.yaml", source)
-            self.assertTrue(spec["path"].startswith("infrastructure/gitops/bootstrap-charts/"))
-            self.assertEqual(spec["helm"]["valueFiles"], [
-                "../../environments/fork/" + spec["helm"]["releaseName"] + ".yaml"
-            ])
-
+        for convert, chart_dir, values_dir in (
+            (bundle.previous_path, "bootstrap-charts", "environments"),
+            (bundle.split_path, "bootstrap", "local/environments"),
+        ):
+            with self.subTest(layout=chart_dir), self.mocked_renderer():
+                source = {convert(path): value for path, value in self.source.items()}
+                sha = deploy.commit_tree(self.root, source)
+                files = bundle.build(self.root, FORK, sha, BASE, 123, CHECKS, self.receipts_for(sha))
+                self.assertEqual(bundle.verify(self.root, FORK, files)["sourceSha"], sha)
+                for app in list(yaml.safe_load_all(files[bundle.ARGO]))[1:]:
+                    spec = app["spec"]["source"]
+                    self.assertIn(spec["path"] + "/Chart.yaml", source)
+                    self.assertTrue(spec["path"].startswith(bundle.PREFIX + chart_dir + "/"))
+                    self.assertEqual(spec["helm"]["valueFiles"], [
+                        f"../../{values_dir}/fork/" + spec["helm"]["releaseName"] + ".yaml"
+                    ])
 
     def test_complete_snapshot_is_deterministic_and_contains_no_executable_policy(self):
         with self.mocked_renderer():
@@ -223,7 +226,7 @@ class SnapshotTests(SourceFixture):
     def test_recomputed_hash_cannot_authorize_tampered_chart_values_or_rendering(self):
         paths = [
             *(chart + "/Chart.yaml" for chart in bundle.SERVICE_CHARTS),
-            bundle.PREFIX + "local/environments/fork/core-service.yaml",
+            bundle.PREFIX + "bootstrap/environments/fork/core-service.yaml",
             bundle.PREFIX + "rendered/core-service.json",
             bundle.ARGO,
         ]
@@ -257,7 +260,7 @@ class SnapshotTests(SourceFixture):
         self,
     ):
         source = dict(self.source)
-        path = bundle.PREFIX + "local/environments/portfolio/core-service.yaml"
+        path = bundle.PREFIX + "bootstrap/environments/portfolio/core-service.yaml"
         values = yaml.safe_load(source[path])
         values["resources"]["limits"]["memory"] = "1024Mi"
         source[path] = yaml.safe_dump(values).encode()
@@ -272,7 +275,7 @@ class SnapshotTests(SourceFixture):
         old, new = [json.loads(f[bundle.MANIFEST]) for f in (self.files, files)]
         self.assertNotEqual(old["candidateHash"], new["candidateHash"])
         values = yaml.safe_load(
-            files[bundle.PREFIX + "local/environments/fork/core-service.yaml"]
+            files[bundle.PREFIX + "bootstrap/environments/fork/core-service.yaml"]
         )
         self.assertEqual(values["resources"]["limits"]["memory"], "1024Mi")
 

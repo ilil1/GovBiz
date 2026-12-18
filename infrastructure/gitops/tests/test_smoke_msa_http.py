@@ -2,56 +2,11 @@
 
 import io
 import json
-import subprocess
 import unittest
 import urllib.error
-from pathlib import Path
 from unittest.mock import Mock, patch
 
-import smoke_kubernetes as smoke
-
-
-class AppImageResourcesTests(unittest.TestCase):
-    def fixture(self):
-        return [
-            {
-                "kind": "Deployment",
-                "metadata": {"name": "ops-service"},
-                "spec": {
-                    "template": {
-                        "spec": {
-                            "containers": [
-                                {
-                                    "name": "ops-service",
-                                    "image": "govbiz-ops-service:local-k8s",
-                                }
-                            ]
-                        }
-                    }
-                },
-            }
-        ]
-
-    def test_only_rendered_app_image_changes_without_mutating_input(self):
-        original = self.fixture()
-        rendered = smoke.app_image_resources(original, "govbiz-ops-service:checked-build")
-        self.assertEqual(original, self.fixture())
-        expected = self.fixture()
-        expected[0]["spec"]["template"]["spec"]["containers"][0]["image"] = (
-            "govbiz-ops-service:checked-build"
-        )
-        self.assertEqual(rendered, expected)
-
-    def test_missing_duplicate_or_unexpected_image_is_rejected(self):
-        for resources in ([], self.fixture() + self.fixture()):
-            with self.subTest(resources=resources), self.assertRaises(RuntimeError):
-                smoke.app_image_resources(resources, "govbiz-ops-service:test")
-        resources = self.fixture()
-        resources[0]["spec"]["template"]["spec"]["containers"][0]["image"] = (
-            "unexpected:test"
-        )
-        with self.assertRaises(RuntimeError):
-            smoke.app_image_resources(resources, "govbiz-ops-service:test")
+import smoke_msa as smoke
 
 
 class HttpBody(io.BytesIO):
@@ -91,51 +46,6 @@ class ImageValidationTests(unittest.TestCase):
             with self.subTest(image=image):
                 with self.assertRaises(RuntimeError):
                     smoke.validate_image(image)
-
-
-class SecretManifestTests(unittest.TestCase):
-    def test_secret_is_namespaced_opaque_and_values_stay_in_stdin_payload(self):
-        values = {
-            "DB_PASSWORD": "test-only-password",
-            "DJANGO_SECRET_KEY": "test-only-key",
-        }
-        with patch("builtins.print") as printed:
-            payload = smoke.secret_manifest("govbiz-ops-runtime", values)
-        printed.assert_not_called()
-        self.assertEqual(
-            json.loads(payload),
-            {
-                "apiVersion": "v1",
-                "kind": "Secret",
-                "type": "Opaque",
-                "metadata": {
-                    "name": "govbiz-ops-runtime",
-                    "namespace": smoke.NAMESPACE,
-                },
-                "stringData": values,
-            },
-        )
-
-    def test_run_passes_secret_on_stdin_without_shell_or_command_arguments(self):
-        payload = smoke.secret_manifest(
-            "govbiz-ops-runtime", {"DB_PASSWORD": "fixture-private"}
-        )
-        command = [
-            "kubectl",
-            "--kubeconfig",
-            Path("/temporary/test-kubeconfig"),
-            "create",
-            "-f",
-            "-",
-        ]
-        with patch.object(smoke.subprocess, "run") as execute:
-            smoke.run(command, data=payload)
-        args, kwargs = execute.call_args
-        self.assertEqual(args[0], [str(part) for part in command])
-        self.assertNotIn("fixture-private", " ".join(args[0]))
-        self.assertEqual(kwargs["input"], payload)
-        self.assertTrue(kwargs["check"])
-        self.assertFalse(kwargs.get("shell", False))
 
 
 class HttpCheckTests(unittest.TestCase):
@@ -225,34 +135,3 @@ class HttpCheckTests(unittest.TestCase):
                 smoke.wait_http("http://127.0.0.1:18001", 200, timeout=10)
         self.assertNotIn("private-response-fixture", str(raised.exception))
         printed.assert_not_called()
-
-
-class CommandHelpersTests(unittest.TestCase):
-    def test_failed_command_stops_the_flow(self):
-        error = subprocess.CalledProcessError(1, ["kubectl", "apply"])
-        with patch.object(smoke.subprocess, "run", side_effect=error):
-            with self.assertRaises(subprocess.CalledProcessError):
-                smoke.run(["kubectl", "apply"])
-
-    def test_capture_returns_stdout(self):
-        with patch.object(smoke.subprocess, "run", return_value=Mock(stdout="ok\n")):
-            self.assertEqual(smoke.run(["kind", "version"], capture=True), "ok\n")
-
-    def test_documents_parse_multiple_yaml_resources(self):
-        with patch.object(
-            smoke, "run", return_value="kind: Namespace\n---\nkind: Service\n"
-        ) as execute:
-            self.assertEqual(
-                smoke.documents(["kubectl", "kustomize", "fixture"]),
-                [
-                    {"kind": "Namespace"},
-                    {"kind": "Service"},
-                ],
-            )
-        execute.assert_called_once_with(
-            ["kubectl", "kustomize", "fixture"], capture=True
-        )
-
-
-if __name__ == "__main__":
-    unittest.main()

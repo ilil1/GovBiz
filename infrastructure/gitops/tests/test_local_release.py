@@ -381,7 +381,11 @@ class LocalReleaseTests(unittest.TestCase):
                 )
             with self.assertRaisesRegex(ValueError, "Secret references or results PVC"):
                 release.application(FORK, changed)
-        app = release.application(FORK, runtime)[1]
+        project, app = release.application(FORK, runtime)
+        self.assertEqual(project["spec"]["clusterResourceWhitelist"], [])
+        self.assertEqual({entry["kind"] for entry in project["spec"]["namespaceResourceWhitelist"]},
+                         {"Deployment", "Service", "NetworkPolicy", "Job"})
+        self.assertEqual(project["spec"]["sourceRepos"], [FORK.url])
         self.assertTrue(app["spec"]["syncPolicy"]["automated"]["enabled"])
         self.assertFalse(app["spec"]["syncPolicy"]["automated"]["prune"])
         self.assertEqual(app["spec"]["source"]["tagPrefix"], release.TAG_PREFIX)

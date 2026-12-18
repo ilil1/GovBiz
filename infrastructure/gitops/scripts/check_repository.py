@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 REQUIRED = (
     "README.md",
     "local/argocd/README.md",
-    "local/environments/README.md",
+    "bootstrap/environments/README.md",
     "docs/repository-transition.md",
 )
 MOVED = (

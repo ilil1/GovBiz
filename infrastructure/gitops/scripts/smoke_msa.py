@@ -9,7 +9,10 @@ import json
 from pathlib import Path
 import re
 import secrets
+import socket
 import subprocess
+import urllib.error
+import urllib.request
 import sys
 import tempfile
 import time
@@ -18,7 +21,6 @@ import uuid
 import yaml
 
 from check_msa import ROOT, SERVICES, NAMESPACE, render, policy_errors
-from smoke_kubernetes import free_port, wait_http, validate_image
 
 STUBS = {"openai-stub": 8002, "bizinfo-stub": 8001,
          "kstartup-stub": 8003, "public-notices-stub": 8004}
@@ -33,6 +35,48 @@ def run(command, *, data=None, capture=False, check=True, timeout=600):
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def validate_image(image):
+    require(
+        bool(
+            re.fullmatch(
+                r"[a-zA-Z0-9][a-zA-Z0-9._/:-]*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", image
+            )
+        )
+        and "://" not in image
+        and not image.endswith(":latest"),
+        "Pass a locally built image with a unique non-latest tag (not a digest or URL).",
+    )
+
+
+def wait_http(url, expected, timeout=90):
+    deadline = time.monotonic() + timeout
+    # Do not use environment proxies for a loopback test endpoint.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    while time.monotonic() < deadline:
+        try:
+            with opener.open(url, timeout=9) as response:
+                status, body = response.status, json.load(response)
+        except urllib.error.HTTPError as error:
+            try:
+                status, body = error.code, json.load(error)
+            except ValueError:
+                time.sleep(1)
+                continue
+        except (OSError, ValueError):
+            time.sleep(1)
+            continue
+        if status == expected:
+            return body
+        time.sleep(1)
+    raise RuntimeError(f"HTTP check did not reach {expected}: {url}")
+
+
+def free_port():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
 
 
 def wait_for(label, probe, timeout=300):
@@ -183,7 +227,7 @@ def main():
                     {"apiVersion": "v1", "kind": "Service", "metadata": {"name": name, "namespace": NAMESPACE},
                      "spec": {"selector": labels, "ports": [{"port": port, "targetPort": port}]}}
                 ])
-            data_resources = list(yaml.safe_load_all(run([args.helm, "template", "local-data", ROOT / "bootstrap/govbiz-local-data",
+            data_resources = list(yaml.safe_load_all(run([args.helm, "template", "local-data", ROOT / "bootstrap/charts/govbiz-local-data",
                                  "--namespace", NAMESPACE, "--set", "allowDisposableData=true", "--set-string",
                                  "stores.elasticsearch.image=" + images["elasticsearch"]], capture=True)))
             apply(data_resources)

@@ -103,7 +103,7 @@ def runner_egress(runner):
 
 def enable_in_cluster_evaluation(values):
     """Prepare the live overlay using deployment DNS, without making a model request."""
-    profile = ROOT / "infrastructure/gitops/local/environments/in-cluster"
+    profile = ROOT / "infrastructure/gitops/bootstrap/environments/in-cluster"
     for name in ("prefect", "evaluation-runner"):
         if values[name].get("allowLocalImages"):
             raise ValueError("Live evaluation requires published images")

@@ -21,8 +21,8 @@ class MsaChartTests(unittest.TestCase):
         for chart, service in (("govbiz-service", "ops-service"), ("govbiz-ops", "core-service")):
             with self.subTest(chart=chart):
                 result = subprocess.run(
-                    [HELM, "template", service, str(ROOT / "bootstrap" / chart),
-                     "-f", str(ROOT / "local/environments/local-msa" / (service + ".yaml"))],
+                    [HELM, "template", service, str(ROOT / "bootstrap/charts" / chart),
+                     "-f", str(ROOT / "bootstrap/environments/local-msa" / (service + ".yaml"))],
                     timeout=30, capture_output=True,
                 )
                 self.assertNotEqual(result.returncode, 0)
@@ -66,7 +66,7 @@ class MsaChartTests(unittest.TestCase):
 
     def trace_resources(self):
         return render("ops-service", HELM, [
-            "--values", str(ROOT / "local/environments/in-cluster/ops-service.yaml"),
+            "--values", str(ROOT / "bootstrap/environments/in-cluster/ops-service.yaml"),
             "--set-string", "image.digest=sha256:" + "a" * 64,
         ])
 
@@ -193,11 +193,11 @@ class MsaChartTests(unittest.TestCase):
                 self.assertIn("core-service: wrong Catalog endpoint", policy_errors("core-service", resources))
 
     def test_local_data_requires_explicit_opt_in(self):
-        result = subprocess.run([HELM, "template", "local-data", str(ROOT / "bootstrap/govbiz-local-data")], capture_output=True, check=False)
+        result = subprocess.run([HELM, "template", "local-data", str(ROOT / "bootstrap/charts/govbiz-local-data")], capture_output=True, check=False)
         self.assertNotEqual(result.returncode, 0)
 
     def test_local_data_has_six_independent_persistent_stores(self):
-        output = subprocess.check_output([HELM, "template", "local-data", str(ROOT / "bootstrap/govbiz-local-data"),
+        output = subprocess.check_output([HELM, "template", "local-data", str(ROOT / "bootstrap/charts/govbiz-local-data"),
                                           "--namespace", "govbiz-msa", "--set", "allowDisposableData=true"], text=True)
         resources = list(yaml.safe_load_all(output))
         stores = [r for r in resources if r["kind"] == "StatefulSet"]

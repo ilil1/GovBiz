@@ -45,7 +45,7 @@
 - [이미지 발행](../infrastructure/release/publish.py)은 추적된 Git 트리에서 빌드하고 registry digest와 발행 기록을 남긴다. [승격 도구](../infrastructure/gitops/scripts/sync_images.py)는 저장소·실행·소스 트리·산출물의 일치와 최신 상태를 재검사한다.
 - [클러스터 도구](../infrastructure/gitops/scripts/fork_cluster.py)는 전용 kind·소유권·loopback 경계를 검사한다. 개발 모드의 로컬 변경과 Argo 자동 동기화가 동시에 Deployment를 수정하지 않도록 분리한다.
 - AppProject의 서비스 배포 범위는 해당 포크·namespace의 Deployment/Service로 제한돼 있다. 서비스 자동 삭제에서 DB·PVC를 분리하고 `prune=false`를 명시한 것은 현재 데이터 보존 정책에 맞는다.
-- [서비스 Chart](../infrastructure/gitops/bootstrap/govbiz-service)는 비특권 실행·읽기 전용 루트 파일시스템·권한 제거·리소스 제한·probe를 선언한다. 유료 AI와 외부 부작용의 기본 비활성화도 유지한다.
+- [서비스 Chart](../infrastructure/gitops/bootstrap/charts/govbiz-service)는 비특권 실행·읽기 전용 루트 파일시스템·권한 제거·리소스 제한·probe를 선언한다. 유료 AI와 외부 부작용의 기본 비활성화도 유지한다.
 - [2026-09-21 기록](fork-gitops-validation-20260921.md)에는 Intel Mac의 개인 비공개 GHCR 발행·pull, 네 Application의 Synced/Healthy, 설정 drift의 self-heal을 실제 확인한 증거가 있다. 다만 과거 커밋·환경의 증거다.
 
 [OpenGitOps 원칙](https://github.com/open-gitops/documents/blob/main/PRINCIPLES.md)에 대조하면 서비스 manifests의 선언, Git 이력, Argo의 자동 pull·지속 동기화는 구현돼 있다. 실행 설정 일부가 Git 밖에 있고, 검증된 배포 상태만 선택하도록 강제하는 경계가 부족하다. GitOps 방식의 구현 여부와 운영 준비 완료는 별개로 판정해야 한다.
@@ -100,13 +100,13 @@ Argo는 Git의 원하는 상태를 보고 동기화한다. GitHub CI 결과를 �
 
 ### P1: Ops가 Ready여도 평가 기능은 준비되지 않을 수 있음
 
-[Ops values](../infrastructure/gitops/local/environments/fork/ops-service.yaml)는 Django·DB 설정 중심이다. [Django 설정](../backend/ops-service/config/settings.py)의 기본 `CORE_API_URL=http://127.0.0.1:8080`은 별도 Core Pod를 가리키지 않는다. Prefect 기본 주소도 loopback이다. [런타임 오버레이](../infrastructure/gitops/scripts/connected_runtime.py)는 Ops를 제외하므로 그 경로로도 보충되지 않는다.
+[Ops values](../infrastructure/gitops/bootstrap/environments/fork/ops-service.yaml)는 Django·DB 설정 중심이다. [Django 설정](../backend/ops-service/config/settings.py)의 기본 `CORE_API_URL=http://127.0.0.1:8080`은 별도 Core Pod를 가리키지 않는다. Prefect 기본 주소도 loopback이다. [런타임 오버레이](../infrastructure/gitops/scripts/connected_runtime.py)는 Ops를 제외하므로 그 경로로도 보충되지 않는다.
 
 현재 네 서비스 Chart에는 평가 runner·ops-sync·Prefect·Langfuse 배포와 공유 결과 저장소·평가 데이터셋 연결이 없다. 이 구성요소는 [LLMOps Compose](../infrastructure/llmops/README.md)에서 별도로 관리한다. 따라서 Kubernetes의 Ops Pod 배포를 전체 LLMOps 배포로 표현하면 안 된다.
 
 또한 [Ops 이미지](../backend/ops-service/Dockerfile)는 Gunicorn을 실행하며 migration은 별도 책임이다. GitOps 경로에는 Django migration Job이 없고 [readiness](../backend/ops-service/apps/health/views.py)는 `SELECT 1`만 실행한다. 빈 DB가 연결 가능하면 Ready여도 업무 테이블은 없을 수 있다. 소스의 `test_migration_guards.py`는 저장소 이전 경계 테스트로, DB migration 검증의 증거가 아니다.
 
-[선택된 release 기록](../infrastructure/gitops/local/environments/fork/release.json)의 `verifiedRevision`은 `23a268343a9176b2a2fcc4cd76de365b4426db93`, 발행 run은 `35542678635`다. 이것은 선택된 이미지의 출처이며 현재 클러스터에서 그 이미지가 실행 중이라는 증거는 아니다. 최신 기능과 선택 이미지의 차이를 별도로 보여줘야 한다.
+[선택된 release 기록](../infrastructure/gitops/bootstrap/environments/fork/release.json)의 `verifiedRevision`은 `23a268343a9176b2a2fcc4cd76de365b4426db93`, 발행 run은 `35542678635`다. 이것은 선택된 이미지의 출처이며 현재 클러스터에서 그 이미지가 실행 중이라는 증거는 아니다. 최신 기능과 선택 이미지의 차이를 별도로 보여줘야 한다.
 
 ## 배포 PR 제거 후 현재 구현
 

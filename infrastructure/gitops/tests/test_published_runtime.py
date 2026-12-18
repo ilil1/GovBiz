@@ -23,7 +23,7 @@ class PublishedReferenceTests(unittest.TestCase):
             self.files[self.path(service)] = runtime.portfolio_defaults(service)[0]
 
     def path(self, service):
-        return f"infrastructure/gitops/local/environments/fork/{service}.yaml"
+        return f"infrastructure/gitops/bootstrap/environments/fork/{service}.yaml"
 
     def test_only_captured_publication_is_read(self):
         before = copy.deepcopy(self.files)

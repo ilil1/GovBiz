@@ -421,7 +421,7 @@ def verify(
                 helm,
                 "template",
                 "evaluation-data",
-                ROOT / "bootstrap/govbiz-local-data",
+                ROOT / "bootstrap/charts/govbiz-local-data",
                 "-n",
                 NAMESPACE,
                 "--set",
@@ -439,7 +439,7 @@ def verify(
         for name in ("core-mysql", "ops-mysql"):
             execute(nk + ["rollout", "status", "statefulset/" + name, "--timeout=450s"])
         core_secrets = yaml.safe_load(
-            (ROOT / "local/environments/portfolio/core-service.yaml").read_text()
+            (ROOT / "bootstrap/environments/portfolio/core-service.yaml").read_text()
         )["secretKeys"]
         overlay = {
             "core-service": {

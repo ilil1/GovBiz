@@ -4,7 +4,7 @@
 별도 웹 Chart 없이 기존 `govbiz-service` Chart의 Deployment·ClusterIP Service를 사용한다.
 개발용 Compose·Vite와 기존 Vercel 배포는 유지한다.
 
-Core·Ops의 웹 origin과 내부 평가·추적 연결은 [in-cluster values](../local/environments/in-cluster/README.md)를
+Core·Ops의 웹 origin과 내부 평가·추적 연결은 [in-cluster values](../bootstrap/environments/in-cluster/README.md)를
 함께 사용한다. 웹 overlay는 검증된 이미지 digest를 요구하며 기본 브라우저 주소는 `http://localhost:18173`이다.
 
 ## 실행 경로
@@ -52,11 +52,11 @@ Docker context는 웹·공통 패키지·workspace 입력으로 제한하고 `.e
 
 ```bash
 kind load docker-image govbiz-web:local-k8s --name <개인-kind-클러스터>
-helm template web infrastructure/gitops/bootstrap/govbiz-service \
-  --namespace govbiz-msa -f infrastructure/gitops/local/environments/local-msa/web.yaml
-helm upgrade --install web infrastructure/gitops/bootstrap/govbiz-service \
+helm template web infrastructure/gitops/bootstrap/charts/govbiz-service \
+  --namespace govbiz-msa -f infrastructure/gitops/bootstrap/environments/local-msa/web.yaml
+helm upgrade --install web infrastructure/gitops/bootstrap/charts/govbiz-service \
   --kubeconfig <개인-kubeconfig> --namespace govbiz-msa \
-  -f infrastructure/gitops/local/environments/local-msa/web.yaml --wait --timeout 5m
+  -f infrastructure/gitops/bootstrap/environments/local-msa/web.yaml --wait --timeout 5m
 kubectl --kubeconfig <개인-kubeconfig> -n govbiz-msa \
   port-forward --address 127.0.0.1 service/web 18173:8080
 ```

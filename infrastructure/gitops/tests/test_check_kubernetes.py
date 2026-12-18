@@ -1,143 +1,71 @@
+"""Policy regressions against current rendered application releases."""
+
 import unittest
 from copy import deepcopy
 
-from check_kubernetes import load_resources, policy_errors
+from check_kubernetes import check_overlay, check_policy
 
 
 class KubernetesPolicyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.rendered = load_resources()
+        cls.local = check_overlay("local")
+        cls.eks = check_overlay("eks")
 
     def setUp(self):
-        self.resources = deepcopy(self.rendered)
-        self.deployment = next(r for r in self.resources if r["kind"] == "Deployment")
-        self.pod = self.deployment["spec"]["template"]["spec"]
+        self.rows = deepcopy(self.local)
+        self.pod = next(row for row in self.rows["ops-service"]
+                        if row["kind"] == "Deployment")["spec"]["template"]["spec"]
         self.app = self.pod["containers"][0]
 
-    def assert_rejected(self, part):
-        self.assertTrue(
-            any(part in error for error in policy_errors(self.resources)), part
-        )
+    def test_environment_boundaries(self):
+        self.assertEqual(set(self.local) - set(self.eks), {"web"})
+        self.assertEqual(set(self.eks), {"core-service", "catalog-service", "ai-service",
+                                         "ops-service", "evaluation-runner"})
+        with self.assertRaisesRegex(ValueError, "HPA"):
+            check_policy(self.local, "eks")
 
-    def test_local_manifests_pass(self):
-        self.assertEqual(policy_errors(self.resources), [])
+    def test_services_cannot_expose_ports(self):
+        service = next(row for row in self.rows["web"] if row["kind"] == "Service")
+        service["spec"]["type"] = "NodePort"
+        with self.assertRaisesRegex(ValueError, "internal"):
+            check_policy(self.rows, "local")
 
-    def test_secrets_must_not_be_committed_as_resources_or_configmaps(self):
-        self.resources.append(
-            {
-                "apiVersion": "v1",
-                "kind": "Secret",
-                "metadata": {"name": "forbidden", "namespace": "govbiz-local"},
-                "stringData": {"value": "fixture"},
-            }
-        )
-        self.assert_rejected("Unexpected resource kind: Secret")
-        config = next(r for r in self.resources if r["kind"] == "ConfigMap")
-        config["data"]["DB_PASSWORD"] = "fixture"
-        self.assert_rejected("Secret-like ConfigMap key")
-
-    def test_secret_literal_and_wrong_reference_are_rejected(self):
-        for replacement in (
-            {"name": "DB_PASSWORD", "value": "fixture"},
-            {
-                "name": "DB_PASSWORD",
-                "valueFrom": {"secretKeyRef": {"name": "wrong", "key": "DB_PASSWORD"}},
-            },
-        ):
-            with self.subTest(replacement=replacement):
-                self.app["env"][1] = replacement
-                self.assert_rejected("required secretKeyRef for DB_PASSWORD")
-
-    def test_external_service_is_rejected(self):
-        service = next(r for r in self.resources if r["kind"] == "Service")
-        service["spec"]["type"] = "LoadBalancer"
-        self.assert_rejected("Only internal ClusterIP")
-
-    def test_wrong_namespace_is_rejected(self):
-        self.deployment["metadata"]["namespace"] = "production"
-        self.assert_rejected("Wrong namespace")
-
-    def test_debug_localhost_db_and_wildcard_hosts_are_rejected(self):
-        config = next(
-            r
-            for r in self.resources
-            if r["kind"] == "ConfigMap"
-            and r["metadata"]["name"].startswith("ops-service-config-")
-        )
-        for key, value in (
-            ("DJANGO_DEBUG", "true"),
-            ("DB_HOST", "localhost"),
-            ("DJANGO_ALLOWED_HOSTS", "*"),
-        ):
+    def test_ops_runtime(self):
+        env = {entry["name"]: entry for entry in self.app["env"]}
+        for key, value in (("DB_HOST", "localhost"), ("DJANGO_DEBUG", "true"),
+                           ("DJANGO_ALLOWED_HOSTS", "*")):
             with self.subTest(key=key):
-                original = config["data"][key]
-                config["data"][key] = value
-                self.assert_rejected("Unexpected local Ops environment")
-                config["data"][key] = original
+                previous = env[key]["value"]
+                env[key]["value"] = value
+                with self.assertRaisesRegex(ValueError, "database"):
+                    check_policy(self.rows, "local")
+                env[key]["value"] = previous
 
-    def test_database_failure_must_not_be_liveness_failure(self):
-        self.app["livenessProbe"]["httpGet"]["path"] = "/api/v1/health/ready"
-        self.assert_rejected("Wrong Ops livenessProbe endpoint")
+    def test_ops_credentials_must_reference_the_service_secret(self):
+        entry = next(e for e in self.app["env"] if e["name"] == "DB_PASSWORD")
+        entry["valueFrom"]["secretKeyRef"]["name"] = "other-runtime"
+        with self.assertRaisesRegex(ValueError, "DB_PASSWORD"):
+            check_policy(self.rows, "local")
+        self.app["env"].remove(entry)
+        with self.assertRaisesRegex(ValueError, "DB_PASSWORD"):
+            check_policy(self.rows, "local")
 
-    def test_readiness_timeout_exceeds_database_timeout(self):
-        self.app["readinessProbe"]["timeoutSeconds"] = 1
-        self.assert_rejected("5-second DB timeout")
+    def test_db_failure_is_not_liveness_failure(self):
+        self.app["livenessProbe"] = self.app["readinessProbe"]
+        with self.assertRaisesRegex(ValueError, "liveness"):
+            check_policy(self.rows, "local")
 
-    def test_app_cannot_run_as_root_or_mount_api_token(self):
+    def test_readiness_exceeds_db_timeout(self):
+        self.app["readinessProbe"]["timeoutSeconds"] = 5
+        with self.assertRaisesRegex(ValueError, "timeout"):
+            check_policy(self.rows, "local")
+
+    def test_bounded_storage_and_non_root_identity(self):
+        self.pod["volumes"][0]["emptyDir"].clear()
+        with self.assertRaisesRegex(ValueError, "isolation"):
+            check_policy(self.rows, "local")
+        self.pod["volumes"][0]["emptyDir"]["sizeLimit"] = "256Mi"
         self.pod["securityContext"]["runAsUser"] = 0
-        self.pod["automountServiceAccountToken"] = True
-        self.assert_rejected("non-root UID")
-        self.assert_rejected("Disable API token mount")
-
-    def test_privileged_host_resources_are_rejected(self):
-        self.app["securityContext"]["privileged"] = True
-        self.pod["hostNetwork"] = True
-        self.pod["volumes"].append({"name": "host", "hostPath": {"path": "/"}})
-        self.assert_rejected("Privileged containers")
-        self.assert_rejected("Host namespaces")
-        self.assert_rejected("hostPath volumes")
-
-    def test_read_only_bounded_filesystem_is_required(self):
-        self.app["securityContext"]["readOnlyRootFilesystem"] = False
-        self.pod["volumes"][0]["emptyDir"].pop("sizeLimit")
-        self.assert_rejected("read-only")
-        self.assert_rejected("bounded emptyDir")
-
-    def test_resource_limits_and_preloaded_image_are_required(self):
-        self.app["resources"].pop("limits")
-        self.app["imagePullPolicy"] = "Always"
-        self.assert_rejected("CPU and memory limits")
-        self.assert_rejected("Load the local Ops image")
-
-    def test_bad_rollout_must_preserve_healthy_pod(self):
-        self.deployment["spec"]["strategy"]["rollingUpdate"]["maxUnavailable"] = 1
-        self.assert_rejected("Keep the healthy replica")
-
-    def test_no_automatic_migration_or_cron_job(self):
-        self.pod["initContainers"] = [{"name": "migrate", "image": "fixture"}]
-        self.assert_rejected("No implicit migration")
-        self.resources.append(
-            {
-                "kind": "CronJob",
-                "metadata": {"name": "unexpected", "namespace": "govbiz-local"},
-            }
-        )
-        self.assert_rejected("Unexpected resource kind: CronJob")
-
-    def test_mysql_digest_and_pvc_are_required(self):
-        stateful = next(r for r in self.resources if r["kind"] == "StatefulSet")
-        stateful["spec"]["template"]["spec"]["containers"][0]["image"] = "mysql:latest"
-        stateful["spec"]["volumeClaimTemplates"] = []
-        self.assert_rejected("Pin official MySQL 8.4")
-        self.assert_rejected("own data PVC")
-
-    def test_missing_and_duplicate_resources_are_rejected(self):
-        self.resources.append(deepcopy(self.deployment))
-        self.assert_rejected("Duplicate resource")
-        self.resources = [r for r in self.resources if r["kind"] != "Deployment"]
-        self.assert_rejected("Missing resource: Deployment/ops-service")
-
-
-if __name__ == "__main__":
-    unittest.main()
+        with self.assertRaisesRegex(ValueError, "isolation"):
+            check_policy(self.rows, "local")

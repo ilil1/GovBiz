@@ -80,22 +80,9 @@ MSA 전환은 별도로 업무 책임, 데이터 소유권, 공개 API·이벤�
 
 애플리케이션 코드·로컬 Compose·테스트는 GovBiz에 모은다.
 GovBiz-infra에는 향후 환경별 배포 상태와 Argo CD 정의만 추가한다.
-아래 구조는 최초 Ops 단독 검증 단계의 기록이다. 현재는 `bootstrap/`, `local/environments/local-msa/`,
-`local/argocd/local/`가 추가되었으며 [전체 로컬 검증 안내](msa-local.md)를 따른다.
-
-```text
-GovBiz-infra/
-├─ environments/
-│  ├─ services/ops-service/base/  현재: ops-service Deployment·Service
-│  ├─ local/ops-service/         현재: ops-service 로컬 overlay
-│  ├─ local/ops-mysql/              현재: 격리 검증용 DB
-│  └─ README.md                     환경별 관리 기준
-├─ local/argocd/README.md                 현재: 도입 조건만 존재
-└─ docs/
-```
-
-네 서비스의 Helm Chart·로컬 AppProject·Application은 후속 구현에 포함되었다.
-운영 환경, 공통 외부 라우팅·네트워크 정책, digest 자동 승격은 향후 추가할 대상이다.
+현재 구성은 [GitOps 디렉터리 안내](../README.md)를 따른다.
+업무 앱은 공통 Base와 환경별 Overlay로 관리하고, 데이터 저장소는 Helm 차트로 배포한다.
+[로컬 검증](msa-local.md)은 초기 설치용 차트와 격리된 kind 클러스터를 사용한다.
 
 처음에는 Kustomize의 base/overlay로 환경 차이를 관리한다. 서비스별 Argo CD Application으로 독립 배포와 상태 확인이 가능하게 한다.
 운영 Pod에는 개발 체크아웃 소스를 마운트하지 않는다. 애플리케이션 CI가 만든 불변 이미지 digest를 배포 설정에 기록한다.

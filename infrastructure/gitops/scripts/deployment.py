@@ -11,7 +11,7 @@ from urllib.parse import quote
 from urllib.request import urlopen
 
 import yaml
-from chart_paths import OPS_CHART, fork_file, previous_layout, previous_path
+from chart_paths import OPS_CHART, fork_file, previous_layout
 from deployment_candidate import (
     DEPLOYMENT_BRANCH,
     MANIFEST,
@@ -427,8 +427,8 @@ def gitops_plan(fork, record, files, sha):
         ][service] or values.get("imagePullSecrets"):
             raise ValueError("GitOps values differ from the public image receipt")
         source = application["spec"]["source"]
-        if previous_layout(files):
-            source["path"] = previous_path(source["path"])
+        if convert := previous_layout(files):
+            source["path"] = convert(source["path"])
         source["targetRevision"] = sha
         # Published values are generated from receipts and may not exist at sha.
         # Supplying the entire verified values object avoids stale Git value files.

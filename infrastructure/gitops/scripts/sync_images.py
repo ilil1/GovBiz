@@ -121,7 +121,7 @@ def prepare(root, receipts, fork):
     if len({r.get("visibility", "private") for r in receipts}) != 1:
         raise ValueError("All four receipts must agree on package visibility")
     root = root.resolve()
-    destination = root / "local/environments/fork"
+    destination = root / "bootstrap/environments/fork"
     if destination.resolve() != destination.absolute():
         raise ValueError("Fork environment must not contain symlinks")
     marker = destination / "release.json"
@@ -143,7 +143,7 @@ def prepare(root, receipts, fork):
         if original is None or inherited:
             # Portfolio templates contain only disabled-paid-API local runtime
             # defaults. Never retain their old registry or illustrative digest.
-            template = root / "local/environments/portfolio" / path.name
+            template = root / "bootstrap/environments/portfolio" / path.name
             if template.resolve() != template.absolute() or not template.is_file():
                 raise ValueError("Missing safe runtime template")
             values = yaml.load(template.read_text(), Loader=UniqueLoader)
@@ -176,7 +176,7 @@ def validate_record(record, fork):
 
 
 def verify_record(root, fork, get=api):
-    marker = root / "local/environments/fork/release.json"
+    marker = root / "bootstrap/environments/fork/release.json"
     if marker.resolve() != marker.absolute():
         raise ValueError("Release record must not be a symlink")
     record = validate_record(json.loads(marker.read_text()), fork)
@@ -205,7 +205,7 @@ def synchronize(fork, root=ROOT, write=False, get=api, run_id=None):
         return {"prepared": False, "reason": "source_or_ci_not_ready", "source_sha": sha}
     receipts = checked_receipts(sha, release, fork, get)
     changes = prepare(root, receipts, fork)
-    marker = root / "local/environments/fork/release.json"
+    marker = root / "bootstrap/environments/fork/release.json"
     if marker.resolve() != marker.absolute():
         raise ValueError("Release record must not be a symlink")
     record = {"repository": fork.repository, "branch": fork.branch, "verifiedRevision": sha,

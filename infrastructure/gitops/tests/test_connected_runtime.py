@@ -124,13 +124,13 @@ class ConnectedRuntimeTests(unittest.TestCase):
     def test_real_helm_manifests_preserve_msa_policy(self):
         for service, values in connected.overrides(self.profile()).items():
             raw = subprocess.check_output(["helm", "template", service, str(connected.service_chart_dir(ROOT, service)), "-n", "govbiz-msa",
-                                           "-f", str(ROOT / f"local/environments/fork/{service}.yaml"), "-f", "-"],
+                                           "-f", str(ROOT / f"bootstrap/environments/fork/{service}.yaml"), "-f", "-"],
                                           input=yaml.safe_dump(values), text=True)
             self.assertEqual(policy_errors(service, list(yaml.safe_load_all(raw))), [])
 
     @unittest.skipUnless(shutil.which("helm"), "Helm render checks run in the dedicated Helm CI job")
     def test_rabbitmq_is_opt_in_private_persistent_and_secret_authenticated(self):
-        command = ["helm", "template", "fork-data", str(ROOT / "bootstrap/govbiz-local-data"), "-n", "govbiz-msa",
+        command = ["helm", "template", "fork-data", str(ROOT / "bootstrap/charts/govbiz-local-data"), "-n", "govbiz-msa",
                    "--set", "allowDisposableData=true"]
         baseline = list(yaml.safe_load_all(subprocess.check_output(command, text=True)))
         self.assertFalse(any(r["metadata"]["name"] == "rabbitmq" for r in baseline))

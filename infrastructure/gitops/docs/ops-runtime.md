@@ -1,6 +1,6 @@
 # Ops와 평가 실행 환경의 연결 계약
 
-Kubernetes 기준 연결은 [in-cluster 설정](../local/environments/in-cluster/README.md)을 사용한다.
+Kubernetes 기준 연결은 [in-cluster 설정](../bootstrap/environments/in-cluster/README.md)을 사용한다.
 운영 프로필은 새 답변 생성과 정기 평가를 허용한다. Prefect가 승인 일정을 예약하고 상태 변경을 알리며,
 실행기는 Ops의 예산 승인 후 실행기 전용 Secret으로 OpenAI를 호출한다.
 Ops API와 sync가 내부 Service로 Prefect를 조회하고 평가 결과는 Ops MySQL에서 읽는다.
@@ -82,7 +82,7 @@ Helm의 `opsSync.enabled` 기본값은 `false`다. 연결 설정을 준비한 �
 기존 `python manage.py sync_evaluations --watch`를 실행하며 새 평가나 모델 호출을 접수하지 않는다.
 실행 흐름은 `Ops migration Job 완료 → Ops API + ops-sync → Prefect 상태 조회 → Ops MySQL 갱신`이다.
 이 연결 방식은 Prefect·평가 실행기·결과 볼륨을 Compose에 유지한다.
-`local/environments/in-cluster`에서는 Prefect가 상태 변경을 Ops에 직접 알린다.
+`bootstrap/environments/in-cluster`에서는 Prefect가 상태 변경을 Ops에 직접 알린다.
 [상태 알림과 복구](../../../backend/ops-service/README.md#실행-상태의-백그라운드-확인) 설정에 따라
 `ops-sync`는 120초 이상 갱신이 없는 미완료 실행을 복구한다. 운영 표본 처리 주기는 그대로 유지한다.
 

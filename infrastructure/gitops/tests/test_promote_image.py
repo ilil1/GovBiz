@@ -111,7 +111,7 @@ class ImagePromotionTests(unittest.TestCase):
     def test_preview_does_not_write_and_apply_is_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            path = root / "local/environments/fork/ai-service.yaml"
+            path = root / "bootstrap/environments/fork/ai-service.yaml"
             path.parent.mkdir(parents=True)
             original = yaml.safe_dump(values())
             path.write_text(original)
@@ -126,7 +126,7 @@ class ImagePromotionTests(unittest.TestCase):
     def test_no_local_values_creation_traversal_or_symlink_escape(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            for target in ("local/environments/local-msa/ai-service.yaml", "environments/prod/ai-service.yaml",
+            for target in ("bootstrap/environments/local-msa/ai-service.yaml", "environments/prod/ai-service.yaml",
                            "environments/../ai-service.yaml", "/tmp/ai-service.yaml", "README.md"):
                 with self.assertRaises(ValueError):
                     promote(root, target, receipt(), "", FORK, True)

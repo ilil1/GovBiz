@@ -313,8 +313,8 @@ class EvaluationApplicationTests(unittest.TestCase):
         apps = evaluation_apps()
         for app in apps:
             source = app["spec"]["source"]
-            self.assertTrue(source["path"].startswith("infrastructure/gitops/bootstrap/"))
-            source["path"] = source["path"].replace("/bootstrap/", "/charts/")
+            self.assertTrue(source["path"].startswith("infrastructure/gitops/bootstrap/charts/"))
+            source["path"] = source["path"].replace("/bootstrap/charts/", "/charts/")
         report = status.evaluation_applications(apps, "alice/project")
         self.assertEqual(report["status"], "OBSERVED")
 

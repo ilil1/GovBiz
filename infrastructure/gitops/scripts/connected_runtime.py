@@ -108,7 +108,7 @@ def overrides(profile, root=ROOT):
     validate_profile(profile)
     features, origin = set(profile["features"]), profile["origin"]
     result = {service: {"env": {"GOVBIZ_INTEGRATION_REVISION": profile["revision"]},
-                       "secretKeys": yaml.safe_load((root / f"local/environments/fork/{service}.yaml").read_text())["secretKeys"]}
+                       "secretKeys": yaml.safe_load((root / f"bootstrap/environments/fork/{service}.yaml").read_text())["secretKeys"]}
               for service in SERVICES if service != "ops-service"}
     core, catalog, ai = (result[name]["env"] for name in ("core-service", "catalog-service", "ai-service"))
     core.update(APP_CORS_ALLOWED_ORIGIN=origin, ACCOUNT_OAUTH_CALLBACK_BASE_URL=origin,
@@ -193,7 +193,7 @@ def configure(args, state, settings):
     # Validate exactly what will run, without relaxing base release/ownership checks.
     for service, value in overlay.items():
         rendered = run([args.helm, "template", service, service_chart_dir(ROOT, service), "-n", NAMESPACE,
-                        "-f", ROOT / f"local/environments/fork/{service}.yaml", "-f", "-"], data=yaml.safe_dump(value), capture=True)
+                        "-f", ROOT / f"bootstrap/environments/fork/{service}.yaml", "-f", "-"], data=yaml.safe_dump(value), capture=True)
         errors = policy_errors(service, list(yaml.safe_load_all(rendered)))
         if errors:
             raise ValueError("\n".join(errors))
@@ -239,7 +239,7 @@ def configure(args, state, settings):
                             "type": "Opaque", "stringData": {"RABBITMQ_PASSWORD": password, "RABBITMQ_ERLANG_COOKIE": secrets.token_hex(32)}}
                 quiet(kube + ["apply", "--server-side", "--field-manager=govbiz-local", "-f", "-"], yaml.safe_dump(resource))
             updates["core-runtime"]["RABBITMQ_PASSWORD"] = password
-            broker = run([args.helm, "template", "fork-data", ROOT / "bootstrap/govbiz-local-data", "-n", NAMESPACE,
+            broker = run([args.helm, "template", "fork-data", ROOT / "bootstrap/charts/govbiz-local-data", "-n", NAMESPACE,
                           "--set", "allowDisposableData=true", "--set", "rabbitmq.enabled=true",
                           "--show-only", "templates/rabbitmq.yaml"], capture=True)
             run(kube + ["apply", "--server-side", "--field-manager=govbiz-local", "-f", "-"], data=broker)

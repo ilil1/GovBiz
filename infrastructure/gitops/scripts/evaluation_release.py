@@ -13,7 +13,7 @@ from urllib.parse import quote
 import evaluation_pvc_restore as pvc_restore
 import fork_cluster
 import yaml
-from chart_paths import EVALUATION_CHARTS, previous_path
+from chart_paths import EVALUATION_CHARTS
 from check_evaluation import COMPONENTS, prefect_egress, render_bundle, runner_egress
 from deployment import source_checks, verified_release
 from deployment_candidate import (
@@ -38,7 +38,7 @@ REPORTS = {
     "evaluation-publication-evaluation-runner",
     "evaluation-publication-result",
 }
-VALUES = "infrastructure/gitops/local/environments/evaluation"
+VALUES = "infrastructure/gitops/bootstrap/environments/evaluation"
 NAMESPACE = "govbiz-evaluation"
 PROJECT = "govbiz-evaluation"
 
@@ -182,7 +182,7 @@ def checked_runner_receipt(root, fork, sha, release, get=api):
     return receipt
 
 
-def argo_plan(fork, sha, values, *, previous=False):
+def argo_plan(fork, sha, values, *, previous=None):
     destination = {"server": "https://kubernetes.default.svc", "namespace": NAMESPACE}
     resources = [
         {
@@ -213,7 +213,7 @@ def argo_plan(fork, sha, values, *, previous=False):
                     "source": {
                         "repoURL": fork.url,
                         "targetRevision": sha,
-                        "path": previous_path(EVALUATION_CHARTS[name]) if previous else EVALUATION_CHARTS[name],
+                        "path": previous(EVALUATION_CHARTS[name]) if previous else EVALUATION_CHARTS[name],
                         "helm": {
                             "releaseName": name,
                             "kubeVersion": KUBE_VERSION,

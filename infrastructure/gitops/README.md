@@ -28,8 +28,8 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | MySQL·Redis·Elasticsearch·RabbitMQ | [charts](charts/)의 자체 Helm 차트와 환경별 values |
 | Qdrant·Prefect Server·Langfuse | [official-charts](official-charts/)의 공식 차트 버전과 환경별 values |
 | EKS API Gateway | [../eks/api-gateway](../eks/api-gateway/)의 Kustomize 설정 |
-| 최초 설치·복원·격리 검증 | [bootstrap](bootstrap/)의 Helm 차트. EKS 초기 설치에서도 관측 도구 차트를 참조 |
-| 개인 포크·kind·격리 검증 | [local](local/)의 [Argo CD 예시](local/argocd/README.md), [환경 설정](local/environments/README.md), [kind 설정](local/kind/local.yaml) |
+| 최초 설치·복원·격리 검증 | [Helm 차트](bootstrap/charts/)와 [용도별 설정](bootstrap/environments/README.md) |
+| 개인 포크·kind·격리 검증 | [local](local/)의 [Argo CD 예시](local/argocd/README.md), [kind 설정](local/kind/local.yaml) |
 | 실행·검증 도구와 테스트 | [scripts](scripts/)에서 실행하고 [tests](tests/)에서 동작 검증 |
 | 설치·운영 절차 | [docs](docs/)의 실행 안내와 검증 기록 |
 
@@ -68,7 +68,7 @@ Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매�
 
 ## 초기 설치와 복원용 내부 연결 설정
 
-[초기 설치용 Helm 차트](bootstrap/)는 EKS 초기 설치, 로컬 환경 생성, 기존 설치 복원, 격리 검증에 사용합니다.
+[초기 설치용 Helm 차트](bootstrap/charts/)는 EKS 초기 설치, 로컬 환경 생성, 기존 설치 복원, 격리 검증에 사용합니다.
 운영 배포는 위 표의 경로를 사용합니다.
 
 | 초기 설치 차트 | 현재 사용처 |
@@ -81,9 +81,9 @@ Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매�
 이전 커밋에 고정한 평가 Application은 상태 조회와 백업 시 기존 차트 경로도 인식합니다.
 브랜치를 추적하는 수동 Helm Application은 해당 브랜치의 차트 위치와 `spec.source.path`가 일치해야 합니다.
 
-[in-cluster values](local/environments/in-cluster/README.md)는 초기 설치용 Chart에 적용하는 Kubernetes 내부 연결 설정입니다.
+[in-cluster values](bootstrap/environments/in-cluster/README.md)는 초기 설치용 Chart에 적용하는 Kubernetes 내부 연결 설정입니다.
 Ops·Prefect·Langfuse를 Service DNS로 연결하고, Core·AI의 추적과 정적 웹의 접속 주소를 맞춥니다.
-운영 프로필은 Prefect 자동 예약과 AI 평가를 지원합니다. [실행기 전용 키와 통신 설정](local/environments/in-cluster/README.md#수동-및-정기-ai-평가)을 함께 준비합니다.
+운영 프로필은 Prefect 자동 예약과 AI 평가를 지원합니다. [실행기 전용 키와 통신 설정](bootstrap/environments/in-cluster/README.md#수동-및-정기-ai-평가)을 함께 준비합니다.
 업무용 MySQL·Redis·Qdrant·Elasticsearch와 선택적 RabbitMQ는 복원된 기존 PVC를 참조할 수 있습니다.
 PVC·Secret·검증된 이미지가 준비되기 전에는 배포하지 않으며, 이 설정 추가를 실제 이전 완료로 취급하지 않습니다.
 기존 무료 로컬 초기화와 Compose 개발 경로는 명시적으로 선택할 때 계속 사용할 수 있습니다.
@@ -217,6 +217,7 @@ git diff --check
 Infra CI의 `kubernetes-manifests` 작업에서 `tests/test_*.py` 전체를 **한 번** 실행합니다.
 저장소 경계·배포 후보·복원·Helm 렌더링 테스트가 모두 포함되므로 `repository`와 `helm-gitops`에서
 같은 테스트를 다시 검색하지 않습니다. 두 작업은 각각 문서·경계 검사와 Chart 검증·lint를 맡습니다.
+실제 배포와 같은 코드로 로컬 6개와 EKS 5개 Deployment를 렌더링합니다. 자체 데이터 차트는 두 환경의 6개 대상별 values로 각각 lint합니다.
 두 렌더링 작업에는 각각 Helm 4.3.0을 설치하고, 아카이브 체크섬·실행 버전을 해당 검사 전에
 확인합니다. 다른 작업의 설치 결과나 GitHub 호스트 기본 Helm 버전에 의존하지 않습니다.
 

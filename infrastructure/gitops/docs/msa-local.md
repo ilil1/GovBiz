@@ -9,10 +9,10 @@ Ops 관리자 인증·LLMOps 업무, AWS 운영·고가용성까지 완성했다
 
 ## 배포 구성
 
-- Core·Catalog·AI는 `bootstrap/govbiz-service`를 사용해 서비스별 Deployment와 ClusterIP Service를 생성한다.
-- Ops는 `bootstrap/govbiz-ops`에서 API·동기화 프로세스·마이그레이션 Job을 관리한다. 네 서비스의 릴리스 이름은 각각 유지한다.
-- `local/environments/local-msa/*.yaml`: 서비스별 이미지·환경 설정·자원·probe·자기 Secret의 참조.
-- `bootstrap/govbiz-local-data`: 로컬 검증 전용 Core/Catalog/Ops MySQL과 Elasticsearch/Qdrant/Redis.
+- Core·Catalog·AI는 `bootstrap/charts/govbiz-service`를 사용해 서비스별 Deployment와 ClusterIP Service를 생성한다.
+- Ops는 `bootstrap/charts/govbiz-ops`에서 API·동기화 프로세스·마이그레이션 Job을 관리한다. 네 서비스의 릴리스 이름은 각각 유지한다.
+- `bootstrap/environments/local-msa/*.yaml`: 서비스별 이미지·환경 설정·자원·probe·자기 Secret의 참조.
+- `bootstrap/charts/govbiz-local-data`: 로컬 검증 전용 Core/Catalog/Ops MySQL과 Elasticsearch/Qdrant/Redis.
   명시적인 `allowDisposableData=true`가 필요하며 운영 DB 차트로 사용하지 않는다.
 - `local/argocd/local/`: 네 Application과 저장소·namespace·리소스 종류를 제한한 AppProject.
   처음에는 수동 sync이며 원격에 해당 경로가 존재하기 전에 적용하지 않는다.

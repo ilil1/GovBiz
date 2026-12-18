@@ -1,13 +1,13 @@
-"""Fail closed on portfolio registry, environment and Argo boundaries."""
+"""Fail closed on portfolio bootstrap image and environment checks."""
 import argparse
 import json
 import re
 import subprocess
 
 import yaml
-from chart_paths import service_chart, service_chart_dir
+from chart_paths import service_chart_dir
 
-from check_msa import ROOT, SERVICES, NAMESPACE, REPOSITORY_URL, REPOSITORY_BRANCH, policy_errors
+from check_msa import ROOT, SERVICES, NAMESPACE, policy_errors
 
 
 def free_runtime_errors(service, values):
@@ -42,30 +42,11 @@ def free_runtime_errors(service, values):
 
 def errors(root=ROOT, helm="helm"):
     problems = []
-    expected = {"server": "https://kubernetes.default.svc", "namespace": NAMESPACE}
-    project = yaml.safe_load((root / "local/argocd/portfolio/project.yaml").read_text())["spec"]
-    if (project["destinations"] != [expected] or project["clusterResourceWhitelist"]
-            or project["sourceRepos"] != [REPOSITORY_URL]
-            or project["namespaceResourceWhitelist"] != [{"group": "apps", "kind": "Deployment"}, {"group": "", "kind": "Service"}, {"group": "batch", "kind": "Job"}]):
-        problems.append("Portfolio Argo permissions widened")
-    apps = list(yaml.safe_load_all((root / "local/argocd/portfolio/applications.yaml").read_text()))
-    if len(apps) != 4 or {a["metadata"]["name"] for a in apps} != {"govbiz-portfolio-" + s for s in SERVICES}:
-        problems.append("Expected exactly four portfolio Applications")
-    for app in apps:
-        service = app["metadata"]["name"].removeprefix("govbiz-portfolio-")
-        spec = app["spec"]
-        if (spec["project"] != "govbiz-portfolio" or spec["destination"] != expected
-                or spec["source"] != {"repoURL": project["sourceRepos"][0], "targetRevision": REPOSITORY_BRANCH,
-                    "path": service_chart(service), "helm": {"releaseName": service,
-                    "valueFiles": [f"../../local/environments/portfolio/{service}.yaml"]}}
-                or spec["syncPolicy"] != {"automated": {"enabled": False, "prune": False, "selfHeal": False},
-                    "syncOptions": ["FailOnSharedResource=true"],
-                    "retry": {"limit": 5, "backoff": {"duration": "10s", "factor": 2, "maxDuration": "3m"}}}):
-            problems.append("Unexpected portfolio Argo source/sync policy")
-    record = json.loads((root / "local/environments/portfolio/release.json").read_text())
+    record = json.loads((root / "bootstrap/environments/portfolio/release.json").read_text())
     for service in SERVICES:
-        path = root / f"local/environments/portfolio/{service}.yaml"
+        path = root / f"bootstrap/environments/portfolio/{service}.yaml"
         values = yaml.safe_load(path.read_text())
+        problems.extend(free_runtime_errors(service, values))
         image = values["image"]
         if (values["localMode"] is not False or values["serviceName"] != service
                 or image["repository"] != "ghcr.io/govbiz-team/govbiz-" + service
@@ -74,11 +55,6 @@ def errors(root=ROOT, helm="helm"):
                 or values["imagePullSecrets"] != [{"name": "ghcr-pull"}]
                 or record["images"][service] != image["repository"] + "@" + image["digest"]):
             problems.append(service + ": unverified registry/digest/pull credential reference")
-        if service == "ai-service" and values["env"].get("OPENAI_BASE_URL") != "http://disabled-openai.invalid/v1":
-            problems.append("Real paid AI was not authorized for this portfolio deployment")
-        if service == "catalog-service" and any(values["env"].get(s + "_SYNC_ENABLED") != "false"
-                for s in ("BIZINFO", "KSTARTUP", "MSIT", "CNTRADE_NOTICE")):
-            problems.append("Real data collection must be configured separately")
         result = subprocess.check_output([helm, "template", service, str(service_chart_dir(root, service)),
                                          "-n", NAMESPACE, "-f", str(path)], text=True, timeout=30)
         problems.extend(policy_errors(service, list(yaml.safe_load_all(result))))
@@ -93,7 +69,7 @@ def fork_errors(fork, root=ROOT, helm="helm"):
     """
     from sync_images import validate_record
 
-    directory = root / "local/environments/fork"
+    directory = root / "bootstrap/environments/fork"
     record_path = directory / "release.json"
     if not record_path.is_file():
         return ["No verified personal release exists. Enable image CI in your fork, wait for promotion, then pull the resulting commit."]
@@ -105,7 +81,7 @@ def fork_errors(fork, root=ROOT, helm="helm"):
             path = directory / (service + ".yaml")
             values = yaml.safe_load(path.read_text())
             problems.extend(free_runtime_errors(service, values))
-            expected = yaml.safe_load((root / f"local/environments/portfolio/{service}.yaml").read_text())
+            expected = yaml.safe_load((root / f"bootstrap/environments/portfolio/{service}.yaml").read_text())
             reference = record["images"][service]
             repository, digest = reference.split("@")
             expected["image"] = {"repository": repository, "digest": digest, "tag": "", "pullPolicy": "IfNotPresent"}
@@ -128,8 +104,8 @@ def main():
     problems = errors(helm=args.helm)
     if problems:
         raise SystemExit("\n".join(problems))
-    print("PASS: historical portfolio digest references and disabled Argo auto-sync template")
-    print("Historical template check only; personal release/bootstrap verification uses fork_cluster.py separately.")
+    print("PASS: bootstrap image digests and isolated service settings")
+    print("Personal release verification uses fork_cluster.py separately.")
 
 
 if __name__ == "__main__":

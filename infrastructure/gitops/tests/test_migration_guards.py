@@ -11,7 +11,6 @@ from pathlib import Path
 import yaml
 
 from check_msa import ROOT, REPOSITORY_ROOT, argo_errors
-from check_portfolio import errors
 
 
 class MigrationGuards(unittest.TestCase):
@@ -27,10 +26,10 @@ class MigrationGuards(unittest.TestCase):
                     for p in (ROOT / directory).glob("*/Chart.yaml")}
 
         self.assertEqual(chart_paths("charts"), set(DATA_PATHS))
-        self.assertEqual(chart_paths("bootstrap"), {
+        self.assertEqual(chart_paths("bootstrap/charts"), {
             *SERVICE_CHARTS, *EVALUATION_CHARTS.values(),
-            PREFIX + "bootstrap/govbiz-local-data",
-            PREFIX + "bootstrap/govbiz-observability",
+            PREFIX + "bootstrap/charts/govbiz-local-data",
+            PREFIX + "bootstrap/charts/govbiz-observability",
         })
 
     def test_personal_promotion_is_opt_in_and_school_publication_is_denied(self):
@@ -59,17 +58,15 @@ class MigrationGuards(unittest.TestCase):
             path.write_text(yaml.safe_dump_all(applications))
             self.assertIn("Application source mismatch", argo_errors(root))
 
-    @unittest.skipUnless(shutil.which("helm"), "Helm required for rendered policy test")
-    def test_auto_sync_cannot_be_enabled_by_accident(self):
+    def test_isolated_applications_require_manual_sync(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for relative in ("bootstrap", "local/argocd/portfolio", "local/environments/portfolio"):
-                shutil.copytree(ROOT / relative, root / relative)
-            path = root / "local/argocd/portfolio/applications.yaml"
+            shutil.copytree(ROOT / "local/argocd/local", root / "local/argocd/local")
+            path = root / "local/argocd/local/applications.yaml"
             applications = list(yaml.safe_load_all(path.read_text()))
-            applications[0]["spec"]["syncPolicy"]["automated"]["enabled"] = True
+            applications[0]["spec"]["syncPolicy"]["automated"] = {"enabled": True}
             path.write_text(yaml.safe_dump_all(applications))
-            self.assertIn("Unexpected portfolio Argo source/sync policy", errors(root))
+            self.assertIn("Initial sync must be manual without prune or self-heal", argo_errors(root))
 
 
 if __name__ == "__main__":

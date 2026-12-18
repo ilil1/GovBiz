@@ -168,7 +168,7 @@ class PublishedReleaseTests(SourceFixture):
         self.assertEqual(record["visibility"], "private")
         for service in bundle.SERVICES:
             values = bundle.yaml.safe_load(
-                files[bundle.PREFIX + f"local/environments/fork/{service}.yaml"]
+                files[bundle.PREFIX + f"bootstrap/environments/fork/{service}.yaml"]
             )
             self.assertEqual(values["imagePullSecrets"], [{"name": "ghcr-pull"}])
 
@@ -273,7 +273,7 @@ class PublishedReleaseTests(SourceFixture):
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 deploy.gitops_plan(FORK, record | change, files, sha)
-        path = bundle.PREFIX + "local/environments/fork/ops-service.yaml"
+        path = bundle.PREFIX + "bootstrap/environments/fork/ops-service.yaml"
         for change in (
             {"image": {"repository": "wrong/image", "digest": "sha256:" + "a" * 64}},
             {"imagePullSecrets": [{"name": "private-pull"}]},

@@ -22,13 +22,13 @@ from check_evaluation import (
 from check_msa import ROOT, SERVICES, policy_errors, render
 
 HELM = os.environ.get("HELM", "helm")
-PROFILE = ROOT / "local/environments/in-cluster"
+PROFILE = ROOT / "bootstrap/environments/in-cluster"
 STORES = ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "qdrant", "elasticsearch")
 DIGEST = "@sha256:" + "a" * 64
 
 
 def retained_values():
-    values = yaml.safe_load((ROOT / "bootstrap/govbiz-local-data/values.yaml").read_text())
+    values = yaml.safe_load((ROOT / "bootstrap/charts/govbiz-local-data/values.yaml").read_text())
     values["existingClaims"] = {name: name + "-restored" for name in STORES}
     values["mysqlImage"] += DIGEST
     for store in values["stores"].values():
@@ -43,7 +43,7 @@ def render_data(values):
         path = Path(directory) / "values.yaml"
         path.write_text(yaml.safe_dump(values))
         output = subprocess.check_output(
-            [HELM, "template", "data", str(ROOT / "bootstrap/govbiz-local-data"),
+            [HELM, "template", "data", str(ROOT / "bootstrap/charts/govbiz-local-data"),
              "--namespace", "govbiz-msa", "--values", str(path)],
             text=True, stderr=subprocess.PIPE,
         )

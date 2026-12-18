@@ -197,13 +197,13 @@ class OpsSyncBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for chart in ("govbiz-service", "govbiz-ops"):
-                shutil.copytree(fork_cluster.ROOT / "bootstrap" / chart, root / "bootstrap" / chart)
-            target = root / "local/environments/fork"
+                shutil.copytree(fork_cluster.ROOT / "bootstrap/charts" / chart, root / "bootstrap/charts" / chart)
+            target = root / "bootstrap/environments/fork"
             target.mkdir(parents=True)
             for service in fork_cluster.SERVICES:
                 values = yaml.safe_load(
                     (
-                        fork_cluster.ROOT / f"local/environments/portfolio/{service}.yaml"
+                        fork_cluster.ROOT / f"bootstrap/environments/portfolio/{service}.yaml"
                     ).read_text()
                 )
                 if service == "ops-service":

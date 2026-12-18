@@ -14,7 +14,7 @@ from repository import from_ci, validate_branch
 # Merge protection and publication share the mandatory names, including summaries.
 # This is the submission/merge authority, never a registry publication owner.
 UPSTREAM = "SKNETWORKS-FAMILY-AICAMP/SKN34-4th-1Team"
-PROMOTION_PATHS = {"infrastructure/gitops/local/environments/fork/" + name for name in (
+PROMOTION_PATHS = {"infrastructure/gitops/bootstrap/environments/fork/" + name for name in (
     "core-service.yaml", "catalog-service.yaml", "ai-service.yaml", "ops-service.yaml", "release.json")}
 
 

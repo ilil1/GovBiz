@@ -271,7 +271,7 @@ def render_services(helm, images=None, root=ROOT, overlay=None, services=SERVICE
     """Preflight every free-runtime contract and exact Helm command before writes."""
     rendered = {}
     for service in services:
-        values = root / (f"local/environments/portfolio/{service}.yaml" if images else f"local/environments/fork/{service}.yaml")
+        values = root / (f"bootstrap/environments/portfolio/{service}.yaml" if images else f"bootstrap/environments/fork/{service}.yaml")
         source_values = yaml.safe_load(values.read_text())
         safety = free_runtime_errors(service, source_values)
         if safety:
@@ -403,7 +403,7 @@ def _up(args, state, settings):
     if not existing & RUNTIME_SECRETS:
         apply(kube, runtime_secrets())
     es_image = elasticsearch_image(args, settings, images, state)
-    data = run([args.helm, "template", "fork-data", ROOT / "bootstrap/govbiz-local-data", "-n", NAMESPACE,
+    data = run([args.helm, "template", "fork-data", ROOT / "bootstrap/charts/govbiz-local-data", "-n", NAMESPACE,
                 "--set", "allowDisposableData=true", "--set-string", "stores.elasticsearch.image=" + es_image], capture=True)
     run(kube + ["apply", "--server-side", "--field-manager=govbiz-local", "-f", "-"], data=data)
     for name in ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "qdrant", "elasticsearch"):

@@ -226,7 +226,7 @@ Service metadata의 annotation·label, EndpointSlice, 실제 Pod·프로세스·
 현재 EndpointSlice·Pod 연결 대상은 별도 [읽기 전용 진단](../../../docs/local-fork-development.md#kubernetes-service의-실제-연결-대상-확인)의
 `fork_cluster.py status --json --network-details`로 확인한다. 해당 진단이 통과해도 전환 충돌을 해제하거나 배포를 승인하지 않는다.
 
-비교 기준은 **현재 checkout의 `local/environments/portfolio/<service>.yaml`에 선언된 기본 환경**이다.
+비교 기준은 **현재 checkout의 `bootstrap/environments/portfolio/<service>.yaml`에 선언된 기본 환경**이다.
 Ops는 `reference: checkout_portfolio_ops_defaults`, 나머지는 `checkout_portfolio_service_defaults`와
 각 파일의 SHA-256을 기록한다. `runtimePreflight.inspectedServices`에 검사한 네 서비스를 표시하고,
 `scope: local_overrides_and_service_runtime`으로 비교 범위를 구분한다.
@@ -289,7 +289,7 @@ python3 -B infrastructure/gitops/scripts/deployment.py review-published-runtime 
 
 1. `verify-public`과 같은 최신 소스·필수 CI·공개 receipt·Helm 정책·익명 manifest 검증을 먼저 수행한다.
    확인할 수 있는 발행본이 없으면 Kubernetes를 조회하기 전에 차단한다. 과거 성공 발행본으로 대체하지 않는다.
-2. 검증된 발행 묶음의 Chart와 `local/environments/fork/<service>.yaml`로 현재 환경변수·Secret 참조·
+2. 검증된 발행 묶음의 Chart와 `bootstrap/environments/fork/<service>.yaml`로 현재 환경변수·Secret 참조·
    Ops sync 재현 검사를 수행한다. 작업 폴더의 Chart·portfolio values로 대체하지 않는다.
 3. 발행 검증과 최신 필수 CI 확인을 다시 수행하고 소스 SHA·publisher·receipt·캡처한 파일을 비교한다.
    발행본이 바뀌거나 재검증에 실패하면 런타임 관찰 결과를 버리고 `BLOCKED`로 종료한다.
@@ -488,7 +488,7 @@ GitHub 조회와 클러스터 적용 전체를 하나의 transaction으로 잠�
 
 ## 로컬 검증 도구
 
-`scripts/promote_image.py`는 기존 `local/environments/fork/<service>.yaml`의 digest diff를 확인·편집하는
+`scripts/promote_image.py`는 기존 `bootstrap/environments/fork/<service>.yaml`의 digest diff를 확인·편집하는
 로컬 도구다. push·PR 생성·클러스터 변경은 하지 않는다.
 `sync_images.py`의 receipt 출처·checksum·Git tree 검증과 values 구성 함수도 보존한다.
 `release.json`의 형식 검증만으로 GitHub CI·실제 pull·서비스 기동이 증명되지는 않는다.
