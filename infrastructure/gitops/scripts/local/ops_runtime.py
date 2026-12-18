@@ -608,7 +608,6 @@ def activate(
     ):
         raise ValueError("Current Ops workload does not match the local baseline")
     rendered = render_services(
-        helm,
         images,
         overlay={"ops-service": ops_bridge.values()},
         services=("ops-service",),

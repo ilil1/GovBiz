@@ -485,10 +485,10 @@ class ForkBootstrapTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cluster.local_images(path)
 
-    @unittest.skipUnless(shutil.which("helm"), "Helm required for actual local-mode render regression")
-    def test_actual_local_helm_render_accepts_empty_json_pull_secret_array(self):
+    @unittest.skipUnless(shutil.which("kubectl"), "kubectl required for local Kustomize rendering")
+    def test_local_kustomize_render_does_not_add_registry_credentials(self):
         images = {service: "govbiz-" + service + ":regression-1" for service in cluster.SERVICES}
-        manifests = cluster.render_services(shutil.which("helm"), images)
+        manifests = cluster.render_services(images)
         self.assertEqual(set(manifests), set(cluster.SERVICES))
         for service, output in manifests.items():
             deployment = next(document for document in yaml.safe_load_all(output) if document["kind"] == "Deployment")
@@ -497,14 +497,14 @@ class ForkBootstrapTests(unittest.TestCase):
             self.assertEqual(pod["containers"][0]["image"], images[service])
             self.assertEqual(pod["containers"][0]["imagePullPolicy"], "Never")
 
-    def test_failed_helm_preflight_prevents_cluster_creation_or_image_loading(self):
+    def test_failed_workload_preflight_prevents_cluster_creation_or_image_loading(self):
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(local_images="fixture.json", helm="helm")
             images = {service: "govbiz-" + service + ":fixture-1" for service in (*cluster.SERVICES, "elasticsearch")}
             with patch("infrastructure.gitops.scripts.local.fork_cluster.doctor"), patch("infrastructure.gitops.scripts.local.fork_cluster.local_images", return_value=images), \
-                    patch("infrastructure.gitops.scripts.local.fork_cluster.render_services", side_effect=ValueError("Invalid Helm values")), \
+                    patch("infrastructure.gitops.scripts.local.fork_cluster.render_services", side_effect=ValueError("Invalid bootstrap settings")), \
                     patch("infrastructure.gitops.scripts.local.fork_cluster.run") as execute, patch("infrastructure.gitops.scripts.local.fork_cluster.load_image") as load:
-                with self.assertRaisesRegex(ValueError, "Invalid Helm values"):
+                with self.assertRaisesRegex(ValueError, "Invalid bootstrap settings"):
                     cluster.up(args, Path(directory), self.settings)
             execute.assert_not_called()
             load.assert_not_called()

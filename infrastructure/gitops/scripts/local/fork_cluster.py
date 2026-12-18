@@ -27,9 +27,10 @@ import yaml
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.release.chart_paths import service_chart_dir
+from infrastructure.gitops.scripts.local import bootstrap_data
+from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
 
-from infrastructure.gitops.scripts.validation.check_msa import ROOT, REPOSITORY_ROOT, SERVICES, NAMESPACE, policy_errors
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, REPOSITORY_ROOT, SERVICES, NAMESPACE
 from infrastructure.gitops.scripts.validation.check_portfolio import free_runtime_errors
 from infrastructure.gitops.scripts.local.cluster_bootstrap import RUNTIME_SECRETS, read_token, pull_secret, runtime_secrets, run
 
@@ -273,8 +274,8 @@ def load_image(args, settings, image, state=None):
         write_json(path, ledger)
 
 
-def render_services(helm, images=None, root=ROOT, overlay=None, services=SERVICES):
-    """Preflight every free-runtime contract and exact Helm command before writes."""
+def render_services(images=None, root=ROOT, overlay=None, services=SERVICES):
+    """Preflight each Kustomize workload with its free local environment before writes."""
     rendered = {}
     for service in services:
         values = root / (f"bootstrap/environments/portfolio/{service}.yaml" if images else f"bootstrap/environments/fork/{service}.yaml")
@@ -282,22 +283,10 @@ def render_services(helm, images=None, root=ROOT, overlay=None, services=SERVICE
         safety = free_runtime_errors(service, source_values)
         if safety:
             raise ValueError("\n".join(safety))
-        extra = []
-        if images:
-            repository, tag = images[service].split(":")
-            extra = ["--set", "localMode=true", "--set-json", "imagePullSecrets=[]", "--set-string", "image.repository=" + repository,
-                     "--set-string", "image.tag=" + tag, "--set-string", "image.digest=", "--set-string", "image.pullPolicy=Never"]
-        override = (overlay or {}).get(service)
-        output = run([helm, "template", service, service_chart_dir(root, service), "-n", NAMESPACE, "-f", values, *extra,
-                      *(["-f", "-"] if override else [])],
-                     **({"data": yaml.safe_dump(override)} if override else {}), capture=True)
-        sync_values = dict(source_values.get("opsSync", {}))
-        sync_values.update((override or {}).get("opsSync", {}))
-        problems = policy_errors(service, list(yaml.safe_load_all(output)),
-                                 ops_sync_enabled=sync_values.get("enabled", False))
-        if problems:
-            raise ValueError("\n".join(problems))
-        rendered[service] = output
+        rows = render_service(service, root=root, profile="portfolio" if images else "fork",
+                              local_image=images[service] if images else None,
+                              overrides=(overlay or {}).get(service))
+        rendered[service] = yaml.safe_dump_all(rows, sort_keys=False)
     return rendered
 
 
@@ -361,14 +350,14 @@ def _up(args, state, settings):
     profile = load_profile(state, settings)
     record = None
     if images:
-        rendered_services = render_services(args.helm, images, overlay=overrides(profile))
+        rendered_services = render_services(images, overlay=overrides(profile))
     else:
         if profile:
             raise ValueError("Published images require tracked runtime settings; use local images for local integration overrides")
         record, snapshot, _ = published_bundle(settings, args.helm)
         rendered_services = {service: yaml.safe_dump_all(json.loads(snapshot[
             f"infrastructure/gitops/rendered/{service}.json"])) for service in SERVICES}
-    print("PASS: four service Helm manifests and free-runtime policy preflight", flush=True)
+    print("PASS: four service manifests and free-runtime policy preflight", flush=True)
     kube, nk, _ = commands(state, settings)
     clusters = run([args.kind, "get", "clusters"], capture=True).splitlines()
     if settings["cluster"] in clusters:
@@ -409,8 +398,7 @@ def _up(args, state, settings):
     if not existing & RUNTIME_SECRETS:
         apply(kube, runtime_secrets())
     es_image = elasticsearch_image(args, settings, images, state)
-    data = run([args.helm, "template", "fork-data", ROOT / "bootstrap/charts/govbiz-local-data", "-n", NAMESPACE,
-                "--set", "allowDisposableData=true", "--set-string", "stores.elasticsearch.image=" + es_image], capture=True)
+    data = yaml.safe_dump_all(bootstrap_data.render_data(bootstrap_data.disposable(es_image), args.helm))
     run(kube + ["apply", "--server-side", "--field-manager=govbiz-local", "-f", "-"], data=data)
     for name in ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "qdrant", "elasticsearch"):
         run(nk + ["rollout", "status", "statefulset/" + name, "--timeout=450s"])

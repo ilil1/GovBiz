@@ -23,7 +23,6 @@ class MigrationGuards(unittest.TestCase):
         self.assertEqual(chart_paths("charts"), set(DATA_PATHS))
         self.assertEqual(chart_paths("bootstrap/charts"), {
             *SERVICE_CHARTS, *EVALUATION_CHARTS.values(),
-            PREFIX + "bootstrap/charts/govbiz-local-data",
             PREFIX + "bootstrap/charts/govbiz-observability",
         })
 

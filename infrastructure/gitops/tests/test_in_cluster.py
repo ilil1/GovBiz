@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
+from infrastructure.gitops.scripts.local import bootstrap_data
 from infrastructure.gitops.scripts.validation.check_evaluation import (
     enable_in_cluster_evaluation,
     main,
@@ -19,7 +20,8 @@ from infrastructure.gitops.scripts.validation.check_evaluation import (
     runner_egress,
     validate_bundle,
 )
-from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, policy_errors, render
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, policy_errors
+from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
 
 HELM = os.environ.get("HELM", "helm")
 PROFILE = ROOT / "bootstrap/environments/in-cluster"
@@ -28,7 +30,8 @@ DIGEST = "@sha256:" + "a" * 64
 
 
 def retained_values():
-    values = yaml.safe_load((ROOT / "bootstrap/charts/govbiz-local-data/values.yaml").read_text())
+    values = bootstrap_data.disposable()
+    values["allowDisposableData"] = False
     values["existingClaims"] = {name: name + "-restored" for name in STORES}
     values["mysqlImage"] += DIGEST
     for store in values["stores"].values():
@@ -39,15 +42,7 @@ def retained_values():
 
 
 def render_data(values):
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "values.yaml"
-        path.write_text(yaml.safe_dump(values))
-        output = subprocess.check_output(
-            [HELM, "template", "data", str(ROOT / "bootstrap/charts/govbiz-local-data"),
-             "--namespace", "govbiz-msa", "--values", str(path)],
-            text=True, stderr=subprocess.PIPE,
-        )
-    return [row for row in yaml.safe_load_all(output) if row]
+    return bootstrap_data.render_data(values, HELM)
 
 
 @unittest.skipUnless(shutil.which(HELM), "Install the pinned Helm CLI for render tests")
@@ -73,7 +68,7 @@ class RetainedDataTests(unittest.TestCase):
     def test_optional_rabbitmq_requires_its_own_restored_claim(self):
         values = retained_values()
         values["rabbitmq"]["enabled"] = True
-        with self.assertRaises(subprocess.CalledProcessError):
+        with self.assertRaises(ValueError):
             render_data(values)
         values["existingClaims"]["rabbitmq"] = "rabbitmq-restored"
         resources = render_data(values)
@@ -104,27 +99,35 @@ class RetainedDataTests(unittest.TestCase):
             with self.subTest(name=name):
                 values = copy.deepcopy(base)
                 mutate(values)
-                with self.assertRaises(subprocess.CalledProcessError):
+                with self.assertRaises(ValueError):
                     render_data(values)
 
     def test_unfilled_profile_is_not_a_deployable_empty_database(self):
         values = retained_values()
         values.update(yaml.safe_load((PROFILE / "data.yaml").read_text()))
-        with self.assertRaises(subprocess.CalledProcessError):
+        with self.assertRaises(ValueError):
             render_data(values)
 
 
 @unittest.skipUnless(shutil.which(HELM), "Install the pinned Helm CLI for render tests")
 class InClusterConnectionsTests(unittest.TestCase):
+    def test_restore_requires_an_explicit_remote_image(self):
+        for overrides in (
+            {"image": {"digest": DIGEST[1:]}},
+            {"image": {"repository": "example.org/core", "digest": DIGEST[1:], "pullPolicy": "Never"}},
+            {"localMode": True, "image": {"repository": "example.org/core", "tag": "local"}},
+        ):
+            with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, "pinned image"):
+                render_service("core-service", profile="in-cluster", overrides=overrides)
+
     def test_service_profiles_require_verified_images_and_preserve_boundaries(self):
         for service in (*SERVICES, "web"):
             with self.subTest(service=service):
-                args = ["--values", str(PROFILE / (service + ".yaml"))]
-                with self.assertRaises(subprocess.CalledProcessError):
-                    render(service, HELM, args)
-                resources = render(service, HELM, [*args, "--set-string",
-                    "image.repository=ghcr.io/fixture/" + service, "--set-string",
-                    "image.digest=sha256:" + "a" * 64])
+                with self.assertRaisesRegex(ValueError, "pinned image"):
+                    render_service(service, profile="in-cluster")
+                resources = render_service(service, profile="in-cluster", overrides={
+                    "image": {"repository": "ghcr.io/fixture/" + service, "digest": "sha256:" + "a" * 64}
+                })
                 if service != "web":
                     self.assertEqual(policy_errors(service, resources,
                         ops_sync_enabled=service == "ops-service"), [])

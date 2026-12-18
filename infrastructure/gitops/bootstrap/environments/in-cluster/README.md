@@ -1,11 +1,8 @@
 # Kubernetes 내부 연결과 기존 데이터 사용
 
-이 문서는 초기 설치와 복원에 사용하는 Helm 설정입니다. 기존 앱의 자동 배포는 [Kustomize](../../../applications)와 Argo CD를 사용합니다.
-기존 DB·외부 솔루션은 [Helm 인계 절차](../../../docs/platform-argo.md)를 따릅니다.
-
-Compose의 호스트 주소·공유 볼륨을 배포 설정에 가져오지 않고, 기존 Helm Chart를 Kubernetes
-Service와 복원된 PVC에 연결하는 추가 values다. 실제 클러스터·Secret·PVC를 만들거나 데이터를
-이전하는 도구가 아니며, 기존 Argo Application이나 개발 환경에 자동 적용되지 않는다.
+업무 서비스와 웹은 Kustomize Base를, 데이터 저장소는 공통 Helm 차트와 Qdrant 단일 노드 설정을 사용한다.
+아래 명령은 YAML만 출력한다. Secret·PVC를 준비하거나 데이터를 이전하는 작업은 별도로 수행한다.
+자동 배포 설정은 [Kustomize](../../../applications)와 [플랫폼 배포 절차](../../../docs/platform-argo.md)를 따른다.
 
 ## 서비스 연결
 
@@ -67,23 +64,18 @@ CI·복원·무료 로컬 자동 배포용 설정은 유료 모델과 정기 평
 
 ## 적용할 values와 이미지
 
-서비스별로 **기본 values → 이 디렉터리의 같은 이름 파일 → 검증된 이미지·환경별 values** 순서로
-합친다. Core·Catalog·AI·Ops·웹은 독립 release를 유지한다. 이미지 repository/digest를 입력하기
-전에는 렌더링이 실패한다. 예전 발행본이나 임의의 digest를 예시값으로 배포하지 않는다.
+서비스별 Kustomize Base에 **local-msa → in-cluster → 검증된 이미지와 환경별 설정** 순서로 적용한다.
+복원 시 이미지 저장소와 고정 digest가 필요하다.
 
 아래는 클러스터에 적용하지 않는 Ops 렌더링 예시다. `GOVBIZ_OPS_VALUES`는 기존 발행·검증 절차로
 확보한 이미지 repository/digest와 환경별 설정을 담은 파일의 경로다. 비밀값은 담지 않는다.
 
 ```bash
-helm template ops-service infrastructure/gitops/bootstrap/charts/govbiz-ops \
-  --namespace govbiz-msa \
-  -f infrastructure/gitops/bootstrap/environments/local-msa/ops-service.yaml \
-  -f infrastructure/gitops/bootstrap/environments/in-cluster/ops-service.yaml \
-  -f "${GOVBIZ_OPS_VALUES:?검증된 Ops 이미지·환경 values 경로를 지정하세요}"
+python3 infrastructure/gitops/scripts/local/bootstrap_apps.py ops-service \
+  --restore "${GOVBIZ_OPS_VALUES:?검증된 Ops 이미지·환경 values 경로를 지정하세요}"
 ```
 
-기존 Argo 환경에서는 같은 순서의 `valueFiles` 또는 검토한 `valuesObject`로 반영하며,
-같은 Deployment를 별도 Helm 명령으로 동시에 관리하지 않는다. Ops와 평가 실행기는
+기존 Argo CD가 관리하는 Deployment를 별도로 적용하지 않는다. Ops와 평가 실행기는
 동일 소스의 실행 release가 일치해야 한다. 실행기 overlay는 [평가 발행 계획](../../../docs/evaluation-kubernetes.md)의
 검증된 values 위에 합치고 `check_evaluation.py`로 두 release를 함께 검증한다.
 Langfuse는 [관측 Chart](../../../bootstrap/charts/govbiz-observability/README.md)를 사용한다.
@@ -116,25 +108,23 @@ Ops의 허용 호스트에는 실행기가 사용하는 Service FQDN을 포함�
 
 ## MySQL·검색·큐의 기존 PVC 연결
 
-기존 `govbiz-local-data` Chart에 외부 PVC 연결 모드를 추가했다. Chart 이름은 기존 사용처와의
-호환을 위해 유지하며, 단일 노드용 구성이다. 기본값만으로 실행할 수는 없다.
+MySQL·Redis·Elasticsearch·RabbitMQ는 로컬 릴리스와 같은 차트를 렌더링한다.
+Qdrant는 새 PVC 생성을 피하기 위해 단일 노드 YAML을 사용한다.
 
-- 무료 테스트: 기존 `allowDisposableData=true`가 새 PVC를 만든다.
+- 임시 kind 검증에서만 `bootstrap_data.py --disposable`로 새 볼륨을 요청한다.
 - 데이터 이전: `allowDisposableData=false`와 `existingClaims`에 **복원이 확인된 PVC**를 모두 지정한다.
   이 모드는 PVC·PV·Secret이나 `volumeClaimTemplates`를 생성하지 않고 지정한 볼륨만 연결한다.
 - 각 저장소의 PVC는 서로 달라야 한다. 누락·오타·빈 이름·중복 PVC·두 모드 혼용을 거절한다.
 - 데이터 형식과 호환되는 `image@sha256`를 모든 저장소에 지정한다. Elasticsearch의 Nori 플러그인도
   기존 이미지와 같아야 하며 `pullPolicy: Never`인 호스트 적재 이미지에 의존하지 않는다.
 
-`data.yaml`의 빈 PVC 이름은 실제 복원 이름을 입력하라는 뜻이다. 다음 환경별 파일에는
+`data.yaml`의 빈 PVC 이름은 실제 복원 이름을 입력하라는 뜻이다. 이 파일을 Git 밖에 복사하고
 `existingClaims` 여섯 항목, `mysqlImage`, `stores.redis.image`, `stores.qdrant.image`,
 `stores.elasticsearch.image`와 필요 시 DB명·계정·저장소 설정을 넣는다.
 
 ```bash
-helm template data infrastructure/gitops/bootstrap/charts/govbiz-local-data \
-  --namespace govbiz-msa \
-  -f infrastructure/gitops/bootstrap/environments/in-cluster/data.yaml \
-  -f "${GOVBIZ_DATA_VALUES:?복원 PVC와 호환 이미지의 values 경로를 지정하세요}"
+python3 infrastructure/gitops/scripts/local/bootstrap_data.py \
+  --restore "${GOVBIZ_DATA_VALUES:?복원 PVC와 호환 이미지의 values 경로를 지정하세요}"
 ```
 
 RabbitMQ를 쓰는 환경은 `rabbitmq.enabled=true`, `existingClaims.rabbitmq`, 고정 이미지와
@@ -145,7 +135,7 @@ Core는 이 프로필의 `rabbitmq.govbiz-msa.svc.cluster.local:5672`에 연결�
 포함하고, `core-runtime`에 RabbitMQ 계정과 일치하는 비밀번호를 주입한다. 큐별 활성화 플래그도
 별도로 지정한다. 이 프로필의 기본값은 큐 소비·발송 기능을 켜지 않는다.
 
-Helm의 오프라인 검증은 PVC의 존재·Bound 상태·접근 모드·노드 배치·복원 내용까지 확인하지 않는다.
+오프라인 렌더링은 PVC의 존재·Bound 상태·접근 모드·노드 배치·복원 내용까지 확인하지 않는다.
 실제 전환에서는 이를 확인하고 원본 쓰기를 중지한 뒤 일관된 백업·복원과 애플리케이션 검증을 수행한다.
 MySQL 초기화 환경변수는 기존 DB의 사용자·비밀번호를 바꾸지 않으므로 복원 DB와 Secret이 같아야 한다.
 기존 `volumeClaimTemplates` StatefulSet을 새 모드로 직접 upgrade하지 않는다. 별도 검증 환경에서

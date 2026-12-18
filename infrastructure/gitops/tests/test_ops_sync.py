@@ -182,7 +182,7 @@ class OpsSyncBootstrapTests(unittest.TestCase):
             for service in fork_cluster.SERVICES
         }
         rendered = fork_cluster.render_services(
-            "helm", images, overlay={"ops-service": CONNECTED}
+            images, overlay={"ops-service": CONNECTED}
         )
         objects = list(yaml.safe_load_all(rendered["ops-service"]))
         self.assertEqual(

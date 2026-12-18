@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import yaml
 
+from infrastructure.gitops.scripts.local import bootstrap_data
 from infrastructure.gitops.scripts.argocd import platform_argo as argo
 from infrastructure.gitops.scripts.argocd import official_charts as official
 from infrastructure.gitops.scripts.release.deployment import commit_tree
@@ -33,7 +34,8 @@ def render(chart, name, namespace, values, *options):
 
 
 def inventory():
-    data = yaml.safe_load((BOOTSTRAP / "govbiz-local-data/values.yaml").read_text())
+    data = bootstrap_data.disposable()
+    data["allowDisposableData"] = False
     data["rabbitmq"]["enabled"] = True
     for item in [*data["stores"].values(), data["rabbitmq"]]:
         item["image"] += "@sha256:" + "a" * 64
@@ -43,7 +45,7 @@ def inventory():
         name: "restored-" + name for name in
         ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "elasticsearch", "qdrant", "rabbitmq")
     }
-    rows = render(BOOTSTRAP / "govbiz-local-data", "data", MSA, data)
+    rows = bootstrap_data.render_data(data)
     rows += render(BOOTSTRAP / "govbiz-evaluation", "prefect", "govbiz-evaluation", bundle()["prefect"])
     rows += render(BOOTSTRAP / "govbiz-observability", "langfuse", "govbiz-observability", {"node": "fixture"})
     for row in list(rows):

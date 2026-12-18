@@ -23,7 +23,9 @@ import yaml
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, NAMESPACE, render, policy_errors
+from infrastructure.gitops.scripts.local import bootstrap_data
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, NAMESPACE, policy_errors
+from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
 
 STUBS = {"openai-stub": 8002, "bizinfo-stub": 8001,
          "kstartup-stub": 8003, "public-notices-stub": 8004}
@@ -220,15 +222,13 @@ def main():
                     {"apiVersion": "v1", "kind": "Service", "metadata": {"name": name, "namespace": NAMESPACE},
                      "spec": {"selector": labels, "ports": [{"port": port, "targetPort": port}]}}
                 ])
-            data_resources = list(yaml.safe_load_all(run([args.helm, "template", "local-data", ROOT / "bootstrap/charts/govbiz-local-data",
-                                 "--namespace", NAMESPACE, "--set", "allowDisposableData=true", "--set-string",
-                                 "stores.elasticsearch.image=" + images["elasticsearch"]], capture=True)))
+            data_resources = bootstrap_data.render_data(bootstrap_data.disposable(images["elasticsearch"]), args.helm)
             apply(data_resources)
             for name in ("core-mysql", "catalog-mysql", "ops-mysql", "elasticsearch", "redis", "qdrant"):
                 run(nk + ["rollout", "status", "statefulset/" + name, "--timeout=400s"])
             service_resources = {}
             for service in ("ai-service", "catalog-service", "core-service", "ops-service"):
-                resources = render(service, args.helm)
+                resources = render_service(service)
                 require(not policy_errors(service, resources), "Invalid service policy: " + service)
                 deployment = next(r for r in resources if r["kind"] == "Deployment")
                 container = deployment["spec"]["template"]["spec"]["containers"][0]
@@ -275,7 +275,7 @@ def main():
             original_uids = {s: pod_uid(s) for s in SERVICES}
             require(all(original_uids.values()), "Missing healthy application Pod")
             # A rollout marker exercises one release without inventing a second code version.
-            changed = render("ai-service", args.helm, ["--set-string", "env.GOVBIZ_ROLLOUT_PROBE=v2"])
+            changed = render_service("ai-service", overrides={"env": {"GOVBIZ_ROLLOUT_PROBE": "v2"}})
             next(r for r in changed if r["kind"] == "Deployment")["spec"]["template"]["spec"]["containers"][0]["image"] = images["ai-service"]
             apply(changed)
             run(nk + ["rollout", "status", "deployment/ai-service", "--timeout=300s"])

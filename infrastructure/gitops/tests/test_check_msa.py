@@ -5,6 +5,8 @@ import subprocess
 import unittest
 
 import yaml
+from infrastructure.gitops.scripts.local import bootstrap_data
+from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
 from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, policy_errors, render
 
 HELM = os.environ.get("HELM", "helm")
@@ -12,6 +14,11 @@ HELM = os.environ.get("HELM", "helm")
 
 @unittest.skipUnless(shutil.which(HELM), "Install the pinned Helm CLI for render tests")
 class MsaChartTests(unittest.TestCase):
+    def test_local_workloads_match_the_fork_chart_contract(self):
+        for service in (*SERVICES, "web"):
+            with self.subTest(service=service):
+                self.assertCountEqual(render_service(service), render(service, HELM))
+
     def test_four_services(self):
         for service in SERVICES:
             with self.subTest(service=service):
@@ -193,13 +200,11 @@ class MsaChartTests(unittest.TestCase):
                 self.assertIn("core-service: wrong Catalog endpoint", policy_errors("core-service", resources))
 
     def test_local_data_requires_explicit_opt_in(self):
-        result = subprocess.run([HELM, "template", "local-data", str(ROOT / "bootstrap/charts/govbiz-local-data")], capture_output=True, check=False)
-        self.assertNotEqual(result.returncode, 0)
+        with self.assertRaises(ValueError):
+            bootstrap_data.render_data({})
 
     def test_local_data_has_six_independent_persistent_stores(self):
-        output = subprocess.check_output([HELM, "template", "local-data", str(ROOT / "bootstrap/charts/govbiz-local-data"),
-                                          "--namespace", "govbiz-msa", "--set", "allowDisposableData=true"], text=True)
-        resources = list(yaml.safe_load_all(output))
+        resources = bootstrap_data.render_data(bootstrap_data.disposable(), HELM)
         stores = [r for r in resources if r["kind"] == "StatefulSet"]
         self.assertEqual({r["metadata"]["name"] for r in stores},
                          {"core-mysql", "catalog-mysql", "ops-mysql", "redis", "qdrant", "elasticsearch"})

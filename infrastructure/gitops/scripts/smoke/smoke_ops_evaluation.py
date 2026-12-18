@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
+from infrastructure.gitops.scripts.local import bootstrap_data
 from infrastructure.gitops.scripts.local import fork_cluster
 from infrastructure.gitops.scripts.local import fork_web
 from infrastructure.gitops.scripts.local import ops_runtime
@@ -416,25 +417,9 @@ def verify(
                     raise ValueError("Isolated result writer key missing")
                 resource["stringData"]["LLMOPS_BUDGET_TOKEN"] = key
             execute(kube + ["create", "-f", "-"], data=json.dumps(resource))
-        mysql = execute(
-            [
-                helm,
-                "template",
-                "evaluation-data",
-                ROOT / "bootstrap/charts/govbiz-local-data",
-                "-n",
-                NAMESPACE,
-                "--set",
-                "allowDisposableData=true",
-                "--show-only",
-                "templates/mysql.yaml",
-            ]
+        resources = bootstrap_data.render_data(
+            bootstrap_data.disposable(), helm, only={"core-mysql", "ops-mysql"}
         )
-        resources = [
-            item
-            for item in yaml.safe_load_all(mysql)
-            if item["metadata"]["name"] in {"core-mysql", "ops-mysql"}
-        ]
         execute(kube + ["create", "-f", "-"], data=yaml.safe_dump_all(resources))
         for name in ("core-mysql", "ops-mysql"):
             execute(nk + ["rollout", "status", "statefulset/" + name, "--timeout=450s"])
@@ -453,7 +438,7 @@ def verify(
         }
         images = {"core-service": core_image, "ops-service": ops_image}
         rendered = fork_cluster.render_services(
-            helm, images, overlay=overlay, services=tuple(images)
+            images, overlay=overlay, services=tuple(images)
         )
         for job in (
             item

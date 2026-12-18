@@ -104,7 +104,7 @@ def initial_job(image, pause, deployment, helm):
     ):
         raise ValueError("Use an explicit local govbiz-ops-service tag")
     rendered = cluster.render_services(
-        helm, {"ops-service": image}, services=("ops-service",)
+        {"ops-service": image}, services=("ops-service",)
     )["ops-service"]
     job = next(row for row in yaml.safe_load_all(rendered) if row["kind"] == "Job")
     container = job["spec"]["template"]["spec"]["containers"][0]

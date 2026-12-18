@@ -8,6 +8,12 @@ existingClaims:
   redis: ""
   qdrant: ""
   elasticsearch: ""
+mysqlImage: ""
 stores:
+  redis:
+    image: ""
+  qdrant:
+    image: ""
   elasticsearch:
+    image: ""
     pullPolicy: IfNotPresent

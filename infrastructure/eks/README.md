@@ -180,7 +180,7 @@ python $tool prepare --bundle $bundle --key-file $key --node $node --elasticsear
 
 `prepare`는 오프라인 변환이며 적용하지 않는다. PVC 이름을 유지하되 원본 PV 바인딩을 제거한다.
 업무 저장소 7개는 replica 0·기존 PVC 참조·Retain 정책·digest 고정으로 내보낸다.
-`govbiz-local-data`의 폐기 가능 데이터 guard를 우회하거나 해당 Chart로 EKS DB를 초기화하지 않는다.
+EKS DB는 EKS용 values로 초기화한다. 로컬 kind 전용 `bootstrap_data.py --disposable`을 EKS에 적용하지 않는다.
 앱은 이미 배포된 9개 Application의 동일 SHA와 기존 Chart를 재사용한다. 로컬 hostname과
 kubeVersion override를 제거·교체하고 자동 sync·prune를 끈다. 개발 로그인은 비활성화하고
 Core CORS·Ops 웹 주소는 `http://localhost:18173`으로 맞춘다.

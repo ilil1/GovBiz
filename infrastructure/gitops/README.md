@@ -28,7 +28,7 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | MySQL·Redis·Elasticsearch·RabbitMQ | [charts](charts/)의 자체 Helm 차트와 환경별 values |
 | Qdrant·Prefect Server·Langfuse | [official-charts](official-charts/)의 공식 차트 버전과 환경별 values |
 | EKS API Gateway | [../eks/api-gateway](../eks/api-gateway/)의 Kustomize 설정 |
-| 최초 설치·복원·격리 검증 | [Helm 차트](bootstrap/charts/)와 [용도별 설정](bootstrap/environments/README.md) |
+| 최초 설치·복원·격리 검증 | [서비스 렌더링](scripts/local/bootstrap_apps.py) · [저장소 렌더링](scripts/local/bootstrap_data.py) · [용도별 설정](bootstrap/environments/README.md) |
 | 개인 포크·kind·격리 검증 | [kind 설정](bootstrap/kind/local.yaml), [격리 검증](docs/msa-local.md), [로컬 자동 동기화](docs/local-auto-sync.md) |
 | 실행·검증 도구와 테스트 | [scripts](scripts/)에서 실행하고 [tests](tests/)에서 동작 검증 |
 | 설치·운영 절차 | [docs](docs/)의 실행 안내와 검증 기록 |
@@ -82,15 +82,16 @@ Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매�
 
 ## 초기 설치와 복원용 내부 연결 설정
 
-[초기 설치용 Helm 차트](bootstrap/charts/)는 EKS 초기 설치, 로컬 환경 생성, 기존 설치 복원, 격리 검증에 사용합니다.
-운영 배포는 위 표의 경로를 사용합니다.
+로컬 초기 구성·격리 검증·복원 시 Core·Catalog·AI·Ops와 웹은 `applications/base`를 읽고 용도별 설정을 적용합니다.
+MySQL 3개와 Redis·Elasticsearch·RabbitMQ는 `charts`의 로컬 values를 사용합니다.
+Qdrant 공식 차트는 새 볼륨을 요구하므로 기존 PVC를 연결하는 단일 노드 구성은 [별도 YAML](bootstrap/environments/local-msa/qdrant.yaml)을 사용합니다.
+[복원 절차](bootstrap/environments/in-cluster/README.md)에서 이미지와 PVC를 지정합니다.
 
-| 초기 설치 차트 | 현재 사용처 |
+| [별도 차트](bootstrap/charts/) | 유지하는 사용처 |
 |---|---|
-| `govbiz-service` · `govbiz-ops` | 개인 포크 초기 설치와 로컬 서비스 검증 |
-| `govbiz-local-data` | 로컬 DB·검색·메시지 저장소 준비와 기존 PVC 연결 |
-| `govbiz-evaluation` · `govbiz-evaluation-runner` | Prefect와 평가 실행기의 초기 설치 및 복원 검증 |
-| `govbiz-observability` | Langfuse 초기 설치와 기존 볼륨 연결 검증 |
+| `govbiz-service` · `govbiz-ops` | 개인 포크의 Helm Application 및 고정 커밋 검증 |
+| `govbiz-evaluation` · `govbiz-evaluation-runner` | Prefect와 평가 실행기의 중지 상태 설치·격리 검증·복원 |
+| `govbiz-observability` | Langfuse 의존 저장소 설치와 기존 볼륨 연결 검증 |
 
 이전 커밋에 고정한 평가 Application은 상태 조회와 백업 시 기존 차트 경로도 인식합니다.
 브랜치를 추적하는 수동 Helm Application은 해당 브랜치의 차트 위치와 `spec.source.path`가 일치해야 합니다.
@@ -122,7 +123,7 @@ Kubernetes와 Compose를 함께 쓰는 구조는 로컬 개발용입니다. 개�
 로컬 개발용 Compose는 유지하며 원본 볼륨 삭제는 별도의 데이터 보존 판단입니다.
 OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합니다.
 
-`govbiz-local-data`는 테스트용 새 PVC와 외부에서 복원한 기존 PVC 연결을 지원하는 단일 노드 구성입니다.
+`bootstrap_data.py`는 테스트용 새 PVC와 외부에서 복원한 기존 PVC 연결을 지원하는 단일 노드 구성입니다.
 기존 PVC 모드도 운영 HA·백업·실제 데이터 이전 완료의 증거는 아닙니다.
 개인 환경의 평가 저장소·실행기·Ops 연결은 2026-10-10에 실제 전환했습니다.
 새 Kubernetes 평가 데이터의 암호화 백업·격리 복원까지 완료했습니다. Langfuse와 관련 저장소

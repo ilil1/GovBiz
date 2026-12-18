@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import yaml
 
+from infrastructure.gitops.scripts.local import bootstrap_data
 from infrastructure.gitops.scripts.local import connected_runtime as connected
 from infrastructure.gitops.scripts.validation.check_msa import ROOT, policy_errors
 from infrastructure.gitops.scripts.local.fork_cluster import argo_resources, initial_settings, write_json
@@ -130,11 +131,9 @@ class ConnectedRuntimeTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("helm"), "Helm render checks run in the dedicated Helm CI job")
     def test_rabbitmq_is_opt_in_private_persistent_and_secret_authenticated(self):
-        command = ["helm", "template", "fork-data", str(ROOT / "bootstrap/charts/govbiz-local-data"), "-n", "govbiz-msa",
-                   "--set", "allowDisposableData=true"]
-        baseline = list(yaml.safe_load_all(subprocess.check_output(command, text=True)))
+        baseline = bootstrap_data.render_data(bootstrap_data.disposable())
         self.assertFalse(any(r["metadata"]["name"] == "rabbitmq" for r in baseline))
-        resources = list(yaml.safe_load_all(subprocess.check_output(command + ["--set", "rabbitmq.enabled=true", "--show-only", "templates/rabbitmq.yaml"], text=True)))
+        resources = bootstrap_data.render_data(bootstrap_data.disposable(rabbitmq=True), only={"rabbitmq"})
         self.assertEqual({r["kind"] for r in resources}, {"Service", "StatefulSet"})
         service, broker = resources
         self.assertEqual(service["spec"]["clusterIP"], "None")

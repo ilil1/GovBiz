@@ -32,7 +32,7 @@ MySQL은 세 프로필이 공통 템플릿을 사용합니다. EKS는 EBS 볼륨
 
 EKS 최초 설치와 로컬 환경 모두 각 Application의 `helm.valueFiles`에 해당 파일을 지정합니다.
 `statefulset.yaml`은 `image.repository`와 `image.digest`를 `@`로 연결합니다. 설치 스크립트가 준비한 PVC 이름과 렌더링된 참조가
-다르면 설치를 중단합니다. 로컬 초기 설치·복원용 `govbiz-local-data`와 Langfuse 전용 Redis는 이 전환 범위에 포함되지 않습니다.
+다르면 설치를 중단합니다. 로컬 임시 볼륨·복원 PVC 연결 처리와 Langfuse 전용 Redis는 이 전환 범위에 포함되지 않습니다.
 
 ## 공식 차트와 기존 운영 설정
 

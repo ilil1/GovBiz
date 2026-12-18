@@ -171,9 +171,8 @@ class ConnectionTests(unittest.TestCase):
             ):
                 runtime.check_ops_secret([])
 
-    def test_real_helm_uses_same_image_and_credentials_for_api_sync_and_migration(self):
+    def test_kustomize_uses_same_image_and_credentials_for_api_sync_and_migration(self):
         rendered = fork_cluster.render_services(
-            "helm",
             {"ops-service": IMAGE},
             overlay={"ops-service": ops_bridge.values()},
             services=("ops-service",),

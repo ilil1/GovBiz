@@ -21,6 +21,7 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
+from infrastructure.gitops.scripts.local import bootstrap_data
 from infrastructure.gitops.scripts.release.chart_paths import service_chart, service_chart_dir
 
 from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, NAMESPACE, policy_errors
@@ -244,9 +245,8 @@ def configure(args, state, settings):
                             "type": "Opaque", "stringData": {"RABBITMQ_PASSWORD": password, "RABBITMQ_ERLANG_COOKIE": secrets.token_hex(32)}}
                 quiet(kube + ["apply", "--server-side", "--field-manager=govbiz-local", "-f", "-"], yaml.safe_dump(resource))
             updates["core-runtime"]["RABBITMQ_PASSWORD"] = password
-            broker = run([args.helm, "template", "fork-data", ROOT / "bootstrap/charts/govbiz-local-data", "-n", NAMESPACE,
-                          "--set", "allowDisposableData=true", "--set", "rabbitmq.enabled=true",
-                          "--show-only", "templates/rabbitmq.yaml"], capture=True)
+            broker = yaml.safe_dump_all(bootstrap_data.render_data(
+                bootstrap_data.disposable(rabbitmq=True), args.helm, only={"rabbitmq"}))
             run(kube + ["apply", "--server-side", "--field-manager=govbiz-local", "-f", "-"], data=broker)
             run(nk + ["rollout", "status", "statefulset/rabbitmq", "--timeout=450s"])
         for name, values in updates.items():

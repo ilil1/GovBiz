@@ -1,6 +1,5 @@
-"""Offline policy checks for isolated Helm bootstrap charts. Not a cluster or GitOps sync test."""
+"""Offline workload policies for Kustomize and pinned Helm snapshots. Not a cluster or GitOps sync test."""
 
-import argparse
 import copy
 from pathlib import Path
 import re
@@ -213,16 +212,14 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--helm", default="helm")
-    args = parser.parse_args()
-    errors = []
-    for service in SERVICES:
-        errors.extend(policy_errors(service, render(service, args.helm)))
-    if errors:
-        raise SystemExit("\n".join(errors))
-    print("PASS: four isolated Helm releases and data/writer ownership")
-    print("Not a runtime, NetworkPolicy enforcement, authentication or GitOps sync proof.")
+    from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
+
+    for service in (*SERVICES, "web"):
+        render_service(service)
+        render_service(service, profile="in-cluster", overrides={
+            "image": {"repository": "registry.invalid/" + service, "digest": "sha256:" + "a" * 64}
+        })
+    print("PASS: isolated and restored services use the application Kustomize bases")
 
 
 if __name__ == "__main__":

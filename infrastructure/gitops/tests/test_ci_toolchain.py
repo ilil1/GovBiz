@@ -19,6 +19,18 @@ class InfraToolchainTests(unittest.TestCase):
             )
         )
 
+    def test_shared_bootstrap_rendering_is_required(self):
+        for job, command in (
+            ("kubernetes-manifests", "scripts/validation/check_msa.py"),
+            ("helm-gitops", "scripts/local/bootstrap_data.py --disposable"),
+        ):
+            steps = self.workflow["jobs"][job]["steps"]
+            step = next(s for s in steps if command in s.get("run", ""))
+            self.assertNotIn("if", step)
+            self.assertNotIn("continue-on-error", step)
+            if job == "kubernetes-manifests":
+                self.assertTrue(any("kubectl" in s.get("run", "") for s in steps[:steps.index(step)]))
+
     def test_both_render_jobs_install_and_verify_helm_before_checks(self):
         for name in ("kubernetes-manifests", "helm-gitops"):
             with self.subTest(job=name):
@@ -37,7 +49,7 @@ class InfraToolchainTests(unittest.TestCase):
                 check = (
                     "unittest discover"
                     if name == "kubernetes-manifests"
-                    else "scripts/validation/check_msa.py"
+                    else "scripts/validation/check_portfolio.py"
                 )
                 tests = next(
                     i for i, step in enumerate(steps) if check in step.get("run", "")

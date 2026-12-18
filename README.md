@@ -113,7 +113,7 @@ GitHub Actions가 변경 범위에 따라 테스트와 빌드를 수행하고 �
 | [MySQL·Redis·Elasticsearch·RabbitMQ](infrastructure/gitops/charts/) | 자체 Helm 차트 | MySQL 3개는 공통 차트와 각자의 설정을 사용하고 나머지 제품은 독립 차트로 관리 |
 | [Qdrant·Prefect Server·Langfuse](infrastructure/gitops/official-charts/) | 공식 Helm 차트 | Argo CD Multiple Sources로 공식 차트와 Git의 환경별 values 파일을 연결 |
 
-공통 환경변수는 Kustomize Base에 두고 환경별 리소스·HPA·노드 배치·Secret 참조·PVC 이름은 Overlay에서 관리합니다. 로컬 클러스터 생성에 쓰는 [kind 설정](infrastructure/gitops/bootstrap/kind/local.yaml)과 초기 설치용 Helm 차트는 `bootstrap/`에 분리했습니다.
+공통 환경변수는 Kustomize Base에 두고 환경별 리소스·HPA·노드 배치·Secret 참조·PVC 이름은 Overlay에서 관리합니다. 로컬 [kind](infrastructure/gitops/bootstrap/kind/local.yaml) 초기 구성과 격리 검증에서도 서비스 Base와 데이터 차트를 재사용합니다. [복원 설정](infrastructure/gitops/bootstrap/environments/in-cluster/README.md)에서 기존 PVC 연결 방법을 확인할 수 있습니다.
 
 [GitOps 구성과 배포 단위](infrastructure/gitops/README.md) · [EKS 배포 절차](infrastructure/eks/argo-cd.md) · [GitHub Actions](.github/workflows/)
 
