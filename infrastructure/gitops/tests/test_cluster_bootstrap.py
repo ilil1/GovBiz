@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from cluster_bootstrap import pull_secret, read_token, runtime_secrets
+from infrastructure.gitops.scripts.local.cluster_bootstrap import pull_secret, read_token, runtime_secrets
 
 
 class ClusterBootstrapTests(unittest.TestCase):

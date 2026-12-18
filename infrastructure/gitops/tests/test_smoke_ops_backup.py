@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-import smoke_ops_backup as smoke
+from infrastructure.gitops.scripts.smoke import smoke_ops_backup as smoke
 
 SETTINGS = {
     "repository": "bridge-smoke/local",

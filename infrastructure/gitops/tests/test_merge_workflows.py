@@ -228,7 +228,7 @@ class WorkflowPolicyTests(unittest.TestCase):
         scripts = {
             "integration": ("infrastructure/llmops/verification/ops_smoke.py",),
             "cancellation": ("infrastructure/llmops/verification/cancellation/cancellation_smoke.py",),
-            "kubernetes": ("scripts/smoke_evaluation_pvc.py", "scripts/smoke_ops_bridge.py --evaluate --evaluation-runtime"),
+            "kubernetes": ("scripts/smoke/smoke_evaluation_pvc.py", "scripts/smoke/smoke_ops_bridge.py --evaluate --evaluation-runtime"),
         }
         for identity, commands in scripts.items():
             steps = jobs[identity]["steps"]

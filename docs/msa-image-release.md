@@ -197,7 +197,7 @@ Actions 토큰의 같은 권한 부족을 입증하지는 않습니다. 비공�
 
 ```bash
 python3 -B -m unittest discover -s infrastructure/release -p 'test_*.py'
-PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_*.py'
+PYTHONPATH=. python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_*.py'
 ```
 
 단위 테스트 통과와 실제 GHCR push/pull·클러스터 배포 성공은 다릅니다. 최초 준비 도구는

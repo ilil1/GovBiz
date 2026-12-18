@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from check_msa import ROOT, REPOSITORY_ROOT, argo_errors
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, REPOSITORY_ROOT, argo_errors
 
 
 class MigrationGuards(unittest.TestCase):
@@ -18,8 +18,8 @@ class MigrationGuards(unittest.TestCase):
         self.assertEqual(REPOSITORY_ROOT / "infrastructure/gitops", ROOT)
 
     def test_bootstrap_charts_are_separate_from_platform_release_inputs(self):
-        from chart_paths import EVALUATION_CHARTS, SERVICE_CHARTS, PREFIX
-        from platform_release import DATA_PATHS
+        from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_CHARTS, SERVICE_CHARTS, PREFIX
+        from infrastructure.gitops.scripts.release.platform_release import DATA_PATHS
 
         def chart_paths(directory):
             return {p.parent.relative_to(REPOSITORY_ROOT).as_posix()
@@ -37,7 +37,7 @@ class MigrationGuards(unittest.TestCase):
                                     ("SKNETWORKS-FAMILY-AICAMP/SKN34-4th-1Team", "true")):
             with self.subTest(repository=repository):
                 result = subprocess.run(
-                    [sys.executable, "-B", str(ROOT / "scripts/sync_images.py"), "--write"],
+                    [sys.executable, "-B", str(ROOT / "scripts/release/sync_images.py"), "--write"],
                     capture_output=True, text=True, timeout=10,
                     env=os.environ | {"GITHUB_REPOSITORY": repository, "MSA_PROMOTION_ENABLED": enabled,
                                       "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main"},

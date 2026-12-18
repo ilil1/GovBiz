@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import cluster_status as status
+from infrastructure.gitops.scripts.local import cluster_status as status
 
 
 def node():
@@ -276,7 +276,7 @@ class SnapshotTests(unittest.TestCase):
 
 
 def evaluation_apps():
-    from evaluation_release import argo_plan
+    from infrastructure.gitops.scripts.release.evaluation_release import argo_plan
 
     return [
         {

@@ -2,7 +2,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-import ops_compose_web_switch as web
+from infrastructure.compose.scripts import ops_compose_web_switch as web
 
 
 class WebSwitchTests(unittest.TestCase):

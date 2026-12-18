@@ -7,8 +7,8 @@ import { resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { chromium } from '../../../frontend/web/node_modules/playwright-core/index.mjs'
-import { withRestoreProxy } from '../scripts/ops_restore_proxy.mjs'
-import { checkRestoreBrowser } from '../scripts/ops_restore_browser.mjs'
+import { withRestoreProxy } from '../../backup/scripts/ops_restore_proxy.mjs'
+import { checkRestoreBrowser } from '../../backup/scripts/ops_restore_browser.mjs'
 
 const at = '2026-10-03T00:00:00Z'
 const dataset = {
@@ -174,7 +174,7 @@ test('restore contract CLI records only a fixed failure phase', async () => {
   try {
     const input = resolve(directory, 'responses.json')
     await writeFile(input, 'private-fixture-not-json')
-    const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-transform-types', fileURLToPath(new URL('../scripts/check_ops_restore_ui.mjs', import.meta.url)), input], { encoding: 'utf8', timeout: 20000, windowsHide: true })
+    const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-transform-types', fileURLToPath(new URL('../../backup/scripts/check_ops_restore_ui.mjs', import.meta.url)), input], { encoding: 'utf8', timeout: 20000, windowsHide: true })
     assert.equal(result.status, 1)
     assert.equal(result.stdout, '')
     assert.equal(result.stderr, 'BRIDGE_RESTORE_WEB_INPUT\n')

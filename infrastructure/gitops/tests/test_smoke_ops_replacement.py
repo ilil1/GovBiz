@@ -9,9 +9,9 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_bridge
-import smoke_ops_evaluation as evaluation
-import smoke_ops_replacement as smoke
+from infrastructure.gitops.scripts.local import ops_bridge
+from infrastructure.gitops.scripts.smoke import smoke_ops_evaluation as evaluation
+from infrastructure.gitops.scripts.smoke import smoke_ops_replacement as smoke
 
 PROJECT = "govbiz-bridge-smoke-0123456789"
 RUN_ID = "8f54ebfc-8692-4f71-836e-8ad9debce471"

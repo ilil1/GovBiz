@@ -10,9 +10,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import deployment
-import gitops_preservation as preservation
-import gitops_runtime as runtime
+from infrastructure.gitops.scripts.release import deployment
+from infrastructure.gitops.scripts.argocd import gitops_preservation as preservation
+from infrastructure.gitops.scripts.argocd import gitops_runtime as runtime
 import yaml
 from repository import Fork
 

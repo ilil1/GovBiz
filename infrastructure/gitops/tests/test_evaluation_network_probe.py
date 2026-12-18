@@ -8,7 +8,7 @@ import socket
 import unittest
 from unittest.mock import MagicMock, patch
 
-import evaluation_network_probe as probe
+from infrastructure.gitops.scripts.validation import evaluation_network_probe as probe
 
 
 class ProbeTests(unittest.TestCase):
@@ -41,7 +41,7 @@ class ProbeTests(unittest.TestCase):
             ("time.sleep", lambda *_args: None),
             ("time.monotonic", self.monotonic),
         ):
-            patcher = patch("evaluation_network_probe." + target, replacement)
+            patcher = patch("infrastructure.gitops.scripts.validation.evaluation_network_probe." + target, replacement)
             patcher.start()
             self.addCleanup(patcher.stop)
 

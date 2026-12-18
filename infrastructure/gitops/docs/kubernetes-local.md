@@ -11,7 +11,7 @@ EKS와 같은 업무 서비스 4개와 평가 실행기에 로컬 웹을 추가�
 ```bash
 cd infrastructure/gitops
 kubectl kustomize applications/overlays/local
-python -B scripts/check_kubernetes.py
+python -B scripts/validation/check_kubernetes.py
 helm template govbiz-data-ops-mysql charts/govbiz-mysql --namespace govbiz-msa \
   -f charts/govbiz-mysql/environments/local/ops-mysql/values.yaml
 ```

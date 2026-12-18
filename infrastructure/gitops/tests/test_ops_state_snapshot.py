@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_state_snapshot as snapshot
+from infrastructure.backup.scripts import ops_state_snapshot as snapshot
 from test_ops_database_login import accounts
 from test_ops_db_snapshot import payload as db_payload
 from test_ops_runtime_keys import REQUEST as RECEIPT_REQUEST

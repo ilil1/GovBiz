@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_initial_runtime as rollout
+from infrastructure.gitops.scripts.local import ops_initial_runtime as rollout
 
 REQUEST = "a89c84d3-e23a-440f-a74a-ce2ab9c628fc"
 IMAGE = "sha256:" + "b" * 64

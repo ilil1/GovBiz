@@ -70,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           gh auth setup-git
-          python3 -B infrastructure/gitops/scripts/platform_release.py --environment eks --sha "$SOURCE_SHA"
+          python3 -B infrastructure/gitops/scripts/release/platform_release.py --environment eks --sha "$SOURCE_SHA"
 
   backend:
     needs: gate

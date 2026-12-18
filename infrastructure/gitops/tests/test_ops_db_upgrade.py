@@ -16,9 +16,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
-import ops_db_upgrade as upgrade
-import ops_db_upgrade_probe as probe
-import ops_initial_migration as initial
+from infrastructure.backup.scripts import ops_db_upgrade as upgrade
+from infrastructure.backup.scripts import ops_db_upgrade_probe as probe
+from infrastructure.gitops.scripts.local import ops_initial_migration as initial
 from test_ops_db_snapshot import payload as db_payload
 
 IMAGE = "sha256:" + "a" * 64

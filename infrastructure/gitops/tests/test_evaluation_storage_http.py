@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
-import evaluation_storage_http as http
+from infrastructure.gitops.scripts.local import evaluation_storage_http as http
 
 REQUEST = "11111111-1111-4111-8111-111111111111"
 FLOW = "22222222-2222-4222-8222-222222222222"

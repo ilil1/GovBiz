@@ -2,9 +2,9 @@
 
 import unittest
 
-import ops_database_restore_probe
-import ops_volume_restore_probe
-import smoke_ops_evaluation
+from infrastructure.backup.scripts import ops_database_restore_probe
+from infrastructure.backup.scripts import ops_volume_restore_probe
+from infrastructure.gitops.scripts.smoke import smoke_ops_evaluation
 from test_smoke_ops_backup import EXPECTED, RELEASE
 
 

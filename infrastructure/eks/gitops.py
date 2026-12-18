@@ -22,18 +22,18 @@ import deploy
 import release
 from ops_traces import TRACE_ENV, LANGFUSE_ORIGIN
 
-sys.path.insert(0, str(ROOT / "infrastructure/gitops/scripts"))
-from app_manifests import (
+sys.path.insert(0, str(ROOT))
+from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, HOOKS, build, overlay_values, release_files, render_apps, render_release,
     git_references, runtime_settings, synced_version,
 )
-from deployment_candidate import (
+from infrastructure.gitops.scripts.release.deployment_candidate import (
     encoded,
     git_bytes,
     tracked_files,
     write_files,
 )
-from local_release import (
+from infrastructure.gitops.scripts.release.local_release import (
     PROMPT_ENV,
     deployment_hooks,
     has_extra_settings,

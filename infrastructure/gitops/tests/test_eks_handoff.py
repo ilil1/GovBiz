@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import eks_handoff as handoff
+from infrastructure.backup.scripts import eks_handoff as handoff
 import yaml
 
 

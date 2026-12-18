@@ -36,6 +36,20 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 로컬 자동 동기화는 [로컬 Overlay](applications/overlays/local/)를 사용합니다.
 개인 개발 상태와 kubeconfig는 Git에서 제외한 `.local/fork/`에 그대로 보관합니다.
 
+## 작업별 실행 도구
+
+| 작업 | 디렉터리 | 주요 파일 |
+| --- | --- | --- |
+| 배포 설정 발행 | [release](scripts/release/) | [local_release.py](scripts/release/local_release.py), [platform_release.py](scripts/release/platform_release.py) |
+| Argo CD Application 구성 | [argocd](scripts/argocd/) | [platform_argo.py](scripts/argocd/platform_argo.py), [EKS 연동](../eks/gitops.py) |
+| 배포 전 설정 검증 | [validation](scripts/validation/) | [check_kubernetes.py](scripts/validation/check_kubernetes.py) |
+| 로컬 kind 환경 관리 | [local](scripts/local/) | [fork_cluster.py](scripts/local/fork_cluster.py) |
+| 배포 후 동작 확인 | [smoke](scripts/smoke/) | [smoke_msa.py](scripts/smoke/smoke_msa.py) |
+| Compose 유지보수 | [compose/scripts](../compose/scripts/) | [ops_compose_maintenance_operation.py](../compose/scripts/ops_compose_maintenance_operation.py) |
+| 데이터 백업·복원 | [backup/scripts](../backup/scripts/) | [ops_state_snapshot.py](../backup/scripts/ops_state_snapshot.py) |
+
+관련 테스트는 [tests](tests/)에서 관리합니다. 저장소 루트에서 `PYTHONPATH=. python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_platform_argo.py'`처럼 대상 파일을 지정합니다.
+
 ## Argo CD 배포 단위
 
 필수 CI를 통과한 커밋에서 배포 태그를 발행합니다. 각 Application을 등록한 뒤에는 Argo CD가 설정된 태그 또는 브랜치를 자동 추적합니다.
@@ -206,11 +220,11 @@ kubectl 1.36 계열이 필요합니다. 클러스터 생성이나 기존 컨텍�
 cd infrastructure/gitops
 python3 -m venv .tools/venv
 .tools/venv/bin/python -m pip install -r scripts/requirements.txt
-.tools/venv/bin/python -B scripts/check_repository.py
-.tools/venv/bin/python -B scripts/check_kubernetes.py
-.tools/venv/bin/python -B scripts/check_msa.py
-.tools/venv/bin/python -B scripts/check_portfolio.py
-PYTHONPATH=scripts .tools/venv/bin/python -B -m unittest discover -s tests -p 'test_*.py'
+.tools/venv/bin/python -B scripts/validation/check_repository.py
+.tools/venv/bin/python -B scripts/validation/check_kubernetes.py
+.tools/venv/bin/python -B scripts/validation/check_msa.py
+.tools/venv/bin/python -B scripts/validation/check_portfolio.py
+PYTHONPATH=../.. .tools/venv/bin/python -B -m unittest discover -s tests -p 'test_*.py'
 git diff --check
 ```
 
@@ -233,7 +247,7 @@ Windows에서는 Docker Desktop Linux 컨테이너와 WSL2를 사용합니다.
 ## 실제 격리 클러스터 검증
 
 [네 서비스 실행 안내](docs/msa-local.md)에 따라 저장소 루트에서 서비스 이미지를 빌드한 뒤
-이 디렉터리의 `scripts/smoke_msa.py`를 실행합니다. 임의 이름의 새 kind 클러스터만 만들며,
+이 디렉터리의 `scripts/smoke/smoke_msa.py`를 실행합니다. 임의 이름의 새 kind 클러스터만 만들며,
 성공·실패 후 자신이 만든 클러스터와 테스트 데이터를 삭제합니다. 기존 Compose 볼륨·RDS·실제
 환경 파일·유료 AI는 사용하지 않습니다. 기존 개발 컨테이너를 임의 중지하지 않습니다.
 

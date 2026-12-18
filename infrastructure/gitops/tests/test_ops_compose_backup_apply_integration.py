@@ -17,11 +17,11 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_compose_maintenance_operation as operation
-import ops_compose_maintenance_quiesce as quiet
-import ops_compose_maintenance_volume as volume
-import ops_compose_maintenance_api_last as api_last
-import ops_compose_maintenance_recovery as recovery
+from infrastructure.compose.scripts import ops_compose_maintenance_operation as operation
+from infrastructure.compose.scripts import ops_compose_maintenance_quiesce as quiet
+from infrastructure.compose.scripts import ops_compose_maintenance_volume as volume
+from infrastructure.compose.scripts import ops_compose_maintenance_api_last as api_last
+from infrastructure.compose.scripts import ops_compose_maintenance_recovery as recovery
 import test_ops_compose_maintenance_capture_integration as fixture
 import test_ops_compose_maintenance_integration as integration
 
@@ -284,9 +284,9 @@ except ModuleNotFoundError:
     y.SafeLoader=type('Loader',(),{'add_constructor':classmethod(lambda *a:None)})
     y.resolver=types.SimpleNamespace(BaseResolver=types.SimpleNamespace(DEFAULT_MAPPING_TAG='unused'))
     sys.modules['yaml']=y
-import ops_compose_maintenance_capture as capture
-import ops_compose_maintenance_operation as operation
-import ops_compose_maintenance_quiesce as quiet
+from infrastructure.compose.scripts import ops_compose_maintenance_capture as capture
+from infrastructure.compose.scripts import ops_compose_maintenance_operation as operation
+from infrastructure.compose.scripts import ops_compose_maintenance_quiesce as quiet
 p=json.loads(sys.argv[1]); marker=p.pop('marker'); volumes=p.pop('volumes')
 operation.SYNC_RECOVERY_VERIFIED=True
 real=quiet.database.read_json

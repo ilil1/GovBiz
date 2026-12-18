@@ -5,8 +5,8 @@ import unittest
 from unittest.mock import patch
 
 import yaml
-import catalog_once
-from catalog_once import job
+from infrastructure.gitops.scripts.local import catalog_once
+from infrastructure.gitops.scripts.local.catalog_once import job
 
 
 class CatalogOnceTests(unittest.TestCase):
@@ -47,10 +47,10 @@ class CatalogOnceTests(unittest.TestCase):
             with patch("sys.argv", ["catalog_once.py", "--state-dir", directory,
                        "--run-id", "plan-only", "--sources", "KSTARTUP", "--max-usd", "1",
                        "--env-file", str(source_key)]), \
-                    patch("catalog_once.load_settings", return_value={"repository": "alice/project"}), \
-                    patch("catalog_once.commands", return_value=(["kubectl"], ["kubectl", "-n", "govbiz-msa"], [])), \
-                    patch("catalog_once.verify_context"), patch("catalog_once.run", side_effect=run), \
-                    patch("catalog_once.patch_secret") as secret:
+                    patch("infrastructure.gitops.scripts.local.catalog_once.load_settings", return_value={"repository": "alice/project"}), \
+                    patch("infrastructure.gitops.scripts.local.catalog_once.commands", return_value=(["kubectl"], ["kubectl", "-n", "govbiz-msa"], [])), \
+                    patch("infrastructure.gitops.scripts.local.catalog_once.verify_context"), patch("infrastructure.gitops.scripts.local.catalog_once.run", side_effect=run), \
+                    patch("infrastructure.gitops.scripts.local.catalog_once.patch_secret") as secret:
                 catalog_once.main()
             secret.assert_called_once_with(["kubectl", "-n", "govbiz-msa"], "catalog-runtime",
                                            {"KSTARTUP_API_KEY": "source-fixture"})
@@ -75,10 +75,10 @@ class CatalogOnceTests(unittest.TestCase):
                 return ""
             with patch("sys.argv", ["catalog_once.py", "--state-dir", directory,
                        "--run-id", "apply", "--sources", "KSTARTUP", "--max-usd", "1", "--apply"]), \
-                    patch("catalog_once.load_settings", return_value={"repository": "alice/project"}), \
-                    patch("catalog_once.commands", return_value=(["kubectl"], ["kubectl", "-n", "govbiz-msa"], [])), \
-                    patch("catalog_once.verify_context"), patch("catalog_once.run", side_effect=run), \
-                    patch("catalog_once.patch_secret") as secret, self.assertRaises(SystemExit):
+                    patch("infrastructure.gitops.scripts.local.catalog_once.load_settings", return_value={"repository": "alice/project"}), \
+                    patch("infrastructure.gitops.scripts.local.catalog_once.commands", return_value=(["kubectl"], ["kubectl", "-n", "govbiz-msa"], [])), \
+                    patch("infrastructure.gitops.scripts.local.catalog_once.verify_context"), patch("infrastructure.gitops.scripts.local.catalog_once.run", side_effect=run), \
+                    patch("infrastructure.gitops.scripts.local.catalog_once.patch_secret") as secret, self.assertRaises(SystemExit):
                 catalog_once.main()
             secret.assert_not_called()
             self.assertTrue(any("exec" in command for command in commands))

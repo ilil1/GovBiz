@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_runtime_keys as keys
+from infrastructure.backup.scripts import ops_runtime_keys as keys
 from test_ops_database_login import accounts
 
 IMAGE = "sha256:" + "a" * 64

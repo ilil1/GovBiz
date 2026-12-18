@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-import ops_core_restore_fixture as fixture
+from infrastructure.gitops.scripts.smoke import ops_core_restore_fixture as fixture
 
 DATABASE = "a" * 64
 CONTAINER = "b" * 64

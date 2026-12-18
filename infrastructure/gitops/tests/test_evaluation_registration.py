@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-import evaluation_release as release
+from infrastructure.gitops.scripts.release import evaluation_release as release
 from repository import Fork
 from test_evaluation_chart import bundle
 

@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_compose_maintenance_operation as op
+from infrastructure.compose.scripts import ops_compose_maintenance_operation as op
 
 
 class OperationTests(unittest.TestCase):
@@ -71,11 +71,11 @@ class OperationTests(unittest.TestCase):
         with (
             patch.object(op, "SYNC_RECOVERY_VERIFIED", True),
             patch(
-                "ops_compose_maintenance_recovery.journal_lock",
+                "infrastructure.compose.scripts.ops_compose_maintenance_recovery.journal_lock",
                 return_value=nullcontext(),
             ),
-            patch("ops_compose_maintenance_key.read_private_key", return_value=b"x"),
-            patch("ops_compose_maintenance_space.check_destination"),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_key.read_private_key", return_value=b"x"),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_space.check_destination"),
             patch.object(op, "preview", side_effect=self.preview),
             patch.object(
                 op.quiet,
@@ -88,10 +88,10 @@ class OperationTests(unittest.TestCase):
                     for name in op.quiet.WRITER_SERVICES
                 },
             ),
-            patch("ops_compose_maintenance_recovery.fingerprints", return_value={}),
-            patch("ops_compose_maintenance_api_last._code_matches", return_value=True),
-            patch("ops_compose_maintenance_recovery.write_journal", return_value=(1, 2)),
-            patch("ops_compose_maintenance_recovery.remove_journal"),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_recovery.fingerprints", return_value={}),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_api_last._code_matches", return_value=True),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_recovery.write_journal", return_value=(1, 2)),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_recovery.remove_journal"),
             patch.object(op.capture, "mysql_query", return_value=lambda _: "0"),
             patch.object(op.storage, "inspect", side_effect=self.inspect),
             patch.object(op.storage, "run", side_effect=self.docker),
@@ -100,7 +100,7 @@ class OperationTests(unittest.TestCase):
             patch.object(op.quiet, "check_quiet"),
             patch.object(op.schedule, "guard_window"),
             patch.object(op.capture, "create_snapshot", side_effect=action),
-            patch("ops_compose_maintenance_api_last.restore_api_last", side_effect=restore),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_api_last.restore_api_last", side_effect=restore),
         ):
             return op.apply(**self.options)
 
@@ -111,10 +111,10 @@ class OperationTests(unittest.TestCase):
             web_plan={"project": "web", "checkout": "checkout", "override": "override"},
         )
         with (
-            patch("ops_compose_upgrade_handoff.UPGRADE_HANDOFF_VERIFIED", True),
-            patch("ops_compose_upgrade_runner.UPGRADE_EXECUTION_VERIFIED", True),
-            patch("ops_compose_cleanup_runner.CLEANUP_HELPER_VERIFIED", True),
-            patch("ops_compose_web_switch.preflight", side_effect=ValueError("web blocked")),
+            patch("infrastructure.compose.scripts.ops_compose_upgrade_handoff.UPGRADE_HANDOFF_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_upgrade_runner.UPGRADE_EXECUTION_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_cleanup_runner.CLEANUP_HELPER_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_web_switch.preflight", side_effect=ValueError("web blocked")),
             self.assertRaisesRegex(ValueError, "web blocked"),
         ):
             self.invoke(lambda **_: self.fail("must not capture"))
@@ -129,23 +129,23 @@ class OperationTests(unittest.TestCase):
         ids = {"ops-service": "new"}
         receipt = {"project": "test", "identities": ids, "backup": "backup"}
         with (
-            patch("ops_compose_upgrade_handoff.UPGRADE_HANDOFF_VERIFIED", True),
-            patch("ops_compose_upgrade_runner.UPGRADE_EXECUTION_VERIFIED", True),
-            patch("ops_compose_cleanup_runner.CLEANUP_HELPER_VERIFIED", True),
-            patch("ops_compose_web_switch.preflight"),
-            patch("ops_compose_release_switch.preflight"),
-            patch("ops_compose_maintenance_restore._image"),
+            patch("infrastructure.compose.scripts.ops_compose_upgrade_handoff.UPGRADE_HANDOFF_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_upgrade_runner.UPGRADE_EXECUTION_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_cleanup_runner.CLEANUP_HELPER_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_web_switch.preflight"),
+            patch("infrastructure.compose.scripts.ops_compose_release_switch.preflight"),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_restore._image"),
             patch.object(op, "_check_upgrade_storage"),
             patch(
-                "ops_compose_upgrade_handoff.snapshot_and_migrate", return_value={"status": "OK"}
+                "infrastructure.compose.scripts.ops_compose_upgrade_handoff.snapshot_and_migrate", return_value={"status": "OK"}
             ),
             patch(
-                "ops_compose_release_switch.switch_locked",
+                "infrastructure.compose.scripts.ops_compose_release_switch.switch_locked",
                 return_value={"status": "RESTORED_NEW", "identities": ids},
             ),
-            patch("ops_compose_web_switch.switch", side_effect=ValueError("synthetic web error")),
-            patch("ops_compose_maintenance_recovery.private_path", side_effect=lambda path: path),
-            patch("ops_compose_upgrade_helper._read", return_value=receipt),
+            patch("infrastructure.compose.scripts.ops_compose_web_switch.switch", side_effect=ValueError("synthetic web error")),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_recovery.private_path", side_effect=lambda path: path),
+            patch("infrastructure.compose.scripts.ops_compose_upgrade_helper._read", return_value=receipt),
             patch.object(op.os.path, "lexists", return_value=False),
         ):
             result = self.invoke(lambda **_: self.fail("must not capture"))
@@ -161,23 +161,23 @@ class OperationTests(unittest.TestCase):
         ids = {"ops-service": "new"}
         receipt = {"project": "test", "identities": ids, "backup": "backup"}
         with (
-            patch("ops_compose_upgrade_handoff.UPGRADE_HANDOFF_VERIFIED", True),
-            patch("ops_compose_upgrade_runner.UPGRADE_EXECUTION_VERIFIED", True),
-            patch("ops_compose_cleanup_runner.CLEANUP_HELPER_VERIFIED", True),
-            patch("ops_compose_web_switch.preflight"),
-            patch("ops_compose_release_switch.preflight"),
-            patch("ops_compose_maintenance_restore._image"),
+            patch("infrastructure.compose.scripts.ops_compose_upgrade_handoff.UPGRADE_HANDOFF_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_upgrade_runner.UPGRADE_EXECUTION_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_cleanup_runner.CLEANUP_HELPER_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_web_switch.preflight"),
+            patch("infrastructure.compose.scripts.ops_compose_release_switch.preflight"),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_restore._image"),
             patch.object(op, "_check_upgrade_storage"),
             patch(
-                "ops_compose_upgrade_handoff.snapshot_and_migrate", return_value={"status": "OK"}
+                "infrastructure.compose.scripts.ops_compose_upgrade_handoff.snapshot_and_migrate", return_value={"status": "OK"}
             ),
             patch(
-                "ops_compose_release_switch.switch_locked",
+                "infrastructure.compose.scripts.ops_compose_release_switch.switch_locked",
                 return_value={"status": "RESTORED_NEW", "identities": ids},
             ),
-            patch("ops_compose_web_switch.switch", side_effect=KeyboardInterrupt()),
-            patch("ops_compose_maintenance_recovery.private_path", side_effect=lambda path: path),
-            patch("ops_compose_upgrade_helper._read", return_value=receipt),
+            patch("infrastructure.compose.scripts.ops_compose_web_switch.switch", side_effect=KeyboardInterrupt()),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_recovery.private_path", side_effect=lambda path: path),
+            patch("infrastructure.compose.scripts.ops_compose_upgrade_helper._read", return_value=receipt),
             patch.object(op.os.path, "lexists", return_value=False),
         ):
             result = self.invoke(lambda **_: self.fail("must not capture"))
@@ -201,7 +201,7 @@ class OperationTests(unittest.TestCase):
                 raise ValueError("synthetic precommit uncertain")
 
         with (
-            patch("ops_compose_upgrade_helper.require_settled", side_effect=verify),
+            patch("infrastructure.compose.scripts.ops_compose_upgrade_helper.require_settled", side_effect=verify),
             self.assertRaisesRegex(ValueError, "precommit uncertain"),
         ):
             self.invoke(lambda **_: {"status": "VERIFIED"})
@@ -210,7 +210,7 @@ class OperationTests(unittest.TestCase):
     def test_commit_marker_forbids_original_writer_restart(self):
         with (
             patch(
-                "ops_compose_release_journal.guard_original_recovery",
+                "infrastructure.compose.scripts.ops_compose_release_journal.guard_original_recovery",
                 side_effect=ValueError("commit marker"),
             ),
             self.assertRaisesRegex(ValueError, "commit marker"),
@@ -222,7 +222,7 @@ class OperationTests(unittest.TestCase):
     def test_uncertain_migration_helper_prevents_writer_restart(self):
         with (
             patch(
-                "ops_compose_upgrade_helper.require_settled",
+                "infrastructure.compose.scripts.ops_compose_upgrade_helper.require_settled",
                 side_effect=ValueError("synthetic helper uncertain"),
             ),
             self.assertRaisesRegex(ValueError, "synthetic helper uncertain"),
@@ -230,29 +230,6 @@ class OperationTests(unittest.TestCase):
             self.invoke(lambda **_: {"status": "VERIFIED"})
         self.assertEqual(self.actions, ["stop", "pause"])
         self.assertFalse(self.state["accepting"] or self.state["sync"])
-
-    def test_postcutover_cleanup_runs_inside_frozen_boundary_before_restore(self):
-        self.options.update(
-            cleanup_image="sha256:" + "a" * 64,
-            cleanup_archive="synthetic-archive",
-            cutover_proof="synthetic-proof",
-        )
-
-        def cleanup(**kwargs):
-            self.assertFalse(self.state["sync"] or self.state["accepting"])
-            self.assertEqual(kwargs["cutover_proof"], "synthetic-proof")
-            self.actions.append("cleanup")
-            return {"status": "VERIFIED", "eligible": 1, "deleted": 1}
-
-        with (
-            patch.object(op, "_check_cleanup_options"),
-            patch.object(op.quiet, "suspend_writers", return_value=nullcontext({})),
-            patch.object(op.quiet, "_check_volume_fingerprints"),
-            patch("ops_compose_postcutover_cleanup.run_frozen", side_effect=cleanup),
-        ):
-            result = self.invoke(lambda **_: self.fail("Unexpected snapshot"))
-        self.assertEqual(result["deleted"], 1)
-        self.assertEqual(self.actions, ["stop", "pause", "cleanup", "start", "resume"])
 
     def test_conflict_leaves_sync_stopped(self):
         def conflict(**_):
@@ -317,8 +294,8 @@ class OperationTests(unittest.TestCase):
         self.options["upgrade_image"] = "sha256:" + "a" * 64
         with (
             patch.object(op, "SYNC_RECOVERY_VERIFIED", True),
-            patch("ops_compose_upgrade_handoff.UPGRADE_HANDOFF_VERIFIED", False),
-            patch("ops_compose_maintenance_key.read_private_key") as read_key,
+            patch("infrastructure.compose.scripts.ops_compose_upgrade_handoff.UPGRADE_HANDOFF_VERIFIED", False),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_key.read_private_key") as read_key,
             patch.object(op.storage, "run") as docker,
         ):
             with self.assertRaisesRegex(ValueError, "handoff remains disabled"):
@@ -339,11 +316,11 @@ class OperationTests(unittest.TestCase):
         with (
             patch.object(op, "SYNC_RECOVERY_VERIFIED", True),
             patch(
-                "ops_compose_maintenance_recovery.journal_lock",
+                "infrastructure.compose.scripts.ops_compose_maintenance_recovery.journal_lock",
                 return_value=nullcontext(),
             ),
-            patch("ops_compose_maintenance_key.read_private_key", return_value=b"x"),
-            patch("ops_compose_maintenance_space.check_destination"),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_key.read_private_key", return_value=b"x"),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_space.check_destination"),
             patch.object(op, "preview", side_effect=self.preview),
             patch.object(op.capture, "mysql_query", return_value=lambda _: "0"),
             patch.object(
@@ -351,8 +328,8 @@ class OperationTests(unittest.TestCase):
                 "inspect_source",
                 return_value={"ops-service": {}, "ops-sync": {}},
             ),
-            patch("ops_compose_maintenance_api_last._code_matches", return_value=False),
-            patch("ops_compose_maintenance_recovery.write_journal") as journal,
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_api_last._code_matches", return_value=False),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_recovery.write_journal") as journal,
             patch.object(op.storage, "run") as docker,
         ):
             with self.assertRaisesRegex(ValueError, "configuration differ"):
@@ -394,7 +371,7 @@ class UpgradeStoragePreflightTests(unittest.TestCase):
                 self.check(self.external, None)
         docker.assert_not_called()
 
-    @patch("ops_compose_external_backup.EXTERNAL_COPY_VERIFIED", False)
+    @patch("infrastructure.compose.scripts.ops_compose_external_backup.EXTERNAL_COPY_VERIFIED", False)
     def test_disabled_guards_fail_before_docker(self):
         with patch.object(op.storage, "run") as docker:
             with self.assertRaisesRegex(ValueError, "guards remain disabled"):
@@ -403,15 +380,15 @@ class UpgradeStoragePreflightTests(unittest.TestCase):
 
     def test_enabled_preflight_checks_external_directories_and_owned_volume(self):
         with (
-            patch("ops_compose_external_backup.EXTERNAL_COPY_VERIFIED", True),
-            patch("ops_compose_external_backup_docker.DOCKER_EXTERNAL_COPY_VERIFIED", True),
-            patch("ops_compose_external_backup_handoff.EXTERNAL_HANDOFF_VERIFIED", True),
-            patch("ops_compose_vector_cache_journal.VECTOR_JOURNAL_VERIFIED", True),
-            patch("ops_compose_vector_cache_runner.VECTOR_HELPER_VERIFIED", True),
-            patch("ops_compose_vector_cache_volume.VOLUME_PREPARATION_VERIFIED", True),
-            patch("ops_compose_vector_cache_volume.verify_ready") as proof,
-            patch("ops_compose_external_backup_handoff._wsl_external_directories") as directories,
-            patch("ops_compose_vector_cache_runner._volume") as volume,
+            patch("infrastructure.compose.scripts.ops_compose_external_backup.EXTERNAL_COPY_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_external_backup_docker.DOCKER_EXTERNAL_COPY_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_external_backup_handoff.EXTERNAL_HANDOFF_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_vector_cache_journal.VECTOR_JOURNAL_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_vector_cache_runner.VECTOR_HELPER_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_vector_cache_volume.VOLUME_PREPARATION_VERIFIED", True),
+            patch("infrastructure.compose.scripts.ops_compose_vector_cache_volume.verify_ready") as proof,
+            patch("infrastructure.compose.scripts.ops_compose_external_backup_handoff._wsl_external_directories") as directories,
+            patch("infrastructure.compose.scripts.ops_compose_vector_cache_runner._volume") as volume,
         ):
             self.check(self.external, self.vector)
         directories.assert_called_once()

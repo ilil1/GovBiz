@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 
 import yaml
-from check_msa import REPOSITORY_ROOT
-from deployment_candidate import HELM_VERSION
+from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT
+from infrastructure.gitops.scripts.release.deployment_candidate import HELM_VERSION
 
 
 class InfraToolchainTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class InfraToolchainTests(unittest.TestCase):
                 check = (
                     "unittest discover"
                     if name == "kubernetes-manifests"
-                    else "scripts/check_msa.py"
+                    else "scripts/validation/check_msa.py"
                 )
                 tests = next(
                     i for i, step in enumerate(steps) if check in step.get("run", "")
@@ -70,7 +70,7 @@ class InfraToolchainTests(unittest.TestCase):
         name, step = discoveries[0]
         self.assertEqual(name, "kubernetes-manifests")
         self.assertEqual(
-            step["run"], "PYTHONPATH=scripts python -B -m unittest discover -s tests -p 'test_*.py'"
+            step["run"], "PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'"
         )
         self.assertNotIn("if", step)
         self.assertNotIn("continue-on-error", step)

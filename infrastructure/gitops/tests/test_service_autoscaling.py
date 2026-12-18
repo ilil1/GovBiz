@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import unittest
 
-from check_msa import policy_errors, render
+from infrastructure.gitops.scripts.validation.check_msa import policy_errors, render
 
 
 AUTOSCALING = {

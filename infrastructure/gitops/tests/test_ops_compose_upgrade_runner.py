@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-import ops_compose_upgrade_runner as runner
+from infrastructure.compose.scripts import ops_compose_upgrade_runner as runner
 
 
 class MigrationRunnerTests(unittest.TestCase):

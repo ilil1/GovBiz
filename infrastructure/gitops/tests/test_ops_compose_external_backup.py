@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_external_backup as external
-import ops_compose_external_backup_docker as reader
-import ops_compose_maintenance_key as keys
-import ops_compose_maintenance_stream as stream
+from infrastructure.compose.scripts import ops_compose_external_backup as external
+from infrastructure.compose.scripts import ops_compose_external_backup_docker as reader
+from infrastructure.compose.scripts import ops_compose_maintenance_key as keys
+from infrastructure.compose.scripts import ops_compose_maintenance_stream as stream
 
 
 @unittest.skipUnless(os.name == "posix", "Private external backup requires POSIX")

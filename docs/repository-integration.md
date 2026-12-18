@@ -25,7 +25,7 @@
 - 앱 CI와 Infra CI: 루트 `.github/workflows/`
 
 GitOps 내부 상대 경로는 `infrastructure/gitops/`를 기준으로 유지한다. 예를 들어 저장소 루트에서
-`python3 -B infrastructure/gitops/scripts/check_repository.py`를 실행할 수 있다.
+`python3 -B infrastructure/gitops/scripts/validation/check_repository.py`를 실행할 수 있다.
 GitHub Actions는 루트 `.github/workflows/`만 읽으므로 예전 Infra CI도 그곳으로 옮겼다.
 Argo CD의 repository URL·`main` revision·chart 경로는 통합 저장소에 맞춘다.
 

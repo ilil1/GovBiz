@@ -8,17 +8,17 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_compose_cutover_proof as proof
-import ops_compose_maintenance_api_last as api_last
-import ops_compose_maintenance_operation as operation
-import ops_compose_release_commit as commit
-import ops_compose_release_journal as journal
-import ops_compose_release_recovery as partial
-import ops_compose_release_resume as resume
-import ops_compose_release_runtime as runtime
-import ops_compose_release_switch as switch
+from infrastructure.compose.scripts import ops_compose_cutover_proof as proof
+from infrastructure.compose.scripts import ops_compose_maintenance_api_last as api_last
+from infrastructure.compose.scripts import ops_compose_maintenance_operation as operation
+from infrastructure.compose.scripts import ops_compose_release_commit as commit
+from infrastructure.compose.scripts import ops_compose_release_journal as journal
+from infrastructure.compose.scripts import ops_compose_release_recovery as partial
+from infrastructure.compose.scripts import ops_compose_release_resume as resume
+from infrastructure.compose.scripts import ops_compose_release_runtime as runtime
+from infrastructure.compose.scripts import ops_compose_release_switch as switch
 import test_ops_compose_upgrade_integration as fixture
-from ops_compose_upgrade_runner import ROOT
+from infrastructure.compose.scripts.ops_compose_upgrade_runner import ROOT
 from test_ops_compose_upgrade_integration import UpgradeMySQLIntegrationTests, run
 
 
@@ -240,7 +240,7 @@ class ComposeGateMySQLTests(UpgradeMySQLIntegrationTests):
             patch.object(
                 switch.target, "verify_targets", side_effect=ValueError("synthetic target failure")
             ),
-            patch("ops_compose_maintenance_capture.prefect_snapshot", return_value={}),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_capture.prefect_snapshot", return_value={}),
             patch.object(api_last, "_api_ready"),
         ):
             with switch.recovery.journal_lock(str(archive) + ".recovery"):

@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_compose_web_switch as web
+from infrastructure.compose.scripts import ops_compose_web_switch as web
 
 
 @unittest.skipUnless(

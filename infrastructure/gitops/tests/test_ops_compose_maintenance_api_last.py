@@ -4,12 +4,12 @@ import copy
 import unittest
 from unittest.mock import patch
 
-import ops_compose_maintenance_api_last as subject
-import ops_compose_maintenance_capture as capture
-import ops_compose_maintenance_operation as operation
-import ops_compose_maintenance_quiesce as quiet
-import ops_compose_maintenance_recovery as recovery
-import ops_compose_maintenance_schedule as schedule
+from infrastructure.compose.scripts import ops_compose_maintenance_api_last as subject
+from infrastructure.compose.scripts import ops_compose_maintenance_capture as capture
+from infrastructure.compose.scripts import ops_compose_maintenance_operation as operation
+from infrastructure.compose.scripts import ops_compose_maintenance_quiesce as quiet
+from infrastructure.compose.scripts import ops_compose_maintenance_recovery as recovery
+from infrastructure.compose.scripts import ops_compose_maintenance_schedule as schedule
 
 
 class ApiCodeMountTests(unittest.TestCase):

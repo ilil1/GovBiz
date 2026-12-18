@@ -9,18 +9,18 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
-import ops_compose_cleanup_runner as cleanup
-import ops_compose_external_backup as external_store
-import ops_compose_external_backup_docker as external_reader
-import ops_compose_external_backup_handoff as external
-import ops_compose_maintenance_operation as operation
-import ops_compose_maintenance_quiesce as quiet
-import ops_compose_upgrade_handoff as handoff
-import ops_compose_upgrade_helper as helper
-import ops_compose_upgrade_runner as runner
-import ops_compose_vector_cache_journal as journal
-import ops_compose_vector_cache_runner as vector
-import ops_compose_vector_cache_volume as cache_volume
+from infrastructure.compose.scripts import ops_compose_cleanup_runner as cleanup
+from infrastructure.compose.scripts import ops_compose_external_backup as external_store
+from infrastructure.compose.scripts import ops_compose_external_backup_docker as external_reader
+from infrastructure.compose.scripts import ops_compose_external_backup_handoff as external
+from infrastructure.compose.scripts import ops_compose_maintenance_operation as operation
+from infrastructure.compose.scripts import ops_compose_maintenance_quiesce as quiet
+from infrastructure.compose.scripts import ops_compose_upgrade_handoff as handoff
+from infrastructure.compose.scripts import ops_compose_upgrade_helper as helper
+from infrastructure.compose.scripts import ops_compose_upgrade_runner as runner
+from infrastructure.compose.scripts import ops_compose_vector_cache_journal as journal
+from infrastructure.compose.scripts import ops_compose_vector_cache_runner as vector
+from infrastructure.compose.scripts import ops_compose_vector_cache_volume as cache_volume
 from test_ops_compose_maintenance_integration import run
 from test_ops_compose_upgrade_integration import VERIFY, UpgradeMySQLIntegrationTests
 

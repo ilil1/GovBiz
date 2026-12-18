@@ -2,7 +2,7 @@
 
 import json
 
-from app_manifests import CLAIM, HOOKS, OPS, POD, RUNNER, target
+from infrastructure.gitops.scripts.release.app_manifests import CLAIM, HOOKS, OPS, POD, RUNNER, target
 
 
 def runtime_overlay(values):

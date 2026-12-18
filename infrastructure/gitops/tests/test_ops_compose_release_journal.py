@@ -4,7 +4,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-import ops_compose_release_journal as journal
+from infrastructure.compose.scripts import ops_compose_release_journal as journal
 
 
 class ReleaseJournalTests(unittest.TestCase):
@@ -151,7 +151,7 @@ class ReleaseJournalTests(unittest.TestCase):
             ),
             patch.object(journal, "_render", return_value=rendered or saved["original_render"]),
             patch(
-                "ops_compose_upgrade_handoff._archive_fingerprint",
+                "infrastructure.compose.scripts.ops_compose_upgrade_handoff._archive_fingerprint",
                 return_value=((1,), saved["backup_sha256"]),
             ),
             patch.object(
@@ -226,7 +226,7 @@ class ReleaseJournalTests(unittest.TestCase):
             patch.object(journal.helper, "_write") as write,
             patch.object(journal, "_render", side_effect=[old_render, new_render]),
             patch(
-                "ops_compose_upgrade_handoff._archive_fingerprint", return_value=((1,), "d" * 64)
+                "infrastructure.compose.scripts.ops_compose_upgrade_handoff._archive_fingerprint", return_value=((1,), "d" * 64)
             ),
             patch.object(
                 journal.helper.storage,
@@ -264,7 +264,7 @@ class ReleaseJournalTests(unittest.TestCase):
                 ],
             ),
             patch(
-                "ops_compose_upgrade_handoff._archive_fingerprint", return_value=((1,), "d" * 64)
+                "infrastructure.compose.scripts.ops_compose_upgrade_handoff._archive_fingerprint", return_value=((1,), "d" * 64)
             ),
             patch.object(
                 journal.helper.storage,
@@ -321,7 +321,7 @@ class ReleaseJournalTests(unittest.TestCase):
             patch.object(journal.helper, "_write") as write,
             patch.object(journal, "_render", return_value=saved["target_render"]),
             patch(
-                "ops_compose_upgrade_handoff._archive_fingerprint",
+                "infrastructure.compose.scripts.ops_compose_upgrade_handoff._archive_fingerprint",
                 return_value=((1,), saved["backup_sha256"]),
             ),
             patch.object(

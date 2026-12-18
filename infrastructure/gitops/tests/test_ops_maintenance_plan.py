@@ -9,8 +9,8 @@ from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_maintenance_plan as maintenance
 import test_ops_db_snapshot as db_tests
+from infrastructure.gitops.scripts.local import ops_maintenance_plan as maintenance
 
 
 def preflight():

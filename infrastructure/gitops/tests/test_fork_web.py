@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
-import fork_web as web
+from infrastructure.gitops.scripts.local import fork_web as web
 
 
 class WebForwardTests(unittest.TestCase):

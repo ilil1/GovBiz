@@ -10,7 +10,7 @@ from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import evaluation_storage_start as start
+from infrastructure.gitops.scripts.local import evaluation_storage_start as start
 from repository import Fork
 from test_evaluation_chart import bundle
 

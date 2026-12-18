@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 import yaml
-from check_msa import ROOT, SERVICES, argo_errors, policy_errors, render
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, argo_errors, policy_errors, render
 
 HELM = os.environ.get("HELM", "helm")
 
@@ -160,7 +160,7 @@ class MsaChartTests(unittest.TestCase):
         self.assertEqual([s for s in SERVICES if changed[s] != baseline[s]], ["ai-service"])
 
     def test_ops_declares_core_auth_and_unconnected_evaluation_explicitly(self):
-        from check_portfolio import free_runtime_errors
+        from infrastructure.gitops.scripts.validation.check_portfolio import free_runtime_errors
         resources = render("ops-service", HELM)
         deployment = next(item for item in resources if item["kind"] == "Deployment")
         env = {entry["name"]: entry.get("value") for entry in deployment["spec"]["template"]["spec"]["containers"][0]["env"]}

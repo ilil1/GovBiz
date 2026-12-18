@@ -14,7 +14,7 @@ from django.test import TestCase
 
 from .models import EvaluationArtifact, EvaluationArtifactImportProof, EvaluationArtifactWriter
 
-SCRIPTS = settings.BASE_DIR.parent.parent / "infrastructure/gitops/scripts"
+SCRIPTS = settings.BASE_DIR.parent.parent / "infrastructure/backup/scripts"
 database_stub = types.ModuleType("ops_db_snapshot")
 database_stub.TABLES = (
     "SELECT TABLE_NAME FROM information_schema.TABLES "

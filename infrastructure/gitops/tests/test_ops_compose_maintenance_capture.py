@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_maintenance_capture as capture
-import ops_compose_maintenance_volume as volume
+from infrastructure.compose.scripts import ops_compose_maintenance_capture as capture
+from infrastructure.compose.scripts import ops_compose_maintenance_volume as volume
 
 
 class CaptureTests(unittest.TestCase):
@@ -144,7 +144,7 @@ class CaptureTests(unittest.TestCase):
 
     def test_unverified_direct_capture_fails_before_any_io(self):
         with (
-            patch("ops_compose_maintenance_operation.SYNC_RECOVERY_VERIFIED", False),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_operation.SYNC_RECOVERY_VERIFIED", False),
             patch.object(capture.storage, "run") as docker,
         ):
             with self.assertRaisesRegex(ValueError, "disabled"):

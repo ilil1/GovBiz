@@ -8,9 +8,9 @@ from unittest.mock import Mock, patch
 
 import yaml
 
-import platform_release as release
-from deployment import commit_tree
-from deployment_candidate import git_bytes
+from infrastructure.gitops.scripts.release import platform_release as release
+from infrastructure.gitops.scripts.release.deployment import commit_tree
+from infrastructure.gitops.scripts.release.deployment_candidate import git_bytes
 
 
 class PlatformReleaseTests(unittest.TestCase):

@@ -45,7 +45,7 @@ AI는 상세 공고 답변 요청 시점에, Ops는 T6 회차 접수 시점에 �
 세 구성요소를 각각 1개로 설정한다. 이 명령은 클러스터를 변경하거나 모델을 호출하지 않는다.
 
 ```bash
-python3 infrastructure/gitops/scripts/check_evaluation.py \
+python3 infrastructure/gitops/scripts/validation/check_evaluation.py \
   --values-dir "${GOVBIZ_EVALUATION_VALUES:?검증한 평가 릴리스 values 디렉터리}" \
   --in-cluster "${GOVBIZ_LIVE_VALUES:?새 출력 디렉터리}"
 ```

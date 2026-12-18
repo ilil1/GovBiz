@@ -1,8 +1,11 @@
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
-from check_repository import REQUIRED, file_errors, index_errors
+import yaml
+
+from infrastructure.gitops.scripts.validation.check_repository import REQUIRED, file_errors, index_errors
 
 
 class RepositoryBoundaryTests(unittest.TestCase):
@@ -11,6 +14,22 @@ class RepositoryBoundaryTests(unittest.TestCase):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# Guide\n", encoding="utf-8")
+
+    def test_workflows_reference_existing_infrastructure_scripts(self):
+        root = Path(__file__).resolve().parents[3]
+        folders = tuple(root / "infrastructure" / name for name in ("gitops", "compose", "backup"))
+        for workflow in (root / ".github/workflows").glob("*.yml"):
+            config = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+            default = config.get("defaults", {}).get("run", {}).get("working-directory", ".")
+            for job in config["jobs"].values():
+                directory = job.get("defaults", {}).get("run", {}).get("working-directory", default)
+                for step in job.get("steps", []):
+                    cwd = root / step.get("working-directory", directory)
+                    for path in re.findall(r"[\w./-]*scripts/[\w./-]+\.(?:py|mjs)\b", step.get("run", "")):
+                        target = (cwd / path).resolve()
+                        if any(target.is_relative_to(folder) for folder in folders):
+                            with self.subTest(workflow=workflow.name, path=path):
+                                self.assertTrue(target.is_file(), target)
 
     def test_application_gitlinks_and_source_are_rejected(self):
         entries = [

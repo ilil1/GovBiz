@@ -9,7 +9,7 @@
 | [Prefect Server](prefect/chart.lock.yaml) | [PrefectHQ/prefect-helm](https://github.com/PrefectHQ/prefect-helm) | [Apache 2.0](LICENSE-Apache-2.0) |
 | [Langfuse](langfuse/chart.lock.yaml) | [공식 문서](https://langfuse.com/self-hosting/deployment/kubernetes-helm)가 안내하는 [커뮤니티 관리 저장소](https://github.com/langfuse/langfuse-k8s) | [MIT](LICENSE-Langfuse) |
 
-[배포 코드](../scripts/official_charts.py)는 Argo CD Multiple Sources로 공식 Helm 저장소와 환경별 Git values를 연결합니다.
+[배포 코드](../scripts/argocd/official_charts.py)는 Argo CD Multiple Sources로 공식 Helm 저장소와 환경별 Git values를 연결합니다.
 원본 패키지는 오프라인 대조용입니다. 기존 상태와 다르면 Application과 패치 파일 생성을 중단합니다.
 기존 데이터 인계가 필요 없으면 [제품별 신규 설치](../docs/platform-argo.md#공식-차트-신규-설치) 모드인 `--fresh`를 사용합니다.
 

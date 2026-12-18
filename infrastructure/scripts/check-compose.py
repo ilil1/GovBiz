@@ -497,7 +497,7 @@ print('PASS: ordinary Compose restart preserved local revocation and result file
                         "-c", verify_preserved], environment)
             if not args.bootstrap_only:
                 # Only the disposable Ops test container reads the backup verifier and runner modules.
-                verifier = Path("infrastructure/gitops/scripts/ops_state_links.py")
+                verifier = Path("infrastructure/backup/scripts/ops_state_links.py")
                 require((ROOT / verifier).is_file(), f"Missing backup verifier: {verifier}")
                 test_inputs = ["--volume", f"{ROOT / verifier}:/{verifier}:ro"]
                 for variable, relative in (

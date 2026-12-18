@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import test from 'node:test'
 import { getEvaluationCatalog, getOpsSession, listEvaluations } from '../../../frontend/web/src/data/ops/opsApi.ts'
-import { withRestoreProxy } from '../scripts/ops_restore_proxy.mjs'
+import { withRestoreProxy } from '../../backup/scripts/ops_restore_proxy.mjs'
 
 const session = { user: { id: 'core:1', username: 'fixture@example.invalid' }, csrf_token: 'redacted', live_enabled: false }
 const responses = () => ({ '/api/v1/ops/session': structuredClone(session) })
@@ -24,7 +24,7 @@ test('failed restore subprocess reports a stable stage without exposing captured
     ]) {
       await writeFile(path, body)
       await assert.rejects(promisify(execFile)(process.execPath, [
-        '--experimental-transform-types', fileURLToPath(new URL('../scripts/check_ops_restore_ui.mjs', import.meta.url)), path,
+        '--experimental-transform-types', fileURLToPath(new URL('../../backup/scripts/check_ops_restore_ui.mjs', import.meta.url)), path,
       ], { timeout: 30000 }), (error) => {
         assert.equal(error.code, 1)
         assert.ok(error.stderr.includes(`BRIDGE_RESTORE_WEB_${stage}`))

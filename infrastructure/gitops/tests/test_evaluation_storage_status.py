@@ -8,7 +8,7 @@ import unittest
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-import evaluation_storage_start as start
+from infrastructure.gitops.scripts.local import evaluation_storage_start as start
 import test_evaluation_dormant_status as fixtures
 
 dormant = start.dormant

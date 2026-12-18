@@ -12,12 +12,12 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import gitops_preservation as preservation
-import gitops_runtime as runtime
-import gitops_transition as transition
+from infrastructure.gitops.scripts.argocd import gitops_preservation as preservation
+from infrastructure.gitops.scripts.argocd import gitops_runtime as runtime
+from infrastructure.gitops.scripts.argocd import gitops_transition as transition
 import test_gitops_preservation as fixtures
 import yaml
-from chart_paths import PREFIX
+from infrastructure.gitops.scripts.release.chart_paths import PREFIX
 from repository import Fork
 
 

@@ -13,11 +13,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID
 
-import fork_cluster
-import ops_bridge
-import ops_runtime as runtime
+from infrastructure.gitops.scripts.local import fork_cluster
+from infrastructure.gitops.scripts.local import ops_bridge
+from infrastructure.gitops.scripts.local import ops_runtime as runtime
 import yaml
-from check_msa import policy_errors
+from infrastructure.gitops.scripts.validation.check_msa import policy_errors
 
 SETTINGS = {
     "repository": "alice/project",
@@ -1057,7 +1057,7 @@ class ReleasePreflightTests(unittest.TestCase):
 
 class GitOpsImageTests(unittest.TestCase):
     def setUp(self):
-        import gitops_runtime
+        from infrastructure.gitops.scripts.argocd import gitops_runtime
 
         self.settings = SETTINGS | {"mode": "gitops", "branch": "main"}
         self.image = {

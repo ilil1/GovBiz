@@ -11,8 +11,8 @@ import { PassThrough, Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { createServer as createViteServer } from '../../../frontend/web/node_modules/vite/dist/node/index.js'
-import { checkBrowserLogin, comparisonHash } from '../scripts/ops_browser_login.mjs'
-import { runLiveRestore } from '../scripts/ops_restore_live_browser.mjs'
+import { checkBrowserLogin, comparisonHash } from '../../backup/scripts/ops_browser_login.mjs'
+import { runLiveRestore } from '../../backup/scripts/ops_restore_live_browser.mjs'
 
 const email = 'admin@example.invalid', password = 'disposable-test-password'
 test('comparison digest preserves Korean text, key order and numeric precision across MySQL and HTTP', () => {
@@ -212,7 +212,7 @@ test('external origins and missing credentials are rejected before opening a bro
 })
 
 test('CLI failures redact login input and emit only the fixed error code and phase', () => {
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/ops_browser_login.mjs', import.meta.url))], {
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL('../../backup/scripts/ops_browser_login.mjs', import.meta.url))], {
     input: JSON.stringify({ origin: 'https://external.invalid', email, password, expected }), encoding: 'utf8', timeout: 10000,
   })
   assert.equal(result.status, 1)
@@ -327,7 +327,7 @@ test('restored browser uses the Python request validator over attached stdio', {
     await once(reservation, 'listening')
     const port = reservation.address().port
     await new Promise((done) => reservation.close(done))
-    const source = await readFile(new URL('../scripts/ops_http_restore_probe.py', import.meta.url), 'utf8')
+    const source = await readFile(new URL('../../backup/scripts/ops_http_restore_probe.py', import.meta.url), 'utf8')
     const routes = ['/api/v1/ops/session', '/api/v1/ops/evaluation-catalog', '/api/v1/ops/evaluations?page=1', '/api/v1/ops/budget/reservations?page=1', '/api/v1/ops/schedules?page=1', '/api/v1/ops/schedules/settings',
       ...Object.keys(input.expected).flatMap((key) => ['', '/budget', '/report'].map((suffix) => `/api/v1/ops/evaluations/${key}${suffix}`))]
     const program = source + '\n' + [
@@ -351,7 +351,7 @@ test('restored browser uses the Python request validator over attached stdio', {
 })
 
 test('restored browser CLI redacts malformed input', () => {
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/ops_restore_live_browser.mjs', import.meta.url))], {
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL('../../backup/scripts/ops_restore_live_browser.mjs', import.meta.url))], {
     input: JSON.stringify({ identity: 'invalid', password }), encoding: 'utf8', timeout: 10000,
   })
   assert.equal(result.status, 1)
@@ -367,7 +367,7 @@ test('isolated Docker attach carries real Python HTTP and browser sessions', {
   await once(reservation, 'listening')
   const port = reservation.address().port
   await new Promise((done) => reservation.close(done))
-  const source = await readFile(new URL('../scripts/ops_http_restore_probe.py', import.meta.url), 'utf8')
+  const source = await readFile(new URL('../../backup/scripts/ops_http_restore_probe.py', import.meta.url), 'utf8')
   const path = `/api/v1/ops/evaluations/${id}`
   const settings = { origin: 'http://127.0.0.1:' + port, email, password, report: body, routes: {
     '/api/v1/ops/session': { user: { id: 'core:1', username: email }, csrf_token: 'fixture-csrf', live_enabled: false },

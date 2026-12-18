@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_maintenance_key as keys
+from infrastructure.compose.scripts import ops_compose_maintenance_key as keys
 
 
 class PrivateKeyTests(unittest.TestCase):

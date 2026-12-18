@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           gh auth setup-git
-          python3 -B infrastructure/gitops/scripts/platform_release.py --environment local --sha "$SOURCE_SHA"
+          python3 -B infrastructure/gitops/scripts/release/platform_release.py --environment local --sha "$SOURCE_SHA"
 
   images:
     needs: gate
@@ -137,4 +137,4 @@ jobs:
       - name: Verify every receipt, render the release and recheck CI before publishing its tag
         run: |
           gh auth setup-git
-          python -B infrastructure/gitops/scripts/local_release.py publish --sha "$SOURCE_SHA"
+          python -B infrastructure/gitops/scripts/release/local_release.py publish --sha "$SOURCE_SHA"

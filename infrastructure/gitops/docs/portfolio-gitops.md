@@ -32,9 +32,9 @@ cd infrastructure/gitops
 python3.13 -m venv .tools/venv
 .tools/venv/bin/python -m pip install -r scripts/requirements.txt
 source .tools/venv/bin/activate
-python -B scripts/fork_cluster.py init
-python -B scripts/fork_cluster.py doctor
-python -B scripts/fork_cluster.py up
+python -B scripts/local/fork_cluster.py init
+python -B scripts/local/fork_cluster.py doctor
+python -B scripts/local/fork_cluster.py up
 ```
 
 `up`의 토큰 입력은 화면에 표시되지 않습니다. 파일 입력을 원하면 본인만 소유한 일반 파일을 `chmod 600`으로
@@ -47,7 +47,7 @@ digest의 실제 GHCR pull 권한을 확인한 뒤 Kubernetes Secret에 stdin으
 기본 `up`은 **개발 모드**입니다. 검증된 본인 GHCR digest에서 시작하되 Argo Application은 만들지 않습니다.
 
 ```bash
-python -B scripts/dev.py --watch
+python -B scripts/local/dev.py --watch
 ```
 
 저장된 서비스 소스 변경을 감지하면 해당 서비스만 로컬 이미지로 빌드하고 자기 kind에 적재해 재시작합니다.
@@ -55,7 +55,7 @@ python -B scripts/dev.py --watch
 필요하므로 모든 백엔드가 브라우저 HMR처럼 즉시 바뀌는 것은 아닙니다. 자세한 서비스 선택·복구·웹 연결은
 [로컬 개발 안내](../../../docs/local-fork-development.md)를 따릅니다.
 
-다른 터미널에서 `python -B scripts/fork_cluster.py web`을 실행하면 Core `127.0.0.1:18080`과 Ops `127.0.0.1:18001`을 함께 연결합니다.
+다른 터미널에서 `python -B scripts/local/fork_cluster.py web`을 실행하면 Core `127.0.0.1:18080`과 Ops `127.0.0.1:18001`을 함께 연결합니다.
 웹은 저장소의 Node 24·pnpm 버전을 맞춘 뒤 `frontend/web`에서 `pnpm dev:k8s`로 실행합니다. 외부 IP로 공개하지 않습니다.
 
 ## Argo CD 자동 배포 모드
@@ -65,10 +65,10 @@ python -B scripts/dev.py --watch
 마친 뒤 pull합니다. 작업 중인 개인 코드를 커밋하는 것만으로 발행 정책을 통과하지 않습니다.
 
 ```bash
-python -B scripts/dev.py --restore
+python -B scripts/local/dev.py --restore
 git pull
-python -B scripts/fork_cluster.py gitops
-python -B scripts/fork_cluster.py status
+python -B scripts/local/fork_cluster.py gitops
+python -B scripts/local/fork_cluster.py status
 ```
 
 `gitops`는 저장소가 clean이고 HEAD가 해당 포크의 설정 브랜치 원격과 일치하는지 확인합니다. 준비된
@@ -88,8 +88,8 @@ python -B scripts/fork_cluster.py status
 다시 소스 저장 반영 개발을 하려면 다음과 같이 전환합니다.
 
 ```bash
-python -B scripts/fork_cluster.py dev
-python -B scripts/dev.py --watch
+python -B scripts/local/fork_cluster.py dev
+python -B scripts/local/dev.py --watch
 ```
 
 `dev`는 자동 동기화를 끄고 진행 중인 sync가 없는지 확인한 뒤 Application을 orphan 방식으로 제거합니다.

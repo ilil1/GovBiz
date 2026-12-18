@@ -5,7 +5,7 @@ import unittest
 
 import yaml
 
-from promote_image import UniqueLoader, promote, updated_values, validate_receipt, validate_source
+from infrastructure.gitops.scripts.release.promote_image import UniqueLoader, promote, updated_values, validate_receipt, validate_source
 from publish import SERVICE_PATHS, input_key, workspace_input_key
 from repository import Fork
 

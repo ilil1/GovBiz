@@ -118,7 +118,7 @@ def apply_patch(document, operations):
 
 class OpsTraceRepairTests(unittest.TestCase):
     def test_kustomize_repairs_references_only_and_preserves_claim(self):
-        from app_manifests import HOOKS, overlay_values
+        from infrastructure.gitops.scripts.release.app_manifests import HOOKS, overlay_values
         from test_legacy_overlay import runtime_overlay
 
         original = application()

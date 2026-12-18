@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-import ops_compose_maintenance_links as links
-import ops_state_links as state_links
+from infrastructure.compose.scripts import ops_compose_maintenance_links as links
+from infrastructure.backup.scripts import ops_state_links as state_links
 
 
 def payload(value):

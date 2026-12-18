@@ -3,7 +3,7 @@
 import unittest
 from copy import deepcopy
 
-from check_kubernetes import check_overlay, check_policy
+from infrastructure.gitops.scripts.validation.check_kubernetes import check_overlay, check_policy
 
 
 class KubernetesPolicyTests(unittest.TestCase):

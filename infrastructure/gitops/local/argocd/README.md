@@ -13,7 +13,7 @@ EKS는 [업무 서비스와 실행기](../../../eks/argo-cd.md) 5개를 `govbiz-
 [초기 설치 차트](../../bootstrap/charts/)에 [검증용 설정](../../bootstrap/environments/local-msa/)을 적용합니다.
 차트에서 설정 파일까지의 상대 경로는 `../../environments/local-msa/<서비스>.yaml`입니다.
 
-개인 포크용 [실행 도구](../../scripts/fork_cluster.py)는 저장소와 계정에 맞는 배포 설정을 생성합니다.
+개인 포크용 [실행 도구](../../scripts/local/fork_cluster.py)는 저장소와 계정에 맞는 배포 설정을 생성합니다.
 [포크 설정](../../bootstrap/environments/fork/)과 [개인 환경 실행 절차](../../docs/portfolio-gitops.md)를 확인합니다.
 
 ## 연결 전 통과 조건

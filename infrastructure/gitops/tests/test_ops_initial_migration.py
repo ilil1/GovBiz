@@ -18,8 +18,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import UUID
 
-import ops_initial_migration as migration
-from check_msa import render
+from infrastructure.gitops.scripts.local import ops_initial_migration as migration
+from infrastructure.gitops.scripts.validation.check_msa import render
 from repository import Fork
 
 SHA = "a" * 40

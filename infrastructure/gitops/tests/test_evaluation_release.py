@@ -9,11 +9,11 @@ import unittest
 import zipfile
 from unittest.mock import patch
 
-import deployment as deploy
-import deployment_candidate as source
-import evaluation_release as release
-import fork_cluster
-from check_msa import REPOSITORY_ROOT
+from infrastructure.gitops.scripts.release import deployment as deploy
+from infrastructure.gitops.scripts.release import deployment_candidate as source
+from infrastructure.gitops.scripts.release import evaluation_release as release
+from infrastructure.gitops.scripts.local import fork_cluster
+from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT
 from test_deployment import FORK, SourceFixture
 from test_sync_images import FORK as CI_FORK
 from test_sync_images import SHA, ci_results, run

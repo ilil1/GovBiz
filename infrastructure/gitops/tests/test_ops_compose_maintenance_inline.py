@@ -9,9 +9,9 @@ import unittest
 import zlib
 from unittest.mock import patch
 
-import ops_compose_maintenance_capture as capture
-import ops_compose_maintenance_inline as inline
-import ops_compose_maintenance_restore as restore
+from infrastructure.compose.scripts import ops_compose_maintenance_capture as capture
+from infrastructure.compose.scripts import ops_compose_maintenance_inline as inline
+from infrastructure.compose.scripts import ops_compose_maintenance_restore as restore
 
 
 def unpack(stub):

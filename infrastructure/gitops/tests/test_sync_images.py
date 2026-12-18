@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-import sync_images as sync  # Initializes the shared release-module import path.
+from infrastructure.gitops.scripts.release import sync_images as sync  # Initializes the shared release-module import path.
 
 # isort: split
 import gate

@@ -2,7 +2,7 @@ import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
 
-import ops_compose_release_switch as switch
+from infrastructure.compose.scripts import ops_compose_release_switch as switch
 
 
 class SwitchTests(unittest.TestCase):
@@ -68,9 +68,9 @@ class SwitchTests(unittest.TestCase):
                 (switch.resume, "RESUME_NEW_VERIFIED"),
             ):
                 stack.enter_context(patch.object(obj, name, True))
-            stack.enter_context(patch("ops_compose_cutover_proof.CUTOVER_PROOF_VERIFIED", True))
+            stack.enter_context(patch("infrastructure.compose.scripts.ops_compose_cutover_proof.CUTOVER_PROOF_VERIFIED", True))
             stack.enter_context(
-                patch("ops_compose_release_runtime.RUNTIME_EVIDENCE_VERIFIED", True)
+                patch("infrastructure.compose.scripts.ops_compose_release_runtime.RUNTIME_EVIDENCE_VERIFIED", True)
             )
             stack.enter_context(patch.object(switch.recovery, "require_journal_lock"))
             stack.enter_context(
@@ -95,7 +95,7 @@ class SwitchTests(unittest.TestCase):
             )
             pre = stack.enter_context(
                 patch(
-                    "ops_compose_cutover_proof.inspect_precommit",
+                    "infrastructure.compose.scripts.ops_compose_cutover_proof.inspect_precommit",
                     side_effect=lambda **k: actions.append("precommit"),
                 )
             )
@@ -108,7 +108,7 @@ class SwitchTests(unittest.TestCase):
             )
             issued = stack.enter_context(
                 patch(
-                    "ops_compose_cutover_proof.issue_cutover",
+                    "infrastructure.compose.scripts.ops_compose_cutover_proof.issue_cutover",
                     side_effect=lambda **k: actions.append("proof"),
                 )
             )

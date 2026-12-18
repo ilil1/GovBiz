@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from check_portfolio_http import NoRedirect, check
+from infrastructure.gitops.scripts.validation.check_portfolio_http import NoRedirect, check
 
 
 class PortfolioHttpTests(unittest.TestCase):

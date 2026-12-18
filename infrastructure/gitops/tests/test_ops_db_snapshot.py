@@ -13,7 +13,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_db_snapshot as snapshot
+from infrastructure.backup.scripts import ops_db_snapshot as snapshot
 
 IMAGE = "mysql@sha256:" + "a" * 64
 IDENTITY = "b" * 64
@@ -285,7 +285,10 @@ class GitOpsSourceTests(SourceTests):
             self.source()
         self.connection.reset_mock()
         with (
-            patch("evaluation_snapshot.observe", return_value={"namespace_uid": "evaluation"}),
+            patch(
+                "infrastructure.backup.scripts.evaluation_snapshot.observe",
+                return_value={"namespace_uid": "evaluation"},
+            ),
             patch.object(snapshot, "compose_writers") as compose,
         ):
             result = snapshot.frozen_source(

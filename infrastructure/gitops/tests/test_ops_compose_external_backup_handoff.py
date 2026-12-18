@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_external_backup as external
-import ops_compose_external_backup_docker as reader
-import ops_compose_external_backup_handoff as handoff
-import ops_compose_maintenance_stream as stream
+from infrastructure.compose.scripts import ops_compose_external_backup as external
+from infrastructure.compose.scripts import ops_compose_external_backup_docker as reader
+from infrastructure.compose.scripts import ops_compose_external_backup_handoff as handoff
+from infrastructure.compose.scripts import ops_compose_maintenance_stream as stream
 
 
 @unittest.skipUnless(os.name == "posix", "Private ext4 test requires POSIX")
@@ -45,7 +45,7 @@ class LocalExternalHandoffTests(unittest.TestCase):
         self.enterContext(patch.object(reader, "DOCKER_EXTERNAL_COPY_VERIFIED", True))
         self.enterContext(patch.object(reader, "engine_free_bytes", return_value=2 * 1024**3))
         self.enterContext(
-            patch("ops_compose_maintenance_capture.host_c_free_bytes", return_value=2 * 1024**3)
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_capture.host_c_free_bytes", return_value=2 * 1024**3)
         )
 
     def verify(self, archive, key, *_args):

@@ -125,6 +125,12 @@ def affected_jobs(paths):
         elif path.startswith("frontend/packages/shared/"):
             add("ci.yml", "frontend", "mobile", "container-integration")
             add("llmops-ci.yml")
+        elif path.startswith(("infrastructure/backup/", "infrastructure/compose/",
+                              "infrastructure/gitops/scripts/local/ops_", "infrastructure/gitops/tests/test_ops_",
+                              "infrastructure/gitops/tests/ops_compose_")):
+            add("infra-ci.yml")
+            add("llmops-ci.yml")
+            add("ops-ci.yml")
         elif path.startswith("infrastructure/gitops/"):
             add("infra-ci.yml")
             add("llmops-ci.yml")

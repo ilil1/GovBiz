@@ -9,9 +9,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-import check_evaluation
-import smoke_evaluation_runtime as smoke
-import smoke_ops_evaluation as evaluation
+from infrastructure.gitops.scripts.validation import check_evaluation
+from infrastructure.gitops.scripts.smoke import smoke_evaluation_runtime as smoke
+from infrastructure.gitops.scripts.smoke import smoke_ops_evaluation as evaluation
 import yaml
 
 PROJECT = "govbiz-bridge-smoke-" + "a" * 10

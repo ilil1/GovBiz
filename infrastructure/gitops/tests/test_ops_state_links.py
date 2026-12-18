@@ -16,8 +16,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_state_links as links
-import ops_state_snapshot as snapshot
+from infrastructure.backup.scripts import ops_state_links as links
+from infrastructure.backup.scripts import ops_state_snapshot as snapshot
 from test_ops_db_snapshot import payload as db_payload
 from test_ops_runtime_keys import payload as key_payload
 from test_ops_runtime_keys import receipt as synthetic_receipt

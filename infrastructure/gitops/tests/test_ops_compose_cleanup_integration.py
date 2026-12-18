@@ -14,16 +14,15 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_compose_cleanup_runner as runner
-import ops_compose_html_cleanup as cleanup
-import ops_compose_maintenance_capture as capture
-import ops_compose_maintenance_links as links
-import ops_compose_maintenance_operation as operation
-import ops_compose_maintenance_restore as restore
-import ops_compose_maintenance_sections as sections
-import ops_compose_maintenance_stream as stream
-import ops_compose_maintenance_volume as volume
-import ops_compose_upgrade_helper as helper
+from infrastructure.compose.scripts import ops_compose_cleanup_runner as runner
+from infrastructure.compose.scripts import ops_compose_maintenance_capture as capture
+from infrastructure.compose.scripts import ops_compose_maintenance_links as links
+from infrastructure.compose.scripts import ops_compose_maintenance_operation as operation
+from infrastructure.compose.scripts import ops_compose_maintenance_restore as restore
+from infrastructure.compose.scripts import ops_compose_maintenance_sections as sections
+from infrastructure.compose.scripts import ops_compose_maintenance_stream as stream
+from infrastructure.compose.scripts import ops_compose_maintenance_volume as volume
+from infrastructure.compose.scripts import ops_compose_upgrade_helper as helper
 from test_ops_compose_maintenance_integration import run
 
 MYSQL = os.environ.get("OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE")
@@ -385,7 +384,7 @@ EvaluationAdmission.objects.create(pk=1,accepting=False,version=1)
                         "--rm",
                         "--network=none",
                         "--mount",
-                        "type=volume,src=" + volume_name + ",dst=/results",
+                        "type=volume,src=" + volume_name + ",dst=/results,readonly",
                         "--entrypoint",
                         "python",
                         OPS,
@@ -395,59 +394,12 @@ EvaluationAdmission.objects.create(pk=1,accepting=False,version=1)
                     ]
                 ).strip()
 
-            # The production image guard remains false; only this synthetic
-            # process overrides it in memory after checking unchanged file hashes.
-            synthetic_driver = runner.DRIVER.replace(
-                "from django.core.management import call_command",
-                "from apps.evaluations import legacy_html_cleanup_files as test_files\n"
-                "test_files.IMAGE_CLEANUP_VERIFIED=True\n"
-                "from django.core.management import call_command",
-            )
-            report_command("p.write_bytes(b'tampered synthetic')")
-            failed_options = {**options, "output": directory / "tampered"}
-            with (
-                patch.object(runner, "CLEANUP_HELPER_VERIFIED", True),
-                patch.object(operation, "SYNC_RECOVERY_VERIFIED", True),
-                patch.object(cleanup, "HTML_CLEANUP_VERIFIED", True),
-                patch.object(runner, "_require_cutover"),
-                patch.object(runner, "DRIVER", synthetic_driver),
-                patch.object(runner.quiet, "inspect_source", return_value=source),
-                patch.object(runner.quiet, "_check_volume_fingerprints"),
-                patch.object(
-                    runner.helper, "require_stopped", wraps=runner.helper.require_stopped
-                ) as stopped,
-                self.assertRaises(ValueError),
-            ):
-                runner.cleanup_in_helper(
-                    reviewed_plan=plan, cutover_proof="synthetic", **failed_options
-                )
-            stopped.assert_called_once()
-            self.assertEqual(
-                report_command("print(p.read_bytes().decode())"), b"tampered synthetic"
-            )
-            report_command("p.write_bytes(b'<html>synthetic</html>')")
-            success_options = {**options, "output": directory / "removed"}
-            with (
-                patch.object(runner, "CLEANUP_HELPER_VERIFIED", True),
-                patch.object(operation, "SYNC_RECOVERY_VERIFIED", True),
-                patch.object(cleanup, "HTML_CLEANUP_VERIFIED", True),
-                patch.object(runner, "_require_cutover"),
-                patch.object(runner, "DRIVER", synthetic_driver),
-                patch.object(runner.quiet, "inspect_source", return_value=source),
-                patch.object(runner.quiet, "_check_volume_fingerprints"),
-            ):
-                result = runner.cleanup_in_helper(
-                    reviewed_plan=plan, cutover_proof="synthetic", **success_options
-                )
-            self.assertEqual(result, {"status": "VERIFIED", "deleted": 1})
-            self.assertEqual(report_command("print(p.exists())"), b"False")
+            self.assertEqual(report_command("print(p.exists())"), b"True")
         finally:
-            for prefix in (archive, directory / "tampered", directory / "removed"):
-                suffix = ".cleanup-preview" if prefix == archive else ".cleanup-apply"
-                identity_file = Path(str(prefix) + suffix + ".migration-helper")
-                if identity_file.exists():
-                    evidence = helper._read(identity_file, key)
-                    containers.append(evidence["id"])
+            identity_file = Path(str(archive) + ".cleanup-preview.migration-helper")
+            if identity_file.exists():
+                evidence = helper._read(identity_file, key)
+                containers.append(evidence["id"])
             for identity in reversed(containers):
                 if not identity or len(identity) != 64:
                     raise RuntimeError("Invalid synthetic container identity")

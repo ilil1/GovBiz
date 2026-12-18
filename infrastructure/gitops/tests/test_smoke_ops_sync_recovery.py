@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import UUID
 
-import smoke_ops_sync_recovery as smoke
+from infrastructure.gitops.scripts.smoke import smoke_ops_sync_recovery as smoke
 
 RUN_ID = "8f54ebfc-8692-4f71-836e-8ad9debce471"
 FLOW_ID = "158770e0-5fd7-4515-b967-d8c1fdf8ebf5"

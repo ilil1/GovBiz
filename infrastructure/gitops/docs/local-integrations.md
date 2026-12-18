@@ -31,7 +31,7 @@ TCP 준비 상태는 애플리케이션 메시지 처리 성공을 대신하지 
 
 ```bash
 cd infrastructure/gitops
-python -B scripts/connected_runtime.py \
+python -B scripts/local/connected_runtime.py \
   --env-file /절대경로/개인키.env \
   --features rabbitmq,ai,mail
 ```
@@ -71,7 +71,7 @@ RabbitMQ만 연결하면 자동 갱신 임베딩을 수행하는 관심 공고 �
 
 ```bash
 # 터미널 A: 저장소 루트에서 실행
-python -B infrastructure/gitops/scripts/fork_cluster.py web
+python -B infrastructure/gitops/scripts/local/fork_cluster.py web
 
 # 터미널 B
 pnpm --dir frontend/web dev:k8s:connected
@@ -85,7 +85,7 @@ OAuth 공급자의 callback 등록도 함께 맞춥니다. `dev:k8s`는 계속 �
 ## 예산 검사 후 일회성 수집·색인
 
 ```bash
-python -B scripts/catalog_once.py --run-id initial-001 --max-usd 0.99 \
+python -B scripts/local/catalog_once.py --run-id initial-001 --max-usd 0.99 \
   --env-file /절대경로/개인키.env
 ```
 

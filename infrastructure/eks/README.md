@@ -89,7 +89,7 @@ Python 3.12+, kubectl, OpenSSL을 사용한다. Windows에서는 Git for Windows
 기존 `ops_snapshot.py`의 AES-256-CBC/PBKDF2 + HMAC 형식을 재사용하며 별도 백업 서버는 없다.
 
 ```powershell
-$tool = 'infrastructure/gitops/scripts/eks_handoff.py'
+$tool = 'infrastructure/backup/scripts/eks_handoff.py'
 $sourceKube = '<현재 클러스터의 기존 kubeconfig 경로>'
 $bundle = 'work/eks-handoff-YYYYMMDD'
 $key = 'work/eks-handoff-keys-YYYYMMDD/key'
@@ -130,7 +130,7 @@ Get-FileHash "$bundle/elasticsearch.oci.tar" -Algorithm SHA256
 Docker 또는 OCI archive를 읽을 수 있는 도구를 준비한다. 새 터미널의 경로를 먼저 지정한다.
 
 ```powershell
-$tool = 'infrastructure/gitops/scripts/eks_handoff.py'
+$tool = 'infrastructure/backup/scripts/eks_handoff.py'
 $bundle = '<비공개 경로>/eks-handoff-20261011-final'
 $key = '<별도 비공개 경로>/key'
 # Linux/macOS에서는 키와 출력 디렉터리 권한을 각각 600, 700으로 제한한다.
@@ -273,7 +273,7 @@ kubectl --kubeconfig $targetKube -n govbiz-observability port-forward --address 
 
 ## 검증 위치
 
-`PYTHONPATH=infrastructure/gitops/scripts python -B -m unittest discover -s infrastructure/gitops/tests -p test_eks_handoff.py`는 암호화
+`PYTHONPATH=. python -B -m unittest discover -s infrastructure/gitops/tests -p test_eks_handoff.py`는 암호화
 조각 왕복·손상 시 쓰기 차단·원본 복원 거절·영속 설정 변환을 확인한다.
 기존 Infra CI의 `tests/test_*.py` 탐색에 포함된다. 전체 CI 완료는 이 변경을 푸시한 SHA에서 확인한다.
 

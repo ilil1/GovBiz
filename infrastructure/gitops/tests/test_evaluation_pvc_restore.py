@@ -14,10 +14,10 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-import evaluation_pvc_probe as probe
-import evaluation_pvc_restore as restore
+from infrastructure.backup.scripts import evaluation_pvc_probe as probe
+from infrastructure.backup.scripts import evaluation_pvc_restore as restore
 import yaml
-from smoke_evaluation_pvc import fixture
+from infrastructure.gitops.scripts.smoke.smoke_evaluation_pvc import fixture
 
 
 @unittest.skipUnless(os.name == "posix", "PVC ownership checks require Linux")
@@ -618,7 +618,7 @@ class KubernetesTests(unittest.TestCase):
     def test_namespace_cleanup_allows_runtime_shutdown_and_pvc_release(self):
         # Runtime Pods may use their full shutdown grace before PVC protection
         # and namespace controllers can finish. A helper-only timeout is shorter.
-        from chart_paths import EVALUATION_CHARTS
+        from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_CHARTS
 
         root = Path(__file__).resolve().parents[3]
         grace = max(
@@ -970,7 +970,7 @@ class ArchiveTests(unittest.TestCase):
         )
         steps = workflow["jobs"]["kubernetes"]["steps"]
         checks = [
-            step for step in steps if "scripts/smoke_evaluation_pvc.py" in step.get("run", "")
+            step for step in steps if "scripts/smoke/smoke_evaluation_pvc.py" in step.get("run", "")
         ]
         self.assertEqual(len(checks), 1)
         self.assertNotIn("if", checks[0])

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
-import ops_upgrade_probe as probe
+from infrastructure.gitops.scripts.local import ops_upgrade_probe as probe
 
 NAME = "govbiz-ops-evidence-evaluation/answer-evaluation"
 

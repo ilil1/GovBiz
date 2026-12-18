@@ -3,9 +3,9 @@ import subprocess
 import sys
 import unittest
 
-from check_msa import ROOT, SERVICES
-from smoke_msa import STUBS, validate_manifest
-from gitops_msa import validate_revisions
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES
+from infrastructure.gitops.scripts.smoke.smoke_msa import STUBS, validate_manifest
+from infrastructure.gitops.scripts.argocd.gitops_msa import validate_revisions
 
 
 class MsaSmokeSafetyTests(unittest.TestCase):
@@ -43,7 +43,7 @@ class MsaSmokeSafetyTests(unittest.TestCase):
                 validate_revisions(revisions)
 
     def test_interactive_gitops_refuses_unattended_execution_before_docker(self):
-        result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/smoke_msa.py"),
+        result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/smoke/smoke_msa.py"),
                                  "--images", "/unused-image-file", "--report", "/unused-report-file",
                                  "--gitops-interactive"], stdin=subprocess.DEVNULL,
                                 capture_output=True, text=True, timeout=10)

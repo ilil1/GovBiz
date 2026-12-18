@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_maintenance_stream as stream
+from infrastructure.compose.scripts import ops_compose_maintenance_stream as stream
 
 KEY = b"a" * 64
 DATA = b"synthetic private payload 314159\n" * 5000

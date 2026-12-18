@@ -9,8 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-import ops_compose_upgrade_helper as helper
-import ops_compose_vector_cache_volume as volume
+from infrastructure.compose.scripts import ops_compose_upgrade_helper as helper
+from infrastructure.compose.scripts import ops_compose_vector_cache_volume as volume
 from test_ops_compose_maintenance_integration import run
 
 

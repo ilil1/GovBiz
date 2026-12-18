@@ -10,8 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_status as status
-from ops_runtime import connection
+from infrastructure.gitops.scripts.local import ops_status as status
+from infrastructure.gitops.scripts.local.ops_runtime import connection
 
 SETTINGS = {
     "mode": "dev",

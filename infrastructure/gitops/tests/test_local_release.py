@@ -10,12 +10,12 @@ import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from app_manifests import check_runner, git_references
+from infrastructure.gitops.scripts.release.app_manifests import check_runner, git_references
 from test_legacy_overlay import runtime_overlay
-import local_release as release
+from infrastructure.gitops.scripts.release import local_release as release
 import yaml
-from deployment import commit_tree
-from deployment_candidate import git_bytes
+from infrastructure.gitops.scripts.release.deployment import commit_tree
+from infrastructure.gitops.scripts.release.deployment_candidate import git_bytes
 from repository import Fork
 
 FORK = Fork("alice/project")

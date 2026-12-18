@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-import network_status as status
+from infrastructure.gitops.scripts.local import network_status as status
 
 
 NS = "govbiz-msa"

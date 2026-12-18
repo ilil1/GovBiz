@@ -42,8 +42,8 @@ python infrastructure/scripts/build-msa-images.py \
 ```bash
 cd infrastructure/gitops
 python -m pip install -r scripts/requirements.txt
-python -B scripts/check_msa.py
-python -B scripts/smoke_msa.py \
+python -B scripts/validation/check_msa.py
+python -B scripts/smoke/smoke_msa.py \
   --images /tmp/govbiz-msa-images.json --report /tmp/govbiz-msa-report.json
 ```
 
@@ -83,7 +83,7 @@ GHCR 이미지 공개 범위·pull 권한과 Git 저장소 읽기 권한은 별�
 바꾼 커밋이어야 한다. 각각 40자리 SHA를 쓰며 두 revision 모두 원격에 있어야 한다.
 
 ```bash
-python -B scripts/smoke_msa.py \
+python -B scripts/smoke/smoke_msa.py \
   --images /tmp/govbiz-msa-images.json --report /tmp/govbiz-msa-gitops-report.json \
   --gitops-revisions "$BASE_SHA" "$AI_ONLY_SHA"
 ```

@@ -21,7 +21,7 @@ flowchart LR
 |---|---|
 | 이미지 발행 | [Local Argo release](../../../.github/workflows/local-release.yml)가 기존 발행기를 사용합니다. 6개 이미지 모두 같은 SHA·실행 attempt의 receipt가 있어야 합니다. 이미 검증한 입력의 이미지는 재사용합니다. |
 | 발행 직전 확인 | 개인 포크의 최신 main, 원본 병합, 필수 CI 및 receipt를 다시 확인합니다. 바뀌거나 일부 발행이 실패하면 태그를 만들지 않습니다. |
-| Git 배포 입력 | [local_release.py](../scripts/local_release.py)가 검증한 [로컬 Kustomize 구성](../applications/overlays/local/)을 렌더링해 `release/`에 묶습니다. 태그에는 이미지 digest·원본 SHA·receipt·CI 근거를 보관하며 기존 태그를 덮어쓰지 않습니다. |
+| Git 배포 입력 | [local_release.py](../scripts/release/local_release.py)가 검증한 [로컬 Kustomize 구성](../applications/overlays/local/)을 렌더링해 `release/`에 묶습니다. 태그에는 이미지 digest·원본 SHA·receipt·CI 근거를 보관하며 기존 태그를 덮어쓰지 않습니다. |
 | Argo 추적 | Argo CD **3.5.3**의 `tagPrefix: govbiz-local/`와 `targetRevision: '>=1.0.0 <2.0.0'`으로 최신 배포 태그를 추적합니다. [공식 태그 추적 설명](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/) |
 | 자동 적용 범위 | 하나의 `govbiz-local` Application이 웹·Core·Catalog·AI·Ops(`ops-sync` 포함)·평가 실행기의 Deployment 6개와 관련 Service·NetworkPolicy·Job을 관리합니다. |
 | 데이터·기반 도구 | [MySQL 공통 차트와 Redis·Elasticsearch·RabbitMQ 전용 차트](platform-argo.md)는 `govbiz-data-local/<프로필>/` 태그를 추적합니다. Qdrant·Prefect Server·Langfuse는 전환 후 공식 차트와 `deploy/values/local/<제품>/<차트 버전>`을 사용합니다. 기존 설정과 PVC가 다르면 전환을 차단합니다. |
@@ -64,7 +64,7 @@ umask 077
 mkdir -p infrastructure/gitops/.local/auto-sync
 # 대상 로컬 context를 확인한 셸에서 실행합니다.
 kubectl get deployments -A -o json > infrastructure/gitops/.local/auto-sync/runtime.json
-python -B infrastructure/gitops/scripts/local_release.py application \
+python -B infrastructure/gitops/scripts/release/local_release.py application \
   --runtime infrastructure/gitops/.local/auto-sync/runtime.json \
   --output infrastructure/gitops/.local/auto-sync/application.yaml
 ```
@@ -88,7 +88,7 @@ Ops API·sync와 배포 전후 두 Job에 같은 설정을 적용합니다. 이�
 umask 077
 dir=infrastructure/gitops/.local/auto-sync
 kubectl -n argocd get application govbiz-local -o json > "$dir/old.json"
-python -B infrastructure/gitops/scripts/local_release.py migrate-kustomize \
+python -B infrastructure/gitops/scripts/release/local_release.py migrate-kustomize \
   --application "$dir/old.json" --runtime "$dir/runtime.json" \
   --output "$dir/kustomize.patch.json"
 ```

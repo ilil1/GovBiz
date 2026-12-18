@@ -7,9 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import ops_compose_maintenance_restore as restore
-import ops_compose_maintenance_sections as sections
-import ops_compose_maintenance_stream as stream
+from infrastructure.compose.scripts import ops_compose_maintenance_restore as restore
+from infrastructure.compose.scripts import ops_compose_maintenance_sections as sections
+from infrastructure.compose.scripts import ops_compose_maintenance_stream as stream
 
 KEY = b"a" * 64
 IMAGE = "sha256:" + "1" * 64

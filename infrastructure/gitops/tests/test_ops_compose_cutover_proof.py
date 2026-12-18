@@ -6,7 +6,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_cutover_proof as subject
+from infrastructure.compose.scripts import ops_compose_cutover_proof as subject
 
 
 class CutoverProofTests(unittest.TestCase):

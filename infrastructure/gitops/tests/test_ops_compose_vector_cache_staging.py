@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-import ops_compose_vector_cache_staging as staging
+from infrastructure.compose.scripts import ops_compose_vector_cache_staging as staging
 from test_ops_compose_vector_cache_cleanup import VectorCachePreviewTests
 
 

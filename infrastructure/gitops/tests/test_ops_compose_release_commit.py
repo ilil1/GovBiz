@@ -2,7 +2,7 @@ import unittest
 from contextlib import nullcontext
 from unittest.mock import patch
 
-import ops_compose_release_commit as commit
+from infrastructure.compose.scripts import ops_compose_release_commit as commit
 
 
 class CommitTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class CommitTests(unittest.TestCase):
                 commit.recovery, "fingerprints", return_value={"synthetic": "fingerprint"}
             ),
             patch.object(commit.helper, "_write") as write,
-            patch("ops_compose_cutover_proof.verify_precommit") as precommit,
+            patch("infrastructure.compose.scripts.ops_compose_cutover_proof.verify_precommit") as precommit,
         ):
             marker = commit.commit("/archive", self.key, **self.kwargs)
             precommit.assert_called_once()

@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import evaluation_retained_data as data
-from smoke_evaluation_pvc import fixture
+from infrastructure.backup.scripts import evaluation_retained_data as data
+from infrastructure.gitops.scripts.smoke.smoke_evaluation_pvc import fixture
 
 
 class RetainedDataTests(unittest.TestCase):

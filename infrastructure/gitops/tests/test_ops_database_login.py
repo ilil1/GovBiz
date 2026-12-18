@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-import ops_db_snapshot as database
+from infrastructure.backup.scripts import ops_db_snapshot as database
 
 IDENTITY = "a" * 64
 PASSWORD = "synthetic_한글_password_'\\_$"

@@ -5,7 +5,7 @@ import unittest
 from types import ModuleType
 from unittest.mock import patch
 
-import ops_compose_release_target as target
+from infrastructure.compose.scripts import ops_compose_release_target as target
 from test_ops_compose_release_journal import ReleaseJournalTests
 
 
@@ -119,7 +119,7 @@ class TargetProjectionTests(unittest.TestCase):
 
     def test_committed_resume_requires_authenticated_matching_marker(self):
         from unittest.mock import patch
-        import ops_compose_upgrade_handoff as handoff
+        from infrastructure.compose.scripts import ops_compose_upgrade_handoff as handoff
 
         identities = {name: str(index) * 64 for index, name in enumerate(target.journal.SERVICES, 1)}
         saved = {"project": "synthetic", "backup_sha256": "backup", "target_images": {"ops-service": "image"}}
@@ -172,9 +172,9 @@ class TargetProjectionTests(unittest.TestCase):
             "source": {},
             "stop_output": "synthetic-stop",
         }
-        runtime = ModuleType("ops_compose_release_runtime")
+        runtime = ModuleType("infrastructure.compose.scripts.ops_compose_release_runtime")
         runtime.verify_stopped_runtime = lambda *_a, **_k: None
-        with patch.dict("sys.modules", {"ops_compose_release_runtime": runtime}):
+        with patch.dict("sys.modules", {"infrastructure.compose.scripts.ops_compose_release_runtime": runtime}):
             target._verify_stopped_context("archive", b"key", ids, context)
             forged = copy.deepcopy(context)
             forged["identities"]["ops-sync"] = "f" * 64
@@ -183,7 +183,7 @@ class TargetProjectionTests(unittest.TestCase):
             runtime.verify_stopped_runtime = lambda *_a, **_k: False
             with self.assertRaisesRegex(ValueError, "unexpected result"):
                 target._verify_stopped_context("archive", b"key", ids, context)
-        with patch.dict("sys.modules", {"ops_compose_release_runtime": None}):
+        with patch.dict("sys.modules", {"infrastructure.compose.scripts.ops_compose_release_runtime": None}):
             with self.assertRaisesRegex(ValueError, "unavailable"):
                 target._verify_stopped_context("archive", b"key", ids, context)
 

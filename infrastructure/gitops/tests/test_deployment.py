@@ -12,12 +12,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import deployment as deploy
-import deployment_candidate as bundle
-import fork_cluster as cluster
+from infrastructure.gitops.scripts.release import deployment as deploy
+from infrastructure.gitops.scripts.release import deployment_candidate as bundle
+from infrastructure.gitops.scripts.local import fork_cluster as cluster
 import gate
 import yaml
-from check_msa import REPOSITORY_ROOT, SERVICES
+from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT, SERVICES
 from repository import Fork
 from test_sync_images import SHA, ci_results
 
@@ -551,7 +551,7 @@ class RuleAndCheckTests(unittest.TestCase):
     def test_connected_runtime_cannot_write_secrets_or_argo_overrides_on_approved_branch(
         self,
     ):
-        import connected_runtime as connected
+        from infrastructure.gitops.scripts.local import connected_runtime as connected
 
         settings = cluster.initial_settings(FORK) | {"mode": "gitops"}
         args = SimpleNamespace(
@@ -601,7 +601,7 @@ class RuleAndCheckTests(unittest.TestCase):
         install = b"fixture Argo installation"
         with (
             tempfile.TemporaryDirectory() as directory,
-            patch("connected_runtime.load_profile", return_value=None),
+            patch("infrastructure.gitops.scripts.local.connected_runtime.load_profile", return_value=None),
             patch.object(
                 cluster,
                 "approved_bundle",
@@ -644,7 +644,7 @@ class RuleAndCheckTests(unittest.TestCase):
         }
         with (
             tempfile.TemporaryDirectory() as directory,
-            patch("connected_runtime.load_profile", return_value=None),
+            patch("infrastructure.gitops.scripts.local.connected_runtime.load_profile", return_value=None),
             patch.object(
                 cluster,
                 "approved_bundle",
@@ -666,7 +666,7 @@ class RuleAndCheckTests(unittest.TestCase):
         settings = cluster.initial_settings(FORK)
         with (
             tempfile.TemporaryDirectory() as directory,
-            patch("connected_runtime.load_profile", return_value={"features": ["ai"]}),
+            patch("infrastructure.gitops.scripts.local.connected_runtime.load_profile", return_value={"features": ["ai"]}),
             patch.object(cluster, "approved_bundle") as remote,
             patch.object(cluster, "apply") as apply,
             self.assertRaisesRegex(ValueError, "Review integration"),

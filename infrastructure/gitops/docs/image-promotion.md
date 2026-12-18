@@ -18,7 +18,7 @@ Docker·kind·kubectl·kubeconfig나 `fork_cluster.py init`은 필요하지 않�
 
 ```bash
 gh auth status
-python -B infrastructure/gitops/scripts/deployment.py verify-public
+python -B infrastructure/gitops/scripts/release/deployment.py verify-public
 ```
 
 검증 대상은 `origin`의 기본 브랜치이며 현재 작업 브랜치의 로컬 수정은 사용하지 않는다.
@@ -78,7 +78,7 @@ API 응답·원본 예외·인증값은 출력하지 않고, CI·발행을 재�
 `verify-public`과 같은 Python·Git·Helm·`gh` 환경이 필요하다.
 
 ```bash
-python -B infrastructure/gitops/scripts/deployment.py plan-gitops
+python -B infrastructure/gitops/scripts/release/deployment.py plan-gitops
 ```
 
 `--branch`와 `--helm` 옵션은 `verify-public`과 같다. 실행 흐름은
@@ -119,7 +119,7 @@ Infra CI의 기존 `test_*.py` 검색에 포함되며 실제 Argo controller 동
 
 ```bash
 # WSL의 기존 Linux Python 환경에서 실행한다.
-python3 -B infrastructure/gitops/scripts/deployment.py plan-gitops \
+python3 -B infrastructure/gitops/scripts/release/deployment.py plan-gitops \
   --branch main --state-dir "$OPS_STATE_DIR"
 ```
 
@@ -253,7 +253,7 @@ Secret 존재·키·DB schema, 이미지·NetworkPolicy 설정의 기준 차이,
 임시 values에 반영해 같은 checkout의 Chart로 렌더링할 수 있다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/deployment.py plan-gitops \
+python3 -B infrastructure/gitops/scripts/release/deployment.py plan-gitops \
   --branch main --state-dir "$OPS_STATE_DIR" --review-preservation
 ```
 
@@ -283,7 +283,7 @@ sync의 명령·마운트·보안·자원 차이도 비교하므로 컨테이너
 작업 폴더의 Chart가 아닌 실제 공개 발행본을 기준으로 비교하려면 별도 읽기 전용 명령을 사용한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/deployment.py review-published-runtime \
+python3 -B infrastructure/gitops/scripts/release/deployment.py review-published-runtime \
   --branch main --state-dir "$OPS_STATE_DIR"
 ```
 
@@ -315,7 +315,7 @@ Compose Prefect 연결을 보존한 실제 Argo 입력을 검토하려면 다음
 Windows에서는 기존 state가 있는 WSL Linux 파일시스템에서 실행한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/gitops_transition.py \
+python3 -B infrastructure/gitops/scripts/argocd/gitops_transition.py \
   --branch main --state-dir "$OPS_STATE_DIR" \
   --output-name gitops-transition-review-01
 ```
@@ -368,7 +368,7 @@ python3 -B -m unittest test_gitops_transition test_gitops_runtime test_gitops_pr
 `--verify`를 지정한다. 기본 생성 명령은 기존 경로 덮어쓰기를 계속 거절한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/gitops_transition.py --verify \
+python3 -B infrastructure/gitops/scripts/argocd/gitops_transition.py --verify \
   --branch main --state-dir "$OPS_STATE_DIR" \
   --output-name gitops-transition-review-01
 ```
@@ -470,10 +470,10 @@ Python 3.13·Git·Helm·kind 외에 GitHub CLI `gh`와 해당 포크의 CI·Acti
 
 ```bash
 gh auth status
-python -B infrastructure/gitops/scripts/fork_cluster.py init
-python -B infrastructure/gitops/scripts/fork_cluster.py doctor
-python -B infrastructure/gitops/scripts/fork_cluster.py up
-python -B infrastructure/gitops/scripts/fork_cluster.py status
+python -B infrastructure/gitops/scripts/local/fork_cluster.py init
+python -B infrastructure/gitops/scripts/local/fork_cluster.py doctor
+python -B infrastructure/gitops/scripts/local/fork_cluster.py up
+python -B infrastructure/gitops/scripts/local/fork_cluster.py status
 ```
 
 비공개 이미지는 기존 숨김 입력/`--token-file` 방식으로 pull Secret을 준비하고 공개 이미지는
@@ -488,16 +488,16 @@ GitHub 조회와 클러스터 적용 전체를 하나의 transaction으로 잠�
 
 ## 로컬 검증 도구
 
-`scripts/promote_image.py`는 기존 `bootstrap/environments/fork/<service>.yaml`의 digest diff를 확인·편집하는
+`scripts/release/promote_image.py`는 기존 `bootstrap/environments/fork/<service>.yaml`의 digest diff를 확인·편집하는
 로컬 도구다. push·PR 생성·클러스터 변경은 하지 않는다.
 `sync_images.py`의 receipt 출처·checksum·Git tree 검증과 values 구성 함수도 보존한다.
 `release.json`의 형식 검증만으로 GitHub CI·실제 pull·서비스 기동이 증명되지는 않는다.
 
 ```bash
-PYTHONPATH=infrastructure/gitops/scripts python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_promote_image.py'
-PYTHONPATH=infrastructure/gitops/scripts python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_sync_images.py'
-PYTHONPATH=infrastructure/gitops/scripts python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_deployment.py'
-PYTHONPATH=infrastructure/gitops/scripts python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_published_release.py'
+PYTHONPATH=. python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_promote_image.py'
+PYTHONPATH=. python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_sync_images.py'
+PYTHONPATH=. python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_deployment.py'
+PYTHONPATH=. python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_published_release.py'
 ```
 
 Python 3.13, Helm 4.3.0과 GitOps requirements가 필요하다.

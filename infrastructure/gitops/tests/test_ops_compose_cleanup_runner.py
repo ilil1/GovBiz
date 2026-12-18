@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_cleanup_runner as runner
+from infrastructure.compose.scripts import ops_compose_cleanup_runner as runner
 
 
 class CleanupRunnerTests(unittest.TestCase):
@@ -61,7 +61,7 @@ class CleanupRunnerTests(unittest.TestCase):
             return json.dumps(self.response).encode()
         raise AssertionError("Unexpected Docker command")
 
-    def invoke(self, reviewed_plan=None):
+    def invoke(self):
         with (
             patch.object(runner, "CLEANUP_HELPER_VERIFIED", True),
             patch.object(runner.operation, "SYNC_RECOVERY_VERIFIED", True),
@@ -71,11 +71,9 @@ class CleanupRunnerTests(unittest.TestCase):
             patch.object(runner.schedule, "guard_window"),
             patch.object(runner.storage, "run", side_effect=self.run_docker),
             patch(
-                "ops_compose_html_cleanup._archive_evidence",
+                "infrastructure.compose.scripts.ops_compose_cleanup_runner._archive_evidence",
                 return_value=("unused", {}),
             ),
-            patch("ops_compose_html_cleanup.HTML_CLEANUP_VERIFIED", True),
-            patch.object(runner, "_require_cutover") as cutover,
             patch.object(runner, "_hashes", return_value={"synthetic": "a" * 64}),
             patch.object(runner.helper, "write_intent"),
             patch.object(runner.helper, "write_identity"),
@@ -83,17 +81,7 @@ class CleanupRunnerTests(unittest.TestCase):
             patch.object(runner.helper, "write_success") as success,
         ):
             self.success = success
-            result = (
-                runner.preview_in_helper(**self.options)
-                if reviewed_plan is None
-                else runner.cleanup_in_helper(
-                    reviewed_plan=reviewed_plan,
-                    cutover_proof="synthetic",
-                    **self.options,
-                )
-            )
-            if reviewed_plan is not None:
-                self.assertEqual(cutover.call_count, 2)
+            result = runner.preview_in_helper(**self.options)
             return result, stopped, success
 
     @patch.object(runner, "CLEANUP_HELPER_VERIFIED", False)
@@ -122,41 +110,6 @@ class CleanupRunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             self.invoke()
 
-    def test_apply_uses_pinned_writable_volume_only_with_both_guards(self):
-        self.response = {"status": "VERIFIED", "deleted": 0}
-        result, stopped, success = self.invoke(reviewed_plan=self.plan)
-        self.assertEqual(result, self.response)
-        created = next(args for args, _ in self.calls if args[1] == "create")
-        self.assertIn("type=volume,src=synthetic_ops-results,dst=/results", created)
-        self.assertNotIn(
-            "type=volume,src=synthetic_ops-results,dst=/results,readonly", created
-        )
-        stopped.assert_called_once()
-        success.assert_called_once()
-
-    def test_apply_stays_disabled_before_io_when_html_guard_is_closed(self):
-        with (
-            patch.object(runner, "CLEANUP_HELPER_VERIFIED", True),
-            patch.object(runner.operation, "SYNC_RECOVERY_VERIFIED", True),
-            patch.object(runner.storage, "run") as docker,
-            self.assertRaisesRegex(ValueError, "disabled"),
-        ):
-            runner.cleanup_in_helper(reviewed_plan=self.plan, **self.options)
-        docker.assert_not_called()
-
-    def test_apply_requires_cutover_evidence_before_archive_or_docker_io(self):
-        with (
-            patch.object(runner, "CLEANUP_HELPER_VERIFIED", True),
-            patch.object(runner.operation, "SYNC_RECOVERY_VERIFIED", True),
-            patch("ops_compose_html_cleanup.HTML_CLEANUP_VERIFIED", True),
-            patch.object(runner, "_pinned_archive") as archive,
-            patch.object(runner.storage, "run") as docker,
-            self.assertRaisesRegex(ValueError, "cutover evidence"),
-        ):
-            runner.cleanup_in_helper(reviewed_plan=self.plan, **self.options)
-        archive.assert_not_called()
-        docker.assert_not_called()
-
     def test_archive_pin_rejects_replacement_and_mutation(self):
         with runner._pinned_archive(self.archive) as check:
             replacement = self.archive.with_name("replacement")
@@ -168,14 +121,6 @@ class CleanupRunnerTests(unittest.TestCase):
             self.archive.write_bytes(b"modified backup!")
             with self.assertRaisesRegex(ValueError, "changed"):
                 check()
-
-    def test_apply_does_not_record_success_if_backup_changes_during_helper(self):
-        self.response = {"status": "VERIFIED", "deleted": 0}
-        self.mutate_on_start = True
-        with self.assertRaisesRegex(ValueError, "changed"):
-            self.invoke(reviewed_plan=self.plan)
-        self.success.assert_not_called()
-
 
 def quiet_names():
     return (*runner.quiet.WRITER_SERVICES, "ops-mysql")

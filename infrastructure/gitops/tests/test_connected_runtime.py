@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 import yaml
 
-import connected_runtime as connected
-from check_msa import ROOT, policy_errors
-from fork_cluster import argo_resources, initial_settings, write_json
+from infrastructure.gitops.scripts.local import connected_runtime as connected
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, policy_errors
+from infrastructure.gitops.scripts.local.fork_cluster import argo_resources, initial_settings, write_json
 from repository import Fork
 
 
@@ -103,7 +103,7 @@ class ConnectedRuntimeTests(unittest.TestCase):
         self.assertNotIn("private-fixture", str(caught.exception))
 
     def test_secret_values_are_stdin_only_and_failed_output_is_suppressed(self):
-        with patch("connected_runtime.subprocess.run", return_value=SimpleNamespace(returncode=1, stderr="private-fixture", stdout="private-fixture")) as call:
+        with patch("infrastructure.gitops.scripts.local.connected_runtime.subprocess.run", return_value=SimpleNamespace(returncode=1, stderr="private-fixture", stdout="private-fixture")) as call:
             with self.assertRaises(ValueError) as caught:
                 connected.patch_secret(["kubectl"], "core-runtime", {"SMTP_PASSWORD": "private-fixture"})
         self.assertNotIn("private-fixture", str(caught.exception))

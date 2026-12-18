@@ -17,13 +17,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-import ops_compose_maintenance_links as links
-import ops_compose_maintenance_restore as restore
-import ops_compose_maintenance_schedule as schedule
-import ops_compose_maintenance_sections as sections
-import ops_compose_maintenance_stream as stream
-import ops_compose_maintenance_volume as volume
-import ops_state_links as state_links
+from infrastructure.compose.scripts import ops_compose_maintenance_links as links
+from infrastructure.compose.scripts import ops_compose_maintenance_restore as restore
+from infrastructure.compose.scripts import ops_compose_maintenance_schedule as schedule
+from infrastructure.compose.scripts import ops_compose_maintenance_sections as sections
+from infrastructure.compose.scripts import ops_compose_maintenance_stream as stream
+from infrastructure.compose.scripts import ops_compose_maintenance_volume as volume
+from infrastructure.backup.scripts import ops_state_links as state_links
 
 IMAGE = os.environ.get("OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE")
 HELPER = os.environ.get("OPS_COMPOSE_MAINTENANCE_HELPER_IMAGE")

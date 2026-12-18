@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-import smoke_ops_volumes as smoke
+from infrastructure.gitops.scripts.smoke import smoke_ops_volumes as smoke
 from test_ops_volume_restore import EXPECTED
 
 PROJECT = "govbiz-bridge-smoke-0123456789"

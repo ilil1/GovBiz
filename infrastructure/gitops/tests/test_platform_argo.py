@@ -12,16 +12,16 @@ from unittest.mock import patch
 
 import yaml
 
-import platform_argo as argo
-import official_charts as official
-from deployment import commit_tree
-from deployment_candidate import git_bytes
+from infrastructure.gitops.scripts.argocd import platform_argo as argo
+from infrastructure.gitops.scripts.argocd import official_charts as official
+from infrastructure.gitops.scripts.release.deployment import commit_tree
+from infrastructure.gitops.scripts.release.deployment_candidate import git_bytes
 from test_evaluation_chart import bundle
 
 REPO = "https://github.com/example/GovBiz.git"
 MSA = "govbiz-msa"
 HELM = argo.ROOT / "infrastructure/gitops/charts"
-BOOTSTRAP = HELM.parent / "bootstrap"
+BOOTSTRAP = HELM.parent / "bootstrap/charts"
 
 
 def render(chart, name, namespace, values, *options):

@@ -8,8 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_compose_maintenance_restore as restore
-import ops_compose_vector_cache_cleanup as cleanup
+from infrastructure.compose.scripts import ops_compose_maintenance_restore as restore
+from infrastructure.compose.scripts import ops_compose_vector_cache_cleanup as cleanup
 
 
 @unittest.skipUnless(os.name == "posix", "Secure dirfd operations require POSIX")

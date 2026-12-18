@@ -14,9 +14,9 @@ from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import Mock, patch
 
-import ops_http_restore_probe as probe
-import ops_volume_restore_probe
-import smoke_ops_bridge
+from infrastructure.backup.scripts import ops_http_restore_probe as probe
+from infrastructure.backup.scripts import ops_volume_restore_probe
+from infrastructure.gitops.scripts.smoke import smoke_ops_bridge
 from test_ops_browser_login import PROOF
 from test_smoke_ops_backup import EXPECTED, IDENTITY, IMAGE_ID
 
@@ -494,7 +494,7 @@ class EvidenceTests(unittest.TestCase):
             with patch.object(
                 probe,
                 "__file__",
-                str(repository / "infrastructure/gitops/scripts/probe.py"),
+                str(repository / "infrastructure/backup/scripts/probe.py"),
             ):
                 probe.copy_evidence(target)
                 self.assertEqual(

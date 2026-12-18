@@ -395,7 +395,7 @@ Ops MySQL의 Service는 **Headless** 방식입니다. 일반 Service처럼 별�
 
 [업무 서비스·평가 실행기](infrastructure/gitops/applications/base/) · [환경별 Kustomize 설정](infrastructure/gitops/applications/overlays/) · [MySQL 공통 차트](infrastructure/gitops/charts/govbiz-mysql/) · [저장소별 배포 설정](infrastructure/gitops/docs/platform-argo.md) · [Qdrant·Prefect Server·Langfuse 차트](infrastructure/gitops/official-charts/) · [기존 환경과 PVC 유지 절차](infrastructure/gitops/docs/platform-argo.md) · [EKS API Gateway·Ingress](infrastructure/eks/api-gateway)
 
-[EKS 노드·addon 설정](infrastructure/eks/cluster.sydney-demo.yaml) · [EBS StorageClass](infrastructure/eks/storage-class.yaml) · [배포 조회 RBAC](infrastructure/eks/release-rbac.yaml) · [자동 배포 Job 생성](infrastructure/gitops/scripts/local_release.py) · [로컬 자동 배포 범위](infrastructure/gitops/docs/local-auto-sync.md) · [EKS 자동 배포 범위](infrastructure/eks/argo-cd.md)
+[EKS 노드·addon 설정](infrastructure/eks/cluster.sydney-demo.yaml) · [EBS StorageClass](infrastructure/eks/storage-class.yaml) · [배포 조회 RBAC](infrastructure/eks/release-rbac.yaml) · [자동 배포 Job 생성](infrastructure/gitops/scripts/release/local_release.py) · [로컬 자동 배포 범위](infrastructure/gitops/docs/local-auto-sync.md) · [EKS 자동 배포 범위](infrastructure/eks/argo-cd.md)
 
 [Argo CD Core 3.5.3 설치 리소스](https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/manifests/core-install.yaml) · [EKS 대시보드 리소스](infrastructure/eks/argocd-dashboard.yaml) · [Argo Namespace 설정](infrastructure/eks/argocd-config.yaml) · [Argo의 observability 노드 배치 기록](infrastructure/eks/argo-cd.md#현재-argo-자원-배치)
 

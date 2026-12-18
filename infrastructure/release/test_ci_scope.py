@@ -83,6 +83,16 @@ def fixture_api(runs, comparisons, jobs=None):
 
 
 class AffectedJobsTests(unittest.TestCase):
+    def test_maintenance_scripts_require_infra_ops_and_llmops(self):
+        for path in ("infrastructure/compose/scripts/ops_compose_release_switch.py",
+                     "infrastructure/backup/scripts/ops_state_snapshot.py",
+                     "infrastructure/gitops/scripts/local/ops_maintenance_plan.py"):
+            with self.subTest(path=path):
+                selected = policy.affected_jobs([path])
+                for workflow in ("infra-ci.yml", "llmops-ci.yml", "ops-ci.yml"):
+                    self.assertEqual(selected[workflow], set(policy.WORKFLOW_JOBS[workflow]))
+
+
     def test_shared_runtime_changes_run_all_consumers(self):
         ai = policy.affected_jobs(["packages/govbiz-ai-runtime/src/govbiz_ai_runtime/tracing.py"])
         self.assertIn("container-integration", ai["ci.yml"])

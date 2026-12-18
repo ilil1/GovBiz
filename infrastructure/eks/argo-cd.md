@@ -198,7 +198,7 @@ Deployment 5개의 환경변수·노드 배치·결과 PVC 참조를 대조합�
 | 실행기의 결과 PVC 이름 | [평가 실행기](../gitops/applications/overlays/eks/evaluation-runner/deployment-patch.yaml)의 `claimName` |
 | 비밀번호와 API 키 원문 | 각 namespace의 Kubernetes Secret |
 
-[앱 배포 도구](../gitops/scripts/app_manifests.py)는 기존 Deployment의 Secret 이름·키와 실행기 PVC 이름을 Git 설정과 대조합니다.
+[앱 배포 도구](../gitops/scripts/release/app_manifests.py)는 기존 Deployment의 Secret 이름·키와 실행기 PVC 이름을 Git 설정과 대조합니다.
 Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 기존 참조가 다르거나 추가 PVC나 `envFrom`이 있으면 인계를 중단합니다.
 새 환경에서는 먼저 해당 namespace에 Secret과 결과 PVC(`restored-results`)를 준비합니다. 앱 태그에는 참조만 포함됩니다.
 기존 데이터와 PVC는 [플랫폼 인계](../gitops/docs/platform-argo.md)에서도 생성·삭제 대상에서 제외합니다.

@@ -147,7 +147,7 @@ Argo controller 50m·repo-server 25m·Autoscaler 25m 조정과 노드당 Core·A
 새 디렉터리를 선택한다. 키와 bundle을 분리하고 생성 파일을 Git에 추가하지 않는다.
 
 ```sh
-tool=infrastructure/gitops/scripts/eks_handoff.py
+tool=infrastructure/backup/scripts/eks_handoff.py
 source_kube=.data/kubernetes-migration/20261011/kubeconfig
 bundle=.data/eks-handoff-final/bundle
 key=.data/eks-handoff-final/keys/key

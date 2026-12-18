@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import URLError
 
-import ops_volume_restore_probe as probe
+from infrastructure.backup.scripts import ops_volume_restore_probe as probe
 
 REQUEST = "11111111-1111-4111-8111-111111111111"
 FLOW = "22222222-2222-4222-8222-222222222222"

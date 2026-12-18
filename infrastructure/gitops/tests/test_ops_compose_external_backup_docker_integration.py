@@ -9,11 +9,11 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_compose_external_backup as external
-import ops_compose_external_backup_docker as reader
-import ops_compose_maintenance_key as keys
-import ops_compose_maintenance_restore as restore
-import ops_compose_maintenance_stream as stream
+from infrastructure.compose.scripts import ops_compose_external_backup as external
+from infrastructure.compose.scripts import ops_compose_external_backup_docker as reader
+from infrastructure.compose.scripts import ops_compose_maintenance_key as keys
+from infrastructure.compose.scripts import ops_compose_maintenance_restore as restore
+from infrastructure.compose.scripts import ops_compose_maintenance_stream as stream
 from test_ops_compose_maintenance_integration import run
 from test_ops_compose_upgrade_integration import UpgradeMySQLIntegrationTests
 

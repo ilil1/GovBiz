@@ -12,10 +12,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_bridge as bridge
-import smoke_ops_bridge
-from check_msa import REPOSITORY_ROOT
-from fork_cluster import require_dev
+from infrastructure.gitops.scripts.local import ops_bridge as bridge
+from infrastructure.gitops.scripts.smoke import smoke_ops_bridge
+from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT
+from infrastructure.gitops.scripts.local.fork_cluster import require_dev
 
 SETTINGS = {
     "cluster": "govbiz-fixture",
@@ -418,7 +418,7 @@ class BridgeConnectTests(unittest.TestCase):
         self.assertEqual(list(self.state.iterdir()), [])
 
     def prepare_refresh(self):
-        import ops_runtime
+        from infrastructure.gitops.scripts.local import ops_runtime
 
         bridge.connect(self.state, SETTINGS, PROJECT)
         bridge.write_json(

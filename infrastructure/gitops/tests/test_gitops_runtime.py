@@ -11,8 +11,8 @@ from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import deployment
-import gitops_runtime as runtime
+from infrastructure.gitops.scripts.release import deployment
+from infrastructure.gitops.scripts.argocd import gitops_runtime as runtime
 from repository import Fork
 
 FORK = Fork("alice/project", "main")
@@ -512,7 +512,7 @@ class RuntimePreflightTests(unittest.TestCase):
         container = self.deployment["spec"]["template"]["spec"]["containers"][0]
         container["env"].append({"name": "CUSTOM", "value": "PRIVATE"})
         details = {"status": "MATCHES_INSPECTED_FIELDS"}
-        with patch("gitops_preservation.review", return_value=details) as rehearse:
+        with patch("infrastructure.gitops.scripts.argocd.gitops_preservation.review", return_value=details) as rehearse:
             report = runtime.preflight(self.state, FORK, review_preservation=True)
         self.assertEqual(report["status"], "BLOCKED")
         self.assertIn("ops_environment_differs", report["blockers"])
@@ -528,7 +528,7 @@ class RuntimePreflightTests(unittest.TestCase):
             return {"status": "MATCHES_INSPECTED_FIELDS"}
 
         with (
-            patch("gitops_preservation.review", side_effect=change),
+            patch("infrastructure.gitops.scripts.argocd.gitops_preservation.review", side_effect=change),
             self.assertRaisesRegex(ValueError, "changed during preflight"),
         ):
             runtime.preflight(self.state, FORK, review_preservation=True)
@@ -537,7 +537,7 @@ class RuntimePreflightTests(unittest.TestCase):
         for status in ("BLOCKED", "UNKNOWN"):
             with (
                 self.subTest(status=status),
-                patch("gitops_preservation.review", return_value={"status": status}),
+                patch("infrastructure.gitops.scripts.argocd.gitops_preservation.review", return_value={"status": status}),
             ):
                 report = runtime.preflight(self.state, FORK, review_preservation=True)
             self.assertEqual(report["status"], status)
@@ -610,7 +610,7 @@ class RuntimePreflightTests(unittest.TestCase):
             return {"status": "MATCHES_INSPECTED_FIELDS"}
 
         with (
-            patch("gitops_preservation.review", side_effect=change),
+            patch("infrastructure.gitops.scripts.argocd.gitops_preservation.review", side_effect=change),
             self.assertRaisesRegex(ValueError, "Published inputs changed"),
         ):
             runtime.preflight(

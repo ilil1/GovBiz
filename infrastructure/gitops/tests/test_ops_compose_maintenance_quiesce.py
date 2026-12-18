@@ -2,7 +2,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-import ops_compose_maintenance_quiesce as subject
+from infrastructure.compose.scripts import ops_compose_maintenance_quiesce as subject
 
 
 class EvidenceWriterTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class QuietTests(unittest.TestCase):
                 subject.check_no_user_sessions(lambda _, result=value: result)
 
 
-@patch("ops_compose_maintenance_operation.SYNC_RECOVERY_VERIFIED", True)
+@patch("infrastructure.compose.scripts.ops_compose_maintenance_operation.SYNC_RECOVERY_VERIFIED", True)
 class SuspensionTests(unittest.TestCase):
     def setUp(self):
         self.ids = {name: str(index) * 64 for index, name in enumerate(subject.ALL_SERVICES, 1)}

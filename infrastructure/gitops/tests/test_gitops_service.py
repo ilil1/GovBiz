@@ -4,7 +4,7 @@ import copy
 import json
 import unittest
 
-from gitops_service import service_review
+from infrastructure.gitops.scripts.argocd.gitops_service import service_review
 
 
 class ServiceReviewTests(unittest.TestCase):

@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-import ops_compose_release_plan as plan
+from infrastructure.compose.scripts import ops_compose_release_plan as plan
 
 
 class ReleasePlanTests(unittest.TestCase):

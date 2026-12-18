@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_maintenance_volume as volume
+from infrastructure.compose.scripts import ops_compose_maintenance_volume as volume
 
 
 class VolumeStreamTests(unittest.TestCase):

@@ -9,10 +9,10 @@ from unittest.mock import Mock, patch
 
 import yaml
 
-import fork_cluster as cluster
-from check_msa import policy_errors, render
-from deployment_candidate import argo_resources
-from ops_migration import run_migration
+from infrastructure.gitops.scripts.local import fork_cluster as cluster
+from infrastructure.gitops.scripts.validation.check_msa import policy_errors, render
+from infrastructure.gitops.scripts.release.deployment_candidate import argo_resources
+from infrastructure.gitops.scripts.local.ops_migration import run_migration
 from repository import Fork
 
 
@@ -116,7 +116,7 @@ class OpsMigrationTests(unittest.TestCase):
 
             with (
                 patch.object(cluster, "doctor"),
-                patch("connected_runtime.load_profile", return_value=None),
+                patch("infrastructure.gitops.scripts.local.connected_runtime.load_profile", return_value=None),
                 patch.object(cluster, "local_images", return_value=images),
                 patch.object(cluster, "render_services", return_value=rendered),
                 patch.object(cluster, "require_dev"),
@@ -125,7 +125,7 @@ class OpsMigrationTests(unittest.TestCase):
                 patch.object(cluster, "elasticsearch_image", return_value="fixture:es"),
                 patch.object(cluster, "run", side_effect=execute) as run,
                 patch(
-                    "ops_migration.run_migration",
+                    "infrastructure.gitops.scripts.local.ops_migration.run_migration",
                     side_effect=ValueError("migration failed"),
                 ),
                 self.assertRaisesRegex(ValueError, "migration failed"),

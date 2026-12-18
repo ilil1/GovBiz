@@ -4,7 +4,7 @@ import unittest
 from contextlib import nullcontext
 from unittest.mock import patch
 
-import ops_compose_release_recovery as release
+from infrastructure.compose.scripts import ops_compose_release_recovery as release
 
 
 class PartialRollbackTests(unittest.TestCase):

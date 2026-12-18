@@ -391,7 +391,7 @@ Ops가 MySQL에 결과를 저장한다. 실행기는 문항별 점수를 Langfus
 
 ```bash
 # Helm 4.3.0, 기존 GitOps Python 환경. 클러스터 조회·파일 복원·배포 없음.
-python3 -B infrastructure/gitops/scripts/check_evaluation.py \
+python3 -B infrastructure/gitops/scripts/validation/check_evaluation.py \
   --values-dir infrastructure/gitops/.local/evaluation
 
 # 실제 Helm 렌더링과 임시 SQLite 대역 검증. 유료 API·Docker 사용 없음.
@@ -412,7 +412,7 @@ LLMOps CI에는 아래의 실제 PVC 복원 smoke와 별도 평가 런타임 통
 
 ## 공개 발행 검증과 수동 Argo 계획
 
-[`evaluation_release.py`](../scripts/evaluation_release.py)는 개인 포크 기본 브랜치의 검증된 발행을
+[`evaluation_release.py`](../scripts/release/evaluation_release.py)는 개인 포크 기본 브랜치의 검증된 발행을
 읽어 **평가 namespace 전용** AppProject와 두 Application을 JSON 보고서에 만든다.
 기존 네 업무 Application·프로젝트는 변경하지 않는다. 수동 노드·PVC 입력의 계획 모드는 원격 Git
 읽기와 익명 GHCR manifest 조회만 수행하며 Docker·kubectl은 호출하지 않는다. 복원 보고서 모드는
@@ -422,7 +422,7 @@ LLMOps CI에는 아래의 실제 PVC 복원 smoke와 별도 평가 런타임 통
 # 저장소 루트, 기존 GitOps Python 환경 + 인증된 gh + Helm 4.3.0.
 # 실제 계획에 사용할 노드·복원 PVC 이름과 접근 가능한 Langfuse origin으로 바꾼다.
 # namespace/PVC/Secret은 별도 인계 대상이며 이 명령이 만들거나 검사하지 않는다.
-python3 -B infrastructure/gitops/scripts/evaluation_release.py \
+python3 -B infrastructure/gitops/scripts/release/evaluation_release.py \
   --node <대상-노드> \
   --prefect-claim <복원된-Prefect-PVC> \
   --results-claim <복원된-결과-PVC> \
@@ -485,7 +485,7 @@ Helm values·환경변수·상태 오류 메시지 원문은 출력하지 않는
 
 ## 새 PVC에서 복원·Pod 교체 검증
 
-[`evaluation_pvc_restore.py`](../scripts/evaluation_pvc_restore.py)는 기존 암호화 통합 백업을
+[`evaluation_pvc_restore.py`](../../backup/scripts/evaluation_pvc_restore.py)는 기존 암호화 통합 백업을
 메모리에서 인증·복호화하고, 격리 MySQL에서 완료된 Ops 실행과 보고서의 연결을 확인한다.
 공유 검토 사본은 저장소 seed와 비활성 기록 계정·실행 정보·모든 등록 파일을 대조하며 Prefect
 이력 보존 건수에 포함하지 않는다. `matched_completed_evaluations`는 전체 결과 연결,
@@ -509,7 +509,7 @@ SQL dump·복구 키를 Kubernetes Secret, ConfigMap, Pod 명세 또는 명령�
 ```bash
 # 실제 임시 PVC를 생성·복원·삭제한다. 기존 서비스를 중지하거나 재개하지 않는다.
 # 입력은 기존 ops_state_snapshot.py backup으로 만든 private 통합 백업과 키다.
-python3 -B infrastructure/gitops/scripts/evaluation_pvc_restore.py \
+python3 -B infrastructure/backup/scripts/evaluation_pvc_restore.py \
   --state-dir infrastructure/gitops/.local/fork \
   --archive /private-backups/ops-state.enc \
   --key-file /private-backups/ops-state.key
@@ -571,7 +571,7 @@ NetworkPolicy는 추가하지만 기본 kind CNI에서 실제 집행됐다고 �
 실패하므로, 실행 전 이전 대상과 백업을 확정한다. 기존 서비스를 중지하거나 Ops 주소를 바꾸지 않는다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_pvc_restore.py \
+python3 -B infrastructure/backup/scripts/evaluation_pvc_restore.py \
   --state-dir infrastructure/gitops/.local/fork \
   --archive /private-backups/ops-state.enc \
   --key-file /private-backups/ops-state.key \
@@ -604,7 +604,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_pvc_restore.py \
 [`Retain` 정책](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#retain)은 PVC 삭제 시
 볼륨을 수동 회수 대상으로 남기는 정책이며 백업이나 kind 노드 삭제에 대한 보호가 아니다.
 
-LLMOps CI는 별도 kind 클러스터에서 [`smoke_evaluation_pvc.py`](../scripts/smoke_evaluation_pvc.py)를
+LLMOps CI는 별도 kind 클러스터에서 [`smoke_evaluation_pvc.py`](../scripts/smoke/smoke_evaluation_pvc.py)를
 필수 실행한다. 합성 완료 이력·보고서·checkpoint 전 WAL을 사용하며 실제 UID/GID `10001`의 Pod 교체를
 확인한다. 보존 모드 반환 후 PVC·PV 식별과 `Retain` 유지, helper 제거, 재실행 거절도 검사한 뒤
 합성 데이터 전용 클러스터 전체를 정리한다. 결과는 `evaluation-pvc.json` artifact로 남긴다. 이것은 실제 개인 백업의
@@ -622,7 +622,7 @@ PVC 이름은 복원 도구의 `prefect`·`results`로 고정한다. 실행 전 
 실제로 접근 가능한 기존 Langfuse 주소를 설정한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_release.py \
+python3 -B infrastructure/gitops/scripts/release/evaluation_release.py \
   --state-dir infrastructure/gitops/.local/fork \
   --restore-report /private-backups/evaluation-retained.json \
   --langfuse-url "$LANGFUSE_URL"
@@ -655,13 +655,13 @@ Infra CI의 기존 테스트 검색과 LLMOps CI의 합성 PVC 복원 단계에�
 
 ## 평가 Secret 준비
 
-[`evaluation_secrets.py`](../scripts/evaluation_secrets.py)는 보존 PVC를 만든 **같은 암호화 백업**과
+[`evaluation_secrets.py`](../scripts/local/evaluation_secrets.py)는 보존 PVC를 만든 **같은 암호화 백업**과
 현재 인증값을 대조해 `govbiz-evaluation`의 실행기 Secret 한 개를 준비한다. WSL/Linux에서 실행하며
 기본 동작은 조회·검증이다. `--create`를 명시해야 누락된 Secret을 생성한다.
 
 ```bash
 # 먼저 검증: 클러스터 쓰기 없음. 백업은 --runtime-keys를 포함해 생성한 것이어야 한다.
-python3 -B infrastructure/gitops/scripts/evaluation_secrets.py \
+python3 -B infrastructure/gitops/scripts/local/evaluation_secrets.py \
   --state-dir infrastructure/gitops/.local/fork \
   --archive /private-backups/ops-state.enc \
   --key-file /private-backups/ops-state.key \
@@ -719,7 +719,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_secrets.py \
 기존 평가·업무 namespace, CNI, Secret, PVC와 Compose 서비스는 수정하지 않는다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_network_probe.py \
+python3 -B infrastructure/gitops/scripts/validation/evaluation_network_probe.py \
   --state-dir infrastructure/gitops/.local/fork > /private-backups/evaluation-network.json
 ```
 
@@ -772,7 +772,7 @@ NetworkPolicy 객체 생성만으로 차단이 보장되지 않는다. 정책을
 같은 Helm Chart에서 렌더링한 평가용 NetworkPolicy 두 개를 새 임시 환경에서 검사한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_network_probe.py \
+python3 -B infrastructure/gitops/scripts/validation/evaluation_network_probe.py \
   --state-dir infrastructure/gitops/.local/fork \
   --evaluation-chart --helm helm > /private-backups/evaluation-chart-network.json
 ```
@@ -884,7 +884,7 @@ Linux에서 `test_evaluation_network_probe`, `test_smoke_evaluation_runtime`, `t
 않고 같은 SHA의 필수 CI·공개 이미지 발행·Helm 정책·보존 PVC를 새로 검증한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_release.py \
+python3 -B infrastructure/gitops/scripts/release/evaluation_release.py \
   --state-dir infrastructure/gitops/.local/fork \
   --restore-report /private-backups/evaluation-retained.json \
   --langfuse-url "$LANGFUSE_URL" \
@@ -920,7 +920,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_release.py \
 요청하지 않으며, 두 변경 옵션은 동시에 사용할 수 없다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_release.py \
+python3 -B infrastructure/gitops/scripts/release/evaluation_release.py \
   --state-dir infrastructure/gitops/.local/fork \
   --restore-report /private-backups/evaluation-retained.json \
   --langfuse-url "$LANGFUSE_URL" \
@@ -961,7 +961,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_release.py \
 아래 `--verify-storage` 옵션만 일회성 데이터 검사 Pod를 생성·정리한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_dormant_status.py \
+python3 -B infrastructure/gitops/scripts/local/evaluation_dormant_status.py \
   --state-dir infrastructure/gitops/.local/fork \
   --restore-report /private-backups/evaluation-retained.json \
   --langfuse-url "$LANGFUSE_URL" \
@@ -1002,7 +1002,7 @@ Secret 인증, egress를 포함한 접근 통제와 Ops 전환을 별도로 검�
 Argo·PVC 소유권 검사를 통과해야 하며, 이 경로도 서비스를 중지·기동하거나 Secret을 생성하지 않는다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_dormant_status.py \
+python3 -B infrastructure/gitops/scripts/local/evaluation_dormant_status.py \
   --state-dir infrastructure/gitops/.local/fork \
   --restore-report /private-backups/evaluation-retained.json \
   --langfuse-url "$LANGFUSE_URL" \
@@ -1041,7 +1041,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_dormant_status.py \
 Argo 선언·Ops URL·Secret·PVC·PV는 변경하지 않는다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_dormant_status.py \
+python3 -B infrastructure/gitops/scripts/local/evaluation_dormant_status.py \
   --state-dir infrastructure/gitops/.local/fork \
   --restore-report /private-backups/evaluation-retained.json \
   --langfuse-url "$LANGFUSE_URL" \
@@ -1086,7 +1086,7 @@ WSL/Linux에서 기본 명령은 검토만 수행한다. 백업·원본·인증�
 렌더링하며, Kubernetes 검사 Pod·통신 검사 자원·기동 요청을 만들지 않는다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_storage_start.py \
+python3 -B infrastructure/gitops/scripts/local/evaluation_storage_start.py \
   --state-dir infrastructure/gitops/.local/fork \
   --restore-report /private-backups/evaluation-retained.json \
   --langfuse-url "$LANGFUSE_URL" \
@@ -1140,7 +1140,7 @@ Infra CI의 기존 `test_*.py` 검색이 새 오프라인 테스트를 포함한
 읽기 전용 Docker helper 및 원래 Langfuse 인증 조회를 재사용한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_storage_start.py \
+python3 -B infrastructure/gitops/scripts/local/evaluation_storage_start.py \
   --state-dir infrastructure/gitops/.local/fork \
   --restore-report /private-backups/evaluation-retained.json \
   --langfuse-url "$LANGFUSE_URL" \
@@ -1195,7 +1195,7 @@ python3 -B infrastructure/gitops/scripts/evaluation_storage_start.py \
 Ops 접수·원본 writer는 중지된 전환 전 단계에서만 사용한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/evaluation_storage_start.py \
+python3 -B infrastructure/gitops/scripts/local/evaluation_storage_start.py \
   --state-dir infrastructure/gitops/.local/fork \
   --restore-report /private-backups/evaluation-retained.json \
   --langfuse-url "$LANGFUSE_URL" \

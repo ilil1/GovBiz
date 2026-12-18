@@ -8,8 +8,8 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-import ops_database_restore_probe as probe
-import smoke_ops_backup as smoke
+from infrastructure.backup.scripts import ops_database_restore_probe as probe
+from infrastructure.gitops.scripts.smoke import smoke_ops_backup as smoke
 from test_smoke_ops_backup import EXPECTED, IDENTITY, IMAGE_ID, RELEASE
 
 READER = "a" * 64

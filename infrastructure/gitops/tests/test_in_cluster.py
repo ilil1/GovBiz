@@ -12,14 +12,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
-from check_evaluation import (
+from infrastructure.gitops.scripts.validation.check_evaluation import (
     enable_in_cluster_evaluation,
     main,
     render_bundle,
     runner_egress,
     validate_bundle,
 )
-from check_msa import ROOT, SERVICES, policy_errors, render
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, policy_errors, render
 
 HELM = os.environ.get("HELM", "helm")
 PROFILE = ROOT / "bootstrap/environments/in-cluster"
@@ -196,7 +196,7 @@ class InClusterConnectionsTests(unittest.TestCase):
         values["prefect"]["storage"]["existingClaim"] = "restored-prefect"
         return values
 
-    @patch("check_evaluation.socket.getaddrinfo")
+    @patch("infrastructure.gitops.scripts.validation.check_evaluation.socket.getaddrinfo")
     def test_live_evaluation_uses_scheduler_and_only_the_runner_gets_openai(self, lookup):
         values = self.evaluation_values()
         lookup.return_value = [(None, None, None, "", (ip, 443))
@@ -233,7 +233,7 @@ class InClusterConnectionsTests(unittest.TestCase):
                 "ports": [{"protocol": "TCP", "port": 443}],
             })
 
-    @patch("check_evaluation.socket.getaddrinfo")
+    @patch("infrastructure.gitops.scripts.validation.check_evaluation.socket.getaddrinfo")
     def test_live_cli_outputs_reusable_values_without_overwriting_source(self, lookup):
         lookup.return_value = [(None, None, None, "", ("1.1.1.1", 443))]
         with tempfile.TemporaryDirectory() as directory:
@@ -256,7 +256,7 @@ class InClusterConnectionsTests(unittest.TestCase):
             self.assertTrue(live["prefect"]["liveEvaluation"])
             self.assertNotIn("OPENAI_API_KEY", str(live))
 
-    @patch("check_evaluation.socket.getaddrinfo")
+    @patch("infrastructure.gitops.scripts.validation.check_evaluation.socket.getaddrinfo")
     def test_live_evaluation_rejects_unsafe_or_incomplete_settings(self, lookup):
         for address in ("", "127.0.0.1", "169.254.169.254", "10.1.2.3", "0.0.0.0/0", "224.0.0.1"):
             lookup.return_value = [(None, None, None, "", (address, 443))] if address else []

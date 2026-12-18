@@ -7,9 +7,9 @@ import unittest
 
 import yaml
 
-from check_msa import ROOT
-from check_portfolio import errors, fork_errors, free_runtime_errors
-from fork_cluster import Fork
+from infrastructure.gitops.scripts.validation.check_msa import ROOT
+from infrastructure.gitops.scripts.validation.check_portfolio import errors, fork_errors, free_runtime_errors
+from infrastructure.gitops.scripts.local.fork_cluster import Fork
 
 
 @unittest.skipUnless(shutil.which("helm"), "Helm required for rendered policy tests")

@@ -6,17 +6,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_maintenance_capture as capture
-import ops_compose_maintenance_key as keys
-import ops_compose_maintenance_links as links
-import ops_compose_maintenance_quiesce as quiet
-import ops_compose_maintenance_restore as restore
-import ops_compose_maintenance_schedule as schedule
-import ops_compose_maintenance_space as space
-import ops_compose_maintenance_stream as stream
+from infrastructure.compose.scripts import ops_compose_maintenance_capture as capture
+from infrastructure.compose.scripts import ops_compose_maintenance_key as keys
+from infrastructure.compose.scripts import ops_compose_maintenance_links as links
+from infrastructure.compose.scripts import ops_compose_maintenance_quiesce as quiet
+from infrastructure.compose.scripts import ops_compose_maintenance_restore as restore
+from infrastructure.compose.scripts import ops_compose_maintenance_schedule as schedule
+from infrastructure.compose.scripts import ops_compose_maintenance_space as space
+from infrastructure.compose.scripts import ops_compose_maintenance_stream as stream
 
 
-@patch("ops_compose_maintenance_operation.SYNC_RECOVERY_VERIFIED", True)
+@patch("infrastructure.compose.scripts.ops_compose_maintenance_operation.SYNC_RECOVERY_VERIFIED", True)
 class CaptureOrchestrationTests(unittest.TestCase):
     def exercise(self, phase, *, defer_api_restore=False):
         ids = {
@@ -177,7 +177,7 @@ class CaptureOrchestrationTests(unittest.TestCase):
         self.exercise("failed-verification", defer_api_restore=True)
 
 
-@patch("ops_compose_maintenance_operation.SYNC_RECOVERY_VERIFIED", True)
+@patch("infrastructure.compose.scripts.ops_compose_maintenance_operation.SYNC_RECOVERY_VERIFIED", True)
 class DockerReplyLossTests(unittest.TestCase):
     def test_stop_applied_but_reply_lost_still_restarts_writer(self):
         identities = {

@@ -12,8 +12,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import gitops_transition as transition
-import sync_images
+from infrastructure.gitops.scripts.argocd import gitops_transition as transition
+from infrastructure.gitops.scripts.release import sync_images
 from repository import Fork
 
 

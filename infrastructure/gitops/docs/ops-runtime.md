@@ -122,7 +122,7 @@ migration 분리, 이미지 교체·실패 복구를 검사한다. 활성화 후
 
 ## 로컬 kind와 Compose의 전용 통신 경로
 
-`compose.kind.yaml`과 `scripts/ops_bridge.py`는 기존 개인 개발 kind 클러스터와 같은 Docker Engine의
+`compose.kind.yaml`과 `scripts/local/ops_bridge.py`는 기존 개인 개발 kind 클러스터와 같은 Docker Engine의
 Compose를 연결한다. WSL2/Linux·Intel Mac의 `dev` 모드용이며 Argo가 소유한 환경에는 적용하지 않는다.
 기존 `fork_cluster.py init/up`으로 준비된 상태·kubeconfig·클러스터 소유권 표시가 필요하다.
 Docker의 `network connect --gw-priority`를 지원하는 Engine을 사용한다(검증 기준 29.6.2).
@@ -145,7 +145,7 @@ Kubernetes는 [selector 없는 Service와 EndpointSlice](https://kubernetes.io/d
 기존 비밀값과 볼륨을 유지한다. 다음 `govbiz-llmops`는 실제 연결할 Compose 프로젝트 이름과 일치해야 한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/ops_bridge.py env \
+python3 -B infrastructure/gitops/scripts/local/ops_bridge.py env \
   > infrastructure/gitops/.local/fork/ops-bridge.env
 
 dc_bridge() {
@@ -159,8 +159,8 @@ dc_bridge() {
 }
 dc_bridge config --format json | python3 infrastructure/llmops/verification/check_ops_compose.py
 dc_bridge up -d --no-deps prefect
-python3 -B infrastructure/gitops/scripts/ops_bridge.py connect --compose-project govbiz-llmops
-python3 -B infrastructure/gitops/scripts/ops_bridge.py check --compose-project govbiz-llmops
+python3 -B infrastructure/gitops/scripts/local/ops_bridge.py connect --compose-project govbiz-llmops
+python3 -B infrastructure/gitops/scripts/local/ops_bridge.py check --compose-project govbiz-llmops
 ```
 
 연결 도구는 토큰을 읽거나 애플리케이션을 자동 변경하지 않는다. 클러스터·Docker 노드·Compose 프로젝트·
@@ -172,9 +172,9 @@ GitOps 전환 이후 Compose 재시작으로 IP가 바뀌면 Linux/WSL에서 기
 `connect`의 개발 모드 제한은 유지하며, 상태 파일을 개발 모드로 바꾸지 않는다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/ops_bridge.py refresh \
+python3 -B infrastructure/gitops/scripts/local/ops_bridge.py refresh \
   --state-dir "$OPS_STATE_DIR" --compose-project govbiz-ops-preview
-python3 -B infrastructure/gitops/scripts/ops_bridge.py check \
+python3 -B infrastructure/gitops/scripts/local/ops_bridge.py check \
   --state-dir "$OPS_STATE_DIR" --compose-project govbiz-ops-preview
 ```
 
@@ -206,8 +206,8 @@ Kubernetes와 디스크 상태를 별도로 확인한다. Docker 복구 전에�
 
 ```bash
 dc_bridge up -d --build langfuse-worker evaluation-runner
-python3 -B infrastructure/gitops/scripts/ops_runtime.py
-python3 -B infrastructure/gitops/scripts/fork_cluster.py web
+python3 -B infrastructure/gitops/scripts/local/ops_runtime.py
+python3 -B infrastructure/gitops/scripts/local/fork_cluster.py web
 ```
 
 활성화 도구는 `ops-bridge.json`의 repository·state·namespace·Compose 프로젝트와 현재 연결 주소,
@@ -238,18 +238,18 @@ migration → API+sync 적용 → rollout → 읽기 전용 런타임 진단 순
 완료 migration 기록·원본 식별자·동일 SHA의 CI·이미지·브리지·실제 접수 상태가 모두 일치해야 한다.
 [최초 전환 명령·실패 처리·미검증 범위](../../../docs/ops-upgrade-runbook.md#최초-migration-뒤-접수-중지를-유지한-런타임-전환)를 따른다.
 Prefect 직접 접수 통제·일관된 백업은 별도이며 [갱신 절차와 검사 범위](../../../docs/ops-upgrade-runbook.md)를 따른다.
-실제 중지 전 `scripts/ops_maintenance_plan.py --state-dir ...`로 중지할 현재 실행 대상과 원래 상태로
+실제 중지 전 `scripts/local/ops_maintenance_plan.py --state-dir ...`로 중지할 현재 실행 대상과 원래 상태로
 돌릴 순서, MySQL 복원 이미지 준비 여부를 읽기 전용 확인할 수 있다.
 실행 키도 백업할 때는 `--runtime-keys`를 추가해 호스트에 API/sync 이미지가 있는지 검사한다.
 [중지 대상과 복구 순서 확인](../../../docs/ops-upgrade-runbook.md#실제-중지-전에-대상과-복구-순서-확인하기)을 따른다.
 `PLANNED`는 조회 결과이며 백업 완료·서비스 중지·갱신 승인을 뜻하지 않는다.
-정지한 개인 Kubernetes Ops DB는 `scripts/ops_db_snapshot.py backup`으로 암호화하고
+정지한 개인 Kubernetes Ops DB는 `../backup/scripts/ops_db_snapshot.py backup`으로 암호화하고
 `verify`로 새 격리 MySQL에 복원해 대조할 수 있다.
 [DB 백업 명령과 전제](../../../docs/ops-upgrade-runbook.md#개인-kubernetes-ops-db-암호화-백업과-격리-복원-확인)를 따른다.
 이 도구는 서비스 중지·재개, 기존 DB 복원, migration을 수행하지 않는다.
 DB 검증 성공은 결과·Prefect·키를 포함하는 전체 백업이나 구버전 갱신 승인과 다르다.
 같은 쓰기 중지 상태의 DB 백업에 결과·Prefect 볼륨을 추가하려면
-`scripts/ops_state_snapshot.py backup --db-archive ...`와 `verify`를 사용한다.
+`../backup/scripts/ops_state_snapshot.py backup --db-archive ...`와 `verify`를 사용한다.
 [세 저장소를 묶는 절차](../../../docs/ops-upgrade-runbook.md#db결과-파일prefect를-같은-중지-상태에서-묶기)에서
 기본 SQLite·볼륨 구성, 크기 제한과 미검증 범위를 확인한다. `verify --completed-links`는
 복원 DB의 모든 완료 평가와 요청·보고서·Prefect 실행 이력을 대조한다. 완료 평가 건수와 검사 범위를
@@ -262,7 +262,7 @@ DB 검증 성공은 결과·Prefect·키를 포함하는 전체 백업이나 구
 Core 로그인·기존 세션·개인 클러스터 복구는 별도이며
 [검사 범위](../../../docs/ops-upgrade-runbook.md#ops-실행-키를-암호화-백업에-포함하고-검증하기)를 따른다.
 기존 갱신 차단을 해제하지 않는다.
-암호화한 `0017` DB 백업은 `scripts/ops_db_upgrade.py --archive ... --key-file ... --ops-image sha256:...`로
+암호화한 `0017` DB 백업은 `../backup/scripts/ops_db_upgrade.py --archive ... --key-file ... --ops-image sha256:...`로
 새 격리 MySQL에 복원해 최신 Ops migration·원래 컬럼/행 보존·접수 중지·반복 실행을 검증할 수 있다.
 이미지의 Ops 소스는 현재 checkout과 일치해야 하며 개인 환경의 DB·workload는 변경하지 않는다.
 [구버전 DB 갱신 사전 검증](../../../docs/ops-upgrade-runbook.md#암호화한-구버전-db로-갱신을-미리-검증하기)을 따른다.
@@ -341,11 +341,11 @@ Core/Ops port-forward와 Vite를 통해 브라우저에서 이메일 로그인·
 `dev`와 `gitops` 모드를 지원한다. WSL2/Linux에서 실행한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/ops_runtime.py --check \
+python3 -B infrastructure/gitops/scripts/local/ops_runtime.py --check \
   --state-dir /기존/개인/state/경로
 
 # 과거 완료 평가의 결과까지 검증
-python3 -B infrastructure/gitops/scripts/ops_runtime.py --check \
+python3 -B infrastructure/gitops/scripts/local/ops_runtime.py --check \
   --state-dir /기존/개인/state/경로 \
   --run-id <완료된-평가-UUID>
 ```
@@ -388,7 +388,7 @@ GitOps 결과의 `argo_observation`은 대조한 선언의 식별 정보이며, 
 기존 Core·Ops DB와 Prefect·결과 볼륨은 백업하고 유지한다. Core 관리자 세션 API의 지원 여부도 별도로 확인한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/ops_runtime.py \
+python3 -B infrastructure/gitops/scripts/local/ops_runtime.py \
   --state-dir /기존/개인/state/경로 \
   --ops-image govbiz-ops-service:msa-고유태그
 ```
@@ -427,7 +427,7 @@ EndpointSlice의 ready 표시는 구성된 라우팅 대상으로만 해석한�
 무료 실제 통신 검증은 다음과 같다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/smoke_ops_bridge.py --report work/ops-bridge.json
+python3 -B infrastructure/gitops/scripts/smoke/smoke_ops_bridge.py --report work/ops-bridge.json
 ```
 
 새 이름의 임시 kind 클러스터와 Compose 프로젝트만 만들고 종료 시 해당 시험 컨테이너·볼륨을 정리한다.
@@ -441,7 +441,7 @@ python3 -B infrastructure/gitops/scripts/smoke_ops_bridge.py --report work/ops-b
 비어 있는 loopback 5173·18080·18001 포트가 필요하다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/smoke_ops_bridge.py --evaluate \
+python3 -B infrastructure/gitops/scripts/smoke/smoke_ops_bridge.py --evaluate \
   --report work/ops-kubernetes-evaluation.json
 ```
 
@@ -547,12 +547,11 @@ Kubernetes 평가 E2E나 Argo 동기화 완료의 증거는 아니다. 새 `--ev
 
 ### Compose 유지보수 스냅샷 상태
 
-`scripts/ops_compose_maintenance_operation.py`의 기본 실행은 읽기 전용 사전 점검이다.
+`../compose/scripts/ops_compose_maintenance_operation.py`의 기본 실행은 읽기 전용 사전 점검이다.
 Compose 결과·DB·Prefect의 백업·기존 서비스 복구와 DB 이관·Compose·웹 전환 경로를 활성화했다.
 격리 환경에서 MySQL 접수 동시성, 관리자 설정 트랜잭션, 암호화 백업과 복원, 백업 전 강제 종료
 후 저널을 통한 서비스 복구를 확인했다. writer 중단 직후와 캡처 직후에는 MySQL 사용자 세션이
 남아 있으면 중단한다. 전체 CI와 실제 운영 데이터의 백업 결과는 별도로 확인해야 한다.
-HTML 정리 가드는 계속 비활성화되어 있다. 이관·전환의 전체 CI와 실제 서비스 적용 결과는 별도로 확인해야 한다.
 
 실험 또는 향후 검증 과정에서 프로세스가 SIGKILL되거나 호스트가 중단되면 원래 실행 상태,
 접수 버전, 고유 요청 ID 및 볼륨 fingerprint가 포함된 암호화 `.recovery` 파일과 별도의 키를
@@ -565,14 +564,7 @@ DB 덤프 시작 직전의 한 지점을 확인한 것이며, 백업의 모든 �
 같은 복구 기록의 중복 작업은 개인 디렉터리의 빈 `.recovery.lock` 파일에 POSIX 잠금을 걸어 차단한다.
 잠금은 프로세스 종료 시 해제되지만 파일 자체는 inode 교체 경합을 막기 위해 보존하므로,
 관련 유지보수 작업이 진행 중일 수 있을 때는 이 파일을 삭제하거나 교체하지 않는다.
-HTML 정리용 `inspect_legacy_html_cleanup`의 응답에는 DB 산출물 원문이 포함되므로 화면·로그·파일에
-출력하지 않는다. 이 명령은 접수가 중지되고 이관 증명이 완성된 경우에만 정리 도구 내부에서 사용한다.
-정리 중 백업은 비공개 경로의 읽기 전용 파일 핸들로 유지하고, 복원 검증 직후와 정리 실행 전후에
-경로·파일 ID·크기·시각·SHA-256을 대조해 일반적인 동시 교체나 수정을 감지한다. 불일치하면 정리
-성공 기록을 남기지 않고 복구 기록을 보존한다. 운영 정리 가드는 별도 검증 전까지 닫혀 있다.
-이관 직후에는 구버전 복구에 필요한 HTML을 남기고 정리 대상만 미리 확인한다. 이후 정리 분기는
-신 이미지의 이력·검토·복구·예산 검증과 구버전 자동 롤백 종료를 입증한 cutover 증거를 요구한다.
-증거나 검증 경로가 없으면 서비스를 중단하기 전에 차단하며, 중단 후 검증이 실패하면 HTML을 삭제하지 않는다.
+이관 전에는 인증된 백업과 기존 HTML 보고서를 읽기 전용으로 대조한다. 원본 보고서는 이전 버전 복구에 사용하므로 보존한다.
 
 백업의 최종 암호문·검증용 암호문 사본·키는 POSIX 소유권과 0600/0700을 검증할 수 있는 WSL
 ext4의 개인 경로에 둔다. Windows DrvFs의 표시 권한만으로 비공개를 판단하지 않으며, 백업 전
@@ -594,7 +586,7 @@ writer 재시작을 차단한다. 이관·외부 사본·캐시 준비·전환 �
 실행 결과는 각각 확인해야 한다.
 
 신 writer의 완료 기록을 남긴 뒤 응답만 유실된 상황을 확인하는 별도 도구는
-`scripts/ops_compose_release_resume.py --archive <암호화 백업> --key-file <키>`다. 완료
+`../compose/scripts/ops_compose_release_resume.py --archive <암호화 백업> --key-file <키>`다. 완료
 기록과 실행 중인 서비스, Prefect 건강 상태 및 접수 감사가 일치할 때만 완료를 확인한다.
 이 도구는 완료 기록과 실제 상태를 확인한다. 완료 기록 이전에 실패했거나 실제 상태가 일치하지 않는
 경우에는 journal과 데이터를 보존하고 수동 확인을 요구하며, 자동 복구 완료로 표시하지 않는다.
@@ -604,7 +596,7 @@ writer 재시작을 차단한다. 이관·외부 사본·캐시 준비·전환 �
 기존 볼륨을 지우거나 재사용하지 않는다. 생성 전·후 증거와 helper 신원은 인증 저널에 기록된다.
 
 ```bash
-python -B infrastructure/gitops/scripts/ops_compose_vector_cache_volume.py \
+python -B infrastructure/compose/scripts/ops_compose_vector_cache_volume.py \
   --image 'sha256:<확인한 이미지 ID>' \
   --journal '/home/<사용자>/<비공개 경로>/cache-volume' \
   --key-file '/home/<사용자>/<비공개 경로>/backup.key'
@@ -615,21 +607,4 @@ python -B infrastructure/gitops/scripts/ops_compose_vector_cache_volume.py \
 `--vector-recovery-proof`에는 각각 확인된 볼륨 이름, 소유자 값, 위 저널 경로를 지정한다.
 이관 전 helper 종료 상태·볼륨 소유권·빈 상태·UID 10001/0700 권한을 다시 확인한다.
 
-캐시 정리 중 프로세스가 중단된 경우, 서비스는 재개하지 않은 채 아래 수동 복구 경로의 기본
-미리보기를 검토할 수 있다. `--apply`는 `CACHE_RECOVERY_CLI_VERIFIED = False`인 동안
-차단된다. 사용하려면 기존 백업의 `.recovery` 저널, 원본과 외부 암호문·별도 키, 동일 이미지의
-볼륨 준비 proof가 필요하다. 복구 helper는 원본과 외부 백업을 각각 격리 복원해 캐시 증거를
-대조하고, 기존 writer·이관/점검 helper가 모두 중지된 상태에서 캐시만 복원한다.
-
-```bash
-python -B infrastructure/gitops/scripts/ops_compose_vector_cache_recovery.py \
-  --journal '/home/<사용자>/<비공개 경로>/backup.recovery' \
-  --key-file '/home/<사용자>/<비공개 경로>/backup.key' \
-  --external-backup-dir '/home/<사용자>/<별도 백업 경로>' \
-  --external-key-dir '/home/<사용자>/<별도 키 경로>' \
-  --volume-proof '/home/<사용자>/<비공개 경로>/cache-volume' \
-  --image 'sha256:<확인한 이미지 ID>'
-```
-
-이 경로는 서비스를 재시작하거나 미완료 DB migration을 되돌리지 않는다. 불확실한 helper 또는
-복구 실패가 남으면 저널과 사본을 보존하고 기존 유지보수 복구 절차에서도 writer 재개를 차단한다.
+캐시 이관 중 중단되면 기존 저널과 백업을 보존한다. 복구가 확인되기 전에는 쓰기 작업을 재개하지 않는다.

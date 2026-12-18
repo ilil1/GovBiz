@@ -8,7 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import ops_http_restore_probe as probe
+from infrastructure.backup.scripts import ops_http_restore_probe as probe
 from test_smoke_ops_backup import EXPECTED
 
 

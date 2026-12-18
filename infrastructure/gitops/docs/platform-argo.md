@@ -1,6 +1,6 @@
 # API Gateway·DB·외부 서비스의 Argo CD 자동 동기화
 
-[앱 자동 배포](../README.md#argo-cd-배포-단위)와 별도로 기존 리소스를 관리합니다. [생성 도구](../scripts/platform_argo.py)는
+[앱 자동 배포](../README.md#argo-cd-배포-단위)와 별도로 기존 리소스를 관리합니다. [생성 도구](../scripts/argocd/platform_argo.py)는
 내보낸 JSON과 로컬 Git 커밋·태그를 읽습니다. 클러스터에 접속하거나 리소스를 적용하지 않습니다.
 검토한 커밋에서 자체 차트의 `values.schema.json`에 선언된 프로필, 환경별 `values.yaml`의 이미지 설정과 [외부 제품의 인계 대상](../official-charts/profiles.yaml)을 읽습니다.
 EKS는 기존 운영 저장소에서, 로컬은 해당 클러스터의 승인된 포크에서 생성합니다. `repoURL`은 체크아웃의 `origin`입니다.
@@ -58,7 +58,7 @@ Argo CD는 배포 시 외부 저장소에서 고정 버전을 직접 가져옵�
 
 [운영](../../../.github/workflows/eks-release.yml)과 [로컬](../../../.github/workflows/local-release.yml)의
 `platform` 작업은 각 환경의 배포 조건과 최신 커밋의 필수 CI 결과를 확인합니다.
-[태그 발행기](../scripts/platform_release.py)는 대상별로 직전 태그와 입력을 비교하고 발행 직전에 CI를 다시 확인합니다.
+[태그 발행기](../scripts/release/platform_release.py)는 대상별로 직전 태그와 입력을 비교하고 발행 직전에 CI를 다시 확인합니다.
 처음에는 모든 프로필의 기준 태그를 발행합니다. 클러스터에는 등록된 Application만 반영됩니다.
 
 | 변경 | 새 태그를 추적하는 대상 |
@@ -136,7 +136,7 @@ if [ "$profile" = langfuse ]; then
   kubectl -n "$ns" get secrets -o name > "$dir/names.txt"
   set -- --secret-names "$dir/names.txt"
 fi
-python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$environment" \
+python3 -B infrastructure/gitops/scripts/argocd/platform_argo.py --environment "$environment" \
   --fresh --profile "$profile" --revision "$(git rev-parse HEAD)" \
   --inventory "$dir/namespace.json" "$dir/resources.json" "$dir/argo.json" \
   "$@" --output "$dir/$profile.yaml"
@@ -158,7 +158,7 @@ kubectl -n govbiz-msa get deployment,statefulset,service,pvc -o json > "$dir/sto
 kubectl -n govbiz-evaluation get deployment,statefulset,service,networkpolicy,pvc -o json > "$dir/evaluation.json"
 kubectl -n govbiz-observability get deployment,statefulset,service,networkpolicy,pvc -o json > "$dir/observability.json"
 kubectl -n govbiz-observability get configmap clickhouse-memory -o json > "$dir/clickhouse.json"
-python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$environment" \
+python3 -B infrastructure/gitops/scripts/argocd/platform_argo.py --environment "$environment" \
   --revision "$revision" \
   --inventory "$dir/stores.json" "$dir/evaluation.json" "$dir/observability.json" "$dir/clickhouse.json" \
   --output "$dir/platform.yaml"
@@ -187,7 +187,7 @@ PVC의 실제 데이터, 백업, 노드 접근성과 실행 중인 외부 writer
 
 ```sh
 kubectl -n govbiz-msa get -k infrastructure/eks/api-gateway -o json > "$dir/gateway.json"
-python3 -B infrastructure/gitops/scripts/platform_argo.py --environment eks --gateway \
+python3 -B infrastructure/gitops/scripts/argocd/platform_argo.py --environment eks --gateway \
   --revision "$revision" --inventory "$dir/gateway.json" --output "$dir/gateway.yaml"
 ```
 
@@ -215,7 +215,7 @@ Application의 저장소·태그·워크로드 설정·PVC 이름을 대조합�
 profile=qdrant
 app=govbiz-data-qdrant
 kubectl -n argocd get application "$app" -o json > "$dir/$profile-current.json"
-python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$environment" \
+python3 -B infrastructure/gitops/scripts/argocd/platform_argo.py --environment "$environment" \
   --profile "$profile" --revision "$revision" --inventory "$dir/stores.json" \
   --current-application "$dir/$profile-current.json" --output "$dir/$profile-patch.json"
 kubectl -n argocd patch application "$app" --type=json --patch-file "$dir/$profile-patch.json" --dry-run=server
@@ -242,7 +242,7 @@ kubectl -n argocd patch application "$app" --type=json --patch-file "$dir/$profi
 ```sh
 app=govbiz-data-core-mysql
 kubectl -n argocd get application "$app" -o json > "$dir/current.json"
-python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$environment" \
+python3 -B infrastructure/gitops/scripts/argocd/platform_argo.py --environment "$environment" \
   --profile core-mysql --revision "$revision" --inventory "$dir/stores.json" \
   --current-application "$dir/current.json" --output "$dir/sync-patch.json"
 kubectl -n argocd patch application "$app" --type=merge --patch-file "$dir/sync-patch.json" --dry-run=server

@@ -42,8 +42,8 @@
 ## 현재 설계에서 유지할 부분
 
 - [발행 가드](../infrastructure/release/gate.py)는 같은 소스 SHA의 5개 워크플로·16개 필수 작업을 확인한다. 누락·취소·건너뛰기·재실행 경합을 성공으로 처리하지 않고, 교육기관 원본에 병합된 내용인지도 확인한다.
-- [이미지 발행](../infrastructure/release/publish.py)은 추적된 Git 트리에서 빌드하고 registry digest와 발행 기록을 남긴다. [승격 도구](../infrastructure/gitops/scripts/sync_images.py)는 저장소·실행·소스 트리·산출물의 일치와 최신 상태를 재검사한다.
-- [클러스터 도구](../infrastructure/gitops/scripts/fork_cluster.py)는 전용 kind·소유권·loopback 경계를 검사한다. 개발 모드의 로컬 변경과 Argo 자동 동기화가 동시에 Deployment를 수정하지 않도록 분리한다.
+- [이미지 발행](../infrastructure/release/publish.py)은 추적된 Git 트리에서 빌드하고 registry digest와 발행 기록을 남긴다. [승격 도구](../infrastructure/gitops/scripts/release/sync_images.py)는 저장소·실행·소스 트리·산출물의 일치와 최신 상태를 재검사한다.
+- [클러스터 도구](../infrastructure/gitops/scripts/local/fork_cluster.py)는 전용 kind·소유권·loopback 경계를 검사한다. 개발 모드의 로컬 변경과 Argo 자동 동기화가 동시에 Deployment를 수정하지 않도록 분리한다.
 - AppProject의 서비스 배포 범위는 해당 포크·namespace의 Deployment/Service로 제한돼 있다. 서비스 자동 삭제에서 DB·PVC를 분리하고 `prune=false`를 명시한 것은 현재 데이터 보존 정책에 맞는다.
 - [서비스 Chart](../infrastructure/gitops/bootstrap/charts/govbiz-service)는 비특권 실행·읽기 전용 루트 파일시스템·권한 제거·리소스 제한·probe를 선언한다. 유료 AI와 외부 부작용의 기본 비활성화도 유지한다.
 - [2026-09-21 기록](fork-gitops-validation-20260921.md)에는 Intel Mac의 개인 비공개 GHCR 발행·pull, 네 Application의 Synced/Healthy, 설정 drift의 self-heal을 실제 확인한 증거가 있다. 다만 과거 커밋·환경의 증거다.
@@ -100,7 +100,7 @@ Argo는 Git의 원하는 상태를 보고 동기화한다. GitHub CI 결과를 �
 
 ### P1: Ops가 Ready여도 평가 기능은 준비되지 않을 수 있음
 
-[Ops values](../infrastructure/gitops/bootstrap/environments/fork/ops-service.yaml)는 Django·DB 설정 중심이다. [Django 설정](../backend/ops-service/config/settings.py)의 기본 `CORE_API_URL=http://127.0.0.1:8080`은 별도 Core Pod를 가리키지 않는다. Prefect 기본 주소도 loopback이다. [런타임 오버레이](../infrastructure/gitops/scripts/connected_runtime.py)는 Ops를 제외하므로 그 경로로도 보충되지 않는다.
+[Ops values](../infrastructure/gitops/bootstrap/environments/fork/ops-service.yaml)는 Django·DB 설정 중심이다. [Django 설정](../backend/ops-service/config/settings.py)의 기본 `CORE_API_URL=http://127.0.0.1:8080`은 별도 Core Pod를 가리키지 않는다. Prefect 기본 주소도 loopback이다. [런타임 오버레이](../infrastructure/gitops/scripts/local/connected_runtime.py)는 Ops를 제외하므로 그 경로로도 보충되지 않는다.
 
 현재 네 서비스 Chart에는 평가 runner·ops-sync·Prefect·Langfuse 배포와 공유 결과 저장소·평가 데이터셋 연결이 없다. 이 구성요소는 [LLMOps Compose](../infrastructure/llmops/README.md)에서 별도로 관리한다. 따라서 Kubernetes의 Ops Pod 배포를 전체 LLMOps 배포로 표현하면 안 된다.
 
@@ -297,7 +297,7 @@ Kubernetes Ops DB를 사용하는 `ops-sync` 배치 및 전체 관리자 인증�
 
 담당 책임: 인프라 CI와 서비스 운영 담당.
 
-1. 기존 [GitOps 검증 도구](../infrastructure/gitops/scripts/gitops_msa.py)를 재사용해 전용 임시 kind에서 설치 → 승인된 A → B → A 상태 복원을 실행한다. 현재 최신 후보의 자동 sync·self-heal·이미지 pull·API 동작을 확인한다.
+1. 기존 [GitOps 검증 도구](../infrastructure/gitops/scripts/argocd/gitops_msa.py)를 재사용해 전용 임시 kind에서 설치 → 승인된 A → B → A 상태 복원을 실행한다. 현재 최신 후보의 자동 sync·self-heal·이미지 pull·API 동작을 확인한다.
 2. 모든 문서 변경마다 클러스터를 만들지 않는다. Chart·Application·승격 정책·runtime 계약 변경 및 배포 후보에는 실제 검증을 필수로 연결하고 release 가드도 새 작업 정책과 일치시킨다. 야간 실행만으로 현재 후보 검증을 대체하지 않는다.
 3. 후보 hash·Git revision·실제 Pod imageID·Sync/Health·업무 probe 결과를 한 배포 기록으로 연결한다. 네 앱의 Synced/Healthy만으로 평가 기능 완료를 선언하지 않는다.
 4. Git에 직전 배포 상태를 복원하는 경로로 롤백한다. 자동 sync가 켜진 상태에서 수동 rollout undo만 실행하면 원하는 상태와 충돌할 수 있다. DB는 이전 앱과 호환되는 전진 migration을 우선하고, 복구가 필요하면 검증한 백업 절차를 따른다. [Argo 자동 동기화와 rollback 제약](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)

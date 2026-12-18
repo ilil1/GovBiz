@@ -129,9 +129,9 @@ source infrastructure/gitops/.tools/venv/bin/activate
 먼저 초기화와 설정 검사를 실행합니다. `init`은 로컬 상태를 만들며 아직 클러스터를 만들지는 않습니다.
 
 ```bash
-python -B infrastructure/gitops/scripts/fork_cluster.py init
-python -B infrastructure/gitops/scripts/fork_cluster.py doctor
-python -B infrastructure/gitops/scripts/check_msa.py
+python -B infrastructure/gitops/scripts/local/fork_cluster.py init
+python -B infrastructure/gitops/scripts/local/fork_cluster.py doctor
+python -B infrastructure/gitops/scripts/validation/check_msa.py
 ```
 
 모두 성공하면 고유한 태그와 저장소 밖의 새 출력 경로로 빌드합니다.
@@ -167,9 +167,9 @@ cp "$GOVBIZ_BUILD_DIR/images.json" infrastructure/gitops/.local/fork/local-image
 ## 5. Kubernetes 생성·배포·확인
 
 ```bash
-python -B infrastructure/gitops/scripts/fork_cluster.py up \
+python -B infrastructure/gitops/scripts/local/fork_cluster.py up \
   --local-images infrastructure/gitops/.local/fork/local-images.json
-python -B infrastructure/gitops/scripts/fork_cluster.py status
+python -B infrastructure/gitops/scripts/local/fork_cluster.py status
 ```
 
 `up`은 다음 작업을 수행합니다.
@@ -200,7 +200,7 @@ kind 클러스터를 삭제하면 그 안의 데이터도 잃을 수 있으므�
 **Ubuntu 터미널 A**에서 저장소 루트·Python 환경을 선택한 뒤 실행하고 켜 둡니다.
 
 ```bash
-python -B infrastructure/gitops/scripts/fork_cluster.py web
+python -B infrastructure/gitops/scripts/local/fork_cluster.py web
 ```
 
 Core `127.0.0.1:18080`과 Ops `127.0.0.1:18001`이 같은 클러스터로 연결됐다는 안내가 나와야 합니다.
@@ -265,7 +265,7 @@ docker stop "$GOVBIZ_CLUSTER-control-plane"
 ```bash
 GOVBIZ_CLUSTER="$(python -c 'import json; print(json.load(open("infrastructure/gitops/.local/fork/settings.json"))["cluster"])')"
 docker start "$GOVBIZ_CLUSTER-control-plane"
-python -B infrastructure/gitops/scripts/fork_cluster.py status
+python -B infrastructure/gitops/scripts/local/fork_cluster.py status
 ```
 
 Pod가 준비되면 6절의 port-forward와 웹 명령을 다시 실행합니다.

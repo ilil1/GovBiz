@@ -13,9 +13,9 @@ import time
 from pathlib import Path
 
 import gitops
-import platform_argo as platform
+from infrastructure.gitops.scripts.argocd import platform_argo as platform
 import yaml
-from platform_release import verify_baseline
+from infrastructure.gitops.scripts.release.platform_release import verify_baseline
 
 ROOT = gitops.ROOT
 EKS = ROOT / "infrastructure/eks"

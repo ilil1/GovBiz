@@ -12,9 +12,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import deployment as deploy
-import deployment_candidate as bundle
-import fork_cluster as cluster
+from infrastructure.gitops.scripts.release import deployment as deploy
+from infrastructure.gitops.scripts.release import deployment_candidate as bundle
+from infrastructure.gitops.scripts.local import fork_cluster as cluster
 from test_deployment import FORK, SourceFixture
 from test_fork_cluster import Response
 from test_sync_images import FORK as FIXTURE_FORK
@@ -656,7 +656,7 @@ class PublishedBootstrapTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(cluster, "doctor"),
-            patch("connected_runtime.load_profile", return_value=None),
+            patch("infrastructure.gitops.scripts.local.connected_runtime.load_profile", return_value=None),
             patch.object(
                 cluster, "published_bundle", side_effect=ValueError("CI incomplete")
             ),
@@ -763,7 +763,7 @@ class PublishedBootstrapTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(cluster, "doctor"),
-            patch("connected_runtime.load_profile", return_value=None),
+            patch("infrastructure.gitops.scripts.local.connected_runtime.load_profile", return_value=None),
             patch.object(
                 cluster, "published_bundle", return_value=(record, snapshot, SHA)
             ),
@@ -776,7 +776,7 @@ class PublishedBootstrapTests(unittest.TestCase):
             patch.object(cluster, "apply"),
             patch.object(cluster, "run", side_effect=execute),
             patch(
-                "ops_migration.run_migration",
+                "infrastructure.gitops.scripts.local.ops_migration.run_migration",
                 side_effect=lambda *args: events.append("migration"),
             ),
         ):

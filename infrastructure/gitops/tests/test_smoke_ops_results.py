@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-import smoke_ops_results as smoke
+from infrastructure.gitops.scripts.smoke import smoke_ops_results as smoke
 
 RUN_ID = "8f54ebfc-8692-4f71-836e-8ad9debce471"
 PROJECT = "govbiz-bridge-smoke-0123456789"

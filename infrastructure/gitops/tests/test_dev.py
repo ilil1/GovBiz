@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import dev
+from infrastructure.gitops.scripts.local import dev
 
 
 def runner_production_modules(package):
@@ -48,9 +48,9 @@ class DevTests(unittest.TestCase):
         self.annotations = {}
         self.fail_build = False
         self.fail_rollouts = 0
-        self.patchers = [patch("dev.run", side_effect=self.fake_run),
-                         patch("dev.require_dev"),
-                         patch("dev.load_settings", side_effect=lambda state: self.settings)]
+        self.patchers = [patch("infrastructure.gitops.scripts.local.dev.run", side_effect=self.fake_run),
+                         patch("infrastructure.gitops.scripts.local.dev.require_dev"),
+                         patch("infrastructure.gitops.scripts.local.dev.load_settings", side_effect=lambda state: self.settings)]
         for item in self.patchers:
             item.start()
             self.addCleanup(item.stop)
@@ -223,7 +223,7 @@ class DevTests(unittest.TestCase):
         self.assertFalse(any(c[:2] == ["docker", "build"] for c in self.calls))
 
     def test_changed_settings_during_build_prevent_mutation(self):
-        with patch("dev.load_settings", return_value=self.make_settings("bob/project")):
+        with patch("infrastructure.gitops.scripts.local.dev.load_settings", return_value=self.make_settings("bob/project")):
             with self.assertRaisesRegex(ValueError, "settings changed"):
                 self.sync()
         self.assertEqual(self.current, self.initial)
@@ -237,7 +237,7 @@ class DevTests(unittest.TestCase):
                 return "previous-image-id\n"
             return original(command, **kwargs)
 
-        with patch("dev.run", side_effect=image_exists):
+        with patch("infrastructure.gitops.scripts.local.dev.run", side_effect=image_exists):
             with self.assertRaisesRegex(ValueError, "refusing overwrite"):
                 self.sync()
         self.assertFalse(any(c[:2] == ["docker", "build"] for c in self.calls))
@@ -268,7 +268,7 @@ class DevTests(unittest.TestCase):
                 raise subprocess.TimeoutExpired(command, 15)
             return self.fake_run(command, **kwargs)
 
-        with patch("dev.run", side_effect=execute), self.assertRaises(subprocess.TimeoutExpired):
+        with patch("infrastructure.gitops.scripts.local.dev.run", side_effect=execute), self.assertRaises(subprocess.TimeoutExpired):
             self.sync()
         self.assertEqual(self.current, self.initial)
         self.assertFalse(any(c[:2] == ["docker", "build"] or "set" in c for c in self.calls))
@@ -277,8 +277,8 @@ class DevTests(unittest.TestCase):
     def test_cli_docker_timeout_exits_without_building_or_exposing_tool_output(self):
         with (
             patch("sys.argv", ["dev.py", "--once", "--service", "ai-service"]),
-            patch("dev.sys.platform", "linux"),
-            patch("dev.run", side_effect=subprocess.TimeoutExpired("docker", 15, output="PRIVATE")) as run,
+            patch("infrastructure.gitops.scripts.local.dev.sys.platform", "linux"),
+            patch("infrastructure.gitops.scripts.local.dev.run", side_effect=subprocess.TimeoutExpired("docker", 15, output="PRIVATE")) as run,
             patch("sys.stderr", new_callable=io.StringIO) as output,
         ):
             result = dev.main()
@@ -322,7 +322,7 @@ class DevTests(unittest.TestCase):
         self.assertEqual(self.current, "somebody-elses-image:unique")
 
     def test_gitops_mode_or_tracking_is_refused_before_build(self):
-        with patch("dev.require_dev", side_effect=ValueError("GitOps mode")):
+        with patch("infrastructure.gitops.scripts.local.dev.require_dev", side_effect=ValueError("GitOps mode")):
             with self.assertRaisesRegex(ValueError, "GitOps"):
                 self.sync()
         for field in (self.labels, self.annotations):
@@ -352,8 +352,8 @@ class DevTests(unittest.TestCase):
         self.assertFalse((self.state / "dev.lock").exists())
 
     def test_failed_watch_does_not_retry_same_input_forever(self):
-        with patch("dev.sync_service", side_effect=subprocess.CalledProcessError(1, ["docker", "build"])) as sync:
-            with patch("dev.time.sleep", side_effect=[None, KeyboardInterrupt]):
+        with patch("infrastructure.gitops.scripts.local.dev.sync_service", side_effect=subprocess.CalledProcessError(1, ["docker", "build"])) as sync:
+            with patch("infrastructure.gitops.scripts.local.dev.time.sleep", side_effect=[None, KeyboardInterrupt]):
                 with self.assertRaises(KeyboardInterrupt):
                     dev.watch(self.root, self.state, self.settings, ("ai-service",))
         self.assertEqual(sync.call_count, 1)

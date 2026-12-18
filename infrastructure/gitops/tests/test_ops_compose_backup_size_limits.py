@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "llmops/backup"))
 import ops_snapshot_files as compose_files  # noqa: E402
-import ops_volume_restore_probe as volume_probe  # noqa: E402
+from infrastructure.backup.scripts import ops_volume_restore_probe as volume_probe  # noqa: E402
 
 MIB = 1024 * 1024
 

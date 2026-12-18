@@ -6,7 +6,7 @@ import unittest
 import urllib.error
 from unittest.mock import Mock, patch
 
-import smoke_msa as smoke
+from infrastructure.gitops.scripts.smoke import smoke_msa as smoke
 
 
 class HttpBody(io.BytesIO):

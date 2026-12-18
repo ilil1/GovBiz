@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import ops_compose_upgrade_helper as helper
+from infrastructure.compose.scripts import ops_compose_upgrade_helper as helper
 
 
 class HelperEvidenceTests(unittest.TestCase):

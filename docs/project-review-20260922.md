@@ -22,7 +22,7 @@
 - [비밀번호 검증](../backend/core-service/src/main/kotlin/ai/govbiz/core/account/helper/PasswordValidationHelper.kt), [재설정 토큰 잠금](../backend/core-service/src/main/resources/mybatis/account/repository/AccountPasswordResetMapper.xml)
 - [관심 공고 상태](../frontend/web/src/presentation/shared/support-program/useSupportProgramSaveViewModel.ts), [이메일 인증 상태](../frontend/web/src/presentation/features/auth/viewmodel/useSignupViewModel.ts)
 - [공고별 근거 검색](../backend/ai-service/app/support_program_evidence/service.py), [AI 공고 ID](../backend/ai-service/app/assistant_agent/models.py), [Core 카드 검증](../backend/core-service/src/main/kotlin/ai/govbiz/core/assistant/service/AssistantMessageService.kt), [Shared 카드 검증](../frontend/packages/shared/src/data/models/AssistantAnswerDto.ts)
-- [수집 계획](../infrastructure/gitops/scripts/catalog_once.py), [Catalog 경계 검사](../infrastructure/scripts/verify-catalog-separation.py)
+- [수집 계획](../infrastructure/gitops/scripts/local/catalog_once.py), [Catalog 경계 검사](../infrastructure/scripts/verify-catalog-separation.py)
 
 기존 호출 계층은 유지했다. 신규 비밀번호는 `화면 → Shared UseCase → Core Controller → Service → Repository/MyBatis → MySQL` 흐름에서 검증한다.
 재설정은 Service transaction이 토큰 잠금·비밀번호 저장·토큰 및 세션 폐기를 묶는다.
@@ -84,7 +84,7 @@ pnpm.cmd --dir frontend/mobile typecheck
 인프라의 무료 테스트는 각 Python 환경에서 저장소 루트를 기준으로 실행했다.
 
 ```bash
-PYTHONPATH=infrastructure/gitops/scripts python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_*.py'
+PYTHONPATH=. python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_*.py'
 python -B -m unittest discover -s infrastructure/release -p 'test_*.py'
 python -B -m unittest discover -s infrastructure/codebuild -p 'test_*.py'
 python -B -m unittest discover -s infrastructure/scripts -p 'test_catalog_separation_config.py'

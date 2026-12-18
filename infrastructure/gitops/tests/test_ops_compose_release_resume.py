@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-import ops_compose_release_resume as resume
+from infrastructure.compose.scripts import ops_compose_release_resume as resume
 
 
 class ResumeBindPathTests(unittest.TestCase):

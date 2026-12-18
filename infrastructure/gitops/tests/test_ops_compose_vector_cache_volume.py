@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_upgrade_helper as helper
-import ops_compose_vector_cache_volume as volume
+from infrastructure.compose.scripts import ops_compose_upgrade_helper as helper
+from infrastructure.compose.scripts import ops_compose_vector_cache_volume as volume
 
 
 class CacheVolumePreparationUnitTests(unittest.TestCase):

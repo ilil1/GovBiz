@@ -9,8 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_compose_maintenance_operation as op
-import ops_compose_maintenance_recovery as recovery
+from infrastructure.compose.scripts import ops_compose_maintenance_operation as op
+from infrastructure.compose.scripts import ops_compose_maintenance_recovery as recovery
 
 
 class RecoveryTests(unittest.TestCase):
@@ -148,8 +148,8 @@ class RecoveryTests(unittest.TestCase):
                 "inspect_source",
                 side_effect=lambda *a: copy.deepcopy(self.source),
             ),
-            patch("ops_compose_maintenance_capture.mysql_query", return_value=self.query),
-            patch("ops_compose_maintenance_api_last.restore_api_last") as restore_last,
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_capture.mysql_query", return_value=self.query),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_api_last.restore_api_last") as restore_last,
             patch.object(recovery.schedule, "guard_window"),
             patch.object(recovery.storage, "run", side_effect=start),
         ):
@@ -166,13 +166,13 @@ class RecoveryTests(unittest.TestCase):
             patch.object(recovery, "read_journal", return_value=(self.record, (1, 2))),
             patch.object(recovery, "remove_journal") as removed,
             patch.object(recovery.quiet, "inspect_source", return_value=self.source),
-            patch("ops_compose_maintenance_capture.mysql_query", return_value=self.query),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_capture.mysql_query", return_value=self.query),
             patch.object(recovery, "recovery_plan"),
             patch(
-                "ops_compose_upgrade_helper.require_settled",
+                "infrastructure.compose.scripts.ops_compose_upgrade_helper.require_settled",
                 side_effect=ValueError("synthetic helper uncertain"),
             ),
-            patch("ops_compose_maintenance_api_last.restore_api_last") as restore,
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_api_last.restore_api_last") as restore,
         ):
             with self.assertRaisesRegex(ValueError, "synthetic helper uncertain"):
                 recovery.recover("journal.recovery", "key")
@@ -194,10 +194,10 @@ class RecoveryTests(unittest.TestCase):
                     patch.object(recovery, "read_journal", return_value=(self.record, (1, 2))),
                     patch.object(recovery, "remove_journal") as removed,
                     patch.object(recovery.quiet, "inspect_source", return_value=self.source),
-                    patch("ops_compose_maintenance_capture.mysql_query", return_value=self.query),
+                    patch("infrastructure.compose.scripts.ops_compose_maintenance_capture.mysql_query", return_value=self.query),
                     patch.object(recovery, "recovery_plan"),
-                    patch("ops_compose_upgrade_helper.require_settled", side_effect=verify),
-                    patch("ops_compose_maintenance_api_last.restore_api_last") as restore,
+                    patch("infrastructure.compose.scripts.ops_compose_upgrade_helper.require_settled", side_effect=verify),
+                    patch("infrastructure.compose.scripts.ops_compose_maintenance_api_last.restore_api_last") as restore,
                 ):
                     with self.assertRaisesRegex(ValueError, "inspection uncertain"):
                         recovery.recover("journal.recovery", "key")
@@ -210,7 +210,7 @@ class RecoveryTests(unittest.TestCase):
             patch.object(recovery, "journal_lock", return_value=nullcontext()),
             patch.object(recovery.keys, "read_private_key", return_value=b"x"),
             patch(
-                "ops_compose_release_journal.guard_original_recovery",
+                "infrastructure.compose.scripts.ops_compose_release_journal.guard_original_recovery",
                 side_effect=ValueError("commit marker"),
             ),
             patch.object(recovery, "read_journal") as read,
@@ -295,7 +295,7 @@ class RecoveryTests(unittest.TestCase):
     def test_journal_lock_is_released_when_owning_process_is_killed(self):
         script = (
             "import sys,time; from unittest.mock import patch; "
-            "import ops_compose_maintenance_recovery as r; "
+            "from infrastructure.compose.scripts import ops_compose_maintenance_recovery as r; "
             "p=patch.object(r.keys,'mount_type',return_value='ext4'); p.start(); "
             "lock=r.journal_lock(sys.argv[1]); lock.__enter__(); "
             "print('locked',flush=True); time.sleep(60)"
@@ -307,7 +307,7 @@ class RecoveryTests(unittest.TestCase):
             path = Path(temp) / "journal"
             child = subprocess.Popen(
                 [sys.executable, "-c", script, str(path)],
-                cwd=Path(recovery.__file__).resolve().parent,
+                cwd=Path(recovery.__file__).resolve().parents[3],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,

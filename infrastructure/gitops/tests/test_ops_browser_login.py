@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-import smoke_ops_evaluation as smoke
+from infrastructure.gitops.scripts.smoke import smoke_ops_evaluation as smoke
 
 EXPECTED = {
     "10000000-0000-4000-8000-000000000001": {

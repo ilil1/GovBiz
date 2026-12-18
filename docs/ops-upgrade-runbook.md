@@ -48,11 +48,11 @@ ops_manage evaluation_admission pause \
 ```bash
 # 변수는 개인 PC의 실제 state 경로와 기존 완료 평가 UUID로 지정한다.
 # --check는 dev 모드의 로컬 이미지 검사다. GitOps에서는 아래 별도 진단을 사용한다.
-python3 -B infrastructure/gitops/scripts/ops_runtime.py --check \
+python3 -B infrastructure/gitops/scripts/local/ops_runtime.py --check \
   --state-dir "$OPS_STATE_DIR" --run-id "$OPS_EXISTING_RUN_ID"
 python3 -B backend/ops-service/apps/evaluations/execution_spec.py --root .
 # 버전 불일치와 별개로, 기존 실행 환경의 미완료 작업을 읽기 전용 점검한다.
-python3 -B infrastructure/gitops/scripts/ops_runtime.py --preflight \
+python3 -B infrastructure/gitops/scripts/local/ops_runtime.py --preflight \
   --state-dir "$OPS_STATE_DIR"
 ```
 
@@ -131,15 +131,15 @@ Prefect가 비활성인 최초 bootstrap은 이 검사 대상이 아니며 journ
 
 ### 실제 중지 전에 대상과 복구 순서 확인하기
 
-[`ops_maintenance_plan.py`](../infrastructure/gitops/scripts/ops_maintenance_plan.py)는 개인 dev 또는 GitOps 환경의
+[`ops_maintenance_plan.py`](../infrastructure/gitops/scripts/local/ops_maintenance_plan.py)는 개인 dev 또는 GitOps 환경의
 현재 상태를 읽어 백업용 중지 범위와 원래 실행 상태로 돌아갈 순서를 JSON으로 출력한다.
 WSL에서 개인 state 경로를 지정하며 서비스·DB·Secret을 변경하지 않는다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/ops_maintenance_plan.py --state-dir "$OPS_STATE_DIR"
+python3 -B infrastructure/gitops/scripts/local/ops_maintenance_plan.py --state-dir "$OPS_STATE_DIR"
 
 # 실행 키를 포함하는 백업은 중지 전에 호스트의 Ops API·sync 이미지 일치 여부도 확인
-python3 -B infrastructure/gitops/scripts/ops_maintenance_plan.py \
+python3 -B infrastructure/gitops/scripts/local/ops_maintenance_plan.py \
   --state-dir "$OPS_STATE_DIR" --runtime-keys
 ```
 
@@ -237,7 +237,7 @@ python manage.py migrate_deployment --verbosity 0 \
 
 ### 쓰기가 중지된 개인 환경의 최초 migration 실행 경로
 
-[`ops_initial_migration.py`](../infrastructure/gitops/scripts/ops_initial_migration.py)는 원본 DB의
+[`ops_initial_migration.py`](../infrastructure/gitops/scripts/local/ops_initial_migration.py)는 원본 DB의
 최초 migration 단계만 담당한다. 서비스를 중지하거나 재개하지 않고, 앱 이미지·Secret·브리지·
 baseline을 바꾸지 않는다. 원본 DB 적용은 별도 승인된 전환 작업에서만 `--execute`로 요청한다.
 migration 검증·실행은 현재 쓰기가 실행 중인 환경에서 먼저 차단되며, 과거에 서비스 재개까지
@@ -250,7 +250,7 @@ GitHub 읽기 인증이 필요하다. WSL에서 Windows용 `gh.exe`를 호출하
 사용하면 Windows interop 장애와 이 조회 경로를 분리할 수 있다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/ops_initial_migration.py \
+python3 -B infrastructure/gitops/scripts/local/ops_initial_migration.py \
   --check-source \
   --state-dir "$OPS_STATE_DIR" --expected-state-id "$OPS_STATE_ID" \
   --source-sha "$OPS_SOURCE_SHA" --source-branch "$OPS_SOURCE_BRANCH"
@@ -281,7 +281,7 @@ CI workflow 이름은 기존 필수 목록에 있는 값만 출력한다. 외부
 ```bash
 # 승인된 점검 시간에 새로 만든 state.enc와 key를 사용한다.
 # 기본 실행은 원본 DB를 변경하지 않지만 격리 복원 컨테이너를 생성하고 정리한다.
-python3 -B infrastructure/gitops/scripts/ops_initial_migration.py \
+python3 -B infrastructure/gitops/scripts/local/ops_initial_migration.py \
   --state-dir "$OPS_STATE_DIR" --expected-state-id "$OPS_STATE_ID" \
   --archive "$OPS_STATE_ARCHIVE" --key-file "$OPS_BACKUP_KEY" \
   --source-sha "$OPS_SOURCE_SHA" --source-branch "$OPS_SOURCE_BRANCH" \
@@ -308,7 +308,7 @@ LLMOps CI의 실제 MySQL 업그레이드 테스트는 원본 DB 접수 중지�
 
 ### 최초 migration 뒤 접수 중지를 유지한 런타임 전환
 
-[`ops_initial_runtime.py`](../infrastructure/gitops/scripts/ops_initial_runtime.py)는 개인 WSL/kind의
+[`ops_initial_runtime.py`](../infrastructure/gitops/scripts/local/ops_initial_runtime.py)는 개인 WSL/kind의
 `MIGRATED_PAUSED` 기록과 실제 중지 상태를 함께 확인한 뒤 동일 소스의 앱으로 전환한다.
 호출 흐름은 `최초 migration 증거 확인 → 기존 Prefect 시작 → 실행기 교체 → 브리지 갱신
 → Kubernetes API/sync 전환 → 접수 중지·런타임 진단 → baseline 기록`이다.
@@ -325,7 +325,7 @@ runner는 같은 소스에서 미리 빌드한 로컬 이미지의 immutable ID�
 
 ```bash
 OPS_RUNNER_IMAGE_ID=$(docker image inspect "$OPS_RUNNER_IMAGE" --format '{{.Id}}')
-python3 -B infrastructure/gitops/scripts/ops_initial_runtime.py \
+python3 -B infrastructure/gitops/scripts/local/ops_initial_runtime.py \
   --state-dir "$OPS_STATE_DIR" \
   --migration-request-id "$OPS_PAUSE_REQUEST_ID" \
   --runner-image "$OPS_RUNNER_IMAGE_ID"
@@ -392,7 +392,7 @@ CI 전용 플래그 두 개가 모두 설정돼야 하며 기존 테이블이 �
 
 ### 암호화한 구버전 DB로 갱신을 미리 검증하기
 
-[`ops_db_upgrade.py`](../infrastructure/gitops/scripts/ops_db_upgrade.py)는 아래 DB 백업 절차로 만든
+[`ops_db_upgrade.py`](../infrastructure/backup/scripts/ops_db_upgrade.py)는 아래 DB 백업 절차로 만든
 암호화 파일을 **새 격리 MySQL에 복원한 뒤** 최신 Ops 코드의 migration을 적용한다.
 개인 DB·Kubernetes·Compose 접속 옵션은 없으며 기존 환경을 갱신하거나 서비스를 중지하지 않는다.
 현재 지원하는 출발점은 `0017_input_token_budget`이며 다른 migration 이력은 거절한다.
@@ -401,7 +401,7 @@ CI 전용 플래그 두 개가 모두 설정돼야 하며 기존 테이블이 �
 # 현재 checkout으로 검증용 이미지를 만든다. 실행 중인 서비스에는 적용하지 않는다.
 docker build --tag govbiz-ops-upgrade:local backend/ops-service
 OPS_UPGRADE_IMAGE=$(docker image inspect --format '{{.Id}}' govbiz-ops-upgrade:local)
-python3 -B infrastructure/gitops/scripts/ops_db_upgrade.py \
+python3 -B infrastructure/backup/scripts/ops_db_upgrade.py \
   --archive "$OPS_DB_BACKUP_FILE" --key-file "$OPS_DB_BACKUP_KEY" \
   --ops-image "$OPS_UPGRADE_IMAGE"
 ```
@@ -454,7 +454,7 @@ DB와 파일을 서로 다른 시점에 복사한 뒤 일관된 백업이라고 
 
 ### 개인 Kubernetes Ops DB 암호화 백업과 격리 복원 확인
 
-[`ops_db_snapshot.py`](../infrastructure/gitops/scripts/ops_db_snapshot.py)는 WSL/Linux에서
+[`ops_db_snapshot.py`](../infrastructure/backup/scripts/ops_db_snapshot.py)는 WSL/Linux에서
 기존 개인 kind의 `govbiz_ops` DB를 암호화 파일로 보관하고, 새 임시 MySQL에 복원해 확인한다.
 기존 Compose 백업 도구의 인증·암호화 형식을 재사용하지만 payload의 범위는
 `kubernetes_ops_database`로 구분한다. Compose DB+파일 백업과 서로 대체할 수 없다.
@@ -516,9 +516,9 @@ install -d -m 700 "$OPS_DB_BACKUP_DIR"
 OPS_DB_BACKUP_KEY="$OPS_DB_BACKUP_DIR/snapshot.key"
 python3 -B infrastructure/llmops/backup/ops_snapshot.py init-key --key-file "$OPS_DB_BACKUP_KEY"
 OPS_DB_BACKUP_FILE="$OPS_DB_BACKUP_DIR/ops-$(date -u +%Y%m%dT%H%M%SZ).enc"
-python3 -B infrastructure/gitops/scripts/ops_db_snapshot.py backup \
+python3 -B infrastructure/backup/scripts/ops_db_snapshot.py backup \
   --state-dir "$OPS_STATE_DIR" --key-file "$OPS_DB_BACKUP_KEY" --output "$OPS_DB_BACKUP_FILE"
-python3 -B infrastructure/gitops/scripts/ops_db_snapshot.py verify \
+python3 -B infrastructure/backup/scripts/ops_db_snapshot.py verify \
   --key-file "$OPS_DB_BACKUP_KEY" --archive "$OPS_DB_BACKUP_FILE"
 ```
 
@@ -539,10 +539,10 @@ Langfuse·Secret/서명 키·이미지 보관·앱 동작 복원은 이 파일�
 대조하며 원본이 유지되는지 확인한다. 개인 Kubernetes의 실제 백업 실행을 대신하지 않는다.
 
 ```bash
-PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_db_snapshot.py'
+PYTHONPATH=. python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_db_snapshot.py'
 # 이미 로컬에 있는 공식 MySQL 8.4 digest를 명시할 때만 격리 DB 통합 테스트를 실행한다.
 OPS_DB_SNAPSHOT_MYSQL_IMAGE='mysql@sha256:<로컬 이미지 digest>' \
-  PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_db_snapshot.py'
+  PYTHONPATH=. python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_db_snapshot.py'
 ```
 
 ### Kubernetes로 이전한 평가 PVC 백업
@@ -560,10 +560,10 @@ OPS_DB_SNAPSHOT_MYSQL_IMAGE='mysql@sha256:<로컬 이미지 digest>' \
    고정 digest 이미지는 호스트 Docker에 미리 준비되어 있어야 한다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/ops_db_snapshot.py backup \
+python3 -B infrastructure/backup/scripts/ops_db_snapshot.py backup \
   --state-dir "$OPS_STATE_DIR" --kubernetes-evaluation \
   --key-file "$OPS_DB_BACKUP_KEY" --output "$OPS_DB_BACKUP_FILE"
-python3 -B infrastructure/gitops/scripts/ops_state_snapshot.py backup \
+python3 -B infrastructure/backup/scripts/ops_state_snapshot.py backup \
   --state-dir "$OPS_STATE_DIR" --db-archive "$OPS_DB_BACKUP_FILE" \
   --key-file "$OPS_DB_BACKUP_KEY" --output "$OPS_STATE_BACKUP_FILE" --runtime-keys
 ```
@@ -573,10 +573,10 @@ python3 -B infrastructure/gitops/scripts/ops_state_snapshot.py backup \
    전환 전 Compose 실행기를 다시 시작하지 않는다. 복원 검사는 재개 뒤 수행할 수 있다.
 
 ```bash
-python3 -B infrastructure/gitops/scripts/ops_state_snapshot.py verify \
+python3 -B infrastructure/backup/scripts/ops_state_snapshot.py verify \
   --key-file "$OPS_DB_BACKUP_KEY" --archive "$OPS_STATE_BACKUP_FILE" \
   --completed-links --runtime-keys --database-login
-python3 -B infrastructure/gitops/scripts/evaluation_pvc_restore.py \
+python3 -B infrastructure/backup/scripts/evaluation_pvc_restore.py \
   --state-dir "$OPS_STATE_DIR" --key-file "$OPS_DB_BACKUP_KEY" --archive "$OPS_STATE_BACKUP_FILE"
 ```
 
@@ -597,7 +597,7 @@ Compose 백업과 공유한다. `--runtime-keys`는 Ops/MySQL Secret과 Kubernet
 
 ### DB·결과 파일·Prefect를 같은 중지 상태에서 묶기
 
-[`ops_state_snapshot.py`](../infrastructure/gitops/scripts/ops_state_snapshot.py)는 위 DB 백업에
+[`ops_state_snapshot.py`](../infrastructure/backup/scripts/ops_state_snapshot.py)는 위 DB 백업에
 원본이 Compose이면 동일 프로젝트의 `ops-results`·`prefect-data`, Kubernetes이면 위 PVC의
 내용을 추가한 암호화 파일을 만든다. 다음 설명의 Docker volume 조건은 Compose 경로에 적용한다.
 **DB 백업 이후 API·sync·실행기·Prefect를 재개하지 않은 상태**에서 실행한다.
@@ -606,10 +606,10 @@ DB 백업에 기록한 쓰기 중지 상태·클러스터 식별자와 현재 �
 
 ```bash
 OPS_STATE_BACKUP_FILE="$OPS_DB_BACKUP_DIR/ops-state-$(date -u +%Y%m%dT%H%M%SZ).enc"
-python3 -B infrastructure/gitops/scripts/ops_state_snapshot.py backup \
+python3 -B infrastructure/backup/scripts/ops_state_snapshot.py backup \
   --state-dir "$OPS_STATE_DIR" --db-archive "$OPS_DB_BACKUP_FILE" \
   --key-file "$OPS_DB_BACKUP_KEY" --output "$OPS_STATE_BACKUP_FILE"
-python3 -B infrastructure/gitops/scripts/ops_state_snapshot.py verify \
+python3 -B infrastructure/backup/scripts/ops_state_snapshot.py verify \
   --key-file "$OPS_DB_BACKUP_KEY" --archive "$OPS_STATE_BACKUP_FILE" --completed-links
 ```
 
@@ -654,15 +654,15 @@ DB의 실제 MySQL 검증은 같은 워크플로의 DB 백업 검사 단계에�
 개인 저장소를 중지하거나 실제 백업을 생성하는 검증은 아니다.
 
 ```bash
-PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_snapshot.py'
-PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_links.py'
+PYTHONPATH=. python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_snapshot.py'
+PYTHONPATH=. python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_links.py'
 # 이미 로컬에 있는 Ops 이미지 ID를 지정하면 합성 Docker 볼륨 검증도 실행한다.
 OPS_VOLUME_SNAPSHOT_TEST_IMAGE='sha256:<로컬 Ops 이미지 ID>' \
-  PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_snapshot.py'
+  PYTHONPATH=. python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_snapshot.py'
 # 두 이미지가 모두 있으면 MySQL·결과·Prefect 연결 통합 검사도 실행한다.
 OPS_DB_SNAPSHOT_MYSQL_IMAGE='mysql@sha256:<로컬 MySQL 8.4 digest>' \
 OPS_VOLUME_SNAPSHOT_TEST_IMAGE='sha256:<로컬 Ops 이미지 ID>' \
-  PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_links.py'
+  PYTHONPATH=. python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_links.py'
 ```
 
 ### Ops 실행 키를 암호화 백업에 포함하고 검증하기
@@ -677,10 +677,10 @@ OPS_VOLUME_SNAPSHOT_TEST_IMAGE='sha256:<로컬 Ops 이미지 ID>' \
 ```bash
 # 앞선 백업과 다른 새 파일 이름을 사용한다. 중지 상태를 계속 유지한다.
 OPS_KEY_STATE_BACKUP_FILE="$OPS_DB_BACKUP_DIR/ops-state-keys-$(date -u +%Y%m%dT%H%M%SZ).enc"
-python3 -B infrastructure/gitops/scripts/ops_state_snapshot.py backup \
+python3 -B infrastructure/backup/scripts/ops_state_snapshot.py backup \
   --state-dir "$OPS_STATE_DIR" --db-archive "$OPS_DB_BACKUP_FILE" \
   --key-file "$OPS_DB_BACKUP_KEY" --output "$OPS_KEY_STATE_BACKUP_FILE" --runtime-keys
-python3 -B infrastructure/gitops/scripts/ops_state_snapshot.py verify \
+python3 -B infrastructure/backup/scripts/ops_state_snapshot.py verify \
   --key-file "$OPS_DB_BACKUP_KEY" --archive "$OPS_KEY_STATE_BACKUP_FILE" \
   --completed-links --runtime-keys --database-login
 ```
@@ -1131,9 +1131,9 @@ dc_bridge build evaluation-runner
 
 ```bash
 LLMOPS_LIVE_ENABLED=false OPENAI_API_KEY= dc_bridge up -d --no-deps prefect evaluation-runner
-python3 -B infrastructure/gitops/scripts/ops_bridge.py connect \
+python3 -B infrastructure/gitops/scripts/local/ops_bridge.py connect \
   --state-dir "$OPS_STATE_DIR" --compose-project "$OPS_COMPOSE_PROJECT"
-python3 -B infrastructure/gitops/scripts/ops_runtime.py \
+python3 -B infrastructure/gitops/scripts/local/ops_runtime.py \
   --state-dir "$OPS_STATE_DIR" \
   --ops-image "$OPS_TARGET_IMAGE"
 ```

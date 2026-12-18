@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_vector_cache_runner as runner
+from infrastructure.compose.scripts import ops_compose_vector_cache_runner as runner
 
 
 class CacheRecoveryVolumeTests(unittest.TestCase):
@@ -119,7 +119,7 @@ class CacheRecoveryProofWindowTests(unittest.TestCase):
                     "verify_archive",
                     return_value={"status": "VERIFIED", "vector_cache_evidence": evidence},
                 ),
-                patch("ops_compose_vector_cache_volume.verify_ready") as proof,
+                patch("infrastructure.compose.scripts.ops_compose_vector_cache_volume.verify_ready") as proof,
                 patch.object(runner.journal, "begin"),
                 patch.object(
                     runner,

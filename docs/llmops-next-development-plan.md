@@ -2062,7 +2062,7 @@ MySQL 8.4의 API·검토·기준·복구 회귀와 전체 서버는 새 SHA의 C
 `skn-69 / 8b79d2e` 다음 작업으로 S3의 실제 Compose 컨테이너 교체 검증을 추가했다.
 이번 후속 변경은 `skn-71`에 기록한다. PR #149가 반영된 `origin/main / c517396` 위로
 리베이스하며 `skn-70`의 실제 Core 상세 RAG 통합 검사와 CI 연결을 함께 유지한다.
-[교체 검증](../infrastructure/gitops/scripts/smoke_ops_replacement.py)을 기존 Kubernetes E2E의
+[교체 검증](../infrastructure/gitops/scripts/smoke/smoke_ops_replacement.py)을 기존 Kubernetes E2E의
 artifact·Prefect·동기화 복구 뒤에 연결했다. Prefect·실행기·결과 저장소의 Compose 배치를 유지한다.
 
 1. 시험 Prefect를 같은 이미지·볼륨으로 재생성하고 컨테이너 ID 변경을 확인한다.
@@ -2358,9 +2358,9 @@ CI 상태는 위 조회 시점의 기록이다. 이후 배포 판단 시 대상 
 | 우선순위 | 코드·원격 근거 | 판단 |
 |---|---|---|
 | P0 | main rules API에 필수 CI 규칙 없음. [발행 gate](../infrastructure/release/gate.py)는 별도로 5 workflow·16 job 검사 | 병합 차단과 이미지 발행 차단이 서로 다르다. 현재 CI 실패 병합은 원격 규칙으로 막지 않는다. 발행 가드를 우회하지 않고, 리뷰 0명 정책과 필수 CI 정책을 분리해 정리해야 한다. |
-| P1 | [ops_bridge.py](../infrastructure/gitops/scripts/ops_bridge.py)는 `ops-bridge-values.json` 생성만 수행. [connected_runtime.py](../infrastructure/gitops/scripts/connected_runtime.py)는 Ops 제외 | URL·Secret·opsSync 활성화가 하나의 지원되는 실행 절차로 이어지지 않는다. 생성 파일 존재를 적용 완료로 표시하면 안 된다. |
-| P1 | [fork_cluster.py](../infrastructure/gitops/scripts/fork_cluster.py)의 web은 Core 18080만 전달. [Vite](../frontend/web/vite.config.ts)는 Ops 18001 사용 | Ops 포트 전달이 별도로 없으면 화면에서 연결 실패. 기존 Compose가 18001을 점유하면 다른 Ops DB를 볼 위험이 있다. 포트 충돌과 실제 목적지를 검사해야 한다. |
-| P1 | [브리지 smoke](../infrastructure/gitops/scripts/smoke_ops_bridge.py)는 `evaluation_executed=false`; [기존 LLMOps CI](../.github/workflows/llmops-ci.yml)는 실제 Core 인증과 Compose Ops 평가를 검증 | 두 검증의 통과를 Kubernetes Ops의 실제 평가 E2E 성공으로 합산할 수 없다. Kubernetes 배치에서 같은 업무 흐름의 검증이 필요하다. |
+| P1 | [ops_bridge.py](../infrastructure/gitops/scripts/local/ops_bridge.py)는 `ops-bridge-values.json` 생성만 수행. [connected_runtime.py](../infrastructure/gitops/scripts/local/connected_runtime.py)는 Ops 제외 | URL·Secret·opsSync 활성화가 하나의 지원되는 실행 절차로 이어지지 않는다. 생성 파일 존재를 적용 완료로 표시하면 안 된다. |
+| P1 | [fork_cluster.py](../infrastructure/gitops/scripts/local/fork_cluster.py)의 web은 Core 18080만 전달. [Vite](../frontend/web/vite.config.ts)는 Ops 18001 사용 | Ops 포트 전달이 별도로 없으면 화면에서 연결 실패. 기존 Compose가 18001을 점유하면 다른 Ops DB를 볼 위험이 있다. 포트 충돌과 실제 목적지를 검사해야 한다. |
+| P1 | [브리지 smoke](../infrastructure/gitops/scripts/smoke/smoke_ops_bridge.py)는 `evaluation_executed=false`; [기존 LLMOps CI](../.github/workflows/llmops-ci.yml)는 실제 Core 인증과 Compose Ops 평가를 검증 | 두 검증의 통과를 Kubernetes Ops의 실제 평가 E2E 성공으로 합산할 수 없다. Kubernetes 배치에서 같은 업무 흐름의 검증이 필요하다. |
 | P1 / live 전 | [Compose 실행기](../infrastructure/llmops/compose.ops.yaml)의 `LLMOPS_OPS_API_URL=http://ops-service:8000`. [BudgetClient](../llm-evaluation-pipelines/engine/integrations/budget_client.py)는 이 주소로 claim·authorize·settle·close | 기존 주소는 Compose Ops용이다. Kubernetes DB의 예약을 처리하는 역방향 경로·토큰·실행 ID를 연결해야 한다. 무료 저장 캡처는 BudgetClient를 사용하지 않으므로 첫 무료 E2E를 이 작업에 묶어 지연시키지 않는다. 취소는 기존 Prefect 경로도 함께 검증한다. |
 | P1 | 브리지 주소 갱신은 수동 connect. 동기화 컨테이너는 HTTP probe 없음; 런타임 진단은 runner 생존을 증명하지 않음 | 기존 실행별 `status_stale`·동기화 시각 표시를 활용한다. 프로세스가 살아 있으나 진척이 없는 경우와 외부 장애를 구분해 검증한다. Prefect 장애를 API liveness 실패로 연결하지 않는다. |
 | P2 / Argo 전 | 공개 gitops 명령 → approved_bundle → approved_release가 여전히 `deploy/fork`를 조회 | 별도 브랜치 제거 후 새 Argo 활성화 경로는 정리되지 않았다. 과거 snapshot 조회 호환성과 신규 활성화를 분리하고, 신규 실행은 명확한 안내로 차단해야 한다. 별도 배포 브랜치·PR을 다시 만들지 않는다. |
@@ -2603,7 +2603,7 @@ recall이 높을 수 있어 과잉 인용·조건 누락·AND/OR·예외 해석�
 - C2 증거는 실행기가 관측한 응답의 HMAC 서명이다. 공급자 청구 확정이 아니다. 응답 자체가 유실되거나
   증거가 없거나 키 교체로 검증할 수 없으면 예약을 유지한다. 자동 추정 환급으로 바꾸지 않는다.
 - 동일 SHA의 CI·이미지 receipt·검토 대상 배포 후보 PR 흐름은 구현돼 있다.
-  [배포 후보 검증](../infrastructure/gitops/scripts/deployment.py)은 현재 Ops 품질 PASS를 모델·프롬프트·
+  [배포 후보 검증](../infrastructure/gitops/scripts/release/deployment.py)은 현재 Ops 품질 PASS를 모델·프롬프트·
   자료·평가기와 묶어 검사하지 않는다. PR 승인과 LLM 품질 승인도 구분한다.
 - 사용자 문제 요청을 검토 가능한 회귀 사례로 전환하는 흐름과 LLM 품질/지연/비용 임계 알림은
   확인한 Ops 구현에 없다. Prefect 상태 동기화 주기는 정기 모델 평가가 아니다.

@@ -3,7 +3,7 @@ import unittest
 from contextlib import nullcontext
 from unittest.mock import patch
 
-import ops_compose_release_runtime as runtime
+from infrastructure.compose.scripts import ops_compose_release_runtime as runtime
 
 
 class RuntimeTests(unittest.TestCase):

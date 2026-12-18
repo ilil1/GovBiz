@@ -7,10 +7,10 @@ import json
 import unittest
 from unittest.mock import patch
 
-import evaluation_snapshot as evaluation
-from chart_paths import EVALUATION_CHARTS
-import ops_runtime_keys as keys
-import ops_state_snapshot as snapshot
+from infrastructure.backup.scripts import evaluation_snapshot as evaluation
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_CHARTS
+from infrastructure.backup.scripts import ops_runtime_keys as keys
+from infrastructure.backup.scripts import ops_state_snapshot as snapshot
 
 IMAGE = "prefecthq/prefect@sha256:" + "a" * 64
 SETTINGS = {"mode": "gitops", "repository": "alice/project"}

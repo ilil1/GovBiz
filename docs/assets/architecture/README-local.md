@@ -55,7 +55,7 @@ Argo CD의 4개 Pod도 같은 노드에서 실행하며 EKS의 application·obse
 기본 개발 모드에서는 Argo가 업무 서비스를 소유하지 않으며, GitOps 전환 시 watcher 종료와
 최초 인계가 필요합니다. 과거 서비스별 Application 4개를 만드는 경로와 새 자동 경로를 혼용하지 않습니다.
 
-근거: [Argo 고정 설치 버전](../../../infrastructure/gitops/scripts/gitops_msa.py) ·
+근거: [Argo 고정 설치 버전](../../../infrastructure/gitops/scripts/argocd/gitops_msa.py) ·
 [Core 3.5.3 설치 리소스](https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/manifests/core-install.yaml) ·
 [개발·GitOps 경계](../../../infrastructure/gitops/local/argocd/README.md) ·
 [자동 동기화 대상과 최초 인계](../../../infrastructure/gitops/docs/local-auto-sync.md).

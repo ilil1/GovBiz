@@ -1,6 +1,6 @@
 component: evaluation-runner
 replicas: 0
-# Filled from a verified v3 receipt by scripts/evaluation_release.py.
+# Filled from a verified v3 receipt by scripts/release/evaluation_release.py.
 image: ""
 storage:
   existingClaim: restored-results

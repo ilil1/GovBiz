@@ -2,7 +2,7 @@ import io
 import unittest
 from unittest.mock import patch
 
-import ops_compose_maintenance_sections as sections
+from infrastructure.compose.scripts import ops_compose_maintenance_sections as sections
 
 
 class SectionTests(unittest.TestCase):

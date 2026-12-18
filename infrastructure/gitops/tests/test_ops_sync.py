@@ -10,11 +10,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import deployment_candidate
-import dev
-import fork_cluster
+from infrastructure.gitops.scripts.release import deployment_candidate
+from infrastructure.gitops.scripts.local import dev
+from infrastructure.gitops.scripts.local import fork_cluster
 import yaml
-from check_msa import policy_errors, render
+from infrastructure.gitops.scripts.validation.check_msa import policy_errors, render
 
 CONNECTED = {
     "opsSync": {"enabled": True},
@@ -228,7 +228,7 @@ class OpsSyncBootstrapTests(unittest.TestCase):
 
             with (
                 patch(
-                    "deployment_candidate.subprocess.check_output",
+                    "infrastructure.gitops.scripts.release.deployment_candidate.subprocess.check_output",
                     side_effect=omit_worker,
                 ),
                 self.assertRaisesRegex(ValueError, "Ops sync container does not match"),
@@ -258,10 +258,10 @@ class OpsSyncDevTests(unittest.TestCase):
         self.fail_rollouts = 0
         self.metadata = {}
         for patcher in (
-            patch("dev.run", side_effect=self.execute),
-            patch("dev.require_dev"),
-            patch("dev.load_settings", return_value=self.settings),
-            patch("dev.snapshot", return_value="fingerprint"),
+            patch("infrastructure.gitops.scripts.local.dev.run", side_effect=self.execute),
+            patch("infrastructure.gitops.scripts.local.dev.require_dev"),
+            patch("infrastructure.gitops.scripts.local.dev.load_settings", return_value=self.settings),
+            patch("infrastructure.gitops.scripts.local.dev.snapshot", return_value="fingerprint"),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -324,7 +324,7 @@ class OpsSyncDevTests(unittest.TestCase):
             self.containers[1]["env"][0]["value"] = "http://ops-compose-prefect:4200/api"
             return self.settings
 
-        with patch("dev.load_settings", side_effect=activated), self.assertRaisesRegex(ValueError, "ops_runtime.py"):
+        with patch("infrastructure.gitops.scripts.local.dev.load_settings", side_effect=activated), self.assertRaisesRegex(ValueError, "ops_runtime.py"):
             self.sync()
         self.assertFalse(any("set" in call for call in self.calls))
         self.assertEqual({item["image"] for item in self.containers}, {self.original})
@@ -332,7 +332,7 @@ class OpsSyncDevTests(unittest.TestCase):
 
     def test_watch_all_rejects_connected_ops_before_updating_other_services(self):
         self.containers[0]["env"][0]["value"] = "http://ops-compose-prefect:4200/api"
-        with patch("dev.sync_service") as sync, self.assertRaisesRegex(ValueError, "ops_runtime.py"):
+        with patch("infrastructure.gitops.scripts.local.dev.sync_service") as sync, self.assertRaisesRegex(ValueError, "ops_runtime.py"):
             dev.watch(self.state, self.state, self.settings, ("core-service", "ops-service"))
         sync.assert_not_called()
 
@@ -340,9 +340,9 @@ class OpsSyncDevTests(unittest.TestCase):
         self.containers[0]["env"][0]["value"] = "http://ops-compose-prefect:4200/api"
         with (
             patch("sys.argv", ["dev.py", "--once", "--state-dir", str(self.state)]),
-            patch("dev.sys.platform", "linux"),
+            patch("infrastructure.gitops.scripts.local.dev.sys.platform", "linux"),
             patch("sys.stderr", new_callable=io.StringIO) as output,
-            patch("dev.sync_service") as sync,
+            patch("infrastructure.gitops.scripts.local.dev.sync_service") as sync,
         ):
             self.assertEqual(dev.main(), 1)
         self.assertIn("ops_runtime.py", output.getvalue())

@@ -17,11 +17,11 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import ops_compose_maintenance_capture as capture
-import ops_compose_maintenance_operation as operation
-import ops_compose_maintenance_quiesce as quiet
-import ops_compose_maintenance_restore as restore
-import ops_compose_maintenance_volume as volume
+from infrastructure.compose.scripts import ops_compose_maintenance_capture as capture
+from infrastructure.compose.scripts import ops_compose_maintenance_operation as operation
+from infrastructure.compose.scripts import ops_compose_maintenance_quiesce as quiet
+from infrastructure.compose.scripts import ops_compose_maintenance_restore as restore
+from infrastructure.compose.scripts import ops_compose_maintenance_volume as volume
 import test_ops_compose_maintenance_integration as integration
 from test_ops_compose_maintenance_integration import HELPER, IMAGE, run
 

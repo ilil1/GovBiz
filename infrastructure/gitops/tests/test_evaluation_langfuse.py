@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import evaluation_langfuse as auth
+from infrastructure.backup.scripts import evaluation_langfuse as auth
 import yaml
 
 CREDENTIALS = {

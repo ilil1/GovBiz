@@ -11,7 +11,7 @@ from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import evaluation_secrets as prepare
+from infrastructure.gitops.scripts.local import evaluation_secrets as prepare
 from test_ops_db_snapshot import payload as database_payload
 from test_ops_runtime_keys import payload as key_payload
 from test_ops_runtime_keys import reference

@@ -79,7 +79,7 @@ jobs:
       - name: Check whitespace
         run: git show --format= --check HEAD
       - name: Validate repository boundary and documentation links
-        run: python -B scripts/check_repository.py
+        run: python -B scripts/validation/check_repository.py
 
   kubernetes-manifests:
     needs: changes
@@ -141,9 +141,9 @@ jobs:
           actual_helm_version="$(helm version --template '{{.Version}}')"
           test "$actual_helm_version" = "v4.3.0"
       - name: Test repository, manifest policies and smoke-test safety guards
-        run: PYTHONPATH=scripts python -B -m unittest discover -s tests -p 'test_*.py'
+        run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Render local and EKS Kustomize releases and check workload policies
-        run: python -B scripts/check_kubernetes.py
+        run: python -B scripts/validation/check_kubernetes.py
       - name: Verify the EKS API gateway with isolated Core and Ops stubs
         run: python -B ../scripts/verify-production-proxy.py --eks-gateway
 
@@ -178,8 +178,8 @@ jobs:
       # for chart validation/lint; merge-readiness still requires both jobs.
       - name: Validate isolated bootstrap charts and local Argo project scope
         run: |
-          python -B scripts/check_msa.py
-          python -B scripts/check_portfolio.py
+          python -B scripts/validation/check_msa.py
+          python -B scripts/validation/check_portfolio.py
       - name: Lint each local and EKS data release with its own values
         run: |
           set -euo pipefail
@@ -188,8 +188,8 @@ jobs:
           import sys
           from pathlib import Path
 
-          sys.path.insert(0, "scripts")
-          from platform_release import DATA_CHARTS, data_values_file
+          sys.path.insert(0, "../..")
+          from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, data_values_file
 
           for environment in ("local", "eks"):
               for name, path in DATA_CHARTS.items():

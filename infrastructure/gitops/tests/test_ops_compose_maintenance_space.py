@@ -1,6 +1,6 @@
 import unittest
 
-import ops_compose_maintenance_space as space
+from infrastructure.compose.scripts import ops_compose_maintenance_space as space
 
 
 class SpaceTests(unittest.TestCase):

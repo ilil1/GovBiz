@@ -2,7 +2,7 @@ import json
 import unittest
 from datetime import UTC, datetime
 
-import ops_compose_maintenance_schedule as schedule
+from infrastructure.compose.scripts import ops_compose_maintenance_schedule as schedule
 
 
 class ScheduleWindowTests(unittest.TestCase):

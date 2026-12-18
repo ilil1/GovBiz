@@ -6,11 +6,11 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_compose_external_backup_handoff as external
-import ops_compose_maintenance_key as keys
-import ops_compose_upgrade_handoff as subject
-import ops_compose_vector_cache_journal as vector_journal
-import ops_compose_vector_cache_runner as vector
+from infrastructure.compose.scripts import ops_compose_external_backup_handoff as external
+from infrastructure.compose.scripts import ops_compose_maintenance_key as keys
+from infrastructure.compose.scripts import ops_compose_upgrade_handoff as subject
+from infrastructure.compose.scripts import ops_compose_vector_cache_journal as vector_journal
+from infrastructure.compose.scripts import ops_compose_vector_cache_runner as vector
 
 
 class UpgradeHandoffTests(unittest.TestCase):
@@ -136,11 +136,8 @@ class UpgradeHandoffTests(unittest.TestCase):
         with ExitStack() as stack:
             for item in patches:
                 stack.enter_context(item)
-            deletion = stack.enter_context(patch.object(subject.cleanup, "cleanup_in_helper"))
-            try:
-                return subject.snapshot_and_migrate(**self.args)
-            finally:
-                deletion.assert_not_called()
+            self.assertFalse(hasattr(subject.cleanup, "cleanup_in_helper"))
+            return subject.snapshot_and_migrate(**self.args)
 
     @patch.object(subject, "UPGRADE_HANDOFF_VERIFIED", False)
     def test_disabled_handoff_never_accesses_external_systems(self):

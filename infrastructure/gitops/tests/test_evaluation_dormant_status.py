@@ -10,7 +10,7 @@ from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import evaluation_dormant_status as dormant
+from infrastructure.gitops.scripts.local import evaluation_dormant_status as dormant
 from repository import Fork
 from test_evaluation_chart import bundle
 

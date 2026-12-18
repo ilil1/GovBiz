@@ -60,8 +60,8 @@ source infrastructure/gitops/.tools/venv/bin/activate
 python -m pip install -r infrastructure/gitops/scripts/requirements.txt
 
 git remote -v
-python -B infrastructure/gitops/scripts/fork_cluster.py init
-python -B infrastructure/gitops/scripts/fork_cluster.py doctor
+python -B infrastructure/gitops/scripts/local/fork_cluster.py init
+python -B infrastructure/gitops/scripts/local/fork_cluster.py doctor
 ```
 
 `origin`은 자기 포크, `upstream`은 교육기관 원본이어야 합니다. `init`은 `origin`의 계정·저장소와
@@ -87,8 +87,8 @@ GHCR 초기화는 [현재 발행 검증](../infrastructure/gitops/docs/image-pro
 비공개 pull 인증은 기존 숨김 입력 또는 `--token-file`을 사용하며 `read:packages`만 허용합니다.
 
 ```bash
-python -B infrastructure/gitops/scripts/fork_cluster.py up
-python -B infrastructure/gitops/scripts/fork_cluster.py status
+python -B infrastructure/gitops/scripts/local/fork_cluster.py up
+python -B infrastructure/gitops/scripts/local/fork_cluster.py status
 ```
 
 CI·receipt 검증, Helm 검사, 실제 pull 권한 확인, Ops migration이 실패하면 후속 실행을 중단합니다.
@@ -101,7 +101,7 @@ CI·receipt 검증, Helm 검사, 실제 pull 권한 확인, Ops migration이 실
 Docker·GHCR·모델 API는 호출하지 않으므로 Docker daemon 진단과 별도로 사용할 수 있습니다.
 
 ```bash
-python -B infrastructure/gitops/scripts/fork_cluster.py status --json \
+python -B infrastructure/gitops/scripts/local/fork_cluster.py status --json \
   --state-dir /실제/개인/state/경로
 ```
 
@@ -139,7 +139,7 @@ python -B infrastructure/gitops/scripts/fork_cluster.py status --json \
 가리키는지 다음 읽기 전용 옵션으로 확인합니다. Docker·모델 API나 애플리케이션 요청은 사용하지 않습니다.
 
 ```bash
-python -B infrastructure/gitops/scripts/fork_cluster.py status --json --network-details \
+python -B infrastructure/gitops/scripts/local/fork_cluster.py status --json --network-details \
   --state-dir /실제/개인/state/경로
 ```
 
@@ -176,7 +176,7 @@ Ops를 Compose 평가 실행기와 연결한 환경에서는 Pod Ready 외에 Pr
 서비스를 개발 모드로 되돌릴 필요는 없습니다.
 
 ```bash
-python -B infrastructure/gitops/scripts/fork_cluster.py status --json --ops-details \
+python -B infrastructure/gitops/scripts/local/fork_cluster.py status --json --ops-details \
   --state-dir /실제/개인/state/경로
 ```
 
@@ -216,7 +216,7 @@ Docker가 정상일 때 `--image-details`를 추가하면 전용 kind 노드의 
 기본 `status --json`은 계속 Docker 없이 동작합니다.
 
 ```bash
-python -B infrastructure/gitops/scripts/fork_cluster.py status --json --image-details \
+python -B infrastructure/gitops/scripts/local/fork_cluster.py status --json --image-details \
   --state-dir /실제/개인/state/경로
 ```
 
@@ -252,15 +252,15 @@ GHCR 없이 로컬 이미지로만 검증하려면 [로컬 이미지 빌드 도�
 이미 GitOps 모드였다면 먼저 개발 모드로 전환합니다. 최초 `up` 직후는 이미 개발 모드입니다.
 
 ```bash
-python -B infrastructure/gitops/scripts/fork_cluster.py dev
-python -B infrastructure/gitops/scripts/dev.py --watch --service ai-service
+python -B infrastructure/gitops/scripts/local/fork_cluster.py dev
+python -B infrastructure/gitops/scripts/local/dev.py --watch --service ai-service
 ```
 
 `core-service`, `catalog-service`, `ai-service`, `ops-service` 중 개발할 서비스를 선택합니다.
 여러 서비스를 모두 감시하려면 `--service all`을 사용합니다. 감시 없이 한 번만 현재 코드를 반영하려면:
 
 ```bash
-python -B infrastructure/gitops/scripts/dev.py --once --service core-service
+python -B infrastructure/gitops/scripts/local/dev.py --once --service core-service
 ```
 
 **Compose 실행기에 연결한 Ops는 전용 갱신 경로를 사용합니다.** `ops-activation.json`이 있거나
@@ -306,7 +306,7 @@ Git에 아직 추가하지 않은 새 소스도 반영하지만 Git ignore 대�
 별도 터미널에서 자기 Core Service를 loopback으로만 연결합니다.
 
 ```bash
-python -B infrastructure/gitops/scripts/fork_cluster.py web
+python -B infrastructure/gitops/scripts/local/fork_cluster.py web
 ```
 
 다른 터미널에서 웹 개발 서버를 실행합니다.
@@ -325,7 +325,7 @@ Compose Ops가 `18001`을 사용 중이면 기존 컨테이너를 중지하지 �
 
 ```bash
 # WSL/Linux: 첫 번째 터미널, 기존 state 경로를 사용
-python -B infrastructure/gitops/scripts/fork_cluster.py web --core-port 28080 --ops-port 28001
+python -B infrastructure/gitops/scripts/local/fork_cluster.py web --core-port 28080 --ops-port 28001
 
 # WSL/Linux: 두 번째 터미널, 저장소 루트
 K8S_CORE_PORT=28080 K8S_OPS_PORT=28001 pnpm --dir frontend/web dev:k8s
@@ -362,7 +362,7 @@ Vite의 `K8S_CORE_PORT`·`K8S_OPS_PORT`는 `portfolio`·`connected` 모드의 �
 개발 이미지를 이전 상태로 복원해야 할 때는 감시를 종료한 뒤 다음 명령을 사용합니다.
 
 ```bash
-python -B infrastructure/gitops/scripts/dev.py --restore --service all
+python -B infrastructure/gitops/scripts/local/dev.py --restore --service all
 ```
 
 이 명령은 개발 도구가 보관한 기존 이미지로 복원하며 소스 파일·Git 커밋·DB 데이터를 되돌리지 않습니다.

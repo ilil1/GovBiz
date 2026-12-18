@@ -36,10 +36,10 @@ except ModuleNotFoundError:
     )
     sys.modules["yaml"] = yaml_stub
 
-import ops_compose_maintenance_api_last as restore
-import ops_compose_maintenance_operation as operation
-import ops_compose_maintenance_quiesce as quiet
-from ops_compose_maintenance_recovery import SERVICES
+from infrastructure.compose.scripts import ops_compose_maintenance_api_last as restore
+from infrastructure.compose.scripts import ops_compose_maintenance_operation as operation
+from infrastructure.compose.scripts import ops_compose_maintenance_quiesce as quiet
+from infrastructure.compose.scripts.ops_compose_maintenance_recovery import SERVICES
 
 
 class ApiLastMySQLTests(TransactionTestCase):
@@ -141,7 +141,7 @@ class ApiLastMySQLTests(TransactionTestCase):
             patch.object(restore, "_start", side_effect=self.start),
             patch.object(restore, "_stop", side_effect=self.stop),
             patch.object(restore, "_api_ready", side_effect=ready),
-            patch("ops_compose_maintenance_capture.prefect_snapshot", return_value={}),
+            patch("infrastructure.compose.scripts.ops_compose_maintenance_capture.prefect_snapshot", return_value={}),
             patch.object(operation.storage, "run", side_effect=self.docker_exec),
         ):
             return restore.restore_api_last(self.record, self.query)
