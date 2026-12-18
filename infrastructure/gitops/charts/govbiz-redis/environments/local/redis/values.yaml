@@ -1,0 +1,20 @@
+profile: redis
+existingClaims:
+  redis: redis
+nodeSelector: {}
+container:
+  args:
+  - redis-server
+  - --appendonly
+  - 'yes'
+  - --maxmemory
+  - 128mb
+  - --maxmemory-policy
+  - noeviction
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: '1'
+      memory: 256Mi

@@ -20,7 +20,7 @@ from deployment_candidate import HELM_VERSION, tracked_files, write_files
 from local_release import runtime_environment
 import official_charts as official
 from platform_release import (
-    DATA_CHARTS, DATA_PATHS, GATEWAY, LEGACY_CHART, chart_profiles, tracking, verify_baseline,
+    DATA_CHARTS, DATA_PATHS, GATEWAY, LEGACY_CHART, chart_profiles, data_source, tracking, verify_baseline,
 )
 from repository import from_origin
 
@@ -244,6 +244,17 @@ def gateway_application(repo, kinds):
     return [project, app]
 
 
+def render_data(checkout, source, namespace, helm="helm"):
+    chart = checkout / source["path"]
+    config = source["helm"]
+    rendered = subprocess.check_output(
+        [helm, "template", config["releaseName"], str(chart), "--namespace", namespace,
+         "-f", str(chart / config["valueFiles"][0]), "--set-string", "image=" + config["parameters"][0]["value"]],
+        stderr=subprocess.PIPE, timeout=30,
+    )
+    return [row for row in yaml.safe_load_all(rendered) if row]
+
+
 def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment="eks", fresh=False, secret_names=frozenset()):
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Use a reviewed full Git commit")
@@ -279,7 +290,7 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                 profile, "govbiz-data-" + profile
             )
             if not fresh:
-                values, wanted = profile_values(profile, layout, name, inventory, used)
+                _, wanted = profile_values(profile, layout, name, inventory, used)
             if profile in official.CHARTS:
                 if layout.get("imageDigests"):
                     raise ValueError("Manage chart images through environment values")
@@ -301,18 +312,14 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                     continue
                 manifests.extend(project_and_application(name, namespace, sources, layout["resources"]))
                 continue
-            rendered = subprocess.check_output(
-                [helm, "template", name, str(checkout / DATA_CHARTS[profile]), "--namespace", namespace, "-f", "-"],
-                input=json.dumps(values).encode(), stderr=subprocess.PIPE, timeout=30,
-            )
-            documents = [row for row in yaml.safe_load_all(rendered) if row]
+            pod = wanted[namespace, "StatefulSet", profile]["spec"]["template"]["spec"]
+            source = data_source(repo, profile, environment, pod["containers"][0]["image"])
+            documents = render_data(checkout, source, namespace, helm)
             actual = {identity(row): row for row in documents}
             if (len(documents) != len(wanted)
                     or any(key not in actual or json.dumps(obj, sort_keys=True) != json.dumps(actual[key], sort_keys=True)
                            for key, obj in wanted.items())):
                 raise ValueError("Helm render changed an installed resource; no Application written")
-            source = {"repoURL": repo, **tracking(environment, profile), "path": DATA_CHARTS[profile],
-                      "helm": {"releaseName": name, "valuesObject": values}}
             manifests.extend(project_and_application(name, namespace, source, layout["resources"]))
     if blocked:
         raise official.ChartMismatch("\n".join(blocked))
@@ -366,21 +373,27 @@ def migration_patch(current, desired, *, legacy_values=None):
         ]
     target = dict(desired["spec"]["source"])
     tracking_fields = {key: target.pop(key) for key in ("targetRevision", "tagPrefix")}
-    if source.get("path") == LEGACY_CHART and "helm" in target:
-        profile = target["helm"]["valuesObject"]["profile"]
-        if target["path"] != DATA_CHARTS[profile]:
-            raise ValueError("Unexpected data chart")
-        target["path"] = LEGACY_CHART
-        tracking_fields["path"] = DATA_CHARTS[profile]
+    if "helm" in target and "valuesObject" in source.get("helm", {}):
+        profile = desired["metadata"]["name"].removeprefix("govbiz-data-")
+        if not legacy_values or legacy_values["profile"] != profile or target["path"] != DATA_CHARTS[profile]:
+            raise ValueError("Review the installed data profile")
+        prefix = tracking_fields["tagPrefix"]
+        if source["path"] == LEGACY_CHART:
+            prefix = prefix.replace("govbiz-data-", "govbiz-platform-", 1)
+            target["path"] = LEGACY_CHART
+        target["helm"] = {"releaseName": target["helm"]["releaseName"], "valuesObject": legacy_values}
         if not manual:
-            old_prefix = tracking_fields["tagPrefix"].replace("govbiz-data-", "govbiz-platform-", 1)
-            if (source.pop("tagPrefix", None) != old_prefix or pinned != tracking_fields["targetRevision"]
+            if (source.pop("tagPrefix", None) != prefix or pinned != tracking_fields["targetRevision"]
                     or automated != desired["spec"]["syncPolicy"]["automated"]
                     or policy.get("retry", {}).get("limit", 0) != 0):
                 raise ValueError("Review the existing automatic sync policy")
-            if source != target:
-                raise ValueError("Existing platform values differ from the reviewed installation")
-            return {"metadata": {"resourceVersion": version}, "spec": {"source": tracking_fields}}
+        if source != target:
+            raise ValueError("Existing platform values differ from the reviewed installation")
+        return [
+            {"op": "test", "path": "/metadata/resourceVersion", "value": version},
+            {"op": "replace", "path": "/spec/source", "value": desired["spec"]["source"]},
+            {"op": "add", "path": "/spec/syncPolicy/automated", "value": desired["spec"]["syncPolicy"]["automated"]},
+        ]
     if not manual or source != target:
         raise ValueError("Existing Application differs from the reviewed manual configuration")
     return {
@@ -437,9 +450,14 @@ def main():
             current = json.loads(args.current_application.read_bytes())
             desired = docs[1]
             legacy = None
+            path = None
             if "sources" in desired["spec"]:
                 profile = desired["spec"]["sources"][1]["targetRevision"].split("/")[3]
                 path = official.UPSTREAM + "/profiles.yaml"
+            elif "helm" in desired["spec"]["source"]:
+                profile = desired["metadata"]["name"].removeprefix("govbiz-data-")
+                path = DATA_CHARTS[profile] + "/profiles.yaml"
+            if path:
                 layout = yaml.safe_load(tracked_files(ROOT, args.revision, (path,))[path])[profile]
                 legacy, _ = profile_values(profile, layout, desired["metadata"]["name"], index_inventory(rows), set())
             patch = migration_patch(current, desired, legacy_values=legacy)

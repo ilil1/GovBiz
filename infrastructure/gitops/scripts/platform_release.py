@@ -64,6 +64,23 @@ def tracking(environment, profile):
     return {"tagPrefix": prefix + profile + "/", "targetRevision": ">=1.0.0 <2.0.0"}
 
 
+def data_values_file(profile, environment):
+    return f"environments/{environment}/{profile}/values.yaml"
+
+
+def data_source(repo, profile, environment, image):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}", image):
+        raise ValueError("Expected a pinned data image")
+    return {
+        "repoURL": repo, "path": DATA_CHARTS[profile], **tracking(environment, profile),
+        "helm": {
+            "releaseName": "govbiz-data-" + profile,
+            "valueFiles": [data_values_file(profile, environment)],
+            "parameters": [{"name": "image", "value": image, "forceString": True}],
+        },
+    }
+
+
 def release_inputs(root, sha, environment):
     """Compare the inputs used by each Application, including its own profile section."""
     paths = (*DATA_PATHS, official.UPSTREAM, LEGACY_CHART + "/profiles.yaml")
@@ -89,7 +106,9 @@ def release_inputs(root, sha, environment):
         else:
             chart = DATA_CHARTS[profile]
             chart_files = {k: v for k, v in files.items() if k.startswith(chart + "/")
-                           and k != chart + "/profiles.yaml" and not k.endswith(".md")}
+                           and k != chart + "/profiles.yaml" and not k.endswith(".md")
+                           and (not k.startswith(chart + "/environments/")
+                                or k == chart + "/" + data_values_file(profile, environment))}
             inputs[profile] = (chart_files, layout)
     if environment == "eks":
         gateway = {k: v for k, v in files.items() if k.startswith(GATEWAY + "/") and not k.endswith(".md")}
@@ -133,6 +152,13 @@ def changed_profiles(root, sha, environment, selected=None):
     current = inputs(sha)
     if not DATA_CHARTS.keys() <= current.keys():
         raise ValueError("Missing data charts in release candidate")
+    # Previous tags can predate Git-managed values. Require them only for new releases.
+    for profile, chart in DATA_CHARTS.items():
+        path = chart + "/" + data_values_file(profile, environment)
+        content = current[profile][0].get(path)
+        values = yaml.load(content, Loader=UniqueLoader) if content else None
+        if not isinstance(values, dict) or values.get("profile") != profile:
+            raise ValueError("Missing or mismatched data values: " + path)
     latest = latest_tags(root, environment)
     if latest.keys() - current.keys():
         raise ValueError("Review retired platform Applications before removing a profile")
@@ -165,14 +191,13 @@ def verify_baseline(root, sha, environment, docs):
                     raise ValueError("Fetch and review the published values branch and tag")
             else:
                 source = spec["source"]
-                profile = "api-gateway" if source["path"] == GATEWAY else source["helm"]["valuesObject"]["profile"]
-                if profile in official.CHARTS:
-                    raise ValueError("These profiles require multiple sources")
-                if profile in DATA_CHARTS and (
-                    source["path"] != DATA_CHARTS[profile]
-                    or any(source.get(k) != v for k, v in tracking(environment, profile).items())
-                ):
-                    raise ValueError("Unexpected data chart path or release tracking")
+                if source["path"] == GATEWAY:
+                    profile = "api-gateway"
+                else:
+                    profile = doc["metadata"]["name"].removeprefix("govbiz-data-")
+                    image = source["helm"]["parameters"][0]["value"]
+                    if profile not in DATA_CHARTS or source != data_source(source["repoURL"], profile, environment, image):
+                        raise ValueError("Unexpected data chart, values or release tracking")
             profiles.add(profile)
     if not profiles or any(changed_profiles(root, sha, environment, profiles)):
         raise ValueError("Fetch release tags and review the latest released inputs before adoption")

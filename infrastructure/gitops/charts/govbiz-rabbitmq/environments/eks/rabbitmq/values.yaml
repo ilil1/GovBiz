@@ -1,0 +1,32 @@
+profile: rabbitmq
+existingClaims:
+  rabbitmq: rabbitmq
+nodeSelector:
+  govbiz.io/workload-pool: application
+container:
+  env:
+  - name: RABBITMQ_DEFAULT_USER
+    value: govbiz
+  - name: RABBITMQ_DEFAULT_VHOST
+    value: govbiz
+  - name: RABBITMQ_NODENAME
+    value: rabbit@rabbitmq-0
+  - name: RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS
+    value: +S 2:2 +sbwt none +sbwtdcpu none +sbwtdio none
+  - name: RABBITMQ_DEFAULT_PASS
+    valueFrom:
+      secretKeyRef:
+        name: rabbitmq-runtime
+        key: RABBITMQ_PASSWORD
+  - name: RABBITMQ_ERLANG_COOKIE
+    valueFrom:
+      secretKeyRef:
+        name: rabbitmq-runtime
+        key: RABBITMQ_ERLANG_COOKIE
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: '1'
+      memory: 512Mi

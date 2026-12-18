@@ -4,8 +4,7 @@
   "additionalProperties": false,
   "required": [
     "profile",
-    "existingClaims",
-    "resources"
+    "existingClaims"
   ],
   "properties": {
     "profile": {
@@ -57,6 +56,78 @@
         "StatefulSet"
       ],
       "maxProperties": 2
+    },
+    "image": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$"
+    },
+    "nodeSelector": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "container": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resources"
+      ],
+      "properties": {
+        "resources": {
+          "type": "object"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
     }
-  }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "resources"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "image"
+            ]
+          },
+          {
+            "required": [
+              "nodeSelector"
+            ]
+          },
+          {
+            "required": [
+              "container"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "required": [
+        "image",
+        "container",
+        "nodeSelector"
+      ],
+      "not": {
+        "required": [
+          "resources"
+        ]
+      }
+    }
+  ]
 }

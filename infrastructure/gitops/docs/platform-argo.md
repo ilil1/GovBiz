@@ -25,7 +25,14 @@ EKS는 기존 운영 저장소에서, 로컬은 해당 클러스터의 승인된
 
 각 Application은 StatefulSet 하나와 Service 하나만 관리합니다. 기존 설치에서 추출한 리소스와 Helm 렌더링 결과가 일치해야 인계할 수 있습니다.
 기존 PVC는 Bound 상태와 단독 사용 여부를 확인합니다. Secret과 PVC는 새로 만들거나 삭제하지 않습니다.
-초기 설치·복원용 `govbiz-local-data`와 Langfuse 전용 Redis는 이 전환 범위에 포함되지 않습니다.
+각 차트의 `environments/<eks|local>/<프로필>/values.yaml`에서 실행 인자, 환경변수, Secret 이름과 키,
+CPU·메모리, 노드 배치 및 기존 PVC 이름을 관리합니다. Secret 값은 Git에 저장하지 않습니다.
+MySQL은 세 프로필이 공통 템플릿을 사용합니다. EKS는 EBS 볼륨의 하위 디렉터리에서 MySQL을 실행합니다.
+로컬은 기존 데이터 경로를 사용합니다.
+
+EKS 최초 설치는 각 Application의 `helm.valueFiles`에 해당 파일을 지정하고, 설치 입력에서 받은
+digest 고정 이미지만 `helm.parameters`로 전달합니다. 설치 스크립트가 준비한 PVC 이름과 렌더링된 참조가
+다르면 설치를 중단합니다. 로컬 초기 설치·복원용 `govbiz-local-data`와 Langfuse 전용 Redis는 이 전환 범위에 포함되지 않습니다.
 
 ## 공식 차트와 기존 운영 설정
 
@@ -57,6 +64,7 @@ Argo CD는 배포 시 외부 저장소에서 고정 버전을 직접 가져옵�
 | 변경 | 새 태그를 추적하는 대상 |
 |---|---|
 | `infrastructure/eks/api-gateway/`의 Kustomize 설정·프록시 파일 | EKS의 `govbiz-api-gateway` |
+| `charts/<차트>/environments/<환경>/<프로필>/values.yaml` | 해당 환경의 해당 프로필만 갱신 |
 | `profiles.yaml`의 한 프로필 | 해당 Helm Application |
 | `official-charts/<제품>/<환경>/values.yaml` | 해당 제품의 해당 환경만 갱신 |
 | 공식 차트 버전 변경 | 새 버전 전용 브랜치 발행 후 전환 재검토 |
@@ -160,9 +168,11 @@ python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$enviro
 여러 `--profile`을 지정할 수 있습니다. 기본값은 RabbitMQ를 제외한 모든 프로필을 요구하고,
 RabbitMQ가 발견되면 이 저장소도 검증합니다.
 
-각 자체 차트의 `profiles.yaml`에 명시한 리소스만 사용하고 설치별 설정은 `spec.source.helm.valuesObject`에 보관합니다. 외부 공식 차트는 Git의 환경별 values만 읽습니다. 기존 이름·이미지 digest·환경변수·Secret 참조·노드 배치·Service 할당 주소를 유지합니다.
+전환 도구는 `profiles.yaml`의 대상 리소스를 찾아 현재 이미지 주소와 digest를 읽고 Git에 있는 환경별 values로 차트를 렌더링합니다.
+기존 PVC 이름이나 Secret 참조 등이 다르면 해당 환경의 파일과 설치 내역을 대조한 뒤 변경이 필요한 설정을 Git에서 검토합니다.
+실제 PVC와 Secret을 변경하지 않습니다.
 Helm 렌더링과 입력을 대조할 때 Kubernetes의 상태·리소스 버전·기존 관리 도구의 기록은 제외합니다.
-리소스가 없거나 렌더링 결과가 다르면 파일 생성을 중단합니다.
+리소스가 없거나 렌더링 결과가 다르면 파일 생성을 중단합니다. 기존 데이터 서비스의 경우 API 서버가 추가한 기본값도 `spec`에 남아 있으면 차이로 감지할 수 있습니다.
 
 저장소와 Prefect의 각 데이터 볼륨은 같은 namespace의 기존 `Bound` PVC를 직접 참조해야 합니다.
 일치하는 마운트와 연결된 PV 이름이 필요합니다. 다른 writer와 PV가 겹치거나 PVC가 삭제 중이거나
@@ -222,7 +232,9 @@ kubectl -n argocd patch application "$app" --type=json --patch-file "$dir/$profi
 
 기존 `govbiz-platform` 차트용 데이터 태그 발행은 중단합니다. 기존 Application은 호환되는 마지막 태그를 유지합니다.
 새 `govbiz-data-<환경>/<프로필>/` 태그 발행 후 기존 Application을 한 번에 하나씩 전환합니다.
-이미 자동 동기화 중이면 차트 경로와 태그 추적 설정만 바꿉니다. 수동으로 고정된 Application은 자동 동기화도 활성화합니다.
+기존 `valuesObject` 방식은 태그만 갱신해도 그대로 유지됩니다. 환경별 values 파일을 적용하려면
+기존 설정과 설치 내역이 일치하는지 확인하고 JSON Patch로 `spec.source`를 한 번 교체합니다.
+이때 기존 인라인 설정이 남지 않도록 합니다. 수동으로 고정된 Application은 자동 동기화도 활성화합니다.
 아래는 Core MySQL의 예입니다. 다른 저장소는 Application 이름과 `--profile`을 함께 바꿉니다.
 
 ```sh
@@ -231,11 +243,11 @@ kubectl -n argocd get application "$app" -o json > "$dir/current.json"
 python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$environment" \
   --profile core-mysql --revision "$revision" --inventory "$dir/stores.json" \
   --current-application "$dir/current.json" --output "$dir/sync-patch.json"
-kubectl -n argocd patch application "$app" --type=merge --patch-file "$dir/sync-patch.json" --dry-run=server
+kubectl -n argocd patch application "$app" --type=json --patch-file "$dir/sync-patch.json" --dry-run=server
 ```
 
 서버 검토 후 승인된 전환 시에만 마지막 명령에서 `--dry-run=server`를 뺍니다.
-Gateway의 경우 `--gateway`와 `gateway.json`을 사용합니다. 기존 Application은 동기화와
+Gateway는 `--gateway`와 `gateway.json`을 사용합니다. Gateway 또는 이미 파일 기반으로 전환된 수동 Application은 도구가 안내하는 `--type=merge`를 사용합니다. 기존 Application은 동기화와
 상태 확인을 마쳤고 마지막 동기화가 성공했어야 합니다. 현재 설정·대상·PVC 참조가 다르면 생성을 중단하며,
 패치에는 `resourceVersion`을 넣어 검토 이후 수정된 Application에 덮어쓰지 않도록 합니다.
 비공개 Helm 값, Gateway의 HPA 설정과 기존 AppProject는 패치에 포함하지 않습니다.

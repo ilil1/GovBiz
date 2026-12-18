@@ -120,6 +120,20 @@ class PlatformReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "published values branch"):
             release.verify_baseline(self.root, self.sha, "eks", docs)
 
+    def test_values_are_scoped_to_one_store_and_environment(self):
+        self.push(30)
+        self.push(30, "local")
+        profile = "core-mysql"
+        path = release.DATA_CHARTS[profile] + "/" + release.data_values_file(profile, "eks")
+        self.files[path] = self.files[path].replace(b"640Mi", b"768Mi")
+        self.commit()
+        self.assertEqual(self.push(31), ["govbiz-data-eks/core-mysql/v1.31.1"])
+        self.assertEqual(self.push(31, "local"), [])
+        del self.files[path]
+        self.commit()
+        with self.assertRaisesRegex(ValueError, "Missing or mismatched"):
+            self.push(32)
+
     def test_mysql_profile_change_does_not_publish_the_other_two_databases(self):
         self.push(40)
         self.profiles["ops-mysql"]["imageDigests"] = {"ops-mysql": "sha256:" + "c" * 64}
@@ -142,10 +156,8 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual(git_bytes(self.root, "ls-remote", "--tags", self.origin), b"")
 
     def test_require_released_baseline_for_each_reviewed_component(self):
-        docs = [{"kind": "Application", "spec": {"source": {
-            "path": release.DATA_CHARTS["core-mysql"], **release.tracking("eks", "core-mysql"),
-            "helm": {"valuesObject": {"profile": "core-mysql"}},
-        }}}]
+        docs = [{"kind": "Application", "metadata": {"name": "govbiz-data-core-mysql"},
+                 "spec": {"source": release.data_source(self.origin, "core-mysql", "eks", "mysql@sha256:" + "a"*64)}}]
         with self.assertRaisesRegex(ValueError, "Fetch release tags"):
             release.verify_baseline(self.root, self.sha, "eks", docs)
         self.push(20)

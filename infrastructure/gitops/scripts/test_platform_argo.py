@@ -69,6 +69,44 @@ def inventory():
     return rows
 
 
+class DataValuesTests(unittest.TestCase):
+    def test_environment_files_render_the_expected_storage_and_secret_bindings(self):
+        image = "example.org/store@sha256:" + "a" * 64
+        for environment in ("eks", "local"):
+            for profile in argo.DATA_CHARTS:
+                with self.subTest(environment=environment, profile=profile):
+                    source = argo.data_source(REPO, profile, environment, image)
+                    chart = argo.ROOT / source["path"]
+                    values = chart / source["helm"]["valueFiles"][0]
+                    subprocess.run(["helm", "lint", str(chart), "--strict", "-n", MSA, "-f", str(values),
+                                    "--set-string", "image=" + image], check=True, capture_output=True, timeout=30)
+                    docs = argo.render_data(argo.ROOT, source, MSA)
+                    self.assertCountEqual([argo.identity(row) for row in docs],
+                                          [(MSA, kind, profile) for kind in ("Service", "StatefulSet")])
+                    spec = next(row for row in docs if row["kind"] == "StatefulSet")["spec"]
+                    self.assertEqual(spec["persistentVolumeClaimRetentionPolicy"],
+                                     {"whenDeleted": "Retain", "whenScaled": "Retain"})
+                    pod = spec["template"]["spec"]
+                    self.assertEqual(pod["volumes"][0]["persistentVolumeClaim"]["claimName"], profile)
+                    self.assertEqual(pod.get("nodeSelector", {}),
+                                     {"govbiz.io/workload-pool": "application"} if environment == "eks" else {})
+                    container = pod["containers"][0]
+                    self.assertTrue(container["image"].startswith("example.org/store@sha256:"))
+                    refs = {item["name"]: item["valueFrom"]["secretKeyRef"]
+                            for item in container.get("env", []) if "valueFrom" in item}
+                    expected = {}
+                    if profile.endswith("-mysql"):
+                        self.assertEqual("--datadir=/var/lib/mysql/db" in container["args"], environment == "eks")
+                        expected = {key: {"name": profile + "-runtime", "key": key}
+                                    for key in ("MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD")}
+                    elif profile == "rabbitmq":
+                        expected = {
+                            "RABBITMQ_DEFAULT_PASS": {"name": "rabbitmq-runtime", "key": "RABBITMQ_PASSWORD"},
+                            "RABBITMQ_ERLANG_COOKIE": {"name": "rabbitmq-runtime", "key": "RABBITMQ_ERLANG_COOKIE"},
+                        }
+                    self.assertEqual(refs, expected)
+
+
 class PlatformArgoTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -83,8 +121,22 @@ class PlatformArgoTests(unittest.TestCase):
             for directory in (*argo.DATA_PATHS, argo.GATEWAY, official.UPSTREAM)
             for path in (argo.ROOT / directory).rglob("*") if path.is_file()
         }
+        # The inventory represents a restored installation, with its own PVC names and local placement.
+        for profile, chart in argo.DATA_CHARTS.items():
+            local = cls.files[f"{chart}/environments/local/{profile}/values.yaml"]
+            values = yaml.safe_load(local)
+            values["existingClaims"][profile] = "restored-" + profile
+            cls.files[f"{chart}/environments/eks/{profile}/values.yaml"] = yaml.safe_dump(values).encode()
         cls.sha = commit_tree(cls.root, cls.files)
         git_bytes(cls.root, "tag", "govbiz-data-eks/core-mysql/v1.11.1", cls.sha)
+
+    def git_values(self, app):
+        source = app["spec"]["source"]
+        helm = source["helm"]
+        self.assertNotIn("valuesObject", helm)
+        values = yaml.safe_load(self.files[source["path"] + "/" + helm["valueFiles"][0]])
+        self.assertEqual(helm["valueFiles"], [f"environments/eks/{values['profile']}/values.yaml"])
+        return {**values, "image": helm["parameters"][0]["value"]}
 
     def test_private_cli_and_helm_lint_use_only_pinned_inputs(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(argo, "ROOT", self.root):
@@ -102,7 +154,7 @@ class PlatformArgoTests(unittest.TestCase):
             project, app = yaml.safe_load_all(output.read_bytes())
             self.assertEqual(project["spec"]["sourceRepos"], [REPO])
             self.assertEqual(app["spec"]["source"]["repoURL"], REPO)
-            values = app["spec"]["source"]["helm"]["valuesObject"]
+            values = self.git_values(app)
             self.assertEqual(values["existingClaims"], {"core-mysql": "restored-core-mysql"})
             subprocess.run(
                 ["helm", "lint", str(HELM / "govbiz-mysql"), "--strict", "-n", MSA, "-f", "-"],
@@ -160,8 +212,7 @@ class PlatformArgoTests(unittest.TestCase):
             self.assertIn("FailOnSharedResource=true", spec["syncPolicy"]["syncOptions"])
             self.assertNotIn("finalizers", app["metadata"])
             self.assertEqual(spec["source"]["targetRevision"], ">=1.0.0 <2.0.0")
-            helm = spec["source"]["helm"]
-            values = helm["valuesObject"]
+            values = self.git_values(app)
             self.assertEqual(spec["source"]["path"], argo.DATA_CHARTS[values["profile"]])
             self.assertNotIn(values["profile"], official.CHARTS)
             self.assertEqual(spec["source"]["tagPrefix"], "govbiz-data-eks/" + values["profile"] + "/")
@@ -200,7 +251,7 @@ class PlatformArgoTests(unittest.TestCase):
                 with self.assertRaises(subprocess.CalledProcessError):
                     render(HELM / chart, app, MSA, values)
 
-    def test_existing_data_application_migrates_only_path_and_tracking(self):
+    def test_existing_data_application_replaces_inline_values_after_matching_inventory(self):
         docs = argo.plan(self.root, REPO, self.sha, self.rows, selected=list(argo.DATA_CHARTS))
         for desired in docs[1::2]:
             current = copy.deepcopy(desired)
@@ -210,15 +261,19 @@ class PlatformArgoTests(unittest.TestCase):
                 "operationState": {"phase": "Succeeded", "syncResult": {"revision": self.sha}},
             }
             source = current["spec"]["source"]
-            profile = source["helm"]["valuesObject"]["profile"]
-            source.update(path=argo.LEGACY_CHART, tagPrefix=f"govbiz-platform-eks/{profile}/")
-            patch = argo.migration_patch(current, desired)
-            self.assertEqual(patch, {"metadata": {"resourceVersion": "42"}, "spec": {"source": {
-                "path": argo.DATA_CHARTS[profile], **argo.tracking("eks", profile),
-            }}})
+            profile = self.git_values(desired)["profile"]
+            layout = argo.chart_profiles(self.files)[profile]
+            legacy, _ = argo.profile_values(profile, layout, current["metadata"]["name"],
+                                            argo.index_inventory(self.rows), set())
+            source["helm"] = {"releaseName": current["metadata"]["name"], "valuesObject": copy.deepcopy(legacy)}
+            for path, prefix in [(argo.DATA_CHARTS[profile], "govbiz-data"), (argo.LEGACY_CHART, "govbiz-platform")]:
+                source.update(path=path, tagPrefix=f"{prefix}-eks/{profile}/")
+                patch = argo.migration_patch(current, desired, legacy_values=legacy)
+                self.assertEqual(patch[0], {"op": "test", "path": "/metadata/resourceVersion", "value": "42"})
+                self.assertEqual(patch[1], {"op": "replace", "path": "/spec/source", "value": desired["spec"]["source"]})
             source["helm"]["valuesObject"]["existingClaims"][profile] = "other-claim"
             with self.assertRaisesRegex(ValueError, "values differ"):
-                argo.migration_patch(current, desired)
+                argo.migration_patch(current, desired, legacy_values=legacy)
 
     def test_switch_a_synced_application_without_overwriting_existing_values_or_hpa(self):
         mysql = argo.plan(self.root, REPO, self.sha, self.rows, selected=["core-mysql"])[1]
@@ -366,6 +421,8 @@ class PlatformArgoTests(unittest.TestCase):
         rows = copy.deepcopy(self.rows)
         for row in rows:
             if row["kind"] in {"Deployment", "StatefulSet"}:
+                if row["metadata"]["name"] in argo.DATA_CHARTS and row["metadata"]["namespace"] == MSA:
+                    continue
                 row["spec"]["replicas"] = 1
                 pod = row["spec"]["template"]["spec"]
                 pod["nodeSelector"] = {"pool": "existing"}
@@ -453,17 +510,29 @@ class PlatformArgoTests(unittest.TestCase):
         store = next(r for r in rows if argo.identity(r) == (MSA, "StatefulSet", "core-mysql"))
         pod = store["spec"]["template"]["spec"]
         pod["nodeSelector"] = {"pool": "existing"}
+        with self.assertRaisesRegex(ValueError, "Helm render changed"):
+            argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
+        del pod["nodeSelector"]
+        secret = pod["containers"][0]["env"][-1]["valueFrom"]["secretKeyRef"]
+        original = secret["name"]
+        secret["name"] = "unrelated"
+        with self.assertRaisesRegex(ValueError, "Helm render changed"):
+            argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
+        secret["name"] = original
         store["metadata"].update(uid="private-id", annotations={
             "kubectl.kubernetes.io/last-applied-configuration": "private-history"})
         store["status"] = {"replicas": 1}
         result = argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
-        values = result[1]["spec"]["source"]["helm"]["valuesObject"]
-        self.assertEqual(values["resources"]["StatefulSet"]["core-mysql"]["spec"], store["spec"])
+        values = self.git_values(result[1])
+        actual = render(HELM / "govbiz-mysql", "govbiz-data-core-mysql", MSA, values)
+        self.assertEqual(next(r for r in actual if r["kind"] == "StatefulSet")["spec"], store["spec"])
         self.assertNotIn("private-history", str(result))
         self.assertNotIn("private-id", str(result))
-        values["existingClaims"]["core-mysql"] = "wrong-claim"
-        with self.assertRaises(subprocess.CalledProcessError):
-            render(HELM / "govbiz-mysql", "govbiz-data-core-mysql", MSA, values)
+        claim = next(r for r in rows if r["metadata"]["name"] == "restored-core-mysql")
+        claim["metadata"]["name"] = "wrong-claim"
+        pod["volumes"][0]["persistentVolumeClaim"]["claimName"] = "wrong-claim"
+        with self.assertRaisesRegex(ValueError, "Helm render changed"):
+            argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
 
     def test_prefect_must_not_share_the_results_volume_even_when_selected_alone(self):
         rows = copy.deepcopy(self.rows)

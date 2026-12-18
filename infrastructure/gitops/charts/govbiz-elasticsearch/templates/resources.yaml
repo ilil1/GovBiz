@@ -3,8 +3,12 @@
 {{- if ne .Release.Namespace $layout.namespace }}{{ fail "Unexpected data namespace" }}{{ end -}}
 {{- $claim := required "Missing existing PVC" (get .Values.existingClaims $name) -}}
 {{- $digests := default dict $layout.imageDigests -}}
+{{- $resources := .Values.resources -}}
+{{- if not $resources -}}
+  {{- $resources = include "govbiz.workload" . | fromYaml -}}
+{{- end -}}
 {{- range $kind, $version := dict "Service" "v1" "StatefulSet" "apps/v1" }}
-  {{- $item := required "Resource does not match the selected profile" (get (get $.Values.resources $kind) $name) }}
+  {{- $item := required "Resource does not match the selected profile" (get (get $resources $kind) $name) }}
   {{- $metadata := dict "name" $name "namespace" $layout.namespace }}
   {{- range $key := list "labels" "annotations" }}
     {{- if get $item $key }}{{- $_ := set $metadata $key (get $item $key) }}{{- end }}

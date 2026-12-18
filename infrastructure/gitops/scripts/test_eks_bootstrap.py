@@ -45,8 +45,10 @@ class BootstrapTests(unittest.TestCase):
         for row in apps:
             source = row["spec"].get("source", {})
             if "helm" in source:
-                values = source["helm"]["valuesObject"]
-                self.assertIn((fresh.MSA, values["existingClaims"][values["profile"]]), claims)
+                self.assertNotIn("valuesObject", source["helm"])
+                profile = row["metadata"]["name"].removeprefix("govbiz-data-")
+                self.assertEqual(source["helm"]["valueFiles"], [f"environments/eks/{profile}/values.yaml"])
+                self.assertIn((fresh.MSA, profile), claims)
 
     def test_secret_values_stay_out_of_releases_and_shared_connections_match(self):
         secrets = {r["metadata"]["name"]: r["stringData"] for r in self.rows["secrets"]}

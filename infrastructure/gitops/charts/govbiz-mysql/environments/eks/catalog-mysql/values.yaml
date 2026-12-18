@@ -1,0 +1,35 @@
+profile: catalog-mysql
+existingClaims:
+  catalog-mysql: catalog-mysql
+nodeSelector:
+  govbiz.io/workload-pool: application
+container:
+  args:
+  - --character-set-server=utf8mb4
+  - --collation-server=utf8mb4_0900_ai_ci
+  - --innodb-buffer-pool-size=67108864
+  - --mysqlx=0
+  - --performance-schema=OFF
+  - --datadir=/var/lib/mysql/db
+  env:
+  - name: MYSQL_DATABASE
+    value: govbiz_catalog
+  - name: MYSQL_USER
+    value: govbiz_catalog
+  - name: MYSQL_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: catalog-mysql-runtime
+        key: MYSQL_PASSWORD
+  - name: MYSQL_ROOT_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: catalog-mysql-runtime
+        key: MYSQL_ROOT_PASSWORD
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: '1'
+      memory: 640Mi

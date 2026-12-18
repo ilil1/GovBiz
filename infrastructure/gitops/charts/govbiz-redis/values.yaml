@@ -1,4 +1,1 @@
-# Supplied privately by platform_argo.py after verifying live workloads and Bound claims.
-profile: ""
-existingClaims: {}
-resources: {}
+# Select environments/<environment>/<profile>/values.yaml and supply the pinned image.

@@ -100,32 +100,19 @@ def render(path, ns, values):
 
 
 def databases(images):
-    # Build chart inputs from the bootstrap templates, without a live cluster inventory.
-    values = {"existingClaims": {name: name for name in platform.DATA_CHARTS},
-              "mysqlImage": images["mysql"], "rabbitmq": {"enabled": True, "image": images["rabbitmq"]},
-              "stores": {"qdrant": None, **{key: {"image": images[key], "pullPolicy": "IfNotPresent"}
-                                            for key in ("redis", "elasticsearch")}}}
-    rows = render(CHARTS / "govbiz-local-data", MSA, values)
-    for profile, path in platform.DATA_CHARTS.items():
-        name = "govbiz-data-" + profile
-        resources = {}
-        for row in rows:
-            if row["metadata"]["name"] != profile:
-                continue
-            spec = row["spec"]
-            if row["kind"] == "StatefulSet":
-                pod = spec["template"]["spec"]
-                pod["nodeSelector"] = {"govbiz.io/workload-pool": "application"}
-                if profile.endswith("-mysql"):
-                    # EBS ext4 roots contain lost+found; MySQL needs an empty data directory.
-                    spec["template"]["spec"]["containers"][0]["args"].append("--datadir=/var/lib/mysql/db")
-            resources[row["kind"]] = {profile: {"spec": spec}}
-        params = {"profile": profile, "resources": resources, "existingClaims": {profile: profile}}
-        if len(resources) != 2 or len(render(ROOT / path, MSA, params)) != 2:
+    for profile in platform.DATA_CHARTS:
+        image = images["mysql" if profile.endswith("-mysql") else profile]
+        source = platform.data_source(REPO, profile, "eks", image)
+        rows = platform.render_data(ROOT, source, MSA)
+        kinds = {row["kind"] for row in rows}
+        if (len(rows) != 2 or kinds != {"StatefulSet", "Service"}
+                or any(row["metadata"]["name"] != profile for row in rows)):
             raise ValueError("Incomplete store " + profile)
-        source = {"repoURL": REPO, **platform.tracking("eks", profile), "path": path,
-                  "helm": {"releaseName": name, "valuesObject": params}}
-        yield from platform.project_and_application(name, MSA, source, resources)
+        pod = next(row for row in rows if row["kind"] == "StatefulSet")["spec"]["template"]["spec"]
+        claims = [v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"] if "persistentVolumeClaim" in v]
+        if claims != [profile]:
+            raise ValueError("Unexpected bootstrap PVC for " + profile)
+        yield from platform.project_and_application(source["helm"]["releaseName"], MSA, source, sorted(kinds))
 
 
 def bucket_job(image):
