@@ -33,13 +33,21 @@ spec:
       labels: {app.kubernetes.io/name: {{ $name }}}
     spec:
       automountServiceAccountToken: false
+      {{- if $.Values.freshStorage }}
+      nodeSelector: {govbiz.io/workload-pool: observability}
+      {{- else }}
       nodeSelector: {kubernetes.io/hostname: {{ $.Values.node | quote }}}
+      {{- end }}
       terminationGracePeriodSeconds: 90
       securityContext:
         runAsNonRoot: true
         runAsUser: {{ $uid }}
         runAsGroup: {{ $uid }}
+        {{- if $.Values.freshStorage }}
+        fsGroup: {{ $uid }}
+        {{- end }}
         seccompProfile: {type: RuntimeDefault}
+      {{- if not $.Values.freshStorage }}
       initContainers:
         - name: require-restored-data
           image: {{ $.Values.restoreHelperImage | quote }}
@@ -63,6 +71,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
           volumeMounts: [{name: data, mountPath: /restored, readOnly: true}]
+      {{- end }}
       containers:
         - name: {{ $name }}
           image: {{ index $.Values.images $name | quote }}
@@ -83,6 +92,9 @@ spec:
             {{- if eq $name "postgres" }}
             - {name: POSTGRES_USER, value: langfuse}
             - {name: POSTGRES_DB, value: langfuse}
+            {{- if $.Values.freshStorage }}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            {{- end }}
             - name: POSTGRES_PASSWORD
               valueFrom: {secretKeyRef: {name: {{ $.Values.existingStorageSecret }}, key: POSTGRES_PASSWORD}}
             {{- else if eq $name "clickhouse" }}

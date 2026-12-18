@@ -5,6 +5,7 @@ import base64
 import copy
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -68,10 +69,10 @@ def application_patch(application):
     spec = application.get("spec")
     require(isinstance(spec, dict) and "sources" not in spec)
     source = spec.get("source")
-    if source == {
-        "repoURL": "https://github.com/ilil1/SKN34-4th-1Team.git",
-        "path": "release", "tagPrefix": "govbiz-eks/", "targetRevision": ">=1.0.0 <2.0.0",
-    }:
+    if isinstance(source, dict) and source == {
+        "repoURL": "https://github.com/ilil1/GovBiz.git",
+        "path": "release", "tagPrefix": "govbiz-eks/", "targetRevision": source.get("targetRevision"),
+    } and re.fullmatch(r">=1\.(?:0|[1-9][0-9]*)\.0 <2\.0\.0", source.get("targetRevision") or ""):
         # The release already contains the Git-managed Ops settings.
         return [guard]
     if isinstance(source, dict) and "kustomize" in source:

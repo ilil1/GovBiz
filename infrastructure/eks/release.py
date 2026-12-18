@@ -21,7 +21,7 @@ import gate
 from publish import RUNNER_PATHS, SERVICE_PATHS, WEB_PATHS
 from repository import from_ci
 
-SOURCE = "ilil1/SKN34-4th-1Team"
+SOURCE = "ilil1/GovBiz"
 COMPONENTS = (
     "core-service",
     "catalog-service",

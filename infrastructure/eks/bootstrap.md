@@ -1,0 +1,69 @@
+# 빈 EKS에 GovBiz 최초 설치
+
+[bootstrap.py](bootstrap.py)는 이미 생성된 시드니 `govbiz-eks` 클러스터에 처음으로 GovBiz를 설치합니다.
+기존 Deployment 내보내기, 복원 기록, 이전 PVC, Application 패치가 필요하지 않습니다.
+관리자 PC에서 한 번 실행하며 CodeBuild는 계속 클러스터 읽기 권한만 사용합니다.
+
+## 설치 전 준비
+
+- [EKS 노드 구성 예시](cluster.sydney-demo.yaml)대로 application·observability 노드 그룹을 준비합니다.
+  두 그룹 모두 `govbiz.io/http-pool=shared` 라벨이 필요합니다. EBS CSI 드라이버, AWS Load Balancer Controller의
+  `alb` IngressClass, Metrics Server, NetworkPolicy를 지원하는 CNI와 외부 이미지·Git 저장소 접근이 필요합니다.
+- [배포 기반 설정](continuous-deployment.md#최초-연결-순서)에서 ECR 5개, CodeConnections, CodeBuild, EKS access entry,
+  GitHub의 `eks-production` 환경과 저장소 변수, webhook을 준비합니다. 새 클러스터에 기존 Application이나 DB를 먼저 설치하지 않습니다.
+  `ilil1/GovBiz`의 최신 main에 필수 CI가 모두 통과한 뒤 `EKS_RELEASE_ENABLED=true`로 설정합니다.
+- 깨끗한 Git 체크아웃에서 Python 3.13, [PyYAML](../gitops/scripts/requirements.txt), Helm 4.3.0,
+  kubectl, AWS CLI, GitHub CLI, Git과 curl을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
+  저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
+
+## 비공개 입력과 오프라인 확인
+
+저장소 루트에서 실행합니다. `--init`은 권한 0600의 새 파일을 만들며 기존 파일을 덮어쓰지 않습니다.
+
+```sh
+config="$HOME/govbiz-eks-private.json"
+python3.13 -B infrastructure/eks/bootstrap.py "$config" --init
+```
+
+- `images`에 mysql 8.4, Redis 8, 프로젝트의 분석 플러그인이 포함된 Elasticsearch, RabbitMQ 4, MinIO Client(mc)의
+  접근 가능한 이미지 경로와 digest를 `registry/repository@sha256:...` 형식으로 입력합니다. 노드 아키텍처를 확인합니다.
+- `external`에 OpenAI·공고 제공처 키와 초기 Langfuse 관리자 이메일·비밀번호(12자 이상)를 입력합니다.
+  비공개 저장소는 `repositoryToken`에 읽기 전용 토큰을 입력합니다. 공개 저장소는 빈 문자열로 둡니다.
+- `generated`에는 DB 계정 비밀번호와 서비스 간 인증값, [Langfuse 최초 프로젝트 키](https://langfuse.com/self-hosting/administration/headless-initialization) 등이 생성됩니다.
+  변경 없이 보호된 위치에 보관합니다. `GOVBIZ_PROXY_SECRET`은 이후 외부 API 연결 시 CloudFront 원본 설정과 일치시킵니다.
+  파일과 Secret 본문을 Git, 채팅, CI 로그에 넣지 않습니다.
+
+```sh
+python3.13 -B infrastructure/eks/bootstrap.py "$config"
+```
+
+이 명령은 Kustomize와 Helm을 로컬에서 렌더링하고 단계별 리소스 개수만 출력합니다. 실제 이미지 접근 권한이나 키의 유효성은 확인하지 않습니다.
+
+## 실제 설치
+
+아래 명령은 AWS 리소스와 GitHub Actions를 사용합니다. EBS·내부 ALB·빌드 비용이 발생합니다.
+기본 설정으로 10Gi PVC 11개를 만들고 공식 차트가 Qdrant 10Gi와 Prefect 1Gi를 추가로 요청합니다.
+새 설치에만 사용합니다. EKS 자체, IAM과 외부 인증 연결, CloudFront·Vercel, 공고 수집과 유료 AI 색인은 별도입니다.
+
+```sh
+python3.13 -B infrastructure/eks/bootstrap.py "$config" --install "$AWS_ACCOUNT_ID"
+```
+
+1. AWS 계정과 대상 클러스터, 최신 main의 필수 CI, 노드 라벨과 설치 도구를 확인합니다.
+   `target=platform`으로 플랫폼 태그와 공식 차트 values 브랜치를 준비하고 검증합니다.
+2. namespace와 Retain 방식의 gp3 StorageClass, 체크섬이 고정된 Argo CD Core, 읽기 전용 배포 RBAC를 준비합니다.
+3. Secret과 PVC를 생성합니다. Langfuse 저장소 4개가 준비되면 일회성 Job으로 MinIO 버킷을 생성합니다.
+   EBS는 첫 Pod가 배치될 때 연결되므로 설치 전 Bound 상태를 요구하지 않습니다.
+4. MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect, Langfuse를 각각 Argo CD에 등록합니다.
+   동기화와 상태 확인 후 Gateway와 업무 Application을 차례로 등록합니다.
+5. 업무 Application은 기존 태그보다 높은 실행 번호부터 추적합니다. `target=eks`가 첫 이미지와 태그를 발행합니다.
+   EKS의 PreSync가 빈 Ops DB를 초기화하고, PostSync가 실행 환경을 확인합니다.
+   도구는 Argo의 Synced·Healthy를 확인합니다. 정확한 Git revision·이미지·hook·최종 CI는 Actions의 backend job에서 확인합니다.
+   최초 설치 명령은 Vercel 전환을 제외합니다. 이후 일반 main 배포는 웹 전환까지 포함합니다.
+
+## 중단 및 재시도
+
+같은 입력 파일로 재실행하면 같은 설치 표시가 있는 리소스를 재사용합니다. 다른 설치의 namespace·Secret·PVC 등을 자동 인계하거나 삭제하지 않습니다.
+일부 Deployment만 있거나 동기화 이력이 있는 앱의 Deployment가 전부 사라진 경우에는 자동 신규 설치로 처리하지 않습니다.
+권한·네트워크 문제를 해결하고 실패한 Job, Application과 Actions 로그를 먼저 확인합니다. 실패한 리소스를 자동 삭제하거나 DB를 초기화하지 않습니다.
+이전 운영 데이터를 옮기는 작업은 [기존 환경 이전 절차](README.md)를 사용합니다.

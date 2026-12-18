@@ -1,3 +1,4 @@
+freshStorage: false
 # Start dormant; restore PVCs and preserve existing keys before activation.
 node: ''
 replicas:

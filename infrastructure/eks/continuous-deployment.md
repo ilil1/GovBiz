@@ -1,6 +1,6 @@
 # main 병합 후 Argo CD·EKS·Vercel 자동 배포
 
-대상은 **개인 저장소 `ilil1/SKN34-4th-1Team`의 `main`**이다. 개인 포크의
+대상은 **개인 저장소 `ilil1/GovBiz`의 `main`**이다. 개인 포크의
 기존 GHCR 발행·로컬 Argo 경로는 변경하지 않는다. 2026-10-12 현재 AWS 스택·GitHub environment·
 Vercel 프로젝트 설정과 최초 EKS 데이터 복원은 완료했고, 누락됐던 Argo CD 설치·연결과
 배포 역할의 읽기 전용 권한 전환도 적용했다. `EKS_RELEASE_ENABLED=true`이며,
@@ -149,10 +149,16 @@ DNS와 내부 서비스 통신은 기존 정책을 사용한다. 이 별도 정�
 
 ## 최초 연결 순서
 
+빈 클러스터에서 시작할 때는 [신규 설치](bootstrap.md) 순서를 따른다. 아래 2·3·5·6·8단계의 AWS 및 GitHub 기반 설정을 준비한 뒤
+`bootstrap.py`를 실행한다. 도구가 Argo CD 설치, RBAC와 Application 등록, 최초 EKS 배포를 담당한다.
+첫 설치의 `target=platform`은 플랫폼 Git 참조만 발행하고 `target=eks`는 웹 전환을 제외한다. 일반 자동 배포와 `target=all`은 웹 전환까지 수행한다.
+
+### 기존 설치의 배포 연결
+
 1. [시드니 EKS 구성](sydney-demo.md)으로 클러스터를 만들고 최초 데이터 복원·백엔드 기동을
-   끝낸다. 웹은 Vercel을 유지한다. 이 CD는 빈 클러스터를 설치하거나 데이터를 이전하는 도구가 아니다.
+   끝낸다. 웹은 Vercel을 유지한다. 기존 설치 인계 시에만 이 복원 절차를 사용한다.
 2. 시드니 CodeConnections에서 GitHub 연결을 생성하고, AWS 콘솔의 **보류 중인 연결 업데이트**로
-   GitHub 설치를 승인한다. 허용 저장소는 `ilil1/SKN34-4th-1Team`으로 제한한다.
+   GitHub 설치를 승인한다. 허용 저장소는 `ilil1/GovBiz`으로 제한한다.
    연결 상태가 `Available`인지 AWS API로 확인한다. CLI 로그인은 브라우저 콘솔 로그인을 대신하지 않는다.
 3. [`release-stack.yaml`](release-stack.yaml)의 CloudFormation 변경 세트를 검토하고 적용한다.
    입력은 `ClusterName`, `VpcId`, `PrivateSubnetIds`, `ClusterSecurityGroupId`,
@@ -163,7 +169,7 @@ DNS와 내부 서비스 통신은 기존 정책을 사용한다. 이 별도 정�
    관리자 kubeconfig로 [`release-rbac.yaml`](release-rbac.yaml)을 적용해 CodeBuild 권한을
    지정한 5개 Deployment와 `argocd/govbiz-eks` Application의 `get`만으로 축소한다.
    기존 patch·scale·Pod exec·Job 생성 권한을 제거하고 실제 CodeBuild 역할로 거절 여부를 확인한다.
-5. 개인 GitHub 저장소 `ilil1/SKN34-4th-1Team`의 **Settings → Environments → `eks-production`**을 만들고
+5. 개인 GitHub 저장소 `ilil1/GovBiz`의 **Settings → Environments → `eks-production`**을 만들고
    deployment branch를 **`main`만** 허용한다. CodeBuild 프로젝트와 GitHub App도 이 저장소로 제한한다.
    main 보호 규칙의 필수 CI를 유지한다. 운영자 ID 필터를 통과하는 사용자만 배포를 시작한다.
    문서를 수정하는 것만으로 원격 environment·브랜치 보호가 설정되지는 않는다.
@@ -195,8 +201,8 @@ webhook 전달 기록의 sender·workflow·요청 label을 확인한다. 필터�
 503을 반환하며, 배포 화면의 Ready가 전체 서비스 연동 완료를 뜻하지 않는다.
 
 1. [Vercel 새 프로젝트](https://vercel.com/new)에서 GitHub 계정으로 로그인한다.
-   **Import Git Repository**의 계정 선택을 `ilil1`로 바꾸고 `SKN34-4th-1Team`을 선택한다.
-   연결 대상은 `ilil1/SKN34-4th-1Team`이며 학교 조직을 선택하지 않는다.
+   **Import Git Repository**의 계정 선택을 `ilil1`로 바꾸고 `GovBiz`를 선택한다.
+   연결 대상은 `ilil1/GovBiz`이며 학교 조직을 선택하지 않는다.
    저장소가 보이지 않으면 **Adjust GitHub App Permissions**에서 개인 계정의 Vercel 앱에
    해당 저장소 접근을 허용한다. 개인 저장소 소유자 계정으로 연결해야 한다.
    [공식 개인 저장소 권한 안내](https://vercel.com/docs/git/vercel-for-github#personal-account-repositories)를 따른다.
@@ -269,7 +275,8 @@ Vercel 도메인 전환은 개인 사용자 조회가 필요한 CLI `promote` �
 
 ## 배포 실패와 데이터 보호
 
-- 최초 인계는 기존 데이터·Secret·PVC·서비스 selector를 보존한다. 현재 무료 평가 프로필을 검사하며
+- 빈 Ops DB에서는 테이블 생성과 최초 접수 중지를 마친 뒤 운영 프롬프트를 준비한다.
+- 기존 설치 인계는 기존 데이터·Secret·PVC·서비스 selector를 보존한다. 현재 무료 평가 프로필을 검사하며
   유료·RAG·정기 실행을 임의로 활성화하지 않는다. DB·PVC·Secret은 Application 소유 대상이 아니다.
 - PreSync의 `manage.py argo_release prepare`가 접수를 중지하고 감사 이력을 커밋한다.
   접수·대기·실행·취소 중 평가가 있으면 migration과 앱 교체를 막고 종료 후 재시도를 기다린다.

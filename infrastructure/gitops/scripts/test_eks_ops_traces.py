@@ -157,7 +157,7 @@ class OpsTraceRepairTests(unittest.TestCase):
     def test_git_overlay_does_not_need_application_overrides(self):
         app = application()
         app["spec"]["source"] = {
-            "repoURL": "https://github.com/ilil1/SKN34-4th-1Team.git",
+            "repoURL": "https://github.com/ilil1/GovBiz.git",
             "path": "release", "tagPrefix": "govbiz-eks/", "targetRevision": ">=1.0.0 <2.0.0",
         }
         self.assertEqual(repair.application_patch(app), [

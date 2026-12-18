@@ -56,7 +56,7 @@ managedNodeGroups:
         echo 'vm.max_map_count=1048576' > /etc/sysctl.d/99-govbiz-elasticsearch.conf
         sysctl -p /etc/sysctl.d/99-govbiz-elasticsearch.conf
     ssh: {allow: false}
-    labels: {govbiz.io/workload-pool: application}
+    labels: {govbiz.io/workload-pool: application, govbiz.io/http-pool: shared}
     tags: {project: govbiz, environment: first-deployment}
 
   - name: observability
@@ -79,7 +79,7 @@ managedNodeGroups:
         echo 'vm.max_map_count=1048576' > /etc/sysctl.d/99-govbiz-elasticsearch.conf
         sysctl -p /etc/sysctl.d/99-govbiz-elasticsearch.conf
     ssh: {allow: false}
-    labels: {govbiz.io/workload-pool: observability}
+    labels: {govbiz.io/workload-pool: observability, govbiz.io/http-pool: shared}
     tags: {project: govbiz, environment: first-deployment}
 
 cloudWatch:

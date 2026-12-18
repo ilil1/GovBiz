@@ -5,6 +5,12 @@ on:
     workflows: [GovBiz CI, Catalog separation CI, GovBiz Ops CI, Infra CI, LLMOps CI]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      target:
+        description: Deployment target (platform tags, EKS without web promotion, or full release)
+        type: choice
+        options: [all, platform, eks]
+        default: all
 
 permissions:
   contents: read
@@ -21,7 +27,7 @@ env:
 
 jobs:
   gate:
-    if: ${{ github.repository == 'ilil1/SKN34-4th-1Team' && vars.EKS_RELEASE_ENABLED == 'true' }}
+    if: ${{ github.repository == 'ilil1/GovBiz' && vars.EKS_RELEASE_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -68,7 +74,7 @@ jobs:
 
   backend:
     needs: gate
-    if: needs.gate.outputs.ready == 'true'
+    if: needs.gate.outputs.ready == 'true' && inputs.target != 'platform'
     # CodeBuild supplies a short-lived AWS service role. No GitHub AWS OIDC/key.
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 120
@@ -130,7 +136,7 @@ jobs:
 
   web:
     needs: [gate, backend]
-    if: needs.gate.outputs.ready == 'true' && needs.backend.result == 'success'
+    if: needs.gate.outputs.ready == 'true' && needs.backend.result == 'success' && inputs.target != 'eks'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: eks-production

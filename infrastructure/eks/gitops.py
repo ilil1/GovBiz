@@ -426,10 +426,12 @@ def installed_values(runtime, settings, *, migrating=False):
     return values
 
 
-def application(runtime, settings=None):
+def application(runtime=None, settings=None, *, first_run=0):
     settings = read_settings() if settings is None else settings
     ignores = replica_ignores(settings)
-    installed_values(runtime, settings)
+    if runtime is not None:
+        installed_values(runtime, settings)  # Optional offline audit of an older installation.
+    check_runtime_values(git_references(settings["runtime"]), settings)
     return [
         {
             "apiVersion": "argoproj.io/v1alpha1",
@@ -469,7 +471,7 @@ def application(runtime, settings=None):
                     "repoURL": Fork(release.SOURCE).url,
                     "path": "release",
                     "tagPrefix": TAG_PREFIX,
-                    "targetRevision": ">=1.0.0 <2.0.0",
+                    "targetRevision": f">=1.{first_run}.0 <2.0.0",
                 },
                 "syncPolicy": {
                     "automated": {"enabled": True, "prune": False, "selfHeal": False},
@@ -486,19 +488,15 @@ def application(runtime, settings=None):
 
 
 def kube(namespace, *args):
-    return json.loads(
-        release.run(
-            "kubectl",
-            "--request-timeout=20s",
-            "-n",
-            namespace,
-            "get",
-            *args,
-            "-o",
-            "json",
-            capture_output=True,
-        ).stdout
-    )
+    optional = args[0] == "deployment"
+    output = release.run(
+        "kubectl", "--request-timeout=20s", "-n", namespace, "get", *args,
+        *(["--ignore-not-found"] if optional else []), "-o", "json", capture_output=True,
+    ).stdout
+    # kubectl only suppresses NotFound. Permission and transport errors still raise.
+    if optional and not output.strip():
+        return None
+    return json.loads(output)
 
 
 def connect():
@@ -541,7 +539,7 @@ def check_application(app, settings=None):
         source.get("repoURL") == Fork(release.SOURCE).url
         and source.get("path") == "release"
         and source.get("tagPrefix") == TAG_PREFIX
-        and source.get("targetRevision") == ">=1.0.0 <2.0.0",
+        and re.fullmatch(r">=1\.(?:0|[1-9][0-9]*)\.0 <2\.0\.0", source.get("targetRevision") or ""),
         "Unexpected Argo source",
     )
     release.require(
@@ -609,8 +607,15 @@ def check_installation(settings):
         and app.get("status", {}).get("operationState", {}).get("phase") != "Running",
         "Finish the existing Argo operation before publishing another release",
     )
-    for namespace, name, _ in deploy.TARGETS:
-        row = kube(namespace, "deployment", name)
+    rows = [kube(ns, "deployment", name) for ns, name, _ in deploy.TARGETS]
+    if all(row is None for row in rows):
+        status = app.get("status", {})
+        release.require(not status.get("history") and not status.get("operationState")
+                        and status.get("sync", {}).get("status") != "Synced",
+                        "Missing workloads after a previous sync; inspect Argo CD")
+        return values
+    release.require(all(rows), "Incomplete installation; inspect Argo CD before publishing")
+    for (_, name, _), row in zip(deploy.TARGETS, rows):
         release.require(
             running_replicas(row, bounds),
             "A stopped or out-of-bounds workload must not be changed by a release",
@@ -791,7 +796,7 @@ def synced(app, record, deployments, settings=None):
     managed = public_environment(settings)
     for _, name, mapping in deploy.TARGETS:
         row = deployments[name]
-        if not deployment_ready(row, bounds):
+        if not row or not deployment_ready(row, bounds):
             return False
         pod = row["spec"]["template"]
         if (
@@ -865,11 +870,13 @@ def main():
     args = parser.parse_args()
     with diagnostic_stage(args.command):
         if args.command == "application":
-            resources = application(json.loads(args.runtime.read_text()))
+            if not args.output:
+                parser.error("application requires --output")
+            resources = application(json.loads(args.runtime.read_text()) if args.runtime else None)
             fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as out:
                 yaml.safe_dump_all(resources, out, sort_keys=False)
-            print("Prepared private Argo adoption configuration; cluster unchanged.")
+            print("Prepared Git-based Argo configuration; cluster unchanged.")
         elif args.command == "migrate-kustomize":
             if not args.application or not args.runtime or not args.output:
                 parser.error("migrate-kustomize requires --application, --runtime and --output")

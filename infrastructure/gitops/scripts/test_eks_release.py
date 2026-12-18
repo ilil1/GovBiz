@@ -91,7 +91,7 @@ class EksReleaseTests(unittest.TestCase):
             self.assertEqual(Path(build[build.index("--file") + 1]), dockerfile)
 
     def test_only_explicitly_enabled_selected_main_can_release(self):
-        self.assertEqual(release.SOURCE, "ilil1/SKN34-4th-1Team")
+        self.assertEqual(release.SOURCE, "ilil1/GovBiz")
         self.assertEqual(deploy.SOURCE, release.SOURCE)
         with patch.dict(os.environ, ENV):
             self.assertEqual(release.authority().repository, release.SOURCE)
@@ -240,14 +240,14 @@ class EksReleaseTests(unittest.TestCase):
         self.assertEqual(len(w["on"]["workflow_run"]["workflows"]), 5)
         self.assertEqual(w["concurrency"]["cancel-in-progress"], "false")
         self.assertIn(
-            "github.repository == 'ilil1/SKN34-4th-1Team'", w["jobs"]["gate"]["if"]
+            "github.repository == 'ilil1/GovBiz'", w["jobs"]["gate"]["if"]
         )
         self.assertNotIn("id-token", w["permissions"])
         backend = w["jobs"]["backend"]
         self.assertNotIn("id-token", backend["permissions"])
         self.assertEqual(backend["environment"], "eks-production")
         self.assertEqual(backend["needs"], "gate")
-        self.assertEqual(backend["if"], "needs.gate.outputs.ready == 'true'")
+        self.assertEqual(backend["if"], "needs.gate.outputs.ready == 'true' && inputs.target != 'platform'")
         self.assertEqual(
             backend["runs-on"],
             "codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}",
@@ -268,6 +268,8 @@ class EksReleaseTests(unittest.TestCase):
         )
         web = w["jobs"]["web"]
         self.assertIn("backend", web["needs"])
+        self.assertIn("inputs.target != 'eks'", web["if"])
+        self.assertEqual(w["on"]["workflow_dispatch"]["inputs"]["target"]["options"], ["all", "platform", "eks"])
         steps = "\n".join(s.get("run", "") for s in web["steps"])
         self.assertIn("--prod --skip-domain", steps)
         self.assertNotIn("vercel promote", steps)

@@ -229,6 +229,11 @@ def gateway_plan(root, repo, revision, rows):
                     or current["containers"][0].get("envFrom")
                     or any("persistentVolumeClaim" in vol for vol in current["volumes"])):
                 raise ValueError("Review installed gateway runtime")
+    return gateway_application(repo, kinds)
+
+
+def gateway_application(repo, kinds):
+    name, namespace = "govbiz-api-gateway", "govbiz-msa"
     source = {"repoURL": repo, **tracking("eks", "api-gateway"), "path": GATEWAY, "kustomize": {}}
     project, app = project_and_application(name, namespace, source, kinds)
     app["spec"]["ignoreDifferences"] = [{

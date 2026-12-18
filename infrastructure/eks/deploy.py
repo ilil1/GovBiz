@@ -3,7 +3,7 @@
 import os
 import re
 
-SOURCE = "ilil1/SKN34-4th-1Team"
+SOURCE = "ilil1/GovBiz"
 TARGETS = (
     ("govbiz-msa", "ai-service", {"ai-service": "ai-service"}),
     ("govbiz-msa", "catalog-service", {"catalog-service": "catalog-service"}),

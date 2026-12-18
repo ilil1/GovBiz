@@ -1,11 +1,14 @@
 # EKS 배포와 데이터 이전
 
+**빈 EKS의 첫 설치는 [GovBiz 신규 설치](bootstrap.md)를 따릅니다.** 기존 Deployment, PVC 백업이나 이전 Argo CD Application이 필요하지 않습니다.
+아래의 원본 백업 및 복원 절차는 기존 데이터를 다른 환경으로 옮길 때만 사용합니다.
+
 무료 플랜의 기존 두 워커를 유지하며 최대 세 대까지 자동 확장하는 설정은
 [노드·Pod 자동 확장 안내](autoscaling/README.md)를 따른다. Core·AI·Gateway HPA와
 공용 HTTP 배치를 포함하며 기존 데이터 볼륨은 이동하지 않는다.
 아래 두 노드 구성은 최초 시드니 배포 기록이다.
 
-현재 **Vercel 웹 + Mac의 직접 배포 백엔드 → 시드니 EKS 2노드** 경로는
+당시 **Vercel 웹 + Mac의 직접 배포 백엔드 → 시드니 EKS 2노드** 경로는
 [시드니 시연 배포](sydney-demo.md)를 따른다. 이 경로는 Argo CD 설치를 전제로 하지 않으며,
 `cluster.sydney-demo.yaml`과 `capture --source-mode manifests`를 사용한다.
 `prepare --vercel-origin https://govbiz.vercel.app`으로 웹 Pod·Service를 목적지에서 제외하고
@@ -27,8 +30,7 @@ Langfuse 전용 CloudFront 호스트의 루트(`/`)를 사용하고 기존 VPC o
 
 Core·AI의 EKS 실행 추적과 Ops·AI의 운영 프롬프트 환경은 [EKS Overlay](../gitops/applications/overlays/eks/runtime.yaml)의 `LANGFUSE_ENVIRONMENT: production`으로
 구분한다. AI와 Ops API, ops-sync에는 `LLMOPS_PROMPT_RELEASES_ENABLED=true`를 적용하고,
-AI에는 `LANGFUSE_ENABLED=true`도 적용한다. Argo CD는 배포 태그의 `release/`에
-Application의 `kustomize.patches`를 적용한다. Git에서 관리하는 공개 설정은 이름별로 우선 적용한다. 기존 설정에 값이 없거나 꺼져 있어도 새 Pod에는 활성화되며,
+AI에는 `LANGFUSE_ENABLED=true`도 적용한다. Argo CD는 배포 태그의 `release/`에서 Git에 선언된 환경변수와 Secret·PVC 참조를 읽는다. 기존 설정에 값이 없거나 꺼져 있어도 새 Pod에는 활성화되며,
 Secret 참조와 실행기 결과 PVC 연결은 보존한다. AI와 Ops의 Secret은 같은 Langfuse 프로젝트를 가리켜야 한다.
 배포 전 `ops-service-release-prepare` Job에도 같은 환경 설정을 적용한다. DB 마이그레이션이 끝나면
 `govbiz-evidence-serving-production`의 이력이 비어 있을 때만 기본 프롬프트를 운영 v1으로 등록한다.

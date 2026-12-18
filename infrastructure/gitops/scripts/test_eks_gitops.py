@@ -1150,6 +1150,30 @@ class EksGitOpsTests(unittest.TestCase):
                     gitops.publish(self.sha, path)
                     self.assertEqual(json.loads(path.read_text())["gitopsRevision"], "b" * 40)
 
+    def test_first_install_uses_git_and_requires_all_five_workloads_absent(self):
+        app = gitops.application(first_run=125)[1]
+        self.assertEqual(app["spec"]["source"]["targetRevision"], ">=1.125.0 <2.0.0")
+        with patch.object(gitops, "kube", side_effect=[app] + [None] * 5):
+            self.assertEqual(gitops.check_installation(self.settings), gitops.check_application(app))
+        with patch.object(gitops, "kube", side_effect=[app, {"kind": "Deployment"}] + [None] * 4):
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                gitops.check_installation(self.settings)
+        app["status"] = {"history": [{"id": 1}]}
+        with patch.object(gitops, "kube", side_effect=[app] + [None] * 5):
+            with self.assertRaisesRegex(ValueError, "previous sync"):
+                gitops.check_installation(self.settings)
+
+    def test_missing_deployment_waits_but_read_errors_propagate(self):
+        app, record, deployments = self.success()
+        deployments["core-service"] = None
+        self.assertFalse(gitops.synced(app, record, deployments))
+        with patch.object(gitops.release, "run", return_value=Mock(stdout="")) as run:
+            self.assertIsNone(gitops.kube("govbiz-msa", "deployment", "core-service"))
+            self.assertIn("--ignore-not-found", run.call_args.args)
+        with patch.object(gitops.release, "run", side_effect=subprocess.CalledProcessError(1, "kubectl")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                gitops.kube("govbiz-msa", "deployment", "core-service")
+
     def test_preflight_refuses_legacy_codebuild_writer(self):
         app, _, _ = self.success()
         for result, ok in (

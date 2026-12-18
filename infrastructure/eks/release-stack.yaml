@@ -154,7 +154,7 @@ Resources:
       SourceVersion: refs/heads/main
       Source:
         Type: GITHUB
-        Location: https://github.com/ilil1/SKN34-4th-1Team.git
+        Location: https://github.com/ilil1/GovBiz.git
         Auth:
           Type: CODECONNECTIONS
           Resource: !Ref GitHubConnectionArn

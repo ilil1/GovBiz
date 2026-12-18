@@ -1,6 +1,6 @@
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
@@ -134,6 +134,39 @@ class LocalReleaseDatabaseTests(TestCase):
 
 class EksReleaseUnitTests(LocalReleaseUnitTests):
     tag = "govbiz-eks/v1.100.1"
+
+    def test_empty_database_migrates_and_pauses_before_initializing_prompts(self):
+        with (
+            patch.object(release, "connection") as db,
+            patch.object(release, "call_command") as run,
+            patch.object(release, "prepare") as existing,
+        ):
+            db.introspection.table_names.return_value = []
+            release.Command().handle(phase="prepare", release=self.tag)
+        existing.assert_not_called()
+        self.assertEqual(
+            run.call_args_list,
+            [
+                call(
+                    "migrate_deployment",
+                    pause_request_id=str(release.identity(self.tag)[0]),
+                    pause_actor="eks-argo-release",
+                    pause_reason=self.tag,
+                ),
+                call("bootstrap_ops"),
+            ],
+        )
+
+    def test_nonempty_database_keeps_normal_release_protection(self):
+        with (
+            patch.object(release, "connection") as db,
+            patch.object(release, "call_command") as run,
+            patch.object(release, "prepare") as existing,
+        ):
+            db.introspection.table_names.return_value = ["django_migrations"]
+            release.Command().handle(phase="prepare", release=self.tag)
+        existing.assert_called_once_with(self.tag)
+        run.assert_not_called()
 
 
 class EksReleaseDatabaseTests(LocalReleaseDatabaseTests):

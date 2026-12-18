@@ -1,6 +1,7 @@
 {{- define "observability.validate" -}}
+{{- if not (kindIs "bool" .Values.freshStorage) }}{{ fail "freshStorage must be boolean" }}{{ end -}}
 {{- if ne .Release.Namespace "govbiz-observability" }}{{ fail "Use govbiz-observability namespace" }}{{ end -}}
-{{- if not (regexMatch "^[a-z0-9][a-z0-9.-]*[a-z0-9]$" .Values.node) }}{{ fail "An explicit storage node is required" }}{{ end -}}
+{{- if and (not .Values.freshStorage) (not (regexMatch "^[a-z0-9][a-z0-9.-]*[a-z0-9]$" .Values.node)) }}{{ fail "An explicit storage node is required" }}{{ end -}}
 {{- range $name := list "postgres" "clickhouse" "redis" "minio" "langfuse-web" "langfuse-worker" -}}
 {{- if not (regexMatch "^[^[:space:]@]+@sha256:[a-f0-9]{64}$" (index $.Values.images $name)) }}{{ fail "Use immutable source images" }}{{ end -}}
 {{- $replica := toString (index $.Values.replicas $name) -}}

@@ -4,7 +4,7 @@ import re
 from uuid import NAMESPACE_URL, uuid5
 
 from django.core.management import BaseCommand, CommandError, call_command
-from django.db import transaction
+from django.db import connection, transaction
 
 from apps.evaluations.admission import change_admission, lock_admission
 from apps.evaluations.models import EvaluationAdmissionChange, EvaluationRun
@@ -103,7 +103,22 @@ class Command(BaseCommand):
         parser.add_argument("--release", required=True)
 
     def handle(self, *args, **options):
-        identity(options["release"])
+        tag = options["release"]
+        pause_id, _ = identity(tag)
+        if (
+            options["phase"] == "prepare"
+            and tag.startswith("govbiz-eks/")
+            and not connection.introspection.table_names(include_views=True)
+        ):
+            # On first install there is no admission table to lock yet.
+            call_command(
+                "migrate_deployment",
+                pause_request_id=str(pause_id),
+                pause_actor="eks-argo-release",
+                pause_reason=tag,
+            )
+            call_command("bootstrap_ops")
+            return
         if options["phase"] == "resume":
             # Read-only checks of new artifacts and Prefect registration. No model calls.
             call_command("check_evaluation_runtime")

@@ -35,8 +35,9 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
             self.assertNotIn("resources", container)
             self.assertNotIn("secretKeyRef", str(base))
             self.assertNotIn("claimName", str(base))
-            self.assertEqual(config["references"], local[name]["references"])
-        self.assertEqual(sum(len(c["references"]) for c in eks.values()), 26)
+            self.assertEqual([e for e in config["references"] if e["name"] != "RABBITMQ_PASSWORD"],
+                             local[name]["references"])
+        self.assertEqual(sum(len(c["references"]) for c in eks.values()), 27)
         for settings in (local, eks):
             self.assertEqual(settings[release.RUNNER]["existingClaim"], "restored-results")
         for profile in ("local", "eks"):

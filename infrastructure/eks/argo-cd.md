@@ -14,11 +14,12 @@ Argo CD는 `release/kustomization.yaml`에 기존 운영 설정을 반영합니�
 관리합니다. Gateway는 `govbiz-platform-eks/api-gateway/`, MySQL 3개와 Redis·Elasticsearch·RabbitMQ는 각각 `govbiz-data-eks/<프로필>/` 태그를 추적합니다.
 Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `deploy/values/eks/<제품>/<차트 버전>`의
 values를 연결합니다. 기존 설치와 다르면 [개별 전환](../gitops/docs/platform-argo.md#최초-등록과-기존-application-전환)을 차단합니다.
-신규 설치에는 [제품별 `--fresh` 모드](../gitops/docs/platform-argo.md#공식-차트-신규-설치)를 사용합니다.
+빈 EKS에서는 [신규 설치 도구](bootstrap.md)가 플랫폼과 업무 앱을 순서대로 준비합니다.
+개별 제품만 추가할 때는 [제품별 `--fresh` 모드](../gitops/docs/platform-argo.md#공식-차트-신규-설치)를 사용합니다.
 기존 업무 앱은 [Kustomize 전환 절차](#기존-application을-kustomize로-전환)를 따릅니다.
 
-[자동 배포 workflow](../../.github/workflows/eks-release.yml)는 `ilil1/SKN34-4th-1Team`의 `main`과
-`EKS_RELEASE_ENABLED=true`를 요구합니다. `ilil1/GovBiz`에만 반영한 변경으로는 EKS 자동 배포가 시작되지 않습니다.
+[자동 배포 workflow](../../.github/workflows/eks-release.yml)는 `ilil1/GovBiz`의 `main`과
+`EKS_RELEASE_ENABLED=true`를 요구합니다.
 운영 저장소에 해당 코드가 반영되고 같은 SHA의 필수 CI를 통과한 뒤 전환합니다.
 아래의 과거 배포 기록은 당시 구성을 기준으로 합니다.
 
@@ -122,7 +123,16 @@ Application의 기존 Kustomize patch에 `/spec/template/spec/nodeSelector`를 �
   확장한 EC2 3대가 관측됐으므로 기본 2대로 복귀했다고 기록하지 않습니다.
   로그인·접근 제한·진단 절차는 [접속 안내](argocd-dashboard.md)를 따릅니다.
 
+## 신규 설치와 기존 설치 구분
+
+`gitops.py application --output application.yaml`은 Git의 EKS Overlay만 읽어 AppProject와 Application을 생성합니다.
+설치 전체는 [bootstrap.py](bootstrap.md)가 담당합니다. 이전 실행 이력이 없고 Deployment 5개가 모두 없을 때 첫 태그 발행을 허용합니다.
+일부만 없거나 동기화 이력이 있는데 모두 사라졌다면 발행을 중지합니다. 첫 동기화 중 아직 없는 Deployment는 대기하며 권한과 통신 오류는 실패로 처리합니다.
+기존 설치를 별도로 감사할 때만 `--runtime`을 사용합니다.
+
 ## 최초 인계 순서
+
+아래 절은 이미 동작 중인 기존 클러스터에만 해당합니다.
 
 기존 두 노드에 자동 확장을 적용할 때는 [자동 확장 안내](autoscaling/README.md)를 먼저 따른다.
 Core·AI는 HPA가 replica 수를 관리하므로 Application의 해당 두 Deployment에만
