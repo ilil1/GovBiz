@@ -11,7 +11,7 @@ from tests.support_program_evidence.test_tracing import (
     trace_environment as trace_environment,
 )
 
-spec = importlib.util.spec_from_file_location("trace_smoke", Path(__file__).with_name("smoke.py"))
+spec = importlib.util.spec_from_file_location("trace_smoke", Path(__file__).resolve().parents[1] / "verification/traces/smoke.py")
 smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
 

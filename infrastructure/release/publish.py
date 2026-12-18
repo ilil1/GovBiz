@@ -47,7 +47,7 @@ RUNNER_PATHS = (
     "packages/govbiz-ai-runtime", "packages/govbiz-evaluation-contracts",
     "llm-evaluation-pipelines/pyproject.toml", "llm-evaluation-pipelines/uv.lock",
     "llm-evaluation-pipelines/__init__.py", "llm-evaluation-pipelines/serve.py", "llm-evaluation-pipelines/orchestration", "llm-evaluation-pipelines/engine",
-    "infrastructure/llmops/bundle_runner_inputs.py",
+    "infrastructure/llmops/scripts/bundle_runner_inputs.py",
 )
 
 

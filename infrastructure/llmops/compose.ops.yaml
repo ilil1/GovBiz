@@ -5,8 +5,8 @@ services:
     environment:
       MYSQL_DATABASE: govbiz_ops_llmops
       MYSQL_USER: govbiz
-      MYSQL_PASSWORD: ${OPS_DB_PASSWORD:?Run init_ops_env.py}
-      MYSQL_ROOT_PASSWORD: ${OPS_DB_ROOT_PASSWORD:?Run init_ops_env.py}
+      MYSQL_PASSWORD: ${OPS_DB_PASSWORD:?Run scripts/init_ops_env.py}
+      MYSQL_ROOT_PASSWORD: ${OPS_DB_ROOT_PASSWORD:?Run scripts/init_ops_env.py}
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
     volumes: ["ops-mysql-data:/var/lib/mysql"]
     healthcheck:
@@ -22,7 +22,7 @@ services:
     init: true
     ports: ["127.0.0.1:18001:8000"]
     environment: &ops-environment
-      DJANGO_SECRET_KEY: ${OPS_DJANGO_SECRET_KEY:?Run init_ops_env.py}
+      DJANGO_SECRET_KEY: ${OPS_DJANGO_SECRET_KEY:?Run scripts/init_ops_env.py}
       DJANGO_DEBUG: "false"
       DJANGO_COOKIE_SECURE: "false" # loopback HTTP 개발 전용
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,ops-service
@@ -30,7 +30,7 @@ services:
       CORE_AUTH_TIMEOUT_SECONDS: ${CORE_AUTH_TIMEOUT_SECONDS:-3}
       DB_NAME: govbiz_ops_llmops
       DB_USER: govbiz
-      DB_PASSWORD: ${OPS_DB_PASSWORD:?Run init_ops_env.py}
+      DB_PASSWORD: ${OPS_DB_PASSWORD:?Run scripts/init_ops_env.py}
       DB_HOST: ops-mysql
       DB_PORT: "3306"
       PREFECT_API_URL: http://prefect:4200/api

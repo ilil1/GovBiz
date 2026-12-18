@@ -21,7 +21,7 @@ from tests.assistant_agent.test_tracing import trace_environment as trace_enviro
 from tests.test_bootstrap import OPENAI_SETTINGS
 
 spec = importlib.util.spec_from_file_location(
-    "assistant_openai_fixture", Path(__file__).resolve().parents[1] / "stubs/openai/server.py"
+    "assistant_openai_fixture", Path(__file__).resolve().parents[2] / "stubs/openai/server.py"
 )
 stub = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stub)
@@ -183,9 +183,9 @@ def test_fault_injection_requires_explicit_fixture_and_exact_classify_message(mo
 
 
 @pytest.mark.parametrize("scenario,status", [("ok", 200), ("fail", 503), ("timeout", 504)])
+@pytest.mark.usefixtures("local_ai_trace")
 def test_real_ai_router_sdk_and_offline_http_fixture(trace_environment, monkeypatch, scenario, status):
     _, exporter, settings = trace_environment
-    monkeypatch.setenv("CORE_TRACE_FIXTURE", "true")
     server = ThreadingHTTPServer(("127.0.0.1", 0), stub.Handler)
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)

@@ -237,7 +237,7 @@ def validate_boundaries(model, project, search_traces=False, evidence_traces=Fal
                                            "--host", "0.0.0.0", "--port", "8000"], "Unexpected RAG recorder entrypoint")
         mounts = [mount for mount in service.get("volumes", []) if mount.get("target") == "/app/rag_capture_app.py"]
         require(len(mounts) == 1 and mounts[0].get("read_only") is True
-                and Path(mounts[0]["source"]).resolve() == INFRA / "llmops/rag_capture_app.py", "Wrong RAG recorder mount")
+                and Path(mounts[0]["source"]).resolve() == INFRA / "llmops/verification/traces/rag_capture_app.py", "Wrong RAG recorder mount")
     build = (ROOT / "backend/catalog-service/build.gradle").read_text(encoding="utf-8")
     require(not any(name in build for name in ("core-api", "core-service")),
             "Catalog Gradle build depends on the Core source tree")
@@ -269,7 +269,7 @@ def main():
     project = "govbiz-catalog-check-" + uuid.uuid4().hex[:12]
     values = fixture_env()
     if args.search_traces_output:
-        sys.path.insert(0, str(INFRA / "llmops"))
+        sys.path.insert(0, str(INFRA / "llmops/verification/traces"))
         import core_search_trace
         values.update(core_search_trace.tracing_env(os.environ))
         require(not args.search_traces_output.exists(), "Use a new search trace evidence output path")
@@ -367,7 +367,7 @@ def main():
             fixture_services["ai-service"]["environment"]["RAG_CAPTURE_FIXTURE"] = "true"
             fixture_services["ai-service"]["command"] = ["python", "-m", "uvicorn", "rag_capture_app:create_app", "--factory",
                                                          "--host", "0.0.0.0", "--port", "8000"]
-            fixture_services["ai-service"]["volumes"] = [{"type": "bind", "source": str(INFRA / "llmops/rag_capture_app.py"),
+            fixture_services["ai-service"]["volumes"] = [{"type": "bind", "source": str(INFRA / "llmops/verification/traces/rag_capture_app.py"),
                                                          "target": "/app/rag_capture_app.py", "read_only": True}]
         port_overlay.write_text(json.dumps(overlay), encoding="utf-8")
         # Limit Compose operations too; image builds below use separate invocations

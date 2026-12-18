@@ -18,7 +18,7 @@ from uuid import UUID
 import pytest
 
 spec = importlib.util.spec_from_file_location(
-    "ops_smoke", Path(__file__).with_name("ops_smoke.py")
+    "ops_smoke", Path(__file__).resolve().parents[1] / "verification/ops_smoke.py"
 )
 smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)

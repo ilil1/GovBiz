@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import tiktoken.load
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 import check_runner_runtime as check
 from govbiz_evaluation_contracts import execution_spec

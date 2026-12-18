@@ -639,7 +639,7 @@ class BridgeConnectTests(unittest.TestCase):
 
 class ComposeBridgeTests(unittest.TestCase):
     def setUp(self):
-        path = REPOSITORY_ROOT / "infrastructure/llmops/check_ops_compose.py"
+        path = REPOSITORY_ROOT / "infrastructure/llmops/verification/check_ops_compose.py"
         spec = importlib.util.spec_from_file_location("ops_compose", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -671,7 +671,7 @@ class ComposeBridgeTests(unittest.TestCase):
             "compose.ops.yaml",
         )
         if with_bridge:
-            names += ("compose.kind.yaml",)
+            names += ("verification/compose.kind.yaml",)
         keys = set(
             re.findall(
                 r"\$\{([A-Z][A-Z0-9_]*)",

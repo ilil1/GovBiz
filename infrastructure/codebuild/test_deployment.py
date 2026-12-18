@@ -206,7 +206,7 @@ class DocumentTest(unittest.TestCase):
         command = ('uv run --project llm-evaluation-pipelines --locked --no-editable --extra dev python -m pytest '
                    'llm-evaluation-pipelines/engine/tests llm-evaluation-pipelines/tests llm-evaluation-pipelines/orchestration/tests')
         # The AI subshell must finish before repository-relative pipeline paths are used.
-        prepare = 'python3 infrastructure/llmops/bundle_runner_inputs.py'
+        prepare = 'python3 infrastructure/llmops/scripts/bundle_runner_inputs.py'
         self.assertIn('\n)\n' + prepare + '\n' + command + '\n', script)
         self.assertNotIn('python -m pytest ../../evaluation/support-program-evidence', script)
         self.assertLess(script.index(command), script.index('cd evaluation/support-program-search'))

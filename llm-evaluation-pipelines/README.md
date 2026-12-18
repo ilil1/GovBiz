@@ -136,7 +136,7 @@ React 평가 보고서는 Ops에 저장된 `comparison`을 조회해 점수와 �
 [LLMOps 운영 안내](../infrastructure/llmops/README.md)의 빌드 절차로 준비한다.
 
 ```bash
-python3 infrastructure/llmops/bundle_runner_inputs.py
+python3 infrastructure/llmops/scripts/bundle_runner_inputs.py
 uv sync --project llm-evaluation-pipelines --locked --no-editable --extra dev
 uv run --project llm-evaluation-pipelines --locked --no-editable govbiz-orchestration
 ```

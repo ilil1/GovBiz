@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from cancellation_probe import TOKEN, NoRedirect
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 HERE = Path(__file__).resolve().parent
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "CRASHED", "RESULT_ERROR"}
 SCENARIOS = (
@@ -190,7 +190,7 @@ class Smoke:
 
     def seed_legacy_run(self, payload):
         assert isinstance(self.actor, str) and self.actor
-        code = (HERE / "legacy_run_fixture.py").read_text(encoding="utf-8")
+        code = (HERE.parent / "legacy_run_fixture.py").read_text(encoding="utf-8")
         result = self.compose(
             "exec", "-T", "ops-service", "python", "-c", code,
             capture=True,
@@ -782,8 +782,12 @@ def main():
             "--env-file",
             str(env_file.resolve()),
         ]
-        for name in ("compose.yaml", "compose.ops.yaml", "compose.cancel-test.yaml"):
-            command.extend(["-f", str(HERE / name)])
+        for path in (
+            HERE.parents[1] / "compose.yaml",
+            HERE.parents[1] / "compose.ops.yaml",
+            HERE / "compose.cancel-test.yaml",
+        ):
+            command.extend(["-f", str(path)])
         command.extend(["--profile", "evaluation"])
 
         def compose(*parts, capture=False, input=None):

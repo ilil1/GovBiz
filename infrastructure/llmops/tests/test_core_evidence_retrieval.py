@@ -23,7 +23,7 @@ from tests.support_program_evidence.test_tracing import (
 from tests.test_bootstrap import OPENAI_SETTINGS
 
 spec = importlib.util.spec_from_file_location(
-    "rag_openai_fixture", Path(__file__).resolve().parents[1] / "stubs/openai/server.py"
+    "rag_openai_fixture", Path(__file__).resolve().parents[2] / "stubs/openai/server.py"
 )
 stub = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stub)
@@ -162,11 +162,11 @@ def test_source_update_refuses_foreign_existing_snapshot():
     assert len(calls) == 1 and calls[0].startswith("SELECT")
 
 
+@pytest.mark.usefixtures("local_ai_trace")
 def test_ai_retrieval_separates_citation_misses_failures_and_new_source_ids(
     trace_environment, monkeypatch, tmp_path
 ):
     settings, exporter = trace_environment
-    monkeypatch.setenv("CORE_TRACE_FIXTURE", "true")
     stub.TRACE_COUNTS.clear()
     server = ThreadingHTTPServer(("127.0.0.1", 0), stub.Handler)
     server.daemon_threads = True

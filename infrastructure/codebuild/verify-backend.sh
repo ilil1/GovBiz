@@ -29,7 +29,7 @@ PY
   uv run --locked --extra dev python -m pytest
   uv build
 )
-python3 infrastructure/llmops/bundle_runner_inputs.py
+python3 infrastructure/llmops/scripts/bundle_runner_inputs.py
 uv run --project llm-evaluation-pipelines --locked --no-editable --extra dev python -m pytest llm-evaluation-pipelines/engine/tests llm-evaluation-pipelines/tests llm-evaluation-pipelines/orchestration/tests
 PYTHONPATH=backend/ai-service uv run --project llm-evaluation-pipelines --locked --no-editable --extra dev --group integration python -m pytest backend/ai-service/integration
 cleanup_qdrant

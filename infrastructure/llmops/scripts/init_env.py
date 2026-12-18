@@ -6,7 +6,7 @@ import secrets
 
 
 def main() -> None:
-    target = Path(__file__).with_name(".env")
+    target = Path(__file__).resolve().parents[1] / ".env"
     values = {name: secrets.token_hex(32) for name in (
         "POSTGRES_PASSWORD", "CLICKHOUSE_PASSWORD", "REDIS_PASSWORD", "MINIO_PASSWORD",
         "LANGFUSE_SALT", "LANGFUSE_ENCRYPTION_KEY", "LANGFUSE_NEXTAUTH_SECRET", "LANGFUSE_ADMIN_PASSWORD",

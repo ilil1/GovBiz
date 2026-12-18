@@ -16,9 +16,9 @@ from uuid import UUID, uuid4
 
 import pytest
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parents[1] / "verification/cancellation"
 sys.path.insert(0, str(HERE))
-import cancellation_probe as probe  # noqa: E402 - standalone tools live beside this test.
+import cancellation_probe as probe  # noqa: E402 - load the standalone cancellation scripts.
 import cancellation_smoke as smoke  # noqa: E402
 
 
@@ -396,7 +396,7 @@ def test_real_sdk_and_evaluator_accept_http_double(monkeypatch, tmp_path, server
     import httpx2
     import openai
 
-    evaluation_dir = HERE.parents[1] / "evaluation/answer-history"
+    evaluation_dir = HERE.parents[3] / "evaluation/answer-history"
     from support_program_evidence.evaluators import evaluate
     from support_program_evidence.integrations.budget_client import BudgetClient
     from support_program_evidence.evaluators.faithfulness import evaluate_faithfulness

@@ -113,15 +113,15 @@ jobs:
           uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_state_snapshot.py ../../infrastructure/gitops/scripts/ops_volume_snapshot_files.py ../../infrastructure/gitops/tests/test_ops_state_snapshot.py
           uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_db_snapshot.py ../../infrastructure/gitops/tests/test_ops_db_snapshot.py ../../infrastructure/gitops/tests/test_ops_database_login.py
           uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_db_snapshot.py ../../infrastructure/gitops/tests/test_ops_db_snapshot.py ../../infrastructure/gitops/tests/test_ops_database_login.py
-          uv run --locked ruff check --config pyproject.toml ../../infrastructure/llmops/ops_snapshot.py ../../infrastructure/llmops/ops_snapshot_files.py ../../infrastructure/llmops/test_ops_snapshot.py ../../infrastructure/llmops/check_ops_snapshot.py
-          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/llmops/ops_snapshot.py ../../infrastructure/llmops/ops_snapshot_files.py ../../infrastructure/llmops/test_ops_snapshot.py ../../infrastructure/llmops/check_ops_snapshot.py
-          uv run --locked ruff check --config pyproject.toml ../../infrastructure/llmops/ops_snapshot_share.py ../../infrastructure/llmops/test_ops_snapshot_share.py
-          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/llmops/ops_snapshot_share.py ../../infrastructure/llmops/test_ops_snapshot_share.py
-          uv run --locked python -B -m unittest discover -s ../../infrastructure/llmops -p 'test_ops_snapshot*.py'
+          uv run --locked ruff check --config pyproject.toml ../../infrastructure/llmops/backup/ops_snapshot.py ../../infrastructure/llmops/backup/ops_snapshot_files.py ../../infrastructure/llmops/tests/test_ops_snapshot.py ../../infrastructure/llmops/backup/check_ops_snapshot.py
+          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/llmops/backup/ops_snapshot.py ../../infrastructure/llmops/backup/ops_snapshot_files.py ../../infrastructure/llmops/tests/test_ops_snapshot.py ../../infrastructure/llmops/backup/check_ops_snapshot.py
+          uv run --locked ruff check --config pyproject.toml ../../infrastructure/llmops/backup/ops_snapshot_share.py ../../infrastructure/llmops/tests/test_ops_snapshot_share.py
+          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/llmops/backup/ops_snapshot_share.py ../../infrastructure/llmops/tests/test_ops_snapshot_share.py
+          uv run --locked python -B -m unittest discover -s ../../infrastructure/llmops/tests -p 'test_ops_snapshot*.py'
       - name: Check Git review bootstrap tools
         run: |
-          uv run --locked ruff check --config pyproject.toml ../../infrastructure/llmops/start_local_ops.py ../../infrastructure/llmops/check_local_review_seed.py
-          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/llmops/start_local_ops.py ../../infrastructure/llmops/check_local_review_seed.py
+          uv run --locked ruff check --config pyproject.toml ../../infrastructure/llmops/scripts/start_local_ops.py ../../infrastructure/llmops/verification/check_local_review_seed.py
+          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/llmops/scripts/start_local_ops.py ../../infrastructure/llmops/verification/check_local_review_seed.py
       - name: Check Django configuration
         run: uv run --locked python manage.py check
       - name: Check migrations
@@ -175,9 +175,9 @@ jobs:
       - name: Verify encrypted Ops DB and file migration into a new environment
         run: |
           docker pull mysql:8.4
-          python3 -B infrastructure/llmops/check_ops_snapshot.py
+          python3 -B infrastructure/llmops/backup/check_ops_snapshot.py
       - name: Verify first-start Git review import and preservation of local edits
-        run: python3 -B infrastructure/llmops/check_local_review_seed.py
+        run: python3 -B infrastructure/llmops/verification/check_local_review_seed.py
 
   merge-readiness:
     name: Required CI / Ops

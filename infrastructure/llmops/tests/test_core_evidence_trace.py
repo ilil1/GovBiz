@@ -21,7 +21,7 @@ from tests.support_program_evidence.test_tracing import trace_environment as tra
 from tests.test_bootstrap import OPENAI_SETTINGS
 
 spec = importlib.util.spec_from_file_location(
-    "evidence_openai_fixture", Path(__file__).resolve().parents[1] / "stubs/openai/server.py"
+    "evidence_openai_fixture", Path(__file__).resolve().parents[2] / "stubs/openai/server.py"
 )
 stub = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stub)
@@ -289,10 +289,10 @@ def test_fixture_requires_opt_in_and_exact_synthetic_question(monkeypatch):
     assert stub.TRACE_COUNTS[question] == {"embedding": 0, "answer": 1}
 
 
+@pytest.mark.usefixtures("local_ai_trace")
 def test_real_ai_routes_sdk_qdrant_cache_and_faults(trace_environment, monkeypatch):
     settings, exporter = trace_environment
     stub.TRACE_COUNTS.clear()
-    monkeypatch.setenv("CORE_TRACE_FIXTURE", "true")
     server = ThreadingHTTPServer(("127.0.0.1", 0), stub.Handler)
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)

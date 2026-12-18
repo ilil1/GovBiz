@@ -155,9 +155,9 @@ dc_bridge() {
     --env-file infrastructure/gitops/.local/fork/ops-bridge.env \
     -f infrastructure/llmops/compose.yaml \
     -f infrastructure/llmops/compose.ops.yaml \
-    -f infrastructure/llmops/compose.kind.yaml --profile evaluation "$@"
+    -f infrastructure/llmops/verification/compose.kind.yaml --profile evaluation "$@"
 }
-dc_bridge config --format json | python3 infrastructure/llmops/check_ops_compose.py
+dc_bridge config --format json | python3 infrastructure/llmops/verification/check_ops_compose.py
 dc_bridge up -d --no-deps prefect
 python3 -B infrastructure/gitops/scripts/ops_bridge.py connect --compose-project govbiz-llmops
 python3 -B infrastructure/gitops/scripts/ops_bridge.py check --compose-project govbiz-llmops

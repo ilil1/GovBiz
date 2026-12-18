@@ -15,7 +15,7 @@ from govbiz_ai_runtime.support_program_evidence.models import (
     SupportProgramEvidenceSearchResponse,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 SOURCE = (
     ROOT
     / "backend/core-service/src/test/resources/support-program-evidence/rag-synthetic-source.json"

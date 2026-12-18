@@ -23,7 +23,7 @@ from fork_cluster import REPOSITORY_ROOT, STATE, commands, load_settings, requir
 from gitops_runtime import argo_observation
 from ops_runtime import BRIDGE, PROFILE, read_connection
 
-sys.path.insert(0, str(REPOSITORY_ROOT / "infrastructure/llmops"))
+sys.path.insert(0, str(REPOSITORY_ROOT / "infrastructure/llmops/backup"))
 import ops_snapshot as storage  # noqa: E402
 
 DATABASE = "govbiz_ops"

@@ -9,7 +9,7 @@ import secrets
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.parse_args()
-    target = Path(__file__).with_name(".env.ops")
+    target = Path(__file__).resolve().parents[1] / ".env.ops"
     values = {name: secrets.token_hex(32) for name in (
         "OPS_DB_PASSWORD", "OPS_DB_ROOT_PASSWORD", "OPS_DJANGO_SECRET_KEY", "OPS_ADMIN_PASSWORD",
         "LLMOPS_BUDGET_TOKEN",

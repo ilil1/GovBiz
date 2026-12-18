@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 
-DIRECTORY = Path(__file__).resolve().parent
+DIRECTORY = Path(__file__).resolve().parents[1]
 REQUIRED_VALUES = {
     name: "compose-check-only"
     for name in (

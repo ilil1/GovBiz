@@ -70,7 +70,7 @@ class CatalogSeparationEncodingTests(unittest.TestCase):
             ai = overlay["services"]["ai-service"]
             self.assertEqual(ai["environment"]["RAG_CAPTURE_FIXTURE"], "true")
             self.assertEqual(ai["command"], ["python", "-m", "uvicorn", "rag_capture_app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"])
-            self.assertEqual(ai["volumes"], [{"type": "bind", "source": str(checker.INFRA / "llmops/rag_capture_app.py"), "target": "/app/rag_capture_app.py", "read_only": True}])
+            self.assertEqual(ai["volumes"], [{"type": "bind", "source": str(checker.INFRA / "llmops/verification/traces/rag_capture_app.py"), "target": "/app/rag_capture_app.py", "read_only": True}])
             calls.append(command)
             return subprocess.CompletedProcess(command, 0, json.dumps({"services": {"catalog-service": {"environment": {
                 name: "false" for name in {source + "_SYNC_ENABLED" for source in checker.SOURCES} | {"SUPPORT_PROGRAM_INDEX_ENABLED"}
@@ -150,7 +150,7 @@ class CatalogSeparationEncodingTests(unittest.TestCase):
         ai = model["services"]["ai-service"]
         ai["environment"]["RAG_CAPTURE_FIXTURE"] = "true"
         ai["command"] = ["python", "-m", "uvicorn", "rag_capture_app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
-        ai["volumes"] = [{"type": "bind", "source": str(checker.INFRA / "llmops/rag_capture_app.py"), "target": "/app/rag_capture_app.py", "read_only": True}]
+        ai["volumes"] = [{"type": "bind", "source": str(checker.INFRA / "llmops/verification/traces/rag_capture_app.py"), "target": "/app/rag_capture_app.py", "read_only": True}]
         checker.validate_boundaries(model, "fixture", search_traces=True, evidence_traces=True, rag_capture=True)
         ai["volumes"][0]["read_only"] = False
         with self.assertRaisesRegex(AssertionError, "Wrong RAG recorder mount"):

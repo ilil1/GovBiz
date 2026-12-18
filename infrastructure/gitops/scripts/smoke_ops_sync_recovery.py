@@ -52,7 +52,7 @@ def submit(client, csrf, payload):
 
 
 def seed_legacy_run(nk, payload, actor):
-    code = (Path(__file__).resolve().parents[2] / "llmops/legacy_run_fixture.py").read_text(encoding="utf-8")
+    code = (Path(__file__).resolve().parents[2] / "llmops/verification/legacy_run_fixture.py").read_text(encoding="utf-8")
     result = execute(
         nk + ["exec", "-i", "deployment/ops-service", "-c", "ops-service", "--", "python", "-c", code],
         data=json.dumps({"actor": actor, "payload": payload}),

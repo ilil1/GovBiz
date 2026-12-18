@@ -9,7 +9,8 @@
 !packages/govbiz-evaluation-contracts/**
 !infrastructure/
 !infrastructure/llmops/
-!infrastructure/llmops/bundle_runner_inputs.py
+!infrastructure/llmops/scripts/
+!infrastructure/llmops/scripts/bundle_runner_inputs.py
 !llm-evaluation-pipelines/
 !llm-evaluation-pipelines/pyproject.toml
 !llm-evaluation-pipelines/uv.lock

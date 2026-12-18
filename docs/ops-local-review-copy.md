@@ -74,7 +74,7 @@ Core 관리자 계정으로 `http://localhost:5173/login`에 로그인하면
 `apps.evaluations.test_local_review_seed`는 실제 MySQL에서 원본 검토·해시·시각 보존,
 이전 기준과 신규 기준의 연결, 실제 생성 횟수 보존, 재실행 중복 방지, 철회 유지, 계정 구분,
 누락·변조 파일 거절과 실패 rollback을 확인한다. Ops CI는 추가로
-`python3 infrastructure/llmops/check_local_review_seed.py`를 실행해 새 Compose의 첫 실행을
+`python3 infrastructure/llmops/verification/check_local_review_seed.py`를 실행해 새 Compose의 첫 실행을
 검증한다. 테스트는 임시 프로젝트만 만들고 정리하며 모델 API를 호출하지 않는다.
 루트 Compose 경로는 `infrastructure/scripts/check-compose.py --smoke`가 별도 초기화 명령 없이
 시작·준비 확인·공유 검토 조회·기준 철회 후 재시작 보존을 검증한다. 로컬의 해당 동작만 확인할 때는
@@ -97,7 +97,7 @@ Git에 올리지 않는다. 최초 공유 자료 이후의 로컬 기록도 보�
 ```bash
 docker build -t govbiz-ops-local-copy:reviewed backend/ops-service
 
-python3 infrastructure/llmops/ops_snapshot_share.py pack \
+python3 infrastructure/llmops/backup/ops_snapshot_share.py pack \
   --archive /absolute/private/snapshot.enc \
   --key-file /absolute/private/recovery.key \
   --ops-image govbiz-ops-local-copy:reviewed \
@@ -123,7 +123,7 @@ python3 infrastructure/llmops/ops_snapshot_share.py pack \
 ```bash
 chmod 600 /absolute/private/recovery.key
 
-python3 infrastructure/llmops/ops_snapshot_share.py restore-local \
+python3 infrastructure/llmops/backup/ops_snapshot_share.py restore-local \
   --package /absolute/private/team-review-package \
   --key-file /absolute/private/recovery.key \
   --directory /absolute/private/team-ops-copy \
@@ -176,8 +176,8 @@ OPS_DEV_PROXY_TARGET=http://127.0.0.1:18002
 무료 검증:
 
 ```bash
-python3 -B -m unittest discover -s infrastructure/llmops -p 'test_ops_snapshot*.py'
-python3 -B infrastructure/llmops/check_ops_snapshot.py --ops-image govbiz-ops-local-copy:reviewed
+python3 -B -m unittest discover -s infrastructure/llmops/tests -p 'test_ops_snapshot*.py'
+python3 -B infrastructure/llmops/backup/check_ops_snapshot.py --ops-image govbiz-ops-local-copy:reviewed
 ```
 
 첫 명령은 암호화·변조·경로·복원 경계를, 두 번째는 별도 가상 데이터와 MySQL 8.4로

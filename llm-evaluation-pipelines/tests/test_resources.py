@@ -92,7 +92,7 @@ def test_archive_symlink_cannot_escape_checkout(tmp_path):
 
 @pytest.fixture
 def bundler():
-    return runpy.run_path(str(ROOT / "infrastructure/llmops/bundle_runner_inputs.py"))
+    return runpy.run_path(str(ROOT / "infrastructure/llmops/scripts/bundle_runner_inputs.py"))
 
 
 def test_archive_is_checked_separately_from_the_runner_bundle(tmp_path, bundler):

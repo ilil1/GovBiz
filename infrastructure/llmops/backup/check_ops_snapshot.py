@@ -345,8 +345,8 @@ def main():
                 "-t",
                 image,
                 "-f",
-                str(Path(__file__).resolve().parents[2] / "backend/ops-service/Dockerfile"),
-                str(Path(__file__).resolve().parents[2]),
+                str(Path(__file__).resolve().parents[3] / "backend/ops-service/Dockerfile"),
+                str(Path(__file__).resolve().parents[3]),
             ],
             timeout=600,
         )

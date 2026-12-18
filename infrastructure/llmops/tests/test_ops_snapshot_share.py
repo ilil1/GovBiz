@@ -2,14 +2,17 @@
 
 import hashlib
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import ops_snapshot as snapshot
-import ops_snapshot_share as share
-from test_ops_snapshot import example_files
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backup"))
+
+import ops_snapshot as snapshot  # noqa: E402
+import ops_snapshot_share as share  # noqa: E402
+from test_ops_snapshot import example_files  # noqa: E402
 
 
 class PortableCopyTests(unittest.TestCase):

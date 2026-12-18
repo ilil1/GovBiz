@@ -18,7 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "llmops"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "llmops/backup"))
 import ops_snapshot as snapshot
 
 NAMESPACES = ("govbiz-msa", "govbiz-evaluation", "govbiz-observability")

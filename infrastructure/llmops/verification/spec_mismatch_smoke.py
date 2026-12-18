@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 COMPOSE = [
     "docker", "compose", "--env-file", "infrastructure/llmops/.env",
     "--env-file", "infrastructure/llmops/.env.ops",

@@ -48,6 +48,7 @@ jobs:
       # Host integration tools reuse AI test fixtures excluded from installed packages.
       # This path is not passed into the independently built service/runner containers.
       PYTHONPATH: ${{ github.workspace }}/backend/ai-service
+      CHEEZONE_MODEL_DIR: ${{ github.workspace }}/backend/ai-service/.data/cheezone
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -58,7 +59,7 @@ jobs:
           python-version: '3.12'
           working-directory: llm-evaluation-pipelines
       - name: Bundle runner dependency metadata
-        run: python3 infrastructure/llmops/bundle_runner_inputs.py
+        run: python3 infrastructure/llmops/scripts/bundle_runner_inputs.py
       - name: Install locked evaluation dependencies
         working-directory: llm-evaluation-pipelines
         run: uv sync --locked --extra dev --group integration
@@ -74,17 +75,19 @@ jobs:
           OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_db_snapshot
       - name: Test offline runner preparation checks
         working-directory: .
-        run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_check_runner_runtime.py infrastructure/llmops/test_restore_image.py -q
+        run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/tests/test_check_runner_runtime.py infrastructure/llmops/tests/test_restore_image.py infrastructure/llmops/tests/test_start_local_ops.py -q
+      - name: Verify pinned CheezOne files for AI trace tests
+        run: llm-evaluation-pipelines/.venv/bin/python -m app.cheezone_assets
       - name: Test smoke assertions and offline HTTP model fixtures
         working-directory: .
-        run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_ops_smoke.py infrastructure/llmops/test_cancellation_smoke.py infrastructure/llmops/test_search_trace_smoke.py infrastructure/llmops/test_core_search_trace.py infrastructure/llmops/test_core_assistant_trace.py infrastructure/llmops/test_core_evidence_trace.py infrastructure/llmops/test_core_evidence_retrieval.py infrastructure/llmops/test_execution_webhook.py infrastructure/scripts/test_catalog_separation_config.py -q
+        run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/tests/test_ops_smoke.py infrastructure/llmops/tests/test_cancellation_smoke.py infrastructure/llmops/tests/test_search_trace_smoke.py infrastructure/llmops/tests/test_core_search_trace.py infrastructure/llmops/tests/test_core_assistant_trace.py infrastructure/llmops/tests/test_core_evidence_trace.py infrastructure/llmops/tests/test_core_evidence_retrieval.py infrastructure/llmops/tests/test_execution_webhook.py infrastructure/scripts/test_catalog_separation_config.py -q
       - name: Verify default and LAN Prefect Compose settings
-        run: python3 -B infrastructure/llmops/check_prefect_compose.py
+        run: python3 -B infrastructure/llmops/verification/check_prefect_compose.py
       - name: Generate isolated development credentials
         id: development-credentials
         run: |
-          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/init_env.py
-          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/init_ops_env.py
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/scripts/init_env.py
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/scripts/init_ops_env.py
       - name: Start local Langfuse and Prefect
         run: |
           docker compose --env-file infrastructure/llmops/.env -f infrastructure/llmops/compose.yaml --profile evaluation config --quiet
@@ -110,7 +113,7 @@ jobs:
           set -a
           source infrastructure/llmops/.env
           set +a
-          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/smoke.py --output-dir work/llmops-ci
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/verification/traces/smoke.py --output-dir work/llmops-ci
       - name: Verify actual Core search, assistant and detailed RAG traces, failures and timeouts
         timeout-minutes: 30
         shell: bash
@@ -133,13 +136,13 @@ jobs:
           retention-days: 7
       - name: Build isolated Core auth fixture, Ops and evaluation runner
         run: |
-          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation config --format json | python3 infrastructure/llmops/check_ops_compose.py
-          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation up -d --build auth-core ops-service evaluation-runner
+          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/verification/compose.auth-test.yaml --profile evaluation config --format json | python3 infrastructure/llmops/verification/check_ops_compose.py
+          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/verification/compose.auth-test.yaml --profile evaluation up -d --build auth-core ops-service evaluation-runner
       - name: Apply isolated Ops migrations
-        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation exec -T ops-service python manage.py migrate_deployment
+        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/verification/compose.auth-test.yaml --profile evaluation exec -T ops-service python manage.py migrate_deployment
       - name: Verify evaluation image excludes raw capture evidence
         run: |
-          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation run --rm --no-deps evaluation-runner /app/pipelines/.venv/bin/python -c '
+          docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/verification/compose.auth-test.yaml --profile evaluation run --rm --no-deps evaluation-runner /app/pipelines/.venv/bin/python -c '
           from pathlib import Path
           from importlib.util import find_spec
           from govbiz_evaluation_contracts import resources
@@ -151,19 +154,19 @@ jobs:
           assert not Path("/app/llm-evaluation-pipelines/tests/fixtures").exists()
           '
       - name: Reject mismatched Ops and runner releases before model calls
-        run: python3 infrastructure/llmops/spec_mismatch_smoke.py --output work/llmops-spec-mismatch.json
+        run: python3 infrastructure/llmops/verification/spec_mismatch_smoke.py --output work/llmops-spec-mismatch.json
       - name: Verify built runner tokenizer and metadata without a network
         timeout-minutes: 3
         run: |
           set -euo pipefail
-          image_id=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q evaluation-runner)
+          image_id=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/verification/compose.auth-test.yaml --profile evaluation images -q evaluation-runner)
           test -n "$image_id"
           docker run --rm --interactive --network none --read-only --memory 768m --pids-limit 64 \
             --tmpfs /tmp:rw,noexec,nosuid,size=64m,mode=1777 \
             --entrypoint /app/pipelines/.venv/bin/python "$image_id" -B - \
-            < infrastructure/llmops/check_runner_runtime.py
+            < infrastructure/llmops/verification/check_runner_runtime.py
       - name: Start background Ops status synchronization after migrations
-        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation up -d --build ops-sync
+        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/verification/compose.auth-test.yaml --profile evaluation up -d --build ops-sync
       - name: Set up pnpm and Node.js
         uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
         with:
@@ -186,7 +189,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          restore_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q ops-service)
+          restore_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/verification/compose.auth-test.yaml --profile evaluation images -q ops-service)
           test -n "$restore_image"
           RESTORE_DOCKER_IMAGE=$(docker image inspect --format '{{.Id}}' "$restore_image")
           if [[ ! "$RESTORE_DOCKER_IMAGE" =~ ^sha256:[a-f0-9]{64}$ ]]; then
@@ -206,7 +209,7 @@ jobs:
         run: |
           set -euo pipefail
           snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
-          snapshot_ops_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q ops-service)
+          snapshot_ops_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/verification/compose.auth-test.yaml --profile evaluation images -q ops-service)
           test -n "$snapshot_mysql_image" && test -n "$snapshot_ops_image"
           snapshot_ops_image=$(docker image inspect "$snapshot_ops_image" --format '{{.Id}}')
           OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_state_links
@@ -333,7 +336,7 @@ jobs:
         # skips its opt-in Docker cases; these use the already-built CI images.
         run: |
           set -euo pipefail
-          runner_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q evaluation-runner)
+          runner_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/verification/compose.auth-test.yaml --profile evaluation images -q evaluation-runner)
           test -n "$runner_image"
           runner_image=$(docker image inspect "$runner_image" --format '{{.Id}}')
           OPS_INITIAL_RUNTIME_OPS_IMAGE="$RESTORE_DOCKER_IMAGE" OPS_INITIAL_RUNTIME_RUNNER_IMAGE="$runner_image" PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_initial_runtime.DockerTests
@@ -350,13 +353,13 @@ jobs:
           export CORE_ADMIN_EMAIL=admin@govbiz.local
           export CORE_ADMIN_PASSWORD="$OPS_ADMIN_PASSWORD"
           export LLMOPS_ISOLATED_LEGACY_TEST=1
-          export LLMOPS_LEGACY_FIXTURE_COMMAND="$(python -c 'import json,sys; print(json.dumps(sys.argv[1:]))' docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation exec -T ops-service python -c)"
-          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --seed-dev-accounts --base-url http://localhost:5173 --output work/llmops-ci/ops-verification.json
-          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/ops_smoke.py --legacy-contract --compare-captures --base-url http://localhost:5173 --output work/llmops-ci/ops-comparison-verification.json
+          export LLMOPS_LEGACY_FIXTURE_COMMAND="$(python -c 'import json,sys; print(json.dumps(sys.argv[1:]))' docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/verification/compose.auth-test.yaml --profile evaluation exec -T ops-service python -c)"
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/verification/ops_smoke.py --legacy-contract --seed-dev-accounts --base-url http://localhost:5173 --output work/llmops-ci/ops-verification.json
+          llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/verification/ops_smoke.py --legacy-contract --compare-captures --base-url http://localhost:5173 --output work/llmops-ci/ops-comparison-verification.json
       - name: Stop this job's development containers
         # Earlier validation can fail before the Compose env files are created.
         if: ${{ always() && steps.development-credentials.outcome == 'success' }}
-        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation down
+        run: docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/verification/compose.auth-test.yaml --profile evaluation down
       - name: Stop this job's initial web proxy
         if: always()
         run: |
@@ -381,14 +384,14 @@ jobs:
           python-version: '3.12'
           working-directory: llm-evaluation-pipelines
       - name: Bundle runner dependency metadata
-        run: python3 infrastructure/llmops/bundle_runner_inputs.py
+        run: python3 infrastructure/llmops/scripts/bundle_runner_inputs.py
       - name: Install locked evaluation dependencies
         working-directory: llm-evaluation-pipelines
         run: uv sync --locked --extra dev --group integration
       - name: Verify execution, cancellation and budget with offline model HTTP
         # Includes cold startup and 13 fixed-context scenarios; deadlines stay strict.
         timeout-minutes: 20
-        run: llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/cancellation_smoke.py --output work/llmops-ci/cancellation.json
+        run: llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/verification/cancellation/cancellation_smoke.py --output work/llmops-ci/cancellation.json
       - name: Preserve cancellation evidence including failed scenarios
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -415,7 +418,7 @@ jobs:
           python-version: '3.12'
           working-directory: llm-evaluation-pipelines
       - name: Bundle runner dependency metadata
-        run: python3 infrastructure/llmops/bundle_runner_inputs.py
+        run: python3 infrastructure/llmops/scripts/bundle_runner_inputs.py
       - name: Install locked evaluation dependencies
         working-directory: llm-evaluation-pipelines
         run: uv sync --locked --extra dev --group integration

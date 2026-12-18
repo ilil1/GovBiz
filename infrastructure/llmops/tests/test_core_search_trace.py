@@ -9,9 +9,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location(
-    "core_trace", Path(__file__).with_name("core_search_trace.py")
+    "core_trace", Path(__file__).resolve().parents[1] / "verification/traces/core_search_trace.py"
 )
 trace = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(trace)

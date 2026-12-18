@@ -13,8 +13,8 @@ services:
     environment:
       MYSQL_DATABASE: govbiz_auth_fixture
       MYSQL_USER: govbiz_fixture
-      MYSQL_PASSWORD: ${OPS_DB_PASSWORD:?Run init_ops_env.py}
-      MYSQL_ROOT_PASSWORD: ${OPS_DB_ROOT_PASSWORD:?Run init_ops_env.py}
+      MYSQL_PASSWORD: ${OPS_DB_PASSWORD:?Run scripts/init_ops_env.py}
+      MYSQL_ROOT_PASSWORD: ${OPS_DB_ROOT_PASSWORD:?Run scripts/init_ops_env.py}
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
     healthcheck:
       test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -u govbiz_fixture -D govbiz_auth_fixture -e 'SELECT 1' >/dev/null"]
@@ -28,7 +28,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:mysql://auth-mysql:3306/govbiz_auth_fixture
       SPRING_DATASOURCE_USERNAME: govbiz_fixture
       SPRING_DATASOURCE_PASSWORD: ${OPS_DB_PASSWORD}
-      ACCOUNT_JWT_SECRET: ${OPS_ADMIN_PASSWORD:?Run init_ops_env.py}
+      ACCOUNT_JWT_SECRET: ${OPS_ADMIN_PASSWORD:?Run scripts/init_ops_env.py}
       ACCOUNT_COOKIE_SECURE: "false"
       ACCOUNT_DEV_LOGIN_ENABLED: "true"
       ACCOUNT_DEV_LOGIN_EMAIL: admin@govbiz.local

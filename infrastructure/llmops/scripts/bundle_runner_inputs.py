@@ -77,7 +77,7 @@ def bundle(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[3])
     args = parser.parse_args()
     print(f"Bundled {bundle(args.root)} dependency files; no evaluation data; model calls: 0")
 

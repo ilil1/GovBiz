@@ -255,7 +255,7 @@ def free_evaluation(output, password, web_env, *, nk, seed=False):
     execute(
         [
             sys.executable,
-            REPOSITORY_ROOT / "infrastructure/llmops/ops_smoke.py",
+            REPOSITORY_ROOT / "infrastructure/llmops/verification/ops_smoke.py",
             "--legacy-contract",
             *(["--seed-dev-accounts"] if seed else []),
             "--base-url",
@@ -361,7 +361,7 @@ def verify(
             execute(compose + ["config", "--format", "json"], env=compose_env)
         )
         runpy.run_path(
-            str(REPOSITORY_ROOT / "infrastructure/llmops/check_ops_compose.py")
+            str(REPOSITORY_ROOT / "infrastructure/llmops/verification/check_ops_compose.py")
         )["check"](config)
         # Only runner/observability services start here. Compose Ops and its DB remain absent.
         report["evaluation_phase"] = "compose_runner_start"

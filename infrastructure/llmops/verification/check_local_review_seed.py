@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 VERIFY_AND_REVOKE = """
 from apps.evaluations.models import EvaluationBaseline, EvaluationCaseReview, EvaluationRun
 from apps.evaluations.quality import quality_pass, quality_state

@@ -10,6 +10,25 @@ Ops가 등록 자료 버전을 읽어 공고 근거·질문·저장 답변을 �
 Docker와 Kubernetes에서는 `python -m pipelines.serve`로 같은 함수를 실행합니다.
 Prefect 서버·Langfuse·저장소 구성은 이 디렉터리에서 관리합니다.
 
+## 디렉터리 구성
+
+| 위치 | 용도 |
+| --- | --- |
+| `compose.yaml`, `compose.ops.yaml`, `Dockerfile.runner` | 기본 서비스 구성과 평가 실행기 이미지 빌드 |
+| [scripts/](scripts/) | 로컬 환경 초기화, Ops 시작, 실행기 빌드 입력 준비 |
+| [backup/](backup/) | Ops 이력 백업·복구, [팀원에게 암호화 백업과 이미지 전달](../../docs/ops-local-review-copy.md), 복원 검증 |
+| [verification/](verification/) | Compose 설정, 실행 명세, Ops 접수·복구 검증과 테스트용 Compose 설정 |
+| [verification/traces/](verification/traces/) | 검색·공고 답변·도우미의 실행 추적과 검색 근거 검증 |
+| [verification/cancellation/](verification/cancellation/) | 격리된 Compose 환경에서 평가 취소 검증 |
+| [tests/](tests/) | 검증 도구와 백업·복구 기능의 자동 테스트 |
+
+저장소 루트에서 `pnpm dev:ops`를 실행합니다. `.env`와 `.env.ops`는 기존대로
+`infrastructure/llmops/`에 생성합니다. 검증용 Compose 파일을 추가할 때는 기본
+`compose.yaml`을 첫 번째로 지정합니다. 상대 경로의 기준은 첫 번째 파일이 있는 디렉터리입니다.
+
+`verification/legacy_run_fixture.py`는 격리된 테스트에서 접수 후 Prefect 실행 ID가
+연결되기 전인 평가를 만들어 취소와 복구 동작을 확인합니다. 실제 평가 접수에는 사용하지 않습니다.
+
 Kubernetes 배포는 [내부 연결 values](../gitops/local/environments/in-cluster/README.md)를 기준으로 Ops·Prefect·
 평가 실행기·Langfuse를 연결합니다. 아래 Compose 명령과 과거 실행 기록은 로컬 개발·검증용으로 유지합니다.
 설정 추가만으로 현재 실행 중인 Compose나 데이터가 이전되지는 않습니다.
@@ -116,7 +135,7 @@ Langfuse Web·Worker, PostgreSQL, ClickHouse, Redis, MinIO와 Prefect를 별도 
 이미지는 digest로 고정하며 업무 서비스의 데이터베이스·볼륨을 공유하지 않는다.
 
 ```bash
-python3 infrastructure/llmops/init_env.py
+python3 infrastructure/llmops/scripts/init_env.py
 docker compose --env-file infrastructure/llmops/.env \
   -f infrastructure/llmops/compose.yaml --profile evaluation up -d
 ```
@@ -221,11 +240,11 @@ Kubernetes의 Ops를 Compose에 연결하는 경우 `ops_bridge.py`는 Prefect�
 [Ops 기능과 API](../../backend/ops-service/README.md#llmops-운영-화면)를 함께 참고한다.
 Django는 별도 전용 MySQL을 사용한다. 기존 업무 Ops DB·계정·Langfuse 키를 변경하지 않는다.
 
-기본 `.env`가 없는 경우 위 `init_env.py`를 먼저 실행한다. 다음 명령은 저장소 루트에서 실행하며,
+기본 `.env`가 없는 경우 위 `scripts/init_env.py`를 먼저 실행한다. 다음 명령은 저장소 루트에서 실행하며,
 `.env.ops`가 이미 있다면 생성 명령은 생략한다. 기존 파일은 덮어쓰지 않는다.
 
 ```bash
-python3 infrastructure/llmops/init_ops_env.py
+python3 infrastructure/llmops/scripts/init_ops_env.py
 
 dc() {
   docker compose --env-file infrastructure/llmops/.env \
@@ -364,11 +383,11 @@ Prefect가 웹훅으로 실행 ID를 보내면 Ops가 최신 상태를 조회해
 
 ```bash
 # 기존 Core 관리자 이메일·비밀번호를 환경변수 CORE_ADMIN_EMAIL / CORE_ADMIN_PASSWORD에 설정한다.
-uv run --project llm-evaluation-pipelines --locked python infrastructure/llmops/ops_smoke.py --legacy-contract --base-url http://localhost:5173 \
+uv run --project llm-evaluation-pipelines --locked python infrastructure/llmops/verification/ops_smoke.py --legacy-contract --base-url http://localhost:5173 \
   --output work/llmops-core-admin-verification.json
 
 # 같은 관리자 인증으로 기준·후보 비교 경로를 별도 검증한다.
-uv run --project llm-evaluation-pipelines --locked python infrastructure/llmops/ops_smoke.py --legacy-contract --base-url http://localhost:5173 \
+uv run --project llm-evaluation-pipelines --locked python infrastructure/llmops/verification/ops_smoke.py --legacy-contract --base-url http://localhost:5173 \
   --compare-captures --output work/llmops-comparison-verification.json
 ```
 
@@ -432,7 +451,7 @@ cd ../..
 set -a
 source infrastructure/llmops/.env
 set +a
-llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/smoke.py \
+llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/verification/traces/smoke.py \
   --output-dir work/llmops-verification-001
 ```
 
@@ -460,7 +479,7 @@ API·권한·장애 계약은 [Ops 평가 취소](../../backend/ops-service/READ
 ## Ops에서 새 모델 평가
 
 새로운 선행 조건으로 **DB 누적 한도와 실행기 전용 인증**이 필요하다.
-`init_ops_env.py`는 신규 환경에 `LLMOPS_BUDGET_TOKEN`을 생성한다. 기존 `.env.ops`는 덮어쓰지 않으므로
+`scripts/init_ops_env.py`는 신규 환경에 `LLMOPS_BUDGET_TOKEN`을 생성한다. 기존 `.env.ops`는 덮어쓰지 않으므로
 기존 환경에는 별도로 생성한 32자 이상의 무작위 비밀값을 보안 환경변수로 추가한다.
 Compose가 Ops와 실행기에 같은 값을 전달하고, 실행기는 `http://ops-service:8000`으로 예약을 확인한다.
 한도 설정은 [Ops 누적 한도 안내](../../backend/ops-service/README.md#누적-호출출력-토큰-한도)의 관리 명령을
@@ -541,7 +560,7 @@ PYTHONPATH=packages/govbiz-evaluation-contracts/src python3 -m govbiz_evaluation
 # 기본 실행은 비교만 하며 불일치하면 실패한다.
 PYTHONPATH=packages/govbiz-evaluation-contracts/src python3 -m govbiz_evaluation_contracts.execution_spec --root .
 # 실행 명세를 검증하는 데 필요한 의존성 파일만 설치 패키지에 포함한다.
-python3 infrastructure/llmops/bundle_runner_inputs.py
+python3 infrastructure/llmops/scripts/bundle_runner_inputs.py
 ```
 
 Ops CI·LLMOps CI와 실행기 Docker 빌드에서 manifest가 소스와 일치하는지 검사한다.
@@ -553,7 +572,7 @@ Ops CI·LLMOps CI와 실행기 Docker 빌드에서 manifest가 소스와 일치�
 `TIKTOKEN_CACHE_DIR=/app/tokenizer-cache`를 사용하며, tiktoken이 고정한 SHA-256으로 검증한다.
 실행 중 캐시가 없거나 손상되면 오프라인 환경에서 다운로드할 수 없으므로 준비 단계가 실패한다.
 LLMOps CI는 빌드한 실행기를 `--network none --read-only`로 별도 실행하고
-[준비 검사](check_runner_runtime.py)로 메모리 캐시를 비우고 다운로드를 차단한 상태에서 한글 토큰 변환을
+[준비 검사](verification/check_runner_runtime.py)로 메모리 캐시를 비우고 다운로드를 차단한 상태에서 한글 토큰 변환을
 확인한다. 의존성 파일에 평가 자료 JSON이 섞이면 검사를 실패시킨다.
 과거 자료의 해시는 별도 테스트에서 확인한다. 준비 검사에는 모델 호출이나 평가 실행이 없다.
 이 단계는 전체 Compose 취소·예산 및 Kubernetes 복원 검증에 앞서 누락된 실행 자원을 발견하기 위한 검사다.
@@ -570,7 +589,7 @@ LLMOps CI는 빌드한 실행기를 `--network none --read-only`로 별도 실�
 # 실행 중인 로컬 Compose의 Ops 이미지 A에서 명세를 읽고,
 # 별도 일회용 실행기 B에 변경된 프롬프트를 읽기 전용으로 마운트한다.
 # OpenAI 키 제거 + 모델/평가 함수 차단. 기존 컨테이너와 결과 파일은 변경하지 않는다.
-python3 infrastructure/llmops/spec_mismatch_smoke.py --output work/llmops-spec-mismatch.json
+python3 infrastructure/llmops/verification/spec_mismatch_smoke.py --output work/llmops-spec-mismatch.json
 ```
 
 일반 HTTP smoke도 session의 명세 식별자로 접수한다. 명세 전체는 `request.json`, 식별자는 결과
@@ -587,7 +606,7 @@ manifest와 React 상세에서 연결된다. 불일치 기록은 `preflight.json
 같은 캡처·평가 자료·사례·평가기 버전은 같은 점수 ID를 사용한다. Langfuse 점수 등록은 요청당
 20초를 기다린다. 정상 응답은 점수 ID가 일치하면 추가 조회 없이 처리한다. 시간 초과 시
 해당 점수만 재전송 없이 최대 60초 동안 조회하고 ID·이름·값을 확인하지 못하면 실패로 남긴다.
-실제 서버의 전체 점수 저장 확인은 별도의 `smoke.py`에서 수행한다.
+실제 서버의 전체 점수 저장 확인은 별도의 `verification/traces/smoke.py`에서 수행한다.
 Langfuse v4는 기록 날짜도 중복 판정에 사용한다.
 
 ## 저장 캡처 평가
@@ -653,7 +672,7 @@ search.total (Core가 생성한 trace ID)
 
 로컬 무료 검증은 Core의 실제 OTLP HTTP 요청·장애 분리, HTTP 부모 전파, Python ASGI 검색/랭킹과
 메모리 Qdrant·모델 HTTP 대역, 동시 요청·캐시·취소·원문 미수집, Ops API·React 링크를 대상으로 한다.
-LLMOps CI의 `smoke.py`는 같은 시나리오의 Langfuse 저장·재조회도 확인한다. 이 smoke의 Core 부모 헤더는
+LLMOps CI의 `verification/traces/smoke.py`는 같은 시나리오의 Langfuse 저장·재조회도 확인한다. 이 smoke의 Core 부모 헤더는
 합성이므로 실제 Core/MySQL/Elasticsearch를 거치는 검색 전체 통합 검증이나 모델 품질 평가로 해석하지 않는다.
 2026-09-29 로컬 Langfuse 4.46.0을 기존 볼륨으로 시작한 뒤 `search_trace_examples()`와
 `verify_traces()`를 실행해 **4개 trace·17개 observation의 실제 저장·API 재조회**를 통과했다.
@@ -745,7 +764,7 @@ Langfuse의 `core-search-smoke` 환경에서 다음 trace ID로 확인할 수 �
 새 실행으로 얻었다. 초기 실패 기록을 통과로 바꾸지 않았다. 이 로컬 실행은 미커밋 작업 트리의
 확인이며 최신 커밋의 전체 원격 CI 통과와 구분한다.
 
-관련 무료 테스트는 `test_search_trace_smoke.py`, `test_core_search_trace.py`,
+관련 무료 테스트는 `tests/test_search_trace_smoke.py`, `tests/test_core_search_trace.py`,
 `test_catalog_separation_config.py`의 **34개**가 통과했다. 로컬 PATH에 `uv`가 없어 기존 AI
 가상환경의 Python 3.12로 실행했고, CI는 기존 `uv sync --locked`·평가 의존성 설정을 유지한다.
 새 검증 모듈의 Ruff·포맷, Python/워크플로 구문·문서 링크·`git diff --check`도 확인했다.
@@ -758,10 +777,10 @@ Langfuse의 `core-search-smoke` 환경에서 다음 trace ID로 확인할 수 �
 부모 연결·경고·오류·미확정 사용량·본문 미수집 기준은
 [AI Service 안내](../../backend/ai-service/README.md#도우미-단계별-langfuse-추적)에 정리했습니다.
 
-`assistant_trace_smoke.py`는 무료 대역 모델·도구·검색으로 정상과 map 일부 실패를 각 13개 관측,
+`verification/traces/assistant_trace_smoke.py`는 무료 대역 모델·도구·검색으로 정상과 map 일부 실패를 각 13개 관측,
 시간 초과를 5개 관측으로 생성합니다. 실제 모델 호출마다 `GENERATION`을 별도로 기록하며 일반 단계는 `SPAN`으로 유지합니다.
-기존 `smoke.py`가 같은 Langfuse client 생애 안에서 근거 답변·검색과
-함께 저장·재조회합니다. 상세 근거 RAG의 캐시·실패와 답변 검증 단계를 추가한 현재 `smoke.py`는
+기존 `verification/traces/smoke.py`가 같은 Langfuse client 생애 안에서 근거 답변·검색과
+함께 저장·재조회합니다. 상세 근거 RAG의 캐시·실패와 답변 검증 단계를 추가한 현재 `verification/traces/smoke.py`는
 LLMOps CI의 기존 필수 작업에서 총 10개 trace·79개 관측을 검증합니다.
 모델 호출 수·미확정 사용량을 잘못 기록하거나 병렬 판단의 부모가 끊기면 검사에 실패합니다.
 실제 Core 검색 검사의 별도 네 trace·63개 관측도 유지합니다.
@@ -795,7 +814,7 @@ Web은 Node.js 24.19.0과 pnpm 11.22.0을 사용했다.
 
 `skn-64` 이후 작업은 Core의 첫 도우미 호출과 관심 공고 자료 준비·재호출을 AI 노드 trace에 연결합니다.
 검색과 도우미가 하나의 Core OTLP provider를 사용하며 새 의존성은 없습니다.
-`core_assistant_trace.py`는 격리된 실제 Core → AI → 무료 OpenAI HTTP 대역 경로에서
+`verification/traces/core_assistant_trace.py`는 격리된 실제 Core → AI → 무료 OpenAI HTTP 대역 경로에서
 정상 200·모델 오류 503·시간 초과 504의 세 trace를 Langfuse에서 다시 읽습니다.
 정상 7개·실패 각 5개 관측의 부모 연결, 외부 trace ID 무시, 오류 코드, 요청당 모델 호출 1회,
 사용량 누락을 0으로 바꾸지 않는 동작과 본문·비밀 키 미수집을 검사합니다.
@@ -833,7 +852,7 @@ LLMOps CI가 기존 실제 Core 검색 검사와 같은 서버에서 도우미 �
 임베딩 실제 요청마다 `evidence.embedding.request` 하위 관측을 추가했습니다.
 `evidence.index.embedding`/`evidence.search.embedding` 부모 아래 배치 순서·크기·토큰 추정/상한과
 제공자 보고 사용량을 확인합니다. 캐시 재사용은 새 호출로 세지 않으며, 사용량 누락·불일치와 응답 유실은
-미확인 상태로 남깁니다. `core_evidence_trace.py`와 RAG 캡처는 추가 관측의 부모·사용량·캐시 계약도
+미확인 상태로 남깁니다. `verification/traces/core_evidence_trace.py`와 RAG 캡처는 추가 관측의 부모·사용량·캐시 계약도
 검증하고 늦게 도착하는 하위 관측까지 기다립니다. 요청 상한 설정은
 [AI Service](../../backend/ai-service/README.md)의 임베딩 설정 설명을 참고하세요.
 Ops 누적 입력 예약·전체 RAG 예산 장부 연결은 아직 후속 작업입니다.
@@ -843,17 +862,17 @@ Langfuse에서 `support-program-evidence`로 필터하거나 Core의 `support_pr
 조회합니다. 설정은 기존 Core·AI의 같은 프로젝트 키를 그대로 사용하며 운영 화면의 **AI 실행 추적 ↗**가
 검색·도우미·상세 근거의 세 이름을 안내합니다. [단계 트리](../../backend/core-service/README.md#상세-공고-rag-분산-추적)를 참고하세요.
 
-`evidence_trace_smoke.py`는 합성 Core 부모와 실제 AI Router·Service·Agent, 메모리 Qdrant 및 HTTP 모델 대역으로
+`verification/traces/evidence_trace_smoke.py`는 합성 Core 부모와 실제 AI Router·Service·Agent, 메모리 Qdrant 및 HTTP 모델 대역으로
 색인→검색→답변을 두 번 실행합니다. 첫 요청 15개, 캐시 재사용 11개, 색인 미준비 실패 2개 관측을 확인합니다.
 부모 연결·캐시 상태·실패 단계·사용량 미확정·본문 미수집을 검사하며 임베딩은 2회, 답변은 2회의 대역 호출만 합니다.
-이 세 trace는 기존 `smoke.py`에 포함돼 CI에서 실제 Langfuse 저장 후 API 재조회로도 확인합니다.
-`test_search_trace_smoke.py`는 잘못된 부모·캐시 metadata를 검사기가 거절하는지도 검증합니다.
+이 세 trace는 기존 `verification/traces/smoke.py`에 포함돼 CI에서 실제 Langfuse 저장 후 API 재조회로도 확인합니다.
+`tests/test_search_trace_smoke.py`는 잘못된 부모·캐시 metadata를 검사기가 거절하는지도 검증합니다.
 
 ```bash
 # backend/ai-service, Python 3.12. 평가 실행기와 API 경로는 별도 테스트로 확인합니다.
 uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m pytest \
   tests/support_program_evidence/test_rag_tracing.py \
-  ../../infrastructure/llmops/test_search_trace_smoke.py
+  ../../infrastructure/llmops/tests/test_search_trace_smoke.py
 uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m pytest \
   ../../llm-evaluation-pipelines/engine/tests/test_evaluate.py \
   ../../llm-evaluation-pipelines/orchestration/tests/test_execution_spec.py
@@ -885,7 +904,7 @@ Ruff·oxlint, 실행 명세 정합성, 문서 링크와 `git diff --check`도 �
 
 ### 실제 Core를 거치는 상세 RAG 통합 검사
 
-`core_evidence_trace.py`와 `verify-catalog-separation.py --evidence-traces-output`을 추가했습니다.
+`verification/traces/core_evidence_trace.py`와 `verify-catalog-separation.py --evidence-traces-output`을 추가했습니다.
 기존 격리 프로젝트에서 `POST /api/v1/support-programs/detail/answers`를 호출하고 Core 로그의 실제 trace ID로
 Langfuse를 재조회합니다. 호출 경로는 다음과 같습니다.
 
@@ -939,14 +958,14 @@ LLMOps CI가 같은 기존 통합 단계에서 실행하고 `work/llmops-ci/core
 해당 커밋의 필수 CI 5개 모두 성공했습니다. 후속 평가 범위 변경의 CI 결과를 대신하지 않습니다.
 
 로컬 명령은 Python 3.12의 기존 가상환경에서 실행했습니다(`uv`는 로컬 PATH에 없음).
-`test_core_evidence_trace.py`, 기존 Core 검색·도우미 검사기, `test_catalog_separation_config.py`의 관련 테스트
+`tests/test_core_evidence_trace.py`, 기존 Core 검색·도우미 검사기, `test_catalog_separation_config.py`의 관련 테스트
 91건이 통과했습니다. 최초 localhost HTTP 테스트는 샌드박스의 포트 바인딩 제한으로 실행되지 못했고,
 권한을 허용한 재실행에서 통과했습니다. 새 검사기 Ruff·포맷, 워크플로 YAML·Bash와 문서 링크도 확인했습니다.
 전체 잠금 환경·컨테이너 검증은 CI에 맡기며 Ops 전체 RAG 품질 평가와 사람 검토 기준 확보는 후속 범위입니다.
 
 ### Core 다중 청크 검색과 인용 검증
 
-LLMOps CI에서 [검색 검증 도구](core_evidence_retrieval.py)는 격리된 Core와 AI Service에
+LLMOps CI에서 [검색 검증 도구](verification/traces/core_evidence_retrieval.py)는 격리된 Core와 AI Service에
 가상 공고 두 버전으로 총 10건을 요청합니다. 실제 Core가 만든 청크 6개 중 Qdrant가 반환한
 상위 5개의 ID·순위와 답변에 전달한 문단, 공개 응답의 인용을 대조합니다.
 검색에서 근거를 놓친 경우와 검색된 근거를 답변에서 인용하지 않은 경우를 구분하고,
@@ -996,14 +1015,14 @@ cd backend/ai-service
 uv run --project ../../llm-evaluation-pipelines --locked --no-editable --extra dev --group integration python -m pytest \
   tests/test_config.py tests/test_bootstrap.py tests/test_container_image_contract.py \
   tests/support_program_evidence/test_agent.py tests/support_program_evidence/test_tracing.py tests/test_search_tracing.py \
-  ../../infrastructure/llmops/test_search_trace_smoke.py \
+  ../../infrastructure/llmops/tests/test_search_trace_smoke.py \
   ../../llm-evaluation-pipelines/engine/tests ../../llm-evaluation-pipelines/tests ../../llm-evaluation-pipelines/orchestration/tests
 ```
 
 [GovBiz CI](../../.github/workflows/ci.yml)는 기존 전체 AI 검증과 평가 도구 무료 테스트를 유지한다.
 [LLMOps CI](../../.github/workflows/llmops-ci.yml)는 Python 3.12에서 실제 로컬 Langfuse·Prefect 저장·조회 검증을 수행한다.
 React 운영 연결과 Core 변경도 LLMOps CI 대상이며 Node 24의 Vite 프록시를 통해 Ops smoke를 실행한다.
-CI는 `compose.auth-test.yaml`로 실제 Core와 별도 빈 MySQL을 추가하고 `--seed-dev-accounts`로
+CI는 `verification/compose.auth-test.yaml`로 실제 Core와 별도 빈 MySQL을 추가하고 `--seed-dev-accounts`로
 fixture 계정만 생성한다. 일반 회원 접근 거절, 기존 로그인 API로 관리자 로그인, 평가·보고서,
 Core 로그아웃 후 Ops 접근 거절을 검증한다. 이 fixture는 일반 개발 실행에 포함하지 않으며
 기존 개발 회원 DB·볼륨을 공유하지 않는다. 개발 서버에서는 seed 플래그를 사용하지 않는다.
@@ -1110,7 +1129,7 @@ Python 3.12 검사 컨테이너와 일회용 MySQL 8.4에서 정리·기존 예�
 통과했다. 로컬 DB 검증은 `manage.py test apps.evaluations.test_budget_cleanup
 apps.evaluations.test_budget_reporting apps.evaluations.test_budget apps.evaluations.test_cancellation
 --noinput` 범위다. 초기 73개 이후 경합 회귀 1개를 추가해 정리 19개를 다시 확인했으며 중복 합산하지 않았다.
-변경한 무료 도구 검증은 `test_cancellation_smoke.py` **45개**가 통과했다. 첫 실행에서 localhost
+변경한 무료 도구 검증은 `tests/test_cancellation_smoke.py` **45개**가 통과했다. 첫 실행에서 localhost
 바인딩 제한으로 실행되지 못한 HTTP 대역 테스트는 로컬 포트 사용이 가능한 환경에서 재검증했다.
 React `BudgetPanel.test.tsx`와 `App.ops.test.tsx`는 합계 **65개**, 타입·Oxlint·Ruff·포맷,
 Django 설정·migration 정합성과 실행 명세 검사가 통과했다. Ruff는 이미 설치된 Python 3.12
@@ -1136,7 +1155,7 @@ C2는 실행기가 정산 전에 서명된 사용량 증거를 저장하고, 운
   `../../llm-evaluation-pipelines/engine/tests/{test_budget_client,test_evaluate}.py`와
   `../../llm-evaluation-pipelines/orchestration/tests/{test_ops_flow,test_execution_spec}.py`:
   **126개** 통과. 모델 HTTP는 대역이며 정산 실패 후 증거 보존, 미확인 응답의 증거 미생성도 확인했다.
-- `../../infrastructure/llmops/test_cancellation_smoke.py`: **51개** 통과. 로컬 HTTP 대역의 소켓을
+- `../../infrastructure/llmops/tests/test_cancellation_smoke.py`: **51개** 통과. 로컬 HTTP 대역의 소켓을
   허용한 환경에서 실행했으며 외부 모델 전송은 없었다.
 - Node 24·pnpm 11.22의 `pnpm test src/presentation/features/ops/BudgetPanel.test.tsx`: **24개** 통과.
   변경 Web 파일 Oxlint와 `pnpm exec tsc -b --pretty false`, Ops/통합 도구 Ruff·포맷 검사 통과.
@@ -1467,16 +1486,16 @@ Prefect 실행 ID·콘텐츠 평가 ID와 모델 호출 0회가 유지됐다. �
 
 ### 실제 취소·예산 통합 검증
 
-[cancellation_smoke.py](cancellation_smoke.py)는 일회용 `govbiz-cancel-test-<UUID>` 프로젝트에서
+[cancellation_smoke.py](verification/cancellation/cancellation_smoke.py)는 일회용 `govbiz-cancel-test-<UUID>` 프로젝트에서
 실제 MySQL 8.4, Django Ops, Prefect 서버/실행기, Langfuse를 실행한다.
 접수·취소는 관리자/CSRF HTTP API를, claim·authorize·settle·close는 실제 내부 HTTP API를 거친다.
 Core의 관리자 응답은 테스트 대역으로 제공하며, 실제 Core 인증 연동은 앞선 기존 CI 단계에서 검증한다.
 모델 응답은 격리된 HTTP 대역으로 제공한다. 이 결과는 모델·검색·RAG 품질 측정이 아니다.
 
 읽기 전용으로 마운트한
-[cancellation_runner.py](cancellation_runner.py)가 실제 `pipelines.orchestration.flows.evaluate_saved_capture.fn`을
+[cancellation_runner.py](verification/cancellation/cancellation_runner.py)가 실제 `pipelines.orchestration.flows.evaluate_saved_capture.fn`을
 Prefect flow 안에서 호출하고, 명세 검증과 예산 승인을 통과한 모델 요청만 대역으로 전달한다.
-[cancellation_probe.py](cancellation_probe.py)는 실제 Ops/Prefect HTTP 처리 전 실패 또는 처리 후
+[cancellation_probe.py](verification/cancellation/cancellation_probe.py)는 실제 Ops/Prefect HTTP 처리 전 실패 또는 처리 후
 응답 유실을 주입한다. 기존 개발용 `.env`는 읽지 않고 비밀값을 매번 생성하며, 모든 테스트 서비스는
 Docker `internal: true` 네트워크만 사용한다. 모델 대역도 지정 URL 이외의 전송을 거절한다.
 
@@ -1527,10 +1546,10 @@ close HTTP 실패 직후 전체 예약이 유지되는지 확인한 뒤, 별도 
 
 ```bash
 # 저장소 루트: Python 3.12, Linux 컨테이너가 가능한 Docker Engine + Compose 필요
-llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/cancellation_smoke.py --output work/llmops-ci/cancellation.json
+llm-evaluation-pipelines/.venv/bin/python infrastructure/llmops/verification/cancellation/cancellation_smoke.py --output work/llmops-ci/cancellation.json
 
 # backend/ai-service: 서버/유료 API 없이 도구 계약과 SDK→HTTP 대역 확인
-uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m pytest ../../infrastructure/llmops/test_cancellation_smoke.py ../../infrastructure/llmops/test_ops_smoke.py -q
+uv run --project ../../llm-evaluation-pipelines --locked --extra dev python -m pytest ../../infrastructure/llmops/tests/test_cancellation_smoke.py ../../infrastructure/llmops/tests/test_ops_smoke.py -q
 ```
 
 실행 흐름은 `테스트 클라이언트 → Ops → MySQL 예약·Prefect 접수 → 실제 평가 실행기 →
@@ -1590,7 +1609,7 @@ Compose 5.3.1에서 수정본의 실제 11개 시나리오가 모두 통과했�
 기록(`cancellation-local.json`, `cancellation-python312.json`)은 git 제외 로컬 파일로 보존한다.
 이 결과를 내부 HTTP 방식으로 통합한 최신 커밋의 실제 컨테이너 검증 결과로 대체하지 않는다.
 
-리베이스 충돌 해결 후 Python 3.12에서 `test_cancellation_smoke.py`와 `test_ops_smoke.py`의
+리베이스 충돌 해결 후 Python 3.12에서 `tests/test_cancellation_smoke.py`와 `tests/test_ops_smoke.py`의
 무료 회귀 테스트 **46개**, Ruff 검사·포맷, Compose 내부 네트워크·포트 미게시 검사,
 CI YAML·Python 실행 경로, `git diff --check`가 통과했다. 실제 서버의 11개 시나리오와 전체 필수
 검증은 리베이스된 최신 SHA의 GitHub Actions에서 확인하며, 실행 중·대기는 통과로 표시하지 않는다.

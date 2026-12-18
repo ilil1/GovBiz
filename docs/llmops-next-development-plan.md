@@ -1007,7 +1007,7 @@ exec를 포함해 6.11초였으며, 이 결과만으로 이전 원인이나 재�
 
 로컬 검사기 검증(2026-10-03):
 
-- Python 3.12로 `infrastructure/llmops/test_cancellation_smoke.py` **104개** 통과.
+- Python 3.12로 `infrastructure/llmops/tests/test_cancellation_smoke.py` **104개** 통과.
   GET/POST 타임아웃의 재전송 금지, Docker 명령 실패·비정상 JSON 분류, 민감한 문자열 제외,
   최근 32개 제한, 실패 보고서 저장·일회용 환경 정리를 포함한다.
 - 변경 Python 파일의 Ruff 검사·포맷 확인 통과. PATH에 `uv`가 없어 기존
@@ -1083,7 +1083,7 @@ CI는 성공했고 GovBiz·[LLMOps CI](https://github.com/ilil1/SKN34-4th-1Team/
   전체 DB/컨테이너 검증은 기존 CI에 맡기며 사용자 개발 서버·DB·볼륨은 변경하지 않았다.
 
 명령은 저장소 루트에서 `llm-evaluation-pipelines/.venv/bin/python -m pytest` 뒤에 각각
-`infrastructure/llmops/test_cancellation_smoke.py -q`,
+`infrastructure/llmops/tests/test_cancellation_smoke.py -q`,
 `llm-evaluation-pipelines/orchestration/tests/test_rag_live.py -q`를 붙여 실행했다.
 CI는 기존 LLMOps 검사기 테스트 및 GovBiz의 전체 평가 도구 테스트가 두 파일을 포함한다.
 
@@ -1169,7 +1169,7 @@ RAG 비활성 상태에서는 올바른 신규 실행 요청을 HTTP 400으로 �
 로컬 검증:
 
 - 검사기 계약·실패 조건·옵션 가드 **77건**:
-  `llm-evaluation-pipelines/.venv/bin/python -m pytest infrastructure/llmops/test_ops_smoke.py -q`.
+  `llm-evaluation-pipelines/.venv/bin/python -m pytest infrastructure/llmops/tests/test_ops_smoke.py -q`.
   HTTP 응답 대역 검증이며 실제 서버 왕복 성공을 의미하지 않는다.
 - Python 3.12·격리 MySQL 8.4에서 `python manage.py test apps.evaluations.test_rag_baselines --noinput`
   **11건** 통과. 기준 지정·철회·동시성·기존 데이터 migration 보존, Django check·migration 정합성을 확인했다.
@@ -2815,7 +2815,7 @@ skn-48의 별도 ingress는 중복되어 제외하고 Python 3.12 실행 고정,
 | 접수·검토·품질 판정 | [실행 명세](../backend/ops-service/apps/evaluations/execution_spec.py), [품질 판정](../backend/ops-service/apps/evaluations/quality.py), [정책](../backend/ops-service/apps/evaluations/quality_policy.py) | 버전 고정·자료/사례 검토·판정·기준 지정은 구현됐다. 현재 모델의 사람 검토 기준 확보는 별도 운영 증거가 필요하다. 이번 검토에서 운영 DB의 검토 여부는 확인하지 않았다. |
 | 누적 호출·출력 예산 | [budget.py](../backend/ops-service/apps/evaluations/budget.py), [모델](../backend/ops-service/apps/evaluations/models.py) | DB 전역 예약·단일 소유권·정산·초과 차단은 구현됐다. 입력 토큰/금액/기간 한도는 없다. |
 | 평가 취소 | [services.py](../backend/ops-service/apps/evaluations/services.py), [취소 테스트](../backend/ops-service/apps/evaluations/test_cancellation.py) | 요청자 권한·취소 기록·신규 승인 차단·종료 확인·환급 경합은 구현됐다. 실제 실행기 중단 11개 시나리오를 추가했으며, 아래 PR A의 최신 검증 상태를 따른다. |
-| 실서버 CI | [LLMOps CI](../.github/workflows/llmops-ci.yml), [Ops smoke](../infrastructure/llmops/ops_smoke.py), [취소 smoke](../infrastructure/llmops/cancellation_smoke.py) | 저장 응답·인증·재접수·보고서·무료 복구·실행 명세 불일치 검증에 11개 취소·예산 시나리오를 연결했다. skn-43 CI의 포트 조회 실패와 후속 수정·검증 상태는 아래 PR A에서 구분한다. |
+| 실서버 CI | [LLMOps CI](../.github/workflows/llmops-ci.yml), [Ops smoke](../infrastructure/llmops/verification/ops_smoke.py), [취소 smoke](../infrastructure/llmops/verification/cancellation/cancellation_smoke.py) | 저장 응답·인증·재접수·보고서·무료 복구·실행 명세 불일치 검증에 11개 취소·예산 시나리오를 연결했다. skn-43 CI의 포트 조회 실패와 후속 수정·검증 상태는 아래 PR A에서 구분한다. |
 | 한도 변경·장부 조회 | [조회·감사](../backend/ops-service/apps/evaluations/budget_reporting.py), [공개 API](../backend/ops-service/apps/evaluations/urls.py), [웹 계약](../frontend/web/src/data/ops/opsApi.ts) | 후속 PR B 구현으로 관리자 읽기 API·React 표시·CLI 감사 이력을 추가했다. 새 migration 적용과 해당 변경의 필수 CI는 현재 구현 절의 상태를 따른다. |
 | 미확인 예약 복구 | [worker_action/close_after_cancellation](../backend/ops-service/apps/evaluations/budget.py), [평가 flow](../llm-evaluation-pipelines/orchestration/flows.py) | claim은 실행 try/finally 앞에 있고 close 실패를 자동 재정산하지 않는다. 취소 기록 없는 FAILED/CRASHED 등은 동기화에서 예약을 정리하지 않으며 종료된 실행에는 새 취소도 거절한다. closed 예약의 늦은 settle도 거절한다. 보수적으로 한도를 유지하지만 이를 안전하게 정리하는 별도 경로가 필요하다. |
 | 추적·평가 범위 | [tracing.py](../backend/ai-service/app/tracing.py), [evaluate.py](../llm-evaluation-pipelines/engine/evaluators/evaluate.py) | 기준 검토 이후 Core→AI 검색 단계·임베딩/랭킹·선택 추적과 Ops 이동 링크를 추가했다. 상세 범위·미검증 항목은 [실행 안내](../infrastructure/llmops/README.md#지원사업-ai-검색-추적)를 참조한다. 고정 근거 평가는 synthetic·ai-authored, 최대 3문서·12사례이며 자동 의미 충실도는 미측정이다. |
@@ -2907,7 +2907,7 @@ Compose/네트워크 동작 중 원인을 확정할 수 없었다. 아래 범위
 **탈락 기준:** skip, 시간 초과를 성공으로 처리, 강제로 CANCELLED를 기록해 중단을 흉내 냄,
 기존 유료 호출 재시도 정책 변경. 이 PR에서 운영 스케줄·유료 평가는 활성화하지 않는다.
 
-구현 현황: [취소 통합 도구](../infrastructure/llmops/cancellation_smoke.py)와
+구현 현황: [취소 통합 도구](../infrastructure/llmops/verification/cancellation/cancellation_smoke.py)와
 [테스트 실행 안내](../infrastructure/llmops/README.md#실제-취소예산-통합-검증)를 추가했다.
 위 행렬을 승인 응답 유실·첫 승인 전 취소까지 포함한 11개 시나리오로 구성하고 기존 필수 LLMOps CI
 job에 연결했다. 모델 응답과 Core 인증 fixture를 제외한 Ops·MySQL·Prefect·평가·Langfuse 경로를

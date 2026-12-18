@@ -6,10 +6,11 @@ from pathlib import Path
 
 
 def main():
-    directory = Path(__file__).resolve().parent
+    scripts = Path(__file__).resolve().parent
+    directory = scripts.parent
     for filename, script in ((".env", "init_env.py"), (".env.ops", "init_ops_env.py")):
         if not (directory / filename).exists():
-            subprocess.run([sys.executable, str(directory / script)], check=True)
+            subprocess.run([sys.executable, str(scripts / script)], check=True)
     subprocess.run(
         [
             "docker",

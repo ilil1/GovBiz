@@ -5,14 +5,17 @@ import copy
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import check_ops_snapshot as rehearsal
-import ops_snapshot as snapshot
-import ops_snapshot_files as storage
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backup"))
+
+import check_ops_snapshot as rehearsal  # noqa: E402
+import ops_snapshot as snapshot  # noqa: E402
+import ops_snapshot_files as storage  # noqa: E402
 
 
 class SqlTransportTests(unittest.TestCase):
@@ -276,9 +279,8 @@ class PreflightTests(unittest.TestCase):
                 snapshot.preflight(self.ops, self.mysql)
 
     def test_live_active_runs_reservations_schedules_rejected(self):
-        for setting in (
-            *[name + "=true" for name in snapshot.FLAGS],
-        ):
+        for name in snapshot.FLAGS:
+            setting = name + "=true"
             ops = copy.deepcopy(self.ops)
             ops["Config"]["Env"].append(setting)
             with self.subTest(setting=setting), self.assertRaises(ValueError):

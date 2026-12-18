@@ -14,8 +14,8 @@ COPY packages/govbiz-evaluation-contracts /build/packages/govbiz-evaluation-cont
 COPY llm-evaluation-pipelines/pyproject.toml llm-evaluation-pipelines/uv.lock llm-evaluation-pipelines/__init__.py llm-evaluation-pipelines/serve.py /build/llm-evaluation-pipelines/
 COPY llm-evaluation-pipelines/orchestration /build/llm-evaluation-pipelines/orchestration
 COPY llm-evaluation-pipelines/engine /build/llm-evaluation-pipelines/engine
-COPY infrastructure/llmops/bundle_runner_inputs.py /build/infrastructure/llmops/bundle_runner_inputs.py
-RUN python infrastructure/llmops/bundle_runner_inputs.py --root /build \
+COPY infrastructure/llmops/scripts/bundle_runner_inputs.py /build/infrastructure/llmops/scripts/bundle_runner_inputs.py
+RUN python infrastructure/llmops/scripts/bundle_runner_inputs.py --root /build \
     && uv sync --project llm-evaluation-pipelines --locked --no-dev --no-editable \
     && /app/pipelines/.venv/bin/python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 

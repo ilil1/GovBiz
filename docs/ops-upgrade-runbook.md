@@ -514,7 +514,7 @@ umask 077
 OPS_DB_BACKUP_DIR="$HOME/.local/share/govbiz-backups/ops-db"
 install -d -m 700 "$OPS_DB_BACKUP_DIR"
 OPS_DB_BACKUP_KEY="$OPS_DB_BACKUP_DIR/snapshot.key"
-python3 -B infrastructure/llmops/ops_snapshot.py init-key --key-file "$OPS_DB_BACKUP_KEY"
+python3 -B infrastructure/llmops/backup/ops_snapshot.py init-key --key-file "$OPS_DB_BACKUP_KEY"
 OPS_DB_BACKUP_FILE="$OPS_DB_BACKUP_DIR/ops-$(date -u +%Y%m%dT%H%M%SZ).enc"
 python3 -B infrastructure/gitops/scripts/ops_db_snapshot.py backup \
   --state-dir "$OPS_STATE_DIR" --key-file "$OPS_DB_BACKUP_KEY" --output "$OPS_DB_BACKUP_FILE"
@@ -742,7 +742,7 @@ Django·WSGI 코드의 암호화 키 복원을 검사한다. 로컬에서는 `OP
 아래 기본 복원은 원본 DB를 그대로 검증하는 재해 복구 경로다.
 
 동일한 평가 원본에 대한 사람 검토를 새 DB에서 반복할 필요는 없다.
-[ops_snapshot.py](../infrastructure/llmops/ops_snapshot.py)는 **Ops 전체 DB와 /results,
+[ops_snapshot.py](../infrastructure/llmops/backup/ops_snapshot.py)는 **Ops 전체 DB와 /results,
 /evaluation-data 파일을 암호화 백업하고 별도의 새 Compose DB·볼륨에 복원**한다.
 검토 사유·승인자 FK·버전·시각·품질 판정·비교 기준·예산을 그대로 보존한다.
 승인 API를 다시 호출하거나 새로운 답변을 자동 승인하지 않는다.
@@ -770,10 +770,10 @@ DB 덤프와 파일은 메모리에서 처리한다. AES-256-CBC/PBKDF2 암호�
    백업 중에는 Ops 화면이 일시적으로 연결되지 않을 수 있다.
 
 ~~~bash
-python3 infrastructure/llmops/ops_snapshot.py init-key \
+python3 infrastructure/llmops/backup/ops_snapshot.py init-key \
   --key-file /absolute/private/ops-backups/recovery.key
 
-python3 infrastructure/llmops/ops_snapshot.py backup \
+python3 infrastructure/llmops/backup/ops_snapshot.py backup \
   --ops-container govbiz-llmops-ops-service-1 \
   --mysql-container govbiz-llmops-ops-mysql-1 \
   --key-file /absolute/private/ops-backups/recovery.key \
@@ -794,7 +794,7 @@ docker image save로 보관하고 대상에서 docker image load로 먼저 가�
 tag로 대체 이미지를 받거나 다른 아키텍처 이미지로 자동 교체하지 않는다.
 키·암호화 백업·이 도구를 준비한 뒤 아직 존재하지 않는 대상 폴더를 지정한다.
 
-    python3 infrastructure/llmops/ops_snapshot.py restore \
+    python3 infrastructure/llmops/backup/ops_snapshot.py restore \
       --archive /absolute/private/ops-backups/reviewed-e01.enc \
       --key-file /absolute/private/ops-backups/recovery.key \
       --directory /absolute/private/ops-restored-e01
@@ -831,7 +831,7 @@ tag로 대체 이미지를 받거나 다른 아키텍처 이미지로 자동 교
 완료했다. 범위와 남은 인증 연결은 [후속 개발 기록](llmops-next-development-plan.md)에 정리했다.
 
     python3 -B -m unittest discover -s infrastructure/llmops -p test_ops_snapshot.py
-    python3 -B infrastructure/llmops/check_ops_snapshot.py
+    python3 -B infrastructure/llmops/backup/check_ops_snapshot.py
 
 ### CI에서 수행하는 Ops 전체 DB 복원 검증
 
@@ -1121,7 +1121,7 @@ Pod 상태와 Compose 컨테이너·브리지 상태를 함께 확인한다. Pre
 OPS_SOURCE_SHA=$(git rev-parse HEAD)
 OPS_TARGET_IMAGE="govbiz-ops-service:sha-$OPS_SOURCE_SHA"
 docker build --tag "$OPS_TARGET_IMAGE" backend/ops-service
-dc_bridge config --format json | python3 infrastructure/llmops/check_ops_compose.py
+dc_bridge config --format json | python3 infrastructure/llmops/verification/check_ops_compose.py
 dc_bridge build evaluation-runner
 ```
 

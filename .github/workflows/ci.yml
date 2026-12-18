@@ -203,7 +203,7 @@ jobs:
 
       - name: Prepare approved evaluation package resources
         working-directory: .
-        run: python infrastructure/llmops/bundle_runner_inputs.py
+        run: python infrastructure/llmops/scripts/bundle_runner_inputs.py
 
       - name: Verify worker packages without backend source imports
         working-directory: .
