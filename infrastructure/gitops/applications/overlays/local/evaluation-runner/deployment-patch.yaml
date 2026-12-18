@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evaluation-runner
+  namespace: govbiz-evaluation
+spec:
+  template:
+    spec:
+      containers:
+      - name: evaluation-runner
+        env:
+        - name: LLMOPS_BUDGET_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: llmops-runner
+              key: LLMOPS_BUDGET_TOKEN
+        - name: LANGFUSE_PUBLIC_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llmops-runner
+              key: LANGFUSE_PUBLIC_KEY
+        - name: LANGFUSE_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: llmops-runner
+              key: LANGFUSE_SECRET_KEY
+        resources:
+          limits:
+            cpu: '1'
+            memory: 2Gi
+          requests:
+            cpu: 250m
+            memory: 512Mi
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: restored-results

@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: core-service
+  namespace: govbiz-msa
+spec:
+  template:
+    spec:
+      containers:
+      - name: core-service
+        env:
+        - name: ACCOUNT_COOKIE_SECURE
+          value: 'false'
+        - name: ACCOUNT_OAUTH_CALLBACK_BASE_URL
+          value: http://localhost:18173
+        - name: ACCOUNT_OAUTH_FRONTEND_BASE_URL
+          value: http://localhost:18173
+        - name: APP_CORS_ALLOWED_ORIGIN
+          value: http://localhost:18173
+        - name: DAILY_REPORT_FRONTEND_BASE_URL
+          value: http://localhost:18173
+        - name: LANGFUSE_ENVIRONMENT
+          value: development
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: ACCOUNT_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: ACCOUNT_JWT_SECRET
+        - name: CATALOG_INTERNAL_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: CATALOG_INTERNAL_TOKEN
+        - name: DOCUMENT_INTERNAL_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: DOCUMENT_INTERNAL_TOKEN
+        - name: ASSISTANT_TOOLS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: ASSISTANT_TOOLS_TOKEN
+        - name: LANGFUSE_PUBLIC_KEY
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: LANGFUSE_PUBLIC_KEY
+        - name: LANGFUSE_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: LANGFUSE_SECRET_KEY
+        resources:
+          limits:
+            cpu: '2'
+            memory: 1Gi
+          requests:
+            cpu: 100m
+            memory: 512Mi

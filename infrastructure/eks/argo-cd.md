@@ -137,7 +137,7 @@ Application의 기존 Kustomize patch에 `/spec/template/spec/nodeSelector`를 �
 기존 두 노드에 자동 확장을 적용할 때는 [자동 확장 안내](autoscaling/README.md)를 먼저 따른다.
 Core·AI는 HPA가 replica 수를 관리하므로 Application의 해당 두 Deployment에만
 `/spec/replicas` 무시와 `RespectIgnoreDifferences=true`를 적용한다. EKS Overlay에서 `nodeSelector`를 관리한다.
-Core의 정상 종료 설정은 [EKS Overlay](../gitops/applications/overlays/eks/runtime.yaml)에서 관리한다. 자동 배포는 평가·DB의
+Core의 정상 종료 설정은 [EKS Overlay](../gitops/applications/overlays/eks/core-service/deployment-patch.yaml)에서 관리한다. 자동 배포는 평가·DB의
 단일 실행 조건과 정확한 이미지·소스·최종 준비 상태 검증을 계속 유지한다.
 
 1. `EKS_RELEASE_ENABLED=false`를 유지하고 기존 CodeBuild 배포가 종료됐는지 확인합니다.
@@ -191,12 +191,11 @@ Deployment 5개의 환경변수·노드 배치·결과 PVC 참조를 대조합�
 | 항목 | 관리 위치 |
 |---|---|
 | 공통 환경변수와 서비스 주소 | [서비스별 Base](../gitops/applications/base/)의 `deployment.yaml` |
-| 환경별 환경변수와 노드 선택자 | [EKS Overlay](../gitops/applications/overlays/eks/runtime.yaml) |
-| Catalog·Ops와 DB의 노드 배치 조건 | [EKS 배치 패치](../gitops/applications/overlays/eks/) |
-| 컨테이너별 CPU·메모리 요청량과 한도 | [EKS 리소스 설정](../gitops/applications/overlays/eks/resources.yaml) |
-| Core·AI의 HPA 범위, CPU 목표, 롤링 업데이트와 분산 배치 | [EKS 자동 확장 설정](../gitops/applications/overlays/eks/autoscaling/) |
-| Secret 이름과 키 | [EKS Secret 참조](../gitops/applications/overlays/eks/secret-references.yaml) |
-| 실행기의 결과 PVC 이름 | [EKS 저장소 설정](../gitops/applications/overlays/eks/storage.yaml)의 `claimName` |
+| 환경별 변수·Secret 참조·노드 선택자·CPU·메모리 | [EKS Overlay](../gitops/applications/overlays/eks/)의 서비스별 `deployment-patch.yaml` |
+| DB와 같은 노드에 배치할 조건 | [Catalog](../gitops/applications/overlays/eks/catalog-service/deployment-patch.yaml) · [Ops](../gitops/applications/overlays/eks/ops-service/deployment-patch.yaml) |
+| 롤링 업데이트와 분산 배치 | [Core](../gitops/applications/overlays/eks/core-service/deployment-patch.yaml) · [AI](../gitops/applications/overlays/eks/ai-service/deployment-patch.yaml) |
+| HPA 범위와 CPU 목표 | [Core HPA](../gitops/applications/overlays/eks/core-service/hpa.yaml) · [AI HPA](../gitops/applications/overlays/eks/ai-service/hpa.yaml) |
+| 실행기의 결과 PVC 이름 | [평가 실행기](../gitops/applications/overlays/eks/evaluation-runner/deployment-patch.yaml)의 `claimName` |
 | 비밀번호와 API 키 원문 | 각 namespace의 Kubernetes Secret |
 
 [앱 배포 도구](../gitops/scripts/app_manifests.py)는 기존 Deployment의 Secret 이름·키와 실행기 PVC 이름을 Git 설정과 대조합니다.

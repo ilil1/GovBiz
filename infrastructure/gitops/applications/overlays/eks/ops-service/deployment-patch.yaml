@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ops-service
+  namespace: govbiz-msa
+spec:
+  template:
+    spec:
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: ops-mysql
+            namespaces:
+            - govbiz-msa
+            topologyKey: kubernetes.io/hostname
+      containers:
+      - name: ops-service
+        env:
+        - name: DJANGO_COOKIE_SECURE
+          value: 'true'
+        - name: LANGFUSE_ENVIRONMENT
+          value: production
+        - name: OPS_WEB_URL
+          value: https://govbiz.vercel.app
+        - name: DJANGO_CSRF_TRUSTED_ORIGINS
+          value: https://govbiz.vercel.app
+        - name: DJANGO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ops-runtime
+              key: DJANGO_SECRET_KEY
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: ops-runtime
+              key: DB_PASSWORD
+        - name: LLMOPS_BUDGET_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: ops-runtime
+              key: LLMOPS_BUDGET_TOKEN
+        - name: LANGFUSE_PUBLIC_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ops-langfuse
+              key: LANGFUSE_PUBLIC_KEY
+        - name: LANGFUSE_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ops-langfuse
+              key: LANGFUSE_SECRET_KEY
+        resources:
+          limits:
+            cpu: '1'
+            memory: 384Mi
+          requests:
+            cpu: 100m
+            memory: 128Mi
+      nodeSelector:
+        govbiz.io/workload-pool: application

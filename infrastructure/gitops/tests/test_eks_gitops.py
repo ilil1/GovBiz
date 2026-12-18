@@ -89,7 +89,17 @@ class EksGitOpsTests(unittest.TestCase):
         cls.scaled_files = files.copy()
         path = gitops.APP_PATH + "/overlays/eks/kustomization.yaml"
         config = yaml.safe_load(files[path])
-        del config["components"]
+        # Recreate the single-replica installation before Core and AI moved to HPA.
+        for name in ("core-service", "ai-service"):
+            config["resources"].remove(f"{name}/hpa.yaml")
+            file = f"{gitops.APP_PATH}/overlays/eks/{name}/deployment-patch.yaml"
+            patch = yaml.safe_load(files[file])
+            spec = patch["spec"]
+            del spec["replicas"], spec["strategy"]
+            pod = spec["template"]["spec"]
+            del pod["affinity"], pod["terminationGracePeriodSeconds"]
+            del pod["containers"][0]["lifecycle"]
+            files[file] = yaml.safe_dump(patch).encode()
         files[path] = yaml.safe_dump(config).encode()
         cls.source_files = files
         cls.sha = commit_tree(cls.root, files)
@@ -215,7 +225,7 @@ class EksGitOpsTests(unittest.TestCase):
         )
 
     def test_render_uses_tested_git_source_not_dirty_values(self):
-        path = self.root / gitops.APP_PATH / "overlays/eks/resources.yaml"
+        path = self.root / gitops.APP_PATH / "overlays/eks/core-service/deployment-patch.yaml"
         path.parent.mkdir(parents=True)
         path.write_text("invalid dirty configuration")
         self.assertEqual(gitops.bundle(self.root, self.record, TAG), self.files)
@@ -301,17 +311,17 @@ class EksGitOpsTests(unittest.TestCase):
         settings["runtime"]["catalog-service"]["env"]["CUSTOM_PUBLIC_FLAG"] = "false"
         settings["runtime"]["ops-service"]["env"]["OPS_WEB_URL"] = "https://new.example.org"
         files = dict(self.source_files)
-        path = gitops.APP_PATH + "/overlays/eks/runtime.yaml"
-        patches = list(yaml.safe_load_all(files[path]))
-        for row in patches:
-            name = row["metadata"]["name"]
-            pod = row["spec"]["template"]["spec"]
+        for name in ("core-service", "catalog-service", "ops-service"):
+            path = f"{gitops.APP_PATH}/overlays/eks/{name}/deployment-patch.yaml"
+            patch = yaml.safe_load(files[path])
+            env = patch["spec"]["template"]["spec"]["containers"][0]["env"]
             if name == "catalog-service":
-                pod["containers"] = [{"name": name, "env": [{"name": "CUSTOM_PUBLIC_FLAG", "value": "false"}]}]
-            elif name in ("core-service", "ops-service"):
-                for entry in pod["containers"][0]["env"]:
-                    entry["value"] = settings["runtime"][name]["env"][entry["name"]]
-        files[path] = yaml.safe_dump_all(patches).encode()
+                env.append({"name": "CUSTOM_PUBLIC_FLAG", "value": "false"})
+            else:
+                for entry in env:
+                    if "value" in entry:
+                        entry["value"] = settings["runtime"][name]["env"][entry["name"]]
+            files[path] = yaml.safe_dump(patch).encode()
         sha = commit_tree(self.root, files)
         gitops.check_application(app, settings)
         rendered = render_release(gitops.bundle(self.root, receipt(sha), TAG), app)
@@ -449,7 +459,7 @@ class EksGitOpsTests(unittest.TestCase):
     def test_distributed_release_rejects_a_single_replica_minimum(self):
         for name in ("core-service", "ai-service"):
             files = dict(self.scaled_files)
-            path = f"{gitops.APP_PATH}/overlays/eks/autoscaling/{name}/hpa.yaml"
+            path = f"{gitops.APP_PATH}/overlays/eks/{name}/hpa.yaml"
             hpa = yaml.safe_load(files[path])
             hpa["spec"]["minReplicas"] = 1
             files[path] = yaml.safe_dump(hpa).encode()

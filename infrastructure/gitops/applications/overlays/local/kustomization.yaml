@@ -43,7 +43,9 @@ replacements:
     options:
       create: true
 patches:
-- path: secret-references.yaml
-- path: storage.yaml
-- path: runtime.yaml
-- path: resources.yaml
+- path: core-service/deployment-patch.yaml
+- path: catalog-service/deployment-patch.yaml
+- path: ai-service/deployment-patch.yaml
+- path: ops-service/deployment-patch.yaml
+- path: web/deployment-patch.yaml
+- path: evaluation-runner/deployment-patch.yaml

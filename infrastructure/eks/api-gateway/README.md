@@ -140,7 +140,7 @@ Langfuse DB·Redis·MinIO·ClickHouse와 Prefect에는 외부 경로를 추가�
 4. Langfuse 웹과 worker의 `NEXTAUTH_URL`을 새 HTTPS 루트로 맞추고 순서대로 교체해 Ready를 확인한다.
    기존 Secret·DB·볼륨·프로젝트 ID는 유지한다.
 5. Ops `LANGFUSE_PROJECT_URL`을 프로젝트 기본 주소로 바꾼다. Argo가 관리하는 운영 Ops는
-   EKS Overlay의 `runtime.yaml`에서 Ops API·sync와 두 Job에
+   [Ops 배포 패치](../../gitops/applications/overlays/eks/ops-service/deployment-patch.yaml)에서 Ops API·sync와 두 Job에
    같은 값을 보존한다. 다른 환경변수·Secret 참조·노드 배치를 유지하면서 해당 키만 갱신하고
    동기화한다. Deployment만 직접 바꾸면 후속 배포에서 기존 주소로 돌아갈 수 있다.
 6. 관리자 IPv4를 설정하고 Langfuse 자체 HTTPS 로그인·프로젝트 traces 조회를 확인한다.

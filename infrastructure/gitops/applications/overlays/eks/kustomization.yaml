@@ -6,6 +6,8 @@ resources:
 - ../../base/ai-service
 - ../../base/ops-service
 - ../../base/evaluation-runner
+- core-service/hpa.yaml
+- ai-service/hpa.yaml
 replacements:
 - source:
     kind: Deployment
@@ -54,12 +56,8 @@ replacements:
     options:
       create: true
 patches:
-- path: catalog-service-placement.yaml
-- path: ops-service-placement.yaml
-- path: secret-references.yaml
-- path: storage.yaml
-- path: runtime.yaml
-- path: resources.yaml
-components:
-- autoscaling/core-service
-- autoscaling/ai-service
+- path: core-service/deployment-patch.yaml
+- path: catalog-service/deployment-patch.yaml
+- path: ai-service/deployment-patch.yaml
+- path: ops-service/deployment-patch.yaml
+- path: evaluation-runner/deployment-patch.yaml

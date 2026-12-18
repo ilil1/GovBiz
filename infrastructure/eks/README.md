@@ -28,7 +28,7 @@ Langfuse 전용 CloudFront 호스트의 루트(`/`)를 사용하고 기존 VPC o
 재사용한다. 허용된 관리자 IPv4에서 Langfuse 계정으로 별도 로그인하며, 운영 링크에는
 접속자 PC를 뜻하는 `localhost:13000`을 사용하지 않는다.
 
-Core·AI의 EKS 실행 추적과 Ops·AI의 운영 프롬프트 환경은 [EKS Overlay](../gitops/applications/overlays/eks/runtime.yaml)의 `LANGFUSE_ENVIRONMENT: production`으로
+Core·AI의 EKS 실행 추적과 Ops·AI의 운영 프롬프트 환경은 [EKS Overlay](../gitops/applications/overlays/eks/)의 `LANGFUSE_ENVIRONMENT: production`으로
 구분한다. AI와 Ops API, ops-sync에는 `LLMOPS_PROMPT_RELEASES_ENABLED=true`를 적용하고,
 AI에는 `LANGFUSE_ENABLED=true`도 적용한다. Argo CD는 배포 태그의 `release/`에서 Git에 선언된 환경변수와 Secret·PVC 참조를 읽는다. 기존 설정에 값이 없거나 꺼져 있어도 새 Pod에는 활성화되며,
 Secret 참조와 실행기 결과 PVC 연결은 보존한다. AI와 Ops의 Secret은 같은 Langfuse 프로젝트를 가리켜야 한다.

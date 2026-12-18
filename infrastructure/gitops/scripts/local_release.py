@@ -364,7 +364,7 @@ def references(env, managed):
     retained = runtime_environment(env, managed)
     for entry in retained:
         if "valueFrom" not in entry:
-            raise ValueError("Installed environment differs from runtime.yaml, review variable " + entry["name"])
+            raise ValueError("Installed environment differs from deployment-patch.yaml, review variable " + entry["name"])
     return retained
 
 
@@ -374,7 +374,7 @@ def validate_local_references(runtime):
     for name, config in values.items():
         config["env"] = references(config["env"], ())
         if config.pop("nodeSelector", {}) != settings.get(name, {}).get("nodeSelector", {}):
-            raise ValueError("Review installed node placement in local/runtime.yaml")
+            raise ValueError("Review installed node placement in the local deployment-patch.yaml")
     if values != git_references(settings):
         raise ValueError("Secret references or results PVC differ from the local overlay")
 

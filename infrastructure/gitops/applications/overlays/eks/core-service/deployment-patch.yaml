@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: core-service
+  namespace: govbiz-msa
+spec:
+  template:
+    spec:
+      containers:
+      - name: core-service
+        env:
+        - name: ACCOUNT_COOKIE_SECURE
+          value: 'true'
+        - name: ACCOUNT_OAUTH_CALLBACK_BASE_URL
+          value: https://govbiz.vercel.app
+        - name: ACCOUNT_OAUTH_FRONTEND_BASE_URL
+          value: https://govbiz.vercel.app
+        - name: APP_CORS_ALLOWED_ORIGIN
+          value: https://govbiz.vercel.app
+        - name: DAILY_REPORT_FRONTEND_BASE_URL
+          value: https://govbiz.vercel.app
+        - name: LANGFUSE_ENVIRONMENT
+          value: production
+        - name: APPLICATION_DOCUMENT_JOBS_ENABLED
+          value: 'true'
+        - name: SERVER_SHUTDOWN
+          value: graceful
+        - name: SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE
+          value: 270s
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: RABBITMQ_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: RABBITMQ_PASSWORD
+        - name: ACCOUNT_JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: ACCOUNT_JWT_SECRET
+        - name: CATALOG_INTERNAL_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: CATALOG_INTERNAL_TOKEN
+        - name: DOCUMENT_INTERNAL_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: DOCUMENT_INTERNAL_TOKEN
+        - name: ASSISTANT_TOOLS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: ASSISTANT_TOOLS_TOKEN
+        - name: LANGFUSE_PUBLIC_KEY
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: LANGFUSE_PUBLIC_KEY
+        - name: LANGFUSE_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: core-runtime
+              key: LANGFUSE_SECRET_KEY
+        resources:
+          limits:
+            cpu: '2'
+            memory: 1Gi
+          requests:
+            cpu: 100m
+            memory: 512Mi
+        lifecycle:
+          preStop:
+            sleep:
+              seconds: 10
+      nodeSelector:
+        govbiz.io/http-pool: shared
+      terminationGracePeriodSeconds: 300
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: core-service
+                app.kubernetes.io/instance: core-service
+            namespaces:
+            - govbiz-msa
+            topologyKey: kubernetes.io/hostname
+  replicas: null
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1

@@ -226,7 +226,7 @@ def check_runtime_values(values, settings, *, legacy=False):
                 release.require(not any(i.get("name") == "LANGFUSE_BASE_URL" for i in env), OPS_TRACES_RUNTIME_ERROR)
         if not legacy:
             references(env, managed[service])
-            release.require(all("valueFrom" in item for item in env), "Move literals to runtime.yaml")
+            release.require(all("valueFrom" in item for item in env), "Move literals to deployment-patch.yaml")
         else:
             runtime_environment(env, managed[service])
 
@@ -357,7 +357,7 @@ def bundle(root, record, tag, kubectl="kubectl"):
             for row in rows:
                 if row["kind"] in ("Deployment", "Job"):
                     release.require(row["spec"]["template"]["spec"].get("nodeSelector") == node_selector(settings, name),
-                                    "Rendered placement differs from runtime.yaml")
+                                    "Rendered placement differs from deployment-patch.yaml")
                     row["spec"]["template"].setdefault("metadata", {}).setdefault(
                         "annotations", {}
                     )["govbiz.io/source-sha"] = sha
@@ -420,7 +420,7 @@ def installed_values(runtime, settings, *, migrating=False):
                 for entry in container["env"]:
                     key = entry["name"]
                     if key in managed[name] and entry.get("value", "") != managed[name][key]:
-                        raise ValueError(f"Installed {name} differs from runtime.yaml: {key}")
+                        raise ValueError(f"Installed {name} differs from deployment-patch.yaml: {key}")
     release.require(values == git_references(settings["runtime"]),
                     "Installed Secret references or results PVC differ from the EKS overlay")
     return values

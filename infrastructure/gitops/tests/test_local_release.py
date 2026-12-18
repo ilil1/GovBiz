@@ -40,27 +40,37 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
         self.assertEqual(sum(len(c["references"]) for c in eks.values()), 27)
         for settings in (local, eks):
             self.assertEqual(settings[release.RUNNER]["existingClaim"], "restored-results")
-        for profile in ("local", "eks"):
-            for patch in yaml.safe_load_all((root / "overlays" / profile / "runtime.yaml").read_text()):
-                name = patch["metadata"]["name"]
-                for c in patch["spec"]["template"]["spec"].get("containers", []):
+        for profile, settings in (("local", local), ("eks", eks)):
+            overlay = root / "overlays" / profile
+            config = yaml.safe_load((overlay / "kustomization.yaml").read_text())
+            services = {Path(r).name for r in config["resources"] if r.startswith("../../base/")}
+            self.assertEqual(services, set(settings))
+            self.assertCountEqual(
+                [p["path"] for p in config["patches"]],
+                [f"{name}/deployment-patch.yaml" for name in services],
+            )
+            for name in services:
+                patch = yaml.safe_load((overlay / name / "deployment-patch.yaml").read_text())
+                self.assertEqual(patch["kind"], "Deployment")
+                self.assertEqual(patch["metadata"]["name"], name)
+                for c in patch["spec"]["template"]["spec"]["containers"]:
                     for entry in c.get("env", []):
-                        key = entry["name"]
-                        self.assertNotEqual(local[name]["env"].get(key), eks[name]["env"].get(key))
+                        if "value" in entry:
+                            key = entry["name"]
+                            self.assertNotEqual(local[name]["env"].get(key), eks[name]["env"].get(key))
 
     def test_eks_overlay_drives_resources_and_hpa_without_script_overrides(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shutil.copytree(release.ROOT / release.APP_PATH, root / release.APP_PATH)
             overlay = root / release.APP_PATH / "overlays/eks"
-            storage = overlay / "storage.yaml"
+            storage = overlay / "evaluation-runner/deployment-patch.yaml"
             storage.write_text(storage.read_text().replace("restored-results", "eks-results"))
-            path = overlay / "resources.yaml"
-            patches = list(yaml.safe_load_all(path.read_text()))
-            ops = next(row for row in patches if row["metadata"]["name"] == "ops-service")
+            path = overlay / "ops-service/deployment-patch.yaml"
+            ops = yaml.safe_load(path.read_text())
             ops["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["memory"] = "192Mi"
-            path.write_text(yaml.safe_dump_all(patches))
-            path = overlay / "autoscaling/core-service/hpa.yaml"
+            path.write_text(yaml.safe_dump(ops))
+            path = overlay / "core-service/hpa.yaml"
             hpa = yaml.safe_load(path.read_text())
             hpa["spec"]["maxReplicas"] = 5
             hpa["spec"]["metrics"][0]["containerResource"]["target"]["averageUtilization"] = 65

@@ -107,7 +107,7 @@ def runtime_settings(rows, profile):
                 if (set(source) != {"secretKeyRef"} or set(ref) != {"name", "key"}
                         or not valid_resource_name(ref["name"])
                         or not isinstance(ref["key"], str) or not re.fullmatch(r"[A-Za-z0-9._-]+", ref["key"])):
-                    raise ValueError("Expected a named Secret and key in secret-references.yaml")
+                    raise ValueError("Expected a named Secret and key in deployment-patch.yaml")
                 refs.append(entry)
                 continue
             if (set(entry) != {"name", "value"} or not isinstance(entry["value"], str)
@@ -121,7 +121,7 @@ def runtime_settings(rows, profile):
             data = [v for v in pod.get("volumes", []) if v["name"] == "data"]
             claim = data[0].get("persistentVolumeClaim", {}).get("claimName") if len(data) == 1 else None
             if not valid_resource_name(claim) or claim == "results-claim-required":
-                raise ValueError("Missing or invalid results PVC in storage.yaml")
+                raise ValueError("Missing or invalid results PVC in evaluation-runner/deployment-patch.yaml")
             runtime[name]["existingClaim"] = claim
     return {"runtime": runtime, "services": services}
 

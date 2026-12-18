@@ -5,9 +5,20 @@
 필수 CI와 이미지 발행 검증은 유지합니다. [제거 범위와 현재 상태](docs/deployment-candidates.md)를 참고하세요.
 LLMOps 개발 순서는 [후속 개발 전략](../../docs/llmops-next-development-plan.md)을 따릅니다.
 
-업무 서비스와 평가 실행기는 [EKS Overlay](applications/overlays/eks/)와 [로컬 Overlay](applications/overlays/local/)에서
-`secret-references.yaml`에 Secret 이름·키를, `storage.yaml`에 기존 결과 PVC 이름을 선언합니다.
-배포 태그에 이 참조를 포함합니다. Secret 원문과 PVC 자체는 별도로 준비합니다.
+[EKS](applications/overlays/eks/kustomization.yaml)와 [로컬](applications/overlays/local/kustomization.yaml)의
+`kustomization.yaml`이 서비스별 Base와 패치를 연결합니다. 각 환경의 Argo CD Application은 기존 배포 단위를 유지합니다.
+
+| Core Service 구성 | 파일 |
+|---|---|
+| 공통 설정 | [base/core-service/deployment.yaml](applications/base/core-service/deployment.yaml) |
+| EKS 설정 | [overlays/eks/core-service/deployment-patch.yaml](applications/overlays/eks/core-service/deployment-patch.yaml) |
+| 로컬 설정 | [overlays/local/core-service/deployment-patch.yaml](applications/overlays/local/core-service/deployment-patch.yaml) |
+| EKS 자동 확장 | [overlays/eks/core-service/hpa.yaml](applications/overlays/eks/core-service/hpa.yaml) |
+
+서비스별 `deployment-patch.yaml`에서 환경변수, 노드 배치, CPU·메모리와 Secret 참조를 관리합니다.
+결과 PVC 이름은 [EKS 실행기](applications/overlays/eks/evaluation-runner/deployment-patch.yaml)와
+[로컬 실행기](applications/overlays/local/evaluation-runner/deployment-patch.yaml)의 `claimName`에 지정합니다.
+Secret 원문과 PVC 자체는 별도로 준비합니다.
 
 ## 어디를 수정해야 하나요?
 

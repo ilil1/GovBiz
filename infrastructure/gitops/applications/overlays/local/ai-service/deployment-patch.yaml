@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-service
+  namespace: govbiz-msa
+spec:
+  template:
+    spec:
+      containers:
+      - name: ai-service
+        env:
+        - name: LANGFUSE_ENVIRONMENT
+          value: development
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ai-runtime
+              key: OPENAI_API_KEY
+        - name: DOCUMENT_INTERNAL_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: ai-runtime
+              key: DOCUMENT_INTERNAL_TOKEN
+        - name: ASSISTANT_TOOLS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: ai-runtime
+              key: ASSISTANT_TOOLS_TOKEN
+        - name: LANGFUSE_PUBLIC_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ai-runtime
+              key: LANGFUSE_PUBLIC_KEY
+        - name: LANGFUSE_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ai-runtime
+              key: LANGFUSE_SECRET_KEY
+        resources:
+          limits:
+            cpu: '2'
+            memory: 1Gi
+          requests:
+            cpu: 100m
+            memory: 384Mi

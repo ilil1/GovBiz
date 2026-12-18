@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-service
+  namespace: govbiz-msa
+spec:
+  template:
+    spec:
+      containers:
+      - name: catalog-service
+        env:
+        - name: SPRING_DATASOURCE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: catalog-runtime
+              key: SPRING_DATASOURCE_PASSWORD
+        - name: CATALOG_INTERNAL_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: catalog-runtime
+              key: CATALOG_INTERNAL_TOKEN
+        - name: DATA_GO_KR_SERVICE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: catalog-runtime
+              key: DATA_GO_KR_SERVICE_KEY
+        - name: KSTARTUP_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: catalog-runtime
+              key: KSTARTUP_API_KEY
+        - name: MSIT_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: catalog-runtime
+              key: MSIT_API_KEY
+        - name: CNTRADE_NOTICE_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: catalog-runtime
+              key: CNTRADE_NOTICE_API_KEY
+        resources:
+          limits:
+            cpu: '2'
+            memory: 1Gi
+          requests:
+            cpu: 100m
+            memory: 384Mi

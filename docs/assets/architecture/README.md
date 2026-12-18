@@ -101,7 +101,7 @@ node docs/assets/architecture/build-kubernetes-resources.mjs --render
 렌더링은 네트워크를 차단하고 아이콘 해시·로딩·글자 너비와 캔버스 경계를 확인합니다.
 그림 수정 후 PNG·SVG를 함께 갱신하고 메인 README의 `?v=`를 각 파일 SHA-256 앞 12자리로 갱신합니다.
 
-현재 EKS 설정 근거: [HPA 실행 범위](../../../infrastructure/gitops/applications/overlays/eks/autoscaling/) ·
+현재 EKS 설정 근거: [Core HPA](../../../infrastructure/gitops/applications/overlays/eks/core-service/hpa.yaml) · [AI HPA](../../../infrastructure/gitops/applications/overlays/eks/ai-service/hpa.yaml) ·
 [분산 배치·Argo 관리 범위](../../../infrastructure/eks/gitops.py) ·
 [Gateway HPA](../../../infrastructure/eks/api-gateway/hpa.yaml) ·
 [Cluster Autoscaler·PDB·축소 조건](../../../infrastructure/eks/autoscaling/README.md) ·
