@@ -6,7 +6,7 @@ import subprocess
 from datetime import datetime, timezone
 
 from check_msa import SERVICES
-from portfolio_cluster import run
+from cluster_bootstrap import run
 
 
 READ_ERRORS = (

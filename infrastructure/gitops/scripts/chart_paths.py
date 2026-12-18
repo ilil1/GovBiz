@@ -1,13 +1,19 @@
 """Chart locations shared by Helm renderers and Argo CD source validation."""
 
 PREFIX = "infrastructure/gitops/"
-HTTP_CHART = PREFIX + "charts/govbiz-service"
-OPS_CHART = PREFIX + "charts/govbiz-ops"
+HTTP_CHART = PREFIX + "bootstrap-charts/govbiz-service"
+OPS_CHART = PREFIX + "bootstrap-charts/govbiz-ops"
 SERVICE_CHARTS = (HTTP_CHART, OPS_CHART)
 EVALUATION_CHARTS = {
-    "prefect": PREFIX + "charts/govbiz-evaluation",
-    "evaluation-runner": PREFIX + "charts/govbiz-evaluation-runner",
+    "prefect": PREFIX + "bootstrap-charts/govbiz-evaluation",
+    "evaluation-runner": PREFIX + "bootstrap-charts/govbiz-evaluation-runner",
 }
+
+
+def installed_evaluation_chart(component, path):
+    """Read pinned installations from before the move without publishing old paths."""
+    current = EVALUATION_CHARTS[component]
+    return path in (current, current.replace("/bootstrap-charts/", "/charts/"))
 
 
 def service_chart(service):

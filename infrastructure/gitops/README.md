@@ -23,6 +23,19 @@ LLMOps 개발 순서는 [후속 개발 전략](../../docs/llmops-next-developmen
 
 ## 초기 설치와 복원용 내부 연결 설정
 
+[초기 설치용 Helm 차트](bootstrap-charts/)는 로컬 환경 생성, 기존 설치 복원, 격리 검증에 사용합니다.
+운영 배포는 위 표의 경로를 사용합니다.
+
+| 초기 설치 차트 | 현재 사용처 |
+|---|---|
+| `govbiz-service` · `govbiz-ops` | 개인 포크 초기 설치와 로컬 서비스 검증 |
+| `govbiz-local-data` | 로컬 DB·검색·메시지 저장소 준비와 기존 PVC 연결 |
+| `govbiz-evaluation` · `govbiz-evaluation-runner` | Prefect와 평가 실행기의 초기 설치 및 복원 검증 |
+| `govbiz-observability` | Langfuse 초기 설치와 기존 볼륨 연결 검증 |
+
+이전 커밋에 고정한 평가 Application은 상태 조회와 백업 시 기존 차트 경로도 인식합니다.
+브랜치를 추적하는 수동 Helm Application은 해당 브랜치의 차트 위치와 `spec.source.path`가 일치해야 합니다.
+
 [in-cluster values](environments/in-cluster/README.md)는 초기 설치용 Chart에 적용하는 Kubernetes 내부 연결 설정입니다.
 Ops·Prefect·Langfuse를 Service DNS로 연결하고, Core·AI의 추적과 정적 웹의 접속 주소를 맞춥니다.
 운영 프로필은 Prefect 자동 예약과 AI 평가를 지원합니다. [실행기 전용 키와 통신 설정](environments/in-cluster/README.md#수동-및-정기-ai-평가)을 함께 준비합니다.
@@ -142,7 +155,9 @@ Langfuse·전용 저장소는 Kubernetes에서 실행되며, 원본 Compose 서�
 infrastructure/gitops/
 ├─ argocd/                  과거/격리 검증 Application / AppProject
 ├─ applications/            직접 개발한 앱의 Kustomize base·components·overlays
-├─ charts/                  DB·외부 서비스 Helm 차트 및 기존 환경의 초기화·검증 차트
+├─ charts/                  MySQL 공통 차트와 Redis·Elasticsearch·RabbitMQ 개별 차트
+├─ official-charts/         외부 원본 차트 검증 자료와 환경별 values
+├─ bootstrap-charts/        초기 설치·복원·격리 검증용 차트
 ├─ environments/
 │  ├─ local-msa/            로컬 적재 이미지용 네 서비스 values
 │  ├─ portfolio/            이전 비공개 GHCR digest·receipt 보존

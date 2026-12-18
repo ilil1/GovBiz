@@ -75,7 +75,7 @@ CI·복원·무료 로컬 자동 배포용 설정은 유료 모델과 정기 평
 확보한 이미지 repository/digest와 환경별 설정을 담은 파일의 경로다. 비밀값은 담지 않는다.
 
 ```bash
-helm template ops-service infrastructure/gitops/charts/govbiz-ops \
+helm template ops-service infrastructure/gitops/bootstrap-charts/govbiz-ops \
   --namespace govbiz-msa \
   -f infrastructure/gitops/environments/local-msa/ops-service.yaml \
   -f infrastructure/gitops/environments/in-cluster/ops-service.yaml \
@@ -86,7 +86,7 @@ helm template ops-service infrastructure/gitops/charts/govbiz-ops \
 같은 Deployment를 별도 Helm 명령으로 동시에 관리하지 않는다. Ops와 평가 실행기는
 동일 소스의 실행 release가 일치해야 한다. 실행기 overlay는 [평가 발행 계획](../../docs/evaluation-kubernetes.md)의
 검증된 values 위에 합치고 `check_evaluation.py`로 두 release를 함께 검증한다.
-Langfuse는 [관측 Chart](../../charts/govbiz-observability/README.md)를 사용한다.
+Langfuse는 [관측 Chart](../../bootstrap-charts/govbiz-observability/README.md)를 사용한다.
 
 필수 Secret 참조는 다음과 같다. `secretKeys`는 Helm에서 배열 전체가 교체되므로 기존 환경의
 메일·소셜 로그인 등 추가 키도 최종 values에 함께 유지한다.
@@ -131,7 +131,7 @@ Ops의 허용 호스트에는 실행기가 사용하는 Service FQDN을 포함�
 `stores.elasticsearch.image`와 필요 시 DB명·계정·저장소 설정을 넣는다.
 
 ```bash
-helm template data infrastructure/gitops/charts/govbiz-local-data \
+helm template data infrastructure/gitops/bootstrap-charts/govbiz-local-data \
   --namespace govbiz-msa \
   -f infrastructure/gitops/environments/in-cluster/data.yaml \
   -f "${GOVBIZ_DATA_VALUES:?복원 PVC와 호환 이미지의 values 경로를 지정하세요}"

@@ -3,7 +3,7 @@
 상태: **`local-msa/`에 Core·Catalog·AI·Ops·정적 웹의 독립 Helm values를 구현했다.**
 [`in-cluster/`](in-cluster/README.md)는 검증된 이미지와 함께 사용하는 Kubernetes 내부 연결 overlay다.
 Ops·평가·Langfuse 연결, 정적 웹 origin, 외부 복원 PVC 참조를 제공하며 실제 클러스터에 자동 적용하지 않는다.
-템플릿은 `../charts/`에 있으며, `../argocd/local/`의 Application이 각 values를 참조한다.
+[초기 설치용 차트](../bootstrap-charts/)를 사용하며, 격리 검증용 `../argocd/local/`의 Application은 업무 서비스 4개의 values를 참조한다.
 기존 `services/ops-service/base`·`local/ops-service`·`local/ops-mysql`은 Ops 단독 Kustomize 검증용으로 유지한다.
 클라우드 운영 클러스터·`prod` overlay는 없으며 EKS를 생성하지 않는다.
 `portfolio/`는 이전 Mac 유지형 kind의 비공개 GHCR digest를 보존한 템플릿이다. `localMode: false`는

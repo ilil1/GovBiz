@@ -126,6 +126,7 @@ class SnapshotTests(unittest.TestCase):
         self.state = Path(self.directory.name)
         for name in (status.PROFILE, status.BRIDGE):
             (self.state / name).write_text(json.dumps(connection(SETTINGS, PROJECT)))
+        self.assertEqual(status.SERVICES, ("prefect", "evaluation-runner"))
         self.observations = [
             {
                 "service": name,
@@ -159,7 +160,7 @@ class SnapshotTests(unittest.TestCase):
             report["application_paths_verified"] or report["evaluation_executed"]
         )
         self.assertEqual(output.getvalue(), "")
-        self.assertEqual(inspect.call_count, 6)
+        self.assertEqual(inspect.call_count, 2 * len(status.SERVICES))
         bridge.assert_called_once_with(self.state, SETTINGS, PROJECT, check=True)
         self.assertEqual(
             before, {path.name: path.read_bytes() for path in self.state.iterdir()}
@@ -248,7 +249,7 @@ class SnapshotTests(unittest.TestCase):
         ):
             report = status.snapshot(self.state, SETTINGS)
         self.assertEqual(report["status"], "FAIL")
-        self.assertEqual(len(report["containers"]), 3)
+        self.assertEqual([row["service"] for row in report["containers"]], list(status.SERVICES))
         self.assertFalse(report["bridge_verified"])
         bridge.assert_not_called()
 
@@ -267,18 +268,18 @@ class SnapshotTests(unittest.TestCase):
         self.assertNotIn("PRIVATE", json.dumps(report))
 
     def test_restart_or_replacement_during_route_check_does_not_pass(self):
-        for change in ({"id": "f" * 64}, {"restart_count": 1}, {"ready": False}):
-            after = [dict(item) for item in self.observations]
-            after[2].update(change)
-            with (
-                patch.object(
-                    status, "container_status", side_effect=self.observations + after
-                ),
-                patch.object(status.ops_bridge, "connect"),
-            ):
-                report = status.snapshot(self.state, SETTINGS)
-            self.assertEqual(report["issues"], ["COMPOSE_CHANGED_DURING_CHECK"])
-            self.assertFalse(report["bridge_verified"])
+        for index, service in enumerate(status.SERVICES):
+            for change in ({"id": "f" * 64}, {"restart_count": 1}, {"ready": False}):
+                after = [dict(item) for item in self.observations]
+                after[index].update(change)
+                with self.subTest(service=service, change=change):
+                    with (
+                        patch.object(status, "container_status", side_effect=self.observations + after),
+                        patch.object(status.ops_bridge, "connect"),
+                    ):
+                        report = status.snapshot(self.state, SETTINGS)
+                    self.assertEqual(report["issues"], ["COMPOSE_CHANGED_DURING_CHECK"])
+                    self.assertFalse(report["bridge_verified"])
 
 
 @unittest.skipUnless(

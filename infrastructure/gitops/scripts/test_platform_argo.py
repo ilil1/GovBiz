@@ -21,18 +21,19 @@ from test_evaluation_chart import bundle
 REPO = "https://github.com/example/GovBiz.git"
 MSA = "govbiz-msa"
 HELM = argo.ROOT / "infrastructure/gitops/charts"
+BOOTSTRAP = HELM.parent / "bootstrap-charts"
 
 
 def render(chart, name, namespace, values, *options):
     result = subprocess.check_output(
-        ["helm", "template", name, str(HELM / chart), "-n", namespace, *options, "-f", "-"],
+        ["helm", "template", name, str(chart), "-n", namespace, *options, "-f", "-"],
         input=json.dumps(values).encode(), stderr=subprocess.PIPE, timeout=30,
     )
     return [item for item in yaml.safe_load_all(result) if item]
 
 
 def inventory():
-    data = yaml.safe_load((HELM / "govbiz-local-data/values.yaml").read_text())
+    data = yaml.safe_load((BOOTSTRAP / "govbiz-local-data/values.yaml").read_text())
     data["rabbitmq"]["enabled"] = True
     for item in [*data["stores"].values(), data["rabbitmq"]]:
         item["image"] += "@sha256:" + "a" * 64
@@ -42,9 +43,9 @@ def inventory():
         name: "restored-" + name for name in
         ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "elasticsearch", "qdrant", "rabbitmq")
     }
-    rows = render("govbiz-local-data", "data", MSA, data)
-    rows += render("govbiz-evaluation", "prefect", "govbiz-evaluation", bundle()["prefect"])
-    rows += render("govbiz-observability", "langfuse", "govbiz-observability", {"node": "fixture"})
+    rows = render(BOOTSTRAP / "govbiz-local-data", "data", MSA, data)
+    rows += render(BOOTSTRAP / "govbiz-evaluation", "prefect", "govbiz-evaluation", bundle()["prefect"])
+    rows += render(BOOTSTRAP / "govbiz-observability", "langfuse", "govbiz-observability", {"node": "fixture"})
     profiles = {}
     for chart in argo.DATA_PATHS:
         profiles.update(yaml.safe_load((argo.ROOT / chart / "profiles.yaml").read_bytes()))
@@ -191,13 +192,13 @@ class PlatformArgoTests(unittest.TestCase):
                     ["helm", "lint", str(HELM / chart), "--strict", "-n", MSA, "-f", "-"],
                     input=json.dumps(values).encode(), capture_output=True, check=True, timeout=30,
                 )
-                self.assertEqual({argo.identity(r): r for r in render(chart, app, MSA, values)}, wanted)
+                self.assertEqual({argo.identity(r): r for r in render(HELM / chart, app, MSA, values)}, wanted)
                 other = "govbiz-redis" if chart == "govbiz-mysql" else "govbiz-mysql"
                 with self.assertRaises(subprocess.CalledProcessError):
-                    render(other, app, MSA, values)
+                    render(HELM / other, app, MSA, values)
                 values["existingClaims"][name] = "unrelated"
                 with self.assertRaises(subprocess.CalledProcessError):
-                    render(chart, app, MSA, values)
+                    render(HELM / chart, app, MSA, values)
 
     def test_existing_data_application_migrates_only_path_and_tracking(self):
         docs = argo.plan(self.root, REPO, self.sha, self.rows, selected=list(argo.DATA_CHARTS))
@@ -462,7 +463,7 @@ class PlatformArgoTests(unittest.TestCase):
         self.assertNotIn("private-id", str(result))
         values["existingClaims"]["core-mysql"] = "wrong-claim"
         with self.assertRaises(subprocess.CalledProcessError):
-            render("govbiz-mysql", "govbiz-data-core-mysql", MSA, values)
+            render(HELM / "govbiz-mysql", "govbiz-data-core-mysql", MSA, values)
 
     def test_prefect_must_not_share_the_results_volume_even_when_selected_alone(self):
         rows = copy.deepcopy(self.rows)

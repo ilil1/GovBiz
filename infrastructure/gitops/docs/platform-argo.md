@@ -62,7 +62,7 @@ Argo CD는 배포 시 외부 저장소에서 고정 버전을 직접 가져옵�
 | 공식 차트 버전 변경 | 새 버전 전용 브랜치 발행 후 전환 재검토 |
 | `govbiz-mysql` 템플릿·스키마 | Core·Catalog·Ops MySQL 세 대상 |
 | Redis·Elasticsearch·RabbitMQ 전용 템플릿·스키마 | 해당 제품만 갱신 |
-| 업무 코드·평가 실행기 코드·안내 문서만 변경 | 위 대상의 태그 유지 |
+| `bootstrap-charts/`·업무 코드·평가 실행기 코드·안내 문서만 변경 | 위 대상의 태그 유지 |
 
 Gateway는 `govbiz-platform-eks/api-gateway/`, 위 데이터 서비스는 `govbiz-data-<환경>/<프로필>/`에서 `>=1.0.0 <2.0.0` 태그를 추적합니다.
 Qdrant·Prefect Server·Langfuse는 `deploy/values/<환경>/<제품>/<차트 버전>` 브랜치를 추적합니다.

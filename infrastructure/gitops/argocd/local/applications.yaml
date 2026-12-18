@@ -7,7 +7,7 @@ spec:
   source:
     repoURL: https://github.com/SKNETWORKS-FAMILY-AICAMP/SKN34-4th-1Team.git
     targetRevision: main
-    path: infrastructure/gitops/charts/govbiz-service
+    path: infrastructure/gitops/bootstrap-charts/govbiz-service
     helm:
       releaseName: core-service
       valueFiles: [../../environments/local-msa/core-service.yaml]
@@ -23,7 +23,7 @@ spec:
   source:
     repoURL: https://github.com/SKNETWORKS-FAMILY-AICAMP/SKN34-4th-1Team.git
     targetRevision: main
-    path: infrastructure/gitops/charts/govbiz-service
+    path: infrastructure/gitops/bootstrap-charts/govbiz-service
     helm:
       releaseName: catalog-service
       valueFiles: [../../environments/local-msa/catalog-service.yaml]
@@ -39,7 +39,7 @@ spec:
   source:
     repoURL: https://github.com/SKNETWORKS-FAMILY-AICAMP/SKN34-4th-1Team.git
     targetRevision: main
-    path: infrastructure/gitops/charts/govbiz-service
+    path: infrastructure/gitops/bootstrap-charts/govbiz-service
     helm:
       releaseName: ai-service
       valueFiles: [../../environments/local-msa/ai-service.yaml]
@@ -55,7 +55,7 @@ spec:
   source:
     repoURL: https://github.com/SKNETWORKS-FAMILY-AICAMP/SKN34-4th-1Team.git
     targetRevision: main
-    path: infrastructure/gitops/charts/govbiz-ops
+    path: infrastructure/gitops/bootstrap-charts/govbiz-ops
     helm:
       releaseName: ops-service
       valueFiles: [../../environments/local-msa/ops-service.yaml]

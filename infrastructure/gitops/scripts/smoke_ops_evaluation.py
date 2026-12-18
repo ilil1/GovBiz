@@ -26,7 +26,7 @@ import smoke_ops_volumes
 import yaml
 from check_msa import NAMESPACE, REPOSITORY_ROOT, ROOT
 from ops_migration import run_migration
-from portfolio_cluster import runtime_secrets
+from cluster_bootstrap import runtime_secrets
 from smoke_ops_bridge import execute
 
 BASE = "http://localhost:5173"
@@ -421,7 +421,7 @@ def verify(
                 helm,
                 "template",
                 "evaluation-data",
-                ROOT / "charts/govbiz-local-data",
+                ROOT / "bootstrap-charts/govbiz-local-data",
                 "-n",
                 NAMESPACE,
                 "--set",

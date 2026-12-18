@@ -130,7 +130,7 @@ class ConnectedRuntimeTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("helm"), "Helm render checks run in the dedicated Helm CI job")
     def test_rabbitmq_is_opt_in_private_persistent_and_secret_authenticated(self):
-        command = ["helm", "template", "fork-data", str(ROOT / "charts/govbiz-local-data"), "-n", "govbiz-msa",
+        command = ["helm", "template", "fork-data", str(ROOT / "bootstrap-charts/govbiz-local-data"), "-n", "govbiz-msa",
                    "--set", "allowDisposableData=true"]
         baseline = list(yaml.safe_load_all(subprocess.check_output(command, text=True)))
         self.assertFalse(any(r["metadata"]["name"] == "rabbitmq" for r in baseline))

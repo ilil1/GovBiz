@@ -8,7 +8,7 @@ from contextlib import redirect_stdout
 
 import ops_bridge
 from ops_runtime import BRIDGE, PROFILE, read_connection
-from portfolio_cluster import run
+from cluster_bootstrap import run
 
 SERVICES = ("prefect", "evaluation-runner")
 READ_ERRORS = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)

@@ -239,7 +239,7 @@ def configure(args, state, settings):
                             "type": "Opaque", "stringData": {"RABBITMQ_PASSWORD": password, "RABBITMQ_ERLANG_COOKIE": secrets.token_hex(32)}}
                 quiet(kube + ["apply", "--server-side", "--field-manager=govbiz-local", "-f", "-"], yaml.safe_dump(resource))
             updates["core-runtime"]["RABBITMQ_PASSWORD"] = password
-            broker = run([args.helm, "template", "fork-data", ROOT / "charts/govbiz-local-data", "-n", NAMESPACE,
+            broker = run([args.helm, "template", "fork-data", ROOT / "bootstrap-charts/govbiz-local-data", "-n", NAMESPACE,
                           "--set", "allowDisposableData=true", "--set", "rabbitmq.enabled=true",
                           "--show-only", "templates/rabbitmq.yaml"], capture=True)
             run(kube + ["apply", "--server-side", "--field-manager=govbiz-local", "-f", "-"], data=broker)

@@ -119,7 +119,7 @@ Public Subnet의 라우팅 테이블에는 Internet Gateway로 직접 나가는 
 허용된 외부 요청의 응답은 돌아오지만, 외부에서 이 NAT 경로로 Pod에 새 연결을 시작할 수는 없습니다.
 현재 클러스터 설정은 NAT Gateway 1개를 사용합니다. 외부 호출 대상과 키·정기 수집 활성화 상태는 배포 환경의 설정으로 정해집니다.
 
-평가 코드에는 live OpenAI 호출도 있지만 **현재 평가 Chart는 이를 비활성화**합니다.
+평가 코드에는 live OpenAI 호출도 있지만 **현재 평가 실행기의 Kustomize 기본 설정은 이를 비활성화**합니다.
 실행기의 live·RAG live는 `false`, OpenAI 키는 빈 값이며, NetworkPolicy에는 외부 HTTPS 송신 허용이 없습니다.
 따라서 실행기를 OpenAI 호출 주체로 연결하지 않았습니다. 향후 유료 평가에는 승인·예산·키와 외부 통신 정책 준비가 필요합니다.
 
@@ -129,8 +129,8 @@ Core의 Google·Kakao OAuth, Bizno 사업자 조회, SMTP 메일, 기업마당 �
 근거: [Catalog 제공처·수집 설정](../../../backend/catalog-service/src/main/resources/application.properties) ·
 [AI OpenAI 클라이언트](../../../backend/ai-service/app/bootstrap.py) ·
 [EKS private 노드·NAT 설정](../../../infrastructure/eks/cluster.sydney-demo.yaml) ·
-[평가 실행기 설정](../../../infrastructure/gitops/charts/govbiz-evaluation-runner/templates/workload.yaml) ·
-[평가 통신 정책](../../../infrastructure/gitops/charts/govbiz-evaluation-runner/templates/network-policy.yaml) ·
+[평가 실행기 설정](../../../infrastructure/gitops/applications/base/evaluation-runner/deployment.yaml) ·
+[평가 통신 정책](../../../infrastructure/gitops/applications/base/evaluation-runner/network-policy.yaml) ·
 [Core 보조 연동 설정](../../../backend/core-service/src/main/resources/application.properties).
 
 ## AWS 저장·실행 경계

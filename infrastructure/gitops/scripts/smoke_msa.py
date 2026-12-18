@@ -183,7 +183,7 @@ def main():
                     {"apiVersion": "v1", "kind": "Service", "metadata": {"name": name, "namespace": NAMESPACE},
                      "spec": {"selector": labels, "ports": [{"port": port, "targetPort": port}]}}
                 ])
-            data_resources = list(yaml.safe_load_all(run([args.helm, "template", "local-data", ROOT / "charts/govbiz-local-data",
+            data_resources = list(yaml.safe_load_all(run([args.helm, "template", "local-data", ROOT / "bootstrap-charts/govbiz-local-data",
                                  "--namespace", NAMESPACE, "--set", "allowDisposableData=true", "--set-string",
                                  "stores.elasticsearch.image=" + images["elasticsearch"]], capture=True)))
             apply(data_resources)

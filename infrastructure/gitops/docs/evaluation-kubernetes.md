@@ -281,10 +281,10 @@ Compose 실행기를 함께 확인한다. [진단 범위와 실행 명령](ops-r
 
 ### 초기 설치와 저장소 계약
 
-[Prefect 서버 차트](../charts/govbiz-evaluation/Chart.yaml)와
-[평가 실행기 차트](../charts/govbiz-evaluation-runner/Chart.yaml)를 각각 관리한다.
+[Prefect 서버 차트](../bootstrap-charts/govbiz-evaluation/Chart.yaml)와
+[평가 실행기 차트](../bootstrap-charts/govbiz-evaluation-runner/Chart.yaml)를 각각 관리한다.
 기존 `govbiz-evaluation` 차트 경로는 Prefect 서버에서만 사용한다. 실행기 전용 차트의 경로는
-`infrastructure/gitops/charts/govbiz-evaluation-runner`다. 릴리스 이름과 `govbiz-evaluation` namespace는 유지한다.
+`infrastructure/gitops/bootstrap-charts/govbiz-evaluation-runner`다. 릴리스 이름과 `govbiz-evaluation` namespace는 유지한다.
 두 구성 요소를 함께 복구할 때는 기존 PVC가 서로 다른지, 스케줄링과 유료 평가 설정이 일치하는지 검증한다.
 앱 자동 배포는 실행기만 렌더링하며 Prefect 서버와 서버의 SQLite 저장소를 변경하지 않는다.
 검증용 namespace는 `govbiz-evaluation-<이름>`으로 구분한다. 기존 업무 namespace에 설치하지 않는다.

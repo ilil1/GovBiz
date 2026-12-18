@@ -62,10 +62,10 @@ image를 대조하고 `PG_VERSION`, `metadata/default.sql`, `dump.rdb`, `.minio.
 ## 렌더링과 적용
 
 ```bash
-helm lint infrastructure/gitops/charts/govbiz-observability \
+helm lint infrastructure/gitops/bootstrap-charts/govbiz-observability \
   --namespace govbiz-observability --set node=fixture-control-plane --strict
 
-helm template langfuse infrastructure/gitops/charts/govbiz-observability \
+helm template langfuse infrastructure/gitops/bootstrap-charts/govbiz-observability \
   --namespace govbiz-observability --set node="$STORAGE_NODE"
 ```
 

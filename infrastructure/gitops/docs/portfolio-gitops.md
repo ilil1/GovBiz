@@ -76,7 +76,7 @@ python -B scripts/fork_cluster.py status
 고정 checksum의 Argo CD Core를 설치한 뒤 다음 값으로 네 Application을 생성합니다.
 
 - Git: 로컬 `origin`의 본인 포크, 초기화 시 선택한 브랜치(기본은 origin 기본 브랜치).
-- Core·Catalog·AI는 `infrastructure/gitops/charts/govbiz-service`, Ops는 `infrastructure/gitops/charts/govbiz-ops`를 사용합니다.
+- Core·Catalog·AI는 `infrastructure/gitops/bootstrap-charts/govbiz-service`, Ops는 `infrastructure/gitops/bootstrap-charts/govbiz-ops`를 사용합니다.
 - Values: `../../environments/fork/<서비스>.yaml`.
 - 대상: 전용 kind 클러스터의 `govbiz-msa` namespace.
 - 권한: 네 서비스 Deployment·Service만 관리. Secret·DB·cluster 권한은 주지 않음.
@@ -116,7 +116,7 @@ sync 진행 중이면 완료를 기다리고 명령을 다시 실행합니다. D
 
 ## 과거/검증 전용 경로
 
-`portfolio_cluster.py`는 기존 개인 Mac용 이력 검토·테스트를 위해 잠긴 상태로 남깁니다. 신규 실행에는 사용하지 않습니다.
+이전 개인 Mac 전용 배포 명령은 제거했습니다. 개인 포크의 초기 설정에는 `fork_cluster.py`를 사용합니다.
 `environments/portfolio`의 이전 `GovBiz-Team` 이미지 digest는 개인 포크의 배포 증거가 아닙니다.
 `fork_cluster.py up --local-images <빌드 manifest>`는 GHCR 없이 로컬 이미지를 넣는 **명시적 검증 모드**입니다.
 그 성공을 비공개 GHCR pull·실제 Argo Git 동기화 성공으로 표현하지 않습니다.

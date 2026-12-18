@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import evaluation_snapshot as evaluation
+from chart_paths import EVALUATION_CHARTS
 import ops_runtime_keys as keys
 import ops_state_snapshot as snapshot
 
@@ -73,7 +74,7 @@ def resources():
                 "source": {
                     "repoURL": "https://github.com/alice/project.git",
                     "targetRevision": "b" * 40,
-                    "path": evaluation.EVALUATION_CHARTS[name],
+                    "path": EVALUATION_CHARTS[name],
                     "helm": {"valuesObject": {"image": IMAGE}},
                 },
                 "syncPolicy": {"automated": {"enabled": False, "prune": False, "selfHeal": False}},
@@ -109,6 +110,14 @@ class EvaluationSnapshotTests(unittest.TestCase):
             self.observe()
         self.rows["pv", "pv-results"]["spec"]["claimRef"]["uid"] = "replacement"
         self.assertNotEqual(original, self.observe())
+
+    def test_pinned_pre_move_backup_still_requires_the_correct_component(self):
+        source = self.rows["application", "govbiz-evaluation-prefect"]["spec"]["source"]
+        source["path"] = "infrastructure/gitops/charts/govbiz-evaluation"
+        self.assertEqual(self.observe()["deployments"]["prefect"]["image"], IMAGE)
+        source["path"] += "-runner"
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            self.observe()
 
     def test_active_writers_auto_sync_and_indirect_sqlite_fail_before_read(self):
         original = copy.deepcopy(self.rows)

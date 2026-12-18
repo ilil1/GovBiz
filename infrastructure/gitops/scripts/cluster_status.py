@@ -6,10 +6,10 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 
-from chart_paths import EVALUATION_CHARTS
+from chart_paths import installed_evaluation_chart
 from check_evaluation import COMPONENTS
 from check_msa import REPOSITORY_ROOT, SERVICES
-from portfolio_cluster import run
+from cluster_bootstrap import run
 
 
 def node_status(node):
@@ -166,7 +166,7 @@ def evaluation_applications(applications, repository):
                 "namespace": "govbiz-evaluation",
             }
             and source.get("repoURL") == "https://github.com/" + repository + ".git"
-            and source.get("path") == EVALUATION_CHARTS[component]
+            and installed_evaluation_chart(component, source.get("path"))
             and source.get("helm", {}).get("releaseName") == component
             and not spec.get("sources")
         )

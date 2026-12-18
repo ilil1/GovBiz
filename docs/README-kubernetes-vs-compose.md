@@ -258,7 +258,7 @@ CI·이미지 빌드·ECR 발행·Argo CD 동기화·Vercel 전환을 연결하�
 | Gateway HPA·배치·종료 처리 | [HPA](../infrastructure/eks/api-gateway/hpa.yaml) · [Deployment](../infrastructure/eks/api-gateway/gateway.yaml) |
 | 노드 확장 대상·축소 조건·권한 | [Autoscaler](../infrastructure/eks/autoscaling/cluster-autoscaler.yaml) · [Pod Identity·IAM](../infrastructure/eks/autoscaling/node-pool.yaml) |
 | 기존 노드 그룹에 적용할 운영 절차 | [자동 확장 README](../infrastructure/eks/autoscaling/README.md) |
-| 서비스의 단일 실행·재시작·저장소 조건 | [서비스 Chart](../infrastructure/gitops/charts/govbiz-service/README.md) · [Compose 실행 안내](../infrastructure/README.md) |
+| 서비스의 단일 실행·재시작·저장소 조건 | [서비스 Chart](../infrastructure/gitops/bootstrap-charts/govbiz-service/README.md) · [Compose 실행 안내](../infrastructure/README.md) |
 | 실제 이전·배포·미완료 범위 | [EKS 구성도와 적용 기록](assets/architecture/README-aws-eks.md) |
 
 초기 클러스터 생성 YAML만 적용한다고 현재의 자동 확장 운영 설정까지 모두 반영되는 것은 아닙니다.

@@ -184,12 +184,12 @@ jobs:
         run: |
           set -euo pipefail
           for service in core-service catalog-service ai-service web; do
-            helm lint charts/govbiz-service -f "environments/local-msa/$service.yaml" --strict
+            helm lint bootstrap-charts/govbiz-service -f "environments/local-msa/$service.yaml" --strict
           done
-          helm lint charts/govbiz-ops -f environments/local-msa/ops-service.yaml --strict
-          helm lint charts/govbiz-local-data --set allowDisposableData=true --strict
-          helm lint charts/govbiz-local-data --set allowDisposableData=true --set rabbitmq.enabled=true --strict
-          helm lint charts/govbiz-observability --namespace govbiz-observability --set node=fixture-control-plane --strict
+          helm lint bootstrap-charts/govbiz-ops -f environments/local-msa/ops-service.yaml --strict
+          helm lint bootstrap-charts/govbiz-local-data --set allowDisposableData=true --strict
+          helm lint bootstrap-charts/govbiz-local-data --set allowDisposableData=true --set rabbitmq.enabled=true --strict
+          helm lint bootstrap-charts/govbiz-observability --namespace govbiz-observability --set node=fixture-control-plane --strict
 
   merge-readiness:
     name: Required CI / Infra

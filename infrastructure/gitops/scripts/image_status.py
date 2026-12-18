@@ -5,7 +5,7 @@ import re
 import subprocess
 
 from check_msa import REPOSITORY_ROOT
-from portfolio_cluster import run
+from cluster_bootstrap import run
 
 
 def image_reference(reference):

@@ -10,14 +10,14 @@ EKS는 [업무 서비스와 실행기](../../eks/argo-cd.md) 5개를 `govbiz-eks
 ## 통합 저장소 기준
 
 공통 [fork_cluster.py](../scripts/fork_cluster.py)는 로컬 `origin`의 실제 개인 포크와 기본 브랜치를 읽어
-네 Application과 제한된 AppProject를 생성합니다. Core·Catalog·AI는 `infrastructure/gitops/charts/govbiz-service`,
-Ops는 `infrastructure/gitops/charts/govbiz-ops`를 사용합니다. 각 차트의 설정 파일은
+네 Application과 제한된 AppProject를 생성합니다. Core·Catalog·AI는 `infrastructure/gitops/bootstrap-charts/govbiz-service`,
+Ops는 `infrastructure/gitops/bootstrap-charts/govbiz-ops`를 사용합니다. 각 차트의 설정 파일은
 `../../environments/fork/<서비스>.yaml`입니다.
 `gitops` 명령 전에는 Argo Application을 만들지 않습니다. 초기화한 전용 kind의 kubeconfig·node·소유권 표식을 확인하고,
 이전 `govbiz-portfolio`나 다른 계정 환경을 인수하지 않습니다. [실행 절차](../docs/portfolio-gitops.md)를 따릅니다.
 
 이 디렉터리에 보존한 `local/`과 `portfolio/`는 별도의 과거/격리 검증 경로입니다. 그 YAML의 `repoURL`은 교육기관
-통합 저장소이고 최초 sync는 수동입니다. portfolio의 이전 GovBiz-Team 이미지와 잠긴 `portfolio_cluster.py`를
+통합 저장소이고 최초 sync는 수동입니다. portfolio의 이전 GovBiz-Team 이미지를
 신규 개인 포크의 설정으로 사용하지 않습니다. 파일 변경만으로 기존 실행 클러스터에 적용되지는 않습니다.
 
 상태: **로컬용 Application 4개와 AppProject 정의를 구현했다.** `local/`에서

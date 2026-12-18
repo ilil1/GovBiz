@@ -28,7 +28,7 @@ from chart_paths import service_chart_dir
 from check_msa import ROOT, REPOSITORY_ROOT, SERVICES, NAMESPACE, policy_errors
 from check_portfolio import free_runtime_errors
 from gitops_msa import ARGO_INSTALL, ARGO_INSTALL_SHA256
-from portfolio_cluster import RUNTIME_SECRETS, read_token, pull_secret, runtime_secrets, run
+from cluster_bootstrap import RUNTIME_SECRETS, read_token, pull_secret, runtime_secrets, run
 
 sys.path.insert(0, str(REPOSITORY_ROOT / "infrastructure/release"))
 from repository import Fork, from_origin  # noqa: E402
@@ -403,7 +403,7 @@ def _up(args, state, settings):
     if not existing & RUNTIME_SECRETS:
         apply(kube, runtime_secrets())
     es_image = elasticsearch_image(args, settings, images, state)
-    data = run([args.helm, "template", "fork-data", ROOT / "charts/govbiz-local-data", "-n", NAMESPACE,
+    data = run([args.helm, "template", "fork-data", ROOT / "bootstrap-charts/govbiz-local-data", "-n", NAMESPACE,
                 "--set", "allowDisposableData=true", "--set-string", "stores.elasticsearch.image=" + es_image], capture=True)
     run(kube + ["apply", "--server-side", "--field-manager=govbiz-local", "-f", "-"], data=data)
     for name in ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "qdrant", "elasticsearch"):

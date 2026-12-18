@@ -18,6 +18,21 @@ class MigrationGuards(unittest.TestCase):
     def test_checkout_root_is_above_nested_gitops(self):
         self.assertEqual(REPOSITORY_ROOT / "infrastructure/gitops", ROOT)
 
+    def test_bootstrap_charts_are_separate_from_platform_release_inputs(self):
+        from chart_paths import EVALUATION_CHARTS, SERVICE_CHARTS, PREFIX
+        from platform_release import DATA_PATHS
+
+        def chart_paths(directory):
+            return {p.parent.relative_to(REPOSITORY_ROOT).as_posix()
+                    for p in (ROOT / directory).glob("*/Chart.yaml")}
+
+        self.assertEqual(chart_paths("charts"), set(DATA_PATHS))
+        self.assertEqual(chart_paths("bootstrap-charts"), {
+            *SERVICE_CHARTS, *EVALUATION_CHARTS.values(),
+            PREFIX + "bootstrap-charts/govbiz-local-data",
+            PREFIX + "bootstrap-charts/govbiz-observability",
+        })
+
     def test_personal_promotion_is_opt_in_and_school_publication_is_denied(self):
         for repository, enabled in (("alice/project", "false"),
                                     ("SKNETWORKS-FAMILY-AICAMP/SKN34-4th-1Team", "true")):
@@ -48,7 +63,7 @@ class MigrationGuards(unittest.TestCase):
     def test_auto_sync_cannot_be_enabled_by_accident(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for relative in ("charts", "argocd/portfolio", "environments/portfolio"):
+            for relative in ("bootstrap-charts", "argocd/portfolio", "environments/portfolio"):
                 shutil.copytree(ROOT / relative, root / relative)
             path = root / "argocd/portfolio/applications.yaml"
             applications = list(yaml.safe_load_all(path.read_text()))

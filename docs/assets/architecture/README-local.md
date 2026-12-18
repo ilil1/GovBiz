@@ -33,10 +33,10 @@ Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개�
 - Prefect DB와 평가 실행기의 작업 파일은 별도 PVC에 보관합니다. 최종 결과는 Ops가 MySQL에 저장합니다.
 - Langfuse 저장소는 업무 DB·Redis 및 Prefect SQLite와 분리합니다. 평가·관측 PVC는 복원·보존 절차와 `Retain` 정책을 유지합니다.
 
-근거: [서비스 Chart](../../../infrastructure/gitops/charts/),
-[Prefect 서버 차트](../../../infrastructure/gitops/charts/govbiz-evaluation/),
-[평가 실행기 차트](../../../infrastructure/gitops/charts/govbiz-evaluation-runner/),
-[관측 Chart·PVC 계약](../../../infrastructure/gitops/charts/govbiz-observability/README.md).
+근거: [초기 설치용 서비스 Chart](../../../infrastructure/gitops/bootstrap-charts/),
+[Prefect 서버 차트](../../../infrastructure/gitops/bootstrap-charts/govbiz-evaluation/),
+[평가 실행기 차트](../../../infrastructure/gitops/bootstrap-charts/govbiz-evaluation-runner/),
+[관측 Chart·PVC 계약](../../../infrastructure/gitops/bootstrap-charts/govbiz-observability/README.md).
 
 ### Argo CD도 kind 안에서 실행
 
@@ -111,8 +111,8 @@ SMTP 메일, 기업마당 원문·첨부 조회 등 기능별 보조 연동은 �
 [로컬 Catalog 설정](../../../infrastructure/gitops/environments/local-msa/catalog-service.yaml) ·
 [AI OpenAI 클라이언트](../../../backend/ai-service/app/bootstrap.py) ·
 [AI Secret 참조](../../../infrastructure/gitops/environments/in-cluster/ai-service.yaml) ·
-[평가 실행기 설정](../../../infrastructure/gitops/charts/govbiz-evaluation-runner/templates/workload.yaml) ·
-[평가 통신 정책](../../../infrastructure/gitops/charts/govbiz-evaluation-runner/templates/network-policy.yaml) ·
+[평가 실행기 설정](../../../infrastructure/gitops/bootstrap-charts/govbiz-evaluation-runner/templates/workload.yaml) ·
+[평가 통신 정책](../../../infrastructure/gitops/bootstrap-charts/govbiz-evaluation-runner/templates/network-policy.yaml) ·
 [Core 보조 연동 설정](../../../backend/core-service/src/main/resources/application.properties).
 
 ## 3. 로컬 화면 접근

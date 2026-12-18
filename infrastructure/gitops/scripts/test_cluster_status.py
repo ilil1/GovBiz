@@ -309,6 +309,15 @@ class EvaluationApplicationTests(unittest.TestCase):
         ):
             self.assertIs(report[key], False)
 
+    def test_new_plans_use_bootstrap_charts_and_status_recognizes_pinned_old_plans(self):
+        apps = evaluation_apps()
+        for app in apps:
+            source = app["spec"]["source"]
+            self.assertTrue(source["path"].startswith("infrastructure/gitops/bootstrap-charts/"))
+            source["path"] = source["path"].replace("/bootstrap-charts/", "/charts/")
+        report = status.evaluation_applications(apps, "alice/project")
+        self.assertEqual(report["status"], "OBSERVED")
+
     def test_missing_or_partially_installed_components_remain_explicit(self):
         report = status.evaluation_applications([], "alice/project")
         self.assertEqual(report["status"], "NOT_INSTALLED")

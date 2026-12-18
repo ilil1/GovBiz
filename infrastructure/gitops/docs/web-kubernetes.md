@@ -52,9 +52,9 @@ Docker context는 웹·공통 패키지·workspace 입력으로 제한하고 `.e
 
 ```bash
 kind load docker-image govbiz-web:local-k8s --name <개인-kind-클러스터>
-helm template web infrastructure/gitops/charts/govbiz-service \
+helm template web infrastructure/gitops/bootstrap-charts/govbiz-service \
   --namespace govbiz-msa -f infrastructure/gitops/environments/local-msa/web.yaml
-helm upgrade --install web infrastructure/gitops/charts/govbiz-service \
+helm upgrade --install web infrastructure/gitops/bootstrap-charts/govbiz-service \
   --kubeconfig <개인-kubeconfig> --namespace govbiz-msa \
   -f infrastructure/gitops/environments/local-msa/web.yaml --wait --timeout 5m
 kubectl --kubeconfig <개인-kubeconfig> -n govbiz-msa \

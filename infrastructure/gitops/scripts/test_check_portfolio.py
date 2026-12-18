@@ -17,7 +17,7 @@ class PortfolioPolicies(unittest.TestCase):
     def check_change(self, relative, mutate):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("charts", "environments/portfolio", "argocd/portfolio"):
+            for name in ("bootstrap-charts", "environments/portfolio", "argocd/portfolio"):
                 shutil.copytree(ROOT / name, root / name)
             path = root / relative
             data = yaml.safe_load(path.read_text())
@@ -45,7 +45,7 @@ class PortfolioPolicies(unittest.TestCase):
 @unittest.skipUnless(shutil.which("helm"), "Helm required for rendered policy tests")
 class ForkPolicies(unittest.TestCase):
     def prepare(self, root, fork):
-        shutil.copytree(ROOT / "charts", root / "charts")
+        shutil.copytree(ROOT / "bootstrap-charts", root / "bootstrap-charts")
         shutil.copytree(ROOT / "environments/portfolio", root / "environments/portfolio")
         destination = root / "environments/fork"
         destination.mkdir()
