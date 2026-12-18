@@ -55,27 +55,48 @@ def check_runner(deployment, policy):
         raise ValueError("Unexpected runner network peers")
 
 
-def runtime_settings(contents):
-    """Read the same strategic merge patches used by kubectl, including at a pinned SHA."""
-    result = {}
-    for row in yaml.safe_load_all(contents):
+def runtime_settings(rows, profile):
+    """Use Kustomize's final Deployment and HPA specs for adoption and release checks."""
+    runtime, services = {}, {}
+    for row in rows:
         name = row["metadata"]["name"]
+        if row["kind"] == "HorizontalPodAutoscaler":
+            if profile != "eks" or name not in ("core-service", "ai-service"):
+                raise ValueError("Unexpected autoscaling target")
+            spec = row["spec"]
+            metric, = spec["metrics"]
+            services.setdefault(name, {})["autoscaling"] = {
+                "enabled": True,
+                "minReplicas": spec["minReplicas"],
+                "maxReplicas": spec["maxReplicas"],
+                "targetCPUUtilizationPercentage": metric["containerResource"]["target"]["averageUtilization"],
+            }
+        if row["kind"] != "Deployment":
+            continue
         pod = row["spec"]["template"]["spec"]
-        container, = pod["containers"]
+        container = pod["containers"][0]
+        if name in runtime or container["name"] != name or not isinstance(pod.get("nodeSelector", {}), dict):
+            raise ValueError("Unexpected workload or placement in overlay")
+        if name not in (RUNNER, "web"):
+            services.setdefault(name, {})
         env = {}
-        for entry in container["env"]:
+        seen = set()
+        for entry in container.get("env", []):
             key = entry["name"]
+            if key in seen:
+                raise ValueError("Duplicate environment variable")
+            seen.add(key)
+            if set(entry) == {"name", "valueFrom"}:
+                continue
             if (set(entry) != {"name", "value"} or not isinstance(entry["value"], str)
-                    or key in env or key.endswith(("_API_KEY", "_PASSWORD", "_SECRET", "_SECRET_KEY", "_TOKEN"))):
-                raise ValueError("Expected unique public string settings in runtime.yaml")
+                    or key.endswith(("_API_KEY", "_PASSWORD", "_SECRET", "_SECRET_KEY", "_TOKEN"))):
+                raise ValueError("Expected public string settings or references")
             env[key] = entry["value"]
-        if name in result or container["name"] != name or not isinstance(pod.get("nodeSelector", {}), dict):
-            raise ValueError("Unexpected workload or placement in runtime.yaml")
-        result[name] = {"env": env, "nodeSelector": pod.get("nodeSelector", {})}
-    return result
+        runtime[name] = {"env": env, "nodeSelector": pod.get("nodeSelector", {})}
+    return {"runtime": runtime, "services": services}
 
 
-def render_apps(checkout, profile, images, settings=None, kubectl="kubectl"):
+def render_apps(checkout, profile, images, kubectl="kubectl"):
     """Render only the tested tree. Private environment values are applied later, by Argo."""
     overlay = checkout / APP_PATH / "overlays" / profile
     path = overlay / "kustomization.yaml"
@@ -87,40 +108,11 @@ def render_apps(checkout, profile, images, settings=None, kubectl="kubectl"):
             raise ValueError("Every app needs a verified image digest")
         config["images"].append({"name": "govbiz/" + name, "newName": repository, "digest": digest})
 
-    services = settings["services"] if settings else {}
-    if profile == "eks":
-        config["components"] = [
-            component for component in config["components"]
-            if services[Path(component).name].get("autoscaling", {}).get("enabled")
-        ]
-        for name, values in {**services, RUNNER: settings["evaluation"][RUNNER]}.items():
-            patch = {"name": name}
-            if "resources" in values:
-                patch["resources"] = values["resources"]
-            if len(patch) > 1:
-                data = {
-                    "apiVersion": "apps/v1", "kind": "Deployment",
-                    "metadata": {"name": name, "namespace": namespace(name)},
-                    "spec": {"template": {"spec": {"containers": [patch]}}},
-                }
-                config["patches"].append({"patch": yaml.safe_dump(data)})
-            scale = values.get("autoscaling", {})
-            if scale.get("enabled"):
-                config["patches"].append({
-                    "target": {"kind": "HorizontalPodAutoscaler", "name": name},
-                    "patch": json.dumps([
-                        {"op": "replace", "path": "/spec/" + key, "value": value}
-                        for key, value in (
-                            ("minReplicas", scale.get("minReplicas", 1)),
-                            ("maxReplicas", scale.get("maxReplicas", 3)),
-                            ("metrics/0/containerResource/target/averageUtilization",
-                             scale.get("targetCPUUtilizationPercentage", 70)),
-                        )
-                    ]),
-                })
     path.write_text(yaml.safe_dump(config, sort_keys=False))
     files = {name: [] for name in images}
-    for row in build(overlay, kubectl):
+    rendered = build(overlay, kubectl)
+    settings = runtime_settings(rendered, profile)
+    for row in rendered:
         kind = row["kind"]
         name = row["metadata"]["name"]
         if kind == "Job" and name == "ops-service-migrate":
@@ -129,6 +121,10 @@ def render_apps(checkout, profile, images, settings=None, kubectl="kubectl"):
             raise ValueError("Resource outside the app release")
         if kind in ("Deployment", "Job"):
             pod = row["spec"]["template"]["spec"]
+            for container in pod["containers"]:
+                if any(not {"cpu", "memory"} <= container.get("resources", {}).get(key, {}).keys()
+                       for key in ("requests", "limits")):
+                    raise ValueError("Overlay must define CPU and memory requests and limits")
             if name != RUNNER and any("persistentVolumeClaim" in v for v in pod.get("volumes", [])):
                 raise ValueError("Only the evaluation runner can reference the results volume")
             if pod.get("initContainers") or any(c["image"] != images[name] for c in pod["containers"]):
@@ -148,11 +144,11 @@ def render_apps(checkout, profile, images, settings=None, kubectl="kubectl"):
         else:
             errors = policy_errors(
                 name, rows, ops_sync_enabled=name == OPS,
-                autoscaling=services.get(name, {}).get("autoscaling"), eks=profile == "eks",
+                autoscaling=settings["services"].get(name, {}).get("autoscaling"), eks=profile == "eks",
             )
             if errors:
                 raise ValueError("Application policy failed: " + "; ".join(errors))
-    return files
+    return files, settings
 
 
 def namespace(name):
@@ -250,7 +246,7 @@ def public_transformer(row, keys):
                 or any(set(e) != {"name", "value"} or not isinstance(e["value"], str) for e in entries)):
             raise ValueError("Missing public environment setting or conflicting reference")
         if any(entry["value"] != keys[entry["name"]] for entry in entries):
-            raise ValueError("Rendered environment differs from runtime.yaml")
+            raise ValueError("Rendered environment differs from the overlay")
         containers.append({"name": container["name"], "env": entries})
         container["env"] = [e for e in container["env"] if e["name"] not in keys]
     metadata = row["metadata"]

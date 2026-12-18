@@ -37,6 +37,72 @@ spec:
         - name: http
           containerPort: 8080
         env:
+        - name: ACCOUNT_DEV_LOGIN_ENABLED
+          value: 'false'
+        - name: ACCOUNT_OAUTH_UNLINK_QUEUE_ENABLED
+          value: 'false'
+        - name: ACCOUNT_PASSWORD_RESET_MAIL_ENABLED
+          value: 'false'
+        - name: AI_SERVICE_BASE_URL
+          value: http://ai-service.govbiz-msa.svc.cluster.local:8000
+        - name: APPLICATION_FORM_ANALYSIS_ENABLED
+          value: 'false'
+        - name: APPLICATION_FORM_DISCOVERY_QUEUE_ENABLED
+          value: 'false'
+        - name: ASSISTANT_AGENT_ENABLED
+          value: 'false'
+        - name: ASSISTANT_PREFETCH_QUEUE_ENABLED
+          value: 'false'
+        - name: BIZINFO_SYNC_ENABLED
+          value: 'false'
+        - name: CATALOG_PROJECTION_ENABLED
+          value: 'true'
+        - name: CATALOG_PROJECTION_FIXED_DELAY
+          value: PT30S
+        - name: CATALOG_PROJECTION_INITIAL_DELAY
+          value: PT5S
+        - name: CATALOG_SERVICE_URL
+          value: http://catalog-service.govbiz-msa.svc.cluster.local:8081
+        - name: CNTRADE_NOTICE_SYNC_ENABLED
+          value: 'false'
+        - name: COMBINATION_REVIEW_QUEUE_ENABLED
+          value: 'false'
+        - name: DAILY_REPORT_DELIVERY_QUEUE_ENABLED
+          value: 'false'
+        - name: DAILY_REPORT_ENABLED
+          value: 'false'
+        - name: DAILY_REPORT_MAIL_ENABLED
+          value: 'false'
+        - name: DAILY_REPORT_QUEUE_ENABLED
+          value: 'false'
+        - name: ELASTICSEARCH_BASE_URL
+          value: http://elasticsearch:9200
+        - name: JAVA_TOOL_OPTIONS
+          value: -XX:MaxRAMPercentage=60 -XX:ActiveProcessorCount=2
+        - name: KSTARTUP_SYNC_ENABLED
+          value: 'false'
+        - name: LANGFUSE_BASE_URL
+          value: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
+        - name: LANGFUSE_ENABLED
+          value: 'true'
+        - name: MSIT_SYNC_ENABLED
+          value: 'false'
+        - name: RABBITMQ_HOST
+          value: rabbitmq.govbiz-msa.svc.cluster.local
+        - name: RABBITMQ_PORT
+          value: '5672'
+        - name: RABBITMQ_USERNAME
+          value: govbiz
+        - name: RABBITMQ_VHOST
+          value: govbiz
+        - name: REDIS_HOST
+          value: redis
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://core-mysql:3306/govbiz_core
+        - name: SPRING_DATASOURCE_USERNAME
+          value: govbiz_core
+        - name: SUPPORT_PROGRAM_INDEX_ENABLED
+          value: 'false'
         - name: SPRING_DATASOURCE_PASSWORD
           valueFrom:
             secretKeyRef:
@@ -72,13 +138,6 @@ spec:
             secretKeyRef:
               name: core-runtime
               key: LANGFUSE_SECRET_KEY
-        resources:
-          limits:
-            cpu: '2'
-            memory: 1Gi
-          requests:
-            cpu: 100m
-            memory: 512Mi
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

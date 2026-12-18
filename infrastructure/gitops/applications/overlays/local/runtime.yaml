@@ -6,121 +6,21 @@ metadata:
 spec:
   template:
     spec:
-      # nodeSelector: {}  # Local scheduling is unrestricted by default.
       containers:
       - name: core-service
         env:
         - name: ACCOUNT_COOKIE_SECURE
           value: 'false'
-        - name: ACCOUNT_DEV_LOGIN_ENABLED
-          value: 'false'
         - name: ACCOUNT_OAUTH_CALLBACK_BASE_URL
           value: http://localhost:18173
         - name: ACCOUNT_OAUTH_FRONTEND_BASE_URL
           value: http://localhost:18173
-        - name: ACCOUNT_OAUTH_UNLINK_QUEUE_ENABLED
-          value: 'false'
-        - name: ACCOUNT_PASSWORD_RESET_MAIL_ENABLED
-          value: 'false'
-        - name: AI_SERVICE_BASE_URL
-          value: http://ai-service.govbiz-msa.svc.cluster.local:8000
-        - name: APPLICATION_FORM_ANALYSIS_ENABLED
-          value: 'false'
-        - name: APPLICATION_FORM_DISCOVERY_QUEUE_ENABLED
-          value: 'false'
         - name: APP_CORS_ALLOWED_ORIGIN
           value: http://localhost:18173
-        - name: ASSISTANT_AGENT_ENABLED
-          value: 'false'
-        - name: ASSISTANT_PREFETCH_QUEUE_ENABLED
-          value: 'false'
-        - name: BIZINFO_SYNC_ENABLED
-          value: 'false'
-        - name: CATALOG_PROJECTION_ENABLED
-          value: 'true'
-        - name: CATALOG_PROJECTION_FIXED_DELAY
-          value: PT30S
-        - name: CATALOG_PROJECTION_INITIAL_DELAY
-          value: PT5S
-        - name: CATALOG_SERVICE_URL
-          value: http://catalog-service.govbiz-msa.svc.cluster.local:8081
-        - name: CNTRADE_NOTICE_SYNC_ENABLED
-          value: 'false'
-        - name: COMBINATION_REVIEW_QUEUE_ENABLED
-          value: 'false'
-        - name: DAILY_REPORT_DELIVERY_QUEUE_ENABLED
-          value: 'false'
-        - name: DAILY_REPORT_ENABLED
-          value: 'false'
         - name: DAILY_REPORT_FRONTEND_BASE_URL
           value: http://localhost:18173
-        - name: DAILY_REPORT_MAIL_ENABLED
-          value: 'false'
-        - name: DAILY_REPORT_QUEUE_ENABLED
-          value: 'false'
-        - name: ELASTICSEARCH_BASE_URL
-          value: http://elasticsearch:9200
-        - name: JAVA_TOOL_OPTIONS
-          value: -XX:MaxRAMPercentage=60 -XX:ActiveProcessorCount=2
-        - name: KSTARTUP_SYNC_ENABLED
-          value: 'false'
-        - name: LANGFUSE_BASE_URL
-          value: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
-        - name: LANGFUSE_ENABLED
-          value: 'true'
         - name: LANGFUSE_ENVIRONMENT
           value: development
-        - name: MSIT_SYNC_ENABLED
-          value: 'false'
-        - name: RABBITMQ_HOST
-          value: rabbitmq.govbiz-msa.svc.cluster.local
-        - name: RABBITMQ_PORT
-          value: '5672'
-        - name: RABBITMQ_USERNAME
-          value: govbiz
-        - name: RABBITMQ_VHOST
-          value: govbiz
-        - name: REDIS_HOST
-          value: redis
-        - name: SPRING_DATASOURCE_URL
-          value: jdbc:mysql://core-mysql:3306/govbiz_core
-        - name: SPRING_DATASOURCE_USERNAME
-          value: govbiz_core
-        - name: SUPPORT_PROGRAM_INDEX_ENABLED
-          value: 'false'
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: catalog-service
-  namespace: govbiz-msa
-spec:
-  template:
-    spec:
-      # nodeSelector: {}  # Local scheduling is unrestricted by default.
-      containers:
-      - name: catalog-service
-        env:
-        - name: AI_SERVICE_BASE_URL
-          value: http://ai-service:8000
-        - name: BIZINFO_SYNC_ENABLED
-          value: 'false'
-        - name: CNTRADE_NOTICE_SYNC_ENABLED
-          value: 'false'
-        - name: ELASTICSEARCH_BASE_URL
-          value: http://elasticsearch:9200
-        - name: JAVA_TOOL_OPTIONS
-          value: -XX:MaxRAMPercentage=60 -XX:ActiveProcessorCount=2
-        - name: KSTARTUP_SYNC_ENABLED
-          value: 'false'
-        - name: MSIT_SYNC_ENABLED
-          value: 'false'
-        - name: SPRING_DATASOURCE_URL
-          value: jdbc:mysql://catalog-mysql:3306/govbiz_catalog
-        - name: SPRING_DATASOURCE_USERNAME
-          value: govbiz_catalog
-        - name: SUPPORT_PROGRAM_INDEX_ENABLED
-          value: 'false'
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -130,24 +30,11 @@ metadata:
 spec:
   template:
     spec:
-      # nodeSelector: {}  # Local scheduling is unrestricted by default.
       containers:
       - name: ai-service
         env:
-        - name: ASSISTANT_TOOLS_BASE_URL
-          value: http://core-service.govbiz-msa.svc.cluster.local:8080
-        - name: LANGFUSE_BASE_URL
-          value: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
-        - name: LANGFUSE_ENABLED
-          value: 'true'
         - name: LANGFUSE_ENVIRONMENT
           value: development
-        - name: LLMOPS_PROMPT_RELEASES_ENABLED
-          value: 'true'
-        - name: OPENAI_BASE_URL
-          value: http://disabled-openai.invalid/v1
-        - name: QDRANT_URL
-          value: http://qdrant.govbiz-msa.svc.cluster.local:6333
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -157,88 +44,12 @@ metadata:
 spec:
   template:
     spec:
-      # nodeSelector: {}  # Local scheduling is unrestricted by default.
       containers:
       - name: ops-service
         env:
-        - name: CORE_API_URL
-          value: http://core-service.govbiz-msa.svc.cluster.local:8080
-        - name: DB_HOST
-          value: ops-mysql
-        - name: DB_NAME
-          value: govbiz_ops
-        - name: DB_PORT
-          value: '3306'
-        - name: DB_USER
-          value: govbiz_ops
-        - name: DJANGO_ALLOWED_HOSTS
-          value: localhost,127.0.0.1,ops-service,ops-service.govbiz-msa.svc.cluster.local
         - name: DJANGO_COOKIE_SECURE
           value: 'false'
-        - name: DJANGO_DEBUG
-          value: 'false'
-        - name: LANGFUSE_BASE_URL
-          value: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
         - name: LANGFUSE_ENVIRONMENT
           value: development
-        - name: LLMOPS_EVIDENCE_DIR
-          value: /evaluation-data
-        - name: LLMOPS_EXECUTION_WEBHOOK_ENABLED
-          value: 'true'
-        - name: LLMOPS_LIVE_ENABLED
-          value: 'false'
-        - name: LLMOPS_LIVE_FORCE_DISABLED
-          value: 'true'
-        - name: LLMOPS_PROMPT_RELEASES_ENABLED
-          value: 'true'
-        - name: LLMOPS_RESULTS_DIR
-          value: /results
-        - name: LLMOPS_SCHEDULES_ENABLED
-          value: 'false'
         - name: OPS_WEB_URL
           value: http://localhost:18173
-        - name: PREFECT_API_URL
-          value: http://prefect.govbiz-evaluation.svc.cluster.local:4200/api
-        - name: PREFECT_UI_URL
-          value: http://localhost:14200
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: evaluation-runner
-  namespace: govbiz-evaluation
-spec:
-  template:
-    spec:
-      # nodeSelector: {}  # Local scheduling is unrestricted by default.
-      containers:
-      - name: evaluation-runner
-        env:
-        - name: HOME
-          value: /tmp
-        - name: PREFECT_HOME
-          value: /tmp/prefect
-        - name: PREFECT_API_URL
-          value: http://prefect:4200/api
-        - name: PREFECT_SERVER_ALLOW_EPHEMERAL_MODE
-          value: 'false'
-        - name: PREFECT_SERVER_ANALYTICS_ENABLED
-          value: 'false'
-        - name: DO_NOT_TRACK
-          value: '1'
-        - name: LLMOPS_RESULTS_DIR
-          value: /results
-        - name: LLMOPS_LIVE_ENABLED
-          value: 'false'
-        - name: LLMOPS_SCHEDULES_ENABLED
-          value: 'false'
-        - name: LLMOPS_OPS_API_URL
-          value: http://ops-service.govbiz-msa.svc.cluster.local:8000
-        - name: LLMOPS_EXECUTION_WEBHOOK_ENABLED
-          value: 'true'
-        - name: LANGFUSE_ENABLED
-          value: 'true'
-        - name: LANGFUSE_BASE_URL
-          value: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
-        - name: LANGFUSE_ENVIRONMENT
-          value: development

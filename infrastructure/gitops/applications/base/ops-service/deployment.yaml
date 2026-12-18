@@ -37,6 +37,40 @@ spec:
         - name: http
           containerPort: 8000
         env:
+        - name: CORE_API_URL
+          value: http://core-service.govbiz-msa.svc.cluster.local:8080
+        - name: DB_HOST
+          value: ops-mysql
+        - name: DB_NAME
+          value: govbiz_ops
+        - name: DB_PORT
+          value: '3306'
+        - name: DB_USER
+          value: govbiz_ops
+        - name: DJANGO_ALLOWED_HOSTS
+          value: localhost,127.0.0.1,ops-service,ops-service.govbiz-msa.svc.cluster.local
+        - name: DJANGO_DEBUG
+          value: 'false'
+        - name: LANGFUSE_BASE_URL
+          value: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
+        - name: LLMOPS_EVIDENCE_DIR
+          value: /evaluation-data
+        - name: LLMOPS_EXECUTION_WEBHOOK_ENABLED
+          value: 'true'
+        - name: LLMOPS_LIVE_ENABLED
+          value: 'false'
+        - name: LLMOPS_LIVE_FORCE_DISABLED
+          value: 'true'
+        - name: LLMOPS_PROMPT_RELEASES_ENABLED
+          value: 'true'
+        - name: LLMOPS_RESULTS_DIR
+          value: /results
+        - name: LLMOPS_SCHEDULES_ENABLED
+          value: 'false'
+        - name: PREFECT_API_URL
+          value: http://prefect.govbiz-evaluation.svc.cluster.local:4200/api
+        - name: PREFECT_UI_URL
+          value: http://localhost:14200
         - name: DJANGO_SECRET_KEY
           valueFrom:
             secretKeyRef:
@@ -62,13 +96,6 @@ spec:
             secretKeyRef:
               name: ops-langfuse
               key: LANGFUSE_SECRET_KEY
-        resources:
-          limits:
-            cpu: '1'
-            memory: 384Mi
-          requests:
-            cpu: 100m
-            memory: 128Mi
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -117,13 +144,6 @@ spec:
         - sync_evaluations
         - --watch
         env: []
-        resources:
-          limits:
-            cpu: '1'
-            memory: 384Mi
-          requests:
-            cpu: 100m
-            memory: 128Mi
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

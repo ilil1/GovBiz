@@ -22,13 +22,54 @@ TAG = "govbiz-local/v1.123.1"
 
 
 class FreeOpsRuntimePolicyTests(unittest.TestCase):
+    def test_common_literals_live_only_in_base_and_overlays_own_resources(self):
+        root = release.ROOT / release.APP_PATH
+        local = release.local_settings(release.ROOT)
+        eks = release.runtime_settings(release.build(root / "overlays/eks"), "eks")["runtime"]
+        for name, config in eks.items():
+            base = yaml.safe_load((root / "base" / name / "deployment.yaml").read_text())
+            container = base["spec"]["template"]["spec"]["containers"][0]
+            common = {e["name"]: e["value"] for e in container["env"] if "value" in e}
+            self.assertEqual(common, dict(config["env"].items() & local[name]["env"].items()))
+            self.assertNotIn("resources", container)
+        for profile in ("local", "eks"):
+            for patch in yaml.safe_load_all((root / "overlays" / profile / "runtime.yaml").read_text()):
+                name = patch["metadata"]["name"]
+                for c in patch["spec"]["template"]["spec"].get("containers", []):
+                    for entry in c.get("env", []):
+                        key = entry["name"]
+                        self.assertNotEqual(local[name]["env"].get(key), eks[name]["env"].get(key))
+
+    def test_eks_overlay_drives_resources_and_hpa_without_script_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(release.ROOT / release.APP_PATH, root / release.APP_PATH)
+            overlay = root / release.APP_PATH / "overlays/eks"
+            path = overlay / "resources.yaml"
+            patches = list(yaml.safe_load_all(path.read_text()))
+            ops = next(row for row in patches if row["metadata"]["name"] == "ops-service")
+            ops["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["memory"] = "192Mi"
+            path.write_text(yaml.safe_dump_all(patches))
+            path = overlay / "autoscaling/core-service/hpa.yaml"
+            hpa = yaml.safe_load(path.read_text())
+            hpa["spec"]["maxReplicas"] = 5
+            hpa["spec"]["metrics"][0]["containerResource"]["target"]["averageUtilization"] = 65
+            path.write_text(yaml.safe_dump(hpa))
+            images = {name: "example.org/" + name + "@sha256:" + "a" * 64
+                      for name in release.WORKLOADS if name != "web"}
+            apps, settings = release.render_apps(root, "eks", images)
+            self.assertEqual(settings["services"]["core-service"]["autoscaling"], {
+                "enabled": True, "minReplicas": 2, "maxReplicas": 5, "targetCPUUtilizationPercentage": 65,
+            })
+            for row in apps["ops-service"]:
+                if row["kind"] in ("Deployment", "Job"):
+                    for c in row["spec"]["template"]["spec"]["containers"]:
+                        self.assertEqual(c["resources"]["requests"]["memory"], "192Mi")
+
     def test_runner_uses_one_existing_volume_and_preserves_internal_peers(self):
         base = release.ROOT / release.APP_PATH / "base/evaluation-runner"
         runner = yaml.safe_load((base / "deployment.yaml").read_text())
         policy = yaml.safe_load((base / "network-policy.yaml").read_text())
-        container = runner["spec"]["template"]["spec"]["containers"][0]
-        public = release.local_settings(release.ROOT)[release.RUNNER]["env"]
-        container["env"].extend({"name": k, "value": v} for k, v in public.items())
         check_runner(runner, policy)
         for change in (
             lambda s: s.update(replicas=2),

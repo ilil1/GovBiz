@@ -253,7 +253,7 @@ CI·이미지 빌드·ECR 발행·Argo CD 동기화·Vercel 전환을 연결하�
 
 | 확인할 내용 | 저장소 근거 |
 |---|---|
-| Core·AI HPA 범위·CPU 요청량 | [EKS 서비스 설정](../infrastructure/eks/gitops-values.yaml) |
+| Core·AI HPA 범위·CPU 요청량 | [EKS 서비스 설정](../infrastructure/gitops/applications/overlays/eks/) |
 | EKS의 필수 분산·롤링 교체·DB와 같은 노드 배치 | [EKS 배포 YAML 생성](../infrastructure/eks/gitops.py) |
 | Gateway HPA·배치·종료 처리 | [HPA](../infrastructure/eks/api-gateway/hpa.yaml) · [Deployment](../infrastructure/eks/api-gateway/gateway.yaml) |
 | 노드 확장 대상·축소 조건·권한 | [Autoscaler](../infrastructure/eks/autoscaling/cluster-autoscaler.yaml) · [Pod Identity·IAM](../infrastructure/eks/autoscaling/node-pool.yaml) |

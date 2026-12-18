@@ -12,7 +12,10 @@ import zipfile
 from pathlib import Path
 
 import yaml
-from app_manifests import APP_PATH, overlay_values, runtime_settings, release_files, render_apps, render_release, runtime_overlay, synced_version
+from app_manifests import (
+    APP_PATH, build, overlay_values, release_files, render_apps, render_release,
+    runtime_overlay, runtime_settings, synced_version,
+)
 from check_evaluation import LANGFUSE_ORIGIN
 from deployment import commit_tree, source_checks
 from deployment_candidate import (
@@ -206,13 +209,12 @@ def bundle(root, fork, sha, tag, receipts, kubectl="kubectl"):
     with tempfile.TemporaryDirectory(prefix="govbiz-local-release-") as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, tracked_files(root, sha, SOURCE_PATHS))
-        settings = local_settings(checkout)
-        apps = render_apps(checkout, "local", images, kubectl=kubectl)
+        apps, settings = render_apps(checkout, "local", images, kubectl=kubectl)
     ops = apps["ops-service"]
     migration = next(row for row in ops if row["kind"] == "Job")
     ops.remove(migration)
     ops.extend(deployment_hooks(migration, tag))
-    files = release_files(apps, {k: v["env"] for k, v in settings.items()})
+    files = release_files(apps, {k: v["env"] for k, v in settings["runtime"].items()})
     render_release(files, kubectl=kubectl)
     files["release-record.json"] = encoded(
         {
@@ -355,7 +357,7 @@ def runtime_values(
 
 
 def local_settings(root):
-    return runtime_settings((root / APP_PATH / "overlays/local/runtime.yaml").read_bytes())
+    return runtime_settings(build(root / APP_PATH / "overlays/local"), "local")["runtime"]
 
 
 def references(env, managed):

@@ -96,12 +96,12 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 - ECR: Core·Catalog·AI·Ops·evaluation-runner를 `git-<전체 SHA>` immutable 태그로 발행한다.
   같은 태그가 있으면 digest를 재사용하며, Kubernetes에는 태그가 아닌 digest를 전달한다.
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
-- Git 배포 설정: `gitops.py publish`가 검증된 소스 SHA의 Kustomize 구성과 `gitops-values.yaml`을 렌더링해
+- Git 배포 설정: `gitops.py publish`가 검증된 소스 SHA의 [EKS Overlay](../gitops/applications/overlays/eks/)를 Kustomize로 렌더링해
   `govbiz-eks/v1.RUN.ATTEMPT` 불변 태그를 발행한다. 기존 태그 덮어쓰기·배포 브랜치 갱신은 하지 않는다.
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: `govbiz-eks` Application이 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
   태그의 `release/` Kustomization과 Application의 `spec.source.kustomize.patches`을 함께 렌더링한다.
-  일반 환경변수와 노드 배치는 [EKS Overlay](../gitops/applications/overlays/eks/runtime.yaml)에서 읽는다.
+  공통 환경변수는 Base에서 읽고 환경별 변수와 노드 배치는 `runtime.yaml`, CPU·메모리는 `resources.yaml`, Core·AI의 HPA는 `autoscaling/`에서 관리한다.
   Application은 기존 Secret 참조와 실행기 결과 PVC 이름을 유지한다.
   Ops API와 `ops-sync`가 한 환경 설정을 사용하고 PreSync·PostSync Job도 기본적으로 이를 상속한다.
   이미지와 실행 명령은 검증된 태그에서 읽는다. API Gateway는 기존 Kustomize 구성을 별도로 유지한다.
@@ -128,7 +128,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 
 ### 고정 근거 수동 평가 활성화 유지
 
-EKS Overlay의 초기값은 유료 평가와 정기 실행을 끈 상태다. 기존 운영 환경에서 승인한 설정이 다르면
+[공통 Base](../gitops/applications/base/)의 초기값은 유료 평가와 정기 실행을 끈 상태다. 기존 운영 환경에서 승인한 설정이 다르면
 전환 전에 Ops와 평가 실행기의 `LLMOPS_LIVE_ENABLED`, `LLMOPS_SCHEDULES_ENABLED`, 실행 모델과
 Ops의 `LLMOPS_LIVE_FORCE_DISABLED`를 검토해 Git에 반영한다. API 키는 기존 Secret을 참조한다.
 Ops의 설정은 API와 `ops-sync`, 배포 전후 두 Job에 함께 적용한다.

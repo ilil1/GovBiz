@@ -88,14 +88,15 @@ class EksGitOpsTests(unittest.TestCase):
             for item in [path] if path.is_file() else path.rglob("*"):
                 if item.is_file():
                     files[item.relative_to(ROOT).as_posix()] = item.read_bytes()
-        cls.settings = yaml.safe_load(files["infrastructure/eks/gitops-values.yaml"])
-        for value in cls.settings["services"].values():
-            value.pop("autoscaling", None)
-        files["infrastructure/eks/gitops-values.yaml"] = yaml.safe_dump(cls.settings).encode()
-        cls.settings["runtime"] = gitops.read_settings()["runtime"]
+        cls.scaled_files = files.copy()
+        path = gitops.APP_PATH + "/overlays/eks/kustomization.yaml"
+        config = yaml.safe_load(files[path])
+        del config["components"]
+        files[path] = yaml.safe_dump(config).encode()
         cls.source_files = files
         cls.sha = commit_tree(cls.root, files)
         git_bytes(cls.root, "update-ref", "HEAD", cls.sha)
+        cls.settings = gitops.read_settings(cls.root, cls.sha)
         cls.record = receipt(cls.sha)
         cls.files = gitops.bundle(cls.root, cls.record, TAG)
         cls.rows = render_release(cls.files)
@@ -216,7 +217,7 @@ class EksGitOpsTests(unittest.TestCase):
         )
 
     def test_render_uses_tested_git_source_not_dirty_values(self):
-        path = self.root / "infrastructure/eks/gitops-values.yaml"
+        path = self.root / gitops.APP_PATH / "overlays/eks/resources.yaml"
         path.parent.mkdir(parents=True)
         path.write_text("invalid dirty configuration")
         self.assertEqual(gitops.bundle(self.root, self.record, TAG), self.files)
@@ -302,16 +303,19 @@ class EksGitOpsTests(unittest.TestCase):
         app, _, _ = self.success()
         settings = copy.deepcopy(self.settings)
         settings["runtime"]["core-service"]["env"]["SERVER_SHUTDOWN"] = "immediate"
-        settings["runtime"]["catalog-service"]["env"].update( {"CUSTOM_PUBLIC_FLAG": "false"})
+        settings["runtime"]["catalog-service"]["env"]["CUSTOM_PUBLIC_FLAG"] = "false"
         settings["runtime"]["ops-service"]["env"]["OPS_WEB_URL"] = "https://new.example.org"
         files = dict(self.source_files)
         path = gitops.APP_PATH + "/overlays/eks/runtime.yaml"
         patches = list(yaml.safe_load_all(files[path]))
         for row in patches:
-            env = settings["runtime"][row["metadata"]["name"]]["env"]
-            row["spec"]["template"]["spec"]["containers"][0]["env"] = [
-                {"name": k, "value": v} for k, v in env.items()
-            ]
+            name = row["metadata"]["name"]
+            pod = row["spec"]["template"]["spec"]
+            if name == "catalog-service":
+                pod["containers"] = [{"name": name, "env": [{"name": "CUSTOM_PUBLIC_FLAG", "value": "false"}]}]
+            elif name in ("core-service", "ops-service"):
+                for entry in pod["containers"][0]["env"]:
+                    entry["value"] = settings["runtime"][name]["env"][entry["name"]]
         files[path] = yaml.safe_dump_all(patches).encode()
         sha = commit_tree(self.root, files)
         gitops.check_application(app, settings)
@@ -381,9 +385,7 @@ class EksGitOpsTests(unittest.TestCase):
                     self.assertNotIn("affinity", row["spec"]["template"]["spec"])
 
     def test_opted_in_release_shares_only_http_placement_from_tested_source(self):
-        settings = self.scaling_settings()
-        files = dict(self.source_files)
-        files["infrastructure/eks/gitops-values.yaml"] = yaml.safe_dump({k:v for k,v in settings.items() if k != "runtime"}).encode()
+        files = self.scaled_files
         sha = commit_tree(self.root, files)
         rendered = gitops.bundle(self.root, receipt(sha), TAG)
         rows = render_release(rendered)
@@ -451,10 +453,11 @@ class EksGitOpsTests(unittest.TestCase):
 
     def test_distributed_release_rejects_a_single_replica_minimum(self):
         for name in ("core-service", "ai-service"):
-            settings = self.scaling_settings()
-            settings["services"][name]["autoscaling"]["minReplicas"] = 1
-            files = dict(self.source_files)
-            files["infrastructure/eks/gitops-values.yaml"] = yaml.safe_dump({k:v for k,v in settings.items() if k != "runtime"}).encode()
+            files = dict(self.scaled_files)
+            path = f"{gitops.APP_PATH}/overlays/eks/autoscaling/{name}/hpa.yaml"
+            hpa = yaml.safe_load(files[path])
+            hpa["spec"]["minReplicas"] = 1
+            files[path] = yaml.safe_dump(hpa).encode()
             sha = commit_tree(self.root, files)
             with self.subTest(service=name), self.assertRaisesRegex(ValueError, "at least two"):
                 gitops.bundle(self.root, receipt(sha), TAG)

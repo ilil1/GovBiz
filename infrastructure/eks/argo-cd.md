@@ -180,9 +180,11 @@ Deployment 5개의 환경변수·노드 배치·결과 PVC 참조를 대조합�
 
 | 항목 | 관리 위치 |
 |---|---|
-| 일반 환경변수, 서비스 주소, 평가 실행 설정, 노드 선택자 | [EKS Overlay](../gitops/applications/overlays/eks/runtime.yaml) |
+| 공통 환경변수와 서비스 주소 | [서비스별 Base](../gitops/applications/base/)의 `deployment.yaml` |
+| 환경별 환경변수와 노드 선택자 | [EKS Overlay](../gitops/applications/overlays/eks/runtime.yaml) |
 | Catalog·Ops와 DB의 노드 배치 조건 | [EKS 배치 패치](../gitops/applications/overlays/eks/) |
-| CPU·메모리와 HPA | [리소스 설정](gitops-values.yaml) |
+| 컨테이너별 CPU·메모리 요청량과 한도 | [EKS 리소스 설정](../gitops/applications/overlays/eks/resources.yaml) |
+| Core·AI의 HPA 범위, CPU 목표, 롤링 업데이트와 분산 배치 | [EKS 자동 확장 설정](../gitops/applications/overlays/eks/autoscaling/) |
 | 설치별 Secret 등 `valueFrom` 참조 | 비공개 Application의 `spec.source.kustomize.patches` |
 | 실행기의 결과 PVC 이름 | `evaluation-runner` 패치의 `data` 볼륨 `persistentVolumeClaim.claimName` |
 | 비밀번호와 API 키 원문 | 각 namespace의 Kubernetes Secret |
@@ -216,7 +218,7 @@ Ops API와 `ops-sync`에는 같은 환경 배열을 적용합니다. 두 Job도 
    ```
 
 3. 도구는 클러스터에 접속하지 않습니다. 기존 설정과 Deployment가 다르거나 대상이 모호하면
-   변환을 중단합니다. 기존 일반 환경변수와 Overlay의 차이는 이름만 표시합니다.
+   변환을 중단합니다. 기존 일반 환경변수와 렌더링한 구성의 차이는 이름만 표시합니다.
    운영 설정을 먼저 대조하고 공개 가능한 값만 Git에 반영합니다. 저장소의 초기 설정은 외부 OpenAI 호출과
    유료·정기 평가가 비활성화된 상태입니다. API 키와 비밀번호는 Secret 참조로 유지합니다.
    출력은 `resourceVersion` 검사를 포함하는 비공개 merge patch입니다. 기존 `spec.source.helm`을

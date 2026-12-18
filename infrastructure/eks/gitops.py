@@ -24,7 +24,7 @@ from ops_traces import TRACE_ENV, LANGFUSE_ORIGIN
 
 sys.path.insert(0, str(ROOT / "infrastructure/gitops/scripts"))
 from app_manifests import (
-    APP_PATH, HOOKS, overlay_values, release_files, render_apps, render_release,
+    APP_PATH, HOOKS, build, overlay_values, release_files, render_apps, render_release,
     runtime_overlay, runtime_settings, synced_version,
 )
 from deployment_candidate import (
@@ -48,7 +48,7 @@ from repository import Fork
 NAME = "govbiz-eks"
 TAG_PREFIX = "govbiz-eks/"
 WORKLOADS = tuple(name for _, name, _ in deploy.TARGETS)
-SOURCE_PATHS = (APP_PATH, "infrastructure/eks/gitops-values.yaml")
+SOURCE_PATHS = (APP_PATH,)
 DOCUMENT_JOBS_FLAG = "APPLICATION_DOCUMENT_JOBS_ENABLED"
 OPS_TRACES_RUNTIME_ERROR = (
     "Ops trace runtime configuration is missing or invalid; prepare LANGFUSE_BASE_URL "
@@ -248,20 +248,14 @@ def runtime_matches(pod, config, managed, selector):
 
 
 def read_settings(root=None, sha=None):
-    path = "infrastructure/eks/gitops-values.yaml"
     root = root or ROOT
-    contents = git_bytes(root, "show", f"{sha}:{path}") if sha else (root / path).read_bytes()
-    settings = yaml.safe_load(contents)
-    release.require(
-        not ({"placement", "httpNodeSelector", "runtime"} & settings.keys())
-        and not any({"env", "nodeSelector"} & v.keys()
-                    for v in (*settings["services"].values(), *settings["evaluation"].values())),
-        "Define environment and node placement in overlays/eks/runtime.yaml only",
-    )
-    path = APP_PATH + "/overlays/eks/runtime.yaml"
-    data = git_bytes(root, "show", f"{sha}:{path}") if sha else (root / path).read_bytes()
-    settings["runtime"] = runtime_settings(data)
-    release.require(set(settings["runtime"]) == set(WORKLOADS), "Missing EKS runtime patch")
+    if sha:
+        with tempfile.TemporaryDirectory(prefix="govbiz-eks-settings-") as directory:
+            checkout = Path(directory).resolve()
+            write_files(checkout, tracked_files(root, sha, SOURCE_PATHS))
+            return read_settings(checkout)
+    settings = runtime_settings(build(root / APP_PATH / "overlays/eks"), "eks")
+    release.require(set(settings["runtime"]) == set(WORKLOADS), "Missing EKS workload")
     return settings
 
 
@@ -348,14 +342,13 @@ def bundle(root, record, tag, kubectl="kubectl"):
     with tempfile.TemporaryDirectory(prefix="govbiz-eks-render-") as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, source)
-        settings = read_settings(checkout)
+        files, settings = render_apps(checkout, "eks", record["images"], kubectl)
         managed = public_environment(settings)
         bounds = replica_bounds(settings)
         release.require(
             all(minimum >= 2 for minimum, _ in bounds.values()),
             "EKS distributed HTTP services require at least two replicas for rolling updates",
         )
-        files = render_apps(checkout, "eks", record["images"], settings, kubectl)
         ops = files["ops-service"]
         migration = next(r for r in ops if r["kind"] == "Job")
         ops.remove(migration)

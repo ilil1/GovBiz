@@ -70,7 +70,10 @@ python -B infrastructure/gitops/scripts/local_release.py application \
 ```
 
 Argo CD는 배포 태그의 `release/kustomization.yaml`에 `spec.source.kustomize.patches`를 적용합니다.
-[로컬 Overlay](../applications/overlays/local/runtime.yaml)에 일반 환경변수와 노드 선택자를 선언합니다.
+[서비스별 Base](../applications/base/)의 `deployment.yaml`에 공통 환경변수를 선언합니다.
+[로컬 Overlay](../applications/overlays/local/runtime.yaml)는 환경별 차이를 지정하고,
+[resources.yaml](../applications/overlays/local/resources.yaml)은 CPU·메모리 요청량과 한도를 지정합니다.
+Ops API의 환경변수와 리소스 설정은 `ops-sync`와 배포 전후 Job에도 적용됩니다. 로컬에서는 HPA를 사용하지 않습니다.
 기본 로컬 환경은 특정 노드에 고정하지 않습니다. 기존 노드 선택자가 있으면 전환 전에 해당 Deployment에 선언합니다.
 Application 패치는 기존 Secret 등 `valueFrom` 참조와 결과 PVC 이름을 유지하며 PVC를 생성하지 않습니다.
 AI와 Ops의 `LLMOPS_PROMPT_RELEASES_ENABLED`, AI의 `LANGFUSE_ENABLED`는 검증된 앱 설정을 따릅니다.

@@ -23,5 +23,25 @@ replacements:
       name: ops-service-migrate
     fieldPaths:
     - spec.template.spec.containers.[name=ops-migrate].env
+- source:
+    kind: Deployment
+    name: ops-service
+    fieldPath: spec.template.spec.containers.[name=ops-service].resources
+  targets:
+  - select:
+      kind: Deployment
+      name: ops-service
+    fieldPaths:
+    - spec.template.spec.containers.[name=ops-sync].resources
+    options:
+      create: true
+  - select:
+      kind: Job
+      name: ops-service-migrate
+    fieldPaths:
+    - spec.template.spec.containers.[name=ops-migrate].resources
+    options:
+      create: true
 patches:
 - path: runtime.yaml
+- path: resources.yaml

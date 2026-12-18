@@ -37,6 +37,26 @@ spec:
         - name: http
           containerPort: 8081
         env:
+        - name: AI_SERVICE_BASE_URL
+          value: http://ai-service:8000
+        - name: BIZINFO_SYNC_ENABLED
+          value: 'false'
+        - name: CNTRADE_NOTICE_SYNC_ENABLED
+          value: 'false'
+        - name: ELASTICSEARCH_BASE_URL
+          value: http://elasticsearch:9200
+        - name: JAVA_TOOL_OPTIONS
+          value: -XX:MaxRAMPercentage=60 -XX:ActiveProcessorCount=2
+        - name: KSTARTUP_SYNC_ENABLED
+          value: 'false'
+        - name: MSIT_SYNC_ENABLED
+          value: 'false'
+        - name: SPRING_DATASOURCE_URL
+          value: jdbc:mysql://catalog-mysql:3306/govbiz_catalog
+        - name: SPRING_DATASOURCE_USERNAME
+          value: govbiz_catalog
+        - name: SUPPORT_PROGRAM_INDEX_ENABLED
+          value: 'false'
         - name: SPRING_DATASOURCE_PASSWORD
           valueFrom:
             secretKeyRef:
@@ -67,13 +87,6 @@ spec:
             secretKeyRef:
               name: catalog-runtime
               key: CNTRADE_NOTICE_API_KEY
-        resources:
-          limits:
-            cpu: '2'
-            memory: 1Gi
-          requests:
-            cpu: 100m
-            memory: 384Mi
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
