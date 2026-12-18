@@ -2,7 +2,7 @@
 
 [앱 자동 배포](../README.md#argo-cd-배포-단위)와 별도로 기존 리소스를 관리합니다. [생성 도구](../scripts/platform_argo.py)는
 내보낸 JSON과 로컬 Git 커밋·태그를 읽습니다. 클러스터에 접속하거나 리소스를 적용하지 않습니다.
-검토한 커밋에서 [프로필](../charts/govbiz-platform/profiles.yaml)과 각 제품의 차트를 읽습니다.
+검토한 커밋에서 각 차트의 `profiles.yaml`과 [외부 제품의 인계 대상](../official-charts/profiles.yaml)을 읽습니다.
 EKS는 기존 운영 저장소에서, 로컬은 해당 클러스터의 승인된 포크에서 생성합니다. `repoURL`은 체크아웃의 `origin`입니다.
 
 | 프로필 | Application 이름 | 범위 |
@@ -13,6 +13,19 @@ EKS는 기존 운영 저장소에서, 로컬은 해당 클러스터의 승인된
 | `prefect` | `govbiz-evaluation-prefect` | Prefect 서버·Service·NetworkPolicy와 SQLite PVC 참조 |
 | `langfuse` | `govbiz-observability` | Langfuse 웹·worker, PostgreSQL·ClickHouse·Redis·MinIO, 기존 네트워크 정책·ClickHouse 메모리 설정 |
 | `--gateway` | `govbiz-api-gateway` | 기존 EKS API Gateway·Ingress·ConfigMap·Service·HPA·NetworkPolicy |
+
+## 기존 데이터 서비스의 차트 구성
+
+| 차트 | Application별 프로필 | 배포 범위 |
+|---|---|---|
+| [govbiz-mysql](../charts/govbiz-mysql/) | `core-mysql`, `catalog-mysql`, `ops-mysql` | 공통 템플릿을 재사용하고 DB별 설정과 PVC를 분리 |
+| [govbiz-redis](../charts/govbiz-redis/) | `redis` | 업무용 Redis |
+| [govbiz-elasticsearch](../charts/govbiz-elasticsearch/) | `elasticsearch` | 검색용 Elasticsearch |
+| [govbiz-rabbitmq](../charts/govbiz-rabbitmq/) | `rabbitmq` | 설치된 RabbitMQ |
+
+각 Application은 StatefulSet 하나와 Service 하나만 관리합니다. 기존 설치에서 추출한 리소스와 Helm 렌더링 결과가 일치해야 인계할 수 있습니다.
+기존 PVC는 Bound 상태와 단독 사용 여부를 확인합니다. Secret과 PVC는 새로 만들거나 삭제하지 않습니다.
+초기 설치·복원용 `govbiz-local-data`와 Langfuse 전용 Redis는 이 전환 범위에 포함되지 않습니다.
 
 ## 공식 차트와 기존 운영 설정
 
@@ -47,11 +60,12 @@ Argo CD는 배포 시 외부 저장소에서 고정 버전을 직접 가져옵�
 | `profiles.yaml`의 한 프로필 | 해당 Helm Application |
 | `official-charts/<제품>/<환경>/values.yaml` | 해당 제품의 해당 환경만 갱신 |
 | 공식 차트 버전 변경 | 새 버전 전용 브랜치 발행 후 전환 재검토 |
-| `govbiz-platform` 공통 템플릿 | MySQL 3개·Redis·Elasticsearch·RabbitMQ |
+| `govbiz-mysql` 템플릿·스키마 | Core·Catalog·Ops MySQL 세 대상 |
+| Redis·Elasticsearch·RabbitMQ 전용 템플릿·스키마 | 해당 제품만 갱신 |
 | 업무 코드·평가 실행기 코드·안내 문서만 변경 | 위 대상의 태그 유지 |
 
-Gateway와 공통 차트는 `govbiz-platform-<환경>/<프로필>/`의 `>=1.0.0 <2.0.0` 태그를 추적합니다.
-제품별 차트는 `deploy/values/<환경>/<제품>/<차트 버전>` 브랜치를 추적합니다.
+Gateway는 `govbiz-platform-eks/api-gateway/`, 위 데이터 서비스는 `govbiz-data-<환경>/<프로필>/`에서 `>=1.0.0 <2.0.0` 태그를 추적합니다.
+Qdrant·Prefect Server·Langfuse는 `deploy/values/<환경>/<제품>/<차트 버전>` 브랜치를 추적합니다.
 `platform` 작업은 검증한 소스 커밋에 해당 브랜치와 이력 태그 `govbiz-values-<환경>/<제품>/v1.<실행 ID>.<시도 번호>`를
 한 번에 발행합니다. 기존 `release/official/` 경로를 읽던 세 제품의 태그는 갱신하지 않습니다.
 같은 버전의 values 변경은 전환된 Application에 자동 반영됩니다. 기존 설치와의 비교는 최초 전환 시에 수행합니다.
@@ -146,8 +160,7 @@ python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$enviro
 여러 `--profile`을 지정할 수 있습니다. 기본값은 RabbitMQ를 제외한 모든 프로필을 요구하고,
 RabbitMQ가 발견되면 이 저장소도 검증합니다.
 
-기존 설정을 유지하기 위해 [프로필](../charts/govbiz-platform/profiles.yaml)에 명시한 리소스만 사용합니다.
-공통 차트만 설치별 설정을 `spec.source.helm.valuesObject`에 보관합니다. 제품별 차트는 Git의 환경별 values만 읽습니다. 기존 이름·이미지 digest·환경변수·Secret 참조·노드 배치·Service 할당 주소를 유지합니다.
+각 자체 차트의 `profiles.yaml`에 명시한 리소스만 사용하고 설치별 설정은 `spec.source.helm.valuesObject`에 보관합니다. 외부 공식 차트는 Git의 환경별 values만 읽습니다. 기존 이름·이미지 digest·환경변수·Secret 참조·노드 배치·Service 할당 주소를 유지합니다.
 Helm 렌더링과 입력을 대조할 때 Kubernetes의 상태·리소스 버전·기존 관리 도구의 기록은 제외합니다.
 리소스가 없거나 렌더링 결과가 다르면 파일 생성을 중단합니다.
 
@@ -205,10 +218,12 @@ kubectl -n argocd patch application "$app" --type=json --patch-file "$dir/$profi
 `repository` 주소만 추가합니다. repo-server의 공식 저장소 접근도 확인합니다. 승인한 뒤에만 마지막 명령에서
 `--dry-run=server`를 뺍니다. 동기화가 끝나면 기존 PVC·PV 이름, Pod의 마운트와 데이터 접근을 대조합니다.
 
-### 공통 차트와 Gateway의 수동 Application 전환
+### 기존 데이터 서비스와 Gateway의 Application 전환
 
-기존 수동 Application은 한 번에 하나씩 전환합니다.
-다음은 Core MySQL의 기존 Application에서 태그 추적과 자동 동기화만 변경하는 예입니다.
+기존 `govbiz-platform` 차트용 데이터 태그 발행은 중단합니다. 기존 Application은 호환되는 마지막 태그를 유지합니다.
+새 `govbiz-data-<환경>/<프로필>/` 태그 발행 후 기존 Application을 한 번에 하나씩 전환합니다.
+이미 자동 동기화 중이면 차트 경로와 태그 추적 설정만 바꿉니다. 수동으로 고정된 Application은 자동 동기화도 활성화합니다.
+아래는 Core MySQL의 예입니다. 다른 저장소는 Application 이름과 `--profile`을 함께 바꿉니다.
 
 ```sh
 app=govbiz-data-core-mysql
@@ -232,7 +247,7 @@ Gateway의 경우 `--gateway`와 `gateway.json`을 사용합니다. 기존 Appli
 - `automated.enabled=true`로 새 배포 입력을 자동 반영합니다. `prune=false`, `selfHeal=false`,
   `retry.limit=0`을 유지합니다. 이전 Gateway ConfigMap 등 불필요해진 리소스는 사용 여부를 확인한 뒤 따로 정리합니다.
   다른 Application이 추적 중인 리소스는 `FailOnSharedResource=true`로 보호합니다.
-- 제품별 차트는 환경별 `values.yaml`에서 이미지를 지정합니다. 공통 차트의 이미지를 바꿀 때는 [프로필](../charts/govbiz-platform/profiles.yaml) 안에 `imageDigests`를 설정합니다.
+- 외부 공식 차트는 환경별 `values.yaml`에서 이미지를 지정합니다. 자체 차트는 해당 차트의 `profiles.yaml`에서 대상 프로필에 `imageDigests`를 설정합니다.
   예를 들어 `redis.imageDigests.redis`의 값은 `sha256:` 뒤에 64자리 소문자 16진수를 붙인 digest입니다.
   기존 단일 컨테이너의 이미지 경로를 유지하며 다른 워크로드, 환경변수, Secret 참조, PVC 연결은 바꾸지 않습니다.
   지정하지 않은 이미지는 Application에 저장한 설치 당시 값을 사용합니다.

@@ -14,10 +14,11 @@ LLMOps 개발 순서는 [후속 개발 전략](../../docs/llmops-next-developmen
 | [EKS 업무 서비스 4개와 평가 실행기](../eks/argo-cd.md) | Kustomize | `govbiz-eks/` |
 | [로컬 업무 서비스·실행기·웹](docs/local-auto-sync.md) | Kustomize | `govbiz-local/` |
 | [EKS API Gateway](../eks/api-gateway/) | Kustomize | `govbiz-platform-eks/api-gateway/` |
-| [MySQL 3개·Redis·Elasticsearch·RabbitMQ](charts/govbiz-platform/) | 공통 Helm 차트 | `govbiz-platform-eks/<프로필>/` 또는 `govbiz-platform-local/<프로필>/` |
+| [Core·Catalog·Ops MySQL](charts/govbiz-mysql/) | MySQL 공통 Helm 차트, Application 3개 | `govbiz-data-<환경>/<서비스>-mysql/` |
+| [Redis](charts/govbiz-redis/) · [Elasticsearch](charts/govbiz-elasticsearch/) · [RabbitMQ](charts/govbiz-rabbitmq/) | 제품별 독립 Helm 차트 | `govbiz-data-<환경>/<제품>/` |
 | [Qdrant·Prefect Server·Langfuse](docs/platform-argo.md#공식-차트와-기존-운영-설정) | [공식 Helm 저장소와 Git values](official-charts/) | `deploy/values/<환경>/<제품>/<차트 버전>` |
 
-제품별 차트는 기존 설정과 PVC 연결이 다르면 전환을 차단합니다. 기존 데이터 없이 시작할 때는 [공식 차트 신규 설치](docs/platform-argo.md#공식-차트-신규-설치) 절차를 따릅니다.
+외부 공식 차트는 기존 설정과 PVC 연결이 다르면 전환을 차단합니다. 기존 데이터 없이 시작할 때는 [공식 차트 신규 설치](docs/platform-argo.md#공식-차트-신규-설치) 절차를 따릅니다.
 [최초 등록과 기존 Application 전환](docs/platform-argo.md#최초-등록과-기존-application-전환)에서 변경 범위를 확인할 수 있습니다.
 
 ## 초기 설치와 복원용 내부 연결 설정

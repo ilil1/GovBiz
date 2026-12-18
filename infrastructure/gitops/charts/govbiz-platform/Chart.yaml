@@ -1,5 +1,0 @@
-apiVersion: v2
-name: govbiz-platform
-description: Adopt existing GovBiz data stores, Prefect or Langfuse without provisioning storage
-type: application
-version: 0.1.0

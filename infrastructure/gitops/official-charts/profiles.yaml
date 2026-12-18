@@ -1,0 +1,44 @@
+qdrant:
+  namespace: govbiz-msa
+  resources:
+    StatefulSet:
+    - qdrant
+    Service:
+    - qdrant
+prefect:
+  namespace: govbiz-evaluation
+  resources:
+    Deployment:
+    - prefect
+    Service:
+    - prefect
+    NetworkPolicy:
+    - prefect
+langfuse:
+  namespace: govbiz-observability
+  resources:
+    StatefulSet:
+    - postgres
+    - clickhouse
+    - redis
+    - minio
+    Deployment:
+    - langfuse-web
+    - langfuse-worker
+    Service:
+    - postgres
+    - clickhouse
+    - redis
+    - minio
+    - langfuse-web
+    - langfuse-worker
+    ConfigMap:
+    - clickhouse-memory
+    NetworkPolicy:
+    - deny-all
+    - langfuse-web-ingress
+    - langfuse-app-egress
+    - postgres-ingress
+    - clickhouse-ingress
+    - redis-ingress
+    - minio-ingress

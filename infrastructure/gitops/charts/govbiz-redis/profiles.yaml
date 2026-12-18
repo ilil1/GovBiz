@@ -1,0 +1,8 @@
+# Optional imageDigests pins an image per workload. Otherwise keep the installed digest.
+redis:
+  namespace: govbiz-msa
+  resources:
+    StatefulSet:
+    - redis
+    Service:
+    - redis

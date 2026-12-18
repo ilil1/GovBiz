@@ -16,9 +16,37 @@ from promote_image import UniqueLoader
 from repository import from_ci
 
 ROOT = Path(__file__).resolve().parents[3]
-CHART = PREFIX + "charts/govbiz-platform"
+LEGACY_CHART = PREFIX + "charts/govbiz-platform"
+DATA_CHARTS = {
+    **{name + "-mysql": PREFIX + "charts/govbiz-mysql" for name in ("core", "catalog", "ops")},
+    **{name: PREFIX + "charts/govbiz-" + name for name in ("redis", "elasticsearch", "rabbitmq")},
+}
+DATA_PATHS = tuple(sorted(set(DATA_CHARTS.values())))
 GATEWAY = "infrastructure/eks/api-gateway"
-PROFILES = CHART + "/profiles.yaml"
+
+
+def chart_profiles(files):
+    profiles = {}
+    for chart in (*DATA_PATHS, official.UPSTREAM):
+        group = yaml.load(files[chart + "/profiles.yaml"], Loader=UniqueLoader)
+        if chart == official.UPSTREAM:
+            if set(group) != official.CHARTS.keys():
+                raise ValueError("Incomplete official profiles")
+        else:
+            expected = {key for key, path in DATA_CHARTS.items() if path == chart}
+            if set(group) != expected:
+                raise ValueError("Review misplaced or retired data profiles")
+            metadata = yaml.load(files[chart + "/Chart.yaml"], Loader=UniqueLoader)
+            if (metadata["name"] != Path(chart).name or metadata.get("dependencies")
+                    or chart + "/templates/resources.yaml" not in files
+                    or chart + "/values.schema.json" not in files):
+                raise ValueError("Incomplete data chart or unexpected dependencies")
+            for name, layout in group.items():
+                if (layout["namespace"] != "govbiz-msa"
+                        or layout["resources"] != {"StatefulSet": [name], "Service": [name]}):
+                    raise ValueError("Unexpected data profile layout")
+        profiles.update(group)
+    return profiles
 
 
 def tag_root(environment):
@@ -30,17 +58,22 @@ def tag_root(environment):
 def tracking(environment, profile):
     if not re.fullmatch("[a-z][a-z0-9-]*", profile) or (profile == "api-gateway" and environment != "eks"):
         raise ValueError("Invalid platform profile")
-    return {"tagPrefix": tag_root(environment) + profile + "/", "targetRevision": ">=1.0.0 <2.0.0"}
+    prefix = tag_root(environment)
+    if profile in DATA_CHARTS:
+        prefix = f"govbiz-data-{environment}/"
+    return {"tagPrefix": prefix + profile + "/", "targetRevision": ">=1.0.0 <2.0.0"}
 
 
 def release_inputs(root, sha, environment):
     """Compare the inputs used by each Application, including its own profile section."""
-    paths = (CHART, official.UPSTREAM) + ((GATEWAY,) if environment == "eks" else ())
-    files = tracked_files(root, sha, paths)
-    profiles = yaml.load(files.pop(PROFILES), Loader=UniqueLoader)
-    common = {k: v for k, v in files.items() if k.startswith(CHART + "/") and not k.endswith(".md")}
-    if CHART + "/templates/resources.yaml" not in common or not profiles or "api-gateway" in profiles:
-        raise ValueError("Incomplete platform chart")
+    paths = (*DATA_PATHS, official.UPSTREAM, LEGACY_CHART + "/profiles.yaml")
+    files = tracked_files(root, sha, paths + ((GATEWAY,) if environment == "eks" else ()))
+    # Previous tags for Gateway and upstream charts still refer to the old inventory.
+    if LEGACY_CHART + "/profiles.yaml" in files:
+        profiles = yaml.load(files[LEGACY_CHART + "/profiles.yaml"], Loader=UniqueLoader)
+        profiles = {k: v for k, v in profiles.items() if k in official.CHARTS}
+    else:
+        profiles = chart_profiles(files)
     inputs = {}
     for profile, layout in profiles.items():
         tracking(environment, profile)
@@ -54,7 +87,10 @@ def release_inputs(root, sha, environment):
                 raise ValueError("Configure upstream images in the environment values file")
             inputs[profile] = (official.inputs(files, profile, environment), layout)
         else:
-            inputs[profile] = (common, layout)
+            chart = DATA_CHARTS[profile]
+            chart_files = {k: v for k, v in files.items() if k.startswith(chart + "/")
+                           and k != chart + "/profiles.yaml" and not k.endswith(".md")}
+            inputs[profile] = (chart_files, layout)
     if environment == "eks":
         gateway = {k: v for k, v in files.items() if k.startswith(GATEWAY + "/") and not k.endswith(".md")}
         if GATEWAY + "/kustomization.yaml" not in gateway:
@@ -66,14 +102,19 @@ def release_inputs(root, sha, environment):
 def latest_tags(root, environment):
     prefix = "refs/tags/" + tag_root(environment)
     values = f"refs/tags/govbiz-values-{environment}/"
-    rows = git_bytes(root, "for-each-ref", "--format=%(refname) %(objectname) %(objecttype)", prefix, values)
+    data = f"refs/tags/govbiz-data-{environment}/"
+    rows = git_bytes(root, "for-each-ref", "--format=%(refname) %(objectname) %(objecttype)", prefix, values, data)
     latest = {}
     for row in rows.decode().splitlines():
         ref, sha, kind = row.split()
-        match = re.fullmatch(r"([a-z][a-z0-9-]*)/v1\.([1-9]\d*)\.([1-9]\d*)", ref.removeprefix(prefix).removeprefix(values))
+        match = re.fullmatch(r"([a-z][a-z0-9-]*)/v1\.([1-9]\d*)\.([1-9]\d*)", ref.removeprefix(prefix).removeprefix(values).removeprefix(data))
         if not match or kind != "commit":
             raise ValueError("Unexpected platform tag")
         profile, run_id, attempt = match.groups()
+        if (profile in DATA_CHARTS) != ref.startswith(data):
+            if ref.startswith(prefix):
+                continue  # Legacy Applications must stay on the last tag containing govbiz-platform.
+            raise ValueError("Unexpected data chart release")
         if (profile in official.CHARTS) != ref.startswith(values):
             if ref.startswith(prefix):
                 continue  # Freeze the old path-based Applications on their last compatible tag.
@@ -90,6 +131,8 @@ def changed_profiles(root, sha, environment, selected=None):
         return release_inputs(root, commit, environment)
 
     current = inputs(sha)
+    if not DATA_CHARTS.keys() <= current.keys():
+        raise ValueError("Missing data charts in release candidate")
     latest = latest_tags(root, environment)
     if latest.keys() - current.keys():
         raise ValueError("Review retired platform Applications before removing a profile")
@@ -125,6 +168,11 @@ def verify_baseline(root, sha, environment, docs):
                 profile = "api-gateway" if source["path"] == GATEWAY else source["helm"]["valuesObject"]["profile"]
                 if profile in official.CHARTS:
                     raise ValueError("These profiles require multiple sources")
+                if profile in DATA_CHARTS and (
+                    source["path"] != DATA_CHARTS[profile]
+                    or any(source.get(k) != v for k, v in tracking(environment, profile).items())
+                ):
+                    raise ValueError("Unexpected data chart path or release tracking")
             profiles.add(profile)
     if not profiles or any(changed_profiles(root, sha, environment, profiles)):
         raise ValueError("Fetch release tags and review the latest released inputs before adoption")

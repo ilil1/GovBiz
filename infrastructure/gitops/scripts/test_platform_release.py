@@ -22,19 +22,22 @@ class PlatformReleaseTests(unittest.TestCase):
         git_bytes(self.root, "init", "--quiet")
         self.origin = str(self.root / "remote.git")
         git_bytes(self.root, "init", "--quiet", "--bare", self.origin)
-        self.chart = release.CHART + "/templates/resources.yaml"
+        self.chart = release.DATA_CHARTS["core-mysql"] + "/templates/resources.yaml"
         self.gateway = release.GATEWAY + "/kustomization.yaml"
-        self.profiles = yaml.safe_load((release.ROOT / release.PROFILES).read_bytes())
-        self.files = {self.chart: b"chart", self.gateway: b"gateway"}
+        self.files = {self.gateway: b"gateway"}
         self.files.update({
             str(path.relative_to(release.ROOT)): path.read_bytes()
-            for path in (release.ROOT / release.official.UPSTREAM).rglob("*") if path.is_file()
+            for directory in (*release.DATA_PATHS, release.official.UPSTREAM)
+            for path in (release.ROOT / directory).rglob("*") if path.is_file()
         })
+        self.profiles = release.chart_profiles(self.files)
         self.commit()
         self.recheck = Mock()
 
     def commit(self):
-        self.files[release.PROFILES] = yaml.safe_dump(self.profiles).encode()
+        for chart in release.DATA_PATHS:
+            group = {k: v for k, v in self.profiles.items() if release.DATA_CHARTS.get(k) == chart}
+            self.files[chart + "/profiles.yaml"] = yaml.safe_dump(group).encode()
         self.sha = commit_tree(self.root, self.files, base=getattr(self, "sha", None))
         git_bytes(self.root, "update-ref", "HEAD", self.sha)
 
@@ -66,25 +69,31 @@ class PlatformReleaseTests(unittest.TestCase):
 
         self.profiles["redis"]["imageDigests"] = {"redis": "sha256:" + "b" * 64}
         self.commit()
-        self.assertEqual(self.push(12), ["govbiz-platform-eks/redis/v1.12.1"])
-        self.assertEqual(self.push(12, "local"), ["govbiz-platform-local/redis/v1.12.1"])
+        self.assertEqual(self.push(12), ["govbiz-data-eks/redis/v1.12.1"])
+        self.assertEqual(self.push(12, "local"), ["govbiz-data-local/redis/v1.12.1"])
         self.files[self.chart] = b"changed common template"
         self.commit()
         tags = self.push(12, attempt=2)
-        self.assertEqual({tag.split("/")[1] for tag in tags}, set(self.profiles) - release.official.CHARTS.keys())
+        self.assertEqual({tag.split("/")[1] for tag in tags}, {"core-mysql", "catalog-mysql", "ops-mysql"})
         self.assertEqual(self.push(13), [])
 
-    def test_first_transition_from_generic_chart_publishes_only_the_three_new_sources(self):
+    def test_data_chart_switch_freezes_previous_paths_and_preserves_other_sources(self):
         upstream = release.official
         previous = commit_tree(self.root, {
-            k: v for k, v in self.files.items() if not k.startswith(upstream.UPSTREAM + "/")
+            **{k: v for k, v in self.files.items() if k.startswith(upstream.UPSTREAM + "/")},
+            release.LEGACY_CHART + "/profiles.yaml": yaml.safe_dump(self.profiles).encode(),
+            self.gateway: b"gateway",
         })
         for profile in [*self.profiles, "api-gateway"]:
-            git_bytes(self.root, "tag", f"govbiz-platform-eks/{profile}/v1.10.1", previous)
+            prefix = "govbiz-values" if profile in upstream.CHARTS else "govbiz-platform"
+            git_bytes(self.root, "tag", f"{prefix}-eks/{profile}/v1.10.1", previous)
         self.assertEqual(self.push(11), [
-            "govbiz-values-eks/langfuse/v1.11.1", "govbiz-values-eks/prefect/v1.11.1",
-            "govbiz-values-eks/qdrant/v1.11.1",
+            f"govbiz-data-eks/{profile}/v1.11.1" for profile in sorted(release.DATA_CHARTS)
         ])
+        for run, name in enumerate(("redis", "elasticsearch", "rabbitmq"), 12):
+            self.files[release.DATA_CHARTS[name] + "/templates/resources.yaml"] += b"\n"
+            self.commit()
+            self.assertEqual(self.push(run), [f"govbiz-data-eks/{name}/v1.{run}.1"])
         del self.files[f"{upstream.UPSTREAM}/qdrant/chart.lock.yaml"]
         self.commit()
         with self.assertRaisesRegex(ValueError, "Incomplete official"):
@@ -111,6 +120,12 @@ class PlatformReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "published values branch"):
             release.verify_baseline(self.root, self.sha, "eks", docs)
 
+    def test_mysql_profile_change_does_not_publish_the_other_two_databases(self):
+        self.push(40)
+        self.profiles["ops-mysql"]["imageDigests"] = {"ops-mysql": "sha256:" + "c" * 64}
+        self.commit()
+        self.assertEqual(self.push(41), ["govbiz-data-eks/ops-mysql/v1.41.1"])
+
     def test_reject_changed_upstream_package_before_any_tag_is_pushed(self):
         upstream = release.official
         for profile in upstream.CHARTS:
@@ -128,7 +143,8 @@ class PlatformReleaseTests(unittest.TestCase):
 
     def test_require_released_baseline_for_each_reviewed_component(self):
         docs = [{"kind": "Application", "spec": {"source": {
-            "path": release.CHART, "helm": {"valuesObject": {"profile": "core-mysql"}},
+            "path": release.DATA_CHARTS["core-mysql"], **release.tracking("eks", "core-mysql"),
+            "helm": {"valuesObject": {"profile": "core-mysql"}},
         }}}]
         with self.assertRaisesRegex(ValueError, "Fetch release tags"):
             release.verify_baseline(self.root, self.sha, "eks", docs)

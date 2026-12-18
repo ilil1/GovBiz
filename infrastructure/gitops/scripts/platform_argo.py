@@ -19,7 +19,9 @@ from app_manifests import build, synced_version
 from deployment_candidate import HELM_VERSION, tracked_files, write_files
 from local_release import runtime_environment
 import official_charts as official
-from platform_release import CHART, GATEWAY, tracking, verify_baseline
+from platform_release import (
+    DATA_CHARTS, DATA_PATHS, GATEWAY, LEGACY_CHART, chart_profiles, tracking, verify_baseline,
+)
 from repository import from_origin
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -255,13 +257,10 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
     used = set()
     with tempfile.TemporaryDirectory(prefix="govbiz-platform-") as tmp:
         checkout = Path(tmp).resolve()
-        paths = (CHART, official.UPSTREAM) if not selected or official.CHARTS.keys() & set(selected) else (CHART,)
-        files = tracked_files(root, revision, paths)
+        upstream = official.UPSTREAM if not selected or official.CHARTS.keys() & set(selected) else official.UPSTREAM + "/profiles.yaml"
+        files = tracked_files(root, revision, (*DATA_PATHS, upstream))
         write_files(checkout, files)
-        chart = checkout / CHART
-        profiles = yaml.safe_load((chart / "profiles.yaml").read_bytes())
-        if yaml.safe_load((chart / "Chart.yaml").read_bytes()).get("dependencies"):
-            raise ValueError("Untracked platform dependencies are forbidden")
+        profiles = chart_profiles(files)
         if selected and set(selected) - profiles.keys():
             raise ValueError("Unknown platform profile")
         for profile, layout in profiles.items():
@@ -298,7 +297,7 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                 manifests.extend(project_and_application(name, namespace, sources, layout["resources"]))
                 continue
             rendered = subprocess.check_output(
-                [helm, "template", name, str(chart), "--namespace", namespace, "-f", "-"],
+                [helm, "template", name, str(checkout / DATA_CHARTS[profile]), "--namespace", namespace, "-f", "-"],
                 input=json.dumps(values).encode(), stderr=subprocess.PIPE, timeout=30,
             )
             documents = [row for row in yaml.safe_load_all(rendered) if row]
@@ -307,7 +306,7 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                     or any(key not in actual or json.dumps(obj, sort_keys=True) != json.dumps(actual[key], sort_keys=True)
                            for key, obj in wanted.items())):
                 raise ValueError("Helm render changed an installed resource; no Application written")
-            source = {"repoURL": repo, **tracking(environment, profile), "path": CHART,
+            source = {"repoURL": repo, **tracking(environment, profile), "path": DATA_CHARTS[profile],
                       "helm": {"releaseName": name, "valuesObject": values}}
             manifests.extend(project_and_application(name, namespace, source, layout["resources"]))
     if blocked:
@@ -337,7 +336,7 @@ def migration_patch(current, desired, *, legacy_values=None):
         profile = legacy_values["profile"]
         environment = ref["targetRevision"].split("/")[2]
         tracking_fields = tracking(environment, profile)
-        previous = {"repoURL": ref["repoURL"], "path": CHART,
+        previous = {"repoURL": ref["repoURL"], "path": LEGACY_CHART,
                     "helm": {"releaseName": chart["helm"]["releaseName"], "valuesObject": legacy_values}}
         if source.get("path") == "release/official/" + profile:
             previous["path"] = source["path"]
@@ -362,6 +361,21 @@ def migration_patch(current, desired, *, legacy_values=None):
         ]
     target = dict(desired["spec"]["source"])
     tracking_fields = {key: target.pop(key) for key in ("targetRevision", "tagPrefix")}
+    if source.get("path") == LEGACY_CHART and "helm" in target:
+        profile = target["helm"]["valuesObject"]["profile"]
+        if target["path"] != DATA_CHARTS[profile]:
+            raise ValueError("Unexpected data chart")
+        target["path"] = LEGACY_CHART
+        tracking_fields["path"] = DATA_CHARTS[profile]
+        if not manual:
+            old_prefix = tracking_fields["tagPrefix"].replace("govbiz-data-", "govbiz-platform-", 1)
+            if (source.pop("tagPrefix", None) != old_prefix or pinned != tracking_fields["targetRevision"]
+                    or automated != desired["spec"]["syncPolicy"]["automated"]
+                    or policy.get("retry", {}).get("limit", 0) != 0):
+                raise ValueError("Review the existing automatic sync policy")
+            if source != target:
+                raise ValueError("Existing platform values differ from the reviewed installation")
+            return {"metadata": {"resourceVersion": version}, "spec": {"source": tracking_fields}}
     if not manual or source != target:
         raise ValueError("Existing Application differs from the reviewed manual configuration")
     return {
@@ -420,7 +434,7 @@ def main():
             legacy = None
             if "sources" in desired["spec"]:
                 profile = desired["spec"]["sources"][1]["targetRevision"].split("/")[3]
-                path = CHART + "/profiles.yaml"
+                path = official.UPSTREAM + "/profiles.yaml"
                 layout = yaml.safe_load(tracked_files(ROOT, args.revision, (path,))[path])[profile]
                 legacy, _ = profile_values(profile, layout, desired["metadata"]["name"], index_inventory(rows), set())
             patch = migration_patch(current, desired, legacy_values=legacy)

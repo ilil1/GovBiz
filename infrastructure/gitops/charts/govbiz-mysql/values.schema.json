@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile",
+    "existingClaims",
+    "resources"
+  ],
+  "properties": {
+    "profile": {
+      "type": "string",
+      "enum": [
+        "core-mysql",
+        "catalog-mysql",
+        "ops-mysql"
+      ]
+    },
+    "existingClaims": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 253
+      },
+      "maxProperties": 1
+    },
+    "resources": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "labels": {
+              "type": "object"
+            },
+            "annotations": {
+              "type": "object"
+            },
+            "spec": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "spec"
+          ]
+        },
+        "maxProperties": 1
+      },
+      "required": [
+        "Service",
+        "StatefulSet"
+      ],
+      "maxProperties": 2
+    }
+  }
+}

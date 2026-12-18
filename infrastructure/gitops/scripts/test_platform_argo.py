@@ -45,7 +45,9 @@ def inventory():
     rows = render("govbiz-local-data", "data", MSA, data)
     rows += render("govbiz-evaluation", "prefect", "govbiz-evaluation", bundle()["prefect"])
     rows += render("govbiz-observability", "langfuse", "govbiz-observability", {"node": "fixture"})
-    profiles = yaml.safe_load((HELM / "govbiz-platform/profiles.yaml").read_bytes())
+    profiles = {}
+    for chart in argo.DATA_PATHS:
+        profiles.update(yaml.safe_load((argo.ROOT / chart / "profiles.yaml").read_bytes()))
     installed = {(layout["namespace"], name): digest for layout in profiles.values()
                  for name, digest in layout.get("imageDigests", {}).items()}
     for row in list(rows):
@@ -77,11 +79,11 @@ class PlatformArgoTests(unittest.TestCase):
         git_bytes(cls.root, "remote", "add", "origin", REPO)
         cls.files = {
             str(path.relative_to(argo.ROOT)): path.read_bytes()
-            for directory in (argo.CHART, argo.GATEWAY, official.UPSTREAM)
+            for directory in (*argo.DATA_PATHS, argo.GATEWAY, official.UPSTREAM)
             for path in (argo.ROOT / directory).rglob("*") if path.is_file()
         }
         cls.sha = commit_tree(cls.root, cls.files)
-        git_bytes(cls.root, "tag", "govbiz-platform-eks/core-mysql/v1.11.1", cls.sha)
+        git_bytes(cls.root, "tag", "govbiz-data-eks/core-mysql/v1.11.1", cls.sha)
 
     def test_private_cli_and_helm_lint_use_only_pinned_inputs(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(argo, "ROOT", self.root):
@@ -102,7 +104,7 @@ class PlatformArgoTests(unittest.TestCase):
             values = app["spec"]["source"]["helm"]["valuesObject"]
             self.assertEqual(values["existingClaims"], {"core-mysql": "restored-core-mysql"})
             subprocess.run(
-                ["helm", "lint", str(HELM / "govbiz-platform"), "--strict", "-n", MSA, "-f", "-"],
+                ["helm", "lint", str(HELM / "govbiz-mysql"), "--strict", "-n", MSA, "-f", "-"],
                 input=json.dumps(values).encode(), capture_output=True, check=True, timeout=30,
             )
 
@@ -138,9 +140,9 @@ class PlatformArgoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             argo.gateway_plan(self.root, REPO, self.sha, rows)
 
-    def test_preserve_common_stores_with_independent_auto_sync(self):
+    def test_preserve_product_stores_with_independent_auto_sync(self):
         original = copy.deepcopy(self.rows)
-        profiles = yaml.safe_load(self.files[argo.CHART + "/profiles.yaml"])
+        profiles = argo.chart_profiles(self.files)
         selected = list(profiles.keys() - official.CHARTS.keys())
         result = argo.plan(self.root, REPO, self.sha, self.rows, selected=selected)
         self.assertEqual(self.rows, original)
@@ -159,14 +161,63 @@ class PlatformArgoTests(unittest.TestCase):
             self.assertEqual(spec["source"]["targetRevision"], ">=1.0.0 <2.0.0")
             helm = spec["source"]["helm"]
             values = helm["valuesObject"]
-            self.assertEqual(spec["source"]["path"], argo.CHART)
+            self.assertEqual(spec["source"]["path"], argo.DATA_CHARTS[values["profile"]])
             self.assertNotIn(values["profile"], official.CHARTS)
-            self.assertEqual(spec["source"]["tagPrefix"], "govbiz-platform-eks/" + values["profile"] + "/")
+            self.assertEqual(spec["source"]["tagPrefix"], "govbiz-data-eks/" + values["profile"] + "/")
             prefixes.add(spec["source"]["tagPrefix"])
             claims.extend(values["existingClaims"].values())
         self.assertEqual(len(prefixes), 6)
         self.assertEqual(len(claims), 6)
         self.assertIn("restored-core-mysql", claims)
+
+    def test_each_data_chart_preserves_private_refs_and_rejects_unrelated_profiles(self):
+        profiles = argo.chart_profiles(self.files)
+        rows = copy.deepcopy(self.rows)
+        for row in rows:
+            if row["kind"] == "StatefulSet" and row["metadata"]["name"] in argo.DATA_CHARTS:
+                name = row["metadata"]["name"]
+                container = row["spec"]["template"]["spec"]["containers"][0]
+                container.setdefault("env", []).append({
+                    "name": "CUSTOM_PASSWORD",
+                    "valueFrom": {"secretKeyRef": {"name": name + "-existing", "key": "password"}},
+                })
+        inventory_by_id = argo.index_inventory(rows)
+        for name, path in argo.DATA_CHARTS.items():
+            app = "govbiz-data-" + name
+            values, wanted = argo.profile_values(name, profiles[name], app, inventory_by_id, set())
+            chart = Path(path).name
+            with self.subTest(name=name):
+                subprocess.run(
+                    ["helm", "lint", str(HELM / chart), "--strict", "-n", MSA, "-f", "-"],
+                    input=json.dumps(values).encode(), capture_output=True, check=True, timeout=30,
+                )
+                self.assertEqual({argo.identity(r): r for r in render(chart, app, MSA, values)}, wanted)
+                other = "govbiz-redis" if chart == "govbiz-mysql" else "govbiz-mysql"
+                with self.assertRaises(subprocess.CalledProcessError):
+                    render(other, app, MSA, values)
+                values["existingClaims"][name] = "unrelated"
+                with self.assertRaises(subprocess.CalledProcessError):
+                    render(chart, app, MSA, values)
+
+    def test_existing_data_application_migrates_only_path_and_tracking(self):
+        docs = argo.plan(self.root, REPO, self.sha, self.rows, selected=list(argo.DATA_CHARTS))
+        for desired in docs[1::2]:
+            current = copy.deepcopy(desired)
+            current["metadata"]["resourceVersion"] = "42"
+            current["status"] = {
+                "sync": {"status": "Synced", "revision": self.sha}, "health": {"status": "Healthy"},
+                "operationState": {"phase": "Succeeded", "syncResult": {"revision": self.sha}},
+            }
+            source = current["spec"]["source"]
+            profile = source["helm"]["valuesObject"]["profile"]
+            source.update(path=argo.LEGACY_CHART, tagPrefix=f"govbiz-platform-eks/{profile}/")
+            patch = argo.migration_patch(current, desired)
+            self.assertEqual(patch, {"metadata": {"resourceVersion": "42"}, "spec": {"source": {
+                "path": argo.DATA_CHARTS[profile], **argo.tracking("eks", profile),
+            }}})
+            source["helm"]["valuesObject"]["existingClaims"][profile] = "other-claim"
+            with self.assertRaisesRegex(ValueError, "values differ"):
+                argo.migration_patch(current, desired)
 
     def test_switch_a_synced_application_without_overwriting_existing_values_or_hpa(self):
         mysql = argo.plan(self.root, REPO, self.sha, self.rows, selected=["core-mysql"])[1]
@@ -200,7 +251,7 @@ class PlatformArgoTests(unittest.TestCase):
                     argo.migration_patch(invalid, desired)
 
     def test_fresh_install_with_stock_helm_for_each_environment(self):
-        profiles = yaml.safe_load(self.files[argo.CHART + "/profiles.yaml"])
+        profiles = argo.chart_profiles(self.files)
         secrets = {"langfuse-runtime", "langfuse-storage"}
         for profile, kinds in official.FRESH.items():
             ns = profiles[profile]["namespace"]
@@ -286,7 +337,7 @@ class PlatformArgoTests(unittest.TestCase):
             argo.plan(self.root, REPO, self.sha, rows, selected=["qdrant"], fresh=True)
 
     def test_upstream_sources_use_only_the_environment_file_and_reject_installed_drift(self):
-        profiles = yaml.safe_load(self.files[argo.CHART + "/profiles.yaml"])
+        profiles = argo.chart_profiles(self.files)
         reasons = {"qdrant": "volumeClaimTemplates", "prefect": "volumes", "langfuse": "Secret/langfuse-app"}
         for environment in ("local", "eks"):
             for profile, (chart, repo) in official.CHARTS.items():
@@ -338,7 +389,7 @@ class PlatformArgoTests(unittest.TestCase):
             self.assertNotIn("restored-", str(failure.exception))
 
     def test_exact_match_only_and_in_place_migration_for_both_previous_formats(self):
-        profiles = yaml.safe_load(self.files[argo.CHART + "/profiles.yaml"])
+        profiles = argo.chart_profiles(self.files)
         claims = []
         for profile in official.CHARTS:
             layout = profiles[profile]
@@ -353,7 +404,7 @@ class PlatformArgoTests(unittest.TestCase):
             previous = copy.deepcopy(app)
             sources = previous["spec"].pop("sources")
             previous["spec"]["source"] = {
-                "repoURL": REPO, "path": argo.CHART, **argo.tracking("eks", profile),
+                "repoURL": REPO, "path": argo.LEGACY_CHART, **argo.tracking("eks", profile),
                 "helm": {"releaseName": name, "valuesObject": copy.deepcopy(legacy)},
             }
             previous["metadata"]["resourceVersion"] = "322"
@@ -411,7 +462,7 @@ class PlatformArgoTests(unittest.TestCase):
         self.assertNotIn("private-id", str(result))
         values["existingClaims"]["core-mysql"] = "wrong-claim"
         with self.assertRaises(subprocess.CalledProcessError):
-            render("govbiz-platform", "govbiz-data-core-mysql", MSA, values)
+            render("govbiz-mysql", "govbiz-data-core-mysql", MSA, values)
 
     def test_prefect_must_not_share_the_results_volume_even_when_selected_alone(self):
         rows = copy.deepcopy(self.rows)

@@ -1,0 +1,8 @@
+# Optional imageDigests pins an image per workload. Otherwise keep the installed digest.
+elasticsearch:
+  namespace: govbiz-msa
+  resources:
+    StatefulSet:
+    - elasticsearch
+    Service:
+    - elasticsearch
