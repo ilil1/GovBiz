@@ -20,7 +20,7 @@ from deployment_candidate import HELM_VERSION, tracked_files, write_files
 from local_release import runtime_environment
 import official_charts as official
 from platform_release import (
-    DATA_CHARTS, DATA_PATHS, GATEWAY, LEGACY_CHART, chart_profiles, data_source, tracking, verify_baseline,
+    DATA_CHARTS, DATA_PATHS, GATEWAY, LEGACY_CHART, chart_profiles, data_layout, data_source, tracking, verify_baseline,
 )
 from repository import from_origin
 
@@ -450,15 +450,15 @@ def main():
             current = json.loads(args.current_application.read_bytes())
             desired = docs[1]
             legacy = None
-            path = None
+            layout = None
             if "sources" in desired["spec"]:
                 profile = desired["spec"]["sources"][1]["targetRevision"].split("/")[3]
                 path = official.UPSTREAM + "/profiles.yaml"
+                layout = yaml.safe_load(tracked_files(ROOT, args.revision, (path,))[path])[profile]
             elif "helm" in desired["spec"]["source"]:
                 profile = desired["metadata"]["name"].removeprefix("govbiz-data-")
-                path = DATA_CHARTS[profile] + "/profiles.yaml"
-            if path:
-                layout = yaml.safe_load(tracked_files(ROOT, args.revision, (path,))[path])[profile]
+                layout = data_layout(profile)
+            if layout:
                 legacy, _ = profile_values(profile, layout, desired["metadata"]["name"], index_inventory(rows), set())
             patch = migration_patch(current, desired, legacy_values=legacy)
             patch_type = "json" if isinstance(patch, list) else "merge"

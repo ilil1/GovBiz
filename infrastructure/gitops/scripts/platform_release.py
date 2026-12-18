@@ -25,27 +25,43 @@ DATA_PATHS = tuple(sorted(set(DATA_CHARTS.values())))
 GATEWAY = "infrastructure/eks/api-gateway"
 
 
-def chart_profiles(files):
-    profiles = {}
-    for chart in (*DATA_PATHS, official.UPSTREAM):
-        group = yaml.load(files[chart + "/profiles.yaml"], Loader=UniqueLoader)
-        if chart == official.UPSTREAM:
-            if set(group) != official.CHARTS.keys():
-                raise ValueError("Incomplete official profiles")
-        else:
-            expected = {key for key, path in DATA_CHARTS.items() if path == chart}
+def data_layout(name):
+    return {"namespace": "govbiz-msa", "resources": {"StatefulSet": [name], "Service": [name]}}
+
+
+def chart_profiles(files, *, previous=False):
+    profiles = yaml.load(files[official.UPSTREAM + "/profiles.yaml"], Loader=UniqueLoader)
+    if set(profiles) != official.CHARTS.keys():
+        raise ValueError("Incomplete official profiles")
+    for chart in DATA_PATHS:
+        expected = {name for name, path in DATA_CHARTS.items() if path == chart}
+        metadata = yaml.load(files[chart + "/Chart.yaml"], Loader=UniqueLoader)
+        legacy = previous and chart + "/profiles.yaml" in files
+        templates = ("resources.yaml",) if legacy else ("service.yaml", "statefulset.yaml")
+        if (metadata["name"] != Path(chart).name or metadata.get("dependencies")
+                or any(f"{chart}/templates/{file}" not in files for file in templates)
+                or chart + "/values.schema.json" not in files):
+            raise ValueError("Incomplete data chart or unexpected dependencies")
+        if legacy:
+            group = yaml.load(files[chart + "/profiles.yaml"], Loader=UniqueLoader)
             if set(group) != expected:
                 raise ValueError("Review misplaced or retired data profiles")
-            metadata = yaml.load(files[chart + "/Chart.yaml"], Loader=UniqueLoader)
-            if (metadata["name"] != Path(chart).name or metadata.get("dependencies")
-                    or chart + "/templates/resources.yaml" not in files
-                    or chart + "/values.schema.json" not in files):
-                raise ValueError("Incomplete data chart or unexpected dependencies")
             for name, layout in group.items():
-                if (layout["namespace"] != "govbiz-msa"
-                        or layout["resources"] != {"StatefulSet": [name], "Service": [name]}):
+                if any(layout[key] != value for key, value in data_layout(name).items()):
                     raise ValueError("Unexpected data profile layout")
-        profiles.update(group)
+            profiles.update(group)
+            continue
+        schema = yaml.load(files[chart + "/values.schema.json"], Loader=UniqueLoader)
+        if set(schema["properties"]["profile"]["enum"]) != expected:
+            raise ValueError("Review misplaced or retired data profiles")
+        defaults = yaml.load(files[chart + "/values.yaml"], Loader=UniqueLoader)
+        digests = defaults["imageDigests"]
+        if not isinstance(digests, dict) or digests.keys() - expected:
+            raise ValueError("Invalid platform workload or image digest")
+        for name in sorted(expected):
+            profiles[name] = data_layout(name)
+            if name in digests:
+                profiles[name]["imageDigests"] = {name: digests[name]}
     return profiles
 
 
@@ -81,7 +97,7 @@ def data_source(repo, profile, environment, image):
     }
 
 
-def release_inputs(root, sha, environment):
+def release_inputs(root, sha, environment, *, previous=False):
     """Compare the inputs used by each Application, including its own profile section."""
     paths = (*DATA_PATHS, official.UPSTREAM, LEGACY_CHART + "/profiles.yaml")
     files = tracked_files(root, sha, paths + ((GATEWAY,) if environment == "eks" else ()))
@@ -90,7 +106,7 @@ def release_inputs(root, sha, environment):
         profiles = yaml.load(files[LEGACY_CHART + "/profiles.yaml"], Loader=UniqueLoader)
         profiles = {k: v for k, v in profiles.items() if k in official.CHARTS}
     else:
-        profiles = chart_profiles(files)
+        profiles = chart_profiles(files, previous=previous)
     inputs = {}
     for profile, layout in profiles.items():
         tracking(environment, profile)
@@ -109,6 +125,12 @@ def release_inputs(root, sha, environment):
                            and k != chart + "/profiles.yaml" and not k.endswith(".md")
                            and (not k.startswith(chart + "/environments/")
                                 or k == chart + "/" + data_values_file(profile, environment))}
+            # The shared MySQL chart must not release all three stores for one digest.
+            defaults_path = chart + "/values.yaml"
+            if chart + "/profiles.yaml" not in files:
+                defaults = yaml.load(chart_files[defaults_path], Loader=UniqueLoader)
+                del defaults["imageDigests"]
+                chart_files[defaults_path] = defaults
             inputs[profile] = (chart_files, layout)
     if environment == "eks":
         gateway = {k: v for k, v in files.items() if k.startswith(GATEWAY + "/") and not k.endswith(".md")}
@@ -147,7 +169,7 @@ def latest_tags(root, environment):
 def changed_profiles(root, sha, environment, selected=None):
     @cache
     def inputs(commit):
-        return release_inputs(root, commit, environment)
+        return release_inputs(root, commit, environment, previous=commit != sha)
 
     current = inputs(sha)
     if not DATA_CHARTS.keys() <= current.keys():

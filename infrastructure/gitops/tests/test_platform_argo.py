@@ -46,11 +46,10 @@ def inventory():
     rows = render(BOOTSTRAP / "govbiz-local-data", "data", MSA, data)
     rows += render(BOOTSTRAP / "govbiz-evaluation", "prefect", "govbiz-evaluation", bundle()["prefect"])
     rows += render(BOOTSTRAP / "govbiz-observability", "langfuse", "govbiz-observability", {"node": "fixture"})
-    profiles = {}
+    installed = {}
     for chart in argo.DATA_PATHS:
-        profiles.update(yaml.safe_load((argo.ROOT / chart / "profiles.yaml").read_bytes()))
-    installed = {(layout["namespace"], name): digest for layout in profiles.values()
-                 for name, digest in layout.get("imageDigests", {}).items()}
+        defaults = yaml.safe_load((argo.ROOT / chart / "values.yaml").read_bytes())
+        installed.update({(MSA, name): digest for name, digest in defaults["imageDigests"].items()})
     for row in list(rows):
         if row["kind"] not in ("StatefulSet", "Deployment"):
             continue
@@ -70,6 +69,26 @@ def inventory():
 
 
 class DataValuesTests(unittest.TestCase):
+    def test_split_templates_reject_invalid_inputs_and_scope_image_pins(self):
+        chart = HELM / "govbiz-mysql"
+        values = yaml.safe_load((chart / "environments/eks/core-mysql/values.yaml").read_text())
+        values["image"] = "example.org/mysql@sha256:" + "a" * 64
+        pin = "sha256:" + "b" * 64
+        for profile in ("ops-mysql", "core-mysql"):
+            docs = render(chart, "store", MSA, {**values, "imageDigests": {profile: pin}})
+            spec = next(row["spec"] for row in docs if row["kind"] == "StatefulSet")
+            self.assertEqual(spec["replicas"], 1)
+            self.assertNotIn("volumeClaimTemplates", spec)
+            image = spec["template"]["spec"]["containers"][0]["image"]
+            self.assertEqual(image, "example.org/mysql@" + pin if profile == "core-mysql" else values["image"])
+        for namespace, override in [
+            ("other", {}), (MSA, {"existingClaims": {"ops-mysql": "other"}}),
+            (MSA, {"imageDigests": {"redis": pin}}), (MSA, {"imageDigests": {"core-mysql": "latest"}}),
+            (MSA, {"image": "example.org/mysql:latest"}), (MSA, {"replicas": 2}),
+        ]:
+            with self.subTest(namespace=namespace, override=override), self.assertRaises(subprocess.CalledProcessError):
+                render(chart, "store", namespace, {**values, **override})
+
     def test_environment_files_render_the_expected_storage_and_secret_bindings(self):
         image = "example.org/store@sha256:" + "a" * 64
         for environment in ("eks", "local"):

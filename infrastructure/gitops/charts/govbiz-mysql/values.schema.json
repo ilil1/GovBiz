@@ -4,7 +4,8 @@
   "additionalProperties": false,
   "required": [
     "profile",
-    "existingClaims"
+    "existingClaims",
+    "imageDigests"
   ],
   "properties": {
     "profile": {
@@ -89,6 +90,20 @@
             "type": "object"
           }
         }
+      }
+    },
+    "imageDigests": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "core-mysql",
+          "catalog-mysql",
+          "ops-mysql"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^sha256:[0-9a-f]{64}$"
       }
     }
   },

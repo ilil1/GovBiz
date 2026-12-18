@@ -1,0 +1,18 @@
+{{- if ne .Release.Namespace "govbiz-msa" }}{{ fail "Unexpected data namespace" }}{{ end -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.profile }}
+  namespace: {{ .Release.Namespace }}
+{{- if .Values.resources }}
+  {{- include "govbiz.legacyResource" (dict "root" . "kind" "Service") }}
+{{- else }}
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: {{ .Values.profile }}
+  ports:
+  - name: store
+    port: 9200
+    targetPort: store
+{{- end }}

@@ -22,7 +22,7 @@ class PlatformReleaseTests(unittest.TestCase):
         git_bytes(self.root, "init", "--quiet")
         self.origin = str(self.root / "remote.git")
         git_bytes(self.root, "init", "--quiet", "--bare", self.origin)
-        self.chart = release.DATA_CHARTS["core-mysql"] + "/templates/resources.yaml"
+        self.chart = release.DATA_CHARTS["core-mysql"] + "/templates/statefulset.yaml"
         self.gateway = release.GATEWAY + "/kustomization.yaml"
         self.files = {self.gateway: b"gateway"}
         self.files.update({
@@ -37,7 +37,8 @@ class PlatformReleaseTests(unittest.TestCase):
     def commit(self):
         for chart in release.DATA_PATHS:
             group = {k: v for k, v in self.profiles.items() if release.DATA_CHARTS.get(k) == chart}
-            self.files[chart + "/profiles.yaml"] = yaml.safe_dump(group).encode()
+            digests = {k: v for item in group.values() for k, v in item.get("imageDigests", {}).items()}
+            self.files[chart + "/values.yaml"] = yaml.safe_dump({"imageDigests": digests}).encode()
         self.sha = commit_tree(self.root, self.files, base=getattr(self, "sha", None))
         git_bytes(self.root, "update-ref", "HEAD", self.sha)
 
@@ -77,6 +78,23 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual({tag.split("/")[1] for tag in tags}, {"core-mysql", "catalog-mysql", "ops-mysql"})
         self.assertEqual(self.push(13), [])
 
+    def test_split_templates_upgrade_from_previous_data_tags(self):
+        old = dict(self.files)
+        for chart in release.DATA_PATHS:
+            group = {k: v for k, v in self.profiles.items() if release.DATA_CHARTS.get(k) == chart}
+            old[chart + "/profiles.yaml"] = yaml.safe_dump(group).encode()
+            old[chart + "/values.yaml"] = b"# previous defaults"
+            for template in ("service.yaml", "statefulset.yaml", "_helpers.tpl", "_legacy.tpl"):
+                del old[chart + "/templates/" + template]
+            old[chart + "/templates/resources.yaml"] = b"# previous combined template"
+        with self.assertRaisesRegex(ValueError, "Incomplete data chart"):
+            release.chart_profiles(old)
+        previous = commit_tree(self.root, old)
+        for name in release.DATA_CHARTS:
+            git_bytes(self.root, "tag", f"govbiz-data-eks/{name}/v1.10.1", previous)
+        self.assertEqual(list(release.changed_profiles(self.root, self.sha, "eks", release.DATA_CHARTS)),
+                         [(name, (10, 1)) for name in sorted(release.DATA_CHARTS)])
+
     def test_data_chart_switch_freezes_previous_paths_and_preserves_other_sources(self):
         upstream = release.official
         previous = commit_tree(self.root, {
@@ -91,7 +109,7 @@ class PlatformReleaseTests(unittest.TestCase):
             f"govbiz-data-eks/{profile}/v1.11.1" for profile in sorted(release.DATA_CHARTS)
         ])
         for run, name in enumerate(("redis", "elasticsearch", "rabbitmq"), 12):
-            self.files[release.DATA_CHARTS[name] + "/templates/resources.yaml"] += b"\n"
+            self.files[release.DATA_CHARTS[name] + "/templates/statefulset.yaml"] += b"\n"
             self.commit()
             self.assertEqual(self.push(run), [f"govbiz-data-eks/{name}/v1.{run}.1"])
         del self.files[f"{upstream.UPSTREAM}/qdrant/chart.lock.yaml"]
@@ -198,7 +216,10 @@ class PlatformReleaseTests(unittest.TestCase):
         self.profiles = valid
         self.commit()
         self.push(10)
-        del self.profiles["redis"]
+        path = release.DATA_CHARTS["redis"] + "/values.schema.json"
+        schema = yaml.safe_load(self.files[path])
+        schema["properties"]["profile"]["enum"] = ["retired-redis"]
+        self.files[path] = yaml.safe_dump(schema).encode()
         self.commit()
         with self.assertRaisesRegex(ValueError, "retired"):
             self.push(11)

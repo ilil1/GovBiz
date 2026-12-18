@@ -1,0 +1,69 @@
+{{- if ne .Release.Namespace "govbiz-msa" }}{{ fail "Unexpected data namespace" }}{{ end -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Values.profile }}
+  namespace: {{ .Release.Namespace }}
+{{- if .Values.resources }}
+  {{- include "govbiz.legacyResource" (dict "root" . "kind" "StatefulSet") }}
+{{- else }}
+spec:
+  serviceName: {{ .Values.profile }}
+  replicas: 1
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Values.profile }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Values.profile }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+      - name: {{ .Values.profile }}
+        image: {{ include "govbiz.image" . | quote }}
+        {{- toYaml .Values.container | nindent 8 }}
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: store
+          containerPort: 6379
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        startupProbe:
+          tcpSocket:
+            port: store
+          periodSeconds: 5
+          failureThreshold: 90
+        readinessProbe:
+          tcpSocket:
+            port: store
+          periodSeconds: 5
+        livenessProbe:
+          tcpSocket:
+            port: store
+          periodSeconds: 15
+          failureThreshold: 5
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: {{ required "Missing existing PVC" (get .Values.existingClaims .Values.profile) | quote }}
+{{- end }}

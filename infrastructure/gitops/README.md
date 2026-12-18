@@ -52,7 +52,14 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 MySQL·Redis·Elasticsearch·RabbitMQ의 운영 설정은 각 차트의 `environments/<환경>/<프로필>/values.yaml`에서 관리합니다.
 [Core MySQL EKS 설정](charts/govbiz-mysql/environments/eks/core-mysql/values.yaml)과
 [로컬 설정](charts/govbiz-mysql/environments/local/core-mysql/values.yaml)을 비교할 수 있습니다.
-기존 Application은 [데이터 서비스 전환 절차](docs/platform-argo.md#기존-데이터-서비스와-gateway의-application-전환)를 한 번 거쳐야 합니다.
+
+네 차트 모두 [service.yaml](charts/govbiz-elasticsearch/templates/service.yaml)에 접속 포트와 Pod 선택 조건을,
+[statefulset.yaml](charts/govbiz-elasticsearch/templates/statefulset.yaml)에 컨테이너와 기존 PVC 연결을 정의합니다.
+[환경별 설정](charts/govbiz-elasticsearch/environments/eks/elasticsearch/values.yaml)을 바꿀 때는
+[values.schema.json](charts/govbiz-elasticsearch/values.schema.json)에서 허용하는 항목을 확인합니다.
+차트 루트의 [values.yaml](charts/govbiz-elasticsearch/values.yaml)은 프로필별 이미지 digest를 지정할 때 사용합니다.
+
+이전 단일 차트나 인라인 설정을 사용하는 Application은 [데이터 서비스 전환 절차](docs/platform-argo.md#기존-데이터-서비스와-gateway의-application-전환)를 한 번 거쳐야 합니다.
 
 외부 공식 차트는 기존 설정과 PVC 연결이 다르면 전환을 차단합니다. 기존 데이터 없이 시작할 때는 [공식 차트 신규 설치](docs/platform-argo.md#공식-차트-신규-설치) 절차를 따릅니다.
 [최초 등록과 기존 Application 전환](docs/platform-argo.md#최초-등록과-기존-application-전환)에서 변경 범위를 확인할 수 있습니다.

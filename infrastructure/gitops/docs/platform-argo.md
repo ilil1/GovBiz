@@ -2,7 +2,7 @@
 
 [앱 자동 배포](../README.md#argo-cd-배포-단위)와 별도로 기존 리소스를 관리합니다. [생성 도구](../scripts/platform_argo.py)는
 내보낸 JSON과 로컬 Git 커밋·태그를 읽습니다. 클러스터에 접속하거나 리소스를 적용하지 않습니다.
-검토한 커밋에서 각 차트의 `profiles.yaml`과 [외부 제품의 인계 대상](../official-charts/profiles.yaml)을 읽습니다.
+검토한 커밋에서 자체 차트의 `values.schema.json`에 선언된 프로필, `values.yaml`의 이미지 설정과 [외부 제품의 인계 대상](../official-charts/profiles.yaml)을 읽습니다.
 EKS는 기존 운영 저장소에서, 로컬은 해당 클러스터의 승인된 포크에서 생성합니다. `repoURL`은 체크아웃의 `origin`입니다.
 
 | 프로필 | Application 이름 | 범위 |
@@ -65,7 +65,7 @@ Argo CD는 배포 시 외부 저장소에서 고정 버전을 직접 가져옵�
 |---|---|
 | `infrastructure/eks/api-gateway/`의 Kustomize 설정·프록시 파일 | EKS의 `govbiz-api-gateway` |
 | `charts/<차트>/environments/<환경>/<프로필>/values.yaml` | 해당 환경의 해당 프로필만 갱신 |
-| `profiles.yaml`의 한 프로필 | 해당 Helm Application |
+| 자체 차트 루트 `values.yaml`의 `imageDigests.<프로필>` | 해당 프로필의 Helm Application |
 | `official-charts/<제품>/<환경>/values.yaml` | 해당 제품의 해당 환경만 갱신 |
 | 공식 차트 버전 변경 | 새 버전 전용 브랜치 발행 후 전환 재검토 |
 | `govbiz-mysql` 템플릿·스키마 | Core·Catalog·Ops MySQL 세 대상 |
@@ -168,7 +168,8 @@ python3 -B infrastructure/gitops/scripts/platform_argo.py --environment "$enviro
 여러 `--profile`을 지정할 수 있습니다. 기본값은 RabbitMQ를 제외한 모든 프로필을 요구하고,
 RabbitMQ가 발견되면 이 저장소도 검증합니다.
 
-전환 도구는 `profiles.yaml`의 대상 리소스를 찾아 현재 이미지 주소와 digest를 읽고 Git에 있는 환경별 values로 차트를 렌더링합니다.
+전환 도구는 `govbiz-msa`에서 프로필과 이름이 같은 Service와 StatefulSet을 찾아 현재 이미지 주소와 digest를 읽고 Git에 있는 환경별 values로 차트를 렌더링합니다.
+기존 인라인 설정은 `templates/_legacy.tpl`에서 별도로 검증합니다. 환경별 파일을 이미 참조하는 Application의 경로는 그대로 유지합니다.
 기존 PVC 이름이나 Secret 참조 등이 다르면 해당 환경의 파일과 설치 내역을 대조한 뒤 변경이 필요한 설정을 Git에서 검토합니다.
 실제 PVC와 Secret을 변경하지 않습니다.
 Helm 렌더링과 입력을 대조할 때 Kubernetes의 상태·리소스 버전·기존 관리 도구의 기록은 제외합니다.
@@ -259,8 +260,8 @@ Gateway는 `--gateway`와 `gateway.json`을 사용합니다. Gateway 또는 이�
 - `automated.enabled=true`로 새 배포 입력을 자동 반영합니다. `prune=false`, `selfHeal=false`,
   `retry.limit=0`을 유지합니다. 이전 Gateway ConfigMap 등 불필요해진 리소스는 사용 여부를 확인한 뒤 따로 정리합니다.
   다른 Application이 추적 중인 리소스는 `FailOnSharedResource=true`로 보호합니다.
-- 외부 공식 차트는 환경별 `values.yaml`에서 이미지를 지정합니다. 자체 차트는 해당 차트의 `profiles.yaml`에서 대상 프로필에 `imageDigests`를 설정합니다.
-  예를 들어 `redis.imageDigests.redis`의 값은 `sha256:` 뒤에 64자리 소문자 16진수를 붙인 digest입니다.
+- 외부 공식 차트는 환경별 `values.yaml`에서 이미지를 지정합니다. 자체 차트는 차트 루트의 `values.yaml`에서 `imageDigests`에 대상 프로필을 지정합니다.
+  예를 들어 `govbiz-redis/values.yaml`의 `imageDigests.redis`의 값은 `sha256:` 뒤에 64자리 소문자 16진수를 붙인 digest입니다.
   기존 단일 컨테이너의 이미지 경로를 유지하며 다른 워크로드, 환경변수, Secret 참조, PVC 연결은 바꾸지 않습니다.
   지정하지 않은 이미지는 Application에 저장한 설치 당시 값을 사용합니다.
 - 변경 전 DB 버전 호환성과 복원 방법을 검토하고, 동기화 후 Ready 상태·기존 데이터·PVC/PV 연결과 통신을 확인합니다.
