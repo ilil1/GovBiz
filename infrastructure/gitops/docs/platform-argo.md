@@ -2,7 +2,7 @@
 
 [앱 자동 배포](../README.md#argo-cd-배포-단위)와 별도로 기존 리소스를 관리합니다. [생성 도구](../scripts/platform_argo.py)는
 내보낸 JSON과 로컬 Git 커밋·태그를 읽습니다. 클러스터에 접속하거나 리소스를 적용하지 않습니다.
-검토한 커밋에서 자체 차트의 `values.schema.json`에 선언된 프로필, `values.yaml`의 이미지 설정과 [외부 제품의 인계 대상](../official-charts/profiles.yaml)을 읽습니다.
+검토한 커밋에서 자체 차트의 `values.schema.json`에 선언된 프로필, 환경별 `values.yaml`의 이미지 설정과 [외부 제품의 인계 대상](../official-charts/profiles.yaml)을 읽습니다.
 EKS는 기존 운영 저장소에서, 로컬은 해당 클러스터의 승인된 포크에서 생성합니다. `repoURL`은 체크아웃의 `origin`입니다.
 
 | 프로필 | Application 이름 | 범위 |
@@ -30,8 +30,8 @@ CPU·메모리, 노드 배치 및 기존 PVC 이름을 관리합니다. Secret �
 MySQL은 세 프로필이 공통 템플릿을 사용합니다. EKS는 EBS 볼륨의 하위 디렉터리에서 MySQL을 실행합니다.
 로컬은 기존 데이터 경로를 사용합니다.
 
-EKS 최초 설치는 각 Application의 `helm.valueFiles`에 해당 파일을 지정하고, 설치 입력에서 받은
-digest 고정 이미지만 `helm.parameters`로 전달합니다. 설치 스크립트가 준비한 PVC 이름과 렌더링된 참조가
+EKS 최초 설치와 로컬 환경 모두 각 Application의 `helm.valueFiles`에 해당 파일을 지정합니다.
+`statefulset.yaml`은 `image.repository`와 `image.digest`를 `@`로 연결합니다. 설치 스크립트가 준비한 PVC 이름과 렌더링된 참조가
 다르면 설치를 중단합니다. 로컬 초기 설치·복원용 `govbiz-local-data`와 Langfuse 전용 Redis는 이 전환 범위에 포함되지 않습니다.
 
 ## 공식 차트와 기존 운영 설정
@@ -65,7 +65,7 @@ Argo CD는 배포 시 외부 저장소에서 고정 버전을 직접 가져옵�
 |---|---|
 | `infrastructure/eks/api-gateway/`의 Kustomize 설정·프록시 파일 | EKS의 `govbiz-api-gateway` |
 | `charts/<차트>/environments/<환경>/<프로필>/values.yaml` | 해당 환경의 해당 프로필만 갱신 |
-| 자체 차트 루트 `values.yaml`의 `imageDigests.<프로필>` | 해당 프로필의 Helm Application |
+| 자체 차트 루트 `values.yaml` | 차트를 공유하는 모든 프로필 |
 | `official-charts/<제품>/<환경>/values.yaml` | 해당 제품의 해당 환경만 갱신 |
 | 공식 차트 버전 변경 | 새 버전 전용 브랜치 발행 후 전환 재검토 |
 | `govbiz-mysql` 템플릿·스키마 | Core·Catalog·Ops MySQL 세 대상 |
@@ -231,7 +231,10 @@ kubectl -n argocd patch application "$app" --type=json --patch-file "$dir/$profi
 ### 기존 데이터 서비스와 Gateway의 Application 전환
 
 이 절차는 커밋에 고정된 수동 Application을 서비스별 태그 추적과 자동 동기화로 전환합니다.
-데이터 서비스는 환경별 `helm.valueFiles`와 이미지 설정이 일치해야 합니다.
+데이터 서비스는 환경별 `helm.valueFiles`가 일치해야 합니다.
+기존 Application의 `spec.source.helm.parameters`에 문자열 `image`가 남으면 새 이미지 객체를 덮어써 렌더링이 실패합니다.
+새 태그를 발행하기 전에 기존 저장소와 digest를 Git 설정과 대조하고 해당 매개변수를 제거하는 전환을 준비합니다.
+기존 차트는 이미지 매개변수가 필요하므로 전환 시 새 차트 버전과 매개변수 제거를 함께 적용합니다.
 이전 `valuesObject.resources`로 Service와 StatefulSet 전체를 넘기는 구성은 렌더링과 자동 전환을 지원하지 않습니다.
 이런 Application이 남아 있다면 새 태그를 발행하기 전에 현재 설정을 환경별 파일과 대조하고 배포 소스를 정리합니다.
 아래는 Core MySQL의 예입니다. 다른 저장소는 Application 이름과 `--profile`을 함께 바꿉니다.
@@ -258,9 +261,10 @@ Gateway는 `--gateway`와 `gateway.json`을 사용합니다. 기존 Application�
 - `automated.enabled=true`로 새 배포 입력을 자동 반영합니다. `prune=false`, `selfHeal=false`,
   `retry.limit=0`을 유지합니다. 이전 Gateway ConfigMap 등 불필요해진 리소스는 사용 여부를 확인한 뒤 따로 정리합니다.
   다른 Application이 추적 중인 리소스는 `FailOnSharedResource=true`로 보호합니다.
-- 외부 공식 차트는 환경별 `values.yaml`에서 이미지를 지정합니다. 자체 차트는 차트 루트의 `values.yaml`에서 `imageDigests`에 대상 프로필을 지정합니다.
-  예를 들어 `govbiz-redis/values.yaml`의 `imageDigests.redis`의 값은 `sha256:` 뒤에 64자리 소문자 16진수를 붙인 digest입니다.
-  기존 단일 컨테이너의 이미지 경로를 유지하며 다른 워크로드, 환경변수, Secret 참조, PVC 연결은 바꾸지 않습니다.
-  지정하지 않은 이미지는 Application에 저장한 설치 당시 값을 사용합니다.
+- 자체 차트는 `charts/<차트>/environments/<환경>/<프로필>/values.yaml`에서 이미지를 변경합니다.
+  `image.repository`에는 태그나 digest가 없는 저장소 주소를, `image.digest`에는 `sha256:`과 소문자 16진수 64자리를 입력합니다.
+  버전만 변경할 때는 digest만 갱신합니다. 로컬 전용 Elasticsearch 이미지는 대상 노드에 같은 이름과 digest로 준비합니다.
+  EKS에서는 레지스트리 접근 권한과 `analysis-nori` 플러그인을 확인합니다.
+- 공식 차트의 이미지 설정은 각 제품의 환경별 `values.yaml`에서 관리합니다.
 - 변경 전 DB 버전 호환성과 복원 방법을 검토하고, 동기화 후 Ready 상태·기존 데이터·PVC/PV 연결과 통신을 확인합니다.
   문제가 있으면 이전 설정을 복구하는 커밋으로 새 태그를 발행합니다. 데이터 복원은 별도로 진행합니다.

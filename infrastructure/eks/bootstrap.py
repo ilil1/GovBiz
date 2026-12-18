@@ -24,7 +24,7 @@ REPO = gitops.Fork(gitops.release.SOURCE).url
 MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
 STORES = ("postgres", "redis", "clickhouse", "minio")
 ARGO_HASH = "1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448"
-IMAGES = ("mysql", "redis", "elasticsearch", "rabbitmq", "mc")
+IMAGES = ("mc",)
 EXTERNAL = ("OPENAI_API_KEY", "DATA_GO_KR_SERVICE_KEY", "KSTARTUP_API_KEY", "MSIT_API_KEY",
             "CNTRADE_NOTICE_API_KEY", "ADMIN_EMAIL", "ADMIN_PASSWORD")
 
@@ -99,10 +99,9 @@ def render(path, ns, values):
     return [row for row in yaml.safe_load_all(result.stdout) if row]
 
 
-def databases(images):
+def databases():
     for profile in platform.DATA_CHARTS:
-        image = images["mysql" if profile.endswith("-mysql") else profile]
-        source = platform.data_source(REPO, profile, "eks", image)
+        source = platform.data_source(REPO, profile, "eks")
         rows = platform.render_data(ROOT, source, MSA)
         kinds = {row["kind"] for row in rows}
         if (len(rows) != 2 or kinds != {"StatefulSet", "Service"}
@@ -130,6 +129,8 @@ def bucket_job(image):
 
 def plan(config, first_run=0):
     images = config["images"]
+    if set(images) != set(IMAGES):
+        raise ValueError("Only images.mc belongs in bootstrap inputs. Configure data images in EKS values.yaml")
     if not all(re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}", images[k]) for k in IMAGES):
         raise ValueError("Supply pinned images for " + ", ".join(IMAGES))
     settings = gitops.read_settings()
@@ -153,7 +154,7 @@ def plan(config, first_run=0):
     gateway = platform.gateway_application(REPO, {"Deployment", "Service", "Ingress", "ConfigMap",
                                                  "HorizontalPodAutoscaler", "NetworkPolicy"})
     return {"secrets": secrets_rows, "claims": claims, "storage": storage, "bucket": [bucket_job(images["mc"])],
-            "platform": list(databases(images)) + upstream, "gateway": gateway,
+            "platform": list(databases()) + upstream, "gateway": gateway,
             "apps": gitops.application(settings=settings, first_run=first_run)}
 
 

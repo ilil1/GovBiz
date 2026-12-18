@@ -57,9 +57,10 @@ MySQL·Redis·Elasticsearch·RabbitMQ의 운영 설정은 각 차트의 `environ
 [statefulset.yaml](charts/govbiz-elasticsearch/templates/statefulset.yaml)에 컨테이너와 기존 PVC 연결을 정의합니다.
 [환경별 설정](charts/govbiz-elasticsearch/environments/eks/elasticsearch/values.yaml)을 바꿀 때는
 [values.schema.json](charts/govbiz-elasticsearch/values.schema.json)에서 허용하는 항목을 확인합니다.
-차트 루트의 [values.yaml](charts/govbiz-elasticsearch/values.yaml)은 프로필별 이미지 digest를 지정할 때 사용합니다.
+각 환경의 `image.repository`와 `image.digest`가 컨테이너 이미지를 결정합니다.
+예를 들어 [EKS의 Ops MySQL](charts/govbiz-mysql/environments/eks/ops-mysql/values.yaml)에서 digest만 바꾸면 해당 환경의 Ops MySQL만 배포 대상으로 선택됩니다.
 
-Argo CD는 환경별 파일을 `helm.valueFiles`로 읽고 이미지 주소를 `helm.parameters`로 전달합니다.
+Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매개변수를 별도로 전달하지 않습니다.
 [수동 Application의 자동 동기화 전환](docs/platform-argo.md#기존-데이터-서비스와-gateway의-application-전환)은 현재 배포 설정과 일치할 때만 가능합니다.
 
 외부 공식 차트는 기존 설정과 PVC 연결이 다르면 전환을 차단합니다. 기존 데이터 없이 시작할 때는 [공식 차트 신규 설치](docs/platform-argo.md#공식-차트-신규-설치) 절차를 따릅니다.

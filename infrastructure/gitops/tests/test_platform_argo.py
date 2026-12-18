@@ -46,18 +46,15 @@ def inventory():
     rows = render(BOOTSTRAP / "govbiz-local-data", "data", MSA, data)
     rows += render(BOOTSTRAP / "govbiz-evaluation", "prefect", "govbiz-evaluation", bundle()["prefect"])
     rows += render(BOOTSTRAP / "govbiz-observability", "langfuse", "govbiz-observability", {"node": "fixture"})
-    installed = {}
-    for chart in argo.DATA_PATHS:
-        defaults = yaml.safe_load((argo.ROOT / chart / "values.yaml").read_bytes())
-        installed.update({(MSA, name): digest for name, digest in defaults["imageDigests"].items()})
     for row in list(rows):
         if row["kind"] not in ("StatefulSet", "Deployment"):
             continue
         pod = row["spec"]["template"]["spec"]
         namespace, _, workload = argo.identity(row)
-        if (namespace, workload) in installed:
-            c = pod["containers"][0]
-            c["image"] = c["image"].split("@")[0] + "@" + installed[namespace, workload]
+        if namespace == MSA and workload in argo.DATA_CHARTS:
+            chart = argo.ROOT / argo.DATA_CHARTS[workload]
+            image = yaml.safe_load((chart / f"environments/local/{workload}/values.yaml").read_text())["image"]
+            pod["containers"][0]["image"] = image["repository"] + "@" + image["digest"]
         for vol in pod.get("volumes", []):
             if "persistentVolumeClaim" in vol:
                 name = vol["persistentVolumeClaim"]["claimName"]
@@ -72,18 +69,16 @@ class DataValuesTests(unittest.TestCase):
     def test_split_templates_reject_invalid_inputs_and_scope_image_pins(self):
         chart = HELM / "govbiz-mysql"
         values = yaml.safe_load((chart / "environments/eks/core-mysql/values.yaml").read_text())
-        values["image"] = "example.org/mysql@sha256:" + "a" * 64
-        pin = "sha256:" + "b" * 64
-        for profile in ("ops-mysql", "core-mysql"):
-            docs = render(chart, "store", MSA, {**values, "imageDigests": {profile: pin}})
-            spec = next(row["spec"] for row in docs if row["kind"] == "StatefulSet")
-            self.assertEqual(spec["replicas"], 1)
-            self.assertNotIn("volumeClaimTemplates", spec)
-            image = spec["template"]["spec"]["containers"][0]["image"]
-            self.assertEqual(image, "example.org/mysql@" + pin if profile == "core-mysql" else values["image"])
+        image = {"repository": "registry.example.org:5000/db/mysql", "digest": "sha256:" + "b" * 64}
+        docs = render(chart, "store", MSA, {**values, "image": image})
+        spec = next(row["spec"] for row in docs if row["kind"] == "StatefulSet")
+        self.assertEqual(spec["template"]["spec"]["containers"][0]["image"],
+                         image["repository"] + "@" + image["digest"])
         for namespace, override in [
             ("other", {}), (MSA, {"existingClaims": {"ops-mysql": "other"}}),
-            (MSA, {"imageDigests": {"redis": pin}}), (MSA, {"imageDigests": {"core-mysql": "latest"}}),
+            (MSA, {"image": {"repository": "mysql"}}), (MSA, {"image": {"digest": image["digest"]}}),
+            (MSA, {"image": {**image, "digest": "latest"}}), (MSA, {"image": {**image, "digest": "sha256:1234"}}),
+            (MSA, {"image": {**image, "repository": "mysql:latest"}}),
             (MSA, {"image": "example.org/mysql:latest"}), (MSA, {"replicas": 2}),
         ]:
             with self.subTest(namespace=namespace, override=override), self.assertRaises(subprocess.CalledProcessError):
@@ -93,7 +88,6 @@ class DataValuesTests(unittest.TestCase):
         for profile, path in argo.DATA_CHARTS.items():
             chart = argo.ROOT / path
             values = yaml.safe_load((chart / "environments" / "eks" / profile / "values.yaml").read_text())
-            values["image"] = "example.org/store@sha256:" + "a" * 64
             docs = render(chart, "store", MSA, values)
             resources = {doc["kind"]: {profile: {"spec": doc["spec"]}} for doc in docs}
             with self.subTest(profile=profile), self.assertRaises(subprocess.CalledProcessError):
@@ -104,15 +98,13 @@ class DataValuesTests(unittest.TestCase):
                 render(argo.ROOT / argo.DATA_CHARTS[other], "store", MSA, values)
 
     def test_environment_files_render_the_expected_storage_and_secret_bindings(self):
-        image = "example.org/store@sha256:" + "a" * 64
         for environment in ("eks", "local"):
             for profile in argo.DATA_CHARTS:
                 with self.subTest(environment=environment, profile=profile):
-                    source = argo.data_source(REPO, profile, environment, image)
+                    source = argo.data_source(REPO, profile, environment)
                     chart = argo.ROOT / source["path"]
                     values = chart / source["helm"]["valueFiles"][0]
-                    subprocess.run(["helm", "lint", str(chart), "--strict", "-n", MSA, "-f", str(values),
-                                    "--set-string", "image=" + image], check=True, capture_output=True, timeout=30)
+                    subprocess.run(["helm", "lint", str(chart), "--strict", "-n", MSA, "-f", str(values)], check=True, capture_output=True, timeout=30)
                     docs = argo.render_data(argo.ROOT, source, MSA)
                     self.assertCountEqual([argo.identity(row) for row in docs],
                                           [(MSA, kind, profile) for kind in ("Service", "StatefulSet")])
@@ -128,7 +120,9 @@ class DataValuesTests(unittest.TestCase):
                     self.assertEqual(pod.get("nodeSelector", {}),
                                      {"govbiz.io/workload-pool": "application"} if environment == "eks" else {})
                     container = pod["containers"][0]
-                    self.assertTrue(container["image"].startswith("example.org/store@sha256:"))
+                    image = yaml.safe_load(values.read_text())["image"]
+                    self.assertEqual(container["image"], image["repository"] + "@" + image["digest"])
+                    self.assertNotIn("parameters", source["helm"])
                     refs = {item["name"]: item["valueFrom"]["secretKeyRef"]
                             for item in container.get("env", []) if "valueFrom" in item}
                     expected = {}
@@ -173,7 +167,8 @@ class PlatformArgoTests(unittest.TestCase):
         self.assertNotIn("valuesObject", helm)
         values = yaml.safe_load(self.files[source["path"] + "/" + helm["valueFiles"][0]])
         self.assertEqual(helm["valueFiles"], [f"environments/eks/{values['profile']}/values.yaml"])
-        return {**values, "image": helm["parameters"][0]["value"]}
+        self.assertNotIn("parameters", helm)
+        return values
 
     def test_private_cli_and_helm_lint_use_only_pinned_inputs(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(argo, "ROOT", self.root):
@@ -498,6 +493,12 @@ class PlatformArgoTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Helm render changed"):
             argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
         del pod["nodeSelector"]
+        container = pod["containers"][0]
+        original_image = container["image"]
+        container["image"] = "other/mysql@sha256:" + "f" * 64
+        with self.assertRaisesRegex(ValueError, "Helm render changed"):
+            argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
+        container["image"] = original_image
         secret = pod["containers"][0]["env"][-1]["valueFrom"]["secretKeyRef"]
         original = secret["name"]
         secret["name"] = "unrelated"

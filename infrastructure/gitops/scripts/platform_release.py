@@ -54,14 +54,10 @@ def chart_profiles(files, *, previous=False):
         schema = yaml.load(files[chart + "/values.schema.json"], Loader=UniqueLoader)
         if set(schema["properties"]["profile"]["enum"]) != expected:
             raise ValueError("Review misplaced or retired data profiles")
-        defaults = yaml.load(files[chart + "/values.yaml"], Loader=UniqueLoader)
-        digests = defaults["imageDigests"]
-        if not isinstance(digests, dict) or digests.keys() - expected:
-            raise ValueError("Invalid platform workload or image digest")
+        if chart + "/values.yaml" not in files:
+            raise ValueError("Missing data chart defaults")
         for name in sorted(expected):
             profiles[name] = data_layout(name)
-            if name in digests:
-                profiles[name]["imageDigests"] = {name: digests[name]}
     return profiles
 
 
@@ -84,15 +80,12 @@ def data_values_file(profile, environment):
     return f"environments/{environment}/{profile}/values.yaml"
 
 
-def data_source(repo, profile, environment, image):
-    if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}", image):
-        raise ValueError("Expected a pinned data image")
+def data_source(repo, profile, environment):
     return {
         "repoURL": repo, "path": DATA_CHARTS[profile], **tracking(environment, profile),
         "helm": {
             "releaseName": "govbiz-data-" + profile,
             "valueFiles": [data_values_file(profile, environment)],
-            "parameters": [{"name": "image", "value": image, "forceString": True}],
         },
     }
 
@@ -125,12 +118,6 @@ def release_inputs(root, sha, environment, *, previous=False):
                            and k != chart + "/profiles.yaml" and not k.endswith(".md")
                            and (not k.startswith(chart + "/environments/")
                                 or k == chart + "/" + data_values_file(profile, environment))}
-            # The shared MySQL chart must not release all three stores for one digest.
-            defaults_path = chart + "/values.yaml"
-            if chart + "/profiles.yaml" not in files:
-                defaults = yaml.load(chart_files[defaults_path], Loader=UniqueLoader)
-                del defaults["imageDigests"]
-                chart_files[defaults_path] = defaults
             inputs[profile] = (chart_files, layout)
     if environment == "eks":
         gateway = {k: v for k, v in files.items() if k.startswith(GATEWAY + "/") and not k.endswith(".md")}
@@ -181,6 +168,12 @@ def changed_profiles(root, sha, environment, selected=None):
         values = yaml.load(content, Loader=UniqueLoader) if content else None
         if not isinstance(values, dict) or values.get("profile") != profile:
             raise ValueError("Missing or mismatched data values: " + path)
+        image = values.get("image")
+        if (not isinstance(image, dict) or set(image) != {"repository", "digest"}
+                or not isinstance(image["repository"], str) or not isinstance(image["digest"], str)
+                or not re.fullmatch(r"([a-z0-9][a-z0-9.-]*:[0-9]+/)?[a-z0-9]+([._-]+[a-z0-9]+)*(/[a-z0-9]+([._-]+[a-z0-9]+)*)*", image["repository"])
+                or not re.fullmatch(r"sha256:[a-f0-9]{64}", image["digest"])):
+            raise ValueError("Invalid repository or image digest: " + path)
     latest = latest_tags(root, environment)
     if latest.keys() - current.keys():
         raise ValueError("Review retired platform Applications before removing a profile")
@@ -217,8 +210,7 @@ def verify_baseline(root, sha, environment, docs):
                     profile = "api-gateway"
                 else:
                     profile = doc["metadata"]["name"].removeprefix("govbiz-data-")
-                    image = source["helm"]["parameters"][0]["value"]
-                    if profile not in DATA_CHARTS or source != data_source(source["repoURL"], profile, environment, image):
+                    if profile not in DATA_CHARTS or source != data_source(source["repoURL"], profile, environment):
                         raise ValueError("Unexpected data chart, values or release tracking")
             profiles.add(profile)
     if not profiles or any(changed_profiles(root, sha, environment, profiles)):

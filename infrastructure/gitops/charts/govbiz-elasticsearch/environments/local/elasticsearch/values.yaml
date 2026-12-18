@@ -1,4 +1,7 @@
 profile: elasticsearch
+image:
+  repository: govbiz-elasticsearch
+  digest: sha256:4c834ac4bdd626ada2d7e43a04ebdc0eda029a77f7d628df4113544a07687a38
 existingClaims:
   elasticsearch: elasticsearch
 nodeSelector: {}

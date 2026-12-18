@@ -1,4 +1,7 @@
 profile: catalog-mysql
+image:
+  repository: mysql
+  digest: sha256:b3b90af2a6552ae30c266fdb7d5dd55f3afb72404bb78d37fe8a23eb857fd3fb
 existingClaims:
   catalog-mysql: catalog-mysql
 nodeSelector: {}

@@ -31,7 +31,7 @@ spec:
       {{- end }}
       containers:
       - name: {{ .Values.profile }}
-        image: {{ include "govbiz.image" . | quote }}
+        image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
         {{- toYaml .Values.container | nindent 8 }}
         imagePullPolicy: IfNotPresent
         ports:

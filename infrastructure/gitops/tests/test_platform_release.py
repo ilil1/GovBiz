@@ -1,6 +1,5 @@
 """Exercise independent release tags against disposable, offline Git repositories."""
 
-import copy
 import os
 import tempfile
 import unittest
@@ -34,11 +33,13 @@ class PlatformReleaseTests(unittest.TestCase):
         self.commit()
         self.recheck = Mock()
 
+    def set_image(self, name, environment, **changes):
+        path = release.DATA_CHARTS[name] + "/" + release.data_values_file(name, environment)
+        values = yaml.safe_load(self.files[path])
+        values["image"].update(changes)
+        self.files[path] = yaml.safe_dump(values).encode()
+
     def commit(self):
-        for chart in release.DATA_PATHS:
-            group = {k: v for k, v in self.profiles.items() if release.DATA_CHARTS.get(k) == chart}
-            digests = {k: v for item in group.values() for k, v in item.get("imageDigests", {}).items()}
-            self.files[chart + "/values.yaml"] = yaml.safe_dump({"imageDigests": digests}).encode()
         self.sha = commit_tree(self.root, self.files, base=getattr(self, "sha", None))
         git_bytes(self.root, "update-ref", "HEAD", self.sha)
 
@@ -68,7 +69,8 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual(tags["api-gateway"], ((11, 1), self.sha))
         self.assertEqual(tags["redis"], ((9, 1), first))
 
-        self.profiles["redis"]["imageDigests"] = {"redis": "sha256:" + "b" * 64}
+        for env in ("eks", "local"):
+            self.set_image("redis", env, digest="sha256:" + "b" * 64)
         self.commit()
         self.assertEqual(self.push(12), ["govbiz-data-eks/redis/v1.12.1"])
         self.assertEqual(self.push(12, "local"), ["govbiz-data-local/redis/v1.12.1"])
@@ -84,7 +86,7 @@ class PlatformReleaseTests(unittest.TestCase):
             group = {k: v for k, v in self.profiles.items() if release.DATA_CHARTS.get(k) == chart}
             old[chart + "/profiles.yaml"] = yaml.safe_dump(group).encode()
             old[chart + "/values.yaml"] = b"# previous defaults"
-            for template in ("service.yaml", "statefulset.yaml", "_helpers.tpl"):
+            for template in ("service.yaml", "statefulset.yaml"):
                 del old[chart + "/templates/" + template]
             old[chart + "/templates/resources.yaml"] = b"# previous combined template"
         with self.assertRaisesRegex(ValueError, "Incomplete data chart"):
@@ -154,9 +156,11 @@ class PlatformReleaseTests(unittest.TestCase):
 
     def test_mysql_profile_change_does_not_publish_the_other_two_databases(self):
         self.push(40)
-        self.profiles["ops-mysql"]["imageDigests"] = {"ops-mysql": "sha256:" + "c" * 64}
+        self.push(40, "local")
+        self.set_image("ops-mysql", "eks", repository="registry.example.org/mysql", digest="sha256:" + "c" * 64)
         self.commit()
         self.assertEqual(self.push(41), ["govbiz-data-eks/ops-mysql/v1.41.1"])
+        self.assertEqual(self.push(41, "local"), [])
 
     def test_reject_changed_upstream_package_before_any_tag_is_pushed(self):
         upstream = release.official
@@ -175,7 +179,7 @@ class PlatformReleaseTests(unittest.TestCase):
 
     def test_require_released_baseline_for_each_reviewed_component(self):
         docs = [{"kind": "Application", "metadata": {"name": "govbiz-data-core-mysql"},
-                 "spec": {"source": release.data_source(self.origin, "core-mysql", "eks", "mysql@sha256:" + "a"*64)}}]
+                 "spec": {"source": release.data_source(self.origin, "core-mysql", "eks")}}]
         with self.assertRaisesRegex(ValueError, "Fetch release tags"):
             release.verify_baseline(self.root, self.sha, "eks", docs)
         self.push(20)
@@ -207,13 +211,13 @@ class PlatformReleaseTests(unittest.TestCase):
             self.push(12)
 
     def test_reject_invalid_profile_or_unpinned_update(self):
-        valid = copy.deepcopy(self.profiles)
-        for update in ({"redis": "latest"}, {"mysql": "sha256:" + "a" * 64}):
-            self.profiles["redis"]["imageDigests"] = update
+        valid = dict(self.files)
+        for update in ({"digest": "latest"}, {"repository": "mysql:latest"}, {"repository": ""}):
+            self.set_image("redis", "eks", **update)
             self.commit()
-            with self.assertRaisesRegex(ValueError, "workload or image"):
+            with self.assertRaisesRegex(ValueError, "repository or image"):
                 self.push(10)
-        self.profiles = valid
+            self.files = dict(valid)
         self.commit()
         self.push(10)
         path = release.DATA_CHARTS["redis"] + "/values.schema.json"

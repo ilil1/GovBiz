@@ -46,9 +46,17 @@ class BootstrapTests(unittest.TestCase):
             source = row["spec"].get("source", {})
             if "helm" in source:
                 self.assertNotIn("valuesObject", source["helm"])
+                self.assertNotIn("parameters", source["helm"])
                 profile = row["metadata"]["name"].removeprefix("govbiz-data-")
                 self.assertEqual(source["helm"]["valueFiles"], [f"environments/eks/{profile}/values.yaml"])
                 self.assertIn((fresh.MSA, profile), claims)
+
+    def test_data_images_cannot_be_overridden_by_bootstrap_config(self):
+        self.assertEqual(set(fresh.template()["images"]), {"mc"})
+        config = copy.deepcopy(self.inputs)
+        config["images"]["mysql"] = "custom/mysql@sha256:" + "f" * 64
+        with self.assertRaisesRegex(ValueError, "images.mc"):
+            fresh.plan(config)
 
     def test_secret_values_stay_out_of_releases_and_shared_connections_match(self):
         secrets = {r["metadata"]["name"]: r["stringData"] for r in self.rows["secrets"]}

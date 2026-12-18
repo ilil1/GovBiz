@@ -5,7 +5,6 @@
   "required": [
     "profile",
     "existingClaims",
-    "imageDigests",
     "image",
     "container",
     "nodeSelector"
@@ -28,8 +27,22 @@
       "maxProperties": 1
     },
     "image": {
-      "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$"
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "digest"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "pattern": "^([a-z0-9][a-z0-9.-]*:[0-9]+/)?[a-z0-9]+([._-]+[a-z0-9]+)*(/[a-z0-9]+([._-]+[a-z0-9]+)*)*$"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        }
+      }
     },
     "nodeSelector": {
       "type": "object",
@@ -59,18 +72,6 @@
             "type": "object"
           }
         }
-      }
-    },
-    "imageDigests": {
-      "type": "object",
-      "propertyNames": {
-        "enum": [
-          "rabbitmq"
-        ]
-      },
-      "additionalProperties": {
-        "type": "string",
-        "pattern": "^sha256:[0-9a-f]{64}$"
       }
     }
   }

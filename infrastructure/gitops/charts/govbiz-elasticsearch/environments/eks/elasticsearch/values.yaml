@@ -1,4 +1,7 @@
 profile: elasticsearch
+image:
+  repository: 448871779288.dkr.ecr.ap-southeast-2.amazonaws.com/govbiz/elasticsearch
+  digest: sha256:e0af2422415aebc93525a24b880fd418ba5ee313a5fcd0e177f4d98c722b2a3a
 existingClaims:
   elasticsearch: elasticsearch
 nodeSelector:

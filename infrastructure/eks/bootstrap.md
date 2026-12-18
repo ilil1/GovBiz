@@ -25,8 +25,11 @@ config="$HOME/govbiz-eks-private.json"
 python3.13 -B infrastructure/eks/bootstrap.py "$config" --init
 ```
 
-- `images`에 mysql 8.4, Redis 8, 프로젝트의 분석 플러그인이 포함된 Elasticsearch, RabbitMQ 4, MinIO Client(mc)의
-  접근 가능한 이미지 경로와 digest를 `registry/repository@sha256:...` 형식으로 입력합니다. 노드 아키텍처를 확인합니다.
+- `images.mc`에 MinIO Client의 이미지 주소를 `registry/repository@sha256:...` 형식으로 입력합니다.
+  MySQL·Redis·Elasticsearch·RabbitMQ는 [차트별 EKS 설정](../gitops/docs/platform-argo.md#기존-데이터-서비스의-차트-구성)의
+  `image.repository`와 `image.digest`를 사용합니다. 기존 입력 파일을 재사용할 때는 Git과 값을 대조한 뒤
+  `images`에서 `mc`만 남깁니다. 다른 이미지 키가 있으면 설치를 중단합니다.
+  배포 전에 노드 아키텍처, 레지스트리 접근 권한과 Elasticsearch의 `analysis-nori` 포함 여부를 확인합니다.
 - `external`에 OpenAI·공고 제공처 키와 초기 Langfuse 관리자 이메일·비밀번호(12자 이상)를 입력합니다.
   비공개 저장소는 `repositoryToken`에 읽기 전용 토큰을 입력합니다. 공개 저장소는 빈 문자열로 둡니다.
 - `generated`에는 DB 계정 비밀번호와 서비스 간 인증값, [Langfuse 최초 프로젝트 키](https://langfuse.com/self-hosting/administration/headless-initialization) 등이 생성됩니다.

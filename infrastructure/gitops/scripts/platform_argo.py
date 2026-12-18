@@ -256,7 +256,7 @@ def render_data(checkout, source, namespace, helm="helm"):
     config = source["helm"]
     rendered = subprocess.check_output(
         [helm, "template", config["releaseName"], str(chart), "--namespace", namespace,
-         "-f", str(chart / config["valueFiles"][0]), "--set-string", "image=" + config["parameters"][0]["value"]],
+         "-f", str(chart / config["valueFiles"][0])],
         stderr=subprocess.PIPE, timeout=30,
     )
     return [row for row in yaml.safe_load_all(rendered) if row]
@@ -319,8 +319,7 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                     continue
                 manifests.extend(project_and_application(name, namespace, sources, layout["resources"]))
                 continue
-            pod = wanted[namespace, "StatefulSet", profile]["spec"]["template"]["spec"]
-            source = data_source(repo, profile, environment, pod["containers"][0]["image"])
+            source = data_source(repo, profile, environment)
             documents = render_data(checkout, source, namespace, helm)
             actual = {identity(row): row for row in documents}
             if (len(documents) != len(wanted)

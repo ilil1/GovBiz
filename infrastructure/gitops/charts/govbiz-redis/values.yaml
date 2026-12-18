@@ -1,3 +1,2 @@
-# Select environments/<environment>/<profile>/values.yaml and supply the pinned image.
-# Optional digest overrides per profile (redis).
-imageDigests: {}
+# Supply the pinned image and workload settings in environments/<environment>/<profile>/values.yaml.
+{}
