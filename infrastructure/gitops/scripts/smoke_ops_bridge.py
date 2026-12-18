@@ -119,7 +119,7 @@ def main():
         names = (
             "compose.yaml",
             "compose.ops.yaml",
-            "compose.kind.yaml",
+            "verification/compose.kind.yaml",
         )
         keys = set(
             re.findall(
@@ -209,7 +209,7 @@ def main():
                     "--name",
                     cluster,
                     "--config",
-                    ROOT / "kind/local.yaml",
+                    ROOT / "local/kind/local.yaml",
                     "--kubeconfig",
                     state / "kubeconfig",
                     "--wait",

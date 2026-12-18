@@ -2,7 +2,7 @@
 
 평가 서비스의 실제 이전 다음 단계다. 배포 대상은 Langfuse web/worker와 전용 PostgreSQL,
 ClickHouse, Redis, MinIO이며 개발용 Compose는 유지한다.
-[배포 Chart와 Secret·PVC 계약](../bootstrap-charts/govbiz-observability/README.md)을 함께 사용한다.
+[배포 Chart와 Secret·PVC 계약](../bootstrap/govbiz-observability/README.md)을 함께 사용한다.
 
 ## 이전 방식
 

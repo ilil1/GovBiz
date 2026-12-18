@@ -23,7 +23,7 @@ import yaml
 
 LABEL = "ai.govbiz.evaluation-restore"
 MIGRATION_NAMESPACE = "govbiz-evaluation"
-PREFECT_VALUES = Path(__file__).resolve().parents[1] / "environments/evaluation/prefect.yaml"
+PREFECT_VALUES = Path(__file__).resolve().parents[1] / "local/environments/evaluation/prefect.yaml"
 BOOTSTRAP = (
     "import json,sys; v=json.load(sys.stdin); n={'__name__':'pvc_probe'}; "
     "exec(v.pop('program'),n); n['main'](v)"

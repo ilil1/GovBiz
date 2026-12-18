@@ -9,6 +9,22 @@ LLMOps 개발 순서는 [후속 개발 전략](../../docs/llmops-next-developmen
 `secret-references.yaml`에 Secret 이름·키를, `storage.yaml`에 기존 결과 PVC 이름을 선언합니다.
 배포 태그에 이 참조를 포함합니다. Secret 원문과 PVC 자체는 별도로 준비합니다.
 
+## 어디를 수정해야 하나요?
+
+| 작업 | 경로 |
+|---|---|
+| 업무 서비스·평가 실행기·로컬 웹 | [applications/base](applications/base/)에서 공통 설정, [applications/overlays](applications/overlays/)에서 EKS·로컬 차이 관리 |
+| MySQL·Redis·Elasticsearch·RabbitMQ | [charts](charts/)의 자체 Helm 차트와 환경별 values |
+| Qdrant·Prefect Server·Langfuse | [official-charts](official-charts/)의 공식 차트 버전과 환경별 values |
+| EKS API Gateway | [../eks/api-gateway](../eks/api-gateway/)의 Kustomize 설정 |
+| 최초 설치·복원·격리 검증 | [bootstrap](bootstrap/)의 Helm 차트. EKS 초기 설치에서도 관측 도구 차트를 참조 |
+| 개인 포크·kind·격리 검증 | [local](local/)의 [Argo CD 예시](local/argocd/README.md), [환경 설정](local/environments/README.md), [kind 설정](local/kind/local.yaml) |
+| 실행·검증 도구와 테스트 | [scripts](scripts/)에서 실행하고 [tests](tests/)에서 동작 검증 |
+| 설치·운영 절차 | [docs](docs/)의 실행 안내와 검증 기록 |
+
+로컬 자동 동기화는 [로컬 Overlay](applications/overlays/local/)를 사용합니다.
+개인 개발 상태와 kubeconfig는 Git에서 제외한 `.local/fork/`에 그대로 보관합니다.
+
 ## Argo CD 배포 단위
 
 필수 CI를 통과한 커밋에서 배포 태그를 발행합니다. 각 Application을 등록한 뒤에는 Argo CD가 설정된 태그 또는 브랜치를 자동 추적합니다.
@@ -32,7 +48,7 @@ MySQL·Redis·Elasticsearch·RabbitMQ의 운영 설정은 각 차트의 `environ
 
 ## 초기 설치와 복원용 내부 연결 설정
 
-[초기 설치용 Helm 차트](bootstrap-charts/)는 로컬 환경 생성, 기존 설치 복원, 격리 검증에 사용합니다.
+[초기 설치용 Helm 차트](bootstrap/)는 EKS 초기 설치, 로컬 환경 생성, 기존 설치 복원, 격리 검증에 사용합니다.
 운영 배포는 위 표의 경로를 사용합니다.
 
 | 초기 설치 차트 | 현재 사용처 |
@@ -45,9 +61,9 @@ MySQL·Redis·Elasticsearch·RabbitMQ의 운영 설정은 각 차트의 `environ
 이전 커밋에 고정한 평가 Application은 상태 조회와 백업 시 기존 차트 경로도 인식합니다.
 브랜치를 추적하는 수동 Helm Application은 해당 브랜치의 차트 위치와 `spec.source.path`가 일치해야 합니다.
 
-[in-cluster values](environments/in-cluster/README.md)는 초기 설치용 Chart에 적용하는 Kubernetes 내부 연결 설정입니다.
+[in-cluster values](local/environments/in-cluster/README.md)는 초기 설치용 Chart에 적용하는 Kubernetes 내부 연결 설정입니다.
 Ops·Prefect·Langfuse를 Service DNS로 연결하고, Core·AI의 추적과 정적 웹의 접속 주소를 맞춥니다.
-운영 프로필은 Prefect 자동 예약과 AI 평가를 지원합니다. [실행기 전용 키와 통신 설정](environments/in-cluster/README.md#수동-및-정기-ai-평가)을 함께 준비합니다.
+운영 프로필은 Prefect 자동 예약과 AI 평가를 지원합니다. [실행기 전용 키와 통신 설정](local/environments/in-cluster/README.md#수동-및-정기-ai-평가)을 함께 준비합니다.
 업무용 MySQL·Redis·Qdrant·Elasticsearch와 선택적 RabbitMQ는 복원된 기존 PVC를 참조할 수 있습니다.
 PVC·Secret·검증된 이미지가 준비되기 전에는 배포하지 않으며, 이 설정 추가를 실제 이전 완료로 취급하지 않습니다.
 기존 무료 로컬 초기화와 Compose 개발 경로는 명시적으로 선택할 때 계속 사용할 수 있습니다.
@@ -158,27 +174,6 @@ Langfuse·전용 저장소는 Kubernetes에서 실행되며, 원본 Compose 서�
 [Ops 연결 계약](docs/ops-runtime.md)과 [스키마·migration 계약](docs/ops-migration.md)을 따릅니다.
 전환 전 원본 볼륨은 보존하지만, 전환 후 생성된 데이터는 새 Kubernetes PVC에 있습니다.
 
-## 구조
-
-```text
-infrastructure/gitops/
-├─ argocd/                  과거/격리 검증 Application / AppProject
-├─ applications/            직접 개발한 앱의 Kustomize base·components·overlays
-├─ charts/                  MySQL 공통 차트와 Redis·Elasticsearch·RabbitMQ 개별 차트
-├─ official-charts/         외부 원본 차트 검증 자료와 환경별 values
-├─ bootstrap-charts/        초기 설치·복원·격리 검증용 차트
-├─ environments/
-│  ├─ local-msa/            로컬 적재 이미지용 네 서비스 values
-│  ├─ portfolio/            이전 비공개 GHCR digest·receipt 보존
-│  ├─ fork/                 본인 CI가 검증/생성한 values·release.json (첫 발행 전 없음)
-│  ├─ services/ops-service/base/
-│  └─ local/               Ops 단독 Kustomize 검증
-├─ kind/local.yaml          loopback 전용 단일 노드 검증 구성
-├─ scripts/                 포크 bootstrap·watch·검사·격리 smoke·이미지 승격
-├─ .local/fork/             Git 제외: 개인 state·kubeconfig·개발 이미지 기록
-└─ docs/                    실행 안내·경계 설계·과거 검증 기록
-```
-
 GitHub Actions는 저장소 루트의 [infra-ci.yml](../../.github/workflows/infra-ci.yml)에 둡니다.
 중첩 `.github/workflows`와 앱 submodule은 경계 검사에서 거절합니다.
 
@@ -195,11 +190,11 @@ python3 -m venv .tools/venv
 .tools/venv/bin/python -B scripts/check_kubernetes.py
 .tools/venv/bin/python -B scripts/check_msa.py
 .tools/venv/bin/python -B scripts/check_portfolio.py
-.tools/venv/bin/python -B -m unittest discover -s scripts -p 'test_*.py'
+PYTHONPATH=scripts .tools/venv/bin/python -B -m unittest discover -s tests -p 'test_*.py'
 git diff --check
 ```
 
-Infra CI의 `kubernetes-manifests` 작업에서 `scripts/test_*.py` 전체를 **한 번** 실행합니다.
+Infra CI의 `kubernetes-manifests` 작업에서 `tests/test_*.py` 전체를 **한 번** 실행합니다.
 저장소 경계·배포 후보·복원·Helm 렌더링 테스트가 모두 포함되므로 `repository`와 `helm-gitops`에서
 같은 테스트를 다시 검색하지 않습니다. 두 작업은 각각 문서·경계 검사와 Chart 검증·lint를 맡습니다.
 두 렌더링 작업에는 각각 Helm 4.3.0을 설치하고, 아카이브 체크섬·실행 버전을 해당 검사 전에

@@ -70,7 +70,7 @@ python3 -m venv .tools/venv
 .tools/venv/bin/python -m pip install -r scripts/requirements.txt
 .tools/venv/bin/python -B scripts/check_repository.py
 .tools/venv/bin/python -B scripts/check_kubernetes.py
-.tools/venv/bin/python -B -m unittest discover -s scripts -p 'test_*.py'
+PYTHONPATH=scripts .tools/venv/bin/python -B -m unittest discover -s tests -p 'test_*.py'
 .tools/venv/bin/python -B scripts/smoke_kubernetes.py --image "$OPS_IMAGE"
 ```
 

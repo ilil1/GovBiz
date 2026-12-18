@@ -281,10 +281,10 @@ Compose 실행기를 함께 확인한다. [진단 범위와 실행 명령](ops-r
 
 ### 초기 설치와 저장소 계약
 
-[Prefect 서버 차트](../bootstrap-charts/govbiz-evaluation/Chart.yaml)와
-[평가 실행기 차트](../bootstrap-charts/govbiz-evaluation-runner/Chart.yaml)를 각각 관리한다.
+[Prefect 서버 차트](../bootstrap/govbiz-evaluation/Chart.yaml)와
+[평가 실행기 차트](../bootstrap/govbiz-evaluation-runner/Chart.yaml)를 각각 관리한다.
 기존 `govbiz-evaluation` 차트 경로는 Prefect 서버에서만 사용한다. 실행기 전용 차트의 경로는
-`infrastructure/gitops/bootstrap-charts/govbiz-evaluation-runner`다. 릴리스 이름과 `govbiz-evaluation` namespace는 유지한다.
+`infrastructure/gitops/bootstrap/govbiz-evaluation-runner`다. 릴리스 이름과 `govbiz-evaluation` namespace는 유지한다.
 두 구성 요소를 함께 복구할 때는 기존 PVC가 서로 다른지, 스케줄링과 유료 평가 설정이 일치하는지 검증한다.
 앱 자동 배포는 실행기만 렌더링하며 Prefect 서버와 서버의 SQLite 저장소를 변경하지 않는다.
 검증용 namespace는 `govbiz-evaluation-<이름>`으로 구분한다. 기존 업무 namespace에 설치하지 않는다.
@@ -305,7 +305,7 @@ volume을 Pod에 직접 연결하지 않으며 hostPath도 사용하지 않는�
 정리는 이전 직전 별도로 검사한다. 정상 운영 중 실행 중인 평가가 있다는 이유로 서버 재시작을
 막지 않는다.
 초기 이전 당시에는 기존 이력 조회와 무료 수동 평가를 위해 백그라운드 서비스와 자동 예약을 껐다.
-현재는 웹훅 자동화를 실행하며 [in-cluster 운영 설정](../environments/in-cluster/README.md#수동-및-정기-ai-평가)에서
+현재는 웹훅 자동화를 실행하며 [in-cluster 운영 설정](../local/environments/in-cluster/README.md#수동-및-정기-ai-평가)에서
 Prefect 자동 스케줄러와 유료 평가를 함께 켠다. 자동 migration·기본 block 일괄 등록·UI는 계속 끈다.
 
 `evaluation-runner`가 작업 파일용 PVC를 사용한다. Prefect의 SQLite PVC와 분리한다.
@@ -385,7 +385,7 @@ Ops가 MySQL에 결과를 저장한다. 실행기는 문항별 점수를 Langfus
 
 ## 오프라인 준비와 검증
 
-[`environments/evaluation`](../environments/evaluation/prefect.yaml)의 두 values를 Git 제외 개인
+[`local/environments/evaluation`](../local/environments/evaluation/prefect.yaml)의 두 values를 Git 제외 개인
 디렉터리로 복사한 뒤 검증한 이미지·복원 대상 claim·노드·Langfuse 주소를 채운다.
 공유 템플릿은 이미지·노드가 비어 있어 그대로 렌더링되지 않는다. Secret 값은 넣지 않는다.
 
@@ -1256,7 +1256,7 @@ LLMOps CI의 기존 격리 통합 검증에 `--evaluation-runtime` 단계를 연
    그 뒤 기존 PVC 복원
    도구로 새 namespace·StorageClass·PVC 2개에 복원하고 실행 ID·보고서 해시·권한을
    검증한다. 앞의 최소 합성 SQLite 대신 실제 평가에 사용했던 Prefect 스키마를 그대로 사용한다.
-3. `environments/evaluation`의 배포용 values를 읽고 검증 전용 이미지·PVC·노드·연결 주소와 replica만
+3. `local/environments/evaluation`의 배포용 values를 읽고 검증 전용 이미지·PVC·노드·연결 주소와 replica만
    바꾸어 렌더링한다. 실행기 2Gi 등 구성요소별 CPU·메모리 요청/한도를 유지한다.
    복원 namespace의 `deny-all`을 제거하지 않고 Chart ingress·egress 허용만 추가한다.
    실행기만 로컬 태그로 kind에 적재한다. Prefect는 원본 Compose 이미지 ID와 고정 digest의

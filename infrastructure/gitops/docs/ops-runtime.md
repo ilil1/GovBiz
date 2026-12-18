@@ -1,6 +1,6 @@
 # Ops와 평가 실행 환경의 연결 계약
 
-Kubernetes 기준 연결은 [in-cluster 설정](../environments/in-cluster/README.md)을 사용한다.
+Kubernetes 기준 연결은 [in-cluster 설정](../local/environments/in-cluster/README.md)을 사용한다.
 운영 프로필은 새 답변 생성과 정기 평가를 허용한다. Prefect가 승인 일정을 예약하고 상태 변경을 알리며,
 실행기는 Ops의 예산 승인 후 실행기 전용 Secret으로 OpenAI를 호출한다.
 Ops API와 sync가 내부 Service로 Prefect를 조회하고 평가 결과는 Ops MySQL에서 읽는다.
@@ -82,7 +82,7 @@ Helm의 `opsSync.enabled` 기본값은 `false`다. 연결 설정을 준비한 �
 기존 `python manage.py sync_evaluations --watch`를 실행하며 새 평가나 모델 호출을 접수하지 않는다.
 실행 흐름은 `Ops migration Job 완료 → Ops API + ops-sync → Prefect 상태 조회 → Ops MySQL 갱신`이다.
 이 연결 방식은 Prefect·평가 실행기·결과 볼륨을 Compose에 유지한다.
-`environments/in-cluster`에서는 Prefect가 상태 변경을 Ops에 직접 알린다.
+`local/environments/in-cluster`에서는 Prefect가 상태 변경을 Ops에 직접 알린다.
 [상태 알림과 복구](../../../backend/ops-service/README.md#실행-상태의-백그라운드-확인) 설정에 따라
 `ops-sync`는 120초 이상 갱신이 없는 미완료 실행을 복구한다. 운영 표본 처리 주기는 그대로 유지한다.
 
@@ -115,7 +115,7 @@ secretKeys: [DJANGO_SECRET_KEY, DB_PASSWORD]
 유효한 Prefect HTTP(S) 주소가 없거나 `.invalid`·loopback·URL 내 인증값을 지정하면 Helm 렌더링을 거절한다.
 참조 존재·DNS·실제 인증 성공까지 오프라인 렌더링이 확인하지는 않는다.
 
-무료 검증은 `scripts/test_ops_sync.py`에서 실제 Helm 렌더링, 설정 누락 거절, API/동기화 이미지·DB·Secret 일치,
+무료 검증은 `tests/test_ops_sync.py`에서 실제 Helm 렌더링, 설정 누락 거절, API/동기화 이미지·DB·Secret 일치,
 migration 분리, 이미지 교체·실패 복구를 검사한다. 활성화 후에는 관리자 런타임 진단과 **새 무료 평가**의
 자동 상태 갱신·완료 결과 검증을 별도로 수행해야 한다. Compose의 `ops-sync`가 Kubernetes DB 동기화를
 대신하지 않으며, 두 환경이 실수로 서로 다른 Ops API·DB에 평가를 접수하지 않는지도 확인한다.

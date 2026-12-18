@@ -13,11 +13,12 @@ from urllib.parse import quote
 import evaluation_pvc_restore as pvc_restore
 import fork_cluster
 import yaml
-from chart_paths import EVALUATION_CHARTS
+from chart_paths import EVALUATION_CHARTS, previous_path
 from check_evaluation import COMPONENTS, prefect_egress, render_bundle, runner_egress
 from deployment import source_checks, verified_release
 from deployment_candidate import (
     KUBE_VERSION,
+    bootstrap_inputs,
     digest,
     encoded,
     git_bytes,
@@ -37,7 +38,7 @@ REPORTS = {
     "evaluation-publication-evaluation-runner",
     "evaluation-publication-result",
 }
-VALUES = "infrastructure/gitops/environments/evaluation"
+VALUES = "infrastructure/gitops/local/environments/evaluation"
 NAMESPACE = "govbiz-evaluation"
 PROJECT = "govbiz-evaluation"
 
@@ -181,7 +182,7 @@ def checked_runner_receipt(root, fork, sha, release, get=api):
     return receipt
 
 
-def argo_plan(fork, sha, values):
+def argo_plan(fork, sha, values, *, previous=False):
     destination = {"server": "https://kubernetes.default.svc", "namespace": NAMESPACE}
     resources = [
         {
@@ -212,7 +213,7 @@ def argo_plan(fork, sha, values):
                     "source": {
                         "repoURL": fork.url,
                         "targetRevision": sha,
-                        "path": EVALUATION_CHARTS[name],
+                        "path": previous_path(EVALUATION_CHARTS[name]) if previous else EVALUATION_CHARTS[name],
                         "helm": {
                             "releaseName": name,
                             "kubeVersion": KUBE_VERSION,
@@ -269,7 +270,7 @@ def plan(
     receipt = checked_runner_receipt(root, fork, sha, release, get)
     runner_image = receipt["repository"] + "@" + receipt["digest"]
     verify_pull_rights(None, None, {"images": {RUNNER: runner_image}})
-    files = tracked_files(root, sha, (*EVALUATION_CHARTS.values(), VALUES))
+    files, previous = bootstrap_inputs(root, sha, (*EVALUATION_CHARTS.values(), VALUES))
     values = {
         name: yaml.load(files[VALUES + "/" + name + ".yaml"], Loader=UniqueLoader)
         for name in COMPONENTS
@@ -399,7 +400,7 @@ def plan(
                         raise ValueError(
                             "Evaluation runner must keep paid calls and schedules disabled"
                         )
-    resources = argo_plan(fork, sha, values)
+    resources = argo_plan(fork, sha, values, previous=previous)
     # Recheck both independently published bundles and CI after rendering/registry I/O.
     if select_runner_release(fork, get, *runner_selection) != release:
         raise ValueError("Evaluation publication changed during validation")

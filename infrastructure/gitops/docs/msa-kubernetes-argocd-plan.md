@@ -80,8 +80,8 @@ MSA 전환은 별도로 업무 책임, 데이터 소유권, 공개 API·이벤�
 
 애플리케이션 코드·로컬 Compose·테스트는 GovBiz에 모은다.
 GovBiz-infra에는 향후 환경별 배포 상태와 Argo CD 정의만 추가한다.
-아래 구조는 최초 Ops 단독 검증 단계의 기록이다. 현재는 `bootstrap-charts/`, `environments/local-msa/`,
-`argocd/local/`가 추가되었으며 [전체 로컬 검증 안내](msa-local.md)를 따른다.
+아래 구조는 최초 Ops 단독 검증 단계의 기록이다. 현재는 `bootstrap/`, `local/environments/local-msa/`,
+`local/argocd/local/`가 추가되었으며 [전체 로컬 검증 안내](msa-local.md)를 따른다.
 
 ```text
 GovBiz-infra/
@@ -90,7 +90,7 @@ GovBiz-infra/
 │  ├─ local/ops-service/         현재: ops-service 로컬 overlay
 │  ├─ local/ops-mysql/              현재: 격리 검증용 DB
 │  └─ README.md                     환경별 관리 기준
-├─ argocd/README.md                 현재: 도입 조건만 존재
+├─ local/argocd/README.md                 현재: 도입 조건만 존재
 └─ docs/
 ```
 

@@ -101,18 +101,18 @@ jobs:
         run: uv run --locked python -B -m unittest discover -s scripts -p 'test_*.py'
       - name: Check encrypted Ops snapshot tools
         run: |
-          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_maintenance_plan.py ../../infrastructure/gitops/scripts/test_ops_maintenance_plan.py
-          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_maintenance_plan.py ../../infrastructure/gitops/scripts/test_ops_maintenance_plan.py
-          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_db_upgrade.py ../../infrastructure/gitops/scripts/ops_db_upgrade_probe.py ../../infrastructure/gitops/scripts/test_ops_db_upgrade.py
-          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_db_upgrade.py ../../infrastructure/gitops/scripts/ops_db_upgrade_probe.py ../../infrastructure/gitops/scripts/test_ops_db_upgrade.py
-          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_runtime_keys.py ../../infrastructure/gitops/scripts/ops_key_restore_probe.py ../../infrastructure/gitops/scripts/test_ops_runtime_keys.py
-          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_runtime_keys.py ../../infrastructure/gitops/scripts/ops_key_restore_probe.py ../../infrastructure/gitops/scripts/test_ops_runtime_keys.py
-          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_state_links.py ../../infrastructure/gitops/scripts/test_ops_state_links.py
-          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_state_links.py ../../infrastructure/gitops/scripts/test_ops_state_links.py
-          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_state_snapshot.py ../../infrastructure/gitops/scripts/ops_volume_snapshot_files.py ../../infrastructure/gitops/scripts/test_ops_state_snapshot.py
-          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_state_snapshot.py ../../infrastructure/gitops/scripts/ops_volume_snapshot_files.py ../../infrastructure/gitops/scripts/test_ops_state_snapshot.py
-          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_db_snapshot.py ../../infrastructure/gitops/scripts/test_ops_db_snapshot.py ../../infrastructure/gitops/scripts/test_ops_database_login.py
-          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_db_snapshot.py ../../infrastructure/gitops/scripts/test_ops_db_snapshot.py ../../infrastructure/gitops/scripts/test_ops_database_login.py
+          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_maintenance_plan.py ../../infrastructure/gitops/tests/test_ops_maintenance_plan.py
+          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_maintenance_plan.py ../../infrastructure/gitops/tests/test_ops_maintenance_plan.py
+          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_db_upgrade.py ../../infrastructure/gitops/scripts/ops_db_upgrade_probe.py ../../infrastructure/gitops/tests/test_ops_db_upgrade.py
+          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_db_upgrade.py ../../infrastructure/gitops/scripts/ops_db_upgrade_probe.py ../../infrastructure/gitops/tests/test_ops_db_upgrade.py
+          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_runtime_keys.py ../../infrastructure/gitops/scripts/ops_key_restore_probe.py ../../infrastructure/gitops/tests/test_ops_runtime_keys.py
+          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_runtime_keys.py ../../infrastructure/gitops/scripts/ops_key_restore_probe.py ../../infrastructure/gitops/tests/test_ops_runtime_keys.py
+          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_state_links.py ../../infrastructure/gitops/tests/test_ops_state_links.py
+          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_state_links.py ../../infrastructure/gitops/tests/test_ops_state_links.py
+          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_state_snapshot.py ../../infrastructure/gitops/scripts/ops_volume_snapshot_files.py ../../infrastructure/gitops/tests/test_ops_state_snapshot.py
+          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_state_snapshot.py ../../infrastructure/gitops/scripts/ops_volume_snapshot_files.py ../../infrastructure/gitops/tests/test_ops_state_snapshot.py
+          uv run --locked ruff check --config pyproject.toml ../../infrastructure/gitops/scripts/ops_db_snapshot.py ../../infrastructure/gitops/tests/test_ops_db_snapshot.py ../../infrastructure/gitops/tests/test_ops_database_login.py
+          uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/gitops/scripts/ops_db_snapshot.py ../../infrastructure/gitops/tests/test_ops_db_snapshot.py ../../infrastructure/gitops/tests/test_ops_database_login.py
           uv run --locked ruff check --config pyproject.toml ../../infrastructure/llmops/ops_snapshot.py ../../infrastructure/llmops/ops_snapshot_files.py ../../infrastructure/llmops/test_ops_snapshot.py ../../infrastructure/llmops/check_ops_snapshot.py
           uv run --locked ruff format --config pyproject.toml --check ../../infrastructure/llmops/ops_snapshot.py ../../infrastructure/llmops/ops_snapshot_files.py ../../infrastructure/llmops/test_ops_snapshot.py ../../infrastructure/llmops/check_ops_snapshot.py
           uv run --locked ruff check --config pyproject.toml ../../infrastructure/llmops/ops_snapshot_share.py ../../infrastructure/llmops/test_ops_snapshot_share.py
@@ -133,7 +133,7 @@ jobs:
       - name: Test against MySQL 8.4
         run: uv run --locked python manage.py test --noinput
       - name: Test maintenance admission recovery against MySQL 8.4
-        run: PYTHONPATH=../../infrastructure/gitops/scripts uv run --locked python manage.py test ops_compose_api_last_mysql_cases --noinput
+        run: PYTHONPATH=../../infrastructure/gitops/scripts:../../infrastructure/gitops/tests uv run --locked python manage.py test ops_compose_api_last_mysql_cases --noinput
       - name: Rehearse legacy Ops schema upgrade and paused admission on separate MySQL database
         env:
           OPS_SCHEMA_TEST_ONLY: "true"

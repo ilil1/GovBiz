@@ -12,8 +12,8 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 REQUIRED = (
     "README.md",
-    "argocd/README.md",
-    "environments/README.md",
+    "local/argocd/README.md",
+    "local/environments/README.md",
     "docs/repository-transition.md",
 )
 MOVED = (
@@ -50,7 +50,7 @@ def file_errors(root, repository_root=None):
         if (root / name).exists():
             errors.append(f"Configuration belongs at the unified repository root, not inside GitOps: {name}")
     documents = list(root.glob("*.md"))
-    for name in ("docs", "argocd", "environments"):
+    for name in ("docs", "local", "bootstrap"):
         documents.extend((root / name).rglob("*.md"))
     for document in documents:
         # Do not inspect ignored legacy services, .env files, or network resources.

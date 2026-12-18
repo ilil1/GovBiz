@@ -21,7 +21,7 @@ NAMESPACE = "govbiz-msa"
 def render(service, helm="helm", extra=()):
     result = subprocess.run(
         [helm, "template", service, str(service_chart_dir(ROOT, service)),
-         "--namespace", NAMESPACE, "--values", str(ROOT / f"environments/local-msa/{service}.yaml"),
+         "--namespace", NAMESPACE, "--values", str(ROOT / f"local/environments/local-msa/{service}.yaml"),
          *extra], check=True, capture_output=True, text=True, timeout=30,
     )
     return list(yaml.safe_load_all(result.stdout))
@@ -210,8 +210,8 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
 
 
 def argo_errors(root=ROOT):
-    project = yaml.safe_load((root / "argocd/local/project.yaml").read_text())["spec"]
-    apps = list(yaml.safe_load_all((root / "argocd/local/applications.yaml").read_text()))
+    project = yaml.safe_load((root / "local/argocd/local/project.yaml").read_text())["spec"]
+    apps = list(yaml.safe_load_all((root / "local/argocd/local/applications.yaml").read_text()))
     errors = []
     if project["sourceRepos"] != [REPOSITORY_URL]:
         errors.append("Argo source repository scope widened")
@@ -230,7 +230,7 @@ def argo_errors(root=ROOT):
             errors.append("Application escaped local project")
         if source["repoURL"] != project["sourceRepos"][0] or source["path"] != service_chart(service) or source["targetRevision"] != REPOSITORY_BRANCH:
             errors.append("Application source mismatch")
-        if source["helm"] != {"releaseName": service, "valueFiles": [f"../../environments/local-msa/{service}.yaml"]}:
+        if source["helm"] != {"releaseName": service, "valueFiles": [f"../../local/environments/local-msa/{service}.yaml"]}:
             errors.append("Application must render exactly one service values file")
         if spec.get("syncPolicy") != {"syncOptions": ["FailOnSharedResource=true"]}:
             errors.append("Initial sync must be manual without prune or self-heal")

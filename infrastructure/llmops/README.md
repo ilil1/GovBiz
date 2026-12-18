@@ -10,7 +10,7 @@ Ops가 등록 자료 버전을 읽어 공고 근거·질문·저장 답변을 �
 Docker와 Kubernetes에서는 `python -m pipelines.serve`로 같은 함수를 실행합니다.
 Prefect 서버·Langfuse·저장소 구성은 이 디렉터리에서 관리합니다.
 
-Kubernetes 배포는 [내부 연결 values](../gitops/environments/in-cluster/README.md)를 기준으로 Ops·Prefect·
+Kubernetes 배포는 [내부 연결 values](../gitops/local/environments/in-cluster/README.md)를 기준으로 Ops·Prefect·
 평가 실행기·Langfuse를 연결합니다. 아래 Compose 명령과 과거 실행 기록은 로컬 개발·검증용으로 유지합니다.
 설정 추가만으로 현재 실행 중인 Compose나 데이터가 이전되지는 않습니다.
 

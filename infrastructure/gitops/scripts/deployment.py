@@ -11,7 +11,7 @@ from urllib.parse import quote
 from urllib.request import urlopen
 
 import yaml
-from chart_paths import OPS_CHART
+from chart_paths import OPS_CHART, fork_file, previous_layout, previous_path
 from deployment_candidate import (
     DEPLOYMENT_BRANCH,
     MANIFEST,
@@ -354,7 +354,7 @@ def verified_release(
     receipts = checked_receipts(sha, release, fork, get)
     ensure_revision(root, sha)
     files = release_files(root, fork, sha, run["id"], receipts, helm)
-    record = json.loads(files[PREFIX + "environments/fork/release.json"])
+    record = json.loads(fork_file(files, "release.json"))
     if verify_public_manifests:
         if record.get("visibility") != "public":
             raise ValueError(
@@ -402,7 +402,7 @@ def approved_release(root, fork, helm="helm", get=public_api):
     if head(fork, DEPLOYMENT_BRANCH, get) != revision:
         raise ValueError("Deployment changed during bootstrap validation; retry")
     return (
-        json.loads(files[PREFIX + "environments/fork/release.json"]),
+        json.loads(fork_file(files, "release.json")),
         files,
         revision,
     )
@@ -421,12 +421,14 @@ def gitops_plan(fork, record, files, sha):
     resources = argo_resources(fork)
     rendered_hashes = {}
     for service, application in zip(SERVICES, resources[1:], strict=True):
-        values = yaml.safe_load(files[PREFIX + f"environments/fork/{service}.yaml"])
+        values = yaml.safe_load(fork_file(files, service + ".yaml"))
         if values["image"]["repository"] + "@" + values["image"]["digest"] != record[
             "images"
         ][service] or values.get("imagePullSecrets"):
             raise ValueError("GitOps values differ from the public image receipt")
         source = application["spec"]["source"]
+        if previous_layout(files):
+            source["path"] = previous_path(source["path"])
         source["targetRevision"] = sha
         # Published values are generated from receipts and may not exist at sha.
         # Supplying the entire verified values object avoids stale Git value files.

@@ -48,10 +48,6 @@ def _verify_inventory(proof, artifacts):
     return _files.verify_inventory(proof, artifacts)
 
 
-def _html_hash(root, run_id):
-    return _files.html_hash(root, run_id)
-
-
 def preview(root, *, proof, artifacts, runs, certificates, verified_archive_entries):
     return _files.preview(
         root,

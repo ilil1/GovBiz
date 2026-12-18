@@ -202,7 +202,7 @@ Argo 추적 정보를 수정하지 않는다.
 백업·복원을 수행하는 테스트는 아니다.
 
 ```bash
-python3 -B -m unittest test_ops_maintenance_plan test_gitops_runtime
+PYTHONPATH=../tests python3 -B -m unittest test_ops_maintenance_plan test_gitops_runtime
 ```
 
 ### 최초 migration과 접수 중지를 함께 확인하기
@@ -539,10 +539,10 @@ Langfuse·Secret/서명 키·이미지 보관·앱 동작 복원은 이 파일�
 대조하며 원본이 유지되는지 확인한다. 개인 Kubernetes의 실제 백업 실행을 대신하지 않는다.
 
 ```bash
-python3 -B -m unittest discover -s infrastructure/gitops/scripts -p 'test_ops_db_snapshot.py'
+PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_db_snapshot.py'
 # 이미 로컬에 있는 공식 MySQL 8.4 digest를 명시할 때만 격리 DB 통합 테스트를 실행한다.
 OPS_DB_SNAPSHOT_MYSQL_IMAGE='mysql@sha256:<로컬 이미지 digest>' \
-  python3 -B -m unittest discover -s infrastructure/gitops/scripts -p 'test_ops_db_snapshot.py'
+  PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_db_snapshot.py'
 ```
 
 ### Kubernetes로 이전한 평가 PVC 백업
@@ -654,15 +654,15 @@ DB의 실제 MySQL 검증은 같은 워크플로의 DB 백업 검사 단계에�
 개인 저장소를 중지하거나 실제 백업을 생성하는 검증은 아니다.
 
 ```bash
-python3 -B -m unittest discover -s infrastructure/gitops/scripts -p 'test_ops_state_snapshot.py'
-python3 -B -m unittest discover -s infrastructure/gitops/scripts -p 'test_ops_state_links.py'
+PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_snapshot.py'
+PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_links.py'
 # 이미 로컬에 있는 Ops 이미지 ID를 지정하면 합성 Docker 볼륨 검증도 실행한다.
 OPS_VOLUME_SNAPSHOT_TEST_IMAGE='sha256:<로컬 Ops 이미지 ID>' \
-  python3 -B -m unittest discover -s infrastructure/gitops/scripts -p 'test_ops_state_snapshot.py'
+  PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_snapshot.py'
 # 두 이미지가 모두 있으면 MySQL·결과·Prefect 연결 통합 검사도 실행한다.
 OPS_DB_SNAPSHOT_MYSQL_IMAGE='mysql@sha256:<로컬 MySQL 8.4 digest>' \
 OPS_VOLUME_SNAPSHOT_TEST_IMAGE='sha256:<로컬 Ops 이미지 ID>' \
-  python3 -B -m unittest discover -s infrastructure/gitops/scripts -p 'test_ops_state_links.py'
+  PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_ops_state_links.py'
 ```
 
 ### Ops 실행 키를 암호화 백업에 포함하고 검증하기
@@ -913,7 +913,7 @@ Python에서 누락되거나 재생 방식으로 잘못 기록된 증거를 거�
 이 회귀 통과만으로 실제 Kubernetes 연결 성공을 보고하지 않는다.
 
 ```bash
-RESTORE_BROWSER_CHANNEL=chrome node --test infrastructure/gitops/scripts/test_ops_browser_login.mjs
+RESTORE_BROWSER_CHANNEL=chrome node --test infrastructure/gitops/tests/test_ops_browser_login.mjs
 ```
 
 ### CI에서 수행하는 복원 서버 브라우저 로그인 검증
@@ -1083,8 +1083,8 @@ Prefect를 중지한다. 컨테이너 ID·이미지·Compose 소유권·볼륨 �
 Windows PowerShell에서는 `$env:RESTORE_BROWSER_CHANNEL = 'chrome'`을 설정한 뒤 Node 명령을 실행하고 해제한다.
 
 ```bash
-node --experimental-transform-types --test infrastructure/gitops/scripts/test_ops_restore_proxy.mjs
-RESTORE_BROWSER_CHANNEL=chrome node --experimental-transform-types --test infrastructure/gitops/scripts/test_ops_restore_browser.mjs
+node --experimental-transform-types --test infrastructure/gitops/tests/test_ops_restore_proxy.mjs
+RESTORE_BROWSER_CHANNEL=chrome node --experimental-transform-types --test infrastructure/gitops/tests/test_ops_restore_browser.mjs
 ```
 
 브라우저가 없는 CI/Linux 환경은 먼저 다음 명령으로 잠금 버전에 대응하는 Chromium만 설치한다.

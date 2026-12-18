@@ -28,8 +28,7 @@ def validate(value):
     # with the archive, but never collect it for a new snapshot.
     keys = value.get("keys")
     if not isinstance(keys, dict) or (
-        set(keys) != KEYS
-        and not (set(keys) == KEYS | {"artifact"} and "proof" in value)
+        set(keys) != KEYS and not (set(keys) == KEYS | {"artifact"} and "proof" in value)
     ):
         raise ValueError("Unexpected Ops runtime key set")
     for name, key in keys.items():
@@ -132,9 +131,8 @@ def capture(namespaced, source):
         versions.update(evaluation_versions)
     else:
         values = compose_tokens(source)
-    if (
-        ops.get("LLMOPS_BUDGET_TOKEN")
-        and not hmac.compare_digest(ops["LLMOPS_BUDGET_TOKEN"], values["budget"])
+    if ops.get("LLMOPS_BUDGET_TOKEN") and not hmac.compare_digest(
+        ops["LLMOPS_BUDGET_TOKEN"], values["budget"]
     ):
         raise ValueError("Ops and evaluation runtime tokens differ")
     return validate(
@@ -225,7 +223,9 @@ def evaluation_tokens(namespaced, source):
     ):
         raise ValueError("Unexpected evaluation Secret identity")
     token = base64.b64decode(item["data"][token_name], validate=True).decode("utf-8")
-    return {"budget": token}, {secret_name: {"uid": meta["uid"], "version": meta["resourceVersion"]}}
+    return {"budget": token}, {
+        secret_name: {"uid": meta["uid"], "version": meta["resourceVersion"]}
+    }
 
 
 def run_probe(value, action):

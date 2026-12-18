@@ -191,7 +191,7 @@ def doctor(args, settings):
     if docker_platform != settings["platform"]:
         raise ValueError("Current published/tested images require Docker linux/amd64; ARM emulation is not silently enabled")
     if "v0.33.0" not in run([args.kind, "version"], capture=True, timeout=15):
-        raise ValueError("Use kind v0.33.0 (pinned node image in kind/local.yaml)")
+        raise ValueError("Use kind v0.33.0 (pinned node image in local/kind/local.yaml)")
     print("PASS: tools and Docker linux/amd64; registry authentication and Windows runtime still need actual verification")
 
 
@@ -271,7 +271,7 @@ def render_services(helm, images=None, root=ROOT, overlay=None, services=SERVICE
     """Preflight every free-runtime contract and exact Helm command before writes."""
     rendered = {}
     for service in services:
-        values = root / (f"environments/portfolio/{service}.yaml" if images else f"environments/fork/{service}.yaml")
+        values = root / (f"local/environments/portfolio/{service}.yaml" if images else f"local/environments/fork/{service}.yaml")
         source_values = yaml.safe_load(values.read_text())
         safety = free_runtime_errors(service, source_values)
         if safety:
@@ -386,7 +386,7 @@ def _up(args, state, settings):
             if args.token_file or not secret_exists:
                 credential = authenticate(args, settings, record)
     if settings["cluster"] not in clusters:
-        run([args.kind, "create", "cluster", "--name", settings["cluster"], "--config", ROOT / "kind/local.yaml",
+        run([args.kind, "create", "cluster", "--name", settings["cluster"], "--config", ROOT / "local/kind/local.yaml",
              "--kubeconfig", state / "kubeconfig", "--wait", "180s"], timeout=300)
         os.chmod(state / "kubeconfig", 0o600)
         verify_context(kube, settings, owner=False)
@@ -403,7 +403,7 @@ def _up(args, state, settings):
     if not existing & RUNTIME_SECRETS:
         apply(kube, runtime_secrets())
     es_image = elasticsearch_image(args, settings, images, state)
-    data = run([args.helm, "template", "fork-data", ROOT / "bootstrap-charts/govbiz-local-data", "-n", NAMESPACE,
+    data = run([args.helm, "template", "fork-data", ROOT / "bootstrap/govbiz-local-data", "-n", NAMESPACE,
                 "--set", "allowDisposableData=true", "--set-string", "stores.elasticsearch.image=" + es_image], capture=True)
     run(kube + ["apply", "--server-side", "--field-manager=govbiz-local", "-f", "-"], data=data)
     for name in ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "qdrant", "elasticsearch"):

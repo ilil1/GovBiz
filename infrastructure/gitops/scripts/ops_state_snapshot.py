@@ -101,8 +101,7 @@ def volume_sources(source):
                 item["Id"] != identity
                 or labels.get("com.docker.compose.project") != project
                 or str(labels.get("com.docker.compose.oneoff", "false")).lower() != "false"
-                or name
-                not in ({"prefect"} if kind == "prefect" else storage.WRITERS)
+                or name not in ({"prefect"} if kind == "prefect" else storage.WRITERS)
             ):
                 raise ValueError("Unknown container uses the source volume")
             mounts = [mount for mount in item["Mounts"] if mount.get("Name") == volume]

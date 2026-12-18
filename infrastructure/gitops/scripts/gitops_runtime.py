@@ -13,7 +13,7 @@ import connected_runtime
 import fork_cluster as cluster
 import ops_runtime
 import yaml
-from chart_paths import SERVICE_CHARTS, service_chart
+from chart_paths import SERVICE_CHARTS, fork_file, previous_layout, previous_path, service_chart
 from deployment_candidate import KUBE_VERSION, argo_resources, digest, encoded, write_files
 from gitops_service import service_review
 from repository import Fork
@@ -133,7 +133,7 @@ def argo_observation(state, settings, *, stopped_ops=False):
             or set(source) != {"repoURL", "path", "targetRevision", "helm"}
             or source.get("repoURL")
             != "https://github.com/" + settings["repository"] + ".git"
-            or source.get("path") != service_chart(service)
+            or source.get("path") not in (service_chart(service), previous_path(service_chart(service)))
             or not isinstance(revision, str)
             or not re.fullmatch(r"[a-f0-9]{40}", revision)
             or set(helm) != {"releaseName", "kubeVersion", "valuesObject"}
@@ -479,7 +479,7 @@ def portfolio_defaults(service):
     """Local reference only; neither a published release nor an approved overlay."""
     if service not in cluster.SERVICES:
         raise ValueError("Unknown service reference")
-    path = cluster.ROOT / f"environments/portfolio/{service}.yaml"
+    path = cluster.ROOT / f"local/environments/portfolio/{service}.yaml"
     payload = path.read_bytes()
     return values_reference(payload)
 
@@ -502,12 +502,15 @@ def published_defaults(files):
     """Use only the bundle returned by verified_release, never checkout chart files."""
     references = {}
     for service in cluster.SERVICES:
-        payload = files[f"infrastructure/gitops/environments/fork/{service}.yaml"]
+        payload = fork_file(files, service + ".yaml")
         if yaml.safe_load(payload).get("serviceName") != service:
             raise ValueError("Published reference service differs")
         references[service] = values_reference(payload)
     chart = {}
+    previous = previous_layout(files)
     for path, payload in files.items():
+        if previous:
+            path = path.replace("/bootstrap-charts/", "/bootstrap/")
         prefix = next((base + "/" for base in SERVICE_CHARTS if path.startswith(base + "/")), None)
         if prefix is None:
             continue

@@ -71,7 +71,7 @@ jobs:
           docker pull mysql:8.4
           snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
           test -n "$snapshot_mysql_image"
-          OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_db_snapshot
+          OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_db_snapshot
       - name: Test offline runner preparation checks
         working-directory: .
         run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/test_check_runner_runtime.py infrastructure/llmops/test_restore_image.py -q
@@ -176,12 +176,12 @@ jobs:
       - name: Install locked web dependencies and verify isolated restore proxy
         run: |
           pnpm install --frozen-lockfile
-          node --experimental-transform-types --test infrastructure/gitops/scripts/test_ops_restore_proxy.mjs
+          node --experimental-transform-types --test infrastructure/gitops/tests/test_ops_restore_proxy.mjs
       - name: Verify saved comparison data and restored history in Chromium
         timeout-minutes: 8
         run: |
           pnpm --dir frontend/web exec playwright-core install --with-deps --only-shell chromium
-          node --experimental-transform-types --test infrastructure/gitops/scripts/test_ops_restore_browser.mjs
+          node --experimental-transform-types --test infrastructure/gitops/tests/test_ops_restore_browser.mjs
       - name: Resolve immutable Ops image for restore checks
         shell: bash
         run: |
@@ -197,9 +197,9 @@ jobs:
       - name: Verify browser login, Ops image inspection and volume snapshots
         timeout-minutes: 8
         run: |
-          node --test infrastructure/gitops/scripts/test_ops_browser_login.mjs
-          OPS_STATUS_DOCKER_IMAGE="$RESTORE_DOCKER_IMAGE" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_status.DockerInspectionTests
-          OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_state_snapshot
+          node --test infrastructure/gitops/tests/test_ops_browser_login.mjs
+          OPS_STATUS_DOCKER_IMAGE="$RESTORE_DOCKER_IMAGE" PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_status.DockerInspectionTests
+          OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_state_snapshot
       - name: Verify encrypted Ops DB-result-Prefect links and recovered database credentials
         timeout-minutes: 5
         shell: bash
@@ -209,8 +209,8 @@ jobs:
           snapshot_ops_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q ops-service)
           test -n "$snapshot_mysql_image" && test -n "$snapshot_ops_image"
           snapshot_ops_image=$(docker image inspect "$snapshot_ops_image" --format '{{.Id}}')
-          OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_state_links
-          OPS_RUNTIME_KEY_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_runtime_keys test_ops_database_login
+          OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" OPS_VOLUME_SNAPSHOT_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_state_links
+          OPS_RUNTIME_KEY_TEST_IMAGE="$snapshot_ops_image" PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_runtime_keys test_ops_database_login
       - name: Verify Compose maintenance archive boundaries and isolated restore
         timeout-minutes: 12
         shell: bash
@@ -221,7 +221,7 @@ jobs:
           test -n "$snapshot_mysql_image" && test -n "$snapshot_ops_image"
           TMPDIR=/dev/shm GOVBIZ_EXTERNAL_TEST_ROOT="$HOME" OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
             OPS_COMPOSE_MAINTENANCE_HELPER_IMAGE="$snapshot_ops_image" \
-            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
+            PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests:packages/govbiz-evaluation-contracts/src llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_backup_size_limits test_ops_compose_maintenance_key \
             test_ops_compose_maintenance_links test_ops_compose_maintenance_quiesce \
             test_ops_compose_maintenance_schedule test_ops_compose_maintenance_sections \
@@ -247,11 +247,11 @@ jobs:
           # those production boundaries are tested separately by the unit suite.
           TMPDIR=/dev/shm OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
             OPS_COMPOSE_MAINTENANCE_HELPER_IMAGE="$snapshot_ops_image" \
-            PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
+            PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_maintenance_capture_integration
           TMPDIR=/dev/shm OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
             OPS_COMPOSE_CLEANUP_OPS_IMAGE="$snapshot_ops_image" \
-            PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
+            PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_cleanup_integration
       - name: Verify isolated backup apply and admission resume
         timeout-minutes: 6
@@ -264,7 +264,7 @@ jobs:
             OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
             OPS_COMPOSE_MAINTENANCE_HELPER_IMAGE="$RESTORE_DOCKER_IMAGE" \
             OPS_COMPOSE_MAINTENANCE_OPS_IMAGE="$RESTORE_DOCKER_IMAGE" \
-            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
+            PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests:packages/govbiz-evaluation-contracts/src \
             llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_backup_apply_integration.BackupApplyIntegrationTests.test_real_backup_apply_resumes_original_gate_and_writers \
             test_ops_compose_backup_apply_integration.BackupApplyIntegrationTests.test_killed_before_database_capture_recovers_original_gate_and_writers
@@ -278,14 +278,14 @@ jobs:
           # This creates and removes only a randomly named test volume and labelled init helper.
           TMPDIR=/dev/shm GOVBIZ_SYNTHETIC_PRIVATE_DIR="$HOME" \
             OPS_COMPOSE_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
-            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
+            PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests:packages/govbiz-evaluation-contracts/src \
             llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_vector_cache_volume_integration.CacheVolumePreparationTests
           # Both tests use only synthetic fixtures and replace the global writer guard;
           # production execution guards stay disabled pending independent verification.
           TMPDIR=/dev/shm OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
             OPS_COMPOSE_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
-            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
+            PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests:packages/govbiz-evaluation-contracts/src \
             llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_external_backup_docker_integration.ExternalDockerIntegrationTests.test_external_copy_from_labelled_volume_restores_mysql \
             test_ops_compose_vector_cache_integration.VectorCacheHandoffIntegrationTests.test_authenticated_vector_stage_and_migration \
@@ -298,7 +298,7 @@ jobs:
           test -n "$RESTORE_DOCKER_IMAGE"
           GOVBIZ_WEB_SYNTHETIC_TEST=1 GOVBIZ_TEST_CDIR="$RUNNER_TEMP" \
             OPS_WEB_SYNTHETIC_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
-            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
+            PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests:packages/govbiz-evaluation-contracts/src \
             llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_compose_web_integration
       - name: Verify isolated Compose and MySQL admission rollback
         timeout-minutes: 8
@@ -317,7 +317,7 @@ jobs:
             OPS_COMPOSE_MAINTENANCE_MYSQL_IMAGE="$snapshot_mysql_image" \
             OPS_COMPOSE_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" \
             OPS_COMPOSE_ROLLBACK_TEST_IMAGE=govbiz-ci-rollback:synthetic \
-            PYTHONPATH=infrastructure/gitops/scripts:packages/govbiz-evaluation-contracts/src \
+            PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests:packages/govbiz-evaluation-contracts/src \
             llm-evaluation-pipelines/.venv/bin/python -B -m unittest \
             test_ops_compose_switch_mysql_integration.ComposeGateMySQLTests.test_marker_before_failure_restores_gate_and_original_compose
       - name: Rehearse encrypted legacy Ops DB upgrade without changing its source
@@ -326,7 +326,7 @@ jobs:
         run: |
           set -euo pipefail
           snapshot_mysql_image=$(docker image inspect mysql:8.4 --format '{{index .RepoDigests 0}}')
-          OPS_DB_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_db_upgrade
+          OPS_DB_UPGRADE_TEST_IMAGE="$RESTORE_DOCKER_IMAGE" OPS_DB_SNAPSHOT_MYSQL_IMAGE="$snapshot_mysql_image" PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_db_upgrade
       - name: Verify first-rollout images, Compose inputs and legacy Prefect readiness
         timeout-minutes: 3
         # Runtime image and literal-input checks must also run when the unit suite
@@ -336,7 +336,7 @@ jobs:
           runner_image=$(docker compose --env-file infrastructure/llmops/.env --env-file infrastructure/llmops/.env.ops -f infrastructure/llmops/compose.yaml -f infrastructure/llmops/compose.ops.yaml -f infrastructure/llmops/compose.auth-test.yaml --profile evaluation images -q evaluation-runner)
           test -n "$runner_image"
           runner_image=$(docker image inspect "$runner_image" --format '{{.Id}}')
-          OPS_INITIAL_RUNTIME_OPS_IMAGE="$RESTORE_DOCKER_IMAGE" OPS_INITIAL_RUNTIME_RUNNER_IMAGE="$runner_image" PYTHONPATH=infrastructure/gitops/scripts llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_initial_runtime.DockerTests
+          OPS_INITIAL_RUNTIME_OPS_IMAGE="$RESTORE_DOCKER_IMAGE" OPS_INITIAL_RUNTIME_RUNNER_IMAGE="$runner_image" PYTHONPATH=infrastructure/gitops/scripts:infrastructure/gitops/tests llm-evaluation-pipelines/.venv/bin/python -B -m unittest test_ops_initial_runtime.DockerTests
       - name: Start React development proxy
         run: |
           (cd frontend/web && VITE_DEV_PROXY_TARGET=http://127.0.0.1:18082 VITE_CORE_API_BASE_URL=/ exec node node_modules/vite/bin/vite.js --host 127.0.0.1) > /tmp/govbiz-ops-web.log 2>&1 &

@@ -150,10 +150,10 @@ def main():
         cluster not in run([args.kind, "get", "clusters"], capture=True).splitlines(),
         "Name collision.",
     )
-    db_path = ROOT / "environments/local/ops-mysql"
+    db_path = ROOT / "local/environments/local/ops-mysql"
     db_docs = documents(["kubectl", "kustomize", db_path])
     app_docs = app_image_resources(
-        documents(["kubectl", "kustomize", ROOT / "environments/local/ops-service"]),
+        documents(["kubectl", "kustomize", ROOT / "local/environments/local/ops-service"]),
         args.image,
     )
     mysql_image = next(
@@ -266,7 +266,7 @@ def main():
                     "--kubeconfig",
                     kubeconfig,
                     "--config",
-                    ROOT / "kind/local.yaml",
+                    ROOT / "local/kind/local.yaml",
                     "--wait",
                     "180s",
                 ]
@@ -275,7 +275,7 @@ def main():
             apply(
                 list(
                     yaml.safe_load_all(
-                        (ROOT / "environments/local/namespace.yaml").read_text(
+                        (ROOT / "local/environments/local/namespace.yaml").read_text(
                             encoding="utf-8"
                         )
                     )

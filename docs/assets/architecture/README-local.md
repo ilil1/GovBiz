@@ -33,14 +33,14 @@ Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개�
 - Prefect DB와 평가 실행기의 작업 파일은 별도 PVC에 보관합니다. 최종 결과는 Ops가 MySQL에 저장합니다.
 - Langfuse 저장소는 업무 DB·Redis 및 Prefect SQLite와 분리합니다. 평가·관측 PVC는 복원·보존 절차와 `Retain` 정책을 유지합니다.
 
-근거: [초기 설치용 서비스 Chart](../../../infrastructure/gitops/bootstrap-charts/),
-[Prefect 서버 차트](../../../infrastructure/gitops/bootstrap-charts/govbiz-evaluation/),
-[평가 실행기 차트](../../../infrastructure/gitops/bootstrap-charts/govbiz-evaluation-runner/),
-[관측 Chart·PVC 계약](../../../infrastructure/gitops/bootstrap-charts/govbiz-observability/README.md).
+근거: [초기 설치용 서비스 Chart](../../../infrastructure/gitops/bootstrap/),
+[Prefect 서버 차트](../../../infrastructure/gitops/bootstrap/govbiz-evaluation/),
+[평가 실행기 차트](../../../infrastructure/gitops/bootstrap/govbiz-evaluation-runner/),
+[관측 Chart·PVC 계약](../../../infrastructure/gitops/bootstrap/govbiz-observability/README.md).
 
 ### Argo CD도 kind 안에서 실행
 
-로컬은 [단일 control-plane 노드의 kind 설정](../../../infrastructure/gitops/kind/local.yaml)을 사용합니다.
+로컬은 [단일 control-plane 노드의 kind 설정](../../../infrastructure/gitops/local/kind/local.yaml)을 사용합니다.
 Argo CD의 4개 Pod도 같은 노드에서 실행하며 EKS의 application·observability EC2 구분은 적용하지 않습니다.
 `argocd`는 `govbiz-observability`와 별도 Namespace입니다. 상단 배포 5단계의 Argo와
 클러스터 내부 `argocd` 상자는 같은 구성 요소를 표현합니다.
@@ -57,7 +57,7 @@ Argo CD의 4개 Pod도 같은 노드에서 실행하며 EKS의 application·obse
 
 근거: [Argo 고정 설치 버전](../../../infrastructure/gitops/scripts/gitops_msa.py) ·
 [Core 3.5.3 설치 리소스](https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/manifests/core-install.yaml) ·
-[개발·GitOps 경계](../../../infrastructure/gitops/argocd/README.md) ·
+[개발·GitOps 경계](../../../infrastructure/gitops/local/argocd/README.md) ·
 [자동 동기화 대상과 최초 인계](../../../infrastructure/gitops/docs/local-auto-sync.md).
 
 ## 2. 내부 실행 경로
@@ -108,11 +108,11 @@ SMTP 메일, 기업마당 원문·첨부 조회 등 기능별 보조 연동은 �
 이번 변경은 코드와 설정을 바탕으로 그림을 보완한 것이며 외부 API 호출·키 유효성·배포 상태를 새로 검증한 기록은 아닙니다.
 
 근거: [Catalog 제공처·수집 설정](../../../backend/catalog-service/src/main/resources/application.properties) ·
-[로컬 Catalog 설정](../../../infrastructure/gitops/environments/local-msa/catalog-service.yaml) ·
+[로컬 Catalog 설정](../../../infrastructure/gitops/local/environments/local-msa/catalog-service.yaml) ·
 [AI OpenAI 클라이언트](../../../backend/ai-service/app/bootstrap.py) ·
-[AI Secret 참조](../../../infrastructure/gitops/environments/in-cluster/ai-service.yaml) ·
-[평가 실행기 설정](../../../infrastructure/gitops/bootstrap-charts/govbiz-evaluation-runner/templates/workload.yaml) ·
-[평가 통신 정책](../../../infrastructure/gitops/bootstrap-charts/govbiz-evaluation-runner/templates/network-policy.yaml) ·
+[AI Secret 참조](../../../infrastructure/gitops/local/environments/in-cluster/ai-service.yaml) ·
+[평가 실행기 설정](../../../infrastructure/gitops/bootstrap/govbiz-evaluation-runner/templates/workload.yaml) ·
+[평가 통신 정책](../../../infrastructure/gitops/bootstrap/govbiz-evaluation-runner/templates/network-policy.yaml) ·
 [Core 보조 연동 설정](../../../backend/core-service/src/main/resources/application.properties).
 
 ## 3. 로컬 화면 접근

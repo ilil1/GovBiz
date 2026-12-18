@@ -262,7 +262,7 @@ python3 "$tool" restore --kubeconfig .data/eks-kubeconfig \
 
 ## 검증과 완료 경계
 
-`infrastructure/gitops/scripts/test_eks_handoff.py`는 기존 암호화·손상 차단·원본 복원 거절과 함께
+`infrastructure/gitops/tests/test_eks_handoff.py`는 기존 암호화·손상 차단·원본 복원 거절과 함께
 직접 배포 수집, 이미지 누락, PVC 보존, 두 풀 배치, RWO 공동 배치, 시드니 설정을 검사한다.
 Vercel 선택 시 웹만 제외하고 Langfuse 웹·공유 이미지·데이터를 보존하는지, 잘못된 origin을
 거절하고 Core·Ops 주소·Secure 쿠키 설정을 반영하는지도 검사한다.

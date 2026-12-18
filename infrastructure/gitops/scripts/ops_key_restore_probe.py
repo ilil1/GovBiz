@@ -14,7 +14,6 @@ def exercise(action, keys, proof=None):
     from django.conf import settings
     from django.core import signing
 
-
     # Never inherit model credentials, database routes or Django fallback keys.
     os.environ.clear()
     settings.configure(SECRET_KEY=keys["django"], SECRET_KEY_FALLBACKS=[])

@@ -273,9 +273,9 @@ kubectl --kubeconfig $targetKube -n govbiz-observability port-forward --address 
 
 ## 검증 위치
 
-`python -B -m unittest discover -s infrastructure/gitops/scripts -p test_eks_handoff.py`는 암호화
+`PYTHONPATH=infrastructure/gitops/scripts python -B -m unittest discover -s infrastructure/gitops/tests -p test_eks_handoff.py`는 암호화
 조각 왕복·손상 시 쓰기 차단·원본 복원 거절·영속 설정 변환을 확인한다.
-기존 Infra CI의 `scripts/test_*.py` 탐색에 포함된다. 전체 CI 완료는 이 변경을 푸시한 SHA에서 확인한다.
+기존 Infra CI의 `tests/test_*.py` 탐색에 포함된다. 전체 CI 완료는 이 변경을 푸시한 SHA에서 확인한다.
 
 ## 근거
 

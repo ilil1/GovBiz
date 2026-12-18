@@ -12,9 +12,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 NAMESPACE = "govbiz-local"
-APP_OVERLAY = "environments/local/ops-service"
-DB_OVERLAY = "environments/local/ops-mysql"
-BASE = "environments/services/ops-service/base"
+APP_OVERLAY = "local/environments/local/ops-service"
+DB_OVERLAY = "local/environments/local/ops-mysql"
+BASE = "local/environments/services/ops-service/base"
 
 
 def render_overlay(path):
@@ -29,7 +29,7 @@ def render_overlay(path):
 
 
 def load_resources(root=ROOT):
-    namespace = yaml.safe_load((root / "environments/local/namespace.yaml").read_text())
+    namespace = yaml.safe_load((root / "local/environments/local/namespace.yaml").read_text())
     return [
         namespace,
         *render_overlay(root / APP_OVERLAY),

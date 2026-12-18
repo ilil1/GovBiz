@@ -15,7 +15,7 @@
 3. 교육기관 upstream에 PR이 병합된 코드를 **GitHub의 본인 포크 기본 브랜치로 동기화**합니다. 승인된 upstream 소스와
    네 CI 통과를 확인한 뒤 `MSA image candidates`가 발행하고 `Fork image promotion`이 승격합니다.
    이후 로컬에서 `git pull`합니다. 개인 작업 브랜치 push나 로컬 pull만으로 이미지를 발행하지 않습니다.
-   `environments/fork/release.json`과 네 서비스 values는 실제 검증된 발행 후에만 생성됩니다.
+   `local/environments/fork/release.json`과 네 서비스 values는 실제 검증된 발행 후에만 생성됩니다.
 4. 자신의 GitHub PAT(classic)를 `read:packages` **만** 선택해 발급합니다. 클러스터가 이미지를 읽는 전용 인증이며
    CI 발행은 별도의 `GITHUB_TOKEN`을 씁니다. `repo`, `write:packages`, `delete:packages`를 추가하지 않습니다.
 5. Intel Mac 또는 Windows x64의 WSL2 Ubuntu에서 Docker Desktop Linux, Python 3.13,
@@ -76,8 +76,8 @@ python -B scripts/fork_cluster.py status
 고정 checksum의 Argo CD Core를 설치한 뒤 다음 값으로 네 Application을 생성합니다.
 
 - Git: 로컬 `origin`의 본인 포크, 초기화 시 선택한 브랜치(기본은 origin 기본 브랜치).
-- Core·Catalog·AI는 `infrastructure/gitops/bootstrap-charts/govbiz-service`, Ops는 `infrastructure/gitops/bootstrap-charts/govbiz-ops`를 사용합니다.
-- Values: `../../environments/fork/<서비스>.yaml`.
+- Core·Catalog·AI는 `infrastructure/gitops/bootstrap/govbiz-service`, Ops는 `infrastructure/gitops/bootstrap/govbiz-ops`를 사용합니다.
+- Values: `../../local/environments/fork/<서비스>.yaml`.
 - 대상: 전용 kind 클러스터의 `govbiz-msa` namespace.
 - 권한: 네 서비스 Deployment·Service만 관리. Secret·DB·cluster 권한은 주지 않음.
 - 동기화: 자동 sync·self-heal 켬, 자동 prune 끔.
@@ -117,7 +117,7 @@ sync 진행 중이면 완료를 기다리고 명령을 다시 실행합니다. D
 ## 과거/검증 전용 경로
 
 이전 개인 Mac 전용 배포 명령은 제거했습니다. 개인 포크의 초기 설정에는 `fork_cluster.py`를 사용합니다.
-`environments/portfolio`의 이전 `GovBiz-Team` 이미지 digest는 개인 포크의 배포 증거가 아닙니다.
+`local/environments/portfolio`의 이전 `GovBiz-Team` 이미지 digest는 개인 포크의 배포 증거가 아닙니다.
 `fork_cluster.py up --local-images <빌드 manifest>`는 GHCR 없이 로컬 이미지를 넣는 **명시적 검증 모드**입니다.
 그 성공을 비공개 GHCR pull·실제 Argo Git 동기화 성공으로 표현하지 않습니다.
 

@@ -15,12 +15,11 @@ from pathlib import Path
 import deployment
 import gitops_runtime as runtime
 import yaml
-from chart_paths import service_chart
+from chart_paths import fork_file, service_chart
 from check_msa import policy_errors
 from deployment_candidate import (
     HELM_VERSION,
     KUBE_VERSION,
-    PREFIX,
     SERVICES,
     digest,
     encoded,
@@ -121,7 +120,7 @@ def build_plan(fork, publication, observed, values, helm="helm"):
         write_files(root, chart)
         for service, application in zip(SERVICES, plan["resources"][1:], strict=True):
             original = yaml.safe_load(
-                files[PREFIX + f"environments/fork/{service}.yaml"]
+                fork_file(files, service + ".yaml")
             )
             preserved = yaml.safe_load(values[service])
             # Only the narrowly captured configuration may override publication.

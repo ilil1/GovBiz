@@ -141,7 +141,7 @@ jobs:
           actual_helm_version="$(helm version --template '{{.Version}}')"
           test "$actual_helm_version" = "v4.3.0"
       - name: Test repository, manifest policies and smoke-test safety guards
-        run: python -B -m unittest discover -s scripts -p 'test_*.py'
+        run: PYTHONPATH=scripts python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Render local overlays and validate policies without a cluster
         run: python -B scripts/check_kubernetes.py
       - name: Verify the EKS API gateway with isolated Core and Ops stubs
@@ -174,7 +174,7 @@ jobs:
         run: |
           actual_helm_version="$(helm version --template '{{.Version}}')"
           test "$actual_helm_version" = "v4.3.0"
-      # All scripts/test_*.py run once in kubernetes-manifests. Keep this job
+      # All tests/test_*.py run once in kubernetes-manifests. Keep this job
       # for chart validation/lint; merge-readiness still requires both jobs.
       - name: Validate independent releases and Argo project scope
         run: |
@@ -184,12 +184,12 @@ jobs:
         run: |
           set -euo pipefail
           for service in core-service catalog-service ai-service web; do
-            helm lint bootstrap-charts/govbiz-service -f "environments/local-msa/$service.yaml" --strict
+            helm lint bootstrap/govbiz-service -f "local/environments/local-msa/$service.yaml" --strict
           done
-          helm lint bootstrap-charts/govbiz-ops -f environments/local-msa/ops-service.yaml --strict
-          helm lint bootstrap-charts/govbiz-local-data --set allowDisposableData=true --strict
-          helm lint bootstrap-charts/govbiz-local-data --set allowDisposableData=true --set rabbitmq.enabled=true --strict
-          helm lint bootstrap-charts/govbiz-observability --namespace govbiz-observability --set node=fixture-control-plane --strict
+          helm lint bootstrap/govbiz-ops -f local/environments/local-msa/ops-service.yaml --strict
+          helm lint bootstrap/govbiz-local-data --set allowDisposableData=true --strict
+          helm lint bootstrap/govbiz-local-data --set allowDisposableData=true --set rabbitmq.enabled=true --strict
+          helm lint bootstrap/govbiz-observability --namespace govbiz-observability --set node=fixture-control-plane --strict
 
   merge-readiness:
     name: Required CI / Infra

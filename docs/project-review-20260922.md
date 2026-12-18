@@ -84,7 +84,7 @@ pnpm.cmd --dir frontend/mobile typecheck
 인프라의 무료 테스트는 각 Python 환경에서 저장소 루트를 기준으로 실행했다.
 
 ```bash
-python -B -m unittest discover -s infrastructure/gitops/scripts -p 'test_*.py'
+PYTHONPATH=infrastructure/gitops/scripts python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_*.py'
 python -B -m unittest discover -s infrastructure/release -p 'test_*.py'
 python -B -m unittest discover -s infrastructure/codebuild -p 'test_*.py'
 python -B -m unittest discover -s infrastructure/scripts -p 'test_catalog_separation_config.py'

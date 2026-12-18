@@ -84,13 +84,6 @@ def _target(saved, expected, service, identity):
     return item
 
 
-def record_partial_target(output, key, service, identity):
-    if not PARTIAL_ROLLBACK_VERIFIED:
-        raise ValueError("Partial rollback is not independently verified")
-    with recovery.journal_lock(str(output) + ".recovery"):
-        return _record_partial_target_locked(output, key, service, identity)
-
-
 def _record_partial_target_locked(output, key, service, identity):
     recovery.require_journal_lock(str(output) + ".recovery")
     saved, expected = _saved(output, key, service)

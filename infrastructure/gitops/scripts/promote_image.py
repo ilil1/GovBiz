@@ -112,10 +112,10 @@ def promote(root, values_path, receipt, expected_digest, fork, write=False):
     # No creation of environments, no local fixture changes, no symlink escapes.
     path = root / values_path
     parts = Path(values_path).parts
-    if (len(parts) != 3 or parts[:2] != ("environments", "fork")
-            or parts[2] != receipt.get("service", "") + ".yaml"
+    if (len(parts) != 4 or parts[:3] != ("local", "environments", "fork")
+            or parts[3] != receipt.get("service", "") + ".yaml"
             or path.resolve() != path.absolute() or not path.is_file()):
-        raise ValueError("Select an existing environments/fork/<service>.yaml without symlinks")
+        raise ValueError("Select an existing local/environments/fork/<service>.yaml without symlinks")
     original = path.read_text()
     values = yaml.load(original, Loader=UniqueLoader)
     updated = updated_values(values, receipt, expected_digest, fork)

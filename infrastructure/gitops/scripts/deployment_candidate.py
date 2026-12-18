@@ -12,7 +12,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "release"))
 
-from chart_paths import HTTP_CHART, OPS_CHART, PREFIX, SERVICE_CHARTS, service_chart
+from chart_paths import HTTP_CHART, OPS_CHART, PREFIX, SERVICE_CHARTS, previous_layout, previous_path, service_chart
 from check_msa import NAMESPACE, SERVICES, policy_errors
 from check_portfolio import free_runtime_errors
 from gate import valid_sha
@@ -29,8 +29,8 @@ HELM_VERSION = "v4.3.0"
 KUBE_VERSION = "1.36.4"
 SOURCE_PATHS = (
     *SERVICE_CHARTS,
-    PREFIX + "environments/portfolio",
-    PREFIX + "environments/fork",
+    PREFIX + "local/environments/portfolio",
+    PREFIX + "local/environments/fork",
     CHECK_WORKFLOW,
 )
 
@@ -78,6 +78,20 @@ def tracked_files(root, revision, paths=()):
     return result
 
 
+def bootstrap_inputs(root, sha, paths):
+    """Read one complete layout from the pinned commit, never mix two revisions."""
+    files = tracked_files(root, sha, paths)
+    if any(name.startswith((PREFIX + "bootstrap/", PREFIX + "local/")) for name in files):
+        return files, False
+    previous = {previous_path(path): path for path in paths}
+    files = tracked_files(root, sha, tuple(previous))
+    normalized = {}
+    for name, payload in files.items():
+        directory = next(path for path in previous if name == path or name.startswith(path + "/"))
+        normalized[previous[directory] + name[len(directory):]] = payload
+    return normalized, True
+
+
 def write_files(root, files):
     root = Path(root)
     for name, payload in files.items():
@@ -91,21 +105,6 @@ def write_files(root, files):
             )
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(payload)
-
-
-def directory_files(root):
-    root = Path(root)
-    result = {}
-    for path in root.rglob("*"):
-        if path.is_symlink():
-            raise ValueError("Deployment snapshots must not contain symlinks")
-        if path.is_file():
-            if path.stat().st_size > 1024 * 1024 or len(result) >= 100:
-                raise ValueError("Deployment input exceeds its file budget")
-            result[path.relative_to(root).as_posix()] = path.read_bytes()
-    if sum(map(len, result.values())) > 4 * 1024 * 1024:
-        raise ValueError("Deployment input exceeds its total budget")
-    return result
 
 
 def _snapshot_chart(service, shared_ops):
@@ -149,7 +148,7 @@ def argo_resources(fork, *, ops_migration=True, shared_ops=False):
                     "helm": {
                         "releaseName": service,
                         "kubeVersion": KUBE_VERSION,
-                        "valueFiles": [f"../../environments/fork/{service}.yaml"],
+                        "valueFiles": [f"../../local/environments/fork/{service}.yaml"],
                     },
                 },
                 "destination": destination,
@@ -188,7 +187,7 @@ def render(root, helm="helm", *, require_ops_migration=True, shared_ops=False):
         )
         if metadata.get("dependencies"):
             raise ValueError("Deployment chart dependencies must not fetch untracked inputs")
-        values_path = root / f"environments/fork/{service}.yaml"
+        values_path = root / f"local/environments/fork/{service}.yaml"
         values = yaml.load(values_path.read_text(encoding="utf-8"), Loader=UniqueLoader)
         problems = free_runtime_errors(service, values)
         subprocess.run(
@@ -277,7 +276,7 @@ def release_files(
     """Render verified images using only the published commit's tracked inputs."""
     if not valid_sha(source_sha) or type(publisher_id) is not int or publisher_id <= 0:
         raise ValueError("Invalid published source or publisher identity")
-    source = tracked_files(root, source_sha, SOURCE_PATHS)
+    source, previous = bootstrap_inputs(root, source_sha, SOURCE_PATHS)
     if shared_ops:
         if any(path.startswith(OPS_CHART + "/") for path in source):
             raise ValueError("Shared Ops snapshot differs from the source charts")
@@ -326,7 +325,7 @@ def release_files(
         for path, (_, value) in changes.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(value, encoding="utf-8", newline="\n")
-        marker = gitops / "environments/fork/release.json"
+        marker = gitops / "local/environments/fork/release.json"
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_bytes(encoded(record))
         rendered = render(
@@ -338,7 +337,7 @@ def release_files(
             if any(name.startswith(path + "/") for path in SERVICE_CHARTS)
         }
         for service in SERVICES:
-            name = PREFIX + f"environments/fork/{service}.yaml"
+            name = PREFIX + f"local/environments/fork/{service}.yaml"
             # Canonical bytes avoid Windows CRLF changing the reviewed bundle.
             files[name] = yaml.safe_dump(
                 yaml.load(
@@ -350,7 +349,9 @@ def release_files(
             receipt = next(item for item in receipts if item["service"] == service)
             files[PREFIX + f"receipts/{service}.json"] = encoded(receipt)
             files[PREFIX + f"rendered/{service}.json"] = rendered[service]
-        files[PREFIX + "environments/fork/release.json"] = encoded(record)
+        files[PREFIX + "local/environments/fork/release.json"] = encoded(record)
+    if previous:
+        return {previous_path(path): value for path, value in files.items()}
     return files
 
 
@@ -390,10 +391,13 @@ def build(
         require_ops_migration=schema == SCHEMA,
         shared_ops=shared_ops,
     )
-    files[ARGO] = yaml.safe_dump_all(
-        argo_resources(fork, ops_migration=schema == SCHEMA, shared_ops=shared_ops),
-        sort_keys=False,
-    ).encode()
+    resources = argo_resources(fork, ops_migration=schema == SCHEMA, shared_ops=shared_ops)
+    if previous_layout(files):
+        for app in resources[1:]:
+            source = app["spec"]["source"]
+            source["path"] = previous_path(source["path"])
+            source["helm"]["valueFiles"] = [previous_path(source["helm"]["valueFiles"][0])]
+    files[ARGO] = yaml.safe_dump_all(resources, sort_keys=False).encode()
     manifest = {
         "schema": schema,
         "repository": fork.repository,
@@ -462,7 +466,7 @@ def verify(root, fork, files, helm="helm"):
         receipts,
         helm,
         schema=manifest["schema"],
-        shared_ops=not any(path.startswith(OPS_CHART + "/") for path in files),
+        shared_ops=not any(path + "/Chart.yaml" in files for path in (OPS_CHART, previous_path(OPS_CHART))),
     )
     if files != expected:
         raise ValueError(

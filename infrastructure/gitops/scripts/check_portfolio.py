@@ -43,12 +43,12 @@ def free_runtime_errors(service, values):
 def errors(root=ROOT, helm="helm"):
     problems = []
     expected = {"server": "https://kubernetes.default.svc", "namespace": NAMESPACE}
-    project = yaml.safe_load((root / "argocd/portfolio/project.yaml").read_text())["spec"]
+    project = yaml.safe_load((root / "local/argocd/portfolio/project.yaml").read_text())["spec"]
     if (project["destinations"] != [expected] or project["clusterResourceWhitelist"]
             or project["sourceRepos"] != [REPOSITORY_URL]
             or project["namespaceResourceWhitelist"] != [{"group": "apps", "kind": "Deployment"}, {"group": "", "kind": "Service"}, {"group": "batch", "kind": "Job"}]):
         problems.append("Portfolio Argo permissions widened")
-    apps = list(yaml.safe_load_all((root / "argocd/portfolio/applications.yaml").read_text()))
+    apps = list(yaml.safe_load_all((root / "local/argocd/portfolio/applications.yaml").read_text()))
     if len(apps) != 4 or {a["metadata"]["name"] for a in apps} != {"govbiz-portfolio-" + s for s in SERVICES}:
         problems.append("Expected exactly four portfolio Applications")
     for app in apps:
@@ -57,14 +57,14 @@ def errors(root=ROOT, helm="helm"):
         if (spec["project"] != "govbiz-portfolio" or spec["destination"] != expected
                 or spec["source"] != {"repoURL": project["sourceRepos"][0], "targetRevision": REPOSITORY_BRANCH,
                     "path": service_chart(service), "helm": {"releaseName": service,
-                    "valueFiles": [f"../../environments/portfolio/{service}.yaml"]}}
+                    "valueFiles": [f"../../local/environments/portfolio/{service}.yaml"]}}
                 or spec["syncPolicy"] != {"automated": {"enabled": False, "prune": False, "selfHeal": False},
                     "syncOptions": ["FailOnSharedResource=true"],
                     "retry": {"limit": 5, "backoff": {"duration": "10s", "factor": 2, "maxDuration": "3m"}}}):
             problems.append("Unexpected portfolio Argo source/sync policy")
-    record = json.loads((root / "environments/portfolio/release.json").read_text())
+    record = json.loads((root / "local/environments/portfolio/release.json").read_text())
     for service in SERVICES:
-        path = root / f"environments/portfolio/{service}.yaml"
+        path = root / f"local/environments/portfolio/{service}.yaml"
         values = yaml.safe_load(path.read_text())
         image = values["image"]
         if (values["localMode"] is not False or values["serviceName"] != service
@@ -93,7 +93,7 @@ def fork_errors(fork, root=ROOT, helm="helm"):
     """
     from sync_images import validate_record
 
-    directory = root / "environments/fork"
+    directory = root / "local/environments/fork"
     record_path = directory / "release.json"
     if not record_path.is_file():
         return ["No verified personal release exists. Enable image CI in your fork, wait for promotion, then pull the resulting commit."]
@@ -105,7 +105,7 @@ def fork_errors(fork, root=ROOT, helm="helm"):
             path = directory / (service + ".yaml")
             values = yaml.safe_load(path.read_text())
             problems.extend(free_runtime_errors(service, values))
-            expected = yaml.safe_load((root / f"environments/portfolio/{service}.yaml").read_text())
+            expected = yaml.safe_load((root / f"local/environments/portfolio/{service}.yaml").read_text())
             reference = record["images"][service]
             repository, digest = reference.split("@")
             expected["image"] = {"repository": repository, "digest": digest, "tag": "", "pullPolicy": "IfNotPresent"}

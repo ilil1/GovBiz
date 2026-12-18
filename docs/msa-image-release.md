@@ -190,14 +190,14 @@ Actions 토큰의 같은 권한 부족을 입증하지는 않습니다. 비공�
 - 새 receipt는 schemaVersion 2와 `visibility`를 필수로 포함하며, 네 서비스의 공개 범위가 다르면 승격하지 않습니다.
   기존 v1 receipt 및 공개 범위가 없는 과거 배포 기록은 비공개로만 해석합니다.
 - 과거 전체 배포 snapshot의 오프라인 검증은 보존합니다. 현재는 배포 후보 PR을 생성하지 않습니다.
-- 다른 사람의 `environments/fork`가 포크에 포함되어도 그 이미지를 실행하지 않습니다. 본인의 첫 CI·발행이 성공하면
+- 다른 사람의 `local/environments/fork`가 포크에 포함되어도 그 이미지를 실행하지 않습니다. 본인의 첫 CI·발행이 성공하면
   검증된 본인 이미지 네 개의 receipt를 발급합니다. 타인의 digest를 실행하거나 계정명만 바꾸어 배포하지 않습니다.
 
 오프라인 검사(Python 3.13, GitOps requirements 필요):
 
 ```bash
 python3 -B -m unittest discover -s infrastructure/release -p 'test_*.py'
-python3 -B -m unittest discover -s infrastructure/gitops/scripts -p 'test_*.py'
+PYTHONPATH=infrastructure/gitops/scripts python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_*.py'
 ```
 
 단위 테스트 통과와 실제 GHCR push/pull·클러스터 배포 성공은 다릅니다. 최초 준비 도구는

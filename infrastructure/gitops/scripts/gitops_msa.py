@@ -61,8 +61,8 @@ def verify(kube, cluster, images, kind, temp, revisions):
         workloads = json.loads(run(ak + ["get", "deployments,statefulsets", "-o", "json"], capture=True))["items"]
         for workload in workloads:
             run(ak + ["rollout", "status", workload["kind"].lower() + "/" + workload["metadata"]["name"], "--timeout=400s"], timeout=450)
-        run(ak + ["apply", "-f", ROOT / "argocd/local/project.yaml"])
-        apps = list(yaml.safe_load_all((ROOT / "argocd/local/applications.yaml").read_text()))
+        run(ak + ["apply", "-f", ROOT / "local/argocd/local/project.yaml"])
+        apps = list(yaml.safe_load_all((ROOT / "local/argocd/local/applications.yaml").read_text()))
 
         def apply_apps(revision, automated):
             for app in apps:
