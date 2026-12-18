@@ -1,4 +1,4 @@
-"""Build native Kustomize releases and constrain the private Argo CD overlay."""
+"""Build self-contained Kustomize releases and validate existing installation references."""
 
 import json
 import re
@@ -38,9 +38,8 @@ def check_runner(deployment, policy):
     mounts = [m for m in container["volumeMounts"] if m["name"] == "data"]
     if (spec.get("replicas") != 1 or spec["strategy"]["type"] != "Recreate"
             or not volumes or volumes[0].get("name") != "data"
-            or volumes[0].get("persistentVolumeClaim") != {
-                "readOnly": False, "claimName": "results-claim-required",
-            }
+            or not valid_resource_name(volumes[0].get("persistentVolumeClaim", {}).get("claimName"))
+            or volumes[0].get("persistentVolumeClaim", {}).get("readOnly") is not False
             or any("persistentVolumeClaim" in v for v in volumes[1:])
             or mounts != [{"name": "data", "mountPath": "/results", "readOnly": False}]):
         raise ValueError("Runner requires one writer and one existing results volume")
@@ -53,6 +52,19 @@ def check_runner(deployment, policy):
         "ingress": [], "egress": expected,
     }:
         raise ValueError("Unexpected runner network peers")
+
+
+def valid_resource_name(name):
+    return isinstance(name, str) and 0 < len(name) <= 253 and all(
+        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", part) for part in name.split(".")
+    )
+
+
+def git_references(runtime):
+    """Only references from the rendered Git overlay may reach a new release."""
+    return {name: {"env": config["references"], **(
+        {"existingClaim": config["existingClaim"]} if name == RUNNER else {}
+    )} for name, config in runtime.items()}
 
 
 def runtime_settings(rows, profile):
@@ -80,6 +92,7 @@ def runtime_settings(rows, profile):
         if name not in (RUNNER, "web"):
             services.setdefault(name, {})
         env = {}
+        refs = []
         seen = set()
         for entry in container.get("env", []):
             key = entry["name"]
@@ -87,17 +100,34 @@ def runtime_settings(rows, profile):
                 raise ValueError("Duplicate environment variable")
             seen.add(key)
             if set(entry) == {"name", "valueFrom"}:
+                source = entry["valueFrom"]
+                if not isinstance(source, dict) or not isinstance(source.get("secretKeyRef"), dict):
+                    raise ValueError("Expected secretKeyRef")
+                ref = source["secretKeyRef"]
+                if (set(source) != {"secretKeyRef"} or set(ref) != {"name", "key"}
+                        or not valid_resource_name(ref["name"])
+                        or not isinstance(ref["key"], str) or not re.fullmatch(r"[A-Za-z0-9._-]+", ref["key"])):
+                    raise ValueError("Expected a named Secret and key in secret-references.yaml")
+                refs.append(entry)
                 continue
             if (set(entry) != {"name", "value"} or not isinstance(entry["value"], str)
-                    or key.endswith(("_API_KEY", "_PASSWORD", "_SECRET", "_SECRET_KEY", "_TOKEN"))):
+                    or key.endswith(("_API_KEY", "_PASSWORD", "_SECRET", "_SECRET_KEY", "_PUBLIC_KEY", "_SERVICE_KEY", "_TOKEN"))):
                 raise ValueError("Expected public string settings or references")
             env[key] = entry["value"]
-        runtime[name] = {"env": env, "nodeSelector": pod.get("nodeSelector", {})}
+        if name != "web" and not refs:
+            raise ValueError(f"Missing Secret references for {name}")
+        runtime[name] = {"env": env, "nodeSelector": pod.get("nodeSelector", {}), "references": refs}
+        if name == RUNNER:
+            data = [v for v in pod.get("volumes", []) if v["name"] == "data"]
+            claim = data[0].get("persistentVolumeClaim", {}).get("claimName") if len(data) == 1 else None
+            if not valid_resource_name(claim) or claim == "results-claim-required":
+                raise ValueError("Missing or invalid results PVC in storage.yaml")
+            runtime[name]["existingClaim"] = claim
     return {"runtime": runtime, "services": services}
 
 
 def render_apps(checkout, profile, images, kubectl="kubectl"):
-    """Render only the tested tree. Private environment values are applied later, by Argo."""
+    """Render the tested Git tree with Secret references and the existing results claim."""
     overlay = checkout / APP_PATH / "overlays" / profile
     path = overlay / "kustomization.yaml"
     config = yaml.safe_load(path.read_text())
@@ -174,23 +204,6 @@ def synced_version(app):
     return version
 
 
-def runtime_overlay(values):
-    """Expand the same Ops settings to sync and both Jobs, retaining hook-specific overrides."""
-    patches = []
-    for name in [n for n in values if n not in HOOKS] + list(HOOKS):
-        settings = values[name] if name not in HOOKS else {**values[OPS], **values.get(name, {})}
-        fields = {"containers/0/env": settings["env"]}
-        if name == OPS:
-            fields["containers/1/env"] = settings["env"]
-        if name == RUNNER:
-            fields[CLAIM] = settings["existingClaim"]
-        operations = [
-            {"op": "add", "path": POD + key, "value": val} for key, val in fields.items()
-        ]
-        patches.append({"target": target(name), "patch": json.dumps(operations, separators=(",", ":"))})
-    return {"patches": patches}
-
-
 def overlay_values(overlay, workloads, *, legacy=False):
     """Reject other selectors, duplicate paths, commands, image changes and partial ownership."""
     if not isinstance(overlay, dict) or set(overlay) != {"patches"} or not isinstance(overlay["patches"], list):
@@ -237,60 +250,19 @@ def overlay_values(overlay, workloads, *, legacy=False):
     return result
 
 
-def public_transformer(row, keys):
-    """Apply public, name-based entries after the Application replaces the private env array."""
-    containers = []
-    for container in row["spec"]["template"]["spec"]["containers"]:
-        entries = [e for e in container["env"] if e["name"] in keys]
-        if (len(entries) != len(keys) or {e["name"] for e in entries} != set(keys)
-                or any(set(e) != {"name", "value"} or not isinstance(e["value"], str) for e in entries)):
-            raise ValueError("Missing public environment setting or conflicting reference")
-        if any(entry["value"] != keys[entry["name"]] for entry in entries):
-            raise ValueError("Rendered environment differs from the overlay")
-        containers.append({"name": container["name"], "env": entries})
-        container["env"] = [e for e in container["env"] if e["name"] not in keys]
-    metadata = row["metadata"]
-    patch = {
-        "apiVersion": row["apiVersion"], "kind": row["kind"],
-        "metadata": {"name": metadata["name"], "namespace": metadata["namespace"]},
-        "spec": {"template": {"spec": {"containers": containers}}},
-    }
-    return yaml.safe_dump({
-        "apiVersion": "builtin", "kind": "PatchTransformer",
-        "metadata": {"name": metadata["name"] + "-public-env"},
-        "patch": yaml.safe_dump(patch, sort_keys=False),
-    })
-
-
-def release_files(workloads, managed):
+def release_files(workloads):
+    """Ship complete manifests. Argo CD does not inject environment or storage patches."""
     files = {}
-    config = {"apiVersion": API, "kind": "Kustomization", "resources": [], "transformers": []}
+    config = {"apiVersion": API, "kind": "Kustomization", "resources": []}
     for name, rows in workloads.items():
-        for row in rows:
-            if row["kind"] not in ("Deployment", "Job"):
-                continue
-            if managed.get(name):
-                config["transformers"].append(public_transformer(row, managed[name]))
-            if name == RUNNER:
-                # Never publish an installed PVC name. Argo supplies it with the private overlay.
-                data = row["spec"]["template"]["spec"]["volumes"][0]
-                data["persistentVolumeClaim"].pop("claimName")
         config["resources"].append(name + ".yaml")
         files["release/" + name + ".yaml"] = yaml.safe_dump_all(rows, sort_keys=False).encode()
     files["release/kustomization.yaml"] = yaml.safe_dump(config, sort_keys=False).encode()
     return files
 
 
-def render_release(files, overlay=None, kubectl="kubectl"):
-    """Rehearse the tag and the same inline JSON patches Argo applies, without any cluster access."""
+def render_release(files, *, kubectl="kubectl"):
     with tempfile.TemporaryDirectory(prefix="govbiz-kustomize-") as directory:
         root = Path(directory).resolve()
         write_files(root, files)
-        path = root / "release/kustomization.yaml"
-        if overlay is not None:
-            config = yaml.safe_load(path.read_bytes())
-            names = [Path(name).stem for name in config["resources"]]
-            overlay_values(overlay, names)
-            config.update(overlay)
-            path.write_text(yaml.safe_dump(config, sort_keys=False))
-        return build(path.parent, kubectl)
+        return build(root / "release", kubectl)

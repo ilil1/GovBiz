@@ -49,31 +49,6 @@ spec:
           value: http://disabled-openai.invalid/v1
         - name: QDRANT_URL
           value: http://qdrant.govbiz-msa.svc.cluster.local:6333
-        - name: OPENAI_API_KEY
-          valueFrom:
-            secretKeyRef:
-              name: ai-runtime
-              key: OPENAI_API_KEY
-        - name: DOCUMENT_INTERNAL_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: ai-runtime
-              key: DOCUMENT_INTERNAL_TOKEN
-        - name: ASSISTANT_TOOLS_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: ai-runtime
-              key: ASSISTANT_TOOLS_TOKEN
-        - name: LANGFUSE_PUBLIC_KEY
-          valueFrom:
-            secretKeyRef:
-              name: ai-runtime
-              key: LANGFUSE_PUBLIC_KEY
-        - name: LANGFUSE_SECRET_KEY
-          valueFrom:
-            secretKeyRef:
-              name: ai-runtime
-              key: LANGFUSE_SECRET_KEY
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

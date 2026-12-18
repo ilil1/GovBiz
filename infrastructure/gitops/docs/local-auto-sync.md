@@ -11,7 +11,7 @@ flowchart LR
   CI[최신 main SHA · 필수 CI 5개] --> Images[웹 · 백엔드 4개 · 실행기 이미지]
   Images --> Verify[receipt · Git 입력 · Kustomize 정책 검증]
   Verify --> Tag[govbiz-local/v1.RUN.ATTEMPT 태그]
-  Tag --> Argo[Argo CD가 Kustomize 패치로 기존 설정 반영]
+  Tag --> Argo[Argo CD가 태그의 Kustomize 구성 동기화]
   Argo --> Pre[PreSync: 접수 중지 · 진행 실행 확인 · migration]
   Pre --> Sync[웹 · 백엔드 · 실행기 교체]
   Sync --> Post[PostSync: 정상 상태 · 평가 연결 확인 · 접수 복구]
@@ -69,18 +69,18 @@ python -B infrastructure/gitops/scripts/local_release.py application \
   --output infrastructure/gitops/.local/auto-sync/application.yaml
 ```
 
-Argo CD는 배포 태그의 `release/kustomization.yaml`에 `spec.source.kustomize.patches`를 적용합니다.
+Argo CD는 배포 태그의 `release/kustomization.yaml`을 그대로 동기화합니다.
 [서비스별 Base](../applications/base/)의 `deployment.yaml`에 공통 환경변수를 선언합니다.
 [로컬 Overlay](../applications/overlays/local/runtime.yaml)는 환경별 차이를 지정하고,
 [resources.yaml](../applications/overlays/local/resources.yaml)은 CPU·메모리 요청량과 한도를 지정합니다.
 Ops API의 환경변수와 리소스 설정은 `ops-sync`와 배포 전후 Job에도 적용됩니다. 로컬에서는 HPA를 사용하지 않습니다.
 기본 로컬 환경은 특정 노드에 고정하지 않습니다. 기존 노드 선택자가 있으면 전환 전에 해당 Deployment에 선언합니다.
-Application 패치는 기존 Secret 등 `valueFrom` 참조와 결과 PVC 이름을 유지하며 PVC를 생성하지 않습니다.
+[Secret 참조](../applications/overlays/local/secret-references.yaml)에서 이름과 키를, [저장소 설정](../applications/overlays/local/storage.yaml)에서 실행기 PVC 이름을 관리합니다. Secret과 `restored-results` PVC는 별도로 준비합니다.
 AI와 Ops의 `LLMOPS_PROMPT_RELEASES_ENABLED`, AI의 `LANGFUSE_ENABLED`는 검증된 앱 설정을 따릅니다.
 Ops API·sync와 배포 전후 두 Job에 같은 설정을 적용합니다. 이미지·명령은 검증된 태그에서 읽습니다.
 자원 한도·probe 등 나머지 항목은 앱의 base와 overlay에서 관리합니다.
 
-**기존 Helm 또는 전체 환경변수를 덮어쓰는 Kustomize Application을 전환할 때**는 3단계의 첫 Kustomize 태그 발행 전에 발행을 잠시 보류합니다.
+**기존 Helm 또는 환경변수나 PVC를 패치하는 Kustomize Application을 전환할 때**는 3단계의 첫 Kustomize 태그 발행 전에 발행을 잠시 보류합니다.
 마지막 동기화가 성공했고 `Synced / Healthy` 상태인지 확인합니다. 4단계의 Deployment 목록과 기존 Application을
 비공개 경로에 백업한 뒤 다음 명령으로 전환용 패치만 생성합니다.
 
@@ -93,7 +93,7 @@ python -B infrastructure/gitops/scripts/local_release.py migrate-kustomize \
   --output "$dir/kustomize.patch.json"
 ```
 
-기존 참조와 설치 환경이 다르면 중단합니다. 이전 Kustomize 태그에 참조 전용 패치만 적용되면 일반 설정이 누락될 수 있으므로 새 태그 확인까지 동기화 창으로 자동 동기화를 차단합니다. 검토한 merge patch는 현재 `resourceVersion`일 때만 적용합니다.
+기존 참조와 설치 환경이 다르면 중단합니다. 이전 태그에서 Application 패치를 제거하면 Secret 참조와 PVC 연결이 누락될 수 있으므로 새 태그 확인까지 동기화 창으로 자동 동기화를 차단합니다. 검토한 merge patch는 현재 `resourceVersion`일 때만 적용합니다.
 운영자가 `kubectl -n argocd patch application govbiz-local --type merge --patch-file "$dir/kustomize.patch.json"`으로
 전환한 뒤 첫 Kustomize 태그를 발행합니다. 기존 Helm 태그에는 Kustomization이 없어 일시적으로 비교 오류가 날 수 있습니다.
 이때 과거 태그를 강제 동기화하지 않습니다. 기존 단일 Application에서는 아래 5·6단계를 건너뜁니다.

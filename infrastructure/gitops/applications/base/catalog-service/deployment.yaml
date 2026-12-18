@@ -57,36 +57,6 @@ spec:
           value: govbiz_catalog
         - name: SUPPORT_PROGRAM_INDEX_ENABLED
           value: 'false'
-        - name: SPRING_DATASOURCE_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: catalog-runtime
-              key: SPRING_DATASOURCE_PASSWORD
-        - name: CATALOG_INTERNAL_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: catalog-runtime
-              key: CATALOG_INTERNAL_TOKEN
-        - name: DATA_GO_KR_SERVICE_KEY
-          valueFrom:
-            secretKeyRef:
-              name: catalog-runtime
-              key: DATA_GO_KR_SERVICE_KEY
-        - name: KSTARTUP_API_KEY
-          valueFrom:
-            secretKeyRef:
-              name: catalog-runtime
-              key: KSTARTUP_API_KEY
-        - name: MSIT_API_KEY
-          valueFrom:
-            secretKeyRef:
-              name: catalog-runtime
-              key: MSIT_API_KEY
-        - name: CNTRADE_NOTICE_API_KEY
-          valueFrom:
-            secretKeyRef:
-              name: catalog-runtime
-              key: CNTRADE_NOTICE_API_KEY
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

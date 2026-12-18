@@ -68,6 +68,12 @@ def application_patch(application):
     spec = application.get("spec")
     require(isinstance(spec, dict) and "sources" not in spec)
     source = spec.get("source")
+    if source == {
+        "repoURL": "https://github.com/ilil1/SKN34-4th-1Team.git",
+        "path": "release", "tagPrefix": "govbiz-eks/", "targetRevision": ">=1.0.0 <2.0.0",
+    }:
+        # The release already contains the Git-managed Ops settings.
+        return [guard]
     if isinstance(source, dict) and "kustomize" in source:
         require(source.keys() <= {"repoURL", "path", "tagPrefix", "targetRevision", "kustomize"})
         require(set(source["kustomize"]) == {"patches"})

@@ -118,7 +118,8 @@ def apply_patch(document, operations):
 
 class OpsTraceRepairTests(unittest.TestCase):
     def test_kustomize_repairs_references_only_and_preserves_claim(self):
-        from app_manifests import HOOKS, overlay_values, runtime_overlay
+        from app_manifests import HOOKS, overlay_values
+        from test_legacy_overlay import runtime_overlay
 
         original = application()
         source = original["spec"]["source"]
@@ -152,6 +153,16 @@ class OpsTraceRepairTests(unittest.TestCase):
             [{"op": "test", "path": "/metadata/resourceVersion", "value": "10"}],
         )
         self.assertEqual(updated["spec"]["source"]["targetRevision"], "approved-sha")
+
+    def test_git_overlay_does_not_need_application_overrides(self):
+        app = application()
+        app["spec"]["source"] = {
+            "repoURL": "https://github.com/ilil1/SKN34-4th-1Team.git",
+            "path": "release", "tagPrefix": "govbiz-eks/", "targetRevision": ">=1.0.0 <2.0.0",
+        }
+        self.assertEqual(repair.application_patch(app), [
+            {"op": "test", "path": "/metadata/resourceVersion", "value": app["metadata"]["resourceVersion"]},
+        ])
 
     def test_running_argo_and_unexpected_or_ambiguous_layout_are_rejected(self):
         cases = []

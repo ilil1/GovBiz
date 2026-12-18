@@ -65,21 +65,6 @@ spec:
           value: http://langfuse-web.govbiz-observability.svc.cluster.local:3000
         - name: LANGFUSE_ENVIRONMENT
           value: development
-        - name: LLMOPS_BUDGET_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: llmops-runner
-              key: LLMOPS_BUDGET_TOKEN
-        - name: LANGFUSE_PUBLIC_KEY
-          valueFrom:
-            secretKeyRef:
-              name: llmops-runner
-              key: LANGFUSE_PUBLIC_KEY
-        - name: LANGFUSE_SECRET_KEY
-          valueFrom:
-            secretKeyRef:
-              name: llmops-runner
-              key: LANGFUSE_SECRET_KEY
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -98,7 +83,6 @@ spec:
       - name: data
         persistentVolumeClaim:
           readOnly: false
-          claimName: results-claim-required
       - name: tmp
         emptyDir:
           sizeLimit: 512Mi

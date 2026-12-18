@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 from app_manifests import (
     APP_PATH, build, overlay_values, release_files, render_apps, render_release,
-    runtime_overlay, runtime_settings, synced_version,
+    git_references, runtime_settings, synced_version,
 )
 from check_evaluation import LANGFUSE_ORIGIN
 from deployment import commit_tree, source_checks
@@ -209,12 +209,12 @@ def bundle(root, fork, sha, tag, receipts, kubectl="kubectl"):
     with tempfile.TemporaryDirectory(prefix="govbiz-local-release-") as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, tracked_files(root, sha, SOURCE_PATHS))
-        apps, settings = render_apps(checkout, "local", images, kubectl=kubectl)
+        apps, _ = render_apps(checkout, "local", images, kubectl=kubectl)
     ops = apps["ops-service"]
     migration = next(row for row in ops if row["kind"] == "Job")
     ops.remove(migration)
     ops.extend(deployment_hooks(migration, tag))
-    files = release_files(apps, {k: v["env"] for k, v in settings["runtime"].items()})
+    files = release_files(apps)
     render_release(files, kubectl=kubectl)
     files["release-record.json"] = encoded(
         {
@@ -368,17 +368,19 @@ def references(env, managed):
     return retained
 
 
-def local_overlay(runtime):
+def validate_local_references(runtime):
     settings = local_settings(ROOT)
     values = runtime_values(runtime, managed_env={k: v["env"] for k, v in settings.items()})
     for name, config in values.items():
         config["env"] = references(config["env"], ())
         if config.pop("nodeSelector", {}) != settings.get(name, {}).get("nodeSelector", {}):
             raise ValueError("Review installed node placement in local/runtime.yaml")
-    return runtime_overlay(values)
+    if values != git_references(settings):
+        raise ValueError("Secret references or results PVC differ from the local overlay")
 
 
 def application(fork, runtime):
+    validate_local_references(runtime)
     destinations = [
         {"server": "https://kubernetes.default.svc", "namespace": n}
         for n in ("govbiz-msa", "govbiz-evaluation")
@@ -415,7 +417,6 @@ def application(fork, runtime):
                     "path": "release",
                     "tagPrefix": TAG_PREFIX,
                     "targetRevision": ">=1.0.0 <2.0.0",
-                    "kustomize": local_overlay(runtime),
                 },
                 "syncPolicy": {
                     "automated": {"enabled": True, "prune": False, "selfHeal": False},
@@ -445,24 +446,24 @@ def migrate_kustomize(fork, app, runtime):
     if (app.get("kind") != "Application" or app.get("operation") or app["spec"].get("sources")
             or any(app["metadata"].get(k) != v for k, v in desired["metadata"].items())
             or any(app["spec"].get(k) != desired["spec"][k] for k in ("project", "destination"))
-            or legacy != {k: v for k, v in source.items() if k != "kustomize"}):
+            or legacy != source):
         raise ValueError("Unexpected local Argo CD target or source")
     if patches is not None and not helm:
         previous = overlay_values(patches, WORKLOADS, legacy=True)
-        expected = overlay_values(source["kustomize"], WORKLOADS)
         settings = local_settings(ROOT)
+        expected = git_references(settings)
         for name, config in previous.items():
             service = "ops-service" if name.startswith("ops-service-release-") else name
             public = settings.get(service, {})
-            if (config.get("nodeSelector", {}) != public.get("nodeSelector", {})
-                    or config.get("existingClaim") != expected[name].get("existingClaim")
-                    or references(config["env"], public.get("env", {})) != expected[name]["env"]):
+            if ("nodeSelector" in config and config["nodeSelector"] != public.get("nodeSelector", {})
+                    or config.get("existingClaim") != expected[service].get("existingClaim")
+                    or "env" in config and references(config["env"], public.get("env", {})) != expected[service]["env"]):
                 raise ValueError("Installed environment, node placement or results PVC differs")
     elif patches is not None or helm != {"valuesObject": {"runtime": runtime_values(runtime)}}:
         raise ValueError("Installed environment, node placement or results PVC differs from Helm")
     return {
         "metadata": {"resourceVersion": version},
-        "spec": {"source": {"helm": None, "kustomize": source["kustomize"]}},
+        "spec": {"source": {"helm": None, "kustomize": None}},
     }
 
 

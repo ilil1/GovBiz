@@ -10,7 +10,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from app_manifests import check_runner, overlay_values
+from app_manifests import check_runner, git_references
+from test_legacy_overlay import runtime_overlay
 import local_release as release
 import yaml
 from deployment import commit_tree
@@ -32,6 +33,12 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
             common = {e["name"]: e["value"] for e in container["env"] if "value" in e}
             self.assertEqual(common, dict(config["env"].items() & local[name]["env"].items()))
             self.assertNotIn("resources", container)
+            self.assertNotIn("secretKeyRef", str(base))
+            self.assertNotIn("claimName", str(base))
+            self.assertEqual(config["references"], local[name]["references"])
+        self.assertEqual(sum(len(c["references"]) for c in eks.values()), 26)
+        for settings in (local, eks):
+            self.assertEqual(settings[release.RUNNER]["existingClaim"], "restored-results")
         for profile in ("local", "eks"):
             for patch in yaml.safe_load_all((root / "overlays" / profile / "runtime.yaml").read_text()):
                 name = patch["metadata"]["name"]
@@ -45,6 +52,8 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
             root = Path(directory)
             shutil.copytree(release.ROOT / release.APP_PATH, root / release.APP_PATH)
             overlay = root / release.APP_PATH / "overlays/eks"
+            storage = overlay / "storage.yaml"
+            storage.write_text(storage.read_text().replace("restored-results", "eks-results"))
             path = overlay / "resources.yaml"
             patches = list(yaml.safe_load_all(path.read_text()))
             ops = next(row for row in patches if row["metadata"]["name"] == "ops-service")
@@ -58,6 +67,8 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
             images = {name: "example.org/" + name + "@sha256:" + "a" * 64
                       for name in release.WORKLOADS if name != "web"}
             apps, settings = release.render_apps(root, "eks", images)
+            self.assertEqual(settings["runtime"][release.RUNNER]["existingClaim"], "eks-results")
+            self.assertEqual(release.local_settings(root)[release.RUNNER]["existingClaim"], "restored-results")
             self.assertEqual(settings["services"]["core-service"]["autoscaling"], {
                 "enabled": True, "minReplicas": 2, "maxReplicas": 5, "targetCPUUtilizationPercentage": 65,
             })
@@ -66,13 +77,32 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
                     for c in row["spec"]["template"]["spec"]["containers"]:
                         self.assertEqual(c["resources"]["requests"]["memory"], "192Mi")
 
+    def test_overlay_rejects_inline_credentials_and_unresolved_claims(self):
+        rows = release.build(release.ROOT / release.APP_PATH / "overlays/eks")
+        runner = next(row for row in rows if row["kind"] == "Deployment"
+                      and row["metadata"]["name"] == release.RUNNER)
+        pod = runner["spec"]["template"]["spec"]
+        pvc = pod["volumes"][0]["persistentVolumeClaim"]
+        for claim in ("", "results-claim-required", "not valid"):
+            pvc["claimName"] = claim
+            with self.assertRaisesRegex(ValueError, "results PVC"):
+                release.runtime_settings(rows, "eks")
+        pvc["claimName"] = "restored-results"
+        entry = next(e for e in pod["containers"][0]["env"] if "valueFrom" in e)
+        entry.pop("valueFrom")
+        entry["value"] = "placeholder"
+        with self.assertRaisesRegex(ValueError, "public string"):
+            release.runtime_settings(rows, "eks")
+
     def test_runner_uses_one_existing_volume_and_preserves_internal_peers(self):
         base = release.ROOT / release.APP_PATH / "base/evaluation-runner"
-        runner = yaml.safe_load((base / "deployment.yaml").read_text())
+        runner = next(r for r in release.build(release.ROOT / release.APP_PATH / "overlays/local")
+                      if r["kind"] == "Deployment" and r["metadata"]["name"] == release.RUNNER)
         policy = yaml.safe_load((base / "network-policy.yaml").read_text())
         check_runner(runner, policy)
         for change in (
             lambda s: s.update(replicas=2),
+            lambda s: s["template"]["spec"]["volumes"][0]["persistentVolumeClaim"].pop("claimName"),
             lambda s: s["template"]["spec"]["volumes"].append({"persistentVolumeClaim": {}}),
             lambda s: s["template"]["spec"]["containers"][0].update(volumeMounts=[]),
         ):
@@ -329,14 +359,17 @@ class LocalReleaseTests(unittest.TestCase):
                 container["image"] = "old-runtime-image:kept-out-of-values"
                 for key in release.PROMPT_ENV.get(row["metadata"]["name"], ()):
                     next(entry for entry in container["env"] if entry["name"] == key)["value"] = "false"
-            if row["metadata"]["name"] == "core-service":
+        for name in ("core-service", release.RUNNER):
+            changed = copy.deepcopy(runtime)
+            pod = next(r for r in changed["items"] if r["metadata"]["name"] == name)["spec"]["template"]["spec"]
+            if name == release.RUNNER:
+                pod["volumes"][0]["persistentVolumeClaim"]["claimName"] = "other-results"
+            else:
                 pod["containers"][0]["env"].append(
                     {"name": "CUSTOM_LOCAL_SETTING", "valueFrom": {"secretKeyRef": {"name": "local", "key": "test"}}}
                 )
-            if row["metadata"]["name"] == release.RUNNER:
-                pod["volumes"][0]["persistentVolumeClaim"]["claimName"] = (
-                    "existing-local-results"
-                )
+            with self.assertRaisesRegex(ValueError, "Secret references or results PVC"):
+                release.application(FORK, changed)
         app = release.application(FORK, runtime)[1]
         self.assertTrue(app["spec"]["syncPolicy"]["automated"]["enabled"])
         self.assertFalse(app["spec"]["syncPolicy"]["automated"]["prune"])
@@ -344,28 +377,24 @@ class LocalReleaseTests(unittest.TestCase):
         self.assertNotIn("helm", app["spec"]["source"])
         self.assertNotIn("release/Chart.yaml", files)
         self.assertIn("release/kustomization.yaml", files)
-        values = app["spec"]["source"]["kustomize"]
-        self.assertNotIn("old-runtime-image", json.dumps(values))
-        self.assertNotIn(b"existing-local-results", b"".join(files.values()))
-        for name, config in overlay_values(values, release.WORKLOADS).items():
-            self.assertTrue(set(release.PROMPT_ENV.get(name, ())).isdisjoint(
-                entry["name"] for entry in config["env"]
-            ))
-            self.assertTrue(config.keys() <= {"env", "existingClaim"})
-            self.assertTrue(all("valueFrom" in item for item in config["env"]))
+        self.assertNotIn("kustomize", app["spec"]["source"])
+        self.assertNotIn(b"old-runtime-image", b"".join(files.values()))
+        self.assertIn(b"claimName: restored-results", files["release/evaluation-runner.yaml"])
+        values = git_references(release.local_settings(release.ROOT))
         old = copy.deepcopy(app)
         old["metadata"]["resourceVersion"] = "18"
         old["status"] = {
             "sync": {"status": "Synced", "revision": "abc"}, "health": {"status": "Healthy"},
             "operationState": {"phase": "Succeeded", "syncResult": {"revision": "abc"}},
         }
-        self.assertEqual(release.migrate_kustomize(FORK, old, runtime)["spec"]["source"]["kustomize"], values)
+        old["spec"]["source"]["kustomize"] = runtime_overlay(values)
+        self.assertIsNone(release.migrate_kustomize(FORK, old, runtime)["spec"]["source"]["kustomize"])
         previous = release.runtime_values(runtime)
         del old["spec"]["source"]["kustomize"]
         old["spec"]["source"]["helm"] = {"valuesObject": {"runtime": previous}}
         self.assertEqual(release.migrate_kustomize(FORK, old, runtime), {
             "metadata": {"resourceVersion": "18"},
-            "spec": {"source": {"helm": None, "kustomize": values}},
+            "spec": {"source": {"helm": None, "kustomize": None}},
         })
         previous[release.RUNNER]["existingClaim"] = "other"
         with self.assertRaisesRegex(ValueError, "PVC"):
@@ -377,7 +406,7 @@ class LocalReleaseTests(unittest.TestCase):
         wrong["items"].pop()
         with self.assertRaises(ValueError):
             release.application(FORK, wrong)
-        actual = release.render_release(files, values)
+        actual = release.render_release(files)
         self.assertEqual(len(actual), len(objects))
         for row in actual:
             if row["kind"] == "Job":
@@ -399,11 +428,8 @@ class LocalReleaseTests(unittest.TestCase):
                 pod["containers"][0]["image"],
                 receipt["repository"] + "@" + receipt["digest"],
             )
-            if name == "core-service":
-                self.assertIn(
-                    {"name": "CUSTOM_LOCAL_SETTING", "valueFrom": {"secretKeyRef": {"name": "local", "key": "test"}}},
-                    pod["containers"][0]["env"],
-                )
+            for container in pod["containers"]:
+                self.assertEqual([e for e in container.get("env", []) if "valueFrom" in e], values[name]["env"])
             if name in ("ai-service", "ops-service"):
                 for container in pod["containers"]:
                     env = {item["name"]: item.get("value") for item in container["env"]}
@@ -414,7 +440,7 @@ class LocalReleaseTests(unittest.TestCase):
                 self.assertNotIn("nodeSelector", pod)
                 self.assertEqual(
                     pod["volumes"][0]["persistentVolumeClaim"]["claimName"],
-                    "existing-local-results",
+                    "restored-results",
                 )
 
     def test_stale_source_or_ci_prevents_tag_push(self):

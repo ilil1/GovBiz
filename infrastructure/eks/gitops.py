@@ -25,7 +25,7 @@ from ops_traces import TRACE_ENV, LANGFUSE_ORIGIN
 sys.path.insert(0, str(ROOT / "infrastructure/gitops/scripts"))
 from app_manifests import (
     APP_PATH, HOOKS, build, overlay_values, release_files, render_apps, render_release,
-    runtime_overlay, runtime_settings, synced_version,
+    git_references, runtime_settings, synced_version,
 )
 from deployment_candidate import (
     encoded,
@@ -181,7 +181,7 @@ def public_environment(settings):
 
 
 def check_runtime_values(values, settings, *, legacy=False):
-    """New Applications own references and the existing runner claim only."""
+    """Validate the Git overlay or the previous Helm installation during migration."""
     managed = public_environment(settings)
     release.require(
         isinstance(values, dict) and set(WORKLOADS) <= values.keys() <= set(WORKLOADS + HOOKS),
@@ -366,13 +366,13 @@ def bundle(root, record, tag, kubectl="kubectl"):
                         row["metadata"].setdefault("annotations", {})[
                             "govbiz.io/langfuse-environment"
                         ] = env["LANGFUSE_ENVIRONMENT"]
-    result = release_files(files, managed)
+    result = release_files(files)
     result["release-record.json"] = encoded({**record, "tag": tag})
     return result
 
 
 def installed_values(runtime, settings, *, migrating=False):
-    """Adopt current settings privately, with no image/command overrides or data ownership."""
+    """Check installed references against Git before handing workloads to Argo CD."""
     release.require(
         runtime.get("cluster") == "govbiz-eks.ap-southeast-2.eksctl.io",
         "Export the selected Sydney cluster, not a local cluster",
@@ -421,13 +421,15 @@ def installed_values(runtime, settings, *, migrating=False):
                     key = entry["name"]
                     if key in managed[name] and entry.get("value", "") != managed[name][key]:
                         raise ValueError(f"Installed {name} differs from runtime.yaml: {key}")
+    release.require(values == git_references(settings["runtime"]),
+                    "Installed Secret references or results PVC differ from the EKS overlay")
     return values
 
 
 def application(runtime, settings=None):
     settings = read_settings() if settings is None else settings
     ignores = replica_ignores(settings)
-    values = installed_values(runtime, settings)
+    installed_values(runtime, settings)
     return [
         {
             "apiVersion": "argoproj.io/v1alpha1",
@@ -468,7 +470,6 @@ def application(runtime, settings=None):
                     "path": "release",
                     "tagPrefix": TAG_PREFIX,
                     "targetRevision": ">=1.0.0 <2.0.0",
-                    "kustomize": runtime_overlay(values),
                 },
                 "syncPolicy": {
                     "automated": {"enabled": True, "prune": False, "selfHeal": False},
@@ -526,7 +527,7 @@ def check_application(app, settings=None):
     release.require(
         not spec.get("sources")
         and isinstance(source, dict)
-        and set(source) == {"repoURL", "path", "tagPrefix", "targetRevision", "kustomize"},
+        and set(source) == {"repoURL", "path", "tagPrefix", "targetRevision"},
         "Argo source overrides must not replace the tested Git inputs",
     )
     release.require(
@@ -551,7 +552,7 @@ def check_application(app, settings=None):
         and spec.get("ignoreDifferences", []) == ignores,
         "Unexpected Argo sync policy",
     )
-    values = overlay_values(source["kustomize"], WORKLOADS)
+    values = git_references(settings["runtime"])
     check_runtime_values(values, settings)
     return values
 
@@ -576,9 +577,9 @@ def migrate_kustomize(app, runtime, settings=None):
         previous = overlay_values(source.pop("kustomize", {}), WORKLOADS, legacy=True)
     for name, original in previous.items():
         if name in HOOKS:
-            values[name] = {}
             if "env" in original:
-                values[name]["env"] = references(original["env"], managed["ops-service"])
+                release.require(references(original["env"], managed["ops-service"]) == values["ops-service"]["env"],
+                                "Hook references differ from the Ops overlay")
             continue
         expected = values[name]
         if "nodeSelector" in original:
@@ -590,11 +591,10 @@ def migrate_kustomize(app, runtime, settings=None):
             keys = managed.get(name, ())
             release.require(private_env(original["env"], keys) == private_env(expected["env"], keys),
                             "Installed environment differs from the Application")
-    source["kustomize"] = runtime_overlay(values)
     check_application(candidate, settings)
     return {
         "metadata": {"resourceVersion": version},
-        "spec": {"source": {"helm": None, "kustomize": source["kustomize"]}},
+        "spec": {"source": {"helm": None, "kustomize": None}},
     }
 
 
@@ -629,7 +629,7 @@ def check_installation(settings):
             selector = node_selector(previous, name)
         release.require(
             runtime_matches(pod, values[name], managed[name], selector),
-            "Installed environment, placement or results PVC differs from the Application",
+            "Installed environment, placement or results PVC differs from the Git overlay",
         )
         if name == "core-service":
             release.require(
@@ -697,7 +697,7 @@ def public_matches(container, managed):
 
 
 def validate_rendered_runtime(resources, values, settings):
-    """Check the final manifest after the private overlay and public env transformers ran."""
+    """Check the exact manifests that Argo CD reads from the tag."""
     managed = public_environment(settings)
     expected = {("Deployment", name) for name in WORKLOADS} | {("Job", name) for name in HOOKS}
     for row in resources:
@@ -742,7 +742,7 @@ def publish(sha, receipt, kubectl="kubectl"):
             )
         settings = read_settings(ROOT, sha)
         values = check_installation(settings)
-        resources = render_release(files, runtime_overlay(values), kubectl)
+        resources = render_release(files, kubectl=kubectl)
         validate_rendered_runtime(resources, values, settings)
         confirmed = []
         release.check(sha, evidence=confirmed)

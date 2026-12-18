@@ -71,31 +71,6 @@ spec:
           value: http://prefect.govbiz-evaluation.svc.cluster.local:4200/api
         - name: PREFECT_UI_URL
           value: http://localhost:14200
-        - name: DJANGO_SECRET_KEY
-          valueFrom:
-            secretKeyRef:
-              name: ops-runtime
-              key: DJANGO_SECRET_KEY
-        - name: DB_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: ops-runtime
-              key: DB_PASSWORD
-        - name: LLMOPS_BUDGET_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: ops-runtime
-              key: LLMOPS_BUDGET_TOKEN
-        - name: LANGFUSE_PUBLIC_KEY
-          valueFrom:
-            secretKeyRef:
-              name: ops-langfuse
-              key: LANGFUSE_PUBLIC_KEY
-        - name: LANGFUSE_SECRET_KEY
-          valueFrom:
-            secretKeyRef:
-              name: ops-langfuse
-              key: LANGFUSE_SECRET_KEY
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

@@ -5,6 +5,10 @@
 필수 CI와 이미지 발행 검증은 유지합니다. [제거 범위와 현재 상태](docs/deployment-candidates.md)를 참고하세요.
 LLMOps 개발 순서는 [후속 개발 전략](../../docs/llmops-next-development-plan.md)을 따릅니다.
 
+업무 서비스와 평가 실행기는 [EKS Overlay](applications/overlays/eks/)와 [로컬 Overlay](applications/overlays/local/)에서
+`secret-references.yaml`에 Secret 이름·키를, `storage.yaml`에 기존 결과 PVC 이름을 선언합니다.
+배포 태그에 이 참조를 포함합니다. Secret 원문과 PVC 자체는 별도로 준비합니다.
+
 ## Argo CD 배포 단위
 
 필수 CI를 통과한 커밋에서 배포 태그를 발행합니다. 각 Application을 등록한 뒤에는 Argo CD가 설정된 태그 또는 브랜치를 자동 추적합니다.

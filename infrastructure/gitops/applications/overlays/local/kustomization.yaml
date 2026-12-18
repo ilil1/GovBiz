@@ -43,5 +43,7 @@ replacements:
     options:
       create: true
 patches:
+- path: secret-references.yaml
+- path: storage.yaml
 - path: runtime.yaml
 - path: resources.yaml

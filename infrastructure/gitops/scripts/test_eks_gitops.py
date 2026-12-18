@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import local_release
+from test_legacy_overlay import runtime_overlay
 import yaml
 from deployment import commit_tree
 from deployment_candidate import git_bytes
@@ -47,14 +48,16 @@ def receipt(sha):
 
 
 def runtime_config(app):
-    return gitops.overlay_values(app["spec"]["source"]["kustomize"], gitops.WORKLOADS)
+    return copy.deepcopy(gitops.check_application(app))
 
 
 def replace_config(app, values):
-    app["spec"]["source"]["kustomize"] = gitops.runtime_overlay(values)
+    app["spec"]["source"]["kustomize"] = runtime_overlay(values)
 
 
 def patch_for(app, name):
+    if "kustomize" not in app["spec"]["source"]:
+        replace_config(app, runtime_config(app))
     return next(p for p in app["spec"]["source"]["kustomize"]["patches"]
                 if p["target"]["name"] == name)
 
@@ -66,13 +69,8 @@ def remove_env(app, name):
 
 def render_release(files, app=None):
     if app:
-        return local_release.render_release(files, app["spec"]["source"]["kustomize"])
-    rows = local_release.render_release(files)
-    for row in rows:
-        if row["kind"] == "Deployment" and row["metadata"]["name"] == "evaluation-runner":
-            pod = row["spec"]["template"]["spec"]
-            pod["volumes"][0]["persistentVolumeClaim"]["claimName"] = "fixture-results"
-    return rows
+        gitops.check_application(app)
+    return local_release.render_release(files)
 
 
 class EksGitOpsTests(unittest.TestCase):
@@ -252,9 +250,6 @@ class EksGitOpsTests(unittest.TestCase):
                 for item in env:
                     if item["name"] in {"LANGFUSE_ENVIRONMENT", "DB_HOST", "REDIS_HOST", "JAVA_TOOL_OPTIONS"}:
                         item["value"] = "stale"
-                env.extend([
-                    {"name": "PRIVATE_TOKEN", "valueFrom": {"secretKeyRef": {"name": "runtime", "key": "token"}}},
-                ])
         before = copy.deepcopy(runtime)
         app = gitops.application(runtime)[1]
         self.assertEqual(runtime, before)
@@ -486,12 +481,13 @@ class EksGitOpsTests(unittest.TestCase):
             local_release.runtime_values(runtime, gitops.WORKLOADS)
         for name in ("core-service", "catalog-service", "evaluation-runner"):
             wrong = copy.deepcopy(app)
+            replace_config(wrong, gitops.check_application(app, settings))
             item = patch_for(wrong, name)
             item["patch"] = json.dumps(json.loads(item["patch"]) + [{
                 "op": "add", "path": "/spec/template/spec/nodeSelector",
                 "value": {"govbiz.io/http-pool": "shared"},
             }])
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unsupported Kustomize"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "source overrides"):
                 gitops.check_application(wrong, settings)
         for name, replicas in (("core-service", 0), ("core-service", 4), ("evaluation-runner", 2)):
             wrong = copy.deepcopy(runtime)
@@ -557,13 +553,12 @@ class EksGitOpsTests(unittest.TestCase):
         core = next(r for r in runtime["items"] if r["metadata"]["name"] == "core-service")
         core_env = core["spec"]["template"]["spec"]["containers"][0]["env"]
         core_env[:] = [item for item in core_env if item["name"] != gitops.DOCUMENT_JOBS_FLAG]
-        core_env.extend([
-            {"name": gitops.DOCUMENT_JOBS_FLAG, "value": "false"},
-            {"name": "PRIVATE_CORE_TOKEN", "valueFrom": {"secretKeyRef": {"name": "core-runtime", "key": "token"}}},
-        ])
-        ops = next(r for r in runtime["items"] if r["metadata"]["name"] == "ops-service")
-        for c in ops["spec"]["template"]["spec"]["containers"]:
-            c["env"].append({"name": "SAFE_RUNTIME_MARKER", "valueFrom": {"secretKeyRef": {"name": "custom", "key": "marker"}}})
+        core_env.append({"name": gitops.DOCUMENT_JOBS_FLAG, "value": "false"})
+        extra = {"name": "PRIVATE_CORE_TOKEN", "valueFrom": {"secretKeyRef": {"name": "core-runtime", "key": "token"}}}
+        core_env.append(extra)
+        with self.assertRaisesRegex(ValueError, "Secret references"):
+            gitops.application(runtime)
+        core_env.remove(extra)
         project, app = gitops.application(runtime)
         self.assertIn({"name": gitops.DOCUMENT_JOBS_FLAG, "value": "false"}, core_env)
         gitops.check_application(app)
@@ -571,7 +566,7 @@ class EksGitOpsTests(unittest.TestCase):
         for row in render_release(self.files, app):
             if row["kind"] == "Job":
                 self.assertIn(
-                    {"name": "SAFE_RUNTIME_MARKER", "valueFrom": {"secretKeyRef": {"name": "custom", "key": "marker"}}},
+                    gitops.TRACE_ENV[1],
                     row["spec"]["template"]["spec"]["containers"][0]["env"],
                 )
             if row["kind"] == "Deployment":
@@ -583,7 +578,7 @@ class EksGitOpsTests(unittest.TestCase):
                         [item for item in environment if item["name"] == gitops.DOCUMENT_JOBS_FLAG],
                         [{"name": gitops.DOCUMENT_JOBS_FLAG, "value": "true"}],
                     )
-                    self.assertIn(core_env[-1], environment)
+                    self.assertTrue(any(e["name"] == "ACCOUNT_JWT_SECRET" and "valueFrom" in e for e in environment))
 
     def add_stale_values(self, app):
         values = runtime_config(app)
@@ -607,7 +602,7 @@ class EksGitOpsTests(unittest.TestCase):
                 with self.subTest(name=name, entries=entries), self.assertRaisesRegex(
                     ValueError, "runtime reference|Duplicate environment variable|Invalid environment variable"
                 ):
-                    gitops.check_application(app)
+                    gitops.check_runtime_values(values, self.settings)
 
     def test_sync_requires_the_public_langfuse_environment_on_all_services(self):
         for name in ("core-service", "ai-service", "ops-service"):
@@ -639,7 +634,7 @@ class EksGitOpsTests(unittest.TestCase):
                 with self.subTest(name=name, key=key), self.assertRaisesRegex(
                     ValueError, "Ops trace runtime configuration"
                 ):
-                    gitops.check_application(app)
+                    gitops.check_runtime_values(values, self.settings)
                 self.assertEqual(app, before)
 
     def test_ops_trace_configuration_rejects_unsafe_sources_and_duplicates(self):
@@ -668,7 +663,7 @@ class EksGitOpsTests(unittest.TestCase):
                 config["env"].append(changed)
             replace_config(app, values)
             with self.subTest(entry=changed), self.assertRaises(ValueError) as failure:
-                gitops.check_application(app)
+                gitops.check_runtime_values(values, self.settings)
             self.assertEqual(str(failure.exception), gitops.OPS_TRACES_RUNTIME_ERROR)
             self.assertEqual(
                 gitops.failure_diagnostic("preflight.application", failure.exception)["code"],
@@ -681,12 +676,12 @@ class EksGitOpsTests(unittest.TestCase):
             config["env"] = values["ops-service"]["env"] + [gitops.TRACE_ENV[0]]
             replace_config(app, values)
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Ops trace runtime configuration"):
-                gitops.check_application(app)
+                gitops.check_runtime_values(values, self.settings)
 
     def test_ops_trace_configuration_rejects_missing_environment(self):
         app, _, _ = self.success()
         remove_env(app, "ops-service")
-        with self.assertRaisesRegex(ValueError, "Ops trace runtime configuration"):
+        with self.assertRaisesRegex(ValueError, "overrides"):
             gitops.check_application(app)
 
     def test_broad_or_unknown_kustomize_targets_cannot_erase_valid_ops_configuration(self):
@@ -717,7 +712,7 @@ class EksGitOpsTests(unittest.TestCase):
             patch.object(gitops, "connect"),
             patch.object(gitops, "kube", return_value=app) as kube,
             patch.object(gitops.subprocess, "run") as run,
-            self.assertRaisesRegex(ValueError, "Ops trace runtime configuration"),
+            self.assertRaisesRegex(ValueError, "overrides"),
         ):
             gitops.preflight()
         kube.assert_called_once_with("argocd", "application", "govbiz-eks")
@@ -764,53 +759,30 @@ class EksGitOpsTests(unittest.TestCase):
         runner["metadata"]["annotations"] = {"argocd.argoproj.io/tracking-id": "govbiz-eks:apps/Deployment:govbiz-evaluation/evaluation-runner"}
         pod = runner["spec"]["template"]["spec"]
         pod["volumes"].insert(0, {"name": "other", "emptyDir": {}})
-        pod["volumes"][1]["persistentVolumeClaim"]["claimName"] = "kept-claim"
         env = pod["containers"][0]["env"]
-        next(i for i in env if i["name"] == "LLMOPS_LIVE_ENABLED")["value"] = "true"
+        live = next(i for i in env if i["name"] == "LLMOPS_LIVE_ENABLED")
+        live["value"] = "true"
         with self.assertRaisesRegex(ValueError, "LLMOPS_LIVE_ENABLED"):
             gitops.migrate_kustomize(app, runtime)
-        next(i for i in env if i["name"] == "LLMOPS_LIVE_ENABLED")["value"] = "false"
-        env.append({"name": "OPENAI_API_KEY", "valueFrom": {
-            "secretKeyRef": {"name": "llmops-openai", "key": "OPENAI_API_KEY"},
-        }})
-        env.append({"name": "CUSTOM_RUNNER", "valueFrom": {"secretKeyRef": {"name": "private-marker", "key": "runner"}}})
-        for item in app["spec"]["source"]["kustomize"]["patches"]:
-            ops = json.loads(item["patch"])
-            if item["target"]["name"] == "evaluation-runner":
-                ops[-1]["value"] = "kept-claim"
-            if item["target"]["name"] == gitops.HOOKS[0]:
-                ops[-1]["value"].append({"name": "ONLY_ON_PREPARE", "valueFrom": {"secretKeyRef": {"name": "custom", "key": "prepare"}}})
-            item["patch"] = json.dumps(ops)
+        live["value"] = "false"
         before = copy.deepcopy((app, runtime))
         result = gitops.migrate_kustomize(app, runtime)
         self.assertEqual(before, (app, runtime))
-        self.assertEqual(result["metadata"], {"resourceVersion": "412"})
-        self.assertIsNone(result["spec"]["source"]["helm"])
-        with self.assertRaises(ValueError):
-            gitops.check_application(app)
-        source = app["spec"]["source"]
-        source["kustomize"] = result["spec"]["source"]["kustomize"]
-        values = gitops.check_application(app)
-        self.assertNotIn(gitops.DOCUMENT_JOBS_FLAG, json.dumps(values))
-        for config in values.values():
-            self.assertNotIn("nodeSelector", config)
-            self.assertTrue(all("valueFrom" in entry for entry in config["env"]))
-        self.assertEqual(values[gitops.HOOKS[1]]["env"], values["ops-service"]["env"])
-        self.assertNotIn(b"claimName:", self.files["release/evaluation-runner.yaml"])
-        self.assertNotIn(b"kept-claim", b"".join(self.files.values()))
+        self.assertEqual(result, {"metadata": {"resourceVersion": "412"},
+                                  "spec": {"source": {"helm": None, "kustomize": None}}})
+        self.assertIn(b"claimName: restored-results", self.files["release/evaluation-runner.yaml"])
         self.assertNotIn(b"private-marker", b"".join(self.files.values()))
-        rows = render_release(self.files, app)
-        self.assertEqual(len(rows), len(self.rows))
-        for row in rows:
-            if row["kind"] == "Deployment" and row["metadata"]["name"] == "evaluation-runner":
-                actual = row["spec"]["template"]["spec"]
-                self.assertEqual(local_release.results_claim(actual), "kept-claim")
-                self.assertEqual([e for e in actual["containers"][0]["env"] if "valueFrom" in e], [e for e in env if "valueFrom" in e])
-            if row["kind"] == "Job":
-                actual = row["spec"]["template"]["spec"]
-                self.assertEqual(actual["nodeSelector"], gitops.node_selector(self.settings, "ops-service"))
-                self.assertEqual(any(i["name"] == "ONLY_ON_PREPARE" for i in actual["containers"][0]["env"]),
-                                 row["metadata"]["name"] == gitops.HOOKS[0])
+        env.append({"name": "CUSTOM_RUNNER", "valueFrom": {"secretKeyRef": {"name": "private-marker", "key": "runner"}}})
+        with self.assertRaisesRegex(ValueError, "Secret references"):
+            gitops.migrate_kustomize(app, runtime)
+        env.pop()
+        item = patch_for(app, gitops.HOOKS[0])
+        ops = json.loads(item["patch"])
+        next(op for op in ops if op["path"].endswith("/env"))["value"].append(
+            {"name": "ONLY_ON_PREPARE", "valueFrom": {"secretKeyRef": {"name": "custom", "key": "prepare"}}})
+        item["patch"] = json.dumps(ops)
+        with self.assertRaisesRegex(ValueError, "Hook references"):
+            gitops.migrate_kustomize(app, runtime)
 
     def test_migration_rejects_unhealthy_ambiguous_or_inconsistent_exports(self):
         for mutate in (
@@ -840,7 +812,7 @@ class EksGitOpsTests(unittest.TestCase):
                 pod["containers"][0]["env"].append({"name": "DRIFT", "value": "true"})
             else:
                 pod["volumes"][0]["persistentVolumeClaim"]["claimName"] = "drift"
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "differs"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "differ"):
                 gitops.migrate_kustomize(app, runtime)
 
     def test_adoption_refuses_ambiguous_storage_or_unrepresented_settings(self):
@@ -900,17 +872,15 @@ class EksGitOpsTests(unittest.TestCase):
         app["metadata"]["resourceVersion"] = "6"
         source = app["spec"]["source"]
         values = runtime_config(app)
-        del source["kustomize"]
-        del values[gitops.HOOKS[1]]
+        values[gitops.HOOKS[0]] = copy.deepcopy(values["ops-service"])
         values[gitops.HOOKS[0]]["env"].append({"name": "PREPARE_ONLY", "valueFrom": {"secretKeyRef": {"name": "custom", "key": "prepare"}}})
         source["helm"] = {"valuesObject": {"runtime": values}}
         runtime = {"cluster": self.runtime()["cluster"], "items": list(deployments.values())}
+        with self.assertRaisesRegex(ValueError, "Hook references"):
+            gitops.migrate_kustomize(app, runtime)
+        values[gitops.HOOKS[0]]["env"].pop()
         patch = gitops.migrate_kustomize(app, runtime)
-        self.assertIsNone(patch["spec"]["source"]["helm"])
-        desired = gitops.overlay_values(patch["spec"]["source"]["kustomize"], gitops.WORKLOADS)
-        self.assertEqual(desired[gitops.HOOKS[0]], values[gitops.HOOKS[0]])
-        self.assertEqual(desired[gitops.HOOKS[1]], values["ops-service"])
-        self.assertEqual(desired["evaluation-runner"], values["evaluation-runner"])
+        self.assertEqual(patch["spec"]["source"], {"helm": None, "kustomize": None})
         values["evaluation-runner"]["existingClaim"] = "unexpected-claim"
         with self.assertRaisesRegex(ValueError, "differs"):
             gitops.migrate_kustomize(app, runtime)
@@ -935,7 +905,7 @@ class EksGitOpsTests(unittest.TestCase):
         for mutate in (
             lambda pod: pod["volumes"][0]["persistentVolumeClaim"].update(claimName="changed"),
             lambda pod: pod["volumes"].append({"name": "other", "persistentVolumeClaim": {"claimName": "new"}}),
-            lambda pod: pod["containers"][0]["env"].pop(),
+            lambda pod: next(e for e in pod["containers"][0]["env"] if "valueFrom" in e)["valueFrom"]["secretKeyRef"].update(name="wrong"),
             lambda pod: pod.update(nodeSelector={"pool": "other"}),
         ):
             app, record, deployments = self.success()
@@ -963,7 +933,7 @@ class EksGitOpsTests(unittest.TestCase):
         for name in ("core-service", "catalog-service", "ai-service"):
             wrong = copy.deepcopy(app)
             remove_env(wrong, name)
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Missing service environment"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "overrides"):
                 gitops.check_application(wrong)
 
     def test_document_jobs_policy_is_enforced_in_the_eks_settings(self):
@@ -1064,11 +1034,11 @@ class EksGitOpsTests(unittest.TestCase):
         item["patch"] = json.dumps(json.loads(item["patch"]) + [{
             "op": "add", "path": "/spec/template/spec/containers/0/image", "value": "old/image:latest",
         }])
-        with self.assertRaisesRegex(ValueError, "Unsupported Kustomize override"):
+        with self.assertRaisesRegex(ValueError, "overrides"):
             gitops.check_application(app)
         for override in ("images", "replicas", "components", "namespace", "namePrefix"):
             app, _, _ = self.success()
-            app["spec"]["source"]["kustomize"][override] = "spoofed"
+            app["spec"]["source"]["kustomize"] = {override: "spoofed"}
             with self.subTest(override=override), self.assertRaisesRegex(ValueError, "overrides"):
                 gitops.check_application(app)
         app, _, _ = self.success()
@@ -1136,9 +1106,8 @@ class EksGitOpsTests(unittest.TestCase):
         for failure in (None, "ci", "ecr", "pvc"):
             app, _, deployments = self.success()
             if failure == "pvc":
-                values = runtime_config(app)
-                values["evaluation-runner"]["existingClaim"] = "changed-after-build"
-                replace_config(app, values)
+                pod = deployments["evaluation-runner"]["spec"]["template"]["spec"]
+                pod["volumes"][0]["persistentVolumeClaim"]["claimName"] = "changed-after-build"
             checks = 0
 
             def check(sha, *, evidence, failure=failure):

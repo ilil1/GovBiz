@@ -100,9 +100,9 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   `govbiz-eks/v1.RUN.ATTEMPT` 불변 태그를 발행한다. 기존 태그 덮어쓰기·배포 브랜치 갱신은 하지 않는다.
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: `govbiz-eks` Application이 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
-  태그의 `release/` Kustomization과 Application의 `spec.source.kustomize.patches`을 함께 렌더링한다.
+  태그의 `release/` Kustomization을 그대로 렌더링한다.
   공통 환경변수는 Base에서 읽고 환경별 변수와 노드 배치는 `runtime.yaml`, CPU·메모리는 `resources.yaml`, Core·AI의 HPA는 `autoscaling/`에서 관리한다.
-  Application은 기존 Secret 참조와 실행기 결과 PVC 이름을 유지한다.
+  EKS Overlay의 `secret-references.yaml`은 Secret 이름·키를, `storage.yaml`은 실행기 결과 PVC 이름을 지정한다.
   Ops API와 `ops-sync`가 한 환경 설정을 사용하고 PreSync·PostSync Job도 기본적으로 이를 상속한다.
   이미지와 실행 명령은 검증된 태그에서 읽는다. API Gateway는 기존 Kustomize 구성을 별도로 유지한다.
   [기존 Application 전환 안내](argo-cd.md#기존-application을-kustomize로-전환)를 따른다.
