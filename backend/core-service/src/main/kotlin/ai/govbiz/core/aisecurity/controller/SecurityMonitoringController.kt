@@ -1,10 +1,12 @@
 package ai.govbiz.core.aisecurity.controller
 
 import ai.govbiz.core.admin.web.AdminPrincipal
+import ai.govbiz.core.aisecurity.controller.dto.SecurityContextResponse
 import ai.govbiz.core.aisecurity.controller.dto.SecurityMonitoringResponse
 import ai.govbiz.core.aisecurity.controller.dto.SecurityReviewRequest
 import ai.govbiz.core.aisecurity.controller.dto.SecurityReviewResponse
 import ai.govbiz.core.aisecurity.domain.BlockReason
+import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityStage
 import ai.govbiz.core.aisecurity.service.SecurityEventMissing
@@ -35,9 +37,18 @@ class SecurityMonitoringController(private val service: SecurityMonitoringServic
         @RequestParam(required = false) stage: SecurityStage?,
         @RequestParam(required = false) reason: BlockReason?,
         @RequestParam(required = false) review: String?,
+        @RequestParam(defaultValue = "BLOCK") eventType: SecurityEventType,
     ): ResponseEntity<SecurityMonitoringResponse> {
-        val result = service.overview(days, end, page, feature, stage, reason, review)
+        val result = service.overview(days, end, page, feature, stage, reason, review, eventType)
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(SecurityMonitoringResponse.from(result))
+    }
+
+    @GetMapping("/events/{id}/context")
+    fun context(admin: AdminPrincipal, @PathVariable id: Long): ResponseEntity<SecurityContextResponse> {
+        val context = service.context(id)
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
+            SecurityContextResponse(context.question, context.answer, context.answerState, context.noticeExcerpt),
+        )
     }
 
     @GetMapping("/events/{id}/reviews")

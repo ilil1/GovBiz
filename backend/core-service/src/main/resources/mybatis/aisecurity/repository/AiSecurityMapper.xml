@@ -11,14 +11,18 @@
         <result property="presidio" column="presidio_checks"/>
         <result property="masked" column="masked_count"/>
         <result property="joint" column="joint_checks"/>
+        <result property="cheezone" column="cheezone_checks"/>
+        <result property="cheezoneMs" column="cheezone_ms"/>
+        <result property="cheezoneIncomplete" column="cheezone_incomplete"/>
     </resultMap>
-    <resultMap id="blockCount" type="ai.govbiz.core.aisecurity.repository.mapper.SecurityBlockCountDbRow">
+    <resultMap id="eventCount" type="ai.govbiz.core.aisecurity.repository.mapper.SecurityEventCountDbRow">
         <result property="date" column="metric_date"/>
         <result property="feature" column="feature"/>
         <result property="stage" column="stage"/>
         <result property="reason" column="reason"/>
         <result property="verdict" column="verdict"/>
-        <result property="count" column="block_count"/>
+        <result property="count" column="event_count"/>
+        <result property="type" column="event_type"/>
         <result property="engine" column="engine"/>
     </resultMap>
     <resultMap id="event" type="ai.govbiz.core.aisecurity.repository.mapper.SecurityEventDbRow">
@@ -28,9 +32,18 @@
         <result property="stage" column="stage"/>
         <result property="reason" column="reason"/>
         <result property="traceId" column="trace_id"/>
+        <result property="type" column="event_type"/>
+        <result property="scoreBps" column="score_bps"/>
         <result property="engine" column="engine"/>
         <result property="version" column="review_version"/>
         <result property="verdict" column="verdict"/>
+    </resultMap>
+    <resultMap id="context" type="ai.govbiz.core.aisecurity.repository.mapper.SecurityContextDbRow">
+        <id property="id" column="id"/>
+        <result property="question" column="question_excerpt"/>
+        <result property="answer" column="answer_excerpt"/>
+        <result property="answerState" column="answer_state"/>
+        <result property="noticeExcerpt" column="notice_excerpt"/>
     </resultMap>
     <resultMap id="review" type="ai.govbiz.core.aisecurity.repository.mapper.SecurityReviewDbRow">
         <id property="eventId" column="event_id"/>
@@ -42,11 +55,12 @@
 
     <insert id="increment">
         INSERT INTO ai_security_metric (metric_date, feature, stage, check_count, last_received_at,
-            nemo_checks, presidio_checks, masked_count, joint_checks)
+            nemo_checks, presidio_checks, masked_count, joint_checks, cheezone_checks, cheezone_ms, cheezone_incomplete)
         VALUES
         <foreach collection="rows" item="row" separator=",">
             (#{row.date}, #{row.feature}, #{row.stage}, #{row.checks}, #{row.lastReceivedAt},
-             #{row.nemo}, #{row.presidio}, #{row.masked}, #{row.joint,jdbcType=BIGINT})
+             #{row.nemo}, #{row.presidio}, #{row.masked}, #{row.joint,jdbcType=BIGINT},
+             #{row.cheezone}, #{row.cheezoneMs}, #{row.cheezoneIncomplete})
         </foreach>
         AS incoming
         ON DUPLICATE KEY UPDATE
@@ -55,32 +69,53 @@
             presidio_checks = ai_security_metric.presidio_checks + incoming.presidio_checks,
             masked_count = ai_security_metric.masked_count + incoming.masked_count,
             joint_checks = ai_security_metric.joint_checks + incoming.joint_checks,
+            cheezone_checks = ai_security_metric.cheezone_checks + incoming.cheezone_checks,
+            cheezone_ms = ai_security_metric.cheezone_ms + incoming.cheezone_ms,
+            cheezone_incomplete = ai_security_metric.cheezone_incomplete + incoming.cheezone_incomplete,
             last_received_at = GREATEST(ai_security_metric.last_received_at, incoming.last_received_at)
     </insert>
     <insert id="insertEvents">
-        INSERT INTO ai_security_event (occurred_at, feature, stage, reason, trace_id, engine)
+        INSERT INTO ai_security_event (occurred_at, feature, stage, reason, trace_id, engine, event_type, score_bps,
+            question_excerpt, answer_excerpt, answer_state, notice_excerpt)
         VALUES
         <foreach collection="rows" item="row" separator=",">
-            (#{row.occurredAt}, #{row.feature}, #{row.stage}, #{row.reason}, #{row.traceId}, #{row.engine})
+            (#{row.occurredAt}, #{row.feature}, #{row.stage}, #{row.reason}, #{row.traceId}, #{row.engine},
+             #{row.type}, #{row.scoreBps,jdbcType=INTEGER}, #{question,jdbcType=VARCHAR},
+             #{answer,jdbcType=VARCHAR}, #{answerState,jdbcType=VARCHAR}, #{row.noticeExcerpt,jdbcType=VARCHAR})
         </foreach>
     </insert>
+    <select id="context" resultMap="context">
+        SELECT id,
+               CASE WHEN occurred_at &gt;= #{since} THEN question_excerpt END AS question_excerpt,
+               CASE WHEN occurred_at &gt;= #{since} THEN answer_excerpt END AS answer_excerpt,
+               CASE WHEN occurred_at &gt;= #{since} THEN answer_state END AS answer_state,
+               CASE WHEN occurred_at &gt;= #{since} THEN notice_excerpt END AS notice_excerpt
+        FROM ai_security_event WHERE id = #{id}
+    </select>
+    <update id="expireExcerpts">
+        UPDATE ai_security_event SET question_excerpt = NULL, answer_excerpt = NULL, answer_state = NULL, notice_excerpt = NULL
+        WHERE occurred_at &lt; #{before} AND answer_state IS NOT NULL
+    </update>
     <select id="metrics" resultMap="metric">
-        SELECT metric_date, feature, stage, check_count, last_received_at, nemo_checks, presidio_checks, masked_count, joint_checks
+        SELECT metric_date, feature, stage, check_count, last_received_at, nemo_checks, presidio_checks, masked_count, joint_checks,
+               cheezone_checks, cheezone_ms, cheezone_incomplete
         FROM ai_security_metric WHERE metric_date BETWEEN #{from} AND #{to}
     </select>
     <sql id="eventsWithLatestReview">
         FROM ai_security_event e
         LEFT JOIN ai_security_review r ON r.event_id = e.id AND r.version = e.review_version
     </sql>
-    <select id="blocks" resultMap="blockCount">
-        SELECT DATE(e.occurred_at) AS metric_date, e.feature, e.stage, e.reason, e.engine, r.verdict, COUNT(*) AS block_count
+    <select id="eventCounts" resultMap="eventCount">
+        SELECT DATE(e.occurred_at) AS metric_date, e.feature, e.stage, e.reason, e.engine, e.event_type, r.verdict,
+               COUNT(*) AS event_count
         <include refid="eventsWithLatestReview"/>
         WHERE e.occurred_at &gt;= #{start} AND e.occurred_at &lt; #{until}
-        GROUP BY DATE(e.occurred_at), e.feature, e.stage, e.reason, e.engine, r.verdict
+        GROUP BY DATE(e.occurred_at), e.feature, e.stage, e.reason, e.engine, e.event_type, r.verdict
     </select>
     <sql id="filtered">
         <include refid="eventsWithLatestReview"/>
         WHERE e.occurred_at &gt;= #{filter.start} AND e.occurred_at &lt; #{filter.until}
+        AND e.event_type = #{filter.type}
         <if test="filter.feature != null">AND e.feature = #{filter.feature}</if>
         <if test="filter.stage != null">AND e.stage = #{filter.stage}</if>
         <if test="filter.reason != null">AND e.reason = #{filter.reason}</if>
@@ -91,7 +126,8 @@
         SELECT COUNT(*) <include refid="filtered"/>
     </select>
     <select id="events" resultMap="event">
-        SELECT e.id, e.occurred_at, e.feature, e.stage, e.reason, e.engine, e.trace_id, e.review_version, r.verdict
+        SELECT e.id, e.occurred_at, e.feature, e.stage, e.reason, e.engine, e.trace_id, e.event_type, e.score_bps,
+               e.review_version, r.verdict
         <include refid="filtered"/>
         ORDER BY e.occurred_at DESC, e.id DESC LIMIT #{size} OFFSET #{offset}
     </select>

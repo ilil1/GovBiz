@@ -4,16 +4,20 @@ import ai.govbiz.core.aisecurity.domain.BlockReason
 import ai.govbiz.core.aisecurity.domain.ReviewVerdict
 import ai.govbiz.core.aisecurity.domain.SecurityEngine
 import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
+import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityReview
+import ai.govbiz.core.aisecurity.domain.SecurityReviewContext
 import ai.govbiz.core.aisecurity.domain.SecurityStage
 import ai.govbiz.core.aisecurity.domain.StageChecks
 import ai.govbiz.core.aisecurity.repository.AiSecurityRepository
+import ai.govbiz.core.aisecurity.service.dto.CheezOneResult
 import ai.govbiz.core.aisecurity.service.dto.SecurityMonitoringResult
 import ai.govbiz.core.aisecurity.service.dto.SecurityTotals
 import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalDateTime
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -22,16 +26,25 @@ class SecurityReviewConflict : RuntimeException()
 
 @Service
 class SecurityMonitoringService(private val repository: AiSecurityRepository, private val clock: Clock) {
-    fun record(feature: SecurityFeature, checks: List<StageChecks>, traceId: String?) {
+    fun record(feature: SecurityFeature, checks: List<StageChecks>, traceId: String?, context: SecurityReviewContext? = null) {
         require(checks.isNotEmpty() && checks.distinctBy { it.stage }.size == checks.size)
-        require(checks.sumOf { it.blocked.values.sumOf(Int::toLong) } <= 512)
-        repository.record(LocalDateTime.now(clock), feature, checks, traceId)
+        require(checks.sumOf { it.blocked.values.sumOf(Int::toLong) + it.detections.size } <= 512)
+        repository.record(LocalDateTime.now(clock), feature, checks, traceId, context)
+    }
+
+    fun context(id: Long) = repository.context(id, LocalDateTime.now(clock).minusDays(RETENTION_DAYS))
+        ?: throw SecurityEventMissing()
+
+    @Scheduled(fixedDelayString = "PT1H", initialDelayString = "PT1M")
+    fun expireExcerpts() {
+        repository.expireExcerpts(LocalDateTime.now(clock).minusDays(RETENTION_DAYS))
     }
 
     @Transactional(readOnly = true)
     fun overview(
         days: Int, end: LocalDate?, page: Int, feature: SecurityFeature?, stage: SecurityStage?,
         reason: BlockReason?, review: String?,
+        eventType: SecurityEventType = SecurityEventType.BLOCK,
     ): SecurityMonitoringResult {
         val today = LocalDate.now(clock)
         val to = end ?: today
@@ -40,10 +53,11 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
         val filter = SecurityEventFilter(
             from.atStartOfDay(), to.plusDays(1).atStartOfDay(), feature, stage, reason,
             review == "PENDING", review?.takeUnless { it == "PENDING" }?.let(ReviewVerdict::valueOf),
+            eventType,
         )
         // 지표 전체와 필터가 적용되는 이력 목록은 동일한 DB 스냅샷에서 읽는다.
         val metrics = repository.metrics(from, to)
-        val blocks = repository.blocks(from, to)
+        val (blocks, detections) = repository.eventCounts(from, to).partition { it.type == SecurityEventType.BLOCK }
         // 일부만 집계된 값을 조회 기간 전체의 공동 검사 수로 표시하지 않는다.
         val jointChecks = metrics.mapNotNull { it.joint }.takeIf { it.size == metrics.size }?.sum()
         val daily = (0 until days).associate { index ->
@@ -68,7 +82,13 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
             blocks.filter { it.verdict == null }.sumOf { it.count }, metrics.maxOfOrNull { it.lastReceivedAt },
             repository.events(filter, (currentPage - 1L) * PAGE_SIZE, PAGE_SIZE), total, currentPage, PAGE_SIZE,
             metrics.sumOf { it.nemo }, metrics.sumOf { it.presidio }, jointChecks, metrics.sumOf { it.masked },
-            SecurityEngine.entries.associateWith { engine -> blocks.filter { it.engine == engine }.sumOf { it.count } },
+            SecurityEngine.entries.filterNot { it == SecurityEngine.CHEEZONE }
+                .associateWith { engine -> blocks.filter { it.engine == engine }.sumOf { it.count } },
+            CheezOneResult(
+                metrics.sumOf { it.cheezone }, metrics.sumOf { it.cheezoneMs }, metrics.sumOf { it.cheezoneIncomplete },
+                detections.sumOf { it.count }, detections.filter { it.verdict == null }.sumOf { it.count },
+                ReviewVerdict.entries.associateWith { key -> detections.filter { it.verdict == key }.sumOf { it.count } },
+            ),
         )
     }
 
@@ -89,5 +109,6 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
 
     private companion object {
         const val PAGE_SIZE = 10
+        const val RETENTION_DAYS = 30L
     }
 }

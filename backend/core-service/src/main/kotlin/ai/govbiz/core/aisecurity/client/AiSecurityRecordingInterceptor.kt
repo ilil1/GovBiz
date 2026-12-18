@@ -1,12 +1,17 @@
 package ai.govbiz.core.aisecurity.client
 
+import ai.govbiz.core._common.helper.AiPiiMaskingHelper
 import ai.govbiz.core._common.helper.AiTraceIdHelper
 import ai.govbiz.core.aisecurity.client.dto.AiSecurityCountPayload
+import ai.govbiz.core.aisecurity.client.dto.AiSecurityReviewPayload
 import ai.govbiz.core.aisecurity.domain.BlockReason
+import ai.govbiz.core.aisecurity.domain.SecurityAnswerState
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
+import ai.govbiz.core.aisecurity.domain.SecurityReviewContext
 import ai.govbiz.core.aisecurity.domain.SecurityStage
 import ai.govbiz.core.aisecurity.domain.StageChecks
 import ai.govbiz.core.aisecurity.service.SecurityMonitoringService
+import java.util.Base64
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpRequest
 import org.springframework.http.client.ClientHttpRequestExecution
@@ -24,6 +29,7 @@ class AiSecurityRecordingInterceptor(
 
     override fun intercept(request: HttpRequest, body: ByteArray, execution: ClientHttpRequestExecution): ClientHttpResponse {
         // RestClient가 오류 상태를 예외로 바꾸기 전에 422를 포함한 모든 응답에서 집계한다.
+        request.headers.set(REVIEW_HEADER, "v1")
         val response = execution.execute(request, body)
         val raw = response.headers.getFirst("X-GovBiz-AI-Security") ?: return response
         val feature = SecurityFeature.of(request.uri.path)
@@ -35,13 +41,60 @@ class AiSecurityRecordingInterceptor(
                     BlockReason.CREDENTIAL to it.credential,
                     BlockReason.PERSONAL to it.personal,
                     BlockReason.POLICY to it.policy,
-                ), it.nemo, it.presidio, it.masked, it.joint)
+                ), it.nemo, it.presidio, it.masked, it.joint,
+                    it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.detections)
             }
-            service.record(feature, checks, AiTraceIdHelper.resolve(request, response))
+            val context = response.headers.getFirst(REVIEW_HEADER)?.let { reviewContext(it, checks, request.uri.path) }
+            service.record(feature, checks, AiTraceIdHelper.resolve(request, response), context)
         } catch (error: Exception) {
             // 통계 저장 장애가 원래의 차단 응답이나 정상 응답을 바꾸지 않도록 한다.
             log.warn("ai_security_not_recorded feature={} error={}", feature, error.javaClass.simpleName)
         }
         return response
+    }
+
+    // 잘못된 발췌가 도착해도 정상적인 집계와 검토 이력은 보존한다.
+    private fun reviewContext(encoded: String, checks: List<StageChecks>, path: String): SecurityReviewContext? = try {
+        require(encoded.length <= 4096)
+        val payload = json.readValue(Base64.getDecoder().decode(encoded), AiSecurityReviewPayload::class.java)
+        val output = checks.firstOrNull { it.stage == SecurityStage.OUTPUT }
+        val state = when {
+            output != null && output.blocked.values.any { it > 0 } -> SecurityAnswerState.BLOCKED
+            output != null && !payload.answer.isNullOrBlank() -> SecurityAnswerState.GENERATED
+            checks.any { it.stage != SecurityStage.TOOL && it.blocked.values.any { count -> count > 0 } } ->
+                SecurityAnswerState.NOT_GENERATED
+            else -> SecurityAnswerState.UNAVAILABLE
+        }
+        // 공고를 한 묶음으로 검사한 경로에서만 해당 구간과 점수를 한 건으로 연결한다.
+        val document = checks.singleOrNull { it.stage == SecurityStage.DOCUMENT }
+        val notice = if (path in NOTICE_PATHS && document?.detections?.size == 1) {
+            runCatching { excerpt(payload.noticeExcerpt, 800) }.getOrNull()
+        } else null
+        SecurityReviewContext(
+            excerpt(payload.question, 240),
+            if (output == null) null else excerpt(payload.answer, 480),
+            state,
+            notice,
+        )
+    } catch (error: Exception) {
+        log.warn("ai_security_review_omitted error={}", error.javaClass.simpleName)
+        null
+    }
+
+    private fun excerpt(value: String?, limit: Int): String? {
+        if (value.isNullOrBlank()) return null
+        require(value.codePointCount(0, value.length) <= limit && value.none(Char::isISOControl))
+        if (CREDENTIAL.containsMatchIn(value)) return "[인증정보 포함 · 비공개]"
+        return AiPiiMaskingHelper.mask(value)
+    }
+
+    private companion object {
+        const val REVIEW_HEADER = "X-GovBiz-AI-Review"
+        val NOTICE_PATHS = setOf(
+            "/internal/v1/support-program-evidence/answers",
+            "/internal/v1/support-program-rankings/rank",
+            "/internal/v1/assistant/agent",
+        )
+        val CREDENTIAL = Regex("""(?i)\b(?:bearer|authorization|password|api[_ -]?key|access[_ -]?token)\b|비밀번호|인증키|접근\s*토큰|\bsk-[a-z0-9_-]{10,}""")
     }
 }

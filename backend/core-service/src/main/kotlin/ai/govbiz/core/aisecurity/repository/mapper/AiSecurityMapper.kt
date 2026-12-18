@@ -2,8 +2,10 @@ package ai.govbiz.core.aisecurity.repository.mapper
 
 import ai.govbiz.core.aisecurity.domain.BlockReason
 import ai.govbiz.core.aisecurity.domain.ReviewVerdict
+import ai.govbiz.core.aisecurity.domain.SecurityAnswerState
 import ai.govbiz.core.aisecurity.domain.SecurityEngine
 import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
+import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityStage
 import java.time.LocalDate
@@ -21,9 +23,12 @@ data class SecurityMetricDbRow(
     var presidio: Long = 0,
     var masked: Long = 0,
     var joint: Long? = null,
+    var cheezone: Long = 0,
+    var cheezoneMs: Long = 0,
+    var cheezoneIncomplete: Long = 0,
 )
 
-data class SecurityBlockCountDbRow(
+data class SecurityEventCountDbRow(
     var date: LocalDate? = null,
     var feature: SecurityFeature? = null,
     var stage: SecurityStage? = null,
@@ -31,6 +36,7 @@ data class SecurityBlockCountDbRow(
     var verdict: ReviewVerdict? = null,
     var count: Long = 0,
     var engine: SecurityEngine? = null,
+    var type: SecurityEventType? = null,
 )
 
 data class SecurityEventDbRow(
@@ -41,8 +47,19 @@ data class SecurityEventDbRow(
     var reason: BlockReason? = null,
     var traceId: String? = null,
     var engine: SecurityEngine? = null,
+    var type: SecurityEventType = SecurityEventType.BLOCK,
+    var scoreBps: Int? = null,
+    var noticeExcerpt: String? = null,
     var version: Int = 0,
     var verdict: ReviewVerdict? = null,
+)
+
+data class SecurityContextDbRow(
+    var id: Long = 0,
+    var question: String? = null,
+    var answer: String? = null,
+    var answerState: SecurityAnswerState? = null,
+    var noticeExcerpt: String? = null,
 )
 
 data class SecurityReviewDbRow(
@@ -56,9 +73,15 @@ data class SecurityReviewDbRow(
 @Mapper
 interface AiSecurityMapper {
     fun increment(@Param("rows") rows: List<SecurityMetricDbRow>): Int
-    fun insertEvents(@Param("rows") rows: List<SecurityEventDbRow>): Int
+    fun insertEvents(
+        @Param("rows") rows: List<SecurityEventDbRow>,
+        @Param("question") question: String?, @Param("answer") answer: String?,
+        @Param("answerState") answerState: SecurityAnswerState?,
+    ): Int
+    fun context(@Param("id") id: Long, @Param("since") since: LocalDateTime): SecurityContextDbRow?
+    fun expireExcerpts(@Param("before") before: LocalDateTime): Int
     fun metrics(@Param("from") from: LocalDate, @Param("to") to: LocalDate): List<SecurityMetricDbRow>
-    fun blocks(@Param("start") start: LocalDateTime, @Param("until") until: LocalDateTime): List<SecurityBlockCountDbRow>
+    fun eventCounts(@Param("start") start: LocalDateTime, @Param("until") until: LocalDateTime): List<SecurityEventCountDbRow>
     fun events(
         @Param("filter") filter: SecurityEventFilter, @Param("offset") offset: Long, @Param("size") size: Int,
     ): List<SecurityEventDbRow>

@@ -514,7 +514,9 @@ dependencies = [
     { name = "langgraph" },
     { name = "mcp" },
     { name = "nemoguardrails" },
+    { name = "numpy" },
     { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
+    { name = "onnxruntime", version = "1.32.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
     { name = "openai" },
     { name = "openai-agents" },
     { name = "openpyxl" },
@@ -523,6 +525,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "qdrant-client" },
     { name = "tiktoken" },
+    { name = "tokenizers" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -545,6 +548,8 @@ requires-dist = [
     { name = "langgraph", specifier = ">=1.0,<2" },
     { name = "mcp", specifier = "==2.1.0" },
     { name = "nemoguardrails", specifier = "==0.25.0" },
+    { name = "numpy", specifier = ">=2,<3" },
+    { name = "onnxruntime", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'", specifier = ">=1.23.2,<2" },
     { name = "onnxruntime", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'", specifier = "<=1.23.2" },
     { name = "openai", specifier = ">=3.1.0,<4.0.0" },
     { name = "openai-agents", specifier = ">=0.22.0,<0.23.0" },
@@ -555,6 +560,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.4.0,<10.0.0" },
     { name = "qdrant-client", specifier = ">=1.17.0,<1.18.0" },
     { name = "tiktoken", specifier = ">=0.12.0,<0.13.0" },
+    { name = "tokenizers", specifier = ">=0.23,<0.24" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.35.0,<1.0.0" },
 ]
 provides-extras = ["dev"]

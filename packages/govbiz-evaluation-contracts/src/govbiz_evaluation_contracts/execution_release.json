@@ -17,7 +17,7 @@
     "code_sha256": "5130f61b4f41a0eb32b261f6fee65779b0166992c9d5f26d60959b0d63724e30"
   },
   "evaluation": {
-    "sha256": "7e3269cdad0548dbfc172d053cd6327b389ea80eb5f2ea6ae797412a62be304a",
+    "sha256": "5abd344adb68857fb440a4a2cab454d1b2d1d71acf232e1ac70021a3935554ba",
     "files": {
       "packages/govbiz-evaluation-contracts/src/govbiz_evaluation_contracts/model_operations.py": "3b37c17e24040023ec9a5f07592ce9d914da3bb9953bd2f8bc50c320be37e224",
       "evaluation/support-program-evidence/evaluate.py": "6b07adf1c541b2c314f1f1f2faee3032db0607c6871633f1be5d34e044eb3ce0",
@@ -34,13 +34,13 @@
       "packages/govbiz-evaluation-contracts/pyproject.toml": "22cef0c51b1f8eb1f80e7a0c1bc77e626ec4bfedf793fbad3b1082579388d4a6",
       "evaluation/pyproject.toml": "c3ab3e5958f3d1c54166bf1293ad9f2d5f56ac2604f7c4efb239e085577139c8",
       "pipelines/pyproject.toml": "68a38010bbc66e39df3283d8cd53617c8dc9f5cd037752de89b452769aaef972",
-      "pipelines/uv.lock": "311139ba9a68bacd78105188df24bb8f802471361b9ca1892e5f26e7d25a20ce"
+      "pipelines/uv.lock": "7112b7a14d7d02654ffef1861d056e1de7bf4c2f6aab71c8c9657acd23a19a9f"
     },
-    "version": "7e3269cdad0548dbfc172d053cd6327b389ea80eb5f2ea6ae797412a62be304a",
+    "version": "5abd344adb68857fb440a4a2cab454d1b2d1d71acf232e1ac70021a3935554ba",
     "scope": "fixed-answer-context-only"
   },
   "generation": {
-    "sha256": "cb3872e3e8dd5ac7055bd1f8a6d3da4eda518fe6d85095eebbfc24b8ebfadcf1",
+    "sha256": "091adc2b636f609224a0292c8697e554810e100a4ef37c3be38df0368d377be0",
     "files": {
       "evaluation/support-program-evidence/evaluate.py": "6b07adf1c541b2c314f1f1f2faee3032db0607c6871633f1be5d34e044eb3ce0",
       "backend/ai-service/app/config.py": "7fc38debcdfb14249e64a195373072d14fc124406f0753d421118f197b16918d",
@@ -56,7 +56,7 @@
       "packages/govbiz-evaluation-contracts/pyproject.toml": "22cef0c51b1f8eb1f80e7a0c1bc77e626ec4bfedf793fbad3b1082579388d4a6",
       "evaluation/pyproject.toml": "c3ab3e5958f3d1c54166bf1293ad9f2d5f56ac2604f7c4efb239e085577139c8",
       "pipelines/pyproject.toml": "68a38010bbc66e39df3283d8cd53617c8dc9f5cd037752de89b452769aaef972",
-      "pipelines/uv.lock": "311139ba9a68bacd78105188df24bb8f802471361b9ca1892e5f26e7d25a20ce"
+      "pipelines/uv.lock": "7112b7a14d7d02654ffef1861d056e1de7bf4c2f6aab71c8c9657acd23a19a9f"
     },
     "prompt_sha256": "d1da6572a30b3e63a65d5820e07f29088276cd6eae23db55661349d388c0b626",
     "settings": {

@@ -11,6 +11,11 @@ import java.time.LocalDateTime
 
 data class SecurityTotals(val checks: Long, val blocked: Long)
 
+data class CheezOneResult(
+    val checks: Long, val elapsedMs: Long, val incomplete: Long, val detections: Long,
+    val unreviewed: Long, val verdicts: Map<ReviewVerdict, Long>,
+)
+
 data class SecurityMonitoringResult(
     val daily: Map<LocalDate, SecurityTotals>,
     val stages: Map<SecurityStage, SecurityTotals>,
@@ -28,4 +33,5 @@ data class SecurityMonitoringResult(
     val jointChecks: Long?,
     val masked: Long,
     val engineBlocks: Map<SecurityEngine, Long>,
+    val cheezone: CheezOneResult,
 )

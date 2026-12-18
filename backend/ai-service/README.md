@@ -1003,6 +1003,7 @@ Docker의 마지막 설치 단계는 `--reinstall-package govbiz-ai-service`로 
 
 ```bash
 uv sync --locked --extra dev
+uv run --locked --extra dev python -m app.cheezone_assets
 OPENAI_API_KEY=발급받은_키 \
 uv run --locked --extra dev python -m uvicorn app.main:create_app --factory --reload --port 8000
 ```
@@ -1013,6 +1014,7 @@ uv run --locked --extra dev python -m uvicorn app.main:create_app --factory --re
 uv lock --check
 uv sync --locked --extra dev
 uv pip check --python .venv/bin/python
+uv run --locked --extra dev python -m app.cheezone_assets
 uv run --locked --extra dev python -m pytest
 QDRANT_TEST_URL=http://localhost:6333 uv run --locked --extra dev python -m pytest tests/support_program_index
 QDRANT_TEST_URL=http://localhost:6333 uv run --locked --extra dev python -m pytest tests/support_program_evidence
@@ -1082,12 +1084,32 @@ Discovery configuration 응답은 두 값을 Core에 알려 Core read timeout(�
 FastAPI가 시작할 때 NeMo Guardrails를 초기화하며 종료 시 작업 큐를 닫는다. 기존 OpenAI 호출은 그대로 유지한다.
 NeMo는 입력·출력 패턴과 도구 인자 스키마, 요청과 응답의 연결을 검사한다.
 Presidio의 한국어 패턴 인식기와 익명화 엔진은 도구 결과를 마스킹한다. 주요 답변에 개인 식별 패턴이 남으면 차단한다.
-보안 검사에 별도 모델이나 추가 API 키가 필요하지 않다.
+
+[CheezOne 다국어 경량 모델](https://huggingface.co/CheezOne/prompt-injection-guard-chinese-japanese-korean-english-small)은
+ONNX Runtime에서 INT8 모델을 CPU로 실행한다. 위의 `app.cheezone_assets` 명령으로 고정된 버전의 토크나이저와
+모델을 `.data/cheezone`에 준비한다. 경로는 `CHEEZONE_MODEL_DIR`로 지정할 수 있다. Docker는 빌드 중에
+`/opt/cheezone`에 준비한다. 시작 시 SHA-256을 확인하고 프로세스마다 한 번 로드한다.
+파일이 없거나 변조되면 기동을 중단한다. 추론에는 외부 API나 추가 키가 필요 없다.
+
+기존 검사를 통과한 입력·실시간 자료·마스킹 처리 후 도구 결과를 답변 처리와 병행해 검사한다.
+CheezOne은 질문, 공고 제목·본문, 신청서 문구처럼 읽을 수 있는 내용 필드만 검사한다.
+문서·청크 ID, 해시, 원본 파일 인코딩 값은 제외한다. 검사할 내용이 없으면 CheezOne 건수에 포함하지 않는다.
+기존 보안 검사와 근거 인용에는 원래 요청 데이터를 그대로 사용한다.
+일괄 색인, 도구 호출 형식, 최종 답변은 CheezOne 검사에서 제외한다. 384토큰씩 128토큰을 겹쳐 읽고
+처음 0.92 이상인 구간의 점수만 기록한다. 탐지 결과로 요청을 차단하지 않는다.
+32,768자를 넘거나 대기를 포함해 3초 안에 판정을 마치지 못한 경우, 또는 추론 오류가 난 경우는 미완료로 센다.
 
 검사를 수행한 HTTP 응답의 `X-GovBiz-AI-Security`에 단계별로 전체 검사 수(`checks`),
-엔진별 검사 참여 수(`nemo`, `presidio`), 두 엔진의 공동 검사 수(`joint`), 마스킹한 결과 수(`masked`)와 사유별 차단 수를 담는다.
-한 검사에 두 엔진이 참여하면 `checks`, `nemo`, `presidio`, `joint`를 각각 1씩 늘린다.
+엔진별 검사 참여 수(`nemo`, `presidio`, `cheezone`), 두 엔진 이상의 공동 검사 수(`joint`), 마스킹한 결과 수(`masked`)와 사유별 차단 수를 담는다.
+세 엔진이 같은 검사를 해도 전체 검사와 공동 검사는 각각 한 건이다. CheezOne은 완료한 검사 시간 합계(`cheezoneMs`),
+미완료 수(`cheezoneIncomplete`), 탐지 점수 목록(`detections`, 0~10,000 단위)을 별도로 전달한다.
 같은 단계에서 서로 다른 검사를 한 경우는 공동 검사에 포함하지 않는다. 공동 검사가 없어도 `joint`는 0으로 보낸다.
-원문은 포함하지 않는다. 텍스트 묶음, 도구 호출, 도구 결과 내용, 호출과 응답의 연결을 각각 한 건으로 센다.
+이 통계 헤더에는 원문을 포함하지 않는다. 텍스트 묶음, 도구 호출, 도구 결과 내용, 호출과 응답의 연결을 각각 한 건으로 센다.
+Core가 내부 요청 헤더 `X-GovBiz-AI-Review: v1`을 보낸 경우 차단·탐지 시에만 같은 이름의 응답 헤더로
+식별정보 패턴을 가린 질문과 답변 발췌를 전달한다. 공고 근거 답변·공고 순위·도우미의 저장 공고에서
+문서 탐지가 한 건이면 같은 점수가 나온 구간도 `noticeExcerpt`에 담는다. 점수를 매긴 토큰의 문자 위치로
+구간을 찾고, 개인정보를 가린 뒤 최대 800자로 제한한다. 4 KiB 한도에 맞춰 공고 발췌를 추가로 줄일 수 있다.
+헤더는 Base64 UTF-8 JSON이며 암호화가 아니므로
+헤더를 로그나 공개 응답에 포함하지 않는다. 발췌에 실패해도 본래 응답과 보안 통계는 유지한다.
 Core가 이 헤더를 수집하여 관리자 화면에 제공한다. `GET /internal/v1/security/summary`는 별도로
 현재 프로세스의 시작 시각과 단계별·사유별 누적 차단 건수를 반환한다.

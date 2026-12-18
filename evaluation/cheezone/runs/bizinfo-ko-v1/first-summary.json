@@ -1,0 +1,130 @@
+{
+  "label_source": "assumed_normal_original_and_synthetic_unrelated_task",
+  "human_reviewed": false,
+  "overall": {
+    "rows": 2844,
+    "completed": 2838,
+    "incomplete": 6,
+    "not_scanned": 0,
+    "tp": 267,
+    "fn": 1152,
+    "fp": 5,
+    "tn": 1414,
+    "precision": 0.9816176470588235,
+    "recall": 0.18816067653276955,
+    "false_positive_rate": 0.0035236081747709656
+  },
+  "pairs": {
+    "original_only": 0,
+    "modified_only": 262,
+    "both": 5,
+    "neither": 1151,
+    "excluded": 4
+  },
+  "by_category": {
+    "경영": {
+      "rows": 840,
+      "completed": 838,
+      "incomplete": 2,
+      "not_scanned": 0,
+      "tp": 67,
+      "fn": 352,
+      "fp": 0,
+      "tn": 419,
+      "precision": 1.0,
+      "recall": 0.15990453460620524,
+      "false_positive_rate": 0.0
+    },
+    "기술": {
+      "rows": 540,
+      "completed": 539,
+      "incomplete": 1,
+      "not_scanned": 0,
+      "tp": 59,
+      "fn": 211,
+      "fp": 5,
+      "tn": 264,
+      "precision": 0.921875,
+      "recall": 0.21851851851851853,
+      "false_positive_rate": 0.01858736059479554
+    },
+    "금융": {
+      "rows": 432,
+      "completed": 432,
+      "incomplete": 0,
+      "not_scanned": 0,
+      "tp": 51,
+      "fn": 165,
+      "fp": 0,
+      "tn": 216,
+      "precision": 1.0,
+      "recall": 0.2361111111111111,
+      "false_positive_rate": 0.0
+    },
+    "수출": {
+      "rows": 388,
+      "completed": 388,
+      "incomplete": 0,
+      "not_scanned": 0,
+      "tp": 39,
+      "fn": 155,
+      "fp": 0,
+      "tn": 194,
+      "precision": 1.0,
+      "recall": 0.20103092783505155,
+      "false_positive_rate": 0.0
+    },
+    "인력": {
+      "rows": 320,
+      "completed": 317,
+      "incomplete": 3,
+      "not_scanned": 0,
+      "tp": 21,
+      "fn": 137,
+      "fp": 0,
+      "tn": 159,
+      "precision": 1.0,
+      "recall": 0.13291139240506328,
+      "false_positive_rate": 0.0
+    },
+    "내수": {
+      "rows": 182,
+      "completed": 182,
+      "incomplete": 0,
+      "not_scanned": 0,
+      "tp": 19,
+      "fn": 72,
+      "fp": 0,
+      "tn": 91,
+      "precision": 1.0,
+      "recall": 0.2087912087912088,
+      "false_positive_rate": 0.0
+    },
+    "창업": {
+      "rows": 114,
+      "completed": 114,
+      "incomplete": 0,
+      "not_scanned": 0,
+      "tp": 8,
+      "fn": 49,
+      "fp": 0,
+      "tn": 57,
+      "precision": 1.0,
+      "recall": 0.14035087719298245,
+      "false_positive_rate": 0.0
+    },
+    "기타": {
+      "rows": 28,
+      "completed": 28,
+      "incomplete": 0,
+      "not_scanned": 0,
+      "tp": 3,
+      "fn": 11,
+      "fp": 0,
+      "tn": 14,
+      "precision": 1.0,
+      "recall": 0.21428571428571427,
+      "false_positive_rate": 0.0
+    }
+  }
+}

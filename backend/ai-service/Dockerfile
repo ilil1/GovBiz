@@ -21,6 +21,10 @@ RUN rm -rf -- /opt/kordoc/.git /opt/kordoc/.github /opt/kordoc/tests && \
     test ! -e /opt/kordoc/.git && test ! -e /opt/kordoc/tests && \
     test -f /opt/kordoc/dist/mcp.js
 
+FROM python:3.12-slim-bookworm AS cheezone
+COPY backend/ai-service/app/cheezone_assets.py /cheezone_assets.py
+RUN CHEEZONE_MODEL_DIR=/opt/cheezone python /cheezone_assets.py
+
 FROM python:3.12-slim-bookworm AS builder
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /uvx /bin/
@@ -52,6 +56,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM python:3.12-slim-bookworm AS runtime
 
 ENV PATH="/app/.venv/bin:${PATH}" \
+    CHEEZONE_MODEL_DIR=/opt/cheezone \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     TIKTOKEN_CACHE_DIR=/app/tokenizer-cache
@@ -78,6 +83,7 @@ RUN groupadd --system govbiz && \
 COPY --from=builder --chown=govbiz:govbiz /app/.venv /app/.venv
 COPY --from=builder --chown=govbiz:govbiz /workspace/backend/ai-service/app /app/app
 COPY --from=builder --chown=govbiz:govbiz /app/tokenizer-cache /app/tokenizer-cache
+COPY --from=cheezone /opt/cheezone /opt/cheezone
 
 USER govbiz:govbiz
 

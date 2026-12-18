@@ -111,11 +111,19 @@ def contains_personal_data(text: str) -> bool:
     return any(recognizer.analyze(text, recognizer.supported_entities) for recognizer in _recognizers)
 
 
-def mask_tool_text(text: str) -> str:
+def mask_tool_text(text: str, *, span: tuple[int, int] | None = None) -> str:
     findings = [
         result for recognizer in (*_recognizers, _compact_business)
         for result in recognizer.analyze(text, recognizer.supported_entities)
     ]
+    if span is not None:
+        # 구간을 먼저 자르면 경계에 걸친 전화번호나 이메일 일부가 노출된다.
+        start, end = span
+        findings = [hit for hit in findings if hit.start < end and hit.end > start]
+        for hit in findings:
+            hit.start = max(hit.start, start) - start
+            hit.end = min(hit.end, end) - start
+        text = text[start:end]
     if not findings:
         return text
     return _anonymizer.anonymize(text=text, analyzer_results=findings, operators=_replacements).text

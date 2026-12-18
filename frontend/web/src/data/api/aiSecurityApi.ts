@@ -5,25 +5,37 @@ import { coreFetch } from './coreFetch'
 const feature = z.enum(['GOV_AGENT', 'SEARCH', 'EVIDENCE', 'ASSISTANT', 'APPLICATION', 'COMBINATION', 'INDEX', 'OTHER'])
 const stage = z.enum(['INPUT', 'DOCUMENT', 'TOOL_CALL', 'TOOL', 'OUTPUT'])
 const reason = z.enum(['INSTRUCTION', 'CREDENTIAL', 'PERSONAL', 'POLICY'])
-const engine = z.enum(['NEMO', 'PRESIDIO', 'GOVBIZ'])
+const blockingEngine = z.enum(['NEMO', 'PRESIDIO', 'GOVBIZ'])
+const eventType = z.enum(['BLOCK', 'DETECTION'])
 const verdict = z.enum(['CONFIRMED', 'FALSE_POSITIVE', 'DEFERRED'])
 const count = z.number().int().nonnegative()
 const id = z.string().regex(/^[1-9][0-9]*$/)
 const timestamp = z.iso.datetime({ offset: true })
 const totals = z.object({ checks: count, blocked: count })
 const event = z.object({
-  id, occurredAt: timestamp, feature, stage, reason, engine,
+  id, occurredAt: timestamp, feature, stage, reason, engine: blockingEngine.or(z.literal('CHEEZONE')),
+  eventType: eventType.optional(), scoreBps: count.max(10000).nullish(),
   traceId: z.string().regex(/^[0-9a-f]{32}$/).nullable(),
   version: count, verdict: verdict.nullable(),
 })
 const review = z.object({ version: count, verdict, reviewerId: id, reviewedAt: timestamp })
+const reviewContext = z.object({
+  question: z.string().max(480).nullish(),
+  answer: z.string().max(960).nullish(),
+  noticeExcerpt: z.string().max(1600).nullish(),
+  answerState: z.enum(['GENERATED', 'BLOCKED', 'NOT_GENERATED', 'UNAVAILABLE']).nullable(),
+})
 const overview = z.object({
   daily: z.array(totals.extend({ date: z.iso.date() })),
   stages: z.record(stage, totals),
   features: z.record(feature, totals),
   reasons: z.record(reason, count),
   protection: z.object({
-    nemoChecks: count, presidioChecks: count, jointChecks: count.nullish(), masked: count, blocks: z.record(engine, count),
+    nemoChecks: count, presidioChecks: count, jointChecks: count.nullish(), masked: count, blocks: z.record(blockingEngine, count),
+    cheezone: z.object({
+      checks: count, elapsedMs: count, incomplete: count, detections: count,
+      unreviewed: count, verdicts: z.record(verdict, count),
+    }).optional(),
   }),
   verdicts: z.record(verdict, count),
   unreviewed: count,
@@ -37,8 +49,10 @@ const overview = z.object({
 export type SecurityOverview = z.infer<typeof overview>
 export type SecurityEvent = z.infer<typeof event>
 export type SecurityReview = z.infer<typeof review>
+export type SecurityReviewContext = z.infer<typeof reviewContext>
 export type SecurityVerdict = SecurityReview['verdict']
 export type SecurityFilters = {
+  eventType?: SecurityEvent['eventType']
   feature?: SecurityEvent['feature']
   stage?: SecurityEvent['stage']
   reason?: SecurityEvent['reason']
@@ -74,7 +88,18 @@ export async function getSecurityOverview(
   const data = overview.parse(await response.json())
   const checks = data.daily.reduce((n, day) => n + day.checks, 0)
   const blocked = data.daily.reduce((n, day) => n + day.blocked, 0)
-  const { nemoChecks, presidioChecks, jointChecks, masked, blocks } = data.protection
+  const { nemoChecks, presidioChecks, jointChecks, masked, blocks, cheezone } = data.protection
+  const modelChecks = cheezone?.checks ?? 0
+  const detectionList = query.filters.eventType === 'DETECTION'
+  if ((detectionList && !cheezone) || (cheezone && (
+    modelChecks + cheezone.incomplete > Math.min(nemoChecks, checks - blocked)
+    || cheezone.detections > modelChecks || (!modelChecks && cheezone.elapsedMs !== 0)
+    || Object.values(cheezone.verdicts).reduce((n, v) => n + v, cheezone.unreviewed) !== cheezone.detections
+  )) || data.events.some(item => detectionList
+    ? item.eventType !== 'DETECTION' || item.engine !== 'CHEEZONE' || item.scoreBps == null
+    : item.eventType === 'DETECTION' || item.engine === 'CHEEZONE' || item.scoreBps != null)) {
+    throw new Error('CheezOne 탐지 집계 불일치')
+  }
   const consistent = [data.daily, Object.values(data.features), Object.values(data.stages)].every(rows =>
     rows.every(row => row.blocked <= row.checks)
     && rows.reduce((n, row) => n + row.checks, 0) === checks
@@ -82,7 +107,7 @@ export async function getSecurityOverview(
   )
   if (!consistent || data.daily.length !== query.days
     || nemoChecks > checks || presidioChecks > checks || masked > presidioChecks
-    || (jointChecks != null && (jointChecks > Math.min(nemoChecks, presidioChecks)
+    || (jointChecks != null && (jointChecks < modelChecks || jointChecks > Math.min(nemoChecks, presidioChecks + modelChecks)
       || nemoChecks - jointChecks > checks - presidioChecks))
     || blocks.NEMO > nemoChecks || blocks.PRESIDIO + masked > presidioChecks
     || blocks.GOVBIZ + blocks.NEMO + blocks.PRESIDIO !== blocked
@@ -97,6 +122,11 @@ export async function getSecurityOverview(
 export async function getSecurityReviews(eventId: string, signal: AbortSignal, onExpired: () => void) {
   const response = await request('events/' + eventId + '/reviews', onExpired, { signal })
   return z.array(review).parse(await response.json())
+}
+
+export async function getSecurityContext(eventId: string, signal: AbortSignal, onExpired: () => void) {
+  const response = await request('events/' + eventId + '/context', onExpired, { signal })
+  return reviewContext.parse(await response.json())
 }
 
 export async function saveSecurityReview(

@@ -18,8 +18,10 @@ dependencies = [
     "langgraph>=1.0,<2",
     "langfuse==4.15.6",
     "nemoguardrails==0.25.0",
+    "numpy>=2,<3",
     # Intel Mac용 Python 3.12 wheel을 제공하는 버전을 통합 테스트에도 적용한다.
     "onnxruntime<=1.23.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "onnxruntime>=1.23.2,<2; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "openai>=3.1.0,<4.0.0",
     "openai-agents>=0.22.0,<0.23.0",
     "presidio-analyzer==2.2.366",
@@ -27,6 +29,7 @@ dependencies = [
     "pydantic>=2.12.2,<3.0.0",
     "qdrant-client>=1.17.0,<1.18.0",
     "tiktoken>=0.12.0,<0.13.0",
+    "tokenizers>=0.23,<0.24",
     "uvicorn[standard]>=0.35.0,<1.0.0",
     "openpyxl==3.1.5",
 ]

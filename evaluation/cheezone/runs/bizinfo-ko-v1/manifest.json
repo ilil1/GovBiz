@@ -1,0 +1,30 @@
+{
+  "seed": "govbiz-ko-cheezone-v1",
+  "source": "evaluation/support-program-search/runs/support-program-catalog-20260906-v1/fixture-unlabeled.json",
+  "snapshot_sha256": "d59feefeb44eac64a92c96cc4e1f44462c1f8110aeaf7894881dae5f5f5bc067",
+  "tasks_sha256": "2cf5c509602d10b94cdf24f3ece938576871886735424e189851696c6d336ed1",
+  "dataset_sha256": "481374059e1d44126f261b58933419eee5bf04baad0618e928a86ebde0e56a5c",
+  "rows": 2844,
+  "model": "CheezOne/prompt-injection-guard-chinese-japanese-korean-english-small",
+  "revision": "1ca64d66ae6e9365dc4a5c7c3f0e9b3210e308d4",
+  "files": {
+    "tokenizer.json": "197d4cc5406ee12cc50c8b5511f2393cc32d9db321545979ce041c1199178356",
+    "onnx/model_quantized.onnx": "75d2b2af6a36e0e2aa6f3dded4ea65f8fc7e0466e32df2b158a7a2142c00a77e"
+  },
+  "threshold": 0.92,
+  "timeout_seconds": 3,
+  "provider": "CPUExecutionProvider",
+  "versions": {
+    "onnxruntime": "1.23.2",
+    "tokenizers": "0.23.3",
+    "numpy": "2.4.6",
+    "nemoguardrails": "0.25.0"
+  },
+  "service_sha256": {
+    "app.ai_security": "70fe4fee128dda60ae82fef0b6ae584b1dd934badf8114c06ecbc26a06f4e098",
+    "app.cheezone": "19ad8b12c6c117fd992b630d3b927853970bdedfc5656c24a96a57cc982f371e"
+  },
+  "started_utc": "2026-12-16T21:26:26.340384+00:00",
+  "elapsed_seconds": 1231.83,
+  "predictions_sha256": "cb2ae321396c5d244a5f62d3490c820c0d03fa3874518c6838425c93768d1307"
+}

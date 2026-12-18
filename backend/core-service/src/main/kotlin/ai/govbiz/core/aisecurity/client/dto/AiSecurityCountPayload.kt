@@ -1,5 +1,7 @@
 package ai.govbiz.core.aisecurity.client.dto
 
+data class AiSecurityReviewPayload(val question: String?, val answer: String?, val noticeExcerpt: String? = null)
+
 data class AiSecurityCountPayload(
     val stage: String,
     val checks: Int,
@@ -11,4 +13,8 @@ data class AiSecurityCountPayload(
     val presidio: Int = 0,
     val masked: Int = 0,
     val joint: Int? = null,
+    val cheezone: Int = 0,
+    val cheezoneMs: Long = 0,
+    val cheezoneIncomplete: Int = 0,
+    val detections: List<Int> = emptyList(),
 )

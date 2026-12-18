@@ -1,11 +1,16 @@
 package ai.govbiz.core.aisecurity.repository
 
-import ai.govbiz.core.aisecurity.domain.BlockCount
+import ai.govbiz.core.aisecurity.domain.BlockReason
+import ai.govbiz.core.aisecurity.domain.SecurityEngine
 import ai.govbiz.core.aisecurity.domain.SecurityEvent
+import ai.govbiz.core.aisecurity.domain.SecurityEventCount
 import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
+import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityMetric
 import ai.govbiz.core.aisecurity.domain.SecurityReview
+import ai.govbiz.core.aisecurity.domain.SecurityReviewContext
+import ai.govbiz.core.aisecurity.domain.SecurityStage
 import ai.govbiz.core.aisecurity.domain.StageChecks
 import ai.govbiz.core.aisecurity.repository.mapper.AiSecurityMapper
 import ai.govbiz.core.aisecurity.repository.mapper.SecurityEventDbRow
@@ -21,10 +26,14 @@ import org.springframework.transaction.annotation.Transactional
 class AiSecurityRepository(private val mapper: AiSecurityMapper) {
     // 사용자 업무가 차단으로 롤백되더라도 검사 집계와 차단 이력은 함께 남긴다.
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    fun record(at: LocalDateTime, feature: SecurityFeature, checks: List<StageChecks>, traceId: String?) {
+    fun record(
+        at: LocalDateTime, feature: SecurityFeature, checks: List<StageChecks>, traceId: String?,
+        context: SecurityReviewContext? = null,
+    ) {
         mapper.increment(checks.sortedBy { it.stage }.map {
             SecurityMetricDbRow(at.toLocalDate(), feature, it.stage, it.checks.toLong(), at,
-                it.nemo.toLong(), it.presidio.toLong(), it.masked.toLong(), it.jointChecks()?.toLong())
+                it.nemo.toLong(), it.presidio.toLong(), it.masked.toLong(), it.jointChecks()?.toLong(),
+                it.cheezone.toLong(), it.cheezoneMs, it.cheezoneIncomplete.toLong())
         })
         val events = checks.flatMap { check ->
             check.blocked.flatMap { (reason, count) ->
@@ -32,30 +41,44 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
                     SecurityEventDbRow(occurredAt = at, feature = feature, stage = check.stage, reason = reason,
                         traceId = traceId, engine = check.engine(reason))
                 }
+            } + check.detections.map { score ->
+                SecurityEventDbRow(occurredAt = at, feature = feature, stage = check.stage,
+                    reason = BlockReason.INSTRUCTION, traceId = traceId, engine = SecurityEngine.CHEEZONE,
+                    type = SecurityEventType.DETECTION, scoreBps = score,
+                    noticeExcerpt = if (check.stage == SecurityStage.DOCUMENT && check.detections.size == 1) {
+                        context?.noticeExcerpt
+                    } else null)
             }
         }
-        if (events.isNotEmpty()) mapper.insertEvents(events)
+        if (events.isNotEmpty()) mapper.insertEvents(events, context?.question, context?.answer, context?.answerState)
     }
 
     fun metrics(from: LocalDate, to: LocalDate) = mapper.metrics(from, to).map {
         SecurityMetric(requireNotNull(it.date), requireNotNull(it.feature), requireNotNull(it.stage),
-            it.checks, requireNotNull(it.lastReceivedAt), it.nemo, it.presidio, it.masked, it.joint)
+            it.checks, requireNotNull(it.lastReceivedAt), it.nemo, it.presidio, it.masked, it.joint,
+            it.cheezone, it.cheezoneMs, it.cheezoneIncomplete)
     }
 
-    fun blocks(from: LocalDate, to: LocalDate) =
-        mapper.blocks(from.atStartOfDay(), to.plusDays(1).atStartOfDay()).map {
-            BlockCount(requireNotNull(it.date), requireNotNull(it.feature), requireNotNull(it.stage),
-                requireNotNull(it.reason), it.verdict, it.count, requireNotNull(it.engine))
+    fun eventCounts(from: LocalDate, to: LocalDate) =
+        mapper.eventCounts(from.atStartOfDay(), to.plusDays(1).atStartOfDay()).map {
+            SecurityEventCount(requireNotNull(it.date), requireNotNull(it.feature), requireNotNull(it.stage),
+                requireNotNull(it.reason), it.verdict, it.count, requireNotNull(it.engine), requireNotNull(it.type))
         }
 
     fun count(filter: SecurityEventFilter) = mapper.count(filter)
 
     fun events(filter: SecurityEventFilter, offset: Long, size: Int) = mapper.events(filter, offset, size).map {
         SecurityEvent(it.id, requireNotNull(it.occurredAt), requireNotNull(it.feature), requireNotNull(it.stage),
-            requireNotNull(it.reason), it.traceId, it.version, it.verdict, requireNotNull(it.engine))
+            requireNotNull(it.reason), it.traceId, it.version, it.verdict, requireNotNull(it.engine), it.type, it.scoreBps)
     }
 
     fun version(id: Long) = mapper.version(id)
+
+    fun context(id: Long, since: LocalDateTime) = mapper.context(id, since)?.let {
+        SecurityReviewContext(it.question, it.answer, it.answerState, it.noticeExcerpt)
+    }
+
+    fun expireExcerpts(before: LocalDateTime) = mapper.expireExcerpts(before)
 
     fun history(id: Long) = mapper.history(id).map {
         SecurityReview(it.version, requireNotNull(it.verdict), it.reviewerId, requireNotNull(it.reviewedAt))

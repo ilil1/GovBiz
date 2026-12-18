@@ -157,6 +157,7 @@ jobs:
           - 6333:6333
     env:
       QDRANT_TEST_URL: http://127.0.0.1:6333
+      CHEEZONE_MODEL_DIR: ${{ github.workspace }}/backend/ai-service/.data/cheezone
     defaults:
       run:
         working-directory: backend/ai-service
@@ -191,6 +192,9 @@ jobs:
       - name: Check installed dependencies
         run: uv pip check --python .venv/bin/python
 
+      - name: Verify pinned CheezOne ONNX model
+        run: python -m app.cheezone_assets
+
       - name: Test
         run: uv run --locked --extra dev python -m pytest
 
@@ -214,6 +218,9 @@ jobs:
 
       - name: Test conversation evaluation cases and replay tools without model calls
         run: uv run --locked --extra dev python -m pytest ../../evaluation/support-program-conversation
+
+      - name: Verify Korean CheezOne benchmark data and saved metrics offline
+        run: uv run --locked --extra dev --offline python -m pytest ../../evaluation/cheezone
 
       - name: Test Compose cleanup guards without Docker mutations
         working-directory: .

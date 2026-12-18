@@ -36,6 +36,25 @@ class FlywayMigrationIntegrationTest {
             .map { column -> rows.sumOf { it.getValue(column) as Long } })
         assertEquals(1, jdbc.queryForObject("""SELECT COUNT(*) FROM ai_security_metric
             WHERE metric_date = '2026-12-15' AND joint_checks IS NULL""", Int::class.java))
+        jdbc.update("""INSERT INTO ai_security_event (occurred_at, feature, stage, reason, engine)
+            VALUES (NOW(), 'EVIDENCE', 'INPUT', 'INSTRUCTION', 'NEMO')""")
+        assertEquals(1, migration(mysql, "71").migrate().migrationsExecuted)
+        assertEquals("BLOCK", jdbc.queryForObject("SELECT event_type FROM ai_security_event", String::class.java))
+        assertEquals(1, migration(mysql, "72").migrate().migrationsExecuted)
+        assertEquals(1, migration(mysql, "73").migrate().migrationsExecuted)
+        assertEquals(1, jdbc.queryForObject("""SELECT COUNT(*) FROM ai_security_event
+            WHERE question_excerpt IS NULL AND answer_excerpt IS NULL AND answer_state IS NULL
+            AND notice_excerpt IS NULL""", Int::class.java))
+        assertThrows(org.springframework.dao.DataAccessException::class.java) {
+            jdbc.update("UPDATE ai_security_event SET answer_state = 'NOT_GENERATED', notice_excerpt = '잘못된 연결'")
+        }
+        assertEquals(0L, jdbc.queryForObject("SELECT SUM(cheezone_checks) FROM ai_security_metric", Long::class.java))
+        jdbc.update("""UPDATE ai_security_metric SET cheezone_checks = 3, joint_checks = 3
+            WHERE feature = 'EVIDENCE' AND stage = 'INPUT'""")
+        assertThrows(org.springframework.dao.DataAccessException::class.java) {
+            jdbc.update("""INSERT INTO ai_security_event (occurred_at, feature, stage, reason, engine)
+                VALUES (NOW(), 'EVIDENCE', 'INPUT', 'INSTRUCTION', 'CHEEZONE')""")
+        }
     }
 
     @Test

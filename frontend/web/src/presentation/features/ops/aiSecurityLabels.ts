@@ -12,12 +12,14 @@ export const reasonNames: Record<SecurityEvent['reason'], string> = {
   POLICY: '도구 호출·응답 규칙 위반',
 }
 export const engineNames: Record<SecurityEvent['engine'], string> = {
-  NEMO: 'NeMo Guardrails', PRESIDIO: 'Presidio', GOVBIZ: 'GovBiz 자체 규칙',
+  NEMO: 'NeMo Guardrails', PRESIDIO: 'Presidio', GOVBIZ: 'GovBiz 자체 규칙', CHEEZONE: 'CheezOne',
 }
 export const verdictNames: Record<SecurityVerdict, string> = {
   CONFIRMED: '정상 차단', FALSE_POSITIVE: '오탐', DEFERRED: '판단 보류',
 }
 export const reviewNames = { PENDING: '미검토', ...verdictNames }
+export const detectionVerdicts = { ...verdictNames, CONFIRMED: '정상 탐지' }
+export const detectionReviews = { PENDING: '미검토', ...detectionVerdicts }
 export function seoulTime(value: string) {
   return new Date(value).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' })
 }

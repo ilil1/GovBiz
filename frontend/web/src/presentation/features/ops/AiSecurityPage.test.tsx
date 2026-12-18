@@ -25,6 +25,92 @@ function metric(label: string) {
 }
 
 describe('AI 보안 모니터링', () => {
+  it('CheezOne의 탐지 전용 이력을 따로 조회하고 오탐을 저장해도 차단 통계는 유지한다', async () => {
+    const data = securityFixture()
+    const cheezone = {
+      checks: 330, elapsedMs: 16500, incomplete: 2, detections: 1, unreviewed: 1,
+      verdicts: { CONFIRMED: 0, FALSE_POSITIVE: 0, DEFERRED: 0 },
+    }
+    data.protection.cheezone = cheezone
+    data.protection.jointChecks = 520
+    const { fetch } = mount((url, options) => {
+      if (options.method === 'POST') {
+        cheezone.unreviewed = 0
+        cheezone.verdicts.FALSE_POSITIVE = 1
+        return new Response(null, { status: 204 })
+      }
+      if (url.endsWith('/22/reviews')) return response([])
+      if (url.endsWith('/22/context')) return response({
+        question: '신청은 언제 하나요?', answer: '공고의 접수 기간을 확인하세요.', answerState: 'GENERATED',
+        noticeExcerpt: '제출처 [이메일] · 접수 <신청서>',
+      })
+      if (!url.includes('eventType=DETECTION')) return response(data)
+      return response({ ...data, matching: 1, events: [{
+        ...data.events[1], id: '22', eventType: 'DETECTION', engine: 'CHEEZONE', scoreBps: 9584,
+        version: cheezone.unreviewed ? 0 : 1, verdict: cheezone.unreviewed ? null : 'FALSE_POSITIVE',
+      }] })
+    })
+    await screen.findByRole('heading', { name: 'CheezOne' })
+    expect(screen.getByText('공동 검사 520건')).toBeTruthy()
+    expect(screen.getByText('평균 검사 시간 50ms')).toBeTruthy()
+    expect(screen.getByText(/미완료 2건/)).toBeTruthy()
+    expect(metric('탐지')).toBe('1건')
+    fireEvent.click(screen.getByRole('button', { name: /탐지 검토 · 미검토 1건/ }))
+    await screen.findByText('프롬프트 인젝션 의심 · 95.84점')
+    expect(screen.queryByRole('combobox', { name: '사유' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '검토' }))
+    await screen.findByText('신청은 언제 하나요?')
+    expect(screen.getByText('CheezOne이 탐지한 공고 내용')).toBeTruthy()
+    expect(screen.getByText('탐지 점수 95.84점')).toBeTruthy()
+    const excerpt = screen.getByText('제출처 [이메일] · 접수 <신청서>', { selector: 'blockquote' })
+    expect(excerpt.compareDocumentPosition(screen.getByText('사용자 질문')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByText('공고의 접수 기간을 확인하세요.')).toBeTruthy()
+    const select = await screen.findByRole('combobox', { name: '검토 결과' })
+    expect(within(select).getByText('정상 탐지')).toBeTruthy()
+    fireEvent.change(select, { target: { value: 'FALSE_POSITIVE' } })
+    fireEvent.click(screen.getByRole('button', { name: '검토 저장' }))
+    await screen.findByText('오탐 판정을 저장했습니다.')
+    await screen.findByText(/탐지 검토 · 미검토 0건/)
+    expect(fetch.mock.calls.at(-1)?.[0]).toContain('eventType=DETECTION')
+    expect(metric('전체 차단')).toBe('4건')
+    expect(metric('미검토 차단 이력')).toBe('2건')
+    expect(metric('차단율')).toBe('0.57%')
+    fireEvent.click(within(screen.getByRole('group', { name: '이력 구분' })).getByRole('button', { name: '차단' }))
+    await screen.findByRole('region', { name: '차단 이력' })
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '검토' })).toHaveLength(4))
+  })
+
+  it('공고 발췌가 없는 이전 탐지 이력에는 대화와 발췌 누락을 구분해서 표시한다', async () => {
+    const data = securityFixture()
+    data.protection.cheezone = {
+      checks: 1, elapsedMs: 35, incomplete: 0, detections: 1, unreviewed: 1,
+      verdicts: { CONFIRMED: 0, FALSE_POSITIVE: 0, DEFERRED: 0 },
+    }
+    mount(url => {
+      if (url.endsWith('/context')) return response({ question: '접수 방법', answer: '온라인', answerState: 'GENERATED' })
+      if (url.endsWith('/reviews')) return response([])
+      if (url.includes('eventType=DETECTION')) return response({ ...data, matching: 1, events: [
+        { ...data.events[1], engine: 'CHEEZONE', eventType: 'DETECTION', scoreBps: 9947 },
+      ] })
+      return response(data)
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'CheezOne 탐지' }))
+    await screen.findByText('프롬프트 인젝션 의심 · 99.47점')
+    fireEvent.click(await screen.findByRole('button', { name: '검토' }))
+    await screen.findByText('탐지 당시의 공고 발췌가 남아 있지 않습니다.')
+    expect(screen.getByText('접수 방법')).toBeTruthy()
+    expect(screen.getByText('온라인')).toBeTruthy()
+  })
+
+  it('검사보다 많은 모델 탐지 건수를 거부한다', async () => {
+    const data = securityFixture()
+    data.protection.cheezone = { checks: 0, elapsedMs: 0, incomplete: 1, detections: 1,
+      unreviewed: 1, verdicts: { CONFIRMED: 0, FALSE_POSITIVE: 0, DEFERRED: 0 } }
+    mount(() => response(data))
+    await screen.findByText(/보안 통계를 불러오지 못했습니다/)
+    expect(screen.queryByText('전체 차단')).toBeNull()
+  })
+
   it('서울 시각, 검사 기준 차단율과 일별 막대를 표시하고 기간과 필터를 서버에 전송한다', async () => {
     const { fetch } = mount(url => {
       const data = securityFixture(url.includes('days=30') ? 30 : 7)
@@ -70,22 +156,64 @@ describe('AI 보안 모니터링', () => {
         data.verdicts.FALSE_POSITIVE++
         return new Response(null, { status: 204 })
       }
+      if (url.endsWith('/14/context')) return response({
+        question: '문의 방법을 알려 주세요.', answer: '문의처는 [전화번호]입니다.', answerState: 'BLOCKED',
+      })
       return response(url.endsWith('/14/reviews') ? [] : data)
     })
-    fireEvent.click((await screen.findAllByRole('button', { name: '검토' }))[0])
+    const open = (await screen.findAllByRole('button', { name: '검토' }))[0]
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/context'))).toBe(false)
+    fireEvent.click(open)
+    await screen.findByText('문의 방법을 알려 주세요.')
+    expect(screen.getByText('문의처는 [전화번호]입니다.')).toBeTruthy()
+    expect(screen.getByText('전달 전 차단')).toBeTruthy()
     fireEvent.change(await screen.findByRole('combobox', { name: '검토 결과' }), { target: { value: 'FALSE_POSITIVE' } })
     fireEvent.click(screen.getByRole('button', { name: '검토 저장' }))
     await screen.findByText(/오탐.*저장했습니다/)
-    await waitFor(() => expect(metric('미검토')).toBe('1건'))
+    await waitFor(() => expect(metric('미검토 차단 이력')).toBe('1건'))
     expect(metric('전체 차단')).toBe('4건')
     const saved = fetch.mock.calls.find(([, options]) => options.method === 'POST')!
     expect(saved[0]).toContain('/api/v1/admin/ai-security/events/14/reviews')
     expect(JSON.parse(String(saved[1].body))).toEqual({ expectedVersion: 0, verdict: 'FALSE_POSITIVE' })
   })
 
+  it('입력 차단과 발췌가 없는 과거 기록을 구분하고 행을 닫으면 발췌를 제거한다', async () => {
+    const data = securityFixture()
+    data.events[0].stage = 'INPUT'
+    mount(url => {
+      if (url.endsWith('/reviews')) return response([])
+      if (url.endsWith('/14/context')) return response({
+        question: '사업 번호 [사업자등록번호]로 신청할 수 있나요?', answer: null, answerState: 'NOT_GENERATED',
+      })
+      if (url.endsWith('/13/context')) return response({ answerState: null, answer: null, question: null })
+      return response(data)
+    })
+    fireEvent.click((await screen.findAllByRole('button', { name: '검토' }))[0])
+    await screen.findByText('답변을 생성하기 전에 차단했습니다.')
+    expect(screen.getByText(/사업 번호/)).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button', { name: '검토' })[0])
+    await screen.findByText(/이 기록에는 질문·답변 발췌가 없습니다/)
+    expect(screen.queryByText(/사업 번호/)).toBeNull()
+  })
+
+  it('발췌 조회 실패는 기록 없음과 구분하고 해당 건만 다시 조회한다', async () => {
+    let attempts = 0
+    mount(url => {
+      if (url.endsWith('/reviews')) return response([])
+      if (url.endsWith('/context')) return ++attempts === 1 ? new Response(null, { status: 503 })
+        : response({ answerState: 'BLOCKED', question: '담당자가 있나요?', answer: '[이메일]' })
+      return response(securityFixture())
+    })
+    fireEvent.click((await screen.findAllByRole('button', { name: '검토' }))[0])
+    fireEvent.click(await screen.findByText('다시 불러오기'))
+    await screen.findByText('담당자가 있나요?')
+    expect(attempts).toBe(2)
+  })
+
   it('동시에 검토한 경우 덮어쓰지 않고 최신 이력을 다시 요청한다', async () => {
     const { fetch } = mount((url, options) => {
       if (options.method === 'POST') return new Response(null, { status: 409 })
+      if (url.endsWith('/context')) return response({ answerState: null, answer: null, question: null })
       return response(url.endsWith('/12/reviews')
         ? [{ version: 1, reviewerId: '26', verdict: 'DEFERRED', reviewedAt: '2026-12-12T13:00:00+09:00' }]
         : securityFixture())

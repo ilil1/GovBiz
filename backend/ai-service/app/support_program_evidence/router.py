@@ -47,7 +47,7 @@ async def index_chunks(
         Depends(get_support_program_evidence_service),
     ],
 ) -> SupportProgramEvidenceBatchResponse:
-    await inspect_text(payload.chunks, "document")
+    await inspect_text(payload.chunks, "document", indexing=True)
     try:
         return await service.index_chunks(payload, **remote_parent(request.headers.get("traceparent")))
     except SupportProgramEvidenceError as error:

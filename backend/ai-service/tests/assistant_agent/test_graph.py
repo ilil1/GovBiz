@@ -85,7 +85,8 @@ def test_tool_policy_and_redaction_are_counted_at_the_http_boundary(
     if valid:
         assert response.status_code == 200
         assert rows["tool_call"] == {"checks": 1, "nemo": 1, "joint": 0}
-        assert rows["tool"] == {"checks": 2, "nemo": 2, "presidio": 1, "joint": 1, "masked": 1}
+        assert rows["tool"].pop("cheezoneMs") >= 0
+        assert rows["tool"] == {"checks": 2, "nemo": 2, "presidio": 1, "joint": 1, "masked": 1, "cheezone": 1}
         content = next(m.content for m in harness.agent_model.calls[1] if isinstance(m, ToolMessage))
         assert "[이메일]" in content and private not in content
     else:

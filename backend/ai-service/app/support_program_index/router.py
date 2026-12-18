@@ -28,7 +28,7 @@ async def index_batch(
     payload: SupportProgramIndexBatchRequest,
     service: Annotated[SupportProgramIndexService, Depends(get_support_program_index_service)],
 ) -> SupportProgramIndexBatchResponse:
-    await inspect_text(payload.documents, "document")
+    await inspect_text(payload.documents, "document", indexing=True)
     try:
         return await service.index_batch(payload)
     except SupportProgramIndexError as error:

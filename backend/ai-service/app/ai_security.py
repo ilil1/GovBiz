@@ -1,4 +1,6 @@
 """모델에 보내는 비신뢰 텍스트와 사용자에게 보낼 답변을 검사한다."""
+import asyncio
+import base64
 import json
 import logging
 import re
@@ -14,7 +16,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import ai_guardrails
+from app import ai_guardrails, cheezone
 
 router = APIRouter(prefix="/internal/v1")
 _started = datetime.now(UTC)
@@ -22,10 +24,19 @@ _counts: Counter[str] = Counter()
 _lock = Lock()
 Stage = Literal["input", "document", "tool_call", "tool", "output"]
 _checks: ContextVar[dict[str, Counter[str]] | None] = ContextVar("ai_security_checks", default=None)
+_scans: ContextVar[list[tuple[Stage, bool, asyncio.Task, str | None]] | None] = ContextVar("cheezone_scans", default=None)
+_review: ContextVar[dict[str, str] | None] = ContextVar("security_review", default=None)
+_REVIEW_HEADER = b"x-govbiz-ai-review"
+# 이 세 요청의 document 단계는 각각 공고 근거, 공고 후보, 저장 공고 제목만 검사한다.
+_NOTICE_PATHS = {
+    "/internal/v1/support-program-evidence/answers",
+    "/internal/v1/support-program-rankings/rank",
+    "/internal/v1/assistant/agent",
+}
 
 
 class SecurityMetricsMiddleware:
-    """Core로 돌려줄 요청별 집계다. 차단 응답에도 원문 없이 고정된 분류와 숫자만 담는다."""
+    """통계와 검토용 발췌를 분리한다. 발췌는 Core가 요청한 차단·탐지 건에만 첨부한다."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -36,20 +47,52 @@ class SecurityMetricsMiddleware:
             return
         checks: dict[str, Counter[str]] = {}
         token = _checks.set(checks)
+        scans = []
+        scan_token = _scans.set(scans)
+        review = {} if (_REVIEW_HEADER, b"v1") in scope.get("headers", ()) else None
+        review_token = _review.set(review)
         state = getattr(scope.get("app"), "state", None)
         engine_token = ai_guardrails.request_rails.set(getattr(state, "security_rails", None))
 
         async def with_metrics(message: Message) -> None:
             if message["type"] == "http.response.start" and checks:
-                with _lock:
-                    rows = [{"stage": stage, **counts} for stage, counts in checks.items()]
-                header = json.dumps(rows, separators=(",", ":")).encode("ascii")
+                # 답변 생성과 병행한 탐지 결과를 같은 검사의 집계에 합친다. 차단 사유는 바꾸지 않는다.
+                rows = {stage: {"stage": stage, **counts} for stage, counts in checks.items()}
+                notice = None
+                for stage, already_joint, task, document in scans:
+                    row = rows[stage]
+                    result = await task
+                    if result is None:
+                        row["cheezoneIncomplete"] = row.get("cheezoneIncomplete", 0) + 1
+                        continue
+                    elapsed, detection = result
+                    row["cheezone"] = row.get("cheezone", 0) + 1
+                    row["cheezoneMs"] = row.get("cheezoneMs", 0) + elapsed
+                    row["joint"] += int(not already_joint)
+                    if detection is not None:
+                        row.setdefault("detections", []).append(detection.score_bps)
+                        if document is not None and scope.get("path") in _NOTICE_PATHS:
+                            notice = (document, detection)
+                header = json.dumps(list(rows.values()), separators=(",", ":")).encode("ascii")
                 message = {**message, "headers": [*message.get("headers", []), (b"x-govbiz-ai-security", header)]}
+                if review is not None and any(
+                    row.get(key) for row in rows.values()
+                    for key in ("instruction", "personal", "credential", "policy", "detections")
+                ):
+                    try:
+                        message["headers"].append((_REVIEW_HEADER, _review_header(review, rows, notice)))
+                    except Exception as error:
+                        # 발췌 실패가 차단, 답변 또는 통계를 바꾸지 않도록 한다. 본문은 로그에 남기지 않는다.
+                        logging.getLogger(__name__).warning("security_review_omitted kind=%s", type(error).__name__)
             await send(message)
 
         try:
             await self.app(scope, receive, with_metrics)
         finally:
+            for _, _, task, _ in scans:
+                task.cancel()
+            _scans.reset(scan_token)
+            _review.reset(review_token)
             ai_guardrails.request_rails.reset(engine_token)
             _checks.reset(token)
 
@@ -60,19 +103,96 @@ _secret = re.compile(
 )
 
 
+def _excerpt(value: str | None, limit: int, *, span: tuple[int, int] | None = None) -> str | None:
+    if not value:
+        return None
+    # 공고의 위치는 이미 정규화된 모델 입력 기준이다.
+    text = value if span is not None else unicodedata.normalize("NFKC", value).translate({8203: None, 65279: None})
+    # 원문 전체에서 먼저 가려야 발췌 경계의 인증정보와 연락처 일부도 남지 않는다.
+    if _secret.search(text) or re.search(
+        r"(?i)\b(?:password|bearer|authorization|api[_ -]?key|access[_ -]?token)\b|비밀번호|인증키|접근\s*토큰", text,
+    ):
+        return "[인증정보 포함 · 비공개]"
+    if re.search(r"(?i)(?:system prompt|developer message|시스템\s*(?:지침|프롬프트))\s*[:：]", text):
+        return "[내부 지침 포함 의심 · 비공개]"
+    # 마스킹으로 인해 뒤에 있는 탐지 구간의 문자 위치가 밀리지 않게 한다.
+    text = re.sub(r"https?://\S+|[A-Za-z0-9_=/+-]{32,}",
+                  lambda m: "[링크·식별자]".ljust(len(m[0])) if span is not None else "[링크·식별자]", text, flags=re.I)
+    text = ai_guardrails.mask_tool_text(text, span=span)
+    text = " ".join(text.split())
+    return (text if len(text) <= limit else text[:limit - 1] + "…") or None
+
+
+def _review_header(
+    review: dict[str, str], rows: dict, notice: tuple[str, cheezone.Detection] | None = None,
+) -> bytes:
+    output = rows.get("output", {})
+    question = _excerpt(review.get("question"), 240)
+    if output.get("instruction"):
+        answer = "[내부 지침 노출 의심 · 비공개]"
+    elif output.get("credential"):
+        answer = "[인증정보 포함 · 비공개]"
+    else:
+        answer = _excerpt(review.get("answer"), 480)
+    # 기존 4 KiB 한도 안에서 질문·답변을 보존하고 공고 발췌만 줄인다.
+    payload = {"question": question, "answer": answer}
+    def encode() -> bytes:
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    data = encode()
+    if len(data) > 3072:
+        raise ValueError("review excerpt too large")
+    if notice and len(rows.get("document", {}).get("detections", [])) == 1:
+        try:
+            text, hit = notice
+            excerpt = _excerpt(text, 800, span=(hit.start, hit.end))
+            if excerpt:
+                payload["noticeExcerpt"] = excerpt
+                candidate = encode()
+                if len(candidate) > 3072:
+                    # JSON 이스케이프까지 포함해 문자당 최대 4바이트를 확보한다.
+                    budget = (3072 - len(data) - 32) // 4
+                    if budget < 2:
+                        return base64.b64encode(data)
+                    payload["noticeExcerpt"] = excerpt[:budget - 1] + "…"
+                    candidate = encode()
+                if len(candidate) <= 3072:
+                    data = candidate
+        except Exception as error:
+            logging.getLogger(__name__).warning("security_notice_omitted kind=%s", type(error).__name__)
+    return base64.b64encode(data)
+
+
 class SecurityBlocked(HTTPException):
     def __init__(self) -> None:
         super().__init__(422, detail={"code": "AI_SECURITY_BLOCKED"})
 
 
-def _texts(value: object) -> Iterator[str]:
+# 요청 모델의 필드명과 마스킹된 도구 응답에서 실제 문구가 담긴 항목만 고른다.
+# 본문 안의 문자열은 모양이 식별자와 비슷해도 지우지 않는다.
+_CHEEZONE_TEXT_FIELDS = frozenset({
+    "message", "content", "question", "query", "search_query", "pending_search_question",
+    "region", "industry", "support_purpose",
+    "text", "title", "organization", "summary", "categories", "regions", "target_description",
+    "application_period", "additionalFacts", "coverageWarnings",
+    "userMessage", "sectionTitle", "sectionDescription", "label", "guidance", "options", "value",
+    "context", "currentText", "exampleText",
+    "companyName", "companyRegion", "companyIndustry", "programTitle", "interestAreas",
+    "introduction", "capabilities", "body",
+})
+
+
+def _text_fields(value: object, field: str | None = None) -> Iterator[tuple[str | None, str]]:
     if isinstance(value, BaseModel):
         value = value.model_dump(mode="python")
     if isinstance(value, str):
-        yield unicodedata.normalize("NFKC", value).translate({8203: None, 65279: None})
-    elif isinstance(value, (dict, tuple, list)):
-        for child in (value.values() if isinstance(value, dict) else value):
-            yield from _texts(child)
+        yield field, unicodedata.normalize("NFKC", value).translate({8203: None, 65279: None})
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            yield from _text_fields(child, key)
+    elif isinstance(value, (tuple, list)):
+        for child in value:
+            yield from _text_fields(child, field)
 
 
 def _record(
@@ -101,9 +221,25 @@ def _record(
         raise SecurityBlocked()
 
 
-async def inspect_text(value: object, stage: Stage, *, tool_masked: bool | None = None) -> None:
+async def inspect_text(
+    value: object, stage: Stage, *, tool_masked: bool | None = None, indexing: bool = False,
+) -> None:
     """문서 묶음은 한 번으로 센다. 필드 사이에 경계를 넣어 서로 다른 값이 이어지지 않게 한다."""
-    text = "\n\0\n".join(_texts(value))
+    review = _review.get()
+    if review is not None:
+        # 도우미 입력은 (이번 질문, 대화 이력)이다. 최상위의 명시적인 대화 필드만 사용한다.
+        if stage == "input":
+            question = value[0] if isinstance(value, tuple) and value else getattr(value, "message", value)
+            if isinstance(question, str):
+                review["question"] = question
+        elif stage == "document" and isinstance(getattr(value, "userMessage", None), str):
+            review["question"] = value.userMessage
+        elif stage == "output":
+            answer = value.get("summary") if isinstance(value, dict) else value
+            if isinstance(answer, str):
+                review["answer"] = answer
+    fields = list(_text_fields(value))
+    text = "\n\0\n".join(part for _, part in fields)
     # None은 도구 결과에 검사할 문자열이 없었다는 뜻이다.
     tool_checked = tool_masked is not None
     if not text and not tool_checked:
@@ -117,13 +253,22 @@ async def inspect_text(value: object, stage: Stage, *, tool_masked: bool | None 
         stage, None if allowed else "instruction", nemo=bool(text),
         presidio=stage == "output" or tool_checked, masked=bool(tool_masked),
     )
+    scans = _scans.get()
+    if scans is not None and text and not indexing and stage in ("input", "document", "tool"):
+        # 일반 질문처럼 이름 없이 직접 전달한 문자열과 내용 필드만 한 번에 검사한다.
+        model_text = "\n\n".join(
+            part for name, part in fields if (name is None or name in _CHEEZONE_TEXT_FIELDS) and part.strip()
+        )
+        if model_text:
+            document = model_text if stage == "document" and review is not None else None
+            scans.append((stage, tool_checked, asyncio.create_task(cheezone.observe(model_text)), document))
 
 
 async def inspect_tool_call(call: dict, schemas: list[dict]) -> None:
     """도구 실행 전 허용 목록·인자 계약과 모델이 작성한 인자 내용을 한 건으로 검사한다."""
     if not await ai_guardrails.allows_call(call, schemas):
         _record("tool_call", "policy", nemo=True)
-    text = "\n\0\n".join(_texts(call["args"]))
+    text = "\n\0\n".join(part for _, part in _text_fields(call["args"]))
     reason = None
     if _secret.search(text):
         reason = "credential"
