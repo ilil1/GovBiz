@@ -12,7 +12,8 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = (
     "README.md",
-    "local/argocd/README.md",
+    "local/kind/local.yaml",
+    "docs/local-auto-sync.md",
     "bootstrap/environments/README.md",
     "docs/repository-transition.md",
 )

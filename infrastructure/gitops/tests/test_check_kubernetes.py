@@ -1,9 +1,14 @@
 """Policy regressions against current rendered application releases."""
 
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 from copy import deepcopy
 
-from infrastructure.gitops.scripts.validation.check_kubernetes import check_overlay, check_policy
+from infrastructure.gitops.scripts.release import local_release
+from infrastructure.gitops.scripts.validation.check_kubernetes import check_local_argo, check_overlay, check_policy
+from infrastructure.release.repository import Fork
 
 
 class KubernetesPolicyTests(unittest.TestCase):
@@ -24,6 +29,53 @@ class KubernetesPolicyTests(unittest.TestCase):
                                          "ops-service", "evaluation-runner"})
         with self.assertRaisesRegex(ValueError, "HPA"):
             check_policy(self.local, "eks")
+
+    def test_local_application_rejects_wrong_source_sync_and_scope(self):
+        fork = Fork("example/project")
+        runtime = {"items": [r for rows in self.local.values() for r in rows if r["kind"] == "Deployment"]}
+        project, app = local_release.application(fork, runtime)
+        for field, value in (("repoURL", "https://github.com/another/project.git"),
+                             ("path", "bootstrap/charts/govbiz-service"), ("targetRevision", "main"),
+                             ("tagPrefix", "govbiz-eks/"), ("helm", {})):
+            with self.subTest(field=field):
+                changed = deepcopy(app)
+                changed["spec"]["source"][field] = value
+                with self.assertRaisesRegex(ValueError, "source"):
+                    check_local_argo(project, changed, fork.url, self.local)
+        for field, value in (("enabled", False), ("prune", True), ("selfHeal", True)):
+            with self.subTest(field=field):
+                changed = deepcopy(app)
+                changed["spec"]["syncPolicy"]["automated"][field] = value
+                with self.assertRaisesRegex(ValueError, "auto-sync"):
+                    check_local_argo(project, changed, fork.url, self.local)
+        for key, rule in (("destinations", {"server": "*", "namespace": "*"}),
+                          ("namespaceResourceWhitelist", {"group": "", "kind": "Secret"}),
+                          ("clusterResourceWhitelist", {"group": "*", "kind": "*"})):
+            with self.subTest(key=key):
+                changed = deepcopy(project)
+                changed["spec"][key].append(rule)
+                with self.assertRaisesRegex(ValueError, "permissions"):
+                    check_local_argo(changed, app, fork.url, self.local)
+
+    def test_local_ai_digest_change_and_revert_are_isolated(self):
+        images = {name: f"registry.invalid/{name}@sha256:{i:064x}"
+                  for i, name in enumerate(self.local, 1)}
+        original = images["ai-service"]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = local_release.APP_PATH
+            shutil.copytree(local_release.ROOT / path, root / path)
+
+            def templates(ai_image):
+                images["ai-service"] = ai_image
+                workloads, _ = local_release.render_apps(root, "local", images)
+                return {name: row["spec"]["template"] for name, rows in workloads.items()
+                        for row in rows if row["kind"] == "Deployment"}
+
+            before = templates(original)
+            after = templates("registry.invalid/ai-service@sha256:" + "f" * 64)
+            self.assertEqual({name for name in before if before[name] != after[name]}, {"ai-service"})
+            self.assertEqual(templates(original), before)
 
     def test_services_cannot_expose_ports(self):
         service = next(row for row in self.rows["web"] if row["kind"] == "Service")

@@ -8,6 +8,8 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
+from infrastructure.gitops.scripts.release import local_release
+from infrastructure.release.repository import Fork
 from infrastructure.gitops.scripts.release.app_manifests import APP_PATH, OPS, RUNNER, render_apps
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT, SERVICES
 
@@ -52,6 +54,35 @@ def check_policy(workloads, profile):
         raise ValueError("Unexpected Ops isolation, temporary storage or shutdown policy")
 
 
+def check_local_argo(project, app, repo, workloads):
+    """Compare the generated local project scope with the actual release resources."""
+    identity = {"name": "govbiz-local", "namespace": "argocd"}
+    if (project["kind"], app["kind"]) != ("AppProject", "Application") or any(
+        row["metadata"] != identity for row in (project, app)
+    ):
+        raise ValueError("Expected one govbiz-local project and application")
+    scope, spec = project["spec"], app["spec"]
+    destination = {"server": "https://kubernetes.default.svc", "namespace": "govbiz-msa"}
+    if (scope["sourceRepos"] != [repo] or spec["project"] != identity["name"]
+            or spec["destination"] != destination
+            or spec["source"] != {"repoURL": repo, "path": "release", "tagPrefix": "govbiz-local/",
+                                  "targetRevision": ">=1.0.0 <2.0.0"}):
+        raise ValueError("Unexpected local Kustomize release source or destination")
+    sync = spec["syncPolicy"]
+    if (sync["automated"] != {"enabled": True, "prune": False, "selfHeal": False}
+            or sync["syncOptions"] != ["FailOnSharedResource=true"]):
+        raise ValueError("Unsafe local auto-sync policy")
+    rows = [row for resources in workloads.values() for row in resources]
+    namespaces = {row["metadata"]["namespace"] for row in rows}
+    kinds = {(row["apiVersion"].rpartition("/")[0], row["kind"]) for row in rows}
+    allowed = {("apps", "Deployment"), ("", "Service"), ("batch", "Job"), ("networking.k8s.io", "NetworkPolicy")}
+    if (scope["clusterResourceWhitelist"] or kinds != allowed or namespaces != {"govbiz-msa", "govbiz-evaluation"}
+            or {(rule["server"], rule["namespace"]) for rule in scope["destinations"]}
+            != {(destination["server"], namespace) for namespace in namespaces}
+            or kinds != {(rule["group"], rule["kind"]) for rule in scope["namespaceResourceWhitelist"]}):
+        raise ValueError("Local Argo project permissions differ from the Kustomize workloads")
+
+
 def check_overlay(profile, root=REPOSITORY_ROOT):
     # render_apps writes the release digest substitutions into a disposable checkout.
     names = [*SERVICES, RUNNER]
@@ -63,6 +94,11 @@ def check_overlay(profile, root=REPOSITORY_ROOT):
         shutil.copytree(root / APP_PATH, checkout / APP_PATH)
         workloads, _ = render_apps(checkout, profile, images)
     check_policy(workloads, profile)
+    if profile == "local":
+        fork = Fork("fixture/govbiz")
+        runtime = {"items": [row for rows in workloads.values() for row in rows if row["kind"] == "Deployment"]}
+        project, app = local_release.application(fork, runtime)
+        check_local_argo(project, app, fork.url, workloads)
     return workloads
 
 

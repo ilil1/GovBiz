@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 import yaml
-from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, argo_errors, policy_errors, render
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, policy_errors, render
 
 HELM = os.environ.get("HELM", "helm")
 
@@ -207,11 +207,6 @@ class MsaChartTests(unittest.TestCase):
             self.assertEqual(store["spec"]["persistentVolumeClaimRetentionPolicy"], {"whenDeleted": "Retain", "whenScaled": "Retain"})
             self.assertEqual(len(store["spec"]["volumeClaimTemplates"]), 1)
         self.assertFalse(any(r["kind"] == "Secret" for r in resources))
-
-
-class ArgoDefinitionTests(unittest.TestCase):
-    def test_restricted_local_definitions(self):
-        self.assertEqual(argo_errors(), [])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Offline Helm/Argo policy checks. Not a cluster or GitOps sync test."""
+"""Offline policy checks for isolated Helm bootstrap charts. Not a cluster or GitOps sync test."""
 
 import argparse
 import copy
@@ -13,12 +13,10 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.release.chart_paths import service_chart, service_chart_dir
+from infrastructure.gitops.scripts.release.chart_paths import service_chart_dir
 
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY_ROOT = ROOT.parents[1]
-REPOSITORY_URL = "https://github.com/SKNETWORKS-FAMILY-AICAMP/SKN34-4th-1Team.git"
-REPOSITORY_BRANCH = "main"
 SERVICES = ("core-service", "catalog-service", "ai-service", "ops-service")
 NAMESPACE = "govbiz-msa"
 
@@ -214,44 +212,16 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
     return errors
 
 
-def argo_errors(root=ROOT):
-    project = yaml.safe_load((root / "local/argocd/local/project.yaml").read_text())["spec"]
-    apps = list(yaml.safe_load_all((root / "local/argocd/local/applications.yaml").read_text()))
-    errors = []
-    if project["sourceRepos"] != [REPOSITORY_URL]:
-        errors.append("Argo source repository scope widened")
-    expected_destination = {"server": "https://kubernetes.default.svc", "namespace": NAMESPACE}
-    if project["destinations"] != [expected_destination] or project["clusterResourceWhitelist"]:
-        errors.append("Argo destination/cluster permission scope widened")
-    if project["namespaceResourceWhitelist"] != [{"group": "apps", "kind": "Deployment"}, {"group": "", "kind": "Service"}, {"group": "batch", "kind": "Job"}]:
-        errors.append("Argo resource scope widened")
-    if {app["metadata"]["name"] for app in apps} != {"govbiz-" + s for s in SERVICES} or len(apps) != 4:
-        errors.append("Expected four independent Argo Applications")
-    for app in apps:
-        service = app["metadata"]["name"].removeprefix("govbiz-")
-        spec = app["spec"]
-        source = spec["source"]
-        if spec["project"] != "govbiz-local-msa" or spec["destination"] != expected_destination:
-            errors.append("Application escaped local project")
-        if source["repoURL"] != project["sourceRepos"][0] or source["path"] != service_chart(service) or source["targetRevision"] != REPOSITORY_BRANCH:
-            errors.append("Application source mismatch")
-        if source["helm"] != {"releaseName": service, "valueFiles": [f"../../environments/local-msa/{service}.yaml"]}:
-            errors.append("Application must render exactly one service values file")
-        if spec.get("syncPolicy") != {"syncOptions": ["FailOnSharedResource=true"]}:
-            errors.append("Initial sync must be manual without prune or self-heal")
-    return errors
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--helm", default="helm")
     args = parser.parse_args()
-    errors = argo_errors()
+    errors = []
     for service in SERVICES:
         errors.extend(policy_errors(service, render(service, args.helm)))
     if errors:
         raise SystemExit("\n".join(errors))
-    print("PASS: four isolated Helm releases, data/writer ownership and restricted Argo definitions")
+    print("PASS: four isolated Helm releases and data/writer ownership")
     print("Not a runtime, NetworkPolicy enforcement, authentication or GitOps sync proof.")
 
 

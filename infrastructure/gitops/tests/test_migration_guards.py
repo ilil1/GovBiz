@@ -1,16 +1,11 @@
 """The submitted snapshot must not reuse the former personal deployment identity."""
 
-import shutil
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
-from pathlib import Path
 
-import yaml
-
-from infrastructure.gitops.scripts.validation.check_msa import ROOT, REPOSITORY_ROOT, argo_errors
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, REPOSITORY_ROOT
 
 
 class MigrationGuards(unittest.TestCase):
@@ -44,29 +39,6 @@ class MigrationGuards(unittest.TestCase):
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("disabled", result.stderr)
-
-    def test_previous_repo_and_chart_path_are_rejected(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            shutil.copytree(ROOT / "local/argocd/local", root / "local/argocd/local")
-            path = root / "local/argocd/local/applications.yaml"
-            applications = list(yaml.safe_load_all(path.read_text()))
-            applications[0]["spec"]["source"].update(
-                repoURL="https://github.com/GovBiz-Team/GovBiz-infra.git",
-                targetRevision="develop", path="charts/govbiz-service",
-            )
-            path.write_text(yaml.safe_dump_all(applications))
-            self.assertIn("Application source mismatch", argo_errors(root))
-
-    def test_isolated_applications_require_manual_sync(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            shutil.copytree(ROOT / "local/argocd/local", root / "local/argocd/local")
-            path = root / "local/argocd/local/applications.yaml"
-            applications = list(yaml.safe_load_all(path.read_text()))
-            applications[0]["spec"]["syncPolicy"]["automated"] = {"enabled": True}
-            path.write_text(yaml.safe_dump_all(applications))
-            self.assertIn("Initial sync must be manual without prune or self-heal", argo_errors(root))
 
 
 if __name__ == "__main__":

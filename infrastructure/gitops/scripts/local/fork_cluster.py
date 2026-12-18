@@ -31,12 +31,14 @@ from infrastructure.gitops.scripts.release.chart_paths import service_chart_dir
 
 from infrastructure.gitops.scripts.validation.check_msa import ROOT, REPOSITORY_ROOT, SERVICES, NAMESPACE, policy_errors
 from infrastructure.gitops.scripts.validation.check_portfolio import free_runtime_errors
-from infrastructure.gitops.scripts.argocd.gitops_msa import ARGO_INSTALL, ARGO_INSTALL_SHA256
 from infrastructure.gitops.scripts.local.cluster_bootstrap import RUNTIME_SECRETS, read_token, pull_secret, runtime_secrets, run
 
 sys.path.insert(0, str(REPOSITORY_ROOT / "infrastructure/release"))
 from repository import Fork, from_origin  # noqa: E402
 
+ARGO_VERSION = "v3.5.3"
+ARGO_INSTALL = f"https://raw.githubusercontent.com/argoproj/argo-cd/{ARGO_VERSION}/manifests/core-install.yaml"
+ARGO_INSTALL_SHA256 = "1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448"
 STATE = ROOT / ".local/fork"
 
 

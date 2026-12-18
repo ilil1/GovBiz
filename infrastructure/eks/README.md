@@ -210,7 +210,7 @@ kubectl --kubeconfig $targetKube -n govbiz-msa get statefulsets,pods,pvc
 
 업무 저장소 7개 Ready 이후 Argo CD를 준비한다. 현재 배포와 같은 Core 3.5.3은 웹 서버 없는
 구성이므로 Kubernetes API로 수동 sync한다. 로컬 `fork_cluster.py`를 EKS에 실행하지 않는다.
-기존 `gitops_msa.py`에 고정한 배포물과 checksum을 재사용한다.
+[로컬 설치 코드](../gitops/scripts/local/fork_cluster.py)와 동일한 버전과 SHA-256을 사용한다.
 
 ```powershell
 $argoManifest = 'infrastructure/gitops/.local/eks/argocd-core-install.yaml'

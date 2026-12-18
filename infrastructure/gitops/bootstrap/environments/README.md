@@ -11,4 +11,4 @@
 | [fork](fork/) | 검증된 개인 포크 이미지와 발행 기록 |
 
 실제 Secret 값, kubeconfig, 개인 개발 상태는 Git에 저장하지 않습니다.
-개인 포크는 [개발 환경 안내](../../../../docs/local-fork-development.md), Argo CD는 [로컬 설정](../../local/argocd/README.md)을 따릅니다.
+개인 포크는 [개발 환경 안내](../../../../docs/local-fork-development.md), Argo CD는 [로컬 설정](../../docs/local-auto-sync.md)을 따릅니다.

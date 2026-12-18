@@ -112,17 +112,7 @@ def main():
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--kind", default="kind")
     parser.add_argument("--helm", default="helm")
-    gitops = parser.add_mutually_exclusive_group()
-    gitops.add_argument("--gitops-revisions", nargs=2, metavar=("BASE_SHA", "AI_ONLY_SHA"),
-                        help="Optional already-pushed infra revisions; installs Argo CD Core in this new cluster")
-    gitops.add_argument("--gitops-interactive", action="store_true",
-                        help="After runtime checks pass, accept two pushed SHAs on a terminal, reusing this cluster")
     args = parser.parse_args()
-    if args.gitops_interactive and not sys.stdin.isatty():
-        parser.error("Interactive GitOps requires a terminal; use --gitops-revisions for unattended checks")
-    if args.gitops_revisions:
-        from infrastructure.gitops.scripts.argocd.gitops_msa import validate_revisions
-        validate_revisions(args.gitops_revisions)
     require(not args.report.exists(), "Report must be a new file")
     manifest = json.loads(args.images.read_text())
     validate_manifest(manifest)
@@ -312,15 +302,6 @@ def main():
             run(nk + ["rollout", "status", "statefulset/ops-mysql", "--timeout=300s"])
             require("포트폴리오 복구 검증" in sql("ops", "SELECT note FROM msa_restore_probe WHERE id=1"), "PVC data lost")
             passed("Ops fixture-table backup/restore and database Pod recreation preserve UTF-8 data")
-            if args.gitops_interactive:
-                print("LOCAL_MSA_CHECKS_PASSED: commit/push reviewed changes before entering Git revisions.", flush=True)
-                from infrastructure.gitops.scripts.argocd.gitops_msa import validate_revisions
-                args.gitops_revisions = input("Enter pushed BASE_SHA AI_ONLY_SHA (Ctrl-C cleans this cluster): ").split()
-                validate_revisions(args.gitops_revisions)
-            if args.gitops_revisions:
-                from infrastructure.gitops.scripts.argocd.gitops_msa import verify
-                report["gitops"] = verify(kube, cluster, images, args.kind, temp, args.gitops_revisions)
-                passed("Argo CD fetches pushed Git revisions and automatically rolls/reverts only AI")
             report["status"] = "passed"
         except BaseException:
             report["status"] = "failed"

@@ -297,7 +297,7 @@ Kubernetes Ops DB를 사용하는 `ops-sync` 배치 및 전체 관리자 인증�
 
 담당 책임: 인프라 CI와 서비스 운영 담당.
 
-1. 기존 [GitOps 검증 도구](../infrastructure/gitops/scripts/argocd/gitops_msa.py)를 재사용해 전용 임시 kind에서 설치 → 승인된 A → B → A 상태 복원을 실행한다. 현재 최신 후보의 자동 sync·self-heal·이미지 pull·API 동작을 확인한다.
+1. [로컬 자동 동기화 구성](../infrastructure/gitops/docs/local-auto-sync.md)을 사용해 전용 임시 kind에서 설치 → 승인된 A → B → A 상태 복원을 실행한다. 현재 최신 후보의 자동 sync·self-heal·이미지 pull·API 동작을 확인한다.
 2. 모든 문서 변경마다 클러스터를 만들지 않는다. Chart·Application·승격 정책·runtime 계약 변경 및 배포 후보에는 실제 검증을 필수로 연결하고 release 가드도 새 작업 정책과 일치시킨다. 야간 실행만으로 현재 후보 검증을 대체하지 않는다.
 3. 후보 hash·Git revision·실제 Pod imageID·Sync/Health·업무 probe 결과를 한 배포 기록으로 연결한다. 네 앱의 Synced/Healthy만으로 평가 기능 완료를 선언하지 않는다.
 4. Git에 직전 배포 상태를 복원하는 경로로 롤백한다. 자동 sync가 켜진 상태에서 수동 rollout undo만 실행하면 원하는 상태와 충돌할 수 있다. DB는 이전 앱과 호환되는 전진 migration을 우선하고, 복구가 필요하면 검증한 백업 절차를 따른다. [Argo 자동 동기화와 rollback 제약](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)

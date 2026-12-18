@@ -142,7 +142,7 @@ jobs:
           test "$actual_helm_version" = "v4.3.0"
       - name: Test repository, manifest policies and smoke-test safety guards
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
-      - name: Render local and EKS Kustomize releases and check workload policies
+      - name: Check local Argo CD scope and local and EKS Kustomize workloads
         run: python -B scripts/validation/check_kubernetes.py
       - name: Verify the EKS API gateway with isolated Core and Ops stubs
         run: python -B ../scripts/verify-production-proxy.py --eks-gateway
@@ -176,7 +176,7 @@ jobs:
           test "$actual_helm_version" = "v4.3.0"
       # All tests/test_*.py run once in kubernetes-manifests. Keep this job
       # for chart validation/lint; merge-readiness still requires both jobs.
-      - name: Validate isolated bootstrap charts and local Argo project scope
+      - name: Validate isolated Helm bootstrap charts and portfolio settings
         run: |
           python -B scripts/validation/check_msa.py
           python -B scripts/validation/check_portfolio.py
