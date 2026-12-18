@@ -6,7 +6,6 @@ import io
 import json
 import os
 import re
-import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
@@ -23,7 +22,7 @@ from infrastructure.gitops.scripts.release.app_manifests import (
 )
 from infrastructure.gitops.scripts.validation.check_evaluation import LANGFUSE_ORIGIN
 from infrastructure.gitops.scripts.release.deployment import commit_tree, source_checks
-from infrastructure.gitops.scripts.release.deployment_candidate import (
+from infrastructure.gitops.scripts.release.publication_inputs import (
     SERVICES,
     digest,
     encoded,

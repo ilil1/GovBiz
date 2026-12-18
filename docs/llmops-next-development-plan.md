@@ -2363,7 +2363,7 @@ CI 상태는 위 조회 시점의 기록이다. 이후 배포 판단 시 대상 
 | P1 | [브리지 smoke](../infrastructure/gitops/scripts/smoke/smoke_ops_bridge.py)는 `evaluation_executed=false`; [기존 LLMOps CI](../.github/workflows/llmops-ci.yml)는 실제 Core 인증과 Compose Ops 평가를 검증 | 두 검증의 통과를 Kubernetes Ops의 실제 평가 E2E 성공으로 합산할 수 없다. Kubernetes 배치에서 같은 업무 흐름의 검증이 필요하다. |
 | P1 / live 전 | [Compose 실행기](../infrastructure/llmops/compose.ops.yaml)의 `LLMOPS_OPS_API_URL=http://ops-service:8000`. [BudgetClient](../llm-evaluation-pipelines/engine/integrations/budget_client.py)는 이 주소로 claim·authorize·settle·close | 기존 주소는 Compose Ops용이다. Kubernetes DB의 예약을 처리하는 역방향 경로·토큰·실행 ID를 연결해야 한다. 무료 저장 캡처는 BudgetClient를 사용하지 않으므로 첫 무료 E2E를 이 작업에 묶어 지연시키지 않는다. 취소는 기존 Prefect 경로도 함께 검증한다. |
 | P1 | 브리지 주소 갱신은 수동 connect. 동기화 컨테이너는 HTTP probe 없음; 런타임 진단은 runner 생존을 증명하지 않음 | 기존 실행별 `status_stale`·동기화 시각 표시를 활용한다. 프로세스가 살아 있으나 진척이 없는 경우와 외부 장애를 구분해 검증한다. Prefect 장애를 API liveness 실패로 연결하지 않는다. |
-| P2 / Argo 전 | 공개 gitops 명령 → approved_bundle → approved_release가 여전히 `deploy/fork`를 조회 | 별도 브랜치 제거 후 새 Argo 활성화 경로는 정리되지 않았다. 과거 snapshot 조회 호환성과 신규 활성화를 분리하고, 신규 실행은 명확한 안내로 차단해야 한다. 별도 배포 브랜치·PR을 다시 만들지 않는다. |
+| 완료 | 별도 배포 브랜치를 조회하던 명령 제거 | 수동 계획은 검증된 커밋 SHA에 고정하며 자동 배포는 환경별 태그를 사용한다. |
 | P2 / AI 품질 | [평가기](../llm-evaluation-pipelines/engine/evaluators/evaluate.py)는 synthetic·ai-authored·최대 3문서/12사례·고정 근거. 의미 충실도 자동 지표 없음 | 기반 기능과 현재 모델 품질 기준은 별개다. 사람 검토 기록·현재 설정의 비교 기준이 확보되기 전 자동 품질 승격을 주장하지 않는다. |
 
 ## 개발 순서와 종료 조건

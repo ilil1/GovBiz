@@ -13,7 +13,7 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from infrastructure.gitops.scripts.release.deployment import source_checks
-from infrastructure.gitops.scripts.release.deployment_candidate import PREFIX, git_bytes, tracked_files
+from infrastructure.gitops.scripts.release.publication_inputs import PREFIX, git_bytes, tracked_files
 from infrastructure.gitops.scripts.argocd import official_charts as official
 from infrastructure.gitops.scripts.release.promote_image import UniqueLoader
 from repository import from_ci

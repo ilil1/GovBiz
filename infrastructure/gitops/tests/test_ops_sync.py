@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from infrastructure.gitops.scripts.release import deployment_candidate
+from infrastructure.gitops.scripts.release import publication_inputs
 from infrastructure.gitops.scripts.local import dev
 from infrastructure.gitops.scripts.local import fork_cluster
 import yaml
@@ -209,11 +209,11 @@ class OpsSyncBootstrapTests(unittest.TestCase):
                         {key: value for key, value in CONNECTED.items() if key != "env"}
                     )
                 (target / (service + ".yaml")).write_text(yaml.safe_dump(values))
-            rendered = deployment_candidate.render(root)
+            rendered = publication_inputs.render(root)
             self.assertEqual(
                 len(pod(json.loads(rendered["ops-service"]))["containers"]), 2
             )
-            original = deployment_candidate.from_settings
+            original = publication_inputs.from_settings
 
             def omit_worker(service, *args):
                 objects = original(service, *args)
@@ -222,10 +222,10 @@ class OpsSyncBootstrapTests(unittest.TestCase):
                 return objects
 
             with (
-                patch.object(deployment_candidate, "from_settings", side_effect=omit_worker),
+                patch.object(publication_inputs, "from_settings", side_effect=omit_worker),
                 self.assertRaisesRegex(ValueError, "Ops sync container does not match"),
             ):
-                deployment_candidate.render(root)
+                publication_inputs.render(root)
 
 
 class OpsSyncDevTests(unittest.TestCase):

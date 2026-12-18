@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from infrastructure.gitops.scripts.release import deployment as deploy
-from infrastructure.gitops.scripts.release import deployment_candidate as bundle
+from infrastructure.gitops.scripts.release import publication_inputs as bundle
 from infrastructure.gitops.scripts.local import fork_cluster as cluster
 from test_deployment import FORK, SourceFixture
 from test_fork_cluster import Response
@@ -25,15 +25,6 @@ class PublishedReleaseTests(SourceFixture):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        # The publication must work after both deployment workflows are removed.
-        source = {
-            name: value
-            for name, value in cls.source.items()
-            if name != bundle.CHECK_WORKFLOW
-        }
-        cls.sha = deploy.commit_tree(cls.root, source, cls.sha)
-        bundle.git_bytes(cls.root, "update-ref", "HEAD", cls.sha)
-        cls.receipts = cls.receipts_for(cls.sha)
         cls.trees = [
             {
                 "path": path,
@@ -145,9 +136,7 @@ class PublishedReleaseTests(SourceFixture):
                     job["spec"]["template"]["spec"]["containers"][0]["image"],
                     record["images"][service],
                 )
-        self.assertNotIn(bundle.ARGO, files)
-        self.assertNotIn(bundle.CHECK_WORKFLOW, files)
-        self.assertNotIn(bundle.MANIFEST, files)
+        self.assertFalse(any("/overlays/" in path or "/argocd/" in path or path.startswith(".github/") for path in files))
         self.assertEqual(bundle.git_bytes(self.root, "status", "--porcelain"), before)
         self.assertEqual(
             bundle.git_bytes(self.root, "rev-parse", "HEAD").decode().strip(), self.sha
@@ -274,7 +263,6 @@ class PublishedReleaseTests(SourceFixture):
                 deploy, "verified_release", return_value=(record, files, sha)
             ) as verify,
             patch.object(deploy, "commit_tree") as commit,
-            patch.object(deploy, "require_rules") as rules,
             patch.object(cluster, "load_settings") as settings,
             patch.object(cluster, "apply") as apply,
             patch.object(cluster, "run") as command,
@@ -296,7 +284,7 @@ class PublishedReleaseTests(SourceFixture):
         self.assertFalse(report["automaticSyncEnabled"])
         self.assertTrue(report["receiptsVerified"])
         self.assertTrue(report["registryManifestsVerified"])
-        for mutation in (commit, rules, settings, apply, command):
+        for mutation in (commit, settings, apply, command):
             mutation.assert_not_called()
 
     def test_public_check_reads_all_four_manifests_without_personal_credentials(self):
@@ -501,7 +489,7 @@ class PublishedReleaseTests(SourceFixture):
             ):
                 deploy.verified_release(self.root, FORK, get=self.get)
 
-    def test_helm_or_policy_failure_does_not_return_partial_manifests(self):
+    def test_kustomize_or_policy_failure_does_not_return_partial_manifests(self):
         with (
             patch.object(
                 bundle, "render", side_effect=ValueError("invalid runtime policy")
@@ -638,14 +626,12 @@ class PublishedBootstrapTests(unittest.TestCase):
             patch.object(
                 cluster, "published_bundle", side_effect=ValueError("CI incomplete")
             ),
-            patch.object(cluster, "approved_bundle") as retired,
             patch.object(cluster, "authenticate") as auth,
             patch.object(cluster, "apply") as apply,
             patch.object(cluster, "run") as execute,
             self.assertRaisesRegex(ValueError, "CI incomplete"),
         ):
             cluster._up(args, Path(directory), settings)
-        retired.assert_not_called()
         auth.assert_not_called()
         apply.assert_not_called()
         execute.assert_not_called()
@@ -660,24 +646,30 @@ class PublishedBootstrapTests(unittest.TestCase):
             patch.object(
                 deploy, "verified_release", return_value=(record, {}, SHA)
             ) as verified,
-            patch.object(cluster, "approved_bundle") as retired,
         ):
             self.assertEqual(cluster.checked_release(settings), record)
         verified.assert_called_once_with(cluster.REPOSITORY_ROOT, FORK, "helm")
-        retired.assert_not_called()
 
-    def test_existing_gitops_credentials_keep_their_historical_release(self):
+    def test_managed_credentials_require_the_exact_verified_baseline(self):
         settings = cluster.initial_settings(FORK) | {"mode": "gitops"}
-        record = {"verifiedRevision": "d" * 40}
-        with (
-            patch.object(
-                cluster, "approved_bundle", return_value=(record, {}, SHA)
-            ) as old,
-            patch.object(cluster, "published_bundle") as current,
-        ):
-            self.assertEqual(cluster.checked_release(settings), record)
-        old.assert_called_once_with(settings, "helm")
-        current.assert_not_called()
+        record = {
+            "repository": FORK.repository, "branch": FORK.branch, "verifiedRevision": SHA,
+            "runId": 123, "runUrl": f"https://github.com/{FORK.repository}/actions/runs/123",
+            "images": {s: FORK.image(s) + "@sha256:" + "d" * 64 for s in bundle.SERVICES},
+        }
+        with tempfile.TemporaryDirectory() as directory, patch.object(cluster, "published_bundle") as current:
+            state = Path(directory)
+            cluster.write_json(state / "baseline.json", {"source": "local"})
+            with self.assertRaisesRegex(ValueError, "baseline"):
+                cluster.checked_release(settings, state=state)
+            current.assert_not_called()
+            cluster.write_json(state / "baseline.json", {"source": "ghcr", "images": record["images"], "release": record})
+            current.return_value = record, {}, SHA
+            self.assertEqual(cluster.checked_release(settings, state=state), record)
+            current.assert_called_once_with(settings, "helm", run_id=123)
+            current.return_value = (record | {"verifiedRevision": "e" * 40}, {}, SHA)
+            with self.assertRaisesRegex(ValueError, "differs"):
+                cluster.checked_release(settings, state=state)
 
     def test_success_runs_migration_before_services_and_records_the_selected_release(
         self,

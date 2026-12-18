@@ -10,7 +10,7 @@ import zipfile
 from unittest.mock import patch
 
 from infrastructure.gitops.scripts.release import deployment as deploy
-from infrastructure.gitops.scripts.release import deployment_candidate as source
+from infrastructure.gitops.scripts.release import publication_inputs as source
 from infrastructure.gitops.scripts.release import evaluation_release as release
 from infrastructure.gitops.scripts.local import fork_cluster
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT

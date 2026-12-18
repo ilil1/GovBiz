@@ -1,31 +1,22 @@
-"""Promote verified images and their pull policy within the same personal fork."""
+"""Validate image receipts and prepare local settings without writing to the checkout."""
 
-import argparse
 import hashlib
 import io
 import json
-import os
 import re
 import subprocess
 import zipfile
 from urllib.parse import quote
 
 import yaml
-import sys
-from pathlib import Path
 
-if __name__ == "__main__" and not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
-
-from infrastructure.gitops.scripts.release.promote_image import ROOT, SERVICES, UniqueLoader, updated_values, validate_receipt, validate_source
+from infrastructure.gitops.scripts.release.promote_image import SERVICES, UniqueLoader, updated_values, validate_receipt, validate_source
 
 # promote_image initializes the shared release-module path before these imports.
 # isort: split
-from gate import eligible, valid_sha
+from gate import valid_sha
 from outcome import PUBLICATION_REPORTS
-from repository import Fork, from_ci
-
-ENVIRONMENT = "fork"
+from repository import Fork
 
 
 def api(path, binary=False):
@@ -179,95 +170,3 @@ def validate_record(record, fork):
         if not isinstance(image, str) or not re.fullmatch(re.escape(fork.image(service)) + r"@sha256:[a-f0-9]{64}", image):
             raise ValueError("Release image does not belong to this fork")
     return record
-
-
-def verify_record(root, fork, get=api):
-    marker = root / "bootstrap/environments/fork/release.json"
-    if marker.resolve() != marker.absolute():
-        raise ValueError("Release record must not be a symlink")
-    record = validate_record(json.loads(marker.read_text()), fork)
-    sha = record["verifiedRevision"]
-    if not eligible(sha, fork, get):
-        raise ValueError("Source or required CI workflow/job results changed")
-    release = select_release(fork, get, record["runId"])
-    if release is None or release[0]["head_sha"] != sha:
-        raise ValueError("Recorded publisher is not a successful release")
-    receipts = checked_receipts(sha, release, fork, get)
-    expected = {r["service"]: r["repository"] + "@" + r["digest"] for r in receipts}
-    if (record["images"] != expected or prepare(root, receipts, fork)
-            or any(r.get("visibility", "private") != record.get("visibility", "private") for r in receipts)):
-        raise ValueError("Record/values differ from verified receipts")
-    return record
-
-
-def synchronize(fork, root=ROOT, write=False, get=api, run_id=None):
-    fork.require_personal_publish()
-    release = select_release(fork, get, run_id)
-    if release is None:
-        return {"prepared": False, "reason": "no_complete_release", "source_sha": ""}
-    run, _ = release
-    sha = run["head_sha"]
-    if not eligible(sha, fork, get):
-        return {"prepared": False, "reason": "source_or_ci_not_ready", "source_sha": sha}
-    receipts = checked_receipts(sha, release, fork, get)
-    changes = prepare(root, receipts, fork)
-    marker = root / "bootstrap/environments/fork/release.json"
-    if marker.resolve() != marker.absolute():
-        raise ValueError("Release record must not be a symlink")
-    record = {"repository": fork.repository, "branch": fork.branch, "verifiedRevision": sha,
-              "visibility": receipts[0].get("visibility", "private"),
-              "runId": run["id"], "runUrl": f"https://github.com/{fork.repository}/actions/runs/{run['id']}",
-              "images": {r["service"]: r["repository"] + "@" + r["digest"] for r in receipts}}
-    validate_record(record, fork)
-    if not eligible(sha, fork, get):
-        raise ValueError("Source/CI changed while checking receipts")
-    if write:
-        for path, (original, _) in changes.items():
-            if (path.read_text() if path.exists() else None) != original:
-                raise ValueError("Concurrent values modification")
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        for path, (_, result) in changes.items():
-            path.write_text(result)
-        marker.write_text(json.dumps(record, indent=2) + "\n")
-    print(f"Verified release {run['id']} at {sha}; {len(changes)} image changes; write={write}")
-    return {"prepared": write, "reason": "prepared" if write else "preview",
-            "source_sha": sha, "publisher_run_id": run["id"]}
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true")
-    parser.add_argument("--verify-record", action="store_true")
-    args = parser.parse_args()
-    fork = from_ci().require_personal_publish()
-    if os.environ.get("MSA_PROMOTION_ENABLED") != "true":
-        raise SystemExit("Image promotion is disabled; opt in on your personal fork")
-    event_name = os.environ.get("GITHUB_EVENT_NAME")
-    run_id = None
-    if event_name == "workflow_run":
-        from pathlib import Path
-        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-        run = event.get("workflow_run", {})
-        if not valid_run(run, run.get("head_sha"), ".github/workflows/msa-images.yml",
-                         {"workflow_run", "workflow_dispatch"}, fork):
-            raise SystemExit("Untrusted publisher event")
-        run_id = run["id"]
-    elif event_name != "workflow_dispatch" or os.environ.get("GITHUB_REF") != "refs/heads/" + fork.branch:
-        raise SystemExit("Only default-branch manual dispatch or trusted publisher completion is allowed")
-    if args.verify_record:
-        verify_record(ROOT, fork)
-    else:
-        decision = {"prepared": False, "reason": "selection_error", "source_sha": ""}
-        try:
-            decision = synchronize(fork, write=args.write, run_id=run_id)
-        finally:
-            if os.environ.get("GITHUB_OUTPUT"):
-                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-                    output.writelines(
-                        f"{key}={str(value).lower() if isinstance(value, bool) else value}\n"
-                        for key, value in decision.items())
-        print(json.dumps(decision))
-
-
-if __name__ == "__main__":
-    main()

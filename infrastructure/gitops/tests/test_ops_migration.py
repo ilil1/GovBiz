@@ -12,7 +12,7 @@ import yaml
 from infrastructure.gitops.scripts.local import fork_cluster as cluster
 from infrastructure.gitops.scripts.validation.check_msa import policy_errors
 from infrastructure.gitops.scripts.local.bootstrap_apps import render_service as render
-from infrastructure.gitops.scripts.release.deployment_candidate import argo_resources
+from infrastructure.gitops.scripts.release.publication_inputs import argo_resources
 from infrastructure.gitops.scripts.local.ops_migration import run_migration
 from repository import Fork
 
@@ -60,7 +60,7 @@ class OpsMigrationTests(unittest.TestCase):
         self.assertTrue(
             policy_errors("core-service", render("core-service") + [self.job])
         )
-        apps = argo_resources(Fork("alice/project"))
+        apps = argo_resources(Fork("alice/project"), "a" * 40)
         ops = next(
             app for app in apps if app["metadata"]["name"] == "govbiz-fork-ops-service"
         )

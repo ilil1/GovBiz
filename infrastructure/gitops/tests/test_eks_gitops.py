@@ -17,7 +17,7 @@ from infrastructure.gitops.scripts.release import local_release
 from test_legacy_overlay import runtime_overlay
 import yaml
 from infrastructure.gitops.scripts.release.deployment import commit_tree
-from infrastructure.gitops.scripts.release.deployment_candidate import git_bytes
+from infrastructure.gitops.scripts.release.publication_inputs import git_bytes
 
 ROOT = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location("eks_gitops", ROOT / "infrastructure/eks/gitops.py")

@@ -13,12 +13,6 @@ EVALUATION_BASES = {
 }
 
 
-def fork_overlay(service):
-    if PREFIX + "applications/base/" + service not in SERVICE_BASES:
-        raise ValueError("Unknown fork service")
-    return PREFIX + "applications/overlays/fork/" + service
-
-
 def previous_path(path):
     """Read commits from before the GitOps directory split."""
     return path.replace("/bootstrap/charts/", "/bootstrap-charts/").replace(

@@ -8,10 +8,11 @@ import unittest
 from unittest.mock import patch
 
 
-from infrastructure.gitops.scripts.local import bootstrap_data
+from infrastructure.gitops.scripts.local import bootstrap_data, fork_cluster
+from infrastructure.gitops.scripts.release.publication_inputs import argo_resources
 from infrastructure.gitops.scripts.local import connected_runtime as connected
 from infrastructure.gitops.scripts.validation.check_msa import policy_errors
-from infrastructure.gitops.scripts.local.fork_cluster import argo_resources, initial_settings, write_json
+from infrastructure.gitops.scripts.local.fork_cluster import initial_settings, write_json
 from repository import Fork
 
 
@@ -109,17 +110,25 @@ class ConnectedRuntimeTests(unittest.TestCase):
         self.assertNotIn("private-fixture", str(call.call_args.args))
         self.assertIn("data", json.loads(call.call_args.kwargs["input"]))
 
-    def test_approved_argo_refuses_local_overrides_and_tracks_deployment_branch(self):
-        profile = self.profile()
-        with self.assertRaisesRegex(ValueError, "local integration overrides"):
-            argo_resources(self.settings, profile)
-        for app in argo_resources(self.settings)[1:]:
-            source = app["spec"]["source"]
-            self.assertEqual(source["targetRevision"], "deploy/fork")
-            self.assertNotIn("helm", source)
-            self.assertTrue(app["spec"]["syncPolicy"]["automated"]["selfHeal"])
+    def test_pinned_manual_plan_cannot_be_changed_by_local_integrations(self):
+        fork = Fork("alice/project", "main")
+        settings = initial_settings(fork) | {"mode": "gitops"}
+        args = SimpleNamespace(features="ai", env_file=[], origin="http://127.0.0.1:5173", apply=True)
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(connected, "read_inputs", return_value={"OPENAI_API_KEY": "fixture"}),
+            patch.object(fork_cluster, "verify_context"),
+            patch.object(fork_cluster, "applications", return_value=argo_resources(fork, "a" * 40)[1:]),
+            patch.object(fork_cluster, "run") as command,
+            patch.object(connected, "quiet") as secret_io,
+            patch.object(connected, "patch_secret") as secret_write,
+            self.assertRaisesRegex(ValueError, "Unexpected Argo source"),
+        ):
+            connected.configure(args, Path(directory), settings)
+        command.assert_not_called()
+        secret_io.assert_not_called()
+        secret_write.assert_not_called()
 
-    @unittest.skipUnless(shutil.which("helm"), "Helm render checks run in the dedicated Helm CI job")
     def test_fork_overrides_preserve_msa_policy(self):
         for service, values in connected.overrides(self.profile()).items():
             rows = connected.render_service(service, profile="fork", overrides=values)

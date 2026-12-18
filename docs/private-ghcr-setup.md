@@ -6,7 +6,7 @@
 
 ## 1. 발행은 잠근 상태로 빈 패키지 생성
 
-포크의 Actions Variables에서 `MSA_RELEASE_ENABLED=false`, `MSA_PROMOTION_ENABLED=false`를 유지합니다.
+포크의 Actions Variables에서 `MSA_RELEASE_ENABLED=false`를 유지합니다.
 `origin`이 자기 개인 포크인지 `git remote -v`로 확인합니다. Python 3.13과 실행 중인 Docker가 필요하며,
 명령은 저장소 루트의 Mac 또는 Windows **WSL2** 터미널에서 실행합니다.
 
@@ -64,7 +64,6 @@ python3.13 -B infrastructure/release/bootstrap_packages.py verify
 준비가 끝난 자기 포크에서 이미지 발행만 활성화합니다.
 
 - `MSA_RELEASE_ENABLED=true`
-- `MSA_PROMOTION_ENABLED=false` 유지: 별도 배포 PR 자동화는 제거했습니다.
 
 원본 PR 병합 → 자기 포크의 원격 기본 브랜치 동기화 → 같은 SHA의 다섯 CI 성공 → 비공개 이미지 발행 →
 검증된 digest·receipt 확인 순서입니다. 초기 준비 중 이미 CI가 완료됐다면 기본 브랜치에서 **MSA image candidates**를
@@ -75,7 +74,7 @@ python3.13 -B infrastructure/release/bootstrap_packages.py verify
 1. `MSA image candidates`: 네 서비스 모두 성공. 패키지들은 계속 Private.
 2. 네 서비스 receipt와 발행 보고서의 소스 SHA·이미지 digest·검증 결과 확인.
 
-별도 배포 PR과 자동 digest 커밋은 제거했습니다. Argo 자동 배포 연결은 아직 없습니다.
+별도 배포 PR과 자동 digest 커밋은 제거했습니다. 로컬 자동 배포는 [별도 배포 태그](../infrastructure/gitops/docs/local-auto-sync.md)를 사용합니다.
 로컬 실행은 [검증된 GHCR 초기화](../infrastructure/gitops/docs/image-promotion.md) 또는
 [소스 이미지 개발 안내](windows-kubernetes-setup.md)를 따릅니다.
 

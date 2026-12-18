@@ -16,7 +16,7 @@ from infrastructure.gitops.scripts.local import bootstrap_data
 from infrastructure.gitops.scripts.argocd import platform_argo as argo
 from infrastructure.gitops.scripts.argocd import official_charts as official
 from infrastructure.gitops.scripts.release.deployment import commit_tree
-from infrastructure.gitops.scripts.release.deployment_candidate import git_bytes
+from infrastructure.gitops.scripts.release.publication_inputs import git_bytes
 from test_evaluation_chart import bundle, check
 
 REPO = "https://github.com/example/GovBiz.git"

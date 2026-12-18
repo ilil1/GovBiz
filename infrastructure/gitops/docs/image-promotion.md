@@ -5,8 +5,8 @@
 배포용 PR이나 추가 리뷰 승인은 요구하지 않는다.
 
 `MSA image candidates`의 CI gate·이미지 출처·digest·receipt 검증은 유지한다.
-`Fork image promotion` 워크플로는 제거했으며 `MSA_PROMOTION_ENABLED=false`를 유지한다.
-이미지 발행 후 Argo 자동 배포를 연결하는 대체 기능은 아직 없다.
+`MSA_RELEASE_ENABLED`로 이미지 발행을 제어한다.
+자동 배포는 [로컬 배포 태그와 Argo CD](local-auto-sync.md)를 사용한다.
 자세한 적용 상태는 [배포 PR 제거 기록](deployment-candidates.md)을 참고한다.
 
 ## 클러스터 적용 없이 공개 이미지 검증
@@ -14,7 +14,7 @@
 기존 개발 환경을 유지한 채 공개 이미지의 발행 증거만 확인하려면 저장소 루트에서 실행한다.
 Python 3.13·Git·kubectl 1.36과 [GitOps Python 의존성](../scripts/requirements.txt),
 해당 포크의 CI·Actions artifact를 읽을 수 있는 `gh` 로그인이 필요하다.
-Docker·kind·kubectl·kubeconfig나 `fork_cluster.py init`은 필요하지 않다.
+Docker·kind·kubeconfig나 `fork_cluster.py init`은 필요하지 않다.
 
 ```bash
 gh auth status
@@ -126,7 +126,7 @@ dev 모드에서는 기존처럼 Argo Application이 없어야 한다. 이미 Gi
 점검할 수 있지만, 전용 AppProject와 네 Application이 다음 조건을 모두 만족해야 한다.
 
 - 프로젝트의 저장소·배포 대상·리소스 권한이 전용 포크 정책과 일치한다.
-- 네 Application의 저장소·Base·대상 namespace·Kustomize 패치이 일치하고,
+- 네 Application의 저장소·Base·대상 namespace·Kustomize 패치가 일치하고,
   source는 커밋 SHA로 고정되어 있다. 다중 source와 별도 Helm override는 허용하지 않는다.
 - 자동 동기화·prune·self-heal이 꺼져 있고 재시도는 0이다. 대기 중 operation이 없으며,
   마지막 operation은 `Succeeded`, 현재 상태는 해당 SHA의 `Synced`·`Healthy`여야 한다.
@@ -480,7 +480,7 @@ python -B infrastructure/gitops/scripts/local/fork_cluster.py status
 로컬 `integrations.json` override는 검증된 발행 설정에 섞지 않으며 해당 연동은 소스 이미지 경로를 사용한다.
 
 이 경로는 명시적인 로컬 초기화이며 Argo 자동 배포가 아니다. 기존 GitOps 모드의 인증 갱신은
-그 환경이 고정한 과거 snapshot의 이미지를 계속 확인한다. 새 Argo 전환 경로는 아직 제공하지 않는다.
+로컬 `baseline.json`에 저장된 발행 실행 ID로 CI와 이미지 영수증을 다시 검증한다. 기록이 누락되거나 일치하지 않으면 갱신을 중단한다.
 GitHub 조회와 클러스터 적용 전체를 하나의 transaction으로 잠그지는 않으며,
 선택한 이미지의 변경 불가능한 digest와 확인한 소스 SHA를 기준으로 초기화한다.
 
@@ -498,5 +498,5 @@ PYTHONPATH=. python -B -m unittest discover -s infrastructure/gitops/tests -p 't
 PYTHONPATH=. python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_published_release.py'
 ```
 
-Python 3.13, Helm 4.3.0과 GitOps requirements가 필요하다.
+Python 3.13, kubectl 1.36과 GitOps requirements가 필요하다.
 [이미지 발행 최초 설정](../../../docs/msa-image-release.md)

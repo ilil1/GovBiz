@@ -89,12 +89,12 @@ Qdrant 공식 차트는 새 볼륨을 요구하므로 기존 PVC를 연결하는
 
 | 용도 | 사용하는 구성 |
 |---|---|
-| 개인 포크 | 서비스별 [Base](applications/base/)와 검증된 이미지로 만든 [포크 Overlay](applications/overlays/fork/) |
+| 로컬 GHCR 실행 | 검증된 소스의 [서비스별 Base](applications/base/)와 [이미지 발행 설정](bootstrap/environments/fork/) |
 | 평가 복원·격리 검증 | [Prefect SQLite 복원 설정](bootstrap/environments/evaluation/prefect-restore/)과 [평가 실행기 Base](applications/base/evaluation-runner/) |
 | Langfuse의 PostgreSQL·Redis·ClickHouse·MinIO | [관측 저장소 Helm 차트](charts/govbiz-observability/) |
 
 EKS 신규 설치에서는 공식 Prefect 차트를 사용합니다. 기존 SQLite PVC를 연결할 때는 복원용 설정을 사용합니다.
-이전 커밋에 고정한 Application의 상태 조회와 백업은 기존 경로도 인식합니다. 포크 Overlay는 검증한 소스와 발행 정보로 생성하며 별도 배포 브랜치를 만들지 않습니다.
+이전 커밋에 고정한 Application의 상태 조회와 백업은 기존 경로도 인식합니다. 수동 배포 계획은 검증한 커밋의 Base와 Kustomize 패치를 사용합니다.
 
 [in-cluster values](bootstrap/environments/in-cluster/README.md)는 초기 설치와 복원에 적용하는 Kubernetes 내부 연결 설정입니다.
 Ops·Prefect·Langfuse를 Service DNS로 연결하고, Core·AI의 추적과 정적 웹의 접속 주소를 맞춥니다.
@@ -150,7 +150,7 @@ OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합�
 | 평가 저장 서비스 기동 요청 | `evaluation_storage_start.py --request-start`: 데이터·원본·인증·정책 재검증 후 Prefect만 replica 1로 수동 sync 요청. 실행기·Ops 전환과 rollout 검증은 별도 |
 | 평가 저장 서비스 기동 관측 | `evaluation_storage_start.py --verify-started`: 수동 동기화 완료·두 Ready Pod·Service 연결 대조. 실행기는 replica 0 유지, 실제 HTTP·데이터 검증과 Ops 전환은 별도 |
 | 평가 저장 서비스 HTTP 검증 | `evaluation_storage_start.py --verify-http`: 검증된 Pod의 임시 loopback 포워딩으로 결과 인증·보고서 해시·Prefect 완료 이력을 백업과 대조. 클러스터 내부 통신·실행기 활성화·Ops 전환은 별도 |
-| 발행본 기준 연결 설정 비교 | `deployment.py review-published-runtime --state-dir ...`: 공개 발행 Base와 설정로 기존 연결 설정을 재현하고 전후 발행 검증 |
+| 발행본 기준 연결 설정 비교 | `deployment.py review-published-runtime --state-dir ...`: 공개 발행 Base와 설정으로 기존 연결 설정을 재현하고 전후 발행 검증 |
 | 기존 환경 전환 파일 준비 | `gitops_transition.py`: dev 환경 또는 안정된 수동 Argo 환경의 기존 설정과 공개 발행본으로 개인 state의 비공개 파일 생성. 적용·동기화 없음 |
 | 저장된 전환 파일 재검증 | `gitops_transition.py --verify`: 현재 발행본·환경으로 계획을 다시 생성해 파일 전체와 비교. 파일 갱신·적용 없음 |
 | Ops 백업 전 중지·복구 계획 | `ops_maintenance_plan.py`: dev 또는 안정된 수동 Argo 환경에서 대상·원래 실행 상태를 조회. `--runtime-keys`는 로컬 Ops 이미지 일치도 확인. 접수 중지·백업·서비스 변경 없음 |
@@ -160,9 +160,9 @@ OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합�
 | 개인 환경 Langfuse 이전 | 2026-10-10 web/worker·저장소 4개 기동 및 실행기의 내부 Service 연결 완료. 무료 평가 6사례·점수 22개 갱신 확인. 원본 Compose 6개 중지·볼륨 보존. 새 설치의 기본 replica는 0 유지 |
 | 웹 배포 구성 | 정적 웹 이미지·Core/Ops 프록시·웹 Kustomize Base. 개인 환경의 실제 웹 주소 전환과 공개 이미지 발행은 후속 단계 |
 | Argo 자동 배포 | `Local Argo release`: 같은 최신 main의 CI·6개 이미지 receipt 검증 → 불변 배포 태그 → 웹·업무·평가 6개 Deployment의 단일 Application 자동 sync. 기존 환경의 최초 인계 필요. prune·selfHeal 비활성 |
-| 과거 snapshot | 읽기·검증 및 오프라인 정책 테스트 보존 |
+| 기존 수동 Argo 환경 | 상태 조회·백업과 로컬 실행 기록을 통한 발행본 검증 |
 
-`MSA_PROMOTION_ENABLED=false`를 유지합니다. GHCR `up`은 별도 배포 브랜치 없이
+GHCR `up`은 별도 배포 브랜치 없이
 [현재 발행 검증 경로](docs/image-promotion.md)로 초기화합니다.
 상시 자동 배포는 [로컬 자동 동기화 설정](docs/local-auto-sync.md)을 따릅니다.
 새 코드는 아래의 과거 수동 인계 기록이나 기존 준비 도구를 자동 적용 완료로 바꾸지 않습니다.
@@ -230,7 +230,7 @@ git diff --check
 ```
 
 Infra CI의 `kubernetes-manifests` 작업에서 `tests/test_*.py` 전체를 **한 번** 실행합니다.
-저장소 경계·배포 후보·복원·Helm 렌더링 테스트가 모두 포함되므로 `repository`와 `helm-gitops`에서
+저장소 경계·발행본·복원·Helm 렌더링 테스트가 모두 포함되므로 `repository`와 `helm-gitops`에서
 같은 테스트를 다시 검색하지 않습니다. 두 작업은 각각 문서·경계 검사와 Chart 검증·lint를 맡습니다.
 실제 배포와 같은 코드로 로컬 6개와 EKS 5개 Deployment를 렌더링합니다. 자체 데이터 차트는 두 환경의 6개 대상별 values로 각각 lint합니다.
 두 렌더링 작업에는 각각 Helm 4.3.0을 설치하고, 아카이브 체크섬·실행 버전을 해당 검사 전에
@@ -276,7 +276,7 @@ Windows에서는 Docker Desktop Linux 컨테이너와 WSL2를 사용합니다.
 
 - [네 서비스 실행·GitOps 기록](docs/msa-validation-20260920.md)
 - [기존 Mac portfolio 기록](docs/portfolio-validation-20260920.md)
-- [개인 fork 초기 설정·GitOps 모드 전환](docs/portfolio-gitops.md)
+- [로컬 Kubernetes 실행 경로](docs/portfolio-gitops.md)
 - [개인 이미지 발행·승격 정책](docs/image-promotion.md)
 - [서비스·데이터 경계](docs/service-boundaries.md)
 - [기존 저장소 전환 기록](docs/repository-transition.md)

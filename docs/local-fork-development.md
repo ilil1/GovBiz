@@ -366,7 +366,7 @@ python -B infrastructure/gitops/scripts/local/dev.py --restore --service all
 ```
 
 이 명령은 개발 도구가 보관한 기존 이미지로 복원하며 소스 파일·Git 커밋·DB 데이터를 되돌리지 않습니다.
-배포 PR 제거 이후의 Argo 자동 배포 연결은 아직 없으며, 기존 `gitops` 전환 절차를 새 포크에 적용하지 않습니다.
+로컬 자동 동기화에는 [배포 태그 기반 Argo CD](../infrastructure/gitops/docs/local-auto-sync.md)를 사용합니다.
 [배포 PR 제거 기록](../infrastructure/gitops/docs/deployment-candidates.md)에 실제 적용 범위를 기록했습니다.
 
 ## 검증 범위

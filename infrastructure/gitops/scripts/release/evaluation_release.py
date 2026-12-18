@@ -20,7 +20,7 @@ import yaml
 from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
-from infrastructure.gitops.scripts.release.deployment_candidate import (
+from infrastructure.gitops.scripts.release.publication_inputs import (
     bootstrap_inputs,
     digest,
     encoded,

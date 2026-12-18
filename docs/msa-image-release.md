@@ -10,8 +10,8 @@
 
 [비공개 패키지 최초 준비](private-ghcr-setup.md)는 일회용 최소 권한 PAT로 **앱 코드 없는 빈 패키지**를
 만들고, Private·소유자·포크 연결과 Actions Write 권한을 확인하는 절차입니다.
-준비 전에는 `MSA_RELEASE_ENABLED=false`, `MSA_PROMOTION_ENABLED=false`를 유지하고,
-준비·검증한 자기 포크에서 `MSA_RELEASE_ENABLED`만 `true`로 바꿉니다. `MSA_PROMOTION_ENABLED`는 `false`로 유지합니다. 다른 팀원의 설정은 자동으로 복사되지 않습니다.
+준비 전에는 `MSA_RELEASE_ENABLED=false`를 유지하고,
+준비·검증한 자기 포크에서 `MSA_RELEASE_ENABLED`만 `true`로 바꿉니다. 다른 팀원의 설정은 자동으로 복사되지 않습니다.
 
 ### 새 패키지를 자동 생성하지 않는 이유
 
@@ -29,12 +29,11 @@ GitHub는 워크플로가 `GITHUB_TOKEN`으로 만든 패키지가 기본적으�
 1. 교육기관 원본을 **본인 계정으로 포크**하고 Actions를 활성화합니다.
 2. 포크의 Settings → Secrets and variables → Actions → Variables에서 두 변수를 **`false`로 유지**합니다.
    - `MSA_RELEASE_ENABLED=false`: 비공개 초기 준비 전 이미지 발행 중지
-   - `MSA_PROMOTION_ENABLED=false`: 제거한 배포 PR 자동화 비활성 유지
 3. [네 서비스 패키지 최초 준비](private-ghcr-setup.md)를 수행합니다.
    각 패키지의 Private 상태, 본인 소유, 정확한 자기 포크 연결, 해당 포크 Actions의 쓰기 권한을
    확인해야 합니다. `read:packages` 토큰은 기존 이미지를 받기 위한 것이며 패키지를 만들 수 없습니다.
 4. 패키지 준비를 검증한 뒤 이미지 발행만 `MSA_RELEASE_ENABLED=true`로 허용합니다.
-   `MSA_PROMOTION_ENABLED=false`를 유지합니다. [별도 배포 PR은 제거했습니다](../infrastructure/gitops/docs/deployment-candidates.md).
+   [별도 배포 PR은 제거했습니다](../infrastructure/gitops/docs/deployment-candidates.md).
 5. 기능은 개인 작업 브랜치에서 개발하고 교육기관 원본에 PR을 제출합니다. **원본 PR이 병합된 뒤**
    본인 포크의 기본 브랜치를 배포할 upstream 병합 커밋에 맞춥니다. 로컬 `git pull`만으로는 원격 Actions가 실행되지 않습니다.
    GitHub의 Sync fork 또는 동기화한 로컬 기본 브랜치를 origin에 push해야 합니다.
@@ -145,12 +144,12 @@ Actions 토큰의 같은 권한 부족을 입증하지는 않습니다. 비공�
 
 비공개 패키지 준비·검증과 발행 활성화가 완료된 뒤에는
 원본 PR 병합 → 개인 포크 기본 브랜치 Sync → 다섯 CI 성공 → 서비스별 추적 소스 빌드/기존 이미지 재사용 → 기존 개인 GHCR 패키지 →
-이미지 digest·출처 receipt 확인 순서입니다. 이후 Argo 자동 배포 연결은 별도 구현 대상입니다.
+이미지 digest·출처 receipt 확인 순서입니다. 로컬 자동 배포는 [태그 기반 Argo CD 동기화](../infrastructure/gitops/docs/local-auto-sync.md)를 따릅니다.
 
 **PC에서 코드를 저장할 때마다 GHCR에 올리는 방식이 아닙니다.** 저장 즉시 반영하는 개발 모드와
 검증된 이미지를 실행하는 GitOps 모드는 별개입니다. 로컬 개발 방법은 [공통 개발 안내](local-fork-development.md)를 확인합니다.
 비공개 이미지의 상시 pull 인증은 개인의 `read:packages` 토큰을 로컬 Kubernetes Secret `ghcr-pull`로 전달합니다.
-공개 이미지의 검증된 v2 receipt는 `visibility: public`을 기록하고, 승격 시 `imagePullSecrets: []`를 생성합니다.
+공개 이미지의 검증된 v2 receipt는 `visibility: public`을 기록하고, 로컬 실행 설정에 `imagePullSecrets: []`를 적용합니다.
 로컬 도구는 이 배포 기록에 따라 PAT 없이 네 digest의 익명 pull을 검사합니다. 서비스의 DB·내부 인증 Secret은 유지합니다.
 단기 `GITHUB_TOKEN`을 클러스터에 복사하거나 실제 토큰·`.env`를 Git에 커밋하지 않습니다.
 
@@ -164,7 +163,7 @@ Actions 토큰의 같은 권한 부족을 입증하지는 않습니다. 비공�
   job 조회 중 재실행이 시작되어도 이전 성공을 사용하지 않습니다. 필수 check 21개 이름은 유지하며,
   추가된 `changes` 다섯 개도 발행 가드가 검사합니다. 이름·matrix 변경은 공통 정책
   `infrastructure/release/ci_policy.py`와 발행 가드의 검증에 함께 반영해야 합니다.
-- 발행 시작·업로드 전과 승격 파일 쓰기·커밋 직전에 같은 CI 조건을 다시 확인합니다. 원격 브랜치 보호/Ruleset 설정과는 별개입니다.
+- 발행 시작·업로드 전과 로컬 배포 입력 검증 후에 같은 CI 조건을 다시 확인합니다. 원격 브랜치 보호/Ruleset 설정과는 별개입니다.
 - 다섯 필수 CI는 경로 필터 없이 모든 push와 PR에서 실행합니다. 각 workflow의 `changes`와
   `always()` 종합 판정은 유지하면서 영향받는 작업을 선택합니다. 마지막 성공한 조상 실행부터
   현재 SHA까지 누적 변경을 비교하므로, 직전 커밋이 문서 변경이어도 이전 실패의 변경을 숨기지 않습니다.
@@ -187,7 +186,7 @@ Actions 토큰의 같은 권한 부족을 입증하지는 않습니다. 비공�
 - 인증·네트워크 오류를 이미지 없음으로 취급하지 않습니다. 부분 실패 시 일부 이미지는 남을 수 있지만 자동 배포하지 않습니다.
 - 패키지 404도 자동 생성 허용이 아닙니다. 비공개 패키지가 미리 준비됐음을 확인하지 못하면 해당 서비스의 업로드 전에 중단합니다.
 - receipt ZIP checksum·정확한 네 artifact·같은 저장소/실행/SHA·실제 Git tree를 모두 검사합니다. receipt 자체가 서명된 provenance는 아닙니다.
-- 새 receipt는 schemaVersion 2와 `visibility`를 필수로 포함하며, 네 서비스의 공개 범위가 다르면 승격하지 않습니다.
+- 새 receipt는 schemaVersion 2와 `visibility`를 필수로 포함하며, 네 서비스의 공개 범위가 다르면 배포 입력 검증에 실패합니다.
   기존 v1 receipt 및 공개 범위가 없는 과거 배포 기록은 비공개로만 해석합니다.
 - 과거 전체 배포 snapshot의 오프라인 검증은 보존합니다. 현재는 배포 후보 PR을 생성하지 않습니다.
 - 다른 사람의 `bootstrap/environments/fork`가 포크에 포함되어도 그 이미지를 실행하지 않습니다. 본인의 첫 CI·발행이 성공하면

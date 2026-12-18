@@ -11,7 +11,7 @@ import yaml
 from infrastructure.gitops.scripts.release.chart_paths import PREFIX
 from infrastructure.gitops.scripts.validation.check_evaluation import runner_egress
 from infrastructure.gitops.scripts.validation.check_msa import policy_errors
-from infrastructure.gitops.scripts.release.deployment_candidate import write_files
+from infrastructure.gitops.scripts.release.publication_inputs import write_files
 
 APP_PATH = PREFIX + "applications"
 RUNNER = "evaluation-runner"

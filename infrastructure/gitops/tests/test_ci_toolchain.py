@@ -1,4 +1,4 @@
-"""Both Infra CI render jobs must supply the CLI required by deployment admission."""
+"""Both Infra CI render jobs must supply the CLI required by workload and storage checks."""
 
 import os
 import subprocess
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT
-from infrastructure.gitops.scripts.release.deployment_candidate import HELM_VERSION
+from infrastructure.gitops.scripts.release.publication_inputs import HELM_VERSION
 
 
 class InfraToolchainTests(unittest.TestCase):
@@ -21,6 +21,7 @@ class InfraToolchainTests(unittest.TestCase):
 
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (
+            ("kubernetes-manifests", "scripts/validation/check_kubernetes.py"),
             ("kubernetes-manifests", "scripts/validation/check_msa.py"),
             ("kubernetes-manifests", "scripts/validation/check_portfolio.py"),
             ("helm-gitops", "scripts/local/bootstrap_data.py --disposable"),

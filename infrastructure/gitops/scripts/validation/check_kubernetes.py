@@ -102,7 +102,16 @@ def check_overlay(profile, root=REPOSITORY_ROOT):
     return workloads
 
 
+def application_profiles(root=REPOSITORY_ROOT):
+    overlays = root / APP_PATH / "overlays"
+    profiles = ("local", "eks")
+    found = {path.name for path in overlays.iterdir() if path.is_dir()}
+    if found != set(profiles):
+        raise ValueError(f"Application overlays differ from CI profiles: {sorted(found)}")
+    return profiles
+
+
 if __name__ == "__main__":
-    for profile in ("local", "eks"):
+    for profile in application_profiles():
         workloads = check_overlay(profile)
         print(f"PASS: {profile} Kustomize release policies ({len(workloads)} Deployments)")

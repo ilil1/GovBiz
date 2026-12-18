@@ -125,7 +125,7 @@ jobs:
           (cd "$tool_dir" && echo "$(< kubectl.sha256)  kubectl" | sha256sum --check)
           chmod +x "$tool_dir/kubectl"
           echo "$tool_dir" >> "$GITHUB_PATH"
-      # This job also discovers test_deployment.py, which renders with the pinned Helm CLI.
+      # The storage and restore tests in discovery also render Helm charts.
       - name: Install pinned Helm with checksum verification
         run: |
           set -euo pipefail
@@ -146,7 +146,7 @@ jobs:
         run: |
           python -B scripts/validation/check_msa.py
           python -B scripts/validation/check_portfolio.py
-      - name: Check local Argo CD scope and local and EKS Kustomize workloads
+      - name: Verify every application overlay, local Argo CD scope and EKS workload policies
         run: python -B scripts/validation/check_kubernetes.py
       - name: Verify the EKS API gateway with isolated Core and Ops stubs
         run: python -B ../scripts/verify-production-proxy.py --eks-gateway

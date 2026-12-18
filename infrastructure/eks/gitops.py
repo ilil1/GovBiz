@@ -27,7 +27,7 @@ from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, HOOKS, build, overlay_values, release_files, render_apps, render_release,
     git_references, runtime_settings, synced_version,
 )
-from infrastructure.gitops.scripts.release.deployment_candidate import (
+from infrastructure.gitops.scripts.release.publication_inputs import (
     encoded,
     git_bytes,
     tracked_files,

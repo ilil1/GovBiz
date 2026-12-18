@@ -1,4 +1,4 @@
-"""Per-fork kind development/GitOps bootstrap (Intel Mac or x64 Windows WSL2).
+"""Per-fork kind development bootstrap (Intel Mac or x64 Windows WSL2).
 
 No default kube context, credential files, shared registry or existing cluster is
 adopted. Init/doctor are read-only outside the ignored local state directory.
@@ -37,9 +37,6 @@ from infrastructure.gitops.scripts.local.cluster_bootstrap import RUNTIME_SECRET
 sys.path.insert(0, str(REPOSITORY_ROOT / "infrastructure/release"))
 from repository import Fork, from_origin  # noqa: E402
 
-ARGO_VERSION = "v3.5.3"
-ARGO_INSTALL = f"https://raw.githubusercontent.com/argoproj/argo-cd/{ARGO_VERSION}/manifests/core-install.yaml"
-ARGO_INSTALL_SHA256 = "1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448"
 STATE = ROOT / ".local/fork"
 
 
@@ -151,23 +148,30 @@ def verify_pull_rights(login, token, record):
                 raise ValueError("Registry returned a different digest; do not use unverified images")
 
 
-def approved_bundle(settings, helm="helm"):
-    from infrastructure.gitops.scripts.release.deployment import approved_release
-    return approved_release(REPOSITORY_ROOT, Fork(settings["repository"], settings["branch"]), helm)
-
-
-def published_bundle(settings, helm="helm"):
+def published_bundle(settings, helm="helm", *, run_id=None):
     from infrastructure.gitops.scripts.release.deployment import verified_release
     if not shutil.which("gh"):
         raise ValueError("GitHub CLI gh is required to read CI and image receipts; authenticate with gh auth login")
-    return verified_release(REPOSITORY_ROOT, Fork(settings["repository"], settings["branch"]), helm)
+    options = {"run_id": run_id} if run_id is not None else {}
+    return verified_release(REPOSITORY_ROOT, Fork(settings["repository"], settings["branch"]), helm, **options)
 
 
-def checked_release(settings, helm="helm"):
-    # Existing GitOps environments still authenticate their pinned historical images.
-    if settings["mode"] == "gitops":
-        return approved_bundle(settings, helm)[0]
-    return published_bundle(settings, helm)[0]
+def checked_release(settings, helm="helm", *, state=None):
+    if settings["mode"] == "dev":
+        return published_bundle(settings, helm)[0]
+    # Never rotate credentials against a different publication in a managed cluster.
+    from infrastructure.gitops.scripts.release.sync_images import validate_record
+
+    baseline = json.loads((state / "baseline.json").read_text(encoding="utf-8"))
+    pinned = baseline.get("release")
+    if (baseline.get("source") != "ghcr" or not isinstance(pinned, dict)
+            or baseline.get("images") != pinned.get("images")):
+        raise ValueError("Missing verified GHCR baseline for this cluster")
+    validate_record(pinned, Fork(settings["repository"], settings["branch"]))
+    record = published_bundle(settings, helm, run_id=pinned["runId"])[0]
+    if record != pinned:
+        raise ValueError("Publication differs from the cluster baseline")
+    return record
 
 
 def authenticate(args, settings, record):
@@ -408,7 +412,6 @@ def _up(args, state, settings):
     ops_resources = list(yaml.safe_load_all(rendered_services["ops-service"]))
     for job in (item for item in ops_resources if item["kind"] == "Job"):
         run_migration(job, kube, nk, run)
-    # Historical v1 bundles have no Job and retain their original image/contract.
     rendered_services["ops-service"] = yaml.safe_dump_all(
         item for item in ops_resources if item["kind"] != "Job")
     for service in SERVICES:
@@ -424,72 +427,6 @@ def _up(args, state, settings):
     print("Ready: isolated development services; Argo CD does not own these workloads.")
     if images:
         print("LOCAL IMAGE VALIDATION ONLY: private GHCR authentication/pull was not tested.")
-
-
-def argo_resources(settings, profile=None):
-    if profile:
-        raise ValueError("Approved deployment snapshots cannot use local integration overrides")
-    from infrastructure.gitops.scripts.release.deployment_candidate import argo_resources as resources
-    return resources(Fork(settings["repository"], settings["branch"]))
-
-
-def gitops(args, state, settings):
-    with locked(state):
-        _gitops(args, state, settings)
-
-
-def _gitops(args, state, settings):
-    if (state / "dev-images.json").exists():
-        raise ValueError("Local development images exist; restore them explicitly with dev.py --restore first")
-    from infrastructure.gitops.scripts.local.connected_runtime import load_profile
-    if load_profile(state, settings):
-        raise ValueError("Review integration configuration in Git before enabling approved deployment snapshots")
-    record, snapshot, revision = approved_bundle(settings, args.helm)
-    fork = Fork(settings["repository"], settings["branch"])
-    head = run(["git", "-C", REPOSITORY_ROOT, "rev-parse", "HEAD"], capture=True).strip()
-    remote = run(["git", "-C", REPOSITORY_ROOT, "ls-remote", fork.url, "refs/heads/" + fork.branch], capture=True).split()
-    if not remote or head != remote[0] or run(["git", "-C", REPOSITORY_ROOT, "status", "--porcelain"], capture=True).strip():
-        raise ValueError("GitOps requires a clean checkout pushed to this fork branch; commit/push is never automatic")
-    kube, nk, ak = commands(state, settings)
-    verify_context(kube, settings)
-    if record.get("visibility", "private") == "public":
-        verify_pull_rights(None, None, record)
-    elif not run(nk + ["get", "secret", "ghcr-pull", "--ignore-not-found", "-o", "name"], capture=True).strip():
-        raise ValueError("Private GHCR read credentials are missing; run credentials first")
-    existing = applications(kube, ak)
-    desired = list(yaml.safe_load_all(snapshot["infrastructure/gitops/argocd/fork/applications.yaml"]))
-    expected = {app["metadata"]["name"]: app["spec"] for app in desired[1:]}
-    for app in existing:
-        target = expected.get(app["metadata"]["name"])
-        if target is None:
-            raise ValueError("Unexpected Argo Application: refusing to widen ownership")
-        source = target["source"]
-        legacy = {**source, "targetRevision": fork.branch}
-        if "helm" in source:
-            legacy["helm"] = {k: v for k, v in source["helm"].items() if k != "kubeVersion"}
-        actual = app["spec"]
-        if ("sources" in actual or actual.get("source") not in (source, legacy)
-                or actual.get("destination") != target["destination"] or actual.get("project") != target["project"]):
-            raise ValueError("Unexpected Argo source/overrides or ownership: review before activating the snapshot")
-    apply(kube, [{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd"}}])
-    with urlopen(ARGO_INSTALL, timeout=60) as response:
-        payload = response.read()
-    if hashlib.sha256(payload).hexdigest() != ARGO_INSTALL_SHA256:
-        raise ValueError("Pinned Argo CD Core manifest checksum mismatch")
-    run(ak + ["apply", "--server-side", "-f", "-"], data=payload.decode())
-    run(ak + ["patch", "configmap", "argocd-cm", "--type=merge", "-p", json.dumps({"data": {
-        "application.resourceTrackingMethod": "annotation", "application.instanceLabelKey": "argocd.argoproj.io/instance",
-        "timeout.reconciliation": "120s", "timeout.reconciliation.jitter": "30s"}})])
-    workloads = json.loads(run(ak + ["get", "deployments,statefulsets", "-o", "json"], capture=True))["items"]
-    for item in workloads:
-        run(ak + ["rollout", "status", item["kind"].lower() + "/" + item["metadata"]["name"], "--timeout=450s"])
-    from infrastructure.gitops.scripts.release.deployment import head as deployment_head, public_api, DEPLOYMENT_BRANCH
-    if deployment_head(fork, DEPLOYMENT_BRANCH, public_api) != revision:
-        raise ValueError("Approved deployment changed during Argo installation; rerun gitops")
-    apply(ak, desired)
-    settings["mode"] = "gitops"
-    write_json(state / "settings.json", settings)
-    print("GitOps enabled for this fork only. Inspect status until all four Applications are Synced/Healthy.")
 
 
 def development(state, settings):
@@ -533,7 +470,7 @@ def credentials(args, state, settings):
     with locked(state):
         kube, _, _ = commands(state, settings)
         verify_context(kube, settings)
-        record = checked_release(settings, args.helm)
+        record = checked_release(settings, args.helm, state=state)
         if record.get("visibility", "private") == "public":
             verify_pull_rights(None, None, record)
             print("Anonymous GHCR pull verified; no credential was read, stored or deleted.")
@@ -545,7 +482,7 @@ def credentials(args, state, settings):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "doctor", "up", "status", "credentials", "gitops", "dev", "web"))
+    parser.add_argument("action", choices=("init", "doctor", "up", "status", "credentials", "dev", "web"))
     parser.add_argument("--state-dir", type=Path, default=STATE)
     parser.add_argument("--branch", help="Explicit tracked branch at init; otherwise current origin branch")
     parser.add_argument("--token-file", type=Path, help="Your read:packages-only classic PAT file, mode0600; never copied")
@@ -601,8 +538,6 @@ def main():
             doctor(args, settings)
         elif args.action == "up":
             up(args, state, settings)
-        elif args.action == "gitops":
-            gitops(args, state, settings)
         elif args.action == "dev":
             development(state, settings)
         elif args.action == "credentials":

@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from infrastructure.gitops.scripts.release import deployment
+from infrastructure.gitops.scripts.release.publication_inputs import argo_resources
 from infrastructure.gitops.scripts.argocd import gitops_runtime as runtime
 from repository import Fork
 
@@ -135,7 +136,7 @@ class RuntimePreflightTests(unittest.TestCase):
 
     def enable_gitops(self):
         self.settings["mode"] = "gitops"
-        self.project, *self.apps = runtime.argo_resources(FORK)
+        self.project, *self.apps = argo_resources(FORK, "a" * 40)
         self.project["metadata"]["uid"] = "project-uid"
         for app in self.apps:
             app["metadata"]["uid"] = app["metadata"]["name"] + "-uid"

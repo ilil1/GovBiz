@@ -20,7 +20,7 @@ if __name__ == "__main__" and not __package__:
 from infrastructure.gitops.scripts.local import ops_bridge
 import yaml
 from infrastructure.gitops.scripts.local.connected_runtime import quiet
-from infrastructure.gitops.scripts.release.deployment_candidate import digest, encoded
+from infrastructure.gitops.scripts.release.publication_inputs import digest, encoded
 from infrastructure.gitops.scripts.local.fork_cluster import (
     REPOSITORY_ROOT,
     STATE,

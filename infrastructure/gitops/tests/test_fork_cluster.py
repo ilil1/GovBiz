@@ -384,7 +384,7 @@ class ForkBootstrapTests(unittest.TestCase):
             state = Path(directory)
             self.assertIs(cluster.locked, dev.locked)
             with dev.locked(state):
-                for action in (cluster.up, cluster.gitops, cluster.credentials):
+                for action in (cluster.up, cluster.credentials):
                     with self.assertRaisesRegex(ValueError, "Another development or bootstrap"):
                         action(None, state, self.settings)
                 with self.assertRaisesRegex(ValueError, "Another development or bootstrap"):
@@ -396,10 +396,9 @@ class ForkBootstrapTests(unittest.TestCase):
                     with dev.locked(state):
                         self.fail("Watcher must not begin during bootstrap")
 
-            for action, implementation in ((cluster.up, "_up"), (cluster.gitops, "_gitops")):
-                with patch("infrastructure.gitops.scripts.local.fork_cluster." + implementation, side_effect=attempt_watch):
-                    action(None, state, self.settings)
-                self.assertFalse((state / "dev.lock").exists())
+            with patch.object(cluster, "_up", side_effect=attempt_watch):
+                cluster.up(None, state, self.settings)
+            self.assertFalse((state / "dev.lock").exists())
             with patch("infrastructure.gitops.scripts.local.fork_cluster._development", side_effect=attempt_watch):
                 cluster.development(state, self.settings)
             self.assertFalse((state / "dev.lock").exists())
@@ -432,15 +431,6 @@ class ForkBootstrapTests(unittest.TestCase):
                     path.write_text("other-owner\n")
             self.assertEqual(path.read_text(), "other-owner\n")
 
-    def test_gitops_refuses_unrestored_local_images_before_reading_release(self):
-        with tempfile.TemporaryDirectory() as directory:
-            state = Path(directory)
-            (state / "dev-images.json").write_text("{}")
-            with patch("infrastructure.gitops.scripts.local.fork_cluster.checked_release") as check:
-                with self.assertRaisesRegex(ValueError, "restore"):
-                    cluster.gitops(None, state, self.settings)
-            check.assert_not_called()
-
     def test_dev_transition_waits_for_inflight_argo_operation_before_orphan_deletion(self):
         settings = self.settings | {"mode": "gitops"}
         for operation in ({"operation": {"sync": {}}}, {"status": {"operationState": {"phase": "Running"}}},
@@ -454,23 +444,6 @@ class ForkBootstrapTests(unittest.TestCase):
                 commands = [call.args[0] for call in execute.call_args_list]
                 self.assertTrue(any("patch" in command for command in commands))
                 self.assertFalse(any("delete" in command for command in commands))
-
-    def test_generated_argo_is_limited_to_actual_fork_four_services_and_namespace(self):
-        resources = cluster.argo_resources(self.settings)
-        self.assertEqual(len(resources), 5)
-        project = resources[0]["spec"]
-        self.assertEqual(project["sourceRepos"], [self.fork.url])
-        self.assertEqual(project["clusterResourceWhitelist"], [])
-        self.assertEqual(project["namespaceResourceWhitelist"], [{"group": "apps", "kind": "Deployment"}, {"group": "", "kind": "Service"}, {"group": "batch", "kind": "Job"}])
-        for service, app in zip(cluster.SERVICES, resources[1:], strict=True):
-            self.assertNotIn("finalizers", app["metadata"])
-            spec = app["spec"]
-            self.assertEqual(spec["source"]["repoURL"], self.fork.url)
-            self.assertEqual(spec["source"]["targetRevision"], "deploy/fork")
-            self.assertEqual(spec["source"]["path"], "infrastructure/gitops/applications/overlays/fork/" + service)
-            self.assertNotIn("helm", spec["source"])
-            self.assertEqual(spec["destination"]["namespace"], "govbiz-msa")
-            self.assertEqual(spec["syncPolicy"]["automated"], {"enabled": True, "prune": False, "selfHeal": True})
 
     def test_local_images_do_not_accept_registry_or_latest(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -6,13 +6,13 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
 
 from infrastructure.gitops.scripts.release import sync_images as sync  # Initializes the shared release-module import path.
 
 # isort: split
 import gate
 import yaml
+from infrastructure.gitops.scripts.validation.check_msa import ROOT
 from test_promote_image import FORK, receipt, values
 
 SHA = "c" * 40
@@ -87,76 +87,23 @@ class SyncTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cross-repository"):
             sync.select_release(FORK, get)
 
-    def test_real_gate_blocks_promotion_without_successful_llmops(self):
-        for state in ("failure", "missing", "skipped"):
-            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory, \
-                    patch.object(sync, "select_release", return_value=(run(), [])), \
-                    patch.object(sync, "checked_receipts") as receipts:
-                root = Path(directory).resolve()
-                decision = sync.synchronize(FORK, root=root, write=True, get=ci_results([state]))
-                self.assertFalse(decision["prepared"])
-                self.assertEqual(decision["reason"], "source_or_ci_not_ready")
-                self.assertEqual(decision["source_sha"], SHA)
-                receipts.assert_not_called()
-                self.assertEqual(list(root.iterdir()), [])
-
-    def test_llmops_changes_after_receipts_prevent_promotion_write(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            shutil.copytree(sync.ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
-            state = ["success"]
-            def receipts(*args):
-                state[0] = "failure"
-                return [{**receipt(), "service": service, "repository": FORK.image(service)}
-                        for service in sync.SERVICES]
-            with patch.object(sync, "select_release", return_value=(run(), [])), \
-                    patch.object(sync, "checked_receipts", side_effect=receipts), \
-                    self.assertRaisesRegex(ValueError, "Source/CI changed"):
-                sync.synchronize(FORK, root=root, write=True, get=ci_results(state))
-            self.assertFalse((root / "bootstrap/environments/fork").exists())
-
-    def test_record_recheck_blocks_commit_when_llmops_loses_eligibility(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            marker = root / "bootstrap/environments/fork/release.json"
-            marker.parent.mkdir(parents=True)
-            record = {"repository": FORK.repository, "branch": FORK.branch, "verifiedRevision": SHA,
-                      "runId": 123, "runUrl": f"https://github.com/{FORK.repository}/actions/runs/123",
-                      "images": {service: FORK.image(service) + "@" + receipt()["digest"]
-                                 for service in sync.SERVICES}}
-            marker.write_text(json.dumps(record))
-            with patch.object(sync, "select_release") as select, \
-                    self.assertRaisesRegex(ValueError, "required CI"):
-                sync.verify_record(root, FORK, get=ci_results(["skipped"]))
-            select.assert_not_called()
-            self.assertEqual(json.loads(marker.read_text()), record)
-
     def test_public_batch_removes_pull_secret_but_retains_runtime_secrets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            shutil.copytree(sync.ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
+            shutil.copytree(ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
             receipts = [{**receipt(), "schemaVersion": 2, "visibility": "public",
                          "service": service, "repository": FORK.image(service)} for service in sync.SERVICES]
-            with patch.object(sync, "select_release", return_value=(run(), [])), \
-                    patch.object(sync, "eligible", return_value=True), \
-                    patch.object(sync, "checked_receipts", return_value=receipts):
-                sync.synchronize(FORK, root=root, write=True)
-            marker = json.loads((root / "bootstrap/environments/fork/release.json").read_text())
-            self.assertEqual(marker["visibility"], "public")
-            sync.validate_record(marker, FORK)
+            changes = sync.prepare(root, receipts, FORK)
+            self.assertFalse((root / "bootstrap/environments/fork").exists())
             for service in sync.SERVICES:
-                new = yaml.safe_load((root / f"bootstrap/environments/fork/{service}.yaml").read_text())
+                new = yaml.safe_load(changes[root / f"bootstrap/environments/fork/{service}.yaml"][1])
                 old = yaml.safe_load((root / f"bootstrap/environments/portfolio/{service}.yaml").read_text())
                 self.assertEqual(new["imagePullSecrets"], [])
                 self.assertEqual(new["secretName"], old["secretName"])
                 self.assertEqual(new["secretKeys"], old["secretKeys"])
-            self.assertEqual(sync.prepare(root, receipts, FORK), {})
             receipts[-1]["visibility"] = "private"
             with self.assertRaisesRegex(ValueError, "agree on package visibility"):
                 sync.prepare(root, receipts, FORK)
-            for invalid in ("", "internal", None):
-                with self.assertRaises(ValueError):
-                    sync.validate_record(marker | {"visibility": invalid}, FORK)
 
     def test_exact_receipt_and_archive_checksum(self):
         payload, metadata = zipped(receipt())
@@ -197,49 +144,6 @@ class SyncTests(unittest.TestCase):
             return {"artifacts": artifacts} if "/artifacts?" in path else {"workflow_runs": [run()]}
         with self.assertRaisesRegex(ValueError, "exactly four"):
             sync.select_release(FORK, get)
-
-    def test_no_release_preserves_existing_selection_and_reports_block(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(sync, "select_release", return_value=None), patch.object(sync, "prepare") as prepare:
-            root = Path(directory)
-            marker = root / "bootstrap/environments/fork/release.json"
-            marker.parent.mkdir(parents=True)
-            marker.write_text("previous selection")
-            result = sync.synchronize(FORK, root=root, write=True)
-            self.assertFalse(result["prepared"])
-            self.assertEqual(result["reason"], "no_complete_release")
-            self.assertEqual(marker.read_text(), "previous selection")
-            prepare.assert_not_called()
-
-    def test_selection_cli_outputs_prepared_or_blocked_without_guessing(self):
-        decisions = [
-            {"prepared": True, "reason": "prepared", "source_sha": SHA, "publisher_run_id": 123},
-            {"prepared": False, "reason": "no_complete_release", "source_sha": ""},
-        ]
-        for decision in decisions:
-            with self.subTest(decision=decision), tempfile.TemporaryDirectory() as directory:
-                output = Path(directory) / "output.txt"
-                env = {"GITHUB_REPOSITORY": FORK.repository, "GOVBIZ_RELEASE_BRANCH": FORK.branch,
-                       "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/" + FORK.branch,
-                       "GITHUB_OUTPUT": str(output), "MSA_PROMOTION_ENABLED": "true"}
-                with patch.dict(sync.os.environ, env, clear=True), patch("sys.argv", ["sync_images.py", "--write"]), patch.object(sync, "synchronize", return_value=decision):
-                    sync.main()
-                recorded = dict(line.split("=", 1) for line in output.read_text().splitlines())
-                self.assertEqual(recorded["prepared"], str(decision["prepared"]).lower())
-                self.assertEqual(recorded["source_sha"], decision["source_sha"])
-                self.assertEqual(recorded["reason"], decision["reason"])
-
-    def test_selection_cli_error_is_not_success_and_outputs_no_permission(self):
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "output.txt"
-            env = {"GITHUB_REPOSITORY": FORK.repository, "GOVBIZ_RELEASE_BRANCH": FORK.branch,
-                   "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/" + FORK.branch,
-                   "GITHUB_OUTPUT": str(output), "MSA_PROMOTION_ENABLED": "true"}
-            with patch.dict(sync.os.environ, env, clear=True), patch("sys.argv", ["sync_images.py", "--write"]), patch.object(sync, "synchronize", side_effect=ValueError("private details")), self.assertRaises(ValueError):
-                sync.main()
-            text = output.read_text()
-            self.assertIn("prepared=false", text)
-            self.assertIn("reason=selection_error", text)
-            self.assertNotIn("private details", text)
 
     def test_latest_failed_publish_is_not_hidden(self):
         get = lambda _: {"workflow_runs": [{**run(), "id": 124, "conclusion": "failure"}, run()]}
@@ -301,35 +205,10 @@ class SyncTests(unittest.TestCase):
                 sync.prepare(root, receipts, FORK)
             self.assertEqual({p: p.read_text() for p in path.iterdir()}, before)
 
-    def test_first_verified_release_creates_only_fork_values_and_marker(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            shutil.copytree(sync.ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
-            originals = {p.name: p.read_bytes() for p in (root / "bootstrap/environments/portfolio").iterdir()}
-            receipts = [{**receipt(), "service": service, "repository": FORK.image(service)}
-                        for service in sync.SERVICES]
-            with patch.object(sync, "select_release", return_value=(run(), [])), \
-                    patch.object(sync, "eligible", return_value=True), \
-                    patch.object(sync, "checked_receipts", return_value=receipts):
-                sync.synchronize(FORK, root=root, write=True)
-            marker = json.loads((root / "bootstrap/environments/fork/release.json").read_text())
-            self.assertEqual(sync.validate_record(marker, FORK), marker)
-            self.assertEqual(marker["branch"], "main")
-            for service in sync.SERVICES:
-                item = yaml.safe_load((root / f"bootstrap/environments/fork/{service}.yaml").read_text())
-                self.assertEqual(item["image"]["repository"], FORK.image(service))
-                self.assertEqual(item["image"]["digest"], receipt()["digest"])
-                self.assertEqual(item["imagePullSecrets"], [{"name": "ghcr-pull"}])
-                self.assertFalse(item["localMode"])
-            self.assertEqual({p.name: p.read_bytes() for p in (root / "bootstrap/environments/portfolio").iterdir()}, originals)
-            self.assertEqual(sync.prepare(root, receipts, FORK), {})
-            with self.assertRaises(ValueError):
-                sync.validate_record(marker, type(FORK)("bob/Example"))
-
     def test_initial_invalid_receipt_cannot_create_partial_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            shutil.copytree(sync.ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
+            shutil.copytree(ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
             receipts = [{**receipt(), "service": service, "repository": FORK.image(service)}
                         for service in sync.SERVICES]
             receipts[-1]["repository"] = "ghcr.io/bob/example-ops-service"
@@ -340,16 +219,24 @@ class SyncTests(unittest.TestCase):
     def test_new_fork_replaces_inherited_selection_with_own_verified_images(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            shutil.copytree(sync.ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
+            shutil.copytree(ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
             def publish(fork):
                 receipts = [{**receipt(), "service": service, "repository": fork.image(service)}
                             for service in sync.SERVICES]
-                record = {**run(), "head_repository": {"full_name": fork.repository},
-                          "repository": {"id": 456, "full_name": fork.repository}}
-                with patch.object(sync, "select_release", return_value=(record, [])), \
-                        patch.object(sync, "eligible", return_value=True), \
-                        patch.object(sync, "checked_receipts", return_value=receipts):
-                    sync.synchronize(fork, root=root, write=True)
+                changes = sync.prepare(root, receipts, fork)
+                output = root / "bootstrap/environments/fork"
+                output.mkdir(exist_ok=True)
+                for path, (_, content) in changes.items():
+                    path.write_text(content)
+                marker = {
+                    "repository": fork.repository, "branch": fork.branch, "verifiedRevision": SHA,
+                    "runId": 123, "runUrl": f"https://github.com/{fork.repository}/actions/runs/123",
+                    "images": {r["service"]: r["repository"] + "@" + r["digest"] for r in receipts},
+                }
+                for invalid in ("", "internal", None):
+                    with self.assertRaises(ValueError):
+                        sync.validate_record(marker | {"visibility": invalid}, fork)
+                (output / "release.json").write_text(json.dumps(marker))
             publish(FORK)
             before = {p.name: p.read_text() for p in (root / "bootstrap/environments/fork").iterdir()}
             bob = type(FORK)("bob/OtherProject")
@@ -359,18 +246,6 @@ class SyncTests(unittest.TestCase):
             self.assertTrue(all(before[name] != after[name] for name in after))
             self.assertNotIn("ghcr.io/alice/", "".join(after.values()))
             self.assertEqual(sync.validate_record(json.loads(after["release.json"]), bob)["repository"], bob.repository)
-
-    def test_recheck_failure_prevents_any_write(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            shutil.copytree(sync.ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
-            receipts = [{**receipt(), "service": service, "repository": FORK.image(service)}
-                        for service in sync.SERVICES]
-            with patch.object(sync, "select_release", return_value=(run(), [])), \
-                    patch.object(sync, "eligible", side_effect=[True, False]), \
-                    patch.object(sync, "checked_receipts", return_value=receipts), self.assertRaises(ValueError):
-                sync.synchronize(FORK, root=root, write=True)
-            self.assertFalse((root / "bootstrap/environments/fork").exists())
 
     def test_changed_tracked_input_or_cross_owner_receipt_is_rejected(self):
         payload, metadata = zipped({**receipt(), "repository": "ghcr.io/bob/example-ai-service"})
@@ -388,7 +263,7 @@ class SyncTests(unittest.TestCase):
 class WorkflowContractTests(unittest.TestCase):
     def workflow(self, filename):
         # BaseLoader preserves the Actions YAML key "on" instead of YAML 1.1 booleans.
-        path = sync.ROOT.parents[1] / ".github/workflows" / filename
+        path = ROOT.parents[1] / ".github/workflows" / filename
         return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
     def test_required_jobs_match_all_workflow_definitions(self):
@@ -405,7 +280,7 @@ class WorkflowContractTests(unittest.TestCase):
             with self.subTest(workflow=filename):
                 self.assertCountEqual(names, (*required, gate.SCOPE_NAMES[filename]))
 
-    def test_results_always_run_read_only_and_selection_controls_writes(self):
+    def test_publication_results_are_read_only_and_matrix_matches_services(self):
         for filename, dependencies in (("msa-images.yml", ["gate", "package-preflight", "publish"]),):
             job = self.workflow(filename)["jobs"]["outcome"]
             self.assertEqual(job["needs"], dependencies)
@@ -416,18 +291,6 @@ class WorkflowContractTests(unittest.TestCase):
         publication = self.workflow("msa-images.yml")["jobs"]["publish"]
         self.assertIn("inputs.component == 'web'", publication["strategy"]["matrix"]["service"])
         self.assertIn(json.dumps(list(sync.SERVICES), separators=(",", ":")), publication["strategy"]["matrix"]["service"])
-
-    def test_deployment_pr_workflows_are_removed(self):
-        workflows = sync.ROOT.parents[1] / ".github/workflows"
-        for name in ("msa-promotion.yml", "deployment-ci.yml"):
-            self.assertFalse((workflows / name).exists())
-        for path in workflows.glob("*.yml"):
-            workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-            for job in workflow.get("jobs", {}).values():
-                for step in job.get("steps", []):
-                    command = step.get("run", "")
-                    self.assertNotIn("deployment.py propose", command)
-                    self.assertNotIn("deployment.py bootstrap", command)
 
     def test_every_required_push_and_completion_trigger_is_present(self):
         names = []

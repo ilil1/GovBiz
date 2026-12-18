@@ -20,11 +20,12 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from infrastructure.gitops.scripts.release.app_manifests import build, synced_version
-from infrastructure.gitops.scripts.release.deployment_candidate import HELM_VERSION, tracked_files, write_files
+from infrastructure.gitops.scripts.release.publication_inputs import HELM_VERSION, tracked_files, write_files
 from infrastructure.gitops.scripts.release.local_release import runtime_environment
 from infrastructure.gitops.scripts.argocd import official_charts as official
 from infrastructure.gitops.scripts.release.platform_release import (
-    DATA_CHARTS, DATA_PATHS, GATEWAY, LEGACY_CHART, chart_profiles, data_source, tracking, verify_baseline,
+    DATA_CHARTS as DATA_CHARTS,
+    DATA_PATHS, GATEWAY, LEGACY_CHART, chart_profiles, data_source, tracking, verify_baseline,
 )
 from repository import from_origin
 

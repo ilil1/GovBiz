@@ -13,7 +13,7 @@ from infrastructure.gitops.scripts.local import fork_cluster as cluster
 from infrastructure.gitops.scripts.local import ops_runtime
 import yaml
 from infrastructure.gitops.scripts.release.chart_paths import SERVICE_BASES, fork_file, previous_layout, previous_path, split_path, service_chart
-from infrastructure.gitops.scripts.release.deployment_candidate import KUBE_VERSION, argo_resources, digest, encoded, write_files
+from infrastructure.gitops.scripts.release.publication_inputs import KUBE_VERSION, argo_project, digest, encoded, write_files
 from infrastructure.gitops.scripts.argocd.gitops_service import service_review
 from repository import Fork
 
@@ -24,7 +24,7 @@ def argo_observation(state, settings, *, stopped_ops=False):
     """Inspect manual Argo inputs; stopped backups alone permit Ops workload drift."""
     kube, _, argo = cluster.commands(state, settings)
     cluster.verify_context(kube, settings, timeout=15)
-    desired = argo_resources(Fork(settings["repository"], settings["branch"]))
+    desired = argo_project(Fork(settings["repository"], settings["branch"]))
     project = json.loads(
         cluster.run(
             argo + ["get", "appproject", "govbiz-fork", "-o", "json"],
@@ -39,7 +39,7 @@ def argo_observation(state, settings, *, stopped_ops=False):
         or meta.get("namespace") != "argocd"
         or not meta.get("uid")
         or meta.get("deletionTimestamp")
-        or encoded(project.get("spec")) != encoded(desired[0]["spec"])
+        or encoded(project.get("spec")) != encoded(desired["spec"])
     ):
         raise ValueError("Argo project differs from the dedicated fork policy")
     applications = cluster.applications(kube, argo)

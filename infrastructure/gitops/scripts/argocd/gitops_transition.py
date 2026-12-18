@@ -21,7 +21,7 @@ from infrastructure.gitops.scripts.argocd import gitops_runtime as runtime
 import yaml
 from infrastructure.gitops.scripts.release.chart_paths import fork_file
 from infrastructure.gitops.scripts.validation.check_msa import policy_errors
-from infrastructure.gitops.scripts.release.deployment_candidate import (
+from infrastructure.gitops.scripts.release.publication_inputs import (
     SERVICES,
     digest,
     encoded,

@@ -17,13 +17,12 @@ GitHub의 공개 범위를 자동으로 변경하거나 원본 병합·CI 검증
 2. 자기 포크의 **Settings → Secrets and variables → Actions → Variables**에서 다음 두
    repository variable을 각각 `false`로 유지합니다. Secret이나 PAT를 넣는 칸이 아닙니다.
    - `MSA_RELEASE_ENABLED=false`: 비공개 패키지 준비 전 이미지 발행 중지
-   - `MSA_PROMOTION_ENABLED=false`: 제거한 배포 PR 자동화 비활성 유지
 3. 네 서비스 패키지가 **Private·본인 소유·정확한 자기 포크 연결** 상태로 먼저 존재해야 합니다.
    `bootstrap_packages.py create`로 앱 코드 없는 초기화 패키지를 만들고, GitHub UI에서 포크를
    연결하되 권한 상속은 끈 채 정확한 포크의 Actions에만 Write를 부여합니다. `verify`로 다시 검사합니다.
    준비가 확인되지 않으면 다음 발행 활성화 단계로 넘어가지 않습니다.
 4. 준비된 패키지에 해당 포크 Actions가 새 버전을 쓸 권한까지 확인한 후, 사용자가 명시적으로
-   발행을 허용할 때에만 `MSA_RELEASE_ENABLED=true`로 변경합니다. `MSA_PROMOTION_ENABLED=false`는 유지합니다.
+   발행을 허용할 때에만 `MSA_RELEASE_ENABLED=true`로 변경합니다.
    `Settings → Environments → msa-release`에 별도 승인자를 지정했다면 릴리스마다 그 승인이
    필요합니다. 워크플로가 요청하는 `packages: write`를 조직·저장소 정책이 거부하면 관리자에게 문의합니다.
 5. PC에서 준비된 이미지를 받을 때는 본인 계정의 **classic PAT, `read:packages`만** 준비합니다.
@@ -157,7 +156,7 @@ PC의 읽기 인증과 CI의 임시 `GITHUB_TOKEN`은 별개입니다. **기존 
 2. 자기 포크의 원격 기본 브랜치에 배포할 원본 병합 커밋을 동기화하고, 해당 후보의 검증·발행·배포가 끝날 때까지 유지합니다.
 3. 같은 소스의 앱·Catalog·Ops·Infra·LLMOps CI에서 영향 범위·종합 판정과 선택된 job이 모두 통과하면 이미지 발행이 진행됩니다.
 4. 발행 결과와 네 이미지 receipt를 확인합니다. 별도 배포 PR이나 배포 브랜치는 만들지 않습니다.
-   Argo 자동 배포로 이어지는 대체 경로는 이번 제거 작업에 포함하지 않았습니다.
+   로컬 자동 배포는 [검증한 소스의 배포 태그](../gitops/docs/local-auto-sync.md)를 사용합니다.
    [배포 PR 제거 기록](../gitops/docs/deployment-candidates.md)을 확인하세요.
 
 `git pull`은 내 PC만 바꿉니다. GitHub의 **Sync fork**로 원격 포크를 먼저 동기화하거나,
@@ -190,7 +189,7 @@ job(표시명 `CI scope / ...`)이 영향받는 작업을 선택하고, `always(
 최근 조상 실행이 실패·취소·진행 중이거나 조회 도중 재실행으로 바뀐 경우도 전체 작업을 실행합니다.
 수동 `workflow_dispatch`와 이 정책의 첫 도입도 전체 검증 대상입니다. 따라서 문서 변경이나
 빈 커밋이라고 LLMOps의 무거운 통합 검증을 매번 실행하지는 않으며, 비대상 판정 근거가
-확인되어야 건너뛸 수 있습니다. 발행·승격 직전에도 같은 조건을 다시 검사합니다.
+확인되어야 건너뛸 수 있습니다. 발행과 배포 입력 검증 시에도 같은 조건을 다시 검사합니다.
 수동 CI의 성공은 발행에 필요한 동일 SHA의 push CI 검증을 대체하지 않습니다.
 
 LLMOps의 긴 통합 검증은 별도 GitHub-hosted runner 세 개에서 동시에 실행합니다.
@@ -225,7 +224,7 @@ CI 범위 선택은 네 서비스의 이미지 발행·receipt 계약을 바꾸�
 로컬 개발 감시 도구는 이 발행 경로와 별개로 **저장한 서비스만 PC에서 재빌드**합니다.
 세부 검증·권한·실패 시 동작은 [이미지 릴리스 안내](../../docs/msa-image-release.md)를 참고하세요.
 
-## 발행·승격 결과 확인
+## 이미지 발행 결과 확인
 
 `MSA image candidates`는 선행 job의 성공·실패·건너뛰기에도
 읽기 전용 `outcome` job을 실행한다. Actions Summary와 JSON artifact의
@@ -235,12 +234,11 @@ CI 범위 선택은 네 서비스의 이미지 발행·receipt 계약을 바꾸�
 |---|---|
 | `msa-publication-result` | gate·발행 matrix 결과, `sourceSha`, `triggerSha`, 차단 사유, `imagesVerified` |
 | `msa-publication-<service>` | 서비스별 새 업로드·재사용·receipt 생성 여부. 발행 도구가 실행된 경우 생성 |
-| 과거 `msa-promotion-result` | 제거한 배포 PR 자동화의 이전 기록. 새로 생성하지 않음 |
 
 - `imagesVerified=true`는 gate와 네 서비스 발행 job이 모두 성공했다는 뜻이다. 새 업로드 횟수는
   이 집계에서 추정하지 않고 서비스별 기록을 본다.
 - 서비스별 `state=published`는 새 업로드와 검증 receipt 생성 완료, `state=reused`는 이미 검증된
-  이미지 재사용이다. `upload=confirmed`여도 후속 검증이 실패하면 `receiptWritten=false`이며 승격 근거가 없다.
+  이미지 재사용이다. `upload=confirmed`여도 후속 검증이 실패하면 `receiptWritten=false`이며 배포 입력으로 사용할 수 없다.
   `upload=attempted`는 push 응답을 확정하지 못한 상태다. 보고서 누락도 업로드 0회 증거가 아니다.
 - `sourceSha`는 gate/후보 선택에서 확인한 소스다. 그 단계에 도달하지 못하면 null이며,
   이벤트의 `triggerSha`로 대신 승인하지 않는다. run ID와 attempt를 함께 기록한다.
@@ -249,7 +247,7 @@ CI 범위 선택은 네 서비스의 이미지 발행·receipt 계약을 바꾸�
 - 과거 `candidateCreated`·`pushed` 보고서는 당시 계약으로만 해석한다. 해당 자동화는 제거했다.
   과거 후보 PR이나 push 기록은 현재 클러스터의 상태를 증명하지 않는다.
 - 보고서는 배포 승인 자료가 아니다. 네 `msa-image-<service>` receipt의 출처·checksum·소스 검증은
-  그대로 필수다. 승격기는 정해진 보고서 이름만 receipt 목록에서 제외하며, 미지의 artifact는 거절한다.
+  그대로 필수다. 발행본 검증기는 정해진 보고서 이름만 receipt 목록에서 제외하며, 미지의 artifact는 거절한다.
 - `clusterVerified=false`는 이 도구가 실제 클러스터를 검증하지 않았다는 뜻이다. Argo CD 동기화와
   서비스 준비 완료는 별도 증거로 확인한다. 원격 보호 규칙과 실제 클러스터 전환은 별도 활성화 절차다.
 

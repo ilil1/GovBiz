@@ -1,4 +1,4 @@
-"""Verify published images for local startup and read historical deployment snapshots."""
+"""Verify published images for local startup and plan manual Argo CD sync."""
 
 import argparse
 import json
@@ -8,31 +8,22 @@ import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import quote
-from urllib.request import urlopen
 
 import yaml
 
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.release.chart_paths import fork_overlay, fork_file
+from infrastructure.gitops.scripts.release.chart_paths import fork_file
 from infrastructure.gitops.scripts.release.overlays import patches
-from infrastructure.gitops.scripts.release.deployment_candidate import (
-    DEPLOYMENT_BRANCH,
-    MANIFEST,
+from infrastructure.gitops.scripts.release.publication_inputs import (
     PREFIX,
-    SCHEMA,
     SERVICES,
     argo_resources,
-    build,
     digest,
     encoded,
     git_bytes,
-    manifest_of,
     release_files,
-    tracked_files,
-    verify,
-    write_files,
 )
 from gate import (
     WORKFLOWS,
@@ -45,9 +36,6 @@ from gate import (
 from repository import from_origin
 from infrastructure.gitops.scripts.release.sync_images import api as release_api
 from infrastructure.gitops.scripts.release.sync_images import checked_receipts, select_release
-
-CHECK_NAME = "govbiz/deployment-candidate"
-CANDIDATE_PREFIX = "candidates/fork/"
 
 
 def head(fork, branch, get=api):
@@ -70,71 +58,6 @@ def ensure_revision(root, revision):
     )
     if exists.returncode:
         git_bytes(root, "fetch", "--no-tags", "origin", revision)
-
-
-def rule_errors(rules, required):
-    types = {item.get("type") for item in rules}
-    errors = []
-    if (
-        not {"deletion", "non_fast_forward", "pull_request", "required_status_checks"}
-        <= types
-    ):
-        errors.append(
-            "Require PRs, required checks, and deletion/force-push protection"
-        )
-    reviews = [
-        item.get("parameters", {})
-        for item in rules
-        if item.get("type") == "pull_request"
-    ]
-    if not any(
-        type(item.get("required_approving_review_count")) is int
-        and item["required_approving_review_count"] >= 0
-        and item.get("required_review_thread_resolution") is True
-        for item in reviews
-    ):
-        errors.append(
-            "Require a valid PR policy and resolved conversations; review approvals are optional"
-        )
-    checks = [
-        item.get("parameters", {})
-        for item in rules
-        if item.get("type") == "required_status_checks"
-    ]
-    names = {
-        check.get("context")
-        for item in checks
-        for check in item.get("required_status_checks", [])
-    }
-    if not required <= names or not any(
-        item.get("strict_required_status_checks_policy") is True for item in checks
-    ):
-        errors.append(
-            "Required checks are incomplete or the up-to-date branch policy is missing"
-        )
-    return errors
-
-
-def require_rules(fork, get=api):
-    for branch, required in (
-        (fork.branch, {name for jobs in WORKFLOWS.values() for name in jobs}),
-        (DEPLOYMENT_BRANCH, {CHECK_NAME}),
-    ):
-        rules = []
-        for page in range(1, 11):
-            batch = get(
-                f"repos/{fork.repository}/rules/branches/{quote(branch, safe='')}?per_page=100&page={page}"
-            )
-            if not isinstance(batch, list):
-                raise TypeError("Cannot inspect active branch rules")
-            rules.extend(batch)
-            if len(batch) < 100:
-                break
-        else:
-            raise ValueError("Incomplete branch rules response")
-        errors = rule_errors(rules, required)
-        if errors:
-            raise ValueError(branch + ": " + "; ".join(errors))
 
 
 def source_checks(fork, sha, get=api, *, pinned=False):
@@ -173,72 +96,6 @@ def source_checks(fork, sha, get=api, *, pinned=False):
     return checks
 
 
-def admit(root, fork, files, helm="helm", get=api):
-    manifest = manifest_of(files, fork)
-    if manifest["schema"] != SCHEMA:
-        raise ValueError(
-            "Create a new candidate with the required Ops migration contract"
-        )
-    if fork_overlay("ops-service") + "/kustomization.yaml" not in files:
-        raise ValueError("Create a new candidate with the Ops overlay")
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        policy_sha = git_bytes(root, "rev-parse", "HEAD").decode().strip()
-        if policy_sha != manifest["sourceSha"]:
-            raise ValueError(
-                "Trusted policy checkout differs from the candidate source; redispatch"
-            )
-    require_rules(fork, get)
-    if head(fork, DEPLOYMENT_BRANCH, get) != manifest["baseSha"]:
-        raise ValueError(
-            "Deployment branch advanced: do not rebase or overwrite the reviewed candidate"
-        )
-    checks = source_checks(fork, manifest["sourceSha"], get)
-    if checks != manifest["sourceChecks"]:
-        raise ValueError("Required CI evidence changed after candidate creation")
-    release = select_release(fork, get, manifest["publisherRunId"])
-    if release is None or release[0]["head_sha"] != manifest["sourceSha"]:
-        raise ValueError("Candidate publisher is not a verified release")
-    receipts = checked_receipts(manifest["sourceSha"], release, fork, get)
-    for receipt in receipts:
-        if files[PREFIX + f"receipts/{receipt['service']}.json"] != encoded(receipt):
-            raise ValueError("Candidate receipt differs from the publisher artifact")
-    ensure_revision(root, manifest["sourceSha"])
-    verify(root, fork, files, helm)
-    if (
-        head(fork, DEPLOYMENT_BRANCH, get) != manifest["baseSha"]
-        or head(fork, fork.branch, get) != manifest["sourceSha"]
-    ):
-        raise ValueError("Source or deployment branch changed during validation")
-    return manifest
-
-
-def prepare_candidate(root, fork, output, helm="helm", get=api, run_id=None):
-    fork.require_personal_publish()
-    release = select_release(fork, get, run_id)
-    if release is None:
-        return {"prepared": False, "reason": "no_complete_release", "source_sha": ""}
-    run, _ = release
-    sha = run["head_sha"]
-    require_rules(fork, get)
-    base = head(fork, DEPLOYMENT_BRANCH, get)
-    checks = source_checks(fork, sha, get)
-    receipts = checked_receipts(sha, release, fork, get)
-    ensure_revision(root, sha)
-    files = build(root, fork, sha, base, run["id"], checks, receipts, helm)
-    if output.exists():
-        raise ValueError("Candidate output must be a new directory")
-    admit(root, fork, files, helm, get)
-    output.mkdir(parents=True)
-    write_files(output, files)
-    return {
-        "prepared": True,
-        "reason": "candidate_prepared",
-        "source_sha": sha,
-        "publisher_run_id": run["id"],
-        "candidate_hash": json.loads(files[MANIFEST])["candidateHash"],
-    }
-
-
 def commit_tree(root, files, base=None):
     """Use a temporary index: preserve the user's checkout, index and branch."""
     with tempfile.TemporaryDirectory(prefix="govbiz-deployment-index-") as directory:
@@ -268,23 +125,8 @@ def commit_tree(root, files, base=None):
             "commit-tree",
             tree,
             *(["-p", base] if base else []),
-            data="배포: 검증된 전체 배포 후보 생성\n".encode(),
+            data="검증된 배포 설정 발행\n".encode(),
         )
-
-
-def candidate_parent(root, revision, base):
-    parents = (
-        git_bytes(root, "rev-list", "--parents", "-n", "1", revision).decode().split()
-    )
-    if parents != [revision, base]:
-        raise ValueError(
-            "Candidate must be one snapshot commit directly on the reviewed deployment base"
-        )
-
-
-def public_api(path):
-    with urlopen("https://api.github.com/" + path, timeout=30) as response:
-        return json.load(response)
 
 
 def publication_blocker(fork, get=release_api):
@@ -358,7 +200,7 @@ def verified_release(
     checks = source_checks(fork, sha, get, **source_options)
     receipts = checked_receipts(sha, release, fork, get)
     ensure_revision(root, sha)
-    files = release_files(root, fork, sha, run["id"], receipts, helm)
+    files = release_files(root, fork, sha, run["id"], receipts)
     record = json.loads(fork_file(files, "release.json"))
     if verify_public_manifests:
         if record.get("visibility") != "public":
@@ -395,24 +237,6 @@ def verified_release(
     return record, files, sha
 
 
-def approved_release(root, fork, helm="helm", get=public_api):
-    """An approved old release remains usable when source main advances."""
-    require_rules(fork, get)
-    revision = head(fork, DEPLOYMENT_BRANCH, get)
-    ensure_revision(root, revision)
-    files = tracked_files(root, revision)
-    manifest = manifest_of(files, fork)
-    ensure_revision(root, manifest["sourceSha"])
-    verify(root, fork, files, helm)
-    if head(fork, DEPLOYMENT_BRANCH, get) != revision:
-        raise ValueError("Deployment changed during bootstrap validation; retry")
-    return (
-        json.loads(fork_file(files, "release.json")),
-        files,
-        revision,
-    )
-
-
 def gitops_plan(fork, record, files, sha):
     """Describe manual Argo inputs from an already verified public publication."""
     if (
@@ -423,7 +247,7 @@ def gitops_plan(fork, record, files, sha):
         or record.get("visibility") != "public"
     ):
         raise ValueError("GitOps plan requires the matching public publication")
-    resources = argo_resources(fork)
+    resources = argo_resources(fork, sha)
     rendered_hashes = {}
     for service, application in zip(SERVICES, resources[1:], strict=True):
         values = yaml.safe_load(fork_file(files, service + ".yaml"))
@@ -432,15 +256,7 @@ def gitops_plan(fork, record, files, sha):
         ][service] or values.get("imagePullSecrets"):
             raise ValueError("GitOps values differ from the public image receipt")
         source = application["spec"]["source"]
-        source["targetRevision"] = sha
-        source["path"] = "infrastructure/gitops/applications/base/" + service
         source["kustomize"] = {"patches": patches(json.loads(files[f"infrastructure/gitops/rendered/{service}.json"]))}
-        application["spec"]["syncPolicy"]["automated"] = {
-            "enabled": False,
-            "prune": False,
-            "selfHeal": False,
-        }
-        application["spec"]["syncPolicy"]["retry"]["limit"] = 0
         rendered_hashes[service] = digest(files[PREFIX + f"rendered/{service}.json"])
     return {
         "status": "PLANNED",
@@ -454,18 +270,6 @@ def gitops_plan(fork, record, files, sha):
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in {
-        "verify-public",
-        "plan-gitops",
-        "review-published-runtime",
-        "--help",
-        "-h",
-    }:
-        raise SystemExit(
-            "Separate deployment branches and deployment PR automation were removed. "
-            "Use verify-public, plan-gitops or review-published-runtime for read-only preparation. "
-            "For tag-based automatic deployment use local_release.py; no remote changes were made."
-        )
     parser = argparse.ArgumentParser(
         description="Verify public images or plan pinned Argo inputs; never apply to a cluster."
     )

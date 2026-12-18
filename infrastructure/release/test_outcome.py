@@ -14,7 +14,6 @@ import publish
 from repository import Fork
 
 SHA = "a" * 40
-REVISION = "b" * 40
 ENV = {
     "GITHUB_REPOSITORY": "alice/Example",
     "GOVBIZ_RELEASE_BRANCH": "main",
@@ -22,7 +21,6 @@ ENV = {
     "GITHUB_RUN_ID": "21",
     "GITHUB_RUN_ATTEMPT": "2",
     "MSA_RELEASE_ENABLED": "true",
-    "MSA_PROMOTION_ENABLED": "true",
 }
 EVENT = {
     "repository": {
@@ -38,11 +36,10 @@ class OutcomeTests(unittest.TestCase):
     def report(
         self, stage, outputs=None, result="success", publish_result="success", env=None
     ):
-        job = "gate" if stage == "publication" else "promote"
         return outcome.workflow_report(
             stage,
             {
-                job: {"result": result, "outputs": outputs or {}},
+                "gate": {"result": result, "outputs": outputs or {}},
                 "publish": {"result": publish_result},
             },
             EVENT,
@@ -167,91 +164,6 @@ class OutcomeTests(unittest.TestCase):
         self.assertIsNone(
             self.report("publication", {"source_sha": "main; echo bad"})["sourceSha"]
         )
-
-    def test_promotion_needs_confirmed_push_not_just_successful_job(self):
-        report = self.report(
-            "promotion", {"source_sha": SHA, "reason": "no_complete_release"}
-        )
-        self.assertEqual(report["state"], "blocked")
-        self.assertFalse(report["pushed"])
-        confirmed = self.report(
-            "promotion", {"source_sha": SHA, "pushed": "true", "revision": REVISION}
-        )
-        self.assertEqual(confirmed["state"], "pushed")
-        self.assertTrue(confirmed["pushed"])
-        self.assertFalse(confirmed["clusterVerified"])
-
-    def test_failed_or_cancelled_push_is_unknown_not_false_success(self):
-        for state in ("failure", "cancelled"):
-            report = self.report(
-                "promotion",
-                {"source_sha": SHA, "push_attempted": "true", "reason": "prepared"},
-                result=state,
-            )
-            self.assertIsNone(report["pushed"])
-            self.assertEqual(report["reason"], "push_unconfirmed")
-            self.assertEqual(report["state"], state)
-
-    def test_later_job_failure_does_not_erase_confirmed_push_fact(self):
-        report = self.report(
-            "promotion",
-            {"source_sha": SHA, "pushed": "true", "revision": REVISION},
-            result="failure",
-        )
-        self.assertTrue(report["pushed"])
-        self.assertEqual(report["jobResult"], "failure")
-
-    def test_selection_and_validation_failures_remain_failures(self):
-        for phase in ("selection", "validation", "commit"):
-            report = self.report(
-                "promotion",
-                {"source_sha": SHA, "reason": "prepared", phase + "_result": "failure"},
-                result="failure",
-            )
-            self.assertEqual(report["state"], "failure")
-            self.assertEqual(report["reason"], phase + "_failure")
-            self.assertFalse(report["pushed"])
-
-    def test_unchanged_requires_source_and_revision_and_is_not_push(self):
-        report = self.report(
-            "promotion", {"source_sha": SHA, "unchanged": "true", "revision": REVISION}
-        )
-        self.assertEqual(report["state"], "unchanged")
-        self.assertFalse(report["pushed"])
-        self.assertNotEqual(
-            self.report("promotion", {"unchanged": "true"})["state"], "unchanged"
-        )
-
-    def test_candidate_pr_is_not_deployment_and_needs_exact_identity(self):
-        outputs = {
-            "source_sha": SHA,
-            "candidate_created": "true",
-            "candidate_sha": REVISION,
-            "candidate_pr": "42",
-            "check_dispatched": "true",
-            "proposal_result": "success",
-        }
-        report = self.report("promotion", outputs)
-        self.assertEqual(report["state"], "candidate_created")
-        self.assertEqual(report["reason"], "manual_merge_required")
-        self.assertEqual(report["candidatePr"], 42)
-        self.assertFalse(report["deploymentUpdated"])
-        self.assertFalse(report["clusterVerified"])
-        failed = self.report(
-            "promotion", outputs | {"check_dispatched": "false"}, result="failure"
-        )
-        self.assertTrue(failed["candidateCreated"])
-        self.assertFalse(failed["checkDispatched"])
-        self.assertEqual(failed["reason"], "candidate_check_not_dispatched")
-        for field in ("source_sha", "candidate_sha", "candidate_pr"):
-            self.assertFalse(
-                self.report("promotion", outputs | {field: ""})["candidateCreated"]
-            )
-        report = self.report(
-            "promotion", {"proposal_result": "failure"}, result="failure"
-        )
-        self.assertEqual(report["reason"], "proposal_failure")
-        self.assertFalse(report["deploymentUpdated"])
 
     def test_summary_and_json_are_same_facts_without_environment_secrets(self):
         with tempfile.TemporaryDirectory() as directory:

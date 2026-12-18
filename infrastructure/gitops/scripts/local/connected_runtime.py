@@ -1,8 +1,8 @@
 """Opt-in external integrations for one owned local fork cluster.
 
 Never source an env file, write secrets to Git/Argo values, or rotate DB/JWT keys.
-The default shared release remains offline. A private local profile selects the
-integration overlay, so future GitOps image promotions retain the user's choice.
+A private local profile selects integration patches for local source images.
+Pinned publications and tag-based Applications are outside this command.
 """
 import argparse
 import base64
@@ -220,8 +220,6 @@ def configure(args, state, settings):
         for app in current:
             service = app["metadata"]["name"].removeprefix("govbiz-fork-")
             source = app["spec"]["source"]
-            if source["targetRevision"] == "deploy/fork":
-                raise ValueError("Approved deployment PR inputs cannot be changed by local integration settings")
             if (source["repoURL"] != "https://github.com/" + settings["repository"] + ".git"
                     or source["targetRevision"] != settings["branch"]
                     or source["path"] != PREFIX + "applications/base/" + service

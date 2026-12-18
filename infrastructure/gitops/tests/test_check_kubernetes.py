@@ -7,7 +7,7 @@ from pathlib import Path
 from copy import deepcopy
 
 from infrastructure.gitops.scripts.release import local_release
-from infrastructure.gitops.scripts.validation.check_kubernetes import check_local_argo, check_overlay, check_policy
+from infrastructure.gitops.scripts.validation.check_kubernetes import application_profiles, check_local_argo, check_overlay, check_policy
 from infrastructure.release.repository import Fork
 
 
@@ -22,6 +22,19 @@ class KubernetesPolicyTests(unittest.TestCase):
         self.pod = next(row for row in self.rows["ops-service"]
                         if row["kind"] == "Deployment")["spec"]["template"]["spec"]
         self.app = self.pod["containers"][0]
+
+    def test_each_overlay_has_a_ci_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            overlays = root / local_release.APP_PATH / "overlays"
+            (overlays / "local").mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "CI profiles"):
+                application_profiles(root)
+            (overlays / "eks").mkdir()
+            self.assertCountEqual(application_profiles(root), ["local", "eks"])
+            (overlays / "unchecked").mkdir()
+            with self.assertRaisesRegex(ValueError, "unchecked"):
+                application_profiles(root)
 
     def test_environment_boundaries(self):
         self.assertEqual(set(self.local) - set(self.eks), {"web"})
