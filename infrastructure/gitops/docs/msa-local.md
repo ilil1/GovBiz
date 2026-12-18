@@ -10,7 +10,7 @@
 - `bootstrap/environments/local-msa/*.yaml`: 서비스별 이미지·환경 설정·자원·probe·자기 Secret의 참조.
 - `bootstrap/charts/govbiz-local-data`: 로컬 검증 전용 Core/Catalog/Ops MySQL과 Elasticsearch/Qdrant/Redis.
   명시적인 `allowDisposableData=true`가 필요하며 운영 DB 차트로 사용하지 않는다.
-- [kind 설정](../local/kind/local.yaml)은 임시 클러스터와 개인 개발 클러스터에서 함께 사용한다.
+- [kind 설정](../bootstrap/kind/local.yaml)은 임시 클러스터와 개인 개발 클러스터에서 함께 사용한다.
 
 격리 검증은 새 `govbiz-msa` 네임스페이스에 테스트용 서비스와 저장소를 준비한다.
 PVC는 StatefulSet 삭제/축소 시 Retain이지만 **kind 클러스터 삭제는 그 안의 테스트 데이터도 삭제한다.**

@@ -40,7 +40,7 @@ Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개�
 
 ### Argo CD도 kind 안에서 실행
 
-로컬은 [단일 control-plane 노드의 kind 설정](../../../infrastructure/gitops/local/kind/local.yaml)을 사용합니다.
+로컬은 [단일 control-plane 노드의 kind 설정](../../../infrastructure/gitops/bootstrap/kind/local.yaml)을 사용합니다.
 Argo CD의 4개 Pod도 같은 노드에서 실행하며 EKS의 application·observability EC2 구분은 적용하지 않습니다.
 `argocd`는 `govbiz-observability`와 별도 Namespace입니다. 상단 배포 5단계의 Argo와
 클러스터 내부 `argocd` 상자는 같은 구성 요소를 표현합니다.

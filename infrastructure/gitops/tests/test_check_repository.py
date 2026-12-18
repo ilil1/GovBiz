@@ -49,6 +49,19 @@ class RepositoryBoundaryTests(unittest.TestCase):
             )
             self.assertEqual(file_errors(root), [])
 
+    def test_kind_config_belongs_to_bootstrap_and_local_state_is_allowed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.make_repository(root)
+            (root / ".local/fork").mkdir(parents=True)
+            (root / "applications/overlays/local").mkdir(parents=True)
+            (root / "scripts/local").mkdir(parents=True)
+            self.assertEqual(file_errors(root), [])
+            (root / "local").mkdir()
+            self.assertTrue(any("top-level local" in error for error in file_errors(root)))
+            (root / "bootstrap/kind/local.yaml").unlink()
+            self.assertTrue(any("bootstrap/kind/local.yaml" in error for error in file_errors(root)))
+
     def test_legacy_checkout_is_not_read_but_root_compose_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

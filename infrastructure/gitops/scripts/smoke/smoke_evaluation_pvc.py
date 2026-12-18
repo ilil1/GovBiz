@@ -99,7 +99,7 @@ def main():
                     "--name",
                     cluster,
                     "--config",
-                    str(restore.fork_cluster.ROOT / "local/kind/local.yaml"),
+                    str(restore.fork_cluster.ROOT / "bootstrap/kind/local.yaml"),
                     "--kubeconfig",
                     str(config),
                     "--wait",

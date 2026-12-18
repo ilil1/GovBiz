@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = (
     "README.md",
-    "local/kind/local.yaml",
+    "bootstrap/kind/local.yaml",
     "docs/local-auto-sync.md",
     "bootstrap/environments/README.md",
     "docs/repository-transition.md",
@@ -46,12 +46,14 @@ def file_errors(root, repository_root=None):
     errors = []
     for name in REQUIRED:
         if not (root / name).is_file():
-            errors.append(f"Missing repository guide: {name}")
+            errors.append(f"Missing required GitOps file: {name}")
     for name in MOVED:
         if (root / name).exists():
             errors.append(f"Configuration belongs at the unified repository root, not inside GitOps: {name}")
+    if (root / "local").is_dir():
+        errors.append("Obsolete top-level local directory. Keep kind configuration under bootstrap/kind.")
     documents = list(root.glob("*.md"))
-    for name in ("docs", "local", "bootstrap"):
+    for name in ("docs", "bootstrap"):
         documents.extend((root / name).rglob("*.md"))
     for document in documents:
         # Do not inspect ignored legacy services, .env files, or network resources.

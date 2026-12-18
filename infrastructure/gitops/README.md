@@ -29,7 +29,7 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | Qdrant·Prefect Server·Langfuse | [official-charts](official-charts/)의 공식 차트 버전과 환경별 values |
 | EKS API Gateway | [../eks/api-gateway](../eks/api-gateway/)의 Kustomize 설정 |
 | 최초 설치·복원·격리 검증 | [Helm 차트](bootstrap/charts/)와 [용도별 설정](bootstrap/environments/README.md) |
-| 개인 포크·kind·격리 검증 | [kind 설정](local/kind/local.yaml), [격리 검증](docs/msa-local.md), [로컬 자동 동기화](docs/local-auto-sync.md) |
+| 개인 포크·kind·격리 검증 | [kind 설정](bootstrap/kind/local.yaml), [격리 검증](docs/msa-local.md), [로컬 자동 동기화](docs/local-auto-sync.md) |
 | 실행·검증 도구와 테스트 | [scripts](scripts/)에서 실행하고 [tests](tests/)에서 동작 검증 |
 | 설치·운영 절차 | [docs](docs/)의 실행 안내와 검증 기록 |
 
