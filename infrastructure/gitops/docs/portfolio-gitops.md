@@ -75,11 +75,11 @@ python -B scripts/local/fork_cluster.py status
 비공개 pull Secret과 포크 release가 있어야 하며, 남아 있는 개발 lock/이미지 변경 기록이 있으면 멈춥니다.
 고정 checksum의 Argo CD Core를 설치한 뒤 다음 값으로 네 Application을 생성합니다.
 
-- Git: 로컬 `origin`의 본인 포크, 초기화 시 선택한 브랜치(기본은 origin 기본 브랜치).
-- 초기 구성은 Kustomize Base를 읽습니다. 이후 포크 전용 Argo CD Application에서 Core·Catalog·AI는 `infrastructure/gitops/bootstrap/charts/govbiz-service`, Ops는 `infrastructure/gitops/bootstrap/charts/govbiz-ops`를 사용합니다.
-- Values: `../../environments/fork/<서비스>.yaml`.
+- Git: 로컬 `origin`의 본인 포크, 검증한 소스에서 만든 배포 후보.
+- 서비스별 Kustomize Base에 검증한 이미지·환경·Secret 참조를 적용합니다.
+- 배포 브랜치는 `deploy/fork`이며 Application별 경로는 [applications/overlays/fork](../applications/overlays/fork/) 아래 서비스 디렉터리입니다.
 - 대상: 전용 kind 클러스터의 `govbiz-msa` namespace.
-- 권한: 네 서비스 Deployment·Service만 관리. Secret·DB·cluster 권한은 주지 않음.
+- 권한: 네 서비스 Deployment·Service와 Ops PreSync Job 관리. Secret·DB·cluster 권한은 주지 않음.
 - 동기화: 자동 sync·self-heal 켬, 자동 prune 끔.
 
 `gitops` 명령 성공은 Application 등록 성공입니다. `status`에서 네 서비스 모두 `Synced / Healthy`인지 확인해야

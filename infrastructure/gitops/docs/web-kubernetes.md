@@ -1,7 +1,7 @@
 # 웹 Kubernetes 배포
 
 웹을 Vite 개발 서버 밖에서 실행하기 위한 구성이다. 런타임은 정적 번들을 제공하는 Nginx이며,
-별도 웹 Chart 없이 기존 `govbiz-service` Chart의 Deployment·ClusterIP Service를 사용한다.
+[웹 Kustomize Base](../applications/base/web/)의 Deployment·ClusterIP Service를 사용한다.
 개발용 Compose·Vite와 기존 Vercel 배포는 유지한다.
 
 Core·Ops의 웹 origin과 내부 평가·추적 연결은 [in-cluster values](../bootstrap/environments/in-cluster/README.md)를
@@ -52,11 +52,9 @@ Docker context는 웹·공통 패키지·workspace 입력으로 제한하고 `.e
 
 ```bash
 kind load docker-image govbiz-web:local-k8s --name <개인-kind-클러스터>
-helm template web infrastructure/gitops/bootstrap/charts/govbiz-service \
-  --namespace govbiz-msa -f infrastructure/gitops/bootstrap/environments/local-msa/web.yaml
-helm upgrade --install web infrastructure/gitops/bootstrap/charts/govbiz-service \
-  --kubeconfig <개인-kubeconfig> --namespace govbiz-msa \
-  -f infrastructure/gitops/bootstrap/environments/local-msa/web.yaml --wait --timeout 5m
+python3 infrastructure/gitops/scripts/local/bootstrap_apps.py web --local | \
+  kubectl --kubeconfig <개인-kubeconfig> -n govbiz-msa apply -f -
+kubectl --kubeconfig <개인-kubeconfig> -n govbiz-msa rollout status deployment/web --timeout=5m
 kubectl --kubeconfig <개인-kubeconfig> -n govbiz-msa \
   port-forward --address 127.0.0.1 service/web 18173:8080
 ```
@@ -67,7 +65,7 @@ Core의 허용 Origin, Ops의 `DJANGO_ALLOWED_HOSTS`·CSRF 설정과 NetworkPoli
 인증·평가의 실제 연결 성공을 주장하지 않는다.
 
 개인 환경에서 기존 `http://localhost:5173`을 유지하며 새 웹을 사용할 때는 Core를 관리하는
-Argo Application의 `spec.source.helm.valuesObject.env.APP_CORS_ALLOWED_ORIGIN`에
+Kustomize Overlay의 `APP_CORS_ALLOWED_ORIGIN`에
 `http://localhost:5173,http://localhost:18173`을 설정하고 Core만 수동 동기화한다. 기존 값이
 따로 있으면 덮어 버리지 말고 허용할 새 origin을 추가한다. 이는 Core의 세션 쿠키 쓰기 요청에
 필요한 설정이다. 로그인·조회가 성공해도 이 값이 없으면 저장·로그아웃은 거절될 수 있다.
@@ -83,7 +81,7 @@ Ops는 Host·Origin을 함께 보존하는 같은 origin 프록시를 사용한�
 GovBiz CI의 기존 `Web and shared` 작업에서 정적 이미지 빌드와 기존
 `verify-production-proxy.py --web-image govbiz-web:ci`를 실행한다. 가상 Core·Ops를 사용하므로
 유료 모델이나 실제 데이터에 연결하지 않는다. 기존 AWS 프록시 검사도 같은 도구에 유지한다.
-Infra CI는 기존 서비스 Chart 렌더링 테스트와 lint에 웹을 포함한다.
+Infra CI는 서비스 Kustomize 렌더링과 정책 검사에 웹을 포함한다.
 
 운영 인계 절차는 다음과 같다.
 
@@ -96,7 +94,7 @@ Infra CI는 기존 서비스 Chart 렌더링 테스트와 lint에 웹을 포함�
    `msa-image-web`의 `web.json`에 기록된 공개 digest를 확보한다.
 4. `localMode=false`, 공개 repository/digest, `pullPolicy=IfNotPresent`를 지정한다.
    local values의 `Never`를 원격 배포에 그대로 사용하지 않는다.
-5. 같은 SHA의 Chart·웹 values를 선택하는 수동 Argo Application을 등록·동기화한다.
+5. 같은 SHA의 웹 Base와 패치를 선택하는 수동 Argo Application을 등록·동기화한다.
 6. 기존 화면을 유지한 채 새 주소에서 로그인·Core·Ops 연결을 확인한 뒤 웹 접속을 전환한다.
 
 발행·패키지 준비는 기존 도구를 재사용한다. 네 백엔드의 자동 발행과 평가 실행기의 별도 발행은

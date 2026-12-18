@@ -1,32 +1,19 @@
-"""Offline workload policies for Kustomize and pinned Helm snapshots. Not a cluster or GitOps sync test."""
+"""Offline workload policies for Kustomize and archived deployment snapshots. Not a cluster or GitOps sync test."""
 
 import copy
 from pathlib import Path
 import re
-import subprocess
 from urllib.parse import urlsplit
 
-import yaml
 import sys
 
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.release.chart_paths import service_chart_dir
-
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY_ROOT = ROOT.parents[1]
 SERVICES = ("core-service", "catalog-service", "ai-service", "ops-service")
 NAMESPACE = "govbiz-msa"
-
-
-def render(service, helm="helm", extra=()):
-    result = subprocess.run(
-        [helm, "template", service, str(service_chart_dir(ROOT, service)),
-         "--namespace", NAMESPACE, "--values", str(ROOT / f"bootstrap/environments/local-msa/{service}.yaml"),
-         *extra], check=True, capture_output=True, text=True, timeout=30,
-    )
-    return list(yaml.safe_load_all(result.stdout))
 
 
 def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_enabled=None,

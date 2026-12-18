@@ -12,7 +12,7 @@
 ## 클러스터 적용 없이 공개 이미지 검증
 
 기존 개발 환경을 유지한 채 공개 이미지의 발행 증거만 확인하려면 저장소 루트에서 실행한다.
-Python 3.13·Git·Helm 4.3.0과 [GitOps Python 의존성](../scripts/requirements.txt),
+Python 3.13·Git·kubectl 1.36과 [GitOps Python 의존성](../scripts/requirements.txt),
 해당 포크의 CI·Actions artifact를 읽을 수 있는 `gh` 로그인이 필요하다.
 Docker·kind·kubectl·kubeconfig나 `fork_cluster.py init`은 필요하지 않다.
 
@@ -23,17 +23,17 @@ python -B infrastructure/gitops/scripts/release/deployment.py verify-public
 
 검증 대상은 `origin`의 기본 브랜치이며 현재 작업 브랜치의 로컬 수정은 사용하지 않는다.
 기본 브랜치를 별도로 지정해야 할 때는 `--branch main`을 사용한다.
-Helm이 PATH에 없다면 실행 위치에 영향을 받지 않도록 `--helm`에 실행 파일의 **절대 경로**를 전달한다.
-렌더링 대상 Chart·values는 임시 디렉터리에 추출한 검증된 소스만 사용한다.
+kubectl 1.36 계열의 Kustomize로 검증한 소스 커밋의 Base와 설정만 렌더링한다.
+데이터 저장소 설치와 차트 검증에는 별도로 Helm 4.3.0이 필요하다.
 
-검증 순서는 `현재 소스·필수 CI → 네 receipt와 Git tree → 동일 소스 Helm 정책
+검증 순서는 `현재 소스·필수 CI → 네 receipt와 Git tree → 동일 소스 Kustomize 정책
 → 네 digest의 익명 manifest HEAD → 소스·CI·발행 run·artifact 재확인`이다.
 공개 receipt만 허용하며, 비공개·v1 receipt는 PAT 입력으로 우회하지 않는다.
 GHCR에서는 익명 scoped token으로 manifest를 조회하므로 개인 PAT나 Kubernetes Secret을 읽지 않는다.
 
 성공 시 종료 코드 `0`과 `msa-publication-check-v1` JSON을 출력한다.
 `sourceSha`, `publisherRunId`, `images`에 검증한 대상을 기록하고,
-`receiptsVerified`, `helmPolicyVerified`, `registryManifestsVerified`를 `true`로 표시한다.
+`receiptsVerified`, `kustomizePolicyVerified`, `registryManifestsVerified`를 `true`로 표시한다.
 이미지 레이어 다운로드·실행·내용 검사는 하지 않으므로 `layersDownloaded: false`,
 실제 배포나 서비스 상태를 확인하지 않으므로 `clusterVerified: false`를 유지한다.
 manifest 조회 성공만으로 전체 pull·서비스 기동·Argo 동기화 완료로 판단하지 않는다.
@@ -75,21 +75,21 @@ API 응답·원본 예외·인증값은 출력하지 않고, CI·발행을 재�
 ## 실제 배포 없이 고정된 Argo 입력 준비
 
 공개 이미지 검증을 통과한 소스의 Argo 구성을 확인하려면 다음 명령을 사용한다.
-`verify-public`과 같은 Python·Git·Helm·`gh` 환경이 필요하다.
+`verify-public`과 같은 Python·Git·kubectl·`gh` 환경이 필요하다.
 
 ```bash
 python -B infrastructure/gitops/scripts/release/deployment.py plan-gitops
 ```
 
 `--branch`와 `--helm` 옵션은 `verify-public`과 같다. 실행 흐름은
-`최신 소스·필수 CI → 공개 receipt·Helm 정책·익명 manifest 검증 → 변경 여부 재확인 → Argo 계획 JSON`
+`최신 소스·필수 CI → 공개 receipt·Kustomize 정책·익명 manifest 검증 → 변경 여부 재확인 → Argo 계획 JSON`
 이다. 실패하면 종료 코드 1과 `BLOCKED`를 반환하고 일부 Application을 출력하지 않는다.
 기존 `verify-public`의 출력 계약과 과거 배포 PR 명령의 비활성 상태는 유지한다.
 
 성공한 `msa-gitops-plan-v1` 보고서는 `status: PLANNED`와 다음을 포함한다.
 
-- `resources`: AppProject 1개와 서비스별 Application 4개. Chart의 `targetRevision`은 검증한
-  전체 소스 SHA로 고정하고, 발행 receipt로 생성한 전체 values를 `helm.valuesObject`에 넣는다.
+- `resources`: AppProject 1개와 서비스별 Application 4개. Base의 `targetRevision`은 검증한
+  전체 소스 SHA로 고정하고, 발행 receipt와 설정으로 생성한 패치를 `spec.source.kustomize.patches`에 넣는다.
   이후 `main` 병합을 따라가거나 소스 커밋에 남아 있는 과거 이미지 values를 다시 읽지 않는다.
 - 네 서비스 이미지 digest, 발행 run ID, Argo 리소스와 서비스별 렌더링 결과의 SHA-256.
   해시는 비교용이며 전자서명이나 배포 승인이 아니다.
@@ -97,7 +97,7 @@ python -B infrastructure/gitops/scripts/release/deployment.py plan-gitops
   Deployment·Service·Ops migration Job 범위만 허용하고 DB·PVC·Secret 관리 권한은 추가하지 않는다.
 - `clusterVerified`, `existingRuntimeVerified`, `deploymentAuthorized`, `layersDownloaded`는 모두
   `false`. 기본 실행은 클러스터·로컬 state·Secret에 접근하지 않으며 원격 Git 변경이나 파일 저장도 하지 않는다.
-  필요한 Git 객체 fetch와 임시 Helm 렌더링은 기존 공개 검증 경로와 같다.
+  필요한 Git 객체 fetch와 임시 Kustomize 렌더링은 기존 공개 검증 경로와 같다.
 
 이는 **현재 개인 환경에 즉시 적용할 전환 파일이 아니라, 발행된 기본 서비스 구성의 검토용 계획**이다.
 개인 Ops↔Compose 연결 설정·Secret 존재·Argo 리소스 추적 설정·기존 DB 호환성은 검사하지 않는다.
@@ -106,9 +106,7 @@ Argo 설치·Application 적용·sync·원본 migration·런타임 교체 기능
 실제 전환 때에는 최신 검증과 [개인 환경 전환 절차](../../../docs/ops-upgrade-runbook.md)를
 수행하고 현재 실행 설정과의 차이를 확인해야 한다. 준비 결과를 재사용 가능한 배포 승인서로 쓰지 않는다.
 
-[Argo Helm valuesObject](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#values)와
-[자동 동기화 설정](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)을 따른다.
-무료 회귀 테스트는 실제 Helm으로 각 Application의 고정 Chart·valuesObject를 렌더링해
+무료 회귀 테스트는 kubectl kustomize로 각 Application의 고정 Base와 패치를 렌더링해
 발행 검증 결과와 비교하고, 공개 검증 실패·소스 불일치·원격 변경 없음도 확인한다.
 Infra CI의 기존 `test_*.py` 검색에 포함되며 실제 Argo controller 동작 검증은 별도다.
 
@@ -128,7 +126,7 @@ dev 모드에서는 기존처럼 Argo Application이 없어야 한다. 이미 Gi
 점검할 수 있지만, 전용 AppProject와 네 Application이 다음 조건을 모두 만족해야 한다.
 
 - 프로젝트의 저장소·배포 대상·리소스 권한이 전용 포크 정책과 일치한다.
-- 네 Application의 저장소·Chart·대상 namespace·Helm release·Kubernetes 버전이 일치하고,
+- 네 Application의 저장소·Base·대상 namespace·Kustomize 패치이 일치하고,
   source는 커밋 SHA로 고정되어 있다. 다중 source와 별도 Helm override는 허용하지 않는다.
 - 자동 동기화·prune·self-heal이 꺼져 있고 재시도는 0이다. 대기 중 operation이 없으며,
   마지막 operation은 `Succeeded`, 현재 상태는 해당 SHA의 `Synced`·`Healthy`여야 한다.
@@ -138,7 +136,7 @@ dev 모드에서는 기존처럼 Argo Application이 없어야 한다. 이미 Gi
 GitOps 관찰 결과는 `argoObservation`에 UID·source SHA·spec 지문만 기록한다. 현재 Application의
 설정값은 보고서에 포함하지 않으며, 이 검사가 다음 후보의 CI·공개 이미지 검증을 대신하지 않는다.
 개인 설정 기록이 없어도 각 서비스의 현재 환경변수를 비교하며, 여덟 리소스 중 하나라도 조회할 수 없으면 실패한다.
-`--helm`은 공개 이미지 검증과 이 로컬 비교에 함께 사용한다. 현재 Chart·서비스별 values를 메모리에
+현재 Base·서비스별 values를 메모리에
 캡처하고 임시 경로에서 렌더링한 Deployment·Service를 기준으로 삼는다. 임시 파일은 성공·실패 시 제거하며,
 이 렌더링은 클러스터·DB·Secret을 변경하거나 migration Job을 실행하지 않는다.
 Secret 값·환경변수 값은 보고서에 출력하지 않는다. 다음 충돌은 종료 코드 1과
@@ -177,9 +175,9 @@ Secret 값·환경변수 값은 보고서에 출력하지 않는다. 다음 충�
   기본 서비스 컨테이너의 `command`, `args`, `volumeMounts`, `volumeDevices`를 비교한다.
   명령 인수·경로·PVC 이름·init container 설정값은 출력하지 않고 차이가 있는 필드 이름만 표시한다.
   볼륨·마운트 순서 차이는 무시하고 중복된 볼륨 이름은 거절한다. 추가 컨테이너는 기존 구성 차이로 차단한다.
-- `chartSha256`: 캡처한 Chart 파일 경로와 내용 해시로 계산한 비교 기준 지문.
+- `chartSha256`: 캡처한 Base 파일 경로와 내용 해시로 계산한 비교 기준 지문.
   서비스별 values의 `referenceSha256`과 함께 사용하며 서명이나 배포 승인이 아니다.
-- `policyReviews`: 네 서비스별 `changedFields` 목록. 다음 선언을 같은 Helm 기준과 비교한다.
+- `policyReviews`: 네 서비스별 `changedFields` 목록. 다음 선언을 같은 Kustomize 기준과 비교한다.
   - Pod: `securityContext`, `automountServiceAccountToken`, `serviceAccountName` 및 기존 `serviceAccount`,
     `hostNetwork`, `hostPID`, `hostIPC`, `shareProcessNamespace`, `dnsPolicy`, `dnsConfig`, `hostAliases`,
     `terminationGracePeriodSeconds`, `resources`.
@@ -191,7 +189,7 @@ Secret 값·환경변수 값은 보고서에 출력하지 않는다. 다음 충�
     누락된 자원 요청/한도도 차이로 처리한다. 추가 컨테이너는 기존 구성 차이로 차단한다.
 - `networkReviews`: 네 서비스별 `changedFields`와 `routingErrors` 목록.
   - Service의 `selector`, `ports`(targetPort·protocol 포함), `type`, headless 여부, IP family 정책,
-    session affinity, 트래픽 정책, 외부 주소 및 LoadBalancer 설정을 같은 Helm 기준과 비교한다.
+    session affinity, 트래픽 정책, 외부 주소 및 LoadBalancer 설정을 같은 Kustomize 기준과 비교한다.
     Deployment의 `spec.selector`와 Pod template 라벨 차이도 고정된 필드명으로 표시한다.
   - Service selector가 비어 있거나 Pod template 라벨을 선택하지 못하면
     `selector_does_not_match_pod`를 기록한다. 이름 기반 targetPort와 같은 protocol의 포트가
@@ -220,8 +218,8 @@ PriorityClass·RuntimeClass admission이 채우는 값을 추측하지 않으며
 
 Service 비교에는 [Kubernetes Service 기본 동작](https://kubernetes.io/docs/concepts/services-networking/service/)의
 `ClusterIP`, `TCP`, 생략된 targetPort, session affinity·트래픽 정책 등의 기본값을 반영한다.
-Chart에 없는 자동 할당 `clusterIP`·`clusterIPs`·`ipFamilies`는 값 비교에서 제외하지만
-headless 모드와 `ipFamilyPolicy` 변경은 차단한다. Chart가 주소·family를 명시하면 해당 값도 비교한다.
+Base에 없는 자동 할당 `clusterIP`·`clusterIPs`·`ipFamilies`는 값 비교에서 제외하지만
+headless 모드와 `ipFamilyPolicy` 변경은 차단한다. Base가 주소·family를 명시하면 해당 값도 비교한다.
 Service metadata의 annotation·label, EndpointSlice, 실제 Pod·프로세스·통신 상태는 이 검사 범위에 없다.
 현재 EndpointSlice·Pod 연결 대상은 별도 [읽기 전용 진단](../../../docs/local-fork-development.md#kubernetes-service의-실제-연결-대상-확인)의
 `fork_cluster.py status --json --network-details`로 확인한다. 해당 진단이 통과해도 전환 충돌을 해제하거나 배포를 승인하지 않는다.
@@ -230,10 +228,10 @@ Service metadata의 annotation·label, EndpointSlice, 실제 Pod·프로세스·
 Ops는 `reference: checkout_portfolio_ops_defaults`, 나머지는 `checkout_portfolio_service_defaults`와
 각 파일의 SHA-256을 기록한다. `runtimePreflight.inspectedServices`에 검사한 네 서비스를 표시하고,
 `scope: local_overrides_and_service_runtime`으로 비교 범위를 구분한다.
-네 Deployment와 네 Service의 종류·식별자·resourceVersion·spec과 Chart·values 파일을 다시 읽어 검사 도중 변경도 거절한다.
-Helm 실행 실패, 서비스별 Deployment·Service 누락·중복·다른 namespace, 렌더링 결과와 기본 환경의 불일치도
+네 Deployment와 네 Service의 종류·식별자·resourceVersion·spec과 Base·values 파일을 다시 읽어 검사 도중 변경도 거절한다.
+Kustomize 실행 실패, 서비스별 Deployment·Service 누락·중복·다른 namespace, 렌더링 결과와 기본 환경의 불일치도
 `UNKNOWN`으로 실패하며 계획을 출력하지 않는다.
-이 비교를 최신 공개 이미지·발행된 Chart와의 전체 차이 검증으로 해석하지 않는다.
+이 비교를 최신 공개 이미지·발행된 Base와의 전체 차이 검증으로 해석하지 않는다.
 `configurationValuesIncluded=false`, `overlayGenerated=false`를 유지하며 기존 설정을 Argo values로
 자동 복사하지 않는다. 표시된 차이가 모두 유지해야 할 설정이라는 뜻도 아니므로 항목별로 검토한다.
 
@@ -247,10 +245,10 @@ Secret 존재·키·DB schema, 이미지·NetworkPolicy 설정의 기준 차이,
 실제 probe 성공·자원 사용량·RBAC 권한·PVC 데이터·마운트 동작·관리자 인증이나 Argo 기동을 검증하지 않으며
 `existingRuntimeVerified=false`를 유지한다. 실제 적용 전에는 전체 전환 절차가 필요하다.
 
-### 현재 연결 설정을 Helm으로 재현해 보기
+### 현재 연결 설정을 Kustomize로 재현해 보기
 
 기본 환경과 차이가 있다면 다음 옵션으로 현재 환경변수·Secret 참조와 Ops sync 구성을
-임시 values에 반영해 같은 checkout의 Chart로 렌더링할 수 있다.
+임시 values에 반영해 같은 checkout의 Base로 렌더링할 수 있다.
 
 ```bash
 python3 -B infrastructure/gitops/scripts/release/deployment.py plan-gitops \
@@ -261,45 +259,45 @@ python3 -B infrastructure/gitops/scripts/release/deployment.py plan-gitops \
 동일 환경을 재현한 뒤 실행·저장소·probe·자원·보안·노드 배치·Service 선언을 다시 비교한다. RabbitMQ 큐,
 개인 관리자 로그인, Compose Prefect 연결을 기본값으로 덮지 않고 표현할 수 있는지
 검토하는 단계다. Secret의 실제 값은 조회하지 않는다. 추가·누락된 컨테이너, `envFrom`, 평문
-비밀번호·토큰, Chart가 표현할 수 없는 참조, API와 다른 sync 환경·이미지는 재현 대상으로 인정하지 않는다.
+비밀번호·토큰, Base가 표현할 수 없는 참조, API와 다른 sync 환경·이미지는 재현 대상으로 인정하지 않는다.
 sync의 명령·마운트·보안·자원 차이도 비교하므로 컨테이너 이름만 같다고 일치로 처리하지 않는다.
 
-- `MATCHES_INSPECTED_FIELDS`: 비교한 필드를 현재 Chart로 재현할 수 있음. 최신 발행 Chart와의
+- `MATCHES_INSPECTED_FIELDS`: 비교한 필드를 현재 Base로 재현할 수 있음. 최신 발행 Base와의
   호환성, 이미지·Secret 존재·DB schema·외부 연결·실제 노드 배치 가능 여부·NetworkPolicy·실제 통신은 별도 검증이다.
 - `BLOCKED`: 지원하지 않는 주입/컨테이너 구성이 있거나 렌더링 후에도 비교 필드에 차이가 있음.
-- `UNKNOWN`: Helm 실행·렌더링 결과 비교를 완료하지 못함. 외부 오류 본문은 출력하지 않는다.
+- `UNKNOWN`: Kustomize 실행·렌더링 결과 비교를 완료하지 못함. 외부 오류 본문은 출력하지 않는다.
 
 재현이 실패하거나 확인 불가이면 `preservation_not_verified`도 차단 목록에 추가한다.
 기본 환경과 차이가 없더라도 요청한 재현 검사를 완료하지 못하면 공개 발행 검증·Argo 계획으로
 넘어가지 않는다. `UNKNOWN`은 상위 `runtimePreflight.status`에도 반영한다.
 
 보고서에는 상태·고정된 사유·차이 필드명만 포함한다. values는 임시 디렉터리에서만 사용하고 제거하며
-출력·영구 저장·Argo 반영을 하지 않는다. 점검 전후 기존 리소스·Chart·로컬 기록의 변경도 재확인한다.
+출력·영구 저장·Argo 반영을 하지 않는다. 점검 전후 기존 리소스·Base·로컬 기록의 변경도 재확인한다.
 재현에 성공해도 기존 `runtime_transition_required`와 차단 목록은 유지된다. 공개 이미지·migration·
 백업·실제 전환 검증을 대신하지 않으며, `--state-dir` 없는 계획이나 `verify-public`에는 사용할 수 없다.
 
 ### 검증된 공개 발행본으로 기존 연결 설정 비교하기
 
-작업 폴더의 Chart가 아닌 실제 공개 발행본을 기준으로 비교하려면 별도 읽기 전용 명령을 사용한다.
+작업 폴더의 Base가 아닌 실제 공개 발행본을 기준으로 비교하려면 별도 읽기 전용 명령을 사용한다.
 
 ```bash
 python3 -B infrastructure/gitops/scripts/release/deployment.py review-published-runtime \
   --branch main --state-dir "$OPS_STATE_DIR"
 ```
 
-1. `verify-public`과 같은 최신 소스·필수 CI·공개 receipt·Helm 정책·익명 manifest 검증을 먼저 수행한다.
+1. `verify-public`과 같은 최신 소스·필수 CI·공개 receipt·Kustomize 정책·익명 manifest 검증을 먼저 수행한다.
    확인할 수 있는 발행본이 없으면 Kubernetes를 조회하기 전에 차단한다. 과거 성공 발행본으로 대체하지 않는다.
-2. 검증된 발행 묶음의 Chart와 `bootstrap/environments/fork/<service>.yaml`로 현재 환경변수·Secret 참조·
-   Ops sync 재현 검사를 수행한다. 작업 폴더의 Chart·portfolio values로 대체하지 않는다.
+2. 검증된 발행 묶음의 Base와 `bootstrap/environments/fork/<service>.yaml`로 현재 환경변수·Secret 참조·
+   Ops sync 재현 검사를 수행한다. 작업 폴더의 Base·portfolio values로 대체하지 않는다.
 3. 발행 검증과 최신 필수 CI 확인을 다시 수행하고 소스 SHA·publisher·receipt·캡처한 파일을 비교한다.
    발행본이 바뀌거나 재검증에 실패하면 런타임 관찰 결과를 버리고 `BLOCKED`로 종료한다.
 
 보고서 schema는 `msa-published-runtime-review-v1`이며 비교 기준은 `referenceScope: verified_publication`이다.
 전후 검증을 모두 마쳤을 때만 `publishedReferenceVerified: true`, `sourceSha`, `publisherRunId`와
 `runtimePreflight` 결과를 함께 제공한다. 서비스별 `reference`도 `verified_publication_ops_defaults`
-또는 `verified_publication_service_defaults`로 구분하며 values·Chart 지문을 유지한다.
+또는 `verified_publication_service_defaults`로 구분하며 values·Base 지문을 유지한다.
 
-현재 환경에 전환 차단 항목이 있으면 Helm 재현에 성공해도 종료 코드 1과 `runtime_transition_required`를
+현재 환경에 전환 차단 항목이 있으면 Kustomize 재현에 성공해도 종료 코드 1과 `runtime_transition_required`를
 유지한다. 차단 항목이 없으면 `REVIEWED`와 종료 코드 0을 반환하지만 Application이나 values를 출력하지
 않고 자동 동기화·배포를 승인하지 않는다. `publishedReferenceVerified`는 **비교에 사용한 발행본**의 검증이며
 실행 중 이미지의 교체, Secret·DB·Compose 연결 정상, 백업·migration 완료를 의미하지 않는다.
@@ -320,18 +318,18 @@ python3 -B infrastructure/gitops/scripts/argocd/gitops_transition.py \
   --output-name gitops-transition-review-01
 ```
 
-실행 흐름은 **현재 공개 발행 검증 → 기존 환경 관찰·Helm 재현 → 전환 입력 렌더링 →
+실행 흐름은 **현재 공개 발행 검증 → 기존 환경 관찰·Kustomize 재현 → 전환 입력 렌더링 →
 공개 발행 재검증 → 개인 파일 저장**이다. 원격 저장소·PR·클러스터·DB·Compose를 변경하지 않는다.
 dev 환경의 최초 인계와 위 조건을 만족하는 기존 GitOps 환경의 다음 후보 준비를 지원한다.
 
-- 같은 SHA의 필수 CI·receipt·익명 manifest·발행 Chart 검증을 먼저 통과해야 한다. 과거 발행본이나
-  현재 checkout의 Chart로 대체하지 않는다. 마지막 검증에서 발행본이 달라지거나 최신 필수 CI를
+- 같은 SHA의 필수 CI·receipt·익명 manifest·발행 Base 검증을 먼저 통과해야 한다. 과거 발행본이나
+  현재 checkout의 Base로 대체하지 않는다. 마지막 검증에서 발행본이 달라지거나 최신 필수 CI를
   재확인하지 못하면 파일을 저장하지 않는다.
 - 네 서비스의 환경변수·Secret 참조와 Ops sync만 보존한다. 이미지 digest, migration, 저장소,
   probe·자원·보안·Service·배치 설정은 발행본 기준을 유지하며 기존 선언과 재현 결과가 달라지면 거절한다.
   `envFrom`, 지원하지 않는 Secret 참조·컨테이너, 자격증명 이름으로 식별된 평문 주입,
   연결 기록 충돌, 개발 이미지 override, 알 수 없는 차단 항목도 파일 생성 대상이 아니다.
-- Helm 4.3.0과 Argo 입력에 고정한 Kubernetes 버전으로 렌더링한다. 앱·sync·migration의 이미지와
+- kubectl kustomize로 렌더링한다. 앱·sync·migration의 이미지와
   환경 일치, 서비스별 Secret 경계, Ops PreSync Job을 다시 검사한다. 기존 개인 연동을 보존하므로
   공유 bootstrap의 모든 기능 비활성 정책을 통과했다고 표시하지 않는다.
 - 저장 위치는 `$OPS_STATE_DIR/<output-name>/transition.json`이며 새 `gitops-transition-...` 이름만
@@ -374,9 +372,9 @@ python3 -B infrastructure/gitops/scripts/argocd/gitops_transition.py --verify \
 ```
 
 실행 흐름은 **비공개 파일 읽기 → 저장소·state 식별자 확인 → 최신 공개 발행 검증 →
-현재 환경 관찰·Helm 재현 → 발행 재검증 → 파일 전체 대조 → state·파일 재확인**이다.
+현재 환경 관찰·Kustomize 재현 → 발행 재검증 → 파일 전체 대조 → state·파일 재확인**이다.
 저장된 `PASS` 표시나 리소스 지문만으로 통과시키지 않으며, 파일에서 읽은 설정으로 GitHub·
-Kubernetes 조회 대상을 정하거나 Helm을 실행하지 않는다. 조회 대상은 현재 `origin`과 소유권을
+Kubernetes 조회 대상을 정하거나 배포 설정을 렌더링하지 않는다. 조회 대상은 현재 `origin`과 소유권을
 확인한 state이며, 렌더링 입력은 새로 검증한 발행본과 현재 환경에서만 가져온다.
 
 - 기존 state 내부의 이름으로만 파일을 선택한다. POSIX 소유자·비공개 권한을 확인하고
@@ -417,7 +415,7 @@ python3 -B -m unittest test_gitops_transition test_gitops_transition_verify
 | `output_path_check` / `plan_write` | state 소유권·권한, 새 출력 이름, 파일 저장 가능 여부 |
 | `saved_plan_read` / `saved_plan_identity` | 기존 파일의 권한·형식과 저장소·state 일치 여부 |
 | `publication_verification` / `publication_revalidation` | 현재 소스의 필수 CI·발행·receipt·공개 이미지 및 전후 일치 여부 |
-| `runtime_preservation` | 기존 클러스터 조회와 연결 설정의 Helm 재현 |
+| `runtime_preservation` | 기존 클러스터 조회와 연결 설정의 Kustomize 재현 |
 | `plan_rendering` | 검증된 발행본으로 만든 최종 Argo 입력·렌더링 정책 |
 | `plan_comparison` | 저장 파일과 현재 계획의 차이 |
 | `state_revalidation` / `saved_plan_revalidation` | 검증 도중 state나 파일이 바뀌었는지 확인 |
@@ -450,11 +448,11 @@ python3 -B -m unittest test_gitops_transition test_gitops_transition_verify test
 
 1. 후보 SHA의 upstream 병합 이력 포함 여부 및 다섯 CI의 필수 16개 job·종합 판정 5개 성공.
 2. 성공한 이미지 발행 run/attempt와 정확한 네 receipt의 저장소·SHA·checksum·Git tree.
-3. 같은 Git 커밋의 Chart·values와 검증된 digest로 구성한 Helm 4.3.0 렌더링.
+3. 같은 Git 커밋의 Base·values와 검증된 digest로 구성한 Kustomize 렌더링.
 4. 무료 실행 정책, Secret 참조, Ops 앱과 동일 이미지의 필수 migration Job.
 5. 렌더링 후 소스·CI 증거·최신 발행 run·artifact가 바뀌지 않았는지 재확인.
 
-실행 흐름은 `up → 현재 발행 검증 → immutable Git 설정 + receipt → Helm 검사 → 이미지 pull 권한 확인
+실행 흐름은 `up → 현재 발행 검증 → immutable Git 설정 + receipt → Kustomize 검사 → 이미지 pull 권한 확인
 → 전용 kind 초기화 → Ops migration → 서비스 준비 확인`이다.
 검증 실패·만료 artifact·최신 발행 실패를 과거 이미지로 대신하지 않는다.
 개인 포크 기본 브랜치의 후보 SHA를 유지하면 팀 upstream의 후속 병합은 이 검증을 무효화하지

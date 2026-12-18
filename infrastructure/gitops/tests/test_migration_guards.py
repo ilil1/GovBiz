@@ -13,18 +13,17 @@ class MigrationGuards(unittest.TestCase):
         self.assertEqual(REPOSITORY_ROOT / "infrastructure/gitops", ROOT)
 
     def test_bootstrap_charts_are_separate_from_platform_release_inputs(self):
-        from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_CHARTS, SERVICE_CHARTS, PREFIX
+        from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, SERVICE_BASES, PREFIX
         from infrastructure.gitops.scripts.release.platform_release import DATA_PATHS
 
         def chart_paths(directory):
             return {p.parent.relative_to(REPOSITORY_ROOT).as_posix()
                     for p in (ROOT / directory).glob("*/Chart.yaml")}
 
-        self.assertEqual(chart_paths("charts"), set(DATA_PATHS))
-        self.assertEqual(chart_paths("bootstrap/charts"), {
-            *SERVICE_CHARTS, *EVALUATION_CHARTS.values(),
-            PREFIX + "bootstrap/charts/govbiz-observability",
-        })
+        self.assertEqual(chart_paths("charts"), set(DATA_PATHS) | {PREFIX + "charts/govbiz-observability"})
+        self.assertFalse((ROOT / "bootstrap/charts").exists())
+        for directory in [*SERVICE_BASES, *EVALUATION_BASES.values()]:
+            self.assertTrue((REPOSITORY_ROOT / directory / "kustomization.yaml").is_file())
 
     def test_personal_promotion_is_opt_in_and_school_publication_is_denied(self):
         for repository, enabled in (("alice/project", "false"),

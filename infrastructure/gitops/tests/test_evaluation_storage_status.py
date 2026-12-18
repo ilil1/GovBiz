@@ -274,15 +274,13 @@ class StorageRolloutTests(unittest.TestCase):
             lambda a: a["status"]["operationState"]["syncResult"].update(
                 revision="b" * 40
             ),
-            lambda a: a["status"]["operationState"]["syncResult"]["source"]["helm"][
-                "valuesObject"
-            ].update(replicas=0),
+            lambda a: a["status"]["operationState"]["syncResult"]["source"]["kustomize"]["replicas"][0].update(count=0),
         ):
             self.apps = copy.deepcopy(original)
             app = next(
                 a
                 for a in self.apps
-                if a["spec"]["source"]["helm"]["releaseName"] == "prefect"
+                if a["spec"]["source"]["kustomize"]["replicas"][0]["name"] == "prefect"
             )
             mutate(app)
             with self.subTest(mutation=mutate), self.assertRaises(ValueError):

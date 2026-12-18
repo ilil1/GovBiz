@@ -12,12 +12,12 @@ from infrastructure.gitops.scripts.validation.check_portfolio import errors, for
 from infrastructure.gitops.scripts.local.fork_cluster import Fork
 
 
-@unittest.skipUnless(shutil.which("helm"), "Helm required for rendered policy tests")
+@unittest.skipUnless(shutil.which("kubectl"), "Kustomize rendering requires kubectl")
 class PortfolioPolicies(unittest.TestCase):
     def check_change(self, relative, mutate):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("bootstrap/charts", "bootstrap/environments/portfolio"):
+            for name in ("applications/base", "bootstrap/environments/portfolio"):
                 shutil.copytree(ROOT / name, root / name)
             path = root / relative
             data = yaml.safe_load(path.read_text())
@@ -39,10 +39,10 @@ class PortfolioPolicies(unittest.TestCase):
         self.check_change("bootstrap/environments/portfolio/catalog-service.yaml", lambda v: v["env"].update(BIZINFO_SYNC_ENABLED="true"))
 
 
-@unittest.skipUnless(shutil.which("helm"), "Helm required for rendered policy tests")
+@unittest.skipUnless(shutil.which("kubectl"), "Kustomize rendering requires kubectl")
 class ForkPolicies(unittest.TestCase):
     def prepare(self, root, fork):
-        shutil.copytree(ROOT / "bootstrap/charts", root / "bootstrap/charts")
+        shutil.copytree(ROOT / "applications/base", root / "applications/base")
         shutil.copytree(ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
         destination = root / "bootstrap/environments/fork"
         destination.mkdir()

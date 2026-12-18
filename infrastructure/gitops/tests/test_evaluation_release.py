@@ -35,7 +35,7 @@ class EvaluationReleaseTests(SourceFixture):
             else:
                 files[path] = b"runner blob\n"
         files[release.RUNNER_RELEASE] = b'{"fixture": "execution release"}\n'
-        for directory in (*release.EVALUATION_CHARTS.values(), release.VALUES):
+        for directory in (*release.EVALUATION_BASES.values(), release.VALUES):
             for path in (REPOSITORY_ROOT / directory).rglob("*"):
                 if path.is_file():
                     files[path.relative_to(REPOSITORY_ROOT).as_posix()] = (
@@ -351,8 +351,8 @@ class EvaluationReleaseTests(SourceFixture):
                 self.plan(publication=selection)
         self.assertEqual(self.calls, [])
 
-    def test_real_source_ci_and_helm_plan_is_manual_dormant_and_separate(self):
-        dirty = self.root / release.EVALUATION_CHARTS["evaluation-runner"] / "templates/dirty.yaml"
+    def test_real_source_ci_and_kustomize_plan_is_manual_dormant_and_separate(self):
+        dirty = self.root / release.EVALUATION_BASES["evaluation-runner"] / "templates/dirty.yaml"
         dirty.parent.mkdir(parents=True)
         dirty.write_text("not a valid chart {{", encoding="utf-8")
         self.addCleanup(dirty.unlink)
@@ -397,9 +397,9 @@ class EvaluationReleaseTests(SourceFixture):
             spec = app["spec"]
             self.assertEqual(spec["destination"]["namespace"], "govbiz-evaluation")
             self.assertEqual(spec["source"]["targetRevision"], self.sha)
-            self.assertEqual(spec["source"]["path"], release.EVALUATION_CHARTS[name])
-            self.assertEqual(spec["source"]["helm"]["releaseName"], name)
-            value = spec["source"]["helm"]["valuesObject"]
+            self.assertEqual(spec["source"]["path"], release.EVALUATION_BASES[name])
+            self.assertEqual(spec["source"]["kustomize"]["replicas"][0]["name"], name)
+            value = result["settings"][name]
             self.assertEqual(value["replicas"], 0)
             self.assertEqual(value["image"], result["images"][name])
             self.assertEqual(value["imagePullSecrets"], [])
@@ -497,8 +497,8 @@ class EvaluationReleaseTests(SourceFixture):
         ):
             self.assertIs(result[field], False)
         for app in result["resources"][1:]:
-            values = app["spec"]["source"]["helm"]["valuesObject"]
-            component = app["spec"]["source"]["helm"]["releaseName"]
+            values = result["settings"][release.component(app)]
+            component = app["spec"]["source"]["kustomize"]["replicas"][0]["name"]
             self.assertEqual(values["replicas"], 0)
             self.assertEqual(
                 values["storage"],

@@ -3,7 +3,7 @@
 현재 Compose에서 사용하는 Langfuse web/worker, PostgreSQL, ClickHouse, Redis, MinIO를
 동일한 이미지 digest와 데이터 형식으로 실행하는 개인 환경용 Chart다.
 단일 노드·단일 인스턴스를 대상으로 하며 고가용성 구성은 아니다.
-실제 이전 기록과 전환 순서는 [Langfuse 이전 문서](../../../docs/langfuse-kubernetes.md)를 따른다.
+실제 이전 기록과 전환 순서는 [Langfuse 이전 문서](../../docs/langfuse-kubernetes.md)를 따른다.
 
 ## 실행 구성
 
@@ -62,10 +62,10 @@ image를 대조하고 `PG_VERSION`, `metadata/default.sql`, `dump.rdb`, `.minio.
 ## 렌더링과 적용
 
 ```bash
-helm lint infrastructure/gitops/bootstrap/charts/govbiz-observability \
+helm lint infrastructure/gitops/charts/govbiz-observability \
   --namespace govbiz-observability --set node=fixture-control-plane --strict
 
-helm template langfuse infrastructure/gitops/bootstrap/charts/govbiz-observability \
+helm template langfuse infrastructure/gitops/charts/govbiz-observability \
   --namespace govbiz-observability --set node="$STORAGE_NODE"
 ```
 

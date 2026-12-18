@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-CHART = ROOT / "infrastructure/gitops/bootstrap/charts/govbiz-observability"
+CHART = ROOT / "infrastructure/gitops/charts/govbiz-observability"
 
 
 class ObservabilityChartTests(unittest.TestCase):

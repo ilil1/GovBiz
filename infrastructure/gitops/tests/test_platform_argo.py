@@ -17,12 +17,11 @@ from infrastructure.gitops.scripts.argocd import platform_argo as argo
 from infrastructure.gitops.scripts.argocd import official_charts as official
 from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.deployment_candidate import git_bytes
-from test_evaluation_chart import bundle
+from test_evaluation_chart import bundle, check
 
 REPO = "https://github.com/example/GovBiz.git"
 MSA = "govbiz-msa"
 HELM = argo.ROOT / "infrastructure/gitops/charts"
-BOOTSTRAP = HELM.parent / "bootstrap/charts"
 
 
 def render(chart, name, namespace, values, *options):
@@ -46,8 +45,8 @@ def inventory():
         ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "elasticsearch", "qdrant", "rabbitmq")
     }
     rows = bootstrap_data.render_data(data)
-    rows += render(BOOTSTRAP / "govbiz-evaluation", "prefect", "govbiz-evaluation", bundle()["prefect"])
-    rows += render(BOOTSTRAP / "govbiz-observability", "langfuse", "govbiz-observability", {"node": "fixture"})
+    rows += check.render_bundle(bundle())["prefect"]
+    rows += render(HELM / "govbiz-observability", "langfuse", "govbiz-observability", {"node": "fixture"})
     for row in list(rows):
         if row["kind"] not in ("StatefulSet", "Deployment"):
             continue

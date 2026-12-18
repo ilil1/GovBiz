@@ -12,7 +12,10 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "release"))
 
-from infrastructure.gitops.scripts.release.chart_paths import HTTP_CHART, OPS_CHART, PREFIX, SERVICE_CHARTS, previous_layout, previous_path, split_path, service_chart
+from infrastructure.gitops.scripts.release.chart_paths import (PREFIX, SERVICE_BASES, HTTP_CHART, OPS_CHART, fork_overlay,
+    previous_path, previous_layout, service_chart, split_path)
+from infrastructure.gitops.scripts.release import overlays
+from infrastructure.gitops.scripts.local.bootstrap_apps import from_settings
 from infrastructure.gitops.scripts.validation.check_msa import NAMESPACE, SERVICES, policy_errors
 from infrastructure.gitops.scripts.validation.check_portfolio import free_runtime_errors
 from gate import valid_sha
@@ -20,15 +23,15 @@ from infrastructure.gitops.scripts.release.promote_image import UniqueLoader, va
 from publish import SERVICE_PATHS
 from infrastructure.gitops.scripts.release.sync_images import prepare, validate_record
 
-SCHEMA = "govbiz-deployment-v2"
+SCHEMA = "govbiz-deployment-v3"
+ARCHIVED = {"govbiz-deployment-v1", "govbiz-deployment-v2"}
 DEPLOYMENT_BRANCH = "deploy/fork"
 CHECK_WORKFLOW = ".github/workflows/deployment-ci.yml"
 MANIFEST = "infrastructure/gitops/deployment.json"
 ARGO = "infrastructure/gitops/argocd/fork/applications.yaml"
 HELM_VERSION = "v4.3.0"
 KUBE_VERSION = "1.36.4"
-SOURCE_PATHS = (
-    *SERVICE_CHARTS,
+SETTINGS_PATHS = (
     PREFIX + "bootstrap/environments/portfolio",
     PREFIX + "bootstrap/environments/fork",
     CHECK_WORKFLOW,
@@ -108,12 +111,7 @@ def write_files(root, files):
         path.write_bytes(payload)
 
 
-def _snapshot_chart(service, shared_ops):
-    """Only pre-split snapshots rendered all four services from the HTTP chart."""
-    return HTTP_CHART if shared_ops else service_chart(service)
-
-
-def argo_resources(fork, *, ops_migration=True, shared_ops=False):
+def argo_resources(fork, *, ops_migration=True):
     if fork.branch == DEPLOYMENT_BRANCH:
         raise ValueError("Source and deployment branches must be distinct")
     destination = {"server": "https://kubernetes.default.svc", "namespace": NAMESPACE}
@@ -145,12 +143,8 @@ def argo_resources(fork, *, ops_migration=True, shared_ops=False):
                 "source": {
                     "repoURL": fork.url,
                     "targetRevision": DEPLOYMENT_BRANCH,
-                    "path": _snapshot_chart(service, shared_ops),
-                    "helm": {
-                        "releaseName": service,
-                        "kubeVersion": KUBE_VERSION,
-                        "valueFiles": [f"../../environments/fork/{service}.yaml"],
-                    },
+                    "path": fork_overlay(service),
+                    "kustomize": {},
                 },
                 "destination": destination,
                 "syncPolicy": {
@@ -174,58 +168,28 @@ def argo_resources(fork, *, ops_migration=True, shared_ops=False):
     return [project, *apps]
 
 
-def render(root, helm="helm", *, require_ops_migration=True, shared_ops=False):
-    version = subprocess.check_output(
-        [helm, "version", "--template", "{{.Version}}"], text=True, timeout=30
-    ).strip()
-    if version != HELM_VERSION:
-        raise ValueError("Use pinned Helm " + HELM_VERSION)
+def _archived_rows(root, helm, service, path, values_path):
+    """Reproduce a previously approved snapshot using only its immutable Git blobs."""
+    version = subprocess.check_output([helm, "version", "--template", "{{.Version}}"], text=True, timeout=30)
+    if version.strip() != HELM_VERSION:
+        raise ValueError("Pinned Helm is required for historical verification")
+    chart = root / path.removeprefix(PREFIX)
+    if yaml.load((chart / "Chart.yaml").read_bytes(), Loader=UniqueLoader).get("dependencies"):
+        raise ValueError("Archived chart must be self-contained")
+    output = subprocess.check_output(
+        [helm, "template", service, str(chart), "-n", NAMESPACE, "--kube-version", KUBE_VERSION,
+         "-f", str(values_path)], stderr=subprocess.PIPE, timeout=30)
+    return [row for row in yaml.load_all(output, Loader=UniqueLoader) if row]
+
+
+def render(root, helm="helm", *, require_ops_migration=True, archive=None):
     result = {}
     for service in SERVICES:
-        chart = root / _snapshot_chart(service, shared_ops).removeprefix(PREFIX)
-        metadata = yaml.load(
-            (chart / "Chart.yaml").read_text(encoding="utf-8"), Loader=UniqueLoader
-        )
-        if metadata.get("dependencies"):
-            raise ValueError("Deployment chart dependencies must not fetch untracked inputs")
         values_path = root / f"bootstrap/environments/fork/{service}.yaml"
         values = yaml.load(values_path.read_text(encoding="utf-8"), Loader=UniqueLoader)
         problems = free_runtime_errors(service, values)
-        subprocess.run(
-            [
-                helm,
-                "lint",
-                str(chart),
-                "--strict",
-                "-f",
-                str(values_path),
-            ],
-            check=True,
-            capture_output=True,
-            timeout=30,
-        )
-        output = subprocess.check_output(
-            [
-                helm,
-                "template",
-                service,
-                str(chart),
-                "-n",
-                NAMESPACE,
-                "--kube-version",
-                KUBE_VERSION,
-                "-f",
-                str(values_path),
-            ],
-            text=True,
-            encoding="utf-8",
-            timeout=30,
-        )
-        objects = [
-            item
-            for item in yaml.load_all(output, Loader=UniqueLoader)
-            if item is not None
-        ]
+        objects = (from_settings(service, values, root) if archive is None else
+                   _archived_rows(root, helm, service, archive[service], values_path))
         problems.extend(
             policy_errors(
                 service,
@@ -259,6 +223,8 @@ def render(root, helm="helm", *, require_ops_migration=True, shared_ops=False):
             problems.append("Rendered credentials must use Secret references")
         if problems:
             raise ValueError("\n".join(problems))
+        if archive is None:
+            overlays.verify_overlay(root / "applications/base" / service, objects)
         result[service] = encoded(objects)
     return result
 
@@ -272,17 +238,15 @@ def release_files(
     helm="helm",
     *,
     require_ops_migration=True,
-    shared_ops=False,
+    archive=None,
 ):
     """Render verified images using only the published commit's tracked inputs."""
     if not valid_sha(source_sha) or type(publisher_id) is not int or publisher_id <= 0:
         raise ValueError("Invalid published source or publisher identity")
-    source, previous = bootstrap_inputs(root, source_sha, SOURCE_PATHS)
-    if shared_ops:
-        if any(path.startswith(OPS_CHART + "/") for path in source):
-            raise ValueError("Shared Ops snapshot differs from the source charts")
-    elif OPS_CHART + "/Chart.yaml" not in source:
-        raise ValueError("A new release requires the dedicated Ops chart")
+    paths = SERVICE_BASES if archive is None else tuple(sorted(set(archive.values())))
+    source, previous = bootstrap_inputs(root, source_sha, (*paths, *SETTINGS_PATHS))
+    if archive is None and not all(path + "/kustomization.yaml" in source for path in SERVICE_BASES):
+        raise ValueError("A new release requires all four Kustomize bases")
     if len(receipts) != 4 or {item["service"] for item in receipts} != set(SERVICES):
         raise ValueError("Four image receipts are required")
     for receipt in receipts:
@@ -330,12 +294,12 @@ def release_files(
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_bytes(encoded(record))
         rendered = render(
-            gitops, helm, require_ops_migration=require_ops_migration, shared_ops=shared_ops
+            gitops, helm, require_ops_migration=require_ops_migration, archive=archive
         )
         files = {
             name: value
             for name, value in source.items()
-            if any(name.startswith(path + "/") for path in SERVICE_CHARTS)
+            if any(name.startswith(path + "/") for path in paths)
         }
         for service in SERVICES:
             name = PREFIX + f"bootstrap/environments/fork/{service}.yaml"
@@ -350,6 +314,11 @@ def release_files(
             receipt = next(item for item in receipts if item["service"] == service)
             files[PREFIX + f"receipts/{service}.json"] = encoded(receipt)
             files[PREFIX + f"rendered/{service}.json"] = rendered[service]
+            if archive is not None:
+                continue
+            rows = json.loads(rendered[service])
+            overlay = overlays.kustomization("../../../base/" + service, rows)
+            files[fork_overlay(service) + "/kustomization.yaml"] = yaml.safe_dump(overlay, sort_keys=False).encode()
         files[PREFIX + "bootstrap/environments/fork/release.json"] = encoded(record)
     if previous:
         return {previous(path): value for path, value in files.items()}
@@ -367,7 +336,7 @@ def build(
     helm="helm",
     *,
     schema=SCHEMA,
-    shared_ops=False,
+    archive=None,
 ):
     """Read only Git blobs; never execute candidate scripts or copy untracked files."""
     if (
@@ -378,7 +347,7 @@ def build(
         or fork.branch == DEPLOYMENT_BRANCH
     ):
         raise ValueError("Invalid source, deployment base or publisher identity")
-    if schema not in {"govbiz-deployment-v1", SCHEMA}:
+    if schema not in (ARCHIVED if archive else {SCHEMA}):
         raise ValueError("Unsupported deployment schema")
     if CHECK_WORKFLOW not in tracked_files(root, source_sha, (CHECK_WORKFLOW,)):
         raise ValueError("Source does not contain the deployment validation workflow")
@@ -389,15 +358,18 @@ def build(
         publisher_id,
         receipts,
         helm,
-        require_ops_migration=schema == SCHEMA,
-        shared_ops=shared_ops,
+        require_ops_migration=schema != "govbiz-deployment-v1",
+        archive=archive,
     )
-    resources = argo_resources(fork, ops_migration=schema == SCHEMA, shared_ops=shared_ops)
-    if convert := previous_layout(files):
-        for app in resources[1:]:
+    resources = argo_resources(fork, ops_migration=schema != "govbiz-deployment-v1")
+    if archive:
+        convert = previous_layout(files) or (lambda path: path)
+        for service, app in zip(SERVICES, resources[1:], strict=True):
             source = app["spec"]["source"]
-            source["path"] = convert(source["path"])
-            source["helm"]["valueFiles"] = [convert(source["helm"]["valueFiles"][0])]
+            source["path"] = convert(archive[service])
+            source.pop("kustomize")
+            source["helm"] = {"releaseName": service, "kubeVersion": KUBE_VERSION,
+                              "valueFiles": [convert(f"../../environments/fork/{service}.yaml")]}
     files[ARGO] = yaml.safe_dump_all(resources, sort_keys=False).encode()
     manifest = {
         "schema": schema,
@@ -408,7 +380,7 @@ def build(
         "baseSha": base_sha,
         "publisherRunId": publisher_id,
         "sourceChecks": checks,
-        "helmVersion": HELM_VERSION,
+        **({"helmVersion": HELM_VERSION} if archive else {"renderer": "kustomize"}),
         "kubeVersion": KUBE_VERSION,
         "files": {name: digest(value) for name, value in sorted(files.items())},
     }
@@ -428,14 +400,14 @@ def manifest_of(files, fork):
         "baseSha",
         "publisherRunId",
         "sourceChecks",
-        "helmVersion",
+        "helmVersion" if manifest.get("schema") in ARCHIVED else "renderer",
         "kubeVersion",
         "files",
         "candidateHash",
     }
     if (
         set(manifest) != keys
-        or manifest["schema"] not in {"govbiz-deployment-v1", SCHEMA}
+        or manifest["schema"] not in ARCHIVED | {SCHEMA}
         or manifest["repository"] != fork.repository
         or manifest["sourceBranch"] != fork.branch
         or manifest["deploymentBranch"] != DEPLOYMENT_BRANCH
@@ -457,6 +429,11 @@ def verify(root, fork, files, helm="helm"):
     receipts = [
         json.loads(files[PREFIX + f"receipts/{service}.json"]) for service in SERVICES
     ]
+    archive = None
+    if manifest["schema"] in ARCHIVED:
+        convert = previous_layout(files) or (lambda path: path)
+        separate = convert(OPS_CHART) + "/Chart.yaml" in files
+        archive = {name: service_chart(name) if separate else HTTP_CHART for name in SERVICES}
     expected = build(
         root,
         fork,
@@ -467,10 +444,10 @@ def verify(root, fork, files, helm="helm"):
         receipts,
         helm,
         schema=manifest["schema"],
-        shared_ops=not any(path + "/Chart.yaml" in files for path in (OPS_CHART, split_path(OPS_CHART), previous_path(OPS_CHART))),
+        archive=archive,
     )
     if files != expected:
         raise ValueError(
-            "Candidate differs from the source, receipts or fresh Helm rendering"
+            "Candidate differs from the source, receipts or fresh Kustomize rendering"
         )
     return manifest

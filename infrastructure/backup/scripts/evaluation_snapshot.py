@@ -6,7 +6,8 @@ import re
 from uuid import uuid4
 
 from infrastructure.backup.scripts import ops_db_snapshot as database
-from infrastructure.gitops.scripts.release.chart_paths import installed_evaluation_chart
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, installed_evaluation_chart
+from infrastructure.gitops.scripts.release.overlays import declared_containers
 
 NAMESPACE = "govbiz-evaluation"
 COMPONENTS = ("prefect", "evaluation-runner")
@@ -81,7 +82,10 @@ def observe(kube, settings):
             not in (None, {"enabled": False, "prune": False, "selfHeal": False})
             or "sources" in declaration
             or source.get("repoURL") != "https://github.com/" + settings["repository"] + ".git"
-            or not installed_evaluation_chart(name, source.get("path"))
+            or not (
+                (installed_evaluation_chart(name, source.get("path")) and "helm" in source and "kustomize" not in source)
+                or (source.get("path") == EVALUATION_BASES[name] and "kustomize" in source and "helm" not in source)
+            )
             or not re.fullmatch(r"[a-f0-9]{40}", source.get("targetRevision", ""))
             or app.get("status", {}).get("operationState", {}).get("phase") != "Succeeded"
         ):
@@ -97,8 +101,9 @@ def observe(kube, settings):
         image = containers[0]["image"]
         if not re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", image):
             raise ValueError("Evaluation backup requires immutable runtime images")
-        values = source["helm"]["valuesObject"]
-        if image != values["image"]:
+        declared = (declared_containers(source, name) if "kustomize" in source
+                    else [source["helm"]["valuesObject"]])
+        if len(declared) != 1 or image != declared[0]["image"]:
             raise ValueError("Evaluation image differs from its Argo declaration")
         observed[name] = {
             "uid": meta["uid"],

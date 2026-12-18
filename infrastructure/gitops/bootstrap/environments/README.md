@@ -1,6 +1,6 @@
 # 초기 설치·복원·검증용 설정
 
-서비스 Kustomize Base와 저장소 Helm 차트에 적용하는 설정입니다. [별도 차트](../charts/)도 포크 배포·평가 복원·관측 환경 설치에 사용합니다. 업무 서비스의 자동 배포는 [로컬](../../applications/overlays/local/)과 [EKS](../../applications/overlays/eks/) Overlay에서 관리합니다.
+서비스 Kustomize Base와 저장소 Helm 차트에 적용하는 설정입니다. 평가 복원은 [Prefect 복원 설정](evaluation/prefect-restore/)과 [실행기 Base](../../applications/base/evaluation-runner/)를 사용합니다. 업무 서비스의 자동 배포는 [로컬](../../applications/overlays/local/)과 [EKS](../../applications/overlays/eks/) Overlay에서 관리합니다.
 
 | 디렉터리 | 사용처 |
 | --- | --- |

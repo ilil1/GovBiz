@@ -116,9 +116,9 @@ class PublishedReleaseTests(SourceFixture):
         return response
 
     @unittest.skipUnless(
-        shutil.which("helm"), "Pinned Helm required for real rendering"
+        shutil.which("kubectl"), "Kustomize rendering requires kubectl"
     )
-    def test_real_source_gate_receipts_and_helm_without_checkout_or_branch_changes(
+    def test_real_source_gate_receipts_and_kustomize_without_checkout_or_branch_changes(
         self,
     ):
         dirty = self.root / "untracked-settings.yaml"
@@ -173,7 +173,7 @@ class PublishedReleaseTests(SourceFixture):
             self.assertEqual(values["imagePullSecrets"], [{"name": "ghcr-pull"}])
 
     @unittest.skipUnless(
-        shutil.which("helm"), "Pinned Helm required for real rendering"
+        shutil.which("kubectl"), "Kustomize rendering requires kubectl"
     )
     def test_gitops_plan_renders_the_verified_source_and_keeps_sync_disabled(self):
         before = bundle.git_bytes(self.root, "status", "--porcelain")
@@ -208,18 +208,15 @@ class PublishedReleaseTests(SourceFixture):
                 {
                     name: payload
                     for name, payload in files.items()
-                    if any(name.startswith(base + "/") for base in bundle.SERVICE_CHARTS)
+                    if any(name.startswith(base + "/") for base in bundle.SERVICE_BASES)
                 },
             )
             for service, app in zip(bundle.SERVICES, apps, strict=True):
                 source = app["spec"]["source"]
-                helm = source["helm"]
                 self.assertEqual(source["targetRevision"], sha)
                 self.assertEqual(source["repoURL"], FORK.url)
-                self.assertEqual(source["path"], bundle.service_chart(service))
-                self.assertEqual(
-                    set(helm), {"releaseName", "kubeVersion", "valuesObject"}
-                )
+                self.assertEqual(source["path"], bundle.PREFIX + "applications/base/" + service)
+                self.assertNotIn("helm", source)
                 self.assertNotIn("sources", app["spec"])
                 self.assertNotIn("operation", app)
                 self.assertNotIn("finalizers", app["metadata"])
@@ -232,27 +229,8 @@ class PublishedReleaseTests(SourceFixture):
                     },
                 )
                 self.assertEqual(app["spec"]["syncPolicy"]["retry"]["limit"], 0)
-                output = bundle.subprocess.check_output(
-                    [
-                        "helm",
-                        "template",
-                        helm["releaseName"],
-                        str(checkout / source["path"]),
-                        "-n",
-                        app["spec"]["destination"]["namespace"],
-                        "--kube-version",
-                        helm["kubeVersion"],
-                        "-f",
-                        "-",
-                    ],
-                    input=json.dumps(helm["valuesObject"]).encode(),
-                    timeout=30,
-                )
-                rendered = [
-                    r for r in bundle.yaml.safe_load_all(output) if r is not None
-                ]
                 verified = files[bundle.PREFIX + f"rendered/{service}.json"]
-                self.assertEqual(rendered, json.loads(verified))
+                bundle.overlays.verify_overlay(checkout / source["path"], json.loads(verified), source["kustomize"])
                 self.assertEqual(
                     plan["renderedSha256"][service], bundle.digest(verified)
                 )
@@ -304,7 +282,7 @@ class PublishedReleaseTests(SourceFixture):
         ):
             self.assertEqual(deploy.main(), 0)
         verify.assert_called_once_with(
-            Path(deploy.__file__).resolve().parents[3],
+            Path(deploy.__file__).resolve().parents[4],
             FORK,
             "helm",
             verify_public_manifests=True,
@@ -566,7 +544,7 @@ class PublicVerificationCliTests(unittest.TestCase):
             contextlib.redirect_stdout(output),
         ):
             self.assertEqual(deploy.main(), 0)
-        root = Path(deploy.__file__).resolve().parents[3]
+        root = Path(deploy.__file__).resolve().parents[4]
         origin.assert_called_once_with(root, branch="main")
         verify.assert_called_once_with(
             root, FORK, "/tools/helm", verify_public_manifests=True
@@ -583,7 +561,7 @@ class PublicVerificationCliTests(unittest.TestCase):
                 "visibility": "public",
                 "images": record["images"],
                 "receiptsVerified": True,
-                "helmPolicyVerified": True,
+                "kustomizePolicyVerified": True,
                 "registryManifestsVerified": True,
                 "clusterVerified": False,
                 "layersDownloaded": False,

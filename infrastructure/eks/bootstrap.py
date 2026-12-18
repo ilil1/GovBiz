@@ -19,7 +19,7 @@ from infrastructure.gitops.scripts.release.platform_release import verify_baseli
 
 ROOT = gitops.ROOT
 EKS = ROOT / "infrastructure/eks"
-CHARTS = ROOT / "infrastructure/gitops/bootstrap/charts"
+CHARTS = ROOT / "infrastructure/gitops/charts"
 REPO = gitops.Fork(gitops.release.SOURCE).url
 MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
 STORES = ("postgres", "redis", "clickhouse", "minio")

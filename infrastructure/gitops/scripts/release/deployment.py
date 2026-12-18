@@ -15,7 +15,8 @@ import yaml
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.release.chart_paths import OPS_CHART, fork_file, previous_layout
+from infrastructure.gitops.scripts.release.chart_paths import fork_overlay, fork_file
+from infrastructure.gitops.scripts.release.overlays import patches
 from infrastructure.gitops.scripts.release.deployment_candidate import (
     DEPLOYMENT_BRANCH,
     MANIFEST,
@@ -178,8 +179,8 @@ def admit(root, fork, files, helm="helm", get=api):
         raise ValueError(
             "Create a new candidate with the required Ops migration contract"
         )
-    if OPS_CHART + "/Chart.yaml" not in files:
-        raise ValueError("Create a new candidate with the dedicated Ops chart")
+    if fork_overlay("ops-service") + "/kustomization.yaml" not in files:
+        raise ValueError("Create a new candidate with the Ops overlay")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         policy_sha = git_bytes(root, "rev-parse", "HEAD").decode().strip()
         if policy_sha != manifest["sourceSha"]:
@@ -431,13 +432,9 @@ def gitops_plan(fork, record, files, sha):
         ][service] or values.get("imagePullSecrets"):
             raise ValueError("GitOps values differ from the public image receipt")
         source = application["spec"]["source"]
-        if convert := previous_layout(files):
-            source["path"] = convert(source["path"])
         source["targetRevision"] = sha
-        # Published values are generated from receipts and may not exist at sha.
-        # Supplying the entire verified values object avoids stale Git value files.
-        source["helm"].pop("valueFiles")
-        source["helm"]["valuesObject"] = values
+        source["path"] = "infrastructure/gitops/applications/base/" + service
+        source["kustomize"] = {"patches": patches(json.loads(files[f"infrastructure/gitops/rendered/{service}.json"]))}
         application["spec"]["syncPolicy"]["automated"] = {
             "enabled": False,
             "prune": False,
@@ -567,7 +564,7 @@ def main():
             visibility=record["visibility"],
             images=record["images"],
             receiptsVerified=True,
-            helmPolicyVerified=True,
+            kustomizePolicyVerified=True,
             registryManifestsVerified=True,
         )
         report.update(plan)

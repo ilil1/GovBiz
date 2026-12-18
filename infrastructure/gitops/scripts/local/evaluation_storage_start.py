@@ -12,6 +12,7 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
+from infrastructure.gitops.scripts.release.overlays import evaluation_settings
 from infrastructure.gitops.scripts.local import evaluation_dormant_status as dormant
 from infrastructure.gitops.scripts.validation import evaluation_network_probe as network
 from infrastructure.gitops.scripts.local import evaluation_storage_http as storage_http
@@ -22,20 +23,18 @@ ANNOTATION = "ai.govbiz/evaluation-storage-start-sha256"
 
 
 def transition(root, plan, helm):
-    """Render the published chart; change only the Prefect replica count."""
+    """Render the pinned Kustomize inputs; change only the Prefect replica count."""
     resources = release.registration_resources(plan)
     started = copy.deepcopy(resources)
-    values = {}
+    values = copy.deepcopy(plan["settings"])
     for app in started[1:]:
-        source = app["spec"]["source"]
-        name = source["helm"]["releaseName"]
-        value = source["helm"]["valuesObject"]
-        if type(value.get("replicas")) is not int or value["replicas"] != 0:
+        name = release.component(app)
+        replicas = app["spec"]["source"]["kustomize"]["replicas"]
+        if replicas != [{"name": name, "count": 0}] or values[name]["replicas"] != 0:
             raise ValueError("Storage start requires a fully dormant plan")
         if name in COMPONENTS:
-            value["replicas"] = 1
-        values[name] = value
-    files = release.tracked_files(root, plan["sourceSha"], tuple(release.EVALUATION_CHARTS.values()))
+            replicas[0]["count"] = values[name]["replicas"] = 1
+    files = release.tracked_files(root, plan["sourceSha"], tuple(release.EVALUATION_BASES.values()))
     with tempfile.TemporaryDirectory(prefix="govbiz-storage-start-") as directory:
         checkout = Path(directory).resolve()
         release.write_files(checkout, files)
@@ -44,8 +43,7 @@ def transition(root, plan, helm):
         )
     if set(rendered) != set(values):
         raise ValueError("Storage start rendered components changed")
-    # A chart can branch on replicas. Normalize just that field and require the
-    # entire output to match the already verified dormant publication.
+    # Only the Prefect replica count may differ from the verified dormant publication.
     for name, rows in copy.deepcopy(rendered).items():
         deployments = [row for row in rows if row["kind"] == "Deployment"]
         if (
@@ -56,6 +54,10 @@ def transition(root, plan, helm):
         deployments[0]["spec"]["replicas"] = 0
         if release.digest(release.encoded(rows)) != plan["renderedSha256"][name]:
             raise ValueError("Storage start changes rendered resources beyond replicas")
+    for app in started[1:]:
+        name = release.component(app)
+        if name not in rendered or app["spec"]["source"]["kustomize"] != evaluation_settings(name, rendered[name]):
+            raise ValueError("Storage start differs from the verified Kustomize settings")
     policies = {}
     for name in COMPONENTS:
         rows = [row for row in rendered[name] if row["kind"] == "NetworkPolicy"]
@@ -66,7 +68,7 @@ def transition(root, plan, helm):
         ).hexdigest()
     fingerprint = release.digest(release.encoded(started))
     for app in started[1:]:
-        if app["spec"]["source"]["helm"]["releaseName"] in COMPONENTS:
+        if release.component(app) in COMPONENTS:
             app["metadata"]["annotations"][ANNOTATION] = fingerprint
     return resources, started, fingerprint, policies, rendered
 

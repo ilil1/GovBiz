@@ -281,7 +281,19 @@ def gitops_image(state, settings):
         or digest(encoded(spec)) != expected["specSha256"]
     ):
         raise ValueError("Argo Ops declaration changed during runtime inspection")
-    values = spec["source"]["helm"]["valuesObject"]
+    if "kustomize" in spec["source"]:
+        from infrastructure.gitops.scripts.release.overlays import declared_containers
+
+        containers = declared_containers(spec["source"], "ops-service")
+        if ([row["name"] for row in containers] != ["ops-service", "ops-sync"]
+                or containers[0]["image"] != containers[1]["image"]):
+            raise ValueError("Expected the same image for Ops and sync")
+        repo, _, digest_value = containers[0]["image"].partition("@")
+        values = {"serviceName": "ops-service", "opsSync": {"enabled": True},
+                  "image": {"repository": repo, "digest": digest_value,
+                            "pullPolicy": containers[0]["imagePullPolicy"]}}
+    else:
+        values = spec["source"]["helm"]["valuesObject"]
     image = values["image"]
     repository = "ghcr.io/" + settings["repository"].lower() + "-ops-service"
     if (

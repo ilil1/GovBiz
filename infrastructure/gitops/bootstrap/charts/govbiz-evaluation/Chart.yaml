@@ -1,5 +1,0 @@
-apiVersion: v2
-name: govbiz-evaluation
-description: Prefect server for GovBiz evaluations, with restored storage
-type: application
-version: 0.1.0

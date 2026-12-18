@@ -207,7 +207,7 @@ class EvaluationSyncTests(unittest.TestCase):
         key = ("Application", release.PROJECT + "-prefect")
         original = copy.deepcopy(self.objects)
         for mutate in (
-            lambda r: r["spec"]["source"]["helm"]["valuesObject"].update(replicas=1),
+            lambda r: r["spec"]["source"]["kustomize"]["replicas"][0].update(count=1),
             lambda r: r["spec"]["source"].update(targetRevision="b" * 40),
             lambda r: r["spec"]["syncPolicy"]["automated"].update(enabled=True),
             lambda r: r["metadata"].pop("annotations"),
@@ -237,7 +237,7 @@ class EvaluationSyncTests(unittest.TestCase):
         for mutate in (
             lambda r: r["operation"]["sync"].update(prune=True),
             lambda r: r["operation"].update(retry={"limit": 1}),
-            lambda r: r["spec"]["source"]["helm"]["valuesObject"].update(replicas=1),
+            lambda r: r["spec"]["source"]["kustomize"]["replicas"][0].update(count=1),
         ):
             self.admit = lambda row, dry, mutate=mutate: mutate(row)
             with self.subTest(mutation=mutate), self.assertRaises(ValueError):

@@ -17,11 +17,10 @@ if __name__ == "__main__" and not __package__:
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
 from infrastructure.gitops.scripts.local import fork_cluster
 import yaml
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_CHARTS
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
 from infrastructure.gitops.scripts.release.deployment_candidate import (
-    KUBE_VERSION,
     bootstrap_inputs,
     digest,
     encoded,
@@ -186,7 +185,15 @@ def checked_runner_receipt(root, fork, sha, release, get=api):
     return receipt
 
 
-def argo_plan(fork, sha, values, *, previous=None):
+def component(app):
+    return app["metadata"]["name"].removeprefix(PROJECT + "-")
+
+
+def argo_plan(fork, sha, values, *, rendered=None):
+    from infrastructure.gitops.scripts.release.overlays import evaluation_settings
+
+    if rendered is None:
+        rendered = render_bundle(values)
     destination = {"server": "https://kubernetes.default.svc", "namespace": NAMESPACE}
     resources = [
         {
@@ -217,12 +224,8 @@ def argo_plan(fork, sha, values, *, previous=None):
                     "source": {
                         "repoURL": fork.url,
                         "targetRevision": sha,
-                        "path": previous(EVALUATION_CHARTS[name]) if previous else EVALUATION_CHARTS[name],
-                        "helm": {
-                            "releaseName": name,
-                            "kubeVersion": KUBE_VERSION,
-                            "valuesObject": values[name],
-                        },
+                        "path": EVALUATION_BASES[name],
+                        "kustomize": evaluation_settings(name, rendered[name]),
                     },
                     "syncPolicy": {
                         "automated": {
@@ -274,7 +277,7 @@ def plan(
     receipt = checked_runner_receipt(root, fork, sha, release, get)
     runner_image = receipt["repository"] + "@" + receipt["digest"]
     verify_pull_rights(None, None, {"images": {RUNNER: runner_image}})
-    files, previous = bootstrap_inputs(root, sha, (*EVALUATION_CHARTS.values(), VALUES))
+    files, _ = bootstrap_inputs(root, sha, (*EVALUATION_BASES.values(), VALUES))
     values = {
         name: yaml.load(files[VALUES + "/" + name + ".yaml"], Loader=UniqueLoader)
         for name in COMPONENTS
@@ -292,27 +295,26 @@ def plan(
     ) as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, files)
-        for chart in EVALUATION_CHARTS.values():
-            metadata = yaml.load(files[chart + "/Chart.yaml"], Loader=UniqueLoader)
-            if metadata.get("dependencies"):
-                raise ValueError("Evaluation chart cannot fetch untracked dependencies")
+        from infrastructure.gitops.scripts.release.overlays import verify_overlay, evaluation_settings
+
         rendered = render_bundle(values, NAMESPACE, helm, root=checkout)
+        for name, rows in rendered.items():
+            if name not in COMPONENTS or sorted(row["kind"] for row in rows) != (
+                ["Deployment", "NetworkPolicy"] if name == RUNNER else ["Deployment", "NetworkPolicy", "Service"]
+            ):
+                raise ValueError("Evaluation overlay exceeds its project resource scope")
+            if any("egress" not in row["spec"] for row in rows if row["kind"] == "NetworkPolicy"):
+                raise ValueError("Evaluation NetworkPolicy must declare egress")
+            verify_overlay(checkout / EVALUATION_BASES[name], rows, evaluation_settings(name, rows))
     if set(rendered) != set(COMPONENTS):
         raise ValueError("All evaluation releases must be rendered")
     for name, rows in rendered.items():
-        expected = (
-            ["Deployment", "NetworkPolicy"]
-            if name == RUNNER
-            else ["Deployment", "NetworkPolicy", "Service"]
-        )
-        if sorted(row["kind"] for row in rows) != expected:
-            raise ValueError("Evaluation chart exceeds its project resource scope")
         for row in rows:
             if (
                 row["metadata"]["namespace"] != NAMESPACE
                 or row["metadata"]["name"] != name
             ):
-                raise ValueError("Evaluation chart exceeds its resource identity")
+                raise ValueError("Evaluation overlay exceeds its resource identity")
             if (
                 row["apiVersion"]
                 != {
@@ -321,7 +323,7 @@ def plan(
                     "NetworkPolicy": "networking.k8s.io/v1",
                 }[row["kind"]]
             ):
-                raise ValueError("Evaluation chart exceeds its project API scope")
+                raise ValueError("Evaluation overlay exceeds its project API scope")
             if row["kind"] == "NetworkPolicy":
                 peers = [
                     {
@@ -404,7 +406,7 @@ def plan(
                         raise ValueError(
                             "Evaluation runner must keep paid calls and schedules disabled"
                         )
-    resources = argo_plan(fork, sha, values, previous=previous)
+    resources = argo_plan(fork, sha, values, rendered=rendered)
     # Recheck both independently published bundles and CI after rendering/registry I/O.
     if select_runner_release(fork, get, *runner_selection) != release:
         raise ValueError("Evaluation publication changed during validation")
@@ -431,7 +433,8 @@ def plan(
             name: digest(encoded(rows)) for name, rows in rendered.items()
         },
         "receiptsVerified": True,
-        "helmPolicyVerified": True,
+        "settings": values,
+        "kustomizePolicyVerified": True,
         "publicGHCRManifestsVerified": True,
         "prefectRegistryVerified": False,
         "layersDownloaded": False,
@@ -758,7 +761,7 @@ def request_dormant_sync(root, fork, *, state, restore_report, progress, **optio
             raise ValueError("Evaluation Argo identity changed before sync")
         name = resource["metadata"]["name"]
         actual = pvc_restore.run(ak + ["get", "application", name, "-o", "json"])
-        require_unused_targets({resource["spec"]["source"]["helm"]["releaseName"]})
+        require_unused_targets({component(resource)})
         patch_request(resource, actual, dry_run=False)
     # Workloads may now exist at replica zero, so initial-handoff storage inspection
     # is intentionally not reused. Recheck publication without claiming runtime state.

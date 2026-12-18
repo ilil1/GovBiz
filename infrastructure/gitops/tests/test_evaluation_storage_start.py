@@ -31,6 +31,7 @@ class StorageStartTests(unittest.TestCase):
             )
         resources = release.argo_plan(cls.fork, "a" * 40, values)
         cls.base_plan = {
+            "settings": values,
             "sourceSha": "a" * 40,
             "resources": resources,
             "resourcesSha256": release.digest(release.encoded(resources)),
@@ -56,7 +57,7 @@ class StorageStartTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[3]
         cls.files = {
             path.relative_to(root).as_posix(): path.read_bytes()
-            for chart in release.EVALUATION_CHARTS.values()
+            for chart in release.EVALUATION_BASES.values()
             for path in (root / chart).rglob("*")
             if path.is_file()
         }
@@ -287,9 +288,9 @@ class StorageStartTests(unittest.TestCase):
         self.assertEqual(initial[0], started[0])
         for before, after in zip(initial[1:], started[1:]):
             expected = copy.deepcopy(before)
-            component = expected["spec"]["source"]["helm"]["releaseName"]
+            component = expected["spec"]["source"]["kustomize"]["replicas"][0]["name"]
             if component in start.COMPONENTS:
-                expected["spec"]["source"]["helm"]["valuesObject"]["replicas"] = 1
+                expected["spec"]["source"]["kustomize"]["replicas"][0]["count"] = 1
                 expected["metadata"]["annotations"][start.ANNOTATION] = fingerprint
             self.assertEqual(after, expected)
         self.assertEqual(set(policies), set(start.COMPONENTS))
@@ -303,7 +304,16 @@ class StorageStartTests(unittest.TestCase):
         self.assertEqual(self.commands, [])
         self.network.assert_not_called()
 
-    def test_chart_cannot_change_pod_or_add_resources_when_replicas_change(self):
+    def test_start_refuses_modified_kustomize_patches(self):
+        plan = copy.deepcopy(self.bound)
+        plan["resources"][1]["spec"]["source"]["kustomize"]["patches"] = []
+        with (
+            patch.object(release, "tracked_files", return_value=self.files),
+            self.assertRaisesRegex(ValueError, "Kustomize settings"),
+        ):
+            self.real_transition("root", plan, "helm")
+
+    def test_overlay_cannot_change_pod_or_add_resources_when_replicas_change(self):
         for problem in ("pod", "new-resource", "replicas"):
             rendered = copy.deepcopy(self.dormant_render)
             for name, rows in rendered.items():
@@ -537,7 +547,7 @@ class StorageStartTests(unittest.TestCase):
 
     def test_admission_cannot_change_image_replicas_or_operation(self):
         for mutate in (
-            lambda a: a["spec"]["source"]["helm"]["valuesObject"].update(replicas=2),
+            lambda a: a["spec"]["source"]["kustomize"]["replicas"][0].update(count=2),
             lambda a: a["spec"]["source"].update(targetRevision="b" * 40),
             lambda a: a["operation"]["sync"].update(prune=True),
             lambda a: a["operation"].update(retry={"limit": 1}),
@@ -571,7 +581,7 @@ class StorageStartTests(unittest.TestCase):
         self.assertEqual(len(self.progress["attempted"]), 1)
         self.assertEqual(self.progress["acknowledged"], [])
         app = self.apps[release.PROJECT + "-prefect"]
-        self.assertEqual(app["spec"]["source"]["helm"]["valuesObject"]["replicas"], 1)
+        self.assertEqual(app["spec"]["source"]["kustomize"]["replicas"][0]["count"], 1)
 
     def test_failed_first_sync_stops_second_request_without_rollback(self):
         def fail(row):

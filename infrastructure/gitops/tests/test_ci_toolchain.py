@@ -22,6 +22,7 @@ class InfraToolchainTests(unittest.TestCase):
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (
             ("kubernetes-manifests", "scripts/validation/check_msa.py"),
+            ("kubernetes-manifests", "scripts/validation/check_portfolio.py"),
             ("helm-gitops", "scripts/local/bootstrap_data.py --disposable"),
         ):
             steps = self.workflow["jobs"][job]["steps"]
@@ -49,7 +50,7 @@ class InfraToolchainTests(unittest.TestCase):
                 check = (
                     "unittest discover"
                     if name == "kubernetes-manifests"
-                    else "scripts/validation/check_portfolio.py"
+                    else "scripts/local/bootstrap_data.py"
                 )
                 tests = next(
                     i for i, step in enumerate(steps) if check in step.get("run", "")

@@ -48,7 +48,7 @@ python3 infrastructure/gitops/scripts/validation/check_evaluation.py \
 ```
 
 도구는 `prefect.yaml`과 `evaluation-runner.yaml`을 합치고 `api.openai.com`의 공인 IPv4 주소를
-조회해 `runner.openaiIPv4`에 기록한다. Helm 검증 후 출력한 파일을 각 릴리스의 values로 사용한다.
+조회해 `runner.openaiIPv4`에 기록한다. 렌더링 검증 후 출력한 파일을 각 구성 요소의 복원 설정으로 사용한다.
 실행기의 외부 통신은 이 주소별 `/32`의 TCP 443만 추가로 허용한다. IP 기반 정책이므로 다른 도메인이 같은
 주소를 쓸 수 있다. 클러스터와 같은 DNS 결과를 얻는 환경에서 준비하고, DNS 결과가 바뀌면 다시 생성해
 NetworkPolicy를 갱신한다. DNS 실패나 사설 주소가 반환되면 새 파일을 생성하지 않는다.
@@ -78,9 +78,9 @@ python3 infrastructure/gitops/scripts/local/bootstrap_apps.py ops-service \
 기존 Argo CD가 관리하는 Deployment를 별도로 적용하지 않는다. Ops와 평가 실행기는
 동일 소스의 실행 release가 일치해야 한다. 실행기 overlay는 [평가 발행 계획](../../../docs/evaluation-kubernetes.md)의
 검증된 values 위에 합치고 `check_evaluation.py`로 두 release를 함께 검증한다.
-Langfuse는 [관측 Chart](../../../bootstrap/charts/govbiz-observability/README.md)를 사용한다.
+Langfuse는 [관측 Chart](../../../charts/govbiz-observability/README.md)를 사용한다.
 
-필수 Secret 참조는 다음과 같다. `secretKeys`는 Helm에서 배열 전체가 교체되므로 기존 환경의
+필수 Secret 참조는 다음과 같다. `secretKeys`는 프로필 병합 시 배열 전체가 교체되므로 기존 환경의
 메일·소셜 로그인 등 추가 키도 최종 values에 함께 유지한다.
 
 | Secret | 기존 값에 추가·보존할 키 |
@@ -150,7 +150,7 @@ MySQL 초기화 환경변수는 기존 DB의 사용자·비밀번호를 바꾸�
 5. 정적 웹의 로그인·Ops 조회를 검증하고, 실행기를 별도로 활성화해 무료 평가·보고서·추적을 확인한다.
 6. 기존 Compose가 멈춘 상태에서도 같은 결과가 유지되는 것을 확인한 뒤 실제 이전 완료로 기록한다.
 
-자동 검증 범위는 Helm 4.3.0 렌더링·PVC 연결·내부 주소·Secret 참조·평가 기능 설정·외부 IP 허용 범위다.
+자동 검증 범위는 Helm 4.3.0과 Kustomize 렌더링·PVC 연결·내부 주소·Secret 참조·평가 기능 설정·외부 IP 허용 범위다.
 `tests/test_in_cluster.py`는 Infra CI의 기존 전체 테스트 검색에 포함된다. 이 검증만으로 실제
 데이터 이전·클러스터 배포·NetworkPolicy 집행·로그인·무료 평가·장애 복구 완료를 판단하지 않는다.
 

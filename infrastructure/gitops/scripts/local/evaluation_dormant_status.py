@@ -149,7 +149,7 @@ def observe(kube, ak, plan, report, rendered, *, started_resources=None):
             or operation.get("syncResult", {}).get("source") != source
         ):
             raise ValueError("Evaluation dormant Argo completion is not verified")
-        component = source["helm"]["releaseName"]
+        component = release.component(expected)
         identities = {
             (
                 row["apiVersion"].split("/")[0] if "/" in row["apiVersion"] else "",
@@ -545,16 +545,11 @@ def verify(
         **options,
     )
     bound = {**plan, "retainedStorage": storage, "restoreReportSha256": report_sha}
-    files = release.tracked_files(root, plan["sourceSha"], tuple(release.EVALUATION_CHARTS.values()))
+    files = release.tracked_files(root, plan["sourceSha"], tuple(release.EVALUATION_BASES.values()))
     with tempfile.TemporaryDirectory(prefix="govbiz-dormant-review-") as directory:
         checkout = Path(directory).resolve()
         release.write_files(checkout, files)
-        values = {
-            r["spec"]["source"]["helm"]["releaseName"]: r["spec"]["source"]["helm"][
-                "valuesObject"
-            ]
-            for r in plan["resources"][1:]
-        }
+        values = plan["settings"]
         rendered = release.render_bundle(
             values,
             release.NAMESPACE,

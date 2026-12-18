@@ -1,4 +1,4 @@
-"""Real offline Helm rendering and SQLite checks for the evaluation migration."""
+"""Real offline Kustomize rendering and SQLite checks for the evaluation migration."""
 
 import io
 import json
@@ -176,7 +176,7 @@ class EvaluationChartTests(unittest.TestCase):
                 },
             )
 
-    def test_unknown_langfuse_routes_fail_in_python_and_direct_helm(self):
+    def test_unknown_langfuse_routes_fail_in_python_and_kustomize(self):
         for origin in (
             "http://langfuse:3000",
             "http://example.com:3000",
@@ -202,9 +202,7 @@ class EvaluationChartTests(unittest.TestCase):
                 values["runner"]["langfuseUrl"] = origin
                 with self.assertRaises(ValueError):
                     check.runner_egress(values["runner"])
-                self.assertNotEqual(
-                    self.render_one("evaluation-runner", values).returncode, 0
-                )
+                self.reject("evaluation-runner", values)
 
     def test_ops_url_cannot_escape_its_namespace_pod_and_port(self):
         for origin in (
@@ -218,9 +216,7 @@ class EvaluationChartTests(unittest.TestCase):
                 values["runner"]["opsApiUrl"] = origin
                 with self.assertRaises(ValueError):
                     check.runner_egress(values["runner"])
-                self.assertNotEqual(
-                    self.render_one("evaluation-runner", values).returncode, 0
-                )
+                self.reject("evaluation-runner", values)
 
     def test_runner_owns_the_results_claim(self):
         self.assertEqual(set(self.resources), {"prefect", "evaluation-runner"})
@@ -272,38 +268,29 @@ class EvaluationChartTests(unittest.TestCase):
             ][0]["command"],
         )
 
-    def render_one(self, component, value, namespace="govbiz-evaluation", release=None):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "values.yaml"
-            path.write_text(yaml.safe_dump(value), encoding="utf-8")
-            return subprocess.run(
-                [
-                    "helm",
-                    "template",
-                    release or component,
-                    str(check.ROOT / check.EVALUATION_CHARTS[component]),
-                    "-n",
-                    namespace,
-                    "-f",
-                    str(path),
-                ],
-                capture_output=True,
-                check=False,
-                text=True,
-                timeout=15,
-            )
+    def reject(self, name, value, namespace="govbiz-evaluation"):
+        with self.assertRaises(ValueError):
+            check.render_component(name, value, namespace, check.ROOT)
+
+    def test_recovery_refuses_a_second_persistent_volume_in_the_base(self):
+        from infrastructure.gitops.scripts.release import app_manifests
+        rows = check.render_bundle(bundle())["evaluation-runner"]
+        workload(rows)["spec"]["template"]["spec"]["volumes"].append(
+            {"name": "extra", "persistentVolumeClaim": {"claimName": "foreign"}}
+        )
+        with patch.object(app_manifests, "build", return_value=rows), self.assertRaisesRegex(ValueError, "single writable"):
+            check.render_runner(bundle()["evaluation-runner"])
 
     def test_runner_is_independent_of_prefect_and_rejects_swapped_components(self):
         values = bundle()
-        self.assertNotEqual(*check.EVALUATION_CHARTS.values())
+        self.assertNotEqual(*check.EVALUATION_BASES.values())
         self.assertEqual(check.render_runner(values["evaluation-runner"]), self.resources["evaluation-runner"])
         for name, other in (("prefect", "evaluation-runner"), ("evaluation-runner", "prefect")):
             with self.subTest(name=name):
-                self.assertNotEqual(self.render_one(name, values[other], release=other).returncode, 0)
-                self.assertNotEqual(self.render_one(name, {**values[name], "component": other}).returncode, 0)
-        self.assertNotEqual(self.render_one("prefect", {**values["prefect"], "runner": {}}).returncode, 0)
+                self.reject(name, {**values[name], "component": other})
+        self.reject("prefect", {**values["prefect"], "runner": {}})
 
-    def test_chart_rejects_unsafe_and_unsupported_inputs(self):
+    def test_overlay_rejects_unsafe_and_unsupported_inputs(self):
         cases = [
             ("prefect", {"replicas": 2}),
             ("prefect", {"replicas": True}),
@@ -343,18 +330,8 @@ class EvaluationChartTests(unittest.TestCase):
             )
         for component, changes in cases:
             with self.subTest(component=component, changes=changes):
-                result = self.render_one(component, bundle()[component] | changes)
-                self.assertNotEqual(result.returncode, 0)
-        for namespace, release in (
-            ("govbiz-msa", "prefect"),
-            ("govbiz-evaluation", "other"),
-        ):
-            self.assertNotEqual(
-                self.render_one(
-                    "prefect", bundle()["prefect"], namespace, release
-                ).returncode,
-                0,
-            )
+                self.reject(component, bundle()[component] | changes)
+        self.reject("prefect", bundle()["prefect"], "govbiz-msa")
 
     def test_all_three_can_be_explicitly_enabled_without_adding_scheduling_or_paid_calls(
         self,
@@ -385,19 +362,9 @@ class EvaluationChartTests(unittest.TestCase):
         )
         for name, value in templates.items():
             self.assertEqual(value["replicas"], 0)
-            self.assertNotEqual(self.render_one(name, value).returncode, 0)
+            self.reject(name, value)
 
-    def test_unpinned_helm_cannot_render_a_candidate(self):
-        with (
-            patch.object(
-                check.subprocess, "check_output", return_value="v3.0.0"
-            ) as command,
-            self.assertRaisesRegex(ValueError, "Pinned Helm"),
-        ):
-            check.render_bundle(bundle())
-        self.assertEqual(command.call_count, 1)
-
-    def test_cross_release_mismatch_is_rejected_before_helm(self):
+    def test_cross_release_mismatch_is_rejected_before_render(self):
         for change in (
             "prefect_claim",
             "missing",
@@ -415,7 +382,7 @@ class EvaluationChartTests(unittest.TestCase):
                 values["evaluation-runner"]["replicas"] = 1
             with (
                 self.subTest(change=change),
-                patch.object(check.subprocess, "check_output") as command,
+                patch.object(check, "render_component") as command,
             ):
                 with self.assertRaises(ValueError):
                     check.render_bundle(values)
@@ -445,12 +412,9 @@ class EvaluationChartTests(unittest.TestCase):
             values["prefect"]["image"] = image
             with (
                 self.subTest(image=image),
-                self.assertRaises(subprocess.CalledProcessError) as caught,
+                self.assertRaisesRegex(ValueError, "immutable image"),
             ):
                 check.render_bundle(values)
-            self.assertIn(
-                b"An immutable image@sha256 digest is required", caught.exception.stderr
-            )
 
     def test_restored_sqlite_guard_preserves_history_and_allows_server_recovery(
         self,

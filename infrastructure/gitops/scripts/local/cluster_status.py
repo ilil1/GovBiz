@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 
-from infrastructure.gitops.scripts.release.chart_paths import installed_evaluation_chart
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, installed_evaluation_chart
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT, SERVICES
 from infrastructure.gitops.scripts.local.cluster_bootstrap import run
@@ -157,6 +157,8 @@ def evaluation_applications(applications, repository):
         spec, observed = app["spec"], app.get("status", {})
         source = spec.get("source", {})
         destination = spec.get("destination", {})
+        overlay = source.get("kustomize")
+        replicas = overlay.get("replicas") if isinstance(overlay, dict) else None
         identity_matches = (
             app["metadata"].get("namespace") == "argocd"
             and spec.get("project") == "govbiz-evaluation"
@@ -166,8 +168,13 @@ def evaluation_applications(applications, repository):
                 "namespace": "govbiz-evaluation",
             }
             and source.get("repoURL") == "https://github.com/" + repository + ".git"
-            and installed_evaluation_chart(component, source.get("path"))
-            and source.get("helm", {}).get("releaseName") == component
+            and (
+                (source.get("path") == EVALUATION_BASES[component] and "helm" not in source
+                 and isinstance(replicas, list) and len(replicas) == 1
+                 and isinstance(replicas[0], dict) and replicas[0].get("name") == component)
+                or (installed_evaluation_chart(component, source.get("path"))
+                    and source.get("helm", {}).get("releaseName") == component and "kustomize" not in source)
+            )
             and not spec.get("sources")
         )
         revision = source.get("targetRevision", "")

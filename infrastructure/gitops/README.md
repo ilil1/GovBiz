@@ -87,16 +87,16 @@ MySQL 3개와 Redis·Elasticsearch·RabbitMQ는 `charts`의 로컬 values를 사
 Qdrant 공식 차트는 새 볼륨을 요구하므로 기존 PVC를 연결하는 단일 노드 구성은 [별도 YAML](bootstrap/environments/local-msa/qdrant.yaml)을 사용합니다.
 [복원 절차](bootstrap/environments/in-cluster/README.md)에서 이미지와 PVC를 지정합니다.
 
-| [별도 차트](bootstrap/charts/) | 유지하는 사용처 |
+| 용도 | 사용하는 구성 |
 |---|---|
-| `govbiz-service` · `govbiz-ops` | 개인 포크의 Helm Application 및 고정 커밋 검증 |
-| `govbiz-evaluation` · `govbiz-evaluation-runner` | Prefect와 평가 실행기의 중지 상태 설치·격리 검증·복원 |
-| `govbiz-observability` | Langfuse 의존 저장소 설치와 기존 볼륨 연결 검증 |
+| 개인 포크 | 서비스별 [Base](applications/base/)와 검증된 이미지로 만든 [포크 Overlay](applications/overlays/fork/) |
+| 평가 복원·격리 검증 | [Prefect SQLite 복원 설정](bootstrap/environments/evaluation/prefect-restore/)과 [평가 실행기 Base](applications/base/evaluation-runner/) |
+| Langfuse의 PostgreSQL·Redis·ClickHouse·MinIO | [관측 저장소 Helm 차트](charts/govbiz-observability/) |
 
-이전 커밋에 고정한 평가 Application은 상태 조회와 백업 시 기존 차트 경로도 인식합니다.
-브랜치를 추적하는 수동 Helm Application은 해당 브랜치의 차트 위치와 `spec.source.path`가 일치해야 합니다.
+EKS 신규 설치에서는 공식 Prefect 차트를 사용합니다. 기존 SQLite PVC를 연결할 때는 복원용 설정을 사용합니다.
+이전 커밋에 고정한 Application의 상태 조회와 백업은 기존 경로도 인식합니다. 포크 Overlay는 검증한 소스와 발행 정보로 생성하며 별도 배포 브랜치를 만들지 않습니다.
 
-[in-cluster values](bootstrap/environments/in-cluster/README.md)는 초기 설치용 Chart에 적용하는 Kubernetes 내부 연결 설정입니다.
+[in-cluster values](bootstrap/environments/in-cluster/README.md)는 초기 설치와 복원에 적용하는 Kubernetes 내부 연결 설정입니다.
 Ops·Prefect·Langfuse를 Service DNS로 연결하고, Core·AI의 추적과 정적 웹의 접속 주소를 맞춥니다.
 운영 프로필은 Prefect 자동 예약과 AI 평가를 지원합니다. [실행기 전용 키와 통신 설정](bootstrap/environments/in-cluster/README.md#수동-및-정기-ai-평가)을 함께 준비합니다.
 업무용 MySQL·Redis·Qdrant·Elasticsearch와 선택적 RabbitMQ는 복원된 기존 PVC를 참조할 수 있습니다.
@@ -150,7 +150,7 @@ OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합�
 | 평가 저장 서비스 기동 요청 | `evaluation_storage_start.py --request-start`: 데이터·원본·인증·정책 재검증 후 Prefect만 replica 1로 수동 sync 요청. 실행기·Ops 전환과 rollout 검증은 별도 |
 | 평가 저장 서비스 기동 관측 | `evaluation_storage_start.py --verify-started`: 수동 동기화 완료·두 Ready Pod·Service 연결 대조. 실행기는 replica 0 유지, 실제 HTTP·데이터 검증과 Ops 전환은 별도 |
 | 평가 저장 서비스 HTTP 검증 | `evaluation_storage_start.py --verify-http`: 검증된 Pod의 임시 loopback 포워딩으로 결과 인증·보고서 해시·Prefect 완료 이력을 백업과 대조. 클러스터 내부 통신·실행기 활성화·Ops 전환은 별도 |
-| 발행본 기준 연결 설정 비교 | `deployment.py review-published-runtime --state-dir ...`: 공개 발행 Chart·values로 기존 연결 설정을 재현하고 전후 발행 검증 |
+| 발행본 기준 연결 설정 비교 | `deployment.py review-published-runtime --state-dir ...`: 공개 발행 Base와 설정로 기존 연결 설정을 재현하고 전후 발행 검증 |
 | 기존 환경 전환 파일 준비 | `gitops_transition.py`: dev 환경 또는 안정된 수동 Argo 환경의 기존 설정과 공개 발행본으로 개인 state의 비공개 파일 생성. 적용·동기화 없음 |
 | 저장된 전환 파일 재검증 | `gitops_transition.py --verify`: 현재 발행본·환경으로 계획을 다시 생성해 파일 전체와 비교. 파일 갱신·적용 없음 |
 | Ops 백업 전 중지·복구 계획 | `ops_maintenance_plan.py`: dev 또는 안정된 수동 Argo 환경에서 대상·원래 실행 상태를 조회. `--runtime-keys`는 로컬 Ops 이미지 일치도 확인. 접수 중지·백업·서비스 변경 없음 |
@@ -158,7 +158,7 @@ OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합�
 | 전환 후 평가 데이터 백업 | `ops_db_snapshot.py backup --kubernetes-evaluation` → 기존 통합 백업. 새 PVC 데이터의 실제 MySQL·임시 Kubernetes PVC 복원 완료 |
 | 개인 환경 평가 서비스 이전 | 2026-10-10 Prefect·실행기·결과 서버와 Ops 연결을 실제 전환. 무료 평가 6사례·보고서 조회 성공, 원본 Compose 평가 서비스 3개 중지·볼륨 보존 |
 | 개인 환경 Langfuse 이전 | 2026-10-10 web/worker·저장소 4개 기동 및 실행기의 내부 Service 연결 완료. 무료 평가 6사례·점수 22개 갱신 확인. 원본 Compose 6개 중지·볼륨 보존. 새 설치의 기본 replica는 0 유지 |
-| 웹 배포 구성 | 정적 웹 이미지·Core/Ops 프록시·기존 서비스 Chart의 웹 values 추가. 개인 환경의 실제 웹 주소 전환과 공개 이미지 발행은 후속 단계 |
+| 웹 배포 구성 | 정적 웹 이미지·Core/Ops 프록시·웹 Kustomize Base. 개인 환경의 실제 웹 주소 전환과 공개 이미지 발행은 후속 단계 |
 | Argo 자동 배포 | `Local Argo release`: 같은 최신 main의 CI·6개 이미지 receipt 검증 → 불변 배포 태그 → 웹·업무·평가 6개 Deployment의 단일 Application 자동 sync. 기존 환경의 최초 인계 필요. prune·selfHeal 비활성 |
 | 과거 snapshot | 읽기·검증 및 오프라인 정책 테스트 보존 |
 
@@ -178,11 +178,11 @@ OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합�
 외부 명령 실패·시간 초과는 `failureKind`와 허용된 도구 이름만 표시합니다.
 공개 발행본이 없거나 소스·CI 검증에 막히면 `publicationBlocker`에 현재 기본 브랜치의 원본 병합·필수 CI·
 발행 단계 진단을 표시합니다. 진단 결과는 배포 승인이 아니며 기존 차단과 종료 코드 1을 유지합니다.
-`--state-dir ... --review-preservation`은 기존 환경변수·Ops sync의 Helm 재현 가능성을 임시 렌더링으로
-비교합니다. 설정값은 출력하지 않으며 전환 차단을 해제하지 않습니다. [검사 범위와 사용법](docs/image-promotion.md#현재-연결-설정을-helm으로-재현해-보기)을 확인하세요.
+`--state-dir ... --review-preservation`은 기존 환경변수·Ops sync의 Kustomize 재현 가능성을 임시 렌더링으로
+비교합니다. 설정값은 출력하지 않으며 전환 차단을 해제하지 않습니다. [검사 범위와 사용법](docs/image-promotion.md#현재-연결-설정을-kustomize로-재현해-보기)을 확인하세요.
 `--state-dir`을 지정하면 먼저 개인 연동 설정·네 서비스의 Deployment·Service·연결된 Ops·sync 구성을 읽어 충돌을 차단합니다.
 보고서에는 개인 연동 기능과 현재 checkout의 서비스별 기본 환경 대비 변경·추가·누락된 설정 이름을 값 없이 표시합니다.
-같은 checkout의 Chart를 임시 경로에서 렌더링해 저장소·실행 명령·초기화 컨테이너·복제 수·배포 전략 차이도 차단합니다.
+같은 checkout의 Base를 임시 경로에서 렌더링해 저장소·실행 명령·초기화 컨테이너·복제 수·배포 전략 차이도 차단합니다.
 probe·자원 요청/한도·Pod 및 컨테이너 보안·서비스 계정·DNS 설정 차이도 값 없이 보고하며, 실제 건강 상태나 RBAC 권한 검증은 별도입니다.
 노드 선택·affinity·toleration·배치 분산·scheduler·우선순위·RuntimeClass·scheduling gate·resource claim의
 선언 차이도 정책 차단에 포함합니다. 실제 노드 조회나 스케줄링 가능 여부 검증은 수행하지 않습니다.

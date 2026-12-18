@@ -30,7 +30,7 @@ class DormantStatusTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[3]
         cls.files = {
             path.relative_to(root).as_posix(): path.read_bytes()
-            for chart in release.EVALUATION_CHARTS.values()
+            for chart in release.EVALUATION_BASES.values()
             for path in (root / chart).rglob("*")
             if path.is_file()
         }
@@ -59,6 +59,7 @@ class DormantStatusTests(unittest.TestCase):
         self.report_path.write_text(json.dumps(self.report), encoding="utf-8")
         self.plan = {
             "sourceSha": "a" * 40,
+            "settings": self.values,
             "resources": release.argo_plan(self.fork, "a" * 40, self.values),
             "renderedSha256": {
                 name: release.digest(release.encoded(rows))
@@ -79,7 +80,7 @@ class DormantStatusTests(unittest.TestCase):
         for app in self.apps:
             app["metadata"]["uid"] = app["metadata"]["name"] + "-uid"
             source = app["spec"]["source"]
-            component = source["helm"]["releaseName"]
+            component = source["kustomize"]["replicas"][0]["name"]
             app["status"] = {
                 "health": {"status": "Healthy"},
                 "sync": {

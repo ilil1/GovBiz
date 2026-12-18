@@ -14,7 +14,8 @@ from infrastructure.gitops.scripts.release import deployment_candidate
 from infrastructure.gitops.scripts.local import dev
 from infrastructure.gitops.scripts.local import fork_cluster
 import yaml
-from infrastructure.gitops.scripts.validation.check_msa import policy_errors, render
+from infrastructure.gitops.scripts.validation.check_msa import policy_errors, ROOT
+from infrastructure.gitops.scripts.local.bootstrap_apps import render_service as render
 
 CONNECTED = {
     "opsSync": {"enabled": True},
@@ -26,10 +27,7 @@ CONNECTED = {
 
 
 def connected_render(values=None, service="ops-service"):
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "connected.yaml"
-        path.write_text(yaml.safe_dump(CONNECTED if values is None else values))
-        return render(service, extra=("-f", str(path)))
+    return render(service, overrides=CONNECTED if values is None else values)
 
 
 def pod(resources, kind="Deployment"):
@@ -117,7 +115,7 @@ class OpsSyncChartTests(unittest.TestCase):
             with self.subTest(change=change, service=service):
                 values = copy.deepcopy(CONNECTED)
                 values.update(change)
-                with self.assertRaises(subprocess.CalledProcessError):
+                with self.assertRaises(ValueError):
                     connected_render(values, service)
 
     def test_absent_placeholder_loopback_and_credential_urls_are_rejected(self):
@@ -137,7 +135,7 @@ class OpsSyncChartTests(unittest.TestCase):
                 with self.subTest(key=key, url=url):
                     values = copy.deepcopy(CONNECTED)
                     values["env"][key] = url
-                    with self.assertRaises(subprocess.CalledProcessError):
+                    with self.assertRaises(ValueError):
                         connected_render(values)
 
     def test_worker_drift_and_extra_containers_are_rejected_by_rendered_policy(self):
@@ -196,8 +194,7 @@ class OpsSyncBootstrapTests(unittest.TestCase):
     def test_published_render_requires_the_worker_selected_by_source_values(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for chart in ("govbiz-service", "govbiz-ops"):
-                shutil.copytree(fork_cluster.ROOT / "bootstrap/charts" / chart, root / "bootstrap/charts" / chart)
+            shutil.copytree(ROOT / "applications/base", root / "applications/base")
             target = root / "bootstrap/environments/fork"
             target.mkdir(parents=True)
             for service in fork_cluster.SERVICES:
@@ -216,21 +213,16 @@ class OpsSyncBootstrapTests(unittest.TestCase):
             self.assertEqual(
                 len(pod(json.loads(rendered["ops-service"]))["containers"]), 2
             )
-            execute = subprocess.check_output
+            original = deployment_candidate.from_settings
 
-            def omit_worker(command, **kwargs):
-                output = execute(command, **kwargs)
-                if command[1:3] == ["template", "ops-service"]:
-                    objects = list(yaml.safe_load_all(output))
+            def omit_worker(service, *args):
+                objects = original(service, *args)
+                if service == "ops-service":
                     pod(objects)["containers"].pop()
-                    return yaml.safe_dump_all(objects)
-                return output
+                return objects
 
             with (
-                patch(
-                    "infrastructure.gitops.scripts.release.deployment_candidate.subprocess.check_output",
-                    side_effect=omit_worker,
-                ),
+                patch.object(deployment_candidate, "from_settings", side_effect=omit_worker),
                 self.assertRaisesRegex(ValueError, "Ops sync container does not match"),
             ):
                 deployment_candidate.render(root)

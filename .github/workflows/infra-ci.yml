@@ -143,7 +143,9 @@ jobs:
       - name: Test repository, manifest policies and smoke-test safety guards
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify isolated and restored workloads against the Kustomize bases
-        run: python -B scripts/validation/check_msa.py
+        run: |
+          python -B scripts/validation/check_msa.py
+          python -B scripts/validation/check_portfolio.py
       - name: Check local Argo CD scope and local and EKS Kustomize workloads
         run: python -B scripts/validation/check_kubernetes.py
       - name: Verify the EKS API gateway with isolated Core and Ops stubs
@@ -178,9 +180,6 @@ jobs:
           test "$actual_helm_version" = "v4.3.0"
       # All tests/test_*.py run once in kubernetes-manifests. Keep this job
       # for chart validation/lint; merge-readiness still requires both jobs.
-      - name: Validate isolated Helm bootstrap charts and portfolio settings
-        run: |
-          python -B scripts/validation/check_portfolio.py
       - name: Lint each local and EKS data release with its own values
         run: |
           set -euo pipefail
@@ -199,15 +198,11 @@ jobs:
                   subprocess.run(["helm", "lint", str(chart), "--namespace", "govbiz-msa",
                                   "--strict", "-f", str(values)], check=True)
           PYTHON
-      - name: Lint snapshot charts and render disposable kind stores from local Helm values
+      - name: Lint observability and render disposable kind stores from local Helm values
         run: |
           set -euo pipefail
-          for service in core-service catalog-service ai-service web; do
-            helm lint bootstrap/charts/govbiz-service -f "bootstrap/environments/local-msa/$service.yaml" --strict
-          done
-          helm lint bootstrap/charts/govbiz-ops -f bootstrap/environments/local-msa/ops-service.yaml --strict
           python -B scripts/local/bootstrap_data.py --disposable >/dev/null
-          helm lint bootstrap/charts/govbiz-observability --namespace govbiz-observability --set node=fixture-control-plane --strict
+          helm lint charts/govbiz-observability --namespace govbiz-observability --set node=fixture-control-plane --strict
 
   merge-readiness:
     name: Required CI / Infra

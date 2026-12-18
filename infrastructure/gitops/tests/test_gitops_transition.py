@@ -21,7 +21,7 @@ from infrastructure.gitops.scripts.release.chart_paths import PREFIX
 from repository import Fork
 
 
-@unittest.skipUnless(shutil.which("helm"), "Pinned Helm required for real rendering")
+@unittest.skipUnless(shutil.which("kubectl"), "Kustomize rendering requires kubectl")
 class TransitionPlanTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -108,7 +108,7 @@ class TransitionPlanTests(unittest.TestCase):
         ):
             spec = app["spec"]
             self.assertEqual(spec["source"]["targetRevision"], self.sha)
-            self.assertNotIn("valueFiles", spec["source"]["helm"])
+            self.assertNotIn("helm", spec["source"])
             self.assertEqual(
                 spec["syncPolicy"]["automated"],
                 {"enabled": False, "prune": False, "selfHeal": False},
@@ -119,11 +119,13 @@ class TransitionPlanTests(unittest.TestCase):
                 if item["kind"] in {"Deployment", "Job"}:
                     for container in item["spec"]["template"]["spec"]["containers"]:
                         self.assertEqual(container["image"], self.images[service])
-        core = plan["resources"][1]["spec"]["source"]["helm"]["valuesObject"]
-        self.assertEqual(core["env"]["ACCOUNT_DEV_LOGIN_EMAIL"], "PRIVATE@example.test")
-        self.assertEqual(core["env"]["COMBINATION_REVIEW_QUEUE_ENABLED"], "true")
-        self.assertIn("ACCOUNT_DEV_LOGIN_PASSWORD", core["secretKeys"])
-        self.assertNotIn("ACCOUNT_DEV_LOGIN_PASSWORD", core["env"])
+        from infrastructure.gitops.scripts.release.overlays import declared_containers
+        container, = declared_containers(plan["resources"][1]["spec"]["source"], "core-service")
+        env = {entry["name"]: entry for entry in container["env"]}
+        self.assertEqual(env["ACCOUNT_DEV_LOGIN_EMAIL"]["value"], "PRIVATE@example.test")
+        self.assertEqual(env["COMBINATION_REVIEW_QUEUE_ENABLED"]["value"], "true")
+        self.assertIn("valueFrom", env["ACCOUNT_DEV_LOGIN_PASSWORD"])
+        self.assertNotIn("value", env["ACCOUNT_DEV_LOGIN_PASSWORD"])
         ops = plan["rendered"]["ops-service"]
         job = next(item for item in ops if item["kind"] == "Job")
         self.assertEqual(
@@ -214,19 +216,13 @@ class TransitionPlanTests(unittest.TestCase):
                 self.build()
 
     def test_missing_migration_hook_blocks_even_when_deployments_match(self):
-        self.publication[1].pop(runtime.service_chart("ops-service") + "/templates/ops-migration.yaml")
-        with self.assertRaisesRegex(ValueError, "transition policy"):
-            self.build()
-
-    def test_wrong_helm_version_blocks(self):
-        with (
-            patch.object(transition.subprocess, "check_output", return_value="v3.0.0"),
-            self.assertRaisesRegex(ValueError, "Pinned Helm"),
-        ):
+        self.publication[1].pop(runtime.SERVICE_BASES[-1] + "/migration.yaml")
+        with self.assertRaises(subprocess.CalledProcessError):
             self.build()
 
     def test_rendered_image_or_environment_drift_blocks(self):
-        real_output = transition.subprocess.check_output
+        from infrastructure.gitops.scripts.local import bootstrap_apps
+        real_output = bootstrap_apps.from_settings
         for old, new, reason in (
             (
                 self.images["core-service"],
@@ -236,17 +232,15 @@ class TransitionPlanTests(unittest.TestCase):
             ("PRIVATE@example.test", "changed@example.test", "captured environment"),
         ):
 
-            def changed(command, *args, old=old, new=new, **kwargs):
-                result = real_output(command, *args, **kwargs)
-                if command[1:3] == ["template", "core-service"]:
-                    return result.replace(old.encode(), new.encode())
+            def changed(service, *args, old=old, new=new, **kwargs):
+                result = real_output(service, *args, **kwargs)
+                if service == "core-service":
+                    return json.loads(json.dumps(result).replace(old, new))
                 return result
 
             with (
                 self.subTest(reason=reason),
-                patch.object(
-                    transition.subprocess, "check_output", side_effect=changed
-                ),
+                patch.object(bootstrap_apps, "from_settings", side_effect=changed),
                 self.assertRaisesRegex(ValueError, reason),
             ):
                 self.build()

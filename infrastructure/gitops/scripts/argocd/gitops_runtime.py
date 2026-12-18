@@ -4,7 +4,6 @@ import copy
 import hashlib
 import json
 import re
-import subprocess
 import tempfile
 from fractions import Fraction
 from pathlib import Path, PurePosixPath
@@ -13,7 +12,7 @@ from infrastructure.gitops.scripts.local import connected_runtime
 from infrastructure.gitops.scripts.local import fork_cluster as cluster
 from infrastructure.gitops.scripts.local import ops_runtime
 import yaml
-from infrastructure.gitops.scripts.release.chart_paths import SERVICE_CHARTS, fork_file, previous_layout, previous_path, split_path, service_chart
+from infrastructure.gitops.scripts.release.chart_paths import SERVICE_BASES, fork_file, previous_layout, previous_path, split_path, service_chart
 from infrastructure.gitops.scripts.release.deployment_candidate import KUBE_VERSION, argo_resources, digest, encoded, write_files
 from infrastructure.gitops.scripts.argocd.gitops_service import service_review
 from repository import Fork
@@ -78,6 +77,22 @@ def argo_observation(state, settings, *, stopped_ops=False):
         service = meta["name"].removeprefix("govbiz-fork-")
         source = spec.get("source", {})
         helm = source.get("helm", {})
+        modern = (
+            source.get("path") == "infrastructure/gitops/applications/base/" + service
+            and set(source) == {"repoURL", "path", "targetRevision", "kustomize"}
+            and set(source.get("kustomize", {})) == {"patches"}
+            and isinstance(source["kustomize"]["patches"], list)
+            and bool(source["kustomize"]["patches"])
+        )
+        # Continue to observe manual Applications pinned before the migration.
+        path = service_chart(service)
+        historical = (
+            set(source) == {"repoURL", "path", "targetRevision", "helm"}
+            and source.get("path") in (path, split_path(path), previous_path(path))
+            and set(helm) == {"releaseName", "kubeVersion", "valuesObject"}
+            and helm["releaseName"] == service and helm["kubeVersion"] == KUBE_VERSION
+            and isinstance(helm["valuesObject"], dict)
+        )
         policy = spec.get("syncPolicy", {})
         revision = source.get("targetRevision")
         sync_status = status.get("sync", {}).get("status")
@@ -130,16 +145,10 @@ def argo_observation(state, settings, *, stopped_ops=False):
                 "namespace": settings["namespace"],
             }
             or "sources" in spec
-            or set(source) != {"repoURL", "path", "targetRevision", "helm"}
-            or source.get("repoURL")
-            != "https://github.com/" + settings["repository"] + ".git"
-            or source.get("path") not in (service_chart(service), split_path(service_chart(service)), previous_path(service_chart(service)))
+            or not (modern or historical)
+            or source.get("repoURL") != "https://github.com/" + settings["repository"] + ".git"
             or not isinstance(revision, str)
             or not re.fullmatch(r"[a-f0-9]{40}", revision)
-            or set(helm) != {"releaseName", "kubeVersion", "valuesObject"}
-            or helm.get("releaseName") != service
-            or helm.get("kubeVersion") != KUBE_VERSION
-            or not isinstance(helm.get("valuesObject"), dict)
             or encoded(policy.get("automated"))
             != encoded({"enabled": False, "prune": False, "selfHeal": False})
             or type(policy.get("retry", {}).get("limit")) is not int
@@ -168,7 +177,7 @@ def argo_observation(state, settings, *, stopped_ops=False):
 def chart_inputs():
     return {
         path.relative_to(cluster.REPOSITORY_ROOT).as_posix(): path.read_bytes()
-        for chart in SERVICE_CHARTS
+        for chart in SERVICE_BASES
         for path in sorted((cluster.REPOSITORY_ROOT / chart).rglob("*"))
         if path.is_file()
     }
@@ -182,26 +191,8 @@ def rendered_defaults(helm, references, chart):
         root = Path(directory).resolve()
         write_files(root, chart)
         for service, (payload, rows) in references.items():
-            values = root / f"{service}.yaml"
-            values.write_bytes(payload)
-            result = subprocess.run(
-                [
-                    helm,
-                    "template",
-                    service,
-                    str(root / service_chart(service)),
-                    "-n",
-                    cluster.NAMESPACE,
-                    "--kube-version",
-                    KUBE_VERSION,
-                    "-f",
-                    str(values),
-                ],
-                capture_output=True,
-                check=True,
-                timeout=30,
-            )
-            documents = list(yaml.safe_load_all(result.stdout))
+            from infrastructure.gitops.scripts.local.bootstrap_apps import from_settings
+            documents = from_settings(service, yaml.safe_load(payload), root / "infrastructure/gitops")
             candidates = [
                 item for item in documents if item and item.get("kind") == "Deployment"
             ]
@@ -222,7 +213,7 @@ def rendered_defaults(helm, references, chart):
                 environment_rows(item["env"]) != environment_rows(rows)
                 for item in containers
             ):
-                raise ValueError("Local reference environment differs from Helm")
+                raise ValueError("Local reference environment differs from Kustomize")
             deployments[service] = deployment
             candidates = [
                 item for item in documents if item and item.get("kind") == "Service"
@@ -508,7 +499,7 @@ def published_defaults(files):
         references[service] = values_reference(payload)
     chart = {}
     convert = previous_layout(files)
-    prefixes = {(convert(base) if convert else base) + "/": base + "/" for base in SERVICE_CHARTS}
+    prefixes = {(convert(base) if convert else base) + "/": base + "/" for base in SERVICE_BASES}
     for path, payload in files.items():
         prefix = next((p for p in prefixes if path.startswith(p)), None)
         if prefix is None:
@@ -525,7 +516,7 @@ def published_defaults(files):
         ):
             raise ValueError("Invalid published chart path")
         chart[prefixes[prefix] + name] = payload
-    if any(not {base + "/Chart.yaml", base + "/values.yaml"} <= chart.keys() for base in SERVICE_CHARTS):
+    if any(not {base + "/kustomization.yaml", base + "/deployment.yaml"} <= chart.keys() for base in SERVICE_BASES):
         raise ValueError("Published chart is incomplete")
     return references, chart
 

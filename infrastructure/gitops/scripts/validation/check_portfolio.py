@@ -2,7 +2,6 @@
 import argparse
 import json
 import re
-import subprocess
 
 import yaml
 import sys
@@ -11,9 +10,9 @@ from pathlib import Path
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.release.chart_paths import service_chart_dir
+from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
 
-from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, NAMESPACE, policy_errors
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES
 
 
 def free_runtime_errors(service, values):
@@ -61,14 +60,12 @@ def errors(root=ROOT, helm="helm"):
                 or values["imagePullSecrets"] != [{"name": "ghcr-pull"}]
                 or record["images"][service] != image["repository"] + "@" + image["digest"]):
             problems.append(service + ": unverified registry/digest/pull credential reference")
-        result = subprocess.check_output([helm, "template", service, str(service_chart_dir(root, service)),
-                                         "-n", NAMESPACE, "-f", str(path)], text=True, timeout=30)
-        problems.extend(policy_errors(service, list(yaml.safe_load_all(result))))
+        render_service(service, profile="portfolio", root=root)
     return problems
 
 
 def fork_errors(fork, root=ROOT, helm="helm"):
-    """Check personal release identities and the safe local-runtime Helm contract.
+    """Check personal release identities and the safe local-runtime Kustomize contract.
 
     The checked-in historical portfolio is a settings template only: its image
     digests are never accepted for another account's bootstrap.
@@ -95,9 +92,7 @@ def fork_errors(fork, root=ROOT, helm="helm"):
             if values != expected:
                 problems.append(service + ": personal values differ from the safe local-runtime contract or verified digest")
                 continue
-            rendered = subprocess.check_output([helm, "template", service, str(service_chart_dir(root, service)),
-                                                "-n", NAMESPACE, "-f", str(path)], text=True, timeout=30)
-            problems.extend(policy_errors(service, list(yaml.safe_load_all(rendered))))
+            render_service(service, profile="fork", root=root)
     except (ValueError, KeyError, TypeError, FileNotFoundError) as error:
         problems.append("Invalid personal release: " + str(error))
     return problems

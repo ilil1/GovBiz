@@ -276,6 +276,7 @@ class SnapshotTests(unittest.TestCase):
 
 
 def evaluation_apps():
+    from test_evaluation_chart import bundle
     from infrastructure.gitops.scripts.release.evaluation_release import argo_plan
 
     return [
@@ -289,7 +290,7 @@ def evaluation_apps():
         for app in argo_plan(
             SimpleNamespace(url="https://github.com/alice/project.git"),
             "a" * 40,
-            {name: {"replicas": 0} for name in status.COMPONENTS},
+            bundle(),
         )
         if app["kind"] == "Application"
     ]
@@ -309,12 +310,14 @@ class EvaluationApplicationTests(unittest.TestCase):
         ):
             self.assertIs(report[key], False)
 
-    def test_new_plans_use_bootstrap_charts_and_status_recognizes_pinned_old_plans(self):
+    def test_new_plans_use_kustomize_and_status_recognizes_pinned_old_plans(self):
         apps = evaluation_apps()
         for app in apps:
             source = app["spec"]["source"]
-            self.assertTrue(source["path"].startswith("infrastructure/gitops/bootstrap/charts/"))
-            source["path"] = source["path"].replace("/bootstrap/charts/", "/charts/")
+            name = source.pop("kustomize")["replicas"][0]["name"]
+            self.assertEqual(source["path"], status.EVALUATION_BASES[name])
+            source["path"] = "infrastructure/gitops/charts/govbiz-" + ("evaluation" if name == "prefect" else name)
+            source["helm"] = {"releaseName": name}
         report = status.evaluation_applications(apps, "alice/project")
         self.assertEqual(report["status"], "OBSERVED")
 
@@ -344,7 +347,8 @@ class EvaluationApplicationTests(unittest.TestCase):
                 repoURL="https://github.com/other/project.git"
             ),
             lambda app: app["spec"]["source"].update(path="other/chart"),
-            lambda app: app["spec"]["source"]["helm"].update(releaseName="other"),
+            lambda app: app["spec"]["source"]["kustomize"]["replicas"][0].update(name="other"),
+            lambda app: app["spec"]["source"]["kustomize"].update(replicas=[]),
             lambda app: app["spec"].update(sources=[{"repoURL": "private"}]),
         )
         for change in changes:
@@ -454,7 +458,7 @@ class EvaluationApplicationTests(unittest.TestCase):
     def test_snapshot_keeps_msa_scope_and_reuses_one_bounded_argo_read(self):
         apps = evaluation_apps()
         for app in apps:
-            app["spec"]["source"]["helm"]["valuesObject"]["secret"] = "PRIVATE"
+            app["spec"]["source"]["kustomize"]["secret"] = "PRIVATE"
         apps.append(
             {
                 "metadata": {"name": "govbiz-core-service"},

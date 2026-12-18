@@ -464,8 +464,9 @@ def _gitops(args, state, settings):
         if target is None:
             raise ValueError("Unexpected Argo Application: refusing to widen ownership")
         source = target["source"]
-        legacy = {**source, "targetRevision": fork.branch,
-                  "helm": {key: value for key, value in source["helm"].items() if key != "kubeVersion"}}
+        legacy = {**source, "targetRevision": fork.branch}
+        if "helm" in source:
+            legacy["helm"] = {k: v for k, v in source["helm"].items() if k != "kubeVersion"}
         actual = app["spec"]
         if ("sources" in actual or actual.get("source") not in (source, legacy)
                 or actual.get("destination") != target["destination"] or actual.get("project") != target["project"]):

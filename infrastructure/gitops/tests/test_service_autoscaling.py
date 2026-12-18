@@ -1,22 +1,19 @@
 """Render the opt-in HTTP HPA and retain default single-writer behavior."""
 
 import copy
-import shutil
-import subprocess
 import unittest
 
-from infrastructure.gitops.scripts.validation.check_msa import policy_errors, render
+from infrastructure.gitops.scripts.validation.check_msa import policy_errors, ROOT
+from infrastructure.gitops.scripts.local.bootstrap_apps import render_service as render
 
 
-AUTOSCALING = {
-    "enabled": True,
-    "minReplicas": 1,
-    "maxReplicas": 3,
-    "targetCPUUtilizationPercentage": 70,
-}
+from infrastructure.gitops.scripts.release.app_manifests import build
 
 
-@unittest.skipUnless(shutil.which("helm"), "Helm is required by the Infra CI render job")
+def eks(service):
+    return [row for row in build(ROOT / "applications/overlays/eks") if row["metadata"]["name"] == service]
+
+
 class ServiceAutoscalingTests(unittest.TestCase):
     def test_existing_services_keep_single_writer_defaults(self):
         for service in ("core-service", "catalog-service", "ai-service", "ops-service"):
@@ -29,44 +26,18 @@ class ServiceAutoscalingTests(unittest.TestCase):
                 self.assertEqual(deployment["spec"]["template"]["spec"]["terminationGracePeriodSeconds"], 60)
                 self.assertFalse(any(item["kind"] == "HorizontalPodAutoscaler" for item in objects))
 
-    def test_hpa_owns_replica_count_and_accepts_custom_bounded_settings(self):
-        for service in ("core-service", "ai-service"):
-            with self.subTest(service=service):
-                objects = render(service, extra=("--set", "autoscaling.enabled=true"))
-                self.assertEqual(policy_errors(service, objects, autoscaling=AUTOSCALING), [])
-                deployment = next(item for item in objects if item["kind"] == "Deployment")
-                self.assertNotIn("replicas", deployment["spec"])
-                self.assertEqual(deployment["spec"]["template"]["spec"]["terminationGracePeriodSeconds"], 300)
-                self.assertEqual(deployment["spec"]["template"]["spec"]["containers"][0]["lifecycle"], {
-                    "preStop": {"sleep": {"seconds": 10}},
-                })
-                self.assertTrue(policy_errors(service, objects))
-        settings = dict(AUTOSCALING, minReplicas=2, maxReplicas=5, targetCPUUtilizationPercentage=60)
-        objects = render("ai-service", extra=("--set", "autoscaling.enabled=true,autoscaling.minReplicas=2,autoscaling.maxReplicas=5,autoscaling.targetCPUUtilizationPercentage=60"))
-        self.assertEqual(policy_errors("ai-service", objects, autoscaling=settings), [])
-
-    def test_unsafe_services_invalid_bounds_and_missing_cpu_request_fail_render(self):
-        for service, option in (
-            ("catalog-service", "autoscaling.enabled=true"),
-            ("ops-service", "autoscaling.enabled=true"),
-            ("ai-service", "autoscaling.enabled=true,autoscaling.minReplicas=0"),
-            ("ai-service", "autoscaling.enabled=true,autoscaling.minReplicas=4,autoscaling.maxReplicas=3"),
-            ("ai-service", "autoscaling.enabled=true,autoscaling.maxReplicas=11"),
-            ("ai-service", "autoscaling.enabled=true,autoscaling.maxReplicas=2.5"),
-            ("ai-service", "autoscaling.enabled=true,autoscaling.targetCPUUtilizationPercentage=0"),
-            ("ai-service", "autoscaling.enabled=true,autoscaling.targetCPUUtilizationPercentage=101"),
-            ("ai-service", "autoscaling.enabled=true,resources.requests.cpu=0"),
-            ("ai-service", "autoscaling.enabled=true,resources.requests.cpu=null"),
-            ("ai-service", "autoscaling.enabled=true,resources.requests.cpu=bad"),
-        ):
-            with self.subTest(service=service, option=option):
-                with self.assertRaises(subprocess.CalledProcessError):
-                    render(service, extra=("--set", option))
-        with self.assertRaises(subprocess.CalledProcessError):
-            render("ai-service", extra=("--set-string", "autoscaling.enabled=false"))
+    def test_eks_hpa_targets_only_core_and_ai(self):
+        rows = build(ROOT / "applications/overlays/eks")
+        self.assertEqual({r["metadata"]["name"] for r in rows if r["kind"] == "HorizontalPodAutoscaler"},
+                         {"ai-service", "core-service"})
+        for service in ("ai-service", "core-service"):
+            deployment = next(r for r in rows if r["kind"] == "Deployment" and r["metadata"]["name"] == service)
+            self.assertNotIn("replicas", deployment["spec"])
 
     def test_rendered_hpa_target_and_manual_replica_drift_are_rejected(self):
-        original = render("ai-service", extra=("--set", "autoscaling.enabled=true"))
+        original = eks("ai-service")
+        settings = {"enabled": True, "minReplicas": 2, "maxReplicas": 3, "targetCPUUtilizationPercentage": 60}
+        self.assertEqual(policy_errors("ai-service", original, autoscaling=settings, eks=True), [])
         for drift in ("target", "bounds", "replicas", "cpu", "hpa-missing"):
             objects = copy.deepcopy(original)
             deployment = next(item for item in objects if item["kind"] == "Deployment")
@@ -82,7 +53,7 @@ class ServiceAutoscalingTests(unittest.TestCase):
             else:
                 objects.remove(hpa)
             with self.subTest(drift=drift):
-                self.assertTrue(policy_errors("ai-service", objects, autoscaling=AUTOSCALING))
+                self.assertTrue(policy_errors("ai-service", objects, autoscaling=settings, eks=True))
 
 
 if __name__ == "__main__":

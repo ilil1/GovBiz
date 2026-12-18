@@ -1088,6 +1088,26 @@ class GitOpsImageTests(unittest.TestCase):
     def check(self):
         return runtime.gitops_image("state", self.settings)
 
+    def test_kustomize_image_matches_ops_worker_before_backup(self):
+        from infrastructure.gitops.scripts.release.overlays import patches
+
+        image = self.image["repository"] + "@" + self.image["digest"]
+        containers = [{"name": name, "image": image, "imagePullPolicy": "IfNotPresent"}
+                      for name in ("ops-service", "ops-sync")]
+        row = {"kind": "Deployment", "metadata": {"name": "ops-service"},
+               "spec": {"template": {"spec": {"containers": containers}}}}
+
+        def refresh():
+            self.app["spec"]["source"] = {"kustomize": {"patches": patches([row])}}
+            self.observation["applications"]["ops-service"]["specSha256"] = runtime.digest(runtime.encoded(self.app["spec"]))
+
+        refresh()
+        self.assertEqual(self.check()[:2], (image, "IfNotPresent"))
+        containers[-1]["image"] = "other"
+        refresh()
+        with self.assertRaisesRegex(ValueError, "same image"):
+            self.check()
+
     def test_pinned_image_uses_stable_manual_argo_without_secret_or_workload_writes(self):
         image, policy, observed = self.check()
         self.assertEqual(image, "ghcr.io/alice/project-ops-service@sha256:" + "a" * 64)

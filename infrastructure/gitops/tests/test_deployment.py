@@ -61,7 +61,7 @@ class SourceFixture(unittest.TestCase):
         cls.root = Path(cls.directory.name).resolve()
         bundle.git_bytes(cls.root, "init", "--quiet")
         cls.source = {}
-        for directory in (*bundle.SERVICE_CHARTS, bundle.PREFIX + "bootstrap/environments/portfolio"):
+        for directory in (*bundle.SERVICE_BASES, bundle.PREFIX + "bootstrap/environments/portfolio"):
             for path in (REPOSITORY_ROOT / directory).rglob("*"):
                 if path.is_file():
                     cls.source[path.relative_to(REPOSITORY_ROOT).as_posix()] = (
@@ -126,24 +126,6 @@ class SourceFixture(unittest.TestCase):
 
 
 class SnapshotTests(SourceFixture):
-    def test_pinned_release_uses_the_paths_at_its_own_revision(self):
-        for convert, chart_dir, values_dir in (
-            (bundle.previous_path, "bootstrap-charts", "environments"),
-            (bundle.split_path, "bootstrap", "local/environments"),
-        ):
-            with self.subTest(layout=chart_dir), self.mocked_renderer():
-                source = {convert(path): value for path, value in self.source.items()}
-                sha = deploy.commit_tree(self.root, source)
-                files = bundle.build(self.root, FORK, sha, BASE, 123, CHECKS, self.receipts_for(sha))
-                self.assertEqual(bundle.verify(self.root, FORK, files)["sourceSha"], sha)
-                for app in list(yaml.safe_load_all(files[bundle.ARGO]))[1:]:
-                    spec = app["spec"]["source"]
-                    self.assertIn(spec["path"] + "/Chart.yaml", source)
-                    self.assertTrue(spec["path"].startswith(bundle.PREFIX + chart_dir + "/"))
-                    self.assertEqual(spec["helm"]["valueFiles"], [
-                        f"../../{values_dir}/fork/" + spec["helm"]["releaseName"] + ".yaml"
-                    ])
-
     def test_complete_snapshot_is_deterministic_and_contains_no_executable_policy(self):
         with self.mocked_renderer():
             result = bundle.verify(self.root, FORK, self.files)
@@ -163,69 +145,22 @@ class SnapshotTests(SourceFixture):
                 for app in apps[1:]
             )
         )
-        self.assertFalse(
-            any("valuesObject" in app["spec"]["source"]["helm"] for app in apps[1:])
-        )
-        for app in apps[1:]:
+        for service, app in zip(SERVICES, apps[1:], strict=True):
             source = app["spec"]["source"]
-            self.assertEqual(source["path"], bundle.service_chart(source["helm"]["releaseName"]))
+            self.assertEqual(source["path"], bundle.fork_overlay(service))
+            self.assertNotIn("helm", source)
+            self.assertIn(source["path"] + "/kustomization.yaml", self.files)
 
-    def test_pre_split_approval_can_be_verified_but_not_republished(self):
-        # Recreate the old single-chart layout in a pinned Git tree, without using
-        # the working tree or requiring Git history in shallow CI checkouts.
-        http, ops = bundle.SERVICE_CHARTS
-        source = {k: v for k, v in self.source.items() if not k.startswith(ops + "/")}
-        del source[http + "/values.schema.json"]
-        source[http + "/values.yaml"] += b"\nopsSync: {enabled: false}\nopsTraces: {enabled: false}\n"
-        source[http + "/templates/_helpers.tpl"] += self.source[ops + "/templates/_helpers.tpl"]
-        for file in ("/templates/deployment.yaml", "/templates/ops-migration.yaml"):
-            source[http + file] = (
-                b'{{ if eq .Values.serviceName "ops-service" }}\n'
-                + self.source[ops + file]
-                + b"\n{{ else }}\n"
-                + source.get(http + file, b"")
-                + b"\n{{ end }}\n"
-            )
+    def test_missing_ops_base_is_not_a_valid_release(self):
+        source = dict(self.source)
+        del source[bundle.SERVICE_BASES[-1] + "/kustomization.yaml"]
         sha = deploy.commit_tree(self.root, source, self.sha)
-        args = (self.root, FORK, sha, BASE, 123, CHECKS, self.receipts_for(sha))
-        files = bundle.build(*args, shared_ops=True)
-        apps = list(yaml.safe_load_all(files[bundle.ARGO]))[1:]
-        self.assertEqual({app["spec"]["source"]["path"] for app in apps}, {http})
-        self.assertEqual(bundle.verify(self.root, FORK, files)["sourceSha"], sha)
-        with self.assertRaisesRegex(ValueError, "dedicated Ops chart"):
-            bundle.build(*args)
-        with self.assertRaisesRegex(ValueError, "dedicated Ops chart"):
-            deploy.admit(self.root, FORK, files)
-
-    def test_v1_history_remains_verifiable_but_cannot_be_newly_admitted(self):
-        legacy_source = dict(self.source)
-        del legacy_source[bundle.service_chart("ops-service") + "/templates/ops-migration.yaml"]
-        sha = deploy.commit_tree(self.root, legacy_source, self.sha)
-        receipts = self.receipts_for(sha)
-        files = bundle.build(
-            self.root,
-            FORK,
-            sha,
-            BASE,
-            123,
-            CHECKS,
-            receipts,
-            schema="govbiz-deployment-v1",
-        )
-        self.assertEqual(
-            bundle.verify(self.root, FORK, files)["schema"], "govbiz-deployment-v1"
-        )
-        with self.assertRaisesRegex(ValueError, "required Ops migration"):
-            bundle.build(self.root, FORK, sha, BASE, 123, CHECKS, receipts)
-        with (
-            patch.object(deploy, "require_rules"),
-            self.assertRaisesRegex(ValueError, "new candidate"),
-        ):
-            deploy.admit(self.root, FORK, files)
+        with self.assertRaisesRegex(ValueError, "four Kustomize bases"):
+            bundle.build(self.root, FORK, sha, BASE, 123, CHECKS, self.receipts_for(sha))
 
     def test_recomputed_hash_cannot_authorize_tampered_chart_values_or_rendering(self):
         paths = [
-            *(chart + "/Chart.yaml" for chart in bundle.SERVICE_CHARTS),
+            *(chart + "/kustomization.yaml" for chart in bundle.SERVICE_BASES),
             bundle.PREFIX + "bootstrap/environments/fork/core-service.yaml",
             bundle.PREFIX + "rendered/core-service.json",
             bundle.ARGO,
@@ -331,7 +266,7 @@ class SnapshotTests(SourceFixture):
         self.addCleanup((self.root / "untracked-secret.txt").unlink)
         self.assertNotIn(
             "untracked-secret.txt",
-            bundle.tracked_files(self.root, self.sha, bundle.SOURCE_PATHS),
+            bundle.tracked_files(self.root, self.sha, (*bundle.SERVICE_BASES, *bundle.SETTINGS_PATHS)),
         )
         listing = b"120000 blob " + b"a" * 40 + b"\tsecret\0"
         with (
@@ -345,11 +280,11 @@ class SnapshotTests(SourceFixture):
         ):
             bundle.write_files(Path(directory), {"../outside": b"bad"})
 
-    def test_real_helm_renders_and_verifies_all_four_images_and_rejects_hidden_paid_override(
+    def test_real_kustomize_renders_and_verifies_all_four_images_and_rejects_hidden_paid_override(
         self,
     ):
         self.assertIsNotNone(
-            shutil.which("helm"), "Pinned Helm is required in the Helm CI job"
+            shutil.which("kubectl"), "kubectl is required for Kustomize rendering"
         )
         files = bundle.build(
             self.root, FORK, self.sha, BASE, 123, CHECKS, self.receipts
@@ -358,18 +293,19 @@ class SnapshotTests(SourceFixture):
         for service in SERVICES:
             objects = json.loads(files[bundle.PREFIX + f"rendered/{service}.json"])
             deployment = next(item for item in objects if item["kind"] == "Deployment")
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                bundle.write_files(root, files)
+                from infrastructure.gitops.scripts.release.app_manifests import build
+                self.assertCountEqual(build(root / bundle.fork_overlay(service)), objects)
             expected = next(r for r in self.receipts if r["service"] == service)
             self.assertEqual(
                 deployment["spec"]["template"]["spec"]["containers"][0]["image"],
                 expected["repository"] + "@" + expected["digest"],
             )
         source = dict(self.source)
-        name = bundle.service_chart("ai-service") + "/templates/deployment.yaml"
-        # Values remain disabled; the template changes only the actual rendered endpoint.
-        source[name] = source[name].replace(
-            b"value: {{ $value | quote }}",
-            b'value: {{ if eq $key "OPENAI_BASE_URL" }}"https://api.openai.com/v1"{{ else }}{{ $value | quote }}{{ end }}',
-        )
+        name = bundle.PREFIX + "bootstrap/environments/portfolio/ai-service.yaml"
+        source[name] = source[name].replace(b"http://disabled-openai.invalid/v1", b"https://api.openai.com/v1")
         self.assertNotEqual(source[name], self.source[name])
         sha = deploy.commit_tree(self.root, source, self.sha)
         with self.assertRaises(ValueError):
@@ -558,7 +494,6 @@ class RuleAndCheckTests(unittest.TestCase):
             features="ai",
             env_file=[],
             origin="http://127.0.0.1:5173",
-            helm="helm",
             apply=True,
             allow_background_paid_work=False,
         )
@@ -566,7 +501,6 @@ class RuleAndCheckTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as directory,
             patch.object(connected, "read_inputs", return_value={}),
             patch.object(connected, "secret_updates", return_value={"ai-runtime": {}}),
-            patch.object(connected, "policy_errors", return_value=[]),
             patch.object(connected, "load_profile", return_value=None),
             patch.object(connected, "quiet") as secret_io,
             patch.object(connected, "patch_secret") as secret_write,
@@ -584,9 +518,7 @@ class RuleAndCheckTests(unittest.TestCase):
             connected.configure(args, Path(directory), settings)
         secret_io.assert_not_called()
         secret_write.assert_not_called()
-        self.assertTrue(
-            all(call.args[0][0] == "helm" for call in execute.call_args_list)
-        )
+        execute.assert_not_called()
 
     def test_gitops_applies_reviewed_applications_and_accepts_unmodified_legacy_source(
         self,
@@ -597,7 +529,6 @@ class RuleAndCheckTests(unittest.TestCase):
         legacy = copy.deepcopy(desired[1:])
         for app in legacy:
             app["spec"]["source"]["targetRevision"] = "main"
-            del app["spec"]["source"]["helm"]["kubeVersion"]
         install = b"fixture Argo installation"
         with (
             tempfile.TemporaryDirectory() as directory,
@@ -639,7 +570,7 @@ class RuleAndCheckTests(unittest.TestCase):
         desired = cluster.argo_resources(settings)
         snapshot = {bundle.ARGO: yaml.safe_dump_all(desired).encode()}
         changed = copy.deepcopy(desired[1:])
-        changed[0]["spec"]["source"]["helm"]["valuesObject"] = {
+        changed[0]["spec"]["source"]["kustomize"]["patches"] = {
             "env": {"UNREVIEWED": "true"}
         }
         with (

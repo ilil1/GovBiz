@@ -5,8 +5,6 @@ import ipaddress
 import json
 import re
 import socket
-import subprocess
-import tempfile
 from pathlib import Path
 
 import yaml
@@ -15,11 +13,10 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_CHARTS
-from infrastructure.gitops.scripts.release.deployment_candidate import HELM_VERSION, KUBE_VERSION
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES
 
 ROOT = Path(__file__).resolve().parents[4]
-COMPONENTS = tuple(EVALUATION_CHARTS)
+COMPONENTS = tuple(EVALUATION_BASES)
 OPS_ORIGIN = "http://ops-service.govbiz-msa.svc.cluster.local:8000"
 LANGFUSE_ORIGIN = "http://langfuse-web.govbiz-observability.svc.cluster.local:3000"
 
@@ -30,9 +27,7 @@ def prefect_egress():
         {
             "to": [
                 {
-                    "namespaceSelector": {
-                        "matchLabels": {"kubernetes.io/metadata.name": "kube-system"}
-                    },
+                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
                     "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
                 }
             ],
@@ -41,12 +36,8 @@ def prefect_egress():
         {
             "to": [
                 {
-                    "namespaceSelector": {
-                        "matchLabels": {"kubernetes.io/metadata.name": "govbiz-msa"}
-                    },
-                    "podSelector": {
-                        "matchLabels": {"app.kubernetes.io/name": "ops-service"}
-                    },
+                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "govbiz-msa"}},
+                    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "ops-service"}},
                 }
             ],
             "ports": [{"protocol": "TCP", "port": 8000}],
@@ -69,9 +60,7 @@ def runner_egress(runner):
     else:
         match = re.fullmatch(r"http://([0-9.]+):3000", origin)
         if not match:
-            raise ValueError(
-                "Use the Langfuse Kubernetes origin or an RFC1918 IPv4 origin on port 3000"
-            )
+            raise ValueError("Use the Langfuse Kubernetes origin or an RFC1918 IPv4 origin on port 3000")
         address = ipaddress.IPv4Address(match[1])
         if not any(
             address in ipaddress.IPv4Network(cidr)
@@ -83,9 +72,7 @@ def runner_egress(runner):
     rules = [
         dns,
         {
-            "to": [
-                {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "prefect"}}}
-            ],
+            "to": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "prefect"}}}],
             "ports": [{"protocol": "TCP", "port": 4200}],
         },
         ops,
@@ -123,7 +110,7 @@ def enable_in_cluster_evaluation(values):
 
 
 def validate_bundle(values):
-    """Check relationships that a single independent Helm release cannot check."""
+    """Check relationships that a single workload cannot check."""
     if set(values) != set(COMPONENTS):
         raise ValueError("Both independent evaluation releases are required")
     for component, value in values.items():
@@ -131,10 +118,7 @@ def validate_bundle(values):
             raise ValueError("Evaluation component differs from its release")
     prefect, runner = (values[name] for name in COMPONENTS)
     live = runner.get("liveEvaluation", False)
-    if (
-        prefect.get("liveEvaluation", False) != live
-        or live != bool(runner["runner"].get("openaiIPv4"))
-    ):
+    if prefect.get("liveEvaluation", False) != live or live != bool(runner["runner"].get("openaiIPv4")):
         raise ValueError("Prefect scheduling and live runner settings must match")
     runner_egress(runner["runner"])
     if prefect["storage"]["existingClaim"] == runner["storage"]["existingClaim"]:
@@ -146,49 +130,137 @@ def validate_bundle(values):
 
 
 def render_bundle(values, namespace="govbiz-evaluation", helm="helm", *, root=ROOT):
-    """Storage setup and recovery require a matched Prefect server and runner."""
     validate_bundle(values)
-    return _render(values, namespace, helm, root)
+    return {name: render_component(name, values[name], namespace, root) for name in COMPONENTS}
 
 
 def render_runner(value, helm="helm", *, root=ROOT):
-    """An application release only owns the runner, never the installed Prefect server."""
-    runner_egress(value["runner"])
-    return _render({"evaluation-runner": value}, "govbiz-evaluation", helm, root)["evaluation-runner"]
+    return render_component("evaluation-runner", value, "govbiz-evaluation", root)
 
 
-def _render(values, namespace, helm, root):
-    version = subprocess.check_output(
-        [helm, "version", "--template", "{{.Version}}"],
-        text=True,
-        stderr=subprocess.PIPE,
-        timeout=15,
-    ).strip()
-    if version != HELM_VERSION:
-        raise ValueError("Pinned Helm is required")
-    resources = {}
-    with tempfile.TemporaryDirectory(prefix="govbiz-evaluation-render-") as directory:
-        for component, value in values.items():
-            path = Path(directory) / (component + ".yaml")
-            path.write_text(yaml.safe_dump(value), encoding="utf-8")
-            output = subprocess.check_output(
-                [
-                    helm,
-                    "template",
-                    component,
-                    str(root / EVALUATION_CHARTS[component]),
-                    "--namespace",
-                    namespace,
-                    "--kube-version",
-                    KUBE_VERSION,
-                    "--values",
-                    str(path),
-                ],
-                stderr=subprocess.PIPE,
-                timeout=30,
+def _validate(name, value, namespace):
+    if not re.fullmatch("govbiz-evaluation(-[a-z0-9]+)*", namespace):
+        raise ValueError("Expected a dedicated evaluation namespace")
+    allowed = {
+        "component",
+        "replicas",
+        "image",
+        "storage",
+        "resources",
+        "allowLocalImages",
+        "liveEvaluation",
+        "imagePullSecrets",
+    }
+    if name == "evaluation-runner":
+        allowed.add("runner")
+        runner = value["runner"]
+        addresses = runner.get("openaiIPv4", [])
+        if (
+            set(runner) - {"opsApiUrl", "langfuseUrl", "openaiIPv4"}
+            or not isinstance(addresses, list)
+            or len(addresses) > 32
+            or len(set(addresses)) != len(addresses)
+            or bool(addresses) != value.get("liveEvaluation", False)
+        ):
+            raise ValueError("Runner endpoints and live mode must match")
+        runner_egress(runner)
+    if name not in COMPONENTS or value.get("component") != name or set(value) - allowed:
+        raise ValueError("Unexpected evaluation component or settings")
+    replicas = value.get("replicas", 0)
+    if type(replicas) is not int or replicas not in (0, 1):
+        raise ValueError("Expected zero or one replica")
+    local, live = value.get("allowLocalImages", False), value.get("liveEvaluation", False)
+    if type(local) is not bool or type(live) is not bool or (live and local):
+        raise ValueError("Live evaluation requires published images")
+    image = value["image"]
+    pattern = r"[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}"
+    if local and name == "evaluation-runner":
+        pattern = r"govbiz/[a-z0-9-]+:[a-z0-9][a-z0-9.-]+"
+    if not re.fullmatch(pattern, image) or image.endswith(":latest"):
+        raise ValueError("Expected an immutable image or a tagged isolated runner")
+    storage, secrets = value["storage"], value.get("imagePullSecrets", [])
+    if (
+        set(storage) != {"node", "existingClaim"}
+        or not isinstance(secrets, list)
+        or len(set(secrets)) != len(secrets)
+        or any(
+            not isinstance(v, str)
+            or len(v) > 253
+            or not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", v)
+            for v in [*storage.values(), *secrets]
+        )
+    ):
+        raise ValueError("Invalid node, restored volume or pull secret")
+    if "resources" in value:
+        resources = value["resources"]
+        if set(resources) != {"requests", "limits"} or any(
+            set(pair) != {"cpu", "memory"}
+            or not re.fullmatch(r"[0-9]+(\.[0-9]+)?m?", str(pair["cpu"]))
+            or float(str(pair["cpu"]).removesuffix("m")) <= 0
+            or not re.fullmatch("[1-9][0-9]*(Mi|Gi)", pair["memory"])
+            for pair in resources.values()
+        ):
+            raise ValueError("Invalid evaluation resource limits")
+
+
+def render_component(name, value, namespace, root):
+    from infrastructure.gitops.scripts.release.app_manifests import build
+
+    _validate(name, value, namespace)
+    rows = build(root / EVALUATION_BASES[name])
+    for row in rows:
+        row["metadata"]["namespace"] = namespace
+    expected = ["Deployment", "NetworkPolicy"] + (["Service"] if name == "prefect" else [])
+    if sorted(row["kind"] for row in rows) != expected or any(row["metadata"]["name"] != name for row in rows):
+        raise ValueError("Unexpected resource in the evaluation base")
+    rows.sort(key=lambda r: ("NetworkPolicy", "Service", "Deployment").index(r["kind"]))
+    spec = next(r["spec"] for r in rows if r["kind"] == "Deployment")
+    spec["replicas"] = value.get("replicas", 0)
+    pod = spec["template"]["spec"]
+    pod["nodeSelector"] = {"kubernetes.io/hostname": value["storage"]["node"]}
+    claims = [v for v in pod["volumes"] if "persistentVolumeClaim" in v]
+    if len(claims) != 1 or claims[0]["name"] != "data" or claims[0]["persistentVolumeClaim"].get("readOnly"):
+        raise ValueError("Expected a single writable data PVC")
+    claims[0]["persistentVolumeClaim"]["claimName"] = value["storage"]["existingClaim"]
+    if value.get("imagePullSecrets"):
+        pod["imagePullSecrets"] = [{"name": key} for key in value["imagePullSecrets"]]
+    live = value.get("liveEvaluation", False)
+    for container in pod.get("initContainers", []) + pod["containers"]:
+        container.update(
+            image=value["image"],
+            imagePullPolicy="Never" if value.get("allowLocalImages") else "IfNotPresent",
+        )
+        container["resources"] = value.get(
+            "resources",
+            {"limits": {"cpu": "1", "memory": "1Gi"}, "requests": {"cpu": "100m", "memory": "256Mi"}},
+        )
+    env = pod["containers"][0]["env"]
+    entries = {item["name"]: item for item in env}
+    if name == "prefect":
+        entries["PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED"]["value"] = str(live).lower()
+    else:
+        runner = value["runner"]
+        rows[0]["spec"]["egress"] = runner_egress(runner)
+        for flag in ("LLMOPS_LIVE_ENABLED", "LLMOPS_SCHEDULES_ENABLED"):
+            entries[flag]["value"] = str(live).lower()
+        entries["LANGFUSE_BASE_URL"]["value"] = runner["langfuseUrl"]
+        key = "OPENAI_API_KEY"
+        env.insert(
+            env.index(entries["LLMOPS_OPS_API_URL"]),
+            {
+                "name": key,
+                **(
+                    {"valueFrom": {"secretKeyRef": {"name": "llmops-openai", "key": key}}}
+                    if live
+                    else {"value": ""}
+                ),
+            },
+        )
+        for key in ("LLMOPS_BUDGET_TOKEN", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
+            env.append(
+                {"name": key, "valueFrom": {"secretKeyRef": {"name": "llmops-runner", "key": key}}}
             )
-            resources[component] = [row for row in yaml.safe_load_all(output) if row]
-    return resources
+    return rows
 
 
 def main():
@@ -200,14 +272,12 @@ def main():
         "--in-cluster",
         type=Path,
         metavar="NEW_DIRECTORY",
-        help="Resolve api.openai.com and write rendered, validated live Helm values",
+        help="Resolve api.openai.com and write rendered, validated live recovery settings",
     )
     args = parser.parse_args()
     try:
         values = {
-            name: yaml.safe_load(
-                (args.values_dir / (name + ".yaml")).read_text(encoding="utf-8")
-            )
+            name: yaml.safe_load((args.values_dir / (name + ".yaml")).read_text(encoding="utf-8"))
             for name in COMPONENTS
         }
         if args.in_cluster:
@@ -219,7 +289,7 @@ def main():
                 (args.in_cluster / (name + ".yaml")).write_text(
                     yaml.safe_dump(value, sort_keys=False), encoding="utf-8"
                 )
-    except Exception as error:  # noqa: BLE001 - Helm output may contain private values.
+    except Exception as error:  # noqa: BLE001 - Rendering output may contain private values.
         print(
             json.dumps(
                 {

@@ -1,0 +1,51 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prefect
+  namespace: govbiz-evaluation
+  annotations:
+    argocd.argoproj.io/sync-wave: '-1'
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prefect
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: govbiz-msa
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: ops-service
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: evaluation-runner
+    ports:
+    - protocol: TCP
+      port: 4200
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: govbiz-msa
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: ops-service
+    ports:
+    - protocol: TCP
+      port: 8000

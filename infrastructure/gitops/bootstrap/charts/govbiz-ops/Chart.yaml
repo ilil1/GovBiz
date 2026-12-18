@@ -1,5 +1,0 @@
-apiVersion: v2
-name: govbiz-ops
-description: GovBiz Ops API, optional sync process and deployment migration
-type: application
-version: 0.1.0

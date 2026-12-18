@@ -22,9 +22,11 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from infrastructure.gitops.scripts.local import bootstrap_data
-from infrastructure.gitops.scripts.release.chart_paths import service_chart, service_chart_dir
+from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
+from infrastructure.gitops.scripts.release.overlays import patches
+from infrastructure.gitops.scripts.release.chart_paths import PREFIX
 
-from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, NAMESPACE, policy_errors
+from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, NAMESPACE
 
 FEATURES = {"rabbitmq", "ai", "mail", "google", "kakao", "bizno", "collection", "index", "documents", "reports"}
 BACKGROUND = {"collection", "index", "documents", "reports"}
@@ -197,12 +199,10 @@ def configure(args, state, settings):
                "modelKeys": sorted(set(inputs) & set(MODEL_KEYS)) if "ai" in features else []}
     overlay = overrides(profile)
     # Validate exactly what will run, without relaxing base release/ownership checks.
-    for service, value in overlay.items():
-        rendered = run([args.helm, "template", service, service_chart_dir(ROOT, service), "-n", NAMESPACE,
-                        "-f", ROOT / f"bootstrap/environments/fork/{service}.yaml", "-f", "-"], data=yaml.safe_dump(value), capture=True)
-        errors = policy_errors(service, list(yaml.safe_load_all(rendered)))
-        if errors:
-            raise ValueError("\n".join(errors))
+    def source_settings(service, overrides):
+        return {"patches": patches(render_service(service, profile="fork", overrides=overrides))}
+
+    updates_by_service = {service: source_settings(service, value) for service, value in overlay.items()}
     print("Validated integration plan: " + ", ".join(features), flush=True)
     if not args.apply:
         print("Plan only: no cluster writes or external API calls. No credentials were printed.")
@@ -221,12 +221,12 @@ def configure(args, state, settings):
             service = app["metadata"]["name"].removeprefix("govbiz-fork-")
             source = app["spec"]["source"]
             if source["targetRevision"] == "deploy/fork":
-                raise ValueError("Approved deployment configuration must change through a deployment PR, not valuesObject")
+                raise ValueError("Approved deployment PR inputs cannot be changed by local integration settings")
             if (source["repoURL"] != "https://github.com/" + settings["repository"] + ".git"
                     or source["targetRevision"] != settings["branch"]
-                    or source["path"] != service_chart(service)
-                    or source["helm"].get("valuesObject", {}) != previous.get(service, {})
-                    or any(key in source["helm"] for key in ("values", "parameters", "fileParameters"))):
+                    or source["path"] != PREFIX + "applications/base/" + service
+                    or set(source) != {"repoURL", "path", "targetRevision", "kustomize"}
+                    or source["kustomize"] != source_settings(service, previous.get(service))):
                 raise ValueError("Unexpected Argo source/overrides: refusing to overwrite other changes")
             if app.get("operation") or app.get("status", {}).get("operationState", {}).get("phase") in {"Running", "Terminating"}:
                 raise ValueError("Wait for current Argo operation to finish before changing integrations")
@@ -255,10 +255,9 @@ def configure(args, state, settings):
         # Record no credentials, only features and variable NAMES; preserve across promotions/re-entry.
         write_json(Path(state) / "integrations.json", profile)
         for service in ("ai-service", "core-service", "catalog-service"):
-            patch = {"spec": {"source": {"helm": {"valuesObject": overlay[service]}}}}
             # Replace the entire object (not recursive merge) so a removed feature is actually disabled.
             run(ak + ["patch", "application", "govbiz-fork-" + service, "--type=json", "--patch-file=/dev/stdin"],
-                data=json.dumps([{"op": "add", "path": "/spec/source/helm/valuesObject", "value": patch["spec"]["source"]["helm"]["valuesObject"]}]))
+                data=json.dumps([{"op": "add", "path": "/spec/source/kustomize", "value": updates_by_service[service]}]))
         print("Configured. Wait for Argo Synced/Healthy and verify feature endpoints; this is not end-to-end success.")
 
 

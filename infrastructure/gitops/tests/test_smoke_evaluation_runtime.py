@@ -71,14 +71,12 @@ class RuntimeTests(unittest.TestCase):
             "govbiz-evaluation-restore-abc123",
         )
         for name, resources in rows.items():
-            chart = check_evaluation.ROOT / check_evaluation.EVALUATION_CHARTS[name]
-            defaults = yaml.safe_load((chart / "values.yaml").read_text(encoding="utf-8"))
             profile = yaml.safe_load(
                 smoke.pvc.PREFECT_VALUES.with_name(name + ".yaml").read_text(
                     encoding="utf-8"
                 )
             )
-            expected = profile.get("resources", defaults["resources"])
+            expected = profile.get("resources", {"limits": {"cpu": "1", "memory": "1Gi"}, "requests": {"cpu": "100m", "memory": "256Mi"}})
             workload = next(row for row in resources if row["kind"] == "Deployment")
             pod = workload["spec"]["template"]["spec"]
             for container in pod["containers"] + pod.get("initContainers", []):

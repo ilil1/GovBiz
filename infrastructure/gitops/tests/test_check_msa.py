@@ -1,43 +1,29 @@
 import copy
 import os
 import shutil
-import subprocess
 import unittest
 
-import yaml
 from infrastructure.gitops.scripts.local import bootstrap_data
 from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
-from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, policy_errors, render
+from infrastructure.gitops.scripts.validation.check_msa import SERVICES, policy_errors
 
 HELM = os.environ.get("HELM", "helm")
 
 
 @unittest.skipUnless(shutil.which(HELM), "Install the pinned Helm CLI for render tests")
-class MsaChartTests(unittest.TestCase):
-    def test_local_workloads_match_the_fork_chart_contract(self):
-        for service in (*SERVICES, "web"):
-            with self.subTest(service=service):
-                self.assertCountEqual(render_service(service), render(service, HELM))
-
+class MsaWorkloadTests(unittest.TestCase):
     def test_four_services(self):
         for service in SERVICES:
             with self.subTest(service=service):
-                self.assertEqual(policy_errors(service, render(service, HELM)), [])
+                self.assertEqual(policy_errors(service, render_service(service)), [])
 
-    def test_http_and_ops_charts_reject_swapped_values_and_ops_autoscaling(self):
-        for chart, service in (("govbiz-service", "ops-service"), ("govbiz-ops", "core-service")):
-            with self.subTest(chart=chart):
-                result = subprocess.run(
-                    [HELM, "template", service, str(ROOT / "bootstrap/charts" / chart),
-                     "-f", str(ROOT / "bootstrap/environments/local-msa" / (service + ".yaml"))],
-                    timeout=30, capture_output=True,
-                )
-                self.assertNotEqual(result.returncode, 0)
-        with self.assertRaises(subprocess.CalledProcessError):
-            render("ops-service", HELM, ["--set", "autoscaling.enabled=true"])
+    def test_bootstrap_rejects_swapped_services_and_ops_autoscaling(self):
+        for values in ({"serviceName": "core-service"}, {"autoscaling": {"enabled": True}}):
+            with self.assertRaises(ValueError):
+                render_service("ops-service", overrides=values)
 
-    def test_web_reuses_service_chart_without_database_secrets_or_migration(self):
-        resources = render("web", HELM)
+    def test_web_reuses_base_without_database_secrets_or_migration(self):
+        resources = render_service("web")
         self.assertEqual({r["kind"] for r in resources}, {"Deployment", "Service"})
         pod = next(r for r in resources if r["kind"] == "Deployment")["spec"]["template"]["spec"]
         self.assertFalse(pod["automountServiceAccountToken"])
@@ -49,36 +35,29 @@ class MsaChartTests(unittest.TestCase):
         self.assertEqual(container["volumeMounts"], [{"name": "tmp", "mountPath": "/tmp"}])
         for probe in ("startupProbe", "readinessProbe", "livenessProbe"):
             self.assertEqual(container[probe]["httpGet"]["path"], "/healthz")
-        with self.assertRaises(subprocess.CalledProcessError):
-            render("web", HELM, ["--set", "localMode=false"])
-        published = render("web", HELM, ["--set", "localMode=false", "--set", "image.digest=sha256:" + "a" * 64])
+        with self.assertRaises(ValueError):
+            render_service("web", overrides={"localMode": False})
+        published = render_service("web", overrides={"localMode": False, "image": {"digest": "sha256:" + "a" * 64}})
         published_pod = next(r for r in published if r["kind"] == "Deployment")["spec"]["template"]["spec"]
         self.assertIn("@sha256:", published_pod["containers"][0]["image"])
 
     def test_reject_unsafe_values(self):
-        for arguments in (
-            ["--set", "replicas=2"],
-            ["--set", "image.tag=latest"],
-            ["--set", "localMode=false"],
-            ["--set", "image.digest=sha256:bad"],
-            ["--set", "env.OPENAI_API_KEY=not-a-real-secret"],
-            ["--set", "serviceName=unknown"],
-        ):
-            with self.subTest(arguments=arguments), self.assertRaises(subprocess.CalledProcessError):
-                render("core-service", HELM, arguments)
+        for changes in ({"replicas": 2}, {"image": {"tag": "latest"}}, {"localMode": False},
+                        {"image": {"digest": "sha256:bad"}}, {"env": {"OPENAI_API_KEY": "fixture"}},
+                        {"serviceName": "unknown"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                render_service("core-service", overrides=changes)
 
     def test_digest_mode(self):
-        resources = render("core-service", HELM, ["--set", "localMode=false", "--set", "image.digest=sha256:" + "a" * 64])
+        resources = render_service("core-service", overrides={"localMode": False, "image": {"digest": "sha256:" + "a" * 64}})
         self.assertEqual(policy_errors("core-service", resources), [])
 
     def trace_resources(self):
-        return render("ops-service", HELM, [
-            "--values", str(ROOT / "bootstrap/environments/in-cluster/ops-service.yaml"),
-            "--set-string", "image.digest=sha256:" + "a" * 64,
-        ])
+        return render_service("ops-service", profile="in-cluster", overrides={
+            "image": {"repository": "example.org/ops", "digest": "sha256:" + "a" * 64}})
 
     def test_ops_traces_default_off_and_dedicated_credentials_match_all_containers(self):
-        for resource in render("ops-service", HELM):
+        for resource in render_service("ops-service"):
             if resource["kind"] in {"Deployment", "Job"}:
                 for container in resource["spec"]["template"]["spec"]["containers"]:
                     self.assertFalse(any(entry["name"].startswith("LANGFUSE_")
@@ -99,18 +78,14 @@ class MsaChartTests(unittest.TestCase):
         self.assertCountEqual(checked, ["ops-service", "ops-sync", "ops-migrate"])
 
     def test_ops_traces_reject_wrong_service_non_boolean_and_duplicate_keys(self):
-        for service, args in (
-            ("core-service", ["--set", "opsTraces.enabled=true"]),
-            ("web", ["--set", "opsTraces.enabled=true"]),
-            ("ops-service", ["--set-string", "opsTraces.enabled=false"]),
-            ("ops-service", ["--set-string", "opsTraces.enabled=true"]),
-            ("ops-service", ["--set", "opsTraces.enabled=true", "--set-string",
-                             "env.LANGFUSE_PUBLIC_KEY=duplicate"]),
-            ("ops-service", ["--set", "opsTraces.enabled=true", "--set-json",
-                             'secretKeys=["DJANGO_SECRET_KEY","DB_PASSWORD","LANGFUSE_SECRET_KEY"]']),
+        for service, changes in (
+            ("core-service", {}), ("web", {}),
+            ("ops-service", {"opsTraces": {"enabled": "false"}}),
+            ("ops-service", {"env": {"LANGFUSE_PUBLIC_KEY": "duplicate"}}),
+            ("ops-service", {"secretKeys": ["DJANGO_SECRET_KEY", "DB_PASSWORD", "LANGFUSE_SECRET_KEY"]}),
         ):
-            with self.subTest(service=service, args=args), self.assertRaises(subprocess.CalledProcessError):
-                render(service, HELM, args)
+            with self.subTest(service=service, changes=changes), self.assertRaises(ValueError):
+                render_service(service, overrides={"opsTraces": {"enabled": True}, **changes})
 
     def test_ops_trace_policy_rejects_wrong_refs_literals_partial_or_duplicate_credentials(self):
         original = self.trace_resources()
@@ -146,29 +121,29 @@ class MsaChartTests(unittest.TestCase):
 
     def test_other_services_cannot_reference_ops_trace_secret(self):
         for service in ("core-service", "catalog-service", "ai-service"):
-            resources = render(service, HELM)
+            resources = render_service(service)
             container = next(r for r in resources if r["kind"] == "Deployment")["spec"]["template"]["spec"]["containers"][0]
             next(e for e in container["env"] if "valueFrom" in e)["valueFrom"]["secretKeyRef"]["name"] = "ops-langfuse"
             with self.subTest(service=service):
                 self.assertIn(service + ": service-scoped secret required", policy_errors(service, resources))
 
     def test_private_registry_uses_secret_reference_only(self):
-        resources = render("ai-service", HELM, ["--set", "imagePullSecrets[0].name=ghcr-pull"])
+        resources = render_service("ai-service", overrides={"imagePullSecrets": [{"name": "ghcr-pull"}]})
         deployment = next(r for r in resources if r["kind"] == "Deployment")
         self.assertEqual(deployment["spec"]["template"]["spec"]["imagePullSecrets"], [{"name": "ghcr-pull"}])
         self.assertFalse(any(r["kind"] == "Secret" for r in resources))
-        with self.assertRaises(subprocess.CalledProcessError):
-            render("ai-service", HELM, ["--set-json", 'imagePullSecrets=[{"name":""}]'])
+        with self.assertRaises(ValueError):
+            render_service("ai-service", overrides={"imagePullSecrets": [{"name": ""}]})
 
     def test_only_selected_service_changes(self):
-        baseline = {s: render(s, HELM) for s in SERVICES}
+        baseline = {s: render_service(s) for s in SERVICES}
         changed = copy.deepcopy(baseline)
-        changed["ai-service"] = render("ai-service", HELM, ["--set", "image.tag=independent-v2"])
+        changed["ai-service"] = render_service("ai-service", overrides={"image": {"tag": "independent-v2"}})
         self.assertEqual([s for s in SERVICES if changed[s] != baseline[s]], ["ai-service"])
 
     def test_ops_declares_core_auth_and_unconnected_evaluation_explicitly(self):
         from infrastructure.gitops.scripts.validation.check_portfolio import free_runtime_errors
-        resources = render("ops-service", HELM)
+        resources = render_service("ops-service")
         deployment = next(item for item in resources if item["kind"] == "Deployment")
         env = {entry["name"]: entry.get("value") for entry in deployment["spec"]["template"]["spec"]["containers"][0]["env"]}
         self.assertEqual(env["CORE_API_URL"], "http://core-service:8080")
@@ -182,11 +157,11 @@ class MsaChartTests(unittest.TestCase):
         self.assertTrue(free_runtime_errors("ops-service", {"env": {**env, "LLMOPS_LIVE_ENABLED": "true"}}))
 
     def test_writer_policy_detects_regression(self):
-        resources = render("core-service", HELM, ["--set-string", "env.BIZINFO_SYNC_ENABLED=true"])
-        self.assertIn("core-service: Core source writer enabled", policy_errors("core-service", resources))
+        with self.assertRaisesRegex(ValueError, "Core source writer enabled"):
+            render_service("core-service", overrides={"env": {"BIZINFO_SYNC_ENABLED": "true"}})
 
     def test_catalog_endpoint_requires_the_same_internal_service(self):
-        resources = render("core-service", HELM)
+        resources = render_service("core-service")
         pod = next(r for r in resources if r["kind"] == "Deployment")["spec"]["template"]["spec"]
         endpoint = next(e for e in pod["containers"][0]["env"] if e["name"] == "CATALOG_SERVICE_URL")
         for url in ("http://catalog-service:8081", "http://catalog-service.govbiz-msa.svc.cluster.local:8081"):

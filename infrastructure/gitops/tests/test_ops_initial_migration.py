@@ -19,7 +19,7 @@ from unittest.mock import Mock, patch
 from uuid import UUID
 
 from infrastructure.gitops.scripts.local import ops_initial_migration as migration
-from infrastructure.gitops.scripts.validation.check_msa import render
+from infrastructure.gitops.scripts.local.bootstrap_apps import render_service as render
 from repository import Fork
 
 SHA = "a" * 40
@@ -34,21 +34,7 @@ SOURCE = {"deployment_version": "1", "pvc_uid": "pvc", "pod_uid": "pod"}
 class JobTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.resources = render(
-            "ops-service",
-            extra=(
-                "--set",
-                "localMode=true",
-                "--set-string",
-                "image.repository=govbiz-ops-service",
-                "--set-string",
-                "image.tag=first-pause-fixture",
-                "--set-string",
-                "image.digest=",
-                "--set-string",
-                "image.pullPolicy=Never",
-            ),
-        )
+        cls.resources = render("ops-service", local_image="govbiz-ops-service:first-pause-fixture")
         cls.deployment = next(
             row for row in cls.resources if row["kind"] == "Deployment"
         )

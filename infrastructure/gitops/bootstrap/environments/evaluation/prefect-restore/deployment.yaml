@@ -1,0 +1,153 @@
+# Restore only. The verified overlay supplies the pinned image, node and existing SQLite claim.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prefect
+  namespace: govbiz-evaluation
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 600
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: prefect
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: prefect
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      - name: restored-prefect-database
+        image: prefecthq/prefect:unpublished
+        imagePullPolicy: IfNotPresent
+        command:
+        - python
+        - -c
+        - |
+          import sqlite3, sys
+          from pathlib import Path
+          path = Path(sys.argv[1])
+          if not path.is_file() or path.is_symlink():
+              raise SystemExit('A restored Prefect database is required')
+          with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as db:
+              db.execute('PRAGMA query_only=ON')
+              if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+                  raise SystemExit('Prefect database integrity failed')
+              if db.execute('PRAGMA foreign_key_check').fetchall():
+                  raise SystemExit('Prefect references are invalid')
+              migrations = db.execute('SELECT version_num FROM alembic_version').fetchall()
+              if not migrations or any(not row[0] for row in migrations):
+                  raise SystemExit('Prefect migration history is missing')
+              # Check expected tables without blocking recovery of running flows.
+              db.execute('SELECT active FROM deployment_schedule LIMIT 0')
+              db.execute('SELECT state_type FROM flow_run LIMIT 0')
+        - /data/prefect.db
+        resources:
+          limits:
+            cpu: '1'
+            memory: 1Gi
+          requests:
+            cpu: 100m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: data
+          mountPath: /data
+        - name: tmp
+          mountPath: /tmp
+      containers:
+      - name: prefect
+        image: prefecthq/prefect:unpublished
+        imagePullPolicy: IfNotPresent
+        workingDir: /tmp
+        command:
+        - prefect
+        - server
+        - start
+        - --host
+        - 0.0.0.0
+        - --port
+        - '4200'
+        - --analytics-off
+        ports:
+        - name: http
+          containerPort: 4200
+        env:
+        - name: HOME
+          value: /tmp
+        - name: PREFECT_HOME
+          value: /tmp/prefect
+        - name: PREFECT_SERVER_DATABASE_CONNECTION_URL
+          value: sqlite+aiosqlite:////data/prefect.db
+        - name: PREFECT_API_DATABASE_MIGRATE_ON_START
+          value: 'false'
+        - name: PREFECT_API_BLOCKS_REGISTER_ON_START
+          value: 'false'
+        - name: PREFECT_SERVER_ANALYTICS_ENABLED
+          value: 'false'
+        - name: PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED
+          value: 'false'
+        - name: PREFECT_SERVER_SERVICES_LATE_RUNS_ENABLED
+          value: 'false'
+        - name: PREFECT_SERVER_ALLOW_EPHEMERAL_MODE
+          value: 'false'
+        - name: PREFECT_SERVER_UI_ENABLED
+          value: 'false'
+        - name: PYTHONDONTWRITEBYTECODE
+          value: '1'
+        startupProbe:
+          httpGet:
+            path: /api/health
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 36
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: http
+          periodSeconds: 5
+          timeoutSeconds: 3
+        resources:
+          limits:
+            cpu: '1'
+            memory: 1Gi
+          requests:
+            cpu: 100m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: data
+          mountPath: /data
+          readOnly: false
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          readOnly: false
+      - name: tmp
+        emptyDir:
+          sizeLimit: 512Mi

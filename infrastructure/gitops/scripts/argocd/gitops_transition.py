@@ -19,11 +19,9 @@ if __name__ == "__main__" and not __package__:
 from infrastructure.gitops.scripts.release import deployment
 from infrastructure.gitops.scripts.argocd import gitops_runtime as runtime
 import yaml
-from infrastructure.gitops.scripts.release.chart_paths import fork_file, service_chart
+from infrastructure.gitops.scripts.release.chart_paths import fork_file
 from infrastructure.gitops.scripts.validation.check_msa import policy_errors
 from infrastructure.gitops.scripts.release.deployment_candidate import (
-    HELM_VERSION,
-    KUBE_VERSION,
     SERVICES,
     digest,
     encoded,
@@ -110,14 +108,8 @@ def build_plan(fork, publication, observed, values, helm="helm"):
         raise ValueError("Runtime preservation is incomplete")
     plan = deployment.gitops_plan(fork, record, files, sha)
     _, chart = runtime.published_defaults(files)
-    version = subprocess.check_output(
-        [helm, "version", "--template", "{{.Version}}"],
-        text=True,
-        timeout=30,
-        stderr=subprocess.PIPE,
-    ).strip()
-    if version != HELM_VERSION:
-        raise ValueError("Pinned Helm is required")
+    from infrastructure.gitops.scripts.local.bootstrap_apps import from_settings
+    from infrastructure.gitops.scripts.release.overlays import patches, verify_overlay
     rendered = {}
     with tempfile.TemporaryDirectory(prefix="govbiz-transition-") as directory:
         root = Path(directory).resolve()
@@ -136,25 +128,8 @@ def build_plan(fork, publication, observed, values, helm="helm"):
                 k: v for k, v in preserved.items() if k not in allowed
             } or not {"env", "secretKeys"} <= preserved.keys():
                 raise ValueError("Preserved values changed the publication contract")
-            path = root / (service + ".yaml")
-            path.write_bytes(values[service])
-            payload = subprocess.check_output(
-                [
-                    helm,
-                    "template",
-                    service,
-                    str(root / service_chart(service)),
-                    "--namespace",
-                    runtime.cluster.NAMESPACE,
-                    "--kube-version",
-                    KUBE_VERSION,
-                    "--values",
-                    str(path),
-                ],
-                timeout=30,
-                stderr=subprocess.PIPE,
-            )
-            objects = [item for item in yaml.safe_load_all(payload) if item is not None]
+            objects = from_settings(service, preserved, root / "infrastructure/gitops")
+            verify_overlay(root / "infrastructure/gitops/applications/base" / service, objects)
             # This checks structure, same-image migration and Secret boundaries.
             # Existing personal integrations are not the shared bootstrap policy.
             if policy_errors(
@@ -185,7 +160,7 @@ def build_plan(fork, publication, observed, values, helm="helm"):
                     raise ValueError(
                         "Preserved resources changed the captured environment"
                     )
-            application["spec"]["source"]["helm"]["valuesObject"] = preserved
+            application["spec"]["source"]["kustomize"] = {"patches": patches(objects)}
             rendered[service] = objects
     plan.update(
         schema="msa-gitops-transition-v1",

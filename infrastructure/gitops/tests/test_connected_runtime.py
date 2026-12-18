@@ -2,17 +2,15 @@
 import json
 import shutil
 from pathlib import Path
-import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import yaml
 
 from infrastructure.gitops.scripts.local import bootstrap_data
 from infrastructure.gitops.scripts.local import connected_runtime as connected
-from infrastructure.gitops.scripts.validation.check_msa import ROOT, policy_errors
+from infrastructure.gitops.scripts.validation.check_msa import policy_errors
 from infrastructure.gitops.scripts.local.fork_cluster import argo_resources, initial_settings, write_json
 from repository import Fork
 
@@ -118,16 +116,14 @@ class ConnectedRuntimeTests(unittest.TestCase):
         for app in argo_resources(self.settings)[1:]:
             source = app["spec"]["source"]
             self.assertEqual(source["targetRevision"], "deploy/fork")
-            self.assertNotIn("valuesObject", source["helm"])
+            self.assertNotIn("helm", source)
             self.assertTrue(app["spec"]["syncPolicy"]["automated"]["selfHeal"])
 
     @unittest.skipUnless(shutil.which("helm"), "Helm render checks run in the dedicated Helm CI job")
-    def test_real_helm_manifests_preserve_msa_policy(self):
+    def test_fork_overrides_preserve_msa_policy(self):
         for service, values in connected.overrides(self.profile()).items():
-            raw = subprocess.check_output(["helm", "template", service, str(connected.service_chart_dir(ROOT, service)), "-n", "govbiz-msa",
-                                           "-f", str(ROOT / f"bootstrap/environments/fork/{service}.yaml"), "-f", "-"],
-                                          input=yaml.safe_dump(values), text=True)
-            self.assertEqual(policy_errors(service, list(yaml.safe_load_all(raw))), [])
+            rows = connected.render_service(service, profile="fork", overrides=values)
+            self.assertEqual(policy_errors(service, rows), [])
 
     @unittest.skipUnless(shutil.which("helm"), "Helm render checks run in the dedicated Helm CI job")
     def test_rabbitmq_is_opt_in_private_persistent_and_secret_authenticated(self):

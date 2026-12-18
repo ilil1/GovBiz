@@ -467,9 +467,8 @@ class ForkBootstrapTests(unittest.TestCase):
             spec = app["spec"]
             self.assertEqual(spec["source"]["repoURL"], self.fork.url)
             self.assertEqual(spec["source"]["targetRevision"], "deploy/fork")
-            chart = "govbiz-ops" if service == "ops-service" else "govbiz-service"
-            self.assertEqual(spec["source"]["path"], "infrastructure/gitops/bootstrap/charts/" + chart)
-            self.assertEqual(spec["source"]["helm"]["valueFiles"], [f"../../environments/fork/{service}.yaml"])
+            self.assertEqual(spec["source"]["path"], "infrastructure/gitops/applications/overlays/fork/" + service)
+            self.assertNotIn("helm", spec["source"])
             self.assertEqual(spec["destination"]["namespace"], "govbiz-msa")
             self.assertEqual(spec["syncPolicy"]["automated"], {"enabled": True, "prune": False, "selfHeal": True})
 

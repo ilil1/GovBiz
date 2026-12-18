@@ -141,7 +141,10 @@ class RuntimePreflightTests(unittest.TestCase):
             app["metadata"]["uid"] = app["metadata"]["name"] + "-uid"
             source = app["spec"]["source"]
             source["targetRevision"] = "a" * 40
-            source["helm"].pop("valueFiles")
+            source.pop("kustomize")
+            name = app["metadata"]["name"].removeprefix("govbiz-fork-")
+            source["path"] = runtime.service_chart(name)
+            source["helm"] = {"releaseName": name, "kubeVersion": runtime.KUBE_VERSION}
             source["helm"]["valuesObject"] = {"env": {"PRIVATE_VALUE": "do-not-print"}}
             app["spec"]["syncPolicy"]["automated"] = {
                 "enabled": False,
@@ -164,6 +167,20 @@ class RuntimePreflightTests(unittest.TestCase):
                 side_effect=lambda *args: copy.deepcopy(self.apps),
             )
         )
+
+    def test_manual_kustomize_applications_use_only_the_expected_base(self):
+        self.enable_gitops()
+        for app in self.apps:
+            source = app["spec"]["source"]
+            service = source.pop("helm")["releaseName"]
+            source["path"] = "infrastructure/gitops/applications/base/" + service
+            source["kustomize"] = {"patches": [{"target": {"kind": "Deployment", "name": service},
+                                                 "patch": "[]"}]}
+        observed = runtime.argo_observation(self.state, self.settings)
+        self.assertEqual(set(observed["applications"]), set(runtime.cluster.SERVICES))
+        self.apps[0]["spec"]["source"]["helm"] = {}
+        with self.assertRaises(ValueError):
+            runtime.argo_observation(self.state, self.settings)
 
     def test_gitops_followup_preserves_ownership_and_captures_only_stable_inputs(self):
         self.enable_gitops()
@@ -606,7 +623,7 @@ class RuntimePreflightTests(unittest.TestCase):
         files = self.publication_files()
 
         def change(*args):
-            files[runtime.service_chart("core-service") + "/values.yaml"] += b"\n"
+            files[runtime.SERVICE_BASES[0] + "/deployment.yaml"] += b"\n"
             return {"status": "MATCHES_INSPECTED_FIELDS"}
 
         with (
@@ -861,9 +878,9 @@ class RuntimePreflightTests(unittest.TestCase):
         self.assertNotIn("localhost", json.dumps(report))
 
     @unittest.skipUnless(
-        shutil.which("helm"), "Pinned Helm required for real rendering"
+        shutil.which("kubectl"), "Kustomize rendering requires kubectl"
     )
-    def test_reference_environment_matches_actual_helm_rendering(self):
+    def test_reference_environment_matches_actual_kustomize_rendering(self):
         references = {
             service: runtime.portfolio_defaults(service)
             for service in runtime.cluster.SERVICES
@@ -1435,30 +1452,19 @@ class RuntimePreflightTests(unittest.TestCase):
                     runtime.preflight(self.state, FORK)
             self.services[service]["metadata"] = original
 
-    def test_local_helm_requires_one_matching_service_per_release(self):
+    def test_local_kustomize_requires_one_matching_service_per_release(self):
         for variant in ("missing", "duplicate", "name", "namespace"):
 
-            def helm(command, **kwargs):
-                service = command[2]
+            def changed(service, *args):
                 network = copy.deepcopy(self.services[service])
                 if variant in ("name", "namespace"):
                     network["metadata"][variant] = "other"
-                networks = (
-                    []
-                    if variant == "missing"
-                    else [network] * (2 if variant == "duplicate" else 1)
-                )
-                return subprocess.CompletedProcess(
-                    command,
-                    0,
-                    stdout=runtime.yaml.safe_dump_all(
-                        [self.deployments[service], *networks]
-                    ).encode(),
-                )
+                networks = [] if variant == "missing" else [network] * (2 if variant == "duplicate" else 1)
+                return [self.deployments[service], *networks]
 
             with (
                 self.subTest(variant=variant),
-                patch.object(runtime.subprocess, "run", side_effect=helm),
+                patch("infrastructure.gitops.scripts.local.bootstrap_apps.from_settings", side_effect=changed),
                 self.assertRaisesRegex(ValueError, "reference Service"),
             ):
                 self.real_render(
@@ -1470,7 +1476,7 @@ class RuntimePreflightTests(unittest.TestCase):
                     runtime.chart_inputs(),
                 )
 
-    def test_local_helm_uses_captured_inputs_and_rejects_wrong_environment(self):
+    def test_local_kustomize_uses_captured_inputs_and_rejects_wrong_environment(self):
         references = {
             service: runtime.portfolio_defaults(service)
             for service in runtime.cluster.SERVICES
@@ -1478,31 +1484,18 @@ class RuntimePreflightTests(unittest.TestCase):
         chart = runtime.chart_inputs()
         temporary_roots = []
 
-        def helm(command, **kwargs):
-            self.assertEqual(command[0], "/custom/helm")
-            self.assertEqual(command[1], "template")
-            service = command[2]
-            chart_path = Path(command[3])
-            temporary_roots.append(chart_path.parent)
-            self.assertNotEqual(
-                chart_path, runtime.cluster.REPOSITORY_ROOT / runtime.service_chart(service)
-            )
-            self.assertEqual(
-                (chart_path / "values.yaml").read_bytes(), chart[runtime.service_chart(service) + "/values.yaml"]
-            )
-            self.assertEqual(Path(command[-1]).read_bytes(), references[service][0])
-            self.assertEqual(
-                kwargs, {"capture_output": True, "check": True, "timeout": 30}
-            )
-            item = copy.deepcopy(self.deployments[service]) | {"kind": "Deployment"}
+        def changed(service, settings, root):
+            temporary_roots.append(root)
+            self.assertEqual(settings, runtime.yaml.safe_load(references[service][0]))
+            self.assertEqual((root / "applications/base" / service / "deployment.yaml").read_bytes(),
+                             chart[runtime.SERVICE_BASES[0] + "/deployment.yaml"])
+            item = copy.deepcopy(self.deployments[service])
             item["spec"]["template"]["spec"]["containers"][0]["env"] = []
-            return subprocess.CompletedProcess(
-                command, 0, stdout=json.dumps(item).encode()
-            )
+            return [item]
 
         with (
-            patch.object(runtime.subprocess, "run", side_effect=helm),
-            self.assertRaisesRegex(ValueError, "differs from Helm"),
+            patch("infrastructure.gitops.scripts.local.bootstrap_apps.from_settings", side_effect=changed),
+            self.assertRaisesRegex(ValueError, "differs from Kustomize"),
         ):
             self.real_render("/custom/helm", references, chart)
         self.assertTrue(temporary_roots)

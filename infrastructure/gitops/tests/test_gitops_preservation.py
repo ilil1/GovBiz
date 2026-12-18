@@ -17,7 +17,7 @@ import yaml
 from repository import Fork
 
 
-@unittest.skipUnless(shutil.which("helm"), "Pinned Helm required for real rendering")
+@unittest.skipUnless(shutil.which("kubectl"), "Kustomize rendering requires kubectl")
 class PreservationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
