@@ -29,43 +29,24 @@ def git_source(project, app, expected_repo):
     return git[0]
 
 
-def argo_units(environment, expected_repo, *, revision=None):
-    """Read the committed registration bundle. Never rewrite repository URLs."""
-    if environment not in {"eks", "local", "local-evaluation"}:
-        raise ValueError("Unknown Argo CD environment")
-    if environment == "local-evaluation":
-        if not re.fullmatch("[0-9a-f]{40}", revision or ""):
-            raise ValueError("A pinned Git commit is required")
-    elif revision is not None:
-        raise ValueError("Unexpected revision override")
-
-    projects = {}
-    for path in (ARGO / "projects" / environment).glob("**/*.yaml"):
-        if path.stem in projects:
-            raise ValueError("Duplicate Argo project: " + path.stem)
-        projects[path.stem] = path
+def evaluation_units(expected_repo, *, revision):
+    """Pin only the Git sources in the two local evaluation Applications."""
+    if not re.fullmatch("[0-9a-f]{40}", revision or ""):
+        raise ValueError("A pinned Git commit is required")
+    project_name = "govbiz-evaluation"
+    project = yaml.safe_load((ARGO / "projects/local-evaluation/govbiz-evaluation.yaml").read_bytes())
+    if identity(project) != ("argocd", "AppProject", project_name):
+        raise ValueError("Unexpected evaluation project")
     units = {}
-    for path in sorted((ARGO / "applications" / environment).glob("**/*.yaml")):
-        # AWS node groups, Pod Identity and the initial probe must be ready first.
-        if path == ARGO / "applications/eks/platform/cluster-autoscaler/govbiz-cluster-autoscaler.yaml":
-            continue
-        name = path.stem
-        project_name = "govbiz-evaluation" if environment == "local-evaluation" else name
-        if name in units:
-            raise ValueError("Duplicate Argo application: " + name)
-        project = yaml.safe_load(projects[project_name].read_bytes())
-        app = yaml.safe_load(path.read_bytes())
-        for row, kind, expected in ((project, "AppProject", project_name), (app, "Application", name)):
-            if (row["kind"] != kind or row["metadata"]["name"] != expected
-                    or row["metadata"]["namespace"] != "argocd"):
-                raise ValueError("Unexpected registration identity: " + name)
-        if app["spec"]["project"] != project_name:
-            raise ValueError("Unexpected Argo project: " + name)
+    for component in ("prefect", "evaluation-runner"):
+        name = f"{project_name}-{component}"
+        app = yaml.safe_load((ARGO / "applications/local-evaluation" / f"{name}.yaml").read_bytes())
+        if identity(app) != ("argocd", "Application", name) or app["spec"]["project"] != project_name:
+            raise ValueError("Unexpected evaluation application: " + name)
         source = git_source(project, app, expected_repo)
-        if revision is not None:
-            if source["targetRevision"] != "REQUIRED_GIT_SHA":
-                raise ValueError("Missing evaluation Git SHA placeholder")
-            source["targetRevision"] = revision
+        if source["targetRevision"] != "REQUIRED_GIT_SHA":
+            raise ValueError("Missing evaluation Git SHA placeholder")
+        source["targetRevision"] = revision
         units[name] = project, app
     return units
 

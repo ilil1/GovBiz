@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from infrastructure.gitops.scripts.argocd.registration import argo_units
+from rendered_argo import rendered_units
 from infrastructure.gitops.scripts.helm import official_charts as official
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -16,7 +16,7 @@ class LangfuseStorageChartTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         ns = "govbiz-observability"
-        _, app = argo_units("eks", "https://github.com/ilil1/GovBiz.git")[ns]
+        _, app = rendered_units("eks")[ns]
         cls.docs = official.render(ROOT, app["spec"]["sources"], ns)
         cls.objects = [r for r in cls.docs if r["metadata"]["name"] in official.LANGFUSE_STORAGE.get(r["kind"], [])]
         cls.inventory = {(ns, "PersistentVolumeClaim", name): {"metadata": {"name": name, "namespace": ns}}

@@ -70,7 +70,7 @@ kubectl kustomize argocd/applications/local-evaluation
 
 위 출력에는 선택 설치 대상과 독립 평가의 SHA 자리표시자가 포함됩니다. 전체 출력을 클러스터에 적용하지 않습니다.
 
-Argo CD가 Application의 프로젝트, 허용 저장소와 배포 대상을 확인합니다. CI는 [배포 선언 테스트](../tests/test_argocd_manifests.py)로 저장소 주소가 고정되고 독립 평가의 SHA만 변경되는지 미리 확인합니다.
+Argo CD가 Application의 프로젝트, 허용 저장소와 배포 대상을 확인합니다. CI의 [배포 선언 테스트](../tests/test_argocd_manifests.py)는 EKS와 로컬의 `kubectl kustomize` 결과에서 AppProject와 Application의 연결, 권한, 저장소와 동기화 정책을 확인합니다. 독립 평가에서는 [evaluation_units()](../scripts/argocd/registration.py)가 반영한 두 Git SHA를 제외한 모든 필드를 원본 렌더링 결과와 비교합니다.
 
 EKS 업무 앱은 Git에 선언한 태그 범위와 Core·AI의 HPA 복제 수 비교 예외를 그대로 사용합니다. 설치 라벨만 추가합니다.
 평가 실행 시 확인된 PVC, 노드와 이미지 설정은 계획을 만들 때 채웁니다.

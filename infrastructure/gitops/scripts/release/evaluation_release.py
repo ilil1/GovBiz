@@ -16,7 +16,7 @@ if __name__ == "__main__" and not __package__:
 
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
 from infrastructure.gitops.scripts.local import fork_cluster, prefect_chart
-from infrastructure.gitops.scripts.argocd.registration import argo_units
+from infrastructure.gitops.scripts.argocd.registration import evaluation_units
 from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_INPUTS, EVALUATION_OVERLAYS
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, local_templates, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
@@ -191,7 +191,7 @@ def argo_plan(fork, sha, values, *, rendered=None, root=prefect_chart.ROOT):
 
     if rendered is None:
         rendered = render_bundle(values)
-    units = argo_units("local-evaluation", fork.url, revision=sha)
+    units = evaluation_units(fork.url, revision=sha)
     resources = [units[PROJECT + "-prefect"][0]]
     for name in COMPONENTS:
         _, app = units[PROJECT + "-" + name]

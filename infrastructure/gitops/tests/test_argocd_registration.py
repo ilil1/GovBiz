@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
+from rendered_argo import rendered_units
 
 from infrastructure.gitops.scripts.argocd import registration as argo
 from infrastructure.gitops.scripts.release import platform_release as release
@@ -60,7 +61,7 @@ def render(chart, name, namespace, values, *options):
 
 class DataValuesTests(unittest.TestCase):
     def test_gateway_scope_matches_rendered_groups_kinds_and_namespace(self):
-        project, _ = argo.argo_units("eks", REPO)["govbiz-api-gateway"]
+        project, _ = rendered_units("eks")["govbiz-api-gateway"]
         scope = project["spec"]
         scope["namespaceResourceWhitelist"] = [{"group": "apps", "kind": "Deployment"}]
         row = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"namespace": "govbiz-msa"}}
@@ -119,7 +120,7 @@ class DataValuesTests(unittest.TestCase):
         for environment in ("eks", "local"):
             for profile in release.DATA_CHARTS:
                 with self.subTest(environment=environment, profile=profile):
-                    project, app = argo.argo_units(environment, REPO)["govbiz-data-" + profile]
+                    project, app = rendered_units(environment)["govbiz-data-" + profile]
                     source = app["spec"]["source"]
                     chart = argo.ROOT / source["path"]
                     values = chart / source["helm"]["valueFiles"][0]
@@ -183,7 +184,7 @@ class PlatformArgoTests(unittest.TestCase):
         cls.sha = commit_tree(cls.root, cls.files)
 
     def test_gateway_bootstrap_uses_kustomize_and_leaves_replicas_to_hpa(self):
-        project, app = argo.argo_units("eks", REPO)["govbiz-api-gateway"]
+        project, app = rendered_units("eks")["govbiz-api-gateway"]
         self.assertEqual(app["spec"]["source"], {
             "repoURL": REPO, "path": release.GATEWAY, "kustomize": {},
             **release.tracking("eks", "api-gateway"),
@@ -302,7 +303,7 @@ class PlatformArgoTests(unittest.TestCase):
 
             result = io.StringIO()
             with (patch("sys.argv", args), redirect_stdout(result),
-                  patch.object(argo, "argo_units", side_effect=AssertionError("Unexpected YAML scan")),
+                  patch.object(argo, "evaluation_units", side_effect=AssertionError("Unexpected YAML scan")),
                   patch.object(subprocess, "check_output", side_effect=dry_run)):
                 with self.assertRaises(SystemExit):
                     argo.main()
