@@ -1032,7 +1032,7 @@ class EksGitOpsTests(unittest.TestCase):
             patch.object(gitops.release, "check") as ci,
             patch.object(gitops.release.gate, "api", return_value={"object": {"sha": self.sha}}),
             patch.object(gitops, "kube", side_effect=responses),
-            patch.object(gitops, "time", Mock(monotonic=gitops.time.monotonic, sleep=Mock())) as clock,
+            patch.object(gitops, "time", Mock(monotonic=Mock(side_effect=[0, 1, 1850]), sleep=Mock())) as clock,
         ):
             path = Path(tmp) / "receipt.json"
             path.write_text(json.dumps(record))

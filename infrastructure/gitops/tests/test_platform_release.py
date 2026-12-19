@@ -293,10 +293,7 @@ class PlatformReleaseTests(unittest.TestCase):
             self.assertEqual(job["environment"], protected)
             self.assertEqual(job["permissions"], {"contents": "write", "actions": "read"})
             self.assertEqual(job["needs"], "gate")
-            condition = "needs.gate.outputs.ready == 'true'"
-            if env == "eks":
-                condition += " && inputs.target != 'bootstrap'"
-            self.assertEqual(job["if"], condition)
+            self.assertEqual(job["if"], "needs.gate.outputs.ready == 'true'")
             self.assertEqual(job["env"]["SOURCE_SHA"], job["steps"][0]["with"]["ref"])
             self.assertEqual(job["steps"][0]["with"]["fetch-depth"], "0")
             self.assertIn(f'platform_release.py --environment {env} --sha "$SOURCE_SHA"', job["steps"][-1]["run"])

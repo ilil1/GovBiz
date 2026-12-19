@@ -692,7 +692,10 @@ def synced(app, record, deployments, settings=None):
     return True
 
 
-def wait(sha, receipt, timeout=1200):
+def wait(sha, receipt, timeout=None):
+    if timeout is None:
+        # Initial publication can precede platform readiness and both sync stages.
+        timeout = 3900 if bootstrap_release() else 1200
     with diagnostic_stage("wait.receipt"):
         record = json.loads(receipt.read_text())
         validate_record(record, sha)

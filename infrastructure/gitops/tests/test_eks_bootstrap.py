@@ -7,7 +7,7 @@ import sys
 import subprocess
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import yaml
 
@@ -231,11 +231,12 @@ class BootstrapTests(unittest.TestCase):
             last = refs + ("\n" + rev + " refs/tags/govbiz-eks/v1.124.1" if case == "superseded" else "")
             replies = [json.dumps({"workflow_run_id": 123}), json.dumps(run), refs, "", rev, json.dumps(data), last]
             with self.subTest(case=case), patch.object(fresh, "command", side_effect=replies) as command, patch.object(fresh, "check_source"):
+                run_id = fresh.start_bootstrap()
                 if case == "success":
-                    self.assertEqual(fresh.first_release(sha, record["account"]), rev)
+                    self.assertEqual(fresh.first_release(sha, record["account"], run_id), rev)
                 else:
                     with self.assertRaises(ValueError):
-                        fresh.first_release(sha, "999999999999" if case == "account" else record["account"])
+                        fresh.first_release(sha, "999999999999" if case == "account" else record["account"], run_id)
                 self.assertIn("inputs[target]=bootstrap", command.call_args_list[0].args)
 
     def test_ready_requires_exact_gitops_revision(self):
@@ -260,6 +261,8 @@ class BootstrapTests(unittest.TestCase):
                 patch.object(fresh, "create_once"),
                 patch.object(fresh, "create_registrations") as create,
                 patch.object(fresh, "registration_state", return_value=None),
+                patch.object(fresh, "start_bootstrap", return_value=123) as start,
+                patch.object(fresh, "wait_for_platform", side_effect=lambda *_: self.assertEqual(create.call_count, 0)) as platform,
                 patch.object(fresh, "first_release", side_effect=lambda *_: self.assertEqual(create.call_count, 2) or "rev") as first,
                 patch.object(fresh, "kube"),
                 patch.object(fresh, "check_source"),
@@ -272,8 +275,10 @@ class BootstrapTests(unittest.TestCase):
                     dispatch.assert_not_called()
                 else:
                     fresh.install(self.rows, "id", "manifest", "sha", "account")
-                    first.assert_called_once_with("sha", "account")
+                    first.assert_called_once_with("sha", "account", 123)
                     dispatch.assert_not_called()
+                start.assert_called_once_with()
+                platform.assert_called_once_with("sha", 123)
                 stages = ["platform"] if fail else ["platform", "gateway", "apps"]
                 self.assertEqual([call.args for call in create.call_args_list],
                                  [(stage, self.rows[stage], "id") for stage in stages])
@@ -283,6 +288,8 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "create_once"),
             patch.object(fresh, "create_registrations"),
             patch.object(fresh, "registration_state", return_value="registered"),
+            patch.object(fresh, "start_bootstrap", side_effect=AssertionError),
+            patch.object(fresh, "wait_for_platform") as platform,
             patch.object(fresh, "first_release", side_effect=AssertionError),
             patch.object(fresh, "kube"),
             patch.object(fresh, "check_source"),
@@ -290,13 +297,16 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "ready", side_effect=[True, True, False, True]),
         ):
             fresh.install(self.rows, "id", "manifest", "sha", "account")
-            dispatch.assert_called_once_with("eks")
+            platform.assert_called_once_with("sha", None)
+            self.assertEqual(dispatch.call_args_list, [call("platform"), call("eks")])
 
     def test_first_release_failure_leaves_services_unregistered(self):
         with (
             patch.object(fresh, "create_once"),
             patch.object(fresh, "create_registrations") as create,
             patch.object(fresh, "registration_state", side_effect=["registered", None]),
+            patch.object(fresh, "start_bootstrap", return_value=123),
+            patch.object(fresh, "wait_for_platform"),
             patch.object(fresh, "first_release", side_effect=ValueError("wrong release")),
             patch.object(fresh, "kube"),
             patch.object(fresh, "check_source"),
@@ -306,7 +316,7 @@ class BootstrapTests(unittest.TestCase):
             fresh.install(self.rows, "id", "manifest", "sha", "account")
         self.assertEqual([call.args[0] for call in create.call_args_list], ["platform", "gateway"])
 
-    def test_provision_waits_for_platform_references(self):
+    def test_provision_prepares_cluster_before_dispatch(self):
         sha = "a" * 40
         account = "123456789012"
 
@@ -328,20 +338,49 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "ARGO_HASH", fresh.hashlib.sha256(b"manifest").hexdigest()),
             patch.object(fresh, "plan", return_value=self.rows) as plan,
             patch.object(fresh, "dispatch") as workflow,
-            patch.object(fresh, "verify_profiles") as baseline,
+            patch.object(fresh, "start_bootstrap") as start,
             patch.object(fresh, "install") as install,
         ):
             fresh.provision(self.inputs, account)
         plan.assert_called_once_with(self.inputs)
-        workflow.assert_called_once_with("platform")
+        workflow.assert_not_called()
+        start.assert_not_called()
+        ci.assert_called_once_with(sha)
+        install.assert_called_once()
+
+    def test_failed_or_skipped_platform_job_blocks_even_matching_tags(self):
+        for conclusion in ("failure", "cancelled", "skipped"):
+            job = {"name": "platform", "status": "completed", "conclusion": conclusion}
+            with (
+                patch.object(fresh, "check_bootstrap_run", return_value="run"),
+                patch.object(fresh, "command", return_value=json.dumps({"jobs": [job]})),
+                patch.object(fresh, "verify_profiles") as baseline,
+                self.assertRaisesRegex(ValueError, "Platform publication failed"),
+            ):
+                fresh.wait_for_platform("sha", 123)
+            baseline.assert_not_called()
+
+    def test_wait_only_for_platform_job_and_verify_published_references(self):
+        sha = "a" * 40
+        run = json.dumps({"head_sha": sha, "status": "in_progress", "run_attempt": 1})
+        pending = {"name": "backend", "status": "in_progress"}
+        done = {"name": "platform", "status": "completed", "conclusion": "success"}
+        replies = [run, json.dumps({"jobs": [pending]}), run, json.dumps({"jobs": [pending, done]}), ""]
+        with (
+            patch.object(fresh, "command", side_effect=replies) as command,
+            patch.object(fresh.time, "sleep"),
+            patch.object(fresh, "verify_profiles") as baseline,
+            patch.object(fresh, "check_source") as ci,
+        ):
+            fresh.wait_for_platform(sha, 123)
+        self.assertTrue(command.call_args_list[1].args[-1].endswith("/runs/123/jobs"))
         expected = {}
         self.assertEqual(set(fresh.OFFICIAL_APPS), set(fresh.official.CHARTS))
         for profile, name in fresh.OFFICIAL_APPS.items():
             path = fresh.ARGO / "applications/eks/platform" / profile / f"{name}.yaml"
             expected[profile] = yaml.safe_load(path.read_text())["spec"]["sources"][1]["targetRevision"]
         baseline.assert_called_once_with(fresh.ROOT, sha, "eks", {*fresh.DATA_CHARTS, *expected, "api-gateway"}, expected)
-        self.assertEqual(ci.call_count, 2)
-        install.assert_called_once()
+        ci.assert_called_once_with(sha)
 
     def test_no_infrastructure_changes_before_ci(self):
         with (

@@ -258,19 +258,61 @@ def latest_release():
     return versions[max(versions)] if versions else None
 
 
-def first_release(sha, account):
+def start_bootstrap():
     repo = gitops.release.SOURCE
     result = command("gh", "api", "--method", "POST", "-H", "X-GitHub-Api-Version: 2026-03-10",
                      f"repos/{repo}/actions/workflows/eks-release.yml/dispatches",
                      "-f", "ref=main", "-f", "inputs[target]=bootstrap")
-    run_id = json.loads(result)["workflow_run_id"]
+    return json.loads(result)["workflow_run_id"]
+
+
+def check_bootstrap_run(run_id, sha):
+    path = f"repos/{gitops.release.SOURCE}/actions/runs/{run_id}"
+    run = json.loads(command("gh", "api", path))
+    if run["head_sha"] != sha or run["status"] == "completed" or run["run_attempt"] != 1:
+        raise ValueError("Inspect the first EKS release run " + str(run_id))
+    return path
+
+
+def wait_for_platform(sha, run_id):
+    print("Checking approved platform tags and values branches", flush=True)
+    if run_id is not None:
+        # Old tags may already match. Require this run's platform job, not the entire workflow.
+        def published():
+            path = check_bootstrap_run(run_id, sha)
+            jobs = json.loads(command("gh", "api", path + "/jobs"))["jobs"]
+            for job in jobs:
+                if job["name"] == "platform" and job["status"] == "completed":
+                    if job["conclusion"] != "success":
+                        raise ValueError("Platform publication failed")
+                    return True
+            return False
+
+        wait_for(published, "Check first platform publication")
+
+    branches = {}
+    for profile in OFFICIAL_APPS:
+        lock = ROOT / official.UPSTREAM / profile / "chart.lock.yaml"
+        branches[profile] = official.branch(profile, "eks", yaml.safe_load(lock.read_text())["version"])
+
+    def baseline():
+        command("git", "fetch", "--tags", "origin", "refs/heads/deploy/values/*:refs/remotes/origin/deploy/values/*")
+        try:
+            verify_profiles(ROOT, sha, "eks", {*DATA_CHARTS, *branches, "api-gateway"}, branches)
+        except (ValueError, subprocess.CalledProcessError):
+            return False
+        return True
+
+    wait_for(baseline, "Check published platform references")
+    check_source(sha)
+
+
+def first_release(sha, account, run_id):
     tag = gitops.release_tag(run_id, 1)
     ref = "refs/tags/" + tag
 
     def published():
-        run = json.loads(command("gh", "api", f"repos/{repo}/actions/runs/{run_id}"))
-        if run["head_sha"] != sha or run["status"] == "completed" or run["run_attempt"] != 1:
-            raise ValueError("Inspect the first EKS release run " + str(run_id))
+        check_bootstrap_run(run_id, sha)
         latest = latest_release()
         return latest if latest and latest[0] == ref else None
 
@@ -300,15 +342,21 @@ def install(stages, installation, argo, sha, account):
     kube("apply", "--server-side", "-f", str(EKS / "cluster/release-rbac.yaml"))
     for resource in ("statefulset/argocd-application-controller", "deployment/argocd-repo-server"):
         kube("-n", "argocd", "rollout", "status", resource, "--timeout=300s", timeout=320)
+    run_id = None
     for stage, rows in stages.items():
         print("Preparing " + stage, flush=True)
         if stage in ("platform", "gateway", "apps"):
             check_source(sha)
             revision = None
-            if stage == "apps":
-                states = [registration_state(row, installation) for row in rows]
+            if stage == "platform":
+                states = [registration_state(row, installation) for row in stages["apps"]]
                 if states[1] is None:
-                    revision = first_release(sha, account)
+                    run_id = start_bootstrap()
+                else:
+                    dispatch("platform")
+                wait_for_platform(sha, run_id)
+            elif stage == "apps" and run_id is not None:
+                revision = first_release(sha, account, run_id)
             create_registrations(stage, rows, installation)
         else:
             for row in rows:
@@ -363,24 +411,6 @@ def provision(config, account):
         if enabled != "true":
             raise ValueError("EKS_RELEASE_ENABLED is not true")
         stages = plan(config)
-        print("Checking approved platform tags and values branches", flush=True)
-        dispatch("platform")
-
-        branches = {}
-        for profile in OFFICIAL_APPS:
-            lock = ROOT / official.UPSTREAM / profile / "chart.lock.yaml"
-            branches[profile] = official.branch(profile, "eks", yaml.safe_load(lock.read_text())["version"])
-
-        def baseline():
-            command("git", "fetch", "--tags", "origin", "refs/heads/deploy/values/*:refs/remotes/origin/deploy/values/*")
-            try:
-                verify_profiles(ROOT, sha, "eks", {*DATA_CHARTS, *branches, "api-gateway"}, branches)
-            except (ValueError, subprocess.CalledProcessError):
-                return False
-            return True
-
-        wait_for(baseline, "Check the platform-only workflow and published references")
-        check_source(sha)
         installation = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:32]
         install(stages, installation, argo.decode(), sha, account)
 

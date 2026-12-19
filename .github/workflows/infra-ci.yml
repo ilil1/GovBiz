@@ -160,6 +160,7 @@ jobs:
         run: |
           set -euo pipefail
           git ls-files --error-unmatch scripts/argocd/registration_checks.py tests/test_argocd_registration_checks.py >/dev/null
+          git ls-files --error-unmatch ../../.github/workflows/eks-release.yml tests/test_eks_release.py >/dev/null
           git ls-files --error-unmatch ../eks/scripts/bootstrap.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py tests/test_platform_release.py tests/test_eks_gitops.py >/dev/null
           for environment in eks local; do
             for profile in qdrant prefect langfuse; do

@@ -61,16 +61,18 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 ```
 
 1. AWS 계정과 대상 클러스터, 최신 main의 필수 CI, 노드 라벨과 설치 도구를 확인합니다.
-   `target=platform`으로 플랫폼 태그와 공식 차트 values 브랜치를 준비하고 검증합니다.
 2. namespace와 Retain 방식의 gp3 StorageClass, 체크섬이 고정된 Argo CD Core, 읽기 전용 배포 RBAC를 준비합니다.
 3. Secret과 PVC를 생성합니다. Langfuse 전용 PVC 4개와 Secret은 Argo CD 관리 범위 밖에 둡니다.
    EBS는 첫 Pod가 배치될 때 연결되므로 설치 전 Bound 상태를 요구하지 않습니다.
-4. MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect, Langfuse를 각각 Argo CD에 등록합니다.
+4. 업무 Application이 없으면 설치 도구가 [배포 워크플로](../../../.github/workflows/eks-release.yml)를 `target=bootstrap`으로 한 번 호출합니다. 같은 소스 커밋의 필수 CI를 확인한 뒤 두 작업이 병렬로 실행됩니다.
+   - `platform`은 변경된 플랫폼의 태그와 공식 차트 values 브랜치를 발행합니다.
+   - `backend`는 CodeBuild에서 업무 Application과 Deployment 5개가 모두 없는지 빌드 전과 태그 발행 직전에 확인합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다. 검증을 통과하면 ECR 이미지 5개와 업무 배포 태그를 발행합니다.
+5. 설치 도구는 같은 실행 ID의 `platform` 작업 성공과 태그·브랜치를 확인합니다. 이때 `backend`는 업무 Application 등록을 기다릴 수 있으므로 워크플로 전체의 완료를 기다리지 않습니다.
+   MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect, Langfuse를 각각 Argo CD에 등록합니다.
    Langfuse는 [Sync Wave](../../gitops/official-charts/README.md#langfuse-초기-설치와-애플리케이션-동기화)로 저장소를 준비합니다. 버킷 생성 Job이 성공하면 Web·Worker를 적용합니다.
    9개 Application이 모두 Synced·Healthy가 되면 Gateway를 등록하고 같은 상태가 될 때까지 기다립니다.
-5. 업무 Application이 없으면 설치 도구가 `target=bootstrap`으로 [배포 워크플로](../../../.github/workflows/eks-release.yml)를 실행합니다. CodeBuild는 빌드 전과 태그 발행 직전에 업무 Application과 Deployment 5개가 모두 없는지 검사합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다.
-6. CodeBuild가 ECR 이미지 5개와 배포 태그를 발행합니다. 설치 도구는 [GitHub 실행 API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)가 반환한 실행 ID로 `govbiz-eks/v1.<실행 ID>.1`을 찾습니다. 발행 기록의 소스 SHA·AWS 대상·이미지 5개를 검증하고 등록 직전에 main과 필수 CI, 최신 원격 태그를 다시 확인합니다.
-7. `services`를 등록하면 Argo CD가 자동 동기화를 시작합니다. CodeBuild는 Application 등록을 기다린 뒤 발행한 GitOps 커밋의 배포 결과를 확인합니다.
+6. 설치 도구는 [GitHub 실행 API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)가 반환한 실행 ID로 `govbiz-eks/v1.<실행 ID>.1`을 찾습니다. 발행 기록의 소스 SHA·AWS 대상·이미지 5개를 검증하고 등록 직전에 main과 필수 CI, 최신 원격 태그를 다시 확인합니다.
+7. `services`를 등록하면 Argo CD가 자동 동기화를 시작합니다. CodeBuild는 업무 태그 발행 후 등록 대기와 배포 결과 확인에 최초 설치에서 최대 65분, 일반 배포에서 최대 20분을 사용합니다.
    EKS의 PreSync가 빈 Ops DB를 초기화하고, PostSync가 실행 환경을 확인합니다.
    도구는 Argo의 Synced·Healthy를 확인합니다. 정확한 Git revision·이미지·hook·최종 CI는 Actions의 backend job에서 확인합니다.
    최초 설치 명령은 Vercel 전환을 제외합니다. 이후 일반 main 배포는 웹 전환까지 포함합니다.
@@ -100,6 +102,6 @@ HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/app
 여러 리소스 생성은 하나의 트랜잭션이 아닙니다. 일부만 생성된 경우 원인을 해결한 뒤 같은 설정 파일로 다시 실행합니다.
 다른 설치의 namespace·Secret·PVC 등을 자동 인계하거나 삭제하지 않습니다.
 일부 Deployment만 있거나 동기화 이력이 있는 앱의 Deployment가 전부 사라진 경우에는 자동 신규 설치로 처리하지 않습니다.
-- 업무 AppProject만 생성됐다면 새 실행의 태그를 확인한 뒤 누락된 Application을 등록합니다. 이미 업무 Application이 있으면 최초 발행을 반복하지 않습니다. 동기화가 필요하면 기존 `target=eks` 경로를 사용합니다.
+- 업무 AppProject만 생성됐다면 새 실행의 태그를 확인한 뒤 누락된 Application을 등록합니다. 이미 업무 Application이 있으면 최초 발행을 반복하지 않습니다. 이 경우 기존 절차대로 `target=platform`을 실행하고 업무 동기화가 필요할 때만 `target=eks`를 추가 실행합니다.
 권한·네트워크 문제를 해결하고 실패한 Job, Application과 Actions 로그를 먼저 확인합니다. 실패한 리소스를 자동 삭제하거나 DB를 초기화하지 않습니다.
 이전 운영 데이터를 옮기는 작업은 [기존 환경 이전 절차](../README.md)를 사용합니다.

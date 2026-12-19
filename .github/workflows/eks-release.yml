@@ -45,7 +45,7 @@ jobs:
 
   platform:
     needs: gate
-    if: needs.gate.outputs.ready == 'true' && inputs.target != 'bootstrap'
+    if: needs.gate.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: eks-production
@@ -77,7 +77,7 @@ jobs:
     if: needs.gate.outputs.ready == 'true' && inputs.target != 'platform'
     # CodeBuild supplies a short-lived AWS service role. No GitHub AWS OIDC/key.
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
-    timeout-minutes: 120
+    timeout-minutes: ${{ inputs.target == 'bootstrap' && 165 || 120 }}
     environment: eks-production
     permissions:
       contents: write # Publish immutable govbiz-eks/* tags; no direct workload writes.
