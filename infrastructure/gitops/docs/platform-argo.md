@@ -69,7 +69,7 @@ GitHub에서 위 브랜치와 태그의 쓰기 권한을 배포 작업으로 한
 
 ## 공식 차트 신규 설치
 
-`--fresh`는 한 제품씩 새 AppProject와 Application을 만듭니다. 기존 설치의 데이터와 설정을 복사하지 않습니다.
+`--fresh`는 선택한 제품의 AppProject와 Application만 서버에서 사전 검사합니다. 기존 설치의 데이터와 설정을 복사하지 않습니다.
 등록할 이름과 충돌하는 Application·AppProject·워크로드·PVC가 있으면 중단합니다.
 저장소 루트에서 승인한 클러스터의 리소스 목록을 준비합니다. 입력과 출력은 Git에 추가하지 않습니다.
 이 도구는 kubectl의 내장 Kustomize로 등록 YAML을 구성하고 Secret 이름과 입력한 리소스 목록을 읽습니다. 클러스터를 변경하지 않으며 Helm CLI가 필요하지 않습니다.
@@ -95,6 +95,8 @@ umask 077
 dir="$(mktemp -d)"
 git fetch origin --tags 'refs/heads/deploy/values/*:refs/remotes/origin/deploy/values/*'
 environment=eks
+context=$(kubectl config current-context)
+echo "$context"  # 선택한 환경의 컨텍스트인지 확인합니다.
 profile=qdrant
 case "$profile" in
   qdrant) ns=govbiz-msa ;;
@@ -102,27 +104,26 @@ case "$profile" in
   langfuse) ns=govbiz-observability ;;
   *) exit 1 ;;
 esac
-kubectl get namespace "$ns" -o json > "$dir/namespace.json"
-kubectl -n "$ns" get deployment,statefulset,service,serviceaccount,configmap,pvc,networkpolicy,job,pdb -o json > "$dir/resources.json"
-kubectl -n argocd get applications.argoproj.io,appprojects.argoproj.io -o json > "$dir/argo.json"
+kubectl --context "$context" get namespace "$ns" -o json > "$dir/namespace.json"
+kubectl --context "$context" -n "$ns" get deployment,statefulset,service,serviceaccount,configmap,pvc,networkpolicy,job,pdb -o json > "$dir/resources.json"
+kubectl --context "$context" -n argocd get applications.argoproj.io,appprojects.argoproj.io -o json > "$dir/argo.json"
 set --
 if [ "$profile" = langfuse ]; then
-  kubectl -n "$ns" get secrets -o name > "$dir/names.txt"
+  kubectl --context "$context" -n "$ns" get secrets -o name > "$dir/names.txt"
   set -- --secret-names "$dir/names.txt"
 fi
 registration=$(python3 -B infrastructure/gitops/scripts/argocd/registration.py --environment "$environment" \
-  --fresh --profile "$profile" --revision "$(git rev-parse HEAD)" \
+  --context "$context" --fresh --profile "$profile" --revision "$(git rev-parse HEAD)" \
   --inventory "$dir/namespace.json" "$dir/resources.json" "$dir/argo.json" \
   "$@" --print-path)
-kubectl -n argocd create --dry-run=server -k "$registration"
 ```
 
 검증이 통과하면 `registration`은 Git의 `argocd/applications/<환경>/platform/<제품>`을 가리킵니다. 위 명령은 서버 측 사전 검사까지만 진행합니다. 권한 범위와 두 소스를 검토하고 승인한 신규 설치에만
-`kubectl -n argocd create -k "$registration"`을 사용합니다. Application 등록 후에는 자동 동기화가 시작됩니다.
+`kubectl --context "$context" -n argocd create -k "$registration"`을 사용합니다. Application 등록 후에는 자동 동기화가 시작됩니다.
 
 ## Application 최초 등록
 
-신규 등록은 `--print-path`가 반환한 Git 디렉터리를 사용합니다. 별도 검토용 YAML이 필요할 때만 `--output`으로 권한 `0600` 파일을 만듭니다.
+신규 등록은 `--print-path`가 반환한 Git 디렉터리를 사용합니다. 도구는 `kubectl create --dry-run=server -k` 결과로 대상과 저장소를 확인하고 배포 브랜치와 태그를 검증합니다. 설정을 검토할 때는 `kubectl kustomize "$registration"`을 사용합니다.
 등록 전에 AppProject의 네임스페이스와 리소스 권한, Application의 저장소와 대상 버전, 환경별 설정의 PVC 이름을 확인합니다.
 등록 직후 Argo CD가 자동으로 동기화할 수 있습니다.
 

@@ -17,10 +17,10 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.argocd.registration import ARGO, argo_units, git_source
+from infrastructure.gitops.scripts.argocd.registration import ARGO, git_source
 from infrastructure.gitops.scripts.release.app_manifests import (
-    APP_PATH, build, overlay_values, release_files, render_apps, render_release,
-    git_references, runtime_settings, synced_version,
+    APP_PATH, build, release_files, render_apps, render_release,
+    git_references, runtime_settings,
 )
 from infrastructure.gitops.scripts.validation.check_evaluation import LANGFUSE_ORIGIN
 from infrastructure.gitops.scripts.release.deployment import commit_tree, source_checks
@@ -410,39 +410,9 @@ def register_local(fork, context):
 
 def application(fork, runtime):
     validate_local_references(runtime)
-    return list(argo_units("local", fork.url)["govbiz-local"])
-
-
-def migrate_kustomize(fork, app, runtime):
-    """Prepare a version-guarded merge patch for an installed local Helm Application."""
-    version = synced_version(app)
-    desired = application(fork, runtime)[1]
-    source = desired["spec"]["source"]
-    legacy = copy.deepcopy(app["spec"].get("source", {}))
-    helm = legacy.pop("helm", {})
-    patches = legacy.pop("kustomize", None)
-    if (app.get("kind") != "Application" or app.get("operation") or app["spec"].get("sources")
-            or any(app["metadata"].get(k) != v for k, v in desired["metadata"].items())
-            or any(app["spec"].get(k) != desired["spec"][k] for k in ("project", "destination"))
-            or legacy != source):
-        raise ValueError("Unexpected local Argo CD target or source")
-    if patches is not None and not helm:
-        previous = overlay_values(patches, WORKLOADS, legacy=True)
-        settings = local_settings(ROOT)
-        expected = git_references(settings)
-        for name, config in previous.items():
-            service = "ops-service" if name.startswith("ops-service-release-") else name
-            public = settings.get(service, {})
-            if ("nodeSelector" in config and config["nodeSelector"] != public.get("nodeSelector", {})
-                    or config.get("existingClaim") != expected[service].get("existingClaim")
-                    or "env" in config and references(config["env"], public.get("env", {})) != expected[service]["env"]):
-                raise ValueError("Installed environment, node placement or results PVC differs")
-    elif patches is not None or helm != {"valuesObject": {"runtime": runtime_values(runtime)}}:
-        raise ValueError("Installed environment, node placement or results PVC differs from Helm")
-    return {
-        "metadata": {"resourceVersion": version},
-        "spec": {"source": {"helm": None, "kustomize": None}},
-    }
+    project, app = build(LOCAL_SERVICES)
+    git_source(project, app, fork.url)
+    return project, app
 
 
 def publish_tag(root, fork, sha, tag, files, recheck, *, tag_prefix=TAG_PREFIX):
@@ -476,35 +446,17 @@ def main():
     publish.add_argument("--kubectl", default="kubectl")
     register = sub.add_parser("register", help="Check live local references and register with kubectl create -k")
     register.add_argument("--context", required=True)
-    migrate = sub.add_parser("migrate-kustomize")
-    migrate.add_argument("--application", type=Path, required=True)
-    for command in (sub.add_parser("application"), migrate):
-        command.add_argument("--runtime", type=Path, required=True)
-        output = command.add_mutually_exclusive_group(required=True)
-        output.add_argument("--output", type=Path)
-        if command is not migrate:
-            output.add_argument("--print-path", action="store_true", help="Print the checked Git directory for kubectl create -k")
+    review = sub.add_parser("application")
+    review.add_argument("--runtime", type=Path, required=True)
+    review.add_argument("--print-path", action="store_true", required=True)
     args = parser.parse_args()
     if args.action != "publish":
         fork = from_origin(ROOT).require_personal_publish()
         if args.action == "register":
             register_local(fork, args.context)
-            return
-        runtime = json.loads(args.runtime.read_text())
-        if args.action == "application":
-            if args.print_path:
-                validate_local_references(runtime)
-                print(LOCAL_SERVICES)
-                return
-            payload = yaml.safe_dump_all(application(fork, runtime), sort_keys=False)
         else:
-            patch = migrate_kustomize(fork, json.loads(args.application.read_text()), runtime)
-            payload = json.dumps(patch) + "\n"
-        # Env values may contain private configuration. Never print or publish them.
-        fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as output:
-            output.write(payload)
-        print("Automatic Argo configuration prepared; cluster unchanged.")
+            validate_local_references(json.loads(args.runtime.read_text()))
+            print(LOCAL_SERVICES)
         return
     fork = from_ci().require_personal_publish()
     if (

@@ -2,7 +2,14 @@
 
 import json
 
-from infrastructure.gitops.scripts.release.app_manifests import CLAIM, HOOKS, OPS, POD, RUNNER, target
+from infrastructure.gitops.scripts.release.app_manifests import HOOKS, OPS, RUNNER, namespace
+
+POD = "/spec/template/spec/"
+CLAIM = "volumes/0/persistentVolumeClaim/claimName"
+
+
+def target(name):
+    return {"kind": "Job" if name in HOOKS else "Deployment", "name": name, "namespace": namespace(name)}
 
 
 def runtime_overlay(values):

@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -94,9 +93,20 @@ def index_inventory(rows):
     return inventory
 
 
-def fresh_install(repo, rows, profile, *, environment="eks", secret_names=frozenset()):
+def fresh_install(repo, rows, profile, preview, *, environment="eks", secret_names=frozenset()):
     name = OFFICIAL_APPS[profile]
-    project, app = argo_units(environment, repo)[name]
+    project, app = preview
+    if (identity(project) != ("argocd", "AppProject", name)
+            or identity(app) != ("argocd", "Application", name)
+            or app["spec"]["project"] != name
+            or "FailOnSharedResource=true" not in app["spec"]["syncPolicy"]["syncOptions"]):
+        raise ValueError("Unexpected platform registration or shared resource policy")
+    git_source(project, app, repo)
+    chart, ref = app["spec"]["sources"]
+    if ((chart["chart"], chart["repoURL"]) != official.CHARTS[profile]
+            or ref["targetRevision"] != official.branch(profile, environment, chart["targetRevision"])
+            or chart["helm"]["valueFiles"] != ["$values/" + official.values_path(profile, environment)]):
+        raise ValueError("Unexpected chart or values source")
     namespace = app["spec"]["destination"]["namespace"]
     if not any(row["kind"] == "Namespace" and row["metadata"]["name"] == namespace
                and not row["metadata"].get("deletionTimestamp") for row in rows):
@@ -119,9 +129,8 @@ def main():
     parser.add_argument("--profile", required=True, choices=sorted(OFFICIAL_APPS), action="append")
     parser.add_argument("--fresh", action="store_true", required=True, help="Confirm a new installation")
     parser.add_argument("--secret-names", type=Path, help="Langfuse only, output of kubectl get secrets -o name")
-    output = parser.add_mutually_exclusive_group(required=True)
-    output.add_argument("--output", type=Path)
-    output.add_argument("--print-path", action="store_true", help="Print the checked Git directory for kubectl create -k")
+    parser.add_argument("--context", required=True, help="kubectl context for server-side dry-run")
+    parser.add_argument("--print-path", action="store_true", required=True, help="Print the checked directory for kubectl create -k")
     args = parser.parse_args()
     if len(args.profile) != 1:
         parser.error("Provide exactly one --profile")
@@ -131,8 +140,8 @@ def main():
     if bool(args.secret_names) != (profile == "langfuse"):
         parser.error("--secret-names is required only for Langfuse")
     try:
-        if args.output and args.output.resolve().is_relative_to(ROOT):
-            raise ValueError("Keep the private Application file outside Git")
+        if not args.context.strip():
+            raise ValueError("Specify a kubectl context")
         rows = []
         for path in args.inventory:
             data = json.loads(path.read_bytes())
@@ -144,17 +153,15 @@ def main():
                 if not re.fullmatch(r"secret/[a-z0-9.-]+", line):
                     raise ValueError("Supply only Secret resource names")
                 names.add(line.split("/")[1])
-        docs = fresh_install(repo, rows, profile,
+        directory = ARGO / "applications" / args.environment / "platform" / profile
+        preview = subprocess.check_output([
+            "kubectl", "--context", args.context, "-n", "argocd", "create",
+            "--dry-run=server", "-k", str(directory), "-o", "yaml",
+        ])
+        docs = fresh_install(repo, rows, profile, yaml.safe_load_all(preview),
                              environment=args.environment, secret_names=names)
         verify_baseline(ROOT, args.revision, args.environment, docs)
-        if args.print_path:
-            print(ARGO / "applications" / args.environment / "platform" / profile)
-            return
-        payload = yaml.safe_dump_all(docs, sort_keys=False)
-        fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(payload)
-        print(f"Prepared {len(docs) // 2} private Argo Applications; nothing applied.")
+        print(directory)
     except official.ChartMismatch as error:
         raise SystemExit(f"신규 설치 차단 · {error} · 변경 파일을 생성하지 않았습니다.") from None
     except (ValueError, TypeError, KeyError, AttributeError, OSError, subprocess.SubprocessError, tarfile.TarError, yaml.YAMLError) as error:

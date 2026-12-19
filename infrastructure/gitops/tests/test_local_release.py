@@ -12,8 +12,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from infrastructure.gitops.scripts.release.app_manifests import check_runner, git_references
-from test_legacy_overlay import runtime_overlay
+from infrastructure.gitops.scripts.release.app_manifests import check_runner
 from infrastructure.gitops.scripts.release import local_release as release
 import yaml
 from infrastructure.gitops.scripts.release.deployment import commit_tree
@@ -200,7 +199,7 @@ class LocalRegistrationTests(unittest.TestCase):
         create = base + ["-n", "argocd", "create", "-k", str(release.LOCAL_SERVICES)]
         with (patch("sys.argv", ["local_release", "register", "--context", "kind-local"]),
               patch.object(release, "from_origin", return_value=FORK),
-              patch.object(release, "argo_units", side_effect=AssertionError("Unexpected YAML scan")),
+              patch.object(release, "application", side_effect=AssertionError("Unexpected YAML scan")),
               patch.object(release, "validate_local_references") as validate,
               patch.object(subprocess, "check_output", side_effect=[b'{"items":[]}', preview]) as read,
               patch.object(subprocess, "run") as write):
@@ -238,7 +237,7 @@ class LocalReleaseTests(unittest.TestCase):
             argv = ["local_release", "application", "--runtime", str(runtime), "--print-path"]
             output = io.StringIO()
             with (patch("sys.argv", argv), patch.object(release, "from_origin", return_value=FORK),
-                  patch.object(release, "argo_units", side_effect=AssertionError("Unexpected YAML scan")),
+                  patch.object(release, "application", side_effect=AssertionError("Unexpected YAML scan")),
                   patch.object(release, "validate_local_references") as validate, redirect_stdout(output)):
                 release.main()
                 validate.assert_called_once_with({})
@@ -478,28 +477,7 @@ class LocalReleaseTests(unittest.TestCase):
         self.assertNotIn("kustomize", app["spec"]["source"])
         self.assertNotIn(b"old-runtime-image", b"".join(files.values()))
         self.assertIn(b"claimName: restored-results", files["release/evaluation-runner.yaml"])
-        values = git_references(release.local_settings(release.ROOT))
-        old = copy.deepcopy(app)
-        old["metadata"]["resourceVersion"] = "18"
-        old["status"] = {
-            "sync": {"status": "Synced", "revision": "abc"}, "health": {"status": "Healthy"},
-            "operationState": {"phase": "Succeeded", "syncResult": {"revision": "abc"}},
-        }
-        old["spec"]["source"]["kustomize"] = runtime_overlay(values)
-        self.assertIsNone(release.migrate_kustomize(FORK, old, runtime)["spec"]["source"]["kustomize"])
-        previous = release.runtime_values(runtime)
-        del old["spec"]["source"]["kustomize"]
-        old["spec"]["source"]["helm"] = {"valuesObject": {"runtime": previous}}
-        self.assertEqual(release.migrate_kustomize(FORK, old, runtime), {
-            "metadata": {"resourceVersion": "18"},
-            "spec": {"source": {"helm": None, "kustomize": None}},
-        })
-        previous[release.RUNNER]["existingClaim"] = "other"
-        with self.assertRaisesRegex(ValueError, "PVC"):
-            release.migrate_kustomize(FORK, old, runtime)
-        old["status"]["operationState"]["phase"] = "Running"
-        with self.assertRaisesRegex(ValueError, "fully synced"):
-            release.migrate_kustomize(FORK, old, runtime)
+        values = release.git_references(release.local_settings(release.ROOT))
         wrong = copy.deepcopy(runtime)
         wrong["items"].pop()
         with self.assertRaises(ValueError):

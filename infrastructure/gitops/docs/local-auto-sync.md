@@ -85,23 +85,7 @@ AI와 Ops의 `LLMOPS_PROMPT_RELEASES_ENABLED`, AI의 `LANGFUSE_ENABLED`는 검�
 Ops API·sync와 배포 전후 두 Job에 같은 설정을 적용합니다. 이미지·명령은 검증된 태그에서 읽습니다.
 자원 한도·probe 등 나머지 항목은 앱의 base와 overlay에서 관리합니다.
 
-**기존 Helm 또는 환경변수나 PVC를 패치하는 Kustomize Application을 전환할 때**는 3단계의 첫 Kustomize 태그 발행 전에 발행을 잠시 보류합니다.
-마지막 동기화가 성공했고 `Synced / Healthy` 상태인지 확인합니다. 4단계의 Deployment 목록과 기존 Application을
-비공개 경로에 백업한 뒤 다음 명령으로 전환용 패치만 생성합니다.
-
-```bash
-umask 077
-dir=infrastructure/gitops/.local/auto-sync
-kubectl -n argocd get application govbiz-local -o json > "$dir/old.json"
-python -B infrastructure/gitops/scripts/release/local_release.py migrate-kustomize \
-  --application "$dir/old.json" --runtime "$dir/runtime.json" \
-  --output "$dir/kustomize.patch.json"
-```
-
-기존 참조와 설치 환경이 다르면 중단합니다. 이전 태그에서 Application 패치를 제거하면 Secret 참조와 PVC 연결이 누락될 수 있으므로 새 태그 확인까지 동기화 창으로 자동 동기화를 차단합니다. 검토한 merge patch는 현재 `resourceVersion`일 때만 적용합니다.
-운영자가 `kubectl -n argocd patch application govbiz-local --type merge --patch-file "$dir/kustomize.patch.json"`으로
-전환한 뒤 첫 Kustomize 태그를 발행합니다. 기존 Helm 태그에는 Kustomization이 없어 일시적으로 비교 오류가 날 수 있습니다.
-이때 과거 태그를 강제 동기화하지 않습니다. 기존 단일 Application에서는 아래 5·6단계를 건너뜁니다.
+이미 `govbiz-local`이 등록되어 있으면 다시 생성하지 않습니다. 기존 등록 상태와 배포 태그를 확인합니다.
 
 5. 로컬 watcher를 종료하고 기존 웹·업무 4개·실행기 Application의 자동 sync를 끈 뒤 진행 중인 operation이 없는지 확인합니다. 해당 Application만 **리소스를 남기는 orphan 방식**으로 해제하고 기존 Argo tracking annotation/label도 해당 업무 리소스에서만 정리합니다. Prefect·관측·데이터 Application은 유지합니다. `FailOnSharedResource=true`를 끄거나 강제 동기화로 충돌을 무시하지 않습니다.
 6. 확인한 로컬 컨텍스트를 지정해 신규 등록합니다. `register`는 현재 Deployment를 다시 조회해 Secret·PVC 참조와 노드 배치를 확인합니다.

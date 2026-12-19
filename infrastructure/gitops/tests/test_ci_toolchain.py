@@ -53,7 +53,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "kubectl kustomize applications/overlays/local/evaluation-runner"),
             ("kubernetes-manifests", "scripts/validation/check_kubernetes.py"),
             ("kubernetes-manifests", "scripts/argocd/registration.py --help"),
-            ("kubernetes-manifests", "--fresh --inventory --secret-names --revision"),
+            ("kubernetes-manifests", "--fresh --context --inventory --secret-names --revision"),
             ("kubernetes-manifests", "tests/test_platform_release.py tests/test_eks_gitops.py"),
             ("kubernetes-manifests", "tests/test_argocd_registration.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py"),
             ("kubernetes-manifests", "../eks/scripts/bootstrap.py --help"),

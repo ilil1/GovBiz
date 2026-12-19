@@ -206,9 +206,10 @@ class PlatformArgoTests(unittest.TestCase):
     def test_inventory_requires_live_namespace_without_reading_chart_files(self):
         for rows in ([], [{"kind": "Namespace", "metadata": {"name": MSA, "deletionTimestamp": "pending"}}]):
             with self.assertRaisesRegex(official.ChartMismatch, "missing namespace"):
-                argo.fresh_install(REPO, rows, "qdrant")
+                argo.fresh_install(REPO, rows, "qdrant", build(argo.ARGO / "applications/eks/platform/qdrant"))
         with patch.object(official, "package", side_effect=AssertionError("CI only")):
-            _, app = argo.fresh_install(REPO, [{"kind": "Namespace", "metadata": {"name": MSA}}], "qdrant")
+            _, app = argo.fresh_install(REPO, [{"kind": "Namespace", "metadata": {"name": MSA}}], "qdrant",
+                                        build(argo.ARGO / "applications/eks/platform/qdrant"))
         self.assertEqual(app["spec"]["destination"]["namespace"], MSA)
 
     def test_fresh_install_with_stock_helm_for_each_environment(self):
@@ -227,7 +228,8 @@ class PlatformArgoTests(unittest.TestCase):
                         rows += [row for row in self.rows if row["kind"] == prerequisite
                                  and row["metadata"]["namespace"] == ns
                                  and row["metadata"]["name"] in official.LANGFUSE_STORES]
-                    project, app = argo.fresh_install(REPO, rows, profile,
+                    preview = build(argo.ARGO / "applications" / environment / "platform" / profile)
+                    project, app = argo.fresh_install(REPO, rows, profile, preview,
                                              environment=environment, secret_names=secrets)
                     self.assertEqual({r["kind"] for r in project["spec"]["namespaceResourceWhitelist"]}, set(kinds))
                     self.assertNotIn("source", app["spec"])
@@ -272,7 +274,7 @@ class PlatformArgoTests(unittest.TestCase):
                         official.check_inventory(profile, ns, {**inventory, key: existing},
                                              secrets, environment)
 
-    def test_fresh_cli_generates_only_after_published_baseline(self):
+    def test_fresh_cli_checks_only_selected_preview_and_published_baseline(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(argo, "ROOT", self.root):
             ns = "govbiz-observability"
             rows = [{"kind": "Namespace", "metadata": {"name": ns}}] + [
@@ -280,39 +282,45 @@ class PlatformArgoTests(unittest.TestCase):
                 and row["metadata"]["name"] in official.LANGFUSE_STORES]
             inventory_file = Path(directory) / "input.json"
             names = Path(directory) / "secret-names"
-            out = Path(directory) / "app.yaml"
             inventory_file.write_text(json.dumps({"kind": "List", "items": rows}))
             names.write_text("secret/langfuse-runtime\nsecret/langfuse-storage\n")
             args = ["registration", "--inventory", str(inventory_file), "--profile", "langfuse",
-                    "--fresh", "--secret-names", str(names), "--revision", self.sha, "--output", str(out)]
+                    "--fresh", "--secret-names", str(names), "--revision", self.sha, "--context", "test-eks", "--print-path"]
             version = yaml.safe_load(self.files[official.UPSTREAM + "/langfuse/chart.lock.yaml"])["version"]
             ref = "refs/remotes/origin/" + official.branch("langfuse", "eks", version)
             git_bytes(self.root, "update-ref", ref, self.sha)
-            with patch("sys.argv", args), redirect_stdout(io.StringIO()):
+            path = argo.ARGO / "applications/eks/platform/langfuse"
+            preview = yaml.safe_dump_all(build(path)).encode()
+            check_output = subprocess.check_output
+
+            def dry_run(cmd, **kwargs):
+                if cmd[0] != "kubectl":
+                    return check_output(cmd, **kwargs)
+                self.assertEqual(cmd, ["kubectl", "--context", "test-eks", "-n", "argocd", "create",
+                                       "--dry-run=server", "-k", str(path), "-o", "yaml"])
+                return preview
+
+            result = io.StringIO()
+            with (patch("sys.argv", args), redirect_stdout(result),
+                  patch.object(argo, "argo_units", side_effect=AssertionError("Unexpected YAML scan")),
+                  patch.object(subprocess, "check_output", side_effect=dry_run)):
                 with self.assertRaises(SystemExit):
                     argo.main()
-                self.assertFalse(out.exists())
+                self.assertEqual(result.getvalue(), "")
                 git_bytes(self.root, "tag", "govbiz-values-eks/langfuse/v1.12.1", self.sha)
                 argo.main()
-            result = io.StringIO()
-            with patch("sys.argv", args[:-2] + ["--print-path"]), redirect_stdout(result):
-                argo.main()
-            directory_out = Path(result.getvalue().strip())
-            self.assertEqual(directory_out, argo.ARGO / "applications/eks/platform/langfuse")
-            self.assertEqual(build(directory_out), list(yaml.safe_load_all(out.read_bytes())))
-            project, application = yaml.safe_load_all(out.read_bytes())
-            self.assertEqual(out.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(project["spec"]["sourceRepos"], [official.CHARTS["langfuse"][1], REPO])
-            self.assertEqual(application["spec"]["sources"][1]["ref"], "values")
-            self.assertNotIn("valuesObject", out.read_text())
+                self.assertEqual(result.getvalue().strip(), str(path))
+                preview = preview.replace(REPO.encode(), b"unexpected-origin")
+                with self.assertRaises(SystemExit):
+                    argo.main()
 
     def test_fresh_cli_requires_explicit_profile_and_no_existing_application(self):
         for args in ([], ["--profile", "redis"], ["--profile", "qdrant", "--profile", "prefect"]):
-            with patch("sys.argv", ["registration", "--fresh", "--inventory", "input", "--output", "out",
+            with patch("sys.argv", ["registration", "--fresh", "--inventory", "input", "--context", "test-eks", "--print-path",
                                     "--revision", self.sha, *args]), patch("sys.stderr", io.StringIO()):
                 with self.assertRaises(SystemExit):
                     argo.main()
         rows = [{"kind": "Namespace", "metadata": {"name": MSA}},
                 {"kind": "Application", "metadata": {"name": "govbiz-data-qdrant", "namespace": "argocd"}}]
         with self.assertRaisesRegex(official.ChartMismatch, "existing Argo"):
-            argo.fresh_install(REPO, rows, "qdrant")
+            argo.fresh_install(REPO, rows, "qdrant", build(argo.ARGO / "applications/eks/platform/qdrant"))

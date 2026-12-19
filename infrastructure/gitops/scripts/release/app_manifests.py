@@ -1,6 +1,5 @@
 """Build self-contained Kustomize releases and validate existing installation references."""
 
-import json
 import re
 import subprocess
 import tempfile
@@ -17,8 +16,6 @@ APP_PATH = PREFIX + "applications"
 RUNNER = "evaluation-runner"
 OPS = "ops-service"
 HOOKS = tuple(f"{OPS}-release-{phase}" for phase in ("prepare", "resume"))
-POD = "/spec/template/spec/"
-CLAIM = "volumes/0/persistentVolumeClaim/claimName"
 API = "kustomize.config.k8s.io/v1beta1"
 
 
@@ -244,71 +241,6 @@ def render_apps(checkout, profile, images, kubectl="kubectl"):
 
 def namespace(name):
     return "govbiz-evaluation" if name == RUNNER else "govbiz-msa"
-
-
-def target(name):
-    return {"kind": "Job" if name in HOOKS else "Deployment", "name": name, "namespace": namespace(name)}
-
-
-def synced_version(app):
-    status = app.get("status", {})
-    operation = status.get("operationState", {})
-    revision = status.get("sync", {}).get("revision")
-    version = app["metadata"].get("resourceVersion")
-    if not (
-        not app.get("operation") and status.get("sync", {}).get("status") == "Synced"
-        and status.get("health", {}).get("status") == "Healthy"
-        and operation.get("phase") == "Succeeded" and revision
-        and operation.get("syncResult", {}).get("revision") == revision and version
-    ):
-        raise ValueError("Export a healthy, fully synced Application with its resourceVersion")
-    return version
-
-
-def overlay_values(overlay, workloads, *, legacy=False):
-    """Reject other selectors, duplicate paths, commands, image changes and partial ownership."""
-    if not isinstance(overlay, dict) or set(overlay) != {"patches"} or not isinstance(overlay["patches"], list):
-        raise ValueError("Unexpected Kustomize overrides")
-    expected = set(workloads) | set(HOOKS)
-    result = {}
-    for item in overlay["patches"]:
-        name = item.get("target", {}).get("name")
-        if (name not in expected or item["target"] != target(name)
-                or set(item) != {"target", "patch"} or not isinstance(item["patch"], str)):
-            raise ValueError("Unexpected or duplicate Kustomize target")
-        expected.remove(name)
-        fields = {}
-        operations = json.loads(item["patch"])
-        if not isinstance(operations, list):
-            raise ValueError("Expected JSON patch operations")
-        for op in operations:
-            if (not isinstance(op, dict) or set(op) != {"op", "path", "value"}
-                    or op["op"] not in (("add", "replace") if legacy else ("add",))
-                    or not op["path"].startswith(POD) or op["path"] in fields):
-                raise ValueError("Unexpected or duplicate Kustomize operation")
-            fields[op["path"]] = op["value"]
-        value = {}
-        if not legacy or name != RUNNER or POD + "containers/0/env" in fields:
-            env = fields.pop(POD + "containers/0/env", None)
-            if not isinstance(env, list):
-                raise ValueError("Ops trace runtime configuration is missing" if name == OPS or name in HOOKS
-                                 else "Missing service environment")
-            if name == OPS and fields.pop(POD + "containers/1/env", None) != env:
-                raise ValueError("Ops API and sync environment must agree")
-            value["env"] = env
-        if legacy and POD + "nodeSelector" in fields:
-            value["nodeSelector"] = fields.pop(POD + "nodeSelector")
-        if name == RUNNER:
-            claim = fields.pop(POD + CLAIM, None)
-            if not isinstance(claim, str) or not claim:
-                raise ValueError("Missing existing results PVC")
-            value["existingClaim"] = claim
-        if fields:
-            raise ValueError("Unsupported Kustomize override")
-        result[name] = value
-    if expected:
-        raise ValueError("Missing Kustomize workload or hook")
-    return result
 
 
 def release_files(workloads):

@@ -161,7 +161,7 @@ jobs:
           set -euo pipefail
           git ls-files --error-unmatch tests/test_argocd_registration.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py tests/test_platform_release.py tests/test_eks_gitops.py >/dev/null
           usage="$(python -B scripts/argocd/registration.py --help)"
-          for flag in --fresh --inventory --secret-names --revision --print-path; do
+          for flag in --fresh --context --inventory --secret-names --revision --print-path; do
             grep -Fq -- "$flag" <<< "$usage"
           done
           python -B ../eks/scripts/bootstrap.py --help >/dev/null
