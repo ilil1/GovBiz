@@ -34,6 +34,32 @@ class PlatformReleaseTests(unittest.TestCase):
         self.commit()
         self.recheck = Mock()
 
+    def test_release_rbac_branch_requires_ci_and_only_moves_for_rbac(self):
+        path = release.RELEASE_RBAC_PATH + "/release-rbac.yaml"
+        self.files[path] = b"rbac"
+        self.commit()
+        initial = self.sha
+        ref = "refs/heads/" + release.RELEASE_RBAC_BRANCH
+
+        def publish():
+            return release.publish_release_rbac(self.root, self.origin, self.sha, self.recheck)
+
+        self.recheck.side_effect = ValueError("CI failed")
+        with self.assertRaisesRegex(ValueError, "CI failed"):
+            publish()
+        self.assertEqual(git_bytes(self.root, "ls-remote", self.origin, ref), b"")
+        self.recheck.side_effect = None
+        self.assertEqual(publish(), initial)
+        self.assertEqual(publish(), initial)
+        self.files["README.md"] = b"unrelated"
+        self.commit()
+        self.assertEqual(publish(), initial)
+        self.files[path] += b" changed"
+        self.commit()
+        self.assertEqual(publish(), self.sha)
+        self.assertEqual(git_bytes(self.root, "ls-remote", self.origin, ref).split()[0].decode(), self.sha)
+        self.assertEqual(self.recheck.call_count, 3)
+
     def set_image(self, name, environment, **changes):
         path = release.DATA_CHARTS[name] + "/" + release.data_values_file(name, environment)
         values = yaml.safe_load(self.files[path])

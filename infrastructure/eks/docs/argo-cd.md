@@ -37,7 +37,7 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 
 - `gitops.py`: 검증된 소스의 Kustomize 렌더링, 불변 `govbiz-eks/v1.RUN.ATTEMPT` 태그 발행,
   등록된 Application의 설정 확인과 읽기 전용 동기화 검증을 제공합니다.
-- `release-rbac.yaml`: CodeBuild의 patch·scale·exec·Job 생성 권한을 제거하고 지정 리소스의 get만 허용합니다.
+- [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 Deployment 5개와 업무 Application의 `get`만 허용합니다.
 - 2026-10-12 최초 점검에서는 앱 6개가 Ready 1/1이었지만 Application CRD가 없었습니다.
   자동 배포 workflow가 이미 활성화돼 있어 Argo 소유권 사전 검사에서 실패했습니다.
 - 같은 날 시드니 `govbiz-eks`에 체크섬을 확인한 Argo CD Core 3.5.3을 설치하고

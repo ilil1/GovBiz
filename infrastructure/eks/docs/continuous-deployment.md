@@ -144,7 +144,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 
 빈 클러스터에서 시작할 때는 [신규 설치](bootstrap.md) 순서를 따른다. 아래 2·3·5·6·8단계의 AWS 및 GitHub 기반 설정을 준비한 뒤
 `bootstrap.py`를 실행한다. 도구가 Argo CD 설치, RBAC와 Application 등록, 최초 EKS 배포를 담당한다.
-첫 설치는 Argo CD와 기본 리소스를 준비한 뒤 `target=bootstrap`을 한 번 요청한다. 플랫폼 설정과 업무 배포 설정을 같은 실행에서 병렬로 발행하고, 플랫폼과 Gateway 동기화 후 업무 Application을 등록한다.
+첫 설치는 Argo CD와 기본 리소스를 준비하고 배포 검증 권한의 동기화를 확인한 뒤 `target=bootstrap`을 한 번 요청한다. 플랫폼 설정과 업무 배포 설정을 같은 실행에서 병렬로 발행하고, 플랫폼과 Gateway 동기화 후 업무 Application을 등록한다.
 이 실행은 업무 Application과 Deployment 5개가 없는 환경에서만 이미지와 태그를 먼저 발행한다. CodeBuild는 클러스터를 읽기만 하며 설치 도구가 `services`를 등록하면 정확한 GitOps 커밋과 이미지, 훅을 확인한다.
 `target=bootstrap`은 설치 도구 전용이다. 단독 실행하면 등록을 기다리다가 시간 초과될 수 있다.
 기존 환경의 `target=eks`는 Argo 소유권 검사를 유지한다. 두 방식 모두 웹 전환을 제외한다. 일반 자동 배포와 `target=all`은 웹 전환까지 수행한다.
@@ -161,9 +161,9 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
    최초에는 `EnableWebhook=false`로 ECR 5개·CodeBuild·로그·전용 IAM 역할·SG·EKS access entry만 준비한다.
    새 VPC·노드·DB·OIDC provider는 만들지 않는다. 기존 동명 ECR 저장소를 삭제해서 맞추지 않는다.
 4. [최초 설치](bootstrap.md)에서 등록한 Argo CD와 AppProject·Application 상태를 확인한다.
-   관리자 kubeconfig로 [`release-rbac.yaml`](../cluster/release-rbac.yaml)을 적용해 CodeBuild 권한을
-   지정한 5개 Deployment와 `argocd/govbiz-eks` Application의 `get`만으로 축소한다.
-   기존 patch·scale·Pod exec·Job 생성 권한을 제거하고 실제 CodeBuild 역할로 거절 여부를 확인한다.
+   Argo CD가 [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)를 먼저 동기화한다.
+   CodeBuild 그룹은 지정한 Deployment 5개와 `argocd/govbiz-eks` Application만 `get`으로 조회한다.
+   실제 CodeBuild 역할로 쓰기 권한이 거절되는지 확인한다.
 5. 개인 GitHub 저장소 `ilil1/GovBiz`의 **Settings → Environments → `eks-production`**을 만들고
    deployment branch를 **`main`만** 허용한다. CodeBuild 프로젝트와 GitHub App도 이 저장소로 제한한다.
    main 보호 규칙의 필수 CI를 유지한다. 운영자 ID 필터를 통과하는 사용자만 배포를 시작한다.

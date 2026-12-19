@@ -14,6 +14,10 @@ REQUIRED = (
     "README.md",
     "kind/local.yaml",
     "argocd/argocd-config.yaml",
+    "argocd/release-rbac/Kustomization",
+    "argocd/release-rbac/release-rbac.yaml",
+    *(f"argocd/{kind}/eks/release-rbac/{file}" for kind in ("applications", "projects")
+      for file in ("Kustomization", "govbiz-eks-release.yaml")),
     *(f"argocd/applications/{env}/Kustomization" for env in ("eks", "local", "local-evaluation")),
     *(f"argocd/projects/{env}/Kustomization" for env in ("eks", "local", "local-evaluation")),
     *(f"argocd/{kind}/{env}/{stage}/Kustomization"

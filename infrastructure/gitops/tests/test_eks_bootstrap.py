@@ -143,9 +143,9 @@ class BootstrapTests(unittest.TestCase):
             self.assertNotIn("spec", update)
             merge(obj, update)
 
-        stages = {**self.rows, "autoscaler": fresh.registration_names(["govbiz-cluster-autoscaler"])}
+        stages = {**self.rows, "release-rbac": fresh.registration_names(["govbiz-eks-release"]), "autoscaler": fresh.registration_names(["govbiz-cluster-autoscaler"])}
         for stage, folder in (("platform", "platform"), ("gateway", "gateway"), ("apps", "services"),
-                              ("autoscaler", "platform/cluster-autoscaler")):
+                              ("release-rbac", "release-rbac"), ("autoscaler", "platform/cluster-autoscaler")):
             live = {}
             with patch.object(fresh, "kube", side_effect=kube), patch.object(
                 fresh.tempfile, "TemporaryDirectory", side_effect=AssertionError("Unexpected temporary overlay")
@@ -260,10 +260,10 @@ class BootstrapTests(unittest.TestCase):
     def test_install_stages_are_ordered_and_failed_platform_blocks_workloads(self):
         for fail in (False, True):
             with (
-                patch.object(fresh, "create_once"),
+                patch.object(fresh, "create_once"), patch.object(fresh, "sync_release_rbac") as rbac,
                 patch.object(fresh, "create_registrations") as create,
                 patch.object(fresh, "registration_state", return_value=None),
-                patch.object(fresh, "start_bootstrap", return_value=123) as start,
+                patch.object(fresh, "start_bootstrap", side_effect=lambda: rbac.assert_called_once_with("id", "sha") or 123) as start,
                 patch.object(fresh, "wait_for_platform", side_effect=lambda *_: self.assertEqual(create.call_count, 0)) as platform,
                 patch.object(fresh, "first_release", side_effect=lambda *_: self.assertEqual(create.call_count, 2) or "rev") as first,
                 patch.object(fresh, "kube"),
@@ -287,7 +287,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_retry_with_existing_application_never_requests_initial_release(self):
         with (
-            patch.object(fresh, "create_once"),
+            patch.object(fresh, "create_once"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "create_registrations"),
             patch.object(fresh, "registration_state", return_value="registered"),
             patch.object(fresh, "start_bootstrap", side_effect=AssertionError),
@@ -304,7 +304,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_first_release_failure_leaves_services_unregistered(self):
         with (
-            patch.object(fresh, "create_once"),
+            patch.object(fresh, "create_once"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "create_registrations") as create,
             patch.object(fresh, "registration_state", side_effect=["registered", None]),
             patch.object(fresh, "start_bootstrap", return_value=123),
@@ -343,6 +343,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "start_bootstrap") as start,
             patch.object(fresh, "core_installed", side_effect=[False, True]),
             patch.object(fresh, "install_autoscaler") as autoscaler,
+            patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "install") as install,
         ):
             fresh.provision(self.inputs, account)
@@ -353,6 +354,7 @@ class BootstrapTests(unittest.TestCase):
         start.assert_not_called()
         self.assertEqual(ci.call_args_list, [call(sha), call(sha)])
         install.assert_called_once()
+        rbac.assert_called_once_with(install.call_args.args[1], sha)
 
     def test_failed_or_skipped_platform_job_blocks_even_matching_tags(self):
         for conclusion in ("failure", "cancelled", "skipped"):
@@ -542,3 +544,53 @@ class AutoscalerBootstrapTests(unittest.TestCase):
                 fresh.check_autoscaler_conflicts()
             for query in kube.call_args_list:
                 self.assertIn("get", query.args)
+
+
+class ReleaseRbacTests(unittest.TestCase):
+    def test_sync_uses_published_revision_before_dispatch_and_resumes_partial_registration(self):
+        for states in ([None, None], ["registered", None], ["registered", "registered"]):
+            with (self.subTest(states=states), patch.object(fresh, "registration_state", side_effect=states),
+                  patch.object(fresh, "check_source"), patch.object(fresh, "check_release_roles") as verify,
+                  patch.object(fresh, "publish_release_rbac", return_value="published"),
+                  patch.object(fresh, "create_registrations") as create,
+                  patch.object(fresh, "ready", return_value=True) as ready):
+                fresh.sync_release_rbac("ours", "sha")
+                rows = fresh.registration_names(["govbiz-eks-release"])
+                ready.assert_called_once_with(rows, "published")
+                if states[1] is None:
+                    create.assert_called_once_with("release-rbac", rows, "ours")
+                    self.assertEqual(verify.call_args_list, [call(required=False), call(required=True)])
+                else:
+                    create.assert_not_called()
+                    verify.assert_called_once_with(required=True)
+
+    def test_rbac_failure_blocks_both_workflow_paths(self):
+        with (patch.object(fresh, "kube") as kube, patch.object(fresh, "create_once"),
+              patch.object(fresh, "check_source"), patch.object(fresh, "start_bootstrap") as start,
+              patch.object(fresh, "dispatch") as dispatch, patch.object(fresh, "create_registrations") as create,
+              patch.object(fresh, "sync_release_rbac", side_effect=TimeoutError), self.assertRaises(TimeoutError)):
+            fresh.install({"platform": []}, "ours", "manifest", "sha", "account")
+        start.assert_not_called()
+        dispatch.assert_not_called()
+        create.assert_not_called()
+        self.assertNotIn("release-rbac.yaml", str(kube.call_args_list))
+
+    def test_live_roles_reject_extra_access_foreign_ownership_and_missing_binding(self):
+        objects = list(yaml.safe_load_all((fresh.ARGO / "release-rbac/release-rbac.yaml").read_text()))
+        for case in ("ok", "extra", "binding", "foreign", "missing"):
+            data = copy.deepcopy(objects)
+            if case == "extra":
+                data[0]["rules"][0]["verbs"].append("list")
+            if case == "binding":
+                data[1]["subjects"][0]["name"] = "unexpected"
+            if case == "foreign":
+                data[0]["metadata"]["annotations"] = {"argocd.argoproj.io/tracking-id": "other:resource"}
+            replies = [json.dumps(row) for row in data]
+            if case == "missing":
+                replies[-1] = ""
+            with self.subTest(case=case), patch.object(fresh, "kube", side_effect=replies):
+                if case == "ok":
+                    fresh.check_release_roles(required=True)
+                else:
+                    with self.assertRaises(ValueError):
+                        fresh.check_release_roles(required=True)

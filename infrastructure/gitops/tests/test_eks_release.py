@@ -342,16 +342,46 @@ class EksReleaseTests(unittest.TestCase):
             resources["DeployAccess"]["Properties"]["KubernetesGroups"],
             ["govbiz-eks-release"],
         )
-        for r in yaml.safe_load_all(
-            (ROOT / "infrastructure/eks/cluster/release-rbac.yaml").read_text()
-        ):
-            self.assertNotIn(r["kind"], {"ClusterRole", "ClusterRoleBinding"})
-            for rule in r.get("rules", []):
-                self.assertFalse(
-                    {"secrets", "persistentvolumeclaims", "statefulsets"}
-                    & set(rule["resources"])
-                )
-                self.assertEqual(rule["verbs"], ["get"])
+
+    def test_release_rbac_exact_roles_bindings_and_scope(self):
+        argo = ROOT / "infrastructure/gitops/argocd"
+        def render(path):
+            return list(yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", str(argo / path)])))
+
+        name = "govbiz-eks-release"
+        project, app = render("applications/eks/release-rbac")
+        expected = {
+            "govbiz-msa": ("apps", "deployments", ["core-service", "catalog-service", "ai-service", "ops-service"]),
+            "govbiz-evaluation": ("apps", "deployments", ["evaluation-runner"]),
+            "argocd": ("argoproj.io", "applications", ["govbiz-eks"]),
+        }
+        scope = project["spec"]
+        group = "rbac.authorization.k8s.io"
+        repo = "https://github.com/ilil1/GovBiz.git"
+        self.assertEqual(scope["sourceRepos"], [repo])
+        self.assertEqual(scope["clusterResourceWhitelist"], [])
+        self.assertCountEqual(scope["destinations"], [
+            {"server": "https://kubernetes.default.svc", "namespace": ns} for ns in expected])
+        self.assertCountEqual(scope["namespaceResourceWhitelist"],
+                              [{"group": group, "kind": k} for k in ("Role", "RoleBinding")])
+        self.assertEqual(app["spec"]["project"], name)
+        self.assertEqual(app["spec"]["source"], {"repoURL": repo, "targetRevision": "deploy/eks/release-rbac",
+                         "path": "infrastructure/gitops/argocd/release-rbac", "kustomize": {}})
+        policy = app["spec"]["syncPolicy"]
+        self.assertEqual(policy["automated"], {"enabled": True, "prune": False, "selfHeal": False})
+        self.assertEqual(policy["syncOptions"], ["FailOnSharedResource=true"])
+        rows = render("release-rbac")
+        self.assertCountEqual([(r["metadata"]["namespace"], r["kind"]) for r in rows],
+                              [(ns, k) for ns in expected for k in ("Role", "RoleBinding")])
+        for row in rows:
+            self.assertEqual(row["metadata"]["name"], name)
+            api, resource, names = expected[row["metadata"]["namespace"]]
+            if row["kind"] == "Role":
+                self.assertEqual(row["rules"], [{"apiGroups": [api], "resources": [resource],
+                                                "resourceNames": names, "verbs": ["get"]}])
+            else:
+                self.assertEqual(row["subjects"], [{"kind": "Group", "apiGroup": group, "name": name}])
+                self.assertEqual(row["roleRef"], {"kind": "Role", "apiGroup": group, "name": name})
 
 
 class VercelPromotionTests(unittest.TestCase):

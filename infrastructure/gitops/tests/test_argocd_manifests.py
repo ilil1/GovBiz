@@ -37,6 +37,9 @@ def validate_data_source(source, profile, environment):
 class ArgoDeclarations(unittest.TestCase):
     def test_all_units_and_sync_contracts(self):
         expected = {
+            "applications/eks/release-rbac/govbiz-eks-release.yaml",
+            "projects/eks/release-rbac/govbiz-eks-release.yaml",
+            "release-rbac/release-rbac.yaml",
             "applications/eks/platform/cluster-autoscaler/govbiz-cluster-autoscaler.yaml",
             "projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml",
         }
@@ -155,6 +158,7 @@ class ArgoDeclarations(unittest.TestCase):
         for env in AUTO:
             stages = {"services": {"govbiz-" + env}, "platform": PLATFORM}
             if env == "eks":
+                stages["release-rbac"] = {"govbiz-eks-release"}
                 stages["gateway"] = {"govbiz-api-gateway"}
             for name, profile in UPSTREAM.items():
                 stages["platform/" + profile] = {name}

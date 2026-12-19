@@ -21,6 +21,8 @@
   kubectl, AWS CLI, GitHub CLI, Git과 curl을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
 
+- 설치 계정에는 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. 이 브랜치는 argocd 네임스페이스의 권한에도 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 RBAC 디렉터리가 변경된 경우에만 브랜치를 갱신합니다.
+- 기존 설치에서 같은 설정으로 재실행하면 업무 서비스를 다시 등록하지 않고 RBAC 동기화를 확인합니다. 최초 등록 전 기존 권한이나 대상이 다르거나 다른 Argo CD Application이 관리 중이면 중단합니다.
 - 선택 단계인 [Cluster Autoscaler 설치](autoscaling.md#cluster-autoscaler-설치)에서는 설치 도구가 기존 리소스 충돌을 검사하고 Argo CD가 Kustomize로 RBAC를, 공식 Helm 차트로 Deployment를 생성합니다. 관리자 PC에 Helm은 필요하지 않습니다. AWS 준비가 덜 된 경우에도 기본 서비스는 설치됩니다.
 
 ## 비공개 입력과 오프라인 확인
@@ -63,10 +65,11 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 ```
 
 1. AWS 계정과 대상 클러스터, 최신 main의 필수 CI, 노드 라벨과 설치 도구를 확인합니다.
-2. namespace와 Retain 방식의 gp3 StorageClass, 체크섬이 고정된 Argo CD Core, 읽기 전용 배포 RBAC를 준비합니다.
+2. namespace와 Retain 방식의 gp3 StorageClass, 체크섬이 고정된 Argo CD Core를 준비합니다.
 3. Secret과 PVC를 생성합니다. Langfuse 전용 PVC 4개와 Secret은 Argo CD 관리 범위 밖에 둡니다.
    EBS는 첫 Pod가 배치될 때 연결되므로 설치 전 Bound 상태를 요구하지 않습니다.
-4. 업무 Application이 없으면 설치 도구가 [배포 워크플로](../../../.github/workflows/eks-release.yml)를 `target=bootstrap`으로 한 번 호출합니다. 같은 소스 커밋의 필수 CI를 확인한 뒤 두 작업이 병렬로 실행됩니다.
+4. 설치 도구가 필수 CI를 통과한 main 커밋을 `origin`의 `deploy/eks/release-rbac` 브랜치에 발행하고 전용 AppProject와 Application을 등록합니다. Argo CD가 [Kustomize 설정](../../gitops/argocd/release-rbac/)을 동기화하면 설치 도구가 해당 리비전과 실제 Role·RoleBinding 6개의 권한 및 대상을 확인합니다. 실패하면 배포 요청을 보내지 않습니다.
+   업무 Application이 없으면 설치 도구가 [배포 워크플로](../../../.github/workflows/eks-release.yml)를 `target=bootstrap`으로 한 번 호출합니다. 같은 소스 커밋의 필수 CI를 확인한 뒤 두 작업이 병렬로 실행됩니다.
    - `platform`은 변경된 플랫폼의 태그와 공식 차트 values 브랜치를 발행합니다.
    - `backend`는 CodeBuild에서 업무 Application과 Deployment 5개가 모두 없는지 빌드 전과 태그 발행 직전에 확인합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다. 검증을 통과하면 ECR 이미지 5개와 업무 배포 태그를 발행합니다.
 5. 설치 도구는 같은 실행 ID의 `platform` 작업 성공과 태그·브랜치를 확인합니다. 이때 `backend`는 업무 Application 등록을 기다릴 수 있으므로 워크플로 전체의 완료를 기다리지 않습니다.
@@ -90,6 +93,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 
 | 순서 | Git 디렉터리 | 다음 단계로 넘어가는 조건 |
 | --- | --- | --- |
+| 사전 | [release-rbac](../../gitops/argocd/applications/eks/release-rbac/) | Synced·Healthy 및 실제 조회 권한 확인 후 배포 요청 |
 | 1 | [platform](../../gitops/argocd/applications/eks/platform/) | DB·외부 솔루션 9개가 모두 Synced·Healthy |
 | 2 | [gateway](../../gitops/argocd/applications/eks/gateway/) | Gateway가 Synced·Healthy |
 | 3 | [services](../../gitops/argocd/applications/eks/services/) | 최초 태그 확인 후 등록하고 발행한 커밋이 Synced·Healthy인지 확인 |

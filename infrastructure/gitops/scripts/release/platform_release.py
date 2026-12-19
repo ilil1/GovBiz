@@ -233,6 +233,29 @@ def publish(root, url, sha, environment, run_id, attempt, recheck):
     return list(tags.values())
 
 
+RELEASE_RBAC_BRANCH = "deploy/eks/release-rbac"
+RELEASE_RBAC_PATH = PREFIX + "argocd/release-rbac"
+
+
+def publish_release_rbac(root, url, sha, recheck):
+    """The bootstrapper needs this source before the first CodeBuild runner starts."""
+    ref = "refs/heads/" + RELEASE_RBAC_BRANCH
+    if git_bytes(root, "rev-parse", "HEAD").decode().strip() != sha:
+        raise ValueError("Checkout must match the tested commit")
+    remote = git_bytes(root, "ls-remote", "--refs", url, ref).decode().split()
+    if remote:
+        previous = remote[0]
+        if previous == sha:
+            return sha
+        git_bytes(root, "fetch", "--no-tags", url, ref)
+        git_bytes(root, "merge-base", "--is-ancestor", previous, sha)
+        if not git_bytes(root, "diff", "--name-only", previous, sha, "--", RELEASE_RBAC_PATH):
+            return previous
+    recheck()
+    git_bytes(root, "push", url, f"{sha}:{ref}")
+    return sha
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--environment", choices=("eks", "local"), required=True)
@@ -247,6 +270,8 @@ def main():
 
         def recheck():
             eks_release.check(args.sha)
+
+        publish_release_rbac(ROOT, fork.url, args.sha, recheck)
     else:
         if any(os.environ.get(key) != "true" for key in ("MSA_RELEASE_ENABLED", "LOCAL_ARGO_RELEASE_ENABLED")):
             raise ValueError("Local Argo release is disabled")

@@ -16,7 +16,7 @@ import gitops
 from infrastructure.gitops.scripts.argocd.registration_checks import ARGO, identity
 from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
-from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, verify_profiles
+from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, publish_release_rbac, verify_profiles
 
 ROOT = gitops.ROOT
 EKS = ROOT / "infrastructure/eks"
@@ -174,7 +174,7 @@ def create_once(row, installation):
 
 
 AUTOSCALER = ROOT / official.UPSTREAM / "cluster-autoscaler"
-REGISTRATION_PATHS = {"platform": "platform", "gateway": "gateway", "apps": "services",
+REGISTRATION_PATHS = {"release-rbac": "release-rbac", "platform": "platform", "gateway": "gateway", "apps": "services",
                       "autoscaler": "platform/cluster-autoscaler"}
 
 
@@ -330,18 +330,47 @@ def first_release(sha, account, run_id):
     return revision
 
 
+def check_release_roles(*, required):
+    for row in yaml.safe_load_all((ARGO / "release-rbac/release-rbac.yaml").read_text()):
+        ns, kind, name = identity(row)
+        raw = kube("-n", ns, "get", kind.lower(), name, "--ignore-not-found", "-o", "json")
+        if not raw and not required:
+            continue
+        if not raw:
+            raise ValueError(f"Missing release {kind} in {ns}")
+        live = json.loads(raw)
+        meta = live["metadata"]
+        owner = meta.get("annotations", {}).get("argocd.argoproj.io/tracking-id", "")
+        if (meta.get("deletionTimestamp") or (owner and not owner.startswith("govbiz-eks-release:"))
+                or any(live.get(k) != row.get(k) for k in ("rules", "roleRef", "subjects"))):
+            raise ValueError(f"Conflicting release {kind} in {ns}")
+
+
+def sync_release_rbac(installation, sha):
+    rows = registration_names(["govbiz-eks-release"])
+    states = [registration_state(row, installation) for row in rows]
+    if states[1] is None:
+        check_release_roles(required=False)
+    check_source(sha)
+    revision = publish_release_rbac(ROOT, "origin", sha, lambda: check_source(sha))
+    if states != ["registered", "registered"]:
+        create_registrations("release-rbac", rows, installation)
+    wait_for(lambda: ready(rows, revision), "Check CodeBuild read-only RBAC before release")
+    check_release_roles(required=True)
+    check_source(sha)
+
+
 def install(stages, installation, argo, sha, account):
     # Never take ownership of a different cluster installation, even if the names match.
     for ns in (MSA, EVAL, OBS, "argocd"):
         create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns}}, installation)
     storage = yaml.safe_load((EKS / "cluster/storage-class.yaml").read_text())
     create_once(storage, installation)
-    print("Installing Argo CD Core and read-only release roles", flush=True)
+    print("Installing Argo CD Core", flush=True)
     kube("-n", "argocd", "apply", "--server-side", "-f", "-", data=argo, timeout=240)
     kube("wait", "--for=condition=Established", "crd/applications.argoproj.io",
          "crd/appprojects.argoproj.io", "--timeout=120s", timeout=140)
     kube("apply", "--server-side", "-f", str(ROOT / "infrastructure/gitops/argocd/argocd-config.yaml"))
-    kube("apply", "--server-side", "-f", str(EKS / "cluster/release-rbac.yaml"))
     for resource in ("statefulset/argocd-application-controller", "deployment/argocd-repo-server"):
         kube("-n", "argocd", "rollout", "status", resource, "--timeout=300s", timeout=320)
     run_id = None
@@ -351,6 +380,7 @@ def install(stages, installation, argo, sha, account):
             check_source(sha)
             revision = None
             if stage == "platform":
+                sync_release_rbac(installation, sha)
                 states = [registration_state(row, installation) for row in stages["apps"]]
                 if states[1] is None:
                     run_id = start_bootstrap()
@@ -416,6 +446,8 @@ def provision(config, account):
         installation = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:32]
         if not core_installed(stages, installation):
             install(stages, installation, argo.decode(), sha, account)
+        else:
+            sync_release_rbac(installation, sha)
         install_autoscaler(installation, sha, account)
 
 
