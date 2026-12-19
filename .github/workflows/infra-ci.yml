@@ -148,8 +148,11 @@ jobs:
       - name: Verify platform and local backup CLI imports
         run: |
           set -euo pipefail
-          git ls-files --error-unmatch tests/test_platform_argo.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py >/dev/null
-          python -B argocd/scripts/platform_argo.py --help >/dev/null
+          git ls-files --error-unmatch tests/test_platform_argo.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py tests/test_platform_release.py >/dev/null
+          usage="$(python -B argocd/scripts/platform_argo.py --help)"
+          for flag in --fresh --inventory --secret-names --revision; do
+            grep -Fq -- "$flag" <<< "$usage"
+          done
           python -B ../eks/bootstrap.py --help >/dev/null
           python -B ../backup/scripts/ops_db_snapshot.py --help >/dev/null
       - name: Check public deployment review commands

@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 import yaml
 
-from infrastructure.gitops.argocd.scripts import platform_argo as argo
+from infrastructure.gitops.argocd.scripts import manifests, platform_argo as argo
+from infrastructure.gitops.scripts.release import platform_release as release
 from infrastructure.gitops.scripts.helm import official_charts as official
 from infrastructure.gitops.scripts.release.app_manifests import build
 from infrastructure.gitops.scripts.release.deployment import commit_tree
@@ -22,13 +23,28 @@ MSA = "govbiz-msa"
 HELM = argo.ROOT / "infrastructure/gitops/charts"
 
 
+def validate_sources(files, profile, environment, name, sources):
+    lock, _ = official.package(files, profile)
+    path = official.values_path(profile, environment)
+    if not isinstance(yaml.load(files[path], Loader=official.UniqueLoader), dict):
+        raise ValueError("Expected environment Helm values")
+    chart, ref = sources
+    if (set(chart) != {"repoURL", "chart", "targetRevision", "helm"}
+            or chart["repoURL"] != lock["repository"] or chart["chart"] != lock["name"]
+            or chart["targetRevision"] != lock["version"]
+            or chart["helm"] != {"releaseName": name, "valueFiles": ["$values/" + path]}
+            or set(ref) != {"repoURL", "ref", "targetRevision"} or ref["ref"] != "values"
+            or ref["targetRevision"] != official.branch(profile, environment, lock["version"])):
+        raise ValueError("Unexpected chart or Git values reference")
+
+
 def check_scope(project, namespace, rows):
     scope = project["spec"]
     allowed = scope["namespaceResourceWhitelist"]
     rendered = {(row["apiVersion"].rpartition("/")[0], row["kind"]) for row in rows}
     expected = [{"group": group, "kind": kind} for group, kind in sorted(rendered)]
     if (sorted(allowed, key=lambda rule: (rule["group"], rule["kind"])) != expected
-            or scope["destinations"] != [{"server": argo.argo_yaml.SERVER, "namespace": namespace}]
+            or scope["destinations"] != [{"server": manifests.SERVER, "namespace": namespace}]
             or any(row["metadata"].get("namespace", namespace) != namespace for row in rows)):
         raise ValueError("Rendered resources differ from AppProject scope")
 
@@ -43,7 +59,7 @@ def render(chart, name, namespace, values, *options):
 
 class DataValuesTests(unittest.TestCase):
     def test_gateway_scope_matches_rendered_groups_kinds_and_namespace(self):
-        project, _ = argo.argo_yaml.platform_unit("eks", "govbiz-api-gateway", REPO)
+        project, _ = manifests.platform_unit("eks", "govbiz-api-gateway", REPO)
         scope = project["spec"]
         scope["namespaceResourceWhitelist"] = [{"group": "apps", "kind": "Deployment"}]
         row = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"namespace": "govbiz-msa"}}
@@ -53,14 +69,14 @@ class DataValuesTests(unittest.TestCase):
                 check_scope(project, "govbiz-msa", [row | change])
 
     def test_disposable_values_require_matching_smoke_release(self):
-        for name, directory in argo.DATA_CHARTS.items():
+        for name, directory in release.DATA_CHARTS.items():
             chart = argo.ROOT / directory
             local = yaml.safe_load((chart / "environments/local" / name / "values.yaml").read_text())
             smoke = yaml.safe_load((chart / "environments/integration-test/values.yaml").read_text())
             with self.subTest(name=name):
-                for release, settings in [(name, local | smoke), ("smoke-" + name, local)]:
+                for release_name, settings in [(name, local | smoke), ("smoke-" + name, local)]:
                     with self.assertRaises(subprocess.CalledProcessError):
-                        render(chart, release, MSA, settings)
+                        render(chart, release_name, MSA, settings)
                 rows = render(chart, "smoke-" + name, MSA, local | smoke)
                 spec = next(row["spec"] for row in rows if row["kind"] == "StatefulSet")
                 self.assertNotIn("volumes", spec["template"]["spec"])
@@ -86,7 +102,7 @@ class DataValuesTests(unittest.TestCase):
                 render(chart, "store", namespace, {**values, **override})
 
     def test_data_charts_require_profile_settings_and_reject_full_resource_overrides(self):
-        for profile, path in argo.DATA_CHARTS.items():
+        for profile, path in release.DATA_CHARTS.items():
             chart = argo.ROOT / path
             values = yaml.safe_load((chart / "environments" / "eks" / profile / "values.yaml").read_text())
             docs = render(chart, "store", MSA, values)
@@ -96,13 +112,13 @@ class DataValuesTests(unittest.TestCase):
                                              "resources": resources})
             other = "redis" if profile.endswith("-mysql") else "core-mysql"
             with self.subTest(profile=profile, other=other), self.assertRaises(subprocess.CalledProcessError):
-                render(argo.ROOT / argo.DATA_CHARTS[other], "store", MSA, values)
+                render(argo.ROOT / release.DATA_CHARTS[other], "store", MSA, values)
 
     def test_environment_files_render_the_expected_storage_and_secret_bindings(self):
         for environment in ("eks", "local"):
-            for profile in argo.DATA_CHARTS:
+            for profile in release.DATA_CHARTS:
                 with self.subTest(environment=environment, profile=profile):
-                    project, app = argo.data_unit(REPO, profile, environment)
+                    project, app = manifests.platform_unit(environment, "govbiz-data-" + profile, REPO)
                     source = app["spec"]["source"]
                     chart = argo.ROOT / source["path"]
                     values = chart / source["helm"]["valueFiles"][0]
@@ -156,16 +172,20 @@ class PlatformArgoTests(unittest.TestCase):
         git_bytes(cls.root, "remote", "add", "origin", REPO)
         cls.files = {
             str(path.relative_to(argo.ROOT)): path.read_bytes()
-            for directory in (*argo.DATA_PATHS, argo.GATEWAY, official.UPSTREAM)
+            for directory in (*release.DATA_PATHS, release.GATEWAY, official.UPSTREAM)
             for path in (argo.ROOT / directory).rglob("*") if path.is_file()
         }
         cls.sha = commit_tree(cls.root, cls.files)
 
     def test_gateway_bootstrap_uses_kustomize_and_leaves_replicas_to_hpa(self):
-        project, app = argo.gateway_application(REPO)
+        project, app = manifests.platform_unit("eks", "govbiz-api-gateway", REPO)
+        self.assertEqual(app["spec"]["source"], {
+            "repoURL": REPO, "path": release.GATEWAY, "kustomize": {},
+            **release.tracking("eks", "api-gateway"),
+        })
         check_scope(project, MSA, build(argo.ROOT / app["spec"]["source"]["path"]))
         self.assertEqual(app["spec"]["project"], project["metadata"]["name"])
-        self.assertEqual(app["spec"]["source"]["path"], argo.GATEWAY)
+        self.assertEqual(app["spec"]["source"]["path"], release.GATEWAY)
         self.assertEqual(app["spec"]["source"]["tagPrefix"], "govbiz-platform-eks/api-gateway/")
         self.assertEqual(app["spec"]["ignoreDifferences"], [{
             "group": "apps", "kind": "Deployment", "name": "api-gateway",
@@ -178,10 +198,20 @@ class PlatformArgoTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             argo.index_inventory([self.rows[0], self.rows[0]])
 
+    def test_inventory_requires_live_namespace_without_reading_chart_files(self):
+        for rows in ([], [{"kind": "Namespace", "metadata": {"name": MSA, "deletionTimestamp": "pending"}}]):
+            with self.assertRaisesRegex(official.ChartMismatch, "missing namespace"):
+                argo.fresh_install(REPO, rows, "qdrant")
+        with patch.object(official, "package", side_effect=AssertionError("CI only")):
+            _, app = argo.fresh_install(REPO, [{"kind": "Namespace", "metadata": {"name": MSA}}], "qdrant")
+        self.assertEqual(app["spec"]["destination"]["namespace"], MSA)
+
     def test_fresh_install_with_stock_helm_for_each_environment(self):
-        profiles = argo.chart_profiles(self.files)
+        profiles = release.chart_profiles(self.files)
         secrets = {"langfuse-runtime", "langfuse-storage"}
+        self.assertEqual(set(argo.OFFICIAL_APPS), set(official.CHARTS))
         for profile in official.FRESH:
+            self.assertFalse(profiles[profile].get("imageDigests"))
             ns = profiles[profile]["namespace"]
             for environment in ("eks", "local"):
                 with self.subTest(profile=profile, environment=environment):
@@ -192,7 +222,7 @@ class PlatformArgoTests(unittest.TestCase):
                         rows += [row for row in self.rows if row["kind"] == prerequisite
                                  and row["metadata"]["namespace"] == ns
                                  and row["metadata"]["name"] in official.LANGFUSE_STORES]
-                    project, app = argo.fresh_install(self.root, REPO, self.sha, rows, profile,
+                    project, app = argo.fresh_install(REPO, rows, profile,
                                              environment=environment, secret_names=secrets)
                     self.assertEqual({r["kind"] for r in project["spec"]["namespaceResourceWhitelist"]}, set(kinds))
                     self.assertNotIn("source", app["spec"])
@@ -200,6 +230,7 @@ class PlatformArgoTests(unittest.TestCase):
                     self.assertFalse(app["spec"]["syncPolicy"]["automated"]["prune"])
                     sources = app["spec"]["sources"]
                     self.assertNotIn("valuesObject", sources[0]["helm"])
+                    validate_sources(self.files, profile, environment, app["metadata"]["name"], sources)
                     docs = official.render(argo.ROOT, sources, ns)
                     official.check_rendered(profile, ns, docs, environment)
                     check_scope(project, ns, docs)
@@ -273,4 +304,4 @@ class PlatformArgoTests(unittest.TestCase):
         rows = [{"kind": "Namespace", "metadata": {"name": MSA}},
                 {"kind": "Application", "metadata": {"name": "govbiz-data-qdrant", "namespace": "argocd"}}]
         with self.assertRaisesRegex(official.ChartMismatch, "existing Argo"):
-            argo.fresh_install(self.root, REPO, self.sha, rows, "qdrant")
+            argo.fresh_install(REPO, rows, "qdrant")

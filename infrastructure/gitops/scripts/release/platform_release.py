@@ -83,15 +83,6 @@ def data_values_file(profile, environment):
     return f"environments/{environment}/{profile}/values.yaml"
 
 
-def validate_data_source(source, profile, environment):
-    if (profile not in DATA_CHARTS or source["path"] != DATA_CHARTS[profile]
-            or set(source) != {"repoURL", "path", "helm", "tagPrefix", "targetRevision"}
-            or any(source[key] != value for key, value in tracking(environment, profile).items())
-            or source["helm"] != {"releaseName": "govbiz-data-" + profile,
-                                  "valueFiles": [data_values_file(profile, environment)]}):
-        raise ValueError("Unexpected data chart, values or release tracking")
-
-
 def release_inputs(root, sha, environment, *, previous=False):
     """Compare the inputs used by each Application, including its own profile section."""
     paths = (*DATA_PATHS, official.UPSTREAM, LEGACY_CHART + "/profiles.yaml")
@@ -199,8 +190,7 @@ def verify_baseline(root, sha, environment, docs):
                 profile = next((key for key, (name, _) in official.CHARTS.items() if name == chart["chart"]), None)
                 if not profile or "source" in spec:
                     raise ValueError("Unexpected multiple sources")
-                files, _ = release_inputs(root, sha, environment)[profile]
-                official.validate_sources(files, profile, environment, doc["metadata"]["name"], spec["sources"])
+                # Only the published values branch and tag can establish deployment readiness.
                 tip = git_bytes(root, "rev-parse", "refs/remotes/origin/" + ref["targetRevision"]).decode().strip()
                 if tip != latest_tags(root, environment).get(profile, (None, None))[1]:
                     raise ValueError("Fetch and review the published values branch and tag")
@@ -210,7 +200,8 @@ def verify_baseline(root, sha, environment, docs):
                     profile = "api-gateway"
                 else:
                     profile = doc["metadata"]["name"].removeprefix("govbiz-data-")
-                    validate_data_source(source, profile, environment)
+                    if profile not in DATA_CHARTS:
+                        raise ValueError("Unknown data release")
             profiles.add(profile)
     if not profiles or any(changed_profiles(root, sha, environment, profiles)):
         raise ValueError("Fetch release tags and review the latest released inputs before adoption")

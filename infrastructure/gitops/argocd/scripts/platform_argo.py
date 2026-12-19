@@ -15,12 +15,8 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from infrastructure.gitops.argocd.scripts import manifests as argo_yaml
-from infrastructure.gitops.scripts.release.publication_inputs import tracked_files
 from infrastructure.gitops.scripts.helm import official_charts as official
-from infrastructure.gitops.scripts.release.platform_release import (
-    DATA_CHARTS as DATA_CHARTS,
-    DATA_PATHS, GATEWAY, chart_profiles, validate_data_source, tracking, verify_baseline,
-)
+from infrastructure.gitops.scripts.release.platform_release import verify_baseline
 from repository import from_origin
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -30,16 +26,11 @@ def identity(row):
     return row["metadata"]["namespace"], row["kind"], row["metadata"]["name"]
 
 
-def data_unit(repo, profile, environment):
-    project, app = argo_yaml.platform_unit(environment, "govbiz-data-" + profile, repo)
-    validate_data_source(app["spec"]["source"], profile, environment)
-    return project, app
-
-
-def official_unit(files, profile, environment, repo, name):
-    project, app = argo_yaml.platform_unit(environment, name, repo)
-    official.validate_sources(files, profile, environment, name, app["spec"]["sources"])
-    return project, app
+OFFICIAL_APPS = {
+    "qdrant": "govbiz-data-qdrant",
+    "prefect": "govbiz-evaluation-prefect",
+    "langfuse": "govbiz-observability",
+}
 
 
 def index_inventory(rows):
@@ -54,34 +45,17 @@ def index_inventory(rows):
     return inventory
 
 
-def gateway_application(repo):
-    project, app = argo_yaml.platform_unit("eks", "govbiz-api-gateway", repo)
-    source = app["spec"]["source"]
-    if (set(source) != {"repoURL", "tagPrefix", "targetRevision", "path", "kustomize"}
-            or source["path"] != GATEWAY or source["kustomize"] != {}
-            or any(source[key] != value for key, value in tracking("eks", "api-gateway").items())):
-        raise ValueError("Unexpected Gateway overlay or release tracking")
-    return [project, app]
-
-
-def fresh_install(root, repo, revision, rows, profile, *, environment="eks", secret_names=frozenset()):
-    if profile not in official.CHARTS or not re.fullmatch("[0-9a-f]{40}", revision):
-        raise ValueError("Expected one official chart and a full Git commit")
-    files = tracked_files(root, revision, (*DATA_PATHS, official.UPSTREAM))
-    layout = chart_profiles(files)[profile]
-    if layout.get("imageDigests"):
-        raise ValueError("Manage chart images through environment values")
-    namespace = layout["namespace"]
+def fresh_install(repo, rows, profile, *, environment="eks", secret_names=frozenset()):
+    name = OFFICIAL_APPS[profile]
+    project, app = argo_yaml.platform_unit(environment, name, repo)
+    namespace = app["spec"]["destination"]["namespace"]
     if not any(row["kind"] == "Namespace" and row["metadata"]["name"] == namespace
                and not row["metadata"].get("deletionTimestamp") for row in rows):
         raise official.ChartMismatch(f"{profile}: missing namespace inventory")
     inventory = index_inventory(row for row in rows if row["kind"] != "Namespace")
-    name = {"prefect": "govbiz-evaluation-prefect", "langfuse": "govbiz-observability",
-            "qdrant": "govbiz-data-qdrant"}[profile]
     for kind in ("Application", "AppProject"):
         if ("argocd", kind, name) in inventory:
             raise official.ChartMismatch(f"{profile}: existing Argo {kind}")
-    project, app = official_unit(files, profile, environment, repo, name)
     official.check_inventory(profile, namespace, inventory, secret_names, environment)
     return project, app
 
@@ -91,13 +65,15 @@ def main():
     parser.add_argument("--inventory", type=Path, required=True, nargs="+")
     parser.add_argument("--revision", required=True, help="Full SHA for the new installation")
     parser.add_argument("--environment", choices=("eks", "local"), default="eks")
-    parser.add_argument("--profile", required=True, choices=sorted(official.CHARTS), action="append")
+    parser.add_argument("--profile", required=True, choices=sorted(OFFICIAL_APPS), action="append")
     parser.add_argument("--fresh", action="store_true", required=True, help="Confirm a new installation")
     parser.add_argument("--secret-names", type=Path, help="Langfuse only, output of kubectl get secrets -o name")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if len(args.profile) != 1:
         parser.error("Provide exactly one --profile")
+    if not re.fullmatch("[0-9a-f]{40}", args.revision):
+        parser.error("Provide a full Git commit")
     profile = args.profile[0]
     if bool(args.secret_names) != (profile == "langfuse"):
         parser.error("--secret-names is required only for Langfuse")
@@ -115,7 +91,7 @@ def main():
                 if not re.fullmatch(r"secret/[a-z0-9.-]+", line):
                     raise ValueError("Supply only Secret resource names")
                 names.add(line.split("/")[1])
-        docs = fresh_install(ROOT, repo, args.revision, rows, profile,
+        docs = fresh_install(repo, rows, profile,
                              environment=args.environment, secret_names=names)
         verify_baseline(ROOT, args.revision, args.environment, docs)
         payload = yaml.safe_dump_all(docs, sort_keys=False)

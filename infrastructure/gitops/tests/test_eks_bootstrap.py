@@ -21,6 +21,8 @@ class BootstrapTests(unittest.TestCase):
         settings = fresh.gitops.read_settings()
         with (
             patch.object(fresh, "kube", side_effect=AssertionError),
+            patch.object(fresh.official, "package", side_effect=AssertionError("CI only")),
+            patch.object(Path, "rglob", side_effect=AssertionError("Unexpected chart scan")),
             patch.object(fresh.gitops, "read_settings", return_value=settings),
             patch.object(fresh.subprocess, "Popen", side_effect=AssertionError("Unexpected platform render")),
         ):

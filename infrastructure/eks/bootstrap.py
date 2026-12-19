@@ -13,15 +13,16 @@ import time
 from pathlib import Path
 
 import gitops
-from infrastructure.gitops.argocd.scripts import platform_argo as platform
+from infrastructure.gitops.argocd.scripts import manifests, platform_argo as platform
+from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
-from infrastructure.gitops.scripts.release.platform_release import verify_baseline
+from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, verify_baseline
 
 ROOT = gitops.ROOT
 EKS = ROOT / "infrastructure/eks"
 REPO = gitops.Fork(gitops.release.SOURCE).url
 MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
-STORES = platform.official.LANGFUSE_STORES
+STORES = official.LANGFUSE_STORES
 ARGO_HASH = "1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448"
 EXTERNAL = ("OPENAI_API_KEY", "DATA_GO_KR_SERVICE_KEY", "KSTARTUP_API_KEY", "MSIT_API_KEY",
             "CNTRADE_NOTICE_API_KEY", "ADMIN_EMAIL", "ADMIN_PASSWORD")
@@ -91,31 +92,26 @@ def claim(ns, name, size=10):
                      "resources": {"requests": {"storage": f"{size}Gi"}}}}
 
 
-def databases():
-    for profile in platform.DATA_CHARTS:
-        yield from platform.data_unit(REPO, profile, "eks")
-
-
 def plan(config, first_run=0):
     if config.get("images"):
         raise ValueError("Remove bootstrap images after checking the pinned images in the EKS values files")
     settings = gitops.read_settings()
     secrets_rows = list(secret_objects(config, settings))
-    claims = [claim(MSA, n) for n in platform.DATA_CHARTS] + [claim(OBS, n) for n in STORES]
+    claims = [claim(MSA, n) for n in DATA_CHARTS] + [claim(OBS, n) for n in STORES]
     claims.append(claim(EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
-    files = {p.relative_to(ROOT).as_posix(): p.read_bytes()
-             for p in (ROOT / platform.official.UPSTREAM).rglob("*") if p.is_file()}
+    units = []
+    for profile in DATA_CHARTS:
+        units.extend(manifests.platform_unit("eks", "govbiz-data-" + profile, REPO))
     inventory = platform.index_inventory(claims)
     secret_names = {row["metadata"]["name"] for row in secrets_rows}
-    upstream = []
-    for profile, ns, name in (("qdrant", MSA, "govbiz-data-qdrant"), ("prefect", EVAL, "govbiz-evaluation-prefect"),
-                              ("langfuse", OBS, "govbiz-observability")):
-        project, app = platform.official_unit(files, profile, "eks", REPO, name)
-        platform.official.check_inventory(profile, ns, inventory, secret_names, "eks")
-        upstream.extend((project, app))
-    gateway = platform.gateway_application(REPO)
+    for profile, name in platform.OFFICIAL_APPS.items():
+        project, app = manifests.platform_unit("eks", name, REPO)
+        namespace = app["spec"]["destination"]["namespace"]
+        official.check_inventory(profile, namespace, inventory, secret_names, "eks")
+        units.extend((project, app))
+    gateway = list(manifests.platform_unit("eks", "govbiz-api-gateway", REPO))
     return {"secrets": secrets_rows, "claims": claims,
-            "platform": list(databases()) + upstream, "gateway": gateway,
+            "platform": units, "gateway": gateway,
             "apps": gitops.application(settings=settings, first_run=first_run)}
 
 

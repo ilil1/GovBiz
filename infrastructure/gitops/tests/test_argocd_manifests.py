@@ -8,7 +8,7 @@ import yaml
 
 from infrastructure.gitops.argocd.scripts import manifests
 from infrastructure.gitops.scripts.helm import official_charts as official
-from infrastructure.gitops.argocd.scripts import platform_argo as platform
+from infrastructure.gitops.scripts.release import platform_release as platform
 
 FORK = "https://github.com/example/GovBiz.git"
 SHA = "b" * 40
@@ -18,6 +18,15 @@ PLATFORM = set(UPSTREAM) | {"govbiz-data-" + profile for profile in platform.DAT
 AUTO = {"eks": PLATFORM | {"govbiz-eks", "govbiz-api-gateway"}, "local": PLATFORM | {"govbiz-local"}}
 COMMON = PLATFORM - {"govbiz-observability"}
 MANUAL = {"local-evaluation": ("govbiz-evaluation", ("prefect", "evaluation-runner"))}
+
+
+def validate_data_source(source, profile, environment):
+    if (profile not in platform.DATA_CHARTS or source["path"] != platform.DATA_CHARTS[profile]
+            or set(source) != {"repoURL", "path", "helm", "tagPrefix", "targetRevision"}
+            or any(source[key] != value for key, value in platform.tracking(environment, profile).items())
+            or source["helm"] != {"releaseName": "govbiz-data-" + profile,
+                                  "valueFiles": [platform.data_values_file(profile, environment)]}):
+        raise ValueError("Unexpected data chart, values or release tracking")
 
 
 class ArgoDeclarations(unittest.TestCase):
@@ -43,7 +52,7 @@ class ArgoDeclarations(unittest.TestCase):
                         self.assertEqual(git["targetRevision"], official.branch(profile, env, version))
                         self.assertEqual(chart["helm"]["valueFiles"], ["$values/" + official.values_path(profile, env)])
                     elif name in PLATFORM:
-                        platform.validate_data_source(app["spec"]["source"], name.removeprefix("govbiz-data-"), env)
+                        validate_data_source(app["spec"]["source"], name.removeprefix("govbiz-data-"), env)
         for env, (project_name, components) in MANUAL.items():
             expected.add(f"projects/{env}/{project_name}.yaml")
             project = manifests.project(env, project_name, FORK)
@@ -63,11 +72,10 @@ class ArgoDeclarations(unittest.TestCase):
     def test_invalid_values_and_source_overrides_are_rejected_before_render(self):
         for field, value in (("valueFiles", ["environments/local/redis/values.yaml"]),
                              ("parameters", [{"name": "replicas", "value": "2"}])):
-            project, app = manifests.platform_unit("eks", "govbiz-data-redis", FORK)
+            _, app = manifests.platform_unit("eks", "govbiz-data-redis", FORK)
             app["spec"]["source"]["helm"][field] = value
-            with patch.object(manifests, "platform_unit", return_value=(project, app)):
-                with self.assertRaisesRegex(ValueError, "Unexpected data chart"):
-                    platform.data_unit(FORK, "redis", "eks")
+            with self.assertRaisesRegex(ValueError, "Unexpected data chart"):
+                validate_data_source(app["spec"]["source"], "redis", "eks")
 
     def test_common_scope_and_environment_isolation(self):
         self.assertEqual(len(COMMON), 8)

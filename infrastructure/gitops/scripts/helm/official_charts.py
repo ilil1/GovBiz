@@ -60,21 +60,6 @@ def branch(profile, environment, version):
     return f"deploy/values/{environment}/{profile}/{version}"
 
 
-def validate_sources(files, profile, environment, name, sources):
-    lock, _ = package(files, profile)
-    path = values_path(profile, environment)
-    if not isinstance(yaml.load(files[path], Loader=UniqueLoader), dict):
-        raise ValueError("Expected environment Helm values")
-    chart, ref = sources
-    if (set(chart) != {"repoURL", "chart", "targetRevision", "helm"}
-            or chart["repoURL"] != lock["repository"] or chart["chart"] != lock["name"]
-            or chart["targetRevision"] != lock["version"]
-            or chart["helm"] != {"releaseName": name, "valueFiles": ["$values/" + path]}
-            or set(ref) != {"repoURL", "ref", "targetRevision"} or ref["ref"] != "values"
-            or ref["targetRevision"] != branch(profile, environment, lock["version"])):
-        raise ValueError("Unexpected chart or Git values reference")
-
-
 def render(checkout, sources, namespace, helm="helm"):
     chart, _ = sources
     path = chart["helm"]["valueFiles"][0].removeprefix("$values/")
