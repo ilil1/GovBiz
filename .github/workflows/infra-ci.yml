@@ -142,7 +142,7 @@ jobs:
           test "$actual_helm_version" = "v4.3.0"
       - name: Test repository, manifest policies and smoke-test safety guards
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
-      - name: Verify local overlay reuse and smoke settings
+      - name: Verify local overlay reuse and integration-test settings
         run: |
           python -B scripts/validation/check_msa.py
           python -B scripts/validation/check_portfolio.py
@@ -207,7 +207,7 @@ jobs:
               chart = Path(path).relative_to("infrastructure/gitops")
               subprocess.run(["helm", "template", "smoke-" + name, str(chart), "-n", "govbiz-msa",
                               "-f", str(chart / data_values_file(name, "local")),
-                              "-f", str(chart / "environments/smoke/values.yaml")],
+                              "-f", str(chart / "environments/integration-test/values.yaml")],
                              stdout=subprocess.DEVNULL, check=True)
           PYTHON
       - name: Lint observability chart

@@ -13,7 +13,7 @@
 
 ## 설정과 데이터
 
-- [공통 설정](../applications/overlays/smoke/)에 같은 커밋에서 검증된 GHCR 이미지와 digest를 메모리에서 적용합니다. 개인별 설정 파일을 Git에 저장하지 않습니다. 환경별 Overlay는 `local`과 `eks` 두 곳입니다.
+- [공통 설정](../applications/overlays/integration-test/)에 같은 커밋에서 검증된 GHCR 이미지와 digest를 메모리에서 적용합니다. 개인별 설정 파일을 Git에 저장하지 않습니다. 환경별 Overlay는 `local`과 `eks` 두 곳입니다.
 - `.local/fork/`에는 로컬 설정, kubeconfig, 실행 기준 기록이 있습니다. 기존 환경에서 이 디렉터리를 삭제하지 마세요.
 - 기존 수동 Argo 환경의 `status`와 `dev` 명령은 유지합니다. `dev`는 Application의 관리 권한을 해제하므로 상태 조회에는 `status`를 사용합니다.
 - `credentials`는 관리 중인 환경의 `baseline.json`에 기록된 발행 실행과 이미지가 재검증된 경우에만 진행합니다.

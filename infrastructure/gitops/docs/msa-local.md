@@ -5,8 +5,8 @@
 
 ## 배포 구성
 
-- [서비스 구성](../scripts/local/bootstrap_apps.py)은 [로컬 Overlay](../applications/overlays/local/)의 리소스와 허용된 환경변수에 [검증용 설정](../applications/overlays/smoke/)의 이미지·환경변수·Secret 참조를 적용한다. 기본 검증은 Ops 마이그레이션 Job을 포함하고 평가 실행기와 `ops-sync`는 제외한다. 동기화 검증은 별도로 실행한다.
-- [저장소 구성](../scripts/local/bootstrap_data.py)은 MySQL 3개와 Redis·Elasticsearch·선택한 RabbitMQ에 각 저장소의 Helm 차트를 사용한다. 각 차트에 `environments/local/<저장소>/values.yaml`과 `environments/smoke/values.yaml`을 순서대로 전달한다. Qdrant는 [단일 노드 Kustomize 구성](../applications/overlays/smoke/qdrant/)을 사용한다.
+- [서비스 구성](../scripts/local/bootstrap_apps.py)은 [로컬 Overlay](../applications/overlays/local/)의 리소스와 허용된 환경변수에 [검증용 설정](../applications/overlays/integration-test/)의 이미지·환경변수·Secret 참조를 적용한다. 기본 검증은 Ops 마이그레이션 Job을 포함하고 평가 실행기와 `ops-sync`는 제외한다. 동기화 검증은 별도로 실행한다.
+- [저장소 구성](../scripts/local/bootstrap_data.py)은 MySQL 3개와 Redis·Elasticsearch·선택한 RabbitMQ에 각 저장소의 Helm 차트를 사용한다. 각 차트에 `environments/local/<저장소>/values.yaml`과 `environments/integration-test/values.yaml`을 순서대로 전달한다. Qdrant는 [단일 노드 Kustomize 구성](../applications/overlays/integration-test/qdrant/)을 사용한다.
 - 임시 kind에서는 `--disposable`로 저장소마다 1Gi의 독립 PVC를 요청한다. 기존 PVC를 입력하면 실행을 거부한다.
 - [kind 설정](../kind/local.yaml)은 임시 클러스터와 개인 개발 클러스터에서 함께 사용한다.
 

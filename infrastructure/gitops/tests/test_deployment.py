@@ -88,6 +88,17 @@ class SourceFixture(unittest.TestCase):
 
 
 class PublicationInputTests(SourceFixture):
+    def test_pinned_overlay_uses_one_directory_without_mixing_layouts(self):
+        current = bundle.PREFIX + "applications/overlays/integration-test"
+        previous = bundle.PREFIX + "applications/overlays/smoke"
+        files = {previous + "/registry.yaml": b"previous"}
+        with patch.object(bundle, "tracked_files", return_value=files):
+            inputs, _ = bundle.bootstrap_inputs(self.root, self.sha, (current,))
+            self.assertEqual(inputs, {current + "/registry.yaml": b"previous"})
+            files[current + "/kustomization.yaml"] = b"current"
+            inputs, _ = bundle.bootstrap_inputs(self.root, self.sha, (current,))
+            self.assertEqual(inputs, {current + "/kustomization.yaml": b"current"})
+
     def test_missing_ops_base_is_not_a_valid_release(self):
         source = dict(self.source)
         del source[bundle.SERVICE_BASES[-1] + "/kustomization.yaml"]
@@ -158,7 +169,7 @@ class PublicationInputTests(SourceFixture):
                 expected["repository"] + "@" + expected["digest"],
             )
         source = dict(self.source)
-        name = bundle.PREFIX + "applications/overlays/smoke/registry.yaml"
+        name = bundle.PREFIX + "applications/overlays/integration-test/registry.yaml"
         source[name] = source[name].replace(b"http://disabled-openai.invalid/v1", b"https://api.openai.com/v1")
         self.assertNotEqual(source[name], self.source[name])
         sha = deploy.commit_tree(self.root, source, self.sha)

@@ -22,13 +22,13 @@ def disposable(elasticsearch=None, *, rabbitmq=False):
 def _store(name, helm, elasticsearch):
     if name == "qdrant":
         # The official EKS chart uses a different StatefulSet and claim layout.
-        command = ["kubectl", "kustomize", str(ROOT / "infrastructure/gitops/applications/overlays/smoke/qdrant")]
+        command = ["kubectl", "kustomize", str(ROOT / "infrastructure/gitops/applications/overlays/integration-test/qdrant")]
     else:
         chart = ROOT / DATA_CHARTS[name]
         command = [
             helm, "template", "smoke-" + name, str(chart), "-n", "govbiz-msa",
             "-f", str(chart / "environments/local" / name / "values.yaml"),
-            "-f", str(chart / "environments/smoke/values.yaml"),
+            "-f", str(chart / "environments/integration-test/values.yaml"),
         ]
         if name == "elasticsearch" and elasticsearch is not None:
             command += ["--set-literal", "smoke.image=" + elasticsearch]

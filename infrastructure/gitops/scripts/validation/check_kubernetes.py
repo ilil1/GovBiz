@@ -1,4 +1,4 @@
-"""Check the actual smoke, local and EKS Kustomize inputs without touching a cluster."""
+"""Check the actual integration-test, local and EKS Kustomize inputs without touching a cluster."""
 
 import shutil
 import tempfile
@@ -104,14 +104,14 @@ def check_overlay(profile, root=REPOSITORY_ROOT):
 
 def application_profiles(root=REPOSITORY_ROOT):
     overlays = root / APP_PATH / "overlays"
-    profiles = ("local", "eks", "smoke")
+    profiles = ("local", "eks", "integration-test")
     found = {path.name for path in overlays.iterdir() if path.is_dir()}
     if found != set(profiles):
         raise ValueError(f"Application overlays differ from CI profiles: {sorted(found)}")
     return profiles
 
 
-def check_smoke(root=REPOSITORY_ROOT):
+def check_integration_test(root=REPOSITORY_ROOT):
     """Ensure the standalone overlay and isolated CLI agree, including all Secret references."""
     from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
     from infrastructure.gitops.scripts.release.app_manifests import build
@@ -121,7 +121,7 @@ def check_smoke(root=REPOSITORY_ROOT):
         for row in rows:
             key = (row["kind"], row["metadata"]["name"])
             if key in result:
-                raise ValueError(f"Duplicate smoke resource {key}")
+                raise ValueError(f"Duplicate integration-test resource {key}")
             if row["kind"] in ("Deployment", "Job"):
                 for container in row["spec"]["template"]["spec"]["containers"]:
                     if "env" in container:
@@ -130,20 +130,20 @@ def check_smoke(root=REPOSITORY_ROOT):
         return result
 
     gitops = root / "infrastructure/gitops"
-    actual = canonical(build(gitops / "applications/overlays/smoke"))
+    actual = canonical(build(gitops / "applications/overlays/integration-test"))
     expected = canonical(row for name in (*SERVICES, "web") for row in render_service(name, root=gitops))
     if actual != expected:
-        raise ValueError("Smoke overlay differs from the isolated service configuration")
+        raise ValueError("Integration-test overlay differs from the isolated service configuration")
     ai = actual["Deployment", "ai-service"]["spec"]["template"]["spec"]["containers"][0]
     if {"name": "OPENAI_BASE_URL", "value": "http://openai-stub:8002/v1"} not in ai["env"]:
-        raise ValueError("Smoke AI must use the local stub")
+        raise ValueError("Integration-test AI must use the local stub")
 
 
 if __name__ == "__main__":
     for profile in application_profiles():
-        if profile == "smoke":
-            check_smoke()
-            print("PASS: smoke overlay and isolated service settings match")
+        if profile == "integration-test":
+            check_integration_test()
+            print("PASS: integration-test overlay and isolated service settings match")
             continue
         workloads = check_overlay(profile)
         print(f"PASS: {profile} Kustomize release policies ({len(workloads)} Deployments)")

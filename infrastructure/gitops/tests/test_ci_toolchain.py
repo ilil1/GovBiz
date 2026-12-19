@@ -25,7 +25,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "scripts/validation/check_msa.py"),
             ("kubernetes-manifests", "scripts/validation/check_portfolio.py"),
             ("kubernetes-manifests", "scripts/local/bootstrap_data.py --disposable"),
-            ("helm-gitops", "environments/smoke/values.yaml"),
+            ("helm-gitops", "environments/integration-test/values.yaml"),
         ):
             steps = self.workflow["jobs"][job]["steps"]
             step = next(s for s in steps if command in s.get("run", ""))
@@ -52,7 +52,7 @@ class InfraToolchainTests(unittest.TestCase):
                 check = (
                     "unittest discover"
                     if name == "kubernetes-manifests"
-                    else "environments/smoke/values.yaml"
+                    else "environments/integration-test/values.yaml"
                 )
                 tests = next(
                     i for i, step in enumerate(steps) if check in step.get("run", "")

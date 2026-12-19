@@ -25,7 +25,7 @@ from infrastructure.gitops.scripts.release.sync_images import prepare, validate_
 HELM_VERSION = "v4.3.0"
 KUBE_VERSION = "1.36.4"
 SETTINGS_PATHS = (
-    PREFIX + "applications/overlays/smoke",
+    PREFIX + "applications/overlays/integration-test",
     PREFIX + "applications/overlays/local",
     PREFIX + "applications/base/web",
     PREFIX + "applications/base/evaluation-runner",
@@ -79,7 +79,14 @@ def bootstrap_inputs(root, sha, paths):
     """Read one complete layout from the pinned commit, never mix two revisions."""
     for convert in (None, split_path, previous_path):
         directories = {(convert(path) if convert else path): path for path in paths}
+        # Older pinned revisions keep their original Git paths. Normalize only the temporary checkout.
+        integration = PREFIX + "applications/overlays/integration-test"
+        archived = PREFIX + "applications/overlays/smoke"
+        if integration in directories:
+            directories[archived] = integration
         files = tracked_files(root, sha, tuple(directories))
+        if integration in directories and any(path.startswith(integration + "/") for path in files):
+            files = {path: data for path, data in files.items() if not path.startswith(archived + "/")}
         if not any(name.startswith(PREFIX) for name in files):
             continue
         normalized = {}
@@ -218,7 +225,9 @@ def release_files(
         raise ValueError("Invalid published source or publisher identity")
     paths = SERVICE_BASES
     legacy = PREFIX + "bootstrap/environments/portfolio"
-    source, previous = bootstrap_inputs(root, source_sha, (*paths, *SETTINGS_PATHS, PREFIX + "bootstrap/smoke", legacy))
+    source, previous = bootstrap_inputs(
+        root, source_sha, (*paths, *SETTINGS_PATHS, PREFIX + "bootstrap/smoke", legacy)
+    )
     if not all(path + "/kustomization.yaml" in source for path in SERVICE_BASES):
         raise ValueError("A new release requires all four Kustomize bases")
     if len(receipts) != 4 or {item["service"] for item in receipts} != set(SERVICES):

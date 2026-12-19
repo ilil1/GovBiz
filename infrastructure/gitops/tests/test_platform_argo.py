@@ -72,7 +72,7 @@ class DataValuesTests(unittest.TestCase):
         for name, directory in argo.DATA_CHARTS.items():
             chart = argo.ROOT / directory
             local = yaml.safe_load((chart / "environments/local" / name / "values.yaml").read_text())
-            smoke = yaml.safe_load((chart / "environments/smoke/values.yaml").read_text())
+            smoke = yaml.safe_load((chart / "environments/integration-test/values.yaml").read_text())
             with self.subTest(name=name):
                 for release, settings in [(name, local | smoke), ("smoke-" + name, local)]:
                     with self.assertRaises(subprocess.CalledProcessError):

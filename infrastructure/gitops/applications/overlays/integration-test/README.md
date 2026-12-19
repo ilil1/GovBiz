@@ -9,11 +9,11 @@
 아래 명령은 `infrastructure/gitops`에서 실행한다. 클러스터에 적용하지 않고 배포 YAML을 출력한다.
 
 ```sh
-kubectl kustomize applications/overlays/smoke
+kubectl kustomize applications/overlays/integration-test
 python -B scripts/local/bootstrap_data.py --disposable
 helm template smoke-core-mysql charts/govbiz-mysql -n govbiz-msa \
   -f charts/govbiz-mysql/environments/local/core-mysql/values.yaml \
-  -f charts/govbiz-mysql/environments/smoke/values.yaml
+  -f charts/govbiz-mysql/environments/integration-test/values.yaml
 ```
 
 기존 서비스와 리소스 이름이 같으므로 [격리 실행 절차](../../../docs/msa-local.md)에 따라 별도의 kind 클러스터를 사용한다.

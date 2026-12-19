@@ -59,7 +59,7 @@ Kubernetes Qdrant는 non-root 실행에 맞게 스냅샷 경로를 자신의 PVC
 | 자동 동기화 B | `0e29a51f2959eb94b74d87509c49785c101011a0` | AI 환경 설정 표식만 변경, AI Pod만 교체 |
 | 자동 복귀 A | `35f429c83fac39d1823c902e467772f7ed90ec23` | 네 Application 모두 Synced/Healthy, AI Pod만 다시 교체 |
 
-B는 `applications/overlays/smoke/ai-service/deployment-patch.yaml`의 비밀이 아닌 표식 한 줄만 변경했다.
+B는 `applications/overlays/integration-test/ai-service/deployment-patch.yaml`의 비밀이 아닌 표식 한 줄만 변경했다.
 검증 후 표식은 Git에서도 제거했다. 다른 세 서비스의 Pod UID는 B 반영·A 복귀 동안 유지됐다.
 각 Application은 GitHub에서 고정 SHA의 Helm 설정을 가져왔으며 로컬 values를 주입해 대체하지 않았다.
 이미지는 앞서 검증한 로컬 빌드를 노드에 적재해 사용했다. 기존 Docker 태그를 덮어쓰지 않았다.

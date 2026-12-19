@@ -1,4 +1,4 @@
-"""Apply local smoke settings to the same Kustomize bases as application releases."""
+"""Apply local integration-test settings to the same Kustomize bases as application releases."""
 
 import argparse
 from copy import deepcopy
@@ -18,8 +18,8 @@ def local_containers(root):
     """Use the rendered local overlay, without inheriting live integrations."""
     from infrastructure.gitops.scripts.release.app_manifests import build
 
-    # Pinned releases before the smoke overlay used the local overlay directly.
-    overlay = root / "applications/overlays/smoke"
+    # Pinned releases before the integration-test overlay used the local overlay directly.
+    overlay = root / "applications/overlays/integration-test"
     rows = build(overlay if overlay.is_dir() else root / "applications/overlays/local")
     return {
         row["metadata"]["name"]: container
@@ -34,24 +34,24 @@ def service_settings(service, root=ROOT, *, profile="portfolio", containers=None
 
     if service not in (*SERVICES, "web") or profile not in ("local-msa", "portfolio"):
         raise ValueError("Unknown service or bootstrap profile")
-    smoke = root / "applications/overlays/smoke"
+    settings_dir = root / "applications/overlays/integration-test"
     container = (local_containers(root) if containers is None else containers)[service]
     env = {item["name"]: item["value"] for item in container.get("env", []) if "value" in item}
-    if smoke.is_dir():
-        settings = yaml.load((smoke / service / "settings.yaml").read_text(), Loader=UniqueLoader)
+    if settings_dir.is_dir():
+        settings = yaml.load((settings_dir / service / "settings.yaml").read_text(), Loader=UniqueLoader)
         repository, tag = container["image"].rsplit(":", 1)
         settings["image"] = {"repository": repository, "tag": tag, "pullPolicy": container["imagePullPolicy"]}
         if "envKeys" in settings:
             settings["env"] = {key: env[key] for key in settings.pop("envKeys")}
     else:
         # Read only from the published revision when verifying a previous release.
-        smoke = root / "bootstrap/smoke"
-        settings = yaml.load((smoke / f"{service}.yaml").read_text(), Loader=UniqueLoader)
+        settings_dir = root / "bootstrap/smoke"
+        settings = yaml.load((settings_dir / f"{service}.yaml").read_text(), Loader=UniqueLoader)
         if "inheritEnv" in settings:
             settings["env"] = {key: env[key] for key in settings.pop("inheritEnv")} | settings["env"]
     settings["resources"] = deepcopy(container["resources"])
     if profile == "portfolio":
-        registry = yaml.load((smoke / "registry.yaml").read_text(), Loader=UniqueLoader)
+        registry = yaml.load((settings_dir / "registry.yaml").read_text(), Loader=UniqueLoader)
         repository, digest = registry["images"][service].split("@")
         settings.update(localMode=False, imagePullSecrets=registry["imagePullSecrets"],
                         image={"repository": repository, "digest": digest, "tag": "", "pullPolicy": "IfNotPresent"})

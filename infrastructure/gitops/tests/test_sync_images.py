@@ -97,7 +97,7 @@ class SyncTests(unittest.TestCase):
             self.assertFalse((root / "bootstrap").exists())
             for service in sync.SERVICES:
                 new = changes[service]
-                old = yaml.safe_load((root / f"applications/overlays/smoke/{service}/settings.yaml").read_text())
+                old = yaml.safe_load((root / f"applications/overlays/integration-test/{service}/settings.yaml").read_text())
                 self.assertEqual(new["imagePullSecrets"], [])
                 self.assertEqual(new["secretName"], old["secretName"])
                 self.assertEqual(new["secretKeys"], old["secretKeys"])
@@ -188,7 +188,7 @@ class SyncTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             shutil.copytree(ROOT / "applications", root / "applications")
-            path = root / "applications/overlays/smoke"
+            path = root / "applications/overlays/integration-test"
             receipts = [dict(receipt(), service=s, repository=FORK.image(s)) for s in sync.SERVICES]
             before = {p: p.read_text() for p in path.rglob("*.yaml")}
             changes = sync.prepare(root, receipts, FORK)
