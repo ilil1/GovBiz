@@ -75,7 +75,7 @@ class ClusterAutoscalerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         app = yaml.safe_load(result.stdout)
         spec = app["spec"]
-        project = yaml.safe_load((CHART.parents[1] / "argocd/cluster-autoscaler/project.yaml").read_text())
+        project = yaml.safe_load((CHART.parents[1] / "argocd/projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml").read_text())
         self.assertEqual(spec["project"], project["metadata"]["name"])
         scope = project["spec"]
         self.assertEqual(scope["clusterResourceWhitelist"], [])

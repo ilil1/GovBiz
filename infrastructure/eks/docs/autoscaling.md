@@ -40,10 +40,10 @@ kubectl get pdb -n govbiz-evaluation -o yaml
 ### Cluster Autoscaler 설치
 
 AWS 준비 1~5단계와 Argo CD Core 설치를 마친 뒤 관리자가 별도로 등록한다.
-[Application](../../gitops/argocd/cluster-autoscaler/application.yaml)은 공식 Helm 저장소의
+[Application](../../gitops/argocd/applications/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml)은 공식 Helm 저장소의
 Cluster Autoscaler 9.61.0과 배포 브랜치의 [EKS values](../../gitops/official-charts/cluster-autoscaler/eks/values.yaml)를
 Multiple Sources로 연결한다. EKS 1.36에 맞춰 이미지 v1.36.0과 digest를 유지한다.
-[AppProject](../../gitops/argocd/cluster-autoscaler/project.yaml)는 kube-system의 Deployment만 허용한다.
+[AppProject](../../gitops/argocd/projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml)는 kube-system의 Deployment만 허용한다.
 기존 ServiceAccount와 Role·ClusterRole 및 바인딩은 관리자가 유지하며 Argo CD에 RBAC 변경 권한을 추가하지 않는다.
 
 **신규 설치** · 차트는 헬스체크 지연과 주기를 설정할 수 없다. Argo CD가 최초 생성할 때는
@@ -86,7 +86,7 @@ ServiceAccount, health 포트 8085, `/health-check`, 시작 대기 60초와 검�
 app=$(mktemp)
 kubectl -n kube-system get deployment cluster-autoscaler -o json |
   sh argocd/scripts/autoscaler.sh > "$app" &&
-  kubectl create -f argocd/cluster-autoscaler/project.yaml &&
+  kubectl create -f argocd/projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml &&
   kubectl create -f "$app"
 ```
 

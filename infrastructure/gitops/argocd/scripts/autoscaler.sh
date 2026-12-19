@@ -20,4 +20,4 @@ jq -es '
   echo 'Check the existing Autoscaler owner, ServiceAccount and health probe before initial registration' >&2
   exit 1
 }
-cat ../cluster-autoscaler/application.yaml
+cat ../applications/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml

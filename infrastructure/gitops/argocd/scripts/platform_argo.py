@@ -47,6 +47,9 @@ def argo_units(environment, expected_repo, *, revision=None):
         projects[path.stem] = path
     units = {}
     for path in sorted((ARGO / "applications" / environment).glob("**/*.yaml")):
+        # AWS node groups, Pod Identity and the initial probe must be ready first.
+        if path == ARGO / "applications/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml":
+            continue
         name = path.stem
         project_name = "govbiz-evaluation" if environment == "local-evaluation" else name
         if name in units:

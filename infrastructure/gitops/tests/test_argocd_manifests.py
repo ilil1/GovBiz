@@ -34,7 +34,7 @@ def validate_data_source(source, profile, environment):
 
 class ArgoDeclarations(unittest.TestCase):
     def test_all_units_and_sync_contracts(self):
-        expected = {f"cluster-autoscaler/{kind}.yaml"
+        expected = {f"{kind}s/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml"
                     for kind in ("application", "project")}
         for env, names in AUTO.items():
             units = argo_units(env, ORIGIN)

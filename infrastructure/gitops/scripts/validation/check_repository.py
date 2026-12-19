@@ -29,7 +29,7 @@ REQUIRED = (
     "official-charts/cluster-autoscaler/eks/values.yaml",
     "official-charts/cluster-autoscaler/render.sh",
     "argocd/scripts/autoscaler.sh",
-    *(f"argocd/cluster-autoscaler/{kind}.yaml"
+    *(f"argocd/{kind}s/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml"
       for kind in ("application", "project")),
     "scripts/helm/official_charts.py",
     "argocd/README.md",
