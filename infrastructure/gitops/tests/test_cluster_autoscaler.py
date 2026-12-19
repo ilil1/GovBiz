@@ -2,10 +2,7 @@
 
 import hashlib
 import json
-import os
 import subprocess
-import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -85,49 +82,9 @@ class ClusterAutoscalerTests(unittest.TestCase):
         self.assertFalse(container["securityContext"]["allowPrivilegeEscalation"])
         self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
 
-    def existing_deployment(self):
-        obj = json.loads(json.dumps(self.objects["Deployment"]))
-        container = obj["spec"]["template"]["spec"]["containers"][0]
-        container["ports"][0]["name"] = "health"
-        container["livenessProbe"] = {"httpGet": {"port": "health", "path": "/health-check"},
-                                      "initialDelaySeconds": 60, "periodSeconds": 20}
-        return obj
-
-    def register(self, deployment, existing=""):
-        with tempfile.TemporaryDirectory() as folder:
-            stub = Path(folder) / "kubectl"
-            stub.write_text("""#!/bin/sh
-set -eu
-case "$*" in
-  "-n kube-system get deployment cluster-autoscaler -o json") cat ;;
-  "-n argocd get "*)
-    if [ "$4" = "$EXISTING" ]; then echo "$4/$5"; fi ;;
-  *" --ignore-not-found -o json") exit 0 ;;
-  "create -k "*/argocd/applications/eks/platform/cluster-autoscaler) echo "$3" ;;
-  *) exit 2 ;;
-esac
-""")
-            stub.chmod(0o755)
-            return subprocess.run(
-                [sys.executable, str(CHART.parents[2] / "eks/scripts/bootstrap.py"), "--register-autoscaler"],
-                env={**os.environ, "PATH": folder + os.pathsep + os.environ["PATH"], "EXISTING": existing},
-                input=json.dumps(deployment), text=True, capture_output=True,
-            )
-
-    def test_registration_rejects_partial_or_existing_registration(self):
-        for kind in ("appprojects.argoproj.io", "applications.argoproj.io"):
-            result = self.register(self.existing_deployment(), kind)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Already registered", result.stderr)
-            self.assertEqual(result.stdout, "")
-
-    def test_multiple_sources_preserve_existing_deployment(self):
-        live = self.existing_deployment()
-        result = self.register(live)
-        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_multiple_sources_and_sync_policy(self):
         argo = CHART.parents[1] / "argocd"
         directory = argo / "applications/eks/platform/cluster-autoscaler"
-        self.assertEqual(Path(result.stdout.strip()).resolve(), directory)
         project, app = yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", str(directory)]))
         for row, kind, folder in ((project, "AppProject", argo / "projects/eks/cluster-autoscaler"),
                                   (app, "Application", directory)):
@@ -155,39 +112,5 @@ esac
                                  "helm": {"releaseName": NAME, "valueFiles": [
                                      "$values/infrastructure/gitops/official-charts/cluster-autoscaler/eks/values.yaml"]}})
         self.assertEqual(spec["syncPolicy"]["automated"], {"enabled": True, "prune": False, "selfHeal": False})
-        self.assertIn("RespectIgnoreDifferences=true", spec["syncPolicy"]["syncOptions"])
-        self.assertIn("FailOnSharedResource=true", spec["syncPolicy"]["syncOptions"])
-        rule, = spec["ignoreDifferences"]
-        self.assertEqual((rule["group"], rule["kind"], rule["namespace"], rule["name"]),
-                         ("apps", "Deployment", "kube-system", NAME))
-        rendered, = yaml.safe_load_all(subprocess.check_output([
-            "helm", "template", NAME, str(CHART / f"{NAME}-{lock['version']}.tgz"),
-            "-n", "kube-system", "--kube-version", "1.36.0", "-f", str(CHART / "eks/values.yaml")]))
-        # Copy only the four live fields that the upstream chart cannot configure.
-        self.assertEqual(len(rule["jsonPointers"]), 4)
-        for pointer in rule["jsonPointers"]:
-            target, source = rendered, live
-            *parts, field = pointer.strip("/").split("/")
-            for key in parts:
-                index = int(key) if key.isdigit() else key
-                target, source = target[index], source[index]
-            target[field] = source[field]
-        self.assertEqual(rendered, live)
-
-    def test_initial_registration_rejects_any_argo_owner(self):
-        for owner in ("govbiz-cluster-autoscaler", "another-app"):
-            with self.subTest(owner=owner):
-                live = self.existing_deployment()
-                live["metadata"]["annotations"] = {
-                    "argocd.argoproj.io/tracking-id": f"{owner}:apps/Deployment:kube-system/cluster-autoscaler"
-                }
-                result = self.register(live)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(result.stdout, "")
-
-    def test_registration_requires_existing_probe(self):
-        live = self.existing_deployment()
-        self.assertNotEqual(self.register({}).returncode, 0)
-        changed = json.loads(json.dumps(live))
-        changed["spec"]["template"]["spec"]["containers"][0]["livenessProbe"]["periodSeconds"] = 10
-        self.assertNotEqual(self.register(changed).returncode, 0)
+        self.assertNotIn("ignoreDifferences", spec)
+        self.assertEqual(spec["syncPolicy"]["syncOptions"], ["FailOnSharedResource=true"])

@@ -185,7 +185,7 @@ jobs:
           grep -Fq -- '--state-dir' <<< "$usage"
       - name: Check optional EKS Cluster Autoscaler bootstrap inputs
         run: |
-          python -B ../eks/scripts/bootstrap.py --help | grep -F -- --register-autoscaler
+          python -B ../eks/scripts/bootstrap.py --help | grep -F -- --install
           git ls-files --error-unmatch ../eks/cloudformation/node-pool.yaml official-charts/cluster-autoscaler/eks/{kustomization,rbac,values}.yaml >/dev/null
           git ls-files --error-unmatch tests/test_cluster_autoscaler.py tests/test_platform_release.py >/dev/null
           git ls-files --error-unmatch argocd/{applications/eks/platform,projects/eks}/cluster-autoscaler/{Kustomization,govbiz-cluster-autoscaler.yaml} >/dev/null

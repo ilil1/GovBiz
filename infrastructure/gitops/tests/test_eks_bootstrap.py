@@ -443,7 +443,7 @@ class AutoscalerBootstrapTests(unittest.TestCase):
 
     def test_defer_retry_and_completed_registration(self):
         with (
-            patch.object(fresh, "kube", side_effect=["", "", "{}", "", "{}"]),
+            patch.object(fresh, "kube", side_effect=["{}", "{}"]),
             patch.object(fresh, "registration_state", side_effect=[None, None, "registered", None,
                                                                    "registered", "registered"]),
             patch.object(fresh, "autoscaler_pending", side_effect=["missing tags", None]) as aws,
@@ -464,8 +464,8 @@ class AutoscalerBootstrapTests(unittest.TestCase):
             self.assertEqual(aws.call_count, 2)
             verify.assert_called_once()
             self.assertEqual(ci.call_count, 2)
-            conflicts.assert_called_once_with("ours")
-            self.assertEqual(probe.call_args_list, [call({}, managed=True)] * 2)
+            conflicts.assert_called_once_with()
+            self.assertEqual(probe.call_args_list, [call({})] * 2)
             register.assert_called_once_with("autoscaler", fresh.registration_names(["govbiz-cluster-autoscaler"]), "ours")
 
     def test_existing_core_requires_owned_resources_and_healthy_apps(self):
@@ -484,36 +484,15 @@ class AutoscalerBootstrapTests(unittest.TestCase):
             missing.return_value = True
             self.assertFalse(fresh.core_installed(stages, "ours"))
 
-    def test_partial_rbac_is_read_only_and_rejects_rule_changes(self):
-        rendered = (fresh.AUTOSCALER / "eks/rbac.yaml").read_text()
-        live = {row["kind"].lower(): row for row in yaml.safe_load_all(rendered)}
-        for row in live.values():
-            row["metadata"].setdefault("labels", {})["govbiz.io/bootstrap"] = "ours"
-        live.pop("rolebinding")
-
-        def kube(*args, **kwargs):
-            kind = args[args.index("get") + 1]
-            return json.dumps(live[kind]) if kind in live else ""
-
-        with (patch.object(fresh, "command", side_effect=AssertionError),
-              patch.object(fresh, "kube", side_effect=kube),
-              patch.object(fresh, "create_once") as create):
-            fresh.check_autoscaler_conflicts("ours")
-            create.assert_not_called()
-            live["role"]["rules"] = []
-            with self.assertRaisesRegex(ValueError, "RBAC changed"):
-                fresh.check_autoscaler_conflicts("ours")
-            create.assert_not_called()
-
-    def test_manual_application_is_not_adopted(self):
-        app = {"metadata": {}, "spec": {"project": "govbiz-cluster-autoscaler",
-                                       "destination": {"namespace": "kube-system"}}}
-        with (patch.object(fresh, "kube", return_value=json.dumps(app)) as kube,
-              patch.object(fresh, "autoscaler_pending", side_effect=AssertionError),
-              patch.object(fresh, "create_registrations", side_effect=AssertionError)):
-            fresh.install_autoscaler("ours", "sha", self.account)
-            self.assertEqual(kube.call_count, 1)
-            self.assertIn("get", kube.call_args.args)
+    def test_foreign_registration_stops_before_aws_or_writes(self):
+        for replies in (['{"metadata": {}}'], ["", '{"metadata": {}}']):
+            with (patch.object(fresh, "kube", side_effect=replies) as kube,
+                  patch.object(fresh, "autoscaler_pending", side_effect=AssertionError),
+                  patch.object(fresh, "create_registrations", side_effect=AssertionError),
+                  self.assertRaisesRegex(ValueError, "Unmanaged resource")):
+                fresh.install_autoscaler("ours", "sha", self.account)
+            for query in kube.call_args_list:
+                self.assertIn("get", query.args)
 
     def test_aws_query_errors_and_unpublished_inputs_block_creation(self):
         with (
@@ -532,7 +511,7 @@ class AutoscalerBootstrapTests(unittest.TestCase):
 
     def test_empty_cluster_leaves_all_five_rbac_resources_to_argo(self):
         with patch.object(fresh, "kube", return_value="") as kube:
-            fresh.check_autoscaler_conflicts("ours")
+            fresh.check_autoscaler_conflicts()
         kinds = []
         for query in kube.call_args_list:
             self.assertIn("--ignore-not-found", query.args)
@@ -540,27 +519,26 @@ class AutoscalerBootstrapTests(unittest.TestCase):
         self.assertCountEqual(kinds, ["deployment", "serviceaccount", "role", "clusterrole",
                                       "rolebinding", "clusterrolebinding"])
 
-    def test_managed_probe_allows_stock_and_preserved_settings_only(self):
+    def test_managed_probe_requires_chart_defaults(self):
         container = {"name": "cluster-autoscaler", "ports": [{"containerPort": 8085}],
                      "livenessProbe": {"httpGet": {"port": 8085, "path": "/health-check"}, "periodSeconds": 10}}
         live = {"kind": "Deployment", "metadata": {"namespace": "kube-system", "name": "cluster-autoscaler"},
                 "spec": {"template": {"spec": {"serviceAccountName": "cluster-autoscaler",
                                                "containers": [container]}}}}
-        fresh.check_autoscaler_probe(live, managed=True)
+        fresh.check_autoscaler_probe(live)
         for field, value in (("path", "/wrong"), ("port", 8080)):
             with patch.dict(container["livenessProbe"]["httpGet"], {field: value}), self.assertRaises(ValueError):
-                fresh.check_autoscaler_probe(live, managed=True)
-        container["ports"][0]["name"] = "health"
-        container["livenessProbe"]["httpGet"]["port"] = "health"
-        container["livenessProbe"].update(initialDelaySeconds=60, periodSeconds=20)
-        fresh.check_autoscaler_probe(live, managed=True)
-        container["livenessProbe"]["periodSeconds"] = 10
-        with self.assertRaises(ValueError):
-            fresh.check_autoscaler_probe(live, managed=True)
+                fresh.check_autoscaler_probe(live)
+        for field, value in (("initialDelaySeconds", 30), ("periodSeconds", 5)):
+            with patch.dict(container["livenessProbe"], {field: value}), self.assertRaises(ValueError):
+                fresh.check_autoscaler_probe(live)
 
-    def test_foreign_deployment_blocks_rbac_before_any_write(self):
-        with (patch.object(fresh, "kube", return_value='{"metadata": {}}') as kube,
-              self.assertRaisesRegex(ValueError, "Unmanaged Autoscaler Deployment")):
-            fresh.check_autoscaler_conflicts("ours")
-        self.assertEqual(kube.call_count, 1)
-        self.assertIn("get", kube.call_args.args)
+    def test_existing_resources_block_initial_registration(self):
+        for index, kind in enumerate(("Deployment", "ServiceAccount", "Role", "ClusterRole",
+                                      "RoleBinding", "ClusterRoleBinding")):
+            with (self.subTest(kind=kind),
+                  patch.object(fresh, "kube", side_effect=[""] * index + [kind]) as kube,
+                  self.assertRaisesRegex(ValueError, "Unmanaged Autoscaler resource: " + kind)):
+                fresh.check_autoscaler_conflicts()
+            for query in kube.call_args_list:
+                self.assertIn("get", query.args)

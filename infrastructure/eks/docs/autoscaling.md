@@ -64,12 +64,7 @@ Git 소스의 `ref: values`는 Helm 설정을 제공하며 같은 소스의 `pat
 
 설치 도구는 Synced·Healthy 이후 ServiceAccount와 헬스체크를 확인한다. AppProject는 리소스 종류를 제한한다. CI는 렌더링한 권한과 바인딩이 검토된 기준과 일치하는지 확인한다. 권한 변경 시 규칙과 대상 계정을 검토한 뒤 테스트의 기준 해시를 함께 갱신한다.
 
-| Deployment | 헬스체크 | 최초 대기 | 주기 |
-| --- | --- | --- | --- |
-| 신규 생성 | 8085 포트의 `/health-check` | 0초 | 10초 |
-| 기존 패치 유지 | `health` 포트(8085)의 `/health-check` | 60초 | 20초 |
-
-신규 설치에서는 차트가 대기 시간과 주기를 지정하지 않아 [Kubernetes 기본값](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)이 적용된다. 배포 후 Pod 재시작 횟수와 liveness 검사 실패 이벤트를 확인한다.
+헬스체크는 8085 포트의 `/health-check`를 사용한다. 최초 대기는 0초, 검사 주기는 10초다. 신규 설치에서는 차트가 대기 시간과 주기를 지정하지 않아 [Kubernetes 기본값](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)이 적용된다. 배포 후 Pod 재시작 횟수와 liveness 검사 실패 이벤트를 확인한다.
 
 **배포 브랜치 발행** · EKS 릴리스가 활성화된 상태에서 필수 CI가 통과하면 GitHub Actions의
 platform 작업이 EKS values, 차트 잠금 파일, 패키지, `eks/rbac.yaml`, `eks/kustomization.yaml` 변경을 확인한다. 최초 발행 또는 변경 시
@@ -77,20 +72,12 @@ platform 작업이 EKS values, 차트 잠금 파일, 패키지, `eks/rbac.yaml`,
 `deploy/values/eks/cluster-autoscaler/9.61.0` 브랜치를 같은 커밋으로 발행한다.
 로컬 배포와 필수 플랫폼 9개 등록 목록에는 포함하지 않는다.
 
-**기존 등록 전환** · 설치 도구는 기존 등록을 덮어쓰지 않는다. 이미 등록된 환경은 배포 브랜치에 Kustomization이 발행된 후 아래 순서로 한 번 갱신한다.
-
-1. 대상 EKS 컨텍스트와 기존 Application·AppProject의 소유권을 확인한다. 기존 역할 규칙·바인딩·ServiceAccount를 `kubectl kustomize infrastructure/gitops/official-charts/cluster-autoscaler/eks` 결과와 대조한다. 다른 관리자가 소유하거나 권한 차이가 있으면 자동 인수하지 않는다.
-2. 전용 AppProject의 허용 리소스 변경을 검토하고 먼저 반영한다. Argo CD 컨트롤러의 실제 Kubernetes 권한도 확인한다. AppProject 변경만으로 컨트롤러에 권한이 부여되지는 않는다.
-3. 기존 Application의 Git 소스에 저장소 선언과 같은 `path`와 `kustomize` 설정을 반영한다. 기존 등록 라벨과 Deployment의 헬스체크 예외는 유지한다. 등록된 앱의 리소스 목록에서 5개 RBAC 리소스와 Deployment를 확인한다.
-
-아직 등록되지 않은 수동 설치에만 `--register-autoscaler`를 사용할 수 있다. 이 경우 AWS 조건과 발행 브랜치를 관리자가 별도로 확인한다.
+**중단 후 재시도** · 같은 설정 파일로 [초기 설치 명령](bootstrap.md)을 다시 실행한다. 같은 설치가 생성한 AppProject와 Application은 재사용한다. Application이 아직 없을 때 Deployment 또는 RBAC 리소스 5개 중 하나라도 같은 이름으로 존재하면 설치 도구가 중단한다. 소유권과 생성 경위를 확인하고 충돌을 해소한 뒤 재시도한다. Application이 이미 등록된 경우 Argo CD의 동기화 상태와 오류를 확인한다.
 
 이후 Argo CD는 브랜치 변경을 감지하면 자동 동기화한다. prune과 selfHeal은 끈다.
 등록 후에는 Argo CD에서 Synced/Healthy 상태를 확인하고 `kubectl -n kube-system describe deployment cluster-autoscaler`로 헬스체크를 확인한다. 차트 버전을 올릴 때는 새 브랜치 발행 후
 Application의 차트 버전과 브랜치 경로를 함께 갱신한다.
 
-`RespectIgnoreDifferences=true`는 기존 Deployment의 포트 이름과 프로브 관련 네 필드를 보존한다.
-기존 Deployment가 삭제되어 새로 생성되면 차트 기본값이 적용된다.
 저장소의 차트 패키지와 체크섬은 오프라인 검증에 사용한다. Argo CD는 공식 저장소에서 고정 버전을 읽는다.
 
 ## 용량과 비용

@@ -21,17 +21,6 @@ spec:
     ref: values
     path: infrastructure/gitops/official-charts/cluster-autoscaler/eks
     kustomize: {}
-  # Preserve probes on existing Deployments. New installs use the upstream defaults.
-  ignoreDifferences:
-  - group: apps
-    kind: Deployment
-    namespace: kube-system
-    name: cluster-autoscaler
-    jsonPointers:
-    - /spec/template/spec/containers/0/ports/0/name
-    - /spec/template/spec/containers/0/livenessProbe/httpGet/port
-    - /spec/template/spec/containers/0/livenessProbe/initialDelaySeconds
-    - /spec/template/spec/containers/0/livenessProbe/periodSeconds
   syncPolicy:
     automated:
       enabled: true
@@ -41,4 +30,3 @@ spec:
       limit: 0
     syncOptions:
     - FailOnSharedResource=true
-    - RespectIgnoreDifferences=true

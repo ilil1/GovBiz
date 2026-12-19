@@ -481,56 +481,16 @@ def autoscaler_pending(account):
     return None
 
 
-def check_autoscaler_conflicts(installation):
-    # An interrupted older installation may already own a patched Deployment.
-    raw = kube("-n", "kube-system", "get", "deployment", "cluster-autoscaler",
-               "--ignore-not-found", "-o", "json")
-    if raw:
-        live = json.loads(raw)
-        if live["metadata"].get("labels", {}).get("govbiz.io/bootstrap") != installation:
-            raise ValueError("Unmanaged Autoscaler Deployment")
-        check_autoscaler_probe(live)
-    check_autoscaler_rbac(installation)
-
-
-def check_autoscaler_rbac(installation):
-    rows = list(yaml.safe_load_all((AUTOSCALER / "eks/rbac.yaml").read_text()))
-    kinds = {"ServiceAccount", "Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"}
-    if len(rows) != len(kinds) or {row["kind"] for row in rows} != kinds:
-        raise ValueError("Unexpected Autoscaler manifests")
-    for row in rows:
-        kind, meta = row["kind"], row["metadata"]
-        namespace = None if kind.startswith("Cluster") else "kube-system"
-        if meta["name"] != "cluster-autoscaler" or meta.get("namespace") != namespace:
-            raise ValueError("Unexpected Autoscaler resource")
-        args = ["-n", namespace] if namespace else []
-        raw = kube(*args, "get", kind.lower(), meta["name"], "--ignore-not-found", "-o", "json")
-        if not raw:
-            continue
-        current = json.loads(raw)
-        labels = current["metadata"].get("labels", {})
-        if (current["metadata"].get("deletionTimestamp") or labels.get("govbiz.io/bootstrap") != installation
-                or current["metadata"].get("annotations", {}).get("argocd.argoproj.io/tracking-id")):
+def check_autoscaler_conflicts():
+    # Before Application creation none of its six resources should exist.
+    for kind in ("Deployment", "ServiceAccount", "Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"):
+        namespace = [] if kind.startswith("Cluster") else ["-n", "kube-system"]
+        if kube(*namespace, "get", kind.lower(), "cluster-autoscaler", "--ignore-not-found", "-o", "name"):
             raise ValueError("Unmanaged Autoscaler resource: " + kind)
-        if any(current.get(key) != row.get(key) for key in ("rules", "roleRef", "subjects", "aggregationRule")):
-            raise ValueError("Autoscaler RBAC changed: " + kind)
 
 
 def install_autoscaler(installation, sha, account):
     rows = registration_names(["govbiz-cluster-autoscaler"])
-    # A previously registered standalone Application remains under its original ownership.
-    raw = kube("-n", "argocd", "get", "application", "govbiz-cluster-autoscaler",
-               "--ignore-not-found", "-o", "json")
-    if raw:
-        app = json.loads(raw)
-        meta = app["metadata"]
-        if not meta.get("labels", {}).get("govbiz.io/bootstrap") and not any(
-                entry.get("manager", "").startswith("govbiz-bootstrap-") for entry in meta.get("managedFields", [])):
-            if (meta.get("deletionTimestamp") or app["spec"]["project"] != "govbiz-cluster-autoscaler"
-                    or app["spec"]["destination"]["namespace"] != "kube-system"):
-                raise ValueError("Unexpected existing Autoscaler Application")
-            print("Existing standalone Autoscaler Application left unchanged.")
-            return
     states = [registration_state(row, installation) for row in rows]
     if states[1] is None:
         try:
@@ -546,17 +506,17 @@ def install_autoscaler(installation, sha, account):
         command("git", "fetch", "--tags", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}")
         verify_profiles(ROOT, sha, "eks", {name}, {name: branch})
         check_source(sha)
-        check_autoscaler_conflicts(installation)
+        check_autoscaler_conflicts()
         check_source(sha)
     if states != ["registered", "registered"]:
         create_registrations("autoscaler", rows, installation)
     wait_for(lambda: ready(rows), "Check Cluster Autoscaler synchronization")
     live = json.loads(kube("-n", "kube-system", "get", "deployment", "cluster-autoscaler", "-o", "json"))
-    check_autoscaler_probe(live, managed=True)
+    check_autoscaler_probe(live)
     print("Cluster Autoscaler synced and healthy.")
 
 
-def check_autoscaler_probe(live, *, managed=False):
+def check_autoscaler_probe(live):
     name = "cluster-autoscaler"
     metadata = live.get("metadata", {})
     pod = live.get("spec", {}).get("template", {}).get("spec", {})
@@ -566,47 +526,21 @@ def check_autoscaler_probe(live, *, managed=False):
     probe = container.get("livenessProbe", {})
     http = probe.get("httpGet", {})
     timing = (probe.get("initialDelaySeconds", 0), probe.get("periodSeconds", 10))
-    legacy = port.get("name") == http.get("port") == "health" and timing == (60, 20)
-    default = not port.get("name") and http.get("port") == 8085 and timing == (0, 10)
     if (live.get("kind") != "Deployment" or metadata.get("namespace") != "kube-system"
             or metadata.get("name") != name or metadata.get("deletionTimestamp") is not None
-            or (not managed and (metadata.get("annotations") or {}).get("argocd.argoproj.io/tracking-id"))
             or pod.get("serviceAccountName") != name or container.get("name") != name
             or port.get("containerPort") != 8085 or http.get("path") != "/health-check"
-            or not (legacy or (managed and default))):
-        raise ValueError("Check the Autoscaler owner, ServiceAccount and health probe")
-
-
-def register_autoscaler():
-    """Register separately in the current context after AWS and probe setup."""
-    name = "cluster-autoscaler"
-    live = json.loads(kube("-n", "kube-system", "get", "deployment", name, "-o", "json"))
-    check_autoscaler_probe(live)
-    # create -k can partially succeed. Check both names before any write.
-    for kind in ("appprojects.argoproj.io", "applications.argoproj.io"):
-        existing = kube("-n", "argocd", "get", kind, "govbiz-cluster-autoscaler", "--ignore-not-found", "-o", "name")
-        if existing:
-            raise ValueError("Already registered: " + existing)
-    check_autoscaler_rbac(None)
-    print(kube("create", "-k", str(ARGO / "applications/eks/platform/cluster-autoscaler")))
+            or port.get("name") or http.get("port") != 8085 or timing != (0, 10)):
+        raise ValueError("Check the Autoscaler Deployment, ServiceAccount and health probe")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("config", type=Path, nargs="?")
+    parser.add_argument("config", type=Path)
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--init", action="store_true")
     action.add_argument("--install", metavar="AWS_ACCOUNT_ID")
-    action.add_argument("--register-autoscaler", action="store_true",
-                        help="Register Cluster Autoscaler in the current kubectl context after AWS setup")
     args = parser.parse_args()
-    if args.register_autoscaler:
-        if args.config is not None:
-            parser.error("--register-autoscaler does not take an installation config")
-        register_autoscaler()
-        return
-    if args.config is None:
-        parser.error("config is required for planning, --init and --install")
     if args.config.resolve().is_relative_to(ROOT) or args.config.is_symlink():
         raise ValueError("Keep the private configuration outside this repository")
     if args.init:
