@@ -14,17 +14,46 @@ if __name__ == "__main__" and not __package__:
 from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, policy_errors
 
 
-def render_service(service, *, profile="local-msa", overrides=None, local_image=None, root=ROOT):
-    if service not in (*SERVICES, "web") or profile not in (
-        "portfolio",
-        "local-msa",
-        "in-cluster",
-    ):
+def local_containers(root):
+    """Use the rendered local overlay, without inheriting live integrations."""
+    from infrastructure.gitops.scripts.release.app_manifests import build
+
+    rows = build(root / "applications/overlays/local")
+    return {
+        row["metadata"]["name"]: container
+        for row in rows if row["kind"] == "Deployment"
+        for container in row["spec"]["template"]["spec"]["containers"]
+        if container["name"] == row["metadata"]["name"]
+    }
+
+
+def service_settings(service, root=ROOT, *, profile="portfolio", containers=None):
+    from infrastructure.gitops.scripts.release.promote_image import UniqueLoader
+
+    if service not in (*SERVICES, "web") or profile not in ("local-msa", "portfolio", "in-cluster"):
         raise ValueError("Unknown service or bootstrap profile")
-    directory = root / "bootstrap/environments"
-    settings = {}
-    profiles = ["local-msa", "in-cluster"] if profile == "in-cluster" else [profile]
-    layers = [yaml.safe_load((directory / name / f"{service}.yaml").read_text()) for name in profiles]
+    smoke = root / "bootstrap/smoke"
+    settings = yaml.load((smoke / f"{service}.yaml").read_text(), Loader=UniqueLoader)
+    container = (local_containers(root) if containers is None else containers)[service]
+    settings["resources"] = deepcopy(container["resources"])
+    # Only selected literal values are shared. Secret references remain explicit.
+    if "inheritEnv" in settings:
+        env = {item["name"]: item["value"] for item in container["env"] if "value" in item}
+        settings["env"] = {key: env[key] for key in settings.pop("inheritEnv")} | settings["env"]
+    if profile == "portfolio":
+        registry = yaml.load((smoke / "registry.yaml").read_text(), Loader=UniqueLoader)
+        repository, digest = registry["images"][service].split("@")
+        settings.update(localMode=False, imagePullSecrets=registry["imagePullSecrets"],
+                        image={"repository": repository, "digest": digest, "tag": "", "pullPolicy": "IfNotPresent"})
+        settings["env"].update(registry["env"].get(service, {}))
+    return settings
+
+
+def render_service(service, *, profile="local-msa", overrides=None, local_image=None, root=ROOT):
+    settings = service_settings(service, root, profile=profile)
+    layers = []
+    if profile == "in-cluster":
+        layers.append(yaml.safe_load((root / "bootstrap/restore" / f"{service}.yaml").read_text()))
     for layer in [*layers, overrides or {}]:
         for key, value in layer.items():
             if key in ("env", "image"):

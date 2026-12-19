@@ -13,7 +13,7 @@ from infrastructure.gitops.scripts.release import sync_images as sync  # Initial
 import gate
 import yaml
 from infrastructure.gitops.scripts.validation.check_msa import ROOT
-from test_promote_image import FORK, receipt, values
+from test_promote_image import FORK, receipt
 
 SHA = "c" * 40
 
@@ -90,14 +90,15 @@ class SyncTests(unittest.TestCase):
     def test_public_batch_removes_pull_secret_but_retains_runtime_secrets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            shutil.copytree(ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
+            for name in ("bootstrap/smoke", "applications"):
+                shutil.copytree(ROOT / name, root / name)
             receipts = [{**receipt(), "schemaVersion": 2, "visibility": "public",
                          "service": service, "repository": FORK.image(service)} for service in sync.SERVICES]
             changes = sync.prepare(root, receipts, FORK)
-            self.assertEqual(list((root / "bootstrap/environments").iterdir()), [root / "bootstrap/environments/portfolio"])
+            self.assertEqual(list((root / "bootstrap").iterdir()), [root / "bootstrap/smoke"])
             for service in sync.SERVICES:
                 new = changes[service]
-                old = yaml.safe_load((root / f"bootstrap/environments/portfolio/{service}.yaml").read_text())
+                old = yaml.safe_load((root / f"bootstrap/smoke/{service}.yaml").read_text())
                 self.assertEqual(new["imagePullSecrets"], [])
                 self.assertEqual(new["secretName"], old["secretName"])
                 self.assertEqual(new["secretKeys"], old["secretKeys"])
@@ -187,16 +188,10 @@ class SyncTests(unittest.TestCase):
     def test_batch_preflight_never_changes_files_on_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            path = root / "bootstrap/environments/portfolio"
-            path.mkdir(parents=True)
-            receipts = []
-            for service in sync.SERVICES:
-                r = {**receipt(), "service": service, "repository": FORK.image(service)}
-                v = values()
-                v["serviceName"] = service
-                v["image"]["repository"] = r["repository"]
-                (path / (service + ".yaml")).write_text(yaml.safe_dump(v))
-                receipts.append(r)
+            for name in ("bootstrap/smoke", "applications"):
+                shutil.copytree(ROOT / name, root / name)
+            path = root / "bootstrap/smoke"
+            receipts = [dict(receipt(), service=s, repository=FORK.image(s)) for s in sync.SERVICES]
             before = {p: p.read_text() for p in path.iterdir()}
             changes = sync.prepare(root, receipts, FORK)
             self.assertEqual(len(changes), 4)
@@ -208,18 +203,20 @@ class SyncTests(unittest.TestCase):
     def test_initial_invalid_receipt_cannot_create_partial_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            shutil.copytree(ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
+            for name in ("bootstrap/smoke", "applications"):
+                shutil.copytree(ROOT / name, root / name)
             receipts = [{**receipt(), "service": service, "repository": FORK.image(service)}
                         for service in sync.SERVICES]
             receipts[-1]["repository"] = "ghcr.io/bob/example-ops-service"
             with self.assertRaises(ValueError):
                 sync.prepare(root, receipts, FORK)
-            self.assertEqual(list((root / "bootstrap/environments").iterdir()), [root / "bootstrap/environments/portfolio"])
+            self.assertEqual(list((root / "bootstrap").iterdir()), [root / "bootstrap/smoke"])
 
     def test_each_repository_uses_its_own_verified_images(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            shutil.copytree(ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
+            for name in ("bootstrap/smoke", "applications"):
+                shutil.copytree(ROOT / name, root / name)
             for fork in (FORK, type(FORK)("bob/OtherProject")):
                 receipts = [dict(receipt(), service=s, repository=fork.image(s)) for s in sync.SERVICES]
                 settings = sync.prepare(root, receipts, fork)

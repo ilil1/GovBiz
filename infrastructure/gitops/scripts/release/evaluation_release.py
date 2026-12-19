@@ -17,11 +17,10 @@ if __name__ == "__main__" and not __package__:
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
 from infrastructure.gitops.scripts.local import fork_cluster
 import yaml
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, PREVIOUS_EVALUATION, PREVIOUS_PREFECT
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
 from infrastructure.gitops.scripts.release.publication_inputs import (
-    bootstrap_inputs,
     digest,
     encoded,
     git_bytes,
@@ -41,7 +40,7 @@ REPORTS = {
     "evaluation-publication-evaluation-runner",
     "evaluation-publication-result",
 }
-VALUES = "infrastructure/gitops/bootstrap/environments/evaluation"
+VALUES = "infrastructure/gitops/bootstrap/restore/evaluation"
 NAMESPACE = "govbiz-evaluation"
 PROJECT = "govbiz-evaluation"
 
@@ -242,6 +241,17 @@ def argo_plan(fork, sha, values, *, rendered=None):
     return resources
 
 
+def evaluation_files(root, sha):
+    """Render one pinned revision even when its Prefect application uses the old path."""
+    files = tracked_files(root, sha, (EVALUATION_BASES[RUNNER], VALUES, PREVIOUS_EVALUATION))
+    if any(path.startswith(VALUES + "/") for path in files):
+        return files, False
+    return {
+        path.replace(PREVIOUS_EVALUATION + "/", VALUES + "/", 1): data
+        for path, data in files.items()
+    }, True
+
+
 def plan(
     root,
     fork,
@@ -277,7 +287,7 @@ def plan(
     receipt = checked_runner_receipt(root, fork, sha, release, get)
     runner_image = receipt["repository"] + "@" + receipt["digest"]
     verify_pull_rights(None, None, {"images": {RUNNER: runner_image}})
-    files, _ = bootstrap_inputs(root, sha, (*EVALUATION_BASES.values(), VALUES))
+    files, previous = evaluation_files(root, sha)
     values = {
         name: yaml.load(files[VALUES + "/" + name + ".yaml"], Loader=UniqueLoader)
         for name in COMPONENTS
@@ -407,6 +417,10 @@ def plan(
                             "Evaluation runner must keep paid calls and schedules disabled"
                         )
     resources = argo_plan(fork, sha, values, rendered=rendered)
+    if previous:
+        for app in resources[1:]:
+            if component(app) == "prefect":
+                app["spec"]["source"]["path"] = PREVIOUS_PREFECT
     # Recheck both independently published bundles and CI after rendering/registry I/O.
     if select_runner_release(fork, get, *runner_selection) != release:
         raise ValueError("Evaluation publication changed during validation")

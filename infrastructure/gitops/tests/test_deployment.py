@@ -30,7 +30,7 @@ class SourceFixture(unittest.TestCase):
         cls.root = Path(cls.directory.name).resolve()
         bundle.git_bytes(cls.root, "init", "--quiet")
         cls.source = {}
-        for directory in (*bundle.SERVICE_BASES, bundle.PREFIX + "bootstrap/environments/portfolio"):
+        for directory in (*bundle.SERVICE_BASES, *bundle.SETTINGS_PATHS):
             for path in (REPOSITORY_ROOT / directory).rglob("*"):
                 if path.is_file():
                     cls.source[path.relative_to(REPOSITORY_ROOT).as_posix()] = (
@@ -158,7 +158,7 @@ class PublicationInputTests(SourceFixture):
                 expected["repository"] + "@" + expected["digest"],
             )
         source = dict(self.source)
-        name = bundle.PREFIX + "bootstrap/environments/portfolio/ai-service.yaml"
+        name = bundle.PREFIX + "bootstrap/smoke/registry.yaml"
         source[name] = source[name].replace(b"http://disabled-openai.invalid/v1", b"https://api.openai.com/v1")
         self.assertNotEqual(source[name], self.source[name])
         sha = deploy.commit_tree(self.root, source, self.sha)

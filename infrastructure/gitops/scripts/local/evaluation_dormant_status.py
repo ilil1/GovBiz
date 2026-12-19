@@ -545,7 +545,7 @@ def verify(
         **options,
     )
     bound = {**plan, "retainedStorage": storage, "restoreReportSha256": report_sha}
-    files = release.tracked_files(root, plan["sourceSha"], tuple(release.EVALUATION_BASES.values()))
+    files, _ = release.evaluation_files(root, plan["sourceSha"])
     with tempfile.TemporaryDirectory(prefix="govbiz-dormant-review-") as directory:
         checkout = Path(directory).resolve()
         release.write_files(checkout, files)

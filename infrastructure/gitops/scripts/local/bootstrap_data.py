@@ -13,8 +13,7 @@ if __name__ == "__main__" and not __package__:
 
 from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, ROOT
 
-PROFILES = ROOT / "infrastructure/gitops/bootstrap/environments"
-LOCAL = PROFILES / "local-msa"
+LOCAL = ROOT / "infrastructure/gitops/bootstrap/smoke"
 STORES = ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "qdrant", "elasticsearch")
 
 

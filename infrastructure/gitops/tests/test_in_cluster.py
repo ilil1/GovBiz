@@ -4,7 +4,6 @@ import copy
 import io
 import os
 import shutil
-import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -24,7 +23,7 @@ from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, p
 from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
 
 HELM = os.environ.get("HELM", "helm")
-PROFILE = ROOT / "bootstrap/environments/in-cluster"
+PROFILE = ROOT / "bootstrap/restore"
 STORES = ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "qdrant", "elasticsearch")
 DIGEST = "@sha256:" + "a" * 64
 

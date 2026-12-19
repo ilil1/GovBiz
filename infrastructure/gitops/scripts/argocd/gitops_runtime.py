@@ -470,8 +470,9 @@ def portfolio_defaults(service):
     """Local reference only; neither a published release nor an approved overlay."""
     if service not in cluster.SERVICES:
         raise ValueError("Unknown service reference")
-    path = cluster.ROOT / f"bootstrap/environments/portfolio/{service}.yaml"
-    payload = path.read_bytes()
+    from infrastructure.gitops.scripts.local.bootstrap_apps import service_settings
+
+    payload = yaml.safe_dump(service_settings(service), sort_keys=False).encode()
     return values_reference(payload)
 
 

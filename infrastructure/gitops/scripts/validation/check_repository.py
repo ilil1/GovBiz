@@ -14,7 +14,10 @@ REQUIRED = (
     "README.md",
     "bootstrap/kind/local.yaml",
     "docs/local-auto-sync.md",
-    "bootstrap/environments/README.md",
+    "bootstrap/README.md",
+    "bootstrap/smoke/registry.yaml",
+    "bootstrap/restore/data.yaml",
+    "bootstrap/restore/evaluation/prefect-restore/kustomization.yaml",
     "docs/repository-transition.md",
 )
 MOVED = (
@@ -50,6 +53,8 @@ def file_errors(root, repository_root=None):
     for name in MOVED:
         if (root / name).exists():
             errors.append(f"Configuration belongs at the unified repository root, not inside GitOps: {name}")
+    if (root / "bootstrap/environments").exists():
+        errors.append("Use bootstrap/smoke or bootstrap/restore for initialization settings.")
     if (root / "local").is_dir():
         errors.append("Obsolete top-level local directory. Keep kind configuration under bootstrap/kind.")
     documents = list(root.glob("*.md"))

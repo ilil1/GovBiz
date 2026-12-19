@@ -224,7 +224,7 @@ Service metadata의 annotation·label, EndpointSlice, 실제 Pod·프로세스·
 현재 EndpointSlice·Pod 연결 대상은 별도 [읽기 전용 진단](../../../docs/local-fork-development.md#kubernetes-service의-실제-연결-대상-확인)의
 `fork_cluster.py status --json --network-details`로 확인한다. 해당 진단이 통과해도 전환 충돌을 해제하거나 배포를 승인하지 않는다.
 
-비교 기준은 **현재 checkout의 `bootstrap/environments/portfolio/<service>.yaml`에 선언된 기본 환경**이다.
+비교 기준은 **현재 checkout의 로컬 Overlay와 `bootstrap/smoke`에서 구성한 기본 환경**이다.
 Ops는 `reference: checkout_portfolio_ops_defaults`, 나머지는 `checkout_portfolio_service_defaults`와
 각 파일의 SHA-256을 기록한다. `runtimePreflight.inspectedServices`에 검사한 네 서비스를 표시하고,
 `scope: local_overrides_and_service_runtime`으로 비교 범위를 구분한다.
@@ -486,7 +486,7 @@ GitHub 조회와 클러스터 적용 전체를 하나의 transaction으로 잠�
 
 ## 로컬 검증 도구
 
-`sync_images.py`는 네 서비스의 발행 증빙과 Git tree를 검증하고 `portfolio`의 공통 설정에 각 이미지 저장소와 digest를 적용한다.
+`sync_images.py`는 네 서비스의 발행 증빙과 Git tree를 검증하고 로컬 Overlay와 `bootstrap/smoke`에서 구성한 공통 설정에 각 이미지 저장소와 digest를 적용한다.
 공개 이미지는 pull Secret 없이 실행하고 비공개 이미지는 `ghcr-pull`을 참조한다. 서비스별 Secret 참조는 유지한다.
 `publication_inputs.py`는 같은 커밋의 Base에서 렌더링 결과를 검증한다. 생성한 설정과 발행 기록은 메모리에서 전달하며 Git에 쓰지 않는다.
 

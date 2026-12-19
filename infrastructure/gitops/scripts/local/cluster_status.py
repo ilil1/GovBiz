@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, installed_evaluation_chart
+from infrastructure.gitops.scripts.release.chart_paths import installed_evaluation_base, installed_evaluation_chart
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT, SERVICES
 from infrastructure.gitops.scripts.local.cluster_bootstrap import run
@@ -169,7 +169,7 @@ def evaluation_applications(applications, repository):
             }
             and source.get("repoURL") == "https://github.com/" + repository + ".git"
             and (
-                (source.get("path") == EVALUATION_BASES[component] and "helm" not in source
+                (installed_evaluation_base(component, source.get("path")) and "helm" not in source
                  and isinstance(replicas, list) and len(replicas) == 1
                  and isinstance(replicas[0], dict) and replicas[0].get("name") == component)
                 or (installed_evaluation_chart(component, source.get("path"))

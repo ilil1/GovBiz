@@ -1,0 +1,12 @@
+serviceName: web
+localMode: true
+image:
+  repository: govbiz-web
+  tag: local-k8s
+  pullPolicy: Never
+port: 8080
+healthPath: /healthz
+readyPath: /healthz
+runAsUser: 101
+runAsGroup: 101
+temporaryStorage: 32Mi

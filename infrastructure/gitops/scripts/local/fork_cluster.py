@@ -282,8 +282,8 @@ def render_services(images, root=ROOT, overlay=None, services=SERVICES):
     """Preflight each Kustomize workload with its free local environment before writes."""
     rendered = {}
     for service in services:
-        values = root / f"bootstrap/environments/portfolio/{service}.yaml"
-        source_values = yaml.safe_load(values.read_text())
+        from infrastructure.gitops.scripts.local.bootstrap_apps import service_settings
+        source_values = service_settings(service, root)
         safety = free_runtime_errors(service, source_values)
         if safety:
             raise ValueError("\n".join(safety))

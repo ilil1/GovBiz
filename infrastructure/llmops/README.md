@@ -29,7 +29,7 @@ Prefect 서버·Langfuse·저장소 구성은 이 디렉터리에서 관리합�
 `verification/legacy_run_fixture.py`는 격리된 테스트에서 접수 후 Prefect 실행 ID가
 연결되기 전인 평가를 만들어 취소와 복구 동작을 확인합니다. 실제 평가 접수에는 사용하지 않습니다.
 
-Kubernetes 배포는 [내부 연결 values](../gitops/bootstrap/environments/in-cluster/README.md)를 기준으로 Ops·Prefect·
+Kubernetes 배포는 [내부 연결 values](../gitops/bootstrap/restore/README.md)를 기준으로 Ops·Prefect·
 평가 실행기·Langfuse를 연결합니다. 아래 Compose 명령과 과거 실행 기록은 로컬 개발·검증용으로 유지합니다.
 설정 추가만으로 현재 실행 중인 Compose나 데이터가 이전되지는 않습니다.
 

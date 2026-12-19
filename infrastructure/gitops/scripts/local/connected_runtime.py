@@ -116,7 +116,7 @@ def overrides(profile, root=ROOT):
     validate_profile(profile)
     features, origin = set(profile["features"]), profile["origin"]
     result = {service: {"env": {"GOVBIZ_INTEGRATION_REVISION": profile["revision"]},
-                       "secretKeys": yaml.safe_load((root / f"bootstrap/environments/portfolio/{service}.yaml").read_text())["secretKeys"]}
+                       "secretKeys": yaml.safe_load((root / f"bootstrap/smoke/{service}.yaml").read_text())["secretKeys"]}
               for service in SERVICES if service != "ops-service"}
     core, catalog, ai = (result[name]["env"] for name in ("core-service", "catalog-service", "ai-service"))
     core.update(APP_CORS_ALLOWED_ORIGIN=origin, ACCOUNT_OAUTH_CALLBACK_BASE_URL=origin,

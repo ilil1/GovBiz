@@ -247,7 +247,7 @@ class EksGitOpsTests(unittest.TestCase):
                  if item["name"] == "LANGFUSE_ENVIRONMENT"],
                 [{"name": "LANGFUSE_ENVIRONMENT", "value": "production"}],
             )
-            local = yaml.safe_load((ROOT / f"infrastructure/gitops/bootstrap/environments/in-cluster/{name}.yaml").read_text())
+            local = yaml.safe_load((ROOT / f"infrastructure/gitops/bootstrap/restore/{name}.yaml").read_text())
             self.assertEqual(local["env"]["LANGFUSE_ENVIRONMENT"], "development")
 
     def test_public_env_wins_for_new_and_legacy_applications_including_both_hooks(self):

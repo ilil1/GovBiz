@@ -8,9 +8,18 @@ SERVICE_BASES = tuple(
     for name in ("core-service", "catalog-service", "ai-service", "ops-service")
 )
 EVALUATION_BASES = {
-    "prefect": PREFIX + "bootstrap/environments/evaluation/prefect-restore",
+    "prefect": PREFIX + "bootstrap/restore/evaluation/prefect-restore",
     "evaluation-runner": PREFIX + "applications/base/evaluation-runner",
 }
+
+
+# Only used when reading a deployment pinned to a commit before the layout change.
+PREVIOUS_EVALUATION = PREFIX + "bootstrap/environments/evaluation"
+PREVIOUS_PREFECT = PREVIOUS_EVALUATION + "/prefect-restore"
+
+
+def installed_evaluation_base(component, path):
+    return path == EVALUATION_BASES[component] or (component == "prefect" and path == PREVIOUS_PREFECT)
 
 
 def previous_path(path):

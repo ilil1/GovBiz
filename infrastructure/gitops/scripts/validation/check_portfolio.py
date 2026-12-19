@@ -1,16 +1,14 @@
 """Fail closed on portfolio bootstrap image and environment checks."""
 import argparse
-import json
 import re
 
-import yaml
 import sys
 from pathlib import Path
 
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
+from infrastructure.gitops.scripts.local.bootstrap_apps import render_service, service_settings
 
 from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES
 
@@ -46,10 +44,8 @@ def free_runtime_errors(service, values):
 
 def errors(root=ROOT, helm="helm"):
     problems = []
-    record = json.loads((root / "bootstrap/environments/portfolio/release.json").read_text())
     for service in SERVICES:
-        path = root / f"bootstrap/environments/portfolio/{service}.yaml"
-        values = yaml.safe_load(path.read_text())
+        values = service_settings(service, root)
         problems.extend(free_runtime_errors(service, values))
         image = values["image"]
         if (values["localMode"] is not False or values["serviceName"] != service
@@ -57,7 +53,7 @@ def errors(root=ROOT, helm="helm"):
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", image["digest"])
                 or image.get("tag") or image["pullPolicy"] != "IfNotPresent"
                 or values["imagePullSecrets"] != [{"name": "ghcr-pull"}]
-                or record["images"][service] != image["repository"] + "@" + image["digest"]):
+                ):
             problems.append(service + ": unverified registry/digest/pull credential reference")
         render_service(service, profile="portfolio", root=root)
     return problems

@@ -34,7 +34,7 @@ def transition(root, plan, helm):
             raise ValueError("Storage start requires a fully dormant plan")
         if name in COMPONENTS:
             replicas[0]["count"] = values[name]["replicas"] = 1
-    files = release.tracked_files(root, plan["sourceSha"], tuple(release.EVALUATION_BASES.values()))
+    files, _ = release.evaluation_files(root, plan["sourceSha"])
     with tempfile.TemporaryDirectory(prefix="govbiz-storage-start-") as directory:
         checkout = Path(directory).resolve()
         release.write_files(checkout, files)

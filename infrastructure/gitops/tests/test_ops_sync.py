@@ -197,11 +197,8 @@ class OpsSyncBootstrapTests(unittest.TestCase):
             shutil.copytree(ROOT / "applications/base", root / "applications/base")
             settings = {}
             for service in fork_cluster.SERVICES:
-                values = yaml.safe_load(
-                    (
-                        fork_cluster.ROOT / f"bootstrap/environments/portfolio/{service}.yaml"
-                    ).read_text()
-                )
+                from infrastructure.gitops.scripts.local.bootstrap_apps import service_settings
+                values = service_settings(service)
                 if service == "ops-service":
                     values["env"].update(CONNECTED["env"])
                     values.update(

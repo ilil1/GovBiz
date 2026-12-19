@@ -2,7 +2,7 @@
 
 업무 서비스와 웹은 Kustomize Base를, 데이터 저장소는 공통 Helm 차트와 Qdrant 단일 노드 설정을 사용한다.
 아래 명령은 YAML만 출력한다. Secret·PVC를 준비하거나 데이터를 이전하는 작업은 별도로 수행한다.
-자동 배포 설정은 [Kustomize](../../../applications)와 [플랫폼 배포 절차](../../../docs/platform-argo.md)를 따른다.
+자동 배포 설정은 [Kustomize](../../applications)와 [플랫폼 배포 절차](../../docs/platform-argo.md)를 따른다.
 
 ## 서비스 연결
 
@@ -59,12 +59,12 @@ NetworkPolicy를 갱신한다. DNS 실패나 사설 주소가 반환되면 새 �
 CI·복원·무료 로컬 자동 배포용 설정은 유료 모델과 정기 평가를 계속 차단한다.
 
 평가와 별개로 AI Service의 모델 주소와 외부 수집·메일·큐 실행 여부는 해당 서비스 설정을 따른다.
-`local-msa` 기반 AI Service의 무료 OpenAI 대역과 비활성 수집 설정은 유지된다. 실제 API 키나
+`smoke` 기반 AI Service의 무료 OpenAI 대역과 비활성 수집 설정은 유지된다. 실제 API 키나
 호스트 `.env`를 이 디렉터리에 복사하지 않는다.
 
 ## 적용할 values와 이미지
 
-서비스별 Kustomize Base에 **local-msa → in-cluster → 검증된 이미지와 환경별 설정** 순서로 적용한다.
+서비스별 Kustomize Base에 **로컬 Overlay에서 선택한 설정 → smoke → restore → 검증된 이미지와 환경별 설정** 순서로 적용한다.
 복원 시 이미지 저장소와 고정 digest가 필요하다.
 
 아래는 클러스터에 적용하지 않는 Ops 렌더링 예시다. `GOVBIZ_OPS_VALUES`는 기존 발행·검증 절차로
@@ -76,9 +76,9 @@ python3 infrastructure/gitops/scripts/local/bootstrap_apps.py ops-service \
 ```
 
 기존 Argo CD가 관리하는 Deployment를 별도로 적용하지 않는다. Ops와 평가 실행기는
-동일 소스의 실행 release가 일치해야 한다. 실행기 overlay는 [평가 발행 계획](../../../docs/evaluation-kubernetes.md)의
+동일 소스의 실행 release가 일치해야 한다. 실행기 overlay는 [평가 발행 계획](../../docs/evaluation-kubernetes.md)의
 검증된 values 위에 합치고 `check_evaluation.py`로 두 release를 함께 검증한다.
-Langfuse는 [관측 Chart](../../../charts/govbiz-observability/README.md)를 사용한다.
+Langfuse는 [관측 Chart](../../charts/govbiz-observability/README.md)를 사용한다.
 
 필수 Secret 참조는 다음과 같다. `secretKeys`는 프로필 병합 시 배열 전체가 교체되므로 기존 환경의
 메일·소셜 로그인 등 추가 키도 최종 values에 함께 유지한다.
@@ -100,7 +100,7 @@ Ops의 `opsTraces.enabled=true`는 API·sync·migration에 `ops-langfuse`의 두
 Ops 웹 주소를 함께 맞췄다. 서비스 간 통신에 이 loopback 주소를 사용하지 않는다.
 Ops의 허용 호스트에는 실행기가 사용하는 Service FQDN을 포함한다.
 외부 HTTPS로 배포할 때는 실제 웹 origin, 쿠키 Secure, OAuth 등록 주소·TLS 프록시 설정을 함께
-변경한다. [정적 웹 배포](../../../docs/web-kubernetes.md)의 이미지·프록시 검증을 따른다.
+변경한다. [정적 웹 배포](../../docs/web-kubernetes.md)의 이미지·프록시 검증을 따른다.
 
 `PREFECT_UI_URL`은 브라우저 링크 주소일 뿐 UI 활성화 설정은 아니다. 기존 평가 Chart의 Prefect UI는
 비활성화되어 있으며, 이 프로필도 이를 바꾸지 않는다. Langfuse 화면의 port-forward와 프로젝트 링크도

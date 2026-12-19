@@ -1,0 +1,30 @@
+serviceName: ops-service
+localMode: true
+image:
+  repository: govbiz-ops-service
+  tag: local-k8s
+  pullPolicy: Never
+port: 8000
+healthPath: /api/v1/health
+readyPath: /api/v1/health/ready
+secretName: ops-runtime
+secretKeys:
+- DJANGO_SECRET_KEY
+- DB_PASSWORD
+inheritEnv:
+- DJANGO_DEBUG
+- DJANGO_COOKIE_SECURE
+- PREFECT_UI_URL
+- LLMOPS_EVIDENCE_DIR
+- LLMOPS_RESULTS_DIR
+- LLMOPS_LIVE_ENABLED
+- LLMOPS_LIVE_FORCE_DISABLED
+- DB_NAME
+- DB_USER
+- DB_HOST
+- DB_PORT
+env:
+  CORE_API_URL: http://core-service:8080
+  OPS_WEB_URL: http://localhost:5173
+  PREFECT_API_URL: http://disabled-prefect.invalid/api
+  DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,ops-service

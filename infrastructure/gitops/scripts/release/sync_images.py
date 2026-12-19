@@ -116,13 +116,19 @@ def prepare(root, receipts, fork):
         validate_receipt(receipt, fork)
     if len({r.get("visibility", "private") for r in receipts}) != 1:
         raise ValueError("All four receipts must agree on package visibility")
+    from infrastructure.gitops.scripts.local.bootstrap_apps import local_containers, service_settings
+
+    # Older pinned source commits include a complete template instead of smoke differences.
+    legacy = root / "bootstrap/environments/portfolio"
+    archived = legacy.is_dir() and not (root / "bootstrap/smoke").exists()
+    containers = None if archived else local_containers(root)
     settings = {}
     for receipt in receipts:
         service = receipt["service"]
-        template = root / f"bootstrap/environments/portfolio/{service}.yaml"
-        if template.resolve() != template.absolute() or not template.is_file():
-            raise ValueError("Missing safe runtime template")
-        values = yaml.load(template.read_text(encoding="utf-8"), Loader=UniqueLoader)
+        if archived:
+            values = yaml.load((legacy / f"{service}.yaml").read_text(), Loader=UniqueLoader)
+        else:
+            values = service_settings(service, root, containers=containers)
         values["image"] = {"repository": fork.image(service), "digest": "",
                            "tag": "", "pullPolicy": "IfNotPresent"}
         settings[service] = updated_values(values, receipt, "", fork)

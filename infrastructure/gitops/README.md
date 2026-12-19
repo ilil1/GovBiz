@@ -28,7 +28,7 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | MySQL·Redis·Elasticsearch·RabbitMQ | [charts](charts/)의 자체 Helm 차트와 환경별 values |
 | Qdrant·Prefect Server·Langfuse | [official-charts](official-charts/)의 공식 차트 버전과 환경별 values |
 | EKS API Gateway | [../eks/api-gateway](../eks/api-gateway/)의 Kustomize 설정 |
-| 최초 설치·복원·격리 검증 | [서비스 렌더링](scripts/local/bootstrap_apps.py) · [저장소 렌더링](scripts/local/bootstrap_data.py) · [용도별 설정](bootstrap/environments/README.md) |
+| 최초 설치·복원·격리 검증 | [서비스 렌더링](scripts/local/bootstrap_apps.py) · [저장소 렌더링](scripts/local/bootstrap_data.py) · [용도별 설정](bootstrap/README.md) |
 | 개인 포크·kind·격리 검증 | [kind 설정](bootstrap/kind/local.yaml), [격리 검증](docs/msa-local.md), [로컬 자동 동기화](docs/local-auto-sync.md) |
 | 실행·검증 도구와 테스트 | [scripts](scripts/)에서 실행하고 [tests](tests/)에서 동작 검증 |
 | 설치·운영 절차 | [docs](docs/)의 실행 안내와 검증 기록 |
@@ -84,21 +84,21 @@ Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매�
 
 로컬 초기 구성·격리 검증·복원 시 Core·Catalog·AI·Ops와 웹은 `applications/base`를 읽고 용도별 설정을 적용합니다.
 MySQL 3개와 Redis·Elasticsearch·RabbitMQ는 `charts`의 로컬 values를 사용합니다.
-Qdrant 공식 차트는 새 볼륨을 요구하므로 기존 PVC를 연결하는 단일 노드 구성은 [별도 YAML](bootstrap/environments/local-msa/qdrant.yaml)을 사용합니다.
-[복원 절차](bootstrap/environments/in-cluster/README.md)에서 이미지와 PVC를 지정합니다.
+Qdrant 공식 차트는 새 볼륨을 요구하므로 기존 PVC를 연결하는 단일 노드 구성은 [별도 YAML](bootstrap/smoke/qdrant.yaml)을 사용합니다.
+[복원 절차](bootstrap/restore/README.md)에서 이미지와 PVC를 지정합니다.
 
 | 용도 | 사용하는 구성 |
 |---|---|
-| 로컬 GHCR 실행 | 검증된 소스의 [서비스별 Base](applications/base/)와 [공통 실행 설정](bootstrap/environments/portfolio/)에 검증된 GHCR 이미지와 digest 적용 |
-| 평가 복원·격리 검증 | [Prefect SQLite 복원 설정](bootstrap/environments/evaluation/prefect-restore/)과 [평가 실행기 Base](applications/base/evaluation-runner/) |
+| 로컬 GHCR 실행 | [로컬 Overlay](applications/overlays/local/)의 리소스·선택한 환경변수와 [격리 설정](bootstrap/README.md)에 검증된 GHCR 이미지 적용 |
+| 평가 복원·격리 검증 | [Prefect SQLite 복원 설정](bootstrap/restore/evaluation/prefect-restore/)과 [평가 실행기 Base](applications/base/evaluation-runner/) |
 | Langfuse의 PostgreSQL·Redis·ClickHouse·MinIO | [관측 저장소 Helm 차트](charts/govbiz-observability/) |
 
 EKS 신규 설치에서는 공식 Prefect 차트를 사용합니다. 기존 SQLite PVC를 연결할 때는 복원용 설정을 사용합니다.
 이전 커밋에 고정한 Application의 상태 조회와 백업은 기존 경로도 인식합니다. 수동 배포 계획은 검증한 커밋의 Base와 Kustomize 패치를 사용합니다.
 
-[in-cluster values](bootstrap/environments/in-cluster/README.md)는 초기 설치와 복원에 적용하는 Kubernetes 내부 연결 설정입니다.
+[in-cluster values](bootstrap/restore/README.md)는 초기 설치와 복원에 적용하는 Kubernetes 내부 연결 설정입니다.
 Ops·Prefect·Langfuse를 Service DNS로 연결하고, Core·AI의 추적과 정적 웹의 접속 주소를 맞춥니다.
-운영 프로필은 Prefect 자동 예약과 AI 평가를 지원합니다. [실행기 전용 키와 통신 설정](bootstrap/environments/in-cluster/README.md#수동-및-정기-ai-평가)을 함께 준비합니다.
+운영 프로필은 Prefect 자동 예약과 AI 평가를 지원합니다. [실행기 전용 키와 통신 설정](bootstrap/restore/README.md#수동-및-정기-ai-평가)을 함께 준비합니다.
 업무용 MySQL·Redis·Qdrant·Elasticsearch와 선택적 RabbitMQ는 복원된 기존 PVC를 참조할 수 있습니다.
 PVC·Secret·검증된 이미지가 준비되기 전에는 배포하지 않으며, 이 설정 추가를 실제 이전 완료로 취급하지 않습니다.
 기존 무료 로컬 초기화와 Compose 개발 경로는 명시적으로 선택할 때 계속 사용할 수 있습니다.
