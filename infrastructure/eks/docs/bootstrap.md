@@ -77,7 +77,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
    Langfuse는 [Sync Wave](../../gitops/official-charts/README.md#langfuse-초기-설치와-애플리케이션-동기화)로 저장소를 준비합니다. 버킷 생성 Job이 성공하면 Web·Worker를 적용합니다.
    9개 Application이 모두 Synced·Healthy가 되면 Gateway를 등록하고 같은 상태가 될 때까지 기다립니다.
 6. 설치 도구는 [GitHub 실행 API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)가 반환한 실행 ID로 `govbiz-eks/v1.<실행 ID>.1`을 찾습니다. 발행 기록의 소스 SHA·AWS 대상·이미지 5개를 검증하고 등록 직전에 main과 필수 CI, 최신 원격 태그를 다시 확인합니다.
-7. 서비스 태그 5개가 모두 같은 최초 배포 커밋을 가리키는지 확인합니다. `services` 아래의 개별 폴더를 Ops → Catalog → AI → Core → 평가 실행기 순서로 등록하고 각각 동기화를 기다립니다. 기존 단일 Application을 사용 중인 경우 먼저 [전환 절차](argo-cd.md#기존-통합-application-전환)를 확인합니다. CodeBuild는 업무 태그 발행 후 등록 대기와 배포 결과 확인에 최초 설치에서 최대 65분, 일반 배포에서 최대 20분을 사용합니다.
+7. 서비스 태그 5개가 모두 같은 최초 배포 커밋을 가리키는지 확인합니다. [서비스별 디렉터리](../../gitops/argocd/applications/eks/services/)를 Ops → Catalog → AI → Core → 평가 실행기 순서로 등록하고 각각 동기화를 기다립니다. CodeBuild는 업무 태그 발행 후 등록 대기와 배포 결과 확인에 최초 설치에서 최대 65분, 일반 배포에서 최대 20분을 사용합니다.
    EKS의 PreSync가 빈 Ops DB를 초기화하고, PostSync가 실행 환경을 확인합니다.
    도구는 Argo의 Synced·Healthy를 확인합니다. 정확한 Git revision·이미지·hook·최종 CI는 Actions의 backend job에서 확인합니다.
    최초 설치 명령은 Vercel 전환을 제외합니다. 이후 일반 main 배포는 웹 전환까지 포함합니다.
@@ -88,6 +88,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 ## 단계별 등록과 재시도
 
 [bootstrap.py](../scripts/bootstrap.py)는 각 단계에서 AppProject와 Application의 이름과 소유권을 모두 확인합니다.
+배포 워크플로를 요청하기 전에 업무 서비스와 평가 실행기의 AppProject·Application 5쌍을 모두 조회합니다. 다른 설치가 관리하는 항목이 하나라도 있으면 요청을 중단합니다.
 단계 전체가 비어 있으면 Git 디렉터리를 직접 지정해 `kubectl -n argocd create -k <경로> --field-manager=govbiz-bootstrap-<설치 ID>`를 실행합니다.
 임시 Kustomization을 만들거나 Git 파일을 수정하지 않습니다.
 
@@ -101,7 +102,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 | 4 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
 
 [서비스별 Application](../../gitops/argocd/applications/eks/services/)에 자동 동기화와 태그 범위, Core·AI의 `/spec/replicas` 비교 예외를 선언합니다.
-플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 Kustomize가 PDB 5개를 등록합니다. [관리 대시보드](argocd-dashboard.md)는 별도로 구성합니다.
+플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 서비스별 Kustomize Application이 [PDB 5개](autoscaling.md#pdb와-autoscaler-적용)를 동기화합니다. [관리 대시보드](argocd-dashboard.md)는 별도로 구성합니다.
 HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. 최초 업무 배포 태그를 발행할 때는 서비스별 Application 선언 5개를 읽어 HPA 예외와 배포 설정을 검증합니다.
 설치 도구는 Application의 spec을 수정하지 않습니다.
 

@@ -21,7 +21,8 @@ class InfraToolchainTests(unittest.TestCase):
 
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (
-            ("kubernetes-manifests", "git ls-files --error-unmatch argocd/argocd-config.yaml"),
+            ("kubernetes-manifests", "find argocd/argocd-config.yaml argocd/applications argocd/projects"),
+            ("kubernetes-manifests", r"\( -name Kustomization -o -name '*.yaml' \) -exec git ls-files --error-unmatch {} +"),
             ("kubernetes-manifests", "argocd/{applications,projects}/*/Kustomization tests/test_argocd_manifests.py tests/rendered_argo.py"),
             ("kubernetes-manifests", "kubectl create --help"),
             ("kubernetes-manifests", "kubectl kustomize applications/overlays/eks/api-gateway"),
@@ -31,6 +32,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "helm lint official-charts/cluster-autoscaler/*.tgz"),
             ("kubernetes-manifests", "bootstrap.py --help | grep -F -- --install"),
             ("kubernetes-manifests", "argocd/applications/eks/services/$service"),
+            ("kubernetes-manifests", 'git ls-files --error-unmatch "applications/overlays/eks/$service/pdb.yaml"'),
             ("kubernetes-manifests", "tests/test_eks_service_releases.py"),
             ("kubernetes-manifests", "kubectl kustomize cluster/eks"),
             ("kubernetes-manifests", "kubectl kustomize argocd/applications/eks/foundation"),
@@ -49,7 +51,6 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "for environment in eks local local-evaluation"),
             ("kubernetes-manifests", 'kubectl kustomize "argocd/applications/$environment"'),
             ("kubernetes-manifests", "eks/{platform,gateway,services} local/{platform,services}"),
-            ("kubernetes-manifests", "argocd/{applications,projects}/**/{Kustomization,*.yaml}"),
             ("kubernetes-manifests", "--print-path"),
             ("kubernetes-manifests", "official-charts/qdrant/local/values.yaml"),
             ("kubernetes-manifests", "official-charts/qdrant/integration-test/values.yaml"),
@@ -84,7 +85,8 @@ class InfraToolchainTests(unittest.TestCase):
             ("helm-gitops", "helm template govbiz-observability *.tgz -n govbiz-observability --skip-tests -f eks/values.yaml"),
         ):
             steps = self.workflow["jobs"][job]["steps"]
-            step = next(s for s in steps if command in s.get("run", ""))
+            step = next((s for s in steps if command in s.get("run", "")), None)
+            self.assertIsNotNone(step, f"{job} is missing {command}")
             self.assertNotIn("if", step)
             self.assertNotIn("continue-on-error", step)
             if job == "kubernetes-manifests":

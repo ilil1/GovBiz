@@ -27,7 +27,7 @@
 | Pod·EC2 자동확장 | HPA: CPU requests 대비 평균 사용률 60%, Core·AI 각각 2\~3개·Gateway 1\~3개. 배치 대기 Pod가 생기면 Cluster Autoscaler가 application EC2를 최대 1대 추가 | [자동 확장 설정](../../../infrastructure/eks/docs/autoscaling.md) |
 | 데이터 | 기존 DB·색인·큐·평가·관측 데이터를 EBS gp3 PVC에 복원, S3에는 암호화한 이전 백업 보관 | [이전 기록](../../../infrastructure/eks/docs/sydney-demo.md), [StorageClass](../../../infrastructure/gitops/cluster/eks/storage-class.yaml) |
 | 변경 배포 | 같은 최신 main의 필수 CI → CodeBuild·ECR → Kustomize·Git 태그 → Argo CD·EKS → Vercel | [자동 배포 구성·검증 상태](../../../infrastructure/eks/docs/continuous-deployment.md), [워크플로](../../../.github/workflows/eks-release.yml) |
-| Kustomize·Helm·Argo CD | 앱은 Kustomize로 기존 운영 설정과 결과 PVC 이름을 반영합니다. API Gateway는 Kustomize, DB·Prefect·Langfuse는 Helm을 사용해 [대상별 태그를 자동 동기화](../../../infrastructure/gitops/docs/platform-argo.md)합니다. | [Argo 최초 인계](../../../infrastructure/eks/docs/argo-cd.md), [Controller 설치 절차](../../../infrastructure/eks/docs/api-entrypoint.md#실제-적용-전-준비) |
+| Kustomize·Helm·Argo CD | 업무 서비스와 평가 실행기, API Gateway는 Kustomize로 관리합니다. DB·Prefect·Langfuse는 Helm으로 [제품별 배포 설정을 동기화](../../../infrastructure/gitops/docs/platform-argo.md)합니다. | [EKS 최초 설치](../../../infrastructure/eks/docs/bootstrap.md), [Controller 설치 절차](../../../infrastructure/eks/docs/api-entrypoint.md#실제-적용-전-준비) |
 | 모바일 | React Native·Expo 화면은 기기에서 실행합니다. API origin이 Vercel이면 `/api` 서버 미들웨어를 거쳐 웹과 같은 API 진입 경로를 사용합니다. | [모바일 API 클라이언트](../../../frontend/mobile/src/api/client.ts), [모바일 안내](../../../frontend/mobile/README.md) |
 
 ## 요청·데이터 흐름
@@ -91,8 +91,8 @@ Argo 서버 인증서를 검증해 ClusterIP `8080`으로 연결합니다. 별�
 로컬 터널은 진단용이며 앱 내 브라우저는 자체 서명 인증서를 차단할 수 있습니다.
 [설치 리소스와 관리자 접속 절차](../../../infrastructure/eks/docs/argocd-dashboard.md)를 따릅니다.
 로컬 kind의 Argo CD Core는 상시 웹 서버 없이 Pod 4개를 유지합니다.
-대시보드에서 조회·관리하는 `govbiz-eks`는 Core·Catalog·AI·Ops·평가 실행기의
-앱 Deployment 5개와 관련 배포 리소스를 소유하며, DB·PVC·Secret·Argo 자체를 관리 범위에 추가하지 않습니다.
+그림의 `govbiz-eks`는 EKS 클러스터 이름입니다. 대시보드에서 Core·Catalog·AI·Ops·평가 실행기의 [Application 5개](../../../infrastructure/gitops/argocd/applications/eks/services/)를 각각 조회합니다.
+각 Application은 해당 서비스의 Deployment와 PDB를 관리합니다. [제품별 Application 8개](../../../infrastructure/eks/docs/autoscaling.md#pdb와-autoscaler-적용)도 각각 담당 워크로드와 PDB를 동기화합니다.
 그림의 하단 자동 배포 흐름과 EKS 내부 `argocd` 영역은 **동일한 Argo를 서로 다른 관점에서 표시**합니다.
 Git을 조회한 Argo controller가 EKS 관리형 Kubernetes API를 통해 위 업무·평가 워크로드를 갱신합니다.
 Kubernetes API는 AWS 관리형 제어면이며 observability EC2의 Pod가 아닙니다.
@@ -168,30 +168,22 @@ EC2가 세 대일 때 필수 분산은 서로 다른 노드를 보장하지만 �
 
 개인 저장소 main의 **같은 최신 SHA**에 대한 필수 CI가 모두 통과하면 GitHub Actions가
 CodeConnections로 연결한 CodeBuild 임시 실행기에 빌드·ECR 발행을 맡깁니다.
-CodeBuild는 Core·Catalog·AI·Ops·평가 실행기의 Kustomize base와 EKS overlay를 렌더링하고 결과를
-CI 근거·이미지 digest와 함께 불변 Git 태그에 저장합니다.
-[Argo CD 연결 스크립트](../../../infrastructure/eks/scripts/gitops.py)는 기존 환경을 보존하는 Application을 생성하고,
-배포 시에는 Argo 동기화 결과를 읽기 전용으로 확인합니다.
-
-서비스 이미지 5개를 immutable `git-SHA` 태그로 발행하고 digest를 고정해 배포합니다.
-Argo PreSync가 평가 접수를 중지하고 실행 종료·Ops migration을 확인한 뒤 앱을 동기화합니다.
-PostSync가 평가 연결을 검증하고 해당 배포가 중지한 접수 상태만 복구합니다.
-CodeBuild에서 정확한 Git revision·두 hook·앱 5개의 실제 이미지를 확인해야
-같은 SHA의 웹·shared를 빌드하고 CI를 다시 확인한 뒤 Vercel 운영 주소를 전환합니다.
-
-자동 갱신 범위는 업무 서비스 4개와 평가 실행기입니다. API Gateway는 기존 Kustomize 구성을 유지합니다.
-DB·PVC·네트워크 기반 자원·Langfuse는 별도로 관리합니다.
+최초 설치 시 [bootstrap.py](../../../infrastructure/eks/scripts/bootstrap.py)가 플랫폼과 Gateway 동기화를 확인하고
+첫 배포 태그를 검증한 뒤 Ops → Catalog → AI → Core → 평가 실행기 순서로 AppProject와 Application을 등록합니다.
+이후 [배포 스크립트](../../../infrastructure/eks/scripts/gitops.py)는 변경된 서비스의 태그만 순서대로 발행합니다.
+각 서비스의 Git revision과 실제 이미지, 동기화 상태를 확인한 뒤 다음 배포로 넘어갑니다.
+Ops나 평가 실행기를 배포할 때는 PreSync에서 평가 접수를 중지하고 DB를 준비합니다.
+PostSync는 연결을 검증한 뒤 해당 배포가 중지한 접수를 복구합니다.
+최초 설치에서는 웹 배포를 건너뜁니다. 이후 일반 배포에서는 백엔드 검증과 CI 재확인 후 Vercel 운영 주소를 전환합니다.
 
 | 도구 | 운영 구성에서의 역할 |
 |---|---|
-| **CodeBuild** | 검증된 소스로 이미지 5개를 빌드·ECR 발행하고 배포 Git 태그를 만듭니다. EKS 권한은 지정한 앱과 Argo Application의 조회로 제한합니다. |
-| **Kustomize** | CI에서 앱 리소스를 생성하고, Argo CD에서 운영 설정·Secret 참조·기존 PVC 이름을 반영합니다. |
+| **CodeBuild** | 빌드 입력이 변경된 서비스의 이미지를 ECR에 발행합니다. 배포 설정만 변경되면 기존 이미지 digest를 사용합니다. |
+| **Kustomize** | 공통 Base에 EKS Overlay의 운영 설정·Secret 참조·PVC 이름을 반영합니다. |
 | **Helm** | 기존 DB와 외부 서비스의 설정을 독립적인 Application에서 관리합니다. AWS Load Balancer Controller 설치에도 사용합니다. |
-| **배포 스크립트** | 검증한 앱 리소스와 `kustomization.yaml`을 `release/` 폴더에 저장해 별도의 Git 배포 커밋을 만들고, 그 커밋을 가리키는 배포 태그를 발행합니다. |
-| **Argo CD** | `govbiz-eks/v1.RUN.ATTEMPT` 규칙에 맞는 최신 배포 태그를 자동 감지하고, Application의 `kustomize.patches`로 운영 설정을 반영해 EKS에 동기화합니다. 평가 접수 보호·migration·연결 검증을 hook으로 수행하며 데이터 리소스는 소유하지 않습니다. |
+| **배포 스크립트** | `release/<서비스>/`별로 배포 설정을 저장하고 `govbiz-eks/v1.RUN.ATTEMPT` 태그에 발행 기록을 보관합니다. |
+| **Argo CD** | [서비스별 Application](../../../infrastructure/eks/docs/argo-cd.md#서비스별-배포)이 각각 전용 태그를 추적해 담당 리소스를 EKS에 동기화합니다. |
 | **ECR / EKS 노드** | ECR은 실행 이미지를 보관합니다. EKS 노드는 Git의 배포 파일에 지정된 ECR 이미지를 가져와 Pod로 실행합니다. |
-
-기존 환경의 최초 관리권 이전과 자동 배포 활성화는 [전환 절차](../../../infrastructure/eks/docs/argo-cd.md)를 따릅니다.
 
 ## 실제 적용·검증 기록
 

@@ -1,7 +1,7 @@
 # API Gateway·DB·외부 서비스의 Argo CD 자동 동기화
 
 [EKS](../argocd/applications/eks/)와 [로컬](../argocd/applications/local/) 배포 선언을 [AppProject](../argocd/projects/)와 함께 검증합니다.
-제품별 AppProject는 [EKS](../argocd/projects/eks/)와 [로컬](../argocd/projects/local/)로 분리합니다. EKS에서만 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect가 각각 PDB 하나를 관리합니다. [기존 설치 전환 순서](../../eks/docs/autoscaling.md#기존-설치의-pdb-관리-주체-변경)를 먼저 확인하세요.
+제품별 AppProject는 [EKS](../argocd/projects/eks/)와 [로컬](../argocd/projects/local/)로 분리합니다. EKS에서만 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect의 Application이 각각 [PDB 한 개](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)를 동기화합니다.
 
 CI는 DB 차트 경로·values 파일·태그 규칙, 공식 차트의 버전·저장소·values 브랜치, Gateway 경로를 검증합니다.
 [EKS 초기 설치](../../eks/docs/bootstrap.md)는 [단계별 등록 절차](../argocd/README.md#등록-절차)에 따라 빈 단계는 Git 경로에서 `kubectl create -k`로 등록하고, 일부만 등록된 단계에서는 빠진 항목만 개별 생성합니다.

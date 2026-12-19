@@ -38,9 +38,14 @@ class ServiceReleases(unittest.TestCase):
                     gitops.check_application(app)
                     self.assertEqual(app["spec"]["source"]["tagPrefix"], gitops.APPS[name] + "/")
                     rows = build(root / app["spec"]["source"]["path"])
-                    self.assertEqual([r["metadata"]["name"] for r in rows if r["kind"] == "Deployment"], [name])
+                    deployment, = [r for r in rows if r["kind"] == "Deployment"]
+                    self.assertEqual(deployment["metadata"]["name"], name)
                     budget, = [r for r in rows if r["kind"] == "PodDisruptionBudget"]
-                    self.assertEqual(budget["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"], name)
+                    selector = budget["spec"]["selector"]["matchLabels"]
+                    self.assertEqual(selector["app.kubernetes.io/name"], name)
+                    self.assertEqual(budget["metadata"]["namespace"], deployment["metadata"]["namespace"])
+                    self.assertEqual(budget["spec"]["minAvailable"], 1)
+                    self.assertLessEqual(selector.items(), deployment["spec"]["template"]["metadata"]["labels"].items())
                     jobs = [r for r in rows if r["kind"] == "Job"]
                     self.assertCountEqual([r["metadata"]["name"] for r in jobs],
                                           [name + "-release-" + phase for phase in phases.get(name, [])])

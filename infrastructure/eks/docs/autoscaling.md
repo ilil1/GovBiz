@@ -13,29 +13,9 @@ Pod Identity 역할만 만든다. 노드·VPC·업무 데이터 볼륨은 생성
 | MySQL 3개·Redis·Elasticsearch·RabbitMQ | [자체 Helm 차트](../../gitops/charts/)의 `templates/pdb.yaml`과 각 EKS values | 6 |
 | Qdrant·Prefect | 각 공식 차트와 같은 Application의 [EKS 보조 Helm 차트](../../gitops/official-charts/README.md#eks에서-사용할-qdrant-소스-예시) | 2 |
 
-13개 모두 기존 이름, 네임스페이스, 선택자와 `minAvailable: 1`을 유지한다. 신규 설치는 환경별 AppProject를 등록할 때 필요한 권한을 포함한다.
-로컬과 통합 테스트에서는 PDB를 생성하지 않는다. Langfuse와 Gateway에는 새 PDB를 추가하지 않는다.
-
-### 기존 설치의 PDB 관리 주체 변경
-
-기존에 `govbiz-eks`가 13개를 관리했다면 첫 배포 전에 다음 순서를 적용한다. PDB를 삭제하거나 강제 동기화하지 않는다.
-
-1. 운영 클러스터와 현재 동기화 상태를 확인한다. 업무 및 이전 대상 8개 Application의 자동 동기화를 일시 중지하고 실행 중 작업이 끝날 때까지 기다린다.
-   `prune: false`, `FailOnSharedResource=true`는 유지한다. 변경 전 각 PDB의 UID, 선택자, 추적 주석을 기록한다.
-2. [EKS AppProject](../../gitops/argocd/projects/eks/) 중 data·prefect·qdrant의 변경을 검토하고 PDB 권한을 반영한다.
-   새 업무·제품 태그와 두 공식 차트의 values 브랜치가 발행되면 [Qdrant](../../gitops/argocd/applications/eks/platform/qdrant/)와 [Prefect](../../gitops/argocd/applications/eks/platform/prefect/)의 Git 소스에 새 `path`를 반영한다.
-   등록 YAML 전체를 적용할 때 자동 동기화가 조기에 다시 켜지지 않도록 주의한다.
-3. 새 업무 태그의 렌더링 결과에 PDB 5개만 있고, 각 대상 Application에 기존 이름과 동일한 PDB가 하나씩 있는지 확인한다.
-   업무 앱을 삭제 옵션 없이 동기화한다. 기존 추적 주석 때문에 이전 대상이 남아 있다면 각 PDB의 소유자가 `govbiz-eks`인지 확인한다.
-4. 이전 대상 8개에 한해 해당 리소스의 `resourceVersion`을 조건으로 기존 `argocd.argoproj.io/tracking-id` 주석만 해제하고 새 소유 앱을 동기화한다.
-   다른 앱이 소유하거나 내용이 다르면 중단한다. PDB 본체는 유지한다.
-5. 각 PDB의 UID와 선택자가 유지되고 새 소유 앱의 추적 주석이 설정됐는지 확인한다. 업무·제품 앱이 모두 Synced·Healthy이면 자동 동기화를 복구한다.
-
-```sh
-kubectl config current-context
-kubectl get pdb -n govbiz-msa -o yaml
-kubectl get pdb -n govbiz-evaluation -o yaml
-```
+각 [EKS Application](../../gitops/argocd/applications/eks/)이 담당 워크로드와 PDB를 함께 동기화한다.
+PDB 13개는 모두 `minAvailable: 1`로 설정해 자발적 퇴거 시 대상 Pod가 최소 한 개는 정상 상태로 남도록 한다.
+해당 AppProject에만 PDB 관리 권한을 부여한다. Langfuse와 Gateway, 로컬과 통합 테스트 환경에는 PDB를 생성하지 않는다.
 
 ### Cluster Autoscaler 설치
 
@@ -109,8 +89,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
 - 평가 실행기·Prefect와 기존 결과·Prefect PVC는 observability로 모은다.
   각 서비스의 기존 CPU 요청 100m와 메모리·사용 상한을 유지한다. Application controller
   50m, repo-server 25m, Cluster Autoscaler 25m로 제어 도구의 CPU 요청을 조정하며,
-  메모리·CPU 상한은 유지한다. Application 1개·노드 최대 3개인 현재 규모의 관측 CPU는
-  각각 2~3m·1m·2m다. 이 값은 고부하 성능 측정이 아니므로 운영 규모 변경 시 다시 산정한다.
+  메모리·CPU 상한은 유지한다. 서비스별 Application을 등록한 뒤 실제 부하를 측정해 요청량을 다시 산정한다.
 - 변경 후 Core·AI 각 하나와 Gateway 최대 두 개를 포함한 정상 CPU 요청은
   application **1690m / 1930m**, observability **1790m / 1930m**다. 관측 노드의 여유 140m는
   repo-server·Autoscaler 각각의 25m 롤링 교체를 수용한다. 동시에 교체하면 한쪽이 잠시

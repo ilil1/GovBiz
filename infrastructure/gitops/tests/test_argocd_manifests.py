@@ -101,11 +101,14 @@ class ArgoDeclarations(unittest.TestCase):
     def test_eks_budget_permissions_and_environment_isolation(self):
         self.assertEqual(len(BUDGET_PROJECTS), 8)
         units = {env: rendered_units(env) for env in AUTO}
+        permission = {"group": "policy", "kind": "PodDisruptionBudget"}
+        for env, expected in (("eks", set(SERVICES) | BUDGET_PROJECTS), ("local", set())):
+            allowed = {name for name, (project, _) in units[env].items()
+                       if permission in project["spec"]["namespaceResourceWhitelist"]}
+            self.assertEqual(allowed, expected, env)
         for name in BUDGET_PROJECTS:
             local = units["local"][name][0]["spec"]
             eks = units["eks"][name][0]["spec"]
-            permission = {"group": "policy", "kind": "PodDisruptionBudget"}
-            self.assertNotIn(permission, local["namespaceResourceWhitelist"])
             self.assertEqual(eks, {**local, "namespaceResourceWhitelist": local["namespaceResourceWhitelist"] + [permission]})
 
         def permissions(env):
@@ -162,9 +165,8 @@ class ArgoDeclarations(unittest.TestCase):
 
     def test_direct_stage_registration_scopes_and_order(self):
         for env in AUTO:
-            stages = {"services": {"govbiz-" + env}, "platform": PLATFORM}
+            stages = {"services": set(SERVICES) if env == "eks" else {"govbiz-local"}, "platform": PLATFORM}
             if env == "eks":
-                stages["services"] = set(SERVICES)
                 stages["release-rbac"] = {"govbiz-eks-release"}
                 stages["gateway"] = {"govbiz-api-gateway"}
             for name, profile in UPSTREAM.items():

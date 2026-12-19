@@ -88,7 +88,7 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   같은 태그가 있으면 digest를 재사용하며, Kubernetes에는 태그가 아닌 digest를 전달한다.
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
 - Git 배포 설정: `gitops.py publish`가 검증된 소스 SHA의 [EKS Overlay](../../gitops/applications/overlays/eks/)를 Kustomize로 렌더링해
-  `govbiz-eks/v1.RUN.ATTEMPT` 불변 태그를 발행한다. 기존 태그 덮어쓰기·배포 브랜치 갱신은 하지 않는다.
+  `govbiz-eks/v1.RUN.ATTEMPT`에 발행 기록을 보관하고 배포 대상 서비스에만 전용 태그를 발행한다. 기존 태그를 덮어쓰지 않는다.
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: [서비스별 Application 5개](argo-cd.md#서비스별-배포)가 각자 전용 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
   태그의 `release/<서비스>/` Kustomization을 그대로 렌더링한다.
@@ -113,7 +113,7 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 `gitops.py wait`는 정확한 Git revision의 Synced/Healthy, 해당하는 PreSync·PostSync 성공,
 선택된 Deployment의 관측 generation·Ready·컨테이너별 이미지 digest를 확인한다.
 업무 서비스는 각 컨테이너에 Git에서 관리하는 공개 환경변수가 정확한 값으로 한 번씩 있는지도 확인한다.
-배포 전후에 노드 배치를 Overlay와 대조하고 Secret 참조·평가 결과 PVC 이름을 Application과 대조한다.
+배포 전후에 노드 배치·Secret 참조·평가 결과 PVC 이름을 EKS Overlay와 대조한다.
 실패·시간 초과·main 변경 시 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.
 

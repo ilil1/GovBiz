@@ -458,8 +458,6 @@ def install(stages, installation, argo, sha, account):
     for row in stages["secrets"]:
         if row["metadata"]["namespace"] == "argocd":
             create_once(row, installation)
-    if kube("-n", "argocd", "get", "application/govbiz-eks", "--ignore-not-found", "-o", "name"):
-        raise ValueError("Transition the existing govbiz-eks Application before registering service owners")
     sync_foundation(stages, installation, sha)
     for row in stages["secrets"]:
         if row["metadata"]["namespace"] != "argocd":

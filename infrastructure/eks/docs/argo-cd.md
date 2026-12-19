@@ -11,13 +11,14 @@ CodeBuild는 이미지 빌드·ECR 발행·검증된 Git 배포 태그 발행을
 ## 현재 배포 대상
 
 Core·Catalog·AI·Ops·평가 실행기를 각각 독립된 Application과 AppProject로 관리합니다.
-기존 클러스터는 첫 배포 전에 [PDB 소유권 전환 절차](autoscaling.md#기존-설치의-pdb-관리-주체-변경)을 확인합니다.
+각 서비스는 자체 [PodDisruptionBudget(PDB)](autoscaling.md#pdb와-autoscaler-적용)을 함께 동기화합니다.
 Argo CD는 각 태그의 `release/<서비스>/kustomization.yaml`을 렌더링합니다. 웹은 Vercel이 담당합니다.
 [DB·Prefect·Langfuse](../../gitops/docs/platform-argo.md)는 Helm, API Gateway는 Kustomize로 별도 Application에서
 관리합니다. Gateway는 `govbiz-platform-eks/api-gateway/`, MySQL 3개와 Redis·Elasticsearch·RabbitMQ는 각각 `govbiz-data-eks/<프로필>/` 태그를 추적합니다.
 Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `deploy/values/eks/<제품>/<차트 버전>`의
 values를 연결합니다. 신규 설치 시 기존 리소스와의 이름 충돌을 검사합니다.
-빈 EKS에서는 [신규 설치 도구](bootstrap.md)가 플랫폼과 업무 앱을 순서대로 준비합니다.
+빈 EKS에서는 [신규 설치 도구](bootstrap.md)가 단일 워크플로로 플랫폼과 업무 배포 설정을 함께 발행합니다.
+플랫폼과 Gateway 동기화 후 최초 태그 5개를 검증하고 [서비스별 Application](../../gitops/argocd/applications/eks/services/)을 순서대로 등록합니다.
 제품별 필수 Secret과 PVC는 [공식 차트 설치 조건](../../gitops/docs/platform-argo.md#공식-차트-신규-설치)을 참고합니다.
 
 [자동 배포 workflow](../../../.github/workflows/eks-release.yml)는 `ilil1/GovBiz`의 `main`과
@@ -30,8 +31,6 @@ values를 연결합니다. 신규 설치 시 기존 리소스와의 이름 충�
 자동 삭제가 꺼져 있으므로 기존 조회 전용 Deployment·Service·전용 네트워크 정책과
 PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 별도로 정리합니다.
 실행기와 Prefect의 PVC 및 원본 파일은 보존합니다. 전환 후 동기화 상태와 평가 접수 상태를 확인합니다.
-
-빈 클러스터의 [신규 설치](bootstrap.md)는 단일 워크플로에서 플랫폼과 업무 배포 설정을 함께 발행하고, 플랫폼과 Gateway 동기화 후 첫 업무 태그를 검증해 [services](../../gitops/argocd/applications/eks/services/)를 등록합니다. 아래 기존 설치의 인계 기록과 순서가 다릅니다.
 
 ## 서비스별 배포
 
@@ -51,22 +50,13 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 
 공통 소스의 CI를 통과해도 서비스가 순차 교체되는 동안 이전 버전과 새 버전이 공존합니다. API와 DB 변경은 기존 소비자와 호환되는 변경을 먼저 배포하고, 모든 소비자가 전환된 뒤 구버전 필드를 제거합니다.
 
-## 기존 통합 Application 전환
-
-이전 `govbiz-eks`가 리소스를 관리 중인 클러스터에서 신규 설치 모드를 실행하지 않습니다. 기존 Application이 남아 있으면 별도의 소유권 전환이 필요합니다. 배포를 보류하고 마지막 정상 태그, 실제 실행 중인 이미지, PVC, HPA와 PDB를 확인합니다. 설치 도구는 기존 리소스를 자동 인수하지 않습니다. 관리자 전환이 필요한 경우에만 아래 순서를 따릅니다.
-
-1. 기존 동기화와 평가가 끝났는지 확인합니다. 기존 Application과 프로젝트, 소스 SHA, 정상 배포 태그, 리소스 UID 및 추적 정보를 보관합니다. 기존 Application의 자동 동기화를 중지합니다.
-2. 마지막 정상 태그를 기준으로 서비스별 최초 배포 기록을 준비합니다. 기존 `release-record.json`과 CI 증거를 유지하고 서비스별 폴더에 해당 워크로드·Service 또는 NetworkPolicy·HPA·PDB를 묶습니다. 완료된 마이그레이션과 접수 복구 Job은 다시 실행하지 않습니다. 다섯 경로를 렌더링해 기존 리소스와의 차이가 없는지 검증하고, 승인된 최초 서비스 태그를 준비합니다. 하나라도 일치하지 않으면 중단합니다.
-3. 기존 Application의 하위 리소스는 보존하는 방식으로 소유권을 해제합니다. 기존 소유자와 UID를 확인한 리소스에만 인계 절차를 적용합니다. 다른 소유자의 추적 정보나 볼륨은 변경하지 않습니다. 기존 Application과 새 Application을 동시에 활성화하지 않습니다.
-4. 기존 설치 입력으로 설치 도구를 재실행하기 전에 최초 서비스 태그를 사용하는 다섯 Application과 AppProject를 등록하고 소유권을 확인합니다. 설치 도구의 `govbiz.io/bootstrap` 라벨은 동일 설치의 검증된 등록에만 사용합니다. 새 조회 권한과 서비스별 동기화, 기존 Pod·볼륨 유지 상태를 확인한 뒤 일반 배포를 재개합니다.
-
-운영 전환은 신규 설치와 별도 작업입니다. 이전 Application이 존재하거나 업무 Deployment만 남아 있는 상태에서 `target=bootstrap`을 실행하면 중단됩니다.
-
 ## 구현과 실제 적용 상태
 
-- `gitops.py`: 검증된 소스의 Kustomize 렌더링, 불변 `govbiz-eks/v1.RUN.ATTEMPT` 태그 발행,
-  등록된 Application의 설정 확인과 읽기 전용 동기화 검증을 제공합니다.
+- [gitops.py](../scripts/gitops.py)는 검증된 소스에서 서비스별 배포 설정과 태그를 발행하고 각 Application의 동기화 결과를 조회합니다.
 - [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 Deployment 5개와 업무 Application 5개의 `get`만 허용합니다.
+
+### 2026-10-12 당시 배포 기록
+
 - 2026-10-12 최초 점검에서는 앱 6개가 Ready 1/1이었지만 Application CRD가 없었습니다.
   자동 배포 workflow가 이미 활성화돼 있어 Argo 소유권 사전 검사에서 실패했습니다.
 - 같은 날 시드니 `govbiz-eks`에 체크섬을 확인한 Argo CD Core 3.5.3을 설치하고
@@ -108,22 +98,9 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 | argocd-server 대시보드 | 50m / 500m | 128Mi / 384Mi |
 
 초기화 컨테이너는 25m/64Mi 요청, 200m/128Mi 제한을 사용합니다.
-평가 서비스의 observability 이전 설정에서는 controller·repo-server CPU 요청을 기존 각각
-100m에서 위 값으로 조정합니다. 소규모 Application 1개인 현재 클러스터에서 관측한 CPU는
-각각 2~3m·1m이며, CPU 사용 상한과 메모리는 유지합니다. 초기 관측값이 배포 중 최대 사용량을
-보장하지 않으므로 이후 관리 Application 수가 늘어나면 요청량을 다시 산정합니다.
-업무 노드의 CPU 미예약분은 인계 시점에 65m로, 배포 전후 Job의 요청량 100m보다 작았습니다.
-PVC를 사용하지 않는 `ops-service-release-prepare`·`ops-service-release-resume` Job만
-Application의 기존 Kustomize patch에 `/spec/template/spec/nodeSelector`를 추가해
-자동 확장 적용 전에는 `govbiz.io/workload-pool=observability`로 배치했습니다.
-현재는 두 Job을 확장 가능한 `govbiz.io/workload-pool=application`에 배치하여
-고정 관측 노드의 CPU 예약 공간이 부족해도 배포를 진행할 수 있습니다. 두 Job은 순서대로 실행하며,
-업무 Deployment의 배치와 Git에서 정한 이미지·명령·자원 요청은 유지합니다.
-새 배포 차트에서 두 Job은 기본적으로 Ops의 배치 설정을 상속합니다.
-기존 Job에 별도로 지정한 노드는 전환 시 해당 Job의 `nodeSelector`에 보존합니다.
-기존 앱 6개의 환경변수·자원·명령·PVC·노드 배치와 Service 5개의 selector·포트를 대조했습니다.
-배포되는 NetworkPolicy 2개도 기존 허용 통신과 같음을 확인했습니다.
-운영 환경이 포함된 Application·수집 JSON은 비공개로 보관하고 Git에 추가하지 않습니다.
+서비스별 Application을 등록한 뒤 controller와 repo-server의 배포 중 CPU 사용량을 확인합니다.
+평가 접수를 제어하는 `prepare`·`resume` Job은 [Ops의 EKS 배치 설정](../../gitops/applications/overlays/eks/ops-service/deployment-patch.yaml)을 상속해
+확장 가능한 `govbiz.io/workload-pool=application` 노드에서 실행합니다.
 
 ### 2026-10-13 운영 대시보드 추가
 
@@ -158,8 +135,9 @@ Application의 기존 Kustomize patch에 `/spec/template/spec/nodeSelector`를 �
 
 ## 최초 설치와 배포 검증
 
-[bootstrap.py](bootstrap.md)는 Git에 선언된 AppProject와 Application을 [기반 리소스](../../gitops/cluster/eks/), 배포 검증 권한, 플랫폼, Gateway, 업무 서비스 순서로 등록합니다.
-최초 업무 서비스 태그는 Application 등록 전에 발행합니다. 이때 기존 Deployment 5개가 모두 없어야 합니다.
+[bootstrap.py](../scripts/bootstrap.py)는 Git에 선언된 AppProject와 Application을 [기반 리소스](../../gitops/cluster/eks/), 배포 검증 권한, 플랫폼, Gateway, 업무 서비스 순서로 등록합니다.
+최초 태그는 대상 Application 5개와 Deployment 5개가 클러스터에 하나도 없을 때만 발행합니다.
+다른 설치가 같은 이름을 사용하면 등록을 중단합니다. 중간에 실패하면 [같은 설치 설정으로 재시도](bootstrap.md#단계별-등록과-재시도)합니다.
 
 - [release.py](../scripts/release.py)는 CI 결과와 소스 커밋을 확인하고 이미지를 ECR에 발행합니다. 배포 대상 계정, 리전, 클러스터와 이미지 digest도 검증합니다.
 - [gitops.py](../scripts/gitops.py)의 `preflight`는 배포 권한과 설치 상태를 확인합니다. `publish`는 배포 설정을 검증한 뒤 태그를 발행하고, `wait`는 Argo CD 동기화와 배포 결과를 확인합니다.

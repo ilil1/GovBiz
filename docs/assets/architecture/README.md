@@ -77,9 +77,9 @@ PNG는 2,384×926px이며, 메인 README의 `?v=`에는 파일 SHA-256 앞 12자
   대시보드 `argocd-server`도 Deployment이며 CloudFront `/argocd/` → 기존 내부 ALB·Gateway → ClusterIP `8080` → 서버 Pod로 접속합니다.
   GovBiz 업무 웹은 Vercel에서 제공하고 Argo 웹은 EKS에서 제공합니다. 플랫폼 그림에 Gateway의 두 경로를 별도 화살표로 표시합니다.
   관리자 IPv4·전용 origin 비밀값·HTTPS·`admin` 인증을 사용하며 별도 PVC·ALB·프록시 Pod·EC2는 추가하지 않습니다. 로컬 kind는 웹 서버 없는 Core Pod 4개입니다.
-  플랫폼 그림의 Argo는 EKS의 5개 Pod를 요약하며 `govbiz-eks`가 Kubernetes API로 업무·평가 앱 Deployment 5개와 관련 배포 리소스를 관리합니다.
+  플랫폼 그림의 Argo는 EKS의 5개 Pod를 요약합니다. [서비스별 Application 5개](../../../infrastructure/eks/docs/argo-cd.md#서비스별-배포)가 각각 Deployment와 PDB를 관리합니다.
 - Headless Service는 중계 서버로 그리지 않습니다. CoreDNS가 알려준 Pod IP로 직접 접속합니다.
-- Chart·배포 코드의 구조이며, 실제 Argo 인계·자동 배포 완료나 현재 Pod 개수를 증명하지 않습니다.
+- 그림은 저장소의 배포 설정을 나타냅니다. 실제 동기화 결과와 Pod 수는 클러스터에서 확인합니다.
 - 기본 Chart의 migration Job과 자동 배포 시 이를 교체하는 prepare·resume Job을 구분합니다.
 - Ops 생성·요청·저장소 관계는 최신 설정과 일치하므로 구조를 유지합니다.
 - SVG는 폭 1,440px, PNG는 2배 해상도입니다. 외부 이미지 요청 없이 볼 수 있도록 SVG에 아이콘을 내장합니다.

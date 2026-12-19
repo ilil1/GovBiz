@@ -85,4 +85,4 @@ EKS 업무 앱은 Git에 선언한 태그 범위와 Core·AI의 HPA 복제 수 �
 ## EKS 대시보드와 퇴거 보호
 
 [대시보드](dashboard/)는 Argo CD Core 설치 후 [기존 접속 절차](../../eks/docs/argocd-dashboard.md)에 따라 별도로 적용합니다.
-각 서비스 Application이 자체 PDB를 한 개씩 동기화합니다. 나머지 8개는 각 제품의 Helm Application이 관리합니다. [기존 설치의 AppProject 변경](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)을 먼저 확인하세요.
+[퇴거 보호 정책](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)은 EKS에서만 적용합니다. 서비스별 Kustomize Application 5개와 제품별 Helm Application 8개가 각각 담당 워크로드의 PDB 한 개를 동기화합니다.

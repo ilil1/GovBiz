@@ -60,7 +60,7 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 
 | 배포 대상 | 구성 도구 | 추적하는 Git 참조 |
 |---|---|---|
-| [EKS 업무 서비스 4개·평가 실행기·PDB 5개](../eks/docs/argo-cd.md) | Kustomize | `govbiz-eks/` |
+| [EKS 업무 서비스 4개·평가 실행기·PDB 5개](../eks/docs/argo-cd.md#서비스별-배포) | Kustomize, Application 5개 | `govbiz-ops/`, `govbiz-catalog/`, `govbiz-ai/`, `govbiz-core/`, `govbiz-evaluation-runner/` |
 | [로컬 업무 서비스·실행기·웹](docs/local-auto-sync.md) | Kustomize | `govbiz-local/` |
 | [EKS API Gateway](applications/overlays/eks/api-gateway/) | Kustomize | `govbiz-platform-eks/api-gateway/` |
 | [Core·Catalog·Ops MySQL](charts/govbiz-mysql/) | MySQL 공통 Helm 차트, Application 3개 | `govbiz-data-<환경>/<서비스>-mysql/` |

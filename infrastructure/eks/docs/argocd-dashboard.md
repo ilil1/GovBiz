@@ -54,8 +54,7 @@ kubectl --kubeconfig $targetKube -n argocd rollout status deployment/argocd-serv
 
 `argocd-secret`, `argocd-redis`와 기존 Core의 ConfigMap이 선행 조건이다.
 전체 `install.yaml`을 덮어 적용하거나 기존 Secret을 초기화하지 않는다.
-최초 웹 서버 기동은 기본 `AppProject/default`를 만들 수 있지만, 기존 `govbiz-eks` 프로젝트와
-Application의 관리 범위를 바꾸지 않는다.
+처음 기동할 때 기본 `AppProject/default`가 생성될 수 있다. 서비스별 AppProject와 Application의 관리 범위는 그대로 유지한다.
 
 ## 운영 화면 열기
 
@@ -84,9 +83,10 @@ Remove-Variable encodedPassword
 생성되지 않을 수 있으므로 임의로 암호를 초기화하지 않는다. 암호와 로그인 토큰은 Git·이슈에
 기록하지 않는다.
 
-Application 목록의 `govbiz-eks`를 열면 배포 revision, `Synced / Healthy` 상태와 관리 중인
-업무·평가 앱의 리소스 관계를 볼 수 있다. 클러스터의 모든 저장소·관측 도구가 이 Application에
-포함되는 것은 아니다.
+Applications 목록에서 [배포 대상](argo-cd.md#서비스별-배포)에 맞는 `govbiz-ops`, `govbiz-catalog`,
+`govbiz-ai`, `govbiz-core`, `govbiz-evaluation-runner`를 선택한다.
+각 화면에서 배포 revision과 `Synced / Healthy` 상태, 해당 서비스의 Deployment와 PDB를 확인한다.
+DB와 외부 솔루션의 PDB는 해당 제품의 Application에서 확인한다.
 
 ## HTTPS 경로 적용과 유지 관리
 
@@ -120,7 +120,7 @@ kubectl --kubeconfig $targetKube -n argocd port-forward --address 127.0.0.1 serv
 
 ## 설치 확인과 되돌리기
 
-확인은 서버 Ready·HTTPS 응답, 비로그인 Application 조회 거절, 로그인 후 `govbiz-eks` 조회,
+확인은 서버 Ready·HTTPS 응답, 비로그인 Application 조회 거절, 로그인 후 서비스별 Application 조회,
 기존 4개 Pod의 UID·재시작 횟수와 Application 설정 보존으로 구분한다.
 매니페스트 검사 통과만으로 운영 설치 완료를 판단하지 않는다.
 
