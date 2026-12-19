@@ -10,7 +10,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from graphlib import TopologicalSorter
 from pathlib import Path
 
 import yaml
@@ -808,14 +810,43 @@ def synced(app, record, deployments, settings=None):
     return True
 
 
+def deployment_graph(selected, initial):
+    """Bootstrap follows registration order. Only the shared evaluation hooks order updates."""
+    graph = TopologicalSorter({name: () for name in selected})
+    if initial:
+        for previous, name in zip(selected, selected[1:]):
+            graph.add(name, previous)
+    elif OPS in selected and RUNNER in selected:
+        graph.add(RUNNER, OPS)
+    graph.prepare()
+    return graph
+
+
+def service_ready(name, record, settings):
+    ns = next(ns for ns, service, _ in release.TARGETS if service == name)
+    with diagnostic_stage("wait.application", APPS[name]):
+        app = kube("argocd", "application", APPS[name])
+        if app is None and bootstrap_release():
+            return False
+    with diagnostic_stage("wait.deployment", name):
+        row = kube(ns, "deployment", name)
+    with diagnostic_stage("wait.verify", APPS[name]):
+        return app["metadata"]["name"] == APPS[name] and synced(app, record, {name: row}, settings)
+
+
 def wait(sha, receipt, timeout=None):
+    initial = bootstrap_release()
     if timeout is None:
         # Initial publication can precede platform readiness and both sync stages.
-        timeout = 3900 if bootstrap_release() else 1200
+        timeout = 3900 if initial else 1200
     with diagnostic_stage("wait.receipt"):
         record = json.loads(receipt.read_text())
         validate_record(record, sha)
         selected = record["selection"]["deploy"]
+        release.require(
+            isinstance(selected, list) and selected == [name for name in ORDER if name in selected],
+            "Invalid service selection",
+        )
         if not selected:
             release.check(sha)
             return
@@ -828,35 +859,32 @@ def wait(sha, receipt, timeout=None):
         release.check(sha)
     with diagnostic_stage("wait.settings"):
         settings = read_settings(ROOT, sha)
+    graph = deployment_graph(selected, initial)
+    active = []
     deadline = time.monotonic() + timeout
-    for name in selected:
-        if not bootstrap_release():
+    with ThreadPoolExecutor(max_workers=len(selected)) as pool:
+        while graph.is_active():
+            ready = list(graph.get_ready())
+            if not ready:
+                time.sleep(15)
             with diagnostic_stage("wait.timeout"):
                 if time.monotonic() >= deadline:
                     raise ValueError("Argo sync timed out; Vercel promotion is blocked")
-            with diagnostic_stage("wait.publish", APPS[name]):
-                point_services(record, [name])
-        ns = next(ns for ns, service, _ in release.TARGETS if service == name)
-        while time.monotonic() < deadline:
             with diagnostic_stage("wait.source"):
                 release.require(
                     release.gate.api(f"repos/{release.SOURCE}/git/ref/heads/main")["object"]["sha"] == sha,
                     "Source superseded while waiting for Argo CD",
                 )
-            with diagnostic_stage("wait.application", APPS[name]):
-                app = kube("argocd", "application", APPS[name])
-                if app is None and bootstrap_release():
-                    time.sleep(15)
-                    continue
-            with diagnostic_stage("wait.deployment", name):
-                row = kube(ns, "deployment", name)
-            with diagnostic_stage("wait.verify"):
-                if app["metadata"]["name"] == APPS[name] and synced(app, record, {name: row}, settings):
-                    break
-            time.sleep(15)
-        else:
-            with diagnostic_stage("wait.timeout"):
-                raise ValueError("Argo sync timed out; Vercel promotion is blocked")
+            if ready and not initial:
+                with diagnostic_stage("wait.publish", ",".join(APPS[name] for name in ready)):
+                    point_services(record, ready)
+            active.extend(ready)
+            # Only read Kubernetes concurrently. Wait for all checks before publishing more tags.
+            checks = {name: pool.submit(service_ready, name, record, settings) for name in active}
+            for name, check in checks.items():
+                if check.result():
+                    graph.done(name)
+                    active.remove(name)
     print(json.dumps({"event": "eks_gitops_checkpoint", "stage": "wait.argo_verified"}), flush=True)
     with diagnostic_stage("wait.final_ci"):
         release.check(sha)

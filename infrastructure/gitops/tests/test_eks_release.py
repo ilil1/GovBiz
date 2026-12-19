@@ -246,7 +246,11 @@ class EksReleaseTests(unittest.TestCase):
         self.assertEqual(backend["steps"][0]["with"]["fetch-depth"], "0")
         self.assertEqual(commands.count('--plan "$RUNNER_TEMP/selection.json"'), 2)
         self.assertIn("gitops.py publish", commands)
-        self.assertIn("gitops.py wait", commands)
+        waits = [step for step in backend["steps"] if "gitops.py wait" in step.get("run", "")]
+        self.assertEqual(len(waits), 1)
+        for key in ("if", "continue-on-error"):
+            self.assertNotIn(key, waits[0])
+        self.assertNotIn("continue-on-error", backend)
         self.assertLess(commands.index("gitops.py preflight"), commands.index("release.py publish"))
         self.assertLess(commands.index("gitops.py publish"), commands.index("gitops.py wait"))
         self.assertEqual(backend["permissions"]["contents"], "write")
@@ -259,6 +263,7 @@ class EksReleaseTests(unittest.TestCase):
         )
         web = w["jobs"]["web"]
         self.assertIn("backend", web["needs"])
+        self.assertIn("needs.backend.result == 'success'", web["if"])
         self.assertIn("inputs.target != 'eks'", web["if"])
         self.assertIn("inputs.target != 'bootstrap'", web["if"])
         self.assertEqual(w["jobs"]["platform"]["if"], "needs.gate.outputs.ready == 'true'")

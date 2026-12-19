@@ -39,21 +39,28 @@ EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행�
 
 ## 배포 흐름
 
+일반 배포에서는 변경된 서비스에 해당하는 경로만 실행한다. 최초 설치의 등록 절차는 [신규 설치](bootstrap.md)를 따른다.
+
 ```mermaid
 flowchart LR
     A[main · 동일 SHA 필수 CI] --> B[CodeConnections · CodeBuild]
     A --> L[GitHub Actions · 변경된 대상별 Git 태그 발행]
     L --> M[Argo CD · Gateway Kustomize 자동 동기화]
     L --> N[Argo CD · DB와 외부 서비스별 Helm 자동 동기화]
-    B --> C[변경된 이미지 빌드 · 기존 digest 재사용]
+    B --> P{업무 서비스 또는 실행기 변경}
+    P -->|있음| C[변경된 이미지 빌드 · 기존 digest 재사용]
     C --> D[Kustomize 렌더링 · CI/ECR 재확인]
-    D --> E[불변 Git 태그에 앱 Kustomization 발행]
-    E --> F[Argo CD가 Kustomize로 운영 설정 반영]
-    F --> G[평가 관련 변경 시 PreSync]
-    G --> H[선택한 서비스 순차 갱신]
-    H --> I[평가 관련 변경 시 PostSync]
-    I --> J[정확한 Git revision · hook · 이미지 확인]
-    J --> K[Vercel 빌드 · CI 재확인 · promote]
+    D --> E[변경된 서비스 중 바로 배포할 수 있는 태그 함께 발행]
+    E -->|Core 변경| F[Core 동기화]
+    E -->|Catalog 변경| G[Catalog 동기화]
+    E -->|AI 변경| H[AI 동기화]
+    E -->|Ops와 실행기 모두 변경| O[접수 중지 · Ops 동기화와 검증]
+    O --> R[실행기 태그 발행 · 동기화 · 접수 복구]
+    E -->|Ops와 실행기 중 하나만 변경| S[해당 앱에서 접수 중지 · 동기화 · 복구]
+    F & G & H & R & S --> J[선택한 모든 앱의 리비전 · 훅 · 이미지 검증 완료]
+    P -->|없음| T[최신 main과 필수 CI 재확인]
+    J --> T
+    T -->|웹 전환 포함 시| K[Vercel 빌드 · CI 재확인 · promote]
 ```
 
 [`eks-release.yml`](../../../.github/workflows/eks-release.yml)은 기존 CI 5개의 완료 이벤트를 받는다.
@@ -88,7 +95,7 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   같은 태그가 있으면 digest를 재사용하며, Kubernetes에는 태그가 아닌 digest를 전달한다.
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
 - Git 배포 설정: `gitops.py publish`가 검증된 소스 SHA의 [EKS Overlay](../../gitops/applications/overlays/eks/)를 Kustomize로 렌더링해
-  `govbiz-eks/v1.RUN.ATTEMPT`에 발행 기록을 보관하고 배포 대상 서비스에만 전용 태그를 발행한다. 기존 태그를 덮어쓰지 않는다.
+  `govbiz-eks/v1.RUN.ATTEMPT`에 발행 기록을 보관한다. 일반 배포에서는 `gitops.py wait`가 배포 가능한 서비스들의 전용 태그를 한 번의 `git push --atomic`으로 발행한다. 기존 태그를 덮어쓰지 않는다.
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: [서비스별 Application 5개](argo-cd.md#서비스별-배포)가 각자 전용 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
   태그의 `release/<서비스>/` Kustomization을 그대로 렌더링한다.
@@ -108,13 +115,16 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   CI를 기다리지 않는 기본 Git 자동 배포와 중복 실행을 막는다. 다른 브랜치 Preview 설정은 유지한다.
 
 전체 workflow와 CodeBuild를 각각 직렬화하며 새 push로 실행 중인 workflow를 취소하지 않는다.
+한 번의 실행 안에서는 변경된 Application을 병렬로 동기화한다. Ops와 평가 실행기가 모두 선택되면
+Ops가 검증된 직후 실행기 태그를 발행한다. 다른 서비스의 동기화가 끝날 때까지 기다리지 않는다.
+최초 설치는 기존 [등록 순서](bootstrap.md#단계별-등록과-재시도)를 따른다.
 오래된 SHA는 이미지·태그 발행 및 Vercel 전환 전에 거절한다. 같은 SHA의 이미지는 재사용하지만,
 배포 입력이 동일하면 새 업무 태그를 만들지 않는다.
 `gitops.py wait`는 정확한 Git revision의 Synced/Healthy, 해당하는 PreSync·PostSync 성공,
 선택된 Deployment의 관측 generation·Ready·컨테이너별 이미지 digest를 확인한다.
 업무 서비스는 각 컨테이너에 Git에서 관리하는 공개 환경변수가 정확한 값으로 한 번씩 있는지도 확인한다.
 배포 전후에 노드 배치·Secret 참조·평가 결과 PVC 이름을 EKS Overlay와 대조한다.
-실패·시간 초과·main 변경 시 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
+실패·시간 초과·main 변경을 감지하면 남은 태그 발행과 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.
 
 ### EKS 유료 평가와 실행기 외부 통신
@@ -272,15 +282,17 @@ Vercel 도메인 전환은 개인 사용자 조회가 필요한 CLI `promote` �
 
 - 빈 Ops DB에서는 테이블 생성과 최초 접수 중지를 마친 뒤 운영 프롬프트를 준비한다.
 - 업무 서비스 Application은 기존 Secret과 PVC를 참조한다. DB는 별도 Application에서 관리한다.
-- PreSync의 `manage.py argo_release prepare`가 접수를 중지하고 감사 이력을 커밋한다.
-  접수·대기·실행·취소 중 평가가 있으면 migration과 앱 교체를 막고 종료 후 재시도를 기다린다.
+- Ops 또는 평가 실행기가 변경되면 PreSync의 `manage.py argo_release prepare`가 접수를 중지하고 감사 이력을 커밋한다.
+  접수·대기·실행·취소 중 평가가 있으면 migration과 평가 관련 앱 교체를 막고 종료 후 재시도를 기다린다.
+  이미 태그가 발행된 Core·Catalog·AI의 동기화는 독립적으로 진행된다.
 - 평가가 모두 끝난 뒤 `bootstrap_ops --migrate`가 기존 `migrate_deployment`를 실행하고 Langfuse의
   운영 프롬프트를 확인한다. 이력이 비었을 때만 기본 프롬프트를 v1으로 등록한다. 앱 갱신 전에
   두 절차가 모두 성공해야 하며, 기존 앱과 공존할 수 있는 스키마 변경만 이 경로에 포함한다.
   파괴적 migration·DB 역방향 rollback은 자동 실행하지 않는다.
 - Argo가 앱 갱신과 Healthy를 확인하면 PostSync가 새 자료·Prefect·보고서 연결을 검사한다.
   이후 해당 태그가 만든 접수 중지 버전만 이전 상태로 복구한다. 운영자의 기존 중지와 이후 변경은 유지한다.
-- migration·동기화·평가 연결 검사가 실패하면 접수 중지를 유지하고 Vercel 전환을 막는다.
+- 평가 접수 중지 후 실행기 태그 발행이나 평가 관련 동기화·연결 검사가 실패하면 접수가 중지된 채로 남을 수 있다.
+  독립적으로 진행된 다른 서비스의 실패만으로 이미 복구된 평가 접수를 다시 중지하지 않는다.
   다른 태그가 실패한 태그의 접수 중지를 인수하지 않는다. 같은 태그를 재시도하거나,
   원인을 복구한 운영자가 기존 접수 관리 명령으로 상태를 정리한 뒤 새 태그를 발행한다.
 - 자동 prune·selfHeal은 비활성이다. 리소스 삭제·설치된 기반 도구 업그레이드·데이터 이전은 별도 절차다.
@@ -288,6 +300,8 @@ Vercel 도메인 전환은 개인 사용자 조회가 필요한 CLI `promote` �
 ## 검증 범위
 
 `test_eks_release.py`는 허용 저장소·브랜치·CI·ECR·소스 archive·workflow/IAM과 직접 배포 차단을 검사한다.
+`test_eks_service_releases.py`는 변경 대상 선별과 이미지 재사용, 평가 훅 배치, 서비스별 태그 발행을 검사한다.
+`test_eks_parallel_release.py`는 변경 조합 32가지와 동시 상태 조회, Ops 선행 조건, 실패 시 후속 발행 차단을 검사한다.
 `test_eks_gitops.py`는 실제 Kustomize 렌더링, 기존 Application 변환과 env/PVC 보존, 잘못된 배포 대상·이미지 override 차단,
 정확한 Argo revision·hook·이미지·시간 초과 및 Vercel 차단 조건을 검사한다.
 Ops의 `test_local_release.py`는 local·EKS 두 태그에 대해 접수 보호·재시도·관리자 중지 보존을 검증한다.

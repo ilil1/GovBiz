@@ -125,7 +125,7 @@ jobs:
         run: |
           gh auth setup-git
           python3 -B infrastructure/eks/scripts/gitops.py publish --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json"
-      - name: Publish service tags in order and verify each Argo revision, hooks and ready images
+      - name: Publish independent service tags together and verify Argo CD before releasing dependents
         run: python3 -B infrastructure/eks/scripts/gitops.py wait --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json"
       - name: Save source and image evidence, without secrets or data
         if: ${{ always() }}

@@ -132,7 +132,8 @@ class ServiceReleases(unittest.TestCase):
             remote = root / "remote.git"
             git_bytes(root, "init", "-q")
             git_bytes(root, "init", "-q", "--bare", str(remote))
-            record = {**receipt("a" * 40), "tag": TAG, "selection": {"deploy": ["catalog-service"]}}
+            selected = ["catalog-service", "ai-service"]
+            record = {**receipt("a" * 40), "tag": TAG, "selection": {"deploy": selected}}
             (root / "release-record.json").write_text(json.dumps(record))
             git_bytes(root, "add", "release-record.json")
             git_bytes(root, "-c", "user.name=test", "-c", "user.email=test@example.org",
@@ -144,20 +145,38 @@ class ServiceReleases(unittest.TestCase):
                 fork.return_value.url = str(remote)
                 check.side_effect = ValueError("CI failed")
                 with self.assertRaisesRegex(ValueError, "CI failed"):
-                    gitops.point_services(record, ["catalog-service"])
+                    gitops.point_services(record, selected)
                 self.assertFalse(git_bytes(root, "ls-remote", "--tags", str(remote)))
                 check.side_effect = None
                 with self.assertRaisesRegex(ValueError, "Unselected"):
                     gitops.point_services(record, ["core-service"])
-                gitops.point_services(record, ["catalog-service"])
+                # One pre-existing tag must prevent publication of the other tag in the batch.
+                conflict = root / "conflict.git"
+                git_bytes(root, "init", "-q", "--bare", str(conflict))
+                ai_ref = "refs/tags/govbiz-ai/v1.123.1"
+                git_bytes(root, "push", str(conflict), "HEAD:" + ai_ref)
+                fork.return_value.url = str(conflict)
+                (root / "other").write_text("another release")
+                git_bytes(root, "add", "other")
+                git_bytes(root, "-c", "user.name=test", "-c", "user.email=test@example.org",
+                          "-c", "commit.gpgsign=false", "commit", "-qm", "conflicting release")
+                other = git_bytes(root, "rev-parse", "HEAD").decode().strip()
+                with self.assertRaises(subprocess.CalledProcessError):
+                    gitops.point_services({**record, "gitopsRevision": other}, selected)
+                self.assertEqual(git_bytes(root, "ls-remote", "--tags", str(conflict)).decode().split(),
+                                 [revision, ai_ref])
+                fork.return_value.url = str(remote)
+                gitops.point_services(record, selected)
                 self.assertEqual(git_bytes(root, "ls-remote", "--tags", str(remote)).decode().split(),
-                                 [revision, "refs/tags/govbiz-catalog/v1.123.1"])
+                                 [revision, "refs/tags/govbiz-ai/v1.123.1",
+                                  revision, "refs/tags/govbiz-catalog/v1.123.1"])
                 record["sourceSha"] = "c" * 40
                 with self.assertRaisesRegex(ValueError, "receipt differs"):
                     gitops.point_services(record, ["catalog-service"])
 
-    def test_failure_stops_before_next_service_tag(self):
+    def test_ops_failure_stops_before_runner_tag(self):
         record = {**receipt("a" * 40), "tag": TAG, "gitopsRevision": "b" * 40}
+        record["selection"]["deploy"] = [gitops.OPS, gitops.RUNNER]
         app = {"metadata": {"name": gitops.APPS[gitops.OPS]}}
         with (tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, ENV, EKS_RELEASE_TARGET="eks"),
               patch.object(gitops, "connect"), patch.object(gitops, "read_settings"),

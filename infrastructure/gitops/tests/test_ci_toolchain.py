@@ -34,6 +34,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "argocd/applications/eks/services/$service"),
             ("kubernetes-manifests", 'git ls-files --error-unmatch "applications/overlays/eks/$service/pdb.yaml"'),
             ("kubernetes-manifests", "tests/test_eks_service_releases.py"),
+            ("kubernetes-manifests", "tests/test_eks_parallel_release.py"),
             ("kubernetes-manifests", "kubectl kustomize cluster/eks"),
             ("kubernetes-manifests", "kubectl kustomize argocd/applications/eks/foundation"),
             ("kubernetes-manifests", "kubectl kustomize argocd/release-rbac"),

@@ -170,8 +170,9 @@ EC2가 세 대일 때 필수 분산은 서로 다른 노드를 보장하지만 �
 CodeConnections로 연결한 CodeBuild 임시 실행기에 빌드·ECR 발행을 맡깁니다.
 최초 설치 시 [bootstrap.py](../../../infrastructure/eks/scripts/bootstrap.py)가 플랫폼과 Gateway 동기화를 확인하고
 첫 배포 태그를 검증한 뒤 Ops → Catalog → AI → Core → 평가 실행기 순서로 AppProject와 Application을 등록합니다.
-이후 [배포 스크립트](../../../infrastructure/eks/scripts/gitops.py)는 변경된 서비스의 태그만 순서대로 발행합니다.
-각 서비스의 Git revision과 실제 이미지, 동기화 상태를 확인한 뒤 다음 배포로 넘어갑니다.
+이후 [배포 스크립트](../../../infrastructure/eks/scripts/gitops.py)는 변경된 서비스 중 독립적으로 배포할 수 있는 대상의 태그를 함께 발행합니다.
+각 Application의 Git 리비전과 실제 이미지, 동기화 상태를 병렬로 확인합니다.
+Ops와 평가 실행기가 함께 바뀌면 Ops 검증이 끝난 뒤 실행기 태그를 발행합니다.
 Ops나 평가 실행기를 배포할 때는 PreSync에서 평가 접수를 중지하고 DB를 준비합니다.
 PostSync는 연결을 검증한 뒤 해당 배포가 중지한 접수를 복구합니다.
 최초 설치에서는 웹 배포를 건너뜁니다. 이후 일반 배포에서는 백엔드 검증과 CI 재확인 후 Vercel 운영 주소를 전환합니다.
