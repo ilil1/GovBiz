@@ -90,14 +90,15 @@ class SyncTests(unittest.TestCase):
     def test_public_batch_removes_pull_secret_but_retains_runtime_secrets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            shutil.copytree(ROOT / "applications", root / "applications")
+            for source_dir in ("applications", "scripts/smoke/config"):
+                shutil.copytree(ROOT / source_dir, root / source_dir)
             receipts = [{**receipt(), "schemaVersion": 2, "visibility": "public",
                          "service": service, "repository": FORK.image(service)} for service in sync.SERVICES]
             changes = sync.prepare(root, receipts, FORK)
             self.assertFalse((root / "bootstrap").exists())
             for service in sync.SERVICES:
                 new = changes[service]
-                old = yaml.safe_load((root / f"applications/overlays/integration-test/{service}/settings.yaml").read_text())
+                old = yaml.safe_load((root / f"scripts/smoke/config/{service}/settings.yaml").read_text())
                 self.assertEqual(new["imagePullSecrets"], [])
                 self.assertEqual(new["secretName"], old["secretName"])
                 self.assertEqual(new["secretKeys"], old["secretKeys"])
@@ -187,21 +188,22 @@ class SyncTests(unittest.TestCase):
     def test_batch_preflight_never_changes_files_on_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            shutil.copytree(ROOT / "applications", root / "applications")
-            path = root / "applications/overlays/integration-test"
+            for source_dir in ("applications", "scripts/smoke/config"):
+                shutil.copytree(ROOT / source_dir, root / source_dir)
             receipts = [dict(receipt(), service=s, repository=FORK.image(s)) for s in sync.SERVICES]
-            before = {p: p.read_text() for p in path.rglob("*.yaml")}
+            before = {p: p.read_text() for p in root.rglob("*.yaml")}
             changes = sync.prepare(root, receipts, FORK)
             self.assertEqual(len(changes), 4)
             receipts[-1]["repository"] = "evil.example/image"
             with self.assertRaises(ValueError):
                 sync.prepare(root, receipts, FORK)
-            self.assertEqual({p: p.read_text() for p in path.rglob("*.yaml")}, before)
+            self.assertEqual({p: p.read_text() for p in root.rglob("*.yaml")}, before)
 
     def test_initial_invalid_receipt_cannot_create_partial_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            shutil.copytree(ROOT / "applications", root / "applications")
+            for source_dir in ("applications", "scripts/smoke/config"):
+                shutil.copytree(ROOT / source_dir, root / source_dir)
             receipts = [{**receipt(), "service": service, "repository": FORK.image(service)}
                         for service in sync.SERVICES]
             receipts[-1]["repository"] = "ghcr.io/bob/example-ops-service"
@@ -212,7 +214,8 @@ class SyncTests(unittest.TestCase):
     def test_each_repository_uses_its_own_verified_images(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
-            shutil.copytree(ROOT / "applications", root / "applications")
+            for source_dir in ("applications", "scripts/smoke/config"):
+                shutil.copytree(ROOT / source_dir, root / source_dir)
             for fork in (FORK, type(FORK)("bob/OtherProject")):
                 receipts = [dict(receipt(), service=s, repository=fork.image(s)) for s in sync.SERVICES]
                 settings = sync.prepare(root, receipts, fork)

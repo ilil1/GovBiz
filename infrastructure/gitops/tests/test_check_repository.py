@@ -15,6 +15,20 @@ class RepositoryBoundaryTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# Guide\n", encoding="utf-8")
 
+    def test_runner_settings_cannot_return_to_overlays(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.make_repository(root)
+            overlay = root / "applications/overlays/integration-test"
+            for relative in ("registry.yaml", "core-service/settings.yaml"):
+                target = overlay / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.touch()
+                self.assertTrue(any(relative in error for error in file_errors(root)))
+                target.unlink()
+            (root / "scripts/smoke/config/web/settings.yaml").unlink()
+            self.assertTrue(any("web/settings.yaml" in error for error in file_errors(root)))
+
     def test_retired_bootstrap_layout_cannot_return(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

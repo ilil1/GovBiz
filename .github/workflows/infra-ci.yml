@@ -78,7 +78,7 @@ jobs:
           python-version: "3.13"
       - name: Check whitespace
         run: git show --format= --check HEAD
-      - name: Validate GitOps layout, kind/local.yaml and documentation links
+      - name: Validate GitOps layout, test configuration paths and documentation links
         run: python -B scripts/validation/check_repository.py
 
   kubernetes-manifests:
@@ -142,7 +142,7 @@ jobs:
           test "$actual_helm_version" = "v4.3.0"
       - name: Test repository, manifest policies and smoke-test safety guards
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
-      - name: Verify local overlay reuse and integration-test settings
+      - name: Verify integration-test overlay and separate test runner settings
         run: |
           python -B scripts/validation/check_msa.py
           python -B scripts/validation/check_portfolio.py

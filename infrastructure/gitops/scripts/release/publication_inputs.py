@@ -24,7 +24,9 @@ from infrastructure.gitops.scripts.release.sync_images import prepare, validate_
 
 HELM_VERSION = "v4.3.0"
 KUBE_VERSION = "1.36.4"
+TEST_CONFIG = PREFIX + "scripts/smoke/config"
 SETTINGS_PATHS = (
+    TEST_CONFIG,
     PREFIX + "applications/overlays/integration-test",
     PREFIX + "applications/overlays/local",
     PREFIX + "applications/base/web",
@@ -93,6 +95,11 @@ def bootstrap_inputs(root, sha, paths):
         for name, payload in files.items():
             directory = next(path for path in directories if name == path or name.startswith(path + "/"))
             normalized[directories[directory] + name[len(directory):]] = payload
+        # Older commits stored the runner configuration beside the Kustomize patches.
+        if TEST_CONFIG in directories and not any(key.startswith(TEST_CONFIG + "/") for key in normalized):
+            for key in tuple(normalized):
+                if key.startswith(integration + "/") and key.endswith(("/settings.yaml", "/registry.yaml")):
+                    normalized[TEST_CONFIG + key[len(integration):]] = normalized.pop(key)
         return normalized, convert
     raise ValueError("Missing bootstrap inputs at the pinned revision")
 

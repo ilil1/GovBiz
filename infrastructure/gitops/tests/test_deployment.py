@@ -88,6 +88,19 @@ class SourceFixture(unittest.TestCase):
 
 
 class PublicationInputTests(SourceFixture):
+    def test_runner_settings_are_read_from_one_pinned_layout(self):
+        overlay = bundle.PREFIX + "applications/overlays/integration-test"
+        config = bundle.TEST_CONFIG
+        files = {overlay + "/registry.yaml": b"old", overlay + "/core-service/settings.yaml": b"old"}
+        with patch.object(bundle, "tracked_files", return_value=files):
+            inputs, _ = bundle.bootstrap_inputs(self.root, self.sha, (overlay, config))
+            self.assertEqual(inputs[config + "/registry.yaml"], b"old")
+            self.assertEqual(inputs[config + "/core-service/settings.yaml"], b"old")
+            files[config + "/registry.yaml"] = b"new"
+            inputs, _ = bundle.bootstrap_inputs(self.root, self.sha, (overlay, config))
+            self.assertEqual(inputs[config + "/registry.yaml"], b"new")
+            self.assertNotIn(config + "/core-service/settings.yaml", inputs)
+
     def test_pinned_overlay_uses_one_directory_without_mixing_layouts(self):
         current = bundle.PREFIX + "applications/overlays/integration-test"
         previous = bundle.PREFIX + "applications/overlays/smoke"
@@ -169,7 +182,7 @@ class PublicationInputTests(SourceFixture):
                 expected["repository"] + "@" + expected["digest"],
             )
         source = dict(self.source)
-        name = bundle.PREFIX + "applications/overlays/integration-test/registry.yaml"
+        name = bundle.PREFIX + "scripts/smoke/config/registry.yaml"
         source[name] = source[name].replace(b"http://disabled-openai.invalid/v1", b"https://api.openai.com/v1")
         self.assertNotEqual(source[name], self.source[name])
         sha = deploy.commit_tree(self.root, source, self.sha)

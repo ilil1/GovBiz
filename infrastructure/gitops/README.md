@@ -84,7 +84,7 @@ Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매�
 
 | 대상 | 설정 |
 | --- | --- |
-| 로컬 초기 실행·격리 검증 | [서비스 Base](applications/base/)와 [로컬 Overlay](applications/overlays/local/)를 [격리 설정](applications/overlays/integration-test/README.md)과 조합 |
+| 로컬 초기 실행·격리 검증 | [서비스 Base](applications/base/)와 [로컬 Overlay](applications/overlays/local/)를 [검증용 Overlay](applications/overlays/integration-test/README.md)와 조합하고 [테스트 실행 설정](scripts/smoke/config/README.md)은 별도 관리 |
 | 임시 DB | [로컬 Helm 차트](charts/)와 [검증용 Qdrant](applications/overlays/integration-test/qdrant/)로 저장소별 임시 PVC 생성 |
 | EKS | [업무 서비스와 평가 실행기 Overlay](applications/overlays/eks/)와 [공식 Prefect Helm 차트 설정](official-charts/prefect/eks/) |
 | 로컬 평가·격리 검증 | [Prefect SQLite Base](applications/base/prefect-sqlite/)과 [평가 실행기 Base](applications/base/evaluation-runner/) |

@@ -15,7 +15,9 @@ REQUIRED = (
     "kind/local.yaml",
     "docs/local-auto-sync.md",
     "kind/README.md",
-    "applications/overlays/integration-test/registry.yaml",
+    "scripts/smoke/config/registry.yaml",
+    *(f"scripts/smoke/config/{name}/settings.yaml"
+      for name in ("core-service", "catalog-service", "ai-service", "ops-service", "web")),
     "applications/overlays/integration-test/kustomization.yaml",
     "applications/base/prefect-sqlite/kustomization.yaml",
     "applications/overlays/local/evaluation/prefect.yaml",
@@ -55,12 +57,15 @@ def file_errors(root, repository_root=None):
     for name in MOVED:
         if (root / name).exists():
             errors.append(f"Configuration belongs at the unified repository root, not inside GitOps: {name}")
+    for path in (root / "applications/overlays").rglob("*.yaml"):
+        if path.name in {"settings.yaml", "registry.yaml"}:
+            errors.append(f"Test configuration belongs in scripts/smoke/config: {path.relative_to(root)}")
     if (root / "bootstrap").exists():
         errors.append("Obsolete bootstrap directory. Use kind/local.yaml for cluster configuration.")
     if (root / "local").is_dir():
         errors.append("Obsolete top-level local directory. Keep kind configuration under kind.")
     documents = list(root.glob("*.md"))
-    for name in ("docs", "kind"):
+    for name in ("docs", "kind", "scripts/smoke/config", "applications/overlays/integration-test"):
         documents.extend((root / name).rglob("*.md"))
     for document in documents:
         # Do not inspect ignored legacy services, .env files, or network resources.

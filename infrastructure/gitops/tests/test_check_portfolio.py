@@ -14,7 +14,8 @@ class PortfolioPolicies(unittest.TestCase):
     def check_change(self, relative, mutate):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            shutil.copytree(ROOT / "applications", root / "applications")
+            for source_dir in ("applications", "scripts/smoke/config"):
+                shutil.copytree(ROOT / source_dir, root / source_dir)
             path = root / relative
             data = yaml.safe_load(path.read_text())
             mutate(data)
@@ -25,13 +26,13 @@ class PortfolioPolicies(unittest.TestCase):
         self.assertEqual(errors(), [])
 
     def test_private_pull_reference_required(self):
-        self.check_change("applications/overlays/integration-test/registry.yaml", lambda v: v.update(imagePullSecrets=[]))
+        self.check_change("scripts/smoke/config/registry.yaml", lambda v: v.update(imagePullSecrets=[]))
 
     def test_registry_and_receipt_identity_required(self):
-        self.check_change("applications/overlays/integration-test/registry.yaml", lambda v: v["images"].update({"ai-service": "evil.example/image@sha256:" + "a" * 64}))
+        self.check_change("scripts/smoke/config/registry.yaml", lambda v: v["images"].update({"ai-service": "evil.example/image@sha256:" + "a" * 64}))
 
     def test_no_paid_llm_or_external_collection(self):
-        self.check_change("applications/overlays/integration-test/registry.yaml", lambda v: v["env"]["ai-service"].update(OPENAI_BASE_URL="https://api.openai.com/v1"))
+        self.check_change("scripts/smoke/config/registry.yaml", lambda v: v["env"]["ai-service"].update(OPENAI_BASE_URL="https://api.openai.com/v1"))
 
         def enable_sync(patch):
             patch["spec"]["template"]["spec"]["containers"][0]["env"] = [
@@ -46,7 +47,8 @@ class PortfolioPolicies(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "infrastructure/gitops"
-            shutil.copytree(ROOT / "applications", root / "applications")
+            for source_dir in ("applications", "scripts/smoke/config"):
+                shutil.copytree(ROOT / source_dir, root / source_dir)
             path = root / "applications/overlays/local/core-service/deployment-patch.yaml"
             patch = yaml.safe_load(path.read_text())
             container = patch["spec"]["template"]["spec"]["containers"][0]

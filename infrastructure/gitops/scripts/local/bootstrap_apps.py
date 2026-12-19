@@ -34,7 +34,7 @@ def service_settings(service, root=ROOT, *, profile="portfolio", containers=None
 
     if service not in (*SERVICES, "web") or profile not in ("local-msa", "portfolio"):
         raise ValueError("Unknown service or bootstrap profile")
-    settings_dir = root / "applications/overlays/integration-test"
+    settings_dir = root / "scripts/smoke/config"
     container = (local_containers(root) if containers is None else containers)[service]
     env = {item["name"]: item["value"] for item in container.get("env", []) if "value" in item}
     if settings_dir.is_dir():
