@@ -12,9 +12,9 @@
 
 ## 배포 설정을 읽는 순서
 
-1. Argo CD는 Application에 지정한 저장소와 태그 또는 브랜치를 추적하고 각 Application의 동기화 정책을 적용합니다.
-2. EKS 설치 전에도 같은 Application을 읽습니다. 예를 들어 [Core MySQL](applications/eks/govbiz-data-core-mysql.yaml)은 `source.path`의 차트와 `helm.valueFiles`의 설정으로 Helm이 리소스를 생성합니다. [Gateway](applications/eks/govbiz-api-gateway.yaml)는 `source.path`를 Kustomize로 렌더링합니다.
-3. Python은 렌더링한 리소스의 API 그룹·종류·네임스페이스가 AppProject의 허용 범위와 일치하는지 확인합니다. DB는 기존 PVC 이름을, 공식 차트는 잠금 파일의 버전·체크섬과 환경별 values 브랜치도 확인합니다.
+1. CI에서 [Core MySQL](applications/eks/govbiz-data-core-mysql.yaml) 등 데이터 차트와 공식 차트는 Helm으로, [Gateway](applications/eks/govbiz-api-gateway.yaml)는 Kustomize로 렌더링합니다. 생성된 리소스를 AppProject 권한과 대조하고 PVC 이름과 Secret 참조를 검사합니다.
+2. EKS 초기 설치 도구는 검증된 소스와 발행 태그를 확인하고 AppProject와 Application을 등록합니다. 개별 공식 차트 신규 설치 도구는 클러스터에서 내보낸 목록으로 이름 충돌과 설치 조건을 확인합니다.
+3. Argo CD가 등록된 소스를 렌더링해 클러스터에 적용합니다. 이후에는 각 Application에 설정된 태그 또는 브랜치를 추적합니다.
 
 ## 공통 프로젝트와 환경별 권한
 
@@ -24,7 +24,7 @@
 - 로컬 전용 프로젝트는 웹을 포함한 통합 앱과 Langfuse입니다. 로컬 Langfuse에는 EKS의 저장소와 버킷 Job 권한을 부여하지 않습니다.
 - 기존 PVC에 연결하는 로컬 독립 평가는 [별도 프로젝트](projects/local-evaluation/govbiz-evaluation.yaml)를 사용합니다.
 
-[플랫폼 구성 모듈](scripts/platform_argo.py)은 EKS 초기 설치에 필요한 배포 선언과 권한을 검증합니다. 개별 공식 차트는 [신규 설치 절차](../docs/platform-argo.md#공식-차트-신규-설치)를 따릅니다.
+[플랫폼 구성 모듈](scripts/platform_argo.py)은 배포 선언을 읽고 신규 설치 시 충돌을 확인합니다. 개별 공식 차트는 [신규 설치 절차](../docs/platform-argo.md#공식-차트-신규-설치)를 따릅니다.
 
 ## 배포 설정 읽기
 

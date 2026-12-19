@@ -1,4 +1,4 @@
-"""Empty EKS tests. Render the actual charts and avoid external services."""
+"""Empty EKS tests. Verify registration without rendering platform charts or contacting a cluster."""
 
 import copy
 import json
@@ -18,11 +18,13 @@ class BootstrapTests(unittest.TestCase):
         cls.inputs = fresh.template()
         cls.inputs["external"] = dict.fromkeys(fresh.EXTERNAL, "private-fixture")
         cls.inputs["external"]["ADMIN_EMAIL"] = "admin@example.org"
-        with patch.object(fresh, "kube", side_effect=AssertionError), patch.object(
-            fresh.platform.official, "render", wraps=fresh.platform.official.render
-        ) as render:
+        settings = fresh.gitops.read_settings()
+        with (
+            patch.object(fresh, "kube", side_effect=AssertionError),
+            patch.object(fresh.gitops, "read_settings", return_value=settings),
+            patch.object(fresh.subprocess, "Popen", side_effect=AssertionError("Unexpected platform render")),
+        ):
             cls.rows = fresh.plan(cls.inputs, 123)
-            cls.chart_calls = render.call_args_list
 
     def test_fresh_resources_use_new_claims_and_no_restore_sentinels(self):
         claims = {(r["metadata"]["namespace"], r["metadata"]["name"]) for r in self.rows["claims"]}
@@ -32,13 +34,6 @@ class BootstrapTests(unittest.TestCase):
         self.assertNotIn((fresh.EVAL, "prefect-sqlite"), claims)
         self.assertNotIn("storage", self.rows)
         self.assertNotIn("bucket", self.rows)
-        docs = fresh.platform.official.render(*self.chart_calls[-1].args)
-        for row in docs:
-            if row["kind"] == "StatefulSet":
-                self.assertEqual(row["spec"]["replicas"], 1)
-                pod = row["spec"]["template"]["spec"]
-                self.assertNotIn("initContainers", pod)
-                self.assertIn("fsGroup", pod["securityContext"])
         apps = [r for group in ("platform", "gateway", "apps") for r in self.rows[group]
                 if r["kind"] == "Application"]
         self.assertEqual(len(apps), 11)
@@ -71,11 +66,6 @@ class BootstrapTests(unittest.TestCase):
             self.assertEqual(secrets[name + "-runtime"][key], secrets[name + "-mysql-runtime"]["MYSQL_PASSWORD"])
         for name in ("ai-runtime", "core-runtime", "ops-langfuse", "llmops-runner"):
             self.assertEqual(secrets[name]["LANGFUSE_SECRET_KEY"], secrets["langfuse-runtime"]["LANGFUSE_SECRET_KEY"])
-        docs = fresh.platform.official.render(*self.chart_calls[-1].args)
-        for row in docs:
-            if row["kind"] == "Deployment":
-                keys = {e["name"] for e in row["spec"]["template"]["spec"]["containers"][0]["env"]}
-                self.assertEqual("LANGFUSE_INIT_USER_PASSWORD" in keys, row["metadata"]["name"] == "langfuse-web")
 
     def test_initialization_is_create_only_and_stops_on_an_unmanaged_object(self):
         for row in (self.rows["claims"][0], self.rows["secrets"][0]):
@@ -126,12 +116,12 @@ class BootstrapTests(unittest.TestCase):
         account = "123456789012"
 
         def command(*args):
+            self.assertNotEqual(args[0], "helm")
             return {
                 ("git", "remote"): fresh.REPO,
                 ("git", "status"): "",
                 ("git", "rev-parse"): sha,
                 ("git", "ls-remote"): "abc refs/tags/govbiz-eks/v1.122.1",
-                ("helm", "version"): fresh.platform.HELM_VERSION,
                 ("gh", "variable"): "true",
             }.get(args[:2], "ok")
 

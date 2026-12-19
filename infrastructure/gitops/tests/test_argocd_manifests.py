@@ -69,16 +69,6 @@ class ArgoDeclarations(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unexpected data chart"):
                     platform.data_unit(FORK, "redis", "eks")
 
-    def test_gateway_scope_matches_rendered_groups_kinds_and_namespace(self):
-        project, _ = manifests.platform_unit("eks", "govbiz-api-gateway", FORK)
-        scope = project["spec"]
-        scope["namespaceResourceWhitelist"] = [{"group": "apps", "kind": "Deployment"}]
-        row = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"namespace": "govbiz-msa"}}
-        platform.check_scope(project, "govbiz-msa", [row, row])
-        for change in ({"apiVersion": "other/v1"}, {"kind": "Job"}, {"metadata": {"namespace": "other"}}):
-            with self.assertRaisesRegex(ValueError, "AppProject scope"):
-                platform.check_scope(project, "govbiz-msa", [row | change])
-
     def test_common_scope_and_environment_isolation(self):
         self.assertEqual(len(COMMON), 8)
         for name in COMMON:

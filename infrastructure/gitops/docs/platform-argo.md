@@ -7,7 +7,7 @@ MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect는 [공통 AppProjec
 DB와 외부 제품의 Helm 설정, API Gateway의 Kustomize 설정을 확인하고 각각의 AppProject와 Application을 준비합니다.
 Gateway는 [EKS 전용 선언](../argocd/applications/eks/govbiz-api-gateway.yaml)을 사용합니다. 복제 수는 HPA가 관리합니다.
 
-설치 전에 아래 명령으로 클러스터에 연결하지 않고 두 배포 결과를 확인할 수 있습니다. 저장소 루트에서 실행합니다.
+필요하면 아래 명령으로 클러스터에 연결하지 않고 두 배포 결과를 확인할 수 있습니다. 저장소 루트에서 실행합니다.
 
 ```bash
 kubectl kustomize infrastructure/eks/api-gateway
@@ -15,7 +15,7 @@ chart=infrastructure/gitops/charts/govbiz-mysql
 helm template govbiz-data-core-mysql "$chart" -n govbiz-msa -f "$chart/environments/eks/core-mysql/values.yaml"
 ```
 
-공식 차트의 `sources`는 Helm 저장소와 Git values를 함께 지정합니다. 설치 전 검증에서는 같은 버전의 보관된 차트를 사용합니다. 실제 동기화는 Argo CD가 등록된 Application을 따라 수행합니다.
+공식 차트의 `sources`는 Helm 저장소와 Git values를 함께 지정합니다. CI에서 같은 버전의 보관된 차트를 렌더링합니다. 실제 동기화는 Argo CD가 등록된 Application을 따라 수행합니다.
 
 ## 데이터 서비스의 차트 구성
 
@@ -28,7 +28,7 @@ helm template govbiz-data-core-mysql "$chart" -n govbiz-msa -f "$chart/environme
 
 각 Application은 StatefulSet 하나와 Service 하나를 관리합니다.
 환경별 `values.yaml`에 이미지 저장소와 digest, 리소스, 노드 배치, Secret 참조와 PVC 이름을 지정합니다.
-EKS 초기 설치는 렌더링된 PVC 이름이 준비한 이름과 일치하는지 확인합니다.
+CI는 렌더링된 PVC 이름이 각 DB의 프로필 이름과 일치하는지 확인합니다. EKS 초기 설치는 같은 이름으로 PVC를 준비합니다.
 로컬 kind 개발과 통합 테스트에는 각 실행 환경에 맞는 볼륨 설정을 사용합니다.
 
 ## 공식 차트와 기존 운영 설정
@@ -69,7 +69,9 @@ GitHub에서 위 브랜치와 태그의 쓰기 권한을 배포 작업으로 한
 `--fresh`는 한 제품씩 새 AppProject와 Application을 만듭니다. 기존 설치의 데이터와 설정을 복사하지 않습니다.
 등록할 이름과 충돌하는 Application·AppProject·워크로드·PVC가 있으면 중단합니다.
 저장소 루트에서 승인한 클러스터의 리소스 목록을 준비합니다. 입력과 출력은 Git에 추가하지 않습니다.
-이 도구는 클러스터를 변경하지 않으며 Secret 이름만 읽습니다. Helm 4.3.0을 사용합니다.
+이 도구는 Secret 이름과 입력한 리소스 목록을 읽습니다. 클러스터를 변경하지 않으며 Helm CLI가 필요하지 않습니다.
+CI가 통과한 커밋을 사용합니다. CI는 차트가 생성하는 리소스 이름과 권한, Qdrant의 자동 생성 PVC 이름을 확인합니다.
+설치 도구는 이 이름을 실제 목록과 대조합니다. Langfuse는 EKS의 저장소 PVC 상태 또는 로컬의 기존 서비스 포트와 필수 Secret 이름도 확인합니다.
 검사는 제공한 목록을 기준으로 하므로 등록 직전 새 목록으로 다시 확인합니다.
 
 | 제품 | 설치 조건 | 설치 후 |

@@ -13,12 +13,24 @@ import yaml
 
 from infrastructure.gitops.argocd.scripts import platform_argo as argo
 from infrastructure.gitops.scripts.helm import official_charts as official
+from infrastructure.gitops.scripts.release.app_manifests import build
 from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.publication_inputs import git_bytes
 
 REPO = "https://github.com/example/GovBiz.git"
 MSA = "govbiz-msa"
 HELM = argo.ROOT / "infrastructure/gitops/charts"
+
+
+def check_scope(project, namespace, rows):
+    scope = project["spec"]
+    allowed = scope["namespaceResourceWhitelist"]
+    rendered = {(row["apiVersion"].rpartition("/")[0], row["kind"]) for row in rows}
+    expected = [{"group": group, "kind": kind} for group, kind in sorted(rendered)]
+    if (sorted(allowed, key=lambda rule: (rule["group"], rule["kind"])) != expected
+            or scope["destinations"] != [{"server": argo.argo_yaml.SERVER, "namespace": namespace}]
+            or any(row["metadata"].get("namespace", namespace) != namespace for row in rows)):
+        raise ValueError("Rendered resources differ from AppProject scope")
 
 
 def render(chart, name, namespace, values, *options):
@@ -30,6 +42,16 @@ def render(chart, name, namespace, values, *options):
 
 
 class DataValuesTests(unittest.TestCase):
+    def test_gateway_scope_matches_rendered_groups_kinds_and_namespace(self):
+        project, _ = argo.argo_yaml.platform_unit("eks", "govbiz-api-gateway", REPO)
+        scope = project["spec"]
+        scope["namespaceResourceWhitelist"] = [{"group": "apps", "kind": "Deployment"}]
+        row = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"namespace": "govbiz-msa"}}
+        check_scope(project, "govbiz-msa", [row, row])
+        for change in ({"apiVersion": "other/v1"}, {"kind": "Job"}, {"metadata": {"namespace": "other"}}):
+            with self.assertRaisesRegex(ValueError, "AppProject scope"):
+                check_scope(project, "govbiz-msa", [row | change])
+
     def test_disposable_values_require_matching_smoke_release(self):
         for name, directory in argo.DATA_CHARTS.items():
             chart = argo.ROOT / directory
@@ -80,11 +102,13 @@ class DataValuesTests(unittest.TestCase):
         for environment in ("eks", "local"):
             for profile in argo.DATA_CHARTS:
                 with self.subTest(environment=environment, profile=profile):
-                    source = argo.data_unit(REPO, profile, environment)[1]["spec"]["source"]
+                    project, app = argo.data_unit(REPO, profile, environment)
+                    source = app["spec"]["source"]
                     chart = argo.ROOT / source["path"]
                     values = chart / source["helm"]["valueFiles"][0]
                     subprocess.run(["helm", "lint", str(chart), "--strict", "-n", MSA, "-f", str(values)], check=True, capture_output=True, timeout=30)
-                    docs = argo.render_data(argo.ROOT, source, MSA)
+                    docs = render(chart, source["helm"]["releaseName"], MSA, yaml.safe_load(values.read_text()))
+                    check_scope(project, MSA, docs)
                     self.assertCountEqual([argo.identity(row) for row in docs],
                                           [(MSA, kind, profile) for kind in ("Service", "StatefulSet")])
                     spec = next(row for row in docs if row["kind"] == "StatefulSet")["spec"]
@@ -139,6 +163,7 @@ class PlatformArgoTests(unittest.TestCase):
 
     def test_gateway_bootstrap_uses_kustomize_and_leaves_replicas_to_hpa(self):
         project, app = argo.gateway_application(REPO)
+        check_scope(project, MSA, build(argo.ROOT / app["spec"]["source"]["path"]))
         self.assertEqual(app["spec"]["project"], project["metadata"]["name"])
         self.assertEqual(app["spec"]["source"]["path"], argo.GATEWAY)
         self.assertEqual(app["spec"]["source"]["tagPrefix"], "govbiz-platform-eks/api-gateway/")
@@ -176,6 +201,8 @@ class PlatformArgoTests(unittest.TestCase):
                     sources = app["spec"]["sources"]
                     self.assertNotIn("valuesObject", sources[0]["helm"])
                     docs = official.render(argo.ROOT, sources, ns)
+                    official.check_rendered(profile, ns, docs, environment)
+                    check_scope(project, ns, docs)
                     for obj in docs:
                         if profile == "langfuse" and obj["kind"] == "StatefulSet":
                             continue
@@ -194,19 +221,19 @@ class PlatformArgoTests(unittest.TestCase):
                     if profile == "langfuse":
                         for seen in [set(), secrets | {"langfuse-app"}]:
                             with self.assertRaises(official.ChartMismatch):
-                                official.check_fresh(profile, ns, docs, inventory, seen, environment)
+                                official.check_inventory(profile, ns, inventory, seen, environment)
                         with self.assertRaises(official.ChartMismatch):
-                            official.check_fresh(profile, ns, docs, {}, secrets, environment)
+                            official.check_inventory(profile, ns, {}, secrets, environment)
                     else:
                         claim = "prefect-sqlite" if profile == "prefect" else "qdrant-storage-qdrant-0"
                         with self.assertRaises(official.ChartMismatch):
-                            official.check_fresh(profile, ns, docs, {(ns, "PersistentVolumeClaim", claim): {}},
+                            official.check_inventory(profile, ns, {(ns, "PersistentVolumeClaim", claim): {}},
                                                  secrets, environment)
                     existing = next(obj for obj in docs if obj["kind"] in ("Deployment", "StatefulSet"))
                     # Helm may omit the namespace when it inherits the release namespace.
                     key = (ns, existing["kind"], existing["metadata"]["name"])
                     with self.assertRaisesRegex(official.ChartMismatch, "already exists"):
-                        official.check_fresh(profile, ns, docs, {**inventory, key: existing},
+                        official.check_inventory(profile, ns, {**inventory, key: existing},
                                              secrets, environment)
 
     def test_fresh_cli_generates_only_after_published_baseline(self):

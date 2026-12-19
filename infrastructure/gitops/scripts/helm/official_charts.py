@@ -144,13 +144,8 @@ def fresh_resources(profile, environment):
             "Service": [*LANGFUSE_STORES, "langfuse-web"], "Job": ["create-langfuse-bucket"]}
 
 
-def check_langfuse_waves(objects, inventory, namespace):
+def check_langfuse_waves(objects):
     validate_langfuse_storage([objects[kind, name] for kind, names in LANGFUSE_STORAGE.items() for name in names])
-    for name in LANGFUSE_STORES:
-        claim = inventory.get((namespace, "PersistentVolumeClaim", name))
-        if (not claim or claim["metadata"].get("deletionTimestamp")
-                or claim.get("status", {}).get("phase") == "Lost"):
-            raise ChartMismatch("langfuse: missing or unavailable PVC " + name)
     job = objects["Job", "create-langfuse-bucket"]
     annotations = job["metadata"].get("annotations", {})
     container, = job["spec"]["template"]["spec"]["containers"]
@@ -166,30 +161,55 @@ def check_langfuse_waves(objects, inventory, namespace):
             raise ChartMismatch("langfuse: unexpected application wave")
 
 
-def check_fresh(profile, namespace, documents, inventory, secret_names, environment):
-    """Prepare a new install only. Never adopt an existing writer or claim implicitly."""
+QDRANT_CLAIM = "qdrant-storage-qdrant-0"
+
+
+def check_backing_services(inventory, namespace):
+    for service, ports in {"postgres": {5432}, "redis": {6379}, "clickhouse": {8123, 9000},
+                           "minio": {9000}}.items():
+        svc = inventory.get((namespace, "Service", service), {})
+        available = {p["port"] for p in svc.get("spec", {}).get("ports", [])}
+        if not ports <= available or svc["metadata"].get("deletionTimestamp"):
+            raise ChartMismatch(f"langfuse: missing backing service or port for {service}")
+
+
+def check_inventory(profile, namespace, inventory, secret_names, environment):
+    """Compare the CI-verified identities with the supplied installation inventory."""
+    for kind, names in fresh_resources(profile, environment).items():
+        for name in names:
+            if (namespace, kind, name) in inventory:
+                raise ChartMismatch(f"{profile}: {kind}/{name} already exists")
+            if kind == "Secret" and name in secret_names:
+                raise ChartMismatch(f"{profile}: existing chart Secret")
+    if profile == "qdrant" and (namespace, "PersistentVolumeClaim", QDRANT_CLAIM) in inventory:
+        raise ChartMismatch("qdrant: generated data PVC already exists")
+    if profile != "langfuse":
+        return
+    if not {"langfuse-storage", "langfuse-runtime"} <= secret_names:
+        raise ChartMismatch("langfuse: missing external Secret names")
+    if environment == "local":
+        check_backing_services(inventory, namespace)
+        return
+    for name in LANGFUSE_STORES:
+        claim = inventory.get((namespace, "PersistentVolumeClaim", name))
+        if (not claim or claim["metadata"].get("deletionTimestamp")
+                or claim.get("status", {}).get("phase") == "Lost"):
+            raise ChartMismatch("langfuse: missing or unavailable PVC " + name)
+
+
+def check_rendered(profile, namespace, documents, environment):
     expected = {(kind, name) for kind, names in fresh_resources(profile, environment).items() for name in names}
     objects = {(row["kind"], row["metadata"]["name"]): row for row in documents}
     if (set(objects) != expected or len(objects) != len(documents)
             or any(row["metadata"].get("namespace", namespace) != namespace for row in documents)):
         raise ChartMismatch(f"{profile}: unexpected upstream resource set")
-    for (kind, name), row in objects.items():
-        if (namespace, kind, name) in inventory:
-            raise ChartMismatch(f"{profile}: {kind}/{name} already exists")
-        if kind == "Secret" and (name in secret_names or row.get("data") or row.get("stringData")):
-            raise ChartMismatch(f"{profile}: unexpected or existing chart Secret")
+    for (kind, _), row in objects.items():
+        if kind == "Secret" and (row.get("data") or row.get("stringData")):
+            raise ChartMismatch(f"{profile}: unexpected chart Secret contents")
     if profile == "langfuse":
         if environment == "eks":
-            check_langfuse_waves(objects, inventory, namespace)
-            inventory = {(namespace, kind, name): obj for (kind, name), obj in objects.items()}
-        for service, ports in {"postgres": {5432}, "redis": {6379}, "clickhouse": {8123, 9000},
-                               "minio": {9000}}.items():
-            svc = inventory.get((namespace, "Service", service), {})
-            available = {p["port"] for p in svc.get("spec", {}).get("ports", [])}
-            if not ports <= available or svc["metadata"].get("deletionTimestamp"):
-                raise ChartMismatch(f"langfuse: missing backing service or port for {service}")
-        if not {"langfuse-storage", "langfuse-runtime"} <= secret_names:
-            raise ChartMismatch("langfuse: missing external Secret names")
+            check_langfuse_waves(objects)
+            check_backing_services({(namespace, *key): obj for key, obj in objects.items()}, namespace)
         return
     if profile == "qdrant":
         spec = objects["StatefulSet", "qdrant"]["spec"]
@@ -197,8 +217,8 @@ def check_fresh(profile, namespace, documents, inventory, secret_names, environm
             raise ChartMismatch("qdrant: expected a single new data volume")
         pvc = spec["volumeClaimTemplates"][0]
         generated = pvc["metadata"]["name"] + "-qdrant-0"
-        if (namespace, "PersistentVolumeClaim", generated) in inventory:
-            raise ChartMismatch("qdrant: generated data PVC already exists")
+        if generated != QDRANT_CLAIM:
+            raise ChartMismatch("qdrant: unexpected generated PVC name")
     else:
         pvc = objects["PersistentVolumeClaim", "prefect-sqlite"]
         spec = objects["Deployment", "prefect"]["spec"]
@@ -239,11 +259,9 @@ def render_kind(product, namespace, environment, helm="helm"):
 
 def kind_qdrant(environment, helm="helm"):
     rows = render_kind("qdrant", "govbiz-msa", environment, helm)
-    check_fresh("qdrant", "govbiz-msa", rows, {}, set(), environment)
+    check_rendered("qdrant", "govbiz-msa", rows, environment)
     spec = next(r["spec"] for r in rows if r["kind"] == "StatefulSet")
     claim, = spec["volumeClaimTemplates"]
-    if claim["metadata"]["name"] != "qdrant-storage":
-        raise ValueError("Unexpected Qdrant volume template")
     if environment == "integration-test" and claim["spec"]["resources"]["requests"]["storage"] != "1Gi":
         raise ValueError("Expected a disposable 1Gi volume")
     spec["template"]["spec"]["automountServiceAccountToken"] = False

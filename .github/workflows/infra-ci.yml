@@ -148,7 +148,9 @@ jobs:
       - name: Verify platform and local backup CLI imports
         run: |
           set -euo pipefail
+          git ls-files --error-unmatch tests/test_platform_argo.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py >/dev/null
           python -B argocd/scripts/platform_argo.py --help >/dev/null
+          python -B ../eks/bootstrap.py --help >/dev/null
           python -B ../backup/scripts/ops_db_snapshot.py --help >/dev/null
       - name: Check public deployment review commands
         run: |
@@ -156,7 +158,7 @@ jobs:
           usage="$(PYTHONPATH=../.. python -B scripts/release/deployment.py --help)"
           grep -Fq '{verify-public,plan-gitops,review-published-runtime}' <<< "$usage"
           grep -Fq -- '--state-dir' <<< "$usage"
-      - name: Test repository, Argo CD declarations, manifest policies and smoke-test safety guards
+      - name: Test platform rendering, installation inventory, GitOps declarations and integration safeguards
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings
         run: |

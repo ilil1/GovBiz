@@ -25,8 +25,21 @@ class LangfuseStorageChartTests(unittest.TestCase):
                          for name in official.LANGFUSE_STORES}
 
     def check_plan(self, docs, inventory):
-        official.check_fresh("langfuse", "govbiz-observability", docs, inventory,
+        official.check_rendered("langfuse", "govbiz-observability", docs, "eks")
+        official.check_inventory("langfuse", "govbiz-observability", inventory,
                              {"langfuse-storage", "langfuse-runtime"}, "eks")
+
+    def test_store_security_and_web_only_init_credentials(self):
+        for row in self.docs:
+            if row["kind"] == "StatefulSet":
+                self.assertEqual(row["spec"]["replicas"], 1)
+                pod = row["spec"]["template"]["spec"]
+                self.assertNotIn("initContainers", pod)
+                self.assertIn("fsGroup", pod["securityContext"])
+        for row in self.docs:
+            if row["kind"] == "Deployment":
+                keys = {e["name"] for e in row["spec"]["template"]["spec"]["containers"][0]["env"]}
+                self.assertEqual("LANGFUSE_INIT_USER_PASSWORD" in keys, row["metadata"]["name"] == "langfuse-web")
 
     def test_storage_then_bucket_then_apps(self):
         self.check_plan(self.docs, self.inventory)

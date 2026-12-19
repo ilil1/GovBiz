@@ -14,7 +14,7 @@
 - [배포 기반 설정](continuous-deployment.md#최초-연결-순서)에서 ECR 5개, CodeConnections, CodeBuild, EKS access entry,
   GitHub의 `eks-production` 환경과 저장소 변수, webhook을 준비합니다. 새 클러스터에 기존 Application이나 DB를 먼저 설치하지 않습니다.
   `ilil1/GovBiz`의 최신 main에 필수 CI가 모두 통과한 뒤 `EKS_RELEASE_ENABLED=true`로 설정합니다.
-- 깨끗한 Git 체크아웃에서 Python 3.13, [PyYAML](../gitops/scripts/requirements.txt), Helm 4.3.0,
+- 깨끗한 Git 체크아웃에서 Python 3.13, [PyYAML](../gitops/scripts/requirements.txt),
   kubectl, AWS CLI, GitHub CLI, Git과 curl을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
 
@@ -41,7 +41,8 @@ python3.13 -B infrastructure/eks/bootstrap.py "$config" --init
 python3.13 -B infrastructure/eks/bootstrap.py "$config"
 ```
 
-이 명령은 Kustomize와 Helm을 로컬에서 렌더링하고 단계별 리소스 개수만 출력합니다. 실제 이미지 접근 권한이나 키의 유효성은 확인하지 않습니다.
+이 명령은 단계별 리소스 개수만 출력합니다. 업무 앱의 Secret·PVC 참조를 읽을 때만 EKS Overlay를 kubectl로 렌더링합니다.
+DB·외부 솔루션 차트와 Gateway Overlay는 CI에서 렌더링해 검증합니다. 설치 도구는 배포 선언과 준비할 저장소·Secret 정보를 확인하고, 등록 후 Argo CD가 실제 배포 리소스를 생성합니다. 실제 이미지 접근 권한이나 키의 유효성은 확인하지 않습니다.
 
 ## 실제 설치
 

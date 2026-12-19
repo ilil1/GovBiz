@@ -93,18 +93,7 @@ def claim(ns, name, size=10):
 
 def databases():
     for profile in platform.DATA_CHARTS:
-        project, app = platform.data_unit(REPO, profile, "eks")
-        rows = platform.render_data(ROOT, app["spec"]["source"], MSA)
-        kinds = {row["kind"] for row in rows}
-        if (len(rows) != 2 or kinds != {"StatefulSet", "Service"}
-                or any(row["metadata"]["name"] != profile for row in rows)):
-            raise ValueError("Incomplete store " + profile)
-        pod = next(row for row in rows if row["kind"] == "StatefulSet")["spec"]["template"]["spec"]
-        claims = [v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"] if "persistentVolumeClaim" in v]
-        if claims != [profile]:
-            raise ValueError("Unexpected bootstrap PVC for " + profile)
-        platform.check_scope(project, MSA, rows)
-        yield from (project, app)
+        yield from platform.data_unit(REPO, profile, "eks")
 
 
 def plan(config, first_run=0):
@@ -116,14 +105,13 @@ def plan(config, first_run=0):
     claims.append(claim(EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
     files = {p.relative_to(ROOT).as_posix(): p.read_bytes()
              for p in (ROOT / platform.official.UPSTREAM).rglob("*") if p.is_file()}
+    inventory = platform.index_inventory(claims)
+    secret_names = {row["metadata"]["name"] for row in secrets_rows}
     upstream = []
     for profile, ns, name in (("qdrant", MSA, "govbiz-data-qdrant"), ("prefect", EVAL, "govbiz-evaluation-prefect"),
                               ("langfuse", OBS, "govbiz-observability")):
         project, app = platform.official_unit(files, profile, "eks", REPO, name)
-        docs = platform.official.render(ROOT, app["spec"]["sources"], ns)
-        platform.official.check_fresh(profile, ns, docs, platform.index_inventory(claims),
-                                      {row["metadata"]["name"] for row in secrets_rows}, "eks")
-        platform.check_scope(project, ns, docs)
+        platform.official.check_inventory(profile, ns, inventory, secret_names, "eks")
         upstream.extend((project, app))
     gateway = platform.gateway_application(REPO)
     return {"secrets": secrets_rows, "claims": claims,
@@ -242,8 +230,6 @@ def provision(config, account):
                 raise ValueError("Missing labelled EKS nodes for " + pool)
         for prerequisite in ("csidriver/ebs.csi.aws.com", "ingressclass/alb", "apiservice/v1beta1.metrics.k8s.io"):
             kube("get", prerequisite)
-        if command("helm", "version", "--template", "{{.Version}}") != platform.HELM_VERSION:
-            raise ValueError("Use Helm " + platform.HELM_VERSION)
         enabled = command("gh", "variable", "get", "EKS_RELEASE_ENABLED", "--repo", gitops.release.SOURCE)
         if enabled != "true":
             raise ValueError("EKS_RELEASE_ENABLED is not true")
