@@ -194,7 +194,7 @@ def argo_plan(fork, sha, values, *, rendered=None, root=prefect_chart.ROOT):
     project = argo_yaml.project("local-evaluation", PROJECT, fork.url)
     resources = [project]
     for name in COMPONENTS:
-        app = argo_yaml.application("local-evaluation", PROJECT + "-" + name, project, fork.url, revision=sha)
+        app = argo_yaml.application("local-evaluation", PROJECT + "-" + name, fork.url, revision=sha)
         spec = app["spec"]
         if name == "prefect":
             spec["sources"][0]["helm"]["valuesObject"] = prefect_chart.overrides(values[name], root)

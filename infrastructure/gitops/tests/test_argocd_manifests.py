@@ -30,7 +30,8 @@ class ArgoDeclarations(unittest.TestCase):
                 expected.add(f"projects/{scope}/{name}.yaml")
                 with self.subTest(env=env, name=name):
                     project = manifests.project(env, name, FORK)
-                    app = manifests.application(env, name, project, FORK)
+                    app = manifests.application(env, name, FORK)
+                    self.check_declaration(project, app)
                     self.check_policy(app, True, 5 if name == "govbiz-" + env else 0)
                     if name in UPSTREAM:
                         profile = UPSTREAM[name]
@@ -50,8 +51,9 @@ class ArgoDeclarations(unittest.TestCase):
                 name = project_name + "-" + component
                 expected.add(f"applications/{env}/{name}.yaml")
                 with self.assertRaises(ValueError):
-                    manifests.application(env, name, project, FORK)
-                app = manifests.application(env, name, project, FORK, revision=SHA)
+                    manifests.application(env, name, FORK)
+                app = manifests.application(env, name, FORK, revision=SHA)
+                self.check_declaration(project, app)
                 self.check_policy(app, False, 0)
                 self.assertNotIn("REQUIRED_GIT_SHA", str(app))
                 self.assertIn(SHA, str(app))
@@ -111,11 +113,37 @@ class ArgoDeclarations(unittest.TestCase):
         self.assertEqual(policy["syncOptions"], options)
         self.assertNotIn(manifests.ORIGIN, str(app))
 
-    def test_cluster_tracking_and_project_isolation(self):
+    def test_cluster_tracking(self):
         config = yaml.safe_load((manifests.ROOT / "argocd-config.yaml").read_text())
         self.assertEqual(config["metadata"], {"name": "argocd-cm", "namespace": "argocd"})
         self.assertEqual(config["data"]["application.resourceTrackingMethod"], "annotation")
         self.assertEqual(config["data"]["application.instanceLabelKey"], "argocd.argoproj.io/instance")
-        project = manifests.project("eks", "govbiz-eks", FORK)
+
+    def check_declaration(self, project, app):
+        scope, spec = project["spec"], app["spec"]
+        self.assertEqual(scope["clusterResourceWhitelist"], [])
+        for dest in scope["destinations"]:
+            self.assertEqual(dest["server"], manifests.SERVER)
+            self.assertIn(dest["namespace"], {"govbiz-msa", "govbiz-evaluation", "govbiz-observability"})
+        self.assertEqual(spec["project"], project["metadata"]["name"])
+        self.assertIn(spec["destination"], scope["destinations"])
+        self.assertNotEqual("source" in spec, "sources" in spec)
+        sources = spec["sources"] if "sources" in spec else [spec["source"]]
+        self.assertEqual(scope["sourceRepos"].count(FORK), 1)
+        self.assertEqual(sum(source["repoURL"] == FORK for source in sources), 1)
+        for source in sources:
+            self.assertIn(source["repoURL"], scope["sourceRepos"])
+
+    def test_only_git_origin_and_requested_sha_change(self):
+        for env, name, revision in (("eks", "govbiz-data-qdrant", None),
+                                    ("local", "govbiz-local", None),
+                                    ("local-evaluation", "govbiz-evaluation-prefect", SHA)):
+            path = manifests.ROOT / "applications" / env / (name + ".yaml")
+            expected = path.read_text().replace(manifests.ORIGIN, FORK)
+            if revision:
+                expected = expected.replace("REQUIRED_GIT_SHA", revision)
+            self.assertEqual(manifests.application(env, name, FORK, revision=revision), yaml.safe_load(expected))
         with self.assertRaises(ValueError):
-            manifests.application("eks", "govbiz-data-redis", project, FORK)
+            manifests.application("eks", "govbiz-eks", FORK, revision=SHA)
+        with self.assertRaises(ValueError):
+            manifests.application("local-evaluation", "govbiz-evaluation-prefect", FORK, revision="abc123")

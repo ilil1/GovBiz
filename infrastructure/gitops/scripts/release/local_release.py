@@ -387,7 +387,7 @@ def validate_local_references(runtime):
 def application(fork, runtime):
     validate_local_references(runtime)
     project = argo_yaml.project("local", "govbiz-local", fork.url)
-    return [project, argo_yaml.application("local", "govbiz-local", project, fork.url)]
+    return [project, argo_yaml.application("local", "govbiz-local", fork.url)]
 
 
 def migrate_kustomize(fork, app, runtime):

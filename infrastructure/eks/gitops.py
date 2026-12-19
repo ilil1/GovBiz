@@ -435,7 +435,7 @@ def application(runtime=None, settings=None, *, first_run=0):
     check_runtime_values(git_references(settings["runtime"]), settings)
     repo = Fork(release.SOURCE).url
     project = argo_yaml.project("eks", NAME, repo)
-    app = argo_yaml.application("eks", NAME, project, repo)
+    app = argo_yaml.application("eks", NAME, repo)
     spec = app["spec"]
     # Older installations may have enabled only a subset of the declared HPAs.
     if not all(rule in spec.get("ignoreDifferences", []) for rule in ignores):

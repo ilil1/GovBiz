@@ -31,28 +31,22 @@ def project(environment, name, repo):
             raise ValueError("Duplicate common and environment AppProject: " + name)
         environment = "common"
     row = _read("projects", environment, name, "AppProject")
-    spec = row["spec"]
-    repos = spec["sourceRepos"]
-    if (repos.count(ORIGIN) != 1 or spec["clusterResourceWhitelist"] != []
-            or any(d["server"] != SERVER or d["namespace"] not in
-                   {"govbiz-msa", "govbiz-evaluation", "govbiz-observability"} for d in spec["destinations"])):
-        raise ValueError("Unexpected Argo CD project scope")
+    repos = row["spec"]["sourceRepos"]
+    if repos.count(ORIGIN) != 1:
+        raise ValueError("Expected one GovBiz Git origin in AppProject")
     repos[repos.index(ORIGIN)] = repo
     return row
 
 
-def application(environment, name, project_row, repo, *, revision=None):
+def application(environment, name, repo, *, revision=None):
     row = _read("applications", environment, name, "Application")
     spec = row["spec"]
-    scope = project_row["spec"]
-    if (spec["project"] != project_row["metadata"]["name"] or spec["destination"] not in scope["destinations"]
-            or ("source" in spec) == ("sources" in spec)):
-        raise ValueError("Application does not match the declared project")
     sources = spec["sources"] if "sources" in spec else [spec["source"]]
-    git, = [s for s in sources if s["repoURL"] == ORIGIN]
+    matches = [source for source in sources if source["repoURL"] == ORIGIN]
+    if len(matches) != 1:
+        raise ValueError("Expected one GovBiz Git origin in Application")
+    git = matches[0]
     git["repoURL"] = repo
-    if any(s["repoURL"] not in scope["sourceRepos"] for s in sources):
-        raise ValueError("Application repositories differ from its project")
     if git["targetRevision"] == "REQUIRED_GIT_SHA":
         if not re.fullmatch("[0-9a-f]{40}", revision or ""):
             raise ValueError("A pinned Git commit is required")
@@ -65,4 +59,4 @@ def application(environment, name, project_row, repo, *, revision=None):
 def platform_unit(environment, name, repo):
     """Each platform Application has its own same-named AppProject."""
     scope = project(environment, name, repo)
-    return scope, application(environment, name, scope, repo)
+    return scope, application(environment, name, repo)

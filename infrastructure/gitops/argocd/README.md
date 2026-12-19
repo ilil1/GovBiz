@@ -37,7 +37,10 @@
 
 ## 등록 절차
 
-[설정 로더](scripts/manifests.py)가 선택된 YAML을 읽고 실제 저장소 주소를 반영합니다. EKS 최초 설치 시 업무 앱의 태그 하한은 시작 실행 번호로 조정합니다.
+[설정 로더](scripts/manifests.py)는 AppProject와 Application을 각각 읽고 GovBiz Git 주소만 교체합니다. 공식 Helm 저장소 주소와 차트 버전은 유지합니다.
+Argo CD가 Application의 프로젝트, 허용 저장소와 배포 대상을 확인합니다. CI는 [배포 선언 테스트](../tests/test_argocd_manifests.py)로 Git에 저장된 설정과 주소·SHA 교체 결과를 미리 확인합니다.
+
+EKS 최초 설치 시 업무 앱의 태그 하한은 시작 실행 번호로 조정합니다.
 독립 평가의 `REQUIRED_GIT_SHA`는 검증한 커밋으로 교체합니다. 평가 실행 시 확인된 PVC, 노드와 이미지 설정은 계획을 만들 때 채웁니다.
 
 - [EKS 최초 설치](../../eks/bootstrap.md)와 [플랫폼 등록](../docs/platform-argo.md)에서 환경과 배포 단위를 선택합니다.
