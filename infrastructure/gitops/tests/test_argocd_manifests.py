@@ -1,4 +1,6 @@
 """Validate every declared Argo CD deployment unit, including optional local plans."""
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,10 +8,12 @@ from unittest.mock import patch
 
 import yaml
 
-from infrastructure.gitops.argocd.scripts import manifests
+from infrastructure.gitops.scripts.release import app_manifests
+from infrastructure.gitops.scripts.release.app_manifests import ARGO, argo_units
 from infrastructure.gitops.scripts.helm import official_charts as official
 from infrastructure.gitops.scripts.release import platform_release as platform
 
+ORIGIN = "https://github.com/ilil1/GovBiz.git"
 FORK = "https://github.com/example/GovBiz.git"
 SHA = "b" * 40
 UPSTREAM = {"govbiz-evaluation-prefect": "prefect", "govbiz-observability": "langfuse",
@@ -33,19 +37,20 @@ class ArgoDeclarations(unittest.TestCase):
     def test_all_units_and_sync_contracts(self):
         expected = set()
         for env, names in AUTO.items():
+            units = argo_units(env, FORK)
+            self.assertEqual(set(units), names)
             for name in names:
                 expected.add(f"applications/{env}/{name}.yaml")
                 scope = "common" if name in COMMON else env
                 expected.add(f"projects/{scope}/{name}.yaml")
                 with self.subTest(env=env, name=name):
-                    project = manifests.project(env, name, FORK)
-                    app = manifests.application(env, name, FORK)
+                    project, app = units[name]
                     self.check_declaration(project, app)
                     self.check_policy(app, True, 5 if name == "govbiz-" + env else 0)
                     if name in UPSTREAM:
                         profile = UPSTREAM[name]
                         spec = app["spec"]
-                        version = yaml.safe_load((manifests.ROOT.parent / "official-charts" / profile /
+                        version = yaml.safe_load((ARGO.parent / "official-charts" / profile /
                                                   "chart.lock.yaml").read_text())["version"]
                         chart, git = spec["sources"]
                         self.assertEqual(chart["targetRevision"], version)
@@ -55,49 +60,53 @@ class ArgoDeclarations(unittest.TestCase):
                         validate_data_source(app["spec"]["source"], name.removeprefix("govbiz-data-"), env)
         for env, (project_name, components) in MANUAL.items():
             expected.add(f"projects/{env}/{project_name}.yaml")
-            project = manifests.project(env, project_name, FORK)
+            units = argo_units(env, FORK, revision=SHA)
+            self.assertEqual(len(units), len(components))
             for component in components:
                 name = project_name + "-" + component
                 expected.add(f"applications/{env}/{name}.yaml")
                 with self.assertRaises(ValueError):
-                    manifests.application(env, name, FORK)
-                app = manifests.application(env, name, FORK, revision=SHA)
+                    argo_units(env, FORK)
+                project, app = units[name]
                 self.check_declaration(project, app)
                 self.check_policy(app, False, 0)
                 self.assertNotIn("REQUIRED_GIT_SHA", str(app))
                 self.assertIn(SHA, str(app))
-        self.assertEqual({str(p.relative_to(manifests.ROOT)) for p in manifests.ROOT.rglob("*.yaml")},
+        self.assertEqual({str(p.relative_to(ARGO)) for p in ARGO.rglob("*.yaml")},
                          expected | {"argocd-config.yaml"})
 
     def test_invalid_values_and_source_overrides_are_rejected_before_render(self):
         for field, value in (("valueFiles", ["environments/local/redis/values.yaml"]),
                              ("parameters", [{"name": "replicas", "value": "2"}])):
-            _, app = manifests.platform_unit("eks", "govbiz-data-redis", FORK)
+            _, app = argo_units("eks", FORK)["govbiz-data-redis"]
             app["spec"]["source"]["helm"][field] = value
             with self.assertRaisesRegex(ValueError, "Unexpected data chart"):
                 validate_data_source(app["spec"]["source"], "redis", "eks")
 
     def test_common_scope_and_environment_isolation(self):
         self.assertEqual(len(COMMON), 8)
+        units = {env: argo_units(env, FORK) for env in AUTO}
         for name in COMMON:
-            eks = manifests.project("eks", name, FORK)
-            local = manifests.project("local", name, FORK)
-            self.assertEqual(eks, local)
-            self.assertIsNot(eks, local)
+            self.assertEqual(units["eks"][name][0], units["local"][name][0])
+
         def permissions(env):
-            project = manifests.project(env, "govbiz-observability", FORK)
+            project = units[env]["govbiz-observability"][0]
             return {r["kind"] for r in project["spec"]["namespaceResourceWhitelist"]}
 
         self.assertIn("Job", permissions("eks"))
         self.assertNotIn("Job", permissions("local"))
         self.assertNotIn("StatefulSet", permissions("local"))
-        with tempfile.TemporaryDirectory() as tmp, patch.object(manifests, "ROOT", Path(tmp)):
-            for folder in ("common", "local"):
-                path = Path(tmp) / "projects" / folder / "govbiz-data-redis.yaml"
-                path.parent.mkdir(parents=True)
-                path.touch()
-            with self.assertRaisesRegex(ValueError, "Duplicate"):
-                manifests.project("local", "govbiz-data-redis", FORK)
+
+    def test_duplicate_common_project_is_rejected_by_kustomize(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(app_manifests, "ARGO", Path(tmp)):
+            for folder in ("projects", "applications", "components"):
+                shutil.copytree(ARGO / folder, Path(tmp) / folder)
+            path = Path(tmp) / "projects/local/Kustomization"
+            with path.open("a") as stream:
+                stream.write("  - ../common\n")
+            with self.assertRaises(subprocess.CalledProcessError) as error:
+                argo_units("local", FORK)
+            self.assertIn(b"already registered", error.exception.stderr)
 
     def check_policy(self, app, enabled, limit):
         policy = app["spec"]["syncPolicy"]
@@ -109,10 +118,10 @@ class ArgoDeclarations(unittest.TestCase):
         if app["metadata"]["name"] in ("govbiz-api-gateway", "govbiz-eks"):
             options.append("RespectIgnoreDifferences=true")
         self.assertEqual(policy["syncOptions"], options)
-        self.assertNotIn(manifests.ORIGIN, str(app))
+        self.assertNotIn(ORIGIN, str(app))
 
     def test_cluster_tracking(self):
-        config = yaml.safe_load((manifests.ROOT / "argocd-config.yaml").read_text())
+        config = yaml.safe_load((ARGO / "argocd-config.yaml").read_text())
         self.assertEqual(config["metadata"], {"name": "argocd-cm", "namespace": "argocd"})
         self.assertEqual(config["data"]["application.resourceTrackingMethod"], "annotation")
         self.assertEqual(config["data"]["application.instanceLabelKey"], "argocd.argoproj.io/instance")
@@ -121,7 +130,7 @@ class ArgoDeclarations(unittest.TestCase):
         scope, spec = project["spec"], app["spec"]
         self.assertEqual(scope["clusterResourceWhitelist"], [])
         for dest in scope["destinations"]:
-            self.assertEqual(dest["server"], manifests.SERVER)
+            self.assertEqual(dest["server"], "https://kubernetes.default.svc")
             self.assertIn(dest["namespace"], {"govbiz-msa", "govbiz-evaluation", "govbiz-observability"})
         self.assertEqual(spec["project"], project["metadata"]["name"])
         self.assertIn(spec["destination"], scope["destinations"])
@@ -133,15 +142,20 @@ class ArgoDeclarations(unittest.TestCase):
             self.assertIn(source["repoURL"], scope["sourceRepos"])
 
     def test_only_git_origin_and_requested_sha_change(self):
-        for env, name, revision in (("eks", "govbiz-data-qdrant", None),
-                                    ("local", "govbiz-local", None),
-                                    ("local-evaluation", "govbiz-evaluation-prefect", SHA)):
-            path = manifests.ROOT / "applications" / env / (name + ".yaml")
-            expected = path.read_text().replace(manifests.ORIGIN, FORK)
-            if revision:
-                expected = expected.replace("REQUIRED_GIT_SHA", revision)
-            self.assertEqual(manifests.application(env, name, FORK, revision=revision), yaml.safe_load(expected))
+        for env in (*AUTO, *MANUAL):
+            revision = SHA if env in MANUAL else None
+            for repo in (ORIGIN, FORK):
+                units = argo_units(env, repo, revision=revision)
+                for name, (project, app) in units.items():
+                    src = ARGO / "applications" / env / (name + ".yaml")
+                    expected = src.read_text().replace(ORIGIN, repo)
+                    if revision:
+                        expected = expected.replace("REQUIRED_GIT_SHA", revision)
+                    self.assertEqual(app, yaml.safe_load(expected))
+                    folder = "common" if name in COMMON and env in AUTO else env
+                    scope = ARGO / "projects" / folder / (app["spec"]["project"] + ".yaml")
+                    self.assertEqual(project, yaml.safe_load(scope.read_text().replace(ORIGIN, repo)))
         with self.assertRaises(ValueError):
-            manifests.application("eks", "govbiz-eks", FORK, revision=SHA)
+            argo_units("eks", FORK, revision=SHA)
         with self.assertRaises(ValueError):
-            manifests.application("local-evaluation", "govbiz-evaluation-prefect", FORK, revision="abc123")
+            argo_units("local-evaluation", FORK, revision="abc123")

@@ -24,7 +24,7 @@
 - 로컬 전용 프로젝트는 웹을 포함한 통합 앱과 Langfuse입니다. 로컬 Langfuse에는 EKS의 저장소와 버킷 Job 권한을 부여하지 않습니다.
 - 기존 PVC에 연결하는 로컬 독립 평가는 [별도 프로젝트](projects/local-evaluation/govbiz-evaluation.yaml)를 사용합니다.
 
-DB와 Gateway는 [설정 로더](scripts/manifests.py)에서 직접 읽습니다. [공식 차트 신규 설치 도구](scripts/platform_argo.py)는 Application의 대상 네임스페이스를 기준으로 기존 리소스와 충돌하는지 확인합니다. 개별 공식 차트는 [신규 설치 절차](../docs/platform-argo.md#공식-차트-신규-설치)를 따릅니다.
+[공식 차트 신규 설치 도구](scripts/platform_argo.py)는 Application의 대상 네임스페이스를 기준으로 기존 리소스와 충돌하는지 확인합니다. 개별 공식 차트는 [신규 설치 절차](../docs/platform-argo.md#공식-차트-신규-설치)를 따릅니다.
 
 ## 배포 설정 읽기
 
@@ -37,7 +37,22 @@ DB와 Gateway는 [설정 로더](scripts/manifests.py)에서 직접 읽습니다
 
 ## 등록 절차
 
-[설정 로더](scripts/manifests.py)는 AppProject와 Application을 각각 읽고 GovBiz Git 주소만 교체합니다. 공식 Helm 저장소 주소와 차트 버전은 유지합니다.
+[EKS](applications/eks/Kustomization), [로컬](applications/local/Kustomization), [독립 평가](applications/local-evaluation/Kustomization)의 Kustomization은 배포할 Application과 필요한 AppProject를 묶습니다. EKS와 로컬은 [공통 프로젝트](projects/common/Kustomization)를 함께 사용합니다.
+
+1. 등록 스크립트가 임시 디렉터리에 저장소 주소와 필요한 경우 커밋 SHA를 전달하고 `kubectl kustomize`를 실행합니다. 입력용 ConfigMap은 로컬에서만 사용하며 클러스터에 등록하지 않습니다.
+2. [저장소 컴포넌트](components/repository/Kustomization)가 AppProject와 Application의 GovBiz Git 주소를 교체합니다. [커밋 컴포넌트](components/revision/Kustomization)는 독립 평가의 두 Git 소스에만 같은 SHA를 넣습니다. 공식 Helm 저장소 주소와 차트 버전은 유지합니다.
+3. 렌더링한 목록에서 요청한 배포 단위만 선택합니다. EKS에서는 같은 설치 식별자가 있는 리소스를 건너뛰고 다른 설치의 리소스가 있으면 중단합니다. 새 리소스만 `kubectl create`로 등록합니다.
+
+기본 구성을 오프라인으로 확인하려면 `infrastructure/gitops`에서 다음 명령을 실행합니다.
+
+```sh
+kubectl kustomize argocd/applications/eks
+kubectl kustomize argocd/applications/local
+kubectl kustomize argocd/applications/local-evaluation
+```
+
+위 출력에는 선택 설치 대상과 독립 평가의 SHA 자리표시자가 포함됩니다. 전체 출력을 클러스터에 적용하지 않습니다.
+
 Argo CD가 Application의 프로젝트, 허용 저장소와 배포 대상을 확인합니다. CI는 [배포 선언 테스트](../tests/test_argocd_manifests.py)로 Git에 저장된 설정과 주소·SHA 교체 결과를 미리 확인합니다.
 
 EKS 최초 설치 시 업무 앱의 태그 하한은 시작 실행 번호로 조정합니다.

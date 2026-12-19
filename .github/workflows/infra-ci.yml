@@ -140,10 +140,13 @@ jobs:
         run: |
           actual_helm_version="$(helm version --template '{{.Version}}')"
           test "$actual_helm_version" = "v4.3.0"
-      - name: Check tracked Argo CD declarations and substitution tests
+      - name: Build Argo CD registration resources for each environment
         run: |
           set -euo pipefail
-          git ls-files --error-unmatch argocd/scripts/manifests.py tests/test_argocd_manifests.py >/dev/null
+          git ls-files --error-unmatch argocd/{applications,projects,components}/*/Kustomization tests/test_argocd_manifests.py >/dev/null
+          for environment in eks local local-evaluation; do
+            kubectl kustomize "argocd/applications/$environment" >/dev/null
+          done
           git ls-files --error-unmatch argocd/argocd-config.yaml argocd/applications/*/*.yaml argocd/projects/{common,eks,local,local-evaluation}/*.yaml >/dev/null
       - name: Verify platform and local backup CLI imports
         run: |

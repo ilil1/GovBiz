@@ -14,7 +14,7 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.argocd.scripts import manifests as argo_yaml
+from infrastructure.gitops.scripts.release.app_manifests import argo_units
 from infrastructure.gitops.scripts.helm import official_charts as official
 from infrastructure.gitops.scripts.release.platform_release import verify_baseline
 from repository import from_origin
@@ -47,7 +47,7 @@ def index_inventory(rows):
 
 def fresh_install(repo, rows, profile, *, environment="eks", secret_names=frozenset()):
     name = OFFICIAL_APPS[profile]
-    project, app = argo_yaml.platform_unit(environment, name, repo)
+    project, app = argo_units(environment, repo)[name]
     namespace = app["spec"]["destination"]["namespace"]
     if not any(row["kind"] == "Namespace" and row["metadata"]["name"] == namespace
                and not row["metadata"].get("deletionTimestamp") for row in rows):

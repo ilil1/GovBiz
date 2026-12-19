@@ -1,0 +1,6 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../projects/local-evaluation
+  - govbiz-evaluation-evaluation-runner.yaml
+  - govbiz-evaluation-prefect.yaml

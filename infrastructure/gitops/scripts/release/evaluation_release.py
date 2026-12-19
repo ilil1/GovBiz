@@ -16,7 +16,7 @@ if __name__ == "__main__" and not __package__:
 
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
 from infrastructure.gitops.scripts.local import fork_cluster, prefect_chart
-from infrastructure.gitops.argocd.scripts import manifests as argo_yaml
+from infrastructure.gitops.scripts.release.app_manifests import argo_units
 from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_INPUTS, EVALUATION_OVERLAYS
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, local_templates, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
@@ -191,10 +191,10 @@ def argo_plan(fork, sha, values, *, rendered=None, root=prefect_chart.ROOT):
 
     if rendered is None:
         rendered = render_bundle(values)
-    project = argo_yaml.project("local-evaluation", PROJECT, fork.url)
-    resources = [project]
+    units = argo_units("local-evaluation", fork.url, revision=sha)
+    resources = [units[PROJECT + "-prefect"][0]]
     for name in COMPONENTS:
-        app = argo_yaml.application("local-evaluation", PROJECT + "-" + name, fork.url, revision=sha)
+        _, app = units[PROJECT + "-" + name]
         spec = app["spec"]
         if name == "prefect":
             spec["sources"][0]["helm"]["valuesObject"] = prefect_chart.overrides(values[name], root)

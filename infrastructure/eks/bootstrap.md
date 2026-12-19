@@ -41,7 +41,7 @@ python3.13 -B infrastructure/eks/bootstrap.py "$config" --init
 python3.13 -B infrastructure/eks/bootstrap.py "$config"
 ```
 
-이 명령은 단계별 리소스 개수만 출력합니다. 업무 앱의 Secret·PVC 참조를 읽을 때만 EKS Overlay를 kubectl로 렌더링합니다.
+이 명령은 단계별 리소스 개수만 출력합니다. kubectl의 내장 Kustomize로 업무 앱의 Secret·PVC 참조를 읽고 [EKS 등록 설정](../gitops/argocd/applications/eks/Kustomization)에서 AppProject와 Application을 한 번에 준비합니다.
 DB·외부 솔루션 차트와 Gateway Overlay는 CI에서 렌더링해 검증합니다. 설치 계획은 Application과 AppProject를 읽고 생성할 PVC와 Secret 이름을 대조합니다. 실제 설치에서는 발행 태그와 원격 values 브랜치를 확인한 뒤 등록하며, Argo CD가 배포 리소스를 생성합니다. 실제 이미지 접근 권한이나 키의 유효성은 확인하지 않습니다.
 
 ## 실제 설치

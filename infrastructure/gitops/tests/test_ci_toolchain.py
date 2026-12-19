@@ -22,7 +22,9 @@ class InfraToolchainTests(unittest.TestCase):
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (
             ("kubernetes-manifests", "git ls-files --error-unmatch argocd/argocd-config.yaml"),
-            ("kubernetes-manifests", "argocd/scripts/manifests.py tests/test_argocd_manifests.py"),
+            ("kubernetes-manifests", "argocd/{applications,projects,components}/*/Kustomization"),
+            ("kubernetes-manifests", "for environment in eks local local-evaluation"),
+            ("kubernetes-manifests", 'kubectl kustomize "argocd/applications/$environment"'),
             ("kubernetes-manifests", "argocd/projects/{common,eks,local,local-evaluation}/*.yaml"),
             ("kubernetes-manifests", "official-charts/qdrant/local/values.yaml"),
             ("kubernetes-manifests", "official-charts/qdrant/integration-test/values.yaml"),

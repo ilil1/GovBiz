@@ -11,10 +11,10 @@ from unittest.mock import patch
 
 import yaml
 
-from infrastructure.gitops.argocd.scripts import manifests, platform_argo as argo
+from infrastructure.gitops.argocd.scripts import platform_argo as argo
 from infrastructure.gitops.scripts.release import platform_release as release
 from infrastructure.gitops.scripts.helm import official_charts as official
-from infrastructure.gitops.scripts.release.app_manifests import build
+from infrastructure.gitops.scripts.release.app_manifests import argo_units, build
 from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.publication_inputs import git_bytes
 
@@ -44,7 +44,7 @@ def check_scope(project, namespace, rows):
     rendered = {(row["apiVersion"].rpartition("/")[0], row["kind"]) for row in rows}
     expected = [{"group": group, "kind": kind} for group, kind in sorted(rendered)]
     if (sorted(allowed, key=lambda rule: (rule["group"], rule["kind"])) != expected
-            or scope["destinations"] != [{"server": manifests.SERVER, "namespace": namespace}]
+            or scope["destinations"] != [{"server": "https://kubernetes.default.svc", "namespace": namespace}]
             or any(row["metadata"].get("namespace", namespace) != namespace for row in rows)):
         raise ValueError("Rendered resources differ from AppProject scope")
 
@@ -59,7 +59,7 @@ def render(chart, name, namespace, values, *options):
 
 class DataValuesTests(unittest.TestCase):
     def test_gateway_scope_matches_rendered_groups_kinds_and_namespace(self):
-        project, _ = manifests.platform_unit("eks", "govbiz-api-gateway", REPO)
+        project, _ = argo_units("eks", REPO)["govbiz-api-gateway"]
         scope = project["spec"]
         scope["namespaceResourceWhitelist"] = [{"group": "apps", "kind": "Deployment"}]
         row = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"namespace": "govbiz-msa"}}
@@ -118,7 +118,7 @@ class DataValuesTests(unittest.TestCase):
         for environment in ("eks", "local"):
             for profile in release.DATA_CHARTS:
                 with self.subTest(environment=environment, profile=profile):
-                    project, app = manifests.platform_unit(environment, "govbiz-data-" + profile, REPO)
+                    project, app = argo_units(environment, REPO)["govbiz-data-" + profile]
                     source = app["spec"]["source"]
                     chart = argo.ROOT / source["path"]
                     values = chart / source["helm"]["valueFiles"][0]
@@ -178,7 +178,7 @@ class PlatformArgoTests(unittest.TestCase):
         cls.sha = commit_tree(cls.root, cls.files)
 
     def test_gateway_bootstrap_uses_kustomize_and_leaves_replicas_to_hpa(self):
-        project, app = manifests.platform_unit("eks", "govbiz-api-gateway", REPO)
+        project, app = argo_units("eks", REPO)["govbiz-api-gateway"]
         self.assertEqual(app["spec"]["source"], {
             "repoURL": REPO, "path": release.GATEWAY, "kustomize": {},
             **release.tracking("eks", "api-gateway"),

@@ -4,7 +4,7 @@
 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect는 [공통 AppProject](../argocd/projects/common/)를 참조합니다. Langfuse는 네임스페이스 안에서 관리하는 리소스가 달라 EKS와 로컬의 권한을 따로 관리합니다.
 
 CI는 DB 차트 경로·values 파일·태그 규칙, 공식 차트의 버전·저장소·values 브랜치, Gateway 경로를 검증합니다.
-[EKS 초기 설치](../../eks/bootstrap.md)는 [설정 로더](../argocd/scripts/manifests.py)로 각 AppProject와 Application을 읽습니다.
+[EKS 초기 설치](../../eks/bootstrap.md)는 [환경별 Kustomization](../argocd/README.md#등록-절차)으로 AppProject와 Application을 구성합니다.
 등록 전에는 설치할 커밋의 배포 입력이 최신 발행 태그와 일치하는지, 공식 차트별 원격 values 브랜치가 해당 태그와 같은 커밋을 가리키는지 확인합니다.
 Gateway는 [EKS 전용 선언](../argocd/applications/eks/govbiz-api-gateway.yaml)을 사용합니다. 복제 수는 HPA가 관리합니다.
 
@@ -70,7 +70,7 @@ GitHub에서 위 브랜치와 태그의 쓰기 권한을 배포 작업으로 한
 `--fresh`는 한 제품씩 새 AppProject와 Application을 만듭니다. 기존 설치의 데이터와 설정을 복사하지 않습니다.
 등록할 이름과 충돌하는 Application·AppProject·워크로드·PVC가 있으면 중단합니다.
 저장소 루트에서 승인한 클러스터의 리소스 목록을 준비합니다. 입력과 출력은 Git에 추가하지 않습니다.
-이 도구는 Secret 이름과 입력한 리소스 목록을 읽습니다. 클러스터를 변경하지 않으며 Helm CLI가 필요하지 않습니다.
+이 도구는 kubectl의 내장 Kustomize로 등록 YAML을 구성하고 Secret 이름과 입력한 리소스 목록을 읽습니다. 클러스터를 변경하지 않으며 Helm CLI가 필요하지 않습니다.
 CI가 통과한 커밋을 체크아웃하고 로컬 YAML을 변경하지 않은 상태에서 실행합니다. CI는 차트가 생성하는 리소스 이름과 권한, Qdrant의 자동 생성 PVC 이름을 확인합니다.
 설치 도구는 이 이름을 실제 목록과 대조합니다. Langfuse는 EKS의 저장소 PVC 상태 또는 로컬의 기존 서비스 포트와 필수 Secret 이름도 확인합니다.
 검사는 제공한 목록을 기준으로 하므로 등록 직전 새 목록으로 다시 확인합니다.

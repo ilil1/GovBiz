@@ -23,9 +23,8 @@ import release
 from ops_traces import TRACE_ENV, LANGFUSE_ORIGIN
 
 sys.path.insert(0, str(ROOT))
-from infrastructure.gitops.argocd.scripts import manifests as argo_yaml
 from infrastructure.gitops.scripts.release.app_manifests import (
-    APP_PATH, HOOKS, build, overlay_values, release_files, render_apps, render_release,
+    APP_PATH, argo_units, HOOKS, build, overlay_values, release_files, render_apps, render_release,
     git_references, runtime_settings, synced_version,
 )
 from infrastructure.gitops.scripts.release.publication_inputs import (
@@ -427,15 +426,14 @@ def installed_values(runtime, settings, *, migrating=False):
     return values
 
 
-def application(runtime=None, settings=None, *, first_run=0):
+def application(runtime=None, settings=None, *, first_run=0, unit=None):
     settings = read_settings() if settings is None else settings
     ignores = replica_ignores(settings)
     if runtime is not None:
         installed_values(runtime, settings)  # Optional offline audit of an older installation.
     check_runtime_values(git_references(settings["runtime"]), settings)
     repo = Fork(release.SOURCE).url
-    project = argo_yaml.project("eks", NAME, repo)
-    app = argo_yaml.application("eks", NAME, repo)
+    project, app = unit if unit is not None else argo_units("eks", repo)[NAME]
     spec = app["spec"]
     # Older installations may have enabled only a subset of the declared HPAs.
     if not all(rule in spec.get("ignoreDifferences", []) for rule in ignores):

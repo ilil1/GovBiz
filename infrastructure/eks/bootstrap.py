@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 import gitops
-from infrastructure.gitops.argocd.scripts import manifests, platform_argo as platform
+from infrastructure.gitops.argocd.scripts import platform_argo as platform
 from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
 from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, verify_baseline
@@ -99,20 +99,21 @@ def plan(config, first_run=0):
     secrets_rows = list(secret_objects(config, settings))
     claims = [claim(MSA, n) for n in DATA_CHARTS] + [claim(OBS, n) for n in STORES]
     claims.append(claim(EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
+    declarations = gitops.argo_units("eks", REPO)
     units = []
     for profile in DATA_CHARTS:
-        units.extend(manifests.platform_unit("eks", "govbiz-data-" + profile, REPO))
+        units.extend(declarations["govbiz-data-" + profile])
     inventory = platform.index_inventory(claims)
     secret_names = {row["metadata"]["name"] for row in secrets_rows}
     for profile, name in platform.OFFICIAL_APPS.items():
-        project, app = manifests.platform_unit("eks", name, REPO)
+        project, app = declarations[name]
         namespace = app["spec"]["destination"]["namespace"]
         official.check_inventory(profile, namespace, inventory, secret_names, "eks")
         units.extend((project, app))
-    gateway = list(manifests.platform_unit("eks", "govbiz-api-gateway", REPO))
+    gateway = list(declarations["govbiz-api-gateway"])
     return {"secrets": secrets_rows, "claims": claims,
             "platform": units, "gateway": gateway,
-            "apps": gitops.application(settings=settings, first_run=first_run)}
+            "apps": gitops.application(settings=settings, first_run=first_run, unit=declarations[gitops.NAME])}
 
 
 def command(*args, data=None, timeout=90):

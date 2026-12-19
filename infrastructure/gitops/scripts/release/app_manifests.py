@@ -1,6 +1,7 @@
 """Build self-contained Kustomize releases and validate existing installation references."""
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -27,6 +28,40 @@ def build(path, kubectl="kubectl"):
         [kubectl, "kustomize", str(path)], stderr=subprocess.PIPE, timeout=45
     )
     return [obj for obj in yaml.safe_load_all(output) if obj]
+
+
+ARGO = Path(__file__).resolve().parents[2] / "argocd"
+
+
+def argo_units(environment, repo, *, revision=None):
+    """Render once per registration plan. Only the requested units will be registered."""
+    if environment not in {"eks", "local", "local-evaluation"}:
+        raise ValueError("Unknown Argo CD environment")
+    components = ["repository"]
+    inputs = ["repo=" + repo]
+    if environment == "local-evaluation":
+        if not re.fullmatch("[0-9a-f]{40}", revision or ""):
+            raise ValueError("A pinned Git commit is required")
+        components.append("revision")
+        inputs.append("revision=" + revision)
+    elif revision is not None:
+        raise ValueError("Unexpected revision override")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        overlay = {
+            "apiVersion": API, "kind": "Kustomization",
+            "resources": [os.path.relpath(ARGO / "applications" / environment, root)],
+            "components": [os.path.relpath(ARGO / "components" / name, root) for name in components],
+            "configMapGenerator": [{
+                "name": "registration", "literals": inputs,
+                "options": {"annotations": {"config.kubernetes.io/local-config": "true"}},
+            }],
+        }
+        (root / "Kustomization").write_text(json.dumps(overlay), encoding="utf-8")
+        rows = build(root)
+    projects = {r["metadata"]["name"]: r for r in rows if r["kind"] == "AppProject"}
+    return {r["metadata"]["name"]: (projects[r["spec"]["project"]], r)
+            for r in rows if r["kind"] == "Application"}
 
 
 def check_runner(deployment, policy):

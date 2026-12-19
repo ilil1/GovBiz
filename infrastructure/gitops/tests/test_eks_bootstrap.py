@@ -24,9 +24,12 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh.official, "package", side_effect=AssertionError("CI only")),
             patch.object(Path, "rglob", side_effect=AssertionError("Unexpected chart scan")),
             patch.object(fresh.gitops, "read_settings", return_value=settings),
-            patch.object(fresh.subprocess, "Popen", side_effect=AssertionError("Unexpected platform render")),
+            patch.object(fresh.subprocess, "check_output", wraps=fresh.subprocess.check_output) as commands,
         ):
             cls.rows = fresh.plan(cls.inputs, 123)
+            commands.assert_called_once()
+            if commands.call_args.args[0][:2] != ["kubectl", "kustomize"]:
+                raise AssertionError("Expected only the registration overlay")
 
     def test_fresh_resources_use_new_claims_and_no_restore_sentinels(self):
         claims = {(r["metadata"]["namespace"], r["metadata"]["name"]) for r in self.rows["claims"]}
@@ -70,7 +73,7 @@ class BootstrapTests(unittest.TestCase):
             self.assertEqual(secrets[name]["LANGFUSE_SECRET_KEY"], secrets["langfuse-runtime"]["LANGFUSE_SECRET_KEY"])
 
     def test_initialization_is_create_only_and_stops_on_an_unmanaged_object(self):
-        for row in (self.rows["claims"][0], self.rows["secrets"][0]):
+        for row in (self.rows["claims"][0], self.rows["secrets"][0], *self.rows["apps"]):
             with patch.object(fresh, "kube", return_value="uid:other") as kube:
                 with self.assertRaisesRegex(ValueError, "Unmanaged"):
                     fresh.create_once(row, "our-id")
