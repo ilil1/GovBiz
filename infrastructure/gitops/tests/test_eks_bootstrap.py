@@ -29,7 +29,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh.gitops, "read_settings", return_value=settings),
             patch.object(fresh.subprocess, "Popen", side_effect=AssertionError("Unexpected registration render")),
         ):
-            cls.rows = fresh.plan(cls.inputs, 123)
+            cls.rows = fresh.plan(cls.inputs)
 
     def test_fresh_resources_use_new_claims_and_no_restore_sentinels(self):
         claims = {(r["metadata"]["namespace"], r["metadata"]["name"]) for r in self.rows["claims"]}
@@ -43,7 +43,7 @@ class BootstrapTests(unittest.TestCase):
                 if r["kind"] == "Application"]
         self.assertEqual(len(apps), 11)
         self.assertTrue(all(r["spec"]["syncPolicy"]["automated"]["enabled"] for r in apps))
-        self.assertEqual(apps[-1]["spec"]["source"]["targetRevision"], ">=1.123.0 <2.0.0")
+        self.assertEqual(apps[-1]["spec"]["source"]["targetRevision"], ">=1.0.0 <2.0.0")
         for row in apps:
             source = row["spec"].get("source", {})
             if "helm" in source:
@@ -94,7 +94,7 @@ class BootstrapTests(unittest.TestCase):
                                                 "fieldsV1": {"f:spec": {}}}])
         return live
 
-    def test_direct_git_registration_and_atomic_service_activation(self):
+    def test_direct_git_registration_uses_declared_hpa_and_only_patches_ownership(self):
         def merge(obj, changes):
             for key, value in changes.items():
                 if value is None:
@@ -120,7 +120,7 @@ class BootstrapTests(unittest.TestCase):
                     self.assertNotIn(key, live)
                     if row["kind"] == "Application":
                         self.assertIn("appproject/" + row["spec"]["project"], live)
-                        self.assertIs(row["spec"]["syncPolicy"]["automated"]["enabled"], stage != "apps")
+                        self.assertIs(row["spec"]["syncPolicy"]["automated"]["enabled"], True)
                     live[key] = self.created(row)
                 return ""
             self.assertEqual(action, "patch")
@@ -128,14 +128,10 @@ class BootstrapTests(unittest.TestCase):
             obj = live[target]
             for field in ("uid", "resourceVersion"):
                 self.assertEqual(update["metadata"][field], obj["metadata"][field])
-            if target == "application/govbiz-eks":
-                self.assertTrue(update["spec"]["syncPolicy"]["automated"]["enabled"])
-                self.assertEqual(update["spec"]["source"]["targetRevision"], ">=1.123.0 <2.0.0")
-            else:
-                self.assertNotIn("spec", update)
+            self.assertNotIn("spec", update)
             merge(obj, update)
 
-        for stage, folder in (("platform", "platform"), ("gateway", "gateway"), ("apps", "initial-services")):
+        for stage, folder in (("platform", "platform"), ("gateway", "gateway"), ("apps", "services")):
             live = {}
             with patch.object(fresh, "kube", side_effect=kube), patch.object(
                 fresh.tempfile, "TemporaryDirectory", side_effect=AssertionError("Unexpected temporary overlay")
@@ -185,29 +181,50 @@ class BootstrapTests(unittest.TestCase):
             self.assertEqual(doc["metadata"]["labels"], {"govbiz.io/bootstrap": "ours"})
             self.assertEqual(doc["spec"], rows[1]["spec"])
 
-    def test_resume_paused_service_preserves_hpas_and_stops_on_uid_conflict(self):
-        for count in (0, 1):
-            rows = copy.deepcopy(self.rows["apps"])
-            spec = rows[1]["spec"]
-            if count:
-                spec["ignoreDifferences"] = spec["ignoreDifferences"][:count]
-            else:
-                del spec["ignoreDifferences"]
-                spec["syncPolicy"]["syncOptions"].remove("RespectIgnoreDifferences=true")
-            current = self.created(rows[1])
-            current["spec"]["syncPolicy"]["automated"]["enabled"] = False
-            existing = json.dumps({"metadata": {"labels": {"govbiz.io/bootstrap": "ours"}}})
-            with patch.object(fresh, "kube", side_effect=[
-                existing, json.dumps(current), subprocess.CalledProcessError(1, "kubectl")
-            ]) as kube:
-                with self.assertRaises(subprocess.CalledProcessError):
-                    fresh.create_registrations("apps", rows, "ours")
-                update = json.loads(kube.call_args.args[-1])
-                self.assertEqual(update["metadata"]["uid"], "uid-govbiz-eks")
-                self.assertEqual(update["metadata"]["resourceVersion"], "123")
-                self.assertEqual(update["spec"]["ignoreDifferences"], spec.get("ignoreDifferences"))
-                self.assertEqual(update["spec"]["syncPolicy"]["syncOptions"], spec["syncPolicy"]["syncOptions"])
-                self.assertEqual(kube.call_count, 3)
+    def test_resume_label_patch_stops_on_uid_conflict(self):
+        rows = self.rows["apps"]
+        current = self.created(rows[1])
+        existing = json.dumps({"metadata": {"labels": {"govbiz.io/bootstrap": "ours"}}})
+        with patch.object(fresh, "kube", side_effect=[
+            existing, json.dumps(current), subprocess.CalledProcessError(1, "kubectl")
+        ]) as kube:
+            with self.assertRaises(subprocess.CalledProcessError):
+                fresh.create_registrations("apps", rows, "ours")
+            update = json.loads(kube.call_args.args[-1])
+            self.assertEqual(update["metadata"]["uid"], "uid-govbiz-eks")
+            self.assertEqual(update["metadata"]["resourceVersion"], "123")
+            self.assertNotIn("spec", update)
+            self.assertEqual(kube.call_count, 3)
+
+    def test_first_release_requires_current_run_source_account_and_highest_tag(self):
+        from test_eks_release import receipt
+        record = receipt()
+        sha = record["sourceSha"]
+        record["tag"] = "govbiz-eks/v1.123.1"
+        rev = "b" * 40
+        refs = rev + " refs/tags/" + record["tag"] + "\n" + "d" * 40 + " refs/tags/govbiz-eks/v1.99.1"
+        for case in ("success", "source", "account", "superseded", "failed", "tag"):
+            run = {"head_sha": sha, "status": "completed" if case == "failed" else "in_progress", "run_attempt": 1}
+            data = dict(record)
+            if case == "source":
+                data["sourceSha"] = "c" * 40
+            if case == "tag":
+                data["tag"] = "govbiz-eks/v1.99.1"
+            last = refs + ("\n" + rev + " refs/tags/govbiz-eks/v1.124.1" if case == "superseded" else "")
+            replies = [json.dumps({"workflow_run_id": 123}), json.dumps(run), refs, "", rev, json.dumps(data), last]
+            with self.subTest(case=case), patch.object(fresh, "command", side_effect=replies) as command, patch.object(fresh, "check_source"):
+                if case == "success":
+                    self.assertEqual(fresh.first_release(sha, record["account"]), rev)
+                else:
+                    with self.assertRaises(ValueError):
+                        fresh.first_release(sha, "999999999999" if case == "account" else record["account"])
+                self.assertIn("inputs[target]=bootstrap", command.call_args_list[0].args)
+
+    def test_ready_requires_exact_gitops_revision(self):
+        status = {"status": {"sync": {"status": "Synced", "revision": "old"}, "health": {"status": "Healthy"}}}
+        with patch.object(fresh, "kube", return_value=json.dumps(status)):
+            self.assertFalse(fresh.ready(self.rows["apps"], "new"))
+            self.assertTrue(fresh.ready(self.rows["apps"], "old"))
 
     def test_failed_bucket_sync_stops_platform_readiness(self):
         status = {"status": {"operationState": {"phase": "Failed"},
@@ -224,6 +241,8 @@ class BootstrapTests(unittest.TestCase):
             with (
                 patch.object(fresh, "create_once"),
                 patch.object(fresh, "create_registrations") as create,
+                patch.object(fresh, "registration_state", return_value=None),
+                patch.object(fresh, "first_release", side_effect=lambda *_: self.assertEqual(create.call_count, 2) or "rev") as first,
                 patch.object(fresh, "kube"),
                 patch.object(fresh, "check_source"),
                 patch.object(fresh, "dispatch") as dispatch,
@@ -231,16 +250,45 @@ class BootstrapTests(unittest.TestCase):
             ):
                 if fail:
                     with patch.object(fresh, "wait_for", side_effect=TimeoutError), self.assertRaises(TimeoutError):
-                        fresh.install(self.rows, "id", "manifest", "sha")
+                        fresh.install(self.rows, "id", "manifest", "sha", "account")
                     dispatch.assert_not_called()
                 else:
-                    fresh.install(self.rows, "id", "manifest", "sha")
-                    dispatch.assert_called_once_with("eks")
+                    fresh.install(self.rows, "id", "manifest", "sha", "account")
+                    first.assert_called_once_with("sha", "account")
+                    dispatch.assert_not_called()
                 stages = ["platform"] if fail else ["platform", "gateway", "apps"]
                 self.assertEqual([call.args for call in create.call_args_list],
                                  [(stage, self.rows[stage], "id") for stage in stages])
 
-    def test_provision_excludes_old_app_tags_and_waits_for_platform_references(self):
+    def test_retry_with_existing_application_never_requests_initial_release(self):
+        with (
+            patch.object(fresh, "create_once"),
+            patch.object(fresh, "create_registrations"),
+            patch.object(fresh, "registration_state", return_value="registered"),
+            patch.object(fresh, "first_release", side_effect=AssertionError),
+            patch.object(fresh, "kube"),
+            patch.object(fresh, "check_source"),
+            patch.object(fresh, "dispatch") as dispatch,
+            patch.object(fresh, "ready", side_effect=[True, True, False, True]),
+        ):
+            fresh.install(self.rows, "id", "manifest", "sha", "account")
+            dispatch.assert_called_once_with("eks")
+
+    def test_first_release_failure_leaves_services_unregistered(self):
+        with (
+            patch.object(fresh, "create_once"),
+            patch.object(fresh, "create_registrations") as create,
+            patch.object(fresh, "registration_state", side_effect=["registered", None]),
+            patch.object(fresh, "first_release", side_effect=ValueError("wrong release")),
+            patch.object(fresh, "kube"),
+            patch.object(fresh, "check_source"),
+            patch.object(fresh, "ready", return_value=True),
+            self.assertRaisesRegex(ValueError, "wrong release"),
+        ):
+            fresh.install(self.rows, "id", "manifest", "sha", "account")
+        self.assertEqual([call.args[0] for call in create.call_args_list], ["platform", "gateway"])
+
+    def test_provision_waits_for_platform_references(self):
         sha = "a" * 40
         account = "123456789012"
 
@@ -250,7 +298,6 @@ class BootstrapTests(unittest.TestCase):
                 ("git", "remote"): fresh.REPO,
                 ("git", "status"): "",
                 ("git", "rev-parse"): sha,
-                ("git", "ls-remote"): "abc refs/tags/govbiz-eks/v1.122.1",
                 ("gh", "variable"): "true",
             }.get(args[:2], "ok")
 
@@ -267,7 +314,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "install") as install,
         ):
             fresh.provision(self.inputs, account)
-        plan.assert_called_once_with(self.inputs, 123)
+        plan.assert_called_once_with(self.inputs)
         workflow.assert_called_once_with("platform")
         baseline.assert_called_once_with(fresh.ROOT, sha, "eks", self.rows["platform"] + self.rows["gateway"])
         self.assertEqual(ci.call_count, 2)

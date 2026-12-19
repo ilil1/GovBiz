@@ -31,6 +31,8 @@ values를 연결합니다. 신규 설치 시 기존 리소스와의 이름 충�
 PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 별도로 정리합니다.
 실행기와 Prefect의 PVC 및 원본 파일은 보존합니다. 전환 후 동기화 상태와 평가 접수 상태를 확인합니다.
 
+빈 클러스터의 [신규 설치](bootstrap.md)는 Gateway 동기화 후 첫 업무 배포 태그를 발행하고 [services](../gitops/argocd/applications/eks/services/)를 등록합니다. 아래 기존 설치의 인계 기록과 순서가 다릅니다.
+
 ## 구현과 실제 적용 상태
 
 - `gitops.py`: 검증된 소스의 Kustomize 렌더링, 불변 `govbiz-eks/v1.RUN.ATTEMPT` 태그 발행,

@@ -427,14 +427,17 @@ def installed_values(runtime, settings, *, migrating=False):
     return values
 
 
-def application(runtime=None, settings=None, *, first_run=0, unit=None):
+def application(runtime=None, settings=None):
     settings = read_settings() if settings is None else settings
     ignores = replica_ignores(settings)
     if runtime is not None:
         installed_values(runtime, settings)  # Optional offline audit of an older installation.
     check_runtime_values(git_references(settings["runtime"]), settings)
     repo = Fork(release.SOURCE).url
-    project, app = unit if unit is not None else argo_units("eks", repo)[NAME]
+    project, app = argo_units("eks", repo)[NAME]
+    if runtime is None:
+        check_application(app, settings)
+        return [project, app]
     spec = app["spec"]
     # Older installations may have enabled only a subset of the declared HPAs.
     if not all(rule in spec.get("ignoreDifferences", []) for rule in ignores):
@@ -444,13 +447,11 @@ def application(runtime=None, settings=None, *, first_run=0, unit=None):
     else:
         spec.pop("ignoreDifferences", None)
         spec["syncPolicy"]["syncOptions"].remove("RespectIgnoreDifferences=true")
-    if first_run:
-        spec["source"]["targetRevision"] = f">=1.{first_run}.0 <2.0.0"
     return [project, app]
 
 
 def kube(namespace, *args):
-    optional = args[0] == "deployment"
+    optional = args[0] == "deployment" or (args[0] == "application" and bootstrap_release())
     output = release.run(
         "kubectl", "--request-timeout=20s", "-n", namespace, "get", *args,
         *(["--ignore-not-found"] if optional else []), "-o", "json", capture_output=True,
@@ -558,10 +559,25 @@ def migrate_kustomize(app, runtime, settings=None):
     }
 
 
+def bootstrap_release():
+    if os.environ.get("EKS_RELEASE_TARGET") != "bootstrap":
+        return False
+    release.require(os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch",
+                    "First release requires explicit dispatch")
+    return True
+
+
 def check_installation(settings):
     """Compare the Application to live workloads before build and again before tag publication."""
     bounds = replica_bounds(settings)
     app = kube("argocd", "application", NAME)
+    if bootstrap_release():
+        release.require(app is None, "First release requires an absent Application")
+        for ns, name, _ in deploy.TARGETS:
+            release.require(kube(ns, "deployment", name) is None,
+                            "First release requires all five Deployments absent")
+        _, declared = argo_units("eks", Fork(release.SOURCE).url)[NAME]
+        return check_application(declared, settings)
     values = check_application(app, settings)
     managed = public_environment(settings)
     release.require(
@@ -799,6 +815,9 @@ def wait(sha, receipt, timeout=1200):
             )
         with diagnostic_stage("wait.application", NAME):
             app = kube("argocd", "application", NAME)
+            if app is None and bootstrap_release():
+                time.sleep(15)
+                continue
         deployments = {}
         for ns, name, _ in deploy.TARGETS:
             with diagnostic_stage("wait.deployment", name):

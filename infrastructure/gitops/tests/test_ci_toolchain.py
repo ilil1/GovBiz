@@ -30,7 +30,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "-k, --kustomize"),
             ("kubernetes-manifests", "for environment in eks local local-evaluation"),
             ("kubernetes-manifests", 'kubectl kustomize "argocd/applications/$environment"'),
-            ("kubernetes-manifests", "eks/{platform,gateway,initial-services,services} local/{platform,services}"),
+            ("kubernetes-manifests", "eks/{platform,gateway,services} local/{platform,services}"),
             ("kubernetes-manifests", "argocd/{applications,projects}/**/{Kustomization,*.yaml}"),
             ("kubernetes-manifests", "--print-path"),
             ("kubernetes-manifests", "official-charts/qdrant/local/values.yaml"),

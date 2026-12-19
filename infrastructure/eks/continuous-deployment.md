@@ -151,7 +151,10 @@ DNS와 내부 서비스 통신은 기존 정책을 사용한다. 이 별도 정�
 
 빈 클러스터에서 시작할 때는 [신규 설치](bootstrap.md) 순서를 따른다. 아래 2·3·5·6·8단계의 AWS 및 GitHub 기반 설정을 준비한 뒤
 `bootstrap.py`를 실행한다. 도구가 Argo CD 설치, RBAC와 Application 등록, 최초 EKS 배포를 담당한다.
-첫 설치의 `target=platform`은 플랫폼 Git 참조만 발행하고 `target=eks`는 웹 전환을 제외한다. 일반 자동 배포와 `target=all`은 웹 전환까지 수행한다.
+첫 설치는 `target=platform`으로 플랫폼 Git 참조를 발행하고, Gateway 동기화 후 설치 도구가 `target=bootstrap`을 요청한다.
+이 실행은 업무 Application과 Deployment 5개가 없는 환경에서만 이미지와 태그를 먼저 발행한다. CodeBuild는 클러스터를 읽기만 하며 설치 도구가 `services`를 등록하면 정확한 GitOps 커밋과 이미지, 훅을 확인한다.
+`target=bootstrap`은 설치 도구 전용이다. 단독 실행하면 등록을 기다리다가 시간 초과될 수 있다.
+기존 환경의 `target=eks`는 Argo 소유권 검사를 유지한다. 두 방식 모두 웹 전환을 제외한다. 일반 자동 배포와 `target=all`은 웹 전환까지 수행한다.
 
 ### 기존 설치의 배포 연결
 

@@ -1161,9 +1161,50 @@ class EksGitOpsTests(unittest.TestCase):
                     gitops.publish(self.sha, path)
                     self.assertEqual(json.loads(path.read_text())["gitopsRevision"], "b" * 40)
 
+    def test_bootstrap_is_dispatch_only_and_rejects_any_live_workload(self):
+        settings = self.scaling_settings()
+        with patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_run"):
+            with self.assertRaisesRegex(ValueError, "explicit dispatch"):
+                gitops.bootstrap_release()
+        with patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch"):
+            for index in range(6):
+                live = [None] * 6
+                live[index] = {"metadata": {"name": "existing"}}
+                with patch.object(gitops, "kube", side_effect=live), self.assertRaisesRegex(ValueError, "First release"):
+                    gitops.check_installation(settings)
+            with patch.object(gitops, "kube", return_value=None) as get:
+                self.assertEqual(gitops.check_installation(settings), gitops.git_references(settings["runtime"]))
+                self.assertEqual(get.call_count, 6)
+
+    def test_bootstrap_waits_for_registration_then_verifies_exact_release(self):
+        app, record, deployments = self.success()
+        responses = [None, app] + [deployments[name] for _, name, _ in gitops.deploy.TARGETS]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, ENV, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch"),
+            patch.object(gitops, "ROOT", self.root),
+            patch.object(gitops, "connect"),
+            patch.object(gitops.release, "check") as ci,
+            patch.object(gitops.release.gate, "api", return_value={"object": {"sha": self.sha}}),
+            patch.object(gitops, "kube", side_effect=responses),
+            patch.object(gitops, "time", Mock(monotonic=gitops.time.monotonic, sleep=Mock())) as clock,
+        ):
+            path = Path(tmp) / "receipt.json"
+            path.write_text(json.dumps(record))
+            gitops.wait(self.sha, path)
+            clock.sleep.assert_called_once_with(15)
+            self.assertEqual(ci.call_count, 2)
+
+    def test_new_registration_rejects_hpa_drift_instead_of_rewriting_git(self):
+        with self.assertRaisesRegex(ValueError, "sync policy"):
+            gitops.application(settings=self.settings)
+        settings = self.scaling_settings()
+        expected = gitops.argo_units("eks", gitops.Fork(gitops.release.SOURCE).url)[gitops.NAME]
+        self.assertEqual(gitops.application(settings=settings), list(expected))
+
     def test_first_install_uses_git_and_requires_all_five_workloads_absent(self):
-        app = gitops.application(first_run=125)[1]
-        self.assertEqual(app["spec"]["source"]["targetRevision"], ">=1.125.0 <2.0.0")
+        app = gitops.application(self.runtime(), self.settings)[1]
+        self.assertEqual(app["spec"]["source"]["targetRevision"], ">=1.0.0 <2.0.0")
         with patch.object(gitops, "kube", side_effect=[app] + [None] * 5):
             self.assertEqual(gitops.check_installation(self.settings), gitops.check_application(app))
         with patch.object(gitops, "kube", side_effect=[app, {"kind": "Deployment"}] + [None] * 4):

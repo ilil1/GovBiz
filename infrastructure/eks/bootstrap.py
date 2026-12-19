@@ -92,7 +92,7 @@ def claim(ns, name, size=10):
                      "resources": {"requests": {"storage": f"{size}Gi"}}}}
 
 
-def plan(config, first_run=0):
+def plan(config):
     registrations = platform.argo_units("eks", REPO)
     if config.get("images"):
         raise ValueError("Remove bootstrap images after checking the pinned images in the EKS values files")
@@ -111,9 +111,11 @@ def plan(config, first_run=0):
         official.check_inventory(profile, namespace, inventory, secret_names, "eks")
         units.extend((project, app))
     gateway = list(registrations["govbiz-api-gateway"])
+    services = list(registrations[gitops.NAME])
+    gitops.check_application(services[1], settings)
     return {"secrets": secrets_rows, "claims": claims,
             "platform": units, "gateway": gateway,
-            "apps": gitops.application(settings=settings, first_run=first_run, unit=registrations[gitops.NAME])}
+            "apps": services}
 
 
 def command(*args, data=None, timeout=90):
@@ -157,7 +159,7 @@ def create_once(row, installation):
     kube(*ns, "create", "-f", "-", data=json.dumps(row))
 
 
-REGISTRATION_PATHS = {"platform": "platform", "gateway": "gateway", "apps": "initial-services"}
+REGISTRATION_PATHS = {"platform": "platform", "gateway": "gateway", "apps": "services"}
 
 
 def registration_state(row, installation):
@@ -189,16 +191,6 @@ def finish_registration(row, current, installation):
     # Both preconditions must still hold if the object changed since the GET.
     update = {"metadata": {"uid": meta["uid"], "resourceVersion": meta["resourceVersion"],
                            "labels": {"govbiz.io/bootstrap": installation}}}
-    if row["kind"] == "Application" and row["metadata"]["name"] == gitops.NAME:
-        if current["spec"]["syncPolicy"]["automated"]["enabled"] is not False:
-            raise ValueError("Initial EKS service sync must be disabled")
-        spec = row["spec"]
-        update["spec"] = {
-            "source": {"targetRevision": spec["source"]["targetRevision"]},
-            "ignoreDifferences": spec.get("ignoreDifferences"),
-            "syncPolicy": {"automated": {"enabled": True},
-                           "syncOptions": spec["syncPolicy"]["syncOptions"]},
-        }
     resource = row["kind"].lower() + "/" + row["metadata"]["name"]
     kube("-n", "argocd", "patch", resource, "--type=merge", "-p", json.dumps(update))
 
@@ -220,7 +212,7 @@ def create_registrations(stage, rows, installation):
             finish_registration(row, state, installation)
 
 
-def ready(rows):
+def ready(rows, revision=None):
     for row in rows:
         if row["kind"] != "Application":
             continue
@@ -228,12 +220,54 @@ def ready(rows):
         status = json.loads(kube("-n", "argocd", "get", "application", name, "-o", "json")).get("status", {})
         if status.get("operationState", {}).get("phase") in ("Failed", "Error"):
             raise ValueError("Argo CD sync failed for " + name)
+        if revision and status.get("sync", {}).get("revision") != revision:
+            return False
         if status.get("sync", {}).get("status") != "Synced" or status.get("health", {}).get("status") != "Healthy":
             return False
     return True
 
 
-def install(stages, installation, argo, sha):
+def latest_release():
+    refs = command("git", "ls-remote", "--refs", "--tags", "origin", "refs/tags/govbiz-eks/*")
+    versions = {}
+    for line in refs.splitlines():
+        revision, ref = line.split()
+        match = re.fullmatch(r"refs/tags/govbiz-eks/v1\.([1-9][0-9]*)\.([1-9][0-9]*)", ref)
+        if not match or not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise ValueError("Unexpected EKS release tag")
+        versions[tuple(map(int, match.groups()))] = (ref, revision)
+    return versions[max(versions)] if versions else None
+
+
+def first_release(sha, account):
+    repo = gitops.release.SOURCE
+    result = command("gh", "api", "--method", "POST", "-H", "X-GitHub-Api-Version: 2026-03-10",
+                     f"repos/{repo}/actions/workflows/eks-release.yml/dispatches",
+                     "-f", "ref=main", "-f", "inputs[target]=bootstrap")
+    run_id = json.loads(result)["workflow_run_id"]
+    tag = gitops.release_tag(run_id, 1)
+    ref = "refs/tags/" + tag
+
+    def published():
+        run = json.loads(command("gh", "api", f"repos/{repo}/actions/runs/{run_id}"))
+        if run["head_sha"] != sha or run["status"] == "completed" or run["run_attempt"] != 1:
+            raise ValueError("Inspect the first EKS release run " + str(run_id))
+        latest = latest_release()
+        return latest if latest and latest[0] == ref else None
+
+    wait_for(published, "Check the first EKS release " + str(run_id), timeout=7200)
+    command("git", "fetch", "--no-tags", "origin", ref)
+    revision = command("git", "rev-parse", "FETCH_HEAD")
+    record = json.loads(command("git", "show", revision + ":release-record.json"))
+    gitops.validate_record(record, sha, {"AWS_ACCOUNT_ID": account, "AWS_REGION": "ap-southeast-2",
+                                         "EKS_CLUSTER_NAME": "govbiz-eks"})
+    check_source(sha)
+    if record["tag"] != tag or latest_release() != (ref, revision):
+        raise ValueError("First EKS release changed before registration")
+    return revision
+
+
+def install(stages, installation, argo, sha, account):
     # Never take ownership of a different cluster installation, even if the names match.
     for ns in (MSA, EVAL, OBS, "argocd"):
         create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns}}, installation)
@@ -251,15 +285,21 @@ def install(stages, installation, argo, sha):
         print("Preparing " + stage, flush=True)
         if stage in ("platform", "gateway", "apps"):
             check_source(sha)
+            revision = None
+            if stage == "apps":
+                states = [registration_state(row, installation) for row in rows]
+                if states[1] is None:
+                    revision = first_release(sha, account)
             create_registrations(stage, rows, installation)
         else:
             for row in rows:
                 create_once(row, installation)
         if stage in ("platform", "gateway"):
             wait_for(lambda rows=rows: ready(rows), "Check Argo CD " + stage)
-        elif stage == "apps" and not ready(rows):
-            dispatch("eks")
-            wait_for(lambda rows=rows: ready(rows), "Check the EKS release and Argo CD", timeout=7200)
+        elif stage == "apps" and not ready(rows, revision):
+            if not revision:
+                dispatch("eks")
+            wait_for(lambda rows=rows: ready(rows, revision), "Check the EKS release and Argo CD", timeout=7200)
 
 
 def check_source(sha):
@@ -303,9 +343,7 @@ def provision(config, account):
         enabled = command("gh", "variable", "get", "EKS_RELEASE_ENABLED", "--repo", gitops.release.SOURCE)
         if enabled != "true":
             raise ValueError("EKS_RELEASE_ENABLED is not true")
-        tags = command("git", "ls-remote", "--refs", "--tags", "origin", "refs/tags/govbiz-eks/*")
-        previous = [int(n) for n in re.findall(r"refs/tags/govbiz-eks/v1\.(\d+)\.\d+", tags)]
-        stages = plan(config, max(previous, default=0) + 1)
+        stages = plan(config)
         print("Checking approved platform tags and values branches", flush=True)
         dispatch("platform")
 
@@ -320,7 +358,7 @@ def provision(config, account):
         wait_for(baseline, "Check the platform-only workflow and published references")
         check_source(sha)
         installation = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:32]
-        install(stages, installation, argo.decode(), sha)
+        install(stages, installation, argo.decode(), sha, account)
 
 
 def main():

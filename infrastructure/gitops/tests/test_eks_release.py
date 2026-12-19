@@ -269,7 +269,10 @@ class EksReleaseTests(unittest.TestCase):
         web = w["jobs"]["web"]
         self.assertIn("backend", web["needs"])
         self.assertIn("inputs.target != 'eks'", web["if"])
-        self.assertEqual(w["on"]["workflow_dispatch"]["inputs"]["target"]["options"], ["all", "platform", "eks"])
+        self.assertIn("inputs.target != 'bootstrap'", web["if"])
+        self.assertIn("inputs.target != 'bootstrap'", w["jobs"]["platform"]["if"])
+        self.assertEqual(backend["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
+        self.assertEqual(w["on"]["workflow_dispatch"]["inputs"]["target"]["options"], ["all", "platform", "eks", "bootstrap"])
         steps = "\n".join(s.get("run", "") for s in web["steps"])
         self.assertIn("--prod --skip-domain", steps)
         self.assertNotIn("vercel promote", steps)

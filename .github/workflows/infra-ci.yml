@@ -150,7 +150,7 @@ jobs:
           for environment in eks local local-evaluation; do
             kubectl kustomize "argocd/applications/$environment" >/dev/null
           done
-          for stage in eks/{platform,gateway,initial-services,services} local/{platform,services}; do
+          for stage in eks/{platform,gateway,services} local/{platform,services}; do
             kubectl kustomize "argocd/applications/$stage" >/dev/null
           done
           shopt -s globstar
