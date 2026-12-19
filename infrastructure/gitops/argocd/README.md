@@ -39,8 +39,8 @@
 
 [EKS](applications/eks/Kustomization), [로컬](applications/local/Kustomization), [독립 평가](applications/local-evaluation/Kustomization)의 Kustomization은 배포할 Application과 필요한 AppProject를 묶습니다. EKS와 로컬은 [공통 프로젝트](projects/common/Kustomization)를 함께 사용합니다.
 
-1. 등록 스크립트가 임시 디렉터리에 저장소 주소와 필요한 경우 커밋 SHA를 전달하고 `kubectl kustomize`를 실행합니다. 입력용 ConfigMap은 로컬에서만 사용하며 클러스터에 등록하지 않습니다.
-2. [저장소 컴포넌트](components/repository/Kustomization)가 AppProject와 Application의 GovBiz Git 주소를 교체합니다. [커밋 컴포넌트](components/revision/Kustomization)는 독립 평가의 두 Git 소스에만 같은 SHA를 넣습니다. 공식 Helm 저장소 주소와 차트 버전은 유지합니다.
+1. 등록 스크립트는 Git에 저장된 환경별 Kustomization을 `kubectl kustomize`로 직접 읽습니다. AppProject의 `sourceRepos`와 Application의 Git 소스는 `https://github.com/ilil1/GovBiz.git`로 고정합니다. 실행 대상 저장소가 다르면 등록 계획 생성을 중단합니다.
+2. [독립 평가](applications/local-evaluation/Kustomization)에서만 등록 계획을 만들 때 Python이 두 Git 소스의 `REQUIRED_GIT_SHA`를 검증한 40자리 커밋 SHA로 교체합니다. Git의 YAML 파일은 수정하지 않습니다. Prefect 공식 차트 버전과 다른 환경의 태그·브랜치는 유지합니다.
 3. 렌더링한 목록에서 요청한 배포 단위만 선택합니다. EKS에서는 같은 설치 식별자가 있는 리소스를 건너뛰고 다른 설치의 리소스가 있으면 중단합니다. 새 리소스만 `kubectl create`로 등록합니다.
 
 기본 구성을 오프라인으로 확인하려면 `infrastructure/gitops`에서 다음 명령을 실행합니다.
@@ -53,10 +53,10 @@ kubectl kustomize argocd/applications/local-evaluation
 
 위 출력에는 선택 설치 대상과 독립 평가의 SHA 자리표시자가 포함됩니다. 전체 출력을 클러스터에 적용하지 않습니다.
 
-Argo CD가 Application의 프로젝트, 허용 저장소와 배포 대상을 확인합니다. CI는 [배포 선언 테스트](../tests/test_argocd_manifests.py)로 Git에 저장된 설정과 주소·SHA 교체 결과를 미리 확인합니다.
+Argo CD가 Application의 프로젝트, 허용 저장소와 배포 대상을 확인합니다. CI는 [배포 선언 테스트](../tests/test_argocd_manifests.py)로 저장소 주소가 고정되고 독립 평가의 SHA만 변경되는지 미리 확인합니다.
 
 EKS 최초 설치 시 업무 앱의 태그 하한은 시작 실행 번호로 조정합니다.
-독립 평가의 `REQUIRED_GIT_SHA`는 검증한 커밋으로 교체합니다. 평가 실행 시 확인된 PVC, 노드와 이미지 설정은 계획을 만들 때 채웁니다.
+평가 실행 시 확인된 PVC, 노드와 이미지 설정은 계획을 만들 때 채웁니다.
 
 - [EKS 최초 설치](../../eks/bootstrap.md)와 [플랫폼 등록](../docs/platform-argo.md)에서 환경과 배포 단위를 선택합니다.
 - [로컬 통합 배포](../docs/local-auto-sync.md)와 [독립 평가](../docs/evaluation-kubernetes.md)는 같은 실행기를 중복 관리하지 않도록 구분합니다. 신규 Prefect와 기존 PVC용 Prefect는 같은 Application 이름을 사용합니다.

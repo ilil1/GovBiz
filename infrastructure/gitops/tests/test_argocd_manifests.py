@@ -14,7 +14,6 @@ from infrastructure.gitops.scripts.helm import official_charts as official
 from infrastructure.gitops.scripts.release import platform_release as platform
 
 ORIGIN = "https://github.com/ilil1/GovBiz.git"
-FORK = "https://github.com/example/GovBiz.git"
 SHA = "b" * 40
 UPSTREAM = {"govbiz-evaluation-prefect": "prefect", "govbiz-observability": "langfuse",
             "govbiz-data-qdrant": "qdrant"}
@@ -37,7 +36,7 @@ class ArgoDeclarations(unittest.TestCase):
     def test_all_units_and_sync_contracts(self):
         expected = set()
         for env, names in AUTO.items():
-            units = argo_units(env, FORK)
+            units = argo_units(env, ORIGIN)
             self.assertEqual(set(units), names)
             for name in names:
                 expected.add(f"applications/{env}/{name}.yaml")
@@ -60,13 +59,13 @@ class ArgoDeclarations(unittest.TestCase):
                         validate_data_source(app["spec"]["source"], name.removeprefix("govbiz-data-"), env)
         for env, (project_name, components) in MANUAL.items():
             expected.add(f"projects/{env}/{project_name}.yaml")
-            units = argo_units(env, FORK, revision=SHA)
+            units = argo_units(env, ORIGIN, revision=SHA)
             self.assertEqual(len(units), len(components))
             for component in components:
                 name = project_name + "-" + component
                 expected.add(f"applications/{env}/{name}.yaml")
                 with self.assertRaises(ValueError):
-                    argo_units(env, FORK)
+                    argo_units(env, ORIGIN)
                 project, app = units[name]
                 self.check_declaration(project, app)
                 self.check_policy(app, False, 0)
@@ -78,14 +77,14 @@ class ArgoDeclarations(unittest.TestCase):
     def test_invalid_values_and_source_overrides_are_rejected_before_render(self):
         for field, value in (("valueFiles", ["environments/local/redis/values.yaml"]),
                              ("parameters", [{"name": "replicas", "value": "2"}])):
-            _, app = argo_units("eks", FORK)["govbiz-data-redis"]
+            _, app = argo_units("eks", ORIGIN)["govbiz-data-redis"]
             app["spec"]["source"]["helm"][field] = value
             with self.assertRaisesRegex(ValueError, "Unexpected data chart"):
                 validate_data_source(app["spec"]["source"], "redis", "eks")
 
     def test_common_scope_and_environment_isolation(self):
         self.assertEqual(len(COMMON), 8)
-        units = {env: argo_units(env, FORK) for env in AUTO}
+        units = {env: argo_units(env, ORIGIN) for env in AUTO}
         for name in COMMON:
             self.assertEqual(units["eks"][name][0], units["local"][name][0])
 
@@ -99,13 +98,13 @@ class ArgoDeclarations(unittest.TestCase):
 
     def test_duplicate_common_project_is_rejected_by_kustomize(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(app_manifests, "ARGO", Path(tmp)):
-            for folder in ("projects", "applications", "components"):
+            for folder in ("projects", "applications"):
                 shutil.copytree(ARGO / folder, Path(tmp) / folder)
             path = Path(tmp) / "projects/local/Kustomization"
             with path.open("a") as stream:
                 stream.write("  - ../common\n")
             with self.assertRaises(subprocess.CalledProcessError) as error:
-                argo_units("local", FORK)
+                argo_units("local", ORIGIN)
             self.assertIn(b"already registered", error.exception.stderr)
 
     def check_policy(self, app, enabled, limit):
@@ -118,7 +117,6 @@ class ArgoDeclarations(unittest.TestCase):
         if app["metadata"]["name"] in ("govbiz-api-gateway", "govbiz-eks"):
             options.append("RespectIgnoreDifferences=true")
         self.assertEqual(policy["syncOptions"], options)
-        self.assertNotIn(ORIGIN, str(app))
 
     def test_cluster_tracking(self):
         config = yaml.safe_load((ARGO / "argocd-config.yaml").read_text())
@@ -136,26 +134,31 @@ class ArgoDeclarations(unittest.TestCase):
         self.assertIn(spec["destination"], scope["destinations"])
         self.assertNotEqual("source" in spec, "sources" in spec)
         sources = spec["sources"] if "sources" in spec else [spec["source"]]
-        self.assertEqual(scope["sourceRepos"].count(FORK), 1)
-        self.assertEqual(sum(source["repoURL"] == FORK for source in sources), 1)
+        self.assertEqual(scope["sourceRepos"].count(ORIGIN), 1)
+        self.assertEqual(sum(source["repoURL"] == ORIGIN for source in sources), 1)
         for source in sources:
             self.assertIn(source["repoURL"], scope["sourceRepos"])
 
-    def test_only_git_origin_and_requested_sha_change(self):
+    def test_only_evaluation_git_sha_changes_without_temporary_overlay(self):
         for env in (*AUTO, *MANUAL):
             revision = SHA if env in MANUAL else None
-            for repo in (ORIGIN, FORK):
-                units = argo_units(env, repo, revision=revision)
-                for name, (project, app) in units.items():
-                    src = ARGO / "applications" / env / (name + ".yaml")
-                    expected = src.read_text().replace(ORIGIN, repo)
-                    if revision:
-                        expected = expected.replace("REQUIRED_GIT_SHA", revision)
-                    self.assertEqual(app, yaml.safe_load(expected))
-                    folder = "common" if name in COMMON and env in AUTO else env
-                    scope = ARGO / "projects" / folder / (app["spec"]["project"] + ".yaml")
-                    self.assertEqual(project, yaml.safe_load(scope.read_text().replace(ORIGIN, repo)))
+            with patch.object(tempfile, "TemporaryDirectory", side_effect=AssertionError("Unexpected overlay")):
+                units = argo_units(env, ORIGIN, revision=revision)
+            for name, (project, app) in units.items():
+                src = ARGO / "applications" / env / (name + ".yaml")
+                expected = src.read_text()
+                if revision:
+                    expected = expected.replace("REQUIRED_GIT_SHA", revision)
+                self.assertEqual(app, yaml.safe_load(expected))
+                folder = "common" if name in COMMON and env in AUTO else env
+                scope = ARGO / "projects" / folder / (app["spec"]["project"] + ".yaml")
+                self.assertEqual(project, yaml.safe_load(scope.read_text()))
         with self.assertRaises(ValueError):
-            argo_units("eks", FORK, revision=SHA)
+            argo_units("eks", ORIGIN, revision=SHA)
         with self.assertRaises(ValueError):
-            argo_units("local-evaluation", FORK, revision="abc123")
+            argo_units("local-evaluation", ORIGIN, revision="abc123")
+
+    def test_another_origin_cannot_redirect_registration(self):
+        for env in (*AUTO, *MANUAL):
+            with self.assertRaisesRegex(ValueError, "fixed Argo CD repository"):
+                argo_units(env, "https://github.com/example/GovBiz.git", revision=SHA if env in MANUAL else None)

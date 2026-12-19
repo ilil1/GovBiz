@@ -18,7 +18,7 @@ from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.publication_inputs import git_bytes
 from repository import Fork
 
-FORK = Fork("alice/project")
+FORK = Fork("ilil1/GovBiz")
 TAG = "govbiz-local/v1.123.1"
 
 

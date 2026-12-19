@@ -127,7 +127,7 @@ class PlatformReleaseTests(unittest.TestCase):
         docs = []
         for profile, name in (("qdrant", "govbiz-data-qdrant"), ("prefect", "govbiz-evaluation-prefect"),
                               ("langfuse", "govbiz-observability")):
-            docs.append(argo_units("eks", self.origin)[name][1])
+            docs.append(argo_units("eks", "https://github.com/ilil1/GovBiz.git")[name][1])
             revision = release.latest_tags(self.root, "eks")[profile][1]
             self.assertEqual(revision, self.sha)
             self.assertFalse(git_bytes(self.root, "ls-tree", revision, "--", "release/official"))
@@ -188,7 +188,7 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual(git_bytes(self.root, "ls-remote", "--tags", self.origin), b"")
 
     def test_require_released_baseline_for_each_reviewed_component(self):
-        docs = [argo_units("eks", self.origin)["govbiz-data-core-mysql"][1]]
+        docs = [argo_units("eks", "https://github.com/ilil1/GovBiz.git")["govbiz-data-core-mysql"][1]]
         with self.assertRaisesRegex(ValueError, "Fetch release tags"):
             release.verify_baseline(self.root, self.sha, "eks", docs)
         self.push(20)

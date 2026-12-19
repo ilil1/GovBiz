@@ -16,7 +16,7 @@ from test_evaluation_chart import bundle
 
 class EvaluationSyncTests(unittest.TestCase):
     def setUp(self):
-        self.fork = Fork("fixture/project")
+        self.fork = Fork("ilil1/GovBiz")
         values = bundle()
         for value in values.values():
             value["replicas"] = 0

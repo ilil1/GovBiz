@@ -1,7 +1,7 @@
 # 로컬 Argo CD 자동 배포
 
 [로컬 통합 Application](../argocd/applications/local/govbiz-local.yaml)과 [AppProject](../argocd/projects/local/govbiz-local.yaml)에서 추적 태그와 동기화 정책, 권한을 확인합니다.
-[로컬 등록 구성](../argocd/applications/local/Kustomization)을 kubectl의 내장 Kustomize로 처리한 후 통합 배포에는 `govbiz-local`의 AppProject와 Application만 선택합니다. DB와 공식 차트는 개별 등록합니다.
+[로컬 등록 구성](../argocd/applications/local/Kustomization)을 kubectl의 내장 Kustomize로 처리한 후 통합 배포에는 `govbiz-local`의 AppProject와 Application만 선택합니다. DB와 공식 차트는 개별 등록합니다. 등록할 때 Git 주소는 YAML에 선언된 `https://github.com/ilil1/GovBiz.git`을 사용하며 다른 origin으로 바꾸지 않습니다.
 
 개인 포크 main의 **같은 최신 SHA에 대한 필수 CI 검증 → GHCR 이미지 → 불변 배포 태그 → Argo 자동 동기화**로 연결합니다.
 별도 배포 브랜치나 배포 PR을 만들지 않습니다.

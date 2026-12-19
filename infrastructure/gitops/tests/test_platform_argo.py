@@ -18,7 +18,7 @@ from infrastructure.gitops.scripts.release.app_manifests import argo_units, buil
 from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.publication_inputs import git_bytes
 
-REPO = "https://github.com/example/GovBiz.git"
+REPO = "https://github.com/ilil1/GovBiz.git"
 MSA = "govbiz-msa"
 HELM = argo.ROOT / "infrastructure/gitops/charts"
 

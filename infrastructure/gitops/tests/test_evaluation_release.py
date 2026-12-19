@@ -14,9 +14,13 @@ from infrastructure.gitops.scripts.release import publication_inputs as source
 from infrastructure.gitops.scripts.release import evaluation_release as release
 from infrastructure.gitops.scripts.local import fork_cluster
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT
-from test_deployment import FORK, SourceFixture
+from repository import Fork
+from test_deployment import SourceFixture
 from test_sync_images import FORK as CI_FORK
 from test_sync_images import SHA, ci_results, run
+
+
+FORK = Fork("ilil1/GovBiz")
 
 
 class EvaluationReleaseTests(SourceFixture):
@@ -43,7 +47,7 @@ class EvaluationReleaseTests(SourceFixture):
                     )
         cls.sha = deploy.commit_tree(cls.root, files, cls.sha)
         source.git_bytes(cls.root, "update-ref", "HEAD", cls.sha)
-        cls.receipts = cls.receipts_for(cls.sha)
+        cls.receipts = cls.receipts_for(cls.sha, FORK)
         cls.inputs = {
             path: source.git_bytes(cls.root, "rev-parse", cls.sha + ":" + path)
             .decode()

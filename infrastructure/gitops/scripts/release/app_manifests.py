@@ -1,7 +1,6 @@
 """Build self-contained Kustomize releases and validate existing installation references."""
 
 import json
-import os
 import re
 import subprocess
 import tempfile
@@ -33,35 +32,34 @@ def build(path, kubectl="kubectl"):
 ARGO = Path(__file__).resolve().parents[2] / "argocd"
 
 
-def argo_units(environment, repo, *, revision=None):
-    """Render once per registration plan. Only the requested units will be registered."""
+def argo_units(environment, expected_repo, *, revision=None):
+    """Read the committed registration bundle. Never rewrite repository URLs."""
     if environment not in {"eks", "local", "local-evaluation"}:
         raise ValueError("Unknown Argo CD environment")
-    components = ["repository"]
-    inputs = ["repo=" + repo]
     if environment == "local-evaluation":
         if not re.fullmatch("[0-9a-f]{40}", revision or ""):
             raise ValueError("A pinned Git commit is required")
-        components.append("revision")
-        inputs.append("revision=" + revision)
     elif revision is not None:
         raise ValueError("Unexpected revision override")
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp).resolve()
-        overlay = {
-            "apiVersion": API, "kind": "Kustomization",
-            "resources": [os.path.relpath(ARGO / "applications" / environment, root)],
-            "components": [os.path.relpath(ARGO / "components" / name, root) for name in components],
-            "configMapGenerator": [{
-                "name": "registration", "literals": inputs,
-                "options": {"annotations": {"config.kubernetes.io/local-config": "true"}},
-            }],
-        }
-        (root / "Kustomization").write_text(json.dumps(overlay), encoding="utf-8")
-        rows = build(root)
+
+    rows = build(ARGO / "applications" / environment)
     projects = {r["metadata"]["name"]: r for r in rows if r["kind"] == "AppProject"}
-    return {r["metadata"]["name"]: (projects[r["spec"]["project"]], r)
-            for r in rows if r["kind"] == "Application"}
+    units = {}
+    for app in rows:
+        if app["kind"] != "Application":
+            continue
+        spec = app["spec"]
+        project = projects[spec["project"]]
+        sources = spec["sources"] if "sources" in spec else [spec["source"]]
+        git = [source for source in sources if source["repoURL"] == expected_repo]
+        if len(git) != 1 or expected_repo not in project["spec"]["sourceRepos"]:
+            raise ValueError("Git origin differs from the fixed Argo CD repository")
+        if revision is not None:
+            if git[0]["targetRevision"] != "REQUIRED_GIT_SHA":
+                raise ValueError("Missing evaluation Git SHA placeholder")
+            git[0]["targetRevision"] = revision
+        units[app["metadata"]["name"]] = project, app
+    return units
 
 
 def check_runner(deployment, policy):

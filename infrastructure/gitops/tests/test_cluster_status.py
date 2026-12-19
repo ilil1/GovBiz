@@ -290,7 +290,7 @@ def evaluation_apps():
             },
         }
         for app in argo_plan(
-            SimpleNamespace(url="https://github.com/alice/project.git"),
+            SimpleNamespace(url="https://github.com/ilil1/GovBiz.git"),
             "a" * 40,
             bundle(),
         )
@@ -300,7 +300,7 @@ def evaluation_apps():
 
 class EvaluationApplicationTests(unittest.TestCase):
     def test_dormant_healthy_applications_are_not_runtime_or_publication_proof(self):
-        report = status.evaluation_applications(evaluation_apps(), "alice/project")
+        report = status.evaluation_applications(evaluation_apps(), "ilil1/GovBiz")
         self.assertEqual(report["status"], "OBSERVED")
         self.assertEqual(len(report["applications"]), 2)
         self.assertTrue(all(not item["issues"] for item in report["applications"]))
@@ -315,10 +315,10 @@ class EvaluationApplicationTests(unittest.TestCase):
     def test_component_cannot_use_the_other_evaluation_base(self):
         apps = evaluation_apps()
         apps[0]["spec"]["sources"][1]["path"] = EVALUATION_OVERLAYS["evaluation-runner"]
-        self.assertEqual(status.evaluation_applications(apps, "alice/project")["status"], "ATTENTION")
+        self.assertEqual(status.evaluation_applications(apps, "ilil1/GovBiz")["status"], "ATTENTION")
 
     def test_missing_or_partially_installed_components_remain_explicit(self):
-        report = status.evaluation_applications([], "alice/project")
+        report = status.evaluation_applications([], "ilil1/GovBiz")
         self.assertEqual(report["status"], "NOT_INSTALLED")
         self.assertTrue(
             all(
@@ -326,7 +326,7 @@ class EvaluationApplicationTests(unittest.TestCase):
                 for item in report["applications"]
             )
         )
-        report = status.evaluation_applications(evaluation_apps()[:1], "alice/project")
+        report = status.evaluation_applications(evaluation_apps()[:1], "ilil1/GovBiz")
         self.assertEqual(report["status"], "ATTENTION")
         self.assertEqual(sum(item["present"] for item in report["applications"]), 1)
 
@@ -351,7 +351,7 @@ class EvaluationApplicationTests(unittest.TestCase):
             apps = evaluation_apps()
             change(apps[0])
             with self.subTest(change=change):
-                report = status.evaluation_applications(apps, "alice/project")
+                report = status.evaluation_applications(apps, "ilil1/GovBiz")
                 self.assertEqual(report["status"], "ATTENTION")
                 self.assertIn(
                     "APPLICATION_IDENTITY_MISMATCH", report["applications"][0]["issues"]
@@ -414,7 +414,7 @@ class EvaluationApplicationTests(unittest.TestCase):
             apps = evaluation_apps()
             change(apps[0])
             with self.subTest(expected=expected, change=change):
-                report = status.evaluation_applications(apps, "alice/project")
+                report = status.evaluation_applications(apps, "ilil1/GovBiz")
                 self.assertEqual(report["status"], "ATTENTION")
                 self.assertIn(expected, report["applications"][0]["issues"])
                 self.assertNotIn("PRIVATE", json.dumps(report))
@@ -422,14 +422,14 @@ class EvaluationApplicationTests(unittest.TestCase):
         for app in apps:
             app["spec"]["syncPolicy"].pop("automated")
         self.assertEqual(
-            status.evaluation_applications(apps, "alice/project")["status"], "OBSERVED"
+            status.evaluation_applications(apps, "ilil1/GovBiz")["status"], "OBSERVED"
         )
 
     def test_individually_synced_different_revisions_are_not_a_consistent_bundle(self):
         apps = evaluation_apps()
         apps[0]["spec"]["sources"][1]["targetRevision"] = "b" * 40
         apps[0]["status"]["sync"]["revisions"][1] = "b" * 40
-        report = status.evaluation_applications(apps, "alice/project")
+        report = status.evaluation_applications(apps, "ilil1/GovBiz")
         self.assertEqual(report["status"], "ATTENTION")
         self.assertTrue(
             all(
@@ -445,7 +445,7 @@ class EvaluationApplicationTests(unittest.TestCase):
             "sync": {"status": "PRIVATE", "revision": "PRIVATE"},
             "health": {"status": "PRIVATE", "message": "PRIVATE"},
         }
-        report = status.evaluation_applications(apps, "alice/project")
+        report = status.evaluation_applications(apps, "ilil1/GovBiz")
         self.assertEqual(report["status"], "ATTENTION")
         self.assertNotIn("PRIVATE", json.dumps(report))
         self.assertEqual(report["applications"][0]["sync"], "Unknown")
@@ -491,7 +491,7 @@ class EvaluationApplicationTests(unittest.TestCase):
             report = status.snapshot(
                 Path(directory),
                 {
-                    "repository": "alice/project",
+                    "repository": "ilil1/GovBiz",
                     "namespace": "govbiz-msa",
                     "cluster": "owned",
                     "mode": "gitops",

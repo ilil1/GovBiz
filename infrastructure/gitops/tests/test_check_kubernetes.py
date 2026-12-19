@@ -47,7 +47,7 @@ class KubernetesPolicyTests(unittest.TestCase):
             check_policy(self.local, "eks")
 
     def test_local_application_rejects_wrong_source_sync_and_scope(self):
-        fork = Fork("example/project")
+        fork = Fork("ilil1/GovBiz")
         runtime = {"items": [r for rows in self.local.values() for r in rows if r["kind"] == "Deployment"]}
         project, app = local_release.application(fork, runtime)
         for field, value in (("repoURL", "https://github.com/another/project.git"),

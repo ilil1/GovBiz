@@ -36,7 +36,7 @@ class DormantStatusTests(unittest.TestCase):
         }
 
     def setUp(self):
-        self.fork = Fork("fixture/project")
+        self.fork = Fork("ilil1/GovBiz")
         self.settings = {
             "mode": "gitops",
             "repository": self.fork.repository,

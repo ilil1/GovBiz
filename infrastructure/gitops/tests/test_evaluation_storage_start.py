@@ -22,7 +22,7 @@ class StorageStartTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.fork = Fork("fixture/project")
+        cls.fork = Fork("ilil1/GovBiz")
         values = bundle()
         for name, value in values.items():
             value["replicas"] = 0
@@ -77,7 +77,6 @@ class StorageStartTests(unittest.TestCase):
         observed = {}
         for app in apps:
             name = app["metadata"]["name"]
-            component = release.component(app)
             spec = app["spec"]
             sources = ({"sources": copy.deepcopy(spec["sources"])} if "sources" in spec
                        else {"source": copy.deepcopy(spec["source"])})

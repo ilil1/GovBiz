@@ -95,7 +95,7 @@ def check_overlay(profile, root=REPOSITORY_ROOT):
         workloads, _ = render_apps(checkout, profile, images)
     check_policy(workloads, profile)
     if profile == "local":
-        fork = Fork("fixture/govbiz")
+        fork = Fork("ilil1/GovBiz")
         runtime = {"items": [row for rows in workloads.values() for row in rows if row["kind"] == "Deployment"]}
         project, app = local_release.application(fork, runtime)
         check_local_argo(project, app, fork.url, workloads)

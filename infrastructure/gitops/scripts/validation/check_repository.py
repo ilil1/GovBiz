@@ -16,7 +16,6 @@ REQUIRED = (
     "argocd/argocd-config.yaml",
     *(f"argocd/applications/{env}/Kustomization" for env in ("eks", "local", "local-evaluation")),
     *(f"argocd/projects/{env}/Kustomization" for env in ("common", "eks", "local", "local-evaluation")),
-    *(f"argocd/components/{key}/Kustomization" for key in ("repository", "revision")),
     "argocd/scripts/platform_argo.py",
     "scripts/helm/official_charts.py",
     "argocd/README.md",

@@ -44,7 +44,7 @@ class SourceFixture(unittest.TestCase):
         cls.receipts = cls.receipts_for(cls.sha)
 
     @classmethod
-    def receipts_for(cls, sha):
+    def receipts_for(cls, sha, fork=FORK):
         result = []
         release = (
             bundle.git_bytes(cls.root, "rev-parse", sha + ":infrastructure/release")
@@ -71,7 +71,7 @@ class SourceFixture(unittest.TestCase):
                     **provenance,
                     "visibility": "public",
                     "service": service,
-                    "repository": FORK.image(service),
+                    "repository": fork.image(service),
                     "digest": "sha256:" + str(index) * 64,
                     "platform": "linux/amd64",
                     "verifiedRevision": sha,
