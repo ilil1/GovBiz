@@ -10,7 +10,8 @@ import yaml
 from rendered_argo import rendered_units
 
 from infrastructure.gitops.scripts.argocd import registration
-from infrastructure.gitops.scripts.argocd.registration import ARGO, evaluation_units
+from infrastructure.gitops.scripts.argocd.registration import ARGO
+from infrastructure.gitops.scripts.release.evaluation_release import evaluation_units
 from infrastructure.gitops.scripts.helm import official_charts as official
 from infrastructure.gitops.scripts.release import platform_release as platform
 

@@ -303,7 +303,7 @@ class PlatformArgoTests(unittest.TestCase):
 
             result = io.StringIO()
             with (patch("sys.argv", args), redirect_stdout(result),
-                  patch.object(argo, "evaluation_units", side_effect=AssertionError("Unexpected YAML scan")),
+                  patch("infrastructure.gitops.scripts.release.evaluation_release.evaluation_units", side_effect=AssertionError("Unexpected YAML scan")),
                   patch.object(subprocess, "check_output", side_effect=dry_run)):
                 with self.assertRaises(SystemExit):
                     argo.main()

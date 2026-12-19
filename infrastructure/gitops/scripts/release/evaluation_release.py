@@ -11,12 +11,14 @@ from pathlib import Path
 from urllib.parse import quote
 import sys
 
+import yaml
+
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
 from infrastructure.gitops.scripts.local import fork_cluster, prefect_chart
-from infrastructure.gitops.scripts.argocd.registration import evaluation_units
+from infrastructure.gitops.scripts.argocd.registration import ARGO, git_source, identity
 from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_INPUTS, EVALUATION_OVERLAYS
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, local_templates, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
@@ -184,6 +186,27 @@ def checked_runner_receipt(root, fork, sha, release, get=api):
 
 def component(app):
     return app["metadata"]["name"].removeprefix(PROJECT + "-")
+
+
+def evaluation_units(expected_repo, *, revision):
+    """Pin only the Git sources in the two local evaluation Applications."""
+    if not re.fullmatch("[0-9a-f]{40}", revision or ""):
+        raise ValueError("A pinned Git commit is required")
+    project = yaml.safe_load((ARGO / "projects/local-evaluation" / f"{PROJECT}.yaml").read_bytes())
+    if identity(project) != ("argocd", "AppProject", PROJECT):
+        raise ValueError("Unexpected evaluation project")
+    units = {}
+    for component in COMPONENTS:
+        name = f"{PROJECT}-{component}"
+        app = yaml.safe_load((ARGO / "applications/local-evaluation" / f"{name}.yaml").read_bytes())
+        if identity(app) != ("argocd", "Application", name) or app["spec"]["project"] != PROJECT:
+            raise ValueError("Unexpected evaluation application: " + name)
+        source = git_source(project, app, expected_repo)
+        if source["targetRevision"] != "REQUIRED_GIT_SHA":
+            raise ValueError("Missing evaluation Git SHA placeholder")
+        source["targetRevision"] = revision
+        units[name] = project, app
+    return units
 
 
 def argo_plan(fork, sha, values, *, rendered=None, root=prefect_chart.ROOT):

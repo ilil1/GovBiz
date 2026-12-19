@@ -29,28 +29,6 @@ def git_source(project, app, expected_repo):
     return git[0]
 
 
-def evaluation_units(expected_repo, *, revision):
-    """Pin only the Git sources in the two local evaluation Applications."""
-    if not re.fullmatch("[0-9a-f]{40}", revision or ""):
-        raise ValueError("A pinned Git commit is required")
-    project_name = "govbiz-evaluation"
-    project = yaml.safe_load((ARGO / "projects/local-evaluation/govbiz-evaluation.yaml").read_bytes())
-    if identity(project) != ("argocd", "AppProject", project_name):
-        raise ValueError("Unexpected evaluation project")
-    units = {}
-    for component in ("prefect", "evaluation-runner"):
-        name = f"{project_name}-{component}"
-        app = yaml.safe_load((ARGO / "applications/local-evaluation" / f"{name}.yaml").read_bytes())
-        if identity(app) != ("argocd", "Application", name) or app["spec"]["project"] != project_name:
-            raise ValueError("Unexpected evaluation application: " + name)
-        source = git_source(project, app, expected_repo)
-        if source["targetRevision"] != "REQUIRED_GIT_SHA":
-            raise ValueError("Missing evaluation Git SHA placeholder")
-        source["targetRevision"] = revision
-        units[name] = project, app
-    return units
-
-
 def identity(row):
     return row["metadata"]["namespace"], row["kind"], row["metadata"]["name"]
 

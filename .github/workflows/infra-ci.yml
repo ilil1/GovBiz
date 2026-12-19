@@ -171,7 +171,7 @@ jobs:
           python -B scripts/release/local_release.py register --help | grep -F -- '--context'
           local_usage="$(python -B scripts/release/local_release.py application --help)"
           grep -Fq -- '--print-path' <<< "$local_usage"
-          git ls-files --error-unmatch tests/test_local_release.py tests/test_evaluation_registration.py >/dev/null
+          git ls-files --error-unmatch tests/test_local_release.py tests/test_evaluation_registration.py tests/test_evaluation_sync.py scripts/release/evaluation_release.py >/dev/null
           python -B scripts/release/evaluation_release.py --help >/dev/null
           python -B ../backup/scripts/ops_db_snapshot.py --help >/dev/null
       - name: Check public deployment review commands
