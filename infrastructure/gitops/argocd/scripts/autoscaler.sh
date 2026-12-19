@@ -7,8 +7,7 @@ jq -es '
   length == 1 and (.[0] |
     .kind == "Deployment" and .metadata.namespace == "kube-system" and
     .metadata.name == "cluster-autoscaler" and .metadata.deletionTimestamp == null and
-    ((.metadata.annotations["argocd.argoproj.io/tracking-id"] // "") |
-      . == "" or startswith("govbiz-cluster-autoscaler:")) and
+    (.metadata.annotations["argocd.argoproj.io/tracking-id"] // "") == "" and
     (.spec.template.spec |
       .serviceAccountName == "cluster-autoscaler" and
       (.containers | length == 1) and
@@ -18,7 +17,7 @@ jq -es '
         .livenessProbe.httpGet.path == "/health-check" and .livenessProbe.httpGet.port == "health" and
         .livenessProbe.initialDelaySeconds == 60 and .livenessProbe.periodSeconds == 20))
   )' >/dev/null || {
-  echo 'Check the existing Autoscaler owner, ServiceAccount and health probe before syncing' >&2
+  echo 'Check the existing Autoscaler owner, ServiceAccount and health probe before initial registration' >&2
   exit 1
 }
 cat ../cluster-autoscaler/application.yaml

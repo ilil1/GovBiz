@@ -114,6 +114,17 @@ class ClusterAutoscalerTests(unittest.TestCase):
             del rendered["metadata"]["annotations"]
         self.assertEqual(rendered, live)
 
+    def test_initial_registration_rejects_any_argo_owner(self):
+        for owner in ("govbiz-cluster-autoscaler", "another-app"):
+            with self.subTest(owner=owner):
+                live = json.loads(json.dumps(self.objects["Deployment"]))
+                live["metadata"]["annotations"] = {
+                    "argocd.argoproj.io/tracking-id": f"{owner}:apps/Deployment:kube-system/cluster-autoscaler"
+                }
+                result = self.application(live)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+
     def test_registration_requires_existing_probe(self):
         live = self.objects["Deployment"]
         self.assertNotEqual(self.application({}).returncode, 0)

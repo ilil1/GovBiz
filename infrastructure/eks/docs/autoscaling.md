@@ -48,7 +48,7 @@ Multiple Sources로 연결한다. EKS 1.36에 맞춰 이미지 v1.36.0과 digest
 
 **신규 설치** · 차트는 헬스체크 지연과 주기를 설정할 수 없다. Argo CD가 최초 생성할 때는
 기존 필드를 보존할 수 없으므로 최초 한 번만 [초기 렌더링](../../gitops/official-charts/cluster-autoscaler/render.sh)으로
-RBAC와 Deployment를 준비한다. 기존 설치는 이 단계를 건너뛴다. 일부 리소스만 존재하면 먼저 소유권과 차이를 확인한다.
+RBAC와 Deployment를 준비한다. 일부 리소스만 존재하면 먼저 소유권과 차이를 확인한다.
 
 ```sh
 # 저장소 루트에서 EKS 컨텍스트를 확인한다.
@@ -78,21 +78,20 @@ git fetch --tags origin "refs/heads/$branch:refs/remotes/origin/$branch" &&
   kubectl diff -f official-charts/cluster-autoscaler/eks/rbac.yaml
 ```
 
-등록 스크립트는 Deployment의 소유자 표시, ServiceAccount, health 포트 8085,
-`/health-check`, 시작 대기 60초와 검사 주기 20초를 확인한다.
+**최초 등록** · 등록 스크립트는 Argo CD의 `tracking-id`가 이미 지정된 Deployment를 거부한다.
+ServiceAccount, health 포트 8085, `/health-check`, 시작 대기 60초와 검사 주기 20초를 확인한 뒤
+검사가 통과하면 AppProject와 Application을 순서대로 생성한다.
 
 ```sh
 app=$(mktemp)
 kubectl -n kube-system get deployment cluster-autoscaler -o json |
-  sh argocd/scripts/autoscaler.sh > "$app"
+  sh argocd/scripts/autoscaler.sh > "$app" &&
+  kubectl create -f argocd/cluster-autoscaler/project.yaml &&
+  kubectl create -f "$app"
 ```
 
-- 최초 등록은 검사 성공 후 `kubectl create -f argocd/cluster-autoscaler/project.yaml && kubectl create -f "$app"`을 실행한다.
-- 기존 수동 Application은 검사 성공 후 `kubectl diff -f "$app"`으로 대상과 변경을 확인하고
-  `kubectl apply -f "$app"`으로 한 번 전환한다. 별도 Application을 중복 생성하지 않는다.
-
 이후 Argo CD는 브랜치 변경을 감지하면 자동 동기화한다. prune과 selfHeal은 끈다.
-Synced/Healthy 상태와 헬스체크를 다시 확인한다. 차트 버전을 올릴 때는 새 브랜치 발행 후
+등록 후에는 Argo CD에서 Synced/Healthy 상태를 확인하고 `kubectl -n kube-system describe deployment cluster-autoscaler`로 헬스체크를 확인한다. 차트 버전을 올릴 때는 새 브랜치 발행 후
 Application의 차트 버전과 브랜치 경로를 함께 갱신한다.
 
 `RespectIgnoreDifferences=true`는 기존 Deployment의 포트 이름과 프로브 관련 네 필드를 보존한다.
