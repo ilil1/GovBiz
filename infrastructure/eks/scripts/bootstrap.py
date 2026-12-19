@@ -173,7 +173,9 @@ def create_once(row, installation):
     kube(*ns, "create", "-f", "-", data=json.dumps(row))
 
 
-REGISTRATION_PATHS = {"platform": "platform", "gateway": "gateway", "apps": "services"}
+AUTOSCALER = ROOT / official.UPSTREAM / "cluster-autoscaler"
+REGISTRATION_PATHS = {"platform": "platform", "gateway": "gateway", "apps": "services",
+                      "autoscaler": "platform/cluster-autoscaler"}
 
 
 def registration_state(row, installation):
@@ -412,13 +414,146 @@ def provision(config, account):
             raise ValueError("EKS_RELEASE_ENABLED is not true")
         stages = plan(config)
         installation = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:32]
-        install(stages, installation, argo.decode(), sha, account)
+        if not core_installed(stages, installation):
+            install(stages, installation, argo.decode(), sha, account)
+        install_autoscaler(installation, sha, account)
 
 
-def register_autoscaler():
-    """Register separately in the current context after AWS and probe setup."""
+def core_installed(stages, installation):
+    # Resume without applying Argo Core again or dispatching another release.
+    for row in stages["secrets"] + stages["claims"]:
+        if needs_creation(row, installation):
+            return False
+    for stage in ("platform", "gateway", "apps"):
+        rows = stages[stage]
+        if any(registration_state(row, installation) != "registered" for row in rows):
+            return False
+        if not ready(rows):
+            return False
+    return True
+
+
+def autoscaler_pending(account):
+    def aws(service, operation, *args):
+        return gitops.release.aws(service, operation, *args, "--region", "ap-southeast-2")
+
+    cluster = ("--cluster-name", "govbiz-eks")
+    if "eks-pod-identity-agent" not in aws("eks", "list-addons", *cluster)["addons"]:
+        return "eks-pod-identity-agent missing"
+    agent = aws("eks", "describe-addon", *cluster, "--addon-name", "eks-pod-identity-agent")
+    if agent["addon"]["status"] != "ACTIVE":
+        return "Pod Identity agent not active"
+    links = aws("eks", "list-pod-identity-associations", *cluster, "--namespace", "kube-system",
+                "--service-account", "cluster-autoscaler")["associations"]
+    if not links:
+        return "missing kube-system/cluster-autoscaler Pod Identity"
+    if len(links) != 1:
+        raise ValueError("Ambiguous Autoscaler Pod Identity")
+    link = aws("eks", "describe-pod-identity-association", *cluster,
+               "--association-id", links[0]["associationId"])["association"]
+    if (link["namespace"] != "kube-system" or link["serviceAccount"] != "cluster-autoscaler"
+            or not link["roleArn"].startswith(f"arn:aws:iam::{account}:role/")):
+        raise ValueError("Unexpected Autoscaler Pod Identity")
+    groups = aws("eks", "list-nodegroups", *cluster)["nodegroups"]
+    if not {"application", "observability"} <= set(groups):
+        return "missing expected managed node groups"
+    tags = yaml.safe_load((AUTOSCALER / "eks/values.yaml").read_text())["autoDiscovery"]["tags"]
+    required = dict(tag.split("=", 1) for tag in tags)
+    for pool, maximum in (("application", 2), ("observability", 1)):
+        group = aws("eks", "describe-nodegroup", *cluster, "--nodegroup-name", pool)["nodegroup"]
+        size = group["scalingConfig"]
+        if group["status"] != "ACTIVE" or (size["minSize"], size["maxSize"]) != (1, maximum):
+            return f"{pool} must be ACTIVE with min=1 max={maximum}"
+        names = {item["name"] for item in group["resources"]["autoScalingGroups"]}
+        if not names:
+            return f"missing {pool} ASG"
+        live = aws("autoscaling", "describe-auto-scaling-groups",
+                   "--auto-scaling-group-names", *sorted(names))["AutoScalingGroups"]
+        if {item["AutoScalingGroupName"] for item in live} != names:
+            return f"missing {pool} ASG metadata"
+        for item in live:
+            actual = {tag["Key"]: tag["Value"] for tag in item["Tags"]}
+            if required.items() <= actual.items():
+                if pool != "application":
+                    raise ValueError("Autoscaler discovery tags on observability ASG")
+            elif pool == "application":
+                return "missing Autoscaler discovery tags on application ASG"
+    return None
+
+
+def seed_autoscaler(installation):
+    rows = list(yaml.safe_load_all(command("sh", str(AUTOSCALER / "render.sh"))))
+    kinds = {"ServiceAccount", "Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding", "Deployment"}
+    if len(rows) != len(kinds) or {row["kind"] for row in rows} != kinds:
+        raise ValueError("Unexpected Autoscaler manifests")
+    missing = []
+    for row in sorted(rows, key=lambda item: item["kind"] == "Deployment"):
+        kind, meta = row["kind"], row["metadata"]
+        namespace = None if kind.startswith("Cluster") else "kube-system"
+        if meta["name"] != "cluster-autoscaler" or meta.get("namespace") != namespace:
+            raise ValueError("Unexpected Autoscaler resource")
+        args = ["-n", namespace] if namespace else []
+        raw = kube(*args, "get", kind.lower(), meta["name"], "--ignore-not-found", "-o", "json")
+        if not raw:
+            missing.append(row)
+            continue
+        current = json.loads(raw)
+        labels = current["metadata"].get("labels", {})
+        if (current["metadata"].get("deletionTimestamp") or labels.get("govbiz.io/bootstrap") != installation
+                or current["metadata"].get("annotations", {}).get("argocd.argoproj.io/tracking-id")):
+            raise ValueError("Unmanaged Autoscaler resource: " + kind)
+        if kind == "Deployment":
+            check_autoscaler_probe(current)
+        elif any(current.get(key) != row.get(key) for key in ("rules", "roleRef", "subjects", "aggregationRule")):
+            raise ValueError("Autoscaler RBAC changed: " + kind)
+    for row in missing:
+        create_once(row, installation)
+    kube("-n", "kube-system", "rollout", "status", "deployment/cluster-autoscaler",
+         "--timeout=300s", timeout=320)
+    check_autoscaler_probe(json.loads(kube("-n", "kube-system", "get", "deployment",
+                                           "cluster-autoscaler", "-o", "json")))
+
+
+def install_autoscaler(installation, sha, account):
+    rows = registration_names(["govbiz-cluster-autoscaler"])
+    # A previously registered standalone Application remains under its original ownership.
+    raw = kube("-n", "argocd", "get", "application", "govbiz-cluster-autoscaler",
+               "--ignore-not-found", "-o", "json")
+    if raw:
+        app = json.loads(raw)
+        meta = app["metadata"]
+        if not meta.get("labels", {}).get("govbiz.io/bootstrap") and not any(
+                entry.get("manager", "").startswith("govbiz-bootstrap-") for entry in meta.get("managedFields", [])):
+            if (meta.get("deletionTimestamp") or app["spec"]["project"] != "govbiz-cluster-autoscaler"
+                    or app["spec"]["destination"]["namespace"] != "kube-system"):
+                raise ValueError("Unexpected existing Autoscaler Application")
+            print("Existing standalone Autoscaler Application left unchanged.")
+            return
+    states = [registration_state(row, installation) for row in rows]
+    if states[1] is None:
+        try:
+            reason = autoscaler_pending(account)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            raise ValueError("AWS Autoscaler checks failed; verify read permissions and connectivity") from error
+        if reason:
+            print(f"Cluster Autoscaler deferred: {reason}. Repeat --install after AWS setup.", file=sys.stderr)
+            return
+        version = yaml.safe_load((AUTOSCALER / "chart.lock.yaml").read_text())["version"]
+        name = "cluster-autoscaler"
+        branch = official.branch(name, "eks", version)
+        command("git", "fetch", "--tags", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}")
+        verify_profiles(ROOT, sha, "eks", {name}, {name: branch})
+        check_source(sha)
+        seed_autoscaler(installation)
+        check_source(sha)
+    if states != ["registered", "registered"]:
+        create_registrations("autoscaler", rows, installation)
+    wait_for(lambda: ready(rows), "Check Cluster Autoscaler synchronization")
+    print("Cluster Autoscaler synced and healthy.")
+
+
+def check_autoscaler_probe(live):
     name = "cluster-autoscaler"
-    live = json.loads(kube("-n", "kube-system", "get", "deployment", name, "-o", "json"))
     metadata = live.get("metadata", {})
     pod = live.get("spec", {}).get("template", {}).get("spec", {})
     containers = pod.get("containers") or []
@@ -435,6 +570,12 @@ def register_autoscaler():
             or probe.get("initialDelaySeconds") != 60 or probe.get("periodSeconds") != 20):
         raise ValueError("Check the Autoscaler owner, ServiceAccount and health probe before registration")
 
+
+def register_autoscaler():
+    """Register separately in the current context after AWS and probe setup."""
+    name = "cluster-autoscaler"
+    live = json.loads(kube("-n", "kube-system", "get", "deployment", name, "-o", "json"))
+    check_autoscaler_probe(live)
     # create -k can partially succeed. Check both names before any write.
     for kind in ("appprojects.argoproj.io", "applications.argoproj.io"):
         existing = kube("-n", "argocd", "get", kind, "govbiz-cluster-autoscaler", "--ignore-not-found", "-o", "name")
@@ -470,7 +611,7 @@ def main():
     config = json.loads(args.config.read_text())
     if args.install:
         provision(config, args.install)
-        print("Argo applications are synced and healthy. Web promotion was excluded.")
+        print("Core EKS applications synced and healthy. Web promotion was excluded.")
     else:
         print("Offline plan:", {name: len(rows) for name, rows in plan(config).items()})
 

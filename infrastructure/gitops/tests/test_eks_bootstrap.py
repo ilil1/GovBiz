@@ -143,12 +143,14 @@ class BootstrapTests(unittest.TestCase):
             self.assertNotIn("spec", update)
             merge(obj, update)
 
-        for stage, folder in (("platform", "platform"), ("gateway", "gateway"), ("apps", "services")):
+        stages = {**self.rows, "autoscaler": fresh.registration_names(["govbiz-cluster-autoscaler"])}
+        for stage, folder in (("platform", "platform"), ("gateway", "gateway"), ("apps", "services"),
+                              ("autoscaler", "platform/cluster-autoscaler")):
             live = {}
             with patch.object(fresh, "kube", side_effect=kube), patch.object(
                 fresh.tempfile, "TemporaryDirectory", side_effect=AssertionError("Unexpected temporary overlay")
             ):
-                fresh.create_registrations(stage, self.rows[stage], "ours")
+                fresh.create_registrations(stage, stages[stage], "ours")
             for row in live.values():
                 meta = row["metadata"]
                 self.assertEqual(meta.pop("labels"), {"govbiz.io/bootstrap": "ours"})
@@ -156,7 +158,7 @@ class BootstrapTests(unittest.TestCase):
                     meta.pop(key)
             self.assertCountEqual(
                 [{"kind": row["kind"], "metadata": row["metadata"]} for row in live.values()],
-                self.rows[stage],
+                stages[stage],
             )
 
     def test_registered_objects_skipped_and_conflicts_stop_entire_stage(self):
@@ -339,13 +341,17 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "plan", return_value=self.rows) as plan,
             patch.object(fresh, "dispatch") as workflow,
             patch.object(fresh, "start_bootstrap") as start,
+            patch.object(fresh, "core_installed", side_effect=[False, True]),
+            patch.object(fresh, "install_autoscaler") as autoscaler,
             patch.object(fresh, "install") as install,
         ):
             fresh.provision(self.inputs, account)
-        plan.assert_called_once_with(self.inputs)
+            fresh.provision(self.inputs, account)
+        self.assertEqual(plan.call_args_list, [call(self.inputs), call(self.inputs)])
+        self.assertEqual(autoscaler.call_args_list, [call(install.call_args.args[1], sha, account)] * 2)
         workflow.assert_not_called()
         start.assert_not_called()
-        ci.assert_called_once_with(sha)
+        self.assertEqual(ci.call_args_list, [call(sha), call(sha)])
         install.assert_called_once()
 
     def test_failed_or_skipped_platform_job_blocks_even_matching_tags(self):
@@ -393,3 +399,157 @@ class BootstrapTests(unittest.TestCase):
     def test_reject_incomplete_inputs_before_contacting_a_cluster(self):
         with self.assertRaisesRegex(ValueError, "Fill all external inputs"):
             fresh.plan(fresh.template())
+
+
+class AutoscalerBootstrapTests(unittest.TestCase):
+    account = "123456789012"
+
+    def test_aws_prerequisites_are_read_only_and_pool_specific(self):
+        def aws(service, action, *args):
+            self.assertEqual(args[-2:], ("--region", "ap-southeast-2"))
+            if action == "list-addons":
+                return {"addons": [] if case == "agent" else ["eks-pod-identity-agent"]}
+            if action == "describe-addon":
+                return {"addon": {"status": "ACTIVE"}}
+            if action == "list-pod-identity-associations":
+                return {"associations": [] if case == "identity" else [{"associationId": "id"}]}
+            if action == "describe-pod-identity-association":
+                return {"association": {"namespace": "kube-system", "serviceAccount": "cluster-autoscaler",
+                                        "roleArn": f"arn:aws:iam::{self.account}:role/autoscaler"}}
+            if action == "list-nodegroups":
+                return {"nodegroups": ["application", "observability"]}
+            pool = args[-3]
+            if action == "describe-nodegroup":
+                maximum = 2 if pool == "application" and case != "size" else 1
+                return {"nodegroup": {"status": "ACTIVE", "scalingConfig": {"minSize": 1, "maxSize": maximum},
+                                      "resources": {"autoScalingGroups": [{"name": pool}]}}}
+            self.assertEqual(action, "describe-auto-scaling-groups")
+            tags = []
+            if (pool == "application" and case != "tags") or case == "unsafe":
+                tags = [{"Key": key, "Value": value} for key, value in [
+                    ("k8s.io/cluster-autoscaler/enabled", "true"),
+                    ("k8s.io/cluster-autoscaler/govbiz-eks", "owned"), ("govbiz.io/workload-pool", "application")]]
+            return {"AutoScalingGroups": [{"AutoScalingGroupName": pool, "Tags": tags}]}
+
+        with patch.object(fresh.gitops.release, "aws", side_effect=aws):
+            for case in ("agent", "identity", "size", "tags"):
+                with self.subTest(case=case):
+                    self.assertTrue(fresh.autoscaler_pending(self.account))
+            case = "unsafe"
+            with self.assertRaisesRegex(ValueError, "observability"):
+                fresh.autoscaler_pending(self.account)
+            case = "ready"
+            self.assertIsNone(fresh.autoscaler_pending(self.account))
+
+    def test_defer_retry_and_completed_registration(self):
+        with (
+            patch.object(fresh, "kube", return_value=""),
+            patch.object(fresh, "registration_state", side_effect=[None, None, "registered", None,
+                                                                   "registered", "registered"]),
+            patch.object(fresh, "autoscaler_pending", side_effect=["missing tags", None]) as aws,
+            patch.object(fresh, "command") as command,
+            patch.object(fresh, "check_source") as ci,
+            patch.object(fresh, "verify_profiles") as verify,
+            patch.object(fresh, "seed_autoscaler") as seed,
+            patch.object(fresh, "create_registrations") as register,
+            patch.object(fresh, "ready", return_value=True),
+        ):
+            fresh.install_autoscaler("ours", "sha", self.account)
+            command.assert_not_called()
+            seed.assert_not_called()
+            register.assert_not_called()
+            fresh.install_autoscaler("ours", "sha", self.account)
+            fresh.install_autoscaler("ours", "sha", self.account)
+            self.assertEqual(aws.call_count, 2)
+            verify.assert_called_once()
+            self.assertEqual(ci.call_count, 2)
+            seed.assert_called_once_with("ours")
+            register.assert_called_once_with("autoscaler", fresh.registration_names(["govbiz-cluster-autoscaler"]), "ours")
+
+    def test_existing_core_requires_owned_resources_and_healthy_apps(self):
+        with (
+            patch.object(fresh, "needs_creation", return_value=False) as missing,
+            patch.object(fresh, "registration_state", return_value="registered") as state,
+            patch.object(fresh, "ready", return_value=True) as ready,
+        ):
+            stages = dict.fromkeys(("platform", "apps", "gateway", "claims", "secrets"), [{}])
+            self.assertTrue(fresh.core_installed(stages, "ours"))
+            ready.return_value = False
+            self.assertFalse(fresh.core_installed(stages, "ours"))
+            state.side_effect = ValueError("Unmanaged")
+            with self.assertRaisesRegex(ValueError, "Unmanaged"):
+                fresh.core_installed(stages, "ours")
+            missing.return_value = True
+            self.assertFalse(fresh.core_installed(stages, "ours"))
+
+    def test_seed_creates_only_missing_resources_and_rejects_rbac_changes(self):
+        rendered = fresh.command("sh", str(fresh.AUTOSCALER / "render.sh"))
+        live = {row["kind"].lower(): row for row in yaml.safe_load_all(rendered)}
+        for row in live.values():
+            row["metadata"].setdefault("labels", {})["govbiz.io/bootstrap"] = "ours"
+        deployment = live.pop("deployment")
+        live.pop("rolebinding")
+
+        def kube(*args, **kwargs):
+            if "rollout" in args:
+                return ""
+            if "--ignore-not-found" not in args:
+                return json.dumps(deployment)
+            kind = args[args.index("get") + 1]
+            return json.dumps(live[kind]) if kind in live else ""
+
+        with (patch.object(fresh, "command", return_value=rendered),
+              patch.object(fresh, "kube", side_effect=kube),
+              patch.object(fresh, "create_once") as create):
+            fresh.seed_autoscaler("ours")
+            self.assertEqual([item.args[0]["kind"] for item in create.call_args_list], ["RoleBinding", "Deployment"])
+            create.reset_mock()
+            live["role"]["rules"] = []
+            with self.assertRaisesRegex(ValueError, "RBAC changed"):
+                fresh.seed_autoscaler("ours")
+            create.assert_not_called()
+
+    def test_manual_application_is_not_adopted(self):
+        app = {"metadata": {}, "spec": {"project": "govbiz-cluster-autoscaler",
+                                       "destination": {"namespace": "kube-system"}}}
+        with (patch.object(fresh, "kube", return_value=json.dumps(app)) as kube,
+              patch.object(fresh, "autoscaler_pending", side_effect=AssertionError),
+              patch.object(fresh, "create_registrations", side_effect=AssertionError)):
+            fresh.install_autoscaler("ours", "sha", self.account)
+            self.assertEqual(kube.call_count, 1)
+            self.assertIn("get", kube.call_args.args)
+
+    def test_aws_query_errors_and_unpublished_inputs_block_creation(self):
+        with (
+            patch.object(fresh, "kube", return_value=""),
+            patch.object(fresh, "command"),
+            patch.object(fresh, "autoscaler_pending", side_effect=[subprocess.CalledProcessError(1, "aws"), None]),
+            patch.object(fresh, "verify_profiles", side_effect=ValueError("unpublished branch")) as verify,
+            patch.object(fresh, "seed_autoscaler", side_effect=AssertionError),
+            patch.object(fresh, "create_registrations", side_effect=AssertionError),
+        ):
+            with self.assertRaisesRegex(ValueError, "AWS Autoscaler checks failed"):
+                fresh.install_autoscaler("ours", "sha", self.account)
+            verify.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "unpublished branch"):
+                fresh.install_autoscaler("ours", "sha", self.account)
+
+    def test_empty_cluster_seeds_rbac_before_deployment(self):
+        rendered = fresh.command("sh", str(fresh.AUTOSCALER / "render.sh"))
+        rows = list(yaml.safe_load_all(rendered))
+        deployment = next(row for row in rows if row["kind"] == "Deployment")
+        created = []
+
+        def kube(*args, **kwargs):
+            if "create" in args:
+                row = json.loads(kwargs["data"])
+                self.assertEqual(row["metadata"]["labels"]["govbiz.io/bootstrap"], "ours")
+                created.append(row["kind"])
+            if "get" in args and "--ignore-not-found" not in args:
+                return json.dumps(deployment)
+            return ""
+
+        with patch.object(fresh, "command", return_value=rendered), patch.object(fresh, "kube", side_effect=kube):
+            fresh.seed_autoscaler("ours")
+        self.assertCountEqual(created, [row["kind"] for row in rows])
+        self.assertEqual(created[-1], "Deployment")

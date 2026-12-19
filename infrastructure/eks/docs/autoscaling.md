@@ -39,57 +39,32 @@ kubectl get pdb -n govbiz-evaluation -o yaml
 
 ### Cluster Autoscaler 설치
 
-AWS 준비 1~5단계와 Argo CD Core 설치를 마친 뒤 관리자가 별도로 등록한다.
+[EKS 최초 설치](bootstrap.md)의 마지막 단계에서 AWS 준비 상태를 확인한다. [AWS 준비 절차](#적용-순서)의 2~5단계를 참고한다.
+기본 `cluster.yaml`은 application 최대 1대이므로 그대로 두면 자동 확장만 보류된다. 설치 도구는 노드 수나 AWS 설정을 변경하지 않는다.
+
+- 시드니의 `govbiz-eks`에서 Pod Identity 에이전트의 ACTIVE 상태와 `kube-system/cluster-autoscaler`의 동일 계정 역할 연결을 확인한다.
+- application은 최소 1대·최대 2대, observability는 1대 고정이어야 한다. 두 그룹이 ACTIVE이고 application ASG에만 세 가지 검색 태그가 모두 있어야 한다.
+- 관리자 계정에 EKS 애드온·Pod Identity 연결·노드 그룹 목록 및 상세 조회와 Auto Scaling 그룹 조회 권한이 필요하다. AWS 조회 오류나 observability의 잘못된 검색 태그가 발견되면 해당 단계가 실패한다.
+- 조건이 부족하면 기본 서비스는 그대로 유지하고 보류 사유를 출력한다. AWS 준비 후 기존 설정으로 `bootstrap.py --install`을 다시 실행한다. 실제 IAM 권한과 노드 확장 동작은 배포 후 별도로 확인한다.
+
 [Application](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/govbiz-cluster-autoscaler.yaml)은 공식 Helm 저장소의
 Cluster Autoscaler 9.61.0과 배포 브랜치의 [EKS values](../../gitops/official-charts/cluster-autoscaler/eks/values.yaml)를
 Multiple Sources로 연결한다. EKS 1.36에 맞춰 이미지 v1.36.0과 digest를 유지한다.
 [AppProject](../../gitops/argocd/projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml)는 kube-system의 Deployment만 허용한다.
 기존 ServiceAccount와 Role·ClusterRole 및 바인딩은 관리자가 유지하며 Argo CD에 RBAC 변경 권한을 추가하지 않는다.
 
-**신규 설치** · 차트는 헬스체크 지연과 주기를 설정할 수 없다. Argo CD가 최초 생성할 때는
-기존 필드를 보존할 수 없으므로 최초 한 번만 [초기 렌더링](../../gitops/official-charts/cluster-autoscaler/render.sh)으로
-RBAC와 Deployment를 준비한다. 일부 리소스만 존재하면 먼저 소유권과 차이를 확인한다.
-
-```sh
-# 저장소 루트에서 EKS 컨텍스트를 확인한다.
-kubectl config current-context
-manifest=$(mktemp)
-sh infrastructure/gitops/official-charts/cluster-autoscaler/render.sh > "$manifest" && kubectl diff -f "$manifest"
-# 예상한 신규 리소스 6개만 표시되었을 때 실행한다.
-kubectl create -f "$manifest"
-kubectl -n kube-system rollout status deployment/cluster-autoscaler
-```
+**신규 설치** · 설치 도구가 발행된 브랜치와 태그를 확인한 뒤 [초기 렌더링](../../gitops/official-charts/cluster-autoscaler/render.sh)을 실행한다.
+기존 RBAC 정의 5개와 Deployment 중 누락된 것만 생성한다. 같은 설치에서 만든 RBAC의 규칙이나 바인딩이 달라졌거나 소유권이 다르면 덮어쓰지 않고 중단한다.
+Deployment가 준비되면 ServiceAccount와 health 포트 8085, `/health-check`, 시작 대기 60초와 검사 주기 20초를 확인한다.
+전용 Kustomization으로 AppProject와 Application을 등록하고 Synced·Healthy 상태를 기다린다. 중단된 등록은 소유권을 확인한 뒤 누락된 부분만 이어서 처리한다.
 
 **배포 브랜치 발행** · EKS 릴리스가 활성화된 상태에서 필수 CI가 통과하면 GitHub Actions의
 platform 작업이 EKS values, 차트 잠금 파일과 패키지 변경을 확인한다. 최초 발행 또는 변경 시
 `govbiz-values-eks/cluster-autoscaler/v1.<run_id>.<attempt>` 태그와
 `deploy/values/eks/cluster-autoscaler/9.61.0` 브랜치를 같은 커밋으로 발행한다.
-로컬 배포와 기본 EKS 설치 목록은 변경하지 않는다.
+로컬 배포와 필수 플랫폼 9개 등록 목록에는 포함하지 않는다.
 
-**등록 전 확인** · 저장소 루트에서 발행 대상 커밋을 체크아웃한다. 브랜치와 최신 발행 태그가 같은 커밋을
-가리키고 차트 입력과 기존 RBAC에 차이가 없는지 확인한다. 아래 검사가 실패하면 등록을 중단한다.
-
-```sh
-cd infrastructure/gitops
-branch=deploy/values/eks/cluster-autoscaler/9.61.0
-git fetch --tags origin "refs/heads/$branch:refs/remotes/origin/$branch" &&
-  test "$(git rev-parse "origin/$branch")" = "$(git tag --list 'govbiz-values-eks/cluster-autoscaler/v1.*' --sort=-version:refname --format='%(objectname)' | head -1)" &&
-  git diff --exit-code "origin/$branch" -- official-charts/cluster-autoscaler/{chart.lock.yaml,eks/values.yaml,*.tgz} &&
-  kubectl diff -f official-charts/cluster-autoscaler/eks/rbac.yaml
-```
-
-**최초 등록** · AWS 준비 후 [bootstrap.py](../scripts/bootstrap.py)의 별도 등록 명령을 실행한다. 일반 설치 명령은 Autoscaler를 등록하지 않는다. 이 명령은 Argo CD의 `tracking-id`가 이미 지정된 Deployment를 거부한다.
-ServiceAccount, health 포트 8085, `/health-check`, 시작 대기 60초와 검사 주기 20초를 확인한 뒤
-동일한 이름의 AppProject 또는 Application이 있으면 등록을 중단한다.
-검사가 통과하면 스크립트가 [독립 Kustomization](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/Kustomization)을
-`kubectl create -k`로 실행해 AppProject와 Application을 순서대로 생성한다. 플랫폼 초기 설치에서는 제외된다.
-
-```sh
-# infrastructure/gitops에서 실행
-kubectl config current-context
-# 대상이 govbiz-eks인지 확인한 후 실행한다.
-python3 ../eks/scripts/bootstrap.py --register-autoscaler
-```
+**기존 수동 설치** · 별도로 등록된 기존 Application은 변경하지 않는다. 관리자가 RBAC와 Deployment를 이미 준비한 환경에서만 기존 `--register-autoscaler` 명령으로 별도 등록할 수 있다. 이 명령은 AWS 사전 조건과 발행 브랜치를 자동 확인하지 않으므로 관리자가 먼저 검증한다.
 
 이후 Argo CD는 브랜치 변경을 감지하면 자동 동기화한다. prune과 selfHeal은 끈다.
 등록 후에는 Argo CD에서 Synced/Healthy 상태를 확인하고 `kubectl -n kube-system describe deployment cluster-autoscaler`로 헬스체크를 확인한다. 차트 버전을 올릴 때는 새 브랜치 발행 후

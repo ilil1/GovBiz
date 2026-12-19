@@ -4,7 +4,7 @@
 
 [bootstrap.py](../scripts/bootstrap.py)는 이미 생성된 시드니 `govbiz-eks` 클러스터에 처음으로 GovBiz를 설치합니다.
 기존 Deployment 내보내기, 복원 기록, 이전 PVC, Application 패치가 필요하지 않습니다.
-관리자 PC에서 한 번 실행하며 CodeBuild는 계속 클러스터 읽기 권한만 사용합니다.
+관리자 PC에서 실행하며 CodeBuild는 계속 클러스터 읽기 권한만 사용합니다.
 
 설치 계획을 만들 때 `bootstrap.py`의 `OFFICIAL_APPS`에서 Qdrant·Prefect·Langfuse의 Application 이름을 가져옵니다.
 `index_inventory()`는 설치 예정 PVC를 네임스페이스·종류·이름으로 구분합니다. 같은 리소스가 두 번 포함되거나 목록에 Secret이 섞이면 설치 준비를 중단합니다.
@@ -20,6 +20,8 @@
 - 깨끗한 Git 체크아웃에서 Python 3.13, [PyYAML](../../gitops/scripts/requirements.txt),
   kubectl, AWS CLI, GitHub CLI, Git과 curl을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
+
+- 선택 단계인 [Cluster Autoscaler 설치](autoscaling.md#cluster-autoscaler-설치)에는 Helm과 shasum이 필요합니다. AWS 준비가 덜 된 경우에도 기본 서비스는 설치됩니다.
 
 ## 비공개 입력과 오프라인 확인
 
@@ -77,6 +79,9 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
    도구는 Argo의 Synced·Healthy를 확인합니다. 정확한 Git revision·이미지·hook·최종 CI는 Actions의 backend job에서 확인합니다.
    최초 설치 명령은 Vercel 전환을 제외합니다. 이후 일반 main 배포는 웹 전환까지 포함합니다.
 
+8. 필수 서비스가 정상화되면 Cluster Autoscaler의 AWS 조건을 확인합니다. 준비가 덜 된 경우 `Cluster Autoscaler deferred`와 원인을 출력합니다. AWS 조회 실패와 리소스 충돌은 오류로 보고합니다.
+   AWS 준비 후 같은 입력 파일과 계정으로 위 `--install` 명령을 다시 실행합니다. 같은 설치의 Secret·PVC와 필수 등록이 모두 있고 앱이 Synced·Healthy이면 기본 설치와 배포 발행을 건너뛰고 Autoscaler 단계만 확인합니다.
+
 ## 단계별 등록과 재시도
 
 [bootstrap.py](../scripts/bootstrap.py)는 각 단계에서 AppProject와 Application의 이름과 소유권을 모두 확인합니다.
@@ -88,9 +93,10 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 | 1 | [platform](../../gitops/argocd/applications/eks/platform/) | DB·외부 솔루션 9개가 모두 Synced·Healthy |
 | 2 | [gateway](../../gitops/argocd/applications/eks/gateway/) | Gateway가 Synced·Healthy |
 | 3 | [services](../../gitops/argocd/applications/eks/services/) | 최초 태그 확인 후 등록하고 발행한 커밋이 Synced·Healthy인지 확인 |
+| 4 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
 
 [govbiz-eks.yaml](../../gitops/argocd/applications/eks/services/govbiz-eks.yaml)에 자동 동기화와 태그 범위, Core·AI의 `/spec/replicas` 비교 예외를 선언합니다.
-플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 Kustomize가 PDB 5개를 등록합니다. 설치 후 [노드 자동 확장](autoscaling.md)과 [관리 대시보드](argocd-dashboard.md)는 필요한 환경에서 별도로 구성합니다.
+플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 Kustomize가 PDB 5개를 등록합니다. [관리 대시보드](argocd-dashboard.md)는 별도로 구성합니다.
 HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. 최초 업무 배포 태그를 발행할 때는 업무 Application 한 건을 읽어 HPA 예외와 배포 설정을 검증합니다.
 설치 도구는 Application의 spec을 수정하지 않습니다.
 
@@ -102,6 +108,6 @@ HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/app
 여러 리소스 생성은 하나의 트랜잭션이 아닙니다. 일부만 생성된 경우 원인을 해결한 뒤 같은 설정 파일로 다시 실행합니다.
 다른 설치의 namespace·Secret·PVC 등을 자동 인계하거나 삭제하지 않습니다.
 일부 Deployment만 있거나 동기화 이력이 있는 앱의 Deployment가 전부 사라진 경우에는 자동 신규 설치로 처리하지 않습니다.
-- 업무 AppProject만 생성됐다면 새 실행의 태그를 확인한 뒤 누락된 Application을 등록합니다. 이미 업무 Application이 있으면 최초 발행을 반복하지 않습니다. 이 경우 기존 절차대로 `target=platform`을 실행하고 업무 동기화가 필요할 때만 `target=eks`를 추가 실행합니다.
+- 업무 AppProject만 생성됐다면 새 실행의 태그를 확인한 뒤 누락된 Application을 등록합니다. 이미 업무 Application이 있으면 최초 발행을 반복하지 않습니다. 필수 설치가 미완료라면 기존 절차대로 `target=platform`을 실행하고 업무 동기화가 필요할 때만 `target=eks`를 추가 실행합니다.
 권한·네트워크 문제를 해결하고 실패한 Job, Application과 Actions 로그를 먼저 확인합니다. 실패한 리소스를 자동 삭제하거나 DB를 초기화하지 않습니다.
 이전 운영 데이터를 옮기는 작업은 [기존 환경 이전 절차](../README.md)를 사용합니다.

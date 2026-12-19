@@ -183,13 +183,14 @@ jobs:
           usage="$(PYTHONPATH=../.. python -B scripts/release/deployment.py --help)"
           grep -Fq '{verify-public,plan-gitops,review-published-runtime}' <<< "$usage"
           grep -Fq -- '--state-dir' <<< "$usage"
-      - name: Check Cluster Autoscaler initial registration prerequisites
+      - name: Check optional EKS Cluster Autoscaler bootstrap inputs
         run: |
           python -B ../eks/scripts/bootstrap.py --help | grep -F -- --register-autoscaler
+          git ls-files --error-unmatch ../eks/cloudformation/node-pool.yaml official-charts/cluster-autoscaler/{render.sh,eks/rbac.yaml,eks/deployment-patch.yaml} >/dev/null
           git ls-files --error-unmatch tests/test_cluster_autoscaler.py tests/test_platform_release.py >/dev/null
           git ls-files --error-unmatch argocd/{applications/eks/platform,projects/eks}/cluster-autoscaler/{Kustomization,govbiz-cluster-autoscaler.yaml} >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
-      - name: Test EKS registration order, ownership, partial retries and GitOps manifests
+      - name: Test EKS registration order, Autoscaler deferral, ownership and partial retries
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings
         run: |
