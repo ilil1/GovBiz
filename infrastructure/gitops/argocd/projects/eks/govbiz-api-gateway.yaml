@@ -1,0 +1,25 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: govbiz-api-gateway
+  namespace: argocd
+spec:
+  sourceRepos:
+  - https://github.com/ilil1/GovBiz.git
+  destinations:
+  - server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+  - group: ''
+    kind: ConfigMap
+  - group: apps
+    kind: Deployment
+  - group: autoscaling
+    kind: HorizontalPodAutoscaler
+  - group: networking.k8s.io
+    kind: Ingress
+  - group: networking.k8s.io
+    kind: NetworkPolicy
+  - group: ''
+    kind: Service

@@ -1,5 +1,7 @@
 # 평가 실행 환경의 Kubernetes 통합
 
+독립 평가 배포는 [수동 Application](../argocd/applications/local-evaluation/)과 [공유 AppProject](../argocd/projects/local-evaluation/govbiz-evaluation.yaml)를 사용합니다.
+
 
 개인 kind의 평가 계획은 지정한 커밋의 [공식 Prefect 차트의 로컬 설정](../official-charts/prefect/local/existing-pvc.yaml)과 [평가 실행기 Overlay](../applications/overlays/local/evaluation-runner/)를 사용한다. 상태 조회와 백업은 Prefect의 공식 차트·Git 소스와 실행기의 Kustomize 경로를 확인한다. 구형 배포 경로를 자동으로 변환하지 않는다. EKS의 Prefect Server는 [공식 Helm 차트 설정](../official-charts/prefect/eks/)을 사용한다.
 

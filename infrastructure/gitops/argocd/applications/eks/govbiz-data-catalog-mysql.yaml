@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-data-catalog-mysql
+  namespace: argocd
+spec:
+  project: govbiz-data-catalog-mysql
+  source:
+    repoURL: https://github.com/ilil1/GovBiz.git
+    path: infrastructure/gitops/charts/govbiz-mysql
+    tagPrefix: govbiz-data-eks/catalog-mysql/
+    targetRevision: '>=1.0.0 <2.0.0'
+    helm:
+      releaseName: govbiz-data-catalog-mysql
+      valueFiles:
+      - environments/eks/catalog-mysql/values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - FailOnSharedResource=true
+    retry:
+      limit: 0

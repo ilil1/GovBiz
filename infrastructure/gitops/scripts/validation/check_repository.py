@@ -13,6 +13,13 @@ ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = (
     "README.md",
     "kind/local.yaml",
+    "argocd/argocd-config.yaml",
+    "argocd/README.md",
+    "argocd/projects/common/govbiz-evaluation-prefect.yaml",
+    *(f"argocd/projects/common/govbiz-data-{name}.yaml"
+      for name in ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "elasticsearch", "rabbitmq", "qdrant")),
+    *(f"argocd/{kind}/{env}/govbiz-{env}.yaml"
+      for kind in ("applications", "projects") for env in ("eks", "local")),
     "official-charts/qdrant/local/values.yaml",
     "official-charts/qdrant/integration-test/values.yaml",
     "official-charts/prefect/integration-test/values.yaml",

@@ -1,5 +1,7 @@
 # 시드니 EKS의 Argo CD 자동 배포 전환
 
+[EKS Application](../gitops/argocd/applications/eks/)과 [AppProject](../gitops/argocd/projects/eks/)에 배포 대상과 권한을 선언합니다. [등록 절차](../gitops/argocd/README.md)를 참고하세요.
+
 [자동 배포 전체 흐름](continuous-deployment.md) · [운영 대시보드 접속](argocd-dashboard.md) · [EKS 안내](README.md)
 
 CodeBuild는 이미지 빌드·ECR 발행·검증된 Git 배포 태그 발행을 담당합니다.
@@ -148,7 +150,7 @@ Core의 정상 종료 설정은 [EKS Overlay](../gitops/applications/overlays/ek
    공식 core-install manifest와 저장소에 기록된 SHA-256을 검증합니다.
    [고정 설치 절차](README.md#다른-pc-빈-ebs에-복원한-뒤-시작)는 기존 원본 이전 절차 중 Argo 설치 부분만 참고합니다.
    해당 절의 이전 Application 9개나 데이터 복원 명령을 다시 실행하지 않습니다.
-   `argocd-config.yaml`의 annotation 추적과 별도 instance label key를 유지합니다.
+   [argocd-config.yaml](../gitops/argocd/argocd-config.yaml)의 annotation 추적과 별도 instance label key를 유지합니다.
 3. `argocd` namespace가 준비되면 관리자 권한으로 `release-rbac.yaml`을 적용합니다.
    기존 `govbiz-eks-release` Role을 덮어써 쓰기 권한을 제거하고, 다른 RoleBinding·EKS access policy가
    추가 쓰기 권한을 주지 않는지 확인합니다. 실제 CodeBuild 역할의 preflight가 이 조건을 검사합니다.

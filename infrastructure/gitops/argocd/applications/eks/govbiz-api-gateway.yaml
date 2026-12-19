@@ -1,0 +1,33 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-api-gateway
+  namespace: argocd
+spec:
+  project: govbiz-api-gateway
+  source:
+    repoURL: https://github.com/ilil1/GovBiz.git
+    tagPrefix: govbiz-platform-eks/api-gateway/
+    targetRevision: '>=1.0.0 <2.0.0'
+    path: infrastructure/eks/api-gateway
+    kustomize: {}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - FailOnSharedResource=true
+    - RespectIgnoreDifferences=true
+    retry:
+      limit: 0
+  ignoreDifferences:
+  - group: apps
+    kind: Deployment
+    namespace: govbiz-msa
+    name: api-gateway
+    jsonPointers:
+    - /spec/replicas

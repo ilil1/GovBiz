@@ -1,5 +1,7 @@
 # 빈 EKS에 GovBiz 최초 설치
 
+[Argo CD 선언](../gitops/argocd/README.md)에서 EKS용 프로젝트와 앱을 읽으며, 기존 배포 태그를 건너뛰도록 최초 실행 번호를 반영합니다.
+
 [bootstrap.py](bootstrap.py)는 이미 생성된 시드니 `govbiz-eks` 클러스터에 처음으로 GovBiz를 설치합니다.
 기존 Deployment 내보내기, 복원 기록, 이전 PVC, Application 패치가 필요하지 않습니다.
 관리자 PC에서 한 번 실행하며 CodeBuild는 계속 클러스터 읽기 권한만 사용합니다.

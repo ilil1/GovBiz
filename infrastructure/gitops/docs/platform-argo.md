@@ -1,5 +1,8 @@
 # API Gateway·DB·외부 서비스의 Argo CD 자동 동기화
 
+[EKS](../argocd/applications/eks/)와 [로컬](../argocd/applications/local/) 배포 선언을 [AppProject](../argocd/projects/)와 함께 검증합니다.
+MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect는 [공통 AppProject](../argocd/projects/common/)를 참조합니다. Langfuse는 네임스페이스 안에서 관리하는 리소스가 달라 EKS와 로컬의 권한을 따로 관리합니다.
+
 [앱 자동 배포](../README.md#argo-cd-배포-단위)와 별도로 기존 리소스를 관리합니다. [생성 도구](../scripts/argocd/platform_argo.py)는
 내보낸 JSON과 로컬 Git 커밋·태그를 읽습니다. 클러스터에 접속하거나 리소스를 적용하지 않습니다.
 검토한 커밋에서 자체 차트의 `values.schema.json`에 선언된 프로필, 환경별 `values.yaml`의 이미지 설정과 [외부 제품의 인계 대상](../official-charts/profiles.yaml)을 읽습니다.

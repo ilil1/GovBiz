@@ -23,6 +23,7 @@ import release
 from ops_traces import TRACE_ENV, LANGFUSE_ORIGIN
 
 sys.path.insert(0, str(ROOT))
+from infrastructure.gitops.scripts.argocd import manifests as argo_yaml
 from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, HOOKS, build, overlay_values, release_files, render_apps, render_release,
     git_references, runtime_settings, synced_version,
@@ -432,59 +433,21 @@ def application(runtime=None, settings=None, *, first_run=0):
     if runtime is not None:
         installed_values(runtime, settings)  # Optional offline audit of an older installation.
     check_runtime_values(git_references(settings["runtime"]), settings)
-    return [
-        {
-            "apiVersion": "argoproj.io/v1alpha1",
-            "kind": "AppProject",
-            "metadata": {"name": NAME, "namespace": "argocd"},
-            "spec": {
-                "sourceRepos": [Fork(release.SOURCE).url],
-                "destinations": [
-                    {"server": "https://kubernetes.default.svc", "namespace": n}
-                    for n in ("govbiz-msa", "govbiz-evaluation")
-                ],
-                "clusterResourceWhitelist": [],
-                "namespaceResourceWhitelist": [
-                    {"group": g, "kind": k}
-                    for g, k in (
-                        ("apps", "Deployment"),
-                        ("", "Service"),
-                        ("batch", "Job"),
-                        ("networking.k8s.io", "NetworkPolicy"),
-                        ("autoscaling", "HorizontalPodAutoscaler"),
-                    )
-                ],
-            },
-        },
-        {
-            "apiVersion": "argoproj.io/v1alpha1",
-            "kind": "Application",
-            "metadata": {"name": NAME, "namespace": "argocd"},
-            "spec": {
-                "project": NAME,
-                **({"ignoreDifferences": ignores} if ignores else {}),
-                "destination": {
-                    "server": "https://kubernetes.default.svc",
-                    "namespace": "govbiz-msa",
-                },
-                "source": {
-                    "repoURL": Fork(release.SOURCE).url,
-                    "path": "release",
-                    "tagPrefix": TAG_PREFIX,
-                    "targetRevision": f">=1.{first_run}.0 <2.0.0",
-                },
-                "syncPolicy": {
-                    "automated": {"enabled": True, "prune": False, "selfHeal": False},
-                    "syncOptions": ["FailOnSharedResource=true"]
-                    + (["RespectIgnoreDifferences=true"] if ignores else []),
-                    "retry": {
-                        "limit": 5,
-                        "backoff": {"duration": "30s", "factor": 2, "maxDuration": "5m"},
-                    },
-                },
-            },
-        },
-    ]
+    repo = Fork(release.SOURCE).url
+    project = argo_yaml.project("eks", NAME, repo)
+    app = argo_yaml.application("eks", NAME, project, repo)
+    spec = app["spec"]
+    # Older installations may have enabled only a subset of the declared HPAs.
+    if not all(rule in spec.get("ignoreDifferences", []) for rule in ignores):
+        raise ValueError("Missing EKS Application replica exclusion for a deployed HPA")
+    if ignores:
+        spec["ignoreDifferences"] = ignores
+    else:
+        spec.pop("ignoreDifferences", None)
+        spec["syncPolicy"]["syncOptions"].remove("RespectIgnoreDifferences=true")
+    if first_run:
+        spec["source"]["targetRevision"] = f">=1.{first_run}.0 <2.0.0"
+    return [project, app]
 
 
 def kube(namespace, *args):

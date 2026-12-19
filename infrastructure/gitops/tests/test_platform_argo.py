@@ -427,7 +427,12 @@ class PlatformArgoTests(unittest.TestCase):
                          "targetRevision": f"deploy/values/{environment}/{profile}/{version}"},
                     ])
                     layout = profiles[profile]
-                    project, app = argo.project_and_application(profile, layout["namespace"], sources, layout["resources"])
+                    name = {"prefect": "govbiz-evaluation-prefect", "langfuse": "govbiz-observability",
+                            "qdrant": "govbiz-data-qdrant"}[profile]
+                    sources = official.sources(self.files, profile, environment, REPO, name)
+                    project, app = argo.project_and_application(
+                        name, layout["namespace"], sources, official.fresh_resources(profile, environment), environment=environment
+                    )
                     self.assertEqual(project["spec"]["sourceRepos"], [repo, REPO])
                     self.assertNotIn("source", app["spec"])
                     self.assertEqual(app["spec"]["sources"], sources)
@@ -477,7 +482,9 @@ class PlatformArgoTests(unittest.TestCase):
             claims.extend(legacy["existingClaims"].values())
             # Model a future chart whose complete output matches the pre-existing inventory.
             with patch.object(official, "render", return_value=list(expected.values())):
-                _, app = argo.plan(self.root, REPO, self.sha, self.rows, selected=[profile])
+                project, app = argo.plan(self.root, REPO, self.sha, self.rows, selected=[profile])
+            self.assertEqual({r["kind"] for r in project["spec"]["namespaceResourceWhitelist"]},
+                             set(layout["resources"]))
             self.assertNotIn("restored-", str(app))
             previous = copy.deepcopy(app)
             sources = previous["spec"].pop("sources")

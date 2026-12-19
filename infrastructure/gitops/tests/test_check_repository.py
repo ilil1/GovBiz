@@ -26,7 +26,11 @@ class RepositoryBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.make_repository(root)
-            for path in ("applications/base/ops-service/kustomization.yaml",
+            for path in ("argocd/argocd-config.yaml",
+                         "argocd/projects/common/govbiz-data-redis.yaml",
+                         "argocd/applications/eks/govbiz-eks.yaml",
+                         "argocd/projects/local/govbiz-local.yaml",
+                         "applications/base/ops-service/kustomization.yaml",
                          "applications/overlays/local/kustomization.yaml",
                          "official-charts/prefect/local/values.yaml",
                          "official-charts/prefect/local/existing-pvc.yaml",

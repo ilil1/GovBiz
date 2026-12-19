@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-data-qdrant
+  namespace: argocd
+spec:
+  project: govbiz-data-qdrant
+  sources:
+  - repoURL: https://qdrant.github.io/qdrant-helm
+    chart: qdrant
+    targetRevision: 1.17.1
+    helm:
+      releaseName: govbiz-data-qdrant
+      valueFiles:
+      - $values/infrastructure/gitops/official-charts/qdrant/eks/values.yaml
+  - repoURL: https://github.com/ilil1/GovBiz.git
+    ref: values
+    targetRevision: deploy/values/eks/qdrant/1.17.1
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - FailOnSharedResource=true
+    retry:
+      limit: 0

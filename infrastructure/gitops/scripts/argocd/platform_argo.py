@@ -19,6 +19,7 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
+from infrastructure.gitops.scripts.argocd import manifests as argo_yaml
 from infrastructure.gitops.scripts.release.app_manifests import build, synced_version
 from infrastructure.gitops.scripts.release.publication_inputs import HELM_VERSION, tracked_files, write_files
 from infrastructure.gitops.scripts.release.local_release import runtime_environment
@@ -30,7 +31,6 @@ from infrastructure.gitops.scripts.release.platform_release import (
 from repository import from_origin
 
 ROOT = Path(__file__).resolve().parents[4]
-SERVER = "https://kubernetes.default.svc"
 VERSIONS = {
     "Job": "batch/v1",
     "HorizontalPodAutoscaler": "autoscaling/v2", "Ingress": "networking.k8s.io/v1",
@@ -38,7 +38,6 @@ VERSIONS = {
     "NetworkPolicy": "networking.k8s.io/v1", "ConfigMap": "v1",
     "PersistentVolumeClaim": "v1", "Secret": "v1", "ServiceAccount": "v1",
 }
-ARGO = "argoproj.io/v1alpha1"
 
 
 def identity(row):
@@ -154,32 +153,21 @@ def previous_official_values(profile, wanted, claims):
     return {"profile": profile, "resources": resources, "existingClaims": claims}
 
 
-def project_and_application(name, namespace, source, kinds):
+def resource_permissions(kinds):
+    return [{"group": VERSIONS[kind].partition("/")[0], "kind": kind}
+            if "/" in VERSIONS[kind] else {"group": "", "kind": kind} for kind in sorted(kinds)]
+
+
+def project_and_application(name, namespace, source, kinds, *, environment="eks"):
     multiple = isinstance(source, list)
-    repos = [item["repoURL"] for item in source] if multiple else [source["repoURL"]]
-    destination = {"server": SERVER, "namespace": namespace}
-    metadata = {"name": name, "namespace": "argocd"}
-    project = {
-        "apiVersion": ARGO, "kind": "AppProject", "metadata": dict(metadata),
-        "spec": {
-            "sourceRepos": repos, "destinations": [dict(destination)],
-            "clusterResourceWhitelist": [],
-            "namespaceResourceWhitelist": [
-                {"group": VERSIONS[kind].partition("/")[0] if "/" in VERSIONS[kind] else "", "kind": kind}
-                for kind in sorted(kinds)
-            ],
-        },
-    }
-    app = {
-        "apiVersion": ARGO, "kind": "Application", "metadata": dict(metadata),
-        "spec": {
-            "project": name, ("sources" if multiple else "source"): source, "destination": destination,
-            "syncPolicy": {
-                "automated": {"enabled": True, "prune": False, "selfHeal": False},
-                "syncOptions": ["FailOnSharedResource=true"], "retry": {"limit": 0},
-            },
-        },
-    }
+    repo = source[-1]["repoURL"] if multiple else source["repoURL"]
+    project = argo_yaml.project(environment, name, repo)
+    app = argo_yaml.application(environment, name, project, repo)
+    wanted = resource_permissions(kinds)
+    if (project["spec"]["namespaceResourceWhitelist"] != wanted
+            or project["spec"]["destinations"] != [{"server": argo_yaml.SERVER, "namespace": namespace}]
+            or app["spec"]["sources" if multiple else "source"] != source):
+        raise ValueError("Argo CD declaration differs from verified platform inputs: " + name)
     return project, app
 
 
@@ -248,13 +236,7 @@ def gateway_plan(root, repo, revision, rows):
 def gateway_application(repo, kinds):
     name, namespace = "govbiz-api-gateway", "govbiz-msa"
     source = {"repoURL": repo, **tracking("eks", "api-gateway"), "path": GATEWAY, "kustomize": {}}
-    project, app = project_and_application(name, namespace, source, kinds)
-    app["spec"]["ignoreDifferences"] = [{
-        "group": "apps", "kind": "Deployment", "namespace": namespace,
-        "name": "api-gateway", "jsonPointers": ["/spec/replicas"],
-    }]
-    app["spec"]["syncPolicy"]["syncOptions"].append("RespectIgnoreDifferences=true")
-    return [project, app]
+    return list(project_and_application(name, namespace, source, kinds))
 
 
 def render_data(checkout, source, namespace, helm="helm"):
@@ -316,14 +298,19 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                         if ("argocd", kind, name) in inventory:
                             raise official.ChartMismatch(f"{profile}: existing Argo {kind}")
                     official.check_fresh(profile, namespace, documents, inventory, secret_names, environment)
-                    manifests.extend(project_and_application(name, namespace, sources, official.fresh_resources(profile, environment)))
+                    manifests.extend(project_and_application(name, namespace, sources, official.fresh_resources(profile, environment), environment=environment))
                     continue
                 try:
                     official.check_installation(profile, namespace, documents, wanted)
                 except official.ChartMismatch as error:
                     blocked.append(str(error))
                     continue
-                manifests.extend(project_and_application(name, namespace, sources, layout["resources"]))
+                project, app = project_and_application(
+                    name, namespace, sources, official.fresh_resources(profile, environment), environment=environment
+                )
+                # An exact in-place match must retain the installed scope, including its storage restrictions.
+                project["spec"]["namespaceResourceWhitelist"] = resource_permissions({kind for _, kind, _ in wanted})
+                manifests.extend((project, app))
                 continue
             source = data_source(repo, profile, environment)
             documents = render_data(checkout, source, namespace, helm)
@@ -332,7 +319,7 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                     or any(key not in actual or json.dumps(obj, sort_keys=True) != json.dumps(actual[key], sort_keys=True)
                            for key, obj in wanted.items())):
                 raise ValueError("Helm render changed an installed resource; no Application written")
-            manifests.extend(project_and_application(name, namespace, source, layout["resources"]))
+            manifests.extend(project_and_application(name, namespace, source, layout["resources"], environment=environment))
     if blocked:
         raise official.ChartMismatch("\n".join(blocked))
     return manifests

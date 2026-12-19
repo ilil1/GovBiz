@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: govbiz-data-elasticsearch
+  namespace: argocd
+spec:
+  sourceRepos:
+  - https://github.com/ilil1/GovBiz.git
+  destinations:
+  - server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+  - group: ''
+    kind: Service
+  - group: apps
+    kind: StatefulSet

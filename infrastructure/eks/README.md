@@ -218,7 +218,7 @@ Invoke-WebRequest 'https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/man
 if ((Get-FileHash $argoManifest -Algorithm SHA256).Hash.ToLower() -ne '1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448') { throw 'Argo install checksum mismatch' }
 kubectl --kubeconfig $targetKube create namespace argocd
 kubectl --kubeconfig $targetKube -n argocd apply --server-side -f $argoManifest
-kubectl --kubeconfig $targetKube apply -f infrastructure/eks/argocd-config.yaml
+kubectl --kubeconfig $targetKube apply -f infrastructure/gitops/argocd/argocd-config.yaml
 ```
 
 `argocd-cm`의 `application.resourceTrackingMethod=annotation`,

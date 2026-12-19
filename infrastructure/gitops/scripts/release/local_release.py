@@ -16,6 +16,7 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
+from infrastructure.gitops.scripts.argocd import manifests as argo_yaml
 from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, build, overlay_values, release_files, render_apps, render_release,
     git_references, runtime_settings, synced_version,
@@ -385,58 +386,8 @@ def validate_local_references(runtime):
 
 def application(fork, runtime):
     validate_local_references(runtime)
-    destinations = [
-        {"server": "https://kubernetes.default.svc", "namespace": n}
-        for n in ("govbiz-msa", "govbiz-evaluation")
-    ]
-    return [
-        {
-            "apiVersion": "argoproj.io/v1alpha1",
-            "kind": "AppProject",
-            "metadata": {"name": "govbiz-local", "namespace": "argocd"},
-            "spec": {
-                "sourceRepos": [fork.url],
-                "destinations": destinations,
-                "clusterResourceWhitelist": [],
-                "namespaceResourceWhitelist": [
-                    {"group": group, "kind": kind}
-                    for group, kind in (
-                        ("apps", "Deployment"),
-                        ("", "Service"),
-                        ("batch", "Job"),
-                        ("networking.k8s.io", "NetworkPolicy"),
-                    )
-                ],
-            },
-        },
-        {
-            "apiVersion": "argoproj.io/v1alpha1",
-            "kind": "Application",
-            "metadata": {"name": "govbiz-local", "namespace": "argocd"},
-            "spec": {
-                "project": "govbiz-local",
-                "destination": destinations[0],
-                "source": {
-                    "repoURL": fork.url,
-                    "path": "release",
-                    "tagPrefix": TAG_PREFIX,
-                    "targetRevision": ">=1.0.0 <2.0.0",
-                },
-                "syncPolicy": {
-                    "automated": {"enabled": True, "prune": False, "selfHeal": False},
-                    "syncOptions": ["FailOnSharedResource=true"],
-                    "retry": {
-                        "limit": 5,
-                        "backoff": {
-                            "duration": "30s",
-                            "factor": 2,
-                            "maxDuration": "5m",
-                        },
-                    },
-                },
-            },
-        },
-    ]
+    project = argo_yaml.project("local", "govbiz-local", fork.url)
+    return [project, argo_yaml.application("local", "govbiz-local", project, fork.url)]
 
 
 def migrate_kustomize(fork, app, runtime):

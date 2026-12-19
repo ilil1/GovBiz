@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-data-redis
+  namespace: argocd
+spec:
+  project: govbiz-data-redis
+  source:
+    repoURL: https://github.com/ilil1/GovBiz.git
+    path: infrastructure/gitops/charts/govbiz-redis
+    tagPrefix: govbiz-data-eks/redis/
+    targetRevision: '>=1.0.0 <2.0.0'
+    helm:
+      releaseName: govbiz-data-redis
+      valueFiles:
+      - environments/eks/redis/values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - FailOnSharedResource=true
+    retry:
+      limit: 0

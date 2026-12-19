@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-evaluation-prefect
+  namespace: argocd
+spec:
+  project: govbiz-evaluation-prefect
+  sources:
+  - repoURL: https://prefecthq.github.io/prefect-helm
+    chart: prefect-server
+    targetRevision: 2026.9.14141910
+    helm:
+      releaseName: govbiz-evaluation-prefect
+      valueFiles:
+      - $values/infrastructure/gitops/official-charts/prefect/local/values.yaml
+  - repoURL: https://github.com/ilil1/GovBiz.git
+    ref: values
+    targetRevision: deploy/values/local/prefect/2026.9.14141910
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-evaluation
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - FailOnSharedResource=true
+    retry:
+      limit: 0

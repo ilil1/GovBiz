@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-data-elasticsearch
+  namespace: argocd
+spec:
+  project: govbiz-data-elasticsearch
+  source:
+    repoURL: https://github.com/ilil1/GovBiz.git
+    path: infrastructure/gitops/charts/govbiz-elasticsearch
+    tagPrefix: govbiz-data-local/elasticsearch/
+    targetRevision: '>=1.0.0 <2.0.0'
+    helm:
+      releaseName: govbiz-data-elasticsearch
+      valueFiles:
+      - environments/local/elasticsearch/values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - FailOnSharedResource=true
+    retry:
+      limit: 0

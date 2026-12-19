@@ -186,7 +186,7 @@ def install(stages, installation, argo, sha):
     kube("-n", "argocd", "apply", "--server-side", "-f", "-", data=argo, timeout=240)
     kube("wait", "--for=condition=Established", "crd/applications.argoproj.io",
          "crd/appprojects.argoproj.io", "--timeout=120s", timeout=140)
-    kube("apply", "--server-side", "-f", str(EKS / "argocd-config.yaml"))
+    kube("apply", "--server-side", "-f", str(ROOT / "infrastructure/gitops/argocd/argocd-config.yaml"))
     kube("apply", "--server-side", "-f", str(EKS / "release-rbac.yaml"))
     for resource in ("statefulset/argocd-application-controller", "deployment/argocd-repo-server"):
         kube("-n", "argocd", "rollout", "status", resource, "--timeout=300s", timeout=320)

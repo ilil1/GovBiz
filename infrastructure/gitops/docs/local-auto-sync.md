@@ -1,5 +1,7 @@
 # 로컬 Argo CD 자동 배포
 
+[로컬 통합 Application](../argocd/applications/local/govbiz-local.yaml)과 [AppProject](../argocd/projects/local/govbiz-local.yaml)에서 추적 태그와 동기화 정책, 권한을 확인합니다.
+
 개인 포크 main의 **같은 최신 SHA에 대한 필수 CI 검증 → GHCR 이미지 → 불변 배포 태그 → Argo 자동 동기화**로 연결합니다.
 별도 배포 브랜치나 배포 PR을 만들지 않습니다.
 구현 파일과 오프라인 검증을 실제 클러스터 활성화·배포 성공 기록과 구분합니다. 이 문서 추가 시점에는 원격 변수와 기존 Application을 변경하지 않았습니다.

@@ -1,5 +1,7 @@
 # GovBiz Kubernetes · GitOps
 
+[Argo CD 설정](argocd/README.md) · [EKS Application](argocd/applications/eks/) · [로컬 Application](argocd/applications/local/) · [AppProject](argocd/projects/) · [EKS·로컬 공통 권한](argocd/projects/common/)
+
 애플리케이션과 배포 설정은 통합 저장소의 `infrastructure/gitops/`에서 함께 관리합니다.
 **별도 배포 브랜치와 배포 PR은 제거했습니다.** 개발은 `skn-* → main` PR 흐름을 사용하며,
 필수 CI와 이미지 발행 검증은 유지합니다. [제거 범위와 현재 상태](docs/deployment-candidates.md)를 참고하세요.

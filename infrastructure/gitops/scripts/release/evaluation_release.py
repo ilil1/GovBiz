@@ -16,6 +16,7 @@ if __name__ == "__main__" and not __package__:
 
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
 from infrastructure.gitops.scripts.local import fork_cluster, prefect_chart
+from infrastructure.gitops.scripts.argocd import manifests as argo_yaml
 from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_INPUTS, EVALUATION_OVERLAYS
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, local_templates, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
@@ -190,52 +191,20 @@ def argo_plan(fork, sha, values, *, rendered=None, root=prefect_chart.ROOT):
 
     if rendered is None:
         rendered = render_bundle(values)
-    destination = {"server": "https://kubernetes.default.svc", "namespace": NAMESPACE}
-    resources = [
-        {
-            "apiVersion": "argoproj.io/v1alpha1",
-            "kind": "AppProject",
-            "metadata": {"name": PROJECT, "namespace": "argocd"},
-            "spec": {
-                "sourceRepos": [fork.url, prefect_chart.REPO],
-                "destinations": [destination],
-                "clusterResourceWhitelist": [],
-                "namespaceResourceWhitelist": [
-                    {"group": "apps", "kind": "Deployment"},
-                    {"group": "", "kind": "Service"},
-                    {"group": "networking.k8s.io", "kind": "NetworkPolicy"},
-                ],
-            },
-        }
-    ]
+    project = argo_yaml.project("local-evaluation", PROJECT, fork.url)
+    resources = [project]
     for name in COMPONENTS:
-        resources.append(
-            {
-                "apiVersion": "argoproj.io/v1alpha1",
-                "kind": "Application",
-                "metadata": {"name": PROJECT + "-" + name, "namespace": "argocd"},
-                "spec": {
-                    "project": PROJECT,
-                    "destination": destination,
-                    **({"sources": prefect_chart.sources(fork.url, sha, values[name], root)}
-                       if name == "prefect" else {"source": {
-                           "repoURL": fork.url,
-                           "targetRevision": sha,
-                           "path": EVALUATION_OVERLAYS[name],
-                           "kustomize": evaluation_settings(name, rendered[name]),
-                       }}),
-                    "syncPolicy": {
-                        "automated": {
-                            "enabled": False,
-                            "prune": False,
-                            "selfHeal": False,
-                        },
-                        "retry": {"limit": 0},
-                        "syncOptions": ["FailOnSharedResource=true"],
-                    },
-                },
-            }
-        )
+        app = argo_yaml.application("local-evaluation", PROJECT + "-" + name, project, fork.url, revision=sha)
+        spec = app["spec"]
+        if name == "prefect":
+            spec["sources"][0]["helm"]["valuesObject"] = prefect_chart.overrides(values[name], root)
+            if spec["sources"] != prefect_chart.sources(fork.url, sha, values[name], root):
+                raise ValueError("Prefect declaration differs from locked chart and Git inputs")
+        else:
+            if spec["source"]["path"] != EVALUATION_OVERLAYS[name]:
+                raise ValueError("Runner declaration differs from verified overlay")
+            spec["source"]["kustomize"] = evaluation_settings(name, rendered[name])
+        resources.append(app)
     return resources
 
 

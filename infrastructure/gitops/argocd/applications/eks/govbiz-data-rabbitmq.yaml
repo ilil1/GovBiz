@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-data-rabbitmq
+  namespace: argocd
+spec:
+  project: govbiz-data-rabbitmq
+  source:
+    repoURL: https://github.com/ilil1/GovBiz.git
+    path: infrastructure/gitops/charts/govbiz-rabbitmq
+    tagPrefix: govbiz-data-eks/rabbitmq/
+    targetRevision: '>=1.0.0 <2.0.0'
+    helm:
+      releaseName: govbiz-data-rabbitmq
+      valueFiles:
+      - environments/eks/rabbitmq/values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - FailOnSharedResource=true
+    retry:
+      limit: 0

@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-observability
+  namespace: argocd
+spec:
+  project: govbiz-observability
+  sources:
+  - repoURL: https://langfuse.github.io/langfuse-k8s
+    chart: langfuse
+    targetRevision: 2.1.3
+    helm:
+      releaseName: govbiz-observability
+      valueFiles:
+      - $values/infrastructure/gitops/official-charts/langfuse/eks/values.yaml
+  - repoURL: https://github.com/ilil1/GovBiz.git
+    ref: values
+    targetRevision: deploy/values/eks/langfuse/2.1.3
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-observability
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - FailOnSharedResource=true
+    retry:
+      limit: 0

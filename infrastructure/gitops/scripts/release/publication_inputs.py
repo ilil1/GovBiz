@@ -92,6 +92,7 @@ def write_files(root, files):
 
 
 def argo_project(fork):
+    """Expected identity for read-only checks of older local installations."""
     destination = {"server": "https://kubernetes.default.svc", "namespace": NAMESPACE}
     return {
         "apiVersion": "argoproj.io/v1alpha1",
@@ -111,6 +112,7 @@ def argo_project(fork):
 
 
 def argo_resources(fork, revision):
+    """Reproduce the saved review format only. Never register these resources."""
     if not valid_sha(revision):
         raise ValueError("A pinned source revision is required")
     project = argo_project(fork)

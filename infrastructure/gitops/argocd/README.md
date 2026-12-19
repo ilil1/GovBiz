@@ -1,0 +1,39 @@
+# Argo CD 배포 설정
+
+[Application](applications/)에서 배포할 Git 경로, Helm 차트, 동기화 정책을 확인합니다.
+[AppProject](projects/)에서 허용된 저장소, 대상 네임스페이스, Kubernetes 리소스 종류를 확인합니다.
+[클러스터 설정](argocd-config.yaml)은 EKS 초기 설치 시 적용하는 `argocd-cm`입니다.
+
+| 경로 | 배포 단위 | 동기화 |
+| --- | --- | --- |
+| [applications/eks](applications/eks/) · [projects/eks](projects/eks/) | 업무·실행기 1개, Gateway 1개, DB·외부 솔루션 9개 | 각각 자동 |
+| [applications/local](applications/local/) · [projects/local](projects/local/) | 웹·업무·실행기 1개, 선택 가능한 DB·외부 솔루션 9개 | 등록한 단위별 자동 |
+| [applications/local-evaluation](applications/local-evaluation/) · [projects/local-evaluation](projects/local-evaluation/) | 기존 PVC에 연결하는 Prefect와 평가 실행기 2개 | 수동 |
+
+## 공통 프로젝트와 환경별 권한
+
+[projects/common](projects/common/)의 AppProject 8개는 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect의 권한을 정의합니다. EKS와 로컬은 같은 파일을 읽고 각자 등록합니다. 환경별 Application의 태그와 values 경로는 서로 독립적입니다.
+
+- EKS 전용 프로젝트는 업무 서비스·평가 실행기, Gateway, Langfuse입니다.
+- 로컬 전용 프로젝트는 웹을 포함한 통합 앱과 Langfuse입니다. 로컬 Langfuse에는 EKS의 저장소와 버킷 Job 권한을 부여하지 않습니다.
+- 기존 PVC에 연결하는 로컬 독립 평가는 [별도 프로젝트](projects/local-evaluation/govbiz-evaluation.yaml)를 사용합니다.
+
+기존 설치와 공식 차트 결과가 정확히 일치하면 검증된 리소스 종류만 허용합니다. 과거 서비스별 수동 배포 계획은 [기존 상태 검토](../docs/portfolio-gitops.md)에만 사용하며 새 Application으로 등록하지 않습니다.
+
+## 배포 설정 읽기
+
+- [govbiz-eks](applications/eks/govbiz-eks.yaml)는 `release` 경로에서 배포 태그를 추적합니다. Core와 AI의 복제 수는 HPA가 관리합니다.
+- [API Gateway](applications/eks/govbiz-api-gateway.yaml)는 별도 태그의 Kustomize 경로를 추적합니다.
+- [Core MySQL](applications/eks/govbiz-data-core-mysql.yaml)은 공통 Helm 차트와 Core 전용 values를 참조합니다.
+- [Langfuse](applications/eks/govbiz-observability.yaml)는 공식 차트와 Git의 [EKS values](../official-charts/langfuse/eks/values.yaml)를 연결합니다. 차트 버전을 변경하면 잠금 파일과 해당 Application의 두 소스 버전을 함께 확인합니다.
+
+모든 배포 단위는 자동 삭제와 자동 복구를 끄고 리소스 소유권 충돌 시 중단합니다. 업무 앱은 동기화 실패 시 최대 5회 재시도하고 나머지는 자동 재시도하지 않습니다.
+
+## 등록 절차
+
+[설정 로더](../scripts/argocd/manifests.py)가 선택된 YAML을 읽고 실제 저장소 주소를 반영합니다. EKS 최초 설치 시 업무 앱의 태그 하한은 시작 실행 번호로 조정합니다.
+독립 평가의 `REQUIRED_GIT_SHA`는 검증한 커밋으로 교체합니다. 평가 실행 시 확인된 PVC, 노드와 이미지 설정은 계획을 만들 때 채웁니다.
+
+- [EKS 최초 설치](../../eks/bootstrap.md)와 [플랫폼 등록](../docs/platform-argo.md)에서 환경과 배포 단위를 선택합니다.
+- [로컬 통합 배포](../docs/local-auto-sync.md)와 [독립 평가](../docs/evaluation-kubernetes.md)는 같은 실행기를 중복 관리하지 않도록 구분합니다. 신규 Prefect와 기존 PVC용 Prefect는 같은 Application 이름을 사용합니다.
+- 디렉터리 전체를 일괄 적용하지 않습니다. 기존 등록 스크립트에서 AppProject와 Application을 함께 준비합니다. YAML을 커밋해도 이미 설치한 Argo CD의 Application 자체는 자동으로 바뀌지 않습니다. 등록된 Application은 각자 설정한 소스를 계속 추적합니다.
