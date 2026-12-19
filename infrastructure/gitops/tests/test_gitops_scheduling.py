@@ -4,7 +4,7 @@ import copy
 import json
 import unittest
 
-from infrastructure.gitops.scripts.argocd import gitops_runtime as runtime
+from infrastructure.gitops.scripts.local import gitops_runtime as runtime
 
 
 class SchedulingTests(unittest.TestCase):

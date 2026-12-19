@@ -315,7 +315,7 @@ def main():
             )
             record, files, sha = publication
         if args.state_dir is not None:
-            from infrastructure.gitops.scripts.argocd.gitops_runtime import SCOPE, preflight
+            from infrastructure.gitops.scripts.local.gitops_runtime import SCOPE, preflight
 
             report["runtimePreflight"] = {
                 "status": "UNKNOWN",

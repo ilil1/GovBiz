@@ -135,14 +135,16 @@ class ConnectionTests(unittest.TestCase):
                     patch.object(fork_cluster, "local_images", return_value={"ops-service": IMAGE}),
                     patch.object(fork_cluster, "render_services", return_value={}),
                     patch.object(fork_cluster, "require_dev") as owned,
-                    patch.object(fork_cluster, "run", side_effect=[SETTINGS["cluster"], json.dumps(resource)]) as run,
+                    patch.object(fork_cluster, "run", side_effect=[SETTINGS["cluster"], '{"items": []}', json.dumps(resource)]) as run,
                     patch.object(fork_cluster, "apply") as apply,
                     patch.object(fork_cluster, "load_image") as load,
                     self.assertRaisesRegex(ValueError, "ops_runtime.py"),
                 ):
                     fork_cluster._up(SimpleNamespace(local_images="fixture", helm="helm", kind="kind"), state, SETTINGS)
                 owned.assert_called_once_with(state, SETTINGS)
-                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_count, 3)
+                self.assertIn("statefulsets,services,pvc", run.call_args_list[1].args[0])
+                self.assertIn("ops-service", run.call_args.args[0])
                 self.assertEqual(run.call_args.kwargs["timeout"], 15)
                 apply.assert_not_called()
                 load.assert_not_called()
@@ -1056,7 +1058,7 @@ class ReleasePreflightTests(unittest.TestCase):
 
 class GitOpsImageTests(unittest.TestCase):
     def setUp(self):
-        from infrastructure.gitops.scripts.argocd import gitops_runtime
+        from infrastructure.gitops.scripts.local import gitops_runtime
 
         self.settings = SETTINGS | {"mode": "gitops", "branch": "main"}
         self.image = {

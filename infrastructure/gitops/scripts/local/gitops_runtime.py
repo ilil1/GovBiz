@@ -14,7 +14,7 @@ from infrastructure.gitops.scripts.local import ops_runtime
 import yaml
 from infrastructure.gitops.scripts.release.chart_paths import SERVICE_BASES, publication_file
 from infrastructure.gitops.scripts.release.publication_inputs import argo_project, digest, encoded, write_files
-from infrastructure.gitops.scripts.argocd.gitops_service import service_review
+from infrastructure.gitops.scripts.local.gitops_service import service_review
 from repository import Fork
 
 SCOPE = "local_overrides_and_service_runtime"

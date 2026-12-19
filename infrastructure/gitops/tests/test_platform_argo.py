@@ -290,37 +290,6 @@ class PlatformArgoTests(unittest.TestCase):
         self.assertEqual(len(claims), 6)
         self.assertIn("restored-core-mysql", claims)
 
-    def test_switch_a_synced_application_without_overwriting_existing_values_or_hpa(self):
-        mysql = argo.plan(self.root, REPO, self.sha, self.rows, selected=["core-mysql"])[1]
-        gateway = argo.gateway_plan(self.root, REPO, self.sha, argo.build(argo.ROOT / argo.GATEWAY))[1]
-        for desired in (mysql, gateway):
-            previous = copy.deepcopy(desired)
-            previous["metadata"]["resourceVersion"] = "123"
-            previous["spec"]["source"].pop("tagPrefix")
-            previous["spec"]["source"]["targetRevision"] = self.sha
-            previous["spec"]["syncPolicy"]["automated"]["enabled"] = False
-            previous["status"] = {
-                "sync": {"status": "Synced", "revision": self.sha}, "health": {"status": "Healthy"},
-                "operationState": {"phase": "Succeeded", "syncResult": {"revision": self.sha}},
-            }
-            self.assertEqual(argo.migration_patch(previous, desired), {
-                "metadata": {"resourceVersion": "123"},
-                "spec": {"source": {"targetRevision": ">=1.0.0 <2.0.0",
-                                    "tagPrefix": desired["spec"]["source"]["tagPrefix"]},
-                         "syncPolicy": {"automated": {"enabled": True}}},
-            })
-            for change in (
-                lambda obj: obj["status"]["sync"].update(status="OutOfSync"),
-                lambda obj: obj["spec"]["source"].update(targetRevision="main"),
-                lambda obj: obj["spec"]["syncPolicy"]["automated"].update(prune=True),
-                lambda obj: obj["spec"]["source"].update(helm={"valuesObject": {"existingClaims": {}}}),
-                lambda obj: obj["metadata"].update(name="other-application"),
-            ):
-                invalid = copy.deepcopy(previous)
-                change(invalid)
-                with self.assertRaises(ValueError):
-                    argo.migration_patch(invalid, desired)
-
     def test_fresh_install_with_stock_helm_for_each_environment(self):
         profiles = argo.chart_profiles(self.files)
         secrets = {"langfuse-runtime", "langfuse-storage"}
@@ -470,7 +439,7 @@ class PlatformArgoTests(unittest.TestCase):
             self.assertFalse(output.exists())
             self.assertNotIn("restored-", str(failure.exception))
 
-    def test_exact_match_only_and_in_place_migration_for_both_previous_formats(self):
+    def test_official_chart_requires_exact_match_and_uses_multiple_sources(self):
         profiles = argo.chart_profiles(self.files)
         claims = []
         for profile in official.CHARTS:
@@ -478,51 +447,18 @@ class PlatformArgoTests(unittest.TestCase):
             name = {"qdrant": "govbiz-data-qdrant", "prefect": "govbiz-evaluation-prefect",
                     "langfuse": "govbiz-observability"}[profile]
             expected, bindings = argo.installed_resources(layout, name, argo.index_inventory(self.rows), set())
-            legacy = argo.previous_official_values(profile, expected, bindings)
-            claims.extend(legacy["existingClaims"].values())
+            claims.extend(bindings.values())
             # Model a future chart whose complete output matches the pre-existing inventory.
             with patch.object(official, "render", return_value=list(expected.values())):
                 project, app = argo.plan(self.root, REPO, self.sha, self.rows, selected=[profile])
             self.assertEqual({r["kind"] for r in project["spec"]["namespaceResourceWhitelist"]},
                              set(layout["resources"]))
             self.assertNotIn("restored-", str(app))
-            previous = copy.deepcopy(app)
-            sources = previous["spec"].pop("sources")
-            previous["spec"]["source"] = {
-                "repoURL": REPO, "path": argo.LEGACY_CHART, **argo.tracking("eks", profile),
-                "helm": {"releaseName": name, "valuesObject": copy.deepcopy(legacy)},
-            }
-            previous["metadata"]["resourceVersion"] = "322"
-            previous["status"] = {
-                "sync": {"status": "Synced", "revision": self.sha}, "health": {"status": "Healthy"},
-                "operationState": {"phase": "Succeeded", "syncResult": {"revision": self.sha}},
-            }
-            ops = argo.migration_patch(previous, app, legacy_values=legacy)
-            self.assertEqual(ops[:3], [
-                {"op": "test", "path": "/metadata/resourceVersion", "value": "322"},
-                {"op": "remove", "path": "/spec/source"},
-                {"op": "add", "path": "/spec/sources", "value": sources},
-            ])
-            manual = copy.deepcopy(previous)
-            manual["spec"]["source"].pop("tagPrefix")
-            manual["spec"]["source"]["targetRevision"] = self.sha
-            manual["spec"]["syncPolicy"]["automated"]["enabled"] = False
-            self.assertEqual(argo.migration_patch(manual, app, legacy_values=legacy), ops)
-            previous["spec"]["source"].update(path="release/official/" + profile, helm={
-                "releaseName": name, "valueFiles": ["govbiz-values.yaml"],
-                "valuesObject": {"govbiz": {"profile": profile, "existingClaims": legacy["existingClaims"]}},
-            })
-            self.assertEqual(argo.migration_patch(previous, app, legacy_values=legacy), ops)
-            for change in (
-                lambda obj: obj["spec"]["source"]["helm"]["valuesObject"]["govbiz"].update(existingClaims={}),
-                lambda obj: obj["spec"]["source"].update(tagPrefix="unrelated/"),
-                lambda obj: obj["spec"]["syncPolicy"]["automated"].update(prune=True),
-                lambda obj: obj["status"]["sync"].update(status="OutOfSync"),
-            ):
-                invalid = copy.deepcopy(previous)
-                change(invalid)
-                with self.assertRaises(ValueError):
-                    argo.migration_patch(invalid, app, legacy_values=legacy)
+            self.assertNotIn("source", app["spec"])
+            chart, values = app["spec"]["sources"]
+            self.assertEqual(chart["helm"]["releaseName"], name)
+            self.assertEqual(values["repoURL"], REPO)
+            self.assertTrue(app["spec"]["syncPolicy"]["automated"]["enabled"])
             for field in ("selector", "replicas"):
                 broken = copy.deepcopy(list(expected.values()))
                 workload = next(item for item in broken if item["kind"] in ("Deployment", "StatefulSet"))

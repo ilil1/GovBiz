@@ -8,7 +8,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 from infrastructure.gitops.scripts.release import deployment
-from infrastructure.gitops.scripts.argocd import gitops_runtime
+from infrastructure.gitops.scripts.local import gitops_runtime
 from test_sync_images import FORK, SHA, ci_results
 
 

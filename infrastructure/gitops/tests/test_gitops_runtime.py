@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from infrastructure.gitops.scripts.release import deployment
 from infrastructure.gitops.scripts.release.publication_inputs import argo_resources
-from infrastructure.gitops.scripts.argocd import gitops_runtime as runtime
+from infrastructure.gitops.scripts.local import gitops_runtime as runtime
 from repository import Fork
 
 FORK = Fork("alice/project", "main")

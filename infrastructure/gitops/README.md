@@ -46,6 +46,7 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | Argo CD Application 구성 | [argocd](scripts/argocd/) | [platform_argo.py](scripts/argocd/platform_argo.py), [EKS 연동](../eks/gitops.py) |
 | 배포 전 설정 검증 | [validation](scripts/validation/) | [check_kubernetes.py](scripts/validation/check_kubernetes.py) |
 | 로컬 kind 환경 관리 | [local](scripts/local/) | [fork_cluster.py](scripts/local/fork_cluster.py) |
+| 로컬 실행 상태와 서비스 연결 비교 | [local](scripts/local/) | [gitops_runtime.py](scripts/local/gitops_runtime.py), [gitops_service.py](scripts/local/gitops_service.py) |
 | 배포 후 동작 확인 | [smoke](scripts/smoke/) | [smoke_msa.py](scripts/smoke/smoke_msa.py) |
 | Compose 유지보수 | [compose/scripts](../compose/scripts/) | [ops_compose_maintenance_operation.py](../compose/scripts/ops_compose_maintenance_operation.py) |
 | 데이터 백업·복원 | [backup/scripts](../backup/scripts/) | [ops_state_snapshot.py](../backup/scripts/ops_state_snapshot.py) |
@@ -77,10 +78,9 @@ MySQL·Redis·Elasticsearch·RabbitMQ의 운영 설정은 각 차트의 `environ
 예를 들어 [EKS의 Ops MySQL](charts/govbiz-mysql/environments/eks/ops-mysql/values.yaml)에서 digest만 바꾸면 해당 환경의 Ops MySQL만 배포 대상으로 선택됩니다.
 
 Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매개변수를 별도로 전달하지 않습니다.
-[수동 Application의 자동 동기화 전환](docs/platform-argo.md#기존-데이터-서비스와-gateway의-application-전환)은 현재 배포 설정과 일치할 때만 가능합니다.
 
 외부 공식 차트는 기존 설정과 PVC 연결이 다르면 전환을 차단합니다. 기존 데이터 없이 시작할 때는 [공식 차트 신규 설치](docs/platform-argo.md#공식-차트-신규-설치) 절차를 따릅니다.
-[최초 등록과 기존 Application 전환](docs/platform-argo.md#최초-등록과-기존-application-전환)에서 변경 범위를 확인할 수 있습니다.
+[Application 최초 등록](docs/platform-argo.md#application-최초-등록) 전에 자동 동기화 대상과 권한을 확인합니다.
 
 ## 초기 실행과 평가 배포
 

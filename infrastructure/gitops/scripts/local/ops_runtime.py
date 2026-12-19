@@ -267,7 +267,7 @@ def verify_release(image, project):
 def gitops_image(state, settings):
     """Read the active Argo image without changing controller ownership."""
     # gitops_runtime imports this module for shared connection inspection.
-    from infrastructure.gitops.scripts.argocd.gitops_runtime import argo_observation
+    from infrastructure.gitops.scripts.local.gitops_runtime import argo_observation
 
     observation = argo_observation(state, settings)
     _, _, ak = commands(state, settings)

@@ -22,7 +22,7 @@ from uuid import uuid4
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from infrastructure.gitops.scripts.argocd.gitops_runtime import argo_observation
+from infrastructure.gitops.scripts.local.gitops_runtime import argo_observation
 from infrastructure.gitops.scripts.local.fork_cluster import (
     REPOSITORY_ROOT,
     STATE,

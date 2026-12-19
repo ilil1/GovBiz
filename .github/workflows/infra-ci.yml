@@ -144,6 +144,11 @@ jobs:
         run: |
           set -euo pipefail
           git ls-files --error-unmatch argocd/argocd-config.yaml argocd/applications/*/*.yaml argocd/projects/{common,eks,local,local-evaluation}/*.yaml >/dev/null
+      - name: Verify platform and local backup CLI imports
+        run: |
+          set -euo pipefail
+          python -B scripts/argocd/platform_argo.py --help >/dev/null
+          python -B ../backup/scripts/ops_db_snapshot.py --help >/dev/null
       - name: Check public deployment review commands
         run: |
           set -euo pipefail

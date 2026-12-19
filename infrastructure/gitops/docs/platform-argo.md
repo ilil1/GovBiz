@@ -197,65 +197,13 @@ python3 -B infrastructure/gitops/scripts/argocd/platform_argo.py --environment e
 기존 Ingress가 없으면 인계하지 않습니다. Gateway의 replica 수는 HPA가 관리하므로 Argo CD에서
 `/spec/replicas`를 비교·동기화 대상에서 제외합니다. 실제 Ingress 변경은 AWS 리소스와 비용에 영향을 줄 수 있습니다.
 
-## 최초 등록과 기존 Application 전환
+## Application 최초 등록
 
-신규 등록 시 `0600`으로 생성된 비공개 파일에서 AppProject의 namespace·리소스 권한과
-Application의 저장소·태그·워크로드 설정·PVC 이름을 대조합니다. 승인한 파일만 기존 클러스터에 등록합니다.
-등록 직후부터 Argo CD가 자동으로 동기화할 수 있습니다.
+생성 도구는 AppProject와 Application을 YAML로 출력합니다. 파일 권한은 `0600`입니다.
+등록 전에 AppProject의 네임스페이스와 리소스 권한, Application의 저장소와 대상 버전, 환경별 설정의 PVC 이름을 확인합니다.
+등록 직후 Argo CD가 자동으로 동기화할 수 있습니다.
 
-### 기존 단일 소스에서 Multiple Sources로 전환
-
-환경별 최신 이력 태그와 values 브랜치의 커밋이 같고 검토한 입력과 일치해야 진행합니다.
-이전 Application이 `Synced`·`Healthy`이고 마지막 동기화가 성공한 시점에 한 제품씩 전환합니다.
-
-| 프로필 | 기존 Application | 위에서 준비한 입력 파일 |
-|---|---|---|
-| `qdrant` | `govbiz-data-qdrant` | `stores.json` |
-| `prefect` | `govbiz-evaluation-prefect` | `evaluation.json` |
-| `langfuse` | `govbiz-observability` | `observability.json`과 `clickhouse.json` |
-
-```sh
-profile=qdrant
-app=govbiz-data-qdrant
-kubectl -n argocd get application "$app" -o json > "$dir/$profile-current.json"
-python3 -B infrastructure/gitops/scripts/argocd/platform_argo.py --environment "$environment" \
-  --profile "$profile" --revision "$revision" --inventory "$dir/stores.json" \
-  --current-application "$dir/$profile-current.json" --output "$dir/$profile-patch.json"
-kubectl -n argocd patch application "$app" --type=json --patch-file "$dir/$profile-patch.json" --dry-run=server
-```
-
-위 예에서 제품별로 `profile`·`app`·`--inventory`를 표에 맞게 변경합니다. 비공개 JSON Patch는
-`resourceVersion`을 검사하고 `spec.source`를 제거한 뒤 `spec.sources`와 자동 동기화 설정을 적용합니다.
-검증이 실패하면 패치 파일이 생성되지 않습니다. 이때는 후속 명령을 실행하지 않습니다.
-검증을 통과한 경우 기존 AppProject의 `spec.sourceRepos`에 Git URL을 유지하고 해당 제품의 `chart.lock.yaml`에 있는
-`repository` 주소만 추가합니다. repo-server의 공식 저장소 접근도 확인합니다. 승인한 뒤에만 마지막 명령에서
-`--dry-run=server`를 뺍니다. 동기화가 끝나면 기존 PVC·PV 이름, Pod의 마운트와 데이터 접근을 대조합니다.
-
-### 기존 데이터 서비스와 Gateway의 Application 전환
-
-이 절차는 커밋에 고정된 수동 Application을 서비스별 태그 추적과 자동 동기화로 전환합니다.
-데이터 서비스는 환경별 `helm.valueFiles`가 일치해야 합니다.
-기존 Application의 `spec.source.helm.parameters`에 문자열 `image`가 남으면 새 이미지 객체를 덮어써 렌더링이 실패합니다.
-새 태그를 발행하기 전에 기존 저장소와 digest를 Git 설정과 대조하고 해당 매개변수를 제거하는 전환을 준비합니다.
-기존 차트는 이미지 매개변수가 필요하므로 전환 시 새 차트 버전과 매개변수 제거를 함께 적용합니다.
-이전 `valuesObject.resources`로 Service와 StatefulSet 전체를 넘기는 구성은 렌더링과 자동 전환을 지원하지 않습니다.
-이런 Application이 남아 있다면 새 태그를 발행하기 전에 현재 설정을 환경별 파일과 대조하고 배포 소스를 정리합니다.
-아래는 Core MySQL의 예입니다. 다른 저장소는 Application 이름과 `--profile`을 함께 바꿉니다.
-
-```sh
-app=govbiz-data-core-mysql
-kubectl -n argocd get application "$app" -o json > "$dir/current.json"
-python3 -B infrastructure/gitops/scripts/argocd/platform_argo.py --environment "$environment" \
-  --profile core-mysql --revision "$revision" --inventory "$dir/stores.json" \
-  --current-application "$dir/current.json" --output "$dir/sync-patch.json"
-kubectl -n argocd patch application "$app" --type=merge --patch-file "$dir/sync-patch.json" --dry-run=server
-```
-
-서버 검토 후 승인된 전환 시에만 마지막 명령에서 `--dry-run=server`를 뺍니다.
-Gateway는 `--gateway`와 `gateway.json`을 사용합니다. 기존 Application은 동기화와
-상태 확인을 마쳤고 마지막 동기화가 성공했어야 합니다. 현재 설정·대상·PVC 참조가 다르면 생성을 중단하며,
-패치에는 `resourceVersion`을 넣어 검토 이후 수정된 Application에 덮어쓰지 않도록 합니다.
-비공개 Helm 값, Gateway의 HPA 설정과 기존 AppProject는 패치에 포함하지 않습니다.
+이미 등록한 Application은 Git에서 해당 배포 설정을 변경합니다. 생성 도구는 기존 Application을 수정하는 패치를 만들지 않습니다.
 
 ## 운영 중 변경
 

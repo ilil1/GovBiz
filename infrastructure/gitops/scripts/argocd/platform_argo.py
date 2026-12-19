@@ -4,7 +4,6 @@ Check an offline inventory against a reviewed Git tree. No cluster mutations or 
 """
 
 import argparse
-import copy
 import json
 import os
 import re
@@ -20,13 +19,13 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from infrastructure.gitops.scripts.argocd import manifests as argo_yaml
-from infrastructure.gitops.scripts.release.app_manifests import build, synced_version
+from infrastructure.gitops.scripts.release.app_manifests import build
 from infrastructure.gitops.scripts.release.publication_inputs import HELM_VERSION, tracked_files, write_files
 from infrastructure.gitops.scripts.release.local_release import runtime_environment
 from infrastructure.gitops.scripts.argocd import official_charts as official
 from infrastructure.gitops.scripts.release.platform_release import (
     DATA_CHARTS as DATA_CHARTS,
-    DATA_PATHS, GATEWAY, LEGACY_CHART, chart_profiles, data_source, tracking, verify_baseline,
+    DATA_PATHS, GATEWAY, chart_profiles, data_source, tracking, verify_baseline,
 )
 from repository import from_origin
 
@@ -140,17 +139,6 @@ def installed_resources(layout, app_name, inventory, used):
                 if claim:
                     claims[name] = claim
     return wanted, claims
-
-
-def previous_official_values(profile, wanted, claims):
-    """Reconstruct only the old single source for an official Multiple Sources switch."""
-    resources = {}
-    for (_, kind, name), obj in wanted.items():
-        data = {k: v for k, v in obj["metadata"].items() if k in ("annotations", "labels")}
-        field = "data" if kind == "ConfigMap" else "spec"
-        data[field] = copy.deepcopy(obj[field])
-        resources.setdefault(kind, {})[name] = data
-    return {"profile": profile, "resources": resources, "existingClaims": claims}
 
 
 def resource_permissions(kinds):
@@ -325,61 +313,6 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
     return manifests
 
 
-def migration_patch(current, desired, *, legacy_values=None):
-    """Guard an in-place source switch with the reviewed inventory and resourceVersion."""
-    version = synced_version(current)
-    spec = current["spec"]
-    source = dict(spec["source"])
-    pinned = source.pop("targetRevision")
-    sources = desired["spec"].get("sources")
-    policy = spec.get("syncPolicy", {})
-    automated = policy.get("automated")
-    if (current.get("kind") != "Application" or current["metadata"].get("deletionTimestamp")
-            or any(current["metadata"].get(k) != v for k, v in desired["metadata"].items())
-            or spec.get("sources")
-            or any(spec.get(k) != desired["spec"].get(k) for k in ("project", "destination", "ignoreDifferences"))
-            or policy.get("syncOptions") != desired["spec"]["syncPolicy"]["syncOptions"]):
-        raise ValueError("Existing Application does not match the reviewed destination and sync options")
-    manual = (re.fullmatch("[0-9a-f]{40}", pinned) and pinned == current["status"]["sync"]["revision"]
-              and (automated is None or (automated.get("enabled") is False and not any(automated.values()))))
-    if sources:
-        chart, ref = sources
-        profile = legacy_values["profile"]
-        environment = ref["targetRevision"].split("/")[2]
-        tracking_fields = tracking(environment, profile)
-        previous = {"repoURL": ref["repoURL"], "path": LEGACY_CHART,
-                    "helm": {"releaseName": chart["helm"]["releaseName"], "valuesObject": legacy_values}}
-        if source.get("path") == "release/official/" + profile:
-            previous["path"] = source["path"]
-            previous["helm"]["valueFiles"] = ["govbiz-values.yaml"]
-            old = source["helm"]["valuesObject"]
-            if (old["govbiz"]["profile"] != profile or old["govbiz"]["existingClaims"] != legacy_values["existingClaims"]):
-                raise ValueError("Unexpected previous PVC bindings")
-            previous["helm"]["valuesObject"] = old
-        if not manual:
-            previous["tagPrefix"] = tracking_fields["tagPrefix"]
-            if (pinned != tracking_fields["targetRevision"] or not automated or not automated.get("enabled")
-                    or automated.get("prune") or automated.get("selfHeal") or automated.get("allowEmpty")):
-                raise ValueError("Review the existing automatic sync policy")
-        if source != previous or policy.get("retry", {}).get("limit", 0) != 0:
-            raise ValueError("Existing platform values differ from the reviewed installation")
-        # A merge patch would keep stale Helm keys and interpret explicit nulls as deletions.
-        return [
-            {"op": "test", "path": "/metadata/resourceVersion", "value": version},
-            {"op": "remove", "path": "/spec/source"},
-            {"op": "add", "path": "/spec/sources", "value": sources},
-            {"op": "add", "path": "/spec/syncPolicy/automated", "value": desired["spec"]["syncPolicy"]["automated"]},
-        ]
-    target = dict(desired["spec"]["source"])
-    tracking_fields = {key: target.pop(key) for key in ("targetRevision", "tagPrefix")}
-    if not manual or source != target:
-        raise ValueError("Existing Application differs from the reviewed manual configuration")
-    return {
-        "metadata": {"resourceVersion": version},
-        "spec": {"source": tracking_fields, "syncPolicy": {"automated": {"enabled": True}}},
-    }
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory", type=Path, required=True, nargs="+")
@@ -388,16 +321,14 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--gateway", action="store_true", help="Prepare only the existing EKS Kustomize gateway")
     mode.add_argument("--profile", action="append", help="Repeat for specific installed components")
-    parser.add_argument("--current-application", type=Path,
-                        help="Export of one existing Application. Write a guarded patch only")
     parser.add_argument("--fresh", action="store_true", help="Prepare one new upstream install without adoption")
     parser.add_argument("--secret-names", type=Path, help="Langfuse only, output of kubectl get secrets -o name")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--helm", default="helm")
     args = parser.parse_args()
-    if args.fresh and (args.current_application or args.gateway or len(args.profile or []) != 1
+    if args.fresh and (args.gateway or len(args.profile or []) != 1
                        or args.profile[0] not in official.CHARTS):
-        parser.error("--fresh requires one official --profile and cannot migrate an Application")
+        parser.error("--fresh requires one official --profile without --gateway")
     if bool(args.secret_names) != (args.fresh and args.profile == ["langfuse"]):
         parser.error("--secret-names is required only for a fresh Langfuse install")
     if args.gateway and args.environment != "eks":
@@ -422,28 +353,11 @@ def main():
             docs = plan(ROOT, repo, args.revision, rows, args.helm, args.profile,
                         environment=args.environment, fresh=args.fresh, secret_names=names)
         verify_baseline(ROOT, args.revision, args.environment, docs)
-        if args.current_application:
-            if len(docs) != 2:
-                raise ValueError("Migrate one Application at a time")
-            current = json.loads(args.current_application.read_bytes())
-            desired = docs[1]
-            legacy = None
-            if "sources" in desired["spec"]:
-                profile = desired["spec"]["sources"][1]["targetRevision"].split("/")[3]
-                path = official.UPSTREAM + "/profiles.yaml"
-                layout = yaml.safe_load(tracked_files(ROOT, args.revision, (path,))[path])[profile]
-                wanted, claims = installed_resources(layout, desired["metadata"]["name"], index_inventory(rows), set())
-                legacy = previous_official_values(profile, wanted, claims)
-            patch = migration_patch(current, desired, legacy_values=legacy)
-            patch_type = "json" if isinstance(patch, list) else "merge"
-            payload = json.dumps(patch, indent=2) + "\n"
-        else:
-            payload = yaml.safe_dump_all(docs, sort_keys=False)
+        payload = yaml.safe_dump_all(docs, sort_keys=False)
         fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(payload)
-        print(f"Prepared a private migration patch (--type={patch_type}); nothing applied." if args.current_application
-              else f"Prepared {len(docs) // 2} private Argo Applications; nothing applied.")
+        print(f"Prepared {len(docs) // 2} private Argo Applications; nothing applied.")
     except official.ChartMismatch as error:
         raise SystemExit(f"전환 차단 · {error} · 변경 파일을 생성하지 않았습니다.") from None
     except (ValueError, TypeError, KeyError, AttributeError, OSError, subprocess.SubprocessError, tarfile.TarError, yaml.YAMLError) as error:

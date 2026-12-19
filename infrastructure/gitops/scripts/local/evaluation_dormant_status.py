@@ -17,8 +17,8 @@ from infrastructure.gitops.scripts.release import evaluation_release as release
 from infrastructure.backup.scripts import evaluation_retained_data
 from infrastructure.gitops.scripts.local import evaluation_secrets
 from infrastructure.gitops.scripts.local import network_status
-from infrastructure.gitops.scripts.argocd.gitops_runtime import probe_settings, resource_settings
-from infrastructure.gitops.scripts.argocd.gitops_service import service_settings
+from infrastructure.gitops.scripts.local.gitops_runtime import probe_settings, resource_settings
+from infrastructure.gitops.scripts.local.gitops_service import service_settings
 
 
 def deployment_spec(spec):

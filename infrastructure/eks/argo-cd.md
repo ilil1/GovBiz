@@ -15,7 +15,7 @@ Argo CD는 `release/kustomization.yaml`에 기존 운영 설정을 반영합니�
 [DB·Prefect·Langfuse](../gitops/docs/platform-argo.md)는 Helm, API Gateway는 Kustomize로 별도 Application에서
 관리합니다. Gateway는 `govbiz-platform-eks/api-gateway/`, MySQL 3개와 Redis·Elasticsearch·RabbitMQ는 각각 `govbiz-data-eks/<프로필>/` 태그를 추적합니다.
 Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `deploy/values/eks/<제품>/<차트 버전>`의
-values를 연결합니다. 기존 설치와 다르면 [개별 전환](../gitops/docs/platform-argo.md#최초-등록과-기존-application-전환)을 차단합니다.
+values를 연결합니다. 기존 설치와 다르면 [개별 전환](../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)을 차단합니다.
 빈 EKS에서는 [신규 설치 도구](bootstrap.md)가 플랫폼과 업무 앱을 순서대로 준비합니다.
 개별 제품만 추가할 때는 [제품별 `--fresh` 모드](../gitops/docs/platform-argo.md#공식-차트-신규-설치)를 사용합니다.
 기존 업무 앱은 [Kustomize 전환 절차](#기존-application을-kustomize로-전환)를 따릅니다.

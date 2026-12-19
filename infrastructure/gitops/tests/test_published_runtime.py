@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from infrastructure.gitops.scripts.release import deployment
-from infrastructure.gitops.scripts.argocd import gitops_runtime as runtime
+from infrastructure.gitops.scripts.local import gitops_runtime as runtime
 import yaml
 from repository import Fork
 
