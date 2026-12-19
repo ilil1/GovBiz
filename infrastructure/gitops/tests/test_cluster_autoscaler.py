@@ -1,5 +1,6 @@
 """Render the pinned upstream chart without contacting a cluster or AWS."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -17,8 +18,14 @@ NAME = "cluster-autoscaler"
 class ClusterAutoscalerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        output = subprocess.check_output(["sh", str(CHART / "render.sh")])
-        cls.rows = list(yaml.safe_load_all(output))
+        lock = yaml.safe_load((CHART / "chart.lock.yaml").read_text())
+        archive = CHART / f"{NAME}-{lock['version']}.tgz"
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != lock["sha256"]:
+            raise ValueError("Unexpected Autoscaler chart checksum")
+        deployment, = yaml.safe_load_all(subprocess.check_output([
+            "helm", "template", NAME, str(archive), "-n", "kube-system", "--kube-version", "1.36.0",
+            "-f", str(CHART / "eks/values.yaml")]))
+        cls.rows = [*yaml.safe_load_all((CHART / "eks/rbac.yaml").read_text()), deployment]
         cls.objects = {row["kind"]: row for row in cls.rows}
         cls.pod = cls.objects["Deployment"]["spec"]["template"]["spec"]
 
@@ -58,13 +65,18 @@ class ClusterAutoscalerTests(unittest.TestCase):
         self.assertIn("--scale-down-utilization-threshold=0.5", flags)
         self.assertIn({"name": "AWS_REGION", "value": "ap-southeast-2"}, container["env"])
         self.assertEqual(container["resources"]["requests"], {"cpu": "25m", "memory": "256Mi"})
-        self.assertEqual(container["livenessProbe"], {
-            "httpGet": {"path": "/health-check", "port": "health"},
-            "initialDelaySeconds": 60, "periodSeconds": 20,
-        })
-        self.assertEqual(container["ports"], [{"name": "health", "containerPort": 8085}])
+        self.assertEqual(container["livenessProbe"], {"httpGet": {"path": "/health-check", "port": 8085}})
+        self.assertEqual(container["ports"], [{"containerPort": 8085}])
         self.assertFalse(container["securityContext"]["allowPrivilegeEscalation"])
         self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
+
+    def existing_deployment(self):
+        obj = json.loads(json.dumps(self.objects["Deployment"]))
+        container = obj["spec"]["template"]["spec"]["containers"][0]
+        container["ports"][0]["name"] = "health"
+        container["livenessProbe"] = {"httpGet": {"port": "health", "path": "/health-check"},
+                                      "initialDelaySeconds": 60, "periodSeconds": 20}
+        return obj
 
     def register(self, deployment, existing=""):
         with tempfile.TemporaryDirectory() as folder:
@@ -88,13 +100,13 @@ esac
 
     def test_registration_rejects_partial_or_existing_registration(self):
         for kind in ("appprojects.argoproj.io", "applications.argoproj.io"):
-            result = self.register(self.objects["Deployment"], kind)
+            result = self.register(self.existing_deployment(), kind)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Already registered", result.stderr)
             self.assertEqual(result.stdout, "")
 
     def test_multiple_sources_preserve_existing_deployment(self):
-        live = self.objects["Deployment"]
+        live = self.existing_deployment()
         result = self.register(live)
         self.assertEqual(result.returncode, 0, result.stderr)
         argo = CHART.parents[1] / "argocd"
@@ -139,15 +151,12 @@ esac
                 index = int(key) if key.isdigit() else key
                 target, source = target[index], source[index]
             target[field] = source[field]
-        # Kustomize omits empty metadata annotations.
-        if rendered["metadata"].get("annotations") == {}:
-            del rendered["metadata"]["annotations"]
         self.assertEqual(rendered, live)
 
     def test_initial_registration_rejects_any_argo_owner(self):
         for owner in ("govbiz-cluster-autoscaler", "another-app"):
             with self.subTest(owner=owner):
-                live = json.loads(json.dumps(self.objects["Deployment"]))
+                live = self.existing_deployment()
                 live["metadata"]["annotations"] = {
                     "argocd.argoproj.io/tracking-id": f"{owner}:apps/Deployment:kube-system/cluster-autoscaler"
                 }
@@ -156,7 +165,7 @@ esac
                 self.assertEqual(result.stdout, "")
 
     def test_registration_requires_existing_probe(self):
-        live = self.objects["Deployment"]
+        live = self.existing_deployment()
         self.assertNotEqual(self.register({}).returncode, 0)
         changed = json.loads(json.dumps(live))
         changed["spec"]["template"]["spec"]["containers"][0]["livenessProbe"]["periodSeconds"] = 10

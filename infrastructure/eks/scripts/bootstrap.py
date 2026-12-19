@@ -481,13 +481,21 @@ def autoscaler_pending(account):
     return None
 
 
-def seed_autoscaler(installation):
-    rows = list(yaml.safe_load_all(command("sh", str(AUTOSCALER / "render.sh"))))
-    kinds = {"ServiceAccount", "Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding", "Deployment"}
+def prepare_autoscaler_rbac(installation):
+    # An interrupted older installation may already own a patched Deployment.
+    raw = kube("-n", "kube-system", "get", "deployment", "cluster-autoscaler",
+               "--ignore-not-found", "-o", "json")
+    if raw:
+        live = json.loads(raw)
+        if live["metadata"].get("labels", {}).get("govbiz.io/bootstrap") != installation:
+            raise ValueError("Unmanaged Autoscaler Deployment")
+        check_autoscaler_probe(live)
+    rows = list(yaml.safe_load_all((AUTOSCALER / "eks/rbac.yaml").read_text()))
+    kinds = {"ServiceAccount", "Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"}
     if len(rows) != len(kinds) or {row["kind"] for row in rows} != kinds:
         raise ValueError("Unexpected Autoscaler manifests")
     missing = []
-    for row in sorted(rows, key=lambda item: item["kind"] == "Deployment"):
+    for row in rows:
         kind, meta = row["kind"], row["metadata"]
         namespace = None if kind.startswith("Cluster") else "kube-system"
         if meta["name"] != "cluster-autoscaler" or meta.get("namespace") != namespace:
@@ -502,16 +510,10 @@ def seed_autoscaler(installation):
         if (current["metadata"].get("deletionTimestamp") or labels.get("govbiz.io/bootstrap") != installation
                 or current["metadata"].get("annotations", {}).get("argocd.argoproj.io/tracking-id")):
             raise ValueError("Unmanaged Autoscaler resource: " + kind)
-        if kind == "Deployment":
-            check_autoscaler_probe(current)
-        elif any(current.get(key) != row.get(key) for key in ("rules", "roleRef", "subjects", "aggregationRule")):
+        if any(current.get(key) != row.get(key) for key in ("rules", "roleRef", "subjects", "aggregationRule")):
             raise ValueError("Autoscaler RBAC changed: " + kind)
     for row in missing:
         create_once(row, installation)
-    kube("-n", "kube-system", "rollout", "status", "deployment/cluster-autoscaler",
-         "--timeout=300s", timeout=320)
-    check_autoscaler_probe(json.loads(kube("-n", "kube-system", "get", "deployment",
-                                           "cluster-autoscaler", "-o", "json")))
 
 
 def install_autoscaler(installation, sha, account):
@@ -544,15 +546,17 @@ def install_autoscaler(installation, sha, account):
         command("git", "fetch", "--tags", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}")
         verify_profiles(ROOT, sha, "eks", {name}, {name: branch})
         check_source(sha)
-        seed_autoscaler(installation)
+        prepare_autoscaler_rbac(installation)
         check_source(sha)
     if states != ["registered", "registered"]:
         create_registrations("autoscaler", rows, installation)
     wait_for(lambda: ready(rows), "Check Cluster Autoscaler synchronization")
+    live = json.loads(kube("-n", "kube-system", "get", "deployment", "cluster-autoscaler", "-o", "json"))
+    check_autoscaler_probe(live, managed=True)
     print("Cluster Autoscaler synced and healthy.")
 
 
-def check_autoscaler_probe(live):
+def check_autoscaler_probe(live, *, managed=False):
     name = "cluster-autoscaler"
     metadata = live.get("metadata", {})
     pod = live.get("spec", {}).get("template", {}).get("spec", {})
@@ -561,14 +565,16 @@ def check_autoscaler_probe(live):
     port = (container.get("ports") or [{}])[0]
     probe = container.get("livenessProbe", {})
     http = probe.get("httpGet", {})
+    timing = (probe.get("initialDelaySeconds", 0), probe.get("periodSeconds", 10))
+    legacy = port.get("name") == http.get("port") == "health" and timing == (60, 20)
+    default = not port.get("name") and http.get("port") == 8085 and timing == (0, 10)
     if (live.get("kind") != "Deployment" or metadata.get("namespace") != "kube-system"
             or metadata.get("name") != name or metadata.get("deletionTimestamp") is not None
-            or (metadata.get("annotations") or {}).get("argocd.argoproj.io/tracking-id")
+            or (not managed and (metadata.get("annotations") or {}).get("argocd.argoproj.io/tracking-id"))
             or pod.get("serviceAccountName") != name or container.get("name") != name
-            or port.get("name") != "health" or port.get("containerPort") != 8085
-            or http.get("path") != "/health-check" or http.get("port") != "health"
-            or probe.get("initialDelaySeconds") != 60 or probe.get("periodSeconds") != 20):
-        raise ValueError("Check the Autoscaler owner, ServiceAccount and health probe before registration")
+            or port.get("containerPort") != 8085 or http.get("path") != "/health-check"
+            or not (legacy or (managed and default))):
+        raise ValueError("Check the Autoscaler owner, ServiceAccount and health probe")
 
 
 def register_autoscaler():

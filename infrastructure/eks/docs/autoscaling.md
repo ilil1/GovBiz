@@ -51,12 +51,17 @@ kubectl get pdb -n govbiz-evaluation -o yaml
 Cluster Autoscaler 9.61.0과 배포 브랜치의 [EKS values](../../gitops/official-charts/cluster-autoscaler/eks/values.yaml)를
 Multiple Sources로 연결한다. EKS 1.36에 맞춰 이미지 v1.36.0과 digest를 유지한다.
 [AppProject](../../gitops/argocd/projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml)는 kube-system의 Deployment만 허용한다.
-기존 ServiceAccount와 Role·ClusterRole 및 바인딩은 관리자가 유지하며 Argo CD에 RBAC 변경 권한을 추가하지 않는다.
+공식 차트의 RBAC를 켜면 클러스터 전체 ConfigMap 조회와 PodTemplate 수정 권한 등이 추가된다. 기존 권한 범위를 유지하도록 차트의 RBAC와 ServiceAccount 생성을 끈다.
 
-**신규 설치** · 설치 도구가 발행된 브랜치와 태그를 확인한 뒤 [초기 렌더링](../../gitops/official-charts/cluster-autoscaler/render.sh)을 실행한다.
-기존 RBAC 정의 5개와 Deployment 중 누락된 것만 생성한다. 같은 설치에서 만든 RBAC의 규칙이나 바인딩이 달라졌거나 소유권이 다르면 덮어쓰지 않고 중단한다.
-Deployment가 준비되면 ServiceAccount와 health 포트 8085, `/health-check`, 시작 대기 60초와 검사 주기 20초를 확인한다.
-전용 Kustomization으로 AppProject와 Application을 등록하고 Synced·Healthy 상태를 기다린다. 중단된 등록은 소유권을 확인한 뒤 누락된 부분만 이어서 처리한다.
+**신규 설치** · 설치 도구는 발행된 브랜치와 태그를 확인하고 [RBAC 정의](../../gitops/official-charts/cluster-autoscaler/eks/rbac.yaml)에서 누락된 ServiceAccount·Role·ClusterRole·바인딩만 생성한다. 기존 규칙이나 소유권이 다르면 덮어쓰지 않고 중단한다.
+전용 Kustomization으로 AppProject와 Application을 등록하면 Argo CD가 공식 차트를 직접 렌더링해 Deployment를 생성한다. 설치 도구는 Synced·Healthy 이후 ServiceAccount와 헬스체크를 확인한다.
+
+| Deployment | 헬스체크 | 최초 대기 | 주기 |
+| --- | --- | --- | --- |
+| 신규 생성 | 8085 포트의 `/health-check` | 0초 | 10초 |
+| 기존 패치 유지 | `health` 포트(8085)의 `/health-check` | 60초 | 20초 |
+
+신규 설치에서는 차트가 대기 시간과 주기를 지정하지 않아 [Kubernetes 기본값](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)이 적용된다. 배포 후 Pod 재시작 횟수와 liveness 검사 실패 이벤트를 확인한다.
 
 **배포 브랜치 발행** · EKS 릴리스가 활성화된 상태에서 필수 CI가 통과하면 GitHub Actions의
 platform 작업이 EKS values, 차트 잠금 파일과 패키지 변경을 확인한다. 최초 발행 또는 변경 시
@@ -71,10 +76,8 @@ platform 작업이 EKS values, 차트 잠금 파일과 패키지 변경을 확�
 Application의 차트 버전과 브랜치 경로를 함께 갱신한다.
 
 `RespectIgnoreDifferences=true`는 기존 Deployment의 포트 이름과 프로브 관련 네 필드를 보존한다.
-Deployment가 삭제되면 다음 배포 전에 자동 동기화를 중지한다. 새로 생성할 때는 차트 기본값이 적용된다.
-RBAC가 남아 있으면 위 초기 렌더링 결과에서 Deployment만 골라 다시 생성한 뒤 검사한다.
-차트와 Git values를 직접 읽는 Argo CD는 로컬 tgz를 사용하지 않는다. 저장소의 패키지와 체크섬은
-신규 설치와 오프라인 CI 비교에 사용한다.
+기존 Deployment가 삭제되어 새로 생성되면 차트 기본값이 적용된다.
+저장소의 차트 패키지와 체크섬은 오프라인 검증에 사용한다. Argo CD는 공식 저장소에서 고정 버전을 읽는다.
 
 ## 용량과 비용
 

@@ -27,7 +27,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "kubectl kustomize applications/overlays/eks/api-gateway"),
             ("kubernetes-manifests", "applications/overlays/eks/evaluation-runner/live/{kustomization,live-network-policy}.yaml"),
             ("kubernetes-manifests", "kubectl kustomize argocd/dashboard"),
-            ("kubernetes-manifests", "../eks/cloudformation/node-pool.yaml official-charts/cluster-autoscaler/{render.sh,eks/rbac.yaml,eks/deployment-patch.yaml}"),
+            ("kubernetes-manifests", "../eks/cloudformation/node-pool.yaml official-charts/cluster-autoscaler/eks/{rbac,values}.yaml"),
             ("kubernetes-manifests", "helm lint official-charts/cluster-autoscaler/*.tgz"),
             ("kubernetes-manifests", "bootstrap.py --help | grep -F -- --register-autoscaler"),
             ("kubernetes-manifests", "kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler"),
