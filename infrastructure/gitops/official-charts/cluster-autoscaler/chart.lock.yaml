@@ -1,0 +1,6 @@
+repository: https://kubernetes.github.io/autoscaler
+name: cluster-autoscaler
+version: 9.61.0
+appVersion: 1.37.0
+url: https://github.com/kubernetes/autoscaler/releases/download/cluster-autoscaler-chart-9.61.0/cluster-autoscaler-9.61.0.tgz
+sha256: 53a7e45c346626b9d0ff026f3aca9835b67f5abf95afbb9ef1318027ed528779

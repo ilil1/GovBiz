@@ -146,4 +146,5 @@ if __name__ == "__main__":
             print("PASS: integration-test overlay and isolated service settings match")
             continue
         workloads = check_overlay(profile)
-        print(f"PASS: {profile} Kustomize release policies ({len(workloads)} Deployments)")
+        deployments = sum(row["kind"] == "Deployment" for rows in workloads.values() for row in rows)
+        print(f"PASS: {profile} Kustomize release policies ({deployments} Deployments)")

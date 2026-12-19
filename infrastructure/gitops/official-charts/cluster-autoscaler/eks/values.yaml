@@ -1,0 +1,65 @@
+nameOverride: cluster-autoscaler
+fullnameOverride: cluster-autoscaler
+deployment:
+  selector:
+    app.kubernetes.io/name: cluster-autoscaler
+cloudProvider: aws
+awsRegion: ap-southeast-2
+autoDiscovery:
+  clusterName: govbiz-eks
+  tags:
+  - k8s.io/cluster-autoscaler/enabled=true
+  - k8s.io/cluster-autoscaler/govbiz-eks=owned
+  - govbiz.io/workload-pool=application
+image:
+  repository: registry.k8s.io/autoscaling/cluster-autoscaler
+  tag: v1.36.0@sha256:dc5d62770338c2902f31b01f95c9fc8c456fd88baa5364ca154d6e47069ec885
+  pullPolicy: IfNotPresent
+extraArgs:
+  logtostderr: null
+  v: '4'
+  stderrthreshold: info
+  expander: least-waste
+  skip-nodes-with-system-pods: 'false'
+  skip-nodes-with-local-storage: 'false'
+  scale-down-utilization-threshold: '0.5'
+  scale-down-delay-after-add: 10m
+  scale-down-unneeded-time: 10m
+  max-graceful-termination-sec: '660'
+extraEnv:
+  AWS_STS_REGIONAL_ENDPOINTS: regional
+replicaCount: 1
+revisionHistoryLimit: 2
+priorityClassName: system-cluster-critical
+nodeSelector:
+  govbiz.io/workload-pool: observability
+podAnnotations:
+  cluster-autoscaler.kubernetes.io/safe-to-evict: 'false'
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+    - ALL
+resources:
+  requests:
+    cpu: 25m
+    memory: 256Mi
+  limits:
+    cpu: 200m
+    memory: 512Mi
+service:
+  create: false
+podDisruptionBudget: null
+rbac:
+  create: false
+  serviceAccount:
+    create: false
+    name: cluster-autoscaler

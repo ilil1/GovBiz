@@ -159,6 +159,29 @@ def runtime_settings(rows, profile):
     return {"runtime": runtime, "services": services}
 
 
+def check_eks_budgets(budgets):
+    """Keep the EKS disruption budgets scoped to their original workloads."""
+    services = {"core-service", "ai-service", "catalog-service", OPS}
+    targets = services | {RUNNER, "prefect", "qdrant", "redis", "elasticsearch", "rabbitmq",
+                          "core-mysql", "catalog-mysql", "ops-mysql"}
+    for row in budgets:
+        spec = row["spec"]
+        name = spec.get("selector", {}).get("matchLabels", {}).get("app.kubernetes.io/name")
+        if name not in targets:
+            raise ValueError("Unexpected or duplicate EKS disruption budget")
+        targets.remove(name)
+        labels = {"app.kubernetes.io/name": name}
+        if name in services:
+            labels["app.kubernetes.io/instance"] = name
+        suffix = "-available" if name in ("core-service", "ai-service") else "-singleton"
+        ns = "govbiz-evaluation" if name in (RUNNER, "prefect") else "govbiz-msa"
+        if (row["apiVersion"] != "policy/v1" or row["metadata"] != {"name": name + suffix, "namespace": ns}
+                or spec != {"minAvailable": 1, "selector": {"matchLabels": labels}}):
+            raise ValueError("Unexpected EKS disruption budget for " + name)
+    if targets:
+        raise ValueError("Missing EKS disruption budgets: " + ", ".join(sorted(targets)))
+
+
 def render_apps(checkout, profile, images, kubectl="kubectl"):
     """Render the tested Git tree with Secret references and the existing results claim."""
     overlay = checkout / APP_PATH / "overlays" / profile
@@ -175,6 +198,10 @@ def render_apps(checkout, profile, images, kubectl="kubectl"):
     files = {name: [] for name in images}
     rendered = build(overlay, kubectl)
     settings = runtime_settings(rendered, profile)
+    if profile == "eks":
+        budgets = [row for row in rendered if row["kind"] == "PodDisruptionBudget"]
+        check_eks_budgets(budgets)
+        rendered = [row for row in rendered if row["kind"] != "PodDisruptionBudget"]
     for row in rendered:
         kind = row["kind"]
         name = row["metadata"]["name"]
@@ -211,6 +238,8 @@ def render_apps(checkout, profile, images, kubectl="kubectl"):
             )
             if errors:
                 raise ValueError("Application policy failed: " + "; ".join(errors))
+    if profile == "eks":
+        files["disruption-budgets"] = budgets
     return files, settings
 
 

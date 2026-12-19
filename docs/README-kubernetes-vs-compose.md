@@ -135,7 +135,7 @@ EC2 전체 CPU가 60%라는 뜻이 아닙니다. 부하가 줄어도 안정화 �
 
 현재 HPA는 요청 수·OpenAI 대기 시간·DB 지연을 직접 측정하지 않습니다. CPU가 낮은 채 응답만 느려지는
 상황에서는 기대한 확장이 일어나지 않을 수 있습니다.
-[프로젝트 자동 확장 설정](../infrastructure/eks/autoscaling/README.md)
+[프로젝트 자동 확장 설정](../infrastructure/eks/docs/autoscaling.md)
 
 ### 배치할 공간이 부족하다는 뜻
 
@@ -256,8 +256,8 @@ CI·이미지 빌드·ECR 발행·Argo CD 동기화·Vercel 전환을 연결하�
 | Core·AI HPA 범위·CPU 요청량 | [EKS 서비스 설정](../infrastructure/gitops/applications/overlays/eks/) |
 | EKS의 필수 분산·롤링 교체·DB와 같은 노드 배치 | [EKS 배포 YAML 생성](../infrastructure/eks/scripts/gitops.py) |
 | Gateway HPA·배치·종료 처리 | [HPA](../infrastructure/gitops/applications/overlays/eks/api-gateway/hpa.yaml) · [Deployment](../infrastructure/gitops/applications/base/api-gateway/gateway.yaml) |
-| 노드 확장 대상·축소 조건·권한 | [Autoscaler](../infrastructure/eks/autoscaling/cluster-autoscaler.yaml) · [Pod Identity·IAM](../infrastructure/eks/cloudformation/node-pool.yaml) |
-| 기존 노드 그룹에 적용할 운영 절차 | [자동 확장 README](../infrastructure/eks/autoscaling/README.md) |
+| 노드 확장 대상·축소 조건·권한 | [Autoscaler](../infrastructure/gitops/official-charts/cluster-autoscaler/eks/values.yaml) · [Pod Identity·IAM](../infrastructure/eks/cloudformation/node-pool.yaml) |
+| 기존 노드 그룹에 적용할 운영 절차 | [자동 확장 README](../infrastructure/eks/docs/autoscaling.md) |
 | 서비스의 단일 실행·재시작·저장소 조건 | [서비스 Kustomize Base](../infrastructure/gitops/applications/base/) · [Compose 실행 안내](../infrastructure/README.md) |
 | 실제 이전·배포·미완료 범위 | [EKS 구성도와 적용 기록](assets/architecture/README-aws-eks.md) |
 

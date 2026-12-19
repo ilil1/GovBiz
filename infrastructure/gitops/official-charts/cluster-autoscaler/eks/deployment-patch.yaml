@@ -1,0 +1,19 @@
+# The chart does not expose probe timings or the health port name.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cluster-autoscaler
+  namespace: kube-system
+spec:
+  template:
+    spec:
+      containers:
+      - name: cluster-autoscaler
+        ports:
+        - name: health
+          containerPort: 8085
+        livenessProbe:
+          httpGet:
+            port: health
+          initialDelaySeconds: 60
+          periodSeconds: 20

@@ -42,7 +42,13 @@ class KubernetesPolicyTests(unittest.TestCase):
     def test_environment_boundaries(self):
         self.assertEqual(set(self.local) - set(self.eks), {"web"})
         self.assertEqual(set(self.eks), {"core-service", "catalog-service", "ai-service",
-                                         "ops-service", "evaluation-runner"})
+                                         "ops-service", "evaluation-runner", "disruption-budgets"})
+        self.assertNotIn("disruption-budgets", self.local)
+        self.assertFalse(any(row["kind"] == "PodDisruptionBudget"
+                             for rows in self.local.values() for row in rows))
+        self.assertEqual(len(self.eks["disruption-budgets"]), 13)
+        self.assertTrue(all(row["kind"] == "PodDisruptionBudget"
+                            for row in self.eks["disruption-budgets"]))
         with self.assertRaisesRegex(ValueError, "HPA"):
             check_policy(self.local, "eks")
 

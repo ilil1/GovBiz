@@ -1,6 +1,6 @@
 # EKS Argo CD 대시보드
 
-[자동 배포와 Argo 배치](argo-cd.md) · [설치 리소스](../cluster/argocd-dashboard.yaml)
+[자동 배포와 Argo 배치](argo-cd.md) · [설치 리소스](../../gitops/argocd/dashboard/argocd-dashboard.yaml)
 
 기존 Argo CD Core 3.5.3에 같은 버전의 `argocd-server`를 추가한다.
 동기화 엔진 4개와 대시보드 서버 1개를 합쳐 `argocd` Namespace의 Pod는 5개다.
@@ -47,8 +47,8 @@ EKS `govbiz-eks`(`ap-southeast-2`)에 접근할 수 있는 AWS 세션과 전용 
 $targetKube = '<운영 EKS kubeconfig 경로>'
 kubectl --kubeconfig $targetKube config current-context
 kubectl --kubeconfig $targetKube -n argocd get applications,pods
-kubectl --kubeconfig $targetKube apply --dry-run=server -f infrastructure/eks/cluster/argocd-dashboard.yaml
-kubectl --kubeconfig $targetKube apply -f infrastructure/eks/cluster/argocd-dashboard.yaml
+kubectl --kubeconfig $targetKube apply --dry-run=server -k infrastructure/gitops/argocd/dashboard
+kubectl --kubeconfig $targetKube apply -k infrastructure/gitops/argocd/dashboard
 kubectl --kubeconfig $targetKube -n argocd rollout status deployment/argocd-server --timeout=180s
 ```
 
@@ -128,7 +128,7 @@ HTTPS 경로를 중지할 때는 CloudFront의 `ArgoAllowedIpv4`를 비워 Gatew
 서버까지 제거하려면 다음 명령을 사용한다. 동기화 엔진·Application·공유 Secret은 남는다.
 
 ```powershell
-kubectl --kubeconfig $targetKube delete -f infrastructure/eks/cluster/argocd-dashboard.yaml --ignore-not-found
+kubectl --kubeconfig $targetKube delete -k infrastructure/gitops/argocd/dashboard --ignore-not-found
 ```
 
 공식 근거: [3.5.3 설치 정의](https://github.com/argoproj/argo-cd/blob/v3.5.3/manifests/install.yaml) ·

@@ -195,7 +195,7 @@ class EksGitOpsTests(unittest.TestCase):
 
     def test_rendered_release_contains_only_five_apps_and_safe_hooks(self):
         kinds = {r["kind"] for r in self.rows}
-        self.assertEqual(kinds, {"Deployment", "Service", "Job", "NetworkPolicy"})
+        self.assertEqual(kinds, {"Deployment", "Service", "Job", "NetworkPolicy", "PodDisruptionBudget"})
         self.assertEqual(
             {r["metadata"]["name"] for r in self.rows if r["kind"] == "Deployment"},
             {"core-service", "catalog-service", "ai-service", "ops-service", "evaluation-runner"},
@@ -431,8 +431,19 @@ class EksGitOpsTests(unittest.TestCase):
                 self.assertNotIn("affinity", row["spec"]["template"]["spec"])
 
     def test_http_disruption_budgets_allow_node_removal_without_losing_every_replica(self):
-        path = ROOT / "infrastructure/eks/autoscaling/pdb.yaml"
-        rows = list(yaml.safe_load_all(path.read_text()))
+        from infrastructure.gitops.scripts.release.app_manifests import check_eks_budgets
+
+        rows = [row for row in self.rows if row["kind"] == "PodDisruptionBudget"]
+        self.assertEqual(len(rows), 13)
+        check_eks_budgets(rows)
+        self.assertIn({"group": "policy", "kind": "PodDisruptionBudget"},
+                      self.registration[0]["spec"]["namespaceResourceWhitelist"])
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            check_eks_budgets(rows[1:])
+        wrong = copy.deepcopy(rows)
+        wrong[0]["spec"]["minAvailable"] = 0
+        with self.assertRaisesRegex(ValueError, "disruption budget"):
+            check_eks_budgets(wrong)
         for name in ("core-service", "ai-service"):
             matching = [
                 row for row in rows
@@ -1323,8 +1334,7 @@ class EksGitOpsDiagnosticRedactionTests(unittest.TestCase):
 
 class EksArgoDashboardTests(unittest.TestCase):
     def setUp(self):
-        manifest = ROOT / "infrastructure/eks/cluster/argocd-dashboard.yaml"
-        self.rows = list(yaml.safe_load_all(manifest.read_text(encoding="utf-8")))
+        self.rows = gitops.build(ROOT / "infrastructure/gitops/argocd/dashboard")
         self.resources = {row["kind"]: row for row in self.rows}
 
     def test_installation_cannot_overwrite_core_or_application_resources(self):

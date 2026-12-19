@@ -83,6 +83,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 | 3 | [services](../../gitops/argocd/applications/eks/services/) | 최초 태그 확인 후 등록하고 발행한 커밋이 Synced·Healthy인지 확인 |
 
 [govbiz-eks.yaml](../../gitops/argocd/applications/eks/services/govbiz-eks.yaml)에 자동 동기화와 태그 범위, Core·AI의 `/spec/replicas` 비교 예외를 선언합니다.
+서비스별 PDB 13개도 업무 태그에 포함됩니다. 설치 후 [노드 자동 확장](autoscaling.md)과 [관리 대시보드](argocd-dashboard.md)는 필요한 환경에서 별도로 구성합니다.
 HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. 두 설정이 다르면 검증에서 중단합니다.
 설치 도구는 Application의 spec을 수정하지 않습니다.
 

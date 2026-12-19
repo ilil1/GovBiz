@@ -11,6 +11,7 @@ CodeBuild는 이미지 빌드·ECR 발행·검증된 Git 배포 태그 발행을
 ## 현재 배포 대상
 
 `govbiz-eks`는 Core·Catalog·AI·Ops와 평가 실행기까지 Deployment 5개를 갱신합니다.
+기존 클러스터는 첫 배포 전에 [PDB 13개 동기화 권한](autoscaling.md#pdb와-autoscaler-적용)을 확인합니다.
 Argo CD는 `release/kustomization.yaml`에 기존 운영 설정을 반영합니다. 웹은 Vercel이 담당합니다.
 [DB·Prefect·Langfuse](../../gitops/docs/platform-argo.md)는 Helm, API Gateway는 Kustomize로 별도 Application에서
 관리합니다. Gateway는 `govbiz-platform-eks/api-gateway/`, MySQL 3개와 Redis·Elasticsearch·RabbitMQ는 각각 `govbiz-data-eks/<프로필>/` 태그를 추적합니다.
@@ -98,7 +99,7 @@ Application의 기존 Kustomize patch에 `/spec/template/spec/nodeSelector`를 �
 ### 2026-10-13 운영 대시보드 추가
 
 - 기존 Core와 같은 3.5.3의 `argocd-server` Deployment·ClusterIP Service·RBAC와
-  직접 인입 차단 NetworkPolicy만 [별도 매니페스트](../cluster/argocd-dashboard.yaml)로 추가했습니다.
+  직접 인입 차단 NetworkPolicy만 [별도 매니페스트](../../gitops/argocd/dashboard/argocd-dashboard.yaml)로 추가했습니다.
   전체 Argo 설치 정의를 다시 적용하지 않았습니다.
 - observability 노드에서 서버 `Ready 1/1`을 확인했습니다. 기존 Core 4개 Pod의 UID·재시작
   횟수와 `govbiz-eks` Application spec 해시는 설치 전후 같고 `Synced / Healthy`를 유지했습니다.

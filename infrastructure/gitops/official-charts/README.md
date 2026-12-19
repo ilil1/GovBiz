@@ -1,4 +1,6 @@
-# Qdrant · Prefect Server · Langfuse
+# 공식 Helm 차트
+
+## Qdrant · Prefect Server · Langfuse
 
 각 디렉터리에 제품 배포처에서 받은 `.tgz` 원본, URL·버전·SHA-256을 담은 `chart.lock.yaml`,
 환경별 `eks/values.yaml`과 `local/values.yaml`을 보관합니다. 자격 증명은 기존 Secret을 참조합니다.
@@ -71,3 +73,9 @@ sources:
 | minio | MINIO_PASSWORD |
 
 애플리케이션은 기존 `langfuse-runtime`과 `langfuse-storage`를 참조합니다. [로컬 설정](langfuse/local/values.yaml)은 기존 저장소에 연결하며 EKS 전용 저장소와 Job을 만들지 않습니다. 로컬 Compose도 기존 볼륨을 사용합니다.
+
+## Cluster Autoscaler
+
+EKS 전용 [Kubernetes 공식 차트](https://github.com/kubernetes/autoscaler/tree/master/charts/cluster-autoscaler)는
+[버전과 체크섬](cluster-autoscaler/chart.lock.yaml)을 고정하고 [EKS values](cluster-autoscaler/eks/values.yaml)로 렌더링합니다.
+클러스터 권한이 필요해 설치는 기존처럼 관리자가 담당합니다. [설치와 검증](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)을 따르세요.

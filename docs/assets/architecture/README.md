@@ -104,7 +104,7 @@ node docs/assets/architecture/build-kubernetes-resources.mjs --render
 현재 EKS 설정 근거: [Core HPA](../../../infrastructure/gitops/applications/overlays/eks/core-service/hpa.yaml) · [AI HPA](../../../infrastructure/gitops/applications/overlays/eks/ai-service/hpa.yaml) ·
 [분산 배치·Argo 관리 범위](../../../infrastructure/eks/scripts/gitops.py) ·
 [Gateway HPA](../../../infrastructure/gitops/applications/overlays/eks/api-gateway/hpa.yaml) ·
-[Cluster Autoscaler·PDB·축소 조건](../../../infrastructure/eks/autoscaling/README.md) ·
+[Cluster Autoscaler·PDB·축소 조건](../../../infrastructure/eks/docs/autoscaling.md) ·
 [Argo 설치·노드 배치](../../../infrastructure/eks/docs/argo-cd.md#현재-argo-자원-배치) ·
 [EKS 대시보드 설치·접속](../../../infrastructure/eks/docs/argocd-dashboard.md) ·
 [고정 Argo CD Core 3.5.3 리소스](https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/manifests/core-install.yaml).

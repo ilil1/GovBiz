@@ -1,9 +1,46 @@
-# 기존 두 노드와 자동 확장
+# EKS 노드 자동 확장과 Pod 퇴거 보호
 
-AWS 무료 플랜을 유지하며 `m7i-flex.large` 두 대를 기본으로 사용한다.
+시드니 시연 구성에서는 `m7i-flex.large` 두 대를 기본으로 사용한다.
 `application` 풀은 최소 1 / 최대 2대, `observability` 풀은 1대로 고정하여 전체 EC2는
 **최소 2 / 최대 3대**다. [node-pool.yaml](../cloudformation/node-pool.yaml)은 기존 풀에 대한 Cluster Autoscaler의
 Pod Identity 역할만 만든다. 노드·VPC·업무 데이터 볼륨은 생성하지 않는다.
+
+## PDB와 Autoscaler 적용
+
+[서비스별 EKS Overlay](../../gitops/applications/overlays/eks/kustomization.yaml)의 `<서비스>/pdb.yaml` 13개는
+업무 배포 태그에 포함된다. Core·AI·Catalog·Ops·평가 실행기와 MySQL 3개, Redis·RabbitMQ·Elasticsearch·Qdrant·Prefect를 보호한다.
+DB와 Prefect의 워크로드는 계속 각 Helm Application이 관리하고, PDB만 `govbiz-eks`가 동기화한다.
+기존 이름, 네임스페이스, 선택자와 `minAvailable: 1`을 유지한다. 기존 PDB를 먼저 삭제하지 않는다.
+
+신규 설치는 [AppProject](../../gitops/argocd/projects/eks/services/govbiz-eks.yaml)에 PDB 권한을 포함한다.
+기존 설치에서는 첫 태그 발행 전에 관리자가 대상 클러스터와 AppProject 차이를 확인하고 `policy/PodDisruptionBudget` 권한을 반영한다.
+다른 Application이 이미 소유한 PDB가 있으면 소유권을 확인하고 충돌을 해결한 뒤 진행한다.
+
+```sh
+kubectl config current-context
+kubectl diff -f infrastructure/gitops/argocd/projects/eks/services/govbiz-eks.yaml
+# 검토한 변경만 반영한다. diff는 차이가 있으면 종료 코드 1을 반환한다.
+kubectl apply -f infrastructure/gitops/argocd/projects/eks/services/govbiz-eks.yaml
+# 업무 태그 동기화 후 선택자와 보호 상태를 확인한다.
+kubectl get pdb -n govbiz-msa
+kubectl get pdb -n govbiz-evaluation
+```
+
+Autoscaler는 아래 AWS 준비 1~5단계를 완료한 뒤 관리자가 별도로 적용한다.
+[공식 Helm 차트](../../gitops/official-charts/cluster-autoscaler/chart.lock.yaml) 9.61.0의 기본 앱 버전은 1.37.0이다.
+[EKS values](../../gitops/official-charts/cluster-autoscaler/eks/values.yaml)는 기존 EKS 1.36에 맞춰 v1.36.0 이미지와 digest를 고정한다.
+[렌더링 스크립트](../../gitops/official-charts/cluster-autoscaler/render.sh)는 원본 패키지의 SHA-256을 확인한 뒤
+Helm으로 Deployment를 생성한다. Kustomize로 기존 상태 확인 주기와 포트 이름을 적용하고 기존 Pod Identity용 ServiceAccount와 RBAC를 결합한다.
+기존과 같은 이름으로 갱신하므로 별도 Helm Release를 설치하지 않는다. 첫 적용 시 차트의 Pod 라벨과 기본 환경변수가 추가되어 Pod가 교체될 수 있다.
+
+```sh
+# 저장소 루트에서 실행한다. Helm, kubectl, shasum이 필요하다.
+manifest=$(mktemp)
+sh infrastructure/gitops/official-charts/cluster-autoscaler/render.sh > "$manifest" && kubectl diff -f "$manifest"
+# 렌더링 성공과 변경 내용을 확인한 뒤에만 적용한다.
+kubectl apply -f "$manifest"
+kubectl -n kube-system rollout status deployment/cluster-autoscaler
+```
 
 ## 용량과 비용
 
@@ -86,10 +123,8 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
    | `govbiz.io/workload-pool` | `application` |
 
    IAM 변경 권한은 세 태그를 모두 가진 ASG에만 부여한다. observability ASG에는 붙이지 않는다.
-6. `kubectl apply -f infrastructure/eks/autoscaling/pdb.yaml`로 단일 실행 Pod 및 Core·AI의
-   마지막 실행본을 보호한다.
-   기존 PVC나 Pod template을 변경하지 않는다. `cluster-autoscaler.yaml`을 적용하고
-   Pod Identity 인증·ASG 발견을 확인한다. 수동 drain 때도 PDB를 존중하며 강제로 무시하지 않는다.
+6. [PDB와 Autoscaler 적용](#pdb와-autoscaler-적용) 절차로 보호 대상을 확인하고 Autoscaler를 설치한다.
+   Pod Identity 인증과 application ASG 발견을 확인한다. 수동 drain 때도 PDB를 유지한다.
 7. 전환 중 배포 workflow를 잠시 보류한다. EKS Overlay에서 Core·AI의 `nodeSelector`를
    공용 HTTP 라벨로 바꾼다. Core의 정상 종료 설정은 [EKS Overlay](../../gitops/applications/overlays/eks/core-service/deployment-patch.yaml)에서 관리한다.
    `/spec/replicas` 무시는 Core·AI에만 적용하고 `RespectIgnoreDifferences=true`를 유지한다.
@@ -127,4 +162,4 @@ kubectl -n argocd get application govbiz-eks
 ```
 
 [AWS 노드 자동 확장](https://docs.aws.amazon.com/eks/latest/userguide/autoscaling.html) ·
-[기존 시드니 배치](../docs/sydney-demo.md) · [Argo 배포 흐름](../docs/argo-cd.md)
+[기존 시드니 배치](sydney-demo.md) · [Argo 배포 흐름](argo-cd.md)

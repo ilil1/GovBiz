@@ -23,3 +23,5 @@ spec:
     kind: NetworkPolicy
   - group: autoscaling
     kind: HorizontalPodAutoscaler
+  - group: policy
+    kind: PodDisruptionBudget

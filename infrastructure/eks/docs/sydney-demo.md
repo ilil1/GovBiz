@@ -97,7 +97,7 @@ AWS 자원은 실행 중인 동안 비용이 발생한다. 7일 종료 시 자�
 | `observability` | Langfuse·전용 저장소, Prefect·평가 실행기, Core·AI 각 1개 | 1790m / 1930m |
 
 
-노드별 CPU 값은 시연 계획 기준이다. 실제 배치는 [자동 확장 안내](../autoscaling/README.md)와 환경별 설정을 확인한다.
+노드별 CPU 값은 시연 계획 기준이다. 실제 배치는 [자동 확장 안내](autoscaling.md)와 환경별 설정을 확인한다.
 단일 AZ에서 운영하며 평가 실행기와 Prefect는 각각 전용 PVC를 사용한다.
 
 ## 신규 클러스터 준비
