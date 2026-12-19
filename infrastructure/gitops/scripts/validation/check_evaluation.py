@@ -16,7 +16,7 @@ if __name__ == "__main__" and not __package__:
 from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_OVERLAYS
 
 ROOT = Path(__file__).resolve().parents[4]
-COMPONENTS = tuple(EVALUATION_OVERLAYS)
+COMPONENTS = ("prefect", "evaluation-runner")
 OPS_ORIGIN = "http://ops-service.govbiz-msa.svc.cluster.local:8000"
 LANGFUSE_ORIGIN = "http://langfuse-web.govbiz-observability.svc.cluster.local:3000"
 
@@ -129,10 +129,18 @@ def validate_bundle(values):
 
 
 def local_templates(root=ROOT):
-    """Read both independent overlays, leaving release-specific inputs unfilled."""
+    """Read the Helm values and runner overlay before binding a published release."""
     from infrastructure.gitops.scripts.release.app_manifests import build
 
-    values = {}
+    from infrastructure.gitops.scripts.local import prefect_chart
+
+    profile = prefect_chart.defaults(root)
+    data, = profile["server"]["extraVolumes"]
+    values = {"prefect": {
+        "component": "prefect", "replicas": profile["server"]["replicaCount"],
+        "image": prefect_chart.image_name(profile["global"]["prefect"]["image"]),
+        "storage": {"existingClaim": data["persistentVolumeClaim"]["claimName"], "node": ""},
+    }}
     for name, directory in EVALUATION_OVERLAYS.items():
         rows = build(root / directory)
         deployment, = [r for r in rows if r["kind"] == "Deployment"]
@@ -144,7 +152,7 @@ def local_templates(root=ROOT):
             raise ValueError("Expected a stopped evaluation component")
         values[name] = {
             "component": name, "replicas": 0,
-            "image": container["image"] if name == "prefect" else "",
+            "image": "",
             "storage": {"existingClaim": claim, "node": ""},
         }
         if name == "evaluation-runner":
@@ -155,7 +163,7 @@ def local_templates(root=ROOT):
 
 def render_bundle(values, namespace="govbiz-evaluation", helm="helm", *, root=ROOT):
     validate_bundle(values)
-    return {name: render_component(name, values[name], namespace, root) for name in COMPONENTS}
+    return {name: render_component(name, values[name], namespace, root, helm=helm) for name in COMPONENTS}
 
 
 def render_runner(value, helm="helm", *, root=ROOT):
@@ -227,14 +235,17 @@ def validate_component(name, value, namespace):
             raise ValueError("Invalid evaluation resource limits")
 
 
-def render_component(name, value, namespace, root, *, overlay=None):
+def render_component(name, value, namespace, root, *, overlay=None, helm="helm"):
     from infrastructure.gitops.scripts.release.app_manifests import build
 
     validate_component(name, value, namespace)
+    if name == "prefect":
+        from infrastructure.gitops.scripts.local import prefect_chart
+        return prefect_chart.render(value, namespace, root, helm)
     rows = build(overlay if overlay is not None else root / EVALUATION_OVERLAYS[name])
     for row in rows:
         row["metadata"]["namespace"] = namespace
-    expected = ["Deployment", "NetworkPolicy"] + (["Service"] if name == "prefect" else [])
+    expected = ["Deployment", "NetworkPolicy"]
     if sorted(row["kind"] for row in rows) != expected or any(row["metadata"]["name"] != name for row in rows):
         raise ValueError("Unexpected resource in the evaluation base")
     rows.sort(key=lambda r: ("NetworkPolicy", "Service", "Deployment").index(r["kind"]))
@@ -264,34 +275,31 @@ def render_component(name, value, namespace, root, *, overlay=None):
         )
     env = pod["containers"][0]["env"]
     entries = {item["name"]: item for item in env}
-    if name == "prefect":
-        entries["PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED"]["value"] = str(live).lower()
-    else:
-        runner = value["runner"]
-        rows[0]["spec"]["egress"] = runner_egress(runner)
-        for flag in ("LLMOPS_LIVE_ENABLED", "LLMOPS_SCHEDULES_ENABLED"):
-            entries[flag]["value"] = str(live).lower()
-        entries["LANGFUSE_BASE_URL"]["value"] = runner["langfuseUrl"]
-        key = "OPENAI_API_KEY"
-        env.insert(
-            env.index(entries["LLMOPS_OPS_API_URL"]),
-            {
-                "name": key,
-                **(
-                    {"valueFrom": {"secretKeyRef": {"name": "llmops-openai", "key": key}}}
-                    if live
-                    else {"value": ""}
-                ),
-            },
-        )
-        for key in ("LLMOPS_BUDGET_TOKEN", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
-            ref = {"name": key, "valueFrom": {"secretKeyRef": {"name": "llmops-runner", "key": key}}}
-            if overlay is None:
-                if entries.get(key) != ref:
-                    raise ValueError("Unexpected evaluation Secret reference")
-                # Keep the published environment order stable for existing plans.
-                env.remove(entries[key])
-            env.append(ref)
+    runner = value["runner"]
+    rows[0]["spec"]["egress"] = runner_egress(runner)
+    for flag in ("LLMOPS_LIVE_ENABLED", "LLMOPS_SCHEDULES_ENABLED"):
+        entries[flag]["value"] = str(live).lower()
+    entries["LANGFUSE_BASE_URL"]["value"] = runner["langfuseUrl"]
+    key = "OPENAI_API_KEY"
+    env.insert(
+        env.index(entries["LLMOPS_OPS_API_URL"]),
+        {
+            "name": key,
+            **(
+                {"valueFrom": {"secretKeyRef": {"name": "llmops-openai", "key": key}}}
+                if live
+                else {"value": ""}
+            ),
+        },
+    )
+    for key in ("LLMOPS_BUDGET_TOKEN", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
+        ref = {"name": key, "valueFrom": {"secretKeyRef": {"name": "llmops-runner", "key": key}}}
+        if overlay is None:
+            if entries.get(key) != ref:
+                raise ValueError("Unexpected evaluation Secret reference")
+            # Keep the published environment order stable for existing plans.
+            env.remove(entries[key])
+        env.append(ref)
     return rows
 
 

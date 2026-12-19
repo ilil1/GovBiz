@@ -31,6 +31,7 @@ class StorageStartTests(unittest.TestCase):
             )
         resources = release.argo_plan(cls.fork, "a" * 40, values)
         cls.base_plan = {
+            "repository": cls.fork.repository,
             "settings": values,
             "sourceSha": "a" * 40,
             "resources": resources,
@@ -76,14 +77,19 @@ class StorageStartTests(unittest.TestCase):
         observed = {}
         for app in apps:
             name = app["metadata"]["name"]
-            source = copy.deepcopy(app["spec"]["source"])
+            component = release.component(app)
+            spec = app["spec"]
+            sources = ({"sources": copy.deepcopy(spec["sources"])} if "sources" in spec
+                       else {"source": copy.deepcopy(spec["source"])})
+            revisions = ({"revisions": [v["targetRevision"] for v in spec["sources"]]}
+                         if "sources" in spec else {"revision": spec["source"]["targetRevision"]})
             app["metadata"].update(uid=name + "-uid", resourceVersion="1")
             app["status"] = {
                 "sync": {
                     "status": "Synced",
-                    "revision": "a" * 40,
+                    **revisions,
                     "comparedTo": {
-                        "source": source,
+                        **sources,
                         "destination": app["spec"]["destination"],
                     },
                 },
@@ -91,7 +97,7 @@ class StorageStartTests(unittest.TestCase):
                 "operationState": {
                     "phase": "Succeeded",
                     "finishedAt": "initial-time",
-                    "syncResult": {"revision": "a" * 40, "source": source},
+                    "syncResult": {**revisions, **sources},
                 },
             }
             self.apps[name] = app
@@ -288,9 +294,9 @@ class StorageStartTests(unittest.TestCase):
         self.assertEqual(initial[0], started[0])
         for before, after in zip(initial[1:], started[1:]):
             expected = copy.deepcopy(before)
-            component = expected["spec"]["source"]["kustomize"]["replicas"][0]["name"]
+            component = release.component(expected)
             if component in start.COMPONENTS:
-                expected["spec"]["source"]["kustomize"]["replicas"][0]["count"] = 1
+                expected["spec"]["sources"][0]["helm"]["valuesObject"]["server"]["replicaCount"] = 1
                 expected["metadata"]["annotations"][start.ANNOTATION] = fingerprint
             self.assertEqual(after, expected)
         self.assertEqual(set(policies), set(start.COMPONENTS))
@@ -306,7 +312,7 @@ class StorageStartTests(unittest.TestCase):
 
     def test_start_refuses_modified_kustomize_patches(self):
         plan = copy.deepcopy(self.bound)
-        plan["resources"][1]["spec"]["source"]["kustomize"]["patches"] = []
+        plan["resources"][2]["spec"]["source"]["kustomize"]["patches"] = []
         with (
             patch.object(release, "tracked_files", return_value=self.files),
             self.assertRaisesRegex(ValueError, "Kustomize settings"),
@@ -387,7 +393,7 @@ class StorageStartTests(unittest.TestCase):
                 payload[-1]["value"],
                 {
                     "sync": {
-                        "revision": "a" * 40,
+                        "revisions": [release.prefect_chart.locked_chart(release.prefect_chart.ROOT)["version"], "a" * 40],
                         "prune": False,
                         "syncStrategy": {"apply": {"force": False}},
                         "syncOptions": ["FailOnSharedResource=true"],
@@ -547,8 +553,8 @@ class StorageStartTests(unittest.TestCase):
 
     def test_admission_cannot_change_image_replicas_or_operation(self):
         for mutate in (
-            lambda a: a["spec"]["source"]["kustomize"]["replicas"][0].update(count=2),
-            lambda a: a["spec"]["source"].update(targetRevision="b" * 40),
+            lambda a: a["spec"]["sources"][0]["helm"]["valuesObject"]["server"].update(replicaCount=2),
+            lambda a: a["spec"]["sources"][1].update(targetRevision="b" * 40),
             lambda a: a["operation"]["sync"].update(prune=True),
             lambda a: a["operation"].update(retry={"limit": 1}),
             lambda a: a["metadata"]["annotations"].pop(start.ANNOTATION),
@@ -581,7 +587,7 @@ class StorageStartTests(unittest.TestCase):
         self.assertEqual(len(self.progress["attempted"]), 1)
         self.assertEqual(self.progress["acknowledged"], [])
         app = self.apps[release.PROJECT + "-prefect"]
-        self.assertEqual(app["spec"]["source"]["kustomize"]["replicas"][0]["count"], 1)
+        self.assertEqual(app["spec"]["sources"][0]["helm"]["valuesObject"]["server"]["replicaCount"], 1)
 
     def test_failed_first_sync_stops_second_request_without_rollback(self):
         def fail(row):

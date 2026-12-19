@@ -87,7 +87,7 @@ class EvaluationChartTests(unittest.TestCase):
                 policy["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"], "-1"
             )
             spec = policy["spec"]
-            self.assertEqual(spec["podSelector"], workload(rows)["spec"]["selector"])
+            self.assertLessEqual(spec["podSelector"]["matchLabels"].items(), workload(rows)["spec"]["selector"]["matchLabels"].items())
             self.assertEqual(spec["policyTypes"], ["Ingress", "Egress"])
             if component == "evaluation-runner":
                 self.assertEqual(spec["ingress"], [])
@@ -283,7 +283,7 @@ class EvaluationChartTests(unittest.TestCase):
 
     def test_runner_is_independent_of_prefect_and_rejects_swapped_components(self):
         values = bundle()
-        self.assertNotEqual(*check.EVALUATION_OVERLAYS.values())
+        self.assertEqual(list(check.EVALUATION_OVERLAYS), ["evaluation-runner"])
         self.assertEqual(check.render_runner(values["evaluation-runner"]), self.resources["evaluation-runner"])
         for name, other in (("prefect", "evaluation-runner"), ("evaluation-runner", "prefect")):
             with self.subTest(name=name):

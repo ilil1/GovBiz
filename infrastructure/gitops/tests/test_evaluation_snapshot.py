@@ -30,6 +30,7 @@ def resources():
         kind, path = ("prefect", "/data") if name == "prefect" else ("results", "/results")
         container["volumeMounts"] = [{"name": "data", "mountPath": path}]
         if name == "prefect":
+            container["name"] = "prefect-server"
             container["env"] = [
                 {"name": "PREFECT_HOME", "value": "/tmp/prefect"},
                 {
@@ -72,12 +73,14 @@ def resources():
                     "server": "https://kubernetes.default.svc",
                     "namespace": evaluation.NAMESPACE,
                 },
-                "source": {
+                **({"sources": evaluation.prefect_chart.sources("https://github.com/alice/project.git", "b" * 40,
+                        {"image": IMAGE, "storage": {"node": "node", "existingClaim": "prefect"}})}
+                   if name == "prefect" else {"source": {
                     "repoURL": "https://github.com/alice/project.git",
                     "targetRevision": "b" * 40,
                     "path": EVALUATION_OVERLAYS[name],
                     "kustomize": evaluation_settings(name, [dict(deployments[-1], kind="Deployment")]),
-                },
+                }}),
                 "syncPolicy": {"automated": {"enabled": False, "prune": False, "selfHeal": False}},
             },
             "status": {"operationState": {"phase": "Succeeded"}},
@@ -112,17 +115,16 @@ class EvaluationSnapshotTests(unittest.TestCase):
         self.rows["pv", "pv-results"]["spec"]["claimRef"]["uid"] = "replacement"
         self.assertNotEqual(original, self.observe())
 
-    def test_pinned_kustomize_backup_checks_the_declared_image(self):
-        source = self.rows["application", "govbiz-evaluation-prefect"]["spec"]["source"]
+    def test_pinned_helm_backup_checks_the_declared_image(self):
+        source = self.rows["application", "govbiz-evaluation-prefect"]["spec"]["sources"]
         self.assertEqual(self.observe()["deployments"]["prefect"]["image"], IMAGE)
-        patch = source["kustomize"]["patches"][0]
-        patch["patch"] = patch["patch"].replace(IMAGE, "wrong-image")
+        source[0]["helm"]["valuesObject"]["global"]["prefect"]["image"]["repository"] = "wrong-image"
         with self.assertRaisesRegex(ValueError, "differs"):
             self.observe()
 
     def test_wrong_component_base_is_rejected(self):
-        source = self.rows["application", "govbiz-evaluation-prefect"]["spec"]["source"]
-        source["path"] = EVALUATION_OVERLAYS["evaluation-runner"]
+        source = self.rows["application", "govbiz-evaluation-prefect"]["spec"]["sources"]
+        source[1]["path"] = EVALUATION_OVERLAYS["evaluation-runner"]
         with self.assertRaisesRegex(ValueError, "pinned"):
             self.observe()
 

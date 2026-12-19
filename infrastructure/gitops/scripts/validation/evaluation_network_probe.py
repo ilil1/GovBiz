@@ -177,15 +177,11 @@ def chart_fixture(namespace, ops_namespace, observation_namespace, token, node, 
                 )
                 or set(spec) != {"type", "selector", "ports"}
                 or spec["type"] != "ClusterIP"
-                or spec["selector"] != {"app.kubernetes.io/name": component}
-                or spec["ports"]
-                != [
-                    {
-                        "name": "http",
-                        "port": 4200,
-                        "targetPort": "http",
-                    }
-                ]
+                or spec["selector"] != {"app.kubernetes.io/name": component,
+                                        "app.kubernetes.io/instance": "prefect",
+                                        "app.kubernetes.io/component": "server"}
+                or spec["ports"] != [{"name": "server-svc-port", "port": 4200,
+                                      "targetPort": 4200, "protocol": "TCP"}]
             ):
                 raise ValueError("Chart Service exceeds the disposable ClusterIP scope")
             meta["labels"] = {LABEL: token}
@@ -244,6 +240,8 @@ def chart_fixture(namespace, ops_namespace, observation_namespace, token, node, 
     ):
         resource = pod(ns, token, name, name, node, image, port=port)
         resource["metadata"]["labels"]["app.kubernetes.io/name"] = component
+        if component == "prefect":
+            resource["metadata"]["labels"].update(services[0]["spec"]["selector"])
         pods.append(resource)
     # This is a synthetic destination Service, not a Langfuse deployment.
     # The role selector excludes the same-label wrong-port server.

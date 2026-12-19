@@ -284,7 +284,8 @@ def evaluation_apps():
         {
             **app,
             "status": {
-                "sync": {"status": "Synced", "revision": "a" * 40},
+                "sync": {"status": "Synced", **({"revisions": [s["targetRevision"] for s in app["spec"]["sources"]]}
+                         if "sources" in app["spec"] else {"revision": "a" * 40})},
                 "health": {"status": "Healthy"},
             },
         }
@@ -313,11 +314,7 @@ class EvaluationApplicationTests(unittest.TestCase):
 
     def test_component_cannot_use_the_other_evaluation_base(self):
         apps = evaluation_apps()
-        for app in apps:
-            source = app["spec"]["source"]
-            name = source["kustomize"]["replicas"][0]["name"]
-            self.assertEqual(source["path"], EVALUATION_OVERLAYS[name])
-            source["path"] = EVALUATION_OVERLAYS["prefect" if name != "prefect" else "evaluation-runner"]
+        apps[0]["spec"]["sources"][1]["path"] = EVALUATION_OVERLAYS["evaluation-runner"]
         self.assertEqual(status.evaluation_applications(apps, "alice/project")["status"], "ATTENTION")
 
     def test_missing_or_partially_installed_components_remain_explicit(self):
@@ -342,12 +339,12 @@ class EvaluationApplicationTests(unittest.TestCase):
             lambda app: app["spec"]["destination"].update(
                 server="https://other-cluster"
             ),
-            lambda app: app["spec"]["source"].update(
+            lambda app: app["spec"]["sources"][1].update(
                 repoURL="https://github.com/other/project.git"
             ),
-            lambda app: app["spec"]["source"].update(path="other/chart"),
-            lambda app: app["spec"]["source"]["kustomize"]["replicas"][0].update(name="other"),
-            lambda app: app["spec"]["source"]["kustomize"].update(replicas=[]),
+            lambda app: app["spec"]["sources"][1].update(path="other/chart"),
+            lambda app: app["spec"]["sources"][0].update(chart="other"),
+            lambda app: app["spec"]["sources"][0]["helm"].update(valueFiles=[]),
             lambda app: app["spec"].update(sources=[{"repoURL": "private"}]),
         )
         for change in changes:
@@ -381,11 +378,11 @@ class EvaluationApplicationTests(unittest.TestCase):
                 "AUTOMATIC_SYNC_CONFIGURED",
             ),
             (
-                lambda a: a["spec"]["source"].update(targetRevision="main"),
+                lambda a: a["spec"]["sources"][1].update(targetRevision="main"),
                 "REVISION_NOT_PINNED",
             ),
             (
-                lambda a: a["status"]["sync"].update(revision="b" * 40),
+                lambda a: a["status"]["sync"].update(revisions=[]),
                 "SYNC_REVISION_MISMATCH",
             ),
             (
@@ -430,8 +427,8 @@ class EvaluationApplicationTests(unittest.TestCase):
 
     def test_individually_synced_different_revisions_are_not_a_consistent_bundle(self):
         apps = evaluation_apps()
-        apps[0]["spec"]["source"]["targetRevision"] = "b" * 40
-        apps[0]["status"]["sync"]["revision"] = "b" * 40
+        apps[0]["spec"]["sources"][1]["targetRevision"] = "b" * 40
+        apps[0]["status"]["sync"]["revisions"][1] = "b" * 40
         report = status.evaluation_applications(apps, "alice/project")
         self.assertEqual(report["status"], "ATTENTION")
         self.assertTrue(
@@ -443,7 +440,7 @@ class EvaluationApplicationTests(unittest.TestCase):
 
     def test_unknown_status_and_revision_never_echo_private_response_values(self):
         apps = evaluation_apps()
-        apps[0]["spec"]["source"]["targetRevision"] = "PRIVATE"
+        apps[0]["spec"]["sources"][1]["targetRevision"] = "PRIVATE"
         apps[0]["status"] = {
             "sync": {"status": "PRIVATE", "revision": "PRIVATE"},
             "health": {"status": "PRIVATE", "message": "PRIVATE"},
@@ -456,8 +453,7 @@ class EvaluationApplicationTests(unittest.TestCase):
 
     def test_snapshot_keeps_msa_scope_and_reuses_one_bounded_argo_read(self):
         apps = evaluation_apps()
-        for app in apps:
-            app["spec"]["source"]["kustomize"]["secret"] = "PRIVATE"
+        apps[1]["spec"]["source"]["kustomize"]["secret"] = "PRIVATE"
         apps.append(
             {
                 "metadata": {"name": "govbiz-core-service"},

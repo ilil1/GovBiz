@@ -6,6 +6,7 @@ import re
 from uuid import uuid4
 
 from infrastructure.backup.scripts import ops_db_snapshot as database
+from infrastructure.gitops.scripts.local import prefect_chart
 from infrastructure.gitops.scripts.release.chart_paths import evaluation_source_matches
 from infrastructure.gitops.scripts.release.overlays import declared_containers
 
@@ -80,16 +81,16 @@ def observe(kube, settings):
             != {"server": "https://kubernetes.default.svc", "namespace": NAMESPACE}
             or declaration.get("syncPolicy", {}).get("automated")
             not in (None, {"enabled": False, "prune": False, "selfHeal": False})
-            or "sources" in declaration
-            or source.get("repoURL") != "https://github.com/" + settings["repository"] + ".git"
-            or not evaluation_source_matches(name, source.get("path"))
-            or "kustomize" not in source or "helm" in source
-            or not re.fullmatch(r"[a-f0-9]{40}", source.get("targetRevision", ""))
+            or (name != "prefect" and (
+                "sources" in declaration or source.get("repoURL") != "https://github.com/" + settings["repository"] + ".git"
+                or not evaluation_source_matches(name, source.get("path"))
+                or "kustomize" not in source or "helm" in source
+                or not re.fullmatch(r"[a-f0-9]{40}", source.get("targetRevision", ""))))
             or app.get("status", {}).get("operationState", {}).get("phase") != "Succeeded"
         ):
             raise ValueError("Evaluation Argo must be pinned and manually managed")
         containers = spec["template"]["spec"]["containers"]
-        if len(containers) != 1 or containers[0]["name"] != name:
+        if len(containers) != 1 or containers[0]["name"] != ("prefect-server" if name == "prefect" else name):
             raise ValueError("Unexpected evaluation containers")
         if containers[0].get("envFrom"):
             raise ValueError("Unexpected indirect evaluation environment")
@@ -99,7 +100,19 @@ def observe(kube, settings):
         image = containers[0]["image"]
         if not re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", image):
             raise ValueError("Evaluation backup requires immutable runtime images")
-        declared = declared_containers(source, name)
+        if name == "prefect":
+            try:
+                _, values = prefect_chart.inspect_sources(declaration, "https://github.com/" + settings["repository"] + ".git")
+                server = values["server"]
+                if (server["replicaCount"] != 0 or server["extraVolumes"] != [
+                    {"name": "data", "persistentVolumeClaim": {"claimName": "prefect", "readOnly": False}}
+                ]):
+                    raise ValueError("Unexpected Prefect writer")
+                declared = [{"image": prefect_chart.image_name(values["global"]["prefect"]["image"])}]
+            except (KeyError, TypeError, AttributeError, ValueError) as exc:
+                raise ValueError("Prefect sources must be pinned to the stopped SQLite writer") from exc
+        else:
+            declared = declared_containers(source, name)
         if len(declared) != 1 or image != declared[0]["image"]:
             raise ValueError("Evaluation image differs from its Argo declaration")
         observed[name] = {

@@ -1,93 +1,125 @@
-"""Render the official server for an existing SQLite PVC without Helm support in Argo Kustomize."""
-import argparse
+"""Personal kind: one official Helm source and one pinned Git values/policy source."""
+import json
+import re
+import subprocess
 from pathlib import Path
 
 import yaml
 
-from infrastructure.gitops.scripts.argocd.official_charts import render_kind
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_OVERLAYS, PREFIX
+from infrastructure.gitops.scripts.argocd.official_charts import CHARTS, package
+from infrastructure.gitops.scripts.release.chart_paths import PREFECT_DIR, PREFECT_PROFILE
 
 ROOT = Path(__file__).resolve().parents[4]
+VALUES = PREFECT_PROFILE + "/values.yaml"
+POLICY = PREFECT_PROFILE + "/policy"
+CHART, REPO = CHARTS["prefect"]
 
 
-def render(root, helm="helm"):
-    rows = render_kind("prefect", "govbiz-evaluation", "local", helm,
-                       root=root / PREFIX, existing_pvc=True)
-    if sorted(row["kind"] for row in rows) != ["Deployment", "Service"]:
-        raise ValueError("Local Prefect must not create a PVC or another workload")
-    deploy, service = sorted(rows, key=lambda row: row["kind"])
+def locked_chart(root):
+    directory = root / PREFECT_DIR
+    files = {p.relative_to(root).as_posix(): p.read_bytes()
+             for p in (directory / "chart.lock.yaml", *directory.glob("*.tgz"))}
+    lock, _ = package(files, "prefect")
+    return lock
+
+
+def defaults(root=ROOT):
+    return yaml.safe_load((root / VALUES).read_text())
+
+
+def image_name(image):
+    return image["repository"] + ":" + image["prefectTag"]
+
+
+def overrides(value, root=ROOT):
+    storage = value["storage"]
+    server = {
+        "replicaCount": value.get("replicas", 0),
+        "nodeSelector": {"kubernetes.io/hostname": storage["node"]},
+        "extraVolumes": [{"name": "data", "persistentVolumeClaim": {
+            "claimName": storage["existingClaim"], "readOnly": False}}],
+    }
+    if value.get("liveEvaluation"):
+        server["env"] = defaults(root)["server"]["env"]
+        for item in server["env"]:
+            if item["name"] == "PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED":
+                item["value"] = "true"
+    if "resources" in value:
+        server["resources"] = value["resources"]
+    repository, tag = value["image"].split(":", 1)
+    image = {"repository": repository, "prefectTag": tag}
+    if value.get("allowLocalImages"):
+        image["pullPolicy"] = "Never"
+    if value.get("imagePullSecrets"):
+        image["pullSecrets"] = value["imagePullSecrets"]
+    return {"server": server, "global": {"prefect": {"image": image}}}
+
+
+def sources(repo, sha, value, root=ROOT):
+    lock = locked_chart(root)
+    return [
+        {"repoURL": REPO, "chart": CHART, "targetRevision": lock["version"],
+         "helm": {"releaseName": "prefect", "skipTests": True,
+                  "valueFiles": ["$values/" + VALUES], "valuesObject": overrides(value, root)}},
+        {"repoURL": repo, "targetRevision": sha, "ref": "values", "path": POLICY},
+    ]
+
+
+def inspect_sources(spec, repo):
+    """Validate source identities before reading status or backing up the stopped writer."""
+    if spec.get("source") or len(spec.get("sources") or []) != 2:
+        raise ValueError("Expected both Prefect sources")
+    chart, git = spec["sources"]
+    sha = git.get("targetRevision", "")
+    helm = chart.get("helm", {})
+    if (not re.fullmatch("[a-f0-9]{40}", sha)
+            or git != {"repoURL": repo, "targetRevision": sha, "ref": "values", "path": POLICY}
+            or chart != {"repoURL": REPO, "chart": CHART, "targetRevision": locked_chart(ROOT)["version"], "helm": helm}
+            or set(helm) != {"releaseName", "skipTests", "valueFiles", "valuesObject"}
+            or helm["releaseName"] != "prefect" or helm["skipTests"] is not True
+            or helm["valueFiles"] != ["$values/" + VALUES]):
+        raise ValueError("Unexpected Prefect chart or Git source")
+    return sha, helm["valuesObject"]
+
+
+def render(value, namespace, root=ROOT, helm="helm"):
+    lock = locked_chart(root)
+    archive = root / PREFECT_DIR / (CHART + "-" + lock["version"] + ".tgz")
+    output = subprocess.check_output([
+        helm, "template", "prefect", str(archive), "--namespace", namespace, "--skip-tests",
+        "-f", str(root / VALUES), "-f", "-",
+    ], input=json.dumps(overrides(value, root)).encode(), timeout=45)
+    rows = [r for r in yaml.safe_load_all(output) if r]
+    if sorted(r["kind"] for r in rows) != ["Deployment", "Service"]:
+        raise ValueError("Prefect must not create a new PVC or extra workload")
+    deploy, service = sorted(rows, key=lambda r: r["kind"])
+    policy, = [yaml.safe_load(p.read_text()) for p in (root / POLICY).glob("*")]
+    if policy["kind"] != "NetworkPolicy" or policy["metadata"]["namespace"] != "govbiz-evaluation":
+        raise ValueError("Expected the dedicated Prefect NetworkPolicy")
+    policy["metadata"]["namespace"] = namespace
     spec = deploy["spec"]
     pod = spec["template"]["spec"]
     container, = pod["containers"]
     init, = pod["initContainers"]
     data, = [v for v in pod["volumes"] if "persistentVolumeClaim" in v]
-    mount, = [m for m in container["volumeMounts"] if m["name"] == "data"]
-    env = {item["name"]: item for item in container["env"]}
-    if len(env) != len(container["env"]):
-        raise ValueError("Duplicate Prefect environment entry")
-    if (spec["replicas"] != 0 or spec["strategy"] != {"type": "Recreate"}
-            or data["name"] != "data" or not data["persistentVolumeClaim"].get("claimName")
-            or data["persistentVolumeClaim"].get("readOnly") or mount["mountPath"] != "/data"
-            or mount.get("readOnly") or init["image"] != container["image"]
-            or env["PREFECT_SERVER_DATABASE_CONNECTION_URL"]["value"] != "sqlite+aiosqlite:////data/prefect.db"
-            or any(env[k]["value"] != "false" for k in (
-                "PREFECT_API_DATABASE_MIGRATE_ON_START", "PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED"))):
-        raise ValueError("Unexpected Prefect SQLite storage or startup settings")
-
-    # The installed Deployment selector is immutable. Preserve the Service and Pod identities.
-    labels = {"app.kubernetes.io/name": "prefect"}
-    for row in rows:
-        row["metadata"].pop("labels", None)
-    spec["selector"]["matchLabels"] = labels.copy()
-    spec["template"]["metadata"]["labels"] = labels.copy()
-    service["spec"]["selector"] = labels.copy()
+    env = {item["name"]: item.get("value") for item in container["env"]}
+    labels = spec["template"]["metadata"]["labels"]
+    if (any(r["metadata"]["name"] != "prefect" or r["metadata"]["namespace"] != namespace
+            for r in (policy, service, deploy))
+            or spec["replicas"] != value.get("replicas", 0) or spec["strategy"] != {"type": "Recreate"}
+            or data != {"name": "data", "persistentVolumeClaim": {
+                "claimName": value["storage"]["existingClaim"], "readOnly": False}}
+            or any(not any(m["mountPath"] == "/data" and m["name"] == "data" and not m.get("readOnly")
+                           for m in c["volumeMounts"]) or c["image"] != value["image"] for c in (init, container))
+            or policy["spec"]["podSelector"]["matchLabels"] != {"app.kubernetes.io/name": "prefect"}
+            or not policy["spec"]["podSelector"]["matchLabels"].items() <= labels.items()
+            or not service["spec"]["selector"].items() <= labels.items()
+            or len(env) != len(container["env"])
+            or env.get("PREFECT_SERVER_DATABASE_CONNECTION_URL") != "sqlite+aiosqlite:////data/prefect.db"
+            or env.get("PREFECT_API_DATABASE_MIGRATE_ON_START") != "false"
+            or env.get("PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED") != str(value.get("liveEvaluation", False)).lower()):
+        raise ValueError("Unexpected Prefect SQLite, network or startup settings")
     port, = service["spec"]["ports"]
-    port.pop("nodePort", None)
-    port.pop("protocol", None)
-    port.update(name="http", targetPort="http")
-    spec.update(revisionHistoryLimit=3, progressDeadlineSeconds=600)
-    pod.pop("serviceAccountName", None)
-    # Keep the existing read-only filesystem, scratch space and health checks.
-    pod["volumes"] = [data, {"name": "tmp", "emptyDir": {"sizeLimit": "512Mi"}}]
-    init["volumeMounts"] = [{"name": "data", "mountPath": "/data"}, {"name": "tmp", "mountPath": "/tmp"}]
-    container["volumeMounts"] = [{"name": "tmp", "mountPath": "/tmp"}, mount]
-    container["ports"][0]["name"] = "http"
-    container.update(name="prefect", workingDir="/tmp",
-                     command=["prefect", "server", "start", "--host", "0.0.0.0", "--port", "4200", "--analytics-off"])
-    container.pop("args")
-    for key in ("runAsUser", "runAsGroup", "runAsNonRoot"):
-        if container["securityContext"][key] != pod["securityContext"][key]:
-            raise ValueError("Prefect container identity differs from its Pod")
-        del container["securityContext"][key]
-    container["env"] = [
-        {"name": "HOME", "value": "/tmp"}, {"name": "PREFECT_HOME", "value": "/tmp/prefect"},
-        env["PREFECT_SERVER_DATABASE_CONNECTION_URL"],
-        *(env[key] for key in (
-            "PREFECT_API_DATABASE_MIGRATE_ON_START", "PREFECT_API_BLOCKS_REGISTER_ON_START",
-            "PREFECT_SERVER_ANALYTICS_ENABLED", "PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED",
-            "PREFECT_SERVER_SERVICES_LATE_RUNS_ENABLED", "PREFECT_SERVER_ALLOW_EPHEMERAL_MODE",
-            "PREFECT_SERVER_UI_ENABLED", "PYTHONDONTWRITEBYTECODE",
-        )),
-    ]
-    container.pop("livenessProbe", None)
-    for key in ("startupProbe", "readinessProbe"):
-        container[key] = {"httpGet": {"path": "/api/health", "port": "http"},
-                          "periodSeconds": 5, "timeoutSeconds": 3}
-    container["startupProbe"]["failureThreshold"] = 36
-    return rows
-
-
-def verify(root=ROOT, helm="helm", *, write=False):
-    target = root / EVALUATION_OVERLAYS["prefect"] / "helm-rendered.yaml"
-    rows = render(root, helm)
-    if write:
-        target.write_text("# Generated by python -m infrastructure.gitops.scripts.local.prefect_chart --write. Do not edit.\n"
-                          + yaml.safe_dump_all(rows, sort_keys=False, width=120))
-    elif rows != list(yaml.safe_load_all(target.read_text())):
-        raise ValueError("Local Prefect manifests differ from the locked official chart")
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true")
-    verify(write=parser.parse_args().write)
+    if port.get("nodePort") is None:
+        port.pop("nodePort", None)
+    return [policy, service, deploy]

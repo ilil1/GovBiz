@@ -79,15 +79,19 @@ class DormantStatusTests(unittest.TestCase):
         self.project["metadata"]["uid"] = "project-uid"
         for app in self.apps:
             app["metadata"]["uid"] = app["metadata"]["name"] + "-uid"
-            source = app["spec"]["source"]
-            component = source["kustomize"]["replicas"][0]["name"]
+            component = release.component(app)
+            spec = app["spec"]
+            sources = ({"sources": copy.deepcopy(spec["sources"])} if "sources" in spec
+                       else {"source": copy.deepcopy(spec["source"])})
+            revisions = ({"revisions": [v["targetRevision"] for v in spec["sources"]]}
+                         if "sources" in spec else {"revision": spec["source"]["targetRevision"]})
             app["status"] = {
                 "health": {"status": "Healthy"},
                 "sync": {
                     "status": "Synced",
-                    "revision": self.plan["sourceSha"],
+                    **revisions,
                     "comparedTo": {
-                        "source": copy.deepcopy(source),
+                        **sources,
                         "destination": app["spec"]["destination"],
                     },
                 },
@@ -95,8 +99,8 @@ class DormantStatusTests(unittest.TestCase):
                     "phase": "Succeeded",
                     "finishedAt": "2026-10-09T00:00:00Z",
                     "syncResult": {
-                        "revision": self.plan["sourceSha"],
-                        "source": copy.deepcopy(source),
+                        **revisions,
+                        **sources,
                     },
                 },
                 "resources": [
@@ -555,13 +559,13 @@ class DormantStatusTests(unittest.TestCase):
         for mutation in (
             lambda a: a.update(operation={"sync": {}}),
             lambda a: a["status"]["sync"].update(status="OutOfSync"),
-            lambda a: a["status"]["sync"].update(revision="b" * 40),
+            lambda a: a["status"]["sync"].update(revisions=["other", "b" * 40]),
             lambda a: a["status"]["sync"].pop("comparedTo"),
             lambda a: a["status"]["health"].update(status="Progressing"),
             lambda a: a["status"]["operationState"].update(phase="Running"),
             lambda a: a["status"]["operationState"].pop("finishedAt"),
             lambda a: a["status"]["operationState"]["syncResult"].update(
-                revision="b" * 40
+                revisions=["other", "b" * 40]
             ),
             lambda a: a["status"].update(conditions=[{"message": "private error"}]),
             lambda a: a["status"]["resources"].pop(),

@@ -310,7 +310,7 @@ class EvaluationReleaseTests(SourceFixture):
         self.assertEqual(result["runnerPublisherRunId"], 901)
         self.assertTrue(
             all(
-                app["spec"]["source"]["targetRevision"] == self.sha
+                (app["spec"].get("source") or app["spec"]["sources"][1])["targetRevision"] == self.sha
                 for app in result["resources"][1:]
             )
         )
@@ -396,9 +396,17 @@ class EvaluationReleaseTests(SourceFixture):
         for name, app in zip(release.COMPONENTS, apps, strict=True):
             spec = app["spec"]
             self.assertEqual(spec["destination"]["namespace"], "govbiz-evaluation")
-            self.assertEqual(spec["source"]["targetRevision"], self.sha)
-            self.assertEqual(spec["source"]["path"], release.EVALUATION_OVERLAYS[name])
-            self.assertEqual(spec["source"]["kustomize"]["replicas"][0]["name"], name)
+            if name == "prefect":
+                chart, git = spec["sources"]
+                self.assertNotIn("source", spec)
+                self.assertEqual(git["targetRevision"], self.sha)
+                self.assertEqual(git["ref"], "values")
+                self.assertEqual(chart["chart"], "prefect-server")
+                self.assertEqual(chart["helm"]["valuesObject"]["server"]["replicaCount"], 0)
+            else:
+                self.assertEqual(spec["source"]["targetRevision"], self.sha)
+                self.assertEqual(spec["source"]["path"], release.EVALUATION_OVERLAYS[name])
+                self.assertEqual(spec["source"]["kustomize"]["replicas"][0]["name"], name)
             value = result["settings"][name]
             self.assertEqual(value["replicas"], 0)
             self.assertEqual(value["image"], result["images"][name])
@@ -498,7 +506,7 @@ class EvaluationReleaseTests(SourceFixture):
             self.assertIs(result[field], False)
         for app in result["resources"][1:]:
             values = result["settings"][release.component(app)]
-            component = app["spec"]["source"]["kustomize"]["replicas"][0]["name"]
+            component = release.component(app)
             self.assertEqual(values["replicas"], 0)
             self.assertEqual(
                 values["storage"],

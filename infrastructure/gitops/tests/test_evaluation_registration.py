@@ -122,7 +122,8 @@ class EvaluationRegistrationTests(unittest.TestCase):
         for row in self.writes()[1:]:
             self.assertIs(row["spec"]["syncPolicy"]["automated"]["enabled"], False)
             self.assertEqual(
-                row["spec"]["source"]["kustomize"]["replicas"][0]["count"], 0
+                (row["spec"]["sources"][0]["helm"]["valuesObject"]["server"]["replicaCount"] if "sources" in row["spec"]
+                 else row["spec"]["source"]["kustomize"]["replicas"][0]["count"]), 0
             )
             self.assertNotIn("finalizers", row["metadata"])
         for key in (
@@ -171,8 +172,7 @@ class EvaluationRegistrationTests(unittest.TestCase):
             lambda row: row["metadata"].update(ownerReferences=[{"uid": "foreign"}]),
             lambda row: row["metadata"].update(deletionTimestamp="now"),
             lambda row: row["spec"]["syncPolicy"]["automated"].update(enabled=True),
-            lambda row: row["spec"]["source"]["kustomize"]["replicas"][0].update(count=1
-            ),
+            lambda row: row["spec"].update(sources=[]),
             lambda row: row.update(operation={"sync": {}}),
             lambda row: row.update(status={"operationState": {"phase": "Succeeded"}}),
             lambda row: row.update(status={"history": [{"id": 0}]}),

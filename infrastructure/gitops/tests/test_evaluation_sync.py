@@ -173,7 +173,8 @@ class EvaluationSyncTests(unittest.TestCase):
                 operation,
                 {
                     "sync": {
-                        "revision": "a" * 40,
+                        **({"revisions": [release.prefect_chart.locked_chart(release.prefect_chart.ROOT)["version"], "a" * 40]}
+                           if release.PROJECT + "-prefect" in args else {"revision": "a" * 40}),
                         "prune": False,
                         "syncStrategy": {"apply": {"force": False}},
                         "syncOptions": ["FailOnSharedResource=true"],
@@ -207,8 +208,8 @@ class EvaluationSyncTests(unittest.TestCase):
         key = ("Application", release.PROJECT + "-prefect")
         original = copy.deepcopy(self.objects)
         for mutate in (
-            lambda r: r["spec"]["source"]["kustomize"]["replicas"][0].update(count=1),
-            lambda r: r["spec"]["source"].update(targetRevision="b" * 40),
+            lambda r: r["spec"]["sources"][0]["helm"]["valuesObject"]["server"].update(replicaCount=1),
+            lambda r: r["spec"]["sources"][1].update(targetRevision="b" * 40),
             lambda r: r["spec"]["syncPolicy"]["automated"].update(enabled=True),
             lambda r: r["metadata"].pop("annotations"),
             lambda r: r["metadata"].pop("resourceVersion"),
@@ -237,7 +238,7 @@ class EvaluationSyncTests(unittest.TestCase):
         for mutate in (
             lambda r: r["operation"]["sync"].update(prune=True),
             lambda r: r["operation"].update(retry={"limit": 1}),
-            lambda r: r["spec"]["source"]["kustomize"]["replicas"][0].update(count=1),
+            lambda r: r["spec"]["sources"][0]["helm"]["valuesObject"]["server"].update(replicaCount=1),
         ):
             self.admit = lambda row, dry, mutate=mutate: mutate(row)
             with self.subTest(mutation=mutate), self.assertRaises(ValueError):

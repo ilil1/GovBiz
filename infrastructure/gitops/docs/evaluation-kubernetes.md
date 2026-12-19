@@ -1,7 +1,7 @@
 # 평가 실행 환경의 Kubernetes 통합
 
 
-개인 kind의 평가 계획은 지정한 커밋의 [공식 Prefect 차트의 로컬 설정](../official-charts/prefect/local/existing-pvc.yaml)과 [평가 실행기 Overlay](../applications/overlays/local/evaluation-runner/)를 사용한다. 상태 조회와 백업은 해당 구성 요소의 Kustomize 경로를 확인한다. 구형 배포 경로를 자동으로 변환하지 않는다. EKS의 Prefect Server는 [공식 Helm 차트 설정](../official-charts/prefect/eks/)을 사용한다.
+개인 kind의 평가 계획은 지정한 커밋의 [공식 Prefect 차트의 로컬 설정](../official-charts/prefect/local/evaluation/values.yaml)과 [평가 실행기 Overlay](../applications/overlays/local/evaluation-runner/)를 사용한다. 상태 조회와 백업은 Prefect의 공식 차트·Git 소스와 실행기의 Kustomize 경로를 확인한다. 구형 배포 경로를 자동으로 변환하지 않는다. EKS의 Prefect Server는 [공식 Helm 차트 설정](../official-charts/prefect/eks/)을 사용한다.
 
 2026-10-08부터 배포 대상의 실행 환경은 Kubernetes로 통일하고 서비스·데이터 경계는 유지한다.
 Compose는 로컬 개발에 유지하고, 이전 중에는 기존 인스턴스와 원본 데이터를 보존한다.
@@ -285,21 +285,20 @@ Compose 실행기를 함께 확인한다. [진단 범위와 실행 명령](ops-r
 ### 초기 설치와 저장소 계약
 
 신규 EKS 설치는 공식 Prefect Helm 차트를 사용한다. 복원 시에는 기존 SQLite PVC를 지정해야 하므로
-[기존 PVC용 Helm 설정](../official-charts/prefect/local/existing-pvc.yaml)과 [평가 실행기 Overlay](../applications/overlays/local/evaluation-runner/)를 사용한다.
+[기존 PVC용 Helm 설정](../official-charts/prefect/local/evaluation/values.yaml)과 [평가 실행기 Overlay](../applications/overlays/local/evaluation-runner/)를 사용한다.
 공식 Prefect 차트의 자동 볼륨 생성을 끄고 `extraVolumes`로 지정한 PVC를 마운트한다.
 `sqlite.enabled: false`는 차트가 SQLite 볼륨을 만들지 않도록 한다. 실제 DB는 `externalDatabase.connectionString`에 지정한 `/data/prefect.db`다.
 배포 계획에서 확인한 PVC 이름이 예시 이름 `restored-prefect`보다 우선한다. 이름이 비슷한 PVC가 여러 개라면 기존 Pod의 볼륨 연결과 PVC UID를 확인한다.
-[초기화 컨테이너](../official-charts/prefect/local/existing-pvc.yaml)는 파일이 없거나 무결성 검증에 실패하면 서버를 시작하지 않는다.
+[초기화 컨테이너](../official-charts/prefect/local/evaluation/values.yaml)는 파일이 없거나 무결성 검증에 실패하면 서버를 시작하지 않는다.
 
-[렌더링 도구](../scripts/local/prefect_chart.py)는 공식 패키지를 잠금 파일과 대조하고 기존 Deployment 선택자, 실행 명령, 임시 저장소와 상태 검사 조건을 유지한다.
-Argo CD는 [생성된 Deployment·Service와 NetworkPolicy](../applications/overlays/local/prefect/)를 Kustomize로 읽는다. 이 경로는 Helm 릴리스를 따로 설치하지 않는다.
-차트나 설정을 변경한 경우 저장소 루트에서 다음 명령을 실행한다. CI와 평가 계획 생성 시에는 파일을 덮어쓰지 않고 렌더링 결과가 일치하는지 검사한다.
+[Argo CD Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/)로 Prefect Application 하나에 두 소스를 등록한다.
 
-```bash
-python3 -B -m infrastructure.gitops.scripts.local.prefect_chart --write
-python3 -B -m infrastructure.gitops.scripts.local.prefect_chart
-```
+1. 공식 Helm 저장소에서 [잠금 파일](../official-charts/prefect/chart.lock.yaml)에 지정한 `prefect-server` 차트 버전을 읽는다. Helm의 `valueFiles`에 `$values/infrastructure/gitops/official-charts/prefect/local/evaluation/values.yaml`을 지정한다.
+2. 배포 대상 Git 커밋에 `ref: values`를 부여하고 `path`는 [NetworkPolicy 디렉터리](../official-charts/prefect/local/evaluation/policy/)로 제한한다. 이 경로에서는 통신 정책만 적용한다. Argo CD가 생성한 Deployment와 Service는 Git에 저장하지 않는다.
 
+[로컬 검증 도구](../scripts/local/prefect_chart.py)는 동일한 차트와 설정을 오프라인으로 렌더링한다. 기존 SQLite 연결과 초기화 검사는 유지된다. 신규 Pod의 컨테이너 이름은 `prefect-server`이고 Service는 TCP 4200을 사용한다.
+
+기존 수동 Deployment와 공식 차트는 변경할 수 없는 Pod 선택자가 다르다. 기존 리소스가 있으면 동기화를 중단한다. 기존 Application을 자동 채택하거나 Deployment와 PVC를 삭제하지 않는다. 이미 설치된 환경은 기존 Git 커밋에 유지되며 별도 전환이 필요하다. 동일한 PVC에 두 서버를 동시에 실행하지 않는다.
 
 각 Application은 같은 소스 SHA에서 두 구성을 읽고 환경별 패치와 복제 수를 적용한다.
 두 구성 요소를 함께 복구할 때는 기존 PVC가 서로 다른지, 스케줄링과 유료 평가 설정이 일치하는지 검증한다.
@@ -1145,7 +1144,7 @@ python3 -B infrastructure/gitops/scripts/local/evaluation_storage_start.py \
 4. 서버 dry-run을 통과한 뒤 Prefect에 수동 sync를 요청한다. UID·resourceVersion·전체
    spec·annotation을 JSON Patch의 test 조건으로 확인한다. 기존 선언이나 실행기 상태가 달라지면 중단한다.
 
-동기화 revision은 검증한 SHA로 고정하고 자동 sync·prune·force는 끄며 retry limit은 0이다.
+Prefect 동기화는 차트 버전과 Git SHA를 순서대로 고정하고 실행기는 Git SHA를 고정한다. 자동 sync·prune·force는 끄며 retry limit은 0이다.
 Deployment를 직접 scale하지 않는다. 로컬 state 잠금과 API의 조건부 갱신은 다른 운영자의 모든
 클러스터 변경을 막는 전역 잠금이 아니므로 검사 이후 상태까지 보장하지 않는다.
 

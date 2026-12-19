@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 
+from infrastructure.gitops.scripts.local import prefect_chart
 from infrastructure.gitops.scripts.release.chart_paths import evaluation_source_matches
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT, SERVICES
@@ -167,16 +168,27 @@ def evaluation_applications(applications, repository):
                 "server": "https://kubernetes.default.svc",
                 "namespace": "govbiz-evaluation",
             }
-            and source.get("repoURL") == "https://github.com/" + repository + ".git"
-            and evaluation_source_matches(component, source.get("path"))
-            and "helm" not in source
-            and isinstance(replicas, list) and len(replicas) == 1
-            and isinstance(replicas[0], dict) and replicas[0].get("name") == component
-            and not spec.get("sources")
         )
-        revision = source.get("targetRevision", "")
+        repo = "https://github.com/" + repository + ".git"
+        if component == "prefect":
+            revision = synced_revision = ""
+            try:
+                revision, values = prefect_chart.inspect_sources(spec, repo)
+                expected = [s["targetRevision"] for s in spec["sources"]]
+                if observed.get("sync", {}).get("revisions") == expected:
+                    synced_revision = revision
+                identity_matches = identity_matches and values["server"]["replicaCount"] in (0, 1)
+            except (KeyError, ValueError, TypeError, AttributeError):
+                identity_matches = False
+        else:
+            identity_matches = (identity_matches and source.get("repoURL") == repo
+                                and evaluation_source_matches(component, source.get("path"))
+                                and "helm" not in source and not spec.get("sources")
+                                and isinstance(replicas, list) and len(replicas) == 1
+                                and isinstance(replicas[0], dict) and replicas[0].get("name") == component)
+            revision = source.get("targetRevision", "")
+            synced_revision = observed.get("sync", {}).get("revision", "")
         pinned = isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision)
-        synced_revision = observed.get("sync", {}).get("revision", "")
         policy = spec.get("syncPolicy") or {}
         automated = policy.get("automated")
         manual = automated is None or (

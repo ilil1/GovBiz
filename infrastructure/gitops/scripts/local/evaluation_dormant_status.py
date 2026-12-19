@@ -24,6 +24,8 @@ from infrastructure.gitops.scripts.argocd.gitops_service import service_settings
 def deployment_spec(spec):
     """Normalize only defaults used by this evaluation chart; retain unknown fields."""
     result = copy.deepcopy(spec)
+    if "selector" in result:
+        result.setdefault("progressDeadlineSeconds", 600)
     template = result["template"]
     if template["metadata"].get("creationTimestamp") is None:
         template["metadata"].pop("creationTimestamp", None)
@@ -135,18 +137,12 @@ def observe(kube, ak, plan, report, rendered, *, started_resources=None):
         uid = release.require_registered_resource({**app, "status": {}}, expected)
         status = app.get("status", {})
         sync, operation = status.get("sync", {}), status.get("operationState", {})
-        source = expected["spec"]["source"]
         if (
-            sync.get("status") != "Synced"
-            or sync.get("revision") != plan["sourceSha"]
-            or sync.get("comparedTo")
-            != {"source": source, "destination": expected["spec"]["destination"]}
+            not release.matches_sync(expected, status)
             or status.get("health", {}).get("status") != "Healthy"
             or status.get("conditions")
             or operation.get("phase") != "Succeeded"
             or not operation.get("finishedAt")
-            or operation.get("syncResult", {}).get("revision") != plan["sourceSha"]
-            or operation.get("syncResult", {}).get("source") != source
         ):
             raise ValueError("Evaluation dormant Argo completion is not verified")
         component = release.component(expected)

@@ -314,7 +314,7 @@ class ProbeTests(unittest.TestCase):
                 )
             ]
             self.assertEqual(len(selected), 1)
-            self.assertEqual(service["spec"]["ports"][0]["targetPort"], "http")
+            self.assertEqual(service["spec"]["ports"][0]["targetPort"], 4200 if service["metadata"]["name"] == "prefect" else "http")
             self.assertEqual(
                 selected[0]["spec"]["containers"][0]["ports"],
                 [

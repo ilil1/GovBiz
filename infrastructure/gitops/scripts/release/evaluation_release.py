@@ -185,7 +185,7 @@ def component(app):
     return app["metadata"]["name"].removeprefix(PROJECT + "-")
 
 
-def argo_plan(fork, sha, values, *, rendered=None):
+def argo_plan(fork, sha, values, *, rendered=None, root=prefect_chart.ROOT):
     from infrastructure.gitops.scripts.release.overlays import evaluation_settings
 
     if rendered is None:
@@ -197,7 +197,7 @@ def argo_plan(fork, sha, values, *, rendered=None):
             "kind": "AppProject",
             "metadata": {"name": PROJECT, "namespace": "argocd"},
             "spec": {
-                "sourceRepos": [fork.url],
+                "sourceRepos": [fork.url, prefect_chart.REPO],
                 "destinations": [destination],
                 "clusterResourceWhitelist": [],
                 "namespaceResourceWhitelist": [
@@ -217,12 +217,13 @@ def argo_plan(fork, sha, values, *, rendered=None):
                 "spec": {
                     "project": PROJECT,
                     "destination": destination,
-                    "source": {
-                        "repoURL": fork.url,
-                        "targetRevision": sha,
-                        "path": EVALUATION_OVERLAYS[name],
-                        "kustomize": evaluation_settings(name, rendered[name]),
-                    },
+                    **({"sources": prefect_chart.sources(fork.url, sha, values[name], root)}
+                       if name == "prefect" else {"source": {
+                           "repoURL": fork.url,
+                           "targetRevision": sha,
+                           "path": EVALUATION_OVERLAYS[name],
+                           "kustomize": evaluation_settings(name, rendered[name]),
+                       }}),
                     "syncPolicy": {
                         "automated": {
                             "enabled": False,
@@ -283,7 +284,6 @@ def plan(
     ) as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, files)
-        prefect_chart.verify(checkout, helm)
         values = local_templates(checkout)
         for name, value in values.items():
             value.update(replicas=0, allowLocalImages=False, imagePullSecrets=[])
@@ -303,7 +303,9 @@ def plan(
                 raise ValueError("Evaluation overlay exceeds its project resource scope")
             if any("egress" not in row["spec"] for row in rows if row["kind"] == "NetworkPolicy"):
                 raise ValueError("Evaluation NetworkPolicy must declare egress")
-            verify_overlay(checkout / EVALUATION_OVERLAYS[name], rows, evaluation_settings(name, rows), checkout=checkout)
+            if name == RUNNER:
+                verify_overlay(checkout / EVALUATION_OVERLAYS[name], rows, evaluation_settings(name, rows), checkout=checkout)
+        resources = argo_plan(fork, sha, values, rendered=rendered, root=checkout)
     if set(rendered) != set(COMPONENTS):
         raise ValueError("All evaluation releases must be rendered")
     for name, rows in rendered.items():
@@ -404,7 +406,6 @@ def plan(
                         raise ValueError(
                             "Evaluation runner must keep paid calls and schedules disabled"
                         )
-    resources = argo_plan(fork, sha, values, rendered=rendered)
     # Recheck both independently published bundles and CI after rendering/registry I/O.
     if select_runner_release(fork, get, *runner_selection) != release:
         raise ValueError("Evaluation publication changed during validation")
@@ -651,6 +652,29 @@ def register_from_restore(root, fork, *, state, restore_report, progress, **opti
     }
 
 
+def sync_operation(app):
+    spec = app["spec"]
+    revision = ({"revisions": [s["targetRevision"] for s in spec["sources"]]}
+                if "sources" in spec else {"revision": spec["source"]["targetRevision"]})
+    return {"sync": {**revision, "prune": False, "syncStrategy": {"apply": {"force": False}},
+                     "syncOptions": ["FailOnSharedResource=true"]}, "retry": {"limit": 0}}
+
+
+def matches_sync(app, status):
+    spec = app["spec"]
+    sync = status.get("sync", {})
+    result = status.get("operationState", {}).get("syncResult", {})
+    multi = "sources" in spec
+    key, rev = ("sources", "revisions") if multi else ("source", "revision")
+    expected = sync_operation(app)["sync"][rev]
+    compared = sync.get("comparedTo", {})
+    return (sync.get("status") == "Synced" and sync.get(rev) == result.get(rev) == expected
+            and compared.get("destination") == spec["destination"]
+            and compared.get(key) == result.get(key) == spec[key]
+            and not compared.get("source" if multi else "sources")
+            and not result.get("source" if multi else "sources"))
+
+
 def request_dormant_sync(root, fork, *, state, restore_report, progress, **options):
     """Request only the first replica-zero sync. Never retry an uncertain operation."""
     result = plan_from_restore(
@@ -665,16 +689,6 @@ def request_dormant_sync(root, fork, *, state, restore_report, progress, **optio
     initial = registered_resources(kube, ak, resources)
     if set(initial) != {(r["kind"], r["metadata"]["name"]) for r in resources}:
         raise ValueError("Evaluation sync requires all four registered declarations")
-    operation = {
-        "sync": {
-            "revision": result["sourceSha"],
-            "prune": False,
-            "syncStrategy": {"apply": {"force": False}},
-            "syncOptions": ["FailOnSharedResource=true"],
-        },
-        "retry": {"limit": 0},
-    }
-
     def require_unused_targets(names):
         rows = pvc_restore.run(
             kube
@@ -693,6 +707,7 @@ def request_dormant_sync(root, fork, *, state, restore_report, progress, **optio
             )
 
     def patch_request(expected, actual, *, dry_run):
+        operation = sync_operation(expected)
         name = expected["metadata"]["name"]
         metadata = actual["metadata"]
         if (

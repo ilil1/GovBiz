@@ -27,9 +27,9 @@ def prefect(value, namespace, helm="helm"):
             or container["image"] != value["image"] or container["imagePullPolicy"] != "Never"):
         raise ValueError("Unexpected Prefect storage or image in isolated evaluation")
     pod["nodeSelector"] = {"kubernetes.io/hostname": value["storage"]["node"]}
-    policy = yaml.safe_load((ROOT / "applications/overlays/local/prefect/networkpolicy.yaml").read_text())
+    policy = yaml.safe_load((ROOT / "official-charts/prefect/local/evaluation/policy/networkpolicy.yaml").read_text())
     policy["metadata"]["namespace"] = namespace
-    fixture = yaml.safe_load((ROOT / "official-charts/prefect/local/existing-pvc.yaml").read_text())["server"]
+    fixture = yaml.safe_load((ROOT / "official-charts/prefect/local/evaluation/values.yaml").read_text())["server"]
     init, = fixture["extraInitContainers"]
     init.update(image=container["image"], imagePullPolicy="Never")
     init["volumeMounts"] = [{"mountPath": "/data", "name": volume["name"]},

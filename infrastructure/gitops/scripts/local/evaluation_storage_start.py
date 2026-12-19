@@ -29,17 +29,25 @@ def transition(root, plan, helm):
     values = copy.deepcopy(plan["settings"])
     for app in started[1:]:
         name = release.component(app)
-        replicas = app["spec"]["source"]["kustomize"]["replicas"]
-        if replicas != [{"name": name, "count": 0}] or values[name]["replicas"] != 0:
+        if name == "prefect":
+            server = app["spec"]["sources"][0]["helm"]["valuesObject"]["server"]
+            count = server["replicaCount"]
+        else:
+            replicas = app["spec"]["source"]["kustomize"]["replicas"]
+            count = 0 if replicas == [{"name": name, "count": 0}] else None
+        if count != 0 or values[name]["replicas"] != 0:
             raise ValueError("Storage start requires a fully dormant plan")
-        if name in COMPONENTS:
-            replicas[0]["count"] = values[name]["replicas"] = 1
+        if name == "prefect":
+            server["replicaCount"] = values[name]["replicas"] = 1
     files = release.evaluation_files(root, plan["sourceSha"])
     with tempfile.TemporaryDirectory(prefix="govbiz-storage-start-") as directory:
         checkout = Path(directory).resolve()
         release.write_files(checkout, files)
         rendered = release.render_bundle(
             values, release.NAMESPACE, helm, root=checkout
+        )
+        expected_sources = release.prefect_chart.sources(
+            "https://github.com/" + plan["repository"] + ".git", plan["sourceSha"], values["prefect"], checkout
         )
     if set(rendered) != set(values):
         raise ValueError("Storage start rendered components changed")
@@ -56,6 +64,10 @@ def transition(root, plan, helm):
             raise ValueError("Storage start changes rendered resources beyond replicas")
     for app in started[1:]:
         name = release.component(app)
+        if name == "prefect":
+            if app["spec"].get("sources") != expected_sources or "source" in app["spec"]:
+                raise ValueError("Storage start differs from the verified Prefect sources")
+            continue
         if name not in rendered or app["spec"]["source"]["kustomize"] != evaluation_settings(name, rendered[name]):
             raise ValueError("Storage start differs from the verified Kustomize settings")
     policies = {}
@@ -201,15 +213,7 @@ def request(
     for key in ("sourceSha", "restoreReportSha256", "observation", "sourceHandoff"):
         if again[key] != verified[key]:
             raise ValueError("Dormant evidence changed before storage start")
-    operation = {
-        "sync": {
-            "revision": plan["sourceSha"],
-            "prune": False,
-            "syncStrategy": {"apply": {"force": False}},
-            "syncOptions": ["FailOnSharedResource=true"],
-        },
-        "retry": {"limit": 0},
-    }
+    operation = release.sync_operation(next(app for app in started[1:] if release.component(app) == "prefect"))
     originals = {app["metadata"]["name"]: app for app in initial[1:]}
     desired = {app["metadata"]["name"]: app for app in started[1:]}
 
@@ -286,19 +290,11 @@ def request(
                     "Evaluation Argo reports a failed or interrupted operation"
                 )
             if name not in progress["acknowledged"]:
-                source = wanted["spec"]["source"]
-                sync = status.get("sync", {})
                 if (
                     completed.get("phase") != "Succeeded"
                     or completed.get("finishedAt")
                     != verified["observation"]["applications"][name]["finishedAt"]
-                    or completed.get("syncResult", {}).get("revision")
-                    != plan["sourceSha"]
-                    or completed.get("syncResult", {}).get("source") != source
-                    or sync.get("status") != "Synced"
-                    or sync.get("revision") != plan["sourceSha"]
-                    or sync.get("comparedTo")
-                    != {"source": source, "destination": wanted["spec"]["destination"]}
+                    or not release.matches_sync(wanted, status)
                     or status.get("health", {}).get("status") != "Healthy"
                 ):
                     raise ValueError(
