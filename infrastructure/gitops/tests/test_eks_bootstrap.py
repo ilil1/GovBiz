@@ -99,8 +99,15 @@ class BootstrapTests(unittest.TestCase):
             docs = list(yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", str(root)])))
             for row in docs:
                 self.assertEqual(row["metadata"].pop("labels"), {"govbiz.io/bootstrap": "ours"})
-            self.assertEqual(docs, rows)
-            for project, app in zip(docs[::2], docs[1::2], strict=True):
+            self.assertEqual([p.name for p in root.iterdir()], ["Kustomization"])
+            self.assertCountEqual(docs, rows)
+            project_index = {r["metadata"]["name"]: i for i, r in enumerate(docs) if r["kind"] == "AppProject"}
+            for i, app in enumerate(docs):
+                if app["kind"] != "Application":
+                    continue
+                index = project_index[app["spec"]["project"]]
+                self.assertLess(index, i)
+                project = docs[index]
                 name = app["metadata"]["name"]
                 self.assertEqual((project, app), expected[name])
                 seen.append(name)
@@ -110,7 +117,7 @@ class BootstrapTests(unittest.TestCase):
         for stage in ("platform", "gateway", "apps"):
             rows = self.rows[stage]
             with patch.object(fresh, "kube", side_effect=kube):
-                fresh.create_registrations(rows, "ours")
+                fresh.create_registrations(stage, rows, "ours")
         self.assertCountEqual(seen, expected.keys())
         self.assertEqual(len(directories), 3)
         self.assertFalse(any(d.exists() for d in directories))
@@ -119,24 +126,46 @@ class BootstrapTests(unittest.TestCase):
         rows = self.rows["apps"]
         with patch.object(fresh, "kube", side_effect=["", "uid:other"]) as kube:
             with self.assertRaisesRegex(ValueError, "Unmanaged"):
-                fresh.create_registrations(rows, "ours")
+                fresh.create_registrations("apps", rows, "ours")
             self.assertTrue(all("get" in call.args for call in kube.call_args_list))
         with patch.object(fresh, "kube", return_value="uid:ours") as kube:
-            fresh.create_registrations(rows, "ours")
+            fresh.create_registrations("apps", rows, "ours")
             self.assertTrue(all("get" in call.args for call in kube.call_args_list))
 
         def partial(*args):
             if "get" in args:
                 return "uid:ours" if "appproject/govbiz-eks" in args else ""
             self.assertEqual(args[:-1], ("-n", "argocd", "create", "-k"))
-            pending = list(yaml.safe_load_all((Path(args[-1]) / "pending.yaml").read_text()))
+            pending = list(yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", args[-1]])))
+            self.assertEqual(pending[0]["metadata"].pop("labels"), {"govbiz.io/bootstrap": "ours"})
             self.assertEqual(pending, [rows[1]])
             raise subprocess.CalledProcessError(1, args)
 
         with patch.object(fresh, "kube", side_effect=partial) as kube:
             with self.assertRaises(subprocess.CalledProcessError):
-                fresh.create_registrations(rows, "ours")
+                fresh.create_registrations("apps", rows, "ours")
             self.assertEqual(kube.call_count, 3)
+
+    def test_service_overlay_preserves_selected_hpa_exclusions(self):
+        for count in (0, 1):
+            rows = copy.deepcopy(self.rows["apps"])
+            spec = rows[1]["spec"]
+            if count:
+                spec["ignoreDifferences"] = spec["ignoreDifferences"][:count]
+            else:
+                del spec["ignoreDifferences"]
+                spec["syncPolicy"]["syncOptions"].remove("RespectIgnoreDifferences=true")
+
+            def kube(*args):
+                if "get" in args:
+                    return ""
+                raw = subprocess.check_output(["kubectl", "kustomize", args[-1]])
+                _, app = yaml.safe_load_all(raw)
+                self.assertEqual(app["spec"], spec)
+
+            with patch.object(fresh, "kube", side_effect=kube) as command:
+                fresh.create_registrations("apps", rows, "ours")
+                self.assertEqual(command.call_count, 3)
 
     def test_failed_bucket_sync_stops_platform_readiness(self):
         status = {"status": {"operationState": {"phase": "Failed"},
@@ -167,7 +196,7 @@ class BootstrapTests(unittest.TestCase):
                     dispatch.assert_called_once_with("eks")
                 stages = ["platform"] if fail else ["platform", "gateway", "apps"]
                 self.assertEqual([call.args for call in create.call_args_list],
-                                 [(self.rows[stage], "id") for stage in stages])
+                                 [(stage, self.rows[stage], "id") for stage in stages])
 
     def test_provision_excludes_old_app_tags_and_waits_for_platform_references(self):
         sha = "a" * 40

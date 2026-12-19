@@ -16,13 +16,21 @@ REQUIRED = (
     "argocd/argocd-config.yaml",
     *(f"argocd/applications/{env}/Kustomization" for env in ("eks", "local", "local-evaluation")),
     *(f"argocd/projects/{env}/Kustomization" for env in ("common", "eks", "local", "local-evaluation")),
+    *(f"argocd/{kind}/{env}/{stage}/Kustomization"
+      for kind in ("applications", "projects") for env in ("eks", "local")
+      for stage in ("services", "platform" if kind == "applications" else "langfuse")),
+    *(f"argocd/{kind}/eks/gateway/Kustomization" for kind in ("applications", "projects")),
+    *(f"argocd/applications/{env}/platform/{profile}/Kustomization"
+      for env in ("eks", "local") for profile in ("prefect", "qdrant", "langfuse")),
+    *(f"argocd/projects/common/{profile}/Kustomization" for profile in ("data", "prefect", "qdrant")),
     "argocd/scripts/platform_argo.py",
     "scripts/helm/official_charts.py",
     "argocd/README.md",
-    "argocd/projects/common/govbiz-evaluation-prefect.yaml",
-    *(f"argocd/projects/common/govbiz-data-{name}.yaml"
-      for name in ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "elasticsearch", "rabbitmq", "qdrant")),
-    *(f"argocd/{kind}/{env}/govbiz-{env}.yaml"
+    "argocd/projects/common/prefect/govbiz-evaluation-prefect.yaml",
+    *(f"argocd/projects/common/data/govbiz-data-{name}.yaml"
+      for name in ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "elasticsearch", "rabbitmq")),
+    "argocd/projects/common/qdrant/govbiz-data-qdrant.yaml",
+    *(f"argocd/{kind}/{env}/services/govbiz-{env}.yaml"
       for kind in ("applications", "projects") for env in ("eks", "local")),
     "official-charts/qdrant/local/values.yaml",
     "official-charts/qdrant/integration-test/values.yaml",

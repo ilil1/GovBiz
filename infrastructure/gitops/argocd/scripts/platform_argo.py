@@ -40,14 +40,19 @@ def argo_units(environment, expected_repo, *, revision=None):
     elif revision is not None:
         raise ValueError("Unexpected revision override")
 
+    projects = {}
+    for scope in ("common", environment):
+        for path in (ARGO / "projects" / scope).glob("**/*.yaml"):
+            if path.stem in projects:
+                raise ValueError("Duplicate Argo project: " + path.stem)
+            projects[path.stem] = path
     units = {}
-    for path in sorted((ARGO / "applications" / environment).glob("*.yaml")):
+    for path in sorted((ARGO / "applications" / environment).glob("**/*.yaml")):
         name = path.stem
         project_name = "govbiz-evaluation" if environment == "local-evaluation" else name
-        candidates = [ARGO / "projects" / scope / (project_name + ".yaml")
-                      for scope in ("common", environment)]
-        project_path, = [candidate for candidate in candidates if candidate.is_file()]
-        project = yaml.safe_load(project_path.read_bytes())
+        if name in units:
+            raise ValueError("Duplicate Argo application: " + name)
+        project = yaml.safe_load(projects[project_name].read_bytes())
         app = yaml.safe_load(path.read_bytes())
         for row, kind, expected in ((project, "AppProject", project_name), (app, "Application", name)):
             if (row["kind"] != kind or row["metadata"]["name"] != expected
@@ -62,24 +67,6 @@ def argo_units(environment, expected_repo, *, revision=None):
             source["targetRevision"] = revision
         units[name] = project, app
     return units
-
-
-def write_registration(directory, rows, *, installation=None):
-    """Write only the selected declarations, in creation order, without replacing files."""
-    directory.mkdir(mode=0o700)
-    config = {
-        "apiVersion": "kustomize.config.k8s.io/v1beta1",
-        "kind": "Kustomization",
-        "resources": ["pending.yaml"],
-        "sortOptions": {"order": "fifo"},
-    }
-    if installation:
-        config["labels"] = [{"pairs": {"govbiz.io/bootstrap": installation}}]
-    for name, contents in (("pending.yaml", yaml.safe_dump_all(rows, sort_keys=False)),
-                           ("Kustomization", json.dumps(config))):
-        fd = os.open(directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(contents)
 
 
 def identity(row):
@@ -132,7 +119,7 @@ def main():
     parser.add_argument("--secret-names", type=Path, help="Langfuse only, output of kubectl get secrets -o name")
     output = parser.add_mutually_exclusive_group(required=True)
     output.add_argument("--output", type=Path)
-    output.add_argument("--output-dir", type=Path, help="New directory for kubectl create -k")
+    output.add_argument("--print-path", action="store_true", help="Print the checked Git directory for kubectl create -k")
     args = parser.parse_args()
     if len(args.profile) != 1:
         parser.error("Provide exactly one --profile")
@@ -142,7 +129,7 @@ def main():
     if bool(args.secret_names) != (profile == "langfuse"):
         parser.error("--secret-names is required only for Langfuse")
     try:
-        if (args.output_dir or args.output).resolve().is_relative_to(ROOT):
+        if args.output and args.output.resolve().is_relative_to(ROOT):
             raise ValueError("Keep the private Application file outside Git")
         rows = []
         for path in args.inventory:
@@ -158,9 +145,8 @@ def main():
         docs = fresh_install(repo, rows, profile,
                              environment=args.environment, secret_names=names)
         verify_baseline(ROOT, args.revision, args.environment, docs)
-        if args.output_dir:
-            write_registration(args.output_dir, docs)
-            print("Prepared Argo registration directory; nothing applied.")
+        if args.print_path:
+            print(ARGO / "applications" / args.environment / "platform" / profile)
             return
         payload = yaml.safe_dump_all(docs, sort_keys=False)
         fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

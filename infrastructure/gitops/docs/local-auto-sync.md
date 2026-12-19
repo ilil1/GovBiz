@@ -1,7 +1,7 @@
 # 로컬 Argo CD 자동 배포
 
-[로컬 통합 Application](../argocd/applications/local/govbiz-local.yaml)과 [AppProject](../argocd/projects/local/govbiz-local.yaml)에서 추적 태그와 동기화 정책, 권한을 확인합니다.
-[로컬 등록 구성](../argocd/applications/local/Kustomization)을 kubectl의 내장 Kustomize로 처리한 후 통합 배포에는 `govbiz-local`의 AppProject와 Application만 선택합니다. DB와 공식 차트는 개별 등록합니다. 등록할 때 Git 주소는 YAML에 선언된 `https://github.com/ilil1/GovBiz.git`을 사용하며 다른 origin으로 바꾸지 않습니다.
+[로컬 통합 Application](../argocd/applications/local/services/govbiz-local.yaml)과 [AppProject](../argocd/projects/local/services/govbiz-local.yaml)에서 추적 태그와 동기화 정책, 권한을 확인합니다.
+[로컬 서비스 등록 경로](../argocd/applications/local/services/)에는 `govbiz-local`의 AppProject와 Application만 포함됩니다. DB와 공식 차트는 개별 등록합니다. 등록할 때 Git 주소는 YAML에 선언된 `https://github.com/ilil1/GovBiz.git`을 사용하며 다른 origin으로 바꾸지 않습니다.
 
 개인 포크 main의 **같은 최신 SHA에 대한 필수 CI 검증 → GHCR 이미지 → 불변 배포 태그 → Argo 자동 동기화**로 연결합니다.
 별도 배포 브랜치나 배포 PR을 만들지 않습니다.
@@ -60,17 +60,16 @@ DB를 과거 버전으로 되돌리는 자동 rollback은 하지 않습니다.
 1. 로컬 kind의 전용 kubeconfig·context와 대상 namespace를 확인합니다. DB·평가 결과 백업 및 복구 경로를 확보하고 기존 Application YAML도 비공개 경로에 보관합니다.
 2. 개인 포크의 6개 GHCR 패키지가 본인 소유·포크 연결·공개 상태인지 확인합니다. workflow는 패키지를 새로 만들거나 공개 범위를 바꾸지 않습니다. `MSA_RELEASE_ENABLED=true`, `LOCAL_ARGO_RELEASE_ENABLED=true`로 발행을 허용합니다. `msa-release` environment에 승인 대기가 설정되어 있다면 해당 보호 정책을 따릅니다.
 3. 코드가 기본 브랜치에 반영되고 필수 CI가 통과한 뒤 `Local Argo release`의 성공 및 `govbiz-local/*` 태그를 확인합니다. 최초 배포 태그가 없으면 Application을 적용하지 않습니다. Git 태그의 수정·삭제 제한은 GitHub 저장소 설정에서 별도로 관리하며 이 코드는 원격 보호 규칙을 변경하지 않습니다.
-4. 기존 실행 중인 Deployment를 아래처럼 내보내고 로컬 AppProject와 Application만 포함하는 새 등록 디렉터리를 준비합니다. 디렉터리는 `0700`, 파일은 `0600`으로 생성하며 기존 경로는 덮어쓰지 않습니다. 이 단계에서는 클러스터를 변경하지 않습니다.
+4. 현재 Deployment를 비공개 경로로 내보내고 Secret·PVC 참조를 확인합니다. `--print-path`는 검증을 통과한 Git 디렉터리 경로를 출력합니다. 별도 등록 파일을 만들지 않습니다. 검증 실패 시 중단합니다.
 
 ```bash
 umask 077
 mkdir -p infrastructure/gitops/.local/auto-sync
 # 대상 로컬 context를 확인한 셸에서 실행합니다.
-kubectl get deployments -A -o json > infrastructure/gitops/.local/auto-sync/runtime.json
-python -B infrastructure/gitops/scripts/release/local_release.py application \
-  --runtime infrastructure/gitops/.local/auto-sync/runtime.json \
-  --output-dir infrastructure/gitops/.local/auto-sync/registration
-kubectl kustomize infrastructure/gitops/.local/auto-sync/registration
+kubectl get deployments -A -o json > infrastructure/gitops/.local/auto-sync/runtime.json &&
+registration=$(python -B infrastructure/gitops/scripts/release/local_release.py application \
+  --runtime infrastructure/gitops/.local/auto-sync/runtime.json --print-path) &&
+  kubectl kustomize "$registration"
 ```
 
 Argo CD는 배포 태그의 `release/kustomization.yaml`을 그대로 동기화합니다.
@@ -106,8 +105,8 @@ python -B infrastructure/gitops/scripts/release/local_release.py migrate-kustomi
 6. 같은 로컬 context에서 다음 명령으로 신규 등록합니다. 서버 사전 검사가 실패하면 생성하지 않습니다. 등록 후 새 배포 태그는 자동 동기화됩니다.
 
    ```bash
-   registration=infrastructure/gitops/.local/auto-sync/registration
-   kubectl -n argocd create --dry-run=server -k "$registration" &&
+   test -n "$registration" &&
+     kubectl -n argocd create --dry-run=server -k "$registration" &&
      kubectl -n argocd create -k "$registration"
    ```
 

@@ -72,7 +72,9 @@ python3.13 -B infrastructure/eks/bootstrap.py "$config" --install "$AWS_ACCOUNT_
 
 각 단계에서 `bootstrap.py`는 AppProject와 Application을 생성하기 전에 해당 단계의 모든 이름을 조회합니다.
 같은 설치 식별자(`govbiz.io/bootstrap`)가 있으면 건너뛰고 표시가 없거나 다르면 쓰기 전에 중단합니다.
-생성할 항목만 임시 디렉터리에 넣고 `kubectl -n argocd create -k <디렉터리>`를 실행합니다.
+[platform](../gitops/argocd/applications/eks/platform/) → [gateway](../gitops/argocd/applications/eks/gateway/) → [services](../gitops/argocd/applications/eks/services/) 순으로 각 Git 경로를 참조하는 임시 Kustomization 한 개만 작성합니다.
+업무 서비스에는 첫 배포 태그 하한과 HPA 복제 수 예외를 반영합니다. 재시도 시 `$patch: delete`는 이미 등록된 항목을 렌더링에서만 제외합니다.
+`kubectl -n argocd create -k <임시 디렉터리>`로 생성하며 클러스터 리소스를 삭제하지 않습니다. 설치 식별자가 누락되지 않도록 EKS 최초 설치는 반드시 설치 도구를 사용합니다.
 Kustomize가 설치 식별자를 붙이고 입력 순서대로 각 AppProject를 해당 Application보다 먼저 등록합니다.
 Secret과 PVC는 이 입력에 포함하지 않습니다. 단계가 끝나면 임시 파일을 제거합니다.
 

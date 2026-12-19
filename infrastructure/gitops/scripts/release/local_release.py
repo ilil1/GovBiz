@@ -16,7 +16,7 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.argocd.scripts.platform_argo import argo_units, write_registration
+from infrastructure.gitops.argocd.scripts.platform_argo import ARGO, argo_units
 from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, build, overlay_values, release_files, render_apps, render_release,
     git_references, runtime_settings, synced_version,
@@ -457,16 +457,15 @@ def main():
         output = command.add_mutually_exclusive_group(required=True)
         output.add_argument("--output", type=Path)
         if command is not migrate:
-            output.add_argument("--output-dir", type=Path, help="New directory for kubectl create -k")
+            output.add_argument("--print-path", action="store_true", help="Print the checked Git directory for kubectl create -k")
     args = parser.parse_args()
     if args.action != "publish":
         fork = from_origin(ROOT).require_personal_publish()
         runtime = json.loads(args.runtime.read_text())
         if args.action == "application":
             rows = application(fork, runtime)
-            if args.output_dir:
-                write_registration(args.output_dir, rows)
-                print("Automatic Argo registration directory prepared; cluster unchanged.")
+            if args.print_path:
+                print(ARGO / "applications/local/services")
                 return
             payload = yaml.safe_dump_all(rows, sort_keys=False)
         else:

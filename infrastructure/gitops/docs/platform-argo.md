@@ -6,7 +6,7 @@ MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect는 [공통 AppProjec
 CI는 DB 차트 경로·values 파일·태그 규칙, 공식 차트의 버전·저장소·values 브랜치, Gateway 경로를 검증합니다.
 [EKS 초기 설치](../../eks/bootstrap.md)는 [단계별 등록 절차](../argocd/README.md#등록-절차)에 따라 누락된 AppProject와 Application만 `kubectl create -k`로 생성합니다.
 등록 전에는 설치할 커밋의 배포 입력이 최신 발행 태그와 일치하는지, 공식 차트별 원격 values 브랜치가 해당 태그와 같은 커밋을 가리키는지 확인합니다.
-Gateway는 [EKS 전용 선언](../argocd/applications/eks/govbiz-api-gateway.yaml)을 사용합니다. 복제 수는 HPA가 관리합니다.
+Gateway는 [EKS 전용 선언](../argocd/applications/eks/gateway/govbiz-api-gateway.yaml)을 사용합니다. 복제 수는 HPA가 관리합니다.
 
 필요하면 아래 명령으로 클러스터에 연결하지 않고 두 배포 결과를 확인할 수 있습니다. 저장소 루트에서 실행합니다.
 
@@ -108,19 +108,19 @@ if [ "$profile" = langfuse ]; then
   kubectl -n "$ns" get secrets -o name > "$dir/names.txt"
   set -- --secret-names "$dir/names.txt"
 fi
-python3 -B infrastructure/gitops/argocd/scripts/platform_argo.py --environment "$environment" \
+registration=$(python3 -B infrastructure/gitops/argocd/scripts/platform_argo.py --environment "$environment" \
   --fresh --profile "$profile" --revision "$(git rev-parse HEAD)" \
   --inventory "$dir/namespace.json" "$dir/resources.json" "$dir/argo.json" \
-  "$@" --output-dir "$dir/$profile"
-kubectl -n argocd create --dry-run=server -k "$dir/$profile"
+  "$@" --print-path)
+kubectl -n argocd create --dry-run=server -k "$registration"
 ```
 
-위 명령은 파일 생성과 서버 측 검토까지만 진행합니다. 권한 범위와 두 소스를 검토하고 승인한 신규 설치에만
-`kubectl -n argocd create -k "$dir/$profile"`을 사용합니다. Application 등록 후에는 자동 동기화가 시작됩니다.
+검증이 통과하면 `registration`은 Git의 `argocd/applications/<환경>/platform/<제품>`을 가리킵니다. 위 명령은 서버 측 사전 검사까지만 진행합니다. 권한 범위와 두 소스를 검토하고 승인한 신규 설치에만
+`kubectl -n argocd create -k "$registration"`을 사용합니다. Application 등록 후에는 자동 동기화가 시작됩니다.
 
 ## Application 최초 등록
 
-생성 도구는 AppProject와 Application을 YAML로 출력합니다. 파일 권한은 `0600`입니다.
+신규 등록은 `--print-path`가 반환한 Git 디렉터리를 사용합니다. 별도 검토용 YAML이 필요할 때만 `--output`으로 권한 `0600` 파일을 만듭니다.
 등록 전에 AppProject의 네임스페이스와 리소스 권한, Application의 저장소와 대상 버전, 환경별 설정의 PVC 이름을 확인합니다.
 등록 직후 Argo CD가 자동으로 동기화할 수 있습니다.
 

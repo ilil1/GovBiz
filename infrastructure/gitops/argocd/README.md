@@ -12,7 +12,7 @@
 
 ## 배포 설정을 읽는 순서
 
-1. CI에서 차트 경로와 버전, 환경별 values 파일, 배포 태그 규칙을 확인합니다. [Core MySQL](applications/eks/govbiz-data-core-mysql.yaml) 등 데이터 차트와 공식 차트는 Helm으로, [Gateway](applications/eks/govbiz-api-gateway.yaml)는 Kustomize로 렌더링합니다. 생성된 리소스를 AppProject 권한과 대조하고 PVC 이름과 Secret 참조를 검사합니다.
+1. CI에서 차트 경로와 버전, 환경별 values 파일, 배포 태그 규칙을 확인합니다. [Core MySQL](applications/eks/platform/govbiz-data-core-mysql.yaml) 등 데이터 차트와 공식 차트는 Helm으로, [Gateway](applications/eks/gateway/govbiz-api-gateway.yaml)는 Kustomize로 렌더링합니다. 생성된 리소스를 AppProject 권한과 대조하고 PVC 이름과 Secret 참조를 검사합니다.
 2. EKS 초기 설치 도구는 검증된 소스와 발행 태그를 확인하고 AppProject와 Application을 등록합니다. 개별 공식 차트 신규 설치 도구는 클러스터에서 내보낸 목록으로 이름 충돌과 설치 조건을 확인합니다.
 3. Argo CD가 등록된 소스를 렌더링해 클러스터에 적용합니다. 이후에는 각 Application에 설정된 태그 또는 브랜치를 추적합니다.
 
@@ -28,21 +28,29 @@
 
 ## 배포 설정 읽기
 
-- [govbiz-eks](applications/eks/govbiz-eks.yaml)는 `release` 경로에서 배포 태그를 추적합니다. Core와 AI의 복제 수는 HPA가 관리합니다.
-- [API Gateway](applications/eks/govbiz-api-gateway.yaml)는 별도 태그의 Kustomize 경로를 추적합니다.
-- [Core MySQL](applications/eks/govbiz-data-core-mysql.yaml)은 공통 Helm 차트와 Core 전용 values를 참조합니다.
-- [Langfuse](applications/eks/govbiz-observability.yaml)는 공식 차트와 Git의 [EKS values](../official-charts/langfuse/eks/values.yaml)를 연결합니다. 차트 버전을 변경하면 잠금 파일과 해당 Application의 두 소스 버전을 함께 확인합니다.
+- [govbiz-eks](applications/eks/services/govbiz-eks.yaml)는 `release` 경로에서 배포 태그를 추적합니다. Core와 AI의 복제 수는 HPA가 관리합니다.
+- [API Gateway](applications/eks/gateway/govbiz-api-gateway.yaml)는 별도 태그의 Kustomize 경로를 추적합니다.
+- [Core MySQL](applications/eks/platform/govbiz-data-core-mysql.yaml)은 공통 Helm 차트와 Core 전용 values를 참조합니다.
+- [Langfuse](applications/eks/platform/langfuse/govbiz-observability.yaml)는 공식 차트와 Git의 [EKS values](../official-charts/langfuse/eks/values.yaml)를 연결합니다. 차트 버전을 변경하면 잠금 파일과 해당 Application의 두 소스 버전을 함께 확인합니다.
 
 모든 배포 단위는 자동 삭제와 자동 복구를 끄고 리소스 소유권 충돌 시 중단합니다. 업무 앱은 동기화 실패 시 최대 5회 재시도하고 나머지는 자동 재시도하지 않습니다.
 
 ## 등록 절차
 
-[EKS](applications/eks/Kustomization), [로컬](applications/local/Kustomization), [독립 평가](applications/local-evaluation/Kustomization)의 Kustomization은 배포할 Application과 필요한 AppProject를 묶습니다. EKS와 로컬은 [공통 프로젝트](projects/common/Kustomization)를 함께 사용합니다.
+[EKS](applications/eks/Kustomization), [로컬](applications/local/Kustomization), [독립 평가](applications/local-evaluation/Kustomization)의 Kustomization은 배포할 Application과 필요한 AppProject를 묶습니다. EKS와 로컬은 [공통 프로젝트](projects/common/)의 권한 선언을 공유합니다.
+
+| 등록 단계 | EKS | 로컬 |
+| --- | --- | --- |
+| DB·외부 솔루션 | [platform](applications/eks/platform/) | [platform](applications/local/platform/) |
+| API Gateway | [gateway](applications/eks/gateway/) | 별도 등록 없음 |
+| 업무 서비스·평가 실행기 | [services](applications/eks/services/) | [services](applications/local/services/) · 웹 포함 |
+
+`platform` 아래의 `qdrant`, `prefect`, `langfuse`는 개별 등록용입니다. 로컬 선택 설치 시에는 전체 플랫폼을 등록하지 않습니다.
 
 AppProject와 Application의 Git 주소는 `https://github.com/ilil1/GovBiz.git`로 고정합니다.
 
-- **EKS 최초 설치**에서 [bootstrap.py](../../eks/bootstrap.py)가 단계별로 Git의 YAML을 읽고 설치 식별자를 대조합니다. 없는 항목만 `kubectl create -k`로 등록합니다. 플랫폼 9개가 동기화되고 정상 상태가 되면 Gateway를 등록하고, Gateway가 준비되면 업무 서비스·평가 실행기를 등록합니다.
-- **[로컬 업무 서비스](../docs/local-auto-sync.md)와 [공식 차트 개별 등록](../docs/platform-argo.md)**은 `--output-dir`로 선택한 AppProject와 Application 한 쌍만 준비합니다. 운영자가 서버 사전 검사 후 `kubectl create -k`로 등록합니다. 기존 `--output`은 YAML 검토용으로 유지합니다.
+- **EKS 최초 설치**에서 [bootstrap.py](../../eks/bootstrap.py)가 단계별로 Git의 YAML을 읽고 설치 식별자를 대조합니다. 각 단계의 Git 디렉터리를 참조하는 임시 Kustomization에서 설치 식별자와 배포 태그 하한, HPA 설정을 반영하고 기존 항목을 제외한 뒤 `kubectl create -k`로 등록합니다. 플랫폼 9개가 동기화되고 정상 상태가 되면 Gateway를 등록하고, Gateway가 준비되면 업무 서비스·평가 실행기를 등록합니다.
+- **[로컬 업무 서비스](../docs/local-auto-sync.md)와 [공식 차트 개별 등록](../docs/platform-argo.md)**은 `--print-path`로 검증한 Git 디렉터리를 확인합니다. 운영자가 서버 사전 검사 후 `kubectl create -k`로 등록합니다. 기존 `--output`은 YAML 검토용으로 유지합니다.
 - **독립 평가**에서는 두 Git 소스의 `REQUIRED_GIT_SHA`를 검증한 40자리 커밋 SHA로 교체합니다. Prefect 공식 차트 버전과 다른 환경의 태그·브랜치는 유지합니다. [평가 등록 도구](../docs/evaluation-kubernetes.md)는 복원 기록과 UID를 확인하며 누락된 리소스만 한 건씩 `kubectl create -k`로 생성합니다. 자동 동기화는 계속 꺼져 있습니다.
 
 CI는 각 단계의 등록 입력을 렌더링해 [EKS 전체 구성](applications/eks/Kustomization)과 대조합니다. 설치 식별자와 첫 배포 태그 하한을 반영한 상태로 비교합니다.

@@ -1,16 +1,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+sortOptions:
+  order: fifo
 resources:
-  - ../../projects/common
-  - ../../projects/eks
-  - govbiz-api-gateway.yaml
-  - govbiz-data-catalog-mysql.yaml
-  - govbiz-data-core-mysql.yaml
-  - govbiz-data-elasticsearch.yaml
-  - govbiz-data-ops-mysql.yaml
-  - govbiz-data-qdrant.yaml
-  - govbiz-data-rabbitmq.yaml
-  - govbiz-data-redis.yaml
-  - govbiz-eks.yaml
-  - govbiz-evaluation-prefect.yaml
-  - govbiz-observability.yaml
+  - platform
+  - gateway
+  - services

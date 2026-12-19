@@ -157,14 +157,45 @@ def create_once(row, installation):
     kube(*ns, "create", "-f", "-", data=json.dumps(row))
 
 
-def create_registrations(rows, installation):
+def create_registrations(stage, rows, installation):
     # Check the entire stage before writing. A concurrent create must fail, never update.
-    pending = [row for row in rows if needs_creation(row, installation)]
-    if not pending:
+    existing = [row for row in rows if not needs_creation(row, installation)]
+    if len(existing) == len(rows):
         return
+    # Delete patches omit objects from the local build only. kubectl never updates them.
+    patches = [{"patch": json.dumps({
+        "apiVersion": row["apiVersion"], "kind": row["kind"],
+        "metadata": {"name": row["metadata"]["name"], "namespace": "argocd"},
+        "$patch": "delete",
+    })} for row in existing]
+    folder = "services" if stage == "apps" else stage
+    base = platform.ARGO / "applications" / "eks" / folder
+    if stage == "apps" and rows[1] not in existing:
+        spec = rows[1]["spec"]
+        changes = [{"op": "replace", "path": "/spec/source/targetRevision",
+                    "value": spec["source"]["targetRevision"]}]
+        # The installed HPA set can be smaller than the default in Git.
+        if "ignoreDifferences" in spec:
+            changes.append({"op": "replace", "path": "/spec/ignoreDifferences",
+                            "value": spec["ignoreDifferences"]})
+        else:
+            changes.extend([
+                {"op": "remove", "path": "/spec/ignoreDifferences"},
+                {"op": "replace", "path": "/spec/syncPolicy/syncOptions",
+                 "value": spec["syncPolicy"]["syncOptions"]},
+            ])
+        patches.append({"target": {"kind": "Application", "name": gitops.NAME},
+                        "patch": json.dumps(changes)})
     with tempfile.TemporaryDirectory(prefix="govbiz-argocd-") as directory:
-        root = Path(directory) / "registration"
-        platform.write_registration(root, pending, installation=installation)
+        root = Path(directory).resolve()
+        overlay = {
+            "apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",
+            "resources": [os.path.relpath(base, root)],
+            "sortOptions": {"order": "fifo"},
+            "labels": [{"pairs": {"govbiz.io/bootstrap": installation}}],
+            "patches": patches,
+        }
+        (root / "Kustomization").write_text(json.dumps(overlay))
         kube("-n", "argocd", "create", "-k", str(root))
 
 
@@ -199,7 +230,7 @@ def install(stages, installation, argo, sha):
         print("Preparing " + stage, flush=True)
         if stage in ("platform", "gateway", "apps"):
             check_source(sha)
-            create_registrations(rows, installation)
+            create_registrations(stage, rows, installation)
         else:
             for row in rows:
                 create_once(row, installation)

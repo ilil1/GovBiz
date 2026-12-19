@@ -149,20 +149,24 @@ jobs:
           for environment in eks local local-evaluation; do
             kubectl kustomize "argocd/applications/$environment" >/dev/null
           done
-          git ls-files --error-unmatch argocd/argocd-config.yaml argocd/applications/*/*.yaml argocd/projects/{common,eks,local,local-evaluation}/*.yaml >/dev/null
+          for stage in eks/{platform,gateway,services} local/{platform,services}; do
+            kubectl kustomize "argocd/applications/$stage" >/dev/null
+          done
+          shopt -s globstar
+          git ls-files --error-unmatch argocd/argocd-config.yaml argocd/{applications,projects}/**/{Kustomization,*.yaml} >/dev/null
       - name: Verify Argo CD registration and backup CLI imports
         run: |
           set -euo pipefail
           git ls-files --error-unmatch tests/test_platform_argo.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py tests/test_platform_release.py >/dev/null
           usage="$(python -B argocd/scripts/platform_argo.py --help)"
-          for flag in --fresh --inventory --secret-names --revision --output-dir; do
+          for flag in --fresh --inventory --secret-names --revision --print-path; do
             grep -Fq -- "$flag" <<< "$usage"
           done
           python -B ../eks/bootstrap.py --help >/dev/null
           python -B ../eks/gitops.py --help >/dev/null
           python -B scripts/release/local_release.py --help >/dev/null
           local_usage="$(python -B scripts/release/local_release.py application --help)"
-          grep -Fq -- '--output-dir' <<< "$local_usage"
+          grep -Fq -- '--print-path' <<< "$local_usage"
           git ls-files --error-unmatch tests/test_local_release.py tests/test_evaluation_registration.py >/dev/null
           python -B scripts/release/evaluation_release.py --help >/dev/null
           python -B ../backup/scripts/ops_db_snapshot.py --help >/dev/null

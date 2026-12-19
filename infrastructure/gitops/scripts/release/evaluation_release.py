@@ -16,7 +16,7 @@ if __name__ == "__main__" and not __package__:
 
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
 from infrastructure.gitops.scripts.local import fork_cluster, prefect_chart
-from infrastructure.gitops.argocd.scripts.platform_argo import argo_units, write_registration
+from infrastructure.gitops.argocd.scripts.platform_argo import argo_units
 from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_INPUTS, EVALUATION_OVERLAYS
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, local_templates, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
@@ -538,8 +538,9 @@ def registered_resources(kube, ak, resources):
 def create_registration(ak, resource, *, dry_run=False):
     # One object per request preserves UID checks and resume after response loss.
     with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp) / "registration"
-        write_registration(directory, [resource])
+        directory = Path(tmp)
+        (directory / "resource.json").write_bytes(encoded(resource))
+        (directory / "Kustomization").write_text("resources: [resource.json]\n")
         flags = ["--dry-run=server"] if dry_run else []
         return pvc_restore.run(ak + ["create", *flags, "-k", str(directory), "-o", "json"])
 

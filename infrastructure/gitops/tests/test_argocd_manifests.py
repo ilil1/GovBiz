@@ -39,9 +39,12 @@ class ArgoDeclarations(unittest.TestCase):
             units = argo_units(env, ORIGIN)
             self.assertEqual(set(units), names)
             for name in names:
-                expected.add(f"applications/{env}/{name}.yaml")
+                stage = "platform" if name in PLATFORM else "gateway" if name == "govbiz-api-gateway" else "services"
+                folder = f"{stage}/{UPSTREAM[name]}" if name in UPSTREAM else stage
+                expected.add(f"applications/{env}/{folder}/{name}.yaml")
                 scope = "common" if name in COMMON else env
-                expected.add(f"projects/{scope}/{name}.yaml")
+                group = UPSTREAM.get(name, "data" if name in COMMON else stage)
+                expected.add(f"projects/{scope}/{group}/{name}.yaml")
                 with self.subTest(env=env, name=name):
                     project, app = units[name]
                     self.check_declaration(project, app)
@@ -100,9 +103,9 @@ class ArgoDeclarations(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(platform_argo, "ARGO", Path(tmp)):
             for folder in ("projects", "applications"):
                 shutil.copytree(ARGO / folder, Path(tmp) / folder)
-            path = Path(tmp) / "projects/local/Kustomization"
+            path = Path(tmp) / "applications/local/platform/Kustomization"
             with path.open("a") as stream:
-                stream.write("  - ../common\n")
+                stream.write("  - ../../../projects/common\n")
             with self.assertRaises(subprocess.CalledProcessError) as error:
                 subprocess.check_output(["kubectl", "kustomize", str(Path(tmp) / "applications/local")],
                                         stderr=subprocess.PIPE)
@@ -140,6 +143,21 @@ class ArgoDeclarations(unittest.TestCase):
         for source in sources:
             self.assertIn(source["repoURL"], scope["sourceRepos"])
 
+    def test_direct_stage_registration_scopes_and_order(self):
+        for env in AUTO:
+            stages = {"services": {"govbiz-" + env}, "platform": PLATFORM}
+            if env == "eks":
+                stages["gateway"] = {"govbiz-api-gateway"}
+            for name, profile in UPSTREAM.items():
+                stages["platform/" + profile] = {name}
+            for stage, names in stages.items():
+                path = ARGO / "applications" / env / stage
+                rows = list(yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", str(path)])))
+                keys = [(r["kind"], r["metadata"]["name"]) for r in rows]
+                self.assertCountEqual(keys, [(k, n) for n in names for k in ("Application", "AppProject")])
+                for name in names:
+                    self.assertLess(keys.index(("AppProject", name)), keys.index(("Application", name)))
+
     def test_registration_matches_committed_kustomizations(self):
         for env in (*AUTO, *MANUAL):
             revision = SHA if env in MANUAL else None
@@ -156,13 +174,13 @@ class ArgoDeclarations(unittest.TestCase):
             with patch.object(tempfile, "TemporaryDirectory", side_effect=AssertionError("Unexpected overlay")):
                 units = argo_units(env, ORIGIN, revision=revision)
             for name, (project, app) in units.items():
-                src = ARGO / "applications" / env / (name + ".yaml")
+                src, = (ARGO / "applications" / env).rglob(name + ".yaml")
                 expected = src.read_text()
                 if revision:
                     expected = expected.replace("REQUIRED_GIT_SHA", revision)
                 self.assertEqual(app, yaml.safe_load(expected))
                 folder = "common" if name in COMMON and env in AUTO else env
-                scope = ARGO / "projects" / folder / (app["spec"]["project"] + ".yaml")
+                scope, = (ARGO / "projects" / folder).rglob(app["spec"]["project"] + ".yaml")
                 self.assertEqual(project, yaml.safe_load(scope.read_text()))
         with self.assertRaises(ValueError):
             argo_units("eks", ORIGIN, revision=SHA)
