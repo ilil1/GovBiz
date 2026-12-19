@@ -23,6 +23,7 @@ REQUIRED = (
     *(f"argocd/applications/{env}/platform/{profile}/Kustomization"
       for env in ("eks", "local") for profile in ("prefect", "qdrant", "langfuse")),
     *(f"argocd/projects/common/{profile}/Kustomization" for profile in ("data", "prefect", "qdrant")),
+    "argocd/applications/eks/initial-services/Kustomization",
     "argocd/scripts/platform_argo.py",
     "scripts/helm/official_charts.py",
     "argocd/README.md",

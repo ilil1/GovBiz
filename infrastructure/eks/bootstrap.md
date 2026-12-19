@@ -70,13 +70,24 @@ python3.13 -B infrastructure/eks/bootstrap.py "$config" --install "$AWS_ACCOUNT_
 
 ## 단계별 등록과 재시도
 
-각 단계에서 `bootstrap.py`는 AppProject와 Application을 생성하기 전에 해당 단계의 모든 이름을 조회합니다.
-같은 설치 식별자(`govbiz.io/bootstrap`)가 있으면 건너뛰고 표시가 없거나 다르면 쓰기 전에 중단합니다.
-[platform](../gitops/argocd/applications/eks/platform/) → [gateway](../gitops/argocd/applications/eks/gateway/) → [services](../gitops/argocd/applications/eks/services/) 순으로 각 Git 경로를 참조하는 임시 Kustomization 한 개만 작성합니다.
-업무 서비스에는 첫 배포 태그 하한과 HPA 복제 수 예외를 반영합니다. 재시도 시 `$patch: delete`는 이미 등록된 항목을 렌더링에서만 제외합니다.
-`kubectl -n argocd create -k <임시 디렉터리>`로 생성하며 클러스터 리소스를 삭제하지 않습니다. 설치 식별자가 누락되지 않도록 EKS 최초 설치는 반드시 설치 도구를 사용합니다.
-Kustomize가 설치 식별자를 붙이고 입력 순서대로 각 AppProject를 해당 Application보다 먼저 등록합니다.
-Secret과 PVC는 이 입력에 포함하지 않습니다. 단계가 끝나면 임시 파일을 제거합니다.
+[bootstrap.py](bootstrap.py)는 각 단계에서 AppProject와 Application의 이름과 소유권을 모두 확인합니다.
+단계 전체가 비어 있으면 Git 디렉터리를 직접 지정해 `kubectl -n argocd create -k <경로> --field-manager=govbiz-bootstrap-<설치 ID>`를 실행합니다.
+임시 Kustomization을 만들거나 Git 파일을 수정하지 않습니다.
+
+| 순서 | Git 디렉터리 | 다음 단계로 넘어가는 조건 |
+| --- | --- | --- |
+| 1 | [platform](../gitops/argocd/applications/eks/platform/) | DB·외부 솔루션 9개가 모두 Synced·Healthy |
+| 2 | [gateway](../gitops/argocd/applications/eks/gateway/) | Gateway가 Synced·Healthy |
+| 3 | [initial-services](../gitops/argocd/applications/eks/initial-services/) | 업무 서비스·평가 실행기 동기화 및 상태 확인 |
+
+`initial-services`는 [services](../gitops/argocd/applications/eks/services/)를 참조해 첫 등록 시 자동 동기화만 끕니다.
+기존 태그가 먼저 배포되지 않도록 설치 도구가 첫 배포 태그 하한, HPA 예외, 설치 라벨과 자동 동기화 활성화를 한 요청으로 반영합니다.
+이 단계까지 완료하려면 `bootstrap.py`로 설치합니다.
+
+- 같은 `govbiz.io/bootstrap` 라벨이 있으면 건너뜁니다. 다른 설치의 라벨이 있거나 삭제 중이면 쓰기 전에 중단합니다.
+- 생성 직후 라벨을 기록하기 전에 중단될 수 있습니다. 라벨이 없으면 Kubernetes의 `managedFields`에서 같은 설치 ID의 생성 요청이 `spec`을 관리하는지 확인합니다. 일치하지 않으면 중단합니다. 이 기록은 재시도 구분용이며 접근 권한은 Kubernetes RBAC가 관리합니다.
+- 라벨과 최초 동기화 설정을 기록할 때 UID와 `resourceVersion`을 함께 보냅니다. 조회 이후 교체되거나 변경된 리소스는 덮어쓰지 않습니다.
+- 한 단계의 일부만 생성됐다면 누락된 항목에만 설치 라벨과 최종 설정을 포함해 `kubectl create -f -`로 생성합니다. 이름이 충돌해도 기존 항목을 수정하거나 삭제하지 않습니다.
 
 여러 리소스 생성은 하나의 트랜잭션이 아닙니다. 일부만 생성된 경우 원인을 해결한 뒤 같은 설정 파일로 다시 실행합니다.
 다른 설치의 namespace·Secret·PVC 등을 자동 인계하거나 삭제하지 않습니다.

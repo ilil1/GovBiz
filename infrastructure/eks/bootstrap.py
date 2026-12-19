@@ -157,46 +157,67 @@ def create_once(row, installation):
     kube(*ns, "create", "-f", "-", data=json.dumps(row))
 
 
-def create_registrations(stage, rows, installation):
-    # Check the entire stage before writing. A concurrent create must fail, never update.
-    existing = [row for row in rows if not needs_creation(row, installation)]
-    if len(existing) == len(rows):
-        return
-    # Delete patches omit objects from the local build only. kubectl never updates them.
-    patches = [{"patch": json.dumps({
-        "apiVersion": row["apiVersion"], "kind": row["kind"],
-        "metadata": {"name": row["metadata"]["name"], "namespace": "argocd"},
-        "$patch": "delete",
-    })} for row in existing]
-    folder = "services" if stage == "apps" else stage
-    base = platform.ARGO / "applications" / "eks" / folder
-    if stage == "apps" and rows[1] not in existing:
-        spec = rows[1]["spec"]
-        changes = [{"op": "replace", "path": "/spec/source/targetRevision",
-                    "value": spec["source"]["targetRevision"]}]
-        # The installed HPA set can be smaller than the default in Git.
-        if "ignoreDifferences" in spec:
-            changes.append({"op": "replace", "path": "/spec/ignoreDifferences",
-                            "value": spec["ignoreDifferences"]})
-        else:
-            changes.extend([
-                {"op": "remove", "path": "/spec/ignoreDifferences"},
-                {"op": "replace", "path": "/spec/syncPolicy/syncOptions",
-                 "value": spec["syncPolicy"]["syncOptions"]},
-            ])
-        patches.append({"target": {"kind": "Application", "name": gitops.NAME},
-                        "patch": json.dumps(changes)})
-    with tempfile.TemporaryDirectory(prefix="govbiz-argocd-") as directory:
-        root = Path(directory).resolve()
-        overlay = {
-            "apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",
-            "resources": [os.path.relpath(base, root)],
-            "sortOptions": {"order": "fifo"},
-            "labels": [{"pairs": {"govbiz.io/bootstrap": installation}}],
-            "patches": patches,
+REGISTRATION_PATHS = {"platform": "platform", "gateway": "gateway", "apps": "initial-services"}
+
+
+def registration_state(row, installation):
+    """Only resume an interrupted create from this installation, never adopt by name."""
+    resource = row["kind"].lower() + "/" + row["metadata"]["name"]
+    raw = kube("-n", "argocd", "get", resource, "--ignore-not-found", "--show-managed-fields", "-o", "json")
+    if not raw:
+        return None
+    current = json.loads(raw)
+    meta = current["metadata"]
+    owner = meta.get("labels", {}).get("govbiz.io/bootstrap")
+    if meta.get("deletionTimestamp"):
+        raise ValueError("Registration is being deleted: " + resource)
+    if owner == installation:
+        return "registered"
+    # A timeout can happen after the API accepted create but before the label patch.
+    if owner is not None or not any(
+        entry.get("manager") == "govbiz-bootstrap-" + installation
+        and entry.get("operation") == "Update" and not entry.get("subresource")
+        and "f:spec" in entry.get("fieldsV1", {})
+        for entry in meta.get("managedFields", [])
+    ):
+        raise ValueError("Unmanaged resource already exists: " + resource)
+    return current
+
+
+def finish_registration(row, current, installation):
+    meta = current["metadata"]
+    # Both preconditions must still hold if the object changed since the GET.
+    update = {"metadata": {"uid": meta["uid"], "resourceVersion": meta["resourceVersion"],
+                           "labels": {"govbiz.io/bootstrap": installation}}}
+    if row["kind"] == "Application" and row["metadata"]["name"] == gitops.NAME:
+        if current["spec"]["syncPolicy"]["automated"]["enabled"] is not False:
+            raise ValueError("Initial EKS service sync must be disabled")
+        spec = row["spec"]
+        update["spec"] = {
+            "source": {"targetRevision": spec["source"]["targetRevision"]},
+            "ignoreDifferences": spec.get("ignoreDifferences"),
+            "syncPolicy": {"automated": {"enabled": True},
+                           "syncOptions": spec["syncPolicy"]["syncOptions"]},
         }
-        (root / "Kustomization").write_text(json.dumps(overlay))
-        kube("-n", "argocd", "create", "-k", str(root))
+    resource = row["kind"].lower() + "/" + row["metadata"]["name"]
+    kube("-n", "argocd", "patch", resource, "--type=merge", "-p", json.dumps(update))
+
+
+def create_registrations(stage, rows, installation):
+    # Read the entire stage before the first write. A concurrent create must fail.
+    states = [registration_state(row, installation) for row in rows]
+    if all(state is None for state in states):
+        path = platform.ARGO / "applications" / "eks" / REGISTRATION_PATHS[stage]
+        kube("-n", "argocd", "create", "-k", str(path), "--field-manager=govbiz-bootstrap-" + installation)
+        states = [registration_state(row, installation) for row in rows]
+        if None in states:
+            raise ValueError("Incomplete registration: " + stage)
+    for row, state in zip(rows, states, strict=True):
+        if state is None:
+            # A partial retry must not submit the whole directory again.
+            create_once({**row, "metadata": dict(row["metadata"])}, installation)
+        elif state != "registered":
+            finish_registration(row, state, installation)
 
 
 def ready(rows):

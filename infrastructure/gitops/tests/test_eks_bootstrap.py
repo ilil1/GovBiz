@@ -86,67 +86,106 @@ class BootstrapTests(unittest.TestCase):
                 self.assertIn("create", kube.call_args.args)
                 self.assertNotIn("private-fixture", str(kube.call_args.args))
 
-    def test_create_k_matches_committed_eks_units_in_project_first_order(self):
-        expected = fresh.platform.argo_units("eks", fresh.REPO)
-        expected[fresh.gitops.NAME][1]["spec"]["source"]["targetRevision"] = ">=1.123.0 <2.0.0"
-        seen = []
+    @staticmethod
+    def created(row):
+        live = copy.deepcopy(row)
+        live["metadata"].update(uid="uid-" + row["metadata"]["name"], resourceVersion="123",
+                                managedFields=[{"manager": "govbiz-bootstrap-ours", "operation": "Update",
+                                                "fieldsV1": {"f:spec": {}}}])
+        return live
+
+    def test_direct_git_registration_and_atomic_service_activation(self):
+        def merge(obj, changes):
+            for key, value in changes.items():
+                if value is None:
+                    obj.pop(key, None)
+                elif isinstance(value, dict):
+                    merge(obj.setdefault(key, {}), value)
+                else:
+                    obj[key] = value
 
         def kube(*args):
-            if "get" in args:
+            self.assertEqual(args[:2], ("-n", "argocd"))
+            action, target = args[2:4]
+            if action == "get":
+                self.assertIn("--show-managed-fields", args)
+                return json.dumps(live[target]) if target in live else ""
+            if action == "create":
+                self.assertEqual(target, "-k")
+                self.assertEqual(Path(args[4]), fresh.platform.ARGO / "applications/eks" / folder)
+                self.assertEqual(args[5:], ("--field-manager=govbiz-bootstrap-ours",))
+                raw = subprocess.check_output(["kubectl", "kustomize", args[4]])
+                for row in yaml.safe_load_all(raw):
+                    key = row["kind"].lower() + "/" + row["metadata"]["name"]
+                    self.assertNotIn(key, live)
+                    if row["kind"] == "Application":
+                        self.assertIn("appproject/" + row["spec"]["project"], live)
+                        self.assertIs(row["spec"]["syncPolicy"]["automated"]["enabled"], stage != "apps")
+                    live[key] = self.created(row)
                 return ""
-            self.assertEqual(args[:-1], ("-n", "argocd", "create", "-k"))
-            root = Path(args[-1])
-            docs = list(yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", str(root)])))
-            for row in docs:
-                self.assertEqual(row["metadata"].pop("labels"), {"govbiz.io/bootstrap": "ours"})
-            self.assertEqual([p.name for p in root.iterdir()], ["Kustomization"])
-            self.assertCountEqual(docs, rows)
-            project_index = {r["metadata"]["name"]: i for i, r in enumerate(docs) if r["kind"] == "AppProject"}
-            for i, app in enumerate(docs):
-                if app["kind"] != "Application":
-                    continue
-                index = project_index[app["spec"]["project"]]
-                self.assertLess(index, i)
-                project = docs[index]
-                name = app["metadata"]["name"]
-                self.assertEqual((project, app), expected[name])
-                seen.append(name)
-            directories.append(root)
+            self.assertEqual(action, "patch")
+            update = json.loads(args[-1])
+            obj = live[target]
+            for field in ("uid", "resourceVersion"):
+                self.assertEqual(update["metadata"][field], obj["metadata"][field])
+            if target == "application/govbiz-eks":
+                self.assertTrue(update["spec"]["syncPolicy"]["automated"]["enabled"])
+                self.assertEqual(update["spec"]["source"]["targetRevision"], ">=1.123.0 <2.0.0")
+            else:
+                self.assertNotIn("spec", update)
+            merge(obj, update)
 
-        directories = []
-        for stage in ("platform", "gateway", "apps"):
-            rows = self.rows[stage]
-            with patch.object(fresh, "kube", side_effect=kube):
-                fresh.create_registrations(stage, rows, "ours")
-        self.assertCountEqual(seen, expected.keys())
-        self.assertEqual(len(directories), 3)
-        self.assertFalse(any(d.exists() for d in directories))
+        for stage, folder in (("platform", "platform"), ("gateway", "gateway"), ("apps", "initial-services")):
+            live = {}
+            with patch.object(fresh, "kube", side_effect=kube), patch.object(
+                fresh.tempfile, "TemporaryDirectory", side_effect=AssertionError("Unexpected temporary overlay")
+            ):
+                fresh.create_registrations(stage, self.rows[stage], "ours")
+            for row in live.values():
+                meta = row["metadata"]
+                self.assertEqual(meta.pop("labels"), {"govbiz.io/bootstrap": "ours"})
+                for key in ("uid", "resourceVersion", "managedFields"):
+                    meta.pop(key)
+            self.assertCountEqual(list(live.values()), self.rows[stage])
 
-    def test_resume_only_creates_missing_registration_and_rejects_foreign_ownership(self):
+    def test_registered_objects_skipped_and_conflicts_stop_entire_stage(self):
         rows = self.rows["apps"]
-        with patch.object(fresh, "kube", side_effect=["", "uid:other"]) as kube:
-            with self.assertRaisesRegex(ValueError, "Unmanaged"):
-                fresh.create_registrations("apps", rows, "ours")
-            self.assertTrue(all("get" in call.args for call in kube.call_args_list))
-        with patch.object(fresh, "kube", return_value="uid:ours") as kube:
+        for owner, manager in (("other", "ours"), (None, "other"), (None, None)):
+            live = self.created(rows[1])
+            meta = live["metadata"]
+            if owner:
+                meta["labels"] = {"govbiz.io/bootstrap": owner}
+            if manager != "ours":
+                meta["managedFields"] = [] if not manager else [
+                    {"manager": "govbiz-bootstrap-other", "operation": "Update", "fieldsV1": {"f:spec": {}}}]
+            with patch.object(fresh, "kube", side_effect=["", json.dumps(live)]) as kube:
+                with self.assertRaisesRegex(ValueError, "Unmanaged"):
+                    fresh.create_registrations("apps", rows, "ours")
+                self.assertTrue(all("get" in call.args for call in kube.call_args_list))
+        owned = json.dumps({"metadata": {"labels": {"govbiz.io/bootstrap": "ours"}}})
+        with patch.object(fresh, "kube", return_value=owned) as kube:
             fresh.create_registrations("apps", rows, "ours")
             self.assertTrue(all("get" in call.args for call in kube.call_args_list))
 
-        def partial(*args):
-            if "get" in args:
-                return "uid:ours" if "appproject/govbiz-eks" in args else ""
-            self.assertEqual(args[:-1], ("-n", "argocd", "create", "-k"))
-            pending = list(yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", args[-1]])))
-            self.assertEqual(pending[0]["metadata"].pop("labels"), {"govbiz.io/bootstrap": "ours"})
-            self.assertEqual(pending, [rows[1]])
-            raise subprocess.CalledProcessError(1, args)
-
-        with patch.object(fresh, "kube", side_effect=partial) as kube:
+    def test_partial_retry_finishes_own_create_and_never_updates_a_racing_object(self):
+        rows = self.rows["apps"]
+        project = self.created(rows[0])
+        failure = subprocess.CalledProcessError(1, "kubectl")
+        with patch.object(fresh, "kube", side_effect=["", "", failure]):
             with self.assertRaises(subprocess.CalledProcessError):
                 fresh.create_registrations("apps", rows, "ours")
-            self.assertEqual(kube.call_count, 3)
+        with patch.object(fresh, "kube", side_effect=[json.dumps(project), "", "", "", failure]) as kube:
+            with self.assertRaises(subprocess.CalledProcessError):
+                fresh.create_registrations("apps", rows, "ours")
+            calls = kube.call_args_list
+            self.assertIn("appproject/govbiz-eks", calls[2].args)
+            self.assertIn("patch", calls[2].args)
+            self.assertEqual(calls[-1].args[-3:], ("create", "-f", "-"))
+            doc = json.loads(calls[-1].kwargs["data"])
+            self.assertEqual(doc["metadata"]["labels"], {"govbiz.io/bootstrap": "ours"})
+            self.assertEqual(doc["spec"], rows[1]["spec"])
 
-    def test_service_overlay_preserves_selected_hpa_exclusions(self):
+    def test_resume_paused_service_preserves_hpas_and_stops_on_uid_conflict(self):
         for count in (0, 1):
             rows = copy.deepcopy(self.rows["apps"])
             spec = rows[1]["spec"]
@@ -155,17 +194,20 @@ class BootstrapTests(unittest.TestCase):
             else:
                 del spec["ignoreDifferences"]
                 spec["syncPolicy"]["syncOptions"].remove("RespectIgnoreDifferences=true")
-
-            def kube(*args):
-                if "get" in args:
-                    return ""
-                raw = subprocess.check_output(["kubectl", "kustomize", args[-1]])
-                _, app = yaml.safe_load_all(raw)
-                self.assertEqual(app["spec"], spec)
-
-            with patch.object(fresh, "kube", side_effect=kube) as command:
-                fresh.create_registrations("apps", rows, "ours")
-                self.assertEqual(command.call_count, 3)
+            current = self.created(rows[1])
+            current["spec"]["syncPolicy"]["automated"]["enabled"] = False
+            existing = json.dumps({"metadata": {"labels": {"govbiz.io/bootstrap": "ours"}}})
+            with patch.object(fresh, "kube", side_effect=[
+                existing, json.dumps(current), subprocess.CalledProcessError(1, "kubectl")
+            ]) as kube:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    fresh.create_registrations("apps", rows, "ours")
+                update = json.loads(kube.call_args.args[-1])
+                self.assertEqual(update["metadata"]["uid"], "uid-govbiz-eks")
+                self.assertEqual(update["metadata"]["resourceVersion"], "123")
+                self.assertEqual(update["spec"]["ignoreDifferences"], spec.get("ignoreDifferences"))
+                self.assertEqual(update["spec"]["syncPolicy"]["syncOptions"], spec["syncPolicy"]["syncOptions"])
+                self.assertEqual(kube.call_count, 3)
 
     def test_failed_bucket_sync_stops_platform_readiness(self):
         status = {"status": {"operationState": {"phase": "Failed"},

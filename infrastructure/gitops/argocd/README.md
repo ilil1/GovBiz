@@ -49,11 +49,11 @@
 
 AppProject와 Application의 Git 주소는 `https://github.com/ilil1/GovBiz.git`로 고정합니다.
 
-- **EKS 최초 설치**에서 [bootstrap.py](../../eks/bootstrap.py)가 단계별로 Git의 YAML을 읽고 설치 식별자를 대조합니다. 각 단계의 Git 디렉터리를 참조하는 임시 Kustomization에서 설치 식별자와 배포 태그 하한, HPA 설정을 반영하고 기존 항목을 제외한 뒤 `kubectl create -k`로 등록합니다. 플랫폼 9개가 동기화되고 정상 상태가 되면 Gateway를 등록하고, Gateway가 준비되면 업무 서비스·평가 실행기를 등록합니다.
+- **[EKS 최초 설치](../../eks/bootstrap.md#단계별-등록과-재시도)**는 Git의 `platform` → `gateway` → [initial-services](applications/eks/initial-services/) 순으로 `kubectl create -k`를 실행합니다. 플랫폼 9개와 Gateway가 각각 정상 동기화된 뒤 다음 단계로 넘어갑니다. 업무 Application은 태그 하한과 HPA 예외를 반영하면서 자동 동기화를 켭니다. 중단된 단계는 설치 식별자를 확인해 누락된 항목만 생성합니다.
 - **[로컬 업무 서비스](../docs/local-auto-sync.md)와 [공식 차트 개별 등록](../docs/platform-argo.md)**은 `--print-path`로 검증한 Git 디렉터리를 확인합니다. 운영자가 서버 사전 검사 후 `kubectl create -k`로 등록합니다. 기존 `--output`은 YAML 검토용으로 유지합니다.
 - **독립 평가**에서는 두 Git 소스의 `REQUIRED_GIT_SHA`를 검증한 40자리 커밋 SHA로 교체합니다. Prefect 공식 차트 버전과 다른 환경의 태그·브랜치는 유지합니다. [평가 등록 도구](../docs/evaluation-kubernetes.md)는 복원 기록과 UID를 확인하며 누락된 리소스만 한 건씩 `kubectl create -k`로 생성합니다. 자동 동기화는 계속 꺼져 있습니다.
 
-CI는 각 단계의 등록 입력을 렌더링해 [EKS 전체 구성](applications/eks/Kustomization)과 대조합니다. 설치 식별자와 첫 배포 태그 하한을 반영한 상태로 비교합니다.
+CI는 [EKS 전체 구성](applications/eks/Kustomization)과 최초 등록 경로를 렌더링합니다. 테스트에서는 설치 식별자와 첫 배포 태그 하한을 반영한 최종 설정, 소유권 충돌, 중단 후 재시도를 확인합니다.
 
 기본 구성을 오프라인으로 확인하려면 `infrastructure/gitops`에서 다음 명령을 실행합니다.
 
