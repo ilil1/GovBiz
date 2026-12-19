@@ -118,8 +118,7 @@ Langfuse 자체 관리 주소에 직접 접속
 
 Ops의 Langfuse 평가 점수 링크는 프로젝트 주소에 `/scores`를 붙인다. 실행 추적은 위의
 GovBiz 내부 경로를 사용한다. CloudFront 호스트를 하드코딩하지
-않고 배포된 스택의 `LangfuseOrigin` 출력을 읽는다. Helm으로 관측 서비스를 관리하는 환경에서는
-`govbiz-observability` Chart의 `publicUrl`이 두 Langfuse 컨테이너의 `NEXTAUTH_URL`을 설정한다.
+않고 배포된 스택의 `LangfuseOrigin` 출력을 읽는다. 공식 Langfuse 차트의 [EKS 설정](../../gitops/official-charts/langfuse/eks/values.yaml)에서 `langfuse.nextauth.url`로 인증 주소를 지정한다.
 SDK·평가 실행기의 클러스터 내부 Langfuse 접속 주소와 기존 API 키는 그대로 유지한다.
 
 CloudFront는 브라우저가 보낸 접근 표식·호스트를 교체하고 실제 접속 IPv4를 검사한다. Gateway는

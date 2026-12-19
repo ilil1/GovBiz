@@ -1,8 +1,12 @@
 # Langfuse와 저장소의 Kubernetes 이전
 
+현재 EKS 초기 설치는 [저장소 차트](../charts/govbiz-langfuse-storage/README.md)로 저장소와 NetworkPolicy를 준비한다.
+Web과 Worker는 [공식 차트](../official-charts/langfuse/eks/values.yaml)를 통해 배포한다. 아래 수동 동기화 절차와 버전은 당시 이전 기록이다.
+
+## 이전 작업 당시의 구성
+
 평가 서비스의 실제 이전 다음 단계다. 배포 대상은 Langfuse web/worker와 전용 PostgreSQL,
 ClickHouse, Redis, MinIO이며 개발용 Compose는 유지한다.
-[배포 Chart와 Secret·PVC 계약](../charts/govbiz-observability/README.md)을 함께 사용한다.
 
 ## 이전 방식
 

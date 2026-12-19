@@ -1,4 +1,4 @@
-{{- include "observability.validate" . -}}
+{{- include "govbiz-langfuse-storage.validate" . -}}
 {{- range $name := list "postgres" "clickhouse" "redis" "minio" }}
 {{- $uid := index (dict "postgres" 999 "clickhouse" 101 "redis" 999 "minio" 65532) $name }}
 {{- $path := index (dict "postgres" "/var/lib/postgresql/data" "clickhouse" "/var/lib/clickhouse" "redis" "/data" "minio" "/data") $name }}

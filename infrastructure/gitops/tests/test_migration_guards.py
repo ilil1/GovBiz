@@ -17,7 +17,7 @@ class MigrationGuards(unittest.TestCase):
             return {p.parent.relative_to(REPOSITORY_ROOT).as_posix()
                     for p in (ROOT / directory).glob("*/Chart.yaml")}
 
-        self.assertEqual(chart_paths("charts"), set(DATA_PATHS) | {PREFIX + "charts/govbiz-observability"})
+        self.assertEqual(chart_paths("charts"), set(DATA_PATHS) | {PREFIX + "charts/govbiz-langfuse-storage"})
         for directory in [*SERVICE_BASES, RUNNER_BASE]:
             self.assertTrue((REPOSITORY_ROOT / directory / "kustomization.yaml").is_file())
 

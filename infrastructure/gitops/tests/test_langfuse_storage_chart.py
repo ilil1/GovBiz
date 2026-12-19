@@ -1,4 +1,4 @@
-"""Render the deployable Langfuse stack without starting services or using live data."""
+"""Render the Langfuse backing stores without starting services or using live data."""
 
 import copy
 import subprocess
@@ -9,10 +9,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-CHART = ROOT / "infrastructure/gitops/charts/govbiz-observability"
+CHART = ROOT / "infrastructure/gitops/charts/govbiz-langfuse-storage"
 
 
-class ObservabilityChartTests(unittest.TestCase):
+class LangfuseStorageChartTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.values = yaml.safe_load((CHART / "values.yaml").read_text())
@@ -47,12 +47,12 @@ class ObservabilityChartTests(unittest.TestCase):
             raise AssertionError(result.stderr)
         return list(yaml.safe_load_all(result.stdout))
 
-    def test_six_dormant_services_use_original_images_and_do_not_own_data_or_keys(self):
+    def test_four_dormant_services_use_original_images_and_do_not_own_data_or_keys(self):
         compose = yaml.safe_load((ROOT / "infrastructure/llmops/compose.yaml").read_text())[
             "services"
         ]
         workloads = [r for r in self.objects if r["kind"] in {"Deployment", "StatefulSet"}]
-        self.assertEqual(len(workloads), 6)
+        self.assertEqual(len(workloads), 4)
         self.assertEqual(sum(r["kind"] == "StatefulSet" for r in workloads), 4)
         self.assertFalse(
             any(r["kind"] in {"PersistentVolumeClaim", "Secret", "Namespace"} for r in self.objects)
@@ -62,6 +62,10 @@ class ObservabilityChartTests(unittest.TestCase):
             spec = resource["spec"]["template"]["spec"]
             self.assertEqual(resource["spec"]["replicas"], 0)
             self.assertEqual(spec["containers"][0]["image"], compose[name]["image"])
+            self.assertEqual(spec["containers"][0]["resources"], self.values["resources"][name])
+            if name == "minio":
+                self.assertEqual(spec["containers"][0]["resources"]["requests"]["memory"], "128Mi")
+                self.assertEqual(spec["containers"][0]["resources"]["limits"]["memory"], "512Mi")
             self.assertFalse(spec["automountServiceAccountToken"])
             self.assertTrue(spec["securityContext"]["runAsNonRoot"])
             self.assertNotIn("fsGroup", spec["securityContext"])
@@ -70,33 +74,34 @@ class ObservabilityChartTests(unittest.TestCase):
             all(r["spec"]["type"] == "ClusterIP" for r in self.objects if r["kind"] == "Service")
         )
 
+    def test_fresh_install_uses_only_storage_services_and_existing_secret(self):
+        stores = {"postgres", "clickhouse", "redis", "minio"}
+        rows = self.render({"freshStorage": True, "replicas": dict.fromkeys(stores, 1)})
+        self.assertEqual({r["kind"] for r in rows}, {"Service", "StatefulSet", "NetworkPolicy", "ConfigMap"})
+        for kind in ("Service", "StatefulSet"):
+            self.assertEqual({r["metadata"]["name"] for r in rows if r["kind"] == kind}, stores)
+        for row in rows:
+            if row["kind"] != "StatefulSet":
+                continue
+            name = row["metadata"]["name"]
+            pod = row["spec"]["template"]["spec"]
+            self.assertEqual(row["spec"]["replicas"], 1)
+            self.assertEqual(pod["volumes"][0]["persistentVolumeClaim"]["claimName"], name)
+            refs = [v["valueFrom"]["secretKeyRef"] for v in pod["containers"][0]["env"] if "valueFrom" in v]
+            self.assertEqual(refs, [{"name": "langfuse-storage", "key": name.upper() + "_PASSWORD"}])
+
     def test_restored_data_required_and_existing_schema_and_redis_persistence_preserved(self):
         for resource in self.objects:
-            if resource["kind"] not in {"Deployment", "StatefulSet"}:
+            if resource["kind"] != "StatefulSet":
                 continue
             pod = resource["spec"]["template"]["spec"]
             container = pod["containers"][0]
             name = resource["metadata"]["name"]
-            if resource["kind"] == "StatefulSet":
-                init = pod["initContainers"][0]
-                self.assertTrue(init["volumeMounts"][0]["readOnly"])
-                self.assertIn(".govbiz-langfuse-restore.json", init["command"][-1])
-                self.assertIn(container["image"], init["command"][-1])
-                self.assertEqual(pod["volumes"][0]["persistentVolumeClaim"]["claimName"], name)
-            else:
-                self.assertNotIn("envFrom", container)
-                self.assertEqual(pod["securityContext"]["runAsGroup"], 65533)
-                env = {v["name"]: v.get("value") for v in container["env"]}
-                self.assertEqual(env["LANGFUSE_AUTO_POSTGRES_MIGRATION_DISABLED"], "true")
-                self.assertEqual(env["LANGFUSE_AUTO_CLICKHOUSE_MIGRATION_DISABLED"], "true")
-                self.assertFalse(any(k.startswith("LANGFUSE_INIT_") for k in env))
-                secrets = {
-                    v["name"]: v["valueFrom"]["secretKeyRef"]
-                    for v in container["env"]
-                    if "valueFrom" in v
-                }
-                for key in ("DATABASE_URL", "SALT", "ENCRYPTION_KEY", "NEXTAUTH_SECRET"):
-                    self.assertEqual(secrets[key], {"name": "langfuse-runtime", "key": key})
+            init = pod["initContainers"][0]
+            self.assertTrue(init["volumeMounts"][0]["readOnly"])
+            self.assertIn(".govbiz-langfuse-restore.json", init["command"][-1])
+            self.assertIn(container["image"], init["command"][-1])
+            self.assertEqual(pod["volumes"][0]["persistentVolumeClaim"]["claimName"], name)
             if name == "redis":
                 self.assertNotIn("--appendonly yes", container["command"][-1])
             if name == "clickhouse":
@@ -106,6 +111,7 @@ class ObservabilityChartTests(unittest.TestCase):
     def test_missing_node_mutable_images_multiple_writers_and_shared_claims_rejected(self):
         for field, value in [
             ("node", ""),
+            ("existingStorageSecret", ""),
             ("images", self.values["images"] | {"postgres": "postgres:17"}),
             ("replicas", self.values["replicas"] | {"redis": 2}),
             ("claims", self.values["claims"] | {"redis": "postgres"}),
@@ -120,7 +126,7 @@ class ObservabilityChartTests(unittest.TestCase):
                 for r in self.render(active)
                 if r["kind"] in {"Deployment", "StatefulSet"}
             ),
-            6,
+            4,
         )
 
     def test_evaluation_ingress_requires_namespace_and_runner_and_storage_has_no_public_route(self):

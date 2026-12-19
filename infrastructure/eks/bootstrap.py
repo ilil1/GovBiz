@@ -135,10 +135,8 @@ def plan(config, first_run=0):
         raise ValueError("Supply pinned images for " + ", ".join(IMAGES))
     settings = gitops.read_settings()
     secrets_rows = list(secret_objects(config, settings))
-    storage = render(CHARTS / "govbiz-observability", OBS,
+    storage = render(CHARTS / "govbiz-langfuse-storage", OBS,
                      {"freshStorage": True, "replicas": dict.fromkeys(STORES, 1)})
-    storage = [r for r in storage if r["kind"] in {"StatefulSet", "ConfigMap", "NetworkPolicy"}
-               or (r["kind"] == "Service" and r["metadata"]["name"] in STORES)]
     claims = [claim(MSA, n) for n in platform.DATA_CHARTS] + [claim(OBS, n) for n in STORES]
     claims.append(claim(EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
     files = {p.relative_to(ROOT).as_posix(): p.read_bytes()

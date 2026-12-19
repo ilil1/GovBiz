@@ -33,6 +33,8 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "scripts/validation/check_portfolio.py"),
             ("kubernetes-manifests", "scripts/local/bootstrap_data.py --disposable"),
             ("helm-gitops", "environments/integration-test/values.yaml"),
+            ("helm-gitops", "helm lint charts/govbiz-langfuse-storage --namespace govbiz-observability --set freshStorage=true --strict"),
+            ("helm-gitops", "helm lint charts/govbiz-langfuse-storage --namespace govbiz-observability --set node=fixture-control-plane --strict"),
         ):
             steps = self.workflow["jobs"][job]["steps"]
             step = next(s for s in steps if command in s.get("run", ""))

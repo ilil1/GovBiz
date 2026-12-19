@@ -50,7 +50,19 @@ def inventory():
                 {"name": "data", "persistentVolumeClaim": {"claimName": claim}}
             ]
     rows += check.render_bundle(bundle())["prefect"]
-    rows += render(HELM / "govbiz-observability", "langfuse", "govbiz-observability", {"node": "fixture"})
+    rows += render(HELM / "govbiz-langfuse-storage", "langfuse", "govbiz-observability", {"node": "fixture"})
+    # Existing installations had a Service for each app. Keep that inventory
+    # in this adoption fixture, independent of the storage-only chart.
+    compose = yaml.safe_load((argo.ROOT / "infrastructure/llmops/compose.yaml").read_text())["services"]
+    for app, port in (("langfuse-web", 3000), ("langfuse-worker", 3030)):
+        metadata = {"name": app, "namespace": "govbiz-observability"}
+        labels = {"app.kubernetes.io/name": app}
+        rows.append({"apiVersion": "v1", "kind": "Service", "metadata": metadata.copy(),
+                     "spec": {"type": "ClusterIP", "selector": labels, "ports": [{"port": port}]}})
+        rows.append({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": metadata.copy(),
+                     "spec": {"replicas": 0, "selector": {"matchLabels": labels},
+                              "template": {"metadata": {"labels": labels}, "spec": {
+                                  "containers": [{"name": app, "image": compose[app]["image"]}]}}}})
     for row in list(rows):
         if row["kind"] not in ("StatefulSet", "Deployment"):
             continue

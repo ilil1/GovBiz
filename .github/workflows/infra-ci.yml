@@ -223,10 +223,11 @@ jobs:
                               "-f", str(chart / "environments/integration-test/values.yaml")],
                              stdout=subprocess.DEVNULL, check=True)
           PYTHON
-      - name: Lint observability chart
+      - name: Lint Langfuse storage chart
         run: |
           set -euo pipefail
-          helm lint charts/govbiz-observability --namespace govbiz-observability --set node=fixture-control-plane --strict
+          helm lint charts/govbiz-langfuse-storage --namespace govbiz-observability --set freshStorage=true --strict
+          helm lint charts/govbiz-langfuse-storage --namespace govbiz-observability --set node=fixture-control-plane --strict
 
   merge-readiness:
     name: Required CI / Infra
