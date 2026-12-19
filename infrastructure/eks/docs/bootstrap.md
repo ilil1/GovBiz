@@ -21,8 +21,8 @@
   kubectl, AWS CLI, GitHub CLI, Git과 curl을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
 
-- 설치 계정에는 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. 이 브랜치는 argocd 네임스페이스의 권한에도 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 RBAC 디렉터리가 변경된 경우에만 브랜치를 갱신합니다.
-- 기존 설치에서 같은 설정으로 재실행하면 업무 서비스를 다시 등록하지 않고 RBAC 동기화를 확인합니다. 최초 등록 전 기존 권한이나 대상이 다르거나 다른 Argo CD Application이 관리 중이면 중단합니다.
+- 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. 두 브랜치는 클러스터 리소스와 argocd 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
+- 기존 설치에서 같은 설정으로 재실행하면 업무 서비스가 정상이라면 재배포 없이 기반 리소스와 검증 권한의 동기화를 확인합니다. 최초 등록 전 기존 권한이나 대상이 다르거나 다른 Argo CD Application이 관리 중이면 중단합니다.
 - 선택 단계인 [Cluster Autoscaler 설치](autoscaling.md#cluster-autoscaler-설치)에서는 설치 도구가 기존 리소스 충돌을 검사하고 Argo CD가 Kustomize로 RBAC를, 공식 Helm 차트로 Deployment를 생성합니다. 관리자 PC에 Helm은 필요하지 않습니다. AWS 준비가 덜 된 경우에도 기본 서비스는 설치됩니다.
 
 ## 비공개 입력과 오프라인 확인
@@ -65,9 +65,9 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 ```
 
 1. AWS 계정과 대상 클러스터, 최신 main의 필수 CI, 노드 라벨과 설치 도구를 확인합니다.
-2. namespace와 Retain 방식의 gp3 StorageClass, 체크섬이 고정된 Argo CD Core를 준비합니다.
-3. Secret과 PVC를 생성합니다. Langfuse 전용 PVC 4개와 Secret은 Argo CD 관리 범위 밖에 둡니다.
-   EBS는 첫 Pod가 배치될 때 연결되므로 설치 전 Bound 상태를 요구하지 않습니다.
+2. 설치 도구가 `argocd` 네임스페이스와 체크섬을 확인한 Argo CD Core를 설치합니다. 비공개 저장소를 사용하면 이 단계에서 저장소 접근용 Secret을 먼저 만듭니다.
+3. 설치 도구가 기존 리소스 소유권을 확인하고 필수 CI를 통과한 main 커밋을 `deploy/eks/foundation`에 발행합니다. 전용 Application을 등록하면 Argo CD가 [업무용 Namespace 3개, StorageClass, PVC 11개](../../gitops/cluster/eks/)를 Kustomize로 동기화합니다. 설치 도구가 해당 리비전의 Synced 상태와 실제 리소스를 확인한 뒤 업무용 Secret을 생성합니다.
+   `WaitForFirstConsumer` 정책으로 첫 Pod가 배치될 때 EBS가 연결됩니다. 이 단계에서만 PVC가 Pending인 동안 Application의 Progressing 상태를 허용합니다.
 4. 설치 도구가 필수 CI를 통과한 main 커밋을 `origin`의 `deploy/eks/release-rbac` 브랜치에 발행하고 전용 AppProject와 Application을 등록합니다. Argo CD가 [Kustomize 설정](../../gitops/argocd/release-rbac/)을 동기화하면 설치 도구가 해당 리비전과 실제 Role·RoleBinding 6개의 권한 및 대상을 확인합니다. 실패하면 배포 요청을 보내지 않습니다.
    업무 Application이 없으면 설치 도구가 [배포 워크플로](../../../.github/workflows/eks-release.yml)를 `target=bootstrap`으로 한 번 호출합니다. 같은 소스 커밋의 필수 CI를 확인한 뒤 두 작업이 병렬로 실행됩니다.
    - `platform`은 변경된 플랫폼의 태그와 공식 차트 values 브랜치를 발행합니다.
@@ -83,7 +83,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
    최초 설치 명령은 Vercel 전환을 제외합니다. 이후 일반 main 배포는 웹 전환까지 포함합니다.
 
 8. 필수 서비스가 정상화되면 Cluster Autoscaler의 AWS 조건을 확인합니다. 준비가 덜 된 경우 `Cluster Autoscaler deferred`와 원인을 출력합니다. AWS 조회 실패와 리소스 충돌은 오류로 보고합니다.
-   AWS 준비 후 같은 입력 파일과 계정으로 위 `--install` 명령을 다시 실행합니다. 같은 설치의 Secret·PVC와 필수 등록이 모두 있고 앱이 Synced·Healthy이면 기본 설치와 배포 발행을 건너뛰고 Autoscaler 단계만 확인합니다.
+   AWS 준비 후 같은 입력 파일과 계정으로 위 `--install` 명령을 다시 실행합니다. 같은 설치의 Secret·PVC와 필수 등록이 모두 있고 앱이 Synced·Healthy이면 업무 배포를 건너뛰고 기반 리소스와 RBAC 동기화를 확인한 뒤 Autoscaler 설치를 재시도합니다.
 
 ## 단계별 등록과 재시도
 
@@ -93,7 +93,8 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 
 | 순서 | Git 디렉터리 | 다음 단계로 넘어가는 조건 |
 | --- | --- | --- |
-| 사전 | [release-rbac](../../gitops/argocd/applications/eks/release-rbac/) | Synced·Healthy 및 실제 조회 권한 확인 후 배포 요청 |
+| 기반 | [foundation](../../gitops/argocd/applications/eks/foundation/) | 대상 커밋 동기화 후 소유권·스토리지 설정 확인 |
+| 권한 | [release-rbac](../../gitops/argocd/applications/eks/release-rbac/) | Synced·Healthy 및 실제 조회 권한 확인 후 배포 요청 |
 | 1 | [platform](../../gitops/argocd/applications/eks/platform/) | DB·외부 솔루션 9개가 모두 Synced·Healthy |
 | 2 | [gateway](../../gitops/argocd/applications/eks/gateway/) | Gateway가 Synced·Healthy |
 | 3 | [services](../../gitops/argocd/applications/eks/services/) | 최초 태그 확인 후 등록하고 발행한 커밋이 Synced·Healthy인지 확인 |
@@ -115,3 +116,9 @@ HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/app
 - 업무 AppProject만 생성됐다면 새 실행의 태그를 확인한 뒤 누락된 Application을 등록합니다. 이미 업무 Application이 있으면 최초 발행을 반복하지 않습니다. 필수 설치가 미완료라면 기존 절차대로 `target=platform`을 실행하고 업무 동기화가 필요할 때만 `target=eks`를 추가 실행합니다.
 권한·네트워크 문제를 해결하고 실패한 Job, Application과 Actions 로그를 먼저 확인합니다. 실패한 리소스를 자동 삭제하거나 DB를 초기화하지 않습니다.
 이전 운영 데이터를 옮기는 작업은 [기존 환경 이전 절차](../README.md)를 사용합니다.
+
+## 기존 설치와 볼륨 보존
+
+기존 설치는 원래 사용한 입력 파일로 `--install`을 한 번 다시 실행해 기반 Application을 등록합니다. 설치 ID가 일치하는 기존 리소스를 그대로 사용합니다. 다른 설치의 라벨, 다른 Application의 추적 정보, 삭제 중인 리소스, 다른 StorageClass 또는 용량 축소 요청을 발견하면 발행 전에 중단합니다. 신규 리소스는 해당 설치가 등록한 Application의 추적 정보로 확인합니다.
+
+[기반 리소스](../../gitops/cluster/eks/Kustomization)에 `Prune=false`와 `Delete=false`를 적용합니다. Git에서 제거하거나 Application을 삭제해도 자동으로 지우지 않습니다. StorageClass는 `Retain`으로 유지합니다. 네임스페이스나 PVC를 직접 삭제하는 작업까지 막지는 않으며 데이터 백업은 별도로 필요합니다. Qdrant와 Prefect의 PVC는 계속 공식 차트가 관리합니다.

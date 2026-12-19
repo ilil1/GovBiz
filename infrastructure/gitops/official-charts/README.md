@@ -60,7 +60,7 @@ sources:
 
 [Langfuse 2.1.3](langfuse/chart.lock.yaml)의 내장 Redis와 S3 옵션은 각각 Valkey와 SeaweedFS를 설치합니다. GovBiz는 기존 Redis·MinIO와 PostgreSQL·ClickHouse 설정을 유지하기 위해 내장 저장소 배포를 끄고 공식 차트의 `extraManifests`를 사용합니다.
 
-[EKS 초기 설치 스크립트](../../eks/scripts/bootstrap.py)는 Secret과 PVC를 준비합니다. Argo CD의 `govbiz-observability` Application은 [EKS values.yaml](langfuse/eks/values.yaml) 하나를 사용합니다. 저장소와 정책 변경도 같은 Git 배포 경로를 따릅니다.
+[EKS 초기 설치 스크립트](../../eks/scripts/bootstrap.py)는 Secret을 준비합니다. [기반 Application](../cluster/eks/)이 Langfuse 저장소용 PVC 4개를 동기화합니다. Argo CD의 `govbiz-observability` Application은 [EKS values.yaml](langfuse/eks/values.yaml) 하나를 사용합니다. 저장소와 정책 변경도 같은 Git 배포 경로를 따릅니다.
 
 | Sync Wave | 적용 대상 | 다음 단계로 넘어가는 조건 |
 | --- | --- | --- |

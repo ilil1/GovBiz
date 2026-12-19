@@ -235,11 +235,13 @@ def publish(root, url, sha, environment, run_id, attempt, recheck):
 
 RELEASE_RBAC_BRANCH = "deploy/eks/release-rbac"
 RELEASE_RBAC_PATH = PREFIX + "argocd/release-rbac"
+FOUNDATION_BRANCH = "deploy/eks/foundation"
+FOUNDATION_PATH = PREFIX + "cluster/eks"
 
 
-def publish_release_rbac(root, url, sha, recheck):
-    """The bootstrapper needs this source before the first CodeBuild runner starts."""
-    ref = "refs/heads/" + RELEASE_RBAC_BRANCH
+def publish_eks_source(root, url, sha, recheck, branch, path):
+    """Publish only changed EKS prerequisites from a CI-approved checkout."""
+    ref = "refs/heads/" + branch
     if git_bytes(root, "rev-parse", "HEAD").decode().strip() != sha:
         raise ValueError("Checkout must match the tested commit")
     remote = git_bytes(root, "ls-remote", "--refs", url, ref).decode().split()
@@ -249,7 +251,7 @@ def publish_release_rbac(root, url, sha, recheck):
             return sha
         git_bytes(root, "fetch", "--no-tags", url, ref)
         git_bytes(root, "merge-base", "--is-ancestor", previous, sha)
-        if not git_bytes(root, "diff", "--name-only", previous, sha, "--", RELEASE_RBAC_PATH):
+        if not git_bytes(root, "diff", "--name-only", previous, sha, "--", path):
             return previous
     recheck()
     git_bytes(root, "push", url, f"{sha}:{ref}")
@@ -271,7 +273,8 @@ def main():
         def recheck():
             eks_release.check(args.sha)
 
-        publish_release_rbac(ROOT, fork.url, args.sha, recheck)
+        publish_eks_source(ROOT, fork.url, args.sha, recheck, FOUNDATION_BRANCH, FOUNDATION_PATH)
+        publish_eks_source(ROOT, fork.url, args.sha, recheck, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH)
     else:
         if any(os.environ.get(key) != "true" for key in ("MSA_RELEASE_ENABLED", "LOCAL_ARGO_RELEASE_ENABLED")):
             raise ValueError("Local Argo release is disabled")

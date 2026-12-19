@@ -37,6 +37,8 @@ def validate_data_source(source, profile, environment):
 class ArgoDeclarations(unittest.TestCase):
     def test_all_units_and_sync_contracts(self):
         expected = {
+            "applications/eks/foundation/govbiz-eks-foundation.yaml",
+            "projects/eks/foundation/govbiz-eks-foundation.yaml",
             "applications/eks/release-rbac/govbiz-eks-release.yaml",
             "projects/eks/release-rbac/govbiz-eks-release.yaml",
             "release-rbac/release-rbac.yaml",

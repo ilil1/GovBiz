@@ -16,10 +16,14 @@ import gitops
 from infrastructure.gitops.scripts.argocd.registration_checks import ARGO, identity
 from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
-from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, publish_release_rbac, verify_profiles
+from infrastructure.gitops.scripts.release.platform_release import (
+    DATA_CHARTS, FOUNDATION_BRANCH, FOUNDATION_PATH, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH,
+    publish_eks_source, verify_profiles,
+)
 
 ROOT = gitops.ROOT
-EKS = ROOT / "infrastructure/eks"
+FOUNDATION = ROOT / FOUNDATION_PATH
+FOUNDATION_APP = "govbiz-eks-foundation"
 REPO = gitops.Fork(gitops.release.SOURCE).url
 MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
 STORES = official.LANGFUSE_STORES
@@ -91,12 +95,6 @@ def secret_objects(config, settings):
         yield {"apiVersion": "v1", "kind": "Secret", "metadata": meta, "stringData": fields}
 
 
-def claim(ns, name, size=10):
-    return {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": {"name": name, "namespace": ns},
-            "spec": {"accessModes": ["ReadWriteOnce"], "storageClassName": "govbiz-ebs-gp3",
-                     "resources": {"requests": {"storage": f"{size}Gi"}}}}
-
-
 def registration_names(names):
     return [{"kind": kind, "metadata": {"name": name, "namespace": "argocd"}}
             for name in names for kind in ("AppProject", "Application")]
@@ -119,10 +117,13 @@ def plan(config):
         raise ValueError("Remove bootstrap images after checking the pinned images in the EKS values files")
     settings = gitops.read_settings()
     secrets_rows = list(secret_objects(config, settings))
-    claims = [claim(MSA, n) for n in DATA_CHARTS] + [claim(OBS, n) for n in STORES]
-    claims.append(claim(EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
-    names = ["govbiz-data-" + profile for profile in DATA_CHARTS]
+    claims = list(yaml.safe_load_all((FOUNDATION / "claims.yaml").read_text()))
+    expected = {(MSA, name) for name in DATA_CHARTS} | {(OBS, name) for name in STORES}
+    expected.add((EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
     inventory = index_inventory(claims)
+    if set(inventory) != {(ns, "PersistentVolumeClaim", name) for ns, name in expected}:
+        raise ValueError("EKS claims do not match chart and runner references")
+    names = ["govbiz-data-" + profile for profile in DATA_CHARTS]
     secret_names = {row["metadata"]["name"] for row in secrets_rows}
     for profile, namespace in (("qdrant", MSA), ("prefect", EVAL), ("langfuse", OBS)):
         official.check_inventory(profile, namespace, inventory, secret_names, "eks")
@@ -174,7 +175,7 @@ def create_once(row, installation):
 
 
 AUTOSCALER = ROOT / official.UPSTREAM / "cluster-autoscaler"
-REGISTRATION_PATHS = {"release-rbac": "release-rbac", "platform": "platform", "gateway": "gateway", "apps": "services",
+REGISTRATION_PATHS = {"foundation": "foundation", "release-rbac": "release-rbac", "platform": "platform", "gateway": "gateway", "apps": "services",
                       "autoscaler": "platform/cluster-autoscaler"}
 
 
@@ -233,7 +234,7 @@ def create_registrations(stage, rows, installation):
             finish_registration(row, state, installation)
 
 
-def ready(rows, revision=None):
+def ready(rows, revision=None, *, pending_claims=False):
     for row in rows:
         if row["kind"] != "Application":
             continue
@@ -243,7 +244,11 @@ def ready(rows, revision=None):
             raise ValueError("Argo CD sync failed for " + name)
         if revision and status.get("sync", {}).get("revision") != revision:
             return False
-        if status.get("sync", {}).get("status") != "Synced" or status.get("health", {}).get("status") != "Healthy":
+        # WaitForFirstConsumer keeps claims Pending until the platform Pods are scheduled.
+        health = status.get("health", {}).get("status")
+        if status.get("sync", {}).get("status") != "Synced" or not (
+            health == "Healthy" or (pending_claims and health == "Progressing")
+        ):
             return False
     return True
 
@@ -352,7 +357,8 @@ def sync_release_rbac(installation, sha):
     if states[1] is None:
         check_release_roles(required=False)
     check_source(sha)
-    revision = publish_release_rbac(ROOT, "origin", sha, lambda: check_source(sha))
+    revision = publish_eks_source(ROOT, "origin", sha, lambda: check_source(sha),
+                                  RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH)
     if states != ["registered", "registered"]:
         create_registrations("release-rbac", rows, installation)
     wait_for(lambda: ready(rows, revision), "Check CodeBuild read-only RBAC before release")
@@ -360,12 +366,66 @@ def sync_release_rbac(installation, sha):
     check_source(sha)
 
 
+def check_foundation(claims, installation, *, registered, required=False):
+    namespaces = list(yaml.safe_load_all((FOUNDATION / "namespaces.yaml").read_text()))
+    storage = yaml.safe_load((FOUNDATION / "storage-class.yaml").read_text())
+    for row in [*namespaces, storage, *claims]:
+        meta = row["metadata"]
+        ns = ["-n", meta["namespace"]] if "namespace" in meta else []
+        resource = row["kind"].lower() + "/" + meta["name"]
+        raw = kube(*ns, "get", resource, "--ignore-not-found", "-o", "json")
+        if not raw:
+            if required:
+                raise ValueError("Missing foundation resource: " + resource)
+            continue
+        live = json.loads(raw)
+        current = live["metadata"]
+        owner = current.get("labels", {}).get("govbiz.io/bootstrap")
+        tracking = current.get("annotations", {}).get("argocd.argoproj.io/tracking-id", "")
+        group = row["apiVersion"].partition("/")[0] if "/" in row["apiVersion"] else ""
+        # Cluster-scoped tracking IDs may use the Application destination namespace.
+        scopes = [meta["namespace"]] if ns else ["", MSA]
+        managed = registered and tracking in {
+            f"{FOUNDATION_APP}:{group}/{row['kind']}:{scope}/{meta['name']}" for scope in scopes
+        }
+        if (current.get("deletionTimestamp") or owner not in (None, installation)
+                or (tracking and not managed) or (owner != installation and not managed)
+                or (required and not managed)):
+            raise ValueError("Unmanaged or deleting foundation resource: " + resource)
+        if row["kind"] == "StorageClass":
+            if any(live.get(key) != row[key] for key in (
+                "provisioner", "parameters", "reclaimPolicy", "volumeBindingMode", "allowVolumeExpansion"
+            )):
+                raise ValueError("Conflicting StorageClass configuration")
+        elif row["kind"] == "PersistentVolumeClaim":
+            spec = live["spec"]
+            size = spec["resources"]["requests"]["storage"]
+            desired = row["spec"]["resources"]["requests"]["storage"]
+            if size != desired and (required or not re.fullmatch(r"[0-9]+Gi", size)
+                                    or not re.fullmatch(r"[0-9]+Gi", desired)
+                                    or int(size[:-2]) >= int(desired[:-2])):
+                raise ValueError("Unexpected PVC capacity: " + resource)
+            if (any(spec.get(key) != row["spec"][key] for key in ("storageClassName", "accessModes"))
+                    or spec.get("volumeMode", "Filesystem") != "Filesystem"
+                    or live.get("status", {}).get("phase") == "Lost"):
+                raise ValueError("Conflicting PVC in " + meta["namespace"] + ": " + resource)
+
+
+def sync_foundation(stages, installation, sha):
+    rows = registration_names([FOUNDATION_APP])
+    states = [registration_state(row, installation) for row in rows]
+    check_foundation(stages["claims"], installation, registered=states[1] is not None)
+    check_source(sha)
+    revision = publish_eks_source(ROOT, "origin", sha, lambda: check_source(sha),
+                                  FOUNDATION_BRANCH, FOUNDATION_PATH)
+    if states != ["registered", "registered"]:
+        create_registrations("foundation", rows, installation)
+    wait_for(lambda: ready(rows, revision, pending_claims=True), "Check EKS namespaces, storage and PVCs")
+    check_foundation(stages["claims"], installation, registered=True, required=True)
+
+
 def install(stages, installation, argo, sha, account):
-    # Never take ownership of a different cluster installation, even if the names match.
-    for ns in (MSA, EVAL, OBS, "argocd"):
-        create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns}}, installation)
-    storage = yaml.safe_load((EKS / "cluster/storage-class.yaml").read_text())
-    create_once(storage, installation)
+    create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd"}}, installation)
     print("Installing Argo CD Core", flush=True)
     kube("-n", "argocd", "apply", "--server-side", "-f", "-", data=argo, timeout=240)
     kube("wait", "--for=condition=Established", "crd/applications.argoproj.io",
@@ -373,26 +433,30 @@ def install(stages, installation, argo, sha, account):
     kube("apply", "--server-side", "-f", str(ROOT / "infrastructure/gitops/argocd/argocd-config.yaml"))
     for resource in ("statefulset/argocd-application-controller", "deployment/argocd-repo-server"):
         kube("-n", "argocd", "rollout", "status", resource, "--timeout=300s", timeout=320)
+    # Private repositories must be accessible before the first Argo sync.
+    for row in stages["secrets"]:
+        if row["metadata"]["namespace"] == "argocd":
+            create_once(row, installation)
+    sync_foundation(stages, installation, sha)
+    for row in stages["secrets"]:
+        if row["metadata"]["namespace"] != "argocd":
+            create_once(row, installation)
     run_id = None
-    for stage, rows in stages.items():
-        print("Preparing " + stage, flush=True)
-        if stage in ("platform", "gateway", "apps"):
-            check_source(sha)
-            revision = None
-            if stage == "platform":
-                sync_release_rbac(installation, sha)
-                states = [registration_state(row, installation) for row in stages["apps"]]
-                if states[1] is None:
-                    run_id = start_bootstrap()
-                else:
-                    dispatch("platform")
-                wait_for_platform(sha, run_id)
-            elif stage == "apps" and run_id is not None:
-                revision = first_release(sha, account, run_id)
-            create_registrations(stage, rows, installation)
-        else:
-            for row in rows:
-                create_once(row, installation)
+    for stage in ("platform", "gateway", "apps"):
+        rows = stages[stage]
+        check_source(sha)
+        revision = None
+        if stage == "platform":
+            sync_release_rbac(installation, sha)
+            states = [registration_state(row, installation) for row in stages["apps"]]
+            if states[1] is None:
+                run_id = start_bootstrap()
+            else:
+                dispatch("platform")
+            wait_for_platform(sha, run_id)
+        elif stage == "apps" and run_id is not None:
+            revision = first_release(sha, account, run_id)
+        create_registrations(stage, rows, installation)
         if stage in ("platform", "gateway"):
             wait_for(lambda rows=rows: ready(rows), "Check Argo CD " + stage)
         elif stage == "apps" and not ready(rows, revision):
@@ -447,13 +511,14 @@ def provision(config, account):
         if not core_installed(stages, installation):
             install(stages, installation, argo.decode(), sha, account)
         else:
+            sync_foundation(stages, installation, sha)
             sync_release_rbac(installation, sha)
         install_autoscaler(installation, sha, account)
 
 
 def core_installed(stages, installation):
     # Resume without applying Argo Core again or dispatching another release.
-    for row in stages["secrets"] + stages["claims"]:
+    for row in stages["secrets"]:
         if needs_creation(row, installation):
             return False
     for stage in ("platform", "gateway", "apps"):

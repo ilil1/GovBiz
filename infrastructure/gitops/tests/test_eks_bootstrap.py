@@ -85,7 +85,7 @@ class BootstrapTests(unittest.TestCase):
             self.assertEqual(secrets[name]["LANGFUSE_SECRET_KEY"], secrets["langfuse-runtime"]["LANGFUSE_SECRET_KEY"])
 
     def test_initialization_is_create_only_and_stops_on_an_unmanaged_object(self):
-        for row in (self.rows["claims"][0], self.rows["secrets"][0]):
+        for row in ({"kind": "Namespace", "metadata": {"name": "argocd"}}, self.rows["secrets"][0]):
             with patch.object(fresh, "kube", return_value="uid:other") as kube:
                 with self.assertRaisesRegex(ValueError, "Unmanaged"):
                     fresh.create_once(row, "our-id")
@@ -143,9 +143,10 @@ class BootstrapTests(unittest.TestCase):
             self.assertNotIn("spec", update)
             merge(obj, update)
 
-        stages = {**self.rows, "release-rbac": fresh.registration_names(["govbiz-eks-release"]), "autoscaler": fresh.registration_names(["govbiz-cluster-autoscaler"])}
+        stages = {**self.rows, "foundation": fresh.registration_names([fresh.FOUNDATION_APP]),
+                  "release-rbac": fresh.registration_names(["govbiz-eks-release"]), "autoscaler": fresh.registration_names(["govbiz-cluster-autoscaler"])}
         for stage, folder in (("platform", "platform"), ("gateway", "gateway"), ("apps", "services"),
-                              ("release-rbac", "release-rbac"), ("autoscaler", "platform/cluster-autoscaler")):
+                              ("foundation", "foundation"), ("release-rbac", "release-rbac"), ("autoscaler", "platform/cluster-autoscaler")):
             live = {}
             with patch.object(fresh, "kube", side_effect=kube), patch.object(
                 fresh.tempfile, "TemporaryDirectory", side_effect=AssertionError("Unexpected temporary overlay")
@@ -260,7 +261,7 @@ class BootstrapTests(unittest.TestCase):
     def test_install_stages_are_ordered_and_failed_platform_blocks_workloads(self):
         for fail in (False, True):
             with (
-                patch.object(fresh, "create_once"), patch.object(fresh, "sync_release_rbac") as rbac,
+                patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
                 patch.object(fresh, "create_registrations") as create,
                 patch.object(fresh, "registration_state", return_value=None),
                 patch.object(fresh, "start_bootstrap", side_effect=lambda: rbac.assert_called_once_with("id", "sha") or 123) as start,
@@ -287,7 +288,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_retry_with_existing_application_never_requests_initial_release(self):
         with (
-            patch.object(fresh, "create_once"), patch.object(fresh, "sync_release_rbac") as rbac,
+            patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "create_registrations"),
             patch.object(fresh, "registration_state", return_value="registered"),
             patch.object(fresh, "start_bootstrap", side_effect=AssertionError),
@@ -304,7 +305,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_first_release_failure_leaves_services_unregistered(self):
         with (
-            patch.object(fresh, "create_once"), patch.object(fresh, "sync_release_rbac") as rbac,
+            patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "create_registrations") as create,
             patch.object(fresh, "registration_state", side_effect=["registered", None]),
             patch.object(fresh, "start_bootstrap", return_value=123),
@@ -343,7 +344,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "start_bootstrap") as start,
             patch.object(fresh, "core_installed", side_effect=[False, True]),
             patch.object(fresh, "install_autoscaler") as autoscaler,
-            patch.object(fresh, "sync_release_rbac") as rbac,
+            patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "install") as install,
         ):
             fresh.provision(self.inputs, account)
@@ -546,12 +547,130 @@ class AutoscalerBootstrapTests(unittest.TestCase):
                 self.assertIn("get", query.args)
 
 
+class FoundationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        def render(path):
+            return list(yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", str(path)])))
+        cls.rows = render(fresh.FOUNDATION)
+        cls.claims = [r for r in cls.rows if r["kind"] == "PersistentVolumeClaim"]
+        cls.project, cls.app = render(fresh.ARGO / "applications/eks/foundation")
+
+    def test_protected_foundation_matches_eks_and_excludes_argocd_and_chart_volumes(self):
+        spec = self.app["spec"]
+        self.assertEqual(spec["project"], fresh.FOUNDATION_APP)
+        self.assertEqual(spec["source"], dict(repoURL=fresh.REPO, targetRevision=fresh.FOUNDATION_BRANCH,
+                                              path=fresh.FOUNDATION_PATH, kustomize={}))
+        self.assertEqual(spec["syncPolicy"]["automated"], dict(enabled=True, prune=False, selfHeal=False))
+        self.assertEqual(spec["syncPolicy"]["syncOptions"], ["FailOnSharedResource=true"])
+        project = self.project["spec"]
+        self.assertEqual(project["clusterResourceWhitelist"], [
+            dict(group="", kind="Namespace"), dict(group="storage.k8s.io", kind="StorageClass")])
+        self.assertEqual(project["namespaceResourceWhitelist"], [dict(group="", kind="PersistentVolumeClaim")])
+        namespaces = {fresh.MSA, fresh.OBS, fresh.EVAL}
+        self.assertCountEqual([d["namespace"] for d in project["destinations"]], namespaces)
+        self.assertCountEqual([r["metadata"]["name"] for r in self.rows if r["kind"] == "Namespace"], namespaces)
+        self.assertEqual(len(self.rows), 15)
+        for row in self.rows:
+            self.assertEqual(row["metadata"]["annotations"]["argocd.argoproj.io/sync-options"],
+                             "Prune=false,Delete=false")
+        storage, = [r for r in self.rows if r["kind"] == "StorageClass"]
+        self.assertEqual(storage["metadata"]["name"], "govbiz-ebs-gp3")
+        self.assertEqual(storage["reclaimPolicy"], "Retain")
+        self.assertEqual(storage["volumeBindingMode"], "WaitForFirstConsumer")
+        self.assertTrue(storage["allowVolumeExpansion"])
+        self.assertEqual(storage["provisioner"], "ebs.csi.aws.com")
+        self.assertEqual(storage["parameters"], {"type": "gp3", "encrypted": "true", "csi.storage.k8s.io/fstype": "ext4"})
+        self.assertEqual(len(self.claims), 11)
+        for row in self.claims:
+            self.assertEqual(row["spec"], dict(accessModes=["ReadWriteOnce"], storageClassName="govbiz-ebs-gp3",
+                                                resources={"requests": {"storage": "10Gi"}}))
+
+    def test_existing_ownership_checked_before_publishing(self):
+        for metadata in ({}, {"labels": {"govbiz.io/bootstrap": "other"}},
+                         {"labels": {"govbiz.io/bootstrap": "ours"}, "deletionTimestamp": "now"},
+                         {"annotations": {"argocd.argoproj.io/tracking-id": "other:/Namespace:/ns"}}):
+            with (patch.object(fresh, "kube", return_value=json.dumps({"metadata": metadata})),
+                  patch.object(fresh, "registration_state", return_value=None),
+                  patch.object(fresh, "publish_eks_source") as publish, self.assertRaises(ValueError)):
+                fresh.sync_foundation({"claims": self.claims}, "ours", "sha")
+            publish.assert_not_called()
+
+    def test_owned_existing_resources_and_pending_claims(self):
+        objects = copy.deepcopy(self.rows)
+        for row in objects:
+            row["metadata"]["labels"] = {"govbiz.io/bootstrap": "ours"}
+
+        def lookup(*args):
+            ns = args[1] if args[0] == "-n" else None
+            resource = args[args.index("get") + 1]
+            row, = [r for r in objects if r["metadata"].get("namespace") == ns
+                    and r["kind"].lower() + "/" + r["metadata"]["name"] == resource]
+            return json.dumps(row)
+
+        def verify(required):
+            with patch.object(fresh, "kube", side_effect=lookup):
+                fresh.check_foundation(self.claims, "ours", registered=required, required=required)
+        verify(False)
+        objects[-1]["spec"]["resources"]["requests"]["storage"] = "20Gi"
+        with self.assertRaisesRegex(ValueError, "capacity"):
+            verify(False)
+        objects[-1]["spec"]["resources"]["requests"]["storage"] = "10Gi"
+        for row in objects:
+            row["metadata"].pop("labels")
+            meta = row["metadata"]
+            group = "storage.k8s.io" if row["kind"] == "StorageClass" else ""
+            meta["annotations"]["argocd.argoproj.io/tracking-id"] = (
+                f"govbiz-eks-foundation:{group}/{row['kind']}:{meta.get('namespace', '')}/{meta['name']}"
+            )
+        verify(True)
+        objects[-1]["spec"]["storageClassName"] = "other"
+        with self.assertRaisesRegex(ValueError, "Conflicting PVC"):
+            verify(True)
+        status = {"sync": {"status": "Synced", "revision": "sha"}, "health": {"status": "Progressing"}}
+        with patch.object(fresh, "kube", return_value=json.dumps({"status": status})):
+            self.assertTrue(fresh.ready([self.app], "sha", pending_claims=True))
+            self.assertFalse(fresh.ready([self.app], "old", pending_claims=True))
+            self.assertFalse(fresh.ready([self.app], "sha"))
+
+    def test_foundation_sync_before_workloads_and_retry(self):
+        rows = fresh.registration_names([fresh.FOUNDATION_APP])
+        for state in (None, "registered"):
+            with (patch.object(fresh, "registration_state", side_effect=["registered", state]),
+                  patch.object(fresh, "check_source"), patch.object(fresh, "check_foundation") as verify,
+                  patch.object(fresh, "publish_eks_source", return_value="revision") as publish,
+                  patch.object(fresh, "create_registrations") as create,
+                  patch.object(fresh, "ready", return_value=True) as ready):
+                fresh.sync_foundation({"claims": self.claims}, "ours", "sha")
+                self.assertEqual(publish.call_args.args[-2:], ("deploy/eks/foundation", "infrastructure/gitops/cluster/eks"))
+                ready.assert_called_once_with(rows, "revision", pending_claims=True)
+                self.assertEqual(verify.call_args_list, [
+                    call(self.claims, "ours", registered=bool(state)),
+                    call(self.claims, "ours", registered=True, required=True)])
+                if state:
+                    create.assert_not_called()
+                else:
+                    create.assert_called_once_with("foundation", rows, "ours")
+
+    def test_private_repository_before_sync_and_no_direct_workload_creation_on_failure(self):
+        repo = {"kind": "Secret", "metadata": {"namespace": "argocd"}}
+        stages = {"secrets": [{"kind": "Secret", "metadata": {"namespace": fresh.MSA}}, repo]}
+        with (patch.object(fresh, "kube"), patch.object(fresh, "create_once") as create,
+              patch.object(fresh, "sync_foundation", side_effect=TimeoutError),
+              patch.object(fresh, "sync_release_rbac") as rbac, self.assertRaises(TimeoutError)):
+            fresh.install(stages, "ours", "argo", "sha", "account")
+        self.assertEqual(create.call_args_list, [
+            call({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd"}}, "ours"),
+            call(repo, "ours")])
+        rbac.assert_not_called()
+
+
 class ReleaseRbacTests(unittest.TestCase):
     def test_sync_uses_published_revision_before_dispatch_and_resumes_partial_registration(self):
         for states in ([None, None], ["registered", None], ["registered", "registered"]):
             with (self.subTest(states=states), patch.object(fresh, "registration_state", side_effect=states),
                   patch.object(fresh, "check_source"), patch.object(fresh, "check_release_roles") as verify,
-                  patch.object(fresh, "publish_release_rbac", return_value="published"),
+                  patch.object(fresh, "publish_eks_source", return_value="published"),
                   patch.object(fresh, "create_registrations") as create,
                   patch.object(fresh, "ready", return_value=True) as ready):
                 fresh.sync_release_rbac("ours", "sha")
@@ -568,8 +687,8 @@ class ReleaseRbacTests(unittest.TestCase):
         with (patch.object(fresh, "kube") as kube, patch.object(fresh, "create_once"),
               patch.object(fresh, "check_source"), patch.object(fresh, "start_bootstrap") as start,
               patch.object(fresh, "dispatch") as dispatch, patch.object(fresh, "create_registrations") as create,
-              patch.object(fresh, "sync_release_rbac", side_effect=TimeoutError), self.assertRaises(TimeoutError)):
-            fresh.install({"platform": []}, "ours", "manifest", "sha", "account")
+              patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac", side_effect=TimeoutError), self.assertRaises(TimeoutError)):
+            fresh.install({"platform": [], "secrets": []}, "ours", "manifest", "sha", "account")
         start.assert_not_called()
         dispatch.assert_not_called()
         create.assert_not_called()

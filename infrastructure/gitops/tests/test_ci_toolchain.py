@@ -30,6 +30,8 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "../eks/cloudformation/node-pool.yaml official-charts/cluster-autoscaler/eks/{kustomization,rbac,values}.yaml"),
             ("kubernetes-manifests", "helm lint official-charts/cluster-autoscaler/*.tgz"),
             ("kubernetes-manifests", "bootstrap.py --help | grep -F -- --install"),
+            ("kubernetes-manifests", "kubectl kustomize cluster/eks"),
+            ("kubernetes-manifests", "kubectl kustomize argocd/applications/eks/foundation"),
             ("kubernetes-manifests", "kubectl kustomize argocd/release-rbac"),
             ("kubernetes-manifests", "kubectl kustomize argocd/applications/eks/release-rbac"),
             ("kubernetes-manifests", "kubectl kustomize official-charts/cluster-autoscaler/eks"),

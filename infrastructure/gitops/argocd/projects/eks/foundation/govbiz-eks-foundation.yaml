@@ -1,0 +1,23 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: govbiz-eks-foundation
+  namespace: argocd
+spec:
+  sourceRepos:
+  - https://github.com/ilil1/GovBiz.git
+  destinations:
+  - server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  - server: https://kubernetes.default.svc
+    namespace: govbiz-evaluation
+  - server: https://kubernetes.default.svc
+    namespace: govbiz-observability
+  clusterResourceWhitelist:
+  - group: ""
+    kind: Namespace
+  - group: storage.k8s.io
+    kind: StorageClass
+  namespaceResourceWhitelist:
+  - group: ""
+    kind: PersistentVolumeClaim

@@ -150,6 +150,8 @@ jobs:
           for environment in eks local local-evaluation; do
             kubectl kustomize "argocd/applications/$environment" >/dev/null
           done
+          kubectl kustomize cluster/eks >/dev/null
+          kubectl kustomize argocd/applications/eks/foundation >/dev/null
           kubectl kustomize argocd/release-rbac >/dev/null
           kubectl kustomize argocd/applications/eks/release-rbac >/dev/null
           for stage in eks/{platform,gateway,services} local/{platform,services}; do

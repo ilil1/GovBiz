@@ -14,6 +14,9 @@ REQUIRED = (
     "README.md",
     "kind/local.yaml",
     "argocd/argocd-config.yaml",
+    *(f"cluster/eks/{file}" for file in ("Kustomization", "namespaces.yaml", "storage-class.yaml", "claims.yaml")),
+    *(f"argocd/{kind}/eks/foundation/{file}" for kind in ("applications", "projects")
+      for file in ("Kustomization", "govbiz-eks-foundation.yaml")),
     "argocd/release-rbac/Kustomization",
     "argocd/release-rbac/release-rbac.yaml",
     *(f"argocd/{kind}/eks/release-rbac/{file}" for kind in ("applications", "projects")

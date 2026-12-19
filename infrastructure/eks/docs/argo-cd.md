@@ -129,7 +129,7 @@ Application의 기존 Kustomize patch에 `/spec/template/spec/nodeSelector`를 �
 
 ## 최초 설치와 배포 검증
 
-[bootstrap.py](bootstrap.md)는 Git에 선언된 AppProject와 Application을 플랫폼, Gateway, 업무 서비스 순서로 등록합니다.
+[bootstrap.py](bootstrap.md)는 Git에 선언된 AppProject와 Application을 [기반 리소스](../../gitops/cluster/eks/), 배포 검증 권한, 플랫폼, Gateway, 업무 서비스 순서로 등록합니다.
 최초 업무 서비스 태그는 Application 등록 전에 발행합니다. 이때 기존 Deployment 5개가 모두 없어야 합니다.
 
 - [release.py](../scripts/release.py)는 CI 결과와 소스 커밋을 확인하고 이미지를 ECR에 발행합니다. 배포 대상 계정, 리전, 클러스터와 이미지 digest도 검증합니다.

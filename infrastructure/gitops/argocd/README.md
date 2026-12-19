@@ -6,6 +6,7 @@
 
 | 경로 | 배포 단위 | 동기화 |
 | --- | --- | --- |
+| [EKS 기반 리소스](applications/eks/foundation/) | 업무용 Namespace 3개, StorageClass 1개, PVC 11개 | [Kustomize](../cluster/eks/) 자동 동기화 |
 | [배포 검증 권한](applications/eks/release-rbac/) | EKS CodeBuild 조회 권한 | 최초 배포 요청 전 자동 |
 | [applications/eks](applications/eks/) · [projects/eks](projects/eks/) | 업무·실행기 1개, Gateway 1개, DB·외부 솔루션 9개 | 각각 자동 |
 | [applications/local](applications/local/) · [projects/local](projects/local/) | 웹·업무·실행기 1개, 선택 가능한 DB·외부 솔루션 9개 | 등록한 단위별 자동 |
@@ -55,7 +56,7 @@ Autoscaler는 [필수 플랫폼 목록](applications/eks/platform/Kustomization)
 
 AppProject와 Application의 Git 주소는 `https://github.com/ilil1/GovBiz.git`로 고정합니다.
 
-- **[EKS 최초 설치](../../eks/docs/bootstrap.md#단계별-등록과-재시도)**는 `release-rbac` → `platform` → `gateway` → [services](applications/eks/services/) 순으로 등록합니다. 배포 검증 권한의 동기화와 실제 권한 확인 후 `target=bootstrap` 실행 한 번으로 플랫폼 설정과 업무 이미지·배포 태그를 병렬 발행합니다. 플랫폼 9개와 Gateway가 모두 정상 동기화되어야 업무 등록 단계로 넘어갑니다. 설치 도구는 실행 ID·소스 SHA·대상 클러스터와 최신 태그를 확인한 뒤 `kubectl create -k`로 업무 서비스를 등록합니다.
+- **[EKS 최초 설치](../../eks/docs/bootstrap.md#단계별-등록과-재시도)**는 `foundation` → `release-rbac` → `platform` → `gateway` → [services](applications/eks/services/) 순으로 등록합니다. 배포 검증 권한의 동기화와 실제 권한 확인 후 `target=bootstrap` 실행 한 번으로 플랫폼 설정과 업무 이미지·배포 태그를 병렬 발행합니다. 플랫폼 9개와 Gateway가 모두 정상 동기화되어야 업무 등록 단계로 넘어갑니다. 설치 도구는 실행 ID·소스 SHA·대상 클러스터와 최신 태그를 확인한 뒤 `kubectl create -k`로 업무 서비스를 등록합니다.
 - **[로컬 업무 서비스](../docs/local-auto-sync.md)**는 `local_release.py register --context <로컬 컨텍스트>`로 등록합니다. 현재 Secret·PVC 참조와 서버 사전 검사 결과를 확인하고 `kubectl create -k`를 실행합니다.
 - **[로컬 공식 차트 선택 설치](../docs/platform-argo.md#application-최초-등록)** 시 기존 워크로드와 PVC 충돌 여부를 직접 확인하고 제품별 경로에서 서버 사전 검사 후 등록합니다.
 - **독립 평가**에서는 두 Git 소스의 `REQUIRED_GIT_SHA`를 검증한 40자리 커밋 SHA로 교체합니다. Prefect 공식 차트 버전과 다른 환경의 태그·브랜치는 유지합니다. [평가 등록 도구](../docs/evaluation-kubernetes.md)는 복원 기록과 UID를 확인하며 누락된 리소스만 한 건씩 `kubectl create -k`로 생성합니다. 자동 동기화는 계속 꺼져 있습니다.

@@ -1,0 +1,142 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: core-mysql
+  namespace: govbiz-msa
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: govbiz-ebs-gp3
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: catalog-mysql
+  namespace: govbiz-msa
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: govbiz-ebs-gp3
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ops-mysql
+  namespace: govbiz-msa
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: govbiz-ebs-gp3
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis
+  namespace: govbiz-msa
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: govbiz-ebs-gp3
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: elasticsearch
+  namespace: govbiz-msa
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: govbiz-ebs-gp3
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rabbitmq
+  namespace: govbiz-msa
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: govbiz-ebs-gp3
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres
+  namespace: govbiz-observability
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: govbiz-ebs-gp3
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis
+  namespace: govbiz-observability
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: govbiz-ebs-gp3
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: clickhouse
+  namespace: govbiz-observability
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: govbiz-ebs-gp3
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: minio
+  namespace: govbiz-observability
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: govbiz-ebs-gp3
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: restored-results
+  namespace: govbiz-evaluation
+spec:
+  accessModes:
+  - ReadWriteOnce
+  storageClassName: govbiz-ebs-gp3
+  resources:
+    requests:
+      storage: 10Gi
