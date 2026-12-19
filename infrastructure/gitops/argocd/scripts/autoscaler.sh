@@ -1,9 +1,10 @@
 #!/bin/sh
-# Read a live Deployment from stdin. Print the branch-tracking Application without writing to EKS.
+# Register only after AWS preparation and the initial Deployment checks.
 set -eu
 cd "$(dirname "$0")"
-[ "$#" -eq 0 ] || exit 1
-jq -es '
+[ "$#" -eq 1 ] && [ "$1" = "--register" ] || exit 1
+live=$(kubectl -n kube-system get deployment cluster-autoscaler -o json)
+printf '%s\n' "$live" | jq -es '
   length == 1 and (.[0] |
     .kind == "Deployment" and .metadata.namespace == "kube-system" and
     .metadata.name == "cluster-autoscaler" and .metadata.deletionTimestamp == null and
@@ -20,4 +21,12 @@ jq -es '
   echo 'Check the existing Autoscaler owner, ServiceAccount and health probe before initial registration' >&2
   exit 1
 }
-cat ../applications/eks/platform/cluster-autoscaler/govbiz-cluster-autoscaler.yaml
+# create -k can partially succeed. Stop before writing if either name is taken.
+for kind in appprojects.argoproj.io applications.argoproj.io; do
+  existing=$(kubectl -n argocd get "$kind" govbiz-cluster-autoscaler --ignore-not-found -o name)
+  if [ -n "$existing" ]; then
+    echo "Already registered: $existing" >&2
+    exit 1
+  fi
+done
+kubectl create -k ../applications/eks/platform/cluster-autoscaler

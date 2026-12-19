@@ -29,6 +29,8 @@ REQUIRED = (
     "official-charts/cluster-autoscaler/eks/values.yaml",
     "official-charts/cluster-autoscaler/render.sh",
     "argocd/scripts/autoscaler.sh",
+    "argocd/applications/eks/platform/cluster-autoscaler/Kustomization",
+    "argocd/projects/eks/cluster-autoscaler/Kustomization",
     "argocd/applications/eks/platform/cluster-autoscaler/govbiz-cluster-autoscaler.yaml",
     "argocd/projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml",
     "scripts/helm/official_charts.py",

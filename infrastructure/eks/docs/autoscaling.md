@@ -80,14 +80,13 @@ git fetch --tags origin "refs/heads/$branch:refs/remotes/origin/$branch" &&
 
 **최초 등록** · 등록 스크립트는 Argo CD의 `tracking-id`가 이미 지정된 Deployment를 거부한다.
 ServiceAccount, health 포트 8085, `/health-check`, 시작 대기 60초와 검사 주기 20초를 확인한 뒤
-검사가 통과하면 AppProject와 Application을 순서대로 생성한다.
+동일한 이름의 AppProject 또는 Application이 있으면 등록을 중단한다.
+검사가 통과하면 스크립트가 [독립 Kustomization](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/Kustomization)을
+`kubectl create -k`로 실행해 AppProject와 Application을 순서대로 생성한다. 플랫폼 초기 설치에서는 제외된다.
 
 ```sh
-app=$(mktemp)
-kubectl -n kube-system get deployment cluster-autoscaler -o json |
-  sh argocd/scripts/autoscaler.sh > "$app" &&
-  kubectl create -f argocd/projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml &&
-  kubectl create -f "$app"
+# infrastructure/gitops에서 실행
+sh argocd/scripts/autoscaler.sh --register
 ```
 
 이후 Argo CD는 브랜치 변경을 감지하면 자동 동기화한다. prune과 selfHeal은 끈다.

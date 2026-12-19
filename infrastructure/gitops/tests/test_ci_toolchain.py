@@ -29,6 +29,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "kubectl kustomize argocd/dashboard"),
             ("kubernetes-manifests", "helm lint official-charts/cluster-autoscaler/*.tgz"),
             ("kubernetes-manifests", "sh -n argocd/scripts/autoscaler.sh"),
+            ("kubernetes-manifests", "kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler"),
             ("kubernetes-manifests", "--field-manager"),
             ("kubernetes-manifests", "../eks/scripts/bootstrap.py --help"),
             ("kubernetes-manifests", "../eks/scripts/release.py --help"),

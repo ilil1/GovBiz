@@ -1,7 +1,9 @@
 """Render the pinned upstream chart without contacting a cluster or AWS."""
 
 import json
+import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -63,19 +65,46 @@ class ClusterAutoscalerTests(unittest.TestCase):
         self.assertFalse(container["securityContext"]["allowPrivilegeEscalation"])
         self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
 
-    def application(self, deployment):
-        return subprocess.run(
-            ["sh", str(CHART.parents[1] / "argocd/scripts/autoscaler.sh")],
-            input=json.dumps(deployment), text=True, capture_output=True,
-        )
+    def register(self, deployment, existing=""):
+        with tempfile.TemporaryDirectory() as folder:
+            stub = Path(folder) / "kubectl"
+            stub.write_text("""#!/bin/sh
+set -eu
+case "$*" in
+  "-n kube-system get deployment cluster-autoscaler -o json") cat ;;
+  "-n argocd get "*)
+    if [ "$4" = "$EXISTING" ]; then echo "$4/$5"; fi ;;
+  "create -k ../applications/eks/platform/cluster-autoscaler") pwd ;;
+  *) exit 2 ;;
+esac
+""")
+            stub.chmod(0o755)
+            return subprocess.run(
+                ["sh", str(CHART.parents[1] / "argocd/scripts/autoscaler.sh"), "--register"],
+                env={**os.environ, "PATH": folder + os.pathsep + os.environ["PATH"], "EXISTING": existing},
+                input=json.dumps(deployment), text=True, capture_output=True,
+            )
+
+    def test_registration_rejects_partial_or_existing_registration(self):
+        for kind in ("appprojects.argoproj.io", "applications.argoproj.io"):
+            result = self.register(self.objects["Deployment"], kind)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Already registered", result.stderr)
+            self.assertEqual(result.stdout, "")
 
     def test_multiple_sources_preserve_existing_deployment(self):
         live = self.objects["Deployment"]
-        result = self.application(live)
+        result = self.register(live)
         self.assertEqual(result.returncode, 0, result.stderr)
-        app = yaml.safe_load(result.stdout)
+        argo = CHART.parents[1] / "argocd"
+        self.assertEqual(Path(result.stdout.strip()).resolve(), argo / "scripts")
+        directory = argo / "applications/eks/platform/cluster-autoscaler"
+        project, app = yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", str(directory)]))
+        for row, kind, folder in ((project, "AppProject", argo / "projects/eks/cluster-autoscaler"),
+                                  (app, "Application", directory)):
+            self.assertEqual(row["kind"], kind)
+            self.assertEqual(row, yaml.safe_load((folder / "govbiz-cluster-autoscaler.yaml").read_text()))
         spec = app["spec"]
-        project = yaml.safe_load((CHART.parents[1] / "argocd/projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml").read_text())
         self.assertEqual(spec["project"], project["metadata"]["name"])
         scope = project["spec"]
         self.assertEqual(scope["clusterResourceWhitelist"], [])
@@ -121,13 +150,13 @@ class ClusterAutoscalerTests(unittest.TestCase):
                 live["metadata"]["annotations"] = {
                     "argocd.argoproj.io/tracking-id": f"{owner}:apps/Deployment:kube-system/cluster-autoscaler"
                 }
-                result = self.application(live)
+                result = self.register(live)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
 
     def test_registration_requires_existing_probe(self):
         live = self.objects["Deployment"]
-        self.assertNotEqual(self.application({}).returncode, 0)
+        self.assertNotEqual(self.register({}).returncode, 0)
         changed = json.loads(json.dumps(live))
         changed["spec"]["template"]["spec"]["containers"][0]["livenessProbe"]["periodSeconds"] = 10
-        self.assertNotEqual(self.application(changed).returncode, 0)
+        self.assertNotEqual(self.register(changed).returncode, 0)

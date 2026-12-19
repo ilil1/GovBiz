@@ -12,7 +12,7 @@
 | [Autoscaler Application](applications/eks/platform/cluster-autoscaler/) · [AppProject](projects/eks/cluster-autoscaler/) | AWS 준비 후 별도 등록하는 EKS 노드 자동 확장 Deployment | 자동 |
 
 [Autoscaler 등록 절차](../../eks/docs/autoscaling.md#cluster-autoscaler-설치)에서 기존 RBAC와 헬스체크를 먼저 확인합니다.
-Autoscaler는 [플랫폼 초기 설치 목록](applications/eks/platform/Kustomization)에서 제외합니다. AWS 준비와 헬스체크 확인 후 별도로 등록하며 로컬에는 설치하지 않습니다.
+Autoscaler는 [플랫폼 초기 설치 목록](applications/eks/platform/Kustomization)에서 제외합니다. AWS 준비와 헬스체크 확인 후 [전용 Kustomization](applications/eks/platform/cluster-autoscaler/Kustomization)으로 AppProject와 Application을 순서대로 등록합니다. 로컬에는 설치하지 않습니다.
 
 ## 배포 설정을 읽는 순서
 
