@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 import yaml
 
-from infrastructure.gitops.scripts.release import app_manifests
-from infrastructure.gitops.scripts.release.app_manifests import ARGO, argo_units
+from infrastructure.gitops.argocd.scripts import platform_argo
+from infrastructure.gitops.argocd.scripts.platform_argo import ARGO, argo_units
 from infrastructure.gitops.scripts.helm import official_charts as official
 from infrastructure.gitops.scripts.release import platform_release as platform
 
@@ -97,7 +97,7 @@ class ArgoDeclarations(unittest.TestCase):
         self.assertNotIn("StatefulSet", permissions("local"))
 
     def test_duplicate_common_project_is_rejected_by_kustomize(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(app_manifests, "ARGO", Path(tmp)):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(platform_argo, "ARGO", Path(tmp)):
             for folder in ("projects", "applications"):
                 shutil.copytree(ARGO / folder, Path(tmp) / folder)
             path = Path(tmp) / "projects/local/Kustomization"

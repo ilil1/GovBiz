@@ -16,8 +16,9 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
+from infrastructure.gitops.argocd.scripts.platform_argo import argo_units
 from infrastructure.gitops.scripts.release.app_manifests import (
-    APP_PATH, argo_units, build, overlay_values, release_files, render_apps, render_release,
+    APP_PATH, build, overlay_values, release_files, render_apps, render_release,
     git_references, runtime_settings, synced_version,
 )
 from infrastructure.gitops.scripts.validation.check_evaluation import LANGFUSE_ORIGIN

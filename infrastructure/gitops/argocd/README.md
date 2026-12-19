@@ -39,7 +39,7 @@
 
 [EKS](applications/eks/Kustomization), [로컬](applications/local/Kustomization), [독립 평가](applications/local-evaluation/Kustomization)의 Kustomization은 배포할 Application과 필요한 AppProject를 묶습니다. EKS와 로컬은 [공통 프로젝트](projects/common/Kustomization)를 함께 사용합니다.
 
-1. 등록 스크립트는 Git에 저장된 환경별 Kustomization을 `kubectl kustomize`로 직접 읽습니다. AppProject의 `sourceRepos`와 Application의 Git 소스는 `https://github.com/ilil1/GovBiz.git`로 고정합니다. 실행 대상 저장소가 다르면 등록 계획 생성을 중단합니다.
+1. EKS와 로컬 등록 스크립트는 [platform_argo.py](scripts/platform_argo.py)의 `argo_units()`를 호출합니다. 이 함수는 [app_manifests.py](../scripts/release/app_manifests.py)의 공통 `build()`로 환경별 Kustomization을 렌더링하고 각 Application을 해당 AppProject와 짝지어 반환합니다. AppProject의 `sourceRepos`와 Application의 Git 소스는 `https://github.com/ilil1/GovBiz.git`로 고정합니다. 실행 대상 저장소가 다르면 등록 계획 생성을 중단합니다.
 2. [독립 평가](applications/local-evaluation/Kustomization)에서만 등록 계획을 만들 때 Python이 두 Git 소스의 `REQUIRED_GIT_SHA`를 검증한 40자리 커밋 SHA로 교체합니다. Git의 YAML 파일은 수정하지 않습니다. Prefect 공식 차트 버전과 다른 환경의 태그·브랜치는 유지합니다.
 3. 렌더링한 목록에서 요청한 배포 단위만 선택합니다. EKS에서는 같은 설치 식별자가 있는 리소스를 건너뛰고 다른 설치의 리소스가 있으면 중단합니다. 새 리소스만 `kubectl create`로 등록합니다.
 

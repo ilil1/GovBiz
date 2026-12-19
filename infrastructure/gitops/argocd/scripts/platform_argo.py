@@ -1,25 +1,55 @@
-"""Prepare Argo CD resources for new installations without changing the cluster."""
+"""Prepare Argo CD registration units and check new installations without changing the cluster."""
 
 import argparse
 import json
 import os
 import re
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
 import yaml
-import sys
 
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.release.app_manifests import argo_units
+from infrastructure.gitops.scripts.release.app_manifests import build
 from infrastructure.gitops.scripts.helm import official_charts as official
-from infrastructure.gitops.scripts.release.platform_release import verify_baseline
 from repository import from_origin
 
 ROOT = Path(__file__).resolve().parents[4]
+ARGO = Path(__file__).resolve().parents[1]
+
+
+def argo_units(environment, expected_repo, *, revision=None):
+    """Read the committed registration bundle. Never rewrite repository URLs."""
+    if environment not in {"eks", "local", "local-evaluation"}:
+        raise ValueError("Unknown Argo CD environment")
+    if environment == "local-evaluation":
+        if not re.fullmatch("[0-9a-f]{40}", revision or ""):
+            raise ValueError("A pinned Git commit is required")
+    elif revision is not None:
+        raise ValueError("Unexpected revision override")
+
+    rows = build(ARGO / "applications" / environment)
+    projects = {r["metadata"]["name"]: r for r in rows if r["kind"] == "AppProject"}
+    units = {}
+    for app in rows:
+        if app["kind"] != "Application":
+            continue
+        spec = app["spec"]
+        project = projects[spec["project"]]
+        sources = spec["sources"] if "sources" in spec else [spec["source"]]
+        git = [source for source in sources if source["repoURL"] == expected_repo]
+        if len(git) != 1 or expected_repo not in project["spec"]["sourceRepos"]:
+            raise ValueError("Git origin differs from the fixed Argo CD repository")
+        if revision is not None:
+            if git[0]["targetRevision"] != "REQUIRED_GIT_SHA":
+                raise ValueError("Missing evaluation Git SHA placeholder")
+            git[0]["targetRevision"] = revision
+        units[app["metadata"]["name"]] = project, app
+    return units
 
 
 def identity(row):
@@ -61,6 +91,8 @@ def fresh_install(repo, rows, profile, *, environment="eks", secret_names=frozen
 
 
 def main():
+    from infrastructure.gitops.scripts.release.platform_release import verify_baseline
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory", type=Path, required=True, nargs="+")
     parser.add_argument("--revision", required=True, help="Full SHA for the new installation")

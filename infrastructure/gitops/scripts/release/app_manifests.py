@@ -29,39 +29,6 @@ def build(path, kubectl="kubectl"):
     return [obj for obj in yaml.safe_load_all(output) if obj]
 
 
-ARGO = Path(__file__).resolve().parents[2] / "argocd"
-
-
-def argo_units(environment, expected_repo, *, revision=None):
-    """Read the committed registration bundle. Never rewrite repository URLs."""
-    if environment not in {"eks", "local", "local-evaluation"}:
-        raise ValueError("Unknown Argo CD environment")
-    if environment == "local-evaluation":
-        if not re.fullmatch("[0-9a-f]{40}", revision or ""):
-            raise ValueError("A pinned Git commit is required")
-    elif revision is not None:
-        raise ValueError("Unexpected revision override")
-
-    rows = build(ARGO / "applications" / environment)
-    projects = {r["metadata"]["name"]: r for r in rows if r["kind"] == "AppProject"}
-    units = {}
-    for app in rows:
-        if app["kind"] != "Application":
-            continue
-        spec = app["spec"]
-        project = projects[spec["project"]]
-        sources = spec["sources"] if "sources" in spec else [spec["source"]]
-        git = [source for source in sources if source["repoURL"] == expected_repo]
-        if len(git) != 1 or expected_repo not in project["spec"]["sourceRepos"]:
-            raise ValueError("Git origin differs from the fixed Argo CD repository")
-        if revision is not None:
-            if git[0]["targetRevision"] != "REQUIRED_GIT_SHA":
-                raise ValueError("Missing evaluation Git SHA placeholder")
-            git[0]["targetRevision"] = revision
-        units[app["metadata"]["name"]] = project, app
-    return units
-
-
 def check_runner(deployment, policy):
     """Keep the result writer and its private network separate from the Prefect server."""
     spec = deployment["spec"]

@@ -99,7 +99,7 @@ def plan(config, first_run=0):
     secrets_rows = list(secret_objects(config, settings))
     claims = [claim(MSA, n) for n in DATA_CHARTS] + [claim(OBS, n) for n in STORES]
     claims.append(claim(EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
-    declarations = gitops.argo_units("eks", REPO)
+    declarations = platform.argo_units("eks", REPO)
     units = []
     for profile in DATA_CHARTS:
         units.extend(declarations["govbiz-data-" + profile])

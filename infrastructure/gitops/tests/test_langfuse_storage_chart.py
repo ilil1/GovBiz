@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from infrastructure.gitops.scripts.release.app_manifests import argo_units
+from infrastructure.gitops.argocd.scripts.platform_argo import argo_units
 from infrastructure.gitops.scripts.helm import official_charts as official
 
 ROOT = Path(__file__).resolve().parents[3]
