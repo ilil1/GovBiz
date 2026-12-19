@@ -12,7 +12,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "release"))
 
-from infrastructure.gitops.scripts.release.chart_paths import PREFIX, SERVICE_BASES, previous_path, split_path
+from infrastructure.gitops.scripts.release.chart_paths import PREFIX, SERVICE_BASES
 from infrastructure.gitops.scripts.release import overlays
 from infrastructure.gitops.scripts.local.bootstrap_apps import from_settings
 from infrastructure.gitops.scripts.validation.check_msa import NAMESPACE, SERVICES, policy_errors
@@ -23,7 +23,6 @@ from publish import SERVICE_PATHS
 from infrastructure.gitops.scripts.release.sync_images import prepare, validate_record
 
 HELM_VERSION = "v4.3.0"
-KUBE_VERSION = "1.36.4"
 TEST_CONFIG = PREFIX + "scripts/smoke/config"
 SETTINGS_PATHS = (
     TEST_CONFIG,
@@ -75,33 +74,6 @@ def tracked_files(root, revision, paths=()):
         if len(result) > 100 or sum(map(len, result.values())) > 4 * 1024 * 1024:
             raise ValueError("Deployment snapshot exceeds its bounded file budget")
     return result
-
-
-def bootstrap_inputs(root, sha, paths):
-    """Read one complete layout from the pinned commit, never mix two revisions."""
-    for convert in (None, split_path, previous_path):
-        directories = {(convert(path) if convert else path): path for path in paths}
-        # Older pinned revisions keep their original Git paths. Normalize only the temporary checkout.
-        integration = PREFIX + "applications/overlays/integration-test"
-        archived = PREFIX + "applications/overlays/smoke"
-        if integration in directories:
-            directories[archived] = integration
-        files = tracked_files(root, sha, tuple(directories))
-        if integration in directories and any(path.startswith(integration + "/") for path in files):
-            files = {path: data for path, data in files.items() if not path.startswith(archived + "/")}
-        if not any(name.startswith(PREFIX) for name in files):
-            continue
-        normalized = {}
-        for name, payload in files.items():
-            directory = next(path for path in directories if name == path or name.startswith(path + "/"))
-            normalized[directories[directory] + name[len(directory):]] = payload
-        # Older commits stored the runner configuration beside the Kustomize patches.
-        if TEST_CONFIG in directories and not any(key.startswith(TEST_CONFIG + "/") for key in normalized):
-            for key in tuple(normalized):
-                if key.startswith(integration + "/") and key.endswith(("/settings.yaml", "/registry.yaml")):
-                    normalized[TEST_CONFIG + key[len(integration):]] = normalized.pop(key)
-        return normalized, convert
-    raise ValueError("Missing bootstrap inputs at the pinned revision")
 
 
 def write_files(root, files):
@@ -230,11 +202,7 @@ def release_files(
     """Render verified images using only the published commit's tracked inputs."""
     if not valid_sha(source_sha) or type(publisher_id) is not int or publisher_id <= 0:
         raise ValueError("Invalid published source or publisher identity")
-    paths = SERVICE_BASES
-    legacy = PREFIX + "bootstrap/environments/portfolio"
-    source, previous = bootstrap_inputs(
-        root, source_sha, (*paths, *SETTINGS_PATHS, PREFIX + "bootstrap/smoke", legacy)
-    )
+    source = tracked_files(root, source_sha, (*SERVICE_BASES, *SETTINGS_PATHS))
     if not all(path + "/kustomization.yaml" in source for path in SERVICE_BASES):
         raise ValueError("A new release requires all four Kustomize bases")
     if len(receipts) != 4 or {item["service"] for item in receipts} != set(SERVICES):
@@ -281,7 +249,7 @@ def release_files(
         files = {
             name: value
             for name, value in source.items()
-            if any(name.startswith(path + "/") for path in paths)
+            if any(name.startswith(path + "/") for path in SERVICE_BASES)
         }
         for service in SERVICES:
             name = PREFIX + f"published/{service}.yaml"
@@ -293,6 +261,4 @@ def release_files(
             files[PREFIX + f"receipts/{service}.json"] = encoded(receipt)
             files[PREFIX + f"rendered/{service}.json"] = rendered[service]
         files[PREFIX + "published/release.json"] = encoded(record)
-    if previous:
-        return {previous(path): value for path, value in files.items()}
     return files

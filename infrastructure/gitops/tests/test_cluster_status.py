@@ -5,7 +5,7 @@ import json
 import subprocess
 import tempfile
 import unittest
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, PREVIOUS_PREFECT
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -311,22 +311,14 @@ class EvaluationApplicationTests(unittest.TestCase):
         ):
             self.assertIs(report[key], False)
 
-    def test_new_plans_use_kustomize_and_status_recognizes_pinned_old_plans(self):
+    def test_component_cannot_use_the_other_evaluation_base(self):
         apps = evaluation_apps()
         for app in apps:
             source = app["spec"]["source"]
-            name = source.pop("kustomize")["replicas"][0]["name"]
+            name = source["kustomize"]["replicas"][0]["name"]
             self.assertEqual(source["path"], EVALUATION_BASES[name])
-            source["path"] = "infrastructure/gitops/charts/govbiz-" + ("evaluation" if name == "prefect" else name)
-            source["helm"] = {"releaseName": name}
-        report = status.evaluation_applications(apps, "alice/project")
-        self.assertEqual(report["status"], "OBSERVED")
-
-    def test_existing_prefect_restore_path_remains_observable(self):
-        apps = evaluation_apps()
-        source = next(a["spec"]["source"] for a in apps if a["metadata"]["name"].endswith("-prefect"))
-        source["path"] = PREVIOUS_PREFECT
-        self.assertEqual(status.evaluation_applications(apps, "alice/project")["status"], "OBSERVED")
+            source["path"] = EVALUATION_BASES["prefect" if name != "prefect" else "evaluation-runner"]
+        self.assertEqual(status.evaluation_applications(apps, "alice/project")["status"], "ATTENTION")
 
     def test_missing_or_partially_installed_components_remain_explicit(self):
         report = status.evaluation_applications([], "alice/project")

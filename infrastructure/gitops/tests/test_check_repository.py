@@ -15,6 +15,17 @@ class RepositoryBoundaryTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# Guide\n", encoding="utf-8")
 
+    def test_missing_deployment_inputs_are_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_repository(root)
+            for path in ("applications/base/ops-service/kustomization.yaml",
+                         "applications/overlays/local/kustomization.yaml",
+                         "applications/overlays/local/evaluation/prefect.yaml",
+                         "scripts/smoke/config/ai-service/settings.yaml"):
+                (root / path).unlink()
+                self.assertIn(f"Missing required GitOps file: {path}", file_errors(root))
+
     def test_duplicate_qdrant_manifest_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

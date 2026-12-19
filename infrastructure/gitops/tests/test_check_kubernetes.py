@@ -51,7 +51,7 @@ class KubernetesPolicyTests(unittest.TestCase):
         runtime = {"items": [r for rows in self.local.values() for r in rows if r["kind"] == "Deployment"]}
         project, app = local_release.application(fork, runtime)
         for field, value in (("repoURL", "https://github.com/another/project.git"),
-                             ("path", "bootstrap/charts/govbiz-service"), ("targetRevision", "main"),
+                             ("path", "infrastructure/gitops/applications/overlays/eks"), ("targetRevision", "main"),
                              ("tagPrefix", "govbiz-eks/"), ("helm", {})):
             with self.subTest(field=field):
                 changed = deepcopy(app)

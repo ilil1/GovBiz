@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from infrastructure.backup.scripts import evaluation_snapshot as evaluation
 from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES
+from infrastructure.gitops.scripts.release.overlays import evaluation_settings
 from infrastructure.backup.scripts import ops_runtime_keys as keys
 from infrastructure.backup.scripts import ops_state_snapshot as snapshot
 
@@ -74,8 +75,8 @@ def resources():
                 "source": {
                     "repoURL": "https://github.com/alice/project.git",
                     "targetRevision": "b" * 40,
-                    "path": "infrastructure/gitops/bootstrap/charts/govbiz-" + ("evaluation" if name == "prefect" else name),
-                    "helm": {"valuesObject": {"image": IMAGE}},
+                    "path": EVALUATION_BASES[name],
+                    "kustomize": evaluation_settings(name, [dict(deployments[-1], kind="Deployment")]),
                 },
                 "syncPolicy": {"automated": {"enabled": False, "prune": False, "selfHeal": False}},
             },
@@ -112,27 +113,18 @@ class EvaluationSnapshotTests(unittest.TestCase):
         self.assertNotEqual(original, self.observe())
 
     def test_pinned_kustomize_backup_checks_the_declared_image(self):
-        from infrastructure.gitops.scripts.release.overlays import evaluation_settings
-        for name in EVALUATION_BASES:
-            source = self.rows["application", "govbiz-evaluation-" + name]["spec"]["source"]
-            source.pop("helm")
-            row = next(r for r in self.rows["deployments", "-o"]["items"] if r["metadata"]["name"] == name)
-            source.update(path=EVALUATION_BASES[name], kustomize=evaluation_settings(name, [dict(row, kind="Deployment")]))
+        source = self.rows["application", "govbiz-evaluation-prefect"]["spec"]["source"]
         self.assertEqual(self.observe()["deployments"]["prefect"]["image"], IMAGE)
         patch = source["kustomize"]["patches"][0]
         patch["patch"] = patch["patch"].replace(IMAGE, "wrong-image")
         with self.assertRaisesRegex(ValueError, "differs"):
             self.observe()
 
-    def test_pinned_pre_move_backup_still_requires_the_correct_component(self):
+    def test_wrong_component_base_is_rejected(self):
         source = self.rows["application", "govbiz-evaluation-prefect"]["spec"]["source"]
-        for directory in ("charts", "bootstrap-charts"):
-            with self.subTest(directory=directory):
-                source["path"] = f"infrastructure/gitops/{directory}/govbiz-evaluation"
-                self.assertEqual(self.observe()["deployments"]["prefect"]["image"], IMAGE)
-                source["path"] += "-runner"
-                with self.assertRaisesRegex(ValueError, "pinned"):
-                    self.observe()
+        source["path"] = EVALUATION_BASES["evaluation-runner"]
+        with self.assertRaisesRegex(ValueError, "pinned"):
+            self.observe()
 
     def test_active_writers_auto_sync_and_indirect_sqlite_fail_before_read(self):
         original = copy.deepcopy(self.rows)

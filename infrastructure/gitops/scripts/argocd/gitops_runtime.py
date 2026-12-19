@@ -12,8 +12,8 @@ from infrastructure.gitops.scripts.local import connected_runtime
 from infrastructure.gitops.scripts.local import fork_cluster as cluster
 from infrastructure.gitops.scripts.local import ops_runtime
 import yaml
-from infrastructure.gitops.scripts.release.chart_paths import SERVICE_BASES, publication_file, previous_layout, previous_path, split_path, service_chart
-from infrastructure.gitops.scripts.release.publication_inputs import KUBE_VERSION, argo_project, digest, encoded, write_files
+from infrastructure.gitops.scripts.release.chart_paths import SERVICE_BASES, publication_file
+from infrastructure.gitops.scripts.release.publication_inputs import argo_project, digest, encoded, write_files
 from infrastructure.gitops.scripts.argocd.gitops_service import service_review
 from repository import Fork
 
@@ -76,22 +76,12 @@ def argo_observation(state, settings, *, stopped_ops=False):
         status = app.get("status", {})
         service = meta["name"].removeprefix("govbiz-fork-")
         source = spec.get("source", {})
-        helm = source.get("helm", {})
-        modern = (
+        valid_source = (
             source.get("path") == "infrastructure/gitops/applications/base/" + service
             and set(source) == {"repoURL", "path", "targetRevision", "kustomize"}
             and set(source.get("kustomize", {})) == {"patches"}
             and isinstance(source["kustomize"]["patches"], list)
             and bool(source["kustomize"]["patches"])
-        )
-        # Continue to observe manual Applications pinned before the migration.
-        path = service_chart(service)
-        historical = (
-            set(source) == {"repoURL", "path", "targetRevision", "helm"}
-            and source.get("path") in (path, split_path(path), previous_path(path))
-            and set(helm) == {"releaseName", "kubeVersion", "valuesObject"}
-            and helm["releaseName"] == service and helm["kubeVersion"] == KUBE_VERSION
-            and isinstance(helm["valuesObject"], dict)
         )
         policy = spec.get("syncPolicy", {})
         revision = source.get("targetRevision")
@@ -145,7 +135,7 @@ def argo_observation(state, settings, *, stopped_ops=False):
                 "namespace": settings["namespace"],
             }
             or "sources" in spec
-            or not (modern or historical)
+            or not valid_source
             or source.get("repoURL") != "https://github.com/" + settings["repository"] + ".git"
             or not isinstance(revision, str)
             or not re.fullmatch(r"[a-f0-9]{40}", revision)
@@ -499,8 +489,7 @@ def published_defaults(files):
             raise ValueError("Published reference service differs")
         references[service] = values_reference(payload)
     chart = {}
-    convert = previous_layout(files)
-    prefixes = {(convert(base) if convert else base) + "/": base + "/" for base in SERVICE_BASES}
+    prefixes = tuple(base + "/" for base in SERVICE_BASES)
     for path, payload in files.items():
         prefix = next((p for p in prefixes if path.startswith(p)), None)
         if prefix is None:
@@ -516,7 +505,7 @@ def published_defaults(files):
             or ":" in name
         ):
             raise ValueError("Invalid published chart path")
-        chart[prefixes[prefix] + name] = payload
+        chart[path] = payload
     if any(not {base + "/kustomization.yaml", base + "/deployment.yaml"} <= chart.keys() for base in SERVICE_BASES):
         raise ValueError("Published chart is incomplete")
     return references, chart

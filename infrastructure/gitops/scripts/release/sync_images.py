@@ -8,9 +8,8 @@ import subprocess
 import zipfile
 from urllib.parse import quote
 
-import yaml
 
-from infrastructure.gitops.scripts.release.promote_image import SERVICES, UniqueLoader, updated_values, validate_receipt, validate_source
+from infrastructure.gitops.scripts.release.promote_image import SERVICES, updated_values, validate_receipt, validate_source
 
 # promote_image initializes the shared release-module path before these imports.
 # isort: split
@@ -118,17 +117,11 @@ def prepare(root, receipts, fork):
         raise ValueError("All four receipts must agree on package visibility")
     from infrastructure.gitops.scripts.local.bootstrap_apps import local_containers, service_settings
 
-    # Older pinned source commits include a complete template instead of smoke differences.
-    legacy = root / "bootstrap/environments/portfolio"
-    archived = legacy.is_dir() and not (root / "bootstrap/smoke").exists() and not (root / "applications/overlays/integration-test").exists()
-    containers = None if archived else local_containers(root)
+    containers = local_containers(root)
     settings = {}
     for receipt in receipts:
         service = receipt["service"]
-        if archived:
-            values = yaml.load((legacy / f"{service}.yaml").read_text(), Loader=UniqueLoader)
-        else:
-            values = service_settings(service, root, containers=containers)
+        values = service_settings(service, root, containers=containers)
         values["image"] = {"repository": fork.image(service), "digest": "",
                            "tag": "", "pullPolicy": "IfNotPresent"}
         settings[service] = updated_values(values, receipt, "", fork)

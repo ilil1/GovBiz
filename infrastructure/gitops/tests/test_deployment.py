@@ -88,29 +88,12 @@ class SourceFixture(unittest.TestCase):
 
 
 class PublicationInputTests(SourceFixture):
-    def test_runner_settings_are_read_from_one_pinned_layout(self):
-        overlay = bundle.PREFIX + "applications/overlays/integration-test"
-        config = bundle.TEST_CONFIG
-        files = {overlay + "/registry.yaml": b"old", overlay + "/core-service/settings.yaml": b"old"}
-        with patch.object(bundle, "tracked_files", return_value=files):
-            inputs, _ = bundle.bootstrap_inputs(self.root, self.sha, (overlay, config))
-            self.assertEqual(inputs[config + "/registry.yaml"], b"old")
-            self.assertEqual(inputs[config + "/core-service/settings.yaml"], b"old")
-            files[config + "/registry.yaml"] = b"new"
-            inputs, _ = bundle.bootstrap_inputs(self.root, self.sha, (overlay, config))
-            self.assertEqual(inputs[config + "/registry.yaml"], b"new")
-            self.assertNotIn(config + "/core-service/settings.yaml", inputs)
-
-    def test_pinned_overlay_uses_one_directory_without_mixing_layouts(self):
-        current = bundle.PREFIX + "applications/overlays/integration-test"
-        previous = bundle.PREFIX + "applications/overlays/smoke"
-        files = {previous + "/registry.yaml": b"previous"}
-        with patch.object(bundle, "tracked_files", return_value=files):
-            inputs, _ = bundle.bootstrap_inputs(self.root, self.sha, (current,))
-            self.assertEqual(inputs, {current + "/registry.yaml": b"previous"})
-            files[current + "/kustomization.yaml"] = b"current"
-            inputs, _ = bundle.bootstrap_inputs(self.root, self.sha, (current,))
-            self.assertEqual(inputs, {current + "/kustomization.yaml": b"current"})
+    def test_incomplete_commit_cannot_substitute_the_local_overlay(self):
+        source = dict(self.source)
+        del source[bundle.PREFIX + "applications/overlays/integration-test/kustomization.yaml"]
+        sha = deploy.commit_tree(self.root, source, self.sha)
+        with self.assertRaisesRegex(ValueError, "Missing integration-test overlay"):
+            bundle.release_files(self.root, FORK, sha, 123, self.receipts_for(sha))
 
     def test_missing_ops_base_is_not_a_valid_release(self):
         source = dict(self.source)

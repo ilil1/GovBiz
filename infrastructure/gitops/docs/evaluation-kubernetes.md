@@ -1,5 +1,8 @@
 # 평가 실행 환경의 Kubernetes 통합
 
+
+개인 kind의 평가 계획은 지정한 커밋의 [Prefect SQLite](../applications/base/prefect-sqlite/), [평가 실행기](../applications/base/evaluation-runner/), [로컬 평가 설정](../applications/overlays/local/evaluation/)을 사용한다. 상태 조회와 백업은 해당 구성 요소의 Kustomize 경로를 확인한다. 구형 배포 경로를 자동으로 변환하지 않는다. EKS의 Prefect Server는 [공식 Helm 차트 설정](../official-charts/prefect/eks/)을 사용한다.
+
 2026-10-08부터 배포 대상의 실행 환경은 Kubernetes로 통일하고 서비스·데이터 경계는 유지한다.
 Compose는 로컬 개발에 유지하고, 이전 중에는 기존 인스턴스와 원본 데이터를 보존한다.
 개인 환경의 Prefect·실행기·결과 서버는 2026-10-10에 Kubernetes로 실제 이전했다.

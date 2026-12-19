@@ -19,25 +19,6 @@ from test_sync_images import FORK as CI_FORK
 from test_sync_images import SHA, ci_results, run
 
 
-class EvaluationSourceTests(unittest.TestCase):
-    def test_pinned_sqlite_base_keeps_original_argo_source(self):
-        from infrastructure.gitops.scripts.release.chart_paths import installed_evaluation_base
-
-        directory = release.RESTORE_EVALUATION
-        source_path = directory + "/prefect-restore"
-        original = {
-            source_path + "/deployment.yaml": b"pinned deployment",
-            directory + "/prefect.yaml": b"pinned configuration",
-        }
-        with patch.object(release, "tracked_files", return_value=original):
-            files, previous = release.evaluation_files(REPOSITORY_ROOT, "a" * 40)
-        self.assertEqual(previous, source_path)
-        self.assertTrue(installed_evaluation_base("prefect", previous))
-        self.assertFalse(installed_evaluation_base("evaluation-runner", previous))
-        self.assertEqual(files[release.EVALUATION_BASES["prefect"] + "/deployment.yaml"], b"pinned deployment")
-        self.assertEqual(files[release.VALUES + "/prefect.yaml"], b"pinned configuration")
-
-
 class EvaluationReleaseTests(SourceFixture):
     @classmethod
     def setUpClass(cls):

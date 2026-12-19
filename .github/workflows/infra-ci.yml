@@ -78,7 +78,7 @@ jobs:
           python-version: "3.13"
       - name: Check whitespace
         run: git show --format= --check HEAD
-      - name: Validate GitOps layout, test configuration paths and documentation links
+      - name: Validate current Kustomize bases, overlays, runner settings and GitOps links
         run: python -B scripts/validation/check_repository.py
 
   kubernetes-manifests:

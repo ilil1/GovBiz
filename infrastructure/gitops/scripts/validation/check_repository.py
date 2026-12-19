@@ -23,7 +23,10 @@ REQUIRED = (
     *(f"scripts/smoke/config/{name}/settings.yaml"
       for name in ("core-service", "catalog-service", "ai-service", "ops-service", "web")),
     "applications/overlays/integration-test/kustomization.yaml",
-    "applications/base/prefect-sqlite/kustomization.yaml",
+    *(f"applications/base/{name}/kustomization.yaml"
+      for name in ("core-service", "catalog-service", "ai-service", "ops-service", "web", "evaluation-runner", "prefect-sqlite")),
+    "applications/overlays/local/kustomization.yaml",
+    "applications/overlays/eks/kustomization.yaml",
     "applications/overlays/local/evaluation/prefect.yaml",
     "applications/overlays/local/evaluation/evaluation-runner.yaml",
     "docs/repository-transition.md",

@@ -92,7 +92,7 @@ Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매�
 | Langfuse의 PostgreSQL·Redis·ClickHouse·MinIO | [관측 저장소 Helm 차트](charts/govbiz-observability/) |
 
 [로컬 평가 설정](applications/overlays/local/evaluation/)은 검증된 이미지와 기존 SQLite·결과 PVC를 연결합니다. 두 구성 요소는 각각 0개로 시작합니다. [평가 배포 절차](docs/evaluation-kubernetes.md)에서 실행 조건과 Secret 참조를 확인합니다.
-기존 커밋에 고정된 평가 배포의 상태 조회와 백업은 이전 경로도 인식합니다.
+로컬 평가 상태 조회와 백업은 각 Application이 위 Kustomize Base를 가리키는지 확인합니다. 경로가 다르면 상태 조회에 주의가 표시되고 백업은 중단됩니다. 기존 Application이나 PVC를 자동으로 변경하지 않습니다.
 
 ## 최종 배포 목표와 완료 기준
 

@@ -1,5 +1,8 @@
 # 이미지 발행과 배포의 현재 경계
 
+
+로컬 업무 서비스의 배포 설정은 발행 대상 커밋의 [Kustomize Base](../applications/base/), [로컬 Overlay](../applications/overlays/local/), [통합 테스트 Overlay](../applications/overlays/integration-test/)와 [실행 설정](../scripts/smoke/config/)에서 읽는다. 필요한 파일이 없으면 발행을 중단한다. 다른 커밋이나 로컬 작업 트리에서 설정을 보충하지 않는다.
+
 별도 `deploy/fork` 브랜치와 배포 PR 절차는 사용자 요청으로 제거했다.
 현재 흐름은 `skn-* → main 개발 PR → 필수 CI → 검증된 이미지 발행`이다.
 배포용 PR이나 추가 리뷰 승인은 요구하지 않는다.

@@ -142,11 +142,9 @@ class RuntimePreflightTests(unittest.TestCase):
             app["metadata"]["uid"] = app["metadata"]["name"] + "-uid"
             source = app["spec"]["source"]
             source["targetRevision"] = "a" * 40
-            source.pop("kustomize")
             name = app["metadata"]["name"].removeprefix("govbiz-fork-")
-            source["path"] = runtime.service_chart(name)
-            source["helm"] = {"releaseName": name, "kubeVersion": runtime.KUBE_VERSION}
-            source["helm"]["valuesObject"] = {"env": {"PRIVATE_VALUE": "do-not-print"}}
+            source["kustomize"] = {"patches": [{"target": {"kind": "Deployment", "name": name},
+                                                 "patch": "do-not-print"}]}
             app["spec"]["syncPolicy"]["automated"] = {
                 "enabled": False,
                 "prune": False,
@@ -171,12 +169,6 @@ class RuntimePreflightTests(unittest.TestCase):
 
     def test_manual_kustomize_applications_use_only_the_expected_base(self):
         self.enable_gitops()
-        for app in self.apps:
-            source = app["spec"]["source"]
-            service = source.pop("helm")["releaseName"]
-            source["path"] = "infrastructure/gitops/applications/base/" + service
-            source["kustomize"] = {"patches": [{"target": {"kind": "Deployment", "name": service},
-                                                 "patch": "[]"}]}
         observed = runtime.argo_observation(self.state, self.settings)
         self.assertEqual(set(observed["applications"]), set(runtime.cluster.SERVICES))
         self.apps[0]["spec"]["source"]["helm"] = {}
@@ -257,9 +249,8 @@ class RuntimePreflightTests(unittest.TestCase):
             (("spec", "source", "repoURL"), "https://github.com/other/repository.git"),
             (("spec", "source", "path"), "another-chart"),
             (("spec", "source", "targetRevision"), "main"),
-            (("spec", "source", "helm", "parameters"), []),
-            (("spec", "source", "helm", "releaseName"), "other"),
-            (("spec", "source", "helm", "kubeVersion"), "1.20.0"),
+            (("spec", "source", "kustomize", "patches"), []),
+            (("spec", "source", "kustomize", "images"), []),
             (("spec", "syncPolicy", "automated", "enabled"), True),
             (("spec", "syncPolicy", "automated", "enabled"), 0),
             (("spec", "syncPolicy", "automated", "prune"), True),
@@ -404,9 +395,7 @@ class RuntimePreflightTests(unittest.TestCase):
                     if change == "uid":
                         self.apps[0]["metadata"]["uid"] = "replacement"
                     elif change == "values":
-                        self.apps[0]["spec"]["source"]["helm"]["valuesObject"][
-                            "changed"
-                        ] = True
+                        self.apps[0]["spec"]["source"]["kustomize"]["patches"][0]["patch"] = "changed"
                     else:
                         self.apps[0]["operation"] = {"sync": {}}
                 return copy.deepcopy(self.apps)
