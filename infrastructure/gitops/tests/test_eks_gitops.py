@@ -13,6 +13,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from infrastructure.gitops.argocd.scripts.platform_argo import argo_units
 from infrastructure.gitops.scripts.release import local_release
 from test_legacy_overlay import runtime_overlay
 import yaml
@@ -86,7 +87,7 @@ class EksGitOpsTests(unittest.TestCase):
             for item in [path] if path.is_file() else path.rglob("*"):
                 if item.is_file():
                     files[item.relative_to(ROOT).as_posix()] = item.read_bytes()
-        cls.registration = gitops.argo_units("eks", gitops.Fork(gitops.release.SOURCE).url)[gitops.NAME]
+        cls.registration = argo_units("eks", gitops.Fork(gitops.release.SOURCE).url)[gitops.NAME]
         cls.scaled_files = files.copy()
         path = gitops.APP_PATH + "/overlays/eks/kustomization.yaml"
         config = yaml.safe_load(files[path])

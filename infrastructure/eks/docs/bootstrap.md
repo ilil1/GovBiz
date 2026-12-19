@@ -42,7 +42,9 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config"
 ```
 
 이 명령은 단계별 리소스 개수만 출력합니다. 업무 앱의 Secret·PVC 참조를 읽을 때 EKS Overlay를 렌더링합니다.
-Argo CD 등록 계획은 Git의 [Application](../../gitops/argocd/applications/eks/)과 [AppProject](../../gitops/argocd/projects/) YAML을 직접 읽습니다.
+등록 계획에는 단계별 AppProject와 Application의 이름, 종류, 네임스페이스만 포함합니다.
+공식 차트의 배포 브랜치는 각 차트의 `chart.lock.yaml` 버전으로 결정합니다.
+CI에서 계획의 대상과 [단계별 Kustomization](../../gitops/argocd/applications/eks/)의 렌더링 결과가 일치하는지 확인합니다.
 CI에서 DB·외부 솔루션 차트와 Gateway Overlay를 검증합니다. 오프라인 계획은 실제 이미지 접근 권한이나 키의 유효성을 확인하지 않습니다.
 
 ## 실제 설치
@@ -84,13 +86,13 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 
 [govbiz-eks.yaml](../../gitops/argocd/applications/eks/services/govbiz-eks.yaml)에 자동 동기화와 태그 범위, Core·AI의 `/spec/replicas` 비교 예외를 선언합니다.
 플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 Kustomize가 PDB 5개를 등록합니다. 설치 후 [노드 자동 확장](autoscaling.md)과 [관리 대시보드](argocd-dashboard.md)는 필요한 환경에서 별도로 구성합니다.
-HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. 두 설정이 다르면 검증에서 중단합니다.
+HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. 최초 업무 배포 태그를 발행할 때는 업무 Application 한 건을 읽어 HPA 예외와 배포 설정을 검증합니다.
 설치 도구는 Application의 spec을 수정하지 않습니다.
 
 - 같은 `govbiz.io/bootstrap` 라벨이 있으면 건너뜁니다. 다른 설치의 라벨이 있거나 삭제 중이면 쓰기 전에 중단합니다.
 - 생성 직후 라벨을 기록하기 전에 중단될 수 있습니다. 라벨이 없으면 Kubernetes의 `managedFields`에서 같은 설치 ID의 생성 요청이 `spec`을 관리하는지 확인합니다. 일치하지 않으면 중단합니다. 이 기록은 재시도 구분용이며 접근 권한은 Kubernetes RBAC가 관리합니다.
 - 설치 라벨을 기록할 때 UID와 `resourceVersion`을 함께 보냅니다. 조회 이후 교체되거나 변경된 리소스는 덮어쓰지 않습니다.
-- 한 단계의 일부만 생성됐다면 누락된 항목에만 설치 라벨과 최종 설정을 포함해 `kubectl create -f -`로 생성합니다. 이름이 충돌해도 기존 항목을 수정하거나 삭제하지 않습니다.
+- 한 단계의 일부만 생성됐다면 해당 단계에만 `kubectl kustomize`를 실행합니다. 누락된 항목에만 설치 라벨과 최종 설정을 포함해 `kubectl create -f -`로 생성합니다. 이름이 충돌해도 기존 항목을 수정하거나 삭제하지 않습니다.
 
 여러 리소스 생성은 하나의 트랜잭션이 아닙니다. 일부만 생성된 경우 원인을 해결한 뒤 같은 설정 파일로 다시 실행합니다.
 다른 설치의 namespace·Secret·PVC 등을 자동 인계하거나 삭제하지 않습니다.

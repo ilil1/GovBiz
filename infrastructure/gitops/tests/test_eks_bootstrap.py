@@ -24,6 +24,7 @@ class BootstrapTests(unittest.TestCase):
         settings = fresh.gitops.read_settings()
         with (
             patch.object(fresh, "kube", side_effect=AssertionError),
+            patch.object(fresh.platform, "argo_units", side_effect=AssertionError("Unexpected YAML scan")),
             patch.object(fresh.official, "package", side_effect=AssertionError("CI only")),
             patch.object(Path, "rglob", side_effect=AssertionError("Unexpected chart scan")),
             patch.object(fresh.gitops, "read_settings", return_value=settings),
@@ -42,6 +43,10 @@ class BootstrapTests(unittest.TestCase):
         apps = [r for group in ("platform", "gateway", "apps") for r in self.rows[group]
                 if r["kind"] == "Application"]
         self.assertEqual(len(apps), 11)
+        self.assertTrue(all("spec" not in row for row in apps))
+        raw = subprocess.check_output(["kubectl", "kustomize", str(fresh.platform.ARGO / "applications/eks")])
+        apps = [row for row in yaml.safe_load_all(raw) if row["kind"] == "Application"]
+        fresh.gitops.check_application(apps[-1], fresh.gitops.read_settings())
         self.assertTrue(all(r["spec"]["syncPolicy"]["automated"]["enabled"] for r in apps))
         self.assertEqual(apps[-1]["spec"]["source"]["targetRevision"], ">=1.0.0 <2.0.0")
         for row in apps:
@@ -142,7 +147,10 @@ class BootstrapTests(unittest.TestCase):
                 self.assertEqual(meta.pop("labels"), {"govbiz.io/bootstrap": "ours"})
                 for key in ("uid", "resourceVersion", "managedFields"):
                     meta.pop(key)
-            self.assertCountEqual(list(live.values()), self.rows[stage])
+            self.assertCountEqual(
+                [{"kind": row["kind"], "metadata": row["metadata"]} for row in live.values()],
+                self.rows[stage],
+            )
 
     def test_registered_objects_skipped_and_conflicts_stop_entire_stage(self):
         rows = self.rows["apps"]
@@ -170,16 +178,19 @@ class BootstrapTests(unittest.TestCase):
         with patch.object(fresh, "kube", side_effect=["", "", failure]):
             with self.assertRaises(subprocess.CalledProcessError):
                 fresh.create_registrations("apps", rows, "ours")
-        with patch.object(fresh, "kube", side_effect=[json.dumps(project), "", "", "", failure]) as kube:
+        path = str(fresh.platform.ARGO / "applications/eks/services")
+        rendered = subprocess.check_output(["kubectl", "kustomize", path], text=True)
+        with patch.object(fresh, "kube", side_effect=[json.dumps(project), "", rendered, "", "", failure]) as kube:
             with self.assertRaises(subprocess.CalledProcessError):
                 fresh.create_registrations("apps", rows, "ours")
             calls = kube.call_args_list
-            self.assertIn("appproject/govbiz-eks", calls[2].args)
-            self.assertIn("patch", calls[2].args)
+            self.assertEqual(calls[2].args, ("kustomize", path))
+            self.assertIn("appproject/govbiz-eks", calls[3].args)
+            self.assertIn("patch", calls[3].args)
             self.assertEqual(calls[-1].args[-3:], ("create", "-f", "-"))
             doc = json.loads(calls[-1].kwargs["data"])
             self.assertEqual(doc["metadata"]["labels"], {"govbiz.io/bootstrap": "ours"})
-            self.assertEqual(doc["spec"], rows[1]["spec"])
+            self.assertEqual(doc["spec"], list(yaml.safe_load_all(rendered))[1]["spec"])
 
     def test_resume_label_patch_stops_on_uid_conflict(self):
         rows = self.rows["apps"]
@@ -310,13 +321,17 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "ARGO_HASH", fresh.hashlib.sha256(b"manifest").hexdigest()),
             patch.object(fresh, "plan", return_value=self.rows) as plan,
             patch.object(fresh, "dispatch") as workflow,
-            patch.object(fresh, "verify_baseline") as baseline,
+            patch.object(fresh, "verify_profiles") as baseline,
             patch.object(fresh, "install") as install,
         ):
             fresh.provision(self.inputs, account)
         plan.assert_called_once_with(self.inputs)
         workflow.assert_called_once_with("platform")
-        baseline.assert_called_once_with(fresh.ROOT, sha, "eks", self.rows["platform"] + self.rows["gateway"])
+        expected = {}
+        for profile, name in fresh.platform.OFFICIAL_APPS.items():
+            path = fresh.platform.ARGO / "applications/eks/platform" / profile / f"{name}.yaml"
+            expected[profile] = yaml.safe_load(path.read_text())["spec"]["sources"][1]["targetRevision"]
+        baseline.assert_called_once_with(fresh.ROOT, sha, "eks", {*fresh.DATA_CHARTS, *expected, "api-gateway"}, expected)
         self.assertEqual(ci.call_count, 2)
         install.assert_called_once()
 

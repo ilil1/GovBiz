@@ -76,7 +76,7 @@ EKS 업무 앱은 Git에 선언한 태그 범위와 Core·AI의 HPA 복제 수 �
 
 - [EKS 최초 설치](../../eks/docs/bootstrap.md)와 [플랫폼 등록](../docs/platform-argo.md)에서 환경과 배포 단위를 선택합니다.
 - [로컬 통합 배포](../docs/local-auto-sync.md)와 [독립 평가](../docs/evaluation-kubernetes.md)는 같은 실행기를 중복 관리하지 않도록 구분합니다. 신규 Prefect와 기존 PVC용 Prefect는 같은 Application 이름을 사용합니다.
-- 디렉터리 전체를 일괄 적용하지 않습니다. 기존 등록 스크립트에서 AppProject와 Application을 함께 준비합니다. YAML을 커밋해도 이미 설치한 Argo CD의 Application 자체는 자동으로 바뀌지 않습니다. 등록된 Application은 각자 설정한 소스를 계속 추적합니다.
+- 디렉터리 전체를 일괄 적용하지 않습니다. EKS 최초 설치에서는 단계별 이름과 소유권을 확인하고 `kubectl create -k`로 AppProject와 Application을 함께 등록합니다. YAML을 커밋해도 이미 설치한 Argo CD의 Application 자체는 자동으로 바뀌지 않습니다. 등록된 Application은 각자 설정한 소스를 계속 추적합니다.
 
 ## EKS 대시보드와 퇴거 보호
 

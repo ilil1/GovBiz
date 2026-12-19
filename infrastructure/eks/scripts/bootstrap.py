@@ -16,7 +16,7 @@ import gitops
 from infrastructure.gitops.argocd.scripts import platform_argo as platform
 from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
-from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, verify_baseline
+from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, verify_profiles
 
 ROOT = gitops.ROOT
 EKS = ROOT / "infrastructure/eks"
@@ -92,30 +92,27 @@ def claim(ns, name, size=10):
                      "resources": {"requests": {"storage": f"{size}Gi"}}}}
 
 
+def registration_names(names):
+    return [{"kind": kind, "metadata": {"name": name, "namespace": "argocd"}}
+            for name in names for kind in ("AppProject", "Application")]
+
+
 def plan(config):
-    registrations = platform.argo_units("eks", REPO)
     if config.get("images"):
         raise ValueError("Remove bootstrap images after checking the pinned images in the EKS values files")
     settings = gitops.read_settings()
     secrets_rows = list(secret_objects(config, settings))
     claims = [claim(MSA, n) for n in DATA_CHARTS] + [claim(OBS, n) for n in STORES]
     claims.append(claim(EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
-    units = []
-    for profile in DATA_CHARTS:
-        units.extend(registrations["govbiz-data-" + profile])
+    names = ["govbiz-data-" + profile for profile in DATA_CHARTS]
     inventory = platform.index_inventory(claims)
     secret_names = {row["metadata"]["name"] for row in secrets_rows}
-    for profile, name in platform.OFFICIAL_APPS.items():
-        project, app = registrations[name]
-        namespace = app["spec"]["destination"]["namespace"]
+    for profile, namespace in (("qdrant", MSA), ("prefect", EVAL), ("langfuse", OBS)):
         official.check_inventory(profile, namespace, inventory, secret_names, "eks")
-        units.extend((project, app))
-    gateway = list(registrations["govbiz-api-gateway"])
-    services = list(registrations[gitops.NAME])
-    gitops.check_application(services[1], settings)
+        names.append(platform.OFFICIAL_APPS[profile])
     return {"secrets": secrets_rows, "claims": claims,
-            "platform": units, "gateway": gateway,
-            "apps": services}
+            "platform": registration_names(names), "gateway": registration_names(["govbiz-api-gateway"]),
+            "apps": registration_names([gitops.NAME])}
 
 
 def command(*args, data=None, timeout=90):
@@ -198,16 +195,21 @@ def finish_registration(row, current, installation):
 def create_registrations(stage, rows, installation):
     # Read the entire stage before the first write. A concurrent create must fail.
     states = [registration_state(row, installation) for row in rows]
+    path = platform.ARGO / "applications" / "eks" / REGISTRATION_PATHS[stage]
     if all(state is None for state in states):
-        path = platform.ARGO / "applications" / "eks" / REGISTRATION_PATHS[stage]
         kube("-n", "argocd", "create", "-k", str(path), "--field-manager=govbiz-bootstrap-" + installation)
         states = [registration_state(row, installation) for row in rows]
         if None in states:
             raise ValueError("Incomplete registration: " + stage)
+    elif None in states:
+        # Only interrupted stages need individual manifests for missing objects.
+        documents = yaml.safe_load_all(kube("kustomize", str(path)))
+        retry = {(doc["kind"], doc["metadata"]["namespace"], doc["metadata"]["name"]): doc
+                 for doc in documents}
     for row, state in zip(rows, states, strict=True):
         if state is None:
             # A partial retry must not submit the whole directory again.
-            create_once({**row, "metadata": dict(row["metadata"])}, installation)
+            create_once(retry[row["kind"], "argocd", row["metadata"]["name"]], installation)
         elif state != "registered":
             finish_registration(row, state, installation)
 
@@ -347,10 +349,15 @@ def provision(config, account):
         print("Checking approved platform tags and values branches", flush=True)
         dispatch("platform")
 
+        branches = {}
+        for profile in platform.OFFICIAL_APPS:
+            lock = ROOT / official.UPSTREAM / profile / "chart.lock.yaml"
+            branches[profile] = official.branch(profile, "eks", yaml.safe_load(lock.read_text())["version"])
+
         def baseline():
             command("git", "fetch", "--tags", "origin", "refs/heads/deploy/values/*:refs/remotes/origin/deploy/values/*")
             try:
-                verify_baseline(ROOT, sha, "eks", stages["platform"] + stages["gateway"])
+                verify_profiles(ROOT, sha, "eks", {*DATA_CHARTS, *branches, "api-gateway"}, branches)
             except (ValueError, subprocess.CalledProcessError):
                 return False
             return True

@@ -20,7 +20,6 @@ sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
 import release
 
 sys.path.insert(0, str(ROOT))
-from infrastructure.gitops.argocd.scripts.platform_argo import argo_units
 from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, HOOKS, build, release_files, render_apps, render_release,
     check_eks_runner, git_references, runtime_settings,
@@ -453,7 +452,8 @@ def check_installation(settings):
         for ns, name, _ in release.TARGETS:
             release.require(kube(ns, "deployment", name) is None,
                             "First release requires all five Deployments absent")
-        _, declared = argo_units("eks", Fork(release.SOURCE).url)[NAME]
+        path = ROOT / "infrastructure/gitops/argocd/applications/eks/services" / f"{NAME}.yaml"
+        declared = yaml.safe_load(path.read_text())
         return check_application(declared, settings)
     values = check_application(app, settings)
     managed = public_environment(settings)

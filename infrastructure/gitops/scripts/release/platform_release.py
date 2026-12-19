@@ -194,6 +194,7 @@ def changed_profiles(root, sha, environment, selected=None):
 
 def verify_baseline(root, sha, environment, docs):
     profiles = set()
+    branches = {}
     for doc in docs:
         if doc["kind"] == "Application":
             spec = doc["spec"]
@@ -202,10 +203,7 @@ def verify_baseline(root, sha, environment, docs):
                 profile = next((key for key, (name, _) in official.release_charts(environment).items() if name == chart["chart"]), None)
                 if not profile or "source" in spec:
                     raise ValueError("Unexpected multiple sources")
-                # Only the published values branch and tag can establish deployment readiness.
-                tip = git_bytes(root, "rev-parse", "refs/remotes/origin/" + ref["targetRevision"]).decode().strip()
-                if tip != latest_tags(root, environment).get(profile, (None, None))[1]:
-                    raise ValueError("Fetch and review the published values branch and tag")
+                branches[profile] = ref["targetRevision"]
             else:
                 source = spec["source"]
                 if source["path"] == GATEWAY:
@@ -215,6 +213,15 @@ def verify_baseline(root, sha, environment, docs):
                     if profile not in DATA_CHARTS:
                         raise ValueError("Unknown data release")
             profiles.add(profile)
+    verify_profiles(root, sha, environment, profiles, branches)
+
+
+def verify_profiles(root, sha, environment, profiles, branches):
+    latest = latest_tags(root, environment)
+    for profile, branch in branches.items():
+        tip = git_bytes(root, "rev-parse", "refs/remotes/origin/" + branch).decode().strip()
+        if tip != latest.get(profile, (None, None))[1]:
+            raise ValueError("Fetch and review the published values branch and tag")
     if not profiles or any(changed_profiles(root, sha, environment, profiles)):
         raise ValueError("Fetch release tags and review the latest released inputs before adoption")
 
