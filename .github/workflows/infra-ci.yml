@@ -169,9 +169,10 @@ jobs:
         run: |
           helm lint official-charts/qdrant/*.tgz --strict -f official-charts/qdrant/integration-test/values.yaml
           kubectl kustomize applications/overlays/integration-test >/dev/null
-      - name: Validate isolated evaluation runner and official Prefect chart
+      - name: Validate isolated evaluation runner and official Prefect and Langfuse charts
         run: |
           helm lint official-charts/prefect/*.tgz --strict -f official-charts/prefect/integration-test/values.yaml
+          helm lint official-charts/langfuse/*.tgz --namespace govbiz-observability --strict -f official-charts/langfuse/integration-test/values.yaml
           kubectl kustomize applications/overlays/integration-test/evaluation-runner >/dev/null
       - name: Verify official Prefect with existing SQLite PVC and local runner
         run: |

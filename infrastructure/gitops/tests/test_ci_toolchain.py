@@ -26,6 +26,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "official-charts/qdrant/local/values.yaml"),
             ("kubernetes-manifests", "official-charts/qdrant/integration-test/values.yaml"),
             ("kubernetes-manifests", "official-charts/prefect/integration-test/values.yaml"),
+            ("kubernetes-manifests", "official-charts/langfuse/integration-test/values.yaml"),
             ("kubernetes-manifests", "kubectl kustomize applications/overlays/integration-test/evaluation-runner"),
             ("kubernetes-manifests", "official-charts/prefect/local/values.yaml -f official-charts/prefect/local/existing-pvc.yaml"),
             ("kubernetes-manifests", "helm template prefect official-charts/prefect/*.tgz -n govbiz-evaluation --skip-tests -f official-charts/prefect/local/values.yaml"),

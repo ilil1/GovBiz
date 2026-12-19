@@ -41,6 +41,13 @@ sources:
 
 초기 두 환경의 값은 같은 버전과 설정을 사용합니다. 변경 시 해당 환경 파일만 수정합니다.
 
+## Langfuse 평가 통합 테스트
+
+[테스트 values](langfuse/integration-test/values.yaml)는 [격리 평가 실행](../applications/overlays/integration-test/README.md)에서만 사용합니다.
+공식 차트의 고정 버전과 체크섬을 확인하고, 테스트용 Secret과 임시 저장소를 사용합니다.
+[실행 스크립트](../scripts/smoke/integration_langfuse.py)가 저장소 준비와 버킷 생성을 기다린 뒤 Web과 Worker를 시작합니다.
+실행기가 내부 Service로 프로젝트 인증에 성공해야 평가를 진행합니다. 테스트 종료 시 전용 kind 클러스터와 함께 제거합니다.
+
 ## Langfuse 초기 설치와 애플리케이션 동기화
 
 [Langfuse 2.1.3](langfuse/chart.lock.yaml)의 내장 Redis와 S3 옵션은 각각 Valkey와 SeaweedFS를 설치합니다. GovBiz는 기존 Redis·MinIO와 PostgreSQL·ClickHouse 설정을 유지하기 위해 내장 저장소 배포를 끄고 공식 차트의 `extraManifests`를 사용합니다.

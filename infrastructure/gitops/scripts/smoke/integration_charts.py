@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def prefect(value, namespace, helm="helm"):
-    """Keep the restored SQLite claim and read-only database check in the owned test namespace."""
+    """Initialize a fresh SQLite database only for the dedicated evaluation test."""
     rows = official_charts.render_kind("prefect", namespace, "integration-test", helm)
     if sorted(row["kind"] for row in rows) != ["Deployment", "Service"]:
         raise ValueError("Unexpected Prefect chart resources")
@@ -29,6 +29,13 @@ def prefect(value, namespace, helm="helm"):
     pod["nodeSelector"] = {"kubernetes.io/hostname": value["storage"]["node"]}
     policy = yaml.safe_load((ROOT / "official-charts/prefect/local/networkpolicy.yaml").read_text())
     policy["metadata"]["namespace"] = namespace
+    if namespace.startswith("govbiz-evaluation-test-"):
+        # Empty, dedicated claim. The restored DB path below remains migration-free.
+        for entry in container["env"]:
+            if entry["name"] in ("PREFECT_API_DATABASE_MIGRATE_ON_START", "PREFECT_API_BLOCKS_REGISTER_ON_START"):
+                entry["value"] = "true"
+        container["imagePullPolicy"] = "IfNotPresent"
+        return [policy, service, deploy]
     fixture = yaml.safe_load((ROOT / "official-charts/prefect/local/existing-pvc.yaml").read_text())["server"]
     init, = fixture["extraInitContainers"]
     init.update(image=container["image"], imagePullPolicy="Never")

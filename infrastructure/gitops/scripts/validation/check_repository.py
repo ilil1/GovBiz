@@ -23,6 +23,7 @@ REQUIRED = (
     "official-charts/qdrant/local/values.yaml",
     "official-charts/qdrant/integration-test/values.yaml",
     "official-charts/prefect/integration-test/values.yaml",
+    "official-charts/langfuse/integration-test/values.yaml",
     "applications/overlays/integration-test/evaluation-runner/kustomization.yaml",
     "docs/local-auto-sync.md",
     "kind/README.md",

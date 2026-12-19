@@ -1,4 +1,4 @@
-"""Disposable kind/Compose HTTP smoke, optionally including a free Kubernetes evaluation."""
+"""Disposable Compose bridge and optional backup and restoration checks."""
 
 import argparse
 import json
@@ -73,17 +73,17 @@ def main():
     parser.add_argument(
         "--evaluate",
         action="store_true",
-        help="Also run isolated Kubernetes Ops evaluation and restart checks",
+        help="Create free evaluation fixtures and test Ops recovery and backups",
     )
     parser.add_argument("--helm", default="helm")
     parser.add_argument(
-        "--evaluation-runtime",
+        "--verify-restored-history",
         action="store_true",
-        help="After --evaluate, restore and run Prefect and the evaluation runner in Kubernetes",
+        help="After --evaluate, verify restored Prefect and Ops history without submitting new runs",
     )
     args = parser.parse_args()
-    if args.evaluation_runtime and not args.evaluate:
-        parser.error("--evaluation-runtime requires --evaluate")
+    if args.verify_restored_history and not args.evaluate:
+        parser.error("--verify-restored-history requires --evaluate")
     if args.report.exists():
         parser.error("Report must be a new file")
     if "v0.33.0" not in execute([args.kind, "version"]):
@@ -335,7 +335,7 @@ def main():
                     args.kind,
                     args.helm,
                     report,
-                    evaluation_runtime=args.evaluation_runtime,
+                    verify_restored_history=args.verify_restored_history,
                 )
             report["status"] = "PASS"
             print(

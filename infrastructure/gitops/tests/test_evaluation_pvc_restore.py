@@ -976,7 +976,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", checks[0])
         self.assertEqual(
             workflow["jobs"]["merge-readiness"]["needs"],
-            ["changes", "integration", "cancellation", "kubernetes"],
+            ["changes", "integration", "cancellation", "kubernetes", "evaluation"],
         )
 
     def test_only_store_data_and_db_verified_links_reach_kubernetes(self):

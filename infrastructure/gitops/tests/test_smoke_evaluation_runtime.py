@@ -65,7 +65,7 @@ class RuntimeTests(unittest.TestCase):
         }
         images["prefect"] = PREFECT_IMAGE
         rows = smoke.render_integration(
-            smoke.bundle(images, PROJECT + "-control-plane", "http://172.20.0.2:3000"),
+            smoke.bundle(images, PROJECT + "-control-plane"),
             "govbiz-evaluation-restore-abc123",
         )
         for name, resources in rows.items():
@@ -83,7 +83,7 @@ class RuntimeTests(unittest.TestCase):
         }
         images["prefect"] = PREFECT_IMAGE
         rows = smoke.render_integration(
-            smoke.bundle(images, PROJECT + "-control-plane", "http://172.20.0.2:3000"),
+            smoke.bundle(images, PROJECT + "-control-plane"),
             "govbiz-evaluation-restore-abc123",
         )
         self.assertEqual(set(rows), {"prefect", "evaluation-runner"})
@@ -104,6 +104,7 @@ class RuntimeTests(unittest.TestCase):
             )
             if name == "evaluation-runner":
                 env = {row["name"]: row.get("value") for row in container["env"]}
+                self.assertEqual(env["LANGFUSE_BASE_URL"], check_evaluation.LANGFUSE_ORIGIN)
                 self.assertEqual(env["OPENAI_API_KEY"], "")
                 self.assertEqual(env["LLMOPS_LIVE_ENABLED"], "false")
                 self.assertNotIn("LLMOPS_RAG_LIVE_ENABLED", env)
@@ -116,7 +117,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_evaluation_rejects_live_mode_and_unowned_namespace_before_rendering(self):
         images = {"prefect": PREFECT_IMAGE, "evaluation-runner": f"govbiz/evaluation-runner:{PROJECT}"}
-        values = smoke.bundle(images, PROJECT + "-control-plane", "http://172.20.0.2:3000")
+        values = smoke.bundle(images, PROJECT + "-control-plane")
         with patch.object(smoke.integration_charts.official_charts, "render_kind") as render:
             with self.assertRaises(ValueError):
                 smoke.render_integration(values, "govbiz-evaluation")
@@ -147,7 +148,6 @@ class RuntimeTests(unittest.TestCase):
                         settings,
                         [],
                         {},
-                        "kind",
                         "helm",
                         "secret",
                         {},
@@ -491,14 +491,14 @@ class RuntimeTests(unittest.TestCase):
         )
         checks = [
             step
-            for step in workflow["jobs"]["kubernetes"]["steps"]
-            if "--evaluation-runtime" in step.get("run", "")
+            for step in workflow["jobs"]["evaluation"]["steps"]
+            if "scripts/smoke/smoke_evaluation.py" in step.get("run", "")
         ]
         self.assertEqual(len(checks), 1)
         self.assertNotIn("if", checks[0])
         self.assertNotIn("continue-on-error", checks[0])
-        self.assertIn("--evaluate ", checks[0]["run"])
-        self.assertEqual(workflow["jobs"]["merge-readiness"]["needs"], ["changes", "integration", "cancellation", "kubernetes"])
+        self.assertNotIn("smoke_ops_bridge", checks[0]["run"])
+        self.assertEqual(workflow["jobs"]["merge-readiness"]["needs"], ["changes", "integration", "cancellation", "kubernetes", "evaluation"])
 
     def deployment_failure(
         self, *, at_rollout=False, network_result=None, authentication_error=False
@@ -590,12 +590,11 @@ class RuntimeTests(unittest.TestCase):
                     "cleanupComplete": True,
                 },
             ) as network_probe,
-            patch.object(smoke, "langfuse_url", return_value="http://172.20.0.2:3000"),
             patch.object(smoke.pvc, "restored_pvcs", side_effect=restored),
             patch.object(
-                smoke,
-                "render_integration",
-                return_value={"prefect": [{"kind": "Deployment"}]},
+                smoke.integration_charts,
+                "prefect",
+                return_value=[{"kind": "Deployment"}],
             ) as render,
             self.assertRaises(
                 subprocess.CalledProcessError if at_rollout else ValueError
@@ -606,7 +605,6 @@ class RuntimeTests(unittest.TestCase):
                 settings,
                 [],
                 {},
-                "kind",
                 "helm",
                 "secret",
                 {},
@@ -648,38 +646,26 @@ class RuntimeTests(unittest.TestCase):
                 "pvc-created",
                 *(["diagnosed"] if at_rollout else []),
                 "pvc-deleted",
-                "tag-deleted",
             ],
         )
         values = render.call_args.args[0]
-        self.assertEqual(values["prefect"]["image"], PREFECT_IMAGE)
+        self.assertEqual(values["image"], PREFECT_IMAGE)
         commands = [call.args[0] for call in execute.call_args_list]
-        local_images = [f"govbiz/evaluation-runner:{PROJECT}"]
-        self.assertEqual(
-            [args for args in commands if args[:3] == ["docker", "image", "tag"]],
-            [["docker", "image", "tag", IMAGE_ID, image] for image in local_images],
-        )
-        self.assertEqual(
-            [args for args in commands if args[:3] == ["kind", "load", "docker-image"]],
-            [["kind", "load", "docker-image", *local_images, "--name", PROJECT]],
-        )
-        self.assertEqual(
-            [args for args in commands if args[:3] == ["docker", "image", "rm"]],
-            [["docker", "image", "rm", image] for image in reversed(local_images)],
-        )
+        self.assertFalse(any(cmd[:3] in (["docker", "image", "tag"], ["kind", "load", "docker-image"])
+                             for cmd in commands))
         evidence = report["evaluation_kubernetes_runtime"]
         self.assertEqual(evidence["status"], "FAIL")
         self.assertFalse(evidence["cleanup_complete"])
         self.assertNotIn("token", json.dumps(evidence))
         self.assertEqual("rollout_failure" in evidence, at_rollout)
 
-    def test_deployment_failure_cleans_pvcs_and_tags_without_reporting_success(self):
+    def test_deployment_failure_cleans_pvcs_without_reporting_success(self):
         self.deployment_failure()
 
     def test_langfuse_authentication_failure_blocks_network_and_storage_setup(self):
         self.deployment_failure(authentication_error=True)
 
-    def test_rollout_is_diagnosed_before_namespace_and_tags_are_deleted(self):
+    def test_rollout_is_diagnosed_before_namespace_is_deleted(self):
         self.deployment_failure(at_rollout=True)
 
     def test_network_failure_or_wrong_profile_blocks_runtime_before_creating_pvcs(self):

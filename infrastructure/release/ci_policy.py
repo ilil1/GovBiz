@@ -39,7 +39,8 @@ WORKFLOW_JOBS = {
     "llmops-ci.yml": {
         "integration": ("Answer evaluation pipeline with local servers",),
         "cancellation": ("Offline cancellation and budget recovery",),
-        "kubernetes": ("Kubernetes evaluation and restore",),
+        "kubernetes": ("Kubernetes backup and restore",),
+        "evaluation": ("Fresh Kubernetes evaluation",),
     },
 }
 SUMMARY_NAMES = dict(

@@ -402,25 +402,30 @@ jobs:
   kubernetes:
     needs: changes
     if: ${{ contains(fromJSON(needs.changes.outputs.selected), 'kubernetes') }}
-    name: Kubernetes evaluation and restore
+    name: Kubernetes backup and restore
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 65
     # Build from this checkout in a fresh runner. Each smoke owns its disposable cluster.
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &evaluation-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
+      - &evaluation-uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9
         with:
           version: '0.12.5'
           python-version: '3.12'
           working-directory: llm-evaluation-pipelines
-      - name: Bundle runner dependency metadata
+      - &evaluation-bundle
+        name: Bundle runner dependency metadata
         run: python3 infrastructure/llmops/scripts/bundle_runner_inputs.py
-      - name: Install locked evaluation dependencies
+      - &evaluation-python
+        name: Install locked evaluation dependencies
         working-directory: llm-evaluation-pipelines
         run: uv sync --locked --extra dev --group integration
-      - name: Set up pnpm and Node.js
+      - &evaluation-node
+        name: Set up pnpm and Node.js
         uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
         with:
           version: 11.22.0
@@ -433,7 +438,8 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm --dir frontend/web exec playwright-core install --with-deps --only-shell chromium
-      - name: Install pinned kind, kubectl and Helm for isolated Kubernetes evaluation
+      - &evaluation-tools
+        name: Install pinned kind, kubectl and Helm for isolated Kubernetes evaluation
         shell: bash
         run: |
           set -euo pipefail
@@ -465,10 +471,10 @@ jobs:
           path: work/llmops-ci/evaluation-pvc.json
           if-no-files-found: warn
           retention-days: 7
-      - name: Verify Ops recovery and restored Kubernetes evaluation runtime
+      - name: Verify Ops backup and restored Prefect history
         # This smoke creates and cleans up its own cluster, images and synthetic data.
-        timeout-minutes: 40
-        run: llm-evaluation-pipelines/.venv/bin/python -B infrastructure/gitops/scripts/smoke/smoke_ops_bridge.py --evaluate --evaluation-runtime --report work/llmops-ci/ops-bridge.json
+        timeout-minutes: 50
+        run: llm-evaluation-pipelines/.venv/bin/python -B infrastructure/gitops/scripts/smoke/smoke_ops_bridge.py --evaluate --verify-restored-history --report work/llmops-ci/ops-bridge.json
       - name: Preserve isolated Compose bridge evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -478,10 +484,36 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  evaluation:
+    needs: changes
+    if: ${{ contains(fromJSON(needs.changes.outputs.selected), 'evaluation') }}
+    name: Fresh Kubernetes evaluation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - *evaluation-checkout
+      - *evaluation-uv
+      - *evaluation-bundle
+      - *evaluation-python
+      - *evaluation-node
+      - name: Install locked web dependencies
+        run: pnpm install --frozen-lockfile
+      - *evaluation-tools
+      - name: Run free evaluation on fresh Kubernetes storage
+        run: llm-evaluation-pipelines/.venv/bin/python -B infrastructure/gitops/scripts/smoke/smoke_evaluation.py --report work/llmops-ci/kind-evaluation.json
+      - name: Preserve independent evaluation evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: llmops-kind-evaluation-${{ github.sha }}
+          path: work/llmops-ci/kind-evaluation.json
+          if-no-files-found: warn
+          retention-days: 7
+
   merge-readiness:
     name: Required CI / LLMOps
     if: ${{ always() }}
-    needs: [changes, integration, cancellation, kubernetes]
+    needs: [changes, integration, cancellation, kubernetes, evaluation]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     defaults:

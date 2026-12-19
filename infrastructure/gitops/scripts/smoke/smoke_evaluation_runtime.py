@@ -1,11 +1,10 @@
-"""Run the evaluation chart on restored PVCs in the bridge smoke's owned cluster.
+"""Shared checks for fresh evaluations and independent history restoration.
 
 No standalone CLI or personal cluster target. The caller owns and deletes the
-cluster and Compose fixtures. Langfuse remains an explicit Compose dependency.
+cluster and Compose fixtures. Restored history checks never start a runner or submit new evaluations.
 """
 
 import base64
-import ipaddress
 import json
 import re
 import subprocess
@@ -67,32 +66,7 @@ def collect(sources):
     }
 
 
-def langfuse_url(compose, env, project):
-    """Connect only this disposable kind node to its owned observation fixture."""
-    identity = execute(compose + ["ps", "-q", "langfuse-web"], env=env).strip()
-    if not re.fullmatch(r"[a-f0-9]{64}", identity):
-        raise ValueError("The isolated Langfuse fixture is missing")
-    item = snapshot.storage.inspect(identity)
-    network = project + "_default"
-    labels = item["Config"].get("Labels") or {}
-    info = json.loads(execute(["docker", "network", "inspect", network]))[0]
-    if (
-        labels.get("com.docker.compose.project") != project
-        or labels.get("com.docker.compose.service") != "langfuse-web"
-        or not item["State"]["Running"]
-        or info.get("Driver") != "bridge"
-        or (info.get("Labels") or {}).get("com.docker.compose.project") != project
-    ):
-        raise ValueError("Langfuse fixture ownership differs")
-    address = item["NetworkSettings"]["Networks"][network]["IPAddress"]
-    parsed = ipaddress.ip_address(address)
-    if parsed.version != 4 or not parsed.is_private or parsed.is_loopback:
-        raise ValueError("Expected an internal fixture address")
-    execute(["docker", "network", "connect", network, project + "-control-plane"])
-    return f"http://{address}:3000"
-
-
-def bundle(images, node, observation_url):
+def bundle(images, node):
     # Exercise the deployment profiles, including each component's resources.
     # Only fixture identities, routes and activation differ in the owned CI cluster.
     values = check_evaluation.local_templates()
@@ -104,14 +78,14 @@ def bundle(images, node, observation_url):
         }
     values["evaluation-runner"]["runner"] = {
         "opsApiUrl": "http://ops-service.govbiz-msa.svc.cluster.local:8000",
-        "langfuseUrl": observation_url,
+        "langfuseUrl": check_evaluation.LANGFUSE_ORIGIN,
     }
     return values
 
 
 def render_integration(values, namespace, helm="helm"):
     check_evaluation.validate_bundle(values)
-    if not namespace.startswith("govbiz-evaluation-restore-") or any(
+    if not re.fullmatch(r"govbiz-evaluation-(?:restore|test)-[0-9a-f]{6,12}", namespace) or any(
         v.get("allowLocalImages") is not True or v.get("liveEvaluation") or v.get("replicas") != 1
         for v in values.values()
     ):
@@ -119,7 +93,7 @@ def render_integration(values, namespace, helm="helm"):
     check_evaluation.validate_component("prefect", values["prefect"], namespace)
     runner = values["evaluation-runner"]
     if runner["storage"]["existingClaim"] != "results":
-        raise ValueError("Expected the restored results claim")
+        raise ValueError("Expected the isolated results claim")
     overlay = integration_charts.ROOT / "applications/overlays/integration-test/evaluation-runner"
     return {
         "prefect": integration_charts.prefect(values["prefect"], namespace, helm),
@@ -494,26 +468,126 @@ def preserved(nk, password, expected):
     return records
 
 
+def check_network(kube, node, helm, evidence):
+    network = evaluation_network_probe.exercise(kube, node, helm=helm)
+    evidence["network_policy_probe"] = network
+    if (
+        network.get("status") != "ENFORCED"
+        or network.get("policyProfile") != "evaluation_chart"
+        or network.get("networkPolicyEnforcementVerified") is not True
+        or network.get("runnerClusterEgressVerified") is not True
+        or network.get("langfuseClusterEgressVerified") is not True
+        or network.get("serviceClusterIPVerified") is not True
+        or network.get("serviceDnsVerified") is not True
+        or network.get("cleanupComplete") is not True
+    ):
+        raise ValueError("Evaluation chart network enforcement and cleanup must pass")
+
+
+def evaluate(state, nk, ek, password, web_env, evidence):
+    """Run the free contract on empty stores, restart both pods and verify history."""
+    from infrastructure.gitops.scripts.smoke.smoke_ops_evaluation import free_evaluation
+
+    fresh = free_evaluation(
+        state / "kubernetes-evaluation.json", password, web_env, nk=nk, seed=True
+    )
+    if not fresh.get("duplicate_request_same_flow") or not fresh.get(
+        "background_sync_without_detail"
+    ):
+        raise ValueError(
+            "Missing duplicate request or background sync evidence"
+        )
+    evidence["evaluation"] = fresh
+    completed = {
+        fresh["request_id"]: {
+            "flow_id": fresh["prefect_flow_run_id"],
+            "execution_spec_sha256": fresh["execution_spec_sha256"],
+            "report_sha256": artifacts.read_completed_report(
+                password, fresh["request_id"]
+            ),
+        },
+    }
+    before = preserved(nk, password, completed)
+    evidence["replacements"] = {}
+    # Stop the only writer before replacing its database server.
+    execute(ek + ["scale", "deployment/evaluation-runner", "--replicas=0"])
+    execute(
+        ek
+        + [
+            "wait",
+            "--for=delete",
+            "pod",
+            "-l",
+            "app.kubernetes.io/name=evaluation-runner",
+            "--timeout=120s",
+        ],
+        timeout=135,
+    )
+    evidence["replacements"]["prefect"] = restart(ek, "prefect", evidence)
+    execute(ek + ["scale", "deployment/evaluation-runner", "--replicas=1"])
+    rollout(ek, "evaluation-runner", evidence, seconds=180)
+    new_runner = pod_identity(ek, "evaluation-runner")
+    old_runner = evidence["pods"]["evaluation-runner"]
+    if (
+        new_runner["uid"] == old_runner["uid"]
+        or new_runner["image_id"] != old_runner["image_id"]
+    ):
+        raise ValueError("Runner replacement was not verified")
+    evidence["replacements"]["evaluation-runner"] = {
+        "before": old_runner,
+        "after": new_runner,
+    }
+    if preserved(nk, password, completed) != before:
+        raise ValueError(
+            "Pod replacement changed completed execution records"
+        )
+    after = free_evaluation(
+        state / "kubernetes-evaluation-restarted.json",
+        password,
+        web_env,
+        nk=nk,
+    )
+    if after["request_id"] in completed or after["prefect_flow_run_id"] in {
+        row["flow_id"] for row in completed.values()
+    }:
+        raise ValueError(
+            "Restarted runner did not accept a distinct evaluation"
+        )
+    evidence["evaluation_after_restart"] = after
+    if preserved(nk, password, completed) != before:
+        raise ValueError("New evaluation changed preserved records")
+    preserved(
+        nk,
+        password,
+        {
+            after["request_id"]: {
+                "flow_id": after["prefect_flow_run_id"],
+                "execution_spec_sha256": after["execution_spec_sha256"],
+                "report_sha256": artifacts.read_completed_report(
+                    password, after["request_id"]
+                ),
+            }
+        },
+    )
+
+
 def verify(
     state,
     settings,
     compose,
     compose_env,
-    kind,
     helm,
     password,
     web_env,
     expected,
     report,
 ):
-    from infrastructure.gitops.scripts.smoke.smoke_ops_evaluation import free_evaluation, set_admission
-
     evidence = report["evaluation_kubernetes_runtime"] = {
         "status": "FAIL",
-        "scope": "disposable_kubernetes_evaluation_runtime",
+        "scope": "restored_evaluation_history",
         "personal_environment_verified": False,
         "production_cutover": False,
-        "observability_runtime": "isolated_compose",
+        "observability_runtime": "source_only",
         "cleanup_complete": False,
     }
     project = settings.get("cluster", "")
@@ -559,213 +633,59 @@ def verify(
     runner_env = snapshot.storage.environment(
         snapshot.storage.inspect(containers["evaluation-runner"]["Id"])
     )
-    evidence["langfuse_authentication"] = evaluation_langfuse.verify(
+    evidence["source_langfuse_authentication"] = evaluation_langfuse.verify(
         project, runner_env
     )
-    network = evaluation_network_probe.exercise(
-        kube, project + "-control-plane", helm=helm
-    )
-    evidence["network_policy_probe"] = network
-    if (
-        network.get("status") != "ENFORCED"
-        or network.get("policyProfile") != "evaluation_chart"
-        or network.get("networkPolicyEnforcementVerified") is not True
-        or network.get("runnerClusterEgressVerified") is not True
-        or network.get("langfuseClusterEgressVerified") is not True
-        or network.get("serviceClusterIPVerified") is not True
-        or network.get("serviceDnsVerified") is not True
-        or network.get("cleanupComplete") is not True
+    check_network(kube, project + "-control-plane", helm, evidence)
+
+    with pvc.restored_pvcs(kube, project + "-control-plane", stores, volumes.volume_evidence(expected)) as (
+        namespace,
+        proof,
     ):
-        raise ValueError("Evaluation chart network enforcement and cleanup must pass")
-    observation_url = langfuse_url(compose, compose_env, project)
-    local_images = {"evaluation-runner": "govbiz/evaluation-runner:" + project}
-    # The restore helper pulls this original reference. Kubelet credential
-    # records are repository-scoped: retagging it as govbiz/prefect can make
-    # Never reject the cached image even when the alias exists in CRI.
-    images = {"prefect": prefect_image, **local_images}
-    tagged = []
-    try:
-        for component, image in local_images.items():
-            execute(["docker", "image", "tag", containers[component]["Image"], image])
-            tagged.append(image)
+        evidence["restored_pvc"] = proof
+        ek = kube + ["-n", namespace]
+        value = check_evaluation.local_templates()["prefect"]
+        value.update(replicas=1, allowLocalImages=True, image=prefect_image,
+                     storage={"existingClaim": "prefect", "node": project + "-control-plane"})
+        check_evaluation.validate_component("prefect", value, namespace)
+        for row in integration_charts.prefect(value, namespace, helm):
+            execute(ek + ["create", "-f", "-"], data=json.dumps(row))
+        rollout(ek, "prefect", evidence)
+        switch_ops(nk, namespace)
+        # restored_core intentionally leaves the source scaled to zero after
+        # proving its copied DB. Both web forwards need a running target.
+        evidence["core_resume"] = resume_core(nk, report)
+        with web_session(nk, web_env):
+            before = preserved(nk, password, expected)
+            evidence["restored_evaluations"] = len(before)
+            evidence["prefect_restart"] = restart(ek, "prefect", evidence)
+            if preserved(nk, password, expected) != before:
+                raise ValueError("Restored records changed after Prefect restart")
+        # Stop Ops before the restored Prefect volume is removed.
+        execute(nk + ["scale", "deployment/ops-service", "--replicas=0"])
         execute(
-            [kind, "load", "docker-image", *local_images.values(), "--name", project],
-            timeout=600,
+            nk
+            + [
+                "wait",
+                "--for=delete",
+                "pod",
+                "-l",
+                "app.kubernetes.io/name=ops-service",
+                "--timeout=120s",
+            ],
+            timeout=135,
         )
-        with pvc.restored_pvcs(kube, project + "-control-plane", stores, volumes.volume_evidence(expected)) as (
-            namespace,
-            proof,
-        ):
-            evidence["restored_pvc"] = proof
-            ek = kube + ["-n", namespace]
-            # Keep the restore's deny-all policy: only the chart's explicit
-            # ingress/egress permissions may enable runtime traffic.
-            for name, data in (
-                (
-                    "llmops-runner",
-                    {
-                        key: runner_env[key]
-                        for key in (
-                            "LLMOPS_BUDGET_TOKEN",
-                            "LANGFUSE_PUBLIC_KEY",
-                            "LANGFUSE_SECRET_KEY",
-                        )
-                    },
-                ),
-            ):
-                execute(
-                    ek + ["create", "-f", "-"],
-                    data=json.dumps(
-                        {
-                            "apiVersion": "v1",
-                            "kind": "Secret",
-                            "metadata": {"name": name, "namespace": namespace},
-                            "stringData": data,
-                        }
-                    ),
-                )
-            rendered = render_integration(
-                bundle(images, project + "-control-plane", observation_url),
-                namespace,
-                helm,
-            )
-            for component in ("prefect", "evaluation-runner"):
-                for resource in rendered[component]:
-                    if component == "evaluation-runner" and resource["kind"] == "Deployment":
-                        mount_replay_inputs(ek, resource)
-                    execute(ek + ["create", "-f", "-"], data=json.dumps(resource))
-                rollout(ek, component, evidence)
-            evidence["pods"] = {name: pod_identity(ek, name) for name in images}
-            switch_ops(nk, namespace)
-            # restored_core intentionally leaves the source scaled to zero after
-            # proving its copied DB. Both web forwards need a running target.
-            evidence["core_resume"] = resume_core(nk, report)
-            evidence["admission_resume"] = set_admission(
-                nk, "resume", report["backup_admission_pause"]["version"]
-            )
-            with web_session(nk, web_env):
-                before = preserved(nk, password, expected)
-                evidence["restored_evaluations"] = len(before)
-                fresh = free_evaluation(
-                    state / "kubernetes-evaluation.json", password, web_env, nk=nk
-                )
-                if not fresh.get("duplicate_request_same_flow") or not fresh.get(
-                    "background_sync_without_detail"
-                ):
-                    raise ValueError(
-                        "Missing duplicate request or background sync evidence"
-                    )
-                if fresh["request_id"] in expected or fresh["prefect_flow_run_id"] in {
-                    row["flow_id"] for row in expected.values()
-                }:
-                    raise ValueError(
-                        "A new evaluation must create a new execution identity"
-                    )
-                evidence["evaluation"] = fresh
-                completed = {
-                    **expected,
-                    fresh["request_id"]: {
-                        "flow_id": fresh["prefect_flow_run_id"],
-                        "execution_spec_sha256": fresh["execution_spec_sha256"],
-                        "report_sha256": artifacts.read_completed_report(
-                            password, fresh["request_id"]
-                        ),
-                    },
-                }
-                before = preserved(nk, password, completed)
-                evidence["replacements"] = {}
-                # Stop the only writer before replacing its database server.
-                execute(ek + ["scale", "deployment/evaluation-runner", "--replicas=0"])
-                execute(
-                    ek
-                    + [
-                        "wait",
-                        "--for=delete",
-                        "pod",
-                        "-l",
-                        "app.kubernetes.io/name=evaluation-runner",
-                        "--timeout=120s",
-                    ],
-                    timeout=135,
-                )
-                for component in ("prefect",):
-                    evidence["replacements"][component] = restart(
-                        ek, component, evidence
-                    )
-                execute(ek + ["scale", "deployment/evaluation-runner", "--replicas=1"])
-                rollout(ek, "evaluation-runner", evidence, seconds=180)
-                new_runner = pod_identity(ek, "evaluation-runner")
-                old_runner = evidence["pods"]["evaluation-runner"]
-                if (
-                    new_runner["uid"] == old_runner["uid"]
-                    or new_runner["image_id"] != old_runner["image_id"]
-                ):
-                    raise ValueError("Runner replacement was not verified")
-                evidence["replacements"]["evaluation-runner"] = {
-                    "before": old_runner,
-                    "after": new_runner,
-                }
-                if preserved(nk, password, completed) != before:
-                    raise ValueError(
-                        "Pod replacement changed completed execution records"
-                    )
-                after = free_evaluation(
-                    state / "kubernetes-evaluation-restarted.json",
-                    password,
-                    web_env,
-                    nk=nk,
-                )
-                if after["request_id"] in completed or after["prefect_flow_run_id"] in {
-                    row["flow_id"] for row in completed.values()
-                }:
-                    raise ValueError(
-                        "Restarted runner did not accept a distinct evaluation"
-                    )
-                evidence["evaluation_after_restart"] = after
-                if preserved(nk, password, completed) != before:
-                    raise ValueError("New evaluation changed preserved records")
-                preserved(
-                    nk,
-                    password,
-                    {
-                        after["request_id"]: {
-                            "flow_id": after["prefect_flow_run_id"],
-                            "execution_spec_sha256": after["execution_spec_sha256"],
-                            "report_sha256": artifacts.read_completed_report(
-                                password, after["request_id"]
-                            ),
-                        }
-                    },
-                )
-            # No rollback to the old Compose database after new writes. This
-            # fixture cluster is about to be deleted by the outer smoke owner.
-            execute(nk + ["scale", "deployment/ops-service", "--replicas=0"])
-            execute(
-                nk
-                + [
-                    "wait",
-                    "--for=delete",
-                    "pod",
-                    "-l",
-                    "app.kubernetes.io/name=ops-service",
-                    "--timeout=120s",
-                ],
-                timeout=135,
-            )
-        if (
-            stopped_sources(compose, compose_env, project)[1] != sources
-            or collect(sources) != stores
-        ):
-            raise ValueError(
-                "Kubernetes evaluation changed the original Compose stores"
-            )
-        evidence.update(
-            source_stores_unchanged=True,
-            model_api_calls=0,
-            network_policy_enforcement_verified=True,
-            network_policy_scope="single_node_synthetic_chart_ingress_runner_cluster_egress_pod_service_dns",
+    if (
+        stopped_sources(compose, compose_env, project)[1] != sources
+        or collect(sources) != stores
+    ):
+        raise ValueError(
+            "Kubernetes evaluation changed the original Compose stores"
         )
-    finally:
-        for image in reversed(tagged):
-            execute(["docker", "image", "rm", image], timeout=60)
+    evidence.update(
+        source_stores_unchanged=True,
+        model_api_calls=0,
+        network_policy_enforcement_verified=True,
+        network_policy_scope="single_node_synthetic_chart_ingress_runner_cluster_egress_pod_service_dns",
+    )
     evidence.update(status="PASS", cleanup_complete=True)

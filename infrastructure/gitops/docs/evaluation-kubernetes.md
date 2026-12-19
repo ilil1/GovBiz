@@ -862,11 +862,11 @@ DNS 조회 실패·다른 IP 응답은 접근 차단 성공이 아니라 오류�
 정책 전파는 최대 240초의 관찰 구간에서 전체 24개 결과가 세 번 연속 일치해야 통과한다.
 진행 중인 요청에는 별도의 제한 시간이 있다. 기존 기본 검사의 45초 관찰 구간은 유지한다.
 
-LLMOps CI의 기존 `--evaluation-runtime` 단계에서도 이 모드를 필수 실행한다. Base 프로파일의
+평가와 복원 CI 작업은 각각 이 검사를 실행한다. Base 프로파일의
 집행 검증, Service ClusterIP·DNS·실행기의 클러스터 및 Langfuse 대역 egress 확인과 임시 자원
-정리가 모두 성공해야 평가 PVC 복원·런타임 기동 단계로 진행한다. 실패·
+정리가 모두 성공해야 해당 작업의 PVC 준비와 서비스 기동을 진행한다. 실패·
 불명확·다른 프로파일 결과는 통과시키지 않는다. 보고서는
-`evaluation_kubernetes_runtime.network_policy_probe`에 남긴다. 추가 클러스터를 만들거나 기존
+평가 보고서의 `network_policy_probe`와 복원 보고서의 `evaluation_kubernetes_runtime.network_policy_probe`에 남긴다. 추가 클러스터를 만들거나 기존
 실행 환경을 중지하지 않고, CI가 소유한 kind 클러스터를 사용한다.
 
 성공 시 `serviceClusterIPVerified=true`, `serviceDnsVerified=true`, `runnerClusterEgressVerified=true`,
@@ -1278,50 +1278,41 @@ Kubernetes 명령 대역으로 이력 불일치·응답 크기 초과·재시작
 
 ## 격리 Kubernetes에서 실제 평가 실행 검증
 
-LLMOps CI의 기존 격리 통합 검증에 `--evaluation-runtime` 단계를 연결했다.
-`smoke_ops_bridge.py --evaluate --evaluation-runtime --report <새 보고서 경로>`로 실행하며,
-도구가 직접 만든 클러스터·Compose 프로젝트만 사용한다. 개인 클러스터를 지정하는 옵션은 없다.
+LLMOps CI에서 평가와 백업·복원은 별도 작업으로 실행한다. 각 작업은 새 kind 클러스터와 임시 인증정보를 만들고 종료 시 정리한다.
+두 작업은 서로의 이미지, 데이터나 보고서를 전달받지 않는다. 아래 명령은 저장소 루트에서 실행한다.
+Docker, kind v0.33.0, kubectl, Helm 4.3.0, Node.js, pnpm과 평가용 Python 의존성이 필요하다.
+두 테스트가 로컬 웹 포트를 공유하므로 같은 컴퓨터에서는 한 번에 하나씩 실행한다.
 
-실행 흐름은 `관리자 HTTP 로그인 → Kubernetes Ops API → Kubernetes Prefect → Kubernetes 실행기
-→ Ops 결과 저장 → Ops MySQL → 인증된 결과 조회`다. Langfuse는 이 검증의
-격리 Compose에 유지하며, 관측 서비스까지 Kubernetes로 이전했다고 보고하지 않는다.
+### 빈 저장소에서 평가 실행
 
-1. 기존 격리 MySQL·볼륨 복원 검증을 먼저 완료한다. Ops API·sync와 Compose 평가 writer가 정지한
-   상태에서 실제 Prefect SQLite와 완료 보고서를 읽는다. 개인 백업·운영 데이터는 사용하지 않는다.
-2. 격리 Compose의 Langfuse 프로젝트 인증과 위 Base 정책의 합성 통신 검사·임시 자원 정리를
-   먼저 통과해야 한다. 인증 결과는 `evaluation_kubernetes_runtime.langfuse_authentication`에 남긴다.
-   그 뒤 기존 PVC 복원
-   도구로 새 namespace·StorageClass·PVC 2개에 복원하고 실행 ID·보고서 해시·권한을
-   검증한다. 앞의 최소 합성 SQLite 대신 실제 평가에 사용했던 Prefect 스키마를 그대로 사용한다.
-3. [Prefect 공식 차트 설정](../official-charts/prefect/integration-test/values.yaml)으로 서버와 Service를 생성한다.
-   차트의 자동 SQLite 볼륨 생성을 끄고 `externalDatabase.connectionString`과 `extraVolumes`로
-   복원된 `prefect` PVC의 `/data/prefect.db`를 연결한다. 기존 DB 검사와 통신 정책을 유지한다.
-   [실행기 Overlay](../applications/overlays/integration-test/evaluation-runner/)는 `results` PVC를 사용한다.
-   스크립트가 격리 노드, 이미지와 Langfuse 주소를 지정한다. 실행기 메모리 한도는 2Gi다.
-   복원 namespace의 `deny-all`을 제거하지 않고 Base ingress·egress 허용만 추가한다.
-   실행기만 로컬 태그로 kind에 적재한다. Prefect는 원본 Compose 이미지 ID와 고정 digest의
-   이미지 ID가 같은지 검사하고, 복원 helper가 확보한 원본 참조를 그대로 사용한다.
-   같은 이미지로 렌더링한 Prefect를 먼저 기동하고 실행기 1개를 시작한다. 자동 migration은
-   계속 비활성화한다. Ops API와 sync의 Prefect URL을 바꾼다. 앞선 Core DB 복원 검증이 원본 보존을
-   위해 중지했던 격리 Core는 복원 검증 성공·원본 보존·복원 컨테이너 정리를 확인한 뒤 재개한다.
-   replica 0과 resourceVersion 조건으로 1개만 기동하고 rollout 완료 후 격리 접수와 웹 검증을 재개한다.
-4. 기존 완료 이력을 확인하고 무료 평가를 접수한다. 동일 요청 재전송의 flow 일치, 백그라운드 상태
-   반영, 인증 보고서 조회와 모델 호출 0회를 확인한다.
-5. 실행기를 정지한 뒤 Prefect Pod를 교체하고 실행기를 다시 시작한다. 실제 Pod UID 변경,
-   이미지 동일성, DB 실행 ID·명세·보고서 해시 보존을 대조하고 새 무료 평가를 한 번 더 실행한다.
-6. 원본 Compose 볼륨이 변경되지 않았는지 다시 읽어 비교한다. 임시 namespace·PVC·PV·StorageClass와
-   이미지 태그를 정리하고, 바깥 실행기가 격리 클러스터·Compose 프로젝트를 제거한다. 검증 실패도
-   정리 경로를 거치며 새 Kubernetes 쓰기를 과거 Compose DB로 되돌리지 않는다.
+```sh
+python3 infrastructure/llmops/scripts/bundle_runner_inputs.py
+(cd llm-evaluation-pipelines && uv sync --locked --extra dev --group integration)
+pnpm install --frozen-lockfile
+llm-evaluation-pipelines/.venv/bin/python -B infrastructure/gitops/scripts/smoke/smoke_evaluation.py --report work/kind-evaluation.json
+```
 
-`ops-bridge.json`의 `evaluation_kubernetes_runtime`에 단계별 증거를 남긴다.
-`scope=disposable_kubernetes_evaluation_runtime`, `observability_runtime=isolated_compose`,
-`production_cutover=false`, `personal_environment_verified=false`를 명시한다. NetworkPolicy 성공은
-별도 합성 검사를 통과한 경우에만 `network_policy_enforcement_verified=true`로 기록하며 범위는
-`network_policy_scope=single_node_synthetic_chart_ingress_runner_cluster_egress_pod_service_dns`다. 이 결과는 Argo CD 배포·공개 이미지
-발행·운영 PVC 인계의 증거가 아니다. 로컬 단위·렌더링 검사만 통과한 상태에서는
-**실제 런타임 검증은 최신 SHA CI 대기**다.
+1. `evaluation` 작업은 Core·Ops·실행기 이미지를 빌드하고 새 클러스터에 적재한다. Compose 실행과 백업 파일이 필요 없다.
+2. MySQL 두 개와 빈 `prefect`·`results` PVC를 만든다. [Langfuse 공식 차트](../official-charts/langfuse/integration-test/values.yaml)의 임시 저장소 네 개와 MinIO 버킷을 준비한 뒤 Web과 Worker를 시작한다.
+3. [Prefect 공식 차트](../official-charts/prefect/integration-test/values.yaml)는 새 SQLite 스키마를 초기화하고 웹훅에 필요한 블록을 등록한다. Kustomize로 구성한 Core·Ops와 [실행기](../applications/overlays/integration-test/evaluation-runner/)를 기동한다. 실행기는 내부 DNS를 통해 Langfuse 테스트 프로젝트에 인증한다.
+4. 격리 계정과 저장소에 포함된 고정 답변으로 무료 평가를 실행한다. 동일 요청의 Flow Run 중복 생성 방지, 상태 갱신, 보고서와 모델 호출 0건을 검증한다.
+5. 실행기를 멈추고 Prefect Pod와 실행기 Pod를 교체한다. 기존 이력과 보고서가 유지되는지 확인하고 새 평가를 한 번 더 실행한다. 결과는 `kind-evaluation.json`에 기록한다.
 
-평가 Deployment의 rollout이 실패하면 임시 namespace를 정리하기 전에 같은 보고서의
+### 기존 데이터 백업과 복원 검증
+
+```sh
+pnpm --dir frontend/web exec playwright-core install --with-deps --only-shell chromium
+llm-evaluation-pipelines/.venv/bin/python -B infrastructure/gitops/scripts/smoke/smoke_ops_bridge.py --evaluate --verify-restored-history --report work/ops-bridge.json
+```
+
+`kubernetes` 작업은 같은 도구와 의존성을 별도로 준비한다. 격리된 Compose와 kind에서 백업 원본을 만들고 MySQL·SQLite·결과 파일의 복원을 검증한다.
+복원한 SQLite는 자동 마이그레이션을 끄고 기존 데이터 검사를 통과한 뒤 기동한다. 새 실행기와 Langfuse를 띄우지 않고 Prefect 재시작 전후의 Flow Run ID, 실행 명세와 보고서 해시를 비교한다.
+복원 후 새 평가는 접수하지 않는다. 결과는 `ops-bridge.json`의 `evaluation_kubernetes_runtime`에 기록한다.
+별도 `smoke_evaluation_pvc.py`는 합성 SQLite WAL과 보고서로 볼륨 보존을 확인한다.
+
+### 실패 진단
+
+평가 Deployment의 rollout이 실패하면 임시 namespace를 정리하기 전에 평가 보고서의 `rollout_failure` 또는 복원 보고서의
 `evaluation_kubernetes_runtime.rollout_failure`에 실패 component·오류 종류, Pod 배치 여부,
 init/main 컨테이너의 준비 상태·재시작 횟수·현재/직전 종료 사유와 코드를 남긴다.
 Pod 로그와 이벤트는 크기·시간 제한 안에서 읽고, 권한·읽기 전용 파일시스템·DB 스키마·볼륨 마운트·

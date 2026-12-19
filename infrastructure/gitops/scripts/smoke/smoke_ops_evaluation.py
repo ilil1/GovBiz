@@ -347,7 +347,7 @@ def verify(
     helm,
     report,
     *,
-    evaluation_runtime=False,
+    verify_restored_history=False,
 ):
     kube, nk, _ = fork_cluster.commands(state, settings)
     project = report["compose_project"]
@@ -772,7 +772,7 @@ def verify(
             expected=backup_expected,
             release_sha256=before["execution_release_sha256"],
         )
-        if evaluation_runtime:
+        if verify_restored_history:
             from infrastructure.gitops.scripts.smoke import smoke_evaluation_runtime
 
             execute(["docker", "network", "disconnect", project + "_default", project + "-control-plane"])
@@ -783,7 +783,6 @@ def verify(
                 settings,
                 compose,
                 compose_env,
-                kind,
                 helm,
                 password,
                 web_env,

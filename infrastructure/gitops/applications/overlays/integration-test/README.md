@@ -8,16 +8,17 @@
 
 ## 독립 실행
 
-두 테스트는 서로의 클러스터나 실행 결과를 사용하지 않는다. 아래 명령은 `infrastructure/gitops` 기준이다. 전체 실행에는 Docker, kind, kubectl과 Helm이 필요하다.
+업무·평가·복원 테스트는 각각 별도 kind 클러스터를 만들며 다른 테스트의 실행 결과를 사용하지 않는다. 아래 명령은 `infrastructure/gitops` 기준이다. 전체 실행에는 Docker, kind, kubectl과 Helm이 필요하다.
 
 - [업무 통합 테스트](../../../docs/msa-local.md)는 서비스 이미지와 테스트용 대역을 준비하고 `smoke_msa.py`를 실행한다. 상위 Kustomization은 평가 실행기를 제외한다.
-- [평가 통합 테스트](../../../docs/evaluation-kubernetes.md#격리-kubernetes에서-실제-평가-실행-검증)는 `smoke_ops_bridge.py --evaluate --evaluation-runtime --report <새 파일>`로 실행한다. 자체 Ops·Core와 Compose 검증 데이터를 준비하고 [Prefect 공식 차트](../../../official-charts/prefect/integration-test/values.yaml)와 [실행기 Overlay](evaluation-runner/)를 사용한다. 서버는 복원한 `prefect` PVC를, 실행기는 `results` PVC를 사용한다. 정기 실행과 유료 AI 호출은 꺼 둔다.
+- [평가 통합 테스트](../../../docs/evaluation-kubernetes.md#격리-kubernetes에서-실제-평가-실행-검증)는 `smoke_evaluation.py --report <새 파일>`로 실행한다. 빈 MySQL과 PVC를 만들고 [Prefect](../../../official-charts/prefect/integration-test/values.yaml)와 [Langfuse](../../../official-charts/langfuse/integration-test/values.yaml)는 공식 차트로, [실행기](evaluation-runner/)와 Core·Ops는 Kustomize로 구성한다. 정기 실행과 유료 AI 호출은 꺼 둔다.
+- 백업·복원 검증은 `smoke_ops_bridge.py --evaluate --verify-restored-history --report <새 파일>`로 실행한다. Compose에서 원본 데이터를 준비하고 복원한 이력과 보고서를 비교한다. 합성 SQLite와 보고서만 검증할 때는 `smoke_evaluation_pvc.py --report <새 파일>`을 사용한다.
 
 클러스터 없이 배포 설정과 실행 절차를 검증할 때는 아래 두 명령을 각각 실행한다.
 
 ```sh
 PYTHONPATH=../..:tests python -B -m unittest test_smoke_msa
-PYTHONPATH=../..:tests python -B -m unittest test_smoke_evaluation_runtime
+PYTHONPATH=../..:tests python -B -m unittest test_smoke_evaluation test_smoke_evaluation_runtime test_integration_langfuse
 ```
 
 [개인 kind 초기 실행](../../../kind/README.md)은 같은 공식 차트에 로컬 값을 사용한다. EKS와 로컬 Argo CD는 각각의 환경별 values를 계속 사용한다.
