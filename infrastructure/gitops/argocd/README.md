@@ -17,7 +17,7 @@ Autoscaler는 [플랫폼 초기 설치 목록](applications/eks/platform/Kustomi
 ## 배포 설정을 읽는 순서
 
 1. CI에서 차트 경로와 버전, 환경별 values 파일, 배포 태그 규칙을 확인합니다. [Core MySQL](applications/eks/platform/govbiz-data-core-mysql.yaml) 등 데이터 차트와 공식 차트는 Helm으로, [Gateway](applications/eks/gateway/govbiz-api-gateway.yaml)는 Kustomize로 렌더링합니다. 생성된 리소스를 AppProject 권한과 대조하고 PVC 이름과 Secret 참조를 검사합니다.
-2. EKS 초기 설치 도구는 검증된 소스와 발행 태그를 확인하고 AppProject와 Application을 등록합니다. 개별 공식 차트 신규 설치 도구는 클러스터에서 내보낸 목록으로 이름 충돌과 설치 조건을 확인합니다.
+2. EKS 초기 설치 도구는 검증된 소스와 발행 태그, 설치 대상의 리소스 충돌을 확인하고 AppProject와 Application을 등록합니다.
 3. Argo CD가 등록된 소스를 렌더링해 클러스터에 적용합니다. 이후에는 각 Application에 설정된 태그 또는 브랜치를 추적합니다.
 
 ## 환경별 권한
@@ -28,7 +28,7 @@ Autoscaler는 [플랫폼 초기 설치 목록](applications/eks/platform/Kustomi
 - 로컬 전용 프로젝트는 웹을 포함한 통합 앱과 Langfuse입니다. 로컬 Langfuse에는 EKS의 저장소와 버킷 Job 권한을 부여하지 않습니다.
 - 기존 PVC에 연결하는 로컬 독립 평가는 [별도 프로젝트](projects/local-evaluation/govbiz-evaluation.yaml)를 사용합니다.
 
-[공식 차트 신규 설치 도구](../scripts/argocd/registration_checks.py)는 Application의 대상 네임스페이스를 기준으로 기존 리소스와 충돌하는지 확인합니다. 개별 공식 차트는 [신규 설치 절차](../docs/platform-argo.md#공식-차트-신규-설치)를 따릅니다.
+[공통 검증 모듈](../scripts/argocd/registration_checks.py)은 EKS에서 리소스 목록의 중복을 확인하고 로컬 등록에서 Git 저장소를 확인합니다.
 
 ## 배포 설정 읽기
 
@@ -55,7 +55,7 @@ AppProject와 Application의 Git 주소는 `https://github.com/ilil1/GovBiz.git`
 
 - **[EKS 최초 설치](../../eks/docs/bootstrap.md#단계별-등록과-재시도)**는 `platform` → `gateway` → [services](applications/eks/services/) 순으로 등록합니다. 플랫폼 9개와 Gateway가 각각 정상 동기화되면 업무 이미지와 첫 배포 태그를 발행합니다. 설치 도구는 실행 ID·소스 SHA·대상 클러스터와 최신 태그를 확인한 뒤 `kubectl create -k`로 업무 서비스를 등록합니다.
 - **[로컬 업무 서비스](../docs/local-auto-sync.md)**는 `local_release.py register --context <로컬 컨텍스트>`로 등록합니다. 현재 Secret·PVC 참조와 서버 사전 검사 결과를 확인하고 `kubectl create -k`를 실행합니다.
-- **[공식 차트 개별 등록](../docs/platform-argo.md)**은 `--print-path`로 검증한 Git 디렉터리를 확인합니다. 도구가 지정된 컨텍스트에서 선택한 제품만 서버 사전 검사하고 운영자가 같은 컨텍스트에서 `kubectl create -k`로 등록합니다.
+- **[로컬 공식 차트 선택 설치](../docs/platform-argo.md#application-최초-등록)** 시 기존 워크로드와 PVC 충돌 여부를 직접 확인하고 제품별 경로에서 서버 사전 검사 후 등록합니다.
 - **독립 평가**에서는 두 Git 소스의 `REQUIRED_GIT_SHA`를 검증한 40자리 커밋 SHA로 교체합니다. Prefect 공식 차트 버전과 다른 환경의 태그·브랜치는 유지합니다. [평가 등록 도구](../docs/evaluation-kubernetes.md)는 복원 기록과 UID를 확인하며 누락된 리소스만 한 건씩 `kubectl create -k`로 생성합니다. 자동 동기화는 계속 꺼져 있습니다.
 
 CI는 각 등록 경로를 렌더링하고 태그 검증 실패 시 등록 차단, 소유권 충돌, 중단 후 재시도와 동기화 커밋 일치를 확인합니다.

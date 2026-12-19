@@ -18,7 +18,7 @@ Argo CD는 `release/kustomization.yaml`에 기존 운영 설정을 반영합니�
 Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `deploy/values/eks/<제품>/<차트 버전>`의
 values를 연결합니다. 신규 설치 시 기존 리소스와의 이름 충돌을 검사합니다.
 빈 EKS에서는 [신규 설치 도구](bootstrap.md)가 플랫폼과 업무 앱을 순서대로 준비합니다.
-개별 제품만 추가할 때는 [제품별 `--fresh` 모드](../../gitops/docs/platform-argo.md#공식-차트-신규-설치)를 사용합니다.
+제품별 필수 Secret과 PVC는 [공식 차트 설치 조건](../../gitops/docs/platform-argo.md#공식-차트-신규-설치)을 참고합니다.
 
 [자동 배포 workflow](../../../.github/workflows/eks-release.yml)는 `ilil1/GovBiz`의 `main`과
 `EKS_RELEASE_ENABLED=true`를 요구합니다.

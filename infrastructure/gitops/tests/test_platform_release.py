@@ -136,13 +136,14 @@ class PlatformReleaseTests(unittest.TestCase):
         self.push(10, "local")
         self.assertNotIn(name, release.latest_tags(self.root, "local"))
         app = yaml.safe_load((release.ROOT / "infrastructure/gitops/argocd/applications/eks/platform/cluster-autoscaler/govbiz-cluster-autoscaler.yaml").read_text())
-        release.verify_baseline(self.root, self.sha, "eks", [app])
+        branches = {name: app["spec"]["sources"][1]["targetRevision"]}
+        release.verify_profiles(self.root, self.sha, "eks", {name}, branches)
         self.files[release.official.values_path(name, "eks")] += b"\n# reviewed change\n"
         self.commit()
         with self.assertRaises(ValueError):
-            release.verify_baseline(self.root, self.sha, "eks", [app])
+            release.verify_profiles(self.root, self.sha, "eks", {name}, branches)
         self.assertCountEqual(self.push(11), ["govbiz-values-eks/cluster-autoscaler/v1.11.1"])
-        release.verify_baseline(self.root, self.sha, "eks", [app])
+        release.verify_profiles(self.root, self.sha, "eks", {name}, branches)
         self.assertEqual(self.push(11, "local"), [])
         self.assertEqual(self.push(12), [])
 
@@ -150,22 +151,22 @@ class PlatformReleaseTests(unittest.TestCase):
         upstream = release.official
         self.push(20)
         self.push(20, "local")
-        docs = []
+        branches = {}
         for profile, name in (("qdrant", "govbiz-data-qdrant"), ("prefect", "govbiz-evaluation-prefect"),
                               ("langfuse", "govbiz-observability")):
-            docs.append(rendered_units("eks")[name][1])
+            branches[profile] = rendered_units("eks")[name][1]["spec"]["sources"][1]["targetRevision"]
             revision = release.latest_tags(self.root, "eks")[profile][1]
             self.assertEqual(revision, self.sha)
             self.assertFalse(git_bytes(self.root, "ls-tree", revision, "--", "release/official"))
-        release.verify_baseline(self.root, self.sha, "eks", docs)
+        release.verify_profiles(self.root, self.sha, "eks", set(branches), branches)
         self.files[upstream.values_path("qdrant", "eks")] += b"\n# approved settings\n"
         self.commit()
         self.assertEqual(self.push(21), ["govbiz-values-eks/qdrant/v1.21.1"])
         self.assertEqual(self.push(21, "local"), [])
-        release.verify_baseline(self.root, self.sha, "eks", docs)
+        release.verify_profiles(self.root, self.sha, "eks", set(branches), branches)
         git_bytes(self.root, "tag", "govbiz-values-eks/prefect/v1.22.1", self.sha)
         with self.assertRaisesRegex(ValueError, "published values branch"):
-            release.verify_baseline(self.root, self.sha, "eks", docs)
+            release.verify_profiles(self.root, self.sha, "eks", set(branches), branches)
 
     def test_eks_budget_changes_are_scoped_to_the_owning_application(self):
         with patch.object(release, "tracked_files", return_value=self.files), patch.object(release, "latest_tags", return_value={}):
@@ -236,18 +237,18 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual(git_bytes(self.root, "ls-remote", "--tags", self.origin), b"")
 
     def test_require_released_baseline_for_each_reviewed_component(self):
-        docs = [rendered_units("eks")["govbiz-data-core-mysql"][1]]
+        profiles = {"core-mysql"}
         with self.assertRaisesRegex(ValueError, "Fetch release tags"):
-            release.verify_baseline(self.root, self.sha, "eks", docs)
+            release.verify_profiles(self.root, self.sha, "eks", profiles, {})
         self.push(20)
         self.files[self.gateway] = b"a newer gateway"
         self.commit()
-        release.verify_baseline(self.root, self.sha, "eks", docs)
-        docs.append({"kind": "Application", "spec": {"source": {"path": release.GATEWAY}}})
+        release.verify_profiles(self.root, self.sha, "eks", profiles, {})
+        profiles.add("api-gateway")
         with self.assertRaisesRegex(ValueError, "Fetch release tags"):
-            release.verify_baseline(self.root, self.sha, "eks", docs)
+            release.verify_profiles(self.root, self.sha, "eks", profiles, {})
         self.push(21)
-        release.verify_baseline(self.root, self.sha, "eks", docs)
+        release.verify_profiles(self.root, self.sha, "eks", profiles, {})
 
     def test_unverified_or_regressing_source_cannot_publish(self):
         self.recheck.side_effect = ValueError("CI incomplete")

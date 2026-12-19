@@ -69,13 +69,9 @@ GitHub에서 위 브랜치와 태그의 쓰기 권한을 배포 작업으로 한
 
 ## 공식 차트 신규 설치
 
-`--fresh`는 선택한 제품의 AppProject와 Application만 서버에서 사전 검사합니다. 기존 설치의 데이터와 설정을 복사하지 않습니다.
-등록할 이름과 충돌하는 Application·AppProject·워크로드·PVC가 있으면 중단합니다.
-저장소 루트에서 승인한 클러스터의 리소스 목록을 준비합니다. 입력과 출력은 Git에 추가하지 않습니다.
-이 도구는 kubectl의 내장 Kustomize로 등록 YAML을 구성하고 Secret 이름과 입력한 리소스 목록을 읽습니다. 클러스터를 변경하지 않으며 Helm CLI가 필요하지 않습니다.
-CI가 통과한 커밋을 체크아웃하고 로컬 YAML을 변경하지 않은 상태에서 실행합니다. CI는 차트가 생성하는 리소스 이름과 권한, Qdrant의 자동 생성 PVC 이름을 확인합니다.
-설치 도구는 이 이름을 실제 목록과 대조합니다. Langfuse는 EKS의 저장소 PVC 상태 또는 로컬의 기존 서비스 포트와 필수 Secret 이름도 확인합니다.
-검사는 제공한 목록을 기준으로 하므로 등록 직전 새 목록으로 다시 확인합니다.
+[EKS 최초 설치](../../eks/docs/bootstrap.md)는 `bootstrap.py`가 발행 태그와 values 브랜치, 리소스 충돌을 확인한 뒤 플랫폼을 일괄 등록합니다.
+로컬 kind 초기 설치는 Qdrant가 없을 때 공식 차트를 렌더링해 직접 생성합니다. 이미 설치한 Qdrant를 Argo CD에 다시 등록하지 않습니다.
+[로컬 업무 서비스](local-auto-sync.md)와 [독립 평가 환경](evaluation-kubernetes.md)은 각각 전용 등록 절차를 사용합니다.
 
 | 제품 | 설치 조건 | 설치 후 |
 |---|---|---|
@@ -89,43 +85,21 @@ Langfuse의 접근 URL은 환경별 `langfuse.nextauth.url`로 지정합니다. 
 새 차트는 DB 마이그레이션을 실행할 수 있으므로 새 설치 전용 저장소를 준비합니다.
 EKS에서는 PVC 이름과 Sync Wave 순서를 확인하고, 로컬에서는 기존 Service와 포트를 확인합니다. 두 환경 모두 Secret 이름을 확인합니다. Secret 본문은 내보내지 않습니다.
 
-```sh
-set -e
-umask 077
-dir="$(mktemp -d)"
-git fetch origin --tags 'refs/heads/deploy/values/*:refs/remotes/origin/deploy/values/*'
-environment=eks
-context=$(kubectl config current-context)
-echo "$context"  # 선택한 환경의 컨텍스트인지 확인합니다.
-profile=qdrant
-case "$profile" in
-  qdrant) ns=govbiz-msa ;;
-  prefect) ns=govbiz-evaluation ;;
-  langfuse) ns=govbiz-observability ;;
-  *) exit 1 ;;
-esac
-kubectl --context "$context" get namespace "$ns" -o json > "$dir/namespace.json"
-kubectl --context "$context" -n "$ns" get deployment,statefulset,service,serviceaccount,configmap,pvc,networkpolicy,job,pdb -o json > "$dir/resources.json"
-kubectl --context "$context" -n argocd get applications.argoproj.io,appprojects.argoproj.io -o json > "$dir/argo.json"
-set --
-if [ "$profile" = langfuse ]; then
-  kubectl --context "$context" -n "$ns" get secrets -o name > "$dir/names.txt"
-  set -- --secret-names "$dir/names.txt"
-fi
-registration=$(python3 -B infrastructure/gitops/scripts/argocd/registration_checks.py --environment "$environment" \
-  --context "$context" --fresh --profile "$profile" --revision "$(git rev-parse HEAD)" \
-  --inventory "$dir/namespace.json" "$dir/resources.json" "$dir/argo.json" \
-  "$@" --print-path)
-```
-
-검증이 통과하면 `registration`은 Git의 `argocd/applications/<환경>/platform/<제품>`을 가리킵니다. 위 명령은 서버 측 사전 검사까지만 진행합니다. 권한 범위와 두 소스를 검토하고 승인한 신규 설치에만
-`kubectl --context "$context" -n argocd create -k "$registration"`을 사용합니다. Application 등록 후에는 자동 동기화가 시작됩니다.
-
 ## Application 최초 등록
 
-신규 등록은 `--print-path`가 반환한 Git 디렉터리를 사용합니다. 도구는 `kubectl create --dry-run=server -k` 결과로 대상과 저장소를 확인하고 배포 브랜치와 태그를 검증합니다. 설정을 검토할 때는 `kubectl kustomize "$registration"`을 사용합니다.
-등록 전에 AppProject의 네임스페이스와 리소스 권한, Application의 저장소와 대상 버전, 환경별 설정의 PVC 이름을 확인합니다.
-등록 직후 Argo CD가 자동으로 동기화할 수 있습니다.
+로컬에서 추가로 필요한 미설치 제품만 [제품별 디렉터리](../argocd/applications/local/platform/)에서 확인합니다.
+저장소 루트에서 CI를 통과한 커밋을 기준으로 다음과 같이 검토합니다. 아래 예시는 Prefect가 없는 로컬 환경에만 해당합니다.
+
+```sh
+registration=infrastructure/gitops/argocd/applications/local/platform/prefect
+kubectl kustomize "$registration"
+kubectl --context "${context:?로컬 kind 컨텍스트 지정 필요}" -n argocd create --dry-run=server -k "$registration"
+```
+
+서버 사전 검사는 AppProject와 Application에만 적용됩니다. 차트가 생성할 워크로드와 PVC 충돌은 검사하지 않습니다.
+등록 전에 대상 네임스페이스가 활성 상태인지, 기존 앱·워크로드·PVC와 이름이 겹치지 않는지, 위 표의 설치 조건을 충족하는지 직접 확인합니다.
+Git 저장소와 권한을 검토하고 제품의 values 브랜치와 최신 발행 태그가 같은 커밋을 가리키는지도 확인합니다.
+모든 조건을 충족한 경우에만 같은 컨텍스트에서 `kubectl --context "$context" -n argocd create -k "$registration"`을 실행합니다. 등록 직후 자동 동기화가 시작됩니다.
 
 이미 등록한 Application은 Git에서 해당 배포 설정을 변경합니다. 생성 도구는 기존 Application을 수정하는 패치를 만들지 않습니다.
 

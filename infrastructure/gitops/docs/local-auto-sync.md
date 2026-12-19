@@ -1,7 +1,7 @@
 # 로컬 Argo CD 자동 배포
 
 [로컬 통합 Application](../argocd/applications/local/services/govbiz-local.yaml)과 [AppProject](../argocd/projects/local/services/govbiz-local.yaml)에서 추적 태그와 동기화 정책, 권한을 확인합니다.
-[로컬 서비스 등록 경로](../argocd/applications/local/services/)에는 `govbiz-local`의 AppProject와 Application만 포함됩니다. DB와 공식 차트는 개별 등록합니다. 등록할 때 Git 주소는 YAML에 선언된 `https://github.com/ilil1/GovBiz.git`을 사용하며 다른 origin으로 바꾸지 않습니다.
+[로컬 서비스 등록 경로](../argocd/applications/local/services/)에는 `govbiz-local`의 AppProject와 Application만 포함됩니다. DB와 공식 차트는 등록 대상에서 제외됩니다. [kind 초기 설치와 공식 차트 설치 조건](platform-argo.md#공식-차트-신규-설치)을 확인합니다. 등록할 때 Git 주소는 YAML에 선언된 `https://github.com/ilil1/GovBiz.git`을 사용하며 다른 origin으로 바꾸지 않습니다.
 
 개인 포크 main의 **같은 최신 SHA에 대한 필수 CI 검증 → GHCR 이미지 → 불변 배포 태그 → Argo 자동 동기화**로 연결합니다.
 별도 배포 브랜치나 배포 PR을 만들지 않습니다.
@@ -27,7 +27,7 @@ flowchart LR
 | Git 배포 입력 | [local_release.py](../scripts/release/local_release.py)가 검증한 [로컬 Kustomize 구성](../applications/overlays/local/)을 렌더링해 `release/`에 묶습니다. 태그에는 이미지 digest·원본 SHA·receipt·CI 근거를 보관하며 기존 태그를 덮어쓰지 않습니다. |
 | Argo 추적 | Argo CD **3.5.3**의 `tagPrefix: govbiz-local/`와 `targetRevision: '>=1.0.0 <2.0.0'`으로 최신 배포 태그를 추적합니다. [공식 태그 추적 설명](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/) |
 | 자동 적용 범위 | 하나의 `govbiz-local` Application이 웹·Core·Catalog·AI·Ops(`ops-sync` 포함)·평가 실행기의 Deployment 6개와 관련 Service·NetworkPolicy·Job을 관리합니다. |
-| 데이터·기반 도구 | [MySQL 공통 차트와 Redis·Elasticsearch·RabbitMQ 전용 차트](platform-argo.md)는 `govbiz-data-local/<프로필>/` 태그를 추적합니다. Qdrant·Prefect Server·Langfuse는 전환 후 공식 차트와 `deploy/values/local/<제품>/<차트 버전>`을 사용합니다. 기존 설정과 PVC가 다르면 전환을 차단합니다. |
+| 데이터·기반 도구 | [MySQL 공통 차트와 Redis·Elasticsearch·RabbitMQ 전용 차트](platform-argo.md)는 `govbiz-data-local/<프로필>/` 태그를 추적합니다. Qdrant·Prefect Server·Langfuse는 Argo CD 등록 시 공식 차트와 `deploy/values/local/<제품>/<차트 버전>`을 사용합니다. 이미 설치한 제품은 중복 등록하지 않습니다. |
 | 업무 앱 동기화 설정 | `automated.enabled=true`, `prune=false`, `selfHeal=false`. 새 Git 배포 입력은 자동 적용하며 리소스 자동 삭제와 같은 revision의 무한 복구는 끕니다. 실패한 sync는 30초부터 최대 5분 간격으로 5회 재시도합니다. |
 | 개발 반영 | Vite HMR·Expo Fast Refresh는 그대로 사용할 수 있습니다. 클러스터의 같은 Deployment에 `dev.py`와 Argo를 동시에 연결하지 않습니다. |
 

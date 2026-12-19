@@ -82,7 +82,7 @@ MySQL·Redis·Elasticsearch·RabbitMQ의 운영 설정은 각 차트의 `environ
 
 Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매개변수를 별도로 전달하지 않습니다.
 
-공식 차트로 제품을 추가할 때는 [공식 차트 신규 설치](docs/platform-argo.md#공식-차트-신규-설치) 절차를 따릅니다.
+[공식 차트 설치 조건](docs/platform-argo.md#공식-차트-신규-설치)에서 EKS 일괄 등록과 로컬 설치 범위를 확인합니다.
 [Application 최초 등록](docs/platform-argo.md#application-최초-등록) 전에 자동 동기화 대상과 권한을 확인합니다.
 
 ## 초기 실행과 평가 배포

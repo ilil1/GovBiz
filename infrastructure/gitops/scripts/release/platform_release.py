@@ -192,30 +192,6 @@ def changed_profiles(root, sha, environment, selected=None):
             yield profile, version
 
 
-def verify_baseline(root, sha, environment, docs):
-    profiles = set()
-    branches = {}
-    for doc in docs:
-        if doc["kind"] == "Application":
-            spec = doc["spec"]
-            if "sources" in spec:
-                chart, ref = spec["sources"]
-                profile = next((key for key, (name, _) in official.release_charts(environment).items() if name == chart["chart"]), None)
-                if not profile or "source" in spec:
-                    raise ValueError("Unexpected multiple sources")
-                branches[profile] = ref["targetRevision"]
-            else:
-                source = spec["source"]
-                if source["path"] == GATEWAY:
-                    profile = "api-gateway"
-                else:
-                    profile = doc["metadata"]["name"].removeprefix("govbiz-data-")
-                    if profile not in DATA_CHARTS:
-                        raise ValueError("Unknown data release")
-            profiles.add(profile)
-    verify_profiles(root, sha, environment, profiles, branches)
-
-
 def verify_profiles(root, sha, environment, profiles, branches):
     latest = latest_tags(root, environment)
     for profile, branch in branches.items():

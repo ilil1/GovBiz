@@ -13,7 +13,7 @@
 
 [배포 코드](../scripts/helm/official_charts.py)는 Argo CD Multiple Sources로 공식 Helm 저장소와 환경별 Git values를 연결합니다.
 원본 패키지는 오프라인 대조와 kind 렌더링에 사용합니다. 기존 리소스와 이름이 충돌하면 신규 설치를 중단합니다.
-개별 제품을 추가하려면 [제품별 신규 설치](../docs/platform-argo.md#공식-차트-신규-설치) 모드인 `--fresh`를 사용합니다.
+[EKS 최초 설치와 로컬 제품별 설치 조건](../docs/platform-argo.md#공식-차트-신규-설치)을 확인합니다.
 
 ## EKS에서 사용할 Qdrant 소스 예시
 
