@@ -119,7 +119,7 @@ jobs:
         run: python3 -B infrastructure/eks/scripts/gitops.py preflight --sha "$SOURCE_SHA" --plan "$RUNNER_TEMP/selection.json"
       - name: Recheck the exact main commit before publication
         run: python3 -B infrastructure/eks/scripts/release.py check --sha "$SOURCE_SHA"
-      - name: Publish only changed immutable ECR images from the tested Git source
+      - name: Build up to two changed images concurrently and publish verified images to ECR
         run: python3 -B infrastructure/eks/scripts/release.py publish --sha "$SOURCE_SHA" --plan "$RUNNER_TEMP/selection.json" --output "$RUNNER_TEMP/release.json"
       - name: Publish tested Kustomize manifests for selected services
         run: |

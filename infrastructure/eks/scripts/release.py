@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
@@ -22,6 +23,7 @@ from publish import RUNNER_PATHS, SERVICE_PATHS, WEB_PATHS
 from repository import from_ci
 
 SOURCE = "ilil1/GovBiz"
+MAX_PARALLEL_BUILDS = 2
 COMPONENTS = (
     "core-service",
     "catalog-service",
@@ -204,6 +206,38 @@ def build_paths(service):
     return SERVICE_PATHS.get(service, ("backend/" + service,))
 
 
+def build_image(sha, service, ref, source, docker_env):
+    source.mkdir()
+    archive(sha, build_paths(service), source)
+    runner = service == "evaluation-runner"
+    context = source if runner or service in SERVICE_PATHS else source / "backend" / service
+    dockerfile = (
+        source / "infrastructure/llmops/Dockerfile.runner"
+        if runner
+        else source / "backend" / service / "Dockerfile"
+    )
+    run(
+        "docker", "build", "--platform", "linux/amd64",
+        "--file", str(dockerfile),
+        "--label", "org.opencontainers.image.revision=" + sha,
+        "--tag", ref, str(context), env=docker_env,
+    )
+
+
+def build_images(sha, refs, directory, docker_env):
+    # Keep only running builds in flight so a failure stops scheduling new work.
+    with ThreadPoolExecutor(max_workers=MAX_PARALLEL_BUILDS) as pool:
+        pending = set()
+        for service, ref in refs.items():
+            if len(pending) == MAX_PARALLEL_BUILDS:
+                finished, pending = wait(pending, return_when=FIRST_COMPLETED)
+                for task in finished:
+                    task.result()
+            pending.add(pool.submit(build_image, sha, service, ref, directory / service, docker_env))
+        for task in pending:
+            task.result()
+
+
 def publish(sha, output, plan=None):
     check(sha)
     account, region, cluster = settings()
@@ -213,14 +247,30 @@ def publish(sha, output, plan=None):
         == sha,
         "Checkout does not match the tested source",
     )
-    plan = plan or {"sourceSha": sha, "build": list(COMPONENTS), "deploy": list(COMPONENTS), "reuse": {}}
+    if plan is None:
+        plan = {"sourceSha": sha, "build": list(COMPONENTS), "deploy": list(COMPONENTS), "reuse": {}}
     require(plan["sourceSha"] == sha and set(plan["build"]) <= set(plan["deploy"]) <= set(COMPONENTS)
             and set(plan["reuse"]) == set(COMPONENTS) - set(plan["build"]), "Invalid service selection")
     images = dict(plan["reuse"])
+    tag = "git-" + sha
+    refs = {}
+    for service in COMPONENTS:
+        if service not in plan["build"]:
+            continue
+        check(sha)
+        repository = "govbiz-demo/" + service
+        info = aws("ecr", "describe-repositories", "--repository-names", repository)
+        require(info["repositories"][0]["imageTagMutability"] == "IMMUTABLE", "ECR tags must be immutable")
+        value = digest(repository, tag)
+        if value is None:
+            refs[service] = f"{registry}/{repository}:{tag}"
+        else:
+            images[service] = f"{registry}/{repository}@{value}"
+
     with tempfile.TemporaryDirectory() as temp:
         # Keep login credentials outside the checkout and remove them on exit.
         docker_env = {**os.environ, "DOCKER_CONFIG": temp + "/docker"}
-        if plan["build"]:
+        if refs:
             password = run("aws", "ecr", "get-login-password", capture_output=True).stdout
             run(
                 "docker",
@@ -233,49 +283,14 @@ def publish(sha, output, plan=None):
                 env=docker_env,
                 capture_output=True,
             )
-        for service in COMPONENTS:
-            if service not in plan["build"]:
-                continue
+            build_images(sha, refs, Path(temp), docker_env)
+        # All builds must succeed before the first push. Recheck main and CI for each image.
+        for service, ref in refs.items():
+            repository = "govbiz-demo/" + service
             check(sha)
-            repository, tag = "govbiz-demo/" + service, "git-" + sha
-            info = aws(
-                "ecr", "describe-repositories", "--repository-names", repository
-            )["repositories"][0]
-            require(
-                info["imageTagMutability"] == "IMMUTABLE", "ECR tags must be immutable"
-            )
+            run("docker", "push", ref, env=docker_env)
             value = digest(repository, tag)
-            if value is None:
-                source = Path(temp) / service
-                source.mkdir()
-                runner = service == "evaluation-runner"
-                shared = service in SERVICE_PATHS
-                archive(sha, build_paths(service), source)
-                context = source if runner or shared else source / "backend" / service
-                dockerfile = (
-                    source / "infrastructure/llmops/Dockerfile.runner"
-                    if runner
-                    else source / "backend" / service / "Dockerfile"
-                )
-                ref = f"{registry}/{repository}:{tag}"
-                run(
-                    "docker",
-                    "build",
-                    "--platform",
-                    "linux/amd64",
-                    "--file",
-                    str(dockerfile),
-                    "--label",
-                    "org.opencontainers.image.revision=" + sha,
-                    "--tag",
-                    ref,
-                    str(context),
-                    env=docker_env,
-                )
-                check(sha)  # A new merge or CI rerun during the build cannot publish.
-                run("docker", "push", ref, env=docker_env)
-                value = digest(repository, tag)
-                require(value is not None, "Published image is missing")
+            require(value is not None, "Published image is missing")
             images[service] = f"{registry}/{repository}@{value}"
     record = {
         "schema": 1,

@@ -79,6 +79,9 @@ def affected_jobs(paths):
                 and path.endswith((".md", ".png", ".jpg", ".svg"))
                 or re.fullmatch(r"(?:backend/[^/]+|frontend/[^/]+|infrastructure/[^/]+|evaluation/[^/]+)/README\.md", path)):
             continue
+        if path in {"backend/core-service/Dockerfile", "backend/catalog-service/Dockerfile"}:
+            # Check that the two Gradle builds still use independent BuildKit caches.
+            add("infra-ci.yml", "kubernetes-manifests")
         if path.startswith("backend/ai-service/tests/"):
             add("ci.yml", "ai-service")
         elif path.startswith("backend/ai-service/app/gov_agent/"):

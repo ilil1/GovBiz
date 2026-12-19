@@ -11,7 +11,7 @@ RUN chmod +x ./gradlew
 
 COPY src ./src
 
-RUN --mount=type=cache,target=/root/.gradle \
+RUN --mount=type=cache,id=govbiz-core-gradle,target=/root/.gradle,sharing=locked \
     ./gradlew bootJar --no-daemon -PuseMavenCentralMirror=true && \
     artifact="$(find build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar' -print -quit)" && \
     test -n "${artifact}" && \

@@ -48,8 +48,11 @@ flowchart LR
     L --> M[Argo CD · Gateway Kustomize 자동 동기화]
     L --> N[Argo CD · DB와 외부 서비스별 Helm 자동 동기화]
     B --> P{업무 서비스 또는 실행기 변경}
-    P -->|있음| C[변경된 이미지 빌드 · 기존 digest 재사용]
-    C --> D[Kustomize 렌더링 · CI/ECR 재확인]
+    P -->|있음| C{새 이미지 빌드 필요}
+    C -->|예| U[최대 2개 병렬 빌드]
+    U -->|모두 성공| V[이미지마다 CI 재확인 후 ECR에 순차 발행]
+    V --> D[Kustomize 렌더링 · CI/ECR 재확인]
+    C -->|아니요 · 기존 digest 재사용| D
     D --> E[변경된 서비스 중 바로 배포할 수 있는 태그 함께 발행]
     E -->|Core 변경| F[Core 동기화]
     E -->|Catalog 변경| G[Catalog 동기화]
@@ -84,7 +87,8 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 - CodeBuild: 기존 EKS private subnet에서 AWS 서비스 역할로 이미지를 빌드·발행한다.
   클러스터에는 지정한 Application·Deployment의 조회 권한만 가진다.
   `gitops.py preflight`는 기존 앱 교체 권한이 남아 있거나 앱이 정지된 경우 발행을 차단한다.
-  Docker 빌드 때문에 privileged 모드를 사용하며 동시 실행은 1개, 실행 상한은 120분이다.
+  Docker 빌드 때문에 privileged 모드를 사용한다. CodeBuild 프로젝트는 한 번에 배포 작업 1개를 실행하며 실행 상한은 120분이다.
+  작업 안에서 [release.py](../scripts/release.py)가 Docker 이미지를 최대 2개씩 병렬로 빌드한다.
   상시 실행하는 EC2 GitHub runner나 두 번째 배포용 CodeBuild, S3 소스 ZIP은 만들지 않는다.
   GitHub runner를 위해 EKS API를 `0.0.0.0/0`에 열지 않는다.
 - 권한·트리거: webhook은 지정 저장소의 `WORKFLOW_JOB_QUEUED`, 정확한 workflow 이름,
@@ -113,6 +117,18 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   운영 주소 전환을 보류한다. 빌드 후 main SHA와 필수 CI를 다시 검사한 뒤 `promote`한다.
   [`vercel.json`](../../../frontend/web/vercel.json)의 `git.deploymentEnabled.main=false`는
   CI를 기다리지 않는 기본 Git 자동 배포와 중복 실행을 막는다. 다른 브랜치 Preview 설정은 유지한다.
+
+### 이미지 빌드와 서비스 배포 순서
+
+1. `gitops.py preflight`가 서비스별로 빌드 입력과 배포 설정의 변경을 구분한다. 설정만 바뀌면 기존 이미지를 사용한다.
+2. `release.py publish`가 빌드 대상 중 동일 커밋의 이미지가 ECR에 있는 서비스는 digest를 재사용한다. 나머지는 각자 별도 디렉터리에서 최대 2개를 동시에 빌드한다. 하나가 끝나면 다음 빌드를 시작한다.
+3. 모든 빌드가 성공한 뒤 이미지마다 최신 main과 필수 CI를 재확인하고 ECR에 하나씩 올린다. 발행 중 실패하면 이미 올라간 이미지는 남는다. 같은 커밋으로 재시도하면 해당 이미지를 재사용한다.
+4. 모든 이미지의 digest를 확보한 뒤 `release.json`을 기록한다. 빌드 또는 발행에 실패하면 업무 배포 태그 발행과 웹 전환을 진행하지 않는다.
+
+Core와 Catalog는 컨테이너 내부의 `/root/.gradle` 경로를 유지한다. BuildKit 캐시 ID는
+[Core](../../../backend/core-service/Dockerfile)의 `govbiz-core-gradle`과
+[Catalog](../../../backend/catalog-service/Dockerfile)의 `govbiz-catalog-gradle`로 나눈다.
+같은 서비스의 빌드끼리만 캐시 쓰기 잠금을 공유한다. 로컬 개발용 빌드 순서는 유지한다.
 
 전체 workflow와 CodeBuild를 각각 직렬화하며 새 push로 실행 중인 workflow를 취소하지 않는다.
 한 번의 실행 안에서는 변경된 Application을 병렬로 동기화한다. Ops와 평가 실행기가 모두 선택되면
@@ -300,6 +316,7 @@ Vercel 도메인 전환은 개인 사용자 조회가 필요한 CLI `promote` �
 ## 검증 범위
 
 `test_eks_release.py`는 허용 저장소·브랜치·CI·ECR·소스 archive·workflow/IAM과 직접 배포 차단을 검사한다.
+`test_eks_image_builds.py`는 동시 빌드 상한, 빈 슬롯 재사용, Gradle 캐시 분리, 기존 이미지 재사용과 실패 시 발행 차단을 검사한다.
 `test_eks_service_releases.py`는 변경 대상 선별과 이미지 재사용, 평가 훅 배치, 서비스별 태그 발행을 검사한다.
 `test_eks_parallel_release.py`는 변경 조합 32가지와 동시 상태 조회, Ops 선행 조건, 실패 시 후속 발행 차단을 검사한다.
 `test_eks_gitops.py`는 실제 Kustomize 렌더링, 기존 Application 변환과 env/PVC 보존, 잘못된 배포 대상·이미지 override 차단,

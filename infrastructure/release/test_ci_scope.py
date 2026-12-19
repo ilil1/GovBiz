@@ -83,6 +83,15 @@ def fixture_api(runs, comparisons, jobs=None):
 
 
 class AffectedJobsTests(unittest.TestCase):
+    def test_gradle_dockerfiles_also_require_parallel_image_checks(self):
+        for service in ("core-service", "catalog-service"):
+            with self.subTest(service=service):
+                jobs = policy.affected_jobs([f"backend/{service}/Dockerfile"])
+                self.assertIn("kubernetes-manifests", jobs["infra-ci.yml"])
+                self.assertIn("catalog-integration", jobs["catalog-ci.yml"])
+                if service == "core-service":
+                    self.assertIn("container-integration", jobs["ci.yml"])
+
     def test_maintenance_scripts_require_infra_ops_and_llmops(self):
         for path in ("infrastructure/compose/scripts/ops_compose_release_switch.py",
                      "infrastructure/backup/scripts/ops_state_snapshot.py",

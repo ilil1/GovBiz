@@ -73,13 +73,20 @@ class EksReleaseTests(unittest.TestCase):
             patch.object(release, "settings", return_value=(ENV["AWS_ACCOUNT_ID"], ENV["AWS_REGION"], ENV["EKS_CLUSTER_NAME"])),
             patch.object(release, "run", side_effect=command),
             patch.object(release, "aws", return_value={"repositories": [{"imageTagMutability": "IMMUTABLE"}]}),
-            patch.object(release, "digest", side_effect=[None, "sha256:" + "b" * 64] * len(release.COMPONENTS)),
+            patch.object(release, "digest", side_effect=lambda repo, tag: (
+                "sha256:" + "b" * 64 if any(
+                    args[:2] == ("docker", "push") and args[2].endswith(f"/{repo}:{tag}")
+                    for args in commands
+                ) else None
+            )),
             patch.object(release, "archive", side_effect=archive),
         ):
             release.publish(SHA, Path(directory) / "receipt.json")
         builds = [args for args in commands if args[:2] == ("docker", "build")]
         self.assertEqual(len(builds), len(release.COMPONENTS))
-        for service, build in zip(release.COMPONENTS, builds, strict=True):
+        by_service = {args[args.index("--tag") + 1].split("/")[-1].split(":")[0]: args for args in builds}
+        self.assertEqual(set(by_service), set(release.COMPONENTS))
+        for service, build in by_service.items():
             paths, source = archives[service]
             runner = service == "evaluation-runner"
             expected = release.RUNNER_PATHS if runner else release.SERVICE_PATHS.get(service, ("backend/" + service,))
@@ -246,12 +253,14 @@ class EksReleaseTests(unittest.TestCase):
         self.assertEqual(backend["steps"][0]["with"]["fetch-depth"], "0")
         self.assertEqual(commands.count('--plan "$RUNNER_TEMP/selection.json"'), 2)
         self.assertIn("gitops.py publish", commands)
-        waits = [step for step in backend["steps"] if "gitops.py wait" in step.get("run", "")]
-        self.assertEqual(len(waits), 1)
-        for key in ("if", "continue-on-error"):
-            self.assertNotIn(key, waits[0])
+        for command in ("release.py publish", "gitops.py publish", "gitops.py wait"):
+            steps = [step for step in backend["steps"] if command in step.get("run", "")]
+            self.assertEqual(len(steps), 1)
+            self.assertNotIn("if", steps[0])
+            self.assertNotIn("continue-on-error", steps[0])
         self.assertNotIn("continue-on-error", backend)
         self.assertLess(commands.index("gitops.py preflight"), commands.index("release.py publish"))
+        self.assertLess(commands.index("release.py publish"), commands.index("gitops.py publish"))
         self.assertLess(commands.index("gitops.py publish"), commands.index("gitops.py wait"))
         self.assertEqual(backend["permissions"]["contents"], "write")
         self.assertNotIn("release.py dispatch", commands)
@@ -304,6 +313,7 @@ class EksReleaseTests(unittest.TestCase):
         self.assertEqual(stack["Parameters"]["EnableWebhook"]["Default"], "false")
         project = resources["DeployProject"]["Properties"]
         self.assertEqual(project["ConcurrentBuildLimit"], "1")
+        self.assertEqual(project["Environment"]["ComputeType"], "BUILD_GENERAL1_MEDIUM")
         self.assertEqual(project["Environment"]["PrivilegedMode"], "true")
         self.assertIn("VpcConfig", project)
         self.assertEqual(project["Source"]["Type"], "GITHUB")
