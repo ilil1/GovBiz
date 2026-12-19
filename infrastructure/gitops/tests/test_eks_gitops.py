@@ -247,8 +247,9 @@ class EksGitOpsTests(unittest.TestCase):
                  if item["name"] == "LANGFUSE_ENVIRONMENT"],
                 [{"name": "LANGFUSE_ENVIRONMENT", "value": "production"}],
             )
-            local = yaml.safe_load((ROOT / f"infrastructure/gitops/bootstrap/restore/{name}.yaml").read_text())
-            self.assertEqual(local["env"]["LANGFUSE_ENVIRONMENT"], "development")
+            path = ROOT / f"infrastructure/gitops/applications/overlays/local/{name}/deployment-patch.yaml"
+            container = yaml.safe_load(path.read_text())["spec"]["template"]["spec"]["containers"][0]
+            self.assertIn({"name": "LANGFUSE_ENVIRONMENT", "value": "development"}, container["env"])
 
     def test_public_env_wins_for_new_and_legacy_applications_including_both_hooks(self):
         runtime = self.runtime()

@@ -15,6 +15,13 @@ class RepositoryBoundaryTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# Guide\n", encoding="utf-8")
 
+    def test_retired_bootstrap_layout_cannot_return(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.make_repository(root)
+            (root / "bootstrap/restore").mkdir()
+            self.assertIn("Obsolete initialization directory: bootstrap/restore", file_errors(root))
+
     def test_workflows_reference_existing_infrastructure_scripts(self):
         root = Path(__file__).resolve().parents[3]
         folders = tuple(root / "infrastructure" / name for name in ("gitops", "compose", "backup"))
@@ -54,7 +61,6 @@ class RepositoryBoundaryTests(unittest.TestCase):
             root = Path(directory)
             self.make_repository(root)
             (root / ".local/fork").mkdir(parents=True)
-            (root / "applications/overlays/local").mkdir(parents=True)
             (root / "scripts/local").mkdir(parents=True)
             self.assertEqual(file_errors(root), [])
             (root / "local").mkdir()

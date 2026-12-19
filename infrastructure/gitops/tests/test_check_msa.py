@@ -53,8 +53,12 @@ class MsaWorkloadTests(unittest.TestCase):
         self.assertEqual(policy_errors("core-service", resources), [])
 
     def trace_resources(self):
-        return render_service("ops-service", profile="in-cluster", overrides={
-            "image": {"repository": "example.org/ops", "digest": "sha256:" + "a" * 64}})
+        return render_service("ops-service", overrides={
+            "opsSync": {"enabled": True}, "opsTraces": {"enabled": True},
+            "env": {"PREFECT_API_URL": "http://prefect.govbiz-evaluation.svc.cluster.local:4200/api",
+                    "LANGFUSE_BASE_URL": "http://langfuse-web.govbiz-observability.svc.cluster.local:3000",
+                    "LANGFUSE_ENVIRONMENT": "development"},
+        })
 
     def test_ops_traces_default_off_and_dedicated_credentials_match_all_containers(self):
         for resource in render_service("ops-service"):
@@ -177,6 +181,8 @@ class MsaWorkloadTests(unittest.TestCase):
     def test_local_data_requires_explicit_opt_in(self):
         with self.assertRaises(ValueError):
             bootstrap_data.render_data({})
+        with self.assertRaises(ValueError):
+            bootstrap_data.render_data({**bootstrap_data.disposable(), "existingClaims": {"redis": "existing"}})
 
     def test_local_data_has_six_independent_persistent_stores(self):
         resources = bootstrap_data.render_data(bootstrap_data.disposable(), HELM)

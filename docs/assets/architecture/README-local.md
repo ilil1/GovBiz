@@ -34,7 +34,7 @@ Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개�
 - Langfuse 저장소는 업무 DB·Redis 및 Prefect SQLite와 분리합니다. 평가·관측 PVC는 복원·보존 절차와 `Retain` 정책을 유지합니다.
 
 근거: [서비스 Kustomize Base](../../../infrastructure/gitops/applications/base/),
-[Prefect 복원 설정](../../../infrastructure/gitops/bootstrap/restore/evaluation/prefect-restore/),
+[로컬 Prefect SQLite Base](../../../infrastructure/gitops/applications/base/prefect-sqlite/),
 [평가 실행기 Base](../../../infrastructure/gitops/applications/base/evaluation-runner/),
 [관측 Chart·PVC 계약](../../../infrastructure/gitops/charts/govbiz-observability/README.md).
 
@@ -110,7 +110,7 @@ SMTP 메일, 기업마당 원문·첨부 조회 등 기능별 보조 연동은 �
 근거: [Catalog 제공처·수집 설정](../../../backend/catalog-service/src/main/resources/application.properties) ·
 [로컬 Catalog 설정](../../../infrastructure/gitops/bootstrap/smoke/catalog-service.yaml) ·
 [AI OpenAI 클라이언트](../../../backend/ai-service/app/bootstrap.py) ·
-[AI Secret 참조](../../../infrastructure/gitops/bootstrap/restore/ai-service.yaml) ·
+[AI Secret 참조](../../../infrastructure/gitops/applications/overlays/local/ai-service/deployment-patch.yaml) ·
 [평가 실행기 설정](../../../infrastructure/gitops/applications/base/evaluation-runner/deployment.yaml) ·
 [평가 통신 정책](../../../infrastructure/gitops/applications/base/evaluation-runner/network-policy.yaml) ·
 [Core 보조 연동 설정](../../../backend/core-service/src/main/resources/application.properties).

@@ -17,7 +17,7 @@ if __name__ == "__main__" and not __package__:
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
 from infrastructure.gitops.scripts.local import fork_cluster
 import yaml
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, PREVIOUS_EVALUATION, PREVIOUS_PREFECT
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, EVALUATION_VALUES, PREVIOUS_EVALUATION, RESTORE_EVALUATION
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
 from infrastructure.gitops.scripts.release.publication_inputs import (
@@ -40,7 +40,7 @@ REPORTS = {
     "evaluation-publication-evaluation-runner",
     "evaluation-publication-result",
 }
-VALUES = "infrastructure/gitops/bootstrap/restore/evaluation"
+VALUES = EVALUATION_VALUES
 NAMESPACE = "govbiz-evaluation"
 PROJECT = "govbiz-evaluation"
 
@@ -243,13 +243,19 @@ def argo_plan(fork, sha, values, *, rendered=None):
 
 def evaluation_files(root, sha):
     """Render one pinned revision even when its Prefect application uses the old path."""
-    files = tracked_files(root, sha, (EVALUATION_BASES[RUNNER], VALUES, PREVIOUS_EVALUATION))
+    historical = (RESTORE_EVALUATION, PREVIOUS_EVALUATION)
+    files = tracked_files(root, sha, (*EVALUATION_BASES.values(), VALUES, *historical))
     if any(path.startswith(VALUES + "/") for path in files):
-        return files, False
-    return {
-        path.replace(PREVIOUS_EVALUATION + "/", VALUES + "/", 1): data
-        for path, data in files.items()
-    }, True
+        return files, None
+    for directory in historical:
+        source = directory + "/prefect-restore"
+        if any(path.startswith(source + "/") for path in files):
+            return {
+                path.replace(source + "/", EVALUATION_BASES["prefect"] + "/", 1)
+                .replace(directory + "/", VALUES + "/", 1): data
+                for path, data in files.items()
+            }, source
+    return files, None
 
 
 def plan(
@@ -420,7 +426,7 @@ def plan(
     if previous:
         for app in resources[1:]:
             if component(app) == "prefect":
-                app["spec"]["source"]["path"] = PREVIOUS_PREFECT
+                app["spec"]["source"]["path"] = previous
     # Recheck both independently published bundles and CI after rendering/registry I/O.
     if select_runner_release(fork, get, *runner_selection) != release:
         raise ValueError("Evaluation publication changed during validation")

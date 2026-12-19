@@ -6,8 +6,8 @@
 ## 배포 구성
 
 - [서비스 구성](../scripts/local/bootstrap_apps.py)은 [로컬 Overlay](../applications/overlays/local/)의 리소스와 허용된 환경변수에 [검증용 설정](../bootstrap/smoke/)의 이미지·환경변수·Secret 참조를 적용한다. Ops는 동기화 프로세스와 마이그레이션 Job도 구성한다.
-- [저장소 구성](../scripts/local/bootstrap_data.py)은 MySQL 3개와 Redis·Elasticsearch·선택한 RabbitMQ에 공통 Helm 차트를 사용한다. Qdrant는 기존 PVC를 지정할 수 있는 별도 단일 노드 YAML을 사용한다.
-- 임시 kind에서는 `--disposable`로 저장소마다 1Gi의 독립 PVC를 요청한다. [복원](../bootstrap/restore/README.md)에서는 기존 PVC만 참조한다.
+- [저장소 구성](../scripts/local/bootstrap_data.py)은 MySQL 3개와 Redis·Elasticsearch·선택한 RabbitMQ에 각 저장소의 Helm 차트를 사용한다. Qdrant는 검증용 단일 노드 YAML을 사용한다.
+- 임시 kind에서는 `--disposable`로 저장소마다 1Gi의 독립 PVC를 요청한다. 기존 PVC를 입력하면 실행을 거부한다.
 - [kind 설정](../bootstrap/kind/local.yaml)은 임시 클러스터와 개인 개발 클러스터에서 함께 사용한다.
 
 격리 검증은 새 `govbiz-msa` 네임스페이스에 테스트용 서비스와 저장소를 준비한다.

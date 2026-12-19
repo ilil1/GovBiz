@@ -1,4 +1,4 @@
-"""Apply kind or recovery settings to the same Kustomize bases as application releases."""
+"""Apply local smoke settings to the same Kustomize bases as application releases."""
 
 import argparse
 from copy import deepcopy
@@ -30,7 +30,7 @@ def local_containers(root):
 def service_settings(service, root=ROOT, *, profile="portfolio", containers=None):
     from infrastructure.gitops.scripts.release.promote_image import UniqueLoader
 
-    if service not in (*SERVICES, "web") or profile not in ("local-msa", "portfolio", "in-cluster"):
+    if service not in (*SERVICES, "web") or profile not in ("local-msa", "portfolio"):
         raise ValueError("Unknown service or bootstrap profile")
     smoke = root / "bootstrap/smoke"
     settings = yaml.load((smoke / f"{service}.yaml").read_text(), Loader=UniqueLoader)
@@ -51,33 +51,21 @@ def service_settings(service, root=ROOT, *, profile="portfolio", containers=None
 
 def render_service(service, *, profile="local-msa", overrides=None, local_image=None, root=ROOT):
     settings = service_settings(service, root, profile=profile)
-    layers = []
-    if profile == "in-cluster":
-        layers.append(yaml.safe_load((root / "bootstrap/restore" / f"{service}.yaml").read_text()))
-    for layer in [*layers, overrides or {}]:
-        for key, value in layer.items():
-            if key in ("env", "image"):
-                settings.setdefault(key, {}).update(value)
-            else:
-                settings[key] = value
-    if profile == "in-cluster" and not (overrides or {}).get("image", {}).get("repository"):
-        raise ValueError("Restoration requires a pinned image")
-    return from_settings(service, settings, root, profile=profile, local_image=local_image)
+    for key, value in (overrides or {}).items():
+        if key in ("env", "image"):
+            settings.setdefault(key, {}).update(value)
+        else:
+            settings[key] = value
+    return from_settings(service, settings, root, local_image=local_image)
 
 
-def from_settings(service, settings, root, *, profile="portfolio", local_image=None):
+def from_settings(service, settings, root, *, local_image=None):
     if (
         settings["serviceName"] != service
         or settings.get("replicas", 1) != 1
         or settings.get("autoscaling", {}).get("enabled", False) is not False
     ):
         raise ValueError("Expected one matching bootstrap workload")
-    if profile == "in-cluster" and (
-        local_image is not None
-        or settings["localMode"] is not False
-        or settings["image"].get("pullPolicy") not in ("IfNotPresent", "Always")
-    ):
-        raise ValueError("Restoration requires a pinned image")
     image = settings["image"]
     if not image.get("repository") or "@" in image["repository"]:
         raise ValueError("Invalid image repository")
@@ -159,13 +147,7 @@ def from_settings(service, settings, root, *, profile="portfolio", local_image=N
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("service", choices=(*SERVICES, "web"))
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--restore", type=Path)
-    mode.add_argument("--local", action="store_true")
+    parser.add_argument("--local", action="store_true", required=True)
     args = parser.parse_args()
-    if args.local:
-        rows = render_service(args.service)
-    else:
-        values = yaml.safe_load(args.restore.read_text())
-        rows = render_service(args.service, profile="in-cluster", overrides=values)
+    rows = render_service(args.service)
     print(yaml.safe_dump_all(rows, sort_keys=False))

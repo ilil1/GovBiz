@@ -350,7 +350,7 @@ class EvaluationChartTests(unittest.TestCase):
         root = check.ROOT / "infrastructure/gitops"
         templates = {
             name: yaml.safe_load(
-                (root / "bootstrap/restore/evaluation" / (name + ".yaml")).read_text()
+                (root / "applications/overlays/local/evaluation" / (name + ".yaml")).read_text()
             )
             for name in check.COMPONENTS
         }

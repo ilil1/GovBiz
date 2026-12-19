@@ -115,7 +115,7 @@ GitHub Actions가 변경 범위에 따라 테스트와 빌드를 수행하고 �
 
 Langfuse 의존 저장소는 [관측 저장소 차트](infrastructure/gitops/charts/govbiz-observability/)로 초기화합니다.
 
-공통 환경변수는 Kustomize Base에 두고 환경별 리소스·HPA·노드 배치·Secret 참조·PVC 이름은 Overlay에서 관리합니다. 로컬 [kind](infrastructure/gitops/bootstrap/kind/local.yaml) 초기 구성과 격리 검증에서도 서비스 Base와 데이터 차트를 재사용합니다. [복원 설정](infrastructure/gitops/bootstrap/restore/README.md)에서 기존 PVC 연결 방법을 확인할 수 있습니다.
+공통 환경변수는 Kustomize Base에 두고 환경별 리소스·HPA·노드 배치·Secret 참조·PVC 이름은 Overlay에서 관리합니다. 로컬 [kind](infrastructure/gitops/bootstrap/kind/local.yaml) 초기 구성과 격리 검증에서도 서비스 Base와 데이터 차트를 재사용합니다. [평가 배포 안내](infrastructure/gitops/docs/evaluation-kubernetes.md)에서 기존 PVC 연결 방법을 확인할 수 있습니다.
 
 [GitOps 구성과 배포 단위](infrastructure/gitops/README.md) · [EKS 배포 절차](infrastructure/eks/argo-cd.md) · [GitHub Actions](.github/workflows/)
 

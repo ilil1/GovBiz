@@ -1,4 +1,4 @@
-# Restore only. The verified overlay supplies the pinned image, node and existing SQLite claim.
+# Local SQLite deployment. The verified overlay supplies the pinned image, node and existing SQLite claim.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

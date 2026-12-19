@@ -142,11 +142,15 @@ jobs:
           test "$actual_helm_version" = "v4.3.0"
       - name: Test repository, manifest policies and smoke-test safety guards
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
-      - name: Verify local overlay reuse and smoke and restore settings
+      - name: Verify local overlay reuse and smoke settings
         run: |
           python -B scripts/validation/check_msa.py
           python -B scripts/validation/check_portfolio.py
           python -B scripts/local/bootstrap_apps.py web --local >/dev/null
+      - name: Render local SQLite and evaluation runner Kustomize bases
+        run: |
+          kubectl kustomize applications/base/prefect-sqlite >/dev/null
+          kubectl kustomize applications/base/evaluation-runner >/dev/null
       - name: Verify every application overlay, local Argo CD scope and EKS workload policies
         run: python -B scripts/validation/check_kubernetes.py
       - name: Verify the EKS API gateway with isolated Core and Ops stubs

@@ -34,17 +34,19 @@ def render(chart, name, namespace, values, *options):
 
 def inventory():
     data = bootstrap_data.disposable()
-    data["allowDisposableData"] = False
     data["rabbitmq"]["enabled"] = True
     for item in [*data["stores"].values(), data["rabbitmq"]]:
         item["image"] += "@sha256:" + "a" * 64
         item["pullPolicy"] = "IfNotPresent"
     data["mysqlImage"] += "@sha256:" + "a" * 64
-    data["existingClaims"] = {
-        name: "restored-" + name for name in
-        ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "elasticsearch", "qdrant", "rabbitmq")
-    }
     rows = bootstrap_data.render_data(data)
+    for row in rows:
+        if row["kind"] == "StatefulSet":
+            row["spec"].pop("volumeClaimTemplates")
+            claim = "restored-" + row["metadata"]["name"]
+            row["spec"]["template"]["spec"]["volumes"] = [
+                {"name": "data", "persistentVolumeClaim": {"claimName": claim}}
+            ]
     rows += check.render_bundle(bundle())["prefect"]
     rows += render(HELM / "govbiz-observability", "langfuse", "govbiz-observability", {"node": "fixture"})
     for row in list(rows):

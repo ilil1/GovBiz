@@ -13,7 +13,7 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, EVALUATION_VALUES
 
 ROOT = Path(__file__).resolve().parents[4]
 COMPONENTS = tuple(EVALUATION_BASES)
@@ -95,7 +95,7 @@ def runner_egress(runner):
 
 def enable_in_cluster_evaluation(values):
     """Prepare the live overlay using deployment DNS, without making a model request."""
-    profile = ROOT / "infrastructure/gitops/bootstrap/restore"
+    profile = ROOT / EVALUATION_VALUES / "live"
     for name in ("prefect", "evaluation-runner"):
         if values[name].get("allowLocalImages"):
             raise ValueError("Live evaluation requires published images")

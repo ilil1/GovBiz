@@ -203,10 +203,7 @@ def main():
 
     for service in (*SERVICES, "web"):
         render_service(service)
-        render_service(service, profile="in-cluster", overrides={
-            "image": {"repository": "registry.invalid/" + service, "digest": "sha256:" + "a" * 64}
-        })
-    print("PASS: isolated and restored services use the application Kustomize bases")
+    print("PASS: isolated services use the application Kustomize bases")
 
 
 if __name__ == "__main__":

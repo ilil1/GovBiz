@@ -6,9 +6,7 @@ GovBiz의 Kubernetes 실행 구성과 선택적 Compose·웹·모바일 개발 �
 
 ## Kubernetes 기준 구성
 
-새 배포 설정은 [Kubernetes 내부 연결·기존 PVC 안내](../infrastructure/gitops/bootstrap/restore/README.md)를
-기준으로 준비합니다. 웹·Core·Catalog·AI·Ops는 서비스별 Chart, Prefect·평가 실행기와
-Langfuse는 기존 전용 Chart를 사용합니다. 서비스 간 요청은 클러스터 내부 DNS로 연결합니다.
+업무 서비스와 평가 실행기는 [환경별 Kustomize Overlay](../infrastructure/gitops/applications/overlays/)로 구성합니다. EKS의 Prefect와 Langfuse는 공식 Helm 차트를 사용합니다. 서비스 간 요청은 클러스터 내부 DNS로 연결합니다.
 데이터는 저장소별 복원 PVC를 지정하며, 실제 데이터 이전·클러스터 적용은 별도로 수행합니다.
 
 코드를 수정하며 테스트용 kind를 새로 만드는 절차는 [개인 Kubernetes 개발 안내](local-fork-development.md)를

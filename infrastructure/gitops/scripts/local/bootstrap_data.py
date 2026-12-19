@@ -1,7 +1,6 @@
-"""Render the shared Helm stores for disposable kind or explicitly restored PVCs."""
+"""Render the shared Helm stores for disposable kind clusters."""
 
 import argparse
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -39,24 +38,14 @@ def _store(name, helm):
 
 
 def render_data(values, helm="helm", *, only=None):
-    """Require complete, distinct restored claims even before rendering a subset."""
-    temporary = values.get("allowDisposableData", False)
-    claims = values.get("existingClaims", {})
+    """Only create disposable volumes. Existing claims are managed by Helm."""
+    if values.get("allowDisposableData") is not True or values.get("existingClaims", {}) != {}:
+        raise ValueError("Disposable stores require explicit opt-in and no existing PVCs")
     broker = values.get("rabbitmq", {})
     enabled = broker.get("enabled", False)
-    if type(temporary) is not bool or type(enabled) is not bool or not isinstance(claims, dict):
-        raise ValueError("Expected boolean flags and a PVC map")
+    if type(enabled) is not bool:
+        raise ValueError("Expected a boolean RabbitMQ flag")
     names = STORES + (("rabbitmq",) if enabled else ())
-    if temporary:
-        if claims:
-            raise ValueError("Disposable stores cannot use retained PVCs")
-    else:
-        if set(claims) != set(names) or not all(
-            isinstance(v, str) and len(v) <= 253 and re.fullmatch(
-                r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*", v
-            ) for v in claims.values()
-        ) or len(set(claims.values())) != len(names):
-            raise ValueError("Provide one distinct valid existing PVC per store")
     if only is not None and not set(only) <= set(names):
         raise ValueError("Requested an unknown or disabled store")
     resources = []
@@ -70,9 +59,8 @@ def render_data(values, helm="helm", *, only=None):
             config = values.get("stores", {}).get(name, {})
         image = config.get("image")
         policy = config.get("pullPolicy", "IfNotPresent")
-        if not isinstance(image, str) or not image or (not temporary and (policy == "Never" or not re.fullmatch(
-                r"[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}", image))):
-            raise ValueError(f"Missing or unpinned restore image for {name}")
+        if not isinstance(image, str) or not image:
+            raise ValueError(f"Missing image for {name}")
         if only is not None and name not in only:
             continue
         rows = _store(name, helm)
@@ -118,27 +106,17 @@ def render_data(values, helm="helm", *, only=None):
             if "port" in config:
                 service = next(r for r in rows if r["kind"] == "Service")
                 service["spec"]["ports"][0]["port"] = container["ports"][0]["containerPort"] = config["port"]
-        if temporary:
-            pod.pop("volumes", None)
-            spec["volumeClaimTemplates"] = [{"metadata": {"name": "data"}, "spec": {
-                "accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Gi"}},
-            }}]
-        else:
-            pod["volumes"] = [{"name": "data", "persistentVolumeClaim": {"claimName": claims[name]}}]
+        pod.pop("volumes", None)
+        spec["volumeClaimTemplates"] = [{"metadata": {"name": "data"}, "spec": {
+            "accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Gi"}},
+        }}]
         resources.extend(rows)
     return resources
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--disposable", action="store_true")
-    mode.add_argument("--restore", type=Path)
-    args = parser.parse_args()
-    if args.disposable:
-        data = disposable()
-    else:
-        data = yaml.safe_load(args.restore.read_text())
-        if data.get("allowDisposableData", False) is not False:
-            parser.error("Restoration cannot create disposable data")
+    parser.add_argument("--disposable", action="store_true", required=True)
+    parser.parse_args()
+    data = disposable()
     print(yaml.safe_dump_all(render_data(data), sort_keys=False))

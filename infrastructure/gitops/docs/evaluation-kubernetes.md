@@ -282,7 +282,7 @@ Compose 실행기를 함께 확인한다. [진단 범위와 실행 명령](ops-r
 ### 초기 설치와 저장소 계약
 
 신규 EKS 설치는 공식 Prefect Helm 차트를 사용한다. 복원 시에는 기존 SQLite PVC를 지정해야 하므로
-[Prefect 복원용 Kustomize 구성](../bootstrap/restore/evaluation/prefect-restore/)과
+[로컬 Prefect SQLite Base](../applications/base/prefect-sqlite/)과
 [평가 실행기 Base](../applications/base/evaluation-runner/)를 사용한다.
 각 Application은 같은 소스 SHA에서 두 구성을 읽고 환경별 패치와 복제 수를 적용한다.
 두 구성 요소를 함께 복구할 때는 기존 PVC가 서로 다른지, 스케줄링과 유료 평가 설정이 일치하는지 검증한다.
@@ -305,7 +305,7 @@ volume을 Pod에 직접 연결하지 않으며 hostPath도 사용하지 않는�
 정리는 이전 직전 별도로 검사한다. 정상 운영 중 실행 중인 평가가 있다는 이유로 서버 재시작을
 막지 않는다.
 초기 이전 당시에는 기존 이력 조회와 무료 수동 평가를 위해 백그라운드 서비스와 자동 예약을 껐다.
-현재는 웹훅 자동화를 실행하며 [in-cluster 운영 설정](../bootstrap/restore/README.md#수동-및-정기-ai-평가)에서
+현재는 웹훅 자동화를 실행하며 [클러스터 내부 평가 설정](../applications/overlays/local/evaluation/live/)에서
 Prefect 자동 스케줄러와 유료 평가를 함께 켠다. 자동 migration·기본 block 일괄 등록·UI는 계속 끈다.
 
 `evaluation-runner`가 작업 파일용 PVC를 사용한다. Prefect의 SQLite PVC와 분리한다.
@@ -383,9 +383,23 @@ Ops는 `http://prefect.govbiz-evaluation.svc.cluster.local:4200/api`로 평가�
 평가 실행기는 Prefect에서 실행 요청을 확인하고 Ops에 예산 승인과 중간 기록·최종 결과 저장을 요청한다.
 Ops가 MySQL에 결과를 저장한다. 실행기는 문항별 점수를 Langfuse에 등록한다.
 
+## 로컬 평가 설정과 실행 전 확인
+
+로컬 평가 배포 도구는 두 YAML 파일에서 이미지·노드·PVC와 실행 조건을 읽어 Kustomize Base에 적용한다. 이 디렉터리는 배포 도구의 입력이며 직접 `kubectl apply`하지 않는다. EKS는 [실행기 Overlay](../applications/overlays/eks/)와 [공식 Prefect 차트의 values](../official-charts/prefect/eks/)를 사용한다.
+
+유료 평가와 정기 실행을 준비할 때는 확인된 설정을 별도 디렉터리로 출력한다. 실행기만 `llmops-openai` Secret을 사용한다. 아래 명령은 클러스터나 원본 파일을 변경하지 않으며 모델을 호출하지 않는다. DNS 조회가 필요하다.
+
+```bash
+python3 infrastructure/gitops/scripts/validation/check_evaluation.py \
+  --values-dir "${GOVBIZ_EVALUATION_VALUES:?평가 설정 디렉터리}" \
+  --in-cluster "${GOVBIZ_LIVE_VALUES:?새 출력 디렉터리}"
+```
+
+도구는 기존 이미지·PVC·노드·복제 수를 유지하고 내부 서비스 주소와 평가 설정을 적용한다. 실행기 외부 통신 정책에 `api.openai.com`의 공인 IPv4 주소별 TCP 443을 추가한다. DNS 결과가 바뀌면 설정을 다시 생성한다.
+
 ## 오프라인 준비와 검증
 
-[`bootstrap/restore/evaluation`](../bootstrap/restore/evaluation/prefect.yaml)의 두 values를 Git 제외 개인
+[`applications/overlays/local/evaluation`](../applications/overlays/local/evaluation/prefect.yaml)의 두 values를 Git 제외 개인
 디렉터리로 복사한 뒤 검증한 이미지·복원 대상 claim·노드·Langfuse 주소를 채운다.
 공유 템플릿은 이미지·노드가 비어 있어 그대로 렌더링되지 않는다. Secret 값은 넣지 않는다.
 
@@ -1256,7 +1270,7 @@ LLMOps CI의 기존 격리 통합 검증에 `--evaluation-runtime` 단계를 연
    그 뒤 기존 PVC 복원
    도구로 새 namespace·StorageClass·PVC 2개에 복원하고 실행 ID·보고서 해시·권한을
    검증한다. 앞의 최소 합성 SQLite 대신 실제 평가에 사용했던 Prefect 스키마를 그대로 사용한다.
-3. `bootstrap/restore/evaluation`의 배포용 values를 읽고 검증 전용 이미지·PVC·노드·연결 주소와 replica만
+3. `applications/overlays/local/evaluation`의 배포용 values를 읽고 검증 전용 이미지·PVC·노드·연결 주소와 replica만
    바꾸어 렌더링한다. 실행기 2Gi 등 구성요소별 CPU·메모리 요청/한도를 유지한다.
    복원 namespace의 `deny-all`을 제거하지 않고 Base ingress·egress 허용만 추가한다.
    실행기만 로컬 태그로 kind에 적재한다. Prefect는 원본 Compose 이미지 ID와 고정 digest의
