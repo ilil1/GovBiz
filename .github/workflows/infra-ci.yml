@@ -184,7 +184,7 @@ jobs:
           jq --version
           sh -n argocd/scripts/autoscaler.sh
           git ls-files --error-unmatch tests/test_cluster_autoscaler.py tests/test_platform_release.py argocd/scripts/autoscaler.sh >/dev/null
-          git ls-files --error-unmatch argocd/{applications,projects}/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml >/dev/null
+          git ls-files --error-unmatch argocd/{applications/eks/platform,projects/eks}/cluster-autoscaler/govbiz-cluster-autoscaler.yaml >/dev/null
       - name: Test platform rendering, installation inventory, GitOps declarations and integration safeguards
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings

@@ -29,8 +29,8 @@ REQUIRED = (
     "official-charts/cluster-autoscaler/eks/values.yaml",
     "official-charts/cluster-autoscaler/render.sh",
     "argocd/scripts/autoscaler.sh",
-    *(f"argocd/{kind}s/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml"
-      for kind in ("application", "project")),
+    "argocd/applications/eks/platform/cluster-autoscaler/govbiz-cluster-autoscaler.yaml",
+    "argocd/projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml",
     "scripts/helm/official_charts.py",
     "argocd/README.md",
     *(f"argocd/projects/{env}/prefect/govbiz-evaluation-prefect.yaml" for env in ("eks", "local")),

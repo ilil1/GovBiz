@@ -135,7 +135,7 @@ class PlatformReleaseTests(unittest.TestCase):
         self.push(10)
         self.push(10, "local")
         self.assertNotIn(name, release.latest_tags(self.root, "local"))
-        app = yaml.safe_load((release.ROOT / "infrastructure/gitops/argocd/applications/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml").read_text())
+        app = yaml.safe_load((release.ROOT / "infrastructure/gitops/argocd/applications/eks/platform/cluster-autoscaler/govbiz-cluster-autoscaler.yaml").read_text())
         release.verify_baseline(self.root, self.sha, "eks", [app])
         self.files[release.official.values_path(name, "eks")] += b"\n# reviewed change\n"
         self.commit()

@@ -9,10 +9,10 @@
 | [applications/eks](applications/eks/) · [projects/eks](projects/eks/) | 업무·실행기 1개, Gateway 1개, DB·외부 솔루션 9개 | 각각 자동 |
 | [applications/local](applications/local/) · [projects/local](projects/local/) | 웹·업무·실행기 1개, 선택 가능한 DB·외부 솔루션 9개 | 등록한 단위별 자동 |
 | [applications/local-evaluation](applications/local-evaluation/) · [projects/local-evaluation](projects/local-evaluation/) | 기존 PVC에 연결하는 Prefect와 평가 실행기 2개 | 수동 |
-| [Autoscaler Application](applications/eks/cluster-autoscaler/) · [AppProject](projects/eks/cluster-autoscaler/) | AWS 준비 후 별도 등록하는 EKS 노드 자동 확장 Deployment | 자동 |
+| [Autoscaler Application](applications/eks/platform/cluster-autoscaler/) · [AppProject](projects/eks/cluster-autoscaler/) | AWS 준비 후 별도 등록하는 EKS 노드 자동 확장 Deployment | 자동 |
 
 [Autoscaler 등록 절차](../../eks/docs/autoscaling.md#cluster-autoscaler-설치)에서 기존 RBAC와 헬스체크를 먼저 확인합니다.
-기본 EKS 및 로컬 설치 목록에는 포함하지 않습니다.
+Autoscaler는 [플랫폼 초기 설치 목록](applications/eks/platform/Kustomization)에서 제외합니다. AWS 준비와 헬스체크 확인 후 별도로 등록하며 로컬에는 설치하지 않습니다.
 
 ## 배포 설정을 읽는 순서
 
