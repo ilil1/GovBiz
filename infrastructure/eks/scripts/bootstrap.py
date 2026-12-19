@@ -481,7 +481,7 @@ def autoscaler_pending(account):
     return None
 
 
-def prepare_autoscaler_rbac(installation):
+def check_autoscaler_conflicts(installation):
     # An interrupted older installation may already own a patched Deployment.
     raw = kube("-n", "kube-system", "get", "deployment", "cluster-autoscaler",
                "--ignore-not-found", "-o", "json")
@@ -490,11 +490,14 @@ def prepare_autoscaler_rbac(installation):
         if live["metadata"].get("labels", {}).get("govbiz.io/bootstrap") != installation:
             raise ValueError("Unmanaged Autoscaler Deployment")
         check_autoscaler_probe(live)
+    check_autoscaler_rbac(installation)
+
+
+def check_autoscaler_rbac(installation):
     rows = list(yaml.safe_load_all((AUTOSCALER / "eks/rbac.yaml").read_text()))
     kinds = {"ServiceAccount", "Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"}
     if len(rows) != len(kinds) or {row["kind"] for row in rows} != kinds:
         raise ValueError("Unexpected Autoscaler manifests")
-    missing = []
     for row in rows:
         kind, meta = row["kind"], row["metadata"]
         namespace = None if kind.startswith("Cluster") else "kube-system"
@@ -503,7 +506,6 @@ def prepare_autoscaler_rbac(installation):
         args = ["-n", namespace] if namespace else []
         raw = kube(*args, "get", kind.lower(), meta["name"], "--ignore-not-found", "-o", "json")
         if not raw:
-            missing.append(row)
             continue
         current = json.loads(raw)
         labels = current["metadata"].get("labels", {})
@@ -512,8 +514,6 @@ def prepare_autoscaler_rbac(installation):
             raise ValueError("Unmanaged Autoscaler resource: " + kind)
         if any(current.get(key) != row.get(key) for key in ("rules", "roleRef", "subjects", "aggregationRule")):
             raise ValueError("Autoscaler RBAC changed: " + kind)
-    for row in missing:
-        create_once(row, installation)
 
 
 def install_autoscaler(installation, sha, account):
@@ -546,7 +546,7 @@ def install_autoscaler(installation, sha, account):
         command("git", "fetch", "--tags", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}")
         verify_profiles(ROOT, sha, "eks", {name}, {name: branch})
         check_source(sha)
-        prepare_autoscaler_rbac(installation)
+        check_autoscaler_conflicts(installation)
         check_source(sha)
     if states != ["registered", "registered"]:
         create_registrations("autoscaler", rows, installation)
@@ -587,6 +587,7 @@ def register_autoscaler():
         existing = kube("-n", "argocd", "get", kind, "govbiz-cluster-autoscaler", "--ignore-not-found", "-o", "name")
         if existing:
             raise ValueError("Already registered: " + existing)
+    check_autoscaler_rbac(None)
     print(kube("create", "-k", str(ARGO / "applications/eks/platform/cluster-autoscaler")))
 
 

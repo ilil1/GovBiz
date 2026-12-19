@@ -28,6 +28,7 @@ REQUIRED = (
     "official-charts/cluster-autoscaler/chart.lock.yaml",
     "official-charts/cluster-autoscaler/eks/values.yaml",
     "official-charts/cluster-autoscaler/eks/rbac.yaml",
+    "official-charts/cluster-autoscaler/eks/kustomization.yaml",
     "argocd/applications/eks/platform/cluster-autoscaler/Kustomization",
     "argocd/projects/eks/cluster-autoscaler/Kustomization",
     "argocd/applications/eks/platform/cluster-autoscaler/govbiz-cluster-autoscaler.yaml",

@@ -450,21 +450,21 @@ class AutoscalerBootstrapTests(unittest.TestCase):
             patch.object(fresh, "command") as command,
             patch.object(fresh, "check_source") as ci,
             patch.object(fresh, "verify_profiles") as verify,
-            patch.object(fresh, "prepare_autoscaler_rbac") as seed,
+            patch.object(fresh, "check_autoscaler_conflicts") as conflicts,
             patch.object(fresh, "check_autoscaler_probe") as probe,
             patch.object(fresh, "create_registrations") as register,
             patch.object(fresh, "ready", return_value=True),
         ):
             fresh.install_autoscaler("ours", "sha", self.account)
             command.assert_not_called()
-            seed.assert_not_called()
+            conflicts.assert_not_called()
             register.assert_not_called()
             fresh.install_autoscaler("ours", "sha", self.account)
             fresh.install_autoscaler("ours", "sha", self.account)
             self.assertEqual(aws.call_count, 2)
             verify.assert_called_once()
             self.assertEqual(ci.call_count, 2)
-            seed.assert_called_once_with("ours")
+            conflicts.assert_called_once_with("ours")
             self.assertEqual(probe.call_args_list, [call({}, managed=True)] * 2)
             register.assert_called_once_with("autoscaler", fresh.registration_names(["govbiz-cluster-autoscaler"]), "ours")
 
@@ -484,7 +484,7 @@ class AutoscalerBootstrapTests(unittest.TestCase):
             missing.return_value = True
             self.assertFalse(fresh.core_installed(stages, "ours"))
 
-    def test_seed_creates_only_missing_resources_and_rejects_rbac_changes(self):
+    def test_partial_rbac_is_read_only_and_rejects_rule_changes(self):
         rendered = (fresh.AUTOSCALER / "eks/rbac.yaml").read_text()
         live = {row["kind"].lower(): row for row in yaml.safe_load_all(rendered)}
         for row in live.values():
@@ -498,12 +498,11 @@ class AutoscalerBootstrapTests(unittest.TestCase):
         with (patch.object(fresh, "command", side_effect=AssertionError),
               patch.object(fresh, "kube", side_effect=kube),
               patch.object(fresh, "create_once") as create):
-            fresh.prepare_autoscaler_rbac("ours")
-            self.assertEqual([item.args[0]["kind"] for item in create.call_args_list], ["RoleBinding"])
-            create.reset_mock()
+            fresh.check_autoscaler_conflicts("ours")
+            create.assert_not_called()
             live["role"]["rules"] = []
             with self.assertRaisesRegex(ValueError, "RBAC changed"):
-                fresh.prepare_autoscaler_rbac("ours")
+                fresh.check_autoscaler_conflicts("ours")
             create.assert_not_called()
 
     def test_manual_application_is_not_adopted(self):
@@ -522,7 +521,7 @@ class AutoscalerBootstrapTests(unittest.TestCase):
             patch.object(fresh, "command"),
             patch.object(fresh, "autoscaler_pending", side_effect=[subprocess.CalledProcessError(1, "aws"), None]),
             patch.object(fresh, "verify_profiles", side_effect=ValueError("unpublished branch")) as verify,
-            patch.object(fresh, "prepare_autoscaler_rbac", side_effect=AssertionError),
+            patch.object(fresh, "check_autoscaler_conflicts", side_effect=AssertionError),
             patch.object(fresh, "create_registrations", side_effect=AssertionError),
         ):
             with self.assertRaisesRegex(ValueError, "AWS Autoscaler checks failed"):
@@ -531,22 +530,15 @@ class AutoscalerBootstrapTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unpublished branch"):
                 fresh.install_autoscaler("ours", "sha", self.account)
 
-    def test_empty_cluster_creates_only_rbac(self):
-        rendered = (fresh.AUTOSCALER / "eks/rbac.yaml").read_text()
-        rows = list(yaml.safe_load_all(rendered))
-        created = []
-
-        def kube(*args, **kwargs):
-            if "create" in args:
-                row = json.loads(kwargs["data"])
-                self.assertEqual(row["metadata"]["labels"]["govbiz.io/bootstrap"], "ours")
-                created.append(row["kind"])
-            return ""
-
-        with patch.object(fresh, "command", side_effect=AssertionError), patch.object(fresh, "kube", side_effect=kube):
-            fresh.prepare_autoscaler_rbac("ours")
-        self.assertCountEqual(created, [row["kind"] for row in rows])
-        self.assertNotIn("Deployment", created)
+    def test_empty_cluster_leaves_all_five_rbac_resources_to_argo(self):
+        with patch.object(fresh, "kube", return_value="") as kube:
+            fresh.check_autoscaler_conflicts("ours")
+        kinds = []
+        for query in kube.call_args_list:
+            self.assertIn("--ignore-not-found", query.args)
+            kinds.append(query.args[query.args.index("get") + 1])
+        self.assertCountEqual(kinds, ["deployment", "serviceaccount", "role", "clusterrole",
+                                      "rolebinding", "clusterrolebinding"])
 
     def test_managed_probe_allows_stock_and_preserved_settings_only(self):
         container = {"name": "cluster-autoscaler", "ports": [{"containerPort": 8085}],
@@ -569,6 +561,6 @@ class AutoscalerBootstrapTests(unittest.TestCase):
     def test_foreign_deployment_blocks_rbac_before_any_write(self):
         with (patch.object(fresh, "kube", return_value='{"metadata": {}}') as kube,
               self.assertRaisesRegex(ValueError, "Unmanaged Autoscaler Deployment")):
-            fresh.prepare_autoscaler_rbac("ours")
+            fresh.check_autoscaler_conflicts("ours")
         self.assertEqual(kube.call_count, 1)
         self.assertIn("get", kube.call_args.args)

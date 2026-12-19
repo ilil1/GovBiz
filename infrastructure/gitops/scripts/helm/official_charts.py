@@ -43,7 +43,10 @@ def pdb_chart(profile, environment):
 def inputs(files, profile, environment):
     directory = f"{UPSTREAM}/{profile}/"
     pdb = pdb_chart(profile, environment)
-    return {k: v for k, v in files.items() if k == values_path(profile, environment)
+    paths = {values_path(profile, environment)}
+    if profile == "cluster-autoscaler" and environment == "eks":
+        paths.update(directory + "eks/" + name for name in ("rbac.yaml", "kustomization.yaml"))
+    return {k: v for k, v in files.items() if k in paths
             or (pdb and k.startswith(pdb + "/"))
             or k == directory + "chart.lock.yaml" or (k.startswith(directory) and k.endswith(".tgz"))}
 

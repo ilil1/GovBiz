@@ -19,6 +19,8 @@ spec:
   - repoURL: https://github.com/ilil1/GovBiz.git
     targetRevision: deploy/values/eks/cluster-autoscaler/9.61.0
     ref: values
+    path: infrastructure/gitops/official-charts/cluster-autoscaler/eks
+    kustomize: {}
   # Preserve probes on existing Deployments. New installs use the upstream defaults.
   ignoreDifferences:
   - group: apps

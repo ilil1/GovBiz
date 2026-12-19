@@ -25,9 +25,24 @@ class ClusterAutoscalerTests(unittest.TestCase):
         deployment, = yaml.safe_load_all(subprocess.check_output([
             "helm", "template", NAME, str(archive), "-n", "kube-system", "--kube-version", "1.36.0",
             "-f", str(CHART / "eks/values.yaml")]))
-        cls.rows = [*yaml.safe_load_all((CHART / "eks/rbac.yaml").read_text()), deployment]
+        rbac = subprocess.check_output(["kubectl", "kustomize", str(CHART / "eks")])
+        cls.rows = [*yaml.safe_load_all(rbac), deployment]
         cls.objects = {row["kind"]: row for row in cls.rows}
         cls.pod = cls.objects["Deployment"]["spec"]["template"]["spec"]
+
+    def test_rbac_waves_and_reviewed_permissions(self):
+        reviewed = {}
+        for kind, resource in self.objects.items():
+            obj = json.loads(json.dumps(resource))
+            wave = obj["metadata"].pop("annotations", {}).get("argocd.argoproj.io/sync-wave", "0")
+            if kind == "Deployment":
+                self.assertEqual(wave, "0")
+                continue
+            self.assertEqual(wave, "-1" if kind.endswith("Binding") else "-2")
+            reviewed[kind] = obj
+        # Pin the five reviewed objects before Argo sync annotations were introduced.
+        self.assertEqual(hashlib.sha256(json.dumps(reviewed, sort_keys=True).encode()).hexdigest(),
+                         "9d1a5874c1580327f39dcaa689dd6a3262d0c0b9b233b707359db806582032a0")
 
     def test_existing_names_and_pod_identity(self):
         self.assertEqual(len(self.rows), 6)
@@ -87,6 +102,7 @@ case "$*" in
   "-n kube-system get deployment cluster-autoscaler -o json") cat ;;
   "-n argocd get "*)
     if [ "$4" = "$EXISTING" ]; then echo "$4/$5"; fi ;;
+  *" --ignore-not-found -o json") exit 0 ;;
   "create -k "*/argocd/applications/eks/platform/cluster-autoscaler) echo "$3" ;;
   *) exit 2 ;;
 esac
@@ -120,15 +136,20 @@ esac
         spec = app["spec"]
         self.assertEqual(spec["project"], project["metadata"]["name"])
         scope = project["spec"]
-        self.assertEqual(scope["clusterResourceWhitelist"], [])
-        self.assertEqual(scope["namespaceResourceWhitelist"], [{"group": "apps", "kind": "Deployment"}])
+        group = "rbac.authorization.k8s.io"
+        self.assertCountEqual(scope["clusterResourceWhitelist"], [
+            {"group": group, "kind": k} for k in ("ClusterRole", "ClusterRoleBinding")])
+        self.assertCountEqual(scope["namespaceResourceWhitelist"], [
+            {"group": "apps", "kind": "Deployment"}, {"group": "", "kind": "ServiceAccount"},
+            {"group": group, "kind": "Role"}, {"group": group, "kind": "RoleBinding"}])
         self.assertEqual(scope["destinations"], [spec["destination"]])
         self.assertEqual(spec["destination"]["namespace"], "kube-system")
         chart, git = spec["sources"]
         lock = yaml.safe_load((CHART / "chart.lock.yaml").read_text())
         self.assertEqual(scope["sourceRepos"], [chart["repoURL"], git["repoURL"]])
         self.assertEqual(git, {"repoURL": "https://github.com/ilil1/GovBiz.git",
-                               "targetRevision": "deploy/values/eks/cluster-autoscaler/" + lock["version"], "ref": "values"})
+                               "targetRevision": "deploy/values/eks/cluster-autoscaler/" + lock["version"], "ref": "values",
+                               "path": "infrastructure/gitops/official-charts/cluster-autoscaler/eks", "kustomize": {}})
         self.assertEqual(chart, {"repoURL": lock["repository"], "chart": NAME,
                                  "targetRevision": lock["version"],
                                  "helm": {"releaseName": NAME, "valueFiles": [

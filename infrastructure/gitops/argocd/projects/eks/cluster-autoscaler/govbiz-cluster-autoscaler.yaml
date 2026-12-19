@@ -10,7 +10,17 @@ spec:
   destinations:
   - server: https://kubernetes.default.svc
     namespace: kube-system
-  clusterResourceWhitelist: []
+  clusterResourceWhitelist:
+  - group: rbac.authorization.k8s.io
+    kind: ClusterRole
+  - group: rbac.authorization.k8s.io
+    kind: ClusterRoleBinding
   namespaceResourceWhitelist:
   - group: apps
     kind: Deployment
+  - group: ""
+    kind: ServiceAccount
+  - group: rbac.authorization.k8s.io
+    kind: Role
+  - group: rbac.authorization.k8s.io
+    kind: RoleBinding

@@ -146,6 +146,12 @@ class PlatformReleaseTests(unittest.TestCase):
         release.verify_profiles(self.root, self.sha, "eks", {name}, branches)
         self.assertEqual(self.push(11, "local"), [])
         self.assertEqual(self.push(12), [])
+        for run, filename in enumerate(("rbac.yaml", "kustomization.yaml"), 13):
+            self.files[f"{release.official.UPSTREAM}/{name}/eks/{filename}"] += b"\n# reviewed change\n"
+            self.commit()
+            self.assertEqual(self.push(run), [f"govbiz-values-eks/{name}/v1.{run}.1"])
+            self.assertEqual(self.push(run, "local"), [])
+            release.verify_profiles(self.root, self.sha, "eks", {name}, branches)
 
     def test_values_releases_are_independent_and_never_rebuild_upstream_charts(self):
         upstream = release.official

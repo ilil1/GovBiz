@@ -182,6 +182,11 @@ def changed_profiles(root, sha, environment, selected=None):
         lock = f"{official.UPSTREAM}/{profile}/chart.lock.yaml"
         if profile not in current or not {official.values_path(profile, environment), lock} <= current[profile][0].keys():
             raise ValueError("Incomplete official platform chart inputs")
+        if profile == "cluster-autoscaler" and any(
+            f"{official.UPSTREAM}/{profile}/eks/{name}" not in current[profile][0]
+            for name in ("rbac.yaml", "kustomization.yaml")
+        ):
+            raise ValueError("Missing Autoscaler RBAC inputs")
         pdb = official.pdb_chart(profile, environment)
         if pdb and any(pdb + "/" + part not in current[profile][0]
                        for part in ("Chart.yaml", "values.yaml", "templates/pdb.yaml")):

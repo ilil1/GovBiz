@@ -50,11 +50,19 @@ kubectl get pdb -n govbiz-evaluation -o yaml
 [Application](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/govbiz-cluster-autoscaler.yaml)은 공식 Helm 저장소의
 Cluster Autoscaler 9.61.0과 배포 브랜치의 [EKS values](../../gitops/official-charts/cluster-autoscaler/eks/values.yaml)를
 Multiple Sources로 연결한다. EKS 1.36에 맞춰 이미지 v1.36.0과 digest를 유지한다.
-[AppProject](../../gitops/argocd/projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml)는 kube-system의 Deployment만 허용한다.
-공식 차트의 RBAC를 켜면 클러스터 전체 ConfigMap 조회와 PodTemplate 수정 권한 등이 추가된다. 기존 권한 범위를 유지하도록 차트의 RBAC와 ServiceAccount 생성을 끈다.
+[전용 AppProject](../../gitops/argocd/projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml)는 `kube-system`의 Deployment·ServiceAccount·Role·RoleBinding과 클러스터 범위의 ClusterRole·ClusterRoleBinding을 허용한다.
+공식 차트의 RBAC와 ServiceAccount 생성은 계속 끈다. 기존 권한 규칙은 [RBAC 정의](../../gitops/official-charts/cluster-autoscaler/eks/rbac.yaml)에서 관리한다.
+Git 소스의 `ref: values`는 Helm 설정을 제공하며 같은 소스의 `path`에서 [Kustomization](../../gitops/official-charts/cluster-autoscaler/eks/kustomization.yaml)을 렌더링한다.
 
-**신규 설치** · 설치 도구는 발행된 브랜치와 태그를 확인하고 [RBAC 정의](../../gitops/official-charts/cluster-autoscaler/eks/rbac.yaml)에서 누락된 ServiceAccount·Role·ClusterRole·바인딩만 생성한다. 기존 규칙이나 소유권이 다르면 덮어쓰지 않고 중단한다.
-전용 Kustomization으로 AppProject와 Application을 등록하면 Argo CD가 공식 차트를 직접 렌더링해 Deployment를 생성한다. 설치 도구는 Synced·Healthy 이후 ServiceAccount와 헬스체크를 확인한다.
+**신규 설치** · 설치 도구는 AWS 조건과 발행 브랜치, 기존 리소스의 소유권 및 권한 충돌을 확인하고 전용 AppProject와 Application을 등록한다. Argo CD는 아래 순서로 동기화한다.
+
+| Sync Wave | 리소스 | 구성 |
+| --- | --- | --- |
+| -2 | ServiceAccount, Role, ClusterRole | Kustomize |
+| -1 | RoleBinding, ClusterRoleBinding | Kustomize |
+| 0 | Deployment | 공식 Helm 차트 |
+
+설치 도구는 Synced·Healthy 이후 ServiceAccount와 헬스체크를 확인한다. AppProject는 리소스 종류를 제한한다. CI는 렌더링한 권한과 바인딩이 검토된 기준과 일치하는지 확인한다. 권한 변경 시 규칙과 대상 계정을 검토한 뒤 테스트의 기준 해시를 함께 갱신한다.
 
 | Deployment | 헬스체크 | 최초 대기 | 주기 |
 | --- | --- | --- | --- |
@@ -64,12 +72,18 @@ Multiple Sources로 연결한다. EKS 1.36에 맞춰 이미지 v1.36.0과 digest
 신규 설치에서는 차트가 대기 시간과 주기를 지정하지 않아 [Kubernetes 기본값](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)이 적용된다. 배포 후 Pod 재시작 횟수와 liveness 검사 실패 이벤트를 확인한다.
 
 **배포 브랜치 발행** · EKS 릴리스가 활성화된 상태에서 필수 CI가 통과하면 GitHub Actions의
-platform 작업이 EKS values, 차트 잠금 파일과 패키지 변경을 확인한다. 최초 발행 또는 변경 시
+platform 작업이 EKS values, 차트 잠금 파일, 패키지, `eks/rbac.yaml`, `eks/kustomization.yaml` 변경을 확인한다. 최초 발행 또는 변경 시
 `govbiz-values-eks/cluster-autoscaler/v1.<run_id>.<attempt>` 태그와
 `deploy/values/eks/cluster-autoscaler/9.61.0` 브랜치를 같은 커밋으로 발행한다.
 로컬 배포와 필수 플랫폼 9개 등록 목록에는 포함하지 않는다.
 
-**기존 수동 설치** · 별도로 등록된 기존 Application은 변경하지 않는다. 관리자가 RBAC와 Deployment를 이미 준비한 환경에서만 기존 `--register-autoscaler` 명령으로 별도 등록할 수 있다. 이 명령은 AWS 사전 조건과 발행 브랜치를 자동 확인하지 않으므로 관리자가 먼저 검증한다.
+**기존 등록 전환** · 설치 도구는 기존 등록을 덮어쓰지 않는다. 이미 등록된 환경은 배포 브랜치에 Kustomization이 발행된 후 아래 순서로 한 번 갱신한다.
+
+1. 대상 EKS 컨텍스트와 기존 Application·AppProject의 소유권을 확인한다. 기존 역할 규칙·바인딩·ServiceAccount를 `kubectl kustomize infrastructure/gitops/official-charts/cluster-autoscaler/eks` 결과와 대조한다. 다른 관리자가 소유하거나 권한 차이가 있으면 자동 인수하지 않는다.
+2. 전용 AppProject의 허용 리소스 변경을 검토하고 먼저 반영한다. Argo CD 컨트롤러의 실제 Kubernetes 권한도 확인한다. AppProject 변경만으로 컨트롤러에 권한이 부여되지는 않는다.
+3. 기존 Application의 Git 소스에 저장소 선언과 같은 `path`와 `kustomize` 설정을 반영한다. 기존 등록 라벨과 Deployment의 헬스체크 예외는 유지한다. 등록된 앱의 리소스 목록에서 5개 RBAC 리소스와 Deployment를 확인한다.
+
+아직 등록되지 않은 수동 설치에만 `--register-autoscaler`를 사용할 수 있다. 이 경우 AWS 조건과 발행 브랜치를 관리자가 별도로 확인한다.
 
 이후 Argo CD는 브랜치 변경을 감지하면 자동 동기화한다. prune과 selfHeal은 끈다.
 등록 후에는 Argo CD에서 Synced/Healthy 상태를 확인하고 `kubectl -n kube-system describe deployment cluster-autoscaler`로 헬스체크를 확인한다. 차트 버전을 올릴 때는 새 브랜치 발행 후
