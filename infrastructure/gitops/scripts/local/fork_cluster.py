@@ -27,6 +27,7 @@ import yaml
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
+from infrastructure.gitops.scripts.argocd import official_charts
 from infrastructure.gitops.scripts.local import bootstrap_data
 from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
 
@@ -341,6 +342,49 @@ def up(args, state, settings):
         _up(args, state, settings)
 
 
+def qdrant_binding(nk):
+    """Return the existing data PVC identity; only a clean namespace permits installation."""
+    rows = json.loads(run(
+        nk + ["get", "statefulsets,services,pvc", "-o", "json"], capture=True, timeout=30
+    ))["items"]
+    resources = {(r["kind"], r["metadata"]["name"]): r for r in rows}
+    workload = resources.get(("StatefulSet", "qdrant"))
+    service = resources.get(("Service", "qdrant"))
+    if not workload:
+        if any("qdrant" in name for _, name in resources):
+            raise ValueError("Qdrant resources remain without a StatefulSet; inspect the existing PVC before initialization")
+        return None
+    spec = workload["spec"]
+    pod = spec["template"]["spec"]
+    mounts = [mount["name"] for c in pod["containers"] for mount in c.get("volumeMounts", [])
+              if mount["mountPath"] == "/qdrant/storage" and not mount.get("readOnly")]
+    if (len(mounts) != 1 or spec.get("replicas") != 1 or not service
+            or not any(port["port"] == 6333 for port in service["spec"]["ports"])):
+        raise ValueError("Incomplete Qdrant workload or service; refusing to replace it")
+    volume = mounts[0]
+    claims = [volume + "-qdrant-0" for t in spec.get("volumeClaimTemplates", []) if t["metadata"]["name"] == volume]
+    claims += [v["persistentVolumeClaim"]["claimName"] for v in pod.get("volumes", [])
+               if v["name"] == volume and "persistentVolumeClaim" in v]
+    claim = resources.get(("PersistentVolumeClaim", claims[0])) if len(claims) == 1 else None
+    if (not claim or claim.get("status", {}).get("phase") != "Bound"
+            or not claim["spec"].get("volumeName") or not claim["metadata"].get("uid")
+            or any(r["metadata"].get("deletionTimestamp") for r in (workload, service, claim))):
+        raise ValueError("Qdrant storage is missing, terminating or not bound; refusing to replace it")
+    return claims[0], claim["metadata"]["uid"], claim["spec"]["volumeName"]
+
+
+def verify_qdrant_binding(nk, previous):
+    binding = qdrant_binding(nk)
+    if not binding or (previous and binding != previous) or (not previous and binding[0] != "qdrant-storage-qdrant-0"):
+        raise ValueError("Unexpected Qdrant PVC after rollout")
+    pod = json.loads(run(nk + ["get", "pod", "qdrant-0", "-o", "json"], capture=True, timeout=30))["spec"]
+    mounts = {mount["name"] for c in pod["containers"] for mount in c.get("volumeMounts", [])
+              if mount["mountPath"] == "/qdrant/storage"}
+    actual = [v.get("persistentVolumeClaim", {}).get("claimName") for v in pod["volumes"] if v["name"] in mounts]
+    if actual != [binding[0]]:
+        raise ValueError("Qdrant Pod is not using the expected data PVC")
+
+
 def _up(args, state, settings):
     if (state / "dev-images.json").exists():
         raise ValueError("Local development images exist; dev.py --restore must finish before up changes the baseline")
@@ -364,16 +408,19 @@ def _up(args, state, settings):
     print("PASS: four service manifests and free-runtime policy preflight", flush=True)
     kube, nk, _ = commands(state, settings)
     clusters = run([args.kind, "get", "clusters"], capture=True).splitlines()
+    previous_qdrant = None
     if settings["cluster"] in clusters:
         if not (state / "kubeconfig").is_file():
             raise ValueError("Named cluster already exists without this state kubeconfig; refusing adoption")
         require_dev(state, settings)
+        previous_qdrant = qdrant_binding(nk)
         existing_ops = run(nk + ["get", "deployment", "ops-service", "--ignore-not-found", "-o", "json"],
                            capture=True, timeout=15).strip()
         if existing_ops:
             require_bootstrap_ops(state, json.loads(existing_ops)["spec"]["template"]["spec"]["containers"])
     elif (state / "kubeconfig").exists():
         raise ValueError("Stale kubeconfig: inspect it manually before creating a replacement cluster")
+    qdrant = official_charts.kind_qdrant("local", args.helm) if previous_qdrant is None else []
     credential = None
     if not images:
         if record.get("visibility", "private") == "public":
@@ -402,10 +449,15 @@ def _up(args, state, settings):
     if not existing & RUNTIME_SECRETS:
         apply(kube, runtime_secrets())
     es_image = elasticsearch_image(args, settings, images, state)
-    data = yaml.safe_dump_all(bootstrap_data.render_data(bootstrap_data.disposable(es_image), args.helm))
+    data = yaml.safe_dump_all(bootstrap_data.render_data(
+        bootstrap_data.disposable(es_image), args.helm, only=set(bootstrap_data.STORES) - {"qdrant"}
+    ))
+    if qdrant:
+        run(kube + ["create", "-f", "-"], data=yaml.safe_dump_all(qdrant))
     run(kube + ["apply", "--server-side", "--field-manager=govbiz-local", "-f", "-"], data=data)
     for name in ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "qdrant", "elasticsearch"):
         run(nk + ["rollout", "status", "statefulset/" + name, "--timeout=450s"])
+    verify_qdrant_binding(nk, previous_qdrant)
     from infrastructure.gitops.scripts.local.ops_migration import run_migration
     if images:
         load_image(args, settings, images["ops-service"], state)

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = (
     "README.md",
     "kind/local.yaml",
-    "kind/qdrant/kustomization.yaml",
+    "official-charts/qdrant/local/values.yaml",
     "official-charts/qdrant/integration-test/values.yaml",
     "official-charts/prefect/integration-test/values.yaml",
     "applications/overlays/integration-test/evaluation-runner/kustomization.yaml",
@@ -55,6 +55,8 @@ def file_errors(root, repository_root=None):
     root = root.resolve()
     repository_root = root if repository_root is None else repository_root.resolve()
     errors = []
+    if (root / "kind/qdrant").exists():
+        errors.append("Use official-charts/qdrant instead of kind/qdrant")
     for name in REQUIRED:
         if not (root / name).is_file():
             errors.append(f"Missing required GitOps file: {name}")

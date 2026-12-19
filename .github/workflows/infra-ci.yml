@@ -148,6 +148,8 @@ jobs:
           python -B scripts/validation/check_portfolio.py
           python -B scripts/local/bootstrap_apps.py web --local >/dev/null
           python -B scripts/local/bootstrap_data.py --disposable >/dev/null
+      - name: Validate personal kind Qdrant with official local values
+        run: helm lint official-charts/qdrant/*.tgz --strict -f official-charts/qdrant/local/values.yaml
       - name: Validate isolated business services and official Qdrant chart
         run: |
           helm lint official-charts/qdrant/*.tgz --strict -f official-charts/qdrant/integration-test/values.yaml

@@ -20,4 +20,4 @@ PYTHONPATH=../..:tests python -B -m unittest test_smoke_msa
 PYTHONPATH=../..:tests python -B -m unittest test_smoke_evaluation_runtime
 ```
 
-개인 kind 초기 실행은 기존 PVC 이름을 유지하기 위해 [별도 구성](../../../kind/qdrant/)을 사용한다. EKS와 로컬 Argo CD는 각각의 환경별 values를 계속 사용한다.
+[개인 kind 초기 실행](../../../kind/README.md)은 같은 공식 차트에 로컬 값을 사용한다. EKS와 로컬 Argo CD는 각각의 환경별 values를 계속 사용한다.

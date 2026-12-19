@@ -34,10 +34,13 @@ def render(chart, name, namespace, values, *options):
 
 def inventory():
     rows = bootstrap_data.render_data(bootstrap_data.disposable(rabbitmq=True))
+    rows = [r for r in rows if r["kind"] in ("Service", "StatefulSet") and r["metadata"]["name"] != "qdrant-headless"]
     for row in rows:
         if row["kind"] == "StatefulSet":
             container = row["spec"]["template"]["spec"]["containers"][0]
             if row["metadata"]["name"] == "qdrant":
+                row["spec"]["template"]["spec"].pop("initContainers", None)
+                container["volumeMounts"] = [{"name": "data", "mountPath": "/qdrant/storage"}]
                 container["image"] += "@sha256:" + "a" * 64
             if "imagePullPolicy" in container:
                 container["imagePullPolicy"] = "IfNotPresent"

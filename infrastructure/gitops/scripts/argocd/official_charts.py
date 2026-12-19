@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import tarfile
+from pathlib import Path
 
 import yaml
 
@@ -174,3 +175,40 @@ def check_fresh(profile, namespace, documents, inventory, secret_names, environm
             or pvc["spec"].get("dataSourceRef")
             or (environment == "eks" and pvc["spec"].get("storageClassName") != "govbiz-ebs-gp3")):
         raise ChartMismatch(f"{profile}: expected dynamic provisioning")
+
+
+def render_kind(product, namespace, environment, helm="helm"):
+    """Use the same verified chart archive for personal and isolated kind clusters."""
+    if environment not in ("local", "integration-test"):
+        raise ValueError("Expected kind chart values")
+    root = Path(__file__).resolve().parents[2]
+    directory = root / "official-charts" / product
+    files = {
+        path.relative_to(root.parents[1]).as_posix(): path.read_bytes()
+        for path in (directory / "chart.lock.yaml", *directory.glob("*.tgz"))
+    }
+    lock, _ = package(files, product)
+    archive = directory / f"{lock['name']}-{lock['version']}.tgz"
+    output = subprocess.check_output([
+        helm, "template", product, str(archive), "--namespace", namespace,
+        "--skip-tests", "-f", str(directory / environment / "values.yaml"),
+    ], timeout=45)
+    rows = [row for row in yaml.safe_load_all(output) if row]
+    for row in rows:
+        if row["metadata"].setdefault("namespace", namespace) != namespace:
+            raise ValueError("Unexpected kind namespace")
+    return rows
+
+
+def kind_qdrant(environment, helm="helm"):
+    rows = render_kind("qdrant", "govbiz-msa", environment, helm)
+    check_fresh("qdrant", "govbiz-msa", rows, {}, set(), environment)
+    spec = next(r["spec"] for r in rows if r["kind"] == "StatefulSet")
+    claim, = spec["volumeClaimTemplates"]
+    if claim["metadata"]["name"] != "qdrant-storage":
+        raise ValueError("Unexpected Qdrant volume template")
+    if environment == "integration-test" and claim["spec"]["resources"]["requests"]["storage"] != "1Gi":
+        raise ValueError("Expected a disposable 1Gi volume")
+    spec["template"]["spec"]["automountServiceAccountToken"] = False
+    spec["persistentVolumeClaimRetentionPolicy"] = {"whenDeleted": "Retain", "whenScaled": "Retain"}
+    return rows

@@ -24,7 +24,6 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from infrastructure.gitops.scripts.local import bootstrap_data
-from infrastructure.gitops.scripts.smoke import integration_charts
 from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, NAMESPACE, policy_errors
 from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
 
@@ -110,10 +109,7 @@ def validate_manifest(manifest):
 
 
 def business_stores(elasticsearch, helm="helm"):
-    stores = bootstrap_data.render_data(
-        bootstrap_data.disposable(elasticsearch), helm, only=set(bootstrap_data.STORES) - {"qdrant"}
-    )
-    return stores + integration_charts.qdrant(helm)
+    return bootstrap_data.render_data(bootstrap_data.disposable(elasticsearch), helm)
 
 
 def main():

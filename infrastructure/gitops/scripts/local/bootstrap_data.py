@@ -10,6 +10,7 @@ import yaml
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
+from infrastructure.gitops.scripts.argocd import official_charts
 from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, ROOT
 
 STORES = ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "qdrant", "elasticsearch")
@@ -20,18 +21,14 @@ def disposable(elasticsearch=None, *, rabbitmq=False):
 
 
 def _store(name, helm, elasticsearch):
-    if name == "qdrant":
-        # The official EKS chart uses a different StatefulSet and claim layout.
-        command = ["kubectl", "kustomize", str(ROOT / "infrastructure/gitops/kind/qdrant")]
-    else:
-        chart = ROOT / DATA_CHARTS[name]
-        command = [
-            helm, "template", "smoke-" + name, str(chart), "-n", "govbiz-msa",
-            "-f", str(chart / "environments/local" / name / "values.yaml"),
-            "-f", str(chart / "environments/integration-test/values.yaml"),
-        ]
-        if name == "elasticsearch" and elasticsearch is not None:
-            command += ["--set-literal", "smoke.image=" + elasticsearch]
+    chart = ROOT / DATA_CHARTS[name]
+    command = [
+        helm, "template", "smoke-" + name, str(chart), "-n", "govbiz-msa",
+        "-f", str(chart / "environments/local" / name / "values.yaml"),
+        "-f", str(chart / "environments/integration-test/values.yaml"),
+    ]
+    if name == "elasticsearch" and elasticsearch is not None:
+        command += ["--set-literal", "smoke.image=" + elasticsearch]
     return [row for row in yaml.safe_load_all(subprocess.check_output(command, timeout=30)) if row]
 
 
@@ -47,6 +44,9 @@ def render_data(values, helm="helm", *, only=None):
     resources = []
     for name in names:
         if only is not None and name not in only:
+            continue
+        if name == "qdrant":
+            resources.extend(official_charts.kind_qdrant("integration-test", helm))
             continue
         rows = _store(name, helm, values.get("elasticsearch"))
         if len(rows) != 2 or {(r["kind"], r["metadata"]["name"]) for r in rows} != {("Service", name), ("StatefulSet", name)}:

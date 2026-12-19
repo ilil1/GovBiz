@@ -15,6 +15,13 @@ class RepositoryBoundaryTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# Guide\n", encoding="utf-8")
 
+    def test_duplicate_qdrant_manifest_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_repository(root)
+            (root / "kind/qdrant").mkdir(parents=True)
+            self.assertTrue(any("kind/qdrant" in e for e in file_errors(root)))
+
     def test_runner_settings_cannot_return_to_overlays(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

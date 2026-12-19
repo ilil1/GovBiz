@@ -123,7 +123,7 @@ class RuntimeTests(unittest.TestCase):
     def test_evaluation_rejects_live_mode_and_unowned_namespace_before_rendering(self):
         images = {"prefect": PREFECT_IMAGE, "evaluation-runner": f"govbiz/evaluation-runner:{PROJECT}"}
         values = smoke.bundle(images, PROJECT + "-control-plane", "http://172.20.0.2:3000")
-        with patch.object(smoke.integration_charts, "_render") as render:
+        with patch.object(smoke.integration_charts.official_charts, "render_kind") as render:
             with self.assertRaises(ValueError):
                 smoke.render_integration(values, "govbiz-evaluation")
             values["evaluation-runner"]["liveEvaluation"] = True
