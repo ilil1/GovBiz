@@ -16,7 +16,7 @@
 | [cluster](cluster/) | eksctl 설정, StorageClass, 배포 권한, 대시보드, 평가 네트워크 정책 |
 | [cloudformation](cloudformation/) | 배포 스택, 노드 풀 권한, API와 Langfuse의 CloudFront |
 | [autoscaling](autoscaling/README.md) | 노드와 Pod 자동 확장 |
-| [scripts](scripts/) | 최초 설치, 배포 및 검증, 실행 추적 설정 |
+| [scripts](scripts/) | [최초 설치](scripts/bootstrap.py), [이미지 발행과 웹 배포](scripts/release.py), [배포 태그 발행과 동기화 확인](scripts/gitops.py) |
 | [docs](docs/) | 설치와 운영 절차 |
 
 API Gateway는 [공통 Base](../gitops/applications/base/api-gateway/)와 [EKS Overlay](../gitops/applications/overlays/eks/api-gateway/)에서 관리합니다.

@@ -17,7 +17,7 @@
 GitHub의 AWS OIDC·장기 AWS 키·계정 플랜 변경 없이 CodeBuild 서비스 역할로 AWS에 접근한다.
 이는 3차의 AWS 내부 CodeBuild 인증 방식을 EKS에 적용한 구성이다. GitHub Actions가 CI 완료와
 웹 배포를 조율하고, CodeBuild는 VPC 안에서 이미지 빌드·ECR 발행·Git 배포 태그 발행과 상태 조회를 수행한다.
-EKS 앱 적용은 Argo CD가 담당한다. `release.py rollout`과 기존 직접 배포 실행은 차단한다.
+EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행하고 동기화 결과를 조회한다.
 
 연결·스택 생성만으로 자동 배포가 완료되지는 않는다. 아래 최초 연결과 새 코드의 main 반영을
 끝낸 뒤 활성화하고, 해당 커밋의 필수 CI부터 backend·web 작업까지 실제 성공했는지 확인한다.
@@ -96,7 +96,7 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   CPU·메모리, Secret 이름·키와 실행기 결과 PVC 이름을 관리한다. Core와 AI의 자동 확장 정책은 각 서비스의 `hpa.yaml`에 둔다.
   Ops API와 `ops-sync`가 한 환경 설정을 사용하고 PreSync·PostSync Job도 기본적으로 이를 상속한다.
   이미지와 실행 명령은 검증된 태그에서 읽는다. API Gateway는 기존 Kustomize 구성을 별도로 유지한다.
-  [기존 Application 전환 안내](argo-cd.md#기존-application을-kustomize로-전환)를 따른다.
+  [최초 설치와 배포 검증](argo-cd.md#최초-설치와-배포-검증)을 참고한다.
 - CI 재확인: CodeBuild 내부에서도 GitHub Actions가 제공한 수명이 짧은 토큰으로
   동일 SHA·최신 main·필수 CI를 다시 확인한다. 토큰은 로그·이미지·AWS Secret으로 저장하지 않는다.
   CI 실패·재실행·누락·API 오류는 발행·배포를 중단한다.

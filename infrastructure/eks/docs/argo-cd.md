@@ -1,4 +1,4 @@
-# 시드니 EKS의 Argo CD 자동 배포 전환
+# 시드니 EKS의 Argo CD 자동 배포
 
 [EKS Application](../../gitops/argocd/applications/eks/)과 [AppProject](../../gitops/argocd/projects/eks/)에 배포 대상과 권한을 선언합니다. [등록 절차](../../gitops/argocd/README.md)를 참고하세요.
 
@@ -18,7 +18,6 @@ Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `d
 values를 연결합니다. 신규 설치 시 기존 리소스와의 이름 충돌을 검사합니다.
 빈 EKS에서는 [신규 설치 도구](bootstrap.md)가 플랫폼과 업무 앱을 순서대로 준비합니다.
 개별 제품만 추가할 때는 [제품별 `--fresh` 모드](../../gitops/docs/platform-argo.md#공식-차트-신규-설치)를 사용합니다.
-기존 업무 앱은 [Kustomize 전환 절차](#기존-application을-kustomize로-전환)를 따릅니다.
 
 [자동 배포 workflow](../../../.github/workflows/eks-release.yml)는 `ilil1/GovBiz`의 `main`과
 `EKS_RELEASE_ENABLED=true`를 요구합니다.
@@ -36,7 +35,7 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 ## 구현과 실제 적용 상태
 
 - `gitops.py`: 검증된 소스의 Kustomize 렌더링, 불변 `govbiz-eks/v1.RUN.ATTEMPT` 태그 발행,
-  기존 환경을 보존하는 Application 생성, 읽기 전용 동기화 검증을 제공합니다.
+  등록된 Application의 설정 확인과 읽기 전용 동기화 검증을 제공합니다.
 - `release-rbac.yaml`: CodeBuild의 patch·scale·exec·Job 생성 권한을 제거하고 지정 리소스의 get만 허용합니다.
 - 2026-10-12 최초 점검에서는 앱 6개가 Ready 1/1이었지만 Application CRD가 없었습니다.
   자동 배포 workflow가 이미 활성화돼 있어 Argo 소유권 사전 검사에서 실패했습니다.
@@ -127,63 +126,14 @@ Application의 기존 Kustomize patch에 `/spec/template/spec/nodeSelector`를 �
   확장한 EC2 3대가 관측됐으므로 기본 2대로 복귀했다고 기록하지 않습니다.
   로그인·접근 제한·진단 절차는 [접속 안내](argocd-dashboard.md)를 따릅니다.
 
-## 신규 설치와 기존 설치 구분
+## 최초 설치와 배포 검증
 
-`gitops.py application --output application.yaml`은 Git의 EKS Overlay만 읽어 AppProject와 Application을 생성합니다.
-설치 전체는 [bootstrap.py](bootstrap.md)가 담당합니다. 이전 실행 이력이 없고 Deployment 5개가 모두 없을 때 첫 태그 발행을 허용합니다.
-일부만 없거나 동기화 이력이 있는데 모두 사라졌다면 발행을 중지합니다. 첫 동기화 중 아직 없는 Deployment는 대기하며 권한과 통신 오류는 실패로 처리합니다.
-기존 설치를 별도로 감사할 때만 `--runtime`을 사용합니다.
+[bootstrap.py](bootstrap.md)는 Git에 선언된 AppProject와 Application을 플랫폼, Gateway, 업무 서비스 순서로 등록합니다.
+최초 업무 서비스 태그는 Application 등록 전에 발행합니다. 이때 기존 Deployment 5개가 모두 없어야 합니다.
 
-## 최초 인계 순서
-
-아래 절은 이미 동작 중인 기존 클러스터에만 해당합니다.
-
-기존 두 노드에 자동 확장을 적용할 때는 [자동 확장 안내](../autoscaling/README.md)를 먼저 따른다.
-Core·AI는 HPA가 replica 수를 관리하므로 Application의 해당 두 Deployment에만
-`/spec/replicas` 무시와 `RespectIgnoreDifferences=true`를 적용한다. EKS Overlay에서 `nodeSelector`를 관리한다.
-Core의 정상 종료 설정은 [EKS Overlay](../../gitops/applications/overlays/eks/core-service/deployment-patch.yaml)에서 관리한다. 자동 배포는 평가·DB의
-단일 실행 조건과 정확한 이미지·소스·최종 준비 상태 검증을 계속 유지한다.
-
-1. `EKS_RELEASE_ENABLED=false`를 유지하고 기존 CodeBuild 배포가 종료됐는지 확인합니다.
-   진행 평가와 수동 배포 실패 표시 `govbiz.io/release-in-progress`가 있으면 먼저 복구합니다.
-   운영 DB·결과 PVC의 백업 및 복구 경로를 확인합니다. 원본 로컬 클러스터나 데이터를 정리하지 않습니다.
-2. 전용 kubeconfig의 대상이 시드니 `govbiz-eks`인지 확인합니다. 워커의 여유 자원과 Argo 구성요소의
-   요청량을 확인하고, 기존 EKS 안내에 고정한 **Argo CD Core 3.5.3**을 설치합니다.
-   공식 core-install manifest와 저장소에 기록된 SHA-256을 검증합니다.
-   [고정 설치 절차](../README.md#다른-pc-빈-ebs에-복원한-뒤-시작)는 기존 원본 이전 절차 중 Argo 설치 부분만 참고합니다.
-   해당 절의 이전 Application 9개나 데이터 복원 명령을 다시 실행하지 않습니다.
-   [argocd-config.yaml](../../gitops/argocd/argocd-config.yaml)의 annotation 추적과 별도 instance label key를 유지합니다.
-3. `argocd` namespace가 준비되면 관리자 권한으로 `release-rbac.yaml`을 적용합니다.
-   기존 `govbiz-eks-release` Role을 덮어써 쓰기 권한을 제거하고, 다른 RoleBinding·EKS access policy가
-   추가 쓰기 권한을 주지 않는지 확인합니다. 실제 CodeBuild 역할의 preflight가 이 조건을 검사합니다.
-4. 5개 Deployment만 읽어 비공개 JSON으로 보관하고 `gitops.py application`을 실행합니다.
-   결과에는 운영 환경 설정값이 들어갈 수 있으므로 Git·이슈·CI artifact에 올리지 않습니다.
-
-   ```sh
-   umask 077
-   # runtime.json 형식: {"cluster":"govbiz-eks.ap-southeast-2.eksctl.io","items":[...5개 Deployment...]}
-   python -B infrastructure/eks/scripts/gitops.py application \
-     --runtime .data/eks-argo/runtime.json --output .data/eks-argo/application.yaml
-   ```
-
-   업무 namespace의 Core·Catalog·AI·Ops, 평가 namespace의 실행기가 대상입니다.
-   다른 클러스터, 기존 Argo 소유권, 바뀐 selector, 정지된 앱, 미복구 배포 표시,
-   활성 유료·정기 평가 설정은 자동 인계를 거절합니다. 기존 Secret 참조와 실행기 결과 PVC 연결을 유지합니다.
-   태그의 Kustomize 구성을 렌더링해 기존 환경변수·배치·Service selector·포트·자원·볼륨과 대조합니다.
-5. 생성한 AppProject·Application을 검토해 적용합니다. DB·PVC·Secret·StatefulSet과
-   Prefect·Langfuse·API Gateway는 이 Application이 소유하지 않습니다.
-   `automated.enabled=true`, `prune=false`, `selfHeal=false`, `FailOnSharedResource=true`를 유지합니다.
-   최초 `govbiz-eks/*` 태그가 아직 없으면 비교 오류로 대기하며 앱을 교체하지 않습니다.
-   태그가 이미 있으면 적용 전에 해당 소스·CI·이미지를 확인해야 합니다.
-6. 새 코드가 개인 main에 반영되고 같은 SHA의 필수 CI 5개가 통과한 뒤 활성화합니다.
-   CodeBuild는 먼저 Argo source·자동 sync 설정과 자신의 앱 교체 권한 부재를 검사합니다.
-   ECR 발행 후 `kubectl kustomize`로 배포 구성을 검증하고 CI run/attempt와 ECR digest를 재확인해 Git 태그를 발행합니다.
-   Git contents write 토큰은 이 단계에 필요하며, 코드가 배포 브랜치·기존 태그를 갱신하지 않도록 제한합니다.
-   원격 태그 보호 정책은 저장소에서 별도로 적용해야 합니다.
-7. Argo PreSync가 접수를 중지하고 진행 중인 평가 종료를 확인한 뒤 migration을 수행합니다.
-   앱 5개 동기화와 Healthy 이후 PostSync가 평가 연결을 검증하고 자기 접수 중지만 복구합니다.
-   CodeBuild는 Git revision·hook 성공·앱 generation·Ready·컨테이너 digest를 읽어 대조합니다.
-   이후 Vercel 운영 전환과 관리자 로그인·기존 평가 이력·보고서 보존을 확인합니다.
+- [release.py](../scripts/release.py)는 CI 결과와 소스 커밋을 확인하고 이미지를 ECR에 발행합니다. 배포 대상 계정, 리전, 클러스터와 이미지 digest도 검증합니다.
+- [gitops.py](../scripts/gitops.py)의 `preflight`는 배포 권한과 설치 상태를 확인합니다. `publish`는 배포 설정을 검증한 뒤 태그를 발행하고, `wait`는 Argo CD 동기화와 배포 결과를 확인합니다.
+- 이후 배포에서는 기존 Secret 참조, 결과 PVC와 노드 배치를 확인합니다. 설정이 맞지 않으면 발행을 중단합니다.
 
 ## 환경변수 관리
 
@@ -203,53 +153,11 @@ Deployment 5개의 환경변수·노드 배치·결과 PVC 참조를 대조합�
 | 비밀번호와 API 키 원문 | 각 namespace의 Kubernetes Secret |
 
 [앱 배포 도구](../../gitops/scripts/release/app_manifests.py)는 기존 Deployment의 Secret 이름·키와 실행기 PVC 이름을 Git 설정과 대조합니다.
-Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 기존 참조가 다르거나 추가 PVC나 `envFrom`이 있으면 인계를 중단합니다.
+Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 기존 참조가 다르거나 추가 PVC나 `envFrom`이 있으면 배포를 중단합니다.
 새 환경에서는 먼저 해당 namespace에 Secret과 결과 PVC(`restored-results`)를 준비합니다. 앱 태그에는 참조만 포함됩니다.
-기존 데이터와 PVC는 [플랫폼 인계](../../gitops/docs/platform-argo.md)에서도 생성·삭제 대상에서 제외합니다.
+기존 데이터와 PVC는 [플랫폼 배포](../../gitops/docs/platform-argo.md)에서도 생성·삭제 대상에서 제외합니다.
 
 노드 선택자를 변경할 때 배포 전 검사는 현재 Pod 템플릿의 `govbiz.io/source-sha`에 해당하는 Git 설정과 기존 배치를 대조합니다. 해당 커밋을 읽을 수 없거나 배치가 다르면 전환을 중단합니다. 배포 후에는 새 태그의 설정을 검사합니다.
-
-## 기존 Application을 Kustomize로 전환
-
-1. 기존 Helm 또는 이전 Kustomize 형식의 `govbiz-eks` Application이 `Synced / Healthy`이고 마지막 동기화가
-   성공했는지 확인합니다. 배포 workflow 발행을 잠시 보류하고 진행 중인 작업이 끝날 때까지 기다립니다.
-   운영 DB와 결과 PVC 백업, 현재 Application과 배포 태그를 보관합니다.
-2. 시드니 EKS 전용 kubeconfig의 대상과 계정을 확인한 뒤 현재 Application과 5개 Deployment를
-   비공개 경로에 저장합니다. `runtime.json`은 [최초 인계](#최초-인계-순서)와 같은 형식입니다.
-   `govbiz-msa`의 Core·Catalog·AI·Ops와 `govbiz-evaluation`의 평가 실행기만 포함합니다.
-
-   ```sh
-   umask 077
-   mkdir -p .data/eks-argo
-   kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" -n argocd get application govbiz-eks -o json \
-     > .data/eks-argo/application.json
-   python -B infrastructure/eks/scripts/gitops.py migrate-kustomize \
-     --application .data/eks-argo/application.json \
-     --runtime .data/eks-argo/runtime.json \
-     --output .data/eks-argo/kustomize.patch.json
-   ```
-
-3. 도구는 클러스터에 접속하지 않습니다. 기존 설정과 Deployment가 다르거나 대상이 모호하면
-   변환을 중단합니다. 기존 일반 환경변수와 렌더링한 구성의 차이는 이름만 표시합니다.
-   운영 설정을 먼저 대조하고 공개 가능한 값만 Git에 반영합니다. 저장소의 초기 설정은 외부 OpenAI 호출과
-   유료·정기 평가가 비활성화된 상태입니다. API 키와 비밀번호는 Secret 참조로 유지합니다.
-   출력은 `resourceVersion` 검사를 포함하는 비공개 merge patch입니다. 기존 `spec.source.helm` 또는
-   `spec.source.kustomize` 재정의를 제거합니다. 입력과 출력은 Git·로그·CI artifact에 올리지 않습니다.
-4. 기존 태그에서 Application 패치만 제거하면 Secret 참조와 결과 PVC 연결이 누락될 수 있습니다.
-   전환 중 동기화 창으로 기존 태그의 자동 동기화를 차단하고 첫 새 태그의 렌더링을 검토한 뒤 동기화를 재개합니다.
-   같은 소스 SHA의 필수 CI 통과와 기존 설정 대비 차이를 검토한 뒤 운영자가 적용합니다.
-   Application이 변경되면 최신 입력을 다시 내보내야 합니다. CodeBuild의 읽기 권한은 유지합니다.
-
-   ```sh
-   kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" -n argocd patch application govbiz-eks \
-     --type merge --patch-file .data/eks-argo/kustomize.patch.json
-   ```
-
-5. 기존 Helm 태그에는 `release/kustomization.yaml`이 없어 첫 Kustomize 태그가 발행되기 전까지 비교 오류가 표시될 수 있습니다.
-   기존 태그를 재동기화하지 않고 새 배포 workflow를 진행합니다. 새 태그 발행 전 전환을 취소할 때는
-   보관한 기존 source 설정을 복원합니다. 새 태그 발행 후에는 해당 형식과 호환되는 새 수정 태그로 복구합니다.
-6. 배포가 끝나면 정확한 Git revision, 두 Job 성공, 5개 Deployment의 이미지·환경변수·배치,
-   결과 PVC 이름과 기존 평가 이력 조회를 확인합니다. `prune=false`와 `selfHeal=false`를 유지합니다.
 
 ## 실패 시
 
@@ -257,7 +165,6 @@ Argo 실패·시간 초과는 배포 성공이 아닙니다. workflow가 끝나�
 다음 태그 발행 전에 Argo operation, migration, 실제 이미지와 Ops 접수 감사 이력을 확인합니다.
 실패한 태그의 접수 중지는 다른 태그가 해제하지 않습니다. 같은 태그 재시도 또는 운영자 복구가 필요합니다.
 성공해 접수를 복구한 태그를 다시 실행하려면 새 workflow 실행으로 새 태그를 발행합니다.
-직접 `release.py rollout`이나 기존 `deploy.py`로 우회하지 않습니다.
 
 ### 배포 확인 오류 읽기
 

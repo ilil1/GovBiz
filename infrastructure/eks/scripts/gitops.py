@@ -3,7 +3,6 @@
 # CLI entry point imports the existing deployment tools from their source directories.
 
 import argparse
-import copy
 import json
 import os
 import re
@@ -18,15 +17,13 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
-import deploy
 import release
-from ops_traces import TRACE_ENV, LANGFUSE_ORIGIN
 
 sys.path.insert(0, str(ROOT))
 from infrastructure.gitops.argocd.scripts.platform_argo import argo_units
 from infrastructure.gitops.scripts.release.app_manifests import (
-    APP_PATH, HOOKS, build, overlay_values, release_files, render_apps, render_release,
-    git_references, runtime_settings, synced_version,
+    APP_PATH, HOOKS, build, release_files, render_apps, render_release,
+    git_references, runtime_settings,
 )
 from infrastructure.gitops.scripts.release.publication_inputs import (
     encoded,
@@ -42,13 +39,25 @@ from infrastructure.gitops.scripts.release.local_release import (
     references,
     results_claim,
     runtime_environment,
-    runtime_values,
 )
 from repository import Fork
 
 NAME = "govbiz-eks"
 TAG_PREFIX = "govbiz-eks/"
-WORKLOADS = tuple(name for _, name, _ in deploy.TARGETS)
+LANGFUSE_ORIGIN = "http://langfuse-web.govbiz-observability.svc.cluster.local:3000"
+TRACE_KEYS = ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
+TRACE_ENV = [
+    {"name": "LANGFUSE_BASE_URL", "value": LANGFUSE_ORIGIN},
+    *[
+        {
+            "name": key,
+            "valueFrom": {"secretKeyRef": {"name": "ops-langfuse", "key": key}},
+        }
+        for key in TRACE_KEYS
+    ],
+]
+
+WORKLOADS = tuple(name for _, name, _ in release.TARGETS)
 SOURCE_PATHS = (APP_PATH,)
 DOCUMENT_JOBS_FLAG = "APPLICATION_DOCUMENT_JOBS_ENABLED"
 OPS_TRACES_RUNTIME_ERROR = (
@@ -181,8 +190,8 @@ def public_environment(settings):
     return managed
 
 
-def check_runtime_values(values, settings, *, legacy=False):
-    """Validate the Git overlay or the previous Helm installation during migration."""
+def check_runtime_values(values, settings):
+    """Validate Secret references and the results PVC from the EKS overlay."""
     managed = public_environment(settings)
     release.require(
         isinstance(values, dict) and set(WORKLOADS) <= values.keys() <= set(WORKLOADS + HOOKS),
@@ -190,19 +199,12 @@ def check_runtime_values(values, settings, *, legacy=False):
     )
     for name, config in values.items():
         service = "ops-service" if name in HOOKS else name
-        fields = {"env", "nodeSelector"} if legacy else {"env"}
+        fields = {"env"}
         if name == "evaluation-runner":
             fields.add("existingClaim")
         release.require(
             isinstance(config, dict) and config.keys() <= fields,
             "Argo values must not override release images or commands",
-        )
-        permitted = [None, node_selector(settings, service)]
-        if legacy and name in HOOKS:
-            permitted.append({"govbiz.io/workload-pool": "observability"})
-        release.require(
-            config.get("nodeSelector") in permitted,
-            "Argo node selector must preserve the configured workload boundary",
         )
         if name == "evaluation-runner":
             claim = config.get("existingClaim")
@@ -212,8 +214,6 @@ def check_runtime_values(values, settings, *, legacy=False):
                         for part in claim.split(".")),
                 "Missing or invalid results PVC",
             )
-        if name in HOOKS and "env" not in config:
-            continue  # Pre-migration Helm hooks could inherit the Ops environment.
         env = config.get("env")
         error = OPS_TRACES_RUNTIME_ERROR if service == "ops-service" else "Missing service environment"
         release.require(isinstance(env, list) and env and all(isinstance(i, dict) for i in env), error)
@@ -223,13 +223,9 @@ def check_runtime_values(values, settings, *, legacy=False):
                     [item for item in env if item.get("name") == entry["name"]] == [entry],
                     OPS_TRACES_RUNTIME_ERROR,
                 )
-            if not legacy:
-                release.require(not any(i.get("name") == "LANGFUSE_BASE_URL" for i in env), OPS_TRACES_RUNTIME_ERROR)
-        if not legacy:
-            references(env, managed[service])
-            release.require(all("valueFrom" in item for item in env), "Move literals to deployment-patch.yaml")
-        else:
-            runtime_environment(env, managed[service])
+            release.require(not any(i.get("name") == "LANGFUSE_BASE_URL" for i in env), OPS_TRACES_RUNTIME_ERROR)
+        references(env, managed[service])
+        release.require(all("valueFrom" in item for item in env), "Move literals to deployment-patch.yaml")
 
 
 def private_env(env, managed):
@@ -324,7 +320,7 @@ def deployment_ready(row, bounds):
 
 
 def validate_record(record, sha, env=os.environ):
-    deploy.validate(record, env)
+    release.validate_receipt(record, env)
     release.require(record["sourceSha"] == sha, "Receipt source does not match the tested checkout")
 
 
@@ -370,84 +366,6 @@ def bundle(root, record, tag, kubectl="kubectl"):
     result = release_files(files)
     result["release-record.json"] = encoded({**record, "tag": tag})
     return result
-
-
-def installed_values(runtime, settings, *, migrating=False):
-    """Check installed references against Git before handing workloads to Argo CD."""
-    release.require(
-        runtime.get("cluster") == "govbiz-eks.ap-southeast-2.eksctl.io",
-        "Export the selected Sydney cluster, not a local cluster",
-    )
-    bounds = replica_bounds(settings)
-    rows = runtime["items"]
-    release.require(len(rows) == len(WORKLOADS), "Export only the five application Deployments")
-    for row in rows:
-        name = row["metadata"]["name"]
-        release.require(name in WORKLOADS, "Unexpected workload")
-        annotations = row["metadata"].get("annotations", {})
-        release.require(
-            not any(k.startswith("argocd.argoproj.io/") for k in annotations)
-            or migrating and annotations.get("argocd.argoproj.io/tracking-id", "").startswith(NAME + ":"),
-            "Existing Argo ownership requires an explicit handoff",
-        )
-        release.require(
-            not annotations.get("govbiz.io/release-in-progress"),
-            "Recover the unfinished direct deployment before adoption",
-        )
-        labels = {"app.kubernetes.io/name": name}
-        if name in release.COMPONENTS[:-1]:
-            labels["app.kubernetes.io/instance"] = name
-        release.require(
-            row["spec"]["selector"] == {"matchLabels": labels},
-            "Immutable selector differs from the deployment contract",
-        )
-        release.require(
-            row["spec"]["template"]["spec"].get("nodeSelector")
-            == node_selector(settings, name),
-            "Unexpected EKS workload placement",
-        )
-    managed = public_environment(settings)
-    values = runtime_values(
-        runtime, WORKLOADS, replica_bounds=bounds,
-        managed_env=managed, require_free=not migrating,
-    )
-    for config in values.values():
-        config.pop("nodeSelector", None)
-    check_runtime_values(values, settings)
-    if migrating:
-        for row in rows:
-            name = row["metadata"]["name"]
-            for container in row["spec"]["template"]["spec"]["containers"]:
-                for entry in container["env"]:
-                    key = entry["name"]
-                    if key in managed[name] and entry.get("value", "") != managed[name][key]:
-                        raise ValueError(f"Installed {name} differs from deployment-patch.yaml: {key}")
-    release.require(values == git_references(settings["runtime"]),
-                    "Installed Secret references or results PVC differ from the EKS overlay")
-    return values
-
-
-def application(runtime=None, settings=None):
-    settings = read_settings() if settings is None else settings
-    ignores = replica_ignores(settings)
-    if runtime is not None:
-        installed_values(runtime, settings)  # Optional offline audit of an older installation.
-    check_runtime_values(git_references(settings["runtime"]), settings)
-    repo = Fork(release.SOURCE).url
-    project, app = argo_units("eks", repo)[NAME]
-    if runtime is None:
-        check_application(app, settings)
-        return [project, app]
-    spec = app["spec"]
-    # Older installations may have enabled only a subset of the declared HPAs.
-    if not all(rule in spec.get("ignoreDifferences", []) for rule in ignores):
-        raise ValueError("Missing EKS Application replica exclusion for a deployed HPA")
-    if ignores:
-        spec["ignoreDifferences"] = ignores
-    else:
-        spec.pop("ignoreDifferences", None)
-        spec["syncPolicy"]["syncOptions"].remove("RespectIgnoreDifferences=true")
-    return [project, app]
 
 
 def kube(namespace, *args):
@@ -518,47 +436,6 @@ def check_application(app, settings=None):
     return values
 
 
-def migrate_kustomize(app, runtime, settings=None):
-    """Convert a healthy legacy Application offline. Never apply or publish this private patch."""
-    settings = read_settings() if settings is None else settings
-    version = synced_version(app)
-    candidate = copy.deepcopy(app)
-    source = candidate["spec"]["source"]
-    values = installed_values(runtime, settings, migrating=True)
-    managed = public_environment(settings)
-    if "helm" in source:
-        helm = source.pop("helm")
-        release.require(
-            "kustomize" not in source and isinstance(helm, dict) and set(helm) == {"valuesObject"}
-            and set(helm["valuesObject"]) == {"runtime"}, "Unexpected Helm source overrides",
-        )
-        previous = helm["valuesObject"]["runtime"]
-        check_runtime_values(previous, settings, legacy=True)
-    else:
-        previous = overlay_values(source.pop("kustomize", {}), WORKLOADS, legacy=True)
-    for name, original in previous.items():
-        if name in HOOKS:
-            if "env" in original:
-                release.require(references(original["env"], managed["ops-service"]) == values["ops-service"]["env"],
-                                "Hook references differ from the Ops overlay")
-            continue
-        expected = values[name]
-        if "nodeSelector" in original:
-            release.require(original["nodeSelector"] == node_selector(settings, name), "Installed placement differs")
-        if name == "evaluation-runner":
-            release.require(original.get("existingClaim") == expected["existingClaim"],
-                            "Installed results PVC differs from the Application")
-        if "env" in original:
-            keys = managed.get(name, ())
-            release.require(private_env(original["env"], keys) == private_env(expected["env"], keys),
-                            "Installed environment differs from the Application")
-    check_application(candidate, settings)
-    return {
-        "metadata": {"resourceVersion": version},
-        "spec": {"source": {"helm": None, "kustomize": None}},
-    }
-
-
 def bootstrap_release():
     if os.environ.get("EKS_RELEASE_TARGET") != "bootstrap":
         return False
@@ -573,7 +450,7 @@ def check_installation(settings):
     app = kube("argocd", "application", NAME)
     if bootstrap_release():
         release.require(app is None, "First release requires an absent Application")
-        for ns, name, _ in deploy.TARGETS:
+        for ns, name, _ in release.TARGETS:
             release.require(kube(ns, "deployment", name) is None,
                             "First release requires all five Deployments absent")
         _, declared = argo_units("eks", Fork(release.SOURCE).url)[NAME]
@@ -585,7 +462,7 @@ def check_installation(settings):
         and app.get("status", {}).get("operationState", {}).get("phase") != "Running",
         "Finish the existing Argo operation before publishing another release",
     )
-    rows = [kube(ns, "deployment", name) for ns, name, _ in deploy.TARGETS]
+    rows = [kube(ns, "deployment", name) for ns, name, _ in release.TARGETS]
     if all(row is None for row in rows):
         status = app.get("status", {})
         release.require(not status.get("history") and not status.get("operationState")
@@ -593,7 +470,7 @@ def check_installation(settings):
                         "Missing workloads after a previous sync; inspect Argo CD")
         return values
     release.require(all(rows), "Incomplete installation; inspect Argo CD before publishing")
-    for (_, name, _), row in zip(deploy.TARGETS, rows):
+    for (_, name, _), row in zip(release.TARGETS, rows):
         release.require(
             running_replicas(row, bounds),
             "A stopped or out-of-bounds workload must not be changed by a release",
@@ -632,7 +509,7 @@ def preflight():
     connect()
     check_installation(read_settings())
     forbidden = []
-    for namespace, name, _ in deploy.TARGETS:
+    for namespace, name, _ in release.TARGETS:
         for verb in ("patch", "update", "delete"):
             forbidden.extend(
                 (namespace, verb, "deployment/" + name, subresource)
@@ -772,7 +649,7 @@ def synced(app, record, deployments, settings=None):
     ):
         return False
     managed = public_environment(settings)
-    for _, name, mapping in deploy.TARGETS:
+    for _, name, mapping in release.TARGETS:
         row = deployments[name]
         if not row or not deployment_ready(row, bounds):
             return False
@@ -819,7 +696,7 @@ def wait(sha, receipt, timeout=1200):
                 time.sleep(15)
                 continue
         deployments = {}
-        for ns, name, _ in deploy.TARGETS:
+        for ns, name, _ in release.TARGETS:
             with diagnostic_stage("wait.deployment", name):
                 deployments[name] = kube(ns, "deployment", name)
         with diagnostic_stage("wait.verify"):
@@ -840,36 +717,12 @@ def wait(sha, receipt, timeout=1200):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=(
-        "application", "migrate-kustomize", "preflight", "publish", "wait"
-    ))
+    parser.add_argument("command", choices=("preflight", "publish", "wait"))
     parser.add_argument("--sha")
     parser.add_argument("--receipt", type=Path)
-    parser.add_argument("--runtime", type=Path)
-    parser.add_argument("--application", type=Path)
-    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     with diagnostic_stage(args.command):
-        if args.command == "application":
-            if not args.output:
-                parser.error("application requires --output")
-            resources = application(json.loads(args.runtime.read_text()) if args.runtime else None)
-            fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w") as out:
-                yaml.safe_dump_all(resources, out, sort_keys=False)
-            print("Prepared Git-based Argo configuration; cluster unchanged.")
-        elif args.command == "migrate-kustomize":
-            if not args.application or not args.runtime or not args.output:
-                parser.error("migrate-kustomize requires --application, --runtime and --output")
-            patch = migrate_kustomize(
-                json.loads(args.application.read_text(encoding="utf-8")),
-                json.loads(args.runtime.read_text(encoding="utf-8")),
-            )
-            fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
-                json.dump(patch, out)
-            print("Prepared private Application patch; cluster unchanged.")
-        elif args.command == "preflight":
+        if args.command == "preflight":
             preflight()
         elif args.command == "publish":
             connect()

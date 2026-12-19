@@ -1,4 +1,4 @@
-"""Exercise build gates, retired rollout rejection and workflow/IAM wiring offline."""
+"""Exercise build gates, workflow/IAM wiring offline."""
 
 import importlib.util
 import io
@@ -27,7 +27,6 @@ def load(name, filename):
 
 
 release = load("eks_release", "release.py")
-deploy = load("eks_deploy", "deploy.py")
 SHA = "a" * 40
 ENV = {
     "GITHUB_REPOSITORY": release.SOURCE,
@@ -92,7 +91,6 @@ class EksReleaseTests(unittest.TestCase):
 
     def test_only_explicitly_enabled_selected_main_can_release(self):
         self.assertEqual(release.SOURCE, "ilil1/GovBiz")
-        self.assertEqual(deploy.SOURCE, release.SOURCE)
         with patch.dict(os.environ, ENV):
             self.assertEqual(release.authority().repository, release.SOURCE)
         for change in (
@@ -170,17 +168,8 @@ class EksReleaseTests(unittest.TestCase):
             ):
                 release.digest("govbiz-demo/core-service", "git-" + SHA)
 
-    def test_legacy_rollout_is_disabled_before_any_cluster_or_ci_access(self):
-        with patch.object(release, "check") as check, patch.object(release, "run") as run:
-            with self.assertRaisesRegex(ValueError, "Direct rollout is disabled"):
-                release.rollout(SHA, Path("unused"))
-            with self.assertRaisesRegex(ValueError, "Direct EKS deployment is disabled"):
-                deploy.deploy(receipt())
-            check.assert_not_called()
-            run.assert_not_called()
-
     def test_receipt_rejects_other_account_registry_tag_and_missing_runner(self):
-        deploy.validate(receipt(), ENV)
+        release.validate_receipt(receipt(), ENV)
         for mutate in (
             lambda r: r.update(account="999999999999"),
             lambda r: r.update(repository="someone/else"),
@@ -192,7 +181,7 @@ class EksReleaseTests(unittest.TestCase):
             record = receipt()
             mutate(record)
             with self.assertRaises(ValueError):
-                deploy.validate(record, ENV)
+                release.validate_receipt(record, ENV)
 
     def test_archive_uses_only_tracked_selected_inputs(self):
         with tempfile.TemporaryDirectory() as temp:

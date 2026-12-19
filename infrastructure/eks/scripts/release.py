@@ -31,9 +31,66 @@ COMPONENTS = (
 )
 
 
+TARGETS = (
+    ("govbiz-msa", "ai-service", {"ai-service": "ai-service"}),
+    ("govbiz-msa", "catalog-service", {"catalog-service": "catalog-service"}),
+    ("govbiz-msa", "core-service", {"core-service": "core-service"}),
+    (
+        "govbiz-msa",
+        "ops-service",
+        {"ops-service": "ops-service", "ops-sync": "ops-service"},
+    ),
+    (
+        "govbiz-evaluation",
+        "evaluation-runner",
+        {"evaluation-runner": "evaluation-runner"},
+    ),
+)
+
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def validate_receipt(record, env=os.environ):
+    require(
+        record.get("schema") == 1 and record.get("repository") == SOURCE,
+        "Untrusted release source",
+    )
+    require(
+        re.fullmatch(r"[a-f0-9]{40}", record.get("sourceSha", "")),
+        "Invalid release SHA",
+    )
+    for key, name in (
+        ("account", "AWS_ACCOUNT_ID"),
+        ("region", "AWS_REGION"),
+        ("cluster", "EKS_CLUSTER_NAME"),
+    ):
+        require(
+            record.get(key) == env.get(name) and bool(record.get(key)),
+            "Release target mismatch: " + key,
+        )
+    require(
+        re.fullmatch(r"[0-9]{12}", record["account"])
+        and record["region"] == "ap-southeast-2",
+        "Invalid AWS target",
+    )
+    require(
+        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", record["cluster"]),
+        "Invalid cluster",
+    )
+    require(
+        set(record.get("images", {})) == set(COMPONENTS), "Incomplete application images"
+    )
+    for component, image in record["images"].items():
+        prefix = f"{record['account']}.dkr.ecr.{record['region']}.amazonaws.com/govbiz-demo/{component}@sha256:"
+        require(
+            isinstance(image, str)
+            and image.startswith(prefix)
+            and re.fullmatch(r"[a-f0-9]{64}", image[len(prefix) :]),
+            "Only the expected ECR digest is allowed",
+        )
 
 
 def run(*args, **kwargs):
@@ -223,10 +280,6 @@ def publish(sha, output):
     output.write_text(json.dumps(record, indent=2) + "\n")
 
 
-def rollout(sha, receipt):
-    raise ValueError("Direct rollout is disabled; publish GitOps inputs and wait for Argo CD.")
-
-
 def web_source(sha, destination):
     check(sha)
     destination.mkdir()
@@ -339,7 +392,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("gate", "check", "publish", "rollout", "web-source", "web-promote"),
+        choices=("gate", "check", "publish", "web-source", "web-promote"),
     )
     parser.add_argument("--sha")
     parser.add_argument("--output", type=Path)
@@ -351,8 +404,6 @@ def main():
         check(args.sha)
     elif args.command == "publish":
         publish(args.sha, args.output)
-    elif args.command == "rollout":
-        rollout(args.sha, args.output)
     elif args.command == "web-source":
         web_source(args.sha, args.output)
     else:

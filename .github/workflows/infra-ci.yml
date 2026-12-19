@@ -165,6 +165,7 @@ jobs:
             grep -Fq -- "$flag" <<< "$usage"
           done
           python -B ../eks/scripts/bootstrap.py --help >/dev/null
+          python -B ../eks/scripts/release.py --help >/dev/null
           python -B ../eks/scripts/gitops.py --help >/dev/null
           python -B scripts/release/local_release.py --help >/dev/null
           local_usage="$(python -B scripts/release/local_release.py application --help)"
