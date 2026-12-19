@@ -52,7 +52,7 @@ class PlatformReleaseTests(unittest.TestCase):
 
     def test_immutable_tags_separate_environments_and_do_not_republish_unchanged_inputs(self):
         first = self.sha
-        self.assertEqual(len(self.push(9)), 10)
+        self.assertEqual(len(self.push(9)), 11)
         self.assertEqual(len(self.push(9, "local")), 9)
         self.assertNotIn("api-gateway", release.latest_tags(self.root, "local"))
         self.assertEqual(self.push(9), [])
@@ -118,7 +118,7 @@ class PlatformReleaseTests(unittest.TestCase):
         for profile in [*self.profiles, "api-gateway"]:
             prefix = "govbiz-values" if profile in upstream.CHARTS else "govbiz-platform"
             git_bytes(self.root, "tag", f"{prefix}-eks/{profile}/v1.10.1", previous)
-        self.assertEqual(self.push(11), [
+        self.assertCountEqual(self.push(11), ["govbiz-values-eks/cluster-autoscaler/v1.11.1"] + [
             f"govbiz-data-eks/{profile}/v1.11.1" for profile in sorted(release.DATA_CHARTS)
         ])
         for run, name in enumerate(("redis", "elasticsearch", "rabbitmq"), 12):
@@ -129,6 +129,22 @@ class PlatformReleaseTests(unittest.TestCase):
         self.commit()
         with self.assertRaisesRegex(ValueError, "Incomplete official"):
             self.push(12)
+
+    def test_autoscaler_branch_tracks_only_published_eks_inputs(self):
+        name = "cluster-autoscaler"
+        self.push(10)
+        self.push(10, "local")
+        self.assertNotIn(name, release.latest_tags(self.root, "local"))
+        app = yaml.safe_load((release.ROOT / "infrastructure/gitops/argocd/cluster-autoscaler/application.yaml").read_text())
+        release.verify_baseline(self.root, self.sha, "eks", [app])
+        self.files[release.official.values_path(name, "eks")] += b"\n# reviewed change\n"
+        self.commit()
+        with self.assertRaises(ValueError):
+            release.verify_baseline(self.root, self.sha, "eks", [app])
+        self.assertCountEqual(self.push(11), ["govbiz-values-eks/cluster-autoscaler/v1.11.1"])
+        release.verify_baseline(self.root, self.sha, "eks", [app])
+        self.assertEqual(self.push(11, "local"), [])
+        self.assertEqual(self.push(12), [])
 
     def test_values_releases_are_independent_and_never_rebuild_upstream_charts(self):
         upstream = release.official
@@ -206,7 +222,7 @@ class PlatformReleaseTests(unittest.TestCase):
 
     def test_reject_changed_upstream_package_before_any_tag_is_pushed(self):
         upstream = release.official
-        for profile in upstream.CHARTS:
+        for profile in upstream.release_charts("eks"):
             files = dict(self.files)
             archive = next(k for k in files if k.startswith(f"{upstream.UPSTREAM}/{profile}/") and k.endswith(".tgz"))
             files[archive] += b"tampered"
@@ -276,7 +292,10 @@ class PlatformReleaseTests(unittest.TestCase):
             self.assertEqual(job["environment"], protected)
             self.assertEqual(job["permissions"], {"contents": "write", "actions": "read"})
             self.assertEqual(job["needs"], "gate")
-            self.assertEqual(job["if"], "needs.gate.outputs.ready == 'true'")
+            condition = "needs.gate.outputs.ready == 'true'"
+            if env == "eks":
+                condition += " && inputs.target != 'bootstrap'"
+            self.assertEqual(job["if"], condition)
             self.assertEqual(job["env"]["SOURCE_SHA"], job["steps"][0]["with"]["ref"])
             self.assertEqual(job["steps"][0]["with"]["fetch-depth"], "0")
             self.assertIn(f'platform_release.py --environment {env} --sha "$SOURCE_SHA"', job["steps"][-1]["run"])

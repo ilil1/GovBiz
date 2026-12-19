@@ -41,7 +41,7 @@ kubectl get pdb -n govbiz-evaluation -o yaml
 
 AWS 준비 1~5단계와 Argo CD Core 설치를 마친 뒤 관리자가 별도로 등록한다.
 [Application](../../gitops/argocd/cluster-autoscaler/application.yaml)은 공식 Helm 저장소의
-Cluster Autoscaler 9.61.0과 검증된 Git 커밋의 [EKS values](../../gitops/official-charts/cluster-autoscaler/eks/values.yaml)를
+Cluster Autoscaler 9.61.0과 배포 브랜치의 [EKS values](../../gitops/official-charts/cluster-autoscaler/eks/values.yaml)를
 Multiple Sources로 연결한다. EKS 1.36에 맞춰 이미지 v1.36.0과 digest를 유지한다.
 [AppProject](../../gitops/argocd/cluster-autoscaler/project.yaml)는 kube-system의 Deployment만 허용한다.
 기존 ServiceAccount와 Role·ClusterRole 및 바인딩은 관리자가 유지하며 Argo CD에 RBAC 변경 권한을 추가하지 않는다.
@@ -60,30 +60,43 @@ kubectl create -f "$manifest"
 kubectl -n kube-system rollout status deployment/cluster-autoscaler
 ```
 
-**기존 설치와 신규 설치 공통** · 원격에 발행되어 필수 CI가 통과한 커밋을 체크아웃한다.
-로컬 변경 없이 아래 명령으로 기존 권한을 비교하고 등록한다. RBAC 차이가 있으면 중단한다.
-최초 등록에는 kubectl create를 사용한다.
+**배포 브랜치 발행** · EKS 릴리스가 활성화된 상태에서 필수 CI가 통과하면 GitHub Actions의
+platform 작업이 EKS values, 차트 잠금 파일과 패키지 변경을 확인한다. 최초 발행 또는 변경 시
+`govbiz-values-eks/cluster-autoscaler/v1.<run_id>.<attempt>` 태그와
+`deploy/values/eks/cluster-autoscaler/9.61.0` 브랜치를 같은 커밋으로 발행한다.
+로컬 배포와 기본 EKS 설치 목록은 변경하지 않는다.
+
+**등록 전 확인** · 저장소 루트에서 발행 대상 커밋을 체크아웃한다. 브랜치와 최신 발행 태그가 같은 커밋을
+가리키고 차트 입력과 기존 RBAC에 차이가 없는지 확인한다. 아래 검사가 실패하면 등록을 중단한다.
 
 ```sh
 cd infrastructure/gitops
-kubectl diff -f official-charts/cluster-autoscaler/eks/rbac.yaml
-# 위 명령이 차이 없이 성공하면 계속한다.
-revision=$(git rev-parse HEAD)
-app=$(mktemp)
-kubectl -n kube-system get deployment cluster-autoscaler -o json |
-  sh argocd/scripts/autoscaler.sh "$revision" > "$app" &&
-  kubectl create -f argocd/cluster-autoscaler/project.yaml &&
-  kubectl create -f "$app"
+branch=deploy/values/eks/cluster-autoscaler/9.61.0
+git fetch --tags origin "refs/heads/$branch:refs/remotes/origin/$branch" &&
+  test "$(git rev-parse "origin/$branch")" = "$(git tag --list 'govbiz-values-eks/cluster-autoscaler/v1.*' --sort=-version:refname --format='%(objectname)' | head -1)" &&
+  git diff --exit-code "origin/$branch" -- official-charts/cluster-autoscaler/{chart.lock.yaml,eks/values.yaml,*.tgz} &&
+  kubectl diff -f official-charts/cluster-autoscaler/eks/rbac.yaml
 ```
 
-등록 스크립트는 실행 중인 Deployment의 소유자 표시, ServiceAccount, health 포트 8085,
-`/health-check`, 시작 대기 60초와 검사 주기 20초를 확인한다. 이후 values 변경 시 같은 검사를 다시 수행하고
-기존 govbiz-cluster-autoscaler Application의 두 번째 소스 targetRevision만 검증한 SHA로 갱신한다.
-Argo CD에서 예상한 Deployment 차이와 두 소스 버전을 확인한 뒤 수동 Sync한다.
-자동 동기화·prune·selfHeal은 끈다. 동기화 후 Synced/Healthy와 위 검사를 다시 확인한다.
+등록 스크립트는 Deployment의 소유자 표시, ServiceAccount, health 포트 8085,
+`/health-check`, 시작 대기 60초와 검사 주기 20초를 확인한다.
+
+```sh
+app=$(mktemp)
+kubectl -n kube-system get deployment cluster-autoscaler -o json |
+  sh argocd/scripts/autoscaler.sh > "$app"
+```
+
+- 최초 등록은 검사 성공 후 `kubectl create -f argocd/cluster-autoscaler/project.yaml && kubectl create -f "$app"`을 실행한다.
+- 기존 수동 Application은 검사 성공 후 `kubectl diff -f "$app"`으로 대상과 변경을 확인하고
+  `kubectl apply -f "$app"`으로 한 번 전환한다. 별도 Application을 중복 생성하지 않는다.
+
+이후 Argo CD는 브랜치 변경을 감지하면 자동 동기화한다. prune과 selfHeal은 끈다.
+Synced/Healthy 상태와 헬스체크를 다시 확인한다. 차트 버전을 올릴 때는 새 브랜치 발행 후
+Application의 차트 버전과 브랜치 경로를 함께 갱신한다.
 
 `RespectIgnoreDifferences=true`는 기존 Deployment의 포트 이름과 프로브 관련 네 필드를 보존한다.
-해당 필드를 자동 복구하지 않으므로 Deployment가 삭제되면 바로 Sync하지 않는다.
+Deployment가 삭제되면 다음 배포 전에 자동 동기화를 중지한다. 새로 생성할 때는 차트 기본값이 적용된다.
 RBAC가 남아 있으면 위 초기 렌더링 결과에서 Deployment만 골라 다시 생성한 뒤 검사한다.
 차트와 Git values를 직접 읽는 Argo CD는 로컬 tgz를 사용하지 않는다. 저장소의 패키지와 체크섬은
 신규 설치와 오프라인 CI 비교에 사용한다.

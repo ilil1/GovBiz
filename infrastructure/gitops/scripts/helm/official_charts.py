@@ -20,8 +20,16 @@ CHARTS = {
 }
 
 
+# Published with platform values, registered separately after AWS setup.
+EKS_CHARTS = {**CHARTS, "cluster-autoscaler": ("cluster-autoscaler", "https://kubernetes.github.io/autoscaler")}
+
+
+def release_charts(environment):
+    return EKS_CHARTS if environment == "eks" else CHARTS
+
+
 def values_path(profile, environment):
-    if environment not in ("eks", "local") or profile not in CHARTS:
+    if environment not in ("eks", "local") or profile not in release_charts(environment):
         raise ValueError("Unsupported chart or environment")
     return f"{UPSTREAM}/{profile}/{environment}/values.yaml"
 
@@ -43,12 +51,13 @@ def inputs(files, profile, environment):
 def package(files, profile):
     prefix = f"{UPSTREAM}/{profile}/"
     lock = yaml.load(files[prefix + "chart.lock.yaml"], Loader=UniqueLoader)
-    name, repo = CHARTS[profile]
+    name, repo = EKS_CHARTS[profile]
     version = lock["version"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version) or (lock["name"], lock["repository"]) != (name, repo):
         raise ValueError("Unexpected upstream chart coordinates")
     archive = f"{name}-{version}.tgz"
     url = {
+        "cluster-autoscaler": f"https://github.com/kubernetes/autoscaler/releases/download/cluster-autoscaler-chart-{version}/",
         "qdrant": f"https://github.com/qdrant/qdrant-helm/releases/download/qdrant-{version}/",
         "prefect": repo + "/charts/",
         "langfuse": f"https://github.com/langfuse/langfuse-k8s/releases/download/langfuse-{version}/",

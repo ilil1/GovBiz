@@ -63,9 +63,9 @@ class ClusterAutoscalerTests(unittest.TestCase):
         self.assertFalse(container["securityContext"]["allowPrivilegeEscalation"])
         self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
 
-    def application(self, deployment, revision="a" * 40):
+    def application(self, deployment):
         return subprocess.run(
-            ["sh", str(CHART.parents[1] / "argocd/scripts/autoscaler.sh"), revision],
+            ["sh", str(CHART.parents[1] / "argocd/scripts/autoscaler.sh")],
             input=json.dumps(deployment), text=True, capture_output=True,
         )
 
@@ -86,12 +86,12 @@ class ClusterAutoscalerTests(unittest.TestCase):
         lock = yaml.safe_load((CHART / "chart.lock.yaml").read_text())
         self.assertEqual(scope["sourceRepos"], [chart["repoURL"], git["repoURL"]])
         self.assertEqual(git, {"repoURL": "https://github.com/ilil1/GovBiz.git",
-                               "targetRevision": "a" * 40, "ref": "values"})
+                               "targetRevision": "deploy/values/eks/cluster-autoscaler/" + lock["version"], "ref": "values"})
         self.assertEqual(chart, {"repoURL": lock["repository"], "chart": NAME,
                                  "targetRevision": lock["version"],
                                  "helm": {"releaseName": NAME, "valueFiles": [
                                      "$values/infrastructure/gitops/official-charts/cluster-autoscaler/eks/values.yaml"]}})
-        self.assertEqual(spec["syncPolicy"]["automated"], {"enabled": False, "prune": False, "selfHeal": False})
+        self.assertEqual(spec["syncPolicy"]["automated"], {"enabled": True, "prune": False, "selfHeal": False})
         self.assertIn("RespectIgnoreDifferences=true", spec["syncPolicy"]["syncOptions"])
         self.assertIn("FailOnSharedResource=true", spec["syncPolicy"]["syncOptions"])
         rule, = spec["ignoreDifferences"]
@@ -114,11 +114,9 @@ class ClusterAutoscalerTests(unittest.TestCase):
             del rendered["metadata"]["annotations"]
         self.assertEqual(rendered, live)
 
-    def test_registration_requires_existing_probe_and_pinned_values(self):
+    def test_registration_requires_existing_probe(self):
         live = self.objects["Deployment"]
-        for deployment, revision in (({}, "a" * 40), (live, "main"),
-                                     (live, "a" * 39 + "\n")):
-            self.assertNotEqual(self.application(deployment, revision).returncode, 0)
+        self.assertNotEqual(self.application({}).returncode, 0)
         changed = json.loads(json.dumps(live))
         changed["spec"]["template"]["spec"]["containers"][0]["livenessProbe"]["periodSeconds"] = 10
         self.assertNotEqual(self.application(changed).returncode, 0)

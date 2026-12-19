@@ -85,4 +85,4 @@ sources:
 EKS 전용 [Kubernetes 공식 차트](https://github.com/kubernetes/autoscaler/tree/master/charts/cluster-autoscaler)는
 [버전과 체크섬](cluster-autoscaler/chart.lock.yaml)을 고정하고 [EKS values](cluster-autoscaler/eks/values.yaml)로 렌더링합니다.
 [별도 Application](../argocd/cluster-autoscaler/application.yaml)이 공식 차트와 Git values를 직접 읽습니다.
-관리자는 최초 RBAC와 헬스체크를 준비한 뒤 Deployment를 수동 동기화합니다. [설치와 검증](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)을 따르세요.
+관리자가 RBAC와 헬스체크를 준비하고 한 번 등록하면 Argo CD가 버전별 배포 브랜치의 변경을 자동으로 반영합니다. [설치와 검증](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)을 따르세요.

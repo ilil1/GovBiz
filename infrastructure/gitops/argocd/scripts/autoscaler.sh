@@ -1,11 +1,8 @@
 #!/bin/sh
-# Read a live Deployment from stdin. Print the pinned Application without writing to EKS.
+# Read a live Deployment from stdin. Print the branch-tracking Application without writing to EKS.
 set -eu
 cd "$(dirname "$0")"
-[ "$#" -eq 1 ] && [ "${#1}" -eq 40 ] || exit 1
-case "$1" in
-  *[!0123456789abcdef]*) echo 'Expected a full Git commit SHA' >&2; exit 1 ;;
-esac
+[ "$#" -eq 0 ] || exit 1
 jq -es '
   length == 1 and (.[0] |
     .kind == "Deployment" and .metadata.namespace == "kube-system" and
@@ -24,4 +21,4 @@ jq -es '
   echo 'Check the existing Autoscaler owner, ServiceAccount and health probe before syncing' >&2
   exit 1
 }
-sed "s/REQUIRED_GIT_SHA/\"$1\"/" ../cluster-autoscaler/application.yaml
+cat ../cluster-autoscaler/application.yaml

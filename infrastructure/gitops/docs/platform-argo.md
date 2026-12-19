@@ -59,7 +59,7 @@ Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 Gi
 | `kind/`·업무 코드·평가 실행기 코드·안내 문서만 변경 | 위 대상의 태그 유지 |
 
 Gateway는 `govbiz-platform-eks/api-gateway/`, 위 데이터 서비스는 `govbiz-data-<환경>/<프로필>/`에서 `>=1.0.0 <2.0.0` 태그를 추적합니다.
-Qdrant·Prefect Server·Langfuse는 `deploy/values/<환경>/<제품>/<차트 버전>` 브랜치를 추적합니다.
+Qdrant·Prefect Server·Langfuse와 [EKS 전용 Cluster Autoscaler](../../eks/docs/autoscaling.md#cluster-autoscaler-설치)는 `deploy/values/<환경>/<제품>/<차트 버전>` 브랜치를 추적합니다.
 `platform` 작업은 검증한 소스 커밋에 해당 브랜치와 이력 태그 `govbiz-values-<환경>/<제품>/v1.<실행 ID>.<시도 번호>`를
 한 번에 발행합니다. 같은 버전의 values 변경은 등록된 Application에 자동 반영됩니다.
 새 차트 버전을 발행해도 기존 Application은 검토 후 변경할 때까지 기존 버전과 브랜치를 유지합니다.

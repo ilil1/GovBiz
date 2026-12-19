@@ -210,7 +210,9 @@ jobs:
           kubectl kustomize applications/overlays/eks >/dev/null
           kubectl kustomize argocd/dashboard >/dev/null
           helm lint official-charts/cluster-autoscaler/*.tgz --strict --kube-version 1.36.0 -n kube-system -f official-charts/cluster-autoscaler/eks/values.yaml
+          jq --version
           sh -n argocd/scripts/autoscaler.sh
+          git ls-files --error-unmatch tests/test_cluster_autoscaler.py tests/test_platform_release.py argocd/scripts/autoscaler.sh >/dev/null
           git ls-files --error-unmatch argocd/cluster-autoscaler/{application,project}.yaml >/dev/null
           git ls-files --error-unmatch applications/overlays/eks/evaluation-runner/live/{kustomization,live-network-policy}.yaml >/dev/null
       - name: Verify every application overlay, local Argo CD scope and EKS workload policies

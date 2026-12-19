@@ -114,6 +114,7 @@ def release_inputs(root, sha, environment, *, previous=False):
                                 or k == chart + "/" + data_values_file(profile, environment))}
             inputs[profile] = (chart_files, layout)
     if environment == "eks":
+        inputs["cluster-autoscaler"] = (official.inputs(files, "cluster-autoscaler", environment), {})
         prefixes = tuple(path + "/" for path in GATEWAY_PATHS)
         gateway = {k: v for k, v in files.items() if k.startswith(prefixes) and not k.endswith(".md")}
         if not previous and any(path + "/kustomization.yaml" not in gateway for path in GATEWAY_PATHS):
@@ -138,7 +139,7 @@ def latest_tags(root, environment):
             if ref.startswith(prefix):
                 continue  # Legacy Applications must stay on the last tag containing govbiz-platform.
             raise ValueError("Unexpected data chart release")
-        if (profile in official.CHARTS) != ref.startswith(values):
+        if (profile in official.release_charts(environment)) != ref.startswith(values):
             if ref.startswith(prefix):
                 continue  # Freeze the old path-based Applications on their last compatible tag.
             raise ValueError("Unexpected values release")
@@ -177,7 +178,7 @@ def changed_profiles(root, sha, environment, selected=None):
     latest = latest_tags(root, environment)
     if latest.keys() - current.keys():
         raise ValueError("Review retired platform Applications before removing a profile")
-    for profile in official.CHARTS:
+    for profile in official.release_charts(environment):
         lock = f"{official.UPSTREAM}/{profile}/chart.lock.yaml"
         if profile not in current or not {official.values_path(profile, environment), lock} <= current[profile][0].keys():
             raise ValueError("Incomplete official platform chart inputs")
@@ -198,7 +199,7 @@ def verify_baseline(root, sha, environment, docs):
             spec = doc["spec"]
             if "sources" in spec:
                 chart, ref = spec["sources"]
-                profile = next((key for key, (name, _) in official.CHARTS.items() if name == chart["chart"]), None)
+                profile = next((key for key, (name, _) in official.release_charts(environment).items() if name == chart["chart"]), None)
                 if not profile or "source" in spec:
                     raise ValueError("Unexpected multiple sources")
                 # Only the published values branch and tag can establish deployment readiness.
@@ -227,14 +228,14 @@ def publish(root, url, sha, environment, run_id, attempt, recheck):
     for profile, previous in changed_profiles(root, sha, environment):
         if (run_id, attempt) <= previous:
             raise ValueError("Refusing to supersede a newer platform release")
-        prefix = (f"govbiz-values-{environment}/{profile}/" if profile in official.CHARTS
+        prefix = (f"govbiz-values-{environment}/{profile}/" if profile in official.release_charts(environment)
                   else tracking(environment, profile)["tagPrefix"])
         tags[profile] = prefix + f"v1.{run_id}.{attempt}"
     if tags:
         refs = [f"{sha}:refs/tags/{tag}" for tag in tags.values()]
-        if tags.keys() & official.CHARTS.keys():
+        if tags.keys() & official.release_charts(environment).keys():
             current = release_inputs(root, sha, environment)
-            for profile in sorted(tags.keys() & official.CHARTS.keys()):
+            for profile in sorted(tags.keys() & official.release_charts(environment).keys()):
                 files, _ = current[profile]
                 lock, _ = official.package(files, profile)
                 branch = official.branch(profile, environment, lock["version"])

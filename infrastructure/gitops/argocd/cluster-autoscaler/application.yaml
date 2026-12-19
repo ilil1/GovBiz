@@ -17,7 +17,7 @@ spec:
       valueFiles:
       - $values/infrastructure/gitops/official-charts/cluster-autoscaler/eks/values.yaml
   - repoURL: https://github.com/ilil1/GovBiz.git
-    targetRevision: REQUIRED_GIT_SHA
+    targetRevision: deploy/values/eks/cluster-autoscaler/9.61.0
     ref: values
   # Only existing Deployments retain these fields. Seed them before the first sync.
   ignoreDifferences:
@@ -32,7 +32,7 @@ spec:
     - /spec/template/spec/containers/0/livenessProbe/periodSeconds
   syncPolicy:
     automated:
-      enabled: false
+      enabled: true
       prune: false
       selfHeal: false
     retry:
