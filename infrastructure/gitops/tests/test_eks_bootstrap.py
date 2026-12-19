@@ -32,6 +32,13 @@ class BootstrapTests(unittest.TestCase):
         ):
             cls.rows = fresh.plan(cls.inputs)
 
+    def test_inventory_refuses_secrets_and_duplicate_resources(self):
+        with self.assertRaisesRegex(ValueError, "Secrets"):
+            fresh.index_inventory([{"kind": "Secret"}])
+        claim = self.rows["claims"][0]
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            fresh.index_inventory([claim, claim])
+
     def test_fresh_resources_use_new_claims_and_no_restore_sentinels(self):
         claims = {(r["metadata"]["namespace"], r["metadata"]["name"]) for r in self.rows["claims"]}
         self.assertEqual(len(claims), 11)
@@ -44,7 +51,7 @@ class BootstrapTests(unittest.TestCase):
                 if r["kind"] == "Application"]
         self.assertEqual(len(apps), 11)
         self.assertTrue(all("spec" not in row for row in apps))
-        raw = subprocess.check_output(["kubectl", "kustomize", str(fresh.platform.ARGO / "applications/eks")])
+        raw = subprocess.check_output(["kubectl", "kustomize", str(fresh.ARGO / "applications/eks")])
         apps = [row for row in yaml.safe_load_all(raw) if row["kind"] == "Application"]
         fresh.gitops.check_application(apps[-1], fresh.gitops.read_settings())
         self.assertTrue(all(r["spec"]["syncPolicy"]["automated"]["enabled"] for r in apps))
@@ -117,7 +124,7 @@ class BootstrapTests(unittest.TestCase):
                 return json.dumps(live[target]) if target in live else ""
             if action == "create":
                 self.assertEqual(target, "-k")
-                self.assertEqual(Path(args[4]), fresh.platform.ARGO / "applications/eks" / folder)
+                self.assertEqual(Path(args[4]), fresh.ARGO / "applications/eks" / folder)
                 self.assertEqual(args[5:], ("--field-manager=govbiz-bootstrap-ours",))
                 raw = subprocess.check_output(["kubectl", "kustomize", args[4]])
                 for row in yaml.safe_load_all(raw):
@@ -178,7 +185,7 @@ class BootstrapTests(unittest.TestCase):
         with patch.object(fresh, "kube", side_effect=["", "", failure]):
             with self.assertRaises(subprocess.CalledProcessError):
                 fresh.create_registrations("apps", rows, "ours")
-        path = str(fresh.platform.ARGO / "applications/eks/services")
+        path = str(fresh.ARGO / "applications/eks/services")
         rendered = subprocess.check_output(["kubectl", "kustomize", path], text=True)
         with patch.object(fresh, "kube", side_effect=[json.dumps(project), "", rendered, "", "", failure]) as kube:
             with self.assertRaises(subprocess.CalledProcessError):
@@ -328,8 +335,9 @@ class BootstrapTests(unittest.TestCase):
         plan.assert_called_once_with(self.inputs)
         workflow.assert_called_once_with("platform")
         expected = {}
-        for profile, name in fresh.platform.OFFICIAL_APPS.items():
-            path = fresh.platform.ARGO / "applications/eks/platform" / profile / f"{name}.yaml"
+        self.assertEqual(set(fresh.OFFICIAL_APPS), set(fresh.official.CHARTS))
+        for profile, name in fresh.OFFICIAL_APPS.items():
+            path = fresh.ARGO / "applications/eks/platform" / profile / f"{name}.yaml"
             expected[profile] = yaml.safe_load(path.read_text())["spec"]["sources"][1]["targetRevision"]
         baseline.assert_called_once_with(fresh.ROOT, sha, "eks", {*fresh.DATA_CHARTS, *expected, "api-gateway"}, expected)
         self.assertEqual(ci.call_count, 2)

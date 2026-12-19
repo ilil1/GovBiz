@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 import gitops
-from infrastructure.gitops.scripts.argocd import registration_checks as platform
+from infrastructure.gitops.scripts.argocd.registration_checks import ARGO, identity
 from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
 from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, verify_profiles
@@ -23,6 +23,11 @@ EKS = ROOT / "infrastructure/eks"
 REPO = gitops.Fork(gitops.release.SOURCE).url
 MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
 STORES = official.LANGFUSE_STORES
+OFFICIAL_APPS = {
+    "qdrant": "govbiz-data-qdrant",
+    "prefect": "govbiz-evaluation-prefect",
+    "langfuse": "govbiz-observability",
+}
 ARGO_HASH = "1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448"
 EXTERNAL = ("OPENAI_API_KEY", "DATA_GO_KR_SERVICE_KEY", "KSTARTUP_API_KEY", "MSIT_API_KEY",
             "CNTRADE_NOTICE_API_KEY", "ADMIN_EMAIL", "ADMIN_PASSWORD")
@@ -97,6 +102,18 @@ def registration_names(names):
             for name in names for kind in ("AppProject", "Application")]
 
 
+def index_inventory(rows):
+    inventory = {}
+    for row in rows:
+        if row["kind"] == "Secret":
+            raise ValueError("Do not export Secrets")
+        key = identity(row)
+        if key in inventory:
+            raise ValueError("Duplicate cluster object")
+        inventory[key] = row
+    return inventory
+
+
 def plan(config):
     if config.get("images"):
         raise ValueError("Remove bootstrap images after checking the pinned images in the EKS values files")
@@ -105,11 +122,11 @@ def plan(config):
     claims = [claim(MSA, n) for n in DATA_CHARTS] + [claim(OBS, n) for n in STORES]
     claims.append(claim(EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
     names = ["govbiz-data-" + profile for profile in DATA_CHARTS]
-    inventory = platform.index_inventory(claims)
+    inventory = index_inventory(claims)
     secret_names = {row["metadata"]["name"] for row in secrets_rows}
     for profile, namespace in (("qdrant", MSA), ("prefect", EVAL), ("langfuse", OBS)):
         official.check_inventory(profile, namespace, inventory, secret_names, "eks")
-        names.append(platform.OFFICIAL_APPS[profile])
+        names.append(OFFICIAL_APPS[profile])
     return {"secrets": secrets_rows, "claims": claims,
             "platform": registration_names(names), "gateway": registration_names(["govbiz-api-gateway"]),
             "apps": registration_names([gitops.NAME])}
@@ -195,7 +212,7 @@ def finish_registration(row, current, installation):
 def create_registrations(stage, rows, installation):
     # Read the entire stage before the first write. A concurrent create must fail.
     states = [registration_state(row, installation) for row in rows]
-    path = platform.ARGO / "applications" / "eks" / REGISTRATION_PATHS[stage]
+    path = ARGO / "applications" / "eks" / REGISTRATION_PATHS[stage]
     if all(state is None for state in states):
         kube("-n", "argocd", "create", "-k", str(path), "--field-manager=govbiz-bootstrap-" + installation)
         states = [registration_state(row, installation) for row in rows]
@@ -350,7 +367,7 @@ def provision(config, account):
         dispatch("platform")
 
         branches = {}
-        for profile in platform.OFFICIAL_APPS:
+        for profile in OFFICIAL_APPS:
             lock = ROOT / official.UPSTREAM / profile / "chart.lock.yaml"
             branches[profile] = official.branch(profile, "eks", yaml.safe_load(lock.read_text())["version"])
 
@@ -393,7 +410,7 @@ def register_autoscaler():
         existing = kube("-n", "argocd", "get", kind, "govbiz-cluster-autoscaler", "--ignore-not-found", "-o", "name")
         if existing:
             raise ValueError("Already registered: " + existing)
-    print(kube("create", "-k", str(platform.ARGO / "applications/eks/platform/cluster-autoscaler")))
+    print(kube("create", "-k", str(ARGO / "applications/eks/platform/cluster-autoscaler")))
 
 
 def main():

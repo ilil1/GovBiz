@@ -28,7 +28,8 @@ Autoscaler는 [플랫폼 초기 설치 목록](applications/eks/platform/Kustomi
 - 로컬 전용 프로젝트는 웹을 포함한 통합 앱과 Langfuse입니다. 로컬 Langfuse에는 EKS의 저장소와 버킷 Job 권한을 부여하지 않습니다.
 - 기존 PVC에 연결하는 로컬 독립 평가는 [별도 프로젝트](projects/local-evaluation/govbiz-evaluation.yaml)를 사용합니다.
 
-[공통 검증 모듈](../scripts/argocd/registration_checks.py)은 EKS에서 리소스 목록의 중복을 확인하고 로컬 등록에서 Git 저장소를 확인합니다.
+[공통 검증 모듈](../scripts/argocd/registration_checks.py)은 Argo CD 설정 경로와 리소스 식별 함수를 제공하고 로컬 업무·평가 등록 시 Git 저장소를 확인합니다.
+[EKS 초기 설치 도구](../../eks/scripts/bootstrap.py)는 공식 차트별 Application 이름을 관리하고 설치 예정 PVC의 중복을 검사합니다.
 
 ## 배포 설정 읽기
 

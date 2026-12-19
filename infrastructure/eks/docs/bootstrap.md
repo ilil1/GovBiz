@@ -6,6 +6,9 @@
 기존 Deployment 내보내기, 복원 기록, 이전 PVC, Application 패치가 필요하지 않습니다.
 관리자 PC에서 한 번 실행하며 CodeBuild는 계속 클러스터 읽기 권한만 사용합니다.
 
+설치 계획을 만들 때 `bootstrap.py`의 `OFFICIAL_APPS`에서 Qdrant·Prefect·Langfuse의 Application 이름을 가져옵니다.
+`index_inventory()`는 설치 예정 PVC를 네임스페이스·종류·이름으로 구분합니다. 같은 리소스가 두 번 포함되거나 목록에 Secret이 섞이면 설치 준비를 중단합니다.
+
 ## 설치 전 준비
 
 - [EKS 노드 구성 예시](../cluster/cluster.yaml)대로 application·observability 노드 그룹을 준비합니다.

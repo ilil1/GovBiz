@@ -1,4 +1,4 @@
-"""Shared Argo CD registration paths, Git source and cluster inventory checks."""
+"""Shared Argo CD registration paths, Git source checks and resource identity."""
 
 from pathlib import Path
 
@@ -17,22 +17,3 @@ def git_source(project, app, expected_repo):
 
 def identity(row):
     return row["metadata"]["namespace"], row["kind"], row["metadata"]["name"]
-
-
-OFFICIAL_APPS = {
-    "qdrant": "govbiz-data-qdrant",
-    "prefect": "govbiz-evaluation-prefect",
-    "langfuse": "govbiz-observability",
-}
-
-
-def index_inventory(rows):
-    inventory = {}
-    for row in rows:
-        if row["kind"] == "Secret":
-            raise ValueError("Do not export Secrets")
-        key = identity(row)
-        if key in inventory:
-            raise ValueError("Duplicate cluster object")
-        inventory[key] = row
-    return inventory

@@ -159,7 +159,8 @@ jobs:
       - name: Verify Argo CD registration and backup CLI imports
         run: |
           set -euo pipefail
-          git ls-files --error-unmatch tests/test_argocd_registration_checks.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py tests/test_platform_release.py tests/test_eks_gitops.py >/dev/null
+          git ls-files --error-unmatch scripts/argocd/registration_checks.py tests/test_argocd_registration_checks.py >/dev/null
+          git ls-files --error-unmatch ../eks/scripts/bootstrap.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py tests/test_platform_release.py tests/test_eks_gitops.py >/dev/null
           for environment in eks local; do
             for profile in qdrant prefect langfuse; do
               kubectl kustomize "argocd/applications/$environment/platform/$profile" >/dev/null
@@ -184,7 +185,7 @@ jobs:
       - name: Check Cluster Autoscaler initial registration prerequisites
         run: |
           python -B ../eks/scripts/bootstrap.py --help | grep -F -- --register-autoscaler
-          git ls-files --error-unmatch tests/test_cluster_autoscaler.py tests/test_platform_release.py ../eks/scripts/bootstrap.py >/dev/null
+          git ls-files --error-unmatch tests/test_cluster_autoscaler.py tests/test_platform_release.py >/dev/null
           git ls-files --error-unmatch argocd/{applications/eks/platform,projects/eks}/cluster-autoscaler/{Kustomization,govbiz-cluster-autoscaler.yaml} >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
       - name: Test EKS registration order, ownership, partial retries and GitOps manifests

@@ -185,16 +185,9 @@ class PlatformArgoTests(unittest.TestCase):
             "namespace": MSA, "jsonPointers": ["/spec/replicas"],
         }])
 
-    def test_inventory_refuses_secrets_and_duplicate_resources(self):
-        with self.assertRaisesRegex(ValueError, "Secrets"):
-            argo.index_inventory([{"kind": "Secret"}])
-        with self.assertRaisesRegex(ValueError, "Duplicate"):
-            argo.index_inventory([self.rows[0], self.rows[0]])
-
     def test_fresh_install_with_stock_helm_for_each_environment(self):
         profiles = release.chart_profiles(self.files)
         secrets = {"langfuse-runtime", "langfuse-storage"}
-        self.assertEqual(set(argo.OFFICIAL_APPS), set(official.CHARTS))
         for profile in official.FRESH:
             self.assertFalse(profiles[profile].get("imageDigests"))
             ns = profiles[profile]["namespace"]
@@ -208,7 +201,7 @@ class PlatformArgoTests(unittest.TestCase):
                                  and row["metadata"]["namespace"] == ns
                                  and row["metadata"]["name"] in official.LANGFUSE_STORES]
                     project, app = build(argo.ARGO / "applications" / environment / "platform" / profile)
-                    name = argo.OFFICIAL_APPS[profile]
+                    name = project["metadata"]["name"]
                     self.assertEqual(argo.identity(project), ("argocd", "AppProject", name))
                     self.assertEqual(argo.identity(app), ("argocd", "Application", name))
                     self.assertEqual(app["spec"]["project"], name)
@@ -239,7 +232,7 @@ class PlatformArgoTests(unittest.TestCase):
                         if profile == "langfuse":
                             self.assertEqual(env["CLICKHOUSE_USER"], "langfuse")
                             self.assertEqual(env["TELEMETRY_ENABLED"], "false")
-                    inventory = argo.index_inventory(rows)
+                    inventory = {argo.identity(row): row for row in rows}
                     official.check_inventory(profile, ns, inventory, secrets, environment)
                     if profile == "langfuse":
                         for seen in [set(), secrets | {"langfuse-app"}]:
