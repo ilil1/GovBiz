@@ -33,15 +33,14 @@ def render(chart, name, namespace, values, *options):
 
 
 def inventory():
-    data = bootstrap_data.disposable()
-    data["rabbitmq"]["enabled"] = True
-    for item in [*data["stores"].values(), data["rabbitmq"]]:
-        item["image"] += "@sha256:" + "a" * 64
-        item["pullPolicy"] = "IfNotPresent"
-    data["mysqlImage"] += "@sha256:" + "a" * 64
-    rows = bootstrap_data.render_data(data)
+    rows = bootstrap_data.render_data(bootstrap_data.disposable(rabbitmq=True))
     for row in rows:
         if row["kind"] == "StatefulSet":
+            container = row["spec"]["template"]["spec"]["containers"][0]
+            if row["metadata"]["name"] == "qdrant":
+                container["image"] += "@sha256:" + "a" * 64
+            if "imagePullPolicy" in container:
+                container["imagePullPolicy"] = "IfNotPresent"
             row["spec"].pop("volumeClaimTemplates")
             claim = "restored-" + row["metadata"]["name"]
             row["spec"]["template"]["spec"]["volumes"] = [
@@ -69,6 +68,21 @@ def inventory():
 
 
 class DataValuesTests(unittest.TestCase):
+    def test_disposable_values_require_matching_smoke_release(self):
+        for name, directory in argo.DATA_CHARTS.items():
+            chart = argo.ROOT / directory
+            local = yaml.safe_load((chart / "environments/local" / name / "values.yaml").read_text())
+            smoke = yaml.safe_load((chart / "environments/smoke/values.yaml").read_text())
+            with self.subTest(name=name):
+                for release, settings in [(name, local | smoke), ("smoke-" + name, local)]:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        render(chart, release, MSA, settings)
+                rows = render(chart, "smoke-" + name, MSA, local | smoke)
+                spec = next(row["spec"] for row in rows if row["kind"] == "StatefulSet")
+                self.assertNotIn("volumes", spec["template"]["spec"])
+                self.assertEqual(spec["volumeClaimTemplates"][0]["spec"]["resources"]["requests"]["storage"], "1Gi")
+                self.assertEqual(spec["template"]["spec"]["containers"][0]["image"], smoke["smoke"]["image"])
+
     def test_split_templates_reject_invalid_inputs_and_scope_image_pins(self):
         chart = HELM / "govbiz-mysql"
         values = yaml.safe_load((chart / "environments/eks/core-mysql/values.yaml").read_text())

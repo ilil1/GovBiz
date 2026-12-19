@@ -147,6 +147,7 @@ jobs:
           python -B scripts/validation/check_msa.py
           python -B scripts/validation/check_portfolio.py
           python -B scripts/local/bootstrap_apps.py web --local >/dev/null
+          python -B scripts/local/bootstrap_data.py --disposable >/dev/null
       - name: Render local SQLite and evaluation runner Kustomize bases
         run: |
           kubectl kustomize applications/base/prefect-sqlite >/dev/null
@@ -202,11 +203,16 @@ jobs:
                   values = chart / data_values_file(name, environment)
                   subprocess.run(["helm", "lint", str(chart), "--namespace", "govbiz-msa",
                                   "--strict", "-f", str(values)], check=True)
+          for name, path in DATA_CHARTS.items():
+              chart = Path(path).relative_to("infrastructure/gitops")
+              subprocess.run(["helm", "template", "smoke-" + name, str(chart), "-n", "govbiz-msa",
+                              "-f", str(chart / data_values_file(name, "local")),
+                              "-f", str(chart / "environments/smoke/values.yaml")],
+                             stdout=subprocess.DEVNULL, check=True)
           PYTHON
-      - name: Lint observability and render disposable kind stores from local Helm values
+      - name: Lint observability chart
         run: |
           set -euo pipefail
-          python -B scripts/local/bootstrap_data.py --disposable >/dev/null
           helm lint charts/govbiz-observability --namespace govbiz-observability --set node=fixture-control-plane --strict
 
   merge-readiness:

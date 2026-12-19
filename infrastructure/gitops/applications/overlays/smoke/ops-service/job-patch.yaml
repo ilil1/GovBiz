@@ -1,0 +1,19 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ops-service-migrate
+  namespace: govbiz-msa
+spec:
+  template:
+    spec:
+      containers:
+      - name: ops-migrate
+        image: govbiz-ops-service:local-k8s
+        imagePullPolicy: Never
+        command:
+        - python
+        - manage.py
+        - migrate_deployment
+    metadata:
+      labels:
+        app.kubernetes.io/name: ops-service-migrate

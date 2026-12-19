@@ -1,0 +1,14 @@
+serviceName: ai-service
+localMode: true
+port: 8000
+healthPath: /internal/v1/health
+readyPath: /internal/v1/health
+secretName: ai-runtime
+secretKeys:
+- OPENAI_API_KEY
+- DOCUMENT_INTERNAL_TOKEN
+- ASSISTANT_TOOLS_TOKEN
+envKeys:
+- QDRANT_URL
+- ASSISTANT_TOOLS_BASE_URL
+- OPENAI_BASE_URL

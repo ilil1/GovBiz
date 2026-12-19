@@ -1,9 +1,5 @@
 serviceName: web
 localMode: true
-image:
-  repository: govbiz-web
-  tag: local-k8s
-  pullPolicy: Never
 port: 8080
 healthPath: /healthz
 readyPath: /healthz

@@ -31,7 +31,10 @@ class KubernetesPolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "CI profiles"):
                 application_profiles(root)
             (overlays / "eks").mkdir()
-            self.assertCountEqual(application_profiles(root), ["local", "eks"])
+            with self.assertRaisesRegex(ValueError, "CI profiles"):
+                application_profiles(root)
+            (overlays / "smoke").mkdir()
+            self.assertCountEqual(application_profiles(root), ["local", "eks", "smoke"])
             (overlays / "unchecked").mkdir()
             with self.assertRaisesRegex(ValueError, "unchecked"):
                 application_profiles(root)

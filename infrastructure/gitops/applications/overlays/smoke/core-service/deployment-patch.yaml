@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: core-service
+  namespace: govbiz-msa
+spec:
+  template:
+    spec:
+      containers:
+      - name: core-service
+        image: govbiz-core-service:local-k8s
+        imagePullPolicy: Never
+        env:
+        - name: AI_SERVICE_BASE_URL
+          value: http://ai-service:8000
+        - name: CATALOG_PROJECTION_FIXED_DELAY
+          value: PT10S
+        - name: CATALOG_SERVICE_URL
+          value: http://catalog-service:8081
+        - name: ACCOUNT_OAUTH_CALLBACK_BASE_URL
+          $patch: delete
+        - name: ACCOUNT_OAUTH_FRONTEND_BASE_URL
+          $patch: delete
+        - name: APP_CORS_ALLOWED_ORIGIN
+          $patch: delete
+        - name: DAILY_REPORT_FRONTEND_BASE_URL
+          $patch: delete
+        - name: LANGFUSE_ENVIRONMENT
+          $patch: delete
+        - name: LANGFUSE_PUBLIC_KEY
+          $patch: delete
+        - name: LANGFUSE_SECRET_KEY
+          $patch: delete
+        - name: LANGFUSE_BASE_URL
+          $patch: delete
+        - name: LANGFUSE_ENABLED
+          $patch: delete
+        - name: RABBITMQ_HOST
+          $patch: delete
+        - name: RABBITMQ_PORT
+          $patch: delete
+        - name: RABBITMQ_USERNAME
+          $patch: delete
+        - name: RABBITMQ_VHOST
+          $patch: delete

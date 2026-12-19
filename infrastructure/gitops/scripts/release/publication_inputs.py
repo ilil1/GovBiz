@@ -25,7 +25,7 @@ from infrastructure.gitops.scripts.release.sync_images import prepare, validate_
 HELM_VERSION = "v4.3.0"
 KUBE_VERSION = "1.36.4"
 SETTINGS_PATHS = (
-    PREFIX + "bootstrap/smoke",
+    PREFIX + "applications/overlays/smoke",
     PREFIX + "applications/overlays/local",
     PREFIX + "applications/base/web",
     PREFIX + "applications/base/evaluation-runner",
@@ -218,7 +218,7 @@ def release_files(
         raise ValueError("Invalid published source or publisher identity")
     paths = SERVICE_BASES
     legacy = PREFIX + "bootstrap/environments/portfolio"
-    source, previous = bootstrap_inputs(root, source_sha, (*paths, *SETTINGS_PATHS, legacy))
+    source, previous = bootstrap_inputs(root, source_sha, (*paths, *SETTINGS_PATHS, PREFIX + "bootstrap/smoke", legacy))
     if not all(path + "/kustomization.yaml" in source for path in SERVICE_BASES):
         raise ValueError("A new release requires all four Kustomize bases")
     if len(receipts) != 4 or {item["service"] for item in receipts} != set(SERVICES):

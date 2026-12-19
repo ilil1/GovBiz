@@ -1,4 +1,3 @@
-# Single-node kind and restored PVC layout. Fresh EKS uses the official chart.
 apiVersion: v1
 kind: Service
 metadata:
@@ -42,7 +41,6 @@ spec:
           type: RuntimeDefault
       containers:
       - name: qdrant
-        # bootstrap_data.py supplies the image and storage for the selected mode.
         ports:
         - name: store
           containerPort: 6333
@@ -80,3 +78,14 @@ spec:
         volumeMounts:
         - name: data
           mountPath: /qdrant/storage
+        image: qdrant/qdrant:v1.17.1
+        imagePullPolicy: IfNotPresent
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 1Gi

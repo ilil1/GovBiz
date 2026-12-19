@@ -1,0 +1,12 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: govbiz-msa
+spec:
+  template:
+    spec:
+      containers:
+      - name: web
+        image: govbiz-web:local-k8s
+        imagePullPolicy: Never

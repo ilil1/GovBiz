@@ -140,6 +140,15 @@ class PlatformReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "published values branch"):
             release.verify_baseline(self.root, self.sha, "eks", docs)
 
+    def test_smoke_values_are_excluded_from_local_and_eks_releases(self):
+        for environment in ("local", "eks"):
+            with self.subTest(environment=environment), patch.object(release, "tracked_files", return_value=self.files):
+                inputs = release.release_inputs(self.root, self.sha, environment)
+                for name, chart in release.DATA_CHARTS.items():
+                    files, _ = inputs[name]
+                    self.assertIn(chart + "/" + release.data_values_file(name, environment), files)
+                    self.assertNotIn(chart + "/environments/smoke/values.yaml", files)
+
     def test_values_are_scoped_to_one_store_and_environment(self):
         self.push(30)
         self.push(30, "local")

@@ -108,7 +108,7 @@ SMTP 메일, 기업마당 원문·첨부 조회 등 기능별 보조 연동은 �
 이번 변경은 코드와 설정을 바탕으로 그림을 보완한 것이며 외부 API 호출·키 유효성·배포 상태를 새로 검증한 기록은 아닙니다.
 
 근거: [Catalog 제공처·수집 설정](../../../backend/catalog-service/src/main/resources/application.properties) ·
-[로컬 Catalog 설정](../../../infrastructure/gitops/bootstrap/smoke/catalog-service.yaml) ·
+[로컬 Catalog 설정](../../../infrastructure/gitops/applications/overlays/smoke/catalog-service/deployment-patch.yaml) ·
 [AI OpenAI 클라이언트](../../../backend/ai-service/app/bootstrap.py) ·
 [AI Secret 참조](../../../infrastructure/gitops/applications/overlays/local/ai-service/deployment-patch.yaml) ·
 [평가 실행기 설정](../../../infrastructure/gitops/applications/base/evaluation-runner/deployment.yaml) ·

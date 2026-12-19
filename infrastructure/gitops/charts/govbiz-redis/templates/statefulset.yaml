@@ -1,4 +1,8 @@
 {{- if ne .Release.Namespace "govbiz-msa" }}{{ fail "Unexpected data namespace" }}{{ end -}}
+{{- $smoke := hasKey .Values "smoke" -}}
+{{- if ne $smoke (eq .Release.Name (printf "smoke-%s" .Values.profile)) -}}
+  {{- fail "Smoke settings require a matching smoke release" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -31,7 +35,11 @@ spec:
       {{- end }}
       containers:
       - name: {{ .Values.profile }}
+        {{- if $smoke }}
+        image: {{ .Values.smoke.image | quote }}
+        {{- else }}
         image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
+        {{- end }}
         {{- toYaml .Values.container | nindent 8 }}
         imagePullPolicy: IfNotPresent
         ports:
@@ -59,7 +67,18 @@ spec:
         volumeMounts:
         - name: data
           mountPath: /data
+  {{- if $smoke }}
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources:
+        requests:
+          storage: {{ .Values.smoke.storage | quote }}
+  {{- else }}
       volumes:
       - name: data
         persistentVolumeClaim:
           claimName: {{ required "Missing existing PVC" (get .Values.existingClaims .Values.profile) | quote }}
+  {{- end }}

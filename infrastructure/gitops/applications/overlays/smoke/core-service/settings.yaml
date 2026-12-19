@@ -1,9 +1,5 @@
 serviceName: core-service
 localMode: true
-image:
-  repository: govbiz-core-service
-  tag: local-k8s
-  pullPolicy: Never
 port: 8080
 healthPath: /api/v1/health
 readyPath: /api/v1/health
@@ -14,7 +10,7 @@ secretKeys:
 - CATALOG_INTERNAL_TOKEN
 - DOCUMENT_INTERNAL_TOKEN
 - ASSISTANT_TOOLS_TOKEN
-inheritEnv:
+envKeys:
 - JAVA_TOOL_OPTIONS
 - SPRING_DATASOURCE_URL
 - SPRING_DATASOURCE_USERNAME
@@ -40,7 +36,6 @@ inheritEnv:
 - ACCOUNT_OAUTH_UNLINK_QUEUE_ENABLED
 - ASSISTANT_PREFETCH_QUEUE_ENABLED
 - ASSISTANT_AGENT_ENABLED
-env:
-  CATALOG_SERVICE_URL: http://catalog-service:8081
-  CATALOG_PROJECTION_FIXED_DELAY: PT10S
-  AI_SERVICE_BASE_URL: http://ai-service:8000
+- CATALOG_SERVICE_URL
+- CATALOG_PROJECTION_FIXED_DELAY
+- AI_SERVICE_BASE_URL

@@ -1,0 +1,4 @@
+# Apply after environments/local/<profile>/values.yaml only for disposable kind.
+smoke:
+  image: mysql:8.4
+  storage: 1Gi

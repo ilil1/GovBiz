@@ -120,7 +120,7 @@ def prepare(root, receipts, fork):
 
     # Older pinned source commits include a complete template instead of smoke differences.
     legacy = root / "bootstrap/environments/portfolio"
-    archived = legacy.is_dir() and not (root / "bootstrap/smoke").exists()
+    archived = legacy.is_dir() and not (root / "bootstrap/smoke").exists() and not (root / "applications/overlays/smoke").exists()
     containers = None if archived else local_containers(root)
     settings = {}
     for receipt in receipts:

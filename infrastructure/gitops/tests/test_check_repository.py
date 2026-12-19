@@ -19,8 +19,9 @@ class RepositoryBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.make_repository(root)
-            (root / "bootstrap/restore").mkdir()
-            self.assertIn("Obsolete initialization directory: bootstrap/restore", file_errors(root))
+            for name in ("restore", "smoke"):
+                (root / "bootstrap" / name).mkdir()
+                self.assertIn(f"Obsolete initialization directory: bootstrap/{name}", file_errors(root))
 
     def test_workflows_reference_existing_infrastructure_scripts(self):
         root = Path(__file__).resolve().parents[3]

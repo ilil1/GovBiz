@@ -15,8 +15,8 @@ REQUIRED = (
     "bootstrap/kind/local.yaml",
     "docs/local-auto-sync.md",
     "bootstrap/README.md",
-    "bootstrap/smoke/registry.yaml",
-    "bootstrap/smoke/data.yaml",
+    "applications/overlays/smoke/registry.yaml",
+    "applications/overlays/smoke/kustomization.yaml",
     "applications/base/prefect-sqlite/kustomization.yaml",
     "applications/overlays/local/evaluation/prefect.yaml",
     "applications/overlays/local/evaluation/evaluation-runner.yaml",
@@ -55,7 +55,7 @@ def file_errors(root, repository_root=None):
     for name in MOVED:
         if (root / name).exists():
             errors.append(f"Configuration belongs at the unified repository root, not inside GitOps: {name}")
-    for obsolete in ("bootstrap/environments", "bootstrap/restore"):
+    for obsolete in ("bootstrap/environments", "bootstrap/restore", "bootstrap/smoke"):
         if (root / obsolete).exists():
             errors.append(f"Obsolete initialization directory: {obsolete}")
     if (root / "local").is_dir():

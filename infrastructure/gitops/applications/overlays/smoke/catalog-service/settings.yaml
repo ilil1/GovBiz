@@ -1,9 +1,5 @@
 serviceName: catalog-service
 localMode: true
-image:
-  repository: govbiz-catalog-service
-  tag: local-k8s
-  pullPolicy: Never
 port: 8081
 healthPath: /health
 readyPath: /readiness
@@ -15,7 +11,7 @@ secretKeys:
 - KSTARTUP_API_KEY
 - MSIT_API_KEY
 - CNTRADE_NOTICE_API_KEY
-inheritEnv:
+envKeys:
 - JAVA_TOOL_OPTIONS
 - SPRING_DATASOURCE_URL
 - SPRING_DATASOURCE_USERNAME
@@ -26,4 +22,3 @@ inheritEnv:
 - MSIT_SYNC_ENABLED
 - CNTRADE_NOTICE_SYNC_ENABLED
 - SUPPORT_PROGRAM_INDEX_ENABLED
-env: {}

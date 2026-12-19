@@ -1,0 +1,36 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../local
+patches:
+- patch: |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: evaluation-runner
+      namespace: govbiz-evaluation
+    $patch: delete
+- path: ai-service/deployment-patch.yaml
+- path: catalog-service/deployment-patch.yaml
+- path: core-service/deployment-patch.yaml
+- path: ops-service/deployment-patch.yaml
+- path: web/deployment-patch.yaml
+- path: ops-service/job-patch.yaml
+- patch: |
+    apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: evaluation-runner
+      namespace: govbiz-evaluation
+    $patch: delete
+replacements:
+- source:
+    kind: Deployment
+    name: ops-service
+    fieldPath: spec.template.spec.containers.[name=ops-service].env
+  targets:
+  - select:
+      kind: Job
+      name: ops-service-migrate
+    fieldPaths:
+    - spec.template.spec.containers.[name=ops-migrate].env

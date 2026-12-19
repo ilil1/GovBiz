@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-service
+  namespace: govbiz-msa
+spec:
+  template:
+    spec:
+      containers:
+      - name: ai-service
+        image: govbiz-ai-service:local-k8s
+        imagePullPolicy: Never
+        env:
+        - name: ASSISTANT_TOOLS_BASE_URL
+          value: http://core-service:8080
+        - name: OPENAI_BASE_URL
+          value: http://openai-stub:8002/v1
+        - name: QDRANT_URL
+          value: http://qdrant:6333
+        - name: LANGFUSE_ENVIRONMENT
+          $patch: delete
+        - name: LANGFUSE_PUBLIC_KEY
+          $patch: delete
+        - name: LANGFUSE_SECRET_KEY
+          $patch: delete
+        - name: LANGFUSE_BASE_URL
+          $patch: delete
+        - name: LANGFUSE_ENABLED
+          $patch: delete
+        - name: LLMOPS_PROMPT_RELEASES_ENABLED
+          $patch: delete

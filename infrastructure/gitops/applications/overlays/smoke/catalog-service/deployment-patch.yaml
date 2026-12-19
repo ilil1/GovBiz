@@ -1,0 +1,12 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-service
+  namespace: govbiz-msa
+spec:
+  template:
+    spec:
+      containers:
+      - name: catalog-service
+        image: govbiz-catalog-service:local-k8s
+        imagePullPolicy: Never

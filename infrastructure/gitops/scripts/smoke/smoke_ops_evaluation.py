@@ -424,7 +424,7 @@ def verify(
         for name in ("core-mysql", "ops-mysql"):
             execute(nk + ["rollout", "status", "statefulset/" + name, "--timeout=450s"])
         core_secrets = yaml.safe_load(
-            (ROOT / "bootstrap/smoke/core-service.yaml").read_text()
+            (ROOT / "applications/overlays/smoke/core-service/settings.yaml").read_text()
         )["secretKeys"]
         overlay = {
             "core-service": {

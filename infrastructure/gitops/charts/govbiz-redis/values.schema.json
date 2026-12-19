@@ -10,6 +10,15 @@
     "nodeSelector"
   ],
   "properties": {
+    "smoke": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image", "storage"],
+      "properties": {
+        "image": {"type": "string", "pattern": "^[a-z0-9][a-z0-9./:_-]*:[A-Za-z0-9_.-]+$"},
+        "storage": {"const": "1Gi"}
+      }
+    },
     "profile": {
       "type": "string",
       "enum": [
