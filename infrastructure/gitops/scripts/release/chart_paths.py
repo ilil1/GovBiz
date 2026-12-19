@@ -5,16 +5,15 @@ SERVICE_BASES = tuple(
     PREFIX + "applications/base/" + name
     for name in ("core-service", "catalog-service", "ai-service", "ops-service")
 )
-EVALUATION_BASES = {
-    "prefect": PREFIX + "applications/base/prefect-sqlite",
-    "evaluation-runner": PREFIX + "applications/base/evaluation-runner",
-}
-
-
+RUNNER_BASE = PREFIX + "applications/base/evaluation-runner"
 EVALUATION_OVERLAYS = {
-    name: PREFIX + "applications/overlays/local/" + name for name in EVALUATION_BASES
+    name: PREFIX + "applications/overlays/local/" + name for name in ("prefect", "evaluation-runner")
 }
-EVALUATION_INPUTS = (*EVALUATION_BASES.values(), *EVALUATION_OVERLAYS.values())
+EVALUATION_INPUTS = (RUNNER_BASE, *EVALUATION_OVERLAYS.values(), PREFIX + "official-charts/prefect")
+
+
+def evaluation_source_matches(name, path):
+    return path == EVALUATION_OVERLAYS[name] or (name == "evaluation-runner" and path == RUNNER_BASE)
 
 
 def publication_file(files, name):

@@ -6,7 +6,7 @@ import re
 from uuid import uuid4
 
 from infrastructure.backup.scripts import ops_db_snapshot as database
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, EVALUATION_OVERLAYS
+from infrastructure.gitops.scripts.release.chart_paths import evaluation_source_matches
 from infrastructure.gitops.scripts.release.overlays import declared_containers
 
 NAMESPACE = "govbiz-evaluation"
@@ -82,7 +82,7 @@ def observe(kube, settings):
             not in (None, {"enabled": False, "prune": False, "selfHeal": False})
             or "sources" in declaration
             or source.get("repoURL") != "https://github.com/" + settings["repository"] + ".git"
-            or source.get("path") not in (EVALUATION_OVERLAYS[name], EVALUATION_BASES[name])
+            or not evaluation_source_matches(name, source.get("path"))
             or "kustomize" not in source or "helm" in source
             or not re.fullmatch(r"[a-f0-9]{40}", source.get("targetRevision", ""))
             or app.get("status", {}).get("operationState", {}).get("phase") != "Succeeded"

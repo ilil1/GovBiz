@@ -27,7 +27,7 @@ import yaml
 
 LABEL = "ai.govbiz.evaluation-restore"
 MIGRATION_NAMESPACE = "govbiz-evaluation"
-PREFECT_PATCH = Path(__file__).resolve().parents[2] / "gitops/applications/overlays/local/prefect/deployment-patch.yaml"
+PREFECT_VALUES = Path(__file__).resolve().parents[2] / "gitops/official-charts/prefect/local/existing-pvc.yaml"
 BOOTSTRAP = (
     "import json,sys; v=json.load(sys.stdin); n={'__name__':'pvc_probe'}; "
     "exec(v.pop('program'),n); n['main'](v)"
@@ -36,8 +36,8 @@ BOOTSTRAP = (
 
 def prefect_image():
     """The offline restore helper uses the same image as the local SQLite server."""
-    patch = yaml.safe_load(PREFECT_PATCH.read_text(encoding="utf-8"))
-    return patch["spec"]["template"]["spec"]["containers"][0]["image"]
+    image = yaml.safe_load(PREFECT_VALUES.read_text(encoding="utf-8"))["global"]["prefect"]["image"]
+    return image["repository"] + ":" + image["prefectTag"]
 
 
 def helper_program():

@@ -177,12 +177,15 @@ def check_fresh(profile, namespace, documents, inventory, secret_names, environm
         raise ChartMismatch(f"{profile}: expected dynamic provisioning")
 
 
-def render_kind(product, namespace, environment, helm="helm"):
+def render_kind(product, namespace, environment, helm="helm", *, root=None, existing_pvc=False):
     """Use the same verified chart archive for personal and isolated kind clusters."""
     if environment not in ("local", "integration-test"):
         raise ValueError("Expected kind chart values")
-    root = Path(__file__).resolve().parents[2]
+    if existing_pvc and (product, environment) != ("prefect", "local"):
+        raise ValueError("Only personal Prefect uses the existing SQLite claim")
+    root = root or Path(__file__).resolve().parents[2]
     directory = root / "official-charts" / product
+    values = "existing-pvc.yaml" if existing_pvc else "values.yaml"
     files = {
         path.relative_to(root.parents[1]).as_posix(): path.read_bytes()
         for path in (directory / "chart.lock.yaml", *directory.glob("*.tgz"))
@@ -191,7 +194,7 @@ def render_kind(product, namespace, environment, helm="helm"):
     archive = directory / f"{lock['name']}-{lock['version']}.tgz"
     output = subprocess.check_output([
         helm, "template", product, str(archive), "--namespace", namespace,
-        "--skip-tests", "-f", str(directory / environment / "values.yaml"),
+        "--skip-tests", "-f", str(directory / environment / values),
     ], timeout=45)
     rows = [row for row in yaml.safe_load_all(output) if row]
     for row in rows:

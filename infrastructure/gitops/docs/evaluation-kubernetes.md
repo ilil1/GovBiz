@@ -1,7 +1,7 @@
 # 평가 실행 환경의 Kubernetes 통합
 
 
-개인 kind의 평가 계획은 지정한 커밋의 [Prefect SQLite Overlay](../applications/overlays/local/prefect/)와 [평가 실행기 Overlay](../applications/overlays/local/evaluation-runner/)을 사용한다. 상태 조회와 백업은 해당 구성 요소의 Kustomize 경로를 확인한다. 구형 배포 경로를 자동으로 변환하지 않는다. EKS의 Prefect Server는 [공식 Helm 차트 설정](../official-charts/prefect/eks/)을 사용한다.
+개인 kind의 평가 계획은 지정한 커밋의 [공식 Prefect 차트의 로컬 설정](../official-charts/prefect/local/existing-pvc.yaml)과 [평가 실행기 Overlay](../applications/overlays/local/evaluation-runner/)를 사용한다. 상태 조회와 백업은 해당 구성 요소의 Kustomize 경로를 확인한다. 구형 배포 경로를 자동으로 변환하지 않는다. EKS의 Prefect Server는 [공식 Helm 차트 설정](../official-charts/prefect/eks/)을 사용한다.
 
 2026-10-08부터 배포 대상의 실행 환경은 Kubernetes로 통일하고 서비스·데이터 경계는 유지한다.
 Compose는 로컬 개발에 유지하고, 이전 중에는 기존 인스턴스와 원본 데이터를 보존한다.
@@ -285,8 +285,22 @@ Compose 실행기를 함께 확인한다. [진단 범위와 실행 명령](ops-r
 ### 초기 설치와 저장소 계약
 
 신규 EKS 설치는 공식 Prefect Helm 차트를 사용한다. 복원 시에는 기존 SQLite PVC를 지정해야 하므로
-[로컬 Prefect SQLite Overlay](../applications/overlays/local/prefect/)와
-[평가 실행기 Overlay](../applications/overlays/local/evaluation-runner/)를 사용한다.
+[기존 PVC용 Helm 설정](../official-charts/prefect/local/existing-pvc.yaml)과 [평가 실행기 Overlay](../applications/overlays/local/evaluation-runner/)를 사용한다.
+공식 Prefect 차트의 자동 볼륨 생성을 끄고 `extraVolumes`로 지정한 PVC를 마운트한다.
+`sqlite.enabled: false`는 차트가 SQLite 볼륨을 만들지 않도록 한다. 실제 DB는 `externalDatabase.connectionString`에 지정한 `/data/prefect.db`다.
+배포 계획에서 확인한 PVC 이름이 예시 이름 `restored-prefect`보다 우선한다. 이름이 비슷한 PVC가 여러 개라면 기존 Pod의 볼륨 연결과 PVC UID를 확인한다.
+[초기화 컨테이너](../official-charts/prefect/local/existing-pvc.yaml)는 파일이 없거나 무결성 검증에 실패하면 서버를 시작하지 않는다.
+
+[렌더링 도구](../scripts/local/prefect_chart.py)는 공식 패키지를 잠금 파일과 대조하고 기존 Deployment 선택자, 실행 명령, 임시 저장소와 상태 검사 조건을 유지한다.
+Argo CD는 [생성된 Deployment·Service와 NetworkPolicy](../applications/overlays/local/prefect/)를 Kustomize로 읽는다. 이 경로는 Helm 릴리스를 따로 설치하지 않는다.
+차트나 설정을 변경한 경우 저장소 루트에서 다음 명령을 실행한다. CI와 평가 계획 생성 시에는 파일을 덮어쓰지 않고 렌더링 결과가 일치하는지 검사한다.
+
+```bash
+python3 -B -m infrastructure.gitops.scripts.local.prefect_chart --write
+python3 -B -m infrastructure.gitops.scripts.local.prefect_chart
+```
+
+
 각 Application은 같은 소스 SHA에서 두 구성을 읽고 환경별 패치와 복제 수를 적용한다.
 두 구성 요소를 함께 복구할 때는 기존 PVC가 서로 다른지, 스케줄링과 유료 평가 설정이 일치하는지 검증한다.
 별도 평가 계획은 두 Deployment를 모두 0개로 준비한다. [로컬 통합 배포](../applications/overlays/local/kustomization.yaml)는 동일한 실행기 Overlay의 복제 수만 1개로 변경하며 Prefect 서버와 SQLite 저장소는 포함하지 않는다. 두 배포 방식으로 같은 실행기를 동시에 관리하지 않는다.
@@ -388,7 +402,7 @@ Ops가 MySQL에 결과를 저장한다. 실행기는 문항별 점수를 Langfus
 
 ## 로컬 평가 설정과 실행 전 확인
 
-로컬 평가 배포 도구는 두 YAML 파일에서 이미지·노드·PVC와 실행 조건을 읽어 Kustomize Base에 적용한다. 이 디렉터리는 배포 도구의 입력이며 직접 `kubectl apply`하지 않는다. EKS는 [실행기 Overlay](../applications/overlays/eks/)와 [공식 Prefect 차트의 values](../official-charts/prefect/eks/)를 사용한다.
+로컬 검증 도구는 두 YAML 파일에서 이미지·노드·PVC와 실행 조건을 읽어 Prefect 차트 렌더링 결과와 실행기 Overlay에 적용한다. 이 디렉터리는 배포 도구의 입력이며 직접 `kubectl apply`하지 않는다. EKS는 [실행기 Overlay](../applications/overlays/eks/)와 [공식 Prefect 차트의 values](../official-charts/prefect/eks/)를 사용한다.
 
 유료 평가와 정기 실행을 준비할 때는 확인된 설정을 별도 디렉터리로 출력한다. 실행기만 `llmops-openai` Secret을 사용한다. 아래 명령은 클러스터나 원본 파일을 변경하지 않으며 모델을 호출하지 않는다. DNS 조회가 필요하다.
 
@@ -402,14 +416,14 @@ python3 infrastructure/gitops/scripts/validation/check_evaluation.py \
 
 ## 오프라인 준비와 검증
 
-처음 한 번 두 Overlay에서 개인용 입력 파일을 생성한다. 기존 디렉터리는 덮어쓰지 않는다.
+처음 한 번 Prefect 차트 렌더링 결과와 실행기 Overlay에서 개인용 입력 파일을 생성한다. 기존 디렉터리는 덮어쓰지 않는다.
 
 ```bash
 python3 -B infrastructure/gitops/scripts/validation/check_evaluation.py \
   --init-values --values-dir infrastructure/gitops/.local/evaluation
 ```
 
-생성한 `prefect.yaml`과 `evaluation-runner.yaml`에 배치 노드와 기존 PVC 이름을 확인해 입력한다. 실행기에는 검증된 이미지 digest를 포함한 경로와 Langfuse 주소를 지정한다. Secret 값은 넣지 않는다. 별도 배포 계획은 개인 파일을 읽지 않고 지정한 커밋의 Overlay와 검증한 실행 인자를 사용한다.
+생성한 `prefect.yaml`과 `evaluation-runner.yaml`에 배치 노드와 기존 PVC 이름을 확인해 입력한다. 실행기에는 검증된 이미지 digest를 포함한 경로와 Langfuse 주소를 지정한다. Secret 값은 넣지 않는다. 별도 배포 계획은 개인 파일을 읽지 않고 지정한 커밋의 공식 차트와 Overlay, 검증한 실행 인자를 사용한다.
 
 ```bash
 # kubectl 1.36, 기존 GitOps Python 환경. 클러스터 조회·파일 복원·배포 없음.

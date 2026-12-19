@@ -158,9 +158,10 @@ jobs:
         run: |
           helm lint official-charts/prefect/*.tgz --strict -f official-charts/prefect/integration-test/values.yaml
           kubectl kustomize applications/overlays/integration-test/evaluation-runner >/dev/null
-      - name: Render independent local Prefect and evaluation runner overlays
+      - name: Verify official Prefect with existing SQLite PVC and local runner
         run: |
-          kubectl kustomize applications/base/prefect-sqlite >/dev/null
+          helm lint official-charts/prefect/*.tgz --strict -f official-charts/prefect/local/existing-pvc.yaml
+          PYTHONPATH=../.. python -B -m infrastructure.gitops.scripts.local.prefect_chart
           kubectl kustomize applications/base/evaluation-runner >/dev/null
           kubectl kustomize applications/overlays/local/prefect >/dev/null
           kubectl kustomize applications/overlays/local/evaluation-runner >/dev/null

@@ -15,7 +15,7 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
-from infrastructure.gitops.scripts.local import fork_cluster
+from infrastructure.gitops.scripts.local import fork_cluster, prefect_chart
 from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_INPUTS, EVALUATION_OVERLAYS
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, local_templates, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
@@ -283,6 +283,7 @@ def plan(
     ) as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, files)
+        prefect_chart.verify(checkout, helm)
         values = local_templates(checkout)
         for name, value in values.items():
             value.update(replicas=0, allowLocalImages=False, imagePullSecrets=[])

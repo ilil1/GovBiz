@@ -10,7 +10,7 @@ class MigrationGuards(unittest.TestCase):
         self.assertEqual(REPOSITORY_ROOT / "infrastructure/gitops", ROOT)
 
     def test_platform_charts_and_kustomize_bases_exist(self):
-        from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, SERVICE_BASES, PREFIX
+        from infrastructure.gitops.scripts.release.chart_paths import RUNNER_BASE, SERVICE_BASES, PREFIX
         from infrastructure.gitops.scripts.release.platform_release import DATA_PATHS
 
         def chart_paths(directory):
@@ -18,7 +18,7 @@ class MigrationGuards(unittest.TestCase):
                     for p in (ROOT / directory).glob("*/Chart.yaml")}
 
         self.assertEqual(chart_paths("charts"), set(DATA_PATHS) | {PREFIX + "charts/govbiz-observability"})
-        for directory in [*SERVICE_BASES, *EVALUATION_BASES.values()]:
+        for directory in [*SERVICE_BASES, RUNNER_BASE]:
             self.assertTrue((REPOSITORY_ROOT / directory / "kustomization.yaml").is_file())
 
 

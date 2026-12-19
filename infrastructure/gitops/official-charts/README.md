@@ -10,7 +10,7 @@
 | [Langfuse](langfuse/chart.lock.yaml) | [공식 문서](https://langfuse.com/self-hosting/deployment/kubernetes-helm)가 안내하는 [커뮤니티 관리 저장소](https://github.com/langfuse/langfuse-k8s) | [MIT](LICENSE-Langfuse) |
 
 [배포 코드](../scripts/argocd/official_charts.py)는 Argo CD Multiple Sources로 공식 Helm 저장소와 환경별 Git values를 연결합니다.
-원본 패키지는 오프라인 대조용입니다. 기존 상태와 다르면 Application과 패치 파일 생성을 중단합니다.
+원본 패키지는 오프라인 대조와 kind 렌더링에 사용합니다. 기존 상태와 다르면 Application과 패치 파일 생성을 중단합니다.
 기존 데이터 인계가 필요 없으면 [제품별 신규 설치](../docs/platform-argo.md#공식-차트-신규-설치) 모드인 `--fresh`를 사용합니다.
 
 ## EKS에서 사용할 Qdrant 소스 예시
@@ -36,5 +36,7 @@ sources:
 | Qdrant | [values.yaml](qdrant/eks/values.yaml) | [values.yaml](qdrant/local/values.yaml) |
 | Prefect Server | [values.yaml](prefect/eks/values.yaml) | [values.yaml](prefect/local/values.yaml) |
 | Langfuse | [values.yaml](langfuse/eks/values.yaml) | [values.yaml](langfuse/local/values.yaml) |
+
+개인 kind에서 기존 SQLite를 연결하는 평가 배포는 [existing-pvc.yaml](prefect/local/existing-pvc.yaml)을 사용합니다. 신규 설치용 `local/values.yaml`과 달리 PVC를 생성하지 않습니다. [렌더링과 검증 절차](../docs/evaluation-kubernetes.md)를 따릅니다.
 
 초기 두 환경의 값은 같은 버전과 설정을 사용합니다. 변경 시 해당 환경 파일만 수정합니다.

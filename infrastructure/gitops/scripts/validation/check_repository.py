@@ -24,12 +24,15 @@ REQUIRED = (
       for name in ("core-service", "catalog-service", "ai-service", "ops-service", "web")),
     "applications/overlays/integration-test/kustomization.yaml",
     *(f"applications/base/{name}/kustomization.yaml"
-      for name in ("core-service", "catalog-service", "ai-service", "ops-service", "web", "evaluation-runner", "prefect-sqlite")),
+      for name in ("core-service", "catalog-service", "ai-service", "ops-service", "web", "evaluation-runner")),
     "applications/overlays/local/kustomization.yaml",
     "applications/overlays/eks/kustomization.yaml",
-    *(f"applications/overlays/local/{component}/{filename}"
-      for component in ("prefect", "evaluation-runner")
-      for filename in ("kustomization.yaml", "deployment-patch.yaml")),
+    "applications/overlays/local/evaluation-runner/kustomization.yaml",
+    "applications/overlays/local/evaluation-runner/deployment-patch.yaml",
+    "official-charts/prefect/local/existing-pvc.yaml",
+    "applications/overlays/local/prefect/kustomization.yaml",
+    "applications/overlays/local/prefect/networkpolicy.yaml",
+    "applications/overlays/local/prefect/helm-rendered.yaml",
     "docs/repository-transition.md",
 )
 MOVED = (

@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, EVALUATION_OVERLAYS
+from infrastructure.gitops.scripts.release.chart_paths import evaluation_source_matches
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT, SERVICES
 from infrastructure.gitops.scripts.local.cluster_bootstrap import run
@@ -168,7 +168,7 @@ def evaluation_applications(applications, repository):
                 "namespace": "govbiz-evaluation",
             }
             and source.get("repoURL") == "https://github.com/" + repository + ".git"
-            and source.get("path") in (EVALUATION_OVERLAYS[component], EVALUATION_BASES[component])
+            and evaluation_source_matches(component, source.get("path"))
             and "helm" not in source
             and isinstance(replicas, list) and len(replicas) == 1
             and isinstance(replicas[0], dict) and replicas[0].get("name") == component
