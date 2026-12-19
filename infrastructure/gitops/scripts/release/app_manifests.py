@@ -29,7 +29,7 @@ def build(path, kubectl="kubectl"):
     return [obj for obj in yaml.safe_load_all(output) if obj]
 
 
-def check_runner(deployment, policy):
+def check_runner(deployment, policy, *, live=False):
     """Keep the result writer and its private network separate from the Prefect server."""
     spec = deployment["spec"]
     pod = spec["template"]["spec"]
@@ -47,11 +47,42 @@ def check_runner(deployment, policy):
     expected = runner_egress({
         "opsApiUrl": env.get("LLMOPS_OPS_API_URL"), "langfuseUrl": env.get("LANGFUSE_BASE_URL"),
     })
+    if live:
+        # Independent release check for the exact EKS HTTPS exception.
+        expected.append({
+            "ports": [{"protocol": "TCP", "port": 443}],
+            "to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": [
+                "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+                "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24",
+                "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
+                "224.0.0.0/4", "240.0.0.0/4",
+            ]}}],
+        })
     if policy["spec"] != {
         "podSelector": spec["selector"], "policyTypes": ["Ingress", "Egress"],
         "ingress": [], "egress": expected,
     }:
         raise ValueError("Unexpected runner network peers")
+
+
+def check_eks_runner(rows, runtime):
+    """A single managed policy must close HTTPS again even with Argo prune disabled."""
+    flag = runtime[RUNNER]["env"].get("LLMOPS_LIVE_ENABLED")
+    ops = runtime[OPS]["env"]
+    live = flag == "true"
+    if (flag not in ("true", "false") or ops.get("LLMOPS_LIVE_ENABLED") != flag
+            or ops.get("LLMOPS_LIVE_FORCE_DISABLED") != ("false" if live else "true")):
+        raise ValueError("Inconsistent EKS live evaluation flags")
+    refs = [item["valueFrom"]["secretKeyRef"] for item in runtime[RUNNER]["references"]
+            if item["name"] == "OPENAI_API_KEY"]
+    if refs != ([{"name": "llmops-openai", "key": "OPENAI_API_KEY"}] if live else []):
+        raise ValueError("Unexpected EKS live evaluation Secret reference")
+    policies = [r for r in rows if r["kind"] == "NetworkPolicy"]
+    if len(policies) != 1 or policies[0]["metadata"]["name"] != RUNNER or (
+            policies[0]["metadata"]["namespace"] != namespace(RUNNER)):
+        raise ValueError("Expected one EKS runner network policy")
+    deployment = next(r for r in rows if r["kind"] == "Deployment" and r["metadata"]["name"] == RUNNER)
+    check_runner(deployment, policies[0], live=live)
 
 
 def valid_resource_name(name):
@@ -123,6 +154,8 @@ def runtime_settings(rows, profile):
             if not valid_resource_name(claim) or claim == "results-claim-required":
                 raise ValueError("Missing or invalid results PVC in evaluation-runner/deployment-patch.yaml")
             runtime[name]["existingClaim"] = claim
+    if profile == "eks":
+        check_eks_runner(rows, runtime)
     return {"runtime": runtime, "services": services}
 
 
@@ -169,7 +202,7 @@ def render_apps(checkout, profile, images, kubectl="kubectl"):
             pod = deployment["spec"]["template"]["spec"]
             if [c["name"] for c in pod["containers"]] != [name]:
                 raise ValueError("Unexpected runner or web container layout")
-            if name == RUNNER:
+            if name == RUNNER and profile != "eks":
                 check_runner(deployment, next(r for r in rows if r["kind"] == "NetworkPolicy"))
         else:
             errors = policy_errors(

@@ -699,6 +699,64 @@ class EksGitOpsTests(unittest.TestCase):
                     gitops.validate_rendered_runtime(changed, values, self.settings)
                 container["env"] = original
 
+    def test_live_evaluation_switch_and_rollback_preserve_runner_references(self):
+        path = gitops.APP_PATH + "/overlays/eks/kustomization.yaml"
+        profiles = {}
+        for live in (False, True):
+            files = self.source_files.copy()
+            cfg = yaml.safe_load(files[path])
+            cfg["components"] = ["evaluation-runner/live"] if live else []
+            files[path] = yaml.safe_dump(cfg).encode()
+            sha = commit_tree(self.root, files)
+            settings = gitops.read_settings(self.root, sha)
+            rows = render_release(gitops.bundle(self.root, receipt(sha), TAG))
+            values = gitops.git_references(settings["runtime"])
+            gitops.validate_rendered_runtime(rows, values, settings)
+            runner = settings["runtime"]["evaluation-runner"]
+            self.assertEqual(runner["env"]["LLMOPS_LIVE_ENABLED"], str(live).lower())
+            self.assertEqual(runner["existingClaim"], "restored-results")
+            self.assertEqual("OPENAI_API_KEY" in [e["name"] for e in runner["references"]], live)
+            policy, = [r for r in rows if r["kind"] == "NetworkPolicy"]
+            rules = policy["spec"]["egress"]
+            self.assertEqual(len(rules), 4 + int(live))
+            self.assertEqual(policy["metadata"]["name"], "evaluation-runner")
+            profiles[live] = settings, rows, rules
+        off, _, internal = profiles[False]
+        on, live_rows, rules = profiles[True]
+        self.assertEqual(rules[:-1], internal)
+        self.assertEqual(rules[-1]["ports"], [{"port": 443, "protocol": "TCP"}])
+        for live in (False, True):
+            installed, rows, _ = profiles[live]
+            target = profiles[not live][0]
+            app, _, deployments = self.success()
+            runner = deployments["evaluation-runner"]
+            runner["spec"] = next(r["spec"] for r in rows if r["kind"] == "Deployment"
+                                  and r["metadata"]["name"] == "evaluation-runner")
+            with (
+                patch.object(gitops, "kube", side_effect=lambda ns, *args: app if ns == "argocd" else deployments[args[1]]),
+                patch.object(gitops, "read_settings", return_value=installed),
+            ):
+                gitops.check_installation(target)
+                runner["spec"]["template"]["spec"]["volumes"][0]["persistentVolumeClaim"]["claimName"] = "wrong"
+                with self.assertRaisesRegex(ValueError, "PVC"):
+                    gitops.check_installation(target)
+        with self.assertRaisesRegex(ValueError, "network peers"):
+            gitops.check_eks_runner(live_rows, off["runtime"])
+        with self.assertRaisesRegex(ValueError, "network peers"):
+            gitops.check_eks_runner(profiles[False][1], on["runtime"])
+        wrong = copy.deepcopy(on["runtime"])
+        wrong["ops-service"]["env"]["LLMOPS_LIVE_FORCE_DISABLED"] = "true"
+        with self.assertRaisesRegex(ValueError, "flags"):
+            gitops.check_eks_runner(live_rows, wrong)
+        wrong = copy.deepcopy(on["runtime"])
+        refs = wrong["evaluation-runner"]["references"]
+        next(e for e in refs if e["name"] == "OPENAI_API_KEY")["valueFrom"]["secretKeyRef"]["name"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "Secret"):
+            gitops.check_eks_runner(live_rows, wrong)
+        rules[-1]["to"][0]["ipBlock"]["except"].remove("169.254.0.0/16")
+        with self.assertRaisesRegex(ValueError, "network peers"):
+            gitops.check_eks_runner(live_rows, on["runtime"])
+
     def test_git_placement_change_requires_a_matching_previous_revision(self):
         app, record, deployments = self.success()
         settings = copy.deepcopy(self.settings)

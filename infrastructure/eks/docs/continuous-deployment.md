@@ -117,26 +117,28 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 실패·시간 초과·main 변경 시 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.
 
-### 고정 근거 수동 평가 활성화 유지
+### EKS 유료 평가와 실행기 외부 통신
 
-[공통 Base](../../gitops/applications/base/)의 초기값은 유료 평가와 정기 실행을 끈 상태다. 기존 운영 환경에서 승인한 설정이 다르면
-전환 전에 Ops와 평가 실행기의 `LLMOPS_LIVE_ENABLED`, `LLMOPS_SCHEDULES_ENABLED`, 실행 모델과
-Ops의 `LLMOPS_LIVE_FORCE_DISABLED`를 검토해 Git에 반영한다. API 키는 기존 Secret을 참조한다.
-Ops의 설정은 API와 `ops-sync`, 배포 전후 두 Job에 함께 적용한다.
-완료된 태그의 환경변수 변경으로 자동 동기화가 다시 시작되면 PreSync가 기존 배포 이력의 재사용을 차단한다.
-운영 소스와 현재 main SHA·필수 CI를 확인한 뒤 새 정식 release를 발행한다. 소스가 다르면 추가 배포 범위도 확인한다.
-완료 태그의 반복 실행·선택적 동기화·DB 배포 이력 변경으로 이 검사를 우회하지 않는다.
-정기 평가는 `LLMOPS_SCHEDULES_ENABLED` 설정과 관리자가 승인한 실행 계획을 따르며,
-각 수동 실행의 자료·모델·호출 및 토큰 상한 확인과 누적 예산 검사는 그대로 적용한다.
+기본 배포에서 평가 실행기는 DNS, Prefect, Ops, Langfuse에만 연결한다. 로컬과 통합 테스트의 설정은 독립적으로 유지한다.
 
-OpenAI 키는 `govbiz-evaluation/llmops-openai` Secret의 `OPENAI_API_KEY`를 실행기만
-`secretKeyRef`로 참조한다. 키 원문은 Git·Application에 넣지 않으며 기존 내부 인증용
-Secret을 변경하지 않는다. 외부 연결은 [수동 평가 egress 정책](../cluster/evaluation-live-network-policy.yaml)을
-별도 기반 자원으로 적용한다. 이 정책은 Argo 앱 릴리스가 소유하는 기존 실행기 정책을 유지하면서
-실행기에만 공용 IPv4 TCP 443을 추가 허용하며 사설·링크 로컬·메타데이터 대역 등은 제외한다.
-표준 NetworkPolicy의 IP·포트 규칙이므로 **OpenAI 도메인만 제한하는 정책은 아니다**.
-DNS와 내부 서비스 통신은 기존 정책을 사용한다. 이 별도 정책과 Secret은 자동 앱 배포에서
-교체하지 않으며, 활성화 유지가 추가 평가의 자동 실행이나 예산 증액을 허용하지 않는다.
+1. 기존 클러스터에서는 `kubectl -n govbiz-evaluation get networkpolicy`로 실행기에 적용되는 정책을 확인한다.
+   수동으로 설치했던 `evaluation-runner-openai-egress` 등 외부 통신을 허용하는 정책이 남아 있으면 별도로 정리한다.
+   Kubernetes는 각 정책의 허용 범위를 합치므로 다른 정책이 허용한 통신까지 이 설정으로 막을 수 없다.
+2. [EKS Kustomization](../../gitops/applications/overlays/eks/kustomization.yaml)에서 유료 평가가 필요할 때만
+   `components: [evaluation-runner/live]`의 주석을 해제한다. 기존 클러스터에서는 먼저
+   `govbiz-evaluation/llmops-openai` Secret에 `OPENAI_API_KEY`가 있어야 한다.
+   신규 설치는 bootstrap이 설정의 외부 입력에서 해당 Secret을 생성한다. 키 원문은 Git에 넣지 않는다.
+3. [유료 평가 Component](../../gitops/applications/overlays/eks/evaluation-runner/live/kustomization.yaml)는
+   Ops와 실행기의 `LLMOPS_LIVE_ENABLED`를 켜고 Ops의 `LLMOPS_LIVE_FORCE_DISABLED`를 해제한다.
+   실행기에는 전용 Secret 참조를 추가하고 [HTTPS 규칙](../../gitops/applications/overlays/eks/evaluation-runner/live/live-network-policy.yaml)을
+   기존 `evaluation-runner` NetworkPolicy에 추가한다. 사설·링크 로컬 등 지정한 대역을 제외한 IPv4 TCP 443이 허용된다.
+   이 규칙은 OpenAI 도메인만으로 목적지를 제한하지 않는다.
+4. 비활성화할 때는 해당 줄을 다시 주석 처리하고 새 태그로 배포한다. Argo CD는 같은 정책을 갱신하므로
+   `prune`이 꺼져 있어도 HTTPS 규칙이 빠진다. 실행기에서 키 참조도 빠지며 기존 Secret과 PVC는 유지된다.
+   동기화 후 `kubectl -n govbiz-evaluation get networkpolicy evaluation-runner -o yaml`로 규칙을 확인한다.
+
+네트워크 권한은 Git 배포 설정에 따라 바뀐다. 관리자 화면에서 평가 접수만 중지해도 네트워크 정책은 바뀌지 않는다.
+정기 실행 설정, 실행 계획, 모델 선택과 누적 예산은 별도로 관리한다. 실제 통신 제어에는 NetworkPolicy를 집행하는 CNI가 필요하다.
 
 ## 최초 연결 순서
 

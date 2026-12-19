@@ -61,3 +61,5 @@ patches:
 - path: ai-service/deployment-patch.yaml
 - path: ops-service/deployment-patch.yaml
 - path: evaluation-runner/deployment-patch.yaml
+# 유료 평가를 허용할 때만 아래 한 줄을 활성화합니다.
+# components: [evaluation-runner/live]

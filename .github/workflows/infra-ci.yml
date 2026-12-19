@@ -203,6 +203,8 @@ jobs:
           helm lint official-charts/prefect/*.tgz --strict -f official-charts/prefect/local/values.yaml
           helm lint official-charts/prefect/*.tgz --strict -f official-charts/prefect/local/values.yaml -f official-charts/prefect/local/existing-pvc.yaml
           kubectl kustomize applications/base/evaluation-runner >/dev/null
+          kubectl kustomize applications/overlays/eks >/dev/null
+          git ls-files --error-unmatch applications/overlays/eks/evaluation-runner/live/{kustomization,live-network-policy}.yaml >/dev/null
           helm template prefect official-charts/prefect/*.tgz -n govbiz-evaluation --skip-tests -f official-charts/prefect/local/values.yaml -f official-charts/prefect/local/existing-pvc.yaml >/dev/null
           kubectl kustomize applications/overlays/local/evaluation-runner >/dev/null
       - name: Verify every application overlay, local Argo CD scope and EKS workload policies

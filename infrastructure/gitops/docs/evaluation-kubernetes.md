@@ -355,6 +355,8 @@ digest 문법 검사만으로 이미지를 신뢰하지 않는다. 실행기는 
 | `govbiz-evaluation/llmops-runner` Secret | `LLMOPS_BUDGET_TOKEN`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` |
 | Kubernetes Ops의 기존 Secret | 기존 예산 토큰 유지 |
 
+EKS 업무 배포는 [유료 평가 Component](../../eks/docs/continuous-deployment.md#eks-유료-평가와-실행기-외부-통신)로 실행기의 외부 통신과 키 참조를 함께 관리한다.
+
 무료 검증·복원 프로필에는 OpenAI 키를 주입하지 않는다. 운영 프로필의 실행기는 별도
 `govbiz-evaluation/llmops-openai` Secret의 `OPENAI_API_KEY`를 사용한다. Langfuse 연결·점수
 기록은 유지하므로 접근 가능한 Langfuse URL과 기존 키가 필요하다. Langfuse 자체의 Kubernetes

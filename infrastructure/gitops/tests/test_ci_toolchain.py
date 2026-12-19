@@ -25,6 +25,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "argocd/{applications,projects}/*/Kustomization"),
             ("kubernetes-manifests", "kubectl create --help"),
             ("kubernetes-manifests", "kubectl kustomize applications/overlays/eks/api-gateway"),
+            ("kubernetes-manifests", "applications/overlays/eks/evaluation-runner/live/{kustomization,live-network-policy}.yaml"),
             ("kubernetes-manifests", "--field-manager"),
             ("kubernetes-manifests", "../eks/scripts/bootstrap.py --help"),
             ("kubernetes-manifests", "../eks/scripts/release.py --help"),

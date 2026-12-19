@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 from infrastructure.gitops.argocd.scripts.platform_argo import argo_units
 from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, HOOKS, build, release_files, render_apps, render_release,
-    git_references, runtime_settings,
+    check_eks_runner, git_references, runtime_settings,
 )
 from infrastructure.gitops.scripts.release.publication_inputs import (
     encoded,
@@ -478,8 +478,13 @@ def check_installation(settings):
         template = row["spec"]["template"]
         pod = template["spec"]
         selector = node_selector(settings, name)
-        if pod.get("nodeSelector") != selector:
-            # A placement change must start from the previously released selector.
+        config = values[name]
+        switching = name == "evaluation-runner" and any(
+            item.get("name") == "LLMOPS_LIVE_ENABLED" and item.get("value") != managed[name]["LLMOPS_LIVE_ENABLED"]
+            for item in pod["containers"][0]["env"]
+        )
+        if pod.get("nodeSelector") != selector or switching:
+            # Only the last deployed Git revision can authorize the old selector or OpenAI binding.
             revision = template.get("metadata", {}).get("annotations", {}).get("govbiz.io/source-sha", "")
             release.require(re.fullmatch(r"[a-f0-9]{40}", revision), "Installed placement differs")
             try:
@@ -487,8 +492,24 @@ def check_installation(settings):
             except (subprocess.CalledProcessError, ValueError, KeyError) as exc:
                 raise ValueError("Installed placement differs; verify the previous source revision") from exc
             selector = node_selector(previous, name)
+            if switching:
+                old = previous["runtime"][name]
+                old_flag = old["env"]["LLMOPS_LIVE_ENABLED"]
+                release.require(
+                    old_flag != managed[name]["LLMOPS_LIVE_ENABLED"] and
+                    [item for item in pod["containers"][0]["env"] if item["name"] == "LLMOPS_LIVE_ENABLED"]
+                    == [{"name": "LLMOPS_LIVE_ENABLED", "value": old_flag}],
+                    "Installed live evaluation mode differs from its source revision",
+                )
+                # All other Secret references and the PVC must still match the target overlay.
+                release.require(
+                    [e for e in old["references"] if e["name"] != "OPENAI_API_KEY"]
+                    == [e for e in config["env"] if e["name"] != "OPENAI_API_KEY"],
+                    "Runner Secret references differ from the previous release",
+                )
+                config = {**config, "env": old["references"]}
         release.require(
-            runtime_matches(pod, values[name], managed[name], selector),
+            runtime_matches(pod, config, managed[name], selector),
             "Installed environment, placement or results PVC differs from the Git overlay",
         )
         if name == "core-service":
@@ -559,6 +580,7 @@ def public_matches(container, managed):
 def validate_rendered_runtime(resources, values, settings):
     """Check the exact manifests that Argo CD reads from the tag."""
     managed = public_environment(settings)
+    check_eks_runner(resources, settings["runtime"])
     expected = {("Deployment", name) for name in WORKLOADS} | {("Job", name) for name in HOOKS}
     for row in resources:
         kind, name = row["kind"], row["metadata"]["name"]

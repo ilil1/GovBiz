@@ -29,17 +29,25 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
         root = release.ROOT / release.APP_PATH
         local = release.local_settings(release.ROOT)
         eks = release.runtime_settings(release.build(root / "overlays/eks"), "eks")["runtime"]
+        live = eks[release.RUNNER]["env"]["LLMOPS_LIVE_ENABLED"] == "true"
         for name, config in eks.items():
             base = yaml.safe_load((root / "base" / name / "deployment.yaml").read_text())
             container = base["spec"]["template"]["spec"]["containers"][0]
             common = {e["name"]: e["value"] for e in container["env"] if "value" in e}
+            if live and name in ("ops-service", release.RUNNER):
+                self.assertEqual(common.pop("LLMOPS_LIVE_ENABLED"), "false")
+                if name == "ops-service":
+                    self.assertEqual(common.pop("LLMOPS_LIVE_FORCE_DISABLED"), "true")
             self.assertEqual(common, dict(config["env"].items() & local[name]["env"].items()))
             self.assertNotIn("resources", container)
             self.assertNotIn("secretKeyRef", str(base))
             self.assertNotIn("claimName", str(base))
-            self.assertEqual([e for e in config["references"] if e["name"] != "RABBITMQ_PASSWORD"],
+            extras = {"RABBITMQ_PASSWORD"}
+            if live and name == release.RUNNER:
+                extras.add("OPENAI_API_KEY")
+            self.assertEqual([e for e in config["references"] if e["name"] not in extras],
                              local[name]["references"])
-        self.assertEqual(sum(len(c["references"]) for c in eks.values()), 27)
+        self.assertEqual(sum(len(c["references"]) for c in eks.values()), 27 + int(live))
         for settings in (local, eks):
             self.assertEqual(settings[release.RUNNER]["existingClaim"], "restored-results")
         for profile, settings in (("local", local), ("eks", eks)):
