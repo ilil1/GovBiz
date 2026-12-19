@@ -6,8 +6,9 @@ from unittest.mock import patch
 
 import yaml
 
-from infrastructure.gitops.scripts.argocd import manifests, official_charts as official
-from infrastructure.gitops.scripts.argocd import platform_argo as platform
+from infrastructure.gitops.argocd.scripts import manifests
+from infrastructure.gitops.scripts.helm import official_charts as official
+from infrastructure.gitops.argocd.scripts import platform_argo as platform
 
 FORK = "https://github.com/example/GovBiz.git"
 SHA = "b" * 40
@@ -41,8 +42,7 @@ class ArgoDeclarations(unittest.TestCase):
                         self.assertEqual(git["targetRevision"], official.branch(profile, env, version))
                         self.assertEqual(chart["helm"]["valueFiles"], ["$values/" + official.values_path(profile, env)])
                     elif name in PLATFORM:
-                        self.assertEqual(app["spec"]["source"],
-                                         platform.data_source(FORK, name.removeprefix("govbiz-data-"), env))
+                        platform.validate_data_source(app["spec"]["source"], name.removeprefix("govbiz-data-"), env)
         for env, (project_name, components) in MANUAL.items():
             expected.add(f"projects/{env}/{project_name}.yaml")
             project = manifests.project(env, project_name, FORK)
@@ -57,6 +57,25 @@ class ArgoDeclarations(unittest.TestCase):
                 self.assertIn(SHA, str(app))
         self.assertEqual({str(p.relative_to(manifests.ROOT)) for p in manifests.ROOT.rglob("*.yaml")},
                          expected | {"argocd-config.yaml"})
+
+    def test_invalid_values_and_source_overrides_are_rejected_before_render(self):
+        for field, value in (("valueFiles", ["environments/local/redis/values.yaml"]),
+                             ("parameters", [{"name": "replicas", "value": "2"}])):
+            project, app = manifests.platform_unit("eks", "govbiz-data-redis", FORK)
+            app["spec"]["source"]["helm"][field] = value
+            with patch.object(manifests, "platform_unit", return_value=(project, app)):
+                with self.assertRaisesRegex(ValueError, "Unexpected data chart"):
+                    platform.data_unit(FORK, "redis", "eks")
+
+    def test_gateway_scope_matches_rendered_groups_kinds_and_namespace(self):
+        project, _ = manifests.platform_unit("eks", "govbiz-api-gateway", FORK)
+        scope = project["spec"]
+        scope["namespaceResourceWhitelist"] = [{"group": "apps", "kind": "Deployment"}]
+        row = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"namespace": "govbiz-msa"}}
+        platform.check_scope(project, "govbiz-msa", [row, row])
+        for change in ({"apiVersion": "other/v1"}, {"kind": "Job"}, {"metadata": {"namespace": "other"}}):
+            with self.assertRaisesRegex(ValueError, "AppProject scope"):
+                platform.check_scope(project, "govbiz-msa", [row | change])
 
     def test_common_scope_and_environment_isolation(self):
         self.assertEqual(len(COMMON), 8)

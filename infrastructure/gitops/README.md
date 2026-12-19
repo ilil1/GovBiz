@@ -43,7 +43,8 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | 작업 | 디렉터리 | 주요 파일 |
 | --- | --- | --- |
 | 배포 설정 발행 | [release](scripts/release/) | [local_release.py](scripts/release/local_release.py), [platform_release.py](scripts/release/platform_release.py) |
-| Argo CD Application 구성 | [argocd](scripts/argocd/) | [platform_argo.py](scripts/argocd/platform_argo.py), [EKS 연동](../eks/gitops.py) |
+| 공식 Helm 차트 검증·렌더링 | [scripts/helm](scripts/helm/) | [official_charts.py](scripts/helm/official_charts.py) |
+| Argo CD Application 구성 | [argocd/scripts](argocd/scripts/) | [platform_argo.py](argocd/scripts/platform_argo.py), [EKS 연동](../eks/gitops.py) |
 | 배포 전 설정 검증 | [validation](scripts/validation/) | [check_kubernetes.py](scripts/validation/check_kubernetes.py) |
 | 로컬 kind 환경 관리 | [local](scripts/local/) | [fork_cluster.py](scripts/local/fork_cluster.py) |
 | 로컬 실행 상태와 서비스 연결 비교 | [local](scripts/local/) | [gitops_runtime.py](scripts/local/gitops_runtime.py), [gitops_service.py](scripts/local/gitops_service.py) |
@@ -79,7 +80,7 @@ MySQL·Redis·Elasticsearch·RabbitMQ의 운영 설정은 각 차트의 `environ
 
 Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매개변수를 별도로 전달하지 않습니다.
 
-외부 공식 차트는 기존 설정과 PVC 연결이 다르면 전환을 차단합니다. 기존 데이터 없이 시작할 때는 [공식 차트 신규 설치](docs/platform-argo.md#공식-차트-신규-설치) 절차를 따릅니다.
+공식 차트로 제품을 추가할 때는 [공식 차트 신규 설치](docs/platform-argo.md#공식-차트-신규-설치) 절차를 따릅니다.
 [Application 최초 등록](docs/platform-argo.md#application-최초-등록) 전에 자동 동기화 대상과 권한을 확인합니다.
 
 ## 초기 실행과 평가 배포
@@ -214,7 +215,8 @@ git diff --check
 Infra CI의 `kubernetes-manifests` 작업에서 `tests/test_*.py` 전체를 **한 번** 실행합니다.
 저장소 경계·발행본·복원·Helm 렌더링 테스트가 모두 포함되므로 `repository`와 `helm-gitops`에서
 같은 테스트를 다시 검색하지 않습니다. 두 작업은 각각 문서·경계 검사와 Chart 검증·lint를 맡습니다.
-실제 배포와 같은 코드로 로컬 6개와 EKS 5개 Deployment를 렌더링합니다. 자체 데이터 차트는 두 환경의 6개 대상별 values로 각각 lint합니다.
+실제 배포와 같은 코드로 로컬 6개와 EKS 5개 Deployment를 렌더링합니다. `helm-gitops`는 Python 설치 없이 Helm CLI로 두 환경의 데이터 서비스 6개씩을 `helm lint --strict`로 검사합니다.
+통합 테스트용 설정은 각 로컬 values에 추가해 `helm template`으로 렌더링합니다. AppProject 권한과 PVC 연결 등 GovBiz 정책은 `kubernetes-manifests`에서 검증합니다.
 두 렌더링 작업에는 각각 Helm 4.3.0을 설치하고, 아카이브 체크섬·실행 버전을 해당 검사 전에
 확인합니다. 다른 작업의 설치 결과나 GitHub 호스트 기본 Helm 버전에 의존하지 않습니다.
 

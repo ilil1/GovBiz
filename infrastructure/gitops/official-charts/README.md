@@ -9,13 +9,13 @@
 | [Prefect Server](prefect/chart.lock.yaml) | [PrefectHQ/prefect-helm](https://github.com/PrefectHQ/prefect-helm) | [Apache 2.0](LICENSE-Apache-2.0) |
 | [Langfuse](langfuse/chart.lock.yaml) | [공식 문서](https://langfuse.com/self-hosting/deployment/kubernetes-helm)가 안내하는 [커뮤니티 관리 저장소](https://github.com/langfuse/langfuse-k8s) | [MIT](LICENSE-Langfuse) |
 
-[배포 코드](../scripts/argocd/official_charts.py)는 Argo CD Multiple Sources로 공식 Helm 저장소와 환경별 Git values를 연결합니다.
-원본 패키지는 오프라인 대조와 kind 렌더링에 사용합니다. 기존 상태와 다르면 Application과 패치 파일 생성을 중단합니다.
-기존 데이터 인계가 필요 없으면 [제품별 신규 설치](../docs/platform-argo.md#공식-차트-신규-설치) 모드인 `--fresh`를 사용합니다.
+[배포 코드](../scripts/helm/official_charts.py)는 Argo CD Multiple Sources로 공식 Helm 저장소와 환경별 Git values를 연결합니다.
+원본 패키지는 오프라인 대조와 kind 렌더링에 사용합니다. 기존 리소스와 이름이 충돌하면 신규 설치를 중단합니다.
+개별 제품을 추가하려면 [제품별 신규 설치](../docs/platform-argo.md#공식-차트-신규-설치) 모드인 `--fresh`를 사용합니다.
 
 ## EKS에서 사용할 Qdrant 소스 예시
 
-아래는 두 소스의 연결만 보여 줍니다. Application 생성 여부는 기존 리소스와 원본 렌더링 결과를 대조해 결정합니다.
+아래는 두 소스의 연결만 보여 줍니다. 신규 설치 전에 대상 네임스페이스와 PVC 이름을 확인합니다.
 
 ```yaml
 sources:

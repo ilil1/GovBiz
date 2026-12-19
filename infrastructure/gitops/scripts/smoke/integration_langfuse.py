@@ -4,7 +4,7 @@ import json
 import re
 import secrets
 
-from infrastructure.gitops.scripts.argocd import official_charts
+from infrastructure.gitops.scripts.helm import official_charts
 from infrastructure.gitops.scripts.smoke.smoke_ops_bridge import execute
 
 NAMESPACE = "govbiz-observability"

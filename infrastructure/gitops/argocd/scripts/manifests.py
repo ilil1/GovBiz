@@ -7,7 +7,7 @@ import yaml
 
 from infrastructure.gitops.scripts.release.promote_image import UniqueLoader
 
-ROOT = Path(__file__).resolve().parents[2] / "argocd"
+ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://github.com/ilil1/GovBiz.git"
 SERVER = "https://kubernetes.default.svc"
 
@@ -60,3 +60,9 @@ def application(environment, name, project_row, repo, *, revision=None):
     elif revision is not None:
         raise ValueError("Unexpected revision override")
     return row
+
+
+def platform_unit(environment, name, repo):
+    """Each platform Application has its own same-named AppProject."""
+    scope = project(environment, name, repo)
+    return scope, application(environment, name, scope, repo)

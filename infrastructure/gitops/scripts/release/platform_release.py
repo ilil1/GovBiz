@@ -14,7 +14,7 @@ if __name__ == "__main__" and not __package__:
 
 from infrastructure.gitops.scripts.release.deployment import source_checks
 from infrastructure.gitops.scripts.release.publication_inputs import PREFIX, git_bytes, tracked_files
-from infrastructure.gitops.scripts.argocd import official_charts as official
+from infrastructure.gitops.scripts.helm import official_charts as official
 from infrastructure.gitops.scripts.release.promote_image import UniqueLoader
 from repository import from_ci
 
@@ -83,14 +83,13 @@ def data_values_file(profile, environment):
     return f"environments/{environment}/{profile}/values.yaml"
 
 
-def data_source(repo, profile, environment):
-    return {
-        "repoURL": repo, "path": DATA_CHARTS[profile], **tracking(environment, profile),
-        "helm": {
-            "releaseName": "govbiz-data-" + profile,
-            "valueFiles": [data_values_file(profile, environment)],
-        },
-    }
+def validate_data_source(source, profile, environment):
+    if (profile not in DATA_CHARTS or source["path"] != DATA_CHARTS[profile]
+            or set(source) != {"repoURL", "path", "helm", "tagPrefix", "targetRevision"}
+            or any(source[key] != value for key, value in tracking(environment, profile).items())
+            or source["helm"] != {"releaseName": "govbiz-data-" + profile,
+                                  "valueFiles": [data_values_file(profile, environment)]}):
+        raise ValueError("Unexpected data chart, values or release tracking")
 
 
 def release_inputs(root, sha, environment, *, previous=False):
@@ -201,9 +200,7 @@ def verify_baseline(root, sha, environment, docs):
                 if not profile or "source" in spec:
                     raise ValueError("Unexpected multiple sources")
                 files, _ = release_inputs(root, sha, environment)[profile]
-                expected = official.sources(files, profile, environment, ref["repoURL"], doc["metadata"]["name"])
-                if spec["sources"] != expected:
-                    raise ValueError("Unexpected chart or Git values reference")
+                official.validate_sources(files, profile, environment, doc["metadata"]["name"], spec["sources"])
                 tip = git_bytes(root, "rev-parse", "refs/remotes/origin/" + ref["targetRevision"]).decode().strip()
                 if tip != latest_tags(root, environment).get(profile, (None, None))[1]:
                     raise ValueError("Fetch and review the published values branch and tag")
@@ -213,8 +210,7 @@ def verify_baseline(root, sha, environment, docs):
                     profile = "api-gateway"
                 else:
                     profile = doc["metadata"]["name"].removeprefix("govbiz-data-")
-                    if profile not in DATA_CHARTS or source != data_source(source["repoURL"], profile, environment):
-                        raise ValueError("Unexpected data chart, values or release tracking")
+                    validate_data_source(source, profile, environment)
             profiles.add(profile)
     if not profiles or any(changed_profiles(root, sha, environment, profiles)):
         raise ValueError("Fetch release tags and review the latest released inputs before adoption")

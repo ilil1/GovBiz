@@ -32,7 +32,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "helm template prefect official-charts/prefect/*.tgz -n govbiz-evaluation --skip-tests -f official-charts/prefect/local/values.yaml"),
             ("kubernetes-manifests", "kubectl kustomize applications/overlays/local/evaluation-runner"),
             ("kubernetes-manifests", "scripts/validation/check_kubernetes.py"),
-            ("kubernetes-manifests", "scripts/argocd/platform_argo.py --help"),
+            ("kubernetes-manifests", "argocd/scripts/platform_argo.py --help"),
             ("kubernetes-manifests", "../backup/scripts/ops_db_snapshot.py --help"),
             ("kubernetes-manifests", "scripts/release/deployment.py --help"),
             ("kubernetes-manifests", "scripts/validation/check_msa.py"),
@@ -49,6 +49,15 @@ class InfraToolchainTests(unittest.TestCase):
             self.assertNotIn("continue-on-error", step)
             if job == "kubernetes-manifests":
                 self.assertTrue(any("kubectl" in s.get("run", "") for s in steps[:steps.index(step)]))
+
+    def test_helm_job_uses_native_tools_for_environment_values(self):
+        steps = self.workflow["jobs"]["helm-gitops"]["steps"]
+        commands = "\n".join(step.get("run", "") for step in steps)
+        self.assertNotIn("python", commands)
+        self.assertFalse(any("setup-python" in step.get("uses", "") for step in steps))
+        self.assertIn("charts/*/environments/{local,eks}/*/values.yaml", commands)
+        self.assertIn('helm lint "$chart" --namespace govbiz-msa --strict -f "$values"', commands)
+        self.assertIn('helm template "smoke-$profile"', commands)
 
     def test_both_render_jobs_install_and_verify_helm_before_checks(self):
         for name in ("kubernetes-manifests", "helm-gitops"):

@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from infrastructure.gitops.scripts.argocd import official_charts
+from infrastructure.gitops.scripts.helm import official_charts
 from infrastructure.gitops.scripts.local import fork_cluster
 
 

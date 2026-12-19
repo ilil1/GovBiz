@@ -1,6 +1,5 @@
 """Exercise real Helm and pinned Git input without reading a cluster or using real data."""
 
-import copy
 import io
 import json
 import subprocess
@@ -12,12 +11,10 @@ from unittest.mock import patch
 
 import yaml
 
-from infrastructure.gitops.scripts.local import bootstrap_data
-from infrastructure.gitops.scripts.argocd import platform_argo as argo
-from infrastructure.gitops.scripts.argocd import official_charts as official
+from infrastructure.gitops.argocd.scripts import platform_argo as argo
+from infrastructure.gitops.scripts.helm import official_charts as official
 from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.publication_inputs import git_bytes
-from test_evaluation_chart import bundle, check
 
 REPO = "https://github.com/example/GovBiz.git"
 MSA = "govbiz-msa"
@@ -30,60 +27,6 @@ def render(chart, name, namespace, values, *options):
         input=json.dumps(values).encode(), stderr=subprocess.PIPE, timeout=30,
     )
     return [item for item in yaml.safe_load_all(result) if item]
-
-
-def inventory():
-    rows = bootstrap_data.render_data(bootstrap_data.disposable(rabbitmq=True))
-    rows = [r for r in rows if r["kind"] in ("Service", "StatefulSet") and r["metadata"]["name"] != "qdrant-headless"]
-    for row in rows:
-        if row["kind"] == "StatefulSet":
-            container = row["spec"]["template"]["spec"]["containers"][0]
-            if row["metadata"]["name"] == "qdrant":
-                row["spec"]["template"]["spec"].pop("initContainers", None)
-                container["volumeMounts"] = [{"name": "data", "mountPath": "/qdrant/storage"}]
-                container["image"] += "@sha256:" + "a" * 64
-            if "imagePullPolicy" in container:
-                container["imagePullPolicy"] = "IfNotPresent"
-            row["spec"].pop("volumeClaimTemplates")
-            claim = "restored-" + row["metadata"]["name"]
-            row["spec"]["template"]["spec"]["volumes"] = [
-                {"name": "data", "persistentVolumeClaim": {"claimName": claim}}
-            ]
-    rows += check.render_bundle(bundle())["prefect"]
-    storage = yaml.safe_load((argo.ROOT / official.values_path("langfuse", "eks")).read_text())
-    for row in storage["extraManifests"]:
-        if row["kind"] != "Job":
-            row["metadata"].pop("annotations")
-            rows.append(row)
-    # Existing installations had a Service for each app. Keep that inventory
-    # in this adoption fixture, independent of the current official chart.
-    compose = yaml.safe_load((argo.ROOT / "infrastructure/llmops/compose.yaml").read_text())["services"]
-    for app, port in (("langfuse-web", 3000), ("langfuse-worker", 3030)):
-        metadata = {"name": app, "namespace": "govbiz-observability"}
-        labels = {"app.kubernetes.io/name": app}
-        rows.append({"apiVersion": "v1", "kind": "Service", "metadata": metadata.copy(),
-                     "spec": {"type": "ClusterIP", "selector": labels, "ports": [{"port": port}]}})
-        rows.append({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": metadata.copy(),
-                     "spec": {"replicas": 0, "selector": {"matchLabels": labels},
-                              "template": {"metadata": {"labels": labels}, "spec": {
-                                  "containers": [{"name": app, "image": compose[app]["image"]}]}}}})
-    for row in list(rows):
-        if row["kind"] not in ("StatefulSet", "Deployment"):
-            continue
-        pod = row["spec"]["template"]["spec"]
-        namespace, _, workload = argo.identity(row)
-        if namespace == MSA and workload in argo.DATA_CHARTS:
-            chart = argo.ROOT / argo.DATA_CHARTS[workload]
-            image = yaml.safe_load((chart / f"environments/local/{workload}/values.yaml").read_text())["image"]
-            pod["containers"][0]["image"] = image["repository"] + "@" + image["digest"]
-        for vol in pod.get("volumes", []):
-            if "persistentVolumeClaim" in vol:
-                name = vol["persistentVolumeClaim"]["claimName"]
-                ns = row["metadata"]["namespace"]
-                rows.append({"kind": "PersistentVolumeClaim", "apiVersion": "v1",
-                             "metadata": {"namespace": ns, "name": name},
-                             "status": {"phase": "Bound"}, "spec": {"volumeName": ns + "-" + name}})
-    return rows
 
 
 class DataValuesTests(unittest.TestCase):
@@ -137,7 +80,7 @@ class DataValuesTests(unittest.TestCase):
         for environment in ("eks", "local"):
             for profile in argo.DATA_CHARTS:
                 with self.subTest(environment=environment, profile=profile):
-                    source = argo.data_source(REPO, profile, environment)
+                    source = argo.data_unit(REPO, profile, environment)[1]["spec"]["source"]
                     chart = argo.ROOT / source["path"]
                     values = chart / source["helm"]["valueFiles"][0]
                     subprocess.run(["helm", "lint", str(chart), "--strict", "-n", MSA, "-f", str(values)], check=True, capture_output=True, timeout=30)
@@ -177,7 +120,11 @@ class DataValuesTests(unittest.TestCase):
 class PlatformArgoTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.rows = inventory()
+        ns = "govbiz-observability"
+        cls.rows = [{"kind": "PersistentVolumeClaim", "metadata": {"namespace": ns, "name": name}}
+                    for name in official.LANGFUSE_STORES]
+        storage = yaml.safe_load((argo.ROOT / official.values_path("langfuse", "eks")).read_text())
+        cls.rows.extend(row for row in storage["extraManifests"] if row["kind"] == "Service")
         cls.temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.temp.cleanup)
         cls.root = Path(cls.temp.name).resolve()
@@ -188,107 +135,23 @@ class PlatformArgoTests(unittest.TestCase):
             for directory in (*argo.DATA_PATHS, argo.GATEWAY, official.UPSTREAM)
             for path in (argo.ROOT / directory).rglob("*") if path.is_file()
         }
-        # The inventory represents a restored installation, with its own PVC names and local placement.
-        for profile, chart in argo.DATA_CHARTS.items():
-            local = cls.files[f"{chart}/environments/local/{profile}/values.yaml"]
-            values = yaml.safe_load(local)
-            values["existingClaims"][profile] = "restored-" + profile
-            cls.files[f"{chart}/environments/eks/{profile}/values.yaml"] = yaml.safe_dump(values).encode()
         cls.sha = commit_tree(cls.root, cls.files)
-        git_bytes(cls.root, "tag", "govbiz-data-eks/core-mysql/v1.11.1", cls.sha)
 
-    def git_values(self, app):
-        source = app["spec"]["source"]
-        helm = source["helm"]
-        self.assertNotIn("valuesObject", helm)
-        values = yaml.safe_load(self.files[source["path"] + "/" + helm["valueFiles"][0]])
-        self.assertEqual(helm["valueFiles"], [f"environments/eks/{values['profile']}/values.yaml"])
-        self.assertNotIn("parameters", helm)
-        return values
+    def test_gateway_bootstrap_uses_kustomize_and_leaves_replicas_to_hpa(self):
+        project, app = argo.gateway_application(REPO)
+        self.assertEqual(app["spec"]["project"], project["metadata"]["name"])
+        self.assertEqual(app["spec"]["source"]["path"], argo.GATEWAY)
+        self.assertEqual(app["spec"]["source"]["tagPrefix"], "govbiz-platform-eks/api-gateway/")
+        self.assertEqual(app["spec"]["ignoreDifferences"], [{
+            "group": "apps", "kind": "Deployment", "name": "api-gateway",
+            "namespace": MSA, "jsonPointers": ["/spec/replicas"],
+        }])
 
-    def test_private_cli_and_helm_lint_use_only_pinned_inputs(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(argo, "ROOT", self.root):
-            source, output = Path(directory) / "inventory.json", Path(directory) / "adopt.yaml"
-            source.write_text(json.dumps({"kind": "List", "items": self.rows}))
-            args = ["platform_argo", "--inventory", str(source), "--profile", "core-mysql",
-                    "--revision", self.sha, "--output", str(output)]
-            log = io.StringIO()
-            with patch("sys.argv", args), redirect_stdout(log):
-                argo.main()
-                with self.assertRaises(SystemExit):
-                    argo.main()
-            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
-            self.assertNotIn("restored-core-mysql", log.getvalue())
-            project, app = yaml.safe_load_all(output.read_bytes())
-            self.assertEqual(project["spec"]["sourceRepos"], [REPO])
-            self.assertEqual(app["spec"]["source"]["repoURL"], REPO)
-            values = self.git_values(app)
-            self.assertEqual(values["existingClaims"], {"core-mysql": "restored-core-mysql"})
-            subprocess.run(
-                ["helm", "lint", str(HELM / "govbiz-mysql"), "--strict", "-n", MSA, "-f", "-"],
-                input=json.dumps(values).encode(), capture_output=True, check=True, timeout=30,
-            )
-
-    def test_gateway_keeps_existing_ingress_and_leaves_replica_count_to_hpa(self):
-        rows = argo.build(argo.ROOT / argo.GATEWAY)
-        pod = next(r for r in rows if r["kind"] == "Deployment")["spec"]
-        pod["replicas"] = 3
-        next(r for r in rows if r["kind"] == "Service")["spec"]["clusterIP"] = "10.0.0.23"
-        project, app = argo.gateway_plan(self.root, REPO, self.sha, rows)
-        self.assertEqual(app["spec"]["source"], {
-            "repoURL": REPO, "path": argo.GATEWAY, "kustomize": {},
-            "tagPrefix": "govbiz-platform-eks/api-gateway/", "targetRevision": ">=1.0.0 <2.0.0",
-        })
-        self.assertEqual(app["spec"]["ignoreDifferences"][0]["jsonPointers"], ["/spec/replicas"])
-        self.assertIn("RespectIgnoreDifferences=true", app["spec"]["syncPolicy"]["syncOptions"])
-        self.assertEqual(app["spec"]["syncPolicy"]["automated"],
-                         {"enabled": True, "prune": False, "selfHeal": False})
-        self.assertEqual({item["kind"] for item in project["spec"]["namespaceResourceWhitelist"]},
-                         {r["kind"] for r in rows})
-        with self.assertRaises(ValueError):
-            argo.gateway_plan(self.root, REPO, self.sha, [r for r in rows if r["kind"] != "Ingress"])
-        for kind, change in (
-            ("HorizontalPodAutoscaler", lambda spec: spec.update(maxReplicas=12)),
-            ("Ingress", lambda spec: spec["rules"][0]["http"]["paths"].pop()),
-            ("Service", lambda spec: spec["ports"][0].update(targetPort="other")),
-            ("NetworkPolicy", lambda spec: spec.update(egress=[])),
-        ):
-            altered = copy.deepcopy(rows)
-            change(next(r for r in altered if r["kind"] == kind)["spec"])
-            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "Gateway settings"):
-                argo.gateway_plan(self.root, REPO, self.sha, altered)
-        pod["template"]["spec"]["containers"][0]["env"].append({"name": "EXTRA", "value": "one"})
-        with self.assertRaises(ValueError):
-            argo.gateway_plan(self.root, REPO, self.sha, rows)
-
-    def test_preserve_product_stores_with_independent_auto_sync(self):
-        original = copy.deepcopy(self.rows)
-        profiles = argo.chart_profiles(self.files)
-        selected = list(profiles.keys() - official.CHARTS.keys())
-        result = argo.plan(self.root, REPO, self.sha, self.rows, selected=selected)
-        self.assertEqual(self.rows, original)
-        self.assertEqual(len(result), 12)
-        claims = []
-        prefixes = set()
-        for project, app in zip(result[::2], result[1::2], strict=True):
-            allowed = {k["kind"] for k in project["spec"]["namespaceResourceWhitelist"]}
-            self.assertFalse(allowed & {"PersistentVolumeClaim", "Secret", "Namespace", "PersistentVolume"})
-            self.assertEqual(project["spec"]["clusterResourceWhitelist"], [])
-            self.assertEqual(project["spec"]["destinations"], [app["spec"]["destination"]])
-            spec = app["spec"]
-            self.assertEqual(spec["syncPolicy"]["automated"], {"enabled": True, "prune": False, "selfHeal": False})
-            self.assertIn("FailOnSharedResource=true", spec["syncPolicy"]["syncOptions"])
-            self.assertNotIn("finalizers", app["metadata"])
-            self.assertEqual(spec["source"]["targetRevision"], ">=1.0.0 <2.0.0")
-            values = self.git_values(app)
-            self.assertEqual(spec["source"]["path"], argo.DATA_CHARTS[values["profile"]])
-            self.assertNotIn(values["profile"], official.CHARTS)
-            self.assertEqual(spec["source"]["tagPrefix"], "govbiz-data-eks/" + values["profile"] + "/")
-            prefixes.add(spec["source"]["tagPrefix"])
-            claims.extend(values["existingClaims"].values())
-        self.assertEqual(len(prefixes), 6)
-        self.assertEqual(len(claims), 6)
-        self.assertIn("restored-core-mysql", claims)
+    def test_inventory_refuses_secrets_and_duplicate_resources(self):
+        with self.assertRaisesRegex(ValueError, "Secrets"):
+            argo.index_inventory([{"kind": "Secret"}])
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            argo.index_inventory([self.rows[0], self.rows[0]])
 
     def test_fresh_install_with_stock_helm_for_each_environment(self):
         profiles = argo.chart_profiles(self.files)
@@ -304,8 +167,8 @@ class PlatformArgoTests(unittest.TestCase):
                         rows += [row for row in self.rows if row["kind"] == prerequisite
                                  and row["metadata"]["namespace"] == ns
                                  and row["metadata"]["name"] in official.LANGFUSE_STORES]
-                    project, app = argo.plan(self.root, REPO, self.sha, rows, selected=[profile],
-                                             environment=environment, fresh=True, secret_names=secrets)
+                    project, app = argo.fresh_install(self.root, REPO, self.sha, rows, profile,
+                                             environment=environment, secret_names=secrets)
                     self.assertEqual({r["kind"] for r in project["spec"]["namespaceResourceWhitelist"]}, set(kinds))
                     self.assertNotIn("source", app["spec"])
                     self.assertTrue(app["spec"]["syncPolicy"]["automated"]["enabled"])
@@ -339,9 +202,12 @@ class PlatformArgoTests(unittest.TestCase):
                         with self.assertRaises(official.ChartMismatch):
                             official.check_fresh(profile, ns, docs, {(ns, "PersistentVolumeClaim", claim): {}},
                                                  secrets, environment)
-            with self.assertRaisesRegex(official.ChartMismatch, "already exists"):
-                argo.plan(self.root, REPO, self.sha, [rows[0], *self.rows], selected=[profile],
-                          fresh=True, secret_names=secrets)
+                    existing = next(obj for obj in docs if obj["kind"] in ("Deployment", "StatefulSet"))
+                    # Helm may omit the namespace when it inherits the release namespace.
+                    key = (ns, existing["kind"], existing["metadata"]["name"])
+                    with self.assertRaisesRegex(official.ChartMismatch, "already exists"):
+                        official.check_fresh(profile, ns, docs, {**inventory, key: existing},
+                                             secrets, environment)
 
     def test_fresh_cli_generates_only_after_published_baseline(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(argo, "ROOT", self.root):
@@ -372,164 +238,12 @@ class PlatformArgoTests(unittest.TestCase):
             self.assertNotIn("valuesObject", out.read_text())
 
     def test_fresh_cli_requires_explicit_profile_and_no_existing_application(self):
-        for selected in ([], ["redis"], ["qdrant", "prefect"]):
-            with self.assertRaises(ValueError):
-                argo.plan(self.root, REPO, self.sha, [], selected=selected, fresh=True)
+        for args in ([], ["--profile", "redis"], ["--profile", "qdrant", "--profile", "prefect"]):
+            with patch("sys.argv", ["platform_argo", "--fresh", "--inventory", "input", "--output", "out",
+                                    "--revision", self.sha, *args]), patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    argo.main()
         rows = [{"kind": "Namespace", "metadata": {"name": MSA}},
                 {"kind": "Application", "metadata": {"name": "govbiz-data-qdrant", "namespace": "argocd"}}]
         with self.assertRaisesRegex(official.ChartMismatch, "existing Argo"):
-            argo.plan(self.root, REPO, self.sha, rows, selected=["qdrant"], fresh=True)
-
-    def test_upstream_sources_use_only_the_environment_file_and_reject_installed_drift(self):
-        profiles = argo.chart_profiles(self.files)
-        reasons = {"qdrant": "volumeClaimTemplates", "prefect": "volumes", "langfuse": "Secret/langfuse-app"}
-        for environment in ("local", "eks"):
-            for profile, (chart, repo) in official.CHARTS.items():
-                with self.subTest(environment=environment, profile=profile):
-                    sources = official.sources(self.files, profile, environment, REPO, profile)
-                    version = yaml.safe_load(self.files[f"{official.UPSTREAM}/{profile}/chart.lock.yaml"])["version"]
-                    self.assertEqual(sources, [
-                        {"repoURL": repo, "chart": chart, "targetRevision": version,
-                         "helm": {"releaseName": profile, "valueFiles": [
-                             f"$values/{official.UPSTREAM}/{profile}/{environment}/values.yaml"]}},
-                        {"repoURL": REPO, "ref": "values",
-                         "targetRevision": f"deploy/values/{environment}/{profile}/{version}"},
-                    ])
-                    layout = profiles[profile]
-                    name = {"prefect": "govbiz-evaluation-prefect", "langfuse": "govbiz-observability",
-                            "qdrant": "govbiz-data-qdrant"}[profile]
-                    sources = official.sources(self.files, profile, environment, REPO, name)
-                    project, app = argo.project_and_application(
-                        name, layout["namespace"], sources, official.fresh_resources(profile, environment), environment=environment
-                    )
-                    self.assertEqual(project["spec"]["sourceRepos"], [repo, REPO])
-                    self.assertNotIn("source", app["spec"])
-                    self.assertEqual(app["spec"]["sources"], sources)
-                    self.assertEqual(app["spec"]["syncPolicy"]["automated"],
-                                     {"enabled": True, "prune": False, "selfHeal": False})
-                    with self.assertRaisesRegex(official.ChartMismatch, reasons[profile]):
-                        argo.plan(self.root, REPO, self.sha, self.rows, selected=[profile], environment=environment)
-
-    def test_active_installation_checks_all_three_products_and_retains_existing_settings(self):
-        rows = copy.deepcopy(self.rows)
-        for row in rows:
-            if row["kind"] in {"Deployment", "StatefulSet"}:
-                if row["metadata"]["name"] in argo.DATA_CHARTS and row["metadata"]["namespace"] == MSA:
-                    continue
-                row["spec"]["replicas"] = 1
-                pod = row["spec"]["template"]["spec"]
-                pod["nodeSelector"] = {"pool": "existing"}
-                pod["containers"][0].setdefault("env", []).append({"name": "KEEP_ME", "value": "001"})
-        original = copy.deepcopy(rows)
-        with self.assertRaises(official.ChartMismatch) as error:
-            argo.plan(self.root, REPO, self.sha, rows)
-        for profile in official.CHARTS:
-            self.assertIn(profile + ":", str(error.exception))
-        self.assertNotIn("KEEP_ME", str(error.exception))
-        self.assertEqual(rows, original)
-
-    def test_refuse_to_write_private_output_on_real_chart_difference(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(argo, "ROOT", self.root):
-            source, output = Path(directory) / "inventory.json", Path(directory) / "patch.json"
-            source.write_text(json.dumps({"kind": "List", "items": self.rows}))
-            args = ["platform_argo", "--inventory", str(source), "--profile", "qdrant",
-                    "--revision", self.sha, "--output", str(output)]
-            with patch("sys.argv", args), self.assertRaisesRegex(SystemExit, "volumeClaimTemplates") as failure:
-                argo.main()
-            self.assertFalse(output.exists())
-            self.assertNotIn("restored-", str(failure.exception))
-
-    def test_official_chart_requires_exact_match_and_uses_multiple_sources(self):
-        profiles = argo.chart_profiles(self.files)
-        claims = []
-        for profile in official.CHARTS:
-            layout = profiles[profile]
-            name = {"qdrant": "govbiz-data-qdrant", "prefect": "govbiz-evaluation-prefect",
-                    "langfuse": "govbiz-observability"}[profile]
-            expected, bindings = argo.installed_resources(layout, name, argo.index_inventory(self.rows), set())
-            claims.extend(bindings.values())
-            # Model a future chart whose complete output matches the pre-existing inventory.
-            with patch.object(official, "render", return_value=list(expected.values())):
-                project, app = argo.plan(self.root, REPO, self.sha, self.rows, selected=[profile])
-            self.assertEqual({r["kind"] for r in project["spec"]["namespaceResourceWhitelist"]},
-                             set(layout["resources"]))
-            self.assertNotIn("restored-", str(app))
-            self.assertNotIn("source", app["spec"])
-            chart, values = app["spec"]["sources"]
-            self.assertEqual(chart["helm"]["releaseName"], name)
-            self.assertEqual(values["repoURL"], REPO)
-            self.assertTrue(app["spec"]["syncPolicy"]["automated"]["enabled"])
-            for field in ("selector", "replicas"):
-                broken = copy.deepcopy(list(expected.values()))
-                workload = next(item for item in broken if item["kind"] in ("Deployment", "StatefulSet"))
-                workload["spec"].pop(field)
-                with self.assertRaises(official.ChartMismatch):
-                    official.check_installation(profile, layout["namespace"], broken, expected)
-        self.assertEqual(len(claims), 6)
-        self.assertIn("restored-prefect", claims)
-
-    def test_live_metadata_excluded_immutable_service_and_pod_settings_preserved(self):
-        rows = copy.deepcopy(self.rows)
-        store = next(r for r in rows if argo.identity(r) == (MSA, "StatefulSet", "core-mysql"))
-        pod = store["spec"]["template"]["spec"]
-        pod["nodeSelector"] = {"pool": "existing"}
-        with self.assertRaisesRegex(ValueError, "Helm render changed"):
-            argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
-        del pod["nodeSelector"]
-        container = pod["containers"][0]
-        original_image = container["image"]
-        container["image"] = "other/mysql@sha256:" + "f" * 64
-        with self.assertRaisesRegex(ValueError, "Helm render changed"):
-            argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
-        container["image"] = original_image
-        secret = pod["containers"][0]["env"][-1]["valueFrom"]["secretKeyRef"]
-        original = secret["name"]
-        secret["name"] = "unrelated"
-        with self.assertRaisesRegex(ValueError, "Helm render changed"):
-            argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
-        secret["name"] = original
-        store["metadata"].update(uid="private-id", annotations={
-            "kubectl.kubernetes.io/last-applied-configuration": "private-history"})
-        store["status"] = {"replicas": 1}
-        result = argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
-        values = self.git_values(result[1])
-        actual = render(HELM / "govbiz-mysql", "govbiz-data-core-mysql", MSA, values)
-        self.assertEqual(next(r for r in actual if r["kind"] == "StatefulSet")["spec"], store["spec"])
-        self.assertNotIn("private-history", str(result))
-        self.assertNotIn("private-id", str(result))
-        claim = next(r for r in rows if r["metadata"]["name"] == "restored-core-mysql")
-        claim["metadata"]["name"] = "wrong-claim"
-        pod["volumes"][0]["persistentVolumeClaim"]["claimName"] = "wrong-claim"
-        with self.assertRaisesRegex(ValueError, "Helm render changed"):
-            argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
-
-    def test_prefect_must_not_share_the_results_volume_even_when_selected_alone(self):
-        rows = copy.deepcopy(self.rows)
-        extra = copy.deepcopy(next(r for r in rows if r["kind"] == "Deployment"
-                                   and r["metadata"]["name"] == "prefect"))
-        extra["metadata"]["name"] = "evaluation-runner"
-        with self.assertRaisesRegex(ValueError, "Another installed workload"):
-            argo.plan(self.root, REPO, self.sha, rows + [extra], selected=["prefect"])
-
-    def test_reject_unsafe_or_incomplete_inventory_before_adoption(self):
-        for change in (
-            lambda r, c: c["status"].update(phase="Pending"),
-            lambda r, c: c["metadata"].update(deletionTimestamp="today"),
-            lambda r, c: c["metadata"].update(namespace="other"),
-            lambda r, c: r["spec"].update(volumeClaimTemplates=[{}]),
-            lambda r, c: r["spec"].update(persistentVolumeClaimRetentionPolicy={"whenDeleted": "Delete"}),
-            lambda r, c: r["metadata"].update(annotations={"argocd.argoproj.io/tracking-id": "other:apps/x"}),
-            lambda r, c: r["metadata"].update(annotations={"meta.helm.sh/release-name": "mysql"}),
-            lambda r, c: r["spec"]["template"]["spec"]["containers"][0].update(image="mysql:latest"),
-            lambda r, c: r["spec"]["template"]["spec"]["containers"][0].update(
-                env=[{"name": "DB_PASSWORD", "value": "literal"}]),
-        ):
-            rows = copy.deepcopy(self.rows)
-            store = next(r for r in rows if argo.identity(r) == (MSA, "StatefulSet", "core-mysql"))
-            claim = next(r for r in rows if r["metadata"]["name"] == "restored-core-mysql")
-            change(store, claim)
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
-        for rows in (self.rows + [{"kind": "Secret"}], self.rows + self.rows, []):
-            with self.assertRaises(ValueError):
-                argo.plan(self.root, REPO, self.sha, rows, selected=["core-mysql"])
+            argo.fresh_install(self.root, REPO, self.sha, rows, "qdrant")

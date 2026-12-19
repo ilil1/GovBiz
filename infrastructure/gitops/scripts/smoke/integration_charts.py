@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-from infrastructure.gitops.scripts.argocd import official_charts
+from infrastructure.gitops.scripts.helm import official_charts
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -147,7 +147,7 @@ jobs:
       - name: Verify platform and local backup CLI imports
         run: |
           set -euo pipefail
-          python -B scripts/argocd/platform_argo.py --help >/dev/null
+          python -B argocd/scripts/platform_argo.py --help >/dev/null
           python -B ../backup/scripts/ops_db_snapshot.py --help >/dev/null
       - name: Check public deployment review commands
         run: |
@@ -195,10 +195,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.13"
-      - run: python -m pip install --requirement scripts/requirements.txt
       - name: Install pinned Helm with checksum verification
         run: |
           set -euo pipefail
@@ -218,27 +214,16 @@ jobs:
       - name: Lint each local and EKS data release with its own values
         run: |
           set -euo pipefail
-          python -B - <<'PYTHON'
-          import subprocess
-          import sys
-          from pathlib import Path
-
-          sys.path.insert(0, "../..")
-          from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, data_values_file
-
-          for environment in ("local", "eks"):
-              for name, path in DATA_CHARTS.items():
-                  chart = Path(path).relative_to("infrastructure/gitops")
-                  values = chart / data_values_file(name, environment)
-                  subprocess.run(["helm", "lint", str(chart), "--namespace", "govbiz-msa",
-                                  "--strict", "-f", str(values)], check=True)
-          for name, path in DATA_CHARTS.items():
-              chart = Path(path).relative_to("infrastructure/gitops")
-              subprocess.run(["helm", "template", "smoke-" + name, str(chart), "-n", "govbiz-msa",
-                              "-f", str(chart / data_values_file(name, "local")),
-                              "-f", str(chart / "environments/integration-test/values.yaml")],
-                             stdout=subprocess.DEVNULL, check=True)
-          PYTHON
+          shopt -s failglob
+          for values in charts/*/environments/{local,eks}/*/values.yaml; do
+            chart="${values%%/environments/*}"
+            helm lint "$chart" --namespace govbiz-msa --strict -f "$values"
+            if [[ "$values" == */environments/local/* ]]; then
+              profile="$(basename "$(dirname "$values")")"
+              helm template "smoke-$profile" "$chart" -n govbiz-msa -f "$values" \
+                -f "$chart/environments/integration-test/values.yaml" >/dev/null
+            fi
+          done
       - name: Lint Langfuse and render EKS sync waves
         run: |
           set -euo pipefail

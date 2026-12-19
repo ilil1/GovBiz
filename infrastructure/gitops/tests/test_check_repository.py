@@ -27,6 +27,9 @@ class RepositoryBoundaryTests(unittest.TestCase):
             root = Path(tmp)
             self.make_repository(root)
             for path in ("argocd/argocd-config.yaml",
+                         "argocd/scripts/manifests.py",
+                         "argocd/scripts/platform_argo.py",
+                         "scripts/helm/official_charts.py",
                          "argocd/projects/common/govbiz-data-redis.yaml",
                          "argocd/applications/eks/govbiz-eks.yaml",
                          "argocd/projects/local/govbiz-local.yaml",

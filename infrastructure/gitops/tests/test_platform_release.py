@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 import yaml
 
+from infrastructure.gitops.argocd.scripts import manifests
 from infrastructure.gitops.scripts.release import platform_release as release
 from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.publication_inputs import git_bytes
@@ -124,9 +125,9 @@ class PlatformReleaseTests(unittest.TestCase):
         self.push(20)
         self.push(20, "local")
         docs = []
-        for profile in upstream.CHARTS:
-            sources = upstream.sources(self.files, profile, "eks", self.origin, profile)
-            docs.append({"kind": "Application", "metadata": {"name": profile}, "spec": {"sources": sources}})
+        for profile, name in (("qdrant", "govbiz-data-qdrant"), ("prefect", "govbiz-evaluation-prefect"),
+                              ("langfuse", "govbiz-observability")):
+            docs.append(manifests.platform_unit("eks", name, self.origin)[1])
             revision = release.latest_tags(self.root, "eks")[profile][1]
             self.assertEqual(revision, self.sha)
             self.assertFalse(git_bytes(self.root, "ls-tree", revision, "--", "release/official"))
@@ -187,8 +188,7 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual(git_bytes(self.root, "ls-remote", "--tags", self.origin), b"")
 
     def test_require_released_baseline_for_each_reviewed_component(self):
-        docs = [{"kind": "Application", "metadata": {"name": "govbiz-data-core-mysql"},
-                 "spec": {"source": release.data_source(self.origin, "core-mysql", "eks")}}]
+        docs = [manifests.platform_unit("eks", "govbiz-data-core-mysql", self.origin)[1]]
         with self.assertRaisesRegex(ValueError, "Fetch release tags"):
             release.verify_baseline(self.root, self.sha, "eks", docs)
         self.push(20)

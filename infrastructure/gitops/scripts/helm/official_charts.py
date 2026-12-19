@@ -1,8 +1,7 @@
-"""Build Argo CD sources and check an unmodified, pinned upstream chart offline."""
+"""Validate Argo CD sources and check an unmodified, pinned upstream chart offline."""
 
 import hashlib
 import io
-import json
 import re
 import subprocess
 import tarfile
@@ -61,16 +60,19 @@ def branch(profile, environment, version):
     return f"deploy/values/{environment}/{profile}/{version}"
 
 
-def sources(files, profile, environment, repo, name):
+def validate_sources(files, profile, environment, name, sources):
     lock, _ = package(files, profile)
     path = values_path(profile, environment)
     if not isinstance(yaml.load(files[path], Loader=UniqueLoader), dict):
         raise ValueError("Expected environment Helm values")
-    return [
-        {"repoURL": lock["repository"], "chart": lock["name"], "targetRevision": lock["version"],
-         "helm": {"releaseName": name, "valueFiles": ["$values/" + path]}},
-        {"repoURL": repo, "ref": "values", "targetRevision": branch(profile, environment, lock["version"])},
-    ]
+    chart, ref = sources
+    if (set(chart) != {"repoURL", "chart", "targetRevision", "helm"}
+            or chart["repoURL"] != lock["repository"] or chart["chart"] != lock["name"]
+            or chart["targetRevision"] != lock["version"]
+            or chart["helm"] != {"releaseName": name, "valueFiles": ["$values/" + path]}
+            or set(ref) != {"repoURL", "ref", "targetRevision"} or ref["ref"] != "values"
+            or ref["targetRevision"] != branch(profile, environment, lock["version"])):
+        raise ValueError("Unexpected chart or Git values reference")
 
 
 def render(checkout, sources, namespace, helm="helm"):
@@ -122,38 +124,6 @@ def validate_langfuse_storage(rows):
 
 class ChartMismatch(ValueError):
     """Only report resource identities and field names, never inventory values."""
-
-
-def check_installation(profile, namespace, documents, wanted):
-    seen = set()
-    issues = []
-    for obj in documents:
-        kind, meta = obj["kind"], obj["metadata"]
-        key = (meta.get("namespace", namespace), kind, meta["name"])
-        label = f"{kind}/{meta['name']}"
-        if key in seen:
-            issues.append(label + " duplicate")
-        seen.add(key)
-        if key not in wanted or kind in ("Secret", "PersistentVolumeClaim", "PersistentVolume"):
-            issues.append(label + " unexpected")
-            continue
-        expected = wanted[key]
-        if "namespace" not in meta:
-            obj = {**obj, "metadata": {**meta, "namespace": namespace}}
-        if kind in ("StatefulSet", "Deployment"):
-            spec = obj["spec"]
-            if spec.get("volumeClaimTemplates"):
-                issues.append(label + " volumeClaimTemplates")
-            if spec.get("selector") != expected["spec"].get("selector"):
-                issues.append(label + " selector")
-            for field in ("volumes", "containers", "initContainers"):
-                if spec["template"]["spec"].get(field) != expected["spec"]["template"]["spec"].get(field):
-                    issues.append(label + " " + field)
-        if json.dumps(obj, sort_keys=True) != json.dumps(expected, sort_keys=True):
-            issues.append(label + " changed")
-    issues.extend(f"{kind}/{name} missing" for _, kind, name in sorted(wanted.keys() - seen))
-    if issues:
-        raise ChartMismatch(profile + ": " + ", ".join(issues))
 
 
 # The rendered resource set and the permitted namespaced kinds are deliberately small.

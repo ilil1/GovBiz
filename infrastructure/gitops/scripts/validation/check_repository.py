@@ -14,6 +14,9 @@ REQUIRED = (
     "README.md",
     "kind/local.yaml",
     "argocd/argocd-config.yaml",
+    "argocd/scripts/manifests.py",
+    "argocd/scripts/platform_argo.py",
+    "scripts/helm/official_charts.py",
     "argocd/README.md",
     "argocd/projects/common/govbiz-evaluation-prefect.yaml",
     *(f"argocd/projects/common/govbiz-data-{name}.yaml"
@@ -87,7 +90,7 @@ def file_errors(root, repository_root=None):
     if (root / "local").is_dir():
         errors.append("Obsolete top-level local directory. Keep kind configuration under kind.")
     documents = list(root.glob("*.md"))
-    for name in ("docs", "kind", "scripts/smoke/config", "applications/overlays/integration-test"):
+    for name in ("docs", "argocd", "official-charts", "kind", "scripts/smoke/config", "applications/overlays/integration-test"):
         documents.extend((root / name).rglob("*.md"))
     for document in documents:
         # Do not inspect ignored legacy services, .env files, or network resources.

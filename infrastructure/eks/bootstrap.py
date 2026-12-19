@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 import gitops
-from infrastructure.gitops.scripts.argocd import platform_argo as platform
+from infrastructure.gitops.argocd.scripts import platform_argo as platform
 import yaml
 from infrastructure.gitops.scripts.release.platform_release import verify_baseline
 
@@ -93,8 +93,8 @@ def claim(ns, name, size=10):
 
 def databases():
     for profile in platform.DATA_CHARTS:
-        source = platform.data_source(REPO, profile, "eks")
-        rows = platform.render_data(ROOT, source, MSA)
+        project, app = platform.data_unit(REPO, profile, "eks")
+        rows = platform.render_data(ROOT, app["spec"]["source"], MSA)
         kinds = {row["kind"] for row in rows}
         if (len(rows) != 2 or kinds != {"StatefulSet", "Service"}
                 or any(row["metadata"]["name"] != profile for row in rows)):
@@ -103,7 +103,8 @@ def databases():
         claims = [v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"] if "persistentVolumeClaim" in v]
         if claims != [profile]:
             raise ValueError("Unexpected bootstrap PVC for " + profile)
-        yield from platform.project_and_application(source["helm"]["releaseName"], MSA, source, sorted(kinds))
+        platform.check_scope(project, MSA, rows)
+        yield from (project, app)
 
 
 def plan(config, first_run=0):
@@ -118,13 +119,13 @@ def plan(config, first_run=0):
     upstream = []
     for profile, ns, name in (("qdrant", MSA, "govbiz-data-qdrant"), ("prefect", EVAL, "govbiz-evaluation-prefect"),
                               ("langfuse", OBS, "govbiz-observability")):
-        sources = platform.official.sources(files, profile, "eks", REPO, name)
-        docs = platform.official.render(ROOT, sources, ns)
+        project, app = platform.official_unit(files, profile, "eks", REPO, name)
+        docs = platform.official.render(ROOT, app["spec"]["sources"], ns)
         platform.official.check_fresh(profile, ns, docs, platform.index_inventory(claims),
                                       {row["metadata"]["name"] for row in secrets_rows}, "eks")
-        upstream.extend(platform.project_and_application(name, ns, sources, platform.official.fresh_resources(profile, "eks")))
-    gateway = platform.gateway_application(REPO, {"Deployment", "Service", "Ingress", "ConfigMap",
-                                                 "HorizontalPodAutoscaler", "NetworkPolicy"})
+        platform.check_scope(project, ns, docs)
+        upstream.extend((project, app))
+    gateway = platform.gateway_application(REPO)
     return {"secrets": secrets_rows, "claims": claims,
             "platform": list(databases()) + upstream, "gateway": gateway,
             "apps": gitops.application(settings=settings, first_run=first_run)}

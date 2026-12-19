@@ -6,7 +6,8 @@ from pathlib import Path
 
 import yaml
 
-from infrastructure.gitops.scripts.argocd import official_charts as official
+from infrastructure.gitops.argocd.scripts import platform_argo
+from infrastructure.gitops.scripts.helm import official_charts as official
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -17,8 +18,8 @@ class LangfuseStorageChartTests(unittest.TestCase):
         directory = ROOT / official.UPSTREAM / "langfuse"
         files = {f.relative_to(ROOT).as_posix(): f.read_bytes() for f in directory.rglob("*") if f.is_file()}
         ns = "govbiz-observability"
-        sources = official.sources(files, "langfuse", "eks", "https://github.com/example/GovBiz.git", ns)
-        cls.docs = official.render(ROOT, sources, ns)
+        _, app = platform_argo.official_unit(files, "langfuse", "eks", "https://github.com/example/GovBiz.git", ns)
+        cls.docs = official.render(ROOT, app["spec"]["sources"], ns)
         cls.objects = [r for r in cls.docs if r["metadata"]["name"] in official.LANGFUSE_STORAGE.get(r["kind"], [])]
         cls.inventory = {(ns, "PersistentVolumeClaim", name): {"metadata": {"name": name, "namespace": ns}}
                          for name in official.LANGFUSE_STORES}

@@ -10,6 +10,12 @@
 | [applications/local](applications/local/) · [projects/local](projects/local/) | 웹·업무·실행기 1개, 선택 가능한 DB·외부 솔루션 9개 | 등록한 단위별 자동 |
 | [applications/local-evaluation](applications/local-evaluation/) · [projects/local-evaluation](projects/local-evaluation/) | 기존 PVC에 연결하는 Prefect와 평가 실행기 2개 | 수동 |
 
+## 배포 설정을 읽는 순서
+
+1. Argo CD는 Application에 지정한 저장소와 태그 또는 브랜치를 추적하고 각 Application의 동기화 정책을 적용합니다.
+2. EKS 설치 전에도 같은 Application을 읽습니다. 예를 들어 [Core MySQL](applications/eks/govbiz-data-core-mysql.yaml)은 `source.path`의 차트와 `helm.valueFiles`의 설정으로 Helm이 리소스를 생성합니다. [Gateway](applications/eks/govbiz-api-gateway.yaml)는 `source.path`를 Kustomize로 렌더링합니다.
+3. Python은 렌더링한 리소스의 API 그룹·종류·네임스페이스가 AppProject의 허용 범위와 일치하는지 확인합니다. DB는 기존 PVC 이름을, 공식 차트는 잠금 파일의 버전·체크섬과 환경별 values 브랜치도 확인합니다.
+
 ## 공통 프로젝트와 환경별 권한
 
 [projects/common](projects/common/)의 AppProject 8개는 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect의 권한을 정의합니다. EKS와 로컬은 같은 파일을 읽고 각자 등록합니다. 환경별 Application의 태그와 values 경로는 서로 독립적입니다.
@@ -18,7 +24,7 @@
 - 로컬 전용 프로젝트는 웹을 포함한 통합 앱과 Langfuse입니다. 로컬 Langfuse에는 EKS의 저장소와 버킷 Job 권한을 부여하지 않습니다.
 - 기존 PVC에 연결하는 로컬 독립 평가는 [별도 프로젝트](projects/local-evaluation/govbiz-evaluation.yaml)를 사용합니다.
 
-기존 설치와 공식 차트 결과가 정확히 일치하면 검증된 리소스 종류만 허용합니다. 과거 서비스별 수동 배포 계획은 [기존 상태 검토](../docs/portfolio-gitops.md)에만 사용하며 새 Application으로 등록하지 않습니다.
+[플랫폼 구성 모듈](scripts/platform_argo.py)은 EKS 초기 설치에 필요한 배포 선언과 권한을 검증합니다. 개별 공식 차트는 [신규 설치 절차](../docs/platform-argo.md#공식-차트-신규-설치)를 따릅니다.
 
 ## 배포 설정 읽기
 
@@ -31,7 +37,7 @@
 
 ## 등록 절차
 
-[설정 로더](../scripts/argocd/manifests.py)가 선택된 YAML을 읽고 실제 저장소 주소를 반영합니다. EKS 최초 설치 시 업무 앱의 태그 하한은 시작 실행 번호로 조정합니다.
+[설정 로더](scripts/manifests.py)가 선택된 YAML을 읽고 실제 저장소 주소를 반영합니다. EKS 최초 설치 시 업무 앱의 태그 하한은 시작 실행 번호로 조정합니다.
 독립 평가의 `REQUIRED_GIT_SHA`는 검증한 커밋으로 교체합니다. 평가 실행 시 확인된 PVC, 노드와 이미지 설정은 계획을 만들 때 채웁니다.
 
 - [EKS 최초 설치](../../eks/bootstrap.md)와 [플랫폼 등록](../docs/platform-argo.md)에서 환경과 배포 단위를 선택합니다.

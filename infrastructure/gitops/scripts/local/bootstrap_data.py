@@ -10,7 +10,7 @@ import yaml
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.argocd import official_charts
+from infrastructure.gitops.scripts.helm import official_charts
 from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, ROOT
 
 STORES = ("core-mysql", "catalog-mysql", "ops-mysql", "redis", "qdrant", "elasticsearch")

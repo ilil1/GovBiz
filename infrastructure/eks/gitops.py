@@ -23,7 +23,7 @@ import release
 from ops_traces import TRACE_ENV, LANGFUSE_ORIGIN
 
 sys.path.insert(0, str(ROOT))
-from infrastructure.gitops.scripts.argocd import manifests as argo_yaml
+from infrastructure.gitops.argocd.scripts import manifests as argo_yaml
 from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, HOOKS, build, overlay_values, release_files, render_apps, render_release,
     git_references, runtime_settings, synced_version,

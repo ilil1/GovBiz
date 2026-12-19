@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from infrastructure.gitops.scripts.argocd import official_charts
+from infrastructure.gitops.scripts.helm import official_charts
 from infrastructure.gitops.scripts.local import prefect_chart
 from infrastructure.gitops.scripts.release import evaluation_release as release
 from infrastructure.gitops.scripts.release.chart_paths import PREFECT_DIR

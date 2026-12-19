@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from infrastructure.gitops.scripts.argocd.official_charts import CHARTS, package
+from infrastructure.gitops.scripts.helm.official_charts import CHARTS, package
 from infrastructure.gitops.scripts.release.chart_paths import PREFECT_DIR, PREFECT_PROFILE
 
 ROOT = Path(__file__).resolve().parents[4]

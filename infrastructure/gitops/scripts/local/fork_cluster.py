@@ -27,7 +27,7 @@ import yaml
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.argocd import official_charts
+from infrastructure.gitops.scripts.helm import official_charts
 from infrastructure.gitops.scripts.local import bootstrap_data
 from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
 
