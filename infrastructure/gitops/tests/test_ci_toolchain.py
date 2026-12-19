@@ -35,6 +35,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "../eks/scripts/release.py --help"),
             ("kubernetes-manifests", "../eks/scripts/gitops.py --help"),
             ("kubernetes-manifests", "local_release.py application --help"),
+            ("kubernetes-manifests", "local_release.py register --help"),
             ("kubernetes-manifests", "tests/test_evaluation_registration.py"),
             ("kubernetes-manifests", "-k, --kustomize"),
             ("kubernetes-manifests", "for environment in eks local local-evaluation"),

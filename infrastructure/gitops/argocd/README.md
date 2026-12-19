@@ -54,7 +54,8 @@ Autoscaler는 [플랫폼 초기 설치 목록](applications/eks/platform/Kustomi
 AppProject와 Application의 Git 주소는 `https://github.com/ilil1/GovBiz.git`로 고정합니다.
 
 - **[EKS 최초 설치](../../eks/docs/bootstrap.md#단계별-등록과-재시도)**는 `platform` → `gateway` → [services](applications/eks/services/) 순으로 등록합니다. 플랫폼 9개와 Gateway가 각각 정상 동기화되면 업무 이미지와 첫 배포 태그를 발행합니다. 설치 도구는 실행 ID·소스 SHA·대상 클러스터와 최신 태그를 확인한 뒤 `kubectl create -k`로 업무 서비스를 등록합니다.
-- **[로컬 업무 서비스](../docs/local-auto-sync.md)와 [공식 차트 개별 등록](../docs/platform-argo.md)**은 `--print-path`로 검증한 Git 디렉터리를 확인합니다. 운영자가 서버 사전 검사 후 `kubectl create -k`로 등록합니다. 기존 `--output`은 YAML 검토용으로 유지합니다.
+- **[로컬 업무 서비스](../docs/local-auto-sync.md)**는 `local_release.py register --context <로컬 컨텍스트>`로 등록합니다. 현재 Secret·PVC 참조와 서버 사전 검사 결과를 확인하고 `kubectl create -k`를 실행합니다.
+- **[공식 차트 개별 등록](../docs/platform-argo.md)**은 `--print-path`로 검증한 Git 디렉터리를 확인합니다. 운영자가 서버 사전 검사 후 `kubectl create -k`로 등록합니다. 기존 `--output`은 YAML 검토용으로 유지합니다.
 - **독립 평가**에서는 두 Git 소스의 `REQUIRED_GIT_SHA`를 검증한 40자리 커밋 SHA로 교체합니다. Prefect 공식 차트 버전과 다른 환경의 태그·브랜치는 유지합니다. [평가 등록 도구](../docs/evaluation-kubernetes.md)는 복원 기록과 UID를 확인하며 누락된 리소스만 한 건씩 `kubectl create -k`로 생성합니다. 자동 동기화는 계속 꺼져 있습니다.
 
 CI는 각 등록 경로를 렌더링하고 태그 검증 실패 시 등록 차단, 소유권 충돌, 중단 후 재시도와 동기화 커밋 일치를 확인합니다.

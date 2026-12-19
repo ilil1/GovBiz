@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
@@ -16,7 +17,7 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.argocd.registration import ARGO, argo_units
+from infrastructure.gitops.scripts.argocd.registration import ARGO, argo_units, git_source
 from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, build, overlay_values, release_files, render_apps, render_release,
     git_references, runtime_settings, synced_version,
@@ -384,6 +385,29 @@ def validate_local_references(runtime):
         raise ValueError("Secret references or results PVC differ from the local overlay")
 
 
+LOCAL_SERVICES = ARGO / "applications/local/services"
+
+
+def register_local(fork, context):
+    if not context.strip():
+        raise ValueError("Specify the local kubectl context")
+    kubectl = ["kubectl", "--context", context]
+    runtime = subprocess.check_output([*kubectl, "get", "deployments", "-A", "-o", "json"])
+    validate_local_references(json.loads(runtime))
+    create = [*kubectl, "-n", "argocd", "create", "-k", str(LOCAL_SERVICES)]
+    # Check the actual server preview, including name collisions, before writing either resource.
+    preview = subprocess.check_output([*create, "--dry-run=server", "-o", "yaml"])
+    project, app = yaml.safe_load_all(preview)
+    for row, kind in ((project, "AppProject"), (app, "Application")):
+        meta = row["metadata"]
+        if (row["kind"], meta["namespace"], meta["name"]) != (kind, "argocd", "govbiz-local"):
+            raise ValueError("Unexpected local Argo CD registration")
+    if app["spec"]["project"] != "govbiz-local" or "FailOnSharedResource=true" not in app["spec"]["syncPolicy"]["syncOptions"]:
+        raise ValueError("Check the local Argo project and shared resource protection")
+    git_source(project, app, fork.url)
+    subprocess.run(create, check=True)
+
+
 def application(fork, runtime):
     validate_local_references(runtime)
     return list(argo_units("local", fork.url)["govbiz-local"])
@@ -450,6 +474,8 @@ def main():
     publish = sub.add_parser("publish")
     publish.add_argument("--sha", required=True)
     publish.add_argument("--kubectl", default="kubectl")
+    register = sub.add_parser("register", help="Check live local references and register with kubectl create -k")
+    register.add_argument("--context", required=True)
     migrate = sub.add_parser("migrate-kustomize")
     migrate.add_argument("--application", type=Path, required=True)
     for command in (sub.add_parser("application"), migrate):
@@ -461,13 +487,16 @@ def main():
     args = parser.parse_args()
     if args.action != "publish":
         fork = from_origin(ROOT).require_personal_publish()
+        if args.action == "register":
+            register_local(fork, args.context)
+            return
         runtime = json.loads(args.runtime.read_text())
         if args.action == "application":
-            rows = application(fork, runtime)
             if args.print_path:
-                print(ARGO / "applications/local/services")
+                validate_local_references(runtime)
+                print(LOCAL_SERVICES)
                 return
-            payload = yaml.safe_dump_all(rows, sort_keys=False)
+            payload = yaml.safe_dump_all(application(fork, runtime), sort_keys=False)
         else:
             patch = migrate_kustomize(fork, json.loads(args.application.read_text()), runtime)
             payload = json.dumps(patch) + "\n"

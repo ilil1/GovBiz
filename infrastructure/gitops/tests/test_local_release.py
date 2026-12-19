@@ -193,6 +193,43 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
                     release.runtime_values(unsafe, workloads)
 
 
+class LocalRegistrationTests(unittest.TestCase):
+    def test_register_uses_live_references_and_server_preview_only(self):
+        preview = subprocess.check_output(["kubectl", "kustomize", str(release.LOCAL_SERVICES)])
+        base = ["kubectl", "--context", "kind-local"]
+        create = base + ["-n", "argocd", "create", "-k", str(release.LOCAL_SERVICES)]
+        with (patch("sys.argv", ["local_release", "register", "--context", "kind-local"]),
+              patch.object(release, "from_origin", return_value=FORK),
+              patch.object(release, "argo_units", side_effect=AssertionError("Unexpected YAML scan")),
+              patch.object(release, "validate_local_references") as validate,
+              patch.object(subprocess, "check_output", side_effect=[b'{"items":[]}', preview]) as read,
+              patch.object(subprocess, "run") as write):
+            release.main()
+            validate.assert_called_once_with({"items": []})
+            self.assertEqual([c.args[0] for c in read.call_args_list], [
+                base + ["get", "deployments", "-A", "-o", "json"], create + ["--dry-run=server", "-o", "yaml"]])
+            write.assert_called_once_with(create, check=True)
+
+    def test_registration_stops_before_writing_on_conflict_or_invalid_references(self):
+        preview = subprocess.check_output(["kubectl", "kustomize", str(release.LOCAL_SERVICES)])
+        for result in (subprocess.CalledProcessError(1, "kubectl"),
+                       preview.replace(FORK.url.encode(), b"other"),
+                       preview.replace(b"FailOnSharedResource=true", b"FailOnSharedResource=false"),
+                       preview.replace(b"govbiz-local", b"govbiz-eks")):
+            with (patch.object(release, "validate_local_references"),
+                  patch.object(subprocess, "check_output", side_effect=[b"{}", result]),
+                  patch.object(subprocess, "run") as write,
+                  self.assertRaises((ValueError, subprocess.CalledProcessError))):
+                release.register_local(FORK, "kind-local")
+            write.assert_not_called()
+        with (patch.object(release, "validate_local_references", side_effect=ValueError("PVC mismatch")),
+              patch.object(subprocess, "check_output", return_value=b"{}") as read,
+              patch.object(subprocess, "run") as write, self.assertRaisesRegex(ValueError, "PVC mismatch")):
+            release.register_local(FORK, "kind-local")
+        self.assertEqual(read.call_count, 1)
+        write.assert_not_called()
+
+
 class LocalReleaseTests(unittest.TestCase):
     def test_local_registration_directory_only_contains_the_local_pair(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -201,6 +238,7 @@ class LocalReleaseTests(unittest.TestCase):
             argv = ["local_release", "application", "--runtime", str(runtime), "--print-path"]
             output = io.StringIO()
             with (patch("sys.argv", argv), patch.object(release, "from_origin", return_value=FORK),
+                  patch.object(release, "argo_units", side_effect=AssertionError("Unexpected YAML scan")),
                   patch.object(release, "validate_local_references") as validate, redirect_stdout(output)):
                 release.main()
                 validate.assert_called_once_with({})

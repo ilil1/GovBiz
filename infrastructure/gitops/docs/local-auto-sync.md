@@ -60,13 +60,15 @@ DB를 과거 버전으로 되돌리는 자동 rollback은 하지 않습니다.
 1. 로컬 kind의 전용 kubeconfig·context와 대상 namespace를 확인합니다. DB·평가 결과 백업 및 복구 경로를 확보하고 기존 Application YAML도 비공개 경로에 보관합니다.
 2. 개인 포크의 6개 GHCR 패키지가 본인 소유·포크 연결·공개 상태인지 확인합니다. workflow는 패키지를 새로 만들거나 공개 범위를 바꾸지 않습니다. `MSA_RELEASE_ENABLED=true`, `LOCAL_ARGO_RELEASE_ENABLED=true`로 발행을 허용합니다. `msa-release` environment에 승인 대기가 설정되어 있다면 해당 보호 정책을 따릅니다.
 3. 코드가 기본 브랜치에 반영되고 필수 CI가 통과한 뒤 `Local Argo release`의 성공 및 `govbiz-local/*` 태그를 확인합니다. 최초 배포 태그가 없으면 Application을 적용하지 않습니다. Git 태그의 수정·삭제 제한은 GitHub 저장소 설정에서 별도로 관리하며 이 코드는 원격 보호 규칙을 변경하지 않습니다.
-4. 현재 Deployment를 비공개 경로로 내보내고 Secret·PVC 참조를 확인합니다. `--print-path`는 검증을 통과한 Git 디렉터리 경로를 출력합니다. 별도 등록 파일을 만들지 않습니다. 검증 실패 시 중단합니다.
+4. 로컬 kind 컨텍스트를 확인하고 현재 Deployment를 비공개 경로로 내보냅니다. `application --print-path`는 Secret 참조와 PVC 연결 등을 확인한 후 Git 디렉터리 경로만 출력합니다. 아래 렌더링은 등록 전 검토용입니다.
 
 ```bash
 umask 077
 mkdir -p infrastructure/gitops/.local/auto-sync
-# 대상 로컬 context를 확인한 셸에서 실행합니다.
-kubectl get deployments -A -o json > infrastructure/gitops/.local/auto-sync/runtime.json &&
+local_context=$(kubectl config current-context)
+echo "$local_context"
+# 대상이 로컬 kind 클러스터인지 확인한 뒤 진행합니다.
+kubectl --context "$local_context" get deployments -A -o json > infrastructure/gitops/.local/auto-sync/runtime.json &&
 registration=$(python -B infrastructure/gitops/scripts/release/local_release.py application \
   --runtime infrastructure/gitops/.local/auto-sync/runtime.json --print-path) &&
   kubectl kustomize "$registration"
@@ -102,12 +104,12 @@ python -B infrastructure/gitops/scripts/release/local_release.py migrate-kustomi
 이때 과거 태그를 강제 동기화하지 않습니다. 기존 단일 Application에서는 아래 5·6단계를 건너뜁니다.
 
 5. 로컬 watcher를 종료하고 기존 웹·업무 4개·실행기 Application의 자동 sync를 끈 뒤 진행 중인 operation이 없는지 확인합니다. 해당 Application만 **리소스를 남기는 orphan 방식**으로 해제하고 기존 Argo tracking annotation/label도 해당 업무 리소스에서만 정리합니다. Prefect·관측·데이터 Application은 유지합니다. `FailOnSharedResource=true`를 끄거나 강제 동기화로 충돌을 무시하지 않습니다.
-6. 같은 로컬 context에서 다음 명령으로 신규 등록합니다. 서버 사전 검사가 실패하면 생성하지 않습니다. 등록 후 새 배포 태그는 자동 동기화됩니다.
+6. 확인한 로컬 컨텍스트를 지정해 신규 등록합니다. `register`는 현재 Deployment를 다시 조회해 Secret·PVC 참조와 노드 배치를 확인합니다.
+   `kubectl create --dry-run=server -k` 결과에서 AppProject·Application 이름과 순서, Git 저장소, 공유 리소스 보호 설정을 확인한 뒤
+   같은 컨텍스트와 디렉터리에 `kubectl create -k`를 실행합니다. 등록 후 새 배포 태그는 자동 동기화됩니다.
 
    ```bash
-   test -n "$registration" &&
-     kubectl -n argocd create --dry-run=server -k "$registration" &&
-     kubectl -n argocd create -k "$registration"
+   python -B infrastructure/gitops/scripts/release/local_release.py register --context "$local_context"
    ```
 
    이미 같은 이름이 있으면 덮어쓰지 않습니다. 여러 리소스의 생성은 하나의 트랜잭션이 아니므로 도중에 실패하면 AppProject와 Application의 실제 상태를 먼저 확인합니다.
