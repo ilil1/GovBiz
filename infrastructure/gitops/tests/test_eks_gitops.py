@@ -13,7 +13,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from infrastructure.gitops.argocd.scripts.platform_argo import argo_units
+from infrastructure.gitops.scripts.argocd.registration import argo_units
 from infrastructure.gitops.scripts.release import local_release
 from test_legacy_overlay import runtime_overlay
 import yaml

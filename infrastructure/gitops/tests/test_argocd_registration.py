@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import yaml
 
-from infrastructure.gitops.argocd.scripts import platform_argo as argo
+from infrastructure.gitops.scripts.argocd import registration as argo
 from infrastructure.gitops.scripts.release import platform_release as release
 from infrastructure.gitops.scripts.helm import official_charts as official
 from infrastructure.gitops.scripts.release.app_manifests import build
@@ -283,7 +283,7 @@ class PlatformArgoTests(unittest.TestCase):
             out = Path(directory) / "app.yaml"
             inventory_file.write_text(json.dumps({"kind": "List", "items": rows}))
             names.write_text("secret/langfuse-runtime\nsecret/langfuse-storage\n")
-            args = ["platform_argo", "--inventory", str(inventory_file), "--profile", "langfuse",
+            args = ["registration", "--inventory", str(inventory_file), "--profile", "langfuse",
                     "--fresh", "--secret-names", str(names), "--revision", self.sha, "--output", str(out)]
             version = yaml.safe_load(self.files[official.UPSTREAM + "/langfuse/chart.lock.yaml"])["version"]
             ref = "refs/remotes/origin/" + official.branch("langfuse", "eks", version)
@@ -308,7 +308,7 @@ class PlatformArgoTests(unittest.TestCase):
 
     def test_fresh_cli_requires_explicit_profile_and_no_existing_application(self):
         for args in ([], ["--profile", "redis"], ["--profile", "qdrant", "--profile", "prefect"]):
-            with patch("sys.argv", ["platform_argo", "--fresh", "--inventory", "input", "--output", "out",
+            with patch("sys.argv", ["registration", "--fresh", "--inventory", "input", "--output", "out",
                                     "--revision", self.sha, *args]), patch("sys.stderr", io.StringIO()):
                 with self.assertRaises(SystemExit):
                     argo.main()

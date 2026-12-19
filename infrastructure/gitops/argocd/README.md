@@ -28,7 +28,7 @@ Autoscaler는 [플랫폼 초기 설치 목록](applications/eks/platform/Kustomi
 - 로컬 전용 프로젝트는 웹을 포함한 통합 앱과 Langfuse입니다. 로컬 Langfuse에는 EKS의 저장소와 버킷 Job 권한을 부여하지 않습니다.
 - 기존 PVC에 연결하는 로컬 독립 평가는 [별도 프로젝트](projects/local-evaluation/govbiz-evaluation.yaml)를 사용합니다.
 
-[공식 차트 신규 설치 도구](scripts/platform_argo.py)는 Application의 대상 네임스페이스를 기준으로 기존 리소스와 충돌하는지 확인합니다. 개별 공식 차트는 [신규 설치 절차](../docs/platform-argo.md#공식-차트-신규-설치)를 따릅니다.
+[공식 차트 신규 설치 도구](../scripts/argocd/registration.py)는 Application의 대상 네임스페이스를 기준으로 기존 리소스와 충돌하는지 확인합니다. 개별 공식 차트는 [신규 설치 절차](../docs/platform-argo.md#공식-차트-신규-설치)를 따릅니다.
 
 ## 배포 설정 읽기
 

@@ -18,7 +18,7 @@ from infrastructure.gitops.scripts.helm import official_charts as official
 from repository import from_origin
 
 ROOT = Path(__file__).resolve().parents[4]
-ARGO = Path(__file__).resolve().parents[1]
+ARGO = ROOT / "infrastructure/gitops/argocd"
 
 
 def git_source(project, app, expected_repo):

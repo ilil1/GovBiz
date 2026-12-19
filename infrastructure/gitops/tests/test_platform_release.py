@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import yaml
 
-from infrastructure.gitops.argocd.scripts.platform_argo import argo_units
+from infrastructure.gitops.scripts.argocd.registration import argo_units
 from infrastructure.gitops.scripts.release import platform_release as release
 from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.publication_inputs import git_bytes
