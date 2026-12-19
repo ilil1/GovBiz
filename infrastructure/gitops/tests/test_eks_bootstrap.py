@@ -4,9 +4,12 @@ import copy
 import json
 import os
 import sys
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eks"))
 import bootstrap as fresh
@@ -24,12 +27,9 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh.official, "package", side_effect=AssertionError("CI only")),
             patch.object(Path, "rglob", side_effect=AssertionError("Unexpected chart scan")),
             patch.object(fresh.gitops, "read_settings", return_value=settings),
-            patch.object(fresh.subprocess, "check_output", wraps=fresh.subprocess.check_output) as commands,
+            patch.object(fresh.subprocess, "Popen", side_effect=AssertionError("Unexpected registration render")),
         ):
             cls.rows = fresh.plan(cls.inputs, 123)
-            commands.assert_called_once()
-            if commands.call_args.args[0][:2] != ["kubectl", "kustomize"]:
-                raise AssertionError("Expected only the registration overlay")
 
     def test_fresh_resources_use_new_claims_and_no_restore_sentinels(self):
         claims = {(r["metadata"]["namespace"], r["metadata"]["name"]) for r in self.rows["claims"]}
@@ -73,7 +73,7 @@ class BootstrapTests(unittest.TestCase):
             self.assertEqual(secrets[name]["LANGFUSE_SECRET_KEY"], secrets["langfuse-runtime"]["LANGFUSE_SECRET_KEY"])
 
     def test_initialization_is_create_only_and_stops_on_an_unmanaged_object(self):
-        for row in (self.rows["claims"][0], self.rows["secrets"][0], *self.rows["apps"]):
+        for row in (self.rows["claims"][0], self.rows["secrets"][0]):
             with patch.object(fresh, "kube", return_value="uid:other") as kube:
                 with self.assertRaisesRegex(ValueError, "Unmanaged"):
                     fresh.create_once(row, "our-id")
@@ -85,6 +85,58 @@ class BootstrapTests(unittest.TestCase):
                 fresh.create_once(copy.deepcopy(row), "our-id")
                 self.assertIn("create", kube.call_args.args)
                 self.assertNotIn("private-fixture", str(kube.call_args.args))
+
+    def test_create_k_matches_committed_eks_units_in_project_first_order(self):
+        expected = fresh.platform.argo_units("eks", fresh.REPO)
+        expected[fresh.gitops.NAME][1]["spec"]["source"]["targetRevision"] = ">=1.123.0 <2.0.0"
+        seen = []
+
+        def kube(*args):
+            if "get" in args:
+                return ""
+            self.assertEqual(args[:-1], ("-n", "argocd", "create", "-k"))
+            root = Path(args[-1])
+            docs = list(yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", str(root)])))
+            for row in docs:
+                self.assertEqual(row["metadata"].pop("labels"), {"govbiz.io/bootstrap": "ours"})
+            self.assertEqual(docs, rows)
+            for project, app in zip(docs[::2], docs[1::2], strict=True):
+                name = app["metadata"]["name"]
+                self.assertEqual((project, app), expected[name])
+                seen.append(name)
+            directories.append(root)
+
+        directories = []
+        for stage in ("platform", "gateway", "apps"):
+            rows = self.rows[stage]
+            with patch.object(fresh, "kube", side_effect=kube):
+                fresh.create_registrations(rows, "ours")
+        self.assertCountEqual(seen, expected.keys())
+        self.assertEqual(len(directories), 3)
+        self.assertFalse(any(d.exists() for d in directories))
+
+    def test_resume_only_creates_missing_registration_and_rejects_foreign_ownership(self):
+        rows = self.rows["apps"]
+        with patch.object(fresh, "kube", side_effect=["", "uid:other"]) as kube:
+            with self.assertRaisesRegex(ValueError, "Unmanaged"):
+                fresh.create_registrations(rows, "ours")
+            self.assertTrue(all("get" in call.args for call in kube.call_args_list))
+        with patch.object(fresh, "kube", return_value="uid:ours") as kube:
+            fresh.create_registrations(rows, "ours")
+            self.assertTrue(all("get" in call.args for call in kube.call_args_list))
+
+        def partial(*args):
+            if "get" in args:
+                return "uid:ours" if "appproject/govbiz-eks" in args else ""
+            self.assertEqual(args[:-1], ("-n", "argocd", "create", "-k"))
+            pending = list(yaml.safe_load_all((Path(args[-1]) / "pending.yaml").read_text()))
+            self.assertEqual(pending, [rows[1]])
+            raise subprocess.CalledProcessError(1, args)
+
+        with patch.object(fresh, "kube", side_effect=partial) as kube:
+            with self.assertRaises(subprocess.CalledProcessError):
+                fresh.create_registrations(rows, "ours")
+            self.assertEqual(kube.call_count, 3)
 
     def test_failed_bucket_sync_stops_platform_readiness(self):
         status = {"status": {"operationState": {"phase": "Failed"},
@@ -99,7 +151,8 @@ class BootstrapTests(unittest.TestCase):
     def test_install_stages_are_ordered_and_failed_platform_blocks_workloads(self):
         for fail in (False, True):
             with (
-                patch.object(fresh, "create_once") as create,
+                patch.object(fresh, "create_once"),
+                patch.object(fresh, "create_registrations") as create,
                 patch.object(fresh, "kube"),
                 patch.object(fresh, "check_source"),
                 patch.object(fresh, "dispatch") as dispatch,
@@ -112,9 +165,9 @@ class BootstrapTests(unittest.TestCase):
                 else:
                     fresh.install(self.rows, "id", "manifest", "sha")
                     dispatch.assert_called_once_with("eks")
-                apps = [c.args[0]["metadata"]["name"] for c in create.call_args_list
-                        if c.args[0]["kind"] == "Application"]
-                self.assertEqual(apps[-1], "govbiz-observability" if fail else "govbiz-eks")
+                stages = ["platform"] if fail else ["platform", "gateway", "apps"]
+                self.assertEqual([call.args for call in create.call_args_list],
+                                 [(self.rows[stage], "id") for stage in stages])
 
     def test_provision_excludes_old_app_tags_and_waits_for_platform_references(self):
         sha = "a" * 40

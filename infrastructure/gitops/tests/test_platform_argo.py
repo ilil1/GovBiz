@@ -289,6 +289,10 @@ class PlatformArgoTests(unittest.TestCase):
                 self.assertFalse(out.exists())
                 git_bytes(self.root, "tag", "govbiz-values-eks/langfuse/v1.12.1", self.sha)
                 argo.main()
+            directory_out = Path(directory) / "registration"
+            with patch("sys.argv", args[:-2] + ["--output-dir", str(directory_out)]), redirect_stdout(io.StringIO()):
+                argo.main()
+            self.assertEqual(build(directory_out), list(yaml.safe_load_all(out.read_bytes())))
             project, application = yaml.safe_load_all(out.read_bytes())
             self.assertEqual(out.stat().st_mode & 0o777, 0o600)
             self.assertEqual(project["spec"]["sourceRepos"], [official.CHARTS["langfuse"][1], REPO])

@@ -93,27 +93,27 @@ def claim(ns, name, size=10):
 
 
 def plan(config, first_run=0):
+    registrations = platform.argo_units("eks", REPO)
     if config.get("images"):
         raise ValueError("Remove bootstrap images after checking the pinned images in the EKS values files")
     settings = gitops.read_settings()
     secrets_rows = list(secret_objects(config, settings))
     claims = [claim(MSA, n) for n in DATA_CHARTS] + [claim(OBS, n) for n in STORES]
     claims.append(claim(EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
-    declarations = platform.argo_units("eks", REPO)
     units = []
     for profile in DATA_CHARTS:
-        units.extend(declarations["govbiz-data-" + profile])
+        units.extend(registrations["govbiz-data-" + profile])
     inventory = platform.index_inventory(claims)
     secret_names = {row["metadata"]["name"] for row in secrets_rows}
     for profile, name in platform.OFFICIAL_APPS.items():
-        project, app = declarations[name]
+        project, app = registrations[name]
         namespace = app["spec"]["destination"]["namespace"]
         official.check_inventory(profile, namespace, inventory, secret_names, "eks")
         units.extend((project, app))
-    gateway = list(declarations["govbiz-api-gateway"])
+    gateway = list(registrations["govbiz-api-gateway"])
     return {"secrets": secrets_rows, "claims": claims,
             "platform": units, "gateway": gateway,
-            "apps": gitops.application(settings=settings, first_run=first_run, unit=declarations[gitops.NAME])}
+            "apps": gitops.application(settings=settings, first_run=first_run, unit=registrations[gitops.NAME])}
 
 
 def command(*args, data=None, timeout=90):
@@ -135,7 +135,7 @@ def wait_for(check, message, timeout=900):
     raise TimeoutError(message)
 
 
-def create_once(row, installation):
+def needs_creation(row, installation):
     meta = row["metadata"]
     ns = ["-n", meta["namespace"]] if "namespace" in meta else []
     resource = row["kind"].lower() + "/" + meta["name"]
@@ -144,9 +144,28 @@ def create_once(row, installation):
     if existing:
         if existing.partition(":")[2] != installation:
             raise ValueError("Unmanaged resource already exists: " + resource)
+        return False
+    return True
+
+
+def create_once(row, installation):
+    if not needs_creation(row, installation):
         return
+    meta = row["metadata"]
+    ns = ["-n", meta["namespace"]] if "namespace" in meta else []
     meta.setdefault("labels", {})["govbiz.io/bootstrap"] = installation
     kube(*ns, "create", "-f", "-", data=json.dumps(row))
+
+
+def create_registrations(rows, installation):
+    # Check the entire stage before writing. A concurrent create must fail, never update.
+    pending = [row for row in rows if needs_creation(row, installation)]
+    if not pending:
+        return
+    with tempfile.TemporaryDirectory(prefix="govbiz-argocd-") as directory:
+        root = Path(directory) / "registration"
+        platform.write_registration(root, pending, installation=installation)
+        kube("-n", "argocd", "create", "-k", str(root))
 
 
 def ready(rows):
@@ -180,8 +199,10 @@ def install(stages, installation, argo, sha):
         print("Preparing " + stage, flush=True)
         if stage in ("platform", "gateway", "apps"):
             check_source(sha)
-        for row in rows:
-            create_once(row, installation)
+            create_registrations(rows, installation)
+        else:
+            for row in rows:
+                create_once(row, installation)
         if stage in ("platform", "gateway"):
             wait_for(lambda rows=rows: ready(rows), "Check Argo CD " + stage)
         elif stage == "apps" and not ready(rows):

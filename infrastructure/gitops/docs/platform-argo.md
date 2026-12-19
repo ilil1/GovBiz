@@ -4,7 +4,7 @@
 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect는 [공통 AppProject](../argocd/projects/common/)를 참조합니다. Langfuse는 네임스페이스 안에서 관리하는 리소스가 달라 EKS와 로컬의 권한을 따로 관리합니다.
 
 CI는 DB 차트 경로·values 파일·태그 규칙, 공식 차트의 버전·저장소·values 브랜치, Gateway 경로를 검증합니다.
-[EKS 초기 설치](../../eks/bootstrap.md)는 [환경별 Kustomization](../argocd/README.md#등록-절차)으로 AppProject와 Application을 구성합니다.
+[EKS 초기 설치](../../eks/bootstrap.md)는 [단계별 등록 절차](../argocd/README.md#등록-절차)에 따라 누락된 AppProject와 Application만 `kubectl create -k`로 생성합니다.
 등록 전에는 설치할 커밋의 배포 입력이 최신 발행 태그와 일치하는지, 공식 차트별 원격 values 브랜치가 해당 태그와 같은 커밋을 가리키는지 확인합니다.
 Gateway는 [EKS 전용 선언](../argocd/applications/eks/govbiz-api-gateway.yaml)을 사용합니다. 복제 수는 HPA가 관리합니다.
 
@@ -111,12 +111,12 @@ fi
 python3 -B infrastructure/gitops/argocd/scripts/platform_argo.py --environment "$environment" \
   --fresh --profile "$profile" --revision "$(git rev-parse HEAD)" \
   --inventory "$dir/namespace.json" "$dir/resources.json" "$dir/argo.json" \
-  "$@" --output "$dir/$profile.yaml"
-kubectl create --dry-run=server -f "$dir/$profile.yaml"
+  "$@" --output-dir "$dir/$profile"
+kubectl -n argocd create --dry-run=server -k "$dir/$profile"
 ```
 
 위 명령은 파일 생성과 서버 측 검토까지만 진행합니다. 권한 범위와 두 소스를 검토하고 승인한 신규 설치에만
-`kubectl create -f "$dir/$profile.yaml"`을 사용합니다. Application 등록 후에는 자동 동기화가 시작됩니다.
+`kubectl -n argocd create -k "$dir/$profile"`을 사용합니다. Application 등록 후에는 자동 동기화가 시작됩니다.
 
 ## Application 최초 등록
 

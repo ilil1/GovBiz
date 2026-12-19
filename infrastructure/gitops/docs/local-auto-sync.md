@@ -60,7 +60,7 @@ DB를 과거 버전으로 되돌리는 자동 rollback은 하지 않습니다.
 1. 로컬 kind의 전용 kubeconfig·context와 대상 namespace를 확인합니다. DB·평가 결과 백업 및 복구 경로를 확보하고 기존 Application YAML도 비공개 경로에 보관합니다.
 2. 개인 포크의 6개 GHCR 패키지가 본인 소유·포크 연결·공개 상태인지 확인합니다. workflow는 패키지를 새로 만들거나 공개 범위를 바꾸지 않습니다. `MSA_RELEASE_ENABLED=true`, `LOCAL_ARGO_RELEASE_ENABLED=true`로 발행을 허용합니다. `msa-release` environment에 승인 대기가 설정되어 있다면 해당 보호 정책을 따릅니다.
 3. 코드가 기본 브랜치에 반영되고 필수 CI가 통과한 뒤 `Local Argo release`의 성공 및 `govbiz-local/*` 태그를 확인합니다. 최초 배포 태그가 없으면 Application을 적용하지 않습니다. Git 태그의 수정·삭제 제한은 GitHub 저장소 설정에서 별도로 관리하며 이 코드는 원격 보호 규칙을 변경하지 않습니다.
-4. 기존 실행 중인 Deployment를 아래처럼 내보내고 자동 Application 파일을 만듭니다. 출력은 mode `0600`이며 설정값이 들어 있으므로 Git에 넣지 않습니다.
+4. 기존 실행 중인 Deployment를 아래처럼 내보내고 로컬 AppProject와 Application만 포함하는 새 등록 디렉터리를 준비합니다. 디렉터리는 `0700`, 파일은 `0600`으로 생성하며 기존 경로는 덮어쓰지 않습니다. 이 단계에서는 클러스터를 변경하지 않습니다.
 
 ```bash
 umask 077
@@ -69,7 +69,8 @@ mkdir -p infrastructure/gitops/.local/auto-sync
 kubectl get deployments -A -o json > infrastructure/gitops/.local/auto-sync/runtime.json
 python -B infrastructure/gitops/scripts/release/local_release.py application \
   --runtime infrastructure/gitops/.local/auto-sync/runtime.json \
-  --output infrastructure/gitops/.local/auto-sync/application.yaml
+  --output-dir infrastructure/gitops/.local/auto-sync/registration
+kubectl kustomize infrastructure/gitops/.local/auto-sync/registration
 ```
 
 Argo CD는 배포 태그의 `release/kustomization.yaml`을 그대로 동기화합니다.
@@ -102,7 +103,16 @@ python -B infrastructure/gitops/scripts/release/local_release.py migrate-kustomi
 이때 과거 태그를 강제 동기화하지 않습니다. 기존 단일 Application에서는 아래 5·6단계를 건너뜁니다.
 
 5. 로컬 watcher를 종료하고 기존 웹·업무 4개·실행기 Application의 자동 sync를 끈 뒤 진행 중인 operation이 없는지 확인합니다. 해당 Application만 **리소스를 남기는 orphan 방식**으로 해제하고 기존 Argo tracking annotation/label도 해당 업무 리소스에서만 정리합니다. Prefect·관측·데이터 Application은 유지합니다. `FailOnSharedResource=true`를 끄거나 강제 동기화로 충돌을 무시하지 않습니다.
-6. 확인한 자동 Application YAML을 Argo에 적용합니다. 이 최초 관리권 이전은 별도 작업이며 생성 명령은 클러스터를 변경하지 않습니다. 이후 새로운 검증 태그는 자동 동기화됩니다.
+6. 같은 로컬 context에서 다음 명령으로 신규 등록합니다. 서버 사전 검사가 실패하면 생성하지 않습니다. 등록 후 새 배포 태그는 자동 동기화됩니다.
+
+   ```bash
+   registration=infrastructure/gitops/.local/auto-sync/registration
+   kubectl -n argocd create --dry-run=server -k "$registration" &&
+     kubectl -n argocd create -k "$registration"
+   ```
+
+   이미 같은 이름이 있으면 덮어쓰지 않습니다. 여러 리소스의 생성은 하나의 트랜잭션이 아니므로 도중에 실패하면 AppProject와 Application의 실제 상태를 먼저 확인합니다.
+
 7. `govbiz-local`의 Synced/Healthy, 두 hook 성공, 실제 digest, Ops 접수 상태, 기존 관리자 로그인·보고서·평가 이력 보존을 확인합니다. 이미지 발행이나 오프라인 렌더링 성공만으로 이 검증을 완료했다고 보고하지 않습니다.
 
 workflow의 실패한 job만 재실행하면 이전 attempt receipt를 사용하지 않으므로 태그 발행이 차단됩니다. **전체 job 재실행** 또는 새 workflow 실행을 사용합니다.

@@ -41,8 +41,9 @@ python3.13 -B infrastructure/eks/bootstrap.py "$config" --init
 python3.13 -B infrastructure/eks/bootstrap.py "$config"
 ```
 
-이 명령은 단계별 리소스 개수만 출력합니다. kubectl의 내장 Kustomize로 업무 앱의 Secret·PVC 참조를 읽고 [EKS 등록 설정](../gitops/argocd/applications/eks/Kustomization)에서 AppProject와 Application을 한 번에 준비합니다. 저장소 주소는 Git의 YAML에 고정되어 있으며 등록용 임시 Overlay를 만들지 않습니다.
-DB·외부 솔루션 차트와 Gateway Overlay는 CI에서 렌더링해 검증합니다. 설치 계획은 Application과 AppProject를 읽고 생성할 PVC와 Secret 이름을 대조합니다. 실제 설치에서는 발행 태그와 원격 values 브랜치를 확인한 뒤 등록하며, Argo CD가 배포 리소스를 생성합니다. 실제 이미지 접근 권한이나 키의 유효성은 확인하지 않습니다.
+이 명령은 단계별 리소스 개수만 출력합니다. 업무 앱의 Secret·PVC 참조를 읽을 때 EKS Overlay를 렌더링합니다.
+Argo CD 등록 계획은 Git의 [Application](../gitops/argocd/applications/eks/)과 [AppProject](../gitops/argocd/projects/) YAML을 직접 읽습니다.
+CI에서 DB·외부 솔루션 차트와 Gateway Overlay를 검증합니다. 오프라인 계획은 실제 이미지 접근 권한이나 키의 유효성을 확인하지 않습니다.
 
 ## 실제 설치
 
@@ -67,9 +68,16 @@ python3.13 -B infrastructure/eks/bootstrap.py "$config" --install "$AWS_ACCOUNT_
    도구는 Argo의 Synced·Healthy를 확인합니다. 정확한 Git revision·이미지·hook·최종 CI는 Actions의 backend job에서 확인합니다.
    최초 설치 명령은 Vercel 전환을 제외합니다. 이후 일반 main 배포는 웹 전환까지 포함합니다.
 
-## 중단 및 재시도
+## 단계별 등록과 재시도
 
-같은 입력 파일로 재실행하면 같은 설치 표시가 있는 리소스를 재사용합니다. 다른 설치의 namespace·Secret·PVC 등을 자동 인계하거나 삭제하지 않습니다.
+각 단계에서 `bootstrap.py`는 AppProject와 Application을 생성하기 전에 해당 단계의 모든 이름을 조회합니다.
+같은 설치 식별자(`govbiz.io/bootstrap`)가 있으면 건너뛰고 표시가 없거나 다르면 쓰기 전에 중단합니다.
+생성할 항목만 임시 디렉터리에 넣고 `kubectl -n argocd create -k <디렉터리>`를 실행합니다.
+Kustomize가 설치 식별자를 붙이고 입력 순서대로 각 AppProject를 해당 Application보다 먼저 등록합니다.
+Secret과 PVC는 이 입력에 포함하지 않습니다. 단계가 끝나면 임시 파일을 제거합니다.
+
+여러 리소스 생성은 하나의 트랜잭션이 아닙니다. 일부만 생성된 경우 원인을 해결한 뒤 같은 설정 파일로 다시 실행합니다.
+다른 설치의 namespace·Secret·PVC 등을 자동 인계하거나 삭제하지 않습니다.
 일부 Deployment만 있거나 동기화 이력이 있는 앱의 Deployment가 전부 사라진 경우에는 자동 신규 설치로 처리하지 않습니다.
 권한·네트워크 문제를 해결하고 실패한 Job, Application과 Actions 로그를 먼저 확인합니다. 실패한 리소스를 자동 삭제하거나 DB를 초기화하지 않습니다.
 이전 운영 데이터를 옮기는 작업은 [기존 환경 이전 절차](README.md)를 사용합니다.

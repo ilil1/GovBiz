@@ -23,6 +23,10 @@ class InfraToolchainTests(unittest.TestCase):
         for job, command in (
             ("kubernetes-manifests", "git ls-files --error-unmatch argocd/argocd-config.yaml"),
             ("kubernetes-manifests", "argocd/{applications,projects}/*/Kustomization"),
+            ("kubernetes-manifests", "kubectl create --help"),
+            ("kubernetes-manifests", "local_release.py application --help"),
+            ("kubernetes-manifests", "tests/test_evaluation_registration.py"),
+            ("kubernetes-manifests", "-k, --kustomize"),
             ("kubernetes-manifests", "for environment in eks local local-evaluation"),
             ("kubernetes-manifests", 'kubectl kustomize "argocd/applications/$environment"'),
             ("kubernetes-manifests", "argocd/projects/{common,eks,local,local-evaluation}/*.yaml"),

@@ -16,7 +16,7 @@ if __name__ == "__main__" and not __package__:
 
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
 from infrastructure.gitops.scripts.local import fork_cluster, prefect_chart
-from infrastructure.gitops.argocd.scripts.platform_argo import argo_units
+from infrastructure.gitops.argocd.scripts.platform_argo import argo_units, write_registration
 from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_INPUTS, EVALUATION_OVERLAYS
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, local_templates, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
@@ -535,6 +535,15 @@ def registered_resources(kube, ak, resources):
     return found
 
 
+def create_registration(ak, resource, *, dry_run=False):
+    # One object per request preserves UID checks and resume after response loss.
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp) / "registration"
+        write_registration(directory, [resource])
+        flags = ["--dry-run=server"] if dry_run else []
+        return pvc_restore.run(ak + ["create", *flags, "-k", str(directory), "-o", "json"])
+
+
 def register_from_restore(root, fork, *, state, restore_report, progress, **options):
     """Create only the project and inactive Applications; never request a sync."""
     result = plan_from_restore(
@@ -554,10 +563,7 @@ def register_from_restore(root, fork, *, state, restore_report, progress, **opti
     for resource in resources:
         key = (resource["kind"], resource["metadata"]["name"])
         if key not in existing:
-            admitted = pvc_restore.run(
-                ak + ["create", "--dry-run=server", "-f", "-", "-o", "json"],
-                value=resource,
-            )
+            admitted = create_registration(ak, resource, dry_run=True)
             # Admission must not enable automation or broaden the project.
             require_registered_resource(
                 {**admitted, "metadata": {**admitted["metadata"], "uid": "dry-run"}},
@@ -585,9 +591,7 @@ def register_from_restore(root, fork, *, state, restore_report, progress, **opti
         if key not in current:
             # Record before the request: a timeout can still leave a created object.
             progress["creationAttempts"].append({"kind": key[0], "name": key[1]})
-            actual = pvc_restore.run(
-                ak + ["create", "-f", "-", "-o", "json"], value=resource
-            )
+            actual = create_registration(ak, resource)
             progress["created"].append({"kind": key[0], "name": key[1]})
             require_registered_resource(actual, resource)
             current[key] = actual

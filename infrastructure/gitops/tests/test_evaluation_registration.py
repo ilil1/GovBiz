@@ -3,7 +3,11 @@
 import copy
 import io
 import json
+import subprocess
 import sys
+from pathlib import Path
+
+import yaml
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
@@ -65,6 +69,14 @@ class EvaluationRegistrationTests(unittest.TestCase):
         )
 
     def run_command(self, command, *, value=None, **options):
+        if "create" in command:
+            self.assertIsNone(value)
+            self.assertNotIn("-f", command)
+            directory = Path(command[command.index("-k") + 1])
+            self.addCleanup(lambda: self.assertFalse(directory.exists()))
+            raw = subprocess.check_output(["kubectl", "kustomize", str(directory)])
+            value, = yaml.safe_load_all(raw)
+            self.assertIn(value, release.registration_resources(self.plan))
         self.commands.append((command, copy.deepcopy(value)))
         if "get" in command:
             if "applications.argoproj.io" in command:

@@ -104,7 +104,8 @@ class ArgoDeclarations(unittest.TestCase):
             with path.open("a") as stream:
                 stream.write("  - ../common\n")
             with self.assertRaises(subprocess.CalledProcessError) as error:
-                argo_units("local", ORIGIN)
+                subprocess.check_output(["kubectl", "kustomize", str(Path(tmp) / "applications/local")],
+                                        stderr=subprocess.PIPE)
             self.assertIn(b"already registered", error.exception.stderr)
 
     def check_policy(self, app, enabled, limit):
@@ -138,6 +139,16 @@ class ArgoDeclarations(unittest.TestCase):
         self.assertEqual(sum(source["repoURL"] == ORIGIN for source in sources), 1)
         for source in sources:
             self.assertIn(source["repoURL"], scope["sourceRepos"])
+
+    def test_registration_matches_committed_kustomizations(self):
+        for env in (*AUTO, *MANUAL):
+            revision = SHA if env in MANUAL else None
+            units = argo_units(env, ORIGIN, revision=revision)
+            raw = subprocess.check_output(["kubectl", "kustomize", str(ARGO / "applications" / env)])
+            rows = yaml.safe_load_all(raw.decode().replace("REQUIRED_GIT_SHA", SHA))
+            def index(resources):
+                return {(row["kind"], row["metadata"]["name"]): row for row in resources}
+            self.assertEqual(index(rows), index(row for pair in units.values() for row in pair))
 
     def test_only_evaluation_git_sha_changes_without_temporary_overlay(self):
         for env in (*AUTO, *MANUAL):

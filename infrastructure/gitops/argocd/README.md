@@ -39,9 +39,13 @@
 
 [EKS](applications/eks/Kustomization), [로컬](applications/local/Kustomization), [독립 평가](applications/local-evaluation/Kustomization)의 Kustomization은 배포할 Application과 필요한 AppProject를 묶습니다. EKS와 로컬은 [공통 프로젝트](projects/common/Kustomization)를 함께 사용합니다.
 
-1. EKS와 로컬 등록 스크립트는 [platform_argo.py](scripts/platform_argo.py)의 `argo_units()`를 호출합니다. 이 함수는 [app_manifests.py](../scripts/release/app_manifests.py)의 공통 `build()`로 환경별 Kustomization을 렌더링하고 각 Application을 해당 AppProject와 짝지어 반환합니다. AppProject의 `sourceRepos`와 Application의 Git 소스는 `https://github.com/ilil1/GovBiz.git`로 고정합니다. 실행 대상 저장소가 다르면 등록 계획 생성을 중단합니다.
-2. [독립 평가](applications/local-evaluation/Kustomization)에서만 등록 계획을 만들 때 Python이 두 Git 소스의 `REQUIRED_GIT_SHA`를 검증한 40자리 커밋 SHA로 교체합니다. Git의 YAML 파일은 수정하지 않습니다. Prefect 공식 차트 버전과 다른 환경의 태그·브랜치는 유지합니다.
-3. 렌더링한 목록에서 요청한 배포 단위만 선택합니다. EKS에서는 같은 설치 식별자가 있는 리소스를 건너뛰고 다른 설치의 리소스가 있으면 중단합니다. 새 리소스만 `kubectl create`로 등록합니다.
+AppProject와 Application의 Git 주소는 `https://github.com/ilil1/GovBiz.git`로 고정합니다.
+
+- **EKS 최초 설치**에서 [bootstrap.py](../../eks/bootstrap.py)가 단계별로 Git의 YAML을 읽고 설치 식별자를 대조합니다. 없는 항목만 `kubectl create -k`로 등록합니다. 플랫폼 9개가 동기화되고 정상 상태가 되면 Gateway를 등록하고, Gateway가 준비되면 업무 서비스·평가 실행기를 등록합니다.
+- **[로컬 업무 서비스](../docs/local-auto-sync.md)와 [공식 차트 개별 등록](../docs/platform-argo.md)**은 `--output-dir`로 선택한 AppProject와 Application 한 쌍만 준비합니다. 운영자가 서버 사전 검사 후 `kubectl create -k`로 등록합니다. 기존 `--output`은 YAML 검토용으로 유지합니다.
+- **독립 평가**에서는 두 Git 소스의 `REQUIRED_GIT_SHA`를 검증한 40자리 커밋 SHA로 교체합니다. Prefect 공식 차트 버전과 다른 환경의 태그·브랜치는 유지합니다. [평가 등록 도구](../docs/evaluation-kubernetes.md)는 복원 기록과 UID를 확인하며 누락된 리소스만 한 건씩 `kubectl create -k`로 생성합니다. 자동 동기화는 계속 꺼져 있습니다.
+
+CI는 각 단계의 등록 입력을 렌더링해 [EKS 전체 구성](applications/eks/Kustomization)과 대조합니다. 설치 식별자와 첫 배포 태그 하한을 반영한 상태로 비교합니다.
 
 기본 구성을 오프라인으로 확인하려면 `infrastructure/gitops`에서 다음 명령을 실행합니다.
 

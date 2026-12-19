@@ -4,6 +4,7 @@ import copy
 import io
 import json
 import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -184,6 +185,24 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
 
 
 class LocalReleaseTests(unittest.TestCase):
+    def test_local_registration_directory_only_contains_the_local_pair(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "registration"
+            runtime = Path(tmp) / "runtime.json"
+            runtime.write_text("{}")
+            argv = ["local_release", "application", "--runtime", str(runtime), "--output-dir", str(directory)]
+            with (patch("sys.argv", argv), patch.object(release, "from_origin", return_value=FORK),
+                  patch.object(release, "validate_local_references") as validate):
+                release.main()
+                validate.assert_called_once_with({})
+                with self.assertRaises(FileExistsError):
+                    release.main()
+            rows = list(yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", str(directory)])))
+            self.assertEqual([row["kind"] for row in rows], ["AppProject", "Application"])
+            self.assertEqual([row["metadata"]["name"] for row in rows], ["govbiz-local"] * 2)
+            self.assertEqual(rows[1]["spec"]["source"]["tagPrefix"], release.TAG_PREFIX)
+            self.assertEqual((directory / "pending.yaml").stat().st_mode & 0o777, 0o600)
+
     @classmethod
     def setUpClass(cls):
         cls.directory = tempfile.TemporaryDirectory()

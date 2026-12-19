@@ -931,7 +931,9 @@ python3 -B infrastructure/gitops/scripts/release/evaluation_release.py \
 
 - 개인 클러스터의 소유권과 `gitops` 모드를 확인하고, 모든 이름 충돌과 다른 Application의 평가
   namespace 사용을 생성 전에 검사한다. 등록 요청은 서버 측 dry-run을 먼저 통과해야 한다.
-- `kubectl create`만 사용한다. 같은 복원 namespace UID·보고서 해시·계획 해시와 정확히 같은
+- 각 리소스를 별도 임시 디렉터리에 준비해 `kubectl create --dry-run=server -k`로 먼저 검사한다.
+  검증한 커밋 SHA를 Git 소스에만 반영하고 공식 차트 버전을 유지한다.
+  등록할 때는 AppProject부터 한 건씩 `kubectl create -k`로 생성한다. 같은 복원 namespace UID·보고서 해시·계획 해시와 정확히 같은
   선언은 재사용하지만, 기존 리소스를 덮어쓰거나 자동 채택하지 않는다. 다른 소스나 설정으로
   갱신하는 명령이 아니며, 이미 동기화한 Application은 재사용하지 않는다.
 - Application은 정확한 소스 SHA·`replicas: 0`·`automated.enabled: false`·prune/selfHeal 비활성·
