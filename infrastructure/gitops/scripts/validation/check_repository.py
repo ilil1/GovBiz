@@ -12,9 +12,9 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = (
     "README.md",
-    "bootstrap/kind/local.yaml",
+    "kind/local.yaml",
     "docs/local-auto-sync.md",
-    "bootstrap/README.md",
+    "kind/README.md",
     "applications/overlays/smoke/registry.yaml",
     "applications/overlays/smoke/kustomization.yaml",
     "applications/base/prefect-sqlite/kustomization.yaml",
@@ -55,13 +55,12 @@ def file_errors(root, repository_root=None):
     for name in MOVED:
         if (root / name).exists():
             errors.append(f"Configuration belongs at the unified repository root, not inside GitOps: {name}")
-    for obsolete in ("bootstrap/environments", "bootstrap/restore", "bootstrap/smoke"):
-        if (root / obsolete).exists():
-            errors.append(f"Obsolete initialization directory: {obsolete}")
+    if (root / "bootstrap").exists():
+        errors.append("Obsolete bootstrap directory. Use kind/local.yaml for cluster configuration.")
     if (root / "local").is_dir():
-        errors.append("Obsolete top-level local directory. Keep kind configuration under bootstrap/kind.")
+        errors.append("Obsolete top-level local directory. Keep kind configuration under kind.")
     documents = list(root.glob("*.md"))
-    for name in ("docs", "bootstrap"):
+    for name in ("docs", "kind"):
         documents.extend((root / name).rglob("*.md"))
     for document in documents:
         # Do not inspect ignored legacy services, .env files, or network resources.

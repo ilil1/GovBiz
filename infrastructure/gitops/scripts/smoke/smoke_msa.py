@@ -188,7 +188,7 @@ def main():
 
         try:
             started = True
-            run([args.kind, "create", "cluster", "--name", cluster, "--config", ROOT / "bootstrap/kind/local.yaml",
+            run([args.kind, "create", "cluster", "--name", cluster, "--config", ROOT / "kind/local.yaml",
                  "--kubeconfig", kubeconfig, "--wait", "180s"], timeout=300)
             for name, image in images.items():
                 print("Loading " + name, flush=True)

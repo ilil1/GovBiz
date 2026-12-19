@@ -28,8 +28,8 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | MySQL·Redis·Elasticsearch·RabbitMQ | [charts](charts/)의 자체 Helm 차트와 환경별 values |
 | Qdrant·Prefect Server·Langfuse | [official-charts](official-charts/)의 공식 차트 버전과 환경별 values |
 | EKS API Gateway | [../eks/api-gateway](../eks/api-gateway/)의 Kustomize 설정 |
-| 로컬 초기 실행·격리 검증 | [서비스 렌더링](scripts/local/bootstrap_apps.py) · [저장소 렌더링](scripts/local/bootstrap_data.py) · [용도별 설정](bootstrap/README.md) |
-| 개인 포크·kind·격리 검증 | [kind 설정](bootstrap/kind/local.yaml), [격리 검증](docs/msa-local.md), [로컬 자동 동기화](docs/local-auto-sync.md) |
+| 로컬 초기 실행·격리 검증 | [서비스 렌더링](scripts/local/bootstrap_apps.py) · [저장소 렌더링](scripts/local/bootstrap_data.py) · [용도별 설정](kind/README.md) |
+| 개인 포크·kind·격리 검증 | [kind 설정](kind/local.yaml), [격리 검증](docs/msa-local.md), [로컬 자동 동기화](docs/local-auto-sync.md) |
 | 실행·검증 도구와 테스트 | [scripts](scripts/)에서 실행하고 [tests](tests/)에서 동작 검증 |
 | 설치·운영 절차 | [docs](docs/)의 실행 안내와 검증 기록 |
 
@@ -84,7 +84,7 @@ Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매�
 
 | 대상 | 설정 |
 | --- | --- |
-| 로컬 초기 실행·격리 검증 | [서비스 Base](applications/base/)와 [로컬 Overlay](applications/overlays/local/)를 [격리 설정](bootstrap/README.md)과 조합 |
+| 로컬 초기 실행·격리 검증 | [서비스 Base](applications/base/)와 [로컬 Overlay](applications/overlays/local/)를 [격리 설정](applications/overlays/smoke/README.md)과 조합 |
 | 임시 DB | [로컬 Helm 차트](charts/)와 [검증용 Qdrant](applications/overlays/smoke/qdrant/)로 저장소별 임시 PVC 생성 |
 | EKS | [업무 서비스와 평가 실행기 Overlay](applications/overlays/eks/)와 [공식 Prefect Helm 차트 설정](official-charts/prefect/eks/) |
 | 로컬 평가·격리 검증 | [Prefect SQLite Base](applications/base/prefect-sqlite/)과 [평가 실행기 Base](applications/base/evaluation-runner/) |

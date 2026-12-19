@@ -1,6 +1,6 @@
 # 로컬 Kubernetes 클러스터 초기화
 
-[kind/local.yaml](kind/local.yaml)은 개발과 격리 검증에 사용할 클러스터를 구성한다.
+[kind/local.yaml](local.yaml)은 개발과 격리 검증에 사용할 클러스터를 구성한다.
 
 - [로컬 개발](../applications/overlays/local/)과 [EKS 배포](../applications/overlays/eks/)는 각각의 Kustomize Overlay를 사용한다.
 - [격리 검증](../applications/overlays/smoke/README.md)은 로컬 Overlay에 검증용 패치를 적용하고 각 저장소의 Helm 차트를 재사용한다.

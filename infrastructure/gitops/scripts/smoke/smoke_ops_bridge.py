@@ -213,7 +213,7 @@ def main():
                     "--name",
                     cluster,
                     "--config",
-                    ROOT / "bootstrap/kind/local.yaml",
+                    ROOT / "kind/local.yaml",
                     "--kubeconfig",
                     state / "kubeconfig",
                     "--wait",

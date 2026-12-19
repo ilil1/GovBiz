@@ -19,9 +19,17 @@ class RepositoryBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.make_repository(root)
-            for name in ("restore", "smoke"):
-                (root / "bootstrap" / name).mkdir()
-                self.assertIn(f"Obsolete initialization directory: bootstrap/{name}", file_errors(root))
+            (root / "bootstrap").mkdir()
+            self.assertTrue(any("Obsolete bootstrap" in error for error in file_errors(root)))
+
+    def test_kind_config_is_local_and_uses_a_pinned_node(self):
+        config = Path(__file__).resolve().parents[1] / "kind/local.yaml"
+        cluster = yaml.safe_load(config.read_text())
+        self.assertEqual(cluster["kind"], "Cluster")
+        self.assertEqual(cluster["networking"]["apiServerAddress"], "127.0.0.1")
+        node, = cluster["nodes"]
+        self.assertEqual(node["role"], "control-plane")
+        self.assertRegex(node["image"], r"^kindest/node:v[0-9.]+@sha256:[a-f0-9]{64}$")
 
     def test_workflows_reference_existing_infrastructure_scripts(self):
         root = Path(__file__).resolve().parents[3]
@@ -57,7 +65,7 @@ class RepositoryBoundaryTests(unittest.TestCase):
             )
             self.assertEqual(file_errors(root), [])
 
-    def test_kind_config_belongs_to_bootstrap_and_local_state_is_allowed(self):
+    def test_kind_config_is_required_and_local_state_is_allowed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.make_repository(root)
@@ -66,8 +74,8 @@ class RepositoryBoundaryTests(unittest.TestCase):
             self.assertEqual(file_errors(root), [])
             (root / "local").mkdir()
             self.assertTrue(any("top-level local" in error for error in file_errors(root)))
-            (root / "bootstrap/kind/local.yaml").unlink()
-            self.assertTrue(any("bootstrap/kind/local.yaml" in error for error in file_errors(root)))
+            (root / "kind/local.yaml").unlink()
+            self.assertTrue(any("kind/local.yaml" in error for error in file_errors(root)))
 
     def test_legacy_checkout_is_not_read_but_root_compose_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
