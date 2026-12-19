@@ -50,9 +50,9 @@ def inventory():
                 {"name": "data", "persistentVolumeClaim": {"claimName": claim}}
             ]
     rows += check.render_bundle(bundle())["prefect"]
-    rows += render(HELM / "govbiz-langfuse-storage", "langfuse", "govbiz-observability", {"node": "fixture"})
+    rows += official.render_langfuse_storage(argo.ROOT)
     # Existing installations had a Service for each app. Keep that inventory
-    # in this adoption fixture, independent of the storage-only chart.
+    # in this adoption fixture, independent of the current official chart.
     compose = yaml.safe_load((argo.ROOT / "infrastructure/llmops/compose.yaml").read_text())["services"]
     for app, port in (("langfuse-web", 3000), ("langfuse-worker", 3030)):
         metadata = {"name": app, "namespace": "govbiz-observability"}

@@ -1,7 +1,9 @@
 # Langfuse와 저장소의 Kubernetes 이전
 
-현재 EKS 초기 설치는 [저장소 차트](../charts/govbiz-langfuse-storage/README.md)로 저장소와 NetworkPolicy를 준비한다.
-Web과 Worker는 [공식 차트](../official-charts/langfuse/eks/values.yaml)를 통해 배포한다. 아래 수동 동기화 절차와 버전은 당시 이전 기록이다.
+[EKS 초기 설치](../../eks/bootstrap.py)는 Langfuse 공식 차트의 [저장소 설정](../official-charts/langfuse/eks/storage.yaml)을 사용한다.
+저장소 네 개가 준비되면 MinIO 버킷을 생성하고 Argo CD가 같은 차트의 [EKS 설정](../official-charts/langfuse/eks/values.yaml)으로 Web과 Worker를 배포한다.
+
+아래 수동 동기화 절차와 버전은 당시 이전 기록이다.
 
 ## 이전 작업 당시의 구성
 

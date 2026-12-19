@@ -89,7 +89,7 @@ Argo CD는 `helm.valueFiles`로 환경별 파일을 읽습니다. 이미지 매�
 | 임시 DB | [로컬 Helm 차트](charts/)와 [업무 검증용 공식 Qdrant 차트 설정](official-charts/qdrant/integration-test/values.yaml)로 저장소별 임시 PVC 생성 |
 | EKS | [업무 서비스와 평가 실행기 Overlay](applications/overlays/eks/)와 [공식 Prefect Helm 차트 설정](official-charts/prefect/eks/) |
 | 로컬 독립 평가 배포 | [공식 Prefect 차트의 기존 PVC 설정](official-charts/prefect/local/existing-pvc.yaml)과 [평가 실행기 Overlay](applications/overlays/local/evaluation-runner/) |
-| Langfuse의 PostgreSQL·Redis·ClickHouse·MinIO | [Langfuse 저장소 Helm 차트](charts/govbiz-langfuse-storage/) |
+| Langfuse의 PostgreSQL·Redis·ClickHouse·MinIO | [Langfuse 공식 차트의 EKS 초기 설치 설정](official-charts/langfuse/eks/storage.yaml) |
 
 독립 평가 배포는 공식 Helm 차트로 Prefect를 렌더링하고, 실행기는 Kustomize로 구성합니다. 두 Deployment는 기존 SQLite·결과 PVC에 각각 연결하고 복제 수 0으로 시작합니다. Argo CD Multiple Sources로 공식 차트와 Git의 배포 설정을 직접 연결합니다. 신규 설치에는 `local/values.yaml`을 사용하고 기존 SQLite를 연결할 때는 `local/existing-pvc.yaml`을 추가로 적용합니다. Git 소스는 두 설정 파일과 [NetworkPolicy](official-charts/prefect/local/networkpolicy.yaml)를 함께 제공합니다. [로컬 통합 배포](applications/overlays/local/kustomization.yaml)는 실행기 Overlay만 포함하고 복제 수를 1개로 지정합니다. Prefect는 별도로 관리합니다. [평가 배포 절차](docs/evaluation-kubernetes.md)에서 실행 조건과 Secret 참조를 확인합니다.
 로컬 평가 상태 조회와 백업은 각 Application이 해당 배포 경로를 가리키는지 확인합니다. 경로가 다르면 상태 조회에 주의가 표시되고 백업은 중단됩니다. 기존 Application이나 PVC를 자동으로 변경하지 않습니다.

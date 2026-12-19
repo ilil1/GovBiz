@@ -19,10 +19,9 @@ from infrastructure.gitops.scripts.release.platform_release import verify_baseli
 
 ROOT = gitops.ROOT
 EKS = ROOT / "infrastructure/eks"
-CHARTS = ROOT / "infrastructure/gitops/charts"
 REPO = gitops.Fork(gitops.release.SOURCE).url
 MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
-STORES = ("postgres", "redis", "clickhouse", "minio")
+STORES = platform.official.LANGFUSE_STORES
 ARGO_HASH = "1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448"
 IMAGES = ("mc",)
 EXTERNAL = ("OPENAI_API_KEY", "DATA_GO_KR_SERVICE_KEY", "KSTARTUP_API_KEY", "MSIT_API_KEY",
@@ -93,12 +92,6 @@ def claim(ns, name, size=10):
                      "resources": {"requests": {"storage": f"{size}Gi"}}}}
 
 
-def render(path, ns, values):
-    result = subprocess.run(["helm", "template", "govbiz", str(path), "-n", ns, "-f", "-"],
-                            input=json.dumps(values), text=True, check=True, capture_output=True, timeout=60)
-    return [row for row in yaml.safe_load_all(result.stdout) if row]
-
-
 def databases():
     for profile in platform.DATA_CHARTS:
         source = platform.data_source(REPO, profile, "eks")
@@ -135,8 +128,7 @@ def plan(config, first_run=0):
         raise ValueError("Supply pinned images for " + ", ".join(IMAGES))
     settings = gitops.read_settings()
     secrets_rows = list(secret_objects(config, settings))
-    storage = render(CHARTS / "govbiz-langfuse-storage", OBS,
-                     {"freshStorage": True, "replicas": dict.fromkeys(STORES, 1)})
+    storage = platform.official.render_langfuse_storage(ROOT)
     claims = [claim(MSA, n) for n in platform.DATA_CHARTS] + [claim(OBS, n) for n in STORES]
     claims.append(claim(EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
     files = {p.relative_to(ROOT).as_posix(): p.read_bytes()

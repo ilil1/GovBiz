@@ -85,6 +85,49 @@ def render(checkout, sources, namespace, helm="helm"):
     return [obj for obj in yaml.load_all(raw, Loader=UniqueLoader) if obj]
 
 
+LANGFUSE_STORES = ("postgres", "redis", "clickhouse", "minio")
+
+
+def render_langfuse_storage(root, helm="helm"):
+    """Render only the official chart's EKS prerequisites, before bucket creation."""
+    directory = root / UPSTREAM / "langfuse"
+    files = {p.relative_to(root).as_posix(): p.read_bytes()
+             for p in (directory / "chart.lock.yaml", *directory.glob("*.tgz"))}
+    lock, _ = package(files, "langfuse")
+    archive = directory / f"langfuse-{lock['version']}.tgz"
+    output = subprocess.check_output([
+        helm, "template", "govbiz-observability", str(archive), "-n", "govbiz-observability",
+        "-f", str(directory / "eks/values.yaml"), "-f", str(directory / "eks/storage.yaml"),
+        "--show-only", "templates/extra-manifests.yaml",
+    ], timeout=45)
+    rows = [row for row in yaml.load_all(output, Loader=UniqueLoader) if row]
+    validate_langfuse_storage(rows)
+    return rows
+
+
+def validate_langfuse_storage(rows):
+    policies = {"deny-all", "langfuse-web-ingress", "langfuse-app-egress"}
+    policies.update(name + "-ingress" for name in LANGFUSE_STORES)
+    expected = {("NetworkPolicy", name) for name in policies} | {("ConfigMap", "clickhouse-memory")}
+    expected.update((kind, name) for kind in ("Service", "StatefulSet") for name in LANGFUSE_STORES)
+    if (len(rows) != len(expected) or {(r["kind"], r["metadata"]["name"]) for r in rows} != expected
+            or any(r["metadata"]["namespace"] != "govbiz-observability" for r in rows)):
+        raise ValueError("Unexpected Langfuse storage resources")
+    for row in rows:
+        if row["kind"] != "StatefulSet":
+            continue
+        name, spec = row["metadata"]["name"], row["spec"]
+        pod = spec["template"]["spec"]
+        container, = pod["containers"]
+        claims = [v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"] if "persistentVolumeClaim" in v]
+        refs = [v["valueFrom"]["secretKeyRef"] for v in container["env"] if "valueFrom" in v]
+        if (spec["replicas"] != 1 or spec.get("volumeClaimTemplates") or claims != [name]
+                or pod["nodeSelector"] != {"govbiz.io/workload-pool": "observability"}
+                or not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", container["image"])
+                or refs != [{"name": "langfuse-storage", "key": name.upper() + "_PASSWORD"}]):
+            raise ValueError("Unexpected Langfuse storage configuration for " + name)
+
+
 class ChartMismatch(ValueError):
     """Only report resource identities and field names, never inventory values."""
 

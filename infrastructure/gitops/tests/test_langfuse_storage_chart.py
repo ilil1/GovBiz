@@ -1,133 +1,75 @@
-"""Render the Langfuse backing stores without starting services or using live data."""
+"""Check the upstream Langfuse extraManifests without contacting Kubernetes."""
 
 import copy
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
 
+from infrastructure.gitops.scripts.argocd import official_charts as official
+
 ROOT = Path(__file__).resolve().parents[3]
-CHART = ROOT / "infrastructure/gitops/charts/govbiz-langfuse-storage"
 
 
 class LangfuseStorageChartTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.values = yaml.safe_load((CHART / "values.yaml").read_text())
-        cls.values["node"] = "fixture-control-plane"
-        cls.objects = cls.render(cls.values)
+        cls.objects = official.render_langfuse_storage(ROOT)
 
-    @staticmethod
-    def render(values, failure=False):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "values.yaml"
-            path.write_text(yaml.safe_dump(values))
-            result = subprocess.run(
-                [
-                    "helm",
-                    "template",
-                    "langfuse",
-                    str(CHART),
-                    "--namespace",
-                    "govbiz-observability",
-                    "-f",
-                    str(path),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        if failure:
-            if result.returncode == 0:
-                raise AssertionError("unsafe values rendered")
-            return
-        if result.returncode:
-            raise AssertionError(result.stderr)
-        return list(yaml.safe_load_all(result.stdout))
-
-    def test_four_dormant_services_use_original_images_and_do_not_own_data_or_keys(self):
-        compose = yaml.safe_load((ROOT / "infrastructure/llmops/compose.yaml").read_text())[
-            "services"
-        ]
-        workloads = [r for r in self.objects if r["kind"] in {"Deployment", "StatefulSet"}]
-        self.assertEqual(len(workloads), 4)
-        self.assertEqual(sum(r["kind"] == "StatefulSet" for r in workloads), 4)
-        self.assertFalse(
-            any(r["kind"] in {"PersistentVolumeClaim", "Secret", "Namespace"} for r in self.objects)
-        )
-        for resource in workloads:
-            name = resource["metadata"]["name"]
-            spec = resource["spec"]["template"]["spec"]
-            self.assertEqual(resource["spec"]["replicas"], 0)
-            self.assertEqual(spec["containers"][0]["image"], compose[name]["image"])
-            self.assertEqual(spec["containers"][0]["resources"], self.values["resources"][name])
-            if name == "minio":
-                self.assertEqual(spec["containers"][0]["resources"]["requests"]["memory"], "128Mi")
-                self.assertEqual(spec["containers"][0]["resources"]["limits"]["memory"], "512Mi")
-            self.assertFalse(spec["automountServiceAccountToken"])
-            self.assertTrue(spec["securityContext"]["runAsNonRoot"])
-            self.assertNotIn("fsGroup", spec["securityContext"])
-            self.assertNotIn("volumeClaimTemplates", resource["spec"])
-        self.assertTrue(
-            all(r["spec"]["type"] == "ClusterIP" for r in self.objects if r["kind"] == "Service")
-        )
-
-    def test_fresh_install_uses_only_storage_services_and_existing_secret(self):
-        stores = {"postgres", "clickhouse", "redis", "minio"}
-        rows = self.render({"freshStorage": True, "replicas": dict.fromkeys(stores, 1)})
-        self.assertEqual({r["kind"] for r in rows}, {"Service", "StatefulSet", "NetworkPolicy", "ConfigMap"})
+    def test_storage_keeps_images_claims_secret_keys_and_placement(self):
+        compose = yaml.safe_load((ROOT / "infrastructure/llmops/compose.yaml").read_text())["services"]
+        stores = {"postgres", "redis", "clickhouse", "minio"}
+        self.assertEqual(len(self.objects), 16)
+        self.assertEqual({row["kind"] for row in self.objects},
+                         {"Service", "StatefulSet", "NetworkPolicy", "ConfigMap"})
         for kind in ("Service", "StatefulSet"):
-            self.assertEqual({r["metadata"]["name"] for r in rows if r["kind"] == kind}, stores)
-        for row in rows:
+            self.assertEqual({r["metadata"]["name"] for r in self.objects if r["kind"] == kind}, stores)
+        for row in self.objects:
+            if row["kind"] == "Service":
+                self.assertEqual(row["spec"]["type"], "ClusterIP")
             if row["kind"] != "StatefulSet":
                 continue
             name = row["metadata"]["name"]
             pod = row["spec"]["template"]["spec"]
+            container, = pod["containers"]
+            self.assertEqual(container["image"], compose[name]["image"])
+            self.assertFalse(pod["automountServiceAccountToken"])
+            self.assertTrue(pod["securityContext"]["runAsNonRoot"])
+            self.assertEqual(pod["nodeSelector"], {"govbiz.io/workload-pool": "observability"})
             self.assertEqual(row["spec"]["replicas"], 1)
+            self.assertNotIn("volumeClaimTemplates", row["spec"])
             self.assertEqual(pod["volumes"][0]["persistentVolumeClaim"]["claimName"], name)
-            refs = [v["valueFrom"]["secretKeyRef"] for v in pod["containers"][0]["env"] if "valueFrom" in v]
+            refs = [v["valueFrom"]["secretKeyRef"] for v in container["env"] if "valueFrom" in v]
             self.assertEqual(refs, [{"name": "langfuse-storage", "key": name.upper() + "_PASSWORD"}])
-
-    def test_restored_data_required_and_existing_schema_and_redis_persistence_preserved(self):
-        for resource in self.objects:
-            if resource["kind"] != "StatefulSet":
-                continue
-            pod = resource["spec"]["template"]["spec"]
-            container = pod["containers"][0]
-            name = resource["metadata"]["name"]
-            init = pod["initContainers"][0]
-            self.assertTrue(init["volumeMounts"][0]["readOnly"])
-            self.assertIn(".govbiz-langfuse-restore.json", init["command"][-1])
-            self.assertIn(container["image"], init["command"][-1])
-            self.assertEqual(pod["volumes"][0]["persistentVolumeClaim"]["claimName"], name)
+            if name == "minio":
+                self.assertEqual(container["resources"]["requests"]["memory"], "128Mi")
+                self.assertEqual(container["resources"]["limits"]["memory"], "512Mi")
             if name == "redis":
                 self.assertNotIn("--appendonly yes", container["command"][-1])
-            if name == "clickhouse":
-                self.assertIn("metadata/default.sql", init["command"][-1])
-                self.assertNotIn("format_version.txt", init["command"][-1])
 
-    def test_missing_node_mutable_images_multiple_writers_and_shared_claims_rejected(self):
-        for field, value in [
-            ("node", ""),
-            ("existingStorageSecret", ""),
-            ("images", self.values["images"] | {"postgres": "postgres:17"}),
-            ("replicas", self.values["replicas"] | {"redis": 2}),
-            ("claims", self.values["claims"] | {"redis": "postgres"}),
-        ]:
-            with self.subTest(field=field):
-                self.render(self.values | {field: value}, failure=True)
-        active = copy.deepcopy(self.values)
-        active["replicas"] = {key: 1 for key in active["replicas"]}
-        self.assertEqual(
-            sum(
-                r["spec"]["replicas"] == 1
-                for r in self.render(active)
-                if r["kind"] in {"Deployment", "StatefulSet"}
-            ),
-            4,
-        )
+    def test_reject_unexpected_writers_images_secrets_claims_or_policy_loss(self):
+        for change in ("writer", "image", "secret", "claim", "policy", "node"):
+            with self.subTest(change=change):
+                rows = copy.deepcopy(self.objects)
+                spec = next(r["spec"] for r in rows if r["kind"] == "StatefulSet"
+                            and r["metadata"]["name"] == "redis")
+                pod = spec["template"]["spec"]
+                container = pod["containers"][0]
+                if change == "writer":
+                    spec["replicas"] = 2
+                elif change == "image":
+                    container["image"] = "redis:latest"
+                elif change == "secret":
+                    ref = next(v["valueFrom"]["secretKeyRef"] for v in container["env"] if "valueFrom" in v)
+                    ref["name"] = "other"
+                elif change == "claim":
+                    pod["volumes"][0]["persistentVolumeClaim"]["claimName"] = "postgres"
+                elif change == "node":
+                    pod["nodeSelector"] = {}
+                else:
+                    rows = [r for r in rows if r["metadata"]["name"] != "deny-all"]
+                with self.assertRaises(ValueError):
+                    official.validate_langfuse_storage(rows)
 
     def test_evaluation_ingress_requires_namespace_and_runner_and_storage_has_no_public_route(self):
         policies = {

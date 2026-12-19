@@ -110,7 +110,7 @@ GitHub에서 위 브랜치와 태그의 쓰기 권한을 배포 작업으로 한
 | Langfuse | `govbiz-observability`에 PostgreSQL·Redis·ClickHouse·MinIO 및 Secret 2개 필요 | 웹·worker를 새로 설치하고 외부 저장소에 연결. 해당 저장소의 데이터를 비우지 않음 |
 
 EKS는 `govbiz-ebs-gp3`, 로컬은 기본 StorageClass를 사용합니다. 각 namespace와 필요한 NetworkPolicy는
-미리 준비합니다. Langfuse의 접근 URL은 환경별 `langfuse.nextauth.url`로 지정합니다. 기본값은 `http://localhost:13000`입니다.
+미리 준비합니다. EKS 초기 설치 스크립트는 [공식 차트의 추가 매니페스트](../official-charts/langfuse/eks/storage.yaml)로 저장소와 네트워크 정책을 먼저 준비합니다. 독립 실행하는 `--fresh`는 기존처럼 준비된 저장소를 사용합니다. Langfuse의 접근 URL은 환경별 `langfuse.nextauth.url`로 지정합니다. 기본값은 `http://localhost:13000`입니다.
 `langfuse-runtime`, `langfuse-storage`의 키와 MinIO 버킷 `langfuse`, 서비스 연결 및 초기화 권한을 확인합니다.
 새 차트는 DB 마이그레이션을 실행할 수 있으므로 새 설치 전용 저장소를 준비합니다.
 도구는 Service 이름·포트와 Secret 이름만 검사합니다. Secret 본문은 내보내지 않습니다.

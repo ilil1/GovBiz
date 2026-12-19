@@ -223,11 +223,13 @@ jobs:
                               "-f", str(chart / "environments/integration-test/values.yaml")],
                              stdout=subprocess.DEVNULL, check=True)
           PYTHON
-      - name: Lint Langfuse storage chart
+      - name: Lint upstream Langfuse and EKS storage prerequisites
         run: |
           set -euo pipefail
-          helm lint charts/govbiz-langfuse-storage --namespace govbiz-observability --set freshStorage=true --strict
-          helm lint charts/govbiz-langfuse-storage --namespace govbiz-observability --set node=fixture-control-plane --strict
+          cd official-charts/langfuse
+          helm lint *.tgz --namespace govbiz-observability --strict -f local/values.yaml
+          helm lint *.tgz --namespace govbiz-observability --strict -f eks/values.yaml
+          helm lint *.tgz --namespace govbiz-observability --strict -f eks/values.yaml -f eks/storage.yaml
 
   merge-readiness:
     name: Required CI / Infra

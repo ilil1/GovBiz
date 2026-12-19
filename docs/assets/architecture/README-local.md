@@ -36,7 +36,7 @@ Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개�
 근거: [서비스 Kustomize Base](../../../infrastructure/gitops/applications/base/),
 [로컬 Prefect 공식 차트의 SQLite 연결 설정](../../../infrastructure/gitops/official-charts/prefect/local/existing-pvc.yaml),
 [평가 실행기 Overlay](../../../infrastructure/gitops/applications/overlays/local/evaluation-runner/),
-[Langfuse 저장소 차트·PVC 계약](../../../infrastructure/gitops/charts/govbiz-langfuse-storage/README.md).
+[Langfuse 로컬 연결 설정](../../../infrastructure/gitops/official-charts/langfuse/local/values.yaml).
 
 ### Argo CD도 kind 안에서 실행
 
