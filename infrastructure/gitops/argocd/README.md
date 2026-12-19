@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | [EKS 기반 리소스](applications/eks/foundation/) | 업무용 Namespace 3개, StorageClass 1개, PVC 11개 | [Kustomize](../cluster/eks/) 자동 동기화 |
 | [배포 검증 권한](applications/eks/release-rbac/) | EKS CodeBuild 조회 권한 | 최초 배포 요청 전 자동 |
-| [applications/eks](applications/eks/) · [projects/eks](projects/eks/) | 업무·실행기 1개, Gateway 1개, DB·외부 솔루션 9개 | 각각 자동 |
-| [applications/local](applications/local/) · [projects/local](projects/local/) | 웹·업무·실행기 1개, 선택 가능한 DB·외부 솔루션 9개 | 등록한 단위별 자동 |
+| [applications/eks](applications/eks/) · [projects/eks](projects/eks/) | 업무 4개·실행기 1개, Gateway 1개, DB·외부 솔루션 9개 | 각각 자동 |
+| [applications/local](applications/local/) · [projects/local](projects/local/) | 웹·업무 4개·실행기 1개, 선택 가능한 DB·외부 솔루션 9개 | 등록한 단위별 자동 |
 | [applications/local-evaluation](applications/local-evaluation/) · [projects/local-evaluation](projects/local-evaluation/) | 기존 PVC에 연결하는 Prefect와 평가 실행기 2개 | 수동 |
 | [Autoscaler Application](applications/eks/platform/cluster-autoscaler/) · [AppProject](projects/eks/cluster-autoscaler/) | AWS 준비 시 초기 설치 도구가 등록하는 EKS 노드 자동 확장 Deployment | 자동 |
 
@@ -35,7 +35,7 @@ Autoscaler는 [필수 플랫폼 목록](applications/eks/platform/Kustomization)
 
 ## 배포 설정 읽기
 
-- [govbiz-eks](applications/eks/services/govbiz-eks.yaml)는 `release` 경로에서 배포 태그를 추적합니다. Core와 AI의 복제 수는 HPA가 관리합니다.
+- [업무 서비스와 평가 실행기](applications/eks/services/)는 각각 전용 태그와 `release/<서비스>` 경로를 추적합니다. [변경 대상 선정과 배포 순서](../../eks/docs/argo-cd.md#서비스별-배포)를 참고하세요. Core와 AI의 복제 수는 HPA가 관리합니다.
 - [API Gateway](applications/eks/gateway/govbiz-api-gateway.yaml)는 별도 태그의 Kustomize 경로를 추적합니다.
 - [Core MySQL](applications/eks/platform/govbiz-data-core-mysql.yaml)은 공통 Helm 차트와 Core 전용 values를 참조합니다.
 - [Langfuse](applications/eks/platform/langfuse/govbiz-observability.yaml)는 공식 차트와 Git의 [EKS values](../official-charts/langfuse/eks/values.yaml)를 연결합니다. 차트 버전을 변경하면 잠금 파일과 해당 Application의 두 소스 버전을 함께 확인합니다.
@@ -56,7 +56,7 @@ Autoscaler는 [필수 플랫폼 목록](applications/eks/platform/Kustomization)
 
 AppProject와 Application의 Git 주소는 `https://github.com/ilil1/GovBiz.git`로 고정합니다.
 
-- **[EKS 최초 설치](../../eks/docs/bootstrap.md#단계별-등록과-재시도)**는 `foundation` → `release-rbac` → `platform` → `gateway` → [services](applications/eks/services/) 순으로 등록합니다. 배포 검증 권한의 동기화와 실제 권한 확인 후 `target=bootstrap` 실행 한 번으로 플랫폼 설정과 업무 이미지·배포 태그를 병렬 발행합니다. 플랫폼 9개와 Gateway가 모두 정상 동기화되어야 업무 등록 단계로 넘어갑니다. 설치 도구는 실행 ID·소스 SHA·대상 클러스터와 최신 태그를 확인한 뒤 `kubectl create -k`로 업무 서비스를 등록합니다.
+- **[EKS 최초 설치](../../eks/docs/bootstrap.md#단계별-등록과-재시도)**는 `foundation` → `release-rbac` → `platform` → `gateway` → [services](applications/eks/services/) 순으로 등록합니다. 배포 검증 권한의 동기화와 실제 권한 확인 후 `target=bootstrap` 실행 한 번으로 플랫폼 설정과 업무 이미지·배포 태그를 병렬 발행합니다. 플랫폼 9개와 Gateway가 모두 정상 동기화되어야 업무 등록 단계로 넘어갑니다. 설치 도구는 실행 ID·소스 SHA·대상 클러스터와 최신 태그를 확인한 뒤 서비스별 하위 디렉터리에서 `kubectl create -k`를 실행합니다. Ops, Catalog, AI, Core, 평가 실행기 순서로 각 동기화가 끝난 뒤 다음 Application을 등록합니다.
 - **[로컬 업무 서비스](../docs/local-auto-sync.md)**는 `local_release.py register --context <로컬 컨텍스트>`로 등록합니다. 현재 Secret·PVC 참조와 서버 사전 검사 결과를 확인하고 `kubectl create -k`를 실행합니다.
 - **[로컬 공식 차트 선택 설치](../docs/platform-argo.md#application-최초-등록)** 시 기존 워크로드와 PVC 충돌 여부를 직접 확인하고 제품별 경로에서 서버 사전 검사 후 등록합니다.
 - **독립 평가**에서는 두 Git 소스의 `REQUIRED_GIT_SHA`를 검증한 40자리 커밋 SHA로 교체합니다. Prefect 공식 차트 버전과 다른 환경의 태그·브랜치는 유지합니다. [평가 등록 도구](../docs/evaluation-kubernetes.md)는 복원 기록과 UID를 확인하며 누락된 리소스만 한 건씩 `kubectl create -k`로 생성합니다. 자동 동기화는 계속 꺼져 있습니다.
@@ -85,4 +85,4 @@ EKS 업무 앱은 Git에 선언한 태그 범위와 Core·AI의 HPA 복제 수 �
 ## EKS 대시보드와 퇴거 보호
 
 [대시보드](dashboard/)는 Argo CD Core 설치 후 [기존 접속 절차](../../eks/docs/argocd-dashboard.md)에 따라 별도로 적용합니다.
-`govbiz-eks`는 서비스와 실행기의 PDB 5개를 동기화합니다. 나머지 8개는 각 제품의 Helm Application이 관리합니다. [기존 설치의 AppProject 변경](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)을 먼저 확인하세요.
+각 서비스 Application이 자체 PDB를 한 개씩 동기화합니다. 나머지 8개는 각 제품의 Helm Application이 관리합니다. [기존 설치의 AppProject 변경](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)을 먼저 확인하세요.

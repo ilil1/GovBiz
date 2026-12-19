@@ -48,8 +48,10 @@ REQUIRED = (
     *(f"argocd/projects/{env}/qdrant/govbiz-data-qdrant.yaml" for env in ("eks", "local")),
     *(f"official-charts/{profile}/eks/pdb/{file}" for profile in ("prefect", "qdrant")
       for file in ("Chart.yaml", "values.yaml", "templates/pdb.yaml")),
-    *(f"argocd/{kind}/{env}/services/govbiz-{env}.yaml"
-      for kind in ("applications", "projects") for env in ("eks", "local")),
+    *(f"argocd/{kind}/local/services/govbiz-local.yaml" for kind in ("applications", "projects")),
+    *(f"argocd/{kind}/eks/services/{service}/{file}" for kind in ("applications", "projects")
+      for service in ("core-service", "catalog-service", "ai-service", "ops-service", "evaluation-runner")
+      for file in ("Kustomization", "govbiz-" + service.removesuffix("-service") + ".yaml")),
     "official-charts/qdrant/local/values.yaml",
     "official-charts/qdrant/integration-test/values.yaml",
     "official-charts/prefect/integration-test/values.yaml",

@@ -243,6 +243,8 @@ class EksReleaseTests(unittest.TestCase):
         )
         commands = "\n".join(step.get("run", "") for step in backend["steps"])
         self.assertNotIn("release.py rollout", commands)
+        self.assertEqual(backend["steps"][0]["with"]["fetch-depth"], "0")
+        self.assertEqual(commands.count('--plan "$RUNNER_TEMP/selection.json"'), 2)
         self.assertIn("gitops.py publish", commands)
         self.assertIn("gitops.py wait", commands)
         self.assertLess(commands.index("gitops.py preflight"), commands.index("release.py publish"))
@@ -353,7 +355,7 @@ class EksReleaseTests(unittest.TestCase):
         expected = {
             "govbiz-msa": ("apps", "deployments", ["core-service", "catalog-service", "ai-service", "ops-service"]),
             "govbiz-evaluation": ("apps", "deployments", ["evaluation-runner"]),
-            "argocd": ("argoproj.io", "applications", ["govbiz-eks"]),
+            "argocd": ("argoproj.io", "applications", ["govbiz-ops", "govbiz-catalog", "govbiz-ai", "govbiz-core", "govbiz-evaluation-runner"]),
         }
         scope = project["spec"]
         group = "rbac.authorization.k8s.io"

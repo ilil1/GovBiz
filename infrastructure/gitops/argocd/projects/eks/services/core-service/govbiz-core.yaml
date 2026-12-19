@@ -1,0 +1,21 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: govbiz-core
+  namespace: argocd
+spec:
+  sourceRepos:
+  - https://github.com/ilil1/GovBiz.git
+  destinations:
+  - server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+  - group: apps
+    kind: Deployment
+  - group: ''
+    kind: Service
+  - group: autoscaling
+    kind: HorizontalPodAutoscaler
+  - group: policy
+    kind: PodDisruptionBudget

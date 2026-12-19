@@ -41,7 +41,11 @@ from infrastructure.gitops.scripts.release.local_release import (
 )
 from repository import Fork
 
-NAME = "govbiz-eks"
+OPS = "ops-service"
+RUNNER = "evaluation-runner"
+ORDER = (OPS, "catalog-service", "ai-service", "core-service", RUNNER)
+APPS = {service: "govbiz-" + service.removesuffix("-service") for service in ORDER}
+DECLARATIONS = ROOT / "infrastructure/gitops/argocd/applications/eks/services"
 TAG_PREFIX = "govbiz-eks/"
 LANGFUSE_ORIGIN = "http://langfuse-web.govbiz-observability.svc.cluster.local:3000"
 TRACE_KEYS = ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
@@ -399,7 +403,10 @@ def connect():
 
 def check_application(app, settings=None):
     settings = read_settings() if settings is None else settings
-    ignores = replica_ignores(settings)
+    service = next((k for k, v in APPS.items() if v == app["metadata"]["name"]), None)
+    release.require(service is not None, "Unexpected Argo application target")
+    name = APPS[service]
+    ignores = [r for r in replica_ignores(settings) if r["name"] == service]
     spec = app["spec"]
     source = spec.get("source", {})
     release.require(
@@ -409,16 +416,16 @@ def check_application(app, settings=None):
         "Argo source overrides must not replace the tested Git inputs",
     )
     release.require(
-        app["metadata"]["name"] == NAME and app["metadata"].get("namespace") == "argocd"
-        and spec.get("project") == NAME
+        app["metadata"]["name"] == name and app["metadata"].get("namespace") == "argocd"
+        and spec.get("project") == name
         and spec.get("destination")
-        == {"server": "https://kubernetes.default.svc", "namespace": "govbiz-msa"},
+        == {"server": "https://kubernetes.default.svc", "namespace": "govbiz-evaluation" if service == RUNNER else "govbiz-msa"},
         "Unexpected Argo application target",
     )
     release.require(
         source.get("repoURL") == Fork(release.SOURCE).url
-        and source.get("path") == "release"
-        and source.get("tagPrefix") == TAG_PREFIX
+        and source.get("path") == "release/" + service
+        and source.get("tagPrefix") == name + "/"
         and re.fullmatch(r">=1\.(?:0|[1-9][0-9]*)\.0 <2\.0\.0", source.get("targetRevision") or ""),
         "Unexpected Argo source",
     )
@@ -446,30 +453,23 @@ def bootstrap_release():
 def check_installation(settings):
     """Compare the Application to live workloads before build and again before tag publication."""
     bounds = replica_bounds(settings)
-    app = kube("argocd", "application", NAME)
-    if bootstrap_release():
-        release.require(app is None, "First release requires an absent Application")
-        for ns, name, _ in release.TARGETS:
-            release.require(kube(ns, "deployment", name) is None,
-                            "First release requires all five Deployments absent")
-        path = ROOT / "infrastructure/gitops/argocd/applications/eks/services" / f"{NAME}.yaml"
-        declared = yaml.safe_load(path.read_text())
-        return check_application(declared, settings)
-    values = check_application(app, settings)
-    managed = public_environment(settings)
-    release.require(
-        not app.get("operation")
-        and app.get("status", {}).get("operationState", {}).get("phase") != "Running",
-        "Finish the existing Argo operation before publishing another release",
-    )
+    initial = bootstrap_release()
+    for service, name in APPS.items():
+        app = kube("argocd", "application", name)
+        if initial:
+            release.require(app is None, "First release requires an absent Application")
+            app = yaml.safe_load((DECLARATIONS / service / f"{name}.yaml").read_text())
+        values = check_application(app, settings)
+        release.require(app["metadata"]["name"] == name, "Unexpected Argo application target")
+        release.require(not app.get("operation") and
+                        app.get("status", {}).get("operationState", {}).get("phase") != "Running",
+                        "Finish the existing Argo operation before publishing another release")
     rows = [kube(ns, "deployment", name) for ns, name, _ in release.TARGETS]
-    if all(row is None for row in rows):
-        status = app.get("status", {})
-        release.require(not status.get("history") and not status.get("operationState")
-                        and status.get("sync", {}).get("status") != "Synced",
-                        "Missing workloads after a previous sync; inspect Argo CD")
+    if initial:
+        release.require(not any(rows), "First release requires all five Deployments absent")
         return values
     release.require(all(rows), "Incomplete installation; inspect Argo CD before publishing")
+    managed = public_environment(settings)
     for (_, name, _), row in zip(release.TARGETS, rows):
         release.require(
             running_replicas(row, bounds),
@@ -541,8 +541,8 @@ def preflight():
             [(namespace, "create", "jobs", None), (namespace, "create", "pods", "exec")]
         )
     forbidden.extend(
-        ("argocd", verb, "applications.argoproj.io/" + NAME, None)
-        for verb in ("patch", "update", "delete")
+        ("argocd", verb, "applications.argoproj.io/" + app_name, None)
+        for app_name in APPS.values() for verb in ("patch", "update", "delete")
     )
     for namespace, verb, resource, subresource in forbidden:
         # kubectl exits 1 for a denied request, which is the required result here.
@@ -600,6 +600,107 @@ def validate_rendered_runtime(resources, values, settings):
     release.require(not expected, "Missing workload or hook in the rendered release")
 
 
+def rendered_inputs(sha):
+    """Group overlay output by owner, including replacements and shared patches."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        write_files(root, tracked_files(ROOT, sha, SOURCE_PATHS))
+        rows = build(root / APP_PATH / "overlays/eks")
+    result = {name: [] for name in ORDER}
+    for row in rows:
+        name = row["metadata"]["name"]
+        if row["kind"] == "Job":
+            name = OPS
+        elif row["kind"] == "PodDisruptionBudget":
+            name = row["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"]
+        result[name].append(row)
+    return result
+
+
+def selection(sha):
+    if bootstrap_release():
+        return dict(sourceSha=sha, build=list(ORDER), deploy=list(ORDER), reuse={})
+    builds, deploy, reuse, baselines = [], [], {}, {}
+    rendered = {sha: rendered_inputs(sha)}
+    for ns, name, mapping in release.TARGETS:
+        app = kube("argocd", "application", APPS[name])
+        status = app["status"]
+        sync = status["sync"]
+        revision = sync["revision"]
+        release.require(sync["status"] == "Synced" and status["health"]["status"] == "Healthy"
+                        and re.fullmatch("[0-9a-f]{40}", revision)
+                        and status["operationState"]["phase"] == "Succeeded",
+                        "Recover the previous release before deploying " + name)
+        previous = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
+        release.validate_receipt(previous)
+        base = previous["sourceSha"]
+        baselines[name] = revision
+        row = kube(ns, "deployment", name)
+        template = row["spec"]["template"]
+        live = {c["name"]: c["image"] for c in template["spec"]["containers"]}
+        release.require(template["metadata"]["annotations"]["govbiz.io/source-sha"] == base
+                        and all(live.get(c) == previous["images"][image] for c, image in mapping.items()),
+                        "Live Deployment differs from the published revision: " + name)
+        if git_bytes(ROOT, "diff", "--name-only", base, sha, "--", *release.build_paths(name)):
+            builds.append(name)
+            deploy.append(name)
+        else:
+            reuse[name] = previous["images"][name]
+            if base not in rendered:
+                rendered[base] = rendered_inputs(base)
+            if rendered[base][name] != rendered[sha][name]:
+                deploy.append(name)
+    return dict(sourceSha=sha, build=builds, deploy=[n for n in ORDER if n in deploy],
+                reuse=reuse, baselines=baselines)
+
+
+def service_files(files, selected, kubectl="kubectl"):
+    """Partition the validated bundle; each resource has exactly one application owner."""
+    groups = {name: [] for name in selected}
+    for name in selected:
+        for row in yaml.safe_load_all(files[f"release/{name}.yaml"]):
+            if row["kind"] != "Job":
+                groups[name].append(row)
+    for row in yaml.safe_load_all(files["release/disruption-budgets.yaml"]):
+        owner = row["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"]
+        if owner in groups:
+            groups[owner].append(row)
+    if OPS in selected or RUNNER in selected:
+        for row in yaml.safe_load_all(files["release/ops-service.yaml"]):
+            if row["kind"] != "Job":
+                continue
+            prepare = row["metadata"]["name"].endswith("-prepare")
+            owner = OPS if OPS in selected and (prepare or RUNNER not in selected) else RUNNER
+            if owner == RUNNER:
+                row["metadata"]["name"] = row["metadata"]["name"].replace(OPS, RUNNER)
+            groups[owner].append(row)
+    result = {key: value for key, value in files.items() if not key.startswith("release/")}
+    for name, rows in groups.items():
+        unit = release_files({name: rows})
+        rendered = render_release(unit, kubectl=kubectl)
+        release.require(sorted(map(encoded, rendered)) == sorted(map(encoded, rows)),
+                        "Service rendering changed validated resources: " + name)
+        for path, payload in unit.items():
+            result[path.replace("release/", f"release/{name}/")] = payload
+    return result
+
+
+def point_services(record, services):
+    """Never move a published tag. Bootstrap publishes all pointers before registration."""
+    version = record["tag"].removeprefix(TAG_PREFIX)
+    revision = record["gitopsRevision"]
+    release.require(re.fullmatch(r"v1\.[1-9][0-9]*\.[1-9][0-9]*", version)
+                    and re.fullmatch("[0-9a-f]{40}", revision), "Invalid service release")
+    url = Fork(release.SOURCE).url
+    release.require(set(services) <= set(record["selection"]["deploy"]), "Unselected service tag")
+    stored = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
+    release.require(stored == {key: value for key, value in record.items() if key != "gitopsRevision"},
+                    "Release receipt differs from the published commit")
+    refs = [f"{revision}:refs/tags/{APPS[n]}/{version}" for n in services]
+    release.check(record["sourceSha"])
+    git_bytes(ROOT, "push", "--atomic", url, *refs)
+
+
 def publish(sha, receipt, kubectl="kubectl"):
     checks = []
     release.check(sha, evidence=checks)
@@ -611,11 +712,18 @@ def publish(sha, receipt, kubectl="kubectl"):
     record = json.loads(receipt.read_text())
     validate_record(record, sha)
     tag = release_tag(int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"]))
+    plan = record["selection"]
+    release.require(plan == selection(sha), "Service selection changed during the build")
+    release.require(all(record["images"][name] == image for name, image in plan["reuse"].items()),
+                    "Reused digest differs from the live service release")
+    if not plan["deploy"]:
+        print("No EKS workload inputs changed.")
+        return
     files = bundle(ROOT, record, tag, kubectl)
     files["source-checks.json"] = encoded(checks)
 
     def recheck():
-        for name in release.COMPONENTS:
+        for name in plan["build"]:
             release.require(
                 record["images"][name].endswith(
                     "@" + str(release.digest("govbiz-demo/" + name, "git-" + sha))
@@ -630,9 +738,12 @@ def publish(sha, receipt, kubectl="kubectl"):
         release.check(sha, evidence=confirmed)
         release.require(confirmed == checks, "Required CI evidence changed before tag publication")
 
+    payload = service_files(files, plan["deploy"], kubectl)
     revision = publish_tag(
-        ROOT, Fork(release.SOURCE), sha, tag, files, recheck, tag_prefix=TAG_PREFIX
+        ROOT, Fork(release.SOURCE), sha, tag, payload, recheck, tag_prefix=TAG_PREFIX
     )
+    if bootstrap_release():
+        point_services({**record, "tag": tag, "gitopsRevision": revision}, plan["deploy"])
     receipt.write_text(
         json.dumps({**record, "tag": tag, "gitopsRevision": revision}, indent=2) + "\n"
     )
@@ -665,13 +776,18 @@ def synced(app, record, deployments, settings=None):
         for r in operation["syncResult"].get("resources", [])
         if r.get("kind") == "Job"
     }
-    if any(
-        hooks.get("ops-service-release-" + phase, {}).get("hookPhase") != "Succeeded"
-        for phase in ("prepare", "resume")
-    ):
+    selected = record["selection"]["deploy"]
+    phases = {}
+    if OPS in selected or RUNNER in selected:
+        phases["prepare"] = OPS if OPS in selected else RUNNER
+        phases["resume"] = RUNNER if RUNNER in selected else OPS
+    if any(hooks.get(owner + "-release-" + phase, {}).get("hookPhase") != "Succeeded"
+           for phase, owner in phases.items() if owner in deployments):
         return False
     managed = public_environment(settings)
     for _, name, mapping in release.TARGETS:
+        if name not in deployments:
+            continue
         row = deployments[name]
         if not row or not deployment_ready(row, bounds):
             return False
@@ -699,6 +815,10 @@ def wait(sha, receipt, timeout=None):
     with diagnostic_stage("wait.receipt"):
         record = json.loads(receipt.read_text())
         validate_record(record, sha)
+        selected = record["selection"]["deploy"]
+        if not selected:
+            release.check(sha)
+            return
         release.require(
             re.fullmatch(r"[a-f0-9]{40}", record.get("gitopsRevision", "")), "Missing GitOps revision"
         )
@@ -709,35 +829,38 @@ def wait(sha, receipt, timeout=None):
     with diagnostic_stage("wait.settings"):
         settings = read_settings(ROOT, sha)
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with diagnostic_stage("wait.source"):
-            release.require(
-                release.gate.api(f"repos/{release.SOURCE}/git/ref/heads/main")["object"]["sha"] == sha,
-                "Source superseded while waiting for Argo CD",
-            )
-        with diagnostic_stage("wait.application", NAME):
-            app = kube("argocd", "application", NAME)
-            if app is None and bootstrap_release():
-                time.sleep(15)
-                continue
-        deployments = {}
-        for ns, name, _ in release.TARGETS:
+    for name in selected:
+        if not bootstrap_release():
+            with diagnostic_stage("wait.timeout"):
+                if time.monotonic() >= deadline:
+                    raise ValueError("Argo sync timed out; Vercel promotion is blocked")
+            with diagnostic_stage("wait.publish", APPS[name]):
+                point_services(record, [name])
+        ns = next(ns for ns, service, _ in release.TARGETS if service == name)
+        while time.monotonic() < deadline:
+            with diagnostic_stage("wait.source"):
+                release.require(
+                    release.gate.api(f"repos/{release.SOURCE}/git/ref/heads/main")["object"]["sha"] == sha,
+                    "Source superseded while waiting for Argo CD",
+                )
+            with diagnostic_stage("wait.application", APPS[name]):
+                app = kube("argocd", "application", APPS[name])
+                if app is None and bootstrap_release():
+                    time.sleep(15)
+                    continue
             with diagnostic_stage("wait.deployment", name):
-                deployments[name] = kube(ns, "deployment", name)
-        with diagnostic_stage("wait.verify"):
-            ready = synced(app, record, deployments, settings)
-        if ready:
-            print(
-                json.dumps({"event": "eks_gitops_checkpoint", "stage": "wait.argo_verified"}),
-                flush=True,
-            )
-            with diagnostic_stage("wait.final_ci"):
-                release.check(sha)
-            print("Argo CD synced the exact release; both hooks and all five Deployments succeeded.")
-            return
-        time.sleep(15)
-    with diagnostic_stage("wait.timeout"):
-        raise ValueError("Argo sync timed out; Vercel promotion is blocked")
+                row = kube(ns, "deployment", name)
+            with diagnostic_stage("wait.verify"):
+                if app["metadata"]["name"] == APPS[name] and synced(app, record, {name: row}, settings):
+                    break
+            time.sleep(15)
+        else:
+            with diagnostic_stage("wait.timeout"):
+                raise ValueError("Argo sync timed out; Vercel promotion is blocked")
+    print(json.dumps({"event": "eks_gitops_checkpoint", "stage": "wait.argo_verified"}), flush=True)
+    with diagnostic_stage("wait.final_ci"):
+        release.check(sha)
+    print("Argo CD verified the selected Deployments and their release hooks.")
 
 
 def main():
@@ -745,10 +868,14 @@ def main():
     parser.add_argument("command", choices=("preflight", "publish", "wait"))
     parser.add_argument("--sha")
     parser.add_argument("--receipt", type=Path)
+    parser.add_argument("--plan", type=Path)
     args = parser.parse_args()
     with diagnostic_stage(args.command):
         if args.command == "preflight":
             preflight()
+            plan = selection(args.sha)
+            args.plan.write_bytes(encoded(plan))
+            print(json.dumps({key: plan[key] for key in ("build", "deploy")}))
         elif args.command == "publish":
             connect()
             publish(args.sha, args.receipt)

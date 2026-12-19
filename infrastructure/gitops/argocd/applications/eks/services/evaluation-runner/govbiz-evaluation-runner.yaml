@@ -1,30 +1,17 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: govbiz-eks
+  name: govbiz-evaluation-runner
   namespace: argocd
 spec:
-  project: govbiz-eks
-  ignoreDifferences:
-  - group: apps
-    kind: Deployment
-    namespace: govbiz-msa
-    name: ai-service
-    jsonPointers:
-    - /spec/replicas
-  - group: apps
-    kind: Deployment
-    namespace: govbiz-msa
-    name: core-service
-    jsonPointers:
-    - /spec/replicas
+  project: govbiz-evaluation-runner
   destination:
     server: https://kubernetes.default.svc
-    namespace: govbiz-msa
+    namespace: govbiz-evaluation
   source:
     repoURL: https://github.com/ilil1/GovBiz.git
-    path: release
-    tagPrefix: govbiz-eks/
+    path: release/evaluation-runner
+    tagPrefix: govbiz-evaluation-runner/
     targetRevision: '>=1.0.0 <2.0.0'
   syncPolicy:
     automated:
@@ -33,7 +20,6 @@ spec:
       selfHeal: false
     syncOptions:
     - FailOnSharedResource=true
-    - RespectIgnoreDifferences=true
     retry:
       limit: 5
       backoff:

@@ -45,13 +45,13 @@ flowchart LR
     A --> L[GitHub Actions · 변경된 대상별 Git 태그 발행]
     L --> M[Argo CD · Gateway Kustomize 자동 동기화]
     L --> N[Argo CD · DB와 외부 서비스별 Helm 자동 동기화]
-    B --> C[ECR 이미지 5개 · 고정 digest]
+    B --> C[변경된 이미지 빌드 · 기존 digest 재사용]
     C --> D[Kustomize 렌더링 · CI/ECR 재확인]
     D --> E[불변 Git 태그에 앱 Kustomization 발행]
     E --> F[Argo CD가 Kustomize로 운영 설정 반영]
-    F --> G[PreSync 접수 중지 · 진행 평가 확인 · migration]
-    G --> H[EKS 앱 5개 갱신]
-    H --> I[PostSync 평가 연결 확인 · 접수 복구]
+    F --> G[평가 관련 변경 시 PreSync]
+    G --> H[선택한 서비스 순차 갱신]
+    H --> I[평가 관련 변경 시 PostSync]
     I --> J[정확한 Git revision · hook · 이미지 확인]
     J --> K[Vercel 빌드 · CI 재확인 · promote]
 ```
@@ -84,14 +84,14 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   설정한 운영자 GitHub 숫자 ID를 **하나의 필터 그룹**에서 모두 만족해야 한다.
   GitHub `eks-production` 환경도 main만 허용한다. 허용 운영자 변경은 배포 권한 변경이다.
   PR·다른 운영자가 시작한 실행은 배포 실행기에 연결하지 않는다.
-- ECR: Core·Catalog·AI·Ops·evaluation-runner를 `git-<전체 SHA>` immutable 태그로 발행한다.
+- ECR: 빌드 입력이 바뀐 서비스만 `git-<전체 SHA>` immutable 태그로 발행한다.
   같은 태그가 있으면 digest를 재사용하며, Kubernetes에는 태그가 아닌 digest를 전달한다.
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
 - Git 배포 설정: `gitops.py publish`가 검증된 소스 SHA의 [EKS Overlay](../../gitops/applications/overlays/eks/)를 Kustomize로 렌더링해
   `govbiz-eks/v1.RUN.ATTEMPT` 불변 태그를 발행한다. 기존 태그 덮어쓰기·배포 브랜치 갱신은 하지 않는다.
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
-- Argo CD: `govbiz-eks` Application이 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
-  태그의 `release/` Kustomization을 그대로 렌더링한다.
+- Argo CD: [서비스별 Application 5개](argo-cd.md#서비스별-배포)가 각자 전용 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
+  태그의 `release/<서비스>/` Kustomization을 그대로 렌더링한다.
   공통 환경변수는 Base에서 읽는다. EKS Overlay의 서비스별 `deployment-patch.yaml`에서 환경변수, 노드 배치,
   CPU·메모리, Secret 이름·키와 실행기 결과 PVC 이름을 관리한다. Core와 AI의 자동 확장 정책은 각 서비스의 `hpa.yaml`에 둔다.
   Ops API와 `ops-sync`가 한 환경 설정을 사용하고 PreSync·PostSync Job도 기본적으로 이를 상속한다.
@@ -100,7 +100,7 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 - CI 재확인: CodeBuild 내부에서도 GitHub Actions가 제공한 수명이 짧은 토큰으로
   동일 SHA·최신 main·필수 CI를 다시 확인한다. 토큰은 로그·이미지·AWS Secret으로 저장하지 않는다.
   CI 실패·재실행·누락·API 오류는 발행·배포를 중단한다.
-- EKS에서는 Core·Catalog·AI·Ops·평가 실행기까지 Deployment 5개를 갱신한다.
+- EKS에서는 코드나 최종 배포 설정이 변경된 서비스만 갱신한다.
   `ops-sync`는 Ops Pod에서 함께 실행한다. DB·큐·검색 엔진·Langfuse·PVC·네트워크 기반 자원은 별도 관리한다.
 - Vercel: 동일 커밋의 웹·shared 소스만 Production 설정으로 빌드하고 `--skip-domain`으로
   운영 주소 전환을 보류한다. 빌드 후 main SHA와 필수 CI를 다시 검사한 뒤 `promote`한다.
@@ -109,9 +109,9 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 
 전체 workflow와 CodeBuild를 각각 직렬화하며 새 push로 실행 중인 workflow를 취소하지 않는다.
 오래된 SHA는 이미지·태그 발행 및 Vercel 전환 전에 거절한다. 같은 SHA의 이미지는 재사용하지만,
-새 workflow 실행·attempt는 새 배포 태그와 hook 감사 이력을 만든다. 기존 태그의 성공을 새 배포 성공으로 사용하지 않는다.
-`gitops.py wait`는 정확한 Git revision의 Synced/Healthy, PreSync·PostSync 성공,
-5개 Deployment의 관측 generation·Ready·컨테이너별 이미지 digest를 확인한다.
+배포 입력이 동일하면 새 업무 태그를 만들지 않는다.
+`gitops.py wait`는 정확한 Git revision의 Synced/Healthy, 해당하는 PreSync·PostSync 성공,
+선택된 Deployment의 관측 generation·Ready·컨테이너별 이미지 digest를 확인한다.
 업무 서비스는 각 컨테이너에 Git에서 관리하는 공개 환경변수가 정확한 값으로 한 번씩 있는지도 확인한다.
 배포 전후에 노드 배치를 Overlay와 대조하고 Secret 참조·평가 결과 PVC 이름을 Application과 대조한다.
 실패·시간 초과·main 변경 시 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
@@ -145,7 +145,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 빈 클러스터에서 시작할 때는 [신규 설치](bootstrap.md) 순서를 따른다. 아래 2·3·5·6·8단계의 AWS 및 GitHub 기반 설정을 준비한 뒤
 `bootstrap.py`를 실행한다. 도구가 Argo CD 설치, RBAC와 Application 등록, 최초 EKS 배포를 담당한다.
 첫 설치는 Argo CD를 설치하고 [기반 리소스](../../gitops/cluster/eks/)와 배포 검증 권한의 동기화를 확인한 뒤 `target=bootstrap`을 한 번 요청한다. 플랫폼 설정과 업무 배포 설정을 같은 실행에서 병렬로 발행하고, 플랫폼과 Gateway 동기화 후 업무 Application을 등록한다.
-이 실행은 업무 Application과 Deployment 5개가 없는 환경에서만 이미지와 태그를 먼저 발행한다. CodeBuild는 클러스터를 읽기만 하며 설치 도구가 `services`를 등록하면 정확한 GitOps 커밋과 이미지, 훅을 확인한다.
+이 실행은 업무 Application 5개와 Deployment 5개가 없는 환경에서만 이미지와 태그를 먼저 발행한다. CodeBuild는 클러스터를 읽기만 하며 설치 도구가 `services`를 등록하면 정확한 GitOps 커밋과 이미지, 훅을 확인한다.
 `target=bootstrap`은 설치 도구 전용이다. 단독 실행하면 등록을 기다리다가 시간 초과될 수 있다.
 기존 환경의 `target=eks`는 Argo 소유권 검사를 유지한다. 두 방식 모두 웹 전환을 제외한다. 일반 자동 배포와 `target=all`은 웹 전환까지 수행한다.
 
@@ -162,7 +162,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
    새 VPC·노드·DB·OIDC provider는 만들지 않는다. 기존 동명 ECR 저장소를 삭제해서 맞추지 않는다.
 4. [최초 설치](bootstrap.md)에서 등록한 Argo CD와 AppProject·Application 상태를 확인한다.
    Argo CD가 [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)를 먼저 동기화한다.
-   CodeBuild 그룹은 지정한 Deployment 5개와 `argocd/govbiz-eks` Application만 `get`으로 조회한다.
+   CodeBuild 그룹은 지정한 Deployment 5개와 서비스별 Application 5개만 `get`으로 조회한다.
    실제 CodeBuild 역할로 쓰기 권한이 거절되는지 확인한다.
 5. 개인 GitHub 저장소 `ilil1/GovBiz`의 **Settings → Environments → `eks-production`**을 만들고
    deployment branch를 **`main`만** 허용한다. CodeBuild 프로젝트와 GitHub App도 이 저장소로 제한한다.

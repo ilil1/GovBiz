@@ -198,7 +198,13 @@ def digest(repository, tag):
     return None
 
 
-def publish(sha, output):
+def build_paths(service):
+    if service == "evaluation-runner":
+        return RUNNER_PATHS
+    return SERVICE_PATHS.get(service, ("backend/" + service,))
+
+
+def publish(sha, output, plan=None):
     check(sha)
     account, region, cluster = settings()
     registry = f"{account}.dkr.ecr.{region}.amazonaws.com"
@@ -207,23 +213,29 @@ def publish(sha, output):
         == sha,
         "Checkout does not match the tested source",
     )
-    images = {}
+    plan = plan or {"sourceSha": sha, "build": list(COMPONENTS), "deploy": list(COMPONENTS), "reuse": {}}
+    require(plan["sourceSha"] == sha and set(plan["build"]) <= set(plan["deploy"]) <= set(COMPONENTS)
+            and set(plan["reuse"]) == set(COMPONENTS) - set(plan["build"]), "Invalid service selection")
+    images = dict(plan["reuse"])
     with tempfile.TemporaryDirectory() as temp:
         # Keep login credentials outside the checkout and remove them on exit.
         docker_env = {**os.environ, "DOCKER_CONFIG": temp + "/docker"}
-        password = run("aws", "ecr", "get-login-password", capture_output=True).stdout
-        run(
-            "docker",
-            "login",
-            "--username",
-            "AWS",
-            "--password-stdin",
-            registry,
-            input=password,
-            env=docker_env,
-            capture_output=True,
-        )
+        if plan["build"]:
+            password = run("aws", "ecr", "get-login-password", capture_output=True).stdout
+            run(
+                "docker",
+                "login",
+                "--username",
+                "AWS",
+                "--password-stdin",
+                registry,
+                input=password,
+                env=docker_env,
+                capture_output=True,
+            )
         for service in COMPONENTS:
+            if service not in plan["build"]:
+                continue
             check(sha)
             repository, tag = "govbiz-demo/" + service, "git-" + sha
             info = aws(
@@ -238,10 +250,7 @@ def publish(sha, output):
                 source.mkdir()
                 runner = service == "evaluation-runner"
                 shared = service in SERVICE_PATHS
-                archive(
-                    sha, RUNNER_PATHS if runner else SERVICE_PATHS[service] if shared
-                    else ("backend/" + service,), source
-                )
+                archive(sha, build_paths(service), source)
                 context = source if runner or shared else source / "backend" / service
                 dockerfile = (
                     source / "infrastructure/llmops/Dockerfile.runner"
@@ -276,6 +285,7 @@ def publish(sha, output):
         "account": account,
         "cluster": cluster,
         "images": images,
+        "selection": plan,
     }
     output.write_text(json.dumps(record, indent=2) + "\n")
 
@@ -396,6 +406,7 @@ def main():
     )
     parser.add_argument("--sha")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--plan", type=Path)
     parser.add_argument("--deployment-url-file", type=Path)
     args = parser.parse_args()
     if args.command == "gate":
@@ -403,7 +414,8 @@ def main():
     elif args.command == "check":
         check(args.sha)
     elif args.command == "publish":
-        publish(args.sha, args.output)
+        require(args.plan is not None, "Preflight service selection required")
+        publish(args.sha, args.output, json.loads(args.plan.read_text()))
     elif args.command == "web-source":
         web_source(args.sha, args.output)
     else:

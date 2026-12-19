@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-ops
+  namespace: argocd
+spec:
+  project: govbiz-ops
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  source:
+    repoURL: https://github.com/ilil1/GovBiz.git
+    path: release/ops-service
+    tagPrefix: govbiz-ops/
+    targetRevision: '>=1.0.0 <2.0.0'
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - FailOnSharedResource=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

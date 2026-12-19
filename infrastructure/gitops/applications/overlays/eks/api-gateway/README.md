@@ -73,7 +73,7 @@ Langfuse DB·Redis·MinIO·ClickHouse와 Prefect에는 외부 경로를 추가�
 ## 적용 순서
 
 1. 대상 EKS의 기존 Gateway·VPC origin·ALB 및 Langfuse 프로젝트 ID를 확인한다.
-   현재 Deployment 환경설정과 `argocd/govbiz-eks` Application을 복구용으로 보관한다.
+   현재 Deployment 환경설정과 서비스별 Argo CD Application을 복구용으로 보관한다.
 2. 별도 origin 비밀값을 위 Secret에 등록하고 Gateway 설정·Ingress의 `/_langfuse` 경로를 적용한다.
    Gateway egress와 Langfuse ingress의 namespace·Pod selector·3000 포트를 함께 반영한다.
    기존 관측 서비스를 직접 관리하는 환경에서는 해당 NetworkPolicy만 갱신하며 저장소를 재설치하지 않는다.

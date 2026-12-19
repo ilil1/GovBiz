@@ -1,0 +1,36 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-core
+  namespace: argocd
+spec:
+  project: govbiz-core
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  source:
+    repoURL: https://github.com/ilil1/GovBiz.git
+    path: release/core-service
+    tagPrefix: govbiz-core/
+    targetRevision: '>=1.0.0 <2.0.0'
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    syncOptions:
+    - FailOnSharedResource=true
+    - RespectIgnoreDifferences=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+  ignoreDifferences:
+  - group: apps
+    kind: Deployment
+    namespace: govbiz-msa
+    name: core-service
+    jsonPointers:
+    - /spec/replicas

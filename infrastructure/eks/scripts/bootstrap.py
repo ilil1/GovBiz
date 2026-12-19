@@ -130,7 +130,7 @@ def plan(config):
         names.append(OFFICIAL_APPS[profile])
     return {"secrets": secrets_rows, "claims": claims,
             "platform": registration_names(names), "gateway": registration_names(["govbiz-api-gateway"]),
-            "apps": registration_names([gitops.NAME])}
+            "apps": registration_names(gitops.APPS.values())}
 
 
 def command(*args, data=None, timeout=90):
@@ -175,7 +175,7 @@ def create_once(row, installation):
 
 
 AUTOSCALER = ROOT / official.UPSTREAM / "cluster-autoscaler"
-REGISTRATION_PATHS = {"foundation": "foundation", "release-rbac": "release-rbac", "platform": "platform", "gateway": "gateway", "apps": "services",
+REGISTRATION_PATHS = {"foundation": "foundation", "release-rbac": "release-rbac", "platform": "platform", "gateway": "gateway", **{n: "services/" + n for n in gitops.ORDER},
                       "autoscaler": "platform/cluster-autoscaler"}
 
 
@@ -332,7 +332,28 @@ def first_release(sha, account, run_id):
     check_source(sha)
     if record["tag"] != tag or latest_release() != (ref, revision):
         raise ValueError("First EKS release changed before registration")
+    if record["selection"]["deploy"] != list(gitops.ORDER):
+        raise ValueError("First release must include all services")
+    def pointers_ready():
+        if check_service_tags(revision, tag):
+            return True
+        check_bootstrap_run(run_id, sha)
+        return False
+
+    wait_for(pointers_ready, "Check initial service tags")
+    check_source(sha)
     return revision
+
+
+def check_service_tags(revision, tag):
+    version = tag.removeprefix(gitops.TAG_PREFIX)
+    refs = [f"refs/tags/{name}/{version}" for name in gitops.APPS.values()]
+    output = command("git", "ls-remote", "--refs", "origin", *refs)
+    if not output:
+        return False
+    if sorted(line.split() for line in output.splitlines()) != sorted([[revision, ref] for ref in refs]):
+        raise ValueError("Verify all five service tags before registration")
+    return True
 
 
 def check_release_roles(*, required):
@@ -437,6 +458,8 @@ def install(stages, installation, argo, sha, account):
     for row in stages["secrets"]:
         if row["metadata"]["namespace"] == "argocd":
             create_once(row, installation)
+    if kube("-n", "argocd", "get", "application/govbiz-eks", "--ignore-not-found", "-o", "name"):
+        raise ValueError("Transition the existing govbiz-eks Application before registering service owners")
     sync_foundation(stages, installation, sha)
     for row in stages["secrets"]:
         if row["metadata"]["namespace"] != "argocd":
@@ -456,13 +479,16 @@ def install(stages, installation, argo, sha, account):
             wait_for_platform(sha, run_id)
         elif stage == "apps" and run_id is not None:
             revision = first_release(sha, account, run_id)
+        if stage == "apps":
+            # Do not let a new runner accept work before Ops and HTTP services are ready.
+            for service, name in gitops.APPS.items():
+                pair = registration_names([name])
+                create_registrations(service, pair, installation)
+                wait_for(lambda: ready(pair, revision), "Check Argo CD " + name, timeout=7200)
+            continue
         create_registrations(stage, rows, installation)
         if stage in ("platform", "gateway"):
             wait_for(lambda rows=rows: ready(rows), "Check Argo CD " + stage)
-        elif stage == "apps" and not ready(rows, revision):
-            if not revision:
-                dispatch("eks")
-            wait_for(lambda rows=rows: ready(rows, revision), "Check the EKS release and Argo CD", timeout=7200)
 
 
 def check_source(sha):

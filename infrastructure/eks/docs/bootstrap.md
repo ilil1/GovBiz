@@ -69,15 +69,15 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 3. 설치 도구가 기존 리소스 소유권을 확인하고 필수 CI를 통과한 main 커밋을 `deploy/eks/foundation`에 발행합니다. 전용 Application을 등록하면 Argo CD가 [업무용 Namespace 3개, StorageClass, PVC 11개](../../gitops/cluster/eks/)를 Kustomize로 동기화합니다. 설치 도구가 해당 리비전의 Synced 상태와 실제 리소스를 확인한 뒤 업무용 Secret을 생성합니다.
    `WaitForFirstConsumer` 정책으로 첫 Pod가 배치될 때 EBS가 연결됩니다. 이 단계에서만 PVC가 Pending인 동안 Application의 Progressing 상태를 허용합니다.
 4. 설치 도구가 필수 CI를 통과한 main 커밋을 `origin`의 `deploy/eks/release-rbac` 브랜치에 발행하고 전용 AppProject와 Application을 등록합니다. Argo CD가 [Kustomize 설정](../../gitops/argocd/release-rbac/)을 동기화하면 설치 도구가 해당 리비전과 실제 Role·RoleBinding 6개의 권한 및 대상을 확인합니다. 실패하면 배포 요청을 보내지 않습니다.
-   업무 Application이 없으면 설치 도구가 [배포 워크플로](../../../.github/workflows/eks-release.yml)를 `target=bootstrap`으로 한 번 호출합니다. 같은 소스 커밋의 필수 CI를 확인한 뒤 두 작업이 병렬로 실행됩니다.
+   업무 Application 5개가 모두 없으면 설치 도구가 [배포 워크플로](../../../.github/workflows/eks-release.yml)를 `target=bootstrap`으로 한 번 호출합니다. 같은 소스 커밋의 필수 CI를 확인한 뒤 두 작업이 병렬로 실행됩니다.
    - `platform`은 변경된 플랫폼의 태그와 공식 차트 values 브랜치를 발행합니다.
-   - `backend`는 CodeBuild에서 업무 Application과 Deployment 5개가 모두 없는지 빌드 전과 태그 발행 직전에 확인합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다. 검증을 통과하면 ECR 이미지 5개와 업무 배포 태그를 발행합니다.
+   - `backend`는 CodeBuild에서 업무 Application 5개와 Deployment 5개가 모두 없는지 빌드 전과 태그 발행 직전에 확인합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다. 검증을 통과하면 ECR 이미지 5개와 업무 배포 태그를 발행합니다.
 5. 설치 도구는 같은 실행 ID의 `platform` 작업 성공과 태그·브랜치를 확인합니다. 이때 `backend`는 업무 Application 등록을 기다릴 수 있으므로 워크플로 전체의 완료를 기다리지 않습니다.
    MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect, Langfuse를 각각 Argo CD에 등록합니다.
    Langfuse는 [Sync Wave](../../gitops/official-charts/README.md#langfuse-초기-설치와-애플리케이션-동기화)로 저장소를 준비합니다. 버킷 생성 Job이 성공하면 Web·Worker를 적용합니다.
    9개 Application이 모두 Synced·Healthy가 되면 Gateway를 등록하고 같은 상태가 될 때까지 기다립니다.
 6. 설치 도구는 [GitHub 실행 API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)가 반환한 실행 ID로 `govbiz-eks/v1.<실행 ID>.1`을 찾습니다. 발행 기록의 소스 SHA·AWS 대상·이미지 5개를 검증하고 등록 직전에 main과 필수 CI, 최신 원격 태그를 다시 확인합니다.
-7. `services`를 등록하면 Argo CD가 자동 동기화를 시작합니다. CodeBuild는 업무 태그 발행 후 등록 대기와 배포 결과 확인에 최초 설치에서 최대 65분, 일반 배포에서 최대 20분을 사용합니다.
+7. 서비스 태그 5개가 모두 같은 최초 배포 커밋을 가리키는지 확인합니다. `services` 아래의 개별 폴더를 Ops → Catalog → AI → Core → 평가 실행기 순서로 등록하고 각각 동기화를 기다립니다. 기존 단일 Application을 사용 중인 경우 먼저 [전환 절차](argo-cd.md#기존-통합-application-전환)를 확인합니다. CodeBuild는 업무 태그 발행 후 등록 대기와 배포 결과 확인에 최초 설치에서 최대 65분, 일반 배포에서 최대 20분을 사용합니다.
    EKS의 PreSync가 빈 Ops DB를 초기화하고, PostSync가 실행 환경을 확인합니다.
    도구는 Argo의 Synced·Healthy를 확인합니다. 정확한 Git revision·이미지·hook·최종 CI는 Actions의 backend job에서 확인합니다.
    최초 설치 명령은 Vercel 전환을 제외합니다. 이후 일반 main 배포는 웹 전환까지 포함합니다.
@@ -100,9 +100,9 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 | 3 | [services](../../gitops/argocd/applications/eks/services/) | 최초 태그 확인 후 등록하고 발행한 커밋이 Synced·Healthy인지 확인 |
 | 4 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
 
-[govbiz-eks.yaml](../../gitops/argocd/applications/eks/services/govbiz-eks.yaml)에 자동 동기화와 태그 범위, Core·AI의 `/spec/replicas` 비교 예외를 선언합니다.
+[서비스별 Application](../../gitops/argocd/applications/eks/services/)에 자동 동기화와 태그 범위, Core·AI의 `/spec/replicas` 비교 예외를 선언합니다.
 플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 Kustomize가 PDB 5개를 등록합니다. [관리 대시보드](argocd-dashboard.md)는 별도로 구성합니다.
-HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. 최초 업무 배포 태그를 발행할 때는 업무 Application 한 건을 읽어 HPA 예외와 배포 설정을 검증합니다.
+HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. 최초 업무 배포 태그를 발행할 때는 서비스별 Application 선언 5개를 읽어 HPA 예외와 배포 설정을 검증합니다.
 설치 도구는 Application의 spec을 수정하지 않습니다.
 
 - 같은 `govbiz.io/bootstrap` 라벨이 있으면 건너뜁니다. 다른 설치의 라벨이 있거나 삭제 중이면 쓰기 전에 중단합니다.
@@ -113,7 +113,7 @@ HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/app
 여러 리소스 생성은 하나의 트랜잭션이 아닙니다. 일부만 생성된 경우 원인을 해결한 뒤 같은 설정 파일로 다시 실행합니다.
 다른 설치의 namespace·Secret·PVC 등을 자동 인계하거나 삭제하지 않습니다.
 일부 Deployment만 있거나 동기화 이력이 있는 앱의 Deployment가 전부 사라진 경우에는 자동 신규 설치로 처리하지 않습니다.
-- 업무 AppProject만 생성됐다면 새 실행의 태그를 확인한 뒤 누락된 Application을 등록합니다. 이미 업무 Application이 있으면 최초 발행을 반복하지 않습니다. 필수 설치가 미완료라면 기존 절차대로 `target=platform`을 실행하고 업무 동기화가 필요할 때만 `target=eks`를 추가 실행합니다.
+- 업무 AppProject만 생성됐다면 새 실행의 태그를 확인한 뒤 누락된 Application을 등록합니다. 이미 업무 Application이 있으면 최초 발행을 반복하지 않습니다. 필수 설치가 미완료라면 `target=platform`을 실행한 뒤 빠진 서비스만 등록하고 기존 태그의 동기화 결과를 확인합니다.
 권한·네트워크 문제를 해결하고 실패한 Job, Application과 Actions 로그를 먼저 확인합니다. 실패한 리소스를 자동 삭제하거나 DB를 초기화하지 않습니다.
 이전 운영 데이터를 옮기는 작업은 [기존 환경 이전 절차](../README.md)를 사용합니다.
 

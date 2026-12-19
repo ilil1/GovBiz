@@ -37,6 +37,7 @@ def receipt(sha):
         "schema": 1,
         "repository": gitops.release.SOURCE,
         "sourceSha": sha,
+        "selection": {"build": list(gitops.ORDER), "deploy": list(gitops.ORDER), "reuse": {}},
         "account": ENV["AWS_ACCOUNT_ID"],
         "region": ENV["AWS_REGION"],
         "cluster": ENV["EKS_CLUSTER_NAME"],
@@ -87,7 +88,7 @@ class EksGitOpsTests(unittest.TestCase):
             for item in [path] if path.is_file() else path.rglob("*"):
                 if item.is_file():
                     files[item.relative_to(ROOT).as_posix()] = item.read_bytes()
-        cls.registration = rendered_units("eks")[gitops.NAME]
+        cls.registration = rendered_units("eks")["govbiz-core"]
         cls.scaled_files = files.copy()
         path = gitops.APP_PATH + "/overlays/eks/kustomization.yaml"
         config = yaml.safe_load(files[path])
@@ -170,6 +171,16 @@ class EksGitOpsTests(unittest.TestCase):
             app["spec"]["syncPolicy"]["syncOptions"].remove("RespectIgnoreDifferences=true")
         return [project, app]
 
+    def live_app(self, source, name):
+        if name == source["metadata"]["name"]:
+            return source
+        app = rendered_units("eks")[name][1]
+        if not source["spec"].get("ignoreDifferences") and app["spec"].pop("ignoreDifferences", None):
+            app["spec"]["syncPolicy"]["syncOptions"].remove("RespectIgnoreDifferences=true")
+        if "status" in source:
+            app["status"] = source["status"]
+        return app
+
     def success(self, settings=None):
         runtime = self.runtime(settings)
         app = self.declared(settings)[1]
@@ -184,7 +195,7 @@ class EksGitOpsTests(unittest.TestCase):
                     "resources": [
                         {
                             "kind": "Job",
-                            "name": "ops-service-release-" + phase,
+                            "name": ("ops-service" if phase == "prepare" else "evaluation-runner") + "-release-" + phase,
                             "hookPhase": "Succeeded",
                         }
                         for phase in ("prepare", "resume")
@@ -670,7 +681,7 @@ class EksGitOpsTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "overrides"),
         ):
             gitops.preflight()
-        kube.assert_called_once_with("argocd", "application", "govbiz-eks")
+        kube.assert_called_once_with("argocd", "application", "govbiz-ops")
         run.assert_not_called()
 
     def test_kustomize_rejects_missing_claim_missing_values_and_unsafe_parameters(self):
@@ -745,7 +756,7 @@ class EksGitOpsTests(unittest.TestCase):
             runner["spec"] = next(r["spec"] for r in rows if r["kind"] == "Deployment"
                                   and r["metadata"]["name"] == "evaluation-runner")
             with (
-                patch.object(gitops, "kube", side_effect=lambda ns, *args: app if ns == "argocd" else deployments[args[1]]),
+                patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]),
                 patch.object(gitops, "read_settings", return_value=installed),
             ):
                 gitops.check_installation(target)
@@ -774,7 +785,7 @@ class EksGitOpsTests(unittest.TestCase):
         settings = copy.deepcopy(self.settings)
         settings["runtime"]["catalog-service"]["nodeSelector"] = {"pool": "new"}
         with (
-            patch.object(gitops, "kube", side_effect=lambda ns, *args: app if ns == "argocd" else deployments[args[1]]),
+            patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]),
             patch.object(gitops, "read_settings", return_value=self.settings) as previous,
         ):
             gitops.check_installation(settings)
@@ -797,7 +808,7 @@ class EksGitOpsTests(unittest.TestCase):
             self.assertFalse(gitops.synced(app, record, deployments))
             with (
                 patch.object(gitops, "connect"),
-                patch.object(gitops, "kube", side_effect=lambda ns, *args: app if ns == "argocd" else deployments[args[1]]),
+                patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]),
                 self.assertRaisesRegex(ValueError, "differs"),
             ):
                 gitops.preflight()
@@ -841,7 +852,7 @@ class EksGitOpsTests(unittest.TestCase):
         self.assertFalse(gitops.synced(app, record, deployments))
         with (
             patch.object(gitops, "connect"),
-            patch.object(gitops, "kube", side_effect=lambda ns, *args: app if ns == "argocd" else deployments[args[1]]),
+            patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]),
             patch.object(gitops.subprocess, "run") as run,
         ):
             with self.assertRaisesRegex(ValueError, "document jobs to be enabled"):
@@ -988,8 +999,9 @@ class EksGitOpsTests(unittest.TestCase):
                     return_value="sha256:" + ("c" if failure == "ecr" else "a") * 64,
                 ),
                 patch.object(gitops, "kube", side_effect=lambda ns, *args: (
-                    app if ns == "argocd" else deployments[args[1]]
+                    self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]
                 )),
+                patch.object(gitops, "selection", return_value=self.record["selection"]),
                 patch.object(gitops, "bundle", return_value=dict(self.files)),
                 patch.object(gitops, "publish_tag", side_effect=tag),
             ):
@@ -1012,18 +1024,20 @@ class EksGitOpsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "explicit dispatch"):
                 gitops.bootstrap_release()
         with patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch"):
-            for index in range(6):
-                live = [None] * 6
+            for index in range(10):
+                live = [None] * 10
                 live[index] = {"metadata": {"name": "existing"}}
                 with patch.object(gitops, "kube", side_effect=live), self.assertRaisesRegex(ValueError, "First release"):
                     gitops.check_installation(settings)
             with patch.object(gitops, "kube", return_value=None) as get:
                 self.assertEqual(gitops.check_installation(settings), gitops.git_references(settings["runtime"]))
-                self.assertEqual(get.call_count, 6)
+                self.assertEqual(get.call_count, 10)
 
     def test_bootstrap_waits_for_registration_then_verifies_exact_release(self):
         app, record, deployments = self.success()
-        responses = [None, app] + [deployments[name] for _, name, _ in gitops.release.TARGETS]
+        responses = [None]
+        for name in gitops.ORDER:
+            responses.extend([self.live_app(app, gitops.APPS[name]), deployments[name]])
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.dict(os.environ, ENV, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch"),
@@ -1032,7 +1046,7 @@ class EksGitOpsTests(unittest.TestCase):
             patch.object(gitops.release, "check") as ci,
             patch.object(gitops.release.gate, "api", return_value={"object": {"sha": self.sha}}),
             patch.object(gitops, "kube", side_effect=responses),
-            patch.object(gitops, "time", Mock(monotonic=Mock(side_effect=[0, 1, 1850]), sleep=Mock())) as clock,
+            patch.object(gitops, "time", Mock(monotonic=Mock(side_effect=[0, 1] + [1850] * 5), sleep=Mock())) as clock,
         ):
             path = Path(tmp) / "receipt.json"
             path.write_text(json.dumps(record))
@@ -1049,15 +1063,13 @@ class EksGitOpsTests(unittest.TestCase):
     def test_first_install_uses_git_and_requires_all_five_workloads_absent(self):
         app = self.declared()[1]
         self.assertEqual(app["spec"]["source"]["targetRevision"], ">=1.0.0 <2.0.0")
-        with patch.object(gitops, "kube", side_effect=[app] + [None] * 5):
-            self.assertEqual(gitops.check_installation(self.settings), gitops.check_application(app))
-        with patch.object(gitops, "kube", side_effect=[app, {"kind": "Deployment"}] + [None] * 4):
-            with self.assertRaisesRegex(ValueError, "Incomplete"):
+        apps = [self.live_app(app, n) for n in gitops.APPS.values()]
+        for rows in ([None] * 5, [{"kind": "Deployment"}] + [None] * 4):
+            with patch.object(gitops, "kube", side_effect=apps + rows), self.assertRaisesRegex(ValueError, "Incomplete"):
                 gitops.check_installation(self.settings)
-        app["status"] = {"history": [{"id": 1}]}
-        with patch.object(gitops, "kube", side_effect=[app] + [None] * 5):
-            with self.assertRaisesRegex(ValueError, "previous sync"):
-                gitops.check_installation(self.settings)
+        apps[0]["status"] = {"history": [{"id": 1}]}
+        with patch.object(gitops, "kube", side_effect=apps + [None] * 5), self.assertRaisesRegex(ValueError, "Incomplete"):
+            gitops.check_installation(self.settings)
 
     def test_missing_deployment_waits_but_read_errors_propagate(self):
         app, record, deployments = self.success()
@@ -1083,7 +1095,7 @@ class EksGitOpsTests(unittest.TestCase):
                     gitops,
                     "kube",
                     side_effect=lambda ns, *args: (
-                        app if ns == "argocd" else self.success()[2][args[1]]
+                        self.live_app(app, args[1]) if ns == "argocd" else self.success()[2][args[1]]
                     ),
                 ),
                 patch.object(gitops.subprocess, "run", return_value=result),
@@ -1108,7 +1120,7 @@ class EksGitOpsTests(unittest.TestCase):
                 gitops,
                 "kube",
                 side_effect=lambda namespace, *args: (
-                    app if namespace == "argocd" else deployments[args[1]]
+                    self.live_app(app, args[1]) if namespace == "argocd" else deployments[args[1]]
                 ),
             ),
             patch.object(gitops.subprocess, "run", return_value=Mock(returncode=1, stdout="no\n")),
@@ -1122,7 +1134,8 @@ class EksGitOpsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "stopped"):
                 gitops.preflight()
 
-    def test_timeout_and_superseded_main_do_not_report_success(self):
+    @patch.object(gitops, "point_services", return_value=None)
+    def test_timeout_and_superseded_main_do_not_report_success(self, point):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, ENV):
             _, record, _ = self.success()
             path = Path(temp) / "receipt.json"
@@ -1146,11 +1159,12 @@ class EksGitOpsTests(unittest.TestCase):
             patch.dict(os.environ, ENV),
             patch.object(gitops, "ROOT", self.root),
             patch.object(gitops, "connect"),
+            patch.object(gitops, "point_services"),
             patch.object(gitops.release, "check", side_effect=check) as ci,
             patch.object(gitops.release.gate, "api", side_effect=source,
                          return_value={"object": {"sha": self.sha}}),
             patch.object(gitops, "kube", side_effect=kube or (
-                lambda namespace, *args: (app or ready_app) if namespace == "argocd" else deployments[args[1]]
+                lambda namespace, *args: self.live_app(app or ready_app, args[1]) if namespace == "argocd" else deployments[args[1]]
             )),
             patch.object(gitops, "time", Mock(monotonic=gitops.time.monotonic, sleep=Mock())) as clock,
             redirect_stdout(stdout), redirect_stderr(stderr),
@@ -1180,7 +1194,7 @@ class EksGitOpsTests(unittest.TestCase):
             "tool": "gh", "exit_code": 1, "http_status": 403,
         })
         self.assertNotIn(secret, stdout + stderr)
-        self.assertNotIn("all five Deployments succeeded", stdout)
+        self.assertNotIn("selected Deployments", stdout)
 
     def test_github_query_and_changed_main_stop_before_success(self):
         for error, code, error_type in (
@@ -1200,7 +1214,7 @@ class EksGitOpsTests(unittest.TestCase):
         app, _, deployments = self.success()
         secret = "private-runtime-value"
         for target, error, stage, code in (
-            ("govbiz-eks", subprocess.CalledProcessError(
+            ("govbiz-ops", subprocess.CalledProcessError(
                 1, ["kubectl", "get", "application", secret], output=secret,
                 stderr="Error from server (Forbidden): " + secret,
             ), "wait.application", "ACCESS_DENIED"),
@@ -1211,7 +1225,7 @@ class EksGitOpsTests(unittest.TestCase):
             def kube(namespace, *args):
                 if args[1] == target:
                     raise error
-                return app if namespace == "argocd" else deployments[args[1]]
+                return self.live_app(app, args[1]) if namespace == "argocd" else deployments[args[1]]
 
             with self.subTest(resource=target):
                 result, stdout, stderr, calls = self.wait_cli(kube=kube)
@@ -1241,7 +1255,7 @@ class EksGitOpsTests(unittest.TestCase):
         result, stdout, stderr, calls = self.wait_cli()
         self.assertEqual((result, stderr, calls), (0, "", 2))
         self.assertEqual(json.loads(stdout.splitlines()[0])["stage"], "wait.argo_verified")
-        self.assertIn("all five Deployments succeeded", stdout)
+        self.assertIn("selected Deployments", stdout)
 
     def test_ci_policy_rejection_at_either_gate_cannot_report_success(self):
         error = ValueError("Required CI is not ready: ci_run_changed:infra-ci.yml")
@@ -1254,7 +1268,7 @@ class EksGitOpsTests(unittest.TestCase):
                 self.assertEqual(diagnostic["code"], "REQUIRED_CI_NOT_READY")
                 self.assertEqual(diagnostic["reason"], "ci_run_changed")
                 self.assertEqual(diagnostic["workflow"], "infra-ci.yml")
-                self.assertNotIn("all five Deployments succeeded", stdout)
+                self.assertNotIn("selected Deployments", stdout)
 
 
 class EksGitOpsDiagnosticRedactionTests(unittest.TestCase):

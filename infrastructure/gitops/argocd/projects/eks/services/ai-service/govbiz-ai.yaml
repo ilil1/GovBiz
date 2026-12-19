@@ -1,7 +1,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
-  name: govbiz-eks
+  name: govbiz-ai
   namespace: argocd
 spec:
   sourceRepos:
@@ -9,18 +9,12 @@ spec:
   destinations:
   - server: https://kubernetes.default.svc
     namespace: govbiz-msa
-  - server: https://kubernetes.default.svc
-    namespace: govbiz-evaluation
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
   - group: apps
     kind: Deployment
   - group: ''
     kind: Service
-  - group: batch
-    kind: Job
-  - group: networking.k8s.io
-    kind: NetworkPolicy
   - group: autoscaling
     kind: HorizontalPodAutoscaler
   - group: policy

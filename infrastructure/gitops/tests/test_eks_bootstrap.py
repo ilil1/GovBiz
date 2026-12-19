@@ -49,7 +49,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertNotIn("bucket", self.rows)
         apps = [r for group in ("platform", "gateway", "apps") for r in self.rows[group]
                 if r["kind"] == "Application"]
-        self.assertEqual(len(apps), 11)
+        self.assertEqual(len(apps), 15)
         self.assertTrue(all("spec" not in row for row in apps))
         raw = subprocess.check_output(["kubectl", "kustomize", str(fresh.ARGO / "applications/eks")])
         apps = [row for row in yaml.safe_load_all(raw) if row["kind"] == "Application"]
@@ -143,9 +143,9 @@ class BootstrapTests(unittest.TestCase):
             self.assertNotIn("spec", update)
             merge(obj, update)
 
-        stages = {**self.rows, "foundation": fresh.registration_names([fresh.FOUNDATION_APP]),
+        stages = {**self.rows, **{n: fresh.registration_names([app]) for n, app in fresh.gitops.APPS.items()}, "foundation": fresh.registration_names([fresh.FOUNDATION_APP]),
                   "release-rbac": fresh.registration_names(["govbiz-eks-release"]), "autoscaler": fresh.registration_names(["govbiz-cluster-autoscaler"])}
-        for stage, folder in (("platform", "platform"), ("gateway", "gateway"), ("apps", "services"),
+        for stage, folder in (("platform", "platform"), ("gateway", "gateway"), *((n, "services/" + n) for n in fresh.gitops.ORDER),
                               ("foundation", "foundation"), ("release-rbac", "release-rbac"), ("autoscaler", "platform/cluster-autoscaler")):
             live = {}
             with patch.object(fresh, "kube", side_effect=kube), patch.object(
@@ -163,7 +163,7 @@ class BootstrapTests(unittest.TestCase):
             )
 
     def test_registered_objects_skipped_and_conflicts_stop_entire_stage(self):
-        rows = self.rows["apps"]
+        rows = self.rows["apps"][:2]
         for owner, manager in (("other", "ours"), (None, "other"), (None, None)):
             live = self.created(rows[1])
             meta = live["metadata"]
@@ -174,28 +174,28 @@ class BootstrapTests(unittest.TestCase):
                     {"manager": "govbiz-bootstrap-other", "operation": "Update", "fieldsV1": {"f:spec": {}}}]
             with patch.object(fresh, "kube", side_effect=["", json.dumps(live)]) as kube:
                 with self.assertRaisesRegex(ValueError, "Unmanaged"):
-                    fresh.create_registrations("apps", rows, "ours")
+                    fresh.create_registrations("ops-service", rows, "ours")
                 self.assertTrue(all("get" in call.args for call in kube.call_args_list))
         owned = json.dumps({"metadata": {"labels": {"govbiz.io/bootstrap": "ours"}}})
         with patch.object(fresh, "kube", return_value=owned) as kube:
-            fresh.create_registrations("apps", rows, "ours")
+            fresh.create_registrations("ops-service", rows, "ours")
             self.assertTrue(all("get" in call.args for call in kube.call_args_list))
 
     def test_partial_retry_finishes_own_create_and_never_updates_a_racing_object(self):
-        rows = self.rows["apps"]
+        rows = self.rows["apps"][:2]
         project = self.created(rows[0])
         failure = subprocess.CalledProcessError(1, "kubectl")
         with patch.object(fresh, "kube", side_effect=["", "", failure]):
             with self.assertRaises(subprocess.CalledProcessError):
-                fresh.create_registrations("apps", rows, "ours")
-        path = str(fresh.ARGO / "applications/eks/services")
+                fresh.create_registrations("ops-service", rows, "ours")
+        path = str(fresh.ARGO / "applications/eks/services/ops-service")
         rendered = subprocess.check_output(["kubectl", "kustomize", path], text=True)
         with patch.object(fresh, "kube", side_effect=[json.dumps(project), "", rendered, "", "", failure]) as kube:
             with self.assertRaises(subprocess.CalledProcessError):
-                fresh.create_registrations("apps", rows, "ours")
+                fresh.create_registrations("ops-service", rows, "ours")
             calls = kube.call_args_list
             self.assertEqual(calls[2].args, ("kustomize", path))
-            self.assertIn("appproject/govbiz-eks", calls[3].args)
+            self.assertIn("appproject/govbiz-ops", calls[3].args)
             self.assertIn("patch", calls[3].args)
             self.assertEqual(calls[-1].args[-3:], ("create", "-f", "-"))
             doc = json.loads(calls[-1].kwargs["data"])
@@ -203,16 +203,16 @@ class BootstrapTests(unittest.TestCase):
             self.assertEqual(doc["spec"], list(yaml.safe_load_all(rendered))[1]["spec"])
 
     def test_resume_label_patch_stops_on_uid_conflict(self):
-        rows = self.rows["apps"]
+        rows = self.rows["apps"][:2]
         current = self.created(rows[1])
         existing = json.dumps({"metadata": {"labels": {"govbiz.io/bootstrap": "ours"}}})
         with patch.object(fresh, "kube", side_effect=[
             existing, json.dumps(current), subprocess.CalledProcessError(1, "kubectl")
         ]) as kube:
             with self.assertRaises(subprocess.CalledProcessError):
-                fresh.create_registrations("apps", rows, "ours")
+                fresh.create_registrations("ops-service", rows, "ours")
             update = json.loads(kube.call_args.args[-1])
-            self.assertEqual(update["metadata"]["uid"], "uid-govbiz-eks")
+            self.assertEqual(update["metadata"]["uid"], "uid-govbiz-ops")
             self.assertEqual(update["metadata"]["resourceVersion"], "123")
             self.assertNotIn("spec", update)
             self.assertEqual(kube.call_count, 3)
@@ -222,6 +222,7 @@ class BootstrapTests(unittest.TestCase):
         record = receipt()
         sha = record["sourceSha"]
         record["tag"] = "govbiz-eks/v1.123.1"
+        record["selection"] = {"deploy": list(fresh.gitops.ORDER)}
         rev = "b" * 40
         refs = rev + " refs/tags/" + record["tag"] + "\n" + "d" * 40 + " refs/tags/govbiz-eks/v1.99.1"
         for case in ("success", "source", "account", "superseded", "failed", "tag"):
@@ -232,7 +233,8 @@ class BootstrapTests(unittest.TestCase):
             if case == "tag":
                 data["tag"] = "govbiz-eks/v1.99.1"
             last = refs + ("\n" + rev + " refs/tags/govbiz-eks/v1.124.1" if case == "superseded" else "")
-            replies = [json.dumps({"workflow_run_id": 123}), json.dumps(run), refs, "", rev, json.dumps(data), last]
+            replies = [json.dumps({"workflow_run_id": 123}), json.dumps(run), refs, "", rev, json.dumps(data), last,
+                       "\n".join(rev + " refs/tags/" + n + "/v1.123.1" for n in fresh.gitops.APPS.values())]
             with self.subTest(case=case), patch.object(fresh, "command", side_effect=replies) as command, patch.object(fresh, "check_source"):
                 run_id = fresh.start_bootstrap()
                 if case == "success":
@@ -267,10 +269,10 @@ class BootstrapTests(unittest.TestCase):
                 patch.object(fresh, "start_bootstrap", side_effect=lambda: rbac.assert_called_once_with("id", "sha") or 123) as start,
                 patch.object(fresh, "wait_for_platform", side_effect=lambda *_: self.assertEqual(create.call_count, 0)) as platform,
                 patch.object(fresh, "first_release", side_effect=lambda *_: self.assertEqual(create.call_count, 2) or "rev") as first,
-                patch.object(fresh, "kube"),
+                patch.object(fresh, "kube", return_value=""),
                 patch.object(fresh, "check_source"),
                 patch.object(fresh, "dispatch") as dispatch,
-                patch.object(fresh, "ready", side_effect=[True, True, False, True]),
+                patch.object(fresh, "ready", side_effect=[True, True, False] + [True] * 5),
             ):
                 if fail:
                     with patch.object(fresh, "wait_for", side_effect=TimeoutError), self.assertRaises(TimeoutError):
@@ -282,9 +284,10 @@ class BootstrapTests(unittest.TestCase):
                     dispatch.assert_not_called()
                 start.assert_called_once_with()
                 platform.assert_called_once_with("sha", 123)
-                stages = ["platform"] if fail else ["platform", "gateway", "apps"]
+                stages = ["platform"] if fail else ["platform", "gateway", *fresh.gitops.ORDER]
                 self.assertEqual([call.args for call in create.call_args_list],
-                                 [(stage, self.rows[stage], "id") for stage in stages])
+                                 [(stage, fresh.registration_names([fresh.gitops.APPS[stage]]) if stage in fresh.gitops.APPS
+                                   else self.rows[stage], "id") for stage in stages])
 
     def test_retry_with_existing_application_never_requests_initial_release(self):
         with (
@@ -294,24 +297,24 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "start_bootstrap", side_effect=AssertionError),
             patch.object(fresh, "wait_for_platform") as platform,
             patch.object(fresh, "first_release", side_effect=AssertionError),
-            patch.object(fresh, "kube"),
+            patch.object(fresh, "kube", return_value=""),
             patch.object(fresh, "check_source"),
             patch.object(fresh, "dispatch") as dispatch,
-            patch.object(fresh, "ready", side_effect=[True, True, False, True]),
+            patch.object(fresh, "ready", side_effect=[True, True, False] + [True] * 5),
         ):
             fresh.install(self.rows, "id", "manifest", "sha", "account")
             platform.assert_called_once_with("sha", None)
-            self.assertEqual(dispatch.call_args_list, [call("platform"), call("eks")])
+            self.assertEqual(dispatch.call_args_list, [call("platform")])
 
     def test_first_release_failure_leaves_services_unregistered(self):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "create_registrations") as create,
-            patch.object(fresh, "registration_state", side_effect=["registered", None]),
+            patch.object(fresh, "registration_state", side_effect=["registered", None] * 5),
             patch.object(fresh, "start_bootstrap", return_value=123),
             patch.object(fresh, "wait_for_platform"),
             patch.object(fresh, "first_release", side_effect=ValueError("wrong release")),
-            patch.object(fresh, "kube"),
+            patch.object(fresh, "kube", return_value=""),
             patch.object(fresh, "check_source"),
             patch.object(fresh, "ready", return_value=True),
             self.assertRaisesRegex(ValueError, "wrong release"),
@@ -655,7 +658,7 @@ class FoundationTests(unittest.TestCase):
     def test_private_repository_before_sync_and_no_direct_workload_creation_on_failure(self):
         repo = {"kind": "Secret", "metadata": {"namespace": "argocd"}}
         stages = {"secrets": [{"kind": "Secret", "metadata": {"namespace": fresh.MSA}}, repo]}
-        with (patch.object(fresh, "kube"), patch.object(fresh, "create_once") as create,
+        with (patch.object(fresh, "kube", return_value=""), patch.object(fresh, "create_once") as create,
               patch.object(fresh, "sync_foundation", side_effect=TimeoutError),
               patch.object(fresh, "sync_release_rbac") as rbac, self.assertRaises(TimeoutError)):
             fresh.install(stages, "ours", "argo", "sha", "account")
@@ -684,7 +687,7 @@ class ReleaseRbacTests(unittest.TestCase):
                     verify.assert_called_once_with(required=True)
 
     def test_rbac_failure_blocks_both_workflow_paths(self):
-        with (patch.object(fresh, "kube") as kube, patch.object(fresh, "create_once"),
+        with (patch.object(fresh, "kube", return_value="") as kube, patch.object(fresh, "create_once"),
               patch.object(fresh, "check_source"), patch.object(fresh, "start_bootstrap") as start,
               patch.object(fresh, "dispatch") as dispatch, patch.object(fresh, "create_registrations") as create,
               patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac", side_effect=TimeoutError), self.assertRaises(TimeoutError)):

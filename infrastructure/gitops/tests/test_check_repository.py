@@ -36,7 +36,7 @@ class RepositoryBoundaryTests(unittest.TestCase):
                          "scripts/argocd/registration_checks.py",
                          "scripts/helm/official_charts.py",
                          "argocd/projects/eks/data/govbiz-data-redis.yaml",
-                         "argocd/applications/eks/services/govbiz-eks.yaml",
+                         "argocd/applications/eks/services/core-service/govbiz-core.yaml",
                          "argocd/projects/local/services/govbiz-local.yaml",
                          "applications/base/ops-service/kustomization.yaml",
                          "applications/overlays/local/kustomization.yaml",

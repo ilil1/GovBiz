@@ -107,7 +107,7 @@ GitHub Actions가 변경 범위에 따라 테스트와 빌드를 수행하고 �
 
 | 배포 대상 | 구성 방식 | 관리 단위 |
 |---|---|---|
-| [EKS 업무 서비스와 평가 실행기](infrastructure/gitops/applications/overlays/eks/) | Kustomize | Core·Catalog·AI·Ops·평가 실행기 5개 Deployment를 한 Application으로 관리 |
+| [EKS 업무 서비스와 평가 실행기](infrastructure/gitops/applications/overlays/eks/) | Kustomize | [서비스별 Application 5개](infrastructure/gitops/argocd/applications/eks/services/)로 분리하고 변경된 서비스만 배포 |
 | [로컬 업무 서비스와 웹](infrastructure/gitops/applications/overlays/local/) | Kustomize | 웹을 포함한 6개 Deployment를 한 Application으로 관리 |
 | [EKS API Gateway](infrastructure/gitops/applications/overlays/eks/api-gateway/) | Kustomize | 업무 서비스와 별도 Application |
 | [MySQL·Redis·Elasticsearch·RabbitMQ](infrastructure/gitops/charts/) | 자체 Helm 차트 | MySQL 3개는 공통 차트와 각자의 설정을 사용하고 나머지 제품은 독립 차트로 관리 |

@@ -3,4 +3,8 @@ kind: Kustomization
 sortOptions:
   order: fifo
 resources:
-  - govbiz-eks.yaml
+- ops-service
+- catalog-service
+- ai-service
+- core-service
+- evaluation-runner

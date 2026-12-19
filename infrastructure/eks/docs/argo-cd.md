@@ -6,13 +6,13 @@
 
 CodeBuild는 이미지 빌드·ECR 발행·검증된 Git 배포 태그 발행을 담당합니다.
 클러스터 앱 변경은 Argo CD가 수행하며 CodeBuild는 결과만 조회합니다.
-웹은 Vercel을 유지하고, Argo의 정확한 배포 revision·두 hook·앱 이미지가 확인돼야 전환합니다.
+웹은 Vercel을 유지하고, Argo의 서비스별 배포 revision·해당 hook·앱 이미지가 확인돼야 전환합니다.
 
 ## 현재 배포 대상
 
-`govbiz-eks`는 Core·Catalog·AI·Ops와 평가 실행기까지 Deployment 5개를 갱신합니다.
+Core·Catalog·AI·Ops·평가 실행기를 각각 독립된 Application과 AppProject로 관리합니다.
 기존 클러스터는 첫 배포 전에 [PDB 소유권 전환 절차](autoscaling.md#기존-설치의-pdb-관리-주체-변경)을 확인합니다.
-Argo CD는 `release/kustomization.yaml`에 기존 운영 설정을 반영합니다. 웹은 Vercel이 담당합니다.
+Argo CD는 각 태그의 `release/<서비스>/kustomization.yaml`을 렌더링합니다. 웹은 Vercel이 담당합니다.
 [DB·Prefect·Langfuse](../../gitops/docs/platform-argo.md)는 Helm, API Gateway는 Kustomize로 별도 Application에서
 관리합니다. Gateway는 `govbiz-platform-eks/api-gateway/`, MySQL 3개와 Redis·Elasticsearch·RabbitMQ는 각각 `govbiz-data-eks/<프로필>/` 태그를 추적합니다.
 Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `deploy/values/eks/<제품>/<차트 버전>`의
@@ -33,11 +33,40 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 
 빈 클러스터의 [신규 설치](bootstrap.md)는 단일 워크플로에서 플랫폼과 업무 배포 설정을 함께 발행하고, 플랫폼과 Gateway 동기화 후 첫 업무 태그를 검증해 [services](../../gitops/argocd/applications/eks/services/)를 등록합니다. 아래 기존 설치의 인계 기록과 순서가 다릅니다.
 
+## 서비스별 배포
+
+| 설치·배포 순서 | Application과 태그 접두사 | Git 경로 |
+| --- | --- | --- |
+| 1 | `govbiz-ops/` | `release/ops-service` |
+| 2 | `govbiz-catalog/` | `release/catalog-service` |
+| 3 | `govbiz-ai/` | `release/ai-service` |
+| 4 | `govbiz-core/` | `release/core-service` |
+| 5 | `govbiz-evaluation-runner/` | `release/evaluation-runner` |
+
+1. CodeBuild는 각 Application의 현재 동기화 커밋에서 배포 기록을 읽고 실제 Deployment의 소스 SHA와 이미지 digest를 대조합니다. 최초 설치는 다섯 개 모두 선택합니다.
+2. 각 서비스의 마지막 배포 소스와 이번에 CI를 통과한 소스의 빌드 경로를 비교합니다. AI 런타임은 AI와 실행기, 평가 계약 패키지는 Ops와 실행기가 공유합니다. 공통 코드 변경은 해당 소비자를 모두 선택합니다.
+3. 빌드 입력이 같으면 두 버전의 EKS Overlay 렌더링 결과를 비교합니다. 예를 들어 Core HPA만 바뀌면 기존 이미지를 재사용하고 Core만 배포합니다. 변경된 대상이 없으면 업무 이미지 빌드와 업무 태그 발행을 생략합니다.
+4. `govbiz-eks/v1.RUN.ATTEMPT`는 발행 기록을 보관합니다. 실제 Application은 각 서비스의 `v1.RUN.ATTEMPT` 태그만 추적합니다. 일반 배포에서는 표 순서로 선택한 서비스의 태그를 하나씩 발행합니다. 해당 리비전의 동기화·상태·이미지를 확인한 뒤 다음 태그를 발행합니다. 실패하면 후속 발행과 웹 전환을 중단합니다. 이미 배포된 서비스는 자동으로 되돌아가지 않습니다.
+5. Ops와 실행기가 함께 변경되면 Ops PreSync에서 평가 접수를 중지하고 DB를 준비합니다. 마지막 실행기의 PostSync에서 연결을 확인하고 접수를 복구합니다. 둘 중 하나만 변경되면 해당 Application이 두 작업을 실행합니다. 실행기의 검증 Job도 기존 Ops 이미지와 `govbiz-msa`의 참조를 사용합니다. Core·AI·Catalog만 변경되면 이 Job은 실행하지 않습니다.
+
+공통 소스의 CI를 통과해도 서비스가 순차 교체되는 동안 이전 버전과 새 버전이 공존합니다. API와 DB 변경은 기존 소비자와 호환되는 변경을 먼저 배포하고, 모든 소비자가 전환된 뒤 구버전 필드를 제거합니다.
+
+## 기존 통합 Application 전환
+
+이전 `govbiz-eks`가 리소스를 관리 중인 클러스터에서 신규 설치 모드를 실행하지 않습니다. 기존 Application이 남아 있으면 별도의 소유권 전환이 필요합니다. 배포를 보류하고 마지막 정상 태그, 실제 실행 중인 이미지, PVC, HPA와 PDB를 확인합니다. 설치 도구는 기존 리소스를 자동 인수하지 않습니다. 관리자 전환이 필요한 경우에만 아래 순서를 따릅니다.
+
+1. 기존 동기화와 평가가 끝났는지 확인합니다. 기존 Application과 프로젝트, 소스 SHA, 정상 배포 태그, 리소스 UID 및 추적 정보를 보관합니다. 기존 Application의 자동 동기화를 중지합니다.
+2. 마지막 정상 태그를 기준으로 서비스별 최초 배포 기록을 준비합니다. 기존 `release-record.json`과 CI 증거를 유지하고 서비스별 폴더에 해당 워크로드·Service 또는 NetworkPolicy·HPA·PDB를 묶습니다. 완료된 마이그레이션과 접수 복구 Job은 다시 실행하지 않습니다. 다섯 경로를 렌더링해 기존 리소스와의 차이가 없는지 검증하고, 승인된 최초 서비스 태그를 준비합니다. 하나라도 일치하지 않으면 중단합니다.
+3. 기존 Application의 하위 리소스는 보존하는 방식으로 소유권을 해제합니다. 기존 소유자와 UID를 확인한 리소스에만 인계 절차를 적용합니다. 다른 소유자의 추적 정보나 볼륨은 변경하지 않습니다. 기존 Application과 새 Application을 동시에 활성화하지 않습니다.
+4. 기존 설치 입력으로 설치 도구를 재실행하기 전에 최초 서비스 태그를 사용하는 다섯 Application과 AppProject를 등록하고 소유권을 확인합니다. 설치 도구의 `govbiz.io/bootstrap` 라벨은 동일 설치의 검증된 등록에만 사용합니다. 새 조회 권한과 서비스별 동기화, 기존 Pod·볼륨 유지 상태를 확인한 뒤 일반 배포를 재개합니다.
+
+운영 전환은 신규 설치와 별도 작업입니다. 이전 Application이 존재하거나 업무 Deployment만 남아 있는 상태에서 `target=bootstrap`을 실행하면 중단됩니다.
+
 ## 구현과 실제 적용 상태
 
 - `gitops.py`: 검증된 소스의 Kustomize 렌더링, 불변 `govbiz-eks/v1.RUN.ATTEMPT` 태그 발행,
   등록된 Application의 설정 확인과 읽기 전용 동기화 검증을 제공합니다.
-- [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 Deployment 5개와 업무 Application의 `get`만 허용합니다.
+- [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 Deployment 5개와 업무 Application 5개의 `get`만 허용합니다.
 - 2026-10-12 최초 점검에서는 앱 6개가 Ready 1/1이었지만 Application CRD가 없었습니다.
   자동 배포 workflow가 이미 활성화돼 있어 Argo 소유권 사전 검사에서 실패했습니다.
 - 같은 날 시드니 `govbiz-eks`에 체크섬을 확인한 Argo CD Core 3.5.3을 설치하고

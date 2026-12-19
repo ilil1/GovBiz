@@ -20,7 +20,9 @@ SHA = "b" * 40
 UPSTREAM = {"govbiz-evaluation-prefect": "prefect", "govbiz-observability": "langfuse",
             "govbiz-data-qdrant": "qdrant"}
 PLATFORM = set(UPSTREAM) | {"govbiz-data-" + profile for profile in platform.DATA_CHARTS}
-AUTO = {"eks": PLATFORM | {"govbiz-eks", "govbiz-api-gateway"}, "local": PLATFORM | {"govbiz-local"}}
+SERVICES = {"govbiz-" + n.removesuffix("-service"): n for n in (
+    "core-service", "catalog-service", "ai-service", "ops-service", "evaluation-runner")}
+AUTO = {"eks": PLATFORM | set(SERVICES) | {"govbiz-api-gateway"}, "local": PLATFORM | {"govbiz-local"}}
 BUDGET_PROJECTS = PLATFORM - {"govbiz-observability"}
 MANUAL = {"local-evaluation": ("govbiz-evaluation", ("prefect", "evaluation-runner"))}
 
@@ -50,6 +52,8 @@ class ArgoDeclarations(unittest.TestCase):
             self.assertEqual(set(units), names)
             for name in names:
                 stage = "platform" if name in PLATFORM else "gateway" if name == "govbiz-api-gateway" else "services"
+                if name in SERVICES:
+                    stage = "services/" + SERVICES[name]
                 folder = f"{stage}/{UPSTREAM[name]}" if name in UPSTREAM else stage
                 expected.add(f"applications/{env}/{folder}/{name}.yaml")
                 scope = env
@@ -58,7 +62,7 @@ class ArgoDeclarations(unittest.TestCase):
                 with self.subTest(env=env, name=name):
                     project, app = units[name]
                     self.check_declaration(project, app)
-                    self.check_policy(app, True, 5 if name == "govbiz-" + env else 0)
+                    self.check_policy(app, True, 5 if name in SERVICES or name == "govbiz-local" else 0)
                     if name in UPSTREAM:
                         profile = UPSTREAM[name]
                         spec = app["spec"]
@@ -131,7 +135,7 @@ class ArgoDeclarations(unittest.TestCase):
         if limit:
             self.assertEqual(policy["retry"]["backoff"], {"duration": "30s", "factor": 2, "maxDuration": "5m"})
         options = ["FailOnSharedResource=true"]
-        if app["metadata"]["name"] in ("govbiz-api-gateway", "govbiz-eks"):
+        if app["metadata"]["name"] in ("govbiz-api-gateway", "govbiz-core", "govbiz-ai"):
             options.append("RespectIgnoreDifferences=true")
         self.assertEqual(policy["syncOptions"], options)
 
@@ -160,6 +164,7 @@ class ArgoDeclarations(unittest.TestCase):
         for env in AUTO:
             stages = {"services": {"govbiz-" + env}, "platform": PLATFORM}
             if env == "eks":
+                stages["services"] = set(SERVICES)
                 stages["release-rbac"] = {"govbiz-eks-release"}
                 stages["gateway"] = {"govbiz-api-gateway"}
             for name, profile in UPSTREAM.items():
