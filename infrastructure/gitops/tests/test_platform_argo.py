@@ -172,7 +172,7 @@ class PlatformArgoTests(unittest.TestCase):
         git_bytes(cls.root, "remote", "add", "origin", REPO)
         cls.files = {
             str(path.relative_to(argo.ROOT)): path.read_bytes()
-            for directory in (*release.DATA_PATHS, release.GATEWAY, official.UPSTREAM)
+            for directory in (*release.DATA_PATHS, *release.GATEWAY_PATHS, official.UPSTREAM)
             for path in (argo.ROOT / directory).rglob("*") if path.is_file()
         }
         cls.sha = commit_tree(cls.root, cls.files)

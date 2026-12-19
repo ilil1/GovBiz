@@ -89,7 +89,7 @@ Vercel 프록시 비밀값을 등록하지 않는다. 도우미 자유 질문 �
 
 Vercel Production의 `GOVBIZ_FRONTEND_ORIGIN`, `GOVBIZ_API_ORIGIN`, `GOVBIZ_PROXY_SECRET`과
 실제 운영 서버의 Core·AI·DB·검색 데이터를 먼저 준비한다. 주소·인증·기동은
-[AWS/Vercel 배포](deployment-aws-vercel.md)와 [EKS/Vercel 배포](../infrastructure/eks/continuous-deployment.md)를 따른다.
+[AWS/Vercel 배포](deployment-aws-vercel.md)와 [EKS/Vercel 배포](../infrastructure/eks/docs/continuous-deployment.md)를 따른다.
 Firebase에 APK를 배포해도 기존 서버가 가동되지 않으면 업무 기능은 사용할 수 없다.
 
 소셜 로그인은 서버 `ACCOUNT_MOBILE_OAUTH_REDIRECT_URIS=govbiz://oauth/complete`와 기존 공급자 설정을

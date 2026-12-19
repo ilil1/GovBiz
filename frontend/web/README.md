@@ -37,16 +37,14 @@ Root Directory는 `frontend/web`, Node 24.x/pnpm 11.22.x를 사용합니다. Ver
 미들웨어는 서버 전용이며 UI/AI 실행 코드가 아닙니다. Preview의 운영 API 접근은 차단합니다.
 환경값은 [배포 안내](../../docs/deployment-aws-vercel.md)에 정리했습니다. 기존 Vite 개발 프록시는 그대로 유지하며
 실제 Vercel 프로젝트 연결·배포는 별도입니다.
-프로젝트가 없으면 [Vercel 최초 설정](../../infrastructure/eks/continuous-deployment.md#vercel-최초-설정)을 따릅니다.
+프로젝트가 없으면 [Vercel 최초 설정](../../infrastructure/eks/docs/continuous-deployment.md#vercel-최초-설정)을 따릅니다.
 개인 저장소 `ilil1/SKN34-4th-1Team` main의 5개 필수 CI 통과 → EKS 배포 성공 → Vercel 빌드·운영 주소 전환 workflow를 준비했습니다.
 학교 저장소의 변경은 개인 main에 동기화한 뒤 해당 커밋의 개인 저장소 CI가 통과해야 배포됩니다.
 `vercel.json`은 main의 기본 Git 자동 배포를 끄므로, GitHub `eks-production` 설정과
 `EKS_RELEASE_ENABLED=true`까지 연결해야 이후 main 병합이 운영 배포로 이어집니다.
 
-현재 AWS 이전 계획도 **웹은 Vercel, 백엔드는 EKS**로 분리합니다.
-[EKS 시연 구성](../../infrastructure/eks/sydney-demo.md#웹-배포와-api-연결)의 `--vercel-origin`으로
-EKS 웹 Pod를 제외하고 Core·Ops에 실제 웹 주소를 반영합니다. AWS의 외부 HTTPS API 진입점과
-Vercel Ops 프록시는 [EKS API 진입점](../../infrastructure/eks/api-entrypoint.md)을 검증한 뒤
+웹은 Vercel에 배포합니다. [EKS 시연 구성](../../infrastructure/eks/docs/sydney-demo.md#웹-배포와-api-연결)에 따라 운영 웹 주소를 설정합니다. AWS의 외부 HTTPS API 진입점과
+Vercel Ops 프록시는 [EKS API 진입점](../../infrastructure/eks/docs/api-entrypoint.md)을 검증한 뒤
 Production의 `GOVBIZ_OPS_PROXY_ENABLED=true`로 활성화합니다. 기본값은 503 차단이며,
 활성화해도 운영 origin·프록시 비밀값 검사는 유지하고 쿠키·Origin·CSRF 헤더를 전달합니다.
 
@@ -303,7 +301,7 @@ Core API와 함께 켠 뒤 저장소 루트에서 Node 24.x/pnpm 11.22.x로 `pnp
 개발 프록시는 정적 배포에 포함되지 않습니다. 운영 환경에는 `/ops/*` SPA 라우팅과
 `/api/v1/ops/*` → Django 프록시를 별도로 연결해야 합니다. Vercel 미들웨어는
 `GOVBIZ_OPS_PROXY_ENABLED=true`를 설정하기 전 Ops 요청을 503으로 반환합니다.
-활성화 전 [EKS API 연결](../../infrastructure/eks/api-entrypoint.md)의 경로 분기·인증·CSRF를 확인합니다.
+활성화 전 [EKS API 연결](../../infrastructure/eks/docs/api-entrypoint.md)의 경로 분기·인증·CSRF를 확인합니다.
 
 Kubernetes용 [Dockerfile](Dockerfile)은 정적 번들과 [Nginx](nginx.conf)를 한 이미지로 빌드합니다.
 `/ops/*`를 포함한 SPA 새로고침과 같은 origin의 Core·Ops API를 처리하며, Vercel 미들웨어나

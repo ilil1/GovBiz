@@ -144,7 +144,7 @@ def main(web_image=None, eks_gateway=False):
                                      "--user", "101:101", "--memory", "128m", "--cpus", "1",
                                      "--tmpfs", "/tmp:rw,noexec,nosuid,size=32m,uid=101,gid=101",
                                      "-e", f"GOVBIZ_PROXY_SECRET={SECRET}",
-                                     "--mount", f"type=bind,src={ROOT / 'eks/api-gateway'},dst=/etc/govbiz,readonly",
+                                     "--mount", f"type=bind,src={ROOT / 'gitops/applications/base/api-gateway'},dst=/etc/govbiz,readonly",
                                      "--entrypoint", "/bin/sh", nginx_image, "/etc/govbiz/start.sh"))
         elif web_image:
             containers.append(docker("run", "-d", "--network", prefix, "-p", "127.0.0.1::8080",

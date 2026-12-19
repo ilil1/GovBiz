@@ -25,7 +25,9 @@ DATA_CHARTS = {
     **{name: PREFIX + "charts/govbiz-" + name for name in ("redis", "elasticsearch", "rabbitmq")},
 }
 DATA_PATHS = tuple(sorted(set(DATA_CHARTS.values())))
-GATEWAY = "infrastructure/eks/api-gateway"
+GATEWAY = "infrastructure/gitops/applications/overlays/eks/api-gateway"
+GATEWAY_BASE = "infrastructure/gitops/applications/base/api-gateway"
+GATEWAY_PATHS = (GATEWAY, GATEWAY_BASE)
 
 
 def data_layout(name):
@@ -86,8 +88,7 @@ def data_values_file(profile, environment):
 def release_inputs(root, sha, environment, *, previous=False):
     """Compare the inputs used by each Application, including its own profile section."""
     paths = (*DATA_PATHS, official.UPSTREAM, LEGACY_CHART + "/profiles.yaml")
-    files = tracked_files(root, sha, paths + ((GATEWAY,) if environment == "eks" else ()))
-    # Previous tags for Gateway and upstream charts still refer to the old inventory.
+    files = tracked_files(root, sha, paths + (GATEWAY_PATHS if environment == "eks" else ()))
     if LEGACY_CHART + "/profiles.yaml" in files:
         profiles = yaml.load(files[LEGACY_CHART + "/profiles.yaml"], Loader=UniqueLoader)
         profiles = {k: v for k, v in profiles.items() if k in official.CHARTS}
@@ -113,8 +114,9 @@ def release_inputs(root, sha, environment, *, previous=False):
                                 or k == chart + "/" + data_values_file(profile, environment))}
             inputs[profile] = (chart_files, layout)
     if environment == "eks":
-        gateway = {k: v for k, v in files.items() if k.startswith(GATEWAY + "/") and not k.endswith(".md")}
-        if GATEWAY + "/kustomization.yaml" not in gateway:
+        prefixes = tuple(path + "/" for path in GATEWAY_PATHS)
+        gateway = {k: v for k, v in files.items() if k.startswith(prefixes) and not k.endswith(".md")}
+        if not previous and any(path + "/kustomization.yaml" not in gateway for path in GATEWAY_PATHS):
             raise ValueError("Missing Gateway Kustomization")
         inputs["api-gateway"] = gateway
     return inputs

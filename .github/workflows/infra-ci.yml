@@ -102,10 +102,10 @@ jobs:
       - name: Validate the EKS release CloudFormation template offline
         run: |
           python -m pip install cfn-lint==1.46.0
-          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/release-stack.yaml --regions ap-southeast-2
-          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/api-cloudfront.yaml --regions ap-southeast-2
-          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/langfuse-cloudfront.yaml --regions ap-southeast-2
-          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/autoscaling/node-pool.yaml --regions ap-southeast-2
+          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/release-stack.yaml --regions ap-southeast-2
+          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/api-cloudfront.yaml --regions ap-southeast-2
+          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/langfuse-cloudfront.yaml --regions ap-southeast-2
+          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/node-pool.yaml --regions ap-southeast-2
       - name: Set up Node.js for offline Langfuse authentication probe tests
         uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
         with:
@@ -153,6 +153,7 @@ jobs:
           for stage in eks/{platform,gateway,services} local/{platform,services}; do
             kubectl kustomize "argocd/applications/$stage" >/dev/null
           done
+          kubectl kustomize applications/overlays/eks/api-gateway > /dev/null
           shopt -s globstar
           git ls-files --error-unmatch argocd/argocd-config.yaml argocd/{applications,projects}/**/{Kustomization,*.yaml} >/dev/null
       - name: Verify Argo CD registration and backup CLI imports
@@ -163,8 +164,8 @@ jobs:
           for flag in --fresh --inventory --secret-names --revision --print-path; do
             grep -Fq -- "$flag" <<< "$usage"
           done
-          python -B ../eks/bootstrap.py --help >/dev/null
-          python -B ../eks/gitops.py --help >/dev/null
+          python -B ../eks/scripts/bootstrap.py --help >/dev/null
+          python -B ../eks/scripts/gitops.py --help >/dev/null
           python -B scripts/release/local_release.py --help >/dev/null
           local_usage="$(python -B scripts/release/local_release.py application --help)"
           grep -Fq -- '--print-path' <<< "$local_usage"

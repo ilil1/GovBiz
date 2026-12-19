@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location(
-    "eks_ops_traces", ROOT / "infrastructure/eks/ops_traces.py"
+    "eks_ops_traces", ROOT / "infrastructure/eks/scripts/ops_traces.py"
 )
 repair = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(repair)

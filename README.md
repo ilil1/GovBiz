@@ -109,7 +109,7 @@ GitHub Actions가 변경 범위에 따라 테스트와 빌드를 수행하고 �
 |---|---|---|
 | [EKS 업무 서비스와 평가 실행기](infrastructure/gitops/applications/overlays/eks/) | Kustomize | Core·Catalog·AI·Ops·평가 실행기 5개 Deployment를 한 Application으로 관리 |
 | [로컬 업무 서비스와 웹](infrastructure/gitops/applications/overlays/local/) | Kustomize | 웹을 포함한 6개 Deployment를 한 Application으로 관리 |
-| [EKS API Gateway](infrastructure/eks/api-gateway/) | Kustomize | 업무 서비스와 별도 Application |
+| [EKS API Gateway](infrastructure/gitops/applications/overlays/eks/api-gateway/) | Kustomize | 업무 서비스와 별도 Application |
 | [MySQL·Redis·Elasticsearch·RabbitMQ](infrastructure/gitops/charts/) | 자체 Helm 차트 | MySQL 3개는 공통 차트와 각자의 설정을 사용하고 나머지 제품은 독립 차트로 관리 |
 | [Qdrant·Prefect Server·Langfuse](infrastructure/gitops/official-charts/) | 공식 Helm 차트 | Argo CD Multiple Sources로 공식 차트와 Git의 환경별 values 파일을 연결 |
 
@@ -117,7 +117,7 @@ EKS의 Langfuse는 [공식 차트의 단일 설정 파일](infrastructure/gitops
 
 공통 환경변수는 Kustomize Base에 두고 환경별 리소스·HPA·노드 배치·Secret 참조·PVC 이름은 Overlay에서 관리합니다. 로컬 [kind](infrastructure/gitops/kind/local.yaml) 초기 구성과 격리 검증에서도 서비스 Base와 데이터 차트를 재사용합니다. [평가 배포 안내](infrastructure/gitops/docs/evaluation-kubernetes.md)에서 기존 PVC 연결 방법을 확인할 수 있습니다.
 
-[GitOps 구성과 배포 단위](infrastructure/gitops/README.md) · [EKS 배포 절차](infrastructure/eks/argo-cd.md) · [GitHub Actions](.github/workflows/)
+[GitOps 구성과 배포 단위](infrastructure/gitops/README.md) · [EKS 배포 절차](infrastructure/eks/docs/argo-cd.md) · [GitHub Actions](.github/workflows/)
 
 <a id="demos"></a>
 <a id="웹-수행-결과"></a>

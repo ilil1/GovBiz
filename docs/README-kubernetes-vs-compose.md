@@ -155,7 +155,7 @@ GovBiz는 같은 서비스의 Pod를 노드당 하나로 제한하므로 **세 �
 자동 확장을 쓰지 않는 Compose 서버 여러 대에도 ALB를 연결할 수 있습니다.
 대상이 한 개여도 ALB의 HTTP 라우팅·헬스체크 같은 역할은 남지만, 여러 대상 사이의 부하 분산 효과는 없습니다.
 Kubernetes 사용에 ALB가 필수인 것은 아니며, GovBiz는 현재 AWS HTTP 진입점으로 선택했습니다.
-[프로젝트 API 진입 경로](../infrastructure/eks/api-entrypoint.md)
+[프로젝트 API 진입 경로](../infrastructure/eks/docs/api-entrypoint.md)
 
 ## 6. 여러 EC2에 어떤 서비스를 배치할지 Compose로도 관리할 수 있다
 
@@ -214,14 +214,14 @@ DB migration까지 되돌리는 기능도 아닙니다.
 EKS 최종 설정은 `maxSurge: 0`, `maxUnavailable: 1`입니다. 먼저 새 Pod를 무조건 하나 더 띄우는
 구성이 아니며, 교체 중에는 Ready가 일시적으로 1개일 수 있습니다. 남은 실행본이 전체 요청을 감당해야 합니다.
 Gateway는 별도로 `maxSurge: 1`, `maxUnavailable: 0`을 사용합니다.
-[EKS 최종 배포 생성](../infrastructure/eks/gitops.py) ·
-[Gateway 설정](../infrastructure/eks/api-gateway/gateway.yaml)
+[EKS 최종 배포 생성](../infrastructure/eks/scripts/gitops.py) ·
+[Gateway 설정](../infrastructure/gitops/applications/base/api-gateway/gateway.yaml)
 
 **현재 GovBiz 전체가 무중단 배포되는 것은 아닙니다.** Catalog·Ops는 단일 실행과 중복 작업 방지를
 위해 `Recreate`를 사용하므로 교체 중 중단될 수 있습니다. Ops migration과 평가 접수 보호도 별도 절차입니다.
 Core·AI 역시 readiness의 정확성, 종료 유예, 남은 처리 용량, DB 스키마·API 호환성 등이 맞아야 실제 요청 중단을 줄일 수 있습니다.
 PDB는 노드 drain 같은 자발적 퇴거를 제한하지만, 서버 고장이나 Deployment의 교체 중단을 막는 보장은 아닙니다.
-[배포·접수 보호 절차](../infrastructure/eks/argo-cd.md)
+[배포·접수 보호 절차](../infrastructure/eks/docs/argo-cd.md)
 
 ## 8. GovBiz에서 Kubernetes를 선택한 이점과 부담
 
@@ -254,9 +254,9 @@ CI·이미지 빌드·ECR 발행·Argo CD 동기화·Vercel 전환을 연결하�
 | 확인할 내용 | 저장소 근거 |
 |---|---|
 | Core·AI HPA 범위·CPU 요청량 | [EKS 서비스 설정](../infrastructure/gitops/applications/overlays/eks/) |
-| EKS의 필수 분산·롤링 교체·DB와 같은 노드 배치 | [EKS 배포 YAML 생성](../infrastructure/eks/gitops.py) |
-| Gateway HPA·배치·종료 처리 | [HPA](../infrastructure/eks/api-gateway/hpa.yaml) · [Deployment](../infrastructure/eks/api-gateway/gateway.yaml) |
-| 노드 확장 대상·축소 조건·권한 | [Autoscaler](../infrastructure/eks/autoscaling/cluster-autoscaler.yaml) · [Pod Identity·IAM](../infrastructure/eks/autoscaling/node-pool.yaml) |
+| EKS의 필수 분산·롤링 교체·DB와 같은 노드 배치 | [EKS 배포 YAML 생성](../infrastructure/eks/scripts/gitops.py) |
+| Gateway HPA·배치·종료 처리 | [HPA](../infrastructure/gitops/applications/overlays/eks/api-gateway/hpa.yaml) · [Deployment](../infrastructure/gitops/applications/base/api-gateway/gateway.yaml) |
+| 노드 확장 대상·축소 조건·권한 | [Autoscaler](../infrastructure/eks/autoscaling/cluster-autoscaler.yaml) · [Pod Identity·IAM](../infrastructure/eks/cloudformation/node-pool.yaml) |
 | 기존 노드 그룹에 적용할 운영 절차 | [자동 확장 README](../infrastructure/eks/autoscaling/README.md) |
 | 서비스의 단일 실행·재시작·저장소 조건 | [서비스 Kustomize Base](../infrastructure/gitops/applications/base/) · [Compose 실행 안내](../infrastructure/README.md) |
 | 실제 이전·배포·미완료 범위 | [EKS 구성도와 적용 기록](assets/architecture/README-aws-eks.md) |

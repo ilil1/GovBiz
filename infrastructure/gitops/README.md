@@ -29,7 +29,7 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | 업무 서비스·평가 실행기·로컬 웹 | [applications/base](applications/base/)에서 공통 설정, [applications/overlays](applications/overlays/)에서 EKS·로컬 차이 관리 |
 | MySQL·Redis·Elasticsearch·RabbitMQ | [charts](charts/)의 자체 Helm 차트와 환경별 values |
 | Qdrant·Prefect Server·Langfuse | [official-charts](official-charts/)의 공식 차트 버전과 환경별 values |
-| EKS API Gateway | [../eks/api-gateway](../eks/api-gateway/)의 Kustomize 설정 |
+| EKS API Gateway | [공통 Base](applications/base/api-gateway/)와 [EKS Overlay](applications/overlays/eks/api-gateway/) |
 | 로컬 초기 실행·격리 검증 | [서비스 렌더링](scripts/local/bootstrap_apps.py) · [저장소 렌더링](scripts/local/bootstrap_data.py) · [용도별 설정](kind/README.md) |
 | 개인 포크·kind·격리 검증 | [kind 설정](kind/local.yaml), [격리 검증](docs/msa-local.md), [로컬 자동 동기화](docs/local-auto-sync.md) |
 | 실행·검증 도구와 테스트 | [scripts](scripts/)에서 실행하고 [tests](tests/)에서 동작 검증 |
@@ -44,7 +44,7 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | --- | --- | --- |
 | 배포 설정 발행 | [release](scripts/release/) | [local_release.py](scripts/release/local_release.py), [platform_release.py](scripts/release/platform_release.py) |
 | 공식 Helm 차트 검증·렌더링 | [scripts/helm](scripts/helm/) | [official_charts.py](scripts/helm/official_charts.py) |
-| Argo CD Application·AppProject 등록 준비 | [환경별 Kustomization](argocd/applications/) · [등록 절차와 평가 SHA 반영](argocd/README.md#등록-절차) | [EKS 초기 설치](../eks/bootstrap.py)와 [로컬 등록](docs/local-auto-sync.md)의 `kubectl create -k` |
+| Argo CD Application·AppProject 등록 준비 | [환경별 Kustomization](argocd/applications/) · [등록 절차와 평가 SHA 반영](argocd/README.md#등록-절차) | [EKS 초기 설치](../eks/scripts/bootstrap.py)와 [로컬 등록](docs/local-auto-sync.md)의 `kubectl create -k` |
 | 배포 전 설정 검증 | [validation](scripts/validation/) | [check_kubernetes.py](scripts/validation/check_kubernetes.py) |
 | 로컬 kind 환경 관리 | [local](scripts/local/) | [fork_cluster.py](scripts/local/fork_cluster.py) |
 | 로컬 실행 상태와 서비스 연결 비교 | [local](scripts/local/) | [gitops_runtime.py](scripts/local/gitops_runtime.py), [gitops_service.py](scripts/local/gitops_service.py) |
@@ -60,9 +60,9 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 
 | 배포 대상 | 구성 도구 | 추적하는 Git 참조 |
 |---|---|---|
-| [EKS 업무 서비스 4개와 평가 실행기](../eks/argo-cd.md) | Kustomize | `govbiz-eks/` |
+| [EKS 업무 서비스 4개와 평가 실행기](../eks/docs/argo-cd.md) | Kustomize | `govbiz-eks/` |
 | [로컬 업무 서비스·실행기·웹](docs/local-auto-sync.md) | Kustomize | `govbiz-local/` |
-| [EKS API Gateway](../eks/api-gateway/) | Kustomize | `govbiz-platform-eks/api-gateway/` |
+| [EKS API Gateway](applications/overlays/eks/api-gateway/) | Kustomize | `govbiz-platform-eks/api-gateway/` |
 | [Core·Catalog·Ops MySQL](charts/govbiz-mysql/) | MySQL 공통 Helm 차트, Application 3개 | `govbiz-data-<환경>/<서비스>-mysql/` |
 | [Redis](charts/govbiz-redis/) · [Elasticsearch](charts/govbiz-elasticsearch/) · [RabbitMQ](charts/govbiz-rabbitmq/) | 제품별 독립 Helm 차트 | `govbiz-data-<환경>/<제품>/` |
 | [Qdrant·Prefect Server·Langfuse](docs/platform-argo.md#공식-차트와-기존-운영-설정) | [공식 Helm 저장소와 Git values](official-charts/) | `deploy/values/<환경>/<제품>/<차트 버전>` |
@@ -126,9 +126,7 @@ OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합�
 [Langfuse Kubernetes 이전 기록](docs/langfuse-kubernetes.md)에서 관리합니다.
 웹도 공개 digest로 실제 배포하고 관리자 로그인·공고·평가 이력·보고서 보존을 확인했습니다.
 [웹 Kubernetes 배포](docs/web-kubernetes.md)에 실제 Argo 인계와 접속 기록이 있습니다.
-다른 PC의 AWS 배포를 위해 현재 데이터를 보존하는 절차는
-[EKS 인계 안내](../eks/README.md)에 모았습니다. 로컬 데이터 저장소의 EBS 이전과 외부 접근은 남아 있습니다.
-[평가 환경 이전의 상세 기준](docs/evaluation-kubernetes.md)을 함께 따릅니다.
+EKS는 [최초 설치 안내](../eks/docs/bootstrap.md)에 따라 구성합니다.
 
 ## 현재 상태
 

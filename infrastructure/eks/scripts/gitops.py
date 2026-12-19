@@ -16,8 +16,8 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "infrastructure/eks"))
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
 import deploy
 import release
 from ops_traces import TRACE_ENV, LANGFUSE_ORIGIN

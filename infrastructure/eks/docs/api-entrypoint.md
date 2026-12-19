@@ -9,7 +9,7 @@ Argo CD는 같은 CloudFront의 `/argocd/`에서 관리자 IPv4·Argo 전용 ori
 2026-10-13 이 경로를 실제 적용해 앱 내 브라우저의 로그인 후 Applications 화면·admin API 로그인과
 `govbiz-eks`의 `Synced / Healthy`를 확인했다. 기존 Vercel Core health 200과 직접 CloudFront API 403도 유지됐다.
 상세 검증 범위는 [운영 기록](argo-cd.md#2026-10-13-운영-대시보드-추가)에 남긴다.
-다른 환경에서 `kubectl apply -k api-gateway`를 실행하면 ALB를 생성하므로 비용 승인·복원 후 적용한다.
+새 환경에서 Gateway를 동기화하면 ALB가 생성될 수 있으므로 먼저 비용을 확인한다.
 
 ```text
 govbiz.vercel.app /api/*
@@ -27,9 +27,9 @@ govbiz.vercel.app /api/*
 
 ## 구성과 경계
 
-- [`api-gateway/`](api-gateway/kustomization.yaml): 단일 Nginx Deployment, ClusterIP Service,
+- [`api-gateway/`](../../gitops/applications/overlays/eks/api-gateway/kustomization.yaml): 단일 Nginx Deployment, ClusterIP Service,
   내부 ALB Ingress, 프록시 전용 NetworkPolicy. 기존 DB·평가 실행기·PVC를 변경하지 않는다.
-- [`api-cloudfront.yaml`](api-cloudfront.yaml): 이미 생성한 내부 ALB를 VPC origin으로 연결하는
+- [`api-cloudfront.yaml`](../cloudformation/api-cloudfront.yaml): 이미 생성한 내부 ALB를 VPC origin으로 연결하는
   CloudFormation 템플릿. 웹 정적 파일이나 별도 도메인 인증서는 배포하지 않는다.
 - AWS Load Balancer Controller가 추가로 필요하다. EKS 구성 자체에 포함되어 있지 않으며,
   별도의 전용 IAM 역할과 `kube-system` ServiceAccount로 설치해야 한다.
@@ -56,7 +56,7 @@ govbiz.vercel.app /api/*
 
 ## 실제 적용 전 준비
 
-1. [시드니 이전](sydney-demo.md)의 클러스터·데이터 복원·내부 Core/Ops 검증을 완료한다.
+1. [최초 설치](bootstrap.md) 후 클러스터 내부에서 Core와 Ops의 응답을 확인한다.
    EKS에 VPC CNI NetworkPolicy가 켜져 있어야 하며, 원본 Pod의 서비스 이름·라벨을 유지한다.
 2. [AWS 공식 설치 절차](https://docs.aws.amazon.com/eks/latest/userguide/lbc-helm.html)로
    AWS Load Balancer Controller를 설치한다. 설치 시 검증한 chart·이미지 버전을 고정하고,
@@ -83,16 +83,16 @@ govbiz.vercel.app /api/*
 
 다음은 비용 승인 후 새 EKS에 적용하는 단계다. 현재 Mac 클러스터에 적용하지 않는다.
 
-1. Secret이 준비된 EKS에서 게이트웨이를 적용하고 Pod Ready와 ALB target health를 확인한다.
+1. Gateway 구성을 확인하고 Argo CD 동기화 후 Pod Ready와 ALB target health를 확인한다.
 
    ```sh
-   kubectl --kubeconfig .data/eks-kubeconfig apply -k infrastructure/eks/api-gateway
+   kubectl kustomize infrastructure/gitops/applications/overlays/eks/api-gateway
    kubectl --kubeconfig .data/eks-kubeconfig -n govbiz-msa rollout status deploy/api-gateway
    kubectl --kubeconfig .data/eks-kubeconfig -n govbiz-msa get ingress api-gateway
    ```
 
 2. ALB가 `internal`, `active`이고 대상이 이 EKS의 게이트웨이인지 확인한다.
-   [`api-cloudfront.yaml`](api-cloudfront.yaml)의 `AlbArn`·`AlbDnsName`에 **동일 ALB**의 값을 전달해
+   [`api-cloudfront.yaml`](../cloudformation/api-cloudfront.yaml)의 `AlbArn`·`AlbDnsName`에 **동일 ALB**의 값을 전달해
    CloudFormation 변경 세트를 검토하고 적용한다. 템플릿은 시드니 내부 ALB 형식만 받는다.
    CloudFront의 Origin 상태·Distribution 배포 완료와 ALB SG의 CloudFront 전용 허용을 확인한다.
 3. 스택 출력 `ApiOrigin`을 Vercel **Production**의 `GOVBIZ_API_ORIGIN`에 등록한다.

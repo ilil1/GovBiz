@@ -228,7 +228,7 @@ Gateway가 경로별 인증·전달을 담당하며 업무/AI 실행은 백엔�
 Argo 배포 관리 화면은 EKS의 `argocd` Namespace·observability 노드에 있는 `argocd-server` Pod에서 제공합니다.
 관리자 브라우저는 `CloudFront HTTPS /argocd/ → 기존 내부 ALB → Gateway → argocd-server Service → Pod`로 접속합니다.
 관리자 IPv4·전용 origin 비밀값·Argo 로그인을 확인하며, Gateway에서 Argo의 ClusterIP `8080`으로 연결할 때 서버 인증서를 검증합니다.
-[현재 EKS 구성도](assets/architecture/README-aws-eks.md)와 [Argo 관리 웹 접속 안내](../infrastructure/eks/argocd-dashboard.md)를 참고하세요.
+[현재 EKS 구성도](assets/architecture/README-aws-eks.md)와 [Argo 관리 웹 접속 안내](../infrastructure/eks/docs/argocd-dashboard.md)를 참고하세요.
 이전 Compose 운영 구성은 [기존 운영 설정 안내](deployment-aws-vercel.md)에 별도로 남겨 두었습니다.
 구성도는 실시간 상태 확인이나 모든 운영 기능의 검증 완료를 의미하지 않습니다.
 

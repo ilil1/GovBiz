@@ -2,7 +2,7 @@
 
 AWS 무료 플랜을 유지하며 `m7i-flex.large` 두 대를 기본으로 사용한다.
 `application` 풀은 최소 1 / 최대 2대, `observability` 풀은 1대로 고정하여 전체 EC2는
-**최소 2 / 최대 3대**다. `node-pool.yaml`은 기존 풀에 대한 Cluster Autoscaler의
+**최소 2 / 최대 3대**다. [node-pool.yaml](../cloudformation/node-pool.yaml)은 기존 풀에 대한 Cluster Autoscaler의
 Pod Identity 역할만 만든다. 노드·VPC·업무 데이터 볼륨은 생성하지 않는다.
 
 ## 용량과 비용
@@ -74,7 +74,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
    Autoscaler가 정한 현재 크기를 덮어쓰지 않는다.
 3. 두 노드 그룹의 EKS managed labels에 `govbiz.io/http-pool=shared`를 추가한다.
    기존 `govbiz.io/workload-pool` 라벨은 유지한다.
-4. `node-pool.yaml`을 CloudFormation으로 생성하여 Pod Identity를 연결한다. 현재 계정에
+4. [node-pool.yaml](../cloudformation/node-pool.yaml)을 CloudFormation으로 생성하여 Pod Identity를 연결한다. 현재 계정에
    이미 같은 ServiceAccount의 연결이 있다면 중복 생성하지 않고 해당 스택을 갱신한다.
 5. `aws eks describe-nodegroup`으로 application ASG 이름을 확인하고 아래 태그를
    **ASG에 직접** 적용한다. EKS Nodegroup 태그만으로는 전파되지 않는다.
@@ -93,8 +93,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
 7. 전환 중 배포 workflow를 잠시 보류한다. EKS Overlay에서 Core·AI의 `nodeSelector`를
    공용 HTTP 라벨로 바꾼다. Core의 정상 종료 설정은 [EKS Overlay](../../gitops/applications/overlays/eks/core-service/deployment-patch.yaml)에서 관리한다.
    `/spec/replicas` 무시는 Core·AI에만 적용하고 `RespectIgnoreDifferences=true`를 유지한다.
-   평가 실행기의 `nodeSelector`도 observability로 맞춘다. Prefect는 Argo의 5개 앱 관리 범위 밖이며 최초 배치는 `eks_handoff.py`에서
-   정한다. 기존 클러스터는 평가 접수를 잠시 닫고 진행 중 실행이 없는 것을 확인한 뒤,
+   실행기와 [Prefect](../../gitops/official-charts/prefect/eks/values.yaml)는 observability에 배치한다. 기존 노드를 변경할 때는 평가 접수를 닫고 진행 중 실행이 없는 것을 확인한 뒤,
    실행기·Prefect를 정상 정지하고 기존 PVC를 observability에 재부착한다.
    Prefect·실행기 순서로 재개하고 연결·데이터 보존을 확인한 뒤 접수를 복구한다.
 8. 기존 최소 1개 구성에서 처음 전환할 때는 Core·AI의 HPA 최소값을 먼저 2로 올리고
@@ -102,7 +101,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
    진행하면 `maxUnavailable: 1`이 마지막 기존 Pod를 종료할 수 있다. 이 초기 확대에는
    임시로 세 번째 노드가 필요할 수 있다. 변경 커밋의 필수 CI가 통과한 뒤 자동 배포하며,
    이미지·설정·단일 실행 서비스 검증과 최종 최소 2개 Ready 검사는 유지한다.
-9. API Gateway는 `kubectl apply -k infrastructure/eks/api-gateway`로 갱신한다.
+9. API Gateway는 Argo CD의 독립 Application에서 자동 동기화한다.
    HPA 적용 후 `replicas`를 수동 고정하지 않는다. 기존 ALB·Ingress·Secret을 유지한다.
 10. 서비스 준비·기존 PVC 13개 Bound·운영 API 응답을 확인한다. 유료 모델 호출 없이 제한된
     부하로 HPA를 확인하고, 임시 Pod로 노드 자동 생성·축소를 확인한 뒤 테스트 자원을 제거한다.
@@ -128,4 +127,4 @@ kubectl -n argocd get application govbiz-eks
 ```
 
 [AWS 노드 자동 확장](https://docs.aws.amazon.com/eks/latest/userguide/autoscaling.html) ·
-[기존 시드니 배치](../sydney-demo.md) · [Argo 배포 흐름](../argo-cd.md)
+[기존 시드니 배치](../docs/sydney-demo.md) · [Argo 배포 흐름](../docs/argo-cd.md)

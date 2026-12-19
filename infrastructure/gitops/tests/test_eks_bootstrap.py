@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eks"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eks/scripts"))
 import bootstrap as fresh
 
 

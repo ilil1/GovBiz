@@ -1,6 +1,6 @@
 # EKS Argo CD 대시보드
 
-[자동 배포와 Argo 배치](argo-cd.md) · [설치 리소스](argocd-dashboard.yaml)
+[자동 배포와 Argo 배치](argo-cd.md) · [설치 리소스](../cluster/argocd-dashboard.yaml)
 
 기존 Argo CD Core 3.5.3에 같은 버전의 `argocd-server`를 추가한다.
 동기화 엔진 4개와 대시보드 서버 1개를 합쳐 `argocd` Namespace의 Pod는 5개다.
@@ -47,8 +47,8 @@ EKS `govbiz-eks`(`ap-southeast-2`)에 접근할 수 있는 AWS 세션과 전용 
 $targetKube = '<운영 EKS kubeconfig 경로>'
 kubectl --kubeconfig $targetKube config current-context
 kubectl --kubeconfig $targetKube -n argocd get applications,pods
-kubectl --kubeconfig $targetKube apply --dry-run=server -f infrastructure/eks/argocd-dashboard.yaml
-kubectl --kubeconfig $targetKube apply -f infrastructure/eks/argocd-dashboard.yaml
+kubectl --kubeconfig $targetKube apply --dry-run=server -f infrastructure/eks/cluster/argocd-dashboard.yaml
+kubectl --kubeconfig $targetKube apply -f infrastructure/eks/cluster/argocd-dashboard.yaml
 kubectl --kubeconfig $targetKube -n argocd rollout status deployment/argocd-server --timeout=180s
 ```
 
@@ -93,9 +93,9 @@ Application 목록의 `govbiz-eks`를 열면 배포 revision, `Synced / Healthy`
 1. `govbiz-msa/argocd-dashboard-proxy` Secret에 `origin-secret`과 `tls.crt`를 준비한다.
    전자는 별도 생성한 64자리 lowercase hex 비밀값이고, 후자는 현재 `argocd-secret`의 공개 서버 인증서다.
    비밀값을 명령 인자·Git·로그에 남기지 않는다. Secret이 없는 환경에서는 Argo 경로만 `403`이고 기존 API는 동작한다.
-2. [Gateway 구성](api-gateway/kustomization.yaml)과 위 대시보드 매니페스트를 적용한다.
+2. [Gateway 구성](../../gitops/applications/overlays/eks/api-gateway/kustomization.yaml)과 위 대시보드 매니페스트를 적용한다.
    기존 `/api` 프록시 인증과 Core·Ops 라우팅은 유지한다.
-3. 기존 `govbiz-api-edge` 스택을 [CloudFront 템플릿](api-cloudfront.yaml)으로 갱신한다.
+3. 기존 `govbiz-api-edge` 스택을 [CloudFront 템플릿](../cloudformation/api-cloudfront.yaml)으로 갱신한다.
    `ArgoAllowedIpv4`에는 CIDR 없는 관리자 IPv4 하나를, `ArgoOriginSecret`에는 Secret과 같은 값을 전달한다.
    `ArgoOriginSecret`은 `NoEcho` 파라미터다. 기존 ALB 파라미터는 유지한다.
 4. CloudFront 배포가 완료되면 허용 IP의 HTML·정적 파일·로그인·Application 조회,
@@ -128,7 +128,7 @@ HTTPS 경로를 중지할 때는 CloudFront의 `ArgoAllowedIpv4`를 비워 Gatew
 서버까지 제거하려면 다음 명령을 사용한다. 동기화 엔진·Application·공유 Secret은 남는다.
 
 ```powershell
-kubectl --kubeconfig $targetKube delete -f infrastructure/eks/argocd-dashboard.yaml --ignore-not-found
+kubectl --kubeconfig $targetKube delete -f infrastructure/eks/cluster/argocd-dashboard.yaml --ignore-not-found
 ```
 
 공식 근거: [3.5.3 설치 정의](https://github.com/argoproj/argo-cd/blob/v3.5.3/manifests/install.yaml) ·

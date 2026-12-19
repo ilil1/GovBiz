@@ -1370,7 +1370,7 @@ Kubernetes는 같은 이미지의 PreSync Job을 사용합니다.
 접수를 중지하고 진행 중인 평가가 없을 때 migration을 실행합니다. 모든 앱이 Healthy가 된 뒤
 `local_release resume` hook이 평가 연결을 확인하고 자기 접수 중지만 복구합니다.
 관리자의 기존 중지·이후 상태 변경은 보존하며, migration·배포 실패 시 접수를 자동 재개하지 않습니다.
-[EKS Argo 배포](../../infrastructure/eks/argo-cd.md)는 같은 보호 로직의 `argo_release` 명령과
+[EKS Argo 배포](../../infrastructure/eks/docs/argo-cd.md)는 같은 보호 로직의 `argo_release` 명령과
 `govbiz-eks/*` 태그를 사용합니다. EKS의 첫 PreSync에서 테이블과 뷰가 모두 없는 경우에만
 `migrate_deployment`가 MySQL 잠금 아래 스키마를 생성하고 해당 태그로 평가 접수를 중지합니다.
 이후 `bootstrap_ops`가 운영 프롬프트를 준비합니다. 기존 DB의 평가 보호 절차와 PostSync의 접수 재개 조건은 유지합니다.

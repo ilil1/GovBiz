@@ -1,15 +1,6 @@
 # main 병합 후 Argo CD·EKS·Vercel 자동 배포
 
-대상은 **개인 저장소 `ilil1/GovBiz`의 `main`**이다. 개인 포크의
-기존 GHCR 발행·로컬 Argo 경로는 변경하지 않는다. 2026-10-12 현재 AWS 스택·GitHub environment·
-Vercel 프로젝트 설정과 최초 EKS 데이터 복원은 완료했고, 누락됐던 Argo CD 설치·연결과
-배포 역할의 읽기 전용 권한 전환도 적용했다. `EKS_RELEASE_ENABLED=true`이며,
-main `0a523e5e`의 필수 CI 완료 이벤트로 시작된
-[첫 자동 배포](https://github.com/ilil1/SKN34-4th-1Team/actions/runs/38193929451)에서
-ECR 발행·Argo 동기화·Vercel 운영 전환까지 모두 성공했다.
-배포 SHA·태그·실제 앱 상태는 [Argo 인계 기록](argo-cd.md#구현과-실제-적용-상태)을 참고한다.
-새 환경에서는 최초 연결을 끝내기 전까지 이 변수를 비우거나 `false`로 둔다.
-학교 저장소의 변경은 개인 저장소 main으로 동기화한 뒤, 그 커밋의 개인 저장소 CI가 통과해야 배포된다.
+대상은 개인 저장소 `ilil1/GovBiz`의 `main`이다. 신규 환경에서는 최초 연결을 완료한 뒤에만 `EKS_RELEASE_ENABLED=true`로 설정한다.
 학교 저장소에 병합하는 것만으로 개인 main을 갱신하지 않으며, 저장소 간 자동 동기화는 추가하지 않는다.
 
 운영 웹은 **[govbiz.vercel.app](https://govbiz.vercel.app)**이며,
@@ -30,7 +21,7 @@ EKS 앱 적용은 Argo CD가 담당한다. `release.py rollout`과 기존 직접
 
 연결·스택 생성만으로 자동 배포가 완료되지는 않는다. 아래 최초 연결과 새 코드의 main 반영을
 끝낸 뒤 활성화하고, 해당 커밋의 필수 CI부터 backend·web 작업까지 실제 성공했는지 확인한다.
-현재 EKS 데이터 복원·수동 운영 상태는 [실배포 기록](sydney-demo.md#2026-10-12-수동-배포-기록)을 참고한다.
+2026년 10월의 [수동 배포 기록](sydney-demo.md#2026-10-12-수동-배포-기록)은 당시 환경을 기준으로 한다.
 
 ### 2026-10-12 연결 검증
 
@@ -65,14 +56,14 @@ flowchart LR
     J --> K[Vercel 빌드 · CI 재확인 · promote]
 ```
 
-[`eks-release.yml`](../../.github/workflows/eks-release.yml)은 기존 CI 5개의 완료 이벤트를 받는다.
-한 CI만 성공해도 배포되는 구조가 아니다. 기존 [`ci_blocked_reason`](../release/gate.py)이
+[`eks-release.yml`](../../../.github/workflows/eks-release.yml)은 기존 CI 5개의 완료 이벤트를 받는다.
+한 CI만 성공해도 배포되는 구조가 아니다. 기존 [`ci_blocked_reason`](../../release/gate.py)이
 동일 SHA의 필수 job·최신 재실행·변경 범위 증거를 모두 확인한다. PR 검사, 다른 브랜치,
 학교 저장소나 다른 포크, main의 이전 SHA, 필수 검증 누락·실패·취소는 발행·배포를 허용하지 않는다.
 정책이 영향 없음을 별도로 입증한 job의 생략만 기존 CI 정책대로 처리한다.
 
-같은 검증을 통과한 `platform` 작업은 GitHub 실행기에서 [Gateway와 데이터 저장소·외부 도구](../gitops/docs/platform-argo.md)의
-입력을 비교하고 변경된 대상에만 태그를 발행한다. Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
+같은 검증을 통과한 `platform` 작업은 GitHub 실행기에서 [Gateway와 데이터 저장소·외부 도구](../../gitops/docs/platform-argo.md)의
+입력을 비교하고 변경된 대상에만 태그를 발행한다. Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
 고정 버전 차트와 제품별 values 브랜치를 연결한다.
 Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다.
 이 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
@@ -96,7 +87,7 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 - ECR: Core·Catalog·AI·Ops·evaluation-runner를 `git-<전체 SHA>` immutable 태그로 발행한다.
   같은 태그가 있으면 digest를 재사용하며, Kubernetes에는 태그가 아닌 digest를 전달한다.
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
-- Git 배포 설정: `gitops.py publish`가 검증된 소스 SHA의 [EKS Overlay](../gitops/applications/overlays/eks/)를 Kustomize로 렌더링해
+- Git 배포 설정: `gitops.py publish`가 검증된 소스 SHA의 [EKS Overlay](../../gitops/applications/overlays/eks/)를 Kustomize로 렌더링해
   `govbiz-eks/v1.RUN.ATTEMPT` 불변 태그를 발행한다. 기존 태그 덮어쓰기·배포 브랜치 갱신은 하지 않는다.
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: `govbiz-eks` Application이 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
@@ -113,7 +104,7 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   `ops-sync`는 Ops Pod에서 함께 실행한다. DB·큐·검색 엔진·Langfuse·PVC·네트워크 기반 자원은 별도 관리한다.
 - Vercel: 동일 커밋의 웹·shared 소스만 Production 설정으로 빌드하고 `--skip-domain`으로
   운영 주소 전환을 보류한다. 빌드 후 main SHA와 필수 CI를 다시 검사한 뒤 `promote`한다.
-  [`vercel.json`](../../frontend/web/vercel.json)의 `git.deploymentEnabled.main=false`는
+  [`vercel.json`](../../../frontend/web/vercel.json)의 `git.deploymentEnabled.main=false`는
   CI를 기다리지 않는 기본 Git 자동 배포와 중복 실행을 막는다. 다른 브랜치 Preview 설정은 유지한다.
 
 전체 workflow와 CodeBuild를 각각 직렬화하며 새 push로 실행 중인 workflow를 취소하지 않는다.
@@ -128,7 +119,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 
 ### 고정 근거 수동 평가 활성화 유지
 
-[공통 Base](../gitops/applications/base/)의 초기값은 유료 평가와 정기 실행을 끈 상태다. 기존 운영 환경에서 승인한 설정이 다르면
+[공통 Base](../../gitops/applications/base/)의 초기값은 유료 평가와 정기 실행을 끈 상태다. 기존 운영 환경에서 승인한 설정이 다르면
 전환 전에 Ops와 평가 실행기의 `LLMOPS_LIVE_ENABLED`, `LLMOPS_SCHEDULES_ENABLED`, 실행 모델과
 Ops의 `LLMOPS_LIVE_FORCE_DISABLED`를 검토해 Git에 반영한다. API 키는 기존 Secret을 참조한다.
 Ops의 설정은 API와 `ops-sync`, 배포 전후 두 Job에 함께 적용한다.
@@ -140,7 +131,7 @@ Ops의 설정은 API와 `ops-sync`, 배포 전후 두 Job에 함께 적용한다
 
 OpenAI 키는 `govbiz-evaluation/llmops-openai` Secret의 `OPENAI_API_KEY`를 실행기만
 `secretKeyRef`로 참조한다. 키 원문은 Git·Application에 넣지 않으며 기존 내부 인증용
-Secret을 변경하지 않는다. 외부 연결은 [수동 평가 egress 정책](evaluation-live-network-policy.yaml)을
+Secret을 변경하지 않는다. 외부 연결은 [수동 평가 egress 정책](../cluster/evaluation-live-network-policy.yaml)을
 별도 기반 자원으로 적용한다. 이 정책은 Argo 앱 릴리스가 소유하는 기존 실행기 정책을 유지하면서
 실행기에만 공용 IPv4 TCP 443을 추가 허용하며 사설·링크 로컬·메타데이터 대역 등은 제외한다.
 표준 NetworkPolicy의 IP·포트 규칙이므로 **OpenAI 도메인만 제한하는 정책은 아니다**.
@@ -158,18 +149,17 @@ DNS와 내부 서비스 통신은 기존 정책을 사용한다. 이 별도 정�
 
 ### 기존 설치의 배포 연결
 
-1. [시드니 EKS 구성](sydney-demo.md)으로 클러스터를 만들고 최초 데이터 복원·백엔드 기동을
-   끝낸다. 웹은 Vercel을 유지한다. 기존 설치 인계 시에만 이 복원 절차를 사용한다.
+1. [시드니 EKS 구성](sydney-demo.md)과 [최초 설치 안내](bootstrap.md)에 따라 백엔드를 준비한다. 웹은 Vercel에 배포한다.
 2. 시드니 CodeConnections에서 GitHub 연결을 생성하고, AWS 콘솔의 **보류 중인 연결 업데이트**로
    GitHub 설치를 승인한다. 허용 저장소는 `ilil1/GovBiz`으로 제한한다.
    연결 상태가 `Available`인지 AWS API로 확인한다. CLI 로그인은 브라우저 콘솔 로그인을 대신하지 않는다.
-3. [`release-stack.yaml`](release-stack.yaml)의 CloudFormation 변경 세트를 검토하고 적용한다.
+3. [`release-stack.yaml`](../cloudformation/release-stack.yaml)의 CloudFormation 변경 세트를 검토하고 적용한다.
    입력은 `ClusterName`, `VpcId`, `PrivateSubnetIds`, `ClusterSecurityGroupId`,
    `GitHubConnectionArn`, `GitHubActorId`, `EnableWebhook`이다.
    최초에는 `EnableWebhook=false`로 ECR 5개·CodeBuild·로그·전용 IAM 역할·SG·EKS access entry만 준비한다.
    새 VPC·노드·DB·OIDC provider는 만들지 않는다. 기존 동명 ECR 저장소를 삭제해서 맞추지 않는다.
-4. [Argo CD 최초 인계](argo-cd.md)에 따라 고정 버전의 Argo CD와 AppProject·Application을 준비한다.
-   관리자 kubeconfig로 [`release-rbac.yaml`](release-rbac.yaml)을 적용해 CodeBuild 권한을
+4. [최초 설치](bootstrap.md)에서 등록한 Argo CD와 AppProject·Application 상태를 확인한다.
+   관리자 kubeconfig로 [`release-rbac.yaml`](../cluster/release-rbac.yaml)을 적용해 CodeBuild 권한을
    지정한 5개 Deployment와 `argocd/govbiz-eks` Application의 `get`만으로 축소한다.
    기존 patch·scale·Pod exec·Job 생성 권한을 제거하고 실제 CodeBuild 역할로 거절 여부를 확인한다.
 5. 개인 GitHub 저장소 `ilil1/GovBiz`의 **Settings → Environments → `eks-production`**을 만들고
@@ -279,8 +269,7 @@ Vercel 도메인 전환은 개인 사용자 조회가 필요한 CLI `promote` �
 ## 배포 실패와 데이터 보호
 
 - 빈 Ops DB에서는 테이블 생성과 최초 접수 중지를 마친 뒤 운영 프롬프트를 준비한다.
-- 기존 설치 인계는 기존 데이터·Secret·PVC·서비스 selector를 보존한다. 현재 무료 평가 프로필을 검사하며
-  유료·RAG·정기 실행을 임의로 활성화하지 않는다. DB·PVC·Secret은 Application 소유 대상이 아니다.
+- 업무 서비스 Application은 기존 Secret과 PVC를 참조한다. DB는 별도 Application에서 관리한다.
 - PreSync의 `manage.py argo_release prepare`가 접수를 중지하고 감사 이력을 커밋한다.
   접수·대기·실행·취소 중 평가가 있으면 migration과 앱 교체를 막고 종료 후 재시도를 기다린다.
 - 평가가 모두 끝난 뒤 `bootstrap_ops --migrate`가 기존 `migrate_deployment`를 실행하고 Langfuse의

@@ -4,14 +4,15 @@
 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect는 [공통 AppProject](../argocd/projects/common/)를 참조합니다. Langfuse는 네임스페이스 안에서 관리하는 리소스가 달라 EKS와 로컬의 권한을 따로 관리합니다.
 
 CI는 DB 차트 경로·values 파일·태그 규칙, 공식 차트의 버전·저장소·values 브랜치, Gateway 경로를 검증합니다.
-[EKS 초기 설치](../../eks/bootstrap.md)는 [단계별 등록 절차](../argocd/README.md#등록-절차)에 따라 빈 단계는 Git 경로에서 `kubectl create -k`로 등록하고, 일부만 등록된 단계에서는 빠진 항목만 개별 생성합니다.
+[EKS 초기 설치](../../eks/docs/bootstrap.md)는 [단계별 등록 절차](../argocd/README.md#등록-절차)에 따라 빈 단계는 Git 경로에서 `kubectl create -k`로 등록하고, 일부만 등록된 단계에서는 빠진 항목만 개별 생성합니다.
 등록 전에는 설치할 커밋의 배포 입력이 최신 발행 태그와 일치하는지, 공식 차트별 원격 values 브랜치가 해당 태그와 같은 커밋을 가리키는지 확인합니다.
 Gateway는 [EKS 전용 선언](../argocd/applications/eks/gateway/govbiz-api-gateway.yaml)을 사용합니다. 복제 수는 HPA가 관리합니다.
+Base만 변경해도 Gateway 태그를 발행합니다.
 
 필요하면 아래 명령으로 클러스터에 연결하지 않고 두 배포 결과를 확인할 수 있습니다. 저장소 루트에서 실행합니다.
 
 ```bash
-kubectl kustomize infrastructure/eks/api-gateway
+kubectl kustomize infrastructure/gitops/applications/overlays/eks/api-gateway
 chart=infrastructure/gitops/charts/govbiz-mysql
 helm template govbiz-data-core-mysql "$chart" -n govbiz-msa -f "$chart/environments/eks/core-mysql/values.yaml"
 ```
@@ -47,7 +48,7 @@ Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 Gi
 
 | 변경 | 새 태그를 추적하는 대상 |
 |---|---|
-| `infrastructure/eks/api-gateway/`의 Kustomize 설정·프록시 파일 | EKS의 `govbiz-api-gateway` |
+| [Gateway Base](../applications/base/api-gateway/)와 [EKS Overlay](../applications/overlays/eks/api-gateway/) | EKS의 `govbiz-api-gateway` |
 | `charts/<차트>/environments/<환경>/<프로필>/values.yaml` | 해당 환경의 해당 프로필만 갱신 |
 | 자체 차트 루트 `values.yaml` | 차트를 공유하는 모든 프로필 |
 | `official-charts/<제품>/<환경>/values.yaml` | 해당 제품의 해당 환경만 갱신 |

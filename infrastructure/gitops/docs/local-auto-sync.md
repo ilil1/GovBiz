@@ -31,7 +31,7 @@ flowchart LR
 | 업무 앱 동기화 설정 | `automated.enabled=true`, `prune=false`, `selfHeal=false`. 새 Git 배포 입력은 자동 적용하며 리소스 자동 삭제와 같은 revision의 무한 복구는 끕니다. 실패한 sync는 30초부터 최대 5분 간격으로 5회 재시도합니다. |
 | 개발 반영 | Vite HMR·Expo Fast Refresh는 그대로 사용할 수 있습니다. 클러스터의 같은 Deployment에 `dev.py`와 Argo를 동시에 연결하지 않습니다. |
 
-AWS EKS·Vercel의 CodeBuild 배포는 [별도 운영 경로](../../eks/continuous-deployment.md)이며 이 workflow가 AWS를 변경하지 않습니다.
+AWS EKS·Vercel의 CodeBuild 배포는 [별도 운영 경로](../../eks/docs/continuous-deployment.md)이며 이 workflow가 AWS를 변경하지 않습니다.
 
 ## 평가·migration 보호
 

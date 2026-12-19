@@ -271,14 +271,14 @@ def install(stages, installation, argo, sha, account):
     # Never take ownership of a different cluster installation, even if the names match.
     for ns in (MSA, EVAL, OBS, "argocd"):
         create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns}}, installation)
-    storage = yaml.safe_load((EKS / "storage-class.yaml").read_text())
+    storage = yaml.safe_load((EKS / "cluster/storage-class.yaml").read_text())
     create_once(storage, installation)
     print("Installing Argo CD Core and read-only release roles", flush=True)
     kube("-n", "argocd", "apply", "--server-side", "-f", "-", data=argo, timeout=240)
     kube("wait", "--for=condition=Established", "crd/applications.argoproj.io",
          "crd/appprojects.argoproj.io", "--timeout=120s", timeout=140)
     kube("apply", "--server-side", "-f", str(ROOT / "infrastructure/gitops/argocd/argocd-config.yaml"))
-    kube("apply", "--server-side", "-f", str(EKS / "release-rbac.yaml"))
+    kube("apply", "--server-side", "-f", str(EKS / "cluster/release-rbac.yaml"))
     for resource in ("statefulset/argocd-application-controller", "deployment/argocd-repo-server"):
         kube("-n", "argocd", "rollout", "status", resource, "--timeout=300s", timeout=320)
     for stage, rows in stages.items():

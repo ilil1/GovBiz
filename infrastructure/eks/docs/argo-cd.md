@@ -1,8 +1,8 @@
 # 시드니 EKS의 Argo CD 자동 배포 전환
 
-[EKS Application](../gitops/argocd/applications/eks/)과 [AppProject](../gitops/argocd/projects/eks/)에 배포 대상과 권한을 선언합니다. [등록 절차](../gitops/argocd/README.md)를 참고하세요.
+[EKS Application](../../gitops/argocd/applications/eks/)과 [AppProject](../../gitops/argocd/projects/eks/)에 배포 대상과 권한을 선언합니다. [등록 절차](../../gitops/argocd/README.md)를 참고하세요.
 
-[자동 배포 전체 흐름](continuous-deployment.md) · [운영 대시보드 접속](argocd-dashboard.md) · [EKS 안내](README.md)
+[자동 배포 전체 흐름](continuous-deployment.md) · [운영 대시보드 접속](argocd-dashboard.md) · [EKS 안내](../README.md)
 
 CodeBuild는 이미지 빌드·ECR 발행·검증된 Git 배포 태그 발행을 담당합니다.
 클러스터 앱 변경은 Argo CD가 수행하며 CodeBuild는 결과만 조회합니다.
@@ -12,26 +12,26 @@ CodeBuild는 이미지 빌드·ECR 발행·검증된 Git 배포 태그 발행을
 
 `govbiz-eks`는 Core·Catalog·AI·Ops와 평가 실행기까지 Deployment 5개를 갱신합니다.
 Argo CD는 `release/kustomization.yaml`에 기존 운영 설정을 반영합니다. 웹은 Vercel이 담당합니다.
-[DB·Prefect·Langfuse](../gitops/docs/platform-argo.md)는 Helm, API Gateway는 Kustomize로 별도 Application에서
+[DB·Prefect·Langfuse](../../gitops/docs/platform-argo.md)는 Helm, API Gateway는 Kustomize로 별도 Application에서
 관리합니다. Gateway는 `govbiz-platform-eks/api-gateway/`, MySQL 3개와 Redis·Elasticsearch·RabbitMQ는 각각 `govbiz-data-eks/<프로필>/` 태그를 추적합니다.
 Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `deploy/values/eks/<제품>/<차트 버전>`의
 values를 연결합니다. 신규 설치 시 기존 리소스와의 이름 충돌을 검사합니다.
 빈 EKS에서는 [신규 설치 도구](bootstrap.md)가 플랫폼과 업무 앱을 순서대로 준비합니다.
-개별 제품만 추가할 때는 [제품별 `--fresh` 모드](../gitops/docs/platform-argo.md#공식-차트-신규-설치)를 사용합니다.
+개별 제품만 추가할 때는 [제품별 `--fresh` 모드](../../gitops/docs/platform-argo.md#공식-차트-신규-설치)를 사용합니다.
 기존 업무 앱은 [Kustomize 전환 절차](#기존-application을-kustomize로-전환)를 따릅니다.
 
-[자동 배포 workflow](../../.github/workflows/eks-release.yml)는 `ilil1/GovBiz`의 `main`과
+[자동 배포 workflow](../../../.github/workflows/eks-release.yml)는 `ilil1/GovBiz`의 `main`과
 `EKS_RELEASE_ENABLED=true`를 요구합니다.
 운영 저장소에 해당 코드가 반영되고 같은 SHA의 필수 CI를 통과한 뒤 전환합니다.
 아래의 과거 배포 기록은 당시 구성을 기준으로 합니다.
 
 기존 환경 전환 시 평가 접수를 잠시 중지하고 진행 중인 실행이 끝난 뒤
-[파일 기반 결과의 DB 이관](../../backend/ops-service/README.md#기존-평가-결과-db-이관)을 확인합니다.
+[파일 기반 결과의 DB 이관](../../../backend/ops-service/README.md#기존-평가-결과-db-이관)을 확인합니다.
 자동 삭제가 꺼져 있으므로 기존 조회 전용 Deployment·Service·전용 네트워크 정책과
 PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 별도로 정리합니다.
 실행기와 Prefect의 PVC 및 원본 파일은 보존합니다. 전환 후 동기화 상태와 평가 접수 상태를 확인합니다.
 
-빈 클러스터의 [신규 설치](bootstrap.md)는 Gateway 동기화 후 첫 업무 배포 태그를 발행하고 [services](../gitops/argocd/applications/eks/services/)를 등록합니다. 아래 기존 설치의 인계 기록과 순서가 다릅니다.
+빈 클러스터의 [신규 설치](bootstrap.md)는 Gateway 동기화 후 첫 업무 배포 태그를 발행하고 [services](../../gitops/argocd/applications/eks/services/)를 등록합니다. 아래 기존 설치의 인계 기록과 순서가 다릅니다.
 
 ## 구현과 실제 적용 상태
 
@@ -99,7 +99,7 @@ Application의 기존 Kustomize patch에 `/spec/template/spec/nodeSelector`를 �
 ### 2026-10-13 운영 대시보드 추가
 
 - 기존 Core와 같은 3.5.3의 `argocd-server` Deployment·ClusterIP Service·RBAC와
-  직접 인입 차단 NetworkPolicy만 [별도 매니페스트](argocd-dashboard.yaml)로 추가했습니다.
+  직접 인입 차단 NetworkPolicy만 [별도 매니페스트](../cluster/argocd-dashboard.yaml)로 추가했습니다.
   전체 Argo 설치 정의를 다시 적용하지 않았습니다.
 - observability 노드에서 서버 `Ready 1/1`을 확인했습니다. 기존 Core 4개 Pod의 UID·재시작
   횟수와 `govbiz-eks` Application spec 해시는 설치 전후 같고 `Synced / Healthy`를 유지했습니다.
@@ -138,10 +138,10 @@ Application의 기존 Kustomize patch에 `/spec/template/spec/nodeSelector`를 �
 
 아래 절은 이미 동작 중인 기존 클러스터에만 해당합니다.
 
-기존 두 노드에 자동 확장을 적용할 때는 [자동 확장 안내](autoscaling/README.md)를 먼저 따른다.
+기존 두 노드에 자동 확장을 적용할 때는 [자동 확장 안내](../autoscaling/README.md)를 먼저 따른다.
 Core·AI는 HPA가 replica 수를 관리하므로 Application의 해당 두 Deployment에만
 `/spec/replicas` 무시와 `RespectIgnoreDifferences=true`를 적용한다. EKS Overlay에서 `nodeSelector`를 관리한다.
-Core의 정상 종료 설정은 [EKS Overlay](../gitops/applications/overlays/eks/core-service/deployment-patch.yaml)에서 관리한다. 자동 배포는 평가·DB의
+Core의 정상 종료 설정은 [EKS Overlay](../../gitops/applications/overlays/eks/core-service/deployment-patch.yaml)에서 관리한다. 자동 배포는 평가·DB의
 단일 실행 조건과 정확한 이미지·소스·최종 준비 상태 검증을 계속 유지한다.
 
 1. `EKS_RELEASE_ENABLED=false`를 유지하고 기존 CodeBuild 배포가 종료됐는지 확인합니다.
@@ -150,9 +150,9 @@ Core의 정상 종료 설정은 [EKS Overlay](../gitops/applications/overlays/ek
 2. 전용 kubeconfig의 대상이 시드니 `govbiz-eks`인지 확인합니다. 워커의 여유 자원과 Argo 구성요소의
    요청량을 확인하고, 기존 EKS 안내에 고정한 **Argo CD Core 3.5.3**을 설치합니다.
    공식 core-install manifest와 저장소에 기록된 SHA-256을 검증합니다.
-   [고정 설치 절차](README.md#다른-pc-빈-ebs에-복원한-뒤-시작)는 기존 원본 이전 절차 중 Argo 설치 부분만 참고합니다.
+   [고정 설치 절차](../README.md#다른-pc-빈-ebs에-복원한-뒤-시작)는 기존 원본 이전 절차 중 Argo 설치 부분만 참고합니다.
    해당 절의 이전 Application 9개나 데이터 복원 명령을 다시 실행하지 않습니다.
-   [argocd-config.yaml](../gitops/argocd/argocd-config.yaml)의 annotation 추적과 별도 instance label key를 유지합니다.
+   [argocd-config.yaml](../../gitops/argocd/argocd-config.yaml)의 annotation 추적과 별도 instance label key를 유지합니다.
 3. `argocd` namespace가 준비되면 관리자 권한으로 `release-rbac.yaml`을 적용합니다.
    기존 `govbiz-eks-release` Role을 덮어써 쓰기 권한을 제거하고, 다른 RoleBinding·EKS access policy가
    추가 쓰기 권한을 주지 않는지 확인합니다. 실제 CodeBuild 역할의 preflight가 이 조건을 검사합니다.
@@ -162,7 +162,7 @@ Core의 정상 종료 설정은 [EKS Overlay](../gitops/applications/overlays/ek
    ```sh
    umask 077
    # runtime.json 형식: {"cluster":"govbiz-eks.ap-southeast-2.eksctl.io","items":[...5개 Deployment...]}
-   python -B infrastructure/eks/gitops.py application \
+   python -B infrastructure/eks/scripts/gitops.py application \
      --runtime .data/eks-argo/runtime.json --output .data/eks-argo/application.yaml
    ```
 
@@ -187,25 +187,25 @@ Core의 정상 종료 설정은 [EKS Overlay](../gitops/applications/overlays/ek
 
 ## 환경변수 관리
 
-CodeBuild는 검증된 소스의 [앱 base](../gitops/applications/base/)에 [EKS overlay](../gitops/applications/overlays/eks/)를
+CodeBuild는 검증된 소스의 [앱 base](../../gitops/applications/base/)에 [EKS overlay](../../gitops/applications/overlays/eks/)를
 적용합니다. 이미지 digest를 고정하고 공개 설정·리소스 요청량·HPA 설정을 적용한 뒤 정책을 검사합니다.
 검증된 리소스를 불변 Git 태그의 `release/`에 묶습니다. 발행 직전에 태그 구성을 다시 렌더링하고
 Deployment 5개의 환경변수·노드 배치·결과 PVC 참조를 대조합니다. Argo CD가 같은 설정으로 동기화합니다.
 
 | 항목 | 관리 위치 |
 |---|---|
-| 공통 환경변수와 서비스 주소 | [서비스별 Base](../gitops/applications/base/)의 `deployment.yaml` |
-| 환경별 변수·Secret 참조·노드 선택자·CPU·메모리 | [EKS Overlay](../gitops/applications/overlays/eks/)의 서비스별 `deployment-patch.yaml` |
-| DB와 같은 노드에 배치할 조건 | [Catalog](../gitops/applications/overlays/eks/catalog-service/deployment-patch.yaml) · [Ops](../gitops/applications/overlays/eks/ops-service/deployment-patch.yaml) |
-| 롤링 업데이트와 분산 배치 | [Core](../gitops/applications/overlays/eks/core-service/deployment-patch.yaml) · [AI](../gitops/applications/overlays/eks/ai-service/deployment-patch.yaml) |
-| HPA 범위와 CPU 목표 | [Core HPA](../gitops/applications/overlays/eks/core-service/hpa.yaml) · [AI HPA](../gitops/applications/overlays/eks/ai-service/hpa.yaml) |
-| 실행기의 결과 PVC 이름 | [평가 실행기](../gitops/applications/overlays/eks/evaluation-runner/deployment-patch.yaml)의 `claimName` |
+| 공통 환경변수와 서비스 주소 | [서비스별 Base](../../gitops/applications/base/)의 `deployment.yaml` |
+| 환경별 변수·Secret 참조·노드 선택자·CPU·메모리 | [EKS Overlay](../../gitops/applications/overlays/eks/)의 서비스별 `deployment-patch.yaml` |
+| DB와 같은 노드에 배치할 조건 | [Catalog](../../gitops/applications/overlays/eks/catalog-service/deployment-patch.yaml) · [Ops](../../gitops/applications/overlays/eks/ops-service/deployment-patch.yaml) |
+| 롤링 업데이트와 분산 배치 | [Core](../../gitops/applications/overlays/eks/core-service/deployment-patch.yaml) · [AI](../../gitops/applications/overlays/eks/ai-service/deployment-patch.yaml) |
+| HPA 범위와 CPU 목표 | [Core HPA](../../gitops/applications/overlays/eks/core-service/hpa.yaml) · [AI HPA](../../gitops/applications/overlays/eks/ai-service/hpa.yaml) |
+| 실행기의 결과 PVC 이름 | [평가 실행기](../../gitops/applications/overlays/eks/evaluation-runner/deployment-patch.yaml)의 `claimName` |
 | 비밀번호와 API 키 원문 | 각 namespace의 Kubernetes Secret |
 
-[앱 배포 도구](../gitops/scripts/release/app_manifests.py)는 기존 Deployment의 Secret 이름·키와 실행기 PVC 이름을 Git 설정과 대조합니다.
+[앱 배포 도구](../../gitops/scripts/release/app_manifests.py)는 기존 Deployment의 Secret 이름·키와 실행기 PVC 이름을 Git 설정과 대조합니다.
 Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 기존 참조가 다르거나 추가 PVC나 `envFrom`이 있으면 인계를 중단합니다.
 새 환경에서는 먼저 해당 namespace에 Secret과 결과 PVC(`restored-results`)를 준비합니다. 앱 태그에는 참조만 포함됩니다.
-기존 데이터와 PVC는 [플랫폼 인계](../gitops/docs/platform-argo.md)에서도 생성·삭제 대상에서 제외합니다.
+기존 데이터와 PVC는 [플랫폼 인계](../../gitops/docs/platform-argo.md)에서도 생성·삭제 대상에서 제외합니다.
 
 노드 선택자를 변경할 때 배포 전 검사는 현재 Pod 템플릿의 `govbiz.io/source-sha`에 해당하는 Git 설정과 기존 배치를 대조합니다. 해당 커밋을 읽을 수 없거나 배치가 다르면 전환을 중단합니다. 배포 후에는 새 태그의 설정을 검사합니다.
 
@@ -223,7 +223,7 @@ Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적�
    mkdir -p .data/eks-argo
    kubectl --kubeconfig "$GOVBIZ_EKS_KUBECONFIG" -n argocd get application govbiz-eks -o json \
      > .data/eks-argo/application.json
-   python -B infrastructure/eks/gitops.py migrate-kustomize \
+   python -B infrastructure/eks/scripts/gitops.py migrate-kustomize \
      --application .data/eks-argo/application.json \
      --runtime .data/eks-argo/runtime.json \
      --output .data/eks-argo/kustomize.patch.json

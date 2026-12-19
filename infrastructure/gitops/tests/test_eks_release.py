@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 def load(name, filename):
     spec = importlib.util.spec_from_file_location(
-        name, ROOT / "infrastructure/eks" / filename
+        name, ROOT / "infrastructure/eks/scripts" / filename
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -297,7 +297,7 @@ class EksReleaseTests(unittest.TestCase):
 
     def test_stack_uses_connection_runner_and_scoped_service_role_without_oidc(self):
         stack = yaml.load(
-            (ROOT / "infrastructure/eks/release-stack.yaml").read_text(),
+            (ROOT / "infrastructure/eks/cloudformation/release-stack.yaml").read_text(),
             Loader=yaml.BaseLoader,
         )
         resources = stack["Resources"]
@@ -353,7 +353,7 @@ class EksReleaseTests(unittest.TestCase):
             ["govbiz-eks-release"],
         )
         for r in yaml.safe_load_all(
-            (ROOT / "infrastructure/eks/release-rbac.yaml").read_text()
+            (ROOT / "infrastructure/eks/cluster/release-rbac.yaml").read_text()
         ):
             self.assertNotIn(r["kind"], {"ClusterRole", "ClusterRoleBinding"})
             for rule in r.get("rules", []):

@@ -9,7 +9,7 @@ spec:
     repoURL: https://github.com/ilil1/GovBiz.git
     tagPrefix: govbiz-platform-eks/api-gateway/
     targetRevision: '>=1.0.0 <2.0.0'
-    path: infrastructure/eks/api-gateway
+    path: infrastructure/gitops/applications/overlays/eks/api-gateway
     kustomize: {}
   destination:
     server: https://kubernetes.default.svc

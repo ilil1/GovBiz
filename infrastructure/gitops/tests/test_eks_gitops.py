@@ -20,7 +20,7 @@ from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.publication_inputs import git_bytes
 
 ROOT = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location("eks_gitops", ROOT / "infrastructure/eks/gitops.py")
+spec = importlib.util.spec_from_file_location("eks_gitops", ROOT / "infrastructure/eks/scripts/gitops.py")
 gitops = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gitops)
 ENV = {
@@ -1477,7 +1477,7 @@ class EksGitOpsDiagnosticRedactionTests(unittest.TestCase):
             path = Path(temp) / "private-receipt.json"
             path.write_text("private-secret-invalid-json")
             result = subprocess.run(
-                [sys.executable, "-B", str(ROOT / "infrastructure/eks/gitops.py"),
+                [sys.executable, "-B", str(ROOT / "infrastructure/eks/scripts/gitops.py"),
                  "wait", "--sha", "a" * 40, "--receipt", str(path)],
                 text=True, capture_output=True, timeout=10,
             )
@@ -1491,7 +1491,7 @@ class EksGitOpsDiagnosticRedactionTests(unittest.TestCase):
 
 class EksArgoDashboardTests(unittest.TestCase):
     def setUp(self):
-        manifest = ROOT / "infrastructure/eks/argocd-dashboard.yaml"
+        manifest = ROOT / "infrastructure/eks/cluster/argocd-dashboard.yaml"
         self.rows = list(yaml.safe_load_all(manifest.read_text(encoding="utf-8")))
         self.resources = {row["kind"]: row for row in self.rows}
 

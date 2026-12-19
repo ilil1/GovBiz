@@ -24,7 +24,7 @@ class PlatformReleaseTests(unittest.TestCase):
         git_bytes(self.root, "init", "--quiet", "--bare", self.origin)
         self.chart = release.DATA_CHARTS["core-mysql"] + "/templates/statefulset.yaml"
         self.gateway = release.GATEWAY + "/kustomization.yaml"
-        self.files = {self.gateway: b"gateway"}
+        self.files = {path + "/kustomization.yaml": b"gateway" for path in release.GATEWAY_PATHS}
         self.files.update({
             str(path.relative_to(release.ROOT)): path.read_bytes()
             for directory in (*release.DATA_PATHS, release.official.UPSTREAM)
@@ -81,6 +81,16 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual({tag.split("/")[1] for tag in tags}, {"core-mysql", "catalog-mysql", "ops-mysql"})
         self.assertEqual(self.push(13), [])
 
+    def test_gateway_base_changes_only_publish_the_gateway(self):
+        self.push(9)
+        self.files[release.GATEWAY_BASE + "/start.sh"] = b"updated"
+        self.commit()
+        self.assertEqual(self.push(10), ["govbiz-platform-eks/api-gateway/v1.10.1"])
+        del self.files[self.gateway]
+        self.commit()
+        with self.assertRaisesRegex(ValueError, "Missing Gateway"):
+            self.push(11)
+
     def test_split_templates_upgrade_from_previous_data_tags(self):
         old = dict(self.files)
         for chart in release.DATA_PATHS:
@@ -103,7 +113,7 @@ class PlatformReleaseTests(unittest.TestCase):
         previous = commit_tree(self.root, {
             **{k: v for k, v in self.files.items() if k.startswith(upstream.UPSTREAM + "/")},
             release.LEGACY_CHART + "/profiles.yaml": yaml.safe_dump(self.profiles).encode(),
-            self.gateway: b"gateway",
+            **{path + "/kustomization.yaml": b"gateway" for path in release.GATEWAY_PATHS},
         })
         for profile in [*self.profiles, "api-gateway"]:
             prefix = "govbiz-values" if profile in upstream.CHARTS else "govbiz-platform"

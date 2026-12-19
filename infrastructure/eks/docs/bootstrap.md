@@ -1,20 +1,20 @@
 # 빈 EKS에 GovBiz 최초 설치
 
-[Argo CD 선언](../gitops/argocd/README.md)에서 EKS용 프로젝트와 앱을 읽습니다. 업무 서비스는 첫 배포 태그를 확인한 뒤 등록합니다.
+[Argo CD 선언](../../gitops/argocd/README.md)에서 EKS용 프로젝트와 앱을 읽습니다. 업무 서비스는 첫 배포 태그를 확인한 뒤 등록합니다.
 
-[bootstrap.py](bootstrap.py)는 이미 생성된 시드니 `govbiz-eks` 클러스터에 처음으로 GovBiz를 설치합니다.
+[bootstrap.py](../scripts/bootstrap.py)는 이미 생성된 시드니 `govbiz-eks` 클러스터에 처음으로 GovBiz를 설치합니다.
 기존 Deployment 내보내기, 복원 기록, 이전 PVC, Application 패치가 필요하지 않습니다.
 관리자 PC에서 한 번 실행하며 CodeBuild는 계속 클러스터 읽기 권한만 사용합니다.
 
 ## 설치 전 준비
 
-- [EKS 노드 구성 예시](cluster.sydney-demo.yaml)대로 application·observability 노드 그룹을 준비합니다.
+- [EKS 노드 구성 예시](../cluster/cluster.yaml)대로 application·observability 노드 그룹을 준비합니다.
   두 그룹 모두 `govbiz.io/http-pool=shared` 라벨이 필요합니다. EBS CSI 드라이버, AWS Load Balancer Controller의
   `alb` IngressClass, Metrics Server, NetworkPolicy를 지원하는 CNI와 외부 이미지·Git 저장소 접근이 필요합니다.
 - [배포 기반 설정](continuous-deployment.md#최초-연결-순서)에서 ECR 5개, CodeConnections, CodeBuild, EKS access entry,
   GitHub의 `eks-production` 환경과 저장소 변수, webhook을 준비합니다. 새 클러스터에 기존 Application이나 DB를 먼저 설치하지 않습니다.
   `ilil1/GovBiz`의 최신 main에 필수 CI가 모두 통과한 뒤 `EKS_RELEASE_ENABLED=true`로 설정합니다.
-- 깨끗한 Git 체크아웃에서 Python 3.13, [PyYAML](../gitops/scripts/requirements.txt),
+- 깨끗한 Git 체크아웃에서 Python 3.13, [PyYAML](../../gitops/scripts/requirements.txt),
   kubectl, AWS CLI, GitHub CLI, Git과 curl을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
 
@@ -24,10 +24,10 @@
 
 ```sh
 config="$HOME/govbiz-eks-private.json"
-python3.13 -B infrastructure/eks/bootstrap.py "$config" --init
+python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --init
 ```
 
-- MinIO Client 이미지는 [Langfuse EKS 설정](../gitops/official-charts/langfuse/eks/values.yaml)의 Job에서 digest로 고정합니다.
+- MinIO Client 이미지는 [Langfuse EKS 설정](../../gitops/official-charts/langfuse/eks/values.yaml)의 Job에서 digest로 고정합니다.
   기존 입력 파일을 재사용하면 이전 `images.mc`와 Git의 이미지를 비교하고 입력 파일에서 `images` 항목을 제거합니다. 기존 Secret 값은 유지합니다.
   MySQL·Redis·Elasticsearch·RabbitMQ 이미지는 각 차트의 EKS 설정을 사용합니다.
   배포 전에 노드 아키텍처, 레지스트리 접근 권한과 Elasticsearch의 `analysis-nori` 포함 여부를 확인합니다.
@@ -38,11 +38,11 @@ python3.13 -B infrastructure/eks/bootstrap.py "$config" --init
   파일과 Secret 본문을 Git, 채팅, CI 로그에 넣지 않습니다.
 
 ```sh
-python3.13 -B infrastructure/eks/bootstrap.py "$config"
+python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config"
 ```
 
 이 명령은 단계별 리소스 개수만 출력합니다. 업무 앱의 Secret·PVC 참조를 읽을 때 EKS Overlay를 렌더링합니다.
-Argo CD 등록 계획은 Git의 [Application](../gitops/argocd/applications/eks/)과 [AppProject](../gitops/argocd/projects/) YAML을 직접 읽습니다.
+Argo CD 등록 계획은 Git의 [Application](../../gitops/argocd/applications/eks/)과 [AppProject](../../gitops/argocd/projects/) YAML을 직접 읽습니다.
 CI에서 DB·외부 솔루션 차트와 Gateway Overlay를 검증합니다. 오프라인 계획은 실제 이미지 접근 권한이나 키의 유효성을 확인하지 않습니다.
 
 ## 실제 설치
@@ -52,7 +52,7 @@ CI에서 DB·외부 솔루션 차트와 Gateway Overlay를 검증합니다. 오�
 새 설치에만 사용합니다. EKS 자체, IAM과 외부 인증 연결, CloudFront·Vercel, 공고 수집과 유료 AI 색인은 별도입니다.
 
 ```sh
-python3.13 -B infrastructure/eks/bootstrap.py "$config" --install "$AWS_ACCOUNT_ID"
+python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_ACCOUNT_ID"
 ```
 
 1. AWS 계정과 대상 클러스터, 최신 main의 필수 CI, 노드 라벨과 설치 도구를 확인합니다.
@@ -61,9 +61,9 @@ python3.13 -B infrastructure/eks/bootstrap.py "$config" --install "$AWS_ACCOUNT_
 3. Secret과 PVC를 생성합니다. Langfuse 전용 PVC 4개와 Secret은 Argo CD 관리 범위 밖에 둡니다.
    EBS는 첫 Pod가 배치될 때 연결되므로 설치 전 Bound 상태를 요구하지 않습니다.
 4. MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect, Langfuse를 각각 Argo CD에 등록합니다.
-   Langfuse는 [Sync Wave](../gitops/official-charts/README.md#langfuse-초기-설치와-애플리케이션-동기화)로 저장소를 준비합니다. 버킷 생성 Job이 성공하면 Web·Worker를 적용합니다.
+   Langfuse는 [Sync Wave](../../gitops/official-charts/README.md#langfuse-초기-설치와-애플리케이션-동기화)로 저장소를 준비합니다. 버킷 생성 Job이 성공하면 Web·Worker를 적용합니다.
    9개 Application이 모두 Synced·Healthy가 되면 Gateway를 등록하고 같은 상태가 될 때까지 기다립니다.
-5. 업무 Application이 없으면 설치 도구가 `target=bootstrap`으로 [배포 워크플로](../../.github/workflows/eks-release.yml)를 실행합니다. CodeBuild는 빌드 전과 태그 발행 직전에 업무 Application과 Deployment 5개가 모두 없는지 검사합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다.
+5. 업무 Application이 없으면 설치 도구가 `target=bootstrap`으로 [배포 워크플로](../../../.github/workflows/eks-release.yml)를 실행합니다. CodeBuild는 빌드 전과 태그 발행 직전에 업무 Application과 Deployment 5개가 모두 없는지 검사합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다.
 6. CodeBuild가 ECR 이미지 5개와 배포 태그를 발행합니다. 설치 도구는 [GitHub 실행 API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)가 반환한 실행 ID로 `govbiz-eks/v1.<실행 ID>.1`을 찾습니다. 발행 기록의 소스 SHA·AWS 대상·이미지 5개를 검증하고 등록 직전에 main과 필수 CI, 최신 원격 태그를 다시 확인합니다.
 7. `services`를 등록하면 Argo CD가 자동 동기화를 시작합니다. CodeBuild는 Application 등록을 기다린 뒤 발행한 GitOps 커밋의 배포 결과를 확인합니다.
    EKS의 PreSync가 빈 Ops DB를 초기화하고, PostSync가 실행 환경을 확인합니다.
@@ -72,18 +72,18 @@ python3.13 -B infrastructure/eks/bootstrap.py "$config" --install "$AWS_ACCOUNT_
 
 ## 단계별 등록과 재시도
 
-[bootstrap.py](bootstrap.py)는 각 단계에서 AppProject와 Application의 이름과 소유권을 모두 확인합니다.
+[bootstrap.py](../scripts/bootstrap.py)는 각 단계에서 AppProject와 Application의 이름과 소유권을 모두 확인합니다.
 단계 전체가 비어 있으면 Git 디렉터리를 직접 지정해 `kubectl -n argocd create -k <경로> --field-manager=govbiz-bootstrap-<설치 ID>`를 실행합니다.
 임시 Kustomization을 만들거나 Git 파일을 수정하지 않습니다.
 
 | 순서 | Git 디렉터리 | 다음 단계로 넘어가는 조건 |
 | --- | --- | --- |
-| 1 | [platform](../gitops/argocd/applications/eks/platform/) | DB·외부 솔루션 9개가 모두 Synced·Healthy |
-| 2 | [gateway](../gitops/argocd/applications/eks/gateway/) | Gateway가 Synced·Healthy |
-| 3 | [services](../gitops/argocd/applications/eks/services/) | 최초 태그 확인 후 등록하고 발행한 커밋이 Synced·Healthy인지 확인 |
+| 1 | [platform](../../gitops/argocd/applications/eks/platform/) | DB·외부 솔루션 9개가 모두 Synced·Healthy |
+| 2 | [gateway](../../gitops/argocd/applications/eks/gateway/) | Gateway가 Synced·Healthy |
+| 3 | [services](../../gitops/argocd/applications/eks/services/) | 최초 태그 확인 후 등록하고 발행한 커밋이 Synced·Healthy인지 확인 |
 
-[govbiz-eks.yaml](../gitops/argocd/applications/eks/services/govbiz-eks.yaml)에 자동 동기화와 태그 범위, Core·AI의 `/spec/replicas` 비교 예외를 선언합니다.
-HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../gitops/applications/overlays/eks/)에서 관리합니다. 두 설정이 다르면 검증에서 중단합니다.
+[govbiz-eks.yaml](../../gitops/argocd/applications/eks/services/govbiz-eks.yaml)에 자동 동기화와 태그 범위, Core·AI의 `/spec/replicas` 비교 예외를 선언합니다.
+HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. 두 설정이 다르면 검증에서 중단합니다.
 설치 도구는 Application의 spec을 수정하지 않습니다.
 
 - 같은 `govbiz.io/bootstrap` 라벨이 있으면 건너뜁니다. 다른 설치의 라벨이 있거나 삭제 중이면 쓰기 전에 중단합니다.
@@ -96,4 +96,4 @@ HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../gitops/applic
 일부 Deployment만 있거나 동기화 이력이 있는 앱의 Deployment가 전부 사라진 경우에는 자동 신규 설치로 처리하지 않습니다.
 - 업무 AppProject만 생성됐다면 새 실행의 태그를 확인한 뒤 누락된 Application을 등록합니다. 이미 업무 Application이 있으면 최초 발행을 반복하지 않습니다. 동기화가 필요하면 기존 `target=eks` 경로를 사용합니다.
 권한·네트워크 문제를 해결하고 실패한 Job, Application과 Actions 로그를 먼저 확인합니다. 실패한 리소스를 자동 삭제하거나 DB를 초기화하지 않습니다.
-이전 운영 데이터를 옮기는 작업은 [기존 환경 이전 절차](README.md)를 사용합니다.
+이전 운영 데이터를 옮기는 작업은 [기존 환경 이전 절차](../README.md)를 사용합니다.

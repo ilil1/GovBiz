@@ -10,7 +10,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-GATEWAY = ROOT / "infrastructure/eks/api-gateway"
+BASE = ROOT / "infrastructure/gitops/applications/base/api-gateway"
+GATEWAY = ROOT / "infrastructure/gitops/applications/overlays/eks/api-gateway"
 
 
 class EksApiGatewayTests(unittest.TestCase):
@@ -23,6 +24,28 @@ class EksApiGatewayTests(unittest.TestCase):
                 )
             )
         )
+
+    def test_sydney_demo_has_one_node_per_stable_pool_in_same_data_zone(self):
+        path = Path(__file__).resolve().parents[2] / "eks/cluster/cluster.yaml"
+        cluster = yaml.safe_load(path.read_text())
+        self.assertEqual(cluster["metadata"]["region"], "ap-southeast-2")
+        self.assertEqual(len(cluster["availabilityZones"]), 2)
+        groups = cluster["managedNodeGroups"]
+        self.assertEqual(
+            {g["labels"]["govbiz.io/workload-pool"] for g in groups},
+            {"application", "observability"},
+        )
+        for g in groups:
+            self.assertEqual(g["instanceType"], "m7i-flex.large")
+            self.assertEqual(
+                (g["minSize"], g["desiredCapacity"], g["maxSize"]), (1, 1, 1)
+            )
+            self.assertEqual(g["availabilityZones"], ["ap-southeast-2a"])
+            self.assertTrue(g["privateNetworking"])
+            self.assertTrue(g["volumeEncrypted"])
+            self.assertTrue(g["disableIMDSv1"])
+        self.assertEqual(cluster["vpc"]["nat"]["gateway"], "Single")
+        self.assertEqual(cluster["vpc"]["publicAccessCIDRs"], ["203.0.113.1/32"])
 
     def resource(self, kind):
         return next(row for row in self.resources if row["kind"] == kind)
@@ -119,7 +142,7 @@ class EksApiGatewayTests(unittest.TestCase):
             {"app.kubernetes.io/name": "api-gateway"},
         )
         cluster = yaml.safe_load(
-            (ROOT / "infrastructure/eks/cluster.sydney-demo.yaml").read_text()
+            (ROOT / "infrastructure/eks/cluster/cluster.yaml").read_text()
         )
         self.assertEqual(
             policy["ingress"][0]["from"][0]["ipBlock"]["cidr"], cluster["vpc"]["cidr"]
@@ -156,7 +179,7 @@ class EksApiGatewayTests(unittest.TestCase):
         for secret in ("", "a" * 63, "A" * 64, '";malicious' + "a" * 53):
             with self.subTest(length=len(secret)):
                 result = subprocess.run(
-                    ["sh", str(GATEWAY / "start.sh")],
+                    ["sh", str(BASE / "start.sh")],
                     env={**os.environ, "GOVBIZ_PROXY_SECRET": secret},
                     capture_output=True,
                     text=True,
@@ -212,7 +235,7 @@ class EksApiGatewayTests(unittest.TestCase):
         for secret in ("a" * 63, "A" * 64, '\";malicious' + "a" * 53):
             with self.subTest(length=len(secret)):
                 result = subprocess.run(
-                    ["sh", str(GATEWAY / "start.sh")],
+                    ["sh", str(BASE / "start.sh")],
                     env={**os.environ, "GOVBIZ_PROXY_SECRET": "a" * 64, "GOVBIZ_ARGO_PROXY_SECRET": secret},
                     capture_output=True, text=True, check=False,
                 )
@@ -286,7 +309,7 @@ class EksApiGatewayTests(unittest.TestCase):
         for secret in ("a" * 63, "A" * 64, '\";malicious' + "a" * 53):
             with self.subTest(length=len(secret)):
                 result = subprocess.run(
-                    ["sh", str(GATEWAY / "start.sh")],
+                    ["sh", str(BASE / "start.sh")],
                     env={**os.environ, "GOVBIZ_PROXY_SECRET": "a" * 64,
                          "GOVBIZ_ARGO_PROXY_SECRET": "", "GOVBIZ_LANGFUSE_PROXY_SECRET": secret},
                     capture_output=True, text=True, check=False,
@@ -297,7 +320,7 @@ class EksApiGatewayTests(unittest.TestCase):
 
     def test_cloudfront_keeps_auth_requests_uncached_without_origin_retries(self):
         template = yaml.load(
-            (ROOT / "infrastructure/eks/api-cloudfront.yaml").read_text(),
+            (ROOT / "infrastructure/eks/cloudformation/api-cloudfront.yaml").read_text(),
             Loader=yaml.BaseLoader,
         )
         resources = template["Resources"]
@@ -337,7 +360,7 @@ class CloudFrontArgoAccessTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.template = yaml.load(
-            (ROOT / "infrastructure/eks/api-cloudfront.yaml").read_text(),
+            (ROOT / "infrastructure/eks/cloudformation/api-cloudfront.yaml").read_text(),
             Loader=yaml.BaseLoader,
         )
 
@@ -426,7 +449,7 @@ class CloudFrontLangfuseAccessTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.template = yaml.load(
-            (ROOT / "infrastructure/eks/langfuse-cloudfront.yaml").read_text(),
+            (ROOT / "infrastructure/eks/cloudformation/langfuse-cloudfront.yaml").read_text(),
             Loader=yaml.BaseLoader,
         )
 
