@@ -16,7 +16,6 @@ class BootstrapTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.inputs = fresh.template()
-        cls.inputs["images"] = dict.fromkeys(fresh.IMAGES, "example.org/demo@sha256:" + "a" * 64)
         cls.inputs["external"] = dict.fromkeys(fresh.EXTERNAL, "private-fixture")
         cls.inputs["external"]["ADMIN_EMAIL"] = "admin@example.org"
         with patch.object(fresh, "kube", side_effect=AssertionError), patch.object(
@@ -31,7 +30,10 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn((fresh.EVAL, "restored-results"), claims)
         self.assertNotIn((fresh.MSA, "qdrant"), claims)
         self.assertNotIn((fresh.EVAL, "prefect-sqlite"), claims)
-        for row in self.rows["storage"]:
+        self.assertNotIn("storage", self.rows)
+        self.assertNotIn("bucket", self.rows)
+        docs = fresh.platform.official.render(*self.chart_calls[-1].args)
+        for row in docs:
             if row["kind"] == "StatefulSet":
                 self.assertEqual(row["spec"]["replicas"], 1)
                 pod = row["spec"]["template"]["spec"]
@@ -52,10 +54,10 @@ class BootstrapTests(unittest.TestCase):
                 self.assertIn((fresh.MSA, profile), claims)
 
     def test_data_images_cannot_be_overridden_by_bootstrap_config(self):
-        self.assertEqual(set(fresh.template()["images"]), {"mc"})
+        self.assertNotIn("images", fresh.template())
         config = copy.deepcopy(self.inputs)
-        config["images"]["mysql"] = "custom/mysql@sha256:" + "f" * 64
-        with self.assertRaisesRegex(ValueError, "images.mc"):
+        config["images"] = {"mc": "other/mc@sha256:" + "f" * 64}
+        with self.assertRaisesRegex(ValueError, "bootstrap images"):
             fresh.plan(config)
 
     def test_secret_values_stay_out_of_releases_and_shared_connections_match(self):
@@ -88,6 +90,16 @@ class BootstrapTests(unittest.TestCase):
                 fresh.create_once(copy.deepcopy(row), "our-id")
                 self.assertIn("create", kube.call_args.args)
                 self.assertNotIn("private-fixture", str(kube.call_args.args))
+
+    def test_failed_bucket_sync_stops_platform_readiness(self):
+        status = {"status": {"operationState": {"phase": "Failed"},
+                             "sync": {"status": "Synced"}, "health": {"status": "Healthy"}}}
+        app = next(r for r in self.rows["platform"] if r["kind"] == "Application"
+                   and r["metadata"]["name"] == fresh.OBS)
+        with patch.object(fresh, "kube", return_value=json.dumps(status)), self.assertRaisesRegex(
+            ValueError, "Argo CD sync failed"
+        ):
+            fresh.ready([app])
 
     def test_install_stages_are_ordered_and_failed_platform_blocks_workloads(self):
         for fail in (False, True):
@@ -151,5 +163,5 @@ class BootstrapTests(unittest.TestCase):
             fresh.check_source("a" * 40)
 
     def test_reject_incomplete_inputs_before_contacting_a_cluster(self):
-        with self.assertRaisesRegex(ValueError, "pinned"):
+        with self.assertRaisesRegex(ValueError, "Fill all external inputs"):
             fresh.plan(fresh.template())

@@ -45,7 +45,7 @@ EKS 최초 설치와 로컬 환경 모두 각 Application의 `helm.valueFiles`�
 |---|---|---|
 | [Qdrant](https://github.com/qdrant/qdrant-helm) | [1.17.1](../official-charts/qdrant/chart.lock.yaml) | StatefulSet의 `volumeClaimTemplates`가 기존 데이터 PVC 직접 연결과 다름 |
 | [Prefect Server](https://github.com/PrefectHQ/prefect-helm) | [2026.9.14141910](../official-charts/prefect/chart.lock.yaml) | SQLite PVC 이름이 `prefect-sqlite`로 고정되고 기존 NetworkPolicy가 렌더링되지 않음 |
-| [Langfuse](https://langfuse.com/self-hosting/deployment/kubernetes-helm) | [2.1.3](../official-charts/langfuse/chart.lock.yaml) | 별도 Secret 생성, 기존 저장소 4개·worker Service·네트워크 정책 등 누락 |
+| [Langfuse](https://langfuse.com/self-hosting/deployment/kubernetes-helm) | [2.1.3](../official-charts/langfuse/chart.lock.yaml) | 기존 설치와 Secret, Worker Service 및 네트워크 정책의 관리 범위가 다름 |
 
 Langfuse 공식 설치 가이드가 안내하는 [커뮤니티 관리 차트](https://github.com/langfuse/langfuse-k8s)를 사용합니다.
 [제품별 원본 패키지](../official-charts/)는 로컬 및 CI에서 SHA-256과 버전을 검증하고 렌더링하는 용도입니다.
@@ -107,13 +107,13 @@ GitHub에서 위 브랜치와 태그의 쓰기 권한을 배포 작업으로 한
 |---|---|---|
 | Qdrant | `govbiz-msa`에서 StatefulSet이 `qdrant-storage-qdrant-0` 볼륨을 새로 생성할 수 있어야 함 | 빈 10Gi 데이터 볼륨에서 시작하며 검색용 공고 재색인 필요 |
 | Prefect Server | `govbiz-evaluation`에 `prefect-sqlite` PVC가 없어야 함 | 1Gi SQLite 볼륨으로 시작. 실행기 재등록과 기존 정기 일정 재설정 필요 |
-| Langfuse | `govbiz-observability`에 PostgreSQL·Redis·ClickHouse·MinIO 및 Secret 2개 필요 | 웹·worker를 새로 설치하고 외부 저장소에 연결. 해당 저장소의 데이터를 비우지 않음 |
+| Langfuse EKS | `govbiz-observability`의 Secret 2개와 postgres·redis·clickhouse·minio PVC | Argo CD가 저장소와 정책을 관리하고 버킷 생성 후 Web·Worker 배포 |
+| Langfuse 로컬 | 기존 PostgreSQL·Redis·ClickHouse·MinIO와 Secret 2개 | 기존 서비스에 Web·Worker 연결 |
 
-EKS는 `govbiz-ebs-gp3`, 로컬은 기본 StorageClass를 사용합니다. 각 namespace와 필요한 NetworkPolicy는
-미리 준비합니다. EKS 초기 설치 스크립트는 [공식 차트의 추가 매니페스트](../official-charts/langfuse/eks/storage.yaml)로 저장소와 네트워크 정책을 먼저 준비합니다. 독립 실행하는 `--fresh`는 기존처럼 준비된 저장소를 사용합니다. Langfuse의 접근 URL은 환경별 `langfuse.nextauth.url`로 지정합니다. 기본값은 `http://localhost:13000`입니다.
-`langfuse-runtime`, `langfuse-storage`의 키와 MinIO 버킷 `langfuse`, 서비스 연결 및 초기화 권한을 확인합니다.
+EKS는 `govbiz-ebs-gp3`, 로컬은 기본 StorageClass를 사용합니다. [Langfuse EKS 설정](../official-charts/langfuse/eks/values.yaml)은 저장소에 필요한 NetworkPolicy를 포함합니다. 기존에 같은 이름의 저장소나 정책이 있으면 신규 설치를 중단합니다. 로컬은 통신 정책과 MinIO 버킷을 미리 준비합니다.
+Langfuse의 접근 URL은 환경별 `langfuse.nextauth.url`로 지정합니다. 기본값은 `http://localhost:13000`입니다.
 새 차트는 DB 마이그레이션을 실행할 수 있으므로 새 설치 전용 저장소를 준비합니다.
-도구는 Service 이름·포트와 Secret 이름만 검사합니다. Secret 본문은 내보내지 않습니다.
+EKS에서는 PVC 이름과 Sync Wave 순서를 확인하고, 로컬에서는 기존 Service와 포트를 확인합니다. 두 환경 모두 Secret 이름을 확인합니다. Secret 본문은 내보내지 않습니다.
 
 ```sh
 set -e
@@ -129,7 +129,7 @@ case "$profile" in
   *) exit 1 ;;
 esac
 kubectl get namespace "$ns" -o json > "$dir/namespace.json"
-kubectl -n "$ns" get deployment,statefulset,service,serviceaccount,configmap,pvc -o json > "$dir/resources.json"
+kubectl -n "$ns" get deployment,statefulset,service,serviceaccount,configmap,pvc,networkpolicy,job -o json > "$dir/resources.json"
 kubectl -n argocd get applications.argoproj.io,appprojects.argoproj.io -o json > "$dir/argo.json"
 set --
 if [ "$profile" = langfuse ]; then

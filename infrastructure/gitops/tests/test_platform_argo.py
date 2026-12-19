@@ -50,7 +50,11 @@ def inventory():
                 {"name": "data", "persistentVolumeClaim": {"claimName": claim}}
             ]
     rows += check.render_bundle(bundle())["prefect"]
-    rows += official.render_langfuse_storage(argo.ROOT)
+    storage = yaml.safe_load((argo.ROOT / official.values_path("langfuse", "eks")).read_text())
+    for row in storage["extraManifests"]:
+        if row["kind"] != "Job":
+            row["metadata"].pop("annotations")
+            rows.append(row)
     # Existing installations had a Service for each app. Keep that inventory
     # in this adoption fixture, independent of the current official chart.
     compose = yaml.safe_load((argo.ROOT / "infrastructure/llmops/compose.yaml").read_text())["services"]
@@ -320,15 +324,17 @@ class PlatformArgoTests(unittest.TestCase):
     def test_fresh_install_with_stock_helm_for_each_environment(self):
         profiles = argo.chart_profiles(self.files)
         secrets = {"langfuse-runtime", "langfuse-storage"}
-        for profile, kinds in official.FRESH.items():
+        for profile in official.FRESH:
             ns = profiles[profile]["namespace"]
-            rows = [{"kind": "Namespace", "metadata": {"name": ns}}]
-            if profile == "langfuse":
-                rows += [row for row in self.rows if row["kind"] == "Service"
-                         and row["metadata"]["namespace"] == ns
-                         and row["metadata"]["name"] in ("postgres", "redis", "minio", "clickhouse")]
             for environment in ("eks", "local"):
                 with self.subTest(profile=profile, environment=environment):
+                    kinds = official.fresh_resources(profile, environment)
+                    rows = [{"kind": "Namespace", "metadata": {"name": ns}}]
+                    if profile == "langfuse":
+                        prerequisite = "Service" if environment == "local" else "PersistentVolumeClaim"
+                        rows += [row for row in self.rows if row["kind"] == prerequisite
+                                 and row["metadata"]["namespace"] == ns
+                                 and row["metadata"]["name"] in official.LANGFUSE_STORES]
                     project, app = argo.plan(self.root, REPO, self.sha, rows, selected=[profile],
                                              environment=environment, fresh=True, secret_names=secrets)
                     self.assertEqual({r["kind"] for r in project["spec"]["namespaceResourceWhitelist"]}, set(kinds))
@@ -339,6 +345,8 @@ class PlatformArgoTests(unittest.TestCase):
                     self.assertNotIn("valuesObject", sources[0]["helm"])
                     docs = official.render(argo.ROOT, sources, ns)
                     for obj in docs:
+                        if profile == "langfuse" and obj["kind"] == "StatefulSet":
+                            continue
                         if obj["kind"] not in ("Deployment", "StatefulSet"):
                             continue
                         pod = obj["spec"]["template"]
@@ -370,8 +378,8 @@ class PlatformArgoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(argo, "ROOT", self.root):
             ns = "govbiz-observability"
             rows = [{"kind": "Namespace", "metadata": {"name": ns}}] + [
-                row for row in self.rows if row["kind"] == "Service" and row["metadata"]["namespace"] == ns
-                and row["metadata"]["name"] in {"postgres", "redis", "minio", "clickhouse"}]
+                row for row in self.rows if row["kind"] == "PersistentVolumeClaim" and row["metadata"]["namespace"] == ns
+                and row["metadata"]["name"] in official.LANGFUSE_STORES]
             inventory_file = Path(directory) / "input.json"
             names = Path(directory) / "secret-names"
             out = Path(directory) / "app.yaml"

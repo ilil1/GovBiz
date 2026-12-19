@@ -32,6 +32,7 @@ from repository import from_origin
 ROOT = Path(__file__).resolve().parents[4]
 SERVER = "https://kubernetes.default.svc"
 VERSIONS = {
+    "Job": "batch/v1",
     "HorizontalPodAutoscaler": "autoscaling/v2", "Ingress": "networking.k8s.io/v1",
     "StatefulSet": "apps/v1", "Deployment": "apps/v1", "Service": "v1",
     "NetworkPolicy": "networking.k8s.io/v1", "ConfigMap": "v1",
@@ -315,7 +316,7 @@ def plan(root, repo, revision, rows, helm="helm", selected=None, *, environment=
                         if ("argocd", kind, name) in inventory:
                             raise official.ChartMismatch(f"{profile}: existing Argo {kind}")
                     official.check_fresh(profile, namespace, documents, inventory, secret_names, environment)
-                    manifests.extend(project_and_application(name, namespace, sources, official.FRESH[profile]))
+                    manifests.extend(project_and_application(name, namespace, sources, official.fresh_resources(profile, environment)))
                     continue
                 try:
                     official.check_installation(profile, namespace, documents, wanted)

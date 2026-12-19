@@ -88,32 +88,24 @@ def render(checkout, sources, namespace, helm="helm"):
 LANGFUSE_STORES = ("postgres", "redis", "clickhouse", "minio")
 
 
-def render_langfuse_storage(root, helm="helm"):
-    """Render only the official chart's EKS prerequisites, before bucket creation."""
-    directory = root / UPSTREAM / "langfuse"
-    files = {p.relative_to(root).as_posix(): p.read_bytes()
-             for p in (directory / "chart.lock.yaml", *directory.glob("*.tgz"))}
-    lock, _ = package(files, "langfuse")
-    archive = directory / f"langfuse-{lock['version']}.tgz"
-    output = subprocess.check_output([
-        helm, "template", "govbiz-observability", str(archive), "-n", "govbiz-observability",
-        "-f", str(directory / "eks/values.yaml"), "-f", str(directory / "eks/storage.yaml"),
-        "--show-only", "templates/extra-manifests.yaml",
-    ], timeout=45)
-    rows = [row for row in yaml.load_all(output, Loader=UniqueLoader) if row]
-    validate_langfuse_storage(rows)
-    return rows
+LANGFUSE_STORAGE = {
+    "NetworkPolicy": ["deny-all", "langfuse-web-ingress", "langfuse-app-egress",
+                      *(name + "-ingress" for name in LANGFUSE_STORES)],
+    "ConfigMap": ["clickhouse-memory"],
+    "Service": list(LANGFUSE_STORES),
+    "StatefulSet": list(LANGFUSE_STORES),
+}
 
 
 def validate_langfuse_storage(rows):
-    policies = {"deny-all", "langfuse-web-ingress", "langfuse-app-egress"}
-    policies.update(name + "-ingress" for name in LANGFUSE_STORES)
-    expected = {("NetworkPolicy", name) for name in policies} | {("ConfigMap", "clickhouse-memory")}
-    expected.update((kind, name) for kind in ("Service", "StatefulSet") for name in LANGFUSE_STORES)
+    expected = {(kind, name) for kind, names in LANGFUSE_STORAGE.items() for name in names}
     if (len(rows) != len(expected) or {(r["kind"], r["metadata"]["name"]) for r in rows} != expected
             or any(r["metadata"]["namespace"] != "govbiz-observability" for r in rows)):
-        raise ValueError("Unexpected Langfuse storage resources")
+        raise ChartMismatch("Unexpected Langfuse storage resources")
     for row in rows:
+        wave = "-2" if row["kind"] == "StatefulSet" else "-3"
+        if row["metadata"].get("annotations", {}).get("argocd.argoproj.io/sync-wave") != wave:
+            raise ChartMismatch("Unexpected Langfuse storage wave")
         if row["kind"] != "StatefulSet":
             continue
         name, spec = row["metadata"]["name"], row["spec"]
@@ -121,11 +113,11 @@ def validate_langfuse_storage(rows):
         container, = pod["containers"]
         claims = [v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"] if "persistentVolumeClaim" in v]
         refs = [v["valueFrom"]["secretKeyRef"] for v in container["env"] if "valueFrom" in v]
-        if (spec["replicas"] != 1 or spec.get("volumeClaimTemplates") or claims != [name]
+        if (not container.get("readinessProbe") or spec["replicas"] != 1 or spec.get("volumeClaimTemplates") or claims != [name]
                 or pod["nodeSelector"] != {"govbiz.io/workload-pool": "observability"}
                 or not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", container["image"])
                 or refs != [{"name": "langfuse-storage", "key": name.upper() + "_PASSWORD"}]):
-            raise ValueError("Unexpected Langfuse storage configuration for " + name)
+            raise ChartMismatch("Unexpected Langfuse storage configuration for " + name)
 
 
 class ChartMismatch(ValueError):
@@ -175,9 +167,38 @@ FRESH = {
 }
 
 
+def fresh_resources(profile, environment):
+    if profile != "langfuse" or environment != "eks":
+        return FRESH[profile]
+    return {**FRESH[profile], **LANGFUSE_STORAGE,
+            "Service": [*LANGFUSE_STORES, "langfuse-web"], "Job": ["create-langfuse-bucket"]}
+
+
+def check_langfuse_waves(objects, inventory, namespace):
+    validate_langfuse_storage([objects[kind, name] for kind, names in LANGFUSE_STORAGE.items() for name in names])
+    for name in LANGFUSE_STORES:
+        claim = inventory.get((namespace, "PersistentVolumeClaim", name))
+        if (not claim or claim["metadata"].get("deletionTimestamp")
+                or claim.get("status", {}).get("phase") == "Lost"):
+            raise ChartMismatch("langfuse: missing or unavailable PVC " + name)
+    job = objects["Job", "create-langfuse-bucket"]
+    annotations = job["metadata"].get("annotations", {})
+    container, = job["spec"]["template"]["spec"]["containers"]
+    if (annotations.get("argocd.argoproj.io/hook") != "Sync"
+            or annotations.get("argocd.argoproj.io/sync-wave") != "-1"
+            or annotations.get("argocd.argoproj.io/hook-delete-policy") != "BeforeHookCreation,HookSucceeded"
+            or container["args"] != ["mb", "--ignore-existing", "local/langfuse"]
+            or not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", container["image"])):
+        raise ChartMismatch("langfuse: unexpected bucket hook")
+    for name in FRESH["langfuse"]["Deployment"]:
+        meta = objects["Deployment", name]["metadata"]
+        if meta.get("annotations", {}).get("argocd.argoproj.io/sync-wave", "0") != "0":
+            raise ChartMismatch("langfuse: unexpected application wave")
+
+
 def check_fresh(profile, namespace, documents, inventory, secret_names, environment):
     """Prepare a new install only. Never adopt an existing writer or claim implicitly."""
-    expected = {(kind, name) for kind, names in FRESH[profile].items() for name in names}
+    expected = {(kind, name) for kind, names in fresh_resources(profile, environment).items() for name in names}
     objects = {(row["kind"], row["metadata"]["name"]): row for row in documents}
     if (set(objects) != expected or len(objects) != len(documents)
             or any(row["metadata"].get("namespace", namespace) != namespace for row in documents)):
@@ -188,6 +209,9 @@ def check_fresh(profile, namespace, documents, inventory, secret_names, environm
         if kind == "Secret" and (name in secret_names or row.get("data") or row.get("stringData")):
             raise ChartMismatch(f"{profile}: unexpected or existing chart Secret")
     if profile == "langfuse":
+        if environment == "eks":
+            check_langfuse_waves(objects, inventory, namespace)
+            inventory = {(namespace, kind, name): obj for (kind, name), obj in objects.items()}
         for service, ports in {"postgres": {5432}, "redis": {6379}, "clickhouse": {8123, 9000},
                                "minio": {9000}}.items():
             svc = inventory.get((namespace, "Service", service), {})

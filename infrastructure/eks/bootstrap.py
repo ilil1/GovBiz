@@ -23,7 +23,6 @@ REPO = gitops.Fork(gitops.release.SOURCE).url
 MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
 STORES = platform.official.LANGFUSE_STORES
 ARGO_HASH = "1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448"
-IMAGES = ("mc",)
 EXTERNAL = ("OPENAI_API_KEY", "DATA_GO_KR_SERVICE_KEY", "KSTARTUP_API_KEY", "MSIT_API_KEY",
             "CNTRADE_NOTICE_API_KEY", "ADMIN_EMAIL", "ADMIN_PASSWORD")
 
@@ -40,7 +39,7 @@ def template():
             values[service + "_" + key] = secrets.token_hex(24)
     values.update(LANGFUSE_PUBLIC_KEY="pk-lf-" + secrets.token_hex(16),
                   LANGFUSE_SECRET_KEY="sk-lf-" + secrets.token_hex(32))
-    return {"images": dict.fromkeys(IMAGES, ""), "external": dict.fromkeys(EXTERNAL, ""),
+    return {"external": dict.fromkeys(EXTERNAL, ""),
             "generated": values, "repositoryToken": ""}
 
 
@@ -107,28 +106,11 @@ def databases():
         yield from platform.project_and_application(source["helm"]["releaseName"], MSA, source, sorted(kinds))
 
 
-def bucket_job(image):
-    return {"apiVersion": "batch/v1", "kind": "Job",
-            "metadata": {"namespace": OBS, "name": "create-langfuse-bucket"},
-            "spec": {"activeDeadlineSeconds": 300, "backoffLimit": 5, "template": {
-                "metadata": {"labels": {"app.kubernetes.io/name": "langfuse-worker"}},
-                "spec": {"automountServiceAccountToken": False, "restartPolicy": "Never", "containers": [{
-                    "name": "mc", "image": image, "args": ["mb", "--ignore-existing", "local/langfuse"],
-                    "env": [{"name": "PASSWORD", "valueFrom": {"secretKeyRef": {
-                        "name": "langfuse-storage", "key": "MINIO_PASSWORD"}}},
-                            {"name": "MC_HOST_local", "value": "http://langfuse:$(PASSWORD)@minio:9000"}],
-                }]}}}}
-
-
 def plan(config, first_run=0):
-    images = config["images"]
-    if set(images) != set(IMAGES):
-        raise ValueError("Only images.mc belongs in bootstrap inputs. Configure data images in EKS values.yaml")
-    if not all(re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}", images[k]) for k in IMAGES):
-        raise ValueError("Supply pinned images for " + ", ".join(IMAGES))
+    if config.get("images"):
+        raise ValueError("Remove bootstrap images after checking the pinned images in the EKS values files")
     settings = gitops.read_settings()
     secrets_rows = list(secret_objects(config, settings))
-    storage = platform.official.render_langfuse_storage(ROOT)
     claims = [claim(MSA, n) for n in platform.DATA_CHARTS] + [claim(OBS, n) for n in STORES]
     claims.append(claim(EVAL, settings["runtime"]["evaluation-runner"]["existingClaim"]))
     files = {p.relative_to(ROOT).as_posix(): p.read_bytes()
@@ -138,12 +120,12 @@ def plan(config, first_run=0):
                               ("langfuse", OBS, "govbiz-observability")):
         sources = platform.official.sources(files, profile, "eks", REPO, name)
         docs = platform.official.render(ROOT, sources, ns)
-        platform.official.check_fresh(profile, ns, docs, platform.index_inventory(storage),
+        platform.official.check_fresh(profile, ns, docs, platform.index_inventory(claims),
                                       {row["metadata"]["name"] for row in secrets_rows}, "eks")
-        upstream.extend(platform.project_and_application(name, ns, sources, platform.official.FRESH[profile]))
+        upstream.extend(platform.project_and_application(name, ns, sources, platform.official.fresh_resources(profile, "eks")))
     gateway = platform.gateway_application(REPO, {"Deployment", "Service", "Ingress", "ConfigMap",
                                                  "HorizontalPodAutoscaler", "NetworkPolicy"})
-    return {"secrets": secrets_rows, "claims": claims, "storage": storage, "bucket": [bucket_job(images["mc"])],
+    return {"secrets": secrets_rows, "claims": claims,
             "platform": list(databases()) + upstream, "gateway": gateway,
             "apps": gitops.application(settings=settings, first_run=first_run)}
 
@@ -214,13 +196,7 @@ def install(stages, installation, argo, sha):
             check_source(sha)
         for row in rows:
             create_once(row, installation)
-        if stage == "storage":
-            for name in STORES:
-                kube("-n", OBS, "rollout", "status", "statefulset/" + name, "--timeout=600s", timeout=620)
-        elif stage == "bucket":
-            kube("-n", OBS, "wait", "--for=condition=complete", "job/create-langfuse-bucket",
-                 "--timeout=330s", timeout=350)
-        elif stage in ("platform", "gateway"):
+        if stage in ("platform", "gateway"):
             wait_for(lambda rows=rows: ready(rows), "Check Argo CD " + stage)
         elif stage == "apps" and not ready(rows):
             dispatch("eks")

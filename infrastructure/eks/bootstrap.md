@@ -25,10 +25,9 @@ config="$HOME/govbiz-eks-private.json"
 python3.13 -B infrastructure/eks/bootstrap.py "$config" --init
 ```
 
-- `images.mc`에 MinIO Client의 이미지 주소를 `registry/repository@sha256:...` 형식으로 입력합니다.
-  MySQL·Redis·Elasticsearch·RabbitMQ는 [차트별 EKS 설정](../gitops/docs/platform-argo.md#기존-데이터-서비스의-차트-구성)의
-  `image.repository`와 `image.digest`를 사용합니다. 기존 입력 파일을 재사용할 때는 Git과 값을 대조한 뒤
-  `images`에서 `mc`만 남깁니다. 다른 이미지 키가 있으면 설치를 중단합니다.
+- MinIO Client 이미지는 [Langfuse EKS 설정](../gitops/official-charts/langfuse/eks/values.yaml)의 Job에서 digest로 고정합니다.
+  기존 입력 파일을 재사용하면 이전 `images.mc`와 Git의 이미지를 비교하고 입력 파일에서 `images` 항목을 제거합니다. 기존 Secret 값은 유지합니다.
+  MySQL·Redis·Elasticsearch·RabbitMQ 이미지는 각 차트의 EKS 설정을 사용합니다.
   배포 전에 노드 아키텍처, 레지스트리 접근 권한과 Elasticsearch의 `analysis-nori` 포함 여부를 확인합니다.
 - `external`에 OpenAI·공고 제공처 키와 초기 Langfuse 관리자 이메일·비밀번호(12자 이상)를 입력합니다.
   비공개 저장소는 `repositoryToken`에 읽기 전용 토큰을 입력합니다. 공개 저장소는 빈 문자열로 둡니다.
@@ -55,9 +54,10 @@ python3.13 -B infrastructure/eks/bootstrap.py "$config" --install "$AWS_ACCOUNT_
 1. AWS 계정과 대상 클러스터, 최신 main의 필수 CI, 노드 라벨과 설치 도구를 확인합니다.
    `target=platform`으로 플랫폼 태그와 공식 차트 values 브랜치를 준비하고 검증합니다.
 2. namespace와 Retain 방식의 gp3 StorageClass, 체크섬이 고정된 Argo CD Core, 읽기 전용 배포 RBAC를 준비합니다.
-3. Secret과 PVC를 생성합니다. Langfuse 저장소 4개가 준비되면 일회성 Job으로 MinIO 버킷을 생성합니다.
+3. Secret과 PVC를 생성합니다. Langfuse 전용 PVC 4개와 Secret은 Argo CD 관리 범위 밖에 둡니다.
    EBS는 첫 Pod가 배치될 때 연결되므로 설치 전 Bound 상태를 요구하지 않습니다.
 4. MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect, Langfuse를 각각 Argo CD에 등록합니다.
+   Langfuse는 [Sync Wave](../gitops/official-charts/README.md#langfuse-초기-설치와-애플리케이션-동기화)로 저장소를 준비합니다. 버킷 생성 Job이 성공하면 Web·Worker를 적용합니다.
    동기화와 상태 확인 후 Gateway와 업무 Application을 차례로 등록합니다.
 5. 업무 Application은 기존 태그보다 높은 실행 번호부터 추적합니다. `target=eks`가 첫 이미지와 태그를 발행합니다.
    EKS의 PreSync가 빈 Ops DB를 초기화하고, PostSync가 실행 환경을 확인합니다.

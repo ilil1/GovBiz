@@ -1,7 +1,6 @@
 # Langfuse와 저장소의 Kubernetes 이전
 
-[EKS 초기 설치](../../eks/bootstrap.py)는 Langfuse 공식 차트의 [저장소 설정](../official-charts/langfuse/eks/storage.yaml)을 사용한다.
-저장소 네 개가 준비되면 MinIO 버킷을 생성하고 Argo CD가 같은 차트의 [EKS 설정](../official-charts/langfuse/eks/values.yaml)으로 Web과 Worker를 배포한다.
+[EKS 초기 설치](../../eks/bootstrap.py)는 Secret과 PVC를 준비한다. Argo CD는 [Langfuse EKS 설정](../official-charts/langfuse/eks/values.yaml)으로 네트워크 정책과 Service, 저장소 4개, MinIO 버킷 생성 Job, Web·Worker를 순서대로 적용한다.
 
 아래 수동 동기화 절차와 버전은 당시 이전 기록이다.
 

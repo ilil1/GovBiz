@@ -232,7 +232,7 @@ kubectl --kubeconfig $targetKube apply -f "$rendered/50-applications.json"
 
 다음 순서로 하나씩 sync하고 각 Application이 Synced/Healthy인지 확인한다.
 
-1. `govbiz-observability`: 공식 차트로 Web과 Worker를 관리한다. EKS 초기 설치 시 저장소 4개와 네트워크 정책은 같은 차트의 [초기 설치 설정](../gitops/official-charts/langfuse/eks/storage.yaml)으로 먼저 준비한다. 저장소가 준비되고 MinIO 버킷 생성이 끝나면 Argo CD가 Web과 Worker를 동기화한다.
+1. `govbiz-observability`는 [Langfuse 공식 차트 설정](../gitops/official-charts/langfuse/eks/values.yaml)을 사용한다. Argo CD가 네트워크 정책과 Service, 저장소 4개, 버킷 생성 Job, Web·Worker를 순차 적용한다.
 2. `govbiz-evaluation-prefect`.
 3. `govbiz-fork-ai-service`, `govbiz-fork-catalog-service`, `govbiz-fork-core-service`, `govbiz-fork-ops-service`.
    Ops PreSync migration은 동일 기존 이미지·복원 DB에 적용하며 버전 업그레이드를 함께 하지 않는다.

@@ -14,7 +14,50 @@ ROOT = Path(__file__).resolve().parents[3]
 class LangfuseStorageChartTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.objects = official.render_langfuse_storage(ROOT)
+        directory = ROOT / official.UPSTREAM / "langfuse"
+        files = {f.relative_to(ROOT).as_posix(): f.read_bytes() for f in directory.rglob("*") if f.is_file()}
+        ns = "govbiz-observability"
+        sources = official.sources(files, "langfuse", "eks", "https://github.com/example/GovBiz.git", ns)
+        cls.docs = official.render(ROOT, sources, ns)
+        cls.objects = [r for r in cls.docs if r["metadata"]["name"] in official.LANGFUSE_STORAGE.get(r["kind"], [])]
+        cls.inventory = {(ns, "PersistentVolumeClaim", name): {"metadata": {"name": name, "namespace": ns}}
+                         for name in official.LANGFUSE_STORES}
+
+    def check_plan(self, docs, inventory):
+        official.check_fresh("langfuse", "govbiz-observability", docs, inventory,
+                             {"langfuse-storage", "langfuse-runtime"}, "eks")
+
+    def test_storage_then_bucket_then_apps(self):
+        self.check_plan(self.docs, self.inventory)
+        for row in self.docs:
+            annotations = row["metadata"].get("annotations", {})
+            wave = int(annotations.get("argocd.argoproj.io/sync-wave", "0"))
+            if row in self.objects:
+                self.assertEqual(wave, -2 if row["kind"] == "StatefulSet" else -3)
+            elif row["kind"] == "Job":
+                self.assertEqual(wave, -1)
+                self.assertEqual(annotations["argocd.argoproj.io/hook"], "Sync")
+                self.assertEqual(annotations["argocd.argoproj.io/hook-delete-policy"], "BeforeHookCreation,HookSucceeded")
+                pod = row["spec"]["template"]
+                self.assertEqual(pod["metadata"]["labels"]["app.kubernetes.io/name"], "langfuse-worker")
+                mc, = pod["spec"]["containers"]
+                self.assertEqual(mc["args"], ["mb", "--ignore-existing", "local/langfuse"])
+                self.assertEqual(mc["env"][0]["valueFrom"]["secretKeyRef"],
+                                 {"name": "langfuse-storage", "key": "MINIO_PASSWORD"})
+                self.assertEqual(mc["env"][1]["value"], "http://langfuse:$(PASSWORD)@minio:9000")
+            else:
+                self.assertEqual(wave, 0)
+
+    def test_missing_pvc_and_wrong_execution_order_are_rejected(self):
+        with self.assertRaisesRegex(official.ChartMismatch, "PVC"):
+            self.check_plan(self.docs, {})
+        for kind in ("Job", "StatefulSet", "Deployment", "NetworkPolicy"):
+            with self.subTest(kind=kind), self.assertRaises(official.ChartMismatch):
+                docs = copy.deepcopy(self.docs)
+                row = next(r for r in docs if r["kind"] == kind)
+                row["metadata"].setdefault("annotations", {})["argocd.argoproj.io/sync-wave"] = "2"
+                self.check_plan(docs, self.inventory)
+
 
     def test_storage_keeps_images_claims_secret_keys_and_placement(self):
         compose = yaml.safe_load((ROOT / "infrastructure/llmops/compose.yaml").read_text())["services"]

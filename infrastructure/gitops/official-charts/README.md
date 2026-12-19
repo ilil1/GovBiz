@@ -45,9 +45,16 @@ sources:
 
 [Langfuse 2.1.3](langfuse/chart.lock.yaml)의 내장 Redis와 S3 옵션은 각각 Valkey와 SeaweedFS를 설치합니다. GovBiz는 기존 Redis·MinIO와 PostgreSQL·ClickHouse 설정을 유지하기 위해 내장 저장소 배포를 끄고 공식 차트의 `extraManifests`를 사용합니다.
 
-1. [EKS 초기 설치 스크립트](../../eks/bootstrap.py)가 `govbiz-observability`에 Secret과 PVC를 준비합니다.
-2. [EKS values](langfuse/eks/values.yaml)와 [storage.yaml](langfuse/eks/storage.yaml)을 함께 읽고 `templates/extra-manifests.yaml`만 렌더링합니다. StatefulSet과 Service 각 4개, ClickHouse ConfigMap 1개, NetworkPolicy 7개를 생성합니다.
-3. 저장소가 준비되면 MinIO에 `langfuse` 버킷을 생성합니다. 이후 Argo CD는 같은 차트에 환경별 `values.yaml`만 전달합니다. 저장소와 정책은 초기 설치 스크립트가 관리하므로 `storage.yaml` 변경은 앱 자동 동기화에 포함되지 않습니다.
+[EKS 초기 설치 스크립트](../../eks/bootstrap.py)는 Secret과 PVC를 준비합니다. Argo CD의 `govbiz-observability` Application은 [EKS values.yaml](langfuse/eks/values.yaml) 하나를 사용합니다. 저장소와 정책 변경도 같은 Git 배포 경로를 따릅니다.
+
+| Sync Wave | 적용 대상 | 다음 단계로 넘어가는 조건 |
+| --- | --- | --- |
+| -3 | NetworkPolicy 7개, 저장소 Service 4개, ClickHouse ConfigMap | 리소스 적용 및 상태 확인 |
+| -2 | PostgreSQL·Redis·ClickHouse·MinIO StatefulSet | 네 저장소가 모두 Healthy |
+| -1 | `create-langfuse-bucket` Sync 훅 | `mc mb --ignore-existing local/langfuse` 성공 |
+| 0 | 공식 차트의 Web·Worker와 앱 리소스 | 기본 Wave에서 배포 후 상태 확인 |
+
+전체 동기화 때 버킷이 이미 있어도 Job은 성공할 수 있습니다. 성공한 Job은 삭제하며 실패한 Job은 다음 실행 직전까지 남깁니다. 실패하면 이번 동기화의 후속 단계가 중단됩니다. 이전에 실행 중인 Web·Worker를 자동으로 중지하지 않습니다. [Argo CD 동기화 단계](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)를 적용하려면 리소스 단위 선택 동기화를 피합니다.
 
 | StatefulSet 및 PVC | `langfuse-storage` Secret 키 |
 | --- | --- |
@@ -56,4 +63,4 @@ sources:
 | clickhouse | CLICKHOUSE_PASSWORD |
 | minio | MINIO_PASSWORD |
 
-애플리케이션은 기존 `langfuse-runtime`과 `langfuse-storage`를 참조합니다. [로컬 설정](langfuse/local/values.yaml)은 기존 저장소에 연결하며 EKS 초기 설치 설정을 읽지 않습니다. 로컬 Compose도 기존 볼륨을 사용합니다.
+애플리케이션은 기존 `langfuse-runtime`과 `langfuse-storage`를 참조합니다. [로컬 설정](langfuse/local/values.yaml)은 기존 저장소에 연결하며 EKS 전용 저장소와 Job을 만들지 않습니다. 로컬 Compose도 기존 볼륨을 사용합니다.

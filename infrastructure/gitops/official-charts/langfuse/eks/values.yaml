@@ -93,3 +93,503 @@ s3:
         name: langfuse-runtime
         key: LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY
 nameOverride: langfuse-web
+
+# Storage prerequisites (-3), ready stores (-2), bucket (-1), upstream Web/Worker (0).
+extraManifests:
+# NetworkPolicy / deny-all
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: deny-all
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  spec:
+    podSelector: {}
+    policyTypes: [Ingress, Egress]
+
+# NetworkPolicy / langfuse-web-ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: langfuse-web-ingress
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  spec:
+    podSelector:
+      matchLabels: {app.kubernetes.io/name: langfuse-web}
+    policyTypes: [Ingress]
+    ingress:
+      - from:
+          - namespaceSelector:
+              matchLabels: {kubernetes.io/metadata.name: govbiz-msa}
+            podSelector:
+              matchLabels: {app.kubernetes.io/name: api-gateway}
+          - namespaceSelector:
+              matchLabels: {kubernetes.io/metadata.name: govbiz-evaluation}
+            podSelector:
+              matchLabels: {app.kubernetes.io/name: evaluation-runner}
+          - namespaceSelector:
+              matchLabels: {kubernetes.io/metadata.name: govbiz-msa}
+            podSelector:
+              matchExpressions:
+                - {key: app.kubernetes.io/name, operator: In, values: [core-service, ai-service, ops-service]}
+        ports: [{protocol: TCP, port: 3000}]
+
+# NetworkPolicy / langfuse-app-egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: langfuse-app-egress
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  spec:
+    podSelector:
+      matchExpressions:
+        - {key: app.kubernetes.io/name, operator: In, values: [langfuse-web, langfuse-worker]}
+    policyTypes: [Egress]
+    egress:
+      - to:
+          - namespaceSelector:
+              matchLabels: {kubernetes.io/metadata.name: kube-system}
+            podSelector:
+              matchLabels: {k8s-app: kube-dns}
+        ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+      - to:
+          - podSelector:
+              matchLabels: {app.kubernetes.io/name: postgres}
+        ports:
+          - {protocol: TCP, port: 5432}
+      - to:
+          - podSelector:
+              matchLabels: {app.kubernetes.io/name: clickhouse}
+        ports:
+          - {protocol: TCP, port: 8123}
+          - {protocol: TCP, port: 9000}
+      - to:
+          - podSelector:
+              matchLabels: {app.kubernetes.io/name: redis}
+        ports:
+          - {protocol: TCP, port: 6379}
+      - to:
+          - podSelector:
+              matchLabels: {app.kubernetes.io/name: minio}
+        ports:
+          - {protocol: TCP, port: 9000}
+
+# NetworkPolicy / postgres-ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: postgres-ingress
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  spec:
+    podSelector:
+      matchLabels: {app.kubernetes.io/name: postgres}
+    policyTypes: [Ingress]
+    ingress:
+      - from:
+          - podSelector:
+              matchExpressions:
+                - {key: app.kubernetes.io/name, operator: In, values: [langfuse-web, langfuse-worker]}
+        ports:
+          - {protocol: TCP, port: 5432}
+
+# NetworkPolicy / clickhouse-ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: clickhouse-ingress
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  spec:
+    podSelector:
+      matchLabels: {app.kubernetes.io/name: clickhouse}
+    policyTypes: [Ingress]
+    ingress:
+      - from:
+          - podSelector:
+              matchExpressions:
+                - {key: app.kubernetes.io/name, operator: In, values: [langfuse-web, langfuse-worker]}
+        ports:
+          - {protocol: TCP, port: 8123}
+          - {protocol: TCP, port: 9000}
+
+# NetworkPolicy / redis-ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: redis-ingress
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  spec:
+    podSelector:
+      matchLabels: {app.kubernetes.io/name: redis}
+    policyTypes: [Ingress]
+    ingress:
+      - from:
+          - podSelector:
+              matchExpressions:
+                - {key: app.kubernetes.io/name, operator: In, values: [langfuse-web, langfuse-worker]}
+        ports:
+          - {protocol: TCP, port: 6379}
+
+# NetworkPolicy / minio-ingress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: minio-ingress
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  spec:
+    podSelector:
+      matchLabels: {app.kubernetes.io/name: minio}
+    policyTypes: [Ingress]
+    ingress:
+      - from:
+          - podSelector:
+              matchExpressions:
+                - {key: app.kubernetes.io/name, operator: In, values: [langfuse-web, langfuse-worker]}
+        ports:
+          - {protocol: TCP, port: 9000}
+
+# ConfigMap / clickhouse-memory
+- apiVersion: v1
+  kind: ConfigMap
+  metadata:
+    name: clickhouse-memory
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  data:
+    memory.xml: |
+      <clickhouse>
+        <max_server_memory_usage>2147483648</max_server_memory_usage>
+        <mark_cache_size>134217728</mark_cache_size>
+        <memory_worker_correct_memory_tracker>1</memory_worker_correct_memory_tracker>
+      </clickhouse>
+
+# Service / postgres
+- apiVersion: v1
+  kind: Service
+  metadata:
+    name: postgres
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  spec:
+    type: ClusterIP
+    selector: {app.kubernetes.io/name: postgres}
+    ports:
+      - {name: service, port: 5432, targetPort: service}
+
+# Service / clickhouse
+- apiVersion: v1
+  kind: Service
+  metadata:
+    name: clickhouse
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  spec:
+    type: ClusterIP
+    selector: {app.kubernetes.io/name: clickhouse}
+    ports:
+      - {name: service, port: 8123, targetPort: service}
+      - {name: native, port: 9000, targetPort: native}
+
+# Service / redis
+- apiVersion: v1
+  kind: Service
+  metadata:
+    name: redis
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  spec:
+    type: ClusterIP
+    selector: {app.kubernetes.io/name: redis}
+    ports:
+      - {name: service, port: 6379, targetPort: service}
+
+# Service / minio
+- apiVersion: v1
+  kind: Service
+  metadata:
+    name: minio
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-3"}
+  spec:
+    type: ClusterIP
+    selector: {app.kubernetes.io/name: minio}
+    ports:
+      - {name: service, port: 9000, targetPort: service}
+
+# StatefulSet / postgres
+- apiVersion: apps/v1
+  kind: StatefulSet
+  metadata:
+    name: postgres
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-2"}
+  spec:
+    serviceName: postgres
+    replicas: 1
+    selector:
+      matchLabels: {app.kubernetes.io/name: postgres}
+    template:
+      metadata:
+        labels: {app.kubernetes.io/name: postgres}
+      spec:
+        automountServiceAccountToken: false
+        nodeSelector: {govbiz.io/workload-pool: observability}
+        terminationGracePeriodSeconds: 90
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 999
+          runAsGroup: 999
+          fsGroup: 999
+          seccompProfile: {type: RuntimeDefault}
+        containers:
+          - name: postgres
+            image: "postgres:17@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f"
+            imagePullPolicy: IfNotPresent
+            args: [postgres, -c, unix_socket_directories=/tmp]
+            ports:
+              - {name: service, containerPort: 5432}
+            env:
+              - {name: POSTGRES_USER, value: langfuse}
+              - {name: POSTGRES_DB, value: langfuse}
+              - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+              - name: POSTGRES_PASSWORD
+                valueFrom: {secretKeyRef: {name: langfuse-storage, key: POSTGRES_PASSWORD}}
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: {drop: [ALL]}
+            resources:
+              limits:
+                cpu: "1"
+                memory: 512Mi
+              requests:
+                cpu: 100m
+                memory: 128Mi
+            startupProbe:
+              tcpSocket: {port: service}
+              periodSeconds: 5
+              failureThreshold: 48
+            readinessProbe:
+              exec: {command: [pg_isready, -h, "127.0.0.1", -U, langfuse, -d, langfuse]}
+              periodSeconds: 10
+              timeoutSeconds: 5
+            volumeMounts:
+              - {name: data, mountPath: /var/lib/postgresql/data}
+        volumes:
+          - name: data
+            persistentVolumeClaim: {claimName: postgres}
+
+# StatefulSet / clickhouse
+- apiVersion: apps/v1
+  kind: StatefulSet
+  metadata:
+    name: clickhouse
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-2"}
+  spec:
+    serviceName: clickhouse
+    replicas: 1
+    selector:
+      matchLabels: {app.kubernetes.io/name: clickhouse}
+    template:
+      metadata:
+        labels: {app.kubernetes.io/name: clickhouse}
+      spec:
+        automountServiceAccountToken: false
+        nodeSelector: {govbiz.io/workload-pool: observability}
+        terminationGracePeriodSeconds: 90
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 101
+          runAsGroup: 101
+          fsGroup: 101
+          seccompProfile: {type: RuntimeDefault}
+        containers:
+          - name: clickhouse
+            image: "clickhouse/clickhouse-server:25.12@sha256:8a790dd3468db22b1d4e7b18a176f378ff5ff6053b9c48dd4ea1fa71a24c5ba6"
+            imagePullPolicy: IfNotPresent
+            ports:
+              - {name: service, containerPort: 8123}
+              - {name: native, containerPort: 9000}
+            env:
+              - {name: CLICKHOUSE_USER, value: langfuse}
+              - name: CLICKHOUSE_PASSWORD
+                valueFrom: {secretKeyRef: {name: langfuse-storage, key: CLICKHOUSE_PASSWORD}}
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: {drop: [ALL]}
+            resources:
+              limits:
+                cpu: "2"
+                memory: 3Gi
+              requests:
+                cpu: 250m
+                memory: 512Mi
+            startupProbe:
+              tcpSocket: {port: service}
+              periodSeconds: 5
+              failureThreshold: 48
+            readinessProbe:
+              httpGet: {path: /ping, port: service}
+              periodSeconds: 10
+              timeoutSeconds: 5
+            volumeMounts:
+              - {name: data, mountPath: /var/lib/clickhouse}
+              - {name: memory, mountPath: /etc/clickhouse-server/config.d/memory.xml, subPath: memory.xml, readOnly: true}
+        volumes:
+          - name: data
+            persistentVolumeClaim: {claimName: clickhouse}
+          - {name: memory, configMap: {name: clickhouse-memory}}
+
+# StatefulSet / redis
+- apiVersion: apps/v1
+  kind: StatefulSet
+  metadata:
+    name: redis
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-2"}
+  spec:
+    serviceName: redis
+    replicas: 1
+    selector:
+      matchLabels: {app.kubernetes.io/name: redis}
+    template:
+      metadata:
+        labels: {app.kubernetes.io/name: redis}
+      spec:
+        automountServiceAccountToken: false
+        nodeSelector: {govbiz.io/workload-pool: observability}
+        terminationGracePeriodSeconds: 90
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 999
+          runAsGroup: 999
+          fsGroup: 999
+          seccompProfile: {type: RuntimeDefault}
+        containers:
+          - name: redis
+            image: "redis:7.4@sha256:c6eabf748fc7a61dbb5a705c78bcf3d6377b1127a97d0ce965c11c44ba46896f"
+            imagePullPolicy: IfNotPresent
+            command: [sh, -ec, 'exec redis-server --requirepass "$REDISCLI_AUTH" --maxmemory-policy noeviction']
+            ports:
+              - {name: service, containerPort: 6379}
+            env:
+              - name: REDISCLI_AUTH
+                valueFrom: {secretKeyRef: {name: langfuse-storage, key: REDIS_PASSWORD}}
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: {drop: [ALL]}
+            resources:
+              limits:
+                cpu: 500m
+                memory: 256Mi
+              requests:
+                cpu: 50m
+                memory: 64Mi
+            startupProbe:
+              tcpSocket: {port: service}
+              periodSeconds: 5
+              failureThreshold: 48
+            readinessProbe:
+              exec: {command: [redis-cli, ping]}
+              periodSeconds: 10
+              timeoutSeconds: 5
+            volumeMounts:
+              - {name: data, mountPath: /data}
+        volumes:
+          - name: data
+            persistentVolumeClaim: {claimName: redis}
+
+# StatefulSet / minio
+- apiVersion: apps/v1
+  kind: StatefulSet
+  metadata:
+    name: minio
+    namespace: govbiz-observability
+    annotations: {argocd.argoproj.io/sync-wave: "-2"}
+  spec:
+    serviceName: minio
+    replicas: 1
+    selector:
+      matchLabels: {app.kubernetes.io/name: minio}
+    template:
+      metadata:
+        labels: {app.kubernetes.io/name: minio}
+      spec:
+        automountServiceAccountToken: false
+        nodeSelector: {govbiz.io/workload-pool: observability}
+        terminationGracePeriodSeconds: 90
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          fsGroup: 65532
+          seccompProfile: {type: RuntimeDefault}
+        containers:
+          - name: minio
+            image: "cgr.dev/chainguard/minio:latest@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1"
+            imagePullPolicy: IfNotPresent
+            command: [minio, server, --address, ":9000", /data]
+            ports:
+              - {name: service, containerPort: 9000}
+            env:
+              - {name: MINIO_ROOT_USER, value: langfuse}
+              - name: MINIO_ROOT_PASSWORD
+                valueFrom: {secretKeyRef: {name: langfuse-storage, key: MINIO_PASSWORD}}
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: {drop: [ALL]}
+            resources:
+              limits:
+                cpu: "1"
+                memory: 512Mi
+              requests:
+                cpu: 100m
+                memory: 128Mi
+            startupProbe:
+              tcpSocket: {port: service}
+              periodSeconds: 5
+              failureThreshold: 48
+            readinessProbe:
+              httpGet: {path: /minio/health/ready, port: service}
+              periodSeconds: 10
+              timeoutSeconds: 5
+            volumeMounts:
+              - {name: data, mountPath: /data}
+        volumes:
+          - name: data
+            persistentVolumeClaim: {claimName: minio}
+
+# Run on full sync, including when a bucket already exists.
+- apiVersion: batch/v1
+  kind: Job
+  metadata:
+    name: create-langfuse-bucket
+    namespace: govbiz-observability
+    annotations:
+      argocd.argoproj.io/hook: Sync
+      argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+      argocd.argoproj.io/sync-wave: "-1"
+  spec:
+    activeDeadlineSeconds: 300
+    backoffLimit: 5
+    template:
+      metadata:
+        labels: {app.kubernetes.io/name: langfuse-worker}
+      spec:
+        automountServiceAccountToken: false
+        restartPolicy: Never
+        containers:
+          - name: mc
+            image: cgr.dev/chainguard/minio-client@sha256:539c8423e32b186cacfb5d02730337a8ad1aa1b2af32db23bbbc5b68d4692a78
+            args: ["mb", "--ignore-existing", "local/langfuse"]
+            env:
+              - name: PASSWORD
+                valueFrom:
+                  secretKeyRef: {name: langfuse-storage, key: MINIO_PASSWORD}
+              - name: MC_HOST_local
+                value: "http://langfuse:$(PASSWORD)@minio:9000"

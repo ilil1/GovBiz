@@ -35,7 +35,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("helm-gitops", "environments/integration-test/values.yaml"),
             ("helm-gitops", "cd official-charts/langfuse"),
             ("helm-gitops", "--strict -f local/values.yaml"),
-            ("helm-gitops", "--strict -f eks/values.yaml -f eks/storage.yaml"),
+            ("helm-gitops", "helm template govbiz-observability *.tgz -n govbiz-observability --skip-tests -f eks/values.yaml"),
         ):
             steps = self.workflow["jobs"][job]["steps"]
             step = next(s for s in steps if command in s.get("run", ""))
