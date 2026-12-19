@@ -41,11 +41,10 @@ def argo_units(environment, expected_repo, *, revision=None):
         raise ValueError("Unexpected revision override")
 
     projects = {}
-    for scope in ("common", environment):
-        for path in (ARGO / "projects" / scope).glob("**/*.yaml"):
-            if path.stem in projects:
-                raise ValueError("Duplicate Argo project: " + path.stem)
-            projects[path.stem] = path
+    for path in (ARGO / "projects" / environment).glob("**/*.yaml"):
+        if path.stem in projects:
+            raise ValueError("Duplicate Argo project: " + path.stem)
+        projects[path.stem] = path
     units = {}
     for path in sorted((ARGO / "applications" / environment).glob("**/*.yaml")):
         name = path.stem

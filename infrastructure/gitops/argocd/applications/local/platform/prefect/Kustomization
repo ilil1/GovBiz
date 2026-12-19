@@ -3,5 +3,5 @@ kind: Kustomization
 sortOptions:
   order: fifo
 resources:
-  - ../../../../projects/common/prefect
+  - ../../../../projects/local/prefect
   - govbiz-evaluation-prefect.yaml

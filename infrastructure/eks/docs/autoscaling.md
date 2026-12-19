@@ -7,40 +7,86 @@ Pod Identity 역할만 만든다. 노드·VPC·업무 데이터 볼륨은 생성
 
 ## PDB와 Autoscaler 적용
 
-[서비스별 EKS Overlay](../../gitops/applications/overlays/eks/kustomization.yaml)의 `<서비스>/pdb.yaml` 13개는
-업무 배포 태그에 포함된다. Core·AI·Catalog·Ops·평가 실행기와 MySQL 3개, Redis·RabbitMQ·Elasticsearch·Qdrant·Prefect를 보호한다.
-DB와 Prefect의 워크로드는 계속 각 Helm Application이 관리하고, PDB만 `govbiz-eks`가 동기화한다.
-기존 이름, 네임스페이스, 선택자와 `minAvailable: 1`을 유지한다. 기존 PDB를 먼저 삭제하지 않는다.
+| 보호 대상 | 관리 위치 | PDB 수 |
+| --- | --- | --- |
+| Core·Catalog·AI·Ops·평가 실행기 | [Kustomize EKS Overlay](../../gitops/applications/overlays/eks/)의 서비스별 `pdb.yaml` | 5 |
+| MySQL 3개·Redis·Elasticsearch·RabbitMQ | [자체 Helm 차트](../../gitops/charts/)의 `templates/pdb.yaml`과 각 EKS values | 6 |
+| Qdrant·Prefect | 각 공식 차트와 같은 Application의 [EKS 보조 Helm 차트](../../gitops/official-charts/README.md#eks에서-사용할-qdrant-소스-예시) | 2 |
 
-신규 설치는 [AppProject](../../gitops/argocd/projects/eks/services/govbiz-eks.yaml)에 PDB 권한을 포함한다.
-기존 설치에서는 첫 태그 발행 전에 관리자가 대상 클러스터와 AppProject 차이를 확인하고 `policy/PodDisruptionBudget` 권한을 반영한다.
-다른 Application이 이미 소유한 PDB가 있으면 소유권을 확인하고 충돌을 해결한 뒤 진행한다.
+13개 모두 기존 이름, 네임스페이스, 선택자와 `minAvailable: 1`을 유지한다. 신규 설치는 환경별 AppProject를 등록할 때 필요한 권한을 포함한다.
+로컬과 통합 테스트에서는 PDB를 생성하지 않는다. Langfuse와 Gateway에는 새 PDB를 추가하지 않는다.
+
+### 기존 설치의 PDB 관리 주체 변경
+
+기존에 `govbiz-eks`가 13개를 관리했다면 첫 배포 전에 다음 순서를 적용한다. PDB를 삭제하거나 강제 동기화하지 않는다.
+
+1. 운영 클러스터와 현재 동기화 상태를 확인한다. 업무 및 이전 대상 8개 Application의 자동 동기화를 일시 중지하고 실행 중 작업이 끝날 때까지 기다린다.
+   `prune: false`, `FailOnSharedResource=true`는 유지한다. 변경 전 각 PDB의 UID, 선택자, 추적 주석을 기록한다.
+2. [EKS AppProject](../../gitops/argocd/projects/eks/) 중 data·prefect·qdrant의 변경을 검토하고 PDB 권한을 반영한다.
+   새 업무·제품 태그와 두 공식 차트의 values 브랜치가 발행되면 [Qdrant](../../gitops/argocd/applications/eks/platform/qdrant/)와 [Prefect](../../gitops/argocd/applications/eks/platform/prefect/)의 Git 소스에 새 `path`를 반영한다.
+   등록 YAML 전체를 적용할 때 자동 동기화가 조기에 다시 켜지지 않도록 주의한다.
+3. 새 업무 태그의 렌더링 결과에 PDB 5개만 있고, 각 대상 Application에 기존 이름과 동일한 PDB가 하나씩 있는지 확인한다.
+   업무 앱을 삭제 옵션 없이 동기화한다. 기존 추적 주석 때문에 이전 대상이 남아 있다면 각 PDB의 소유자가 `govbiz-eks`인지 확인한다.
+4. 이전 대상 8개에 한해 해당 리소스의 `resourceVersion`을 조건으로 기존 `argocd.argoproj.io/tracking-id` 주석만 해제하고 새 소유 앱을 동기화한다.
+   다른 앱이 소유하거나 내용이 다르면 중단한다. PDB 본체는 유지한다.
+5. 각 PDB의 UID와 선택자가 유지되고 새 소유 앱의 추적 주석이 설정됐는지 확인한다. 업무·제품 앱이 모두 Synced·Healthy이면 자동 동기화를 복구한다.
 
 ```sh
 kubectl config current-context
-kubectl diff -f infrastructure/gitops/argocd/projects/eks/services/govbiz-eks.yaml
-# 검토한 변경만 반영한다. diff는 차이가 있으면 종료 코드 1을 반환한다.
-kubectl apply -f infrastructure/gitops/argocd/projects/eks/services/govbiz-eks.yaml
-# 업무 태그 동기화 후 선택자와 보호 상태를 확인한다.
-kubectl get pdb -n govbiz-msa
-kubectl get pdb -n govbiz-evaluation
+kubectl get pdb -n govbiz-msa -o yaml
+kubectl get pdb -n govbiz-evaluation -o yaml
 ```
 
-Autoscaler는 아래 AWS 준비 1~5단계를 완료한 뒤 관리자가 별도로 적용한다.
-[공식 Helm 차트](../../gitops/official-charts/cluster-autoscaler/chart.lock.yaml) 9.61.0의 기본 앱 버전은 1.37.0이다.
-[EKS values](../../gitops/official-charts/cluster-autoscaler/eks/values.yaml)는 기존 EKS 1.36에 맞춰 v1.36.0 이미지와 digest를 고정한다.
-[렌더링 스크립트](../../gitops/official-charts/cluster-autoscaler/render.sh)는 원본 패키지의 SHA-256을 확인한 뒤
-Helm으로 Deployment를 생성한다. Kustomize로 기존 상태 확인 주기와 포트 이름을 적용하고 기존 Pod Identity용 ServiceAccount와 RBAC를 결합한다.
-기존과 같은 이름으로 갱신하므로 별도 Helm Release를 설치하지 않는다. 첫 적용 시 차트의 Pod 라벨과 기본 환경변수가 추가되어 Pod가 교체될 수 있다.
+### Cluster Autoscaler 설치
+
+AWS 준비 1~5단계와 Argo CD Core 설치를 마친 뒤 관리자가 별도로 등록한다.
+[Application](../../gitops/argocd/cluster-autoscaler/application.yaml)은 공식 Helm 저장소의
+Cluster Autoscaler 9.61.0과 검증된 Git 커밋의 [EKS values](../../gitops/official-charts/cluster-autoscaler/eks/values.yaml)를
+Multiple Sources로 연결한다. EKS 1.36에 맞춰 이미지 v1.36.0과 digest를 유지한다.
+[AppProject](../../gitops/argocd/cluster-autoscaler/project.yaml)는 kube-system의 Deployment만 허용한다.
+기존 ServiceAccount와 Role·ClusterRole 및 바인딩은 관리자가 유지하며 Argo CD에 RBAC 변경 권한을 추가하지 않는다.
+
+**신규 설치** · 차트는 헬스체크 지연과 주기를 설정할 수 없다. Argo CD가 최초 생성할 때는
+기존 필드를 보존할 수 없으므로 최초 한 번만 [초기 렌더링](../../gitops/official-charts/cluster-autoscaler/render.sh)으로
+RBAC와 Deployment를 준비한다. 기존 설치는 이 단계를 건너뛴다. 일부 리소스만 존재하면 먼저 소유권과 차이를 확인한다.
 
 ```sh
-# 저장소 루트에서 실행한다. Helm, kubectl, shasum이 필요하다.
+# 저장소 루트에서 EKS 컨텍스트를 확인한다.
+kubectl config current-context
 manifest=$(mktemp)
 sh infrastructure/gitops/official-charts/cluster-autoscaler/render.sh > "$manifest" && kubectl diff -f "$manifest"
-# 렌더링 성공과 변경 내용을 확인한 뒤에만 적용한다.
-kubectl apply -f "$manifest"
+# 예상한 신규 리소스 6개만 표시되었을 때 실행한다.
+kubectl create -f "$manifest"
 kubectl -n kube-system rollout status deployment/cluster-autoscaler
 ```
+
+**기존 설치와 신규 설치 공통** · 원격에 발행되어 필수 CI가 통과한 커밋을 체크아웃한다.
+로컬 변경 없이 아래 명령으로 기존 권한을 비교하고 등록한다. RBAC 차이가 있으면 중단한다.
+최초 등록에는 kubectl create를 사용한다.
+
+```sh
+cd infrastructure/gitops
+kubectl diff -f official-charts/cluster-autoscaler/eks/rbac.yaml
+# 위 명령이 차이 없이 성공하면 계속한다.
+revision=$(git rev-parse HEAD)
+app=$(mktemp)
+kubectl -n kube-system get deployment cluster-autoscaler -o json |
+  sh argocd/scripts/autoscaler.sh "$revision" > "$app" &&
+  kubectl create -f argocd/cluster-autoscaler/project.yaml &&
+  kubectl create -f "$app"
+```
+
+등록 스크립트는 실행 중인 Deployment의 소유자 표시, ServiceAccount, health 포트 8085,
+`/health-check`, 시작 대기 60초와 검사 주기 20초를 확인한다. 이후 values 변경 시 같은 검사를 다시 수행하고
+기존 govbiz-cluster-autoscaler Application의 두 번째 소스 targetRevision만 검증한 SHA로 갱신한다.
+Argo CD에서 예상한 Deployment 차이와 두 소스 버전을 확인한 뒤 수동 Sync한다.
+자동 동기화·prune·selfHeal은 끈다. 동기화 후 Synced/Healthy와 위 검사를 다시 확인한다.
+
+`RespectIgnoreDifferences=true`는 기존 Deployment의 포트 이름과 프로브 관련 네 필드를 보존한다.
+해당 필드를 자동 복구하지 않으므로 Deployment가 삭제되면 바로 Sync하지 않는다.
+RBAC가 남아 있으면 위 초기 렌더링 결과에서 Deployment만 골라 다시 생성한 뒤 검사한다.
+차트와 Git values를 직접 읽는 Argo CD는 로컬 tgz를 사용하지 않는다. 저장소의 패키지와 체크섬은
+신규 설치와 오프라인 CI 비교에 사용한다.
 
 ## 용량과 비용
 

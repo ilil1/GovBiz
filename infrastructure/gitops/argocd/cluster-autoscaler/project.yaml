@@ -1,0 +1,16 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: govbiz-cluster-autoscaler
+  namespace: argocd
+spec:
+  sourceRepos:
+  - https://kubernetes.github.io/autoscaler
+  - https://github.com/ilil1/GovBiz.git
+  destinations:
+  - server: https://kubernetes.default.svc
+    namespace: kube-system
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+  - group: apps
+    kind: Deployment

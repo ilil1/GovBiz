@@ -10,6 +10,12 @@
     "nodeSelector"
   ],
   "properties": {
+    "pdb": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minAvailable"],
+      "properties": {"minAvailable": {"type": "integer", "const": 1}}
+    },
     "smoke": {
       "type": "object",
       "additionalProperties": false,

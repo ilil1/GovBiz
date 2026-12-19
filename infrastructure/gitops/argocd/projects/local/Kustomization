@@ -5,3 +5,6 @@ sortOptions:
 resources:
   - langfuse
   - services
+  - data
+  - prefect
+  - qdrant

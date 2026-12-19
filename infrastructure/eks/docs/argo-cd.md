@@ -11,7 +11,7 @@ CodeBuild는 이미지 빌드·ECR 발행·검증된 Git 배포 태그 발행을
 ## 현재 배포 대상
 
 `govbiz-eks`는 Core·Catalog·AI·Ops와 평가 실행기까지 Deployment 5개를 갱신합니다.
-기존 클러스터는 첫 배포 전에 [PDB 13개 동기화 권한](autoscaling.md#pdb와-autoscaler-적용)을 확인합니다.
+기존 클러스터는 첫 배포 전에 [PDB 소유권 전환 절차](autoscaling.md#기존-설치의-pdb-관리-주체-변경)을 확인합니다.
 Argo CD는 `release/kustomization.yaml`에 기존 운영 설정을 반영합니다. 웹은 Vercel이 담당합니다.
 [DB·Prefect·Langfuse](../../gitops/docs/platform-argo.md)는 Helm, API Gateway는 Kustomize로 별도 Application에서
 관리합니다. Gateway는 `govbiz-platform-eks/api-gateway/`, MySQL 3개와 Redis·Elasticsearch·RabbitMQ는 각각 `govbiz-data-eks/<프로필>/` 태그를 추적합니다.

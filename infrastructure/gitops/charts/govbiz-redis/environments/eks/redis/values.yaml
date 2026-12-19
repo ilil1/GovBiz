@@ -22,3 +22,5 @@ container:
     limits:
       cpu: '1'
       memory: 256Mi
+pdb:
+  minAvailable: 1

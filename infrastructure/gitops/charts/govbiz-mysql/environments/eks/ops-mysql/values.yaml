@@ -36,3 +36,5 @@ container:
     limits:
       cpu: '1'
       memory: 640Mi
+pdb:
+  minAvailable: 1

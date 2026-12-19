@@ -3,5 +3,5 @@ kind: Kustomization
 sortOptions:
   order: fifo
 resources:
-  - ../../../../projects/common/qdrant
+  - ../../../../projects/eks/qdrant
   - govbiz-data-qdrant.yaml

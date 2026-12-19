@@ -46,7 +46,7 @@ class KubernetesPolicyTests(unittest.TestCase):
         self.assertNotIn("disruption-budgets", self.local)
         self.assertFalse(any(row["kind"] == "PodDisruptionBudget"
                              for rows in self.local.values() for row in rows))
-        self.assertEqual(len(self.eks["disruption-budgets"]), 13)
+        self.assertEqual(len(self.eks["disruption-budgets"]), 5)
         self.assertTrue(all(row["kind"] == "PodDisruptionBudget"
                             for row in self.eks["disruption-budgets"]))
         with self.assertRaisesRegex(ValueError, "HPA"):

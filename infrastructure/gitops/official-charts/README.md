@@ -17,6 +17,11 @@
 
 ## EKS에서 사용할 Qdrant 소스 예시
 
+[Argo CD Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/)에서 Git 소스의 `ref`는 공식 차트에 values를 제공하고 `path`는 같은 커밋의 보조 Helm 차트를 렌더링합니다.
+Qdrant 1.17.1의 내장 PDB는 이름이 워크로드와 같고, Prefect Server의 고정 버전에는 서버 PDB 옵션이 없습니다.
+기존 이름과 선택자를 유지하기 위해 [Qdrant](qdrant/eks/pdb/)와 [Prefect](prefect/eks/pdb/)에 PDB 하나만 생성하는 EKS 전용 차트를 둡니다.
+두 공식 차트의 버전과 원본은 유지합니다. 로컬과 통합 테스트에는 이 경로를 연결하지 않습니다.
+
 아래는 두 소스의 연결만 보여 줍니다. 신규 설치 전에 대상 네임스페이스와 PVC 이름을 확인합니다.
 
 ```yaml
@@ -28,9 +33,10 @@ sources:
       releaseName: govbiz-data-qdrant
       valueFiles:
         - $values/infrastructure/gitops/official-charts/qdrant/eks/values.yaml
-  - repoURL: https://github.com/ilil1/SKN34-4th-1Team.git
+  - repoURL: https://github.com/ilil1/GovBiz.git
     targetRevision: deploy/values/eks/qdrant/1.17.1
     ref: values
+    path: infrastructure/gitops/official-charts/qdrant/eks/pdb
 ```
 
 | 제품 | EKS | 로컬 |
@@ -78,4 +84,5 @@ sources:
 
 EKS 전용 [Kubernetes 공식 차트](https://github.com/kubernetes/autoscaler/tree/master/charts/cluster-autoscaler)는
 [버전과 체크섬](cluster-autoscaler/chart.lock.yaml)을 고정하고 [EKS values](cluster-autoscaler/eks/values.yaml)로 렌더링합니다.
-클러스터 권한이 필요해 설치는 기존처럼 관리자가 담당합니다. [설치와 검증](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)을 따르세요.
+[별도 Application](../argocd/cluster-autoscaler/application.yaml)이 공식 차트와 Git values를 직접 읽습니다.
+관리자는 최초 RBAC와 헬스체크를 준비한 뒤 Deployment를 수동 동기화합니다. [설치와 검증](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)을 따르세요.

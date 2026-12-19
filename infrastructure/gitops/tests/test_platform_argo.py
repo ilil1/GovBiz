@@ -33,7 +33,8 @@ def validate_sources(files, profile, environment, name, sources):
             or chart["repoURL"] != lock["repository"] or chart["chart"] != lock["name"]
             or chart["targetRevision"] != lock["version"]
             or chart["helm"] != {"releaseName": name, "valueFiles": ["$values/" + path]}
-            or set(ref) != {"repoURL", "ref", "targetRevision"} or ref["ref"] != "values"
+            or set(ref) != ({"repoURL", "ref", "targetRevision"} | ({"path"} if official.pdb_chart(profile, environment) else set()))
+            or ref.get("path") != official.pdb_chart(profile, environment) or ref["ref"] != "values"
             or ref["targetRevision"] != official.branch(profile, environment, lock["version"])):
         raise ValueError("Unexpected chart or Git values reference")
 
@@ -125,9 +126,13 @@ class DataValuesTests(unittest.TestCase):
                     subprocess.run(["helm", "lint", str(chart), "--strict", "-n", MSA, "-f", str(values)], check=True, capture_output=True, timeout=30)
                     docs = render(chart, source["helm"]["releaseName"], MSA, yaml.safe_load(values.read_text()))
                     check_scope(project, MSA, docs)
-                    self.assertCountEqual([argo.identity(row) for row in docs],
-                                          [(MSA, kind, profile) for kind in ("Service", "StatefulSet")])
+                    expected = [(MSA, kind, profile) for kind in ("Service", "StatefulSet")]
                     spec = next(row for row in docs if row["kind"] == "StatefulSet")["spec"]
+                    if environment == "eks":
+                        expected.append((MSA, "PodDisruptionBudget", profile + "-singleton"))
+                        budget, = [row for row in docs if row["kind"] == "PodDisruptionBudget"]
+                        official.check_budget(profile, budget, spec["template"])
+                    self.assertCountEqual([argo.identity(row) for row in docs], expected)
                     self.assertEqual(spec["replicas"], 1)
                     self.assertNotIn("volumeClaimTemplates", spec)
                     self.assertEqual(spec["persistentVolumeClaimRetentionPolicy"],

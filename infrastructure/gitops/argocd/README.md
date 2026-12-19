@@ -9,6 +9,10 @@
 | [applications/eks](applications/eks/) · [projects/eks](projects/eks/) | 업무·실행기 1개, Gateway 1개, DB·외부 솔루션 9개 | 각각 자동 |
 | [applications/local](applications/local/) · [projects/local](projects/local/) | 웹·업무·실행기 1개, 선택 가능한 DB·외부 솔루션 9개 | 등록한 단위별 자동 |
 | [applications/local-evaluation](applications/local-evaluation/) · [projects/local-evaluation](projects/local-evaluation/) | 기존 PVC에 연결하는 Prefect와 평가 실행기 2개 | 수동 |
+| [cluster-autoscaler](cluster-autoscaler/) | AWS 준비 후 별도 등록하는 EKS 노드 자동 확장 Deployment | 수동 |
+
+[Autoscaler 등록 절차](../../eks/docs/autoscaling.md#cluster-autoscaler-설치)에서 기존 RBAC와 헬스체크를 먼저 확인합니다.
+기본 EKS 및 로컬 설치 목록에는 포함하지 않습니다.
 
 ## 배포 설정을 읽는 순서
 
@@ -16,9 +20,9 @@
 2. EKS 초기 설치 도구는 검증된 소스와 발행 태그를 확인하고 AppProject와 Application을 등록합니다. 개별 공식 차트 신규 설치 도구는 클러스터에서 내보낸 목록으로 이름 충돌과 설치 조건을 확인합니다.
 3. Argo CD가 등록된 소스를 렌더링해 클러스터에 적용합니다. 이후에는 각 Application에 설정된 태그 또는 브랜치를 추적합니다.
 
-## 공통 프로젝트와 환경별 권한
+## 환경별 권한
 
-[projects/common](projects/common/)의 AppProject 8개는 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect의 권한을 정의합니다. EKS와 로컬은 같은 파일을 읽고 각자 등록합니다. 환경별 Application의 태그와 values 경로는 서로 독립적입니다.
+[EKS](projects/eks/)와 [로컬](projects/local/)에서 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect의 AppProject를 분리합니다. EKS에만 각 서비스의 PodDisruptionBudget을 관리할 권한을 부여합니다. 환경별 Application의 태그와 values 경로는 서로 독립적입니다.
 
 - EKS 전용 프로젝트는 업무 서비스·평가 실행기, Gateway, Langfuse입니다.
 - 로컬 전용 프로젝트는 웹을 포함한 통합 앱과 Langfuse입니다. 로컬 Langfuse에는 EKS의 저장소와 버킷 Job 권한을 부여하지 않습니다.
@@ -37,7 +41,7 @@
 
 ## 등록 절차
 
-[EKS](applications/eks/Kustomization), [로컬](applications/local/Kustomization), [독립 평가](applications/local-evaluation/Kustomization)의 Kustomization은 배포할 Application과 필요한 AppProject를 묶습니다. EKS와 로컬은 [공통 프로젝트](projects/common/)의 권한 선언을 공유합니다.
+[EKS](applications/eks/Kustomization), [로컬](applications/local/Kustomization), [독립 평가](applications/local-evaluation/Kustomization)의 Kustomization은 배포할 Application과 필요한 AppProject를 묶습니다.
 
 | 등록 단계 | EKS | 로컬 |
 | --- | --- | --- |
@@ -77,4 +81,4 @@ EKS 업무 앱은 Git에 선언한 태그 범위와 Core·AI의 HPA 복제 수 �
 ## EKS 대시보드와 퇴거 보호
 
 [대시보드](dashboard/)는 Argo CD Core 설치 후 [기존 접속 절차](../../eks/docs/argocd-dashboard.md)에 따라 별도로 적용합니다.
-`govbiz-eks`는 EKS Overlay의 서비스별 PDB 13개를 함께 동기화합니다. [기존 설치의 AppProject 변경](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)을 먼저 확인하세요.
+`govbiz-eks`는 서비스와 실행기의 PDB 5개를 동기화합니다. 나머지 8개는 각 제품의 Helm Application이 관리합니다. [기존 설치의 AppProject 변경](../../eks/docs/autoscaling.md#pdb와-autoscaler-적용)을 먼저 확인하세요.

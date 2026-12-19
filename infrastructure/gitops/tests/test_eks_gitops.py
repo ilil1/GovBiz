@@ -434,7 +434,7 @@ class EksGitOpsTests(unittest.TestCase):
         from infrastructure.gitops.scripts.release.app_manifests import check_eks_budgets
 
         rows = [row for row in self.rows if row["kind"] == "PodDisruptionBudget"]
-        self.assertEqual(len(rows), 13)
+        self.assertEqual(len(rows), 5)
         check_eks_budgets(rows)
         self.assertIn({"group": "policy", "kind": "PodDisruptionBudget"},
                       self.registration[0]["spec"]["namespaceResourceWhitelist"])

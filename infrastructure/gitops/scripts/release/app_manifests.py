@@ -162,8 +162,7 @@ def runtime_settings(rows, profile):
 def check_eks_budgets(budgets):
     """Keep the EKS disruption budgets scoped to their original workloads."""
     services = {"core-service", "ai-service", "catalog-service", OPS}
-    targets = services | {RUNNER, "prefect", "qdrant", "redis", "elasticsearch", "rabbitmq",
-                          "core-mysql", "catalog-mysql", "ops-mysql"}
+    targets = services | {RUNNER}
     for row in budgets:
         spec = row["spec"]
         name = spec.get("selector", {}).get("matchLabels", {}).get("app.kubernetes.io/name")
@@ -174,7 +173,7 @@ def check_eks_budgets(budgets):
         if name in services:
             labels["app.kubernetes.io/instance"] = name
         suffix = "-available" if name in ("core-service", "ai-service") else "-singleton"
-        ns = "govbiz-evaluation" if name in (RUNNER, "prefect") else "govbiz-msa"
+        ns = namespace(name)
         if (row["apiVersion"] != "policy/v1" or row["metadata"] != {"name": name + suffix, "namespace": ns}
                 or spec != {"minAvailable": 1, "selector": {"matchLabels": labels}}):
             raise ValueError("Unexpected EKS disruption budget for " + name)

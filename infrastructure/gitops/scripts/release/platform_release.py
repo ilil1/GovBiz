@@ -163,6 +163,11 @@ def changed_profiles(root, sha, environment, selected=None):
         values = yaml.load(content, Loader=UniqueLoader) if content else None
         if not isinstance(values, dict) or values.get("profile") != profile:
             raise ValueError("Missing or mismatched data values: " + path)
+        if environment == "eks":
+            if values.get("pdb") != {"minAvailable": 1} or chart + "/templates/pdb.yaml" not in current[profile][0]:
+                raise ValueError("Missing EKS data disruption budget: " + profile)
+        elif "pdb" in values:
+            raise ValueError("Unexpected local disruption budget: " + profile)
         image = values.get("image")
         if (not isinstance(image, dict) or set(image) != {"repository", "digest"}
                 or not isinstance(image["repository"], str) or not isinstance(image["digest"], str)
@@ -176,6 +181,10 @@ def changed_profiles(root, sha, environment, selected=None):
         lock = f"{official.UPSTREAM}/{profile}/chart.lock.yaml"
         if profile not in current or not {official.values_path(profile, environment), lock} <= current[profile][0].keys():
             raise ValueError("Incomplete official platform chart inputs")
+        pdb = official.pdb_chart(profile, environment)
+        if pdb and any(pdb + "/" + part not in current[profile][0]
+                       for part in ("Chart.yaml", "values.yaml", "templates/pdb.yaml")):
+            raise ValueError("Missing EKS supplemental disruption budget: " + profile)
     for profile in sorted(current if selected is None else selected):
         version, previous = latest.get(profile, ((0, 0), None))
         if previous is None or inputs(previous)[profile] != current[profile]:
@@ -244,7 +253,7 @@ def main():
         raise ValueError("Platform releases run only in GitHub Actions")
     fork = from_ci().require_personal_publish()
     if args.environment == "eks":
-        sys.path.insert(0, str(ROOT / "infrastructure/eks"))
+        sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
         import release as eks_release
 
         def recheck():

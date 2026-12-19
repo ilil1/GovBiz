@@ -1,0 +1,11 @@
+{{- if or (ne .Release.Namespace "govbiz-evaluation") (ne (toString .Values.minAvailable) "1") }}{{ fail "Unexpected EKS disruption budget" }}{{ end -}}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: prefect-singleton
+  namespace: govbiz-evaluation
+spec:
+  minAvailable: {{ .Values.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: prefect

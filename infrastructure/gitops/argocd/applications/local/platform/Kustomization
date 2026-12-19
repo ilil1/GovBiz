@@ -3,7 +3,7 @@ kind: Kustomization
 sortOptions:
   order: fifo
 resources:
-  - ../../../projects/common/data
+  - ../../../projects/local/data
   - govbiz-data-catalog-mysql.yaml
   - govbiz-data-core-mysql.yaml
   - govbiz-data-elasticsearch.yaml

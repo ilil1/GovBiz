@@ -15,6 +15,7 @@ spec:
       - $values/infrastructure/gitops/official-charts/qdrant/eks/values.yaml
   - repoURL: https://github.com/ilil1/GovBiz.git
     ref: values
+    path: infrastructure/gitops/official-charts/qdrant/eks/pdb
     targetRevision: deploy/values/eks/qdrant/1.17.1
   destination:
     server: https://kubernetes.default.svc

@@ -1,7 +1,7 @@
 # API Gateway·DB·외부 서비스의 Argo CD 자동 동기화
 
 [EKS](../argocd/applications/eks/)와 [로컬](../argocd/applications/local/) 배포 선언을 [AppProject](../argocd/projects/)와 함께 검증합니다.
-MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect는 [공통 AppProject](../argocd/projects/common/)를 참조합니다. Langfuse는 네임스페이스 안에서 관리하는 리소스가 달라 EKS와 로컬의 권한을 따로 관리합니다.
+제품별 AppProject는 [EKS](../argocd/projects/eks/)와 [로컬](../argocd/projects/local/)로 분리합니다. EKS에서만 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect가 각각 PDB 하나를 관리합니다. [기존 설치 전환 순서](../../eks/docs/autoscaling.md#기존-설치의-pdb-관리-주체-변경)를 먼저 확인하세요.
 
 CI는 DB 차트 경로·values 파일·태그 규칙, 공식 차트의 버전·저장소·values 브랜치, Gateway 경로를 검증합니다.
 [EKS 초기 설치](../../eks/docs/bootstrap.md)는 [단계별 등록 절차](../argocd/README.md#등록-절차)에 따라 빈 단계는 Git 경로에서 `kubectl create -k`로 등록하고, 일부만 등록된 단계에서는 빠진 항목만 개별 생성합니다.
@@ -50,6 +50,7 @@ Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 Gi
 |---|---|
 | [Gateway Base](../applications/base/api-gateway/)와 [EKS Overlay](../applications/overlays/eks/api-gateway/) | EKS의 `govbiz-api-gateway` |
 | `charts/<차트>/environments/<환경>/<프로필>/values.yaml` | 해당 환경의 해당 프로필만 갱신 |
+| `official-charts/{qdrant,prefect}/eks/pdb/` | 해당 제품의 EKS values 브랜치와 태그만 갱신 |
 | 자체 차트 루트 `values.yaml` | 차트를 공유하는 모든 프로필 |
 | `official-charts/<제품>/<환경>/values.yaml` | 해당 제품의 해당 환경만 갱신 |
 | 공식 차트 버전 변경 | 새 버전 전용 브랜치 발행 후 전환 재검토 |
@@ -102,7 +103,7 @@ case "$profile" in
   *) exit 1 ;;
 esac
 kubectl get namespace "$ns" -o json > "$dir/namespace.json"
-kubectl -n "$ns" get deployment,statefulset,service,serviceaccount,configmap,pvc,networkpolicy,job -o json > "$dir/resources.json"
+kubectl -n "$ns" get deployment,statefulset,service,serviceaccount,configmap,pvc,networkpolicy,job,pdb -o json > "$dir/resources.json"
 kubectl -n argocd get applications.argoproj.io,appprojects.argoproj.io -o json > "$dir/argo.json"
 set --
 if [ "$profile" = langfuse ]; then

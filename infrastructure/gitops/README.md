@@ -1,6 +1,6 @@
 # GovBiz Kubernetes · GitOps
 
-[Argo CD 설정](argocd/README.md) · [EKS Application](argocd/applications/eks/) · [로컬 Application](argocd/applications/local/) · [AppProject](argocd/projects/) · [EKS·로컬 공통 권한](argocd/projects/common/)
+[Argo CD 설정](argocd/README.md) · [EKS Application](argocd/applications/eks/) · [로컬 Application](argocd/applications/local/) · [AppProject](argocd/projects/)
 
 애플리케이션과 배포 설정은 통합 저장소의 `infrastructure/gitops/`에서 함께 관리합니다.
 **별도 배포 브랜치와 배포 PR은 제거했습니다.** 개발은 `skn-* → main` PR 흐름을 사용하며,
@@ -60,14 +60,14 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 
 | 배포 대상 | 구성 도구 | 추적하는 Git 참조 |
 |---|---|---|
-| [EKS 업무 서비스 4개·평가 실행기·PDB 13개](../eks/docs/argo-cd.md) | Kustomize | `govbiz-eks/` |
+| [EKS 업무 서비스 4개·평가 실행기·PDB 5개](../eks/docs/argo-cd.md) | Kustomize | `govbiz-eks/` |
 | [로컬 업무 서비스·실행기·웹](docs/local-auto-sync.md) | Kustomize | `govbiz-local/` |
 | [EKS API Gateway](applications/overlays/eks/api-gateway/) | Kustomize | `govbiz-platform-eks/api-gateway/` |
 | [Core·Catalog·Ops MySQL](charts/govbiz-mysql/) | MySQL 공통 Helm 차트, Application 3개 | `govbiz-data-<환경>/<서비스>-mysql/` |
 | [Redis](charts/govbiz-redis/) · [Elasticsearch](charts/govbiz-elasticsearch/) · [RabbitMQ](charts/govbiz-rabbitmq/) | 제품별 독립 Helm 차트 | `govbiz-data-<환경>/<제품>/` |
 | [Qdrant·Prefect Server·Langfuse](docs/platform-argo.md#공식-차트와-기존-운영-설정) | [공식 Helm 저장소와 Git values](official-charts/) | `deploy/values/<환경>/<제품>/<차트 버전>` |
 
-[Cluster Autoscaler](../eks/docs/autoscaling.md)와 [Argo CD 대시보드](../eks/docs/argocd-dashboard.md)는 관리자가 별도로 설치합니다. 클러스터 범위의 설치 권한을 업무 Application에 부여하지 않습니다.
+[Cluster Autoscaler](../eks/docs/autoscaling.md)는 관리자가 초기 설정 후 별도 Argo CD Application에서 수동 동기화합니다. [Argo CD 대시보드](../eks/docs/argocd-dashboard.md)는 별도로 설치합니다. 클러스터 범위의 설치 권한을 업무 Application에 부여하지 않습니다.
 
 MySQL·Redis·Elasticsearch·RabbitMQ의 운영 설정은 각 차트의 `environments/<환경>/<프로필>/values.yaml`에서 관리합니다.
 [Core MySQL EKS 설정](charts/govbiz-mysql/environments/eks/core-mysql/values.yaml)과

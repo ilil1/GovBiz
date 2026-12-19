@@ -1,0 +1,12 @@
+{{- if and .Values.pdb (not (hasKey .Values "smoke")) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Values.profile }}-singleton
+  namespace: {{ .Release.Namespace }}
+spec:
+  minAvailable: {{ .Values.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Values.profile }}
+{{- end }}

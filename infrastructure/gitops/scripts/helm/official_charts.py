@@ -26,9 +26,17 @@ def values_path(profile, environment):
     return f"{UPSTREAM}/{profile}/{environment}/values.yaml"
 
 
+def pdb_chart(profile, environment):
+    if environment == "eks" and profile in ("qdrant", "prefect"):
+        return f"{UPSTREAM}/{profile}/eks/pdb"
+    return None
+
+
 def inputs(files, profile, environment):
     directory = f"{UPSTREAM}/{profile}/"
+    pdb = pdb_chart(profile, environment)
     return {k: v for k, v in files.items() if k == values_path(profile, environment)
+            or (pdb and k.startswith(pdb + "/"))
             or k == directory + "chart.lock.yaml" or (k.startswith(directory) and k.endswith(".tgz"))}
 
 
@@ -61,7 +69,7 @@ def branch(profile, environment, version):
 
 
 def render(checkout, sources, namespace, helm="helm"):
-    chart, _ = sources
+    chart, ref = sources
     path = chart["helm"]["valueFiles"][0].removeprefix("$values/")
     values = checkout / path
     archive = values.parent.parent / (chart["chart"] + "-" + chart["targetRevision"] + ".tgz")
@@ -69,7 +77,17 @@ def render(checkout, sources, namespace, helm="helm"):
         [helm, "template", chart["helm"]["releaseName"], str(archive), "--namespace", namespace,
          "--skip-tests", "--include-crds", "-f", str(values)], stderr=subprocess.PIPE, timeout=45,
     )
-    return [obj for obj in yaml.load_all(raw, Loader=UniqueLoader) if obj]
+    rows = [obj for obj in yaml.load_all(raw, Loader=UniqueLoader) if obj]
+    if ref.get("path"):
+        expected = pdb_chart(values.parent.parent.name, values.parent.name)
+        if ref["path"] != expected:
+            raise ChartMismatch("Unexpected supplemental Helm chart")
+        extra = subprocess.check_output(
+            [helm, "template", chart["helm"]["releaseName"], str(checkout / expected),
+             "--namespace", namespace, "--skip-tests"], stderr=subprocess.PIPE, timeout=45,
+        )
+        rows.extend(obj for obj in yaml.load_all(extra, Loader=UniqueLoader) if obj)
+    return rows
 
 
 LANGFUSE_STORES = ("postgres", "redis", "clickhouse", "minio")
@@ -123,6 +141,8 @@ FRESH = {
 
 
 def fresh_resources(profile, environment):
+    if pdb_chart(profile, environment):
+        return {**FRESH[profile], "PodDisruptionBudget": [profile + "-singleton"]}
     if profile != "langfuse" or environment != "eks":
         return FRESH[profile]
     return {**FRESH[profile], **LANGFUSE_STORAGE,
@@ -182,6 +202,14 @@ def check_inventory(profile, namespace, inventory, secret_names, environment):
             raise ChartMismatch("langfuse: missing or unavailable PVC " + name)
 
 
+def check_budget(profile, budget, template):
+    labels = {"app.kubernetes.io/name": profile}
+    if (budget["apiVersion"] != "policy/v1" or budget["metadata"]["name"] != profile + "-singleton"
+            or budget["spec"] != {"minAvailable": 1, "selector": {"matchLabels": labels}}
+            or not labels.items() <= template["metadata"]["labels"].items()):
+        raise ChartMismatch(f"{profile}: invalid EKS disruption budget")
+
+
 def check_rendered(profile, namespace, documents, environment):
     expected = {(kind, name) for kind, names in fresh_resources(profile, environment).items() for name in names}
     objects = {(row["kind"], row["metadata"]["name"]): row for row in documents}
@@ -209,6 +237,8 @@ def check_rendered(profile, namespace, documents, environment):
         spec = objects["Deployment", "prefect"]["spec"]
         if spec.get("replicas") != 1 or spec["strategy"]["type"] != "Recreate":
             raise ChartMismatch("prefect: expected a single SQLite writer")
+    if pdb_chart(profile, environment):
+        check_budget(profile, objects["PodDisruptionBudget", profile + "-singleton"], spec["template"])
     claims = [vol["persistentVolumeClaim"]["claimName"] for vol in spec["template"]["spec"].get("volumes", [])
               if "persistentVolumeClaim" in vol]
     if claims != (["prefect-sqlite"] if profile == "prefect" else []):

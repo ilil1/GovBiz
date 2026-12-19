@@ -19,7 +19,7 @@ UPSTREAM = {"govbiz-evaluation-prefect": "prefect", "govbiz-observability": "lan
             "govbiz-data-qdrant": "qdrant"}
 PLATFORM = set(UPSTREAM) | {"govbiz-data-" + profile for profile in platform.DATA_CHARTS}
 AUTO = {"eks": PLATFORM | {"govbiz-eks", "govbiz-api-gateway"}, "local": PLATFORM | {"govbiz-local"}}
-COMMON = PLATFORM - {"govbiz-observability"}
+BUDGET_PROJECTS = PLATFORM - {"govbiz-observability"}
 MANUAL = {"local-evaluation": ("govbiz-evaluation", ("prefect", "evaluation-runner"))}
 
 
@@ -34,7 +34,8 @@ def validate_data_source(source, profile, environment):
 
 class ArgoDeclarations(unittest.TestCase):
     def test_all_units_and_sync_contracts(self):
-        expected = set()
+        expected = {f"cluster-autoscaler/{kind}.yaml"
+                    for kind in ("application", "project")}
         for env, names in AUTO.items():
             units = argo_units(env, ORIGIN)
             self.assertEqual(set(units), names)
@@ -42,8 +43,8 @@ class ArgoDeclarations(unittest.TestCase):
                 stage = "platform" if name in PLATFORM else "gateway" if name == "govbiz-api-gateway" else "services"
                 folder = f"{stage}/{UPSTREAM[name]}" if name in UPSTREAM else stage
                 expected.add(f"applications/{env}/{folder}/{name}.yaml")
-                scope = "common" if name in COMMON else env
-                group = UPSTREAM.get(name, "data" if name in COMMON else stage)
+                scope = env
+                group = UPSTREAM.get(name, "data" if name in BUDGET_PROJECTS else stage)
                 expected.add(f"projects/{scope}/{group}/{name}.yaml")
                 with self.subTest(env=env, name=name):
                     project, app = units[name]
@@ -86,11 +87,15 @@ class ArgoDeclarations(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unexpected data chart"):
                 validate_data_source(app["spec"]["source"], "redis", "eks")
 
-    def test_common_scope_and_environment_isolation(self):
-        self.assertEqual(len(COMMON), 8)
+    def test_eks_budget_permissions_and_environment_isolation(self):
+        self.assertEqual(len(BUDGET_PROJECTS), 8)
         units = {env: argo_units(env, ORIGIN) for env in AUTO}
-        for name in COMMON:
-            self.assertEqual(units["eks"][name][0], units["local"][name][0])
+        for name in BUDGET_PROJECTS:
+            local = units["local"][name][0]["spec"]
+            eks = units["eks"][name][0]["spec"]
+            permission = {"group": "policy", "kind": "PodDisruptionBudget"}
+            self.assertNotIn(permission, local["namespaceResourceWhitelist"])
+            self.assertEqual(eks, {**local, "namespaceResourceWhitelist": local["namespaceResourceWhitelist"] + [permission]})
 
         def permissions(env):
             project = units[env]["govbiz-observability"][0]
@@ -100,13 +105,13 @@ class ArgoDeclarations(unittest.TestCase):
         self.assertNotIn("Job", permissions("local"))
         self.assertNotIn("StatefulSet", permissions("local"))
 
-    def test_duplicate_common_project_is_rejected_by_kustomize(self):
+    def test_duplicate_platform_project_is_rejected_by_kustomize(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(platform_argo, "ARGO", Path(tmp)):
             for folder in ("projects", "applications"):
                 shutil.copytree(ARGO / folder, Path(tmp) / folder)
             path = Path(tmp) / "applications/local/platform/Kustomization"
             with path.open("a") as stream:
-                stream.write("  - ../../../projects/common\n")
+                stream.write("  - ../../../projects/eks/data\n")
             with self.assertRaises(subprocess.CalledProcessError) as error:
                 subprocess.check_output(["kubectl", "kustomize", str(Path(tmp) / "applications/local")],
                                         stderr=subprocess.PIPE)
@@ -180,7 +185,7 @@ class ArgoDeclarations(unittest.TestCase):
                 if revision:
                     expected = expected.replace("REQUIRED_GIT_SHA", revision)
                 self.assertEqual(app, yaml.safe_load(expected))
-                folder = "common" if name in COMMON and env in AUTO else env
+                folder = env
                 scope, = (ARGO / "projects" / folder).rglob(app["spec"]["project"] + ".yaml")
                 self.assertEqual(project, yaml.safe_load(scope.read_text()))
         with self.assertRaises(ValueError):

@@ -15,7 +15,7 @@
 | --- | --- |
 | [cluster](cluster/) | eksctl 설정, StorageClass, 배포 권한 |
 | [cloudformation](cloudformation/) | 배포 스택, 노드 풀 권한, API와 Langfuse의 CloudFront |
-| [자동 확장 안내](docs/autoscaling.md) | [Cluster Autoscaler](../gitops/official-charts/cluster-autoscaler/)와 [서비스별 PDB](../gitops/applications/overlays/eks/) |
+| [자동 확장 안내](docs/autoscaling.md) | [Cluster Autoscaler](../gitops/official-charts/cluster-autoscaler/)와 [서비스별 PDB](docs/autoscaling.md#pdb와-autoscaler-적용) |
 | [scripts](scripts/) | [최초 설치](scripts/bootstrap.py), [이미지 발행과 웹 배포](scripts/release.py), [배포 태그 발행과 동기화 확인](scripts/gitops.py) |
 | [docs](docs/) | 설치와 운영 절차 |
 

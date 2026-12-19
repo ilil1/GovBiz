@@ -9,18 +9,10 @@ resources:
 - core-service/hpa.yaml
 - ai-service/hpa.yaml
 - ai-service/pdb.yaml
-- catalog-mysql/pdb.yaml
 - catalog-service/pdb.yaml
-- core-mysql/pdb.yaml
 - core-service/pdb.yaml
-- elasticsearch/pdb.yaml
 - evaluation-runner/pdb.yaml
-- ops-mysql/pdb.yaml
 - ops-service/pdb.yaml
-- prefect/pdb.yaml
-- qdrant/pdb.yaml
-- rabbitmq/pdb.yaml
-- redis/pdb.yaml
 replacements:
 - source:
     kind: Deployment

@@ -151,6 +151,28 @@ class PlatformReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "published values branch"):
             release.verify_baseline(self.root, self.sha, "eks", docs)
 
+    def test_eks_budget_changes_are_scoped_to_the_owning_application(self):
+        with patch.object(release, "tracked_files", return_value=self.files), patch.object(release, "latest_tags", return_value={}):
+            def inputs(env):
+                return release.release_inputs(self.root, self.sha, env)
+
+            local, eks = inputs("local"), inputs("eks")
+            for profile in ("qdrant", "prefect"):
+                path = release.official.pdb_chart(profile, "eks") + "/templates/pdb.yaml"
+                previous = self.files.pop(path)
+                with self.assertRaisesRegex(ValueError, "supplemental disruption budget"):
+                    list(release.changed_profiles(self.root, self.sha, "eks"))
+                self.files[path] = previous + b"\n"
+                changed = inputs("eks")
+                self.assertEqual([name for name in eks if eks[name] != changed[name]], [profile])
+                self.assertEqual(inputs("local"), local)
+                self.files[path] = previous
+            path = release.DATA_CHARTS["redis"] + "/environments/eks/redis/values.yaml"
+            self.files[path] = self.files[path].replace(b"minAvailable: 1", b"minAvailable: 0")
+            with self.assertRaisesRegex(ValueError, "data disruption budget"):
+                list(release.changed_profiles(self.root, self.sha, "eks"))
+            self.assertEqual(inputs("local"), local)
+
     def test_integration_test_values_are_excluded_from_local_and_eks_releases(self):
         for environment in ("local", "eks"):
             with self.subTest(environment=environment), patch.object(release, "tracked_files", return_value=self.files):
