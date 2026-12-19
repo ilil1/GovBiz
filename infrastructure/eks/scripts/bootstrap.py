@@ -361,13 +361,50 @@ def provision(config, account):
         install(stages, installation, argo.decode(), sha, account)
 
 
+def register_autoscaler():
+    """Register separately in the current context after AWS and probe setup."""
+    name = "cluster-autoscaler"
+    live = json.loads(kube("-n", "kube-system", "get", "deployment", name, "-o", "json"))
+    metadata = live.get("metadata", {})
+    pod = live.get("spec", {}).get("template", {}).get("spec", {})
+    containers = pod.get("containers") or []
+    container = containers[0] if len(containers) == 1 else {}
+    port = (container.get("ports") or [{}])[0]
+    probe = container.get("livenessProbe", {})
+    http = probe.get("httpGet", {})
+    if (live.get("kind") != "Deployment" or metadata.get("namespace") != "kube-system"
+            or metadata.get("name") != name or metadata.get("deletionTimestamp") is not None
+            or (metadata.get("annotations") or {}).get("argocd.argoproj.io/tracking-id")
+            or pod.get("serviceAccountName") != name or container.get("name") != name
+            or port.get("name") != "health" or port.get("containerPort") != 8085
+            or http.get("path") != "/health-check" or http.get("port") != "health"
+            or probe.get("initialDelaySeconds") != 60 or probe.get("periodSeconds") != 20):
+        raise ValueError("Check the Autoscaler owner, ServiceAccount and health probe before registration")
+
+    # create -k can partially succeed. Check both names before any write.
+    for kind in ("appprojects.argoproj.io", "applications.argoproj.io"):
+        existing = kube("-n", "argocd", "get", kind, "govbiz-cluster-autoscaler", "--ignore-not-found", "-o", "name")
+        if existing:
+            raise ValueError("Already registered: " + existing)
+    print(kube("create", "-k", str(platform.ARGO / "applications/eks/platform/cluster-autoscaler")))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("config", type=Path)
+    parser.add_argument("config", type=Path, nargs="?")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--init", action="store_true")
     action.add_argument("--install", metavar="AWS_ACCOUNT_ID")
+    action.add_argument("--register-autoscaler", action="store_true",
+                        help="Register Cluster Autoscaler in the current kubectl context after AWS setup")
     args = parser.parse_args()
+    if args.register_autoscaler:
+        if args.config is not None:
+            parser.error("--register-autoscaler does not take an installation config")
+        register_autoscaler()
+        return
+    if args.config is None:
+        parser.error("config is required for planning, --init and --install")
     if args.config.resolve().is_relative_to(ROOT) or args.config.is_symlink():
         raise ValueError("Keep the private configuration outside this repository")
     if args.init:

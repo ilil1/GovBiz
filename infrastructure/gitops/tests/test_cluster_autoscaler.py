@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -74,13 +75,13 @@ case "$*" in
   "-n kube-system get deployment cluster-autoscaler -o json") cat ;;
   "-n argocd get "*)
     if [ "$4" = "$EXISTING" ]; then echo "$4/$5"; fi ;;
-  "create -k ../applications/eks/platform/cluster-autoscaler") pwd ;;
+  "create -k "*/argocd/applications/eks/platform/cluster-autoscaler) echo "$3" ;;
   *) exit 2 ;;
 esac
 """)
             stub.chmod(0o755)
             return subprocess.run(
-                ["sh", str(CHART.parents[1] / "argocd/scripts/autoscaler.sh"), "--register"],
+                [sys.executable, str(CHART.parents[2] / "eks/scripts/bootstrap.py"), "--register-autoscaler"],
                 env={**os.environ, "PATH": folder + os.pathsep + os.environ["PATH"], "EXISTING": existing},
                 input=json.dumps(deployment), text=True, capture_output=True,
             )
@@ -97,8 +98,8 @@ esac
         result = self.register(live)
         self.assertEqual(result.returncode, 0, result.stderr)
         argo = CHART.parents[1] / "argocd"
-        self.assertEqual(Path(result.stdout.strip()).resolve(), argo / "scripts")
         directory = argo / "applications/eks/platform/cluster-autoscaler"
+        self.assertEqual(Path(result.stdout.strip()).resolve(), directory)
         project, app = yaml.safe_load_all(subprocess.check_output(["kubectl", "kustomize", str(directory)]))
         for row, kind, folder in ((project, "AppProject", argo / "projects/eks/cluster-autoscaler"),
                                   (app, "Application", directory)):

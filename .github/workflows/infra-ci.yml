@@ -181,9 +181,8 @@ jobs:
           grep -Fq -- '--state-dir' <<< "$usage"
       - name: Check Cluster Autoscaler initial registration prerequisites
         run: |
-          jq --version
-          sh -n argocd/scripts/autoscaler.sh
-          git ls-files --error-unmatch tests/test_cluster_autoscaler.py tests/test_platform_release.py argocd/scripts/autoscaler.sh >/dev/null
+          python -B ../eks/scripts/bootstrap.py --help | grep -F -- --register-autoscaler
+          git ls-files --error-unmatch tests/test_cluster_autoscaler.py tests/test_platform_release.py ../eks/scripts/bootstrap.py >/dev/null
           git ls-files --error-unmatch argocd/{applications/eks/platform,projects/eks}/cluster-autoscaler/{Kustomization,govbiz-cluster-autoscaler.yaml} >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
       - name: Test platform rendering, installation inventory, GitOps declarations and integration safeguards

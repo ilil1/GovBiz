@@ -78,7 +78,7 @@ git fetch --tags origin "refs/heads/$branch:refs/remotes/origin/$branch" &&
   kubectl diff -f official-charts/cluster-autoscaler/eks/rbac.yaml
 ```
 
-**최초 등록** · 등록 스크립트는 Argo CD의 `tracking-id`가 이미 지정된 Deployment를 거부한다.
+**최초 등록** · AWS 준비 후 [bootstrap.py](../scripts/bootstrap.py)의 별도 등록 명령을 실행한다. 일반 설치 명령은 Autoscaler를 등록하지 않는다. 이 명령은 Argo CD의 `tracking-id`가 이미 지정된 Deployment를 거부한다.
 ServiceAccount, health 포트 8085, `/health-check`, 시작 대기 60초와 검사 주기 20초를 확인한 뒤
 동일한 이름의 AppProject 또는 Application이 있으면 등록을 중단한다.
 검사가 통과하면 스크립트가 [독립 Kustomization](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/Kustomization)을
@@ -86,7 +86,9 @@ ServiceAccount, health 포트 8085, `/health-check`, 시작 대기 60초와 검�
 
 ```sh
 # infrastructure/gitops에서 실행
-sh argocd/scripts/autoscaler.sh --register
+kubectl config current-context
+# 대상이 govbiz-eks인지 확인한 후 실행한다.
+python3 ../eks/scripts/bootstrap.py --register-autoscaler
 ```
 
 이후 Argo CD는 브랜치 변경을 감지하면 자동 동기화한다. prune과 selfHeal은 끈다.
