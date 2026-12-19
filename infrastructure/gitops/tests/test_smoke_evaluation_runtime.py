@@ -66,7 +66,7 @@ class RuntimeTests(unittest.TestCase):
             name: f"govbiz/{name}:{PROJECT}" for name in check_evaluation.COMPONENTS
         }
         images["prefect"] = PREFECT_IMAGE
-        rows = check_evaluation.render_bundle(
+        rows = smoke.render_integration(
             smoke.bundle(images, PROJECT + "-control-plane", "http://172.20.0.2:3000"),
             "govbiz-evaluation-restore-abc123",
         )
@@ -88,18 +88,22 @@ class RuntimeTests(unittest.TestCase):
             name: f"govbiz/{name}:{PROJECT}" for name in check_evaluation.COMPONENTS
         }
         images["prefect"] = PREFECT_IMAGE
-        rows = check_evaluation.render_bundle(
+        rows = smoke.render_integration(
             smoke.bundle(images, PROJECT + "-control-plane", "http://172.20.0.2:3000"),
             "govbiz-evaluation-restore-abc123",
         )
+        self.assertEqual(set(rows), {"prefect", "evaluation-runner"})
+        self.assertCountEqual([r["kind"] for r in rows["prefect"]], ["Deployment", "Service", "NetworkPolicy"])
+        self.assertCountEqual([r["kind"] for r in rows["evaluation-runner"]], ["Deployment", "NetworkPolicy"])
         for name, resources in rows.items():
+            self.assertTrue(all(r["metadata"]["namespace"] == "govbiz-evaluation-restore-abc123" for r in resources))
             workload = next(row for row in resources if row["kind"] == "Deployment")
             self.assertEqual(workload["spec"]["replicas"], 1)
             pod = workload["spec"]["template"]["spec"]
             container = pod["containers"][0]
             self.assertEqual(container["image"], images[name])
             self.assertEqual(container["imagePullPolicy"], "Never")
-            claim = next(row for row in pod["volumes"] if row["name"] == "data")
+            claim, = [row for row in pod["volumes"] if "persistentVolumeClaim" in row]
             self.assertEqual(
                 claim["persistentVolumeClaim"]["claimName"],
                 "prefect" if name == "prefect" else "results",
@@ -110,10 +114,22 @@ class RuntimeTests(unittest.TestCase):
                 self.assertEqual(env["LLMOPS_LIVE_ENABLED"], "false")
                 self.assertNotIn("LLMOPS_RAG_LIVE_ENABLED", env)
             if name == "prefect":
+                self.assertTrue(workload["metadata"]["labels"]["helm.sh/chart"].startswith("prefect-server-"))
                 self.assertEqual(pod["initContainers"][0]["image"], PREFECT_IMAGE)
                 self.assertEqual(pod["initContainers"][0]["imagePullPolicy"], "Never")
                 env = {row["name"]: row["value"] for row in container["env"]}
                 self.assertEqual(env["PREFECT_API_DATABASE_MIGRATE_ON_START"], "false")
+
+    def test_evaluation_rejects_live_mode_and_unowned_namespace_before_rendering(self):
+        images = {"prefect": PREFECT_IMAGE, "evaluation-runner": f"govbiz/evaluation-runner:{PROJECT}"}
+        values = smoke.bundle(images, PROJECT + "-control-plane", "http://172.20.0.2:3000")
+        with patch.object(smoke.integration_charts, "_render") as render:
+            with self.assertRaises(ValueError):
+                smoke.render_integration(values, "govbiz-evaluation")
+            values["evaluation-runner"]["liveEvaluation"] = True
+            with self.assertRaises(ValueError):
+                smoke.render_integration(values, "govbiz-evaluation-restore-abc123")
+            render.assert_not_called()
 
     def test_personal_or_unverified_environment_is_rejected_before_io(self):
         for settings, report in (
@@ -583,8 +599,8 @@ class RuntimeTests(unittest.TestCase):
             patch.object(smoke, "langfuse_url", return_value="http://172.20.0.2:3000"),
             patch.object(smoke.pvc, "restored_pvcs", side_effect=restored),
             patch.object(
-                smoke.check_evaluation,
-                "render_bundle",
+                smoke,
+                "render_integration",
                 return_value={"prefect": [{"kind": "Deployment"}]},
             ) as render,
             self.assertRaises(

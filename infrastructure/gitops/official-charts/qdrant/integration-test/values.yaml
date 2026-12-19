@@ -1,0 +1,34 @@
+fullnameOverride: qdrant
+replicaCount: 1
+updateVolumeFsOwnership: false
+config:
+  cluster:
+    enabled: false
+  telemetry_disabled: true
+snapshotPersistence:
+  enabled: false
+podDisruptionBudget:
+  enabled: false
+image:
+  repository: qdrant/qdrant
+  tag: v1.17.1
+  pullPolicy: IfNotPresent
+persistence:
+  size: 1Gi
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: '1'
+    memory: 512Mi
+containerSecurityContext:
+  runAsUser: 10001
+  runAsGroup: 10001
+  capabilities:
+    drop:
+    - ALL
+podSecurityContext:
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault

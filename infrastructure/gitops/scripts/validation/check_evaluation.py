@@ -138,7 +138,7 @@ def render_runner(value, helm="helm", *, root=ROOT):
     return render_component("evaluation-runner", value, "govbiz-evaluation", root)
 
 
-def _validate(name, value, namespace):
+def validate_component(name, value, namespace):
     if not re.fullmatch("govbiz-evaluation(-[a-z0-9]+)*", namespace):
         raise ValueError("Expected a dedicated evaluation namespace")
     allowed = {
@@ -203,11 +203,11 @@ def _validate(name, value, namespace):
             raise ValueError("Invalid evaluation resource limits")
 
 
-def render_component(name, value, namespace, root):
+def render_component(name, value, namespace, root, *, overlay=None):
     from infrastructure.gitops.scripts.release.app_manifests import build
 
-    _validate(name, value, namespace)
-    rows = build(root / EVALUATION_BASES[name])
+    validate_component(name, value, namespace)
+    rows = build(overlay if overlay is not None else root / EVALUATION_BASES[name])
     for row in rows:
         row["metadata"]["namespace"] = namespace
     expected = ["Deployment", "NetworkPolicy"] + (["Service"] if name == "prefect" else [])
@@ -215,12 +215,16 @@ def render_component(name, value, namespace, root):
         raise ValueError("Unexpected resource in the evaluation base")
     rows.sort(key=lambda r: ("NetworkPolicy", "Service", "Deployment").index(r["kind"]))
     spec = next(r["spec"] for r in rows if r["kind"] == "Deployment")
+    if overlay is not None and spec["replicas"] != value["replicas"]:
+        raise ValueError("Unexpected integration runner replicas")
     spec["replicas"] = value.get("replicas", 0)
     pod = spec["template"]["spec"]
     pod["nodeSelector"] = {"kubernetes.io/hostname": value["storage"]["node"]}
     claims = [v for v in pod["volumes"] if "persistentVolumeClaim" in v]
     if len(claims) != 1 or claims[0]["name"] != "data" or claims[0]["persistentVolumeClaim"].get("readOnly"):
         raise ValueError("Expected a single writable data PVC")
+    if overlay is not None and claims[0]["persistentVolumeClaim"]["claimName"] != value["storage"]["existingClaim"]:
+        raise ValueError("Unexpected integration runner volume")
     claims[0]["persistentVolumeClaim"]["claimName"] = value["storage"]["existingClaim"]
     if value.get("imagePullSecrets"):
         pod["imagePullSecrets"] = [{"name": key} for key in value["imagePullSecrets"]]

@@ -22,7 +22,7 @@ def disposable(elasticsearch=None, *, rabbitmq=False):
 def _store(name, helm, elasticsearch):
     if name == "qdrant":
         # The official EKS chart uses a different StatefulSet and claim layout.
-        command = ["kubectl", "kustomize", str(ROOT / "infrastructure/gitops/applications/overlays/integration-test/qdrant")]
+        command = ["kubectl", "kustomize", str(ROOT / "infrastructure/gitops/kind/qdrant")]
     else:
         chart = ROOT / DATA_CHARTS[name]
         command = [

@@ -24,6 +24,7 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from infrastructure.gitops.scripts.local import bootstrap_data
+from infrastructure.gitops.scripts.smoke import integration_charts
 from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES, NAMESPACE, policy_errors
 from infrastructure.gitops.scripts.local.bootstrap_apps import render_service
 
@@ -106,6 +107,13 @@ def validate_manifest(manifest):
         validate_image(image)
         require(image.startswith("govbiz-" + name + ":msa-"), "Use dedicated MSA fixture image names")
         require(re.fullmatch(r"sha256:[a-f0-9]{64}", manifest["imageIds"][name]), "Invalid image ID")
+
+
+def business_stores(elasticsearch, helm="helm"):
+    stores = bootstrap_data.render_data(
+        bootstrap_data.disposable(elasticsearch), helm, only=set(bootstrap_data.STORES) - {"qdrant"}
+    )
+    return stores + integration_charts.qdrant(helm)
 
 
 def main():
@@ -222,7 +230,7 @@ def main():
                     {"apiVersion": "v1", "kind": "Service", "metadata": {"name": name, "namespace": NAMESPACE},
                      "spec": {"selector": labels, "ports": [{"port": port, "targetPort": port}]}}
                 ])
-            data_resources = bootstrap_data.render_data(bootstrap_data.disposable(images["elasticsearch"]), args.helm)
+            data_resources = business_stores(images["elasticsearch"], args.helm)
             apply(data_resources)
             for name in ("core-mysql", "catalog-mysql", "ops-mysql", "elasticsearch", "redis", "qdrant"):
                 run(nk + ["rollout", "status", "statefulset/" + name, "--timeout=400s"])

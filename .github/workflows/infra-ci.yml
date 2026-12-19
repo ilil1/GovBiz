@@ -148,6 +148,14 @@ jobs:
           python -B scripts/validation/check_portfolio.py
           python -B scripts/local/bootstrap_apps.py web --local >/dev/null
           python -B scripts/local/bootstrap_data.py --disposable >/dev/null
+      - name: Validate isolated business services and official Qdrant chart
+        run: |
+          helm lint official-charts/qdrant/*.tgz --strict -f official-charts/qdrant/integration-test/values.yaml
+          kubectl kustomize applications/overlays/integration-test >/dev/null
+      - name: Validate isolated evaluation runner and official Prefect chart
+        run: |
+          helm lint official-charts/prefect/*.tgz --strict -f official-charts/prefect/integration-test/values.yaml
+          kubectl kustomize applications/overlays/integration-test/evaluation-runner >/dev/null
       - name: Render local SQLite and evaluation runner Kustomize bases
         run: |
           kubectl kustomize applications/base/prefect-sqlite >/dev/null

@@ -1,0 +1,16 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evaluation-runner
+  namespace: govbiz-evaluation
+spec:
+  replicas: 1
+  template:
+    spec:
+      containers:
+      - name: evaluation-runner
+        imagePullPolicy: Never
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: results

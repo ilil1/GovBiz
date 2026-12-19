@@ -1,0 +1,69 @@
+fullnameOverride: prefect
+server:
+  automountServiceAccountToken: false
+  updateStrategy:
+    type: Recreate
+  env:
+  - name: PREFECT_SERVER_ANALYTICS_ENABLED
+    value: 'false'
+  - name: PREFECT_SERVER_UI_ENABLED
+    value: 'false'
+  - name: PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED
+    value: 'false'
+  - name: PREFECT_SERVER_SERVICES_LATE_RUNS_ENABLED
+    value: 'false'
+  - name: PREFECT_SERVER_ALLOW_EPHEMERAL_MODE
+    value: 'false'
+  - name: PREFECT_API_DATABASE_MIGRATE_ON_START
+    value: 'false'
+  - name: PREFECT_API_BLOCKS_REGISTER_ON_START
+    value: 'false'
+  podSecurityContext:
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    fsGroupChangePolicy: OnRootMismatch
+  containerSecurityContext:
+    runAsUser: 10001
+    runAsGroup: 10001
+    capabilities:
+      drop:
+      - ALL
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: '1'
+      memory: 1Gi
+  replicaCount: 1
+  extraVolumes:
+  - name: data
+    persistentVolumeClaim:
+      claimName: prefect
+  extraVolumeMounts:
+  - name: data
+    mountPath: /data
+serviceAccount:
+  create: false
+postgresql:
+  enabled: false
+redis:
+  enabled: false
+sqlite:
+  enabled: false
+migrations:
+  enabled: false
+secret:
+  create: false
+backgroundServices:
+  runAsSeparateDeployment: false
+global:
+  prefect:
+    image:
+      repository: prefecthq/prefect
+      prefectTag: 3.8.6-python3.12@sha256:ec9e58deaf30002dd65ebb755ca3d9eb5f169902882abf18c79261a4aa95bfe3
+      pullPolicy: Never
+nameOverride: prefect
+externalDatabase:
+  connectionString: sqlite+aiosqlite:////data/prefect.db

@@ -17,6 +17,7 @@ from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
 from infrastructure.gitops.scripts.validation import check_evaluation
+from infrastructure.gitops.scripts.smoke import integration_charts
 from infrastructure.backup.scripts import evaluation_langfuse
 from infrastructure.gitops.scripts.validation import evaluation_network_probe
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc
@@ -112,6 +113,26 @@ def bundle(images, node, observation_url):
         "langfuseUrl": observation_url,
     }
     return values
+
+
+def render_integration(values, namespace, helm="helm"):
+    check_evaluation.validate_bundle(values)
+    if not namespace.startswith("govbiz-evaluation-restore-") or any(
+        v.get("allowLocalImages") is not True or v.get("liveEvaluation") or v.get("replicas") != 1
+        for v in values.values()
+    ):
+        raise ValueError("Expected an isolated offline evaluation")
+    check_evaluation.validate_component("prefect", values["prefect"], namespace)
+    runner = values["evaluation-runner"]
+    if runner["storage"]["existingClaim"] != "results":
+        raise ValueError("Expected the restored results claim")
+    overlay = integration_charts.ROOT / "applications/overlays/integration-test/evaluation-runner"
+    return {
+        "prefect": integration_charts.prefect(values["prefect"], namespace, helm),
+        "evaluation-runner": check_evaluation.render_component(
+            "evaluation-runner", runner, namespace, check_evaluation.ROOT, overlay=overlay
+        ),
+    }
 
 
 def mount_replay_inputs(ek, deployment):
@@ -300,7 +321,7 @@ def rollout(ek, component, evidence, *, seconds=240):
                 "Error",
                 "Completed",
             }
-            allowed = {component, "restored-prefect-database"}
+            allowed = {component, "prefect-server", "restored-prefect-database"}
             for row in rows[:4]:
                 status = row.get("status", {})
                 pod = {
@@ -611,7 +632,7 @@ def verify(
                         }
                     ),
                 )
-            rendered = check_evaluation.render_bundle(
+            rendered = render_integration(
                 bundle(images, project + "-control-plane", observation_url),
                 namespace,
                 helm,

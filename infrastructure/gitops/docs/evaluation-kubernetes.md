@@ -1270,8 +1270,11 @@ LLMOps CI의 기존 격리 통합 검증에 `--evaluation-runtime` 단계를 연
    그 뒤 기존 PVC 복원
    도구로 새 namespace·StorageClass·PVC 2개에 복원하고 실행 ID·보고서 해시·권한을
    검증한다. 앞의 최소 합성 SQLite 대신 실제 평가에 사용했던 Prefect 스키마를 그대로 사용한다.
-3. `applications/overlays/local/evaluation`의 배포용 values를 읽고 검증 전용 이미지·PVC·노드·연결 주소와 replica만
-   바꾸어 렌더링한다. 실행기 2Gi 등 구성요소별 CPU·메모리 요청/한도를 유지한다.
+3. [Prefect 공식 차트 설정](../official-charts/prefect/integration-test/values.yaml)으로 서버와 Service를 생성한다.
+   차트의 자동 SQLite 볼륨 생성을 끄고 `externalDatabase.connectionString`과 `extraVolumes`로
+   복원된 `prefect` PVC의 `/data/prefect.db`를 연결한다. 기존 DB 검사와 통신 정책을 유지한다.
+   [실행기 Overlay](../applications/overlays/integration-test/evaluation-runner/)는 `results` PVC를 사용한다.
+   스크립트가 격리 노드, 이미지와 Langfuse 주소를 지정한다. 실행기 메모리 한도는 2Gi다.
    복원 namespace의 `deny-all`을 제거하지 않고 Base ingress·egress 허용만 추가한다.
    실행기만 로컬 태그로 kind에 적재한다. Prefect는 원본 Compose 이미지 ID와 고정 digest의
    이미지 ID가 같은지 검사하고, 복원 helper가 확보한 원본 참조를 그대로 사용한다.

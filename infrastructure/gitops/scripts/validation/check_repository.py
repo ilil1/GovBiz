@@ -13,6 +13,10 @@ ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = (
     "README.md",
     "kind/local.yaml",
+    "kind/qdrant/kustomization.yaml",
+    "official-charts/qdrant/integration-test/values.yaml",
+    "official-charts/prefect/integration-test/values.yaml",
+    "applications/overlays/integration-test/evaluation-runner/kustomization.yaml",
     "docs/local-auto-sync.md",
     "kind/README.md",
     "scripts/smoke/config/registry.yaml",
