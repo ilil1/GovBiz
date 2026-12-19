@@ -6,7 +6,7 @@ resources:
 - ../../base/ai-service
 - ../../base/ops-service
 - ../../base/web
-- ../../base/evaluation-runner
+- evaluation-runner
 replacements:
 - source:
     kind: Deployment
@@ -48,4 +48,6 @@ patches:
 - path: ai-service/deployment-patch.yaml
 - path: ops-service/deployment-patch.yaml
 - path: web/deployment-patch.yaml
-- path: evaluation-runner/deployment-patch.yaml
+replicas:
+- name: evaluation-runner
+  count: 1

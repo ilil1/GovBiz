@@ -16,9 +16,8 @@ if __name__ == "__main__" and not __package__:
 
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
 from infrastructure.gitops.scripts.local import fork_cluster
-import yaml
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, EVALUATION_VALUES
-from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, prefect_egress, render_bundle, runner_egress
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_INPUTS, EVALUATION_OVERLAYS
+from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, local_templates, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release
 from infrastructure.gitops.scripts.release.publication_inputs import (
     digest,
@@ -28,7 +27,6 @@ from infrastructure.gitops.scripts.release.publication_inputs import (
     write_files,
 )
 from infrastructure.gitops.scripts.local.fork_cluster import verify_pull_rights
-from infrastructure.gitops.scripts.release.promote_image import UniqueLoader
 from publish import RUNNER, RUNNER_PATHS, RUNNER_RELEASE, runner_input_key
 from repository import from_origin
 from infrastructure.gitops.scripts.release.sync_images import api, select_release, valid_run
@@ -40,7 +38,6 @@ REPORTS = {
     "evaluation-publication-evaluation-runner",
     "evaluation-publication-result",
 }
-VALUES = EVALUATION_VALUES
 NAMESPACE = "govbiz-evaluation"
 PROJECT = "govbiz-evaluation"
 
@@ -223,7 +220,7 @@ def argo_plan(fork, sha, values, *, rendered=None):
                     "source": {
                         "repoURL": fork.url,
                         "targetRevision": sha,
-                        "path": EVALUATION_BASES[name],
+                        "path": EVALUATION_OVERLAYS[name],
                         "kustomize": evaluation_settings(name, rendered[name]),
                     },
                     "syncPolicy": {
@@ -242,7 +239,7 @@ def argo_plan(fork, sha, values, *, rendered=None):
 
 
 def evaluation_files(root, sha):
-    return tracked_files(root, sha, (*EVALUATION_BASES.values(), VALUES))
+    return tracked_files(root, sha, EVALUATION_INPUTS)
 
 
 def plan(
@@ -281,23 +278,20 @@ def plan(
     runner_image = receipt["repository"] + "@" + receipt["digest"]
     verify_pull_rights(None, None, {"images": {RUNNER: runner_image}})
     files = evaluation_files(root, sha)
-    values = {
-        name: yaml.load(files[VALUES + "/" + name + ".yaml"], Loader=UniqueLoader)
-        for name in COMPONENTS
-    }
-    for name, value in values.items():
-        value.update(replicas=0, allowLocalImages=False, imagePullSecrets=[])
-        value["storage"] = {
-            "existingClaim": prefect_claim if name == "prefect" else results_claim,
-            "node": node,
-        }
-    values[RUNNER]["image"] = runner_image
-    values[RUNNER]["runner"] = {"opsApiUrl": ops_api_url, "langfuseUrl": langfuse_url}
     with tempfile.TemporaryDirectory(
         prefix="govbiz-evaluation-publication-"
     ) as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, files)
+        values = local_templates(checkout)
+        for name, value in values.items():
+            value.update(replicas=0, allowLocalImages=False, imagePullSecrets=[])
+            value["storage"] = {
+                "existingClaim": prefect_claim if name == "prefect" else results_claim,
+                "node": node,
+            }
+        values[RUNNER]["image"] = runner_image
+        values[RUNNER]["runner"] = {"opsApiUrl": ops_api_url, "langfuseUrl": langfuse_url}
         from infrastructure.gitops.scripts.release.overlays import verify_overlay, evaluation_settings
 
         rendered = render_bundle(values, NAMESPACE, helm, root=checkout)
@@ -308,7 +302,7 @@ def plan(
                 raise ValueError("Evaluation overlay exceeds its project resource scope")
             if any("egress" not in row["spec"] for row in rows if row["kind"] == "NetworkPolicy"):
                 raise ValueError("Evaluation NetworkPolicy must declare egress")
-            verify_overlay(checkout / EVALUATION_BASES[name], rows, evaluation_settings(name, rows))
+            verify_overlay(checkout / EVALUATION_OVERLAYS[name], rows, evaluation_settings(name, rows), checkout=checkout)
     if set(rendered) != set(COMPONENTS):
         raise ValueError("All evaluation releases must be rendered")
     for name, rows in rendered.items():

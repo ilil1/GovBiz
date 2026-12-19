@@ -1,7 +1,7 @@
 # 평가 실행 환경의 Kubernetes 통합
 
 
-개인 kind의 평가 계획은 지정한 커밋의 [Prefect SQLite](../applications/base/prefect-sqlite/), [평가 실행기](../applications/base/evaluation-runner/), [로컬 평가 설정](../applications/overlays/local/evaluation/)을 사용한다. 상태 조회와 백업은 해당 구성 요소의 Kustomize 경로를 확인한다. 구형 배포 경로를 자동으로 변환하지 않는다. EKS의 Prefect Server는 [공식 Helm 차트 설정](../official-charts/prefect/eks/)을 사용한다.
+개인 kind의 평가 계획은 지정한 커밋의 [Prefect SQLite Overlay](../applications/overlays/local/prefect/)와 [평가 실행기 Overlay](../applications/overlays/local/evaluation-runner/)을 사용한다. 상태 조회와 백업은 해당 구성 요소의 Kustomize 경로를 확인한다. 구형 배포 경로를 자동으로 변환하지 않는다. EKS의 Prefect Server는 [공식 Helm 차트 설정](../official-charts/prefect/eks/)을 사용한다.
 
 2026-10-08부터 배포 대상의 실행 환경은 Kubernetes로 통일하고 서비스·데이터 경계는 유지한다.
 Compose는 로컬 개발에 유지하고, 이전 중에는 기존 인스턴스와 원본 데이터를 보존한다.
@@ -285,11 +285,11 @@ Compose 실행기를 함께 확인한다. [진단 범위와 실행 명령](ops-r
 ### 초기 설치와 저장소 계약
 
 신규 EKS 설치는 공식 Prefect Helm 차트를 사용한다. 복원 시에는 기존 SQLite PVC를 지정해야 하므로
-[로컬 Prefect SQLite Base](../applications/base/prefect-sqlite/)과
-[평가 실행기 Base](../applications/base/evaluation-runner/)를 사용한다.
+[로컬 Prefect SQLite Overlay](../applications/overlays/local/prefect/)와
+[평가 실행기 Overlay](../applications/overlays/local/evaluation-runner/)를 사용한다.
 각 Application은 같은 소스 SHA에서 두 구성을 읽고 환경별 패치와 복제 수를 적용한다.
 두 구성 요소를 함께 복구할 때는 기존 PVC가 서로 다른지, 스케줄링과 유료 평가 설정이 일치하는지 검증한다.
-앱 자동 배포는 실행기만 렌더링하며 Prefect 서버와 서버의 SQLite 저장소를 변경하지 않는다.
+별도 평가 계획은 두 Deployment를 모두 0개로 준비한다. [로컬 통합 배포](../applications/overlays/local/kustomization.yaml)는 동일한 실행기 Overlay의 복제 수만 1개로 변경하며 Prefect 서버와 SQLite 저장소는 포함하지 않는다. 두 배포 방식으로 같은 실행기를 동시에 관리하지 않는다.
 검증용 namespace는 `govbiz-evaluation-<이름>`으로 구분한다. 기존 업무 namespace에 설치하지 않는다.
 
 | 릴리스 | 배포 리소스 | 저장소 | 역할 |
@@ -308,7 +308,7 @@ volume을 Pod에 직접 연결하지 않으며 hostPath도 사용하지 않는�
 정리는 이전 직전 별도로 검사한다. 정상 운영 중 실행 중인 평가가 있다는 이유로 서버 재시작을
 막지 않는다.
 초기 이전 당시에는 기존 이력 조회와 무료 수동 평가를 위해 백그라운드 서비스와 자동 예약을 껐다.
-현재는 웹훅 자동화를 실행하며 [클러스터 내부 평가 설정](../applications/overlays/local/evaluation/live/)에서
+현재는 웹훅 자동화를 실행하며 [검증 도구](../scripts/validation/check_evaluation.py)의 `--in-cluster` 옵션으로
 Prefect 자동 스케줄러와 유료 평가를 함께 켠다. 자동 migration·기본 block 일괄 등록·UI는 계속 끈다.
 
 `evaluation-runner`가 작업 파일용 PVC를 사용한다. Prefect의 SQLite PVC와 분리한다.
@@ -402,9 +402,14 @@ python3 infrastructure/gitops/scripts/validation/check_evaluation.py \
 
 ## 오프라인 준비와 검증
 
-[`applications/overlays/local/evaluation`](../applications/overlays/local/evaluation/prefect.yaml)의 두 values를 Git 제외 개인
-디렉터리로 복사한 뒤 검증한 이미지·복원 대상 claim·노드·Langfuse 주소를 채운다.
-공유 템플릿은 이미지·노드가 비어 있어 그대로 렌더링되지 않는다. Secret 값은 넣지 않는다.
+처음 한 번 두 Overlay에서 개인용 입력 파일을 생성한다. 기존 디렉터리는 덮어쓰지 않는다.
+
+```bash
+python3 -B infrastructure/gitops/scripts/validation/check_evaluation.py \
+  --init-values --values-dir infrastructure/gitops/.local/evaluation
+```
+
+생성한 `prefect.yaml`과 `evaluation-runner.yaml`에 배치 노드와 기존 PVC 이름을 확인해 입력한다. 실행기에는 검증된 이미지 digest를 포함한 경로와 Langfuse 주소를 지정한다. Secret 값은 넣지 않는다. 별도 배포 계획은 개인 파일을 읽지 않고 지정한 커밋의 Overlay와 검증한 실행 인자를 사용한다.
 
 ```bash
 # kubectl 1.36, 기존 GitOps Python 환경. 클러스터 조회·파일 복원·배포 없음.

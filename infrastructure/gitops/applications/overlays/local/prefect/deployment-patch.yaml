@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prefect
+  namespace: govbiz-evaluation
+spec:
+  template:
+    spec:
+      initContainers:
+      - name: restored-prefect-database
+        image: &prefectImage prefecthq/prefect:3.8.6-python3.12@sha256:ec9e58deaf30002dd65ebb755ca3d9eb5f169902882abf18c79261a4aa95bfe3
+      containers:
+      - name: prefect
+        image: *prefectImage
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: restored-prefect

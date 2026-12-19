@@ -27,11 +27,17 @@ import yaml
 
 LABEL = "ai.govbiz.evaluation-restore"
 MIGRATION_NAMESPACE = "govbiz-evaluation"
-PREFECT_VALUES = Path(__file__).resolve().parents[2] / "gitops/applications/overlays/local/evaluation/prefect.yaml"
+PREFECT_PATCH = Path(__file__).resolve().parents[2] / "gitops/applications/overlays/local/prefect/deployment-patch.yaml"
 BOOTSTRAP = (
     "import json,sys; v=json.load(sys.stdin); n={'__name__':'pvc_probe'}; "
     "exec(v.pop('program'),n); n['main'](v)"
 )
+
+
+def prefect_image():
+    """The offline restore helper uses the same image as the local SQLite server."""
+    patch = yaml.safe_load(PREFECT_PATCH.read_text(encoding="utf-8"))
+    return patch["spec"]["template"]["spec"]["containers"][0]["image"]
 
 
 def helper_program():
@@ -246,7 +252,7 @@ def restored_pvcs(kube, node, stores, expected, *, image=None, retain=False):
         raise ValueError("Both restored stores are required")
     for entries in stores.values():
         snapshot.files.validate(entries)
-    image = image or yaml.safe_load(PREFECT_VALUES.read_text(encoding="utf-8"))["image"]
+    image = image or prefect_image()
     if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}", image):
         raise ValueError("Use an immutable Python helper image")
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]", node):

@@ -44,9 +44,16 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
             overlay = root / "overlays" / profile
             config = yaml.safe_load((overlay / "kustomization.yaml").read_text())
             services = {Path(r).name for r in config["resources"] if r.startswith("../../base/")}
+            patches = [p["path"] for p in config["patches"]]
+            if profile == "local":
+                self.assertIn("evaluation-runner", config["resources"])
+                runner = yaml.safe_load((overlay / "evaluation-runner/kustomization.yaml").read_text())
+                self.assertEqual(runner["resources"], ["../../../base/evaluation-runner"])
+                services.add("evaluation-runner")
+                patches.extend("evaluation-runner/" + p["path"] for p in runner["patches"])
             self.assertEqual(services, set(settings))
             self.assertCountEqual(
-                [p["path"] for p in config["patches"]],
+                patches,
                 [f"{name}/deployment-patch.yaml" for name in services],
             )
             for name in services:
@@ -104,6 +111,17 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
         entry["value"] = "placeholder"
         with self.assertRaisesRegex(ValueError, "public string"):
             release.runtime_settings(rows, "eks")
+
+    def test_local_bundle_reuses_the_stopped_runner_without_adding_prefect(self):
+        local = release.ROOT / release.APP_PATH / "overlays/local"
+        standalone = release.build(local / "evaluation-runner")
+        combined = release.build(local)
+        self.assertFalse(any(r["metadata"]["name"] == "prefect" for r in combined))
+        for row in standalone:
+            if row["kind"] == "Deployment":
+                self.assertEqual(row["spec"]["replicas"], 0)
+                row["spec"]["replicas"] = 1
+            self.assertIn(row, combined)
 
     def test_runner_uses_one_existing_volume_and_preserves_internal_peers(self):
         base = release.ROOT / release.APP_PATH / "base/evaluation-runner"

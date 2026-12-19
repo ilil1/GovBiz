@@ -35,7 +35,7 @@ class EvaluationReleaseTests(SourceFixture):
             else:
                 files[path] = b"runner blob\n"
         files[release.RUNNER_RELEASE] = b'{"fixture": "execution release"}\n'
-        for directory in (*release.EVALUATION_BASES.values(), release.VALUES):
+        for directory in release.EVALUATION_INPUTS:
             for path in (REPOSITORY_ROOT / directory).rglob("*"):
                 if path.is_file():
                     files[path.relative_to(REPOSITORY_ROOT).as_posix()] = (
@@ -352,7 +352,7 @@ class EvaluationReleaseTests(SourceFixture):
         self.assertEqual(self.calls, [])
 
     def test_real_source_ci_and_kustomize_plan_is_manual_dormant_and_separate(self):
-        dirty = self.root / release.EVALUATION_BASES["evaluation-runner"] / "templates/dirty.yaml"
+        dirty = self.root / release.EVALUATION_OVERLAYS["evaluation-runner"] / "templates/dirty.yaml"
         dirty.parent.mkdir(parents=True)
         dirty.write_text("not a valid chart {{", encoding="utf-8")
         self.addCleanup(dirty.unlink)
@@ -397,7 +397,7 @@ class EvaluationReleaseTests(SourceFixture):
             spec = app["spec"]
             self.assertEqual(spec["destination"]["namespace"], "govbiz-evaluation")
             self.assertEqual(spec["source"]["targetRevision"], self.sha)
-            self.assertEqual(spec["source"]["path"], release.EVALUATION_BASES[name])
+            self.assertEqual(spec["source"]["path"], release.EVALUATION_OVERLAYS[name])
             self.assertEqual(spec["source"]["kustomize"]["replicas"][0]["name"], name)
             value = result["settings"][name]
             self.assertEqual(value["replicas"], 0)

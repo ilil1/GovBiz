@@ -5,7 +5,7 @@ import json
 import subprocess
 import tempfile
 import unittest
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_OVERLAYS
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -316,8 +316,8 @@ class EvaluationApplicationTests(unittest.TestCase):
         for app in apps:
             source = app["spec"]["source"]
             name = source["kustomize"]["replicas"][0]["name"]
-            self.assertEqual(source["path"], EVALUATION_BASES[name])
-            source["path"] = EVALUATION_BASES["prefect" if name != "prefect" else "evaluation-runner"]
+            self.assertEqual(source["path"], EVALUATION_OVERLAYS[name])
+            source["path"] = EVALUATION_OVERLAYS["prefect" if name != "prefect" else "evaluation-runner"]
         self.assertEqual(status.evaluation_applications(apps, "alice/project")["status"], "ATTENTION")
 
     def test_missing_or_partially_installed_components_remain_explicit(self):

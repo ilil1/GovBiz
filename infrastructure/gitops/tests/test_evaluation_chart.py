@@ -283,7 +283,7 @@ class EvaluationChartTests(unittest.TestCase):
 
     def test_runner_is_independent_of_prefect_and_rejects_swapped_components(self):
         values = bundle()
-        self.assertNotEqual(*check.EVALUATION_BASES.values())
+        self.assertNotEqual(*check.EVALUATION_OVERLAYS.values())
         self.assertEqual(check.render_runner(values["evaluation-runner"]), self.resources["evaluation-runner"])
         for name, other in (("prefect", "evaluation-runner"), ("evaluation-runner", "prefect")):
             with self.subTest(name=name):
@@ -344,16 +344,24 @@ class EvaluationChartTests(unittest.TestCase):
             all(workload(rows)["spec"]["replicas"] == 1 for rows in resources.values())
         )
 
+    def test_initial_values_come_from_local_overlays_and_cannot_overwrite_private_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "settings"
+            with patch.object(sys, "argv", ["check_evaluation.py", "--init-values", "--values-dir", str(output)]):
+                self.assertEqual(check.main(), 0)
+                with self.assertRaises(FileExistsError):
+                    check.main()
+            for name, claim in (("prefect", "restored-prefect"), ("evaluation-runner", "restored-results")):
+                value = yaml.safe_load((output / (name + ".yaml")).read_text())
+                self.assertEqual(value["storage"], {"existingClaim": claim, "node": ""})
+                self.assertEqual(value["replicas"], 0)
+                self.assertNotIn("secretKeyRef", str(value))
+
     def test_shared_templates_keep_prefect_version_and_require_real_candidate_inputs(
         self,
     ):
         root = check.ROOT / "infrastructure/gitops"
-        templates = {
-            name: yaml.safe_load(
-                (root / "applications/overlays/local/evaluation" / (name + ".yaml")).read_text()
-            )
-            for name in check.COMPONENTS
-        }
+        templates = check.local_templates()
         compose = yaml.safe_load(
             (root.parent / "llmops/compose.yaml").read_text(encoding="utf-8")
         )

@@ -158,10 +158,12 @@ jobs:
         run: |
           helm lint official-charts/prefect/*.tgz --strict -f official-charts/prefect/integration-test/values.yaml
           kubectl kustomize applications/overlays/integration-test/evaluation-runner >/dev/null
-      - name: Render local SQLite and evaluation runner Kustomize bases
+      - name: Render independent local Prefect and evaluation runner overlays
         run: |
           kubectl kustomize applications/base/prefect-sqlite >/dev/null
           kubectl kustomize applications/base/evaluation-runner >/dev/null
+          kubectl kustomize applications/overlays/local/prefect >/dev/null
+          kubectl kustomize applications/overlays/local/evaluation-runner >/dev/null
       - name: Verify every application overlay, local Argo CD scope and EKS workload policies
         run: python -B scripts/validation/check_kubernetes.py
       - name: Verify the EKS API gateway with isolated Core and Ops stubs

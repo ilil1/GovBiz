@@ -15,7 +15,6 @@ if __name__ == "__main__" and not __package__:
 
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc
 from infrastructure.gitops.scripts.local import fork_cluster
-import yaml
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, LANGFUSE_ORIGIN, render_bundle
 
 LABEL = "ai.govbiz.network-probe"
@@ -452,7 +451,7 @@ def exercise(kube, node, *, helm=None):
         ):
             raise ValueError("Probe node is not Ready")
         result["nodeUid"] = observed_node["metadata"]["uid"]
-        image = yaml.safe_load(pvc.PREFECT_VALUES.read_text(encoding="utf-8"))["image"]
+        image = pvc.prefect_image()
         if chart_mode:
             pod_specs, policy_specs, routes, servers, hashes, service_specs = chart_fixture(
                 *names, token, node, image, helm

@@ -1,8 +1,0 @@
-# Merge with the verified evaluation release, including restored PVC/node settings.
-component: evaluation-runner
-allowLocalImages: false
-liveEvaluation: true
-runner:
-  # check_evaluation.py resolves the OpenAI API addresses for the deployment.
-  opsApiUrl: http://ops-service.govbiz-msa.svc.cluster.local:8000
-  langfuseUrl: http://langfuse-web.govbiz-observability.svc.cluster.local:3000

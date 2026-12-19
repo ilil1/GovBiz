@@ -13,10 +13,10 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES, EVALUATION_VALUES
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_OVERLAYS
 
 ROOT = Path(__file__).resolve().parents[4]
-COMPONENTS = tuple(EVALUATION_BASES)
+COMPONENTS = tuple(EVALUATION_OVERLAYS)
 OPS_ORIGIN = "http://ops-service.govbiz-msa.svc.cluster.local:8000"
 LANGFUSE_ORIGIN = "http://langfuse-web.govbiz-observability.svc.cluster.local:3000"
 
@@ -95,12 +95,11 @@ def runner_egress(runner):
 
 def enable_in_cluster_evaluation(values):
     """Prepare the live overlay using deployment DNS, without making a model request."""
-    profile = ROOT / EVALUATION_VALUES / "live"
-    for name in ("prefect", "evaluation-runner"):
-        if values[name].get("allowLocalImages"):
-            raise ValueError("Live evaluation requires published images")
-        overlay = yaml.safe_load((profile / (name + ".yaml")).read_text(encoding="utf-8"))
-        values[name].update(overlay)
+    if any(values[name].get("allowLocalImages") for name in COMPONENTS):
+        raise ValueError("Live evaluation requires published images")
+    for name in COMPONENTS:
+        values[name].update(allowLocalImages=False, liveEvaluation=True)
+    values["evaluation-runner"]["runner"] = {"opsApiUrl": OPS_ORIGIN, "langfuseUrl": LANGFUSE_ORIGIN}
     records = socket.getaddrinfo("api.openai.com", 443, socket.AF_INET, socket.SOCK_STREAM)
     addresses = sorted({record[4][0] for record in records})
     if not addresses:
@@ -127,6 +126,31 @@ def validate_bundle(values):
         raise ValueError("Local image mode must be consistent across releases")
     if runner.get("replicas", 0) == 1 and prefect.get("replicas", 0) != 1:
         raise ValueError("A runner requires a Prefect replica")
+
+
+def local_templates(root=ROOT):
+    """Read both independent overlays, leaving release-specific inputs unfilled."""
+    from infrastructure.gitops.scripts.release.app_manifests import build
+
+    values = {}
+    for name, directory in EVALUATION_OVERLAYS.items():
+        rows = build(root / directory)
+        deployment, = [r for r in rows if r["kind"] == "Deployment"]
+        spec = deployment["spec"]
+        pod = spec["template"]["spec"]
+        container, = pod["containers"]
+        claim, = [v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"] if v["name"] == "data"]
+        if spec["replicas"] != 0 or container["name"] != name:
+            raise ValueError("Expected a stopped evaluation component")
+        values[name] = {
+            "component": name, "replicas": 0,
+            "image": container["image"] if name == "prefect" else "",
+            "storage": {"existingClaim": claim, "node": ""},
+        }
+        if name == "evaluation-runner":
+            values[name]["resources"] = container["resources"]
+            values[name]["runner"] = {"opsApiUrl": OPS_ORIGIN, "langfuseUrl": ""}
+    return values
 
 
 def render_bundle(values, namespace="govbiz-evaluation", helm="helm", *, root=ROOT):
@@ -207,7 +231,7 @@ def render_component(name, value, namespace, root, *, overlay=None):
     from infrastructure.gitops.scripts.release.app_manifests import build
 
     validate_component(name, value, namespace)
-    rows = build(overlay if overlay is not None else root / EVALUATION_BASES[name])
+    rows = build(overlay if overlay is not None else root / EVALUATION_OVERLAYS[name])
     for row in rows:
         row["metadata"]["namespace"] = namespace
     expected = ["Deployment", "NetworkPolicy"] + (["Service"] if name == "prefect" else [])
@@ -261,15 +285,20 @@ def render_component(name, value, namespace, root, *, overlay=None):
             },
         )
         for key in ("LLMOPS_BUDGET_TOKEN", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
-            env.append(
-                {"name": key, "valueFrom": {"secretKeyRef": {"name": "llmops-runner", "key": key}}}
-            )
+            ref = {"name": key, "valueFrom": {"secretKeyRef": {"name": "llmops-runner", "key": key}}}
+            if overlay is None:
+                if entries.get(key) != ref:
+                    raise ValueError("Unexpected evaluation Secret reference")
+                # Keep the published environment order stable for existing plans.
+                env.remove(entries[key])
+            env.append(ref)
     return rows
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--values-dir", type=Path, required=True)
+    parser.add_argument("--init-values", action="store_true", help="Write offline templates to a new values directory")
     parser.add_argument("--namespace", default="govbiz-evaluation")
     parser.add_argument("--helm", default="helm")
     parser.add_argument(
@@ -279,6 +308,14 @@ def main():
         help="Resolve api.openai.com and write rendered, validated live recovery settings",
     )
     args = parser.parse_args()
+    if args.init_values:
+        if args.in_cluster:
+            parser.error("--init-values cannot activate an evaluation")
+        templates = local_templates()
+        args.values_dir.mkdir(mode=0o700, parents=True, exist_ok=False)
+        for name, value in templates.items():
+            (args.values_dir / (name + ".yaml")).write_text(yaml.safe_dump(value, sort_keys=False), encoding="utf-8")
+        return 0
     try:
         values = {
             name: yaml.safe_load((args.values_dir / (name + ".yaml")).read_text(encoding="utf-8"))

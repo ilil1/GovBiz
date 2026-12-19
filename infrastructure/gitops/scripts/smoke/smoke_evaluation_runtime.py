@@ -28,7 +28,6 @@ from infrastructure.backup.scripts import ops_state_snapshot as snapshot
 from infrastructure.gitops.scripts.smoke import smoke_ops_results as artifacts
 from infrastructure.gitops.scripts.smoke import smoke_ops_sync_recovery as sync
 from infrastructure.gitops.scripts.smoke import smoke_ops_volumes as volumes
-import yaml
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT
 from infrastructure.gitops.scripts.smoke.smoke_ops_bridge import execute
 
@@ -96,12 +95,7 @@ def langfuse_url(compose, env, project):
 def bundle(images, node, observation_url):
     # Exercise the deployment profiles, including each component's resources.
     # Only fixture identities, routes and activation differ in the owned CI cluster.
-    values = {
-        name: yaml.safe_load(
-            pvc.PREFECT_VALUES.with_name(name + ".yaml").read_text(encoding="utf-8")
-        )
-        for name in check_evaluation.COMPONENTS
-    }
+    values = check_evaluation.local_templates()
     for name, value in values.items():
         value.update(replicas=1, allowLocalImages=True, image=images[name])
         value["storage"] = {
@@ -552,9 +546,7 @@ def verify(
     containers, sources = stopped_sources(compose, compose_env, project)
     stores = collect(sources)
     # Both the restored database and the runtime use the source's exact image.
-    prefect_image = yaml.safe_load(pvc.PREFECT_VALUES.read_text(encoding="utf-8"))[
-        "image"
-    ]
+    prefect_image = pvc.prefect_image()
     if (
         execute(
             ["docker", "image", "inspect", prefect_image, "--format", "{{.Id}}"]

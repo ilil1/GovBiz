@@ -11,7 +11,10 @@ EVALUATION_BASES = {
 }
 
 
-EVALUATION_VALUES = PREFIX + "applications/overlays/local/evaluation"
+EVALUATION_OVERLAYS = {
+    name: PREFIX + "applications/overlays/local/" + name for name in EVALUATION_BASES
+}
+EVALUATION_INPUTS = (*EVALUATION_BASES.values(), *EVALUATION_OVERLAYS.values())
 
 
 def publication_file(files, name):

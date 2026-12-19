@@ -34,8 +34,8 @@ Argo 영역은 설치·최초 인계·활성화 후의 구조이며, 기본 개�
 - Langfuse 저장소는 업무 DB·Redis 및 Prefect SQLite와 분리합니다. 평가·관측 PVC는 복원·보존 절차와 `Retain` 정책을 유지합니다.
 
 근거: [서비스 Kustomize Base](../../../infrastructure/gitops/applications/base/),
-[로컬 Prefect SQLite Base](../../../infrastructure/gitops/applications/base/prefect-sqlite/),
-[평가 실행기 Base](../../../infrastructure/gitops/applications/base/evaluation-runner/),
+[로컬 Prefect SQLite Overlay](../../../infrastructure/gitops/applications/overlays/local/prefect/),
+[평가 실행기 Overlay](../../../infrastructure/gitops/applications/overlays/local/evaluation-runner/),
 [관측 Chart·PVC 계약](../../../infrastructure/gitops/charts/govbiz-observability/README.md).
 
 ### Argo CD도 kind 안에서 실행

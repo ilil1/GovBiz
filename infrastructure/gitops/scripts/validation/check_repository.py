@@ -27,8 +27,9 @@ REQUIRED = (
       for name in ("core-service", "catalog-service", "ai-service", "ops-service", "web", "evaluation-runner", "prefect-sqlite")),
     "applications/overlays/local/kustomization.yaml",
     "applications/overlays/eks/kustomization.yaml",
-    "applications/overlays/local/evaluation/prefect.yaml",
-    "applications/overlays/local/evaluation/evaluation-runner.yaml",
+    *(f"applications/overlays/local/{component}/{filename}"
+      for component in ("prefect", "evaluation-runner")
+      for filename in ("kustomization.yaml", "deployment-patch.yaml")),
     "docs/repository-transition.md",
 )
 MOVED = (
@@ -58,6 +59,8 @@ def file_errors(root, repository_root=None):
     root = root.resolve()
     repository_root = root if repository_root is None else repository_root.resolve()
     errors = []
+    if (root / "applications/overlays/local/evaluation").exists():
+        errors.append("Keep local evaluation settings in the prefect and evaluation-runner overlays")
     if (root / "kind/qdrant").exists():
         errors.append("Use official-charts/qdrant instead of kind/qdrant")
     for name in REQUIRED:

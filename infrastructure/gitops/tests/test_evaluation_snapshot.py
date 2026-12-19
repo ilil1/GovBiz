@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from infrastructure.backup.scripts import evaluation_snapshot as evaluation
-from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_BASES
+from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_OVERLAYS
 from infrastructure.gitops.scripts.release.overlays import evaluation_settings
 from infrastructure.backup.scripts import ops_runtime_keys as keys
 from infrastructure.backup.scripts import ops_state_snapshot as snapshot
@@ -75,7 +75,7 @@ def resources():
                 "source": {
                     "repoURL": "https://github.com/alice/project.git",
                     "targetRevision": "b" * 40,
-                    "path": EVALUATION_BASES[name],
+                    "path": EVALUATION_OVERLAYS[name],
                     "kustomize": evaluation_settings(name, [dict(deployments[-1], kind="Deployment")]),
                 },
                 "syncPolicy": {"automated": {"enabled": False, "prune": False, "selfHeal": False}},
@@ -122,7 +122,7 @@ class EvaluationSnapshotTests(unittest.TestCase):
 
     def test_wrong_component_base_is_rejected(self):
         source = self.rows["application", "govbiz-evaluation-prefect"]["spec"]["source"]
-        source["path"] = EVALUATION_BASES["evaluation-runner"]
+        source["path"] = EVALUATION_OVERLAYS["evaluation-runner"]
         with self.assertRaisesRegex(ValueError, "pinned"):
             self.observe()
 

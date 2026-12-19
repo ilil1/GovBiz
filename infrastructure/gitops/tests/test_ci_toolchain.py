@@ -25,6 +25,8 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "official-charts/qdrant/integration-test/values.yaml"),
             ("kubernetes-manifests", "official-charts/prefect/integration-test/values.yaml"),
             ("kubernetes-manifests", "kubectl kustomize applications/overlays/integration-test/evaluation-runner"),
+            ("kubernetes-manifests", "kubectl kustomize applications/overlays/local/prefect"),
+            ("kubernetes-manifests", "kubectl kustomize applications/overlays/local/evaluation-runner"),
             ("kubernetes-manifests", "scripts/validation/check_kubernetes.py"),
             ("kubernetes-manifests", "scripts/validation/check_msa.py"),
             ("kubernetes-manifests", "scripts/validation/check_portfolio.py"),

@@ -18,9 +18,7 @@ PROJECT = "govbiz-bridge-smoke-" + "a" * 10
 ID = "11111111-1111-4111-8111-111111111111"
 FLOW = "22222222-2222-4222-8222-222222222222"
 IMAGE_ID = "sha256:" + "d" * 64
-PREFECT_IMAGE = yaml.safe_load(smoke.pvc.PREFECT_VALUES.read_text(encoding="utf-8"))[
-    "image"
-]
+PREFECT_IMAGE = smoke.pvc.prefect_image()
 EXPECTED = {
     ID: {"flow_id": FLOW, "execution_spec_sha256": "b" * 64, "report_sha256": "c" * 64}
 }
@@ -71,11 +69,7 @@ class RuntimeTests(unittest.TestCase):
             "govbiz-evaluation-restore-abc123",
         )
         for name, resources in rows.items():
-            profile = yaml.safe_load(
-                smoke.pvc.PREFECT_VALUES.with_name(name + ".yaml").read_text(
-                    encoding="utf-8"
-                )
-            )
+            profile = check_evaluation.local_templates()[name]
             expected = profile.get("resources", {"limits": {"cpu": "1", "memory": "1Gi"}, "requests": {"cpu": "100m", "memory": "256Mi"}})
             workload = next(row for row in resources if row["kind"] == "Deployment")
             pod = workload["spec"]["template"]["spec"]

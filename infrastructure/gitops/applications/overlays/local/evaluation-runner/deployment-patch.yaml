@@ -4,6 +4,7 @@ metadata:
   name: evaluation-runner
   namespace: govbiz-evaluation
 spec:
+  replicas: 0
   template:
     spec:
       containers:

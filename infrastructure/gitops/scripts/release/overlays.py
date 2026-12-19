@@ -75,14 +75,19 @@ def kustomization(resource, rows):
     }
 
 
-def verify_overlay(base, rows, settings=None):
+def verify_overlay(base, rows, settings=None, *, checkout=None):
     from infrastructure.gitops.scripts.release.app_manifests import build
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=checkout) as tmp:
         path = Path(tmp)
-        shutil.copytree(base, path / "base")
+        if checkout is None:
+            resource = "base"
+            shutil.copytree(base, path / resource)
+        else:
+            # Keep relative references from the pinned overlay to its sibling bases.
+            resource = "../" + base.relative_to(checkout).as_posix()
         (path / "kustomization.yaml").write_text(
-            yaml.safe_dump(kustomization("base", rows) | (settings or {}))
+            yaml.safe_dump(kustomization(resource, rows) | (settings or {}))
         )
         rendered = build(path)
     if sorted(rendered, key=lambda r: r["kind"]) != sorted(rows, key=lambda r: r["kind"]):
