@@ -278,17 +278,17 @@ def load_image(args, settings, image, state=None):
         write_json(path, ledger)
 
 
-def render_services(images=None, root=ROOT, overlay=None, services=SERVICES):
+def render_services(images, root=ROOT, overlay=None, services=SERVICES):
     """Preflight each Kustomize workload with its free local environment before writes."""
     rendered = {}
     for service in services:
-        values = root / (f"bootstrap/environments/portfolio/{service}.yaml" if images else f"bootstrap/environments/fork/{service}.yaml")
+        values = root / f"bootstrap/environments/portfolio/{service}.yaml"
         source_values = yaml.safe_load(values.read_text())
         safety = free_runtime_errors(service, source_values)
         if safety:
             raise ValueError("\n".join(safety))
-        rows = render_service(service, root=root, profile="portfolio" if images else "fork",
-                              local_image=images[service] if images else None,
+        rows = render_service(service, root=root, profile="portfolio",
+                              local_image=images[service],
                               overrides=(overlay or {}).get(service))
         rendered[service] = yaml.safe_dump_all(rows, sort_keys=False)
     return rendered

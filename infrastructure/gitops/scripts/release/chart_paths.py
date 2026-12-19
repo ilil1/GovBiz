@@ -40,8 +40,8 @@ def previous_layout(files):
     )
 
 
-def fork_file(files, name):
-    path = PREFIX + "bootstrap/environments/fork/" + name
+def publication_file(files, name):
+    path = PREFIX + "published/" + name
     convert = previous_layout(files)
     return files[convert(path) if convert else path]
 

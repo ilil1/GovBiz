@@ -129,9 +129,24 @@ class ConnectedRuntimeTests(unittest.TestCase):
         secret_io.assert_not_called()
         secret_write.assert_not_called()
 
+    def test_integration_keeps_installed_digest_and_pull_references(self):
+        service = "ai-service"
+        image = {"repository": "ghcr.io/alice/project-ai-service", "digest": "sha256:" + "a" * 64}
+        for pull in ([], [{"name": "ghcr-pull"}]):
+            values = {"image": image, "imagePullSecrets": pull}
+            def render(settings):
+                return {"patches": connected.patches(connected.render_service(
+                    service, profile="portfolio", overrides=settings))}
+            source = {"kustomize": render(values)}
+            changes = connected.overrides(self.profile(["ai"]))[service]
+            self.assertEqual(connected.integration_settings(service, source, "alice/project", changes),
+                             render(values | changes))
+            with self.assertRaisesRegex(ValueError, "Unexpected installed image"):
+                connected.integration_settings(service, source, "other/project", changes)
+
     def test_fork_overrides_preserve_msa_policy(self):
         for service, values in connected.overrides(self.profile()).items():
-            rows = connected.render_service(service, profile="fork", overrides=values)
+            rows = connected.render_service(service, profile="portfolio", overrides=values)
             self.assertEqual(policy_errors(service, rows), [])
 
     @unittest.skipUnless(shutil.which("helm"), "Helm render checks run in the dedicated Helm CI job")

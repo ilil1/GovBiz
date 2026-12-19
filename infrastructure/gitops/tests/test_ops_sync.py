@@ -195,8 +195,7 @@ class OpsSyncBootstrapTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shutil.copytree(ROOT / "applications/base", root / "applications/base")
-            target = root / "bootstrap/environments/fork"
-            target.mkdir(parents=True)
+            settings = {}
             for service in fork_cluster.SERVICES:
                 values = yaml.safe_load(
                     (
@@ -208,8 +207,8 @@ class OpsSyncBootstrapTests(unittest.TestCase):
                     values.update(
                         {key: value for key, value in CONNECTED.items() if key != "env"}
                     )
-                (target / (service + ".yaml")).write_text(yaml.safe_dump(values))
-            rendered = publication_inputs.render(root)
+                settings[service] = values
+            rendered = publication_inputs.render(root, settings)
             self.assertEqual(
                 len(pod(json.loads(rendered["ops-service"]))["containers"]), 2
             )
@@ -225,7 +224,7 @@ class OpsSyncBootstrapTests(unittest.TestCase):
                 patch.object(publication_inputs, "from_settings", side_effect=omit_worker),
                 self.assertRaisesRegex(ValueError, "Ops sync container does not match"),
             ):
-                publication_inputs.render(root)
+                publication_inputs.render(root, settings)
 
 
 class OpsSyncDevTests(unittest.TestCase):

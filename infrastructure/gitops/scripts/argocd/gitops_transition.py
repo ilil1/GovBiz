@@ -19,7 +19,7 @@ if __name__ == "__main__" and not __package__:
 from infrastructure.gitops.scripts.release import deployment
 from infrastructure.gitops.scripts.argocd import gitops_runtime as runtime
 import yaml
-from infrastructure.gitops.scripts.release.chart_paths import fork_file
+from infrastructure.gitops.scripts.release.chart_paths import publication_file
 from infrastructure.gitops.scripts.validation.check_msa import policy_errors
 from infrastructure.gitops.scripts.release.publication_inputs import (
     SERVICES,
@@ -116,7 +116,7 @@ def build_plan(fork, publication, observed, values, helm="helm"):
         write_files(root, chart)
         for service, application in zip(SERVICES, plan["resources"][1:], strict=True):
             original = yaml.safe_load(
-                fork_file(files, service + ".yaml")
+                publication_file(files, service + ".yaml")
             )
             preserved = yaml.safe_load(values[service])
             # Only the narrowly captured configuration may override publication.

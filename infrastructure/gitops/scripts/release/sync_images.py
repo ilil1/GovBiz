@@ -16,7 +16,6 @@ from infrastructure.gitops.scripts.release.promote_image import SERVICES, Unique
 # isort: split
 from gate import valid_sha
 from outcome import PUBLICATION_REPORTS
-from repository import Fork
 
 
 def api(path, binary=False):
@@ -110,50 +109,24 @@ def checked_receipts(sha, release, fork, get=api):
 
 
 def prepare(root, receipts, fork):
-    """Preflight all four files before creating the fork environment for the first time."""
+    """Build service settings from the pinned portfolio and verified image receipts."""
     if len(receipts) != 4 or {r["service"] for r in receipts} != set(SERVICES):
         raise ValueError("All four verified receipts are required")
     for receipt in receipts:
         validate_receipt(receipt, fork)
     if len({r.get("visibility", "private") for r in receipts}) != 1:
         raise ValueError("All four receipts must agree on package visibility")
-    root = root.resolve()
-    destination = root / "bootstrap/environments/fork"
-    if destination.resolve() != destination.absolute():
-        raise ValueError("Fork environment must not contain symlinks")
-    marker = destination / "release.json"
-    if marker.resolve() != marker.absolute():
-        raise ValueError("Release record must not be a symlink")
-    inherited = False
-    if marker.exists():
-        record = json.loads(marker.read_text())
-        previous = Fork(record.get("repository"), record.get("branch"))
-        validate_record(record, previous)
-        inherited = previous != fork
-    changes = {}
+    settings = {}
     for receipt in receipts:
-        validate_receipt(receipt, fork)
-        path = destination / (receipt["service"] + ".yaml")
-        if path.resolve() != path.absolute() or (path.exists() and not path.is_file()):
-            raise ValueError("Fork values must be plain files without symlinks")
-        original = path.read_text() if path.exists() else None
-        if original is None or inherited:
-            # Portfolio templates contain only disabled-paid-API local runtime
-            # defaults. Never retain their old registry or illustrative digest.
-            template = root / "bootstrap/environments/portfolio" / path.name
-            if template.resolve() != template.absolute() or not template.is_file():
-                raise ValueError("Missing safe runtime template")
-            values = yaml.load(template.read_text(), Loader=UniqueLoader)
-            values["image"] = {"repository": fork.image(receipt["service"]), "digest": "",
-                               "tag": "", "pullPolicy": "IfNotPresent"}
-            values["imagePullSecrets"] = [{"name": "ghcr-pull"}]
-            values["localMode"] = False
-        else:
-            values = yaml.load(original, Loader=UniqueLoader)
-        updated = updated_values(values, receipt, values["image"].get("digest", ""), fork)
-        if original is None or inherited or values != updated:
-            changes[path] = (original, yaml.safe_dump(updated, sort_keys=False, allow_unicode=True))
-    return changes
+        service = receipt["service"]
+        template = root / f"bootstrap/environments/portfolio/{service}.yaml"
+        if template.resolve() != template.absolute() or not template.is_file():
+            raise ValueError("Missing safe runtime template")
+        values = yaml.load(template.read_text(encoding="utf-8"), Loader=UniqueLoader)
+        values["image"] = {"repository": fork.image(service), "digest": "",
+                           "tag": "", "pullPolicy": "IfNotPresent"}
+        settings[service] = updated_values(values, receipt, "", fork)
+    return settings
 
 
 def validate_record(record, fork):

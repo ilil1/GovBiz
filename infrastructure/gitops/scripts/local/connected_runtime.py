@@ -116,7 +116,7 @@ def overrides(profile, root=ROOT):
     validate_profile(profile)
     features, origin = set(profile["features"]), profile["origin"]
     result = {service: {"env": {"GOVBIZ_INTEGRATION_REVISION": profile["revision"]},
-                       "secretKeys": yaml.safe_load((root / f"bootstrap/environments/fork/{service}.yaml").read_text())["secretKeys"]}
+                       "secretKeys": yaml.safe_load((root / f"bootstrap/environments/portfolio/{service}.yaml").read_text())["secretKeys"]}
               for service in SERVICES if service != "ops-service"}
     core, catalog, ai = (result[name]["env"] for name in ("core-service", "catalog-service", "ai-service"))
     core.update(APP_CORS_ALLOWED_ORIGIN=origin, ACCOUNT_OAUTH_CALLBACK_BASE_URL=origin,
@@ -188,6 +188,29 @@ def patch_secret(nk, name, values):
     quiet(nk + ["patch", "secret", name, "--type=merge", "--patch-file=/dev/stdin"], json.dumps(payload))
 
 
+def integration_settings(service, source, repository, changes):
+    """Retain the installed digest and pull credentials when changing local features."""
+    from infrastructure.gitops.scripts.release.overlays import declared_containers
+
+    containers = declared_containers(source, service)
+    reference = containers[0]["image"]
+    expected = "ghcr.io/" + repository.lower() + "-" + service
+    if not re.fullmatch(re.escape(expected) + r"@sha256:[0-9a-f]{64}", reference):
+        raise ValueError("Unexpected installed image for " + service)
+    private = any(
+        op.get("path") == "/spec/template/spec/imagePullSecrets"
+        for patch in source["kustomize"]["patches"]
+        if patch["target"]["kind"] == "Deployment"
+        for op in json.loads(patch["patch"])
+    )
+    values = {
+        **(changes or {}),
+        "image": {"repository": expected, "digest": reference.split("@")[1]},
+        "imagePullSecrets": [{"name": "ghcr-pull"}] if private else [],
+    }
+    return {"patches": patches(render_service(service, profile="portfolio", overrides=values))}
+
+
 def configure(args, state, settings):
     from infrastructure.gitops.scripts.local.fork_cluster import commands, verify_context, locked, run, write_json, applications
     features = args.features.split(",")
@@ -198,11 +221,8 @@ def configure(args, state, settings):
                "features": sorted(features), "origin": args.origin, "revision": uuid.uuid4().hex,
                "modelKeys": sorted(set(inputs) & set(MODEL_KEYS)) if "ai" in features else []}
     overlay = overrides(profile)
-    # Validate exactly what will run, without relaxing base release/ownership checks.
-    def source_settings(service, overrides):
-        return {"patches": patches(render_service(service, profile="fork", overrides=overrides))}
-
-    updates_by_service = {service: source_settings(service, value) for service, value in overlay.items()}
+    for service, values in overlay.items():
+        render_service(service, profile="portfolio", overrides=values)
     print("Validated integration plan: " + ", ".join(features), flush=True)
     if not args.apply:
         print("Plan only: no cluster writes or external API calls. No credentials were printed.")
@@ -217,15 +237,22 @@ def configure(args, state, settings):
         if settings["mode"] != "gitops" or {app["metadata"]["name"] for app in current} != expected:
             raise ValueError("Configure existing owned four-Application GitOps environment first")
         previous = overrides(load_profile(state, settings))
+        updates_by_service = {}
         for app in current:
             service = app["metadata"]["name"].removeprefix("govbiz-fork-")
             source = app["spec"]["source"]
             if (source["repoURL"] != "https://github.com/" + settings["repository"] + ".git"
                     or source["targetRevision"] != settings["branch"]
                     or source["path"] != PREFIX + "applications/base/" + service
-                    or set(source) != {"repoURL", "path", "targetRevision", "kustomize"}
-                    or source["kustomize"] != source_settings(service, previous.get(service))):
+                    or set(source) != {"repoURL", "path", "targetRevision", "kustomize"}):
                 raise ValueError("Unexpected Argo source/overrides: refusing to overwrite other changes")
+            installed = integration_settings(service, source, settings["repository"], previous.get(service))
+            if source["kustomize"] != installed:
+                raise ValueError("Unexpected Argo overrides: refusing to overwrite other changes")
+            if service in overlay:
+                updates_by_service[service] = integration_settings(
+                    service, source, settings["repository"], overlay[service]
+                )
             if app.get("operation") or app.get("status", {}).get("operationState", {}).get("phase") in {"Running", "Terminating"}:
                 raise ValueError("Wait for current Argo operation to finish before changing integrations")
         # Require original secrets to exist before adding credentials. No implicit DB/JWT reset.

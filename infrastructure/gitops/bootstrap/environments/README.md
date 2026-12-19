@@ -7,8 +7,7 @@
 | [local-msa](local-msa/) | 임시 kind에서 서비스별 Kustomize 구성 및 저장소 Helm 렌더링·실행 검증 |
 | [in-cluster](in-cluster/README.md) | 클러스터 내부 주소와 기존 데이터 볼륨 연결 |
 | [evaluation](evaluation/) | Prefect Server와 평가 실행기 초기 설치·복원 |
-| [portfolio](portfolio/) | 개인 포크용 설정 생성 시 기본값과 이미지 교체 전 안전 조건 검증 |
-| [fork](fork/) | 검증된 개인 포크 이미지와 발행 기록 |
+| [portfolio](portfolio/) | 로컬 소스 이미지와 GHCR 발행본의 공통 실행 설정. GHCR 저장소와 digest는 검증한 발행 정보에서 결정 |
 
 실제 Secret 값, kubeconfig, 개인 개발 상태는 Git에 저장하지 않습니다.
 개인 포크는 [개발 환경 안내](../../../../docs/local-fork-development.md), Argo CD는 [로컬 설정](../../docs/local-auto-sync.md)을 따릅니다.

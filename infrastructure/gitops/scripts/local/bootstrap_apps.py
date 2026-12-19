@@ -18,7 +18,6 @@ def render_service(service, *, profile="local-msa", overrides=None, local_image=
     if service not in (*SERVICES, "web") or profile not in (
         "portfolio",
         "local-msa",
-        "fork",
         "in-cluster",
     ):
         raise ValueError("Unknown service or bootstrap profile")
@@ -37,7 +36,7 @@ def render_service(service, *, profile="local-msa", overrides=None, local_image=
     return from_settings(service, settings, root, profile=profile, local_image=local_image)
 
 
-def from_settings(service, settings, root, *, profile="fork", local_image=None):
+def from_settings(service, settings, root, *, profile="portfolio", local_image=None):
     if (
         settings["serviceName"] != service
         or settings.get("replicas", 1) != 1

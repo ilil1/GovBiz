@@ -1,11 +1,8 @@
-import copy
-from pathlib import Path
-import tempfile
 import unittest
 
 import yaml
 
-from infrastructure.gitops.scripts.release.promote_image import UniqueLoader, promote, updated_values, validate_receipt, validate_source
+from infrastructure.gitops.scripts.release.promote_image import UniqueLoader, updated_values, validate_receipt, validate_source
 from publish import SERVICE_PATHS, input_key, workspace_input_key
 from repository import Fork
 
@@ -107,34 +104,6 @@ class ImagePromotionTests(unittest.TestCase):
             current["image"].update(changes)
             with self.assertRaises(ValueError):
                 updated_values(current, receipt(), current["image"]["digest"], FORK)
-
-    def test_preview_does_not_write_and_apply_is_idempotent(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            path = root / "bootstrap/environments/fork/ai-service.yaml"
-            path.parent.mkdir(parents=True)
-            original = yaml.safe_dump(values())
-            path.write_text(original)
-            rel = path.relative_to(root)
-            diff = promote(root, rel, receipt(), values()["image"]["digest"], FORK)
-            self.assertIn("+  digest: " + receipt()["digest"], diff)
-            self.assertEqual(path.read_text(), original)
-            promote(root, rel, receipt(), values()["image"]["digest"], FORK, write=True)
-            self.assertEqual(yaml.safe_load(path.read_text())["image"]["digest"], receipt()["digest"])
-            self.assertEqual(promote(root, rel, receipt(), receipt()["digest"], FORK, write=True), "")
-
-    def test_no_local_values_creation_traversal_or_symlink_escape(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            for target in ("bootstrap/environments/local-msa/ai-service.yaml", "environments/prod/ai-service.yaml",
-                           "environments/../ai-service.yaml", "/tmp/ai-service.yaml", "README.md"):
-                with self.assertRaises(ValueError):
-                    promote(root, target, receipt(), "", FORK, True)
-            (root / "environments/prod").mkdir(parents=True)
-            (root / "real.yaml").write_text(yaml.safe_dump(values()))
-            (root / "environments/prod/ai-service.yaml").symlink_to(root / "real.yaml")
-            with self.assertRaises(ValueError):
-                promote(root, "environments/prod/ai-service.yaml", receipt(), values()["image"]["digest"], FORK, True)
 
     def test_duplicate_yaml_keys_are_rejected(self):
         with self.assertRaises(ValueError):

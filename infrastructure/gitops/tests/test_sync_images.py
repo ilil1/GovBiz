@@ -94,9 +94,9 @@ class SyncTests(unittest.TestCase):
             receipts = [{**receipt(), "schemaVersion": 2, "visibility": "public",
                          "service": service, "repository": FORK.image(service)} for service in sync.SERVICES]
             changes = sync.prepare(root, receipts, FORK)
-            self.assertFalse((root / "bootstrap/environments/fork").exists())
+            self.assertEqual(list((root / "bootstrap/environments").iterdir()), [root / "bootstrap/environments/portfolio"])
             for service in sync.SERVICES:
-                new = yaml.safe_load(changes[root / f"bootstrap/environments/fork/{service}.yaml"][1])
+                new = changes[service]
                 old = yaml.safe_load((root / f"bootstrap/environments/portfolio/{service}.yaml").read_text())
                 self.assertEqual(new["imagePullSecrets"], [])
                 self.assertEqual(new["secretName"], old["secretName"])
@@ -214,38 +214,19 @@ class SyncTests(unittest.TestCase):
             receipts[-1]["repository"] = "ghcr.io/bob/example-ops-service"
             with self.assertRaises(ValueError):
                 sync.prepare(root, receipts, FORK)
-            self.assertFalse((root / "bootstrap/environments/fork").exists())
+            self.assertEqual(list((root / "bootstrap/environments").iterdir()), [root / "bootstrap/environments/portfolio"])
 
-    def test_new_fork_replaces_inherited_selection_with_own_verified_images(self):
+    def test_each_repository_uses_its_own_verified_images(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             shutil.copytree(ROOT / "bootstrap/environments/portfolio", root / "bootstrap/environments/portfolio")
-            def publish(fork):
-                receipts = [{**receipt(), "service": service, "repository": fork.image(service)}
-                            for service in sync.SERVICES]
-                changes = sync.prepare(root, receipts, fork)
-                output = root / "bootstrap/environments/fork"
-                output.mkdir(exist_ok=True)
-                for path, (_, content) in changes.items():
-                    path.write_text(content)
-                marker = {
-                    "repository": fork.repository, "branch": fork.branch, "verifiedRevision": SHA,
-                    "runId": 123, "runUrl": f"https://github.com/{fork.repository}/actions/runs/123",
-                    "images": {r["service"]: r["repository"] + "@" + r["digest"] for r in receipts},
-                }
-                for invalid in ("", "internal", None):
-                    with self.assertRaises(ValueError):
-                        sync.validate_record(marker | {"visibility": invalid}, fork)
-                (output / "release.json").write_text(json.dumps(marker))
-            publish(FORK)
-            before = {p.name: p.read_text() for p in (root / "bootstrap/environments/fork").iterdir()}
-            bob = type(FORK)("bob/OtherProject")
-            publish(bob)
-            after = {p.name: p.read_text() for p in (root / "bootstrap/environments/fork").iterdir()}
-            self.assertEqual(set(after), {s + ".yaml" for s in sync.SERVICES} | {"release.json"})
-            self.assertTrue(all(before[name] != after[name] for name in after))
-            self.assertNotIn("ghcr.io/alice/", "".join(after.values()))
-            self.assertEqual(sync.validate_record(json.loads(after["release.json"]), bob)["repository"], bob.repository)
+            for fork in (FORK, type(FORK)("bob/OtherProject")):
+                receipts = [dict(receipt(), service=s, repository=fork.image(s)) for s in sync.SERVICES]
+                settings = sync.prepare(root, receipts, fork)
+                for service, row in settings.items():
+                    self.assertEqual(row["image"]["repository"], fork.image(service))
+                    self.assertEqual(row["image"]["digest"], receipt()["digest"])
+                    self.assertEqual(row["imagePullSecrets"], [{"name": "ghcr-pull"}])
 
     def test_changed_tracked_input_or_cross_owner_receipt_is_rejected(self):
         payload, metadata = zipped({**receipt(), "repository": "ghcr.io/bob/example-ai-service"})

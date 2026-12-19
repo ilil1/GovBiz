@@ -14,7 +14,7 @@ import yaml
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.release.chart_paths import fork_file
+from infrastructure.gitops.scripts.release.chart_paths import publication_file
 from infrastructure.gitops.scripts.release.overlays import patches
 from infrastructure.gitops.scripts.release.publication_inputs import (
     PREFIX,
@@ -201,7 +201,7 @@ def verified_release(
     receipts = checked_receipts(sha, release, fork, get)
     ensure_revision(root, sha)
     files = release_files(root, fork, sha, run["id"], receipts)
-    record = json.loads(fork_file(files, "release.json"))
+    record = json.loads(publication_file(files, "release.json"))
     if verify_public_manifests:
         if record.get("visibility") != "public":
             raise ValueError(
@@ -250,7 +250,7 @@ def gitops_plan(fork, record, files, sha):
     resources = argo_resources(fork, sha)
     rendered_hashes = {}
     for service, application in zip(SERVICES, resources[1:], strict=True):
-        values = yaml.safe_load(fork_file(files, service + ".yaml"))
+        values = yaml.safe_load(publication_file(files, service + ".yaml"))
         if values["image"]["repository"] + "@" + values["image"]["digest"] != record[
             "images"
         ][service] or values.get("imagePullSecrets"):

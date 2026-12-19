@@ -89,7 +89,7 @@ Qdrant 공식 차트는 새 볼륨을 요구하므로 기존 PVC를 연결하는
 
 | 용도 | 사용하는 구성 |
 |---|---|
-| 로컬 GHCR 실행 | 검증된 소스의 [서비스별 Base](applications/base/)와 [이미지 발행 설정](bootstrap/environments/fork/) |
+| 로컬 GHCR 실행 | 검증된 소스의 [서비스별 Base](applications/base/)와 [공통 실행 설정](bootstrap/environments/portfolio/)에 검증된 GHCR 이미지와 digest 적용 |
 | 평가 복원·격리 검증 | [Prefect SQLite 복원 설정](bootstrap/environments/evaluation/prefect-restore/)과 [평가 실행기 Base](applications/base/evaluation-runner/) |
 | Langfuse의 PostgreSQL·Redis·ClickHouse·MinIO | [관측 저장소 Helm 차트](charts/govbiz-observability/) |
 

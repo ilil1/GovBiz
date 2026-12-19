@@ -463,7 +463,7 @@ class RuntimePreflightTests(unittest.TestCase):
 
     def published_files(self):
         return runtime.chart_inputs() | {
-            f"infrastructure/gitops/bootstrap/environments/fork/{service}.yaml": runtime.portfolio_defaults(
+            f"infrastructure/gitops/published/{service}.yaml": runtime.portfolio_defaults(
                 service
             )[0]
             for service in runtime.cluster.SERVICES
@@ -586,7 +586,7 @@ class RuntimePreflightTests(unittest.TestCase):
         files = runtime.chart_inputs()
         files.update(
             {
-                f"infrastructure/gitops/bootstrap/environments/fork/{service}.yaml": runtime.portfolio_defaults(
+                f"infrastructure/gitops/published/{service}.yaml": runtime.portfolio_defaults(
                     service
                 )[0]
                 for service in runtime.cluster.SERVICES

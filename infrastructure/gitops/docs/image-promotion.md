@@ -287,7 +287,7 @@ python3 -B infrastructure/gitops/scripts/release/deployment.py review-published-
 
 1. `verify-public`과 같은 최신 소스·필수 CI·공개 receipt·Kustomize 정책·익명 manifest 검증을 먼저 수행한다.
    확인할 수 있는 발행본이 없으면 Kubernetes를 조회하기 전에 차단한다. 과거 성공 발행본으로 대체하지 않는다.
-2. 검증된 발행 묶음의 Base와 `bootstrap/environments/fork/<service>.yaml`로 현재 환경변수·Secret 참조·
+2. 검증된 커밋의 Base와 발행 정보가 반영된 공통 설정으로 현재 환경변수·Secret 참조·
    Ops sync 재현 검사를 수행한다. 작업 폴더의 Base·portfolio values로 대체하지 않는다.
 3. 발행 검증과 최신 필수 CI 확인을 다시 수행하고 소스 SHA·publisher·receipt·캡처한 파일을 비교한다.
    발행본이 바뀌거나 재검증에 실패하면 런타임 관찰 결과를 버리고 `BLOCKED`로 종료한다.
@@ -486,10 +486,9 @@ GitHub 조회와 클러스터 적용 전체를 하나의 transaction으로 잠�
 
 ## 로컬 검증 도구
 
-`scripts/release/promote_image.py`는 기존 `bootstrap/environments/fork/<service>.yaml`의 digest diff를 확인·편집하는
-로컬 도구다. push·PR 생성·클러스터 변경은 하지 않는다.
-`sync_images.py`의 receipt 출처·checksum·Git tree 검증과 values 구성 함수도 보존한다.
-`release.json`의 형식 검증만으로 GitHub CI·실제 pull·서비스 기동이 증명되지는 않는다.
+`sync_images.py`는 네 서비스의 발행 증빙과 Git tree를 검증하고 `portfolio`의 공통 설정에 각 이미지 저장소와 digest를 적용한다.
+공개 이미지는 pull Secret 없이 실행하고 비공개 이미지는 `ghcr-pull`을 참조한다. 서비스별 Secret 참조는 유지한다.
+`publication_inputs.py`는 같은 커밋의 Base에서 렌더링 결과를 검증한다. 생성한 설정과 발행 기록은 메모리에서 전달하며 Git에 쓰지 않는다.
 
 ```bash
 PYTHONPATH=. python -B -m unittest discover -s infrastructure/gitops/tests -p 'test_promote_image.py'

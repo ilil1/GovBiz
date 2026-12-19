@@ -18,8 +18,7 @@ from infrastructure.gitops.scripts.validation.check_msa import ROOT, SERVICES
 def free_runtime_errors(service, values):
     """The shared bootstrap does not authorize paid APIs or external side effects.
 
-    Check these invariants independently of the template so editing both a
-    template and its copied fork values cannot accidentally enable paid calls.
+    Check the template and the rendered workload independently.
     """
     env = values.get("env", {})
     problems = []
@@ -61,40 +60,6 @@ def errors(root=ROOT, helm="helm"):
                 or record["images"][service] != image["repository"] + "@" + image["digest"]):
             problems.append(service + ": unverified registry/digest/pull credential reference")
         render_service(service, profile="portfolio", root=root)
-    return problems
-
-
-def fork_errors(fork, root=ROOT, helm="helm"):
-    """Check personal release identities and the safe local-runtime Kustomize contract.
-
-    The checked-in historical portfolio is a settings template only: its image
-    digests are never accepted for another account's bootstrap.
-    """
-    from infrastructure.gitops.scripts.release.sync_images import validate_record
-
-    directory = root / "bootstrap/environments/fork"
-    record_path = directory / "release.json"
-    if not record_path.is_file():
-        return ["No verified personal release exists. Enable image CI in your fork, wait for promotion, then pull the resulting commit."]
-    problems = []
-    try:
-        record = json.loads(record_path.read_text())
-        validate_record(record, fork)
-        for service in SERVICES:
-            path = directory / (service + ".yaml")
-            values = yaml.safe_load(path.read_text())
-            problems.extend(free_runtime_errors(service, values))
-            expected = yaml.safe_load((root / f"bootstrap/environments/portfolio/{service}.yaml").read_text())
-            reference = record["images"][service]
-            repository, digest = reference.split("@")
-            expected["image"] = {"repository": repository, "digest": digest, "tag": "", "pullPolicy": "IfNotPresent"}
-            expected["imagePullSecrets"] = [] if record.get("visibility", "private") == "public" else [{"name": "ghcr-pull"}]
-            if values != expected:
-                problems.append(service + ": personal values differ from the safe local-runtime contract or verified digest")
-                continue
-            render_service(service, profile="fork", root=root)
-    except (ValueError, KeyError, TypeError, FileNotFoundError) as error:
-        problems.append("Invalid personal release: " + str(error))
     return problems
 
 

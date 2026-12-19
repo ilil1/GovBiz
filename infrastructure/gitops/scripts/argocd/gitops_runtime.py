@@ -12,7 +12,7 @@ from infrastructure.gitops.scripts.local import connected_runtime
 from infrastructure.gitops.scripts.local import fork_cluster as cluster
 from infrastructure.gitops.scripts.local import ops_runtime
 import yaml
-from infrastructure.gitops.scripts.release.chart_paths import SERVICE_BASES, fork_file, previous_layout, previous_path, split_path, service_chart
+from infrastructure.gitops.scripts.release.chart_paths import SERVICE_BASES, publication_file, previous_layout, previous_path, split_path, service_chart
 from infrastructure.gitops.scripts.release.publication_inputs import KUBE_VERSION, argo_project, digest, encoded, write_files
 from infrastructure.gitops.scripts.argocd.gitops_service import service_review
 from repository import Fork
@@ -493,7 +493,7 @@ def published_defaults(files):
     """Use only the bundle returned by verified_release, never checkout chart files."""
     references = {}
     for service in cluster.SERVICES:
-        payload = fork_file(files, service + ".yaml")
+        payload = publication_file(files, service + ".yaml")
         if yaml.safe_load(payload).get("serviceName") != service:
             raise ValueError("Published reference service differs")
         references[service] = values_reference(payload)

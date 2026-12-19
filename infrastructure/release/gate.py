@@ -14,8 +14,6 @@ from repository import from_ci, validate_branch
 # Merge protection and publication share the mandatory names, including summaries.
 # This is the submission/merge authority, never a registry publication owner.
 UPSTREAM = "SKNETWORKS-FAMILY-AICAMP/SKN34-4th-1Team"
-PROMOTION_PATHS = {"infrastructure/gitops/bootstrap/environments/fork/" + name for name in (
-    "core-service.yaml", "catalog-service.yaml", "ai-service.yaml", "ops-service.yaml", "release.json")}
 
 
 def api(path):
@@ -45,31 +43,20 @@ def candidate(event_name, event, ref, sha, fork):
 
 
 def current_source(sha, fork, get=api):
-    """A bot's digest-only commit does not invalidate its tested source ancestor."""
+    """Require the tested source to match the current branch head."""
     if not valid_sha(sha):
         raise ValueError("A full source SHA is required")
     head = get(f"repos/{fork.repository}/git/ref/heads/{quote(fork.branch, safe='')}")["object"]["sha"]
     if not valid_sha(head):
         raise ValueError("Invalid branch SHA")
-    if head == sha:
-        return True
-    comparison = get(f"repos/{fork.repository}/compare/{sha}...{head}")
-    files = comparison.get("files", [])
-    # GitHub caps comparison files at 300. A result restricted to five known
-    # paths cannot conceal an omitted file; require a complete commit list too.
-    return (comparison.get("status") == "ahead" and bool(files)
-            and comparison.get("total_commits") == len(comparison.get("commits", []))
-            and 0 < len(files) <= len(PROMOTION_PATHS)
-            and all(item.get("filename") in PROMOTION_PATHS
-                    and item.get("status") in {"added", "modified"} for item in files))
+    return head == sha
 
 
 def upstream_merged(sha, fork, get=api, *, ancestor_only=False):
     """Keep a merged candidate usable while upstream receives later commits.
 
     Publication separately requires a current fork candidate and its own push CI.
-    A fork-only commit may differ from the latest upstream only in private digest
-    selections; unmerged application or publication policy changes stay blocked.
+    A fork-only commit must have the same content as the latest upstream.
     Explicit older deployments use ancestor_only to require the exact SHA in
     upstream, even when its newer commits are absent from the personal repository.
     """
@@ -110,9 +97,7 @@ def upstream_merged(sha, fork, get=api, *, ancestor_only=False):
             and comparison.get("merge_base_commit", {}).get("sha") == head
             and type(count) is int and count > 0
             and count == len(comparison.get("commits", []))
-            and isinstance(files, list) and len(files) <= len(PROMOTION_PATHS)
-            and all(item.get("filename") in PROMOTION_PATHS
-                    and item.get("status") in {"added", "modified"} for item in files))
+            and files == [])
 
 
 def blocked_reason(sha, fork, get=api, *, evidence=None):

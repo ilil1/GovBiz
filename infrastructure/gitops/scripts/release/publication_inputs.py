@@ -18,7 +18,7 @@ from infrastructure.gitops.scripts.local.bootstrap_apps import from_settings
 from infrastructure.gitops.scripts.validation.check_msa import NAMESPACE, SERVICES, policy_errors
 from infrastructure.gitops.scripts.validation.check_portfolio import free_runtime_errors
 from gate import valid_sha
-from infrastructure.gitops.scripts.release.promote_image import UniqueLoader, validate_receipt, validate_source
+from infrastructure.gitops.scripts.release.promote_image import validate_receipt, validate_source
 from publish import SERVICE_PATHS
 from infrastructure.gitops.scripts.release.sync_images import prepare, validate_record
 
@@ -26,7 +26,6 @@ HELM_VERSION = "v4.3.0"
 KUBE_VERSION = "1.36.4"
 SETTINGS_PATHS = (
     PREFIX + "bootstrap/environments/portfolio",
-    PREFIX + "bootstrap/environments/fork",
 )
 
 
@@ -160,11 +159,10 @@ def argo_resources(fork, revision):
     return [project, *apps]
 
 
-def render(root):
+def render(root, settings):
     result = {}
     for service in SERVICES:
-        values_path = root / f"bootstrap/environments/fork/{service}.yaml"
-        values = yaml.load(values_path.read_text(encoding="utf-8"), Loader=UniqueLoader)
+        values = settings[service]
         problems = free_runtime_errors(service, values)
         objects = from_settings(service, values, root)
         problems.extend(
@@ -258,33 +256,23 @@ def release_files(
         checkout = Path(directory).resolve()
         write_files(checkout, source)
         gitops = checkout / PREFIX
-        changes = prepare(gitops, receipts, fork)
-        for path, (_, value) in changes.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(value, encoding="utf-8", newline="\n")
-        marker = gitops / "bootstrap/environments/fork/release.json"
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_bytes(encoded(record))
-        rendered = render(gitops)
+        settings = prepare(gitops, receipts, fork)
+        rendered = render(gitops, settings)
         files = {
             name: value
             for name, value in source.items()
             if any(name.startswith(path + "/") for path in paths)
         }
         for service in SERVICES:
-            name = PREFIX + f"bootstrap/environments/fork/{service}.yaml"
-            # Canonical bytes avoid Windows CRLF changing the reviewed bundle.
+            name = PREFIX + f"published/{service}.yaml"
             files[name] = yaml.safe_dump(
-                yaml.load(
-                    (checkout / name).read_text(encoding="utf-8"), Loader=UniqueLoader
-                ),
-                sort_keys=True,
+                settings[service], sort_keys=True,
                 allow_unicode=True,
             ).encode()
             receipt = next(item for item in receipts if item["service"] == service)
             files[PREFIX + f"receipts/{service}.json"] = encoded(receipt)
             files[PREFIX + f"rendered/{service}.json"] = rendered[service]
-        files[PREFIX + "bootstrap/environments/fork/release.json"] = encoded(record)
+        files[PREFIX + "published/release.json"] = encoded(record)
     if previous:
         return {previous(path): value for path, value in files.items()}
     return files

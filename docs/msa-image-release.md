@@ -49,7 +49,7 @@ GitHub는 워크플로가 `GITHUB_TOKEN`으로 만든 패키지가 기본적으�
 
 포크 생성과 `Sync fork: up to date`는 새로운 push 이벤트를 만들지 않을 수 있습니다. 이 경우
 기본 브랜치를 최신 upstream과 동기화하고 Actions를 허용한 뒤 **최초 한 번만 빈 커밋**을
-push해 다섯 push CI를 시작할 수 있습니다. 비공개 패키지 초기 준비가 끝나지 않았다면 두 발행 변수는
+push해 다섯 push CI를 시작할 수 있습니다. 비공개 패키지 초기 준비가 끝나지 않았다면 `MSA_RELEASE_ENABLED`는
 계속 `false`로 둡니다. 빈 커밋은 CI 기록을 만들 뿐 패키지를 준비하거나 발행 잠금을 해제하지 않습니다.
 파일 변경이 없는 빈 커밋은 최신 upstream의 후손이고 내용도 같을 때 소스 검증에서 허용하지만,
 미병합 코드가 섞인 커밋은 계속 차단합니다. 이 포크 전용 예외는 upstream에 포함된 커밋 자체를
@@ -177,8 +177,7 @@ Actions 토큰의 같은 권한 부족을 입증하지는 않습니다. 비공�
   [GitHub Compare API](https://docs.github.com/en/rest/commits/commits#compare-two-commits)로
   `upstream HEAD...후보 SHA`를 비교할 때 `behind` 상태, 정확한 base·merge base,
   후보 고유 커밋 0개와 일관된 개수·목록을 확인합니다. 파일 목록이 비었다는 이유만으로 허용하지 않습니다.
-  포크 전용 merge·빈 커밋·bot digest는 기존처럼 최신 upstream의 후손이고 다섯 개인 이미지 선택
-  파일 외에는 모든 추적 파일이 같아야 합니다. 갈라진 이력·미병합 변경·API 오류·불완전한 비교는 차단합니다.
+  포크 전용 병합·빈 커밋은 최신 upstream의 후손이고 모든 추적 파일이 같아야 합니다. 갈라진 이력·미병합 변경·API 오류·불완전한 비교는 차단합니다.
   개인 기본 브랜치의 후보 SHA와 필수 CI·발행 receipt는 계속 같은 소스로 고정하며 팀의 후속 병합만 허용합니다.
 - 서비스 tree·발행 도구 tree·플랫폼으로 입력 키를 계산합니다. 같은 키라도 이미지 source label과 플랫폼을 재검사합니다.
   CI 작업 선택과 관계없이 네 서비스의 발행·receipt 계약과 입력이 같은 기존 이미지 재사용을 유지합니다.
@@ -188,9 +187,7 @@ Actions 토큰의 같은 권한 부족을 입증하지는 않습니다. 비공�
 - receipt ZIP checksum·정확한 네 artifact·같은 저장소/실행/SHA·실제 Git tree를 모두 검사합니다. receipt 자체가 서명된 provenance는 아닙니다.
 - 새 receipt는 schemaVersion 2와 `visibility`를 필수로 포함하며, 네 서비스의 공개 범위가 다르면 배포 입력 검증에 실패합니다.
   기존 v1 receipt 및 공개 범위가 없는 과거 배포 기록은 비공개로만 해석합니다.
-- 과거 전체 배포 snapshot의 오프라인 검증은 보존합니다. 현재는 배포 후보 PR을 생성하지 않습니다.
-- 다른 사람의 `bootstrap/environments/fork`가 포크에 포함되어도 그 이미지를 실행하지 않습니다. 본인의 첫 CI·발행이 성공하면
-  검증된 본인 이미지 네 개의 receipt를 발급합니다. 타인의 digest를 실행하거나 계정명만 바꾸어 배포하지 않습니다.
+- 발행 증빙을 검증한 뒤 공통 설정에 네 서비스의 저장소와 digest를 적용합니다. 필수 증빙이 없으면 초기화를 중단합니다.
 
 오프라인 검사(Python 3.13, GitOps requirements 필요):
 

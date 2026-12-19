@@ -1,13 +1,6 @@
-"""Preview/apply one reviewed image receipt to an existing non-local Helm values file.
+"""Validate image receipts and apply verified digests to in-memory settings."""
 
-This edits configuration only: it never commits, pushes, authenticates or contacts a cluster.
-The caller must verify the successful source workflow and receipt before promotion.
-"""
-
-import argparse
 import copy
-import difflib
-import json
 from pathlib import Path
 import re
 import sys
@@ -15,10 +8,8 @@ import sys
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "release"))
-from repository import from_origin  # noqa: E402
 from publish import SERVICE_PATHS, input_key, workspace_input_key  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[2]
 SERVICES = ("core-service", "catalog-service", "ai-service", "ops-service")
 
 
@@ -105,45 +96,3 @@ def updated_values(values, receipt, expected_digest, fork):
     updated["image"]["digest"] = receipt["digest"]
     updated["imagePullSecrets"] = [] if receipt.get("visibility", "private") == "public" else [{"name": "ghcr-pull"}]
     return updated
-
-
-def promote(root, values_path, receipt, expected_digest, fork, write=False):
-    root = root.resolve()
-    # No creation of environments, no local fixture changes, no symlink escapes.
-    path = root / values_path
-    parts = Path(values_path).parts
-    if (len(parts) != 4 or parts[:3] != ("bootstrap", "environments", "fork")
-            or parts[3] != receipt.get("service", "") + ".yaml"
-            or path.resolve() != path.absolute() or not path.is_file()):
-        raise ValueError("Select an existing bootstrap/environments/fork/<service>.yaml without symlinks")
-    original = path.read_text()
-    values = yaml.load(original, Loader=UniqueLoader)
-    updated = updated_values(values, receipt, expected_digest, fork)
-    if updated == values:
-        return ""
-    result = yaml.safe_dump(updated, sort_keys=False, allow_unicode=True)
-    diff = "".join(difflib.unified_diff(original.splitlines(True), result.splitlines(True),
-                                        fromfile=str(values_path), tofile=str(values_path)))
-    if write:
-        # Fail if another writer edited any configuration between preview and application.
-        if path.read_text() != original:
-            raise ValueError("Values changed during promotion")
-        path.write_text(result)
-    return diff
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--receipt", type=Path, required=True)
-    parser.add_argument("--values", required=True)
-    parser.add_argument("--expected-digest", required=True, help="Current digest; empty string only for initial setup")
-    parser.add_argument("--write", action="store_true", help="Without this flag print a diff only")
-    args = parser.parse_args()
-    fork = from_origin(ROOT.parents[1]).require_personal_publish()
-    receipt = json.loads(args.receipt.read_text())
-    print(promote(ROOT, args.values, receipt, args.expected_digest, fork, args.write) or "No image change")
-    print("Configuration only; no Git push or Kubernetes deployment performed.")
-
-
-if __name__ == "__main__":
-    main()

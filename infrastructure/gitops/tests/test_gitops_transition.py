@@ -38,7 +38,7 @@ class TransitionPlanTests(unittest.TestCase):
             cls.images[service] = (
                 values["image"]["repository"] + "@" + values["image"]["digest"]
             )
-            cls.files[PREFIX + f"bootstrap/environments/fork/{service}.yaml"] = (
+            cls.files[PREFIX + f"published/{service}.yaml"] = (
                 yaml.safe_dump(values).encode()
             )
             cls.files[PREFIX + f"rendered/{service}.json"] = b"[]"

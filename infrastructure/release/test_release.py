@@ -163,28 +163,19 @@ class ReleaseGateTests(unittest.TestCase):
             queries.append(path)
             return {"object": {"sha": TREE}} if "/git/ref/" in path else {"status": "diverged"}
         self.assertFalse(gate.eligible(SHA, FORK, get))
-        self.assertEqual(len(queries), 2)
-
-    def test_digest_only_descendant_is_allowed_but_source_change_is_not(self):
-        comparison = {"status": "ahead", "total_commits": 1, "commits": [{}],
-                      "files": [{"filename": p, "status": "modified"} for p in gate.PROMOTION_PATHS]}
-        def get(path):
-            return {"object": {"sha": TREE}} if "/git/ref/" in path else comparison
-        self.assertTrue(gate.current_source(SHA, FORK, get))
-        comparison["files"][0]["filename"] = "backend/core-service/Dockerfile"
-        self.assertFalse(gate.current_source(SHA, FORK, get))
+        self.assertEqual(len(queries), 1)
 
     def test_upstream_merge_and_synced_fork_are_required_not_just_own_push(self):
         comparison = {"status": "ahead", "total_commits": 1, "commits": [{}],
                       "merge_base_commit": {"sha": TREE},
-                      "files": [{"filename": next(iter(gate.PROMOTION_PATHS)), "status": "modified"}]}
+                      "files": [{"filename": "image-settings.yaml", "status": "modified"}]}
         def get(path):
             if path == f"repos/{gate.UPSTREAM}":
                 return {"full_name": gate.UPSTREAM, "default_branch": "main"}
             if "/git/ref/" in path:
                 return {"object": {"sha": TREE}}
             return comparison
-        self.assertTrue(gate.upstream_merged(SHA, FORK, get))
+        self.assertFalse(gate.upstream_merged(SHA, FORK, get))
         for filename in ("backend/ai-service/app/main.py", "infrastructure/release/gate.py",
                          ".github/workflows/msa-images.yml", "frontend/web/package.json"):
             comparison["files"][0]["filename"] = filename
@@ -235,7 +226,7 @@ class ReleaseGateTests(unittest.TestCase):
                 comparison.update(baseline)
         comparison.update(status="ahead", merge_base_commit={"sha": TREE},
                           total_commits=1, commits=[{"sha": SHA}],
-                          files=[{"filename": next(iter(gate.PROMOTION_PATHS)), "status": "modified"}])
+                          files=[{"filename": "image-settings.yaml", "status": "modified"}])
         self.assertFalse(gate.upstream_merged(SHA, FORK, get, ancestor_only=True))
 
     def test_upstream_advance_still_requires_every_exact_ci_run_and_job(self):
@@ -300,8 +291,8 @@ class ReleaseGateTests(unittest.TestCase):
             return gate.upstream_merged(SHA, FORK, get)
         for changes in ({"files": None}, {"total_commits": 2}, {"total_commits": True},
                         {"merge_base_commit": {"sha": SHA}},
-                        {"files": [{"filename": next(iter(gate.PROMOTION_PATHS)), "status": "renamed"}]},
-                        {"files": [{"filename": next(iter(gate.PROMOTION_PATHS)), "status": "removed"}]}):
+                        {"files": [{"filename": "image-settings.yaml", "status": "renamed"}]},
+                        {"files": [{"filename": "image-settings.yaml", "status": "removed"}]}):
             self.assertFalse(result({**baseline, **changes}))
 
     def test_initial_empty_commit_triggers_fork_ci_without_unmerged_source(self):
