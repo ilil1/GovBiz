@@ -9,8 +9,8 @@ from unittest.mock import patch
 import yaml
 from rendered_argo import rendered_units
 
-from infrastructure.gitops.scripts.argocd import registration
-from infrastructure.gitops.scripts.argocd.registration import ARGO
+from infrastructure.gitops.scripts.argocd import registration_checks
+from infrastructure.gitops.scripts.argocd.registration_checks import ARGO
 from infrastructure.gitops.scripts.release.evaluation_release import evaluation_units
 from infrastructure.gitops.scripts.helm import official_charts as official
 from infrastructure.gitops.scripts.release import platform_release as platform
@@ -108,7 +108,7 @@ class ArgoDeclarations(unittest.TestCase):
         self.assertNotIn("StatefulSet", permissions("local"))
 
     def test_duplicate_platform_project_is_rejected_by_kustomize(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(registration, "ARGO", Path(tmp)):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(registration_checks, "ARGO", Path(tmp)):
             for folder in ("projects", "applications"):
                 shutil.copytree(ARGO / folder, Path(tmp) / folder)
             path = Path(tmp) / "applications/local/platform/Kustomization"
@@ -190,6 +190,6 @@ class ArgoDeclarations(unittest.TestCase):
         for env in AUTO:
             for project, app in rendered_units(env).values():
                 with self.assertRaisesRegex(ValueError, "fixed Argo CD repository"):
-                    registration.git_source(project, app, other)
+                    registration_checks.git_source(project, app, other)
         with self.assertRaisesRegex(ValueError, "fixed Argo CD repository"):
             evaluation_units(other, revision=SHA)

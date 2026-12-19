@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 import gitops
-from infrastructure.gitops.scripts.argocd import registration as platform
+from infrastructure.gitops.scripts.argocd import registration_checks as platform
 from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
 from infrastructure.gitops.scripts.release.platform_release import DATA_CHARTS, verify_profiles

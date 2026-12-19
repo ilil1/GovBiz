@@ -23,7 +23,7 @@ REQUIRED = (
     *(f"argocd/applications/{env}/platform/{profile}/Kustomization"
       for env in ("eks", "local") for profile in ("prefect", "qdrant", "langfuse")),
     *(f"argocd/projects/{env}/{profile}/Kustomization" for env in ("local", "eks") for profile in ("data", "prefect", "qdrant")),
-    "scripts/argocd/registration.py",
+    "scripts/argocd/registration_checks.py",
     "argocd/dashboard/kustomization.yaml",
     "official-charts/cluster-autoscaler/chart.lock.yaml",
     "official-charts/cluster-autoscaler/eks/values.yaml",

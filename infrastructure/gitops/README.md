@@ -44,7 +44,7 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | --- | --- | --- |
 | 배포 설정 발행 | [release](scripts/release/) | [local_release.py](scripts/release/local_release.py), [platform_release.py](scripts/release/platform_release.py) |
 | 공식 Helm 차트 검증·렌더링 | [scripts/helm](scripts/helm/) | [official_charts.py](scripts/helm/official_charts.py) |
-| Argo CD Application·AppProject 등록 준비 | [registration.py](scripts/argocd/registration.py) · [환경별 Kustomization](argocd/applications/) · [평가 SHA 반영](scripts/release/evaluation_release.py) | [EKS 초기 설치](../eks/scripts/bootstrap.py)와 [로컬 등록](docs/local-auto-sync.md)의 `kubectl create -k` |
+| Argo CD Application·AppProject 등록 준비 | [registration_checks.py](scripts/argocd/registration_checks.py) · [환경별 Kustomization](argocd/applications/) · [평가 SHA 반영](scripts/release/evaluation_release.py) | [EKS 초기 설치](../eks/scripts/bootstrap.py)와 [로컬 등록](docs/local-auto-sync.md)의 `kubectl create -k` |
 | 배포 전 설정 검증 | [validation](scripts/validation/) | [check_kubernetes.py](scripts/validation/check_kubernetes.py) |
 | 로컬 kind 환경 관리 | [local](scripts/local/) | [fork_cluster.py](scripts/local/fork_cluster.py) |
 | 로컬 실행 상태와 서비스 연결 비교 | [local](scripts/local/) | [gitops_runtime.py](scripts/local/gitops_runtime.py), [gitops_service.py](scripts/local/gitops_service.py) |
@@ -52,7 +52,7 @@ Secret 원문과 PVC 자체는 별도로 준비합니다.
 | Compose 유지보수 | [compose/scripts](../compose/scripts/) | [ops_compose_maintenance_operation.py](../compose/scripts/ops_compose_maintenance_operation.py) |
 | 데이터 백업·복원 | [backup/scripts](../backup/scripts/) | [ops_state_snapshot.py](../backup/scripts/ops_state_snapshot.py) |
 
-관련 테스트는 [tests](tests/)에서 관리합니다. 저장소 루트에서 `PYTHONPATH=. python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_argocd_registration.py'`처럼 대상 파일을 지정합니다.
+관련 테스트는 [tests](tests/)에서 관리합니다. 저장소 루트에서 `PYTHONPATH=. python3 -B -m unittest discover -s infrastructure/gitops/tests -p 'test_argocd_registration_checks.py'`처럼 대상 파일을 지정합니다.
 
 ## Argo CD 배포 단위
 

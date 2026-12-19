@@ -17,7 +17,7 @@ import sys
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from infrastructure.gitops.scripts.argocd.registration import ARGO, git_source
+from infrastructure.gitops.scripts.argocd.registration_checks import ARGO, git_source
 from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, build, release_files, render_apps, render_release,
     git_references, runtime_settings,

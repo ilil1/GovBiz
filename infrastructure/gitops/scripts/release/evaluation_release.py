@@ -18,7 +18,7 @@ if __name__ == "__main__" and not __package__:
 
 from infrastructure.backup.scripts import evaluation_pvc_restore as pvc_restore
 from infrastructure.gitops.scripts.local import fork_cluster, prefect_chart
-from infrastructure.gitops.scripts.argocd.registration import ARGO, git_source, identity
+from infrastructure.gitops.scripts.argocd.registration_checks import ARGO, git_source, identity
 from infrastructure.gitops.scripts.release.chart_paths import EVALUATION_INPUTS, EVALUATION_OVERLAYS
 from infrastructure.gitops.scripts.validation.check_evaluation import COMPONENTS, local_templates, prefect_egress, render_bundle, runner_egress
 from infrastructure.gitops.scripts.release.deployment import source_checks, verified_release

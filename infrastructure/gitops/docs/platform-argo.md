@@ -112,7 +112,7 @@ if [ "$profile" = langfuse ]; then
   kubectl --context "$context" -n "$ns" get secrets -o name > "$dir/names.txt"
   set -- --secret-names "$dir/names.txt"
 fi
-registration=$(python3 -B infrastructure/gitops/scripts/argocd/registration.py --environment "$environment" \
+registration=$(python3 -B infrastructure/gitops/scripts/argocd/registration_checks.py --environment "$environment" \
   --context "$context" --fresh --profile "$profile" --revision "$(git rev-parse HEAD)" \
   --inventory "$dir/namespace.json" "$dir/resources.json" "$dir/argo.json" \
   "$@" --print-path)

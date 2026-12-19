@@ -2,7 +2,7 @@
 from copy import deepcopy
 from functools import cache
 
-from infrastructure.gitops.scripts.argocd.registration import ARGO
+from infrastructure.gitops.scripts.argocd.registration_checks import ARGO
 from infrastructure.gitops.scripts.release.app_manifests import build
 
 
