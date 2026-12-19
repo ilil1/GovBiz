@@ -11,7 +11,9 @@ from infrastructure.gitops.scripts.release.chart_paths import PREFECT_DIR, PREFE
 
 ROOT = Path(__file__).resolve().parents[4]
 VALUES = PREFECT_PROFILE + "/values.yaml"
-POLICY = PREFECT_PROFILE + "/policy"
+EXISTING = PREFECT_PROFILE + "/existing-pvc.yaml"
+POLICY = PREFECT_PROFILE + "/networkpolicy.yaml"
+VALUE_FILES = ["$values/" + VALUES, "$values/" + EXISTING]
 CHART, REPO = CHARTS["prefect"]
 
 
@@ -23,8 +25,9 @@ def locked_chart(root):
     return lock
 
 
-def defaults(root=ROOT):
-    return yaml.safe_load((root / VALUES).read_text())
+def git_source(repo, sha):
+    return {"repoURL": repo, "targetRevision": sha, "ref": "values", "path": PREFECT_PROFILE,
+            "directory": {"include": "networkpolicy.yaml"}}
 
 
 def image_name(image):
@@ -40,7 +43,7 @@ def overrides(value, root=ROOT):
             "claimName": storage["existingClaim"], "readOnly": False}}],
     }
     if value.get("liveEvaluation"):
-        server["env"] = defaults(root)["server"]["env"]
+        server["env"] = yaml.safe_load((root / EXISTING).read_text())["server"]["env"]
         for item in server["env"]:
             if item["name"] == "PREFECT_SERVER_SERVICES_SCHEDULER_ENABLED":
                 item["value"] = "true"
@@ -60,8 +63,8 @@ def sources(repo, sha, value, root=ROOT):
     return [
         {"repoURL": REPO, "chart": CHART, "targetRevision": lock["version"],
          "helm": {"releaseName": "prefect", "skipTests": True,
-                  "valueFiles": ["$values/" + VALUES], "valuesObject": overrides(value, root)}},
-        {"repoURL": repo, "targetRevision": sha, "ref": "values", "path": POLICY},
+                  "valueFiles": VALUE_FILES.copy(), "valuesObject": overrides(value, root)}},
+        git_source(repo, sha),
     ]
 
 
@@ -73,11 +76,11 @@ def inspect_sources(spec, repo):
     sha = git.get("targetRevision", "")
     helm = chart.get("helm", {})
     if (not re.fullmatch("[a-f0-9]{40}", sha)
-            or git != {"repoURL": repo, "targetRevision": sha, "ref": "values", "path": POLICY}
+            or git != git_source(repo, sha)
             or chart != {"repoURL": REPO, "chart": CHART, "targetRevision": locked_chart(ROOT)["version"], "helm": helm}
             or set(helm) != {"releaseName", "skipTests", "valueFiles", "valuesObject"}
             or helm["releaseName"] != "prefect" or helm["skipTests"] is not True
-            or helm["valueFiles"] != ["$values/" + VALUES]):
+            or helm["valueFiles"] != VALUE_FILES):
         raise ValueError("Unexpected Prefect chart or Git source")
     return sha, helm["valuesObject"]
 
@@ -87,13 +90,13 @@ def render(value, namespace, root=ROOT, helm="helm"):
     archive = root / PREFECT_DIR / (CHART + "-" + lock["version"] + ".tgz")
     output = subprocess.check_output([
         helm, "template", "prefect", str(archive), "--namespace", namespace, "--skip-tests",
-        "-f", str(root / VALUES), "-f", "-",
+        "-f", str(root / VALUES), "-f", str(root / EXISTING), "-f", "-",
     ], input=json.dumps(overrides(value, root)).encode(), timeout=45)
     rows = [r for r in yaml.safe_load_all(output) if r]
     if sorted(r["kind"] for r in rows) != ["Deployment", "Service"]:
         raise ValueError("Prefect must not create a new PVC or extra workload")
     deploy, service = sorted(rows, key=lambda r: r["kind"])
-    policy, = [yaml.safe_load(p.read_text()) for p in (root / POLICY).glob("*")]
+    policy = yaml.safe_load((root / POLICY).read_text())
     if policy["kind"] != "NetworkPolicy" or policy["metadata"]["namespace"] != "govbiz-evaluation":
         raise ValueError("Expected the dedicated Prefect NetworkPolicy")
     policy["metadata"]["namespace"] = namespace

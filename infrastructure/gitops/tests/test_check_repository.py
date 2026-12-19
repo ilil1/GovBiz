@@ -28,7 +28,8 @@ class RepositoryBoundaryTests(unittest.TestCase):
             self.make_repository(root)
             for path in ("applications/base/ops-service/kustomization.yaml",
                          "applications/overlays/local/kustomization.yaml",
-                         "official-charts/prefect/local/evaluation/values.yaml",
+                         "official-charts/prefect/local/values.yaml",
+                         "official-charts/prefect/local/existing-pvc.yaml",
                          "scripts/smoke/config/ai-service/settings.yaml"):
                 (root / path).unlink()
                 self.assertIn(f"Missing required GitOps file: {path}", file_errors(root))

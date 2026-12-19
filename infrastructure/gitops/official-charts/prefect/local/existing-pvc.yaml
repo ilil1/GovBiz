@@ -1,9 +1,5 @@
-# Personal kind evaluation only. Never provision or migrate the database.
-fullnameOverride: prefect
+# Apply after values.yaml only for a verified existing SQLite PVC.
 server:
-  automountServiceAccountToken: false
-  updateStrategy:
-    type: Recreate
   revisionHistoryLimit: 3
   command: ["prefect"]
   args: ["server", "start", "--host", "0.0.0.0", "--port", "4200", "--analytics-off"]
@@ -100,26 +96,7 @@ server:
     - mountPath: /tmp
       name: scratch
       subPath: tmp
-serviceAccount:
-  create: false
-postgresql:
-  enabled: false
-redis:
-  enabled: false
 sqlite:
   enabled: false
-migrations:
-  enabled: false
-secret:
-  create: false
-backgroundServices:
-  runAsSeparateDeployment: false
-global:
-  prefect:
-    image:
-      repository: prefecthq/prefect
-      prefectTag: 3.8.6-python3.12@sha256:ec9e58deaf30002dd65ebb755ca3d9eb5f169902882abf18c79261a4aa95bfe3
-      pullPolicy: IfNotPresent
-nameOverride: prefect
 externalDatabase:
   connectionString: sqlite+aiosqlite:////data/prefect.db

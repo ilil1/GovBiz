@@ -10,7 +10,7 @@ EVALUATION_OVERLAYS = {
     "evaluation-runner": PREFIX + "applications/overlays/local/evaluation-runner"
 }
 PREFECT_DIR = PREFIX + "official-charts/prefect"
-PREFECT_PROFILE = PREFECT_DIR + "/local/evaluation"
+PREFECT_PROFILE = PREFECT_DIR + "/local"
 EVALUATION_INPUTS = (RUNNER_BASE, *EVALUATION_OVERLAYS.values(), PREFECT_DIR)
 
 

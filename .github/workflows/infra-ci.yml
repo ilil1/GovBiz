@@ -160,9 +160,10 @@ jobs:
           kubectl kustomize applications/overlays/integration-test/evaluation-runner >/dev/null
       - name: Verify official Prefect with existing SQLite PVC and local runner
         run: |
-          helm lint official-charts/prefect/*.tgz --strict -f official-charts/prefect/local/evaluation/values.yaml
+          helm lint official-charts/prefect/*.tgz --strict -f official-charts/prefect/local/values.yaml
+          helm lint official-charts/prefect/*.tgz --strict -f official-charts/prefect/local/values.yaml -f official-charts/prefect/local/existing-pvc.yaml
           kubectl kustomize applications/base/evaluation-runner >/dev/null
-          helm template prefect official-charts/prefect/*.tgz -n govbiz-evaluation --skip-tests -f official-charts/prefect/local/evaluation/values.yaml >/dev/null
+          helm template prefect official-charts/prefect/*.tgz -n govbiz-evaluation --skip-tests -f official-charts/prefect/local/values.yaml -f official-charts/prefect/local/existing-pvc.yaml >/dev/null
           kubectl kustomize applications/overlays/local/evaluation-runner >/dev/null
       - name: Verify every application overlay, local Argo CD scope and EKS workload policies
         run: python -B scripts/validation/check_kubernetes.py

@@ -29,8 +29,9 @@ REQUIRED = (
     "applications/overlays/eks/kustomization.yaml",
     "applications/overlays/local/evaluation-runner/kustomization.yaml",
     "applications/overlays/local/evaluation-runner/deployment-patch.yaml",
-    "official-charts/prefect/local/evaluation/values.yaml",
-    "official-charts/prefect/local/evaluation/policy/networkpolicy.yaml",
+    "official-charts/prefect/local/values.yaml",
+    "official-charts/prefect/local/existing-pvc.yaml",
+    "official-charts/prefect/local/networkpolicy.yaml",
     "docs/repository-transition.md",
 )
 MOVED = (

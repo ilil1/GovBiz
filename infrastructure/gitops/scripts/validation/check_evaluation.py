@@ -134,11 +134,12 @@ def local_templates(root=ROOT):
 
     from infrastructure.gitops.scripts.local import prefect_chart
 
-    profile = prefect_chart.defaults(root)
+    profile = yaml.safe_load((root / prefect_chart.EXISTING).read_text())
+    common = yaml.safe_load((root / prefect_chart.VALUES).read_text())
     data, = profile["server"]["extraVolumes"]
     values = {"prefect": {
         "component": "prefect", "replicas": profile["server"]["replicaCount"],
-        "image": prefect_chart.image_name(profile["global"]["prefect"]["image"]),
+        "image": prefect_chart.image_name(common["global"]["prefect"]["image"]),
         "storage": {"existingClaim": data["persistentVolumeClaim"]["claimName"], "node": ""},
     }}
     for name, directory in EVALUATION_OVERLAYS.items():

@@ -37,6 +37,6 @@ sources:
 | Prefect Server | [values.yaml](prefect/eks/values.yaml) | [values.yaml](prefect/local/values.yaml) |
 | Langfuse | [values.yaml](langfuse/eks/values.yaml) | [values.yaml](langfuse/local/values.yaml) |
 
-개인 kind에서 기존 SQLite를 연결하는 평가 배포는 [local/evaluation/values.yaml](prefect/local/evaluation/values.yaml)을 사용합니다. Argo CD에서 첫 번째 소스는 공식 차트를, 두 번째 Git 소스는 values와 [NetworkPolicy](prefect/local/evaluation/policy/networkpolicy.yaml)를 제공합니다. 신규 설치용 `local/values.yaml`과 달리 PVC를 생성하지 않습니다. [렌더링과 검증 절차](../docs/evaluation-kubernetes.md)를 따릅니다.
+로컬 신규 설치는 [values.yaml](prefect/local/values.yaml)만 사용해 1Gi PVC `prefect-sqlite`를 생성합니다. 기존 SQLite를 사용하는 독립 평가 배포는 같은 파일 뒤에 [existing-pvc.yaml](prefect/local/existing-pvc.yaml)을 적용해 PVC 생성을 끄고 지정된 볼륨을 연결합니다. Argo CD는 Git 소스에서 [NetworkPolicy](prefect/local/networkpolicy.yaml)만 Kubernetes 리소스로 적용합니다. [렌더링과 검증 절차](../docs/evaluation-kubernetes.md)를 따릅니다.
 
 초기 두 환경의 값은 같은 버전과 설정을 사용합니다. 변경 시 해당 환경 파일만 수정합니다.
