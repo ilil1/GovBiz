@@ -620,22 +620,8 @@ def local_inputs(state, settings):
     }
 
 
-def preflight(
-    state,
-    fork,
-    helm="helm",
-    *,
-    review_preservation=False,
-    published_files=None,
-    prepared_values=None,
-):
-    """Detect local connection conflicts, not migration or deployment readiness."""
-    if prepared_values is not None and (
-        prepared_values or not review_preservation or published_files is None
-    ):
-        raise ValueError(
-            "Preparation requires an empty destination and published preservation inputs"
-        )
+def preflight(state, fork, helm="helm", *, published_files=None):
+    """Compare current resources with the checkout or a verified publication without exporting settings."""
     state = Path(state)
     settings = cluster.load_settings(state)
     if settings["repository"].lower() != fork.repository.lower():
@@ -751,16 +737,6 @@ def preflight(
         blockers.append("service_runtime_policy_differs")
     if any(any(review.values()) for review in preservation["networkReviews"].values()):
         blockers.append("service_routing_differs")
-    if review_preservation:
-        from infrastructure.gitops.scripts.argocd.gitops_preservation import review
-
-        captured = {}
-        options = {"prepared_values": captured} if prepared_values is not None else {}
-        preservation["helmPreservation"] = review(
-            deployments, services, references, chart, helm, **options
-        )
-        if preservation["helmPreservation"]["status"] != "MATCHES_INSPECTED_FIELDS":
-            blockers.append("preservation_not_verified")
     # A result describes only a stable observation, never a reusable approval.
     for kind, resources in (("Deployment", deployments), ("Service", services)):
         for service, resource in resources.items():
@@ -792,12 +768,6 @@ def preflight(
     else:
         cluster.require_dev(state, settings)
     status = "BLOCKED" if blockers else "NO_LOCAL_OVERRIDES"
-    if preservation.get("helmPreservation", {}).get("status") == "UNKNOWN":
-        status = "UNKNOWN"
-    # Configuration is never part of the public report. Hand it to the explicit
-    # local preparation caller only after the second observation and owner check.
-    if prepared_values is not None:
-        prepared_values.update(captured)
     return {
         "schema": "msa-local-runtime-preflight-v1",
         "scope": SCOPE,

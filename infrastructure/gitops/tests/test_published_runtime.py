@@ -10,7 +10,6 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from infrastructure.gitops.scripts.release import deployment
-from infrastructure.gitops.scripts.argocd import gitops_preservation as preservation
 from infrastructure.gitops.scripts.argocd import gitops_runtime as runtime
 import yaml
 from repository import Fork
@@ -78,7 +77,7 @@ class PublishedReferenceTests(unittest.TestCase):
     )
     def test_published_chart_and_values_differences_are_not_hidden_by_checkout(self):
         original, chart = runtime.published_defaults(self.files)
-        deployments, services = runtime.rendered_defaults("helm", original, chart)
+        deployments, _ = runtime.rendered_defaults("helm", original, chart)
         values = yaml.safe_load(self.files[self.path("core-service")])
         values["resources"]["limits"]["memory"] = "900Mi"
         self.files[self.path("core-service")] = yaml.safe_dump(values).encode()
@@ -91,12 +90,10 @@ class PublishedReferenceTests(unittest.TestCase):
         with patch.object(
             runtime, "chart_inputs", side_effect=AssertionError("checkout")
         ):
-            report = preservation.review(deployments, services, published, chart)
-        self.assertEqual(report["status"], "BLOCKED")
-        changes = report["services"]["core-service"]["differences"]["policy"]
+            expected, _ = runtime.rendered_defaults("helm", published, chart)
+        changes = runtime.policy_review(deployments["core-service"], expected["core-service"])["changedFields"]
         self.assertIn("containers.core-service.resources", changes)
         self.assertIn("containers.core-service.readinessProbe", changes)
-        self.assertFalse(report["deploymentAuthorized"])
 
 
 class PublishedRuntimeCliTests(unittest.TestCase):
@@ -160,7 +157,6 @@ class PublishedRuntimeCliTests(unittest.TestCase):
                 Path("fixture"),
                 self.fork,
                 "/custom/helm",
-                review_preservation=True,
                 published_files=self.publication[1],
             )
         report = json.loads(output.getvalue())
@@ -180,13 +176,10 @@ class PublishedRuntimeCliTests(unittest.TestCase):
         self.assertTrue(report["publishedReferenceVerified"])
         self.assertFalse(report["existingRuntimeVerified"])
 
-    def test_preservation_success_does_not_clear_transition_blockers(self):
+    def test_published_review_keeps_runtime_blockers(self):
         observed = {
             "status": "BLOCKED",
             "blockers": ["connected_or_unverified_ops"],
-            "preservationReview": {
-                "helmPreservation": {"status": "MATCHES_INSPECTED_FIELDS"}
-            },
         }
         code, report, order = self.invoke(observed)
         self.assertEqual(code, 1)
@@ -250,18 +243,16 @@ class PublishedRuntimeCliTests(unittest.TestCase):
         self.assertEqual(report["status"], "BLOCKED")
         self.assertEqual(report["runtimePreflight"]["status"], "UNKNOWN")
 
-    def test_required_state_and_incompatible_option_fail_before_network(self):
-        for args in ([], ["--state-dir", "fixture", "--review-preservation"]):
-            with (
-                self.subTest(args=args),
-                patch("sys.argv", ["deployment.py", "review-published-runtime", *args]),
-                patch.object(deployment, "from_origin") as origin,
-                redirect_stderr(io.StringIO()),
-                self.assertRaises(SystemExit) as stopped,
-            ):
-                deployment.main()
-            self.assertEqual(stopped.exception.code, 2)
-            origin.assert_not_called()
+    def test_required_state_fails_before_network(self):
+        with (
+            patch("sys.argv", ["deployment.py", "review-published-runtime"]),
+            patch.object(deployment, "from_origin") as origin,
+            redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            deployment.main()
+        self.assertEqual(stopped.exception.code, 2)
+        origin.assert_not_called()
 
 
 if __name__ == "__main__":

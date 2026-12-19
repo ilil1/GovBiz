@@ -143,9 +143,7 @@ OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합�
 | 평가 저장 서비스 기동 요청 | `evaluation_storage_start.py --request-start`: 데이터·원본·인증·정책 재검증 후 Prefect만 replica 1로 수동 sync 요청. 실행기·Ops 전환과 rollout 검증은 별도 |
 | 평가 저장 서비스 기동 관측 | `evaluation_storage_start.py --verify-started`: 수동 동기화 완료·두 Ready Pod·Service 연결 대조. 실행기는 replica 0 유지, 실제 HTTP·데이터 검증과 Ops 전환은 별도 |
 | 평가 저장 서비스 HTTP 검증 | `evaluation_storage_start.py --verify-http`: 검증된 Pod의 임시 loopback 포워딩으로 결과 인증·보고서 해시·Prefect 완료 이력을 백업과 대조. 클러스터 내부 통신·실행기 활성화·Ops 전환은 별도 |
-| 발행본 기준 연결 설정 비교 | `deployment.py review-published-runtime --state-dir ...`: 공개 발행 Base와 설정으로 기존 연결 설정을 재현하고 전후 발행 검증 |
-| 기존 환경 전환 파일 준비 | `gitops_transition.py`: dev 환경 또는 안정된 수동 Argo 환경의 기존 설정과 공개 발행본으로 개인 state의 비공개 파일 생성. 적용·동기화 없음 |
-| 저장된 전환 파일 재검증 | `gitops_transition.py --verify`: 현재 발행본·환경으로 계획을 다시 생성해 파일 전체와 비교. 파일 갱신·적용 없음 |
+| 발행본 기준 연결 설정 비교 | [deployment.py review-published-runtime --state-dir ...](docs/image-promotion.md#검증된-공개-발행본으로-기존-연결-설정-비교하기)로 검증된 공개 발행본과 로컬 실행 설정의 차이를 확인합니다. |
 | Ops 백업 전 중지·복구 계획 | `ops_maintenance_plan.py`: dev 또는 안정된 수동 Argo 환경에서 대상·원래 실행 상태를 조회. `--runtime-keys`는 로컬 Ops 이미지 일치도 확인. 접수 중지·백업·서비스 변경 없음 |
 | 개인 환경 Argo 인계 | 2026-10-07 공개 이미지 4개를 수동 동기화해 `Synced/Healthy` 확인. 아래 실행 기록 참고 |
 | 전환 후 평가 데이터 백업 | `ops_db_snapshot.py backup --kubernetes-evaluation` → 기존 통합 백업. 새 PVC 데이터의 실제 MySQL·임시 Kubernetes PVC 복원 완료 |
@@ -158,21 +156,12 @@ OpenAI·공공 데이터 등 외부 API는 기존 서비스 계약을 유지합�
 GHCR `up`은 별도 배포 브랜치 없이
 [현재 발행 검증 경로](docs/image-promotion.md)로 초기화합니다.
 상시 자동 배포는 [로컬 자동 동기화 설정](docs/local-auto-sync.md)을 따릅니다.
-새 코드는 아래의 과거 수동 인계 기록이나 기존 준비 도구를 자동 적용 완료로 바꾸지 않습니다.
 개인 환경 1곳은 검증된 `e7898ec` 공개 발행본으로 최초 수동 인계를 마쳤습니다.
 이후 Ops와 평가 서비스는 검증된 `2cab488` 발행본으로 전환했으며 Core·Catalog·AI는 기존 배포를 유지합니다.
 [실제 백업·migration·Argo 인계 기록](../../docs/ops-upgrade-runbook.md#개인-환경-공개-이미지의-argo-인계--2026-10-07)을 참고하세요.
-이는 운영자가 수행한 전환이며, 아래 준비 도구에 적용·자동 배포 기능이 추가된 것은 아닙니다.
 `plan-gitops`는 자동 동기화를 끈 검토용 구성을 출력하며, 개인 환경 호환성 확인이나 실제 배포를 수행하지 않습니다.
-기존 연결 설정을 보존한 전환 파일은 [전환 파일 준비](docs/image-promotion.md#기존-환경의-비공개-전환-파일-준비)로 생성합니다.
-이 파일은 백업·migration·실제 전환 검증이 남은 검토 자료이며, 생성 성공을 배포 준비 완료로 취급하지 않습니다.
-저장 후의 변경 여부는 [전환 파일 재검증](docs/image-promotion.md#저장된-전환-파일-재검증)으로 확인합니다.
-생성·재검증 실패 시 `failureStage`와 값 없는 `changedSections`로 중단 지점을 구분합니다.
-외부 명령 실패·시간 초과는 `failureKind`와 허용된 도구 이름만 표시합니다.
 공개 발행본이 없거나 소스·CI 검증에 막히면 `publicationBlocker`에 현재 기본 브랜치의 원본 병합·필수 CI·
 발행 단계 진단을 표시합니다. 진단 결과는 배포 승인이 아니며 기존 차단과 종료 코드 1을 유지합니다.
-`--state-dir ... --review-preservation`은 기존 환경변수·Ops sync의 Kustomize 재현 가능성을 임시 렌더링으로
-비교합니다. 설정값은 출력하지 않으며 전환 차단을 해제하지 않습니다. [검사 범위와 사용법](docs/image-promotion.md#현재-연결-설정을-kustomize로-재현해-보기)을 확인하세요.
 `--state-dir`을 지정하면 먼저 개인 연동 설정·네 서비스의 Deployment·Service·연결된 Ops·sync 구성을 읽어 충돌을 차단합니다.
 보고서에는 개인 연동 기능과 현재 checkout의 서비스별 기본 환경 대비 변경·추가·누락된 설정 이름을 값 없이 표시합니다.
 같은 checkout의 Base를 임시 경로에서 렌더링해 저장소·실행 명령·초기화 컨테이너·복제 수·배포 전략 차이도 차단합니다.

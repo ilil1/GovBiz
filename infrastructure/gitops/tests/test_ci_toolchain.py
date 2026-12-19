@@ -31,6 +31,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "helm template prefect official-charts/prefect/*.tgz -n govbiz-evaluation --skip-tests -f official-charts/prefect/local/values.yaml"),
             ("kubernetes-manifests", "kubectl kustomize applications/overlays/local/evaluation-runner"),
             ("kubernetes-manifests", "scripts/validation/check_kubernetes.py"),
+            ("kubernetes-manifests", "scripts/release/deployment.py --help"),
             ("kubernetes-manifests", "scripts/validation/check_msa.py"),
             ("kubernetes-manifests", "scripts/validation/check_portfolio.py"),
             ("kubernetes-manifests", "scripts/local/bootstrap_data.py --disposable"),

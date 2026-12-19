@@ -1432,7 +1432,7 @@ Core·Ops health는 HTTP 200, 평가 접수는 열린 상태다. Prefect·실행
 
 기존 개인 클러스터를 유지한 채 `e7898ec7c459ea3cab5a2a2999656fc9e6654e38`의 공개 발행본으로
 Core·Catalog·AI·Ops를 실제 전환했다. 이 절차는 사용자가 승인한 일시 중단 범위에서 운영자가
-수행했으며, `gitops_transition.py`에 적용 기능을 추가한 것은 아니다.
+수행했다.
 
 동일 소스 SHA의 필수 CI와 실제 job 성공을 확인했다. GovBiz `37583507014`, Catalog
 `37583507049`, Ops `37583507030`, Infra `37583507034`, LLMOps `37583507041`이다.

@@ -283,21 +283,12 @@ def main():
         type=Path,
         help="Owned local state for plan-gitops or review-published-runtime",
     )
-    parser.add_argument(
-        "--review-preservation",
-        action="store_true",
-        help="With --state-dir, render existing environment/sync settings temporarily; never apply or export values",
-    )
     args = parser.parse_args()
     published_review = args.action == "review-published-runtime"
     if args.state_dir is not None and args.action == "verify-public":
         parser.error("--state-dir is not supported by verify-public")
     if published_review and args.state_dir is None:
         parser.error("review-published-runtime requires --state-dir")
-    if args.review_preservation and (
-        args.state_dir is None or args.action != "plan-gitops"
-    ):
-        parser.error("--review-preservation requires plan-gitops --state-dir")
     report = {
         "schema": {
             "verify-public": "msa-publication-check-v1",
@@ -330,9 +321,7 @@ def main():
                 "status": "UNKNOWN",
                 "scope": SCOPE,
             }
-            options = {"review_preservation": True} if args.review_preservation else {}
-            if published_review:
-                options = {"review_preservation": True, "published_files": files}
+            options = {"published_files": files} if published_review else {}
             observed = preflight(args.state_dir, fork, args.helm, **options)
             if published_review:
                 if (

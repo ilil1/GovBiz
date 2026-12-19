@@ -144,6 +144,12 @@ jobs:
         run: |
           set -euo pipefail
           git ls-files --error-unmatch argocd/argocd-config.yaml argocd/applications/*/*.yaml argocd/projects/{common,eks,local,local-evaluation}/*.yaml >/dev/null
+      - name: Check public deployment review commands
+        run: |
+          set -euo pipefail
+          usage="$(PYTHONPATH=../.. python -B scripts/release/deployment.py --help)"
+          grep -Fq '{verify-public,plan-gitops,review-published-runtime}' <<< "$usage"
+          grep -Fq -- '--state-dir' <<< "$usage"
       - name: Test repository, Argo CD declarations, manifest policies and smoke-test safety guards
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings

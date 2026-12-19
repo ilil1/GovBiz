@@ -248,37 +248,6 @@ Secret 존재·키·DB schema, 이미지·NetworkPolicy 설정의 기준 차이,
 실제 probe 성공·자원 사용량·RBAC 권한·PVC 데이터·마운트 동작·관리자 인증이나 Argo 기동을 검증하지 않으며
 `existingRuntimeVerified=false`를 유지한다. 실제 적용 전에는 전체 전환 절차가 필요하다.
 
-### 현재 연결 설정을 Kustomize로 재현해 보기
-
-기본 환경과 차이가 있다면 다음 옵션으로 현재 환경변수·Secret 참조와 Ops sync 구성을
-임시 values에 반영해 같은 checkout의 Base로 렌더링할 수 있다.
-
-```bash
-python3 -B infrastructure/gitops/scripts/release/deployment.py plan-gitops \
-  --branch main --state-dir "$OPS_STATE_DIR" --review-preservation
-```
-
-`runtimePreflight.preservationReview.helmPreservation`은 네 서비스의 환경변수와 Ops API/sync의
-동일 환경을 재현한 뒤 실행·저장소·probe·자원·보안·노드 배치·Service 선언을 다시 비교한다. RabbitMQ 큐,
-개인 관리자 로그인, Compose Prefect 연결을 기본값으로 덮지 않고 표현할 수 있는지
-검토하는 단계다. Secret의 실제 값은 조회하지 않는다. 추가·누락된 컨테이너, `envFrom`, 평문
-비밀번호·토큰, Base가 표현할 수 없는 참조, API와 다른 sync 환경·이미지는 재현 대상으로 인정하지 않는다.
-sync의 명령·마운트·보안·자원 차이도 비교하므로 컨테이너 이름만 같다고 일치로 처리하지 않는다.
-
-- `MATCHES_INSPECTED_FIELDS`: 비교한 필드를 현재 Base로 재현할 수 있음. 최신 발행 Base와의
-  호환성, 이미지·Secret 존재·DB schema·외부 연결·실제 노드 배치 가능 여부·NetworkPolicy·실제 통신은 별도 검증이다.
-- `BLOCKED`: 지원하지 않는 주입/컨테이너 구성이 있거나 렌더링 후에도 비교 필드에 차이가 있음.
-- `UNKNOWN`: Kustomize 실행·렌더링 결과 비교를 완료하지 못함. 외부 오류 본문은 출력하지 않는다.
-
-재현이 실패하거나 확인 불가이면 `preservation_not_verified`도 차단 목록에 추가한다.
-기본 환경과 차이가 없더라도 요청한 재현 검사를 완료하지 못하면 공개 발행 검증·Argo 계획으로
-넘어가지 않는다. `UNKNOWN`은 상위 `runtimePreflight.status`에도 반영한다.
-
-보고서에는 상태·고정된 사유·차이 필드명만 포함한다. values는 임시 디렉터리에서만 사용하고 제거하며
-출력·영구 저장·Argo 반영을 하지 않는다. 점검 전후 기존 리소스·Base·로컬 기록의 변경도 재확인한다.
-재현에 성공해도 기존 `runtime_transition_required`와 차단 목록은 유지된다. 공개 이미지·migration·
-백업·실제 전환 검증을 대신하지 않으며, `--state-dir` 없는 계획이나 `verify-public`에는 사용할 수 없다.
-
 ### 검증된 공개 발행본으로 기존 연결 설정 비교하기
 
 작업 폴더의 Base가 아닌 실제 공개 발행본을 기준으로 비교하려면 별도 읽기 전용 명령을 사용한다.
@@ -291,7 +260,7 @@ python3 -B infrastructure/gitops/scripts/release/deployment.py review-published-
 1. `verify-public`과 같은 최신 소스·필수 CI·공개 receipt·Kustomize 정책·익명 manifest 검증을 먼저 수행한다.
    확인할 수 있는 발행본이 없으면 Kubernetes를 조회하기 전에 차단한다. 과거 성공 발행본으로 대체하지 않는다.
 2. 검증된 커밋의 Base와 발행 정보가 반영된 공통 설정으로 현재 환경변수·Secret 참조·
-   Ops sync 재현 검사를 수행한다. 작업 폴더의 Base·portfolio values로 대체하지 않는다.
+   Ops sync 설정과 서비스 연결을 비교한다. 작업 폴더의 Base·portfolio values로 대체하지 않는다.
 3. 발행 검증과 최신 필수 CI 확인을 다시 수행하고 소스 SHA·publisher·receipt·캡처한 파일을 비교한다.
    발행본이 바뀌거나 재검증에 실패하면 런타임 관찰 결과를 버리고 `BLOCKED`로 종료한다.
 
@@ -300,150 +269,14 @@ python3 -B infrastructure/gitops/scripts/release/deployment.py review-published-
 `runtimePreflight` 결과를 함께 제공한다. 서비스별 `reference`도 `verified_publication_ops_defaults`
 또는 `verified_publication_service_defaults`로 구분하며 values·Base 지문을 유지한다.
 
-현재 환경에 전환 차단 항목이 있으면 Kustomize 재현에 성공해도 종료 코드 1과 `runtime_transition_required`를
+현재 환경에 전환 차단 항목이 있으면 종료 코드 1과 `runtime_transition_required`를
 유지한다. 차단 항목이 없으면 `REVIEWED`와 종료 코드 0을 반환하지만 Application이나 values를 출력하지
 않고 자동 동기화·배포를 승인하지 않는다. `publishedReferenceVerified`는 **비교에 사용한 발행본**의 검증이며
 실행 중 이미지의 교체, Secret·DB·Compose 연결 정상, 백업·migration 완료를 의미하지 않는다.
 발행 기준 파일은 임시 렌더링에만 쓰고 기존 state·브랜치·작업 파일은 바꾸지 않는다.
 소스 Git 객체가 없다면 검증된 SHA를 `origin`에서 fetch할 수 있다.
 
-이 명령에는 `--state-dir`가 필수이며 재현 검사를 항상 수행하므로 `--review-preservation`을 함께 지정하지 않는다.
-
-### 기존 환경의 비공개 전환 파일 준비
-
-`review-published-runtime`은 값이 없는 비교 보고서만 출력한다. 기존 RabbitMQ·개인 로그인·
-Compose Prefect 연결을 보존한 실제 Argo 입력을 검토하려면 다음 명령을 사용한다.
-Windows에서는 기존 state가 있는 WSL Linux 파일시스템에서 실행한다.
-
-```bash
-python3 -B infrastructure/gitops/scripts/argocd/gitops_transition.py \
-  --branch main --state-dir "$OPS_STATE_DIR" \
-  --output-name gitops-transition-review-01
-```
-
-실행 흐름은 **현재 공개 발행 검증 → 기존 환경 관찰·Kustomize 재현 → 전환 입력 렌더링 →
-공개 발행 재검증 → 개인 파일 저장**이다. 원격 저장소·PR·클러스터·DB·Compose를 변경하지 않는다.
-dev 환경의 최초 인계와 위 조건을 만족하는 기존 GitOps 환경의 다음 후보 준비를 지원한다.
-
-- 같은 SHA의 필수 CI·receipt·익명 manifest·발행 Base 검증을 먼저 통과해야 한다. 과거 발행본이나
-  현재 checkout의 Base로 대체하지 않는다. 마지막 검증에서 발행본이 달라지거나 최신 필수 CI를
-  재확인하지 못하면 파일을 저장하지 않는다.
-- 네 서비스의 환경변수·Secret 참조와 Ops sync만 보존한다. 이미지 digest, migration, 저장소,
-  probe·자원·보안·Service·배치 설정은 발행본 기준을 유지하며 기존 선언과 재현 결과가 달라지면 거절한다.
-  `envFrom`, 지원하지 않는 Secret 참조·컨테이너, 자격증명 이름으로 식별된 평문 주입,
-  연결 기록 충돌, 개발 이미지 override, 알 수 없는 차단 항목도 파일 생성 대상이 아니다.
-- kubectl kustomize로 렌더링한다. 앱·sync·migration의 이미지와
-  환경 일치, 서비스별 Secret 경계, Ops PreSync Job을 다시 검사한다. 기존 개인 연동을 보존하므로
-  공유 bootstrap의 모든 기능 비활성 정책을 통과했다고 표시하지 않는다.
-- 저장 위치는 `$OPS_STATE_DIR/<output-name>/transition.json`이며 새 `gitops-transition-...` 이름만
-  허용한다. 디렉터리는 `0700`, 파일은 `0600`으로 만들고 Git 제외 파일도 함께 둔다.
-  기존 경로를 덮어쓰지 않으며 저장 실패 시 이번에 생성한 불완전 파일만 제거한다.
-  파일에는 개인 주소·로그인 이메일 등 설정이 포함될 수 있으므로 공개 이슈·Git에 올리지 않는다.
-  Secret 리소스의 값은 조회하지 않고 참조만 유지한다. 표준 출력에는 설정값을 포함하지 않는다.
-
-파일 schema는 `msa-gitops-transition-v1`, 상태는 `PREPARED_NOT_APPLIED`다. 고정 SHA와 digest,
-AppProject·Application, 실제 렌더링 리소스, 파일 내 리소스 지문, 원래 전환 차단 항목과
-`pendingChecks`를 함께 기록한다. 지문은 서명이나 배포 승인이 아니다.
-기존 Argo 환경은 `runtimePreflight.argoObservation`을 저장하고 수동 갱신을
-`manual_argo_update`로 남긴다. dev 환경의 최초 인계는 `manual_argo_handoff`를 유지한다.
-자동 동기화·prune·self-heal은 꺼져 있고 자동 재시도는 0이며 sync operation은 생성하지 않는다.
-`deploymentAuthorized=false`, `existingRuntimeVerified=false`를 유지한다.
-
-종료 코드 0은 **전환 파일 생성 성공만** 의미한다. 기존 `plan-gitops`와
-`review-published-runtime`의 차단 동작은 그대로다. 파일을 적용하는 명령은 아직 제공하지 않는다.
-실제 전환 시에는 소스·CI·발행본과 현재 환경을 다시 확인하고 최신 백업·복원, Ops writer 중지와
-migration, Secret·외부 연결 확인, Argo 인계, 관리자 로그인·무료 평가 및 복구 검증을 완료해야 한다.
-생성 후 환경이 바뀔 수 있으므로 이 파일을 재사용 가능한 실행 승인으로 취급하지 않는다.
-
-Infra CI의 `kubernetes-manifests` 작업은 `test_*.py` 검색으로 `test_gitops_transition.py`도 실행한다.
-관련 무료 로컬 검증은 다음과 같다. 실제 Argo 설치·동기화·DB migration 검증은 포함하지 않는다.
-
-```bash
-cd infrastructure/gitops/scripts
-python3 -B -m unittest test_gitops_transition test_gitops_runtime test_gitops_preservation test_published_runtime
-```
-
-### 저장된 전환 파일 재검증
-
-전환 파일을 생성한 뒤 소스·이미지 발행본·기존 환경이 바뀌었는지 확인하려면 같은 이름에
-`--verify`를 지정한다. 기본 생성 명령은 기존 경로 덮어쓰기를 계속 거절한다.
-
-```bash
-python3 -B infrastructure/gitops/scripts/argocd/gitops_transition.py --verify \
-  --branch main --state-dir "$OPS_STATE_DIR" \
-  --output-name gitops-transition-review-01
-```
-
-실행 흐름은 **비공개 파일 읽기 → 저장소·state 식별자 확인 → 최신 공개 발행 검증 →
-현재 환경 관찰·Kustomize 재현 → 발행 재검증 → 파일 전체 대조 → state·파일 재확인**이다.
-저장된 `PASS` 표시나 리소스 지문만으로 통과시키지 않으며, 파일에서 읽은 설정으로 GitHub·
-Kubernetes 조회 대상을 정하거나 배포 설정을 렌더링하지 않는다. 조회 대상은 현재 `origin`과 소유권을
-확인한 state이며, 렌더링 입력은 새로 검증한 발행본과 현재 환경에서만 가져온다.
-
-- 기존 state 내부의 이름으로만 파일을 선택한다. POSIX 소유자·비공개 권한을 확인하고
-  심볼릭 링크 디렉터리·파일, 여러 하드 링크, 일반 파일이 아닌 입력을 거절한다.
-  생성·읽기 크기는 16 MiB 이하로 제한한다. 중복 JSON 키·비유한 숫자·잘못된 형식도 실패한다.
-- 저장소·state·schema·소스 SHA·발행 run·설정·리소스·동기화 정책·미완료 검증 목록을 대조한다.
-  리소스를 바꾸고 지문까지 다시 계산해도 새로 생성한 계획과 다르면 거절한다.
-  `generatedAt`만 비교에서 제외하며 시간대가 있는 날짜 형식인지 검사한다. 생성 시간은 승인이나
-  유효 기간이 아니며, 최신 발행·환경 확인을 대신하지 않는다.
-- 파일을 연 시점의 식별자·크기·변경 시간과 내용을 확인하고, 외부 검증 후 파일과 state를 다시
-  읽어 교체·수정을 거절한다. 검증에 실패해도 기존 파일을 삭제하거나 최신 내용으로 덮어쓰지 않는다.
-- dev 상태에서 저장한 뒤 Argo로 인계했거나, 기존 프로젝트·Application의 UID·source·spec이
-  바뀌면 이전 파일은 `plan_comparison`의 `runtime` 변경으로 거절된다. 최신 입력으로 다시
-  준비할 때는 새 `--output-name`을 사용한다. 과거 파일을 수정해 현재 상태에 맞추지 않는다.
-- 성공 상태는 `REVALIDATED_NOT_APPLIED`, `savedPlanMatched=true`다. 표준 출력은 설정값을
-  제외한 요약만 제공하며 파일을 갱신하지 않는다. `deploymentAuthorized=false`,
-  `existingRuntimeVerified=false`와 원래 `pendingChecks`를 유지한다.
-
-재검증은 선언된 입력이 현재 관찰과 일치하는지만 확인한다. 실행 중 이미지·Secret 실제 값·DB
-상태·백업·외부 연결·실제 트래픽이나 Argo 인계 완료를 증명하지 않는다. 검증 후 환경은 다시
-바뀔 수 있으므로 실제 적용 시 재확인해야 하며, 자동 적용 명령은 아직 제공하지 않는다.
-
-관련 무료 테스트는 다음과 같다. Infra CI의 기존 `test_*.py` 검색에도 포함된다.
-
-```bash
-cd infrastructure/gitops/scripts
-python3 -B -m unittest test_gitops_transition test_gitops_transition_verify
-```
-
-### 전환 준비·재검증 실패 진단
-
-생성·재검증 명령은 실패 시 `BLOCKED`와 종료 코드 1을 유지하며 `failureStage`로 중단 단계를
-표시한다. 예외 원문·명령 인수·개인 경로·설정값은 진단 JSON에 넣지 않는다.
-
-| `failureStage` | 확인할 작업 |
-| --- | --- |
-| `repository_identity` | 현재 checkout의 `origin`과 개인 저장소 식별 |
-| `output_path_check` / `plan_write` | state 소유권·권한, 새 출력 이름, 파일 저장 가능 여부 |
-| `saved_plan_read` / `saved_plan_identity` | 기존 파일의 권한·형식과 저장소·state 일치 여부 |
-| `publication_verification` / `publication_revalidation` | 현재 소스의 필수 CI·발행·receipt·공개 이미지 및 전후 일치 여부 |
-| `runtime_preservation` | 기존 클러스터 조회와 연결 설정의 Kustomize 재현 |
-| `plan_rendering` | 검증된 발행본으로 만든 최종 Argo 입력·렌더링 정책 |
-| `plan_comparison` | 저장 파일과 현재 계획의 차이 |
-| `state_revalidation` / `saved_plan_revalidation` | 검증 도중 state나 파일이 바뀌었는지 확인 |
-
-`plan_comparison` 실패의 `changedSections`는 `publication`, `runtime`, `argo_resources`,
-`rendered_resources`, `safety_contract`, `other_fields` 중 달라진 영역만 표시한다.
-알 수 없는 필드도 비교하지만 입력에서 가져온 필드명이나 전후 값은 출력하지 않는다.
-생성 시각을 제외한 전체 비교, 누락·`null` 및 불리언·숫자 구분은 유지한다.
-차이가 있으면 기존 파일을 수정하지 않고 현재 상태를 검토한 뒤 새 이름으로 다시 생성한다.
-
-외부 명령은 `failureKind: external_command_failed` 또는 `external_command_timeout`으로
-구분하고 `externalTool`에는 `gh`, `git`, `helm`, `kubectl`, `unknown` 중 하나만 표시한다.
-예를 들어 `publication_verification` + `gh` 실패는 GitHub 조회 도구부터 확인할 근거이며,
-Kubernetes나 Docker 장애로 단정하거나 서비스를 재시작할 근거가 아니다.
-발행 검증의 GitHub API 호출은 표준 오류를 수집하고 호출당 90초로 제한한다. 명령 전체의
-90초 완료를 보장하지 않으며 시간 초과 시 과거 성공 결과로 대체하지 않는다.
-기존 `publicationBlocker`는 소스·CI·발행 차단의 참고 진단으로 계속 제공한다.
-
-새 진단은 차단 원인 확인을 돕는 정보이며 배포·재시작·자동 복구 승인이 아니다.
-Infra CI의 기존 검색은 `test_transition_diagnostics.py`도 실행한다.
-
-```bash
-cd infrastructure/gitops/scripts
-python3 -B -m unittest test_gitops_transition test_gitops_transition_verify test_transition_diagnostics test_sync_images
-```
+`--state-dir`로 로컬 환경을 지정한다. 설정 차이는 보고서에서 확인하며 비공개 배포 파일은 생성하지 않는다.
 
 ## 배포 PR 없이 GHCR 이미지로 로컬 초기화
 

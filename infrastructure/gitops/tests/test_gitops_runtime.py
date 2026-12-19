@@ -175,22 +175,18 @@ class RuntimePreflightTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime.argo_observation(self.state, self.settings)
 
-    def test_gitops_followup_preserves_ownership_and_captures_only_stable_inputs(self):
+    def test_gitops_followup_checks_ownership_and_stable_inputs(self):
         self.enable_gitops()
         before = copy.deepcopy(
             (self.apps, self.project, self.deployments, self.services)
         )
-        captured = {}
         report = runtime.preflight(
             self.state,
             FORK,
-            review_preservation=True,
-            published_files=self.published_files(),
-            prepared_values=captured,
+            published_files=self.publication_files(),
         )
         self.owner.assert_not_called()
         self.assertEqual(self.argo_owner.call_count, 2)
-        self.assertEqual(set(captured), set(runtime.cluster.SERVICES))
         self.assertEqual(
             set(report["argoObservation"]["applications"]),
             set(runtime.cluster.SERVICES),
@@ -269,7 +265,6 @@ class RuntimePreflightTests(unittest.TestCase):
             for key in path[:-1]:
                 target = target[key]
             target[path[-1]] = value
-            captured = {}
             with (
                 self.subTest(path=path, value=value),
                 self.assertRaisesRegex(ValueError, "manual Applications"),
@@ -277,11 +272,8 @@ class RuntimePreflightTests(unittest.TestCase):
                 runtime.preflight(
                     self.state,
                     FORK,
-                    review_preservation=True,
-                    published_files=self.published_files(),
-                    prepared_values=captured,
+                    published_files=self.publication_files(),
                 )
-            self.assertEqual(captured, {})
 
     def stopped_ops_app(self):
         app = next(
@@ -401,16 +393,12 @@ class RuntimePreflightTests(unittest.TestCase):
                 return copy.deepcopy(self.apps)
 
             self.applications.side_effect = changing
-            captured = {}
             with self.subTest(change=change), self.assertRaises(ValueError):
                 runtime.preflight(
                     self.state,
                     FORK,
-                    review_preservation=True,
-                    published_files=self.published_files(),
-                    prepared_values=captured,
+                    published_files=self.publication_files(),
                 )
-            self.assertEqual(captured, {})
 
     def test_gitops_wrong_or_changed_cluster_owner_stops_planning(self):
         self.enable_gitops()
@@ -419,7 +407,6 @@ class RuntimePreflightTests(unittest.TestCase):
             [None, ValueError("changed owner")],
         ):
             self.argo_owner.side_effect = observations
-            captured = {}
             with (
                 self.subTest(count=len(observations)),
                 self.assertRaisesRegex(ValueError, "owner"),
@@ -427,11 +414,8 @@ class RuntimePreflightTests(unittest.TestCase):
                 runtime.preflight(
                     self.state,
                     FORK,
-                    review_preservation=True,
-                    published_files=self.published_files(),
-                    prepared_values=captured,
+                    published_files=self.publication_files(),
                 )
-            self.assertEqual(captured, {})
 
     def test_bootstrap_only_observation_is_not_deployment_approval(self):
         report = runtime.preflight(self.state, FORK)
@@ -449,107 +433,6 @@ class RuntimePreflightTests(unittest.TestCase):
             {"core-service", "catalog-service", "ai-service"},
         )
         self.assertEqual(list(self.state.iterdir()), [])
-
-    def published_files(self):
-        return runtime.chart_inputs() | {
-            f"infrastructure/gitops/published/{service}.yaml": runtime.portfolio_defaults(
-                service
-            )[0]
-            for service in runtime.cluster.SERVICES
-        }
-
-    def test_private_values_are_returned_only_after_stable_published_observation(self):
-        captured = {}
-        report = runtime.preflight(
-            self.state,
-            FORK,
-            review_preservation=True,
-            published_files=self.published_files(),
-            prepared_values=captured,
-        )
-        self.assertEqual(set(captured), set(runtime.cluster.SERVICES))
-        self.assertFalse(report["deploymentAuthorized"])
-        self.assertFalse(report["preservationReview"]["configurationValuesIncluded"])
-        self.assertEqual(self.command.call_count, 16)
-        self.assertEqual(list(self.state.iterdir()), [])
-
-    def test_private_values_do_not_escape_if_runtime_changes_after_capture(self):
-        captured = {}
-        original = self.read
-        count = 0
-
-        def changed(command, **kwargs):
-            nonlocal count
-            count += 1
-            if count == 9:
-                self.deployments["core-service"]["metadata"]["resourceVersion"] = "2"
-            return original(command, **kwargs)
-
-        self.command.side_effect = changed
-        with self.assertRaisesRegex(ValueError, "changed during preflight"):
-            runtime.preflight(
-                self.state,
-                FORK,
-                review_preservation=True,
-                published_files=self.published_files(),
-                prepared_values=captured,
-            )
-        self.assertEqual(captured, {})
-
-    def test_private_capture_requires_published_preservation_and_empty_destination(
-        self,
-    ):
-        for options in (
-            {"prepared_values": {}},
-            {"review_preservation": True, "prepared_values": {}},
-            {
-                "review_preservation": True,
-                "published_files": self.published_files(),
-                "prepared_values": {"stale": b"value"},
-            },
-        ):
-            with (
-                self.subTest(options=options),
-                self.assertRaisesRegex(ValueError, "Preparation requires"),
-            ):
-                runtime.preflight(self.state, FORK, **options)
-        self.command.assert_not_called()
-
-    def test_preservation_rehearsal_does_not_remove_existing_blockers(self):
-        container = self.deployment["spec"]["template"]["spec"]["containers"][0]
-        container["env"].append({"name": "CUSTOM", "value": "PRIVATE"})
-        details = {"status": "MATCHES_INSPECTED_FIELDS"}
-        with patch("infrastructure.gitops.scripts.argocd.gitops_preservation.review", return_value=details) as rehearse:
-            report = runtime.preflight(self.state, FORK, review_preservation=True)
-        self.assertEqual(report["status"], "BLOCKED")
-        self.assertIn("ops_environment_differs", report["blockers"])
-        self.assertEqual(report["preservationReview"]["helmPreservation"], details)
-        self.assertFalse(report["deploymentAuthorized"])
-        self.assertEqual(rehearse.call_args.args[-1], "helm")
-        self.assertEqual(self.command.call_count, 16)
-        self.assertEqual(list(self.state.iterdir()), [])
-
-    def test_changes_during_preservation_rehearsal_invalidate_the_observation(self):
-        def change(*args):
-            self.deployment["metadata"]["resourceVersion"] = "2"
-            return {"status": "MATCHES_INSPECTED_FIELDS"}
-
-        with (
-            patch("infrastructure.gitops.scripts.argocd.gitops_preservation.review", side_effect=change),
-            self.assertRaisesRegex(ValueError, "changed during preflight"),
-        ):
-            runtime.preflight(self.state, FORK, review_preservation=True)
-
-    def test_unsuccessful_preservation_blocks_even_without_local_overrides(self):
-        for status in ("BLOCKED", "UNKNOWN"):
-            with (
-                self.subTest(status=status),
-                patch("infrastructure.gitops.scripts.argocd.gitops_preservation.review", return_value={"status": status}),
-            ):
-                report = runtime.preflight(self.state, FORK, review_preservation=True)
-            self.assertEqual(report["status"], status)
-            self.assertEqual(report["blockers"], ["preservation_not_verified"])
-            self.assertFalse(report["deploymentAuthorized"])
 
     def test_connected_ops_is_detected_without_saved_activation_records(self):
         container = self.deployment["spec"]["template"]["spec"]["containers"][0]
@@ -609,20 +492,16 @@ class RuntimePreflightTests(unittest.TestCase):
         self.assertEqual(self.command.call_count, 16)
         self.assertFalse(report["deploymentAuthorized"])
 
-    def test_published_input_changes_during_rehearsal_invalidate_result(self):
+    def test_published_input_changes_during_render_invalidate_result(self):
         files = self.publication_files()
 
         def change(*args):
             files[runtime.SERVICE_BASES[0] + "/deployment.yaml"] += b"\n"
-            return {"status": "MATCHES_INSPECTED_FIELDS"}
+            return self.render.return_value
 
-        with (
-            patch("infrastructure.gitops.scripts.argocd.gitops_preservation.review", side_effect=change),
-            self.assertRaisesRegex(ValueError, "Published inputs changed"),
-        ):
-            runtime.preflight(
-                self.state, FORK, review_preservation=True, published_files=files
-            )
+        self.render.side_effect = change
+        with self.assertRaisesRegex(ValueError, "Published inputs changed"):
+            runtime.preflight(self.state, FORK, published_files=files)
 
     def test_placement_changes_block_checkout_and_published_reviews(self):
         for service in runtime.cluster.SERVICES:
