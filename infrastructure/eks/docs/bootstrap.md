@@ -73,11 +73,11 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
    - `platform`은 변경된 플랫폼의 태그와 공식 차트 values 브랜치를 발행합니다.
    - `backend`는 CodeBuild에서 업무 Application 5개와 Deployment 5개가 모두 없는지 빌드 전과 태그 발행 직전에 확인합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다. 검증을 통과하면 ECR 이미지 5개와 업무 배포 태그를 발행합니다.
 5. 설치 도구는 같은 실행 ID의 `platform` 작업 성공과 태그·브랜치를 확인합니다. 이때 `backend`는 업무 Application 등록을 기다릴 수 있으므로 워크플로 전체의 완료를 기다리지 않습니다.
-   MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect, Langfuse를 각각 Argo CD에 등록합니다.
+   DB·외부 솔루션 9개와 API Gateway의 AppProject·Application 소유권을 모두 확인한 뒤 두 디렉터리에서 각각 `kubectl create -k`를 병렬 실행합니다. 9개는 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect, Langfuse입니다.
    Langfuse는 [Sync Wave](../../gitops/official-charts/README.md#langfuse-초기-설치와-애플리케이션-동기화)로 저장소를 준비합니다. 버킷 생성 Job이 성공하면 Web·Worker를 적용합니다.
-   9개 Application이 모두 Synced·Healthy가 되면 Gateway를 등록하고 같은 상태가 될 때까지 기다립니다.
+   10개 Application을 매 회차 병렬 조회합니다. 먼저 정상화된 대상도 다시 확인하며 같은 회차에 10개 모두 동기화 작업이 성공하고 Synced·Healthy여야 다음 단계로 넘어갑니다.
 6. 설치 도구는 [GitHub 실행 API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)가 반환한 실행 ID로 `govbiz-eks/v1.<실행 ID>.1`을 찾습니다. 발행 기록의 소스 SHA·AWS 대상·이미지 5개를 검증하고 등록 직전에 main과 필수 CI, 최신 원격 태그를 다시 확인합니다.
-7. 서비스 태그 5개가 모두 같은 최초 배포 커밋을 가리키는지 확인합니다. [서비스별 디렉터리](../../gitops/argocd/applications/eks/services/)에서 Ops·Catalog·AI·Core를 병렬 등록합니다. 네 Application이 같은 조회 회차에 모두 최초 배포 커밋으로 동기화되고 정상 상태가 되면 평가 실행기를 등록합니다. CodeBuild는 업무 태그 발행 후 등록 대기와 배포 결과 확인에 최초 설치에서 최대 100분(플랫폼 50분, Gateway 30분, 업무 검증 20분을 합한 공통 상한), 일반 배포에서 최대 20분을 사용합니다.
+7. 서비스 태그 5개가 모두 같은 최초 배포 커밋을 가리키는지 확인한 뒤 10개 Application의 상태를 다시 확인합니다. 재확인 중 이상이 생기면 남은 대기 시간 안에 복구를 기다리고 태그도 다시 검증합니다. [서비스별 디렉터리](../../gitops/argocd/applications/eks/services/)에서 Ops·Catalog·AI·Core를 병렬 등록합니다. 네 Application이 같은 조회 회차에 모두 최초 배포 커밋으로 동기화되고 정상 상태가 되면 평가 실행기를 등록합니다. CodeBuild는 업무 태그 발행 후 등록 대기와 배포 결과 확인에 최초 설치에서 최대 100분(기존 공통 상한 유지), 일반 배포에서 최대 20분을 사용합니다.
    EKS의 PreSync가 빈 Ops DB를 초기화하고, PostSync가 실행 환경을 확인합니다.
    도구는 Argo의 Synced·Healthy를 확인합니다. 정확한 Git revision·이미지·hook·최종 CI는 Actions의 backend job에서 확인합니다.
    최초 설치 명령은 Vercel 전환을 제외합니다. 이후 일반 main 배포는 웹 전환까지 포함합니다.
@@ -96,15 +96,15 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 | --- | --- | --- |
 | 기반 | [foundation](../../gitops/argocd/applications/eks/foundation/) | 대상 커밋 동기화 후 소유권·스토리지 설정 확인 |
 | 권한 | [release-rbac](../../gitops/argocd/applications/eks/release-rbac/) | Synced·Healthy 및 실제 조회 권한 확인 후 배포 요청 |
-| 1 | [platform](../../gitops/argocd/applications/eks/platform/) | DB·외부 솔루션 9개가 모두 Synced·Healthy |
-| 2 | [gateway](../../gitops/argocd/applications/eks/gateway/) | Gateway가 Synced·Healthy이고 동기화 작업이 Succeeded |
-| 3 | [업무 서비스 4개](../../gitops/argocd/applications/eks/services/) | 병렬 등록 후 네 서비스 모두 동기화 작업이 Succeeded이고 Synced·Healthy |
-| 4 | [평가 실행기](../../gitops/argocd/applications/eks/services/evaluation-runner/) | 실행기 동기화와 PostSync 성공 및 정상 상태 확인 |
-| 5 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
+| 1 | [platform](../../gitops/argocd/applications/eks/platform/) | Gateway와 병렬 등록 후 10개 모두 Succeeded·Synced·Healthy |
+| 1 | [gateway](../../gitops/argocd/applications/eks/gateway/) | DB·외부 솔루션과 병렬 등록 후 동일한 10개 상태 확인 |
+| 2 | [업무 서비스 4개](../../gitops/argocd/applications/eks/services/) | 병렬 등록 후 네 서비스 모두 동기화 작업이 Succeeded이고 Synced·Healthy |
+| 3 | [평가 실행기](../../gitops/argocd/applications/eks/services/evaluation-runner/) | 실행기 동기화와 PostSync 성공 및 정상 상태 확인 |
+| 4 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
 
 최초 설치에서는 업무 서비스 배포 성공 후 GitHub Actions의 [pre-build-check](continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)가 Application 15개의 상태를 병렬 조회하고 플랫폼 10개의 배포 리비전을 확인합니다. 웹 빌드와 도메인 전환은 생략합니다.
 
-플랫폼 9개를 함께 등록하고 최대 50분 대기합니다. Langfuse 버킷 Job 6회에 각 5분, Argo CD 재시도 간격 합계 12분 30초와 준비 시간을 고려했습니다. 이후 Gateway와 AWS 준비 후 별도로 등록하는 Cluster Autoscaler는 각각 최대 30분 기다립니다. CodeBuild의 전체 실행 상한 120분에는 이미지 빌드와 업로드 시간도 포함됩니다.
+DB·외부 솔루션과 Gateway의 대기 시간은 동시에 시작합니다. Gateway는 30분 안에 준비되어야 하며 10개 전체의 동기화 대기 상한은 50분입니다. Langfuse 버킷 Job 6회에 각 5분, Argo CD 재시도 간격 합계 12분 30초와 준비 시간을 고려했습니다. AWS 준비 후 별도로 등록하는 Cluster Autoscaler는 최대 30분 기다립니다. CodeBuild의 전체 실행 상한 120분에는 이미지 빌드와 업로드 시간도 포함됩니다.
 
 Argo CD가 최초 시도 후 최대 5회 재시도합니다. 설치 스크립트는 다시 등록하지 않고 진행 중인 작업이 끝나고 `Succeeded`·`Synced`·`Healthy`가 확인될 때까지 기다립니다. 플랫폼이나 Gateway가 최종 실패(`Failed`·`Error`)하거나 시간 초과하면 업무 서비스 등록 전에 중단합니다. 설치 스크립트의 시간 초과는 Argo CD 작업을 취소하지 않습니다.
 
@@ -118,7 +118,7 @@ HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/app
 - 설치 라벨을 기록할 때 UID와 `resourceVersion`을 함께 보냅니다. 조회 이후 교체되거나 변경된 리소스는 덮어쓰지 않습니다.
 - 한 단계의 일부만 생성됐다면 해당 단계에만 `kubectl kustomize`를 실행합니다. 누락된 항목에만 설치 라벨과 최종 설정을 포함해 `kubectl create -f -`로 생성합니다. 이름이 충돌해도 기존 항목을 수정하거나 삭제하지 않습니다.
 
-여러 리소스 생성은 하나의 트랜잭션이 아닙니다. 일부만 생성된 경우 원인을 해결한 뒤 같은 설정 파일로 다시 실행합니다.
+Gateway와 플랫폼은 서로 독립적으로 등록됩니다. 한쪽만 성공하면 성공한 쪽을 유지하며 다른 쪽의 누락된 리소스만 다시 생성합니다. 일부만 생성된 경우 원인을 해결한 뒤 같은 설정 파일로 다시 실행합니다.
 다른 설치의 namespace·Secret·PVC 등을 자동 인계하거나 삭제하지 않습니다.
 일부 Deployment만 있거나 동기화 이력이 있는 앱의 Deployment가 전부 사라진 경우에는 자동 신규 설치로 처리하지 않습니다.
 - 업무 AppProject만 생성됐다면 새 실행의 태그를 확인한 뒤 누락된 Application을 등록합니다. 네 서비스 중 어느 하나만 먼저 등록됐거나 평가 실행기 Application이 남아 있어도 최초 발행을 반복하지 않습니다. 예를 들어 Catalog 등록 후 Ops 생성이 실패하면 새 평가 실행기 등록을 중단하고 Catalog를 유지합니다. 필수 설치가 미완료라면 `target=platform`을 실행한 뒤 빠진 서비스만 등록하고 기존 태그의 동기화 결과를 확인합니다.

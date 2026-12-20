@@ -448,6 +448,49 @@ def sync_foundation(stages, installation, sha):
     check_foundation(stages["claims"], installation, registered=True, required=True)
 
 
+def register_platform(stages, installation, sha, account, run_id):
+    groups = ("platform", "gateway")
+    rows = [row for group in groups for row in stages[group]]
+    apps = [row for row in rows if row["kind"] == "Application"]
+
+    with ThreadPoolExecutor(max_workers=len(apps)) as pool:
+        # Check both groups before either writes. Each create still checks for races.
+        checks = [pool.submit(registration_state, row, installation) for row in rows]
+        for check in checks:
+            check.result()
+        check_source(sha)
+        registrations = [pool.submit(create_registrations, group, stages[group], installation)
+                         for group in groups]
+        for registration in registrations:
+            registration.result()
+
+        started = time.monotonic()
+        gateway_deadline = started + gitops.PLATFORM_SYNC_TIMEOUT
+        gateway_seen = False
+
+        def all_ready():
+            nonlocal gateway_seen
+            pending = {app["metadata"]["name"]: pool.submit(ready, [app]) for app in apps}
+            results = {name: task.result() for name, task in pending.items()}
+            gateway_ready = results[gitops.GATEWAY_APP]
+            if (not gateway_seen or not gateway_ready) and time.monotonic() >= gateway_deadline:
+                raise TimeoutError("Check Argo CD gateway")
+            gateway_seen = gateway_ready
+            return all(results.values())
+
+        wait_for(all_ready, "Check Argo CD platform and gateway", timeout=gitops.LANGFUSE_SYNC_TIMEOUT)
+        check_source(sha)
+        if run_id is None:
+            return None
+        # Publication and recovery can each take time. Recheck both before proceeding.
+        while True:
+            revision = first_release(sha, account, run_id)
+            if all_ready():
+                return revision
+            remaining = started + gitops.LANGFUSE_SYNC_TIMEOUT - time.monotonic()
+            wait_for(all_ready, "Recheck Argo CD platform and gateway", timeout=remaining)
+
+
 def register_services(installation, revision):
     pairs = {service: registration_names([name]) for service, name in gitops.APPS.items()}
 
@@ -490,35 +533,22 @@ def install(stages, installation, argo, sha, account):
     for row in stages["secrets"]:
         if row["metadata"]["namespace"] != "argocd":
             create_once(row, installation)
-    run_id = None
-    for stage in ("platform", "gateway", "apps"):
-        rows = stages[stage]
-        check_source(sha)
-        revision = None
-        if stage == "platform":
-            sync_release_rbac(installation, sha)
-            # Check every owner before dispatch. Any application may have registered first.
-            existing = False
-            for row in stages["apps"]:
-                state = registration_state(row, installation)
-                if row["kind"] == "Application" and state is not None:
-                    existing = True
-            if not existing:
-                run_id = start_bootstrap()
-            else:
-                dispatch("platform")
-            wait_for_platform(sha, run_id)
-        elif stage == "apps" and run_id is not None:
-            revision = first_release(sha, account, run_id)
-        if stage == "apps":
-            register_services(installation, revision)
-            continue
-        create_registrations(stage, rows, installation)
-        # Gateway backoff alone takes 12m30s. Leave time for the sync attempts as well.
-        if stage == "gateway":
-            wait_for(lambda: ready(rows), "Check Argo CD gateway", timeout=gitops.PLATFORM_SYNC_TIMEOUT)
-        else:
-            wait_for(lambda: ready(rows), "Check Argo CD platform", timeout=gitops.LANGFUSE_SYNC_TIMEOUT)
+    check_source(sha)
+    sync_release_rbac(installation, sha)
+    # Check every owner before dispatch. Any application may have registered first.
+    existing = False
+    for row in stages["apps"]:
+        state = registration_state(row, installation)
+        if row["kind"] == "Application" and state is not None:
+            existing = True
+    if existing:
+        dispatch("platform")
+        run_id = None
+    else:
+        run_id = start_bootstrap()
+    wait_for_platform(sha, run_id)
+    revision = register_platform(stages, installation, sha, account, run_id)
+    register_services(installation, revision)
 
 
 def check_source(sha):

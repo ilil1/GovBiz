@@ -58,6 +58,8 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/gitops/scripts/release/platform_release.py",
             "infrastructure/gitops/argocd/release-rbac/release-rbac.yaml",
             "infrastructure/gitops/argocd/applications/eks/gateway/govbiz-api-gateway.yaml",
+            "infrastructure/gitops/argocd/applications/eks/gateway/Kustomization",
+            "infrastructure/gitops/argocd/applications/eks/platform/Kustomization",
             "infrastructure/gitops/tests/test_eks_release.py",
             "infrastructure/gitops/tests/test_platform_release.py",
             "infrastructure/gitops/scripts/validation/check_kubernetes.py",

@@ -18,7 +18,7 @@ Argo CD는 서비스별 배포 태그에서 `infrastructure/gitops/applications/
 Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `deploy/values/eks/<제품>/<차트 버전>`의
 values를 연결합니다. 신규 설치 시 기존 리소스와의 이름 충돌을 검사합니다.
 빈 EKS에서는 [신규 설치 도구](bootstrap.md)가 단일 워크플로로 플랫폼과 업무 배포 설정을 함께 발행합니다.
-플랫폼과 Gateway 동기화 후 최초 태그 5개를 검증하고 [서비스별 Application](../../gitops/argocd/applications/eks/services/) 중 Ops·Catalog·AI·Core를 병렬 등록합니다. 네 서비스가 모두 정상화되면 평가 실행기를 등록합니다.
+DB·외부 솔루션 9개와 API Gateway를 병렬 등록합니다. 10개가 모두 정상 동기화되면 최초 태그 5개를 검증하고 인프라 상태를 재확인한 뒤 [서비스별 Application](../../gitops/argocd/applications/eks/services/) 중 Ops·Catalog·AI·Core를 병렬 등록합니다. 네 서비스가 모두 정상화되면 평가 실행기를 등록합니다.
 제품별 필수 Secret과 PVC는 [공식 차트 설치 조건](../../gitops/docs/platform-argo.md#공식-차트-신규-설치)을 참고합니다.
 
 [자동 배포 workflow](../../../.github/workflows/eks-release.yml)는 `ilil1/GovBiz`의 `main`과
@@ -150,7 +150,7 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 
 ## 최초 설치와 배포 검증
 
-[bootstrap.py](../scripts/bootstrap.py)는 Git에 선언된 AppProject와 Application을 [기반 리소스](../../gitops/cluster/eks/), 배포 검증 권한, 플랫폼, Gateway, 업무 서비스 순서로 등록합니다.
+[bootstrap.py](../scripts/bootstrap.py)는 Git에 선언된 AppProject와 Application을 [기반 리소스](../../gitops/cluster/eks/), 배포 검증 권한, 플랫폼과 Gateway 병렬 등록, 업무 서비스 순서로 등록합니다.
 최초 태그는 대상 Application 5개와 Deployment 5개가 클러스터에 하나도 없을 때만 발행합니다.
 다른 설치가 같은 이름을 사용하면 등록을 중단합니다. 중간에 실패하면 [같은 설치 설정으로 재시도](bootstrap.md#단계별-등록과-재시도)합니다.
 

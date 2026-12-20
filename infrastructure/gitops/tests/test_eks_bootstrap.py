@@ -300,7 +300,7 @@ class BootstrapTests(unittest.TestCase):
                 patch.object(fresh, "kube"),
                 patch.object(fresh, "check_source"),
                 patch.object(fresh, "dispatch") as dispatch,
-                patch.object(fresh, "ready", side_effect=[True, False, True] + [True] * 5),
+                patch.object(fresh, "ready", return_value=True),
                 patch.object(fresh.time, "sleep") as sleep,
             ):
                 if fail:
@@ -311,20 +311,110 @@ class BootstrapTests(unittest.TestCase):
                     with patch.object(fresh, "wait_for", wraps=fresh.wait_for) as wait:
                         fresh.install(self.rows, "id", "manifest", "sha", "account")
                     self.assertGreater(wait.call_args_list[0].kwargs["timeout"], 6 * 300 + 750)
-                    self.assertEqual(wait.call_args_list[1].kwargs["timeout"], 1800)
-                    sleep.assert_called_once_with(10)
+                    sleep.assert_not_called()
                     first.assert_called_once_with("sha", "account", 123)
                     dispatch.assert_not_called()
                 start.assert_called_once_with()
                 platform.assert_called_once_with("sha", 123)
-                stages = ["platform"] if fail else ["platform", "gateway", *fresh.gitops.ORDER]
+                stages = ["platform", "gateway"] if fail else ["platform", "gateway", *fresh.gitops.ORDER]
                 actual = [item.args for item in create.call_args_list]
                 self.assertCountEqual(actual, [
                     (stage, fresh.registration_names([fresh.gitops.APPS[stage]]) if stage in fresh.gitops.APPS
                      else self.rows[stage], "id") for stage in stages])
                 if not fail:
-                    self.assertEqual([item[0] for item in actual[:2]], ["platform", "gateway"])
+                    self.assertCountEqual([item[0] for item in actual[:2]], ["platform", "gateway"])
                     self.assertEqual(actual[-1][0], fresh.gitops.RUNNER)
+
+    def test_platform_and_gateway_overlap_and_require_ten_healthy_in_one_poll(self):
+        registrations = Barrier(2, timeout=5)
+        checks = Barrier(10, timeout=5)
+        polls = {r["metadata"]["name"]: 0 for stage in ("platform", "gateway")
+                 for r in self.rows[stage] if r["kind"] == "Application"}
+        self.assertEqual(len(polls), 10)
+
+        def create(stage, rows, installation):
+            self.assertEqual(rows, self.rows[stage])
+            registrations.wait()
+
+        def ready(rows):
+            name = rows[0]["metadata"]["name"]
+            checks.wait()
+            polls[name] += 1
+            return (name, polls[name]) not in {("govbiz-data-redis", 1), ("govbiz-api-gateway", 2),
+                                                ("govbiz-observability", 4)}
+
+        release_polls = []
+
+        def release(*args):
+            release_polls.append(set(polls.values()))
+            return "rev"
+
+        with (patch.object(fresh, "check_source"), patch.object(fresh, "registration_state", return_value=None),
+              patch.object(fresh, "create_registrations", side_effect=create),
+              patch.object(fresh, "ready", side_effect=ready), patch.object(fresh.time, "sleep"),
+              patch.object(fresh, "first_release", side_effect=release)):
+            self.assertEqual(fresh.register_platform(self.rows, "ours", "sha", "account", 123), "rev")
+        self.assertEqual(release_polls, [{3}, {5}])
+        self.assertEqual(set(polls.values()), {6})
+
+    def test_failed_platform_or_gateway_stops_before_service_tags(self):
+        for failed in ("govbiz-api-gateway", "govbiz-data-redis"):
+            def kube(*args):
+                phase = "Failed" if args[4] == failed else "Succeeded"
+                return json.dumps({"status": {"operationState": {"phase": phase}, "health": {"status": "Healthy"},
+                                              "sync": {"status": "Synced"}}})
+
+            with (self.subTest(failed=failed), patch.object(fresh, "check_source"),
+                  patch.object(fresh, "registration_state", return_value=None),
+                  patch.object(fresh, "create_registrations"), patch.object(fresh, "kube", side_effect=kube),
+                  patch.object(fresh, "first_release") as first, self.assertRaisesRegex(ValueError, failed)):
+                fresh.register_platform(self.rows, "ours", "sha", "account", 123)
+            first.assert_not_called()
+
+    def test_platform_owner_conflict_prevents_both_creates(self):
+        for conflict in ("govbiz-api-gateway", "govbiz-data-redis"):
+            def owner(row, installation):
+                if row["metadata"]["name"] == conflict:
+                    raise ValueError("foreign owner")
+
+            with (self.subTest(conflict=conflict), patch.object(fresh, "registration_state", side_effect=owner),
+                  patch.object(fresh, "create_registrations") as create, self.assertRaisesRegex(ValueError, "foreign")):
+                fresh.register_platform(self.rows, "ours", "sha", "account", None)
+            create.assert_not_called()
+
+    def test_gateway_deadline_and_late_platform_readiness(self):
+        for delayed in ("govbiz-api-gateway", "govbiz-observability"):
+            now = [0]
+
+            def ready(rows):
+                return rows[0]["metadata"]["name"] != delayed or now[0] > 1800
+
+            with (self.subTest(delayed=delayed), patch.object(fresh, "check_source"),
+                  patch.object(fresh, "registration_state", return_value="registered"),
+                  patch.object(fresh, "create_registrations"), patch.object(fresh, "ready", side_effect=ready),
+                  patch.object(fresh.time, "monotonic", side_effect=lambda: now[0]),
+                  patch.object(fresh.time, "sleep", side_effect=lambda _: now.__setitem__(0, now[0] + 900))):
+                if delayed == "govbiz-api-gateway":
+                    with self.assertRaisesRegex(TimeoutError, "gateway"):
+                        fresh.register_platform(self.rows, "ours", "sha", "account", None)
+                    self.assertEqual(now[0], 1800)
+                else:
+                    fresh.register_platform(self.rows, "ours", "sha", "account", None)
+                    self.assertEqual(now[0], 2700)
+
+    def test_gateway_partial_registration_reuses_owned_platform(self):
+        def state(row, installation):
+            if row["metadata"]["name"] == "govbiz-api-gateway" and row["kind"] == "Application":
+                return None
+            return "registered"
+
+        with (patch.object(fresh, "registration_state", side_effect=state), patch.object(fresh, "check_source"),
+              patch.object(fresh, "create_once") as create, patch.object(fresh, "ready", return_value=True),
+              patch.object(fresh, "kube", side_effect=lambda *args: subprocess.check_output(["kubectl", *args]))):
+            fresh.register_platform(self.rows, "ours", "sha", "account", None)
+        create.assert_called_once()
+        self.assertEqual(create.call_args.args[0]["kind"], "Application")
+        self.assertEqual(create.call_args.args[0]["metadata"]["name"], "govbiz-api-gateway")
 
     def test_parallel_registration_waits_for_all_four_in_the_same_poll(self):
         services = {"ops-service", "catalog-service", "ai-service", "core-service"}
@@ -415,7 +505,7 @@ class BootstrapTests(unittest.TestCase):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "create_registrations") as create,
-            patch.object(fresh, "registration_state", side_effect=["registered", None] * 5),
+            patch.object(fresh, "registration_state", side_effect=lambda row, _: "registered" if row["kind"] == "AppProject" else None),
             patch.object(fresh, "start_bootstrap", return_value=123),
             patch.object(fresh, "wait_for_platform"),
             patch.object(fresh, "first_release", side_effect=ValueError("wrong release")),
@@ -425,7 +515,7 @@ class BootstrapTests(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "wrong release"),
         ):
             fresh.install(self.rows, "id", "manifest", "sha", "account")
-        self.assertEqual([call.args[0] for call in create.call_args_list], ["platform", "gateway"])
+        self.assertCountEqual([call.args[0] for call in create.call_args_list], ["platform", "gateway"])
 
     def test_provision_prepares_cluster_before_dispatch(self):
         sha = "a" * 40
