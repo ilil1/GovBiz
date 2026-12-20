@@ -242,16 +242,18 @@ class EksReleaseTests(unittest.TestCase):
         backend = w["jobs"]["backend"]
         self.assertNotIn("id-token", backend["permissions"])
         self.assertEqual(backend["environment"], "eks-production")
-        self.assertEqual(backend["needs"], ["gate", "platform"])
+        self.assertEqual(backend["needs"], "gate")
+        self.assertEqual(w["jobs"]["platform"]["needs"], "gate")
+        self.assertNotIn("needs.platform", str(backend))
+        self.assertEqual(backend["permissions"]["actions"], "read")
         for target in ("platform", "bootstrap"):
             self.assertIn(f"inputs.target != '{target}'", backend["if"])
         self.assertIn("needs.gate.outputs.ready == 'true'", backend["if"])
-        self.assertEqual(backend["env"]["GATEWAY_CHANGED"], "${{ needs.platform.outputs.gateway }}")
+        self.assertNotIn("GATEWAY_CHANGED", backend["env"])
         initial = w["jobs"]["bootstrap-backend"]
         self.assertEqual(initial["needs"], "gate")
         self.assertEqual(initial["if"], "needs.gate.outputs.ready == 'true' && inputs.target == 'bootstrap'")
         self.assertEqual(initial["steps"], backend["steps"])
-        self.assertEqual(initial["env"]["GATEWAY_CHANGED"], "false")
         self.assertEqual(initial["env"]["EKS_RELEASE_TARGET"], "bootstrap")
         self.assertEqual(initial["timeout-minutes"], "165")
         self.assertEqual(
@@ -353,7 +355,7 @@ class EksReleaseTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", pre_build_check)
         self.assertNotIn("continue-on-error", verify)
         self.assertEqual(w["jobs"]["platform"]["if"], "needs.gate.outputs.ready == 'true'")
-        self.assertEqual(backend["timeout-minutes"], "${{ needs.platform.outputs.gateway == 'true' && 195 || 120 }}")
+        self.assertEqual(backend["timeout-minutes"], "195")
         self.assertEqual(backend["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
         self.assertEqual(w["on"]["workflow_dispatch"]["inputs"]["target"]["options"], ["all", "platform", "eks", "bootstrap"])
         steps = "\n".join(s.get("run", "") for s in web["steps"])

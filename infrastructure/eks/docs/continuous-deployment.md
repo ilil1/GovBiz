@@ -44,12 +44,14 @@ EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행�
 ```mermaid
 flowchart LR
     A[main · 동일 SHA 필수 CI] --> L[platform · 변경 대상 결정]
-    L --> B[backend · CodeBuild 업무 배포]
+    A --> B[backend · CodeBuild 업무 변경 감지]
+    L -->|설정 발행 성공| OKP[같은 실행 회차의 platform 성공 및 최신 CI 확인]
+    L -->|발행 실패| AB
     L -->|일반 Helm 변경| N[DB와 외부 서비스별 Helm 자동 동기화]
     L -->|복구 허용 설정 변경| PS[platform-sync · Application별 배포 및 확인]
     PS -->|해당 리비전 실패| PR[실패한 대상의 이전 설정으로 복구 태그 또는 커밋 발행]
     PR -->|필수 Application| RV
-    B --> PG{Gateway 변경}
+    OKP --> PG{Gateway 변경}
     PG -->|변경| DEP[변경된 Core·Ops 완료 대기 · 공동 배포 시 실행기 포함]
     DEP --> GW[설치된 Core·Ops와 이전 및 신규 Gateway 라우팅 검증]
     GW --> M[Gateway 태그 발행 · Argo CD 동기화]
@@ -59,8 +61,10 @@ flowchart LR
     P -->|있음| C{새 이미지 빌드 필요}
     C -->|예| U[최대 2개 병렬 빌드]
     U -->|각 이미지 빌드가 끝나는 즉시| V[이미지별 CI 재확인 · ECR 최대 2개 병렬 업로드]
-    V -->|서비스별 digest 확인| D{함께 변경된 Ops와 실행기인가}
-    C -->|설정만 변경 · 기존 digest 재사용| D
+    V -->|서비스별 digest 확인| IMG[해당 이미지 준비]
+    C -->|설정만 변경 · 기존 digest 재사용| IMG
+    OKP & IMG --> BOTH[플랫폼 발행과 해당 이미지 준비 모두 완료]
+    BOTH --> D{함께 변경된 Ops와 실행기인가}
     D -->|아니요| E[해당 서비스만 설정 검증 · 태그 발행]
     E -->|Core| F[Core 동기화]
     E -->|Catalog| G[Catalog 동기화]
@@ -80,7 +84,7 @@ flowchart LR
     RB --> RV[Argo CD 복구 결과 검증]
     RV --> AB[웹 전환 차단]
     F & G & H & R & S -->|성공| J[선택한 모든 앱의 리비전 · 훅 · 이미지 검증 완료]
-    P -->|없음| T[최신 main과 필수 CI 재확인]
+    P -->|없음| T[platform 성공과 최신 main 및 필수 CI 확인]
     J --> T
     T --> W[업무·Gateway 및 필요한 platform-sync 모두 성공]
     PG -->|미변경| W
@@ -107,10 +111,14 @@ flowchart LR
 정책이 영향 없음을 별도로 입증한 job의 생략만 기존 CI 정책대로 처리한다.
 
 같은 검증을 통과한 `platform` 작업은 GitHub 실행기에서 [Gateway와 데이터 저장소·외부 도구](../../gitops/docs/platform-argo.md)의
-입력을 비교한다. 최초 설치에서는 Gateway를 포함해 변경된 대상에 태그를 발행한다. 이후에는 자동 복구가 가능한 Helm 대상을 `platform-sync`에, Gateway 변경 여부를 일반 배포의 `backend` 또는 플랫폼 단독 배포의 `gateway`에 전달한다. 나머지 변경 대상의 태그는 `platform`이 발행한다. Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
+입력을 비교한다. 최초 설치에서는 Gateway를 포함해 변경된 대상에 태그를 발행한다. 이후에는 자동 복구가 가능한 Helm 대상을 `platform-sync`에, 플랫폼 단독 배포의 Gateway 변경 여부를 `gateway`에 전달한다. 일반 배포의 `backend`는 직전 Gateway 태그와 이번 소스의 Base·Overlay를 직접 비교한다. 나머지 변경 대상의 태그는 `platform`이 발행한다. Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
 고정 버전 차트와 제품별 values 브랜치를 연결한다.
 Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다.
 이 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
+
+일반 배포는 `gate` 통과 후 `platform`과 `backend`를 동시에 시작한다. CodeBuild는 플랫폼 설정 발행 중에도 서비스 변경 감지, Docker 빌드와 ECR 업로드를 진행한다.
+`gitops.py`는 GitHub Actions API에서 같은 실행 ID와 시도 번호의 `platform` 작업을 10초 간격으로 최대 15분간 확인한다. 성공 후 최신 main과 필수 CI를 재확인해야 업무 서비스·평가 실행기·Gateway 태그를 발행할 수 있다. 기존 이미지 재사용에도 같은 조건을 적용한다. 이때 DB·외부 솔루션의 동기화 완료까지 기다리지는 않는다.
+
 ### 웹 빌드 전 상태 및 배포 리비전 검증
 
 일반 자동 배포와 `target=all`에서는 `platform`이 성공하고 Gateway를 포함한 `backend`와 필요한 `platform-sync`가 모두 성공하면 CodeBuild에서 `gitops.py pre-build-check`를 실행한다.
@@ -167,7 +175,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
   클러스터에는 지정한 Application·Deployment의 조회 권한만 가진다.
   `gitops.py deploy`는 빌드 전에 배포 권한과 설치 상태를 확인한다. 기존 앱 교체 권한이 남아 있거나 앱이 정지된 경우 발행을 차단한다.
   Docker 빌드 때문에 privileged 모드를 사용한다. [CloudFormation 스택](../cloudformation/release-stack.yaml)을 반영하면 동일 프로젝트에서 실행기 2개까지 병렬로 사용한다. 운영 워크플로는 한 번에 한 회차만 진행한다.
-  프로젝트 상한은 195분이며 Gateway가 변경된 일반 배포에만 업무 작업 120분과 Gateway 75분을 합한 시간을 허용한다. Gateway 변경이 없으면 업무 작업은 120분, `platform-sync`는 115분, 최초 설치의 `bootstrap-backend`는 165분이다.
+  일반 배포의 `backend`는 시작 시점에 Gateway 변경 여부가 확정되지 않아 프로젝트 상한인 195분을 적용한다. `platform-sync`는 115분, 최초 설치의 `bootstrap-backend`는 165분이다.
   기존 프로젝트는 워크플로 적용 전에 스택을 업데이트하고 리전의 동시 빌드 할당량과 서브넷 여유를 확인한다. 기존 한도가 1이면 두 작업 중 하나가 대기하거나 대기 시간 초과로 실패할 수 있다.
   같은 작업 안에서 [release.py](../scripts/release.py)가 Docker 빌드 최대 2개와 ECR 업로드 최대 2개를 동시에 진행한다.
   예를 들어 Core를 빌드하는 동안 먼저 완성된 Catalog 이미지를 올리면서 다음 서비스의 빌드를 시작할 수 있다.
@@ -212,7 +220,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
    - 로컬·통합 테스트 Overlay와 Gateway 변경은 업무 서비스 5개의 배포를 유발하지 않는다.
 2. 기존 배포 리비전과 필수 CI를 확인한 후 [release.py](../scripts/release.py)를 호출한다. 동일 커밋의 이미지가 ECR에 있으면 그 digest를 재사용한다. 나머지는 서비스별로 최대 2개씩 빌드한다.
 3. 빌드가 끝난 이미지부터 최대 2개씩 업로드한다. 업로드 직전에 최신 main과 필수 CI를 확인한다. 업로드한 서비스의 `git-<전체 SHA>` 태그에서 digest를 확인하면 해당 서비스의 배포 준비를 시작한다. 배포 확인 중에도 다른 빌드와 업로드는 계속된다.
-4. Core·Catalog·AI는 각각 자기 이미지가 준비되면 Kustomize 결과와 현재 설치 상태를 검증한다. 태그 발행 직전에 ECR digest와 필수 CI를 다시 확인한다. 예를 들어 AI 업로드 중에 Core 태그가 발행되면 Argo CD가 바로 Core 동기화를 시작할 수 있다.
+4. 같은 회차의 `platform` 발행 성공과 최신 CI 확인이 끝나야 서비스 배포를 시작한다. Core·Catalog·AI는 각각 자기 이미지가 준비되면 Kustomize 결과와 현재 설치 상태를 검증한다. 태그 발행 직전에 ECR digest와 필수 CI를 다시 확인한다. 예를 들어 AI 업로드 중에 Core 태그가 발행되면 Argo CD가 바로 Core 동기화를 시작할 수 있다.
 5. Ops와 평가 실행기가 함께 바뀌면 둘 다 준비된 뒤 같은 배포 커밋을 만든다. Ops 태그를 먼저 발행하고 PreSync·동기화·실제 배포 결과가 확인돼야 실행기 태그를 발행한다. 한쪽만 바뀌면 해당 앱이 PreSync와 PostSync를 모두 맡는다.
 6. 이번에 배포한 서비스와 같은 소스 SHA로 이미 배포된 서비스의 Git 리비전, 훅과 실제 이미지를 확인한다. 최종 CI 검사와 플랫폼 발행, 변경·미확인 플랫폼의 동기화 검증이 모두 성공해야 웹 전환을 진행한다.
 
@@ -244,7 +252,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 #### Helm 설정의 조건부 자동 롤백
 
-[platform_release.py](../../gitops/scripts/release/platform_release.py)는 각 Application의 마지막 태그와 이번 커밋의 입력을 비교한다. 최초 설치는 기존 순서를 유지한다. 일반 배포에서는 `platform` 성공 직후 [platform-sync](../scripts/platform_rollout.py)와 `backend`를 병렬 실행한다. 조건부 복구 대상이 없으면 `platform-sync`를 생략한다. 플랫폼 단독 배포는 `backend`를 생략한다. 기존 EKS 읽기 권한과 Git 발행 권한을 사용한다.
+[platform_release.py](../../gitops/scripts/release/platform_release.py)는 각 Application의 마지막 태그와 이번 커밋의 입력을 비교한다. 최초 설치는 기존 순서를 유지한다. 일반 배포에서는 `platform` 발행 성공 후 [platform-sync](../scripts/platform_rollout.py)와 이미 시작한 `backend`의 서비스 배포를 병렬로 진행한다. 조건부 복구 대상이 없으면 `platform-sync`를 생략한다. 플랫폼 단독 배포는 `backend`를 생략한다. 기존 EKS 읽기 권한과 Git 발행 권한을 사용한다.
 
 | 변경 범위 | 처리 |
 |---|---|
@@ -267,7 +275,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 | 변경된 업무 대상 | Gateway 시작 조건 |
 | --- | --- |
-| Core·Ops 모두 미변경 | 설치 상태와 배포 기준 확인 직후 시작한다. Catalog·AI·실행기 단독 배포나 Helm 작업은 기다리지 않는다. |
+| Core·Ops 모두 미변경 | 플랫폼 발행 성공과 설치 상태, 배포 기준을 확인한 뒤 시작한다. Catalog·AI·실행기 단독 배포나 Helm 작업은 기다리지 않는다. |
 | Core 또는 Ops 변경 | 변경된 대상의 배포 및 리비전 검증 성공을 기다린다. 둘 다 바뀌면 양쪽 모두 확인한다. |
 | Ops·실행기 공동 변경 또는 중단된 공동 배포 재개 | Ops가 다시 복구될 수 있으므로 실행기 PostSync와 검증까지 성공해야 한다. |
 
@@ -317,6 +325,7 @@ Ops가 변경되지 않은 실행기 배포에 적용한다. 같은 워크플로
 
 ### 부분 실패와 재시도
 
+- 플랫폼 발행 실패·취소·조회 오류·시간 초과 시 업무와 Gateway 태그를 발행하지 않는다. ECR에 이미 올라간 이미지는 재사용할 수 있다. `backend`를 재시도할 때는 같은 시도에 `platform`도 포함되도록 전체 워크플로를 다시 실행한다.
 - 실패를 감지하면 대기 중인 빌드·업로드와 후속 태그 발행을 중단하고 웹 전환을 차단한다. 이미 발행된 태그의 동기화는 계속될 수 있다. 성공한 서비스와 ECR 이미지는 유지한다.
 - 같은 최신 main 커밋으로 배포를 다시 실행하면 각 Application의 실제 동기화 커밋에서 배포 기록을 읽는다. 반영된 서비스는 건너뛰고 ECR에 남은 이미지는 재사용한다. 새 이미지가 필요한 서비스만 다시 빌드한다.
 - Ops가 성공하고 실행기 태그 발행 전에 중단된 경우 기존 Ops 배포 커밋의 소스 SHA, 두 이미지, 실행기 설정과 이전 리비전을 대조한다. 일치하면 원래 배포 ID로 실행기 태그만 발행한다. 이때 PostSync가 원래 중지한 평가 접수를 복구할 수 있다.

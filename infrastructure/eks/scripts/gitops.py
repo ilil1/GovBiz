@@ -1501,7 +1501,39 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
     return record
 
 
-def deploy(sha, plan, receipt, *, gateway=False):
+def gateway_changed(sha):
+    previous = platform_release.latest_tags(ROOT, "eks")["api-gateway"][1]
+    paths = platform_release.GATEWAY_PATHS
+    return platform_release.gateway_inputs(tracked_files(ROOT, sha, paths)) != platform_release.gateway_inputs(
+        tracked_files(ROOT, previous, paths), previous=True,
+    )
+
+
+def wait_for_platform(sha, failed, timeout=900):
+    """Only the platform job in this workflow attempt may unlock deployment."""
+    with diagnostic_stage("wait.platform"):
+        try:
+            run = int(os.environ["GITHUB_RUN_ID"])
+            attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+            release.require(min(run, attempt) > 0, "Invalid workflow attempt")
+            path = f"repos/{release.SOURCE}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"
+            deadline = time.monotonic() + timeout
+            while not failed.is_set() and time.monotonic() < deadline:
+                jobs = [job for job in release.gate.api(path)["jobs"] if job["name"] == "platform"]
+                release.require(len(jobs) <= 1, "Ambiguous platform job")
+                if jobs and jobs[0]["status"] == "completed":
+                    release.require(jobs[0]["conclusion"] == "success", "Platform publication failed")
+                    release.check(sha)
+                    release.require(not failed.is_set(), "Image preparation failed")
+                    return
+                failed.wait(min(10, max(0, deadline - time.monotonic())))
+            raise ValueError("Platform publication not confirmed")
+        except Exception:
+            failed.set()
+            raise
+
+
+def deploy(sha, plan, receipt):
     """Start independent deployments from digest notifications without occupying push slots."""
     check_checkout(sha)
     current = selection(sha)
@@ -1521,6 +1553,7 @@ def deploy(sha, plan, receipt, *, gateway=False):
     with diagnostic_stage("wait.settings"):
         settings = release_settings(ROOT, sha)
     check_baselines(plan, ORDER)
+    gateway = gateway_changed(sha)
     retry = pending_runner(sha, plan)
     selected = plan["deploy"]
     pair = [name for name in (OPS, RUNNER) if name in selected]
@@ -1545,6 +1578,7 @@ def deploy(sha, plan, receipt, *, gateway=False):
             gateway_task = pool.submit(run_gateway, required)
 
     def run_gateway(required):
+        platform.result()
         # Wait on the exact deployment futures, never just the image upload or tag push.
         expected = {name: plan["baselines"][name] for name in upstreams}
         for name, task in required.items():
@@ -1555,6 +1589,7 @@ def deploy(sha, plan, receipt, *, gateway=False):
             deploy_gateway(sha, receipt.with_name("gateway.json"), expected_upstreams=expected)
 
     def run(group, images):
+        platform.result()
         try:
             with diagnostic_stage("deploy.group", APPS[group[0]]):
                 return deploy_group(sha, plan, images, checks, settings,
@@ -1572,13 +1607,16 @@ def deploy(sha, plan, receipt, *, gateway=False):
                 tasks[group[0]] = pool.submit(run, group, {n: ready[n] for n in group})
                 schedule_gateway()
 
-    with ThreadPoolExecutor(max_workers=max(1, len(groups) + int(gateway))) as pool:
+    with ThreadPoolExecutor(max_workers=1 + len(groups) + int(gateway)) as pool:
+        # Never block the build/upload callbacks, even for immediately reusable digests.
+        platform = pool.submit(wait_for_platform, sha, failed)
         schedule_gateway()
         try:
             release.publish(sha, receipt, plan, on_ready=image_ready, failed=failed)
         except Exception:
             failed.set()
             raise
+        platform.result()
         records = {key: task.result() for key, task in tasks.items()}
         if gateway:
             release.require(gateway_task is not None, "Gateway dependencies not published")
@@ -1618,9 +1656,7 @@ def main():
             plan = json.loads(args.plan.read_text()) if args.plan else None
             with diagnostic_stage("preflight"):
                 preflight()
-            gateway = os.environ.get("GATEWAY_CHANGED", "false")
-            release.require(gateway in ("true", "false"), "Missing Gateway selection")
-            deploy(args.sha, plan, args.receipt, gateway=gateway == "true")
+            deploy(args.sha, plan, args.receipt)
 
 
 def cli():

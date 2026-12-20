@@ -78,12 +78,13 @@ jobs:
           gh auth setup-git
           python3 -B infrastructure/gitops/scripts/release/platform_release.py --environment eks --sha "$SOURCE_SHA"
 
+  # Build alongside platform. gitops.py gates every deployment on platform success.
   backend:
-    needs: [gate, platform]
+    needs: gate
     if: needs.gate.outputs.ready == 'true' && inputs.target != 'platform' && inputs.target != 'bootstrap'
     # CodeBuild supplies a short-lived AWS service role. No GitHub AWS OIDC/key.
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
-    timeout-minutes: ${{ needs.platform.outputs.gateway == 'true' && 195 || 120 }}
+    timeout-minutes: 195
     environment: eks-production
     permissions:
       contents: write # Publish immutable per-service tags; no direct workload writes.
@@ -96,7 +97,6 @@ jobs:
       EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
       KUBECONFIG: /tmp/govbiz-eks-kubeconfig
       EKS_RELEASE_TARGET: ${{ inputs.target }}
-      GATEWAY_CHANGED: ${{ needs.platform.outputs.gateway }}
     steps: &backend-steps
       - &eks-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,12 +151,12 @@ jobs:
 
       - &gateway-evidence
         name: Save Gateway deployment and recovery revisions
-        if: always() && env.GATEWAY_CHANGED == 'true'
+        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: gateway-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gateway.json
-          if-no-files-found: warn
+          if-no-files-found: ignore
           retention-days: 30
 
   # First installation publishes all images alongside platform and leaves registration to bootstrap.py.
@@ -177,7 +177,6 @@ jobs:
       EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
       KUBECONFIG: /tmp/govbiz-eks-kubeconfig
       EKS_RELEASE_TARGET: bootstrap
-      GATEWAY_CHANGED: 'false'
     steps: *backend-steps
 
   platform-sync:
@@ -231,7 +230,6 @@ jobs:
       contents: write
       actions: read
     env:
-      GATEWAY_CHANGED: ${{ needs.platform.outputs.gateway }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
       AWS_REGION: ap-southeast-2
