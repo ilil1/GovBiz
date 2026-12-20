@@ -48,7 +48,7 @@ jobs:
     outputs:
       # Only target=platform hands off Gateway selection to a separate job.
       gateway: ${{ steps.publish.outputs.gateway }}
-      guarded: ${{ steps.publish.outputs.guarded }}
+      rollout_plan: ${{ steps.publish.outputs.rollout_plan }}
     if: needs.gate.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -184,7 +184,7 @@ jobs:
     needs: [gate, platform-publish]
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
-      needs.platform-publish.outputs.guarded != '' && needs.platform-publish.outputs.guarded != 'none' && inputs.target != 'bootstrap'
+      needs.platform-publish.outputs.rollout_plan != '{}' && inputs.target != 'bootstrap'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 115
     environment: eks-production
@@ -192,7 +192,7 @@ jobs:
       contents: write
       actions: read
     env:
-      GUARDED_PROFILES: ${{ needs.platform-publish.outputs.guarded }}
+      PLATFORM_ROLLOUT_PLAN: ${{ needs.platform-publish.outputs.rollout_plan }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
       AWS_REGION: ap-southeast-2
@@ -255,7 +255,7 @@ jobs:
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
       (needs.platform-rollout.result == 'success' || (needs.platform-rollout.result == 'skipped' &&
-      (inputs.target == 'bootstrap' || needs.platform-publish.outputs.guarded == 'none'))) &&
+      (inputs.target == 'bootstrap' || needs.platform-publish.outputs.rollout_plan == '{}'))) &&
       ((inputs.target == 'bootstrap' && needs.bootstrap-backend.result == 'success') ||
        (inputs.target != 'bootstrap' && needs.backend.result == 'success')) &&
       inputs.target != 'eks' && inputs.target != 'platform'

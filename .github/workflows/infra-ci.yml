@@ -218,7 +218,7 @@ jobs:
           kubectl kustomize official-charts/cluster-autoscaler/eks >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
       # test_check_kubernetes shares policy renders across tests and compares the integration CLI.
-      - name: Test EKS registration, parallel builds, platform-publish and platform-rollout dependencies, Gateway selection, rollback and web gates
+      - name: Test EKS registration, parallel builds, platform rollout plan handoff and retries, Gateway selection, rollback and web gates
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings
         run: |

@@ -144,31 +144,76 @@ def deploy(profile, sha, baseline, version, receipt, checks, *, timeout=None):
     raise ValueError("Restored previous settings; block promotion")
 
 
-def rollout(sha, selected, directory):
-    argo.check_checkout(sha)
-    release.require(not argo.bootstrap_release() and selected and selected <= APPS.keys(),
+def planned_baselines(plan, sha, run, attempt):
+    release.require(isinstance(plan, dict) and plan.get("sourceSha") == sha and release.gate.valid_sha(sha)
+                    and type(plan.get("runId")) is int and plan["runId"] == run and run > 0
+                    and type(plan.get("attempt")) is int and 0 < plan["attempt"] <= attempt,
+                    "Invalid platform rollout plan")
+    targets = plan.get("baselines")
+    release.require(isinstance(targets, dict) and targets and targets.keys() <= APPS.keys(),
                     "Invalid EKS platform selection")
+    baselines = {}
+    for name, target in targets.items():
+        version = target.get("version") if isinstance(target, dict) else None
+        release.require(isinstance(version, list) and len(version) == 2
+                        and all(type(n) is int and n > 0 for n in version)
+                        and tuple(version) < (run, 2 * plan["attempt"] - 1)
+                        and release.gate.valid_sha(target.get("sha")) and target["sha"] != sha,
+                        "Invalid platform baseline")
+        baselines[name] = (tuple(version), target["sha"])
+    return baselines
+
+
+def retry_completed(profile, baseline, current, sha, run, first_patch, patch):
+    """Accept only a previous attempt's exact forward or recovery tree."""
+    (tag_run, tag_patch), commit = current
+    release.require(tag_run == run and first_patch <= tag_patch < patch, "Platform tag superseded")
+    forward = tag_patch % 2 == 1
+    expected = sha if forward else baseline[1]
+    if commit != expected:
+        # Official values branches can carry a new commit with the same Git tree.
+        release.require(profile in platform.official.EKS_CHARTS and
+                        git_bytes(ROOT, "rev-parse", commit + "^{tree}") ==
+                        git_bytes(ROOT, "rev-parse", expected + "^{tree}"), "Unexpected platform retry revision")
+    if not forward:
+        return False
+    if profile == AUTOSCALER:
+        argo.warn_if_autoscaler_unhealthy()
+        return True
+    spec = application(profile)
+    revision = commit
+    if "sources" in spec:
+        branch = "refs/heads/" + spec["sources"][1]["targetRevision"]
+        refs = git_bytes(ROOT, "ls-remote", "--refs", argo.Fork(release.SOURCE).url, branch).decode().split()
+        release.require(refs == [commit, branch], "Values branch changed")
+        revision = [spec["sources"][0]["targetRevision"], commit]
+    release.require(argo.revision_synced(observe(profile, spec), revision), "Interrupted platform release")
+    return True
+
+
+def rollout(sha, plan, directory):
+    argo.check_checkout(sha)
+    release.require(not argo.bootstrap_release(), "Invalid EKS platform selection")
+    run, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
+    baselines = planned_baselines(plan, sha, run, attempt)
     checks = []
     release.check(sha, evidence=checks)
     argo.connect()
-    guarded = {}
-    changes = dict(platform.changed_profiles(ROOT, sha, "eks", selected, guarded=guarded))
-    latest = platform.latest_tags(ROOT, "eks")
-    # Only accept the original allowlist decision after a fresh checkout, including on retries.
-    release.require(changes.keys() == guarded.keys(), "Platform changes require review")
-    for profile in selected - changes.keys():
-        if profile == AUTOSCALER:
-            argo.warn_if_autoscaler_unhealthy()
+    version = (run, 2 * attempt - 1)
+    latest = argo.latest_tags_by_prefix({p: platform.tag_prefix(p, "eks") for p in baselines})
+    pending = {}
+    for profile, baseline in baselines.items():
+        current = latest[profile]
+        if current != baseline and retry_completed(profile, baseline, current, sha, run,
+                                                    2 * plan["attempt"] - 1, version[1]):
             continue
-        spec = application(profile)
-        commit = latest[profile][1]
-        rev = [spec["sources"][0]["targetRevision"], commit] if "sources" in spec else commit
-        release.require(argo.revision_synced(observe(profile, spec), rev), "Interrupted platform release")
+        pending[profile] = current
+    if not pending:
+        return
     directory.mkdir(parents=True, exist_ok=True)
-    version = (int(os.environ["GITHUB_RUN_ID"]), 2 * int(os.environ["GITHUB_RUN_ATTEMPT"]) - 1)
-    with ThreadPoolExecutor(max_workers=len(selected)) as pool:
-        jobs = {p: pool.submit(deploy, p, sha, latest[p], version, directory / (p + ".json"), checks)
-                for p in guarded}
+    with ThreadPoolExecutor(max_workers=len(pending)) as pool:
+        jobs = {p: pool.submit(deploy, p, sha, baseline, version, directory / (p + ".json"), checks)
+                for p, baseline in pending.items()}
         failed = []
         for profile, job in jobs.items():
             try:
@@ -186,4 +231,4 @@ if __name__ == "__main__":
     parser.add_argument("--sha", required=True)
     parser.add_argument("--receipts", type=Path, required=True)
     args = parser.parse_args()
-    rollout(args.sha, set(os.environ["GUARDED_PROFILES"].split(",")), args.receipts)
+    rollout(args.sha, json.loads(os.environ["PLATFORM_ROLLOUT_PLAN"]), args.receipts)

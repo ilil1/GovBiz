@@ -48,7 +48,7 @@ flowchart LR
     L -->|설정 발행 성공| OKP[같은 실행 회차의 platform-publish 성공 및 최신 CI 확인]
     L -->|발행 실패| AB
     L -->|일반 Helm 변경| N[DB와 외부 서비스별 Helm 자동 동기화]
-    L -->|복구 허용 설정 변경| PS[platform-rollout · Application별 배포 및 확인]
+    L -->|rollout_plan · 자동 복구 대상과 기준 리비전| PS[platform-rollout · Application별 배포 및 확인]
     PS -->|해당 리비전 실패| PR[실패한 대상의 이전 설정으로 복구 태그 또는 커밋 발행]
     PR -->|필수 Application| RV
     B --> PG{Gateway 변경}
@@ -111,7 +111,7 @@ flowchart LR
 학교 저장소나 다른 포크, main의 이전 SHA, 필수 검증 누락·실패·취소는 발행·배포를 허용하지 않는다.
 정책이 영향 없음을 별도로 입증한 job의 생략만 기존 CI 정책대로 처리한다.
 
-`platform-publish`는 GitHub 실행기에서 기반 환경과 배포 검증 권한, [DB·외부 솔루션](../../gitops/docs/platform-argo.md)의 변경을 확인한다. 일반 배포와 플랫폼 단독 배포에서는 조건부 자동 복구가 가능한 Helm 변경을 `platform-rollout`에 전달하고 나머지 플랫폼 설정을 직접 발행한다.
+`platform-publish`는 GitHub 실행기에서 기반 환경과 배포 검증 권한, [DB·외부 솔루션](../../gitops/docs/platform-argo.md)의 변경을 확인한다. 일반 배포와 플랫폼 단독 배포에서는 자동 복구가 가능한 Helm 변경을 한 번만 선정해 `rollout_plan` Job Output으로 전달하고 나머지 플랫폼 설정을 직접 발행한다.
 
 | EKS 배포 방식 | Gateway 변경 감지 | Gateway 태그 발행 |
 | --- | --- | --- |
@@ -269,11 +269,15 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 | Cluster Autoscaler | CPU·메모리와 노드 선택만 허용. 미설치 시 설정만 발행하고 설치된 경우에만 복구를 시도한다. 상태 이상은 기존처럼 경고로 처리한다. |
 | 이미지, 차트 버전·템플릿, Secret 참조, PVC, 환경변수, 데이터 옵션, 복제본, PDB, RBAC, 네트워크 정책, 검사 명령 등 | 하나라도 함께 바뀌면 그 Application은 기존 발행 절차를 따르고 자동으로 되돌리지 않는다. |
 
-1. CodeBuild가 변경 범위를 다시 계산한다. 직전 태그와 공식 차트의 values 브랜치, Application의 소스, 동기화 정책, `Synced`·`Healthy`·`Succeeded` 상태와 성공 리비전을 확인한다. 필수 대상의 이전 정상 상태를 확인하지 못하면 해당 태그를 발행하지 않는다.
+`platform-publish`가 작성하는 `rollout_plan`은 한 줄짜리 JSON이다. `sourceSha`는 이번 소스 커밋, `runId`와 `attempt`는 계획을 만든 실행과 시도 번호다. `baselines`에는 대상별 직전 태그의 버전 번호와 커밋 SHA를 기록한다. 예를 들어 Redis의 직전 태그가 `govbiz-data-eks/redis/v1.11.1`이면 `baselines.redis.version`은 `[11,1]`이다. 대상이 없으면 `{}`를 전달하고 해당 Job을 생략한다. 최초 설치는 이 절차를 건너뛴다.
+
+1. CodeBuild는 `PLATFORM_ROLLOUT_PLAN`을 읽고 실행 ID와 소스 SHA, 대상별 기준 태그와 커밋을 확인한다. 계획이 누락되거나 다른 실행의 태그로 바뀌면 배포를 차단한다. Helm 변경 범위와 복구 가능 여부는 다시 계산하지 않는다. 발행 직전 공식 차트의 values 브랜치, Application의 소스와 동기화 정책, `Synced`·`Healthy`·`Succeeded` 상태와 성공 리비전을 확인한다.
 2. 대상별로 병렬 실행한다. 발행 직전 최신 main과 필수 CI 근거를 다시 확인한다. 배포 태그는 `v1.<실행 ID>.<시도 번호 × 2 − 1>`이며 다음 짝수 번호를 복구용으로 예약한다.
 3. Argo CD가 최초 시도 후 최대 5회 재시도한다. 진행 중인 작업이 없고 이번 리비전의 동기화가 `Failed`·`Error`로 종료되거나 동기화 성공 후 배포 확인 기한인 30분(Langfuse 50분)이 지나도 `Degraded`·`Progressing`·`Missing`이면 한 번만 복구를 시도한다. 공식 차트는 차트 버전과 values 커밋이 모두 일치해야 한다. 조회 오류, 진행 중인 동기화, 다른 리비전의 실패나 새 배포가 확인되면 덮어쓰지 않는다.
 4. 자체 차트는 이전 정상 커밋을 가리키는 새 태그를 발행한다. 공식 차트는 실패한 배포 커밋 위에 직전 정상 Git 트리를 담은 복구 커밋을 만든다. 제품별 values 브랜치와 이력 태그를 한 번의 원자적 Git 푸시로 갱신한다. 다음 배포도 이 이력을 유지하면서 검증된 소스 트리를 반영한다.
 5. 복구 결과를 최대 30분(Langfuse 50분) 확인한다. 성공한 다른 Application은 유지한다. 필수 대상이 실패하면 복구에 성공해도 웹 전환을 차단한다. 동시에 실행 중인 업무 서비스와 Gateway는 각자 검증과 복구를 마치며 성공한 배포를 함께 되돌리지 않는다. `platform-rollout-<시도 번호>` 아티팩트의 제품별 JSON에서 `verified`는 배포 성공, `restored`는 이전 설정 복구 확인, `not-installed`는 미등록 Autoscaler의 설정 발행을 뜻한다.
+
+같은 워크플로의 후속 시도에서 이전 계획을 재사용하면 이미 성공한 필수 대상은 배포 리비전과 Argo CD 정상 상태를 확인한 뒤 건너뛴다. 복구된 대상은 직전 설정과 일치하는 복구 태그를 기준으로 다시 배포한다. 공식 차트는 values 브랜치 이력을 보존하기 위해 커밋 SHA가 달라질 수 있어 이때 Git 트리도 대조한다. 설치가 선택적인 Autoscaler의 상태 이상은 경고로 처리한다.
 
 설정 복구가 실제 Pod 복구를 보장하지는 않는다. 복구가 중단되면 Argo CD에서 실패 리비전, StatefulSet과 Pod 이벤트, 볼륨 연결 및 이미지 상태를 확인한다. PVC와 Secret을 삭제하거나 DB를 자동 복원하지 않는다.
 

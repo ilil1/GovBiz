@@ -1,6 +1,7 @@
 """Publish a tested source tag only for each changed Argo CD platform Application."""
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -324,7 +325,7 @@ def changed_profiles(root, sha, environment, selected=None, *, guarded=None):
                     and recoverable(profile, inputs(previous)[profile], current[profile])):
                 if profile in official.EKS_CHARTS:
                     official.package(current[profile][0], profile)
-                guarded[profile] = previous
+                guarded[profile] = {"version": version, "sha": previous}
             yield profile, version
 
 
@@ -356,7 +357,8 @@ def publish(root, url, sha, environment, run_id, attempt, recheck, *, target):
             if target == "platform":
                 changed = changes.pop("api-gateway", None) is not None
                 print("gateway=" + str(changed).lower(), file=output)
-            print("guarded=" + (",".join(sorted(guarded)) or "none"), file=output)
+            plan = {"sourceSha": sha, "runId": run_id, "attempt": attempt, "baselines": guarded} if guarded else {}
+            print("rollout_plan=" + json.dumps(plan, separators=(",", ":"), sort_keys=True), file=output)
         for profile in guarded:
             del changes[profile]
         attempt = 2 * attempt - 1

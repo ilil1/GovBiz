@@ -102,7 +102,7 @@ class PlatformReleaseTests(unittest.TestCase):
                   patch.object(release, "gateway_inputs", side_effect=AssertionError("Gateway belongs to backend"))):
                 tags = release.publish(self.root, self.origin, self.sha, "eks", run, 1, self.recheck, target=target)
                 self.assertCountEqual(tags, [f"govbiz-data-eks/redis/v1.{run}.1", f"govbiz-values-eks/qdrant/v1.{run}.1"])
-                self.assertEqual(output.read_text().splitlines(), ["guarded=none"])
+                self.assertEqual(output.read_text().splitlines(), ["rollout_plan={}"])
                 for call in reads.call_args_list:
                     self.assertTrue(set(release.GATEWAY_PATHS).isdisjoint(call.args[2]))
 
@@ -118,7 +118,7 @@ class PlatformReleaseTests(unittest.TestCase):
             self.set_image("redis", "eks", digest="sha256:" + "b" * 64)
             self.commit()
             self.assertEqual(defer(11), ["govbiz-data-eks/redis/v1.11.1"])
-            self.assertEqual(output.read_text().splitlines(), ["gateway=false", "guarded=none", "gateway=true", "guarded=none"])
+            self.assertEqual(output.read_text().splitlines(), ["gateway=false", "rollout_plan={}", "gateway=true", "rollout_plan={}"])
             self.assertEqual(git_bytes(self.root, "ls-remote", self.origin,
                                        "refs/tags/govbiz-platform-eks/api-gateway/v1.11.*"), b"")
 

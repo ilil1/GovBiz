@@ -142,6 +142,7 @@ class PlatformSelection(unittest.TestCase):
             return {name: ((11, 1), self.old) for name in profiles}
 
         self.enterContext(patch.object(platform, "latest_tags", side_effect=tags))
+        self.remote = self.enterContext(patch.object(rollout.argo, "latest_tags_by_prefix", return_value=tags(ROOT, "eks")))
         self.log = self.enterContext(patch.object(rollout, "print", create=True))
         self.enterContext(patch.dict(os.environ, GITHUB_RUN_ID="12", GITHUB_RUN_ATTEMPT="2",
                                      EKS_RELEASE_TARGET="all", GITHUB_OUTPUT=str(self.directory / "output")))
@@ -154,32 +155,76 @@ class PlatformSelection(unittest.TestCase):
         data["nodeSelector"] = {"govbiz.io/workload-pool": "new-pool"}
         self.candidate[platform.values_key(name)] = yaml.safe_dump(data).encode()
 
-    def test_workflow_defers_only_allowlisted_profiles(self):
+    def plan(self, *names, attempt=2):
+        return {"sourceSha": self.sha, "runId": 12, "attempt": attempt,
+                "baselines": {name: {"version": [11, 1], "sha": self.old} for name in names}}
+
+    def publish(self):
+        with patch.object(platform, "git_bytes", return_value=self.sha.encode()):
+            tags = platform.publish(ROOT, "local", self.sha, "eks", 12, 2, lambda: None, target="all")
+        line, = (self.directory / "output").read_text().splitlines()
+        self.assertTrue(line.startswith("rollout_plan="))
+        return tags, json.loads(line.split("=", 1)[1])
+
+    def test_only_publisher_selects_and_classifies_changes(self):
         self.change("redis")
         self.change("qdrant")
         self.candidate[platform.values_key("core-mysql")] += b"\n# config review\n"
-        with patch.object(platform, "git_bytes", return_value=self.sha.encode()):
-            published = platform.publish(ROOT, "local", self.sha, "eks", 12, 2, lambda: None, target="all")
+        with patch.object(platform, "gateway_inputs", side_effect=AssertionError("unexpected Gateway read")):
+            published, plan = self.publish()
         self.assertEqual(published, ["govbiz-data-eks/core-mysql/v1.12.3"])
-        self.assertEqual((self.directory / "output").read_text().splitlines(), ["guarded=qdrant,redis"])
+        self.assertEqual(plan, self.plan("qdrant", "redis"))
+        with (patch.object(platform, "changed_profiles", side_effect=AssertionError("duplicate selection")),
+              patch.object(platform, "recoverable", side_effect=AssertionError("duplicate policy")),
+              patch.object(platform, "release_inputs", side_effect=AssertionError("duplicate inputs")),
+              patch.object(rollout, "deploy") as deploy):
+            rollout.rollout(self.sha, plan, self.directory)
+        self.assertCountEqual([c.args[0] for c in deploy.call_args_list], ["qdrant", "redis"])
+        for call in deploy.call_args_list:
+            self.assertEqual(call.args[1:4], (self.sha, ((11, 1), self.old), (12, 3)))
         self.assertFalse(list(platform.changed_profiles(ROOT, self.sha, "local", ["redis", "qdrant"])))
 
-    def test_platform_sync_ignores_gateway_when_rechecking_helm_changes(self):
-        self.change("redis")
-        with (patch.object(platform, "gateway_inputs", side_effect=AssertionError("unexpected Gateway read")),
-              patch.object(rollout, "deploy") as deploy):
-            rollout.rollout(self.sha, {"redis"}, self.directory)
-        deploy.assert_called_once()
-        self.assertEqual(deploy.call_args.args[0], "redis")
+    def test_invalid_or_stale_plan_blocks_all_pushes(self):
+        valid = self.plan("redis")
+        bad = [None, {}, self.plan(), self.plan("api-gateway"), self.plan(attempt=3),
+               {**valid, "runId": 999}, {**valid, "sourceSha": self.old}]
+        for change in ({"sha": "short"}, {"sha": self.sha}, {"version": [12, 3]}, {"version": [False, 1]}):
+            bad.append({**valid, "baselines": {"redis": {**valid["baselines"]["redis"], **change}}})
+        with patch.object(rollout, "deploy") as deploy:
+            for plan in bad:
+                with self.subTest(plan=plan), self.assertRaises(ValueError):
+                    rollout.rollout(self.sha, plan, self.directory)
+            for ref in (((11, 1), "c" * 40), ((11, 2), self.old), ((13, 1), self.sha), ((12, 3), self.sha)):
+                self.remote.return_value["redis"] = ref
+                with self.subTest(ref=ref), self.assertRaisesRegex(ValueError, "superseded"):
+                    rollout.rollout(self.sha, self.plan("qdrant", "redis"), self.directory)
+            deploy.assert_not_called()
 
     def test_retry_requires_matching_success_and_keeps_autoscaler_advisory(self):
+        for name in ("cluster-autoscaler", "redis"):
+            self.remote.return_value[name] = ((12, 1), self.sha)
         with patch.object(rollout.argo, "warn_if_autoscaler_unhealthy") as warn:
-            rollout.rollout(self.sha, {"cluster-autoscaler"}, self.directory)
+            rollout.rollout(self.sha, self.plan("cluster-autoscaler", attempt=1), self.directory)
             warn.assert_called_once()
         with patch.object(rollout, "observe", return_value={"status": {}}), self.assertRaisesRegex(
             ValueError, "Interrupted"
         ):
-            rollout.rollout(self.sha, {"redis"}, self.directory)
+            rollout.rollout(self.sha, self.plan("redis", attempt=1), self.directory)
+
+    def test_partial_retry_skips_verified_tag_and_redeploys_restored_target(self):
+        self.remote.return_value["redis"] = ((12, 1), self.sha)
+        self.remote.return_value["rabbitmq"] = ((12, 2), self.old)
+        plan = self.plan("redis", "rabbitmq", attempt=1)
+        with (patch.object(rollout, "observe", return_value={}),
+              patch.object(rollout.argo, "revision_synced", return_value=True) as synced,
+              patch.object(rollout, "deploy") as deploy):
+            rollout.rollout(self.sha, plan, self.directory)
+            synced.assert_called_once_with({}, self.sha)
+            deploy.assert_called_once()
+            self.assertEqual(deploy.call_args.args[:4], ("rabbitmq", self.sha, ((12, 2), self.old), (12, 3)))
+            self.remote.return_value["rabbitmq"] = ((12, 2), self.sha)
+            with self.assertRaisesRegex(ValueError, "retry revision"):
+                rollout.rollout(self.sha, plan, self.directory)
 
     def test_autoscaler_optional_empty_options_but_not_rbac_overrides(self):
         spec = rollout.application("cluster-autoscaler")
@@ -195,13 +240,13 @@ class PlatformSelection(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unexpected platform"):
                 check()
 
-    def test_controlled_job_rejects_mixed_storage_change(self):
+    def test_publisher_excludes_mixed_storage_change_from_plan(self):
         self.change("redis")
         path = platform.values_key("redis")
         self.candidate[path] = self.candidate[path].replace(b"redis: redis", b"redis: other")
-        with patch.object(rollout, "deploy") as deploy, self.assertRaisesRegex(ValueError, "review"):
-            rollout.rollout(self.sha, {"redis"}, self.directory)
-        deploy.assert_not_called()
+        tags, plan = self.publish()
+        self.assertEqual(tags, ["govbiz-data-eks/redis/v1.12.3"])
+        self.assertEqual(plan, {})
 
     def test_independent_rollouts_finish_even_when_another_fails(self):
         self.change("redis")
@@ -214,7 +259,7 @@ class PlatformSelection(unittest.TestCase):
         with patch.object(rollout, "deploy", side_effect=deploy) as run, self.assertRaisesRegex(
             ValueError, "blocked: redis$"
         ):
-            rollout.rollout(self.sha, {"redis", "qdrant"}, self.directory)
+            rollout.rollout(self.sha, self.plan("redis", "qdrant"), self.directory)
         self.assertEqual(run.call_count, 2)
         self.assertFalse(barrier.broken)
         self.assertIn("::error title=govbiz-data-redis", self.log.call_args.args[0])
@@ -222,11 +267,11 @@ class PlatformSelection(unittest.TestCase):
     def test_autoscaler_failure_is_only_a_warning_and_bootstrap_is_excluded(self):
         self.change("cluster-autoscaler")
         with patch.object(rollout, "deploy", side_effect=ValueError("db")) as deploy:
-            rollout.rollout(self.sha, {"cluster-autoscaler"}, self.directory)
+            rollout.rollout(self.sha, self.plan("cluster-autoscaler"), self.directory)
             deploy.assert_called_once()
             self.assertIn("::warning title=govbiz-cluster-autoscaler", self.log.call_args.args[0])
             with patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch"), self.assertRaises(ValueError):
-                rollout.rollout(self.sha, {"cluster-autoscaler"}, self.directory)
+                rollout.rollout(self.sha, self.plan("cluster-autoscaler"), self.directory)
 
 
 class GitRecovery(unittest.TestCase):
@@ -301,6 +346,34 @@ class GitRecovery(unittest.TestCase):
         next_release = platform.forward_commit(self.root, self.profile, next_sha, restored)
         git_bytes(self.root, "push", "-q", self.url, next_release + ":" + self.branch)
         self.assertEqual(git_bytes(self.root, "show", self.ref(self.branch) + ":values.yaml"), b"next")
+
+    def test_reused_plan_recognizes_official_recovery_and_verified_forward_tree(self):
+        self.prepare("prefect")
+        plan = {"sourceSha": self.sha, "runId": 12, "attempt": 1,
+                "baselines": {self.profile: {"version": [11, 1], "sha": self.old}}}
+        restored = platform.values_commit(self.root, self.old, self.sha, self.profile)
+        git_bytes(self.root, "push", "-q", self.url, restored + ":" + self.branch,
+                  restored + ":" + self.prefix + "v1.12.2")
+        with (patch.dict(os.environ, GITHUB_RUN_ID="12", GITHUB_RUN_ATTEMPT="2", EKS_RELEASE_TARGET="eks"),
+              patch.object(rollout.argo, "check_checkout"), patch.object(rollout.argo, "connect"),
+              patch.object(rollout.release, "check"), patch.object(rollout, "deploy") as deploy):
+            rollout.rollout(self.sha, plan, self.root)
+            deploy.assert_called_once()
+            self.assertEqual(deploy.call_args.args[2], ((12, 2), restored))
+            forward = platform.forward_commit(self.root, self.profile, self.sha, restored)
+            self.assertNotEqual(forward, self.sha)
+            git_bytes(self.root, "push", "-q", self.url, forward + ":" + self.branch,
+                      forward + ":" + self.prefix + "v1.12.3")
+            self.observe.return_value = self.status(forward)
+            with patch.dict(os.environ, GITHUB_RUN_ATTEMPT="3"):
+                rollout.rollout(self.sha, plan, self.root)
+                deploy.assert_called_once()
+                self.observe.assert_called_once()
+                newer = commit_tree(self.root, {"values.yaml": b"other"}, base=forward)
+                git_bytes(self.root, "push", "-q", self.url, newer + ":" + self.branch)
+                with self.assertRaisesRegex(ValueError, "branch changed"):
+                    rollout.rollout(self.sha, plan, self.root)
+                deploy.assert_called_once()
 
     def test_wrong_chart_or_running_operation_never_reverts(self):
         self.prepare("qdrant")

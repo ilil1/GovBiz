@@ -47,6 +47,7 @@ Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 Gi
 
 [운영](../../../.github/workflows/eks-release.yml)의 `platform-publish`와 [로컬](../../../.github/workflows/local-release.yml)의 `platform`은 각 환경의 배포 조건과 최신 커밋의 필수 CI 결과를 확인합니다.
 [태그 발행기](../scripts/release/platform_release.py)는 대상별로 직전 태그와 입력을 비교하고 발행 직전에 CI를 다시 확인합니다.
+EKS 일반·플랫폼 단독 배포에서 자동 복구 가능한 Helm 변경은 [배포 계획](../../eks/docs/continuous-deployment.md#helm-설정의-조건부-자동-롤백)으로 전달합니다. `platform-rollout`은 변경 대상을 다시 선정하지 않고 계획의 기준 리비전과 실제 Git·Argo CD 상태를 확인합니다.
 처음에는 모든 프로필의 기준 태그를 발행합니다. 클러스터에는 등록된 Application만 반영됩니다.
 
 | 변경 | 새 태그를 추적하는 대상 |
