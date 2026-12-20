@@ -90,10 +90,12 @@ def data_values_file(profile, environment):
     return f"environments/{environment}/{profile}/values.yaml"
 
 
-def release_inputs(root, sha, environment, *, previous=False):
+def release_inputs(root, sha, environment, *, previous=False, include_gateway=True):
     """Compare the inputs used by each Application, including its own profile section."""
     paths = (*DATA_PATHS, official.UPSTREAM, LEGACY_CHART + "/profiles.yaml")
-    files = tracked_files(root, sha, paths + (GATEWAY_PATHS if environment == "eks" else ()))
+    if environment == "eks" and include_gateway:
+        paths += GATEWAY_PATHS
+    files = tracked_files(root, sha, paths)
     if LEGACY_CHART + "/profiles.yaml" in files:
         profiles = yaml.load(files[LEGACY_CHART + "/profiles.yaml"], Loader=UniqueLoader)
         profiles = {k: v for k, v in profiles.items() if k in official.CHARTS}
@@ -120,7 +122,8 @@ def release_inputs(root, sha, environment, *, previous=False):
             inputs[profile] = (chart_files, layout)
     if environment == "eks":
         inputs["cluster-autoscaler"] = (official.inputs(files, "cluster-autoscaler", environment), {})
-        inputs["api-gateway"] = gateway_inputs(files, previous=previous)
+        if include_gateway:
+            inputs["api-gateway"] = gateway_inputs(files, previous=previous)
     return inputs
 
 
@@ -268,9 +271,11 @@ def forward_commit(root, profile, sha, previous):
 
 
 def changed_profiles(root, sha, environment, selected=None, *, guarded=None):
+    include_gateway = selected is None or "api-gateway" in selected
+
     @cache
     def inputs(commit):
-        return release_inputs(root, commit, environment, previous=commit != sha)
+        return release_inputs(root, commit, environment, previous=commit != sha, include_gateway=include_gateway)
 
     current = inputs(sha)
     if not DATA_CHARTS.keys() <= current.keys():
@@ -294,7 +299,10 @@ def changed_profiles(root, sha, environment, selected=None, *, guarded=None):
                 or not re.fullmatch(r"sha256:[a-f0-9]{64}", image["digest"])):
             raise ValueError("Invalid repository or image digest: " + path)
     latest = latest_tags(root, environment)
-    if latest.keys() - current.keys():
+    retired = latest.keys() - current.keys()
+    if environment == "eks" and not include_gateway:
+        retired.discard("api-gateway")
+    if retired:
         raise ValueError("Review retired platform Applications before removing a profile")
     for profile in official.release_charts(environment):
         lock = f"{official.UPSTREAM}/{profile}/chart.lock.yaml"
@@ -331,18 +339,23 @@ def verify_profiles(root, sha, environment, profiles, branches):
     return {profile: latest[profile][1] for profile in profiles}
 
 
-def publish(root, url, sha, environment, run_id, attempt, recheck, *, defer_gateway=False):
+def publish(root, url, sha, environment, run_id, attempt, recheck, *, target):
     if git_bytes(root, "rev-parse", "HEAD").decode().strip() != sha:
         raise ValueError("Checkout must match the tested commit")
     if min(run_id, attempt) < 1:
         raise ValueError("Expected positive Actions run and attempt numbers")
     tags = {}
-    guarded = {} if defer_gateway else None
-    changes = dict(changed_profiles(root, sha, environment, guarded=guarded))
-    if defer_gateway:
-        changed = changes.pop("api-gateway", None) is not None
+    guarded = {} if environment == "eks" and target != "bootstrap" else None
+    selected = None
+    if guarded is not None and target != "platform":
+        # The parallel backend job owns Gateway selection and upstream ordering.
+        selected = DATA_CHARTS.keys() | official.EKS_CHARTS.keys()
+    changes = dict(changed_profiles(root, sha, environment, selected, guarded=guarded))
+    if guarded is not None:
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-            print("gateway=" + str(changed).lower(), file=output)
+            if target == "platform":
+                changed = changes.pop("api-gateway", None) is not None
+                print("gateway=" + str(changed).lower(), file=output)
             print("guarded=" + (",".join(sorted(guarded)) or "none"), file=output)
         for profile in guarded:
             del changes[profile]
@@ -354,7 +367,7 @@ def publish(root, url, sha, environment, run_id, attempt, recheck, *, defer_gate
     if tags:
         refs = []
         upstream = tags.keys() & official.release_charts(environment).keys()
-        current = release_inputs(root, sha, environment) if upstream else {}
+        current = release_inputs(root, sha, environment, include_gateway=False) if upstream else {}
         latest = latest_tags(root, environment) if upstream and environment == "eks" else {}
         for profile, tag in tags.items():
             commit = sha
@@ -423,7 +436,7 @@ def main():
 
     tags = publish(ROOT, fork.url, args.sha, args.environment, int(os.environ["GITHUB_RUN_ID"]),
                    int(os.environ["GITHUB_RUN_ATTEMPT"]), recheck,
-                   defer_gateway=args.environment == "eks" and os.environ.get("EKS_RELEASE_TARGET") != "bootstrap")
+                   target=os.environ.get("EKS_RELEASE_TARGET", ""))
     print("Published " + ", ".join(tags) if tags else "No platform inputs changed.")
 
 

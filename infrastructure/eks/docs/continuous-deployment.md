@@ -43,16 +43,17 @@ EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행�
 
 ```mermaid
 flowchart LR
-    A[main · 동일 SHA 필수 CI] --> L[platform · 변경 대상 결정]
-    A --> B[backend · CodeBuild 업무 변경 감지]
+    A[main · 동일 SHA 필수 CI] --> L[platform · 기반 설정과 Helm 변경 감지]
+    A --> B[backend · 업무 서비스와 Gateway 변경 감지]
     L -->|설정 발행 성공| OKP[같은 실행 회차의 platform 성공 및 최신 CI 확인]
     L -->|발행 실패| AB
     L -->|일반 Helm 변경| N[DB와 외부 서비스별 Helm 자동 동기화]
     L -->|복구 허용 설정 변경| PS[platform-sync · Application별 배포 및 확인]
     PS -->|해당 리비전 실패| PR[실패한 대상의 이전 설정으로 복구 태그 또는 커밋 발행]
     PR -->|필수 Application| RV
-    OKP --> PG{Gateway 변경}
-    PG -->|변경| DEP[변경된 Core·Ops 완료 대기 · 공동 배포 시 실행기 포함]
+    B --> PG{Gateway 변경}
+    PG -->|변경| DEP[플랫폼 발행 및 변경된 Core·Ops 완료 대기 · 공동 배포 시 실행기 포함]
+    OKP -. 발행 성공 필수 .-> DEP
     DEP --> GW[설치된 Core·Ops와 이전 및 신규 Gateway 라우팅 검증]
     GW --> M[Gateway 태그 발행 · Argo CD 동기화]
     M -->|해당 버전 실패 확인| GB[직전 정상 Gateway 커밋으로 복구 태그 발행]
@@ -110,11 +111,18 @@ flowchart LR
 학교 저장소나 다른 포크, main의 이전 SHA, 필수 검증 누락·실패·취소는 발행·배포를 허용하지 않는다.
 정책이 영향 없음을 별도로 입증한 job의 생략만 기존 CI 정책대로 처리한다.
 
-같은 검증을 통과한 `platform` 작업은 GitHub 실행기에서 [Gateway와 데이터 저장소·외부 도구](../../gitops/docs/platform-argo.md)의
-입력을 비교한다. 최초 설치에서는 Gateway를 포함해 변경된 대상에 태그를 발행한다. 이후에는 자동 복구가 가능한 Helm 대상을 `platform-sync`에, 플랫폼 단독 배포의 Gateway 변경 여부를 `gateway`에 전달한다. 일반 배포의 `backend`는 직전 Gateway 태그와 이번 소스의 Base·Overlay를 직접 비교한다. 나머지 변경 대상의 태그는 `platform`이 발행한다. Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
+`platform`은 GitHub 실행기에서 기반 환경과 배포 검증 권한, [DB·외부 솔루션](../../gitops/docs/platform-argo.md)의 변경을 확인한다. 일반 배포와 플랫폼 단독 배포에서는 조건부 자동 복구가 가능한 Helm 변경을 `platform-sync`에 전달하고 나머지 플랫폼 설정을 직접 발행한다.
+
+| EKS 배포 방식 | Gateway 변경 감지 | Gateway 태그 발행 |
+| --- | --- | --- |
+| 자동 배포 · `all` · `eks` | `backend`만 직전 태그와 이번 소스의 Base·Overlay를 비교 | `backend`가 플랫폼 발행 성공과 Core·Ops 의존성 확인 후 발행 |
+| `platform` | `platform`이 변경 여부를 출력 | 변경 시 `gateway`가 설치된 Core·Ops와 라우팅을 검증한 뒤 발행 |
+| `bootstrap` | `platform`이 Gateway까지 포함해 비교 | `platform`이 최초 태그를 발행하고 설치 도구가 등록 |
+
+Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
 고정 버전 차트와 제품별 values 브랜치를 연결한다.
 Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다.
-이 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
+`platform` 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
 
 일반 배포는 `gate` 통과 후 `platform`과 `backend`를 동시에 시작한다. CodeBuild는 플랫폼 설정 발행 중에도 서비스 변경 감지, Docker 빌드와 ECR 업로드를 진행한다.
 `gitops.py`는 GitHub Actions API에서 같은 실행 ID와 시도 번호의 `platform` 작업을 10초 간격으로 최대 15분간 확인한다. 성공 후 최신 main과 필수 CI를 재확인해야 업무 서비스·평가 실행기·Gateway 태그를 발행할 수 있다. 기존 이미지 재사용에도 같은 조건을 적용한다. 이때 DB·외부 솔루션의 동기화 완료까지 기다리지는 않는다.

@@ -159,10 +159,18 @@ class PlatformSelection(unittest.TestCase):
         self.change("qdrant")
         self.candidate[platform.values_key("core-mysql")] += b"\n# config review\n"
         with patch.object(platform, "git_bytes", return_value=self.sha.encode()):
-            published = platform.publish(ROOT, "local", self.sha, "eks", 12, 2, lambda: None, defer_gateway=True)
+            published = platform.publish(ROOT, "local", self.sha, "eks", 12, 2, lambda: None, target="all")
         self.assertEqual(published, ["govbiz-data-eks/core-mysql/v1.12.3"])
-        self.assertIn("guarded=qdrant,redis", (self.directory / "output").read_text())
+        self.assertEqual((self.directory / "output").read_text().splitlines(), ["guarded=qdrant,redis"])
         self.assertFalse(list(platform.changed_profiles(ROOT, self.sha, "local", ["redis", "qdrant"])))
+
+    def test_platform_sync_ignores_gateway_when_rechecking_helm_changes(self):
+        self.change("redis")
+        with (patch.object(platform, "gateway_inputs", side_effect=AssertionError("unexpected Gateway read")),
+              patch.object(rollout, "deploy") as deploy):
+            rollout.rollout(self.sha, {"redis"}, self.directory)
+        deploy.assert_called_once()
+        self.assertEqual(deploy.call_args.args[0], "redis")
 
     def test_retry_requires_matching_success_and_keeps_autoscaler_advisory(self):
         with patch.object(rollout.argo, "warn_if_autoscaler_unhealthy") as warn:

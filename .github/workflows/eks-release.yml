@@ -46,6 +46,7 @@ jobs:
   platform:
     needs: gate
     outputs:
+      # Only target=platform hands off Gateway selection to a separate job.
       gateway: ${{ steps.publish.outputs.gateway }}
       guarded: ${{ steps.publish.outputs.guarded }}
     if: needs.gate.outputs.ready == 'true'

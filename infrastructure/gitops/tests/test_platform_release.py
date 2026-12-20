@@ -84,17 +84,34 @@ class PlatformReleaseTests(unittest.TestCase):
         git_bytes(self.root, "update-ref", "HEAD", self.sha)
 
     def push(self, run, env="eks", attempt=1):
-        tags = release.publish(self.root, self.origin, self.sha, env, run, attempt, self.recheck)
+        tags = release.publish(self.root, self.origin, self.sha, env, run, attempt, self.recheck, target="bootstrap" if env == "eks" else "")
         git_bytes(self.root, "fetch", "--quiet", self.origin, "refs/tags/*:refs/tags/*",
                   "refs/heads/*:refs/remotes/origin/*")
         return tags
 
-    def test_normal_eks_defers_changed_gateway_and_keeps_other_tags(self):
+    def test_regular_eks_skips_gateway_files_and_output_even_with_previous_gateway_tag(self):
+        self.push(9)
+        self.files[self.gateway] += b" change"
+        self.set_image("redis", "eks", digest="sha256:" + "b" * 64)
+        self.files[release.official.values_path("qdrant", "eks")] += b"\n# changed\n"
+        self.commit()
+        for run, target in enumerate(("", "all", "eks"), 10):
+            output = self.root / f"outputs-{run}"
+            with (self.subTest(target=target), patch.dict(os.environ, GITHUB_OUTPUT=str(output)),
+                  patch.object(release, "tracked_files", wraps=release.tracked_files) as reads,
+                  patch.object(release, "gateway_inputs", side_effect=AssertionError("Gateway belongs to backend"))):
+                tags = release.publish(self.root, self.origin, self.sha, "eks", run, 1, self.recheck, target=target)
+                self.assertCountEqual(tags, [f"govbiz-data-eks/redis/v1.{run}.1", f"govbiz-values-eks/qdrant/v1.{run}.1"])
+                self.assertEqual(output.read_text().splitlines(), ["guarded=none"])
+                for call in reads.call_args_list:
+                    self.assertTrue(set(release.GATEWAY_PATHS).isdisjoint(call.args[2]))
+
+    def test_platform_only_defers_changed_gateway_and_keeps_other_tags(self):
         output = self.root / "outputs"
         with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
             def defer(run):
                 return release.publish(self.root, self.origin, self.sha, "eks", run, 1, self.recheck,
-                                       defer_gateway=True)
+                                       target="platform")
             self.push(9)
             self.assertEqual(defer(10), [])
             self.files[self.gateway] += b" change"
@@ -346,7 +363,7 @@ class PlatformReleaseTests(unittest.TestCase):
         self.files[self.gateway] = b"different"
         self.commit()
         with self.assertRaisesRegex(ValueError, "Checkout"):
-            release.publish(self.root, self.origin, old, "eks", 11, 1, self.recheck)
+            release.publish(self.root, self.origin, old, "eks", 11, 1, self.recheck, target="bootstrap")
         with self.assertRaisesRegex(ValueError, "newer platform release"):
             self.push(9)
         git_bytes(self.root, "tag", "govbiz-platform-eks/redis/invalid", self.sha)
@@ -375,6 +392,8 @@ class PlatformReleaseTests(unittest.TestCase):
         for env, protected in (("eks", "eks-production"), ("local", "msa-release")):
             path = release.ROOT / f".github/workflows/{env}-release.yml"
             job = yaml.load(path.read_bytes(), Loader=yaml.BaseLoader)["jobs"]["platform"]
+            if env == "eks":
+                self.assertEqual(job["steps"][-1]["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
             self.assertEqual(job["environment"], protected)
             self.assertEqual(job["permissions"], {"contents": "write", "actions": "read"})
             self.assertEqual(job["needs"], "gate")
