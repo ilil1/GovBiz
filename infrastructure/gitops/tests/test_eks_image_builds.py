@@ -43,44 +43,58 @@ class EksImageBuildTests(unittest.TestCase):
                 self.available[name] = "sha256:" + str(len(self.pushes)) * 64
         return subprocess.CompletedProcess(args, 0, SHA)
 
-    def test_two_builds_overlap_and_a_free_slot_starts_the_next_image(self):
-        self.assert_parallel_stage("build")
-
-    def test_two_pushes_overlap_and_out_of_order_digests_match_their_services(self):
-        self.assert_parallel_stage("push")
-        self.assertLess(self.pushes.index("catalog-service"), self.pushes.index("core-service"))
-
-    def assert_parallel_stage(self, stage):
-        first_pair = Barrier(2, timeout=5)
-        third_started = Event()
+    def test_two_builds_and_two_pushes_overlap_and_refill_independently(self):
+        catalog_uploading = Event()
+        four_active = Barrier(4, timeout=5)
+        runner_building = Event()
+        next_uploading = Event()
         lock = Lock()
-        running, finished = set(), set()
-        peak = 0
+        running = {"build": set(), "push": set()}
+        peaks = {"build": 0, "push": 0}
+        built = set()
 
         def command(*args, **kwargs):
-            nonlocal peak
-            if args[:2] == ("docker", stage):
-                ref = args[args.index("--tag") + 1] if stage == "build" else args[2]
-                name = ref.split("/")[-1].split(":")[0]
-                with lock:
-                    running.add(name)
-                    peak = max(peak, len(running))
-                if name in ("core-service", "catalog-service"):
-                    first_pair.wait()
-                    if name == "core-service":
-                        self.assertTrue(third_started.wait(timeout=5))
-                elif name == "ai-service":
-                    third_started.set()
-                with lock:
-                    running.remove(name)
-                    finished.add(name)
-            if stage == "build" and args[:2] == ("docker", "push"):
-                self.assertEqual(finished, set(release.COMPONENTS))
-            return self.command(*args, **kwargs)
+            if args[:2] not in (("docker", "build"), ("docker", "push")):
+                return self.command(*args, **kwargs)
+            stage = args[1]
+            ref = args[args.index("--tag") + 1] if stage == "build" else args[2]
+            name = ref.split("/")[-1].split(":")[0]
+            with lock:
+                if stage == "push":
+                    self.assertIn(name, built)
+                running[stage].add(name)
+                peaks[stage] = max(peaks[stage], len(running[stage]))
+
+            # The second build must upload even though the first is still running.
+            if stage == "build":
+                if name == "core-service":
+                    self.assertTrue(catalog_uploading.wait(timeout=5))
+                elif name in ("ai-service", "ops-service"):
+                    four_active.wait()
+                    if name == "ai-service":
+                        self.assertTrue(runner_building.wait(timeout=5))
+                elif name == "evaluation-runner":
+                    runner_building.set()
+            elif name in ("core-service", "catalog-service"):
+                if name == "catalog-service":
+                    catalog_uploading.set()
+                four_active.wait()
+                if name == "core-service":
+                    self.assertTrue(next_uploading.wait(timeout=5))
+            else:
+                next_uploading.set()
+
+            result = self.command(*args, **kwargs)
+            with lock:
+                running[stage].remove(name)
+                if stage == "build":
+                    built.add(name)
+            return result
 
         self.run.side_effect = command
         release.publish(SHA, self.output)
-        self.assertEqual(peak, 2)
+        self.assertEqual(peaks, {"build": 2, "push": 2})
+        self.assertLess(self.pushes.index("catalog-service"), self.pushes.index("core-service"))
         self.assertCountEqual(self.pushes, release.COMPONENTS)
         record = json.loads(self.output.read_text())
         release.validate_receipt(record, ENV)
@@ -112,7 +126,7 @@ class EksImageBuildTests(unittest.TestCase):
         self.assertFalse(any(c.args[0] == "docker" for c in self.run.call_args_list))
         self.assertEqual(json.loads(self.output.read_text())["images"], receipt()["images"])
 
-    def test_failed_build_stops_queued_images_and_prevents_every_push(self):
+    def test_first_builds_failing_stop_queued_images_and_prevent_every_push(self):
         def command(*args, **kwargs):
             if args[:2] == ("docker", "build"):
                 raise subprocess.CalledProcessError(1, args)
@@ -125,6 +139,36 @@ class EksImageBuildTests(unittest.TestCase):
         self.assertLessEqual(len(builds), 2)
         self.assertEqual(self.pushes, [])
         self.assertFalse(self.output.exists())
+
+    def test_late_build_failure_blocks_receipt_and_retry_reuses_completed_upload(self):
+        published = Event()
+
+        def digest(repository, tag):
+            value = self.digest(repository, tag)
+            if value:
+                published.set()
+            return value
+
+        def command(*args, **kwargs):
+            if args[:2] == ("docker", "build") and "/catalog-service:" not in args[args.index("--tag") + 1]:
+                self.assertTrue(published.wait(timeout=5))
+                raise subprocess.CalledProcessError(1, args)
+            return self.command(*args, **kwargs)
+
+        self.run.side_effect = command
+        with patch.object(release, "digest", side_effect=digest), self.assertRaises(subprocess.CalledProcessError):
+            release.publish(SHA, self.output)
+        self.assertEqual(self.pushes, ["catalog-service"])
+        self.assertFalse(self.output.exists())
+
+        self.run.reset_mock()
+        self.run.side_effect = self.command
+        release.publish(SHA, self.output)
+        builds = [c.args for c in self.run.call_args_list if c.args[:2] == ("docker", "build")]
+        self.assertEqual(len(builds), 4)
+        self.assertFalse(any("/catalog-service:" in args[args.index("--tag") + 1] for args in builds))
+        self.assertCountEqual(self.pushes, release.COMPONENTS)
+        release.validate_receipt(json.loads(self.output.read_text()), ENV)
 
     def test_ci_rerun_during_build_blocks_first_push(self):
         def check(sha):
@@ -170,7 +214,6 @@ class EksImageBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "source superseded"):
             release.publish(SHA, self.output)
         self.assertIn(len(self.pushes), (1, 2))
-        self.assertNotIn("ai-service", self.pushes)
         self.assertFalse(self.output.exists())
 
     def test_peer_still_checking_ci_does_not_push_after_failure(self):
@@ -184,18 +227,44 @@ class EksImageBuildTests(unittest.TestCase):
         self.check.side_effect = check
         self.run.side_effect = subprocess.CalledProcessError(1, ["docker", "push"])
         refs = {name: f"registry/govbiz-demo/{name}:git-{SHA}" for name in release.COMPONENTS[:2]}
-        with patch.object(release, "Event", return_value=failed), self.assertRaises(subprocess.CalledProcessError):
-            release.push_images(SHA, refs, "registry", {})
+        with (
+            patch.object(release, "Event", return_value=failed),
+            patch.object(release, "build_image"),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            release.build_and_push_images(SHA, refs, self.output.parent, "registry", {})
         self.run.assert_called_once()
         self.assertEqual(self.run.call_args.args[:2], ("docker", "push"))
 
+    def test_upload_failure_stops_queued_builds_and_discards_late_results(self):
+        failed = Event()
+
+        def command(*args, **kwargs):
+            if args[:2] == ("docker", "build"):
+                if "/core-service:" not in args[args.index("--tag") + 1]:
+                    self.assertTrue(failed.wait(timeout=5))
+            if args[:2] == ("docker", "push"):
+                raise subprocess.CalledProcessError(1, args)
+            return self.command(*args, **kwargs)
+
+        self.run.side_effect = command
+        with patch.object(release, "Event", return_value=failed), self.assertRaises(subprocess.CalledProcessError):
+            release.publish(SHA, self.output)
+        builds = [c for c in self.run.call_args_list if c.args[:2] == ("docker", "build")]
+        pushes = [c for c in self.run.call_args_list if c.args[:2] == ("docker", "push")]
+        # Only Core and up to two in-flight builds may start before Core's push fails.
+        self.assertLessEqual(len(builds), 3)
+        self.assertEqual(len(pushes), 1)
+        self.assertIn("/core-service:", pushes[0].args[2])
+        self.assertFalse(self.output.exists())
+
     def test_push_failure_leaves_no_receipt_and_retry_skips_published_image(self):
+        self.available = {name: "sha256:" + "b" * 64 for name in release.COMPONENTS[2:]}
         first_pair = Barrier(2, timeout=5)
 
         def command(*args, **kwargs):
             if args[:2] == ("docker", "push"):
-                if "/core-service:" in args[2] or "/catalog-service:" in args[2]:
-                    first_pair.wait()
+                first_pair.wait()
                 if "/core-service:" not in args[2]:
                     raise subprocess.CalledProcessError(1, args)
             return self.command(*args, **kwargs)
@@ -210,9 +279,9 @@ class EksImageBuildTests(unittest.TestCase):
         self.run.side_effect = self.command
         release.publish(SHA, self.output)
         builds = [c.args for c in self.run.call_args_list if c.args[:2] == ("docker", "build")]
-        self.assertEqual(len(builds), 4)
-        self.assertFalse(any("/core-service:" in args[args.index("--tag") + 1] for args in builds))
-        self.assertCountEqual(self.pushes, release.COMPONENTS)
+        self.assertEqual(len(builds), 1)
+        self.assertIn("/catalog-service:", builds[0][builds[0].index("--tag") + 1])
+        self.assertEqual(self.pushes, ["core-service", "catalog-service"])
         release.validate_receipt(json.loads(self.output.read_text()), ENV)
 
     def test_missing_digest_after_push_blocks_receipt(self):
@@ -221,7 +290,6 @@ class EksImageBuildTests(unittest.TestCase):
         ):
             release.publish(SHA, self.output)
         self.assertIn(len(self.pushes), (1, 2))
-        self.assertTrue(set(self.pushes) <= {"core-service", "catalog-service"})
         self.assertFalse(self.output.exists())
 
     def test_core_and_catalog_lock_separate_gradle_caches(self):

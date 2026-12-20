@@ -252,7 +252,8 @@ class EksReleaseTests(unittest.TestCase):
         self.assertNotIn("release.py rollout", commands)
         self.assertEqual(backend["steps"][0]["with"]["fetch-depth"], "0")
         self.assertEqual(commands.count('--plan "$RUNNER_TEMP/selection.json"'), 2)
-        self.assertIn("gitops.py publish", commands)
+        # A failed image pipeline must stop the job before either GitOps step.
+        previous = -1
         for command, receipt_option in (
             ("release.py publish", "--output"),
             ("gitops.py publish", "--receipt"),
@@ -260,13 +261,14 @@ class EksReleaseTests(unittest.TestCase):
         ):
             steps = [step for step in backend["steps"] if command in step.get("run", "")]
             self.assertEqual(len(steps), 1)
+            current = backend["steps"].index(steps[0])
+            self.assertGreater(current, previous)
+            previous = current
             self.assertIn(f'{receipt_option} "$RUNNER_TEMP/release.json"', steps[0]["run"])
             self.assertNotIn("if", steps[0])
             self.assertNotIn("continue-on-error", steps[0])
         self.assertNotIn("continue-on-error", backend)
         self.assertLess(commands.index("gitops.py preflight"), commands.index("release.py publish"))
-        self.assertLess(commands.index("release.py publish"), commands.index("gitops.py publish"))
-        self.assertLess(commands.index("gitops.py publish"), commands.index("gitops.py wait"))
         self.assertEqual(backend["permissions"]["contents"], "write")
         self.assertNotIn("release.py dispatch", commands)
         self.assertFalse(

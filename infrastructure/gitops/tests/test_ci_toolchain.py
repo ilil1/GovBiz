@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT
 from infrastructure.gitops.scripts.release.publication_inputs import HELM_VERSION
+from infrastructure.release.ci_policy import affected_jobs
 
 
 class InfraToolchainTests(unittest.TestCase):
@@ -18,6 +19,15 @@ class InfraToolchainTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
+
+    def test_eks_image_publication_changes_require_the_pipeline_tests(self):
+        for path in (
+            ".github/workflows/eks-release.yml",
+            "infrastructure/eks/scripts/release.py",
+            "infrastructure/gitops/tests/test_eks_image_builds.py",
+        ):
+            with self.subTest(path=path):
+                self.assertIn("kubernetes-manifests", affected_jobs([path])["infra-ci.yml"])
 
     def test_shared_bootstrap_rendering_is_required(self):
         for job, command in (
