@@ -7,8 +7,22 @@ EKS의 [기반 리소스](cluster/eks/)와 [검증 권한](argocd/release-rbac/)
 필수 CI와 이미지 발행 검증은 유지합니다. [제거 범위와 현재 상태](docs/deployment-candidates.md)를 참고하세요.
 LLMOps 개발 순서는 [후속 개발 전략](../../docs/llmops-next-development-plan.md)을 따릅니다.
 
-[EKS](applications/overlays/eks/kustomization.yaml)와 [로컬](applications/overlays/local/kustomization.yaml)의
-`kustomization.yaml`이 서비스별 Base와 패치를 연결합니다. 각 환경의 Argo CD Application은 기존 배포 단위를 유지합니다.
+EKS는 서비스마다 Kustomize Overlay와 Argo CD Application이 하나씩 있습니다.
+예를 들어 [Core Application](argocd/applications/eks/services/core-service/govbiz-core.yaml)은
+`govbiz-core/` 태그의 [Core Overlay](applications/overlays/eks/core-service/kustomization.yaml)를 직접 읽습니다.
+이 Overlay가 [Core Base](applications/base/core-service/)에 운영 설정과 HPA, PDB를 결합합니다.
+
+[상위 EKS Kustomization](applications/overlays/eks/kustomization.yaml)은 5개 서비스를 모아 설정 차이와 배포 정책을 검사할 때 사용합니다.
+[로컬](applications/overlays/local/kustomization.yaml)은 웹을 포함한 6개 Deployment를 한 Application으로 관리합니다.
+
+저장소 루트에서 다음 명령으로 Core의 배포 구성을 확인할 수 있습니다.
+
+```bash
+kubectl kustomize infrastructure/gitops/applications/overlays/eks/core-service
+```
+
+`main`에서는 이미지에 `unpublished`가 표시됩니다. 배포 태그에는 검증한 ECR 이미지 digest와 소스 SHA가 들어갑니다.
+[서비스별 태그 발행과 검증](../eks/docs/argo-cd.md#서비스별-배포)에서 각 경로와 동기화 순서를 확인할 수 있습니다.
 
 | Core Service 구성 | 파일 |
 |---|---|

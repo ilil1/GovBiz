@@ -7,19 +7,59 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import yaml
 
+from rendered_argo import rendered_units
 from test_eks_gitops import ENV, ROOT, TAG, gitops, receipt
 from infrastructure.gitops.scripts.release.app_manifests import build
 from infrastructure.gitops.scripts.release.publication_inputs import git_bytes, write_files
 
 
 class ServiceReleases(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        apps = ROOT / gitops.APP_PATH
+        cls.inputs = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in apps.rglob("*.yaml")}
+
+    def test_eks_application_cannot_deploy_the_aggregate_or_another_service(self):
+        _, app = rendered_units("eks")["govbiz-core"]
+        settings = gitops.read_settings()
+        for path in (gitops.EKS_OVERLAYS, gitops.EKS_OVERLAYS + "/ai-service", "release/core-service"):
+            app["spec"]["source"]["path"] = path
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Unexpected Argo source"):
+                gitops.check_application(app, settings)
+
+    def test_service_tag_cannot_drop_an_approved_pdb(self):
+        record = receipt("a" * 40)
+        record["selection"]["deploy"] = ["core-service"]
+        original = gitops.service_overlay
+
+        def omit_budget(*args):
+            files = original(*args)
+            key = gitops.EKS_OVERLAYS + "/core-service/kustomization.yaml"
+            unit = yaml.safe_load(files[key])
+            unit["resources"].remove("pdb.yaml")
+            files[key] = yaml.safe_dump(unit).encode()
+            return files
+
+        with (patch.object(gitops, "tracked_files", return_value=self.inputs),
+              patch.object(gitops, "service_overlay", side_effect=omit_budget),
+              self.assertRaisesRegex(ValueError, "overlay differs from validated resources")):
+            gitops.bundle(ROOT, record, TAG)
+
+    def test_live_evaluation_requires_both_overlays_in_the_same_commit(self):
+        for name in (gitops.OPS, gitops.RUNNER):
+            path = f"{gitops.EKS_OVERLAYS}/{name}/kustomization.yaml"
+            unit = yaml.safe_load(self.inputs[path])
+            unit["components"] = [] if unit.get("components") else ["live"]
+            with (self.subTest(name=name),
+                  patch.object(gitops, "tracked_files", return_value={**self.inputs, path: yaml.safe_dump(unit).encode()}),
+                  self.assertRaisesRegex(ValueError, "Inconsistent EKS live evaluation flags")):
+                gitops.bundle(ROOT, receipt("a" * 40), TAG)
+
     def test_service_tags_render_only_the_selected_objects_and_distinct_hooks(self):
         record = receipt("a" * 40)
-        apps = ROOT / gitops.APP_PATH
-        source = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in apps.rglob("*") if p.is_file()}
-        with patch.object(gitops, "tracked_files", return_value=source):
-            files = gitops.bundle(ROOT, record, TAG)
+        settings = gitops.read_settings()
         cases = [
             (["catalog-service"], {}),
             ([gitops.OPS], {gitops.OPS: ["prepare", "resume"]}),
@@ -29,17 +69,34 @@ class ServiceReleases(unittest.TestCase):
         for selected, phases in cases:
             with self.subTest(selected=selected), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve()
-                write_files(root, gitops.service_files(files, selected))
-                self.assertCountEqual([p.name for p in (root / "release").iterdir()], selected)
+                record["selection"]["deploy"] = list(selected)
+                with patch.object(gitops, "tracked_files", return_value=self.inputs):
+                    files = gitops.bundle(ROOT, record, TAG)
+                write_files(root, files)
+                self.assertFalse((root / "release").exists())
+                self.assertEqual(json.loads(files["release-record.json"]), {**record, "tag": TAG})
+                for directory in ("base", "overlays/eks"):
+                    self.assertCountEqual([p.name for p in (root / gitops.APP_PATH / directory).iterdir()], selected)
                 seen = set()
                 for name in selected:
                     directory = gitops.DECLARATIONS / name
                     project, app = build(directory)
-                    gitops.check_application(app)
+                    gitops.check_application(app, settings)
+                    path = app["spec"]["source"]["path"]
+                    self.assertEqual(path, f"infrastructure/gitops/applications/overlays/eks/{name}")
+                    config = yaml.safe_load(files[path + "/kustomization.yaml"])
+                    self.assertIn("../../../base/" + name, config["resources"])
+                    image, = config["images"]
+                    self.assertEqual(image["newName"] + "@" + image["digest"], record["images"][name])
+                    for key in (f"{gitops.APP_PATH}/base/{name}/deployment.yaml", path + "/deployment-patch.yaml"):
+                        self.assertEqual(files[key], self.inputs[key])
                     self.assertEqual(app["spec"]["source"]["tagPrefix"], gitops.APPS[name] + "/")
                     rows = build(root / app["spec"]["source"]["path"])
                     deployment, = [r for r in rows if r["kind"] == "Deployment"]
                     self.assertEqual(deployment["metadata"]["name"], name)
+                    template = deployment["spec"]["template"]
+                    self.assertEqual(template["metadata"]["annotations"]["govbiz.io/source-sha"], record["sourceSha"])
+                    self.assertEqual({c["image"] for c in template["spec"]["containers"]}, {record["images"][name]})
                     budget, = [r for r in rows if r["kind"] == "PodDisruptionBudget"]
                     selector = budget["spec"]["selector"]["matchLabels"]
                     self.assertEqual(selector["app.kubernetes.io/name"], name)

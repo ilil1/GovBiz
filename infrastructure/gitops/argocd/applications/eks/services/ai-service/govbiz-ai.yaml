@@ -10,7 +10,7 @@ spec:
     namespace: govbiz-msa
   source:
     repoURL: https://github.com/ilil1/GovBiz.git
-    path: release/ai-service
+    path: infrastructure/gitops/applications/overlays/eks/ai-service
     tagPrefix: govbiz-ai/
     targetRevision: '>=1.0.0 <2.0.0'
   syncPolicy:

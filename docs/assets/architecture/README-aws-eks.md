@@ -22,7 +22,7 @@
 | 웹·API 진입 | Vercel React 웹 → 서버 미들웨어 → CloudFront VPC origin → 내부 ALB → EKS Nginx | [실배포 기록](../../../infrastructure/eks/docs/sydney-demo.md), [API 진입점](../../../infrastructure/eks/docs/api-entrypoint.md), [Vercel 미들웨어](../../../frontend/web/middleware.ts) |
 | Argo 관리 웹 | 관리자 브라우저 → CloudFront `/argocd/` → 기존 내부 ALB·Gateway → Argo ClusterIP Service → EKS `argocd-server` Pod | [대시보드 배치·접속](../../../infrastructure/eks/docs/argocd-dashboard.md), [Gateway Argo 분기](../../../infrastructure/gitops/applications/base/api-gateway/argocd.conf.template) |
 | 컴퓨팅·네트워크 | 시드니 EKS, private EC2 기본 2대·최대 3대, NAT 1개, EKS API의 사설 접근·관리 IP 제한 | [클러스터 설정](../../../infrastructure/eks/cluster/cluster.yaml), [자동 확장 설정](../../../infrastructure/eks/docs/autoscaling.md) |
-| 노드 배치 | 업무 DB·Catalog·Ops는 application, Prefect·평가 실행기·Langfuse·Argo CD는 observability. 기본 두 노드에서는 Core·AI를 각각 1개씩 배치 | [EKS 서비스 설정](../../../infrastructure/gitops/applications/overlays/eks/), [배포 YAML 생성](../../../infrastructure/eks/scripts/gitops.py), [Argo 설치·배치 기록](../../../infrastructure/eks/docs/argo-cd.md#현재-argo-자원-배치) |
+| 노드 배치 | 업무 DB·Catalog·Ops는 application, Prefect·평가 실행기·Langfuse·Argo CD는 observability. 기본 두 노드에서는 Core·AI를 각각 1개씩 배치 | [EKS 서비스 설정](../../../infrastructure/gitops/applications/overlays/eks/), [서비스별 Overlay 발행](../../../infrastructure/eks/scripts/gitops.py), [Argo 설치·배치 기록](../../../infrastructure/eks/docs/argo-cd.md#현재-argo-자원-배치) |
 | 로드밸런싱 | 내부 ALB → 정상 Gateway Pod IP → 업무 API는 Core·Ops Service, 관리 웹은 Argo Service로 분기. Core → AI Service로 연결하며 Core·AI Service는 준비된 Pod로 분산 | [API 진입점](../../../infrastructure/eks/docs/api-entrypoint.md) |
 | Pod·EC2 자동확장 | HPA: CPU requests 대비 평균 사용률 60%, Core·AI 각각 2\~3개·Gateway 1\~3개. 배치 대기 Pod가 생기면 Cluster Autoscaler가 application EC2를 최대 1대 추가 | [자동 확장 설정](../../../infrastructure/eks/docs/autoscaling.md) |
 | 데이터 | 기존 DB·색인·큐·평가·관측 데이터를 EBS gp3 PVC에 복원, S3에는 암호화한 이전 백업 보관 | [이전 기록](../../../infrastructure/eks/docs/sydney-demo.md), [StorageClass](../../../infrastructure/gitops/cluster/eks/storage-class.yaml) |
@@ -182,7 +182,7 @@ PostSync는 연결을 검증한 뒤 해당 배포가 중지한 접수를 복구�
 | **CodeBuild** | 새 이미지가 필요한 서비스만 최대 2개씩 병렬 빌드합니다. 빌드가 끝난 이미지부터 ECR에 최대 2개씩 병렬 업로드하고 서비스별 digest를 확인합니다. 배포 설정만 변경되면 기존 이미지를 재사용합니다. |
 | **Kustomize** | 공통 Base에 EKS Overlay의 운영 설정·Secret 참조·PVC 이름을 반영합니다. |
 | **Helm** | 기존 DB와 외부 서비스의 설정을 독립적인 Application에서 관리합니다. AWS Load Balancer Controller 설치에도 사용합니다. |
-| **배포 스크립트** | 서비스별 태그에 `release/<서비스>/`와 배포 기록을 저장합니다. 재시도 시 이미 반영된 서비스는 건너뜁니다. |
+| **배포 스크립트** | 서비스별 태그에 Base와 EKS Overlay를 원래 경로로 저장하고 배포 기록을 함께 남깁니다. 재시도 시 이미 반영된 서비스는 건너뜁니다. |
 | **Argo CD** | [서비스별 Application](../../../infrastructure/eks/docs/argo-cd.md#서비스별-배포)이 각각 전용 태그를 추적해 담당 리소스를 EKS에 동기화합니다. |
 | **ECR / EKS 노드** | ECR은 실행 이미지를 보관합니다. EKS 노드는 Git의 배포 파일에 지정된 ECR 이미지를 가져와 Pod로 실행합니다. |
 

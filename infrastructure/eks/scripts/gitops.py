@@ -1,4 +1,4 @@
-"""Publish tested EKS manifests to Git; observe Argo CD without changing workloads."""
+"""Publish pinned EKS overlays to Git; observe Argo CD without changing workloads."""
 
 # CLI entry point imports the existing deployment tools from their source directories.
 
@@ -24,7 +24,7 @@ import release
 
 sys.path.insert(0, str(ROOT))
 from infrastructure.gitops.scripts.release.app_manifests import (
-    APP_PATH, HOOKS, build, release_files, render_apps, render_release,
+    APP_PATH, HOOKS, build, render_apps,
     check_eks_runner, git_references, runtime_settings,
 )
 from infrastructure.gitops.scripts.release.deployment import commit_tree
@@ -65,7 +65,8 @@ TRACE_ENV = [
 ]
 
 WORKLOADS = tuple(name for _, name, _ in release.TARGETS)
-SOURCE_PATHS = (APP_PATH,)
+EKS_OVERLAYS = APP_PATH + "/overlays/eks"
+SOURCE_PATHS = (EKS_OVERLAYS, *(f"{APP_PATH}/base/{name}" for name in ORDER))
 DOCUMENT_JOBS_FLAG = "APPLICATION_DOCUMENT_JOBS_ENABLED"
 OPS_TRACES_RUNTIME_ERROR = (
     "Ops trace runtime configuration is missing or invalid; prepare LANGFUSE_BASE_URL "
@@ -260,7 +261,7 @@ def read_settings(root=None, sha=None):
             checkout = Path(directory).resolve()
             write_files(checkout, tracked_files(root, sha, SOURCE_PATHS))
             return read_settings(checkout)
-    settings = runtime_settings(build(root / APP_PATH / "overlays/eks"), "eks")
+    settings = runtime_settings(build(root / EKS_OVERLAYS), "eks")
     release.require(set(settings["runtime"]) == set(WORKLOADS), "Missing EKS workload")
     return settings
 
@@ -340,40 +341,90 @@ def release_tag(run_id, attempt):
     return f"{TAG_PREFIX}v1.{run_id}.{attempt}"
 
 
+def hook_owners(selected):
+    if OPS not in selected and RUNNER not in selected:
+        return {}
+    return {"prepare": OPS if OPS in selected else RUNNER,
+            "resume": RUNNER if RUNNER in selected else OPS}
+
+
+def service_overlay(source, checkout, name, stamp, hooks):
+    """Keep the tested Base and Overlay paths. Only the tag receives release-specific inputs."""
+    path = f"{EKS_OVERLAYS}/{name}"
+    files = {key: value for key, value in source.items()
+             if key.startswith((f"{APP_PATH}/base/{name}/", path + "/"))}
+    key = path + "/kustomization.yaml"
+    config = yaml.safe_load((checkout / key).read_text())  # Includes the verified image digest.
+    config["patches"].append({"patch": yaml.safe_dump(stamp, sort_keys=False)})
+    if name == OPS:
+        # The prepare hook runs the migration. Never run the standalone migration as well.
+        config["patches"].append({"patch": yaml.safe_dump({
+            "apiVersion": "batch/v1", "kind": "Job", "$patch": "delete",
+            "metadata": {"name": "ops-service-migrate", "namespace": "govbiz-msa"},
+        })})
+    if hooks:
+        config["resources"].append("hooks.yaml")
+        files[path + "/hooks.yaml"] = yaml.safe_dump_all(hooks, sort_keys=False).encode()
+    files[key] = yaml.safe_dump(config, sort_keys=False).encode()
+    return files
+
+
 def bundle(root, record, tag, kubectl="kubectl"):
-    """Use only tested Git blobs and pinned ECR images; never include live environment values."""
+    """Validate cross-service constraints, then check exactly what each Application will render."""
     sha = record["sourceSha"]
+    selected = record["selection"]["deploy"]
     source = tracked_files(root, sha, SOURCE_PATHS)
-    files = {}
     with tempfile.TemporaryDirectory(prefix="govbiz-eks-render-") as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, source)
-        files, settings = render_apps(checkout, "eks", record["images"], kubectl)
+        workloads, settings = render_apps(checkout, "eks", record["images"], kubectl)
         managed = public_environment(settings)
-        bounds = replica_bounds(settings)
         release.require(
-            all(minimum >= 2 for minimum, _ in bounds.values()),
+            all(minimum >= 2 for minimum, _ in replica_bounds(settings).values()),
             "EKS distributed HTTP services require at least two replicas for rolling updates",
         )
-        ops = files["ops-service"]
+        budgets = workloads.pop("disruption-budgets")
+        for budget in budgets:
+            owner = budget["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"]
+            workloads[owner].append(budget)
+        ops = workloads[OPS]
         migration = next(r for r in ops if r["kind"] == "Job")
         ops.remove(migration)
-        ops.extend(deployment_hooks(migration, tag, "argo_release"))
-        for name, rows in files.items():
-            for row in rows:
-                if row["kind"] in ("Deployment", "Job"):
-                    release.require(row["spec"]["template"]["spec"].get("nodeSelector") == node_selector(settings, name),
-                                    "Rendered placement differs from deployment-patch.yaml")
-                    row["spec"]["template"].setdefault("metadata", {}).setdefault(
-                        "annotations", {}
-                    )["govbiz.io/source-sha"] = sha
-                    env = managed.get(name, {})
-                    if row["kind"] == "Deployment" and "LANGFUSE_ENVIRONMENT" in env:
-                        row["metadata"].setdefault("annotations", {})[
-                            "govbiz.io/langfuse-environment"
-                        ] = env["LANGFUSE_ENVIRONMENT"]
-    result = release_files(files)
-    result["release-record.json"] = encoded({**record, "tag": tag})
+        owners = hook_owners(selected)
+        if owners:
+            for hook in deployment_hooks(migration, tag, "argo_release"):
+                phase = hook["metadata"]["name"].removeprefix(OPS + "-release-")
+                owner = owners[phase]
+                hook["metadata"]["name"] = owner + "-release-" + phase
+                workloads[owner].append(hook)
+
+        result = {"release-record.json": encoded({**record, "tag": tag})}
+        for name in selected:
+            rows = workloads[name]
+            deployment = next(row for row in rows if row["kind"] == "Deployment")
+            jobs = [row for row in rows if row["kind"] == "Job"]
+            annotations = {"govbiz.io/source-sha": sha}
+            for row in [deployment, *jobs]:
+                template = row["spec"]["template"]
+                template.setdefault("metadata", {}).setdefault("annotations", {}).update(annotations)
+            metadata = {"name": name, "namespace": deployment["metadata"]["namespace"]}
+            if "LANGFUSE_ENVIRONMENT" in managed[name]:
+                metadata["annotations"] = {"govbiz.io/langfuse-environment": managed[name]["LANGFUSE_ENVIRONMENT"]}
+                deployment["metadata"].setdefault("annotations", {}).update(metadata["annotations"])
+            stamp = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": metadata,
+                     "spec": {"template": {"metadata": {"annotations": annotations}}}}
+            result.update(service_overlay(source, checkout, name, stamp, jobs))
+        resources = [row for rows in workloads.values() for row in rows]
+        validate_rendered_runtime(resources, git_references(settings["runtime"]), settings, selected)
+
+    # No other checkout files may be needed to resolve relative Kustomize references.
+    with tempfile.TemporaryDirectory(prefix="govbiz-eks-tag-") as directory:
+        checkout = Path(directory).resolve()
+        write_files(checkout, result)
+        for name in selected:
+            rendered = build(checkout / EKS_OVERLAYS / name, kubectl)
+            release.require(sorted(map(encoded, rendered)) == sorted(map(encoded, workloads[name])),
+                            "Service overlay differs from validated resources: " + name)
     return result
 
 
@@ -430,7 +481,7 @@ def check_application(app, settings=None):
     )
     release.require(
         source.get("repoURL") == Fork(release.SOURCE).url
-        and source.get("path") == "release/" + service
+        and source.get("path") == f"{EKS_OVERLAYS}/{service}"
         and source.get("tagPrefix") == name + "/"
         and re.fullmatch(r">=1\.(?:0|[1-9][0-9]*)\.0 <2\.0\.0", source.get("targetRevision") or ""),
         "Unexpected Argo source",
@@ -585,18 +636,19 @@ def public_matches(container, managed):
     )
 
 
-def validate_rendered_runtime(resources, values, settings):
+def validate_rendered_runtime(resources, values, settings, selected=ORDER):
     """Check the exact manifests that Argo CD reads from the tag."""
     managed = public_environment(settings)
     check_eks_runner(resources, settings["runtime"])
-    expected = {("Deployment", name) for name in WORKLOADS} | {("Job", name) for name in HOOKS}
+    hooks = {owner + "-release-" + phase for phase, owner in hook_owners(selected).items()}
+    expected = {("Deployment", name) for name in WORKLOADS} | {("Job", name) for name in hooks}
     for row in resources:
         kind, name = row["kind"], row["metadata"]["name"]
         if kind not in ("Deployment", "Job"):
             continue
         release.require((kind, name) in expected, "Unexpected workload in the rendered release")
         expected.remove((kind, name))
-        service = "ops-service" if name in HOOKS else name
+        service = OPS if kind == "Job" else name
         config = {**values[service], **values.get(name, {})}
         public = managed.get(service, {})
         pod = row["spec"]["template"]["spec"]
@@ -613,7 +665,7 @@ def rendered_inputs(sha):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         write_files(root, tracked_files(ROOT, sha, SOURCE_PATHS))
-        rows = build(root / APP_PATH / "overlays/eks")
+        rows = build(root / EKS_OVERLAYS)
     result = {name: [] for name in ORDER}
     for row in rows:
         name = row["metadata"]["name"]
@@ -665,37 +717,6 @@ def selection(sha):
                 deploy.append(name)
     return dict(sourceSha=sha, build=builds, deploy=[n for n in ORDER if n in deploy],
                 reuse=reuse, baselines=baselines, installed=installed)
-
-
-def service_files(files, selected, kubectl="kubectl"):
-    """Partition the validated bundle; each resource has exactly one application owner."""
-    groups = {name: [] for name in selected}
-    for name in selected:
-        for row in yaml.safe_load_all(files[f"release/{name}.yaml"]):
-            if row["kind"] != "Job":
-                groups[name].append(row)
-    for row in yaml.safe_load_all(files["release/disruption-budgets.yaml"]):
-        owner = row["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"]
-        if owner in groups:
-            groups[owner].append(row)
-    if OPS in selected or RUNNER in selected:
-        for row in yaml.safe_load_all(files["release/ops-service.yaml"]):
-            if row["kind"] != "Job":
-                continue
-            prepare = row["metadata"]["name"].endswith("-prepare")
-            owner = OPS if OPS in selected and (prepare or RUNNER not in selected) else RUNNER
-            if owner == RUNNER:
-                row["metadata"]["name"] = row["metadata"]["name"].replace(OPS, RUNNER)
-            groups[owner].append(row)
-    result = {key: value for key, value in files.items() if not key.startswith("release/")}
-    for name, rows in groups.items():
-        unit = release_files({name: rows})
-        rendered = render_release(unit, kubectl=kubectl)
-        release.require(sorted(map(encoded, rendered)) == sorted(map(encoded, rows)),
-                        "Service rendering changed validated resources: " + name)
-        for path, payload in unit.items():
-            result[path.replace("release/", f"release/{name}/")] = payload
-    return result
 
 
 def point_services(record, services, *, before_push=None):
@@ -762,14 +783,11 @@ def publish(sha, receipt, kubectl="kubectl"):
     def recheck():
         check_images(record)
         settings = read_settings(ROOT, sha)
-        values = check_installation(settings)
-        resources = render_release(files, kubectl=kubectl)
-        validate_rendered_runtime(resources, values, settings)
+        check_installation(settings)
         confirm_ci(sha, checks)
 
-    payload = service_files(files, plan["deploy"], kubectl)
     revision = publish_tag(
-        ROOT, Fork(release.SOURCE), sha, tag, payload, recheck, tag_prefix=TAG_PREFIX
+        ROOT, Fork(release.SOURCE), sha, tag, files, recheck, tag_prefix=TAG_PREFIX
     )
     if bootstrap_release():
         point_services({**record, "tag": tag, "gitopsRevision": revision}, plan["deploy"])
@@ -806,10 +824,7 @@ def synced(app, record, deployments, settings=None):
         if r.get("kind") == "Job"
     }
     selected = record["selection"]["deploy"]
-    phases = {}
-    if OPS in selected or RUNNER in selected:
-        phases["prepare"] = OPS if OPS in selected else RUNNER
-        phases["resume"] = RUNNER if RUNNER in selected else OPS
+    phases = hook_owners(selected)
     if any(hooks.get(owner + "-release-" + phase, {}).get("hookPhase") != "Succeeded"
            for phase, owner in phases.items() if owner in deployments):
         return False
@@ -1011,10 +1026,8 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
     validate_record(record, sha)
     group = record["selection"]["deploy"]
     manifest = {key: value for key, value in record.items() if key != "gitopsRevision"}
-    files = bundle(ROOT, manifest, record["tag"])
-    files["source-checks.json"] = encoded(checks)
-    validate_rendered_runtime(render_release(files), git_references(settings["runtime"]), settings)
-    payload = service_files(files, group)
+    payload = bundle(ROOT, manifest, record["tag"])
+    payload["source-checks.json"] = encoded(checks)
     if retry:
         stored = tracked_files(ROOT, record["gitopsRevision"])
         # The same source may have passed CI again since the original Ops tag.

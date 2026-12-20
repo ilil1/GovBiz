@@ -72,7 +72,15 @@ def remove_env(app, name):
 def render_release(files, app=None):
     if app:
         gitops.check_application(app)
-    return local_release.render_release(files)
+    units = rendered_units("eks")
+    with tempfile.TemporaryDirectory() as tmp:
+        checkout = Path(tmp).resolve()
+        gitops.write_files(checkout, files)
+        rows = []
+        for service in json.loads(files["release-record.json"])["selection"]["deploy"]:
+            source = units[gitops.APPS[service]][1]["spec"]["source"]
+            rows.extend(gitops.build(checkout / source["path"]))
+        return rows
 
 
 class EksGitOpsTests(unittest.TestCase):
@@ -90,11 +98,12 @@ class EksGitOpsTests(unittest.TestCase):
                     files[item.relative_to(ROOT).as_posix()] = item.read_bytes()
         cls.registration = rendered_units("eks")["govbiz-core"]
         cls.scaled_files = files.copy()
-        path = gitops.APP_PATH + "/overlays/eks/kustomization.yaml"
-        config = yaml.safe_load(files[path])
         # Recreate the single-replica installation before Core and AI moved to HPA.
         for name in ("core-service", "ai-service"):
-            config["resources"].remove(f"{name}/hpa.yaml")
+            path = f"{gitops.EKS_OVERLAYS}/{name}/kustomization.yaml"
+            config = yaml.safe_load(files[path])
+            config["resources"].remove("hpa.yaml")
+            files[path] = yaml.safe_dump(config).encode()
             file = f"{gitops.APP_PATH}/overlays/eks/{name}/deployment-patch.yaml"
             patch = yaml.safe_load(files[file])
             spec = patch["spec"]
@@ -103,7 +112,6 @@ class EksGitOpsTests(unittest.TestCase):
             del pod["affinity"], pod["terminationGracePeriodSeconds"]
             del pod["containers"][0]["lifecycle"]
             files[file] = yaml.safe_dump(patch).encode()
-        files[path] = yaml.safe_dump(config).encode()
         cls.source_files = files
         cls.sha = commit_tree(cls.root, files)
         git_bytes(cls.root, "update-ref", "HEAD", cls.sha)
@@ -278,8 +286,8 @@ class EksGitOpsTests(unittest.TestCase):
         app = self.declared()[1]
         self.assertEqual(runtime, before)
         self.assertNotIn("helm", app["spec"]["source"])
-        self.assertNotIn("release/Chart.yaml", self.files)
-        self.assertIn("release/kustomization.yaml", self.files)
+        self.assertFalse(any(path.startswith("release/") for path in self.files))
+        self.assertIn(app["spec"]["source"]["path"] + "/kustomization.yaml", self.files)
         for name, config in runtime_config(app).items():
             self.assertTrue(set(managed.get(name, ())).isdisjoint(item["name"] for item in config["env"]))
         for legacy in (False, True):
@@ -711,7 +719,7 @@ class EksGitOpsTests(unittest.TestCase):
         values = runtime_config(app)
         rows = render_release(self.files, app)
         gitops.validate_rendered_runtime(rows, values, self.settings)
-        for name in gitops.HOOKS:
+        for name in ("ops-service-release-prepare", "evaluation-runner-release-resume"):
             changed = copy.deepcopy(rows)
             job = next(r for r in changed if r["metadata"]["name"] == name)
             for missing in ("LANGFUSE_ENVIRONMENT", "LANGFUSE_PUBLIC_KEY"):
@@ -723,13 +731,14 @@ class EksGitOpsTests(unittest.TestCase):
                 container["env"] = original
 
     def test_live_evaluation_switch_and_rollback_preserve_runner_references(self):
-        path = gitops.APP_PATH + "/overlays/eks/kustomization.yaml"
         profiles = {}
         for live in (False, True):
             files = self.source_files.copy()
-            cfg = yaml.safe_load(files[path])
-            cfg["components"] = ["evaluation-runner/live"] if live else []
-            files[path] = yaml.safe_dump(cfg).encode()
+            for service in (gitops.OPS, gitops.RUNNER):
+                path = f"{gitops.EKS_OVERLAYS}/{service}/kustomization.yaml"
+                cfg = yaml.safe_load(files[path])
+                cfg["components"] = ["live"] if live else []
+                files[path] = yaml.safe_dump(cfg).encode()
             sha = commit_tree(self.root, files)
             settings = gitops.read_settings(self.root, sha)
             rows = render_release(gitops.bundle(self.root, receipt(sha), TAG))
@@ -1330,18 +1339,24 @@ class EksGitOpsDiagnosticRedactionTests(unittest.TestCase):
             self.assertEqual("workflow" in diagnostic, visible)
             self.assertNotIn("private", json.dumps(diagnostic))
 
-    def test_real_cli_rejects_invalid_private_receipt_without_a_traceback(self):
+    def test_real_cli_rejects_invalid_private_plan_without_a_traceback(self):
         with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "private-receipt.json"
+            path = Path(temp) / "private-plan.json"
             path.write_text("private-secret-invalid-json")
             result = subprocess.run(
                 [sys.executable, "-B", str(ROOT / "infrastructure/eks/scripts/gitops.py"),
-                 "wait", "--sha", "a" * 40, "--receipt", str(path)],
+                 "deploy", "--sha", "a" * 40, "--plan", str(path), "--receipt", str(path.parent / "receipt.json")],
                 text=True, capture_output=True, timeout=10,
             )
+            with self.assertRaises(gitops.GitOpsDiagnosticError) as error:
+                gitops.wait("a" * 40, path)
+            self.assertEqual(error.exception.details["stage"], "wait.receipt")
+            self.assertEqual(error.exception.details["code"], "INVALID_JSON")
+            self.assertNotIn("private-secret", str(error.exception))
+            self.assertNotIn(str(path), str(error.exception))
         self.assertEqual(result.returncode, 1)
         diagnostic = json.loads(result.stderr)
-        self.assertEqual((diagnostic["stage"], diagnostic["code"]), ("wait.receipt", "INVALID_JSON"))
+        self.assertEqual((diagnostic["stage"], diagnostic["code"]), ("deploy", "INVALID_JSON"))
         self.assertEqual(result.stdout, "")
         self.assertNotIn("private-secret", result.stderr)
         self.assertNotIn(str(path), result.stderr)

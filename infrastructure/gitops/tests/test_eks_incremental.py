@@ -11,8 +11,6 @@ from threading import Event
 import unittest
 from unittest.mock import patch
 
-import yaml
-
 from rendered_argo import rendered_units
 from test_eks_gitops import ENV, ROOT, gitops, receipt
 from infrastructure.gitops.scripts.release.deployment import commit_tree
@@ -74,7 +72,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         git_bytes(self.root, "update-ref", "HEAD", self.sha)
         initial = receipt(base)
         files = gitops.bundle(self.root, initial, "govbiz-eks/v1.10.1")
-        rev = commit_tree(self.root, gitops.service_files(files, gitops.ORDER), base=base)
+        rev = commit_tree(self.root, files, base=base)
         git_bytes(self.root, "push", "-q", self.remote,
                   *(rev + ":refs/tags/" + app + "/v1.10.1" for app in gitops.APPS.values()))
         for name in gitops.ORDER:
@@ -82,9 +80,16 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.push = gitops.point_services
         self.enterContext(patch.object(gitops, "point_services", side_effect=self.publish))
 
+    def render_tag(self, name, rev):
+        # Read only the tag's Git tree, just as Argo CD does in an empty checkout.
+        path = self.apps[gitops.APPS[name]][1]["spec"]["source"]["path"]
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = Path(tmp).resolve()
+            gitops.write_files(checkout, tracked_files(self.root, rev, (path, f"{gitops.APP_PATH}/base/{name}")))
+            return gitops.build(checkout / path)
+
     def sync(self, name, rev):
-        raw = git_bytes(self.root, "show", f"{rev}:release/{name}/{name}.yaml")
-        rows = list(yaml.safe_load_all(raw))
+        rows = self.render_tag(name, rev)
         dep, = [row for row in rows if row["kind"] == "Deployment"]
         replicas = dep["spec"].get("replicas", 2 if name in (CORE, AI) else 1)
         dep["spec"]["replicas"] = replicas
@@ -253,7 +258,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.assertFalse(self.builds)
         self.assertEqual(self.tags, [RUNNER])
         revision = gitops.latest_services([RUNNER])[RUNNER][1]
-        rows = yaml.safe_load_all(git_bytes(self.root, "show", revision + ":release/" + RUNNER + "/" + RUNNER + ".yaml"))
+        rows = self.render_tag(RUNNER, revision)
         jobs = [r for r in rows if r["kind"] == "Job"]
         self.assertCountEqual([j["metadata"]["annotations"]["argocd.argoproj.io/hook"] for j in jobs],
                               ["PreSync", "PostSync"])

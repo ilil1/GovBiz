@@ -27,6 +27,9 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/gitops/tests/test_eks_image_builds.py",
             "infrastructure/eks/scripts/gitops.py",
             "infrastructure/gitops/tests/test_eks_incremental.py",
+            "infrastructure/gitops/applications/overlays/eks/ops-service/kustomization.yaml",
+            "infrastructure/gitops/argocd/applications/eks/services/core-service/govbiz-core.yaml",
+            "infrastructure/gitops/scripts/release/app_manifests.py",
         ):
             with self.subTest(path=path):
                 self.assertIn("kubernetes-manifests", affected_jobs([path])["infra-ci.yml"])
@@ -45,6 +48,8 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "bootstrap.py --help | grep -F -- --install"),
             ("kubernetes-manifests", "argocd/applications/eks/services/$service"),
             ("kubernetes-manifests", 'git ls-files --error-unmatch "applications/overlays/eks/$service/pdb.yaml"'),
+            ("kubernetes-manifests", 'kubectl kustomize "applications/overlays/eks/$service"'),
+            ("kubernetes-manifests", "applications/overlays/eks/ops-service/live/kustomization.yaml"),
             ("kubernetes-manifests", "tests/test_eks_service_releases.py"),
             ("kubernetes-manifests", "tests/test_eks_parallel_release.py tests/test_eks_incremental.py"),
             ("kubernetes-manifests", "kubectl kustomize cluster/eks"),

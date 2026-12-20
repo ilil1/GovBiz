@@ -35,7 +35,7 @@ Autoscaler는 [필수 플랫폼 목록](applications/eks/platform/Kustomization)
 
 ## 배포 설정 읽기
 
-- [업무 서비스와 평가 실행기](applications/eks/services/)는 각각 전용 태그와 `release/<서비스>` 경로를 추적합니다. [변경 대상 선정과 배포 순서](../../eks/docs/argo-cd.md#서비스별-배포)를 참고하세요. Core와 AI의 복제 수는 HPA가 관리합니다.
+- [업무 서비스와 평가 실행기](applications/eks/services/)는 각자 전용 태그에서 [서비스별 EKS Overlay](../applications/overlays/eks/)의 `kustomization.yaml`을 직접 읽습니다. [변경 대상 선정과 배포 순서](../../eks/docs/argo-cd.md#서비스별-배포)를 참고하세요. Core와 AI의 복제 수는 HPA가 관리합니다.
 - [API Gateway](applications/eks/gateway/govbiz-api-gateway.yaml)는 별도 태그의 Kustomize 경로를 추적합니다.
 - [Core MySQL](applications/eks/platform/govbiz-data-core-mysql.yaml)은 공통 Helm 차트와 Core 전용 values를 참조합니다.
 - [Langfuse](applications/eks/platform/langfuse/govbiz-observability.yaml)는 공식 차트와 Git의 [EKS values](../official-charts/langfuse/eks/values.yaml)를 연결합니다. 차트 버전을 변경하면 잠금 파일과 해당 Application의 두 소스 버전을 함께 확인합니다.

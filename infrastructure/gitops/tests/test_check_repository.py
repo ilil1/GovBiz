@@ -39,6 +39,8 @@ class RepositoryBoundaryTests(unittest.TestCase):
                          "argocd/applications/eks/services/core-service/govbiz-core.yaml",
                          "argocd/projects/local/services/govbiz-local.yaml",
                          "applications/base/ops-service/kustomization.yaml",
+                         "applications/overlays/eks/core-service/kustomization.yaml",
+                         "applications/overlays/eks/ops-service/live/kustomization.yaml",
                          "applications/overlays/local/kustomization.yaml",
                          "official-charts/prefect/local/values.yaml",
                          "official-charts/prefect/local/existing-pvc.yaml",

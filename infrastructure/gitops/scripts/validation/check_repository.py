@@ -67,6 +67,10 @@ REQUIRED = (
       for name in ("core-service", "catalog-service", "ai-service", "ops-service", "web", "evaluation-runner")),
     "applications/overlays/local/kustomization.yaml",
     "applications/overlays/eks/kustomization.yaml",
+    *(f"applications/overlays/eks/{service}/kustomization.yaml" for service in (
+        "core-service", "catalog-service", "ai-service", "ops-service", "evaluation-runner",
+        "ops-service/live", "evaluation-runner/live",
+    )),
     "applications/overlays/local/evaluation-runner/kustomization.yaml",
     "applications/overlays/local/evaluation-runner/deployment-patch.yaml",
     "official-charts/prefect/local/values.yaml",

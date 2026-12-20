@@ -1,0 +1,56 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../../base/ops-service
+- pdb.yaml
+replacements:
+- source:
+    kind: Deployment
+    name: ops-service
+    fieldPath: spec.template.spec.containers.[name=ops-service].env
+  targets:
+  - select:
+      kind: Deployment
+      name: ops-service
+    fieldPaths:
+    - spec.template.spec.containers.[name=ops-sync].env
+  - select:
+      kind: Job
+      name: ops-service-migrate
+    fieldPaths:
+    - spec.template.spec.containers.[name=ops-migrate].env
+- source:
+    kind: Deployment
+    name: ops-service
+    fieldPath: spec.template.spec.containers.[name=ops-service].resources
+  targets:
+  - select:
+      kind: Deployment
+      name: ops-service
+    fieldPaths:
+    - spec.template.spec.containers.[name=ops-sync].resources
+    options:
+      create: true
+  - select:
+      kind: Job
+      name: ops-service-migrate
+    fieldPaths:
+    - spec.template.spec.containers.[name=ops-migrate].resources
+    options:
+      create: true
+- source:
+    kind: Deployment
+    name: ops-service
+    fieldPath: spec.template.spec.nodeSelector
+  targets:
+  - select:
+      kind: Job
+      name: ops-service-migrate
+    fieldPaths:
+    - spec.template.spec.nodeSelector
+    options:
+      create: true
+patches:
+- path: deployment-patch.yaml
+# 유료 평가를 활성화할 때 Ops와 평가 실행기 양쪽에서 함께 사용합니다.
+# components: [live]

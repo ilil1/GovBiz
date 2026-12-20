@@ -106,7 +106,8 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   Ops와 평가 실행기가 함께 변경되면 두 태그가 같은 배포 커밋을 가리킨다. 기존 태그를 덮어쓰지 않는다.
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: [서비스별 Application 5개](argo-cd.md#서비스별-배포)가 각자 전용 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
-  태그의 `release/<서비스>/` Kustomization을 그대로 렌더링한다.
+  태그에서 `infrastructure/gitops/applications/overlays/eks/<서비스>/`의 Kustomization을 직접 렌더링한다.
+  상위 Kustomization은 전체 정책 검사용이다. 발행 전에 각 서비스의 Base와 Overlay만으로 같은 리소스를 재현할 수 있는지 확인한다.
   공통 환경변수는 Base에서 읽는다. EKS Overlay의 서비스별 `deployment-patch.yaml`에서 환경변수, 노드 배치,
   CPU·메모리, Secret 이름·키와 실행기 결과 PVC 이름을 관리한다. Core와 AI의 자동 확장 정책은 각 서비스의 `hpa.yaml`에 둔다.
   Ops API와 `ops-sync`가 한 환경 설정을 사용하고 PreSync·PostSync Job도 기본적으로 이를 상속한다.
@@ -163,16 +164,17 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 1. 기존 클러스터에서는 `kubectl -n govbiz-evaluation get networkpolicy`로 실행기에 적용되는 정책을 확인한다.
    수동으로 설치했던 `evaluation-runner-openai-egress` 등 외부 통신을 허용하는 정책이 남아 있으면 별도로 정리한다.
    Kubernetes는 각 정책의 허용 범위를 합치므로 다른 정책이 허용한 통신까지 이 설정으로 막을 수 없다.
-2. [EKS Kustomization](../../gitops/applications/overlays/eks/kustomization.yaml)에서 유료 평가가 필요할 때만
-   `components: [evaluation-runner/live]`의 주석을 해제한다. 기존 클러스터에서는 먼저
+2. 유료 평가가 필요할 때만 [Ops](../../gitops/applications/overlays/eks/ops-service/kustomization.yaml)와
+   [평가 실행기](../../gitops/applications/overlays/eks/evaluation-runner/kustomization.yaml) 양쪽에서
+   `components: [live]`의 주석을 같은 커밋에서 해제한다. 두 설정이 다르면 검증이 실패한다. 기존 클러스터에서는 먼저
    `govbiz-evaluation/llmops-openai` Secret에 `OPENAI_API_KEY`가 있어야 한다.
    신규 설치는 bootstrap이 설정의 외부 입력에서 해당 Secret을 생성한다. 키 원문은 Git에 넣지 않는다.
-3. [유료 평가 Component](../../gitops/applications/overlays/eks/evaluation-runner/live/kustomization.yaml)는
-   Ops와 실행기의 `LLMOPS_LIVE_ENABLED`를 켜고 Ops의 `LLMOPS_LIVE_FORCE_DISABLED`를 해제한다.
+3. [Ops Component](../../gitops/applications/overlays/eks/ops-service/live/kustomization.yaml)는 유료 평가를 활성화하고 강제 차단을 해제한다.
+   [실행기 Component](../../gitops/applications/overlays/eks/evaluation-runner/live/kustomization.yaml)는 실행기의 `LLMOPS_LIVE_ENABLED`를 켠다.
    실행기에는 전용 Secret 참조를 추가하고 [HTTPS 규칙](../../gitops/applications/overlays/eks/evaluation-runner/live/live-network-policy.yaml)을
    기존 `evaluation-runner` NetworkPolicy에 추가한다. 사설·링크 로컬 등 지정한 대역을 제외한 IPv4 TCP 443이 허용된다.
    이 규칙은 OpenAI 도메인만으로 목적지를 제한하지 않는다.
-4. 비활성화할 때는 해당 줄을 다시 주석 처리하고 새 태그로 배포한다. Argo CD는 같은 정책을 갱신하므로
+4. 비활성화할 때는 양쪽의 해당 줄을 함께 주석 처리하고 새 태그로 배포한다. Argo CD는 같은 정책을 갱신하므로
    `prune`이 꺼져 있어도 HTTPS 규칙이 빠진다. 실행기에서 키 참조도 빠지며 기존 Secret과 PVC는 유지된다.
    동기화 후 `kubectl -n govbiz-evaluation get networkpolicy evaluation-runner -o yaml`로 규칙을 확인한다.
 
@@ -335,7 +337,7 @@ Gradle 캐시 분리와 이미지별 CI 재확인도 검사한다.
 `test_eks_incremental.py`는 임시 Git 저장소와 실제 Kustomize 렌더링으로 서비스별 조기 배포, 두 이미지 준비 후 Ops 선행 배포, 중단된 실행기 태그 발행 재개와 재시도 시 이전 배포 재검증을 확인한다. AWS와 클러스터 응답은 모의 처리한다.
 `test_eks_service_releases.py`는 변경 대상 선별과 이미지 재사용, 평가 훅 배치, 서비스별 태그 발행을 검사한다.
 `test_eks_parallel_release.py`는 변경 조합 32가지와 동시 상태 조회, Ops 선행 조건, 실패 시 후속 발행 차단을 검사한다.
-`test_eks_gitops.py`는 실제 Kustomize 렌더링, 기존 Application 변환과 env/PVC 보존, 잘못된 배포 대상·이미지 override 차단,
+`test_eks_gitops.py`는 실제 Kustomize 렌더링, 서비스별 Application 경로와 env/PVC 보존, 잘못된 배포 대상·이미지 override 차단,
 정확한 Argo revision·hook·이미지·시간 초과 및 Vercel 차단 조건을 검사한다.
 Ops의 `test_local_release.py`는 local·EKS 두 태그에 대해 접수 보호·재시도·관리자 중지 보존을 검증한다.
 실제 MySQL 8.4 감사 이력·트랜잭션 검증은 Ops CI에서 실행한다.

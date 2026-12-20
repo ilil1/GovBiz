@@ -1,70 +1,9 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# Aggregate for cross-service policy checks only. Each Argo CD Application uses its own directory.
 resources:
-- ../../base/core-service
-- ../../base/catalog-service
-- ../../base/ai-service
-- ../../base/ops-service
-- ../../base/evaluation-runner
-- core-service/hpa.yaml
-- ai-service/hpa.yaml
-- ai-service/pdb.yaml
-- catalog-service/pdb.yaml
-- core-service/pdb.yaml
-- evaluation-runner/pdb.yaml
-- ops-service/pdb.yaml
-replacements:
-- source:
-    kind: Deployment
-    name: ops-service
-    fieldPath: spec.template.spec.containers.[name=ops-service].env
-  targets:
-  - select:
-      kind: Deployment
-      name: ops-service
-    fieldPaths:
-    - spec.template.spec.containers.[name=ops-sync].env
-  - select:
-      kind: Job
-      name: ops-service-migrate
-    fieldPaths:
-    - spec.template.spec.containers.[name=ops-migrate].env
-- source:
-    kind: Deployment
-    name: ops-service
-    fieldPath: spec.template.spec.containers.[name=ops-service].resources
-  targets:
-  - select:
-      kind: Deployment
-      name: ops-service
-    fieldPaths:
-    - spec.template.spec.containers.[name=ops-sync].resources
-    options:
-      create: true
-  - select:
-      kind: Job
-      name: ops-service-migrate
-    fieldPaths:
-    - spec.template.spec.containers.[name=ops-migrate].resources
-    options:
-      create: true
-- source:
-    kind: Deployment
-    name: ops-service
-    fieldPath: spec.template.spec.nodeSelector
-  targets:
-  - select:
-      kind: Job
-      name: ops-service-migrate
-    fieldPaths:
-    - spec.template.spec.nodeSelector
-    options:
-      create: true
-patches:
-- path: core-service/deployment-patch.yaml
-- path: catalog-service/deployment-patch.yaml
-- path: ai-service/deployment-patch.yaml
-- path: ops-service/deployment-patch.yaml
-- path: evaluation-runner/deployment-patch.yaml
-# 유료 평가를 허용할 때만 아래 한 줄을 활성화합니다.
-# components: [evaluation-runner/live]
+- core-service
+- catalog-service
+- ai-service
+- ops-service
+- evaluation-runner

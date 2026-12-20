@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+- patch: |-
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      namespace: govbiz-msa
+      name: ops-service
+    spec:
+      template:
+        spec:
+          containers:
+          - name: ops-service
+            env:
+            - name: LLMOPS_LIVE_ENABLED
+              value: 'true'
+            - name: LLMOPS_LIVE_FORCE_DISABLED
+              value: 'false'

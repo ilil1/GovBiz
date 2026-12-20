@@ -10,7 +10,7 @@ spec:
     namespace: govbiz-evaluation
   source:
     repoURL: https://github.com/ilil1/GovBiz.git
-    path: release/evaluation-runner
+    path: infrastructure/gitops/applications/overlays/eks/evaluation-runner
     tagPrefix: govbiz-evaluation-runner/
     targetRevision: '>=1.0.0 <2.0.0'
   syncPolicy:

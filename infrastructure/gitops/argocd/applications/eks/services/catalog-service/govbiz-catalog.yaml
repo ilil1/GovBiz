@@ -10,7 +10,7 @@ spec:
     namespace: govbiz-msa
   source:
     repoURL: https://github.com/ilil1/GovBiz.git
-    path: release/catalog-service
+    path: infrastructure/gitops/applications/overlays/eks/catalog-service
     tagPrefix: govbiz-catalog/
     targetRevision: '>=1.0.0 <2.0.0'
   syncPolicy:

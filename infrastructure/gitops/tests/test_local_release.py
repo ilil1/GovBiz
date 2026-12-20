@@ -53,7 +53,14 @@ class FreeOpsRuntimePolicyTests(unittest.TestCase):
             overlay = root / "overlays" / profile
             config = yaml.safe_load((overlay / "kustomization.yaml").read_text())
             services = {Path(r).name for r in config["resources"] if r.startswith("../../base/")}
-            patches = [p["path"] for p in config["patches"]]
+            patches = [p["path"] for p in config.get("patches", [])]
+            if profile == "eks":
+                self.assertCountEqual(config["resources"], settings)
+                for name in config["resources"]:
+                    unit = yaml.safe_load((overlay / name / "kustomization.yaml").read_text())
+                    self.assertIn("../../../base/" + name, unit["resources"])
+                    services.add(name)
+                    patches.extend(name + "/" + p["path"] for p in unit["patches"])
             if profile == "local":
                 self.assertIn("evaluation-runner", config["resources"])
                 runner = yaml.safe_load((overlay / "evaluation-runner/kustomization.yaml").read_text())

@@ -181,16 +181,18 @@ def check_eks_budgets(budgets):
 def render_apps(checkout, profile, images, kubectl="kubectl"):
     """Render the tested Git tree with Secret references and the existing results claim."""
     overlay = checkout / APP_PATH / "overlays" / profile
-    path = overlay / "kustomization.yaml"
-    config = yaml.safe_load(path.read_text())
-    config["images"] = []
+    transforms = {}
     for name, image in images.items():
         repository, separator, digest = image.partition("@")
         if not separator or not repository or not re.fullmatch("sha256:[0-9a-f]{64}", digest):
             raise ValueError("Every app needs a verified image digest")
-        config["images"].append({"name": "govbiz/" + name, "newName": repository, "digest": digest})
+        path = (overlay / name if profile == "eks" else overlay) / "kustomization.yaml"
+        transforms.setdefault(path, []).append({"name": "govbiz/" + name, "newName": repository, "digest": digest})
 
-    path.write_text(yaml.safe_dump(config, sort_keys=False))
+    for path, entries in transforms.items():
+        config = yaml.safe_load(path.read_text())
+        config["images"] = entries
+        path.write_text(yaml.safe_dump(config, sort_keys=False))
     files = {name: [] for name in images}
     rendered = build(overlay, kubectl)
     settings = runtime_settings(rendered, profile)

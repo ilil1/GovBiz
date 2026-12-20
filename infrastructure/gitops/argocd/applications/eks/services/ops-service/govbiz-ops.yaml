@@ -10,7 +10,7 @@ spec:
     namespace: govbiz-msa
   source:
     repoURL: https://github.com/ilil1/GovBiz.git
-    path: release/ops-service
+    path: infrastructure/gitops/applications/overlays/eks/ops-service
     tagPrefix: govbiz-ops/
     targetRevision: '>=1.0.0 <2.0.0'
   syncPolicy:

@@ -12,7 +12,7 @@ CodeBuild는 이미지 빌드·ECR 발행·검증된 Git 배포 태그 발행을
 
 Core·Catalog·AI·Ops·평가 실행기를 각각 독립된 Application과 AppProject로 관리합니다.
 각 서비스는 자체 [PodDisruptionBudget(PDB)](autoscaling.md#pdb와-autoscaler-적용)을 함께 동기화합니다.
-Argo CD는 각 태그의 `release/<서비스>/kustomization.yaml`을 렌더링합니다. 웹은 Vercel이 담당합니다.
+Argo CD는 서비스별 배포 태그에서 `infrastructure/gitops/applications/overlays/eks/<서비스>/kustomization.yaml`을 직접 렌더링합니다. 웹은 Vercel이 담당합니다.
 [DB·Prefect·Langfuse](../../gitops/docs/platform-argo.md)는 Helm, API Gateway는 Kustomize로 별도 Application에서
 관리합니다. Gateway는 `govbiz-platform-eks/api-gateway/`, MySQL 3개와 Redis·Elasticsearch·RabbitMQ는 각각 `govbiz-data-eks/<프로필>/` 태그를 추적합니다.
 Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `deploy/values/eks/<제품>/<차트 버전>`의
@@ -34,13 +34,15 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 
 ## 서비스별 배포
 
+아래 경로는 저장소 루트 기준입니다. 각 Application의 `spec.source.path`와 일치합니다.
+
 | 최초 설치 순서 | Application과 태그 접두사 | Git 경로 |
 | --- | --- | --- |
-| 1 | `govbiz-ops/` | `release/ops-service` |
-| 2 | `govbiz-catalog/` | `release/catalog-service` |
-| 3 | `govbiz-ai/` | `release/ai-service` |
-| 4 | `govbiz-core/` | `release/core-service` |
-| 5 | `govbiz-evaluation-runner/` | `release/evaluation-runner` |
+| 1 | `govbiz-ops/` | [`infrastructure/gitops/applications/overlays/eks/ops-service`](../../gitops/applications/overlays/eks/ops-service/kustomization.yaml) |
+| 2 | `govbiz-catalog/` | [`infrastructure/gitops/applications/overlays/eks/catalog-service`](../../gitops/applications/overlays/eks/catalog-service/kustomization.yaml) |
+| 3 | `govbiz-ai/` | [`infrastructure/gitops/applications/overlays/eks/ai-service`](../../gitops/applications/overlays/eks/ai-service/kustomization.yaml) |
+| 4 | `govbiz-core/` | [`infrastructure/gitops/applications/overlays/eks/core-service`](../../gitops/applications/overlays/eks/core-service/kustomization.yaml) |
+| 5 | `govbiz-evaluation-runner/` | [`infrastructure/gitops/applications/overlays/eks/evaluation-runner`](../../gitops/applications/overlays/eks/evaluation-runner/kustomization.yaml) |
 
 1. CodeBuild는 각 Application의 현재 동기화 커밋에서 배포 기록을 읽고 실제 Deployment의 소스 SHA와 이미지 digest를 대조합니다. 최초 설치는 다섯 개 모두 선택합니다.
 2. 각 서비스의 마지막 배포 소스와 이번에 CI를 통과한 소스의 빌드 경로를 비교합니다. AI 런타임은 AI와 실행기, 평가 계약 패키지는 Ops와 실행기가 공유합니다. 공통 코드 변경은 해당 소비자를 모두 선택합니다.
@@ -55,6 +57,8 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 | Core · Catalog · AI | 세 서비스가 서로 기다리지 않고 배포됩니다. |
 | AI와 실행기가 공유하는 AI 런타임 | AI와 실행기는 각자 이미지가 준비되는 대로 시작합니다. 실행기가 평가 접수 중지와 복구를 맡습니다. |
 | Core · Ops · 평가 실행기 | Core는 독립적으로 배포합니다. Ops와 실행기는 두 이미지가 준비되면 Ops부터 배포합니다. |
+
+기존 클러스터에 다른 경로를 참조하는 Application이 있다면 일반 배포의 사전 검사가 중단됩니다. 이전 태그에는 새 Overlay 경로가 없으므로 등록된 경로만 먼저 바꾸지 마세요. 새 경로가 들어 있는 검증된 배포 태그와 Application 설정을 함께 전환해야 합니다. 최초 설치에서는 위 경로로 바로 등록합니다.
 
 서비스마다 태그 발행 시점과 Pod 교체가 끝나는 시점이 다릅니다. API와 DB 변경은 기존 소비자와 호환되는 변경을 먼저 배포하고, 모든 소비자가 전환된 뒤 구버전 필드를 제거합니다.
 
@@ -153,9 +157,12 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 
 ## 환경변수 관리
 
-CodeBuild는 검증된 소스의 [앱 base](../../gitops/applications/base/)에 [EKS overlay](../../gitops/applications/overlays/eks/)를
-적용합니다. 이미지 digest를 고정하고 공개 설정·리소스 요청량·HPA 설정을 적용한 뒤 정책을 검사합니다.
-전체 Overlay를 검증한 뒤 해당 서비스의 리소스만 불변 Git 태그의 `release/<서비스>/`에 담습니다. 발행 직전에 대상 서비스의 환경변수·노드 배치·결과 PVC 참조를 대조합니다. Argo CD가 같은 설정으로 동기화합니다.
+CodeBuild는 필수 CI를 통과한 커밋에서 [서비스별 Base](../../gitops/applications/base/)와 [EKS Overlay](../../gitops/applications/overlays/eks/)를 읽습니다.
+[상위 Kustomization](../../gitops/applications/overlays/eks/kustomization.yaml)은 변경 대상 선정과 전체 정책 검사에 사용합니다.
+배포 커밋에는 선택한 서비스의 Base와 Overlay를 원래 경로에 보관합니다. 태그의 서비스별 Kustomization에 이미지 digest와 소스 SHA를 고정하고, 평가 배포는 해당 훅을 맡은 서비스에만 `hooks.yaml`을 연결합니다. PreSync에서 마이그레이션을 처리하므로 기본 마이그레이션 Job은 중복 실행하지 않습니다.
+
+발행 전에는 배포 커밋에 담을 파일만 별도 경로에 놓고 서비스마다 Kustomize로 렌더링합니다. 전체 정책을 통과한 리소스와 결과가 다르거나 다른 서비스의 파일이 필요하면 발행을 중단합니다.
+`release-record.json`에는 소스 SHA, 이미지 digest와 배포 대상을, `source-checks.json`에는 CI 통과 근거를 보관합니다. Argo CD는 각 태그에서 서비스별 Overlay를 직접 읽습니다.
 
 | 항목 | 관리 위치 |
 |---|---|

@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../../../base/evaluation-runner
+- pdb.yaml
+patches:
+- path: deployment-patch.yaml
+# 유료 평가를 활성화할 때 Ops와 평가 실행기 양쪽에서 함께 사용합니다.
+# components: [live]

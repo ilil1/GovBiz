@@ -159,6 +159,8 @@ jobs:
           done
           for service in core-service catalog-service ai-service ops-service evaluation-runner; do
             git ls-files --error-unmatch "applications/overlays/eks/$service/pdb.yaml" >/dev/null
+            git ls-files --error-unmatch "applications/overlays/eks/$service/kustomization.yaml" >/dev/null
+            kubectl kustomize "applications/overlays/eks/$service" >/dev/null
             kubectl kustomize "argocd/applications/eks/services/$service" >/dev/null
           done
           git ls-files --error-unmatch tests/test_eks_service_releases.py tests/test_eks_parallel_release.py tests/test_eks_incremental.py >/dev/null
@@ -232,6 +234,7 @@ jobs:
           kubectl kustomize argocd/dashboard >/dev/null
           helm lint official-charts/cluster-autoscaler/*.tgz --strict --kube-version 1.36.0 -n kube-system -f official-charts/cluster-autoscaler/eks/values.yaml
           git ls-files --error-unmatch applications/overlays/eks/evaluation-runner/live/{kustomization,live-network-policy}.yaml >/dev/null
+          git ls-files --error-unmatch applications/overlays/eks/ops-service/live/kustomization.yaml >/dev/null
       - name: Verify every application overlay, local Argo CD scope and EKS workload policies
         run: python -B scripts/validation/check_kubernetes.py
       - name: Verify the EKS API gateway with isolated Core and Ops stubs
