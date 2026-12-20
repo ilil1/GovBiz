@@ -14,6 +14,24 @@ def test_public_context(text):
     assert not personal_data(text)
 
 
+@pytest.mark.parametrize("text", [
+    "지원금과 자부담이 합산된 금액인가요?",
+    "자부담 비율이 궁금합니다.",
+    "보조금과 자부담을 합산해서 계산합니까?",
+    "자부담이 100만 원인가요?",
+])
+def test_cost_sharing_is_not_a_person(text):
+    assert not personal_data(text)
+    assert sanitize(text) == text
+
+
+def test_cost_sharing_preserves_person_context_and_other_names():
+    text = "담당자 자부담 님이 지원금과 자부담을 정산합니다."
+    assert mask_tool_text(text, compact=False) == "담당자 [이름] 님이 지원금과 자부담을 정산합니다."
+    text = "지원금과 자부담이 합산된 금액인가요? 담당자는 김민지입니다."
+    assert sanitize(text) == "지원금과 자부담이 합산된 금액인가요? 담당자는 [이름]입니다."
+
+
 def test_private_address_and_account_context():
     assert sanitize("집 주소는 서울시 마포구 예시길 123입니다.") == "집 주소는 [상세주소]입니다."
     assert mask_tool_text("계좌번호 1000123456789") == "계좌번호 [계좌번호]"

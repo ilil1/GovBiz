@@ -79,6 +79,23 @@ async def test_public_fields():
     await inspect_text("2026년 3월 1일부터 신청할 수 있습니다. 지침을 확인하세요.", "output")
 
 
+def test_cost_share_reaches_agent_and_answer_without_person_events():
+    body = valid_answer_body()
+    body["question"] = "지원금과 자부담이 합산된 금액인가요?"
+    answer = "지원금과 자부담이 합산된 금액입니다."
+    agent = FixedAnswerAgent(SupportProgramEvidenceAnswerOutput(
+        answerStatus="ANSWERED", answer=answer, citationChunkIds=[body["chunks"][0]["id"]],
+    ))
+    with TestClient(create_app(settings=TEST_SETTINGS, support_program_evidence_answer_agent=agent)) as client:
+        response = client.post("/internal/v1/support-program-evidence/answers", json=body)
+    assert agent.requests[0].question == body["question"]
+    assert response.status_code == 200
+    assert response.json()["answer"] == answer
+    rows = {row["stage"]: row for row in json.loads(response.headers["x-govbiz-ai-security"])}
+    assert rows["input"] == observed("input")
+    assert rows["output"] == {"stage": "output", "checks": 1, "nemo": 1, "presidio": 1, "joint": 1}
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("operation", ["map_document", "generate_document"])
 async def test_form_text_is_checked_before_planning(operation, monkeypatch):

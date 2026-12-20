@@ -21,6 +21,14 @@ _HOME_ADDRESS = re.compile(
     r"(?: *\d+(?:동|호)){0,2})"
 )
 _PERSON_HINT = re.compile(r"(?:성명|이름|대표자?|담당자|신청인|신청자|저는|본인|수령인)(?:은|는)?[ :：]*$")
+_PERSON_SUFFIX = re.compile(r"\s*(?:님|씨|대표|과장|주임|입니다|라고)")
+_FUNDING_TERM = r"(?:지원금|보조금|사업비|현금|현물)"
+_FUNDING_PREFIX = re.compile(rf"{_FUNDING_TERM}\s*(?:과|와|및|[·,+])?\s*$")
+_COST_DETAIL = re.compile(
+    rf"금|률|\s*(?:과|와|및|[·,+])\s*{_FUNDING_TERM}|"
+    r"(?:이|은|을|의|도|으로)?\s*(?:비율|비중|금액|한도|내역|합산|정산|납부|현금|현물|얼마|"
+    r"필수|의무|면제|포함|제외|없이|관련\s*문의|\d[\d,.]*\s*(?:%|[만억]?\s*원))"
+)
 _RESIDENCE = re.compile(r"(?:자택|거주지|집\s*주소|배송지|수령지)")
 
 
@@ -128,8 +136,12 @@ class KoreanPiiRecognizer(EntityRecognizer):
                         if value[-1] in ("이은" if has_final_consonant else "가는"):
                             hit.end -= 1
                 elif not _PERSON_HINT.search(context):
-                    if len(value) != 3 and not re.match(r"\s*(?:님|씨|대표|과장|주임|입니다|입니다만|라고)", suffix):
-                        continue
+                    # 사람을 지칭하는 단서가 없고 비용 문맥이 명확한 '자부담'만 제외한다.
+                    if not _PERSON_SUFFIX.match(suffix):
+                        if len(value) != 3:
+                            continue
+                        if value == "자부담" and (_FUNDING_PREFIX.search(context) or _COST_DETAIL.match(suffix)):
+                            continue
                     if hit.start and text[hit.start - 1].isalpha():
                         continue
             elif not (_ACCOUNT.fullmatch(value) and re.search(

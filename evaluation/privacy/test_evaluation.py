@@ -36,4 +36,21 @@ def test_joint_applicant_evaluation_is_separate_and_preserves_recall():
     result = measure("komask", samples)
     assert result["tp"] == 25
     assert result["fn"] == 0
-    assert result["fp"] <= 1
+    assert result["fp"] == 0
+
+
+def test_cost_sharing_preserves_exact_personal_data_spans():
+    samples = list(cases("cost_regression.txt"))
+    assert len(samples) == 40
+    for text, expected in samples:
+        assert detect("komask", text) == expected
+
+
+def test_cost_sharing_evaluation_is_separate_and_preserves_personal_data():
+    samples = list(cases("cost_sharing.txt"))
+    sources = ("cases.txt", "development.txt", "joint_regression.txt", "joint_applicants.txt", "cost_regression.txt")
+    used = {text for file in sources for text, _ in cases(file)}
+    assert len({text for text, _ in samples} - used) == len(samples) == 20
+    assert sum(len(expected) for _, expected in samples) == 11
+    for text, expected in samples:
+        assert detect("komask", text) == expected
