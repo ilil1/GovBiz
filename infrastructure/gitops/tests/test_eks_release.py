@@ -281,17 +281,27 @@ class EksReleaseTests(unittest.TestCase):
         self.assertEqual(platform_check["needs"], ["gate", "platform", "backend"])
         self.assertEqual(web["needs"], ["gate", "platform", "backend", "platform_check"])
         for job in (platform_check, web):
-            for dependency in job["needs"][1:]:
+            for dependency in ("platform", "backend"):
                 self.assertIn(f"needs.{dependency}.result == 'success'", job["if"])
-            for target in ("eks", "bootstrap", "platform"):
+            for target in ("eks", "platform"):
                 self.assertIn(f"inputs.target != '{target}'", job["if"])
             self.assertNotIn("always()", job["if"])
+        self.assertEqual(w["jobs"]["platform"]["outputs"]["check_required"], "${{ steps.publish.outputs.check_required }}")
+        self.assertEqual(w["jobs"]["platform"]["steps"][-1]["id"], "publish")
+        self.assertIn("inputs.target == 'bootstrap' || needs.platform.outputs.check_required == 'true'", platform_check["if"])
+        self.assertIn("inputs.target != 'bootstrap'", web["if"])
+        self.assertIn("!cancelled()", web["if"])
+        for flag, result in (("true", "success"), ("false", "skipped")):
+            self.assertIn(f"needs.platform.outputs.check_required == '{flag}' && needs.platform_check.result == '{result}'",
+                          web["if"])
+        self.assertEqual(platform_check["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
         self.assertEqual(platform_check["runs-on"], backend["runs-on"])
-        self.assertEqual(platform_check["permissions"], {"contents": "read", "actions": "read"})
+        self.assertEqual(platform_check["permissions"], {"contents": "write", "actions": "read"})
         self.assertNotIn("VERCEL_TOKEN", platform_check["env"])
         self.assertEqual(platform_check["steps"][0], backend["steps"][0])
         verify, = [s for s in platform_check["steps"] if "gitops.py verify-platform" in s.get("run", "")]
         self.assertIn('--sha "$SOURCE_SHA"', verify["run"])
+        self.assertIn("gh auth setup-git", verify["run"])
         self.assertNotIn("if", verify)
         self.assertEqual(w["jobs"]["platform"]["if"], "needs.gate.outputs.ready == 'true'")
         self.assertEqual(backend["timeout-minutes"], "${{ inputs.target == 'bootstrap' && 165 || 120 }}")

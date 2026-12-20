@@ -66,7 +66,9 @@ flowchart LR
     J --> T
     T -->|웹 전환 포함 시| W[platform과 backend 성공 확인]
     L --> W
-    W --> X[CodeBuild · 플랫폼 10개 상태와 배포 리비전 병렬 확인]
+    W --> Z{새 배포 또는 성공 기록이 없는 플랫폼}
+    Z -->|있음| X[CodeBuild · 해당 플랫폼의 상태와 배포 리비전 병렬 확인]
+    Z -->|없음| K
     M & N --> X
     X -->|성공| K[Vercel 빌드 · CI 재확인 · promote]
 ```
@@ -82,8 +84,14 @@ flowchart LR
 고정 버전 차트와 제품별 values 브랜치를 연결한다.
 Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다.
 이 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
-일반 자동 배포와 `target=all`에서는 `platform`과 `backend`가 모두 성공한 후 CodeBuild의 `platform_check` 작업이
-전체 Git 이력을 새로 받아 `gitops.py verify-platform`을 실행한다. 웹만 바뀌어도 아래 10개 Application을 병렬로 조회한다.
+### 웹 전환 전 플랫폼 검증
+
+최초 설치(`bootstrap`)에서는 업무 배포까지 성공한 뒤 아래 10개 Application을 모두 병렬 검증한다. 웹은 전환하지 않는다.
+일반 자동 배포와 `target=all`에서는 `platform` 작업이 새 배포 태그와 이전 검증 기록으로 `check_required`를 결정한다.
+
+- 새 태그가 있거나 현재 설치에서 해당 태그의 검증 성공 기록이 없으면 `platform_check`가 실행된다. CodeBuild는 최신 태그를 다시 읽고 `gitops.py verify-platform`으로 해당 대상만 병렬 검증한다.
+- 이미 검증된 릴리스만 있으면 `check_required=false`를 전달하고 검증용 CodeBuild 실행을 생략한다. 웹 전환은 `platform`과 `backend`가 모두 성공하고 검증 결과가 명시적으로 성공 또는 생략 조건과 일치할 때만 허용한다.
+- 예를 들어 Redis와 Qdrant 중 Redis만 실패하면 웹은 유지한다. 다음 배포에서 Gateway도 변경되면 Redis와 Gateway를 확인한다. 이전에 확인한 Qdrant는 조회하지 않는다.
 
 | 대상 | 현재 상태와 마지막 동기화 결과에서 확인하는 리비전 |
 | --- | --- |
@@ -92,14 +100,18 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 | Qdrant, Prefect Server, Langfuse | 공식 차트 버전과 values 브랜치의 Git SHA를 소스 순서대로 확인한다. 브랜치 끝과 제품별 최신 values 태그가 같아야 한다. |
 
 1. 배포 입력이 이번 소스와 같으면 이전 커밋의 태그도 유효하다. 태그 누락이나 입력 불일치는 웹 전환을 차단한다.
-2. 실제 Application의 프로젝트·소스·배포 대상이 Git 선언과 일치해야 한다. 10개 모두 같은 조회 회차에서 `Synced`, `Healthy`, `Succeeded`이고 진행 중인 작업이 없어야 한다.
-3. 미완료 대상이 있으면 15초 후 전체를 다시 확인한다. 최대 30분간 기다리며 대상 리비전의 최종 실패, 조회 오류 또는 최신 main·필수 CI 검증 실패 시 웹 빌드를 시작하지 않는다. 기존 운영 도메인은 유지하며 이미 반영한 EKS 변경은 자동으로 되돌리지 않는다.
+2. 실제 Application의 프로젝트·소스·배포 대상이 Git 선언과 일치해야 한다. 선택된 대상이 모두 같은 조회 회차에서 `Synced`, `Healthy`, `Succeeded`이고 진행 중인 작업이 없어야 한다.
+3. 미완료 대상이 있으면 15초 후 선택된 대상을 다시 확인한다. 최대 30분간 기다리며 대상 리비전의 최종 실패, 조회 오류 또는 최신 main·필수 CI 검증 실패 시 웹 빌드를 시작하지 않는다. 기존 운영 도메인은 유지하며 이미 반영한 EKS 변경은 자동으로 되돌리지 않는다.
 
-AWS 준비에 따라 설치를 보류할 수 있는 Cluster Autoscaler는 웹 전환 조건에서 제외한다. `platform`, `eks`, `bootstrap` 단독 실행에서는 `platform_check`와 `web`을 생략한다.
+검증 작업은 마지막 조회에서 성공한 대상만 `govbiz-verified-eks/<최초 설치 버전>/<대상>/v1.<배포 실행 ID>.<시도 번호>` Git 태그로 기록한다. 태그는 해당 배포의 Git SHA를 가리키며 Argo CD가 추적하지 않는다. GitHub 토큰의 `contents: write`로 강제 갱신 없이 한 번에 발행한다. EKS는 기존 읽기 전용 권한을 유지한다. 성공 기록과 배포 SHA가 충돌하거나 기록 발행에 실패하면 웹 전환을 중단한다.
+
+설치 버전은 최신 `govbiz-eks/` 최초 배포 태그에서 가져온다. 해당 태그가 없는 기존 설치는 `existing`을 사용한다. 기록이 없는 첫 실행은 전체를 확인한다. 실패·중단된 검증은 다음 웹 배포에서 다시 확인하며 Argo CD에 강제 동기화를 요청하지 않는다. 검증 이후 변경 없이 발생한 운영 장애는 이 절차로 감지하지 않는다.
+
+Cluster Autoscaler는 AWS 준비에 따라 설치를 보류할 수 있어 제외한다. `platform`, `eks` 단독 실행은 `platform_check`와 `web`을 생략한다. 이때 새로 발행한 플랫폼은 다음 웹 배포의 검증 대상에 남는다.
 
 - GitHub Actions: 동일 main SHA의 필수 CI가 통과한 뒤에만 `backend` job을 요청한다.
   `runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}`로
-  지정한 CodeBuild 프로젝트가 작업별로 실행되고 종료한다. 웹 전환 시에는 업무 배포가 끝난 뒤 같은 프로젝트에서 플랫폼 병렬 조회 작업을 실행한다. CI 대기 중에는 CodeBuild를 기동하지 않는다.
+  지정한 CodeBuild 프로젝트가 작업별로 실행되고 종료한다. 검증 대상이 있을 때만 업무 배포가 끝난 뒤 같은 프로젝트에서 플랫폼 병렬 조회 작업을 실행한다. CI 대기 중에는 CodeBuild를 기동하지 않는다.
 - CodeConnections: 개인 저장소의 GitHub App 연결이다. AWS 콘솔에서 GitHub 설치를 승인해
   `Available` 상태로 만들어야 한다. 새 연결의 `Pending`은 승인 완료가 아니다.
 - CodeBuild: 기존 EKS private subnet에서 AWS 서비스 역할로 이미지를 빌드·발행한다.
@@ -151,7 +163,7 @@ AWS 준비에 따라 설치를 보류할 수 있는 Cluster Autoscaler는 웹 �
 3. 빌드가 끝난 이미지부터 최대 2개씩 업로드한다. 업로드 직전에 최신 main과 필수 CI를 확인한다. 업로드한 서비스의 `git-<전체 SHA>` 태그에서 digest를 확인하면 해당 서비스의 배포 준비를 시작한다. 배포 확인 중에도 다른 빌드와 업로드는 계속된다.
 4. Core·Catalog·AI는 각각 자기 이미지가 준비되면 Kustomize 결과와 현재 설치 상태를 검증한다. 태그 발행 직전에 ECR digest와 필수 CI를 다시 확인한다. 예를 들어 AI 업로드 중에 Core 태그가 발행되면 Argo CD가 바로 Core 동기화를 시작할 수 있다.
 5. Ops와 평가 실행기가 함께 바뀌면 둘 다 준비된 뒤 같은 배포 커밋을 만든다. Ops 태그를 먼저 발행하고 PreSync·동기화·실제 배포 결과가 확인돼야 실행기 태그를 발행한다. 한쪽만 바뀌면 해당 앱이 PreSync와 PostSync를 모두 맡는다.
-6. 이번에 배포한 서비스와 같은 소스 SHA로 이미 배포된 서비스의 Git 리비전, 훅과 실제 이미지를 확인한다. 최종 CI 검사와 플랫폼 발행, 플랫폼 10개의 동기화 검증이 모두 성공해야 웹 전환을 진행한다.
+6. 이번에 배포한 서비스와 같은 소스 SHA로 이미 배포된 서비스의 Git 리비전, 훅과 실제 이미지를 확인한다. 최종 CI 검사와 플랫폼 발행, 변경·미확인 플랫폼의 동기화 검증이 모두 성공해야 웹 전환을 진행한다.
 
 ### 부분 실패와 재시도
 

@@ -92,13 +92,16 @@ class PlatformPromotionTests(unittest.TestCase):
     def setUp(self):
         self.sha = "a" * 40
         self.enterContext(patch.object(gitops, "check_checkout"))
-        self.enterContext(patch.object(gitops, "connect"))
+        self.connect = self.enterContext(patch.object(gitops, "connect"))
         self.check = self.enterContext(patch.object(gitops.release, "check"))
         self.sleep = self.enterContext(patch.object(gitops.time, "sleep"))
         self.log = self.enterContext(redirect_stdout(io.StringIO()))
         profiles = ["api-gateway", "core-mysql", "catalog-mysql", "ops-mysql", "redis",
                     "elasticsearch", "rabbitmq", "qdrant", "prefect", "langfuse"]
         self.revisions = {profile: f"{i:040x}" for i, profile in enumerate(profiles, 1)}
+        self.pending = self.enterContext(patch.object(gitops.platform_release, "pending_checks",
+            return_value={p: "refs/tags/govbiz-verified-eks/test/" + p for p in profiles}))
+        self.push = self.enterContext(patch.object(gitops, "git_bytes"))
         self.verify = self.enterContext(patch.object(gitops.platform_release, "verify_profiles",
                                                      return_value=self.revisions))
         units = rendered_units("eks")
@@ -118,7 +121,35 @@ class PlatformPromotionTests(unittest.TestCase):
             self.apps[name] = app
         self.get = self.enterContext(patch.object(gitops, "kube", side_effect=lambda ns, kind, name: self.apps[name]))
 
-    def test_parallel_check_includes_unchanged_apps_and_excludes_autoscaler(self):
+    def test_no_pending_releases_skip_eks(self):
+        self.pending.return_value = {}
+        gitops.verify_platform(self.sha)
+        self.connect.assert_not_called()
+        self.get.assert_not_called()
+        self.verify.assert_not_called()
+        self.push.assert_not_called()
+
+    def test_only_selected_releases_and_successful_siblings_are_recorded(self):
+        self.pending.return_value = {p: self.pending.return_value[p] for p in ("redis", "prefect")}
+        self.apps["govbiz-data-redis"]["status"]["operationState"]["phase"] = "Failed"
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "govbiz-data-redis"):
+            gitops.verify_platform(self.sha)
+        self.assertEqual({call.args[2] for call in self.get.call_args_list},
+                         {"govbiz-data-redis", "govbiz-evaluation-prefect"})
+        self.assertEqual(self.verify.call_args.args[3], {"redis", "prefect"})
+        self.assertEqual(set(self.verify.call_args.args[4]), {"prefect"})
+        self.push.assert_called_once_with(gitops.ROOT, "push", "--atomic", gitops.Fork(gitops.release.SOURCE).url,
+                                          self.revisions["prefect"] + ":" + self.pending.return_value["prefect"])
+        self.apps["govbiz-data-redis"]["status"]["operationState"]["phase"] = "Succeeded"
+        self.pending.return_value.pop("prefect")
+        self.get.reset_mock()
+        self.push.side_effect = subprocess.CalledProcessError(1, "git")
+        with self.assertRaises(subprocess.CalledProcessError):
+            gitops.verify_platform(self.sha)
+        self.get.assert_called_once_with("argocd", "application", "govbiz-data-redis")
+
+    @patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch")
+    def test_initial_parallel_check_includes_unchanged_apps_and_excludes_autoscaler(self):
         barrier = Barrier(10, timeout=5)
 
         def read(ns, kind, name):
@@ -129,6 +160,7 @@ class PlatformPromotionTests(unittest.TestCase):
         self.get.side_effect = read
         self.apps["govbiz-api-gateway"]["spec"]["source"].pop("kustomize", None)
         gitops.verify_platform(self.sha)
+        self.pending.assert_called_once_with(gitops.ROOT, initial=True)
         self.assertEqual(self.get.call_count, 10)
         self.assertEqual(set(json.loads(self.log.getvalue())["revisions"]), set(self.apps))
         self.assertEqual(self.verify.call_args.args[3], set(self.revisions))
@@ -176,7 +208,7 @@ class PlatformPromotionTests(unittest.TestCase):
                     with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, name):
                         gitops.verify_platform(self.sha)
             with patch.dict(app, operation={"sync": {}}):
-                self.assertFalse(gitops.platform_synced(name, *gitops.platform_targets(self.sha)[name]))
+                self.assertFalse(gitops.platform_synced(name, *gitops.platform_targets(self.sha, self.pending.return_value)[name][:2]))
             spec = app["spec"]
             source = spec["sources"][1] if "sources" in spec else spec["source"]
             with patch.dict(source, path="other"):

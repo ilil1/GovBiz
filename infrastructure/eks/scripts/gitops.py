@@ -657,19 +657,19 @@ def revision_synced(app, revision):
     return True
 
 
-def platform_targets(sha):
+def platform_targets(sha, selected):
     directory = ROOT / "infrastructure/gitops/argocd/applications/eks"
     paths = {"api-gateway": directory / "gateway/govbiz-api-gateway.yaml"}
     for profile in platform_release.DATA_CHARTS:
         paths[profile] = directory / f"platform/govbiz-data-{profile}.yaml"
     for profile, name in platform_release.OFFICIAL_APPS.items():
         paths[profile] = directory / f"platform/{profile}/{name}.yaml"
-    apps = {profile: yaml.safe_load(path.read_text()) for profile, path in paths.items()}
+    apps = {profile: yaml.safe_load(paths[profile].read_text()) for profile in selected}
     branches = {
         profile: apps[profile]["spec"]["sources"][1]["targetRevision"]
-        for profile in platform_release.OFFICIAL_APPS
+        for profile in selected if profile in platform_release.OFFICIAL_APPS
     }
-    revisions = platform_release.verify_profiles(ROOT, sha, "eks", set(paths), branches)
+    revisions = platform_release.verify_profiles(ROOT, sha, "eks", set(selected), branches)
     targets = {}
     for profile, app in apps.items():
         name = app["metadata"]["name"]
@@ -678,7 +678,7 @@ def platform_targets(sha):
         revision = revisions[profile]
         if profile in branches:
             revision = [spec["sources"][0]["targetRevision"], revision]
-        targets[name] = (spec, revision)
+        targets[name] = (spec, revision, selected[profile])
     return targets
 
 
@@ -704,22 +704,47 @@ def platform_synced(name, expected, revision):
 def verify_platform(sha, timeout=1800):
     check_checkout(sha)
     release.check(sha)
-    targets = platform_targets(sha)
+    selected = platform_release.pending_checks(ROOT, initial=bootstrap_release())
+    if not selected:
+        print("All current platform releases have already been verified.")
+        return
+    targets = platform_targets(sha, selected)
     connect()
     deadline = time.monotonic() + timeout
+    verified = {}
+    failure = None
     with ThreadPoolExecutor(max_workers=len(targets)) as pool:
         while time.monotonic() < deadline:
-            # Recheck every Application in the same round, including earlier successes.
-            checks = {name: pool.submit(platform_synced, name, *target) for name, target in targets.items()}
-            pending = [name for name, check in checks.items() if not check.result()]
+            checks = {name: pool.submit(platform_synced, name, spec, revision)
+                      for name, (spec, revision, _) in targets.items()}
+            verified = {}
+            for name, check in checks.items():
+                try:
+                    if check.result():
+                        verified[name] = targets[name][1]
+                except GitOpsDiagnosticError as error:
+                    failure = failure or error
+            pending = sorted(targets.keys() - verified.keys())
             if not pending:
-                release.check(sha)
-                print(json.dumps({"event": "platform_verified", "sourceSha": sha,
-                                  "revisions": {name: target[1] for name, target in targets.items()}}))
-                return
+                break
             print(json.dumps({"event": "platform_pending", "applications": pending}), flush=True)
+            if failure:
+                break
             time.sleep(15)
-    raise ValueError("Argo sync timed out; Vercel promotion is blocked")
+
+    # Keep successful siblings on partial failure. Unrecorded releases remain pending.
+    if verified:
+        refs = []
+        for name, revision in verified.items():
+            commit = revision[1] if isinstance(revision, list) else revision
+            refs.append(f"{commit}:{targets[name][2]}")
+        release.check(sha)
+        git_bytes(ROOT, "push", "--atomic", Fork(release.SOURCE).url, *refs)
+        print(json.dumps({"event": "platform_verified", "sourceSha": sha, "revisions": verified}))
+    if failure:
+        raise failure
+    if len(verified) != len(targets):
+        raise ValueError("Argo sync timed out; Vercel promotion is blocked")
 
 
 def synced(app, record, deployments, settings=None):

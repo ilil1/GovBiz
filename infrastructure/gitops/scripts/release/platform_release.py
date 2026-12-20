@@ -158,6 +158,34 @@ def latest_tags(root, environment):
     return latest
 
 
+WEB_PROFILES = frozenset({"api-gateway", *DATA_CHARTS, *OFFICIAL_APPS})
+
+
+def pending_checks(root, *, initial=False):
+    """A successful check belongs to one installation and one exact release tag."""
+    latest = latest_tags(root, "eks")
+    installation = git_bytes(root, "for-each-ref", "--sort=-version:refname", "--count=1",
+                             "--format=%(refname:strip=3)", "refs/tags/govbiz-eks/").decode().strip()
+    if installation and not re.fullmatch(r"v1\.[1-9]\d*\.[1-9]\d*", installation):
+        raise ValueError("Invalid initial EKS release")
+    if initial and not installation:
+        raise ValueError("Missing initial EKS release")
+    prefix = f"refs/tags/govbiz-verified-eks/{installation or 'existing'}/"
+    rows = git_bytes(root, "for-each-ref", "--format=%(refname) %(objectname)", prefix)
+    recorded = dict(row.split() for row in rows.decode().splitlines())
+    pending = {}
+    for profile in sorted(WEB_PROFILES):
+        if profile not in latest:
+            raise ValueError("Missing platform release: " + profile)
+        (run, attempt), sha = latest[profile]
+        ref = f"{prefix}{profile}/v1.{run}.{attempt}"
+        if ref in recorded and recorded[ref] != sha:
+            raise ValueError("Conflicting platform verification: " + profile)
+        if initial or ref not in recorded:
+            pending[profile] = ref
+    return pending
+
+
 def changed_profiles(root, sha, environment, selected=None):
     @cache
     def inputs(commit):
@@ -294,6 +322,12 @@ def main():
 
     tags = publish(ROOT, fork.url, args.sha, args.environment, int(os.environ["GITHUB_RUN_ID"]),
                    int(os.environ["GITHUB_RUN_ATTEMPT"]), recheck)
+    if args.environment == "eks" and "GITHUB_OUTPUT" in os.environ:
+        # A push by SHA does not create the new tag in this checkout.
+        changed = any(tag.split("/")[1] in WEB_PROFILES for tag in tags)
+        required = changed or bool(pending_checks(ROOT))
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print("check_required=" + str(required).lower(), file=output)
     print("Published " + ", ".join(tags) if tags else "No platform inputs changed.")
 
 

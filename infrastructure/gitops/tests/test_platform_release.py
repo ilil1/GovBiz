@@ -14,6 +14,58 @@ from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.publication_inputs import git_bytes
 
 
+class PlatformCheckTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        git_bytes(self.root, "init", "--quiet")
+        self.sha = commit_tree(self.root, {"README.md": b"source"})
+
+    def test_eks_job_selects_new_or_unverified_platform_releases(self):
+        output = self.root / "output"
+        env = {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1",
+               "GITHUB_OUTPUT": str(output)}
+        for tags, pending, expected in (
+            ([], {}, "false"),
+            (["govbiz-values-eks/cluster-autoscaler/v1.42.1"], {}, "false"),
+            (["govbiz-data-eks/redis/v1.42.1"], {}, "true"),
+            ([], {"redis": "previous"}, "true"),
+        ):
+            output.write_text("")
+            with patch.dict(os.environ, env), patch("sys.argv", ["publish", "--environment", "eks", "--sha", self.sha]), \
+                    patch.object(release, "from_ci"), patch.object(release, "publish_eks_source"), \
+                    patch.object(release, "publish", return_value=tags), \
+                    patch.object(release, "pending_checks", return_value=pending):
+                release.main()
+            self.assertEqual(output.read_text(), f"check_required={expected}\n")
+
+    def test_verification_receipts_are_scoped_to_installation_and_exact_platform_release(self):
+        def create(refs):
+            commands = "".join(f"create refs/tags/{ref} {self.sha}\n" for ref in refs)
+            git_bytes(self.root, "update-ref", "--stdin", data=commands.encode())
+
+        create(["govbiz-eks/v1.9.1", "govbiz-platform-eks/api-gateway/v1.8.1",
+                *[f"govbiz-data-eks/{p}/v1.8.1" for p in release.DATA_CHARTS],
+                *[f"govbiz-values-eks/{p}/v1.8.1" for p in release.official.EKS_CHARTS]])
+        pending = release.pending_checks(self.root)
+        self.assertEqual(len(pending), 10)
+        self.assertNotIn("cluster-autoscaler", pending)
+        create([ref.removeprefix("refs/tags/") for p, ref in pending.items() if p != "redis"])
+        self.assertEqual(release.pending_checks(self.root), {"redis": pending["redis"]})
+        create(["govbiz-values-eks/qdrant/v1.10.1"])
+        self.assertEqual(set(release.pending_checks(self.root)), {"redis", "qdrant"})
+        create(["govbiz-verified-eks/v1.9.1/redis/v1.8.1", "govbiz-verified-eks/v1.9.1/qdrant/v1.10.1"])
+        self.assertEqual(release.pending_checks(self.root), {})
+        self.assertEqual(len(release.pending_checks(self.root, initial=True)), 10)
+        create(["govbiz-eks/v1.10.1"])
+        self.assertEqual(len(release.pending_checks(self.root)), 10)
+        self.sha = commit_tree(self.root, {"README.md": b"other"}, base=self.sha)
+        create(["govbiz-verified-eks/v1.10.1/redis/v1.8.1"])
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            release.pending_checks(self.root)
+
+
 class PlatformReleaseTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
