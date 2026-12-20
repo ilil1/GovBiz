@@ -237,7 +237,7 @@ jobs:
       - *eks-kubectl
       - *eks-parser
       - id: health
-        name: Require all 13 required Applications to be Healthy without polling
+        name: Require all 15 Applications to be Healthy without polling
         run: |
           set -euo pipefail
           python3 -B infrastructure/eks/scripts/gitops.py final-health-check --sha "$SOURCE_SHA"

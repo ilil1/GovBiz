@@ -127,10 +127,11 @@ class PlatformPromotionTests(unittest.TestCase):
         for app in self.workloads.values():
             app["status"] = {"health": {"status": "Healthy"}}
 
-    def test_final_check_reads_exactly_thirteen_required_apps_once_in_parallel(self):
+    def test_final_check_reads_exactly_fifteen_required_apps_once_in_parallel(self):
         self.apps.update(self.workloads)
-        required = set(self.apps) - {"govbiz-evaluation-prefect", "govbiz-observability"}
-        barrier = Barrier(13, timeout=5)
+        required = set(self.apps)
+        self.assertEqual(len(required), 15)
+        barrier = Barrier(15, timeout=5)
 
         def read(ns, kind, name):
             self.assertEqual((ns, kind), ("argocd", "application"))
@@ -155,7 +156,20 @@ class PlatformPromotionTests(unittest.TestCase):
             with self.subTest(state=state), patch.dict(status, health={"status": state} if state else {}):
                 with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "govbiz-data-redis"):
                     gitops.final_health_check(self.sha)
-                self.assertEqual(self.get.call_count, 13)
+                self.assertEqual(self.get.call_count, 15)
+        self.sleep.assert_not_called()
+
+    def test_final_check_blocks_prefect_or_langfuse_even_after_platform_warning(self):
+        for name in ("govbiz-evaluation-prefect", "govbiz-observability"):
+            for state in ("Degraded", "Progressing", "Missing", "Suspended", "Unknown", None):
+                with self.subTest(name=name, state=state), patch.dict(
+                    self.apps[name]["status"], health={"status": state} if state else {}
+                ):
+                    gitops.verify_platform(self.sha)
+                    with patch.dict(self.apps, self.workloads), self.assertRaisesRegex(
+                        gitops.GitOpsDiagnosticError, name
+                    ):
+                        gitops.final_health_check(self.sha)
         self.sleep.assert_not_called()
 
     def test_final_check_blocks_each_unhealthy_workload_even_when_infrastructure_is_healthy(self):

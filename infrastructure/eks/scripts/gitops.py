@@ -681,7 +681,7 @@ def final_health_check(sha):
     check_checkout(sha)
     connect()
     names = ["govbiz-api-gateway", *("govbiz-data-" + p for p in platform_release.DATA_CHARTS),
-             platform_release.OFFICIAL_APPS["qdrant"], *APPS.values()]
+             *platform_release.OFFICIAL_APPS.values(), *APPS.values()]
     with ThreadPoolExecutor(max_workers=len(names)) as pool:
         reads = {name: pool.submit(read_application, name, "final-health-check") for name in names}
         health = {name: application_health(read.result()) for name, read in reads.items()}
