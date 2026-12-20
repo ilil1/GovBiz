@@ -248,6 +248,29 @@ class ServiceReleases(unittest.TestCase):
                 with patch.object(gitops, "live_baseline", return_value=("r", receipt(old))):
                     self.assertEqual(gitops.selection(recent)["build"], ["ai-service"])
 
+    def test_rollback_does_not_make_applied_migrations_editable_again(self):
+        from infrastructure.gitops.scripts.release.deployment import commit_tree
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, ENV, EKS_RELEASE_TARGET="eks"):
+            root = Path(tmp)
+            git_bytes(root, "init", "-q")
+            path = "backend/core-service/src/main/resources/db/migration/V80__note.sql"
+            base = commit_tree(root, {"README": b"base"})
+            failed = commit_tree(root, {path: b"ALTER TABLE item ADD COLUMN note TEXT NULL;"}, base=base)
+            edited = commit_tree(root, {path: b"ALTER TABLE item ADD COLUMN other TEXT NULL;"}, base=failed)
+
+            def baseline(ns, name, mapping):
+                old = receipt(base)
+                if name == "core-service":
+                    old["rollback"] = {"failedSource": failed}
+                return "r", old
+
+            with patch.object(gitops, "ROOT", root), patch.object(gitops, "live_baseline", side_effect=baseline):
+                self.assertIn("core-service", gitops.selection(failed)["build"])
+                with self.assertRaisesRegex(ValueError, "edited"):
+                    gitops.selection(edited)
+                with self.assertRaisesRegex(ValueError, "deleted"):
+                    gitops.selection(base)
+
     def test_selective_docker_build_and_reused_digests(self):
         r = gitops.release
         sha = "a" * 40

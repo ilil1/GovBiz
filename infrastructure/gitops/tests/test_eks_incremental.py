@@ -377,8 +377,46 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.assertEqual(self.tags, [OPS, RUNNER])
         self.assertFalse(list(self.root.glob("rollback-*.json")))
 
-    def test_ops_failure_does_not_restore_database_or_publish_recovery(self):
+    def test_ops_only_rollback_restores_api_sync_and_admission_without_migrating(self):
         self.configure([OPS])
+        initial = self.live[OPS]
+        self.after_push = lambda name: self.fail_sync(name) if len(self.tags) == 1 else None
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        self.assertEqual(self.tags, [OPS, OPS])
+        self.assertEqual(self.builds, [OPS])
+        self.assertEqual(self.live[OPS]["spec"], initial["spec"])
+        report = json.loads((self.root / "rollback-ops-service.json").read_text())
+        self.assertEqual(report["state"], "verified")
+        self.assertEqual(report["admissionTag"], "govbiz-eks/v1.123.1")
+        self.assertEqual(self.live[OPS]["metadata"]["annotations"][gitops.recovery_marker(OPS)],
+                         "govbiz-eks/v1.123.2")
+        jobs = [r for r in self.render_tag(OPS, report["recoveryRevision"]) if r["kind"] == "Job"]
+        self.assertEqual(len(jobs), 2)
+        for job in jobs:
+            container, = job["spec"]["template"]["spec"]["containers"]
+            self.assertEqual(container["image"], receipt(self.sha)["images"][OPS])
+            pre = job["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "PreSync"
+            self.assertEqual(container["command"], [
+                "python", "manage.py", "argo_release", "prepare" if pre else "resume",
+                "--release", report["admissionTag"], *(["--runner-only"] if pre else []),
+            ])
+        os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+        self.deploy()
+        self.assertEqual(gitops.latest_services([OPS])[OPS][0], (123, 3))
+
+    def test_ops_rollback_blocked_if_runner_is_unhealthy(self):
+        self.configure([OPS])
+        def fail(name):
+            self.fail_sync(name)
+            self.fail_sync(RUNNER)
+        self.after_push = fail
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "rollback"):
+            self.deploy()
+        self.assertEqual(self.tags, [OPS])
+
+    def test_paired_ops_failure_does_not_restore_database_or_publish_recovery(self):
+        self.configure([OPS, RUNNER])
         self.after_push = self.fail_sync
         with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
             self.deploy()

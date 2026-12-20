@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
 import release
 
 sys.path.insert(0, str(ROOT))
+from infrastructure.release import schema_compatibility
 from infrastructure.gitops.scripts.release import platform_release
 from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, build, deployment_settings, eks_release_settings, git_references, image_transform, runtime_settings,
@@ -48,8 +49,9 @@ from repository import Fork
 OPS = "ops-service"
 RUNNER = "evaluation-runner"
 RECOVERY_TAG = "govbiz.io/runner-recovery-tag"
-ROLLBACK_SERVICES = {"core-service", "catalog-service", "ai-service", RUNNER}
+EVALUATION_PEER = {OPS: RUNNER, RUNNER: OPS}
 ORDER = (OPS, "catalog-service", "ai-service", "core-service", RUNNER)
+ROLLBACK_SERVICES = {"core-service", "catalog-service", "ai-service", OPS, RUNNER}
 APPS = {service: "govbiz-" + service.removesuffix("-service") for service in ORDER}
 DECLARATIONS = ROOT / "infrastructure/gitops/argocd/applications/eks/services"
 TAG_PREFIX = "govbiz-eks/"
@@ -286,9 +288,9 @@ def bundle(root, record, tag, kubectl="kubectl"):
     sha = record["sourceSha"]
     selected = record["selection"]["deploy"]
     images = record["images"]
-    recovery = record.get("rollback", {}) if selected == [RUNNER] else {}
+    recovery = record.get("rollback", {}) if selected in ([OPS], [RUNNER]) else {}
     source, grouped, settings = source_inputs(root, sha, selected, kubectl,
-                                              hook_sha=recovery.get("failedSource"))
+                                              hook_sha=recovery.get("failedSource") if selected == [RUNNER] else None)
     workloads = {
         name: deepcopy([row for row in grouped[name] if row["kind"] != "Job"])
         for name in selected
@@ -303,7 +305,9 @@ def bundle(root, record, tag, kubectl="kubectl"):
             hook["metadata"]["name"] = owner + "-release-" + phase
             container = hook["spec"]["template"]["spec"]["containers"][0]
             container["image"] = images[OPS]
-            if phase == "prepare" and owner == RUNNER:
+            # The installed Ops image already supports this drain-only mode. Never run
+            # bootstrap_ops or migrate the DB using an older release during recovery.
+            if phase == "prepare" and (owner == RUNNER or recovery):
                 container["command"].append("--runner-only")
             workloads[owner].append(hook)
 
@@ -323,7 +327,7 @@ def bundle(root, record, tag, kubectl="kubectl"):
             metadata["annotations"] = {"govbiz.io/langfuse-environment": env["LANGFUSE_ENVIRONMENT"]}
         if recovery:
             # PreSync can fail before the workload changes. Force a sync without restarting the Pod.
-            metadata.setdefault("annotations", {})[RECOVERY_TAG] = tag
+            metadata.setdefault("annotations", {})[recovery_marker(name)] = tag
         if "annotations" in metadata:
             deployment["metadata"].setdefault("annotations", {}).update(metadata["annotations"])
         stamp = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": metadata,
@@ -568,6 +572,14 @@ def selection(sha):
             diff = git_bytes(ROOT, "diff", "--name-only", "--no-renames", "-z", base, sha, "--")
             changes[base] = tuple(os.fsdecode(path) for path in diff.split(b"\0") if path)
         paths = changes[base]
+        if name in schema_compatibility.SERVICES:
+            # An application rollback leaves any already-applied migrations in the DB.
+            schema_base = previous.get("rollback", {}).get("failedSource", base)
+            schema_paths = paths
+            if schema_base != base:
+                schema_paths = git_bytes(ROOT, "diff", "--name-only", "--no-renames", "-z",
+                                         schema_base, sha, "--").decode().split("\0")
+            schema_compatibility.verify(ROOT, name, schema_base, sha, schema_paths)
         if any(path == root or path.startswith(root + "/")
                for root in release.build_paths(name) for path in paths):
             builds.append(name)
@@ -1045,14 +1057,18 @@ def failed_revision(name, revision, *, timed_out):
             and application_health(app) in ("Degraded", "Progressing", "Missing"))
 
 
-def runner_admission_tag(record, recovery_tag):
+def recovery_marker(name):
+    return RECOVERY_TAG if name == RUNNER else "govbiz.io/ops-recovery-tag"
+
+
+def evaluation_admission_tag(name, record, recovery_tag):
     # A completed PostSync already restored admission. A new drain then needs a fresh ID.
-    app = read_application(APPS[RUNNER], "rollback.application")
+    app = read_application(APPS[name], "rollback.application")
     operation = app["status"]["operationState"]
     result = operation["syncResult"]
-    release.require(result["revision"] == record["gitopsRevision"], "Runner operation changed")
+    release.require(result["revision"] == record["gitopsRevision"], "Evaluation operation changed")
     if operation["phase"] == "Succeeded" or any(
-        row.get("kind") == "Job" and row.get("name") == RUNNER + "-release-resume"
+        row.get("kind") == "Job" and row.get("name") == name + "-release-resume"
         and row.get("hookType") == "PostSync" and row.get("hookPhase") == "Succeeded"
         for row in result.get("resources", [])
     ):
@@ -1061,20 +1077,24 @@ def runner_admission_tag(record, recovery_tag):
     return record["tag"]
 
 
-def runner_workload(files, record):
-    """Compare every Runner file except the regenerated hooks and known recovery marker."""
-    path = f"{EKS_OVERLAYS}/{RUNNER}"
+def evaluation_workload(name, files, record):
+    """Compare every service file except the regenerated hooks and known recovery marker."""
+    path = f"{EKS_OVERLAYS}/{name}"
     workload = dict(files)
     workload.pop(path + "/hooks.yaml")
     key = path + "/kustomization.yaml"
     config = yaml.safe_load(workload[key])
-    stamp = yaml.safe_load(config["patches"][-1]["patch"])
+    # Ops also has a trailing patch removing the standalone migration Job.
+    patch, = [entry for entry in config["patches"] if "patch" in entry
+              and yaml.safe_load(entry["patch"]).get("kind") == "Deployment"]
+    stamp = yaml.safe_load(patch["patch"])
+    release.require(stamp["metadata"]["name"] == name, "Wrong recovery Deployment")
     annotations = stamp["metadata"].get("annotations", {})
     if record.get("rollback"):
-        release.require(annotations.pop(RECOVERY_TAG) == record["tag"], "Wrong Runner recovery marker")
+        release.require(annotations.pop(recovery_marker(name)) == record["tag"], "Wrong recovery marker")
         if not annotations:
             del stamp["metadata"]["annotations"]
-    config["patches"][-1]["patch"] = stamp
+    patch["patch"] = stamp
     workload[key] = config
     return workload
 
@@ -1116,35 +1136,36 @@ def rollback_service(name, record, checks, settings, evidence, cause):
         "rollback": {"restoredFrom": baseline, "failedRevision": revision, "failedSource": record["sourceSha"]},
     }
     # Re-render the previous tested source and require the exact deployed Base and Overlay.
-    if name == RUNNER:
-        release.require(record["selection"]["deploy"] == [RUNNER], "Cannot roll back a paired release")
-        restored["images"] = {**record["images"], RUNNER: previous["images"][RUNNER]}
-        restored["rollback"]["admissionTag"] = runner_admission_tag(record, restored["tag"])
+    if name in EVALUATION_PEER:
+        release.require(record["selection"]["deploy"] == [name], "Cannot roll back a paired release")
+        restored["images"] = {**record["images"], name: previous["images"][name]}
+        restored["rollback"]["admissionTag"] = evaluation_admission_tag(name, record, restored["tag"])
         report["admissionTag"] = restored["rollback"]["admissionTag"]
         settings = release_settings(ROOT, previous["sourceSha"])
     files = bundle(ROOT, restored, restored["tag"])
     old = tracked_files(ROOT, baseline, (f"{APP_PATH}/base/{name}", f"{EKS_OVERLAYS}/{name}"))
     candidate = service_files(files, name)
-    if name == RUNNER:
-        # Earlier paired releases only have PostSync. Rebuild both hooks against current Ops.
-        candidate = runner_workload(candidate, restored)
-        old = runner_workload(old, previous)
+    if name in EVALUATION_PEER:
+        # Paired releases split the hooks. Standalone recovery always needs both.
+        candidate = evaluation_workload(name, candidate, restored)
+        old = evaluation_workload(name, old, previous)
     release.require(candidate == old, "Rollback settings differ from the installed release")
     files["source-checks.json"] = git_bytes(ROOT, "show", baseline + ":source-checks.json")
     restored["gitopsRevision"] = commit_tree(ROOT, files, base=baseline)
     report.update(recoveryRevision=restored["gitopsRevision"], tag=APPS[name] + f"/v1.{run}.{2 * attempt}")
 
     def before_restore(names):
-        check_installation([RUNNER, OPS] if name == RUNNER else names)
-        if name == RUNNER:
-            ns, _, mapping = next(row for row in release.TARGETS if row[1] == OPS)
-            ops_revision, ops = live_baseline(ns, OPS, mapping, for_rollback=True)
-            release.require(ops_revision == record["selection"]["baselines"][OPS]
-                            and latest_services([OPS])[OPS][1] == ops_revision
-                            and ops["images"][OPS] == restored["images"][OPS],
-                            "Ops changed during Runner rollback")
-            release.require(runner_admission_tag(record, restored["tag"]) == report["admissionTag"],
-                            "Runner admission phase changed")
+        peer = EVALUATION_PEER.get(name)
+        check_installation([name, peer] if peer else names)
+        if peer:
+            ns, _, mapping = next(row for row in release.TARGETS if row[1] == peer)
+            peer_revision, installed = live_baseline(ns, peer, mapping, for_rollback=True)
+            release.require(peer_revision == record["selection"]["baselines"][peer]
+                            and latest_services([peer])[peer][1] == peer_revision
+                            and installed["images"][peer] == restored["images"][peer],
+                            "Evaluation peer changed during rollback")
+            release.require(evaluation_admission_tag(name, record, restored["tag"]) == report["admissionTag"],
+                            "Evaluation admission phase changed")
         confirm_ci(record["sourceSha"], checks)
         release.require(still_failed(), "Deployment changed during rollback")
 
@@ -1185,7 +1206,7 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
                 "deploy": selected,
                 "build": [name for name in selected if name in plan["build"]],
                 "baselines": {name: plan["baselines"][name] for name in
-                              ([RUNNER, OPS] if selected == [RUNNER] else selected)},
+                              ([RUNNER, OPS] if selected in ([OPS], [RUNNER]) else selected)},
             },
         }
     validate_record(record, sha)
@@ -1205,8 +1226,8 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
     def before_push(names):
         # Never require unrelated applications to be idle while they roll out.
         targets = list(group)
-        if RUNNER in group and OPS not in group:
-            targets.append(OPS)  # Runner-only hooks use the installed Ops image.
+        if group in ([OPS], [RUNNER]):
+            targets.append(EVALUATION_PEER[group[0]])
         check_installation(targets)
         for ns, name, mapping in release.TARGETS:
             if name not in targets:

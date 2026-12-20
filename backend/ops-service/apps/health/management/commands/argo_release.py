@@ -68,7 +68,7 @@ def prepare(release, *, runner_only=False):
         raise CommandError(
             "Active evaluations remain; admission stays paused. Retry after they finish."
         )
-    # Runner-only releases rely on Ops readiness and the pre-publication Argo health gate.
+    # Runner-only releases and Ops recovery drain without applying schema or prompt changes.
     if not runner_only:
         call_command("bootstrap_ops", "--migrate")
     with transaction.atomic():
@@ -106,7 +106,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--runner-only",
             action="store_true",
-            help="Only pause and drain evaluations for an EKS runner release.",
+            help="Only pause and drain evaluations for an EKS runner release or Ops rollback.",
         )
 
     def handle(self, *args, **options):

@@ -218,6 +218,29 @@ class EksReleaseDatabaseTests(LocalReleaseDatabaseTests):
     next_tag = "govbiz-eks/v1.101.1"
 
     @patch.object(release, "call_command")
+    def test_ops_recovery_drains_without_migrating_then_restores_only_its_pause(self, commands):
+        for accepting, tag in ((True, self.tag), (False, self.next_tag)):
+            if not accepting:
+                self.operator_change(False)
+            commands.reset_mock()
+            commands.side_effect = CommandError("deployment failed")
+            with self.assertRaisesRegex(CommandError, "deployment failed"):
+                call_command("argo_release", "prepare", "--release", tag)
+            paused = status()
+            self.assertFalse(paused["accepting"])
+            call_command("argo_release", "prepare", "--release", tag, "--runner-only")
+            commands.assert_called_once_with("bootstrap_ops", "--migrate")
+            self.assertEqual(status(), paused)
+            commands.side_effect = CommandError("runtime failed")
+            with self.assertRaisesRegex(CommandError, "runtime failed"):
+                call_command("argo_release", "resume", "--release", tag)
+            self.assertEqual(status(), paused)
+            commands.side_effect = None
+            call_command("argo_release", "resume", "--release", tag)
+            self.assertEqual(status()["accepting"], accepting)
+            self.assertEqual(status()["version"], paused["version"] + 1)
+
+    @patch.object(release, "call_command")
     def test_runner_rollback_reuses_original_pause_and_preserves_maintenance(self, commands):
         for accepting, tag in ((True, self.tag), (False, self.next_tag)):
             if not accepting:

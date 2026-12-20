@@ -20,6 +20,19 @@ class InfraToolchainTests(unittest.TestCase):
             )
         )
 
+    def test_schema_gate_runs_for_all_three_databases_with_git_history(self):
+        steps = self.workflow["jobs"]["repository"]["steps"]
+        self.assertEqual(steps[0]["with"]["fetch-depth"], 0)
+        guard, = [step for step in steps if "schema_compatibility.py" in step.get("run", "")]
+        self.assertIn("pull_request.base.sha", guard["env"]["SCHEMA_BASE"])
+        self.assertIn("github.event.before", guard["env"]["SCHEMA_BASE"])
+        for path in (
+            "backend/core-service/src/main/resources/db/migration/V78__label.sql",
+            "backend/catalog-service/src/main/resources/db/migration/V4__note.sql",
+            "backend/ops-service/apps/evaluations/migrations/0048_note.py",
+        ):
+            self.assertIn("repository", affected_jobs([path])["infra-ci.yml"])
+
     def test_eks_image_publication_changes_require_the_pipeline_tests(self):
         for path in (
             ".github/workflows/eks-release.yml",
