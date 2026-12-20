@@ -34,7 +34,7 @@ metadata: {name: govbiz-eks-release, namespace: argocd}
 rules:
   - apiGroups: [argoproj.io]
     resources: [applications]
-    resourceNames: [govbiz-ops, govbiz-catalog, govbiz-ai, govbiz-core, govbiz-evaluation-runner]
+    resourceNames: [govbiz-ops, govbiz-catalog, govbiz-ai, govbiz-core, govbiz-evaluation-runner, govbiz-api-gateway]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

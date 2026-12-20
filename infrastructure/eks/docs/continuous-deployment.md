@@ -64,7 +64,11 @@ flowchart LR
     F & G & H & R & S --> J[선택한 모든 앱의 리비전 · 훅 · 이미지 검증 완료]
     P -->|없음| T[최신 main과 필수 CI 재확인]
     J --> T
-    T -->|웹 전환 포함 시| K[Vercel 빌드 · CI 재확인 · promote]
+    T -->|웹 전환 포함 시| W[platform과 backend 성공 확인]
+    L --> W
+    W --> X[CodeBuild · Gateway 상태와 배포 리비전 확인]
+    M --> X
+    X -->|성공| K[Vercel 빌드 · CI 재확인 · promote]
 ```
 
 [`eks-release.yml`](../../../.github/workflows/eks-release.yml)은 기존 CI 5개의 완료 이벤트를 받는다.
@@ -78,11 +82,18 @@ flowchart LR
 고정 버전 차트와 제품별 values 브랜치를 연결한다.
 Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다.
 이 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
-Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과를 기준으로 한다.
+일반 자동 배포와 `target=all`에서는 `platform`과 `backend`가 모두 성공해야 `gateway` 작업을 시작한다.
+`gateway`는 같은 CodeBuild 프로젝트의 새 실행에서 전체 Git 태그를 가져오고 `gitops.py verify-gateway`로 다음 조건을 확인한다.
+
+1. 가장 높은 버전의 `govbiz-platform-eks/api-gateway/v1.*` 태그가 있어야 한다. 해당 커밋의 Gateway Base와 EKS Overlay가 이번 소스의 배포 입력과 일치해야 한다. 웹만 바뀌었다면 이전 태그가 여전히 유효하다.
+2. `govbiz-api-gateway`의 저장소·경로·태그 규칙·배포 대상이 일치해야 한다. Argo CD에서 `Synced`, `Healthy`, `Succeeded`이고 진행 중인 작업이 없으며 현재 리비전과 마지막 동기화 결과의 리비전이 모두 태그 커밋과 같아야 한다.
+3. 15초 간격으로 최대 30분간 기다린다. 대상 리비전의 최종 실패, 시간 초과, 조회 오류 또는 최신 main·필수 CI 검증 실패 시 웹 작업을 시작하지 않는다. 기존 운영 도메인은 유지되며 이미 반영한 EKS 변경은 자동으로 되돌리지 않는다.
+
+DB·외부 솔루션은 플랫폼 설정 발행 성공을 확인한다. 개별 동기화 완료를 기다리는 추가 검사는 Gateway에만 적용한다. `platform`, `eks`, `bootstrap` 단독 실행에서는 웹 전환용 `gateway`와 `web` 작업을 생략한다.
 
 - GitHub Actions: 동일 main SHA의 필수 CI가 통과한 뒤에만 `backend` job을 요청한다.
   `runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}`로
-  지정한 CodeBuild 프로젝트가 이 job 하나를 실행하고 종료한다. CI 대기 중에는 CodeBuild를 기동하지 않는다.
+  지정한 CodeBuild 프로젝트가 작업별로 실행되고 종료한다. 웹 전환 시에는 업무 배포가 끝난 뒤 같은 프로젝트에서 Gateway 조회 작업을 실행한다. CI 대기 중에는 CodeBuild를 기동하지 않는다.
 - CodeConnections: 개인 저장소의 GitHub App 연결이다. AWS 콘솔에서 GitHub 설치를 승인해
   `Available` 상태로 만들어야 한다. 새 연결의 `Pending`은 승인 완료가 아니다.
 - CodeBuild: 기존 EKS private subnet에서 AWS 서비스 역할로 이미지를 빌드·발행한다.
@@ -134,7 +145,7 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 3. 빌드가 끝난 이미지부터 최대 2개씩 업로드한다. 업로드 직전에 최신 main과 필수 CI를 확인한다. 업로드한 서비스의 `git-<전체 SHA>` 태그에서 digest를 확인하면 해당 서비스의 배포 준비를 시작한다. 배포 확인 중에도 다른 빌드와 업로드는 계속된다.
 4. Core·Catalog·AI는 각각 자기 이미지가 준비되면 Kustomize 결과와 현재 설치 상태를 검증한다. 태그 발행 직전에 ECR digest와 필수 CI를 다시 확인한다. 예를 들어 AI 업로드 중에 Core 태그가 발행되면 Argo CD가 바로 Core 동기화를 시작할 수 있다.
 5. Ops와 평가 실행기가 함께 바뀌면 둘 다 준비된 뒤 같은 배포 커밋을 만든다. Ops 태그를 먼저 발행하고 PreSync·동기화·실제 배포 결과가 확인돼야 실행기 태그를 발행한다. 한쪽만 바뀌면 해당 앱이 PreSync와 PostSync를 모두 맡는다.
-6. 이번에 배포한 서비스와 같은 소스 SHA로 이미 배포된 서비스의 Git 리비전, 훅과 실제 이미지를 확인한다. 최종 CI 검사를 통과해야 웹 전환을 진행한다.
+6. 이번에 배포한 서비스와 같은 소스 SHA로 이미 배포된 서비스의 Git 리비전, 훅과 실제 이미지를 확인한다. 최종 CI 검사와 플랫폼 발행, Gateway 동기화 검증이 모두 성공해야 웹 전환을 진행한다.
 
 ### 부분 실패와 재시도
 
@@ -211,7 +222,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
    새 VPC·노드·DB·OIDC provider는 만들지 않는다. 기존 동명 ECR 저장소를 삭제해서 맞추지 않는다.
 4. [최초 설치](bootstrap.md)에서 등록한 Argo CD와 AppProject·Application 상태를 확인한다.
    Argo CD가 [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)를 먼저 동기화한다.
-   CodeBuild 그룹은 지정한 Deployment 5개와 서비스별 Application 5개만 `get`으로 조회한다.
+   CodeBuild 그룹은 지정한 Deployment 5개와 업무 Application 5개, Gateway Application 1개만 `get`으로 조회한다. Gateway Deployment나 Secret 조회 권한은 부여하지 않는다.
    실제 CodeBuild 역할로 쓰기 권한이 거절되는지 확인한다.
 5. 개인 GitHub 저장소 `ilil1/GovBiz`의 **Settings → Environments → `eks-production`**을 만들고
    deployment branch를 **`main`만** 허용한다. CodeBuild 프로젝트와 GitHub App도 이 저장소로 제한한다.

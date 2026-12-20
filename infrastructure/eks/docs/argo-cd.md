@@ -50,7 +50,7 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 4. CodeBuild는 [새 이미지가 필요한 서비스](continuous-deployment.md#이미지-빌드와-서비스-배포-순서)를 최대 2개씩 병렬 빌드합니다. 빌드가 끝난 이미지부터 CI를 재확인하고 ECR에 최대 2개씩 병렬 업로드합니다.
 5. 일반 배포에서 Core·Catalog·AI는 각자 이미지 digest와 설정 검증이 끝나는 대로 서비스 태그를 발행합니다. 각 Application은 자기 태그를 감지해 동기화합니다. 다른 서비스의 빌드·업로드와 배포 검증은 계속 진행됩니다.
 6. **Ops와 평가 실행기가 함께 변경되면** 두 이미지가 모두 준비된 뒤 하나의 Git 커밋에 두 서비스의 설정을 담습니다. Ops 태그를 먼저 발행합니다. PreSync가 평가 접수를 중지하고 DB를 준비합니다. Argo CD가 Ops 동기화 성공과 정상 상태를 보고하면 배포 리비전, 필수 PreSync 기록과 이미지를 대조한 뒤 같은 커밋으로 실행기 태그를 발행합니다. 실행기의 PostSync가 연결을 확인하고 접수를 복구합니다. 둘 중 하나만 변경되면 해당 Application이 두 작업을 맡습니다. Core·AI·Catalog만 변경되면 평가 접수를 중지하지 않습니다.
-7. 모든 대상의 검증이 끝나야 최신 main과 필수 CI를 다시 확인하고 웹 전환 단계로 넘어갑니다. 최초 설치와 EKS 단독 배포에서는 웹 전환을 생략합니다.
+7. `platform`과 `backend`가 모두 성공하면 CodeBuild가 [Gateway 동기화 상태와 최신 배포 태그의 리비전](continuous-deployment.md)을 대조합니다. Gateway가 변경되지 않은 경우에도 확인합니다. 검증이 성공해야 Vercel 빌드를 시작하며 운영 도메인 전환 직전에 최신 main과 필수 CI를 다시 확인합니다. 최초 설치·플랫폼 단독·EKS 단독 배포에서는 웹 전환을 생략합니다.
 
 | 일반 배포에서 변경된 대상 | 태그 발행과 동기화 |
 | --- | --- |
@@ -65,7 +65,7 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 ## 구현과 실제 적용 상태
 
 - [gitops.py](../scripts/gitops.py)는 검증된 소스에서 서비스별 배포 설정과 태그를 발행하고 각 Application의 동기화 결과를 조회합니다.
-- [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 Deployment 5개와 업무 Application 5개의 `get`만 허용합니다.
+- [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 업무 Deployment 5개와 업무 Application 5개, Gateway Application 1개의 `get`만 허용합니다. 기존 설치에서 새 권한이 아직 동기화되지 않아 Gateway 조회가 거부되면 웹 전환을 중단합니다.
 
 ### 2026-10-12 당시 배포 기록
 

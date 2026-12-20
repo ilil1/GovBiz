@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
 import release
 
 sys.path.insert(0, str(ROOT))
+from infrastructure.gitops.scripts.release import platform_release
 from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, build, deployment_settings, eks_release_settings, git_references, image_transform, runtime_settings,
 )
@@ -635,11 +636,8 @@ def publish(sha, receipt, kubectl="kubectl"):
     print("Published immutable EKS release: " + tag)
 
 
-def synced(app, record, deployments, settings=None):
-    settings = release_settings() if settings is None else settings
-    check_application(app)
+def revision_synced(app, revision):
     status = app.get("status", {})
-    revision = record["gitopsRevision"]
     operation = status.get("operationState", {})
     if operation.get("syncResult", {}).get("revision") == revision and operation.get("phase") in {
         "Failed",
@@ -655,6 +653,44 @@ def synced(app, record, deployments, settings=None):
         or operation.get("syncResult", {}).get("revision") != revision
     ):
         return False
+    return True
+
+
+def verify_gateway(sha, timeout=1800):
+    """Resolve the tag for the tested Gateway inputs, including unchanged releases."""
+    check_checkout(sha)
+    release.check(sha)
+    revision = platform_release.gateway_revision(ROOT, sha)
+    connect()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app = kube("argocd", "application", "govbiz-api-gateway")
+        spec = app["spec"]
+        source = spec["source"]
+        release.require(
+            app["metadata"]["name"] == "govbiz-api-gateway"
+            and spec["destination"] == {"server": "https://kubernetes.default.svc", "namespace": "govbiz-msa"}
+            and not spec.get("sources")
+            and source.get("repoURL") == Fork(release.SOURCE).url
+            and source.get("path") == platform_release.GATEWAY
+            and not source.get("kustomize")
+            and all(source.get(k) == v for k, v in platform_release.tracking("eks", "api-gateway").items()),
+            "Unexpected Gateway Application",
+        )
+        if revision_synced(app, revision):
+            release.check(sha)
+            print(json.dumps({"event": "gateway_verified", "sourceSha": sha, "revision": revision}))
+            return
+        time.sleep(15)
+    raise ValueError("Argo sync timed out; Vercel promotion is blocked")
+
+
+def synced(app, record, deployments, settings=None):
+    settings = release_settings() if settings is None else settings
+    check_application(app)
+    if not revision_synced(app, record["gitopsRevision"]):
+        return False
+    operation = app["status"]["operationState"]
     # Argo owns rollout health and hook outcomes. Check that this sync included the required hooks.
     hooks = {
         (resource.get("name"), resource.get("hookType"))
@@ -965,7 +1001,7 @@ def deploy(sha, plan, receipt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preflight", "deploy"))
+    parser.add_argument("command", choices=("preflight", "deploy", "verify-gateway"))
     parser.add_argument("--sha", required=True)
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--plan", type=Path)
@@ -975,7 +1011,9 @@ def main():
     if args.command == "deploy" and not args.receipt:
         parser.error("deploy requires --receipt")
     with diagnostic_stage(args.command):
-        if args.command == "preflight":
+        if args.command == "verify-gateway":
+            verify_gateway(args.sha)
+        elif args.command == "preflight":
             preflight()
             plan = selection(args.sha)
             args.plan.write_bytes(encoded(plan))

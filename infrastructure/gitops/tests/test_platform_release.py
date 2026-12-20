@@ -120,6 +120,23 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual({tag.split("/")[1] for tag in tags}, {"core-mysql", "catalog-mysql", "ops-mysql"})
         self.assertEqual(self.push(13), [])
 
+    def test_gateway_revision_uses_latest_matching_tag_even_when_only_web_changed(self):
+        with self.assertRaisesRegex(ValueError, "Missing Gateway"):
+            release.gateway_revision(self.root, self.sha)
+        first = self.sha
+        prefix = "govbiz-platform-eks/api-gateway/"
+        git_bytes(self.root, "tag", prefix + "v1.9.1", first)
+        self.files["frontend/web/example"] = b"new web"
+        self.commit()
+        self.assertEqual(release.gateway_revision(self.root, self.sha), first)
+        for index, path in enumerate(release.GATEWAY_PATHS, 10):
+            self.files[path + "/kustomization.yaml"] += b" changed"
+            self.commit()
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                release.gateway_revision(self.root, self.sha)
+            git_bytes(self.root, "tag", prefix + f"v1.{index}.1", self.sha)
+            self.assertEqual(release.gateway_revision(self.root, self.sha), self.sha)
+
     def test_gateway_base_changes_only_publish_the_gateway(self):
         self.push(9)
         self.files[release.GATEWAY_BASE + "/start.sh"] = b"updated"

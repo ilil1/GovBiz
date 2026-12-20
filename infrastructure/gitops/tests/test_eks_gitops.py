@@ -87,6 +87,62 @@ def render_release(files, app=None):
         return rows
 
 
+class GatewayPromotionTests(unittest.TestCase):
+    def setUp(self):
+        self.sha, self.revision = "a" * 40, "b" * 40
+        self.app = copy.deepcopy(rendered_units("eks")["govbiz-api-gateway"][1])
+        self.app["status"] = {
+            "sync": {"revision": self.revision, "status": "Synced"},
+            "health": {"status": "Healthy"},
+            "operationState": {"phase": "Succeeded", "syncResult": {"revision": self.revision}},
+        }
+        self.enterContext(patch.object(gitops, "check_checkout"))
+        self.enterContext(patch.object(gitops, "connect"))
+        self.check = self.enterContext(patch.object(gitops.release, "check"))
+        self.enterContext(patch.object(gitops.platform_release, "gateway_revision", return_value=self.revision))
+        self.get = self.enterContext(patch.object(gitops, "kube", return_value=self.app))
+        self.sleep = self.enterContext(patch.object(gitops.time, "sleep"))
+
+    def test_waits_for_expected_gateway_and_rechecks_ci(self):
+        old = copy.deepcopy(self.app)
+        old["status"]["operationState"]["syncResult"]["revision"] = "c" * 40
+        old["status"]["operationState"]["phase"] = "Failed"
+        self.get.side_effect = [old, self.app]
+        with redirect_stdout(io.StringIO()) as log:
+            gitops.verify_gateway(self.sha)
+        self.get.assert_called_with("argocd", "application", "govbiz-api-gateway")
+        self.assertEqual(json.loads(log.getvalue())["revision"], self.revision)
+        self.sleep.assert_called_once_with(15)
+        self.assertEqual(self.check.call_count, 2)
+        self.check.assert_called_with(self.sha)
+
+    def test_gateway_rejects_stale_incomplete_and_unhealthy_results(self):
+        for mutate in (
+            lambda app: app["status"]["sync"].update(status="OutOfSync"),
+            lambda app: app["status"]["sync"].update(revision=self.sha),
+            lambda app: app["status"]["health"].update(status="Degraded"),
+            lambda app: app["status"]["operationState"].update(phase="Running"),
+            lambda app: app["status"]["operationState"]["syncResult"].update(revision=self.sha),
+            lambda app: app.update(operation={"sync": {}}),
+        ):
+            app = copy.deepcopy(self.app)
+            mutate(app)
+            self.get.return_value = app
+            with patch.object(gitops.time, "monotonic", side_effect=[0, 1, 1800]):
+                with self.assertRaisesRegex(ValueError, "timed out"):
+                    gitops.verify_gateway(self.sha)
+
+    def test_gateway_failure_or_wrong_application_stops_immediately(self):
+        for phase in ("Failed", "Error"):
+            with patch.dict(self.app["status"]["operationState"], phase=phase):
+                with self.assertRaisesRegex(ValueError, "Argo sync failed"):
+                    gitops.verify_gateway(self.sha)
+        self.app["spec"]["source"]["path"] = "other"
+        with self.assertRaisesRegex(ValueError, "Unexpected Gateway"):
+            gitops.verify_gateway(self.sha)
+        self.sleep.assert_not_called()
+
+
 class EksGitOpsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

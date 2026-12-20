@@ -115,12 +115,28 @@ def release_inputs(root, sha, environment, *, previous=False):
             inputs[profile] = (chart_files, layout)
     if environment == "eks":
         inputs["cluster-autoscaler"] = (official.inputs(files, "cluster-autoscaler", environment), {})
-        prefixes = tuple(path + "/" for path in GATEWAY_PATHS)
-        gateway = {k: v for k, v in files.items() if k.startswith(prefixes) and not k.endswith(".md")}
-        if not previous and any(path + "/kustomization.yaml" not in gateway for path in GATEWAY_PATHS):
-            raise ValueError("Missing Gateway Kustomization")
-        inputs["api-gateway"] = gateway
+        inputs["api-gateway"] = gateway_inputs(files, previous=previous)
     return inputs
+
+
+def gateway_inputs(files, *, previous=False):
+    prefixes = tuple(path + "/" for path in GATEWAY_PATHS)
+    gateway = {k: v for k, v in files.items() if k.startswith(prefixes) and not k.endswith(".md")}
+    if not previous and any(path + "/kustomization.yaml" not in gateway for path in GATEWAY_PATHS):
+        raise ValueError("Missing Gateway Kustomization")
+    return gateway
+
+
+def gateway_revision(root, sha):
+    """Gateway tags point to the last source commit that changed the published inputs."""
+    latest = latest_tags(root, "eks").get("api-gateway")
+    if not latest:
+        raise ValueError("Missing Gateway release tag")
+    revision = latest[1]
+    current = gateway_inputs(tracked_files(root, sha, GATEWAY_PATHS))
+    if revision != sha and gateway_inputs(tracked_files(root, revision, GATEWAY_PATHS)) != current:
+        raise ValueError("Gateway tag does not match tested inputs")
+    return revision
 
 
 def latest_tags(root, environment):
