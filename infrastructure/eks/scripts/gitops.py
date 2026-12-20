@@ -1524,12 +1524,21 @@ def deploy(sha, receipt):
     check_checkout(sha)
     record = json.loads(receipt.read_text())
     validate_record(record, sha)
-    # A new runner must not publish against a stale installation or a different build.
-    plan = selection(sha)
-    release.require(record["selection"] == plan, "Installation changed since build. Rerun the workflow")
+    # The build job owns change detection and schema compatibility for this source and baseline.
+    plan = record.get("selection")
     images = record["images"]
-    release.require(all(images[name] == image for name, image in plan["reuse"].items()),
-                    "Reused image changed since build")
+    release.validate_selection(plan, sha)
+    release.require(plan["deploy"] == [name for name in ORDER if name in plan["deploy"]]
+                    and all(isinstance(plan.get(key), dict) and set(plan[key]) == set(ORDER)
+                            for key in ("baselines", "installed")), "Invalid deployment baselines")
+    for ns, name, mapping in release.TARGETS:
+        revision, previous = live_baseline(ns, name, mapping)
+        release.require(revision == plan["baselines"][name]
+                        and previous["images"][name] == plan["installed"][name],
+                        "Installation changed since build. Rerun the workflow")
+        if name in plan["reuse"]:
+            release.require(images[name] == plan["reuse"][name] == previous["images"][name],
+                            "Reused image changed since build")
     deploy_services(sha, plan, images, receipt)
 
 

@@ -227,6 +227,34 @@ class EksReleaseTests(unittest.TestCase):
             self.assertFalse((output / "web/.env").exists())
             self.assertFalse((output / "private.txt").exists())
 
+    def test_backend_plan_survives_job_output_between_clean_runners(self):
+        jobs = yaml.load((ROOT / ".github/workflows/eks-release.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        build = next(s["run"] for s in jobs["backend-build"]["steps"] if s.get("id") == "build")
+        deploy = next(s["run"] for s in jobs["backend-deploy"]["steps"] if "BUILD_RECEIPT" in s.get("env", {}))
+        # Exercise the workflow's actual serialization without AWS, GitHub or a cluster.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = root / "outputs"
+            env = dict(os.environ, GITHUB_OUTPUT=str(output), SOURCE_SHA=SHA)
+            record = {"sourceSha": SHA, "selection": {"deploy": ["core-service"],
+                      "baselines": {"core-service": "b" * 40}}, "images": {"core-service": "digest"}}
+            (root / "release.json").write_text(json.dumps(record, indent=2))
+            export = next(line for line in build.splitlines() if "GITHUB_OUTPUT" in line)
+            subprocess.run(["bash", "-ec", export], env={**env, "RUNNER_TEMP": tmp}, check=True)
+            value, = output.read_text().splitlines()
+            self.assertTrue(value.startswith("receipt="))
+
+            destination = root / "deploy"
+            destination.mkdir()
+            env["RUNNER_TEMP"] = str(destination)
+            restore = next(line for line in deploy.splitlines() if "BUILD_RECEIPT" in line)
+            subprocess.run(["bash", "-ec", restore], env={**env, "BUILD_RECEIPT": value.partition("=")[2]},
+                           check=True)
+            self.assertEqual(json.loads((destination / "release.json").read_text()), record)
+            missing = subprocess.run(["bash", "-ec", restore], env={**env, "BUILD_RECEIPT": ""},
+                                     capture_output=True)
+            self.assertNotEqual(missing.returncode, 0)
+
     def test_workflow_requires_all_ci_serializes_and_waits_before_web_promotion(self):
         w = yaml.load(
             (ROOT / ".github/workflows/eks-release.yml").read_text(),

@@ -142,8 +142,11 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.after_push(name)
 
     def deploy(self):
-        gitops.build_images(self.sha, self.output)
-        gitops.deploy(self.sha, self.output)
+        with patch.object(gitops, "selection", wraps=gitops.selection) as select:
+            gitops.build_images(self.sha, self.output)
+            select.assert_called_once_with(self.sha)
+            select.side_effect = AssertionError("Deployment must reuse the build plan")
+            gitops.deploy(self.sha, self.output)
 
     def fail_sync(self, name):
         status = self.apps[gitops.APPS[name]][1]["status"]
@@ -686,18 +689,36 @@ class PlatformPublicationTests(unittest.TestCase):
                       patch.object(gitops, "tracked_files", side_effect=[new, baseline])):
                     self.assertEqual(gitops.gateway_changed("new"), expected)
 
-    def test_deploy_rejects_stale_plan_and_changed_reused_digest_before_publication(self):
+    def test_deploy_consumes_build_plan_and_rejects_drift_before_scheduling(self):
         sha = "a" * 40
-        plan = {"reuse": {CORE: "previous"}}
-        with (tempfile.TemporaryDirectory() as tmp, patch.object(gitops, "check_checkout"),
-              patch.object(gitops, "validate_record"), patch.object(gitops, "selection", return_value=plan),
+        record = receipt(sha)
+        installed = record["images"].copy()
+        plan = dict(sourceSha=sha, build=[CORE], deploy=[CORE, RUNNER],
+                    installed=installed, baselines=dict.fromkeys(gitops.ORDER, "b" * 40),
+                    reuse={n: image for n, image in installed.items() if n != CORE})
+        record["selection"] = plan
+        record["images"][CORE] = installed[CORE].replace("a" * 64, "c" * 64)
+        with (tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, ENV),
+              patch.object(gitops, "check_checkout"), patch.object(gitops, "selection") as select,
+              patch.object(gitops, "live_baseline", return_value=("b" * 40, {"images": installed})),
               patch.object(gitops, "deploy_services") as start):
-            receipt = Path(tmp) / "release.json"
-            for selection, image in (({}, "previous"), (plan, "changed")):
-                receipt.write_text(json.dumps({"selection": selection, "images": {CORE: image}}))
-                with self.assertRaises(ValueError):
-                    gitops.deploy(sha, receipt)
+            path = Path(tmp) / "release.json"
+            path.write_text(json.dumps(record))
+            gitops.deploy(sha, path)
+            start.assert_called_once_with(sha, plan, record["images"], path)
+            start.reset_mock()
+            for change in (
+                {"sourceSha": "f" * 40}, {"deploy": []}, {"deploy": [CORE, CORE]},
+                {"build": [CORE, CORE]}, {"reuse": {}}, {"installed": {}},
+                {"baselines": {**plan["baselines"], AI: "d" * 40}},
+                {"installed": {**installed, CORE: record["images"][CORE]}},
+                {"reuse": {**plan["reuse"], RUNNER: "changed"}},
+            ):
+                with self.subTest(change=list(change)), self.assertRaises(ValueError):
+                    path.write_text(json.dumps({**record, "selection": {**plan, **change}}))
+                    gitops.deploy(sha, path)
             start.assert_not_called()
+            select.assert_not_called()
 
 
 class SchedulingTests(unittest.TestCase):
@@ -715,7 +736,7 @@ class SchedulingTests(unittest.TestCase):
             deploy.assert_not_called()
             publish.assert_not_called()
 
-    def test_deploy_cli_requires_preflight_before_selection_or_images(self):
+    def test_deploy_cli_requires_preflight_before_consuming_receipt(self):
         sha = "a" * 40
         argv = ["gitops.py", "deploy", "--sha", sha, "--receipt", "release.json"]
         with (patch.object(gitops.sys, "argv", argv), patch.object(gitops, "preflight") as preflight,

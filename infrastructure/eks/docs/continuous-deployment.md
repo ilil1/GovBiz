@@ -57,7 +57,7 @@ flowchart LR
     GW --> M[Gateway 태그 발행 · Argo CD 동기화]
     M -->|해당 버전 실패 확인| GB[직전 정상 Gateway 커밋으로 복구 태그 발행]
     GB --> RV
-    BOTH --> P{업무 서비스 또는 실행기 변경}
+    BOTH --> P{전달된 계획에 배포 대상이 있는가}
     B --> C{새 이미지 빌드 필요}
     C -->|예| U[최대 2개 병렬 빌드]
     U -->|각 이미지 빌드가 끝나는 즉시| V[이미지별 CI 재확인 · ECR 최대 2개 병렬 업로드]
@@ -126,7 +126,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 일반 배포는 `gate` 통과 후 `platform-publish`와 `backend-build`를 동시에 시작한다. 빌드 작업은 변경된 이미지의 ECR 업로드를 모두 마치면 소스 SHA, 대상 환경, 서비스별 배포 계획과 이미지 digest를 Job Output인 `receipt`로 전달한다.
 
-`backend-deploy`는 GitHub Actions의 `needs`로 두 작업이 모두 성공한 뒤에만 시작한다. 이 작업은 플랫폼 발행 상태를 API로 반복 조회하지 않는다. 별도 CodeBuild 실행기에서 빌드 기록과 설치 상태를 대조하고 최신 main과 필수 CI를 확인한다. `platform-rollout`은 플랫폼 발행 직후 시작할 수 있으며 업무 배포와 병렬로 진행된다.
+`backend-deploy`는 GitHub Actions의 `needs`로 두 작업이 모두 성공한 뒤에만 시작한다. 이 작업은 플랫폼 발행 상태를 API로 반복 조회하지 않는다. 별도 CodeBuild 실행기에서 `needs.backend-build.outputs.receipt`의 `selection`을 그대로 사용한다. 업무 서비스의 Git diff와 DB 하위 호환성 검사는 반복하지 않는다. Gateway 변경 여부는 이 단계에서 별도로 판정한다. `platform-rollout`은 플랫폼 발행 직후 시작할 수 있으며 업무 배포와 병렬로 진행된다.
 
 ### 웹 빌드 전 상태 및 배포 리비전 검증
 
@@ -223,13 +223,13 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 ### 이미지 빌드와 서비스 배포 순서
 
-1. [gitops.py](../scripts/gitops.py)의 `selection()`은 서비스별 배포 기록의 `sourceSha`부터 배포할 SHA까지 `git diff --name-only --no-renames -z`로 비교한다. 같은 기준 SHA는 한 번만 비교하며 파일 이동은 이전 경로와 새 경로에 모두 반영한다.
+1. `backend-build`에서 [gitops.py](../scripts/gitops.py)의 `selection()`을 한 번 호출한다. 서비스별 배포 기록의 `sourceSha`부터 배포할 SHA까지 `git diff --name-only --no-renames -z`로 비교한다. 같은 기준 SHA는 한 번만 비교하며 파일 이동은 이전 경로와 새 경로에 모두 반영한다.
    - [빌드 입력](../scripts/release.py)에 해당하는 서비스 코드나 공통 패키지가 바뀌면 해당 이미지를 빌드 대상으로 지정한다.
    - 서비스별 Base나 EKS Overlay만 바뀌면 기존 이미지를 재사용한다. 주석 변경이나 현재 비활성인 구성 파일 수정도 배포 대상에 포함된다.
    - 로컬·통합 테스트 Overlay와 Gateway 변경은 업무 서비스 5개의 배포를 유발하지 않는다.
 2. 기존 배포 리비전과 필수 CI를 확인한 후 [release.py](../scripts/release.py)를 호출한다. 동일 커밋의 이미지가 ECR에 있으면 그 digest를 재사용한다. 나머지는 서비스별로 최대 2개씩 빌드한다.
 3. 빌드가 끝난 이미지부터 최대 2개씩 업로드한다. 업로드 직전에 최신 main과 필수 CI를 확인하고 ECR의 `git-<전체 SHA>` 태그에서 digest를 읽는다.
-4. 전체 이미지 준비와 플랫폼 설정 발행이 성공하면 Core·Catalog·AI 중 변경된 서비스를 병렬로 배포한다. 각 서비스의 Kustomize 결과와 설치 상태를 검증하고 태그 발행 직전에 ECR digest와 필수 CI를 다시 확인한다.
+4. `backend-deploy`는 5개 Application의 현재 리비전과 설치 이미지를 빌드 시 기록한 `baselines`, `installed`와 대조한다. 최신 배포 태그가 앞서 있거나 재사용 이미지가 달라져도 태그 발행 전에 중단한다. 기준이 일치하면 계획에 포함된 Core·Catalog·AI를 병렬로 배포한다. 각 서비스의 Kustomize 결과와 설치 상태를 검증하고 태그 발행 직전에 ECR digest와 필수 CI를 다시 확인한다.
 5. Ops와 평가 실행기가 함께 바뀌면 둘 다 준비된 뒤 같은 배포 커밋을 만든다. Ops 태그를 먼저 발행하고 PreSync·동기화·실제 배포 결과가 확인돼야 실행기 태그를 발행한다. 한쪽만 바뀌면 해당 앱이 PreSync와 PostSync를 모두 맡는다.
 6. 이번에 배포한 서비스와 같은 소스 SHA로 이미 배포된 서비스의 Git 리비전, 훅과 실제 이미지를 확인한다. 최종 CI 검사와 플랫폼 발행, 변경·미확인 플랫폼의 동기화 검증이 모두 성공해야 웹 전환을 진행한다.
 

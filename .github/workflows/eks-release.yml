@@ -132,7 +132,7 @@ jobs:
       - &eks-recheck
         name: Recheck the exact main commit before publication
         run: python3 -B infrastructure/eks/scripts/release.py check --sha "$SOURCE_SHA"
-      - name: Build and upload changed images
+      - name: Select services once, upload images and export the deployment plan
         id: build
         run: |
           set -euo pipefail
@@ -155,7 +155,7 @@ jobs:
       - *eks-kubectl
       - *eks-parser
       - *eks-recheck
-      - name: Deploy services and schedule Gateway after affected upstreams
+      - name: Check build baselines and deploy planned services and Gateway
         env:
           BUILD_RECEIPT: ${{ needs.backend-build.outputs.receipt }}
         run: |

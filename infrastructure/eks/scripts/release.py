@@ -269,6 +269,17 @@ def build_and_push_images(sha, refs, directory, registry, docker_env):
     return {} if failed.is_set() else {name: images[name] for name in refs}
 
 
+def validate_selection(plan, sha):
+    require(isinstance(plan, dict) and plan.get("sourceSha") == sha
+            and isinstance(plan.get("reuse"), dict)
+            and all(isinstance(plan.get(key), list) and all(name in COMPONENTS for name in plan[key])
+                    and len(plan[key]) == len(set(plan[key])) for key in ("build", "deploy")),
+            "Invalid service selection")
+    built = set(plan["build"])
+    require(built <= set(plan["deploy"]) and set(plan["reuse"]) == set(COMPONENTS) - built,
+            "Invalid service selection")
+
+
 def publish(sha, output, plan=None):
     check(sha)
     account, region, cluster = settings()
@@ -280,8 +291,7 @@ def publish(sha, output, plan=None):
     )
     if plan is None:
         plan = {"sourceSha": sha, "build": list(COMPONENTS), "deploy": list(COMPONENTS), "reuse": {}}
-    require(plan["sourceSha"] == sha and set(plan["build"]) <= set(plan["deploy"]) <= set(COMPONENTS)
-            and set(plan["reuse"]) == set(COMPONENTS) - set(plan["build"]), "Invalid service selection")
+    validate_selection(plan, sha)
     images = dict(plan["reuse"])
     tag = "git-" + sha
     refs = {}
