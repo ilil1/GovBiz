@@ -67,38 +67,61 @@ async def allows_text(text: str, *, output: bool) -> bool:
     return result.status == RailStatus.PASSED
 
 
-def tool_message(call: dict) -> dict:
+def tool_message(calls: list[dict]) -> dict:
     return {"role": "assistant", "content": "", "tool_calls": [{
         "id": call["id"], "type": "function",
         "function": {"name": call["name"], "arguments": json.dumps(call["args"], ensure_ascii=False)},
-    }]}
+    } for call in calls]}
 
 
-async def tool_call_block_reason(call: dict, schemas: list[dict]) -> str | None:
+async def tool_call_block_reasons(calls: list[dict], schemas: list[dict], registered: set[str]) -> list[str | None]:
     result = await _check(
-        [tool_message(call)], rail_types=[RailType.TOOL_CALL], tools=schemas,
+        [tool_message(calls)], rail_types=[RailType.TOOL_CALL], tools=schemas,
     )
+    reasons: list[str | None] = [None] * len(calls)
     if result.status == RailStatus.PASSED:
-        return None
-    # 호출을 한 건씩 검사한다. 모델이 작성한 이름·인자나 판정 원문은 통계로 보내지 않는다.
-    if result.tool_violations:
-        violation = result.tool_violations[0].violation_type
-        if violation == ToolViolationType.TOOL_NOT_ALLOWED:
-            return "toolNotAllowed"
-        if violation in (
+        return reasons
+    for violation in result.tool_violations or ():
+        index = violation.index
+        if index is None or not 0 <= index < len(calls):
+            return ["policy"] * len(calls)
+        if reasons[index] is not None:
+            continue
+        if violation.violation_type == ToolViolationType.TOOL_NOT_ALLOWED:
+            # 허용 여부는 NeMo가 판정한다. 등록 목록은 차단된 항목의 통계 분류에만 쓴다.
+            reasons[index] = "intentMismatch" if calls[index]["name"] in registered else "toolNotAllowed"
+        elif violation.violation_type in (
             ToolViolationType.ARGUMENTS_INVALID, ToolViolationType.UNEXPECTED_ARGUMENTS,
             ToolViolationType.MALFORMED_ARGUMENTS,
         ):
-            return "invalidArgs"
-    return "policy"
+            reasons[index] = "invalidArgs"
+        else:
+            reasons[index] = "policy"
+    return reasons if any(reasons) else ["policy"] * len(calls)
 
 
-async def allows_result(call: dict, message_id: str, name: str | None, content: str) -> bool:
+async def tool_result_block_reasons(calls: list[dict], replies: list[dict]) -> list[str | None]:
     result = await _check(
-        [tool_message(call), {"role": "tool", "tool_call_id": message_id, "name": name, "content": content}],
+        [tool_message(calls), *replies],
         rail_types=[RailType.TOOL_RESULT],
     )
-    return result.status == RailStatus.PASSED
+    reasons: list[str | None] = [None] * len(replies)
+    if result.status == RailStatus.PASSED:
+        return reasons
+    labels = {
+        ToolViolationType.MISSING_CALL_ID: "resultIdError",
+        ToolViolationType.UNKNOWN_CALL_ID: "resultIdError",
+        ToolViolationType.DUPLICATE_RESULT: "duplicateResult",
+        ToolViolationType.NAME_MISMATCH: "nameMismatch",
+    }
+    for violation in result.tool_violations or ():
+        # 호출 위반은 호출 배열의 위치, 응답 위반은 assistant 메시지를 포함한 위치다.
+        if violation.index is None or not 1 <= violation.index <= len(replies):
+            return ["policy"] * len(replies)
+        index = violation.index - 1
+        if reasons[index] is None:
+            reasons[index] = labels.get(violation.violation_type, "policy")
+    return reasons if any(reasons) else ["policy"] * len(replies)
 
 
 # KoMask가 자체 토크나이저와 문맥 검사를 사용하므로 별도 spaCy 모델이 필요 없다.

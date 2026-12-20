@@ -7,7 +7,7 @@ import {
 } from '../../../data/api/aiSecurityApi'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 import {
-  detectionReviews, detectionVerdicts, engineNames, featureNames, number, reasonNames, reviewNames,
+  detectionReviews, detectionVerdicts, engineNames, featureNames, number, reasonNames, reviewNames, toolGuidance,
   seoulTime, stageNames, verdictNames,
 } from './aiSecurityLabels'
 
@@ -142,11 +142,7 @@ function ReviewConversation({ event, context }: { event: SecurityEvent; context:
         <dd className={context.answer ? undefined : 'sec-note'}>{context.answer || noAnswer}</dd>
       </div>
     </dl>
-    {event.reason === 'TOOL_NOT_ALLOWED' ? <p className="sec-note">
-      모델이 이 요청에 등록되지 않은 도구를 선택해 NeMo가 실행 전에 차단했습니다.
-    </p> : event.reason === 'INVALID_ARGS' ? <p className="sec-note">
-      모델이 보낸 인자가 도구에 정의된 형식과 달라 NeMo가 실행 전에 차단했습니다.
-    </p> : !notice && event.stage !== 'INPUT' && event.stage !== 'OUTPUT' && <p className="sec-note">
+    {!toolGuidance[event.reason] && !notice && event.stage !== 'INPUT' && event.stage !== 'OUTPUT' && <p className="sec-note">
       검사 대상은 {stageNames[event.stage]}입니다. 위 대화는 같은 요청에서 수집한 내용입니다.
     </p>}
   </section>
@@ -197,6 +193,7 @@ function ReviewPanel({ event, onExpired, saving, setSaving, onReload }: ReviewPr
   }
 
   return <div className="sec-review">
+    {toolGuidance[event.reason] && <p className="sec-note">{toolGuidance[event.reason]}</p>}
     {context ? <ReviewConversation context={context} event={event} />
       : contextError ? <div role="alert" className="sec-row">질문과 답변을 불러오지 못했습니다.
         <button type="button" className="sec-link" disabled={saving}

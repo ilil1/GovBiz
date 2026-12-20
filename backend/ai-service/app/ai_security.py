@@ -199,37 +199,50 @@ def _text_fields(value: object, field: str | None = None) -> Iterator[tuple[str 
             yield from _text_fields(child, field)
 
 
-def _record(
-    stage: Stage, reason: str | None, *, nemo: bool = False, presidio: bool = False, kinds: set[str] | None = None,
+_TOOL_REASONS = {
+    "toolNotAllowed", "invalidArgs", "intentMismatch", "missingCallId", "duplicateCallId",
+    "resultIdError", "duplicateResult", "nameMismatch",
+}
+
+
+def _record_checks(
+    stage: Stage, reasons: list[str | None], *, nemo: bool = False, presidio: bool = False, kinds: set[str] | None = None,
 ) -> None:
+    """묶음 검사의 위반을 모두 집계한 후 한 번만 중단한다. 텍스트 검사는 한 항목씩 전달된다."""
     checks = _checks.get()
-    # 기존 요약과 헤더에서 policy는 합계다. O4용 세부 사유는 그중 해당하는 건수만 전달한다.
-    category = "policy" if reason in ("toolNotAllowed", "invalidArgs") else reason
+    blocked = Counter(reason for reason in reasons if reason)
     with _lock:
         if checks is not None:
             counts = checks.setdefault(stage, Counter())
-            counts["checks"] += 1
+            counts["checks"] += len(reasons)
             if nemo:
-                counts["nemo"] += 1
+                counts["nemo"] += len(reasons)
             if presidio:
-                counts["presidio"] += 1
+                counts["presidio"] += len(reasons)
             # 같은 단계의 서로 다른 검사에 참여한 경우와 구분해 0도 전송한다.
-            counts["joint"] += int(nemo and presidio)
+            counts["joint"] += len(reasons) if nemo and presidio else 0
             for kind, field in (("PERSON", "person"), ("ADDRESS", "address"), ("BANK_ACCOUNT", "bankAccount")):
                 if kinds and kind in kinds:
                     counts[field] += 1
-            if kinds and not reason:
+            if kinds and not blocked:
                 counts["masked"] += 1
-            if reason:
-                counts[reason] += 1
-                if category != reason:
-                    counts[category] += 1
-        if category:
-            _counts[stage] += 1
-            _counts[category] += 1
-    if reason:
-        logging.getLogger(__name__).warning("ai_security_block stage=%s reason=%s", stage, reason)
+            counts.update(blocked)
+        for reason, count in blocked.items():
+            # 기존 요약과 헤더에서 policy는 세부 사유를 포함한 합계다.
+            category = "policy" if reason in _TOOL_REASONS else reason
+            if checks is not None and category != reason:
+                counts[category] += count
+            _counts[stage] += count
+            _counts[category] += count
+    if blocked:
+        logging.getLogger(__name__).warning("ai_security_block stage=%s reason=%s", stage, ",".join(blocked))
         raise SecurityBlocked()
+
+
+def _record(
+    stage: Stage, reason: str | None, *, nemo: bool = False, presidio: bool = False, kinds: set[str] | None = None,
+) -> None:
+    _record_checks(stage, [reason], nemo=nemo, presidio=presidio, kinds=kinds)
 
 
 _Request = TypeVar("_Request", bound=BaseModel)
@@ -306,22 +319,35 @@ async def inspect_text(
             scans.append((stage, checked, asyncio.create_task(cheezone.observe(model_text)), document))
 
 
-async def inspect_tool_call(call: dict, schemas: list[dict]) -> None:
-    """도구 실행 전 허용 목록·인자 계약과 모델이 작성한 인자 내용을 한 건으로 검사한다."""
-    reason = await ai_guardrails.tool_call_block_reason(call, schemas)
-    if reason is None:
+async def inspect_tool_calls(calls: list[dict], schemas: list[dict], registered: set[str]) -> None:
+    """허용 범위와 인자 형식은 턴 단위로 검사한다. 한 호출에는 한 가지 차단 사유만 기록한다."""
+    if not calls:
+        return
+    reasons = await ai_guardrails.tool_call_block_reasons(calls, schemas, registered)
+    seen: set[str] = set()
+    for index, call in enumerate(calls):
+        if reasons[index]:
+            continue
+        # NeMo는 호출 ID 중복을 응답 단계에서 판정한다. 실행 전에 연결할 수 없는 호출을 제외한다.
+        call_id = call["id"]
+        if not call_id or not call_id.strip():
+            reasons[index] = "missingCallId"
+            continue
+        if call_id in seen:
+            reasons[index] = "duplicateCallId"
+            continue
+        seen.add(call_id)
         text = "\n\0\n".join(part for _, part in _text_fields(call["args"]))
         if _secret.search(text):
-            reason = "credential"
+            reasons[index] = "credential"
         elif text and not await ai_guardrails.allows_text(text, output=False):
-            reason = "instruction"
-    _record("tool_call", reason, nemo=True)
+            reasons[index] = "instruction"
+    _record_checks("tool_call", reasons, nemo=True)
 
 
-async def inspect_tool_reply(call: dict, message_id: str, name: str | None, content: str) -> None:
-    """반환 내용 검사와 별개로 실제 도구 응답이 모델의 요청과 짝을 이루는지 검증한다."""
-    valid = await ai_guardrails.allows_result(call, message_id, name, content)
-    _record("tool", None if valid else "policy", nemo=True)
+async def inspect_tool_replies(calls: list[dict], replies: list[dict]) -> None:
+    reasons = await ai_guardrails.tool_result_block_reasons(calls, replies)
+    _record_checks("tool", reasons, nemo=True)
 
 
 @router.get("/security/summary")

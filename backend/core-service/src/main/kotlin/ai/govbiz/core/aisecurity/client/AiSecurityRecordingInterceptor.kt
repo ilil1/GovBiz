@@ -37,15 +37,23 @@ class AiSecurityRecordingInterceptor(
             require(raw.length <= 2048)
             val checks = json.readValue(raw, Array<AiSecurityCountPayload>::class.java).map {
                 // policy는 세부 사유를 포함한 합계다. 구버전의 차단과 분류되지 않은 건만 POLICY로 남긴다.
-                val detailed = it.toolNotAllowed.toLong() + it.invalidArgs
+                val violations = mapOf(
+                    BlockReason.TOOL_NOT_ALLOWED to it.toolNotAllowed,
+                    BlockReason.INVALID_ARGS to it.invalidArgs,
+                    BlockReason.INTENT_MISMATCH to it.intentMismatch,
+                    BlockReason.MISSING_CALL_ID to it.missingCallId,
+                    BlockReason.DUPLICATE_CALL to it.duplicateCallId,
+                    BlockReason.RESULT_ID_ERROR to it.resultIdError,
+                    BlockReason.DUPLICATE_RESULT to it.duplicateResult,
+                    BlockReason.NAME_MISMATCH to it.nameMismatch,
+                )
+                val detailed = violations.values.sumOf(Int::toLong)
                 require(detailed in 0L..it.policy.toLong())
-                StageChecks(SecurityStage.valueOf(it.stage.uppercase()), it.checks, mapOf(
+                StageChecks(SecurityStage.valueOf(it.stage.uppercase()), it.checks, violations + mapOf(
                     BlockReason.INSTRUCTION to it.instruction,
                     BlockReason.CREDENTIAL to it.credential,
                     BlockReason.PERSONAL to it.personal,
                     BlockReason.POLICY to it.policy - detailed.toInt(),
-                    BlockReason.TOOL_NOT_ALLOWED to it.toolNotAllowed,
-                    BlockReason.INVALID_ARGS to it.invalidArgs,
                 ), it.nemo, it.presidio, it.masked, it.joint,
                     it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.detections,
                     it.person, it.address, it.bankAccount)
@@ -67,7 +75,9 @@ class AiSecurityRecordingInterceptor(
         val state = when {
             output != null && output.blocked.values.any { it > 0 } -> SecurityAnswerState.BLOCKED
             output != null && !payload.answer.isNullOrBlank() -> SecurityAnswerState.GENERATED
-            checks.any { it.stage != SecurityStage.TOOL && it.blocked.values.any { count -> count > 0 } } ->
+            checks.any { check -> check.blocked.any { (reason, count) ->
+                count > 0 && (check.stage != SecurityStage.TOOL || reason.toolStage == SecurityStage.TOOL)
+            } } ->
                 SecurityAnswerState.NOT_GENERATED
             else -> SecurityAnswerState.UNAVAILABLE
         }

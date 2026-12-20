@@ -148,8 +148,8 @@ async def test_partner_match_runs_profile_then_search_then_answers_with_verified
     # Core는 공유 비밀과 계정 토큰이 붙은 요청만 받았다.
     assert [request.url.path.rsplit("/", 1)[1] for request in harness.fake.requests] == ["company-profile", "recruitments"]
     assert dict(harness.fake.requests[1].url.params) == {"accountId": "7", "region": "서울", "seekingRole": "PARTICIPANT"}
-    # 계획 모델은 세 도구를 묶어 받았고, 두 번째 계획부터 이전 도구 결과를 대화로 봤다.
-    assert harness.agent_model.bound_tool_names == [["get_my_company_profile", "search_partner_recruitments", "list_saved_programs"]] * 3
+    # 파트너 매칭에 필요한 두 도구만 모든 계획 단계에서 노출한다.
+    assert harness.agent_model.bound_tool_names == [["get_my_company_profile", "search_partner_recruitments"]] * 3
     second_plan = harness.agent_model.calls[1]
     assert isinstance(second_plan[0], SystemMessage) and isinstance(second_plan[1], HumanMessage)
     assert [type(message) for message in second_plan[2:]] == [AIMessage, ToolMessage]
@@ -232,6 +232,7 @@ async def test_account_state_uses_saved_programs_tool_and_program_cards(request_
     response = await harness.run(request_data)
     harness.assert_complete()
     assert response.intent == "ACCOUNT_STATE" and response.account_topic == "SAVED_PROGRAMS"
+    assert harness.agent_model.bound_tool_names == [["list_saved_programs"]] * 2
     assert response.cards[0].to == "/app/support-programs/detail?sourceCode=BIZINFO&sourceProgramId=PBLN_000000000000001"
     assert response.cards[0].subtitle == "서울경제진흥원 · 2026-09-30"
     assert response.navigation.to == "/app/saved-programs"

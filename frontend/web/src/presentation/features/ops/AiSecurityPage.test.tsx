@@ -25,6 +25,56 @@ function metric(label: string) {
 }
 
 describe('AI 보안 모니터링', () => {
+  it('도구 차단 상세는 위반한 항목만 세고 건수로 해당 사유의 이력을 연다', async () => {
+    const data = securityFixture()
+    data.stages.INPUT.blocked = data.stages.DOCUMENT.blocked = 0
+    data.stages.TOOL_CALL.blocked = 2
+    data.stages.TOOL.blocked = 1
+    data.reasons.INSTRUCTION = 0
+    data.reasons.INTENT_MISMATCH = data.reasons.DUPLICATE_CALL = data.reasons.DUPLICATE_RESULT = 1
+    data.features.GOV_AGENT.blocked = 1
+    data.features.SEARCH = { checks: 180, blocked: 0 }
+    data.features.ASSISTANT = { checks: 20, blocked: 3 }
+    const { fetch } = mount(url => {
+      if (url.endsWith('/reviews')) return response([])
+      if (url.endsWith('/context')) return response({ answerState: null })
+      const reason = new URL(url, 'http://localhost').searchParams.get('reason')
+      const events = [
+        data.events[0],
+        { ...data.events[1], feature: 'ASSISTANT', stage: 'TOOL_CALL', reason: 'INTENT_MISMATCH' },
+        { ...data.events[2], feature: 'ASSISTANT', stage: 'TOOL', reason: 'DUPLICATE_RESULT' },
+        { ...data.events[3], feature: 'ASSISTANT', stage: 'TOOL_CALL', reason: 'DUPLICATE_CALL' },
+      ].filter(event => !reason || event.reason === reason)
+      return response({ ...data, matching: events.length, events })
+    })
+    await screen.findByRole('region', { name: '도구 호출·응답 차단 상세' })
+    expect(metric('도구 호출·응답 규칙 위반')).toBe('3건')
+    expect(metric('전체 차단')).toBe('4건')
+    expect(metric('질문 의도와 무관한 도구 호출')).toBe('1건')
+    expect(metric('호출 ID 누락')).toBe('0건')
+    expect(metric('응답의 호출 ID 누락·불일치')).toBe('0건')
+    expect(metric('응답 도구 이름 불일치')).toBe('0건')
+    fireEvent.click(screen.getByRole('button', { name: '호출 ID 중복 이력 보기' }))
+    await screen.findByRole('heading', { name: '차단 이력 1건' })
+    expect(fetch.mock.calls.at(-1)?.[0]).toContain('reason=DUPLICATE_CALL')
+    expect(screen.getByText('도구 호출 · GovBiz 자체 규칙')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '동일 호출에 중복 응답 이력 보기' }))
+    await waitFor(() => expect(screen.getByText('도구 결과 · NeMo Guardrails')).toBeTruthy())
+    expect(fetch.mock.calls.at(-1)?.[0]).toContain('reason=DUPLICATE_RESULT')
+    fireEvent.click(screen.getByRole('button', { name: '검토' }))
+    await screen.findByText(/한 번의 호출에 응답이 여러 건/)
+    expect(metric('전체 차단')).toBe('4건')
+  })
+
+  it('응답 차단 건수가 도구 결과 단계의 차단보다 많으면 집계를 표시하지 않는다', async () => {
+    const data = securityFixture()
+    data.reasons.INSTRUCTION--
+    data.reasons.NAME_MISMATCH = 1
+    mount(() => response(data))
+    await screen.findByRole('alert')
+    expect(screen.queryByText('전체 차단')).toBeNull()
+  })
+
   it('NeMo의 미등록 도구와 인자 오류를 구분하고 사유별로 차단 이력을 검토한다', async () => {
     const data = securityFixture()
     data.stages.DOCUMENT.blocked = 0

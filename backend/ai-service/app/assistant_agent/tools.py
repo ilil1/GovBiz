@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.ai_guardrails import mask_tool_text
 from app.ai_security import inspect_text
 from app.assistant_agent.errors import ToolCallError
-from app.assistant_agent.models import AssistantPrincipal
+from app.assistant_agent.models import AssistantClassification, AssistantPrincipal
 from app.support_program_identity import MAX_CANONICAL_SOURCE_PROGRAM_ID_LENGTH
 
 
@@ -119,6 +119,20 @@ def build_tools(client: CoreToolClient, principal: AssistantPrincipal) -> list[S
             response_format="content_and_artifact",
         ),
     ]
+
+
+def tools_for_intent(tools: list[StructuredTool], classification: AssistantClassification) -> list[StructuredTool]:
+    """계획 모델, NeMo, 실제 실행에 같은 범위를 적용한다. 원문 질문은 별도 그래프가 처리한다."""
+    match classification.intent, classification.account_topic:
+        case "PARTNER_MATCH", None:
+            allowed = {"get_my_company_profile", "search_partner_recruitments"}
+        case "ACCOUNT_STATE", "COMPANY_PROFILE":
+            allowed = {"get_my_company_profile"}
+        case "ACCOUNT_STATE", "SAVED_PROGRAMS":
+            allowed = {"list_saved_programs"}
+        case _:
+            return []
+    return [tool for tool in tools if tool.name in allowed]
 
 
 async def _package(data: Any) -> tuple[str, Any]:

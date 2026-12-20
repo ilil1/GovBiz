@@ -22,7 +22,13 @@ enum class SecurityFeature {
 }
 
 enum class SecurityStage { INPUT, DOCUMENT, TOOL_CALL, TOOL, OUTPUT }
-enum class BlockReason { INSTRUCTION, CREDENTIAL, PERSONAL, POLICY, TOOL_NOT_ALLOWED, INVALID_ARGS }
+enum class BlockReason(val toolStage: SecurityStage? = null) {
+    INSTRUCTION, CREDENTIAL, PERSONAL, POLICY,
+    TOOL_NOT_ALLOWED(SecurityStage.TOOL_CALL), INVALID_ARGS(SecurityStage.TOOL_CALL),
+    INTENT_MISMATCH(SecurityStage.TOOL_CALL), MISSING_CALL_ID(SecurityStage.TOOL_CALL),
+    DUPLICATE_CALL(SecurityStage.TOOL_CALL),
+    RESULT_ID_ERROR(SecurityStage.TOOL), DUPLICATE_RESULT(SecurityStage.TOOL), NAME_MISMATCH(SecurityStage.TOOL),
+}
 enum class SecurityEngine { GOVBIZ, NEMO, PRESIDIO, CHEEZONE }
 enum class SecurityEventType { BLOCK, DETECTION }
 enum class ReviewVerdict { CONFIRMED, FALSE_POSITIVE, DEFERRED }
@@ -57,10 +63,10 @@ data class StageChecks(
         require(blocked.values.sumOf { it.toLong() } + masked <= checks)
         require(blocked.values.sumOf { it.toLong() } + cheezone + cheezoneIncomplete <= checks)
         require(stage == SecurityStage.OUTPUT || blocked.getOrDefault(BlockReason.PERSONAL, 0) == 0)
-        val callViolations = blocked.getOrDefault(BlockReason.TOOL_NOT_ALLOWED, 0).toLong() +
-            blocked.getOrDefault(BlockReason.INVALID_ARGS, 0)
-        require(callViolations == 0L || stage == SecurityStage.TOOL_CALL)
-        val policy = blocked.getOrDefault(BlockReason.POLICY, 0) + callViolations
+        val details = blocked.filterKeys { it.toolStage != null }
+        require(details.all { (reason, count) -> count == 0 || stage == reason.toolStage })
+        // 호출 ID를 GovBiz에서 거부한 경우에도 해당 호출의 스키마는 NeMo가 검사했다.
+        val policy = blocked.getOrDefault(BlockReason.POLICY, 0) + details.values.sumOf(Int::toLong)
         require(policy == 0L || (stage == SecurityStage.TOOL_CALL || stage == SecurityStage.TOOL) && policy <= nemo)
         require(nemo == 0 || policy + blocked.getOrDefault(BlockReason.INSTRUCTION, 0) <= nemo)
         require(presidio == 0 || blocked.getOrDefault(BlockReason.PERSONAL, 0) <= presidio)
@@ -76,10 +82,11 @@ data class StageChecks(
 
     // 구버전 AI가 보낸 검사에는 엔진 카운터가 없다. 새 엔진의 실적으로 소급하지 않는다.
     fun engine(reason: BlockReason): SecurityEngine = when (reason) {
-        BlockReason.TOOL_NOT_ALLOWED, BlockReason.INVALID_ARGS -> SecurityEngine.NEMO
+        BlockReason.TOOL_NOT_ALLOWED, BlockReason.INVALID_ARGS, BlockReason.INTENT_MISMATCH,
+        BlockReason.RESULT_ID_ERROR, BlockReason.DUPLICATE_RESULT, BlockReason.NAME_MISMATCH -> SecurityEngine.NEMO
         BlockReason.INSTRUCTION, BlockReason.POLICY -> if (nemo > 0) SecurityEngine.NEMO else SecurityEngine.GOVBIZ
         BlockReason.PERSONAL -> if (presidio > 0) SecurityEngine.PRESIDIO else SecurityEngine.GOVBIZ
-        BlockReason.CREDENTIAL -> SecurityEngine.GOVBIZ
+        BlockReason.CREDENTIAL, BlockReason.MISSING_CALL_ID, BlockReason.DUPLICATE_CALL -> SecurityEngine.GOVBIZ
     }
 }
 

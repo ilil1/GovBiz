@@ -39,10 +39,9 @@ class AiSecurityRecordingInterceptorTest {
     private val path = "http://ai.test/internal/v1/support-program-evidence/answers"
     private val trace = "d".repeat(32)
     private val at = LocalDateTime.now(clock)
-    private fun counts(stage: SecurityStage, personal: Int = 0) = StageChecks(stage, 1, mapOf(
-        BlockReason.INSTRUCTION to 0, BlockReason.CREDENTIAL to 0, BlockReason.PERSONAL to personal, BlockReason.POLICY to 0,
-        BlockReason.TOOL_NOT_ALLOWED to 0, BlockReason.INVALID_ARGS to 0,
-    ))
+    private fun counts(stage: SecurityStage, personal: Int = 0) = StageChecks(
+        stage, 1, BlockReason.entries.associateWith { if (it == BlockReason.PERSONAL) personal else 0 },
+    )
 
     @Test
     fun recordsBlockedResponseBeforeErrorHandlingAndKeepsTheActualTrace() {
@@ -89,6 +88,9 @@ class AiSecurityRecordingInterceptorTest {
             "" to BlockReason.POLICY,
             ""","toolNotAllowed":1""" to BlockReason.TOOL_NOT_ALLOWED,
             ""","invalidArgs":1""" to BlockReason.INVALID_ARGS,
+            ""","intentMismatch":1""" to BlockReason.INTENT_MISMATCH,
+            ""","missingCallId":1""" to BlockReason.MISSING_CALL_ID,
+            ""","duplicateCallId":1""" to BlockReason.DUPLICATE_CALL,
         )
         val review = Base64.getEncoder().encodeToString("""{"question":"모집 현황"}""".toByteArray())
         for (detail in cases.keys) {
@@ -103,6 +105,23 @@ class AiSecurityRecordingInterceptorTest {
             Mockito.verify(repository).record(at, SecurityFeature.ASSISTANT, listOf(check), null,
                 SecurityReviewContext("모집 현황", null, SecurityAnswerState.NOT_GENERATED))
         }
+    }
+
+    @Test
+    fun recordsEachViolationInTheReplyBatchWithoutDoubleCountingPolicy() {
+        val url = "http://ai.test/internal/v1/assistant/agent"
+        val header = """[{"stage":"tool","checks":6,"nemo":6,"joint":0,"policy":3,"resultIdError":1,"duplicateResult":1,"nameMismatch":1}]"""
+        val review = Base64.getEncoder().encodeToString("""{"question":"모집 현황"}""".toByteArray())
+        server.expect(requestTo(url)).andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+            .header("X-GovBiz-AI-Security", header).header("X-GovBiz-AI-Review", review))
+        assertThrows(HttpClientErrorException::class.java) { client.post().uri(url).retrieve().toBodilessEntity() }
+        val base = counts(SecurityStage.TOOL)
+        val blocked = base.blocked + mapOf(
+            BlockReason.RESULT_ID_ERROR to 1, BlockReason.DUPLICATE_RESULT to 1, BlockReason.NAME_MISMATCH to 1,
+        )
+        Mockito.verify(repository).record(at, SecurityFeature.ASSISTANT,
+            listOf(base.copy(checks = 6, blocked = blocked, nemo = 6, joint = 0)), null,
+            SecurityReviewContext("모집 현황", null, SecurityAnswerState.NOT_GENERATED))
     }
 
     @Test
@@ -193,6 +212,9 @@ class AiSecurityRecordingInterceptorTest {
             """[{"stage":"tool","checks":1,"nemo":1,"policy":1,"toolNotAllowed":1}]""",
             """[{"stage":"tool_call","checks":1,"policy":1,"invalidArgs":1}]""",
             """[{"stage":"tool_call","checks":2,"nemo":2,"policy":1,"toolNotAllowed":1,"invalidArgs":1}]""",
+            """[{"stage":"tool_call","checks":1,"nemo":1,"policy":1,"duplicateResult":1}]""",
+            """[{"stage":"tool","checks":1,"nemo":1,"policy":1,"intentMismatch":1}]""",
+            """[{"stage":"tool","checks":3,"nemo":3,"policy":1,"nameMismatch":1,"resultIdError":1}]""",
             """[{"stage":"output","checks":1,"presidio":2}]""",
             """[{"stage":"input","checks":1,"presidio":1,"person":2}]""",
             """[{"stage":"tool","checks":3,"nemo":2,"presidio":1,"joint":-1}]""",

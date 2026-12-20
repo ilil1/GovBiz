@@ -8,7 +8,7 @@ from app.assistant_agent.errors import AssistantAgentError
 from app.assistant_agent.nodes.common import request_payload, usage_update
 from app.assistant_agent.prompts import PLAN_INSTRUCTIONS
 from app.assistant_agent.state import AgentState
-from app.assistant_agent.tools import CoreToolClient, build_tools
+from app.assistant_agent.tools import CoreToolClient, build_tools, tools_for_intent
 
 
 def _call_key(name: str, args: dict[str, Any]) -> tuple[str, str]:
@@ -22,7 +22,9 @@ async def plan(state: AgentState, *, model: BaseChatModel, tool_client: CoreTool
     if principal is None:
         raise AssistantAgentError("plan requires a principal")
     classification = state["classification"]
-    tools = build_tools(tool_client, principal)
+    tools = tools_for_intent(build_tools(tool_client, principal), classification)
+    if not tools:
+        raise AssistantAgentError("no tools available for intent")
     executed = state.get("tool_results", [])
     remaining = max(0, max_tool_calls - len(executed))
     messages = [

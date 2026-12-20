@@ -226,6 +226,30 @@ class AiSecurityRepositoryIntegrationTest {
     }
 
     @Test
+    fun storesAndFiltersBatchViolationsByStageAndActualBlockingEngine() {
+        val day = LocalDate.of(2006, 4, 19)
+        val calls = mapOf(BlockReason.INTENT_MISMATCH to 1, BlockReason.MISSING_CALL_ID to 1, BlockReason.DUPLICATE_CALL to 1)
+        val replies = mapOf(BlockReason.RESULT_ID_ERROR to 1, BlockReason.DUPLICATE_RESULT to 1, BlockReason.NAME_MISMATCH to 1)
+        repository.record(day.atTime(8, 0), SecurityFeature.ASSISTANT,
+            listOf(StageChecks(SecurityStage.TOOL_CALL, 3, calls, nemo = 3, joint = 0)), null)
+        repository.record(day.atTime(9, 0), SecurityFeature.ASSISTANT,
+            listOf(StageChecks(SecurityStage.TOOL, 6, replies, nemo = 6, joint = 0)), null)
+        for (reason in calls.keys + replies.keys) {
+            val stage = if (reason in calls) SecurityStage.TOOL_CALL else SecurityStage.TOOL
+            val view = service.overview(1, day, 1, null, stage, reason, null)
+            val payload = json.readTree(json.writeValueAsString(SecurityMonitoringResponse.from(view)))
+            val local = reason == BlockReason.MISSING_CALL_ID || reason == BlockReason.DUPLICATE_CALL
+            assertEquals(1L, view.matching)
+            assertEquals(reason, view.events.single().reason)
+            assertEquals(if (local) "GOVBIZ" else "NEMO", payload["events"][0]["engine"].asString())
+            assertEquals(4L, payload["protection"]["blocks"]["NEMO"].asLong())
+            assertEquals(2L, payload["protection"]["blocks"]["GOVBIZ"].asLong())
+            assertEquals(0L, view.reasons.getValue(BlockReason.POLICY))
+            assertEquals(6L, view.daily.getValue(day).blocked)
+        }
+    }
+
+    @Test
     fun sumsExplicitJointChecksAndDoesNotReportPartialLegacyTotals() {
         val day = LocalDate.of(2006, 6, 10)
         val at = day.atTime(12, 0)

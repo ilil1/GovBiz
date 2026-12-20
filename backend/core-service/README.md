@@ -1618,7 +1618,9 @@ V73부터 공고 근거 답변, 공고 순위, 도우미의 저장 공고를 검
 V74부터 입력·도구 결과의 마스킹과 이름·상세 주소·계좌번호가 발견된 검사 수를 저장한다.
 유형별로 한 검사당 최대 한 건이며 여러 유형의 중복 참여가 가능하다. 기존 기록에 유형을 소급하지 않는다.
 V75부터 NeMo의 미등록 도구 호출은 `TOOL_NOT_ALLOWED`, 도구 인자 형식 오류는 `INVALID_ARGS`로 저장한다.
-AI 응답의 `policy`는 두 사유를 포함한 합계다. Core는 `toolNotAllowed`와 `invalidArgs`를 뺀 나머지만
+V76부터 실행 전 NeMo의 질문 의도 불일치(`INTENT_MISMATCH`)와 GovBiz의 호출 ID 누락·중복(`MISSING_CALL_ID`, `DUPLICATE_CALL`)을 구분한다.
+실행 후 NeMo가 확인한 응답의 호출 ID 오류, 중복 응답, 도구 이름 불일치는 각각 `RESULT_ID_ERROR`, `DUPLICATE_RESULT`, `NAME_MISMATCH`로 저장한다.
+AI 응답의 `policy`는 세부 사유를 포함한 합계다. Core는 세부 사유별 건수를 뺀 나머지만
 `POLICY`로 집계한다. 이전 이력의 사유는 유지하고 O4의 `reason` 필터로 각 사유를 조회한다.
 Core는 내부 응답의 `X-GovBiz-AI-Review`를 별도로 읽고 연락처 등 식별 패턴을 다시 가린다.
 이 헤더는 로그와 공개 응답에 전달하지 않는다. 누락되거나 잘못된 발췌는 통계 처리에 영향을 주지 않는다.

@@ -11,6 +11,8 @@ const count = z.number().int().nonnegative()
 const reasons = z.strictObject({
   INSTRUCTION: count, CREDENTIAL: count, PERSONAL: count, POLICY: count,
   TOOL_NOT_ALLOWED: count.optional(), INVALID_ARGS: count.optional(),
+  INTENT_MISMATCH: count.optional(), MISSING_CALL_ID: count.optional(), DUPLICATE_CALL: count.optional(),
+  RESULT_ID_ERROR: count.optional(), DUPLICATE_RESULT: count.optional(), NAME_MISMATCH: count.optional(),
 })
 const reason = reasons.keyof()
 const id = z.string().regex(/^[1-9][0-9]*$/)
@@ -95,7 +97,10 @@ export async function getSecurityOverview(
   const blocked = data.daily.reduce((n, day) => n + day.blocked, 0)
   const { nemoChecks, presidioChecks, jointChecks, masked, blocks, cheezone } = data.protection
   const { privacy } = data.protection
-  const toolCallBlocks = (data.reasons.TOOL_NOT_ALLOWED ?? 0) + (data.reasons.INVALID_ARGS ?? 0)
+  const r = data.reasons
+  const nemoCalls = (r.TOOL_NOT_ALLOWED ?? 0) + (r.INVALID_ARGS ?? 0) + (r.INTENT_MISMATCH ?? 0)
+  const callIds = (r.MISSING_CALL_ID ?? 0) + (r.DUPLICATE_CALL ?? 0)
+  const replies = (r.RESULT_ID_ERROR ?? 0) + (r.DUPLICATE_RESULT ?? 0) + (r.NAME_MISMATCH ?? 0)
   const inputMasked = privacy?.inputMasked ?? 0
   const modelChecks = cheezone?.checks ?? 0
   const detectionList = query.filters.eventType === 'DETECTION'
@@ -118,7 +123,8 @@ export async function getSecurityOverview(
     || (jointChecks != null && (jointChecks < modelChecks || jointChecks > Math.min(nemoChecks, presidioChecks + modelChecks)
       || nemoChecks - jointChecks > checks - presidioChecks))
     || blocks.NEMO > nemoChecks || blocks.PRESIDIO + masked > presidioChecks
-    || toolCallBlocks > Math.min(blocks.NEMO, data.stages.TOOL_CALL.blocked)
+    || nemoCalls + callIds > data.stages.TOOL_CALL.blocked || replies > data.stages.TOOL.blocked
+    || nemoCalls + replies > blocks.NEMO || callIds > blocks.GOVBIZ
     || blocks.GOVBIZ + blocks.NEMO + blocks.PRESIDIO !== blocked
     || inputMasked > masked || inputMasked > data.stages.INPUT.checks - data.stages.INPUT.blocked
     || (privacy && Math.max(privacy.person, privacy.address, privacy.bankAccount) > presidioChecks)

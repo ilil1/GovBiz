@@ -92,11 +92,15 @@ export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
           <SecurityTrend key={data.daily[0].date + ':' + data.daily.length} daily={data.daily} />
           <Reasons reasons={data.reasons} />
         </div>
+        {data.reasons.INTENT_MISMATCH != null && <ToolBlocks reasons={data.reasons} saving={saving} onSelect={reason => {
+          change({ filters: { reason } })
+          document.getElementById('security-events')?.scrollIntoView?.({ block: 'start' })
+        }} />}
         <div className="sec-breakdowns">
           <Breakdown title="기능별 차단" counts={data.features} labels={featureNames} activeOnly />
           <Breakdown title="단계별 차단" counts={data.stages} labels={stageNames} />
         </div>
-        <AiSecurityEvents key={result.query.filters.eventType ?? 'BLOCK'} data={data}
+        <AiSecurityEvents key={result.query.filters.reason ?? result.query.filters.eventType ?? 'BLOCK'} data={data}
           filters={result.query.filters} onExpired={onExpired} saved={saved}
           onFilter={filters => change({ filters })} onPage={page => change({ page })}
           saving={saving} setSaving={setSaving}
@@ -125,7 +129,7 @@ function ProtectionStats({ protection, saving, onReview }: {
     <div className="sec-engines">
       <div>
         <h3>NeMo Guardrails</h3>
-        <p className="sec-note">지시 변경과 내부 지침 노출을 검사합니다. 도구 실행 전에는 등록 여부와 인자 형식을, 실행 후에는 호출과 응답이 일치하는지 확인합니다.</p>
+        <p className="sec-note">지시 변경과 내부 지침 노출을 검사합니다. 질문 의도에 허용된 도구와 인자 형식을 확인하고, 실행 후에는 호출과 응답을 대조합니다.</p>
         <dl>
           <div><dt>검사 참여</dt><dd>{number(nemoChecks)}건</dd></div>
           <div><dt>차단</dt><dd>{number(blocks.NEMO)}건</dd></div>
@@ -243,20 +247,67 @@ function SecurityTrend({ daily }: { daily: Day[] }) {
   </section>
 }
 
+type Reason = keyof typeof reasonNames
+const callReasons = ['INTENT_MISMATCH', 'TOOL_NOT_ALLOWED', 'INVALID_ARGS', 'MISSING_CALL_ID', 'DUPLICATE_CALL'] as const
+const replyReasons = ['RESULT_ID_ERROR', 'DUPLICATE_RESULT', 'NAME_MISMATCH'] as const
+
 function Reasons({ reasons }: { reasons: SecurityOverview['reasons'] }) {
   const total = Object.values(reasons).reduce((n, v) => n + v, 0)
+  const grouped = reasons.INTENT_MISMATCH != null
+  const rows: [string, number][] = []
+  for (const key of Object.keys(reasonNames) as Reason[]) {
+    const value = reasons[key]
+    if (value == null || (grouped && key !== 'INSTRUCTION' && key !== 'CREDENTIAL' && key !== 'PERSONAL')) continue
+    rows.push([reasonNames[key], value])
+  }
+  if (grouped) {
+    const tools = [...callReasons, ...replyReasons].reduce((n, key) => n + (reasons[key] ?? 0), reasons.POLICY)
+    rows.push(['도구 호출·응답 규칙 위반', tools])
+  }
   return <section className={styles.card} aria-label="차단 사유">
     <h2>차단 사유</h2>
-    <dl className="sec-reasons">{(Object.keys(reasonNames) as (keyof typeof reasonNames)[]).map(key => {
-      const count = reasons[key]
-      if (count == null) return null
-      return <div key={key}>
-        <div className="sec-row"><dt>{reasonNames[key]}</dt><dd>{number(count)}건</dd></div>
+    <dl className="sec-reasons">{rows.map(([label, count]) =>
+      <div key={label}>
+        <div className="sec-row"><dt>{label}</dt><dd>{number(count)}건</dd></div>
         <div className="sec-track"><span style={{ width: total ? count / total * 100 + '%' : 0 }} /></div>
       </div>
-    })}
+    )}
     </dl>
     <p className="sec-note">검사마다 처음 감지한 차단 사유를 한 건으로 집계합니다.</p>
+  </section>
+}
+
+function ToolBlocks({ reasons, saving, onSelect }: {
+  reasons: SecurityOverview['reasons']; saving: boolean; onSelect: (reason: Reason) => void
+}) {
+  function row(key: Reason) {
+    const count = reasons[key]
+    if (count == null) return null
+    return <div key={key} className="sec-row">
+      <dt>{reasonNames[key]}</dt>
+      <dd><button className="sec-link" type="button" disabled={saving}
+        aria-label={reasonNames[key] + ' 이력 보기'} onClick={() => onSelect(key)}>{number(count)}건</button></dd>
+    </div>
+  }
+  return <section className={styles.card + ' sec-tool-blocks'} aria-label="도구 호출·응답 차단 상세">
+    <div className="sec-row">
+      <h2>도구 호출·응답 차단 상세</h2>
+      <p className="sec-note">건수를 선택하면 해당 사유의 차단 이력을 볼 수 있습니다.</p>
+    </div>
+    <div className="sec-breakdowns">
+      <div>
+        <h3>도구 실행 전</h3>
+        <p className="sec-note">같은 단계의 호출 중 하나라도 규칙을 위반하면 해당 단계의 도구를 실행하지 않습니다.</p>
+        <dl>{callReasons.map(row)}</dl>
+      </div>
+      <div>
+        <h3>응답 전달 전</h3>
+        <p className="sec-note">호출 ID와 도구 이름을 대조합니다. 잘못 연결된 응답이 있으면 결과를 모델에 보내지 않습니다.</p>
+        <dl>{replyReasons.map(row)}</dl>
+      </div>
+    </div>
+    <dl>{row('POLICY')}</dl>
+    <p className="sec-note">규칙을 위반한 호출이나 응답만 한 건씩 셉니다. 세부 사유가 없는 이전 기록은 기타에 포함됩니다.</p>
   </section>
 }
 
