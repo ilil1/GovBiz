@@ -676,11 +676,40 @@ def application_health(app):
     return state if state in ("Healthy", "Progressing", "Degraded", "Missing", "Suspended") else "Unknown"
 
 
-def required_applications(stage):
+def warn_if_autoscaler_unhealthy():
+    """An absent Application is expected until AWS prerequisites are ready."""
+    name = "govbiz-cluster-autoscaler"
+    try:
+        output = release.run(
+            "kubectl", "--request-timeout=5s", "-n", "argocd", "get", "application", name,
+            "--ignore-not-found", "-o", "json", capture_output=True, timeout=10,
+        ).stdout
+        if not output.strip():
+            return
+        app = json.loads(output)
+        release.require(app["metadata"]["name"] == name, "Unexpected Application")
+        health = application_health(app)
+        status = app.get("status", {})
+        sync = status.get("sync", {}).get("status")
+        if sync not in ("Synced", "OutOfSync"):
+            sync = "Unknown"
+        failed = status.get("operationState", {}).get("phase") in ("Failed", "Error")
+        if health == "Healthy" and sync == "Synced" and not failed:
+            return
+        reason = f"health={health}, sync={sync}" + (", last sync failed" if failed else "")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+        # Never copy raw kubectl output or arbitrary server text into workflow commands.
+        reason = "Application status unavailable"
+    print(f"::warning title=Cluster Autoscaler::{name}: {reason}", flush=True)
+
+
+def required_applications(stage, *, check_autoscaler=True):
     names = ["govbiz-api-gateway", *("govbiz-data-" + p for p in platform_release.DATA_CHARTS),
              *platform_release.OFFICIAL_APPS.values(), *APPS.values()]
     with ThreadPoolExecutor(max_workers=len(names)) as pool:
         reads = {name: pool.submit(read_application, name, stage) for name in names}
+        if check_autoscaler:
+            warn_if_autoscaler_unhealthy()
         return {name: read.result() for name, read in reads.items()}
 
 
@@ -787,7 +816,7 @@ def pre_build_check(sha, timeout=1800):
             time.sleep(min(15, remaining))
         if remaining <= 0 or time.monotonic() >= deadline:
             raise ValueError("Argo sync timed out; Vercel promotion is blocked")
-        snapshots = required_applications("pre-build-check")
+        snapshots = required_applications("pre-build-check", check_autoscaler=False)
         if time.monotonic() >= deadline:
             raise ValueError("Argo sync timed out; Vercel promotion is blocked")
     release.check(sha)

@@ -117,13 +117,21 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 3. 대상 리비전의 최종 실패, 조회 오류 또는 최신 main·필수 CI 검증 실패 시 웹 빌드를 시작하지 않는다. 기존 운영 도메인은 유지하며 이미 반영한 EKS 변경은 자동으로 되돌리지 않는다.
 
 검증 작업은 GitHub 저장소와 EKS를 읽기 전용으로 조회한다. 별도 성공 태그를 발행하거나 Argo CD에 재동기화를 요청하지 않는다.
-`pre-build-check`가 실패하거나 생략되면 웹을 전환하지 않는다. Cluster Autoscaler는 AWS 준비에 따라 설치를 보류할 수 있어 제외한다.
+`pre-build-check`가 실패하거나 생략되면 웹을 전환하지 않는다.
 `platform`, `eks` 단독 실행은 `pre-build-check`와 웹 배포 세 작업을 생략한다. 최초 설치는 `pre-build-check`까지 실행한다.
+
+### Cluster Autoscaler 경고
+
+`pre-build-check`와 `final-health-check`는 각각 첫 조회 때만 필수 15개와 병렬로 `argocd/govbiz-cluster-autoscaler` Application을 조회한다. 등록 여부는 이 Application의 존재로 판단한다. AWS 준비가 끝나지 않아 아직 등록되지 않았다면 조용히 건너뛴다.
+
+- 등록된 경우 `Healthy`와 `Synced` 상태이고 마지막 동기화가 실패하지 않았으면 경고를 표시하지 않는다.
+- 비정상 상태, 동기화 실패, 조회 권한 부족, 시간 초과 또는 잘못된 응답은 GitHub Actions에 경고로 표시한다. 이 조회의 프로세스 제한 시간은 10초다.
+- Autoscaler 때문에 빌드나 전환을 중단하거나 복구를 기다리지 않는다. 필수 15개 재조회 때 경고를 반복하지 않는다. 최초 설치 시의 별도 동기화 및 헬스체크 검증은 유지한다.
 
 ### 웹 빌드 후 최종 상태 확인과 도메인 전환
 
 1. `web-build`는 GitHub 실행기에서 대상 SHA를 Vercel에 `--prod --skip-domain`으로 배포한다. 기존 운영 도메인을 유지하고, 형식을 확인한 배포 URL 하나만 작업 출력으로 전달한다.
-2. `final-health-check`는 CodeBuild에서 이번 배포의 변경 여부와 관계없이 플랫폼 10개(API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse)와 업무 서비스·평가 실행기 5개(Core, Catalog, AI, Ops, Evaluation Runner)의 Argo CD Application을 한 번씩 병렬 조회한다. 15개 모두 `Healthy`여야 한다. 빌드 후에는 `Progressing`도 기다리지 않고 전환을 차단한다. 상태 누락·조회 실패·기타 상태는 전환을 차단한다. Cluster Autoscaler는 최종 조회에서 제외한다. 이 작업에는 Vercel 토큰을 전달하지 않는다.
+2. `final-health-check`는 CodeBuild에서 이번 배포의 변경 여부와 관계없이 플랫폼 10개(API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse)와 업무 서비스·평가 실행기 5개(Core, Catalog, AI, Ops, Evaluation Runner)의 Argo CD Application을 한 번씩 병렬 조회한다. 15개 모두 `Healthy`여야 한다. 빌드 후에는 `Progressing`도 기다리지 않고 전환을 차단한다. 상태 누락·조회 실패·기타 상태는 전환을 차단한다. 이 작업에는 Vercel 토큰을 전달하지 않는다.
 3. `web-promote`는 GitHub 실행기에서 위 URL의 Vercel 프로젝트·소스 SHA·준비 상태와 최신 main·필수 CI를 확인한다. 전환 요청 직전에 최종 검사가 현재 워크플로 실행 회차에서 5분 이내에 완료됐는지 확인한다. 도메인 전환 후 실제 운영 배포 ID까지 대조한다.
 
 최종 검사 실패 시 기존 운영 도메인을 유지한다. 대기열이나 승인 지연으로 검사 결과가 만료됐거나 전환 작업만 재실행한 경우 `final-health-check`부터 다시 실행한다. 최종 검사는 조회 시점의 상태를 확인하므로 이후 전환 요청 사이의 장애까지 보장하지 않는다.
@@ -261,7 +269,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
    새 VPC·노드·DB·OIDC provider는 만들지 않는다. 기존 동명 ECR 저장소를 삭제해서 맞추지 않는다.
 4. [최초 설치](bootstrap.md)에서 등록한 Argo CD와 AppProject·Application 상태를 확인한다.
    Argo CD가 [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)를 먼저 동기화한다.
-   CodeBuild 그룹은 지정한 Deployment 5개와 업무 Application 5개, 플랫폼 Application 10개만 `get`으로 조회한다. Gateway Deployment나 Secret 조회 권한은 부여하지 않는다.
+   CodeBuild 그룹은 지정한 Deployment 5개와 업무 Application 5개, 플랫폼 Application 10개, 선택 설치 대상인 `govbiz-cluster-autoscaler` Application 한 개만 `get`으로 조회한다. Gateway Deployment나 Secret 조회 권한은 부여하지 않는다.
    실제 CodeBuild 역할로 쓰기 권한이 거절되는지 확인한다.
 5. 개인 GitHub 저장소 `ilil1/GovBiz`의 **Settings → Environments → `eks-production`**을 만들고
    deployment branch를 **`main`만** 허용한다. CodeBuild 프로젝트와 GitHub App도 이 저장소로 제한한다.

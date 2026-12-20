@@ -50,6 +50,7 @@ rules:
       - govbiz-data-qdrant
       - govbiz-evaluation-prefect
       - govbiz-observability
+      - govbiz-cluster-autoscaler
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

@@ -50,7 +50,7 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 4. CodeBuild는 [새 이미지가 필요한 서비스](continuous-deployment.md#이미지-빌드와-서비스-배포-순서)를 최대 2개씩 병렬 빌드합니다. 빌드가 끝난 이미지부터 CI를 재확인하고 ECR에 최대 2개씩 병렬 업로드합니다.
 5. 일반 배포에서 Core·Catalog·AI는 각자 이미지 digest와 설정 검증이 끝나는 대로 서비스 태그를 발행합니다. 각 Application은 자기 태그를 감지해 동기화합니다. 다른 서비스의 빌드·업로드와 배포 검증은 계속 진행됩니다.
 6. **Ops와 평가 실행기가 함께 변경되면** 두 이미지가 모두 준비된 뒤 하나의 Git 커밋에 두 서비스의 설정을 담습니다. Ops 태그를 먼저 발행합니다. PreSync가 평가 접수를 중지하고 DB를 준비합니다. Argo CD가 Ops 동기화 성공과 정상 상태를 보고하면 배포 리비전, 필수 PreSync 기록과 이미지를 대조한 뒤 같은 커밋으로 실행기 태그를 발행합니다. 실행기의 PostSync가 연결을 확인하고 접수를 복구합니다. 둘 중 하나만 변경되면 해당 Application이 두 작업을 맡습니다. Core·AI·Catalog만 변경되면 평가 접수를 중지하지 않습니다.
-7. `platform`과 `backend`가 성공하면 [pre-build-check](continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)가 플랫폼 10개와 업무·평가 5개를 병렬 조회합니다. 동기화·복구를 기다리는 동안에는 15초마다 전체를 다시 확인합니다. 최대 30분 안에 15개가 같은 회차에 모두 `Healthy`이고 플랫폼 리비전 검증도 통과해야 웹을 빌드합니다. Cluster Autoscaler는 제외합니다. 최초 설치·플랫폼 단독·EKS 단독 배포는 웹 전환을 생략합니다.
+7. `platform`과 `backend`가 성공하면 [pre-build-check](continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)가 플랫폼 10개와 업무·평가 5개를 병렬 조회합니다. 동기화·복구를 기다리는 동안에는 15초마다 전체를 다시 확인합니다. 최대 30분 안에 15개가 같은 회차에 모두 `Healthy`이고 플랫폼 리비전 검증도 통과해야 웹을 빌드합니다. 두 검사 단계에서 [Cluster Autoscaler](continuous-deployment.md#cluster-autoscaler-경고)는 미등록 시 건너뛰고, 비정상 상태나 조회 실패는 경고만 표시합니다. 최초 설치·플랫폼 단독·EKS 단독 배포는 웹 전환을 생략합니다.
 8. [웹 빌드 후 최종 검사](continuous-deployment.md#웹-빌드-후-최종-상태-확인과-도메인-전환)는 `web-build → final-health-check → web-promote` 순서로 진행합니다. CodeBuild가 Prefect Server와 Langfuse를 포함한 플랫폼 10개와 Core·Catalog·AI·Ops·평가 실행기를 한 번씩 병렬 조회해 15개 모두 `Healthy`일 때만 다음 작업으로 넘어갑니다. 전환 직전 GitHub 실행기에서 대상 배포, 최신 main과 필수 CI, 최종 검사 회차와 시각을 확인합니다.
 
 | 일반 배포에서 변경된 대상 | 태그 발행과 동기화 |
@@ -66,7 +66,7 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 ## 구현과 실제 적용 상태
 
 - [gitops.py](../scripts/gitops.py)는 검증된 소스에서 서비스별 배포 설정과 태그를 발행하고 각 Application의 동기화 결과를 조회합니다.
-- [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 업무 Deployment 5개와 업무 Application 5개, 플랫폼 Application 10개의 `get`만 허용합니다. 기존 설치에서 새 권한이 아직 동기화되지 않아 플랫폼 조회가 거부되면 웹 전환을 중단합니다.
+- [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 업무 Deployment 5개, 필수 Application 15개와 선택 설치 대상인 `govbiz-cluster-autoscaler` Application의 `get`만 허용합니다. 필수 Application 조회가 거부되면 웹 전환을 중단합니다.
 
 ### 2026-10-12 당시 배포 기록
 

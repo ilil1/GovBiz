@@ -93,6 +93,7 @@ class PlatformPromotionTests(unittest.TestCase):
         self.sha = "a" * 40
         self.enterContext(patch.object(gitops, "check_checkout"))
         self.connect = self.enterContext(patch.object(gitops, "connect"))
+        self.autoscaler = self.enterContext(patch.object(gitops.release, "run", return_value=Mock(stdout="")))
         self.check = self.enterContext(patch.object(gitops.release, "check"))
         self.sleep = self.enterContext(patch.object(gitops.time, "sleep"))
         self.log = self.enterContext(redirect_stdout(io.StringIO()))
@@ -129,6 +130,53 @@ class PlatformPromotionTests(unittest.TestCase):
             app["status"] = {"health": {"status": "Healthy"}}
 
         self.apps.update(self.workloads)
+
+    def test_absent_autoscaler_is_skipped_in_both_checks(self):
+        gitops.pre_build_check(self.sha)
+        gitops.final_health_check(self.sha)
+        self.assertEqual(self.autoscaler.call_count, 2)
+        for call in self.autoscaler.call_args_list:
+            self.assertEqual(call.args[2:7], ("-n", "argocd", "get", "application", "govbiz-cluster-autoscaler"))
+            self.assertIn("--ignore-not-found", call.args)
+            self.assertEqual(call.kwargs["timeout"], 10)
+        self.assertNotIn("::warning", self.log.getvalue())
+        self.assertEqual(self.get.call_count, 30)
+
+    def test_installed_autoscaler_is_advisory_at_both_stages(self):
+        for health, sync, phase, warn in (
+            ("Healthy", "Synced", "Succeeded", False),
+            ("Degraded", "Synced", "Succeeded", True),
+            ("Progressing", "Synced", "Running", True),
+            ("Missing", "Synced", "Succeeded", True),
+            ("Healthy", "OutOfSync", "Succeeded", True),
+            ("Healthy", "Synced", "Failed", True),
+            (None, None, None, True),
+        ):
+            with self.subTest(health=health, sync=sync, phase=phase):
+                self.autoscaler.return_value.stdout = json.dumps({
+                    "metadata": {"name": "govbiz-cluster-autoscaler"},
+                    "status": {"health": {"status": health}, "sync": {"status": sync},
+                               "operationState": {"phase": phase}},
+                })
+                with redirect_stdout(io.StringIO()) as log:
+                    gitops.pre_build_check(self.sha)
+                    gitops.final_health_check(self.sha)
+                self.assertEqual(log.getvalue().count("::warning title=Cluster Autoscaler::"), 2 if warn else 0)
+        self.sleep.assert_not_called()
+
+    def test_autoscaler_errors_are_redacted_and_do_not_mask_required_failure(self):
+        self.autoscaler.side_effect = [
+            subprocess.CalledProcessError(1, "kubectl", stderr="private detail"),
+            subprocess.TimeoutExpired("kubectl", 10),
+            Mock(stdout="private detail"),
+        ]
+        gitops.pre_build_check(self.sha)
+        gitops.final_health_check(self.sha)
+        self.apps["govbiz-core"]["status"]["health"]["status"] = "Degraded"
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "govbiz-core"):
+            gitops.final_health_check(self.sha)
+        self.assertEqual(self.log.getvalue().count("Application status unavailable"), 3)
+        self.assertNotIn("private detail", self.log.getvalue())
 
     def test_final_check_reads_exactly_fifteen_required_apps_once_in_parallel(self):
         required = set(self.apps)
@@ -251,6 +299,7 @@ class PlatformPromotionTests(unittest.TestCase):
 
         self.sleep.side_effect = recover
         gitops.pre_build_check(self.sha)
+        self.autoscaler.assert_called_once()
         self.assertEqual(self.verify.call_args.args[3], {"redis", "qdrant", "prefect", "langfuse"})
         self.assertCountEqual([c.args[2] for c in self.get.call_args_list[15:]], list(self.apps) * len(names))
         self.assertEqual(self.check.call_count, 2)
@@ -388,7 +437,7 @@ class PlatformPromotionTests(unittest.TestCase):
         self.assertCountEqual([c.args[2] for c in self.get.call_args_list[15:]], self.apps)
 
     @patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch")
-    def test_initial_parallel_check_includes_unchanged_apps_and_excludes_autoscaler(self):
+    def test_initial_parallel_check_excludes_autoscaler_from_required_revisions(self):
         barrier = Barrier(15, timeout=5)
 
         def read(ns, kind, name):
