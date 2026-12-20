@@ -159,13 +159,13 @@ class PlatformPromotionTests(unittest.TestCase):
                 self.assertEqual(self.get.call_count, 15)
         self.sleep.assert_not_called()
 
-    def test_final_check_blocks_prefect_or_langfuse_even_after_platform_warning(self):
+    def test_final_check_blocks_prefect_or_langfuse_after_successful_platform_check(self):
+        gitops.verify_platform(self.sha)
         for name in ("govbiz-evaluation-prefect", "govbiz-observability"):
             for state in ("Degraded", "Progressing", "Missing", "Suspended", "Unknown", None):
                 with self.subTest(name=name, state=state), patch.dict(
                     self.apps[name]["status"], health={"status": state} if state else {}
                 ):
-                    gitops.verify_platform(self.sha)
                     with patch.dict(self.apps, self.workloads), self.assertRaisesRegex(
                         gitops.GitOpsDiagnosticError, name
                     ):
@@ -213,9 +213,7 @@ class PlatformPromotionTests(unittest.TestCase):
         self.assertEqual(json.loads(self.log.getvalue())["revisions"], {})
 
     def test_unchanged_required_platform_degradation_blocks_without_extra_reads(self):
-        for name in ("govbiz-api-gateway", "govbiz-data-core-mysql", "govbiz-data-catalog-mysql",
-                     "govbiz-data-ops-mysql", "govbiz-data-redis", "govbiz-data-elasticsearch",
-                     "govbiz-data-rabbitmq", "govbiz-data-qdrant"):
+        for name in self.apps:
             self.get.reset_mock()
             with self.subTest(name=name), patch.dict(self.apps[name]["status"]["health"], status="Degraded"):
                 with self.assertRaises(gitops.GitOpsDiagnosticError) as error:
@@ -245,7 +243,7 @@ class PlatformPromotionTests(unittest.TestCase):
         self.verify.assert_not_called()
 
     def test_unchanged_progressing_apps_wait_in_parallel_for_healthy(self):
-        names = ("govbiz-data-redis", "govbiz-data-qdrant")
+        names = ("govbiz-data-redis", "govbiz-data-qdrant", "govbiz-evaluation-prefect", "govbiz-observability")
         for name in names:
             self.apps[name]["status"]["health"]["status"] = "Progressing"
 
@@ -255,8 +253,8 @@ class PlatformPromotionTests(unittest.TestCase):
 
         self.sleep.side_effect = recover
         gitops.verify_platform(self.sha)
-        self.assertEqual(self.verify.call_args.args[3], {"redis", "qdrant"})
-        self.assertCountEqual([c.args[2] for c in self.get.call_args_list[10:]], names * 2)
+        self.assertEqual(self.verify.call_args.args[3], {"redis", "qdrant", "prefect", "langfuse"})
+        self.assertCountEqual([c.args[2] for c in self.get.call_args_list[10:]], names * len(names))
         self.assertEqual(self.check.call_count, 2)
 
     def test_progressing_stops_immediately_if_health_becomes_missing(self):
@@ -281,42 +279,35 @@ class PlatformPromotionTests(unittest.TestCase):
                 gitops.verify_platform(self.sha)
         self.assertNotIn("platform_verified", self.log.getvalue())
 
-    def test_unchanged_optional_apps_warn_for_all_nonhealthy_states(self):
-        for state in ("Progressing", "Missing", "Unknown", "Suspended", None, "Unrecognized"):
-            with self.subTest(state=state):
-                self.log.seek(0)
-                self.log.truncate()
-                for name in ("govbiz-evaluation-prefect", "govbiz-observability"):
-                    self.apps[name]["status"]["health"] = {"status": state}
-                gitops.verify_platform(self.sha)
-                self.assertEqual(self.log.getvalue().count("::warning "), 2)
-                self.assertIn("platform_verified", self.log.getvalue())
+    def test_unchanged_prefect_and_langfuse_block_build_even_when_redis_changed(self):
+        self.tags["redis"] = ((42, 1), self.revisions["redis"])
+        for name in ("govbiz-evaluation-prefect", "govbiz-observability"):
+            for state in ("Missing", "Unknown", "Suspended", None, "Unrecognized"):
+                with self.subTest(name=name, state=state), patch.dict(
+                    self.apps[name]["status"], health={"status": state} if state else {}
+                ), self.assertRaisesRegex(gitops.GitOpsDiagnosticError, name):
+                    gitops.verify_platform(self.sha)
+        self.assertNotIn("platform_verified", self.log.getvalue())
         self.sleep.assert_not_called()
         self.verify.assert_not_called()
 
-    def test_unchanged_prefect_and_langfuse_warn_and_allow_other_checks(self):
-        self.tags["redis"] = ((42, 1), self.revisions["redis"])
+    def test_progressing_prefect_and_langfuse_share_the_platform_deadline(self):
         for name in ("govbiz-evaluation-prefect", "govbiz-observability"):
-            self.apps[name]["status"]["health"]["status"] = "Degraded"
-        gitops.verify_platform(self.sha)
-        lines = self.log.getvalue().splitlines()
-        self.assertEqual(len(lines), 3)
-        for profile in ("prefect", "langfuse"):
-            self.assertTrue(any(line.startswith("::warning ") and f"({profile})" in line for line in lines))
-        self.assertEqual(set(json.loads(lines[-1])["revisions"]), {"govbiz-data-redis"})
-        self.assertEqual(self.get.call_count, 10)
-        self.sleep.assert_not_called()
-        self.check.assert_called_with(self.sha)
+            self.apps[name]["status"]["health"]["status"] = "Progressing"
+        with patch.object(gitops.time, "monotonic", side_effect=[0, 1799, 1800]):
+            with self.assertRaisesRegex(ValueError, "timed out"):
+                gitops.verify_platform(self.sha)
+        self.sleep.assert_called_once_with(1)
 
-    def test_warning_does_not_override_a_required_platform_failure(self):
-        for name in ("govbiz-api-gateway", "govbiz-observability"):
+    def test_multiple_failures_report_gateway_and_langfuse_together(self):
+        names = ("govbiz-api-gateway", "govbiz-observability")
+        for name in names:
             self.apps[name]["status"]["health"]["status"] = "Degraded"
         with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "govbiz-api-gateway"):
             gitops.verify_platform(self.sha)
-        self.assertIn("::warning ", self.log.getvalue())
-        self.assertNotIn("platform_verified", self.log.getvalue())
+        self.assertEqual(json.loads(self.log.getvalue())["health"], dict.fromkeys(names, "Degraded"))
 
-    def test_degraded_optional_apps_still_require_healthy_for_new_or_failed_releases(self):
+    def test_prefect_and_langfuse_require_healthy_for_new_or_failed_releases(self):
         for profile, name in (("prefect", "govbiz-evaluation-prefect"), ("langfuse", "govbiz-observability")):
             status = self.apps[name]["status"]
             with self.subTest(profile=profile), patch.dict(status["health"], status="Degraded"):

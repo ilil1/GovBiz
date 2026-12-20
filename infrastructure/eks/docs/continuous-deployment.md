@@ -105,16 +105,16 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 - 변경 없이 최신 리비전의 동기화에 성공했고 진행 중인 작업이 없는 대상은 첫 조회에서 아래 정책을 적용한다.
 - 예를 들어 Redis 동기화가 실패한 뒤 Gateway를 변경했다면 두 대상만 검증한다. Redis가 이미 해당 리비전으로 복구됐다면 Gateway만 검증한다.
 
-| Argo CD 상태 | 필수 인프라 8개 | Prefect Server·Langfuse |
-| --- | --- | --- |
-| `Healthy` | 통과 | 통과 |
-| `Progressing` | 대기 대상에 포함하고 `Healthy`가 될 때까지 확인 | 경고만 표시 |
-| `Degraded` · `Missing` · `Suspended` · `Unknown` | 즉시 차단 | 경고만 표시 |
-| 상태 누락 또는 인식할 수 없는 값 | `Unknown`으로 처리하고 차단 | `Unknown` 경고 |
+| Argo CD 상태 | 빌드 전 플랫폼 10개 공통 정책 |
+| --- | --- |
+| `Healthy` | 통과 |
+| `Progressing` | 전체 플랫폼이 공유하는 30분 기한 안에 `Healthy`가 될 때까지 대기 |
+| `Degraded` · `Missing` · `Suspended` · `Unknown` | 즉시 빌드 차단 |
+| 상태 누락 또는 인식할 수 없는 값 | `Unknown`으로 처리하고 빌드 차단 |
 
-필수 인프라는 API Gateway, Core·Catalog·Ops MySQL, Redis, Elasticsearch, RabbitMQ, Qdrant다. 대기 중이던 필수 인프라가 `Progressing`에서 `Missing` 등으로 바뀌어도 즉시 중단한다. 첫 조회에서 이미 정상인 미변경 대상은 반복 조회하지 않는다.
+API Gateway, Core·Catalog·Ops MySQL, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse에 동일하게 적용한다. 대기 중 `Progressing`에서 `Missing` 등으로 바뀌면 즉시 중단한다. 첫 조회에서 이미 정상인 미변경 대상은 빌드 전 검사에서 반복 조회하지 않는다.
 
-최초 설치와 변경·실패·미완료 대상은 기존 동기화 검증을 유지한다. 이 경우 Prefect Server와 Langfuse도 `Healthy`가 되어야 한다. Application 조회 자체가 실패하면 경고 예외를 적용하지 않는다.
+최초 설치와 변경·실패·미완료 대상은 기존 동기화 검증을 유지한다. Application 조회가 실패하면 검증을 중단한다.
 
 | 대상 | 현재 상태와 마지막 동기화 결과에서 확인하는 리비전 |
 | --- | --- |
@@ -133,7 +133,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 ### 웹 빌드 후 최종 상태 확인과 도메인 전환
 
 1. `web-build`는 GitHub 실행기에서 대상 SHA를 Vercel에 `--prod --skip-domain`으로 배포한다. 기존 운영 도메인을 유지하고, 형식을 확인한 배포 URL 하나만 작업 출력으로 전달한다.
-2. `final-health-check`는 CodeBuild에서 이번 배포의 변경 여부와 관계없이 플랫폼 10개(API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse)와 업무 서비스·평가 실행기 5개(Core, Catalog, AI, Ops, Evaluation Runner)의 Argo CD Application을 한 번씩 병렬 조회한다. 15개 모두 `Healthy`여야 한다. 빌드 전 경고로 처리한 Prefect Server나 Langfuse도 이 시점에 정상으로 돌아오지 않았으면 전환을 차단한다. `Progressing`도 기다리지 않는다. 상태 누락·조회 실패·기타 상태는 전환을 차단한다. Cluster Autoscaler는 최종 조회에서 제외한다. 이 작업에는 Vercel 토큰을 전달하지 않는다.
+2. `final-health-check`는 CodeBuild에서 이번 배포의 변경 여부와 관계없이 플랫폼 10개(API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse)와 업무 서비스·평가 실행기 5개(Core, Catalog, AI, Ops, Evaluation Runner)의 Argo CD Application을 한 번씩 병렬 조회한다. 15개 모두 `Healthy`여야 한다. 빌드 후에는 `Progressing`도 기다리지 않고 전환을 차단한다. 상태 누락·조회 실패·기타 상태는 전환을 차단한다. Cluster Autoscaler는 최종 조회에서 제외한다. 이 작업에는 Vercel 토큰을 전달하지 않는다.
 3. `web-promote`는 GitHub 실행기에서 위 URL의 Vercel 프로젝트·소스 SHA·준비 상태와 최신 main·필수 CI를 확인한다. 전환 요청 직전에 최종 검사가 현재 워크플로 실행 회차에서 5분 이내에 완료됐는지 확인한다. 도메인 전환 후 실제 운영 배포 ID까지 대조한다.
 
 최종 검사 실패 시 기존 운영 도메인을 유지한다. 대기열이나 승인 지연으로 검사 결과가 만료됐거나 전환 작업만 재실행한 경우 `final-health-check`부터 다시 실행한다. 최종 검사는 조회 시점의 상태를 확인하므로 이후 전환 요청 사이의 장애까지 보장하지 않는다.

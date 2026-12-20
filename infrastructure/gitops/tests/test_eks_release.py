@@ -304,6 +304,8 @@ class EksReleaseTests(unittest.TestCase):
         self.assertIn('--sha "$SOURCE_SHA"', verify["run"])
         self.assertNotIn("gh auth setup-git", verify["run"])
         self.assertNotIn("if", verify)
+        self.assertNotIn("continue-on-error", platform_check)
+        self.assertNotIn("continue-on-error", verify)
         self.assertEqual(w["jobs"]["platform"]["if"], "needs.gate.outputs.ready == 'true'")
         self.assertEqual(backend["timeout-minutes"], "${{ inputs.target == 'bootstrap' && 165 || 120 }}")
         self.assertEqual(backend["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")

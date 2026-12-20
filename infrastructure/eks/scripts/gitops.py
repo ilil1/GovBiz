@@ -727,9 +727,6 @@ def platform_targets(sha, pool):
             health = application_health(app)
             if health == "Healthy":
                 continue
-            if profile in ("prefect", "langfuse"):
-                print(f"::warning title=Argo CD {health}::{name} ({profile}) is {health}.", flush=True)
-                continue
             if health != "Progressing":
                 blocked[name] = health
                 continue
