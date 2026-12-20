@@ -149,7 +149,7 @@ class EksGitOpsTests(unittest.TestCase):
 
     def runtime(self, settings=None):
         rows = copy.deepcopy([r for r in self.rows if r["kind"] == "Deployment"])
-        bounds = gitops.replica_bounds(settings) if settings is not None else {}
+        services = settings["services"] if settings is not None else {}
         for row in rows:
             # Adoption preserves the existing cluster's free evaluation profile.
             if row["metadata"]["name"] == "ops-service":
@@ -163,8 +163,8 @@ class EksGitOpsTests(unittest.TestCase):
                 row["spec"]["template"]["spec"]["nodeSelector"] = gitops.node_selector(
                     settings, row["metadata"]["name"]
                 )
-            replicas = bounds.get(row["metadata"]["name"], (1, 1))[0]
-            row["spec"]["replicas"] = replicas
+            scaling = services.get(row["metadata"]["name"], {}).get("autoscaling", {})
+            row["spec"]["replicas"] = scaling.get("minReplicas", 1)
         return {"cluster": "govbiz-eks.ap-southeast-2.eksctl.io", "items": rows}
 
     def declared(self, settings=None):
@@ -500,21 +500,25 @@ class EksGitOpsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sync policy"):
                 gitops.check_application(app, settings)
 
-    def test_sync_checks_hpa_bounds_images_and_source_without_deployment_status(self):
+    def test_sync_checks_fixed_replicas_images_and_source_but_leaves_scaling_to_hpa(self):
         settings = self.scaling_settings()
         app, record, deployments = self.success(settings)
         self.assertTrue(gitops.synced(app, record, deployments, settings))
         for name in ("core-service", "ai-service"):
-            for replicas in (1, 3):
+            for replicas in (0, 1, 3, 4):
                 changed = copy.deepcopy(deployments)
                 changed[name]["spec"]["replicas"] = replicas
                 with self.subTest(service=name, replicas=replicas):
-                    self.assertEqual(gitops.synced(app, record, changed, settings), replicas == 3)
+                    self.assertTrue(gitops.synced(app, record, changed, settings))
+        for name in ("catalog-service", "ops-service", "evaluation-runner"):
+            for replicas in (0, 2, None, True):
+                changed = copy.deepcopy(deployments)
+                changed[name]["spec"]["replicas"] = replicas
+                with self.subTest(service=name, replicas=replicas):
+                    self.assertFalse(gitops.synced(app, record, changed, settings))
         for mutate in (
-            lambda d: d["core-service"]["spec"].update(replicas=4),
             lambda d: d["core-service"]["spec"]["template"]["metadata"].update(annotations={}),
             lambda d: d["core-service"]["spec"]["template"]["spec"]["containers"][0].update(image="old"),
-            lambda d: d["evaluation-runner"]["spec"].update(replicas=2),
         ):
             wrong = copy.deepcopy(deployments)
             mutate(wrong)
@@ -1091,11 +1095,9 @@ class EksGitOpsTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         gitops.preflight()
 
-    def test_preflight_accepts_bounded_hpa_scaling_without_restarting_stopped_workloads(self):
+    def test_preflight_requires_positive_hpa_counts_and_exactly_one_fixed_replica(self):
         settings = self.scaling_settings()
         app, _, deployments = self.success(settings)
-        core = deployments["core-service"]
-        core["spec"]["replicas"] = 2
         with (
             patch.object(gitops, "release_settings", return_value=settings),
             patch.object(gitops, "connect"),
@@ -1109,9 +1111,21 @@ class EksGitOpsTests(unittest.TestCase):
             patch.object(gitops.subprocess, "run", return_value=Mock(returncode=1, stdout="no\n")),
         ):
             gitops.preflight()
-            core["spec"]["replicas"] = 0
-            with self.assertRaisesRegex(ValueError, "stopped"):
-                gitops.preflight()
+            for name in ("core-service", "ai-service"):
+                spec = deployments[name]["spec"]
+                for replicas in (1, 4):
+                    with self.subTest(service=name, replicas=replicas), patch.dict(spec, replicas=replicas):
+                        gitops.check_installation(settings)
+                for replicas in (0, None, True, -1):
+                    with self.subTest(service=name, replicas=replicas), patch.dict(spec, replicas=replicas):
+                        with self.assertRaisesRegex(ValueError, "stopped"):
+                            gitops.check_installation(settings)
+            for name in ("catalog-service", "ops-service", "evaluation-runner"):
+                spec = deployments[name]["spec"]
+                for replicas in (0, 2, None, True):
+                    with self.subTest(service=name, replicas=replicas), patch.dict(spec, replicas=replicas):
+                        with self.assertRaisesRegex(ValueError, "exactly one"):
+                            gitops.check_installation(settings)
 
     @patch.object(gitops, "point_services", return_value=None)
     def test_timeout_and_superseded_main_do_not_report_success(self, point):

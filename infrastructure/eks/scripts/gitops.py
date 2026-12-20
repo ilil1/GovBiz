@@ -223,11 +223,11 @@ def read_settings():
     return runtime_settings(build(ROOT / EKS_OVERLAYS), "eks")
 
 
-def replica_bounds(settings):
+def hpa_services(settings):
     return {
-        name: (scaling["minReplicas"], scaling["maxReplicas"])
+        name
         for name, value in settings["services"].items()
-        if (scaling := value.get("autoscaling", {})).get("enabled")
+        if value.get("autoscaling", {}).get("enabled")
     }
 
 
@@ -240,7 +240,7 @@ def replica_ignores(settings):
             "name": name,
             "jsonPointers": ["/spec/replicas"],
         }
-        for name in sorted(replica_bounds(settings))
+        for name in sorted(hpa_services(settings))
     ]
 
 
@@ -248,10 +248,9 @@ def node_selector(settings, name):
     return settings["runtime"][name]["nodeSelector"]
 
 
-def running_replicas(row, bounds):
+def single_replica(row):
     desired = row["spec"].get("replicas")
-    minimum, maximum = bounds.get(row["metadata"]["name"], (1, 1))
-    return type(desired) is int and minimum <= desired <= maximum
+    return type(desired) is int and desired == 1
 
 
 def validate_record(record, sha, env=os.environ):
@@ -428,8 +427,8 @@ def bootstrap_release():
 
 
 def check_installation(settings, services=ORDER):
-    """Check registration, replica bounds and release gates. Argo CD owns live drift."""
-    bounds = replica_bounds(settings)
+    """Check registration, stopped workloads, single replicas and release gates. Argo CD owns live drift."""
+    autoscaled = hpa_services(settings)
     initial = bootstrap_release()
     for service in services:
         name = APPS[service]
@@ -449,10 +448,11 @@ def check_installation(settings, services=ORDER):
         return
     release.require(all(rows), "Incomplete installation; inspect Argo CD before publishing")
     for (_, name, _), row in zip(targets, rows, strict=True):
-        release.require(
-            running_replicas(row, bounds),
-            "A stopped or out-of-bounds workload must not be changed by a release",
-        )
+        if name in autoscaled:
+            desired = row["spec"].get("replicas")
+            release.require(type(desired) is int and desired > 0, f"{name} is stopped or has no valid replica count")
+        else:
+            release.require(single_replica(row), f"{name} requires exactly one replica")
         if name == "core-service":
             release.require(
                 [item for item in row["spec"]["template"]["spec"]["containers"][0].get("env", [])
@@ -671,7 +671,7 @@ def publish(sha, receipt, kubectl="kubectl"):
 
 def synced(app, record, deployments, settings=None):
     settings = release_settings() if settings is None else settings
-    bounds = replica_bounds(settings)
+    autoscaled = hpa_services(settings)
     check_application(app, settings)
     status = app.get("status", {})
     revision = record["gitopsRevision"]
@@ -704,7 +704,7 @@ def synced(app, record, deployments, settings=None):
         if name not in deployments:
             continue
         row = deployments[name]
-        if not row or not running_replicas(row, bounds):
+        if not row or (name not in autoscaled and not single_replica(row)):
             return False
         pod = row["spec"]["template"]
         if (

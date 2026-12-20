@@ -163,13 +163,13 @@ Argo CD가 Deployment의 준비 상태와 PreSync·PostSync의 실행 성공 여
 
 - 배포 대상별 필수 Job의 이름과 `hookType`이 해당 작업의 결과에 있어야 합니다. 같은 이름의 일반 Job은 인정하지 않습니다.
 - Ops와 실행기를 함께 배포할 때는 Ops의 PreSync와 실행기의 PostSync를 각 Application에서 확인합니다. 단독 배포에서는 한 Application에 두 기록이 모두 필요합니다.
-- Deployment에서는 `spec.replicas`의 허용 범위, Pod 템플릿의 소스 SHA, 컨테이너별 이미지 digest와 운영 플래그를 확인합니다. 개별 훅의 `hookPhase`와 Deployment의 세대·Ready 수치는 다시 판정하지 않습니다.
+- Deployment에서는 Pod 템플릿의 소스 SHA, 컨테이너별 이미지 digest와 운영 플래그를 확인합니다. 개별 훅의 `hookPhase`와 Deployment의 세대·Ready 수치는 다시 판정하지 않습니다.
 
 ## 환경변수 관리
 
 CodeBuild는 필수 CI를 통과한 커밋에서 [서비스별 Base](../../gitops/applications/base/)와 [EKS Overlay](../../gitops/applications/overlays/eks/)를 읽습니다.
 [Infra CI](../../../.github/workflows/infra-ci.yml)는 [상위 Kustomization](../../gitops/applications/overlays/eks/kustomization.yaml)에서 다섯 서비스의 리소스, HPA·PDB, 환경변수와 Ops·실행기의 유료 평가 설정을 함께 검사합니다.
-기존 설치를 확인할 때 CodeBuild는 Kustomize를 실행하지 않습니다. 대상 커밋의 서비스별 `kustomization.yaml`과 `hpa.yaml`에서 유료 평가 모드와 복제본 범위를 읽습니다. CI는 이 값이 렌더링 결과와 일치하는지도 검사합니다. 배포 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
+기존 설치를 확인할 때 CodeBuild는 Kustomize를 실행하지 않습니다. 대상 커밋의 서비스별 `kustomization.yaml`에서 유료 평가 모드와 HPA 적용 여부를 읽습니다. CI는 `hpa.yaml`의 최소·최대 복제본 수와 렌더링 결과를 대조합니다. 배포 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
 배포 커밋에는 선택한 서비스의 Base와 Overlay를 원래 경로에 보관합니다. 태그의 서비스별 Kustomization에 이미지 digest와 소스 SHA를 고정하고, 평가 배포는 해당 훅을 맡은 서비스에만 `hooks.yaml`을 연결합니다. Ops를 배포할 때는 PreSync에서 마이그레이션을 처리하므로 기본 마이그레이션 Job은 중복 실행하지 않습니다.
 
 태그 생성 단계에서는 배포 대상의 Base와 Overlay만 서비스별로 렌더링합니다. 같은 프로세스에서 해당 서비스의 파일 내용이 같으면 원본 렌더링 결과를 재사용합니다.
@@ -194,7 +194,14 @@ PostSync는 기존처럼 평가 환경을 검증한 뒤 해당 배포가 중지�
 | 실행기의 결과 PVC 이름 | [평가 실행기](../../gitops/applications/overlays/eks/evaluation-runner/deployment-patch.yaml)의 `claimName` |
 | 비밀번호와 API 키 원문 | 각 namespace의 Kubernetes Secret |
 
-[Infra CI](../../gitops/scripts/validation/check_kubernetes.py)는 서비스별 환경변수에 연결된 Secret 이름·키와 실행기 결과 PVC(`restored-results`)를 승인된 목록과 대조합니다. 연결을 변경하려면 Overlay와 CI의 허용 목록을 함께 검토해야 합니다. Secret 원문이나 볼륨 내용은 읽지 않습니다. Core와 AI의 복제본 수는 Argo CD의 비교 대상에서 제외되므로 HPA의 최소·최대 범위를 직접 확인합니다.
+[Infra CI](../../gitops/scripts/validation/check_kubernetes.py)는 서비스별 환경변수에 연결된 Secret 이름·키와 실행기 결과 PVC(`restored-results`)를 승인된 목록과 대조합니다. 연결을 변경하려면 Overlay와 CI의 허용 목록을 함께 검토해야 합니다. Secret 원문이나 볼륨 내용은 읽지 않습니다. Core와 AI는 Argo CD의 비교 대상에서 `/spec/replicas`를 제외하고 Kubernetes HPA가 복제본 수를 조정합니다.
+
+| 서비스 | 기존 설치의 배포 전 검사 | 동기화 후 검사 |
+|---|---|---|
+| Core·AI | 중지된 서비스를 배포하지 않도록 목표 복제본 수가 양의 정수인지 확인 | 복제본 수를 다시 검사하지 않음 |
+| Catalog·Ops·평가 실행기 | 목표 복제본 수 1개 요구 | 목표 복제본 수 1개 요구 |
+
+목표 복제본 수는 Deployment의 `spec.replicas`입니다. 예를 들어 Core의 HPA 범위가 2~3개여도 목표가 일시적으로 1개나 4개라는 이유로 배포를 막지 않습니다. 배포 후에는 모든 서비스에서 Argo CD의 정상 상태 판정을 요구합니다.
 Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 참조가 누락되거나 추가 PVC나 `envFrom`이 있으면 CI가 실패합니다.
 새 환경에서는 먼저 해당 namespace에 Secret과 결과 PVC(`restored-results`)를 준비합니다. 앱 태그에는 참조만 포함됩니다.
 기존 데이터와 PVC는 [플랫폼 배포](../../gitops/docs/platform-argo.md)에서도 생성·삭제 대상에서 제외합니다.

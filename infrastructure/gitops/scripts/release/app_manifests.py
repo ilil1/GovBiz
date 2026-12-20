@@ -109,10 +109,7 @@ def eks_release_settings(read):
     for name in ("core-service", "ai-service"):
         unit = yaml.safe_load(read(f"{name}/kustomization.yaml"))
         if "hpa.yaml" in unit["resources"]:
-            spec = yaml.safe_load(read(f"{name}/hpa.yaml"))["spec"]
-            services[name] = {"autoscaling": {
-                "enabled": True, "minReplicas": spec["minReplicas"], "maxReplicas": spec["maxReplicas"],
-            }}
+            services[name] = {"autoscaling": {"enabled": True}}
     runtime = {name: {"env": {}} for name in (*SERVICES, RUNNER)}
     runtime["core-service"]["env"]["APPLICATION_DOCUMENT_JOBS_ENABLED"] = "true"
     for name in (OPS, RUNNER):
