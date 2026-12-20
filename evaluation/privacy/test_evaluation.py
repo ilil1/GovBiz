@@ -1,7 +1,7 @@
 """O4의 스냅샷에서 장비 의존 시간은 제외하고 실제 모델 결과와 대조한다."""
 import json
 
-from evaluate import HERE, WEB, cases, measure, REVISION
+from evaluate import HERE, WEB, cases, detect, measure, REVISION
 
 
 def test_published_metrics_match_the_pinned_local_model():
@@ -19,3 +19,21 @@ def test_published_metrics_match_the_pinned_local_model():
         for key, value in computed.items():
             if key not in ("meanMs", "p95Ms"):
                 assert saved[key] == value
+
+
+def test_joint_applicant_names_and_boundaries():
+    samples = list(cases("joint_regression.txt"))
+    assert len(samples) == 20
+    assert sum(len(expected) for _, expected in samples) == 25
+    for text, expected in samples:
+        assert detect("komask", text) == expected
+
+
+def test_joint_applicant_evaluation_is_separate_and_preserves_recall():
+    samples = list(cases("joint_applicants.txt"))
+    used = {text for file in ("cases.txt", "development.txt", "joint_regression.txt") for text, _ in cases(file)}
+    assert len({text for text, _ in samples} - used) == len(samples) == 20
+    result = measure("komask", samples)
+    assert result["tp"] == 25
+    assert result["fn"] == 0
+    assert result["fp"] <= 1

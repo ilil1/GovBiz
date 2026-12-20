@@ -25,6 +25,20 @@ def test_names_after_window_and_in_excerpt():
     assert "철수" not in mask_tool_text(text, span=(text.index("철수"), len(text)))
 
 
+@pytest.mark.parametrize(("text", "expected"), [
+    ("황도현과 유정아가 공동으로 신청했어요.", "[이름]과 [이름]가 공동으로 신청했어요."),
+    ("김현우와 박지수와 강민지가 함께 신청했어요.", "[이름]와 [이름]와 [이름]가 함께 신청했어요."),
+    ("공동 신청인 홍길동과 강준이 접수했습니다.", "공동 신청인 [이름]과 [이름]이 접수했습니다."),
+    ("김주원과이수아가 공동으로 접수했습니다.", "[이름]과[이름]가 공동으로 접수했습니다."),
+    ("김민지와 황보민지가 신청했습니다.", "[이름]와 [이름]가 신청했습니다."),
+    ("김민지와 남궁민수입니다.", "[이름]와 [이름]입니다."),
+    ("김민수와 담당자가 함께 신청합니다.", "[이름]와 담당자가 함께 신청합니다."),
+])
+def test_joint_applicants_mask_names_and_preserve_particles(text, expected):
+    assert mask_tool_text(text, compact=False) == expected
+    assert sanitize(text) == expected
+
+
 def test_model_error_does_not_return_unchecked_text(monkeypatch):
     def unavailable():
         raise RuntimeError("model unavailable")

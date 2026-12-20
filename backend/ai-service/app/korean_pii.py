@@ -2,6 +2,7 @@
 import json
 import re
 from functools import cache
+from itertools import pairwise
 
 import numpy as np
 import onnxruntime as ort
@@ -71,6 +72,24 @@ def _entities(text):
         yield current
 
 
+def _listed_names(text, candidates):
+    """연속된 두 이름 후보 사이의 연결 표현을 찾아 이름 구간에서 분리한다."""
+    listed = set()
+    for index, (left, right) in enumerate(pairwise(candidates)):
+        if left.entity_type != "PERSON" or right.entity_type != "PERSON":
+            continue
+        gap = text[left.end:right.start].strip()
+        # KoMask가 연결 조사를 앞 이름 끝이나 뒤 이름 시작에 포함할 수 있다.
+        if not gap and left.end - left.start >= 3 and text[left.end - 1] in "과와":
+            left.end -= 1
+        elif left.end == right.start and right.end - right.start >= 3 and text[right.start] in "과와":
+            right.start += 1
+        elif gap not in ("과", "와", "및", ",", "·"):
+            continue
+        listed.update((index, index + 1))
+    return listed
+
+
 class KoreanPiiRecognizer(EntityRecognizer):
     def __init__(self):
         super().__init__(supported_entities=list(TYPES), supported_language="ko")
@@ -86,11 +105,11 @@ class KoreanPiiRecognizer(EntityRecognizer):
                 hits.append(RecognizerResult("ADDRESS", *match.span(1), 0.99))
         if not re.search("[가-힣]", text):
             return hits
-        for hit in _entities(text):
+        candidates = [h for h in _entities(text) if h.entity_type in entities and h.score >= 0.8]
+        listed = _listed_names(text, candidates)
+        for index, hit in enumerate(candidates):
             value = text[hit.start:hit.end]
             context = text[max(0, hit.start - 20):hit.start]
-            if hit.entity_type not in entities or hit.score < 0.8:
-                continue
             if hit.entity_type == "ADDRESS":
                 # 광역 지역·지원 자격과 개인 거주지를 구분한다.
                 if not (_DETAIL.search(value) or _RESIDENCE.search(context)):
@@ -102,11 +121,17 @@ class KoreanPiiRecognizer(EntityRecognizer):
                 # 짧은 일반 명사·어미를 높은 모델 점수만으로 차단하지 않는다.
                 if not re.fullmatch(r"[가-힣]{2,5}", value) or suffix.startswith("요"):
                     continue
-                if len(value) != 3 and not (_PERSON_HINT.search(context) or
-                        re.match(r"\s*(?:님|씨|대표|과장|주임|입니다|입니다만|라고)", suffix)):
-                    continue
-                if hit.start and text[hit.start-1].isalpha() and not _PERSON_HINT.search(context):
-                    continue
+                if index in listed:
+                    # 나열 뒤의 신청 표현과 받침이 모두 일치할 때만 끝 조사를 분리한다.
+                    if len(value) >= 4 and re.match(r"\s+(?:공동|함께|같이|신청|접수|지원|참여)", suffix):
+                        has_final_consonant = (ord(value[-2]) - ord("가")) % 28 != 0
+                        if value[-1] in ("이은" if has_final_consonant else "가는"):
+                            hit.end -= 1
+                elif not _PERSON_HINT.search(context):
+                    if len(value) != 3 and not re.match(r"\s*(?:님|씨|대표|과장|주임|입니다|입니다만|라고)", suffix):
+                        continue
+                    if hit.start and text[hit.start - 1].isalpha():
+                        continue
             elif not (_ACCOUNT.fullmatch(value) and re.search(
                 "은행|계좌|통장|입금|송금|환급", context + text[hit.end:hit.end + 10],
             )):

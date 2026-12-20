@@ -410,6 +410,25 @@ async def test_joint_checks_count_only_simultaneous_participation_within_a_stage
     assert json.loads(header) == [{"stage": "tool", "checks": 4, "nemo": 2, "presidio": 2, "joint": 1}]
 
 
+def test_joint_applicants_are_masked_in_agent_input_and_review_and_counted_once(detection):
+    body = valid_answer_body()
+    body["question"] = "황도현과 유정아가 공동으로 신청했어요."
+    masked = "[이름]과 [이름]가 공동으로 신청했어요."
+    agent = FixedAnswerAgent(SupportProgramEvidenceAnswerOutput(
+        answerStatus="ANSWERED", answer=body["question"], citationChunkIds=[body["chunks"][0]["id"]],
+    ))
+    with TestClient(create_app(settings=TEST_SETTINGS, support_program_evidence_answer_agent=agent)) as client:
+        response = client.post("/internal/v1/support-program-evidence/answers", json=body,
+                               headers={"x-govbiz-ai-review": "v1"})
+    assert agent.requests[0].question == masked
+    assert response.status_code == 422
+    review = json.loads(base64.b64decode(response.headers["x-govbiz-ai-review"]))
+    assert review == {"question": masked, "answer": masked}
+    rows = {row["stage"]: row for row in json.loads(response.headers["x-govbiz-ai-security"])}
+    assert rows["input"] == {**observed("input"), "masked": 1, "person": 1}
+    assert rows["output"]["person"] == rows["output"]["personal"] == 1
+
+
 def test_korean_privacy_masks_before_agent_and_counts_each_type_once(detection):
     body = valid_answer_body()
     body["question"] = "신청인 김철수입니다. 계좌번호 111-222-333333입니다. 담당자는 김철수입니다."

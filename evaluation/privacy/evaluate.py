@@ -14,8 +14,8 @@ HERE = Path(__file__).resolve().parent
 WEB = HERE.parents[1] / "frontend/web/src/presentation/features/ops/privacyBenchmark.json"
 
 
-def cases():
-    for line in (HERE / "cases.txt").read_text().splitlines():
+def cases(filename="cases.txt"):
+    for line in (HERE / filename).read_text().splitlines():
         text, expected, last = "", set(), 0
         for match in re.finditer(r"\[([A-Z_]+)\|([^]]+)\]", line):
             text += line[last:match.start()]
@@ -59,11 +59,15 @@ def measure(method, samples):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--write-web", action="store_true")
-    samples = list(cases())
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--write-web", action="store_true")
+    options.add_argument("--joint-applicants", action="store_true")
+    args = parser.parse_args()
+    samples = list(cases("joint_applicants.txt" if args.joint_applicants else "cases.txt"))
+    methods = ("komask",) if args.joint_applicants else ("regex", "presidio", "komask")
     report = dict(revision=REVISION, samples=len(samples), negatives=sum(not exp for _, exp in samples),
-                  results=[measure(method, samples) for method in ("regex", "presidio", "komask")])
+                  results=[measure(method, samples) for method in methods])
     output = json.dumps(report, indent=2)
     print(output)
-    if parser.parse_args().write_web:
+    if args.write_web:
         WEB.write_text(output + "\n")
