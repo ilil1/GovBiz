@@ -47,6 +47,7 @@ from repository import Fork
 
 OPS = "ops-service"
 RUNNER = "evaluation-runner"
+ROLLBACK_SERVICES = {"core-service", "catalog-service", "ai-service"}
 ORDER = (OPS, "catalog-service", "ai-service", "core-service", RUNNER)
 APPS = {service: "govbiz-" + service.removesuffix("-service") for service in ORDER}
 DECLARATIONS = ROOT / "infrastructure/gitops/argocd/applications/eks/services"
@@ -97,6 +98,11 @@ def failure_diagnostic(stage, error, resource=None):
             "Required platform is Suspended": "PLATFORM_SUSPENDED",
             "Required platform is Unknown": "PLATFORM_UNKNOWN",
             "Argo sync timed out; Vercel promotion is blocked": "ARGO_SYNC_TIMEOUT",
+            "Rollback timed out": "ROLLBACK_TIMEOUT",
+            "Previous ECR image is unavailable": "ROLLBACK_IMAGE_UNAVAILABLE",
+            "Rollback settings differ from the installed release": "ROLLBACK_CONFIG_MISMATCH",
+            "Deployment changed during rollback": "ROLLBACK_SUPERSEDED",
+            "Recovery tag superseded": "ROLLBACK_SUPERSEDED",
             "Unobserved service tag": "SERVICE_TAG_PENDING",
             "Incomplete evaluation release": "EVALUATION_RELEASE_INCOMPLETE",
         }.get(str(error), "VALIDATION_REJECTED")
@@ -516,14 +522,17 @@ def validate_rendered_runtime(resources, values, settings, selected=ORDER):
     release.require(not expected, "Missing workload or hook in the rendered release")
 
 
-def live_baseline(ns, name, mapping):
-    status = kube("argocd", "application", APPS[name])["status"]
+def live_baseline(ns, name, mapping, *, for_rollback=False):
+    app = kube("argocd", "application", APPS[name])
+    status = app["status"]
     sync = status["sync"]
     revision = sync["revision"]
     release.require(sync["status"] == "Synced" and status["health"]["status"] == "Healthy"
                     and re.fullmatch("[0-9a-f]{40}", revision)
                     and status["operationState"]["phase"] == "Succeeded",
                     "Recover the previous release before deploying " + name)
+    if for_rollback:
+        release.require(revision_synced(app, revision), "Previous release has no matching successful sync")
     previous = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
     release.validate_receipt(previous)
     release.require(name in previous["selection"]["deploy"], "Unexpected service release")
@@ -1013,19 +1022,102 @@ def verify_deployed(sha, plan, records, settings):
         release.require(service_ready(name, record, settings), "Service changed before web promotion")
 
 
+def failed_revision(name, revision, *, timed_out):
+    """Only a finished Argo operation for our own revision can authorize recovery."""
+    app = read_application(APPS[name], "rollback.application")
+    check_application(app)
+    status = app["status"]
+    operation = status.get("operationState", {})
+    if app.get("operation") or operation.get("syncResult", {}).get("revision") != revision:
+        return False
+    if operation.get("phase") in ("Failed", "Error"):
+        return True
+    return (timed_out and operation.get("phase") == "Succeeded"
+            and status.get("sync", {}).get("revision") == revision
+            and application_health(app) in ("Degraded", "Progressing", "Missing"))
+
+
+def rollback_service(name, record, checks, settings, evidence, cause):
+    """Publish one immutable recovery tag. Never undo another service or retry a rollback."""
+    revision = record["gitopsRevision"]
+    baseline = record["selection"]["baselines"][name]
+    run = int(os.environ["GITHUB_RUN_ID"])
+    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+    version = (run, 2 * attempt - 1)
+    path = evidence.with_name("rollback-" + name + ".json")
+    report = {"service": name, "failedRevision": revision, "baseline": baseline, "cause": cause}
+
+    def log(state):
+        report["state"] = state
+        path.write_bytes(encoded(report))
+        print(json.dumps({"event": "service_rollback", **report}), flush=True)
+
+    def still_failed():
+        return (latest_services([name])[name] == (version, revision)
+                and failed_revision(name, revision, timed_out=cause == "ARGO_SYNC_TIMEOUT"))
+
+    if not still_failed():
+        log("skipped")
+        return
+    log("preparing")
+    previous = json.loads(git_bytes(ROOT, "show", baseline + ":release-record.json"))
+    release.validate_receipt(previous)
+    release.require(name in previous["selection"]["deploy"], "Unexpected rollback baseline")
+    digest = previous["images"][name].split("@")[1]
+    result = release.aws("ecr", "batch-get-image", "--repository-name", "govbiz-demo/" + name,
+                         "--image-ids", "imageDigest=" + digest)
+    release.require([row["imageId"]["imageDigest"] for row in result["images"]] == [digest],
+                    "Previous ECR image is unavailable")
+    restored = {
+        **previous, "tag": release_tag(run, 2 * attempt),
+        "selection": {"deploy": [name], "build": [], "baselines": {name: revision}},
+        "rollback": {"restoredFrom": baseline, "failedRevision": revision, "failedSource": record["sourceSha"]},
+    }
+    # Re-render the previous tested source and require the exact deployed Base and Overlay.
+    files = bundle(ROOT, restored, restored["tag"])
+    old = tracked_files(ROOT, baseline, (f"{APP_PATH}/base/{name}", f"{EKS_OVERLAYS}/{name}"))
+    release.require(service_files(files, name) == old, "Rollback settings differ from the installed release")
+    files["source-checks.json"] = git_bytes(ROOT, "show", baseline + ":source-checks.json")
+    restored["gitopsRevision"] = commit_tree(ROOT, files, base=baseline)
+    report.update(recoveryRevision=restored["gitopsRevision"], tag=APPS[name] + f"/v1.{run}.{2 * attempt}")
+
+    def before_restore(names):
+        check_installation(names)
+        confirm_ci(record["sourceSha"], checks)
+        release.require(still_failed(), "Deployment changed during rollback")
+
+    point_services(restored, [name], before_push=before_restore)
+    log("published")
+    deadline = time.monotonic() + 1200
+    while True:
+        ready = service_ready(name, restored, settings)
+        remaining = deadline - time.monotonic()
+        release.require(remaining > 0, "Rollback timed out")
+        if ready:
+            break
+        time.sleep(min(15, remaining))
+    release.require(latest_services([name])[name] == ((run, 2 * attempt), restored["gitopsRevision"]),
+                    "Recovery tag superseded")
+    log("verified")
+
+
 def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
     # Retain all installed digests in the receipt, but publish only this group.
     selected = [name for name in ORDER if name in images]
+    rollback = len(selected) == 1 and selected[0] in ROLLBACK_SERVICES
     if retry:
         record = retry
         release.require(selected == [RUNNER] and images[RUNNER] == record["images"][RUNNER],
                         "Runner image changed after Ops publication")
     else:
+        attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+        # Reserve the next patch for recovery without colliding with a workflow rerun.
+        patch = 2 * attempt - 1 if rollback else attempt
         record = {
             "schema": 1, "repository": release.SOURCE, "sourceSha": sha,
             "account": os.environ["AWS_ACCOUNT_ID"], "region": os.environ["AWS_REGION"],
             "cluster": os.environ["EKS_CLUSTER_NAME"],
-            "tag": release_tag(int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])),
+            "tag": release_tag(int(os.environ["GITHUB_RUN_ID"]), patch),
             "images": {**plan["installed"], **images},
             "selection": {
                 "deploy": selected,
@@ -1056,7 +1148,7 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
         for ns, name, mapping in release.TARGETS:
             if name not in targets:
                 continue
-            revision, _ = live_baseline(ns, name, mapping)
+            revision, _ = live_baseline(ns, name, mapping, for_rollback=rollback)
             if name == OPS and names == [RUNNER] and OPS in group:
                 release.require(revision == record["gitopsRevision"] and service_ready(OPS, record, settings),
                                 "Verify the matching Ops release before starting Runner")
@@ -1070,7 +1162,16 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
         release.require(not failed.is_set(), "Another release task failed")
 
     evidence.write_bytes(encoded(record))
-    rollout(record, settings, selected, False, 1200, before_push=before_push)
+    try:
+        rollout(record, settings, selected, False, 1200, before_push=before_push)
+    except GitOpsDiagnosticError as error:
+        failed.set()
+        cause = error.details["code"]
+        if rollback and cause in ("ARGO_SYNC_FAILED", "ARGO_SYNC_TIMEOUT"):
+            with diagnostic_stage("rollback", APPS[selected[0]]):
+                rollback_service(selected[0], record, checks, settings, evidence, cause)
+        # Even a verified recovery must not promote the failed source to the web.
+        raise
     evidence.write_bytes(encoded({**record, "verified": selected}))
     return record
 

@@ -117,6 +117,8 @@ EKS의 Langfuse는 [공식 차트의 단일 설정 파일](infrastructure/gitops
 
 공통 환경변수는 Kustomize Base에 두고 환경별 리소스·HPA·노드 배치·Secret 참조·PVC 이름은 Overlay에서 관리합니다. 로컬 [kind](infrastructure/gitops/kind/local.yaml) 초기 구성과 격리 검증에서도 서비스 Base와 데이터 차트를 재사용합니다. [평가 배포 안내](infrastructure/gitops/docs/evaluation-kubernetes.md)에서 기존 PVC 연결 방법을 확인할 수 있습니다.
 
+EKS에서 Core·Catalog·AI의 새 배포가 실패하면 해당 서비스의 직전 정상 이미지와 설정으로 [자동 롤백](infrastructure/eks/docs/continuous-deployment.md#corecatalogai-자동-롤백)을 시도합니다. 복구에 성공해도 해당 실행의 웹 전환은 중단합니다.
+
 [GitOps 구성과 배포 단위](infrastructure/gitops/README.md) · [EKS 배포 절차](infrastructure/eks/docs/argo-cd.md) · [GitHub Actions](.github/workflows/)
 
 <a id="demos"></a>

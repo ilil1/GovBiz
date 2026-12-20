@@ -122,7 +122,7 @@ jobs:
         run: python -m pip install --requirement infrastructure/gitops/scripts/requirements.txt
       - name: Recheck the exact main commit before publication
         run: python3 -B infrastructure/eks/scripts/release.py check --sha "$SOURCE_SHA"
-      - name: Check read-only access and ownership, then build and deploy ready services through Argo CD
+      - name: Deploy through Argo CD and recover failed Core, Catalog or AI releases
         run: |
           set -euo pipefail
           gh auth setup-git
@@ -135,6 +135,7 @@ jobs:
           path: |
             ${{ runner.temp }}/release.json
             ${{ runner.temp }}/release-*-service.json
+            ${{ runner.temp }}/rollback-*-service.json
             ${{ runner.temp }}/release-evaluation-runner.json
           if-no-files-found: warn
           retention-days: 30

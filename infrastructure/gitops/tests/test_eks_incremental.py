@@ -36,7 +36,8 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.enterContext(patch.object(gitops.release, "settings", return_value=(
             ENV["AWS_ACCOUNT_ID"], ENV["AWS_REGION"], ENV["EKS_CLUSTER_NAME"],
         )))
-        self.enterContext(patch.object(gitops.release, "aws", return_value={
+        self.aws = self.enterContext(patch.object(gitops.release, "aws", return_value={
+            "images": [{"imageId": {"imageDigest": "sha256:" + "a" * 64}}],
             "repositories": [{"imageTagMutability": "IMMUTABLE"}],
         }))
         self.enterContext(patch.object(gitops.release, "archive"))
@@ -54,7 +55,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.before_upload = lambda name: None
         self.apps = rendered_units("eks")
 
-    def configure(self, changes, *, runner_config=False):
+    def configure(self, changes, *, runner_config=False, core_config=False):
         source = {p.relative_to(ROOT).as_posix(): p.read_bytes()
                   for p in (ROOT / gitops.APP_PATH).rglob("*") if p.is_file()}
         # Only the changed inputs need Git objects. Render the real overlay at each revision.
@@ -69,6 +70,10 @@ class IncrementalReleaseTests(unittest.TestCase):
         if runner_config:
             path = f"{gitops.EKS_OVERLAYS}/{RUNNER}/deployment-patch.yaml"
             config[path] = source[path] + b"\n# updated runner settings\n"
+        if core_config:
+            path = f"{gitops.EKS_OVERLAYS}/{CORE}/hpa.yaml"
+            config[path] = source[path].replace(b"maxReplicas: 3", b"maxReplicas: 4")
+            self.assertNotEqual(source[path], config[path])
         changed = dict(config)
         for name in changes:
             path = gitops.release.build_paths(name)[0]
@@ -77,6 +82,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         git_bytes(self.root, "update-ref", "HEAD", self.sha)
         initial = receipt(base)
         files = gitops.bundle(self.root, initial, "govbiz-eks/v1.10.1")
+        files["source-checks.json"] = b"[]"
         rev = commit_tree(self.root, files, base=base)
         git_bytes(self.root, "push", "-q", self.remote,
                   *(rev + ":refs/tags/" + app + "/v1.10.1" for app in gitops.APPS.values()))
@@ -136,6 +142,145 @@ class IncrementalReleaseTests(unittest.TestCase):
 
     def deploy(self):
         gitops.deploy(self.sha, None, self.output)
+
+    def fail_sync(self, name):
+        status = self.apps[gitops.APPS[name]][1]["status"]
+        status["operationState"]["phase"] = "Failed"
+        status["health"]["status"] = "Degraded"
+
+    def test_config_only_timeout_restores_previous_hpa_without_rebuilding(self):
+        self.configure([], core_config=True)
+        baseline = gitops.latest_services([CORE])[CORE][1]
+
+        def degrade(name):
+            if len(self.tags) == 1:
+                self.apps[gitops.APPS[name]][1]["status"]["health"]["status"] = "Degraded"
+
+        self.after_push = degrade
+        with patch.object(gitops, "time") as clock:
+            clock.monotonic.side_effect = [0, 1, 1201, 1202, 1203]
+            with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_TIMEOUT"):
+                self.deploy()
+        self.assertEqual(self.builds, [])
+        self.assertEqual(self.tags, [CORE, CORE])
+        report = json.loads((self.root / "rollback-core-service.json").read_text())
+        self.assertEqual(report["state"], "verified")
+        original = self.render_tag(CORE, baseline)
+        self.assertNotEqual(original, self.render_tag(CORE, report["failedRevision"]))
+        self.assertEqual(original, self.render_tag(CORE, report["recoveryRevision"]))
+
+    def test_rollback_requires_matching_finished_failed_operation(self):
+        app = self.apps[gitops.APPS[AI]][1]
+        app["spec"]["source"]["repoURL"] = self.remote
+        rev = "a" * 40
+        app["status"] = {"sync": {"revision": rev}, "health": {"status": "Healthy"},
+                         "operationState": {"phase": "Succeeded", "syncResult": {"revision": rev}}}
+        self.assertFalse(gitops.failed_revision(AI, rev, timed_out=True))
+        app["status"]["health"]["status"] = "Unknown"
+        self.assertFalse(gitops.failed_revision(AI, rev, timed_out=True))
+        app["status"]["operationState"]["phase"] = "Error"
+        self.assertTrue(gitops.failed_revision(AI, rev, timed_out=False))
+        self.assertFalse(gitops.failed_revision(AI, "b" * 40, timed_out=False))
+        app["operation"] = {"sync": {"revision": rev}}
+        self.assertFalse(gitops.failed_revision(AI, rev, timed_out=True))
+
+    def test_failed_core_restores_exact_release_and_retry_uses_newer_tag(self):
+        self.configure([CORE])
+        baseline = gitops.latest_services([CORE])[CORE][1]
+        self.after_push = lambda name: self.fail_sync(name) if len(self.tags) == 1 else None
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        self.assertEqual(self.tags, [CORE, CORE])
+        self.assertEqual(self.builds, [CORE])
+        version, recovered = gitops.latest_services([CORE])[CORE]
+        self.assertEqual(version, (123, 2))
+        self.assertNotEqual(recovered, baseline)
+        self.assertEqual(self.render_tag(CORE, recovered), self.render_tag(CORE, baseline))
+        report = json.loads((self.root / "rollback-core-service.json").read_text())
+        self.assertEqual(report["state"], "verified")
+        self.assertEqual(report["recoveryRevision"], recovered)
+        self.assertEqual(report["baseline"], baseline)
+        failed = json.loads((self.root / "release-core-service.json").read_text())
+        self.assertNotIn("verified", failed)
+        self.assertEqual(report["failedRevision"], failed["gitopsRevision"])
+        old_tag = git_bytes(self.root, "ls-remote", self.remote, "refs/tags/govbiz-core/v1.123.1")
+        self.assertEqual(old_tag.decode().split()[0], report["failedRevision"])
+        self.assertIn(CORE, gitops.selection(self.sha)["deploy"])
+        os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+        self.deploy()
+        self.assertEqual(gitops.latest_services([CORE])[CORE][0], (123, 3))
+        self.assertEqual(self.builds, [CORE])
+
+    def test_failed_ai_does_not_revert_successful_catalog(self):
+        self.configure([CATALOG, AI])
+        published = Event()
+        def after(name):
+            if name == CATALOG:
+                published.set()
+            elif self.tags.count(AI) == 1:
+                self.assertTrue(published.wait(45))
+                self.fail_sync(name)
+        self.after_push = after
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        self.assertCountEqual(self.tags, [CATALOG, AI, AI])
+        self.assertEqual(gitops.selection(self.sha)["deploy"], [AI])
+
+    def test_catalog_failed_recovery_never_loops(self):
+        self.configure([CATALOG])
+        self.after_push = self.fail_sync
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        self.assertEqual(self.tags, [CATALOG, CATALOG])
+        report = json.loads((self.root / "rollback-catalog-service.json").read_text())
+        self.assertNotEqual(report["state"], "verified")
+
+    def test_superseded_main_before_recovery_blocks_rollback_tag(self):
+        self.configure([CORE])
+        def supersede(name):
+            self.fail_sync(name)
+            self.check.side_effect = ValueError("Source superseded; deploy the latest tested main")
+
+        self.after_push = supersede
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "SOURCE_SUPERSEDED"):
+            self.deploy()
+        self.assertEqual(self.tags, [CORE])
+        self.assertEqual(gitops.latest_services([CORE])[CORE][0], (123, 1))
+
+    def test_unconfirmed_previous_sync_cannot_be_used_as_rollback_baseline(self):
+        self.configure([AI])
+        operation = self.apps[gitops.APPS[AI]][1]["status"]["operationState"]
+        operation["syncResult"]["revision"] = "f" * 40
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "wait.publish"):
+            self.deploy()
+        self.assertEqual(self.tags, [])
+
+    def test_newer_tag_prevents_rollback(self):
+        self.configure([AI])
+        def replace(name):
+            self.fail_sync(name)
+            git_bytes(self.root, "push", "-q", self.remote, f"{self.sha}:refs/tags/govbiz-ai/v1.124.1")
+        self.after_push = replace
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        self.assertEqual(self.tags, [AI])
+        self.assertEqual(gitops.latest_services([AI])[AI], ((124, 1), self.sha))
+
+    def test_missing_previous_image_prevents_rollback(self):
+        self.configure([CORE])
+        self.aws.return_value["images"] = []
+        self.after_push = self.fail_sync
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "rollback"):
+            self.deploy()
+        self.assertEqual(self.tags, [CORE])
+
+    def test_ops_failure_does_not_restore_database_or_publish_recovery(self):
+        self.configure([OPS])
+        self.after_push = self.fail_sync
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        self.assertEqual(self.tags, [OPS])
+        self.assertFalse(list(self.root.glob("rollback-*.json")))
 
     def test_ops_success_then_interrupted_runner_reuses_same_commit_and_pause(self):
         self.configure([OPS, RUNNER])

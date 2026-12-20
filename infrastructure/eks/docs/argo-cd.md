@@ -220,7 +220,8 @@ CI는 유료 평가를 켰을 때만 실행기의 `llmops-openai` Secret에서 `
 ## 실패 시
 
 동기화 실패, 시간 초과, main 변경을 감지하면 후속 태그 발행과 웹 전환을 중단합니다.
-이미 발행된 태그는 다른 서비스가 실패해도 Argo CD가 계속 동기화할 수 있습니다. 완료된 배포는 자동으로 되돌리지 않습니다.
+이미 발행된 태그는 다른 서비스가 실패해도 Argo CD가 계속 동기화할 수 있습니다. 정상 배포된 서비스는 유지합니다.
+일반 EKS 배포 중 Core·Catalog·AI에서 이번 리비전의 실패가 확인되면 [해당 서비스만 자동 롤백](continuous-deployment.md#corecatalogai-자동-롤백)합니다. CodeBuild가 직전 정상 이미지와 설정으로 새 태그를 발행하고 Argo CD가 동기화합니다. 복구가 성공해도 이번 웹 전환은 중단합니다.
 [같은 커밋으로 재시도](continuous-deployment.md#부분-실패와-재시도)하면 배포된 서비스는 건너뛰고 누락된 대상만 처리합니다.
 Ops 성공 후 실행기 태그가 누락된 경우에는 원래 배포 커밋을 검증해 실행기만 이어서 배포합니다.
 이미 발행한 태그의 동기화가 실패했다면 먼저 해당 Argo 작업과 Ops 접수 상태를 확인합니다. 다른 배포 ID가 기존 중지를 해제할 수 없습니다.
@@ -239,6 +240,7 @@ Ops 성공 후 실행기 태그가 누락된 경우에는 원래 배포 커밋�
 | `deploy.group` / `wait.publish` | 대상 서비스의 배포 기록, 이미지 digest, CI, Git 태그 및 평가 배포 재개 조건 |
 | `wait.application` / `wait.deployment` | Argo Application 또는 표시된 앱 조회 |
 | `wait.verify` / `wait.timeout` | 실제 revision·hook·이미지·준비 상태 검사 또는 대기 시간 초과 |
+| `rollback` / `rollback.application` | `rollback-<서비스>.json`의 마지막 단계, 기존 ECR 이미지, 이전 배포 설정 및 복구 태그 상태 |
 | `wait.final_ci` | Argo 배포 확인 후 마지막 필수 CI 재검사 |
 
 예를 들어 `code=RATE_LIMITED, tool=gh, http_status=403`은 GitHub가 요청 제한을 보고한 경우이며,
