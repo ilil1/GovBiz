@@ -101,14 +101,14 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   같은 태그가 있으면 digest를 재사용하며, Kubernetes에는 태그가 아닌 digest를 전달한다.
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
 - Infra CI에서 [EKS Overlay](../../gitops/applications/overlays/eks/)의 HPA·PDB, 노드 배치, 리소스, 환경변수와 평가 실행기의 네트워크 정책을 검사한다.
-  `gitops.py deploy`는 사전 점검과 변경 대상 선정, 태그 발행을 한 프로세스에서 진행한다. 설치 상태 확인과 태그 검증에는 같은 소스 설정의 렌더링 결과를 재사용한다. 대상 선정에는 `git diff`만 사용한다.
+  `gitops.py deploy`는 사전 점검과 변경 대상 선정, 태그 발행을 한 프로세스에서 진행한다. 기존 설치 확인에서는 렌더링 없이 대상 커밋의 서비스별 Kustomization과 HPA 파일에서 유료 평가 모드와 복제본 범위를 읽는다. 대상 선정에는 `git diff`만 사용한다.
   최초 설치는 `govbiz-eks/v1.RUN.ATTEMPT`에 전체 배포 기록을 보관한다.
   일반 배포는 준비된 서비스의 Git 태그에 해당 서비스의 설정과 `release-record.json`을 보관한다.
   Ops와 평가 실행기가 함께 변경되면 두 태그가 같은 배포 커밋을 가리킨다. 기존 태그를 덮어쓰지 않는다.
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: [서비스별 Application 5개](argo-cd.md#서비스별-배포)가 각자 전용 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
   태그에서 `infrastructure/gitops/applications/overlays/eks/<서비스>/`의 Kustomization을 직접 렌더링한다.
-  배포 도구는 상위 Kustomization에서 Secret 참조·결과 PVC와 HPA 범위를 읽어 실제 Deployment와 대조한다. 태그 발행 전에는 선택한 서비스의 최종 Overlay만 각각 한 번 렌더링해 이미지 digest, 소스 SHA, 훅과 나머지 리소스를 대조한다.
+  태그 생성 시 선택한 서비스의 원본 Overlay를 개별 렌더링한다. 평가 실행기만 배포할 때는 두 훅의 입력으로 Ops 원본도 렌더링하고 기존 Ops 이미지를 사용한다. Ops 배포 태그는 추가하지 않는다. 태그 발행 전에는 선택한 서비스의 최종 Overlay만 각각 한 번 렌더링해 이미지 digest, 소스 SHA, 훅과 나머지 리소스를 대조한다.
   공통 환경변수는 Base에서 읽는다. EKS Overlay의 서비스별 `deployment-patch.yaml`에서 환경변수, 노드 배치,
   CPU·메모리, Secret 이름·키와 실행기 결과 PVC 이름을 관리한다. Core와 AI의 자동 확장 정책은 각 서비스의 `hpa.yaml`에 둔다.
   Ops API와 `ops-sync`가 한 환경 설정을 사용하고 PreSync·PostSync Job도 기본적으로 이를 상속한다.
@@ -156,8 +156,8 @@ Core와 Catalog는 컨테이너 내부의 `/root/.gradle` 경로를 유지한다
 배포 입력이 동일하면 새 업무 태그를 만들지 않는다.
 `gitops.py deploy`는 정확한 Git revision의 Synced/Healthy, 해당하는 PreSync·PostSync 성공,
 선택된 Deployment의 관측 generation·Ready·컨테이너별 이미지 digest를 확인한다.
-일반 환경변수와 노드 배치의 차이는 Argo CD가 감지한다. 기존 Application이 `OutOfSync`이면 새 태그 발행을 중단한다.
-배포 전후에는 Secret 이름·키, 추가 PVC나 `envFrom` 유무, 평가 결과 PVC 이름, HPA 복제본 범위를 직접 확인한다.
+Secret 참조·PVC 연결·일반 환경변수·노드 배치가 배포 태그와 다른지는 Argo CD가 감지한다. 기존 Application이 `OutOfSync`이면 새 태그 발행을 중단한다.
+Infra CI가 Secret 이름·키, 추가 PVC나 `envFrom` 유무와 평가 결과 PVC 이름을 검사한다. 배포 도구는 배포 전후에 실제 복제본 수가 HPA 범위 안에 있는지 확인한다.
 Core 문서 작업과 유료 평가 모드에 대한 운영 조건도 유지한다. 새 태그 자체의 환경변수와 노드 배치는 발행 전에 훅까지 포함해 검증한다.
 실패·시간 초과·main 변경을 감지하면 남은 태그 발행과 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.

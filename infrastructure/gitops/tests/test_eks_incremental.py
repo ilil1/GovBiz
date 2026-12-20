@@ -307,7 +307,7 @@ class SchedulingTests(unittest.TestCase):
               patch.dict(os.environ, EKS_RELEASE_TARGET="eks"),
               patch.object(gitops, "connect"), patch.object(gitops, "check_checkout"),
               patch.object(gitops, "selection") as select, patch.object(gitops.release, "check"),
-              patch.object(gitops, "read_settings"), patch.object(gitops, "check_baselines"),
+              patch.object(gitops, "release_settings"), patch.object(gitops, "check_baselines"),
               patch.object(gitops, "pending_runner", return_value=None),
               patch.object(gitops, "verify_deployed") as verify,
               patch.object(gitops.release, "publish") as publish,

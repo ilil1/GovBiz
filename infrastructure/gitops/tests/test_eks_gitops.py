@@ -17,8 +17,7 @@ from rendered_argo import rendered_units
 from infrastructure.gitops.scripts.release import local_release
 from infrastructure.gitops.scripts.release.app_manifests import check_eks_runner
 from infrastructure.gitops.scripts.validation.check_evaluation import LANGFUSE_ORIGIN
-from infrastructure.gitops.scripts.validation.check_kubernetes import check_eks_settings, check_overlay
-from infrastructure.gitops.scripts.validation.check_msa import policy_errors
+from infrastructure.gitops.scripts.validation.check_kubernetes import check_eks_bindings, check_eks_settings, check_overlay
 from test_legacy_overlay import runtime_overlay
 import yaml
 from infrastructure.gitops.scripts.release.deployment import commit_tree
@@ -54,7 +53,8 @@ def receipt(sha):
 
 
 def runtime_config(app):
-    return copy.deepcopy(gitops.check_application(app))
+    gitops.check_application(app)
+    return copy.deepcopy(gitops.git_references(gitops.release_settings()["runtime"]))
 
 
 def replace_config(app, values):
@@ -119,16 +119,16 @@ class EksGitOpsTests(unittest.TestCase):
         cls.source_files = files
         cls.sha = commit_tree(cls.root, files)
         git_bytes(cls.root, "update-ref", "HEAD", cls.sha)
-        cls.settings = gitops.read_settings(cls.root, cls.sha)
+        cls.settings = copy.deepcopy(gitops.source_inputs(cls.root, cls.sha, gitops.ORDER, "kubectl")[2])
         cls.record = receipt(cls.sha)
         cls.files = gitops.bundle(cls.root, cls.record, TAG)
         cls.rows = render_release(cls.files)
 
     def setUp(self):
-        read_settings = gitops.read_settings
+        read_settings = gitops.release_settings
         mock = patch.object(
             gitops,
-            "read_settings",
+            "release_settings",
             side_effect=lambda root=None, sha=None: (
                 copy.deepcopy(self.settings) if root is None else read_settings(root, sha)
             ),
@@ -508,21 +508,6 @@ class EksGitOpsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sync policy"):
                 gitops.check_application(app, settings)
 
-    def test_ci_rejects_invalid_autoscaling_targets_and_limits(self):
-        workloads = check_overlay("eks")
-        for name, change in (
-            ("catalog-service", {"enabled": True}),
-            ("ops-service", {"enabled": True}),
-            ("core-service", {"enabled": True, "minReplicas": 0}),
-            ("core-service", {"enabled": True, "maxReplicas": 11}),
-            ("core-service", {"enabled": True, "maxReplicas": True}),
-            ("core-service", {"enabled": "true"}),
-        ):
-            with self.subTest(name=name, change=change):
-                errors = policy_errors(name, workloads[name], ops_sync_enabled=name == gitops.OPS,
-                                       autoscaling=change, eks=True)
-                self.assertTrue(any("autoscal" in e or "replicas" in e for e in errors), errors)
-
     def test_sync_requires_all_scaled_replicas_ready_and_exact_images_and_source(self):
         settings = self.scaling_settings()
         app, record, deployments = self.success(settings)
@@ -742,7 +727,9 @@ class EksGitOpsTests(unittest.TestCase):
                 cfg["components"] = ["live"] if live else []
                 files[path] = yaml.safe_dump(cfg).encode()
             sha = commit_tree(self.root, files)
-            settings = gitops.read_settings(self.root, sha)
+            settings = gitops.source_inputs(self.root, sha, gitops.ORDER, "kubectl")[2]
+            gates = gitops.release_settings(self.root, sha)
+            self.assertEqual(gates["runtime"][gitops.RUNNER]["env"]["LLMOPS_LIVE_ENABLED"], str(live).lower())
             rows = render_release(gitops.bundle(self.root, receipt(sha), TAG))
             values = gitops.git_references(settings["runtime"])
             gitops.validate_rendered_runtime(rows, values, settings)
@@ -759,21 +746,10 @@ class EksGitOpsTests(unittest.TestCase):
         on, live_rows, rules = profiles[True]
         self.assertEqual(rules[:-1], internal)
         self.assertEqual(rules[-1]["ports"], [{"port": 443, "protocol": "TCP"}])
-        for live in (False, True):
-            installed, rows, _ = profiles[live]
-            target = profiles[not live][0]
-            app, _, deployments = self.success()
-            runner = deployments["evaluation-runner"]
-            runner["spec"] = next(r["spec"] for r in rows if r["kind"] == "Deployment"
-                                  and r["metadata"]["name"] == "evaluation-runner")
-            with (
-                patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]),
-                patch.object(gitops, "read_settings", return_value=installed),
-            ):
-                gitops.check_installation(target)
-                runner["spec"]["template"]["spec"]["volumes"][0]["persistentVolumeClaim"]["claimName"] = "wrong"
-                with self.assertRaisesRegex(ValueError, "PVC"):
-                    gitops.check_installation(target)
+        for live, (_, rows, _) in profiles.items():
+            check_eks_bindings(rows, live)
+            with self.assertRaisesRegex(ValueError, "Secret"):
+                check_eks_bindings(rows, not live)
         with self.assertRaisesRegex(ValueError, "network peers"):
             check_eks_runner(live_rows, off["runtime"])
         with self.assertRaisesRegex(ValueError, "network peers"):
@@ -791,16 +767,20 @@ class EksGitOpsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "network peers"):
             check_eks_runner(live_rows, on["runtime"])
 
-    def test_argo_owns_ordinary_env_and_placement_drift_without_reading_old_source(self):
+    def test_argo_owns_binding_env_and_placement_drift_without_reading_old_source(self):
         app, record, deployments = self.success()
         pod = deployments["catalog-service"]["spec"]["template"]["spec"]
         pod["nodeSelector"] = {"pool": "old"}
+        runner = deployments[gitops.RUNNER]["spec"]["template"]["spec"]
+        runner["volumes"][0]["persistentVolumeClaim"]["claimName"] = "other"
+        ref = next(e for e in pod["containers"][0]["env"] if "valueFrom" in e)
+        ref["valueFrom"]["secretKeyRef"]["name"] = "other"
         env = deployments["ops-service"]["spec"]["template"]["spec"]["containers"][1]["env"]
         next(item for item in env if item["name"] == "OPS_WEB_URL")["value"] = "stale"
         env.append({"name": "EXTRA_PUBLIC_FLAG", "value": "old"})
         with (
             patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]),
-            patch.object(gitops, "read_settings", side_effect=AssertionError("unexpected source lookup")),
+            patch.object(gitops, "release_settings", side_effect=AssertionError("unexpected source lookup")),
         ):
             gitops.check_installation(self.settings)
             self.assertTrue(gitops.synced(app, record, deployments, self.settings))
@@ -808,26 +788,6 @@ class EksGitOpsTests(unittest.TestCase):
             self.assertFalse(gitops.synced(app, record, deployments, self.settings))
             with self.assertRaisesRegex(ValueError, "Recover"):
                 gitops.live_baseline("govbiz-msa", "catalog-service", {})
-
-    def test_preflight_and_sync_detect_pvc_and_secret_drift(self):
-        for mutate in (
-            lambda pod: pod["volumes"][0]["persistentVolumeClaim"].update(claimName="changed"),
-            lambda pod: pod["volumes"].append({"name": "other", "persistentVolumeClaim": {"claimName": "new"}}),
-            lambda pod: next(e for e in pod["containers"][0]["env"] if "valueFrom" in e)["valueFrom"]["secretKeyRef"].update(name="wrong"),
-            lambda pod: pod["containers"][0].update(envFrom=[{"secretRef": {"name": "extra"}}]),
-            lambda pod: pod["containers"][0]["env"].append(
-                {"name": "EXTRA", "valueFrom": {"secretKeyRef": {"name": "other", "key": "extra"}}}),
-            lambda pod: next(e for e in pod["containers"][0]["env"] if "valueFrom" in e)["valueFrom"]["secretKeyRef"].update(key="other"),
-        ):
-            app, record, deployments = self.success()
-            mutate(deployments["evaluation-runner"]["spec"]["template"]["spec"])
-            self.assertFalse(gitops.synced(app, record, deployments))
-            with (
-                patch.object(gitops, "connect"),
-                patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]),
-                self.assertRaisesRegex(ValueError, "differs"),
-            ):
-                gitops.preflight()
 
     def test_missing_private_environment_cannot_revert_to_portfolio_defaults(self):
         app, _, _ = self.success()
@@ -985,13 +945,12 @@ class EksGitOpsTests(unittest.TestCase):
                 tag_prefix=gitops.TAG_PREFIX,
             )
 
-    def test_publication_rechecks_ci_ecr_and_installed_pvc_before_writing_receipt(self):
+    def test_publication_rechecks_ci_ecr_and_argo_operation_before_writing_receipt(self):
         env = {**ENV, "GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1"}
-        for failure in (None, "ci", "ecr", "pvc"):
+        for failure in (None, "ci", "ecr", "operation"):
             app, _, deployments = self.success()
-            if failure == "pvc":
-                pod = deployments["evaluation-runner"]["spec"]["template"]["spec"]
-                pod["volumes"][0]["persistentVolumeClaim"]["claimName"] = "changed-after-build"
+            if failure == "operation":
+                app["operation"] = {"sync": {}}
             checks = 0
 
             def check(sha, *, evidence, failure=failure):
@@ -1027,7 +986,7 @@ class EksGitOpsTests(unittest.TestCase):
                 if failure:
                     with self.assertRaisesRegex(
                         ValueError, {"ci": "CI evidence changed", "ecr": "ECR receipt differs",
-                                     "pvc": "results PVC differs"}[failure]
+                                     "operation": "Finish the existing Argo operation"}[failure]
                     ):
                         gitops.publish(self.sha, path)
                     self.assertEqual(json.loads(path.read_text()), self.record)
@@ -1047,7 +1006,7 @@ class EksGitOpsTests(unittest.TestCase):
                 with patch.object(gitops, "kube", side_effect=live), self.assertRaisesRegex(ValueError, "First release"):
                     gitops.check_installation(settings)
             with patch.object(gitops, "kube", return_value=None) as get:
-                self.assertEqual(gitops.check_installation(settings), gitops.git_references(settings["runtime"]))
+                self.assertIsNone(gitops.check_installation(settings))
                 self.assertEqual(get.call_count, 10)
 
     def test_bootstrap_waits_for_registration_then_verifies_exact_release(self):
@@ -1131,7 +1090,7 @@ class EksGitOpsTests(unittest.TestCase):
         for key in ("replicas", "readyReplicas", "updatedReplicas", "availableReplicas"):
             core["status"][key] = 2
         with (
-            patch.object(gitops, "read_settings", return_value=settings),
+            patch.object(gitops, "release_settings", return_value=settings),
             patch.object(gitops, "connect"),
             patch.object(
                 gitops,

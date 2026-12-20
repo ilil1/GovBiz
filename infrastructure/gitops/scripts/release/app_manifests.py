@@ -1,4 +1,4 @@
-"""Build self-contained Kustomize releases and validate existing installation references."""
+"""Build self-contained Kustomize releases and validate deployment inputs."""
 
 import re
 import subprocess
@@ -103,7 +103,28 @@ def runtime_settings(rows, profile):
     return settings
 
 
-def deployment_settings(rows, profile):
+def eks_release_settings(read):
+    """Read only rollout gates from a single checkout. CI checks the rendered equivalents."""
+    services = {}
+    for name in ("core-service", "ai-service"):
+        unit = yaml.safe_load(read(f"{name}/kustomization.yaml"))
+        if "hpa.yaml" in unit["resources"]:
+            spec = yaml.safe_load(read(f"{name}/hpa.yaml"))["spec"]
+            services[name] = {"autoscaling": {
+                "enabled": True, "minReplicas": spec["minReplicas"], "maxReplicas": spec["maxReplicas"],
+            }}
+    runtime = {name: {"env": {}} for name in (*SERVICES, RUNNER)}
+    runtime["core-service"]["env"]["APPLICATION_DOCUMENT_JOBS_ENABLED"] = "true"
+    for name in (OPS, RUNNER):
+        unit = yaml.safe_load(read(f"{name}/kustomization.yaml"))
+        live = "live" in unit.get("components", [])
+        runtime[name]["env"]["LLMOPS_LIVE_ENABLED"] = str(live).lower()
+        if name == OPS:
+            runtime[name]["env"]["LLMOPS_LIVE_FORCE_DISABLED"] = str(not live).lower()
+    return {"services": services, "runtime": runtime}
+
+
+def deployment_settings(rows, profile, *, expected_services=(*SERVICES, RUNNER)):
     """Extract deployment inputs and HPA bounds for comparison with installed workloads."""
     runtime, services = {}, {}
     for row in rows:
@@ -159,7 +180,7 @@ def deployment_settings(rows, profile):
             if not valid_resource_name(claim) or claim == "results-claim-required":
                 raise ValueError("Missing or invalid results PVC in evaluation-runner/deployment-patch.yaml")
             runtime[name]["existingClaim"] = claim
-    if profile == "eks" and set(runtime) != {*SERVICES, RUNNER}:
+    if profile == "eks" and set(runtime) != set(expected_services):
         raise ValueError("Missing or unexpected EKS workload")
     return {"runtime": runtime, "services": services}
 

@@ -26,7 +26,7 @@ import release
 
 sys.path.insert(0, str(ROOT))
 from infrastructure.gitops.scripts.release.app_manifests import (
-    APP_PATH, build, deployment_settings, git_references, image_transform, runtime_settings,
+    APP_PATH, build, deployment_settings, eks_release_settings, git_references, image_transform, runtime_settings,
 )
 from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.publication_inputs import (
@@ -164,7 +164,7 @@ def public_environment(settings):
 
 
 def bindings_match(pod, config):
-    """Protect Secret and PVC bindings independently of Argo CD's drift comparison."""
+    """Check that tag generation preserved the CI-approved Git bindings."""
     runner = "existingClaim" in config
     if has_extra_settings(pod, runner):
         return False
@@ -178,39 +178,49 @@ def bindings_match(pod, config):
 
 
 @lru_cache(maxsize=8)
-def source_inputs(root, sha, kubectl):
-    """Cache only immutable Git inputs. Never reuse cluster state, tags or CI evidence."""
-    source = tracked_files(root, sha, SOURCE_PATHS)
-    grouped, settings = render_source(tuple(sorted(source.items())), kubectl)
-    return source, grouped, settings
+def source_files(root, sha):
+    return tracked_files(root, sha, SOURCE_PATHS)
 
 
-@lru_cache(maxsize=8)
-def render_source(files, kubectl):
-    """Different service baselines can share the exact same Base and Overlay files."""
+def release_settings(root=None, sha=None):
+    root = root or ROOT
+    if sha:
+        files = source_files(root, sha)
+        return eks_release_settings(lambda path: files[f"{EKS_OVERLAYS}/{path}"])
+    return eks_release_settings(lambda path: (root / EKS_OVERLAYS / path).read_bytes())
+
+
+def service_files(source, name):
+    prefixes = (f"{APP_PATH}/base/{name}/", f"{EKS_OVERLAYS}/{name}/")
+    return {key: value for key, value in source.items() if key.startswith(prefixes)}
+
+
+@lru_cache(maxsize=16)
+def render_source(name, files, kubectl):
+    """Cache an immutable service input across tags, independent of unrelated changes."""
     with tempfile.TemporaryDirectory(prefix="govbiz-eks-source-") as directory:
         checkout = Path(directory).resolve()
         write_files(checkout, dict(files))
-        rows = build(checkout / EKS_OVERLAYS, kubectl)
-    settings = deployment_settings(rows, "eks")
-    grouped = {name: [] for name in ORDER}
-    for row in rows:
-        name = row["metadata"]["name"]
-        if row["kind"] == "Job":
-            name = OPS
-        elif row["kind"] == "PodDisruptionBudget":
-            name = row["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"]
-        grouped[name].append(row)
-    return grouped, settings
+        return build(checkout / EKS_OVERLAYS / name, kubectl)
 
 
-def read_settings(root=None, sha=None):
-    root = root or ROOT
-    if sha:
-        _, _, settings = source_inputs(root, sha, "kubectl")
-        return deepcopy(settings)
-    # Local bootstrap reads the working tree, which may change between invocations.
-    return runtime_settings(build(root / EKS_OVERLAYS), "eks")
+def source_inputs(root, sha, selected, kubectl):
+    source = source_files(root, sha)
+    required = list(selected)
+    if RUNNER in selected and OPS not in selected:
+        # Both Runner hooks inherit the Ops migration Job, never the Runner environment.
+        required.append(OPS)
+    grouped = {}
+    for name in required:
+        files = tuple(sorted(service_files(source, name).items()))
+        grouped[name] = render_source(name, files, kubectl)
+    rows = [row for resources in grouped.values() for row in resources]
+    return source, grouped, deployment_settings(rows, "eks", expected_services=required)
+
+
+def read_settings():
+    """Initial bootstrap needs the complete settings to provision Secrets and storage."""
+    return runtime_settings(build(ROOT / EKS_OVERLAYS), "eks")
 
 
 def replica_bounds(settings):
@@ -278,8 +288,7 @@ def hook_owners(selected):
 def service_overlay(source, image, name, stamp, hooks):
     """Keep the tested Base and Overlay paths. Only the tag receives release-specific inputs."""
     path = f"{EKS_OVERLAYS}/{name}"
-    files = {key: value for key, value in source.items()
-             if key.startswith((f"{APP_PATH}/base/{name}/", path + "/"))}
+    files = service_files(source, name)
     key = path + "/kustomization.yaml"
     config = yaml.safe_load(source[key])
     config["images"] = [image_transform(name, image)]
@@ -302,7 +311,7 @@ def bundle(root, record, tag, kubectl="kubectl"):
     sha = record["sourceSha"]
     selected = record["selection"]["deploy"]
     images = record["images"]
-    source, grouped, settings = source_inputs(root, sha, kubectl)
+    source, grouped, settings = source_inputs(root, sha, selected, kubectl)
     workloads = {
         name: deepcopy([row for row in grouped[name] if row["kind"] != "Job"])
         for name in selected
@@ -382,7 +391,7 @@ def connect():
 
 
 def check_application(app, settings=None):
-    settings = read_settings() if settings is None else settings
+    settings = release_settings() if settings is None else settings
     service = next((k for k, v in APPS.items() if v == app["metadata"]["name"]), None)
     release.require(service is not None, "Unexpected Argo application target")
     name = APPS[service]
@@ -417,7 +426,6 @@ def check_application(app, settings=None):
         and spec.get("ignoreDifferences", []) == ignores,
         "Unexpected Argo sync policy",
     )
-    return git_references(settings["runtime"])
 
 
 def bootstrap_release():
@@ -429,7 +437,7 @@ def bootstrap_release():
 
 
 def check_installation(settings, services=ORDER):
-    """Compare the Application to live workloads before build and again before tag publication."""
+    """Check registration, replica bounds and release gates. Argo CD owns live drift."""
     bounds = replica_bounds(settings)
     initial = bootstrap_release()
     for service in services:
@@ -438,7 +446,7 @@ def check_installation(settings, services=ORDER):
         if initial:
             release.require(app is None, "First release requires an absent Application")
             app = yaml.safe_load((DECLARATIONS / service / f"{name}.yaml").read_text())
-        values = check_application(app, settings)
+        check_application(app, settings)
         release.require(app["metadata"]["name"] == name, "Unexpected Argo application target")
         release.require(not app.get("operation") and
                         app.get("status", {}).get("operationState", {}).get("phase") != "Running",
@@ -447,46 +455,12 @@ def check_installation(settings, services=ORDER):
     rows = [kube(ns, "deployment", name) for ns, name, _ in targets]
     if initial:
         release.require(not any(rows), "First release requires all five Deployments absent")
-        return values
+        return
     release.require(all(rows), "Incomplete installation; inspect Argo CD before publishing")
     for (_, name, _), row in zip(targets, rows, strict=True):
         release.require(
             running_replicas(row, bounds),
             "A stopped or out-of-bounds workload must not be changed by a release",
-        )
-        template = row["spec"]["template"]
-        pod = template["spec"]
-        config = values[name]
-        if name == RUNNER and any(
-            item.get("name") == "LLMOPS_LIVE_ENABLED"
-            and item.get("value") != settings["runtime"][RUNNER]["env"]["LLMOPS_LIVE_ENABLED"]
-            for item in pod["containers"][0]["env"]
-        ):
-            # Only a verified live-mode transition can change the OpenAI binding.
-            revision = template.get("metadata", {}).get("annotations", {}).get("govbiz.io/source-sha", "")
-            release.require(re.fullmatch(r"[a-f0-9]{40}", revision), "Missing runner source revision")
-            try:
-                previous = read_settings(ROOT, revision)
-            except (subprocess.CalledProcessError, ValueError, KeyError) as exc:
-                raise ValueError("Cannot verify the previous runner configuration") from exc
-            old = previous["runtime"][name]
-            old_flag = old["env"]["LLMOPS_LIVE_ENABLED"]
-            release.require(
-                old_flag != settings["runtime"][name]["env"]["LLMOPS_LIVE_ENABLED"] and
-                [item for item in pod["containers"][0]["env"] if item["name"] == "LLMOPS_LIVE_ENABLED"]
-                == [{"name": "LLMOPS_LIVE_ENABLED", "value": old_flag}],
-                "Installed live evaluation mode differs from its source revision",
-            )
-            # All other Secret references and the PVC must still match the target overlay.
-            release.require(
-                [e for e in old["references"] if e["name"] != "OPENAI_API_KEY"]
-                == [e for e in config["env"] if e["name"] != "OPENAI_API_KEY"],
-                "Runner Secret references differ from the previous release",
-            )
-            config = {**config, "env": old["references"]}
-        release.require(
-            bindings_match(pod, config),
-            "Installed Secret reference or results PVC differs from the Git overlay",
         )
         if name == "core-service":
             release.require(
@@ -499,12 +473,11 @@ def check_installation(settings, services=ORDER):
             not row["metadata"].get("annotations", {}).get("govbiz.io/release-in-progress"),
             "Recover the unfinished direct deployment before GitOps",
         )
-    return values
 
 
 def preflight(sha=None):
     connect()
-    check_installation(read_settings(ROOT, sha) if sha else read_settings())
+    check_installation(release_settings(sha=sha))
     forbidden = []
     for namespace, name, _ in release.TARGETS:
         for verb in ("patch", "update", "delete"):
@@ -690,7 +663,7 @@ def publish(sha, receipt, kubectl="kubectl"):
 
     def recheck():
         check_images(record)
-        settings = read_settings(ROOT, sha)
+        settings = release_settings(ROOT, sha)
         check_installation(settings)
         confirm_ci(sha, checks)
 
@@ -706,9 +679,9 @@ def publish(sha, receipt, kubectl="kubectl"):
 
 
 def synced(app, record, deployments, settings=None):
-    settings = read_settings() if settings is None else settings
+    settings = release_settings() if settings is None else settings
     bounds = replica_bounds(settings)
-    values = check_application(app, settings)
+    check_application(app, settings)
     status = app.get("status", {})
     revision = record["gitopsRevision"]
     operation = status.get("operationState", {})
@@ -747,8 +720,6 @@ def synced(app, record, deployments, settings=None):
             pod.get("metadata", {}).get("annotations", {}).get("govbiz.io/source-sha")
             != record["sourceSha"]
         ):
-            return False
-        if not bindings_match(pod["spec"], values[name]):
             return False
         images = {c["name"]: c["image"] for c in pod["spec"]["containers"]}
         # Keep operational gates for document processing and paid evaluations.
@@ -809,7 +780,7 @@ def wait(sha, receipt, timeout=None):
     with diagnostic_stage("wait.initial_ci"):
         release.check(sha)
     with diagnostic_stage("wait.settings"):
-        settings = read_settings(ROOT, sha)
+        settings = release_settings(ROOT, sha)
     rollout(record, settings, selected, initial, timeout)
     print(json.dumps({"event": "eks_gitops_checkpoint", "stage": "wait.argo_verified"}), flush=True)
     with diagnostic_stage("wait.final_ci"):
@@ -991,7 +962,7 @@ def deploy(sha, plan, receipt):
     with diagnostic_stage("wait.initial_ci"):
         release.check(sha, evidence=checks)
     with diagnostic_stage("wait.settings"):
-        settings = read_settings(ROOT, sha)
+        settings = release_settings(ROOT, sha)
     check_baselines(plan, ORDER)
     retry = pending_runner(sha, plan)
     selected = plan["deploy"]

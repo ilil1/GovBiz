@@ -24,12 +24,12 @@ class ServiceReleases(unittest.TestCase):
 
     def setUp(self):
         # Different fixtures can use the same synthetic SHA.
-        gitops.source_inputs.cache_clear()
+        gitops.source_files.cache_clear()
+        self.addCleanup(gitops.source_files.cache_clear)
         gitops.render_source.cache_clear()
-        self.addCleanup(gitops.source_inputs.cache_clear)
         self.addCleanup(gitops.render_source.cache_clear)
 
-    def test_one_source_render_across_preflight_and_multiple_service_tags(self):
+    def test_only_selected_sources_and_hook_dependencies_are_rendered(self):
         sha = "a" * 40
         real_run = subprocess.run
         with (patch.object(gitops, "tracked_files", return_value=self.inputs) as read,
@@ -43,16 +43,17 @@ class ServiceReleases(unittest.TestCase):
             )
             gitops.preflight(sha)
             installed.assert_called_once()
-            original = json.dumps(gitops.source_inputs(ROOT, sha, "kubectl")[1], sort_keys=True)
-            self.assertEqual(json.dumps(gitops.source_inputs(ROOT, "b" * 40, "kubectl")[1], sort_keys=True), original)
-            for name in ("core-service", "ai-service", gitops.RUNNER):
+            render.assert_not_called()
+            for name in ("core-service", "catalog-service", "ai-service", gitops.RUNNER):
                 record = receipt(sha)
                 record["selection"]["deploy"] = [name]
-                gitops.bundle(ROOT, record, TAG)
-            self.assertEqual(json.dumps(gitops.source_inputs(ROOT, sha, "kubectl")[1], sort_keys=True), original)
-            self.assertEqual(read.call_count, 2)
-            self.assertEqual([call.args[0].name for call in render.call_args_list],
-                             ["eks", "core-service", "ai-service", gitops.RUNNER])
+                files = gitops.bundle(ROOT, record, TAG)
+                self.assertFalse(any("/ops-service/" in path for path in files))
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual([call.args[0].name for call in render.call_args_list], [
+                "core-service", "core-service", "catalog-service", "catalog-service",
+                "ai-service", "ai-service", gitops.RUNNER, gitops.OPS, gitops.RUNNER,
+            ])
 
     def test_changed_overlay_under_a_new_sha_must_be_rendered(self):
         path = f"{gitops.EKS_OVERLAYS}/core-service/hpa.yaml"
@@ -61,14 +62,16 @@ class ServiceReleases(unittest.TestCase):
         changed = {**self.inputs, path: yaml.safe_dump(hpa).encode()}
         with (patch.object(gitops, "tracked_files", side_effect=[self.inputs, changed]),
               patch.object(gitops, "build", wraps=build) as render):
-            old = gitops.source_inputs(ROOT, "a" * 40, "kubectl")[1]
-            new = gitops.source_inputs(ROOT, "b" * 40, "kubectl")[1]
-            self.assertEqual([name for name in gitops.ORDER if old[name] != new[name]], ["core-service"])
-            self.assertEqual(render.call_count, 2)
+            selected = ["core-service", "ai-service"]
+            old = gitops.source_inputs(ROOT, "a" * 40, selected, "kubectl")[1]
+            new = gitops.source_inputs(ROOT, "b" * 40, selected, "kubectl")[1]
+            self.assertEqual([name for name in selected if old[name] != new[name]], ["core-service"])
+            self.assertEqual([call.args[0].name for call in render.call_args_list],
+                             ["core-service", "ai-service", "core-service"])
 
     def test_eks_application_cannot_deploy_the_aggregate_or_another_service(self):
         _, app = rendered_units("eks")["govbiz-core"]
-        settings = gitops.read_settings()
+        settings = gitops.release_settings()
         for path in (gitops.EKS_OVERLAYS, gitops.EKS_OVERLAYS + "/ai-service", "release/core-service"):
             app["spec"]["source"]["path"] = path
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Unexpected Argo source"):
@@ -104,7 +107,7 @@ class ServiceReleases(unittest.TestCase):
 
     def test_service_tags_render_only_the_selected_objects_and_distinct_hooks(self):
         record = receipt("a" * 40)
-        settings = gitops.read_settings()
+        settings = gitops.release_settings()
         cases = [
             (["catalog-service"], {}),
             ([gitops.OPS], {gitops.OPS: ["prepare", "resume"]}),
@@ -313,7 +316,7 @@ class ServiceReleases(unittest.TestCase):
         record["selection"]["deploy"] = [gitops.OPS, gitops.RUNNER]
         app = {"metadata": {"name": gitops.APPS[gitops.OPS]}}
         with (tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, ENV, EKS_RELEASE_TARGET="eks"),
-              patch.object(gitops, "connect"), patch.object(gitops, "read_settings"),
+              patch.object(gitops, "connect"), patch.object(gitops, "release_settings"),
               patch.object(gitops.release, "check"), patch.object(gitops, "point_services") as publish,
               patch.object(gitops.release.gate, "api", return_value={"object": {"sha": record["sourceSha"]}}),
               patch.object(gitops, "kube", return_value=app),

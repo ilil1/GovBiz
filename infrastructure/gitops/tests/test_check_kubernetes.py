@@ -8,8 +8,10 @@ from copy import deepcopy
 
 from infrastructure.gitops.scripts.release import app_manifests, local_release
 from infrastructure.gitops.scripts.validation.check_kubernetes import (
-    application_profiles, check_eks_settings, check_local_argo, check_overlay, check_policy,
+    application_profiles, check_eks_bindings, check_eks_settings, check_integration_test,
+    check_local_argo, check_overlay, check_policy, check_release_settings,
 )
+from infrastructure.gitops.scripts.validation.check_msa import policy_errors
 from infrastructure.release.repository import Fork
 
 
@@ -18,12 +20,34 @@ class KubernetesPolicyTests(unittest.TestCase):
     def setUpClass(cls):
         cls.local = check_overlay("local")
         cls.eks = check_overlay("eks")
+        runner = next(r for r in cls.eks["evaluation-runner"] if r["kind"] == "Deployment")
+        env = runner["spec"]["template"]["spec"]["containers"][0]["env"]
+        cls.live = next(e["value"] for e in env if e["name"] == "LLMOPS_LIVE_ENABLED") == "true"
 
     def setUp(self):
         self.rows = deepcopy(self.local)
         self.pod = next(row for row in self.rows["ops-service"]
                         if row["kind"] == "Deployment")["spec"]["template"]["spec"]
         self.app = self.pod["containers"][0]
+
+    def test_integration_overlay_matches_isolated_cli(self):
+        self.assertCountEqual(application_profiles(), ["local", "eks", "integration-test"])
+        check_integration_test()
+
+    def test_ci_rejects_invalid_autoscaling_targets_and_limits(self):
+        workloads = self.eks
+        for name, change in (
+            ("catalog-service", {"enabled": True}),
+            ("ops-service", {"enabled": True}),
+            ("core-service", {"enabled": True, "minReplicas": 0}),
+            ("core-service", {"enabled": True, "maxReplicas": 11}),
+            ("core-service", {"enabled": True, "maxReplicas": True}),
+            ("core-service", {"enabled": "true"}),
+        ):
+            with self.subTest(name=name, change=change):
+                errors = policy_errors(name, workloads[name], ops_sync_enabled=name == app_manifests.OPS,
+                                       autoscaling=change, eks=True)
+                self.assertTrue(any("autoscal" in e or "replicas" in e for e in errors), errors)
 
     def test_ci_rejects_shared_patches_outside_service_diff_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -33,6 +57,47 @@ class KubernetesPolicyTests(unittest.TestCase):
             (root / path).write_text((local_release.ROOT / path).read_text() + "\npatches: []\n")
             with self.assertRaisesRegex(ValueError, "EKS aggregate"):
                 check_overlay("eks", root)
+
+    def test_ci_blocks_pvc_and_secret_changes(self):
+        for mutate in (
+            lambda pod: pod["volumes"][0]["persistentVolumeClaim"].update(claimName="changed"),
+            lambda pod: pod["volumes"].append({"name": "other", "persistentVolumeClaim": {"claimName": "new"}}),
+            lambda pod: next(e for e in pod["containers"][0]["env"] if "valueFrom" in e)["valueFrom"]["secretKeyRef"].update(name="wrong"),
+            lambda pod: pod["containers"][0].update(envFrom=[{"secretRef": {"name": "extra"}}]),
+            lambda pod: pod["containers"][0]["env"].append(
+                {"name": "EXTRA", "valueFrom": {"secretKeyRef": {"name": "other", "key": "extra"}}}),
+            lambda pod: next(e for e in pod["containers"][0]["env"] if "valueFrom" in e)["valueFrom"]["secretKeyRef"].update(key="other"),
+        ):
+            deployments = {r["metadata"]["name"]: deepcopy(r) for rows in self.eks.values()
+                           for r in rows if r["kind"] == "Deployment"}
+            check_eks_bindings(deployments.values(), self.live)
+            mutate(deployments["evaluation-runner"]["spec"]["template"]["spec"])
+            with self.assertRaises(ValueError):
+                check_eks_bindings(deployments.values(), self.live)
+
+    def test_ci_rejects_changed_service_secrets_including_ops_sync_and_migration(self):
+        for rows in self.eks.values():
+            for row in rows:
+                if row["kind"] not in ("Deployment", "Job"):
+                    continue
+                for index, container in enumerate(row["spec"]["template"]["spec"]["containers"]):
+                    changed = deepcopy(row)
+                    env = changed["spec"]["template"]["spec"]["containers"][index]["env"]
+                    env.remove(next(e for e in env if "valueFrom" in e))
+                    with self.subTest(container=container["name"]), self.assertRaisesRegex(ValueError, "Secret"):
+                        check_eks_bindings([changed], self.live)
+
+    def test_ci_rejects_patches_that_change_rollout_inputs(self):
+        rows = [row for resources in self.eks.values() for row in resources]
+        settings = app_manifests.deployment_settings(rows, "eks")
+        for field in ("minReplicas", "maxReplicas"):
+            changed = deepcopy(settings)
+            changed["services"]["core-service"]["autoscaling"][field] += 1
+            with self.assertRaisesRegex(ValueError, "HPA"):
+                check_release_settings(local_release.ROOT, changed)
+        settings["runtime"]["ops-service"]["env"]["LLMOPS_LIVE_ENABLED"] = str(not self.live).lower()
+        with self.assertRaisesRegex(ValueError, "flags"):
+            check_release_settings(local_release.ROOT, settings)
 
     def test_each_overlay_has_a_ci_profile(self):
         with tempfile.TemporaryDirectory() as directory:

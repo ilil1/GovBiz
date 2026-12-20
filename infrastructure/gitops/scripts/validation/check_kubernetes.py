@@ -12,9 +12,57 @@ if __name__ == "__main__" and not __package__:
 
 from infrastructure.gitops.scripts.release import local_release
 from infrastructure.release.repository import Fork
-from infrastructure.gitops.scripts.release.app_manifests import APP_PATH, OPS, RUNNER, render_apps
+from infrastructure.gitops.scripts.release.app_manifests import APP_PATH, OPS, RUNNER, eks_release_settings, render_apps
 from infrastructure.gitops.scripts.validation.check_evaluation import LANGFUSE_ORIGIN
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT, SERVICES
+
+
+# Approved EKS bindings, independent of the Overlay being checked. No Secret values.
+TRACE_KEYS = {"LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"}
+EKS_SECRET_KEYS = {
+    "core-service": {"SPRING_DATASOURCE_PASSWORD", "RABBITMQ_PASSWORD", "ACCOUNT_JWT_SECRET",
+                     "CATALOG_INTERNAL_TOKEN", "DOCUMENT_INTERNAL_TOKEN", "ASSISTANT_TOOLS_TOKEN", *TRACE_KEYS},
+    "catalog-service": {"SPRING_DATASOURCE_PASSWORD", "CATALOG_INTERNAL_TOKEN", "DATA_GO_KR_SERVICE_KEY",
+                        "KSTARTUP_API_KEY", "MSIT_API_KEY", "CNTRADE_NOTICE_API_KEY"},
+    "ai-service": {"OPENAI_API_KEY", "DOCUMENT_INTERNAL_TOKEN", "ASSISTANT_TOOLS_TOKEN", *TRACE_KEYS},
+    OPS: {"DJANGO_SECRET_KEY", "DB_PASSWORD", "LLMOPS_BUDGET_TOKEN", *TRACE_KEYS},
+    RUNNER: {"LLMOPS_BUDGET_TOKEN", *TRACE_KEYS},
+}
+
+
+def check_eks_bindings(rows, live):
+    for row in rows:
+        if row["kind"] not in ("Deployment", "Job"):
+            continue
+        name = OPS if row["kind"] == "Job" else row["metadata"]["name"]
+        pod = row["spec"]["template"]["spec"]
+        runner = name == RUNNER
+        if local_release.has_extra_settings(pod, runner) or (
+                runner and local_release.results_claim(pod) != "restored-results"):
+            raise ValueError(f"Unexpected EKS PVC or envFrom for {name}")
+        secret = "llmops-runner" if runner else name.removesuffix("-service") + "-runtime"
+        expected = {key: {"secretKeyRef": {
+            "name": "ops-langfuse" if name == OPS and key in TRACE_KEYS else secret, "key": key,
+        }} for key in EKS_SECRET_KEYS[name]}
+        if runner and live:
+            expected["OPENAI_API_KEY"] = {"secretKeyRef": {"name": "llmops-openai", "key": "OPENAI_API_KEY"}}
+        for container in pod["containers"]:
+            refs = [e for e in container["env"] if "valueFrom" in e]
+            if len(refs) != len(expected) or {e["name"]: e["valueFrom"] for e in refs} != expected:
+                raise ValueError(f"Unexpected EKS Secret references for {name}")
+
+
+def check_release_settings(root, settings):
+    overlay = root / APP_PATH / "overlays/eks"
+    direct = eks_release_settings(lambda path: (overlay / path).read_bytes())
+    for name in ("core-service", "ai-service"):
+        scaling = settings["services"][name].get("autoscaling", {})
+        bounds = direct["services"].get(name, {}).get("autoscaling")
+        if not bounds or any(scaling.get(key) != value for key, value in bounds.items()):
+            raise ValueError(f"Rendered HPA differs from hpa.yaml for {name}")
+    for name, config in direct["runtime"].items():
+        if not config["env"].items() <= settings["runtime"][name]["env"].items():
+            raise ValueError(f"Rendered rollout flags differ from the EKS overlay for {name}")
 
 
 def check_eks_settings(settings):
@@ -123,6 +171,11 @@ def check_overlay(profile, root=REPOSITORY_ROOT):
         workloads, settings = render_apps(checkout, profile, images)
     if profile == "eks":
         check_eks_settings(settings)
+        check_release_settings(root, settings)
+        check_eks_bindings(
+            (row for rows in workloads.values() for row in rows),
+            settings["runtime"][RUNNER]["env"]["LLMOPS_LIVE_ENABLED"] == "true",
+        )
     check_policy(workloads, profile)
     if profile == "local":
         fork = Fork("ilil1/GovBiz")

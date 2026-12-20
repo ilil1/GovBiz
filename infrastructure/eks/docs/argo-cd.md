@@ -159,11 +159,13 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 
 CodeBuild는 필수 CI를 통과한 커밋에서 [서비스별 Base](../../gitops/applications/base/)와 [EKS Overlay](../../gitops/applications/overlays/eks/)를 읽습니다.
 [Infra CI](../../../.github/workflows/infra-ci.yml)는 [상위 Kustomization](../../gitops/applications/overlays/eks/kustomization.yaml)에서 다섯 서비스의 리소스, HPA·PDB, 환경변수와 Ops·실행기의 유료 평가 설정을 함께 검사합니다.
-CodeBuild는 Secret 참조·결과 PVC·HPA 범위를 읽기 위해 소스 설정을 렌더링하고, 변경 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
+기존 설치를 확인할 때 CodeBuild는 Kustomize를 실행하지 않습니다. 대상 커밋의 서비스별 `kustomization.yaml`과 `hpa.yaml`에서 유료 평가 모드와 복제본 범위를 읽습니다. CI는 이 값이 렌더링 결과와 일치하는지도 검사합니다. 배포 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
 배포 커밋에는 선택한 서비스의 Base와 Overlay를 원래 경로에 보관합니다. 태그의 서비스별 Kustomization에 이미지 digest와 소스 SHA를 고정하고, 평가 배포는 해당 훅을 맡은 서비스에만 `hooks.yaml`을 연결합니다. PreSync에서 마이그레이션을 처리하므로 기본 마이그레이션 Job은 중복 실행하지 않습니다.
 
-발행 전에는 배포 커밋에 담을 파일만 별도 경로에 놓고 선택한 서비스의 최종 Overlay를 각각 한 번 렌더링합니다.
-예를 들어 Core만 바뀌면 Core의 이미지 digest와 소스 SHA를 반영한 결과를 확인합니다. 예상과 다른 리소스가 생기거나 PDB가 빠지면 태그를 발행하지 않습니다.
+태그 생성 단계에서는 배포 대상의 Base와 Overlay만 서비스별로 렌더링합니다. 같은 프로세스에서 해당 서비스의 파일 내용이 같으면 원본 렌더링 결과를 재사용합니다.
+평가 실행기만 배포할 때는 PreSync·PostSync에 필요한 마이그레이션 Job과 환경 설정을 얻기 위해 Ops 원본도 렌더링합니다. 훅은 설치된 Ops 이미지를 사용하며 Ops Deployment나 Ops 태그는 발행하지 않습니다.
+최초 설치에서는 다섯 서비스를 모두 배포합니다. 발행 전에는 배포 커밋에 담을 파일만 별도 경로에 놓고 선택한 서비스의 최종 Overlay를 각각 한 번 렌더링합니다.
+예를 들어 Core만 바뀌면 Core 원본과 이미지 digest·소스 SHA를 반영한 최종 Core 설정을 각각 한 번 렌더링합니다. 예상과 다른 리소스가 생기거나 PDB가 빠지면 태그를 발행하지 않습니다.
 이후 Argo CD가 서비스 태그에서 해당 Overlay를 읽어 클러스터에 적용합니다.
 `release-record.json`에는 소스 SHA, 이미지 digest와 배포 대상을, `source-checks.json`에는 CI 통과 근거를 보관합니다. Argo CD는 각 태그에서 서비스별 Overlay를 직접 읽습니다.
 
@@ -177,14 +179,14 @@ CodeBuild는 Secret 참조·결과 PVC·HPA 범위를 읽기 위해 소스 설�
 | 실행기의 결과 PVC 이름 | [평가 실행기](../../gitops/applications/overlays/eks/evaluation-runner/deployment-patch.yaml)의 `claimName` |
 | 비밀번호와 API 키 원문 | 각 namespace의 Kubernetes Secret |
 
-[EKS 배포 도구](../scripts/gitops.py)는 배포 전후에 Deployment의 Secret 이름·키와 실행기 PVC 이름을 Git 설정과 대조합니다. Core와 AI의 복제본 수는 Argo CD의 비교 대상에서 제외되므로 HPA의 최소·최대 범위를 직접 확인합니다.
-Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 기존 참조가 다르거나 추가 PVC나 `envFrom`이 있으면 배포를 중단합니다.
+[Infra CI](../../gitops/scripts/validation/check_kubernetes.py)는 서비스별 환경변수에 연결된 Secret 이름·키와 실행기 결과 PVC(`restored-results`)를 승인된 목록과 대조합니다. 연결을 변경하려면 Overlay와 CI의 허용 목록을 함께 검토해야 합니다. Secret 원문이나 볼륨 내용은 읽지 않습니다. Core와 AI의 복제본 수는 Argo CD의 비교 대상에서 제외되므로 HPA의 최소·최대 범위를 직접 확인합니다.
+Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 참조가 누락되거나 추가 PVC나 `envFrom`이 있으면 CI가 실패합니다.
 새 환경에서는 먼저 해당 namespace에 Secret과 결과 PVC(`restored-results`)를 준비합니다. 앱 태그에는 참조만 포함됩니다.
 기존 데이터와 PVC는 [플랫폼 배포](../../gitops/docs/platform-argo.md)에서도 생성·삭제 대상에서 제외합니다.
 
-일반 환경변수와 노드 선택자가 현재 태그와 일치하는지는 Argo CD가 판단합니다. `selfHeal`이 꺼져 있어 수동 변경으로 발생한 차이는 자동 복구되지 않습니다.
+Deployment의 Secret 참조, PVC 연결, 일반 환경변수와 노드 선택자가 현재 태그와 일치하는지는 Argo CD가 판단합니다. `selfHeal`이 꺼져 있어 수동 변경으로 발생한 차이는 자동 복구되지 않습니다.
 새 태그를 발행하기 전에는 최종 Overlay와 훅의 환경변수·노드 배치를 소스 설정과 대조합니다. 노드 배치 변경만으로 과거 커밋을 다시 렌더링하지 않습니다.
-실행기의 유료 평가 모드를 전환할 때는 이전 소스와 대조해 `OPENAI_API_KEY` 참조의 추가·제거만 허용합니다. 배포 후에는 유료 평가 설정과 Core 문서 작업 활성화 여부도 확인합니다.
+CI는 유료 평가를 켰을 때만 실행기의 `llmops-openai` Secret에서 `OPENAI_API_KEY`를 참조하도록 검사합니다. 배포 후에는 유료 평가 설정과 Core 문서 작업 활성화 여부도 확인합니다.
 
 ## 실패 시
 

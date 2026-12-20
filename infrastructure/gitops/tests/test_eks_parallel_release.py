@@ -22,7 +22,7 @@ class ParallelReleaseTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, ENV, EKS_RELEASE_TARGET="eks"))
         self.output = self.enterContext(redirect_stdout(StringIO()))
         self.connect = self.enterContext(patch.object(gitops, "connect"))
-        self.enterContext(patch.object(gitops, "read_settings"))
+        self.enterContext(patch.object(gitops, "release_settings"))
         self.ci = self.enterContext(patch.object(gitops.release, "check"))
         self.source = self.enterContext(patch.object(
             gitops.release.gate, "api", return_value={"object": {"sha": self.sha}},

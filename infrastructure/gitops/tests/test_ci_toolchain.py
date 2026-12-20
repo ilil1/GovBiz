@@ -35,6 +35,7 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/gitops/scripts/release/app_manifests.py",
             "infrastructure/gitops/scripts/validation/check_kubernetes.py",
             "infrastructure/gitops/scripts/validation/check_msa.py",
+            "infrastructure/gitops/tests/test_check_kubernetes.py",
             "infrastructure/gitops/tests/test_eks_service_releases.py",
         ):
             with self.subTest(path=path):
@@ -55,9 +56,8 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "bootstrap.py --help | grep -F -- --install"),
             ("kubernetes-manifests", "argocd/applications/eks/services/$service"),
             ("kubernetes-manifests", 'git ls-files --error-unmatch "applications/overlays/eks/$service/pdb.yaml"'),
-            ("kubernetes-manifests", 'kubectl kustomize "applications/overlays/eks/$service"'),
             ("kubernetes-manifests", "applications/overlays/eks/ops-service/live/kustomization.yaml"),
-            ("kubernetes-manifests", "tests/test_eks_service_releases.py"),
+            ("kubernetes-manifests", "tests/test_check_kubernetes.py tests/test_eks_service_releases.py"),
             ("kubernetes-manifests", "tests/test_eks_parallel_release.py tests/test_eks_incremental.py"),
             ("kubernetes-manifests", "kubectl kustomize cluster/eks"),
             ("kubernetes-manifests", "kubectl kustomize argocd/applications/eks/foundation"),
@@ -117,6 +117,15 @@ class InfraToolchainTests(unittest.TestCase):
             self.assertNotIn("continue-on-error", step)
             if job == "kubernetes-manifests":
                 self.assertTrue(any("kubectl" in s.get("run", "") for s in steps[:steps.index(step)]))
+
+    def test_application_policies_run_once_in_discovery(self):
+        steps = self.workflow["jobs"]["kubernetes-manifests"]["steps"]
+        commands = [line.strip() for step in steps for line in step.get("run", "").splitlines()]
+        self.assertEqual(sum("unittest discover -s tests" in line for line in commands), 1)
+        for command in ("python -B scripts/validation/check_kubernetes.py",
+                        'kubectl kustomize "applications/overlays/eks/$service" >/dev/null',
+                        "kubectl kustomize applications/overlays/integration-test >/dev/null"):
+            self.assertNotIn(command, commands)
 
     def test_helm_job_uses_native_tools_for_environment_values(self):
         steps = self.workflow["jobs"]["helm-gitops"]["steps"]
