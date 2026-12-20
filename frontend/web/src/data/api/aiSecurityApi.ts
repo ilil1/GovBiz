@@ -40,7 +40,10 @@ const overview = z.object({
   reasons,
   protection: z.object({
     nemoChecks: count, presidioChecks: count, jointChecks: count.nullish(), masked: count, blocks: z.record(blockingEngine, count),
-    privacy: z.object({ inputMasked: count, person: count, address: count, bankAccount: count }).optional(),
+    privacy: z.object({
+      inputMasked: count, person: count, address: count, bankAccount: count,
+      email: count.optional(), phone: count.optional(), residentNumber: count.optional(), businessNumber: count.optional(),
+    }).optional(),
     cheezone: z.object({
       checks: count, elapsedMs: count, incomplete: count, detections: count,
       unreviewed: count, verdicts: z.record(verdict, count),
@@ -139,7 +142,7 @@ export async function getSecurityOverview(
     || nemoCalls + replies > blocks.NEMO || callIds > blocks.GOVBIZ
     || blocks.GOVBIZ + blocks.NEMO + blocks.PRESIDIO !== blocked
     || inputMasked > masked || inputMasked > data.stages.INPUT.checks - data.stages.INPUT.blocked
-    || (privacy && Math.max(privacy.person, privacy.address, privacy.bankAccount) > presidioChecks)
+    || (privacy && Object.values(privacy).some(value => value != null && value > presidioChecks))
     || masked - inputMasked > data.stages.TOOL.checks - data.stages.TOOL.blocked
     || Object.values(data.reasons).reduce((n, v) => n + v, 0) !== blocked
     || Object.values(data.verdicts).reduce((n, v) => n + v, data.unreviewed) !== blocked) {

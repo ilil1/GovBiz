@@ -28,6 +28,7 @@ data class SecurityMetricDbRow(
     var cheezoneMs: Long = 0,
     var cheezoneIncomplete: Long = 0,
     var person: Long = 0, var address: Long = 0, var bankAccount: Long = 0,
+    var email: Long = 0, var phone: Long = 0, var residentNumber: Long = 0, var businessNumber: Long = 0,
 )
 
 data class SecurityTaskDbRow(

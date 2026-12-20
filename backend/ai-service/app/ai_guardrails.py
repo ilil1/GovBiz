@@ -180,7 +180,7 @@ request_pii: ContextVar[dict[tuple[bytes, _Source, bool], Future[list[Recognizer
 
 
 def _has_business_context(text: str) -> bool:
-    # Core가 이미 가린 숫자만 있는 메시지는 다음 답변의 문맥으로 쓰지 않는다.
+    # 이미 가린 숫자만 있는 메시지는 다음 답변의 문맥으로 쓰지 않는다.
     return bool(_business_context.search(text.replace("[사업자등록번호]", "")))
 
 
@@ -202,7 +202,12 @@ def _detect(text: str, source: _Source, business_context: bool) -> list[Recogniz
     accounts = {(h.start, h.end) for h in hits if h.entity_type == "BANK_ACCOUNT"}
     findings = [h for h in hits if h.entity_type == "BANK_ACCOUNT" or (h.start, h.end) not in accounts]
     if source == "tool":
-        findings.extend(_compact_business.analyze(text, _compact_business.supported_entities))
+        # 이미 전화번호·계좌로 판정한 구간을 O4에서 사업자등록번호로 중복 집계하지 않는다.
+        classified = {(h.start, h.end) for h in findings}
+        findings.extend(
+            h for h in _compact_business.analyze(text, _compact_business.supported_entities)
+            if (h.start, h.end) not in classified
+        )
     elif source == "input" and len(text) >= 10:
         # KoMask가 '공고 제…호'의 일부만 상세 주소로 표시하는 경우도 있다.
         if "공고" in text and any(h.entity_type == "ADDRESS" for h in findings):

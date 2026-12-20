@@ -179,6 +179,21 @@ def test_answers_with_only_the_agent_cited_chunk_ids(client):
     }
 
 
+def test_search_correlates_masked_question_without_returning_original(client, monkeypatch):
+    from app.support_program_evidence.models import SupportProgramEvidenceSearchResponse
+
+    item = valid_chunk()
+    item.pop("text")
+    original, masked = "신청 demo@example.invalid", "신청 [이메일]"
+    search = AsyncMock(return_value=SupportProgramEvidenceSearchResponse(question=masked, matches=[]))
+    monkeypatch.setattr(client.app.state.container.support_program_evidence_service, "search", search)
+    response = client.post("/internal/v1/support-program-evidence/search", json={
+        "question": original, "eligibleChunks": [item], "limit": 1,
+    })
+    assert response.status_code == 200 and search.await_args.args[0].question == masked
+    assert response.json() == {"question": masked, "matches": [], "inputDigest": sha256((original + "\0" + masked).encode()).hexdigest()}
+
+
 def test_returns_insufficient_evidence_without_citations():
     application = create_app(
         settings=TEST_SETTINGS,

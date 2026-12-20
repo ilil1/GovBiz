@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import unicodedata
 from typing import Any, Literal
 
 import httpx
@@ -163,30 +164,37 @@ def tools_for_intent(
 async def _package(data: Any) -> tuple[str, Any]:
     masks: list[bool] = []
     kinds: set[str] = set()
-    sanitized = await asyncio.to_thread(sanitize, data, masks=masks, kinds=kinds)
+    try:
+        sanitized = await asyncio.to_thread(sanitize, data, masks=masks, kinds=kinds)
+    except Exception:
+        raise ToolCallError("privacy check failed") from None
     await inspect_text(sanitized, "tool", kinds=kinds if masks else None)
     return json.dumps(sanitized, ensure_ascii=False), sanitized
 
 
-def sanitize(value: Any, depth: int = 0, *, masks: list[bool] | None = None, kinds: set[str] | None = None) -> Any:
-    """Core가 이미 가린 결과를 한 번 더 검사한다: 개인정보·URL 제거, 문자열·목록 절단, 깊이 제한."""
+def sanitize(value: Any, depth: int = 0, *, masks: list[bool] | None = None, kinds: set[str] | None = None,
+             limit: int = MAX_TEXT_LENGTH) -> Any:
+    """경계에 걸친 개인정보까지 전체 문장에서 가린 후 모델에 전달할 길이로 자른다."""
     if depth > MAX_NESTING:
         return None
     if isinstance(value, str):
-        text = _URL.sub("[링크]", value)
+        text = _URL.sub("[링크]", unicodedata.normalize("NFKC", value).translate({8203: None, 65279: None}))
         redacted = mask_tool_text(text, kinds=kinds)
         if masks is not None:
             masks.append(redacted != text)
         text = redacted
         text = "".join(character for character in text if character in "\n\t" or (character.isprintable()))
-        return text if len(text) <= MAX_TEXT_LENGTH else text[:MAX_TEXT_LENGTH].rstrip() + "…"
+        return text if len(text) <= limit else text[:limit].rstrip() + "…"
     if isinstance(value, bool) or value is None or isinstance(value, (int, float)):
         return value
     if isinstance(value, list):
         return [sanitize(item, depth + 1, masks=masks, kinds=kinds) for item in value[:MAX_LIST_ITEMS]]
     if isinstance(value, dict):
         return {
-            str(key)[:64]: (item[:MAX_CANONICAL_SOURCE_PROGRAM_ID_LENGTH] if key in IDENTIFIER_KEYS and isinstance(item, str) else sanitize(item, depth + 1, masks=masks, kinds=kinds))
+            str(key)[:64]: (
+                item[:MAX_CANONICAL_SOURCE_PROGRAM_ID_LENGTH] if key in IDENTIFIER_KEYS and isinstance(item, str)
+                else sanitize(item, depth + 1, masks=masks, kinds=kinds, limit=300 if key == "introduction" else MAX_TEXT_LENGTH)
+            )
             for key, item in list(value.items())[:40]
         }
     return None

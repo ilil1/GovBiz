@@ -1,6 +1,7 @@
 package ai.govbiz.core.supportprogram.facade
 
 import ai.govbiz.core._common.exception.AiServiceCallException
+import ai.govbiz.core.supportprogram.helper.AiSearchInputHelper
 import ai.govbiz.core.supportprogram.client.ai.AiSupportProgramEvidenceClient
 import ai.govbiz.core.supportprogram.client.ops.ProductionQualityClient
 import ai.govbiz.core.supportprogram.client.ops.dto.ProductionQualityChunkRequest
@@ -45,7 +46,7 @@ class AiSupportProgramEvidenceFacade(
             }
         }
 
-        val retrieved = tracing.observe("core.search") {
+        val (safeQuestion, retrieved) = tracing.observe("core.search") {
             val searched = client.searchChunks(
                 AiSupportProgramEvidenceSearchRequest(
                     question = question,
@@ -53,15 +54,15 @@ class AiSupportProgramEvidenceFacade(
                     limit = min(MAX_RETRIEVED_CHUNKS, chunks.size),
                 ),
             )
-            if (searched.question != question) {
+            if (!AiSearchInputHelper.matches(question, searched.question, searched.inputDigest)) {
                 throw AiServiceCallException.invalidResponse("AI evidence returned a different question", null)
             }
-            requireRetrievedChunks(searched.matches, chunks.associateBy(SupportProgramEvidenceChunk::id))
+            requireNotNull(searched.question) to requireRetrievedChunks(searched.matches, chunks.associateBy(SupportProgramEvidenceChunk::id))
         }
 
         val answered = tracing.observe("core.answer") {
             client.answer(AiSupportProgramEvidenceAnswerRequest(
-                question = question, chunks = retrieved.map { chunk -> toChunkRequest(chunk).answerInput() },
+                question = safeQuestion, chunks = retrieved.map { chunk -> toChunkRequest(chunk).answerInput() },
             ))
         }
         val result = tracing.observe("core.validate") {
@@ -71,7 +72,7 @@ class AiSupportProgramEvidenceFacade(
         if (sampleProduction) {
             productionQualityClient?.record(
                 material = ProductionQualityMaterialRequest(
-                    question = question,
+                    question = safeQuestion,
                     chunks = retrieved.map { ProductionQualityChunkRequest(it.id, it.documentId, it.order, it.text) },
                     answer = result.answer,
                     answerStatus = result.answerStatus.name,

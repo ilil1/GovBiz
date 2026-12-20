@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Iterator
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from hashlib import sha256
 from threading import Lock
 from typing import Literal, TypeVar
 
@@ -211,6 +212,11 @@ _TOOL_REASONS = {
     "resultIdError", "duplicateResult", "nameMismatch",
 }
 
+_PRIVACY_FIELDS = {
+    "PERSON": "person", "ADDRESS": "address", "BANK_ACCOUNT": "bankAccount",
+    "EMAIL_ADDRESS": "email", "KR_PHONE": "phone", "KR_RESIDENT": "residentNumber", "KR_BUSINESS": "businessNumber",
+}
+
 
 def _record_checks(
     stage: Stage, reasons: list[str | None], *, nemo: bool = False, presidio: bool = False, kinds: set[str] | None = None,
@@ -228,7 +234,7 @@ def _record_checks(
                 counts["presidio"] += len(reasons)
             # 같은 단계의 서로 다른 검사에 참여한 경우와 구분해 0도 전송한다.
             counts["joint"] += len(reasons) if nemo and presidio else 0
-            for kind, field in (("PERSON", "person"), ("ADDRESS", "address"), ("BANK_ACCOUNT", "bankAccount")):
+            for kind, field in _PRIVACY_FIELDS.items():
                 if kinds and kind in kinds:
                     counts[field] += 1
             if kinds and not blocked:
@@ -253,6 +259,15 @@ def _record(
 
 
 _Request = TypeVar("_Request", bound=BaseModel)
+_SEARCH_GROUPS = {"context", "company_conditions", "draft_context", "pending_clarification", "pending_proposal", "last_search"}
+_SEARCH_TEXT = {"query", "question", "region", "industry", "support_purpose"}
+
+
+def masked_input_digest(original: str, masked: str) -> str | None:
+    """Core가 원문을 응답으로 돌려받지 않고도 검색 요청과 마스킹 결과를 대조하도록 한다."""
+    if original == masked:
+        return None
+    return sha256((original + "\0" + masked).encode("utf-8")).hexdigest()
 
 
 async def inspect_input(payload: _Request, *names: str, previous_message: str | None = None) -> _Request:
@@ -269,6 +284,19 @@ async def inspect_input(payload: _Request, *names: str, previous_message: str | 
         )
         return masked if normalized != masked else text
 
+    def redact_search_fields(group: BaseModel) -> BaseModel:
+        # 검색 조건과 확인 질문만 순회한다. 날짜·연도·검색 건수와 공고 식별자는 그대로 둔다.
+        updates = {}
+        for key in type(group).model_fields:
+            value = getattr(group, key)
+            if value is None:
+                continue
+            if key in _SEARCH_TEXT:
+                updates[key] = redact(value)
+            elif key in _SEARCH_GROUPS:
+                updates[key] = redact_search_fields(value)
+        return group.model_copy(update=updates)
+
     def prepare():
         updates = {}
         history = payload.history if "history" in names else ()
@@ -281,11 +309,17 @@ async def inspect_input(payload: _Request, *names: str, previous_message: str | 
                     item.model_copy(update={"content": redact(item.content, history[i - 1].content if i else None)})
                     for i, item in enumerate(history)
                 ]
+            elif value is not None and key in _SEARCH_GROUPS:
+                updates[key] = redact_search_fields(value)
             elif value:
                 updates[key] = redact(value, previous if key == "message" else None)
         return payload.model_copy(update=updates)
 
-    safe = await asyncio.to_thread(prepare)
+    try:
+        safe = await asyncio.to_thread(prepare)
+    except Exception:
+        # 원문이나 모델 예외를 응답·서버 로그로 보내지 않고 모델 호출 전에 중단한다.
+        raise HTTPException(503, detail={"code": "AI_PRIVACY_UNAVAILABLE"}) from None
     original = tuple(getattr(payload, name) for name in names)
     # 검사 전 원문으로 NeMo를 실행해 마스킹 때문에 지시문 검사가 달라지지 않도록 한다.
     await inspect_text(payload if names == ("message",) else original, "input", kinds=kinds)

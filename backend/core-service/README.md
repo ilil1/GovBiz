@@ -86,7 +86,9 @@ private RDS TLS 검증, Secure 쿠키, 개발 로그인 비활성화, Nginx 고�
 
 ## 관리자 Gov 에이전트
 
-검색 조건 해석과 공고 근거 질문은 Core에서 AI 요청을 만들 때 이메일·전화번호·사업자등록번호·주민등록번호 패턴을 가립니다. [적용 범위와 검증 방법](../../docs/ai-input-privacy.md)을 참고하세요.
+Core는 권한과 요청 크기를 확인하고 필요한 입력을 내부 AI Service에 전달합니다. AI Service가 이전 검색 조건까지 Presidio로 검사한 뒤 모델에 전달합니다.
+검색어·근거 질문이 치환되면 Core는 내부 응답의 `inputDigest`로 요청과의 대응을 확인합니다. 검색 조건의 근거 문구는 `maskedMessage`와 대조하고 공고 답변 생성에는 검색에 사용한 질문을 재사용합니다.
+[적용 범위와 검증 방법](../../docs/ai-input-privacy.md)을 참고하세요.
 
 `POST /api/v1/gov-agent/messages`는 `AdminPrincipal`의 서버 세션·관리자 권한 검사를 거칩니다.
 요청은 기존 조건 해석 계약인 `conversation`과 선택한 공고의 복합 식별자 `selectedProgram`(nullable)입니다.
@@ -98,7 +100,7 @@ private RDS TLS 검증, Secure 쿠키, 개발 로그인 비활성화, Nginx 고�
 검색은 조건 제안까지만 반환하며 확인 후 기존 검색 API가 `AI_SEARCH` 사용량을 집행합니다.
 원문 답변은 기존 `PlanUsageService.consume(EVIDENCE_QUESTION)`에서 처리하므로 실패 시 사용량 반환도 유지합니다.
 공유 요청 제한을 적용하고 응답은 `no-store`입니다. AI에 계정 ID·권한·임의 도구 URL을 전달하지 않으며,
-분류용 문장의 개인 식별 정보는 기존 마스킹을 재사용합니다. 알 수 없는 AI action과 upstream 오류는 명시적인 오류입니다.
+분류 입력이 바뀌면 AI가 반환한 `maskedInput`을 후속 공고 질문과 운영 표본에 사용합니다. 알 수 없는 AI action과 upstream 오류는 명시적인 오류입니다.
 `APPLICATION`은 사용자가 선택한 복합 식별자와 신청 준비 안내만 반환합니다. 선택이 없으면 `NEEDS_PROGRAM`이며 양식 분석·준비 건 생성·사용량 차감은 하지 않습니다.
 웹의 신청 준비 카드가 기존 `application-preparations` API를 재사용합니다. 분석·작성은 버튼으로 명시적으로 실행하며 기존 소유권·작업 큐·사용량 경계를 유지합니다.
 준비 건 생성 후 웹은 반환된 `preparationId`를 기존 대화 JSON에 선택 필드로 저장하고, 같은 대화에서 답변 편집·문서 생성·다운로드를 이어갑니다.
@@ -753,7 +755,7 @@ V40에는 평문 코드·JWT가 저장되지 않으며 하루 이상 지난 tran
 `AssistantMessageController → AssistantMessageService → AiAssistantClient` 흐름으로 내부
 `/internal/v1/assistant/answers`를 한 번 호출합니다. 요청은 질문(최대 500자), 최근 대화 6개, 현재 화면 경로와 공고 선택 여부,
 프런트 도움말 항목 전량(1~40개)입니다. 도움말의 원본은 프런트 `helpContent.ts`이므로 Core는 사본을 두지 않고 요청에 실린 항목만 인용으로 인정합니다.
-로그인한 회원만 물을 수 있고(비로그인 401), Core는 보내기 전에 사업자등록번호·전화·이메일·주민등록번호를 가리며, 요청량·동시 실행 한도는 검색·원문 질문과 같은 Bean을 공유합니다.
+로그인한 회원만 물을 수 있고(비로그인 401), Core는 검색·원문 질문과 요청량·동시 실행 한도를 공유합니다. AI Service가 모델 호출 전 질문과 최근 대화의 개인정보를 가립니다.
 하이픈 없는 10자리 숫자는 [현재 메시지나 바로 앞 메시지에 사업자번호를 나타내는 표현이 있을 때](../../docs/ai-input-privacy.md#하이픈-없는-사업자등록번호)만 사업자등록번호로 가립니다. 이력의 각 메시지에도 같은 기준을 적용합니다.
 응답 의도는 `PRODUCT_HELP`(답+인용 1~3개, 첫 인용 항목의 이동 버튼)·`ACCOUNT_STATE`(`accountTopic`별로 Core가 관심 공고함·받은 제안함·기업을 읽어 답)·
 `SEARCH`(`searchQuery`와 검색 화면 이동)·`PROGRAM_QUESTION`(원문 질문 화면 안내)·`OUT_OF_SCOPE`(기권 답)·`UNCLEAR`(확인 질문)입니다.
@@ -766,7 +768,7 @@ V40에는 평문 코드·JWT가 저장되지 않으며 하루 이상 지난 tran
 AI Service의 도구는 그 토큰과 공유 비밀(`app.assistant.tools-secret` = `ASSISTANT_TOOLS_TOKEN`, 32자 이상)로 `AssistantToolController`의
 읽기 전용 내부 API(`GET /internal/v1/assistant/tools/company-profile|recruitments|saved-programs?accountId=`)를 되부릅니다.
 `AssistantToolAuthInterceptor`가 비밀·토큰·계정 일치를 검사하고(401 `ASSISTANT_TOOL_UNAUTHORIZED`, 비밀이 없으면 503 `ASSISTANT_TOOLS_DISABLED`),
-`AssistantToolService`는 연락처·사업자등록번호를 빼고 본문을 마스킹·절단해 돌려줍니다. 도구 의도 `MULTI_TASK`·`PARTNER_MATCH`·`SAVED_PROGRAMS_QUESTION`과
+`AssistantToolService`는 연락처·사업자등록번호 전용 필드를 제외합니다. 기업 소개와 모집글 본문은 AI Service가 Presidio로 가린 다음 길이를 제한합니다. 도구 의도 `MULTI_TASK`·`PARTNER_MATCH`·`SAVED_PROGRAMS_QUESTION`과
 `ACCOUNT_STATE`의 답·카드(`cards[]`: 모집글 `/app/partners/detail?recruitmentId=`, 공고 `/app/support-programs/detail?sourceCode=&sourceProgramId=`)는
 Core가 형식·경로·중복을 다시 검증하고, 관심 공고 묶음 질문은 첫 응답이 `needsDocuments`면 `AssistantSavedProgramDocumentService`가 관심 공고 최대 10건의
 원문을 `SupportProgramEvidenceService.prepareChunks`로 확보·청킹하고 AI Service에 색인한 뒤(`app.assistant.document-prepare-timeout`, 기본 6초, 넘긴 공고는
@@ -1626,6 +1628,7 @@ AI 응답의 `policy`는 세부 사유를 포함한 합계다. Core는 세부 �
 `POLICY`로 집계한다. 이전 이력의 사유는 유지하고 O4의 `reason` 필터로 각 사유를 조회한다.
 V77부터 복합 질문에서 실행한 `TOOL_CALL`·`TOOL` 행은 작업별로 집계합니다. `ai_security_task_metric`의 일별 검사 수와
 `ai_security_event.tool_task`의 차단·탐지 이력은 기존 통계와 같은 트랜잭션에 저장합니다. 기존 이력의 작업은 비워 둡니다.
+V78부터 이메일·전화번호·주민등록번호·사업자등록번호가 발견된 검사 수도 저장합니다. 이전 기록에서 유형을 추정하지 않습니다.
 Core는 내부 응답의 `X-GovBiz-AI-Review`를 별도로 읽고 연락처 등 식별 패턴을 다시 가린다.
 이 헤더는 로그와 공개 응답에 전달하지 않는다. 누락되거나 잘못된 발췌는 통계 처리에 영향을 주지 않는다.
 
@@ -1633,7 +1636,8 @@ Core는 내부 응답의 `X-GovBiz-AI-Review`를 별도로 읽고 연락처 등 
   `end`는 마지막 날짜(기본 오늘)다. `feature`, `stage`, `reason`, `review`, `task` 필터는 10건씩 반환하는 이력에만 적용된다. `task`는 `SAVED_PROGRAMS`, `COMPANY_PROFILE`, `PARTNER_MATCH` 중 하나다.
   `eventType`은 기본값 `BLOCK`으로 차단 이력을, `DETECTION`으로 CheezOne 탐지 이력을 조회한다.
   `protection`에는 엔진별 검사 참여 수, 공동 검사 수, 차단 수와 마스킹 수가 있다.
-  `protection.privacy`는 입력 마스킹(inputMasked), 이름(person), 상세 주소(address), 계좌번호(bankAccount) 검사별 탐지 수를 제공한다.
+  `protection.privacy`는 입력 마스킹(inputMasked)과 이름(person), 상세 주소(address), 계좌번호(bankAccount), 이메일(email),
+  전화번호(phone), 주민등록번호(residentNumber), 사업자등록번호(businessNumber)의 검사별 탐지 수를 제공한다.
   `protection.cheezone`에는 완료·미완료 수, 누적 시간(ms), 탐지·미검토 수가 있다.
   `events[].engine`은 해당 엔진이며 탐지 점수 `scoreBps`를 100으로 나누면 화면에 표시하는 점수다.
   조회 기간 중 공동 참여를 확정할 수 없는 기록이 있으면 `protection.jointChecks`는 `null`이고 다른 통계는 그대로 조회된다.

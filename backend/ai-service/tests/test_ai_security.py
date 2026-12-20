@@ -48,7 +48,7 @@ def test_answer_boundary_blocks_without_echoing_or_calling_model_early(stage, ca
     assert response.status_code == 422
     rows = json.loads(response.headers["x-govbiz-ai-security"])
     assert [row["stage"] for row in rows] == ["input", "document", "output"][:len(rows)]
-    decision = {"presidio": 1, "personal": 1} if stage == "output" else {"nemo": 1, "instruction": 1}
+    decision = {"presidio": 1, "personal": 1, "email": 1} if stage == "output" else {"nemo": 1, "instruction": 1}
     if stage == "input":
         decision.update(presidio=1, joint=1)
     assert rows[-1] == {"stage": stage, "checks": 1, "joint": 0, **decision}
@@ -109,7 +109,7 @@ def test_answer_agent_gets_masked_business_number_and_unchanged_notice_number():
             assert response.status_code == 200
             assert agent.requests[-1].question == expected + public
             row = json.loads(response.headers["x-govbiz-ai-security"])[0]
-            assert row == {**observed("input"), **({"masked": 1} if prefix else {})}
+            assert row == {**observed("input"), **({"masked": 1, "businessNumber": 1} if prefix else {})}
 
 
 @pytest.mark.parametrize(("text", "expected"), [
@@ -124,6 +124,13 @@ def test_input_masks_business_numbers(text, expected):
     kinds = set()
     assert ai_guardrails.mask_tool_text(text, kinds=kinds, compact=False) == expected
     assert kinds == {"KR_BUSINESS"}
+
+
+def test_tool_does_not_count_the_same_phone_or_account_as_a_business_number():
+    kinds = set()
+    text = "계좌번호 1234567891, 연락처 0101234567"
+    assert ai_guardrails.mask_tool_text(text, kinds=kinds) == "계좌번호 [계좌번호], 연락처 [전화번호]"
+    assert kinds == {"BANK_ACCOUNT", "KR_PHONE"}
 
 
 def test_business_number_does_not_override_bank_account_or_phone():
@@ -432,7 +439,7 @@ async def test_only_live_documents_and_sanitized_tool_text_reach_cheezone(detect
     rows = json.loads(dict(send.await_args.args[0]["headers"])[b"x-govbiz-ai-security"])
     assert rows == [
         {**observed("document"), "checks": 2, "nemo": 2},
-        {**observed("tool"), "presidio": 1, "masked": 1},
+        {**observed("tool"), "presidio": 1, "masked": 1, "email": 1},
     ]
     document, tool = [call.args[0] for call in detection.await_args_list]
     assert document == "지원 대상\n\n신청 기간"

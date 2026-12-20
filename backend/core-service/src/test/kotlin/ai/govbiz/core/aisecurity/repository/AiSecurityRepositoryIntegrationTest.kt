@@ -149,7 +149,8 @@ class AiSecurityRepositoryIntegrationTest {
         repeat(2) {
             repository.record(day.atTime(9, it), SecurityFeature.EVIDENCE, listOf(
                 StageChecks(SecurityStage.INPUT, 1, emptyMap(), nemo = 1, presidio = 1, masked = 1,
-                    joint = 1, cheezone = 1, person = 1, address = 1, bankAccount = 1),
+                    joint = 1, cheezone = 1, person = 1, address = 1, bankAccount = 1,
+                    email = 1, phone = 1, businessNumber = 1, residentNumber = 1),
             ), null)
         }
         val result = service.overview(7, day, 1, null, null, null, null)
@@ -159,6 +160,10 @@ class AiSecurityRepositoryIntegrationTest {
         assertEquals(2L, protection.privacy.bankAccount)
         assertEquals(2L, protection.privacy.person)
         assertEquals(2L, protection.privacy.address)
+        assertEquals(2L, protection.privacy.email)
+        assertEquals(2L, protection.privacy.phone)
+        assertEquals(2L, protection.privacy.residentNumber)
+        assertEquals(2L, protection.privacy.businessNumber)
         assertEquals(0L, result.matching)
     }
 

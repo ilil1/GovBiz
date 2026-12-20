@@ -50,7 +50,7 @@ class AssistantToolServiceTest {
     }
 
     @Test
-    fun companyProfileCarriesProfileAndPartnerFieldsButNoContactOrBusinessNumber() {
+    fun internalToolSendsIntroductionToPresidioWithoutAddingPrivateCompanyFields() {
         `when`(companies.findByAccountId(7L)).thenReturn(company())
         val introduction = "연락은 010-1234-5678 또는 lead@example.com 으로 주세요. " + "가".repeat(300)
         `when`(partnerProfiles.findByCompanyId(31L)).thenReturn(
@@ -67,10 +67,7 @@ class AssistantToolServiceTest {
         assertEquals(listOf("LEAD", "PARTICIPANT"), profile.roles)
         assertEquals(listOf("AI", "데이터"), profile.interestAreas)
         assertEquals(listOf("라벨링"), profile.capabilities)
-        val text = profile.introduction!!
-        assertFalse(text.contains("010-1234-5678"), "전화번호는 가려집니다")
-        assertFalse(text.contains("lead@example.com"), "이메일은 가려집니다")
-        assertTrue(text.length <= AssistantToolService.INTRODUCTION_MAX + 1)
+        assertEquals(introduction.take(200).trim(), profile.introduction)
         assertFalse(profile.toString().contains("2208162517"), "사업자등록번호는 어디에도 없습니다")
     }
 
@@ -87,7 +84,7 @@ class AssistantToolServiceTest {
     }
 
     @Test
-    fun recruitmentSearchKeepsOnlyOpenPostsOfOthersAndClipsBodies() {
+    fun recruitmentSearchKeepsOnlyOpenPostsOfOthersAndForwardsFullBodyBeforeClipping() {
         val mine = recruitment(id = 1L, accountId = 7L)
         val closed = recruitment(id = 2L, accountId = 8L)
         val open = recruitment(id = 3L, accountId = 9L, body = "담당자 kim@partner.co.kr 010-9999-8888 " + "나".repeat(700))
@@ -103,10 +100,7 @@ class AssistantToolServiceTest {
         assertEquals("PARTICIPANT", summary.seekingRole)
         assertEquals(LocalDate.of(2026, 9, 20), summary.recruitmentDeadline)
         assertEquals(LocalDate.of(2026, 9, 30), summary.programApplicationEndDate)
-        assertFalse(summary.body.contains("kim@partner.co.kr"))
-        assertFalse(summary.body.contains("010-9999-8888"))
-        assertTrue(summary.body.endsWith("…"))
-        assertTrue(summary.body.length <= AssistantToolService.BODY_MAX + 1)
+        assertEquals(open.content.body, summary.body)
 
         val query = queries.single()
         assertEquals("실증", query.keyword)

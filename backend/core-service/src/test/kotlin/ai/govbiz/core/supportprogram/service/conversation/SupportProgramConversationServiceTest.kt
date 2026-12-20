@@ -67,7 +67,22 @@ class SupportProgramConversationServiceTest {
     }
 
     @Test
-    fun masksPersonalDataInMessagesAndReusedSearchContexts() {
+    fun verifiesQuotedEvidenceAgainstTheInspectedMessage() {
+        val message = "부산 demo@example.invalid"
+        val masked = "부산 [이메일]"
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest((message + '\u0000' + masked).toByteArray())
+        val payload = response(listOf(update(evidence = masked))).copy(
+            maskedMessage = masked, inputDigest = java.util.HexFormat.of().formatHex(digest),
+        )
+        stub(payload)
+        assertEquals("부산", service.interpret(message, context, null).proposedContext.companyConditions.region)
+        rejects(payload.copy(inputDigest = null), message)
+        rejects(payload.copy(inputDigest = "0".repeat(64)), message)
+        rejects(payload.copy(updates = listOf(update(evidence = message))), message)
+    }
+
+    @Test
+    fun forwardsCompleteSearchContextsForOnePresidioCheck() {
         stub(response())
         val initial = context.copy(
             query = "수출 demo@example.invalid",
@@ -76,10 +91,10 @@ class SupportProgramConversationServiceTest {
         val pending = SupportProgramPendingClarification("demo@example.invalid 확인", initial)
         service.interpret("수출 010-0000-0000", initial, pending, lastSearch = SupportProgramConversationLastSearch(initial, 2))
         val request = requireNotNull(sent)
-        assertEquals("수출 [전화번호]", request.message)
-        assertEquals("수출 [이메일]", request.context.query)
-        assertEquals("인증 [사업자등록번호]", request.context.companyConditions.supportPurpose)
-        assertEquals("[이메일] 확인", request.pendingClarification?.question)
+        assertEquals("수출 010-0000-0000", request.message)
+        assertEquals("수출 demo@example.invalid", request.context.query)
+        assertEquals("인증 000-00-00000", request.context.companyConditions.supportPurpose)
+        assertEquals("demo@example.invalid 확인", request.pendingClarification?.question)
         assertEquals(request.context, request.pendingClarification?.draftContext)
         assertEquals(request.context, request.lastSearch?.context)
         assertEquals("서울", request.context.companyConditions.region)
@@ -88,13 +103,14 @@ class SupportProgramConversationServiceTest {
     }
 
     @Test
-    fun onlyThePendingQuestionProvidesBusinessContextForTheMessage() {
+    fun forwardsNumberAndItsPendingQuestionForPresidio() {
         stub(response())
         val initial = context.copy(query = "사업자등록번호 발급 방법")
         service.interpret("1234567891", initial, null)
         assertEquals("1234567891", sent?.message)
         service.interpret("1234567890", initial, SupportProgramPendingClarification("사업자 등록 번호는요?", initial))
-        assertEquals("[사업자등록번호]", sent?.message)
+        assertEquals("1234567890", sent?.message)
+        assertEquals("사업자 등록 번호는요?", sent?.pendingClarification?.question)
     }
 
     @Test

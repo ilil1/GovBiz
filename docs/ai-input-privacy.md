@@ -1,36 +1,37 @@
-# GovBiz에서 AI에 전달하는 개인정보 줄이기
+# AI 모델에 전달하는 개인정보 줄이기
 
-검색 대화와 공고 질문은 한 번의 사용자 입력으로 여러 AI 요청을 만든다. Gov 에이전트가 의도를 분류할 때 개인정보를 가려도 후속 서비스가 원래 질문을 다시 읽으면 보호가 이어지지 않는다. 이 문제를 가상 데이터로 재현하고, Core가 각 요청을 구성할 때 같은 규칙을 적용하도록 바꿨다.
+Core는 권한과 요청 크기를 확인하고 기능에 필요한 필드만 내부 AI Service에 보낸다. 자유 입력에는 개인정보가 남아 있을 수 있다.
+AI Service의 [입력 검사](../backend/ai-service/app/ai_security.py)가 [Presidio 탐지·치환 규칙](../backend/ai-service/app/ai_guardrails.py)을 적용한다.
+검색 임베딩과 답변 생성에는 검사한 사본을 사용한다. Core가 도구로 제공한 기업 소개와 모집글도 모델이 읽기 전에 검사한다.
 
-## 검증 사례
+## 적용 범위
 
-| Core에서 관찰한 지점 | 수정 전 가상 입력 | 수정 후 기대하는 전달값 |
+| 입력 경로 | AI Service에서 가리는 값 | 유지하는 값 |
 |---|---|---|
-| 검색 조건 해석 클라이언트 | 수출 010-0000-0000 | 수출 [전화번호] |
-| 이전 검색 조건 재사용 | 수출 demo@example.invalid | 수출 [이메일] |
-| 기업의 지원 목적 | 인증 000-00-00000 | 인증 [사업자등록번호] |
-| 도우미 질문·이력 | 사업자번호 1234567891, 공고번호 1234567891 | 사업자번호 [사업자등록번호], 공고번호 1234567891 |
-| 공고 근거 검색·생성 직전 | 신청 기간 demo@example.invalid 000000-1000000 | 신청 기간 [이메일] [주민등록번호] |
+| Gov 에이전트·도우미 | 현재 메시지, 이전 검색어와 확인 질문, 도우미 대화 이력 | 선택 공고 유무, 발화자 |
+| 검색 대화 | 현재 조건, 확인 질문과 초안, 대기 중인 제안, 직전 검색의 검색어·지역·업종·지원 목적 | 날짜, 설립 연도, 접수 여부, 검색 건수 |
+| 검색·순위·공고 근거 답변 | 검색어, 순위 평가용 기업 조건의 텍스트, 질문 | 공고 식별자와 인용 근거 |
+| 내부 조회 도구 | 기업 소개·모집글 등 자유 텍스트를 먼저 가린 뒤 길이 제한 적용 | 카드에 필요한 식별자, 날짜, 상태 코드 |
 
-수정 전 검색 대화 테스트는 전화번호가 남아 실패했다. 공고 답변 테스트도 원문이 그대로 전달돼 예상한 인자와 일치하지 않았다. 두 테스트는 실제 모델 호출 없이 Core에서 나가는 값을 검사한다.
+예를 들어 이전 검색어가 `수출 demo@example.invalid`이고 기업 지원 목적이 `인증 000-00-00000`이면 모델은 각각 `수출 [이메일]`, `인증 [사업자등록번호]`를 받는다.
+같은 검사 안에서 이메일이 여러 번 나와도 O4에는 입력 마스킹 1건, 이메일 탐지 1건, 사업자등록번호 탐지 1건으로 기록한다.
 
-| 검증 시점 | 실행 | 실패 | 건너뜀 |
-|---|---:|---:|---:|
-| 수정 전 검색 대화·공고 답변 | 70 | 2 | 미집계 |
-| 수정 후 동일 범위 | 70 | 0 | 0 |
-| 수정 후 Gov 에이전트·도우미·토큰 검증 추가 | 60 | 0 | 0 |
+## 내부 전송과 저장
 
-수정 후 JDK 21에서 실행한 7개 테스트 클래스의 합계는 130건이다. 이 중 개인정보 보호를 위해 새로 추가한 사례는 2건이다.
-
-## 설계
-
-- [공통 마스킹 규칙](../backend/core-service/src/main/kotlin/ai/govbiz/core/_common/helper/AiPiiMaskingHelper.kt)은 식별자 패턴을 유형별 표기로 치환한다.
-- [검색 조건 해석](../backend/core-service/src/main/kotlin/ai/govbiz/core/supportprogram/service/conversation/SupportProgramConversationService.kt)은 현재 메시지와 검색 조건, 추가 질문과 초안, 대기 중인 제안, 직전 검색에 같은 규칙을 적용한다. 지역과 지원 목적 등 일반적인 검색 정보는 유지한다.
-- [공고 근거 답변](../backend/core-service/src/main/kotlin/ai/govbiz/core/supportprogram/service/evidence/SupportProgramEvidenceService.kt)은 검색과 생성이 공통으로 사용하는 질문을 먼저 가린다. Gov 에이전트를 거치지 않는 직접 호출도 이 서비스를 사용한다.
+- Core와 AI Service 사이에는 검사 전 텍스트가 오간다. 내부 경로에만 접근을 허용하고 프록시에도 본문·인증 헤더·검토 발췌를 기록하지 않는다.
+  Core의 HTTP 상세 로깅을 제한하고 AI는 잘못된 요청에 입력값을 되돌려 주지 않는다. Langfuse로 내보내는 추적에서 본문, 헤더, 쿼리 문자열을 제외한다.
+- Presidio 입력 검사에 실패하면 AI는 모델을 호출하지 않고 503을 반환한다. 도구 결과의 검사 실패 시 그 결과를 전달하지 않는다.
+- 검색 요청과 응답의 문장이 달라지면 AI는 가린 문장과 요청 대조용 `inputDigest`를 반환한다.
+  [Core](../backend/core-service/src/main/kotlin/ai/govbiz/core/supportprogram/helper/AiSearchInputHelper.kt)는 원문, 구분 문자 U+0000, 가린 문장을 UTF-8로 연결한 SHA-256으로 대응을 확인한다.
+  내부 응답 대조에만 쓰며 저장하지 않는다. 이 값은 서비스 인증을 대체하지 않는다.
+- 검색 대화에서 근거 문구는 모델이 본 문장과 대조한다. 공고 근거 검색 후에는 가린 질문으로 답변을 요청한다.
+  Gov 에이전트가 운영 표본을 만들 때도 치환된 질문을 사용하고, 기존 초안의 검색어는 설정 여부만 기록한다.
+- Core의 [검토 발췌 보호](../backend/core-service/src/main/kotlin/ai/govbiz/core/aisecurity/helper/ReviewExcerptMaskingHelper.kt)는 관리자 검토용 사본을 저장하기 직전에만 적용한다.
+  링크와 식별번호 등을 한 번 더 가리며 이 단계는 O4 검사 수에 더하지 않는다. Ops에 보내는 공고 근거 사본의 보호도 유지한다.
 
 ### 하이픈 없는 사업자등록번호
 
-Core가 먼저 사용자 입력을 가리고, [AI Service](../backend/ai-service/app/ai_guardrails.py)는 모델에 전달할 입력을 다시 검사한다. 하이픈 없는 10자리 숫자는 현재 메시지나 바로 앞 메시지에 `사업자등록번호`, `사업자번호`, `사업자등록증 번호`, `BRN` 등의 표현이 있을 때만 사업자등록번호로 가린다. 번호의 검증 숫자가 맞는지는 판단에 쓰지 않는다.
+하이픈 없는 10자리 숫자는 현재 메시지나 바로 앞 메시지에 `사업자등록번호`, `사업자번호`, `사업자등록증 번호`, `BRN` 등의 표현이 있을 때만 사업자등록번호로 가린다. 번호의 검증 숫자가 맞는지는 판단에 쓰지 않는다.
 
 | 직전 메시지 | 현재 메시지 | 모델에 전달하는 현재 메시지 |
 |---|---|---|
@@ -46,9 +47,9 @@ Core가 먼저 사용자 입력을 가리고, [AI Service](../backend/ai-service
 
 도구 결과와 관리자 검토용 발췌는 기존처럼 10자리 숫자를 폭넓게 가린다. 최종 답변 차단에는 입력용 10자리 규칙을 적용하지 않는다.
 
-### 검증 숫자 방식과 문맥 방식 비교
+### 검증 숫자 방식과 문맥 방식 비교 이력
 
-변경 전후 같은 가상 입력 3,300건을 Core의 `AiPiiMaskingHelper.mask`와 AI Service의 `inspect_input`에 각각 넣었다. 두 서비스의 현재 메시지 처리 결과는 모든 사례에서 일치했다. 검증식을 통과한 가상 사업자번호 100개를 여러 상황에 반복 사용했다. 실제 등록 여부를 조회하지 않았으며 운영 환경에서의 탐지율과 오탐률은 달라질 수 있다.
+아래 수치는 두 서비스에 같은 규칙이 있던 시점의 비교 결과다. 당시 가상 입력 3,300건을 Core와 AI Service에 각각 넣었다. 두 서비스의 현재 메시지 처리 결과는 모든 사례에서 일치했다. 검증식을 통과한 가상 사업자번호 100개를 여러 상황에 반복 사용했다. 실제 등록 여부를 조회하지 않았으며 운영 환경에서의 탐지율과 오탐률은 달라질 수 있다.
 
 | 가상 입력 | 측정 항목 | 변경 전 | 변경 후 |
 |---|---|---:|---:|
@@ -73,27 +74,29 @@ JDK 21과 AI Service의 로컬 KoMask 모델을 준비한 후 저장소 루트�
 
 ```sh
 cd backend/core-service
-./gradlew test --tests '*AiPiiMaskingHelperTest' --tests '*AssistantMessageServiceTest' --tests '*GovAgentServiceTest' --tests '*SupportProgramConversationServiceTest' --tests '*SupportProgramEvidenceServiceTest' --no-daemon
+./gradlew test --tests '*ReviewExcerptMaskingHelperTest' --tests '*AiSecurityRecordingInterceptorTest' --tests '*AiSupportProgramEvidenceFacadeTest' --tests '*AssistantMessageServiceTest' --tests '*GovAgentServiceTest' --tests '*SupportProgramConversationServiceTest' --tests '*SupportProgramEvidenceServiceTest' --no-daemon
 cd ../ai-service
-uv run --locked --extra dev python -m pytest tests/test_ai_security.py tests/assistant_agent/test_router.py tests/gov_agent/test_supervisor.py tests/support_program_conversation/test_router.py
+uv run --locked --extra dev python -m pytest tests/test_ai_security.py tests/assistant_agent/test_tools.py tests/assistant_agent/test_router.py tests/gov_agent/test_supervisor.py tests/support_program_conversation/test_router.py
 ```
 
-[검색 대화 테스트](../backend/core-service/src/test/kotlin/ai/govbiz/core/supportprogram/service/conversation/SupportProgramConversationServiceTest.kt)의 `masksPersonalDataInMessagesAndReusedSearchContexts`와 [공고 답변 테스트](../backend/core-service/src/test/kotlin/ai/govbiz/core/supportprogram/service/evidence/SupportProgramEvidenceServiceTest.kt)의 `masksQuestionBeforeEvidenceRetrievalAndGeneration`을 확인한다. 결과는 Core의 `build/reports/tests/test/index.html`에서 볼 수 있다.
+[검색 대화 테스트](../backend/ai-service/tests/support_program_conversation/test_router.py)에서 모델이 받는 값과 응답 통계를,
+[공고 답변 테스트](../backend/core-service/src/test/kotlin/ai/govbiz/core/supportprogram/facade/AiSupportProgramEvidenceFacadeTest.kt)에서 가린 질문의 재사용과 응답 대조를 확인한다.
 
 ## 보장 범위
 
-이 검증은 지정한 사용자 입력 필드와 네 가지 패턴을 다룬다. 이름·주소·비표준 표기나 공고 본문은 검사 대상에서 제외했다. 정규식은 비슷한 형식의 일반 숫자도 가릴 수 있다. 실제 외부 전송, 최종 답변의 민감정보 포함 여부, 프롬프트 인젝션과 탈옥 방어율은 별도 검증이 필요하다.
+네 가지 식별번호·연락처 패턴에 한국어 KoMask 인식기와 문맥 규칙을 더해 이름·상세 주소·계좌번호 후보를 찾는다.
+모델과 규칙이 놓친 표기나 일반 숫자를 잘못 탐지하는 경우가 있다. 실제 외부 전송과 운영 환경의 탐지율은 별도 검증 대상이다.
 
 ## AI 서비스의 요청·응답 검사와 운영 통계
 
-Core의 식별자 치환 이후에도 AI 서비스는 [단계별 검사](../backend/ai-service/app/ai_security.py)를 수행한다.
+AI 서비스는 [단계별 검사](../backend/ai-service/app/ai_security.py)를 수행한다.
 [NeMo Guardrails와 Presidio](../backend/ai-service/app/ai_guardrails.py)는 AI 서비스 안에서 실행된다.
 이 검사를 위해 별도 서버를 띄우거나 외부 모델에 원문을 전송하지 않는다.
 
 | 단계 | 검사와 처리 |
 | --- | --- |
 | 사용자 입력·공고 및 신청 자료 | Gov 에이전트와 검색 대화, 도우미 입력, 검색 질의, 공고 청크와 후보, 중복 지원 검토 자료, 신청서 추출 텍스트에서 GovBiz가 인증정보를, NeMo가 지시 변경 패턴을 검사한다. |
-| 질문·검색어 | Presidio가 Gov 에이전트 메시지와 검색·확인 질문, 검색 대화의 현재 메시지, 도우미 질문과 이력, 공고 근거 질문, 검색·순위 질의를 복사해 탐지한 값을 가린다. 공고 원본·인용 구간·신청서 입력 전체에는 이 마스킹을 적용하지 않는다. |
+| 질문·검색어 | Presidio가 Gov 에이전트 메시지와 검색·확인 질문, 검색 대화의 현재 메시지와 재사용하는 조건, 도우미 질문과 이력, 공고 근거 질문, 검색·순위 질의를 복사해 탐지한 값을 가린다. 공고 원본·인용 구간·신청서 입력 전체에는 이 마스킹을 적용하지 않는다. |
 | 도우미 도구 호출 | 같은 도구·인자 반복과 상한 초과를 제외한 호출을 NeMo가 함께 검사한다. 질문 의도별 허용 도구와 인자 형식, GovBiz의 호출 ID 누락·중복 확인, 인자 내용 검사를 모두 통과해야 병렬로 실행한다. |
 | 도구 결과 | Presidio가 일반 텍스트의 이메일·전화번호·주민등록번호·사업자등록번호 패턴 및 이름·상세 주소·계좌번호를 가린다. 카드 연결용 식별자와 날짜 등은 유지한다. 결과 내용 검사와 NeMo의 호출·응답 짝 확인은 별도로 센다. |
 | 최종 답변 | 공고 답변·도우미 답변·신청서 초안·중복 지원 검토 결과에 인증정보, 개인 식별 패턴, 지시 변경이나 내부 지침 표기가 남으면 차단한다. 검색 대화는 검증된 응답 코드에서 서버가 안내 문구를 선택한다. |
@@ -115,7 +118,8 @@ Core의 식별자 치환 이후에도 AI 서비스는 [단계별 검사](../back
   한 번의 검사에 여러 문단이 포함돼도 한 건으로 세고 처음 감지한 사유만 기록한다. 한 요청에서 여러 번 검사할 수 있다.
   차단율은 차단 횟수를 전체 검사 횟수로 나눈 값이다. 검사 기록이 없으면 계산하지 않는다.
 - 같은 검사에 두 개 이상의 엔진이 참여하면 보안 검사 1건, 공동 검사 1건으로 세고 각 엔진의 검사 참여 건수에도 한 번씩 포함한다.
-  한 입력이나 도구 결과의 여러 값을 가려도 마스킹은 한 건이다. 해당 내용 검사가 차단되면 차단만 집계한다.
+  한 입력이나 도구 결과의 여러 값을 가려도 마스킹은 한 건이다. 차단된 검사는 마스킹 수에 포함하지 않는다. 유형별 탐지에는 차단된 답변에서도 발견한 유형을 포함한다.
+  이메일·전화번호·주민등록번호·사업자등록번호 통계는 V78 적용 후 새로 수집한 건부터 제공한다. 과거 합계로 유형을 추정하지 않는다.
 - 보안 이력에는 Core 수신 시각, 기능, 검사 단계, 사유와 처리 엔진, 수집된 경우 추적 ID를 남긴다.
   복합 질문에서는 도구 단계에만 작업 코드(관심 공고 조회, 기업 정보 조회, 파트너 검색)를 기록합니다.
   도구 호출과 응답은 해당 단계에 허용된 도구만 사용하고 다음 작업의 계획에는 불필요한 조회 결과를 넘기지 않습니다.
@@ -126,7 +130,7 @@ Core의 식별자 치환 이후에도 AI 서비스는 [단계별 검사](../back
   검토 시 관리자 ID, 시각, 판정과 버전을 추가한다. 관리자 자유 입력은 저장하지 않는다.
   검토는 사후 분류이며 기존 차단 건수와 검사 규칙을 변경하지 않는다.
 - 차단 또는 탐지가 발생한 요청에 한해 이번 질문(최대 240자)과 같은 실행의 답변(최대 480자)을 발췌한다.
-  이메일·전화번호·주민등록번호·사업자등록번호 패턴과 링크를 가린 뒤 자른다. 인증정보나 내부 지침 노출이
+  AI가 Presidio로 개인정보를 가리고 링크를 지운 뒤 길이를 제한한다. 인증정보나 내부 지침 노출이
   의심되는 문장은 비공개로 표시한다. 이전 대화, 신청서 본문, 도구 인자와 조회 결과는 발췌하지 않는다.
   이름이나 주소 등 모든 식별정보를 자동으로 가릴 수는 없다.
 - 공고 근거 답변, 공고 순위 후보, 도우미의 저장 공고 제목에서 CheezOne이 탐지한 경우 해당 점수를

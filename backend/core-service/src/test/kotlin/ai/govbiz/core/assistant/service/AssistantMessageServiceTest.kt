@@ -101,14 +101,14 @@ class AssistantMessageServiceTest {
     }
 
     @Test
-    fun masksPersonalIdentifiersAndSendsSessionAndHelpEntriesToAiService() {
+    fun sendsUnmodifiedTextToTheInternalPrivacyCheckWithSessionAndHelpEntries() {
         respondWith(payload("OUT_OF_SCOPE", answer = "그 내용은 도와드리기 어렵습니다."))
         val history = listOf(AssistantHistoryMessage(AssistantHistoryRole.USER, "제 번호는 010-1234-5678이고 메일은 me@example.com"))
         service.answer(companyMember, question("사업자번호 123-45-67890으로 조회해 줘", history = history))
         val sent = lastSent()
         assertEquals("govbiz-assistant-v1", sent.schemaVersion)
-        assertEquals("사업자번호 [사업자등록번호]으로 조회해 줘", sent.message)
-        assertEquals("제 번호는 [전화번호]이고 메일은 [이메일]", sent.history.single().content)
+        assertEquals("사업자번호 123-45-67890으로 조회해 줘", sent.message)
+        assertEquals("제 번호는 010-1234-5678이고 메일은 me@example.com", sent.history.single().content)
         assertEquals("USER", sent.history.single().role)
         assertTrue(sent.session.authenticated)
         assertTrue(sent.session.hasCompany)
@@ -119,27 +119,27 @@ class AssistantMessageServiceTest {
     }
 
     @Test
-    fun masksCompactBusinessNumbersInMessageAndHistoryButKeepsOtherIdentifiers() {
+    fun preservesBothIdentifiersUntilPresidioCanClassifyThem() {
         respondWith(payload("OUT_OF_SCOPE", answer = "그 내용은 도와드리기 어렵습니다."))
         val history = listOf(AssistantHistoryMessage(AssistantHistoryRole.USER, "접수번호 1234567891, 사업자번호 1234567890"))
         service.answer(companyMember, question("me@example.com 사업자등록번호 1234567891, 공고번호 1234567891", history = history))
         val sent = lastSent()
-        assertEquals("[이메일] 사업자등록번호 [사업자등록번호], 공고번호 1234567891", sent.message)
-        assertEquals("접수번호 1234567891, 사업자번호 [사업자등록번호]", sent.history.single().content)
+        assertEquals("me@example.com 사업자등록번호 1234567891, 공고번호 1234567891", sent.message)
+        assertEquals("접수번호 1234567891, 사업자번호 1234567890", sent.history.single().content)
     }
 
     @Test
-    fun masksEachReplyUsingItsOwnPrecedingMessageWithoutCarryingTheTopicForward() {
+    fun forwardsTheActualPrecedingMessageForEachReply() {
         respondWith(payload("OUT_OF_SCOPE", answer = "그 내용은 도와드리기 어렵습니다."))
         val prompt = AssistantHistoryMessage(AssistantHistoryRole.ASSISTANT, "사업자등록번호를 알려 주세요.")
         val reply = AssistantHistoryMessage(AssistantHistoryRole.USER, "1234567891")
         val next = AssistantHistoryMessage(AssistantHistoryRole.ASSISTANT, "다른 질문이 있나요?")
         service.answer(companyMember, question("1234567891", history = listOf(prompt, reply, next)))
         val sent = lastSent()
-        assertEquals(listOf(prompt.content, "[사업자등록번호]", next.content), sent.history.map { it.content })
+        assertEquals(listOf(prompt.content, reply.content, next.content), sent.history.map { it.content })
         assertEquals("1234567891", sent.message)
         service.answer(companyMember, question("1234567890입니다.", history = listOf(prompt)))
-        assertEquals("[사업자등록번호]입니다.", lastSent().message)
+        assertEquals("1234567890입니다.", lastSent().message)
     }
 
     @Test

@@ -3,7 +3,9 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 import logging
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from app import cheezone, korean_pii
 from app.ai_guardrails import create_guardrails
 from app.ai_security import SecurityMetricsMiddleware, router as security_router
@@ -78,6 +80,12 @@ def create_app(
         lifespan=lifespan,
     )
     application.state.container = container
+
+    @application.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, _error: RequestValidationError) -> JSONResponse:
+        # 요청 검증은 Presidio보다 먼저 실행된다. 기본 오류의 input·ctx·사용자 필드명을 반환하지 않는다.
+        return JSONResponse(status_code=422, content={"detail": {"code": "INVALID_REQUEST"}})
+
     application.add_middleware(OpenAIUsageMiddleware)
     application.add_middleware(SecurityMetricsMiddleware)
     application.include_router(health_router)

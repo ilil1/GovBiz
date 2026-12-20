@@ -5,6 +5,7 @@ data class AiSupportProgramEvidenceIndexPayload(val indexedCount: Int?)
 data class AiSupportProgramEvidenceSearchPayload(
     val question: String?,
     val matches: List<AiSupportProgramEvidenceMatchPayload?>?,
+    val inputDigest: String? = null,
 )
 
 data class AiSupportProgramEvidenceMatchPayload(

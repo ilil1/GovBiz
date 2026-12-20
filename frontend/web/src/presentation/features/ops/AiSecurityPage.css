@@ -139,12 +139,28 @@
   .sec-filters { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
 
-.sec-privacy dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(8rem,1fr)); margin: 0; gap: .9rem; }
-.sec-privacy dt { color: var(--color-ink-muted); font-size: .86rem; }
+.sec-privacy { container-type: inline-size; }
+.sec-privacy dl { display: grid; margin: 0; gap: .9rem; }
+.sec-privacy-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 1rem; background: #f3f8f6; border-radius: .75rem; }
+.sec-privacy h3 { font-size: .98rem; font-weight: 650; margin: .1rem 0 .8rem; }
+.sec-privacy-types { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.sec-privacy-types > div { border: 1px solid var(--color-line); border-radius: .65rem; padding: .8rem; word-break: keep-all; }
+.sec-privacy dt { color: var(--color-ink-muted); font-size: .86rem; word-break: keep-all; }
 .sec-privacy dd { font-size: 1.25rem; margin: .2rem 0 0; font-weight: 700; }
+.sec-privacy-types dd { font-size: 1.08rem; }
 .sec-privacy summary { cursor: pointer; color: #146342; font-size: .92rem; font-weight: 650; }
 .sec-privacy details { border-top: 1px solid var(--color-line); padding-top: .85rem; min-width: 0; }
 .sec-privacy details p { margin-top: .75rem; }
+@container (max-width: 66rem) {
+  .sec-privacy-types { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (max-width: 37rem) {
+  .sec-privacy-types { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sec-privacy-types > div:last-child { grid-column: 1 / -1; }
+  .sec-privacy-actions { grid-template-columns: 1fr; }
+  .sec-privacy-actions > div { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+  .sec-privacy .sec-privacy-actions dd { margin: 0; }
+}
 .sec-benchmark-scroll { overflow-x: auto; margin-top: .75rem; }
 .sec-benchmark-scroll table { width: 100%; font-size: .85rem; white-space: nowrap; border-collapse: collapse; }
 .sec-benchmark-scroll :is(th,td) { padding: .65rem; text-align: right; border-bottom: 1px solid var(--color-line); }

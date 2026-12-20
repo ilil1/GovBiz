@@ -40,7 +40,10 @@ data class SecurityEventResponse(
 
 data class SecurityDayResponse(val date: LocalDate, val checks: Long, val blocked: Long)
 data class SecurityCountResponse(val checks: Long, val blocked: Long)
-data class PrivacyResponse(val inputMasked: Long, val person: Long, val address: Long, val bankAccount: Long)
+data class PrivacyResponse(
+    val inputMasked: Long, val person: Long, val address: Long, val bankAccount: Long,
+    val email: Long, val phone: Long, val residentNumber: Long, val businessNumber: Long,
+)
 
 data class CheezOneResponse(
     val checks: Long, val elapsedMs: Long, val incomplete: Long, val detections: Long,
@@ -84,7 +87,7 @@ data class SecurityMonitoringResponse(
                 result.masked, result.engineBlocks, with(result.cheezone) {
                     CheezOneResponse(checks, elapsedMs, incomplete, detections, unreviewed, verdicts)
                 }, with(result.privacy) {
-                    PrivacyResponse(inputMasked, person, address, bankAccount)
+                    PrivacyResponse(inputMasked, person, address, bankAccount, email, phone, residentNumber, businessNumber)
                 }),
             result.tasks.mapValues { SecurityCountResponse(it.value.checks, it.value.blocked) },
         )

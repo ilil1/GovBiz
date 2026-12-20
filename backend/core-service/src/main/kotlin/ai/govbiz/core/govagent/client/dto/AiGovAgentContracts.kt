@@ -11,6 +11,7 @@ data class AiGovAgentPayload(
     val action: String? = null,
     /** PARTNERS일 때 사용자가 말한 모집글 조건입니다. 값·근거 문구는 Core가 다시 검증합니다. */
     val partnerConditions: AiGovPartnerConditionsPayload? = null,
+    val maskedInput: AiGovAgentRequest? = null,
 )
 
 data class AiGovPartnerConditionsPayload(

@@ -1,6 +1,5 @@
 package ai.govbiz.core.supportprogram.service.evidence
 
-import ai.govbiz.core._common.helper.AiPiiMaskingHelper
 import ai.govbiz.core.supportprogram.domain.SupportProgram
 import ai.govbiz.core.supportprogram.domain.SupportProgramSourceDocument
 import ai.govbiz.core.supportprogram.facade.AiSupportProgramEvidenceFacade
@@ -43,7 +42,7 @@ class SupportProgramEvidenceService(
         val document = tracing.observe("core.source") { currentSourceDocument(program) }
         val chunks = tracing.observe("core.chunk") { chunksFor(document) }
         aiEvidenceFacade.answer(
-            question = AiPiiMaskingHelper.mask(question.trim()),
+            question = question.trim(),
             chunks = chunks,
             sourceUrl = document.sourceUrl,
             sourceLabel = sourceLabel,

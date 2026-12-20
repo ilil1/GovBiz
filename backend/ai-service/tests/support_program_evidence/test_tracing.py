@@ -2,6 +2,7 @@ import asyncio
 from dataclasses import replace
 from hashlib import sha256
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -18,6 +19,19 @@ from app import tracing as tracing_module
 from tests.langchain_stub import ResponsesChatStub, response_message
 from tests.support_program_evidence.test_agent import answer_request, valid_selection
 from tests.test_bootstrap import OPENAI_SETTINGS
+
+
+def test_span_filter_discards_internal_http_content_but_keeps_usage():
+    private = {
+        "http.request.body", "http.response.body", "http.request.header.x-internal-token",
+        "http.response.header.x-govbiz-ai-review", "url.full", "url.query", "http.target", "http.url",
+        "gen_ai.prompt.0.content", "gen_ai.completion.0.content", "exception.message", "langfuse.observation.input",
+    }
+    attributes = dict.fromkeys(private, "demo@example.invalid")
+    attributes.update({"http.request.method": "POST", "gen_ai.usage.input_tokens": 3, "gen_ai.usage.output_tokens": 1})
+    params = SimpleNamespace(spans={"search": SimpleNamespace(attributes=attributes)})
+    patch = tracing_module.mask_spans(params=params).span_patches["search"]
+    assert set(patch.delete_attributes) == private
 
 
 @pytest.fixture

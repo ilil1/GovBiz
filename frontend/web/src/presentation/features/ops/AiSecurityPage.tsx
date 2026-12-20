@@ -141,7 +141,7 @@ function ProtectionStats({ protection, saving, onReview }: {
       </div>
       <div>
         <h3>Presidio</h3>
-        <p className="sec-note">질문·도구 결과의 개인정보는 가리고, 최종 답변에 개인정보가 남으면 차단합니다.</p>
+        <p className="sec-note">AI 서비스가 질문·대화 이력·검색 조건·도구 결과의 개인정보를 가리고, 최종 답변에 남으면 차단합니다.</p>
         <dl>
           <div><dt>검사 참여</dt><dd>{number(presidioChecks)}건</dd></div>
           <div><dt>마스킹</dt><dd>{number(masked)}건</dd></div>
@@ -169,8 +169,7 @@ function ProtectionStats({ protection, saving, onReview }: {
         </p>}
       </div>}
     </div>
-    <p className="sec-note">개인정보를 여러 개 가려도 한 검사에서 마스킹은 한 건으로 셉니다.
-      {blocks.GOVBIZ > 0 && ' GovBiz 자체 규칙의 차단 ' + number(blocks.GOVBIZ) + '건은 전체 차단에 포함됩니다.'}</p>
+    {blocks.GOVBIZ > 0 && <p className="sec-note">GovBiz 자체 규칙의 차단 {number(blocks.GOVBIZ)}건은 전체 차단에 포함됩니다.</p>}
   </section>
 }
 

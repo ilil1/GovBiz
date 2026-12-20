@@ -86,11 +86,10 @@ def mask_spans(*, params):
                 delete_attributes=[
                     key
                     for key in span.attributes
-                    if "input" in key
-                    and "usage" not in key
-                    or "output" in key
-                    and "usage" not in key
-                    or key.startswith("exception.")
+                    if (("input" in key or "output" in key) and "usage" not in key)
+                    or key.startswith(("exception.", "http.request.header.", "http.response.header.",
+                                       "http.request.body", "http.response.body", "gen_ai.prompt.", "gen_ai.completion."))
+                    or key in {"url.full", "url.query", "http.url", "http.target"}
                 ]
             )
             for identifier, span in params.spans.items()

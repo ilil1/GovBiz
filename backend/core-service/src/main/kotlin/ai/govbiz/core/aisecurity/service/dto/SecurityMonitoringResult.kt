@@ -12,7 +12,10 @@ import java.time.LocalDateTime
 
 data class SecurityTotals(val checks: Long, val blocked: Long)
 
-data class PrivacyResult(val inputMasked: Long, val person: Long, val address: Long, val bankAccount: Long)
+data class PrivacyResult(
+    val inputMasked: Long, val person: Long, val address: Long, val bankAccount: Long,
+    val email: Long, val phone: Long, val residentNumber: Long, val businessNumber: Long,
+)
 
 data class CheezOneResult(
     val checks: Long, val elapsedMs: Long, val incomplete: Long, val detections: Long,

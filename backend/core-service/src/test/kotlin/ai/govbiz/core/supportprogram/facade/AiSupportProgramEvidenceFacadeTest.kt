@@ -33,6 +33,23 @@ class AiSupportProgramEvidenceFacadeTest {
     private lateinit var client: AiSupportProgramEvidenceClient
 
     @Test
+    fun usesOnlyTheMaskedSearchQuestionForAnswerGeneration() {
+        val chunks = chunks()
+        val index = indexRequest(chunks)
+        val raw = "신청 demo@example.invalid"
+        val masked = "신청 [이메일]"
+        val matches = listOf(match(chunks[0], 0.9), match(chunks[1], 0.8))
+        doReturn(AiSupportProgramEvidenceIndexPayload(2)).`when`(client).indexChunks(index)
+        val response = AiSupportProgramEvidenceSearchPayload(masked, matches, "14ed26dbac7fc0d608242de09e916af0334308d4c3dacf7def5b8b7a34e1cac1")
+        doReturn(response, response.copy(inputDigest = "wrong")).`when`(client).searchChunks(searchRequest(index).copy(question = raw))
+        doReturn(AiSupportProgramEvidenceAnswerPayload("신청 안내", "ANSWERED", listOf(chunks[0].id)))
+            .`when`(client).answer(answerRequest(masked, chunks))
+        val facade = AiSupportProgramEvidenceFacade(client)
+        assertEquals("신청 안내", facade.answer(raw, chunks, SOURCE_URL, SOURCE_LABEL).answer)
+        assertThrows(AiServiceCallException::class.java) { facade.answer(raw, chunks, SOURCE_URL, SOURCE_LABEL) }
+    }
+
+    @Test
     fun indexesRetrievesAnswersAndMapsOnlyCitedOfficialChunks() {
         val citedText = "공고 안내입니다. ".repeat(60) + "\n신청 방법: 온라인 접수입니다."
         val chunks = listOf(chunk(0, "첫 번째 근거"), chunk(1, citedText))

@@ -27,4 +27,5 @@ data class AiSecurityCountPayload(
     val detections: List<Int> = emptyList(),
     val person: Int = 0, val address: Int = 0, val bankAccount: Int = 0,
     val task: String? = null,
+    val email: Int = 0, val phone: Int = 0, val residentNumber: Int = 0, val businessNumber: Int = 0,
 )

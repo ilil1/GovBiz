@@ -1,6 +1,5 @@
 package ai.govbiz.core.assistant.service
 
-import ai.govbiz.core._common.helper.AiPiiMaskingHelper
 import ai.govbiz.core.account.repository.CompanyPartnerProfileRepository
 import ai.govbiz.core.account.repository.CompanyRepository
 import ai.govbiz.core.assistant.domain.AssistantCompanyProfile
@@ -16,7 +15,7 @@ import org.springframework.stereotype.Service
 
 /**
  * 도우미 도구 에이전트가 읽는 자료를 만듭니다. 전부 읽기 전용이며 기존 Service·Repository를 그대로 씁니다.
- * 담당자 연락처·이메일·사업자등록번호는 어떤 응답에도 넣지 않고, 사용자가 쓴 본문은 개인정보를 가린 뒤 잘라 넣습니다.
+ * 연락처와 사업자등록번호 필드는 제외합니다. 자유 본문은 내부 AI Service가 전체를 검사한 뒤 자릅니다.
  */
 @Service
 class AssistantToolService(
@@ -37,7 +36,7 @@ class AssistantToolService(
             foundedYear = company.profile.foundedYear,
             roles = partner?.roles?.map { it.name } ?: emptyList(),
             interestAreas = partner?.interestAreas ?: emptyList(),
-            introduction = partner?.introduction?.let { clip(it, INTRODUCTION_MAX) },
+            introduction = partner?.introduction?.trim(),
             capabilities = partner?.capabilities ?: emptyList(),
         )
     }
@@ -78,7 +77,7 @@ class AssistantToolService(
                     recruitmentDeadline = recruitment.content.recruitmentDeadline,
                     programTitle = recruitment.program.title,
                     programApplicationEndDate = recruitment.program.applicationEndDate,
-                    body = clip(recruitment.content.body, BODY_MAX),
+                    body = recruitment.content.body.trim(),
                 )
             }
             .toList()
@@ -104,17 +103,9 @@ class AssistantToolService(
             )
         }
 
-    /** 개인정보를 가린 뒤 자릅니다. 잘린 본문은 끝에 줄임표를 붙여 모델이 문장이 끝난 것으로 오해하지 않게 합니다. */
-    private fun clip(text: String, max: Int): String {
-        val masked = AiPiiMaskingHelper.mask(text.trim(), maskAllTenDigits = true)
-        return if (masked.length <= max) masked else masked.take(max).trimEnd() + "…"
-    }
-
     companion object {
         const val RECRUITMENT_MAX = 30
         const val SAVED_MAX = 10
-        const val BODY_MAX = 600
-        const val INTRODUCTION_MAX = 300
         const val REGION_MAX = 50
     }
 }

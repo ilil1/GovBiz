@@ -111,6 +111,7 @@ class SupportProgramIndexSearchResponse(BaseModel):
 
     query: str
     matches: list[SupportProgramIndexMatch] = Field(max_length=20)
+    input_digest: str | None = Field(default=None, alias="inputDigest", exclude_if=lambda v: v is None)
 
 
 def _require_unique_ids(documents: list[IndexedDocumentIdentity]) -> None:

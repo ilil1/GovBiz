@@ -371,5 +371,6 @@ class SupportProgramRankingResponse(BaseModel):
     original_query: str = Field(alias="originalQuery")
     scoring_version: Literal[SCORING_VERSION] = Field(alias="scoringVersion")
     rankings: list[ScoredSupportProgram] = Field(min_length=0, max_length=5)
+    input_digest: str | None = Field(default=None, alias="inputDigest", exclude_if=lambda v: v is None)
     # 결과가 없을 때 어떤 조건이 후보를 뺐는지 알리는 용도다. 다시 검색한 결과 수를 보장하지 않는다.
     exclusion_counts: SupportProgramRankingExclusions | None = Field(default=None, alias="exclusionCounts")

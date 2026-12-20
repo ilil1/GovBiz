@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from app.ai_security import inspect_input, inspect_text
+from app.ai_security import inspect_input, inspect_text, masked_input_digest
 from app.tracing import remote_parent
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -52,12 +52,13 @@ async def search_index(
     payload: SupportProgramIndexSearchRequest,
     service: Annotated[SupportProgramIndexService, Depends(get_support_program_index_service)],
 ) -> SupportProgramIndexSearchResponse:
-    payload = await inspect_input(payload, "query")
+    safe = await inspect_input(payload, "query")
     try:
         with request.app.state.container.llm_tracing.observation(
             "search.semantic.request", **remote_parent(request.headers.get("traceparent")),
         ):
-            return await service.search(payload)
+            result = await service.search(safe)
+            return result.model_copy(update={"input_digest": masked_input_digest(payload.query, safe.query)})
     except SupportProgramIndexError as error:
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT if error.code == "INDEX_TIMEOUT" else status.HTTP_503_SERVICE_UNAVAILABLE,

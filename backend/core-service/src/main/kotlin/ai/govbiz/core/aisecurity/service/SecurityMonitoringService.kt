@@ -98,6 +98,7 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
             PrivacyResult(
                 metrics.filter { it.stage == SecurityStage.INPUT }.sumOf { it.masked },
                 metrics.sumOf { it.person }, metrics.sumOf { it.address }, metrics.sumOf { it.bankAccount },
+                metrics.sumOf { it.email }, metrics.sumOf { it.phone }, metrics.sumOf { it.residentNumber }, metrics.sumOf { it.businessNumber },
             ),
             SecurityTask.entries.associateWith { key ->
                 SecurityTotals(taskChecks[key] ?: 0, blocks.filter { it.task == key }.sumOf { it.count })

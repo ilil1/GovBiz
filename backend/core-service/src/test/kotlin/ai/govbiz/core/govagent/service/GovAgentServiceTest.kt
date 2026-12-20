@@ -91,6 +91,20 @@ class GovAgentServiceTest {
     }
 
     @Test
+    fun productionSamplesDoNotIncludePrivateTextInheritedFromADraft() {
+        val raw = "수출 demo@example.invalid"
+        val prior = context.copy(query = raw)
+        val input = AiGovAgentRequest("신청 방법은?", true, raw, null)
+        doReturn(AiGovAgentPayload("SEARCH", maskedInput = input.copy(searchQuery = "수출 [이메일]"))).`when`(client).decide(input)
+        val proposal = SupportProgramConversationResult(SupportProgramConversationStatus.READY, prior, null, emptyList())
+        doReturn(proposal).`when`(conversation).interpret(input.message, prior, null, null, null)
+        service.answer(admin, "127.0.0.1", question().copy(context = prior), sampleProduction = true)
+        val sample = mockingDetails(productionQuality).invocations.single().arguments.contentDeepToString()
+        assertFalse(sample.contains("demo@example.invalid"))
+        assertTrue(sample.contains("수출 [이메일]"))
+    }
+
+    @Test
     fun searchOnlyPreparesAProposalAndDoesNotChargeOrAskEvidence() {
         decide("SEARCH")
         val proposed = SupportProgramConversationResult(SupportProgramConversationStatus.READY, context.copy(query = "창업 지원"), null, emptyList(), null)
@@ -141,19 +155,20 @@ class GovAgentServiceTest {
     }
 
     @Test
-    fun masksTheReplyToAPendingBusinessQuestionForRoutingEvidenceAndSampling() {
+    fun usesPresidioResultForEvidenceAndSampling() {
         val prompt = "사업자번호를 입력해 주세요."
         val pending = SupportProgramPendingClarification(prompt, context)
         val input = question().copy(message = "1234567890", pendingClarification = pending)
-        val request = AiGovAgentRequest("[사업자등록번호]", true, null, prompt)
-        doReturn(AiGovAgentPayload("EVIDENCE")).`when`(client).decide(request)
+        val raw = AiGovAgentRequest(input.message, true, null, prompt)
+        val request = raw.copy(message = "[사업자등록번호]")
+        doReturn(AiGovAgentPayload("EVIDENCE", maskedInput = request)).`when`(client).decide(raw)
         val answer = SupportProgramEvidenceAnswerResult("근거 부족", SupportProgramEvidenceAnswerStatus.INSUFFICIENT_EVIDENCE, emptyList())
         doReturn(answer).`when`(evidence).answer("BIZINFO", "P001", request.message)
         doAnswer { invocation -> invocation.getArgument<() -> SupportProgramEvidenceAnswerResult>(3).invoke() }
             .`when`(usage).consume(eq(admin), eq("127.0.0.1") ?: "", eq(PlanUsageFeature.EVIDENCE_QUESTION) ?: PlanUsageFeature.EVIDENCE_QUESTION,
                 any<() -> SupportProgramEvidenceAnswerResult>() ?: { answer })
         service.answer(admin, "127.0.0.1", input, sampleProduction = true)
-        verify(client).decide(request)
+        verify(client).decide(raw)
         verify(evidence).answer("BIZINFO", "P001", request.message)
         assertEquals(request.message, mockingDetails(productionQuality).invocations.single().arguments[1])
     }

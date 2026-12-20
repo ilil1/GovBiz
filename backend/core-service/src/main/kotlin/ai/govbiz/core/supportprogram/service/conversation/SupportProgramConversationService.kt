@@ -1,7 +1,7 @@
 package ai.govbiz.core.supportprogram.service.conversation
 
-import ai.govbiz.core._common.helper.AiPiiMaskingHelper
 import ai.govbiz.core._common.domain.RegionDictionary
+import ai.govbiz.core.supportprogram.helper.AiSearchInputHelper
 import ai.govbiz.core._common.exception.AiServiceCallException
 import ai.govbiz.core.aiusage.domain.AiUsageAttribution
 import ai.govbiz.core.aiusage.domain.AiUsageFeature
@@ -48,9 +48,9 @@ class SupportProgramConversationService(
                 AiSupportProgramConversationRequest(
                     SCHEMA_VERSION,
                     referenceDate.toString(),
-                    AiPiiMaskingHelper.mask(message, previousMessage = pendingClarification?.question),
+                    message,
                     context.toRequest(),
-                    pendingClarification?.let { AiSupportProgramPendingClarificationRequest(AiPiiMaskingHelper.mask(it.question), it.draftContext.toRequest()) },
+                    pendingClarification?.let { AiSupportProgramPendingClarificationRequest(it.question, it.draftContext.toRequest()) },
                     pendingProposal?.toRequest(),
                     lastSearch?.let { AiSupportProgramConversationLastSearchRequest(it.context.toRequest(), it.resultCount) },
                 ),
@@ -61,7 +61,11 @@ class SupportProgramConversationService(
         val updates = payload.updates?.takeIf { it.size <= 7 } ?: invalidResponse()
         val fields = HashSet<SupportProgramConversationField>()
         var proposed = pendingClarification?.draftContext ?: pendingProposal ?: context
-        val quotable = comparable(message)
+        val inspected = payload.maskedMessage ?: message
+        if ((payload.maskedMessage == null) != (payload.inputDigest == null) ||
+            !AiSearchInputHelper.matches(message, inspected, payload.inputDigest)
+        ) invalidResponse()
+        val quotable = comparable(inspected)
         for (update in updates) {
             if (update == null) invalidResponse()
             val field = SupportProgramConversationField.entries.firstOrNull { it.name == update.field } ?: invalidResponse()
@@ -153,14 +157,14 @@ class SupportProgramConversationService(
     }
 
     private fun SupportProgramConversationContext.toRequest() = AiSupportProgramConversationContextRequest(
-        query?.let(AiPiiMaskingHelper::mask),
+        query,
         acceptingOnly,
         companyConditions.let {
             AiSupportProgramConversationCompanyConditionsRequest(
-                it.region?.let(AiPiiMaskingHelper::mask),
-                it.industry?.let(AiPiiMaskingHelper::mask),
+                it.region,
+                it.industry,
                 it.establishedOn?.toString(),
-                it.supportPurpose?.let(AiPiiMaskingHelper::mask),
+                it.supportPurpose,
                 it.foundedYear,
             )
         },

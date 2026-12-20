@@ -132,6 +132,8 @@ def test_pending_question_only_applies_to_current_message():
         request = supervisor.decide.await_args.args[0]
         assert request.message == "[사업자등록번호]"
         assert request.search_query == "1234567891"
+        assert response.json()["maskedInput"]["message"] == request.message
+        assert "1234567890" not in response.text
 
 
 def test_extra_authority_or_tool_fields_are_rejected():

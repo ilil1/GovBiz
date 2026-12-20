@@ -225,6 +225,9 @@ class SupportProgramConversationResponse(BaseModel):
         default=None, alias="clarificationKind", exclude_if=lambda value: value is None,
     )
     answer: AnswerText | None = None
+    # 모델 출력과 분리한 내부 응답 필드. 치환 시에만 Core가 근거 문구를 검사하는 데 사용한다.
+    masked_message: str | None = Field(default=None, alias="maskedMessage", exclude_if=lambda v: v is None)
+    input_digest: str | None = Field(default=None, alias="inputDigest", exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def validate_response_contract(self) -> Self:

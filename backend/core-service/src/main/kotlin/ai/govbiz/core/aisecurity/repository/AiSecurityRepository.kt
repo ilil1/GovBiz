@@ -35,7 +35,8 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
             SecurityMetricDbRow(at.toLocalDate(), feature, it.stage, it.checks.toLong(), at,
                 it.nemo.toLong(), it.presidio.toLong(), it.masked.toLong(), it.jointChecks()?.toLong(),
                 it.cheezone.toLong(), it.cheezoneMs, it.cheezoneIncomplete.toLong(),
-                it.person.toLong(), it.address.toLong(), it.bankAccount.toLong())
+                it.person.toLong(), it.address.toLong(), it.bankAccount.toLong(),
+                it.email.toLong(), it.phone.toLong(), it.residentNumber.toLong(), it.businessNumber.toLong())
         })
         val tasks = checks.filter { it.task != null }.groupBy { requireNotNull(it.task) }.toSortedMap()
             .map { (task, rows) -> SecurityTaskDbRow(task, rows.sumOf { it.checks.toLong() }) }
@@ -61,7 +62,8 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
     fun metrics(from: LocalDate, to: LocalDate) = mapper.metrics(from, to).map {
         SecurityMetric(requireNotNull(it.date), requireNotNull(it.feature), requireNotNull(it.stage),
             it.checks, requireNotNull(it.lastReceivedAt), it.nemo, it.presidio, it.masked, it.joint,
-            it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.person, it.address, it.bankAccount)
+            it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.person, it.address, it.bankAccount,
+            it.email, it.phone, it.residentNumber, it.businessNumber)
     }
 
     fun taskChecks(from: LocalDate, to: LocalDate) =

@@ -1,6 +1,7 @@
 package ai.govbiz.core.supportprogram.facade
 
 import ai.govbiz.core._common.exception.AiServiceCallException
+import ai.govbiz.core.supportprogram.helper.AiSearchInputHelper
 import ai.govbiz.core.supportprogram.client.ai.AiSupportProgramIndexClient
 import ai.govbiz.core.supportprogram.client.ai.dto.AiSupportProgramIndexReferenceRequest
 import ai.govbiz.core.supportprogram.client.ai.dto.AiSupportProgramIndexSearchRequest
@@ -47,7 +48,7 @@ class AiSupportProgramRetrievalFacade(
             fun invalid(): Nothing = throw AiServiceCallException.invalidResponse(
                 "AI Service semantic search violated the internal contract", null,
             )
-            if (payload.query != query) invalid()
+            if (!AiSearchInputHelper.matches(query, payload.query, payload.inputDigest)) invalid()
             val matches = payload.matches ?: invalid()
             if (matches.size != minOf(SupportProgramRankingFacade.MAX_CANDIDATES, eligiblePrograms.size)) invalid()
             val seen = HashSet<String>()

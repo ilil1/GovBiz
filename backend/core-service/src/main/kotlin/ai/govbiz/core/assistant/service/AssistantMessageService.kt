@@ -1,6 +1,5 @@
 package ai.govbiz.core.assistant.service
 
-import ai.govbiz.core._common.helper.AiPiiMaskingHelper
 import ai.govbiz.core._common.exception.AiServiceCallException
 import ai.govbiz.core.account.domain.Account
 import ai.govbiz.core.assistant.client.AiAssistantClient
@@ -43,7 +42,7 @@ import ai.govbiz.core.aiusage.domain.AiUsageFeature
 import ai.govbiz.core.aiusage.helper.AiUsageContextHelper
 
 /**
- * 도우미 자유 질문 한 건을 처리합니다. 개인 정보를 가린 질문을 AI Service에 한 번 보내 의도를 받고,
+ * 도우미 자유 질문 한 건을 처리합니다. AI Service가 질문과 이력을 가리고 의도를 분류하면,
  * 의도에 따라 Core가 회원 자료(관심 공고함·받은 제안함·기업)를 읽어 답을 만들거나 기존 화면으로 안내합니다.
  * `app.assistant.agent-enabled`가 켜지면 분류 대신 도구 에이전트를 부르고, 에이전트가 회원 자료를 읽어 만든
  * 답과 카드를 형식·경로 허용 목록으로 다시 검증해 씁니다. 대화 전문은 저장하지 않습니다.
@@ -126,11 +125,8 @@ class AssistantMessageService(
     private fun toRequest(account: Account?, question: AssistantQuestion): AiAssistantAnswerRequest =
         AiAssistantAnswerRequest(
             SCHEMA_VERSION,
-            AiPiiMaskingHelper.mask(question.message, previousMessage = question.history.lastOrNull()?.content).take(MESSAGE_MAX),
-            question.history.mapIndexed { index, item ->
-                val previous = question.history.getOrNull(index - 1)?.content
-                AiAssistantHistoryMessage(item.role.name, AiPiiMaskingHelper.mask(item.content, previousMessage = previous).take(HISTORY_MAX))
-            },
+            question.message,
+            question.history.map { AiAssistantHistoryMessage(it.role.name, it.content) },
             AiAssistantSession(account != null, account?.company != null),
             AiAssistantContext(question.context.route, question.context.programSelected),
             question.helpEntries.map {
@@ -380,7 +376,6 @@ class AssistantMessageService(
         const val SCHEMA_VERSION = "govbiz-assistant-v1"
         const val AGENT_SCHEMA_VERSION = "govbiz-assistant-agent-v1"
         const val MESSAGE_MAX = 500
-        const val HISTORY_MAX = 1000
         const val ANSWER_MAX = 600
         const val SHORT_MAX = 160
         const val REASON_MAX = 200

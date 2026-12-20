@@ -294,7 +294,13 @@ describe('AI 보안 모니터링', () => {
     expect(metric('마스킹')).toBe('3건')
     expect(metric('입력 마스킹')).toBe('1건')
     expect(metric('도구 결과 마스킹')).toBe('2건')
+    expect(metric('최종 답변 차단')).toBe('1건')
     expect(metric('이름 탐지')).toBe('2건')
+    expect(metric('이메일 탐지')).toBe('3건')
+    expect(metric('전화번호 탐지')).toBe('2건')
+    expect(metric('주민등록번호 탐지')).toBe('0건')
+    expect(metric('사업자등록번호 탐지')).toBe('1건')
+    expect(screen.getByText(/질문·대화 이력·검색 조건·도구 결과/)).toBeTruthy()
     fireEvent.click(screen.getByText(/탐지 성능 비교 · 합성 문장/))
     expect(screen.getByRole('table', { name: '개인정보 탐지 성능 비교' })).toBeTruthy()
     expect(screen.getByText('최종 답변 · Presidio')).toBeTruthy()
@@ -443,6 +449,22 @@ describe('AI 보안 모니터링', () => {
     fireEvent.click(screen.getByRole('button', { name: '새로고침' }))
     await screen.findByText(/보안 통계를 불러오지 못했습니다/)
     expect(screen.queryByText('전체 차단')).toBeNull()
+  })
+
+  it('이전 서버가 보내지 않은 유형은 0건과 구별한다', async () => {
+    const data = securityFixture()
+    data.protection.privacy = { inputMasked: 1, person: 2, address: 1, bankAccount: 0 }
+    mount(() => response(data))
+    await screen.findByText(/조회 완료/)
+    expect(metric('이메일 탐지')).toBe('미집계')
+    expect(metric('계좌번호 탐지')).toBe('0건')
+  })
+
+  it('단일 유형의 탐지 수가 Presidio 검사 수보다 많으면 거부한다', async () => {
+    const data = securityFixture()
+    data.protection.privacy!.email = data.protection.presidioChecks + 1
+    mount(() => response(data))
+    await screen.findByText(/보안 통계를 불러오지 못했습니다/)
   })
 
   it('마스킹 집계가 정상 처리한 도구 결과 수를 넘으면 표시하지 않는다', async () => {

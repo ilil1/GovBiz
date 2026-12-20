@@ -4,7 +4,7 @@ from langchain_core.messages import ToolMessage
 
 from app.assistant_agent.errors import ToolCallError
 from app.assistant_agent.models import AssistantPrincipal
-from app.assistant_agent.tools import CoreToolClient, build_tools, sanitize
+from app.assistant_agent.tools import CoreToolClient, _package, build_tools, sanitize
 from tests.assistant_agent.fakes import FakeCoreTools
 
 
@@ -91,6 +91,28 @@ def test_presidio_keeps_the_existing_tool_redaction_formats():
     assert sanitize(fields) == ["[이메일]", "[사업자등록번호]", "[사업자등록번호]", "[사업자등록번호]"]
     # 두 형식 모두에 해당하는 값은 구체적인 전화번호 패턴을 우선한다.
     assert sanitize("0000000000") == "[전화번호]"
+
+
+@pytest.mark.anyio
+async def test_tool_privacy_failure_does_not_pass_or_log_the_original(monkeypatch, caplog):
+    def unavailable(text, **kwargs):
+        raise RuntimeError(text)
+
+    monkeypatch.setattr("app.assistant_agent.tools.mask_tool_text", unavailable)
+    text = "contact@example.invalid"
+    with pytest.raises(ToolCallError, match="privacy check failed") as failure:
+        await _package({"body": text})
+    assert text not in str(failure.value) + caplog.text
+
+
+@pytest.mark.parametrize(("field", "limit"), [("body", 600), ("introduction", 300)])
+def test_tool_fields_are_masked_before_clipping_even_if_a_contact_crosses_the_limit(field, limit):
+    text = "x " * (limit // 2 - 3) + "testmail@example.invalid " + "x " * 30
+    kinds = set()
+    result = sanitize({field: text}, kinds=kinds)[field]
+    assert kinds == {"EMAIL_ADDRESS"}
+    assert "[이메일]" in result and "testm" not in result
+    assert result.endswith("…") and len(result) <= limit + 1
 
 
 def test_sanitize_masks_pii_strips_urls_truncates_and_keeps_identifiers():

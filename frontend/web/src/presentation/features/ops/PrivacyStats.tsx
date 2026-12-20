@@ -17,20 +17,29 @@ export function PrivacyStats({ protection }: { protection: SecurityOverview['pro
       <span className="sec-joint">Presidio · KoMask</span>
     </div>
     {privacy ? <>
-      <dl>
-        {([
-          ['입력 마스킹', privacy.inputMasked], ['도구 결과 마스킹', masked - privacy.inputMasked],
-          ['이름 탐지', privacy.person], ['상세 주소 탐지', privacy.address], ['계좌번호 탐지', privacy.bankAccount],
-        ] as const).map(([name, count]) =>
-          <div key={name}><dt>{name}</dt><dd>{number(count)}건</dd></div>)}
+      <dl className="sec-privacy-actions" aria-label="단계별 개인정보 처리">
+        <div><dt>입력 마스킹</dt><dd>{number(privacy.inputMasked)}건</dd></div>
+        <div><dt>도구 결과 마스킹</dt><dd>{number(masked - privacy.inputMasked)}건</dd></div>
+        <div><dt>최종 답변 차단</dt><dd>{number(protection.blocks.PRESIDIO)}건</dd></div>
       </dl>
-      <p className="sec-note">선택한 기간의 검사 기준입니다. 한 검사에서 같은 유형은 한 번만 세고, 여러 유형은 각각 셉니다.
-        유형별 집계는 적용 이후 기록에 한합니다. 이메일·전화번호 등도 마스킹 합계에 포함됩니다.</p>
+      <div>
+        <h3>유형별 탐지</h3>
+        <dl className="sec-privacy-types" aria-label="개인정보 유형별 탐지">
+          {([
+            ['이름', privacy.person], ['상세 주소', privacy.address], ['계좌번호', privacy.bankAccount],
+            ['이메일', privacy.email], ['전화번호', privacy.phone], ['주민등록번호', privacy.residentNumber],
+            ['사업자등록번호', privacy.businessNumber],
+          ] as const).map(([name, count]) =>
+            <div key={name}><dt>{name} 탐지</dt><dd>{count == null ? '미집계' : number(count) + '건'}</dd></div>)}
+        </dl>
+      </div>
+      <p className="sec-note">한 검사에서 이메일 두 개와 전화번호 한 개를 가리면 마스킹 1건, 이메일 탐지 1건, 전화번호 탐지 1건으로 셉니다.
+        유형별 건수는 각 유형의 집계를 시작한 이후부터 표시합니다.</p>
     </> : <p className="sec-note">현재 서버는 유형별 집계를 제공하지 않습니다.</p>}
     <details>
       <summary>탐지 성능 비교 · 합성 문장 {benchmark.samples}개</summary>
       <p className="sec-note">조회 기간과 무관한 오프라인 평가입니다. 개인정보가 없는 문장 {benchmark.negatives}개를 포함하며,
-        유형과 시작·끝 위치가 모두 맞아야 정탐으로 셉니다.</p>
+        유형과 시작·끝 위치가 모두 맞아야 정탐으로 셉니다. KoMask와 문맥 검사를 적용한 방식에는 이름·상세 주소·계좌번호가 추가됩니다.</p>
       <div className="sec-benchmark-scroll">
         <table aria-label="개인정보 탐지 성능 비교">
           <thead><tr>{['탐지 방식', '정탐', '오탐', '누락', '정밀도', '재현율', 'F1', '평균', 'P95'].map(h =>

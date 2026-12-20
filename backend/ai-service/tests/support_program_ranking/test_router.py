@@ -1,3 +1,4 @@
+from hashlib import sha256
 import json
 
 import pytest
@@ -650,6 +651,22 @@ def test_rejects_invalid_requests(mutation) -> None:  # type: ignore[no-untyped-
         "/internal/v1/support-program-rankings/rank",
         json=body,
     ).status_code == 422
+
+
+def test_ranking_protects_query_and_company_text_before_sending_and_returning_results():
+    agent = SuccessfulAgent()
+    body = request_body()
+    raw, safe = "수출 demo@example.invalid", "수출 [이메일]"
+    body["originalQuery"] = raw
+    body["companyConditions"] = {"region": "서울", "supportPurpose": "인증 010-0000-0000", "referenceDate": "2026-09-07"}
+    with TestClient(create_app(settings=TEST_SETTINGS, support_program_recommendation_agent=agent)) as client:
+        response = client.post("/internal/v1/support-program-rankings/rank", json=body)
+    assert response.status_code == 200
+    assert agent.requests[0].original_query == response.json()["originalQuery"] == safe
+    assert agent.requests[0].company_conditions.support_purpose == "인증 [전화번호]"
+    assert response.json()["inputDigest"] == sha256((raw + "\0" + safe).encode()).hexdigest()
+    row = next(row for row in json.loads(response.headers["x-govbiz-ai-security"]) if row["stage"] == "input")
+    assert row["masked"] == row["email"] == row["phone"] == 1
 
 
 def test_forwards_normalized_confirmed_company_conditions_to_the_existing_agent() -> None:

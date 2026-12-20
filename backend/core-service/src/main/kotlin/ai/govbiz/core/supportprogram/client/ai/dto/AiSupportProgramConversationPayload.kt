@@ -10,6 +10,8 @@ data class AiSupportProgramConversationPayload(
     @param:JsonProperty(required = true) val clarificationQuestion: String?,
     val answer: String? = null,
     val clarificationKind: String? = null,
+    val maskedMessage: String? = null,
+    val inputDigest: String? = null,
 )
 
 data class AiSupportProgramConversationUpdatePayload(

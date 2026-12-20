@@ -1,6 +1,5 @@
 package ai.govbiz.core.govagent.service
 
-import ai.govbiz.core._common.helper.AiPiiMaskingHelper
 import ai.govbiz.core._common.domain.RegionDictionary
 import ai.govbiz.core._common.exception.AiServiceCallException
 import ai.govbiz.core.account.domain.Account
@@ -60,7 +59,8 @@ class GovAgentService(
                 result.evidence?.let { appendLine("답변 상태: ${it.answerStatus.name}"); appendLine(it.answer) }
                 result.interpretation?.let {
                     appendLine("검색 해석: ${it.status.name}")
-                    appendLine("제안 검색어: ${it.proposedContext.query.orEmpty()}")
+                    // 제안에는 기존 검색 초안의 원문도 남을 수 있으므로 운영 표본에는 설정 여부만 적는다.
+                    appendLine("제안 검색어 설정: ${!it.proposedContext.query.isNullOrBlank()}")
                     appendLine("접수 중만: ${it.proposedContext.acceptingOnly}")
                     it.clarificationQuestion?.let(::appendLine)
                     it.answer?.let(::appendLine)
@@ -77,13 +77,15 @@ class GovAgentService(
     }
 
     private fun decideAndRun(account: Account, clientIp: String, question: GovAgentQuestion, sampleProduction: Boolean): GovAgentResult {
-        val request = AiGovAgentRequest(
-            AiPiiMaskingHelper.mask(question.message, previousMessage = question.pendingClarification?.question),
+        val input = AiGovAgentRequest(
+            question.message,
             question.selectedProgram != null,
-            question.context.query?.let(AiPiiMaskingHelper::mask),
-            question.pendingClarification?.question?.let(AiPiiMaskingHelper::mask),
+            question.context.query,
+            question.pendingClarification?.question,
         )
-        val decision = client.decide(request)
+        val decision = client.decide(input)
+        // AI가 치환한 경우 근거 검증, 후속 공고 답변, 운영 표본 모두 모델이 본 문장으로 처리한다.
+        val request = decision.maskedInput ?: input
         if (decision.action != "PARTNERS" && decision.partnerConditions != null) {
             throw AiServiceCallException.invalidResponse("Partner conditions outside PARTNERS", null)
         }

@@ -1,8 +1,9 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import Field
 
-from app.ai_security import inspect_input, inspect_text
+from app.ai_security import inspect_input, inspect_text, masked_input_digest
 from app.support_program_evidence.answer_service import (
     SupportProgramEvidenceAnswerService,
 )
@@ -57,7 +58,11 @@ async def index_chunks(
         ) from error
 
 
-@router.post("/search", response_model=SupportProgramEvidenceSearchResponse)
+class EvidenceSearchResult(SupportProgramEvidenceSearchResponse):
+    input_digest: str | None = Field(default=None, alias="inputDigest", exclude_if=lambda v: v is None)
+
+
+@router.post("/search", response_model=EvidenceSearchResult)
 async def search_evidence(
     payload: SupportProgramEvidenceSearchRequest,
     request: Request,
@@ -65,10 +70,14 @@ async def search_evidence(
         SupportProgramEvidenceService,
         Depends(get_support_program_evidence_service),
     ],
-) -> SupportProgramEvidenceSearchResponse:
-    payload = await inspect_input(payload, "question")
+) -> EvidenceSearchResult:
+    safe = await inspect_input(payload, "question")
     try:
-        return await service.search(payload, **remote_parent(request.headers.get("traceparent")))
+        result = await service.search(safe, **remote_parent(request.headers.get("traceparent")))
+        return EvidenceSearchResult(
+            question=result.question, matches=result.matches,
+            input_digest=masked_input_digest(payload.question, safe.question),
+        )
     except SupportProgramEvidenceError as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

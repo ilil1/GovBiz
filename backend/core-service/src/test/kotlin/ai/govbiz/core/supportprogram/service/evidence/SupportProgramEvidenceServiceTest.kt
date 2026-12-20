@@ -70,13 +70,13 @@ class SupportProgramEvidenceServiceTest {
     }
 
     @Test
-    fun masksQuestionBeforeEvidenceRetrievalAndGeneration() {
+    fun onlyTrimsQuestionBeforeInternalEvidenceSearch() {
         val program = SupportProgramTestHelper.catalogProgram("PBLN_TEST").program
         val cached = document(program, LocalDateTime.of(2026, 9, 5, 11, 0))
         doReturn(program).`when`(detailService).get("BIZINFO", "PBLN_TEST")
         doReturn(cached).`when`(repository).findPresentSourceDocument("BIZINFO", "PBLN_TEST")
         doReturn(answer()).`when`(aiEvidenceFacade).answer(
-            "신청 기간 [이메일] [주민등록번호]", SupportProgramEvidenceChunker.chunk(cached), program.sourceUrl, BIZINFO_LABEL,
+            "신청 기간 demo@example.invalid 000000-1000000", SupportProgramEvidenceChunker.chunk(cached), program.sourceUrl, BIZINFO_LABEL,
         )
 
         assertEquals(answer(), service.answer("BIZINFO", "PBLN_TEST", " 신청 기간 demo@example.invalid 000000-1000000 "))

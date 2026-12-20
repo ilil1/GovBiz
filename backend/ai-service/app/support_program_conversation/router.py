@@ -4,7 +4,7 @@ from time import perf_counter
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from app.ai_security import inspect_input
+from app.ai_security import inspect_input, masked_input_digest
 from app.support_program_conversation.errors import (
     SupportProgramConversationError, SupportProgramConversationTimeoutError,
 )
@@ -27,9 +27,17 @@ async def interpret_support_program_conversation(
 ) -> SupportProgramConversationResponse:
     started = perf_counter()
     pending = payload.pending_clarification
-    payload = await inspect_input(payload, "message", previous_message=pending.question if pending else None)
+    safe = await inspect_input(
+        payload, "message", "context", "pending_clarification", "pending_proposal", "last_search",
+        previous_message=pending.question if pending else None,
+    )
     try:
-        return await service.interpret(payload)
+        result = await service.interpret(safe)
+        if safe.message == payload.message:
+            return result
+        return result.model_copy(update={
+            "masked_message": safe.message, "input_digest": masked_input_digest(payload.message, safe.message),
+        })
     except SupportProgramConversationError as error:
         timed_out = isinstance(error, SupportProgramConversationTimeoutError)
         # Only failure kind, exception class and elapsed time; never request/model text or a traceback.

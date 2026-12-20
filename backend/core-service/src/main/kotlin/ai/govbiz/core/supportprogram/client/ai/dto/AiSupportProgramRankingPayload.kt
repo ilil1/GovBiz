@@ -7,6 +7,7 @@ data class AiSupportProgramRankingPayload(
     val rankings: List<AiScoredSupportProgramPayload?>?,
     /** 추천에서 뺀 후보 수입니다. 이 필드를 보내기 전 AI Service 응답은 null입니다. */
     val exclusionCounts: AiSupportProgramRankingExclusionsPayload? = null,
+    val inputDigest: String? = null,
 )
 
 data class AiSupportProgramRankingExclusionsPayload(

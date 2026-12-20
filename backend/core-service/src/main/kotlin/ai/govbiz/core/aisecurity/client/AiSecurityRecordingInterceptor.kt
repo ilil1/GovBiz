@@ -1,6 +1,5 @@
 package ai.govbiz.core.aisecurity.client
 
-import ai.govbiz.core._common.helper.AiPiiMaskingHelper
 import ai.govbiz.core._common.helper.AiTraceIdHelper
 import ai.govbiz.core.aisecurity.client.dto.AiSecurityCountPayload
 import ai.govbiz.core.aisecurity.client.dto.AiSecurityReviewPayload
@@ -11,6 +10,7 @@ import ai.govbiz.core.aisecurity.domain.SecurityReviewContext
 import ai.govbiz.core.aisecurity.domain.SecurityStage
 import ai.govbiz.core.aisecurity.domain.SecurityTask
 import ai.govbiz.core.aisecurity.domain.StageChecks
+import ai.govbiz.core.aisecurity.helper.ReviewExcerptMaskingHelper
 import ai.govbiz.core.aisecurity.service.SecurityMonitoringService
 import java.util.Base64
 import org.slf4j.LoggerFactory
@@ -35,7 +35,7 @@ class AiSecurityRecordingInterceptor(
         val raw = response.headers.getFirst("X-GovBiz-AI-Security") ?: return response
         val feature = SecurityFeature.of(request.uri.path)
         try {
-            require(raw.length <= 2048)
+            require(raw.length <= 4096)
             val checks = json.readValue(raw, Array<AiSecurityCountPayload>::class.java).map {
                 // policy는 세부 사유를 포함한 합계다. 구버전의 차단과 분류되지 않은 건만 POLICY로 남긴다.
                 val violations = mapOf(
@@ -57,7 +57,8 @@ class AiSecurityRecordingInterceptor(
                     BlockReason.POLICY to it.policy - detailed.toInt(),
                 ), it.nemo, it.presidio, it.masked, it.joint,
                     it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.detections,
-                    it.person, it.address, it.bankAccount, it.task?.let(SecurityTask::valueOf))
+                    it.person, it.address, it.bankAccount, it.task?.let(SecurityTask::valueOf),
+                    it.email, it.phone, it.residentNumber, it.businessNumber)
             }
             val context = response.headers.getFirst(REVIEW_HEADER)?.let { reviewContext(it, checks, request.uri.path) }
             service.record(feature, checks, AiTraceIdHelper.resolve(request, response), context)
@@ -101,8 +102,9 @@ class AiSecurityRecordingInterceptor(
     private fun excerpt(value: String?, limit: Int): String? {
         if (value.isNullOrBlank()) return null
         require(value.codePointCount(0, value.length) <= limit && value.none(Char::isISOControl))
-        if (CREDENTIAL.containsMatchIn(value)) return "[인증정보 포함 · 비공개]"
-        return AiPiiMaskingHelper.mask(value, maskAllTenDigits = true)
+        val masked = ReviewExcerptMaskingHelper.mask(value)
+        if (CREDENTIAL.containsMatchIn(value) || CREDENTIAL.containsMatchIn(masked)) return "[인증정보 포함 · 비공개]"
+        return masked.takeIf { it.codePointCount(0, it.length) <= limit }
     }
 
     private companion object {

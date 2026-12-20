@@ -1,4 +1,5 @@
 import asyncio
+from hashlib import sha256
 import json
 import logging
 import re
@@ -30,6 +31,58 @@ def test_http_to_service_to_agent_to_response(request_data, output_data):
     assert len(model.calls) == 1
 
 
+@pytest.mark.parametrize("pending", ["pendingClarification", "pendingProposal"])
+def test_presidio_masks_all_search_text_before_model_and_reports_each_kind_once(
+    request_data, output_data, pending, caplog,
+):
+    context = request_data["context"]
+    context["query"] = "수출 demo@example.invalid"
+    context["companyConditions"].update(
+        region="서울 010-0000-0000", industry="제조 000000-1000000", supportPurpose="인증 000-00-00000",
+    )
+    request_data["lastSearch"] = {"context": context, "resultCount": 3}
+    request_data[pending] = ({"question": "문의 help@example.invalid", "draftContext": context}
+                             if pending == "pendingClarification" else context)
+    model = ResponsesChatStub([[response_message(json.dumps(output_data, ensure_ascii=False))]])
+    agent = SupportProgramConversationAgent(model=model.model, model_timeout_seconds=2, run_timeout_seconds=3)
+    with TestClient(create_app(settings=SETTINGS, support_program_conversation_agent=agent)) as client:
+        response = client.post(PATH, json=request_data, headers={"x-govbiz-ai-review": "v1"})
+    assert response.status_code == 200
+    sent = json.loads(model.first_call.input[0]["content"])
+    assert sent["context"]["query"] == "수출 [이메일]"
+    company = sent["context"]["companyConditions"]
+    assert company["region"] == "서울 [전화번호]" and company["industry"] == "제조 [주민등록번호]"
+    assert company["supportPurpose"] == "인증 [사업자등록번호]" and company["establishedOn"] == "2024-01-01"
+    assert sent["lastSearch"] == {"context": sent["context"], "resultCount": 3}
+    if pending == "pendingClarification":
+        assert sent[pending] == {"question": "문의 [이메일]", "draftContext": sent["context"]}
+    else:
+        assert sent[pending] == sent["context"]
+    row, = json.loads(response.headers["x-govbiz-ai-security"])
+    for field in ("checks", "presidio", "masked", "phone", "email", "residentNumber", "businessNumber"):
+        assert row[field] == 1
+    for private in ("@example.invalid", "010-0000-0000", "000000-1000000", "000-00-00000"):
+        assert private not in str(sent) + str(response.headers) + response.text + caplog.text
+
+
+def test_presidio_failure_stops_request_without_echoing_raw_input(request_data, monkeypatch, caplog):
+    from app import ai_guardrails
+
+    def unavailable(text, **kwargs):
+        raise RuntimeError(text)
+
+    monkeypatch.setattr(ai_guardrails, "mask_tool_text", unavailable)
+    request_data["message"] = "private@example.invalid"
+    model = ResponsesChatStub([])
+    agent = SupportProgramConversationAgent(model=model.model, model_timeout_seconds=1, run_timeout_seconds=2)
+    with TestClient(create_app(settings=SETTINGS, support_program_conversation_agent=agent)) as client:
+        response = client.post(PATH, json=request_data)
+        invalid = client.post(PATH, json={**request_data, "extra": request_data["message"]})
+    assert response.status_code == 503 and invalid.status_code == 422
+    assert request_data["message"] not in response.text + invalid.text + caplog.text
+    assert not model.calls
+
+
 def test_pending_business_question_masks_only_the_reply_before_model_call(request_data, output_data):
     request_data["message"] = "1234567890"
     request_data["pendingClarification"] = {"question": "사업자 등록 번호는요?", "draftContext": request_data["context"]}
@@ -40,6 +93,9 @@ def test_pending_business_question_masks_only_the_reply_before_model_call(reques
         response = client.post(PATH, json=request_data)
     assert response.status_code == 200
     assert json.loads(model.first_call.input[0]["content"])["message"] == "[사업자등록번호]"
+    assert response.json()["maskedMessage"] == "[사업자등록번호]"
+    assert response.json()["inputDigest"] == sha256("1234567890\0[사업자등록번호]".encode()).hexdigest()
+    assert request_data["message"] not in response.text
 
 
 @pytest.mark.parametrize("mutation", [{"message": " "}, {"schemaVersion": "v0"}, {"history": []}, {"referenceDate": "2026-02-30"}])

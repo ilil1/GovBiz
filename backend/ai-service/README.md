@@ -24,7 +24,7 @@ docker build -f backend/ai-service/Dockerfile -t govbiz-ai-service .
 `APPLICATION`은 선택 공고의 신청 준비 화면을 대화 안에 연결하는 경로입니다. 양식 분석·준비 건 생성은 사용자의 버튼 실행 뒤 기존 API가 처리하며,
 supervisor가 직접 신청서·작업을 생성하지 않습니다. 제출 서류에 관한 원문 질문은 `EVIDENCE`, 기관 제출·삭제·일괄 실행은 `UNSUPPORTED`입니다.
 `COMBINATION_REVIEW`는 두 공고의 동시 지원·수혜 검토 입력 화면을 연결하며, 선택 공고 없이도 분류합니다. 사용자가 두 공고와 상황을 확인하고 실행해야 기존 검토 API가 분석을 접수합니다.
-`PARTNERS`이면 같은 응답의 `partnerConditions`에 사용자가 이번 말에서 직접 밝힌 찾는 역할·지역(17개 짧은 시·도 이름)·분야 말(최대 3개)·"이 공고" 근거를 담고, 다른 경로에서는 null입니다(추가 호출 없음). 각 값의 근거 문구는 Core가 원문과 다시 대조하고, 모집글 추천은 Core가 AI 없이 계산합니다. 제안 발송·모집글 작성은 실행하지 않습니다.
+`PARTNERS`이면 같은 응답의 `partnerConditions`에 사용자가 이번 말에서 직접 밝힌 찾는 역할·지역(17개 짧은 시·도 이름)·분야 말(최대 3개)·"이 공고" 근거를 담고, 다른 경로에서는 null입니다(추가 호출 없음). 각 값의 근거 문구는 Core가 모델이 본 질문과 대조하고, 모집글 추천은 Core가 AI 없이 계산합니다. 제안 발송·모집글 작성은 실행하지 않습니다.
 현재 메시지의 작업 의도를 이전 검색어·보류 질문보다 우선합니다. 공고 미선택은 검색으로 전환할 이유가 아니며,
 신청 준비 요청은 `APPLICATION`으로 분류한 뒤 Core가 공고 선택을 안내합니다. 검색 질문에 대한 짧은 답변에는 기존 검색 문맥을 사용합니다.
 한 턴에 한 기능을 위임하는 초기 supervisor이며 A2A, 새 프레임워크, 자유로운 도구 호출 루프는 추가하지 않습니다.
@@ -262,7 +262,7 @@ classify(nano, 구조화) ─┬─ PRODUCT_HELP·SEARCH·PROGRAM_QUESTION·OUT_
 
 - 도구는 `app/assistant_agent/tools.py`의 세 개(`get_my_company_profile`, `search_partner_recruitments`, `list_saved_programs`)이며
   Core `GET /internal/v1/assistant/tools/*`를 `X-Internal-Token`(공유 비밀)과 `X-Assistant-Tool-Token`(계정 묶음 단기 토큰)으로 부릅니다.
-  전부 읽기 전용이고 결과는 개인정보·URL을 다시 가리고 600자로 잘라 `<data>`로만 씁니다. 도구 실패는 예외가 아니라 `toolCalls[].ok=false`와
+  전부 읽기 전용이고 결과의 개인정보·URL을 가린 뒤 기업 소개는 300자, 일반 본문은 600자로 제한해 `<data>`로만 씁니다. 도구 실패는 `toolCalls[].ok=false`와
   강등된 문장("지금은 자료를 확인하지 못했어요")입니다.
 - `plan`과 `run_tools`는 `tools_for_intent`에서 질문 의도별로 같은 도구 목록을 받습니다.
   파트너 검색은 내 기업과 모집글 조회, 내 기업 확인은 내 기업 조회, 관심 공고 현황은 관심 공고 목록 조회만 허용합니다.
@@ -1101,6 +1101,10 @@ NeMo는 입력·출력 패턴과 도구 등록 여부, 인자 스키마, 호출�
 Presidio AnalyzerEngine이 기존 패턴과 [ChungRyeung의 KoMask](https://huggingface.co/chungryeung/korean-pii-koelectra-small-ner-komask) 인식기를 함께 실행한다.
 한국어 NER 모델은 자체 토크나이저를 사용하며 이름, 상세 주소, 계좌번호 후보에 한국어 문맥 규칙을 적용한다.
 공고 질의·도우미 대화와 도구 결과의 개인정보는 AnonymizerEngine으로 가리고 주요 답변에 탐지되면 차단한다.
+Core에서 받은 검색어와 기업 조건(지역·업종·지원 목적), 확인 질문과 초안, 대기 중인 제안, 직전 검색도 같은 방식으로 검사한다.
+입력 검사 실패 시 모델을 호출하지 않고 503을 반환한다. 요청 형식 오류는 422와 `INVALID_REQUEST`만 반환한다.
+치환이 있으면 Gov 에이전트는 검사한 `maskedInput`을, 검색 관련 응답은 가린 문장과 대조용 `inputDigest`를 Core에만 반환한다.
+내부 HTTP 본문·헤더와 쿼리 문자열은 Langfuse 내보내기에서 제외한다.
 모델은 `KOMASK_MODEL_DIR`(기본 `.data/komask`, Docker `/opt/komask`)에서 시작 시 검증한다.
 ONNX INT8, 토크나이저, 라벨, LICENSE, NOTICE를 고정했으며 누락·변조 시 기동을 중단한다.
 [오프라인 평가](../../evaluation/privacy/README.md)는 유형과 위치를 대조한다.
@@ -1121,6 +1125,8 @@ CheezOne은 질문, 공고 제목·본문, 신청서 문구처럼 읽을 수 있
 
 검사를 수행한 HTTP 응답의 `X-GovBiz-AI-Security`에 단계별로 전체 검사 수(`checks`),
 엔진별 검사 참여 수(`nemo`, `presidio`, `cheezone`), 두 엔진 이상의 공동 검사 수(`joint`), 마스킹한 결과 수(`masked`)와 사유별 차단 수를 담는다.
+Presidio가 찾은 `person`, `address`, `bankAccount`, `email`, `phone`, `residentNumber`, `businessNumber`는 검사당 유형별 한 번씩 센다.
+예를 들어 이메일과 전화번호를 한 번에 가리면 두 유형이 각각 1건이고 `masked`는 1건이다.
 복합 질문 도구 검사 행은 `stage`와 `task` 조합으로 나뉩니다. 작업 코드는 실행 시점에 정하며 원문이나 도구 인자를 넣지 않습니다.
 일반 질문과 복합 질문 전체의 입력·최종 출력 검사는 `task`가 없습니다.
 도구 규칙 위반 합계(`policy`)에는 미등록 도구(`toolNotAllowed`), 질문 의도 불일치(`intentMismatch`),

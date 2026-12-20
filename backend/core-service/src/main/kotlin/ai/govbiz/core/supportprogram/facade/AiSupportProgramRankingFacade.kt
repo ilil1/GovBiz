@@ -1,6 +1,7 @@
 package ai.govbiz.core.supportprogram.facade
 
 import ai.govbiz.core._common.exception.AiServiceCallException
+import ai.govbiz.core.supportprogram.helper.AiSearchInputHelper
 import ai.govbiz.core.supportprogram.client.ai.AiSupportProgramRankingClient
 import ai.govbiz.core.supportprogram.client.ai.dto.AiSupportProgramEligibility
 import ai.govbiz.core.supportprogram.client.ai.dto.AiScoredSupportProgramPayload
@@ -109,7 +110,7 @@ class AiSupportProgramRankingFacade(
         candidates: List<CatalogSupportProgram>,
         request: AiSupportProgramRankingRequest,
     ): List<SupportProgram>? {
-        if (payload.originalQuery != expectedQuery || payload.scoringVersion != SCORING_VERSION) {
+        if (!AiSearchInputHelper.matches(expectedQuery, payload.originalQuery, payload.inputDigest) || payload.scoringVersion != SCORING_VERSION) {
             return null
         }
         val rankings = payload.rankings ?: return null

@@ -98,6 +98,13 @@ def test_empty_search_returns_contract_without_network(client):
     assert response.json() == {"query": "서울 AI", "matches": []}
 
 
+def test_index_search_associates_the_masked_query_without_returning_original(client):
+    raw, safe = "수출 demo@example.invalid", "수출 [이메일]"
+    response = client.post("/internal/v1/support-program-index/search", json={"query": raw, "eligibleDocuments": [], "limit": 20})
+    assert response.status_code == 200
+    assert response.json() == {"query": safe, "matches": [], "inputDigest": sha256((raw + "\0" + safe).encode()).hexdigest()}
+
+
 @pytest.mark.parametrize("length", [501, 1_000])
 def test_internal_query_accepts_company_condition_context_without_network(client, length):
     query = "가" * length

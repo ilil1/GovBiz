@@ -45,6 +45,16 @@ class AiSecurityRecordingInterceptorTest {
     )
 
     @Test
+    fun recordsEachIdentifierOnceEvenWhenTheSameCheckMasksSeveralTypes() {
+        server.expect(requestTo(path)).andRespond(withStatus(HttpStatus.OK)
+            .header("X-GovBiz-AI-Security", """[{"stage":"input","checks":1,"presidio":1,"masked":1,"email":1,"phone":1,"residentNumber":1,"businessNumber":1}]"""))
+        client.post().uri(path).retrieve().toBodilessEntity()
+        Mockito.verify(repository).record(at, SecurityFeature.EVIDENCE, listOf(
+            counts(SecurityStage.INPUT).copy(presidio = 1, masked = 1, email = 1, phone = 1, residentNumber = 1, businessNumber = 1),
+        ), null)
+    }
+
+    @Test
     fun keepsTaskBoundariesForChecksInTheSameStage() {
         val url = "http://ai.test/internal/v1/assistant/agent"
         val header = """[{"stage":"tool_call","task":"SAVED_PROGRAMS","checks":1,"nemo":1,"joint":0},
@@ -233,6 +243,8 @@ class AiSecurityRecordingInterceptorTest {
             """[{"stage":"tool","checks":3,"nemo":3,"policy":1,"nameMismatch":1,"resultIdError":1}]""",
             """[{"stage":"output","checks":1,"presidio":2}]""",
             """[{"stage":"input","checks":1,"presidio":1,"person":2}]""",
+            """[{"stage":"input","checks":1,"presidio":1,"phone":2}]""",
+            """[{"stage":"output","checks":1,"presidio":1,"businessNumber":-1}]""",
             """[{"stage":"tool","checks":3,"nemo":2,"presidio":1,"joint":-1}]""",
             """[{"stage":"tool","checks":3,"nemo":2,"presidio":1,"joint":2}]""",
             """[{"stage":"output","checks":1,"nemo":1,"presidio":1,"joint":0}]""",
