@@ -101,7 +101,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 | 3 | [services](../../gitops/argocd/applications/eks/services/) | 최초 태그 확인 후 등록하고 발행한 커밋이 Synced·Healthy인지 확인 |
 | 4 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
 
-[서비스별 Application](../../gitops/argocd/applications/eks/services/)에 자동 동기화와 태그 범위, Core·AI의 `/spec/replicas` 비교 예외를 선언합니다.
+[서비스별 Application](../../gitops/argocd/applications/eks/services/)과 [API Gateway Application](../../gitops/argocd/applications/eks/gateway/govbiz-api-gateway.yaml)에 자동 동기화와 태그 범위를 선언합니다. Core·AI·API Gateway는 복제본 수에 별도 비교 예외를 두지 않습니다.
 플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 서비스별 Kustomize Application이 [PDB 5개](autoscaling.md#pdb와-autoscaler-적용)를 동기화합니다. [관리 대시보드](argocd-dashboard.md)는 별도로 구성합니다.
 HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. CI는 Core·AI의 최종 Deployment에 고정 복제본 수가 없는지 확인합니다. 최초 업무 배포 태그를 발행할 때는 서비스별 Application 선언 5개의 소스 경로, 배포 대상과 동기화 정책을 검증합니다.
 설치 도구는 Application의 spec을 수정하지 않습니다.

@@ -6,7 +6,7 @@
 CI는 DB 차트 경로·values 파일·태그 규칙, 공식 차트의 버전·저장소·values 브랜치, Gateway 경로를 검증합니다.
 [EKS 초기 설치](../../eks/docs/bootstrap.md)는 [단계별 등록 절차](../argocd/README.md#등록-절차)에 따라 빈 단계는 Git 경로에서 `kubectl create -k`로 등록하고, 일부만 등록된 단계에서는 빠진 항목만 개별 생성합니다.
 등록 전에는 설치할 커밋의 배포 입력이 최신 발행 태그와 일치하는지, 공식 차트별 원격 values 브랜치가 해당 태그와 같은 커밋을 가리키는지 확인합니다.
-Gateway는 [EKS 전용 선언](../argocd/applications/eks/gateway/govbiz-api-gateway.yaml)을 사용합니다. 복제 수는 HPA가 관리합니다.
+Gateway는 [EKS 전용 선언](../argocd/applications/eks/gateway/govbiz-api-gateway.yaml)을 사용합니다. 최종 Deployment에는 `spec.replicas`를 지정하지 않습니다. Argo CD는 Core·AI와 같은 기본 비교 정책을 사용하고 [Gateway HPA](../applications/overlays/eks/api-gateway/hpa.yaml)가 복제본 수를 조절합니다. CI는 Application의 동기화 옵션과 해당 경로에서 렌더링한 Deployment·HPA의 연결을 검사합니다.
 Base만 변경해도 Gateway 태그를 발행합니다.
 
 필요하면 아래 명령으로 클러스터에 연결하지 않고 두 배포 결과를 확인할 수 있습니다. 저장소 루트에서 실행합니다.

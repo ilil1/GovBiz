@@ -27,6 +27,8 @@ REQUIRED = (
       for kind in ("applications", "projects") for env in ("eks", "local")
       for stage in ("services", "platform" if kind == "applications" else "langfuse")),
     *(f"argocd/{kind}/eks/gateway/Kustomization" for kind in ("applications", "projects")),
+    "argocd/applications/eks/gateway/govbiz-api-gateway.yaml",
+    "applications/overlays/eks/api-gateway/hpa.yaml",
     *(f"argocd/applications/{env}/platform/{profile}/Kustomization"
       for env in ("eks", "local") for profile in ("prefect", "qdrant", "langfuse")),
     *(f"argocd/projects/{env}/{profile}/Kustomization" for env in ("local", "eks") for profile in ("data", "prefect", "qdrant")),

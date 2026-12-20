@@ -205,7 +205,7 @@ PostSync는 기존처럼 평가 환경을 검증한 뒤 해당 배포가 중지�
 | Core·AI | HPA 최소·최대 범위와 CPU 목표, Deployment의 고정 복제본 수 미지정 | EKS Overlay가 Base의 `replicas`를 제거하고 Kubernetes HPA가 조정 |
 | Catalog·Ops·평가 실행기 | `replicas: 1`과 `Recreate` 전략 | Argo CD가 Git과 실제 Deployment의 목표 복제본 수를 비교 |
 
-Core·AI는 `deployment-patch.yaml`의 `replicas: null`로 최종 Deployment에서 고정 복제본 수를 제거합니다. 두 Application은 별도 비교 예외 없이 기본 동기화 방식을 사용합니다. API Gateway의 기존 예외는 유지합니다.
+Core·AI는 `deployment-patch.yaml`의 `replicas: null`로 최종 Deployment에서 고정 복제본 수를 제거합니다. 별도 플랫폼 배포 대상인 API Gateway는 [Base](../../gitops/applications/base/api-gateway/gateway.yaml)부터 고정 복제본 수가 없습니다. 세 Application 모두 별도 비교 예외 없이 기본 동기화 방식을 사용합니다. Gateway의 [HPA](../../gitops/applications/overlays/eks/api-gateway/hpa.yaml)는 nginx 컨테이너의 CPU 사용률 목표 60%를 기준으로 Pod를 1~3개로 조절합니다.
 
 예를 들어 운영자가 Ops를 2개로 늘리면 Argo CD가 차이를 감지해 `OutOfSync`로 표시합니다. 이 상태에서는 새 배포 태그를 발행하거나 배포 성공으로 처리할 수 없습니다. `selfHeal: false`이므로 수동 변경만으로 즉시 1개로 복구되지는 않습니다. 배포 후에는 복제본 수를 직접 재검사하지 않으므로 변경 감지 시점은 Argo CD의 상태 갱신에 따릅니다.
 Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 참조가 누락되거나 추가 PVC나 `envFrom`이 있으면 CI가 실패합니다.

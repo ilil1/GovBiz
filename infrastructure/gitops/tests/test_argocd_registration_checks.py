@@ -176,14 +176,18 @@ class PlatformArgoTests(unittest.TestCase):
             "repoURL": REPO, "path": release.GATEWAY, "kustomize": {},
             **release.tracking("eks", "api-gateway"),
         })
-        check_scope(project, MSA, build(argo.ROOT / app["spec"]["source"]["path"]))
+        resources = build(argo.ROOT / app["spec"]["source"]["path"])
+        check_scope(project, MSA, resources)
         self.assertEqual(app["spec"]["project"], project["metadata"]["name"])
         self.assertEqual(app["spec"]["source"]["path"], release.GATEWAY)
         self.assertEqual(app["spec"]["source"]["tagPrefix"], "govbiz-platform-eks/api-gateway/")
-        self.assertEqual(app["spec"]["ignoreDifferences"], [{
-            "group": "apps", "kind": "Deployment", "name": "api-gateway",
-            "namespace": MSA, "jsonPointers": ["/spec/replicas"],
-        }])
+        deployment, = [row for row in resources if row["kind"] == "Deployment"]
+        hpa, = [row for row in resources if row["kind"] == "HorizontalPodAutoscaler"]
+        self.assertNotIn("replicas", deployment["spec"])
+        self.assertEqual(hpa["spec"]["scaleTargetRef"], {
+            "apiVersion": deployment["apiVersion"], "kind": "Deployment",
+            "name": deployment["metadata"]["name"],
+        })
 
     def test_fresh_install_with_stock_helm_for_each_environment(self):
         profiles = release.chart_profiles(self.files)
