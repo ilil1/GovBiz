@@ -33,7 +33,8 @@ def check_runner(deployment, policy, *, live=False):
     container = pod["containers"][0]
     volumes = pod.get("volumes", [])
     mounts = [m for m in container["volumeMounts"] if m["name"] == "data"]
-    if (spec.get("replicas") != 1 or spec["strategy"]["type"] != "Recreate"
+    if (type(spec.get("replicas")) is not int or spec["replicas"] != 1
+            or spec["strategy"]["type"] != "Recreate"
             or not volumes or volumes[0].get("name") != "data"
             or not valid_resource_name(volumes[0].get("persistentVolumeClaim", {}).get("claimName"))
             or volumes[0].get("persistentVolumeClaim", {}).get("readOnly") is not False

@@ -159,7 +159,8 @@ Argo CD가 Deployment의 준비 상태와 훅 성공 여부를 판정한다. `gi
 동기화 결과에서 필수 Job의 이름과 훅 유형이 누락되면 다음 단계로 진행하지 않는다.
 Deployment의 Pod 템플릿에 지정된 소스 SHA와 컨테이너별 이미지 digest도 배포 기록과 대조한다.
 Secret 참조·PVC 연결·일반 환경변수·노드 배치가 배포 태그와 다른지는 Argo CD가 감지한다. 기존 Application이 `OutOfSync`이면 새 태그 발행을 중단한다.
-Infra CI가 Secret 이름·키, 추가 PVC나 `envFrom` 유무와 평가 결과 PVC 이름을 검사한다. Core·AI의 목표 복제본 수(`spec.replicas`)는 기존 설치의 배포 전에만 양의 정수인지 확인한다. 복제본 범위 관리는 Kubernetes HPA에 맡긴다. Catalog·Ops·평가 실행기는 배포 전후에 목표 복제본 수가 1개여야 한다.
+Infra CI가 Secret 이름·키, 추가 PVC나 `envFrom` 유무와 평가 결과 PVC 이름을 검사한다. Catalog·Ops·평가 실행기의 렌더링 결과는 `replicas: 1`과 `Recreate`를 유지해야 한다.
+기존 설치에서 배포 도구는 다섯 서비스의 목표 복제본 수(`spec.replicas`)가 양의 정수인지 배포 전에만 확인한다. Core·AI의 복제본 수는 Kubernetes HPA가 관리하고 나머지 세 서비스의 설정 차이는 Argo CD가 감지한다. 동기화 후에는 복제본 수를 다시 읽어 판정하지 않는다.
 Core 문서 작업과 유료 평가 모드에 대한 운영 조건도 유지한다. 새 태그 자체의 환경변수와 노드 배치는 발행 전에 훅까지 포함해 검증한다.
 실패·시간 초과·main 변경을 감지하면 남은 태그 발행과 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.

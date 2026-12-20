@@ -194,14 +194,18 @@ PostSync는 기존처럼 평가 환경을 검증한 뒤 해당 배포가 중지�
 | 실행기의 결과 PVC 이름 | [평가 실행기](../../gitops/applications/overlays/eks/evaluation-runner/deployment-patch.yaml)의 `claimName` |
 | 비밀번호와 API 키 원문 | 각 namespace의 Kubernetes Secret |
 
-[Infra CI](../../gitops/scripts/validation/check_kubernetes.py)는 서비스별 환경변수에 연결된 Secret 이름·키와 실행기 결과 PVC(`restored-results`)를 승인된 목록과 대조합니다. 연결을 변경하려면 Overlay와 CI의 허용 목록을 함께 검토해야 합니다. Secret 원문이나 볼륨 내용은 읽지 않습니다. Core와 AI는 Argo CD의 비교 대상에서 `/spec/replicas`를 제외하고 Kubernetes HPA가 복제본 수를 조정합니다.
+[Infra CI](../../gitops/scripts/validation/check_kubernetes.py)는 서비스별 환경변수에 연결된 Secret 이름·키와 실행기 결과 PVC(`restored-results`)를 승인된 목록과 대조합니다. 연결을 변경하려면 Overlay와 CI의 허용 목록을 함께 검토해야 합니다. Secret 원문이나 볼륨 내용은 읽지 않습니다.
 
-| 서비스 | 기존 설치의 배포 전 검사 | 동기화 후 검사 |
+### 복제본 설정과 배포 전 점검
+
+기존 설치를 업데이트할 때 `gitops.py`는 다섯 서비스 모두 Deployment의 목표 복제본 수(`spec.replicas`)가 양의 정수인지 확인합니다. 관리자가 서비스를 중지했거나 값을 확인할 수 없으면 배포를 중단합니다.
+
+| 서비스 | Infra CI에서 검사하는 설정 | 운영 중 복제본 관리 |
 |---|---|---|
-| Core·AI | 중지된 서비스를 배포하지 않도록 목표 복제본 수가 양의 정수인지 확인 | 복제본 수를 다시 검사하지 않음 |
-| Catalog·Ops·평가 실행기 | 목표 복제본 수 1개 요구 | 목표 복제본 수 1개 요구 |
+| Core·AI | HPA 최소·최대 범위와 CPU 목표, Deployment의 고정 복제본 수 미지정 | Kubernetes HPA가 조정하며 Argo CD는 `/spec/replicas`를 비교에서 제외 |
+| Catalog·Ops·평가 실행기 | `replicas: 1`과 `Recreate` 전략 | Argo CD가 Git과 실제 Deployment의 목표 복제본 수를 비교 |
 
-목표 복제본 수는 Deployment의 `spec.replicas`입니다. 예를 들어 Core의 HPA 범위가 2~3개여도 목표가 일시적으로 1개나 4개라는 이유로 배포를 막지 않습니다. 배포 후에는 모든 서비스에서 Argo CD의 정상 상태 판정을 요구합니다.
+예를 들어 운영자가 Ops를 2개로 늘리면 Argo CD가 차이를 감지해 `OutOfSync`로 표시합니다. 이 상태에서는 새 배포 태그를 발행하거나 배포 성공으로 처리할 수 없습니다. `selfHeal: false`이므로 수동 변경만으로 즉시 1개로 복구되지는 않습니다. 배포 후에는 복제본 수를 직접 재검사하지 않으므로 변경 감지 시점은 Argo CD의 상태 갱신에 따릅니다.
 Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 참조가 누락되거나 추가 PVC나 `envFrom`이 있으면 CI가 실패합니다.
 새 환경에서는 먼저 해당 namespace에 Secret과 결과 PVC(`restored-results`)를 준비합니다. 앱 태그에는 참조만 포함됩니다.
 기존 데이터와 PVC는 [플랫폼 배포](../../gitops/docs/platform-argo.md)에서도 생성·삭제 대상에서 제외합니다.

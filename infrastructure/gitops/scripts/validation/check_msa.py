@@ -91,7 +91,8 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
                 },
             }, "HPA target, bounds, metric or scaling behavior differs from reviewed settings")
     else:
-        require(spec.get("replicas") == 1 and spec["strategy"] == {"type": "Recreate"},
+        require(type(spec.get("replicas")) is int and spec["replicas"] == 1
+                and spec["strategy"] == {"type": "Recreate"},
                 "single writer must not overlap during rollout")
     require(pod["automountServiceAccountToken"] is False, "API token must not be mounted")
     require(pod["securityContext"]["runAsNonRoot"] is True, "non-root required")

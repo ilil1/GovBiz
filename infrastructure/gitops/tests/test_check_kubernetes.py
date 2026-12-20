@@ -63,6 +63,21 @@ class KubernetesPolicyTests(unittest.TestCase):
                                        autoscaling=change, eks=True)
                 self.assertTrue(any("autoscal" in e or "replicas" in e for e in errors), errors)
 
+    def test_eks_single_writer_deployments_require_one_replica(self):
+        for name in ("catalog-service", "ops-service", "evaluation-runner"):
+            rows = deepcopy(self.eks[name])
+            deployment = next(row for row in rows if row["kind"] == "Deployment")
+            for count in (0, 2, True, None):
+                with self.subTest(service=name, replicas=count):
+                    deployment["spec"]["replicas"] = count
+                    if name == app_manifests.RUNNER:
+                        policy = next(row for row in rows if row["kind"] == "NetworkPolicy")
+                        with self.assertRaisesRegex(ValueError, "one writer"):
+                            app_manifests.check_runner(deployment, policy, live=self.live)
+                    else:
+                        errors = policy_errors(name, rows, ops_sync_enabled=name == app_manifests.OPS, eks=True)
+                        self.assertTrue(any("single writer" in error for error in errors), errors)
+
     def test_ci_rejects_shared_patches_outside_service_diff_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -248,11 +248,6 @@ def node_selector(settings, name):
     return settings["runtime"][name]["nodeSelector"]
 
 
-def single_replica(row):
-    desired = row["spec"].get("replicas")
-    return type(desired) is int and desired == 1
-
-
 def validate_record(record, sha, env=os.environ):
     release.validate_receipt(record, env)
     release.require(record["sourceSha"] == sha, "Receipt source does not match the tested checkout")
@@ -427,8 +422,7 @@ def bootstrap_release():
 
 
 def check_installation(settings, services=ORDER):
-    """Check registration, stopped workloads, single replicas and release gates. Argo CD owns live drift."""
-    autoscaled = hpa_services(settings)
+    """Check registration, stopped workloads and release gates. Argo CD owns live drift."""
     initial = bootstrap_release()
     for service in services:
         name = APPS[service]
@@ -448,11 +442,8 @@ def check_installation(settings, services=ORDER):
         return
     release.require(all(rows), "Incomplete installation; inspect Argo CD before publishing")
     for (_, name, _), row in zip(targets, rows, strict=True):
-        if name in autoscaled:
-            desired = row["spec"].get("replicas")
-            release.require(type(desired) is int and desired > 0, f"{name} is stopped or has no valid replica count")
-        else:
-            release.require(single_replica(row), f"{name} requires exactly one replica")
+        desired = row["spec"].get("replicas")
+        release.require(type(desired) is int and desired > 0, f"{name} is stopped or has no valid replica count")
         if name == "core-service":
             release.require(
                 [item for item in row["spec"]["template"]["spec"]["containers"][0].get("env", [])
@@ -671,7 +662,6 @@ def publish(sha, receipt, kubectl="kubectl"):
 
 def synced(app, record, deployments, settings=None):
     settings = release_settings() if settings is None else settings
-    autoscaled = hpa_services(settings)
     check_application(app, settings)
     status = app.get("status", {})
     revision = record["gitopsRevision"]
@@ -704,7 +694,7 @@ def synced(app, record, deployments, settings=None):
         if name not in deployments:
             continue
         row = deployments[name]
-        if not row or (name not in autoscaled and not single_replica(row)):
+        if not row:
             return False
         pod = row["spec"]["template"]
         if (
