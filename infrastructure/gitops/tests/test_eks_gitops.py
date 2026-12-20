@@ -122,9 +122,15 @@ class PlatformPromotionTests(unittest.TestCase):
             self.apps[name] = app
         self.get = self.enterContext(patch.object(gitops, "kube", side_effect=lambda ns, kind, name: self.apps[name]))
 
-    def test_final_check_reads_exactly_eight_required_apps_once_in_parallel(self):
+        self.services = {"govbiz-core", "govbiz-catalog", "govbiz-ai", "govbiz-ops", "govbiz-evaluation-runner"}
+        self.workloads = {name: units[name][1] for name in self.services}
+        for app in self.workloads.values():
+            app["status"] = {"health": {"status": "Healthy"}}
+
+    def test_final_check_reads_exactly_thirteen_required_apps_once_in_parallel(self):
+        self.apps.update(self.workloads)
         required = set(self.apps) - {"govbiz-evaluation-prefect", "govbiz-observability"}
-        barrier = Barrier(8, timeout=5)
+        barrier = Barrier(13, timeout=5)
 
         def read(ns, kind, name):
             self.assertEqual((ns, kind), ("argocd", "application"))
@@ -142,16 +148,42 @@ class PlatformPromotionTests(unittest.TestCase):
 
     def test_final_check_catches_failure_after_successful_platform_check_without_waiting(self):
         gitops.verify_platform(self.sha)
+        self.apps.update(self.workloads)
         status = self.apps["govbiz-data-redis"]["status"]
         for state in ("Progressing", "Missing", "Degraded", "Suspended", "Unknown", "NewState", None):
             self.get.reset_mock()
             with self.subTest(state=state), patch.dict(status, health={"status": state} if state else {}):
                 with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "govbiz-data-redis"):
                     gitops.final_health_check(self.sha)
-                self.assertEqual(self.get.call_count, 8)
+                self.assertEqual(self.get.call_count, 13)
+        self.sleep.assert_not_called()
+
+    def test_final_check_blocks_each_unhealthy_workload_even_when_infrastructure_is_healthy(self):
+        self.apps.update(self.workloads)
+        for name, app in self.workloads.items():
+            for state in ("Degraded", "Progressing", "Missing", "Suspended", "Unknown", None):
+                with self.subTest(name=name, state=state), patch.dict(
+                    app["status"], health={"status": state} if state else {}
+                ), self.assertRaisesRegex(gitops.GitOpsDiagnosticError, name):
+                    gitops.final_health_check(self.sha)
         self.sleep.assert_not_called()
 
     def test_final_check_fails_closed_on_lookup_error(self):
+        self.apps.update(self.workloads)
+
+        def read(ns, kind, name):
+            if name == "govbiz-ops":
+                raise PermissionError()
+            return self.apps[name]
+
+        self.get.side_effect = read
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "govbiz-ops") as error:
+            gitops.final_health_check(self.sha)
+        self.assertIn("final-health-check", str(error.exception))
+        self.sleep.assert_not_called()
+
+    def test_final_check_fails_closed_on_platform_lookup_error(self):
+        self.apps.update(self.workloads)
         self.get.side_effect = PermissionError()
         with self.assertRaises(gitops.GitOpsDiagnosticError):
             gitops.final_health_check(self.sha)

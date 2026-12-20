@@ -76,7 +76,7 @@ flowchart LR
     Z -->|없음| K
     X -->|실패 또는 30분 초과| AB
     X -->|모두 Healthy · 검증 성공| K[web-build · 운영 도메인 전환 없이 Vercel 빌드]
-    K --> AC[final-health-check · 필수 인프라 8개 병렬 조회 1회]
+    K --> AC[final-health-check · 필수 인프라 8개와 업무·평가 5개 병렬 조회 1회]
     AC -->|비정상 또는 조회 실패| AB
     AC -->|모두 Healthy| AD[web-promote · 배포 URL과 SHA · 최신 CI · 검사 시각 확인]
     AD -->|검증 성공| AE[운영 도메인 전환 후 배포 ID 확인]
@@ -133,7 +133,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 ### 웹 빌드 후 최종 상태 확인과 도메인 전환
 
 1. `web-build`는 GitHub 실행기에서 대상 SHA를 Vercel에 `--prod --skip-domain`으로 배포한다. 기존 운영 도메인을 유지하고, 형식을 확인한 배포 URL 하나만 작업 출력으로 전달한다.
-2. `final-health-check`는 기존 CodeBuild 프로젝트에서 API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant의 Argo CD Application을 각각 한 번씩 병렬 조회한다. 8개가 모두 `Healthy`여야 한다. `Progressing`도 기다리지 않는다. 상태 누락·조회 실패·기타 상태는 전환을 차단한다. Prefect, Langfuse, Cluster Autoscaler는 최종 조회에서 제외한다. 이 작업에는 Vercel 토큰을 전달하지 않는다.
+2. `final-health-check`는 CodeBuild에서 이번 배포의 변경 여부와 관계없이 필수 인프라 8개(API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant)와 업무 서비스·평가 실행기 5개(Core, Catalog, AI, Ops, Evaluation Runner)의 Argo CD Application을 한 번씩 병렬 조회한다. 13개 모두 `Healthy`여야 한다. `Progressing`도 기다리지 않는다. 상태 누락·조회 실패·기타 상태는 전환을 차단한다. Prefect, Langfuse, Cluster Autoscaler는 최종 조회에서 제외한다. 이 작업에는 Vercel 토큰을 전달하지 않는다.
 3. `web-promote`는 GitHub 실행기에서 위 URL의 Vercel 프로젝트·소스 SHA·준비 상태와 최신 main·필수 CI를 확인한다. 전환 요청 직전에 최종 검사가 현재 워크플로 실행 회차에서 5분 이내에 완료됐는지 확인한다. 도메인 전환 후 실제 운영 배포 ID까지 대조한다.
 
 최종 검사 실패 시 기존 운영 도메인을 유지한다. 대기열이나 승인 지연으로 검사 결과가 만료됐거나 전환 작업만 재실행한 경우 `final-health-check`부터 다시 실행한다. 최종 검사는 조회 시점의 상태를 확인하므로 이후 전환 요청 사이의 장애까지 보장하지 않는다.
@@ -180,7 +180,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 - EKS에서는 코드나 최종 배포 설정이 변경된 서비스만 갱신한다.
   `ops-sync`는 Ops Pod에서 함께 실행한다. DB·큐·검색 엔진·Langfuse·PVC·네트워크 기반 자원은 별도 관리한다.
 - Vercel: 동일 커밋의 웹·shared 소스만 Production 설정으로 빌드하고 `--skip-domain`으로
-  운영 주소 전환을 보류한다. 빌드 후 필수 인프라 8개와 main SHA, 필수 CI를 다시 검사한 뒤 `promote`한다.
+  운영 주소 전환을 보류한다. 빌드 후 필수 Application 13개의 상태와 main SHA, 필수 CI를 다시 검사한 뒤 `promote`한다.
   [`vercel.json`](../../../frontend/web/vercel.json)의 `git.deploymentEnabled.main=false`는
   CI를 기다리지 않는 기본 Git 자동 배포와 중복 실행을 막는다. 다른 브랜치 Preview 설정은 유지한다.
 

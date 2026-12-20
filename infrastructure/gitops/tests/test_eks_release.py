@@ -321,6 +321,9 @@ class EksReleaseTests(unittest.TestCase):
         self.assertIn("needs.web-build.result == 'success'", final["if"])
         health, = [s for s in final["steps"] if s.get("id") == "health"]
         self.assertNotIn("if", health)
+        for step in (final, health):
+            self.assertNotIn("continue-on-error", step)
+        self.assertIn("set -euo pipefail", health["run"])
         self.assertIn('gitops.py final-health-check --sha "$SOURCE_SHA"', health["run"])
         self.assertLess(health["run"].index("final-health-check"), health["run"].index("GITHUB_OUTPUT"))
         self.assertEqual(promote["needs"], ["gate", "web-build", "final-health-check"])

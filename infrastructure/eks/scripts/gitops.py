@@ -662,14 +662,14 @@ def revision_synced(app, revision):
     return True
 
 
-def read_platform_app(name):
-    with diagnostic_stage("verify-platform", name):
+def read_application(name, stage="verify-platform"):
+    with diagnostic_stage(stage, name):
         app = kube("argocd", "application", name)
-        release.require(app and app["metadata"]["name"] == name, "Missing platform Application")
+        release.require(app and app["metadata"]["name"] == name, "Missing Argo CD Application")
         return app
 
 
-def platform_health(app):
+def application_health(app):
     # Emit only known health codes in workflow annotations and diagnostics.
     health = app.get("status", {}).get("health")
     state = health.get("status") if isinstance(health, dict) else None
@@ -681,10 +681,10 @@ def final_health_check(sha):
     check_checkout(sha)
     connect()
     names = ["govbiz-api-gateway", *("govbiz-data-" + p for p in platform_release.DATA_CHARTS),
-             platform_release.OFFICIAL_APPS["qdrant"]]
+             platform_release.OFFICIAL_APPS["qdrant"], *APPS.values()]
     with ThreadPoolExecutor(max_workers=len(names)) as pool:
-        reads = {name: pool.submit(read_platform_app, name) for name in names}
-        health = {name: platform_health(read.result()) for name, read in reads.items()}
+        reads = {name: pool.submit(read_application, name, "final-health-check") for name in names}
+        health = {name: application_health(read.result()) for name, read in reads.items()}
     print(json.dumps({"event": "final_platform_health", "sourceSha": sha, "health": health}), flush=True)
     for name, state in health.items():
         if state != "Healthy":
@@ -701,7 +701,7 @@ def platform_targets(sha, pool):
     latest = platform_release.latest_tags(ROOT, "eks")
     initial = bootstrap_release()
     run_id = int(os.environ["GITHUB_RUN_ID"])
-    reads = {p: pool.submit(read_platform_app, path.stem) for p, path in paths.items()}
+    reads = {p: pool.submit(read_application, path.stem) for p, path in paths.items()}
     targets = {}
     branches = {}
     selected = set()
@@ -724,7 +724,7 @@ def platform_targets(sha, pool):
                 and last.get("phase") == "Succeeded"
                 and last.get("syncResult", {}).get(key) == revision
                 and status.get("sync", {}).get(key) == revision):
-            health = platform_health(app)
+            health = application_health(app)
             if health == "Healthy":
                 continue
             if profile in ("prefect", "langfuse"):
@@ -784,12 +784,12 @@ def verify_platform(sha, timeout=1800):
                 time.sleep(min(15, remaining))
             if remaining <= 0 or time.monotonic() >= deadline:
                 raise ValueError("Argo sync timed out; Vercel promotion is blocked")
-            reads = {name: pool.submit(read_platform_app, name) for name in targets}
+            reads = {name: pool.submit(read_application, name) for name in targets}
             snapshots = {name: read.result() for name, read in reads.items()}
             if time.monotonic() >= deadline:
                 raise ValueError("Argo sync timed out; Vercel promotion is blocked")
             for name in recovering:
-                health = platform_health(snapshots[name])
+                health = application_health(snapshots[name])
                 if health not in ("Healthy", "Progressing"):
                     raise GitOpsDiagnosticError("verify-platform", ValueError("Required platform is " + health), name)
     release.check(sha)
