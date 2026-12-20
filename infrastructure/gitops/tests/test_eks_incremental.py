@@ -595,8 +595,14 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.before_upload = before_upload
         self.before_push = before_push
         self.after_push = after_push
-        with patch.object(gitops, "service_ready", side_effect=verify):
-            self.deploy()
+        def gateway(sha, path, *, expected_upstreams):
+            self.assertEqual(self.tags[-2:], [OPS, RUNNER])
+            self.assertEqual(expected_upstreams, gitops.gateway_upstreams())
+
+        with (patch.object(gitops, "service_ready", side_effect=verify),
+              patch.object(gitops, "deploy_gateway", side_effect=gateway) as route):
+            gitops.deploy(self.sha, None, self.output, gateway=True)
+        route.assert_called_once()
         self.assertCountEqual(self.tags[:3], [CORE, AI, CATALOG])
         self.assertEqual(self.tags[3:], [OPS, RUNNER])
         self.assertEqual(len({r[1] for r in gitops.latest_services(gitops.ORDER).values()}), 4)
@@ -686,7 +692,82 @@ class SchedulingTests(unittest.TestCase):
             preflight.assert_called_once_with()
             preflight.side_effect = None
             gitops.main()
-            deploy.assert_called_once_with(sha, None, Path("release.json"))
+            deploy.assert_called_once_with(sha, None, Path("release.json"), gateway=False)
+            with patch.dict(os.environ, GATEWAY_CHANGED="true"):
+                gitops.main()
+                deploy.assert_called_with(sha, None, Path("release.json"), gateway=True)
+            with patch.dict(os.environ, GATEWAY_CHANGED=""), self.assertRaises(gitops.GitOpsDiagnosticError):
+                gitops.main()
+
+    def test_gateway_waits_only_for_routing_dependencies(self):
+        for selected, resume, blocked in (
+            ([], False, set()), ([CATALOG, AI, RUNNER], False, set()),
+            ([CORE, AI], False, {CORE}), ([OPS, CATALOG], False, {OPS}),
+            ([OPS, CORE, RUNNER, AI], False, {OPS, CORE, RUNNER}),
+            ([RUNNER], True, {RUNNER}),
+        ):
+            with self.subTest(selected=selected, resume=resume):
+                self.exercise_gateway(selected, resume, blocked)
+
+    def test_upstream_failure_including_pair_recovery_prevents_gateway(self):
+        for selected, resume in (([CORE], False), ([OPS, RUNNER], False), ([RUNNER], True)):
+            with self.subTest(selected=selected):
+                self.exercise_gateway(selected, resume, set(selected), fail="service")
+
+    def test_gateway_recovery_still_blocks_web(self):
+        self.exercise_gateway([CORE], False, {CORE}, fail="gateway")
+
+    def exercise_gateway(self, selected, resume, blocked, fail=None):
+        started = Event()
+        completed = set()
+        plan = {"deploy": selected, "build": [], "baselines": {CORE: "old-core", OPS: "old-ops"}}
+
+        def publish(*args, on_ready, failed):
+            for name in reversed(selected):
+                on_ready(name, name)
+            if not fail:
+                # The build coordinator has not returned yet.
+                self.assertTrue(started.wait(5))
+
+        def service(sha, plan, images, *args):
+            if fail == "service":
+                raise ValueError("service restored")
+            if not blocked.intersection(images):
+                self.assertTrue(started.wait(5))
+            completed.update(images)
+            return {"gitopsRevision": "new-" + next(iter(images))}
+
+        def gateway(sha, path, *, expected_upstreams):
+            self.assertTrue(blocked <= completed)
+            self.assertEqual(path.name, "gateway.json")
+            self.assertEqual(expected_upstreams, {
+                CORE: "new-" + CORE if CORE in blocked else "old-core",
+                OPS: "new-" + OPS if OPS in blocked else "old-ops",
+            })
+            started.set()
+            if fail == "gateway":
+                raise ValueError("gateway restored")
+
+        with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()),
+              patch.dict(os.environ, EKS_RELEASE_TARGET="eks"),
+              patch.object(gitops, "check_checkout"), patch.object(gitops, "selection", return_value=plan),
+              patch.object(gitops.release, "check"), patch.object(gitops, "release_settings"),
+              patch.object(gitops, "check_baselines"), patch.object(gitops, "pending_runner", return_value=resume),
+              patch.object(gitops.release, "publish", side_effect=publish),
+              patch.object(gitops, "deploy_group", side_effect=service),
+              patch.object(gitops, "deploy_gateway", side_effect=gateway) as deploy,
+              patch.object(gitops, "verify_deployed") as verify):
+            def run():
+                gitops.deploy("a" * 40, plan, Path(tmp) / "release.json", gateway=True)
+            if fail:
+                with self.assertRaises(gitops.GitOpsDiagnosticError):
+                    run()
+                verify.assert_not_called()
+                self.assertEqual(deploy.call_count, int(fail == "gateway"))
+            else:
+                run()
+                deploy.assert_called_once()
+                verify.assert_called_once()
 
     def test_all_service_combinations_in_both_digest_orders(self):
         sha = "a" * 40

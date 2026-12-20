@@ -36,6 +36,7 @@ class InfraToolchainTests(unittest.TestCase):
     def test_eks_image_publication_changes_require_the_pipeline_tests(self):
         for path in (
             ".github/workflows/eks-release.yml",
+            "infrastructure/eks/cloudformation/release-stack.yaml",
             "infrastructure/eks/scripts/release.py",
             "infrastructure/gitops/tests/test_eks_image_builds.py",
             "infrastructure/eks/scripts/gitops.py",

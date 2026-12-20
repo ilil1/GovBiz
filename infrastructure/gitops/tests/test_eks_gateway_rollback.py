@@ -88,6 +88,12 @@ class GatewayRelease(unittest.TestCase):
         return {ref.split("/")[-1]: sha for sha, ref in
                 (line.split() for line in git_bytes(self.root, "ls-remote", "--tags", self.remote).decode().splitlines())}
 
+    def test_upstream_drift_after_group_success_blocks_gateway_before_publication(self):
+        with patch.object(g, "connect") as connect, self.assertRaisesRegex(ValueError, "upstream changed"):
+            g.deploy_gateway(self.sha, self.receipt, expected_upstreams={"core-service": self.sha, g.OPS: self.old})
+        connect.assert_not_called()
+        self.assertEqual(len(self.tags()), 1)
+
     def test_changed_sync_policy_blocks_release(self):
         app = self.app(self.old)
         app["spec"]["syncPolicy"]["automated"]["prune"] = True

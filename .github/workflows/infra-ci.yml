@@ -177,6 +177,7 @@ jobs:
         run: |
           set -euo pipefail
           git ls-files --error-unmatch scripts/argocd/registration_checks.py tests/test_argocd_registration_checks.py >/dev/null
+          git ls-files --error-unmatch ../eks/cloudformation/release-stack.yaml ../eks/scripts/platform_rollout.py tests/test_platform_rollout.py >/dev/null
           git ls-files --error-unmatch ../../.github/workflows/eks-release.yml tests/test_eks_release.py tests/test_eks_image_builds.py ../eks/scripts/release.py ../eks/scripts/gitops.py >/dev/null
           git ls-files --error-unmatch ../eks/scripts/bootstrap.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py tests/test_platform_release.py tests/test_eks_gitops.py >/dev/null
           for environment in eks local; do
@@ -217,7 +218,7 @@ jobs:
           kubectl kustomize official-charts/cluster-autoscaler/eks >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
       # test_check_kubernetes shares policy renders across tests and compares the integration CLI.
-      - name: Test parallel Gateway and platform registration, ten-application readiness, parallel services and runner readiness, conditional Helm recovery, Gateway routes and rollback, individual and joint Ops and Runner rollback, admission hooks, web checks, Autoscaler warnings, Argo CD sync, replicas and retries
+      - name: Test parallel EKS registration, CodeBuild scheduling, Gateway dependencies, rollback and web gates
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings
         run: |

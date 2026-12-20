@@ -242,8 +242,18 @@ class EksReleaseTests(unittest.TestCase):
         backend = w["jobs"]["backend"]
         self.assertNotIn("id-token", backend["permissions"])
         self.assertEqual(backend["environment"], "eks-production")
-        self.assertEqual(backend["needs"], "gate")
-        self.assertEqual(backend["if"], "needs.gate.outputs.ready == 'true' && inputs.target != 'platform'")
+        self.assertEqual(backend["needs"], ["gate", "platform"])
+        for target in ("platform", "bootstrap"):
+            self.assertIn(f"inputs.target != '{target}'", backend["if"])
+        self.assertIn("needs.gate.outputs.ready == 'true'", backend["if"])
+        self.assertEqual(backend["env"]["GATEWAY_CHANGED"], "${{ needs.platform.outputs.gateway }}")
+        initial = w["jobs"]["bootstrap-backend"]
+        self.assertEqual(initial["needs"], "gate")
+        self.assertEqual(initial["if"], "needs.gate.outputs.ready == 'true' && inputs.target == 'bootstrap'")
+        self.assertEqual(initial["steps"], backend["steps"])
+        self.assertEqual(initial["env"]["GATEWAY_CHANGED"], "false")
+        self.assertEqual(initial["env"]["EKS_RELEASE_TARGET"], "bootstrap")
+        self.assertEqual(initial["timeout-minutes"], "165")
         self.assertEqual(
             backend["runs-on"],
             "codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}",
@@ -281,35 +291,35 @@ class EksReleaseTests(unittest.TestCase):
         final = w["jobs"]["final-health-check"]
         promote = w["jobs"]["web-promote"]
         pre_build_check = w["jobs"]["pre-build-check"]
-        self.assertEqual(pre_build_check["needs"], ["gate", "platform", "backend", "platform-sync", "gateway"])
+        self.assertEqual(pre_build_check["needs"], ["gate", "platform", "backend", "bootstrap-backend", "platform-sync"])
         gateway = w["jobs"]["gateway"]
-        self.assertEqual(gateway["needs"], ["gate", "platform", "backend", "platform-sync"])
+        self.assertEqual(gateway["needs"], ["gate", "platform"])
         guarded = w["jobs"]["platform-sync"]
-        self.assertEqual(guarded["needs"], ["gate", "platform", "backend"])
+        self.assertEqual(guarded["needs"], ["gate", "platform"])
         self.assertEqual(guarded["runs-on"], backend["runs-on"])
         self.assertEqual(guarded["permissions"], backend["permissions"])
         self.assertEqual(guarded["env"]["GUARDED_PROFILES"], "${{ needs.platform.outputs.guarded }}")
         self.assertIn("inputs.target != 'bootstrap'", guarded["if"])
-        self.assertIn("inputs.target == 'platform'", guarded["if"])
+        self.assertNotIn("needs.backend", guarded["if"])
         self.assertIn("needs.platform.outputs.guarded != 'none'", guarded["if"])
         self.assertGreater(int(guarded["timeout-minutes"]), 2 * 50)
         self.assertNotIn("continue-on-error", guarded)
         run, = [s for s in guarded["steps"] if "platform_rollout.py" in s.get("run", "")]
         self.assertIn("gh auth setup-git", run["run"])
         self.assertNotIn("continue-on-error", run)
-        for job in (gateway, pre_build_check):
-            self.assertIn("needs.platform-sync.result == 'success'", job["if"])
-            self.assertIn("needs.platform-sync.result == 'skipped'", job["if"])
-            self.assertIn("needs.platform.outputs.guarded == 'none'", job["if"])
+        self.assertIn("needs.platform-sync.result == 'success'", pre_build_check["if"])
+        self.assertIn("needs.platform-sync.result == 'skipped'", pre_build_check["if"])
+        self.assertIn("needs.platform.outputs.guarded == 'none'", pre_build_check["if"])
+        self.assertIn("inputs.target == 'bootstrap' && needs.bootstrap-backend.result == 'success'", pre_build_check["if"])
+        self.assertIn("inputs.target != 'bootstrap' && needs.backend.result == 'success'", pre_build_check["if"])
         self.assertEqual(gateway["runs-on"], backend["runs-on"])
         self.assertEqual(gateway["permissions"], backend["permissions"])
         self.assertIn("needs.platform.outputs.gateway == 'true'", gateway["if"])
-        self.assertIn("inputs.target != 'bootstrap'", gateway["if"])
-        self.assertIn("needs.backend.result == 'success'", gateway["if"])
-        self.assertIn("inputs.target == 'platform' && needs.backend.result == 'skipped'", gateway["if"])
-        self.assertIn("needs.gateway.result == 'success'", pre_build_check["if"])
-        self.assertIn("needs.gateway.result == 'skipped'", pre_build_check["if"])
-        self.assertIn("needs.platform.outputs.gateway == 'false'", pre_build_check["if"])
+        self.assertIn("inputs.target == 'platform'", gateway["if"])
+        self.assertNotIn("needs.platform-sync", gateway["if"])
+        self.assertEqual(gateway["steps"][-1], backend["steps"][-1])
+        self.assertIn("gateway.json", backend["steps"][-1]["with"]["path"])
+        self.assertIn("always()", backend["steps"][-1]["if"])
         self.assertNotIn("continue-on-error", gateway)
         run, = [s for s in gateway["steps"] if "gitops.py gateway" in s.get("run", "")]
         self.assertNotIn("continue-on-error", run)
@@ -343,7 +353,7 @@ class EksReleaseTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", pre_build_check)
         self.assertNotIn("continue-on-error", verify)
         self.assertEqual(w["jobs"]["platform"]["if"], "needs.gate.outputs.ready == 'true'")
-        self.assertEqual(backend["timeout-minutes"], "${{ inputs.target == 'bootstrap' && 165 || 120 }}")
+        self.assertEqual(backend["timeout-minutes"], "${{ needs.platform.outputs.gateway == 'true' && 195 || 120 }}")
         self.assertEqual(backend["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
         self.assertEqual(w["on"]["workflow_dispatch"]["inputs"]["target"]["options"], ["all", "platform", "eks", "bootstrap"])
         steps = "\n".join(s.get("run", "") for s in web["steps"])
@@ -398,7 +408,8 @@ class EksReleaseTests(unittest.TestCase):
         self.assertNotIn("GitHubOidcProviderArn", stack["Parameters"])
         self.assertEqual(stack["Parameters"]["EnableWebhook"]["Default"], "false")
         project = resources["DeployProject"]["Properties"]
-        self.assertEqual(project["ConcurrentBuildLimit"], "1")
+        self.assertEqual(project["ConcurrentBuildLimit"], "2")
+        self.assertEqual(project["TimeoutInMinutes"], "195")
         self.assertEqual(project["Environment"]["ComputeType"], "BUILD_GENERAL1_MEDIUM")
         self.assertEqual(project["Environment"]["PrivilegedMode"], "true")
         self.assertIn("VpcConfig", project)

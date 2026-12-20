@@ -79,11 +79,11 @@ jobs:
           python3 -B infrastructure/gitops/scripts/release/platform_release.py --environment eks --sha "$SOURCE_SHA"
 
   backend:
-    needs: gate
-    if: needs.gate.outputs.ready == 'true' && inputs.target != 'platform'
+    needs: [gate, platform]
+    if: needs.gate.outputs.ready == 'true' && inputs.target != 'platform' && inputs.target != 'bootstrap'
     # CodeBuild supplies a short-lived AWS service role. No GitHub AWS OIDC/key.
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
-    timeout-minutes: ${{ inputs.target == 'bootstrap' && 165 || 120 }}
+    timeout-minutes: ${{ needs.platform.outputs.gateway == 'true' && 195 || 120 }}
     environment: eks-production
     permissions:
       contents: write # Publish immutable per-service tags; no direct workload writes.
@@ -96,7 +96,8 @@ jobs:
       EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
       KUBECONFIG: /tmp/govbiz-eks-kubeconfig
       EKS_RELEASE_TARGET: ${{ inputs.target }}
-    steps:
+      GATEWAY_CHANGED: ${{ needs.platform.outputs.gateway }}
+    steps: &backend-steps
       - &eks-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,7 +129,7 @@ jobs:
         run: python -m pip install --requirement infrastructure/gitops/scripts/requirements.txt
       - name: Recheck the exact main commit before publication
         run: python3 -B infrastructure/eks/scripts/release.py check --sha "$SOURCE_SHA"
-      - name: Deploy through Argo CD and recover individual services or the Ops and Runner pair
+      - name: Deploy services and schedule Gateway after affected upstreams
         run: |
           set -euo pipefail
           gh auth setup-git
@@ -148,12 +149,42 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      - &gateway-evidence
+        name: Save Gateway deployment and recovery revisions
+        if: always() && env.GATEWAY_CHANGED == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: gateway-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gateway.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  # First installation publishes all images alongside platform and leaves registration to bootstrap.py.
+  bootstrap-backend:
+    needs: gate
+    if: needs.gate.outputs.ready == 'true' && inputs.target == 'bootstrap'
+    runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 165
+    environment: eks-production
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ needs.gate.outputs.sha }}
+      AWS_REGION: ap-southeast-2
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+      KUBECONFIG: /tmp/govbiz-eks-kubeconfig
+      EKS_RELEASE_TARGET: bootstrap
+      GATEWAY_CHANGED: 'false'
+    steps: *backend-steps
+
   platform-sync:
-    needs: [gate, platform, backend]
+    needs: [gate, platform]
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
-      needs.platform.outputs.guarded != '' && needs.platform.outputs.guarded != 'none' && inputs.target != 'bootstrap' &&
-      (needs.backend.result == 'success' || (inputs.target == 'platform' && needs.backend.result == 'skipped'))
+      needs.platform.outputs.guarded != '' && needs.platform.outputs.guarded != 'none' && inputs.target != 'bootstrap'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 115
     environment: eks-production
@@ -187,14 +218,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  # Platform-only runs have no service worker and use the currently installed routes.
   gateway:
-    needs: [gate, platform, backend, platform-sync]
+    needs: [gate, platform]
     if: >-
-      !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
-      (needs.platform-sync.result == 'success' || (needs.platform-sync.result == 'skipped' &&
-      (inputs.target == 'bootstrap' || needs.platform.outputs.guarded == 'none'))) &&
-      needs.platform.outputs.gateway == 'true' && inputs.target != 'bootstrap' &&
-      (needs.backend.result == 'success' || (inputs.target == 'platform' && needs.backend.result == 'skipped'))
+      needs.gate.outputs.ready == 'true' && inputs.target == 'platform' &&
+      needs.platform.outputs.gateway == 'true'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 75
     environment: eks-production
@@ -202,6 +231,7 @@ jobs:
       contents: write
       actions: read
     env:
+      GATEWAY_CHANGED: ${{ needs.platform.outputs.gateway }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
       AWS_REGION: ap-southeast-2
@@ -218,26 +248,18 @@ jobs:
           set -euo pipefail
           gh auth setup-git
           python3 -B infrastructure/eks/scripts/gitops.py gateway --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/gateway.json"
-      - name: Save Gateway deployment and recovery revisions
-        if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: gateway-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/gateway.json
-          if-no-files-found: warn
-          retention-days: 30
+      - *gateway-evidence
 
   pre-build-check:
     # Only CodeBuild has EKS access. Use a fresh checkout after the platform tags have been pushed.
-    needs: [gate, platform, backend, platform-sync, gateway]
+    needs: [gate, platform, backend, bootstrap-backend, platform-sync]
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
       (needs.platform-sync.result == 'success' || (needs.platform-sync.result == 'skipped' &&
       (inputs.target == 'bootstrap' || needs.platform.outputs.guarded == 'none'))) &&
-      (needs.gateway.result == 'success' || (needs.gateway.result == 'skipped' &&
-      (inputs.target == 'bootstrap' || needs.platform.outputs.gateway == 'false'))) &&
-      needs.backend.result == 'success' && inputs.target != 'eks' &&
-      inputs.target != 'platform'
+      ((inputs.target == 'bootstrap' && needs.bootstrap-backend.result == 'success') ||
+       (inputs.target != 'bootstrap' && needs.backend.result == 'success')) &&
+      inputs.target != 'eks' && inputs.target != 'platform'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 60
     environment: eks-production

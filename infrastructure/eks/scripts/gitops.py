@@ -901,11 +901,15 @@ def gateway_upstreams():
     return services
 
 
-def deploy_gateway(sha, receipt, timeout=1800):
+def deploy_gateway(sha, receipt, timeout=1800, *, expected_upstreams=None):
     """Publish only from a known good Gateway. Recovery retags that exact Git tree."""
     check_checkout(sha)
     release.check(sha)
-    connect()
+    # The combined service job already created its kubeconfig in preflight.
+    if expected_upstreams is None:
+        connect()
+    elif gateway_upstreams() != expected_upstreams:
+        raise ValueError("Gateway upstream changed after service verification")
     expected = yaml.safe_load((DECLARATIONS.parent / "gateway/govbiz-api-gateway.yaml").read_text())["spec"]
     run, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
     version = (run, 2 * attempt - 1)
@@ -917,7 +921,7 @@ def deploy_gateway(sha, receipt, timeout=1800):
         release.require(platform_synced(GATEWAY_APP, expected, previous, app), "Gateway not verified")
         return
     release.require(latest[0] < version and attempt > 0, "Gateway tag superseded")
-    services = gateway_upstreams()
+    services = expected_upstreams if expected_upstreams is not None else gateway_upstreams()
     upstreams = {name: gateway_manifest(name, revision) for name, revision in services.items()}
     evidence = {"baseline": previous, "revision": sha, "upstreams": services,
                 "previousImage": gateway_contract(gateway_manifest("api-gateway", previous), upstreams),
@@ -1497,7 +1501,7 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
     return record
 
 
-def deploy(sha, plan, receipt):
+def deploy(sha, plan, receipt, *, gateway=False):
     """Start independent deployments from digest notifications without occupying push slots."""
     check_checkout(sha)
     current = selection(sha)
@@ -1527,6 +1531,28 @@ def deploy(sha, plan, receipt):
     failed = Event()
     lock = Lock()
     ready, tasks = {}, {}
+    # A resumed Runner may still roll back Ops. Wait for the whole pair in that case.
+    upstreams = ("core-service", OPS)
+    dependencies = {name for name in upstreams if name in selected}
+    if retry:
+        dependencies.add(RUNNER)
+    gateway_task = None
+
+    def schedule_gateway():
+        nonlocal gateway_task
+        if gateway and gateway_task is None and dependencies <= tasks.keys() and not failed.is_set():
+            required = {name: tasks[name] for name in dependencies}
+            gateway_task = pool.submit(run_gateway, required)
+
+    def run_gateway(required):
+        # Wait on the exact deployment futures, never just the image upload or tag push.
+        expected = {name: plan["baselines"][name] for name in upstreams}
+        for name, task in required.items():
+            record = task.result()
+            if name in expected:
+                expected[name] = record["gitopsRevision"]
+        with diagnostic_stage("gateway"):
+            deploy_gateway(sha, receipt.with_name("gateway.json"), expected_upstreams=expected)
 
     def run(group, images):
         try:
@@ -1544,14 +1570,19 @@ def deploy(sha, plan, receipt):
             group = pair if name in pair else [name]
             if not failed.is_set() and all(n in ready for n in group):
                 tasks[group[0]] = pool.submit(run, group, {n: ready[n] for n in group})
+                schedule_gateway()
 
-    with ThreadPoolExecutor(max_workers=max(1, len(groups))) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, len(groups) + int(gateway))) as pool:
+        schedule_gateway()
         try:
             release.publish(sha, receipt, plan, on_ready=image_ready, failed=failed)
         except Exception:
             failed.set()
             raise
         records = {key: task.result() for key, task in tasks.items()}
+        if gateway:
+            release.require(gateway_task is not None, "Gateway dependencies not published")
+            gateway_task.result()
     release.require(set(records) == {g[0] for g in groups}, "Incomplete service publication")
     verify_deployed(sha, plan, {name: records[g[0]] for g in groups for name in g}, settings)
     print(json.dumps({"event": "eks_gitops_checkpoint", "stage": "wait.argo_verified",
@@ -1587,7 +1618,9 @@ def main():
             plan = json.loads(args.plan.read_text()) if args.plan else None
             with diagnostic_stage("preflight"):
                 preflight()
-            deploy(args.sha, plan, args.receipt)
+            gateway = os.environ.get("GATEWAY_CHANGED", "false")
+            release.require(gateway in ("true", "false"), "Missing Gateway selection")
+            deploy(args.sha, plan, args.receipt, gateway=gateway == "true")
 
 
 def cli():

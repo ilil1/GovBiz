@@ -147,8 +147,8 @@ Resources:
     Properties:
       Name: !Sub '${AWS::StackName}-deploy'
       ServiceRole: !GetAtt DeployRole.Arn
-      ConcurrentBuildLimit: 1
-      TimeoutInMinutes: 120
+      ConcurrentBuildLimit: 2
+      TimeoutInMinutes: 195
       QueuedTimeoutInMinutes: 30
       Artifacts: {Type: NO_ARTIFACTS}
       SourceVersion: refs/heads/main
