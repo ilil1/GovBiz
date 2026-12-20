@@ -66,10 +66,11 @@ flowchart LR
     J --> T
     T -->|웹 전환 포함 시| W[platform과 backend 성공 확인]
     L --> W
-    W --> Z{새 배포 또는 성공 기록이 없는 플랫폼}
+    W --> Y[CodeBuild · 플랫폼 10개의 Argo CD 상태 병렬 조회]
+    M & N --> Y
+    Y --> Z{이번 배포 또는 동기화 실패·미완료 대상}
     Z -->|있음| X[CodeBuild · 해당 플랫폼의 상태와 배포 리비전 병렬 확인]
     Z -->|없음| K
-    M & N --> X
     X -->|성공| K[Vercel 빌드 · CI 재확인 · promote]
 ```
 
@@ -87,11 +88,13 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 ### 웹 전환 전 플랫폼 검증
 
 최초 설치(`bootstrap`)에서는 업무 배포까지 성공한 뒤 아래 10개 Application을 모두 병렬 검증한다. 웹은 전환하지 않는다.
-일반 자동 배포와 `target=all`에서는 `platform` 작업이 새 배포 태그와 이전 검증 기록으로 `check_required`를 결정한다.
+일반 자동 배포와 `target=all`에서는 `platform`과 `backend`가 성공하면 CodeBuild의 `platform_check`가 실행된다.
+`gitops.py verify-platform`은 이름이 지정된 Application 10개를 각각 한 번씩 병렬 조회한다. 이 응답을 첫 검증에도 사용한다.
 
-- 새 태그가 있거나 현재 설치에서 해당 태그의 검증 성공 기록이 없으면 `platform_check`가 실행된다. CodeBuild는 최신 태그를 다시 읽고 `gitops.py verify-platform`으로 해당 대상만 병렬 검증한다.
-- 이미 검증된 릴리스만 있으면 `check_required=false`를 전달하고 검증용 CodeBuild 실행을 생략한다. 웹 전환은 `platform`과 `backend`가 모두 성공하고 검증 결과가 명시적으로 성공 또는 생략 조건과 일치할 때만 허용한다.
-- 예를 들어 Redis와 Qdrant 중 Redis만 실패하면 웹은 유지한다. 다음 배포에서 Gateway도 변경되면 Redis와 Gateway를 확인한다. 이전에 확인한 Qdrant는 조회하지 않는다.
+- 최신 배포 태그의 실행 ID가 현재 GitHub Actions 실행 ID와 같으면 검증한다. 같은 실행의 재시도도 포함한다.
+- 이전 배포는 동기화가 실패했거나 진행 중인 경우, 결과가 누락된 경우, 현재 또는 마지막 동기화 리비전이 배포 태그와 다른 경우에 검증한다.
+- 변경 없이 최신 리비전에 동기화가 성공한 대상은 추가 검증하지 않는다. 현재 상태가 `Degraded`인 것만으로는 다시 선정하지 않는다. 확인할 대상이 없으면 추가 조회 없이 최신 main과 CI를 다시 확인한다.
+- 예를 들어 Redis 동기화가 실패한 뒤 Gateway를 변경했다면 두 대상만 검증한다. Redis가 이미 해당 리비전으로 복구됐다면 Gateway만 검증한다.
 
 | 대상 | 현재 상태와 마지막 동기화 결과에서 확인하는 리비전 |
 | --- | --- |
@@ -103,15 +106,13 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 2. 실제 Application의 프로젝트·소스·배포 대상이 Git 선언과 일치해야 한다. 선택된 대상이 모두 같은 조회 회차에서 `Synced`, `Healthy`, `Succeeded`이고 진행 중인 작업이 없어야 한다.
 3. 미완료 대상이 있으면 15초 후 선택된 대상을 다시 확인한다. 최대 30분간 기다리며 대상 리비전의 최종 실패, 조회 오류 또는 최신 main·필수 CI 검증 실패 시 웹 빌드를 시작하지 않는다. 기존 운영 도메인은 유지하며 이미 반영한 EKS 변경은 자동으로 되돌리지 않는다.
 
-검증 작업은 마지막 조회에서 성공한 대상만 `govbiz-verified-eks/<최초 설치 버전>/<대상>/v1.<배포 실행 ID>.<시도 번호>` Git 태그로 기록한다. 태그는 해당 배포의 Git SHA를 가리키며 Argo CD가 추적하지 않는다. GitHub 토큰의 `contents: write`로 강제 갱신 없이 한 번에 발행한다. EKS는 기존 읽기 전용 권한을 유지한다. 성공 기록과 배포 SHA가 충돌하거나 기록 발행에 실패하면 웹 전환을 중단한다.
-
-설치 버전은 최신 `govbiz-eks/` 최초 배포 태그에서 가져온다. 해당 태그가 없는 기존 설치는 `existing`을 사용한다. 기록이 없는 첫 실행은 전체를 확인한다. 실패·중단된 검증은 다음 웹 배포에서 다시 확인하며 Argo CD에 강제 동기화를 요청하지 않는다. 검증 이후 변경 없이 발생한 운영 장애는 이 절차로 감지하지 않는다.
-
-Cluster Autoscaler는 AWS 준비에 따라 설치를 보류할 수 있어 제외한다. `platform`, `eks` 단독 실행은 `platform_check`와 `web`을 생략한다. 이때 새로 발행한 플랫폼은 다음 웹 배포의 검증 대상에 남는다.
+검증 작업은 GitHub 저장소와 EKS를 읽기 전용으로 조회한다. 별도 성공 태그를 발행하거나 Argo CD에 재동기화를 요청하지 않는다.
+`platform_check`가 실패하거나 생략되면 웹을 전환하지 않는다. Cluster Autoscaler는 AWS 준비에 따라 설치를 보류할 수 있어 제외한다.
+`platform`, `eks` 단독 실행은 `platform_check`와 `web`을 생략한다.
 
 - GitHub Actions: 동일 main SHA의 필수 CI가 통과한 뒤에만 `backend` job을 요청한다.
   `runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}`로
-  지정한 CodeBuild 프로젝트가 작업별로 실행되고 종료한다. 검증 대상이 있을 때만 업무 배포가 끝난 뒤 같은 프로젝트에서 플랫폼 병렬 조회 작업을 실행한다. CI 대기 중에는 CodeBuild를 기동하지 않는다.
+  지정한 CodeBuild 프로젝트가 작업별로 실행되고 종료한다. 최초 설치와 웹 전환 시 같은 프로젝트에서 플랫폼 상태를 병렬로 조회한다. CI 대기 중에는 CodeBuild를 기동하지 않는다.
 - CodeConnections: 개인 저장소의 GitHub App 연결이다. AWS 콘솔에서 GitHub 설치를 승인해
   `Available` 상태로 만들어야 한다. 새 연결의 `Pending`은 승인 완료가 아니다.
 - CodeBuild: 기존 EKS private subnet에서 AWS 서비스 역할로 이미지를 빌드·발행한다.

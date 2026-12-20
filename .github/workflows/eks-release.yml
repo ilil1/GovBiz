@@ -45,8 +45,6 @@ jobs:
 
   platform:
     needs: gate
-    outputs:
-      check_required: ${{ steps.publish.outputs.check_required }}
     if: needs.gate.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -68,8 +66,7 @@ jobs:
           python-version: '3.13'
       - name: Install the GitOps manifest parser
         run: python -m pip install --requirement infrastructure/gitops/scripts/requirements.txt
-      - id: publish
-        name: Recheck CI and publish changed foundation, release RBAC and platform inputs
+      - name: Recheck CI and publish changed foundation, release RBAC and platform inputs
         run: |
           set -euo pipefail
           gh auth setup-git
@@ -148,13 +145,12 @@ jobs:
     if: >-
       needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
       needs.backend.result == 'success' && inputs.target != 'eks' &&
-      inputs.target != 'platform' &&
-      (inputs.target == 'bootstrap' || needs.platform.outputs.check_required == 'true')
+      inputs.target != 'platform'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 40
     environment: eks-production
     permissions:
-      contents: write # Record successful revisions under govbiz-verified-eks only.
+      contents: read
       actions: read
     env:
       EKS_RELEASE_TARGET: ${{ inputs.target }}
@@ -169,19 +165,14 @@ jobs:
       - *eks-python
       - *eks-kubectl
       - *eks-parser
-      - name: Verify pending platform revisions and record successful syncs
-        run: |
-          set -euo pipefail
-          gh auth setup-git
-          python3 -B infrastructure/eks/scripts/gitops.py verify-platform --sha "$SOURCE_SHA"
+      - name: Check Argo CD for changed and previously unsuccessful platform releases
+        run: python3 -B infrastructure/eks/scripts/gitops.py verify-platform --sha "$SOURCE_SHA"
 
   web:
     needs: [gate, platform, backend, platform_check]
     if: >-
       needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
-      needs.backend.result == 'success' && !cancelled() &&
-      ((needs.platform.outputs.check_required == 'true' && needs.platform_check.result == 'success') ||
-       (needs.platform.outputs.check_required == 'false' && needs.platform_check.result == 'skipped')) &&
+      needs.backend.result == 'success' && needs.platform_check.result == 'success' &&
       inputs.target != 'eks' && inputs.target != 'bootstrap' && inputs.target != 'platform'
     runs-on: ubuntu-24.04
     timeout-minutes: 30

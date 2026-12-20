@@ -99,8 +99,9 @@ class PlatformPromotionTests(unittest.TestCase):
         profiles = ["api-gateway", "core-mysql", "catalog-mysql", "ops-mysql", "redis",
                     "elasticsearch", "rabbitmq", "qdrant", "prefect", "langfuse"]
         self.revisions = {profile: f"{i:040x}" for i, profile in enumerate(profiles, 1)}
-        self.pending = self.enterContext(patch.object(gitops.platform_release, "pending_checks",
-            return_value={p: "refs/tags/govbiz-verified-eks/test/" + p for p in profiles}))
+        self.enterContext(patch.dict(os.environ, GITHUB_RUN_ID="42", EKS_RELEASE_TARGET="all"))
+        self.tags = {p: ((41, 1), sha) for p, sha in self.revisions.items()}
+        self.enterContext(patch.object(gitops.platform_release, "latest_tags", return_value=self.tags))
         self.push = self.enterContext(patch.object(gitops, "git_bytes"))
         self.verify = self.enterContext(patch.object(gitops.platform_release, "verify_profiles",
                                                      return_value=self.revisions))
@@ -121,32 +122,50 @@ class PlatformPromotionTests(unittest.TestCase):
             self.apps[name] = app
         self.get = self.enterContext(patch.object(gitops, "kube", side_effect=lambda ns, kind, name: self.apps[name]))
 
-    def test_no_pending_releases_skip_eks(self):
-        self.pending.return_value = {}
+    def test_successful_unchanged_apps_are_read_once_without_waiting_or_writing(self):
+        self.apps["govbiz-observability"]["status"]["health"]["status"] = "Degraded"
         gitops.verify_platform(self.sha)
-        self.connect.assert_not_called()
-        self.get.assert_not_called()
+        self.connect.assert_called_once()
+        self.assertCountEqual([call.args[2] for call in self.get.call_args_list], self.apps)
         self.verify.assert_not_called()
+        self.sleep.assert_not_called()
         self.push.assert_not_called()
+        self.assertEqual(json.loads(self.log.getvalue())["revisions"], {})
 
-    def test_only_selected_releases_and_successful_siblings_are_recorded(self):
-        self.pending.return_value = {p: self.pending.return_value[p] for p in ("redis", "prefect")}
-        self.apps["govbiz-data-redis"]["status"]["operationState"]["phase"] = "Failed"
+    def test_failed_release_blocks_web_until_argo_reports_recovery(self):
+        redis = self.apps["govbiz-data-redis"]["status"]["operationState"]
+        redis["phase"] = "Failed"
         with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "govbiz-data-redis"):
             gitops.verify_platform(self.sha)
-        self.assertEqual({call.args[2] for call in self.get.call_args_list},
-                         {"govbiz-data-redis", "govbiz-evaluation-prefect"})
-        self.assertEqual(self.verify.call_args.args[3], {"redis", "prefect"})
+        self.assertEqual(self.verify.call_args.args[3], {"redis"})
+        redis["phase"] = "Succeeded"
+        self.verify.reset_mock()
+        gitops.verify_platform(self.sha)
+        self.verify.assert_not_called()
+        self.sleep.assert_not_called()
+        self.push.assert_not_called()
+
+    def test_new_release_already_synced_is_verified_from_first_snapshot(self):
+        self.tags["prefect"] = ((42, 1), self.revisions["prefect"])
+        gitops.verify_platform(self.sha)
+        self.assertEqual(self.get.call_count, 10)
+        self.assertEqual(self.verify.call_args.args[3], {"prefect"})
         self.assertEqual(set(self.verify.call_args.args[4]), {"prefect"})
-        self.push.assert_called_once_with(gitops.ROOT, "push", "--atomic", gitops.Fork(gitops.release.SOURCE).url,
-                                          self.revisions["prefect"] + ":" + self.pending.return_value["prefect"])
-        self.apps["govbiz-data-redis"]["status"]["operationState"]["phase"] = "Succeeded"
-        self.pending.return_value.pop("prefect")
-        self.get.reset_mock()
-        self.push.side_effect = subprocess.CalledProcessError(1, "git")
-        with self.assertRaises(subprocess.CalledProcessError):
-            gitops.verify_platform(self.sha)
-        self.get.assert_called_once_with("argocd", "application", "govbiz-data-redis")
+        self.push.assert_not_called()
+
+    def test_interrupted_release_and_missing_history_are_rechecked(self):
+        redis = self.apps["govbiz-data-redis"]["status"]
+        redis["sync"]["revision"] = self.sha
+        qdrant = self.apps["govbiz-data-qdrant"]["status"]
+        previous = qdrant.pop("operationState")
+        def finish(seconds):
+            redis["sync"]["revision"] = self.revisions["redis"]
+            qdrant["operationState"] = previous
+        self.sleep.side_effect = finish
+        gitops.verify_platform(self.sha)
+        self.assertEqual(self.verify.call_args.args[3], {"redis", "qdrant"})
+        self.assertCountEqual([c.args[2] for c in self.get.call_args_list[10:]],
+                              ["govbiz-data-redis", "govbiz-data-qdrant"])
 
     @patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch")
     def test_initial_parallel_check_includes_unchanged_apps_and_excludes_autoscaler(self):
@@ -160,7 +179,7 @@ class PlatformPromotionTests(unittest.TestCase):
         self.get.side_effect = read
         self.apps["govbiz-api-gateway"]["spec"]["source"].pop("kustomize", None)
         gitops.verify_platform(self.sha)
-        self.pending.assert_called_once_with(gitops.ROOT, initial=True)
+        self.push.assert_not_called()
         self.assertEqual(self.get.call_count, 10)
         self.assertEqual(set(json.loads(self.log.getvalue())["revisions"]), set(self.apps))
         self.assertEqual(self.verify.call_args.args[3], set(self.revisions))
@@ -169,6 +188,7 @@ class PlatformPromotionTests(unittest.TestCase):
         self.check.assert_called_with(self.sha)
 
     def test_all_must_be_ready_in_same_round(self):
+        self.tags["redis"] = ((42, 1), self.revisions["redis"])
         gateway = self.apps["govbiz-api-gateway"]["status"]["operationState"]
         gateway.update(phase="Failed", syncResult={"revision": self.sha})
         redis = self.apps["govbiz-data-redis"]["status"]["health"]
@@ -180,8 +200,12 @@ class PlatformPromotionTests(unittest.TestCase):
 
         self.sleep.side_effect = advance
         gitops.verify_platform(self.sha)
-        self.assertEqual(self.get.call_count, 30)
+        self.assertEqual(self.verify.call_args.args[3], {"redis", "api-gateway"})
+        self.assertEqual(self.get.call_count, 14)
+        self.assertCountEqual([c.args[2] for c in self.get.call_args_list[10:]],
+                              ["govbiz-api-gateway", "govbiz-data-redis"] * 2)
 
+    @patch.dict(os.environ, GITHUB_RUN_ID="41")
     def test_stale_incomplete_or_unhealthy_results_block_web(self):
         for name, mutate in (
             ("govbiz-api-gateway", lambda s: s["sync"].update(status="OutOfSync")),
@@ -200,6 +224,7 @@ class PlatformPromotionTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "timed out"):
                         gitops.verify_platform(self.sha)
 
+    @patch.dict(os.environ, GITHUB_RUN_ID="41")
     def test_terminal_failure_wrong_source_or_denied_access_blocks_web(self):
         for name in ("govbiz-api-gateway", "govbiz-data-ops-mysql", "govbiz-data-qdrant"):
             app = self.apps[name]
@@ -208,7 +233,9 @@ class PlatformPromotionTests(unittest.TestCase):
                     with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, name):
                         gitops.verify_platform(self.sha)
             with patch.dict(app, operation={"sync": {}}):
-                self.assertFalse(gitops.platform_synced(name, *gitops.platform_targets(self.sha, self.pending.return_value)[name][:2]))
+                status = app["status"]["sync"]
+                revision = status.get("revisions", status.get("revision"))
+                self.assertFalse(gitops.platform_synced(name, app["spec"], revision, app))
             spec = app["spec"]
             source = spec["sources"][1] if "sources" in spec else spec["source"]
             with patch.dict(source, path="other"):

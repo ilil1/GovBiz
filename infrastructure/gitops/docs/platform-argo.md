@@ -8,7 +8,7 @@ CI는 DB 차트 경로·values 파일·태그 규칙, 공식 차트의 버전·�
 등록 전에는 설치할 커밋의 배포 입력이 최신 발행 태그와 일치하는지, 공식 차트별 원격 values 브랜치가 해당 태그와 같은 커밋을 가리키는지 확인합니다.
 Gateway는 [EKS 전용 선언](../argocd/applications/eks/gateway/govbiz-api-gateway.yaml)을 사용합니다. 최종 Deployment에는 `spec.replicas`를 지정하지 않습니다. Argo CD는 Core·AI와 같은 기본 비교 정책을 사용하고 [Gateway HPA](../applications/overlays/eks/api-gateway/hpa.yaml)가 복제본 수를 조절합니다. CI는 Application의 동기화 옵션과 해당 경로에서 렌더링한 Deployment·HPA의 연결을 검사합니다.
 Base만 변경해도 Gateway 태그를 발행합니다.
-최초 설치에서는 Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse를 모두 검증합니다. 일반 웹 배포에서는 [플랫폼 검증 작업](../../eks/docs/continuous-deployment.md#웹-전환-전-플랫폼-검증)이 새 태그와 이전 실패·미확인 대상만 병렬 조회합니다. 확인할 대상이 없으면 이 작업을 생략합니다. Cluster Autoscaler는 제외합니다. 공식 차트는 차트 버전과 values 브랜치 커밋을 함께 확인합니다. 성공 기록용 `govbiz-verified-eks/` 태그는 배포를 유발하지 않습니다.
+최초 설치에서는 Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse를 모두 검증합니다. 일반 웹 배포에서는 [플랫폼 검증 작업](../../eks/docs/continuous-deployment.md#웹-전환-전-플랫폼-검증)이 10개 Application의 현재 상태와 마지막 동기화 결과를 한 번씩 병렬 조회합니다. 변경·실패·미완료 대상만 추가로 확인합니다. 공식 차트는 차트 버전과 values 브랜치 커밋을 함께 확인합니다. Cluster Autoscaler는 제외합니다.
 
 필요하면 아래 명령으로 클러스터에 연결하지 않고 두 배포 결과를 확인할 수 있습니다. 저장소 루트에서 실행합니다.
 

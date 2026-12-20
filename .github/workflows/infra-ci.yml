@@ -181,7 +181,9 @@ jobs:
           done
           python -B ../eks/scripts/bootstrap.py --help >/dev/null
           python -B ../eks/scripts/release.py --help >/dev/null
-          python -B ../eks/scripts/gitops.py --help | grep -F -- 'verify-platform'
+          release_usage="$(python -B ../eks/scripts/gitops.py --help)"
+          grep -Fq -- 'verify-platform' <<< "$release_usage"
+          grep -Fq -- '--sha' <<< "$release_usage"
           python -B scripts/release/platform_release.py --help | grep -F -- '--environment'
           python -B scripts/release/local_release.py --help >/dev/null
           python -B scripts/release/local_release.py register --help | grep -F -- '--context'
