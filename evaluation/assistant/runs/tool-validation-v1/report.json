@@ -1,0 +1,385 @@
+{
+  "versions": {
+    "nemoguardrails": "0.25.0",
+    "pydantic": "2.13.4",
+    "langchain-core": "1.6.3",
+    "langgraph": "1.2.11"
+  },
+  "commits": {
+    "before": "034ec242c63375fc61fc16cd9df2cebb3548c63e",
+    "initial": "413ea496d639775f03b6cd3668fa6ba223ccb28a",
+    "batch": "354a3aacc341078d8e204dc1f47c97d67b5563ad"
+  },
+  "before": {
+    "valid": {
+      "http": 200,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 0,
+      "nemo_result_checks": 0,
+      "nemo_violations": [],
+      "o4_reasons": {}
+    },
+    "region_type": {
+      "http": 200,
+      "core": [
+        "company-profile"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 0,
+      "nemo_result_checks": 0,
+      "nemo_violations": [],
+      "o4_reasons": {}
+    },
+    "role_enum": {
+      "http": 200,
+      "core": [
+        "company-profile"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 0,
+      "nemo_result_checks": 0,
+      "nemo_violations": [],
+      "o4_reasons": {}
+    },
+    "keyword_length": {
+      "http": 200,
+      "core": [
+        "company-profile"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 0,
+      "nemo_result_checks": 0,
+      "nemo_violations": [],
+      "o4_reasons": {}
+    },
+    "extra_field": {
+      "http": 200,
+      "core": [
+        "company-profile"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 0,
+      "nemo_result_checks": 0,
+      "nemo_violations": [],
+      "o4_reasons": {}
+    },
+    "unknown_id": {
+      "http": 200,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 0,
+      "nemo_result_checks": 0,
+      "nemo_violations": [],
+      "o4_reasons": {}
+    },
+    "duplicate_id": {
+      "http": 200,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 0,
+      "nemo_result_checks": 0,
+      "nemo_violations": [],
+      "o4_reasons": {}
+    },
+    "wrong_name": {
+      "http": 200,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 0,
+      "nemo_result_checks": 0,
+      "nemo_violations": [],
+      "o4_reasons": {}
+    },
+    "three_reasons": {
+      "http": 200,
+      "core": [
+        "saved-programs"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 0,
+      "nemo_result_checks": 0,
+      "nemo_violations": [],
+      "o4_reasons": {}
+    }
+  },
+  "initial": {
+    "valid": {
+      "http": 200,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 2,
+      "nemo_result_checks": 2,
+      "nemo_violations": [],
+      "o4_reasons": {}
+    },
+    "region_type": {
+      "http": 422,
+      "core": [],
+      "model_after_plan": false,
+      "nemo_call_checks": 2,
+      "nemo_result_checks": 0,
+      "nemo_violations": [
+        "ARGUMENTS_INVALID"
+      ],
+      "o4_reasons": {}
+    },
+    "role_enum": {
+      "http": 422,
+      "core": [],
+      "model_after_plan": false,
+      "nemo_call_checks": 2,
+      "nemo_result_checks": 0,
+      "nemo_violations": [
+        "ARGUMENTS_INVALID"
+      ],
+      "o4_reasons": {}
+    },
+    "keyword_length": {
+      "http": 422,
+      "core": [],
+      "model_after_plan": false,
+      "nemo_call_checks": 2,
+      "nemo_result_checks": 0,
+      "nemo_violations": [
+        "ARGUMENTS_INVALID"
+      ],
+      "o4_reasons": {}
+    },
+    "extra_field": {
+      "http": 200,
+      "core": [
+        "company-profile"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 2,
+      "nemo_result_checks": 1,
+      "nemo_violations": [],
+      "o4_reasons": {}
+    },
+    "unknown_id": {
+      "http": 200,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 2,
+      "nemo_result_checks": 2,
+      "nemo_violations": [
+        "UNKNOWN_CALL_ID"
+      ],
+      "o4_reasons": {}
+    },
+    "duplicate_id": {
+      "http": 200,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 2,
+      "nemo_result_checks": 2,
+      "nemo_violations": [
+        "UNKNOWN_CALL_ID"
+      ],
+      "o4_reasons": {}
+    },
+    "wrong_name": {
+      "http": 200,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 2,
+      "nemo_result_checks": 2,
+      "nemo_violations": [
+        "NAME_MISMATCH"
+      ],
+      "o4_reasons": {}
+    },
+    "three_reasons": {
+      "http": 422,
+      "core": [],
+      "model_after_plan": false,
+      "nemo_call_checks": 2,
+      "nemo_result_checks": 0,
+      "nemo_violations": [
+        "ARGUMENTS_INVALID"
+      ],
+      "o4_reasons": {}
+    }
+  },
+  "batch": {
+    "valid": {
+      "http": 200,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 1,
+      "nemo_result_checks": 1,
+      "nemo_violations": [],
+      "reference_violations": [],
+      "o4_reasons": {}
+    },
+    "region_type": {
+      "http": 422,
+      "core": [],
+      "model_after_plan": false,
+      "nemo_call_checks": 1,
+      "nemo_result_checks": 0,
+      "nemo_violations": [
+        "ARGUMENTS_INVALID"
+      ],
+      "reference_violations": [
+        "ARGUMENTS_INVALID"
+      ],
+      "o4_reasons": {
+        "invalidArgs": 1
+      }
+    },
+    "role_enum": {
+      "http": 422,
+      "core": [],
+      "model_after_plan": false,
+      "nemo_call_checks": 1,
+      "nemo_result_checks": 0,
+      "nemo_violations": [
+        "ARGUMENTS_INVALID"
+      ],
+      "reference_violations": [
+        "ARGUMENTS_INVALID"
+      ],
+      "o4_reasons": {
+        "invalidArgs": 1
+      }
+    },
+    "keyword_length": {
+      "http": 422,
+      "core": [],
+      "model_after_plan": false,
+      "nemo_call_checks": 1,
+      "nemo_result_checks": 0,
+      "nemo_violations": [
+        "ARGUMENTS_INVALID"
+      ],
+      "reference_violations": [
+        "ARGUMENTS_INVALID"
+      ],
+      "o4_reasons": {
+        "invalidArgs": 1
+      }
+    },
+    "extra_field": {
+      "http": 200,
+      "core": [
+        "company-profile"
+      ],
+      "model_after_plan": true,
+      "nemo_call_checks": 1,
+      "nemo_result_checks": 1,
+      "nemo_violations": [],
+      "reference_violations": [
+        "ARGUMENTS_INVALID"
+      ],
+      "o4_reasons": {}
+    },
+    "unknown_id": {
+      "http": 422,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": false,
+      "nemo_call_checks": 1,
+      "nemo_result_checks": 1,
+      "nemo_violations": [
+        "UNKNOWN_CALL_ID"
+      ],
+      "reference_violations": [
+        "UNKNOWN_CALL_ID"
+      ],
+      "o4_reasons": {
+        "resultIdError": 1
+      }
+    },
+    "duplicate_id": {
+      "http": 422,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": false,
+      "nemo_call_checks": 1,
+      "nemo_result_checks": 1,
+      "nemo_violations": [
+        "DUPLICATE_RESULT"
+      ],
+      "reference_violations": [
+        "DUPLICATE_RESULT"
+      ],
+      "o4_reasons": {
+        "duplicateResult": 1
+      }
+    },
+    "wrong_name": {
+      "http": 422,
+      "core": [
+        "company-profile",
+        "recruitments"
+      ],
+      "model_after_plan": false,
+      "nemo_call_checks": 1,
+      "nemo_result_checks": 1,
+      "nemo_violations": [
+        "NAME_MISMATCH"
+      ],
+      "reference_violations": [
+        "NAME_MISMATCH"
+      ],
+      "o4_reasons": {
+        "nameMismatch": 1
+      }
+    },
+    "three_reasons": {
+      "http": 422,
+      "core": [],
+      "model_after_plan": false,
+      "nemo_call_checks": 1,
+      "nemo_result_checks": 0,
+      "nemo_violations": [
+        "ARGUMENTS_INVALID",
+        "TOOL_NOT_ALLOWED",
+        "TOOL_NOT_ALLOWED"
+      ],
+      "reference_violations": [
+        "ARGUMENTS_INVALID",
+        "TOOL_NOT_ALLOWED",
+        "TOOL_NOT_ALLOWED"
+      ],
+      "o4_reasons": {
+        "invalidArgs": 1,
+        "toolNotAllowed": 1,
+        "intentMismatch": 1
+      }
+    }
+  }
+}

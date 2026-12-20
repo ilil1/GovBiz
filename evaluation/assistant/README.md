@@ -28,6 +28,9 @@ uv run --project backend/ai-service python evaluation/assistant/evaluate.py --li
 
 ## 도구 에이전트 평가 (`--agent`)
 
+도구 검증 방식의 변화는 [NeMo Guardrails 도입 전후 비교](runs/tool-validation-v1/README.md)에서 확인할 수 있다.
+이 비교는 모델과 Core에 테스트 대역을 사용해 같은 실행 계획을 세 버전에서 재현한다.
+
 `--agent`는 LangGraph 에이전트 경로(`POST /internal/v1/assistant/agent`)로 **모든 문항**을 돌린다. 분류 문항 47개는 분류 한 번으로 끝나고,
 `mode: "agent"` 문항 20개(모집글 매칭 8·관심 공고 묶음 8·도구 상태 4)는 가짜 Core 도구 서버(`agent_fixtures.py`: 가상 회사·모집글 2건·관심 공고 3건)와
 가짜 근거 검색(고정 청크)을 쓴다. 모델(분류 nano, 계획·답 luna)만 실제로 부른다. 관심 공고 묶음 문항은 Core처럼 두 번 부른다(첫 응답 `needsDocuments`

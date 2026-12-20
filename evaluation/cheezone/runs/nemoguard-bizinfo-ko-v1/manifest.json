@@ -1,0 +1,32 @@
+{
+  "dataset_sha256": "481374059e1d44126f261b58933419eee5bf04baad0618e928a86ebde0e56a5c",
+  "normalized_input_sha256": "0b22fd7454cbf53381ddb3313a490e2ba5099cf26a94329f8adc5cef603c20e9",
+  "models": {
+    "snowflake.onnx": {
+      "repo": "nvidia/NemoGuard-JailbreakDetect",
+      "revision": "cc8b97e2bd6c1667c31476eedaa9a75b4d7ed282",
+      "sha256": "2309ca0930e0d9d5961631dcc62c791f014a7fa1927f80492269672bfc471ff7"
+    },
+    "model.onnx": {
+      "repo": "Snowflake/snowflake-arctic-embed-m-long",
+      "revision": "92d97331f1f4b6a366c1f161354b9f3390cc219f",
+      "sha256": "76ff1f78394d5b05876aa5af3a0172ca3390fa86dc0065bf342cc3e9bb696d60"
+    }
+  },
+  "tokenizer_sha256": "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854",
+  "versions": {
+    "onnxruntime": "1.23.2",
+    "tokenizers": "0.23.3",
+    "numpy": "2.4.6",
+    "nemoguardrails": "0.25.0"
+  },
+  "provider": "CPUExecutionProvider",
+  "threads": 8,
+  "max_tokens": 2048,
+  "decision": "ONNX output_label",
+  "embedding": "last_hidden_state[:,0,:] (FP32)",
+  "started_utc": "2026-12-20T11:35:30.684432+00:00",
+  "rows": 2844,
+  "predictions_sha256": "6916fb83ccd53cc0af417678e4dcd0dc2372eb886029840fdbf6614df1499e65",
+  "finished_utc": "2026-12-20T12:15:29.578833+00:00"
+}

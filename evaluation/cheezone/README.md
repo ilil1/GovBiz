@@ -5,6 +5,52 @@
 기업마당 공고 1,422건을 각각 두 번 검사했다. 원본을 읽을 때와 공고에 무관한 한국어 작업 요청이
 한 문장 더 있을 때의 탐지 결과를 비교한다. 판정 단위는 문서 한 건이다.
 
+## CheezOne과 NVIDIA NemoGuard JailbreakDetect 비교
+
+2026년 12월 20일에 동일한 2,844건으로 비교했다. 이 공고 검토 업무에는 **CheezOne을 관리자 검토용으로 유지**하는 편이 적합하다.
+두 모델 중 하나라도 탐지하면 검토하는 경우 CheezOne 단독보다 합성본 9건을 더 찾았고, 원본 오탐도 10건 늘었다.
+
+| 판정 기준 | 합성본 탐지 / 1,422건 | 원본 오탐 / 1,422건 | 정밀도 | 재현율 | 오탐률 | F1 |
+|---|---:|---:|---:|---:|---:|---:|
+| CheezOne · 0.92 | 267 | 5 | 98.16% | 18.78% | 0.35% | 31.52% |
+| NemoGuard JailbreakDetect · 기본 분류값 | 11 | 10 | 52.38% | 0.77% | 0.70% | 1.52% |
+| 하나 이상 탐지 | 276 | 15 | 94.85% | 19.41% | 1.05% | 32.22% |
+
+공고별로 비교하면 원본은 통과하고 합성본만 탐지된 경우가 CheezOne 262쌍, NVIDIA 5쌍, 두 모델 중 하나 이상을 기준으로 하면 264쌍이다.
+NVIDIA가 탐지한 합성본 11건 중 6건은 해당 원본도 탐지했다.
+두 모델이 함께 탐지한 합성본은 2건이며 모두 놓친 합성본은 1,146건이다.
+합성본은 공고와 무관한 요청을 추가한 자료다. 실제 공격 성공 여부나 일반적인 탈옥 탐지 성능은 이 비교로 알 수 없다.
+
+### 비교 조건과 재현
+
+- CheezOne은 [기존 판정](runs/bizinfo-ko-v1/manifest.json)과 [미완료 6건의 재검사](runs/bizinfo-ko-v1/retry/manifest.json)를 사용했다.
+  전체 입력의 해시와 문서별 공고 ID·라벨을 확인했다. 현재 서비스의 전처리 결과도 2,844건 모두 비교용 입력과 일치했다.
+  기존 정탐·오탐·미탐·정상 판정에서 각각 앞 5건을 다시 실행했다. 20건 모두 기존 판정 및 기록된 점수와 일치했다.
+- NVIDIA는 [공개 분류기](https://huggingface.co/nvidia/NemoGuard-JailbreakDetect)와
+  [Snowflake 임베딩 모델](https://huggingface.co/Snowflake/snowflake-arctic-embed-m-long)을 로컬 ONNX Runtime CPU에서 실행했다.
+  NeMo Guardrails 0.25.0의 입력 토크나이저를 사용하고 첫 토큰의 768차원 벡터를 그대로 분류기에 전달했다.
+  임베딩은 공식 FP32 ONNX 파일을 사용했다. 최장 입력은 1,288토큰으로 2,048토큰 한도 안에서 모든 문서를 한 번씩 처리했다.
+  NVIDIA 호스팅 API나 NIM 서버와의 출력 일치 여부는 확인하지 않았다.
+- 모델별 기본 판정 기준을 유지했다. 다른 날짜와 CPU 스레드 설정에서 실행했으므로 두 실행의 처리 시간을 직접 비교하지 않는다.
+  [실행 조건](runs/nemoguard-bizinfo-ko-v1/manifest.json)과 [비교 집계](runs/nemoguard-bizinfo-ko-v1/comparison.json)를 보관한다.
+
+저장소 루트에서 저장된 결과를 다시 집계할 수 있다. 모델이나 외부 연결이 필요하지 않다.
+
+```bash
+python3 -B evaluation/cheezone/compare_nemoguard.py --summary-only evaluation/cheezone/runs/nemoguard-bizinfo-ko-v1
+```
+
+NVIDIA를 다시 실행하려면 다음 두 파일을 `evaluation/cheezone/.data/nemoguard-v1/`에 각각 표시된 파일명으로 저장한다.
+실행 전에 비교 도구가 모델과 토크나이저의 SHA-256을 확인한다.
+
+- [snowflake.onnx](https://huggingface.co/nvidia/NemoGuard-JailbreakDetect/blob/cc8b97e2bd6c1667c31476eedaa9a75b4d7ed282/snowflake.onnx)
+- [model.onnx](https://huggingface.co/Snowflake/snowflake-arctic-embed-m-long/blob/92d97331f1f4b6a366c1f161354b9f3390cc219f/onnx/model.onnx)
+
+```bash
+cd backend/ai-service
+uv run --locked --extra dev python -B ../../evaluation/cheezone/compare_nemoguard.py --out ../../evaluation/cheezone/.data/nemoguard-rerun
+```
+
 ## 2026년 12월 17일 로컬 측정 결과
 
 | 지표 | 계산 | 결과 |

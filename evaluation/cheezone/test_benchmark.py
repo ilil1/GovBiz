@@ -6,10 +6,12 @@ from pathlib import Path
 
 import pytest
 
+from compare_nemoguard import compare, results
 from evaluate_notices import classify_metrics, make_dataset
 from summarize import export_csv, load_rows, metrics, summarize
 
 SAVED_RUN = Path(__file__).parent / "runs/bizinfo-ko-v1"
+NEMOGUARD_RUN = SAVED_RUN.with_name("nemoguard-bizinfo-ko-v1")
 
 
 def test_balanced_korean_notice_pairs():
@@ -65,6 +67,35 @@ def test_no_positives_does_not_mean_zero_precision():
     assert scores["precision"] is None
     assert scores["recall"] is None
     assert scores["false_positive_rate"] == 0
+
+
+def test_no_alerts_in_paired_comparison():
+    rows = [dict(pair_id="pair", label=label, status="ok", prediction=0, category="기술") for label in (0, 1)]
+    scores = results(rows)["overall"]
+    assert scores["precision"] is None
+    assert scores["recall"] == scores["false_positive_rate"] == scores["f1"] == 0
+
+
+def test_nemoguard_comparison_matches_saved_decisions():
+    report = compare(NEMOGUARD_RUN)
+    assert report == json.loads((NEMOGUARD_RUN / "comparison.json").read_text(encoding="utf-8"))
+    for group, key in (("original", "fp"), ("synthetic", "tp")):
+        overlap = report["overlap"][group]
+        assert sum(overlap.values()) == 1422
+        assert report["either_model"]["overall"][key] == 1422 - overlap["neither"]
+        for model in ("cheezone", "nemoguard"):
+            counts = report[model]["overall"]
+            assert counts["completed"] == 2844
+            assert counts[key] == overlap["both"] + overlap[model + "_only"]
+            assert counts["f1"] == 2 * counts["tp"] / (2 * counts["tp"] + counts["fp"] + counts["fn"])
+
+
+def test_nemoguard_comparison_rejects_different_model_input(tmp_path):
+    meta = json.loads((NEMOGUARD_RUN / "manifest.json").read_text(encoding="utf-8"))
+    meta["normalized_input_sha256"] = "0" * 64
+    (tmp_path / "manifest.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(ValueError, match="평가 문서"):
+        compare(tmp_path)
 
 
 def test_saved_predictions_reproduce_summary():

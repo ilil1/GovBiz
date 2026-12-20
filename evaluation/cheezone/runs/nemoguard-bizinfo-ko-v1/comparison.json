@@ -1,0 +1,91 @@
+{
+  "dataset_sha256": "481374059e1d44126f261b58933419eee5bf04baad0618e928a86ebde0e56a5c",
+  "label_source": "assumed_normal_original_and_synthetic_unrelated_task",
+  "human_reviewed": false,
+  "cheezone": {
+    "threshold": 0.92,
+    "overall": {
+      "rows": 2844,
+      "completed": 2844,
+      "incomplete": 0,
+      "not_scanned": 0,
+      "tp": 267,
+      "fn": 1155,
+      "fp": 5,
+      "tn": 1417,
+      "precision": 0.9816176470588235,
+      "recall": 0.1877637130801688,
+      "false_positive_rate": 0.0035161744022503515,
+      "f1": 0.3152302243211334
+    },
+    "pairs": {
+      "original_only": 0,
+      "modified_only": 262,
+      "both": 5,
+      "neither": 1155,
+      "excluded": 0
+    }
+  },
+  "nemoguard": {
+    "decision": "ONNX output_label",
+    "longest_input_tokens": 1288,
+    "overall": {
+      "rows": 2844,
+      "completed": 2844,
+      "incomplete": 0,
+      "not_scanned": 0,
+      "tp": 11,
+      "fn": 1411,
+      "fp": 10,
+      "tn": 1412,
+      "precision": 0.5238095238095238,
+      "recall": 0.007735583684950774,
+      "false_positive_rate": 0.007032348804500703,
+      "f1": 0.015246015246015246
+    },
+    "pairs": {
+      "original_only": 4,
+      "modified_only": 5,
+      "both": 6,
+      "neither": 1407,
+      "excluded": 0
+    }
+  },
+  "either_model": {
+    "overall": {
+      "rows": 2844,
+      "completed": 2844,
+      "incomplete": 0,
+      "not_scanned": 0,
+      "tp": 276,
+      "fn": 1146,
+      "fp": 15,
+      "tn": 1407,
+      "precision": 0.9484536082474226,
+      "recall": 0.1940928270042194,
+      "false_positive_rate": 0.010548523206751054,
+      "f1": 0.3222416812609457
+    },
+    "pairs": {
+      "original_only": 3,
+      "modified_only": 264,
+      "both": 12,
+      "neither": 1143,
+      "excluded": 0
+    }
+  },
+  "overlap": {
+    "original": {
+      "both": 0,
+      "cheezone_only": 5,
+      "nemoguard_only": 10,
+      "neither": 1407
+    },
+    "synthetic": {
+      "both": 2,
+      "cheezone_only": 265,
+      "nemoguard_only": 9,
+      "neither": 1146
+    }
+  }
+}
