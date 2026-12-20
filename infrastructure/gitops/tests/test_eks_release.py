@@ -279,32 +279,32 @@ class EksReleaseTests(unittest.TestCase):
         web = w["jobs"]["web-build"]
         final = w["jobs"]["final-health-check"]
         promote = w["jobs"]["web-promote"]
-        platform_check = w["jobs"]["platform_check"]
-        self.assertEqual(platform_check["needs"], ["gate", "platform", "backend"])
-        self.assertEqual(web["needs"], ["gate", "platform", "backend", "platform_check"])
-        for job in (platform_check, web):
+        pre_build_check = w["jobs"]["pre-build-check"]
+        self.assertEqual(pre_build_check["needs"], ["gate", "platform", "backend"])
+        self.assertEqual(web["needs"], ["gate", "platform", "backend", "pre-build-check"])
+        for job in (pre_build_check, web):
             for dependency in ("platform", "backend"):
                 self.assertIn(f"needs.{dependency}.result == 'success'", job["if"])
             for target in ("eks", "platform"):
                 self.assertIn(f"inputs.target != '{target}'", job["if"])
             self.assertNotIn("always()", job["if"])
         self.assertNotIn("outputs", w["jobs"]["platform"])
-        self.assertNotIn("bootstrap", platform_check["if"])
+        self.assertNotIn("bootstrap", pre_build_check["if"])
         self.assertIn("inputs.target != 'bootstrap'", web["if"])
-        self.assertIn("needs.platform_check.result == 'success'", web["if"])
+        self.assertIn("needs.pre-build-check.result == 'success'", web["if"])
         self.assertNotIn("skipped", web["if"])
-        self.assertEqual(platform_check["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
+        self.assertEqual(pre_build_check["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
         # Leave time for runner setup and CI checks outside the shared 30-minute wait.
-        self.assertGreater(int(platform_check["timeout-minutes"]), 30)
-        self.assertEqual(platform_check["runs-on"], backend["runs-on"])
-        self.assertEqual(platform_check["permissions"], {"contents": "read", "actions": "read"})
-        self.assertNotIn("VERCEL_TOKEN", platform_check["env"])
-        self.assertEqual(platform_check["steps"][0], backend["steps"][0])
-        verify, = [s for s in platform_check["steps"] if "gitops.py verify-platform" in s.get("run", "")]
+        self.assertGreater(int(pre_build_check["timeout-minutes"]), 30)
+        self.assertEqual(pre_build_check["runs-on"], backend["runs-on"])
+        self.assertEqual(pre_build_check["permissions"], {"contents": "read", "actions": "read"})
+        self.assertNotIn("VERCEL_TOKEN", pre_build_check["env"])
+        self.assertEqual(pre_build_check["steps"][0], backend["steps"][0])
+        verify, = [s for s in pre_build_check["steps"] if "gitops.py pre-build-check" in s.get("run", "")]
         self.assertIn('--sha "$SOURCE_SHA"', verify["run"])
         self.assertNotIn("gh auth setup-git", verify["run"])
         self.assertNotIn("if", verify)
-        self.assertNotIn("continue-on-error", platform_check)
+        self.assertNotIn("continue-on-error", pre_build_check)
         self.assertNotIn("continue-on-error", verify)
         self.assertEqual(w["jobs"]["platform"]["if"], "needs.gate.outputs.ready == 'true'")
         self.assertEqual(backend["timeout-minutes"], "${{ inputs.target == 'bootstrap' && 165 || 120 }}")

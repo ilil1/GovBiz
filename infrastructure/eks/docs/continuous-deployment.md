@@ -66,16 +66,13 @@ flowchart LR
     J --> T
     T -->|웹 전환 포함 시| W[platform과 backend 성공 확인]
     L --> W
-    W --> Y[CodeBuild · 플랫폼 10개의 Argo CD 상태 병렬 조회]
+    W --> Y[pre-build-check · 플랫폼 10개와 업무·평가 5개 병렬 조회]
     M & N --> Y
-    Y --> AA{변경 없이 동기화에 성공한 필수 인프라}
-    AA -->|Healthy| Z{이번 배포 또는 동기화 실패·미완료 대상}
-    AA -->|Progressing| X
-    AA -->|그 외 또는 상태 누락| AB[웹 전환 차단]
-    Z -->|있음| X[CodeBuild · 해당 플랫폼의 상태와 배포 리비전 병렬 확인]
-    Z -->|없음| K
-    X -->|실패 또는 30분 초과| AB
-    X -->|모두 Healthy · 검증 성공| K[web-build · 운영 도메인 전환 없이 Vercel 빌드]
+    Y --> X{15개 모두 Healthy · 대상 플랫폼 리비전 검증 성공}
+    X -->|조회 실패 · 차단 상태 · 기한 초과| AB[웹 전환 차단]
+    X -->|복구 또는 동기화 대기| Z[15초 후 전체 재조회 · 최대 30분]
+    Z --> Y
+    X -->|성공| K[web-build · 운영 도메인 전환 없이 Vercel 빌드]
     K --> AC[final-health-check · 플랫폼 10개와 업무·평가 5개 병렬 조회 1회]
     AC -->|비정상 또는 조회 실패| AB
     AC -->|모두 Healthy| AD[web-promote · 배포 URL과 SHA · 최신 CI · 검사 시각 확인]
@@ -94,27 +91,20 @@ flowchart LR
 고정 버전 차트와 제품별 values 브랜치를 연결한다.
 Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다.
 이 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
-### 웹 전환 전 플랫폼 검증
+### 웹 빌드 전 상태 및 배포 리비전 검증
 
-최초 설치(`bootstrap`)에서는 업무 배포까지 성공한 뒤 아래 10개 Application을 모두 병렬 검증한다. 웹은 전환하지 않는다.
-일반 자동 배포와 `target=all`에서는 `platform`과 `backend`가 성공하면 CodeBuild의 `platform_check`가 실행된다.
-`gitops.py verify-platform`은 이름이 지정된 Application 10개를 각각 한 번씩 병렬 조회한다. 이 응답을 첫 검증에도 사용한다.
+일반 자동 배포와 `target=all`에서는 `platform`과 `backend`가 성공하면 CodeBuild에서 `gitops.py pre-build-check`를 실행한다.
+빌드 전과 웹 전환 직전에는 같은 함수로 플랫폼 10개와 Core·Catalog·AI·Ops·평가 실행기 5개를 병렬 조회한다. 변경되지 않은 서비스도 포함한다.
 
-- 최신 배포 태그의 실행 ID가 현재 GitHub Actions 실행 ID와 같으면 검증한다. 같은 실행의 재시도도 포함한다.
-- 이전 배포는 동기화가 실패했거나 진행 중인 경우, 결과가 누락된 경우, 현재 또는 마지막 동기화 리비전이 배포 태그와 다른 경우에 검증한다.
-- 변경 없이 최신 리비전의 동기화에 성공했고 진행 중인 작업이 없는 대상은 첫 조회에서 아래 정책을 적용한다.
-- 예를 들어 Redis 동기화가 실패한 뒤 Gateway를 변경했다면 두 대상만 검증한다. Redis가 이미 해당 리비전으로 복구됐다면 Gateway만 검증한다.
+- 15개가 같은 조회 회차에 모두 `Healthy`여야 웹 빌드를 시작한다. 조회 오류는 빌드를 차단한다.
+- 업무·평가 5개와 기존 동기화가 끝난 미변경 플랫폼은 `Progressing`이면 기다린다. 그 외 비정상 상태나 상태 누락은 즉시 차단한다.
+- 대기 중에는 15초 간격으로 15개를 모두 다시 조회한다. 예를 들어 Redis가 복구되는 동안 Core에 장애가 발생하면 웹 빌드를 시작하지 않는다. 모든 대상이 30분의 대기 기한을 공유한다.
 
-| Argo CD 상태 | 빌드 전 플랫폼 10개 공통 정책 |
-| --- | --- |
-| `Healthy` | 통과 |
-| `Progressing` | 전체 플랫폼이 공유하는 30분 기한 안에 `Healthy`가 될 때까지 대기 |
-| `Degraded` · `Missing` · `Suspended` · `Unknown` | 즉시 빌드 차단 |
-| 상태 누락 또는 인식할 수 없는 값 | `Unknown`으로 처리하고 빌드 차단 |
+**배포 리비전 검증**은 기존 범위를 유지한다. 업무·평가 리비전과 배포 기록은 `backend`에서 확인한다. 플랫폼은 첫 조회 결과로 아래 대상을 선정하고, 같은 응답을 리비전 검증에도 사용한다.
 
-API Gateway, Core·Catalog·Ops MySQL, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse에 동일하게 적용한다. 대기 중 `Progressing`에서 `Missing` 등으로 바뀌면 즉시 중단한다. 첫 조회에서 이미 정상인 미변경 대상은 빌드 전 검사에서 반복 조회하지 않는다.
-
-최초 설치와 변경·실패·미완료 대상은 기존 동기화 검증을 유지한다. Application 조회가 실패하면 검증을 중단한다.
+- 최초 설치(`bootstrap`)에서는 플랫폼 10개 모두를 검증한다.
+- 일반 배포에서는 현재 GitHub Actions 실행에서 발행한 대상(재시도 포함), 이전 동기화 실패·진행 중·결과 누락 대상, 현재 또는 마지막 동기화 리비전이 배포 태그와 다른 대상을 검증한다. 이때 기존 동기화 완료 대기와 실패 판정 기준을 유지한다.
+- 변경 없이 이전 동기화에 성공했어도 첫 조회에서 `Progressing`인 플랫폼은 리비전까지 확인한다.
 
 | 대상 | 현재 상태와 마지막 동기화 결과에서 확인하는 리비전 |
 | --- | --- |
@@ -124,11 +114,11 @@ API Gateway, Core·Catalog·Ops MySQL, Redis, Elasticsearch, RabbitMQ, Qdrant, P
 
 1. 배포 입력이 이번 소스와 같으면 이전 커밋의 태그도 유효하다. 태그 누락이나 입력 불일치는 웹 전환을 차단한다.
 2. 실제 Application의 프로젝트·소스·배포 대상이 Git 선언과 일치해야 한다. 선택된 대상이 모두 같은 조회 회차에서 `Synced`, `Healthy`, `Succeeded`이고 진행 중인 작업이 없어야 한다.
-3. 미완료 대상이 있으면 15초 후 선택된 대상을 다시 확인한다. 전체 대상에 공통으로 최대 30분을 허용하며, 대상 리비전의 최종 실패, 조회 오류 또는 최신 main·필수 CI 검증 실패 시 웹 빌드를 시작하지 않는다. 기존 운영 도메인은 유지하며 이미 반영한 EKS 변경은 자동으로 되돌리지 않는다.
+3. 대상 리비전의 최종 실패, 조회 오류 또는 최신 main·필수 CI 검증 실패 시 웹 빌드를 시작하지 않는다. 기존 운영 도메인은 유지하며 이미 반영한 EKS 변경은 자동으로 되돌리지 않는다.
 
 검증 작업은 GitHub 저장소와 EKS를 읽기 전용으로 조회한다. 별도 성공 태그를 발행하거나 Argo CD에 재동기화를 요청하지 않는다.
-`platform_check`가 실패하거나 생략되면 웹을 전환하지 않는다. Cluster Autoscaler는 AWS 준비에 따라 설치를 보류할 수 있어 제외한다.
-`platform`, `eks` 단독 실행은 `platform_check`와 웹 배포 세 작업을 생략한다. 최초 설치는 `platform_check`까지 실행한다.
+`pre-build-check`가 실패하거나 생략되면 웹을 전환하지 않는다. Cluster Autoscaler는 AWS 준비에 따라 설치를 보류할 수 있어 제외한다.
+`platform`, `eks` 단독 실행은 `pre-build-check`와 웹 배포 세 작업을 생략한다. 최초 설치는 `pre-build-check`까지 실행한다.
 
 ### 웹 빌드 후 최종 상태 확인과 도메인 전환
 

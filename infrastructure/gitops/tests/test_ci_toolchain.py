@@ -75,7 +75,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "--field-manager"),
             ("kubernetes-manifests", "../eks/scripts/bootstrap.py --help"),
             ("kubernetes-manifests", "../eks/scripts/release.py --help"),
-            ("kubernetes-manifests", "grep -Fq -- 'verify-platform'"),
+            ("kubernetes-manifests", "grep -Fq -- 'pre-build-check'"),
             ("kubernetes-manifests", "grep -Fq -- 'final-health-check'"),
             ("kubernetes-manifests", "local_release.py application --help"),
             ("kubernetes-manifests", "local_release.py register --help"),

@@ -139,7 +139,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  platform_check:
+  pre-build-check:
     # Only CodeBuild has EKS access. Use a fresh checkout after the platform tags have been pushed.
     needs: [gate, platform, backend]
     if: >-
@@ -165,16 +165,16 @@ jobs:
       - *eks-python
       - *eks-kubectl
       - *eks-parser
-      - name: Require all 10 platform Applications to be Healthy before web build (30 minute wait limit)
-        run: python3 -B infrastructure/eks/scripts/gitops.py verify-platform --sha "$SOURCE_SHA"
+      - name: Require all 15 Applications to be Healthy before web build (30 minute wait limit)
+        run: python3 -B infrastructure/eks/scripts/gitops.py pre-build-check --sha "$SOURCE_SHA"
 
   web-build:
     outputs:
       deployment_url: ${{ steps.stage.outputs.deployment_url }}
-    needs: [gate, platform, backend, platform_check]
+    needs: [gate, platform, backend, pre-build-check]
     if: >-
       needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
-      needs.backend.result == 'success' && needs.platform_check.result == 'success' &&
+      needs.backend.result == 'success' && needs.pre-build-check.result == 'success' &&
       inputs.target != 'eks' && inputs.target != 'bootstrap' && inputs.target != 'platform'
     runs-on: ubuntu-24.04
     timeout-minutes: 30

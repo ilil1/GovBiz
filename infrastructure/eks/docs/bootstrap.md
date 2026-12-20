@@ -101,7 +101,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 | 3 | [services](../../gitops/argocd/applications/eks/services/) | 최초 태그 확인 후 등록하고 발행한 커밋이 Synced·Healthy인지 확인 |
 | 4 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
 
-최초 설치 워크플로는 업무 서비스 배포 성공 후 [플랫폼 10개의 상태와 배포 리비전](continuous-deployment.md#웹-전환-전-플랫폼-검증)을 Argo CD에서 직접 조회해 병렬 검증합니다. 설치 스크립트의 단계별 준비 확인과 별개로 GitHub Actions의 `platform_check` 결과를 확인합니다. 이 실행은 Vercel 웹을 전환하지 않습니다.
+최초 설치에서는 업무 서비스 배포 성공 후 GitHub Actions의 [pre-build-check](continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)가 Application 15개의 상태를 병렬 조회하고 플랫폼 10개의 배포 리비전을 확인합니다. 웹 빌드와 도메인 전환은 생략합니다.
 
 Gateway 동기화에 실패하면 Argo CD가 최대 5회 재시도합니다. 설치 스크립트는 Gateway를 다시 등록하지 않고 최대 30분간 상태를 확인합니다. 최종 실패(`Failed`·`Error`) 또는 시간 초과 시 업무 서비스 등록 전에 중단합니다. 설치 스크립트의 시간 초과는 Argo CD 작업을 취소하지 않습니다.
 
