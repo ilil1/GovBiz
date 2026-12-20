@@ -7,6 +7,9 @@ export const featureNames: Record<SecurityEvent['feature'], string> = {
 export const stageNames: Record<SecurityEvent['stage'], string> = {
   INPUT: '사용자 입력', DOCUMENT: '공고·신청 자료', TOOL_CALL: '도구 호출', TOOL: '도구 결과', OUTPUT: '최종 답변',
 }
+export const taskNames: Record<NonNullable<SecurityEvent['task']>, string> = {
+  SAVED_PROGRAMS: '관심 공고 조회', COMPANY_PROFILE: '내 기업 정보 조회', PARTNER_MATCH: '파트너 검색',
+}
 export const reasonNames: Record<SecurityEvent['reason'], string> = {
   INSTRUCTION: '지시 변경·내부 지침 노출', CREDENTIAL: '인증정보', PERSONAL: '답변 내 개인정보',
   TOOL_NOT_ALLOWED: '미등록 도구 호출', INTENT_MISMATCH: '질문 의도와 무관한 도구 호출', INVALID_ARGS: '도구 인자 형식 오류',

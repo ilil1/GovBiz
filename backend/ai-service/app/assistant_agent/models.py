@@ -27,10 +27,11 @@ MAX_TOOL_TOKEN_LENGTH = 400
 
 AgentIntent = Literal[
     "PRODUCT_HELP", "ACCOUNT_STATE", "SEARCH", "PROGRAM_QUESTION", "OUT_OF_SCOPE", "UNCLEAR",
-    "PARTNER_MATCH", "SAVED_PROGRAMS_QUESTION",
+    "PARTNER_MATCH", "SAVED_PROGRAMS_QUESTION", "MULTI_TASK",
 ]
+AssistantTask = Literal["SAVED_PROGRAMS", "COMPANY_PROFILE", "PARTNER_MATCH"]
 # 도구 경로로 가는 의도. 나머지는 분류 한 번으로 끝난다.
-TOOL_INTENTS: frozenset[str] = frozenset({"ACCOUNT_STATE", "PARTNER_MATCH", "SAVED_PROGRAMS_QUESTION"})
+TOOL_INTENTS: frozenset[str] = frozenset({"ACCOUNT_STATE", "PARTNER_MATCH", "SAVED_PROGRAMS_QUESTION", "MULTI_TASK"})
 
 CardKind = Literal["RECRUITMENT", "PROGRAM"]
 NavigationKey = Literal["NONE", "PARTNERS", "SAVED_PROGRAMS", "PROPOSALS", "PROFILE", "CHAT"]
@@ -170,6 +171,7 @@ class AssistantClassification(BaseModel):
     clarification_question: ShortText | None = Field(alias="clarificationQuestion")
     search_query: MessageText | None = Field(alias="searchQuery")
     account_topic: AccountTopic | None = Field(alias="accountTopic")
+    tasks: list[AssistantTask] = Field(default_factory=list, max_length=3)
 
     @model_validator(mode="before")
     @classmethod
@@ -187,6 +189,11 @@ class AssistantClassification(BaseModel):
     def validate_fields_for_intent(self) -> Self:
         if len(set(self.citations)) != len(self.citations):
             raise ValueError("citations must be unique")
+        if self.intent == "MULTI_TASK":
+            if len(self.tasks) < 2 or len(set(self.tasks)) != len(self.tasks):
+                raise ValueError("multi-task requests require two or three distinct tasks")
+        elif self.tasks:
+            raise ValueError("single intents cannot grant additional tasks")
         expected = CLASSIFICATION_FIELDS[self.intent]
         present = _present_fields(self)
         if present != expected:
@@ -208,6 +215,7 @@ CLASSIFICATION_FIELDS: dict[str, frozenset[str]] = {
     "UNCLEAR": frozenset({"clarificationQuestion"}),
     "PARTNER_MATCH": frozenset(),
     "SAVED_PROGRAMS_QUESTION": frozenset(),
+    "MULTI_TASK": frozenset(),
 }
 
 
@@ -240,6 +248,18 @@ class AssistantAgentAnswer(BaseModel):
         if len({(card.kind, card.id) for card in self.cards}) != len(self.cards):
             raise ValueError("cards must be unique")
         return self
+
+
+class TaskAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    task: AssistantTask
+    text: ShortText
+
+
+class MultiTaskAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    answers: list[TaskAnswer] = Field(min_length=1, max_length=3)
+    cards: list[AssistantCardChoice] = Field(max_length=MAX_CARDS)
 
 
 class AssistantCard(BaseModel):
@@ -362,6 +382,7 @@ RESPONSE_FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "UNCLEAR": (frozenset({"clarificationQuestion"}), frozenset()),
     "PARTNER_MATCH": (frozenset(), frozenset({"answer"})),
     "SAVED_PROGRAMS_QUESTION": (frozenset(), frozenset({"answer"})),
+    "MULTI_TASK": (frozenset(), frozenset({"answer"})),
 }
 
 

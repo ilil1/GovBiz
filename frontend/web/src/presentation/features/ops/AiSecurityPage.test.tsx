@@ -25,6 +25,46 @@ function metric(label: string) {
 }
 
 describe('AI 보안 모니터링', () => {
+  it('복합 질문의 작업별 검사는 전체에 중복 합산하지 않고 선택한 작업의 차단만 조회한다', async () => {
+    const data = securityFixture()
+    data.tasks = {
+      SAVED_PROGRAMS: { checks: 3, blocked: 0 }, COMPANY_PROFILE: { checks: 0, blocked: 0 },
+      PARTNER_MATCH: { checks: 4, blocked: 1 },
+    }
+    data.stages.DOCUMENT.blocked--
+    data.stages.TOOL_CALL.blocked++
+    data.features.SEARCH = { checks: 180, blocked: 1 }
+    data.features.ASSISTANT = { checks: 20, blocked: 1 }
+    data.reasons.INSTRUCTION--
+    data.reasons.INTENT_MISMATCH = 1
+    data.events[1] = { ...data.events[1], feature: 'ASSISTANT', reason: 'INTENT_MISMATCH', stage: 'TOOL_CALL', task: 'PARTNER_MATCH' }
+    const { fetch } = mount(url => response(url.includes('task=PARTNER_MATCH')
+      ? { ...data, events: [data.events[1]], matching: 1 } : data))
+    const panel = within(await screen.findByRole('region', { name: '복합 질문의 작업별 도구 검사' }))
+    expect(panel.getByText('4건')).toBeTruthy()
+    expect(panel.getByText('25%')).toBeTruthy()
+    fireEvent.click(panel.getByRole('button', { name: '파트너 검색 차단 이력 보기' }))
+    await screen.findByRole('heading', { name: '차단 이력 1건' })
+    expect(fetch.mock.calls.at(-1)?.[0]).toContain('task=PARTNER_MATCH')
+    expect(screen.getByText('복합 질문 · 파트너 검색')).toBeTruthy()
+    expect((screen.getByRole('combobox', { name: '복합 질문 작업' }) as HTMLSelectElement).value).toBe('PARTNER_MATCH')
+    expect(metric('보안 검사')).toBe('700건')
+    expect(metric('전체 차단')).toBe('4건')
+    fireEvent.click(screen.getByRole('button', { name: '필터 초기화' }))
+    await screen.findByRole('heading', { name: '차단 이력 4건' })
+  })
+
+  it('도구 검사보다 많은 복합 질문 검사 수는 표시하지 않는다', async () => {
+    const data = securityFixture()
+    data.tasks = {
+      SAVED_PROGRAMS: { checks: 51, blocked: 0 }, COMPANY_PROFILE: { checks: 0, blocked: 0 },
+      PARTNER_MATCH: { checks: 0, blocked: 0 },
+    }
+    mount(() => response(data))
+    await screen.findByRole('alert')
+    expect(screen.queryByText('전체 차단')).toBeNull()
+  })
+
   it('도구 차단 상세는 위반한 항목만 세고 건수로 해당 사유의 이력을 연다', async () => {
     const data = securityFixture()
     data.stages.INPUT.blocked = data.stages.DOCUMENT.blocked = 0

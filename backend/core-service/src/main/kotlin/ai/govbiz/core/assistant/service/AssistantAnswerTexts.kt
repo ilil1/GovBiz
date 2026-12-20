@@ -36,6 +36,7 @@ object AssistantAnswerTexts {
 
     /** 도구 의도(모집글 매칭·관심 공고 묶음 질문)의 비로그인 안내입니다. 도구는 로그인 회원의 자료만 읽습니다. */
     fun loginRequired(intent: AssistantIntent): String = when (intent) {
+        AssistantIntent.MULTI_TASK -> "여러 회원 정보를 함께 조회하려면 먼저 로그인해 주세요."
         AssistantIntent.PARTNER_MATCH -> "맞는 파트너 모집글은 로그인한 뒤 기업 프로필을 기준으로 찾아 드립니다. 로그인하고 다시 물어봐 주세요."
         AssistantIntent.SAVED_PROGRAMS_QUESTION -> "관심 공고 내용은 로그인한 뒤 관심 공고함에 담아 둔 공고를 기준으로 답해 드립니다."
         else -> loginRequired(AssistantAccountTopic.SAVED_PROGRAMS)

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { AssistantAnswer } from '../../domain/entities/AssistantAnswer'
 
 export const assistantIntentSchema = z.enum([
-  'PRODUCT_HELP', 'ACCOUNT_STATE', 'SEARCH', 'PROGRAM_QUESTION', 'OUT_OF_SCOPE', 'UNCLEAR', 'PARTNER_MATCH', 'SAVED_PROGRAMS_QUESTION',
+  'PRODUCT_HELP', 'ACCOUNT_STATE', 'SEARCH', 'PROGRAM_QUESTION', 'OUT_OF_SCOPE', 'UNCLEAR', 'PARTNER_MATCH', 'SAVED_PROGRAMS_QUESTION', 'MULTI_TASK',
 ])
 export const assistantAccountTopicSchema = z.enum(['SAVED_PROGRAMS', 'RECEIVED_PROPOSALS', 'COMPANY_PROFILE'])
 export const assistantCardKindSchema = z.enum(['RECRUITMENT', 'PROGRAM'])

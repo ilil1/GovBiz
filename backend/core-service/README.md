@@ -757,6 +757,7 @@ V40에는 평문 코드·JWT가 저장되지 않으며 하루 이상 지난 tran
 응답 의도는 `PRODUCT_HELP`(답+인용 1~3개, 첫 인용 항목의 이동 버튼)·`ACCOUNT_STATE`(`accountTopic`별로 Core가 관심 공고함·받은 제안함·기업을 읽어 답)·
 `SEARCH`(`searchQuery`와 검색 화면 이동)·`PROGRAM_QUESTION`(원문 질문 화면 안내)·`OUT_OF_SCOPE`(기권 답)·`UNCLEAR`(확인 질문)입니다.
 의도별 필드 조합·인용 id·스키마 버전이 어긋나면 답을 고치지 않고 502 `AI_SERVICE_INVALID_RESPONSE`로 끝냅니다.
+복합 질문은 도구 에이전트에서만 `MULTI_TASK`로 응답합니다. 관심 공고 현황, 기업 정보, 파트너 검색 중 두세 작업의 답을 줄로 나누고 공고와 모집글 카드를 합쳐 최대 다섯 장까지 반환합니다. 복합 답변에는 공고 원문 인용이나 원문 준비 요청을 허용하지 않습니다.
 이동 버튼의 경로는 Core 상수(`/app/chat`·`/app/saved-programs`·`/app/proposals`·`/app/profile`·`/app/partners`)와 요청에 실린 도움말 행동 경로만 씁니다.
 
 `app.assistant.agent-enabled=true`(`ASSISTANT_AGENT_ENABLED`)면 `AiAssistantClient.agent`로 `/internal/v1/assistant/agent`를 대신 부릅니다.
@@ -764,7 +765,7 @@ V40에는 평문 코드·JWT가 저장되지 않으며 하루 이상 지난 tran
 AI Service의 도구는 그 토큰과 공유 비밀(`app.assistant.tools-secret` = `ASSISTANT_TOOLS_TOKEN`, 32자 이상)로 `AssistantToolController`의
 읽기 전용 내부 API(`GET /internal/v1/assistant/tools/company-profile|recruitments|saved-programs?accountId=`)를 되부릅니다.
 `AssistantToolAuthInterceptor`가 비밀·토큰·계정 일치를 검사하고(401 `ASSISTANT_TOOL_UNAUTHORIZED`, 비밀이 없으면 503 `ASSISTANT_TOOLS_DISABLED`),
-`AssistantToolService`는 연락처·사업자등록번호를 빼고 본문을 마스킹·절단해 돌려줍니다. 새 의도 `PARTNER_MATCH`·`SAVED_PROGRAMS_QUESTION`과
+`AssistantToolService`는 연락처·사업자등록번호를 빼고 본문을 마스킹·절단해 돌려줍니다. 도구 의도 `MULTI_TASK`·`PARTNER_MATCH`·`SAVED_PROGRAMS_QUESTION`과
 `ACCOUNT_STATE`의 답·카드(`cards[]`: 모집글 `/app/partners/detail?recruitmentId=`, 공고 `/app/support-programs/detail?sourceCode=&sourceProgramId=`)는
 Core가 형식·경로·중복을 다시 검증하고, 관심 공고 묶음 질문은 첫 응답이 `needsDocuments`면 `AssistantSavedProgramDocumentService`가 관심 공고 최대 10건의
 원문을 `SupportProgramEvidenceService.prepareChunks`로 확보·청킹하고 AI Service에 색인한 뒤(`app.assistant.document-prepare-timeout`, 기본 6초, 넘긴 공고는
@@ -1622,11 +1623,13 @@ V76부터 실행 전 NeMo의 질문 의도 불일치(`INTENT_MISMATCH`)와 GovBi
 실행 후 NeMo가 확인한 응답의 호출 ID 오류, 중복 응답, 도구 이름 불일치는 각각 `RESULT_ID_ERROR`, `DUPLICATE_RESULT`, `NAME_MISMATCH`로 저장한다.
 AI 응답의 `policy`는 세부 사유를 포함한 합계다. Core는 세부 사유별 건수를 뺀 나머지만
 `POLICY`로 집계한다. 이전 이력의 사유는 유지하고 O4의 `reason` 필터로 각 사유를 조회한다.
+V77부터 복합 질문에서 실행한 `TOOL_CALL`·`TOOL` 행은 작업별로 집계합니다. `ai_security_task_metric`의 일별 검사 수와
+`ai_security_event.tool_task`의 차단·탐지 이력은 기존 통계와 같은 트랜잭션에 저장합니다. 기존 이력의 작업은 비워 둡니다.
 Core는 내부 응답의 `X-GovBiz-AI-Review`를 별도로 읽고 연락처 등 식별 패턴을 다시 가린다.
 이 헤더는 로그와 공개 응답에 전달하지 않는다. 누락되거나 잘못된 발췌는 통계 처리에 영향을 주지 않는다.
 
 - 관리자는 `GET /api/v1/admin/ai-security/overview?days=7&page=1`로 서울 기준 종료일을 포함해 1~31일 통계를 조회한다. 기본값은 최근 7일이다.
-  `end`는 마지막 날짜(기본 오늘)다. `feature`, `stage`, `reason`, `review` 필터는 10건씩 반환하는 이력에만 적용된다.
+  `end`는 마지막 날짜(기본 오늘)다. `feature`, `stage`, `reason`, `review`, `task` 필터는 10건씩 반환하는 이력에만 적용된다. `task`는 `SAVED_PROGRAMS`, `COMPANY_PROFILE`, `PARTNER_MATCH` 중 하나다.
   `eventType`은 기본값 `BLOCK`으로 차단 이력을, `DETECTION`으로 CheezOne 탐지 이력을 조회한다.
   `protection`에는 엔진별 검사 참여 수, 공동 검사 수, 차단 수와 마스킹 수가 있다.
   `protection.privacy`는 입력 마스킹(inputMasked), 이름(person), 상세 주소(address), 계좌번호(bankAccount) 검사별 탐지 수를 제공한다.

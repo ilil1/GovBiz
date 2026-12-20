@@ -9,6 +9,7 @@ import ai.govbiz.core.aisecurity.domain.SecurityAnswerState
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityReviewContext
 import ai.govbiz.core.aisecurity.domain.SecurityStage
+import ai.govbiz.core.aisecurity.domain.SecurityTask
 import ai.govbiz.core.aisecurity.domain.StageChecks
 import ai.govbiz.core.aisecurity.service.SecurityMonitoringService
 import java.util.Base64
@@ -56,7 +57,7 @@ class AiSecurityRecordingInterceptor(
                     BlockReason.POLICY to it.policy - detailed.toInt(),
                 ), it.nemo, it.presidio, it.masked, it.joint,
                     it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.detections,
-                    it.person, it.address, it.bankAccount)
+                    it.person, it.address, it.bankAccount, it.task?.let(SecurityTask::valueOf))
             }
             val context = response.headers.getFirst(REVIEW_HEADER)?.let { reviewContext(it, checks, request.uri.path) }
             service.record(feature, checks, AiTraceIdHelper.resolve(request, response), context)

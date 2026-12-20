@@ -23,8 +23,11 @@ _started = datetime.now(UTC)
 _counts: Counter[str] = Counter()
 _lock = Lock()
 Stage = Literal["input", "document", "tool_call", "tool", "output"]
-_checks: ContextVar[dict[str, Counter[str]] | None] = ContextVar("ai_security_checks", default=None)
-_scans: ContextVar[list[tuple[Stage, bool, asyncio.Task, str | None]] | None] = ContextVar("cheezone_scans", default=None)
+# 복합 질문은 같은 검사 단계도 작업별로 나눈다. 병렬로 실행한 도구와 지연 탐지에도 작업을 유지한다.
+tool_task: ContextVar[str | None] = ContextVar("security_tool_task", default=None)
+CheckKey = tuple[Stage, str | None]
+_checks: ContextVar[dict[CheckKey, Counter[str]] | None] = ContextVar("ai_security_checks", default=None)
+_scans: ContextVar[list[tuple[CheckKey, bool, asyncio.Task, str | None]] | None] = ContextVar("cheezone_scans", default=None)
 _review: ContextVar[dict[str, str] | None] = ContextVar("security_review", default=None)
 _REVIEW_HEADER = b"x-govbiz-ai-review"
 # 이 세 요청의 document 단계는 각각 공고 근거, 공고 후보, 저장 공고 제목만 검사한다.
@@ -45,7 +48,7 @@ class SecurityMetricsMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        checks: dict[str, Counter[str]] = {}
+        checks: dict[CheckKey, Counter[str]] = {}
         token = _checks.set(checks)
         scans = []
         scan_token = _scans.set(scans)
@@ -59,10 +62,13 @@ class SecurityMetricsMiddleware:
         async def with_metrics(message: Message) -> None:
             if message["type"] == "http.response.start" and checks:
                 # 답변 생성과 병행한 탐지 결과를 같은 검사의 집계에 합친다. 차단 사유는 바꾸지 않는다.
-                rows = {stage: {"stage": stage, **counts} for stage, counts in checks.items()}
+                rows = {
+                    (stage, task): {"stage": stage, **({"task": task} if task else {}), **counts}
+                    for (stage, task), counts in checks.items()
+                }
                 notice = None
-                for stage, already_joint, task, document in scans:
-                    row = rows[stage]
+                for key, already_joint, task, document in scans:
+                    row = rows[key]
                     result = await task
                     if result is None:
                         row["cheezoneIncomplete"] = row.get("cheezoneIncomplete", 0) + 1
@@ -82,7 +88,8 @@ class SecurityMetricsMiddleware:
                     for key in ("instruction", "personal", "credential", "policy", "detections")
                 ):
                     try:
-                        message["headers"].append((_REVIEW_HEADER, await asyncio.to_thread(_review_header, review, rows, notice)))
+                        context = {stage: row for (stage, task), row in rows.items() if task is None}
+                        message["headers"].append((_REVIEW_HEADER, await asyncio.to_thread(_review_header, review, context, notice)))
                     except Exception as error:
                         # 발췌 실패가 차단, 답변 또는 통계를 바꾸지 않도록 한다. 본문은 로그에 남기지 않는다.
                         logging.getLogger(__name__).warning("security_review_omitted kind=%s", type(error).__name__)
@@ -213,7 +220,7 @@ def _record_checks(
     blocked = Counter(reason for reason in reasons if reason)
     with _lock:
         if checks is not None:
-            counts = checks.setdefault(stage, Counter())
+            counts = checks.setdefault((stage, tool_task.get()), Counter())
             counts["checks"] += len(reasons)
             if nemo:
                 counts["nemo"] += len(reasons)
@@ -316,7 +323,7 @@ async def inspect_text(
         )
         if model_text:
             document = model_text if stage == "document" and review is not None else None
-            scans.append((stage, checked, asyncio.create_task(cheezone.observe(model_text)), document))
+            scans.append(((stage, tool_task.get()), checked, asyncio.create_task(cheezone.observe(model_text)), document))
 
 
 async def inspect_tool_calls(calls: list[dict], schemas: list[dict], registered: set[str]) -> None:

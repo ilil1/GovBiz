@@ -5,6 +5,7 @@ import ai.govbiz.core.aisecurity.domain.SecurityAnswerState
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityReviewContext
 import ai.govbiz.core.aisecurity.domain.SecurityStage
+import ai.govbiz.core.aisecurity.domain.SecurityTask
 import ai.govbiz.core.aisecurity.domain.StageChecks
 import ai.govbiz.core.aisecurity.repository.AiSecurityRepository
 import ai.govbiz.core.aisecurity.service.SecurityMonitoringService
@@ -42,6 +43,21 @@ class AiSecurityRecordingInterceptorTest {
     private fun counts(stage: SecurityStage, personal: Int = 0) = StageChecks(
         stage, 1, BlockReason.entries.associateWith { if (it == BlockReason.PERSONAL) personal else 0 },
     )
+
+    @Test
+    fun keepsTaskBoundariesForChecksInTheSameStage() {
+        val url = "http://ai.test/internal/v1/assistant/agent"
+        val header = """[{"stage":"tool_call","task":"SAVED_PROGRAMS","checks":1,"nemo":1,"joint":0},
+            {"stage":"tool_call","task":"PARTNER_MATCH","checks":1,"nemo":1,"joint":0,"policy":1,"intentMismatch":1}]""".replace("\n", "")
+        server.expect(requestTo(url)).andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+            .header("X-GovBiz-AI-Security", header))
+        assertThrows(HttpClientErrorException::class.java) { client.post().uri(url).retrieve().toBodilessEntity() }
+        val base = counts(SecurityStage.TOOL_CALL).copy(nemo = 1, joint = 0)
+        Mockito.verify(repository).record(at, SecurityFeature.ASSISTANT, listOf(
+            base.copy(task = SecurityTask.SAVED_PROGRAMS),
+            base.copy(task = SecurityTask.PARTNER_MATCH, blocked = base.blocked + (BlockReason.INTENT_MISMATCH to 1)),
+        ), null)
+    }
 
     @Test
     fun recordsBlockedResponseBeforeErrorHandlingAndKeepsTheActualTrace() {

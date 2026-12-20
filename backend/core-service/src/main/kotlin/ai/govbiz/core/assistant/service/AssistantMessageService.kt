@@ -71,7 +71,7 @@ class AssistantMessageService(
             AssistantIntent.PROGRAM_QUESTION -> programQuestion(question)
             AssistantIntent.OUT_OF_SCOPE -> AssistantAnswer(verified.intent, verified.answer, emptyList(), null, null, null, null)
             AssistantIntent.UNCLEAR -> AssistantAnswer(verified.intent, null, emptyList(), verified.clarificationQuestion, null, null, null)
-            AssistantIntent.PARTNER_MATCH, AssistantIntent.SAVED_PROGRAMS_QUESTION -> toolAnswer(verified, account)
+            AssistantIntent.PARTNER_MATCH, AssistantIntent.SAVED_PROGRAMS_QUESTION, AssistantIntent.MULTI_TASK -> toolAnswer(verified, account)
         }
     }
 
@@ -94,6 +94,10 @@ class AssistantMessageService(
         )
         val first = tracing.observe("core.request") { client.agent(request) }
         val verified = tracing.observe("core.validate") { verify(first.toRaw(), question, agent = true) }
+        if (verified.intent == AssistantIntent.MULTI_TASK && (first.needsDocuments == true ||
+                (account != null && verified.answer == null) || verified.cards.any { it.quote != null })) {
+            invalidResponse()
+        }
         if (first.needsDocuments != true || account == null || verified.intent != AssistantIntent.SAVED_PROGRAMS_QUESTION) return verified
         val documents = documentService ?: throw IllegalStateException("assistant agent requires the document service")
         val prepared = tracing.observe("core.documents") { documents.prepare(account.id) }
@@ -167,7 +171,7 @@ class AssistantMessageService(
             AssistantIntent.PROGRAM_QUESTION -> emptySet<String>() to emptySet()
             AssistantIntent.OUT_OF_SCOPE -> setOf("answer") to emptySet()
             AssistantIntent.UNCLEAR -> setOf("clarificationQuestion") to emptySet()
-            AssistantIntent.PARTNER_MATCH, AssistantIntent.SAVED_PROGRAMS_QUESTION -> emptySet<String>() to setOf("answer")
+            AssistantIntent.PARTNER_MATCH, AssistantIntent.SAVED_PROGRAMS_QUESTION, AssistantIntent.MULTI_TASK -> emptySet<String>() to setOf("answer")
         }
         if (!present.containsAll(required) || !(required + optional).containsAll(present)) invalidResponse()
         val cards = verifyCards(payload.cards)

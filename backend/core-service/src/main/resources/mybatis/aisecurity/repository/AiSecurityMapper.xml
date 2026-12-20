@@ -18,11 +18,16 @@
         <result property="cheezoneMs" column="cheezone_ms"/>
         <result property="cheezoneIncomplete" column="cheezone_incomplete"/>
     </resultMap>
+    <resultMap id="taskChecks" type="ai.govbiz.core.aisecurity.repository.mapper.SecurityTaskDbRow">
+        <result property="task" column="tool_task"/>
+        <result property="checks" column="check_count"/>
+    </resultMap>
     <resultMap id="eventCount" type="ai.govbiz.core.aisecurity.repository.mapper.SecurityEventCountDbRow">
         <result property="date" column="metric_date"/>
         <result property="feature" column="feature"/>
         <result property="stage" column="stage"/>
         <result property="reason" column="reason"/>
+        <result property="task" column="tool_task"/>
         <result property="verdict" column="verdict"/>
         <result property="count" column="event_count"/>
         <result property="type" column="event_type"/>
@@ -34,6 +39,7 @@
         <result property="feature" column="feature"/>
         <result property="stage" column="stage"/>
         <result property="reason" column="reason"/>
+        <result property="task" column="tool_task"/>
         <result property="traceId" column="trace_id"/>
         <result property="type" column="event_type"/>
         <result property="scoreBps" column="score_bps"/>
@@ -82,12 +88,26 @@
             cheezone_incomplete = ai_security_metric.cheezone_incomplete + incoming.cheezone_incomplete,
             last_received_at = GREATEST(ai_security_metric.last_received_at, incoming.last_received_at)
     </insert>
+    <insert id="incrementTasks">
+        INSERT INTO ai_security_task_metric (metric_date, tool_task, check_count)
+        VALUES
+        <foreach collection="rows" item="row" separator=",">
+            (#{date}, #{row.task}, #{row.checks})
+        </foreach>
+        AS incoming
+        ON DUPLICATE KEY UPDATE check_count = ai_security_task_metric.check_count + incoming.check_count
+    </insert>
+    <select id="taskChecks" resultMap="taskChecks">
+        SELECT tool_task, SUM(check_count) AS check_count FROM ai_security_task_metric
+        WHERE metric_date BETWEEN #{from} AND #{to}
+        GROUP BY tool_task
+    </select>
     <insert id="insertEvents">
-        INSERT INTO ai_security_event (occurred_at, feature, stage, reason, trace_id, engine, event_type, score_bps,
+        INSERT INTO ai_security_event (occurred_at, feature, stage, reason, tool_task, trace_id, engine, event_type, score_bps,
             question_excerpt, answer_excerpt, answer_state, notice_excerpt)
         VALUES
         <foreach collection="rows" item="row" separator=",">
-            (#{row.occurredAt}, #{row.feature}, #{row.stage}, #{row.reason}, #{row.traceId}, #{row.engine},
+            (#{row.occurredAt}, #{row.feature}, #{row.stage}, #{row.reason}, #{row.task,jdbcType=VARCHAR}, #{row.traceId}, #{row.engine},
              #{row.type}, #{row.scoreBps,jdbcType=INTEGER}, #{question,jdbcType=VARCHAR},
              #{answer,jdbcType=VARCHAR}, #{answerState,jdbcType=VARCHAR}, #{row.noticeExcerpt,jdbcType=VARCHAR})
         </foreach>
@@ -115,11 +135,11 @@
         LEFT JOIN ai_security_review r ON r.event_id = e.id AND r.version = e.review_version
     </sql>
     <select id="eventCounts" resultMap="eventCount">
-        SELECT DATE(e.occurred_at) AS metric_date, e.feature, e.stage, e.reason, e.engine, e.event_type, r.verdict,
+        SELECT DATE(e.occurred_at) AS metric_date, e.feature, e.stage, e.reason, e.tool_task, e.engine, e.event_type, r.verdict,
                COUNT(*) AS event_count
         <include refid="eventsWithLatestReview"/>
         WHERE e.occurred_at &gt;= #{start} AND e.occurred_at &lt; #{until}
-        GROUP BY DATE(e.occurred_at), e.feature, e.stage, e.reason, e.engine, e.event_type, r.verdict
+        GROUP BY DATE(e.occurred_at), e.feature, e.stage, e.reason, e.tool_task, e.engine, e.event_type, r.verdict
     </select>
     <sql id="filtered">
         <include refid="eventsWithLatestReview"/>
@@ -127,6 +147,7 @@
         AND e.event_type = #{filter.type}
         <if test="filter.feature != null">AND e.feature = #{filter.feature}</if>
         <if test="filter.stage != null">AND e.stage = #{filter.stage}</if>
+        <if test="filter.task != null">AND e.tool_task = #{filter.task}</if>
         <if test="filter.reason != null">AND e.reason = #{filter.reason}</if>
         <if test="filter.unreviewed">AND e.review_version = 0</if>
         <if test="filter.verdict != null">AND r.verdict = #{filter.verdict}</if>
@@ -135,7 +156,7 @@
         SELECT COUNT(*) <include refid="filtered"/>
     </select>
     <select id="events" resultMap="event">
-        SELECT e.id, e.occurred_at, e.feature, e.stage, e.reason, e.engine, e.trace_id, e.event_type, e.score_bps,
+        SELECT e.id, e.occurred_at, e.feature, e.stage, e.reason, e.tool_task, e.engine, e.trace_id, e.event_type, e.score_bps,
                e.review_version, r.verdict
         <include refid="filtered"/>
         ORDER BY e.occurred_at DESC, e.id DESC LIMIT #{size} OFFSET #{offset}

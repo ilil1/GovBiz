@@ -22,11 +22,29 @@ async def plan(state: AgentState, *, model: BaseChatModel, tool_client: CoreTool
     if principal is None:
         raise AssistantAgentError("plan requires a principal")
     classification = state["classification"]
-    tools = tools_for_intent(build_tools(tool_client, principal), classification)
-    if not tools:
-        raise AssistantAgentError("no tools available for intent")
     executed = state.get("tool_results", [])
     remaining = max(0, max_tool_calls - len(executed))
+    task, tools = tools_for_intent(build_tools(tool_client, principal), classification, principal, executed)
+    if classification.intent == "MULTI_TASK":
+        if task is None or not remaining:
+            return {"pending_tool_calls": []}
+        tool, = tools
+        if tool.name != "search_partner_recruitments":
+            # 인자 없는 읽기 작업도 실행 노드의 NeMo 검사와 호출 한도를 그대로 거친다.
+            return {"pending_tool_calls": [{
+                "name": tool.name, "args": {}, "id": f"task_{len(executed)}", "type": "tool_call",
+            }]}
+        profile = next(item["data"] for item in executed if item["name"] == "get_my_company_profile")
+        messages = [
+            SystemMessage(PLAN_INSTRUCTIONS),
+            HumanMessage(request_payload(request, "partner_search", intent=task, companyProfile=profile)),
+        ]
+        response = await model.bind_tools(tools, tool_choice=tool.name, parallel_tool_calls=False).ainvoke(messages)
+        if not isinstance(response, AIMessage) or len(response.tool_calls) != 1:
+            raise AssistantAgentError("expected one partner search call")
+        return {"pending_tool_calls": response.tool_calls, **usage_update(response)}
+    if not tools:
+        raise AssistantAgentError("no tools available for intent")
     messages = [
         SystemMessage(PLAN_INSTRUCTIONS),
         HumanMessage(request_payload(

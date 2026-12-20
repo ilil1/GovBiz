@@ -21,6 +21,8 @@ enum class SecurityFeature {
     }
 }
 
+// 복합 질문의 도구 검사에만 기록한다. 단일 질문과 이전 이력은 null이다.
+enum class SecurityTask { SAVED_PROGRAMS, COMPANY_PROFILE, PARTNER_MATCH }
 enum class SecurityStage { INPUT, DOCUMENT, TOOL_CALL, TOOL, OUTPUT }
 enum class BlockReason(val toolStage: SecurityStage? = null) {
     INSTRUCTION, CREDENTIAL, PERSONAL, POLICY,
@@ -47,8 +49,10 @@ data class StageChecks(
     val cheezone: Int = 0, val cheezoneMs: Long = 0, val cheezoneIncomplete: Int = 0,
     val detections: List<Int> = emptyList(),
     val person: Int = 0, val address: Int = 0, val bankAccount: Int = 0,
+    val task: SecurityTask? = null,
 ) {
     init {
+        require(task == null || stage == SecurityStage.TOOL_CALL || stage == SecurityStage.TOOL)
         require(checks > 0 && blocked.values.all { it >= 0 })
         require(nemo in 0..checks && presidio in 0..checks && masked in 0..presidio)
         // CheezOne은 NeMo를 통과한 텍스트만 검사한다. 세 엔진이 모두 참여해도 공동 검사는 한 건이다.
@@ -115,6 +119,7 @@ data class SecurityEventCount(
     val count: Long,
     val engine: SecurityEngine,
     val type: SecurityEventType,
+    val task: SecurityTask? = null,
 )
 
 data class SecurityEvent(
@@ -129,6 +134,7 @@ data class SecurityEvent(
     val engine: SecurityEngine,
     val type: SecurityEventType,
     val scoreBps: Int?,
+    val task: SecurityTask? = null,
 )
 
 data class SecurityReview(
@@ -147,4 +153,5 @@ data class SecurityEventFilter(
     val unreviewed: Boolean = false,
     val verdict: ReviewVerdict? = null,
     val type: SecurityEventType = SecurityEventType.BLOCK,
+    val task: SecurityTask? = null,
 )

@@ -12,7 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.ai_guardrails import mask_tool_text
 from app.ai_security import inspect_text
 from app.assistant_agent.errors import ToolCallError
-from app.assistant_agent.models import AssistantClassification, AssistantPrincipal
+from app.assistant_agent.models import AssistantClassification, AssistantPrincipal, AssistantTask
+from app.assistant_agent.state import ToolResult
 from app.support_program_identity import MAX_CANONICAL_SOURCE_PROGRAM_ID_LENGTH
 
 
@@ -121,18 +122,42 @@ def build_tools(client: CoreToolClient, principal: AssistantPrincipal) -> list[S
     ]
 
 
-def tools_for_intent(tools: list[StructuredTool], classification: AssistantClassification) -> list[StructuredTool]:
-    """계획 모델, NeMo, 실제 실행에 같은 범위를 적용한다. 원문 질문은 별도 그래프가 처리한다."""
-    match classification.intent, classification.account_topic:
-        case "PARTNER_MATCH", None:
-            allowed = {"get_my_company_profile", "search_partner_recruitments"}
-        case "ACCOUNT_STATE", "COMPANY_PROFILE":
-            allowed = {"get_my_company_profile"}
-        case "ACCOUNT_STATE", "SAVED_PROGRAMS":
-            allowed = {"list_saved_programs"}
-        case _:
-            return []
-    return [tool for tool in tools if tool.name in allowed]
+TASK_TOOLS: dict[AssistantTask, tuple[str, ...]] = {
+    "SAVED_PROGRAMS": ("list_saved_programs",),
+    "COMPANY_PROFILE": ("get_my_company_profile",),
+    "PARTNER_MATCH": ("get_my_company_profile", "search_partner_recruitments"),
+}
+
+
+def company_available(principal: AssistantPrincipal, results: list[ToolResult]) -> bool:
+    # 세션이 만들어진 뒤 기업 등록이 해제된 경우에도 모집글 검색을 시작하지 않는다.
+    return principal.has_company and not any(
+        item["name"] == "get_my_company_profile" and item["ok"]
+        and (not isinstance(item["data"], dict) or item["data"].get("registered") is not True)
+        for item in results
+    )
+
+
+def tools_for_intent(
+    tools: list[StructuredTool], classification: AssistantClassification, principal: AssistantPrincipal, results: list[ToolResult],
+) -> tuple[AssistantTask | None, list[StructuredTool]]:
+    """계획과 실행에서 같은 정책을 적용한다. 복합 질문은 다음 단계의 도구 하나만 허용한다."""
+    if classification.intent != "MULTI_TASK":
+        key = classification.account_topic if classification.intent == "ACCOUNT_STATE" else classification.intent
+        allowed = TASK_TOOLS.get(key, ())
+        return None, [tool for tool in tools if tool.name in allowed]
+
+    done = {result["name"]: result for result in results}
+    # 단독 조회를 먼저 처리한다. 기업 정보는 요청당 한 번만 읽고 파트너 검색에도 쓴다.
+    for task in sorted(classification.tasks, key=lambda item: item == "PARTNER_MATCH"):
+        if task == "PARTNER_MATCH" and not company_available(principal, results):
+            continue
+        for name in TASK_TOOLS[task]:
+            if name not in done:
+                return task, [tool for tool in tools if tool.name == name]
+            if not done[name]["ok"]:
+                break
+    return None, []
 
 
 async def _package(data: Any) -> tuple[str, Any]:

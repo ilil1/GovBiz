@@ -3,7 +3,7 @@ import { getSecurityOverview, SecurityApiError, type SecurityFilters, type Secur
 import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 import { AiSecurityEvents } from './AiSecurityEvents'
-import { featureNames, number, rate, reasonNames, seoulTime, stageNames } from './aiSecurityLabels'
+import { featureNames, number, rate, reasonNames, seoulTime, stageNames, taskNames } from './aiSecurityLabels'
 import { PrivacyStats } from './PrivacyStats'
 import './AiSecurityPage.css'
 
@@ -92,6 +92,10 @@ export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
           <SecurityTrend key={data.daily[0].date + ':' + data.daily.length} daily={data.daily} />
           <Reasons reasons={data.reasons} />
         </div>
+        {data.tasks && <TaskChecks tasks={data.tasks} saving={saving} onSelect={task => {
+          change({ filters: { task } })
+          document.getElementById('security-events')?.scrollIntoView?.({ block: 'start' })
+        }} />}
         {data.reasons.INTENT_MISMATCH != null && <ToolBlocks reasons={data.reasons} saving={saving} onSelect={reason => {
           change({ filters: { reason } })
           document.getElementById('security-events')?.scrollIntoView?.({ block: 'start' })
@@ -100,7 +104,7 @@ export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
           <Breakdown title="기능별 차단" counts={data.features} labels={featureNames} activeOnly />
           <Breakdown title="단계별 차단" counts={data.stages} labels={stageNames} />
         </div>
-        <AiSecurityEvents key={result.query.filters.reason ?? result.query.filters.eventType ?? 'BLOCK'} data={data}
+        <AiSecurityEvents key={JSON.stringify(result.query.filters)} data={data}
           filters={result.query.filters} onExpired={onExpired} saved={saved}
           onFilter={filters => change({ filters })} onPage={page => change({ page })}
           saving={saving} setSaving={setSaving}
@@ -244,6 +248,36 @@ function SecurityTrend({ daily }: { daily: Day[] }) {
       </div>
     </div>
     <p className="sec-note">한 요청에서 여러 단계를 검사할 수 있습니다. 그래프의 ‘–’는 검사 기록이 없는 날입니다.</p>
+  </section>
+}
+
+type Task = keyof typeof taskNames
+const taskTools: Record<Task, string> = {
+  SAVED_PROGRAMS: '관심 공고 목록', COMPANY_PROFILE: '기업 프로필', PARTNER_MATCH: '기업 프로필, 파트너 모집글',
+}
+
+function TaskChecks({ tasks, onSelect, saving }: {
+  tasks: NonNullable<SecurityOverview['tasks']>; onSelect: (task: Task) => void; saving: boolean
+}) {
+  return <section className={styles.card} aria-label="복합 질문의 작업별 도구 검사">
+    <div className="sec-row">
+      <h2>복합 질문의 작업별 도구 검사</h2>
+      <p className="sec-note">차단 건수를 선택하면 해당 작업의 이력을 볼 수 있습니다.</p>
+    </div>
+    <table className="sec-table sec-task-table">
+      <thead><tr><th>작업</th><th>허용된 조회</th><th>검사</th><th>차단</th><th>차단율</th></tr></thead>
+      <tbody>{(Object.keys(taskNames) as Task[]).map(task => {
+        const { checks, blocked } = tasks[task]
+        return <tr key={task}>
+          <th scope="row">{taskNames[task]}</th>
+          <td>{taskTools[task]}</td><td>{number(checks)}건</td>
+          <td><button className="sec-link" type="button" disabled={saving}
+            aria-label={taskNames[task] + ' 차단 이력 보기'} onClick={() => onSelect(task)}>{number(blocked)}건</button></td>
+          <td>{rate(blocked, checks)}</td>
+        </tr>
+      })}</tbody>
+    </table>
+    <p className="sec-note">한 질문에서 여러 작업을 요청하면 도구 호출, 결과 내용, 호출과 응답의 연결을 각각 검사합니다. 이 건수는 전체 보안 검사에 포함됩니다.</p>
   </section>
 }
 

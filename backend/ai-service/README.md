@@ -255,9 +255,9 @@ C02와 같은 모델·HTTP 25초/전체 실행 30초 제한, 최대 출력 1,200
 
 ```
 classify(nano, 구조화) ─┬─ PRODUCT_HELP·SEARCH·PROGRAM_QUESTION·OUT_OF_SCOPE·UNCLEAR·(제안함) ─► finalize
-                       └─ PARTNER_MATCH·ACCOUNT_STATE·SAVED_PROGRAMS_QUESTION + principal ─► plan(luna, bind_tools)
-                                                                                           ⇅ tools(Core GET, 병렬, ≤3회)
-                                                                                           answer(luna, 구조화) ─► verify ─► finalize
+                       ├─ SAVED_PROGRAMS_QUESTION ─► 원문 준비 요청 또는 근거 검토 ─► finalize
+                       └─ PARTNER_MATCH·ACCOUNT_STATE·MULTI_TASK + principal ─► plan ⇄ tools
+                                                                                 └─► answer ─► verify ─► finalize
 ```
 
 - 도구는 `app/assistant_agent/tools.py`의 세 개(`get_my_company_profile`, `search_partner_recruitments`, `list_saved_programs`)이며
@@ -267,11 +267,18 @@ classify(nano, 구조화) ─┬─ PRODUCT_HELP·SEARCH·PROGRAM_QUESTION·OUT_
 - `plan`과 `run_tools`는 `tools_for_intent`에서 질문 의도별로 같은 도구 목록을 받습니다.
   파트너 검색은 내 기업과 모집글 조회, 내 기업 확인은 내 기업 조회, 관심 공고 현황은 관심 공고 목록 조회만 허용합니다.
   관심 공고의 원문을 읽어 답하는 질문은 기존 별도 경로로 처리합니다.
+- 복합 질문은 분류 모델이 `MULTI_TASK`와 서로 다른 2~3개 작업을 반환합니다. `SAVED_PROGRAMS`는 관심 공고 목록·마감,
+  `COMPANY_PROFILE`은 내 기업 정보, `PARTNER_MATCH`는 파트너 모집글 검색입니다. 작업이 하나면 기존 단일 의도를 사용합니다.
+  공고 원문 검토나 받은 제안 등 별도 처리 경로가 섞인 경우에는 어느 요청을 먼저 처리할지 되묻도록 지시합니다.
+- 복합 질문은 독립 조회를 먼저 실행하고, 파트너를 찾을 때는 기업 정보를 재사용합니다. 인자 없는 조회는 서버가 구성합니다.
+  모집글 검색 모델에는 기업 자료와 모집글 검색 도구만 전달합니다. 매 단계에서 현재 작업의 도구 하나만 NeMo에 허용합니다.
+  기업 미등록, 자료 조회 실패, 한도 도달은 해당 작업에 표시합니다. 성공한 작업의 답을 한 번에 받아 원래 요청 순서로 합칩니다.
+  작업별 답 누락은 도구를 다시 호출하지 않고 답변 생성만 한 번 재시도합니다.
 - `plan`은 같은 도구와 인자의 반복을 제외하고 질문당 호출 수를 기본 3회(`ASSISTANT_AGENT_MAX_TOOL_CALLS`)로 제한합니다.
   `run_tools`는 같은 단계의 호출을 한 번에 NeMo Guardrails에 보내 도구와 인자 형식을 확인합니다.
   GovBiz는 호출 ID 누락·중복을 확인합니다. 인자 내용까지 모두 통과해야 병렬 실행하며 위반 시 실행 전에 422로 응답합니다.
   성공한 응답은 NeMo가 한 번에 호출 ID와 도구 이름으로 대조합니다. 연결이 잘못되면 다음 모델 호출 전에 422로 중단합니다.
-  실행을 시작한 뒤 도구가 실패하거나 상한에 닿으면 다시 계획하지 않고 지금 자료로 답합니다.
+  단일 질문은 도구가 실패하거나 상한에 닿으면 지금 자료로 답합니다. 복합 질문도 한도를 작업 수만큼 늘리지 않습니다.
 - `answer`는 카드의 `kind`·`id`·`reason`만 내고, 제목·부제·경로는 `verify`가 도구 결과에서 채웁니다. 도구 결과에 없는 id가 하나라도 있으면
   답을 한 번 다시 만들고, 그래도 실패하면 카드 없이 문장만 남깁니다. `navigation`은 허용 목록(`/app/partners`, `/app/saved-programs`,
   `/app/proposals`, `/app/profile`, `/app/chat`)에서만 고릅니다.
@@ -1114,6 +1121,8 @@ CheezOne은 질문, 공고 제목·본문, 신청서 문구처럼 읽을 수 있
 
 검사를 수행한 HTTP 응답의 `X-GovBiz-AI-Security`에 단계별로 전체 검사 수(`checks`),
 엔진별 검사 참여 수(`nemo`, `presidio`, `cheezone`), 두 엔진 이상의 공동 검사 수(`joint`), 마스킹한 결과 수(`masked`)와 사유별 차단 수를 담는다.
+복합 질문 도구 검사 행은 `stage`와 `task` 조합으로 나뉩니다. 작업 코드는 실행 시점에 정하며 원문이나 도구 인자를 넣지 않습니다.
+일반 질문과 복합 질문 전체의 입력·최종 출력 검사는 `task`가 없습니다.
 도구 규칙 위반 합계(`policy`)에는 미등록 도구(`toolNotAllowed`), 질문 의도 불일치(`intentMismatch`),
 인자 형식 오류(`invalidArgs`), 호출 ID 누락·중복(`missingCallId`, `duplicateCallId`),
 응답 ID 오류·중복 응답·도구 이름 불일치(`resultIdError`, `duplicateResult`, `nameMismatch`)가 포함된다.

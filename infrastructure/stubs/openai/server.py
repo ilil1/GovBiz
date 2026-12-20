@@ -136,11 +136,15 @@ def assistant_agent_output(request: dict, payload: dict) -> tuple[str, object]:
     message = payload.get("message", "")
     if step == "classify":
         empty = {"answer": None, "citations": [], "clarificationQuestion": None, "searchQuery": None, "accountTopic": None}
+        if "관심 공고" in message and ("파트너" in message or "협업" in message):
+            return "message", {**empty, "intent": "MULTI_TASK", "tasks": ["SAVED_PROGRAMS", "PARTNER_MATCH"]}
         if "모집글" in message or "파트너" in message or "협업" in message:
             return "message", {**empty, "intent": "PARTNER_MATCH"}
         if "담은 공고" in message or "관심 공고들" in message or "담아둔" in message:
             return "message", {**empty, "intent": "SAVED_PROGRAMS_QUESTION"}
         return "message", assistant_output(payload)
+    if step == "partner_search":
+        return "tool_calls", [("search_partner_recruitments", {"seekingRole": "PARTICIPANT"})]
     if step == "plan":
         outputs = [item for item in request["input"] if isinstance(item, dict) and item.get("type") == "function_call_output"]
         intent = payload.get("intent")
@@ -178,6 +182,18 @@ def assistant_agent_output(request: dict, payload: dict) -> tuple[str, object]:
     if step == "answer":
         data = payload.get("data", {})
         intent = payload.get("intent")
+        if intent == "MULTI_TASK":
+            programs, partners = data.get("savedPrograms") or [], data.get("recruitments") or []
+            answers, cards = [], []
+            if "SAVED_PROGRAMS" in payload["tasks"]:
+                answers.append({"task": "SAVED_PROGRAMS", "text": f"관심 공고는 {len(programs)}건입니다."})
+                for item in programs[:1]:
+                    cards.append({"kind": "PROGRAM", "id": f"{item['sourceCode']}:{item['sourceProgramId']}", "reason": "관심 공고입니다."})
+            if "PARTNER_MATCH" in payload["tasks"]:
+                answers.append({"task": "PARTNER_MATCH", "text": f"모집글은 {len(partners)}건입니다."})
+                for item in partners[:1]:
+                    cards.append({"kind": "RECRUITMENT", "id": str(item["id"]), "reason": "모집 중입니다."})
+            return "message", {"answers": answers, "cards": cards}
         if intent == "PARTNER_MATCH":
             profile = data.get("companyProfile") or {}
             if not profile.get("registered", False):

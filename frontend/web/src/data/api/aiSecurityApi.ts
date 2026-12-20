@@ -4,6 +4,7 @@ import { coreFetch } from './coreFetch'
 
 const feature = z.enum(['GOV_AGENT', 'SEARCH', 'EVIDENCE', 'ASSISTANT', 'APPLICATION', 'COMBINATION', 'INDEX', 'OTHER'])
 const stage = z.enum(['INPUT', 'DOCUMENT', 'TOOL_CALL', 'TOOL', 'OUTPUT'])
+const task = z.enum(['SAVED_PROGRAMS', 'COMPANY_PROFILE', 'PARTNER_MATCH'])
 const blockingEngine = z.enum(['NEMO', 'PRESIDIO', 'GOVBIZ'])
 const eventType = z.enum(['BLOCK', 'DETECTION'])
 const verdict = z.enum(['CONFIRMED', 'FALSE_POSITIVE', 'DEFERRED'])
@@ -19,7 +20,7 @@ const id = z.string().regex(/^[1-9][0-9]*$/)
 const timestamp = z.iso.datetime({ offset: true })
 const totals = z.object({ checks: count, blocked: count })
 const event = z.object({
-  id, occurredAt: timestamp, feature, stage, reason, engine: blockingEngine.or(z.literal('CHEEZONE')),
+  id, occurredAt: timestamp, feature, stage, task: task.nullish(), reason, engine: blockingEngine.or(z.literal('CHEEZONE')),
   eventType: eventType.optional(), scoreBps: count.max(10000).nullish(),
   traceId: z.string().regex(/^[0-9a-f]{32}$/).nullable(),
   version: count, verdict: verdict.nullable(),
@@ -34,6 +35,7 @@ const reviewContext = z.object({
 const overview = z.object({
   daily: z.array(totals.extend({ date: z.iso.date() })),
   stages: z.record(stage, totals),
+  tasks: z.record(task, totals).optional(),
   features: z.record(feature, totals),
   reasons,
   protection: z.object({
@@ -62,6 +64,7 @@ export type SecurityFilters = {
   eventType?: SecurityEvent['eventType']
   feature?: SecurityEvent['feature']
   stage?: SecurityEvent['stage']
+  task?: NonNullable<SecurityEvent['task']>
   reason?: SecurityEvent['reason']
   review?: SecurityVerdict | 'PENDING'
 }
@@ -112,6 +115,15 @@ export async function getSecurityOverview(
     ? item.eventType !== 'DETECTION' || item.engine !== 'CHEEZONE' || item.scoreBps == null
     : item.eventType === 'DETECTION' || item.engine === 'CHEEZONE' || item.scoreBps != null)) {
     throw new Error('CheezOne 탐지 집계 불일치')
+  }
+  const taskCounts = Object.values(data.tasks ?? {})
+  const { TOOL_CALL, TOOL } = data.stages
+  if (taskCounts.some(row => row.blocked > row.checks)
+    || taskCounts.reduce((n, row) => n + row.checks, 0) > TOOL_CALL.checks + TOOL.checks
+    || taskCounts.reduce((n, row) => n + row.blocked, 0) > TOOL_CALL.blocked + TOOL.blocked
+    || data.events.some(item => (query.filters.task && item.task !== query.filters.task)
+      || (item.task && (item.feature !== 'ASSISTANT' || !['TOOL_CALL', 'TOOL'].includes(item.stage))))) {
+    throw new Error('복합 질문의 작업별 검사 집계 불일치')
   }
   const consistent = [data.daily, Object.values(data.features), Object.values(data.stages)].every(rows =>
     rows.every(row => row.blocked <= row.checks)

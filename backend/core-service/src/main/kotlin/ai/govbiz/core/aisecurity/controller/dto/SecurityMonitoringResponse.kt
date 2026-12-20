@@ -8,6 +8,7 @@ import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityReview
 import ai.govbiz.core.aisecurity.domain.SecurityStage
+import ai.govbiz.core.aisecurity.domain.SecurityTask
 import ai.govbiz.core.aisecurity.service.dto.SecurityMonitoringResult
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -34,7 +35,7 @@ data class SecurityReviewResponse(
 data class SecurityEventResponse(
     val id: String, val occurredAt: OffsetDateTime, val feature: SecurityFeature,
     val stage: SecurityStage, val reason: BlockReason, val traceId: String?, val version: Int, val verdict: ReviewVerdict?,
-    val engine: SecurityEngine, val eventType: SecurityEventType, val scoreBps: Int?,
+    val engine: SecurityEngine, val eventType: SecurityEventType, val scoreBps: Int?, val task: SecurityTask?,
 )
 
 data class SecurityDayResponse(val date: LocalDate, val checks: Long, val blocked: Long)
@@ -66,6 +67,7 @@ data class SecurityMonitoringResponse(
     val page: Int,
     val pageSize: Int,
     val protection: SecurityProtectionResponse,
+    val tasks: Map<SecurityTask, SecurityCountResponse>,
 ) {
     companion object {
         fun from(result: SecurityMonitoringResult) = SecurityMonitoringResponse(
@@ -75,7 +77,7 @@ data class SecurityMonitoringResponse(
             result.reasons, result.verdicts, result.unreviewed, result.lastReceivedAt?.seoul(),
             result.events.map {
                 SecurityEventResponse(it.id.toString(), it.occurredAt.seoul(), it.feature, it.stage, it.reason,
-                    it.traceId, it.version, it.verdict, it.engine, it.type, it.scoreBps)
+                    it.traceId, it.version, it.verdict, it.engine, it.type, it.scoreBps, it.task)
             },
             result.matching, result.page, result.pageSize,
             SecurityProtectionResponse(result.nemoChecks, result.presidioChecks, result.jointChecks,
@@ -84,6 +86,7 @@ data class SecurityMonitoringResponse(
                 }, with(result.privacy) {
                     PrivacyResponse(inputMasked, person, address, bankAccount)
                 }),
+            result.tasks.mapValues { SecurityCountResponse(it.value.checks, it.value.blocked) },
         )
     }
 }

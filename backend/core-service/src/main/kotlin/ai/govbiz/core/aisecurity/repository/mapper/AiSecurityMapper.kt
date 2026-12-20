@@ -8,6 +8,7 @@ import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
 import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityStage
+import ai.govbiz.core.aisecurity.domain.SecurityTask
 import java.time.LocalDate
 import java.time.LocalDateTime
 import org.apache.ibatis.annotations.Mapper
@@ -29,11 +30,17 @@ data class SecurityMetricDbRow(
     var person: Long = 0, var address: Long = 0, var bankAccount: Long = 0,
 )
 
+data class SecurityTaskDbRow(
+    var task: SecurityTask? = null,
+    var checks: Long = 0,
+)
+
 data class SecurityEventCountDbRow(
     var date: LocalDate? = null,
     var feature: SecurityFeature? = null,
     var stage: SecurityStage? = null,
     var reason: BlockReason? = null,
+    var task: SecurityTask? = null,
     var verdict: ReviewVerdict? = null,
     var count: Long = 0,
     var engine: SecurityEngine? = null,
@@ -46,6 +53,7 @@ data class SecurityEventDbRow(
     var feature: SecurityFeature? = null,
     var stage: SecurityStage? = null,
     var reason: BlockReason? = null,
+    var task: SecurityTask? = null,
     var traceId: String? = null,
     var engine: SecurityEngine? = null,
     var type: SecurityEventType = SecurityEventType.BLOCK,
@@ -74,6 +82,8 @@ data class SecurityReviewDbRow(
 @Mapper
 interface AiSecurityMapper {
     fun increment(@Param("rows") rows: List<SecurityMetricDbRow>): Int
+    fun incrementTasks(@Param("date") date: LocalDate, @Param("rows") rows: List<SecurityTaskDbRow>): Int
+    fun taskChecks(@Param("from") from: LocalDate, @Param("to") to: LocalDate): List<SecurityTaskDbRow>
     fun insertEvents(
         @Param("rows") rows: List<SecurityEventDbRow>,
         @Param("question") question: String?, @Param("answer") answer: String?,

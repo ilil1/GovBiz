@@ -2,7 +2,7 @@ package ai.govbiz.core.assistant.domain
 
 /**
  * AI Service가 고른 의도입니다. Core는 의도별로 무엇을 조회하고 어디로 안내할지 정합니다.
- * `PARTNER_MATCH`·`SAVED_PROGRAMS_QUESTION`은 도구 에이전트 경로(`app.assistant.agent-enabled`)에서만 나옵니다.
+ * `PARTNER_MATCH`·`SAVED_PROGRAMS_QUESTION`·`MULTI_TASK`은 도구 에이전트 경로(`app.assistant.agent-enabled`)에서만 나옵니다.
  */
 enum class AssistantIntent {
     PRODUCT_HELP,
@@ -13,11 +13,12 @@ enum class AssistantIntent {
     UNCLEAR,
     PARTNER_MATCH,
     SAVED_PROGRAMS_QUESTION,
+    MULTI_TASK,
     ;
 
     /** 회원 자료를 도구로 읽어 답하는 의도입니다. 비로그인이면 로그인 안내로 끝납니다. */
     val usesTools: Boolean
-        get() = this == ACCOUNT_STATE || this == PARTNER_MATCH || this == SAVED_PROGRAMS_QUESTION
+        get() = this == ACCOUNT_STATE || this == PARTNER_MATCH || this == SAVED_PROGRAMS_QUESTION || this == MULTI_TASK
 }
 
 /** 계정 상태 질문의 영역입니다. Core가 회원 자료를 읽어 답을 만드는 기준입니다. */

@@ -250,6 +250,12 @@ export function freeTextAnswer(answer: AssistantAnswer, context: AssistantFreeTe
         followUps: [otherQuestionReply],
       })
     }
+    case 'MULTI_TASK':
+      return botMessage((answer.answer ?? '').split('\n'), {
+        card: cardOf(context.session.isAuthenticated ? [] : loginButtons, context.session.isAuthenticated ? agentRows : []),
+        source: context.session.isAuthenticated ? assistantMessages.aiToolSource(assistantMessages.multiTaskSource) : null,
+        followUps: [otherQuestionReply],
+      })
     case 'PARTNER_MATCH':
     case 'SAVED_PROGRAMS_QUESTION': {
       // 도구 에이전트의 답입니다. 비로그인이면 Core가 로그인 안내를 보내므로 로그인 버튼을 붙입니다.

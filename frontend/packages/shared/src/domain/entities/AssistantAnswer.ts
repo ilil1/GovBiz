@@ -1,10 +1,10 @@
 /**
  * Core가 AI Service 분류를 검증해 돌려준 도우미 의도입니다. 화면은 이 값으로 말풍선 모양을 정합니다.
- * `PARTNER_MATCH`·`SAVED_PROGRAMS_QUESTION`은 Core의 도구 에이전트가 켜져 있을 때만 옵니다.
+ * `PARTNER_MATCH`·`SAVED_PROGRAMS_QUESTION`·`MULTI_TASK`은 Core의 도구 에이전트가 켜져 있을 때만 옵니다.
  */
 export type AssistantIntent =
   | 'PRODUCT_HELP' | 'ACCOUNT_STATE' | 'SEARCH' | 'PROGRAM_QUESTION' | 'OUT_OF_SCOPE' | 'UNCLEAR'
-  | 'PARTNER_MATCH' | 'SAVED_PROGRAMS_QUESTION'
+  | 'PARTNER_MATCH' | 'SAVED_PROGRAMS_QUESTION' | 'MULTI_TASK'
 
 export type AssistantAccountTopic = 'SAVED_PROGRAMS' | 'RECEIVED_PROPOSALS' | 'COMPANY_PROFILE'
 

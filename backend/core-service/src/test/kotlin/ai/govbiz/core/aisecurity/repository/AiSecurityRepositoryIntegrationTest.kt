@@ -15,6 +15,7 @@ import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
 import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityStage
+import ai.govbiz.core.aisecurity.domain.SecurityTask
 import ai.govbiz.core.aisecurity.domain.StageChecks
 import ai.govbiz.core.aisecurity.service.SecurityMonitoringService
 import ai.govbiz.core.aisecurity.service.SecurityReviewConflict
@@ -59,6 +60,33 @@ class AiSecurityRepositoryIntegrationTest {
     @Autowired private lateinit var transactionManager: PlatformTransactionManager
     @Autowired private lateinit var aiServiceRestClient: RestClient
     @Autowired private lateinit var json: ObjectMapper
+
+    @Test
+    fun countsAndFiltersMultiTaskChecksWithoutReclassifyingSingleTaskHistory() {
+        val day = LocalDate.of(2004, 6, 16)
+        val saved = StageChecks(SecurityStage.TOOL_CALL, 1, emptyMap(), nemo = 1, joint = 0, task = SecurityTask.SAVED_PROGRAMS)
+        val partner = saved.copy(task = SecurityTask.PARTNER_MATCH, blocked = mapOf(BlockReason.INTENT_MISMATCH to 1))
+        val result = StageChecks(SecurityStage.TOOL, 2, emptyMap(), nemo = 2, joint = 1, cheezone = 1,
+            detections = listOf(9500), task = SecurityTask.SAVED_PROGRAMS)
+        repeat(2) {
+            repository.record(day.atTime(10, it), SecurityFeature.ASSISTANT, listOf(saved, result, partner), null)
+        }
+        repository.record(day.atTime(12, 0), SecurityFeature.ASSISTANT, listOf(partner.copy(task = null)), null)
+        val view = service.overview(1, day, 1, null, null, null, null, task = SecurityTask.PARTNER_MATCH)
+        assertEquals(2L, view.matching)
+        assertEquals(9L, view.daily.getValue(day).checks)
+        assertEquals(3L, view.daily.getValue(day).blocked)
+        assertEquals(6L, view.tasks.getValue(SecurityTask.SAVED_PROGRAMS).checks)
+        assertEquals(2L, view.tasks.getValue(SecurityTask.PARTNER_MATCH).blocked)
+        val payload = json.readTree(json.writeValueAsString(SecurityMonitoringResponse.from(view)))
+        assertEquals("PARTNER_MATCH", payload["events"][0]["task"].asString())
+        assertEquals(0L, payload["tasks"]["SAVED_PROGRAMS"]["blocked"].asLong())
+        val detections = service.overview(1, day, 1, null, null, null, null, SecurityEventType.DETECTION, SecurityTask.SAVED_PROGRAMS)
+        assertEquals(2L, detections.matching)
+        assertEquals(SecurityTask.SAVED_PROGRAMS, detections.events.first().task)
+        assertThrows(IllegalArgumentException::class.java) { service.record(SecurityFeature.ASSISTANT, listOf(saved, saved), null) }
+        assertThrows(IllegalArgumentException::class.java) { service.record(SecurityFeature.SEARCH, listOf(saved), null) }
+    }
 
     @Test
     fun onlyAdminDetailReadsExcerptsAndExpiryPreservesReviews() {

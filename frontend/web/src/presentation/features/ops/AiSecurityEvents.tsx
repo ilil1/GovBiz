@@ -8,7 +8,7 @@ import {
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 import {
   detectionReviews, detectionVerdicts, engineNames, featureNames, number, reasonNames, reviewNames, toolGuidance,
-  seoulTime, stageNames, verdictNames,
+  seoulTime, stageNames, taskNames, verdictNames,
 } from './aiSecurityLabels'
 
 type ReviewProps = {
@@ -33,10 +33,10 @@ export function AiSecurityEvents({ data, filters, onFilter, onPage, saved, ...pr
   const model = data.protection.cheezone
   const labels = detection ? detectionReviews : reviewNames
   const heading = detection ? '탐지 이력' : '차단 이력'
-  const filtered = !!(filters.feature || filters.stage || filters.reason || filters.review)
+  const filtered = !!(filters.feature || filters.stage || filters.task || filters.reason || filters.review)
   const fields = [
     ['feature', '기능', featureNames], ['stage', '단계', detection ? detectionStages : stageNames],
-    ['reason', '사유', reasonNames], ['review', '검토 상태', labels],
+    ['task', '복합 질문 작업', taskNames], ['reason', '사유', reasonNames], ['review', '검토 상태', labels],
   ] as const
   function switchList(showDetections: boolean) {
     setSelected(undefined)
@@ -57,7 +57,7 @@ export function AiSecurityEvents({ data, filters, onFilter, onPage, saved, ...pr
     </div>}
     <p className="sec-note">필터는 이력에만 적용됩니다. 모든 시각은 서울 기준입니다.</p>
     <div className="sec-filters">
-      {fields.filter(([key]) => !detection || key !== 'reason').map(([key, title, options]) => <select key={key} aria-label={title} value={filters[key] ?? ''}
+      {fields.filter(([key]) => (!detection || key !== 'reason') && (key !== 'task' || data.tasks)).map(([key, title, options]) => <select key={key} aria-label={title} value={filters[key] ?? ''}
         disabled={props.saving} onChange={e => {
           setSelected(undefined)
           onFilter({ ...filters, [key]: e.target.value || undefined })
@@ -78,7 +78,8 @@ export function AiSecurityEvents({ data, filters, onFilter, onPage, saved, ...pr
           return <li key={event.id}>
             <div className="sec-event">
               <div><time dateTime={event.occurredAt}>{seoulTime(event.occurredAt)}</time>
-                <strong>{featureNames[event.feature]}</strong></div>
+                <strong>{featureNames[event.feature]}</strong>
+                {event.task && <span className="sec-note">복합 질문 · {taskNames[event.task]}</span>}</div>
               <div><span className="sec-note">{stageNames[event.stage]} · {engineNames[event.engine]}</span>
                 <strong>{event.scoreBps == null ? reasonNames[event.reason]
                   : '프롬프트 인젝션 의심 · ' + (event.scoreBps / 100).toFixed(2) + '점'}</strong></div>

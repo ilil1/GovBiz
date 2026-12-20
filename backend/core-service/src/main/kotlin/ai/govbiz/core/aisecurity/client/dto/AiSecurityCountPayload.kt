@@ -26,4 +26,5 @@ data class AiSecurityCountPayload(
     val cheezoneIncomplete: Int = 0,
     val detections: List<Int> = emptyList(),
     val person: Int = 0, val address: Int = 0, val bankAccount: Int = 0,
+    val task: String? = null,
 )

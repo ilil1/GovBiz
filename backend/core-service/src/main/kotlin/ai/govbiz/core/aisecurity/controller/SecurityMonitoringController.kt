@@ -9,6 +9,7 @@ import ai.govbiz.core.aisecurity.domain.BlockReason
 import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityStage
+import ai.govbiz.core.aisecurity.domain.SecurityTask
 import ai.govbiz.core.aisecurity.service.SecurityEventMissing
 import ai.govbiz.core.aisecurity.service.SecurityMonitoringService
 import ai.govbiz.core.aisecurity.service.SecurityReviewConflict
@@ -38,8 +39,9 @@ class SecurityMonitoringController(private val service: SecurityMonitoringServic
         @RequestParam(required = false) reason: BlockReason?,
         @RequestParam(required = false) review: String?,
         @RequestParam(defaultValue = "BLOCK") eventType: SecurityEventType,
+        @RequestParam(required = false) task: SecurityTask? = null,
     ): ResponseEntity<SecurityMonitoringResponse> {
-        val result = service.overview(days, end, page, feature, stage, reason, review, eventType)
+        val result = service.overview(days, end, page, feature, stage, reason, review, eventType, task)
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(SecurityMonitoringResponse.from(result))
     }
 

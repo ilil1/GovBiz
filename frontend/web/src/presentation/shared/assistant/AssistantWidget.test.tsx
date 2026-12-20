@@ -372,6 +372,28 @@ describe('도우미 자유 질문', () => {
     expect(screen.queryByRole('dialog', { name: assistantMessages.name })).toBeNull()
   })
 
+  it('복합 질문의 작업별 답을 나눠 보여주고 공고와 모집글 카드를 함께 연다', async () => {
+    vi.spyOn(appContainer.resolve('askAssistantUseCase'), 'execute')
+      .mockResolvedValueOnce({ outcome: 'answered', answer: freeAnswer({
+        intent: 'MULTI_TASK', answer: '관심 공고 · 공고가 두 건입니다.\n파트너 검색 · 한 곳을 찾았습니다.',
+        cards: [
+          { kind: 'PROGRAM', id: 'BIZINFO:P1', title: '수출 지원', subtitle: null, reason: '관심 공고입니다.', quote: null, to: '/app/support-programs/detail?sourceCode=BIZINFO&sourceProgramId=P1' },
+          { kind: 'RECRUITMENT', id: '21', title: '실증 모집', subtitle: null, reason: '역할이 맞습니다.', quote: null, to: '/app/partners/detail?recruitmentId=21' },
+        ],
+      }) })
+    renderApp('/app/pricing', companyAccount)
+    fireEvent.click(screen.getByRole('button', { name: assistantMessages.openLauncher }))
+    const panel = within(screen.getByRole('dialog', { name: assistantMessages.name }))
+    const log = within(panel.getByRole('log', { name: '대화' }))
+    const input = panel.getByRole('textbox', { name: assistantMessages.placeholder })
+    fireEvent.change(input, { target: { value: '저장한 공고도 보여주고 파트너도 찾아줘' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await log.findByText('관심 공고 · 공고가 두 건입니다.')).toBeTruthy()
+    expect(log.getByText('파트너 검색 · 한 곳을 찾았습니다.')).toBeTruthy()
+    expect(log.getByRole('link', { name: /수출 지원/ }).getAttribute('href')).toContain('sourceProgramId=P1')
+    expect(log.getByRole('link', { name: /실증 모집/ }).getAttribute('href')).toContain('recruitmentId=21')
+  })
+
   it('관심 공고 묶음 질문의 카드는 원문 인용을 함께 보여 준다', async () => {
     vi.spyOn(appContainer.resolve('askAssistantUseCase'), 'execute')
       .mockResolvedValueOnce({ outcome: 'answered', answer: freeAnswer({

@@ -1,6 +1,7 @@
 """실제 ChatOpenAI(Responses API)와 Compose 스텁 서버 사이의 요청·응답 형식을 검증한다. 모델은 부르지 않는다."""
 
 import importlib.util
+import json
 from io import BytesIO
 from pathlib import Path
 
@@ -48,6 +49,8 @@ def chat_model(stub, monkeypatch, calls: list, *, model: str, effort: str) -> Ch
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("message,intent,card_kinds,tools", [
+    ("내가 저장한 관심 공고를 확인하고 우리 회사와 협업할 기업도 찾아줘.", "MULTI_TASK",
+     ["PROGRAM", "RECRUITMENT"], ["list_saved_programs", "get_my_company_profile", "search_partner_recruitments"]),
     ("나한테 맞는 파트너 모집글 있어?", "PARTNER_MATCH", ["RECRUITMENT", "RECRUITMENT"], ["get_my_company_profile", "search_partner_recruitments"]),
     ("관심 공고 마감 언제야?", "ACCOUNT_STATE", ["PROGRAM", "PROGRAM"], ["list_saved_programs"]),
     ("점수는 무슨 뜻이야?", "PRODUCT_HELP", [], []),
@@ -71,6 +74,13 @@ async def test_actual_compose_stub_through_langchain_graph(request_data, monkeyp
     assert [card.kind for card in response.cards] == card_kinds
     assert [call.name for call in response.tool_calls] == tools
     assert all(call.ok for call in response.tool_calls)
+    if intent == "MULTI_TASK":
+        classify, search, combined = [json.loads(item.content) for item in model_calls]
+        assert "tasks" in classify["text"]["format"]["schema"]["required"]
+        assert [tool["name"] for tool in search["tools"]] == ["search_partner_recruitments"]
+        assert search["parallel_tool_calls"] is False
+        assert not combined.get("tools")
+        assert "관심 공고 · " in response.answer and "파트너 검색 · " in response.answer
     if intent == "PARTNER_MATCH":
         assert {card.id for card in response.cards} == {"21", "22"}
         assert response.navigation.to == "/app/partners"

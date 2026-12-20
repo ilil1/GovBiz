@@ -9,6 +9,7 @@ import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityReview
 import ai.govbiz.core.aisecurity.domain.SecurityReviewContext
 import ai.govbiz.core.aisecurity.domain.SecurityStage
+import ai.govbiz.core.aisecurity.domain.SecurityTask
 import ai.govbiz.core.aisecurity.domain.StageChecks
 import ai.govbiz.core.aisecurity.repository.AiSecurityRepository
 import ai.govbiz.core.aisecurity.service.dto.CheezOneResult
@@ -28,7 +29,10 @@ class SecurityReviewConflict : RuntimeException()
 @Service
 class SecurityMonitoringService(private val repository: AiSecurityRepository, private val clock: Clock) {
     fun record(feature: SecurityFeature, checks: List<StageChecks>, traceId: String?, context: SecurityReviewContext? = null) {
-        require(checks.isNotEmpty() && checks.distinctBy { it.stage }.size == checks.size)
+        require(checks.isNotEmpty() && checks.distinctBy { it.stage to it.task }.size == checks.size)
+        require(checks.none { it.task != null } ||
+            (feature == SecurityFeature.ASSISTANT && checks.filter { it.stage in setOf(SecurityStage.TOOL_CALL, SecurityStage.TOOL) }
+                .all { it.task != null }))
         require(checks.sumOf { it.blocked.values.sumOf(Int::toLong) + it.detections.size } <= 512)
         repository.record(LocalDateTime.now(clock), feature, checks, traceId, context)
     }
@@ -45,7 +49,7 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
     fun overview(
         days: Int, end: LocalDate?, page: Int, feature: SecurityFeature?, stage: SecurityStage?,
         reason: BlockReason?, review: String?,
-        eventType: SecurityEventType = SecurityEventType.BLOCK,
+        eventType: SecurityEventType = SecurityEventType.BLOCK, task: SecurityTask? = null,
     ): SecurityMonitoringResult {
         val today = LocalDate.now(clock)
         val to = end ?: today
@@ -54,7 +58,7 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
         val filter = SecurityEventFilter(
             from.atStartOfDay(), to.plusDays(1).atStartOfDay(), feature, stage, reason,
             review == "PENDING", review?.takeUnless { it == "PENDING" }?.let(ReviewVerdict::valueOf),
-            eventType,
+            eventType, task,
         )
         // 지표 전체와 필터가 적용되는 이력 목록은 동일한 DB 스냅샷에서 읽는다.
         val metrics = repository.metrics(from, to)
@@ -74,6 +78,7 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
         val features = SecurityFeature.entries.associateWith { key ->
             SecurityTotals(metrics.filter { it.feature == key }.sumOf { it.checks }, blocks.filter { it.feature == key }.sumOf { it.count })
         }
+        val taskChecks = repository.taskChecks(from, to)
         val total = repository.count(filter)
         val currentPage = page.coerceAtMost(((total - 1).coerceAtLeast(0) / PAGE_SIZE + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
         return SecurityMonitoringResult(
@@ -94,6 +99,9 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
                 metrics.filter { it.stage == SecurityStage.INPUT }.sumOf { it.masked },
                 metrics.sumOf { it.person }, metrics.sumOf { it.address }, metrics.sumOf { it.bankAccount },
             ),
+            SecurityTask.entries.associateWith { key ->
+                SecurityTotals(taskChecks[key] ?: 0, blocks.filter { it.task == key }.sumOf { it.count })
+            },
         )
     }
 

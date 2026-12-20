@@ -85,6 +85,12 @@
 .sec-table th, .sec-table td { padding: .76rem .4rem; overflow-wrap: anywhere; }
 .sec-table th { font-weight: 500; text-align: inherit; }
 .sec-table th:first-child { text-align: left; }
+.sec-task-table :is(th, td):nth-child(2) { text-align: left; color: var(--color-ink-muted); }
+.sec-task-table .sec-link { text-decoration: underline; text-underline-offset: .2rem; min-height: 1.75rem; }
+@media (max-width: 600px) {
+  .sec-task-table :is(th, td):nth-child(2) { display: none; }
+  .sec-task-table :is(th, td):nth-child(5) { width: 25%; }
+}
 .sec-table thead { color: var(--color-ink-muted); font-size: .82rem; }
 .sec-table tbody tr { border-top: 1px solid var(--color-line); }
 .sec-events h2 span { font-size: .88rem; color: #087345; margin-left: .3rem; }

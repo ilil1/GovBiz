@@ -3,6 +3,7 @@ from urllib.parse import urlencode
 
 from pydantic import ValidationError
 
+from app.assistant_agent.errors import AssistantAgentError
 from app.assistant_agent.models import (
     NAVIGATIONS, PROGRAM_DETAIL_ROUTE, RECRUITMENT_DETAIL_ROUTE, SCHEMA_VERSION, TOOL_INTENTS, AssistantAgentResponse,
     AssistantCard, AssistantNavigation, AssistantToolCallReport, MAX_TOOL_CALL_REPORTS,
@@ -75,7 +76,7 @@ def finalize(state: AgentState) -> dict:
     classification = state["classification"]
     principal = request.principal
     intent = classification.intent
-    base = classification.model_dump(by_alias=True)
+    base = classification.model_dump(by_alias=True, exclude={"tasks"})
     reports = [
         AssistantToolCallReport(name=result["name"], ms=result["ms"], ok=result["ok"])
         for result in state.get("tool_results", [])
@@ -99,6 +100,8 @@ def finalize(state: AgentState) -> dict:
                 navigation = _navigation(state.get("agent_navigation") or "SAVED_PROGRAMS")
         else:
             output = state.get("answer_output")
+            if output is None and intent == "MULTI_TASK":
+                raise AssistantAgentError("multi-task answer incomplete")
             if output is None:
                 base["answer"] = TOOL_FAILURE_ANSWER
                 navigation = _navigation(_default_navigation(intent, classification.account_topic))

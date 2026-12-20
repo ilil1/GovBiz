@@ -16,6 +16,7 @@ import ai.govbiz.core.aisecurity.repository.mapper.AiSecurityMapper
 import ai.govbiz.core.aisecurity.repository.mapper.SecurityEventDbRow
 import ai.govbiz.core.aisecurity.repository.mapper.SecurityMetricDbRow
 import ai.govbiz.core.aisecurity.repository.mapper.SecurityReviewDbRow
+import ai.govbiz.core.aisecurity.repository.mapper.SecurityTaskDbRow
 import java.time.LocalDate
 import java.time.LocalDateTime
 import org.springframework.stereotype.Repository
@@ -36,14 +37,17 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
                 it.cheezone.toLong(), it.cheezoneMs, it.cheezoneIncomplete.toLong(),
                 it.person.toLong(), it.address.toLong(), it.bankAccount.toLong())
         })
+        val tasks = checks.filter { it.task != null }.groupBy { requireNotNull(it.task) }.toSortedMap()
+            .map { (task, rows) -> SecurityTaskDbRow(task, rows.sumOf { it.checks.toLong() }) }
+        if (tasks.isNotEmpty()) mapper.incrementTasks(at.toLocalDate(), tasks)
         val events = checks.flatMap { check ->
             check.blocked.flatMap { (reason, count) ->
                 List(count) {
-                    SecurityEventDbRow(occurredAt = at, feature = feature, stage = check.stage, reason = reason,
+                    SecurityEventDbRow(occurredAt = at, feature = feature, stage = check.stage, task = check.task, reason = reason,
                         traceId = traceId, engine = check.engine(reason))
                 }
             } + check.detections.map { score ->
-                SecurityEventDbRow(occurredAt = at, feature = feature, stage = check.stage,
+                SecurityEventDbRow(occurredAt = at, feature = feature, stage = check.stage, task = check.task,
                     reason = BlockReason.INSTRUCTION, traceId = traceId, engine = SecurityEngine.CHEEZONE,
                     type = SecurityEventType.DETECTION, scoreBps = score,
                     noticeExcerpt = if (check.stage == SecurityStage.DOCUMENT && check.detections.size == 1) {
@@ -60,17 +64,20 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
             it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.person, it.address, it.bankAccount)
     }
 
+    fun taskChecks(from: LocalDate, to: LocalDate) =
+        mapper.taskChecks(from, to).associate { requireNotNull(it.task) to it.checks }
+
     fun eventCounts(from: LocalDate, to: LocalDate) =
         mapper.eventCounts(from.atStartOfDay(), to.plusDays(1).atStartOfDay()).map {
             SecurityEventCount(requireNotNull(it.date), requireNotNull(it.feature), requireNotNull(it.stage),
-                requireNotNull(it.reason), it.verdict, it.count, requireNotNull(it.engine), requireNotNull(it.type))
+                requireNotNull(it.reason), it.verdict, it.count, requireNotNull(it.engine), requireNotNull(it.type), it.task)
         }
 
     fun count(filter: SecurityEventFilter) = mapper.count(filter)
 
     fun events(filter: SecurityEventFilter, offset: Long, size: Int) = mapper.events(filter, offset, size).map {
         SecurityEvent(it.id, requireNotNull(it.occurredAt), requireNotNull(it.feature), requireNotNull(it.stage),
-            requireNotNull(it.reason), it.traceId, it.version, it.verdict, requireNotNull(it.engine), it.type, it.scoreBps)
+            requireNotNull(it.reason), it.traceId, it.version, it.verdict, requireNotNull(it.engine), it.type, it.scoreBps, it.task)
     }
 
     fun version(id: Long) = mapper.version(id)

@@ -24,6 +24,12 @@ const answer = {
 }
 
 describe('askAssistantApi', () => {
+  it('복합 질문 응답을 작업별 줄바꿈과 함께 읽는다', async () => {
+    const multi = { ...answer, intent: 'MULTI_TASK', answer: '관심 공고 · 2건\n파트너 검색 · 1건', navigation: null, citations: [] }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(multi)))
+    await expect(askAssistantApi(question)).resolves.toEqual(multi)
+  })
+
   it('posts the question with cookies and validates the intent answer', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(answer))
     vi.stubGlobal('fetch', fetchMock)

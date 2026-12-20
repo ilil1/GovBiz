@@ -6,9 +6,10 @@ from time import perf_counter
 from typing import Any
 
 from langchain_core.messages import ToolMessage
+from langchain_core.tools import StructuredTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
-from app.ai_security import inspect_tool_calls, inspect_tool_replies
+from app.ai_security import inspect_tool_calls, inspect_tool_replies, tool_task
 from app.assistant_agent.errors import AssistantAgentError
 from app.assistant_agent.state import AgentState, ToolResult
 from app.assistant_agent.tools import CoreToolClient, build_tools, tools_for_intent
@@ -26,12 +27,26 @@ async def run_tools(
     if principal is None:
         raise AssistantAgentError("tools require a principal")
     registered = build_tools(tool_client, principal)
-    tools = {tool.name: tool for tool in tools_for_intent(registered, state["classification"])}
-    schemas = [convert_to_openai_tool(tool) for tool in tools.values()]
+    results = state.get("tool_results", [])
+    task, allowed = tools_for_intent(registered, state["classification"], principal, results)
     calls = state.get("pending_tool_calls", [])
+    if not allowed or not calls or len(results) + len(calls) > max_tool_calls or (task and len(calls) != 1):
+        raise AssistantAgentError("invalid tool execution step")
+    token = tool_task.set(task)
+    try:
+        return await _execute(calls, allowed, {tool.name for tool in registered}, tracing)
+    finally:
+        tool_task.reset(token)
+
+
+async def _execute(
+    calls: list[dict], allowed: list[StructuredTool], registered: set[str], tracing: LLMTracing | None,
+) -> dict:
+    tools = {tool.name: tool for tool in allowed}
+    schemas = [convert_to_openai_tool(tool) for tool in allowed]
 
     # 모델이 제안한 호출 전체를 먼저 확인한다. 거부된 인자를 다음 모델 요청에 다시 넣지 않는다.
-    await inspect_tool_calls(calls, schemas, {tool.name for tool in registered})
+    await inspect_tool_calls(calls, schemas, registered)
 
     async def run(call: dict[str, Any]) -> tuple[ToolMessage, ToolResult]:
         started = perf_counter()
@@ -72,6 +87,8 @@ async def run_tools(
 
 def route_after_tools(state: AgentState, *, max_tool_calls: int) -> str:
     results = state.get("tool_results", [])
+    if state["classification"].intent == "MULTI_TASK":
+        return "plan" if len(results) < max_tool_calls else "answer"
     if len(results) < max_tool_calls and all(result["ok"] for result in results):
         return "plan"
     # 실패했거나 상한에 닿았으면 더 계획하지 않고 지금 자료로 답한다.

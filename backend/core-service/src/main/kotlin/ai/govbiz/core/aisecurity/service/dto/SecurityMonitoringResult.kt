@@ -6,6 +6,7 @@ import ai.govbiz.core.aisecurity.domain.SecurityEngine
 import ai.govbiz.core.aisecurity.domain.SecurityEvent
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityStage
+import ai.govbiz.core.aisecurity.domain.SecurityTask
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -37,4 +38,5 @@ data class SecurityMonitoringResult(
     val engineBlocks: Map<SecurityEngine, Long>,
     val cheezone: CheezOneResult,
     val privacy: PrivacyResult,
+    val tasks: Map<SecurityTask, SecurityTotals>,
 )

@@ -95,6 +95,24 @@ class AssistantMessageAgentServiceTest {
     )
 
     @Test
+    fun multipleTasksKeepBothKindsOfCardsAndRequireAnAuthenticatedAnswer() {
+        val text = "관심 공고 · 마감 공고가 있습니다.\n파트너 검색 · 모집글을 찾았습니다."
+        respondWith(payload("MULTI_TASK", answer = text, cards = listOf(programCard(), recruitmentCard())))
+        val answer = service.answer(companyMember, question("담아둔 공고랑 우리 회사 파트너를 찾아줘"))
+        assertEquals(AssistantIntent.MULTI_TASK, answer.intent)
+        assertEquals(text, answer.answer)
+        assertEquals(listOf(AssistantCardKind.PROGRAM, AssistantCardKind.RECRUITMENT), answer.cards.map { it.kind })
+        assertTrue(tokens.verify(sentRequests.single().principal!!.toolToken, 7L))
+        val guest = service.answer(null, question())
+        assertTrue(guest.answer!!.contains("로그인"))
+        assertTrue(guest.cards.isEmpty())
+        respondWith(payload("MULTI_TASK"))
+        assertThrows(AiServiceCallException::class.java) { service.answer(companyMember, question()) }
+        respondWith(payload("MULTI_TASK", answer = text, cards = listOf(programCard(quote = "검증하지 않은 인용"))))
+        assertThrows(AiServiceCallException::class.java) { service.answer(companyMember, question()) }
+    }
+
+    @Test
     fun savedProgramsQuestionPreparesDocumentsAndCallsTheAgentAgainWithResumeIntent() {
         `when`(documents.prepare(7L)).thenReturn(preparedDocuments)
         respondWith(

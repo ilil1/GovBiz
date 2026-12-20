@@ -21,6 +21,7 @@ export const assistantMessages = {
     ? '질문이 많아 잠시 쉬어야 해요. 잠시 뒤 다시 시도해 주세요.'
     : `질문이 많아 잠시 쉬어야 해요. ${retryAfterSeconds}초 뒤에 다시 시도해 주세요.`,
   unavailable: '지금은 AI 답변을 받을 수 없어요. 잠시 뒤 다시 시도해 주세요.',
+  multiTaskSource: '복합 질문 · 작업별 조회 결과',
   profileSource: '내 프로필 기준',
   aiSource: 'AI 답변',
   /** 도구 에이전트가 회원 자료를 읽어 만든 답의 출처 표기입니다. AI 생성임을 함께 밝힙니다. */
