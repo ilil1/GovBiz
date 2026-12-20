@@ -17,7 +17,7 @@ from infrastructure.gitops.scripts.argocd.registration_checks import ARGO, ident
 from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
 from infrastructure.gitops.scripts.release.platform_release import (
-    DATA_CHARTS, FOUNDATION_BRANCH, FOUNDATION_PATH, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH,
+    DATA_CHARTS, OFFICIAL_APPS, FOUNDATION_BRANCH, FOUNDATION_PATH, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH,
     publish_eks_source, verify_profiles,
 )
 
@@ -27,11 +27,6 @@ FOUNDATION_APP = "govbiz-eks-foundation"
 REPO = gitops.Fork(gitops.release.SOURCE).url
 MSA, OBS, EVAL = "govbiz-msa", "govbiz-observability", "govbiz-evaluation"
 STORES = official.LANGFUSE_STORES
-OFFICIAL_APPS = {
-    "qdrant": "govbiz-data-qdrant",
-    "prefect": "govbiz-evaluation-prefect",
-    "langfuse": "govbiz-observability",
-}
 ARGO_HASH = "1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448"
 EXTERNAL = ("OPENAI_API_KEY", "DATA_GO_KR_SERVICE_KEY", "KSTARTUP_API_KEY", "MSIT_API_KEY",
             "CNTRADE_NOTICE_API_KEY", "ADMIN_EMAIL", "ADMIN_PASSWORD")

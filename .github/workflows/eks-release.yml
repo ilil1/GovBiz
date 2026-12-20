@@ -139,7 +139,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  gateway:
+  platform_check:
     # Only CodeBuild has EKS access. Use a fresh checkout after the platform tags have been pushed.
     needs: [gate, platform, backend]
     if: >-
@@ -164,14 +164,14 @@ jobs:
       - *eks-python
       - *eks-kubectl
       - *eks-parser
-      - name: Verify the published API Gateway revision and Argo CD status before web promotion
-        run: python3 -B infrastructure/eks/scripts/gitops.py verify-gateway --sha "$SOURCE_SHA"
+      - name: Verify platform revisions and Argo CD status before web promotion
+        run: python3 -B infrastructure/eks/scripts/gitops.py verify-platform --sha "$SOURCE_SHA"
 
   web:
-    needs: [gate, platform, backend, gateway]
+    needs: [gate, platform, backend, platform_check]
     if: >-
       needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
-      needs.backend.result == 'success' && needs.gateway.result == 'success' &&
+      needs.backend.result == 'success' && needs.platform_check.result == 'success' &&
       inputs.target != 'eks' && inputs.target != 'bootstrap' && inputs.target != 'platform'
     runs-on: ubuntu-24.04
     timeout-minutes: 30

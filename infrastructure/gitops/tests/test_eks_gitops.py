@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import Mock, patch
 
 from rendered_argo import rendered_units
@@ -87,59 +88,103 @@ def render_release(files, app=None):
         return rows
 
 
-class GatewayPromotionTests(unittest.TestCase):
+class PlatformPromotionTests(unittest.TestCase):
     def setUp(self):
-        self.sha, self.revision = "a" * 40, "b" * 40
-        self.app = copy.deepcopy(rendered_units("eks")["govbiz-api-gateway"][1])
-        self.app["status"] = {
-            "sync": {"revision": self.revision, "status": "Synced"},
-            "health": {"status": "Healthy"},
-            "operationState": {"phase": "Succeeded", "syncResult": {"revision": self.revision}},
-        }
+        self.sha = "a" * 40
         self.enterContext(patch.object(gitops, "check_checkout"))
         self.enterContext(patch.object(gitops, "connect"))
         self.check = self.enterContext(patch.object(gitops.release, "check"))
-        self.enterContext(patch.object(gitops.platform_release, "gateway_revision", return_value=self.revision))
-        self.get = self.enterContext(patch.object(gitops, "kube", return_value=self.app))
         self.sleep = self.enterContext(patch.object(gitops.time, "sleep"))
+        self.log = self.enterContext(redirect_stdout(io.StringIO()))
+        profiles = ["api-gateway", "core-mysql", "catalog-mysql", "ops-mysql", "redis",
+                    "elasticsearch", "rabbitmq", "qdrant", "prefect", "langfuse"]
+        self.revisions = {profile: f"{i:040x}" for i, profile in enumerate(profiles, 1)}
+        self.verify = self.enterContext(patch.object(gitops.platform_release, "verify_profiles",
+                                                     return_value=self.revisions))
+        units = rendered_units("eks")
+        self.apps = {}
+        for profile, revision in self.revisions.items():
+            name = {"api-gateway": "govbiz-api-gateway", "prefect": "govbiz-evaluation-prefect",
+                    "langfuse": "govbiz-observability"}.get(profile, "govbiz-data-" + profile)
+            app = units[name][1]
+            sources = app["spec"].get("sources")
+            result = ({"revisions": [sources[0]["targetRevision"], revision]} if sources
+                      else {"revision": revision})
+            app["status"] = {
+                "sync": {"status": "Synced", **copy.deepcopy(result)},
+                "health": {"status": "Healthy"},
+                "operationState": {"phase": "Succeeded", "syncResult": result},
+            }
+            self.apps[name] = app
+        self.get = self.enterContext(patch.object(gitops, "kube", side_effect=lambda ns, kind, name: self.apps[name]))
 
-    def test_waits_for_expected_gateway_and_rechecks_ci(self):
-        old = copy.deepcopy(self.app)
-        old["status"]["operationState"]["syncResult"]["revision"] = "c" * 40
-        old["status"]["operationState"]["phase"] = "Failed"
-        self.get.side_effect = [old, self.app]
-        with redirect_stdout(io.StringIO()) as log:
-            gitops.verify_gateway(self.sha)
-        self.get.assert_called_with("argocd", "application", "govbiz-api-gateway")
-        self.assertEqual(json.loads(log.getvalue())["revision"], self.revision)
-        self.sleep.assert_called_once_with(15)
+    def test_parallel_check_includes_unchanged_apps_and_excludes_autoscaler(self):
+        barrier = Barrier(10, timeout=5)
+
+        def read(ns, kind, name):
+            self.assertEqual((ns, kind), ("argocd", "application"))
+            barrier.wait()
+            return self.apps[name]
+
+        self.get.side_effect = read
+        self.apps["govbiz-api-gateway"]["spec"]["source"].pop("kustomize", None)
+        gitops.verify_platform(self.sha)
+        self.assertEqual(self.get.call_count, 10)
+        self.assertEqual(set(json.loads(self.log.getvalue())["revisions"]), set(self.apps))
+        self.assertEqual(self.verify.call_args.args[3], set(self.revisions))
+        self.assertEqual(set(self.verify.call_args.args[4]), {"qdrant", "prefect", "langfuse"})
         self.assertEqual(self.check.call_count, 2)
         self.check.assert_called_with(self.sha)
 
-    def test_gateway_rejects_stale_incomplete_and_unhealthy_results(self):
-        for mutate in (
-            lambda app: app["status"]["sync"].update(status="OutOfSync"),
-            lambda app: app["status"]["sync"].update(revision=self.sha),
-            lambda app: app["status"]["health"].update(status="Degraded"),
-            lambda app: app["status"]["operationState"].update(phase="Running"),
-            lambda app: app["status"]["operationState"]["syncResult"].update(revision=self.sha),
-            lambda app: app.update(operation={"sync": {}}),
-        ):
-            app = copy.deepcopy(self.app)
-            mutate(app)
-            self.get.return_value = app
-            with patch.object(gitops.time, "monotonic", side_effect=[0, 1, 1800]):
-                with self.assertRaisesRegex(ValueError, "timed out"):
-                    gitops.verify_gateway(self.sha)
+    def test_all_must_be_ready_in_same_round(self):
+        gateway = self.apps["govbiz-api-gateway"]["status"]["operationState"]
+        gateway.update(phase="Failed", syncResult={"revision": self.sha})
+        redis = self.apps["govbiz-data-redis"]["status"]["health"]
 
-    def test_gateway_failure_or_wrong_application_stops_immediately(self):
-        for phase in ("Failed", "Error"):
-            with patch.dict(self.app["status"]["operationState"], phase=phase):
-                with self.assertRaisesRegex(ValueError, "Argo sync failed"):
-                    gitops.verify_gateway(self.sha)
-        self.app["spec"]["source"]["path"] = "other"
-        with self.assertRaisesRegex(ValueError, "Unexpected Gateway"):
-            gitops.verify_gateway(self.sha)
+        def advance(seconds):
+            self.assertEqual(seconds, 15)
+            gateway.update(phase="Succeeded", syncResult={"revision": self.revisions["api-gateway"]})
+            redis["status"] = "Degraded" if self.sleep.call_count == 1 else "Healthy"
+
+        self.sleep.side_effect = advance
+        gitops.verify_platform(self.sha)
+        self.assertEqual(self.get.call_count, 30)
+
+    def test_stale_incomplete_or_unhealthy_results_block_web(self):
+        for name, mutate in (
+            ("govbiz-api-gateway", lambda s: s["sync"].update(status="OutOfSync")),
+            ("govbiz-api-gateway", lambda s: s["operationState"]["syncResult"].update(revision=self.sha)),
+            ("govbiz-data-core-mysql", lambda s: s["sync"].update(revision=self.sha)),
+            ("govbiz-data-redis", lambda s: s["health"].update(status="Degraded")),
+            ("govbiz-data-rabbitmq", lambda s: s["operationState"].update(phase="Running")),
+            ("govbiz-data-qdrant", lambda s: s["sync"]["revisions"].reverse()),
+            ("govbiz-evaluation-prefect", lambda s: s["operationState"]["syncResult"]["revisions"].pop()),
+            ("govbiz-observability", lambda s: s["sync"]["revisions"].__setitem__(1, self.sha)),
+        ):
+            app = self.apps[name]
+            with self.subTest(name=name), patch.dict(app, status=copy.deepcopy(app["status"])):
+                mutate(app["status"])
+                with patch.object(gitops.time, "monotonic", side_effect=[0, 1, 1800]):
+                    with self.assertRaisesRegex(ValueError, "timed out"):
+                        gitops.verify_platform(self.sha)
+
+    def test_terminal_failure_wrong_source_or_denied_access_blocks_web(self):
+        for name in ("govbiz-api-gateway", "govbiz-data-ops-mysql", "govbiz-data-qdrant"):
+            app = self.apps[name]
+            for phase in ("Failed", "Error"):
+                with patch.dict(app["status"]["operationState"], phase=phase):
+                    with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, name):
+                        gitops.verify_platform(self.sha)
+            with patch.dict(app, operation={"sync": {}}):
+                self.assertFalse(gitops.platform_synced(name, *gitops.platform_targets(self.sha)[name]))
+            spec = app["spec"]
+            source = spec["sources"][1] if "sources" in spec else spec["source"]
+            with patch.dict(source, path="other"):
+                with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, name):
+                    gitops.verify_platform(self.sha)
+        self.get.side_effect = PermissionError()
+        with self.assertRaises(gitops.GitOpsDiagnosticError):
+            gitops.verify_platform(self.sha)
         self.sleep.assert_not_called()
 
 

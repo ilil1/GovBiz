@@ -277,20 +277,20 @@ class EksReleaseTests(unittest.TestCase):
             )
         )
         web = w["jobs"]["web"]
-        gateway = w["jobs"]["gateway"]
-        self.assertEqual(gateway["needs"], ["gate", "platform", "backend"])
-        self.assertEqual(web["needs"], ["gate", "platform", "backend", "gateway"])
-        for job in (gateway, web):
+        platform_check = w["jobs"]["platform_check"]
+        self.assertEqual(platform_check["needs"], ["gate", "platform", "backend"])
+        self.assertEqual(web["needs"], ["gate", "platform", "backend", "platform_check"])
+        for job in (platform_check, web):
             for dependency in job["needs"][1:]:
                 self.assertIn(f"needs.{dependency}.result == 'success'", job["if"])
             for target in ("eks", "bootstrap", "platform"):
                 self.assertIn(f"inputs.target != '{target}'", job["if"])
             self.assertNotIn("always()", job["if"])
-        self.assertEqual(gateway["runs-on"], backend["runs-on"])
-        self.assertEqual(gateway["permissions"], {"contents": "read", "actions": "read"})
-        self.assertNotIn("VERCEL_TOKEN", gateway["env"])
-        self.assertEqual(gateway["steps"][0], backend["steps"][0])
-        verify, = [s for s in gateway["steps"] if "gitops.py verify-gateway" in s.get("run", "")]
+        self.assertEqual(platform_check["runs-on"], backend["runs-on"])
+        self.assertEqual(platform_check["permissions"], {"contents": "read", "actions": "read"})
+        self.assertNotIn("VERCEL_TOKEN", platform_check["env"])
+        self.assertEqual(platform_check["steps"][0], backend["steps"][0])
+        verify, = [s for s in platform_check["steps"] if "gitops.py verify-platform" in s.get("run", "")]
         self.assertIn('--sha "$SOURCE_SHA"', verify["run"])
         self.assertNotIn("if", verify)
         self.assertEqual(w["jobs"]["platform"]["if"], "needs.gate.outputs.ready == 'true'")
@@ -388,7 +388,10 @@ class EksReleaseTests(unittest.TestCase):
         expected = {
             "govbiz-msa": ("apps", "deployments", ["core-service", "catalog-service", "ai-service", "ops-service"]),
             "govbiz-evaluation": ("apps", "deployments", ["evaluation-runner"]),
-            "argocd": ("argoproj.io", "applications", ["govbiz-ops", "govbiz-catalog", "govbiz-ai", "govbiz-core", "govbiz-evaluation-runner", "govbiz-api-gateway"]),
+            "argocd": ("argoproj.io", "applications", ["govbiz-ops", "govbiz-catalog", "govbiz-ai", "govbiz-core", "govbiz-evaluation-runner", "govbiz-api-gateway",
+                "govbiz-data-core-mysql", "govbiz-data-catalog-mysql", "govbiz-data-ops-mysql",
+                "govbiz-data-redis", "govbiz-data-elasticsearch", "govbiz-data-rabbitmq",
+                "govbiz-data-qdrant", "govbiz-evaluation-prefect", "govbiz-observability"]),
         }
         scope = project["spec"]
         group = "rbac.authorization.k8s.io"

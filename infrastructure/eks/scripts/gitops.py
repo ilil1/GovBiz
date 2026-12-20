@@ -637,51 +637,88 @@ def publish(sha, receipt, kubectl="kubectl"):
 
 
 def revision_synced(app, revision):
+    key = "revisions" if isinstance(revision, list) else "revision"
     status = app.get("status", {})
     operation = status.get("operationState", {})
-    if operation.get("syncResult", {}).get("revision") == revision and operation.get("phase") in {
+    if operation.get("syncResult", {}).get(key) == revision and operation.get("phase") in {
         "Failed",
         "Error",
     }:
         raise ValueError("Argo sync failed; inspect hooks before retrying")
     if (
         status.get("sync", {}).get("status") != "Synced"
-        or status.get("sync", {}).get("revision") != revision
+        or status.get("sync", {}).get(key) != revision
         or status.get("health", {}).get("status") != "Healthy"
         or app.get("operation")
         or operation.get("phase") != "Succeeded"
-        or operation.get("syncResult", {}).get("revision") != revision
+        or operation.get("syncResult", {}).get(key) != revision
     ):
         return False
     return True
 
 
-def verify_gateway(sha, timeout=1800):
-    """Resolve the tag for the tested Gateway inputs, including unchanged releases."""
+def platform_targets(sha):
+    directory = ROOT / "infrastructure/gitops/argocd/applications/eks"
+    paths = {"api-gateway": directory / "gateway/govbiz-api-gateway.yaml"}
+    for profile in platform_release.DATA_CHARTS:
+        paths[profile] = directory / f"platform/govbiz-data-{profile}.yaml"
+    for profile, name in platform_release.OFFICIAL_APPS.items():
+        paths[profile] = directory / f"platform/{profile}/{name}.yaml"
+    apps = {profile: yaml.safe_load(path.read_text()) for profile, path in paths.items()}
+    branches = {
+        profile: apps[profile]["spec"]["sources"][1]["targetRevision"]
+        for profile in platform_release.OFFICIAL_APPS
+    }
+    revisions = platform_release.verify_profiles(ROOT, sha, "eks", set(paths), branches)
+    targets = {}
+    for profile, app in apps.items():
+        name = app["metadata"]["name"]
+        release.require(name == paths[profile].stem, "Unexpected platform Application name")
+        spec = app["spec"]
+        revision = revisions[profile]
+        if profile in branches:
+            revision = [spec["sources"][0]["targetRevision"], revision]
+        targets[name] = (spec, revision)
+    return targets
+
+
+def platform_synced(name, expected, revision):
+    with diagnostic_stage("verify-platform", name):
+        app = kube("argocd", "application", name)
+        spec = app["spec"]
+        # Argo CD may omit the empty Gateway kustomize object.
+        source = dict(spec.get("source") or {})
+        if name == "govbiz-api-gateway":
+            source.setdefault("kustomize", {})
+        release.require(
+            app["metadata"]["name"] == name
+            and spec["project"] == expected["project"]
+            and spec["destination"] == expected["destination"]
+            and source == expected.get("source", {})
+            and spec.get("sources", []) == expected.get("sources", []),
+            "Unexpected platform Application",
+        )
+        return revision_synced(app, revision)
+
+
+def verify_platform(sha, timeout=1800):
     check_checkout(sha)
     release.check(sha)
-    revision = platform_release.gateway_revision(ROOT, sha)
+    targets = platform_targets(sha)
     connect()
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        app = kube("argocd", "application", "govbiz-api-gateway")
-        spec = app["spec"]
-        source = spec["source"]
-        release.require(
-            app["metadata"]["name"] == "govbiz-api-gateway"
-            and spec["destination"] == {"server": "https://kubernetes.default.svc", "namespace": "govbiz-msa"}
-            and not spec.get("sources")
-            and source.get("repoURL") == Fork(release.SOURCE).url
-            and source.get("path") == platform_release.GATEWAY
-            and not source.get("kustomize")
-            and all(source.get(k) == v for k, v in platform_release.tracking("eks", "api-gateway").items()),
-            "Unexpected Gateway Application",
-        )
-        if revision_synced(app, revision):
-            release.check(sha)
-            print(json.dumps({"event": "gateway_verified", "sourceSha": sha, "revision": revision}))
-            return
-        time.sleep(15)
+    with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+        while time.monotonic() < deadline:
+            # Recheck every Application in the same round, including earlier successes.
+            checks = {name: pool.submit(platform_synced, name, *target) for name, target in targets.items()}
+            pending = [name for name, check in checks.items() if not check.result()]
+            if not pending:
+                release.check(sha)
+                print(json.dumps({"event": "platform_verified", "sourceSha": sha,
+                                  "revisions": {name: target[1] for name, target in targets.items()}}))
+                return
+            print(json.dumps({"event": "platform_pending", "applications": pending}), flush=True)
+            time.sleep(15)
     raise ValueError("Argo sync timed out; Vercel promotion is blocked")
 
 
@@ -1001,7 +1038,7 @@ def deploy(sha, plan, receipt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preflight", "deploy", "verify-gateway"))
+    parser.add_argument("command", choices=("preflight", "deploy", "verify-platform"))
     parser.add_argument("--sha", required=True)
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--plan", type=Path)
@@ -1011,8 +1048,8 @@ def main():
     if args.command == "deploy" and not args.receipt:
         parser.error("deploy requires --receipt")
     with diagnostic_stage(args.command):
-        if args.command == "verify-gateway":
-            verify_gateway(args.sha)
+        if args.command == "verify-platform":
+            verify_platform(args.sha)
         elif args.command == "preflight":
             preflight()
             plan = selection(args.sha)

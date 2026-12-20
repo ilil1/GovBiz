@@ -24,6 +24,11 @@ DATA_CHARTS = {
     **{name + "-mysql": PREFIX + "charts/govbiz-mysql" for name in ("core", "catalog", "ops")},
     **{name: PREFIX + "charts/govbiz-" + name for name in ("redis", "elasticsearch", "rabbitmq")},
 }
+OFFICIAL_APPS = {
+    "qdrant": "govbiz-data-qdrant",
+    "prefect": "govbiz-evaluation-prefect",
+    "langfuse": "govbiz-observability",
+}
 DATA_PATHS = tuple(sorted(set(DATA_CHARTS.values())))
 GATEWAY = "infrastructure/gitops/applications/overlays/eks/api-gateway"
 GATEWAY_BASE = "infrastructure/gitops/applications/base/api-gateway"
@@ -127,18 +132,6 @@ def gateway_inputs(files, *, previous=False):
     return gateway
 
 
-def gateway_revision(root, sha):
-    """Gateway tags point to the last source commit that changed the published inputs."""
-    latest = latest_tags(root, "eks").get("api-gateway")
-    if not latest:
-        raise ValueError("Missing Gateway release tag")
-    revision = latest[1]
-    current = gateway_inputs(tracked_files(root, sha, GATEWAY_PATHS))
-    if revision != sha and gateway_inputs(tracked_files(root, revision, GATEWAY_PATHS)) != current:
-        raise ValueError("Gateway tag does not match tested inputs")
-    return revision
-
-
 def latest_tags(root, environment):
     prefix = "refs/tags/" + tag_root(environment)
     values = f"refs/tags/govbiz-values-{environment}/"
@@ -221,6 +214,7 @@ def verify_profiles(root, sha, environment, profiles, branches):
             raise ValueError("Fetch and review the published values branch and tag")
     if not profiles or any(changed_profiles(root, sha, environment, profiles)):
         raise ValueError("Fetch release tags and review the latest released inputs before adoption")
+    return {profile: latest[profile][1] for profile in profiles}
 
 
 def publish(root, url, sha, environment, run_id, attempt, recheck):

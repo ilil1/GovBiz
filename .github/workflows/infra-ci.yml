@@ -181,7 +181,7 @@ jobs:
           done
           python -B ../eks/scripts/bootstrap.py --help >/dev/null
           python -B ../eks/scripts/release.py --help >/dev/null
-          python -B ../eks/scripts/gitops.py --help | grep -F -- 'verify-gateway'
+          python -B ../eks/scripts/gitops.py --help | grep -F -- 'verify-platform'
           python -B scripts/release/local_release.py --help >/dev/null
           python -B scripts/release/local_release.py register --help | grep -F -- '--context'
           local_usage="$(python -B scripts/release/local_release.py application --help)"

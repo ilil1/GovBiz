@@ -120,22 +120,29 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual({tag.split("/")[1] for tag in tags}, {"core-mysql", "catalog-mysql", "ops-mysql"})
         self.assertEqual(self.push(13), [])
 
-    def test_gateway_revision_uses_latest_matching_tag_even_when_only_web_changed(self):
-        with self.assertRaisesRegex(ValueError, "Missing Gateway"):
-            release.gateway_revision(self.root, self.sha)
+    def test_web_checks_independent_revisions_and_rejects_unpublished_inputs(self):
+        branches = {profile: rendered_units("eks")[name][1]["spec"]["sources"][1]["targetRevision"]
+                    for profile, name in release.OFFICIAL_APPS.items()}
+        profiles = {*release.DATA_CHARTS, *branches, "api-gateway"}
+
+        def revisions():
+            return release.verify_profiles(self.root, self.sha, "eks", profiles, branches)
+
         first = self.sha
-        prefix = "govbiz-platform-eks/api-gateway/"
-        git_bytes(self.root, "tag", prefix + "v1.9.1", first)
+        self.push(9)
+        git_bytes(self.root, "tag", "-d", "govbiz-values-eks/cluster-autoscaler/v1.9.1")
         self.files["frontend/web/example"] = b"new web"
         self.commit()
-        self.assertEqual(release.gateway_revision(self.root, self.sha), first)
-        for index, path in enumerate(release.GATEWAY_PATHS, 10):
-            self.files[path + "/kustomization.yaml"] += b" changed"
-            self.commit()
-            with self.assertRaisesRegex(ValueError, "does not match"):
-                release.gateway_revision(self.root, self.sha)
-            git_bytes(self.root, "tag", prefix + f"v1.{index}.1", self.sha)
-            self.assertEqual(release.gateway_revision(self.root, self.sha), self.sha)
+        self.assertEqual(revisions(), dict.fromkeys(profiles, first))
+        self.files[release.GATEWAY_BASE + "/kustomization.yaml"] += b" changed"
+        self.commit()
+        with self.assertRaisesRegex(ValueError, "Fetch release tags"):
+            revisions()
+        git_bytes(self.root, "tag", "govbiz-platform-eks/api-gateway/v1.10.1", self.sha)
+        self.assertEqual(revisions(), {**dict.fromkeys(profiles, first), "api-gateway": self.sha})
+        git_bytes(self.root, "tag", "-d", "govbiz-data-eks/redis/v1.9.1")
+        with self.assertRaisesRegex(ValueError, "Fetch release tags"):
+            revisions()
 
     def test_gateway_base_changes_only_publish_the_gateway(self):
         self.push(9)
