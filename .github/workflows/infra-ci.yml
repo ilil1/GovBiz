@@ -169,7 +169,7 @@ jobs:
             kubectl kustomize "argocd/applications/eks/services/$service" >/dev/null
           done
           git ls-files --error-unmatch scripts/validation/check_kubernetes.py tests/test_check_kubernetes.py tests/test_eks_service_releases.py tests/test_eks_parallel_release.py tests/test_eks_incremental.py >/dev/null
-          git ls-files --error-unmatch tests/test_eks_api_gateway.py tests/test_argocd_manifests.py tests/test_argocd_registration_checks.py tests/test_eks_bootstrap.py >/dev/null
+          git ls-files --error-unmatch tests/test_eks_gateway_rollback.py tests/test_eks_api_gateway.py tests/test_argocd_manifests.py tests/test_argocd_registration_checks.py tests/test_eks_bootstrap.py >/dev/null
           kubectl kustomize applications/overlays/eks/api-gateway > /dev/null
           find argocd/argocd-config.yaml argocd/applications argocd/projects \
             \( -name Kustomization -o -name '*.yaml' \) -exec git ls-files --error-unmatch {} + >/dev/null
@@ -187,6 +187,7 @@ jobs:
           python -B ../eks/scripts/bootstrap.py --help >/dev/null
           python -B ../eks/scripts/release.py --help >/dev/null
           release_usage="$(python -B ../eks/scripts/gitops.py --help)"
+          grep -Fq -- 'gateway' <<< "$release_usage"
           grep -Fq -- 'pre-build-check' <<< "$release_usage"
           grep -Fq -- 'final-health-check' <<< "$release_usage"
           grep -Fq -- '--sha' <<< "$release_usage"
@@ -213,7 +214,7 @@ jobs:
           kubectl kustomize official-charts/cluster-autoscaler/eks >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
       # test_check_kubernetes shares policy renders across tests and compares the integration CLI.
-      - name: Test individual and joint Ops and Runner rollback, admission hooks, web checks, Autoscaler warnings, Argo CD sync, replicas and retries
+      - name: Test Gateway routes and rollback, individual and joint Ops and Runner rollback, admission hooks, web checks, Autoscaler warnings, Argo CD sync, replicas and retries
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings
         run: |

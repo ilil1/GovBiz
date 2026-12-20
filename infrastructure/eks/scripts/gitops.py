@@ -803,22 +803,178 @@ def platform_targets(snapshots):
     return targets, syncing, selected, branches
 
 
+def check_platform_application(name, expected, app):
+    spec = app["spec"]
+    # Argo CD may omit the empty Gateway kustomize object.
+    source = dict(spec.get("source") or {})
+    if name == "govbiz-api-gateway":
+        source.setdefault("kustomize", {})
+    release.require(
+        app["metadata"]["name"] == name
+        and spec["project"] == expected["project"]
+        and spec["destination"] == expected["destination"]
+        and source == expected.get("source", {})
+        and spec.get("sources", []) == expected.get("sources", []),
+        "Unexpected platform Application",
+    )
+
+
 def platform_synced(name, expected, revision, app):
     with diagnostic_stage("pre-build-check", name):
-        spec = app["spec"]
-        # Argo CD may omit the empty Gateway kustomize object.
-        source = dict(spec.get("source") or {})
-        if name == "govbiz-api-gateway":
-            source.setdefault("kustomize", {})
-        release.require(
-            app["metadata"]["name"] == name
-            and spec["project"] == expected["project"]
-            and spec["destination"] == expected["destination"]
-            and source == expected.get("source", {})
-            and spec.get("sources", []) == expected.get("sources", []),
-            "Unexpected platform Application",
-        )
+        check_platform_application(name, expected, app)
         return revision_synced(app, revision)
+
+
+GATEWAY_APP = "govbiz-api-gateway"
+GATEWAY_PREFIX = platform_release.tracking("eks", "api-gateway")["tagPrefix"]
+
+
+def gateway_contract(rows, upstreams):
+    """Validate the rendered ingress -> nginx -> Core/Ops Service and pod ports."""
+    def resource(objects, kind, name):
+        row, = [r for r in objects if r["kind"] == kind and r["metadata"]["name"] == name
+                and r["metadata"]["namespace"] == "govbiz-msa"]
+        return row
+
+    def endpoint(objects, name, container):
+        service = resource(objects, "Service", name)["spec"]
+        template = resource(objects, "Deployment", name)["spec"]["template"]
+        port, = [p for p in service["ports"] if p["name"] == "http"]
+        pod = template["spec"]
+        app, = [c for c in pod["containers"] if c["name"] == container]
+        target, = [p for p in app["ports"] if p["name"] == "http"]
+        release.require(service["selector"] and service["selector"].items() <= template["metadata"]["labels"].items()
+                        and port["targetPort"] in ("http", target["containerPort"])
+                        and port.get("protocol", "TCP") == target.get("protocol", "TCP") == "TCP",
+                        "Incompatible Gateway Service selector or target port")
+        return port["port"], target["containerPort"], pod, app
+
+    port, target, pod, nginx = endpoint(rows, "api-gateway", "nginx")
+    image = nginx["image"]
+    release.require(port == target == 8080 and re.fullmatch(r"[^@ ]+@sha256:[a-f0-9]{64}", image),
+                    "Expected a pinned Gateway image and HTTP port")
+    paths = [p for rule in resource(rows, "Ingress", "api-gateway")["spec"]["rules"]
+             for p in rule["http"]["paths"] if p["path"].startswith("/api")]
+    release.require(paths == [{"path": "/api", "pathType": "Prefix",
+                               "backend": {"service": {"name": "api-gateway", "port": {"name": "http"}}}}],
+                    "Unexpected Gateway API ingress")
+    config, = [v["configMap"]["name"] for v in pod["volumes"] if v["name"] == "config"]
+    template = resource(rows, "ConfigMap", config)["data"]["nginx.conf.template"]
+    routes, = re.findall(r"map\s+\$uri\s+\$govbiz_upstream\s*\{([^{}]*)\}", template)
+    expected = []
+    rules = resource(rows, "NetworkPolicy", "api-gateway")["spec"]["egress"]
+    for name, pattern in (("core-service", "default"), (OPS, r"~^/api/v1/ops(?:/|$)")):
+        port, target, _, _ = endpoint(upstreams[name], name, name)
+        expected.append(f"{pattern} {name}.govbiz-msa.svc.cluster.local:{port};")
+        selector = {"podSelector": {"matchLabels": {"app.kubernetes.io/name": name}}}
+        release.require(any(selector in rule["to"] and {"protocol": "TCP", "port": target} in rule["ports"]
+                            for rule in rules), "Gateway egress does not match upstream")
+    release.require(" ".join(routes.split()) == " ".join(expected)
+                    and "location /api/ {" in template
+                    and re.findall(r"(?m)^\s*proxy_pass\s+([^;]+);", template)
+                    == ["http://$govbiz_upstream$request_uri"] * 2,
+                    "Unexpected Gateway upstream or URI forwarding")
+    return image
+
+
+def gateway_manifest(name, revision):
+    paths = (f"{APP_PATH}/base/{name}", f"{EKS_OVERLAYS}/{name}")
+    files = tracked_files(ROOT, revision, paths)
+    return render_source(name, tuple(sorted(files.items())), "kubectl")
+
+
+def gateway_upstreams():
+    services = {}
+    for name in ("core-service", OPS):
+        app = read_application(APPS[name], "gateway.upstream")
+        check_application(app)
+        revision = app["status"]["sync"]["revision"]
+        release.require(revision_synced(app, revision), "Unverified Gateway upstream")
+        services[name] = revision
+    return services
+
+
+def deploy_gateway(sha, receipt, timeout=1800):
+    """Publish only from a known good Gateway. Recovery retags that exact Git tree."""
+    check_checkout(sha)
+    release.check(sha)
+    connect()
+    expected = yaml.safe_load((DECLARATIONS.parent / "gateway/govbiz-api-gateway.yaml").read_text())["spec"]
+    run, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
+    version = (run, 2 * attempt - 1)
+    latest = platform_release.latest_tags(ROOT, "eks")["api-gateway"]
+    previous = latest[1]
+    if previous == sha:
+        # A rerun may find the tag from an interrupted job. Do not claim an unverified success.
+        app = read_application(GATEWAY_APP, "gateway")
+        release.require(platform_synced(GATEWAY_APP, expected, previous, app), "Gateway not verified")
+        return
+    release.require(latest[0] < version and attempt > 0, "Gateway tag superseded")
+    services = gateway_upstreams()
+    upstreams = {name: gateway_manifest(name, revision) for name, revision in services.items()}
+    evidence = {"baseline": previous, "revision": sha, "upstreams": services,
+                "previousImage": gateway_contract(gateway_manifest("api-gateway", previous), upstreams),
+                "image": gateway_contract(gateway_manifest("api-gateway", sha), upstreams)}
+
+    def log(state):
+        evidence["state"] = state
+        receipt.write_bytes(encoded(evidence))
+        print(json.dumps(evidence, sort_keys=True), flush=True)
+
+    def inspect():
+        app = read_application(GATEWAY_APP, "gateway")
+        check_platform_application(GATEWAY_APP, expected, app)
+        policy = app["spec"]["syncPolicy"]
+        release.require(policy.get("automated") == expected["syncPolicy"]["automated"]
+                        and policy.get("syncOptions") == expected["syncPolicy"]["syncOptions"]
+                        and not app["spec"].get("ignoreDifferences"), "Unexpected Gateway policy")
+        return app
+
+    def current():
+        return latest_tags_by_prefix({"api-gateway": GATEWAY_PREFIX})["api-gateway"]
+
+    def publish(base, target, *, recovery=False, timed_out=False):
+        release.check(sha)
+        release.require(gateway_upstreams() == services, "Gateway upstream changed")
+        app = inspect()
+        if recovery:
+            release.require(operation_failed(app, sha, timed_out=timed_out), "Gateway failure no longer confirmed")
+        else:
+            release.require(revision_synced(app, previous), "No healthy Gateway baseline")
+        release.require(current() == base, "Gateway changed before publication")
+        (run_id, patch), revision = target
+        ref = f"{GATEWAY_PREFIX}v1.{run_id}.{patch}"
+        git_bytes(ROOT, "push", "--atomic", Fork(release.SOURCE).url, f"{revision}:refs/tags/{ref}")
+        evidence["recoveryTag" if recovery else "tag"] = ref
+        log("recovering" if recovery else "published")
+
+    def wait(target):
+        deadline = time.monotonic() + timeout
+        revision = target[1]
+        while True:
+            app = inspect()
+            remaining = deadline - time.monotonic()
+            if operation_failed(app, revision, timed_out=remaining <= 0):
+                return "timeout" if remaining <= 0 else "failure"
+            if not app.get("operation") and revision_synced(app, revision):
+                release.require(current() == target and gateway_upstreams() == services,
+                                "Gateway or upstream superseded")
+                return None
+            release.require(remaining > 0, "Gateway operation incomplete or unconfirmed")
+            time.sleep(min(15, remaining))
+
+    forward = (version, sha)
+    publish(latest, forward)
+    evidence["cause"] = wait(forward)
+    if not evidence["cause"]:
+        log("verified")
+        return
+    log("failed")
+    recovery = ((run, 2 * attempt), previous)
+    publish(forward, recovery, recovery=True, timed_out=evidence["cause"] == "timeout")
+    release.require(not wait(recovery), "Gateway rollback failed")
+    log("restored")
+    raise ValueError("Gateway restored; web promotion blocked")
 
 
 def pre_build_check(sha, timeout=1800):
@@ -990,7 +1146,11 @@ def rollout(record, settings, selected, initial, timeout, *, before_push=None):
 
 def latest_services(names):
     """Read published tags even when Argo has not yet observed a successful Git push."""
-    prefixes = {"refs/tags/" + APPS[name] + "/": name for name in names}
+    return latest_tags_by_prefix({name: APPS[name] + "/" for name in names})
+
+
+def latest_tags_by_prefix(names):
+    prefixes = {"refs/tags/" + prefix: name for name, prefix in names.items()}
     refs = git_bytes(ROOT, "ls-remote", "--refs", Fork(release.SOURCE).url,
                      *(prefix + "v1.*" for prefix in prefixes))
     latest = {}
@@ -1053,6 +1213,10 @@ def failed_revision(name, revision, *, timed_out):
     """Only a finished Argo operation for our own revision can authorize recovery."""
     app = read_application(APPS[name], "rollback.application")
     check_application(app)
+    return operation_failed(app, revision, timed_out=timed_out)
+
+
+def operation_failed(app, revision, *, timed_out):
     status = app["status"]
     operation = status.get("operationState", {})
     if app.get("operation") or operation.get("syncResult", {}).get("revision") != revision:
@@ -1386,18 +1550,20 @@ def deploy(sha, plan, receipt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preflight", "deploy", "pre-build-check", "final-health-check"))
+    parser.add_argument("command", choices=("preflight", "deploy", "gateway", "pre-build-check", "final-health-check"))
     parser.add_argument("--sha", required=True)
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--plan", type=Path)
     args = parser.parse_args()
     if args.command == "preflight" and not args.plan:
         parser.error("preflight requires --plan")
-    if args.command == "deploy" and not args.receipt:
-        parser.error("deploy requires --receipt")
+    if args.command in ("deploy", "gateway") and not args.receipt:
+        parser.error(args.command + " requires --receipt")
     with diagnostic_stage(args.command):
         if args.command == "final-health-check":
             final_health_check(args.sha)
+        elif args.command == "gateway":
+            deploy_gateway(args.sha, args.receipt)
         elif args.command == "pre-build-check":
             pre_build_check(args.sha)
         elif args.command == "preflight":

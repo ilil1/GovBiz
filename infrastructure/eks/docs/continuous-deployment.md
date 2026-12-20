@@ -45,7 +45,11 @@ EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행�
 flowchart LR
     A[main · 동일 SHA 필수 CI] --> B[CodeConnections · CodeBuild]
     A --> L[GitHub Actions · 변경된 대상별 Git 태그 발행]
-    L --> M[Argo CD · Gateway Kustomize 자동 동기화]
+    L -->|Gateway 변경 감지| GW[Core·Ops와 이전 및 신규 Gateway 라우팅 검증]
+    T --> GW
+    GW --> M[Gateway 태그 발행 · Argo CD 동기화]
+    M -->|해당 버전 실패 확인| GB[직전 정상 Gateway 커밋으로 복구 태그 발행]
+    GB --> RV
     L --> N[Argo CD · DB와 외부 서비스별 Helm 자동 동기화]
     B --> P{업무 서비스 또는 실행기 변경}
     P -->|있음| C{새 이미지 빌드 필요}
@@ -76,8 +80,9 @@ flowchart LR
     J --> T
     T -->|웹 전환 포함 시| W[platform과 backend 성공 확인]
     L --> W
-    W --> Y[pre-build-check · 플랫폼 10개와 업무·평가 5개 병렬 조회]
-    M & N --> Y
+    W -->|Gateway 미변경 또는 배포 성공| Y[pre-build-check · 플랫폼 10개와 업무·평가 5개 병렬 조회]
+    M -->|성공| W
+    N --> Y
     Y --> X{15개 모두 Healthy · 대상 플랫폼 리비전 검증 성공}
     X -->|조회 실패 · 차단 상태 · 기한 초과| AB[웹 전환 차단]
     X -->|복구 또는 동기화 대기| Z[15초 후 전체 재조회 · 최대 30분]
@@ -97,13 +102,13 @@ flowchart LR
 정책이 영향 없음을 별도로 입증한 job의 생략만 기존 CI 정책대로 처리한다.
 
 같은 검증을 통과한 `platform` 작업은 GitHub 실행기에서 [Gateway와 데이터 저장소·외부 도구](../../gitops/docs/platform-argo.md)의
-입력을 비교하고 변경된 대상에만 태그를 발행한다. Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
+입력을 비교한다. 최초 설치에서는 Gateway를 포함해 변경된 대상에 태그를 발행한다. 이후에는 Gateway 변경 여부를 별도 `gateway` 작업에 전달하고 나머지 변경 대상의 태그를 발행한다. Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
 고정 버전 차트와 제품별 values 브랜치를 연결한다.
 Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다.
 이 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
 ### 웹 빌드 전 상태 및 배포 리비전 검증
 
-일반 자동 배포와 `target=all`에서는 `platform`과 `backend`가 성공하면 CodeBuild에서 `gitops.py pre-build-check`를 실행한다.
+일반 자동 배포와 `target=all`에서는 `platform`과 `backend`가 성공하고 변경된 Gateway까지 동기화되면 CodeBuild에서 `gitops.py pre-build-check`를 실행한다.
 빌드 전과 웹 전환 직전에는 같은 함수로 플랫폼 10개와 Core·Catalog·AI·Ops·평가 실행기 5개를 병렬 조회한다. 변경되지 않은 서비스도 포함한다.
 
 - 15개가 같은 조회 회차에 모두 `Healthy`여야 웹 빌드를 시작한다. 조회 오류는 빌드를 차단한다.
@@ -228,7 +233,17 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 `eks-release` 아티팩트의 `rollback-<서비스>.json`은 복구 사유와 실패·기준 리비전, 복구 커밋·태그 및 마지막 단계를 기록한다. `verified`만 복구 확인 완료를 뜻한다. `skipped`는 해당 실패를 다시 확인할 수 없거나 더 최신 태그가 있는 경우다. `preparing` 또는 `published`에서 중단됐다면 로그와 실제 Argo 상태를 확인한다.
 
-최초 설치, 플랫폼, 로컬 배포는 자동 롤백 대상에서 제외한다. 단순 조회 오류, 다른 서비스 장애, 웹 검사 실패는 복구 사유가 아니다. DB 스키마·데이터·Secret 값은 복구하지 않으며 `prune: false`이므로 실패한 버전에서 새로 만든 리소스가 남을 수 있다. API와 DB는 직전 버전과 호환되도록 변경한다.
+최초 설치, Gateway를 제외한 플랫폼, 로컬 배포는 자동 롤백 대상에서 제외한다. 단순 조회 오류, 다른 서비스 장애, 웹 검사 실패는 복구 사유가 아니다. DB 스키마·데이터·Secret 값은 복구하지 않으며 `prune: false`이므로 실패한 버전에서 새로 만든 리소스가 남을 수 있다. API와 DB는 직전 버전과 호환되도록 변경한다.
+
+#### API Gateway 자동 롤백
+
+일반 EKS 배포에서 Gateway Base 또는 Overlay가 바뀌면 `platform`과 `backend`가 성공한 뒤 CodeBuild에서 `gitops.py gateway`를 실행한다. `target=platform`은 업무 서비스 배포를 생략하고 현재 설치된 Core·Ops를 기준으로 검사한다. `target=eks`도 Gateway 복구를 지원한다. 최초 설치는 기존 순서대로 플랫폼에서 태그를 발행하고 `bootstrap.py`가 등록과 동기화를 확인한다.
+
+1. Gateway의 최신 배포 태그가 Argo CD에서 `Synced`, `Healthy`, `Succeeded`인 직전 정상 커밋인지 확인한다. Core·Ops도 각각 성공한 동기화 리비전을 사용한다.
+2. 직전 및 신규 Gateway와 현재 Core·Ops의 Kustomize 결과를 검사한다. Ingress의 `/api` 경로가 Gateway로 연결되고 NGINX가 `/api/v1/ops`와 하위 경로를 Ops로, 그 외 API를 Core로 전달해야 한다. Service DNS와 포트, Pod 선택자와 대상 포트, NetworkPolicy의 송신 규칙, NGINX 이미지 digest를 확인한다. 호환되지 않으면 새 태그를 발행하지 않는다. 이 검사는 실제 HTTP 응답이나 API 본문의 호환성까지 보장하지 않는다.
+3. `govbiz-platform-eks/api-gateway/v1.RUN.PATCH`의 홀수 회차 태그로 배포한다. 해당 리비전의 동기화가 `Failed` 또는 `Error`로 종료되거나, 동기화 성공 후 최대 30분을 기다려도 `Degraded`, `Progressing`, `Missing`이면 복구를 시도한다. 실행 중인 작업이나 리비전이 다른 실패는 건드리지 않는다.
+4. 최신 main과 필수 CI, Gateway 태그와 실패 상태, Core·Ops의 정상 상태와 리비전을 다시 확인한다. 조건이 유지되면 다음 짝수 태그를 직전 정상 커밋에 붙인다. Argo CD가 해당 커밋의 고정 NGINX 이미지, 설정, Ingress, Service, HPA와 NetworkPolicy를 함께 반영한다. Core·Ops는 그대로 유지한다.
+5. 최대 30분간 복구를 확인한다. `gateway-<시도 번호>` 아티팩트의 `gateway.json`에 이전·신규 커밋과 이미지, 업무 서비스 리비전, 태그와 진행 상태를 남긴다. `restored`여도 배포 작업은 실패로 끝나며 웹 전환은 차단된다. 복구가 중단되면 태그와 Argo CD의 작업 이력, 이전 이미지 사용 가능 여부, 남은 ConfigMap을 확인한다. 자동 복구를 반복하거나 기존 리소스를 강제로 삭제하지 않는다.
 
 #### Ops와 평가 실행기 공동 복구
 

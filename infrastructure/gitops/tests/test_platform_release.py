@@ -89,6 +89,22 @@ class PlatformReleaseTests(unittest.TestCase):
                   "refs/heads/*:refs/remotes/origin/*")
         return tags
 
+    def test_normal_eks_defers_changed_gateway_and_keeps_other_tags(self):
+        output = self.root / "outputs"
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
+            def defer(run):
+                return release.publish(self.root, self.origin, self.sha, "eks", run, 1, self.recheck,
+                                       defer_gateway=True)
+            self.push(9)
+            self.assertEqual(defer(10), [])
+            self.files[self.gateway] += b" change"
+            self.set_image("redis", "eks", digest="sha256:" + "b" * 64)
+            self.commit()
+            self.assertEqual(defer(11), ["govbiz-data-eks/redis/v1.11.1"])
+            self.assertEqual(output.read_text().splitlines(), ["gateway=false", "gateway=true"])
+            self.assertEqual(git_bytes(self.root, "ls-remote", self.origin,
+                                       "refs/tags/govbiz-platform-eks/api-gateway/v1.11.*"), b"")
+
     def test_immutable_tags_separate_environments_and_do_not_republish_unchanged_inputs(self):
         first = self.sha
         self.assertEqual(len(self.push(9)), 11)

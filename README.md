@@ -109,7 +109,7 @@ GitHub Actions가 변경 범위에 따라 테스트와 빌드를 수행하고 �
 |---|---|---|
 | [EKS 업무 서비스와 평가 실행기](infrastructure/gitops/applications/overlays/eks/) | Kustomize | [Application 5개](infrastructure/gitops/argocd/applications/eks/services/)가 각자의 태그에서 서비스별 Overlay를 직접 읽어 변경된 서비스만 배포 |
 | [로컬 업무 서비스와 웹](infrastructure/gitops/applications/overlays/local/) | Kustomize | 웹을 포함한 6개 Deployment를 한 Application으로 관리 |
-| [EKS API Gateway](infrastructure/gitops/applications/overlays/eks/api-gateway/) | Kustomize | 업무 서비스와 별도 Application |
+| [EKS API Gateway](infrastructure/gitops/applications/overlays/eks/api-gateway/) | Kustomize | 독립 Application에서 Core·Ops 라우팅 검증 후 배포하고 실패 시 [직전 정상 버전으로 복구](infrastructure/eks/docs/continuous-deployment.md#api-gateway-자동-롤백) |
 | [MySQL·Redis·Elasticsearch·RabbitMQ](infrastructure/gitops/charts/) | 자체 Helm 차트 | MySQL 3개는 공통 차트와 각자의 설정을 사용하고 나머지 제품은 독립 차트로 관리 |
 | [Qdrant·Prefect Server·Langfuse](infrastructure/gitops/official-charts/) | 공식 Helm 차트 | Argo CD Multiple Sources로 공식 차트와 Git의 환경별 values 파일을 연결 |
 

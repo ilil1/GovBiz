@@ -281,7 +281,24 @@ class EksReleaseTests(unittest.TestCase):
         final = w["jobs"]["final-health-check"]
         promote = w["jobs"]["web-promote"]
         pre_build_check = w["jobs"]["pre-build-check"]
-        self.assertEqual(pre_build_check["needs"], ["gate", "platform", "backend"])
+        self.assertEqual(pre_build_check["needs"], ["gate", "platform", "backend", "gateway"])
+        gateway = w["jobs"]["gateway"]
+        self.assertEqual(gateway["needs"], ["gate", "platform", "backend"])
+        self.assertEqual(gateway["runs-on"], backend["runs-on"])
+        self.assertEqual(gateway["permissions"], backend["permissions"])
+        self.assertIn("needs.platform.outputs.gateway == 'true'", gateway["if"])
+        self.assertIn("inputs.target != 'bootstrap'", gateway["if"])
+        self.assertIn("needs.backend.result == 'success'", gateway["if"])
+        self.assertIn("inputs.target == 'platform' && needs.backend.result == 'skipped'", gateway["if"])
+        self.assertIn("needs.gateway.result == 'success'", pre_build_check["if"])
+        self.assertIn("needs.gateway.result == 'skipped'", pre_build_check["if"])
+        self.assertIn("needs.platform.outputs.gateway == 'false'", pre_build_check["if"])
+        self.assertNotIn("continue-on-error", gateway)
+        run, = [s for s in gateway["steps"] if "gitops.py gateway" in s.get("run", "")]
+        self.assertNotIn("continue-on-error", run)
+        self.assertIn("gh auth setup-git", run["run"])
+        self.assertIn('--receipt "$RUNNER_TEMP/gateway.json"', run["run"])
+        self.assertGreater(int(gateway["timeout-minutes"]), 60)
         self.assertEqual(web["needs"], ["gate", "platform", "backend", "pre-build-check"])
         for job in (pre_build_check, web):
             for dependency in ("platform", "backend"):
@@ -289,8 +306,8 @@ class EksReleaseTests(unittest.TestCase):
             for target in ("eks", "platform"):
                 self.assertIn(f"inputs.target != '{target}'", job["if"])
             self.assertNotIn("always()", job["if"])
-        self.assertNotIn("outputs", w["jobs"]["platform"])
-        self.assertNotIn("bootstrap", pre_build_check["if"])
+        self.assertEqual(w["jobs"]["platform"]["outputs"], {"gateway": "${{ steps.publish.outputs.gateway }}"})
+        self.assertIn("inputs.target == 'bootstrap'", pre_build_check["if"])
         self.assertIn("inputs.target != 'bootstrap'", web["if"])
         self.assertIn("needs.pre-build-check.result == 'success'", web["if"])
         self.assertNotIn("skipped", web["if"])

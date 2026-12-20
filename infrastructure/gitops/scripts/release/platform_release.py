@@ -217,13 +217,18 @@ def verify_profiles(root, sha, environment, profiles, branches):
     return {profile: latest[profile][1] for profile in profiles}
 
 
-def publish(root, url, sha, environment, run_id, attempt, recheck):
+def publish(root, url, sha, environment, run_id, attempt, recheck, *, defer_gateway=False):
     if git_bytes(root, "rev-parse", "HEAD").decode().strip() != sha:
         raise ValueError("Checkout must match the tested commit")
     if min(run_id, attempt) < 1:
         raise ValueError("Expected positive Actions run and attempt numbers")
     tags = {}
-    for profile, previous in changed_profiles(root, sha, environment):
+    changes = dict(changed_profiles(root, sha, environment))
+    if defer_gateway:
+        changed = changes.pop("api-gateway", None) is not None
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print("gateway=" + str(changed).lower(), file=output)
+    for profile, previous in changes.items():
         if (run_id, attempt) <= previous:
             raise ValueError("Refusing to supersede a newer platform release")
         prefix = (f"govbiz-values-{environment}/{profile}/" if profile in official.release_charts(environment)
@@ -293,7 +298,8 @@ def main():
             source_checks(fork, args.sha)
 
     tags = publish(ROOT, fork.url, args.sha, args.environment, int(os.environ["GITHUB_RUN_ID"]),
-                   int(os.environ["GITHUB_RUN_ATTEMPT"]), recheck)
+                   int(os.environ["GITHUB_RUN_ATTEMPT"]), recheck,
+                   defer_gateway=args.environment == "eks" and os.environ.get("EKS_RELEASE_TARGET") != "bootstrap")
     print("Published " + ", ".join(tags) if tags else "No platform inputs changed.")
 
 

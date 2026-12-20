@@ -45,6 +45,8 @@ jobs:
 
   platform:
     needs: gate
+    outputs:
+      gateway: ${{ steps.publish.outputs.gateway }}
     if: needs.gate.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -66,7 +68,10 @@ jobs:
           python-version: '3.13'
       - name: Install the GitOps manifest parser
         run: python -m pip install --requirement infrastructure/gitops/scripts/requirements.txt
-      - name: Recheck CI and publish changed foundation, release RBAC and platform inputs
+      - id: publish
+        env:
+          EKS_RELEASE_TARGET: ${{ inputs.target }}
+        name: Recheck CI and publish changed foundation, release RBAC and platform inputs
         run: |
           set -euo pipefail
           gh auth setup-git
@@ -142,11 +147,51 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  pre-build-check:
-    # Only CodeBuild has EKS access. Use a fresh checkout after the platform tags have been pushed.
+  gateway:
     needs: [gate, platform, backend]
     if: >-
-      needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
+      !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
+      needs.platform.outputs.gateway == 'true' && inputs.target != 'bootstrap' &&
+      (needs.backend.result == 'success' || (inputs.target == 'platform' && needs.backend.result == 'skipped'))
+    runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 75
+    environment: eks-production
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ needs.gate.outputs.sha }}
+      AWS_REGION: ap-southeast-2
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+      KUBECONFIG: /tmp/govbiz-eks-kubeconfig
+    steps:
+      - *eks-checkout
+      - *eks-python
+      - *eks-kubectl
+      - *eks-parser
+      - name: Verify Core and Ops routes, publish Gateway and recover a failed revision
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          python3 -B infrastructure/eks/scripts/gitops.py gateway --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/gateway.json"
+      - name: Save Gateway deployment and recovery revisions
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: gateway-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gateway.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  pre-build-check:
+    # Only CodeBuild has EKS access. Use a fresh checkout after the platform tags have been pushed.
+    needs: [gate, platform, backend, gateway]
+    if: >-
+      !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
+      (needs.gateway.result == 'success' || (needs.gateway.result == 'skipped' &&
+      (inputs.target == 'bootstrap' || needs.platform.outputs.gateway == 'false'))) &&
       needs.backend.result == 'success' && inputs.target != 'eks' &&
       inputs.target != 'platform'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
