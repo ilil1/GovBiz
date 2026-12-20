@@ -40,7 +40,7 @@ Autoscaler는 [필수 플랫폼 목록](applications/eks/platform/Kustomization)
 - [Core MySQL](applications/eks/platform/govbiz-data-core-mysql.yaml)은 공통 Helm 차트와 Core 전용 values를 참조합니다.
 - [Langfuse](applications/eks/platform/langfuse/govbiz-observability.yaml)는 공식 차트와 Git의 [EKS values](../official-charts/langfuse/eks/values.yaml)를 연결합니다. 차트 버전을 변경하면 잠금 파일과 해당 Application의 두 소스 버전을 함께 확인합니다.
 
-모든 배포 단위는 자동 삭제와 자동 복구를 끄고 리소스 소유권 충돌 시 중단합니다. EKS의 API Gateway와 업무 서비스·평가 실행기, 로컬 업무 앱은 동기화 실패 시 최대 5회 재시도합니다. 첫 대기 시간은 30초이며 이후 2배씩 최대 5분까지 늘어납니다. 나머지 Application은 자동 재시도하지 않습니다.
+모든 배포 단위는 자동 삭제와 자동 복구를 끄고 리소스 소유권 충돌 시 중단합니다. EKS의 업무 서비스·평가 실행기, API Gateway, DB·외부 솔루션 9개, 설치된 Cluster Autoscaler와 로컬 업무 앱은 동기화 실패 시 최대 5회 재시도합니다. 첫 대기 시간은 30초이며 이후 2배씩 최대 5분까지 늘어납니다. 나머지 Application은 자동 재시도하지 않습니다.
 
 ## 등록 절차
 

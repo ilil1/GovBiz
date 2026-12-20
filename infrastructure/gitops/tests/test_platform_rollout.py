@@ -57,11 +57,15 @@ class ValuesPolicy(unittest.TestCase):
                 def workloads(config):
                     rows = yaml.safe_load_all(subprocess.check_output(cmd, input=yaml.safe_dump(config).encode()))
                     result = {}
+                    jobs = []
                     for row in rows:
+                        if row and row["kind"] in ("Job", "CronJob"):
+                            jobs.append((row["kind"], row["metadata"]["name"]))
                         if not row or row["kind"] not in ("StatefulSet", "Deployment"):
                             continue
                         pod = row["spec"]["template"]["spec"]
                         result[row["metadata"]["name"]] = (pod, row["spec"].get("volumeClaimTemplates"))
+                    self.assertEqual(jobs, [("Job", "create-langfuse-bucket")] if profile == "langfuse" else [])
                     return result
 
                 before, after = workloads(data), workloads(changed)
@@ -311,6 +315,18 @@ class GitRecovery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "branch changed"):
             self.deploy(self.status(self.old), self.status(self.sha, "Error"))
         self.assertEqual(self.ref(self.branch), newer)
+
+    def test_pending_retry_then_success_does_not_publish_recovery(self):
+        self.prepare("redis")
+        pending = self.status(self.sha, "Failed", "Degraded")
+        pending["operation"] = {"sync": {"revision": self.sha}}
+        self.observe.side_effect = [self.status(self.old), pending, self.status(self.sha, "Running"),
+                                    self.status(self.sha)]
+        with patch.object(rollout.time, "sleep") as sleep:
+            rollout.deploy(self.profile, self.sha, ((11, 1), self.old), (12, 3), self.receipt, [])
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(json.loads(self.receipt.read_text())["state"], "verified")
+        self.assertEqual(git_bytes(self.root, "ls-remote", self.url, self.prefix + "v1.12.4"), b"")
 
     def test_success_has_no_recovery_tag(self):
         self.prepare("rabbitmq")

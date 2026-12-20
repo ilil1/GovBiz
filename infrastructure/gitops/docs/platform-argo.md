@@ -8,7 +8,7 @@ CI는 DB 차트 경로·values 파일·태그 규칙, 공식 차트의 버전·�
 등록 전에는 설치할 커밋의 배포 입력이 최신 발행 태그와 일치하는지, 공식 차트별 원격 values 브랜치가 해당 태그와 같은 커밋을 가리키는지 확인합니다.
 Gateway는 [EKS 전용 선언](../argocd/applications/eks/gateway/govbiz-api-gateway.yaml)을 사용합니다. 최종 Deployment에는 `spec.replicas`를 지정하지 않습니다. Argo CD는 Core·AI와 같은 기본 비교 정책을 사용하고 [Gateway HPA](../applications/overlays/eks/api-gateway/hpa.yaml)가 복제본 수를 조절합니다. CI는 Application의 동기화 옵션과 해당 경로에서 렌더링한 Deployment·HPA의 연결을 검사합니다.
 Base만 변경해도 Gateway를 배포 대상으로 선택합니다. 최초 설치 이후에는 전용 `gateway` 작업에서 현재 Core·Ops와의 라우팅 호환성을 확인하고 태그를 발행합니다. 동기화 실패 시 [이전 Gateway 커밋으로 자동 복구](../../eks/docs/continuous-deployment.md#api-gateway-자동-롤백)를 시도합니다.
-[pre-build-check](../../eks/docs/continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)는 플랫폼 10개와 업무·평가 5개를 병렬 조회합니다. 최초 설치는 플랫폼 10개 모두, 일반 웹 배포는 변경·실패·미완료·복구 대기 플랫폼의 리비전을 검증합니다. 공식 차트는 차트 버전과 values 브랜치 커밋을 함께 확인합니다. 대기 중에도 15초마다 15개를 다시 조회하고 최대 30분 안에 같은 회차에서 모두 `Healthy`여야 통과합니다. 빌드 전과 전환 직전에 [Cluster Autoscaler](../../eks/docs/continuous-deployment.md#cluster-autoscaler-경고)는 별도로 한 번씩 확인합니다. 미등록 시 건너뛰며 비정상 상태나 조회 실패는 경고만 표시합니다.
+[pre-build-check](../../eks/docs/continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)는 플랫폼 10개와 업무·평가 5개를 병렬 조회합니다. 최초 설치는 플랫폼 10개 모두, 일반 웹 배포는 변경·실패·미완료·복구 대기 플랫폼의 리비전을 검증합니다. 공식 차트는 차트 버전과 values 브랜치 커밋을 함께 확인합니다. 대기 중에도 15초마다 15개를 다시 조회하고 기본 30분 안에(이번 배포 또는 미완료 동기화 대상인 Langfuse만 남으면 최대 50분) 같은 회차에서 모두 `Healthy`여야 통과합니다. 빌드 전과 전환 직전에 [Cluster Autoscaler](../../eks/docs/continuous-deployment.md#cluster-autoscaler-경고)는 별도로 한 번씩 확인합니다. 미등록 시 건너뛰며 비정상 상태나 조회 실패는 경고만 표시합니다.
 웹 빌드 후에는 [최종 검사](../../eks/docs/continuous-deployment.md#웹-빌드-후-최종-상태-확인과-도메인-전환)에서 Prefect Server와 Langfuse를 포함한 플랫폼 10개와 Core·Catalog·AI·Ops·평가 실행기를 한 번씩 병렬 조회합니다. 15개 모두 `Healthy`일 때만 웹을 전환합니다. 이때는 `Progressing`도 기다리지 않고 전환을 차단합니다.
 
 필요하면 아래 명령으로 클러스터에 연결하지 않고 두 배포 결과를 확인할 수 있습니다. 저장소 루트에서 실행합니다.
@@ -112,8 +112,9 @@ Git 저장소와 권한을 검토하고 제품의 values 브랜치와 최신 발
 - `automated.enabled=true`로 새 배포 입력을 자동 반영합니다. `prune=false`, `selfHeal=false`를 유지합니다.
   이전 Gateway ConfigMap 등 불필요해진 리소스는 사용 여부를 확인한 뒤 따로 정리합니다.
   다른 Application이 추적 중인 리소스는 `FailOnSharedResource=true`로 보호합니다.
-- API Gateway 동기화에 실패하면 Argo CD가 최초 시도 이후 최대 5회 재시도합니다. 대기 간격은 30초, 1분, 2분, 4분, 5분입니다.
-  DB·외부 솔루션과 Cluster Autoscaler의 `retry.limit`은 0으로 유지합니다.
+- EKS의 API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect, Langfuse와 설치된 Cluster Autoscaler는 동기화 실패 시 Argo CD가 최대 5회 추가 시도합니다. 첫 시도를 포함하면 최대 6회이며 간격은 30초, 1분, 2분, 4분, 5분입니다. 로컬 정책은 유지합니다.
+- Langfuse의 Sync 훅은 이전 Job을 정리한 뒤 `mc mb --ignore-existing local/langfuse`로 버킷이 없을 때만 생성합니다. 기존 객체나 PVC를 지우지 않습니다. Job 내부의 Pod 재시도 한도(`backoffLimit: 5`)는 Argo CD 재시도와 별개입니다. CI는 EKS 차트 10개의 Job 목록과 버킷 생성 명령, 자격 증명 참조, 실행 제한을 검사합니다.
+- 최초 등록에는 Git의 Application 설정이 적용됩니다. 이미 등록된 Application은 배포 태그만 바꿔도 재시도 정책이 갱신되지 않으므로 해당 Application의 소유권을 확인하고 `spec.syncPolicy.retry`를 별도로 반영합니다.
 - 자체 차트는 `charts/<차트>/environments/<환경>/<프로필>/values.yaml`에서 이미지를 변경합니다.
   `image.repository`에는 태그나 digest가 없는 저장소 주소를, `image.digest`에는 `sha256:`과 소문자 16진수 64자리를 입력합니다.
   버전만 변경할 때는 digest만 갱신합니다. 로컬 전용 Elasticsearch 이미지는 대상 노드에 같은 이름과 digest로 준비합니다.

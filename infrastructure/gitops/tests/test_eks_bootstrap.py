@@ -264,6 +264,18 @@ class BootstrapTests(unittest.TestCase):
                 else:
                     self.assertEqual(fresh.ready(self.rows["gateway"]), phase == "Succeeded")
 
+    def test_platform_waits_for_retry_even_when_previous_health_is_green(self):
+        rows = self.rows["platform"] + fresh.registration_names(["govbiz-cluster-autoscaler"])
+        for phase, active in (("Failed", True), ("Running", False), ("Succeeded", False)):
+            app = {"status": {"operationState": {"phase": phase}, "sync": {"status": "Synced"},
+                              "health": {"status": "Healthy"}}}
+            if active:
+                app["operation"] = {"sync": {"revision": "new"}}
+            with patch.object(fresh, "kube", return_value=json.dumps(app)):
+                for row in rows:
+                    if row["kind"] == "Application":
+                        self.assertEqual(fresh.ready([row]), phase == "Succeeded", row["metadata"]["name"])
+
     def test_failed_bucket_sync_stops_platform_readiness(self):
         status = {"status": {"operationState": {"phase": "Failed"},
                              "sync": {"status": "Synced"}, "health": {"status": "Healthy"}}}
@@ -296,6 +308,7 @@ class BootstrapTests(unittest.TestCase):
                 else:
                     with patch.object(fresh, "wait_for", wraps=fresh.wait_for) as wait:
                         fresh.install(self.rows, "id", "manifest", "sha", "account")
+                    self.assertGreater(wait.call_args_list[0].kwargs["timeout"], 6 * 300 + 750)
                     self.assertEqual(wait.call_args_list[1].kwargs["timeout"], 1800)
                     sleep.assert_called_once_with(10)
                     first.assert_called_once_with("sha", "account", 123)

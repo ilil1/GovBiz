@@ -111,6 +111,8 @@ class ClusterAutoscalerTests(unittest.TestCase):
                                  "targetRevision": lock["version"],
                                  "helm": {"releaseName": NAME, "valueFiles": [
                                      "$values/infrastructure/gitops/official-charts/cluster-autoscaler/eks/values.yaml"]}})
+        self.assertEqual(spec["syncPolicy"]["retry"], {
+            "limit": 5, "backoff": {"duration": "30s", "factor": 2, "maxDuration": "5m"}})
         self.assertEqual(spec["syncPolicy"]["automated"], {"enabled": True, "prune": False, "selfHeal": False})
         self.assertNotIn("ignoreDifferences", spec)
         self.assertEqual(spec["syncPolicy"]["syncOptions"], ["FailOnSharedResource=true"])

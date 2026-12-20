@@ -292,7 +292,7 @@ class EksReleaseTests(unittest.TestCase):
         self.assertIn("inputs.target != 'bootstrap'", guarded["if"])
         self.assertIn("inputs.target == 'platform'", guarded["if"])
         self.assertIn("needs.platform.outputs.guarded != 'none'", guarded["if"])
-        self.assertGreater(int(guarded["timeout-minutes"]), 60)
+        self.assertGreater(int(guarded["timeout-minutes"]), 2 * 50)
         self.assertNotIn("continue-on-error", guarded)
         run, = [s for s in guarded["steps"] if "platform_rollout.py" in s.get("run", "")]
         self.assertIn("gh auth setup-git", run["run"])
@@ -331,7 +331,7 @@ class EksReleaseTests(unittest.TestCase):
         self.assertNotIn("skipped", web["if"])
         self.assertEqual(pre_build_check["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
         # Leave time for runner setup and CI checks outside the shared 30-minute wait.
-        self.assertGreater(int(pre_build_check["timeout-minutes"]), 30)
+        self.assertGreater(int(pre_build_check["timeout-minutes"]), 50)
         self.assertEqual(pre_build_check["runs-on"], backend["runs-on"])
         self.assertEqual(pre_build_check["permissions"], {"contents": "read", "actions": "read"})
         self.assertNotIn("VERCEL_TOKEN", pre_build_check["env"])

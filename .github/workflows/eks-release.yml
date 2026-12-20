@@ -155,7 +155,7 @@ jobs:
       needs.platform.outputs.guarded != '' && needs.platform.outputs.guarded != 'none' && inputs.target != 'bootstrap' &&
       (needs.backend.result == 'success' || (inputs.target == 'platform' && needs.backend.result == 'skipped'))
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
-    timeout-minutes: 75
+    timeout-minutes: 115
     environment: eks-production
     permissions:
       contents: write
@@ -239,7 +239,7 @@ jobs:
       needs.backend.result == 'success' && inputs.target != 'eks' &&
       inputs.target != 'platform'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     environment: eks-production
     permissions:
       contents: read

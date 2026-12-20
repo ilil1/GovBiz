@@ -60,6 +60,16 @@ class LangfuseStorageChartTests(unittest.TestCase):
             else:
                 self.assertEqual(wave, 0)
 
+    def test_repeated_bucket_sync_must_preserve_existing_data_and_deadline(self):
+        for key, value in (("command", ["sh"]), ("args", ["mb", "local/langfuse"]),
+                           ("env", []), ("activeDeadlineSeconds", 600), ("backoffLimit", 10)):
+            with self.subTest(key=key), self.assertRaises(official.ChartMismatch):
+                docs = copy.deepcopy(self.docs)
+                spec = next(r["spec"] for r in docs if r["kind"] == "Job")
+                target = spec if key in spec else spec["template"]["spec"]["containers"][0]
+                target[key] = value
+                self.check_plan(docs, self.inventory)
+
     def test_missing_pvc_and_wrong_execution_order_are_rejected(self):
         with self.assertRaisesRegex(official.ChartMismatch, "PVC"):
             self.check_plan(self.docs, {})

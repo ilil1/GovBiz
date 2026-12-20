@@ -676,7 +676,14 @@ def publish(sha, receipt, kubectl="kubectl"):
     print("Published immutable EKS release: " + tag)
 
 
+# Six 5-minute bucket Jobs and 12m30s of Argo backoff, plus scheduling time.
+LANGFUSE_SYNC_TIMEOUT = 50 * 60
+PLATFORM_SYNC_TIMEOUT = 30 * 60
+
+
 def revision_synced(app, revision):
+    if app.get("operation"):
+        return False
     key = "revisions" if isinstance(revision, list) else "revision"
     status = app.get("status", {})
     operation = status.get("operationState", {})
@@ -689,7 +696,6 @@ def revision_synced(app, revision):
         status.get("sync", {}).get("status") != "Synced"
         or status.get("sync", {}).get(key) != revision
         or status.get("health", {}).get("status") != "Healthy"
-        or app.get("operation")
         or operation.get("phase") != "Succeeded"
         or operation.get("syncResult", {}).get(key) != revision
     ):
@@ -977,11 +983,11 @@ def deploy_gateway(sha, receipt, timeout=1800):
     raise ValueError("Gateway restored; web promotion blocked")
 
 
-def pre_build_check(sha, timeout=1800):
+def pre_build_check(sha, timeout=None):
     check_checkout(sha)
     release.check(sha)
     connect()
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
     snapshots = required_applications("pre-build-check")
     targets, syncing, selected, branches = platform_targets(snapshots)
     while True:
@@ -1002,6 +1008,12 @@ def pre_build_check(sha, timeout=1800):
         if not pending:
             break
         print(json.dumps({"event": "platform_pending", "applications": pending}), flush=True)
+        # Only the Langfuse bucket hook may extend the normal platform deadline.
+        budget = timeout
+        if budget is None:
+            langfuse = platform_release.OFFICIAL_APPS["langfuse"]
+            budget = LANGFUSE_SYNC_TIMEOUT if pending == [langfuse] and langfuse in syncing else PLATFORM_SYNC_TIMEOUT
+        deadline = started + budget
         remaining = deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(15, remaining))
@@ -1083,7 +1095,7 @@ def wait(sha, receipt, timeout=None):
     initial = bootstrap_release()
     if timeout is None:
         # Initial publication can precede platform readiness and both sync stages.
-        timeout = 3900 if initial else 1200
+        timeout = LANGFUSE_SYNC_TIMEOUT + PLATFORM_SYNC_TIMEOUT + 1200 if initial else 1200
     with diagnostic_stage("wait.receipt"):
         record = json.loads(receipt.read_text())
         validate_record(record, sha)

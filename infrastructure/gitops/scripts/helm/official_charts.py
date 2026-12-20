@@ -165,12 +165,23 @@ def check_langfuse_waves(objects):
     validate_langfuse_storage([objects[kind, name] for kind, names in LANGFUSE_STORAGE.items() for name in names])
     job = objects["Job", "create-langfuse-bucket"]
     annotations = job["metadata"].get("annotations", {})
-    container, = job["spec"]["template"]["spec"]["containers"]
+    spec = job["spec"]
+    pod = spec["template"]["spec"]
+    container, = pod["containers"]
+    if (spec.get("activeDeadlineSeconds") != 300 or spec.get("backoffLimit") != 5
+            or pod.get("restartPolicy") != "Never" or pod.get("initContainers")
+            or pod.get("automountServiceAccountToken") is not False
+            or any(container.get(key) for key in ("command", "lifecycle", "envFrom"))
+            or container.get("env") != [
+                {"name": "PASSWORD", "valueFrom": {"secretKeyRef": {"name": "langfuse-storage", "key": "MINIO_PASSWORD"}}},
+                {"name": "MC_HOST_local", "value": "http://langfuse:$(PASSWORD)@minio:9000"},
+            ]):
+        raise ChartMismatch("langfuse: unsafe bucket retry configuration")
     if (annotations.get("argocd.argoproj.io/hook") != "Sync"
             or annotations.get("argocd.argoproj.io/sync-wave") != "-1"
             or annotations.get("argocd.argoproj.io/hook-delete-policy") != "BeforeHookCreation,HookSucceeded"
             or container["args"] != ["mb", "--ignore-existing", "local/langfuse"]
-            or not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", container["image"])):
+            or not re.fullmatch(r"cgr\.dev/chainguard/minio-client@sha256:[0-9a-f]{64}", container["image"])):
         raise ChartMismatch("langfuse: unexpected bucket hook")
     for name in FRESH["langfuse"]["Deployment"]:
         meta = objects["Deployment", name]["metadata"]

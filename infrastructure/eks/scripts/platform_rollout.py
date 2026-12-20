@@ -47,7 +47,9 @@ def observe(profile, expected):
     return app
 
 
-def deploy(profile, sha, baseline, version, receipt, checks, *, timeout=1800):
+def deploy(profile, sha, baseline, version, receipt, checks, *, timeout=None):
+    if timeout is None:
+        timeout = argo.LANGFUSE_SYNC_TIMEOUT if profile == "langfuse" else argo.PLATFORM_SYNC_TIMEOUT
     name = APPS[profile]
     spec = application(profile)
     url = argo.Fork(release.SOURCE).url

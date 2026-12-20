@@ -234,11 +234,15 @@ def ready(rows, revision=None, *, pending_claims=False):
         if row["kind"] != "Application":
             continue
         name = row["metadata"]["name"]
-        status = json.loads(kube("-n", "argocd", "get", "application", name, "-o", "json")).get("status", {})
+        app = json.loads(kube("-n", "argocd", "get", "application", name, "-o", "json"))
+        if app.get("operation"):
+            return False
+        status = app.get("status", {})
         phase = status.get("operationState", {}).get("phase")
         if phase in ("Failed", "Error"):
             raise ValueError("Argo CD sync failed for " + name)
-        if name == "govbiz-api-gateway" and phase != "Succeeded":
+        if (name.startswith("govbiz-data-") or name in OFFICIAL_APPS.values()
+                or name in ("govbiz-api-gateway", "govbiz-cluster-autoscaler")) and phase != "Succeeded":
             return False
         if revision and status.get("sync", {}).get("revision") != revision:
             return False
@@ -485,9 +489,9 @@ def install(stages, installation, argo, sha, account):
         create_registrations(stage, rows, installation)
         # Gateway backoff alone takes 12m30s. Leave time for the sync attempts as well.
         if stage == "gateway":
-            wait_for(lambda: ready(rows), "Check Argo CD gateway", timeout=1800)
+            wait_for(lambda: ready(rows), "Check Argo CD gateway", timeout=gitops.PLATFORM_SYNC_TIMEOUT)
         else:
-            wait_for(lambda: ready(rows), "Check Argo CD platform")
+            wait_for(lambda: ready(rows), "Check Argo CD platform", timeout=gitops.LANGFUSE_SYNC_TIMEOUT)
 
 
 def check_source(sha):
@@ -632,7 +636,8 @@ def install_autoscaler(installation, sha, account):
         check_source(sha)
     if states != ["registered", "registered"]:
         create_registrations("autoscaler", rows, installation)
-    wait_for(lambda: ready(rows), "Check Cluster Autoscaler synchronization")
+    wait_for(lambda: ready(rows), "Check Cluster Autoscaler synchronization",
+             timeout=gitops.PLATFORM_SYNC_TIMEOUT)
     live = json.loads(kube("-n", "kube-system", "get", "deployment", "cluster-autoscaler", "-o", "json"))
     check_autoscaler_probe(live)
     print("Cluster Autoscaler synced and healthy.")

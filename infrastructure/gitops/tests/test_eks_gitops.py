@@ -367,6 +367,22 @@ class PlatformPromotionTests(unittest.TestCase):
         self.sleep.assert_not_called()
         self.verify.assert_not_called()
 
+    def test_active_langfuse_retry_can_finish_after_thirty_minutes(self):
+        app = self.apps["govbiz-observability"]
+        app["operation"] = {"sync": {"revision": "new"}}
+        state = app["status"]["operationState"]
+        state["phase"] = "Failed"
+
+        def finish(seconds):
+            app.pop("operation")
+            state["phase"] = "Succeeded"
+
+        self.sleep.side_effect = finish
+        with patch.object(gitops.time, "monotonic", side_effect=[0, 2550, 2565, 2566]):
+            gitops.pre_build_check(self.sha)
+        self.sleep.assert_called_once_with(15)
+        self.assertIn("platform_verified", self.log.getvalue())
+
     def test_progressing_prefect_and_langfuse_share_the_platform_deadline(self):
         for name in ("govbiz-evaluation-prefect", "govbiz-observability"):
             self.apps[name]["status"]["health"]["status"] = "Progressing"
@@ -488,7 +504,8 @@ class PlatformPromotionTests(unittest.TestCase):
             app = self.apps[name]
             with self.subTest(name=name), patch.dict(app, status=copy.deepcopy(app["status"])):
                 mutate(app["status"])
-                with patch.object(gitops.time, "monotonic", side_effect=[0, 1, 1800]):
+                deadline = 3000 if name == "govbiz-observability" else 1800
+                with patch.object(gitops.time, "monotonic", side_effect=[0, 1, deadline]):
                     with self.assertRaisesRegex(ValueError, "timed out"):
                         gitops.pre_build_check(self.sha)
 
@@ -1454,7 +1471,7 @@ class EksGitOpsTests(unittest.TestCase):
             patch.object(gitops.release, "check") as ci,
             patch.object(gitops.release.gate, "api", return_value={"object": {"sha": self.sha}}),
             patch.object(gitops, "kube", side_effect=responses),
-            patch.object(gitops, "time", Mock(monotonic=Mock(side_effect=[0, 1] + [1850] * 5), sleep=Mock())) as clock,
+            patch.object(gitops, "time", Mock(monotonic=Mock(side_effect=[0, 1] + [5900] * 5), sleep=Mock())) as clock,
         ):
             path = Path(tmp) / "receipt.json"
             path.write_text(json.dumps(record))

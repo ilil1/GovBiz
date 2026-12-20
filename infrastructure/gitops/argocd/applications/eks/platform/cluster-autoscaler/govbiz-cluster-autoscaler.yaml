@@ -27,6 +27,10 @@ spec:
       prune: false
       selfHeal: false
     retry:
-      limit: 0
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
     syncOptions:
     - FailOnSharedResource=true
