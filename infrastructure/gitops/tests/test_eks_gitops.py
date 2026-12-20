@@ -300,6 +300,7 @@ class PlatformPromotionTests(unittest.TestCase):
         self.sleep.side_effect = recover
         gitops.pre_build_check(self.sha)
         self.autoscaler.assert_called_once()
+        self.assertIs(self.verify.call_args.kwargs["latest"], self.tags)
         self.assertEqual(self.verify.call_args.args[3], {"redis", "qdrant", "prefect", "langfuse"})
         self.assertCountEqual([c.args[2] for c in self.get.call_args_list[15:]], list(self.apps) * len(names))
         self.assertEqual(self.check.call_count, 2)

@@ -99,10 +99,13 @@ class PlatformReleaseTests(unittest.TestCase):
             output = self.root / f"outputs-{run}"
             with (self.subTest(target=target), patch.dict(os.environ, GITHUB_OUTPUT=str(output)),
                   patch.object(release, "tracked_files", wraps=release.tracked_files) as reads,
-                  patch.object(release, "gateway_inputs", side_effect=AssertionError("Gateway belongs to backend"))):
+                  patch.object(release, "latest_tags", wraps=release.latest_tags) as tags_read,
+                  patch.object(release, "gateway_inputs", side_effect=AssertionError("Gateway belongs to backend-build"))):
                 tags = release.publish(self.root, self.origin, self.sha, "eks", run, 1, self.recheck, target=target)
                 self.assertCountEqual(tags, [f"govbiz-data-eks/redis/v1.{run}.1", f"govbiz-values-eks/qdrant/v1.{run}.1"])
                 self.assertEqual(output.read_text().splitlines(), ["rollout_plan={}"])
+                tags_read.assert_called_once_with(self.root, "eks")
+                self.assertEqual(sum(call.args[1] == self.sha for call in reads.call_args_list), 1)
                 for call in reads.call_args_list:
                     self.assertTrue(set(release.GATEWAY_PATHS).isdisjoint(call.args[2]))
 

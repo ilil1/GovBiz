@@ -1,6 +1,7 @@
 """Read pinned Git inputs and render verified service images for local use."""
 
 import hashlib
+from io import BytesIO
 import json
 import re
 import subprocess
@@ -52,13 +53,13 @@ def git_bytes(root, *args, data=None):
 def tracked_files(root, revision, paths=()):
     if not valid_sha(revision):
         raise ValueError("A full Git revision is required")
-    entries = git_bytes(root, "ls-tree", "-r", "-z", revision, "--", *paths).split(
-        b"\0"
-    )
-    result = {}
-    for entry in filter(None, entries):
+    # Check the entire snapshot budget before requesting any blob contents.
+    entries = git_bytes(root, "ls-tree", "-r", "-l", "-z", revision, "--", *paths)
+    files = []
+    total = 0
+    for entry in filter(None, entries.split(b"\0")):
         metadata, raw_path = entry.split(b"\t", 1)
-        mode, kind, blob = metadata.split()
+        mode, kind, blob, raw_size = metadata.split()
         path = raw_path.decode("utf-8")
         if (
             mode != b"100644"
@@ -67,12 +68,27 @@ def tracked_files(root, revision, paths=()):
             or any(part in {"", ".", ".."} for part in path.split("/"))
         ):
             raise ValueError("Deployment inputs must be regular tracked files")
-        size = int(git_bytes(root, "cat-file", "-s", blob.decode()))
+        size = int(raw_size)
         if size > 1024 * 1024:
             raise ValueError("Deployment input exceeds 1 MiB")
-        result[path] = git_bytes(root, "cat-file", "blob", blob.decode())
-        if len(result) > 100 or sum(map(len, result.values())) > 4 * 1024 * 1024:
+        total += size
+        files.append((path, blob, size))
+        if len(files) > 100 or total > 4 * 1024 * 1024:
             raise ValueError("Deployment snapshot exceeds its bounded file budget")
+    if not files:
+        return {}
+
+    request = b"".join(blob + b"\n" for _, blob, _ in files)
+    stream = BytesIO(git_bytes(root, "cat-file", "--batch", data=request))
+    result = {}
+    for path, blob, size in files:
+        if stream.readline() != blob + b" blob " + str(size).encode() + b"\n":
+            raise ValueError("Unexpected deployment blob")
+        result[path] = stream.read(size)
+        if stream.read(1) != b"\n":
+            raise ValueError("Incomplete deployment blob")
+    if stream.read(1):
+        raise ValueError("Unexpected trailing deployment data")
     return result
 
 

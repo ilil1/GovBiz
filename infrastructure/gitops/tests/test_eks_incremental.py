@@ -86,6 +86,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         files["source-checks.json"] = b"[]"
         rev = commit_tree(self.root, files, base=base)
         git_bytes(self.root, "push", "-q", self.remote,
+                  base + ":refs/tags/" + gitops.GATEWAY_PREFIX + "v1.10.1",
                   *(rev + ":refs/tags/" + app + "/v1.10.1" for app in gitops.APPS.values()))
         for name in gitops.ORDER:
             self.sync(name, rev)
@@ -143,10 +144,12 @@ class IncrementalReleaseTests(unittest.TestCase):
 
     def deploy(self):
         with patch.object(gitops, "selection", wraps=gitops.selection) as select:
+            self.gateway.reset_mock()
             gitops.build_images(self.sha, self.output)
             select.assert_called_once_with(self.sha)
             select.side_effect = AssertionError("Deployment must reuse the build plan")
             gitops.deploy(self.sha, self.output)
+            self.gateway.assert_called_once()
 
     def fail_sync(self, name):
         status = self.apps[gitops.APPS[name]][1]["status"]
@@ -572,6 +575,18 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.assertEqual(self.builds.count(AI), 2)
         self.assertCountEqual(json.loads(self.output.read_text())["selection"]["deploy"], [CORE, AI])
 
+    def test_gateway_retag_after_build_blocks_all_publication_even_for_same_commit(self):
+        self.configure([CORE])
+        gitops.build_images(self.sha, self.output)
+        gateway = json.loads(self.output.read_text())["selection"]["gateway"]
+        self.assertIs(gateway["changed"], False)
+        git_bytes(self.root, "push", "-q", self.remote,
+                  gateway["sha"] + ":refs/tags/" + gitops.GATEWAY_PREFIX + "v1.11.1")
+        with self.assertRaisesRegex(ValueError, "Gateway tag changed"):
+            gitops.deploy(self.sha, self.output)
+        self.assertEqual(self.tags, [])
+        self.gateway.assert_called_once()
+
     def test_complete_build_before_parallel_tags_then_ops_before_runner(self):
         self.configure(gitops.ORDER)
         ops_verified = Event()
@@ -590,7 +605,8 @@ class IncrementalReleaseTests(unittest.TestCase):
 
         self.before_push = before_push
 
-        def gateway(sha, path, *, expected_upstreams):
+        def gateway(sha, path, *, expected_upstreams, baseline):
+            self.assertEqual(baseline[0], (10, 1))
             self.assertTrue({CORE, OPS, RUNNER} <= set(self.tags))
             self.assertEqual(expected_upstreams, gitops.gateway_upstreams())
 
@@ -685,9 +701,8 @@ class PlatformPublicationTests(unittest.TestCase):
         for path in paths:
             for filename, expected in (("README.md", False), ("kustomization.yaml", True)):
                 new = {**baseline, path + "/" + filename: b"new"}
-                with (patch.object(gitops.platform_release, "latest_tags", return_value={"api-gateway": ((1, 1), "old")}),
-                      patch.object(gitops, "tracked_files", side_effect=[new, baseline])):
-                    self.assertEqual(gitops.gateway_changed("new"), expected)
+                with patch.object(gitops, "tracked_files", side_effect=[new, baseline]):
+                    self.assertEqual(gitops.gateway_changed("new", "old"), expected)
 
     def test_deploy_consumes_build_plan_and_rejects_drift_before_scheduling(self):
         sha = "a" * 40
@@ -723,7 +738,9 @@ class PlatformPublicationTests(unittest.TestCase):
 
 class SchedulingTests(unittest.TestCase):
     def setUp(self):
-        self.gateway = self.enterContext(patch.object(gitops, "gateway_changed", return_value=False))
+        self.baseline = ((10, 1), "b" * 40)
+        self.enterContext(patch.object(gitops, "backend_baselines", return_value=self.baseline))
+        self.enterContext(patch.object(gitops, "gateway_changed", side_effect=AssertionError("already planned")))
 
     def test_build_command_cannot_publish_service_tags(self):
         sha = "a" * 40
@@ -750,6 +767,17 @@ class SchedulingTests(unittest.TestCase):
             gitops.main()
             deploy.assert_called_once_with(sha, Path("release.json"))
 
+    def test_bad_gateway_plan_blocks_service_and_gateway_before_any_tags(self):
+        valid = {"changed": True, "version": [10, 1], "sha": self.baseline[1]}
+        with (patch.object(gitops.release, "check"), patch.object(gitops, "release_settings"),
+              patch.object(gitops, "deploy_group") as group, patch.object(gitops, "deploy_gateway") as gateway):
+            for item in (None, {}, {**valid, "changed": "false"}, {**valid, "sha": "c" * 40},
+                         {**valid, "version": [10, 2]}):
+                with self.subTest(item=item), self.assertRaisesRegex(ValueError, "Gateway"):
+                    gitops.deploy_services("a" * 40, {"deploy": [CORE], "gateway": item}, {}, Path("release.json"))
+            group.assert_not_called()
+            gateway.assert_not_called()
+
     def test_gateway_waits_only_for_routing_dependencies(self):
         for selected, resume, blocked in (
             ([], False, set()), ([CATALOG, AI, RUNNER], False, set()),
@@ -771,7 +799,8 @@ class SchedulingTests(unittest.TestCase):
     def exercise_gateway(self, selected, resume, blocked, fail=None):
         started = Event()
         completed = set()
-        plan = {"deploy": selected, "build": [], "baselines": {CORE: "old-core", OPS: "old-ops"}}
+        plan = {"gateway": {"changed": True, "version": [10, 1], "sha": self.baseline[1]},
+                "deploy": selected, "build": [], "baselines": {CORE: "old-core", OPS: "old-ops"}}
 
         def service(sha, plan, images, *args):
             if fail == "service":
@@ -781,7 +810,8 @@ class SchedulingTests(unittest.TestCase):
             completed.update(images)
             return {"gitopsRevision": "new-" + next(iter(images))}
 
-        def gateway(sha, path, *, expected_upstreams):
+        def gateway(sha, path, *, expected_upstreams, baseline):
+            self.assertEqual(baseline, self.baseline)
             self.assertTrue(blocked <= completed)
             self.assertEqual(path.name, "gateway.json")
             self.assertEqual(expected_upstreams, {
@@ -801,7 +831,6 @@ class SchedulingTests(unittest.TestCase):
               patch.object(gitops, "deploy_gateway", side_effect=gateway) as deploy,
               patch.object(gitops, "verify_deployed") as verify):
             def run():
-                self.gateway.return_value = True
                 gitops.deploy_services("a" * 40, plan, {n: n for n in selected}, Path(tmp) / "release.json")
             if fail:
                 with self.assertRaises(gitops.GitOpsDiagnosticError):
@@ -828,7 +857,8 @@ class SchedulingTests(unittest.TestCase):
                     for order in (names, names[::-1]):
                         with self.subTest(names=names, order=order):
                             deploy_group.reset_mock()
-                            plan = {"build": list(names), "deploy": list(names)}
+                            plan = {"build": list(names), "deploy": list(names),
+                                    "gateway": {"changed": False, "version": [10, 1], "sha": self.baseline[1]}}
                             images = {name: name + "-digest" for name in order}
                             gitops.deploy_services(sha, plan, images, Path(tmp) / "release.json")
                             expected = [[name] for name in names if name not in (OPS, RUNNER)]

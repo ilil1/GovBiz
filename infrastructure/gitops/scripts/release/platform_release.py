@@ -271,14 +271,17 @@ def forward_commit(root, profile, sha, previous):
     return sha
 
 
-def changed_profiles(root, sha, environment, selected=None, *, guarded=None):
+def changed_profiles(root, sha, environment, selected=None, *, guarded=None, latest=None, current=None):
     include_gateway = selected is None or "api-gateway" in selected
 
     @cache
     def inputs(commit):
+        if commit == sha and current is not None:
+            return current
         return release_inputs(root, commit, environment, previous=commit != sha, include_gateway=include_gateway)
 
-    current = inputs(sha)
+    if current is None:
+        current = inputs(sha)
     if not DATA_CHARTS.keys() <= current.keys():
         raise ValueError("Missing data charts in release candidate")
     # Previous tags can predate Git-managed values. Require them only for new releases.
@@ -299,7 +302,8 @@ def changed_profiles(root, sha, environment, selected=None, *, guarded=None):
                 or not re.fullmatch(r"([a-z0-9][a-z0-9.-]*:[0-9]+/)?[a-z0-9]+([._-]+[a-z0-9]+)*(/[a-z0-9]+([._-]+[a-z0-9]+)*)*", image["repository"])
                 or not re.fullmatch(r"sha256:[a-f0-9]{64}", image["digest"])):
             raise ValueError("Invalid repository or image digest: " + path)
-    latest = latest_tags(root, environment)
+    if latest is None:
+        latest = latest_tags(root, environment)
     retired = latest.keys() - current.keys()
     if environment == "eks" and not include_gateway:
         retired.discard("api-gateway")
@@ -329,13 +333,14 @@ def changed_profiles(root, sha, environment, selected=None, *, guarded=None):
             yield profile, version
 
 
-def verify_profiles(root, sha, environment, profiles, branches):
-    latest = latest_tags(root, environment)
+def verify_profiles(root, sha, environment, profiles, branches, *, latest=None):
+    if latest is None:
+        latest = latest_tags(root, environment)
     for profile, branch in branches.items():
         tip = git_bytes(root, "rev-parse", "refs/remotes/origin/" + branch).decode().strip()
         if tip != latest.get(profile, (None, None))[1]:
             raise ValueError("Fetch and review the published values branch and tag")
-    if not profiles or any(changed_profiles(root, sha, environment, profiles)):
+    if not profiles or any(changed_profiles(root, sha, environment, profiles, latest=latest)):
         raise ValueError("Fetch release tags and review the latest released inputs before adoption")
     return {profile: latest[profile][1] for profile in profiles}
 
@@ -349,9 +354,12 @@ def publish(root, url, sha, environment, run_id, attempt, recheck, *, target):
     guarded = {} if environment == "eks" and target != "bootstrap" else None
     selected = None
     if guarded is not None and target != "platform":
-        # The parallel backend job owns Gateway selection and upstream ordering.
+        # backend-build selects Gateway and backend-deploy orders its upstreams.
         selected = DATA_CHARTS.keys() | official.EKS_CHARTS.keys()
-    changes = dict(changed_profiles(root, sha, environment, selected, guarded=guarded))
+    latest = latest_tags(root, environment)
+    current = release_inputs(root, sha, environment, include_gateway=selected is None)
+    changes = dict(changed_profiles(root, sha, environment, selected, guarded=guarded,
+                                    latest=latest, current=current))
     if guarded is not None:
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             if target == "platform":
@@ -369,15 +377,13 @@ def publish(root, url, sha, environment, run_id, attempt, recheck, *, target):
     if tags:
         refs = []
         upstream = tags.keys() & official.release_charts(environment).keys()
-        current = release_inputs(root, sha, environment, include_gateway=False) if upstream else {}
-        latest = latest_tags(root, environment) if upstream and environment == "eks" else {}
         for profile, tag in tags.items():
             commit = sha
             if profile in upstream:
                 files, _ = current[profile]
                 lock, _ = official.package(files, profile)
                 branch = official.branch(profile, environment, lock["version"])
-                if profile in latest:
+                if environment == "eks" and profile in latest:
                     previous = latest[profile][1]
                     commit = forward_commit(root, profile, sha, previous)
                 refs.append(f"{commit}:refs/heads/{branch}")

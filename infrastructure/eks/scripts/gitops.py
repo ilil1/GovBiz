@@ -767,14 +767,13 @@ def final_health_check(sha):
             raise GitOpsDiagnosticError("final-health-check", ValueError("Required platform is " + state), name)
 
 
-def platform_targets(snapshots):
+def platform_targets(snapshots, latest):
     directory = ROOT / "infrastructure/gitops/argocd/applications/eks"
     paths = {"api-gateway": directory / "gateway/govbiz-api-gateway.yaml"}
     for profile in platform_release.DATA_CHARTS:
         paths[profile] = directory / f"platform/govbiz-data-{profile}.yaml"
     for profile, name in platform_release.OFFICIAL_APPS.items():
         paths[profile] = directory / f"platform/{profile}/{name}.yaml"
-    latest = platform_release.latest_tags(ROOT, "eks")
     initial = bootstrap_release()
     run_id = int(os.environ["GITHUB_RUN_ID"])
     targets = {}
@@ -901,7 +900,7 @@ def gateway_upstreams():
     return services
 
 
-def deploy_gateway(sha, receipt, timeout=1800, *, expected_upstreams=None):
+def deploy_gateway(sha, receipt, timeout=1800, *, expected_upstreams=None, baseline=None):
     """Publish only from a known good Gateway. Recovery retags that exact Git tree."""
     check_checkout(sha)
     release.check(sha)
@@ -913,7 +912,7 @@ def deploy_gateway(sha, receipt, timeout=1800, *, expected_upstreams=None):
     expected = yaml.safe_load((DECLARATIONS.parent / "gateway/govbiz-api-gateway.yaml").read_text())["spec"]
     run, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
     version = (run, 2 * attempt - 1)
-    latest = platform_release.latest_tags(ROOT, "eks")["api-gateway"]
+    latest = baseline if baseline is not None else platform_release.latest_tags(ROOT, "eks")["api-gateway"]
     previous = latest[1]
     if previous == sha:
         # A rerun may find the tag from an interrupted job. Do not claim an unverified success.
@@ -994,7 +993,8 @@ def pre_build_check(sha, timeout=None):
     connect()
     started = time.monotonic()
     snapshots = required_applications("pre-build-check")
-    targets, syncing, selected, branches = platform_targets(snapshots)
+    latest = platform_release.latest_tags(ROOT, "eks")
+    targets, syncing, selected, branches = platform_targets(snapshots, latest)
     while True:
         # A previously healthy app may fail while another release is syncing.
         health = {name: application_health(app) for name, app in snapshots.items()}
@@ -1005,7 +1005,7 @@ def pre_build_check(sha, timeout=None):
             name, state = next(iter(blocked.items()))
             raise GitOpsDiagnosticError("pre-build-check", ValueError("Required platform is " + state), name)
         if selected:
-            platform_release.verify_profiles(ROOT, sha, "eks", selected, branches)
+            platform_release.verify_profiles(ROOT, sha, "eks", selected, branches, latest=latest)
             selected = None
         pending = [name for name, (spec, revision) in targets.items()
                    if not platform_synced(name, spec, revision, snapshots[name])]
@@ -1182,8 +1182,9 @@ def latest_tags_by_prefix(names):
     return latest
 
 
-def check_baselines(plan, names, version=None):
-    latest = latest_services(names)
+def check_baselines(plan, names, version=None, *, latest=None):
+    if latest is None:
+        latest = latest_services(names)
     for name in names:
         current, revision = latest[name]
         if revision != plan["baselines"][name]:
@@ -1501,8 +1502,15 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
     return record
 
 
-def gateway_changed(sha):
-    previous = platform_release.latest_tags(ROOT, "eks")["api-gateway"][1]
+def backend_baselines(plan):
+    # Read all six tag tips together. Recheck the affected subset just before each push.
+    prefixes = {name: app + "/" for name, app in APPS.items()}
+    latest = latest_tags_by_prefix({**prefixes, "api-gateway": GATEWAY_PREFIX})
+    check_baselines(plan, ORDER, latest=latest)
+    return latest["api-gateway"]
+
+
+def gateway_changed(sha, previous):
     paths = platform_release.GATEWAY_PATHS
     return platform_release.gateway_inputs(tracked_files(ROOT, sha, paths)) != platform_release.gateway_inputs(
         tracked_files(ROOT, previous, paths), previous=True,
@@ -1516,7 +1524,9 @@ def build_images(sha, receipt, plan=None):
         release.require(plan == current, "Service selection changed after preflight")
     print(json.dumps({key: current[key] for key in ("build", "deploy")}), flush=True)
     if not bootstrap_release():
-        check_baselines(current, ORDER)
+        version, previous = backend_baselines(current)
+        current["gateway"] = {"changed": gateway_changed(sha, previous),
+                              "version": list(version), "sha": previous}
     release.publish(sha, receipt, current)
 
 
@@ -1548,8 +1558,13 @@ def deploy_services(sha, plan, images, receipt):
         release.check(sha, evidence=checks)
     with diagnostic_stage("wait.settings"):
         settings = release_settings(ROOT, sha)
-    check_baselines(plan, ORDER)
-    gateway = gateway_changed(sha)
+    gateway_plan = plan.get("gateway")
+    release.require(isinstance(gateway_plan, dict) and type(gateway_plan.get("changed")) is bool,
+                    "Missing or invalid Gateway plan")
+    baseline = backend_baselines(plan)
+    release.require(gateway_plan.get("version") == list(baseline[0]) and gateway_plan.get("sha") == baseline[1],
+                    "Gateway tag changed since build. Rerun the workflow")
+    gateway = gateway_plan["changed"]
     retry = pending_runner(sha, plan)
     selected = plan["deploy"]
     pair = [name for name in (OPS, RUNNER) if name in selected]
@@ -1572,7 +1587,7 @@ def deploy_services(sha, plan, images, receipt):
             if name in expected:
                 expected[name] = record["gitopsRevision"]
         with diagnostic_stage("gateway"):
-            deploy_gateway(sha, receipt.with_name("gateway.json"), expected_upstreams=expected)
+            deploy_gateway(sha, receipt.with_name("gateway.json"), expected_upstreams=expected, baseline=baseline)
 
     def run(group, images):
         try:

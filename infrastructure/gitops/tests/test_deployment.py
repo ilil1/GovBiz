@@ -128,6 +128,21 @@ class PublicationInputTests(SourceFixture):
         empty = deploy.commit_tree(self.root, {})
         self.assertEqual(bundle.tracked_files(self.root, empty), {})
 
+    def test_batch_reads_preserve_binary_empty_and_duplicate_files(self):
+        files = {"one": b"\0binary\n", "two": b"\0binary\n", "empty": b"", "a\tb": b"no newline"}
+        rev = deploy.commit_tree(self.root, files)
+        with patch.object(bundle, "git_bytes", wraps=bundle.git_bytes) as read:
+            self.assertEqual(bundle.tracked_files(self.root, rev), files)
+            self.assertEqual([call.args[1] for call in read.call_args_list], ["ls-tree", "cat-file"])
+
+    def test_snapshot_budget_rejected_before_batch_read(self):
+        for count, size in ((1, 1048577), (5, 1048576), (101, 0)):
+            entries = b"".join(f"100644 blob {SHA} {size}\t{i}\0".encode() for i in range(count))
+            with self.subTest(count=count), patch.object(bundle, "git_bytes", return_value=entries) as read:
+                with self.assertRaises(ValueError):
+                    bundle.tracked_files(self.root, SHA)
+                read.assert_called_once()
+
     def test_untracked_files_are_excluded_and_symlink_git_blobs_are_rejected(self):
         (self.root / "untracked-secret.txt").write_text("fixture", encoding="utf-8")
         self.addCleanup((self.root / "untracked-secret.txt").unlink)
@@ -135,7 +150,7 @@ class PublicationInputTests(SourceFixture):
             "untracked-secret.txt",
             bundle.tracked_files(self.root, self.sha, (*bundle.SERVICE_BASES, *bundle.SETTINGS_PATHS)),
         )
-        listing = b"120000 blob " + b"a" * 40 + b"\tsecret\0"
+        listing = b"120000 blob " + b"a" * 40 + b"       6\tsecret\0"
         with (
             patch.object(bundle, "git_bytes", return_value=listing),
             self.assertRaisesRegex(ValueError, "regular tracked"),

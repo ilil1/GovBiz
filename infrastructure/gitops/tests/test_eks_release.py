@@ -237,6 +237,7 @@ class EksReleaseTests(unittest.TestCase):
             output = root / "outputs"
             env = dict(os.environ, GITHUB_OUTPUT=str(output), SOURCE_SHA=SHA)
             record = {"sourceSha": SHA, "selection": {"deploy": ["core-service"],
+                      "gateway": {"changed": True, "version": [41, 1], "sha": "c" * 40},
                       "baselines": {"core-service": "b" * 40}}, "images": {"core-service": "digest"}}
             (root / "release.json").write_text(json.dumps(record, indent=2))
             export = next(line for line in build.splitlines() if "GITHUB_OUTPUT" in line)

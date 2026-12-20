@@ -94,6 +94,16 @@ class GatewayRelease(unittest.TestCase):
         connect.assert_not_called()
         self.assertEqual(len(self.tags()), 1)
 
+    def test_planned_gateway_rechecks_remote_tag_after_upstreams_finish(self):
+        self.steps = iter([self.app(self.old)])
+        ref = "refs/tags/" + g.GATEWAY_PREFIX + "v1.41.2"
+        git_bytes(self.root, "push", "--quiet", self.remote, self.old + ":" + ref)
+        with (patch.object(g.platform_release, "latest_tags", side_effect=AssertionError("local tag lookup")),
+              self.assertRaisesRegex(ValueError, "Gateway changed before publication")):
+            g.deploy_gateway(self.sha, self.receipt, expected_upstreams={"core-service": self.old, g.OPS: self.old},
+                             baseline=((41, 1), self.old))
+        self.assertEqual(self.tags(), {"v1.41.1": self.old, "v1.41.2": self.old})
+
     def test_changed_sync_policy_blocks_release(self):
         app = self.app(self.old)
         app["spec"]["syncPolicy"]["automated"]["prune"] = True

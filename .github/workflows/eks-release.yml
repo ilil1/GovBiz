@@ -132,7 +132,7 @@ jobs:
       - &eks-recheck
         name: Recheck the exact main commit before publication
         run: python3 -B infrastructure/eks/scripts/release.py check --sha "$SOURCE_SHA"
-      - name: Select services once, upload images and export the deployment plan
+      - name: Plan services and Gateway once, upload service images and export the plan
         id: build
         run: |
           set -euo pipefail

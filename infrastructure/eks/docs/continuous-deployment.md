@@ -44,14 +44,14 @@ EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행�
 ```mermaid
 flowchart LR
     A[main · 동일 SHA 필수 CI] --> L[platform-publish · 기반 설정과 Helm 변경 감지]
-    A --> B[backend-build · 업무 변경 감지]
+    A --> B[backend-build · 업무 서비스와 Gateway 변경 감지]
     L -->|발행 성공| BOTH
     L -->|발행 실패| AB
     L -->|일반 Helm 변경| N[DB와 외부 서비스별 Helm 자동 동기화]
     L -->|rollout_plan · 자동 복구 대상과 기준 리비전| PS[platform-rollout · Application별 배포 및 확인]
     PS -->|해당 리비전 실패| PR[실패한 대상의 이전 설정으로 복구 태그 또는 커밋 발행]
     PR -->|필수 Application| RV
-    BOTH --> PG{Gateway 변경}
+    BOTH --> PG{계획에 Gateway 배포 포함}
     PG -->|변경| DEP[변경된 Core·Ops 완료 대기 · 공동 배포 시 실행기 포함]
     DEP --> GW[설치된 Core·Ops와 이전 및 신규 Gateway 라우팅 검증]
     GW --> M[Gateway 태그 발행 · Argo CD 동기화]
@@ -115,7 +115,7 @@ flowchart LR
 
 | EKS 배포 방식 | Gateway 변경 감지 | Gateway 태그 발행 |
 | --- | --- | --- |
-| 자동 배포 · `all` · `eks` | `backend-deploy`만 직전 태그와 이번 소스의 Base·Overlay를 비교 | `backend-deploy`가 플랫폼 발행 성공과 Core·Ops 의존성 확인 후 발행 |
+| 자동 배포 · `all` · `eks` | `backend-build`가 직전 태그와 이번 소스의 Base·Overlay를 비교 | `backend-deploy`가 플랫폼 발행 성공과 Core·Ops 의존성 확인 후 발행 |
 | `platform` | `platform-publish`가 변경 여부를 출력 | 변경 시 `gateway`가 설치된 Core·Ops와 라우팅을 검증한 뒤 발행 |
 | `bootstrap` | `platform-publish`가 Gateway까지 포함해 비교 | `platform-publish`가 최초 태그를 발행하고 설치 도구가 등록 |
 
@@ -126,7 +126,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 일반 배포는 `gate` 통과 후 `platform-publish`와 `backend-build`를 동시에 시작한다. 빌드 작업은 변경된 이미지의 ECR 업로드를 모두 마치면 소스 SHA, 대상 환경, 서비스별 배포 계획과 이미지 digest를 Job Output인 `receipt`로 전달한다.
 
-`backend-deploy`는 GitHub Actions의 `needs`로 두 작업이 모두 성공한 뒤에만 시작한다. 이 작업은 플랫폼 발행 상태를 API로 반복 조회하지 않는다. 별도 CodeBuild 실행기에서 `needs.backend-build.outputs.receipt`의 `selection`을 그대로 사용한다. 업무 서비스의 Git diff와 DB 하위 호환성 검사는 반복하지 않는다. Gateway 변경 여부는 이 단계에서 별도로 판정한다. `platform-rollout`은 플랫폼 발행 직후 시작할 수 있으며 업무 배포와 병렬로 진행된다.
+`backend-deploy`는 GitHub Actions의 `needs`로 두 작업이 모두 성공한 뒤에만 시작한다. 이 작업은 플랫폼 발행 상태를 API로 반복 조회하지 않는다. 별도 CodeBuild 실행기에서 `needs.backend-build.outputs.receipt`의 `selection`을 그대로 사용한다. 업무 서비스의 Git diff와 DB 하위 호환성 검사는 반복하지 않는다. Gateway도 빌드 단계에서 정한 배포 여부를 사용한다. `platform-rollout`은 플랫폼 발행 직후 시작할 수 있으며 업무 배포와 병렬로 진행된다.
 
 ### 웹 빌드 전 상태 및 배포 리비전 검증
 
@@ -137,7 +137,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 - 업무·평가 5개와 기존 동기화가 끝난 미변경 플랫폼은 `Progressing`이면 기다린다. 그 외 비정상 상태나 상태 누락은 즉시 차단한다.
 - 대기 중에는 15초 간격으로 15개를 모두 다시 조회한다. 예를 들어 Redis가 복구되는 동안 Core에 장애가 발생하면 웹 빌드를 시작하지 않는다. 기본 대기 상한은 30분이다. 이번 배포 또는 미완료 동기화 대상인 Langfuse만 남으면 최초 조회 시작부터 최대 50분까지 기다린다.
 
-**배포 리비전 검증**은 기존 범위를 유지한다. 업무·평가 리비전과 배포 기록은 `backend-deploy`에서 확인한다. 플랫폼은 첫 조회 결과로 아래 대상을 선정하고, 같은 응답을 리비전 검증에도 사용한다.
+**배포 리비전 검증**은 기존 범위를 유지한다. 업무·평가 리비전과 배포 기록은 `backend-deploy`에서 확인한다. 플랫폼은 첫 조회 결과로 아래 대상을 선정하고, 같은 응답을 리비전 검증에도 사용한다. 이 단계에서는 한 번 읽은 Git 태그 목록으로 대상 리비전과 실제 발행된 설정을 함께 검증한다.
 
 - 최초 설치(`bootstrap`)에서는 플랫폼 10개 모두를 검증한다.
 - 일반 배포에서는 현재 GitHub Actions 실행에서 발행한 대상(재시도 포함), 이전 동기화 실패·진행 중·결과 누락 대상, 현재 또는 마지막 동기화 리비전이 배포 태그와 다른 대상을 검증한다. 이때 기존 동기화 완료 대기와 실패 판정 기준을 유지한다.
@@ -284,7 +284,9 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 #### API Gateway 자동 롤백
 
-일반 배포와 `target=eks`에서 Gateway Base 또는 Overlay가 바뀌면 `backend-deploy` 안에서 [gitops.py deploy](../scripts/gitops.py)가 Gateway를 배포한다. 공통 코드와 설정 변경을 포함해 실제 배포 대상에서 선행 작업을 결정한다.
+일반 배포와 `target=eks`에서 `backend-build`는 업무·평가 5개와 Gateway의 원격 태그를 한 번에 조회한다. Gateway의 Base·Overlay를 직전 배포와 비교하고 Markdown은 제외한다. 결과는 `receipt.selection.gateway`에 변경 여부(`changed`), 기준 태그 버전(`version`), 커밋(`sha`)으로 기록한다. Gateway만 변경되면 업무 이미지 빌드는 생략한다.
+
+[backend-deploy](../scripts/gitops.py)는 서비스 배포를 시작하기 전에 원격 태그를 다시 조회한다. Gateway가 미변경이어도 버전이나 커밋이 달라졌다면 중단한다. 같은 커밋에 새 태그가 붙은 경우도 포함된다. 이때는 전체 워크플로를 재실행해 계획을 갱신한다. Gateway가 변경됐다면 아래 선행 조건을 확인한 뒤 라우팅을 검증한다. 태그 발행 직전에는 원격 태그와 실제 Core·Ops 리비전을 다시 확인한다.
 
 | 변경된 업무 대상 | Gateway 시작 조건 |
 | --- | --- |
