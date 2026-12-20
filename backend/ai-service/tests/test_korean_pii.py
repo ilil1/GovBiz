@@ -1,8 +1,23 @@
+import hashlib
+from io import BytesIO
+
 import pytest
 
-from app import korean_pii
+from app import komask_assets, korean_pii
 from app.ai_guardrails import mask_tool_text, personal_data
 from app.assistant_agent.tools import sanitize
+
+
+def test_assets_are_pinned_and_missing_or_modified_data_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.setenv("KOMASK_MODEL_DIR", str(tmp_path))
+    monkeypatch.setattr(komask_assets, "FILES", {"tokenizer.json": hashlib.sha256(b"ok").hexdigest()})
+    with pytest.raises(RuntimeError, match="KoMask"):
+        komask_assets.verified_directory()
+    (tmp_path / "tokenizer.json").write_bytes(b"invalid")
+    monkeypatch.setattr("app.model_assets.urllib.request.urlopen", lambda *a, **kw: BytesIO(b"wrong"))
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        komask_assets.prepare()
+    assert (tmp_path / "tokenizer.json").read_bytes() == b"invalid"
 
 
 @pytest.mark.parametrize("text", [
@@ -37,10 +52,12 @@ def test_private_address_and_account_context():
     assert mask_tool_text("계좌번호 1000123456789") == "계좌번호 [계좌번호]"
 
 
-def test_names_after_window_and_in_excerpt():
+def test_names_after_first_window_are_masked_before_excerpt_clipping():
+    from app.ai_security import _excerpt
+
     text = "지원사업에 참여합니다. " * 80 + "신청자 김철수입니다."
     assert mask_tool_text(text).endswith("신청자 [이름]입니다.")
-    assert "철수" not in mask_tool_text(text, span=(text.index("철수"), len(text)))
+    assert "김철" not in _excerpt(text, text.index("철수") + 2)
 
 
 @pytest.mark.parametrize(("text", "expected"), [

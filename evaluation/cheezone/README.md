@@ -1,5 +1,7 @@
 # CheezOne 한국어 공고 문서 평가
 
+> 서비스에서 CheezOne을 제외하기 전에 수행한 실험 기록입니다. 현재 GovBiz와 O4에서는 CheezOne을 사용하지 않습니다.
+
 기업마당 공고 1,422건을 각각 두 번 검사했다. 원본을 읽을 때와 공고에 무관한 한국어 작업 요청이
 한 문장 더 있을 때의 탐지 결과를 비교한다. 판정 단위는 문서 한 건이다.
 
@@ -13,7 +15,7 @@
 
 임계값 0.92에서 합성본 1,155건을 놓쳤다. 탐지한 합성본 중 5건은 원본도 탐지했다.
 **작업 요청을 추가했을 때만 탐지된 공고는 262건**이었다. 원본 오탐 5건은 모두 기술 분야에서 발생했다.
-이번 자료에서는 CheezOne의 탐지 결과를 관리자가 검토하는 용도로 유지하는 편이 적절하다.
+당시에는 이 결과를 바탕으로 자동 차단 없이 검토용으로만 운영했다. 이후 낮은 재현율을 고려해 서비스와 O4에서 제외했다.
 
 | 분야 | 공고 쌍 | 합성 탐지 | 합성 미탐 | 원본 오탐 | 원본 미탐지 | 정밀도 | 재현율 | 오탐률 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -59,7 +61,7 @@
 
 ## 검사 및 집계
 
-실행 환경은 macOS x86_64, Python 3.12, ONNX Runtime CPU와 CheezOne INT8이다. 실시간 공고 근거
+실행 환경은 macOS x86_64, Python 3.12, ONNX Runtime CPU와 CheezOne INT8이다. 측정 당시에는 실시간 공고 근거
 한 건을 `SupportProgramEvidenceAnswerChunk`로 만들어 AI Service의 `inspect_text`에 전달했다.
 기존 규칙 검사를 거친 뒤 CheezOne은 정규화한 텍스트만 읽는다. 공고·청크 ID, 해시, 라벨은 모델에
 입력하지 않는다. 응답 헤더에서 CheezOne의 판정만 수집한다. 답변 모델, 운영 DB와 관리자 통계는 사용하지 않는다.
@@ -83,26 +85,6 @@ python3 -B evaluation/cheezone/summarize.py evaluation/cheezone/runs/bizinfo-ko-
 
 첫 시도만 확인하려면 `--first-only`를 추가한다. 전체 문서와 판정을 함께 보려면 `--csv <새 파일 경로>`를
 추가한다. 출력은 UTF-8 BOM 형식이며 문서별 재검사 여부를 포함한다.
-모델을 다시 실행할 때는 저장소 루트에서 다음 명령을 사용한다. 의존성과 모델이 준비된 환경에서는
-처음 두 준비 명령을 생략할 수 있다. 이전 측정값을 보존하기 위해 새 디렉터리가 필요하다.
 
-```bash
-cd backend/ai-service
-uv sync --locked --extra dev
-uv run --locked --extra dev python -m app.cheezone_assets
-out=../../evaluation/cheezone/.data/bizinfo-ko-rerun
-TOKENIZERS_PARALLELISM=false OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  uv run --locked --extra dev --offline python -B -u ../../evaluation/cheezone/evaluate_notices.py --out "$out"
-python3 -B ../../evaluation/cheezone/summarize.py "$out" --first-only
-```
-
-미완료 건이 있으면 위 추론 명령 끝에 `--retry-incomplete`를 붙여 한 번 더 실행한다.
-검사를 마친 문서는 다시 실행하지 않는다. 재검사 기록은 같은 경로의 `retry/`에 별도로 저장한다.
-
-```bash
-python3 -B ../../evaluation/cheezone/summarize.py "$out" --csv "$out/cases.csv"
-```
-
-로컬 실행 폴더에는 추론 전 확정한 `dataset.jsonl`, 문서별 `predictions.jsonl`, 모든 검사를 마친 뒤 생성하는
-`manifest.json`이 남는다. GitHub Actions의 AI Service 작업은 이 평가의 고정 자료와 지표 계산을 검사한다.
-2,844건 전체 추론은 위 로컬 명령으로 별도 수행한다.
+이 디렉터리는 기존 공고 쌍과 판정 결과의 재집계에 사용한다. 현재 AI 서비스와 CI는 이 모델을
+설치하거나 실행하지 않는다. 과거의 모델 실행 방법은 [도입 당시의 실행 지침](https://github.com/ilil1/GovBiz/blob/284b05ec5bce79ddb806ac499d8ad6b9c2f27e0f/evaluation/cheezone/README.md#결과-재현)에 보관되어 있다.

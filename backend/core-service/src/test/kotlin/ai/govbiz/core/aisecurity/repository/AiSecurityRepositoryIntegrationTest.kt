@@ -12,11 +12,11 @@ import ai.govbiz.core.aisecurity.domain.ReviewVerdict
 import ai.govbiz.core.aisecurity.domain.SecurityAnswerState
 import ai.govbiz.core.aisecurity.domain.SecurityReviewContext
 import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
-import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityStage
 import ai.govbiz.core.aisecurity.domain.SecurityTask
 import ai.govbiz.core.aisecurity.domain.StageChecks
+import ai.govbiz.core.aisecurity.service.SecurityEventMissing
 import ai.govbiz.core.aisecurity.service.SecurityMonitoringService
 import ai.govbiz.core.aisecurity.service.SecurityReviewConflict
 import java.time.LocalDate
@@ -32,6 +32,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.web.client.MockRestServiceServer
 import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
 import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
@@ -60,14 +61,15 @@ class AiSecurityRepositoryIntegrationTest {
     @Autowired private lateinit var transactionManager: PlatformTransactionManager
     @Autowired private lateinit var aiServiceRestClient: RestClient
     @Autowired private lateinit var json: ObjectMapper
+    @Autowired private lateinit var jdbc: JdbcTemplate
 
     @Test
     fun countsAndFiltersMultiTaskChecksWithoutReclassifyingSingleTaskHistory() {
         val day = LocalDate.of(2004, 6, 16)
         val saved = StageChecks(SecurityStage.TOOL_CALL, 1, emptyMap(), nemo = 1, joint = 0, task = SecurityTask.SAVED_PROGRAMS)
         val partner = saved.copy(task = SecurityTask.PARTNER_MATCH, blocked = mapOf(BlockReason.INTENT_MISMATCH to 1))
-        val result = StageChecks(SecurityStage.TOOL, 2, emptyMap(), nemo = 2, joint = 1, cheezone = 1,
-            detections = listOf(9500), task = SecurityTask.SAVED_PROGRAMS)
+        val result = StageChecks(SecurityStage.TOOL, 2, emptyMap(), nemo = 2, presidio = 1, joint = 1,
+            task = SecurityTask.SAVED_PROGRAMS)
         repeat(2) {
             repository.record(day.atTime(10, it), SecurityFeature.ASSISTANT, listOf(saved, result, partner), null)
         }
@@ -81,9 +83,8 @@ class AiSecurityRepositoryIntegrationTest {
         val payload = json.readTree(json.writeValueAsString(SecurityMonitoringResponse.from(view)))
         assertEquals("PARTNER_MATCH", payload["events"][0]["task"].asString())
         assertEquals(0L, payload["tasks"]["SAVED_PROGRAMS"]["blocked"].asLong())
-        val detections = service.overview(1, day, 1, null, null, null, null, SecurityEventType.DETECTION, SecurityTask.SAVED_PROGRAMS)
-        assertEquals(2L, detections.matching)
-        assertEquals(SecurityTask.SAVED_PROGRAMS, detections.events.first().task)
+        assertEquals(2L, view.jointChecks)
+        assertEquals(0L, service.overview(1, day, 1, null, null, null, null, task = SecurityTask.SAVED_PROGRAMS).matching)
         assertThrows(IllegalArgumentException::class.java) { service.record(SecurityFeature.ASSISTANT, listOf(saved, saved), null) }
         assertThrows(IllegalArgumentException::class.java) { service.record(SecurityFeature.SEARCH, listOf(saved), null) }
     }
@@ -96,49 +97,36 @@ class AiSecurityRepositoryIntegrationTest {
         val mvc = MockMvcBuilders.standaloneSetup(SecurityMonitoringController(service))
             .setCustomArgumentResolvers(AdminPrincipalArgumentResolver { sessions }).build()
         val now = LocalDateTime.now(ZoneId.of("Asia/Seoul")).withNano(0)
-        val context = SecurityReviewContext("지원 조건 <질문> 📝", "문의 [전화번호]", SecurityAnswerState.BLOCKED,
-            "신청서와 사업계획서 · 접수처 [이메일] 📄")
+        val context = SecurityReviewContext("지원 조건 <질문> 📝", "문의 [전화번호]", SecurityAnswerState.BLOCKED)
         val checks = listOf(
-            StageChecks(SecurityStage.INPUT, 1, emptyMap(), nemo = 1, joint = 1, cheezone = 1, detections = listOf(9777)),
-            StageChecks(SecurityStage.DOCUMENT, 1, emptyMap(), nemo = 1, joint = 1, cheezone = 1, detections = listOf(9947)),
+            StageChecks(SecurityStage.INPUT, 1, emptyMap(), nemo = 1, presidio = 1, joint = 1),
+            StageChecks(SecurityStage.DOCUMENT, 1, emptyMap(), nemo = 1, joint = 0),
             StageChecks(SecurityStage.OUTPUT, 1, mapOf(BlockReason.PERSONAL to 1), presidio = 1),
         )
         val feature = SecurityFeature.EVIDENCE
         repository.record(now, feature, checks, null, context)
         val path = "/api/v1/admin/ai-security"
-        for (type in SecurityEventType.entries) {
-            val filter = SecurityEventFilter(now, now.plusSeconds(1), feature, type = type)
-            mvc.perform(get("$path/overview").param("feature", feature.name).param("eventType", type.name))
-                .andExpect(status().isOk).andExpect(jsonPath("$.events[0].question").doesNotExist())
-                .andExpect(jsonPath("$.events[0].answer").doesNotExist())
-                .andExpect(jsonPath("$.events[*].noticeExcerpt").doesNotExist())
-            val events = repository.events(filter, 0, 10)
-            assertEquals(if (type == SecurityEventType.DETECTION) 2 else 1, events.size)
-            for (event in events) {
-                val response = mvc.perform(get("$path/events/${event.id}/context"))
-                    .andExpect(status().isOk).andExpect(header().string("Cache-Control", "no-store"))
-                    .andExpect(jsonPath("$.question").value(context.question))
-                    .andExpect(jsonPath("$.answer").value(context.answer))
-                    .andExpect(jsonPath("$.answerState").value("BLOCKED"))
-                if (event.stage == SecurityStage.DOCUMENT) {
-                    response.andExpect(jsonPath("$.noticeExcerpt").value(context.noticeExcerpt))
-                } else {
-                    response.andExpect(jsonPath("$.noticeExcerpt").doesNotExist())
-                }
-            }
-        }
+        mvc.perform(get("$path/overview").param("feature", feature.name))
+            .andExpect(status().isOk).andExpect(jsonPath("$.events[0].question").doesNotExist())
+            .andExpect(jsonPath("$.events[0].answer").doesNotExist())
+            .andExpect(jsonPath("$.events[0].scoreBps").doesNotExist())
+            .andExpect(jsonPath("$.protection.cheezone").doesNotExist())
+        val event = repository.events(SecurityEventFilter(now, now.plusSeconds(1), feature), 0, 10).single()
+        mvc.perform(get("$path/events/${event.id}/context"))
+            .andExpect(status().isOk).andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.question").value(context.question))
+            .andExpect(jsonPath("$.answer").value(context.answer))
+            .andExpect(jsonPath("$.answerState").value("BLOCKED"))
+            .andExpect(jsonPath("$.noticeExcerpt").doesNotExist())
         val old = now.minusDays(31)
         repository.record(old, feature, checks, null, context)
-        val filter = SecurityEventFilter(old, old.plusSeconds(1), feature, stage = SecurityStage.DOCUMENT,
-            type = SecurityEventType.DETECTION)
+        val filter = SecurityEventFilter(old, old.plusSeconds(1), feature, stage = SecurityStage.OUTPUT)
         val id = repository.events(filter, 0, 10).first().id
         service.review(id, 0, ReviewVerdict.DEFERRED, 47)
         assertEquals(context, repository.context(id, old))
         assertNull(service.context(id).question)
-        assertNull(service.context(id).noticeExcerpt)
         service.expireExcerpts()
         assertNull(repository.context(id, old)?.answer)
-        assertNull(repository.context(id, old)?.noticeExcerpt)
         assertEquals(ReviewVerdict.DEFERRED, service.history(id).single().verdict)
         mvc.perform(get("$path/events/0/context")).andExpect(status().isNotFound)
     }
@@ -149,7 +137,7 @@ class AiSecurityRepositoryIntegrationTest {
         repeat(2) {
             repository.record(day.atTime(9, it), SecurityFeature.EVIDENCE, listOf(
                 StageChecks(SecurityStage.INPUT, 1, emptyMap(), nemo = 1, presidio = 1, masked = 1,
-                    joint = 1, cheezone = 1, person = 1, address = 1, bankAccount = 1,
+                    joint = 1, person = 1, address = 1, bankAccount = 1,
                     email = 1, phone = 1, businessNumber = 1, residentNumber = 1),
             ), null)
         }
@@ -168,45 +156,57 @@ class AiSecurityRepositoryIntegrationTest {
     }
 
     @Test
-    fun cheezoneDetectionAndReviewStaySeparateFromBlocksAndSharedChecks() {
+    fun legacyDetectionsArePreservedButNeverReadOrReviewedAsBlocks() {
         val day = LocalDate.of(2007, 7, 10)
-        repeat(2) {
-            repository.record(day.atTime(10, it), SecurityFeature.ASSISTANT, listOf(
-                StageChecks(SecurityStage.TOOL, 1, emptyMap(), nemo = 1, presidio = 1, masked = 1, joint = 1,
-                    cheezone = 1, cheezoneMs = 50, detections = listOf(9850), person = 1, address = 1),
-                StageChecks(SecurityStage.INPUT, 1, emptyMap(), nemo = 1, joint = 0, cheezoneIncomplete = 1),
-                StageChecks(SecurityStage.OUTPUT, 1, mapOf(BlockReason.PERSONAL to 1), presidio = 1),
-            ), "a".repeat(32))
-        }
-        fun overview(review: String?) =
-            service.overview(7, day, 1, null, null, null, review, SecurityEventType.DETECTION)
-        val blocks = service.overview(7, day, 1, null, null, null, null)
-        assertEquals(2L, blocks.matching)
-        assertEquals(2L, blocks.unreviewed)
-        assertEquals(6L, blocks.daily.getValue(day).checks)
-        assertEquals(2L, blocks.daily.getValue(day).blocked)
-        assertEquals(0L, blocks.stages.getValue(SecurityStage.TOOL).blocked)
-        assertEquals(2L, blocks.jointChecks)
-        assertEquals(2L, blocks.masked)
-        assertEquals(2L, blocks.privacy.person)
-        assertEquals(2L, blocks.privacy.address)
-        assertEquals(2L, blocks.cheezone.checks)
-        assertEquals(2L, blocks.cheezone.incomplete)
-        assertEquals(100L, blocks.cheezone.elapsedMs)
-        val pending = overview("PENDING")
-        assertEquals(2L, pending.matching)
-        assertEquals(9850, pending.events.first().scoreBps)
-        val data = json.readTree(json.writeValueAsString(SecurityMonitoringResponse.from(pending)))
-        assertEquals("CHEEZONE", data["events"][0]["engine"].asString())
-        assertEquals("DETECTION", data["events"][0]["eventType"].asString())
-        assertEquals(2, data["protection"]["cheezone"]["detections"].asInt())
-        service.review(pending.events.first().id, 0, ReviewVerdict.FALSE_POSITIVE, 47)
-        val reviewed = overview("FALSE_POSITIVE")
-        assertEquals(1L, reviewed.matching)
-        assertEquals(1L, reviewed.cheezone.unreviewed)
-        assertEquals(1L, reviewed.cheezone.verdicts[ReviewVerdict.FALSE_POSITIVE])
-        assertEquals(blocks.verdicts, reviewed.verdicts)
-        assertEquals(blocks.daily, reviewed.daily)
+        val at = day.atTime(10, 0)
+        jdbc.update("""
+            INSERT INTO ai_security_metric (metric_date, feature, stage, check_count, last_received_at,
+                nemo_checks, presidio_checks, joint_checks, cheezone_checks)
+            VALUES (?, 'EVIDENCE', 'DOCUMENT', 1, ?, 1, 0, 1, 1)
+        """.trimIndent(), day, at)
+        jdbc.update("""
+            INSERT INTO ai_security_event (occurred_at, feature, stage, reason, engine, event_type, score_bps,
+                answer_state, notice_excerpt, review_version)
+            VALUES (?, 'EVIDENCE', 'DOCUMENT', 'INSTRUCTION', 'CHEEZONE', 'DETECTION', 9800, 'UNAVAILABLE', '공고', 1)
+        """.trimIndent(), at)
+        val id = jdbc.queryForObject("SELECT id FROM ai_security_event WHERE occurred_at = ?", Long::class.java, at)!!
+        jdbc.update("""
+            INSERT INTO ai_security_review (event_id, version, verdict, reviewer_id, reviewed_at)
+            VALUES (?, 1, 'FALSE_POSITIVE', 47, ?)
+        """.trimIndent(), id, at)
+        repository.record(at.plusMinutes(1), SecurityFeature.EVIDENCE, listOf(
+            StageChecks(SecurityStage.DOCUMENT, 1, mapOf(BlockReason.INSTRUCTION to 1), nemo = 1, joint = 0),
+            StageChecks(SecurityStage.INPUT, 1, emptyMap(), nemo = 1, presidio = 1, masked = 1, joint = 1),
+        ), null)
+        val blocks = service.overview(1, day, 1, null, null, null, null)
+        assertEquals(3L, blocks.daily.getValue(day).checks)
+        assertEquals(1L, blocks.daily.getValue(day).blocked)
+        assertEquals(1L, blocks.jointChecks)
+        assertEquals(1L, blocks.matching)
+        assertEquals(1L, blocks.unreviewed)
+        assertEquals(0L, blocks.verdicts[ReviewVerdict.FALSE_POSITIVE])
+        assertEquals("NEMO", blocks.events.single().engine.name)
+        assertThrows(SecurityEventMissing::class.java) { service.context(id) }
+        assertThrows(SecurityEventMissing::class.java) { service.history(id) }
+        assertThrows(SecurityEventMissing::class.java) { service.review(id, 1, ReviewVerdict.CONFIRMED, 47) }
+        service.expireExcerpts()
+        assertNull(jdbc.queryForObject("SELECT notice_excerpt FROM ai_security_event WHERE id = ?", String::class.java, id))
+        assertEquals(1, jdbc.queryForObject("SELECT review_version FROM ai_security_event WHERE id = ?", Int::class.java, id))
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM ai_security_review WHERE event_id = ?", Int::class.java, id))
+    }
+
+    @Test
+    fun ambiguousLegacyOverlapDoesNotInflateJointChecks() {
+        val day = LocalDate.of(2007, 8, 10)
+        jdbc.update("""
+            INSERT INTO ai_security_metric (metric_date, feature, stage, check_count, last_received_at,
+                nemo_checks, presidio_checks, joint_checks, cheezone_checks)
+            VALUES (?, 'ASSISTANT', 'TOOL', 3, ?, 2, 1, 1, 1)
+        """.trimIndent(), day, day.atStartOfDay())
+        val view = service.overview(1, day, 1, null, null, null, null)
+        assertNull(view.jointChecks)
+        assertEquals(2L, view.nemoChecks)
+        assertEquals(1L, view.presidioChecks)
     }
 
     @Test

@@ -249,23 +249,16 @@ def personal_data(text: str, *, source: _Source = "input", previous_message: str
             cache.pop(key, None)
             pending.set_exception(error)
             raise
-    # 발췌 시 문자 위치를 수정하므로 다른 호출과 결과 객체를 공유하지 않는다.
+    # 가변 객체인 탐지 결과를 병렬 호출끼리 공유하지 않는다.
     return deepcopy(result.result())
 
 
-def mask_tool_text(text: str, *, span: tuple[int, int] | None = None,
-                   kinds: set[str] | None = None, compact: bool = True, previous_message: str | None = None) -> str:
+def mask_tool_text(
+    text: str, *, kinds: set[str] | None = None, compact: bool = True, previous_message: str | None = None,
+) -> str:
     findings = personal_data(text, source="tool" if compact else "input", previous_message=previous_message)
     if kinds is not None:
         kinds.update(hit.entity_type for hit in findings)
-    if span is not None:
-        # 구간을 먼저 자르면 경계에 걸친 전화번호나 이메일 일부가 노출된다.
-        start, end = span
-        findings = [hit for hit in findings if hit.start < end and hit.end > start]
-        for hit in findings:
-            hit.start = max(hit.start, start) - start
-            hit.end = min(hit.end, end) - start
-        text = text[start:end]
     if not findings:
         return text
     return _anonymizer.anonymize(text=text, analyzer_results=findings, operators=_replacements).text

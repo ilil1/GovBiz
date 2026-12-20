@@ -31,8 +31,7 @@ enum class BlockReason(val toolStage: SecurityStage? = null) {
     DUPLICATE_CALL(SecurityStage.TOOL_CALL),
     RESULT_ID_ERROR(SecurityStage.TOOL), DUPLICATE_RESULT(SecurityStage.TOOL), NAME_MISMATCH(SecurityStage.TOOL),
 }
-enum class SecurityEngine { GOVBIZ, NEMO, PRESIDIO, CHEEZONE }
-enum class SecurityEventType { BLOCK, DETECTION }
+enum class SecurityEngine { GOVBIZ, NEMO, PRESIDIO }
 enum class ReviewVerdict { CONFIRMED, FALSE_POSITIVE, DEFERRED }
 enum class SecurityAnswerState { GENERATED, BLOCKED, NOT_GENERATED, UNAVAILABLE }
 
@@ -40,14 +39,11 @@ data class SecurityReviewContext(
     val question: String?,
     val answer: String?,
     val answerState: SecurityAnswerState?,
-    val noticeExcerpt: String? = null,
 )
 
 data class StageChecks(
     val stage: SecurityStage, val checks: Int, val blocked: Map<BlockReason, Int>,
     val nemo: Int = 0, val presidio: Int = 0, val masked: Int = 0, val joint: Int? = null,
-    val cheezone: Int = 0, val cheezoneMs: Long = 0, val cheezoneIncomplete: Int = 0,
-    val detections: List<Int> = emptyList(),
     val person: Int = 0, val address: Int = 0, val bankAccount: Int = 0,
     val task: SecurityTask? = null,
     val email: Int = 0, val phone: Int = 0, val residentNumber: Int = 0, val businessNumber: Int = 0,
@@ -56,18 +52,11 @@ data class StageChecks(
         require(task == null || stage == SecurityStage.TOOL_CALL || stage == SecurityStage.TOOL)
         require(checks > 0 && blocked.values.all { it >= 0 })
         require(nemo in 0..checks && presidio in 0..checks && masked in 0..presidio)
-        // CheezOne은 NeMo를 통과한 텍스트만 검사한다. 세 엔진이 모두 참여해도 공동 검사는 한 건이다.
-        require(cheezone in 0..nemo && cheezoneIncomplete in 0..(nemo - cheezone))
-        require(cheezone + cheezoneIncomplete == 0 || stage in setOf(SecurityStage.INPUT, SecurityStage.DOCUMENT, SecurityStage.TOOL))
-        require(cheezoneMs in 0..(cheezone * 60_000L))
-        require(detections.size <= cheezone && detections.all { it in 0..10_000 })
-        require(cheezone == 0 || joint != null)
-        require(joint == null || (joint in cheezone..nemo && joint - cheezone <= presidio && nemo - joint <= checks - presidio))
+        require(joint == null || (joint in 0..minOf(nemo, presidio) && nemo - joint <= checks - presidio))
         require(masked == 0 || stage == SecurityStage.TOOL || stage == SecurityStage.INPUT)
         require(person in 0..presidio && address in 0..presidio && bankAccount in 0..presidio)
         require(email in 0..presidio && phone in 0..presidio && residentNumber in 0..presidio && businessNumber in 0..presidio)
         require(blocked.values.sumOf { it.toLong() } + masked <= checks)
-        require(blocked.values.sumOf { it.toLong() } + cheezone + cheezoneIncomplete <= checks)
         require(stage == SecurityStage.OUTPUT || blocked.getOrDefault(BlockReason.PERSONAL, 0) == 0)
         val details = blocked.filterKeys { it.toolStage != null }
         require(details.all { (reason, count) -> count == 0 || stage == reason.toolStage })
@@ -106,9 +95,6 @@ data class SecurityMetric(
     val presidio: Long,
     val masked: Long,
     val joint: Long?,
-    val cheezone: Long,
-    val cheezoneMs: Long,
-    val cheezoneIncomplete: Long,
     val person: Long = 0, val address: Long = 0, val bankAccount: Long = 0,
     val email: Long = 0, val phone: Long = 0, val residentNumber: Long = 0, val businessNumber: Long = 0,
 )
@@ -121,7 +107,6 @@ data class SecurityEventCount(
     val verdict: ReviewVerdict?,
     val count: Long,
     val engine: SecurityEngine,
-    val type: SecurityEventType,
     val task: SecurityTask? = null,
 )
 
@@ -135,8 +120,6 @@ data class SecurityEvent(
     val version: Int,
     val verdict: ReviewVerdict?,
     val engine: SecurityEngine,
-    val type: SecurityEventType,
-    val scoreBps: Int?,
     val task: SecurityTask? = null,
 )
 
@@ -155,6 +138,5 @@ data class SecurityEventFilter(
     val reason: BlockReason? = null,
     val unreviewed: Boolean = false,
     val verdict: ReviewVerdict? = null,
-    val type: SecurityEventType = SecurityEventType.BLOCK,
     val task: SecurityTask? = null,
 )

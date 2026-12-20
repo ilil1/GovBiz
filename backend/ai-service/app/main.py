@@ -6,7 +6,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from app import cheezone, korean_pii
+from app import korean_pii
 from app.ai_guardrails import create_guardrails
 from app.ai_security import SecurityMetricsMiddleware, router as security_router
 from app.combination_review.router import router as combination_review_router
@@ -64,7 +64,6 @@ def create_app(
             handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
             application_logger.addHandler(handler)
         try:
-            await asyncio.to_thread(cheezone.load_model)
             await asyncio.to_thread(korean_pii.load_model)
             async with create_guardrails() as guardrails:
                 application.state.security_rails = guardrails

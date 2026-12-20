@@ -1,11 +1,9 @@
 package ai.govbiz.core.aisecurity.repository
 
 import ai.govbiz.core.aisecurity.domain.BlockReason
-import ai.govbiz.core.aisecurity.domain.SecurityEngine
 import ai.govbiz.core.aisecurity.domain.SecurityEvent
 import ai.govbiz.core.aisecurity.domain.SecurityEventCount
 import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
-import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityMetric
 import ai.govbiz.core.aisecurity.domain.SecurityReview
@@ -34,7 +32,6 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
         mapper.increment(checks.sortedBy { it.stage }.map {
             SecurityMetricDbRow(at.toLocalDate(), feature, it.stage, it.checks.toLong(), at,
                 it.nemo.toLong(), it.presidio.toLong(), it.masked.toLong(), it.jointChecks()?.toLong(),
-                it.cheezone.toLong(), it.cheezoneMs, it.cheezoneIncomplete.toLong(),
                 it.person.toLong(), it.address.toLong(), it.bankAccount.toLong(),
                 it.email.toLong(), it.phone.toLong(), it.residentNumber.toLong(), it.businessNumber.toLong())
         })
@@ -47,13 +44,6 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
                     SecurityEventDbRow(occurredAt = at, feature = feature, stage = check.stage, task = check.task, reason = reason,
                         traceId = traceId, engine = check.engine(reason))
                 }
-            } + check.detections.map { score ->
-                SecurityEventDbRow(occurredAt = at, feature = feature, stage = check.stage, task = check.task,
-                    reason = BlockReason.INSTRUCTION, traceId = traceId, engine = SecurityEngine.CHEEZONE,
-                    type = SecurityEventType.DETECTION, scoreBps = score,
-                    noticeExcerpt = if (check.stage == SecurityStage.DOCUMENT && check.detections.size == 1) {
-                        context?.noticeExcerpt
-                    } else null)
             }
         }
         if (events.isNotEmpty()) mapper.insertEvents(events, context?.question, context?.answer, context?.answerState)
@@ -62,7 +52,7 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
     fun metrics(from: LocalDate, to: LocalDate) = mapper.metrics(from, to).map {
         SecurityMetric(requireNotNull(it.date), requireNotNull(it.feature), requireNotNull(it.stage),
             it.checks, requireNotNull(it.lastReceivedAt), it.nemo, it.presidio, it.masked, it.joint,
-            it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.person, it.address, it.bankAccount,
+            it.person, it.address, it.bankAccount,
             it.email, it.phone, it.residentNumber, it.businessNumber)
     }
 
@@ -72,20 +62,20 @@ class AiSecurityRepository(private val mapper: AiSecurityMapper) {
     fun eventCounts(from: LocalDate, to: LocalDate) =
         mapper.eventCounts(from.atStartOfDay(), to.plusDays(1).atStartOfDay()).map {
             SecurityEventCount(requireNotNull(it.date), requireNotNull(it.feature), requireNotNull(it.stage),
-                requireNotNull(it.reason), it.verdict, it.count, requireNotNull(it.engine), requireNotNull(it.type), it.task)
+                requireNotNull(it.reason), it.verdict, it.count, requireNotNull(it.engine), it.task)
         }
 
     fun count(filter: SecurityEventFilter) = mapper.count(filter)
 
     fun events(filter: SecurityEventFilter, offset: Long, size: Int) = mapper.events(filter, offset, size).map {
         SecurityEvent(it.id, requireNotNull(it.occurredAt), requireNotNull(it.feature), requireNotNull(it.stage),
-            requireNotNull(it.reason), it.traceId, it.version, it.verdict, requireNotNull(it.engine), it.type, it.scoreBps, it.task)
+            requireNotNull(it.reason), it.traceId, it.version, it.verdict, requireNotNull(it.engine), it.task)
     }
 
     fun version(id: Long) = mapper.version(id)
 
     fun context(id: Long, since: LocalDateTime) = mapper.context(id, since)?.let {
-        SecurityReviewContext(it.question, it.answer, it.answerState, it.noticeExcerpt)
+        SecurityReviewContext(it.question, it.answer, it.answerState)
     }
 
     fun expireExcerpts(before: LocalDateTime) = mapper.expireExcerpts(before)

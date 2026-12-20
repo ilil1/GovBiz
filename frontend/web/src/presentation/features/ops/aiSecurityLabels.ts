@@ -28,14 +28,12 @@ export const toolGuidance: Partial<Record<SecurityEvent['reason'], string>> = {
   NAME_MISMATCH: '호출한 도구와 응답에 적힌 도구 이름이 달라 결과 전달을 중단했습니다.',
 }
 export const engineNames: Record<SecurityEvent['engine'], string> = {
-  NEMO: 'NeMo Guardrails', PRESIDIO: 'Presidio', GOVBIZ: 'GovBiz 자체 규칙', CHEEZONE: 'CheezOne',
+  NEMO: 'NeMo Guardrails', PRESIDIO: 'Presidio', GOVBIZ: 'GovBiz 자체 규칙',
 }
 export const verdictNames: Record<SecurityVerdict, string> = {
   CONFIRMED: '정상 차단', FALSE_POSITIVE: '오탐', DEFERRED: '판단 보류',
 }
 export const reviewNames = { PENDING: '미검토', ...verdictNames }
-export const detectionVerdicts = { ...verdictNames, CONFIRMED: '정상 탐지' }
-export const detectionReviews = { PENDING: '미검토', ...detectionVerdicts }
 export function seoulTime(value: string) {
   return new Date(value).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' })
 }

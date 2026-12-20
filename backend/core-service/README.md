@@ -1612,13 +1612,10 @@ AI 응답의 `X-GovBiz-AI-Security`를 읽어 V68에서 추가한 `ai_security_m
 검사 수와 차단 이력을 한 트랜잭션으로 저장한다. 업무 트랜잭션과 독립적으로 처리하며 저장 실패 시 기존 응답은 유지한다.
 V69부터 단계별로 NeMo Guardrails·Presidio 검사 수와 마스킹 수를 누적하고 차단 이벤트에 처리 엔진을 기록한다.
 기존 이력은 `GOVBIZ`로 유지한다. 도구 호출은 `TOOL_CALL`, 결과는 `TOOL`, 호출·응답 형식 위반은 `POLICY`로 구분한다.
-V70부터 AI가 보낸 공동 검사 수(`joint`)를 `joint_checks`에 누적한다. 이전 기록이나 구버전 AI 응답에서는
-한 엔진이 모든 검사에 참여했거나 참여 건수가 0일 때만 공동 검사 수를 확정한다. 나머지는 미확정으로 둔다.
-V71부터 CheezOne의 검사 수, 누적 검사 시간과 미완료 수를 저장한다. 두 엔진 이상이 한 번의 검사에 참여하면
-공동 검사 한 건이다. 이전 이력은 차단으로 유지하고 CheezOne 탐지 이력은 차단율과 차단 검토 통계에서 제외한다.
-V72부터 차단·탐지된 요청의 질문과 답변 발췌 및 답변 상태를 같은 이벤트에 저장한다.
-V73부터 공고 근거 답변, 공고 순위, 도우미의 저장 공고를 검사한 CheezOne 문서 탐지 건에는
-해당 점수가 나온 공고 발췌(`notice_excerpt`)도 저장한다. 같은 요청의 차단·입력 탐지 건에는 복사하지 않는다.
+NeMo Guardrails와 Presidio가 함께 참여한 검사 수(`joint`)를 `joint_checks`에 누적한다.
+과거에 다른 엔진이 함께 참여한 집계는 두 엔진 중 하나가 전체 검사에 참여했거나 참여 건수가 0일 때만 교집합을 확정한다.
+차단된 요청의 질문·답변 발췌와 답변 상태는 같은 이벤트에 저장한다. 과거 탐지·검토 기록은 DB에 보존하고
+조회와 신규 검토는 `event_type = 'BLOCK'`인 이력만 허용한다. 과거 공고 발췌에도 30일 만료 정책을 적용한다.
 V74부터 입력·도구 결과의 마스킹과 이름·상세 주소·계좌번호가 발견된 검사 수를 저장한다.
 유형별로 한 검사당 최대 한 건이며 여러 유형의 중복 참여가 가능하다. 기존 기록에 유형을 소급하지 않는다.
 V75부터 NeMo의 미등록 도구 호출은 `TOOL_NOT_ALLOWED`, 도구 인자 형식 오류는 `INVALID_ARGS`로 저장한다.
@@ -1627,22 +1624,19 @@ V76부터 실행 전 NeMo의 질문 의도 불일치(`INTENT_MISMATCH`)와 GovBi
 AI 응답의 `policy`는 세부 사유를 포함한 합계다. Core는 세부 사유별 건수를 뺀 나머지만
 `POLICY`로 집계한다. 이전 이력의 사유는 유지하고 O4의 `reason` 필터로 각 사유를 조회한다.
 V77부터 복합 질문에서 실행한 `TOOL_CALL`·`TOOL` 행은 작업별로 집계합니다. `ai_security_task_metric`의 일별 검사 수와
-`ai_security_event.tool_task`의 차단·탐지 이력은 기존 통계와 같은 트랜잭션에 저장합니다. 기존 이력의 작업은 비워 둡니다.
+`ai_security_event.tool_task`의 차단 이력은 기존 통계와 같은 트랜잭션에 저장합니다. 기존 이력의 작업은 비워 둡니다.
 V78부터 이메일·전화번호·주민등록번호·사업자등록번호가 발견된 검사 수도 저장합니다. 이전 기록에서 유형을 추정하지 않습니다.
 Core는 내부 응답의 `X-GovBiz-AI-Review`를 별도로 읽고 연락처 등 식별 패턴을 다시 가린다.
 이 헤더는 로그와 공개 응답에 전달하지 않는다. 누락되거나 잘못된 발췌는 통계 처리에 영향을 주지 않는다.
 
 - 관리자는 `GET /api/v1/admin/ai-security/overview?days=7&page=1`로 서울 기준 종료일을 포함해 1~31일 통계를 조회한다. 기본값은 최근 7일이다.
   `end`는 마지막 날짜(기본 오늘)다. `feature`, `stage`, `reason`, `review`, `task` 필터는 10건씩 반환하는 이력에만 적용된다. `task`는 `SAVED_PROGRAMS`, `COMPANY_PROFILE`, `PARTNER_MATCH` 중 하나다.
-  `eventType`은 기본값 `BLOCK`으로 차단 이력을, `DETECTION`으로 CheezOne 탐지 이력을 조회한다.
   `protection`에는 엔진별 검사 참여 수, 공동 검사 수, 차단 수와 마스킹 수가 있다.
   `protection.privacy`는 입력 마스킹(inputMasked)과 이름(person), 상세 주소(address), 계좌번호(bankAccount), 이메일(email),
   전화번호(phone), 주민등록번호(residentNumber), 사업자등록번호(businessNumber)의 검사별 탐지 수를 제공한다.
-  `protection.cheezone`에는 완료·미완료 수, 누적 시간(ms), 탐지·미검토 수가 있다.
-  `events[].engine`은 해당 엔진이며 탐지 점수 `scoreBps`를 100으로 나누면 화면에 표시하는 점수다.
+  `events[].engine`은 해당 건을 차단한 엔진이다.
   조회 기간 중 공동 참여를 확정할 수 없는 기록이 있으면 `protection.jointChecks`는 `null`이고 다른 통계는 그대로 조회된다.
-- `GET /api/v1/admin/ai-security/events/{id}/context`는 관리자가 검토를 열 때 질문·답변, 답변 상태와
-  해당 탐지의 공고 발췌(`noticeExcerpt`)를 반환한다.
+- `GET /api/v1/admin/ai-security/events/{id}/context`는 관리자가 차단 이력의 검토를 열 때 질문·답변 발췌와 답변 상태를 반환한다.
   발췌가 없거나 30일이 지나면 각 항목은 null이다. 매시간 보관 기한이 지난 발췌와 답변 상태를 비운다.
 - `GET /api/v1/admin/ai-security/events/{id}/reviews`는 최신 검토부터 반환한다. 같은 경로에 POST로
   `expectedVersion`과 `verdict`(`CONFIRMED`, `FALSE_POSITIVE`, `DEFERRED`)를 제출하면 버전을 확인하고

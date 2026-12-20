@@ -17,11 +17,6 @@ data class PrivacyResult(
     val email: Long, val phone: Long, val residentNumber: Long, val businessNumber: Long,
 )
 
-data class CheezOneResult(
-    val checks: Long, val elapsedMs: Long, val incomplete: Long, val detections: Long,
-    val unreviewed: Long, val verdicts: Map<ReviewVerdict, Long>,
-)
-
 data class SecurityMonitoringResult(
     val daily: Map<LocalDate, SecurityTotals>,
     val stages: Map<SecurityStage, SecurityTotals>,
@@ -39,7 +34,6 @@ data class SecurityMonitoringResult(
     val jointChecks: Long?,
     val masked: Long,
     val engineBlocks: Map<SecurityEngine, Long>,
-    val cheezone: CheezOneResult,
     val privacy: PrivacyResult,
     val tasks: Map<SecurityTask, SecurityTotals>,
 )

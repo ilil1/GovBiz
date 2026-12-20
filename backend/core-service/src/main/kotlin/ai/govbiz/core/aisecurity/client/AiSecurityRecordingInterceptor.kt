@@ -56,11 +56,12 @@ class AiSecurityRecordingInterceptor(
                     BlockReason.PERSONAL to it.personal,
                     BlockReason.POLICY to it.policy - detailed.toInt(),
                 ), it.nemo, it.presidio, it.masked, it.joint,
-                    it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.detections,
                     it.person, it.address, it.bankAccount, it.task?.let(SecurityTask::valueOf),
                     it.email, it.phone, it.residentNumber, it.businessNumber)
             }
-            val context = response.headers.getFirst(REVIEW_HEADER)?.let { reviewContext(it, checks, request.uri.path) }
+            val context = if (checks.any { row -> row.blocked.values.any { it > 0 } }) {
+                response.headers.getFirst(REVIEW_HEADER)?.let { reviewContext(it, checks) }
+            } else null
             service.record(feature, checks, AiTraceIdHelper.resolve(request, response), context)
         } catch (error: Exception) {
             // 통계 저장 장애가 원래의 차단 응답이나 정상 응답을 바꾸지 않도록 한다.
@@ -70,7 +71,7 @@ class AiSecurityRecordingInterceptor(
     }
 
     // 잘못된 발췌가 도착해도 정상적인 집계와 검토 이력은 보존한다.
-    private fun reviewContext(encoded: String, checks: List<StageChecks>, path: String): SecurityReviewContext? = try {
+    private fun reviewContext(encoded: String, checks: List<StageChecks>): SecurityReviewContext? = try {
         require(encoded.length <= 4096)
         val payload = json.readValue(Base64.getDecoder().decode(encoded), AiSecurityReviewPayload::class.java)
         val output = checks.firstOrNull { it.stage == SecurityStage.OUTPUT }
@@ -83,16 +84,10 @@ class AiSecurityRecordingInterceptor(
                 SecurityAnswerState.NOT_GENERATED
             else -> SecurityAnswerState.UNAVAILABLE
         }
-        // 공고를 한 묶음으로 검사한 경로에서만 해당 구간과 점수를 한 건으로 연결한다.
-        val document = checks.singleOrNull { it.stage == SecurityStage.DOCUMENT }
-        val notice = if (path in NOTICE_PATHS && document?.detections?.size == 1) {
-            runCatching { excerpt(payload.noticeExcerpt, 800) }.getOrNull()
-        } else null
         SecurityReviewContext(
             excerpt(payload.question, 240),
             if (output == null) null else excerpt(payload.answer, 480),
             state,
-            notice,
         )
     } catch (error: Exception) {
         log.warn("ai_security_review_omitted error={}", error.javaClass.simpleName)
@@ -109,11 +104,6 @@ class AiSecurityRecordingInterceptor(
 
     private companion object {
         const val REVIEW_HEADER = "X-GovBiz-AI-Review"
-        val NOTICE_PATHS = setOf(
-            "/internal/v1/support-program-evidence/answers",
-            "/internal/v1/support-program-rankings/rank",
-            "/internal/v1/assistant/agent",
-        )
         val CREDENTIAL = Regex("""(?i)\b(?:bearer|authorization|password|api[_ -]?key|access[_ -]?token)\b|비밀번호|인증키|접근\s*토큰|\bsk-[a-z0-9_-]{10,}""")
     }
 }

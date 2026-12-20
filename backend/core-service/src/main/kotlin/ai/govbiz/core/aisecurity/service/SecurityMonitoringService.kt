@@ -4,7 +4,6 @@ import ai.govbiz.core.aisecurity.domain.BlockReason
 import ai.govbiz.core.aisecurity.domain.ReviewVerdict
 import ai.govbiz.core.aisecurity.domain.SecurityEngine
 import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
-import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityReview
 import ai.govbiz.core.aisecurity.domain.SecurityReviewContext
@@ -12,7 +11,6 @@ import ai.govbiz.core.aisecurity.domain.SecurityStage
 import ai.govbiz.core.aisecurity.domain.SecurityTask
 import ai.govbiz.core.aisecurity.domain.StageChecks
 import ai.govbiz.core.aisecurity.repository.AiSecurityRepository
-import ai.govbiz.core.aisecurity.service.dto.CheezOneResult
 import ai.govbiz.core.aisecurity.service.dto.PrivacyResult
 import ai.govbiz.core.aisecurity.service.dto.SecurityMonitoringResult
 import ai.govbiz.core.aisecurity.service.dto.SecurityTotals
@@ -33,7 +31,7 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
         require(checks.none { it.task != null } ||
             (feature == SecurityFeature.ASSISTANT && checks.filter { it.stage in setOf(SecurityStage.TOOL_CALL, SecurityStage.TOOL) }
                 .all { it.task != null }))
-        require(checks.sumOf { it.blocked.values.sumOf(Int::toLong) + it.detections.size } <= 512)
+        require(checks.sumOf { it.blocked.values.sumOf(Int::toLong) } <= 512)
         repository.record(LocalDateTime.now(clock), feature, checks, traceId, context)
     }
 
@@ -49,7 +47,7 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
     fun overview(
         days: Int, end: LocalDate?, page: Int, feature: SecurityFeature?, stage: SecurityStage?,
         reason: BlockReason?, review: String?,
-        eventType: SecurityEventType = SecurityEventType.BLOCK, task: SecurityTask? = null,
+        task: SecurityTask? = null,
     ): SecurityMonitoringResult {
         val today = LocalDate.now(clock)
         val to = end ?: today
@@ -58,11 +56,11 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
         val filter = SecurityEventFilter(
             from.atStartOfDay(), to.plusDays(1).atStartOfDay(), feature, stage, reason,
             review == "PENDING", review?.takeUnless { it == "PENDING" }?.let(ReviewVerdict::valueOf),
-            eventType, task,
+            task,
         )
         // 지표 전체와 필터가 적용되는 이력 목록은 동일한 DB 스냅샷에서 읽는다.
         val metrics = repository.metrics(from, to)
-        val (blocks, detections) = repository.eventCounts(from, to).partition { it.type == SecurityEventType.BLOCK }
+        val blocks = repository.eventCounts(from, to)
         // 일부만 집계된 값을 조회 기간 전체의 공동 검사 수로 표시하지 않는다.
         val jointChecks = metrics.mapNotNull { it.joint }.takeIf { it.size == metrics.size }?.sum()
         val daily = (0 until days).associate { index ->
@@ -88,13 +86,7 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
             blocks.filter { it.verdict == null }.sumOf { it.count }, metrics.maxOfOrNull { it.lastReceivedAt },
             repository.events(filter, (currentPage - 1L) * PAGE_SIZE, PAGE_SIZE), total, currentPage, PAGE_SIZE,
             metrics.sumOf { it.nemo }, metrics.sumOf { it.presidio }, jointChecks, metrics.sumOf { it.masked },
-            SecurityEngine.entries.filterNot { it == SecurityEngine.CHEEZONE }
-                .associateWith { engine -> blocks.filter { it.engine == engine }.sumOf { it.count } },
-            CheezOneResult(
-                metrics.sumOf { it.cheezone }, metrics.sumOf { it.cheezoneMs }, metrics.sumOf { it.cheezoneIncomplete },
-                detections.sumOf { it.count }, detections.filter { it.verdict == null }.sumOf { it.count },
-                ReviewVerdict.entries.associateWith { key -> detections.filter { it.verdict == key }.sumOf { it.count } },
-            ),
+            SecurityEngine.entries.associateWith { engine -> blocks.filter { it.engine == engine }.sumOf { it.count } },
             PrivacyResult(
                 metrics.filter { it.stage == SecurityStage.INPUT }.sumOf { it.masked },
                 metrics.sumOf { it.person }, metrics.sumOf { it.address }, metrics.sumOf { it.bankAccount },

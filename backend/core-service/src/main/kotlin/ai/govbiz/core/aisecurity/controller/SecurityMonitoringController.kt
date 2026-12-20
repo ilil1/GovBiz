@@ -6,7 +6,6 @@ import ai.govbiz.core.aisecurity.controller.dto.SecurityMonitoringResponse
 import ai.govbiz.core.aisecurity.controller.dto.SecurityReviewRequest
 import ai.govbiz.core.aisecurity.controller.dto.SecurityReviewResponse
 import ai.govbiz.core.aisecurity.domain.BlockReason
-import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityStage
 import ai.govbiz.core.aisecurity.domain.SecurityTask
@@ -38,10 +37,9 @@ class SecurityMonitoringController(private val service: SecurityMonitoringServic
         @RequestParam(required = false) stage: SecurityStage?,
         @RequestParam(required = false) reason: BlockReason?,
         @RequestParam(required = false) review: String?,
-        @RequestParam(defaultValue = "BLOCK") eventType: SecurityEventType,
         @RequestParam(required = false) task: SecurityTask? = null,
     ): ResponseEntity<SecurityMonitoringResponse> {
-        val result = service.overview(days, end, page, feature, stage, reason, review, eventType, task)
+        val result = service.overview(days, end, page, feature, stage, reason, review, task)
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(SecurityMonitoringResponse.from(result))
     }
 
@@ -49,7 +47,7 @@ class SecurityMonitoringController(private val service: SecurityMonitoringServic
     fun context(admin: AdminPrincipal, @PathVariable id: Long): ResponseEntity<SecurityContextResponse> {
         val context = service.context(id)
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
-            SecurityContextResponse(context.question, context.answer, context.answerState, context.noticeExcerpt),
+            SecurityContextResponse(context.question, context.answer, context.answerState),
         )
     }
 

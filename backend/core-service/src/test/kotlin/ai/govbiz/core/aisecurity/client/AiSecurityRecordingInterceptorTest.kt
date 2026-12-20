@@ -165,13 +165,15 @@ class AiSecurityRecordingInterceptorTest {
     }
 
     @Test
-    fun cheezoneScoresAreRecordedWithoutCreatingABlock() {
-        val header = """[{"stage":"input","checks":1,"nemo":1,"presidio":1,"masked":1,"bankAccount":1,"joint":1,"cheezone":1,"cheezoneMs":37,"detections":[9584]}]"""
-        server.expect(requestTo(path)).andRespond(withStatus(HttpStatus.OK).header("X-GovBiz-AI-Security", header))
+    fun successfulChecksDoNotRetainUnrequestedExcerpts() {
+        val header = """[{"stage":"input","checks":1,"nemo":1,"presidio":1,"masked":1,"bankAccount":1,"joint":1}]"""
+        val review = Base64.getEncoder().encodeToString("""{"question":"공고 신청","answer":"신청 가능"}""".toByteArray())
+        server.expect(requestTo(path)).andRespond(withStatus(HttpStatus.OK)
+            .header("X-GovBiz-AI-Security", header).header("X-GovBiz-AI-Review", review))
         assertEquals(200, client.get().uri(path).retrieve().toBodilessEntity().statusCode.value())
         Mockito.verify(repository).record(at, SecurityFeature.EVIDENCE, listOf(
-            counts(SecurityStage.INPUT).copy(nemo = 1, presidio = 1, masked = 1, bankAccount = 1, joint = 1, cheezone = 1, cheezoneMs = 37, detections = listOf(9584)),
-        ), null)
+            counts(SecurityStage.INPUT).copy(nemo = 1, presidio = 1, masked = 1, bankAccount = 1, joint = 1),
+        ), null, null)
     }
 
     @Test
@@ -183,31 +185,12 @@ class AiSecurityRecordingInterceptorTest {
             .andRespond(withStatus(HttpStatus.OK).body("ok")
                 .header("X-GovBiz-AI-Review", context)
                 .header("X-GovBiz-AI-Security",
-                    """[{"stage":"input","checks":1,"nemo":1,"joint":1,"cheezone":1,"detections":[9584]},{"stage":"output","checks":1}]"""))
+                    """[{"stage":"tool","checks":1,"nemo":1,"instruction":1},{"stage":"output","checks":1}]"""))
         assertEquals("ok", client.post().uri(path).retrieve().body(String::class.java))
         Mockito.verify(repository).record(at, SecurityFeature.EVIDENCE, listOf(
-            counts(SecurityStage.INPUT).copy(nemo = 1, joint = 1, cheezone = 1, detections = listOf(9584)),
+            counts(SecurityStage.TOOL).run { copy(nemo = 1, blocked = blocked + (BlockReason.INSTRUCTION to 1)) },
             counts(SecurityStage.OUTPUT),
         ), null, SecurityReviewContext("신청 안내 [이메일]", "문의 [전화번호]", SecurityAnswerState.GENERATED))
-    }
-
-    @Test
-    fun onlyPublicNoticeDetectionsKeepTheMaskedPassage() {
-        val context = Base64.getEncoder().encodeToString(
-            """{"question":"접수처","answer":"온라인","noticeExcerpt":"접수 demo@example.invalid"}""".toByteArray(),
-        )
-        val header = """[{"stage":"document","checks":1,"nemo":1,"joint":1,"cheezone":1,"detections":[9947]},{"stage":"output","checks":1}]"""
-        val application = "http://ai.test/internal/v1/application-preparations/draft"
-        for (url in listOf(path, application)) {
-            server.expect(requestTo(url)).andRespond(withStatus(HttpStatus.OK)
-                .header("X-GovBiz-AI-Security", header).header("X-GovBiz-AI-Review", context))
-        }
-        for (url in listOf(path, application)) client.post().uri(url).retrieve().toBodilessEntity()
-        val doc = counts(SecurityStage.DOCUMENT).copy(nemo = 1, joint = 1, cheezone = 1, detections = listOf(9947))
-        val checks = listOf(doc, counts(SecurityStage.OUTPUT))
-        val review = SecurityReviewContext("접수처", "온라인", SecurityAnswerState.GENERATED)
-        Mockito.verify(repository).record(at, SecurityFeature.EVIDENCE, checks, null, review.copy(noticeExcerpt = "접수 [이메일]"))
-        Mockito.verify(repository).record(at, SecurityFeature.APPLICATION, checks, null, review)
     }
 
     @Test
@@ -249,11 +232,6 @@ class AiSecurityRecordingInterceptorTest {
             """[{"stage":"tool","checks":3,"nemo":2,"presidio":1,"joint":2}]""",
             """[{"stage":"output","checks":1,"nemo":1,"presidio":1,"joint":0}]""",
             """[{"stage":"unknown","checks":1}]""",
-            """[{"stage":"input","checks":1,"nemo":1,"cheezone":1,"joint":0}]""",
-            """[{"stage":"input","checks":1,"nemo":1,"cheezone":1,"joint":1,"detections":[10001]}]""",
-            """[{"stage":"document","checks":1,"nemo":1,"cheezoneIncomplete":1,"detections":[9500]}]""",
-            """[{"stage":"tool","checks":1,"nemo":1,"joint":1,"cheezone":1,"instruction":1}]""",
-            """[{"stage":"output","checks":1,"nemo":1,"joint":1,"cheezone":1}]""",
         )
         invalid.forEach { server.expect(requestTo(path)).andRespond(withStatus(HttpStatus.OK).header("X-GovBiz-AI-Security", it)) }
         repeat(invalid.size) { client.post().uri(path).retrieve().toBodilessEntity() }

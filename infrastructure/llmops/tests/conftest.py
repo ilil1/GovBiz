@@ -23,5 +23,3 @@ def local_ai_trace(monkeypatch):
     monkeypatch.setenv("LLMOPS_PROMPT_RELEASES_ENABLED", "false")
     if "KOMASK_MODEL_DIR" not in os.environ:
         monkeypatch.setenv("KOMASK_MODEL_DIR", str(ai_service / ".data/komask"))
-    if "CHEEZONE_MODEL_DIR" not in os.environ:
-        monkeypatch.setenv("CHEEZONE_MODEL_DIR", str(ai_service / ".data/cheezone"))

@@ -5,7 +5,6 @@ import ai.govbiz.core.aisecurity.domain.ReviewVerdict
 import ai.govbiz.core.aisecurity.domain.SecurityAnswerState
 import ai.govbiz.core.aisecurity.domain.SecurityEngine
 import ai.govbiz.core.aisecurity.domain.SecurityEventFilter
-import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityStage
 import ai.govbiz.core.aisecurity.domain.SecurityTask
@@ -24,9 +23,6 @@ data class SecurityMetricDbRow(
     var presidio: Long = 0,
     var masked: Long = 0,
     var joint: Long? = null,
-    var cheezone: Long = 0,
-    var cheezoneMs: Long = 0,
-    var cheezoneIncomplete: Long = 0,
     var person: Long = 0, var address: Long = 0, var bankAccount: Long = 0,
     var email: Long = 0, var phone: Long = 0, var residentNumber: Long = 0, var businessNumber: Long = 0,
 )
@@ -45,7 +41,6 @@ data class SecurityEventCountDbRow(
     var verdict: ReviewVerdict? = null,
     var count: Long = 0,
     var engine: SecurityEngine? = null,
-    var type: SecurityEventType? = null,
 )
 
 data class SecurityEventDbRow(
@@ -57,9 +52,6 @@ data class SecurityEventDbRow(
     var task: SecurityTask? = null,
     var traceId: String? = null,
     var engine: SecurityEngine? = null,
-    var type: SecurityEventType = SecurityEventType.BLOCK,
-    var scoreBps: Int? = null,
-    var noticeExcerpt: String? = null,
     var version: Int = 0,
     var verdict: ReviewVerdict? = null,
 )
@@ -69,7 +61,6 @@ data class SecurityContextDbRow(
     var question: String? = null,
     var answer: String? = null,
     var answerState: SecurityAnswerState? = null,
-    var noticeExcerpt: String? = null,
 )
 
 data class SecurityReviewDbRow(

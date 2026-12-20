@@ -1016,7 +1016,6 @@ Docker의 마지막 설치 단계는 `--reinstall-package govbiz-ai-service`로 
 
 ```bash
 uv sync --locked --extra dev
-uv run --locked --extra dev python -m app.cheezone_assets
 uv run --locked --extra dev python -m app.komask_assets
 OPENAI_API_KEY=발급받은_키 \
 uv run --locked --extra dev python -m uvicorn app.main:create_app --factory --reload --port 8000
@@ -1028,7 +1027,6 @@ uv run --locked --extra dev python -m uvicorn app.main:create_app --factory --re
 uv lock --check
 uv sync --locked --extra dev
 uv pip check --python .venv/bin/python
-uv run --locked --extra dev python -m app.cheezone_assets
 uv run --locked --extra dev python -m app.komask_assets
 uv run --locked --extra dev python -m pytest
 QDRANT_TEST_URL=http://localhost:6333 uv run --locked --extra dev python -m pytest tests/support_program_index
@@ -1109,22 +1107,8 @@ Core에서 받은 검색어와 기업 조건(지역·업종·지원 목적), 확
 ONNX INT8, 토크나이저, 라벨, LICENSE, NOTICE를 고정했으며 누락·변조 시 기동을 중단한다.
 [오프라인 평가](../../evaluation/privacy/README.md)는 유형과 위치를 대조한다.
 
-[CheezOne 다국어 경량 모델](https://huggingface.co/CheezOne/prompt-injection-guard-chinese-japanese-korean-english-small)은
-ONNX Runtime에서 INT8 모델을 CPU로 실행한다. 위의 `app.cheezone_assets` 명령으로 고정된 버전의 토크나이저와
-모델을 `.data/cheezone`에 준비한다. 경로는 `CHEEZONE_MODEL_DIR`로 지정할 수 있다. Docker는 빌드 중에
-`/opt/cheezone`에 준비한다. 시작 시 SHA-256을 확인하고 프로세스마다 한 번 로드한다.
-파일이 없거나 변조되면 기동을 중단한다. 추론에는 외부 API나 추가 키가 필요 없다.
-
-기존 검사를 통과한 입력·실시간 자료·마스킹 처리 후 도구 결과를 답변 처리와 병행해 검사한다.
-CheezOne은 질문, 공고 제목·본문, 신청서 문구처럼 읽을 수 있는 내용 필드만 검사한다.
-문서·청크 ID, 해시, 원본 파일 인코딩 값은 제외한다. 검사할 내용이 없으면 CheezOne 건수에 포함하지 않는다.
-기존 보안 검사와 근거 인용에는 원래 요청 데이터를 그대로 사용한다.
-일괄 색인, 도구 호출 형식, 최종 답변은 CheezOne 검사에서 제외한다. 384토큰씩 128토큰을 겹쳐 읽고
-처음 0.92 이상인 구간의 점수만 기록한다. 탐지 결과로 요청을 차단하지 않는다.
-32,768자를 넘거나 대기를 포함해 3초 안에 판정을 마치지 못한 경우, 또는 추론 오류가 난 경우는 미완료로 센다.
-
 검사를 수행한 HTTP 응답의 `X-GovBiz-AI-Security`에 단계별로 전체 검사 수(`checks`),
-엔진별 검사 참여 수(`nemo`, `presidio`, `cheezone`), 두 엔진 이상의 공동 검사 수(`joint`), 마스킹한 결과 수(`masked`)와 사유별 차단 수를 담는다.
+엔진별 검사 참여 수(`nemo`, `presidio`), 두 엔진의 공동 검사 수(`joint`), 마스킹한 결과 수(`masked`)와 사유별 차단 수를 담는다.
 Presidio가 찾은 `person`, `address`, `bankAccount`, `email`, `phone`, `residentNumber`, `businessNumber`는 검사당 유형별 한 번씩 센다.
 예를 들어 이메일과 전화번호를 한 번에 가리면 두 유형이 각각 1건이고 `masked`는 1건이다.
 복합 질문 도구 검사 행은 `stage`와 `task` 조합으로 나뉩니다. 작업 코드는 실행 시점에 정하며 원문이나 도구 인자를 넣지 않습니다.
@@ -1133,14 +1117,11 @@ Presidio가 찾은 `person`, `address`, `bankAccount`, `email`, `phone`, `reside
 인자 형식 오류(`invalidArgs`), 호출 ID 누락·중복(`missingCallId`, `duplicateCallId`),
 응답 ID 오류·중복 응답·도구 이름 불일치(`resultIdError`, `duplicateResult`, `nameMismatch`)가 포함된다.
 묶음 단위로 검사해도 항목마다 첫 사유 하나만 집계하며 세부 건수를 합계에 다시 더하지 않는다.
-세 엔진이 같은 검사를 해도 전체 검사와 공동 검사는 각각 한 건이다. CheezOne은 완료한 검사 시간 합계(`cheezoneMs`),
-미완료 수(`cheezoneIncomplete`), 탐지 점수 목록(`detections`, 0~10,000 단위)을 별도로 전달한다.
+NeMo Guardrails와 Presidio가 함께 검사하면 전체 검사와 공동 검사에 각각 한 건을 더한다.
 같은 단계에서 서로 다른 검사를 한 경우는 공동 검사에 포함하지 않는다. 공동 검사가 없어도 `joint`는 0으로 보낸다.
 이 통계 헤더에는 원문을 포함하지 않는다. 텍스트 묶음, 도구 호출, 도구 결과 내용, 호출과 응답의 연결을 각각 한 건으로 센다.
-Core가 내부 요청 헤더 `X-GovBiz-AI-Review: v1`을 보낸 경우 차단·탐지 시에만 같은 이름의 응답 헤더로
-식별정보 패턴을 가린 질문과 답변 발췌를 전달한다. 공고 근거 답변·공고 순위·도우미의 저장 공고에서
-문서 탐지가 한 건이면 같은 점수가 나온 구간도 `noticeExcerpt`에 담는다. 점수를 매긴 토큰의 문자 위치로
-구간을 찾고, 개인정보를 가린 뒤 최대 800자로 제한한다. 4 KiB 한도에 맞춰 공고 발췌를 추가로 줄일 수 있다.
+Core가 내부 요청 헤더 `X-GovBiz-AI-Review: v1`을 보낸 경우 차단이 발생했을 때만 같은 이름의 응답 헤더로
+질문과 답변에서 식별정보를 가리고 각각 최대 240자, 480자까지 발췌한다. 인코딩 후 4 KiB를 넘으면 발췌를 생략한다.
 헤더는 Base64 UTF-8 JSON이며 암호화가 아니므로
 헤더를 로그나 공개 응답에 포함하지 않는다. 발췌에 실패해도 본래 응답과 보안 통계는 유지한다.
 Core가 이 헤더를 수집하여 관리자 화면에 제공한다. `GET /internal/v1/security/summary`는 별도로

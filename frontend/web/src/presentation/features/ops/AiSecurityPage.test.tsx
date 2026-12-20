@@ -161,90 +161,26 @@ describe('AI 보안 모니터링', () => {
     expect(metric('전체 차단')).toBe('4건')
   })
 
-  it('CheezOne의 탐지 전용 이력을 따로 조회하고 오탐을 저장해도 차단 통계는 유지한다', async () => {
+  it('두 검사 엔진과 차단 이력만 표시하고 이전 탐지 전용 통계를 노출하지 않는다', async () => {
     const data = securityFixture()
-    const cheezone = {
-      checks: 330, elapsedMs: 16500, incomplete: 2, detections: 1, unreviewed: 1,
-      verdicts: { CONFIRMED: 0, FALSE_POSITIVE: 0, DEFERRED: 0 },
-    }
-    data.protection.cheezone = cheezone
-    data.protection.jointChecks = 520
-    const { fetch } = mount((url, options) => {
-      if (options.method === 'POST') {
-        cheezone.unreviewed = 0
-        cheezone.verdicts.FALSE_POSITIVE = 1
-        return new Response(null, { status: 204 })
-      }
-      if (url.endsWith('/22/reviews')) return response([])
-      if (url.endsWith('/22/context')) return response({
-        question: '신청은 언제 하나요?', answer: '공고의 접수 기간을 확인하세요.', answerState: 'GENERATED',
-        noticeExcerpt: '제출처 [이메일] · 접수 <신청서>',
-      })
-      if (!url.includes('eventType=DETECTION')) return response(data)
-      return response({ ...data, matching: 1, events: [{
-        ...data.events[1], id: '22', eventType: 'DETECTION', engine: 'CHEEZONE', scoreBps: 9584,
-        version: cheezone.unreviewed ? 0 : 1, verdict: cheezone.unreviewed ? null : 'FALSE_POSITIVE',
-      }] })
-    })
-    await screen.findByRole('heading', { name: 'CheezOne' })
-    expect(screen.getByText('공동 검사 520건')).toBeTruthy()
-    expect(screen.getByText('평균 검사 시간 50ms')).toBeTruthy()
-    expect(screen.getByText(/미완료 2건/)).toBeTruthy()
-    expect(metric('탐지')).toBe('1건')
-    fireEvent.click(screen.getByRole('button', { name: /탐지 검토 · 미검토 1건/ }))
-    await screen.findByText('프롬프트 인젝션 의심 · 95.84점')
-    expect(screen.queryByRole('combobox', { name: '사유' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '검토' }))
-    await screen.findByText('신청은 언제 하나요?')
-    expect(screen.getByText('CheezOne이 탐지한 공고 내용')).toBeTruthy()
-    expect(screen.getByText('탐지 점수 95.84점')).toBeTruthy()
-    const excerpt = screen.getByText('제출처 [이메일] · 접수 <신청서>', { selector: 'blockquote' })
-    expect(excerpt.compareDocumentPosition(screen.getByText('사용자 질문')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.getByText('공고의 접수 기간을 확인하세요.')).toBeTruthy()
-    const select = await screen.findByRole('combobox', { name: '검토 결과' })
-    expect(within(select).getByText('정상 탐지')).toBeTruthy()
-    fireEvent.change(select, { target: { value: 'FALSE_POSITIVE' } })
-    fireEvent.click(screen.getByRole('button', { name: '검토 저장' }))
-    await screen.findByText('오탐 판정을 저장했습니다.')
-    await screen.findByText(/탐지 검토 · 미검토 0건/)
-    expect(fetch.mock.calls.at(-1)?.[0]).toContain('eventType=DETECTION')
+    const { fetch } = mount(() => response({
+      ...data, protection: { ...data.protection, cheezone: { checks: 10, detections: 1 } },
+    }))
+    const engines = within(await screen.findByRole('region', { name: '보안 엔진별 처리 현황' }))
+    expect(engines.getAllByRole('heading', { level: 3 }).map(item => item.textContent)).toEqual(['NeMo Guardrails', 'Presidio'])
+    expect(screen.queryByText(/CheezOne|탐지 전용|탐지 검토/)).toBeNull()
+    expect(screen.queryByRole('group', { name: '이력 구분' })).toBeNull()
+    expect(screen.getByRole('region', { name: '차단 이력' })).toBeTruthy()
+    expect(fetch.mock.calls.at(-1)?.[0]).not.toContain('eventType=')
     expect(metric('전체 차단')).toBe('4건')
     expect(metric('미검토 차단 이력')).toBe('2건')
-    expect(metric('차단율')).toBe('0.57%')
-    fireEvent.click(within(screen.getByRole('group', { name: '이력 구분' })).getByRole('button', { name: '차단' }))
-    await screen.findByRole('region', { name: '차단 이력' })
-    await waitFor(() => expect(screen.getAllByRole('button', { name: '검토' })).toHaveLength(4))
   })
 
-  it('공고 발췌가 없는 이전 탐지 이력에는 대화와 발췌 누락을 구분해서 표시한다', async () => {
+  it('과거 모델의 탐지 건을 차단 이력으로 표시하지 않는다', async () => {
     const data = securityFixture()
-    data.protection.cheezone = {
-      checks: 1, elapsedMs: 35, incomplete: 0, detections: 1, unreviewed: 1,
-      verdicts: { CONFIRMED: 0, FALSE_POSITIVE: 0, DEFERRED: 0 },
-    }
-    mount(url => {
-      if (url.endsWith('/context')) return response({ question: '접수 방법', answer: '온라인', answerState: 'GENERATED' })
-      if (url.endsWith('/reviews')) return response([])
-      if (url.includes('eventType=DETECTION')) return response({ ...data, matching: 1, events: [
-        { ...data.events[1], engine: 'CHEEZONE', eventType: 'DETECTION', scoreBps: 9947 },
-      ] })
-      return response(data)
-    })
-    fireEvent.click(await screen.findByRole('button', { name: 'CheezOne 탐지' }))
-    await screen.findByText('프롬프트 인젝션 의심 · 99.47점')
-    fireEvent.click(await screen.findByRole('button', { name: '검토' }))
-    await screen.findByText('탐지 당시의 공고 발췌가 남아 있지 않습니다.')
-    expect(screen.getByText('접수 방법')).toBeTruthy()
-    expect(screen.getByText('온라인')).toBeTruthy()
-  })
-
-  it('검사보다 많은 모델 탐지 건수를 거부한다', async () => {
-    const data = securityFixture()
-    data.protection.cheezone = { checks: 0, elapsedMs: 0, incomplete: 1, detections: 1,
-      unreviewed: 1, verdicts: { CONFIRMED: 0, FALSE_POSITIVE: 0, DEFERRED: 0 } }
-    mount(() => response(data))
+    mount(() => response({ ...data, events: [{ ...data.events[1], engine: 'CHEEZONE', eventType: 'DETECTION' }] }))
     await screen.findByText(/보안 통계를 불러오지 못했습니다/)
-    expect(screen.queryByText('전체 차단')).toBeNull()
+    expect(screen.queryByRole('button', { name: '검토' })).toBeNull()
   })
 
   it('잘못된 기간은 요청하지 않고 하루 조회 시 전일 비교를 생략한다', async () => {

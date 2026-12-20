@@ -21,9 +21,8 @@ RUN rm -rf -- /opt/kordoc/.git /opt/kordoc/.github /opt/kordoc/tests && \
     test ! -e /opt/kordoc/.git && test ! -e /opt/kordoc/tests && \
     test -f /opt/kordoc/dist/mcp.js
 
-FROM python:3.12-slim-bookworm AS cheezone
-COPY backend/ai-service/app/*_assets.py /app/
-RUN CHEEZONE_MODEL_DIR=/opt/cheezone python -m app.cheezone_assets
+FROM python:3.12-slim-bookworm AS komask
+COPY backend/ai-service/app/komask_assets.py backend/ai-service/app/model_assets.py /app/
 RUN KOMASK_MODEL_DIR=/opt/komask python -m app.komask_assets
 
 FROM python:3.12-slim-bookworm AS builder
@@ -58,7 +57,6 @@ FROM python:3.12-slim-bookworm AS runtime
 
 ENV PATH="/app/.venv/bin:${PATH}" \
     KOMASK_MODEL_DIR=/opt/komask \
-    CHEEZONE_MODEL_DIR=/opt/cheezone \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     TIKTOKEN_CACHE_DIR=/app/tokenizer-cache
@@ -85,8 +83,7 @@ RUN groupadd --system govbiz && \
 COPY --from=builder --chown=govbiz:govbiz /app/.venv /app/.venv
 COPY --from=builder --chown=govbiz:govbiz /workspace/backend/ai-service/app /app/app
 COPY --from=builder --chown=govbiz:govbiz /app/tokenizer-cache /app/tokenizer-cache
-COPY --from=cheezone /opt/komask /opt/komask
-COPY --from=cheezone /opt/cheezone /opt/cheezone
+COPY --from=komask /opt/komask /opt/komask
 
 USER govbiz:govbiz
 

@@ -4,7 +4,6 @@ import ai.govbiz.core.aisecurity.domain.BlockReason
 import ai.govbiz.core.aisecurity.domain.ReviewVerdict
 import ai.govbiz.core.aisecurity.domain.SecurityAnswerState
 import ai.govbiz.core.aisecurity.domain.SecurityEngine
-import ai.govbiz.core.aisecurity.domain.SecurityEventType
 import ai.govbiz.core.aisecurity.domain.SecurityFeature
 import ai.govbiz.core.aisecurity.domain.SecurityReview
 import ai.govbiz.core.aisecurity.domain.SecurityStage
@@ -19,7 +18,6 @@ data class SecurityReviewRequest(val expectedVersion: Int?, val verdict: ReviewV
 
 data class SecurityContextResponse(
     val question: String?, val answer: String?, val answerState: SecurityAnswerState?,
-    val noticeExcerpt: String?,
 )
 
 private fun LocalDateTime.seoul() = atZone(ZoneId.of("Asia/Seoul")).toOffsetDateTime()
@@ -35,7 +33,7 @@ data class SecurityReviewResponse(
 data class SecurityEventResponse(
     val id: String, val occurredAt: OffsetDateTime, val feature: SecurityFeature,
     val stage: SecurityStage, val reason: BlockReason, val traceId: String?, val version: Int, val verdict: ReviewVerdict?,
-    val engine: SecurityEngine, val eventType: SecurityEventType, val scoreBps: Int?, val task: SecurityTask?,
+    val engine: SecurityEngine, val task: SecurityTask?,
 )
 
 data class SecurityDayResponse(val date: LocalDate, val checks: Long, val blocked: Long)
@@ -45,15 +43,9 @@ data class PrivacyResponse(
     val email: Long, val phone: Long, val residentNumber: Long, val businessNumber: Long,
 )
 
-data class CheezOneResponse(
-    val checks: Long, val elapsedMs: Long, val incomplete: Long, val detections: Long,
-    val unreviewed: Long, val verdicts: Map<ReviewVerdict, Long>,
-)
-
 data class SecurityProtectionResponse(
     val nemoChecks: Long, val presidioChecks: Long, val jointChecks: Long?,
     val masked: Long, val blocks: Map<SecurityEngine, Long>,
-    val cheezone: CheezOneResponse,
     val privacy: PrivacyResponse,
 )
 
@@ -80,13 +72,11 @@ data class SecurityMonitoringResponse(
             result.reasons, result.verdicts, result.unreviewed, result.lastReceivedAt?.seoul(),
             result.events.map {
                 SecurityEventResponse(it.id.toString(), it.occurredAt.seoul(), it.feature, it.stage, it.reason,
-                    it.traceId, it.version, it.verdict, it.engine, it.type, it.scoreBps, it.task)
+                    it.traceId, it.version, it.verdict, it.engine, it.task)
             },
             result.matching, result.page, result.pageSize,
             SecurityProtectionResponse(result.nemoChecks, result.presidioChecks, result.jointChecks,
-                result.masked, result.engineBlocks, with(result.cheezone) {
-                    CheezOneResponse(checks, elapsedMs, incomplete, detections, unreviewed, verdicts)
-                }, with(result.privacy) {
+                result.masked, result.engineBlocks, with(result.privacy) {
                     PrivacyResponse(inputMasked, person, address, bankAccount, email, phone, residentNumber, businessNumber)
                 }),
             result.tasks.mapValues { SecurityCountResponse(it.value.checks, it.value.blocked) },

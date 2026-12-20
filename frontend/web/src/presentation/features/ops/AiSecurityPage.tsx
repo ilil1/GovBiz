@@ -83,10 +83,7 @@ export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
       {!loading && result?.error && <p role="alert" className={styles.card}>{result.error}</p>}
       {data && <div aria-busy={loading} className="flex flex-col gap-5" inert={loading}>
         <SecurityStats data={data} today={today} />
-        <ProtectionStats protection={data.protection} saving={saving} onReview={() => {
-          change({ filters: { eventType: 'DETECTION' } })
-          document.getElementById('security-events')?.scrollIntoView?.({ block: 'start' })
-        }} />
+        <ProtectionStats protection={data.protection} />
         <PrivacyStats protection={data.protection} />
         <div className="sec-charts">
           <SecurityTrend key={data.daily[0].date + ':' + data.daily.length} daily={data.daily} />
@@ -116,10 +113,8 @@ export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
 
 type Day = SecurityOverview['daily'][number]
 
-function ProtectionStats({ protection, saving, onReview }: {
-  protection: SecurityOverview['protection']; saving: boolean; onReview: () => void
-}) {
-  const { nemoChecks, presidioChecks, jointChecks, masked, blocks, cheezone } = protection
+function ProtectionStats({ protection }: { protection: SecurityOverview['protection'] }) {
+  const { nemoChecks, presidioChecks, jointChecks, masked, blocks } = protection
   return <section aria-label="보안 엔진별 처리 현황" className={styles.card}>
     <div className="sec-row">
       <div className="sec-engine-heading">
@@ -127,8 +122,8 @@ function ProtectionStats({ protection, saving, onReview }: {
         <span className="sec-joint">공동 검사 {jointChecks == null ? '집계 불가' : number(jointChecks) + '건'}</span>
       </div>
       <p className="sec-note">{jointChecks == null
-        ? '일부 기록에서 여러 엔진의 공동 참여 여부를 확인할 수 없습니다.'
-        : '두 개 이상 엔진이 함께 검사해도 전체 검사와 공동 검사는 각각 한 건으로 셉니다.'}</p>
+        ? '일부 과거 기록에서 두 엔진이 함께 검사한 건수를 확인할 수 없습니다.'
+        : 'NeMo Guardrails와 Presidio가 함께 검사하면 전체 검사와 공동 검사에 각각 한 건씩 집계합니다.'}</p>
     </div>
     <div className="sec-engines">
       <div>
@@ -148,26 +143,6 @@ function ProtectionStats({ protection, saving, onReview }: {
           <div><dt>차단</dt><dd>{number(blocks.PRESIDIO)}건</dd></div>
         </dl>
       </div>
-      {cheezone && <div className="sec-cheezone">
-        <div className="sec-row">
-          <h3>CheezOne</h3><span className="sec-observe">탐지 전용</span>
-        </div>
-        <p className="sec-note">입력·자료·도구 결과에서 지시 변경이 의심되는 문구를 찾습니다. 자동 차단하지 않습니다.</p>
-        <dl>
-          <div><dt>검사 참여</dt><dd>{number(cheezone.checks)}건</dd></div>
-          <div><dt>탐지</dt><dd>{number(cheezone.detections)}건</dd></div>
-        </dl>
-        <div className="sec-row">
-          <span className="sec-note">평균 검사 시간 {cheezone.checks
-            ? number(Math.round(cheezone.elapsedMs / cheezone.checks)) + 'ms' : '—'}</span>
-          <button type="button" className="sec-link" disabled={saving} onClick={onReview}>
-            탐지 검토 · 미검토 {number(cheezone.unreviewed)}건
-          </button>
-        </div>
-        {cheezone.incomplete > 0 && <p className="sec-note sec-incomplete">
-          미완료 {number(cheezone.incomplete)}건은 검사 참여와 평균 시간에서 제외했습니다.
-        </p>}
-      </div>}
     </div>
     {blocks.GOVBIZ > 0 && <p className="sec-note">GovBiz 자체 규칙의 차단 {number(blocks.GOVBIZ)}건은 전체 차단에 포함됩니다.</p>}
   </section>

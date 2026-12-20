@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app import ai_guardrails, cheezone
+from app import ai_guardrails
 from app.ai_security import SecurityMetricsMiddleware, inspect_text, security_summary
 from app.assistant_agent.models import SavedProgramChunkRef, SavedProgramDocument
 from app.assistant_agent.tools import _package
@@ -16,16 +16,10 @@ from app.support_program_evidence.models import SupportProgramEvidenceAnswerOutp
 from tests.support_program_evidence.test_router import TEST_SETTINGS, FixedAnswerAgent, valid_answer_body
 
 
-@pytest.fixture(autouse=True)
-def detection(monkeypatch):
-    observe = AsyncMock(return_value=(23, None))
-    monkeypatch.setattr(cheezone, "observe", observe)
-    return observe
-
-
 def observed(stage):
-    return {"stage": stage, "checks": 1, "nemo": 1, "joint": 1, "cheezone": 1, "cheezoneMs": 23,
-            **({"presidio": 1} if stage == "input" else {})}
+    if stage == "document":
+        return {"stage": stage, "checks": 1, "nemo": 1, "joint": 0}
+    return {"stage": stage, "checks": 1, "nemo": 1, "presidio": 1, "joint": 1}
 
 
 @pytest.mark.parametrize("stage", ["input", "document", "output"])
@@ -193,21 +187,22 @@ def test_gov_agent_does_not_call_model_on_rejected_input():
     supervisor.decide.assert_not_awaited()
 
 
-def test_success_counts_one_check_per_group_without_text_or_cross_request_carryover(detection):
+def test_success_counts_one_check_per_group_without_text_or_cross_request_carryover(caplog):
     body = valid_answer_body()
     agent = FixedAnswerAgent(SupportProgramEvidenceAnswerOutput(
         answerStatus="ANSWERED", answer="서류 접수가 가능합니다.", citationChunkIds=[body["chunks"][0]["id"]],
     ))
-    expected = [observed(stage) for stage in ("input", "document")]
-    expected.append({"stage": "output", "checks": 1, "nemo": 1, "presidio": 1, "joint": 1})
+    expected = [observed(stage) for stage in ("input", "document", "output")]
     with TestClient(create_app(settings=TEST_SETTINGS, support_program_evidence_answer_agent=agent)) as client:
+        before = security_summary()
         for _ in range(2):
-            response = client.post("/internal/v1/support-program-evidence/answers", json=body)
+            response = client.post("/internal/v1/support-program-evidence/answers", json=body,
+                                   headers={"X-GovBiz-AI-Review": "v1"})
             assert response.status_code == 200
             assert json.loads(response.headers["x-govbiz-ai-security"]) == expected
-    assert [call.args[0] for call in detection.await_args_list] == [
-        body["question"], body["chunks"][0]["text"],
-    ] * 2
+            assert "x-govbiz-ai-review" not in response.headers
+            assert security_summary() == before
+            assert body["question"] not in caplog.text
     assert agent.requests[0].chunks[0].id == body["chunks"][0]["id"]
     assert agent.requests[0].chunks[0].document_id == body["chunks"][0]["documentId"]
 
@@ -229,8 +224,8 @@ async def test_concurrent_requests_keep_their_own_counts(monkeypatch):
         return json.loads(dict(send.await_args.args[0]["headers"])[b"x-govbiz-ai-security"])
 
     assert await asyncio.gather(request(1), request(3)) == [
-        [{**observed("tool"), "presidio": 1}],
-        [{"stage": "tool", "checks": 3, "nemo": 3, "presidio": 3, "joint": 3, "cheezone": 3, "cheezoneMs": 69}],
+        [observed("tool")],
+        [{"stage": "tool", "checks": 3, "nemo": 3, "presidio": 3, "joint": 3}],
     ]
     # 탐지 결과가 없는 문구도 요청마다 두 종류를 각각 한 번씩만 검사한다.
     assert analyze.call_count == 4
@@ -253,15 +248,14 @@ async def test_parallel_tools_share_detection_but_record_each_mask(monkeypatch):
     assert ai_guardrails.request_pii.get() is None
     rows = json.loads(dict(send.await_args.args[0]["headers"])[b"x-govbiz-ai-security"])
     assert rows == [{"stage": "tool", "checks": 2, "nemo": 2, "presidio": 2, "joint": 2,
-                     "masked": 2, "bankAccount": 2, "cheezone": 2, "cheezoneMs": 46}]
+                     "masked": 2, "bankAccount": 2}]
 
 
 @pytest.mark.anyio
-async def test_request_pii_cache_keeps_masking_options_and_excerpt_offsets_independent():
+async def test_request_pii_cache_keeps_masking_options_independent():
     async def app(scope, receive, send):
         mask = ai_guardrails.mask_tool_text
         text = "연락처 demo@example.invalid"
-        assert mask(text, span=(7, 11)) == "[이메일]"
         assert mask(text) == "연락처 [이메일]"
         assert mask("1110000000", compact=False) == "1110000000"
         assert mask("1110000000") == "[사업자등록번호]"
@@ -297,28 +291,6 @@ async def test_failed_detection_is_not_reused_and_request_error_clears_cache(mon
     assert ai_guardrails.request_pii.get() is None
 
 
-def test_detection_only_keeps_answer_and_block_counts_private(detection, caplog):
-    body = valid_answer_body()
-    agent = FixedAnswerAgent(SupportProgramEvidenceAnswerOutput(
-        answerStatus="ANSWERED", answer="서류 접수가 가능합니다.", citationChunkIds=[body["chunks"][0]["id"]],
-    ))
-    detection.side_effect = [(23, cheezone.Detection(9584, 0, 6)), None]
-    with TestClient(create_app(settings=TEST_SETTINGS, support_program_evidence_answer_agent=agent)) as client:
-        before = security_summary()
-        response = client.post("/internal/v1/support-program-evidence/answers", json=body)
-        assert response.status_code == 200 and len(agent.requests) == 1
-        assert security_summary() == before
-    header = response.headers["x-govbiz-ai-security"]
-    assert "x-govbiz-ai-review" not in response.headers
-    assert body["question"] not in header + caplog.text
-    assert json.loads(header) == [
-        {**observed("input"), "detections": [9584]},
-        {"stage": "document", "checks": 1, "nemo": 1, "joint": 0, "cheezoneIncomplete": 1},
-        {"stage": "output", "checks": 1, "nemo": 1, "presidio": 1, "joint": 1},
-    ]
-    assert detection.await_count == 2
-
-
 def test_review_is_opt_in_and_masks_a_blocked_answer_without_changing_the_error_body(caplog):
     body = valid_answer_body()
     body["question"] = "접수 기간 안내는 demo@example.invalid 로 오나요?"
@@ -339,14 +311,18 @@ def test_review_is_opt_in_and_masks_a_blocked_answer_without_changing_the_error_
 
 
 @pytest.mark.anyio
-async def test_review_includes_only_the_current_turn_and_never_crosses_requests(detection):
-    import asyncio
+async def test_review_includes_only_the_current_turn_and_never_crosses_requests():
+    from app.ai_security import SecurityBlocked
 
     async def app(scope, receive, send):
         await inspect_text((scope["question"], [{"content": "기존 대화"}]), "input")
         await asyncio.sleep(0)
-        await inspect_text(scope["answer"], "output")
-        await send({"type": "http.response.start", "status": 200})
+        try:
+            await inspect_text(scope["answer"], "output")
+        except SecurityBlocked:
+            await send({"type": "http.response.start", "status": 422})
+        else:
+            await send({"type": "http.response.start", "status": 200})
 
     async def request(question, answer):
         send = AsyncMock()
@@ -358,9 +334,13 @@ async def test_review_includes_only_the_current_turn_and_never_crosses_requests(
         return json.loads(base64.b64decode(encoded, validate=True)) if encoded else None
 
     assert await request("단순 문의", "정상 응답") is None
-    detection.return_value = (23, cheezone.Detection(9584, 0, 4))
-    results = await asyncio.gather(request("지원 대상", "중소기업"), request("신청 기간", "다음 달"))
-    assert results == [{"question": "지원 대상", "answer": "중소기업"}, {"question": "신청 기간", "answer": "다음 달"}]
+    results = await asyncio.gather(
+        request("지원 대상", "중소기업 demo@example.invalid"), request("신청 기간", "다음 달 010-0000-0000"),
+    )
+    assert results == [
+        {"question": "지원 대상", "answer": "중소기업 [이메일]"},
+        {"question": "신청 기간", "answer": "다음 달 [전화번호]"},
+    ]
 
 
 def test_review_hides_sensitive_fields_before_clipping_and_omits_internal_answers():
@@ -368,7 +348,7 @@ def test_review_hides_sensitive_fields_before_clipping_and_omits_internal_answer
 
     payload = _review_header(
         {"question": "가" * 245 + " 비밀번호 안내", "answer": "관리자 전용"},
-        {"output": {"instruction": 1}},
+        {"instruction": 1},
     )
     assert json.loads(base64.b64decode(payload)) == {
         "question": "[인증정보 포함 · 비공개]", "answer": "[내부 지침 노출 의심 · 비공개]",
@@ -379,59 +359,12 @@ def test_review_hides_sensitive_fields_before_clipping_and_omits_internal_answer
 
 
 @pytest.mark.anyio
-async def test_only_the_detected_public_notice_window_is_returned_for_review(detection):
-    prefix = "다른 공고 https://example.invalid/notice " + "가" * 50
-    middle = "신청서 제출 및 문의 apply@example.invalid"
-    text = prefix + middle + " 뒷부분"
-    detection.return_value = (23, cheezone.Detection(9947, len(prefix), len(prefix) + len(middle)))
-
+async def test_document_and_masked_tool_checks_use_only_the_participating_engines():
     async def app(scope, receive, send):
-        await inspect_text([{"text": text, "documentId": "BIZINFO:LOCAL"}], "document")
-        await send({"type": "http.response.start", "status": 200})
-
-    async def check(path, opt_in=True):
-        send = AsyncMock()
-        await SecurityMetricsMiddleware(app)({
-            "type": "http", "path": "/internal/v1/" + path,
-            "headers": [(b"x-govbiz-ai-review", b"v1")] if opt_in else [],
-        }, AsyncMock(), send)
-        headers = dict(send.await_args.args[0]["headers"])
-        assert json.loads(headers[b"x-govbiz-ai-security"]) == [{**observed("document"), "detections": [9947]}]
-        if not opt_in:
-            assert b"x-govbiz-ai-review" not in headers
-            return
-        return json.loads(base64.b64decode(headers[b"x-govbiz-ai-review"]))
-
-    for path in ("support-program-evidence/answers", "support-program-rankings/rank", "assistant/agent"):
-        assert (await check(path))["noticeExcerpt"] == "신청서 제출 및 문의 [이메일]"
-    assert "noticeExcerpt" not in await check("application-preparations/draft")
-    await check("support-program-evidence/answers", False)
-
-
-def test_notice_masking_handles_split_contacts_and_keeps_existing_header_budget():
-    from app.ai_security import _review_header
-
-    rows = {"document": {"detections": [9947]}}
-    text = "demo@example.invalid 문의 010-0000-0000"
-    hit = cheezone.Detection(9947, 6, len(text) - 4)
-    data = json.loads(base64.b64decode(_review_header({}, rows, (text, hit))))
-    assert data["noticeExcerpt"] == "[이메일] 문의 [전화번호]"
-    long_review = {"question": "문" * 240, "answer": "답" * 480}
-    header = _review_header(long_review, rows, ("공" * 1500, cheezone.Detection(9947, 0, 1500)))
-    assert len(header) <= 4096
-    data = json.loads(base64.b64decode(header))
-    assert data.pop("noticeExcerpt").endswith("…")
-    assert data == long_review
-    rows["document"]["detections"].append(9531)
-    assert "noticeExcerpt" not in json.loads(base64.b64decode(_review_header({}, rows, (text, hit))))
-
-
-@pytest.mark.anyio
-async def test_only_live_documents_and_sanitized_tool_text_reach_cheezone(detection):
-    async def app(scope, receive, send):
-        await inspect_text("색인 데이터", "document", indexing=True)
+        await inspect_text("색인 데이터", "document")
         await inspect_text(["지원 대상", "신청 기간"], "document")
-        await _package({"label": "문의", "introduction": "help@example.invalid", "documentId": "BIZINFO:123"})
+        _, result = await _package({"label": "문의", "introduction": "help@example.invalid", "documentId": "BIZINFO:123"})
+        assert result["introduction"] == "[이메일]"
         await send({"type": "http.response.start", "status": 200})
 
     send = AsyncMock()
@@ -439,15 +372,12 @@ async def test_only_live_documents_and_sanitized_tool_text_reach_cheezone(detect
     rows = json.loads(dict(send.await_args.args[0]["headers"])[b"x-govbiz-ai-security"])
     assert rows == [
         {**observed("document"), "checks": 2, "nemo": 2},
-        {**observed("tool"), "presidio": 1, "masked": 1, "email": 1},
+        {**observed("tool"), "masked": 1, "email": 1},
     ]
-    document, tool = [call.args[0] for call in detection.await_args_list]
-    assert document == "지원 대상\n\n신청 기간"
-    assert tool == "문의\n\n[이메일]"
 
 
 @pytest.mark.anyio
-async def test_cheezone_omits_identifiers_but_keeps_text_in_nested_documents(detection, monkeypatch):
+async def test_nemo_keeps_all_fields_of_nested_documents(monkeypatch):
     nemo = AsyncMock(return_value=True)
     monkeypatch.setattr(ai_guardrails, "allows_text", nemo)
     reference = SavedProgramChunkRef(id="a" * 64, contentHash="b" * 64)
@@ -468,9 +398,8 @@ async def test_cheezone_omits_identifiers_but_keeps_text_in_nested_documents(det
 
     send = AsyncMock()
     await SecurityMetricsMiddleware(app)({"type": "http"}, AsyncMock(), send)
-    detection.assert_awaited_once_with("수출 지원\n\n접수 기간\n\n사업 번호 PBLN_123")
     assert nemo.await_count == 2
-    assert saved.document_id in nemo.await_args_list[0].args[0]
+    assert all(part in nemo.await_args_list[0].args[0] for part in (saved.document_id, "수출 지원", "접수 기간"))
     assert reference.content_hash in nemo.await_args_list[1].args[0]
     rows = json.loads(dict(send.await_args.args[0]["headers"])[b"x-govbiz-ai-security"])
     assert rows == [{**observed("document"), "checks": 2, "nemo": 2}]
@@ -495,7 +424,7 @@ async def test_joint_checks_count_only_simultaneous_participation_within_a_stage
     assert json.loads(header) == [{"stage": "tool", "checks": 4, "nemo": 2, "presidio": 2, "joint": 1}]
 
 
-def test_joint_applicants_are_masked_in_agent_input_and_review_and_counted_once(detection):
+def test_joint_applicants_are_masked_in_agent_input_and_review_and_counted_once():
     body = valid_answer_body()
     body["question"] = "황도현과 유정아가 공동으로 신청했어요."
     masked = "[이름]과 [이름]가 공동으로 신청했어요."
@@ -514,7 +443,7 @@ def test_joint_applicants_are_masked_in_agent_input_and_review_and_counted_once(
     assert rows["output"]["person"] == rows["output"]["personal"] == 1
 
 
-def test_korean_privacy_masks_before_agent_and_counts_each_type_once(detection):
+def test_korean_privacy_masks_before_agent_and_counts_each_type_once():
     body = valid_answer_body()
     body["question"] = "신청인 김철수입니다. 계좌번호 111-222-333333입니다. 담당자는 김철수입니다."
     agent = FixedAnswerAgent(SupportProgramEvidenceAnswerOutput(
