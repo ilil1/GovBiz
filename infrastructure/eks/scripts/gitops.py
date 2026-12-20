@@ -255,7 +255,10 @@ def release_tag(run_id, attempt):
     return f"{TAG_PREFIX}v1.{run_id}.{attempt}"
 
 
-def hook_owners(selected):
+def hook_owners(selected, *, paired_recovery=False):
+    if paired_recovery:
+        # Each recovery tag retains its own source SHA even when the hooks span two apps.
+        return {(OPS,): {"prepare": OPS}, (RUNNER,): {"resume": RUNNER}}[tuple(selected)]
     if OPS not in selected and RUNNER not in selected:
         return {}
     return {"prepare": OPS if OPS in selected else RUNNER,
@@ -290,17 +293,20 @@ def bundle(root, record, tag, kubectl="kubectl"):
     images = record["images"]
     recovery = record.get("rollback", {}) if selected in ([OPS], [RUNNER]) else {}
     source, grouped, settings = source_inputs(root, sha, selected, kubectl,
-                                              hook_sha=recovery.get("failedSource") if selected == [RUNNER] else None)
+                                              hook_sha=recovery.get("opsSource", recovery.get("failedSource")) if selected == [RUNNER] else None)
     workloads = {
         name: deepcopy([row for row in grouped[name] if row["kind"] != "Job"])
         for name in selected
     }
-    owners = hook_owners(selected)
+    paired = recovery.get("paired", False)
+    owners = hook_owners(selected, paired_recovery=paired)
     if owners:
         # Runner-only releases use the installed Ops image, even without an Ops overlay in the tag.
         migration = next(row for row in grouped[OPS] if row["kind"] == "Job")
         for hook in deployment_hooks(migration, recovery.get("admissionTag", tag), "argo_release"):
             phase = hook["metadata"]["name"].removeprefix(OPS + "-release-")
+            if phase not in owners:
+                continue
             owner = owners[phase]
             hook["metadata"]["name"] = owner + "-release-" + phase
             container = hook["spec"]["template"]["spec"]["containers"][0]
@@ -344,7 +350,7 @@ def bundle(root, record, tag, kubectl="kubectl"):
             release.require(sorted(map(encoded, rendered)) == sorted(map(encoded, workloads[name])),
                             "Service overlay differs from validated resources: " + name)
             resources.extend(rendered)
-    validate_rendered_runtime(resources, git_references(settings["runtime"]), settings, selected)
+    validate_rendered_runtime(resources, git_references(settings["runtime"]), settings, selected, paired_recovery=paired)
     return result
 
 
@@ -508,10 +514,10 @@ def public_matches(container, managed):
     )
 
 
-def validate_rendered_runtime(resources, values, settings, selected=ORDER):
+def validate_rendered_runtime(resources, values, settings, selected=ORDER, *, paired_recovery=False):
     """Check the exact manifests that Argo CD reads from the tag."""
     managed = public_environment(settings)
-    hooks = {owner + "-release-" + phase for phase, owner in hook_owners(selected).items()}
+    hooks = {owner + "-release-" + phase for phase, owner in hook_owners(selected, paired_recovery=paired_recovery).items()}
     expected = {("Deployment", name) for name in selected} | {("Job", name) for name in hooks}
     for row in resources:
         kind, name = row["kind"], row["metadata"]["name"]
@@ -865,7 +871,8 @@ def synced(app, record, deployments, settings=None):
         for resource in operation["syncResult"].get("resources", [])
         if resource.get("kind") == "Job"
     }
-    for phase, owner in hook_owners(record["selection"]["deploy"]).items():
+    paired = record.get("rollback", {}).get("paired", False)
+    for phase, owner in hook_owners(record["selection"]["deploy"], paired_recovery=paired).items():
         hook_type = "PreSync" if phase == "prepare" else "PostSync"
         if owner in deployments and (f"{owner}-release-{phase}", hook_type) not in hooks:
             return False
@@ -1062,6 +1069,9 @@ def recovery_marker(name):
 
 
 def evaluation_admission_tag(name, record, recovery_tag):
+    if name == OPS and record["selection"]["deploy"] == [OPS, RUNNER]:
+        # Ops never owns PostSync in a joint release, even if its sync completed.
+        return record["tag"]
     # A completed PostSync already restored admission. A new drain then needs a fresh ID.
     app = read_application(APPS[name], "rollback.application")
     operation = app["status"]["operationState"]
@@ -1099,29 +1109,7 @@ def evaluation_workload(name, files, record):
     return workload
 
 
-def rollback_service(name, record, checks, settings, evidence, cause):
-    """Publish one immutable recovery tag. Never undo another service or retry a rollback."""
-    revision = record["gitopsRevision"]
-    baseline = record["selection"]["baselines"][name]
-    run = int(os.environ["GITHUB_RUN_ID"])
-    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
-    version = (run, 2 * attempt - 1)
-    path = evidence.with_name("rollback-" + name + ".json")
-    report = {"service": name, "failedRevision": revision, "baseline": baseline, "cause": cause}
-
-    def log(state):
-        report["state"] = state
-        path.write_bytes(encoded(report))
-        print(json.dumps({"event": "service_rollback", **report}), flush=True)
-
-    def still_failed():
-        return (latest_services([name])[name] == (version, revision)
-                and failed_revision(name, revision, timed_out=cause == "ARGO_SYNC_TIMEOUT"))
-
-    if not still_failed():
-        log("skipped")
-        return
-    log("preparing")
+def recovery_baseline(name, baseline):
     previous = json.loads(git_bytes(ROOT, "show", baseline + ":release-record.json"))
     release.validate_receipt(previous)
     release.require(name in previous["selection"]["deploy"], "Unexpected rollback baseline")
@@ -1130,64 +1118,137 @@ def rollback_service(name, record, checks, settings, evidence, cause):
                          "--image-ids", "imageDigest=" + digest)
     release.require([row["imageId"]["imageDigest"] for row in result["images"]] == [digest],
                     "Previous ECR image is unavailable")
+    return previous
+
+
+def recovery_record(name, record, previous, tag, images, recovery):
+    revision = record["gitopsRevision"]
+    baseline = record["selection"]["baselines"][name]
     restored = {
-        **previous, "tag": release_tag(run, 2 * attempt),
+        **previous, "tag": tag, "images": images,
         "selection": {"deploy": [name], "build": [], "baselines": {name: revision}},
-        "rollback": {"restoredFrom": baseline, "failedRevision": revision, "failedSource": record["sourceSha"]},
+        "rollback": {"restoredFrom": baseline, "failedRevision": revision,
+                     "failedSource": record["sourceSha"], **recovery},
     }
-    # Re-render the previous tested source and require the exact deployed Base and Overlay.
-    if name in EVALUATION_PEER:
-        release.require(record["selection"]["deploy"] == [name], "Cannot roll back a paired release")
-        restored["images"] = {**record["images"], name: previous["images"][name]}
-        restored["rollback"]["admissionTag"] = evaluation_admission_tag(name, record, restored["tag"])
-        report["admissionTag"] = restored["rollback"]["admissionTag"]
-        settings = release_settings(ROOT, previous["sourceSha"])
     files = bundle(ROOT, restored, restored["tag"])
     old = tracked_files(ROOT, baseline, (f"{APP_PATH}/base/{name}", f"{EKS_OVERLAYS}/{name}"))
     candidate = service_files(files, name)
     if name in EVALUATION_PEER:
-        # Paired releases split the hooks. Standalone recovery always needs both.
+        # Compare workload settings independently of the recovery hooks.
         candidate = evaluation_workload(name, candidate, restored)
         old = evaluation_workload(name, old, previous)
     release.require(candidate == old, "Rollback settings differ from the installed release")
     files["source-checks.json"] = git_bytes(ROOT, "show", baseline + ":source-checks.json")
     restored["gitopsRevision"] = commit_tree(ROOT, files, base=baseline)
-    report.update(recoveryRevision=restored["gitopsRevision"], tag=APPS[name] + f"/v1.{run}.{2 * attempt}")
+    return restored
+
+
+def rollback_service(name, record, checks, settings, evidence, cause):
+    """Verify all recovery inputs before publishing. Only the last app may resume admission."""
+    revision = record["gitopsRevision"]
+    baselines = record["selection"]["baselines"]
+    joint = record["selection"]["deploy"] == [OPS, RUNNER]
+    run = int(os.environ["GITHUB_RUN_ID"])
+    patch = 2 * int(os.environ["GITHUB_RUN_ATTEMPT"])
+    tag = release_tag(run, patch)
+    # An interrupted release may have reused the previous attempt's Ops commit.
+    version = tuple(map(int, record["tag"].removeprefix(TAG_PREFIX + "v1.").split(".")))
+    expected = (version, revision)
+    latest = latest_services([OPS, RUNNER] if joint else [name])
+    both = joint and latest[RUNNER] == expected
+    failed_name = RUNNER if both else name
+    targets = [OPS, RUNNER] if both else [name]
+    path = evidence.with_name("rollback-evaluation.json" if joint else "rollback-" + name + ".json")
+    report = {"service": failed_name, "failedRevision": revision, "baseline": baselines[failed_name],
+              "cause": cause}
+    if joint:
+        report.update(baselines=baselines, restore=targets, restored=[])
+
+    def log(state):
+        report["state"] = state
+        path.write_bytes(encoded(report))
+        print(json.dumps({"event": "service_rollback", **report}), flush=True)
+
+    def still_failed():
+        return (latest_services([failed_name])[failed_name] == expected
+                and failed_revision(failed_name, revision, timed_out=cause == "ARGO_SYNC_TIMEOUT"))
+
+    if latest[name] != expected or not still_failed():
+        log("skipped")
+        return
+    log("preparing")
+    release.require(version < (run, patch), "Recovery tag superseded")
+    previous = {n: recovery_baseline(n, baselines[n]) for n in targets}
+    images = dict(record["images"])
+    recovery = {}
+    if name in EVALUATION_PEER:
+        recovery["admissionTag"] = evaluation_admission_tag(failed_name, record, tag)
+        report.update(recovery)
+        if both:
+            recovery.update(paired=True, opsSource=previous[OPS]["sourceSha"])
+        elif joint:
+            # No Runner tag was published. Retain the running Runner and its digest.
+            images[RUNNER] = recovery_baseline(RUNNER, baselines[RUNNER])["images"][RUNNER]
+    for n in targets:
+        images[n] = previous[n]["images"][n]
+    restored = {n: recovery_record(n, record, previous[n], tag, images, recovery) for n in targets}
+    gates = {n: release_settings(ROOT, previous[n]["sourceSha"]) if n in EVALUATION_PEER else settings
+             for n in targets}
+    report.update(recoveryRevision=restored[failed_name]["gitopsRevision"],
+                  tag=APPS[failed_name] + f"/v1.{run}.{patch}")
+    if joint:
+        report["recoveryRevisions"] = {n: restored[n]["gitopsRevision"] for n in targets}
+
+    def confirmed(n):
+        return (latest_services([n])[n] == ((run, patch), restored[n]["gitopsRevision"])
+                and service_ready(n, restored[n], gates[n]))
 
     def before_restore(names):
-        peer = EVALUATION_PEER.get(name)
-        check_installation([name, peer] if peer else names)
-        if peer:
+        target, = names
+        peer = EVALUATION_PEER.get(target)
+        check_installation([target, peer] if peer else names)
+        if both:
+            if target == OPS:
+                release.require(latest_services([OPS])[OPS] == expected and service_ready(OPS, record, settings),
+                                "Ops changed before joint rollback")
+            else:
+                release.require(confirmed(OPS), "Verify restored Ops before Runner rollback")
+        elif peer:
             ns, _, mapping = next(row for row in release.TARGETS if row[1] == peer)
             peer_revision, installed = live_baseline(ns, peer, mapping, for_rollback=True)
-            release.require(peer_revision == record["selection"]["baselines"][peer]
-                            and latest_services([peer])[peer][1] == peer_revision
-                            and installed["images"][peer] == restored["images"][peer],
-                            "Evaluation peer changed during rollback")
-            release.require(evaluation_admission_tag(name, record, restored["tag"]) == report["admissionTag"],
+            release.require(peer_revision == baselines[peer] and latest_services([peer])[peer][1] == peer_revision
+                            and installed["images"][peer] == images[peer], "Evaluation peer changed during rollback")
+        if peer:
+            release.require(evaluation_admission_tag(failed_name, record, tag) == report["admissionTag"],
                             "Evaluation admission phase changed")
         confirm_ci(record["sourceSha"], checks)
         release.require(still_failed(), "Deployment changed during rollback")
 
-    point_services(restored, [name], before_push=before_restore)
-    log("published")
-    deadline = time.monotonic() + 1200
-    while True:
-        ready = service_ready(name, restored, settings)
-        remaining = deadline - time.monotonic()
-        release.require(remaining > 0, "Rollback timed out")
-        if ready:
-            break
-        time.sleep(min(15, remaining))
-    release.require(latest_services([name])[name] == ((run, 2 * attempt), restored["gitopsRevision"]),
-                    "Recovery tag superseded")
+    for n in targets:
+        point_services(restored[n], [n], before_push=before_restore)
+        log("published")
+        deadline = time.monotonic() + 1200
+        while True:
+            ready = service_ready(n, restored[n], gates[n])
+            remaining = deadline - time.monotonic()
+            release.require(remaining > 0, "Rollback timed out")
+            if ready:
+                break
+            time.sleep(min(15, remaining))
+        release.require(latest_services([n])[n] == ((run, patch), restored[n]["gitopsRevision"]),
+                        "Recovery tag superseded")
+        if joint:
+            report["restored"].append(n)
+            log("restored")
+    if both:
+        release.require(confirmed(OPS), "Ops changed during joint rollback")
     log("verified")
 
 
 def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
     # Retain all installed digests in the receipt, but publish only this group.
     selected = [name for name in ORDER if name in images]
-    rollback = not retry and len(selected) == 1 and selected[0] in ROLLBACK_SERVICES
+    rollback = selected == [OPS, RUNNER] or (len(selected) == 1 and selected[0] in ROLLBACK_SERVICES)
     if retry:
         record = retry
         release.require(selected == [RUNNER] and images[RUNNER] == record["images"][RUNNER],
@@ -1252,8 +1313,8 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
         failed.set()
         cause = error.details["code"]
         if rollback and cause in ("ARGO_SYNC_FAILED", "ARGO_SYNC_TIMEOUT"):
-            with diagnostic_stage("rollback", APPS[selected[0]]):
-                rollback_service(selected[0], record, checks, settings, evidence, cause)
+            with diagnostic_stage("rollback", APPS[group[0]]):
+                rollback_service(group[0], record, checks, settings, evidence, cause)
         # Even a verified recovery must not promote the failed source to the web.
         raise
     evidence.write_bytes(encoded({**record, "verified": selected}))
