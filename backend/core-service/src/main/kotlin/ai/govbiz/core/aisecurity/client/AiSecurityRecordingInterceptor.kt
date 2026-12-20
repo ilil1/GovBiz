@@ -36,11 +36,16 @@ class AiSecurityRecordingInterceptor(
         try {
             require(raw.length <= 2048)
             val checks = json.readValue(raw, Array<AiSecurityCountPayload>::class.java).map {
+                // policy는 세부 사유를 포함한 합계다. 구버전의 차단과 분류되지 않은 건만 POLICY로 남긴다.
+                val detailed = it.toolNotAllowed.toLong() + it.invalidArgs
+                require(detailed in 0L..it.policy.toLong())
                 StageChecks(SecurityStage.valueOf(it.stage.uppercase()), it.checks, mapOf(
                     BlockReason.INSTRUCTION to it.instruction,
                     BlockReason.CREDENTIAL to it.credential,
                     BlockReason.PERSONAL to it.personal,
-                    BlockReason.POLICY to it.policy,
+                    BlockReason.POLICY to it.policy - detailed.toInt(),
+                    BlockReason.TOOL_NOT_ALLOWED to it.toolNotAllowed,
+                    BlockReason.INVALID_ARGS to it.invalidArgs,
                 ), it.nemo, it.presidio, it.masked, it.joint,
                     it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.detections,
                     it.person, it.address, it.bankAccount)

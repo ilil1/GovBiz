@@ -203,6 +203,8 @@ def _record(
     stage: Stage, reason: str | None, *, nemo: bool = False, presidio: bool = False, kinds: set[str] | None = None,
 ) -> None:
     checks = _checks.get()
+    # 기존 요약과 헤더에서 policy는 합계다. O4용 세부 사유는 그중 해당하는 건수만 전달한다.
+    category = "policy" if reason in ("toolNotAllowed", "invalidArgs") else reason
     with _lock:
         if checks is not None:
             counts = checks.setdefault(stage, Counter())
@@ -220,9 +222,11 @@ def _record(
                 counts["masked"] += 1
             if reason:
                 counts[reason] += 1
-        if reason:
+                if category != reason:
+                    counts[category] += 1
+        if category:
             _counts[stage] += 1
-            _counts[reason] += 1
+            _counts[category] += 1
     if reason:
         logging.getLogger(__name__).warning("ai_security_block stage=%s reason=%s", stage, reason)
         raise SecurityBlocked()
@@ -304,14 +308,13 @@ async def inspect_text(
 
 async def inspect_tool_call(call: dict, schemas: list[dict]) -> None:
     """도구 실행 전 허용 목록·인자 계약과 모델이 작성한 인자 내용을 한 건으로 검사한다."""
-    if not await ai_guardrails.allows_call(call, schemas):
-        _record("tool_call", "policy", nemo=True)
-    text = "\n\0\n".join(part for _, part in _text_fields(call["args"]))
-    reason = None
-    if _secret.search(text):
-        reason = "credential"
-    elif text and not await ai_guardrails.allows_text(text, output=False):
-        reason = "instruction"
+    reason = await ai_guardrails.tool_call_block_reason(call, schemas)
+    if reason is None:
+        text = "\n\0\n".join(part for _, part in _text_fields(call["args"]))
+        if _secret.search(text):
+            reason = "credential"
+        elif text and not await ai_guardrails.allows_text(text, output=False):
+            reason = "instruction"
     _record("tool_call", reason, nemo=True)
 
 

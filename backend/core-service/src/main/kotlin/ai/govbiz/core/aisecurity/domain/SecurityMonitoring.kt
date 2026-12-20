@@ -22,7 +22,7 @@ enum class SecurityFeature {
 }
 
 enum class SecurityStage { INPUT, DOCUMENT, TOOL_CALL, TOOL, OUTPUT }
-enum class BlockReason { INSTRUCTION, CREDENTIAL, PERSONAL, POLICY }
+enum class BlockReason { INSTRUCTION, CREDENTIAL, PERSONAL, POLICY, TOOL_NOT_ALLOWED, INVALID_ARGS }
 enum class SecurityEngine { GOVBIZ, NEMO, PRESIDIO, CHEEZONE }
 enum class SecurityEventType { BLOCK, DETECTION }
 enum class ReviewVerdict { CONFIRMED, FALSE_POSITIVE, DEFERRED }
@@ -57,9 +57,12 @@ data class StageChecks(
         require(blocked.values.sumOf { it.toLong() } + masked <= checks)
         require(blocked.values.sumOf { it.toLong() } + cheezone + cheezoneIncomplete <= checks)
         require(stage == SecurityStage.OUTPUT || blocked.getOrDefault(BlockReason.PERSONAL, 0) == 0)
-        val policy = blocked.getOrDefault(BlockReason.POLICY, 0)
-        require(policy == 0 || (stage == SecurityStage.TOOL_CALL || stage == SecurityStage.TOOL) && policy <= nemo)
-        require(nemo == 0 || policy.toLong() + blocked.getOrDefault(BlockReason.INSTRUCTION, 0) <= nemo)
+        val callViolations = blocked.getOrDefault(BlockReason.TOOL_NOT_ALLOWED, 0).toLong() +
+            blocked.getOrDefault(BlockReason.INVALID_ARGS, 0)
+        require(callViolations == 0L || stage == SecurityStage.TOOL_CALL)
+        val policy = blocked.getOrDefault(BlockReason.POLICY, 0) + callViolations
+        require(policy == 0L || (stage == SecurityStage.TOOL_CALL || stage == SecurityStage.TOOL) && policy <= nemo)
+        require(nemo == 0 || policy + blocked.getOrDefault(BlockReason.INSTRUCTION, 0) <= nemo)
         require(presidio == 0 || blocked.getOrDefault(BlockReason.PERSONAL, 0) <= presidio)
     }
 
@@ -73,6 +76,7 @@ data class StageChecks(
 
     // 구버전 AI가 보낸 검사에는 엔진 카운터가 없다. 새 엔진의 실적으로 소급하지 않는다.
     fun engine(reason: BlockReason): SecurityEngine = when (reason) {
+        BlockReason.TOOL_NOT_ALLOWED, BlockReason.INVALID_ARGS -> SecurityEngine.NEMO
         BlockReason.INSTRUCTION, BlockReason.POLICY -> if (nemo > 0) SecurityEngine.NEMO else SecurityEngine.GOVBIZ
         BlockReason.PERSONAL -> if (presidio > 0) SecurityEngine.PRESIDIO else SecurityEngine.GOVBIZ
         BlockReason.CREDENTIAL -> SecurityEngine.GOVBIZ

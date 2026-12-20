@@ -264,8 +264,10 @@ classify(nano, 구조화) ─┬─ PRODUCT_HELP·SEARCH·PROGRAM_QUESTION·OUT_
   Core `GET /internal/v1/assistant/tools/*`를 `X-Internal-Token`(공유 비밀)과 `X-Assistant-Tool-Token`(계정 묶음 단기 토큰)으로 부릅니다.
   전부 읽기 전용이고 결과는 개인정보·URL을 다시 가리고 600자로 잘라 `<data>`로만 씁니다. 도구 실패는 예외가 아니라 `toolCalls[].ok=false`와
   강등된 문장("지금은 자료를 확인하지 못했어요")입니다.
-- `plan`은 같은 도구·같은 인자 반복과 모르는 도구를 버리고 질문당 최대 3회(`ASSISTANT_AGENT_MAX_TOOL_CALLS`)만 실행합니다.
-  실패한 도구 뒤나 상한에 닿으면 다시 계획하지 않고 지금 자료로 답합니다.
+- `plan`은 같은 도구와 인자의 반복을 제외하고 질문당 호출 수를 기본 3회(`ASSISTANT_AGENT_MAX_TOOL_CALLS`)로 제한합니다.
+  `run_tools`에서는 NeMo Guardrails가 실행 대상의 등록 여부와 인자 형식을 검사합니다.
+  미등록 도구나 잘못된 인자를 발견하면 해당 묶음의 도구를 하나도 실행하지 않고 422로 응답합니다.
+  실행을 시작한 뒤 도구가 실패하거나 상한에 닿으면 다시 계획하지 않고 지금 자료로 답합니다.
 - `answer`는 카드의 `kind`·`id`·`reason`만 내고, 제목·부제·경로는 `verify`가 도구 결과에서 채웁니다. 도구 결과에 없는 id가 하나라도 있으면
   답을 한 번 다시 만들고, 그래도 실패하면 카드 없이 문장만 남깁니다. `navigation`은 허용 목록(`/app/partners`, `/app/saved-programs`,
   `/app/proposals`, `/app/profile`, `/app/chat`)에서만 고릅니다.
@@ -1084,7 +1086,7 @@ Discovery configuration 응답은 두 값을 Core에 알려 Core read timeout(�
 
 [검사 규칙과 한계](../../docs/ai-input-privacy.md#ai-서비스의-요청응답-검사와-운영-통계)를 참고한다.
 FastAPI가 시작할 때 NeMo Guardrails를 초기화하며 종료 시 작업 큐를 닫는다. 기존 OpenAI 호출은 그대로 유지한다.
-NeMo는 입력·출력 패턴과 도구 인자 스키마, 요청과 응답의 연결을 검사한다.
+NeMo는 입력·출력 패턴과 도구 등록 여부, 인자 스키마, 호출과 응답의 연결을 검사한다.
 Presidio AnalyzerEngine이 기존 패턴과 [ChungRyeung의 KoMask](https://huggingface.co/chungryeung/korean-pii-koelectra-small-ner-komask) 인식기를 함께 실행한다.
 한국어 NER 모델은 자체 토크나이저를 사용하며 이름, 상세 주소, 계좌번호 후보에 한국어 문맥 규칙을 적용한다.
 공고 질의·도우미 대화와 도구 결과의 개인정보는 AnonymizerEngine으로 가리고 주요 답변에 탐지되면 차단한다.
@@ -1108,6 +1110,8 @@ CheezOne은 질문, 공고 제목·본문, 신청서 문구처럼 읽을 수 있
 
 검사를 수행한 HTTP 응답의 `X-GovBiz-AI-Security`에 단계별로 전체 검사 수(`checks`),
 엔진별 검사 참여 수(`nemo`, `presidio`, `cheezone`), 두 엔진 이상의 공동 검사 수(`joint`), 마스킹한 결과 수(`masked`)와 사유별 차단 수를 담는다.
+도구 규칙 위반 합계(`policy`) 중 미등록 도구 호출(`toolNotAllowed`)과 인자 형식 오류(`invalidArgs`)를 구분한다.
+NeMo가 반환한 위반 유형으로 분류하며 세부 건수를 합계에 다시 더하지 않는다.
 세 엔진이 같은 검사를 해도 전체 검사와 공동 검사는 각각 한 건이다. CheezOne은 완료한 검사 시간 합계(`cheezoneMs`),
 미완료 수(`cheezoneIncomplete`), 탐지 점수 목록(`detections`, 0~10,000 단위)을 별도로 전달한다.
 같은 단계에서 서로 다른 검사를 한 경우는 공동 검사에 포함하지 않는다. 공동 검사가 없어도 `joint`는 0으로 보낸다.

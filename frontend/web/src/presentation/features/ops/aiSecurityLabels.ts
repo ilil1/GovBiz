@@ -9,7 +9,8 @@ export const stageNames: Record<SecurityEvent['stage'], string> = {
 }
 export const reasonNames: Record<SecurityEvent['reason'], string> = {
   INSTRUCTION: '지시 변경·내부 지침 노출', CREDENTIAL: '인증정보', PERSONAL: '답변 내 개인정보',
-  POLICY: '도구 호출·응답 규칙 위반',
+  TOOL_NOT_ALLOWED: '미등록 도구 호출', INVALID_ARGS: '도구 인자 형식 오류',
+  POLICY: '기타 도구 호출·응답 규칙 위반',
 }
 export const engineNames: Record<SecurityEvent['engine'], string> = {
   NEMO: 'NeMo Guardrails', PRESIDIO: 'Presidio', GOVBIZ: 'GovBiz 자체 규칙', CHEEZONE: 'CheezOne',

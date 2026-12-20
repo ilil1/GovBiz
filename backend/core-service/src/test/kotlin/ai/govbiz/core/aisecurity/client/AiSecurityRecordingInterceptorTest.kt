@@ -41,6 +41,7 @@ class AiSecurityRecordingInterceptorTest {
     private val at = LocalDateTime.now(clock)
     private fun counts(stage: SecurityStage, personal: Int = 0) = StageChecks(stage, 1, mapOf(
         BlockReason.INSTRUCTION to 0, BlockReason.CREDENTIAL to 0, BlockReason.PERSONAL to personal, BlockReason.POLICY to 0,
+        BlockReason.TOOL_NOT_ALLOWED to 0, BlockReason.INVALID_ARGS to 0,
     ))
 
     @Test
@@ -79,6 +80,29 @@ class AiSecurityRecordingInterceptorTest {
             counts(SecurityStage.TOOL).copy(checks = 2, nemo = 2, presidio = 1, masked = 1, joint = 1),
             counts(SecurityStage.OUTPUT, 1).copy(presidio = 1),
         ), null)
+    }
+
+    @Test
+    fun attributesEachToolCallBlockToOneReasonBeforeReturning422() {
+        val url = "http://ai.test/internal/v1/assistant/agent"
+        val cases = mapOf(
+            "" to BlockReason.POLICY,
+            ""","toolNotAllowed":1""" to BlockReason.TOOL_NOT_ALLOWED,
+            ""","invalidArgs":1""" to BlockReason.INVALID_ARGS,
+        )
+        val review = Base64.getEncoder().encodeToString("""{"question":"모집 현황"}""".toByteArray())
+        for (detail in cases.keys) {
+            server.expect(requestTo(url)).andRespond(withStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+                .header("X-GovBiz-AI-Security", """[{"stage":"tool_call","checks":2,"nemo":2,"joint":0,"policy":1$detail}]""")
+                .header("X-GovBiz-AI-Review", review))
+        }
+        val base = counts(SecurityStage.TOOL_CALL)
+        for (reason in cases.values) {
+            assertThrows(HttpClientErrorException::class.java) { client.post().uri(url).retrieve().toBodilessEntity() }
+            val check = base.copy(checks = 2, blocked = base.blocked + (reason to 1), nemo = 2, joint = 0)
+            Mockito.verify(repository).record(at, SecurityFeature.ASSISTANT, listOf(check), null,
+                SecurityReviewContext("모집 현황", null, SecurityAnswerState.NOT_GENERATED))
+        }
     }
 
     @Test
@@ -166,6 +190,9 @@ class AiSecurityRecordingInterceptorTest {
             """[{"stage":"tool","checks":1,"masked":1}]""",
             """[{"stage":"tool","checks":1,"presidio":1,"masked":1,"nemo":1,"policy":1}]""",
             """[{"stage":"input","checks":1,"nemo":1,"policy":1}]""",
+            """[{"stage":"tool","checks":1,"nemo":1,"policy":1,"toolNotAllowed":1}]""",
+            """[{"stage":"tool_call","checks":1,"policy":1,"invalidArgs":1}]""",
+            """[{"stage":"tool_call","checks":2,"nemo":2,"policy":1,"toolNotAllowed":1,"invalidArgs":1}]""",
             """[{"stage":"output","checks":1,"presidio":2}]""",
             """[{"stage":"input","checks":1,"presidio":1,"person":2}]""",
             """[{"stage":"tool","checks":3,"nemo":2,"presidio":1,"joint":-1}]""",

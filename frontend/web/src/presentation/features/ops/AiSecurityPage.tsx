@@ -125,7 +125,7 @@ function ProtectionStats({ protection, saving, onReview }: {
     <div className="sec-engines">
       <div>
         <h3>NeMo Guardrails</h3>
-        <p className="sec-note">지시 변경과 내부 지침 노출, 도구 호출 인자와 응답 일치를 검사합니다.</p>
+        <p className="sec-note">지시 변경과 내부 지침 노출을 검사합니다. 도구 실행 전에는 등록 여부와 인자 형식을, 실행 후에는 호출과 응답이 일치하는지 확인합니다.</p>
         <dl>
           <div><dt>검사 참여</dt><dd>{number(nemoChecks)}건</dd></div>
           <div><dt>차단</dt><dd>{number(blocks.NEMO)}건</dd></div>
@@ -247,11 +247,14 @@ function Reasons({ reasons }: { reasons: SecurityOverview['reasons'] }) {
   const total = Object.values(reasons).reduce((n, v) => n + v, 0)
   return <section className={styles.card} aria-label="차단 사유">
     <h2>차단 사유</h2>
-    <dl className="sec-reasons">{(Object.keys(reasonNames) as (keyof typeof reasonNames)[]).map(key =>
-      <div key={key}>
-        <div className="sec-row"><dt>{reasonNames[key]}</dt><dd>{number(reasons[key])}건</dd></div>
-        <div className="sec-track"><span style={{ width: total ? reasons[key] / total * 100 + '%' : 0 }} /></div>
-      </div>)}
+    <dl className="sec-reasons">{(Object.keys(reasonNames) as (keyof typeof reasonNames)[]).map(key => {
+      const count = reasons[key]
+      if (count == null) return null
+      return <div key={key}>
+        <div className="sec-row"><dt>{reasonNames[key]}</dt><dd>{number(count)}건</dd></div>
+        <div className="sec-track"><span style={{ width: total ? count / total * 100 + '%' : 0 }} /></div>
+      </div>
+    })}
     </dl>
     <p className="sec-note">검사마다 처음 감지한 차단 사유를 한 건으로 집계합니다.</p>
   </section>

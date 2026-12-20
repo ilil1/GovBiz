@@ -205,6 +205,27 @@ class AiSecurityRepositoryIntegrationTest {
     }
 
     @Test
+    fun toolCallReasonsFilterIndividualEventsWithoutChangingNemoTotals() {
+        val day = LocalDate.of(2006, 4, 17)
+        val reasons = listOf(BlockReason.TOOL_NOT_ALLOWED, BlockReason.INVALID_ARGS, BlockReason.POLICY)
+        for (reason in reasons) {
+            repository.record(day.atTime(10, 0), SecurityFeature.ASSISTANT, listOf(
+                StageChecks(SecurityStage.TOOL_CALL, 1, mapOf(reason to 1), nemo = 1, joint = 0),
+            ), null)
+        }
+        for (reason in reasons) {
+            val view = service.overview(1, day, 1, null, SecurityStage.TOOL_CALL, reason, null)
+            val payload = json.readTree(json.writeValueAsString(SecurityMonitoringResponse.from(view)))
+            assertEquals(1L, view.matching)
+            assertEquals(reason, view.events.single().reason)
+            assertEquals(1L, payload["reasons"][reason.name].asLong())
+            assertEquals("NEMO", payload["events"][0]["engine"].asString())
+            assertEquals(3L, payload["protection"]["blocks"]["NEMO"].asLong())
+            assertEquals(3L, view.daily.getValue(day).blocked)
+        }
+    }
+
+    @Test
     fun sumsExplicitJointChecksAndDoesNotReportPartialLegacyTotals() {
         val day = LocalDate.of(2006, 6, 10)
         val at = day.atTime(12, 0)

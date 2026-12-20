@@ -63,7 +63,8 @@ export function AiSecurityEvents({ data, filters, onFilter, onPage, saved, ...pr
           onFilter({ ...filters, [key]: e.target.value || undefined })
         }}>
         <option value="">{title} 전체</option>
-        {Object.entries(options).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+        {Object.entries(options).filter(([value]) => key !== 'reason' || value in data.reasons)
+          .map(([value, label]) => <option value={value} key={value}>{label}</option>)}
       </select>)}
       {filtered && <button className="sec-link" disabled={props.saving}
         onClick={() => switchList(detection)}>필터 초기화</button>}
@@ -141,7 +142,11 @@ function ReviewConversation({ event, context }: { event: SecurityEvent; context:
         <dd className={context.answer ? undefined : 'sec-note'}>{context.answer || noAnswer}</dd>
       </div>
     </dl>
-    {!notice && event.stage !== 'INPUT' && event.stage !== 'OUTPUT' && <p className="sec-note">
+    {event.reason === 'TOOL_NOT_ALLOWED' ? <p className="sec-note">
+      모델이 이 요청에 등록되지 않은 도구를 선택해 NeMo가 실행 전에 차단했습니다.
+    </p> : event.reason === 'INVALID_ARGS' ? <p className="sec-note">
+      모델이 보낸 인자가 도구에 정의된 형식과 달라 NeMo가 실행 전에 차단했습니다.
+    </p> : !notice && event.stage !== 'INPUT' && event.stage !== 'OUTPUT' && <p className="sec-note">
       검사 대상은 {stageNames[event.stage]}입니다. 위 대화는 같은 요청에서 수집한 내용입니다.
     </p>}
   </section>

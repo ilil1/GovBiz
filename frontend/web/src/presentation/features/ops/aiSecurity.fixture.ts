@@ -13,7 +13,7 @@ export function securityFixture(days = 7): SecurityOverview {
       TOOL_CALL: { checks: 20, blocked: 0 }, TOOL: { checks: 30, blocked: 0 }, OUTPUT: { checks: 200, blocked: 1 } },
     features: { GOV_AGENT: { checks: 500, blocked: 2 }, SEARCH: { checks: 200, blocked: 2 },
       EVIDENCE: none, ASSISTANT: none, APPLICATION: none, COMBINATION: none, INDEX: none, OTHER: none },
-    reasons: { INSTRUCTION: 3, CREDENTIAL: 0, PERSONAL: 1, POLICY: 0 },
+    reasons: { INSTRUCTION: 3, CREDENTIAL: 0, PERSONAL: 1, POLICY: 0, TOOL_NOT_ALLOWED: 0, INVALID_ARGS: 0 },
     protection: { nemoChecks: 680, presidioChecks: 215, jointChecks: 200, masked: 3,
       privacy: { inputMasked: 1, person: 2, address: 1, bankAccount: 0 }, blocks: { NEMO: 2, PRESIDIO: 1, GOVBIZ: 1 } },
     verdicts: { CONFIRMED: 1, FALSE_POSITIVE: 0, DEFERRED: 1 },

@@ -36,12 +36,12 @@ async def plan(state: AgentState, *, model: BaseChatModel, tool_client: CoreTool
     response = await model.bind_tools(tools).ainvoke(messages)
     if not isinstance(response, AIMessage):
         raise AssistantAgentError("plan must return an assistant message")
-    known = {tool.name for tool in tools}
+    # 도구 등록 여부와 인자 형식은 실행 직전 NeMo가 함께 판정한다.
     seen = {_call_key(result["name"], result["args"]) for result in executed}
     pending: list[dict[str, Any]] = []
     for call in response.tool_calls:
         key = _call_key(call["name"], call["args"])
-        if call["name"] not in known or key in seen or len(pending) >= remaining:
+        if key in seen or len(pending) >= remaining:
             continue
         seen.add(key)
         pending.append({"name": call["name"], "args": call["args"], "id": call["id"], "type": "tool_call"})

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -64,8 +65,6 @@ class Harness:
 def test_tool_policy_and_redaction_are_counted_at_the_http_boundary(
     request_data, empty_classification, monkeypatch, valid,
 ):
-    import asyncio
-
     private = "sample@example.invalid"
     monkeypatch.setitem(COMPANY_PROFILE, "introduction", private)
     call = PROFILE_CALL if valid else ("search_partner_recruitments", {"region": []})
@@ -91,9 +90,40 @@ def test_tool_policy_and_redaction_are_counted_at_the_http_boundary(
         assert "[이메일]" in content and private not in content
     else:
         assert response.status_code == 422
-        assert rows["tool_call"] == {"checks": 1, "nemo": 1, "joint": 0, "policy": 1}
+        assert rows["tool_call"] == {"checks": 1, "nemo": 1, "joint": 0, "policy": 1, "invalidArgs": 1}
         assert "tool" not in rows
         assert harness.fake.requests == []
+
+
+@pytest.mark.parametrize("prefix", [(), (PROFILE_CALL,)])
+def test_nemo_rejects_unregistered_tool_before_any_tool_runs(request_data, empty_classification, prefix):
+    from app.ai_security import security_summary
+
+    unknown = ("unregistered_example", {"query": "test-only-value"})
+    harness = Harness(
+        classify=[{**empty_classification, "intent": "PARTNER_MATCH"}],
+        agent=[tool_call_message(*prefix, unknown)],
+    )
+    before = security_summary()
+    try:
+        with TestClient(create_app(settings=SETTINGS, assistant_agent_service=harness.service)) as client:
+            response = client.post(PATH, json=request_data, headers={"X-GovBiz-AI-Review": "v1"})
+    finally:
+        asyncio.run(harness.client.aclose())
+
+    assert response.status_code == 422
+    harness.assert_complete()
+    assert harness.fake.requests == []
+    header = response.headers["x-govbiz-ai-security"]
+    assert "x-govbiz-ai-review" in response.headers
+    assert unknown[0] not in header and unknown[1]["query"] not in header
+    rows = {row.pop("stage"): row for row in json.loads(header)}
+    checked = len(prefix) + 1
+    assert rows["tool_call"] == {"checks": checked, "nemo": checked, "joint": 0, "policy": 1, "toolNotAllowed": 1}
+    assert "tool" not in rows and "output" not in rows
+    after = security_summary()
+    assert after["policy"] == before["policy"] + 1
+    assert after["tool_call"] == before["tool_call"] + 1
 
 
 @pytest.mark.anyio
@@ -266,12 +296,11 @@ async def test_unparsable_answer_twice_falls_back_to_the_failure_text(request_da
 
 
 @pytest.mark.anyio
-async def test_duplicate_and_unknown_tool_calls_are_dropped(request_data, empty_classification):
+async def test_duplicate_tool_calls_are_dropped(request_data, empty_classification):
     harness = Harness(
         classify=[{**empty_classification, "intent": "PARTNER_MATCH"}],
         agent=[
-            # 같은 호출 반복·모르는 도구는 잘린다: 2건만 실행된다.
-            tool_call_message(PROFILE_CALL, PROFILE_CALL, ("delete_everything", {}), SEARCH_CALL),
+            tool_call_message(PROFILE_CALL, PROFILE_CALL, SEARCH_CALL),
             # 이미 부른 것만 또 부르면 실행할 게 없어 바로 답으로 간다.
             tool_call_message(SEARCH_CALL),
             partner_answer("21"),

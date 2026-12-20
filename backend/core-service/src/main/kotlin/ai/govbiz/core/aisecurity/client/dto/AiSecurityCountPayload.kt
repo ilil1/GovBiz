@@ -9,6 +9,8 @@ data class AiSecurityCountPayload(
     val credential: Int = 0,
     val personal: Int = 0,
     val policy: Int = 0,
+    val toolNotAllowed: Int = 0,
+    val invalidArgs: Int = 0,
     val nemo: Int = 0,
     val presidio: Int = 0,
     val masked: Int = 0,

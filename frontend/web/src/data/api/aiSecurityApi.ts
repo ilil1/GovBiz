@@ -4,11 +4,15 @@ import { coreFetch } from './coreFetch'
 
 const feature = z.enum(['GOV_AGENT', 'SEARCH', 'EVIDENCE', 'ASSISTANT', 'APPLICATION', 'COMBINATION', 'INDEX', 'OTHER'])
 const stage = z.enum(['INPUT', 'DOCUMENT', 'TOOL_CALL', 'TOOL', 'OUTPUT'])
-const reason = z.enum(['INSTRUCTION', 'CREDENTIAL', 'PERSONAL', 'POLICY'])
 const blockingEngine = z.enum(['NEMO', 'PRESIDIO', 'GOVBIZ'])
 const eventType = z.enum(['BLOCK', 'DETECTION'])
 const verdict = z.enum(['CONFIRMED', 'FALSE_POSITIVE', 'DEFERRED'])
 const count = z.number().int().nonnegative()
+const reasons = z.strictObject({
+  INSTRUCTION: count, CREDENTIAL: count, PERSONAL: count, POLICY: count,
+  TOOL_NOT_ALLOWED: count.optional(), INVALID_ARGS: count.optional(),
+})
+const reason = reasons.keyof()
 const id = z.string().regex(/^[1-9][0-9]*$/)
 const timestamp = z.iso.datetime({ offset: true })
 const totals = z.object({ checks: count, blocked: count })
@@ -29,7 +33,7 @@ const overview = z.object({
   daily: z.array(totals.extend({ date: z.iso.date() })),
   stages: z.record(stage, totals),
   features: z.record(feature, totals),
-  reasons: z.record(reason, count),
+  reasons,
   protection: z.object({
     nemoChecks: count, presidioChecks: count, jointChecks: count.nullish(), masked: count, blocks: z.record(blockingEngine, count),
     privacy: z.object({ inputMasked: count, person: count, address: count, bankAccount: count }).optional(),
@@ -91,6 +95,7 @@ export async function getSecurityOverview(
   const blocked = data.daily.reduce((n, day) => n + day.blocked, 0)
   const { nemoChecks, presidioChecks, jointChecks, masked, blocks, cheezone } = data.protection
   const { privacy } = data.protection
+  const toolCallBlocks = (data.reasons.TOOL_NOT_ALLOWED ?? 0) + (data.reasons.INVALID_ARGS ?? 0)
   const inputMasked = privacy?.inputMasked ?? 0
   const modelChecks = cheezone?.checks ?? 0
   const detectionList = query.filters.eventType === 'DETECTION'
@@ -113,6 +118,7 @@ export async function getSecurityOverview(
     || (jointChecks != null && (jointChecks < modelChecks || jointChecks > Math.min(nemoChecks, presidioChecks + modelChecks)
       || nemoChecks - jointChecks > checks - presidioChecks))
     || blocks.NEMO > nemoChecks || blocks.PRESIDIO + masked > presidioChecks
+    || toolCallBlocks > Math.min(blocks.NEMO, data.stages.TOOL_CALL.blocked)
     || blocks.GOVBIZ + blocks.NEMO + blocks.PRESIDIO !== blocked
     || inputMasked > masked || inputMasked > data.stages.INPUT.checks - data.stages.INPUT.blocked
     || (privacy && Math.max(privacy.person, privacy.address, privacy.bankAccount) > presidioChecks)

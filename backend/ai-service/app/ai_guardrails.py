@@ -11,7 +11,7 @@ from hashlib import sha256
 os.environ["NEMO_GUARDRAILS_NO_USAGE_STATS"] = "1"
 
 from nemoguardrails import Guardrails, RailsConfig
-from nemoguardrails.rails.llm.options import RailStatus, RailType
+from nemoguardrails.rails.llm.options import RailStatus, RailType, ToolViolationType
 from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer, RecognizerRegistry, RecognizerResult
 from presidio_analyzer.nlp_engine import NoOpNlpEngine
 from app.korean_pii import KoreanPiiRecognizer, TYPES
@@ -74,11 +74,23 @@ def tool_message(call: dict) -> dict:
     }]}
 
 
-async def allows_call(call: dict, schemas: list[dict]) -> bool:
+async def tool_call_block_reason(call: dict, schemas: list[dict]) -> str | None:
     result = await _check(
         [tool_message(call)], rail_types=[RailType.TOOL_CALL], tools=schemas,
     )
-    return result.status == RailStatus.PASSED
+    if result.status == RailStatus.PASSED:
+        return None
+    # 호출을 한 건씩 검사한다. 모델이 작성한 이름·인자나 판정 원문은 통계로 보내지 않는다.
+    if result.tool_violations:
+        violation = result.tool_violations[0].violation_type
+        if violation == ToolViolationType.TOOL_NOT_ALLOWED:
+            return "toolNotAllowed"
+        if violation in (
+            ToolViolationType.ARGUMENTS_INVALID, ToolViolationType.UNEXPECTED_ARGUMENTS,
+            ToolViolationType.MALFORMED_ARGUMENTS,
+        ):
+            return "invalidArgs"
+    return "policy"
 
 
 async def allows_result(call: dict, message_id: str, name: str | None, content: str) -> bool:

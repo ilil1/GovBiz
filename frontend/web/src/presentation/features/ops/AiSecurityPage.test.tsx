@@ -25,6 +25,52 @@ function metric(label: string) {
 }
 
 describe('AI 보안 모니터링', () => {
+  it('NeMo의 미등록 도구와 인자 오류를 구분하고 사유별로 차단 이력을 검토한다', async () => {
+    const data = securityFixture()
+    data.stages.DOCUMENT.blocked = 0
+    data.stages.TOOL_CALL.blocked = 2
+    data.reasons.INSTRUCTION = 1
+    data.reasons.TOOL_NOT_ALLOWED = data.reasons.INVALID_ARGS = 1
+    data.features.SEARCH = { checks: 180, blocked: 0 }
+    data.features.ASSISTANT = { checks: 20, blocked: 2 }
+    const { fetch } = mount(url => {
+      if (url.endsWith('/reviews')) return response([])
+      if (url.endsWith('/context')) return response({ question: '모집 현황', answerState: 'NOT_GENERATED' })
+      const reason = new URL(url, 'http://localhost').searchParams.get('reason')
+      if (!reason) return response(data)
+      return response({ ...data, matching: 1, events: [{
+        ...data.events[1], feature: 'ASSISTANT', stage: 'TOOL_CALL', engine: 'NEMO', reason,
+      }] })
+    })
+    const filter = await screen.findByRole('combobox', { name: '사유' })
+    expect(metric('미등록 도구 호출')).toBe('1건')
+    expect(metric('도구 인자 형식 오류')).toBe('1건')
+    expect(metric('기타 도구 호출·응답 규칙 위반')).toBe('0건')
+    fireEvent.change(filter, { target: { value: 'TOOL_NOT_ALLOWED' } })
+    await screen.findByText('미등록 도구 호출', { selector: 'strong' })
+    expect(fetch.mock.calls.at(-1)?.[0]).toContain('reason=TOOL_NOT_ALLOWED')
+    expect(screen.getByText('도구 호출 · NeMo Guardrails')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '검토' }))
+    await screen.findByText(/등록되지 않은 도구를 선택해/)
+    expect(screen.getByText('답변을 생성하기 전에 차단했습니다.')).toBeTruthy()
+    fireEvent.change(screen.getByRole('combobox', { name: '사유' }), { target: { value: 'INVALID_ARGS' } })
+    await screen.findByText('도구 인자 형식 오류', { selector: 'strong' })
+    expect(fetch.mock.calls.at(-1)?.[0]).toContain('reason=INVALID_ARGS')
+    expect(metric('전체 차단')).toBe('4건')
+  })
+
+  it('세부 사유가 없는 구버전 응답에서는 기존 도구 차단만 표시한다', async () => {
+    const data = securityFixture()
+    data.reasons = { INSTRUCTION: 2, PERSONAL: 1, CREDENTIAL: 0, POLICY: 1 }
+    data.stages.DOCUMENT.blocked--
+    data.stages.TOOL_CALL.blocked++
+    mount(() => response(data))
+    const filter = await screen.findByRole('combobox', { name: '사유' })
+    expect(within(filter).queryByText('미등록 도구 호출')).toBeNull()
+    expect(metric('기타 도구 호출·응답 규칙 위반')).toBe('1건')
+    expect(metric('전체 차단')).toBe('4건')
+  })
+
   it('CheezOne의 탐지 전용 이력을 따로 조회하고 오탐을 저장해도 차단 통계는 유지한다', async () => {
     const data = securityFixture()
     const cheezone = {
