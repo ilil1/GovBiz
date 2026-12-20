@@ -1,0 +1,33 @@
+import pytest
+
+from app import korean_pii
+from app.ai_guardrails import mask_tool_text, personal_data
+from app.assistant_agent.tools import sanitize
+
+
+@pytest.mark.parametrize("text", [
+    "서울시 강남구에서 지원합니다.", "서울경제진흥원에서 운영합니다.",
+    "신청자 이름을 어디에 적나요?", "공고 번호 123456789012입니다.",
+    "행사장: 서울시 강남구 가상로 55",
+])
+def test_public_context(text):
+    assert not personal_data(text)
+
+
+def test_private_address_and_account_context():
+    assert sanitize("집 주소는 서울시 마포구 예시길 123입니다.") == "집 주소는 [상세주소]입니다."
+    assert mask_tool_text("계좌번호 1000123456789") == "계좌번호 [계좌번호]"
+
+
+def test_names_after_window_and_in_excerpt():
+    text = "지원사업에 참여합니다. " * 80 + "신청자 김철수입니다."
+    assert mask_tool_text(text).endswith("신청자 [이름]입니다.")
+    assert "철수" not in mask_tool_text(text, span=(text.index("철수"), len(text)))
+
+
+def test_model_error_does_not_return_unchecked_text(monkeypatch):
+    def unavailable():
+        raise RuntimeError("model unavailable")
+    monkeypatch.setattr(korean_pii, "load_model", unavailable)
+    with pytest.raises(RuntimeError, match="unavailable"):
+        mask_tool_text("신청자 김철수입니다.")

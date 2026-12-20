@@ -116,12 +116,31 @@ class AiSecurityRepositoryIntegrationTest {
     }
 
     @Test
+    fun maskedInputAndOverlappingTypesAccumulateOncePerCheck() {
+        val day = LocalDate.of(2006, 3, 15)
+        repeat(2) {
+            repository.record(day.atTime(9, it), SecurityFeature.EVIDENCE, listOf(
+                StageChecks(SecurityStage.INPUT, 1, emptyMap(), nemo = 1, presidio = 1, masked = 1,
+                    joint = 1, cheezone = 1, person = 1, address = 1, bankAccount = 1),
+            ), null)
+        }
+        val result = service.overview(7, day, 1, null, null, null, null)
+        val protection = SecurityMonitoringResponse.from(result).protection
+        assertEquals(2L, protection.masked)
+        assertEquals(2L, protection.privacy.inputMasked)
+        assertEquals(2L, protection.privacy.bankAccount)
+        assertEquals(2L, protection.privacy.person)
+        assertEquals(2L, protection.privacy.address)
+        assertEquals(0L, result.matching)
+    }
+
+    @Test
     fun cheezoneDetectionAndReviewStaySeparateFromBlocksAndSharedChecks() {
         val day = LocalDate.of(2007, 7, 10)
         repeat(2) {
             repository.record(day.atTime(10, it), SecurityFeature.ASSISTANT, listOf(
                 StageChecks(SecurityStage.TOOL, 1, emptyMap(), nemo = 1, presidio = 1, masked = 1, joint = 1,
-                    cheezone = 1, cheezoneMs = 50, detections = listOf(9850)),
+                    cheezone = 1, cheezoneMs = 50, detections = listOf(9850), person = 1, address = 1),
                 StageChecks(SecurityStage.INPUT, 1, emptyMap(), nemo = 1, joint = 0, cheezoneIncomplete = 1),
                 StageChecks(SecurityStage.OUTPUT, 1, mapOf(BlockReason.PERSONAL to 1), presidio = 1),
             ), "a".repeat(32))
@@ -136,6 +155,8 @@ class AiSecurityRepositoryIntegrationTest {
         assertEquals(0L, blocks.stages.getValue(SecurityStage.TOOL).blocked)
         assertEquals(2L, blocks.jointChecks)
         assertEquals(2L, blocks.masked)
+        assertEquals(2L, blocks.privacy.person)
+        assertEquals(2L, blocks.privacy.address)
         assertEquals(2L, blocks.cheezone.checks)
         assertEquals(2L, blocks.cheezone.incomplete)
         assertEquals(100L, blocks.cheezone.elapsedMs)

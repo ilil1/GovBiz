@@ -4,6 +4,7 @@ import { WorkspacePageHeader } from '../../shared/workspace/WorkspacePageHeader'
 import { workspacePageStyles as styles } from '../../shared/workspace/WorkspacePage.styles'
 import { AiSecurityEvents } from './AiSecurityEvents'
 import { featureNames, number, rate, reasonNames, seoulTime, stageNames } from './aiSecurityLabels'
+import { PrivacyStats } from './PrivacyStats'
 import './AiSecurityPage.css'
 
 type Query = { days: 7 | 30; end: string; page: number; filters: SecurityFilters }
@@ -63,6 +64,7 @@ export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
           change({ filters: { eventType: 'DETECTION' } })
           document.getElementById('security-events')?.scrollIntoView?.({ block: 'start' })
         }} />
+        <PrivacyStats protection={data.protection} />
         <div className="sec-charts">
           <SecurityTrend key={data.daily[0].date} daily={data.daily} />
           <Reasons reasons={data.reasons} />
@@ -108,7 +110,7 @@ function ProtectionStats({ protection, saving, onReview }: {
       </div>
       <div>
         <h3>Presidio</h3>
-        <p className="sec-note">도구 결과의 개인정보는 가리고, 최종 답변에 개인정보가 남으면 차단합니다.</p>
+        <p className="sec-note">질문·도구 결과의 개인정보는 가리고, 최종 답변에 개인정보가 남으면 차단합니다.</p>
         <dl>
           <div><dt>검사 참여</dt><dd>{number(presidioChecks)}건</dd></div>
           <div><dt>마스킹</dt><dd>{number(masked)}건</dd></div>
@@ -136,7 +138,7 @@ function ProtectionStats({ protection, saving, onReview }: {
         </p>}
       </div>}
     </div>
-    <p className="sec-note">마스킹한 도구 결과는 한 건으로 세고 차단에서 제외합니다.
+    <p className="sec-note">개인정보를 여러 개 가려도 한 검사에서 마스킹은 한 건으로 셉니다.
       {blocks.GOVBIZ > 0 && ' GovBiz 자체 규칙의 차단 ' + number(blocks.GOVBIZ) + '건은 전체 차단에 포함됩니다.'}</p>
   </section>
 }

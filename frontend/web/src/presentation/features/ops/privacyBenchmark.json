@@ -1,0 +1,40 @@
+{
+  "revision": "710c14544f44c5dfefbd056289f690c014c03c1a",
+  "samples": 50,
+  "negatives": 15,
+  "results": [
+    {
+      "method": "regex",
+      "tp": 10,
+      "fp": 0,
+      "fn": 29,
+      "meanMs": 0.014,
+      "p95Ms": 0.024,
+      "precision": 100.0,
+      "recall": 25.6,
+      "f1": 40.8
+    },
+    {
+      "method": "presidio",
+      "tp": 10,
+      "fp": 0,
+      "fn": 29,
+      "meanMs": 5.351,
+      "p95Ms": 6.372,
+      "precision": 100.0,
+      "recall": 25.6,
+      "f1": 40.8
+    },
+    {
+      "method": "komask",
+      "tp": 35,
+      "fp": 0,
+      "fn": 4,
+      "meanMs": 13.954,
+      "p95Ms": 26.13,
+      "precision": 100.0,
+      "recall": 89.7,
+      "f1": 94.6
+    }
+  ]
+}

@@ -97,11 +97,11 @@ class AiSecurityRecordingInterceptorTest {
 
     @Test
     fun cheezoneScoresAreRecordedWithoutCreatingABlock() {
-        val header = """[{"stage":"input","checks":1,"nemo":1,"joint":1,"cheezone":1,"cheezoneMs":37,"detections":[9584]}]"""
+        val header = """[{"stage":"input","checks":1,"nemo":1,"presidio":1,"masked":1,"bankAccount":1,"joint":1,"cheezone":1,"cheezoneMs":37,"detections":[9584]}]"""
         server.expect(requestTo(path)).andRespond(withStatus(HttpStatus.OK).header("X-GovBiz-AI-Security", header))
         assertEquals(200, client.get().uri(path).retrieve().toBodilessEntity().statusCode.value())
         Mockito.verify(repository).record(at, SecurityFeature.EVIDENCE, listOf(
-            counts(SecurityStage.INPUT).copy(nemo = 1, joint = 1, cheezone = 1, cheezoneMs = 37, detections = listOf(9584)),
+            counts(SecurityStage.INPUT).copy(nemo = 1, presidio = 1, masked = 1, bankAccount = 1, joint = 1, cheezone = 1, cheezoneMs = 37, detections = listOf(9584)),
         ), null)
     }
 
@@ -167,6 +167,7 @@ class AiSecurityRecordingInterceptorTest {
             """[{"stage":"tool","checks":1,"presidio":1,"masked":1,"nemo":1,"policy":1}]""",
             """[{"stage":"input","checks":1,"nemo":1,"policy":1}]""",
             """[{"stage":"output","checks":1,"presidio":2}]""",
+            """[{"stage":"input","checks":1,"presidio":1,"person":2}]""",
             """[{"stage":"tool","checks":3,"nemo":2,"presidio":1,"joint":-1}]""",
             """[{"stage":"tool","checks":3,"nemo":2,"presidio":1,"joint":2}]""",
             """[{"stage":"output","checks":1,"nemo":1,"presidio":1,"joint":0}]""",

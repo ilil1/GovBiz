@@ -12,6 +12,7 @@ import ai.govbiz.core.aisecurity.domain.SecurityStage
 import ai.govbiz.core.aisecurity.domain.StageChecks
 import ai.govbiz.core.aisecurity.repository.AiSecurityRepository
 import ai.govbiz.core.aisecurity.service.dto.CheezOneResult
+import ai.govbiz.core.aisecurity.service.dto.PrivacyResult
 import ai.govbiz.core.aisecurity.service.dto.SecurityMonitoringResult
 import ai.govbiz.core.aisecurity.service.dto.SecurityTotals
 import java.time.Clock
@@ -88,6 +89,10 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
                 metrics.sumOf { it.cheezone }, metrics.sumOf { it.cheezoneMs }, metrics.sumOf { it.cheezoneIncomplete },
                 detections.sumOf { it.count }, detections.filter { it.verdict == null }.sumOf { it.count },
                 ReviewVerdict.entries.associateWith { key -> detections.filter { it.verdict == key }.sumOf { it.count } },
+            ),
+            PrivacyResult(
+                metrics.filter { it.stage == SecurityStage.INPUT }.sumOf { it.masked },
+                metrics.sumOf { it.person }, metrics.sumOf { it.address }, metrics.sumOf { it.bankAccount },
             ),
         )
     }

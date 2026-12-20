@@ -9,7 +9,9 @@ os.environ["NEMO_GUARDRAILS_NO_USAGE_STATS"] = "1"
 
 from nemoguardrails import Guardrails, RailsConfig
 from nemoguardrails.rails.llm.options import RailStatus, RailType
-from presidio_analyzer import Pattern, PatternRecognizer
+from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer, RecognizerRegistry
+from presidio_analyzer.nlp_engine import NoOpNlpEngine
+from app.korean_pii import KoreanPiiRecognizer, TYPES
 from presidio_anonymizer import AnonymizerEngine
 from presidio_anonymizer.entities import OperatorConfig
 
@@ -84,7 +86,7 @@ async def allows_result(call: dict, message_id: str, name: str | None, content: 
     return result.status == RailStatus.PASSED
 
 
-# PatternRecognizer를 직접 호출한다. spaCy 모델 다운로드나 외부 NLP 서버가 필요 없다.
+# KoMask가 자체 토크나이저와 문맥 검사를 사용하므로 별도 spaCy 모델이 필요 없다.
 _entities = {
     "EMAIL_ADDRESS": (r"[\w.%+-]{1,64}@[\w.-]+\.[a-zA-Z]{2,}", "[이메일]"),
     "KR_RESIDENT": (r"(?<!\d)\d{6}-?[1-4]\d{6}(?!\d)", "[주민등록번호]"),
@@ -107,15 +109,28 @@ _replacements = {
 }
 
 
-def contains_personal_data(text: str) -> bool:
-    return any(recognizer.analyze(text, recognizer.supported_entities) for recognizer in _recognizers)
+_replacements.update({kind: OperatorConfig("replace", {"new_value": name}) for kind, name in TYPES.items()})
+_analyzer = AnalyzerEngine(
+    registry=RecognizerRegistry(recognizers=[*_recognizers, KoreanPiiRecognizer()], supported_languages=["ko"]),
+    nlp_engine=NoOpNlpEngine(models=[{"lang_code": "ko", "model_name": "no_op"}]),
+    supported_languages=["ko"],
+)
 
 
-def mask_tool_text(text: str, *, span: tuple[int, int] | None = None) -> str:
-    findings = [
-        result for recognizer in (*_recognizers, _compact_business)
-        for result in recognizer.analyze(text, recognizer.supported_entities)
-    ]
+def personal_data(text: str):
+    hits = _analyzer.analyze(text=text, language="ko")
+    # 13자리 계좌번호처럼 같은 위치에 두 형식이 일치하면 계좌 문맥을 우선한다.
+    accounts = {(h.start, h.end) for h in hits if h.entity_type == "BANK_ACCOUNT"}
+    return [h for h in hits if h.entity_type == "BANK_ACCOUNT" or (h.start, h.end) not in accounts]
+
+
+def mask_tool_text(text: str, *, span: tuple[int, int] | None = None,
+                   kinds: set[str] | None = None, compact: bool = True) -> str:
+    findings = personal_data(text)
+    if compact:
+        findings.extend(_compact_business.analyze(text, _compact_business.supported_entities))
+    if kinds is not None:
+        kinds.update(hit.entity_type for hit in findings)
     if span is not None:
         # 구간을 먼저 자르면 경계에 걸친 전화번호나 이메일 일부가 노출된다.
         start, end = span

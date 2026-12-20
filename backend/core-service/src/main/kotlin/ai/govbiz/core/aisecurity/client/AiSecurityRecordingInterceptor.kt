@@ -42,7 +42,8 @@ class AiSecurityRecordingInterceptor(
                     BlockReason.PERSONAL to it.personal,
                     BlockReason.POLICY to it.policy,
                 ), it.nemo, it.presidio, it.masked, it.joint,
-                    it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.detections)
+                    it.cheezone, it.cheezoneMs, it.cheezoneIncomplete, it.detections,
+                    it.person, it.address, it.bankAccount)
             }
             val context = response.headers.getFirst(REVIEW_HEADER)?.let { reviewContext(it, checks, request.uri.path) }
             service.record(feature, checks, AiTraceIdHelper.resolve(request, response), context)

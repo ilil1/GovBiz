@@ -39,6 +39,8 @@ data class SecurityEventResponse(
 
 data class SecurityDayResponse(val date: LocalDate, val checks: Long, val blocked: Long)
 data class SecurityCountResponse(val checks: Long, val blocked: Long)
+data class PrivacyResponse(val inputMasked: Long, val person: Long, val address: Long, val bankAccount: Long)
+
 data class CheezOneResponse(
     val checks: Long, val elapsedMs: Long, val incomplete: Long, val detections: Long,
     val unreviewed: Long, val verdicts: Map<ReviewVerdict, Long>,
@@ -48,6 +50,7 @@ data class SecurityProtectionResponse(
     val nemoChecks: Long, val presidioChecks: Long, val jointChecks: Long?,
     val masked: Long, val blocks: Map<SecurityEngine, Long>,
     val cheezone: CheezOneResponse,
+    val privacy: PrivacyResponse,
 )
 
 data class SecurityMonitoringResponse(
@@ -78,6 +81,8 @@ data class SecurityMonitoringResponse(
             SecurityProtectionResponse(result.nemoChecks, result.presidioChecks, result.jointChecks,
                 result.masked, result.engineBlocks, with(result.cheezone) {
                     CheezOneResponse(checks, elapsedMs, incomplete, detections, unreviewed, verdicts)
+                }, with(result.privacy) {
+                    PrivacyResponse(inputMasked, person, address, bankAccount)
                 }),
         )
     }

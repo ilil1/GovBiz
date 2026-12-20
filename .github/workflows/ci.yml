@@ -158,6 +158,7 @@ jobs:
     env:
       QDRANT_TEST_URL: http://127.0.0.1:6333
       CHEEZONE_MODEL_DIR: ${{ github.workspace }}/backend/ai-service/.data/cheezone
+      KOMASK_MODEL_DIR: ${{ github.workspace }}/backend/ai-service/.data/komask
     defaults:
       run:
         working-directory: backend/ai-service
@@ -194,6 +195,8 @@ jobs:
 
       - name: Verify pinned CheezOne ONNX model
         run: python -m app.cheezone_assets
+      - name: Verify pinned KoMask model
+        run: python -m app.komask_assets
 
       - name: Test
         run: uv run --locked --extra dev python -m pytest
@@ -218,6 +221,9 @@ jobs:
 
       - name: Test conversation evaluation cases and replay tools without model calls
         run: uv run --locked --extra dev python -m pytest ../../evaluation/support-program-conversation
+
+      - name: Verify Korean privacy metrics shown in O4 offline
+        run: uv run --locked --extra dev --offline python -m pytest ../../evaluation/privacy
 
       - name: Verify Korean CheezOne benchmark data and saved metrics offline
         run: uv run --locked --extra dev --offline python -m pytest ../../evaluation/cheezone

@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from app.ai_security import inspect_text
+from app.ai_security import inspect_input, inspect_text
 from app.tracing import remote_parent
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -52,7 +52,7 @@ async def search_index(
     payload: SupportProgramIndexSearchRequest,
     service: Annotated[SupportProgramIndexService, Depends(get_support_program_index_service)],
 ) -> SupportProgramIndexSearchResponse:
-    await inspect_text(payload.query, "input")
+    payload = await inspect_input(payload, "query")
     try:
         with request.app.state.container.llm_tracing.observation(
             "search.semantic.request", **remote_parent(request.headers.get("traceparent")),

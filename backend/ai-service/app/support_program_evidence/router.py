@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from app.ai_security import inspect_text
+from app.ai_security import inspect_input, inspect_text
 from app.support_program_evidence.answer_service import (
     SupportProgramEvidenceAnswerService,
 )
@@ -66,7 +66,7 @@ async def search_evidence(
         Depends(get_support_program_evidence_service),
     ],
 ) -> SupportProgramEvidenceSearchResponse:
-    await inspect_text(payload.question, "input")
+    payload = await inspect_input(payload, "question")
     try:
         return await service.search(payload, **remote_parent(request.headers.get("traceparent")))
     except SupportProgramEvidenceError as error:
@@ -85,7 +85,7 @@ async def answer_with_evidence(
         Depends(get_support_program_evidence_answer_service),
     ],
 ) -> SupportProgramEvidenceAnswerResponse:
-    await inspect_text(payload.question, "input")
+    payload = await inspect_input(payload, "question")
     await inspect_text(payload.chunks, "document")
     try:
         prompts = getattr(request.app.state.container, "evidence_prompts", None)

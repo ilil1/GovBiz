@@ -9,6 +9,9 @@
         <result property="lastReceivedAt" column="last_received_at"/>
         <result property="nemo" column="nemo_checks"/>
         <result property="presidio" column="presidio_checks"/>
+        <result property="person" column="person_checks"/>
+        <result property="address" column="address_checks"/>
+        <result property="bankAccount" column="bank_account_checks"/>
         <result property="masked" column="masked_count"/>
         <result property="joint" column="joint_checks"/>
         <result property="cheezone" column="cheezone_checks"/>
@@ -55,18 +58,23 @@
 
     <insert id="increment">
         INSERT INTO ai_security_metric (metric_date, feature, stage, check_count, last_received_at,
-            nemo_checks, presidio_checks, masked_count, joint_checks, cheezone_checks, cheezone_ms, cheezone_incomplete)
+            nemo_checks, presidio_checks, masked_count, joint_checks, cheezone_checks, cheezone_ms, cheezone_incomplete,
+               person_checks, address_checks, bank_account_checks)
         VALUES
         <foreach collection="rows" item="row" separator=",">
             (#{row.date}, #{row.feature}, #{row.stage}, #{row.checks}, #{row.lastReceivedAt},
              #{row.nemo}, #{row.presidio}, #{row.masked}, #{row.joint,jdbcType=BIGINT},
-             #{row.cheezone}, #{row.cheezoneMs}, #{row.cheezoneIncomplete})
+             #{row.cheezone}, #{row.cheezoneMs}, #{row.cheezoneIncomplete},
+             #{row.person}, #{row.address}, #{row.bankAccount})
         </foreach>
         AS incoming
         ON DUPLICATE KEY UPDATE
             check_count = ai_security_metric.check_count + incoming.check_count,
             nemo_checks = ai_security_metric.nemo_checks + incoming.nemo_checks,
             presidio_checks = ai_security_metric.presidio_checks + incoming.presidio_checks,
+            person_checks = ai_security_metric.person_checks + incoming.person_checks,
+            address_checks = ai_security_metric.address_checks + incoming.address_checks,
+            bank_account_checks = ai_security_metric.bank_account_checks + incoming.bank_account_checks,
             masked_count = ai_security_metric.masked_count + incoming.masked_count,
             joint_checks = ai_security_metric.joint_checks + incoming.joint_checks,
             cheezone_checks = ai_security_metric.cheezone_checks + incoming.cheezone_checks,
@@ -98,7 +106,8 @@
     </update>
     <select id="metrics" resultMap="metric">
         SELECT metric_date, feature, stage, check_count, last_received_at, nemo_checks, presidio_checks, masked_count, joint_checks,
-               cheezone_checks, cheezone_ms, cheezone_incomplete
+               cheezone_checks, cheezone_ms, cheezone_incomplete,
+               person_checks, address_checks, bank_account_checks
         FROM ai_security_metric WHERE metric_date BETWEEN #{from} AND #{to}
     </select>
     <sql id="eventsWithLatestReview">

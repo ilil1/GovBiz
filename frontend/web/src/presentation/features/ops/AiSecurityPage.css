@@ -124,3 +124,15 @@
   .sec-event time { display: block; }
   .sec-filters { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
+
+.sec-privacy dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(8rem,1fr)); margin: 0; gap: .9rem; }
+.sec-privacy dt { color: var(--color-ink-muted); font-size: .86rem; }
+.sec-privacy dd { font-size: 1.25rem; margin: .2rem 0 0; font-weight: 700; }
+.sec-privacy summary { cursor: pointer; color: #146342; font-size: .92rem; font-weight: 650; }
+.sec-privacy details { border-top: 1px solid var(--color-line); padding-top: .85rem; min-width: 0; }
+.sec-privacy details p { margin-top: .75rem; }
+.sec-benchmark-scroll { overflow-x: auto; margin-top: .75rem; }
+.sec-benchmark-scroll table { width: 100%; font-size: .85rem; white-space: nowrap; border-collapse: collapse; }
+.sec-benchmark-scroll :is(th,td) { padding: .65rem; text-align: right; border-bottom: 1px solid var(--color-line); }
+.sec-benchmark-scroll th:first-child { text-align: left; }
+.sec-benchmark-scroll tbody tr:last-child { background: #edf8f2; color: #146342; }

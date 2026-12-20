@@ -1,5 +1,6 @@
 """Core 내부 도구 API를 부르는 LangChain 도구. 전부 GET·읽기 전용이고 결과는 자료로만 쓴다."""
 
+import asyncio
 import json
 import re
 from typing import Any, Literal
@@ -122,18 +123,19 @@ def build_tools(client: CoreToolClient, principal: AssistantPrincipal) -> list[S
 
 async def _package(data: Any) -> tuple[str, Any]:
     masks: list[bool] = []
-    sanitized = sanitize(data, masks=masks)
-    await inspect_text(sanitized, "tool", tool_masked=any(masks) if masks else None)
+    kinds: set[str] = set()
+    sanitized = await asyncio.to_thread(sanitize, data, masks=masks, kinds=kinds)
+    await inspect_text(sanitized, "tool", kinds=kinds if masks else None)
     return json.dumps(sanitized, ensure_ascii=False), sanitized
 
 
-def sanitize(value: Any, depth: int = 0, *, masks: list[bool] | None = None) -> Any:
+def sanitize(value: Any, depth: int = 0, *, masks: list[bool] | None = None, kinds: set[str] | None = None) -> Any:
     """Core가 이미 가린 결과를 한 번 더 검사한다: 개인정보·URL 제거, 문자열·목록 절단, 깊이 제한."""
     if depth > MAX_NESTING:
         return None
     if isinstance(value, str):
         text = _URL.sub("[링크]", value)
-        redacted = mask_tool_text(text)
+        redacted = mask_tool_text(text, kinds=kinds)
         if masks is not None:
             masks.append(redacted != text)
         text = redacted
@@ -142,10 +144,10 @@ def sanitize(value: Any, depth: int = 0, *, masks: list[bool] | None = None) -> 
     if isinstance(value, bool) or value is None or isinstance(value, (int, float)):
         return value
     if isinstance(value, list):
-        return [sanitize(item, depth + 1, masks=masks) for item in value[:MAX_LIST_ITEMS]]
+        return [sanitize(item, depth + 1, masks=masks, kinds=kinds) for item in value[:MAX_LIST_ITEMS]]
     if isinstance(value, dict):
         return {
-            str(key)[:64]: (item[:MAX_CANONICAL_SOURCE_PROGRAM_ID_LENGTH] if key in IDENTIFIER_KEYS and isinstance(item, str) else sanitize(item, depth + 1, masks=masks))
+            str(key)[:64]: (item[:MAX_CANONICAL_SOURCE_PROGRAM_ID_LENGTH] if key in IDENTIFIER_KEYS and isinstance(item, str) else sanitize(item, depth + 1, masks=masks, kinds=kinds))
             for key, item in list(value.items())[:40]
         }
     return None

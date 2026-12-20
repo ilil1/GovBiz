@@ -49,6 +49,7 @@ jobs:
       # This path is not passed into the independently built service/runner containers.
       PYTHONPATH: ${{ github.workspace }}/backend/ai-service
       CHEEZONE_MODEL_DIR: ${{ github.workspace }}/backend/ai-service/.data/cheezone
+      KOMASK_MODEL_DIR: ${{ github.workspace }}/backend/ai-service/.data/komask
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -78,6 +79,8 @@ jobs:
         run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/tests/test_check_runner_runtime.py infrastructure/llmops/tests/test_restore_image.py infrastructure/llmops/tests/test_start_local_ops.py -q
       - name: Verify pinned CheezOne files for AI trace tests
         run: llm-evaluation-pipelines/.venv/bin/python -m app.cheezone_assets
+      - name: Verify pinned KoMask model
+        run: llm-evaluation-pipelines/.venv/bin/python -m app.komask_assets
       - name: Test smoke assertions and offline HTTP model fixtures
         working-directory: .
         run: uv run --project llm-evaluation-pipelines --locked --extra dev --group integration python -m pytest infrastructure/llmops/tests/test_ops_smoke.py infrastructure/llmops/tests/test_cancellation_smoke.py infrastructure/llmops/tests/test_search_trace_smoke.py infrastructure/llmops/tests/test_core_search_trace.py infrastructure/llmops/tests/test_core_assistant_trace.py infrastructure/llmops/tests/test_core_evidence_trace.py infrastructure/llmops/tests/test_core_evidence_retrieval.py infrastructure/llmops/tests/test_execution_webhook.py infrastructure/scripts/test_catalog_separation_config.py -q

@@ -1004,6 +1004,7 @@ Docker의 마지막 설치 단계는 `--reinstall-package govbiz-ai-service`로 
 ```bash
 uv sync --locked --extra dev
 uv run --locked --extra dev python -m app.cheezone_assets
+uv run --locked --extra dev python -m app.komask_assets
 OPENAI_API_KEY=발급받은_키 \
 uv run --locked --extra dev python -m uvicorn app.main:create_app --factory --reload --port 8000
 ```
@@ -1015,6 +1016,7 @@ uv lock --check
 uv sync --locked --extra dev
 uv pip check --python .venv/bin/python
 uv run --locked --extra dev python -m app.cheezone_assets
+uv run --locked --extra dev python -m app.komask_assets
 uv run --locked --extra dev python -m pytest
 QDRANT_TEST_URL=http://localhost:6333 uv run --locked --extra dev python -m pytest tests/support_program_index
 QDRANT_TEST_URL=http://localhost:6333 uv run --locked --extra dev python -m pytest tests/support_program_evidence
@@ -1083,7 +1085,12 @@ Discovery configuration 응답은 두 값을 Core에 알려 Core read timeout(�
 [검사 규칙과 한계](../../docs/ai-input-privacy.md#ai-서비스의-요청응답-검사와-운영-통계)를 참고한다.
 FastAPI가 시작할 때 NeMo Guardrails를 초기화하며 종료 시 작업 큐를 닫는다. 기존 OpenAI 호출은 그대로 유지한다.
 NeMo는 입력·출력 패턴과 도구 인자 스키마, 요청과 응답의 연결을 검사한다.
-Presidio의 한국어 패턴 인식기와 익명화 엔진은 도구 결과를 마스킹한다. 주요 답변에 개인 식별 패턴이 남으면 차단한다.
+Presidio AnalyzerEngine이 기존 패턴과 [ChungRyeung의 KoMask](https://huggingface.co/chungryeung/korean-pii-koelectra-small-ner-komask) 인식기를 함께 실행한다.
+한국어 NER 모델은 자체 토크나이저를 사용하며 이름, 상세 주소, 계좌번호 후보에 한국어 문맥 규칙을 적용한다.
+공고 질의·도우미 대화와 도구 결과의 개인정보는 AnonymizerEngine으로 가리고 주요 답변에 탐지되면 차단한다.
+모델은 `KOMASK_MODEL_DIR`(기본 `.data/komask`, Docker `/opt/komask`)에서 시작 시 검증한다.
+ONNX INT8, 토크나이저, 라벨, LICENSE, NOTICE를 고정했으며 누락·변조 시 기동을 중단한다.
+[오프라인 평가](../../evaluation/privacy/README.md)는 유형과 위치를 대조한다.
 
 [CheezOne 다국어 경량 모델](https://huggingface.co/CheezOne/prompt-injection-guard-chinese-japanese-korean-english-small)은
 ONNX Runtime에서 INT8 모델을 CPU로 실행한다. 위의 `app.cheezone_assets` 명령으로 고정된 버전의 토크나이저와

@@ -4,7 +4,7 @@ from time import perf_counter
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from app.ai_security import inspect_text
+from app.ai_security import inspect_input, inspect_text
 from app.assistant.errors import AssistantAnswerError, AssistantAnswerTimeoutError
 from app.assistant.models import AssistantAnswerRequest, AssistantAnswerResponse
 from app.assistant.service import AssistantService
@@ -24,7 +24,7 @@ async def answer_assistant_message(
     service: Annotated[AssistantService, Depends(get_assistant_service)],
 ) -> AssistantAnswerResponse:
     started = perf_counter()
-    await inspect_text((payload.message, payload.history), "input")
+    payload = await inspect_input(payload, "message", "history")
     try:
         result = await service.answer(payload)
         await inspect_text(result.answer, "output")

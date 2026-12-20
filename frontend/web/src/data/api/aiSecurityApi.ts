@@ -32,6 +32,7 @@ const overview = z.object({
   reasons: z.record(reason, count),
   protection: z.object({
     nemoChecks: count, presidioChecks: count, jointChecks: count.nullish(), masked: count, blocks: z.record(blockingEngine, count),
+    privacy: z.object({ inputMasked: count, person: count, address: count, bankAccount: count }).optional(),
     cheezone: z.object({
       checks: count, elapsedMs: count, incomplete: count, detections: count,
       unreviewed: count, verdicts: z.record(verdict, count),
@@ -89,6 +90,8 @@ export async function getSecurityOverview(
   const checks = data.daily.reduce((n, day) => n + day.checks, 0)
   const blocked = data.daily.reduce((n, day) => n + day.blocked, 0)
   const { nemoChecks, presidioChecks, jointChecks, masked, blocks, cheezone } = data.protection
+  const { privacy } = data.protection
+  const inputMasked = privacy?.inputMasked ?? 0
   const modelChecks = cheezone?.checks ?? 0
   const detectionList = query.filters.eventType === 'DETECTION'
   if ((detectionList && !cheezone) || (cheezone && (
@@ -111,7 +114,9 @@ export async function getSecurityOverview(
       || nemoChecks - jointChecks > checks - presidioChecks))
     || blocks.NEMO > nemoChecks || blocks.PRESIDIO + masked > presidioChecks
     || blocks.GOVBIZ + blocks.NEMO + blocks.PRESIDIO !== blocked
-    || masked > data.stages.TOOL.checks - data.stages.TOOL.blocked
+    || inputMasked > masked || inputMasked > data.stages.INPUT.checks - data.stages.INPUT.blocked
+    || (privacy && Math.max(privacy.person, privacy.address, privacy.bankAccount) > presidioChecks)
+    || masked - inputMasked > data.stages.TOOL.checks - data.stages.TOOL.blocked
     || Object.values(data.reasons).reduce((n, v) => n + v, 0) !== blocked
     || Object.values(data.verdicts).reduce((n, v) => n + v, data.unreviewed) !== blocked) {
     throw new Error('보안 검사 집계 불일치')

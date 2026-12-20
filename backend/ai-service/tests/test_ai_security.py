@@ -23,7 +23,8 @@ def detection(monkeypatch):
 
 
 def observed(stage):
-    return {"stage": stage, "checks": 1, "nemo": 1, "joint": 1, "cheezone": 1, "cheezoneMs": 23}
+    return {"stage": stage, "checks": 1, "nemo": 1, "joint": 1, "cheezone": 1, "cheezoneMs": 23,
+            **({"presidio": 1} if stage == "input" else {})}
 
 
 @pytest.mark.parametrize("stage", ["input", "document", "output"])
@@ -47,6 +48,8 @@ def test_answer_boundary_blocks_without_echoing_or_calling_model_early(stage, ca
     rows = json.loads(response.headers["x-govbiz-ai-security"])
     assert [row["stage"] for row in rows] == ["input", "document", "output"][:len(rows)]
     decision = {"presidio": 1, "personal": 1} if stage == "output" else {"nemo": 1, "instruction": 1}
+    if stage == "input":
+        decision.update(presidio=1, joint=1)
     assert rows[-1] == {"stage": stage, "checks": 1, "joint": 0, **decision}
     assert all(row == observed(row["stage"]) for row in rows[:-1])
     assert "x-govbiz-ai-security" not in summary.headers
@@ -349,3 +352,23 @@ async def test_joint_checks_count_only_simultaneous_participation_within_a_stage
     await SecurityMetricsMiddleware(app)({"type": "http"}, AsyncMock(), send)
     header = dict(send.await_args.args[0]["headers"])[b"x-govbiz-ai-security"]
     assert json.loads(header) == [{"stage": "tool", "checks": 4, "nemo": 2, "presidio": 2, "joint": 1}]
+
+
+def test_korean_privacy_masks_before_agent_and_counts_each_type_once(detection):
+    body = valid_answer_body()
+    body["question"] = "신청인 김철수입니다. 계좌번호 111-222-333333입니다. 담당자는 김철수입니다."
+    agent = FixedAnswerAgent(SupportProgramEvidenceAnswerOutput(
+        answerStatus="ANSWERED", answer="신청자 이지은입니다.", citationChunkIds=[body["chunks"][0]["id"]],
+    ))
+    with TestClient(create_app(settings=TEST_SETTINGS, support_program_evidence_answer_agent=agent)) as client:
+        response = client.post("/internal/v1/support-program-evidence/answers", json=body,
+                               headers={"x-govbiz-ai-review": "v1"})
+    assert response.status_code == 422
+    question = agent.requests[0].question
+    assert "김철수" not in question and "[이름]" in question and "[계좌번호]" in question
+    header = response.headers["x-govbiz-ai-security"]
+    rows = {row["stage"]: row for row in json.loads(header)}
+    assert rows["input"] == {**observed("input"), "masked": 1, "person": 1, "bankAccount": 1}
+    assert rows["output"]["person"] == rows["output"]["personal"] == 1
+    review = base64.b64decode(response.headers["x-govbiz-ai-review"]).decode()
+    assert all(secret not in header + review for secret in ("김철수", "이지은", "111-222-333333"))

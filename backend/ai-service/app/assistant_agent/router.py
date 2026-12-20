@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from app.ai_security import inspect_text
+from app.ai_security import inspect_input, inspect_text
 from app.assistant.errors import AssistantAnswerError, AssistantAnswerTimeoutError
 from app.assistant_agent.models import AssistantAgentRequest, AssistantAgentResponse
 from app.assistant_agent.service import AssistantAgentService
@@ -29,7 +29,7 @@ async def answer_with_agent(
     service: Annotated[AssistantAgentService, Depends(get_assistant_agent_service)],
 ) -> AssistantAgentResponse:
     started = perf_counter()
-    await inspect_text((payload.message, payload.history), "input")
+    payload = await inspect_input(payload, "message", "history")
     await inspect_text(payload.saved_program_documents, "document")
     try:
         result = await service.answer(payload, **remote_parent(request.headers.get("traceparent")))

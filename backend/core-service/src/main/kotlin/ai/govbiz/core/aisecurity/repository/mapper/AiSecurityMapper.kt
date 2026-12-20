@@ -26,6 +26,7 @@ data class SecurityMetricDbRow(
     var cheezone: Long = 0,
     var cheezoneMs: Long = 0,
     var cheezoneIncomplete: Long = 0,
+    var person: Long = 0, var address: Long = 0, var bankAccount: Long = 0,
 )
 
 data class SecurityEventCountDbRow(

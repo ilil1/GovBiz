@@ -20,7 +20,7 @@ def test_assets_are_pinned_and_missing_or_modified_data_is_rejected(tmp_path, mo
     with pytest.raises(RuntimeError, match="CheezOne"):
         cheezone_assets.verified_directory()
     (tmp_path / "tokenizer.json").write_bytes(b"invalid")
-    monkeypatch.setattr(cheezone_assets.urllib.request, "urlopen", lambda *a, **kw: BytesIO(b"wrong"))
+    monkeypatch.setattr("app.model_assets.urllib.request.urlopen", lambda *a, **kw: BytesIO(b"wrong"))
     with pytest.raises(RuntimeError, match="SHA-256"):
         cheezone_assets.prepare()
     assert (tmp_path / "tokenizer.json").read_bytes() == b"invalid"

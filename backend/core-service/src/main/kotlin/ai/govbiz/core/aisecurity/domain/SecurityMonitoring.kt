@@ -40,6 +40,7 @@ data class StageChecks(
     val nemo: Int = 0, val presidio: Int = 0, val masked: Int = 0, val joint: Int? = null,
     val cheezone: Int = 0, val cheezoneMs: Long = 0, val cheezoneIncomplete: Int = 0,
     val detections: List<Int> = emptyList(),
+    val person: Int = 0, val address: Int = 0, val bankAccount: Int = 0,
 ) {
     init {
         require(checks > 0 && blocked.values.all { it >= 0 })
@@ -51,7 +52,8 @@ data class StageChecks(
         require(detections.size <= cheezone && detections.all { it in 0..10_000 })
         require(cheezone == 0 || joint != null)
         require(joint == null || (joint in cheezone..nemo && joint - cheezone <= presidio && nemo - joint <= checks - presidio))
-        require(masked == 0 || stage == SecurityStage.TOOL)
+        require(masked == 0 || stage == SecurityStage.TOOL || stage == SecurityStage.INPUT)
+        require(person in 0..presidio && address in 0..presidio && bankAccount in 0..presidio)
         require(blocked.values.sumOf { it.toLong() } + masked <= checks)
         require(blocked.values.sumOf { it.toLong() } + cheezone + cheezoneIncomplete <= checks)
         require(stage == SecurityStage.OUTPUT || blocked.getOrDefault(BlockReason.PERSONAL, 0) == 0)
@@ -90,6 +92,7 @@ data class SecurityMetric(
     val cheezone: Long,
     val cheezoneMs: Long,
     val cheezoneIncomplete: Long,
+    val person: Long = 0, val address: Long = 0, val bankAccount: Long = 0,
 )
 
 data class SecurityEventCount(

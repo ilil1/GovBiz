@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from threading import Lock
-from typing import Literal
+from typing import Literal, TypeVar
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -80,7 +80,7 @@ class SecurityMetricsMiddleware:
                     for key in ("instruction", "personal", "credential", "policy", "detections")
                 ):
                     try:
-                        message["headers"].append((_REVIEW_HEADER, _review_header(review, rows, notice)))
+                        message["headers"].append((_REVIEW_HEADER, await asyncio.to_thread(_review_header, review, rows, notice)))
                     except Exception as error:
                         # 발췌 실패가 차단, 답변 또는 통계를 바꾸지 않도록 한다. 본문은 로그에 남기지 않는다.
                         logging.getLogger(__name__).warning("security_review_omitted kind=%s", type(error).__name__)
@@ -196,7 +196,7 @@ def _text_fields(value: object, field: str | None = None) -> Iterator[tuple[str 
 
 
 def _record(
-    stage: Stage, reason: str | None, *, nemo: bool = False, presidio: bool = False, masked: bool = False,
+    stage: Stage, reason: str | None, *, nemo: bool = False, presidio: bool = False, kinds: set[str] | None = None,
 ) -> None:
     checks = _checks.get()
     with _lock:
@@ -209,7 +209,10 @@ def _record(
                 counts["presidio"] += 1
             # 같은 단계의 서로 다른 검사에 참여한 경우와 구분해 0도 전송한다.
             counts["joint"] += int(nemo and presidio)
-            if masked and not reason:
+            for kind, field in (("PERSON", "person"), ("ADDRESS", "address"), ("BANK_ACCOUNT", "bankAccount")):
+                if kinds and kind in kinds:
+                    counts[field] += 1
+            if kinds and not reason:
                 counts["masked"] += 1
             if reason:
                 counts[reason] += 1
@@ -221,8 +224,37 @@ def _record(
         raise SecurityBlocked()
 
 
+_Request = TypeVar("_Request", bound=BaseModel)
+
+
+async def inspect_input(payload: _Request, *names: str) -> _Request:
+    """모델에 전달할 대화 필드만 복사한다. 식별자와 인용 근거 원본은 변경하지 않는다."""
+    kinds: set[str] = set()
+
+    def redact(text: str) -> str:
+        normalized = unicodedata.normalize("NFKC", text).translate({8203: None, 65279: None})
+        masked = ai_guardrails.mask_tool_text(normalized, kinds=kinds, compact=False)
+        return masked if normalized != masked else text
+
+    def prepare():
+        updates = {}
+        for key in names:
+            value = getattr(payload, key)
+            if key == "history":
+                updates[key] = [item.model_copy(update={"content": redact(item.content)}) for item in value]
+            elif value:
+                updates[key] = redact(value)
+        return payload.model_copy(update=updates)
+
+    safe = await asyncio.to_thread(prepare)
+    original = tuple(getattr(payload, name) for name in names)
+    # 검사 전 원문으로 NeMo를 실행해 마스킹 때문에 지시문 검사가 달라지지 않도록 한다.
+    await inspect_text(payload if names == ("message",) else original, "input", kinds=kinds)
+    return safe
+
+
 async def inspect_text(
-    value: object, stage: Stage, *, tool_masked: bool | None = None, indexing: bool = False,
+    value: object, stage: Stage, *, kinds: set[str] | None = None, indexing: bool = False,
 ) -> None:
     """문서 묶음은 한 번으로 센다. 필드 사이에 경계를 넣어 서로 다른 값이 이어지지 않게 한다."""
     review = _review.get()
@@ -240,18 +272,20 @@ async def inspect_text(
                 review["answer"] = answer
     fields = list(_text_fields(value))
     text = "\n\0\n".join(part for _, part in fields)
-    # None은 도구 결과에 검사할 문자열이 없었다는 뜻이다.
-    tool_checked = tool_masked is not None
-    if not text and not tool_checked:
+    # 빈 집합은 검사했으나 개인정보가 없었음을 의미한다.
+    checked = kinds is not None
+    if not text and not checked:
         return
     if _secret.search(text):
-        _record(stage, "credential", presidio=tool_checked)
-    if stage == "output" and ai_guardrails.contains_personal_data(text):
-        _record(stage, "personal", presidio=True)
+        _record(stage, "credential", presidio=checked, kinds=kinds)
+    if stage == "output":
+        hits = await asyncio.to_thread(ai_guardrails.personal_data, text)
+        if hits:
+            _record(stage, "personal", presidio=True, kinds={hit.entity_type for hit in hits})
     allowed = await ai_guardrails.allows_text(text, output=stage == "output") if text else True
     _record(
         stage, None if allowed else "instruction", nemo=bool(text),
-        presidio=stage == "output" or tool_checked, masked=bool(tool_masked),
+        presidio=stage == "output" or checked, kinds=kinds,
     )
     scans = _scans.get()
     if scans is not None and text and not indexing and stage in ("input", "document", "tool"):
@@ -261,7 +295,7 @@ async def inspect_text(
         )
         if model_text:
             document = model_text if stage == "document" and review is not None else None
-            scans.append((stage, tool_checked, asyncio.create_task(cheezone.observe(model_text)), document))
+            scans.append((stage, checked, asyncio.create_task(cheezone.observe(model_text)), document))
 
 
 async def inspect_tool_call(call: dict, schemas: list[dict]) -> None:

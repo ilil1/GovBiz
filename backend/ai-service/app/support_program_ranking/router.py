@@ -2,7 +2,7 @@ from typing import Annotated
 import logging
 from time import perf_counter
 
-from app.ai_security import inspect_text
+from app.ai_security import inspect_input, inspect_text
 from app.tracing import remote_parent
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -38,14 +38,16 @@ async def rank_support_programs(
         Depends(get_support_program_ranking_service),
     ],
 ) -> SupportProgramRankingResponse:
-    await inspect_text(payload.original_query, "input")
+    safe = await inspect_input(payload, "original_query")
     await inspect_text(payload.candidates, "document")
     started = perf_counter()
     try:
         with request.app.state.container.llm_tracing.observation(
             "search.ranking.request", **remote_parent(request.headers.get("traceparent")),
         ):
-            return await service.rank(payload)
+            result = await service.rank(safe)
+            # Core는 자신이 보낸 검색어로 응답을 대조한다.
+            return result.model_copy(update={"original_query": payload.original_query})
     except AgentExecutionError as error:
         timed_out = isinstance(error, AgentTimeoutError)
         reason_code = (

@@ -132,6 +132,11 @@ describe('AI 보안 모니터링', () => {
     expect(engines.getByRole('heading', { name: 'Presidio' })).toBeTruthy()
     expect(engines.getByText('215건')).toBeTruthy()
     expect(metric('마스킹')).toBe('3건')
+    expect(metric('입력 마스킹')).toBe('1건')
+    expect(metric('도구 결과 마스킹')).toBe('2건')
+    expect(metric('이름 탐지')).toBe('2건')
+    fireEvent.click(screen.getByText(/탐지 성능 비교 · 합성 문장/))
+    expect(screen.getByRole('table', { name: '개인정보 탐지 성능 비교' })).toBeTruthy()
     expect(screen.getByText('최종 답변 · Presidio')).toBeTruthy()
     expect(screen.getByText('공고·신청 자료 · GovBiz 자체 규칙')).toBeTruthy()
     const trend = screen.getByRole('region', { name: '일별 추이' })
@@ -278,7 +283,7 @@ describe('AI 보안 모니터링', () => {
 
   it('마스킹 집계가 정상 처리한 도구 결과 수를 넘으면 표시하지 않는다', async () => {
     const data = securityFixture()
-    data.protection.masked = data.stages.TOOL.checks + 1
+    data.protection.masked = data.stages.TOOL.checks + 2
     mount(() => response(data))
     await screen.findByText(/보안 통계를 불러오지 못했습니다/)
     expect(screen.queryByText('마스킹')).toBeNull()
