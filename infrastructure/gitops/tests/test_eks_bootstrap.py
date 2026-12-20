@@ -295,7 +295,7 @@ class BootstrapTests(unittest.TestCase):
                 patch.object(fresh, "create_registrations") as create,
                 patch.object(fresh, "registration_state", return_value=None),
                 patch.object(fresh, "start_bootstrap", side_effect=lambda: rbac.assert_called_once_with("id", "sha") or 123) as start,
-                patch.object(fresh, "wait_for_platform", side_effect=lambda *_: self.assertEqual(create.call_count, 0)) as platform,
+                patch.object(fresh, "wait_for_initial_publication", side_effect=lambda *_: self.assertEqual(create.call_count, 0)) as platform,
                 patch.object(fresh, "first_release", side_effect=lambda *_: self.assertEqual(create.call_count, 2) or "rev") as first,
                 patch.object(fresh, "kube"),
                 patch.object(fresh, "check_source"),
@@ -490,7 +490,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "registration_state", side_effect=lambda row, _: (
                 "registered" if row["metadata"]["name"] == "govbiz-catalog" else None)),
             patch.object(fresh, "start_bootstrap", side_effect=AssertionError),
-            patch.object(fresh, "wait_for_platform") as platform,
+            patch.object(fresh, "wait_for_initial_publication") as platform,
             patch.object(fresh, "first_release", side_effect=AssertionError),
             patch.object(fresh, "kube"),
             patch.object(fresh, "check_source"),
@@ -507,7 +507,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "create_registrations") as create,
             patch.object(fresh, "registration_state", side_effect=lambda row, _: "registered" if row["kind"] == "AppProject" else None),
             patch.object(fresh, "start_bootstrap", return_value=123),
-            patch.object(fresh, "wait_for_platform"),
+            patch.object(fresh, "wait_for_initial_publication"),
             patch.object(fresh, "first_release", side_effect=ValueError("wrong release")),
             patch.object(fresh, "kube"),
             patch.object(fresh, "check_source"),
@@ -564,13 +564,13 @@ class BootstrapTests(unittest.TestCase):
                 patch.object(fresh, "verify_profiles") as baseline,
                 self.assertRaisesRegex(ValueError, "Platform publication failed"),
             ):
-                fresh.wait_for_platform("sha", 123)
+                fresh.wait_for_initial_publication("sha", 123)
             baseline.assert_not_called()
 
     def test_wait_only_for_platform_job_and_verify_published_references(self):
         sha = "a" * 40
         run = json.dumps({"head_sha": sha, "status": "in_progress", "run_attempt": 1})
-        pending = {"name": "backend", "status": "in_progress"}
+        pending = {"name": "bootstrap-backend", "status": "in_progress"}
         done = {"name": "platform-publish", "status": "completed", "conclusion": "success"}
         replies = [run, json.dumps({"jobs": [pending]}), run, json.dumps({"jobs": [pending, done]}), ""]
         with (
@@ -579,7 +579,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "verify_profiles") as baseline,
             patch.object(fresh, "check_source") as ci,
         ):
-            fresh.wait_for_platform(sha, 123)
+            fresh.wait_for_initial_publication(sha, 123)
         self.assertTrue(command.call_args_list[1].args[-1].endswith("/runs/123/jobs"))
         expected = {}
         self.assertEqual(set(fresh.OFFICIAL_APPS), set(fresh.official.CHARTS))

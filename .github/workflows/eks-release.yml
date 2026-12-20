@@ -79,18 +79,18 @@ jobs:
           gh auth setup-git
           python3 -B infrastructure/gitops/scripts/release/platform_release.py --environment eks --sha "$SOURCE_SHA"
 
-  # Build alongside platform-publish. gitops.py gates every deployment on platform-publish success.
-  backend:
+  backend-build:
     needs: gate
     if: needs.gate.outputs.ready == 'true' && inputs.target != 'platform' && inputs.target != 'bootstrap'
-    # CodeBuild supplies a short-lived AWS service role. No GitHub AWS OIDC/key.
+    outputs:
+      receipt: ${{ steps.build.outputs.receipt }}
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 195
     environment: eks-production
     permissions:
-      contents: write # Publish immutable per-service tags; no direct workload writes.
+      contents: read
       actions: read
-    env:
+    env: &backend-env
       GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
       AWS_REGION: ap-southeast-2
@@ -98,7 +98,7 @@ jobs:
       EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
       KUBECONFIG: /tmp/govbiz-eks-kubeconfig
       EKS_RELEASE_TARGET: ${{ inputs.target }}
-    steps: &backend-steps
+    steps:
       - &eks-checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -123,19 +123,48 @@ jobs:
           echo "$tool_dir" >> "$GITHUB_PATH"
           aws --version
           gh --version
-      - name: Verify Docker for service builds
+      - &eks-docker
+        name: Verify Docker for service builds
         run: docker info >/dev/null
       - &eks-parser
         name: Install the GitOps manifest parser
         run: python -m pip install --requirement infrastructure/gitops/scripts/requirements.txt
-      - name: Recheck the exact main commit before publication
+      - &eks-recheck
+        name: Recheck the exact main commit before publication
         run: python3 -B infrastructure/eks/scripts/release.py check --sha "$SOURCE_SHA"
-      - name: Deploy services and schedule Gateway after affected upstreams
+      - name: Build and upload changed images
+        id: build
         run: |
           set -euo pipefail
           gh auth setup-git
+          python3 -B infrastructure/eks/scripts/gitops.py build --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json"
+          python3 -c 'import json, sys; print("receipt=" + json.dumps(json.load(sys.stdin)))' < "$RUNNER_TEMP/release.json" >> "$GITHUB_OUTPUT"
+
+  backend-deploy:
+    needs: [gate, platform-publish, backend-build]
+    runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 195
+    environment: eks-production
+    permissions:
+      contents: write # Publish immutable per-service tags; no direct workload writes.
+      actions: read
+    env: *backend-env
+    steps:
+      - *eks-checkout
+      - *eks-python
+      - *eks-kubectl
+      - *eks-parser
+      - *eks-recheck
+      - name: Deploy services and schedule Gateway after affected upstreams
+        env:
+          BUILD_RECEIPT: ${{ needs.backend-build.outputs.receipt }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          printf '%s\n' "${BUILD_RECEIPT:?Missing build receipt}" > "$RUNNER_TEMP/release.json"
           python3 -B infrastructure/eks/scripts/gitops.py deploy --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json"
-      - name: Save source and image evidence, without secrets or data
+      - &release-evidence
+        name: Save source and image evidence, without secrets or data
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -178,7 +207,19 @@ jobs:
       EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
       KUBECONFIG: /tmp/govbiz-eks-kubeconfig
       EKS_RELEASE_TARGET: bootstrap
-    steps: *backend-steps
+    steps:
+      - *eks-checkout
+      - *eks-python
+      - *eks-kubectl
+      - *eks-docker
+      - *eks-parser
+      - *eks-recheck
+      - name: Publish and verify initial services
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          python3 -B infrastructure/eks/scripts/gitops.py bootstrap --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json"
+      - *release-evidence
 
   platform-rollout:
     needs: [gate, platform-publish]
@@ -251,13 +292,13 @@ jobs:
 
   pre-build-check:
     # Only CodeBuild has EKS access. Use a fresh checkout after the platform tags have been pushed.
-    needs: [gate, platform-publish, backend, bootstrap-backend, platform-rollout]
+    needs: [gate, platform-publish, backend-deploy, bootstrap-backend, platform-rollout]
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
       (needs.platform-rollout.result == 'success' || (needs.platform-rollout.result == 'skipped' &&
       (inputs.target == 'bootstrap' || needs.platform-publish.outputs.rollout_plan == '{}'))) &&
       ((inputs.target == 'bootstrap' && needs.bootstrap-backend.result == 'success') ||
-       (inputs.target != 'bootstrap' && needs.backend.result == 'success')) &&
+       (inputs.target != 'bootstrap' && needs.backend-deploy.result == 'success')) &&
       inputs.target != 'eks' && inputs.target != 'platform'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 60
@@ -284,10 +325,10 @@ jobs:
   web-build:
     outputs:
       deployment_url: ${{ steps.stage.outputs.deployment_url }}
-    needs: [gate, platform-publish, backend, pre-build-check]
+    needs: [gate, platform-publish, backend-deploy, pre-build-check]
     if: >-
       needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
-      needs.backend.result == 'success' && needs.pre-build-check.result == 'success' &&
+      needs.backend-deploy.result == 'success' && needs.pre-build-check.result == 'success' &&
       inputs.target != 'eks' && inputs.target != 'bootstrap' && inputs.target != 'platform'
     runs-on: ubuntu-24.04
     timeout-minutes: 30

@@ -44,21 +44,21 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 | 1 · 병렬 | `govbiz-core/` | [`infrastructure/gitops/applications/overlays/eks/core-service`](../../gitops/applications/overlays/eks/core-service/kustomization.yaml) |
 | 2 · 후속 | `govbiz-evaluation-runner/` | [`infrastructure/gitops/applications/overlays/eks/evaluation-runner`](../../gitops/applications/overlays/eks/evaluation-runner/kustomization.yaml) |
 
-1. 일반 배포에서는 CI 통과 후 GitHub의 `platform-publish`와 CodeBuild의 `backend`가 동시에 변경 감지를 시작합니다. CodeBuild는 각 Application의 현재 동기화 커밋에서 배포 기록을 읽고 실제 Deployment의 소스 SHA와 이미지 digest를 대조합니다. 최초 설치는 다섯 개 모두 선택합니다.
+1. 일반 배포에서는 CI 통과 후 GitHub의 `platform-publish`와 CodeBuild의 `backend-build`가 동시에 변경 감지를 시작합니다. CodeBuild는 각 Application의 현재 동기화 커밋에서 배포 기록을 읽고 실제 Deployment의 소스 SHA와 이미지 digest를 대조합니다. 최초 설치는 다섯 개 모두 선택합니다.
 2. 각 서비스 배포 기록의 `sourceSha`와 CI를 통과한 소스 SHA 사이에서 `git diff`로 변경된 파일을 찾습니다. 빌드 입력이 바뀐 서비스만 이미지를 빌드합니다. AI 런타임은 AI와 실행기, 평가 계약 패키지는 Ops와 실행기가 공유합니다. 공통 코드 변경은 해당 소비자를 모두 선택합니다.
 3. 빌드 입력이 같으면 변경된 파일이 해당 서비스의 `applications/base/<서비스>/` 또는 `applications/overlays/eks/<서비스>/` 아래에 있는지 확인합니다. 예를 들어 Core HPA만 바뀌면 기존 이미지를 재사용하고 Core만 배포합니다. 변경된 대상이 없으면 업무 이미지 빌드와 업무 태그 발행을 생략합니다.
 4. CodeBuild는 [새 이미지가 필요한 서비스](continuous-deployment.md#이미지-빌드와-서비스-배포-순서)를 최대 2개씩 병렬 빌드합니다. 빌드가 끝난 이미지부터 CI를 재확인하고 ECR에 최대 2개씩 병렬 업로드합니다.
-5. 일반 배포에서는 같은 실행 회차의 `platform-publish` 발행 성공과 최신 CI를 확인한 뒤에만 업무 서비스와 Gateway를 배포합니다. Core·Catalog·AI는 각자 이미지 digest와 설정 검증이 끝나는 대로 서비스 태그를 발행합니다. 각 Application은 자기 태그를 감지해 동기화합니다. 다른 서비스의 빌드·업로드와 배포 검증은 계속 진행됩니다.
+5. GitHub Actions는 `needs`로 `platform-publish`와 `backend-build`가 모두 성공하면 `backend-deploy`를 시작합니다. 빌드 작업에서 전달한 배포 계획과 이미지 digest를 확인합니다. 변경된 Core·Catalog·AI는 병렬로 설정을 검증하고 각각 태그를 발행합니다. Argo CD는 각 Application의 태그를 감지해 동기화합니다.
 6. **Ops와 평가 실행기가 함께 변경되면** 두 이미지가 모두 준비된 뒤 하나의 Git 커밋에 두 서비스의 설정을 담습니다. Ops 태그를 먼저 발행합니다. PreSync가 평가 접수를 중지하고 DB를 준비합니다. Argo CD가 Ops 동기화 성공과 정상 상태를 보고하면 배포 리비전, 필수 PreSync 기록과 이미지를 대조한 뒤 같은 커밋으로 실행기 태그를 발행합니다. 실행기의 PostSync가 연결을 확인하고 접수를 복구합니다. 둘 중 하나만 변경되면 해당 Application이 두 작업을 맡습니다. Core·AI·Catalog만 변경되면 평가 접수를 중지하지 않습니다.
 7. `platform-publish`가 자동 복구 가능한 Helm 변경을 한 번만 선정하고 대상별 직전 태그와 커밋을 `rollout_plan`에 담습니다. [platform-rollout](continuous-deployment.md#helm-설정의-조건부-자동-롤백)은 이 계획과 현재 배포 상태를 대조한 뒤 업무 서비스 배포와 병렬로 Helm 설정을 발행합니다. 다른 Helm 변경은 `platform-publish`가 직접 발행합니다.
-8. 일반 배포에서 Gateway의 Base·Overlay 변경 여부는 `backend`만 확인합니다. Gateway도 변경된 경우 Core·Ops가 그대로면 플랫폼 발행 성공 후 다른 이미지 빌드를 기다리지 않고 라우팅을 검증합니다. 변경된 Core·Ops가 있으면 해당 배포가 성공할 때까지 기다립니다. Ops와 평가 실행기 공동 배포 및 중단 후 재개 시에는 실행기 검증까지 기다립니다. [Gateway 자동 복구](continuous-deployment.md#api-gateway-자동-롤백)는 발행 전에 확인한 Core·Ops 리비전이 유지될 때만 진행합니다.
+8. 일반 배포에서 Gateway의 Base·Overlay 변경 여부는 `backend-deploy`만 확인합니다. Gateway만 변경됐다면 플랫폼 발행과 이미지 준비가 끝난 뒤 라우팅을 검증합니다. 변경된 Core·Ops가 있으면 해당 배포가 성공할 때까지 기다립니다. Ops와 평가 실행기 공동 배포 및 중단 후 재개 시에는 실행기 검증까지 기다립니다. [Gateway 자동 복구](continuous-deployment.md#api-gateway-자동-롤백)는 발행 전에 확인한 Core·Ops 리비전이 유지될 때만 진행합니다.
 9. Gateway가 변경되지 않았거나 정상 배포되면 [pre-build-check](continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)가 플랫폼 10개와 업무·평가 5개를 병렬 조회합니다. 동기화·복구를 기다리는 동안에는 15초마다 전체를 다시 확인합니다. 기본 30분 안에(이번 배포 또는 미완료 동기화 대상인 Langfuse만 남으면 최대 50분) 15개가 같은 회차에 모두 `Healthy`이고 플랫폼 리비전 검증도 통과해야 웹을 빌드합니다. 두 검사 단계에서 [Cluster Autoscaler](continuous-deployment.md#cluster-autoscaler-경고)는 미등록 시 건너뛰고, 비정상 상태나 조회 실패는 경고만 표시합니다. 최초 설치·플랫폼 단독·EKS 단독 배포는 웹 전환을 생략합니다.
 10. [웹 빌드 후 최종 검사](continuous-deployment.md#웹-빌드-후-최종-상태-확인과-도메인-전환)는 `web-build → final-health-check → web-promote` 순서로 진행합니다. CodeBuild가 Prefect Server와 Langfuse를 포함한 플랫폼 10개와 Core·Catalog·AI·Ops·평가 실행기를 한 번씩 병렬 조회해 15개 모두 `Healthy`일 때만 다음 작업으로 넘어갑니다. 전환 직전 GitHub 실행기에서 대상 배포, 최신 main과 필수 CI, 최종 검사 회차와 시각을 확인합니다.
 
 | 일반 배포에서 변경된 대상 | 태그 발행과 동기화 |
 | --- | --- |
 | Core · Catalog · AI | 세 서비스가 서로 기다리지 않고 배포됩니다. |
-| AI와 실행기가 공유하는 AI 런타임 | AI와 실행기는 각자 이미지가 준비되는 대로 시작합니다. 실행기가 평가 접수 중지와 복구를 맡습니다. |
+| AI와 실행기가 공유하는 AI 런타임 | AI와 실행기는 이미지 준비 후 병렬로 배포합니다. 실행기가 평가 접수 중지와 복구를 맡습니다. |
 | Core · Ops · 평가 실행기 | Core는 독립적으로 배포합니다. Ops와 실행기는 두 이미지가 준비되면 Ops부터 배포합니다. |
 
 기존 클러스터에 다른 경로를 참조하는 Application이 있다면 일반 배포의 사전 검사가 중단됩니다. 이전 태그에는 새 Overlay 경로가 없으므로 등록된 경로만 먼저 바꾸지 마세요. 새 경로가 들어 있는 검증된 배포 태그와 Application 설정을 함께 전환해야 합니다. 최초 설치에서는 위 경로로 바로 등록합니다.
@@ -86,7 +86,7 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 - 개인 main `0a523e5e555e5daec8425312977a9abd0342a18c`의 필수 CI 5개가 모두 성공했고,
   CI 완료 이벤트(`workflow_run`)로 시작된
   [첫 자동 배포 38193929451](https://github.com/ilil1/SKN34-4th-1Team/actions/runs/38193929451)의
-  `gate`·`backend`·`web` 작업이 모두 성공했습니다.
+  `gate`·`backend-build`·`backend-deploy`·`web-promote` 작업이 모두 성공했습니다.
   ECR 이미지 5개, Git 태그 `govbiz-eks/v1.38193929451.1`, GitOps revision
   `74a37973deec0f4e45fd34450aefd02d57179dfc`가 배포 근거입니다.
 - Argo `Synced / Healthy`, operation `Succeeded`, PreSync·PostSync 성공을 확인했습니다.

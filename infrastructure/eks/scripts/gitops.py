@@ -16,7 +16,7 @@ from copy import deepcopy
 from functools import lru_cache
 from graphlib import TopologicalSorter
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event
 
 import yaml
 
@@ -46,7 +46,6 @@ from infrastructure.gitops.scripts.release.local_release import (
 )
 from repository import Fork
 
-PLATFORM_PUBLISH_JOB = "platform-publish"
 OPS = "ops-service"
 RUNNER = "evaluation-runner"
 RECOVERY_TAG = "govbiz.io/runner-recovery-tag"
@@ -1510,44 +1509,31 @@ def gateway_changed(sha):
     )
 
 
-def wait_for_platform(sha, failed, timeout=900):
-    """Only the platform-publish job in this workflow attempt may unlock deployment."""
-    with diagnostic_stage("wait.platform"):
-        try:
-            run = int(os.environ["GITHUB_RUN_ID"])
-            attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
-            release.require(min(run, attempt) > 0, "Invalid workflow attempt")
-            path = f"repos/{release.SOURCE}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"
-            deadline = time.monotonic() + timeout
-            while not failed.is_set() and time.monotonic() < deadline:
-                jobs = [job for job in release.gate.api(path)["jobs"] if job["name"] == PLATFORM_PUBLISH_JOB]
-                release.require(len(jobs) <= 1, "Ambiguous platform-publish job")
-                if jobs and jobs[0]["status"] == "completed":
-                    release.require(jobs[0]["conclusion"] == "success", "Platform publication failed")
-                    release.check(sha)
-                    release.require(not failed.is_set(), "Image preparation failed")
-                    return
-                failed.wait(min(10, max(0, deadline - time.monotonic())))
-            raise ValueError("Platform publication not confirmed")
-        except Exception:
-            failed.set()
-            raise
-
-
-def deploy(sha, plan, receipt):
-    """Start independent deployments from digest notifications without occupying push slots."""
+def build_images(sha, receipt, plan=None):
     check_checkout(sha)
     current = selection(sha)
     if plan is not None:
         release.require(plan == current, "Service selection changed after preflight")
-    plan = current
-    print(json.dumps({key: plan[key] for key in ("build", "deploy")}), flush=True)
-    if bootstrap_release():
-        release.publish(sha, receipt, plan)
-        publish(sha, receipt)
-        wait(sha, receipt)
-        return
+    print(json.dumps({key: current[key] for key in ("build", "deploy")}), flush=True)
+    if not bootstrap_release():
+        check_baselines(current, ORDER)
+    release.publish(sha, receipt, current)
 
+
+def deploy(sha, receipt):
+    check_checkout(sha)
+    record = json.loads(receipt.read_text())
+    validate_record(record, sha)
+    # A new runner must not publish against a stale installation or a different build.
+    plan = selection(sha)
+    release.require(record["selection"] == plan, "Installation changed since build. Rerun the workflow")
+    images = record["images"]
+    release.require(all(images[name] == image for name, image in plan["reuse"].items()),
+                    "Reused image changed since build")
+    deploy_services(sha, plan, images, receipt)
+
+
+def deploy_services(sha, plan, images, receipt):
     checks = []
     with diagnostic_stage("wait.initial_ci"):
         release.check(sha, evidence=checks)
@@ -1563,23 +1549,13 @@ def deploy(sha, plan, receipt):
         groups.append(pair)
 
     failed = Event()
-    lock = Lock()
-    ready, tasks = {}, {}
     # A resumed Runner may still roll back Ops. Wait for the whole pair in that case.
     upstreams = ("core-service", OPS)
     dependencies = {name for name in upstreams if name in selected}
     if retry:
         dependencies.add(RUNNER)
-    gateway_task = None
-
-    def schedule_gateway():
-        nonlocal gateway_task
-        if gateway and gateway_task is None and dependencies <= tasks.keys() and not failed.is_set():
-            required = {name: tasks[name] for name in dependencies}
-            gateway_task = pool.submit(run_gateway, required)
 
     def run_gateway(required):
-        platform.result()
         # Wait on the exact deployment futures, never just the image upload or tag push.
         expected = {name: plan["baselines"][name] for name in upstreams}
         for name, task in required.items():
@@ -1590,7 +1566,6 @@ def deploy(sha, plan, receipt):
             deploy_gateway(sha, receipt.with_name("gateway.json"), expected_upstreams=expected)
 
     def run(group, images):
-        platform.result()
         try:
             with diagnostic_stage("deploy.group", APPS[group[0]]):
                 return deploy_group(sha, plan, images, checks, settings,
@@ -1600,29 +1575,14 @@ def deploy(sha, plan, receipt):
             failed.set()
             raise
 
-    def image_ready(name, image):
-        with lock:
-            ready[name] = image
-            group = pair if name in pair else [name]
-            if not failed.is_set() and all(n in ready for n in group):
-                tasks[group[0]] = pool.submit(run, group, {n: ready[n] for n in group})
-                schedule_gateway()
-
-    with ThreadPoolExecutor(max_workers=1 + len(groups) + int(gateway)) as pool:
-        # Never block the build/upload callbacks, even for immediately reusable digests.
-        platform = pool.submit(wait_for_platform, sha, failed)
-        schedule_gateway()
-        try:
-            release.publish(sha, receipt, plan, on_ready=image_ready, failed=failed)
-        except Exception:
-            failed.set()
-            raise
-        platform.result()
+    with ThreadPoolExecutor(max_workers=max(1, len(groups) + int(gateway))) as pool:
+        tasks = {group[0]: pool.submit(run, group, {name: images[name] for name in group})
+                 for group in groups}
+        if gateway:
+            gateway_task = pool.submit(run_gateway, {name: tasks[name] for name in dependencies})
         records = {key: task.result() for key, task in tasks.items()}
         if gateway:
-            release.require(gateway_task is not None, "Gateway dependencies not published")
             gateway_task.result()
-    release.require(set(records) == {g[0] for g in groups}, "Incomplete service publication")
     verify_deployed(sha, plan, {name: records[g[0]] for g in groups for name in g}, settings)
     print(json.dumps({"event": "eks_gitops_checkpoint", "stage": "wait.argo_verified",
                       "services": selected}), flush=True)
@@ -1632,14 +1592,14 @@ def deploy(sha, plan, receipt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preflight", "deploy", "gateway", "pre-build-check", "final-health-check"))
+    parser.add_argument("command", choices=("preflight", "build", "bootstrap", "deploy", "gateway", "pre-build-check", "final-health-check"))
     parser.add_argument("--sha", required=True)
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--plan", type=Path)
     args = parser.parse_args()
     if args.command == "preflight" and not args.plan:
         parser.error("preflight requires --plan")
-    if args.command in ("deploy", "gateway") and not args.receipt:
+    if args.command in ("build", "bootstrap", "deploy", "gateway") and not args.receipt:
         parser.error(args.command + " requires --receipt")
     with diagnostic_stage(args.command):
         if args.command == "final-health-check":
@@ -1657,7 +1617,15 @@ def main():
             plan = json.loads(args.plan.read_text()) if args.plan else None
             with diagnostic_stage("preflight"):
                 preflight()
-            deploy(args.sha, plan, args.receipt)
+            release.require(bootstrap_release() == (args.command == "bootstrap"), "Unexpected release target")
+            if args.command == "deploy":
+                release.require(plan is None, "Deploy requires the build receipt only")
+                deploy(args.sha, args.receipt)
+            else:
+                build_images(args.sha, args.receipt, plan)
+                if args.command == "bootstrap":
+                    publish(args.sha, args.receipt)
+                    wait(args.sha, args.receipt)
 
 
 def cli():

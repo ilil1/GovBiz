@@ -226,10 +226,9 @@ def build_image(sha, service, ref, source, docker_env):
     )
 
 
-def build_and_push_images(sha, refs, directory, registry, docker_env, *, on_ready=None, failed=None):
+def build_and_push_images(sha, refs, directory, registry, docker_env):
     """Start uploads as builds finish, keeping both concurrency limits independent."""
-    if failed is None:
-        failed = Event()
+    failed = Event()
 
     def guarded(work, service):
         # Stop queued work in both pools as soon as a worker reports failure.
@@ -253,8 +252,6 @@ def build_and_push_images(sha, refs, directory, registry, docker_env, *, on_read
         value = digest(repository, "git-" + sha)
         require(value is not None, "Published image is missing")
         image = f"{registry}/{repository}@{value}"
-        if on_ready and not failed.is_set():
-            on_ready(service, image)
         return image
 
     with (
@@ -272,7 +269,7 @@ def build_and_push_images(sha, refs, directory, registry, docker_env, *, on_read
     return {} if failed.is_set() else {name: images[name] for name in refs}
 
 
-def publish(sha, output, plan=None, *, on_ready=None, failed=None):
+def publish(sha, output, plan=None):
     check(sha)
     account, region, cluster = settings()
     registry = f"{account}.dkr.ecr.{region}.amazonaws.com"
@@ -286,17 +283,9 @@ def publish(sha, output, plan=None, *, on_ready=None, failed=None):
     require(plan["sourceSha"] == sha and set(plan["build"]) <= set(plan["deploy"]) <= set(COMPONENTS)
             and set(plan["reuse"]) == set(COMPONENTS) - set(plan["build"]), "Invalid service selection")
     images = dict(plan["reuse"])
-    if failed is None:
-        failed = Event()
-    if on_ready:
-        for name in plan["deploy"]:
-            if name in images:
-                on_ready(name, images[name])
     tag = "git-" + sha
     refs = {}
     for service in COMPONENTS:
-        if failed.is_set():
-            return
         if service not in plan["build"]:
             continue
         check(sha)
@@ -308,8 +297,6 @@ def publish(sha, output, plan=None, *, on_ready=None, failed=None):
             refs[service] = f"{registry}/{repository}:{tag}"
         else:
             images[service] = f"{registry}/{repository}@{value}"
-            if on_ready:
-                on_ready(service, images[service])
 
     with tempfile.TemporaryDirectory() as temp:
         # Keep login credentials outside the checkout and remove them on exit.
@@ -328,10 +315,8 @@ def publish(sha, output, plan=None, *, on_ready=None, failed=None):
                 capture_output=True,
             )
             images.update(build_and_push_images(
-                sha, refs, Path(temp), registry, docker_env, on_ready=on_ready, failed=failed,
+                sha, refs, Path(temp), registry, docker_env,
             ))
-    if failed.is_set():
-        return  # A deployment worker failed. Its caller propagates that error.
     record = {
         "schema": 1,
         "repository": SOURCE,

@@ -284,7 +284,7 @@ def check_bootstrap_run(run_id, sha):
     return path
 
 
-def wait_for_platform(sha, run_id):
+def wait_for_initial_publication(sha, run_id):
     print("Checking approved platform tags and values branches", flush=True)
     if run_id is not None:
         # Old tags may already match. Require this run's platform-publish job, not the entire workflow.
@@ -292,7 +292,7 @@ def wait_for_platform(sha, run_id):
             path = check_bootstrap_run(run_id, sha)
             jobs = json.loads(command("gh", "api", path + "/jobs"))["jobs"]
             for job in jobs:
-                if job["name"] == gitops.PLATFORM_PUBLISH_JOB and job["status"] == "completed":
+                if job["name"] == "platform-publish" and job["status"] == "completed":
                     if job["conclusion"] != "success":
                         raise ValueError("Platform publication failed")
                     return True
@@ -546,7 +546,7 @@ def install(stages, installation, argo, sha, account):
         run_id = None
     else:
         run_id = start_bootstrap()
-    wait_for_platform(sha, run_id)
+    wait_for_initial_publication(sha, run_id)
     revision = register_platform(stages, installation, sha, account, run_id)
     register_services(installation, revision)
 

@@ -190,6 +190,7 @@ jobs:
           python -B ../eks/scripts/bootstrap.py --help >/dev/null
           python -B ../eks/scripts/release.py --help >/dev/null
           release_usage="$(python -B ../eks/scripts/gitops.py --help)"
+          grep -Fq -- 'build,bootstrap,deploy' <<< "$release_usage"
           grep -Fq -- 'gateway' <<< "$release_usage"
           grep -Fq -- 'pre-build-check' <<< "$release_usage"
           grep -Fq -- 'final-health-check' <<< "$release_usage"

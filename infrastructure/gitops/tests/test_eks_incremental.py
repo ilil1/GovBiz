@@ -23,7 +23,6 @@ CORE, CATALOG, AI = "core-service", "catalog-service", "ai-service"
 class IncrementalReleaseTests(unittest.TestCase):
     def setUp(self):
         self.gateway = self.enterContext(patch.object(gitops, "gateway_changed", return_value=False))
-        self.enterContext(patch.object(gitops, "wait_for_platform"))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.remote = str(self.root / "remote.git")
         self.output = self.root / "release.json"
@@ -143,7 +142,8 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.after_push(name)
 
     def deploy(self):
-        gitops.deploy(self.sha, None, self.output)
+        gitops.build_images(self.sha, self.output)
+        gitops.deploy(self.sha, self.output)
 
     def fail_sync(self, name):
         status = self.apps[gitops.APPS[name]][1]["status"]
@@ -529,7 +529,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         original = self.registry[RUNNER]
         self.registry[RUNNER] = "sha256:" + "c" * 64
         with self.assertRaises(gitops.GitOpsDiagnosticError):
-            gitops.deploy(self.sha, plan, self.output)
+            self.deploy()
         self.assertEqual(self.tags, [OPS])
         self.registry[RUNNER] = original
         self.deploy()
@@ -540,33 +540,37 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.assertEqual(latest[OPS][0], (123, 1))
         self.assertEqual(gitops.selection(self.sha)["deploy"], [])
 
-    def test_early_core_tag_survives_late_upload_failure_and_retry_skips_core(self):
+    def test_late_upload_failure_blocks_all_tags_and_retry_reuses_core(self):
         self.configure([CORE, AI])
-        core_published = Event()
-        self.after_push = lambda name: core_published.set() if name == CORE else None
+        core_uploaded = Event()
+        def digest(repo, tag):
+            value = self.digest(repo, tag)
+            if repo.endswith("/" + CORE) and value:
+                core_uploaded.set()
+            return value
+
+        gitops.release.digest.side_effect = digest
 
         def hold_ai(name):
             if name == AI:
-                self.assertTrue(core_published.wait(45))
+                self.assertTrue(core_uploaded.wait(45))
                 raise subprocess.CalledProcessError(1, ["docker", "push"])
 
         self.before_upload = hold_ai
         with self.assertRaises(subprocess.CalledProcessError):
             self.deploy()
-        self.assertEqual(self.tags, [CORE])
+        self.assertEqual(self.tags, [])
         self.assertFalse(self.output.exists())
         self.before_upload = lambda name: None
         os.environ["GITHUB_RUN_ATTEMPT"] = "2"
         self.deploy()
-        self.assertEqual(self.tags, [CORE, AI])
+        self.assertCountEqual(self.tags, [CORE, AI])
         self.assertEqual(self.builds.count(CORE), 1)
         self.assertEqual(self.builds.count(AI), 2)
-        self.assertEqual(json.loads(self.output.read_text())["selection"]["deploy"], [AI])
+        self.assertCountEqual(json.loads(self.output.read_text())["selection"]["deploy"], [CORE, AI])
 
-    def test_independent_tags_while_runner_upload_is_blocked_then_ops_before_runner(self):
+    def test_complete_build_before_parallel_tags_then_ops_before_runner(self):
         self.configure(gitops.ORDER)
-        uploaded = Event()
-        finished = {name: Event() for name in (CORE, AI, CATALOG)}
         ops_verified = Event()
         ready = gitops.service_ready
 
@@ -576,38 +580,24 @@ class IncrementalReleaseTests(unittest.TestCase):
                 ops_verified.set()
             return result
 
-        def before_upload(name):
-            if name == RUNNER:
-                for event in finished.values():
-                    self.assertTrue(event.wait(60))
-                uploaded.set()
-
         def before_push(name):
-            if name in (OPS, RUNNER):
-                self.assertTrue(uploaded.is_set())
-                self.assertIn(OPS, self.registry)
-                self.assertIn(RUNNER, self.registry)
+            self.assertCountEqual(self.registry, gitops.ORDER)
             if name == RUNNER:
                 self.assertTrue(ops_verified.is_set())
 
-        def after_push(name):
-            if name in finished:
-                finished[name].set()
-
-        self.before_upload = before_upload
         self.before_push = before_push
-        self.after_push = after_push
+
         def gateway(sha, path, *, expected_upstreams):
-            self.assertEqual(self.tags[-2:], [OPS, RUNNER])
+            self.assertTrue({CORE, OPS, RUNNER} <= set(self.tags))
             self.assertEqual(expected_upstreams, gitops.gateway_upstreams())
 
         with (patch.object(gitops, "service_ready", side_effect=verify),
               patch.object(gitops, "deploy_gateway", side_effect=gateway) as route):
             self.gateway.return_value = True
-            gitops.deploy(self.sha, None, self.output)
+            self.deploy()
         route.assert_called_once()
-        self.assertCountEqual(self.tags[:3], [CORE, AI, CATALOG])
-        self.assertEqual(self.tags[3:], [OPS, RUNNER])
+        self.assertCountEqual(self.tags, gitops.ORDER)
+        self.assertLess(self.tags.index(OPS), self.tags.index(RUNNER))
         self.assertEqual(len({r[1] for r in gitops.latest_services(gitops.ORDER).values()}), 4)
         self.assertEqual(gitops.selection(self.sha)["deploy"], [])
 
@@ -677,49 +667,15 @@ class IncrementalReleaseTests(unittest.TestCase):
             images.side_effect = lambda *args: stages.append("images")
             manifests.side_effect = lambda *args: stages.append("manifests")
             verify.side_effect = lambda *args: stages.append("verify")
-            gitops.deploy(self.sha, plan, self.output)
+            with (patch.object(gitops, "preflight"),
+                  patch.object(gitops.sys, "argv", ["gitops.py", "bootstrap", "--sha", self.sha,
+                                                    "--receipt", str(self.output)])):
+                gitops.main()
             self.assertEqual(stages, ["images", "manifests", "verify"])
             images.assert_called_once_with(self.sha, self.output, plan)
 
 
 class PlatformPublicationTests(unittest.TestCase):
-    def setUp(self):
-        self.enterContext(patch.dict(os.environ, GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2"))
-        self.api = self.enterContext(patch.object(gitops.release.gate, "api"))
-        self.check = self.enterContext(patch.object(gitops.release, "check"))
-
-    def test_exact_attempt_and_latest_source_required(self):
-        self.api.side_effect = [
-            {"jobs": [{"name": "platform-rollout", "status": "completed", "conclusion": "success"},
-                      {"name": "platform-publish", "status": "in_progress"}]},
-            {"jobs": [{"name": "platform-publish", "status": "completed", "conclusion": "success"}]},
-        ]
-        stop = Event()
-        with patch.object(stop, "wait") as wait:
-            gitops.wait_for_platform("a" * 40, stop)
-        wait.assert_called_once()
-        self.api.assert_called_with("repos/ilil1/GovBiz/actions/runs/123/attempts/2/jobs?per_page=100")
-        self.check.assert_called_once_with("a" * 40)
-
-    def test_image_failure_during_ci_recheck_keeps_deployments_blocked(self):
-        stop = Event()
-        self.api.return_value = {"jobs": [{"name": "platform-publish", "status": "completed", "conclusion": "success"}]}
-        self.check.side_effect = lambda sha: stop.set()
-        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "wait.platform"):
-            gitops.wait_for_platform("a" * 40, stop)
-        self.check.assert_called_once()
-
-    def test_unconfirmed_platform_never_unlocks(self):
-        for outcome in ("failure", "skipped", "cancelled", "timed_out", "success", "missing", "error"):
-            with self.subTest(outcome=outcome):
-                stop = Event()
-                self.api.side_effect = OSError() if outcome == "error" else None
-                self.api.return_value = {"jobs": [{"name": "platform-publish", "status": "completed", "conclusion": outcome}]}
-                self.check.side_effect = ValueError("main changed")
-                with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "wait.platform"):
-                    gitops.wait_for_platform("a" * 40, stop, timeout=0 if outcome == "missing" else 1)
-                self.assertTrue(stop.is_set())
-
     def test_gateway_selection_uses_base_and_overlay_excluding_docs(self):
         paths = gitops.platform_release.GATEWAY_PATHS
         baseline = {path + "/kustomization.yaml": b"old" for path in paths}
@@ -730,59 +686,34 @@ class PlatformPublicationTests(unittest.TestCase):
                       patch.object(gitops, "tracked_files", side_effect=[new, baseline])):
                     self.assertEqual(gitops.gateway_changed("new"), expected)
 
-    def test_parallel_images_wait_for_platform_even_with_reuse_or_gateway_only(self):
-        for selected in ([], [AI], [CORE, OPS, RUNNER]):
-            for outcome in ("failure", "success"):
-                with self.subTest(selected=selected, outcome=outcome):
-                    self.exercise(selected, outcome)
-
-    def exercise(self, selected, outcome):
-        polling, prepared = Event(), Event()
+    def test_deploy_rejects_stale_plan_and_changed_reused_digest_before_publication(self):
         sha = "a" * 40
-        plan = {"deploy": selected, "build": selected[1:], "baselines": {CORE: "core", OPS: "ops"}}
-
-        def status(path):
-            polling.set()
-            if not prepared.wait(5):
-                raise AssertionError("Image preparation blocked by platform")
-            return {"jobs": [{"name": "platform-publish", "status": "completed", "conclusion": outcome}]}
-
-        def images(*args, on_ready, failed):
-            self.assertTrue(polling.wait(5))
-            for name in selected:
-                on_ready(name, name)
-            service.assert_not_called()
-            gateway.assert_not_called()
-            prepared.set()
-
-        self.api.side_effect = status
-        with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()),
-              patch.dict(os.environ, EKS_RELEASE_TARGET="eks"),
-              patch.object(gitops, "check_checkout"), patch.object(gitops, "selection", return_value=plan),
-              patch.object(gitops, "release_settings"), patch.object(gitops, "check_baselines"),
-              patch.object(gitops, "gateway_changed", return_value=True),
-              patch.object(gitops, "pending_runner", return_value=None),
-              patch.object(gitops.release, "publish", side_effect=images),
-              patch.object(gitops, "deploy_group", return_value={"gitopsRevision": sha}) as service,
-              patch.object(gitops, "deploy_gateway") as gateway, patch.object(gitops, "verify_deployed") as verify):
+        plan = {"reuse": {CORE: "previous"}}
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(gitops, "check_checkout"),
+              patch.object(gitops, "validate_record"), patch.object(gitops, "selection", return_value=plan),
+              patch.object(gitops, "deploy_services") as start):
             receipt = Path(tmp) / "release.json"
-            if outcome == "failure":
-                with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "wait.platform"):
-                    gitops.deploy(sha, plan, receipt)
-                gateway.assert_not_called()
-                service.assert_not_called()
-                verify.assert_not_called()
-            else:
-                gitops.deploy(sha, plan, receipt)
-                gateway.assert_called_once()
-                self.assertEqual(service.call_count, len(selected) - int(RUNNER in selected))
-                verify.assert_called_once()
+            for selection, image in (({}, "previous"), (plan, "changed")):
+                receipt.write_text(json.dumps({"selection": selection, "images": {CORE: image}}))
+                with self.assertRaises(ValueError):
+                    gitops.deploy(sha, receipt)
+            start.assert_not_called()
 
 
 class SchedulingTests(unittest.TestCase):
     def setUp(self):
         self.gateway = self.enterContext(patch.object(gitops, "gateway_changed", return_value=False))
-        self.enterContext(patch.object(gitops, "wait_for_platform"))
+
+    def test_build_command_cannot_publish_service_tags(self):
+        sha = "a" * 40
+        argv = ["gitops.py", "build", "--sha", sha, "--receipt", "release.json"]
+        with (patch.object(gitops.sys, "argv", argv), patch.object(gitops, "preflight"),
+              patch.object(gitops, "build_images") as build, patch.object(gitops, "deploy") as deploy,
+              patch.object(gitops, "publish") as publish):
+            gitops.main()
+            build.assert_called_once_with(sha, Path("release.json"), None)
+            deploy.assert_not_called()
+            publish.assert_not_called()
 
     def test_deploy_cli_requires_preflight_before_selection_or_images(self):
         sha = "a" * 40
@@ -796,7 +727,7 @@ class SchedulingTests(unittest.TestCase):
             preflight.assert_called_once_with()
             preflight.side_effect = None
             gitops.main()
-            deploy.assert_called_once_with(sha, None, Path("release.json"))
+            deploy.assert_called_once_with(sha, Path("release.json"))
 
     def test_gateway_waits_only_for_routing_dependencies(self):
         for selected, resume, blocked in (
@@ -820,13 +751,6 @@ class SchedulingTests(unittest.TestCase):
         started = Event()
         completed = set()
         plan = {"deploy": selected, "build": [], "baselines": {CORE: "old-core", OPS: "old-ops"}}
-
-        def publish(*args, on_ready, failed):
-            for name in reversed(selected):
-                on_ready(name, name)
-            if not fail:
-                # The build coordinator has not returned yet.
-                self.assertTrue(started.wait(5))
 
         def service(sha, plan, images, *args):
             if fail == "service":
@@ -852,13 +776,12 @@ class SchedulingTests(unittest.TestCase):
               patch.object(gitops, "check_checkout"), patch.object(gitops, "selection", return_value=plan),
               patch.object(gitops.release, "check"), patch.object(gitops, "release_settings"),
               patch.object(gitops, "check_baselines"), patch.object(gitops, "pending_runner", return_value=resume),
-              patch.object(gitops.release, "publish", side_effect=publish),
               patch.object(gitops, "deploy_group", side_effect=service),
               patch.object(gitops, "deploy_gateway", side_effect=gateway) as deploy,
               patch.object(gitops, "verify_deployed") as verify):
             def run():
                 self.gateway.return_value = True
-                gitops.deploy("a" * 40, plan, Path(tmp) / "release.json")
+                gitops.deploy_services("a" * 40, plan, {n: n for n in selected}, Path(tmp) / "release.json")
             if fail:
                 with self.assertRaises(gitops.GitOpsDiagnosticError):
                     run()
@@ -874,25 +797,19 @@ class SchedulingTests(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()),
               patch.dict(os.environ, EKS_RELEASE_TARGET="eks"),
               patch.object(gitops, "connect"), patch.object(gitops, "check_checkout"),
-              patch.object(gitops, "selection") as select, patch.object(gitops.release, "check"),
+              patch.object(gitops.release, "check"),
               patch.object(gitops, "release_settings"), patch.object(gitops, "check_baselines"),
               patch.object(gitops, "pending_runner", return_value=None),
               patch.object(gitops, "verify_deployed") as verify,
-              patch.object(gitops.release, "publish") as publish,
               patch.object(gitops, "deploy_group") as deploy_group):
             for count in range(len(gitops.ORDER) + 1):
                 for names in combinations(gitops.ORDER, count):
                     for order in (names, names[::-1]):
                         with self.subTest(names=names, order=order):
                             deploy_group.reset_mock()
-                            select.return_value = {"build": list(names), "deploy": list(names)}
-
-                            def publish_images(*args, on_ready, failed, sequence=order):
-                                for name in sequence:
-                                    on_ready(name, name + "-digest")
-
-                            publish.side_effect = publish_images
-                            gitops.deploy(sha, select.return_value, Path(tmp) / "release.json")
+                            plan = {"build": list(names), "deploy": list(names)}
+                            images = {name: name + "-digest" for name in order}
+                            gitops.deploy_services(sha, plan, images, Path(tmp) / "release.json")
                             expected = [[name] for name in names if name not in (OPS, RUNNER)]
                             evaluation = [name for name in names if name in (OPS, RUNNER)]
                             if evaluation:
