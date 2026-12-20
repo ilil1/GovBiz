@@ -391,7 +391,8 @@ class PlatformReleaseTests(unittest.TestCase):
     def test_workflows_use_protected_environment_and_recheck_before_push(self):
         for env, protected in (("eks", "eks-production"), ("local", "msa-release")):
             path = release.ROOT / f".github/workflows/{env}-release.yml"
-            job = yaml.load(path.read_bytes(), Loader=yaml.BaseLoader)["jobs"]["platform"]
+            job_id = "platform-publish" if env == "eks" else "platform"
+            job = yaml.load(path.read_bytes(), Loader=yaml.BaseLoader)["jobs"][job_id]
             if env == "eks":
                 self.assertEqual(job["steps"][-1]["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
             self.assertEqual(job["environment"], protected)

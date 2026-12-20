@@ -557,7 +557,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_failed_or_skipped_platform_job_blocks_even_matching_tags(self):
         for conclusion in ("failure", "cancelled", "skipped"):
-            job = {"name": "platform", "status": "completed", "conclusion": conclusion}
+            job = {"name": "platform-publish", "status": "completed", "conclusion": conclusion}
             with (
                 patch.object(fresh, "check_bootstrap_run", return_value="run"),
                 patch.object(fresh, "command", return_value=json.dumps({"jobs": [job]})),
@@ -571,7 +571,7 @@ class BootstrapTests(unittest.TestCase):
         sha = "a" * 40
         run = json.dumps({"head_sha": sha, "status": "in_progress", "run_attempt": 1})
         pending = {"name": "backend", "status": "in_progress"}
-        done = {"name": "platform", "status": "completed", "conclusion": "success"}
+        done = {"name": "platform-publish", "status": "completed", "conclusion": "success"}
         replies = [run, json.dumps({"jobs": [pending]}), run, json.dumps({"jobs": [pending, done]}), ""]
         with (
             patch.object(fresh, "command", side_effect=replies) as command,

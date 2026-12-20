@@ -70,9 +70,9 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
    `WaitForFirstConsumer` 정책으로 첫 Pod가 배치될 때 EBS가 연결됩니다. 이 단계에서만 PVC가 Pending인 동안 Application의 Progressing 상태를 허용합니다.
 4. 설치 도구가 필수 CI를 통과한 main 커밋을 `origin`의 `deploy/eks/release-rbac` 브랜치에 발행하고 전용 AppProject와 Application을 등록합니다. Argo CD가 [Kustomize 설정](../../gitops/argocd/release-rbac/)을 동기화하면 설치 도구가 해당 리비전과 실제 Role·RoleBinding 6개의 권한 및 대상을 확인합니다. 실패하면 배포 요청을 보내지 않습니다.
    업무 Application 5개가 모두 없으면 설치 도구가 [배포 워크플로](../../../.github/workflows/eks-release.yml)를 `target=bootstrap`으로 한 번 호출합니다. 같은 소스 커밋의 필수 CI를 확인한 뒤 두 작업이 병렬로 실행됩니다.
-   - `platform`은 변경된 플랫폼의 태그와 공식 차트 values 브랜치를 발행합니다.
+   - `platform-publish`는 변경된 플랫폼의 태그와 공식 차트 values 브랜치를 발행합니다.
    - `bootstrap-backend`는 CodeBuild에서 업무 Application 5개와 Deployment 5개가 모두 없는지 빌드 전과 태그 발행 직전에 확인합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다. 검증을 통과하면 ECR 이미지 5개와 업무 배포 태그를 발행합니다.
-5. 설치 도구는 같은 실행 ID의 `platform` 작업 성공과 태그·브랜치를 확인합니다. 이때 `bootstrap-backend`는 업무 Application 등록을 기다릴 수 있으므로 워크플로 전체의 완료를 기다리지 않습니다.
+5. 설치 도구는 같은 실행 ID의 `platform-publish` 작업 성공과 태그·브랜치를 확인합니다. 이때 `bootstrap-backend`는 업무 Application 등록을 기다릴 수 있으므로 워크플로 전체의 완료를 기다리지 않습니다.
    DB·외부 솔루션 9개와 API Gateway의 AppProject·Application 소유권을 모두 확인한 뒤 두 디렉터리에서 각각 `kubectl create -k`를 병렬 실행합니다. 9개는 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect, Langfuse입니다.
    Langfuse는 [Sync Wave](../../gitops/official-charts/README.md#langfuse-초기-설치와-애플리케이션-동기화)로 저장소를 준비합니다. 버킷 생성 Job이 성공하면 Web·Worker를 적용합니다.
    10개 Application을 매 회차 병렬 조회합니다. 먼저 정상화된 대상도 다시 확인하며 같은 회차에 10개 모두 동기화 작업이 성공하고 Synced·Healthy여야 다음 단계로 넘어갑니다.

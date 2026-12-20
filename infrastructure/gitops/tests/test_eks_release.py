@@ -239,11 +239,14 @@ class EksReleaseTests(unittest.TestCase):
             "github.repository == 'ilil1/GovBiz'", w["jobs"]["gate"]["if"]
         )
         self.assertNotIn("id-token", w["permissions"])
+        publish = w["jobs"]["platform-publish"]
+        # GitHub's jobs API returns the display name, which both deployment scripts poll.
+        self.assertEqual(publish.get("name", "platform-publish"), "platform-publish")
         backend = w["jobs"]["backend"]
         self.assertNotIn("id-token", backend["permissions"])
         self.assertEqual(backend["environment"], "eks-production")
         self.assertEqual(backend["needs"], "gate")
-        self.assertEqual(w["jobs"]["platform"]["needs"], "gate")
+        self.assertEqual(publish["needs"], "gate")
         self.assertNotIn("needs.platform", str(backend))
         self.assertEqual(backend["permissions"]["actions"], "read")
         for target in ("platform", "bootstrap"):
@@ -293,32 +296,32 @@ class EksReleaseTests(unittest.TestCase):
         final = w["jobs"]["final-health-check"]
         promote = w["jobs"]["web-promote"]
         pre_build_check = w["jobs"]["pre-build-check"]
-        self.assertEqual(pre_build_check["needs"], ["gate", "platform", "backend", "bootstrap-backend", "platform-sync"])
+        self.assertEqual(pre_build_check["needs"], ["gate", "platform-publish", "backend", "bootstrap-backend", "platform-rollout"])
         gateway = w["jobs"]["gateway"]
-        self.assertEqual(gateway["needs"], ["gate", "platform"])
-        guarded = w["jobs"]["platform-sync"]
-        self.assertEqual(guarded["needs"], ["gate", "platform"])
+        self.assertEqual(gateway["needs"], ["gate", "platform-publish"])
+        guarded = w["jobs"]["platform-rollout"]
+        self.assertEqual(guarded["needs"], ["gate", "platform-publish"])
         self.assertEqual(guarded["runs-on"], backend["runs-on"])
         self.assertEqual(guarded["permissions"], backend["permissions"])
-        self.assertEqual(guarded["env"]["GUARDED_PROFILES"], "${{ needs.platform.outputs.guarded }}")
+        self.assertEqual(guarded["env"]["GUARDED_PROFILES"], "${{ needs.platform-publish.outputs.guarded }}")
         self.assertIn("inputs.target != 'bootstrap'", guarded["if"])
         self.assertNotIn("needs.backend", guarded["if"])
-        self.assertIn("needs.platform.outputs.guarded != 'none'", guarded["if"])
+        self.assertIn("needs.platform-publish.outputs.guarded != 'none'", guarded["if"])
         self.assertGreater(int(guarded["timeout-minutes"]), 2 * 50)
         self.assertNotIn("continue-on-error", guarded)
         run, = [s for s in guarded["steps"] if "platform_rollout.py" in s.get("run", "")]
         self.assertIn("gh auth setup-git", run["run"])
         self.assertNotIn("continue-on-error", run)
-        self.assertIn("needs.platform-sync.result == 'success'", pre_build_check["if"])
-        self.assertIn("needs.platform-sync.result == 'skipped'", pre_build_check["if"])
-        self.assertIn("needs.platform.outputs.guarded == 'none'", pre_build_check["if"])
+        self.assertIn("needs.platform-rollout.result == 'success'", pre_build_check["if"])
+        self.assertIn("needs.platform-rollout.result == 'skipped'", pre_build_check["if"])
+        self.assertIn("needs.platform-publish.outputs.guarded == 'none'", pre_build_check["if"])
         self.assertIn("inputs.target == 'bootstrap' && needs.bootstrap-backend.result == 'success'", pre_build_check["if"])
         self.assertIn("inputs.target != 'bootstrap' && needs.backend.result == 'success'", pre_build_check["if"])
         self.assertEqual(gateway["runs-on"], backend["runs-on"])
         self.assertEqual(gateway["permissions"], backend["permissions"])
-        self.assertIn("needs.platform.outputs.gateway == 'true'", gateway["if"])
+        self.assertIn("needs.platform-publish.outputs.gateway == 'true'", gateway["if"])
         self.assertIn("inputs.target == 'platform'", gateway["if"])
-        self.assertNotIn("needs.platform-sync", gateway["if"])
+        self.assertNotIn("needs.platform-rollout", gateway["if"])
         self.assertEqual(gateway["steps"][-1], backend["steps"][-1])
         self.assertIn("gateway.json", backend["steps"][-1]["with"]["path"])
         self.assertIn("always()", backend["steps"][-1]["if"])
@@ -328,14 +331,14 @@ class EksReleaseTests(unittest.TestCase):
         self.assertIn("gh auth setup-git", run["run"])
         self.assertIn('--receipt "$RUNNER_TEMP/gateway.json"', run["run"])
         self.assertGreater(int(gateway["timeout-minutes"]), 60)
-        self.assertEqual(web["needs"], ["gate", "platform", "backend", "pre-build-check"])
+        self.assertEqual(web["needs"], ["gate", "platform-publish", "backend", "pre-build-check"])
         for job in (pre_build_check, web):
-            for dependency in ("platform", "backend"):
+            for dependency in ("platform-publish", "backend"):
                 self.assertIn(f"needs.{dependency}.result == 'success'", job["if"])
             for target in ("eks", "platform"):
                 self.assertIn(f"inputs.target != '{target}'", job["if"])
             self.assertNotIn("always()", job["if"])
-        self.assertEqual(w["jobs"]["platform"]["outputs"], {"gateway": "${{ steps.publish.outputs.gateway }}",
+        self.assertEqual(w["jobs"]["platform-publish"]["outputs"], {"gateway": "${{ steps.publish.outputs.gateway }}",
                                                            "guarded": "${{ steps.publish.outputs.guarded }}"})
         self.assertIn("inputs.target == 'bootstrap'", pre_build_check["if"])
         self.assertIn("inputs.target != 'bootstrap'", web["if"])
@@ -354,7 +357,7 @@ class EksReleaseTests(unittest.TestCase):
         self.assertNotIn("if", verify)
         self.assertNotIn("continue-on-error", pre_build_check)
         self.assertNotIn("continue-on-error", verify)
-        self.assertEqual(w["jobs"]["platform"]["if"], "needs.gate.outputs.ready == 'true'")
+        self.assertEqual(w["jobs"]["platform-publish"]["if"], "needs.gate.outputs.ready == 'true'")
         self.assertEqual(backend["timeout-minutes"], "195")
         self.assertEqual(backend["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
         self.assertEqual(w["on"]["workflow_dispatch"]["inputs"]["target"]["options"], ["all", "platform", "eks", "bootstrap"])

@@ -43,7 +43,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B infrastructure/eks/scripts/release.py gate
 
-  platform:
+  platform-publish:
     needs: gate
     outputs:
       # Only target=platform hands off Gateway selection to a separate job.
@@ -79,7 +79,7 @@ jobs:
           gh auth setup-git
           python3 -B infrastructure/gitops/scripts/release/platform_release.py --environment eks --sha "$SOURCE_SHA"
 
-  # Build alongside platform. gitops.py gates every deployment on platform success.
+  # Build alongside platform-publish. gitops.py gates every deployment on platform-publish success.
   backend:
     needs: gate
     if: needs.gate.outputs.ready == 'true' && inputs.target != 'platform' && inputs.target != 'bootstrap'
@@ -160,7 +160,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # First installation publishes all images alongside platform and leaves registration to bootstrap.py.
+  # First installation publishes all images alongside platform-publish and leaves registration to bootstrap.py.
   bootstrap-backend:
     needs: gate
     if: needs.gate.outputs.ready == 'true' && inputs.target == 'bootstrap'
@@ -180,11 +180,11 @@ jobs:
       EKS_RELEASE_TARGET: bootstrap
     steps: *backend-steps
 
-  platform-sync:
-    needs: [gate, platform]
+  platform-rollout:
+    needs: [gate, platform-publish]
     if: >-
-      !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
-      needs.platform.outputs.guarded != '' && needs.platform.outputs.guarded != 'none' && inputs.target != 'bootstrap'
+      !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
+      needs.platform-publish.outputs.guarded != '' && needs.platform-publish.outputs.guarded != 'none' && inputs.target != 'bootstrap'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 115
     environment: eks-production
@@ -192,7 +192,7 @@ jobs:
       contents: write
       actions: read
     env:
-      GUARDED_PROFILES: ${{ needs.platform.outputs.guarded }}
+      GUARDED_PROFILES: ${{ needs.platform-publish.outputs.guarded }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
       AWS_REGION: ap-southeast-2
@@ -220,10 +220,10 @@ jobs:
 
   # Platform-only runs have no service worker and use the currently installed routes.
   gateway:
-    needs: [gate, platform]
+    needs: [gate, platform-publish]
     if: >-
       needs.gate.outputs.ready == 'true' && inputs.target == 'platform' &&
-      needs.platform.outputs.gateway == 'true'
+      needs.platform-publish.outputs.gateway == 'true'
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 75
     environment: eks-production
@@ -251,11 +251,11 @@ jobs:
 
   pre-build-check:
     # Only CodeBuild has EKS access. Use a fresh checkout after the platform tags have been pushed.
-    needs: [gate, platform, backend, bootstrap-backend, platform-sync]
+    needs: [gate, platform-publish, backend, bootstrap-backend, platform-rollout]
     if: >-
-      !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
-      (needs.platform-sync.result == 'success' || (needs.platform-sync.result == 'skipped' &&
-      (inputs.target == 'bootstrap' || needs.platform.outputs.guarded == 'none'))) &&
+      !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
+      (needs.platform-rollout.result == 'success' || (needs.platform-rollout.result == 'skipped' &&
+      (inputs.target == 'bootstrap' || needs.platform-publish.outputs.guarded == 'none'))) &&
       ((inputs.target == 'bootstrap' && needs.bootstrap-backend.result == 'success') ||
        (inputs.target != 'bootstrap' && needs.backend.result == 'success')) &&
       inputs.target != 'eks' && inputs.target != 'platform'
@@ -284,9 +284,9 @@ jobs:
   web-build:
     outputs:
       deployment_url: ${{ steps.stage.outputs.deployment_url }}
-    needs: [gate, platform, backend, pre-build-check]
+    needs: [gate, platform-publish, backend, pre-build-check]
     if: >-
-      needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
+      needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
       needs.backend.result == 'success' && needs.pre-build-check.result == 'success' &&
       inputs.target != 'eks' && inputs.target != 'bootstrap' && inputs.target != 'platform'
     runs-on: ubuntu-24.04

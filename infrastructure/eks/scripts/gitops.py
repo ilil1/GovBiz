@@ -46,6 +46,7 @@ from infrastructure.gitops.scripts.release.local_release import (
 )
 from repository import Fork
 
+PLATFORM_PUBLISH_JOB = "platform-publish"
 OPS = "ops-service"
 RUNNER = "evaluation-runner"
 RECOVERY_TAG = "govbiz.io/runner-recovery-tag"
@@ -1510,7 +1511,7 @@ def gateway_changed(sha):
 
 
 def wait_for_platform(sha, failed, timeout=900):
-    """Only the platform job in this workflow attempt may unlock deployment."""
+    """Only the platform-publish job in this workflow attempt may unlock deployment."""
     with diagnostic_stage("wait.platform"):
         try:
             run = int(os.environ["GITHUB_RUN_ID"])
@@ -1519,8 +1520,8 @@ def wait_for_platform(sha, failed, timeout=900):
             path = f"repos/{release.SOURCE}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"
             deadline = time.monotonic() + timeout
             while not failed.is_set() and time.monotonic() < deadline:
-                jobs = [job for job in release.gate.api(path)["jobs"] if job["name"] == "platform"]
-                release.require(len(jobs) <= 1, "Ambiguous platform job")
+                jobs = [job for job in release.gate.api(path)["jobs"] if job["name"] == PLATFORM_PUBLISH_JOB]
+                release.require(len(jobs) <= 1, "Ambiguous platform-publish job")
                 if jobs and jobs[0]["status"] == "completed":
                     release.require(jobs[0]["conclusion"] == "success", "Platform publication failed")
                     release.check(sha)

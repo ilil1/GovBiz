@@ -690,8 +690,9 @@ class PlatformPublicationTests(unittest.TestCase):
 
     def test_exact_attempt_and_latest_source_required(self):
         self.api.side_effect = [
-            {"jobs": [{"name": "platform", "status": "in_progress"}]},
-            {"jobs": [{"name": "platform", "status": "completed", "conclusion": "success"}]},
+            {"jobs": [{"name": "platform-rollout", "status": "completed", "conclusion": "success"},
+                      {"name": "platform-publish", "status": "in_progress"}]},
+            {"jobs": [{"name": "platform-publish", "status": "completed", "conclusion": "success"}]},
         ]
         stop = Event()
         with patch.object(stop, "wait") as wait:
@@ -702,7 +703,7 @@ class PlatformPublicationTests(unittest.TestCase):
 
     def test_image_failure_during_ci_recheck_keeps_deployments_blocked(self):
         stop = Event()
-        self.api.return_value = {"jobs": [{"name": "platform", "status": "completed", "conclusion": "success"}]}
+        self.api.return_value = {"jobs": [{"name": "platform-publish", "status": "completed", "conclusion": "success"}]}
         self.check.side_effect = lambda sha: stop.set()
         with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "wait.platform"):
             gitops.wait_for_platform("a" * 40, stop)
@@ -713,7 +714,7 @@ class PlatformPublicationTests(unittest.TestCase):
             with self.subTest(outcome=outcome):
                 stop = Event()
                 self.api.side_effect = OSError() if outcome == "error" else None
-                self.api.return_value = {"jobs": [{"name": "platform", "status": "completed", "conclusion": outcome}]}
+                self.api.return_value = {"jobs": [{"name": "platform-publish", "status": "completed", "conclusion": outcome}]}
                 self.check.side_effect = ValueError("main changed")
                 with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "wait.platform"):
                     gitops.wait_for_platform("a" * 40, stop, timeout=0 if outcome == "missing" else 1)
@@ -744,7 +745,7 @@ class PlatformPublicationTests(unittest.TestCase):
             polling.set()
             if not prepared.wait(5):
                 raise AssertionError("Image preparation blocked by platform")
-            return {"jobs": [{"name": "platform", "status": "completed", "conclusion": outcome}]}
+            return {"jobs": [{"name": "platform-publish", "status": "completed", "conclusion": outcome}]}
 
         def images(*args, on_ready, failed):
             self.assertTrue(polling.wait(5))

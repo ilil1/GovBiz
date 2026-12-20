@@ -47,7 +47,7 @@ Git 소스의 `ref: values`는 Helm 설정을 제공하며 같은 소스의 `pat
 헬스체크는 8085 포트의 `/health-check`를 사용한다. 최초 대기는 0초, 검사 주기는 10초다. 신규 설치에서는 차트가 대기 시간과 주기를 지정하지 않아 [Kubernetes 기본값](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)이 적용된다. 배포 후 Pod 재시작 횟수와 liveness 검사 실패 이벤트를 확인한다.
 
 **배포 브랜치 발행** · EKS 릴리스가 활성화된 상태에서 필수 CI가 통과하면 GitHub Actions의
-platform 작업이 EKS values, 차트 잠금 파일, 패키지, `eks/rbac.yaml`, `eks/kustomization.yaml` 변경을 확인한다. 최초 발행 또는 변경 시
+`platform-publish` 작업이 EKS values, 차트 잠금 파일, 패키지, `eks/rbac.yaml`, `eks/kustomization.yaml` 변경을 확인한다. 최초 발행 또는 변경 시
 `govbiz-values-eks/cluster-autoscaler/v1.<run_id>.<attempt>` 태그와
 `deploy/values/eks/cluster-autoscaler/9.61.0` 브랜치를 같은 커밋으로 발행한다.
 로컬 배포와 필수 플랫폼 9개 등록 목록에는 포함하지 않는다.
