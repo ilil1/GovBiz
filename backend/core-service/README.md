@@ -1620,7 +1620,7 @@ V74부터 입력·도구 결과의 마스킹과 이름·상세 주소·계좌번
 Core는 내부 응답의 `X-GovBiz-AI-Review`를 별도로 읽고 연락처 등 식별 패턴을 다시 가린다.
 이 헤더는 로그와 공개 응답에 전달하지 않는다. 누락되거나 잘못된 발췌는 통계 처리에 영향을 주지 않는다.
 
-- 관리자는 `GET /api/v1/admin/ai-security/overview?days=7&page=1`로 서울 기준 7일 또는 30일 통계를 조회한다.
+- 관리자는 `GET /api/v1/admin/ai-security/overview?days=7&page=1`로 서울 기준 종료일을 포함해 1~31일 통계를 조회한다. 기본값은 최근 7일이다.
   `end`는 마지막 날짜(기본 오늘)다. `feature`, `stage`, `reason`, `review` 필터는 10건씩 반환하는 이력에만 적용된다.
   `eventType`은 기본값 `BLOCK`으로 차단 이력을, `DETECTION`으로 CheezOne 탐지 이력을 조회한다.
   `protection`에는 엔진별 검사 참여 수, 공동 검사 수, 차단 수와 마스킹 수가 있다.

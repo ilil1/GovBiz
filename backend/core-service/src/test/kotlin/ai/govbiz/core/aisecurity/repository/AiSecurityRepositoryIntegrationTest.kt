@@ -254,7 +254,16 @@ class AiSecurityRepositoryIntegrationTest {
         mvc.perform(get("$path/overview").param("end", day.toString()).param("review", "PENDING"))
             .andExpect(status().isOk).andExpect(jsonPath("$.matching").value(0))
             .andExpect(jsonPath("$.verdicts.FALSE_POSITIVE").value(1)).andExpect(jsonPath("$.daily[6].blocked").value(1))
-        mvc.perform(get("$path/overview").param("days", "3")).andExpect(status().isBadRequest)
+        for (days in listOf(1, 3, 31)) {
+            mvc.perform(get("$path/overview").param("end", day.toString()).param("days", days.toString()))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.daily.length()").value(days))
+                .andExpect(jsonPath("$.daily[0].date").value(day.minusDays(days - 1L).toString()))
+                .andExpect(jsonPath("$.daily[${days - 1}].blocked").value(1))
+        }
+        for (days in listOf(0, 32)) {
+            mvc.perform(get("$path/overview").param("days", days.toString())).andExpect(status().isBadRequest)
+        }
     }
 
     @Test

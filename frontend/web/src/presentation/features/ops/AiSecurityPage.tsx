@@ -7,21 +7,27 @@ import { featureNames, number, rate, reasonNames, seoulTime, stageNames } from '
 import { PrivacyStats } from './PrivacyStats'
 import './AiSecurityPage.css'
 
-type Query = { days: 7 | 30; end: string; page: number; filters: SecurityFilters }
+type Query = { days: number; end: string; page: number; filters: SecurityFilters }
 
 export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
-  const [query, setQuery] = useState<Query>({ days: 7, end: '', page: 1, filters: {} })
-  const [result, setResult] = useState<{ query: Query; data?: SecurityOverview; error?: string }>()
+  const today = seoulTime(new Date().toISOString()).slice(0, 10)
+  const [start, setStart] = useState(() => new Date(Date.parse(today) - 6 * 86_400_000).toISOString().slice(0, 10))
+  const [end, setEnd] = useState(today)
+  const [rangeError, setRangeError] = useState('')
+  const [query, setQuery] = useState<Query>({ days: 7, end: today, page: 1, filters: {} })
+  const [result, setResult] = useState<{ query: Query; data?: SecurityOverview; completedAt?: string; error?: string }>()
   const [saved, setSaved] = useState('')
   const [saving, setSaving] = useState(false)
   const loading = result?.query !== query
   const data = result?.data
-  const today = seoulTime(new Date().toISOString()).slice(0, 10)
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     void getSecurityOverview(query, signal, onExpired).then(data => {
-      if (!signal.aborted) setResult({ query, data })
+      if (!signal.aborted) setResult({ query, data, completedAt: new Date().toLocaleString('ko-KR', {
+        timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+      }) })
     }).catch(error => {
       if (!signal.aborted) setResult({ query, error: error instanceof SecurityApiError && error.status === 404
         ? '보안 통계 API를 찾을 수 없습니다. Core 서비스 버전을 확인해 주세요.'
@@ -35,27 +41,44 @@ export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
     setQuery({ ...query, page: 1, ...next })
   }
 
+  function applyRange() {
+    const days = (Date.parse(end) - Date.parse(start)) / 86_400_000 + 1
+    if (!Number.isInteger(days) || start < '1001-01-01' || end > today || end.length !== 10 || start.length !== 10) {
+      setRangeError('오늘까지의 날짜를 입력해 주세요.')
+    } else if (days < 1) {
+      setRangeError('시작일은 종료일보다 늦을 수 없습니다.')
+    } else if (days > 31) {
+      setRangeError('조회 기간은 최대 31일입니다.')
+    } else {
+      setRangeError('')
+      change({ days, end })
+    }
+  }
+
   return <>
     <WorkspacePageHeader title="AI 보안 모니터링" actions={
       <button className={styles.secondaryButton} disabled={saving || loading}
         onClick={() => change({ page: data?.page ?? 1 })}>새로고침</button>
     } />
     <div className={styles.content + ' ai-security'}>
-      <div className="sec-row">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="sec-switch" role="group" aria-label="조회 기간">
-            {([7, 30] as const).map(days => <button key={days} disabled={saving} aria-pressed={days === query.days}
-              onClick={() => change({ days })}>{days}일</button>)}
-          </div>
-          <label className="flex items-center gap-2 text-sm text-ink-muted">종료일
-            <input type="date" min="1001-01-01" max={today} value={query.end || today} disabled={saving}
-              onChange={e => { if (e.target.validity.valid) change({ end: e.target.value }) }} />
+      <section aria-label="조회 기간" className="rounded-xl border border-line bg-white p-5 sm:p-6">
+        <form className="flex flex-wrap items-end gap-3" noValidate onSubmit={event => { event.preventDefault(); applyRange() }}
+          onChange={() => setRangeError('')}>
+          <label className="grid gap-1 text-xs font-semibold text-ink-muted">시작일 (KST)
+            <input type="date" min="1001-01-01" max={today} value={start} disabled={saving}
+              onChange={event => setStart(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" />
           </label>
-          {query.end && <button className="sec-link" disabled={saving} onClick={() => change({ end: '' })}>오늘로</button>}
-        </div>
-        <p className="sec-note" role="status">{loading ? '보안 통계를 불러오는 중입니다.' : data?.lastReceivedAt
-          ? '마지막 수집 ' + seoulTime(data.lastReceivedAt) + ' KST' : '서울 시간 기준'}</p>
-      </div>
+          <label className="grid gap-1 text-xs font-semibold text-ink-muted">종료일 (KST)
+            <input type="date" min="1001-01-01" max={today} value={end} disabled={saving}
+              onChange={event => setEnd(event.target.value)} className="min-h-11 rounded-xl border border-line bg-white px-3 text-sm text-ink" />
+          </label>
+          <button type="submit" disabled={saving || loading}
+            className="min-h-11 rounded-lg border border-line bg-white px-4 text-sm font-semibold text-ink">기간 적용</button>
+        </form>
+        {rangeError && <p role="alert" className="mt-2 text-sm text-danger">{rangeError}</p>}
+        <p role="status" className="mt-1 text-xs leading-5 text-ink-muted">{loading ? '보안 통계를 불러오는 중입니다.'
+          : result?.completedAt && <>조회 완료 {result.completedAt} (한국 시간)</>}</p>
+      </section>
       {saved && !data && <p className="sec-saved" role="status">{saved}</p>}
       {!loading && result?.error && <p role="alert" className={styles.card}>{result.error}</p>}
       {data && <div aria-busy={loading} className="flex flex-col gap-5" inert={loading}>
@@ -66,7 +89,7 @@ export function AiSecurityPage({ onExpired }: { onExpired: () => void }) {
         }} />
         <PrivacyStats protection={data.protection} />
         <div className="sec-charts">
-          <SecurityTrend key={data.daily[0].date} daily={data.daily} />
+          <SecurityTrend key={data.daily[0].date + ':' + data.daily.length} daily={data.daily} />
           <Reasons reasons={data.reasons} />
         </div>
         <div className="sec-breakdowns">
@@ -155,6 +178,7 @@ function SecurityStats({ data, today }: { data: SecurityOverview; today: string 
   const label = last.date === today ? '오늘' : last.date.slice(5).replace('-', '/')
   function change(key: 'checks' | 'blocked') {
     if (!last.checks) return label + ' 수집 내역 없음'
+    if (!previous) return label + ' ' + number(last[key]) + '건'
     const diff = last[key] - previous[key]
     return label + ' ' + number(last[key]) + '건 · ' + (!previous.checks ? '전일 자료 없음'
       : diff === 0 ? '전일과 동일' : '전일 대비 ' + (diff > 0 ? '+' : '') + number(diff) + '건')
@@ -162,7 +186,7 @@ function SecurityStats({ data, today }: { data: SecurityOverview; today: string 
   return <>
     {!checks && <p className="sec-empty">선택한 기간에 수집된 검사 기록이 없습니다. 수집 상태와 조회 기간을 확인해 주세요.</p>}
     {increased && <p className="sec-warning" role="alert"><strong>차단 증가</strong> {label} {number(last.blocked)}건으로
-      직전 6일 중 검사 기록이 있는 {comparison.length}일의 평균({mean.toFixed(1)}건)보다 많습니다.
+      직전 {Math.min(6, daily.length - 1)}일 중 검사 기록이 있는 {comparison.length}일의 평균({mean.toFixed(1)}건)보다 많습니다.
       하루 5건 이상이면서 평균의 2배 이상이면 표시합니다.</p>}
     <dl className="sec-metrics" aria-label="보안 운영 지표">
       {[
@@ -184,6 +208,7 @@ function shortDate(date: string) {
 function SecurityTrend({ daily }: { daily: Day[] }) {
   const [metric, setMetric] = useState<'blocked' | 'checks'>('blocked')
   const [hover, setHover] = useState<number>()
+  const tickStep = Math.ceil(daily.length / 6)
   const selected = daily[hover ?? daily.length - 1]
   const max = Math.max(2, ...daily.map(day => day[metric]))
   const unit = 10 ** Math.floor(Math.log10(max / 2))
@@ -208,7 +233,7 @@ function SecurityTrend({ daily }: { daily: Day[] }) {
           onBlur={() => setHover(undefined)} onClick={() => setHover(index)} aria-pressed={day === selected}>
           <span className="sec-bar" style={{ height: day[metric] / ceiling * 100 + '%' }} />
           {!day.checks && <span className="sec-gap">–</span>}
-          <span className="sec-tick" data-label={daily.length === 7 || index % 7 === 0 && index < 28 || index === daily.length - 1}>
+          <span className="sec-tick" data-label={daily.length <= 7 || index % tickStep === 0 && index < daily.length - tickStep || index === daily.length - 1}>
             {shortDate(day.date)}
           </span>
         </button>)}

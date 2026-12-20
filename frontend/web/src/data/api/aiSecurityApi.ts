@@ -78,7 +78,7 @@ async function request(path: string, onExpired: () => void, options: RequestInit
 }
 
 export async function getSecurityOverview(
-  query: { days: 7 | 30; end: string; page: number; filters: SecurityFilters },
+  query: { days: number; end: string; page: number; filters: SecurityFilters },
   signal: AbortSignal,
   onExpired: () => void,
 ) {

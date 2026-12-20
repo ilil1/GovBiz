@@ -11,7 +11,7 @@
 }
 .ai-security button:disabled { opacity: .55; cursor: not-allowed; }
 .ai-security [inert] { opacity: .65; }
-.ai-security select, .ai-security input {
+.ai-security select, .ai-security input:not([type="date"]) {
   background: white; color: var(--color-ink); border: 1px solid var(--color-line); font-size: .875rem;
   min-height: 2.5rem; padding: .4rem .7rem; border-radius: .75rem; min-width: 0; max-width: 100%;
 }

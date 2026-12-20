@@ -111,6 +111,30 @@ describe('AI 보안 모니터링', () => {
     expect(screen.queryByText('전체 차단')).toBeNull()
   })
 
+  it('잘못된 기간은 요청하지 않고 하루 조회 시 전일 비교를 생략한다', async () => {
+    const { fetch } = mount(url => {
+      const data = securityFixture()
+      if (url.includes('days=1&')) data.daily = [{ date: '2025-12-16', checks: 700, blocked: 4 }]
+      return response(data)
+    })
+    await screen.findByText(/조회 완료/)
+    const before = fetch.mock.calls.length
+    const apply = screen.getByRole('button', { name: '기간 적용' })
+    const start = screen.getByLabelText('시작일 (KST)')
+    fireEvent.change(screen.getByLabelText('종료일 (KST)'), { target: { value: '2025-12-16' } })
+    fireEvent.change(start, { target: { value: '2025-12-17' } })
+    fireEvent.click(apply)
+    expect(screen.getByText(/시작일은 종료일보다/)).toBeTruthy()
+    fireEvent.change(start, { target: { value: '2025-11-15' } })
+    fireEvent.click(apply)
+    expect(screen.getByText(/최대 31일/)).toBeTruthy()
+    expect(fetch).toHaveBeenCalledTimes(before)
+    fireEvent.change(start, { target: { value: '2025-12-16' } })
+    fireEvent.click(apply)
+    await screen.findByText('12/16 700건')
+    expect(screen.queryByText(/전일 대비/)).toBeNull()
+  })
+
   it('서울 시각, 검사 기준 차단율과 일별 막대를 표시하고 기간과 필터를 서버에 전송한다', async () => {
     const { fetch } = mount(url => {
       const data = securityFixture(url.includes('days=30') ? 30 : 7)
@@ -120,7 +144,7 @@ describe('AI 보안 모니터링', () => {
       }
       return response(data)
     })
-    await screen.findByText(/마지막 수집 2026-12-16 16:10:01 KST/)
+    await screen.findByText(/조회 완료 .*\(한국 시간\)/)
     expect(metric('차단율')).toBe('0.57%')
     expect(metric('보안 검사')).toBe('700건')
     expect(screen.getByRole('button', { name: '보안 검사' })).toBeTruthy()
@@ -142,11 +166,15 @@ describe('AI 보안 모니터링', () => {
     const trend = screen.getByRole('region', { name: '일별 추이' })
     fireEvent.click(within(trend).getByRole('button', { name: /2026-12-12 검사/ }))
     expect(within(trend).getByText(/2026-12-12.*차단 1건/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '30일' }))
+    const before = fetch.mock.calls.length
+    fireEvent.change(screen.getByLabelText('시작일 (KST)'), { target: { value: '2025-11-17' } })
+    fireEvent.change(screen.getByLabelText('종료일 (KST)'), { target: { value: '2025-12-16' } })
+    expect(fetch).toHaveBeenCalledTimes(before)
+    fireEvent.click(screen.getByRole('button', { name: '기간 적용' }))
     await screen.findByRole('button', { name: /2026-11-17 검사 기록 없음/ })
     fireEvent.change(screen.getByRole('combobox', { name: '검토 상태' }), { target: { value: 'PENDING' } })
     await waitFor(() => expect(screen.getAllByRole('button', { name: '검토' })).toHaveLength(2))
-    expect(fetch.mock.calls.at(-1)?.[0]).toContain('days=30&page=1&review=PENDING')
+    expect(fetch.mock.calls.at(-1)?.[0]).toContain('days=30&page=1&end=2025-12-16&review=PENDING')
     expect(metric('전체 차단')).toBe('4건')
     expect(screen.getByRole('link', { name: /실행 추적/ }).getAttribute('href')).toBe('/ops/traces/' + 'a'.repeat(32))
   })
@@ -307,7 +335,9 @@ describe('AI 보안 모니터링', () => {
     expect(fetch.mock.calls.at(-1)?.[0]).toContain('page=2')
     fireEvent.change(screen.getByRole('combobox', { name: '단계' }), { target: { value: 'OUTPUT' } })
     await screen.findByText('2026-12-16 15:20:00')
-    expect(fetch.mock.calls.at(-1)?.[0]).toContain('page=1&stage=OUTPUT')
+    const params = new URL(fetch.mock.calls.at(-1)![0], 'http://localhost').searchParams
+    expect(params.get('page')).toBe('1')
+    expect(params.get('stage')).toBe('OUTPUT')
     expect(screen.queryByRole('button', { name: '다음' })).toBeNull()
   })
 })

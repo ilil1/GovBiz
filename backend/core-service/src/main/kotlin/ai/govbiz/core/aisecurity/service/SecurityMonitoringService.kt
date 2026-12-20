@@ -49,7 +49,7 @@ class SecurityMonitoringService(private val repository: AiSecurityRepository, pr
     ): SecurityMonitoringResult {
         val today = LocalDate.now(clock)
         val to = end ?: today
-        require((days == 7 || days == 30) && page > 0 && !to.isAfter(today) && to.year >= 1001)
+        require(days in 1..31 && page > 0 && !to.isAfter(today) && to.year >= 1001)
         val from = to.minusDays(days - 1L)
         val filter = SecurityEventFilter(
             from.atStartOfDay(), to.plusDays(1).atStartOfDay(), feature, stage, reason,
