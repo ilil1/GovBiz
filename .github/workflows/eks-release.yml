@@ -47,6 +47,7 @@ jobs:
     needs: gate
     outputs:
       gateway: ${{ steps.publish.outputs.gateway }}
+      guarded: ${{ steps.publish.outputs.guarded }}
     if: needs.gate.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -147,10 +148,51 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  gateway:
+  platform-sync:
     needs: [gate, platform, backend]
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
+      needs.platform.outputs.guarded != '' && needs.platform.outputs.guarded != 'none' && inputs.target != 'bootstrap' &&
+      (needs.backend.result == 'success' || (inputs.target == 'platform' && needs.backend.result == 'skipped'))
+    runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 75
+    environment: eks-production
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GUARDED_PROFILES: ${{ needs.platform.outputs.guarded }}
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ needs.gate.outputs.sha }}
+      AWS_REGION: ap-southeast-2
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+      KUBECONFIG: /tmp/govbiz-eks-kubeconfig
+    steps:
+      - *eks-checkout
+      - *eks-python
+      - *eks-kubectl
+      - *eks-parser
+      - name: Publish eligible Helm settings and recover failed Applications independently
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          python3 -B infrastructure/eks/scripts/platform_rollout.py --sha "$SOURCE_SHA" --receipts "$RUNNER_TEMP/platform-rollout"
+      - name: Save platform deployment and recovery revisions
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: platform-rollout-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/platform-rollout/*.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  gateway:
+    needs: [gate, platform, backend, platform-sync]
+    if: >-
+      !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
+      (needs.platform-sync.result == 'success' || (needs.platform-sync.result == 'skipped' &&
+      (inputs.target == 'bootstrap' || needs.platform.outputs.guarded == 'none'))) &&
       needs.platform.outputs.gateway == 'true' && inputs.target != 'bootstrap' &&
       (needs.backend.result == 'success' || (inputs.target == 'platform' && needs.backend.result == 'skipped'))
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -187,9 +229,11 @@ jobs:
 
   pre-build-check:
     # Only CodeBuild has EKS access. Use a fresh checkout after the platform tags have been pushed.
-    needs: [gate, platform, backend, gateway]
+    needs: [gate, platform, backend, platform-sync, gateway]
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
+      (needs.platform-sync.result == 'success' || (needs.platform-sync.result == 'skipped' &&
+      (inputs.target == 'bootstrap' || needs.platform.outputs.guarded == 'none'))) &&
       (needs.gateway.result == 'success' || (needs.gateway.result == 'skipped' &&
       (inputs.target == 'bootstrap' || needs.platform.outputs.gateway == 'false'))) &&
       needs.backend.result == 'success' && inputs.target != 'eks' &&

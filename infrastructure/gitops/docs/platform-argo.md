@@ -62,8 +62,8 @@ Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 Gi
 
 Gateway는 `govbiz-platform-eks/api-gateway/`, 위 데이터 서비스는 `govbiz-data-<환경>/<프로필>/`에서 `>=1.0.0 <2.0.0` 태그를 추적합니다.
 Qdrant·Prefect Server·Langfuse와 [EKS 전용 Cluster Autoscaler](../../eks/docs/autoscaling.md#cluster-autoscaler-설치)는 `deploy/values/<환경>/<제품>/<차트 버전>` 브랜치를 추적합니다.
-`platform` 작업은 검증한 소스 커밋에 해당 브랜치와 이력 태그 `govbiz-values-<환경>/<제품>/v1.<실행 ID>.<시도 번호>`를
-한 번에 발행합니다. 같은 버전의 values 변경은 등록된 Application에 자동 반영됩니다.
+배포 작업은 검증한 Git 트리를 사용해 해당 브랜치와 이력 태그 `govbiz-values-<환경>/<제품>/v1.<실행 ID>.<번호>`를 한 번에 발행합니다.
+일반 EKS 배포에서 CPU·메모리, 노드 선택, 일부 헬스체크 설정만 변경된 대상은 [조건부 자동 복구](../../eks/docs/continuous-deployment.md#helm-설정의-조건부-자동-롤백)를 적용합니다. 자체 차트는 이전 커밋을 새 태그로 가리키고 공식 차트는 이전 설정을 담은 새 커밋으로 values 브랜치와 태그를 함께 갱신합니다. 기존 태그나 브랜치 이력은 덮어쓰지 않습니다. 같은 버전의 values 변경은 등록된 Application에 자동 반영됩니다.
 새 차트 버전을 발행해도 기존 Application은 검토 후 변경할 때까지 기존 버전과 브랜치를 유지합니다.
 
 GitHub에서 위 브랜치와 태그의 쓰기 권한을 배포 작업으로 한정하고 강제 푸시와 태그 수정·삭제를 제한합니다.

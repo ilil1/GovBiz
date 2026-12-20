@@ -117,6 +117,8 @@ EKS의 Langfuse는 [공식 차트의 단일 설정 파일](infrastructure/gitops
 
 공통 환경변수는 Kustomize Base에 두고 환경별 리소스·HPA·노드 배치·Secret 참조·PVC 이름은 Overlay에서 관리합니다. 로컬 [kind](infrastructure/gitops/kind/local.yaml) 초기 구성과 격리 검증에서도 서비스 Base와 데이터 차트를 재사용합니다. [평가 배포 안내](infrastructure/gitops/docs/evaluation-kubernetes.md)에서 기존 PVC 연결 방법을 확인할 수 있습니다.
 
+EKS의 DB·외부 솔루션은 CPU·메모리, 노드 선택, 헬스체크 시간·횟수만 변경된 경우에 [실패한 Application의 설정을 자동 복구](infrastructure/eks/docs/continuous-deployment.md#helm-설정의-조건부-자동-롤백)합니다. 이미지, 차트, Secret 참조, PVC 연결이 함께 바뀌면 자동 복구 대상에서 제외합니다. 저장된 데이터는 되돌리지 않습니다.
+
 EKS에서 업무 서비스나 평가 실행기 배포 실패가 확인되면 직전 정상 이미지와 설정으로 [자동 롤백](infrastructure/eks/docs/continuous-deployment.md#서비스별-자동-롤백)을 시도합니다. Core·Catalog·Ops는 [DB 하위 호환성 검사](infrastructure/eks/docs/continuous-deployment.md#db-하위-호환성-검사)를 거칩니다. Ops와 평가 실행기가 함께 변경됐다면 Ops부터 복구하고 실행기까지 정상임을 확인한 뒤 평가 접수를 이전 상태로 복원합니다. 복구에 성공해도 해당 실행의 웹 전환은 중단합니다.
 
 [GitOps 구성과 배포 단위](infrastructure/gitops/README.md) · [EKS 배포 절차](infrastructure/eks/docs/argo-cd.md) · [GitHub Actions](.github/workflows/)

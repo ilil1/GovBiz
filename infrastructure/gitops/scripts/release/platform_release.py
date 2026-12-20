@@ -158,7 +158,116 @@ def latest_tags(root, environment):
     return latest
 
 
-def changed_profiles(root, sha, environment, selected=None):
+def values_key(profile):
+    if profile in DATA_CHARTS:
+        return DATA_CHARTS[profile] + "/" + data_values_file(profile, "eks")
+    return official.values_path(profile, "eks")
+
+
+def protected_values(profile, payload):
+    """Remove only known non-data fields. Keep all other fields, types and list ordering."""
+    values = yaml.load(payload, Loader=UniqueLoader)
+    # A shared YAML anchor could also change a protected field.
+    if any(isinstance(t, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken)) for t in yaml.scan(payload)):
+        raise ValueError("Review YAML anchors before recovery")
+
+    def tune(obj, *, placement=True, probes=True, resources=True):
+        if placement:
+            selector = obj.get("nodeSelector", {})
+            if isinstance(selector, dict) and all(
+                isinstance(k, str) and isinstance(v, str) and re.fullmatch(r"[a-zA-Z0-9./_-]+", k)
+                and re.fullmatch(r"[a-zA-Z0-9._-]+", v) for k, v in selector.items()
+            ):
+                obj.pop("nodeSelector", None)
+        if resources:
+            limits = obj.get("resources", {})
+            if isinstance(limits, dict) and all(
+                key in ("requests", "limits") and isinstance(quanta, dict)
+                and all(k in ("cpu", "memory") and type(v) in (str, int, float)
+                        and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?:m|[KMGTP]i?)?", str(v))
+                        for k, v in quanta.items()) for key, quanta in limits.items()
+            ):
+                obj.pop("resources", None)
+        if probes:
+            for name in ("livenessProbe", "readinessProbe", "startupProbe"):
+                probe = obj.get(name)
+                if isinstance(probe, dict):
+                    for key in ("initialDelaySeconds", "periodSeconds", "timeoutSeconds",
+                                "failureThreshold", "successThreshold"):
+                        if type(probe.get(key)) is int and probe[key] >= 0:
+                            del probe[key]
+                    if not probe:
+                        del obj[name]
+
+    if profile in DATA_CHARTS:
+        tune(values, probes=False, resources=False)
+        tune(values["container"], placement=False, probes=False)
+    elif profile == "langfuse":
+        app = values["langfuse"]
+        tune(app, probes=False)
+        for component in ("web", "worker"):
+            tune(app[component], placement=False)
+            tune(app[component].get("pod", {}), probes=False, resources=False)
+        for row in values.get("extraManifests", []):
+            if row["kind"] == "StatefulSet":
+                pod = row["spec"]["template"]["spec"]
+                tune(pod, probes=False, resources=False)
+                for container in pod["containers"]:
+                    tune(container, placement=False)
+    elif profile == "prefect":
+        tune(values["server"])
+    elif profile in ("qdrant", "cluster-autoscaler"):
+        tune(values, probes=profile == "qdrant")
+    else:
+        raise ValueError("Unknown platform chart")
+    return yaml.safe_dump(values, sort_keys=True)
+
+
+def recoverable(profile, before, after):
+    """A single EKS values file may differ. Never revert chart, PVC, Secret or image changes."""
+    if profile not in DATA_CHARTS and profile not in official.EKS_CHARTS:
+        return False
+    old, layout = before
+    new, expected = after
+    key = values_key(profile)
+    if layout != expected or old.keys() != new.keys() or key not in old:
+        return False
+    if any(old[path] != new[path] for path in old if path != key):
+        return False
+    try:
+        a, b = old[key], new[key]
+        return (yaml.safe_dump(yaml.load(a, Loader=UniqueLoader)) != yaml.safe_dump(yaml.load(b, Loader=UniqueLoader))
+                and protected_values(profile, a) == protected_values(profile, b))
+    except (KeyError, TypeError, AttributeError, ValueError, yaml.YAMLError):
+        return False
+
+
+def tag_prefix(profile, environment):
+    if profile in official.release_charts(environment):
+        return f"govbiz-values-{environment}/{profile}/"
+    return tracking(environment, profile)["tagPrefix"]
+
+
+def values_commit(root, source, parent, profile):
+    """Keep the full tested tree for release_inputs and advance the existing values branch."""
+    tree = git_bytes(root, "rev-parse", source + "^{tree}").decode().strip()
+    return git_bytes(root, "-c", "user.name=github-actions[bot]", "-c",
+                     "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+                     "commit-tree", tree, "-p", parent, "-p", source,
+                     "-m", "GovBiz EKS values " + profile).decode().strip()
+
+
+def forward_commit(root, profile, sha, previous):
+    # A restored values branch is ahead of main. Continue it without rewriting published refs.
+    if previous and git_bytes(root, "merge-base", previous, sha).decode().strip() != previous:
+        subject = git_bytes(root, "show", "-s", "--format=%s", previous).decode().strip()
+        if subject != "GovBiz EKS values " + profile:
+            raise ValueError("Unexpected divergent values history")
+        return values_commit(root, sha, previous, profile)
+    return sha
+
+
+def changed_profiles(root, sha, environment, selected=None, *, guarded=None):
     @cache
     def inputs(commit):
         return release_inputs(root, commit, environment, previous=commit != sha)
@@ -203,6 +312,11 @@ def changed_profiles(root, sha, environment, selected=None):
     for profile in sorted(current if selected is None else selected):
         version, previous = latest.get(profile, ((0, 0), None))
         if previous is None or inputs(previous)[profile] != current[profile]:
+            if (guarded is not None and previous and environment == "eks"
+                    and recoverable(profile, inputs(previous)[profile], current[profile])):
+                if profile in official.EKS_CHARTS:
+                    official.package(current[profile][0], profile)
+                guarded[profile] = previous
             yield profile, version
 
 
@@ -223,26 +337,36 @@ def publish(root, url, sha, environment, run_id, attempt, recheck, *, defer_gate
     if min(run_id, attempt) < 1:
         raise ValueError("Expected positive Actions run and attempt numbers")
     tags = {}
-    changes = dict(changed_profiles(root, sha, environment))
+    guarded = {} if defer_gateway else None
+    changes = dict(changed_profiles(root, sha, environment, guarded=guarded))
     if defer_gateway:
         changed = changes.pop("api-gateway", None) is not None
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             print("gateway=" + str(changed).lower(), file=output)
+            print("guarded=" + (",".join(sorted(guarded)) or "none"), file=output)
+        for profile in guarded:
+            del changes[profile]
+        attempt = 2 * attempt - 1
     for profile, previous in changes.items():
         if (run_id, attempt) <= previous:
             raise ValueError("Refusing to supersede a newer platform release")
-        prefix = (f"govbiz-values-{environment}/{profile}/" if profile in official.release_charts(environment)
-                  else tracking(environment, profile)["tagPrefix"])
-        tags[profile] = prefix + f"v1.{run_id}.{attempt}"
+        tags[profile] = tag_prefix(profile, environment) + f"v1.{run_id}.{attempt}"
     if tags:
-        refs = [f"{sha}:refs/tags/{tag}" for tag in tags.values()]
-        if tags.keys() & official.release_charts(environment).keys():
-            current = release_inputs(root, sha, environment)
-            for profile in sorted(tags.keys() & official.release_charts(environment).keys()):
+        refs = []
+        upstream = tags.keys() & official.release_charts(environment).keys()
+        current = release_inputs(root, sha, environment) if upstream else {}
+        latest = latest_tags(root, environment) if upstream and environment == "eks" else {}
+        for profile, tag in tags.items():
+            commit = sha
+            if profile in upstream:
                 files, _ = current[profile]
                 lock, _ = official.package(files, profile)
                 branch = official.branch(profile, environment, lock["version"])
-                refs.append(f"{sha}:refs/heads/{branch}")
+                if profile in latest:
+                    previous = latest[profile][1]
+                    commit = forward_commit(root, profile, sha, previous)
+                refs.append(f"{commit}:refs/heads/{branch}")
+            refs.append(f"{commit}:refs/tags/{tag}")
         recheck()
         git_bytes(root, "push", "--atomic", url, *refs)
     return list(tags.values())

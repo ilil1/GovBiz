@@ -1219,12 +1219,13 @@ def failed_revision(name, revision, *, timed_out):
 def operation_failed(app, revision, *, timed_out):
     status = app["status"]
     operation = status.get("operationState", {})
-    if app.get("operation") or operation.get("syncResult", {}).get("revision") != revision:
+    key = "revisions" if isinstance(revision, list) else "revision"
+    if app.get("operation") or operation.get("syncResult", {}).get(key) != revision:
         return False
     if operation.get("phase") in ("Failed", "Error"):
         return True
     return (timed_out and operation.get("phase") == "Succeeded"
-            and status.get("sync", {}).get("revision") == revision
+            and status.get("sync", {}).get(key) == revision
             and application_health(app) in ("Degraded", "Progressing", "Missing"))
 
 

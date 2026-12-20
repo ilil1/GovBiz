@@ -281,9 +281,26 @@ class EksReleaseTests(unittest.TestCase):
         final = w["jobs"]["final-health-check"]
         promote = w["jobs"]["web-promote"]
         pre_build_check = w["jobs"]["pre-build-check"]
-        self.assertEqual(pre_build_check["needs"], ["gate", "platform", "backend", "gateway"])
+        self.assertEqual(pre_build_check["needs"], ["gate", "platform", "backend", "platform-sync", "gateway"])
         gateway = w["jobs"]["gateway"]
-        self.assertEqual(gateway["needs"], ["gate", "platform", "backend"])
+        self.assertEqual(gateway["needs"], ["gate", "platform", "backend", "platform-sync"])
+        guarded = w["jobs"]["platform-sync"]
+        self.assertEqual(guarded["needs"], ["gate", "platform", "backend"])
+        self.assertEqual(guarded["runs-on"], backend["runs-on"])
+        self.assertEqual(guarded["permissions"], backend["permissions"])
+        self.assertEqual(guarded["env"]["GUARDED_PROFILES"], "${{ needs.platform.outputs.guarded }}")
+        self.assertIn("inputs.target != 'bootstrap'", guarded["if"])
+        self.assertIn("inputs.target == 'platform'", guarded["if"])
+        self.assertIn("needs.platform.outputs.guarded != 'none'", guarded["if"])
+        self.assertGreater(int(guarded["timeout-minutes"]), 60)
+        self.assertNotIn("continue-on-error", guarded)
+        run, = [s for s in guarded["steps"] if "platform_rollout.py" in s.get("run", "")]
+        self.assertIn("gh auth setup-git", run["run"])
+        self.assertNotIn("continue-on-error", run)
+        for job in (gateway, pre_build_check):
+            self.assertIn("needs.platform-sync.result == 'success'", job["if"])
+            self.assertIn("needs.platform-sync.result == 'skipped'", job["if"])
+            self.assertIn("needs.platform.outputs.guarded == 'none'", job["if"])
         self.assertEqual(gateway["runs-on"], backend["runs-on"])
         self.assertEqual(gateway["permissions"], backend["permissions"])
         self.assertIn("needs.platform.outputs.gateway == 'true'", gateway["if"])
@@ -306,7 +323,8 @@ class EksReleaseTests(unittest.TestCase):
             for target in ("eks", "platform"):
                 self.assertIn(f"inputs.target != '{target}'", job["if"])
             self.assertNotIn("always()", job["if"])
-        self.assertEqual(w["jobs"]["platform"]["outputs"], {"gateway": "${{ steps.publish.outputs.gateway }}"})
+        self.assertEqual(w["jobs"]["platform"]["outputs"], {"gateway": "${{ steps.publish.outputs.gateway }}",
+                                                           "guarded": "${{ steps.publish.outputs.guarded }}"})
         self.assertIn("inputs.target == 'bootstrap'", pre_build_check["if"])
         self.assertIn("inputs.target != 'bootstrap'", web["if"])
         self.assertIn("needs.pre-build-check.result == 'success'", web["if"])

@@ -39,6 +39,8 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/eks/scripts/release.py",
             "infrastructure/gitops/tests/test_eks_image_builds.py",
             "infrastructure/eks/scripts/gitops.py",
+            "infrastructure/eks/scripts/platform_rollout.py",
+            "infrastructure/gitops/tests/test_platform_rollout.py",
             "infrastructure/gitops/tests/test_eks_incremental.py",
             "infrastructure/gitops/tests/test_eks_gateway_rollback.py",
             "infrastructure/gitops/applications/base/api-gateway/nginx.conf.template",

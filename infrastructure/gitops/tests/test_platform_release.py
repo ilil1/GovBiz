@@ -101,7 +101,7 @@ class PlatformReleaseTests(unittest.TestCase):
             self.set_image("redis", "eks", digest="sha256:" + "b" * 64)
             self.commit()
             self.assertEqual(defer(11), ["govbiz-data-eks/redis/v1.11.1"])
-            self.assertEqual(output.read_text().splitlines(), ["gateway=false", "gateway=true"])
+            self.assertEqual(output.read_text().splitlines(), ["gateway=false", "guarded=none", "gateway=true", "guarded=none"])
             self.assertEqual(git_bytes(self.root, "ls-remote", self.origin,
                                        "refs/tags/govbiz-platform-eks/api-gateway/v1.11.*"), b"")
 

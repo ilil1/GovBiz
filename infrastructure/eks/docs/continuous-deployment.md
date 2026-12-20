@@ -45,12 +45,16 @@ EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행�
 flowchart LR
     A[main · 동일 SHA 필수 CI] --> B[CodeConnections · CodeBuild]
     A --> L[GitHub Actions · 변경된 대상별 Git 태그 발행]
-    L -->|Gateway 변경 감지| GW[Core·Ops와 이전 및 신규 Gateway 라우팅 검증]
-    T --> GW
+    L -->|일반 Helm 변경| N[DB와 외부 서비스별 Helm 자동 동기화]
+    W -->|복구 허용 설정 변경| PS[platform-sync · Application별 배포 및 확인]
+    PS -->|해당 리비전 실패| PR[실패한 대상의 이전 설정으로 복구 태그 또는 커밋 발행]
+    PR -->|필수 Application| RV
+    W -->|복구 대상 없음| PG{Gateway 변경}
+    PS -->|필수 대상 성공| PG
+    PG -->|변경| GW[Core·Ops와 이전 및 신규 Gateway 라우팅 검증]
     GW --> M[Gateway 태그 발행 · Argo CD 동기화]
     M -->|해당 버전 실패 확인| GB[직전 정상 Gateway 커밋으로 복구 태그 발행]
     GB --> RV
-    L --> N[Argo CD · DB와 외부 서비스별 Helm 자동 동기화]
     B --> P{업무 서비스 또는 실행기 변경}
     P -->|있음| C{새 이미지 빌드 필요}
     C -->|예| U[최대 2개 병렬 빌드]
@@ -78,10 +82,10 @@ flowchart LR
     F & G & H & R & S -->|성공| J[선택한 모든 앱의 리비전 · 훅 · 이미지 검증 완료]
     P -->|없음| T[최신 main과 필수 CI 재확인]
     J --> T
-    T -->|웹 전환 포함 시| W[platform과 backend 성공 확인]
+    T --> W[platform과 backend 성공 확인]
     L --> W
-    W -->|Gateway 미변경 또는 배포 성공| Y[pre-build-check · 플랫폼 10개와 업무·평가 5개 병렬 조회]
-    M -->|성공| W
+    PG -->|미변경| Y[pre-build-check · 플랫폼 10개와 업무·평가 5개 병렬 조회]
+    M -->|성공| Y
     N --> Y
     Y --> X{15개 모두 Healthy · 대상 플랫폼 리비전 검증 성공}
     X -->|조회 실패 · 차단 상태 · 기한 초과| AB[웹 전환 차단]
@@ -102,13 +106,13 @@ flowchart LR
 정책이 영향 없음을 별도로 입증한 job의 생략만 기존 CI 정책대로 처리한다.
 
 같은 검증을 통과한 `platform` 작업은 GitHub 실행기에서 [Gateway와 데이터 저장소·외부 도구](../../gitops/docs/platform-argo.md)의
-입력을 비교한다. 최초 설치에서는 Gateway를 포함해 변경된 대상에 태그를 발행한다. 이후에는 Gateway 변경 여부를 별도 `gateway` 작업에 전달하고 나머지 변경 대상의 태그를 발행한다. Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
+입력을 비교한다. 최초 설치에서는 Gateway를 포함해 변경된 대상에 태그를 발행한다. 이후에는 자동 복구가 가능한 Helm 대상을 `platform-sync`에, Gateway 변경 여부를 `gateway`에 전달한다. 나머지 변경 대상의 태그는 `platform`이 발행한다. Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platform-argo.md#공식-차트와-기존-운영-설정)로
 고정 버전 차트와 제품별 values 브랜치를 연결한다.
 Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다.
 이 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
 ### 웹 빌드 전 상태 및 배포 리비전 검증
 
-일반 자동 배포와 `target=all`에서는 `platform`과 `backend`가 성공하고 변경된 Gateway까지 동기화되면 CodeBuild에서 `gitops.py pre-build-check`를 실행한다.
+일반 자동 배포와 `target=all`에서는 `platform`과 `backend`가 성공한 뒤 필요한 `platform-sync`와 `gateway` 작업까지 통과하면 CodeBuild에서 `gitops.py pre-build-check`를 실행한다.
 빌드 전과 웹 전환 직전에는 같은 함수로 플랫폼 10개와 Core·Catalog·AI·Ops·평가 실행기 5개를 병렬 조회한다. 변경되지 않은 서비스도 포함한다.
 
 - 15개가 같은 조회 회차에 모두 `Healthy`여야 웹 빌드를 시작한다. 조회 오류는 빌드를 차단한다.
@@ -233,11 +237,30 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 `eks-release` 아티팩트의 `rollback-<서비스>.json`은 복구 사유와 실패·기준 리비전, 복구 커밋·태그 및 마지막 단계를 기록한다. `verified`만 복구 확인 완료를 뜻한다. `skipped`는 해당 실패를 다시 확인할 수 없거나 더 최신 태그가 있는 경우다. `preparing` 또는 `published`에서 중단됐다면 로그와 실제 Argo 상태를 확인한다.
 
-최초 설치, Gateway를 제외한 플랫폼, 로컬 배포는 자동 롤백 대상에서 제외한다. 단순 조회 오류, 다른 서비스 장애, 웹 검사 실패는 복구 사유가 아니다. DB 스키마·데이터·Secret 값은 복구하지 않으며 `prune: false`이므로 실패한 버전에서 새로 만든 리소스가 남을 수 있다. API와 DB는 직전 버전과 호환되도록 변경한다.
+최초 설치와 로컬 배포는 자동 롤백 대상에서 제외한다. Helm 배포는 아래 조건을 따른다. 단순 조회 오류, 다른 서비스 장애, 웹 검사 실패는 복구 사유가 아니다. DB 스키마·데이터·Secret 값은 복구하지 않으며 `prune: false`이므로 실패한 버전에서 새로 만든 리소스가 남을 수 있다. API와 DB는 직전 버전과 호환되도록 변경한다.
+
+#### Helm 설정의 조건부 자동 롤백
+
+[platform_release.py](../../gitops/scripts/release/platform_release.py)는 각 Application의 마지막 태그와 이번 커밋의 입력을 비교한다. 최초 설치는 기존 순서를 유지한다. 일반 배포는 `platform`과 `backend` 성공 후 필요한 경우에만 [platform-sync](../scripts/platform_rollout.py)를 실행한다. 플랫폼 단독 배포는 `backend`를 생략한다. 기존 EKS 읽기 권한과 Git 발행 권한을 사용한다.
+
+| 변경 범위 | 처리 |
+|---|---|
+| 자체 MySQL 3개·Redis·Elasticsearch·RabbitMQ | EKS values의 CPU·메모리 요청량 및 한도, `nodeSelector`만 허용 |
+| Qdrant·Prefect Server·Langfuse | 해당 워크로드의 위 설정과 헬스체크의 초기 지연·주기·시간 제한·성공 및 실패 횟수만 허용 |
+| Cluster Autoscaler | CPU·메모리와 노드 선택만 허용. 미설치 시 설정만 발행하고 설치된 경우에만 복구를 시도한다. 상태 이상은 기존처럼 경고로 처리한다. |
+| 이미지, 차트 버전·템플릿, Secret 참조, PVC, 환경변수, 데이터 옵션, 복제본, PDB, RBAC, 네트워크 정책, 검사 명령 등 | 하나라도 함께 바뀌면 그 Application은 기존 발행 절차를 따르고 자동으로 되돌리지 않는다. |
+
+1. CodeBuild가 변경 범위를 다시 계산한다. 직전 태그와 공식 차트의 values 브랜치, Application의 소스, 동기화 정책, `Synced`·`Healthy`·`Succeeded` 상태와 성공 리비전을 확인한다. 필수 대상의 이전 정상 상태를 확인하지 못하면 해당 태그를 발행하지 않는다.
+2. 대상별로 병렬 실행한다. 발행 직전 최신 main과 필수 CI 근거를 다시 확인한다. 배포 태그는 `v1.<실행 ID>.<시도 번호 × 2 − 1>`이며 다음 짝수 번호를 복구용으로 예약한다.
+3. 이번 리비전의 동기화가 `Failed`·`Error`로 종료되거나 동기화 성공 후 30분이 지나도 `Degraded`·`Progressing`·`Missing`이면 한 번만 복구를 시도한다. 공식 차트는 차트 버전과 values 커밋이 모두 일치해야 한다. 조회 오류, 진행 중인 동기화, 다른 리비전의 실패나 새 배포가 확인되면 덮어쓰지 않는다.
+4. 자체 차트는 이전 정상 커밋을 가리키는 새 태그를 발행한다. 공식 차트는 실패한 배포 커밋 위에 직전 정상 Git 트리를 담은 복구 커밋을 만든다. 제품별 values 브랜치와 이력 태그를 한 번의 원자적 Git 푸시로 갱신한다. 다음 배포도 이 이력을 유지하면서 검증된 소스 트리를 반영한다.
+5. 복구 결과를 최대 30분 확인한다. 성공한 다른 Application은 유지한다. 필수 대상이 실패하면 복구에 성공해도 해당 실행의 Gateway 후속 배포와 웹 전환을 차단한다. `platform-rollout-<시도 번호>` 아티팩트의 제품별 JSON에서 `verified`는 배포 성공, `restored`는 이전 설정 복구 확인, `not-installed`는 미등록 Autoscaler의 설정 발행을 뜻한다.
+
+설정 복구가 실제 Pod 복구를 보장하지는 않는다. 복구가 중단되면 Argo CD에서 실패 리비전, StatefulSet과 Pod 이벤트, 볼륨 연결 및 이미지 상태를 확인한다. PVC와 Secret을 삭제하거나 DB를 자동 복원하지 않는다.
 
 #### API Gateway 자동 롤백
 
-일반 EKS 배포에서 Gateway Base 또는 Overlay가 바뀌면 `platform`과 `backend`가 성공한 뒤 CodeBuild에서 `gitops.py gateway`를 실행한다. `target=platform`은 업무 서비스 배포를 생략하고 현재 설치된 Core·Ops를 기준으로 검사한다. `target=eks`도 Gateway 복구를 지원한다. 최초 설치는 기존 순서대로 플랫폼에서 태그를 발행하고 `bootstrap.py`가 등록과 동기화를 확인한다.
+일반 EKS 배포에서 Gateway Base 또는 Overlay가 바뀌면 `platform`, `backend` 및 필요한 `platform-sync`가 성공한 뒤 CodeBuild에서 `gitops.py gateway`를 실행한다. `target=platform`은 업무 서비스 배포를 생략하고 현재 설치된 Core·Ops를 기준으로 검사한다. `target=eks`도 Gateway 복구를 지원한다. 최초 설치는 기존 순서대로 플랫폼에서 태그를 발행하고 `bootstrap.py`가 등록과 동기화를 확인한다.
 
 1. Gateway의 최신 배포 태그가 Argo CD에서 `Synced`, `Healthy`, `Succeeded`인 직전 정상 커밋인지 확인한다. Core·Ops도 각각 성공한 동기화 리비전을 사용한다.
 2. 직전 및 신규 Gateway와 현재 Core·Ops의 Kustomize 결과를 검사한다. Ingress의 `/api` 경로가 Gateway로 연결되고 NGINX가 `/api/v1/ops`와 하위 경로를 Ops로, 그 외 API를 Core로 전달해야 한다. Service DNS와 포트, Pod 선택자와 대상 포트, NetworkPolicy의 송신 규칙, NGINX 이미지 digest를 확인한다. 호환되지 않으면 새 태그를 발행하지 않는다. 이 검사는 실제 HTTP 응답이나 API 본문의 호환성까지 보장하지 않는다.
