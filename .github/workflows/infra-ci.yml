@@ -161,7 +161,7 @@ jobs:
             git ls-files --error-unmatch "applications/overlays/eks/$service/pdb.yaml" >/dev/null
             kubectl kustomize "argocd/applications/eks/services/$service" >/dev/null
           done
-          git ls-files --error-unmatch tests/test_eks_service_releases.py tests/test_eks_parallel_release.py >/dev/null
+          git ls-files --error-unmatch tests/test_eks_service_releases.py tests/test_eks_parallel_release.py tests/test_eks_incremental.py >/dev/null
           kubectl kustomize applications/overlays/eks/api-gateway > /dev/null
           find argocd/argocd-config.yaml argocd/applications argocd/projects \
             \( -name Kustomization -o -name '*.yaml' \) -exec git ls-files --error-unmatch {} + >/dev/null
@@ -200,7 +200,7 @@ jobs:
           git ls-files --error-unmatch argocd/{applications/eks/platform,projects/eks}/cluster-autoscaler/{Kustomization,govbiz-cluster-autoscaler.yaml} >/dev/null
           kubectl kustomize official-charts/cluster-autoscaler/eks >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
-      - name: Test overlapping Docker builds and ECR uploads, failure recovery and GitOps deployment order
+      - name: Test overlapping builds, ECR uploads, incremental Argo CD releases and partial retries
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings
         run: |

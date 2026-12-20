@@ -1,0 +1,313 @@
+"""Exercise the production EKS pipeline with offline Git, kubectl and simulated ECR/Argo."""
+from contextlib import redirect_stdout
+from io import StringIO
+from itertools import combinations
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from threading import Event
+import unittest
+from unittest.mock import patch
+
+import yaml
+
+from rendered_argo import rendered_units
+from test_eks_gitops import ENV, ROOT, gitops, receipt
+from infrastructure.gitops.scripts.release.deployment import commit_tree
+from infrastructure.gitops.scripts.release.publication_inputs import git_bytes, tracked_files
+
+OPS, RUNNER = gitops.OPS, gitops.RUNNER
+CORE, CATALOG, AI = "core-service", "catalog-service", "ai-service"
+
+
+class IncrementalReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.remote = str(self.root / "remote.git")
+        self.output = self.root / "release.json"
+        git_bytes(self.root, "init", "-q")
+        git_bytes(self.root, "init", "--bare", "-q", self.remote)
+        self.enterContext(patch.dict(os.environ, ENV, GITHUB_ACTIONS="true", GITHUB_RUN_ID="123",
+                                     GITHUB_RUN_ATTEMPT="1", EKS_RELEASE_TARGET="eks"))
+        self.enterContext(patch.object(gitops, "ROOT", self.root))
+        self.enterContext(patch.object(gitops, "connect"))
+        self.enterContext(patch.object(gitops, "Fork")).return_value.url = self.remote
+        self.check = self.enterContext(patch.object(gitops.release, "check"))
+        self.enterContext(patch.object(gitops.release, "settings", return_value=(
+            ENV["AWS_ACCOUNT_ID"], ENV["AWS_REGION"], ENV["EKS_CLUSTER_NAME"],
+        )))
+        self.enterContext(patch.object(gitops.release, "aws", return_value={
+            "repositories": [{"imageTagMutability": "IMMUTABLE"}],
+        }))
+        self.enterContext(patch.object(gitops.release, "archive"))
+        self.enterContext(patch.object(gitops.release, "run", side_effect=self.command))
+        self.enterContext(patch.object(gitops.release, "digest", side_effect=self.digest))
+        self.enterContext(patch.object(gitops, "kube", side_effect=self.kube))
+        self.enterContext(patch.object(gitops.release.gate, "api",
+                                       side_effect=lambda path: {"object": {"sha": self.sha}}))
+        self.registry = {}
+        self.builds = []
+        self.tags = []
+        self.live = {}
+        self.before_push = lambda name: None
+        self.after_push = lambda name: None
+        self.before_upload = lambda name: None
+        self.apps = rendered_units("eks")
+
+    def configure(self, changes):
+        source = {p.relative_to(ROOT).as_posix(): p.read_bytes()
+                  for p in (ROOT / gitops.APP_PATH).rglob("*") if p.is_file()}
+        # These scenarios change only service sources. Supply the same real overlay for
+        # both SHAs without spawning a Git process per file on every Kustomize render.
+        def inputs(root, rev, paths=()):
+            return source if paths == gitops.SOURCE_PATHS else tracked_files(root, rev, paths)
+
+        self.enterContext(patch.object(gitops, "tracked_files", side_effect=inputs))
+        base = commit_tree(self.root, {"README": b"base"})
+        changed = {}
+        for name in changes:
+            path = gitops.release.build_paths(name)[0]
+            changed[path] = b"changed"
+        self.sha = commit_tree(self.root, changed, base=base)
+        git_bytes(self.root, "update-ref", "HEAD", self.sha)
+        initial = receipt(base)
+        files = gitops.bundle(self.root, initial, "govbiz-eks/v1.10.1")
+        rev = commit_tree(self.root, gitops.service_files(files, gitops.ORDER), base=base)
+        git_bytes(self.root, "push", "-q", self.remote,
+                  *(rev + ":refs/tags/" + app + "/v1.10.1" for app in gitops.APPS.values()))
+        for name in gitops.ORDER:
+            self.sync(name, rev)
+        self.push = gitops.point_services
+        self.enterContext(patch.object(gitops, "point_services", side_effect=self.publish))
+
+    def sync(self, name, rev):
+        raw = git_bytes(self.root, "show", f"{rev}:release/{name}/{name}.yaml")
+        rows = list(yaml.safe_load_all(raw))
+        dep, = [row for row in rows if row["kind"] == "Deployment"]
+        replicas = dep["spec"].get("replicas", 2 if name in (CORE, AI) else 1)
+        dep["spec"]["replicas"] = replicas
+        dep["metadata"]["generation"] = 1
+        dep["status"] = dict(observedGeneration=1, replicas=replicas, readyReplicas=replicas,
+                             updatedReplicas=replicas, availableReplicas=replicas)
+        hooks = [dict(kind="Job", name=row["metadata"]["name"], hookPhase="Succeeded")
+                 for row in rows if row["kind"] == "Job"]
+        app = self.apps[gitops.APPS[name]][1]
+        app["spec"]["source"]["repoURL"] = self.remote
+        app["status"] = dict(sync=dict(status="Synced", revision=rev), health=dict(status="Healthy"),
+                             operationState=dict(phase="Succeeded", syncResult=dict(revision=rev, resources=hooks)))
+        self.live[name] = dep
+
+    def kube(self, ns, kind, name):
+        if kind == "application":
+            return self.apps[name][1]
+        return self.live[name]
+
+    def command(self, *args, **kwargs):
+        if args[:2] == ("docker", "build"):
+            name = args[args.index("--tag") + 1].split("/")[-1].split(":")[0]
+            self.builds.append(name)
+        elif args[:2] == ("docker", "push"):
+            name = args[2].split("/")[-1].split(":")[0]
+            self.before_upload(name)
+            self.registry[name] = "sha256:" + "b" * 64
+        return subprocess.CompletedProcess(args, 0, self.sha)
+
+    def digest(self, repo, tag):
+        self.assertEqual(tag, "git-" + self.sha)
+        return self.registry.get(repo.split("/")[-1])
+
+    def publish(self, record, names, **kwargs):
+        name, = names
+        self.before_push(name)
+        self.push(record, names, **kwargs)
+        self.tags.append(name)
+        self.sync(name, record["gitopsRevision"])
+        self.after_push(name)
+
+    def deploy(self):
+        gitops.deploy(self.sha, gitops.selection(self.sha), self.output)
+
+    def test_ops_success_then_interrupted_runner_reuses_same_commit_and_pause(self):
+        self.configure([OPS, RUNNER])
+
+        def interrupt(name):
+            if name == RUNNER:
+                raise ValueError("interrupted after Ops")
+
+        self.before_push = interrupt
+        with self.assertRaises(gitops.GitOpsDiagnosticError):
+            self.deploy()
+        self.assertEqual(self.tags, [OPS])
+        self.assertCountEqual(self.builds, [OPS, RUNNER])
+        self.before_push = lambda name: None
+        os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+        plan = gitops.selection(self.sha)
+        with self.assertRaisesRegex(ValueError, "Incomplete evaluation release"):
+            gitops.pending_runner("d" * 40, plan)
+        original = self.registry[RUNNER]
+        self.registry[RUNNER] = "sha256:" + "c" * 64
+        with self.assertRaises(gitops.GitOpsDiagnosticError):
+            gitops.deploy(self.sha, plan, self.output)
+        self.assertEqual(self.tags, [OPS])
+        self.registry[RUNNER] = original
+        self.deploy()
+        self.assertEqual(self.tags, [OPS, RUNNER])
+        self.assertCountEqual(self.builds, [OPS, RUNNER])
+        latest = gitops.latest_services([OPS, RUNNER])
+        self.assertEqual(latest[OPS], latest[RUNNER])
+        self.assertEqual(latest[OPS][0], (123, 1))
+        self.assertEqual(gitops.selection(self.sha)["deploy"], [])
+
+    def test_early_core_tag_survives_late_upload_failure_and_retry_skips_core(self):
+        self.configure([CORE, AI])
+        core_published = Event()
+        self.after_push = lambda name: core_published.set() if name == CORE else None
+
+        def hold_ai(name):
+            if name == AI:
+                self.assertTrue(core_published.wait(45))
+                raise subprocess.CalledProcessError(1, ["docker", "push"])
+
+        self.before_upload = hold_ai
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.deploy()
+        self.assertEqual(self.tags, [CORE])
+        self.assertFalse(self.output.exists())
+        self.before_upload = lambda name: None
+        os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+        self.deploy()
+        self.assertEqual(self.tags, [CORE, AI])
+        self.assertEqual(self.builds.count(CORE), 1)
+        self.assertEqual(self.builds.count(AI), 2)
+        self.assertEqual(json.loads(self.output.read_text())["selection"]["deploy"], [AI])
+
+    def test_independent_tags_while_runner_upload_is_blocked_then_ops_before_runner(self):
+        self.configure(gitops.ORDER)
+        uploaded = Event()
+        finished = {name: Event() for name in (CORE, AI, CATALOG)}
+        ops_verified = Event()
+        ready = gitops.service_ready
+
+        def verify(name, record, settings):
+            result = ready(name, record, settings)
+            if name == OPS and result:
+                ops_verified.set()
+            return result
+
+        def before_upload(name):
+            if name == RUNNER:
+                for event in finished.values():
+                    self.assertTrue(event.wait(60))
+                uploaded.set()
+
+        def before_push(name):
+            if name in (OPS, RUNNER):
+                self.assertTrue(uploaded.is_set())
+                self.assertIn(OPS, self.registry)
+                self.assertIn(RUNNER, self.registry)
+            if name == RUNNER:
+                self.assertTrue(ops_verified.is_set())
+
+        def after_push(name):
+            if name in finished:
+                finished[name].set()
+
+        self.before_upload = before_upload
+        self.before_push = before_push
+        self.after_push = after_push
+        with patch.object(gitops, "service_ready", side_effect=verify):
+            self.deploy()
+        self.assertCountEqual(self.tags[:3], [CORE, AI, CATALOG])
+        self.assertEqual(self.tags[3:], [OPS, RUNNER])
+        self.assertEqual(len({r[1] for r in gitops.latest_services(gitops.ORDER).values()}), 4)
+        self.assertEqual(gitops.selection(self.sha)["deploy"], [])
+
+    def test_ecr_reuse_and_same_sha_retry_verify_previous_argo_result(self):
+        self.configure([CATALOG])
+        self.registry[CATALOG] = "sha256:" + "c" * 64
+        self.deploy()
+        self.assertEqual(self.builds, [])
+        self.assertEqual(self.tags, [CATALOG])
+        os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+        self.live[CATALOG]["status"]["readyReplicas"] = 0
+        with self.assertRaisesRegex(ValueError, "before web promotion"):
+            self.deploy()
+        self.assertEqual(self.tags, [CATALOG])
+
+    def test_tag_not_yet_seen_by_argo_blocks_republication(self):
+        self.configure([CORE])
+        git_bytes(self.root, "push", "-q", self.remote, f"{self.sha}:refs/tags/govbiz-core/v1.77.1")
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "SERVICE_TAG_PENDING"):
+            self.deploy()
+        self.assertEqual(self.tags, [])
+        self.assertEqual(self.builds, [])
+
+    def test_config_only_runner_uses_live_ops_image_and_both_hooks_without_docker(self):
+        self.configure([])
+        with patch.object(gitops, "rendered_inputs", side_effect=lambda sha: {
+            name: name == RUNNER and sha == self.sha for name in gitops.ORDER
+        }):
+            self.deploy()
+        self.assertFalse(self.builds)
+        self.assertEqual(self.tags, [RUNNER])
+        revision = gitops.latest_services([RUNNER])[RUNNER][1]
+        rows = yaml.safe_load_all(git_bytes(self.root, "show", revision + ":release/" + RUNNER + "/" + RUNNER + ".yaml"))
+        jobs = [r for r in rows if r["kind"] == "Job"]
+        self.assertCountEqual([j["metadata"]["annotations"]["argocd.argoproj.io/hook"] for j in jobs],
+                              ["PreSync", "PostSync"])
+        for job in jobs:
+            container, = job["spec"]["template"]["spec"]["containers"]
+            self.assertEqual(container["image"], receipt(self.sha)["images"][OPS])
+
+    def test_first_install_preserves_complete_publication_before_registration(self):
+        self.sha = "a" * 40
+        with (patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch"),
+              patch.object(gitops, "check_checkout"),
+              patch.object(gitops.release, "publish") as images,
+              patch.object(gitops, "publish") as manifests,
+              patch.object(gitops, "wait") as verify):
+            plan = gitops.selection(self.sha)
+            self.assertEqual(plan["build"], list(gitops.ORDER))
+            stages = []
+            images.side_effect = lambda *args: stages.append("images")
+            manifests.side_effect = lambda *args: stages.append("manifests")
+            verify.side_effect = lambda *args: stages.append("verify")
+            gitops.deploy(self.sha, plan, self.output)
+            self.assertEqual(stages, ["images", "manifests", "verify"])
+            images.assert_called_once_with(self.sha, self.output, plan)
+
+
+class SchedulingTests(unittest.TestCase):
+    def test_all_service_combinations_in_both_digest_orders(self):
+        sha = "a" * 40
+        with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()),
+              patch.dict(os.environ, EKS_RELEASE_TARGET="eks"),
+              patch.object(gitops, "connect"), patch.object(gitops, "check_checkout"),
+              patch.object(gitops, "selection") as select, patch.object(gitops.release, "check"),
+              patch.object(gitops, "read_settings"), patch.object(gitops, "check_baselines"),
+              patch.object(gitops, "pending_runner", return_value=None),
+              patch.object(gitops, "verify_deployed") as verify,
+              patch.object(gitops.release, "publish") as publish,
+              patch.object(gitops, "deploy_group") as deploy_group):
+            for count in range(len(gitops.ORDER) + 1):
+                for names in combinations(gitops.ORDER, count):
+                    for order in (names, names[::-1]):
+                        with self.subTest(names=names, order=order):
+                            deploy_group.reset_mock()
+                            select.return_value = {"deploy": list(names)}
+
+                            def publish_images(*args, on_ready, failed, sequence=order):
+                                for name in sequence:
+                                    on_ready(name, name + "-digest")
+
+                            publish.side_effect = publish_images
+                            gitops.deploy(sha, select.return_value, Path(tmp) / "release.json")
+                            expected = [[name] for name in names if name not in (OPS, RUNNER)]
+                            evaluation = [name for name in names if name in (OPS, RUNNER)]
+                            if evaluation:
+                                expected.append(evaluation)
+                            self.assertCountEqual([c.args[2] for c in deploy_group.call_args_list],
+                                                  [{name: name + "-digest" for name in g} for g in expected])
+                            self.assertCountEqual(verify.call_args.args[2], names)

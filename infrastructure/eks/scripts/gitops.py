@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from graphlib import TopologicalSorter
 from pathlib import Path
+from threading import Event, Lock
 
 import yaml
 
@@ -26,6 +27,7 @@ from infrastructure.gitops.scripts.release.app_manifests import (
     APP_PATH, HOOKS, build, release_files, render_apps, render_release,
     check_eks_runner, git_references, runtime_settings,
 )
+from infrastructure.gitops.scripts.release.deployment import commit_tree
 from infrastructure.gitops.scripts.release.publication_inputs import (
     encoded,
     git_bytes,
@@ -108,6 +110,8 @@ def failure_diagnostic(stage, error, resource=None):
             "Main changed during CI verification": "SOURCE_SUPERSEDED",
             "Argo sync failed; inspect hooks before retrying": "ARGO_SYNC_FAILED",
             "Argo sync timed out; Vercel promotion is blocked": "ARGO_SYNC_TIMEOUT",
+            "Unobserved service tag": "SERVICE_TAG_PENDING",
+            "Incomplete evaluation release": "EVALUATION_RELEASE_INCOMPLETE",
         }.get(str(error), "VALIDATION_REJECTED")
         prefix = "Required CI is not ready: "
         if str(error).startswith(prefix):
@@ -452,11 +456,12 @@ def bootstrap_release():
     return True
 
 
-def check_installation(settings):
+def check_installation(settings, services=ORDER):
     """Compare the Application to live workloads before build and again before tag publication."""
     bounds = replica_bounds(settings)
     initial = bootstrap_release()
-    for service, name in APPS.items():
+    for service in services:
+        name = APPS[service]
         app = kube("argocd", "application", name)
         if initial:
             release.require(app is None, "First release requires an absent Application")
@@ -466,13 +471,14 @@ def check_installation(settings):
         release.require(not app.get("operation") and
                         app.get("status", {}).get("operationState", {}).get("phase") != "Running",
                         "Finish the existing Argo operation before publishing another release")
-    rows = [kube(ns, "deployment", name) for ns, name, _ in release.TARGETS]
+    targets = [target for target in release.TARGETS if target[1] in services]
+    rows = [kube(ns, "deployment", name) for ns, name, _ in targets]
     if initial:
         release.require(not any(rows), "First release requires all five Deployments absent")
         return values
     release.require(all(rows), "Incomplete installation; inspect Argo CD before publishing")
     managed = public_environment(settings)
-    for (_, name, _), row in zip(release.TARGETS, rows):
+    for (_, name, _), row in zip(targets, rows, strict=True):
         release.require(
             running_replicas(row, bounds),
             "A stopped or out-of-bounds workload must not be changed by a release",
@@ -619,30 +625,35 @@ def rendered_inputs(sha):
     return result
 
 
+def live_baseline(ns, name, mapping):
+    status = kube("argocd", "application", APPS[name])["status"]
+    sync = status["sync"]
+    revision = sync["revision"]
+    release.require(sync["status"] == "Synced" and status["health"]["status"] == "Healthy"
+                    and re.fullmatch("[0-9a-f]{40}", revision)
+                    and status["operationState"]["phase"] == "Succeeded",
+                    "Recover the previous release before deploying " + name)
+    previous = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
+    release.validate_receipt(previous)
+    release.require(name in previous["selection"]["deploy"], "Unexpected service release")
+    template = kube(ns, "deployment", name)["spec"]["template"]
+    live = {c["name"]: c["image"] for c in template["spec"]["containers"]}
+    release.require(template["metadata"]["annotations"]["govbiz.io/source-sha"] == previous["sourceSha"]
+                    and all(live.get(c) == previous["images"][image] for c, image in mapping.items()),
+                    "Live Deployment differs from the published revision: " + name)
+    return revision, previous
+
+
 def selection(sha):
     if bootstrap_release():
         return dict(sourceSha=sha, build=list(ORDER), deploy=list(ORDER), reuse={})
-    builds, deploy, reuse, baselines = [], [], {}, {}
+    builds, deploy, reuse, baselines, installed = [], [], {}, {}, {}
     rendered = {sha: rendered_inputs(sha)}
     for ns, name, mapping in release.TARGETS:
-        app = kube("argocd", "application", APPS[name])
-        status = app["status"]
-        sync = status["sync"]
-        revision = sync["revision"]
-        release.require(sync["status"] == "Synced" and status["health"]["status"] == "Healthy"
-                        and re.fullmatch("[0-9a-f]{40}", revision)
-                        and status["operationState"]["phase"] == "Succeeded",
-                        "Recover the previous release before deploying " + name)
-        previous = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
-        release.validate_receipt(previous)
+        revision, previous = live_baseline(ns, name, mapping)
         base = previous["sourceSha"]
         baselines[name] = revision
-        row = kube(ns, "deployment", name)
-        template = row["spec"]["template"]
-        live = {c["name"]: c["image"] for c in template["spec"]["containers"]}
-        release.require(template["metadata"]["annotations"]["govbiz.io/source-sha"] == base
-                        and all(live.get(c) == previous["images"][image] for c, image in mapping.items()),
-                        "Live Deployment differs from the published revision: " + name)
+        installed[name] = previous["images"][name]
         if git_bytes(ROOT, "diff", "--name-only", base, sha, "--", *release.build_paths(name)):
             builds.append(name)
             deploy.append(name)
@@ -653,7 +664,7 @@ def selection(sha):
             if rendered[base][name] != rendered[sha][name]:
                 deploy.append(name)
     return dict(sourceSha=sha, build=builds, deploy=[n for n in ORDER if n in deploy],
-                reuse=reuse, baselines=baselines)
+                reuse=reuse, baselines=baselines, installed=installed)
 
 
 def service_files(files, selected, kubectl="kubectl"):
@@ -687,7 +698,7 @@ def service_files(files, selected, kubectl="kubectl"):
     return result
 
 
-def point_services(record, services):
+def point_services(record, services, *, before_push=None):
     """Never move a published tag. Bootstrap publishes all pointers before registration."""
     version = record["tag"].removeprefix(TAG_PREFIX)
     revision = record["gitopsRevision"]
@@ -699,18 +710,42 @@ def point_services(record, services):
     release.require(stored == {key: value for key, value in record.items() if key != "gitopsRevision"},
                     "Release receipt differs from the published commit")
     refs = [f"{revision}:refs/tags/{APPS[n]}/{version}" for n in services]
-    release.check(record["sourceSha"])
+    if before_push:
+        before_push(services)
+    else:
+        release.check(record["sourceSha"])
     git_bytes(ROOT, "push", "--atomic", url, *refs)
 
 
-def publish(sha, receipt, kubectl="kubectl"):
-    checks = []
-    release.check(sha, evidence=checks)
+def check_checkout(sha):
     release.require(
         os.environ.get("GITHUB_ACTIONS") == "true"
         and git_bytes(ROOT, "rev-parse", "HEAD").decode().strip() == sha,
         "Publish from the tested Actions checkout",
     )
+
+
+def check_images(record):
+    for name in record["selection"]["build"]:
+        release.require(
+            record["images"][name].endswith(
+                "@" + str(release.digest("govbiz-demo/" + name, "git-" + record["sourceSha"]))
+            ),
+            "ECR receipt differs from the published immutable image",
+        )
+
+
+def confirm_ci(sha, checks):
+    confirmed = []
+    release.check(sha, evidence=confirmed)
+    release.require(confirmed == checks, "Required CI evidence changed before tag publication")
+
+
+def publish(sha, receipt, kubectl="kubectl"):
+    """Publish the complete first install before bootstrap registers any service."""
+    checks = []
+    release.check(sha, evidence=checks)
+    check_checkout(sha)
     record = json.loads(receipt.read_text())
     validate_record(record, sha)
     tag = release_tag(int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"]))
@@ -725,20 +760,12 @@ def publish(sha, receipt, kubectl="kubectl"):
     files["source-checks.json"] = encoded(checks)
 
     def recheck():
-        for name in plan["build"]:
-            release.require(
-                record["images"][name].endswith(
-                    "@" + str(release.digest("govbiz-demo/" + name, "git-" + sha))
-                ),
-                "ECR receipt differs from the published immutable image",
-            )
+        check_images(record)
         settings = read_settings(ROOT, sha)
         values = check_installation(settings)
         resources = render_release(files, kubectl=kubectl)
         validate_rendered_runtime(resources, values, settings)
-        confirmed = []
-        release.check(sha, evidence=confirmed)
-        release.require(confirmed == checks, "Required CI evidence changed before tag publication")
+        confirm_ci(sha, checks)
 
     payload = service_files(files, plan["deploy"], kubectl)
     revision = publish_tag(
@@ -859,6 +886,15 @@ def wait(sha, receipt, timeout=None):
         release.check(sha)
     with diagnostic_stage("wait.settings"):
         settings = read_settings(ROOT, sha)
+    rollout(record, settings, selected, initial, timeout)
+    print(json.dumps({"event": "eks_gitops_checkpoint", "stage": "wait.argo_verified"}), flush=True)
+    with diagnostic_stage("wait.final_ci"):
+        release.check(sha)
+    print("Argo CD verified the selected Deployments and their release hooks.")
+
+
+def rollout(record, settings, selected, initial, timeout, *, before_push=None):
+    sha = record["sourceSha"]
     graph = deployment_graph(selected, initial)
     active = []
     deadline = time.monotonic() + timeout
@@ -877,7 +913,10 @@ def wait(sha, receipt, timeout=None):
                 )
             if ready and not initial:
                 with diagnostic_stage("wait.publish", ",".join(APPS[name] for name in ready)):
-                    point_services(record, ready)
+                    if before_push:
+                        point_services(record, ready, before_push=before_push)
+                    else:
+                        point_services(record, ready)
             active.extend(ready)
             # Only read Kubernetes concurrently. Wait for all checks before publishing more tags.
             checks = {name: pool.submit(service_ready, name, record, settings) for name in active}
@@ -885,15 +924,197 @@ def wait(sha, receipt, timeout=None):
                 if check.result():
                     graph.done(name)
                     active.remove(name)
-    print(json.dumps({"event": "eks_gitops_checkpoint", "stage": "wait.argo_verified"}), flush=True)
+
+
+def latest_services(names):
+    """Read published tags even when Argo has not yet observed a successful Git push."""
+    prefixes = {"refs/tags/" + APPS[name] + "/": name for name in names}
+    refs = git_bytes(ROOT, "ls-remote", "--refs", Fork(release.SOURCE).url,
+                     *(prefix + "v1.*" for prefix in prefixes))
+    latest = {}
+    for row in refs.decode().splitlines():
+        revision, ref = row.split()
+        prefix, version = ref.rsplit("/", 1)
+        name = prefixes[prefix + "/"]
+        match = re.fullmatch(r"v1\.([1-9]\d*)\.([1-9]\d*)", version)
+        release.require(match and release.gate.valid_sha(revision), "Unexpected service tag")
+        key = tuple(map(int, match.groups()))
+        if name not in latest or key > latest[name][0]:
+            latest[name] = (key, revision)
+    release.require(set(latest) == set(names), "Missing service tag")
+    return latest
+
+
+def check_baselines(plan, names, version=None):
+    latest = latest_services(names)
+    for name in names:
+        current, revision = latest[name]
+        if revision != plan["baselines"][name]:
+            raise GitOpsDiagnosticError("deploy.baseline", ValueError("Unobserved service tag"), APPS[name])
+        if version:
+            release.require(current < version, "A newer service tag already exists")
+
+
+def pending_runner(sha, plan):
+    """Recover the exact Ops release if its matching Runner tag was never published."""
+    revision = plan["baselines"][OPS]
+    previous = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
+    selected = previous["selection"]
+    if (selected["deploy"] != [OPS, RUNNER]
+            or selected["baselines"][RUNNER] != plan["baselines"][RUNNER]):
+        return None
+    release.require(previous["sourceSha"] == sha and RUNNER in plan["deploy"] and OPS not in plan["deploy"]
+                    and previous["images"][OPS] == plan["installed"][OPS],
+                    "Incomplete evaluation release")
+    validate_record(previous, sha)
+    return {**previous, "gitopsRevision": revision}
+
+
+def verify_deployed(sha, plan, records, settings):
+    """Recheck previously successful services too when completing a partial release."""
+    latest = latest_services(ORDER)
+    for name in ORDER:
+        revision = latest[name][1]
+        if name in records:
+            record = records[name]
+            release.require(revision == record["gitopsRevision"], "Service tag changed during rollout")
+        else:
+            release.require(revision == plan["baselines"][name], "Previous service tag changed")
+            record = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
+            if record["sourceSha"] != sha:
+                continue
+            record["gitopsRevision"] = revision
+        release.require(service_ready(name, record, settings), "Service changed before web promotion")
+
+
+def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
+    # Unrelated live digests let the full overlay pass the same validation as bootstrap.
+    # Only this group's manifests are written to its Git commit.
+    selected = [name for name in ORDER if name in images]
+    if retry:
+        record = retry
+        release.require(selected == [RUNNER] and images[RUNNER] == record["images"][RUNNER],
+                        "Runner image changed after Ops publication")
+    else:
+        record = {
+            "schema": 1, "repository": release.SOURCE, "sourceSha": sha,
+            "account": os.environ["AWS_ACCOUNT_ID"], "region": os.environ["AWS_REGION"],
+            "cluster": os.environ["EKS_CLUSTER_NAME"],
+            "tag": release_tag(int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])),
+            "images": {**plan["installed"], **images},
+            "selection": {
+                "deploy": selected,
+                "build": [name for name in selected if name in plan["build"]],
+                "baselines": {name: plan["baselines"][name] for name in selected},
+            },
+        }
+    validate_record(record, sha)
+    group = record["selection"]["deploy"]
+    manifest = {key: value for key, value in record.items() if key != "gitopsRevision"}
+    files = bundle(ROOT, manifest, record["tag"])
+    files["source-checks.json"] = encoded(checks)
+    validate_rendered_runtime(render_release(files), git_references(settings["runtime"]), settings)
+    payload = service_files(files, group)
+    if retry:
+        stored = tracked_files(ROOT, record["gitopsRevision"])
+        # The same source may have passed CI again since the original Ops tag.
+        stored.pop("source-checks.json")
+        payload.pop("source-checks.json")
+        release.require(stored == payload, "Runner release differs from the verified Ops commit")
+    else:
+        record["gitopsRevision"] = commit_tree(ROOT, payload, base=sha)
+
+    def before_push(names):
+        # Never require unrelated applications to be idle while they roll out.
+        targets = list(group)
+        if RUNNER in group and OPS not in group:
+            targets.append(OPS)  # Runner-only hooks use the installed Ops image.
+        check_installation(settings, targets)
+        for ns, name, mapping in release.TARGETS:
+            if name not in targets:
+                continue
+            revision, _ = live_baseline(ns, name, mapping)
+            if name == OPS and names == [RUNNER] and OPS in group:
+                release.require(revision == record["gitopsRevision"] and service_ready(OPS, record, settings),
+                                "Verify the matching Ops release before starting Runner")
+            else:
+                release.require(revision == plan["baselines"][name], "Service changed during image build")
+        version = tuple(map(int, record["tag"].removeprefix(TAG_PREFIX + "v1.").split(".")))
+        # Verify Runner is still on its previous revision before pausing admission.
+        check_baselines(plan, group if names == [OPS] else names, version)
+        check_images(record)
+        confirm_ci(sha, checks)
+        release.require(not failed.is_set(), "Another release task failed")
+
+    evidence.write_bytes(encoded(record))
+    rollout(record, settings, selected, False, 1200, before_push=before_push)
+    evidence.write_bytes(encoded({**record, "verified": selected}))
+    return record
+
+
+def deploy(sha, plan, receipt):
+    """Start independent deployments from digest notifications without occupying push slots."""
+    connect()
+    check_checkout(sha)
+    release.require(plan == selection(sha), "Service selection changed after preflight")
+    if bootstrap_release():
+        release.publish(sha, receipt, plan)
+        publish(sha, receipt)
+        wait(sha, receipt)
+        return
+
+    checks = []
+    with diagnostic_stage("wait.initial_ci"):
+        release.check(sha, evidence=checks)
+    with diagnostic_stage("wait.settings"):
+        settings = read_settings(ROOT, sha)
+    check_baselines(plan, ORDER)
+    retry = pending_runner(sha, plan)
+    selected = plan["deploy"]
+    pair = [name for name in (OPS, RUNNER) if name in selected]
+    groups = [[name] for name in selected if name not in pair]
+    if pair:
+        groups.append(pair)
+
+    failed = Event()
+    lock = Lock()
+    ready, tasks = {}, {}
+
+    def run(group, images):
+        try:
+            with diagnostic_stage("deploy.group", APPS[group[0]]):
+                return deploy_group(sha, plan, images, checks, settings,
+                                    retry if group == [RUNNER] else None, failed,
+                                    receipt.with_name("release-" + group[0] + ".json"))
+        except Exception:
+            failed.set()
+            raise
+
+    def image_ready(name, image):
+        with lock:
+            ready[name] = image
+            group = pair if name in pair else [name]
+            if not failed.is_set() and all(n in ready for n in group):
+                tasks[group[0]] = pool.submit(run, group, {n: ready[n] for n in group})
+
+    with ThreadPoolExecutor(max_workers=max(1, len(groups))) as pool:
+        try:
+            release.publish(sha, receipt, plan, on_ready=image_ready, failed=failed)
+        except Exception:
+            failed.set()
+            raise
+        records = {key: task.result() for key, task in tasks.items()}
+    release.require(set(records) == {g[0] for g in groups}, "Incomplete service publication")
+    verify_deployed(sha, plan, {name: records[g[0]] for g in groups for name in g}, settings)
+    print(json.dumps({"event": "eks_gitops_checkpoint", "stage": "wait.argo_verified",
+                      "services": selected}), flush=True)
     with diagnostic_stage("wait.final_ci"):
-        release.check(sha)
-    print("Argo CD verified the selected Deployments and their release hooks.")
+        confirm_ci(sha, checks)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preflight", "publish", "wait"))
+    parser.add_argument("command", choices=("preflight", "deploy"))
     parser.add_argument("--sha")
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--plan", type=Path)
@@ -904,11 +1125,8 @@ def main():
             plan = selection(args.sha)
             args.plan.write_bytes(encoded(plan))
             print(json.dumps({key: plan[key] for key in ("build", "deploy")}))
-        elif args.command == "publish":
-            connect()
-            publish(args.sha, args.receipt)
         else:
-            wait(args.sha, args.receipt)
+            deploy(args.sha, json.loads(args.plan.read_text()), args.receipt)
 
 
 def cli():

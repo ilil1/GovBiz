@@ -119,20 +119,20 @@ jobs:
         run: python3 -B infrastructure/eks/scripts/gitops.py preflight --sha "$SOURCE_SHA" --plan "$RUNNER_TEMP/selection.json"
       - name: Recheck the exact main commit before publication
         run: python3 -B infrastructure/eks/scripts/release.py check --sha "$SOURCE_SHA"
-      - name: Push images to ECR as builds finish (up to two builds and two uploads at once)
-        run: python3 -B infrastructure/eks/scripts/release.py publish --sha "$SOURCE_SHA" --plan "$RUNNER_TEMP/selection.json" --output "$RUNNER_TEMP/release.json"
-      - name: Publish tested Kustomize manifests for selected services
+      - name: Build and upload two images per stage and deploy ready services through Argo CD
         run: |
+          set -euo pipefail
           gh auth setup-git
-          python3 -B infrastructure/eks/scripts/gitops.py publish --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json"
-      - name: Publish independent service tags together and verify Argo CD before releasing dependents
-        run: python3 -B infrastructure/eks/scripts/gitops.py wait --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json"
+          python3 -B infrastructure/eks/scripts/gitops.py deploy --sha "$SOURCE_SHA" --plan "$RUNNER_TEMP/selection.json" --receipt "$RUNNER_TEMP/release.json"
       - name: Save source and image evidence, without secrets or data
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: eks-release
-          path: ${{ runner.temp }}/release.json
+          path: |
+            ${{ runner.temp }}/release.json
+            ${{ runner.temp }}/release-*-service.json
+            ${{ runner.temp }}/release-evaluation-runner.json
           if-no-files-found: warn
           retention-days: 30
 

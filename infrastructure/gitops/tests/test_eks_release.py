@@ -252,23 +252,22 @@ class EksReleaseTests(unittest.TestCase):
         self.assertNotIn("release.py rollout", commands)
         self.assertEqual(backend["steps"][0]["with"]["fetch-depth"], "0")
         self.assertEqual(commands.count('--plan "$RUNNER_TEMP/selection.json"'), 2)
-        # A failed image pipeline must stop the job before either GitOps step.
-        previous = -1
-        for command, receipt_option in (
-            ("release.py publish", "--output"),
-            ("gitops.py publish", "--receipt"),
-            ("gitops.py wait", "--receipt"),
-        ):
-            steps = [step for step in backend["steps"] if command in step.get("run", "")]
-            self.assertEqual(len(steps), 1)
-            current = backend["steps"].index(steps[0])
-            self.assertGreater(current, previous)
-            previous = current
-            self.assertIn(f'{receipt_option} "$RUNNER_TEMP/release.json"', steps[0]["run"])
-            self.assertNotIn("if", steps[0])
-            self.assertNotIn("continue-on-error", steps[0])
+        # A single process must see each completed upload, verify Argo and block web on failure.
+        deploy, = [s for s in backend["steps"] if "gitops.py deploy" in s.get("run", "")]
+        self.assertNotIn("if", deploy)
+        self.assertNotIn("continue-on-error", deploy)
+        self.assertIn('--plan "$RUNNER_TEMP/selection.json"', deploy["run"])
+        self.assertIn('--receipt "$RUNNER_TEMP/release.json"', deploy["run"])
+        self.assertIn("gh auth setup-git", deploy["run"])
+        self.assertLess(commands.index("gitops.py preflight"), commands.index("gitops.py deploy"))
+        self.assertLess(commands.index("release.py check"), commands.index("gitops.py deploy"))
+        for old_step in ("release.py publish", "gitops.py publish", "gitops.py wait"):
+            self.assertNotIn(old_step, commands)
+        artifact, = [s for s in backend["steps"] if s.get("with", {}).get("name") == "eks-release"]
+        self.assertIn("always()", artifact["if"])
+        for path in ("release.json", "release-*-service.json", "release-evaluation-runner.json"):
+            self.assertIn(path, artifact["with"]["path"])
         self.assertNotIn("continue-on-error", backend)
-        self.assertLess(commands.index("gitops.py preflight"), commands.index("release.py publish"))
         self.assertEqual(backend["permissions"]["contents"], "write")
         self.assertNotIn("release.py dispatch", commands)
         self.assertFalse(

@@ -51,15 +51,16 @@ flowchart LR
     P -->|있음| C{새 이미지 빌드 필요}
     C -->|예| U[최대 2개 병렬 빌드]
     U -->|각 이미지 빌드가 끝나는 즉시| V[이미지별 CI 재확인 · ECR 최대 2개 병렬 업로드]
-    V -->|모든 이미지 digest 확인| D[Kustomize 렌더링 · CI/ECR 재확인]
-    C -->|아니요 · 기존 digest 재사용| D
-    D --> E[변경된 서비스 중 바로 배포할 수 있는 태그 함께 발행]
-    E -->|Core 변경| F[Core 동기화]
-    E -->|Catalog 변경| G[Catalog 동기화]
-    E -->|AI 변경| H[AI 동기화]
-    E -->|Ops와 실행기 모두 변경| O[접수 중지 · Ops 동기화와 검증]
+    V -->|서비스별 digest 확인| D{함께 변경된 Ops와 실행기인가}
+    C -->|설정만 변경 · 기존 digest 재사용| D
+    D -->|아니요| E[해당 서비스만 설정 검증 · 태그 발행]
+    E -->|Core| F[Core 동기화]
+    E -->|Catalog| G[Catalog 동기화]
+    E -->|AI| H[AI 동기화]
+    D -->|예| Q[두 이미지 준비 · 공통 배포 설정 검증]
+    Q --> O[Ops 태그 발행 · 접수 중지 · Ops 동기화와 검증]
     O --> R[실행기 태그 발행 · 동기화 · 접수 복구]
-    E -->|Ops와 실행기 중 하나만 변경| S[해당 앱에서 접수 중지 · 동기화 · 복구]
+    E -->|Ops 또는 실행기 단독| S[해당 앱에서 접수 중지 · 동기화 · 복구]
     F & G & H & R & S --> J[선택한 모든 앱의 리비전 · 훅 · 이미지 검증 완료]
     P -->|없음| T[최신 main과 필수 CI 재확인]
     J --> T
@@ -99,8 +100,10 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 - ECR: 빌드 입력이 바뀐 서비스만 `git-<전체 SHA>` immutable 태그로 발행한다.
   같은 태그가 있으면 digest를 재사용하며, Kubernetes에는 태그가 아닌 digest를 전달한다.
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
-- Git 배포 설정: `gitops.py publish`가 검증된 소스 SHA의 [EKS Overlay](../../gitops/applications/overlays/eks/)를 Kustomize로 렌더링해
-  `govbiz-eks/v1.RUN.ATTEMPT`에 발행 기록을 보관한다. 일반 배포에서는 `gitops.py wait`가 배포 가능한 서비스들의 전용 태그를 한 번의 `git push --atomic`으로 발행한다. 기존 태그를 덮어쓰지 않는다.
+- `gitops.py deploy`가 검증된 소스 SHA의 [EKS Overlay](../../gitops/applications/overlays/eks/)를 Kustomize로 렌더링한다.
+  최초 설치는 `govbiz-eks/v1.RUN.ATTEMPT`에 전체 배포 기록을 보관한다.
+  일반 배포는 준비된 서비스의 Git 태그에 해당 서비스의 설정과 `release-record.json`을 보관한다.
+  Ops와 평가 실행기가 함께 변경되면 두 태그가 같은 배포 커밋을 가리킨다. 기존 태그를 덮어쓰지 않는다.
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: [서비스별 Application 5개](argo-cd.md#서비스별-배포)가 각자 전용 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
   태그의 `release/<서비스>/` Kustomization을 그대로 렌더링한다.
@@ -122,14 +125,19 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 ### 이미지 빌드와 서비스 배포 순서
 
 1. `gitops.py preflight`가 서비스별로 빌드 입력과 배포 설정의 변경을 구분한다. 설정만 바뀌면 기존 이미지를 사용한다.
-2. `release.py publish`는 동일 커밋의 이미지가 ECR에 있으면 해당 digest를 재사용한다. 새 이미지가 필요하면 ECR에 한 번 로그인하고 서비스별 디렉터리에서 최대 2개를 동시에 빌드한다.
-3. 각 빌드가 끝나면 즉시 해당 이미지를 업로드 대기열에 넣고 다음 빌드를 시작한다. 업로드 작업은 최대 2개가 동시에 진행된다. 각 작업은 최신 main과 필수 CI를 재확인한 뒤 이미지를 올리고 해당 서비스의 ECR 저장소에서 `git-<전체 SHA>` 태그의 digest를 확인한다.
-4. 필요한 이미지의 digest가 모두 확인되면 서비스별로 모아 `release.json`에 한 번에 기록한다. 이후 `gitops.py publish`가 이 파일을 사용해 업무 서비스의 Git 배포 설정을 발행한다.
+2. [gitops.py](../scripts/gitops.py)의 `deploy`가 배포 계획을 재확인하고 [release.py](../scripts/release.py)를 호출한다. 동일 커밋의 이미지가 ECR에 있으면 그 digest를 재사용한다. 나머지는 서비스별로 최대 2개씩 빌드한다.
+3. 빌드가 끝난 이미지부터 최대 2개씩 업로드한다. 업로드 직전에 최신 main과 필수 CI를 확인한다. 업로드한 서비스의 `git-<전체 SHA>` 태그에서 digest를 확인하면 해당 서비스의 배포 준비를 시작한다. 배포 확인 중에도 다른 빌드와 업로드는 계속된다.
+4. Core·Catalog·AI는 각각 자기 이미지가 준비되면 Kustomize 결과와 현재 설치 상태를 검증한다. 태그 발행 직전에 ECR digest와 필수 CI를 다시 확인한다. 예를 들어 AI 업로드 중에 Core 태그가 발행되면 Argo CD가 바로 Core 동기화를 시작할 수 있다.
+5. Ops와 평가 실행기가 함께 바뀌면 둘 다 준비된 뒤 같은 배포 커밋을 만든다. Ops 태그를 먼저 발행하고 PreSync·동기화·실제 배포 결과가 확인돼야 실행기 태그를 발행한다. 한쪽만 바뀌면 해당 앱이 PreSync와 PostSync를 모두 맡는다.
+6. 이번에 배포한 서비스와 같은 소스 SHA로 이미 배포된 서비스의 Git 리비전, 훅과 실제 이미지를 확인한다. 최종 CI 검사를 통과해야 웹 전환을 진행한다.
 
-빌드, CI 재확인, 업로드 또는 digest 확인 중 실패를 감지하면 대기 중인 빌드와 업로드를 중단하고
-이미 시작한 작업이 끝날 때까지 기다린다. 해당 실행의 `release.json`을 생성하지 않으며 업무 배포 태그 발행과
-웹 전환도 진행하지 않는다. 다른 빌드가 실패하기 전에 이미 ECR에 올라간 이미지는 보존한다.
-같은 커밋으로 재시도하면 ECR에서 확인된 이미지를 재사용하고 누락된 이미지만 다시 빌드해 올린다.
+### 부분 실패와 재시도
+
+- 실패를 감지하면 대기 중인 빌드·업로드와 후속 태그 발행을 중단하고 웹 전환을 차단한다. 이미 발행된 태그의 동기화는 계속될 수 있다. 성공한 서비스와 ECR 이미지는 유지한다.
+- 같은 최신 main 커밋으로 배포를 다시 실행하면 각 Application의 실제 동기화 커밋에서 배포 기록을 읽는다. 반영된 서비스는 건너뛰고 ECR에 남은 이미지는 재사용한다. 새 이미지가 필요한 서비스만 다시 빌드한다.
+- Ops가 성공하고 실행기 태그 발행 전에 중단된 경우 기존 Ops 배포 커밋의 소스 SHA, 두 이미지, 실행기 설정과 이전 리비전을 대조한다. 일치하면 원래 배포 ID로 실행기 태그만 발행한다. 이때 PostSync가 원래 중지한 평가 접수를 복구할 수 있다.
+- Git의 최신 태그가 아직 Argo CD에 반영되지 않았으면 동기화 결과를 먼저 확인한다. Argo CD 재시도 소진, 다른 소스 SHA, 실행기 이미지 불일치 등은 자동으로 덮어쓰지 않는다. [배포 실패와 데이터 보호](#배포-실패와-데이터-보호)를 따른다.
+- Actions의 `eks-release` 아티팩트에는 전체 이미지 준비가 끝나면 `release.json`이 남는다. 일반 배포는 태그 발행 시도 전에 서비스별 `release-<서비스>.json`을 기록하며, 동기화 확인 후 `verified` 목록을 추가한다. Ops와 실행기를 묶어 배포하면 `release-ops-service.json`에 함께 기록한다. 파일 생성만으로 배포 성공을 판단하지 않는다.
 
 Core와 Catalog는 컨테이너 내부의 `/root/.gradle` 경로를 유지한다. BuildKit 캐시 ID는
 [Core](../../../backend/core-service/Dockerfile)의 `govbiz-core-gradle`과
@@ -137,12 +145,11 @@ Core와 Catalog는 컨테이너 내부의 `/root/.gradle` 경로를 유지한다
 같은 서비스의 빌드끼리만 캐시 쓰기 잠금을 공유한다. 로컬 개발용 빌드 순서는 유지한다.
 
 전체 workflow와 CodeBuild를 각각 직렬화하며 새 push로 실행 중인 workflow를 취소하지 않는다.
-한 번의 실행 안에서는 변경된 Application을 병렬로 동기화한다. Ops와 평가 실행기가 모두 선택되면
-Ops가 검증된 직후 실행기 태그를 발행한다. 다른 서비스의 동기화가 끝날 때까지 기다리지 않는다.
+한 번의 실행 안에서는 준비된 Application부터 병렬로 동기화한다.
 최초 설치는 기존 [등록 순서](bootstrap.md#단계별-등록과-재시도)를 따른다.
 오래된 SHA는 이미지·태그 발행 및 Vercel 전환 전에 거절한다. 같은 SHA의 이미지는 재사용하지만,
 배포 입력이 동일하면 새 업무 태그를 만들지 않는다.
-`gitops.py wait`는 정확한 Git revision의 Synced/Healthy, 해당하는 PreSync·PostSync 성공,
+`gitops.py deploy`는 정확한 Git revision의 Synced/Healthy, 해당하는 PreSync·PostSync 성공,
 선택된 Deployment의 관측 generation·Ready·컨테이너별 이미지 digest를 확인한다.
 업무 서비스는 각 컨테이너에 Git에서 관리하는 공개 환경변수가 정확한 값으로 한 번씩 있는지도 확인한다.
 배포 전후에 노드 배치·Secret 참조·평가 결과 PVC 이름을 EKS Overlay와 대조한다.
@@ -323,8 +330,9 @@ Vercel 도메인 전환은 개인 사용자 조회가 필요한 CLI `promote` �
 
 `test_eks_release.py`는 허용 저장소·브랜치·CI·ECR·소스 archive·workflow/IAM과 직접 배포 차단을 검사한다.
 `test_eks_image_builds.py`는 먼저 완성된 이미지부터 업로드하고 빌드 2개와 업로드 2개를 동시에 처리하는지 검사한다.
-완료 순서가 달라도 서비스와 digest가 일치하는지, 일부 업로드 후 빌드가 실패해도 배포를 차단하고 재시도 때 기존 이미지를 재사용하는지 검증한다.
+완료 순서가 달라도 서비스와 digest가 일치하는지, 일부 업로드 후 빌드가 실패하면 전체 이미지 기록 생성을 중단하고 재시도 때 기존 이미지를 재사용하는지 검증한다.
 Gradle 캐시 분리와 이미지별 CI 재확인도 검사한다.
+`test_eks_incremental.py`는 임시 Git 저장소와 실제 Kustomize 렌더링으로 서비스별 조기 배포, 두 이미지 준비 후 Ops 선행 배포, 중단된 실행기 태그 발행 재개와 재시도 시 이전 배포 재검증을 확인한다. AWS와 클러스터 응답은 모의 처리한다.
 `test_eks_service_releases.py`는 변경 대상 선별과 이미지 재사용, 평가 훅 배치, 서비스별 태그 발행을 검사한다.
 `test_eks_parallel_release.py`는 변경 조합 32가지와 동시 상태 조회, Ops 선행 조건, 실패 시 후속 발행 차단을 검사한다.
 `test_eks_gitops.py`는 실제 Kustomize 렌더링, 기존 Application 변환과 env/PVC 보존, 잘못된 배포 대상·이미지 override 차단,

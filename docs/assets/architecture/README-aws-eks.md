@@ -170,9 +170,9 @@ EC2가 세 대일 때 필수 분산은 서로 다른 노드를 보장하지만 �
 CodeConnections로 연결한 CodeBuild 임시 실행기에 빌드·ECR 발행을 맡깁니다.
 최초 설치 시 [bootstrap.py](../../../infrastructure/eks/scripts/bootstrap.py)가 플랫폼과 Gateway 동기화를 확인하고
 첫 배포 태그를 검증한 뒤 Ops → Catalog → AI → Core → 평가 실행기 순서로 AppProject와 Application을 등록합니다.
-이후 [배포 스크립트](../../../infrastructure/eks/scripts/gitops.py)는 변경된 서비스 중 독립적으로 배포할 수 있는 대상의 태그를 함께 발행합니다.
+이후 [배포 스크립트](../../../infrastructure/eks/scripts/gitops.py)는 Core·Catalog·AI 중 이미지와 설정 검증이 끝난 서비스부터 태그를 발행합니다.
 각 Application의 Git 리비전과 실제 이미지, 동기화 상태를 병렬로 확인합니다.
-Ops와 평가 실행기가 함께 바뀌면 Ops 검증이 끝난 뒤 실행기 태그를 발행합니다.
+Ops와 평가 실행기가 함께 바뀌면 두 이미지가 준비된 뒤 Ops를 먼저 배포하고 검증이 끝나면 실행기 태그를 발행합니다.
 Ops나 평가 실행기를 배포할 때는 PreSync에서 평가 접수를 중지하고 DB를 준비합니다.
 PostSync는 연결을 검증한 뒤 해당 배포가 중지한 접수를 복구합니다.
 최초 설치에서는 웹 배포를 건너뜁니다. 이후 일반 배포에서는 백엔드 검증과 CI 재확인 후 Vercel 운영 주소를 전환합니다.
@@ -182,7 +182,7 @@ PostSync는 연결을 검증한 뒤 해당 배포가 중지한 접수를 복구�
 | **CodeBuild** | 새 이미지가 필요한 서비스만 최대 2개씩 병렬 빌드합니다. 빌드가 끝난 이미지부터 ECR에 최대 2개씩 병렬 업로드하고 서비스별 digest를 확인합니다. 배포 설정만 변경되면 기존 이미지를 재사용합니다. |
 | **Kustomize** | 공통 Base에 EKS Overlay의 운영 설정·Secret 참조·PVC 이름을 반영합니다. |
 | **Helm** | 기존 DB와 외부 서비스의 설정을 독립적인 Application에서 관리합니다. AWS Load Balancer Controller 설치에도 사용합니다. |
-| **배포 스크립트** | `release/<서비스>/`별로 배포 설정을 저장하고 `govbiz-eks/v1.RUN.ATTEMPT` 태그에 발행 기록을 보관합니다. |
+| **배포 스크립트** | 서비스별 태그에 `release/<서비스>/`와 배포 기록을 저장합니다. 재시도 시 이미 반영된 서비스는 건너뜁니다. |
 | **Argo CD** | [서비스별 Application](../../../infrastructure/eks/docs/argo-cd.md#서비스별-배포)이 각각 전용 태그를 추적해 담당 리소스를 EKS에 동기화합니다. |
 | **ECR / EKS 노드** | ECR은 실행 이미지를 보관합니다. EKS 노드는 Git의 배포 파일에 지정된 ECR 이미지를 가져와 Pod로 실행합니다. |
 
