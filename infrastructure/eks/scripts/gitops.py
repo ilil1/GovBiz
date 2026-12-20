@@ -92,6 +92,7 @@ def failure_diagnostic(stage, error, resource=None):
             "Main changed during CI verification": "SOURCE_SUPERSEDED",
             "Argo sync failed; inspect hooks before retrying": "ARGO_SYNC_FAILED",
             "Required platform is Degraded": "PLATFORM_DEGRADED",
+            "Required platform is Progressing": "PLATFORM_PROGRESSING",
             "Required platform is Missing": "PLATFORM_MISSING",
             "Required platform is Suspended": "PLATFORM_SUSPENDED",
             "Required platform is Unknown": "PLATFORM_UNKNOWN",
@@ -675,6 +676,21 @@ def platform_health(app):
     return state if state in ("Healthy", "Progressing", "Degraded", "Missing", "Suspended") else "Unknown"
 
 
+def final_health_check(sha):
+    """One fresh read per required Application after the staged Vercel build."""
+    check_checkout(sha)
+    connect()
+    names = ["govbiz-api-gateway", *("govbiz-data-" + p for p in platform_release.DATA_CHARTS),
+             platform_release.OFFICIAL_APPS["qdrant"]]
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        reads = {name: pool.submit(read_platform_app, name) for name in names}
+        health = {name: platform_health(read.result()) for name, read in reads.items()}
+    print(json.dumps({"event": "final_platform_health", "sourceSha": sha, "health": health}), flush=True)
+    for name, state in health.items():
+        if state != "Healthy":
+            raise GitOpsDiagnosticError("final-health-check", ValueError("Required platform is " + state), name)
+
+
 def platform_targets(sha, pool):
     directory = ROOT / "infrastructure/gitops/argocd/applications/eks"
     paths = {"api-gateway": directory / "gateway/govbiz-api-gateway.yaml"}
@@ -1097,7 +1113,7 @@ def deploy(sha, plan, receipt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preflight", "deploy", "verify-platform"))
+    parser.add_argument("command", choices=("preflight", "deploy", "verify-platform", "final-health-check"))
     parser.add_argument("--sha", required=True)
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--plan", type=Path)
@@ -1107,7 +1123,9 @@ def main():
     if args.command == "deploy" and not args.receipt:
         parser.error("deploy requires --receipt")
     with diagnostic_stage(args.command):
-        if args.command == "verify-platform":
+        if args.command == "final-health-check":
+            final_health_check(args.sha)
+        elif args.command == "verify-platform":
             verify_platform(args.sha)
         elif args.command == "preflight":
             preflight()

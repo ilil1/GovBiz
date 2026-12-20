@@ -276,7 +276,9 @@ class EksReleaseTests(unittest.TestCase):
                 for step in backend["steps"]
             )
         )
-        web = w["jobs"]["web"]
+        web = w["jobs"]["web-build"]
+        final = w["jobs"]["final-health-check"]
+        promote = w["jobs"]["web-promote"]
         platform_check = w["jobs"]["platform_check"]
         self.assertEqual(platform_check["needs"], ["gate", "platform", "backend"])
         self.assertEqual(web["needs"], ["gate", "platform", "backend", "platform_check"])
@@ -309,16 +311,32 @@ class EksReleaseTests(unittest.TestCase):
         steps = "\n".join(s.get("run", "") for s in web["steps"])
         self.assertIn("--prod --skip-domain", steps)
         self.assertNotIn("vercel promote", steps)
-        self.assertLess(
-            steps.index("vercel deploy"), steps.index("release.py web-promote")
-        )
-        self.assertIn('--deployment-url-file "$RUNNER_TEMP/vercel-url.txt"', steps)
-        self.assertTrue(
-            any(
-                step.get("with", {}).get("name") == "vercel-release"
-                for step in web["steps"]
-            )
-        )
+        self.assertNotIn("web-promote", steps)
+        self.assertEqual(web["outputs"]["deployment_url"], "${{ steps.stage.outputs.deployment_url }}")
+        self.assertIn('echo "deployment_url=$url" >> "$GITHUB_OUTPUT"', steps)
+        self.assertEqual(final["needs"], ["gate", "web-build"])
+        self.assertEqual(final["runs-on"], backend["runs-on"])
+        self.assertEqual(final["permissions"], {"contents": "read", "actions": "read"})
+        self.assertNotIn("VERCEL_TOKEN", final["env"])
+        self.assertIn("needs.web-build.result == 'success'", final["if"])
+        health, = [s for s in final["steps"] if s.get("id") == "health"]
+        self.assertNotIn("if", health)
+        self.assertIn('gitops.py final-health-check --sha "$SOURCE_SHA"', health["run"])
+        self.assertLess(health["run"].index("final-health-check"), health["run"].index("GITHUB_OUTPUT"))
+        self.assertEqual(promote["needs"], ["gate", "web-build", "final-health-check"])
+        self.assertIn("needs.final-health-check.result == 'success'", promote["if"])
+        self.assertEqual(promote["runs-on"], web["runs-on"])
+        self.assertEqual(promote["env"], web["env"])
+        for job in (web, final, promote):
+            self.assertEqual(job["steps"][0]["with"]["ref"], "${{ needs.gate.outputs.sha }}")
+            self.assertEqual(job["environment"], "eks-production")
+        switch, = [s for s in promote["steps"] if "release.py web-promote" in s.get("run", "")]
+        self.assertEqual(switch["env"]["DEPLOYMENT_URL"], "${{ needs.web-build.outputs.deployment_url }}")
+        for env, key in (("FINAL_HEALTH_ATTEMPT", "attempt"), ("FINAL_HEALTH_TIMESTAMP", "checked_at")):
+            self.assertEqual(switch["env"][env], "${{ needs.final-health-check.outputs." + key + " }}")
+            self.assertEqual(final["outputs"][key], "${{ steps.health.outputs." + key + " }}")
+        self.assertIn('--deployment-url-file "$RUNNER_TEMP/vercel-url.txt"', switch["run"])
+        self.assertTrue(any(s.get("with", {}).get("name") == "vercel-release" for s in promote["steps"]))
         for job in w["jobs"].values():
             self.assertNotIn("continue-on-error", job)
             for step in job["steps"]:
@@ -451,6 +469,9 @@ class VercelPromotionTests(unittest.TestCase):
                     "VERCEL_ORG_ID": "team_Test",
                     "VERCEL_PROJECT_ID": "prj_Test",
                     "VERCEL_TOKEN": "test-token",
+                    "GITHUB_RUN_ATTEMPT": "2",
+                    "FINAL_HEALTH_ATTEMPT": "2",
+                    "FINAL_HEALTH_TIMESTAMP": str(int(release.time.time())),
                 },
             ),
             patch.object(release.time, "sleep"),
@@ -467,6 +488,18 @@ class VercelPromotionTests(unittest.TestCase):
             "lastAliasRequest": {"toDeploymentId": "dpl_Test", "jobStatus": status},
             "targets": {"production": {"id": "dpl_Test"}},
         }
+
+    def test_missing_stale_or_previous_attempt_check_never_promotes(self):
+        for attempt, timestamp in (("1", "1000"), ("", "1000"), ("2", ""), ("2", "699"), ("2", "1001")):
+            with (
+                self.subTest(attempt=attempt, timestamp=timestamp),
+                patch.dict(os.environ, FINAL_HEALTH_ATTEMPT=attempt, FINAL_HEALTH_TIMESTAMP=timestamp),
+                patch.object(release.time, "time", return_value=1000),
+                patch.object(release, "vercel_api", side_effect=[self.deployment, self.project]) as api,
+                self.assertRaisesRegex(ValueError, "rerun final-health-check"),
+            ):
+                release.promote_web(SHA, self.url)
+            self.assertEqual(api.call_count, 2)
 
     def test_team_scoped_api_and_actual_domain_completion_without_user_lookup(self):
         responses = [

@@ -168,7 +168,9 @@ jobs:
       - name: Require Healthy infrastructure and wait up to 30 minutes for Argo CD readiness
         run: python3 -B infrastructure/eks/scripts/gitops.py verify-platform --sha "$SOURCE_SHA"
 
-  web:
+  web-build:
+    outputs:
+      deployment_url: ${{ steps.stage.outputs.deployment_url }}
     needs: [gate, platform, backend, platform_check]
     if: >-
       needs.gate.outputs.ready == 'true' && needs.platform.result == 'success' &&
@@ -177,14 +179,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: eks-production
-    env:
+    env: &web-env
       GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &web-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
@@ -199,13 +202,65 @@ jobs:
         run: |
           test -n "$VERCEL_ORG_ID" && test -n "$VERCEL_PROJECT_ID" && test -n "$VERCEL_TOKEN"
           python3 -B infrastructure/eks/scripts/release.py web-source --sha "$SOURCE_SHA" --output "$RUNNER_TEMP/vercel-source"
-      - name: Build the production web without switching its domains
+      - id: stage
+        name: Build the production web without switching its domains
         run: |
+          set -euo pipefail
           cd "$RUNNER_TEMP/vercel-source"
           npm exec --yes --package=vercel@63.1.2 -- vercel deploy --prod --skip-domain --yes --token "$VERCEL_TOKEN" \
             --meta "githubCommitSha=$SOURCE_SHA" --meta githubCommitRef=main > "$RUNNER_TEMP/vercel-url.txt"
-      - name: Recheck CI and promote this deployment to the existing Vercel project
+          url="$(cat "$RUNNER_TEMP/vercel-url.txt")"
+          [[ "$url" =~ ^https://[a-z0-9-]+\.vercel\.app/?$ ]]
+          echo "deployment_url=$url" >> "$GITHUB_OUTPUT"
+
+  final-health-check:
+    needs: [gate, web-build]
+    if: needs.web-build.result == 'success' && needs.web-build.outputs.deployment_url != ''
+    runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 10
+    environment: eks-production
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      attempt: ${{ steps.health.outputs.attempt }}
+      checked_at: ${{ steps.health.outputs.checked_at }}
+    env:
+      SOURCE_SHA: ${{ needs.gate.outputs.sha }}
+      AWS_REGION: ap-southeast-2
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME }}
+      KUBECONFIG: /tmp/govbiz-eks-kubeconfig
+    steps:
+      - *web-checkout
+      - *eks-python
+      - *eks-kubectl
+      - *eks-parser
+      - id: health
+        name: Require all eight infrastructure Applications to be Healthy without polling
         run: |
+          set -euo pipefail
+          python3 -B infrastructure/eks/scripts/gitops.py final-health-check --sha "$SOURCE_SHA"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "checked_at=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+  web-promote:
+    needs: [gate, web-build, final-health-check]
+    if: needs.web-build.result == 'success' && needs.final-health-check.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: eks-production
+    env: *web-env
+    steps:
+      - *web-checkout
+      - name: Recheck CI and promote this deployment to the existing Vercel project
+        env:
+          DEPLOYMENT_URL: ${{ needs.web-build.outputs.deployment_url }}
+          FINAL_HEALTH_ATTEMPT: ${{ needs.final-health-check.outputs.attempt }}
+          FINAL_HEALTH_TIMESTAMP: ${{ needs.final-health-check.outputs.checked_at }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$DEPLOYMENT_URL" > "$RUNNER_TEMP/vercel-url.txt"
           python3 -B infrastructure/eks/scripts/release.py web-promote --sha "$SOURCE_SHA" \
             --deployment-url-file "$RUNNER_TEMP/vercel-url.txt" --output "$RUNNER_TEMP/vercel-release.json"
       - name: Save verified production web deployment evidence

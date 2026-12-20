@@ -20,7 +20,7 @@ GitHub의 AWS OIDC·장기 AWS 키·계정 플랜 변경 없이 CodeBuild 서비
 EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행하고 동기화 결과를 조회한다.
 
 연결·스택 생성만으로 자동 배포가 완료되지는 않는다. 아래 최초 연결과 새 코드의 main 반영을
-끝낸 뒤 활성화하고, 해당 커밋의 필수 CI부터 backend·web 작업까지 실제 성공했는지 확인한다.
+끝낸 뒤 활성화하고, 해당 커밋의 필수 CI부터 backend·web-promote 작업까지 실제 성공했는지 확인한다.
 2026년 10월의 [수동 배포 기록](sydney-demo.md#2026-10-12-수동-배포-기록)은 당시 환경을 기준으로 한다.
 
 ### 2026-10-12 연결 검증
@@ -75,7 +75,12 @@ flowchart LR
     Z -->|있음| X[CodeBuild · 해당 플랫폼의 상태와 배포 리비전 병렬 확인]
     Z -->|없음| K
     X -->|실패 또는 30분 초과| AB
-    X -->|모두 Healthy · 검증 성공| K[Vercel 빌드 · CI 재확인 · promote]
+    X -->|모두 Healthy · 검증 성공| K[web-build · 운영 도메인 전환 없이 Vercel 빌드]
+    K --> AC[final-health-check · 필수 인프라 8개 병렬 조회 1회]
+    AC -->|비정상 또는 조회 실패| AB
+    AC -->|모두 Healthy| AD[web-promote · 배포 URL과 SHA · 최신 CI · 검사 시각 확인]
+    AD -->|검증 성공| AE[운영 도메인 전환 후 배포 ID 확인]
+    AD -->|검증 실패| AB
 ```
 
 [`eks-release.yml`](../../../.github/workflows/eks-release.yml)은 기존 CI 5개의 완료 이벤트를 받는다.
@@ -123,7 +128,17 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 검증 작업은 GitHub 저장소와 EKS를 읽기 전용으로 조회한다. 별도 성공 태그를 발행하거나 Argo CD에 재동기화를 요청하지 않는다.
 `platform_check`가 실패하거나 생략되면 웹을 전환하지 않는다. Cluster Autoscaler는 AWS 준비에 따라 설치를 보류할 수 있어 제외한다.
-`platform`, `eks` 단독 실행은 `platform_check`와 `web`을 생략한다.
+`platform`, `eks` 단독 실행은 `platform_check`와 웹 배포 세 작업을 생략한다. 최초 설치는 `platform_check`까지 실행한다.
+
+### 웹 빌드 후 최종 상태 확인과 도메인 전환
+
+1. `web-build`는 GitHub 실행기에서 대상 SHA를 Vercel에 `--prod --skip-domain`으로 배포한다. 기존 운영 도메인을 유지하고, 형식을 확인한 배포 URL 하나만 작업 출력으로 전달한다.
+2. `final-health-check`는 기존 CodeBuild 프로젝트에서 API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant의 Argo CD Application을 각각 한 번씩 병렬 조회한다. 8개가 모두 `Healthy`여야 한다. `Progressing`도 기다리지 않는다. 상태 누락·조회 실패·기타 상태는 전환을 차단한다. Prefect, Langfuse, Cluster Autoscaler는 최종 조회에서 제외한다. 이 작업에는 Vercel 토큰을 전달하지 않는다.
+3. `web-promote`는 GitHub 실행기에서 위 URL의 Vercel 프로젝트·소스 SHA·준비 상태와 최신 main·필수 CI를 확인한다. 전환 요청 직전에 최종 검사가 현재 워크플로 실행 회차에서 5분 이내에 완료됐는지 확인한다. 도메인 전환 후 실제 운영 배포 ID까지 대조한다.
+
+최종 검사 실패 시 기존 운영 도메인을 유지한다. 대기열이나 승인 지연으로 검사 결과가 만료됐거나 전환 작업만 재실행한 경우 `final-health-check`부터 다시 실행한다. 최종 검사는 조회 시점의 상태를 확인하므로 이후 전환 요청 사이의 장애까지 보장하지 않는다.
+
+### 배포 실행 환경
 
 - GitHub Actions: 동일 main SHA의 필수 CI가 통과한 뒤에만 `backend` job을 요청한다.
   `runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}`로
@@ -165,7 +180,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 - EKS에서는 코드나 최종 배포 설정이 변경된 서비스만 갱신한다.
   `ops-sync`는 Ops Pod에서 함께 실행한다. DB·큐·검색 엔진·Langfuse·PVC·네트워크 기반 자원은 별도 관리한다.
 - Vercel: 동일 커밋의 웹·shared 소스만 Production 설정으로 빌드하고 `--skip-domain`으로
-  운영 주소 전환을 보류한다. 빌드 후 main SHA와 필수 CI를 다시 검사한 뒤 `promote`한다.
+  운영 주소 전환을 보류한다. 빌드 후 필수 인프라 8개와 main SHA, 필수 CI를 다시 검사한 뒤 `promote`한다.
   [`vercel.json`](../../../frontend/web/vercel.json)의 `git.deploymentEnabled.main=false`는
   CI를 기다리지 않는 기본 Git 자동 배포와 중복 실행을 막는다. 다른 브랜치 Preview 설정은 유지한다.
 
@@ -276,7 +291,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
    새 workflow·배포 코드가 main에 병합되고 필수 CI가 모두 통과한 뒤에만
    repository variable `EKS_RELEASE_ENABLED=true`로 활성화한다.
 9. main에서 첫 workflow dispatch를 실행한다. CodeBuild job 기동 → 고정 digest ECR 발행 →
-   Kustomize 렌더링·Git 태그 발행 → Argo 동기화·두 hook·실제 이미지 검증 → Vercel Ready·promote까지 확인한다.
+   Kustomize 렌더링·Git 태그 발행 → Argo 동기화·두 hook·실제 이미지 검증 → Vercel 빌드 → 필수 인프라 최종 검사 → 운영 전환까지 확인한다.
    이후 main 병합의 CI 완료 이벤트가 같은 경로를 실행한다. 오래된 SHA는 배포하지 않는다.
 
 `workflow_run`의 실행 주체가 허용한 GitHub ID와 다르면 CodeBuild가 시작되지 않을 수 있다.

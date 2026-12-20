@@ -122,6 +122,41 @@ class PlatformPromotionTests(unittest.TestCase):
             self.apps[name] = app
         self.get = self.enterContext(patch.object(gitops, "kube", side_effect=lambda ns, kind, name: self.apps[name]))
 
+    def test_final_check_reads_exactly_eight_required_apps_once_in_parallel(self):
+        required = set(self.apps) - {"govbiz-evaluation-prefect", "govbiz-observability"}
+        barrier = Barrier(8, timeout=5)
+
+        def read(ns, kind, name):
+            self.assertEqual((ns, kind), ("argocd", "application"))
+            self.assertIn(name, required)
+            barrier.wait()
+            return self.apps[name]
+
+        self.get.side_effect = read
+        gitops.final_health_check(self.sha)
+        self.assertCountEqual([c.args[2] for c in self.get.call_args_list], required)
+        self.assertEqual(json.loads(self.log.getvalue())["health"], dict.fromkeys(required, "Healthy"))
+        self.sleep.assert_not_called()
+        self.push.assert_not_called()
+        self.verify.assert_not_called()
+
+    def test_final_check_catches_failure_after_successful_platform_check_without_waiting(self):
+        gitops.verify_platform(self.sha)
+        status = self.apps["govbiz-data-redis"]["status"]
+        for state in ("Progressing", "Missing", "Degraded", "Suspended", "Unknown", "NewState", None):
+            self.get.reset_mock()
+            with self.subTest(state=state), patch.dict(status, health={"status": state} if state else {}):
+                with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "govbiz-data-redis"):
+                    gitops.final_health_check(self.sha)
+                self.assertEqual(self.get.call_count, 8)
+        self.sleep.assert_not_called()
+
+    def test_final_check_fails_closed_on_lookup_error(self):
+        self.get.side_effect = PermissionError()
+        with self.assertRaises(gitops.GitOpsDiagnosticError):
+            gitops.final_health_check(self.sha)
+        self.sleep.assert_not_called()
+
     def test_successful_unchanged_apps_are_read_once_without_waiting_or_writing(self):
         gitops.verify_platform(self.sha)
         self.connect.assert_called_once()

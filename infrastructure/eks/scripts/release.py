@@ -421,6 +421,15 @@ def promote_web(sha, deployment_url):
         re.fullmatch(r"dpl_[A-Za-z0-9]+", deployment_id), "Invalid Vercel deployment ID"
     )
     check(sha)  # Main or required CI may change during the Vercel reads.
+    # A promotion-only rerun or a delayed runner must not reuse an old health check.
+    attempt = os.environ.get("FINAL_HEALTH_ATTEMPT", "")
+    checked_at = os.environ.get("FINAL_HEALTH_TIMESTAMP", "")
+    require(
+        bool(attempt) and attempt == os.environ.get("GITHUB_RUN_ATTEMPT")
+        and re.fullmatch(r"[0-9]{1,12}", checked_at)
+        and 0 <= int(time.time()) - int(checked_at) <= 300,
+        "Missing or stale health check; rerun final-health-check before promotion",
+    )
     vercel_api(
         f"/v10/projects/{project_id}/promote/{deployment_id}", team, token, "POST"
     )
