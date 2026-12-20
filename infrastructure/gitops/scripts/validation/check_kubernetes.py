@@ -5,6 +5,8 @@ import tempfile
 from pathlib import Path
 import sys
 
+import yaml
+
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
@@ -108,6 +110,12 @@ def check_overlay(profile, root=REPOSITORY_ROOT):
     names = [*SERVICES, RUNNER]
     if profile == "local":
         names.append("web")
+    if profile == "eks":
+        # A parent patch would be invisible to service-specific Git diffs and Argo paths.
+        aggregate = yaml.safe_load((root / APP_PATH / "overlays/eks/kustomization.yaml").read_text())
+        if (set(aggregate) != {"apiVersion", "kind", "resources"}
+                or sorted(aggregate["resources"]) != sorted(names)):
+            raise ValueError("EKS aggregate must only list the five service overlays")
     images = {name: f"registry.invalid/{name}@sha256:{i:064x}" for i, name in enumerate(names, 1)}
     with tempfile.TemporaryDirectory() as directory:
         checkout = Path(directory)

@@ -45,8 +45,8 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 | 5 | `govbiz-evaluation-runner/` | [`infrastructure/gitops/applications/overlays/eks/evaluation-runner`](../../gitops/applications/overlays/eks/evaluation-runner/kustomization.yaml) |
 
 1. CodeBuild는 각 Application의 현재 동기화 커밋에서 배포 기록을 읽고 실제 Deployment의 소스 SHA와 이미지 digest를 대조합니다. 최초 설치는 다섯 개 모두 선택합니다.
-2. 각 서비스의 마지막 배포 소스와 이번에 CI를 통과한 소스의 빌드 경로를 비교합니다. AI 런타임은 AI와 실행기, 평가 계약 패키지는 Ops와 실행기가 공유합니다. 공통 코드 변경은 해당 소비자를 모두 선택합니다.
-3. 빌드 입력이 같으면 두 버전의 EKS Overlay 렌더링 결과를 비교합니다. 예를 들어 Core HPA만 바뀌면 기존 이미지를 재사용하고 Core만 배포합니다. 변경된 대상이 없으면 업무 이미지 빌드와 업무 태그 발행을 생략합니다.
+2. 각 서비스 배포 기록의 `sourceSha`와 CI를 통과한 소스 SHA 사이에서 `git diff`로 변경된 파일을 찾습니다. 빌드 입력이 바뀐 서비스만 이미지를 빌드합니다. AI 런타임은 AI와 실행기, 평가 계약 패키지는 Ops와 실행기가 공유합니다. 공통 코드 변경은 해당 소비자를 모두 선택합니다.
+3. 빌드 입력이 같으면 변경된 파일이 해당 서비스의 `applications/base/<서비스>/` 또는 `applications/overlays/eks/<서비스>/` 아래에 있는지 확인합니다. 예를 들어 Core HPA만 바뀌면 기존 이미지를 재사용하고 Core만 배포합니다. 변경된 대상이 없으면 업무 이미지 빌드와 업무 태그 발행을 생략합니다.
 4. CodeBuild는 [새 이미지가 필요한 서비스](continuous-deployment.md#이미지-빌드와-서비스-배포-순서)를 최대 2개씩 병렬 빌드합니다. 빌드가 끝난 이미지부터 CI를 재확인하고 ECR에 최대 2개씩 병렬 업로드합니다.
 5. 일반 배포에서 Core·Catalog·AI는 각자 이미지 digest와 설정 검증이 끝나는 대로 서비스 태그를 발행합니다. 각 Application은 자기 태그를 감지해 동기화합니다. 다른 서비스의 빌드·업로드와 배포 검증은 계속 진행됩니다.
 6. **Ops와 평가 실행기가 함께 변경되면** 두 이미지가 모두 준비된 뒤 하나의 Git 커밋에 두 서비스의 설정을 담습니다. Ops 태그를 먼저 발행합니다. PreSync가 평가 접수를 중지하고 DB를 준비합니다. Ops의 동기화 리비전, PreSync 성공, 배포 상태와 이미지를 확인한 뒤 같은 커밋으로 실행기 태그를 발행합니다. 실행기의 PostSync가 연결을 확인하고 접수를 복구합니다. 둘 중 하나만 변경되면 해당 Application이 두 작업을 맡습니다. Core·AI·Catalog만 변경되면 평가 접수를 중지하지 않습니다.
@@ -159,7 +159,7 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 
 CodeBuild는 필수 CI를 통과한 커밋에서 [서비스별 Base](../../gitops/applications/base/)와 [EKS Overlay](../../gitops/applications/overlays/eks/)를 읽습니다.
 [Infra CI](../../../.github/workflows/infra-ci.yml)는 [상위 Kustomization](../../gitops/applications/overlays/eks/kustomization.yaml)에서 다섯 서비스의 리소스, HPA·PDB, 환경변수와 Ops·실행기의 유료 평가 설정을 함께 검사합니다.
-CodeBuild는 설치 상태와 대조하고 변경 대상을 정할 때 같은 입력 파일의 렌더링 결과를 재사용합니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
+CodeBuild는 설치 상태를 확인할 때 소스 설정을 렌더링하고, 변경 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
 배포 커밋에는 선택한 서비스의 Base와 Overlay를 원래 경로에 보관합니다. 태그의 서비스별 Kustomization에 이미지 digest와 소스 SHA를 고정하고, 평가 배포는 해당 훅을 맡은 서비스에만 `hooks.yaml`을 연결합니다. PreSync에서 마이그레이션을 처리하므로 기본 마이그레이션 Job은 중복 실행하지 않습니다.
 
 발행 전에는 배포 커밋에 담을 파일만 별도 경로에 놓고 선택한 서비스의 최종 Overlay를 각각 한 번 렌더링합니다.

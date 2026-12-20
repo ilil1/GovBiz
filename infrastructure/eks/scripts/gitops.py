@@ -582,11 +582,6 @@ def validate_rendered_runtime(resources, values, settings, selected=ORDER):
     release.require(not expected, "Missing workload or hook in the rendered release")
 
 
-def rendered_inputs(sha):
-    _, grouped, _ = source_inputs(ROOT, sha, "kubectl")
-    return grouped
-
-
 def live_baseline(ns, name, mapping):
     status = kube("argocd", "application", APPS[name])["status"]
     sync = status["sync"]
@@ -610,18 +605,26 @@ def selection(sha):
     if bootstrap_release():
         return dict(sourceSha=sha, build=list(ORDER), deploy=list(ORDER), reuse={})
     builds, deploy, reuse, baselines, installed = [], [], {}, {}, {}
-    target = rendered_inputs(sha)
+    # Services can be at different source commits after independent releases or a retry.
+    changes = {sha: ()}
     for ns, name, mapping in release.TARGETS:
         revision, previous = live_baseline(ns, name, mapping)
         base = previous["sourceSha"]
         baselines[name] = revision
         installed[name] = previous["images"][name]
-        if git_bytes(ROOT, "diff", "--name-only", base, sha, "--", *release.build_paths(name)):
+        if base not in changes:
+            # Keep both sides of moves and preserve filenames containing whitespace.
+            diff = git_bytes(ROOT, "diff", "--name-only", "--no-renames", "-z", base, sha, "--")
+            changes[base] = tuple(os.fsdecode(path) for path in diff.split(b"\0") if path)
+        paths = changes[base]
+        if any(path == root or path.startswith(root + "/")
+               for root in release.build_paths(name) for path in paths):
             builds.append(name)
             deploy.append(name)
         else:
             reuse[name] = previous["images"][name]
-            if base != sha and rendered_inputs(base)[name] != target[name]:
+            config = (f"{APP_PATH}/base/{name}/", f"{EKS_OVERLAYS}/{name}/")
+            if any(path.startswith(config) for path in paths):
                 deploy.append(name)
     return dict(sourceSha=sha, build=builds, deploy=[n for n in ORDER if n in deploy],
                 reuse=reuse, baselines=baselines, installed=installed)

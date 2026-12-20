@@ -29,7 +29,7 @@ class ServiceReleases(unittest.TestCase):
         self.addCleanup(gitops.source_inputs.cache_clear)
         self.addCleanup(gitops.render_source.cache_clear)
 
-    def test_one_source_render_across_preflight_selection_and_multiple_service_tags(self):
+    def test_one_source_render_across_preflight_and_multiple_service_tags(self):
         sha = "a" * 40
         real_run = subprocess.run
         with (patch.object(gitops, "tracked_files", return_value=self.inputs) as read,
@@ -43,13 +43,13 @@ class ServiceReleases(unittest.TestCase):
             )
             gitops.preflight(sha)
             installed.assert_called_once()
-            original = json.dumps(gitops.rendered_inputs(sha), sort_keys=True)
-            self.assertEqual(json.dumps(gitops.rendered_inputs("b" * 40), sort_keys=True), original)
+            original = json.dumps(gitops.source_inputs(ROOT, sha, "kubectl")[1], sort_keys=True)
+            self.assertEqual(json.dumps(gitops.source_inputs(ROOT, "b" * 40, "kubectl")[1], sort_keys=True), original)
             for name in ("core-service", "ai-service", gitops.RUNNER):
                 record = receipt(sha)
                 record["selection"]["deploy"] = [name]
                 gitops.bundle(ROOT, record, TAG)
-            self.assertEqual(json.dumps(gitops.rendered_inputs(sha), sort_keys=True), original)
+            self.assertEqual(json.dumps(gitops.source_inputs(ROOT, sha, "kubectl")[1], sort_keys=True), original)
             self.assertEqual(read.call_count, 2)
             self.assertEqual([call.args[0].name for call in render.call_args_list],
                              ["eks", "core-service", "ai-service", gitops.RUNNER])
@@ -61,8 +61,8 @@ class ServiceReleases(unittest.TestCase):
         changed = {**self.inputs, path: yaml.safe_dump(hpa).encode()}
         with (patch.object(gitops, "tracked_files", side_effect=[self.inputs, changed]),
               patch.object(gitops, "build", wraps=build) as render):
-            old = gitops.rendered_inputs("a" * 40)
-            new = gitops.rendered_inputs("b" * 40)
+            old = gitops.source_inputs(ROOT, "a" * 40, "kubectl")[1]
+            new = gitops.source_inputs(ROOT, "b" * 40, "kubectl")[1]
             self.assertEqual([name for name in gitops.ORDER if old[name] != new[name]], ["core-service"])
             self.assertEqual(render.call_count, 2)
 
@@ -188,17 +188,17 @@ class ServiceReleases(unittest.TestCase):
                 mapping = next(m for _, n, m in gitops.release.TARGETS if n == name)
                 return {"spec": {"template": {"metadata": {"annotations": {"govbiz.io/source-sha": base}},
                     "spec": {"containers": [{"name": k, "image": previous["images"][v]} for k, v in mapping.items()]}}}}
-            def rendered(sha):
-                return {n: (n == "core-service" and sha == config) for n in gitops.ORDER}
             with (patch.object(gitops, "ROOT", root), patch.object(gitops, "kube", side_effect=live),
-                  patch.object(gitops, "rendered_inputs", side_effect=rendered)):
-                config = None
+                  patch.object(gitops, "build", side_effect=AssertionError("selection must not render")),
+                  patch.object(gitops, "source_inputs", side_effect=AssertionError("selection must not read overlays"))):
                 self.assertEqual(gitops.selection(rev)["deploy"], [])
-                config = commit("patch.yaml", "new limits")
+                core = gitops.EKS_OVERLAYS + "/core-service/hpa.yaml"
+                config = commit(core, "new limits")
                 plan = gitops.selection(config)
                 self.assertEqual(plan["deploy"], ["core-service"])
                 self.assertEqual(plan["build"], [])
                 self.assertEqual(plan["reuse"], previous["images"])
+                git("rm", core)
                 sha = commit("backend/catalog-service/src/main/new.kt", "catalog")
                 self.assertEqual(gitops.selection(sha)["deploy"], ["catalog-service"])
                 sha = commit("packages/govbiz-ai-runtime/runtime.py", "ai")
@@ -208,6 +208,38 @@ class ServiceReleases(unittest.TestCase):
                 app["status"]["health"]["status"] = "Degraded"
                 with self.assertRaisesRegex(ValueError, "Recover"):
                     gitops.selection(sha)
+
+    def test_git_diff_per_installed_sha_handles_moves_deletions_and_exact_path_boundaries(self):
+        from infrastructure.gitops.scripts.release.deployment import commit_tree
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, ENV, EKS_RELEASE_TARGET="eks"):
+            root = Path(tmp)
+            git_bytes(root, "init", "-q")
+            core = f"{gitops.APP_PATH}/base/core-service/file with spaces.yaml"
+            catalog = f"{gitops.EKS_OVERLAYS}/catalog-service/renamed.yaml"
+            old = commit_tree(root, {core: b"same", "backend/ai-service/deleted": b"old"})
+            recent = commit_tree(root, {core: b"same"}, base=old)
+            current = commit_tree(root, {
+                catalog: b"same",
+                f"{gitops.EKS_OVERLAYS}/ops-service-extra/x.yaml": b"unrelated",
+                f"{gitops.APP_PATH}/overlays/local/ops-service/x.yaml": b"local",
+                f"{gitops.EKS_OVERLAYS}/api-gateway/x.yaml": b"gateway",
+                "backend/ops-service-copy/x.py": b"unrelated",
+                "llm-evaluation-pipelines/serve.py.bak": b"unrelated",
+            }, base=recent)
+
+            def baseline(ns, name, mapping):
+                return "r", receipt(recent if name == "ai-service" else old)
+
+            with (patch.object(gitops, "ROOT", root), patch.object(gitops, "live_baseline", side_effect=baseline),
+                  patch.object(gitops, "git_bytes", wraps=git_bytes) as git):
+                plan = gitops.selection(current)
+                self.assertEqual(plan["build"], [])
+                self.assertEqual(plan["deploy"], ["catalog-service", "core-service"])
+                self.assertEqual(git.call_count, 2)
+                self.assertEqual(gitops.selection(recent)["deploy"], [])
+                with patch.object(gitops, "live_baseline", return_value=("r", receipt(old))):
+                    self.assertEqual(gitops.selection(recent)["build"], ["ai-service"])
 
     def test_selective_docker_build_and_reused_digests(self):
         r = gitops.release

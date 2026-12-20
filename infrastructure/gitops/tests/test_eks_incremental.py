@@ -54,17 +54,22 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.before_upload = lambda name: None
         self.apps = rendered_units("eks")
 
-    def configure(self, changes):
+    def configure(self, changes, *, runner_config=False):
         source = {p.relative_to(ROOT).as_posix(): p.read_bytes()
                   for p in (ROOT / gitops.APP_PATH).rglob("*") if p.is_file()}
-        # These scenarios change only service sources. Supply the same real overlay for
-        # both SHAs without spawning a Git process per file on every Kustomize render.
+        # Only the changed inputs need Git objects. Render the real overlay at each revision.
         def inputs(root, rev, paths=()):
-            return source if paths == gitops.SOURCE_PATHS else tracked_files(root, rev, paths)
+            if paths != gitops.SOURCE_PATHS:
+                return tracked_files(root, rev, paths)
+            return {**source, **config} if rev == self.sha else source
 
         self.enterContext(patch.object(gitops, "tracked_files", side_effect=inputs))
         base = commit_tree(self.root, {"README": b"base"})
-        changed = {}
+        config = {}
+        if runner_config:
+            path = f"{gitops.EKS_OVERLAYS}/{RUNNER}/deployment-patch.yaml"
+            config[path] = source[path] + b"\n# updated runner settings\n"
+        changed = dict(config)
         for name in changes:
             path = gitops.release.build_paths(name)[0]
             changed[path] = b"changed"
@@ -250,11 +255,8 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.assertEqual(self.builds, [])
 
     def test_config_only_runner_uses_live_ops_image_and_both_hooks_without_docker(self):
-        self.configure([])
-        with patch.object(gitops, "rendered_inputs", side_effect=lambda sha: {
-            name: name == RUNNER and sha == self.sha for name in gitops.ORDER
-        }):
-            self.deploy()
+        self.configure([], runner_config=True)
+        self.deploy()
         self.assertFalse(self.builds)
         self.assertEqual(self.tags, [RUNNER])
         revision = gitops.latest_services([RUNNER])[RUNNER][1]

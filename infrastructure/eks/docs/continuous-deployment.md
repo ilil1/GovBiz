@@ -101,7 +101,7 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   같은 태그가 있으면 digest를 재사용하며, Kubernetes에는 태그가 아닌 digest를 전달한다.
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
 - Infra CI에서 [EKS Overlay](../../gitops/applications/overlays/eks/)의 HPA·PDB, 노드 배치, 리소스, 환경변수와 평가 실행기의 네트워크 정책을 검사한다.
-  `gitops.py deploy`는 사전 점검과 변경 대상 선정, 태그 발행을 한 프로세스에서 진행한다. 서로 다른 소스 SHA라도 Base와 Overlay 파일이 같으면 같은 렌더링 결과를 사용한다.
+  `gitops.py deploy`는 사전 점검과 변경 대상 선정, 태그 발행을 한 프로세스에서 진행한다. 설치 상태 확인과 태그 검증에는 같은 소스 설정의 렌더링 결과를 재사용한다. 대상 선정에는 `git diff`만 사용한다.
   최초 설치는 `govbiz-eks/v1.RUN.ATTEMPT`에 전체 배포 기록을 보관한다.
   일반 배포는 준비된 서비스의 Git 태그에 해당 서비스의 설정과 `release-record.json`을 보관한다.
   Ops와 평가 실행기가 함께 변경되면 두 태그가 같은 배포 커밋을 가리킨다. 기존 태그를 덮어쓰지 않는다.
@@ -126,7 +126,10 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 
 ### 이미지 빌드와 서비스 배포 순서
 
-1. [gitops.py](../scripts/gitops.py)의 `deploy`가 사전 점검 후 서비스별 배포 기록을 읽어 빌드 입력과 배포 설정의 변경을 구분한다. 설정만 바뀌면 기존 이미지를 사용한다.
+1. [gitops.py](../scripts/gitops.py)의 `selection()`은 서비스별 배포 기록의 `sourceSha`부터 배포할 SHA까지 `git diff --name-only --no-renames -z`로 비교한다. 같은 기준 SHA는 한 번만 비교하며 파일 이동은 이전 경로와 새 경로에 모두 반영한다.
+   - [빌드 입력](../scripts/release.py)에 해당하는 서비스 코드나 공통 패키지가 바뀌면 해당 이미지를 빌드 대상으로 지정한다.
+   - 서비스별 Base나 EKS Overlay만 바뀌면 기존 이미지를 재사용한다. 주석 변경이나 현재 비활성인 구성 파일 수정도 배포 대상에 포함된다.
+   - 로컬·통합 테스트 Overlay와 Gateway 변경은 업무 서비스 5개의 배포를 유발하지 않는다.
 2. 기존 배포 리비전과 필수 CI를 확인한 후 [release.py](../scripts/release.py)를 호출한다. 동일 커밋의 이미지가 ECR에 있으면 그 digest를 재사용한다. 나머지는 서비스별로 최대 2개씩 빌드한다.
 3. 빌드가 끝난 이미지부터 최대 2개씩 업로드한다. 업로드 직전에 최신 main과 필수 CI를 확인한다. 업로드한 서비스의 `git-<전체 SHA>` 태그에서 digest를 확인하면 해당 서비스의 배포 준비를 시작한다. 배포 확인 중에도 다른 빌드와 업로드는 계속된다.
 4. Core·Catalog·AI는 각각 자기 이미지가 준비되면 Kustomize 결과와 현재 설치 상태를 검증한다. 태그 발행 직전에 ECR digest와 필수 CI를 다시 확인한다. 예를 들어 AI 업로드 중에 Core 태그가 발행되면 Argo CD가 바로 Core 동기화를 시작할 수 있다.
@@ -336,7 +339,7 @@ Vercel 도메인 전환은 개인 사용자 조회가 필요한 CLI `promote` �
 완료 순서가 달라도 서비스와 digest가 일치하는지, 일부 업로드 후 빌드가 실패하면 전체 이미지 기록 생성을 중단하고 재시도 때 기존 이미지를 재사용하는지 검증한다.
 Gradle 캐시 분리와 이미지별 CI 재확인도 검사한다.
 `test_eks_incremental.py`는 임시 Git 저장소와 실제 Kustomize 렌더링으로 서비스별 조기 배포, 두 이미지 준비 후 Ops 선행 배포, 중단된 실행기 태그 발행 재개와 재시도 시 이전 배포 재검증을 확인한다. AWS와 클러스터 응답은 모의 처리한다.
-`test_eks_service_releases.py`는 변경 대상 선별과 이미지 재사용, 평가 훅 배치, 서비스별 태그 발행을 검사한다.
+`test_eks_service_releases.py`는 임시 Git 저장소에서 서비스별 기준 SHA, 파일 이동·삭제, 공통 의존성 변경과 이미지 재사용, 평가 훅 배치, 서비스별 태그 발행을 검사한다.
 `test_eks_parallel_release.py`는 변경 조합 32가지와 동시 상태 조회, Ops 선행 조건, 실패 시 후속 발행 차단을 검사한다.
 `test_eks_gitops.py`는 실제 Kustomize 렌더링, 서비스별 Application 경로와 env/PVC 보존, 잘못된 배포 대상·이미지 override 차단,
 정확한 Argo revision·hook·이미지·시간 초과 및 Vercel 차단 조건을 검사한다.

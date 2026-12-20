@@ -25,6 +25,15 @@ class KubernetesPolicyTests(unittest.TestCase):
                         if row["kind"] == "Deployment")["spec"]["template"]["spec"]
         self.app = self.pod["containers"][0]
 
+    def test_ci_rejects_shared_patches_outside_service_diff_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = Path(app_manifests.APP_PATH) / "overlays/eks/kustomization.yaml"
+            (root / path).parent.mkdir(parents=True)
+            (root / path).write_text((local_release.ROOT / path).read_text() + "\npatches: []\n")
+            with self.assertRaisesRegex(ValueError, "EKS aggregate"):
+                check_overlay("eks", root)
+
     def test_each_overlay_has_a_ci_profile(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
