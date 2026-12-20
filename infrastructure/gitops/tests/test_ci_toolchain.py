@@ -32,6 +32,8 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/gitops/applications/overlays/eks/evaluation-runner/live/live-network-policy.yaml",
             "infrastructure/gitops/applications/overlays/eks/ops-service/kustomization.yaml",
             "infrastructure/gitops/argocd/applications/eks/services/core-service/govbiz-core.yaml",
+            "infrastructure/gitops/argocd/applications/eks/services/ops-service/govbiz-ops.yaml",
+            "infrastructure/gitops/argocd/applications/eks/services/evaluation-runner/govbiz-evaluation-runner.yaml",
             "infrastructure/gitops/scripts/release/app_manifests.py",
             "infrastructure/gitops/scripts/validation/check_kubernetes.py",
             "infrastructure/gitops/scripts/validation/check_msa.py",

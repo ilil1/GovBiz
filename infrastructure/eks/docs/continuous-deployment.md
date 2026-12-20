@@ -154,10 +154,12 @@ Core와 Catalog는 컨테이너 내부의 `/root/.gradle` 경로를 유지한다
 최초 설치는 기존 [등록 순서](bootstrap.md#단계별-등록과-재시도)를 따른다.
 오래된 SHA는 이미지·태그 발행 및 Vercel 전환 전에 거절한다. 같은 SHA의 이미지는 재사용하지만,
 배포 입력이 동일하면 새 업무 태그를 만들지 않는다.
-`gitops.py deploy`는 정확한 Git revision의 Synced/Healthy, 해당하는 PreSync·PostSync 성공,
-선택된 Deployment의 관측 generation·Ready·컨테이너별 이미지 digest를 확인한다.
+Argo CD가 Deployment의 준비 상태와 훅 성공 여부를 판정한다. `gitops.py deploy`는 Application의
+`Synced`·`Healthy`와 작업의 `Succeeded`를 확인하고 두 리비전을 배포 기록과 대조한다.
+동기화 결과에서 필수 Job의 이름과 훅 유형이 누락되면 다음 단계로 진행하지 않는다.
+Deployment의 Pod 템플릿에 지정된 소스 SHA와 컨테이너별 이미지 digest도 배포 기록과 대조한다.
 Secret 참조·PVC 연결·일반 환경변수·노드 배치가 배포 태그와 다른지는 Argo CD가 감지한다. 기존 Application이 `OutOfSync`이면 새 태그 발행을 중단한다.
-Infra CI가 Secret 이름·키, 추가 PVC나 `envFrom` 유무와 평가 결과 PVC 이름을 검사한다. 배포 도구는 배포 전후에 실제 복제본 수가 HPA 범위 안에 있는지 확인한다.
+Infra CI가 Secret 이름·키, 추가 PVC나 `envFrom` 유무와 평가 결과 PVC 이름을 검사한다. 배포 도구는 배포 전후에 Deployment의 목표 복제본 수(`spec.replicas`)가 HPA 범위 안에 있는지 확인한다.
 Core 문서 작업과 유료 평가 모드에 대한 운영 조건도 유지한다. 새 태그 자체의 환경변수와 노드 배치는 발행 전에 훅까지 포함해 검증한다.
 실패·시간 초과·main 변경을 감지하면 남은 태그 발행과 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.

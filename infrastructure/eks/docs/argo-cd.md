@@ -49,7 +49,7 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 3. 빌드 입력이 같으면 변경된 파일이 해당 서비스의 `applications/base/<서비스>/` 또는 `applications/overlays/eks/<서비스>/` 아래에 있는지 확인합니다. 예를 들어 Core HPA만 바뀌면 기존 이미지를 재사용하고 Core만 배포합니다. 변경된 대상이 없으면 업무 이미지 빌드와 업무 태그 발행을 생략합니다.
 4. CodeBuild는 [새 이미지가 필요한 서비스](continuous-deployment.md#이미지-빌드와-서비스-배포-순서)를 최대 2개씩 병렬 빌드합니다. 빌드가 끝난 이미지부터 CI를 재확인하고 ECR에 최대 2개씩 병렬 업로드합니다.
 5. 일반 배포에서 Core·Catalog·AI는 각자 이미지 digest와 설정 검증이 끝나는 대로 서비스 태그를 발행합니다. 각 Application은 자기 태그를 감지해 동기화합니다. 다른 서비스의 빌드·업로드와 배포 검증은 계속 진행됩니다.
-6. **Ops와 평가 실행기가 함께 변경되면** 두 이미지가 모두 준비된 뒤 하나의 Git 커밋에 두 서비스의 설정을 담습니다. Ops 태그를 먼저 발행합니다. PreSync가 평가 접수를 중지하고 DB를 준비합니다. Ops의 동기화 리비전, PreSync 성공, 배포 상태와 이미지를 확인한 뒤 같은 커밋으로 실행기 태그를 발행합니다. 실행기의 PostSync가 연결을 확인하고 접수를 복구합니다. 둘 중 하나만 변경되면 해당 Application이 두 작업을 맡습니다. Core·AI·Catalog만 변경되면 평가 접수를 중지하지 않습니다.
+6. **Ops와 평가 실행기가 함께 변경되면** 두 이미지가 모두 준비된 뒤 하나의 Git 커밋에 두 서비스의 설정을 담습니다. Ops 태그를 먼저 발행합니다. PreSync가 평가 접수를 중지하고 DB를 준비합니다. Argo CD가 Ops 동기화 성공과 정상 상태를 보고하면 배포 리비전, 필수 PreSync 기록과 이미지를 대조한 뒤 같은 커밋으로 실행기 태그를 발행합니다. 실행기의 PostSync가 연결을 확인하고 접수를 복구합니다. 둘 중 하나만 변경되면 해당 Application이 두 작업을 맡습니다. Core·AI·Catalog만 변경되면 평가 접수를 중지하지 않습니다.
 7. 모든 대상의 검증이 끝나야 최신 main과 필수 CI를 다시 확인하고 웹 전환 단계로 넘어갑니다. 최초 설치와 EKS 단독 배포에서는 웹 전환을 생략합니다.
 
 | 일반 배포에서 변경된 대상 | 태그 발행과 동기화 |
@@ -154,6 +154,16 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 - [release.py](../scripts/release.py)는 CI 결과와 소스 커밋을 확인하고 이미지를 ECR에 발행합니다. 배포 대상 계정, 리전, 클러스터와 이미지 digest도 검증합니다.
 - [gitops.py](../scripts/gitops.py)의 `deploy`는 먼저 배포 권한과 설치 상태를 확인하고, 이미지 준비부터 서비스별 태그 발행과 Argo CD 동기화 확인까지 진행합니다. 사전 점검만 따로 실행하려면 `preflight --sha <커밋> --plan <파일>`을 사용합니다.
 - 일반 배포에서는 현재 Application이 `Synced`·`Healthy`이고 마지막 동기화가 성공했는지 확인합니다. `OutOfSync`이면 기존 배포 상태를 복구한 뒤 다시 시도합니다.
+
+### 업무 서비스 배포 완료 조건
+
+Argo CD가 Deployment의 준비 상태와 PreSync·PostSync의 실행 성공 여부를 판단합니다.
+배포 도구는 Application이 `Synced`·`Healthy`이고 동기화 작업이 `Succeeded`인지 확인합니다.
+현재 동기화 리비전과 마지막 작업 리비전이 모두 발행한 배포 커밋과 일치해야 합니다.
+
+- 배포 대상별 필수 Job의 이름과 `hookType`이 해당 작업의 결과에 있어야 합니다. 같은 이름의 일반 Job은 인정하지 않습니다.
+- Ops와 실행기를 함께 배포할 때는 Ops의 PreSync와 실행기의 PostSync를 각 Application에서 확인합니다. 단독 배포에서는 한 Application에 두 기록이 모두 필요합니다.
+- Deployment에서는 `spec.replicas`의 허용 범위, Pod 템플릿의 소스 SHA, 컨테이너별 이미지 digest와 운영 플래그를 확인합니다. 개별 훅의 `hookPhase`와 Deployment의 세대·Ready 수치는 다시 판정하지 않습니다.
 
 ## 환경변수 관리
 

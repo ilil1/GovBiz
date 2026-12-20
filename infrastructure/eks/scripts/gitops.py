@@ -254,18 +254,6 @@ def running_replicas(row, bounds):
     return type(desired) is int and minimum <= desired <= maximum
 
 
-def deployment_ready(row, bounds):
-    status = row.get("status", {})
-    return (
-        running_replicas(row, bounds)
-        and status.get("observedGeneration", 0) >= row["metadata"]["generation"]
-        and all(
-            status.get(key) == row["spec"]["replicas"]
-            for key in ("replicas", "readyReplicas", "updatedReplicas", "availableReplicas")
-        )
-    )
-
-
 def validate_record(record, sha, env=os.environ):
     release.validate_receipt(record, env)
     release.require(record["sourceSha"] == sha, "Receipt source does not match the tested checkout")
@@ -702,21 +690,21 @@ def synced(app, record, deployments, settings=None):
         or operation.get("syncResult", {}).get("revision") != revision
     ):
         return False
+    # Argo owns rollout health and hook outcomes. Check that this sync included the required hooks.
     hooks = {
-        r.get("name"): r
-        for r in operation["syncResult"].get("resources", [])
-        if r.get("kind") == "Job"
+        (resource.get("name"), resource.get("hookType"))
+        for resource in operation["syncResult"].get("resources", [])
+        if resource.get("kind") == "Job"
     }
-    selected = record["selection"]["deploy"]
-    phases = hook_owners(selected)
-    if any(hooks.get(owner + "-release-" + phase, {}).get("hookPhase") != "Succeeded"
-           for phase, owner in phases.items() if owner in deployments):
-        return False
+    for phase, owner in hook_owners(record["selection"]["deploy"]).items():
+        hook_type = "PreSync" if phase == "prepare" else "PostSync"
+        if owner in deployments and (f"{owner}-release-{phase}", hook_type) not in hooks:
+            return False
     for _, name, mapping in release.TARGETS:
         if name not in deployments:
             continue
         row = deployments[name]
-        if not row or not deployment_ready(row, bounds):
+        if not row or not running_replicas(row, bounds):
             return False
         pod = row["spec"]["template"]
         if (

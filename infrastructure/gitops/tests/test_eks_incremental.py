@@ -98,10 +98,8 @@ class IncrementalReleaseTests(unittest.TestCase):
         dep, = [row for row in rows if row["kind"] == "Deployment"]
         replicas = dep["spec"].get("replicas", 2 if name in (CORE, AI) else 1)
         dep["spec"]["replicas"] = replicas
-        dep["metadata"]["generation"] = 1
-        dep["status"] = dict(observedGeneration=1, replicas=replicas, readyReplicas=replicas,
-                             updatedReplicas=replicas, availableReplicas=replicas)
-        hooks = [dict(kind="Job", name=row["metadata"]["name"], hookPhase="Succeeded")
+        hooks = [dict(kind="Job", name=row["metadata"]["name"],
+                      hookType=row["metadata"]["annotations"]["argocd.argoproj.io/hook"])
                  for row in rows if row["kind"] == "Job"]
         app = self.apps[gitops.APPS[name]][1]
         app["spec"]["source"]["repoURL"] = self.remote
@@ -241,7 +239,9 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.assertEqual(self.builds, [])
         self.assertEqual(self.tags, [CATALOG])
         os.environ["GITHUB_RUN_ATTEMPT"] = "2"
-        self.live[CATALOG]["status"]["readyReplicas"] = 0
+        # A previously deployed service must still report the exact operation revision.
+        operation = self.apps[gitops.APPS[CATALOG]][1]["status"]["operationState"]
+        operation["syncResult"]["revision"] = "f" * 40
         with self.assertRaisesRegex(ValueError, "before web promotion"):
             self.deploy()
         self.assertEqual(self.tags, [CATALOG])

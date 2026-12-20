@@ -165,14 +165,6 @@ class EksGitOpsTests(unittest.TestCase):
                 )
             replicas = bounds.get(row["metadata"]["name"], (1, 1))[0]
             row["spec"]["replicas"] = replicas
-            row["metadata"]["generation"] = 2
-            row["status"] = {
-                "observedGeneration": 2,
-                "replicas": replicas,
-                "readyReplicas": replicas,
-                "updatedReplicas": replicas,
-                "availableReplicas": replicas,
-            }
         return {"cluster": "govbiz-eks.ap-southeast-2.eksctl.io", "items": rows}
 
     def declared(self, settings=None):
@@ -208,7 +200,7 @@ class EksGitOpsTests(unittest.TestCase):
                         {
                             "kind": "Job",
                             "name": ("ops-service" if phase == "prepare" else "evaluation-runner") + "-release-" + phase,
-                            "hookPhase": "Succeeded",
+                            "hookType": "PreSync" if phase == "prepare" else "PostSync",
                         }
                         for phase in ("prepare", "resume")
                     ],
@@ -508,7 +500,7 @@ class EksGitOpsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sync policy"):
                 gitops.check_application(app, settings)
 
-    def test_sync_requires_all_scaled_replicas_ready_and_exact_images_and_source(self):
+    def test_sync_checks_hpa_bounds_images_and_source_without_deployment_status(self):
         settings = self.scaling_settings()
         app, record, deployments = self.success(settings)
         self.assertTrue(gitops.synced(app, record, deployments, settings))
@@ -516,18 +508,10 @@ class EksGitOpsTests(unittest.TestCase):
             for replicas in (1, 3):
                 changed = copy.deepcopy(deployments)
                 changed[name]["spec"]["replicas"] = replicas
-                for key in ("replicas", "readyReplicas", "updatedReplicas", "availableReplicas"):
-                    changed[name]["status"][key] = replicas
                 with self.subTest(service=name, replicas=replicas):
                     self.assertEqual(gitops.synced(app, record, changed, settings), replicas == 3)
         for mutate in (
             lambda d: d["core-service"]["spec"].update(replicas=4),
-            lambda d: d["core-service"]["status"].update(readyReplicas=1),
-            # A RollingUpdate surge is transient; wait rather than declaring success/failure.
-            lambda d: d["core-service"]["status"].update(
-                replicas=3, readyReplicas=3, updatedReplicas=3, availableReplicas=3
-            ),
-            lambda d: d["core-service"]["status"].update(observedGeneration=1),
             lambda d: d["core-service"]["spec"]["template"]["metadata"].update(annotations={}),
             lambda d: d["core-service"]["spec"]["template"]["spec"]["containers"][0].update(image="old"),
             lambda d: d["evaluation-runner"]["spec"].update(replicas=2),
@@ -849,6 +833,29 @@ class EksGitOpsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gitops.validate_record(record, self.sha, ENV)
 
+    def test_argo_decides_rollout_health_and_hook_success(self):
+        app, record, deployments = self.success()
+        operation = app["status"]["operationState"]
+        # No per-hook phase or live Deployment status is needed for a successful sync.
+        deployments["core-service"]["status"] = {"observedGeneration": 1, "readyReplicas": 0}
+        self.assertTrue(gitops.synced(app, record, deployments))
+        for phase in ("Failed", "Error"):
+            operation["phase"] = phase
+            with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "Argo sync failed"):
+                gitops.synced(app, record, deployments)
+
+    def test_expected_job_must_be_present_as_the_correct_hook(self):
+        for index in (0, 1):
+            for change in ({"kind": "Pod"}, {"hookType": "Sync"}, {"name": "other-job"}, {}):
+                app, record, deployments = self.success()
+                job = app["status"]["operationState"]["syncResult"]["resources"][index]
+                if change:
+                    job.update(change)
+                else:
+                    job.pop("hookType")
+                with self.subTest(index=index, change=change):
+                    self.assertFalse(gitops.synced(app, record, deployments))
+
     def test_exact_revision_both_hooks_health_and_every_image_are_required(self):
         app, record, deployments = self.success()
         self.assertTrue(gitops.synced(app, record, deployments))
@@ -857,7 +864,9 @@ class EksGitOpsTests(unittest.TestCase):
             lambda a, d: a["status"]["health"].update(status="Degraded"),
             lambda a, d: a["status"]["operationState"]["syncResult"]["resources"].pop(),
             lambda a, d: a.update(operation={"sync": {}}),
-            lambda a, d: d["core-service"]["status"].update(observedGeneration=1),
+            lambda a, d: a["status"]["health"].update(status="Progressing"),
+            lambda a, d: a["status"]["operationState"].update(phase="Running"),
+            lambda a, d: a["status"]["operationState"]["syncResult"].update(revision="c" * 40),
             lambda a, d: d["ops-service"]["spec"]["template"]["spec"]["containers"][1].update(
                 image="wrong"
             ),
@@ -1087,8 +1096,6 @@ class EksGitOpsTests(unittest.TestCase):
         app, _, deployments = self.success(settings)
         core = deployments["core-service"]
         core["spec"]["replicas"] = 2
-        for key in ("replicas", "readyReplicas", "updatedReplicas", "availableReplicas"):
-            core["status"][key] = 2
         with (
             patch.object(gitops, "release_settings", return_value=settings),
             patch.object(gitops, "connect"),
@@ -1102,10 +1109,6 @@ class EksGitOpsTests(unittest.TestCase):
             patch.object(gitops.subprocess, "run", return_value=Mock(returncode=1, stdout="no\n")),
         ):
             gitops.preflight()
-            core["status"]["readyReplicas"] = 1
-            # HPA may still be provisioning capacity; final readiness belongs to wait().
-            gitops.preflight()
-            core["status"]["readyReplicas"] = 2
             core["spec"]["replicas"] = 0
             with self.assertRaisesRegex(ValueError, "stopped"):
                 gitops.preflight()
