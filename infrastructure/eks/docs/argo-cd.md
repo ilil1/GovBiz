@@ -18,7 +18,7 @@ Argo CD는 서비스별 배포 태그에서 `infrastructure/gitops/applications/
 Qdrant·Prefect Server·Langfuse는 공식 Helm 저장소의 고정 버전과 `deploy/values/eks/<제품>/<차트 버전>`의
 values를 연결합니다. 신규 설치 시 기존 리소스와의 이름 충돌을 검사합니다.
 빈 EKS에서는 [신규 설치 도구](bootstrap.md)가 단일 워크플로로 플랫폼과 업무 배포 설정을 함께 발행합니다.
-플랫폼과 Gateway 동기화 후 최초 태그 5개를 검증하고 [서비스별 Application](../../gitops/argocd/applications/eks/services/)을 순서대로 등록합니다.
+플랫폼과 Gateway 동기화 후 최초 태그 5개를 검증하고 [서비스별 Application](../../gitops/argocd/applications/eks/services/) 중 Ops·Catalog·AI·Core를 병렬 등록합니다. 네 서비스가 모두 정상화되면 평가 실행기를 등록합니다.
 제품별 필수 Secret과 PVC는 [공식 차트 설치 조건](../../gitops/docs/platform-argo.md#공식-차트-신규-설치)을 참고합니다.
 
 [자동 배포 workflow](../../../.github/workflows/eks-release.yml)는 `ilil1/GovBiz`의 `main`과
@@ -36,13 +36,13 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 
 아래 경로는 저장소 루트 기준입니다. 각 Application의 `spec.source.path`와 일치합니다.
 
-| 최초 설치 순서 | Application과 태그 접두사 | Git 경로 |
+| 최초 설치 단계 | Application과 태그 접두사 | Git 경로 |
 | --- | --- | --- |
-| 1 | `govbiz-ops/` | [`infrastructure/gitops/applications/overlays/eks/ops-service`](../../gitops/applications/overlays/eks/ops-service/kustomization.yaml) |
-| 2 | `govbiz-catalog/` | [`infrastructure/gitops/applications/overlays/eks/catalog-service`](../../gitops/applications/overlays/eks/catalog-service/kustomization.yaml) |
-| 3 | `govbiz-ai/` | [`infrastructure/gitops/applications/overlays/eks/ai-service`](../../gitops/applications/overlays/eks/ai-service/kustomization.yaml) |
-| 4 | `govbiz-core/` | [`infrastructure/gitops/applications/overlays/eks/core-service`](../../gitops/applications/overlays/eks/core-service/kustomization.yaml) |
-| 5 | `govbiz-evaluation-runner/` | [`infrastructure/gitops/applications/overlays/eks/evaluation-runner`](../../gitops/applications/overlays/eks/evaluation-runner/kustomization.yaml) |
+| 1 · 병렬 | `govbiz-ops/` | [`infrastructure/gitops/applications/overlays/eks/ops-service`](../../gitops/applications/overlays/eks/ops-service/kustomization.yaml) |
+| 1 · 병렬 | `govbiz-catalog/` | [`infrastructure/gitops/applications/overlays/eks/catalog-service`](../../gitops/applications/overlays/eks/catalog-service/kustomization.yaml) |
+| 1 · 병렬 | `govbiz-ai/` | [`infrastructure/gitops/applications/overlays/eks/ai-service`](../../gitops/applications/overlays/eks/ai-service/kustomization.yaml) |
+| 1 · 병렬 | `govbiz-core/` | [`infrastructure/gitops/applications/overlays/eks/core-service`](../../gitops/applications/overlays/eks/core-service/kustomization.yaml) |
+| 2 · 후속 | `govbiz-evaluation-runner/` | [`infrastructure/gitops/applications/overlays/eks/evaluation-runner`](../../gitops/applications/overlays/eks/evaluation-runner/kustomization.yaml) |
 
 1. CodeBuild는 각 Application의 현재 동기화 커밋에서 배포 기록을 읽고 실제 Deployment의 소스 SHA와 이미지 digest를 대조합니다. 최초 설치는 다섯 개 모두 선택합니다.
 2. 각 서비스 배포 기록의 `sourceSha`와 CI를 통과한 소스 SHA 사이에서 `git diff`로 변경된 파일을 찾습니다. 빌드 입력이 바뀐 서비스만 이미지를 빌드합니다. AI 런타임은 AI와 실행기, 평가 계약 패키지는 Ops와 실행기가 공유합니다. 공통 코드 변경은 해당 소비자를 모두 선택합니다.

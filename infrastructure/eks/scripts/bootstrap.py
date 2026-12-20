@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import gitops
@@ -242,7 +243,7 @@ def ready(rows, revision=None, *, pending_claims=False):
         if phase in ("Failed", "Error"):
             raise ValueError("Argo CD sync failed for " + name)
         if (name.startswith("govbiz-data-") or name in OFFICIAL_APPS.values()
-                or name in ("govbiz-api-gateway", "govbiz-cluster-autoscaler")) and phase != "Succeeded":
+                or name in gitops.APPS.values() or name in ("govbiz-api-gateway", "govbiz-cluster-autoscaler")) and phase != "Succeeded":
             return False
         if revision and status.get("sync", {}).get("revision") != revision:
             return False
@@ -447,6 +448,31 @@ def sync_foundation(stages, installation, sha):
     check_foundation(stages["claims"], installation, registered=True, required=True)
 
 
+def register_services(installation, revision):
+    pairs = {service: registration_names([name]) for service, name in gitops.APPS.items()}
+
+    def register(service):
+        create_registrations(service, pairs[service], installation)
+
+    def synced(service):
+        return ready(pairs[service], revision)
+
+    with ThreadPoolExecutor(max_workers=len(gitops.HTTP_SERVICES)) as pool:
+        registrations = [pool.submit(register, service) for service in gitops.HTTP_SERVICES]
+        for registration in registrations:
+            registration.result()
+
+        def all_ready():
+            # Read all four again on every poll, including previously healthy services.
+            results = list(pool.map(synced, gitops.HTTP_SERVICES))
+            return all(results)
+
+        wait_for(all_ready, "Check Argo CD HTTP services", timeout=7200)
+
+    register(gitops.RUNNER)
+    wait_for(lambda: synced(gitops.RUNNER), "Check Argo CD " + gitops.APPS[gitops.RUNNER], timeout=7200)
+
+
 def install(stages, installation, argo, sha, account):
     create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd"}}, installation)
     print("Installing Argo CD Core", flush=True)
@@ -471,8 +497,13 @@ def install(stages, installation, argo, sha, account):
         revision = None
         if stage == "platform":
             sync_release_rbac(installation, sha)
-            states = [registration_state(row, installation) for row in stages["apps"]]
-            if states[1] is None:
+            # Check every owner before dispatch. Any application may have registered first.
+            existing = False
+            for row in stages["apps"]:
+                state = registration_state(row, installation)
+                if row["kind"] == "Application" and state is not None:
+                    existing = True
+            if not existing:
                 run_id = start_bootstrap()
             else:
                 dispatch("platform")
@@ -480,11 +511,7 @@ def install(stages, installation, argo, sha, account):
         elif stage == "apps" and run_id is not None:
             revision = first_release(sha, account, run_id)
         if stage == "apps":
-            # Do not let a new runner accept work before Ops and HTTP services are ready.
-            for service, name in gitops.APPS.items():
-                pair = registration_names([name])
-                create_registrations(service, pair, installation)
-                wait_for(lambda: ready(pair, revision), "Check Argo CD " + name, timeout=7200)
+            register_services(installation, revision)
             continue
         create_registrations(stage, rows, installation)
         # Gateway backoff alone takes 12m30s. Leave time for the sync attempts as well.

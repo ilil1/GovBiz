@@ -50,7 +50,8 @@ OPS = "ops-service"
 RUNNER = "evaluation-runner"
 RECOVERY_TAG = "govbiz.io/runner-recovery-tag"
 EVALUATION_PEER = {OPS: RUNNER, RUNNER: OPS}
-ORDER = (OPS, "catalog-service", "ai-service", "core-service", RUNNER)
+HTTP_SERVICES = (OPS, "catalog-service", "ai-service", "core-service")
+ORDER = (*HTTP_SERVICES, RUNNER)
 ROLLBACK_SERVICES = {"core-service", "catalog-service", "ai-service", OPS, RUNNER}
 APPS = {service: "govbiz-" + service.removesuffix("-service") for service in ORDER}
 DECLARATIONS = ROOT / "infrastructure/gitops/argocd/applications/eks/services"
@@ -1068,13 +1069,11 @@ def synced(app, record, deployments, settings=None):
 
 
 def deployment_graph(selected, initial):
-    """Bootstrap follows registration order. Only the shared evaluation hooks order updates."""
+    """A new runner waits for every HTTP service. Updates only share hooks with Ops."""
     graph = TopologicalSorter({name: () for name in selected})
-    if initial:
-        for previous, name in zip(selected, selected[1:]):
-            graph.add(name, previous)
-    elif OPS in selected and RUNNER in selected:
-        graph.add(RUNNER, OPS)
+    if RUNNER in selected:
+        dependencies = HTTP_SERVICES if initial else (OPS,)
+        graph.add(RUNNER, *(name for name in dependencies if name in selected))
     graph.prepare()
     return graph
 

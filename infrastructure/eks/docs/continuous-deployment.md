@@ -317,7 +317,7 @@ Core와 Catalog는 컨테이너 내부의 `/root/.gradle` 경로를 유지한다
 
 전체 workflow와 CodeBuild를 각각 직렬화하며 새 push로 실행 중인 workflow를 취소하지 않는다.
 한 번의 실행 안에서는 준비된 Application부터 병렬로 동기화한다.
-최초 설치는 기존 [등록 순서](bootstrap.md#단계별-등록과-재시도)를 따른다.
+최초 설치에서는 [설치 도구](bootstrap.md#단계별-등록과-재시도)가 Ops·Catalog·AI·Core를 병렬 등록하고 네 서비스가 모두 정상일 때 평가 실행기를 등록한다. CodeBuild도 네 서비스의 리비전·이미지·필수 훅을 병렬로 검증한 뒤 실행기를 검증한다. 일반 배포에서는 Ops와 실행기가 함께 변경된 경우에만 Ops 완료를 기다린다.
 오래된 SHA는 이미지·태그 발행 및 Vercel 전환 전에 거절한다. 같은 SHA의 이미지는 재사용하지만,
 배포 입력이 동일하면 새 업무 태그를 만들지 않는다.
 Argo CD가 Deployment의 준비 상태와 훅 성공 여부를 판정한다. `gitops.py deploy`는 Application의

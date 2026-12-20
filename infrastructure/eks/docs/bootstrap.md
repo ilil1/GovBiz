@@ -77,7 +77,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
    Langfuse는 [Sync Wave](../../gitops/official-charts/README.md#langfuse-초기-설치와-애플리케이션-동기화)로 저장소를 준비합니다. 버킷 생성 Job이 성공하면 Web·Worker를 적용합니다.
    9개 Application이 모두 Synced·Healthy가 되면 Gateway를 등록하고 같은 상태가 될 때까지 기다립니다.
 6. 설치 도구는 [GitHub 실행 API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)가 반환한 실행 ID로 `govbiz-eks/v1.<실행 ID>.1`을 찾습니다. 발행 기록의 소스 SHA·AWS 대상·이미지 5개를 검증하고 등록 직전에 main과 필수 CI, 최신 원격 태그를 다시 확인합니다.
-7. 서비스 태그 5개가 모두 같은 최초 배포 커밋을 가리키는지 확인합니다. [서비스별 디렉터리](../../gitops/argocd/applications/eks/services/)를 Ops → Catalog → AI → Core → 평가 실행기 순서로 등록하고 각각 동기화를 기다립니다. CodeBuild는 업무 태그 발행 후 등록 대기와 배포 결과 확인에 최초 설치에서 최대 100분(플랫폼 50분, Gateway 30분, 업무 검증 20분을 합한 공통 상한), 일반 배포에서 최대 20분을 사용합니다.
+7. 서비스 태그 5개가 모두 같은 최초 배포 커밋을 가리키는지 확인합니다. [서비스별 디렉터리](../../gitops/argocd/applications/eks/services/)에서 Ops·Catalog·AI·Core를 병렬 등록합니다. 네 Application이 같은 조회 회차에 모두 최초 배포 커밋으로 동기화되고 정상 상태가 되면 평가 실행기를 등록합니다. CodeBuild는 업무 태그 발행 후 등록 대기와 배포 결과 확인에 최초 설치에서 최대 100분(플랫폼 50분, Gateway 30분, 업무 검증 20분을 합한 공통 상한), 일반 배포에서 최대 20분을 사용합니다.
    EKS의 PreSync가 빈 Ops DB를 초기화하고, PostSync가 실행 환경을 확인합니다.
    도구는 Argo의 Synced·Healthy를 확인합니다. 정확한 Git revision·이미지·hook·최종 CI는 Actions의 backend job에서 확인합니다.
    최초 설치 명령은 Vercel 전환을 제외합니다. 이후 일반 main 배포는 웹 전환까지 포함합니다.
@@ -98,8 +98,9 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 | 권한 | [release-rbac](../../gitops/argocd/applications/eks/release-rbac/) | Synced·Healthy 및 실제 조회 권한 확인 후 배포 요청 |
 | 1 | [platform](../../gitops/argocd/applications/eks/platform/) | DB·외부 솔루션 9개가 모두 Synced·Healthy |
 | 2 | [gateway](../../gitops/argocd/applications/eks/gateway/) | Gateway가 Synced·Healthy이고 동기화 작업이 Succeeded |
-| 3 | [services](../../gitops/argocd/applications/eks/services/) | 최초 태그 확인 후 등록하고 발행한 커밋이 Synced·Healthy인지 확인 |
-| 4 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
+| 3 | [업무 서비스 4개](../../gitops/argocd/applications/eks/services/) | 병렬 등록 후 네 서비스 모두 동기화 작업이 Succeeded이고 Synced·Healthy |
+| 4 | [평가 실행기](../../gitops/argocd/applications/eks/services/evaluation-runner/) | 실행기 동기화와 PostSync 성공 및 정상 상태 확인 |
+| 5 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
 
 최초 설치에서는 업무 서비스 배포 성공 후 GitHub Actions의 [pre-build-check](continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)가 Application 15개의 상태를 병렬 조회하고 플랫폼 10개의 배포 리비전을 확인합니다. 웹 빌드와 도메인 전환은 생략합니다.
 
@@ -120,7 +121,7 @@ HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/app
 여러 리소스 생성은 하나의 트랜잭션이 아닙니다. 일부만 생성된 경우 원인을 해결한 뒤 같은 설정 파일로 다시 실행합니다.
 다른 설치의 namespace·Secret·PVC 등을 자동 인계하거나 삭제하지 않습니다.
 일부 Deployment만 있거나 동기화 이력이 있는 앱의 Deployment가 전부 사라진 경우에는 자동 신규 설치로 처리하지 않습니다.
-- 업무 AppProject만 생성됐다면 새 실행의 태그를 확인한 뒤 누락된 Application을 등록합니다. 이미 업무 Application이 있으면 최초 발행을 반복하지 않습니다. 필수 설치가 미완료라면 `target=platform`을 실행한 뒤 빠진 서비스만 등록하고 기존 태그의 동기화 결과를 확인합니다.
+- 업무 AppProject만 생성됐다면 새 실행의 태그를 확인한 뒤 누락된 Application을 등록합니다. 네 서비스 중 어느 하나만 먼저 등록됐거나 평가 실행기 Application이 남아 있어도 최초 발행을 반복하지 않습니다. 예를 들어 Catalog 등록 후 Ops 생성이 실패하면 새 평가 실행기 등록을 중단하고 Catalog를 유지합니다. 필수 설치가 미완료라면 `target=platform`을 실행한 뒤 빠진 서비스만 등록하고 기존 태그의 동기화 결과를 확인합니다.
 권한·네트워크 문제를 해결하고 실패한 Job, Application과 Actions 로그를 먼저 확인합니다. 실패한 리소스를 자동 삭제하거나 DB를 초기화하지 않습니다.
 이전 운영 데이터를 옮기는 작업은 [기존 환경 이전 절차](../README.md)를 사용합니다.
 

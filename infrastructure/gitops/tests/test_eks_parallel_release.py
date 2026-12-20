@@ -37,6 +37,26 @@ class ParallelReleaseTests(unittest.TestCase):
         self.path.write_text(json.dumps(self.record))
         gitops.wait(self.sha, self.path)
 
+    @patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch")
+    def test_bootstrap_checks_four_services_concurrently_before_runner(self):
+        first = Barrier(4, timeout=5)
+        for delayed in gitops.HTTP_SERVICES:
+            with self.subTest(delayed=delayed):
+                attempts = {name: 0 for name in gitops.ORDER}
+
+                def check(name, record, settings):
+                    attempts[name] += 1
+                    if name == gitops.RUNNER:
+                        self.assertEqual(attempts[delayed], 2)
+                    elif attempts[name] == 1:
+                        first.wait()
+                    return name != delayed or attempts[name] == 2
+
+                self.ready.side_effect = check
+                self.wait(list(gitops.ORDER))
+                self.assertEqual(attempts[gitops.RUNNER], 1)
+        self.publish.assert_not_called()
+
     def test_every_subset_publishes_only_selected_tags_and_checks_each_once(self):
         for count in range(len(gitops.ORDER) + 1):
             for subset in combinations(gitops.ORDER, count):

@@ -1460,9 +1460,14 @@ class EksGitOpsTests(unittest.TestCase):
 
     def test_bootstrap_waits_for_registration_then_verifies_exact_release(self):
         app, record, deployments = self.success()
-        responses = [None]
-        for name in gitops.ORDER:
-            responses.extend([self.live_app(app, gitops.APPS[name]), deployments[name]])
+        apps = {name: self.live_app(app, name) for name in gitops.APPS.values()}
+        core = iter([None, apps["govbiz-core"]])
+
+        def responses(namespace, kind, name):
+            if kind == "deployment":
+                return deployments[name]
+            return next(core) if name == "govbiz-core" else apps[name]
+
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.dict(os.environ, ENV, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch"),

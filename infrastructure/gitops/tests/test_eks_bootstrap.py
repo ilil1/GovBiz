@@ -7,6 +7,7 @@ import sys
 import subprocess
 import unittest
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import call, patch
 
 import yaml
@@ -248,7 +249,8 @@ class BootstrapTests(unittest.TestCase):
                 self.assertIn("inputs[target]=bootstrap", command.call_args_list[0].args)
 
     def test_ready_requires_exact_gitops_revision(self):
-        status = {"status": {"sync": {"status": "Synced", "revision": "old"}, "health": {"status": "Healthy"}}}
+        status = {"status": {"sync": {"status": "Synced", "revision": "old"}, "health": {"status": "Healthy"},
+                             "operationState": {"phase": "Succeeded"}}}
         with patch.object(fresh, "kube", return_value=json.dumps(status)):
             self.assertFalse(fresh.ready(self.rows["apps"], "new"))
             self.assertTrue(fresh.ready(self.rows["apps"], "old"))
@@ -316,9 +318,57 @@ class BootstrapTests(unittest.TestCase):
                 start.assert_called_once_with()
                 platform.assert_called_once_with("sha", 123)
                 stages = ["platform"] if fail else ["platform", "gateway", *fresh.gitops.ORDER]
-                self.assertEqual([call.args for call in create.call_args_list],
-                                 [(stage, fresh.registration_names([fresh.gitops.APPS[stage]]) if stage in fresh.gitops.APPS
-                                   else self.rows[stage], "id") for stage in stages])
+                actual = [item.args for item in create.call_args_list]
+                self.assertCountEqual(actual, [
+                    (stage, fresh.registration_names([fresh.gitops.APPS[stage]]) if stage in fresh.gitops.APPS
+                     else self.rows[stage], "id") for stage in stages])
+                if not fail:
+                    self.assertEqual([item[0] for item in actual[:2]], ["platform", "gateway"])
+                    self.assertEqual(actual[-1][0], fresh.gitops.RUNNER)
+
+    def test_parallel_registration_waits_for_all_four_in_the_same_poll(self):
+        services = {"ops-service", "catalog-service", "ai-service", "core-service"}
+        barrier = Barrier(4, timeout=5)
+        polls = {fresh.gitops.APPS[service]: 0 for service in services}
+
+        def register(service, rows, installation):
+            if service in services:
+                barrier.wait()
+            else:
+                self.assertEqual(service, fresh.gitops.RUNNER)
+                self.assertEqual(set(polls.values()), {3})
+
+        def ready(rows, revision):
+            self.assertEqual(revision, "revision")
+            name = rows[1]["metadata"]["name"]
+            if name == "govbiz-evaluation-runner":
+                return True
+            polls[name] += 1
+            return (name, polls[name]) not in {("govbiz-core", 1), ("govbiz-ops", 2)}
+
+        with (patch.object(fresh, "create_registrations", side_effect=register),
+              patch.object(fresh, "ready", side_effect=ready), patch.object(fresh.time, "sleep") as sleep):
+            fresh.register_services("ours", "revision")
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_runner_blocked_on_registration_failure_sync_failure_or_timeout(self):
+        for failure in ("register", "sync", "timeout"):
+            def register(service, rows, installation):
+                if failure == "register" and service == "ai-service":
+                    raise ValueError("conflict")
+
+            def ready(rows, revision):
+                if failure == "sync":
+                    raise ValueError("sync failed")
+                return False
+
+            with (self.subTest(failure=failure), patch.object(fresh, "create_registrations", side_effect=register) as create,
+                  patch.object(fresh, "ready", side_effect=ready),
+                  patch.object(fresh.time, "monotonic", side_effect=[0, 1, 7201]),
+                  patch.object(fresh.time, "sleep"),
+                  self.assertRaises(TimeoutError if failure == "timeout" else ValueError)):
+                fresh.register_services("ours", "revision")
+            self.assertNotIn(fresh.gitops.RUNNER, [c.args[0] for c in create.call_args_list])
 
     def test_foreign_runner_stops_install_before_release_or_service_registration(self):
         targets = [r["kind"].lower() + "/" + r["metadata"]["name"] for r in self.rows["apps"]]
@@ -346,14 +396,16 @@ class BootstrapTests(unittest.TestCase):
         with (
             patch.object(fresh, "create_once"), patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "create_registrations"),
-            patch.object(fresh, "registration_state", return_value="registered"),
+            # Catalog can be the only application created before interruption.
+            patch.object(fresh, "registration_state", side_effect=lambda row, _: (
+                "registered" if row["metadata"]["name"] == "govbiz-catalog" else None)),
             patch.object(fresh, "start_bootstrap", side_effect=AssertionError),
             patch.object(fresh, "wait_for_platform") as platform,
             patch.object(fresh, "first_release", side_effect=AssertionError),
             patch.object(fresh, "kube"),
             patch.object(fresh, "check_source"),
             patch.object(fresh, "dispatch") as dispatch,
-            patch.object(fresh, "ready", side_effect=[True, True, False] + [True] * 5),
+            patch.object(fresh, "ready", return_value=True),
         ):
             fresh.install(self.rows, "id", "manifest", "sha", "account")
             platform.assert_called_once_with("sha", None)
