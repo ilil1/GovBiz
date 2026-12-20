@@ -48,7 +48,7 @@ class SupportProgramConversationService(
                 AiSupportProgramConversationRequest(
                     SCHEMA_VERSION,
                     referenceDate.toString(),
-                    AiPiiMaskingHelper.mask(message),
+                    AiPiiMaskingHelper.mask(message, previousMessage = pendingClarification?.question),
                     context.toRequest(),
                     pendingClarification?.let { AiSupportProgramPendingClarificationRequest(AiPiiMaskingHelper.mask(it.question), it.draftContext.toRequest()) },
                     pendingProposal?.toRequest(),

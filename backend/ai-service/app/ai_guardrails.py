@@ -2,10 +2,12 @@
 import asyncio
 import json
 import os
+import re
 from concurrent.futures import Future
 from contextvars import ContextVar
 from copy import deepcopy
 from hashlib import sha256
+from typing import Literal
 
 # 서비스 데이터와 실행 통계를 외부로 전송하지 않는다.
 os.environ["NEMO_GUARDRAILS_NO_USAGE_STATS"] = "1"
@@ -135,10 +137,26 @@ _recognizers = [
     PatternRecognizer(supported_entity=kind, supported_language="ko", patterns=[Pattern(kind, expression, 0.95)])
     for kind, (expression, _) in _entities.items()
 ]
-# 도구 결과는 구분 기호가 일부 또는 전부 생략된 사업자번호도 가린다.
+# 도구 결과는 구분 기호가 일부 또는 전부 생략된 번호도 모두 가린다.
 _compact_business = PatternRecognizer(
     supported_entity="KR_BUSINESS", supported_language="ko",
     patterns=[Pattern("compact", r"(?<!\d)\d{3}(?:-\d{2}|\d{2}-?)\d{5}(?!\d)", 0.8)],
+)
+_label_end = r"""(?:은|는|이|가)?[\s:：=#(\[“"']*"""
+_business_number = r"(?:사업자\s*(?:등록증?\s*)?번호|(?<![a-z])BRN(?![a-z]))"
+_business_context = re.compile(_business_number, re.I)
+_business_label = re.compile(_business_number + _label_end + "$", re.I)
+_other_number = (
+    r"(?:(?:공고|접수|신청|주문|과제|관리|예약|송장|고객|문서|일련|거래|상품)\s*(?:번호|코드|ID)"
+    r"|공고|금액|예산|사업비|지원금|매출액|타임스탬프)"
+)
+_other_label = re.compile(_other_number + _label_end + r"(?:제\s*)?$", re.I)
+_other_suffix = re.compile(r"(?:은|는|이|가)?\s*" + _other_number, re.I)
+_public_suffix = re.compile(r"\s*(?:[만억천]?원(?=$|[^가-힣]|[은을이에의도]|으로|입니|인가|인지|부터|까지)|호\s*공고)")
+_code_prefix = re.compile(r"[a-zA-Z_][_-]?$")
+_phone_label = re.compile(r"(?:연락처|전화|휴대폰|휴대전화)(?:\s*번호)?" + _label_end + "$")
+_notice_number = re.compile(
+    r"공고(?:\s*번호)?" + _label_end + r"제\s*\d+(?:-\d+)?\s*호|제\s*\d+(?:-\d+)?\s*호\s*공고",
 )
 _anonymizer = AnonymizerEngine()
 _replacements = {
@@ -155,34 +173,73 @@ _analyzer = AnalyzerEngine(
 )
 
 
-request_pii: ContextVar[dict[tuple[bytes, bool], Future[list[RecognizerResult]]] | None] = ContextVar(
+_Source = Literal["input", "tool", "output"]
+request_pii: ContextVar[dict[tuple[bytes, _Source, bool], Future[list[RecognizerResult]]] | None] = ContextVar(
     "request_pii", default=None,
 )
 
 
-def _detect(text: str, compact: bool) -> list[RecognizerResult]:
+def _has_business_context(text: str) -> bool:
+    # Core가 이미 가린 숫자만 있는 메시지는 다음 답변의 문맥으로 쓰지 않는다.
+    return bool(_business_context.search(text.replace("[사업자등록번호]", "")))
+
+
+def _input_number_kind(text: str, start: int, end: int, business_context: bool) -> str | None:
+    before = text[max(0, start - 32):start]
+    after = text[end:end + 24]
+    if _business_label.search(before):
+        return "KR_BUSINESS"
+    if _other_label.search(before) or _other_suffix.match(after) or _public_suffix.match(after):
+        return None
+    if text[start] == "0" and (not business_context or _phone_label.search(before)):
+        return "KR_PHONE"
+    return "KR_BUSINESS" if business_context and not _code_prefix.search(before) else None
+
+
+def _detect(text: str, source: _Source, business_context: bool) -> list[RecognizerResult]:
     hits = _analyzer.analyze(text=text, language="ko")
     # 13자리 계좌번호처럼 같은 위치에 두 형식이 일치하면 계좌 문맥을 우선한다.
     accounts = {(h.start, h.end) for h in hits if h.entity_type == "BANK_ACCOUNT"}
     findings = [h for h in hits if h.entity_type == "BANK_ACCOUNT" or (h.start, h.end) not in accounts]
-    if compact:
+    if source == "tool":
         findings.extend(_compact_business.analyze(text, _compact_business.supported_entities))
+    elif source == "input" and len(text) >= 10:
+        # KoMask가 '공고 제…호'의 일부만 상세 주소로 표시하는 경우도 있다.
+        if "공고" in text and any(h.entity_type == "ADDRESS" for h in findings):
+            notices = list(_notice_number.finditer(text))
+            findings = [h for h in findings if h.entity_type != "ADDRESS" or not any(
+                m.start() <= h.start and h.end <= m.end() for m in notices
+            )]
+        # 0으로 시작하는 10자리 공고번호에도 전화번호 규칙이 일치하므로 같은 구간은 한 번만 판정한다.
+        phones_to_remove = set()
+        for hit in _compact_business.analyze(text, _compact_business.supported_entities):
+            span = (hit.start, hit.end)
+            if hit.end - hit.start != 10 or span in accounts:
+                continue
+            kind = _input_number_kind(text, *span, business_context)
+            if kind == "KR_BUSINESS":
+                findings.append(hit)
+            if kind != "KR_PHONE" and text[hit.start] == "0":
+                phones_to_remove.add(span)
+        if phones_to_remove:
+            findings = [h for h in findings if h.entity_type != "KR_PHONE" or (h.start, h.end) not in phones_to_remove]
     return findings
 
 
-def personal_data(text: str, *, compact: bool = False) -> list[RecognizerResult]:
+def personal_data(text: str, *, source: _Source = "input", previous_message: str | None = None) -> list[RecognizerResult]:
+    business_context = source == "input" and (_has_business_context(text) or _has_business_context(previous_message or ""))
     cache = request_pii.get()
     if cache is None:
-        return _detect(text, compact)
+        return _detect(text, source, business_context)
 
-    # 원문 대신 전체 문자열의 해시와 사업자번호 검사 조건만 키로 사용한다.
-    key = (sha256(text.encode("utf-8")).digest(), compact)
+    # 같은 숫자라도 직전 문맥에 따라 결과가 달라진다. 이전 메시지 원문은 키에 넣지 않는다.
+    key = (sha256(text.encode("utf-8")).digest(), source, business_context)
     # 병렬 도구의 작업 스레드가 같은 키를 만나면 먼저 등록한 검사만 실행한다.
     pending = Future()
     result = cache.setdefault(key, pending)
     if result is pending:
         try:
-            pending.set_result(_detect(text, compact))
+            pending.set_result(_detect(text, source, business_context))
         except BaseException as error:
             cache.pop(key, None)
             pending.set_exception(error)
@@ -192,8 +249,8 @@ def personal_data(text: str, *, compact: bool = False) -> list[RecognizerResult]
 
 
 def mask_tool_text(text: str, *, span: tuple[int, int] | None = None,
-                   kinds: set[str] | None = None, compact: bool = True) -> str:
-    findings = personal_data(text, compact=compact)
+                   kinds: set[str] | None = None, compact: bool = True, previous_message: str | None = None) -> str:
+    findings = personal_data(text, source="tool" if compact else "input", previous_message=previous_message)
     if kinds is not None:
         kinds.update(hit.entity_type for hit in findings)
     if span is not None:

@@ -43,13 +43,13 @@ class GovAgentService(
         return AiUsageContextHelper.attribute(account.id, AiUsageFeature.GOV_AGENT) { decideAndRun(account, clientIp, question, sampleProduction) }
     }
 
-    private fun recordQuality(question: GovAgentQuestion, result: GovAgentResult, selectedAction: String) {
+    private fun recordQuality(request: AiGovAgentRequest, program: GovAgentProgram?, result: GovAgentResult, selectedAction: String) {
         val quality = productionQualityClient ?: return
         runCatching {
-            val sourceId = question.selectedProgram?.let { "${it.sourceCode}:${it.sourceProgramId}" }.orEmpty()
+            val sourceId = program?.let { "${it.sourceCode}:${it.sourceProgramId}" }.orEmpty()
             val contexts = listOf(ProductionQualityContextRequest("routing", "실행 분기와 입력 범위",
                 "선택한 업무: $selectedAction\n실제 결과 분기: ${result.outcome.name}\n선택 공고: ${sourceId.ifEmpty { "없음" }}\n" +
-                    "이전 검색어: ${question.context.query.orEmpty()}\n보완 질문: ${question.pendingClarification?.question.orEmpty()}\n" +
+                    "이전 검색어: ${request.searchQuery.orEmpty()}\n보완 질문: ${request.pendingSearchQuestion.orEmpty()}\n" +
                     "기업 프로필·계정·쿠키·전체 대화는 수집하지 않음. 근거는 최종 답변이 인용한 발췌만 포함함.")) +
                 result.evidence?.citations.orEmpty().mapIndexed { index, citation ->
                     ProductionQualityContextRequest("citation-${index + 1}", citation.sourceLabel, citation.excerpt)
@@ -70,19 +70,20 @@ class GovAgentService(
                     appendLine("모집글 결과는 후속 조회에서 확인하며 이 표본은 경로·조건 해석까지만 포함함.")
                 }
             }
-            quality.recordOperation("assistant-agent", question.message, contexts, output,
+            quality.recordOperation("assistant-agent", request.message, contexts, output,
                 outputStatus = if (result.evidence?.answerStatus == SupportProgramEvidenceAnswerStatus.INSUFFICIENT_EVIDENCE || result.outcome == GovAgentOutcome.NEEDS_PROGRAM) "INSUFFICIENT_EVIDENCE" else "COMPLETED",
                 sourceDocumentId = sourceId)
         }.onFailure { logger.warn("production_quality_sample_failed scope=assistant-agent reason=snapshot") }
     }
 
     private fun decideAndRun(account: Account, clientIp: String, question: GovAgentQuestion, sampleProduction: Boolean): GovAgentResult {
-        val maskedMessage = AiPiiMaskingHelper.mask(question.message)
-        val decision = client.decide(AiGovAgentRequest(
-            maskedMessage, question.selectedProgram != null,
+        val request = AiGovAgentRequest(
+            AiPiiMaskingHelper.mask(question.message, previousMessage = question.pendingClarification?.question),
+            question.selectedProgram != null,
             question.context.query?.let(AiPiiMaskingHelper::mask),
             question.pendingClarification?.question?.let(AiPiiMaskingHelper::mask),
-        ))
+        )
+        val decision = client.decide(request)
         if (decision.action != "PARTNERS" && decision.partnerConditions != null) {
             throw AiServiceCallException.invalidResponse("Partner conditions outside PARTNERS", null)
         }
@@ -93,24 +94,24 @@ class GovAgentService(
             "EVIDENCE" -> {
                 val program = question.selectedProgram ?: return GovAgentResult(
                     GovAgentOutcome.NEEDS_PROGRAM, message = "검색 결과에서 공고를 선택한 뒤 질문해 주세요.",
-                ).also { if (sampleProduction) recordQuality(question, it, decision.action) }
+                ).also { if (sampleProduction) recordQuality(request, null, it, decision.action) }
                 // AI가 만든 공고 ID·URL로 호출하지 않는다. 사용자가 선택한 복합 식별자로 기존 근거 검증을 거친다.
                 val evidence = planUsageService.consume(account, clientIp, PlanUsageFeature.EVIDENCE_QUESTION) {
-                    evidenceService.answer(program.sourceCode, program.sourceProgramId, question.message)
+                    evidenceService.answer(program.sourceCode, program.sourceProgramId, request.message)
                 }
                 GovAgentResult(GovAgentOutcome.EVIDENCE, evidence = evidence, program = program)
             }
             "APPLICATION" -> {
                 val program = question.selectedProgram ?: return GovAgentResult(
                     GovAgentOutcome.NEEDS_PROGRAM, message = "신청서를 준비할 공고를 검색 결과에서 선택한 뒤 요청해 주세요.",
-                ).also { if (sampleProduction) recordQuality(question, it, decision.action) }
+                ).also { if (sampleProduction) recordQuality(request, null, it, decision.action) }
                 GovAgentResult(GovAgentOutcome.APPLICATION, program = program,
                     message = "신청 양식과 지원 분야를 확인한 뒤 작성을 시작해 주세요. 저장된 양식이 없으면 분석을 요청할 수 있습니다.")
             }
             "COMBINATION_REVIEW" -> GovAgentResult(GovAgentOutcome.COMBINATION_REVIEW, program = question.selectedProgram,
                 message = "함께 지원할 두 공고를 선택하고 참여 상태와 사업 관계를 확인한 뒤 중복 검토를 실행해 주세요.")
             "PARTNERS" -> {
-                val conditions = partnerConditions(decision.partnerConditions, maskedMessage, question.selectedProgram)
+                val conditions = partnerConditions(decision.partnerConditions, request.message, question.selectedProgram)
                 val spoken = conditions.seekingRoles.isNotEmpty() || conditions.regions.isNotEmpty() ||
                     conditions.keywords.isNotEmpty() || conditions.program != null
                 GovAgentResult(GovAgentOutcome.PARTNERS, partnerConditions = conditions,
@@ -119,7 +120,7 @@ class GovAgentService(
             "UNSUPPORTED" -> GovAgentResult(GovAgentOutcome.UNSUPPORTED,
                 message = "현재 Gov 에이전트에서는 지원사업 검색, 선택한 공고의 원문 질문과 신청서 준비, 중복 검토 준비와 파트너 모집글 조회를 지원합니다. 외부 기관 제출·제안 발송·모집글 작성·저장·삭제·여러 작업 자동 실행은 지원하지 않습니다.")
             else -> throw AiServiceCallException.invalidResponse("Unknown Gov agent action", null)
-        }.also { if (sampleProduction) recordQuality(question, it, decision.action) }
+        }.also { if (sampleProduction) recordQuality(request, question.selectedProgram, it, decision.action) }
     }
 
     /**

@@ -18,7 +18,9 @@ def get_supervisor(request: Request) -> GovAgentSupervisor:
 async def decide(
     payload: GovAgentRequest, supervisor: Annotated[GovAgentSupervisor, Depends(get_supervisor)],
 ) -> GovAgentDecision:
-    payload = await inspect_input(payload, "message", "search_query", "pending_search_question")
+    payload = await inspect_input(
+        payload, "message", "search_query", "pending_search_question", previous_message=payload.pending_search_question,
+    )
     try:
         return await supervisor.decide(payload)
     except (APITimeoutError, TimeoutError) as error:

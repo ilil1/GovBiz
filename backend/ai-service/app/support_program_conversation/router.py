@@ -26,7 +26,8 @@ async def interpret_support_program_conversation(
     service: Annotated[SupportProgramConversationService, Depends(get_support_program_conversation_service)],
 ) -> SupportProgramConversationResponse:
     started = perf_counter()
-    payload = await inspect_input(payload, "message")
+    pending = payload.pending_clarification
+    payload = await inspect_input(payload, "message", previous_message=pending.question if pending else None)
     try:
         return await service.interpret(payload)
     except SupportProgramConversationError as error:

@@ -96,6 +96,61 @@ def test_cost_share_reaches_agent_and_answer_without_person_events():
     assert rows["output"] == {"stage": "output", "checks": 1, "nemo": 1, "presidio": 1, "joint": 1}
 
 
+def test_answer_agent_gets_masked_business_number_and_unchanged_notice_number():
+    body = valid_answer_body()
+    agent = FixedAnswerAgent(SupportProgramEvidenceAnswerOutput(
+        answerStatus="ANSWERED", answer="신청 기간을 확인하세요.", citationChunkIds=[body["chunks"][0]["id"]],
+    ))
+    public = "공고번호 1234567891의 지원금은 1234567891원인가요?"
+    with TestClient(create_app(settings=TEST_SETTINGS, support_program_evidence_answer_agent=agent)) as client:
+        for prefix, expected in [("사업자등록번호 1234567891, ", "사업자등록번호 [사업자등록번호], "), ("", "")]:
+            body["question"] = prefix + public
+            response = client.post("/internal/v1/support-program-evidence/answers", json=body)
+            assert response.status_code == 200
+            assert agent.requests[-1].question == expected + public
+            row = json.loads(response.headers["x-govbiz-ai-security"])[0]
+            assert row == {**observed("input"), **({"masked": 1} if prefix else {})}
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("1234567890이 제 사업자등록번호입니다.", "[사업자등록번호]이 제 사업자등록번호입니다."),
+    ("BRN 1234567890", "BRN [사업자등록번호]"),
+    ("사업자 등록 번호는 1234567890입니다.", "사업자 등록 번호는 [사업자등록번호]입니다."),
+    ("사업자번호: 1234567890", "사업자번호: [사업자등록번호]"),
+    ("사업자 등록 번호 0123456789", "사업자 등록 번호 [사업자등록번호]"),
+    ("사업자등록번호 123-45-67890", "사업자등록번호 [사업자등록번호]"),
+])
+def test_input_masks_business_numbers(text, expected):
+    kinds = set()
+    assert ai_guardrails.mask_tool_text(text, kinds=kinds, compact=False) == expected
+    assert kinds == {"KR_BUSINESS"}
+
+
+def test_business_number_does_not_override_bank_account_or_phone():
+    kinds = set()
+    text = "공고번호 0012345678, 계좌번호 1234567891, 연락처 0101234567 원문 확인"
+    masked = ai_guardrails.mask_tool_text(text, kinds=kinds, compact=False, previous_message="사업자등록번호는요?")
+    assert masked == "공고번호 0012345678, 계좌번호 [계좌번호], 연락처 [전화번호] 원문 확인"
+    assert kinds == {"BANK_ACCOUNT", "KR_PHONE"}
+
+
+@pytest.mark.parametrize("text", [
+    "공고번호 1234567891", "접수 번호가 1234567891입니다.", "주문번호: 1234567891", "1234567891이 접수번호입니다.",
+    "과제 ID 1234567891", "총 1234567891원", "예산은 1234567891", "PBLN_1234567891", "91234567891", "12345678912",
+    "공고 번호가 제1234567891호인 사업은 무엇인가요?", "제1234567891호 공고", "공고번호 제 1234567891호",
+    "접수 번호 0123456789", "공고 번호가 제2026-10004호인 사업은 무엇인가요?",
+])
+def test_input_preserves_ordinary_numbers_even_when_the_check_digit_matches(text):
+    assert not ai_guardrails.personal_data(text)
+    assert ai_guardrails.mask_tool_text(text, compact=False, previous_message="사업자번호를 알려 주세요.") == text
+
+
+@pytest.mark.parametrize("previous", [None, "다른 질문이 있나요?", "사업자 유형이 무엇인가요?", "[사업자등록번호]"])
+def test_unlabelled_numbers_are_not_business_numbers_without_context(previous):
+    for number in ("1234567891", "1234567890"):
+        assert ai_guardrails.mask_tool_text(number, compact=False, previous_message=previous) == number
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("operation", ["map_document", "generate_document"])
 async def test_form_text_is_checked_before_planning(operation, monkeypatch):
@@ -204,6 +259,12 @@ async def test_request_pii_cache_keeps_masking_options_and_excerpt_offsets_indep
         assert mask("1110000000", compact=False) == "1110000000"
         assert mask("1110000000") == "[사업자등록번호]"
         assert mask("1110000000", compact=False) == "1110000000"
+        assert mask("1234567891", compact=False) == "1234567891"
+        assert mask("1234567891", compact=False, previous_message="사업자번호를 입력하세요.") == "[사업자등록번호]"
+        assert mask("1234567891", compact=False, previous_message="무엇을 도와드릴까요?") == "1234567891"
+        assert not ai_guardrails.personal_data("1234567891", source="output")
+        assert mask("공고번호 1234567891") == "공고번호 [사업자등록번호]"
+        assert mask("공고번호 1234567891", compact=False) == "공고번호 1234567891"
 
     await SecurityMetricsMiddleware(app)({"type": "http"}, AsyncMock(), AsyncMock())
 

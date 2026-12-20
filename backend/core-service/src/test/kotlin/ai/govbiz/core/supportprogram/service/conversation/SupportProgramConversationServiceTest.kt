@@ -88,6 +88,16 @@ class SupportProgramConversationServiceTest {
     }
 
     @Test
+    fun onlyThePendingQuestionProvidesBusinessContextForTheMessage() {
+        stub(response())
+        val initial = context.copy(query = "사업자등록번호 발급 방법")
+        service.interpret("1234567891", initial, null)
+        assertEquals("1234567891", sent?.message)
+        service.interpret("1234567890", initial, SupportProgramPendingClarification("사업자 등록 번호는요?", initial))
+        assertEquals("[사업자등록번호]", sent?.message)
+    }
+
+    @Test
     fun recordsDirectConversationAsSearchWhilePreservingExistingAttribution() {
         val observed = mutableListOf<AiUsageAttribution?>()
         Mockito.doAnswer { observed.add(AiUsageContextHelper.current()); response() }.`when`(client).interpret(anyRequest())

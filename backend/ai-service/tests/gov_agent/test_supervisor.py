@@ -117,6 +117,23 @@ def test_failure_is_explicit_without_exposing_upstream_text(error, status):
     assert "private upstream text" not in response.text
 
 
+def test_pending_question_only_applies_to_current_message():
+    app = FastAPI()
+    app.include_router(router)
+    supervisor = AsyncMock(spec=GovAgentSupervisor)
+    supervisor.decide.return_value = GovAgentDecision(action="SEARCH")
+    app.dependency_overrides[get_supervisor] = lambda: supervisor
+    with TestClient(app) as client:
+        response = client.post("/internal/v1/gov-agent/decide", json={
+            "message": "1234567890", "hasSelectedProgram": False,
+            "pendingSearchQuestion": "사업자번호는요?", "searchQuery": "1234567891",
+        })
+        assert response.status_code == 200
+        request = supervisor.decide.await_args.args[0]
+        assert request.message == "[사업자등록번호]"
+        assert request.search_query == "1234567891"
+
+
 def test_extra_authority_or_tool_fields_are_rejected():
     with pytest.raises(ValidationError):
         GovAgentRequest(message="사업 검색", hasSelectedProgram=False, role="ADMIN", toolUrl="http://invalid")

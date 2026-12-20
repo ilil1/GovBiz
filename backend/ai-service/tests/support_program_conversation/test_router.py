@@ -30,6 +30,18 @@ def test_http_to_service_to_agent_to_response(request_data, output_data):
     assert len(model.calls) == 1
 
 
+def test_pending_business_question_masks_only_the_reply_before_model_call(request_data, output_data):
+    request_data["message"] = "1234567890"
+    request_data["pendingClarification"] = {"question": "사업자 등록 번호는요?", "draftContext": request_data["context"]}
+    output_data["updates"] = []
+    model = ResponsesChatStub([[response_message(json.dumps(output_data, ensure_ascii=False))]])
+    agent = SupportProgramConversationAgent(model=model.model, model_timeout_seconds=1, run_timeout_seconds=2)
+    with TestClient(create_app(settings=SETTINGS, support_program_conversation_agent=agent)) as client:
+        response = client.post(PATH, json=request_data)
+    assert response.status_code == 200
+    assert json.loads(model.first_call.input[0]["content"])["message"] == "[사업자등록번호]"
+
+
 @pytest.mark.parametrize("mutation", [{"message": " "}, {"schemaVersion": "v0"}, {"history": []}, {"referenceDate": "2026-02-30"}])
 def test_invalid_internal_request_keeps_existing_fastapi_422_policy(request_data, mutation):
     request_data.update(mutation)

@@ -102,7 +102,7 @@ class AiSecurityRecordingInterceptor(
         if (value.isNullOrBlank()) return null
         require(value.codePointCount(0, value.length) <= limit && value.none(Char::isISOControl))
         if (CREDENTIAL.containsMatchIn(value)) return "[인증정보 포함 · 비공개]"
-        return AiPiiMaskingHelper.mask(value)
+        return AiPiiMaskingHelper.mask(value, maskAllTenDigits = true)
     }
 
     private companion object {

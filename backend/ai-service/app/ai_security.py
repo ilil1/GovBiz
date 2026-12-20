@@ -255,23 +255,34 @@ def _record(
 _Request = TypeVar("_Request", bound=BaseModel)
 
 
-async def inspect_input(payload: _Request, *names: str) -> _Request:
+async def inspect_input(payload: _Request, *names: str, previous_message: str | None = None) -> _Request:
     """모델에 전달할 대화 필드만 복사한다. 식별자와 인용 근거 원본은 변경하지 않는다."""
     kinds: set[str] = set()
 
-    def redact(text: str) -> str:
-        normalized = unicodedata.normalize("NFKC", text).translate({8203: None, 65279: None})
-        masked = ai_guardrails.mask_tool_text(normalized, kinds=kinds, compact=False)
+    def normalize(text: str) -> str:
+        return unicodedata.normalize("NFKC", text).translate({8203: None, 65279: None})
+
+    def redact(text: str, previous: str | None = None) -> str:
+        normalized = normalize(text)
+        masked = ai_guardrails.mask_tool_text(
+            normalized, kinds=kinds, compact=False, previous_message=normalize(previous) if previous else None,
+        )
         return masked if normalized != masked else text
 
     def prepare():
         updates = {}
+        history = payload.history if "history" in names else ()
+        previous = history[-1].content if history else previous_message
         for key in names:
             value = getattr(payload, key)
             if key == "history":
-                updates[key] = [item.model_copy(update={"content": redact(item.content)}) for item in value]
+                # 이력도 각 메시지를 입력할 당시의 직전 발화만 참조한다.
+                updates[key] = [
+                    item.model_copy(update={"content": redact(item.content, history[i - 1].content if i else None)})
+                    for i, item in enumerate(history)
+                ]
             elif value:
-                updates[key] = redact(value)
+                updates[key] = redact(value, previous if key == "message" else None)
         return payload.model_copy(update=updates)
 
     safe = await asyncio.to_thread(prepare)
@@ -307,7 +318,7 @@ async def inspect_text(
     if _secret.search(text):
         _record(stage, "credential", presidio=checked, kinds=kinds)
     if stage == "output":
-        hits = await asyncio.to_thread(ai_guardrails.personal_data, text)
+        hits = await asyncio.to_thread(ai_guardrails.personal_data, text, source="output")
         if hits:
             _record(stage, "personal", presidio=True, kinds={hit.entity_type for hit in hits})
     allowed = await ai_guardrails.allows_text(text, output=stage == "output") if text else True

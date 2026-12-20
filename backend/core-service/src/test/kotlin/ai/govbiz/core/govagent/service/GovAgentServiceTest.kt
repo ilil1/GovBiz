@@ -25,6 +25,7 @@ import ai.govbiz.core.supportprogram.client.ops.dto.ProductionQualityContextRequ
 import ai.govbiz.core.supportprogram.domain.SupportProgramCompanyConditions
 import ai.govbiz.core.supportprogram.domain.SupportProgramConversationContext
 import ai.govbiz.core.supportprogram.domain.SupportProgramConversationStatus
+import ai.govbiz.core.supportprogram.domain.SupportProgramPendingClarification
 import ai.govbiz.core.supportprogram.service.conversation.SupportProgramConversationService
 import ai.govbiz.core.supportprogram.service.dto.SupportProgramConversationResult
 import ai.govbiz.core.supportprogram.service.dto.SupportProgramEvidenceAnswerResult
@@ -137,6 +138,24 @@ class GovAgentServiceTest {
         assertEquals("INSUFFICIENT_EVIDENCE", sample.arguments[4])
         assertEquals("BIZINFO:P001", sample.arguments[6])
         verifyNoInteractions(conversation)
+    }
+
+    @Test
+    fun masksTheReplyToAPendingBusinessQuestionForRoutingEvidenceAndSampling() {
+        val prompt = "사업자번호를 입력해 주세요."
+        val pending = SupportProgramPendingClarification(prompt, context)
+        val input = question().copy(message = "1234567890", pendingClarification = pending)
+        val request = AiGovAgentRequest("[사업자등록번호]", true, null, prompt)
+        doReturn(AiGovAgentPayload("EVIDENCE")).`when`(client).decide(request)
+        val answer = SupportProgramEvidenceAnswerResult("근거 부족", SupportProgramEvidenceAnswerStatus.INSUFFICIENT_EVIDENCE, emptyList())
+        doReturn(answer).`when`(evidence).answer("BIZINFO", "P001", request.message)
+        doAnswer { invocation -> invocation.getArgument<() -> SupportProgramEvidenceAnswerResult>(3).invoke() }
+            .`when`(usage).consume(eq(admin), eq("127.0.0.1") ?: "", eq(PlanUsageFeature.EVIDENCE_QUESTION) ?: PlanUsageFeature.EVIDENCE_QUESTION,
+                any<() -> SupportProgramEvidenceAnswerResult>() ?: { answer })
+        service.answer(admin, "127.0.0.1", input, sampleProduction = true)
+        verify(client).decide(request)
+        verify(evidence).answer("BIZINFO", "P001", request.message)
+        assertEquals(request.message, mockingDetails(productionQuality).invocations.single().arguments[1])
     }
 
     @Test

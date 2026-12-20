@@ -119,6 +119,30 @@ class AssistantMessageServiceTest {
     }
 
     @Test
+    fun masksCompactBusinessNumbersInMessageAndHistoryButKeepsOtherIdentifiers() {
+        respondWith(payload("OUT_OF_SCOPE", answer = "그 내용은 도와드리기 어렵습니다."))
+        val history = listOf(AssistantHistoryMessage(AssistantHistoryRole.USER, "접수번호 1234567891, 사업자번호 1234567890"))
+        service.answer(companyMember, question("me@example.com 사업자등록번호 1234567891, 공고번호 1234567891", history = history))
+        val sent = lastSent()
+        assertEquals("[이메일] 사업자등록번호 [사업자등록번호], 공고번호 1234567891", sent.message)
+        assertEquals("접수번호 1234567891, 사업자번호 [사업자등록번호]", sent.history.single().content)
+    }
+
+    @Test
+    fun masksEachReplyUsingItsOwnPrecedingMessageWithoutCarryingTheTopicForward() {
+        respondWith(payload("OUT_OF_SCOPE", answer = "그 내용은 도와드리기 어렵습니다."))
+        val prompt = AssistantHistoryMessage(AssistantHistoryRole.ASSISTANT, "사업자등록번호를 알려 주세요.")
+        val reply = AssistantHistoryMessage(AssistantHistoryRole.USER, "1234567891")
+        val next = AssistantHistoryMessage(AssistantHistoryRole.ASSISTANT, "다른 질문이 있나요?")
+        service.answer(companyMember, question("1234567891", history = listOf(prompt, reply, next)))
+        val sent = lastSent()
+        assertEquals(listOf(prompt.content, "[사업자등록번호]", next.content), sent.history.map { it.content })
+        assertEquals("1234567891", sent.message)
+        service.answer(companyMember, question("1234567890입니다.", history = listOf(prompt)))
+        assertEquals("[사업자등록번호]입니다.", lastSent().message)
+    }
+
+    @Test
     fun guestSessionIsSentAsUnauthenticatedWithoutCompany() {
         respondWith(payload("UNCLEAR", clarification = "어떤 화면의 사용법이 궁금하신가요?"))
         val answer = service.answer(null, question("그거 어떻게 해?"))

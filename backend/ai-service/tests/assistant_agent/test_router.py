@@ -49,6 +49,27 @@ def test_http_to_service_to_response(request_data):
     assert len(service.requests) == 1 and service.requests[0].principal.account_id == 7
 
 
+def test_business_context_applies_only_to_the_next_message_including_history(request_data):
+    prompt = {"role": "ASSISTANT", "content": "사업자 등록 번호를 알려 주세요."}
+    reply = {"role": "USER", "content": "1234567891"}
+    other = {"role": "ASSISTANT", "content": "다른 질문이 있나요?"}
+    service = FakeAgentService(AssistantAgentResponse.model_validate(response_data()))
+    with TestClient(create_app(settings=SETTINGS, assistant_agent_service=service)) as client:
+        request_data.update(message="1234567891", history=[prompt, reply, other])
+        response = client.post(PATH, json=request_data)
+        assert response.status_code == 200
+        assert service.requests[-1].message == "1234567891"
+        assert [item.content for item in service.requests[-1].history] == [
+            prompt["content"], "[사업자등록번호]", other["content"],
+        ]
+        request_data.update(message="1234567890입니다.", history=[prompt])
+        assert client.post(PATH, json=request_data).status_code == 200
+        assert service.requests[-1].message == "[사업자등록번호]입니다."
+        request_data.update(message="1234567891", history=[])
+        assert client.post(PATH, json=request_data).status_code == 200
+        assert service.requests[-1].message == "1234567891"
+
+
 @pytest.mark.parametrize("mutation", [
     {"message": " "}, {"schemaVersion": "govbiz-assistant-v1"}, {"helpEntries": []}, {"principal": {"accountId": 7}},
     {"session": {"authenticated": False, "hasCompany": False}}, {"extra": 1},

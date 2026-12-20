@@ -126,8 +126,11 @@ class AssistantMessageService(
     private fun toRequest(account: Account?, question: AssistantQuestion): AiAssistantAnswerRequest =
         AiAssistantAnswerRequest(
             SCHEMA_VERSION,
-            AiPiiMaskingHelper.mask(question.message).take(MESSAGE_MAX),
-            question.history.map { AiAssistantHistoryMessage(it.role.name, AiPiiMaskingHelper.mask(it.content).take(HISTORY_MAX)) },
+            AiPiiMaskingHelper.mask(question.message, previousMessage = question.history.lastOrNull()?.content).take(MESSAGE_MAX),
+            question.history.mapIndexed { index, item ->
+                val previous = question.history.getOrNull(index - 1)?.content
+                AiAssistantHistoryMessage(item.role.name, AiPiiMaskingHelper.mask(item.content, previousMessage = previous).take(HISTORY_MAX))
+            },
             AiAssistantSession(account != null, account?.company != null),
             AiAssistantContext(question.context.route, question.context.programSelected),
             question.helpEntries.map {
