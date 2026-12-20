@@ -146,6 +146,73 @@ class PlatformPromotionTests(unittest.TestCase):
         self.sleep.assert_not_called()
         self.push.assert_not_called()
 
+    def test_only_healthy_or_progressing_is_accepted_for_unchanged_required_apps(self):
+        status = self.apps["govbiz-data-redis"]["status"]
+        for health, code in (
+            ({"status": "Missing"}, "PLATFORM_MISSING"),
+            ({"status": "Suspended"}, "PLATFORM_SUSPENDED"),
+            ({"status": "Unknown"}, "PLATFORM_UNKNOWN"),
+            ({"status": "Unexpected"}, "PLATFORM_UNKNOWN"),
+            ({}, "PLATFORM_UNKNOWN"),
+            (None, "PLATFORM_UNKNOWN"),
+        ):
+            with self.subTest(health=health), patch.dict(status, health=health):
+                with self.assertRaises(gitops.GitOpsDiagnosticError) as error:
+                    gitops.verify_platform(self.sha)
+                self.assertEqual(error.exception.details["code"], code)
+        self.sleep.assert_not_called()
+        self.verify.assert_not_called()
+
+    def test_unchanged_progressing_apps_wait_in_parallel_for_healthy(self):
+        names = ("govbiz-data-redis", "govbiz-data-qdrant")
+        for name in names:
+            self.apps[name]["status"]["health"]["status"] = "Progressing"
+
+        def recover(seconds):
+            self.assertEqual(seconds, 15)
+            self.apps[names[self.sleep.call_count - 1]]["status"]["health"]["status"] = "Healthy"
+
+        self.sleep.side_effect = recover
+        gitops.verify_platform(self.sha)
+        self.assertEqual(self.verify.call_args.args[3], {"redis", "qdrant"})
+        self.assertCountEqual([c.args[2] for c in self.get.call_args_list[10:]], names * 2)
+        self.assertEqual(self.check.call_count, 2)
+
+    def test_progressing_stops_immediately_if_health_becomes_missing(self):
+        health = self.apps["govbiz-api-gateway"]["status"]["health"]
+        health["status"] = "Progressing"
+        self.sleep.side_effect = lambda seconds: health.update(status="Missing")
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "PLATFORM_MISSING"):
+            gitops.verify_platform(self.sha)
+        self.sleep.assert_called_once_with(15)
+        self.assertEqual(self.get.call_count, 11)
+
+    def test_progressing_has_one_30_minute_deadline_and_cannot_pass_late(self):
+        health = self.apps["govbiz-data-core-mysql"]["status"]["health"]
+        health["status"] = "Progressing"
+        with patch.object(gitops.time, "monotonic", side_effect=[0, 1797, 1800]):
+            with self.assertRaisesRegex(ValueError, "timed out"):
+                gitops.verify_platform(self.sha)
+        self.sleep.assert_called_once_with(3)
+        self.sleep.side_effect = lambda seconds: health.update(status="Healthy")
+        with patch.object(gitops.time, "monotonic", side_effect=[0, 1780, 1795, 1801]):
+            with self.assertRaisesRegex(ValueError, "timed out"):
+                gitops.verify_platform(self.sha)
+        self.assertNotIn("platform_verified", self.log.getvalue())
+
+    def test_unchanged_optional_apps_warn_for_all_nonhealthy_states(self):
+        for state in ("Progressing", "Missing", "Unknown", "Suspended", None, "Unrecognized"):
+            with self.subTest(state=state):
+                self.log.seek(0)
+                self.log.truncate()
+                for name in ("govbiz-evaluation-prefect", "govbiz-observability"):
+                    self.apps[name]["status"]["health"] = {"status": state}
+                gitops.verify_platform(self.sha)
+                self.assertEqual(self.log.getvalue().count("::warning "), 2)
+                self.assertIn("platform_verified", self.log.getvalue())
+        self.sleep.assert_not_called()
+        self.verify.assert_not_called()
+
     def test_unchanged_prefect_and_langfuse_warn_and_allow_other_checks(self):
         self.tags["redis"] = ((42, 1), self.revisions["redis"])
         for name in ("govbiz-evaluation-prefect", "govbiz-observability"):

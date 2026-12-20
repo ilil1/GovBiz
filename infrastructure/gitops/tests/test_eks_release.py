@@ -292,6 +292,8 @@ class EksReleaseTests(unittest.TestCase):
         self.assertIn("needs.platform_check.result == 'success'", web["if"])
         self.assertNotIn("skipped", web["if"])
         self.assertEqual(platform_check["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
+        # Leave time for runner setup and CI checks outside the shared 30-minute wait.
+        self.assertGreater(int(platform_check["timeout-minutes"]), 30)
         self.assertEqual(platform_check["runs-on"], backend["runs-on"])
         self.assertEqual(platform_check["permissions"], {"contents": "read", "actions": "read"})
         self.assertNotIn("VERCEL_TOKEN", platform_check["env"])

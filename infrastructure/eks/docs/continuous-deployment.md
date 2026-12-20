@@ -68,12 +68,14 @@ flowchart LR
     L --> W
     W --> Y[CodeBuild · 플랫폼 10개의 Argo CD 상태 병렬 조회]
     M & N --> Y
-    Y --> AA{변경 없는 필수 인프라 Degraded}
-    AA -->|예| AB[웹 전환 차단]
-    AA -->|아니요| Z{이번 배포 또는 동기화 실패·미완료 대상}
+    Y --> AA{변경 없이 동기화에 성공한 필수 인프라}
+    AA -->|Healthy| Z{이번 배포 또는 동기화 실패·미완료 대상}
+    AA -->|Progressing| X
+    AA -->|그 외 또는 상태 누락| AB[웹 전환 차단]
     Z -->|있음| X[CodeBuild · 해당 플랫폼의 상태와 배포 리비전 병렬 확인]
     Z -->|없음| K
-    X -->|성공| K[Vercel 빌드 · CI 재확인 · promote]
+    X -->|실패 또는 30분 초과| AB
+    X -->|모두 Healthy · 검증 성공| K[Vercel 빌드 · CI 재확인 · promote]
 ```
 
 [`eks-release.yml`](../../../.github/workflows/eks-release.yml)은 기존 CI 5개의 완료 이벤트를 받는다.
@@ -95,15 +97,19 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 - 최신 배포 태그의 실행 ID가 현재 GitHub Actions 실행 ID와 같으면 검증한다. 같은 실행의 재시도도 포함한다.
 - 이전 배포는 동기화가 실패했거나 진행 중인 경우, 결과가 누락된 경우, 현재 또는 마지막 동기화 리비전이 배포 태그와 다른 경우에 검증한다.
-- 변경 없이 최신 리비전의 동기화에 성공했고 진행 중인 작업이 없는 대상은 첫 조회에서 아래 정책을 적용한다. 추가 조회는 하지 않는다.
+- 변경 없이 최신 리비전의 동기화에 성공했고 진행 중인 작업이 없는 대상은 첫 조회에서 아래 정책을 적용한다.
 - 예를 들어 Redis 동기화가 실패한 뒤 Gateway를 변경했다면 두 대상만 검증한다. Redis가 이미 해당 리비전으로 복구됐다면 Gateway만 검증한다.
 
-| 변경되지 않은 대상 | Argo CD가 `Degraded`로 보고할 때 |
-| --- | --- |
-| API Gateway, Core·Catalog·Ops MySQL, Redis, Elasticsearch, RabbitMQ, Qdrant | `PLATFORM_DEGRADED`와 해당 Application 이름을 남기고 웹 빌드 전에 차단한다. |
-| Prefect Server, Langfuse | GitHub Actions에 각각 경고를 표시하고 나머지 검증을 계속한다. |
+| Argo CD 상태 | 필수 인프라 8개 | Prefect Server·Langfuse |
+| --- | --- | --- |
+| `Healthy` | 통과 | 통과 |
+| `Progressing` | 대기 대상에 포함하고 `Healthy`가 될 때까지 확인 | 경고만 표시 |
+| `Degraded` · `Missing` · `Suspended` · `Unknown` | 즉시 차단 | 경고만 표시 |
+| 상태 누락 또는 인식할 수 없는 값 | `Unknown`으로 처리하고 차단 | `Unknown` 경고 |
 
-최초 설치와 변경·실패·미완료 대상에는 경고 예외가 없다. Prefect Server와 Langfuse도 이때는 `Healthy`를 충족해야 한다. 변경되지 않은 대상의 상태는 첫 조회 시점 기준이다.
+필수 인프라는 API Gateway, Core·Catalog·Ops MySQL, Redis, Elasticsearch, RabbitMQ, Qdrant다. 대기 중이던 필수 인프라가 `Progressing`에서 `Missing` 등으로 바뀌어도 즉시 중단한다. 첫 조회에서 이미 정상인 미변경 대상은 반복 조회하지 않는다.
+
+최초 설치와 변경·실패·미완료 대상은 기존 동기화 검증을 유지한다. 이 경우 Prefect Server와 Langfuse도 `Healthy`가 되어야 한다. Application 조회 자체가 실패하면 경고 예외를 적용하지 않는다.
 
 | 대상 | 현재 상태와 마지막 동기화 결과에서 확인하는 리비전 |
 | --- | --- |
@@ -113,7 +119,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 1. 배포 입력이 이번 소스와 같으면 이전 커밋의 태그도 유효하다. 태그 누락이나 입력 불일치는 웹 전환을 차단한다.
 2. 실제 Application의 프로젝트·소스·배포 대상이 Git 선언과 일치해야 한다. 선택된 대상이 모두 같은 조회 회차에서 `Synced`, `Healthy`, `Succeeded`이고 진행 중인 작업이 없어야 한다.
-3. 미완료 대상이 있으면 15초 후 선택된 대상을 다시 확인한다. 최대 30분간 기다리며 대상 리비전의 최종 실패, 조회 오류 또는 최신 main·필수 CI 검증 실패 시 웹 빌드를 시작하지 않는다. 기존 운영 도메인은 유지하며 이미 반영한 EKS 변경은 자동으로 되돌리지 않는다.
+3. 미완료 대상이 있으면 15초 후 선택된 대상을 다시 확인한다. 전체 대상에 공통으로 최대 30분을 허용하며, 대상 리비전의 최종 실패, 조회 오류 또는 최신 main·필수 CI 검증 실패 시 웹 빌드를 시작하지 않는다. 기존 운영 도메인은 유지하며 이미 반영한 EKS 변경은 자동으로 되돌리지 않는다.
 
 검증 작업은 GitHub 저장소와 EKS를 읽기 전용으로 조회한다. 별도 성공 태그를 발행하거나 Argo CD에 재동기화를 요청하지 않는다.
 `platform_check`가 실패하거나 생략되면 웹을 전환하지 않는다. Cluster Autoscaler는 AWS 준비에 따라 설치를 보류할 수 있어 제외한다.
