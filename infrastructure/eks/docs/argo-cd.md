@@ -160,10 +160,14 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 CodeBuild는 필수 CI를 통과한 커밋에서 [서비스별 Base](../../gitops/applications/base/)와 [EKS Overlay](../../gitops/applications/overlays/eks/)를 읽습니다.
 [Infra CI](../../../.github/workflows/infra-ci.yml)는 [상위 Kustomization](../../gitops/applications/overlays/eks/kustomization.yaml)에서 다섯 서비스의 리소스, HPA·PDB, 환경변수와 Ops·실행기의 유료 평가 설정을 함께 검사합니다.
 기존 설치를 확인할 때 CodeBuild는 Kustomize를 실행하지 않습니다. 대상 커밋의 서비스별 `kustomization.yaml`과 `hpa.yaml`에서 유료 평가 모드와 복제본 범위를 읽습니다. CI는 이 값이 렌더링 결과와 일치하는지도 검사합니다. 배포 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
-배포 커밋에는 선택한 서비스의 Base와 Overlay를 원래 경로에 보관합니다. 태그의 서비스별 Kustomization에 이미지 digest와 소스 SHA를 고정하고, 평가 배포는 해당 훅을 맡은 서비스에만 `hooks.yaml`을 연결합니다. PreSync에서 마이그레이션을 처리하므로 기본 마이그레이션 Job은 중복 실행하지 않습니다.
+배포 커밋에는 선택한 서비스의 Base와 Overlay를 원래 경로에 보관합니다. 태그의 서비스별 Kustomization에 이미지 digest와 소스 SHA를 고정하고, 평가 배포는 해당 훅을 맡은 서비스에만 `hooks.yaml`을 연결합니다. Ops를 배포할 때는 PreSync에서 마이그레이션을 처리하므로 기본 마이그레이션 Job은 중복 실행하지 않습니다.
 
 태그 생성 단계에서는 배포 대상의 Base와 Overlay만 서비스별로 렌더링합니다. 같은 프로세스에서 해당 서비스의 파일 내용이 같으면 원본 렌더링 결과를 재사용합니다.
 평가 실행기만 배포할 때는 PreSync·PostSync에 필요한 마이그레이션 Job과 환경 설정을 얻기 위해 Ops 원본도 렌더링합니다. 훅은 설치된 Ops 이미지를 사용하며 Ops Deployment나 Ops 태그는 발행하지 않습니다.
+이때 PreSync는 `argo_release prepare --release <태그> --runner-only`로 평가 접수를 중지하고 진행 중인 평가가 없는지 확인합니다.
+접수 상태와 감사 이력은 기록하되, DB 스키마는 읽기 전용으로 확인합니다. 마이그레이션과 운영 프롬프트 초기화는 생략합니다.
+빈 DB에서는 초기 설치를 시도하지 않습니다. 접수 중지 후 검사에 실패하면 중지를 유지하고, 같은 태그로 재시도할 수 있습니다.
+PostSync는 기존처럼 평가 환경을 검증한 뒤 해당 배포가 중지한 접수만 복원합니다.
 최초 설치에서는 다섯 서비스를 모두 배포합니다. 발행 전에는 배포 커밋에 담을 파일만 별도 경로에 놓고 선택한 서비스의 최종 Overlay를 각각 한 번 렌더링합니다.
 예를 들어 Core만 바뀌면 Core 원본과 이미지 digest·소스 SHA를 반영한 최종 Core 설정을 각각 한 번 렌더링합니다. 예상과 다른 리소스가 생기거나 PDB가 빠지면 태그를 발행하지 않습니다.
 이후 Argo CD가 서비스 태그에서 해당 Overlay를 읽어 클러스터에 적용합니다.

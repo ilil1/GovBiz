@@ -105,6 +105,9 @@ def affected_jobs(paths):
             if not path.startswith("backend/catalog-service/src/test/"):
                 add("llmops-ci.yml")
         elif path.startswith("backend/ops-service/"):
+            if path == "backend/ops-service/apps/health/management/commands/argo_release.py":
+                # Check the generated EKS hook arguments together with the Django command.
+                add("infra-ci.yml", "kubernetes-manifests")
             add("ops-ci.yml")
             add("llmops-ci.yml")
         elif path.startswith("packages/govbiz-ai-runtime/"):

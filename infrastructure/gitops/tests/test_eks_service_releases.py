@@ -112,6 +112,7 @@ class ServiceReleases(unittest.TestCase):
             (["catalog-service"], {}),
             ([gitops.OPS], {gitops.OPS: ["prepare", "resume"]}),
             ([gitops.RUNNER], {gitops.RUNNER: ["prepare", "resume"]}),
+            ([gitops.OPS, gitops.RUNNER], {gitops.OPS: ["prepare"], gitops.RUNNER: ["resume"]}),
             (gitops.ORDER, {gitops.OPS: ["prepare"], gitops.RUNNER: ["resume"]}),
         ]
         for selected, phases in cases:
@@ -157,7 +158,11 @@ class ServiceReleases(unittest.TestCase):
                     for job in jobs:
                         container, = job["spec"]["template"]["spec"]["containers"]
                         self.assertEqual(container["image"], record["images"][gitops.OPS])
-                        self.assertEqual(container["command"][-1], TAG)
+                        phase = job["metadata"]["name"].split("-")[-1]
+                        expected = ["python", "manage.py", "argo_release", phase, "--release", TAG]
+                        if phase == "prepare" and gitops.OPS not in selected:
+                            expected.append("--runner-only")
+                        self.assertEqual(container["command"], expected)
                         self.assertEqual(job["metadata"]["namespace"], "govbiz-msa")
                     for row in rows:
                         key = (row["kind"], row["metadata"]["namespace"], row["metadata"]["name"])

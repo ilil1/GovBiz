@@ -267,6 +267,8 @@ class IncrementalReleaseTests(unittest.TestCase):
         for job in jobs:
             container, = job["spec"]["template"]["spec"]["containers"]
             self.assertEqual(container["image"], receipt(self.sha)["images"][OPS])
+            phase = job["metadata"]["annotations"]["argocd.argoproj.io/hook"]
+            self.assertEqual("--runner-only" in container["command"], phase == "PreSync")
 
     def test_first_install_preserves_complete_publication_before_registration(self):
         self.sha = "a" * 40

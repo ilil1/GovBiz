@@ -8,6 +8,7 @@ from django.db import connection, transaction
 
 from apps.evaluations.admission import change_admission, lock_admission
 from apps.evaluations.models import EvaluationAdmissionChange, EvaluationRun
+from apps.health.schema import schema_is_ready
 
 ACTOR = "local-argo-release"
 ACTIVE = (
@@ -35,7 +36,7 @@ def own_pause(state, pause):
         )
 
 
-def prepare(release):
+def prepare(release, *, runner_only=False):
     pause_id, resume_id = identity(release)
     with transaction.atomic():
         state = lock_admission()
@@ -68,7 +69,11 @@ def prepare(release):
         raise CommandError(
             "Active evaluations remain; admission stays paused. Retry after they finish."
         )
-    call_command("bootstrap_ops", "--migrate")
+    if runner_only:
+        if not schema_is_ready():
+            raise CommandError("Ops schema is not ready for the runner.")
+    else:
+        call_command("bootstrap_ops", "--migrate")
     with transaction.atomic():
         state = lock_admission()
         own_pause(state, EvaluationAdmissionChange.objects.get(pk=pause_id))
@@ -96,20 +101,27 @@ def resume(release):
 
 
 class Command(BaseCommand):
-    help = "Argo PreSync: pause/drain/migrate; PostSync: restore this release's admission state."
+    help = "Pause and drain evaluations, check or migrate Ops, then restore admission."
 
     def add_arguments(self, parser):
         parser.add_argument("phase", choices=("prepare", "resume"))
         parser.add_argument("--release", required=True)
+        parser.add_argument(
+            "--runner-only",
+            action="store_true",
+            help="Check the EKS runner schema without initializing Ops.",
+        )
 
     def handle(self, *args, **options):
         tag = options["release"]
         pause_id, _ = identity(tag)
-        if (
-            options["phase"] == "prepare"
-            and tag.startswith("govbiz-eks/")
-            and not connection.introspection.table_names(include_views=True)
-        ):
+        runner_only = options.get("runner_only", False)
+        eks_prepare = options["phase"] == "prepare" and tag.startswith("govbiz-eks/")
+        if runner_only and not eks_prepare:
+            raise CommandError("--runner-only requires an EKS prepare hook.")
+        if eks_prepare and not connection.introspection.table_names(include_views=True):
+            if runner_only:
+                raise CommandError("Runner deployment requires an initialized Ops database.")
             # On first install there is no admission table to lock yet.
             call_command(
                 "migrate_deployment",
@@ -122,5 +134,7 @@ class Command(BaseCommand):
         if options["phase"] == "resume":
             # Read-only checks of new artifacts and Prefect registration. No model calls.
             call_command("check_evaluation_runtime")
-        (prepare if options["phase"] == "prepare" else resume)(options["release"])
+            resume(tag)
+        else:
+            prepare(tag, runner_only=runner_only)
         self.stdout.write("Argo release admission phase completed.")

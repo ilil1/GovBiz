@@ -12,7 +12,9 @@
 마이그레이션이 끝난 뒤 Langfuse에 운영 이력이 없을 때만 기본 프롬프트를 v1으로 등록한다.
 기존 이력에서 `production` 라벨이 누락됐거나 연결에 실패하면 배포를 중단한다.
 비활성 환경과 DB 전용 유지보수에서는 `migrate_deployment`만 실행한다.
-Argo 자동 배포에서는 `ops-service-release-prepare`가 초기화 Job을 대신한다.
+Argo에서 Ops를 배포하면 `ops-service-release-prepare`가 초기화 Job을 대신한다.
+EKS 평가 실행기 단독 배포에서는 `evaluation-runner-release-prepare`가 접수를 중지하고 활성 평가가 없는지 확인한 후
+`--runner-only` 경로로 스키마를 조회한다. 접수 상태와 감사 이력 외에 DB 스키마와 운영 프롬프트를 변경하지 않는다.
 
 - 앱 컨테이너는 Gunicorn만 실행한다. 시작할 때 migration을 숨겨서 실행하지 않는다.
 - `migrate_deployment`는 전진 migration을 수행한다. DB 이름으로 구분한

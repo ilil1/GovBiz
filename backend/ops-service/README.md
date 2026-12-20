@@ -338,7 +338,7 @@ v1으로 등록합니다. 변경자는 `ops-bootstrap`입니다. 모델 호출�
 
 - 통합·평가용 Compose는 `ops-bootstrap`에서 로컬 DB를 준비한 뒤 실행합니다. 기존 DB에서도 운영 버전을 확인합니다.
   단독 Ops Compose에서는 별도 마이그레이션 후 `ops-bootstrap`이 프롬프트만 확인합니다.
-- Kubernetes는 배포 전 Job에서 `bootstrap_ops --migrate`로 DB 마이그레이션을 마친 뒤 확인합니다.
+- Kubernetes에서 Ops를 배포할 때는 배포 전 Job에서 `bootstrap_ops --migrate`로 DB 마이그레이션을 마친 뒤 확인합니다.
   Argo CD에서는 `ops-service-release-prepare`가 같은 절차를 실행합니다.
 - 기존 운영 버전은 재배포하거나 코드의 기본 지시문을 바꿔도 유지됩니다. 같은 Ops MySQL을 쓰는
   초기화 작업은 환경별 잠금을 얻은 뒤 다시 조회하므로 동시에 시작해도 중복 등록하지 않습니다.
@@ -1374,7 +1374,10 @@ Kubernetes는 같은 이미지의 PreSync Job을 사용합니다.
 `govbiz-eks/*` 태그를 사용합니다. EKS의 첫 PreSync에서 테이블과 뷰가 모두 없는 경우에만
 `migrate_deployment`가 MySQL 잠금 아래 스키마를 생성하고 해당 태그로 평가 접수를 중지합니다.
 이후 `bootstrap_ops`가 운영 프롬프트를 준비합니다. 기존 DB의 평가 보호 절차와 PostSync의 접수 재개 조건은 유지합니다.
-기존 `local_release` 명령은 호환 진입점으로 유지합니다.
+EKS 평가 실행기만 배포하는 경우에는 설치된 Ops 이미지의 `argo_release prepare --release <태그> --runner-only`를 사용합니다.
+접수 중지와 감사 기록은 유지하고 진행 중인 평가가 없으면 `schema_is_ready()`로 마이그레이션 이력과 테이블·컬럼을 조회합니다.
+빈 DB나 준비되지 않은 스키마에서는 배포를 중단합니다. 마이그레이션과 운영 프롬프트 초기화는 실행하지 않습니다.
+이 옵션은 EKS PreSync에서만 허용합니다. PostSync와 로컬 `local_release`의 동작은 그대로 유지합니다.
 
 ## Python을 호스트에서 실행
 

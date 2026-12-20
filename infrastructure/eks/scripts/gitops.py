@@ -324,7 +324,10 @@ def bundle(root, record, tag, kubectl="kubectl"):
             phase = hook["metadata"]["name"].removeprefix(OPS + "-release-")
             owner = owners[phase]
             hook["metadata"]["name"] = owner + "-release-" + phase
-            hook["spec"]["template"]["spec"]["containers"][0]["image"] = images[OPS]
+            container = hook["spec"]["template"]["spec"]["containers"][0]
+            container["image"] = images[OPS]
+            if phase == "prepare" and owner == RUNNER:
+                container["command"].append("--runner-only")
             workloads[owner].append(hook)
 
     result = {"release-record.json": encoded({**record, "tag": tag})}

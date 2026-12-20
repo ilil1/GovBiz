@@ -4,7 +4,7 @@ from unittest.mock import call, patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
-from django.core.management import CommandError
+from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase
 
 from apps.evaluations.admission import change_admission, status
@@ -135,6 +135,54 @@ class LocalReleaseDatabaseTests(TestCase):
 class EksReleaseUnitTests(LocalReleaseUnitTests):
     tag = "govbiz-eks/v1.100.1"
 
+    def test_runner_only_rejects_empty_database_and_invalid_hook_scope(self):
+        with (
+            patch.object(release, "connection") as db,
+            patch.object(release, "call_command") as commands,
+            patch.object(release, "prepare") as prepare,
+        ):
+            db.introspection.table_names.return_value = []
+            for phase, tag, reason in (
+                ("prepare", self.tag, "initialized Ops"),
+                ("prepare", TAG, "EKS prepare"),
+                ("resume", self.tag, "EKS prepare"),
+            ):
+                with (
+                    self.subTest(phase=phase, tag=tag),
+                    self.assertRaisesRegex(CommandError, reason),
+                ):
+                    call_command("argo_release", phase, "--release", tag, "--runner-only")
+            prepare.assert_not_called()
+            commands.assert_not_called()
+
+    def test_runner_only_drains_then_checks_schema_without_bootstrap(self):
+        pause = SimpleNamespace(version=3, actor="eks-argo-release")
+        with (
+            patch.object(release, "connection") as db,
+            patch.object(release.transaction, "atomic", side_effect=nullcontext),
+            patch.object(
+                release, "lock_admission", return_value=SimpleNamespace(version=3, accepting=False)
+            ),
+            patch.object(release.EvaluationAdmissionChange.objects, "filter") as changes,
+            patch.object(release.EvaluationAdmissionChange.objects, "get", return_value=pause),
+            patch.object(release.EvaluationRun.objects, "filter") as runs,
+            patch.object(release, "schema_is_ready", side_effect=[False, True]) as check,
+            patch.object(release, "call_command") as commands,
+        ):
+            db.introspection.table_names.return_value = ["django_migrations"]
+            changes.return_value.exists.return_value = False
+            changes.return_value.first.return_value = pause
+            runs.return_value.exists.side_effect = [True, False, False]
+            args = ("argo_release", "prepare", "--release", self.tag, "--runner-only")
+            with self.assertRaisesRegex(CommandError, "Active evaluations"):
+                call_command(*args)
+            check.assert_not_called()
+            with self.assertRaisesRegex(CommandError, "schema is not ready"):
+                call_command(*args)
+            call_command(*args)
+            self.assertEqual(check.call_count, 2)
+            commands.assert_not_called()
+
     def test_empty_database_migrates_and_pauses_before_initializing_prompts(self):
         with (
             patch.object(release, "connection") as db,
@@ -165,7 +213,7 @@ class EksReleaseUnitTests(LocalReleaseUnitTests):
         ):
             db.introspection.table_names.return_value = ["django_migrations"]
             release.Command().handle(phase="prepare", release=self.tag)
-        existing.assert_called_once_with(self.tag)
+        existing.assert_called_once_with(self.tag, runner_only=False)
         run.assert_not_called()
 
 
@@ -180,4 +228,23 @@ class EksReleaseDatabaseTests(LocalReleaseDatabaseTests):
         with self.assertRaisesRegex(CommandError, "Another Argo release"):
             release.prepare(TAG)
         release.resume(self.tag)
+        self.assertTrue(status()["accepting"])
+
+    @patch.object(release, "call_command")
+    def test_runner_retry_keeps_pause_until_postsync_checks_pass(self, commands):
+        args = ("argo_release", "prepare", "--release", self.tag, "--runner-only")
+        with patch.object(release, "schema_is_ready", return_value=False):
+            with self.assertRaisesRegex(CommandError, "schema is not ready"):
+                call_command(*args)
+        self.assertFalse(status()["accepting"])
+        call_command(*args)
+        self.assertEqual(EvaluationAdmissionChange.objects.count(), 1)
+        commands.assert_not_called()
+        commands.side_effect = CommandError("runtime failed")
+        with self.assertRaisesRegex(CommandError, "runtime failed"):
+            call_command("argo_release", "resume", "--release", self.tag)
+        self.assertFalse(status()["accepting"])
+        commands.side_effect = None
+        call_command("argo_release", "resume", "--release", self.tag)
+        self.assertEqual(commands.call_args_list, [call("check_evaluation_runtime")] * 2)
         self.assertTrue(status()["accepting"])
