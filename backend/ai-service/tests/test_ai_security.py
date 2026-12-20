@@ -1,12 +1,13 @@
+import asyncio
 import base64
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app import cheezone
+from app import ai_guardrails, cheezone
 from app.ai_security import SecurityMetricsMiddleware, inspect_text, security_summary
 from app.assistant_agent.models import SavedProgramChunkRef, SavedProgramDocument
 from app.assistant_agent.tools import _package
@@ -133,9 +134,9 @@ def test_success_counts_one_check_per_group_without_text_or_cross_request_carryo
 
 
 @pytest.mark.anyio
-async def test_concurrent_requests_keep_their_own_counts():
-    import asyncio
-    from unittest.mock import AsyncMock
+async def test_concurrent_requests_keep_their_own_counts(monkeypatch):
+    analyze = Mock(wraps=ai_guardrails._analyzer.analyze)
+    monkeypatch.setattr(ai_guardrails._analyzer, "analyze", analyze)
 
     async def app(scope, receive, send):
         for _ in range(scope["times"]):
@@ -152,6 +153,63 @@ async def test_concurrent_requests_keep_their_own_counts():
         [{**observed("tool"), "presidio": 1}],
         [{"stage": "tool", "checks": 3, "nemo": 3, "presidio": 3, "joint": 3, "cheezone": 3, "cheezoneMs": 69}],
     ]
+    # 탐지 결과가 없는 문구도 요청마다 두 종류를 각각 한 번씩만 검사한다.
+    assert analyze.call_count == 4
+
+
+@pytest.mark.anyio
+async def test_parallel_tools_share_detection_but_record_each_mask(monkeypatch):
+    analyze = Mock(wraps=ai_guardrails._analyzer.analyze)
+    monkeypatch.setattr(ai_guardrails._analyzer, "analyze", analyze)
+    text = "계좌번호 111-222-333333"
+
+    async def app(scope, receive, send):
+        results = await asyncio.gather(_package([text, text]), _package([text]))
+        assert [data for _, data in results] == [["계좌번호 [계좌번호]"] * 2, ["계좌번호 [계좌번호]"]]
+        await send({"type": "http.response.start", "status": 200})
+
+    send = AsyncMock()
+    await SecurityMetricsMiddleware(app)({"type": "http"}, AsyncMock(), send)
+    analyze.assert_called_once_with(text=text, language="ko")
+    assert ai_guardrails.request_pii.get() is None
+    rows = json.loads(dict(send.await_args.args[0]["headers"])[b"x-govbiz-ai-security"])
+    assert rows == [{"stage": "tool", "checks": 2, "nemo": 2, "presidio": 2, "joint": 2,
+                     "masked": 2, "bankAccount": 2, "cheezone": 2, "cheezoneMs": 46}]
+
+
+@pytest.mark.anyio
+async def test_request_pii_cache_keeps_masking_options_and_excerpt_offsets_independent():
+    async def app(scope, receive, send):
+        mask = ai_guardrails.mask_tool_text
+        text = "연락처 demo@example.invalid"
+        assert mask(text, span=(7, 11)) == "[이메일]"
+        assert mask(text) == "연락처 [이메일]"
+        assert mask("1110000000", compact=False) == "1110000000"
+        assert mask("1110000000") == "[사업자등록번호]"
+        assert mask("1110000000", compact=False) == "1110000000"
+
+    await SecurityMetricsMiddleware(app)({"type": "http"}, AsyncMock(), AsyncMock())
+
+
+@pytest.mark.anyio
+async def test_failed_detection_is_not_reused_and_request_error_clears_cache(monkeypatch):
+    analyze = Mock(side_effect=[RuntimeError("model unavailable"), []])
+    monkeypatch.setattr(ai_guardrails._analyzer, "analyze", analyze)
+
+    async def app(scope, receive, send):
+        scope["cache"] = ai_guardrails.request_pii.get()
+        with pytest.raises(RuntimeError, match="model unavailable"):
+            ai_guardrails.personal_data("신청 안내")
+        assert ai_guardrails.personal_data("신청 안내") == []
+        assert scope["cache"]
+        raise RuntimeError("request failed")
+
+    scope = {"type": "http"}
+    with pytest.raises(RuntimeError, match="request failed"):
+        await SecurityMetricsMiddleware(app)(scope, AsyncMock(), AsyncMock())
+    assert analyze.call_count == 2
+    assert not scope["cache"]
+    assert ai_guardrails.request_pii.get() is None
 
 
 def test_detection_only_keeps_answer_and_block_counts_private(detection, caplog):
@@ -305,8 +363,6 @@ async def test_only_live_documents_and_sanitized_tool_text_reach_cheezone(detect
 
 @pytest.mark.anyio
 async def test_cheezone_omits_identifiers_but_keeps_text_in_nested_documents(detection, monkeypatch):
-    from app import ai_guardrails
-
     nemo = AsyncMock(return_value=True)
     monkeypatch.setattr(ai_guardrails, "allows_text", nemo)
     reference = SavedProgramChunkRef(id="a" * 64, contentHash="b" * 64)

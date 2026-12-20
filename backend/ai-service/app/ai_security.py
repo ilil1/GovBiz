@@ -53,6 +53,8 @@ class SecurityMetricsMiddleware:
         review_token = _review.set(review)
         state = getattr(scope.get("app"), "state", None)
         engine_token = ai_guardrails.request_rails.set(getattr(state, "security_rails", None))
+        pii_cache = {}
+        pii_token = ai_guardrails.request_pii.set(pii_cache)
 
         async def with_metrics(message: Message) -> None:
             if message["type"] == "http.response.start" and checks:
@@ -89,6 +91,8 @@ class SecurityMetricsMiddleware:
         try:
             await self.app(scope, receive, with_metrics)
         finally:
+            pii_cache.clear()
+            ai_guardrails.request_pii.reset(pii_token)
             for _, _, task, _ in scans:
                 task.cancel()
             _scans.reset(scan_token)

@@ -2,14 +2,17 @@
 import asyncio
 import json
 import os
+from concurrent.futures import Future
 from contextvars import ContextVar
+from copy import deepcopy
+from hashlib import sha256
 
 # 서비스 데이터와 실행 통계를 외부로 전송하지 않는다.
 os.environ["NEMO_GUARDRAILS_NO_USAGE_STATS"] = "1"
 
 from nemoguardrails import Guardrails, RailsConfig
 from nemoguardrails.rails.llm.options import RailStatus, RailType
-from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer, RecognizerRegistry
+from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer, RecognizerRegistry, RecognizerResult
 from presidio_analyzer.nlp_engine import NoOpNlpEngine
 from app.korean_pii import KoreanPiiRecognizer, TYPES
 from presidio_anonymizer import AnonymizerEngine
@@ -117,18 +120,45 @@ _analyzer = AnalyzerEngine(
 )
 
 
-def personal_data(text: str):
+request_pii: ContextVar[dict[tuple[bytes, bool], Future[list[RecognizerResult]]] | None] = ContextVar(
+    "request_pii", default=None,
+)
+
+
+def _detect(text: str, compact: bool) -> list[RecognizerResult]:
     hits = _analyzer.analyze(text=text, language="ko")
     # 13자리 계좌번호처럼 같은 위치에 두 형식이 일치하면 계좌 문맥을 우선한다.
     accounts = {(h.start, h.end) for h in hits if h.entity_type == "BANK_ACCOUNT"}
-    return [h for h in hits if h.entity_type == "BANK_ACCOUNT" or (h.start, h.end) not in accounts]
+    findings = [h for h in hits if h.entity_type == "BANK_ACCOUNT" or (h.start, h.end) not in accounts]
+    if compact:
+        findings.extend(_compact_business.analyze(text, _compact_business.supported_entities))
+    return findings
+
+
+def personal_data(text: str, *, compact: bool = False) -> list[RecognizerResult]:
+    cache = request_pii.get()
+    if cache is None:
+        return _detect(text, compact)
+
+    # 원문 대신 전체 문자열의 해시와 사업자번호 검사 조건만 키로 사용한다.
+    key = (sha256(text.encode("utf-8")).digest(), compact)
+    # 병렬 도구의 작업 스레드가 같은 키를 만나면 먼저 등록한 검사만 실행한다.
+    pending = Future()
+    result = cache.setdefault(key, pending)
+    if result is pending:
+        try:
+            pending.set_result(_detect(text, compact))
+        except BaseException as error:
+            cache.pop(key, None)
+            pending.set_exception(error)
+            raise
+    # 발췌 시 문자 위치를 수정하므로 다른 호출과 결과 객체를 공유하지 않는다.
+    return deepcopy(result.result())
 
 
 def mask_tool_text(text: str, *, span: tuple[int, int] | None = None,
                    kinds: set[str] | None = None, compact: bool = True) -> str:
-    findings = personal_data(text)
-    if compact:
-        findings.extend(_compact_business.analyze(text, _compact_business.supported_entities))
+    findings = personal_data(text, compact=compact)
     if kinds is not None:
         kinds.update(hit.entity_type for hit in findings)
     if span is not None:
