@@ -47,7 +47,8 @@ from repository import Fork
 
 OPS = "ops-service"
 RUNNER = "evaluation-runner"
-ROLLBACK_SERVICES = {"core-service", "catalog-service", "ai-service"}
+RECOVERY_TAG = "govbiz.io/runner-recovery-tag"
+ROLLBACK_SERVICES = {"core-service", "catalog-service", "ai-service", RUNNER}
 ORDER = (OPS, "catalog-service", "ai-service", "core-service", RUNNER)
 APPS = {service: "govbiz-" + service.removesuffix("-service") for service in ORDER}
 DECLARATIONS = ROOT / "infrastructure/gitops/argocd/applications/eks/services"
@@ -216,7 +217,7 @@ def render_source(name, files, kubectl):
         return build(checkout / EKS_OVERLAYS / name, kubectl)
 
 
-def source_inputs(root, sha, selected, kubectl):
+def source_inputs(root, sha, selected, kubectl, *, hook_sha=None):
     source = source_files(root, sha)
     required = list(selected)
     if RUNNER in selected and OPS not in selected:
@@ -224,7 +225,8 @@ def source_inputs(root, sha, selected, kubectl):
         required.append(OPS)
     grouped = {}
     for name in required:
-        files = tuple(sorted(service_files(source, name).items()))
+        inputs = source_files(root, hook_sha) if name == OPS and hook_sha else source
+        files = tuple(sorted(service_files(inputs, name).items()))
         grouped[name] = render_source(name, files, kubectl)
     rows = [row for resources in grouped.values() for row in resources]
     return source, grouped, deployment_settings(rows, "eks", expected_services=required)
@@ -284,7 +286,9 @@ def bundle(root, record, tag, kubectl="kubectl"):
     sha = record["sourceSha"]
     selected = record["selection"]["deploy"]
     images = record["images"]
-    source, grouped, settings = source_inputs(root, sha, selected, kubectl)
+    recovery = record.get("rollback", {}) if selected == [RUNNER] else {}
+    source, grouped, settings = source_inputs(root, sha, selected, kubectl,
+                                              hook_sha=recovery.get("failedSource"))
     workloads = {
         name: deepcopy([row for row in grouped[name] if row["kind"] != "Job"])
         for name in selected
@@ -293,7 +297,7 @@ def bundle(root, record, tag, kubectl="kubectl"):
     if owners:
         # Runner-only releases use the installed Ops image, even without an Ops overlay in the tag.
         migration = next(row for row in grouped[OPS] if row["kind"] == "Job")
-        for hook in deployment_hooks(migration, tag, "argo_release"):
+        for hook in deployment_hooks(migration, recovery.get("admissionTag", tag), "argo_release"):
             phase = hook["metadata"]["name"].removeprefix(OPS + "-release-")
             owner = owners[phase]
             hook["metadata"]["name"] = owner + "-release-" + phase
@@ -317,6 +321,10 @@ def bundle(root, record, tag, kubectl="kubectl"):
         env = settings["runtime"][name]["env"]
         if "LANGFUSE_ENVIRONMENT" in env:
             metadata["annotations"] = {"govbiz.io/langfuse-environment": env["LANGFUSE_ENVIRONMENT"]}
+        if recovery:
+            # PreSync can fail before the workload changes. Force a sync without restarting the Pod.
+            metadata.setdefault("annotations", {})[RECOVERY_TAG] = tag
+        if "annotations" in metadata:
             deployment["metadata"].setdefault("annotations", {}).update(metadata["annotations"])
         stamp = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": metadata,
                  "spec": {"template": {"metadata": {"annotations": annotations}}}}
@@ -1037,6 +1045,40 @@ def failed_revision(name, revision, *, timed_out):
             and application_health(app) in ("Degraded", "Progressing", "Missing"))
 
 
+def runner_admission_tag(record, recovery_tag):
+    # A completed PostSync already restored admission. A new drain then needs a fresh ID.
+    app = read_application(APPS[RUNNER], "rollback.application")
+    operation = app["status"]["operationState"]
+    result = operation["syncResult"]
+    release.require(result["revision"] == record["gitopsRevision"], "Runner operation changed")
+    if operation["phase"] == "Succeeded" or any(
+        row.get("kind") == "Job" and row.get("name") == RUNNER + "-release-resume"
+        and row.get("hookType") == "PostSync" and row.get("hookPhase") == "Succeeded"
+        for row in result.get("resources", [])
+    ):
+        return recovery_tag
+    # Both hooks must use the original pause owner, including its previous_accepting value.
+    return record["tag"]
+
+
+def runner_workload(files, record):
+    """Compare every Runner file except the regenerated hooks and known recovery marker."""
+    path = f"{EKS_OVERLAYS}/{RUNNER}"
+    workload = dict(files)
+    workload.pop(path + "/hooks.yaml")
+    key = path + "/kustomization.yaml"
+    config = yaml.safe_load(workload[key])
+    stamp = yaml.safe_load(config["patches"][-1]["patch"])
+    annotations = stamp["metadata"].get("annotations", {})
+    if record.get("rollback"):
+        release.require(annotations.pop(RECOVERY_TAG) == record["tag"], "Wrong Runner recovery marker")
+        if not annotations:
+            del stamp["metadata"]["annotations"]
+    config["patches"][-1]["patch"] = stamp
+    workload[key] = config
+    return workload
+
+
 def rollback_service(name, record, checks, settings, evidence, cause):
     """Publish one immutable recovery tag. Never undo another service or retry a rollback."""
     revision = record["gitopsRevision"]
@@ -1074,15 +1116,35 @@ def rollback_service(name, record, checks, settings, evidence, cause):
         "rollback": {"restoredFrom": baseline, "failedRevision": revision, "failedSource": record["sourceSha"]},
     }
     # Re-render the previous tested source and require the exact deployed Base and Overlay.
+    if name == RUNNER:
+        release.require(record["selection"]["deploy"] == [RUNNER], "Cannot roll back a paired release")
+        restored["images"] = {**record["images"], RUNNER: previous["images"][RUNNER]}
+        restored["rollback"]["admissionTag"] = runner_admission_tag(record, restored["tag"])
+        report["admissionTag"] = restored["rollback"]["admissionTag"]
+        settings = release_settings(ROOT, previous["sourceSha"])
     files = bundle(ROOT, restored, restored["tag"])
     old = tracked_files(ROOT, baseline, (f"{APP_PATH}/base/{name}", f"{EKS_OVERLAYS}/{name}"))
-    release.require(service_files(files, name) == old, "Rollback settings differ from the installed release")
+    candidate = service_files(files, name)
+    if name == RUNNER:
+        # Earlier paired releases only have PostSync. Rebuild both hooks against current Ops.
+        candidate = runner_workload(candidate, restored)
+        old = runner_workload(old, previous)
+    release.require(candidate == old, "Rollback settings differ from the installed release")
     files["source-checks.json"] = git_bytes(ROOT, "show", baseline + ":source-checks.json")
     restored["gitopsRevision"] = commit_tree(ROOT, files, base=baseline)
     report.update(recoveryRevision=restored["gitopsRevision"], tag=APPS[name] + f"/v1.{run}.{2 * attempt}")
 
     def before_restore(names):
-        check_installation(names)
+        check_installation([RUNNER, OPS] if name == RUNNER else names)
+        if name == RUNNER:
+            ns, _, mapping = next(row for row in release.TARGETS if row[1] == OPS)
+            ops_revision, ops = live_baseline(ns, OPS, mapping, for_rollback=True)
+            release.require(ops_revision == record["selection"]["baselines"][OPS]
+                            and latest_services([OPS])[OPS][1] == ops_revision
+                            and ops["images"][OPS] == restored["images"][OPS],
+                            "Ops changed during Runner rollback")
+            release.require(runner_admission_tag(record, restored["tag"]) == report["admissionTag"],
+                            "Runner admission phase changed")
         confirm_ci(record["sourceSha"], checks)
         release.require(still_failed(), "Deployment changed during rollback")
 
@@ -1104,7 +1166,7 @@ def rollback_service(name, record, checks, settings, evidence, cause):
 def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
     # Retain all installed digests in the receipt, but publish only this group.
     selected = [name for name in ORDER if name in images]
-    rollback = len(selected) == 1 and selected[0] in ROLLBACK_SERVICES
+    rollback = not retry and len(selected) == 1 and selected[0] in ROLLBACK_SERVICES
     if retry:
         record = retry
         release.require(selected == [RUNNER] and images[RUNNER] == record["images"][RUNNER],
@@ -1122,7 +1184,8 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
             "selection": {
                 "deploy": selected,
                 "build": [name for name in selected if name in plan["build"]],
-                "baselines": {name: plan["baselines"][name] for name in selected},
+                "baselines": {name: plan["baselines"][name] for name in
+                              ([RUNNER, OPS] if selected == [RUNNER] else selected)},
             },
         }
     validate_record(record, sha)

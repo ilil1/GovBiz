@@ -265,7 +265,8 @@ class EksReleaseTests(unittest.TestCase):
             self.assertNotIn(old_step, commands)
         artifact, = [s for s in backend["steps"] if s.get("with", {}).get("name") == "eks-release"]
         self.assertIn("always()", artifact["if"])
-        for path in ("release.json", "release-*-service.json", "rollback-*-service.json", "release-evaluation-runner.json"):
+        for path in ("release.json", "release-*-service.json", "rollback-*-service.json",
+                     "release-evaluation-runner.json", "rollback-evaluation-runner.json"):
             self.assertIn(path, artifact["with"]["path"])
         self.assertNotIn("continue-on-error", backend)
         self.assertEqual(backend["permissions"]["contents"], "write")

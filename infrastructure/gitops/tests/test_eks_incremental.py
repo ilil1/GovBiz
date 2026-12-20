@@ -274,6 +274,109 @@ class IncrementalReleaseTests(unittest.TestCase):
             self.deploy()
         self.assertEqual(self.tags, [CORE])
 
+    def test_runner_rollback_restores_workload_and_reuses_pause_with_current_ops(self):
+        self.configure([RUNNER], runner_config=True)
+        baseline = gitops.latest_services([RUNNER])[RUNNER][1]
+        # Ops was independently upgraded after the previous combined installation.
+        ops = receipt(git_bytes(self.root, "rev-parse", self.sha + "^").decode().strip())
+        ops["selection"] = {"deploy": [OPS], "build": [OPS]}
+        ops["images"][OPS] = ops["images"][OPS].split("@")[0] + "@sha256:" + "c" * 64
+        ops_revision = commit_tree(self.root, gitops.bundle(self.root, ops, "govbiz-eks/v1.11.1"),
+                                   base=baseline)
+        git_bytes(self.root, "push", "-q", self.remote, ops_revision + ":refs/tags/govbiz-ops/v1.11.1")
+        self.sync(OPS, ops_revision)
+        self.after_push = lambda name: self.fail_sync(name) if len(self.tags) == 1 else None
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        self.assertEqual(self.tags, [RUNNER, RUNNER])
+        self.assertEqual(self.builds, [RUNNER])
+        report = json.loads((self.root / "rollback-evaluation-runner.json").read_text())
+        self.assertEqual(report["state"], "verified")
+        self.assertEqual(report["admissionTag"], "govbiz-eks/v1.123.1")
+        version, revision = gitops.latest_services([RUNNER])[RUNNER]
+        self.assertEqual(version, (123, 2))
+        rows = self.render_tag(RUNNER, revision)
+        deployment, = [r for r in rows if r["kind"] == "Deployment"]
+        annotations = deployment["metadata"]["annotations"]
+        self.assertEqual(annotations.pop(gitops.RECOVERY_TAG), "govbiz-eks/v1.123.2")
+        if not annotations:
+            del deployment["metadata"]["annotations"]
+        self.assertEqual([r for r in rows if r["kind"] != "Job"],
+                         [r for r in self.render_tag(RUNNER, baseline) if r["kind"] != "Job"])
+        jobs = [r for r in rows if r["kind"] == "Job"]
+        self.assertEqual(len(jobs), 2)
+        for job in jobs:
+            container, = job["spec"]["template"]["spec"]["containers"]
+            self.assertEqual(container["image"], ops["images"][OPS])
+            pre = job["metadata"]["annotations"]["argocd.argoproj.io/hook"] == "PreSync"
+            self.assertEqual(container["command"], [
+                "python", "manage.py", "argo_release", "prepare" if pre else "resume",
+                "--release", report["admissionTag"], *(["--runner-only"] if pre else []),
+            ])
+        os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+        self.deploy()
+        self.assertEqual(gitops.latest_services([RUNNER])[RUNNER][0], (123, 3))
+
+    def test_runner_timeout_after_successful_postsync_uses_new_pause(self):
+        self.configure([], runner_config=True)
+
+        def degrade(name):
+            if len(self.tags) == 1:
+                self.apps[gitops.APPS[name]][1]["status"]["health"]["status"] = "Degraded"
+
+        self.after_push = degrade
+        with patch.object(gitops, "time") as clock:
+            clock.monotonic.side_effect = [0, 1, 1201, 1202, 1203]
+            with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_TIMEOUT"):
+                self.deploy()
+        report = json.loads((self.root / "rollback-evaluation-runner.json").read_text())
+        self.assertEqual(report["state"], "verified")
+        self.assertEqual(report["admissionTag"], "govbiz-eks/v1.123.2")
+        self.assertFalse(self.builds)
+
+    def test_runner_rollback_after_prepare_failure_syncs_even_when_previous_pod_never_changed(self):
+        self.configure([RUNNER])
+        previous = self.live[RUNNER]
+
+        def fail_prepare(name):
+            if len(self.tags) == 1:
+                self.live[name] = previous
+                self.fail_sync(name)
+
+        self.after_push = fail_prepare
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        self.assertEqual(self.live[RUNNER]["spec"], previous["spec"])
+        self.assertEqual(self.live[RUNNER]["metadata"]["annotations"][gitops.RECOVERY_TAG],
+                         "govbiz-eks/v1.123.2")
+        # A second failed attempt must be able to use a recovery commit as its baseline.
+        os.environ["GITHUB_RUN_ATTEMPT"] = "2"
+        self.after_push = lambda name: self.fail_sync(name) if len(self.tags) == 3 else None
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        self.assertEqual(self.live[RUNNER]["metadata"]["annotations"][gitops.RECOVERY_TAG],
+                         "govbiz-eks/v1.123.4")
+
+    def test_runner_recovery_requires_healthy_ops(self):
+        self.configure([RUNNER])
+
+        def fail(name):
+            self.fail_sync(name)
+            self.fail_sync(OPS)
+
+        self.after_push = fail
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "rollback"):
+            self.deploy()
+        self.assertEqual(self.tags, [RUNNER])
+
+    def test_failed_paired_runner_never_rolls_back_separately(self):
+        self.configure([OPS, RUNNER])
+        self.after_push = lambda name: self.fail_sync(name) if name == RUNNER else None
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        self.assertEqual(self.tags, [OPS, RUNNER])
+        self.assertFalse(list(self.root.glob("rollback-*.json")))
+
     def test_ops_failure_does_not_restore_database_or_publish_recovery(self):
         self.configure([OPS])
         self.after_push = self.fail_sync

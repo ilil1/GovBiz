@@ -218,6 +218,39 @@ class EksReleaseDatabaseTests(LocalReleaseDatabaseTests):
     next_tag = "govbiz-eks/v1.101.1"
 
     @patch.object(release, "call_command")
+    def test_runner_rollback_reuses_original_pause_and_preserves_maintenance(self, commands):
+        for accepting, tag in ((True, self.tag), (False, self.next_tag)):
+            if not accepting:
+                self.operator_change(False)
+            args = ("argo_release", "prepare", "--release", tag, "--runner-only")
+            call_command(*args)
+            paused = status()
+            commands.side_effect = CommandError("runtime failed")
+            with self.assertRaisesRegex(CommandError, "runtime failed"):
+                call_command("argo_release", "resume", "--release", tag)
+            commands.side_effect = None
+            # The recovery Git tag is new, but both Jobs retain the original admission ID.
+            call_command(*args)
+            self.assertEqual(status(), paused)
+            call_command("argo_release", "resume", "--release", tag)
+            self.assertEqual(status()["accepting"], accepting)
+            self.assertEqual(status()["version"], paused["version"] + 1)
+        self.assertEqual(commands.call_args_list, [call("check_evaluation_runtime")] * 4)
+
+    @patch.object(release, "call_command")
+    def test_runner_rollback_cannot_override_operator_change(self, commands):
+        args = ("argo_release", "prepare", "--release", self.tag, "--runner-only")
+        call_command(*args)
+        self.operator_change(False)
+        paused = status()
+        with self.assertRaisesRegex(CommandError, "Admission changed"):
+            call_command(*args)
+        with self.assertRaisesRegex(CommandError, "Admission changed"):
+            call_command("argo_release", "resume", "--release", self.tag)
+        self.assertEqual(status(), paused)
+        commands.assert_called_once_with("check_evaluation_runtime")
+
+    @patch.object(release, "call_command")
     def test_eks_release_has_separate_audit_identity(self, migration):
         release.prepare(self.tag)
         self.assertEqual(EvaluationAdmissionChange.objects.get().actor, "eks-argo-release")
