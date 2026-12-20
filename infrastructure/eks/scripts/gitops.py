@@ -91,6 +91,7 @@ def failure_diagnostic(stage, error, resource=None):
             "Source superseded; deploy the latest tested main": "SOURCE_SUPERSEDED",
             "Main changed during CI verification": "SOURCE_SUPERSEDED",
             "Argo sync failed; inspect hooks before retrying": "ARGO_SYNC_FAILED",
+            "Required platform is Degraded": "PLATFORM_DEGRADED",
             "Argo sync timed out; Vercel promotion is blocked": "ARGO_SYNC_TIMEOUT",
             "Unobserved service tag": "SERVICE_TAG_PENDING",
             "Incomplete evaluation release": "EVALUATION_RELEASE_INCOMPLETE",
@@ -678,6 +679,7 @@ def platform_targets(sha, pool):
     targets = {}
     branches = {}
     selected = set()
+    degraded = []
     for profile, path in paths.items():
         app = reads[profile].result()
         (published_run, _), commit = latest[profile]
@@ -695,11 +697,21 @@ def platform_targets(sha, pool):
                 and last.get("phase") == "Succeeded"
                 and last.get("syncResult", {}).get(key) == revision
                 and status.get("sync", {}).get(key) == revision):
+            # Only unchanged, previously successful releases qualify for a warning.
+            if status.get("health", {}).get("status") == "Degraded":
+                if profile in ("prefect", "langfuse"):
+                    print(f"::warning title=Argo CD Degraded::{name} ({profile}) is Degraded. "
+                          "Web promotion may proceed.", flush=True)
+                else:
+                    degraded.append(name)
             continue
         selected.add(profile)
         if multi:
             branches[profile] = spec["sources"][1]["targetRevision"]
         targets[name] = (spec, revision, app)
+    if degraded:
+        raise GitOpsDiagnosticError("verify-platform", ValueError("Required platform is Degraded"),
+                                    ", ".join(degraded))
     if selected:
         platform_release.verify_profiles(ROOT, sha, "eks", selected, branches)
     return targets

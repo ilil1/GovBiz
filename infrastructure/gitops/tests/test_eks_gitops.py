@@ -123,7 +123,6 @@ class PlatformPromotionTests(unittest.TestCase):
         self.get = self.enterContext(patch.object(gitops, "kube", side_effect=lambda ns, kind, name: self.apps[name]))
 
     def test_successful_unchanged_apps_are_read_once_without_waiting_or_writing(self):
-        self.apps["govbiz-observability"]["status"]["health"]["status"] = "Degraded"
         gitops.verify_platform(self.sha)
         self.connect.assert_called_once()
         self.assertCountEqual([call.args[2] for call in self.get.call_args_list], self.apps)
@@ -131,6 +130,62 @@ class PlatformPromotionTests(unittest.TestCase):
         self.sleep.assert_not_called()
         self.push.assert_not_called()
         self.assertEqual(json.loads(self.log.getvalue())["revisions"], {})
+
+    def test_unchanged_required_platform_degradation_blocks_without_extra_reads(self):
+        for name in ("govbiz-api-gateway", "govbiz-data-core-mysql", "govbiz-data-catalog-mysql",
+                     "govbiz-data-ops-mysql", "govbiz-data-redis", "govbiz-data-elasticsearch",
+                     "govbiz-data-rabbitmq", "govbiz-data-qdrant"):
+            self.get.reset_mock()
+            with self.subTest(name=name), patch.dict(self.apps[name]["status"]["health"], status="Degraded"):
+                with self.assertRaises(gitops.GitOpsDiagnosticError) as error:
+                    gitops.verify_platform(self.sha)
+                self.assertEqual(error.exception.details["code"], "PLATFORM_DEGRADED")
+                self.assertEqual(error.exception.details["resource"], name)
+                self.assertEqual(self.get.call_count, 10)
+        self.verify.assert_not_called()
+        self.sleep.assert_not_called()
+        self.push.assert_not_called()
+
+    def test_unchanged_prefect_and_langfuse_warn_and_allow_other_checks(self):
+        self.tags["redis"] = ((42, 1), self.revisions["redis"])
+        for name in ("govbiz-evaluation-prefect", "govbiz-observability"):
+            self.apps[name]["status"]["health"]["status"] = "Degraded"
+        gitops.verify_platform(self.sha)
+        lines = self.log.getvalue().splitlines()
+        self.assertEqual(len(lines), 3)
+        for profile in ("prefect", "langfuse"):
+            self.assertTrue(any(line.startswith("::warning ") and f"({profile})" in line for line in lines))
+        self.assertEqual(set(json.loads(lines[-1])["revisions"]), {"govbiz-data-redis"})
+        self.assertEqual(self.get.call_count, 10)
+        self.sleep.assert_not_called()
+        self.check.assert_called_with(self.sha)
+
+    def test_warning_does_not_override_a_required_platform_failure(self):
+        for name in ("govbiz-api-gateway", "govbiz-observability"):
+            self.apps[name]["status"]["health"]["status"] = "Degraded"
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "govbiz-api-gateway"):
+            gitops.verify_platform(self.sha)
+        self.assertIn("::warning ", self.log.getvalue())
+        self.assertNotIn("platform_verified", self.log.getvalue())
+
+    def test_degraded_optional_apps_still_require_healthy_for_new_or_failed_releases(self):
+        for profile, name in (("prefect", "govbiz-evaluation-prefect"), ("langfuse", "govbiz-observability")):
+            status = self.apps[name]["status"]
+            with self.subTest(profile=profile), patch.dict(status["health"], status="Degraded"):
+                with patch.dict(self.tags, {profile: ((42, 1), self.revisions[profile])}):
+                    with self.assertRaisesRegex(ValueError, "timed out"):
+                        gitops.verify_platform(self.sha, timeout=0)
+                with patch.dict(status["operationState"], phase="Failed"):
+                    with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+                        gitops.verify_platform(self.sha)
+        self.assertNotIn("::warning ", self.log.getvalue())
+
+    @patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_dispatch")
+    def test_bootstrap_requires_healthy_langfuse(self):
+        self.apps["govbiz-observability"]["status"]["health"]["status"] = "Degraded"
+        with self.assertRaisesRegex(ValueError, "timed out"):
+            gitops.verify_platform(self.sha, timeout=0)
+        self.assertNotIn("::warning ", self.log.getvalue())
 
     def test_failed_release_blocks_web_until_argo_reports_recovery(self):
         redis = self.apps["govbiz-data-redis"]["status"]["operationState"]

@@ -68,7 +68,9 @@ flowchart LR
     L --> W
     W --> Y[CodeBuild · 플랫폼 10개의 Argo CD 상태 병렬 조회]
     M & N --> Y
-    Y --> Z{이번 배포 또는 동기화 실패·미완료 대상}
+    Y --> AA{변경 없는 필수 인프라 Degraded}
+    AA -->|예| AB[웹 전환 차단]
+    AA -->|아니요| Z{이번 배포 또는 동기화 실패·미완료 대상}
     Z -->|있음| X[CodeBuild · 해당 플랫폼의 상태와 배포 리비전 병렬 확인]
     Z -->|없음| K
     X -->|성공| K[Vercel 빌드 · CI 재확인 · promote]
@@ -93,8 +95,15 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 - 최신 배포 태그의 실행 ID가 현재 GitHub Actions 실행 ID와 같으면 검증한다. 같은 실행의 재시도도 포함한다.
 - 이전 배포는 동기화가 실패했거나 진행 중인 경우, 결과가 누락된 경우, 현재 또는 마지막 동기화 리비전이 배포 태그와 다른 경우에 검증한다.
-- 변경 없이 최신 리비전에 동기화가 성공한 대상은 추가 검증하지 않는다. 현재 상태가 `Degraded`인 것만으로는 다시 선정하지 않는다. 확인할 대상이 없으면 추가 조회 없이 최신 main과 CI를 다시 확인한다.
+- 변경 없이 최신 리비전의 동기화에 성공했고 진행 중인 작업이 없는 대상은 첫 조회에서 아래 정책을 적용한다. 추가 조회는 하지 않는다.
 - 예를 들어 Redis 동기화가 실패한 뒤 Gateway를 변경했다면 두 대상만 검증한다. Redis가 이미 해당 리비전으로 복구됐다면 Gateway만 검증한다.
+
+| 변경되지 않은 대상 | Argo CD가 `Degraded`로 보고할 때 |
+| --- | --- |
+| API Gateway, Core·Catalog·Ops MySQL, Redis, Elasticsearch, RabbitMQ, Qdrant | `PLATFORM_DEGRADED`와 해당 Application 이름을 남기고 웹 빌드 전에 차단한다. |
+| Prefect Server, Langfuse | GitHub Actions에 각각 경고를 표시하고 나머지 검증을 계속한다. |
+
+최초 설치와 변경·실패·미완료 대상에는 경고 예외가 없다. Prefect Server와 Langfuse도 이때는 `Healthy`를 충족해야 한다. 변경되지 않은 대상의 상태는 첫 조회 시점 기준이다.
 
 | 대상 | 현재 상태와 마지막 동기화 결과에서 확인하는 리비전 |
 | --- | --- |
