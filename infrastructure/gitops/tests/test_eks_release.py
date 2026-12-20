@@ -251,15 +251,15 @@ class EksReleaseTests(unittest.TestCase):
         commands = "\n".join(step.get("run", "") for step in backend["steps"])
         self.assertNotIn("release.py rollout", commands)
         self.assertEqual(backend["steps"][0]["with"]["fetch-depth"], "0")
-        self.assertEqual(commands.count('--plan "$RUNNER_TEMP/selection.json"'), 2)
+        self.assertNotIn("selection.json", commands)
         # A single process must see each completed upload, verify Argo and block web on failure.
         deploy, = [s for s in backend["steps"] if "gitops.py deploy" in s.get("run", "")]
         self.assertNotIn("if", deploy)
         self.assertNotIn("continue-on-error", deploy)
-        self.assertIn('--plan "$RUNNER_TEMP/selection.json"', deploy["run"])
+        self.assertIn('--sha "$SOURCE_SHA"', deploy["run"])
         self.assertIn('--receipt "$RUNNER_TEMP/release.json"', deploy["run"])
         self.assertIn("gh auth setup-git", deploy["run"])
-        self.assertLess(commands.index("gitops.py preflight"), commands.index("gitops.py deploy"))
+        self.assertNotIn("gitops.py preflight", commands)
         self.assertLess(commands.index("release.py check"), commands.index("gitops.py deploy"))
         for old_step in ("release.py publish", "gitops.py publish", "gitops.py wait"):
             self.assertNotIn(old_step, commands)

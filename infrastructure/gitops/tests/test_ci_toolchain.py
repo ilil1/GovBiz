@@ -30,6 +30,9 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/gitops/applications/overlays/eks/ops-service/kustomization.yaml",
             "infrastructure/gitops/argocd/applications/eks/services/core-service/govbiz-core.yaml",
             "infrastructure/gitops/scripts/release/app_manifests.py",
+            "infrastructure/gitops/scripts/validation/check_kubernetes.py",
+            "infrastructure/gitops/scripts/validation/check_msa.py",
+            "infrastructure/gitops/tests/test_eks_service_releases.py",
         ):
             with self.subTest(path=path):
                 self.assertIn("kubernetes-manifests", affected_jobs([path])["infra-ci.yml"])

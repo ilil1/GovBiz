@@ -132,7 +132,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.after_push(name)
 
     def deploy(self):
-        gitops.deploy(self.sha, gitops.selection(self.sha), self.output)
+        gitops.deploy(self.sha, None, self.output)
 
     def test_ops_success_then_interrupted_runner_reuses_same_commit_and_pause(self):
         self.configure([OPS, RUNNER])
@@ -285,6 +285,20 @@ class IncrementalReleaseTests(unittest.TestCase):
 
 
 class SchedulingTests(unittest.TestCase):
+    def test_deploy_cli_requires_preflight_before_selection_or_images(self):
+        sha = "a" * 40
+        argv = ["gitops.py", "deploy", "--sha", sha, "--receipt", "release.json"]
+        with (patch.object(gitops.sys, "argv", argv), patch.object(gitops, "preflight") as preflight,
+              patch.object(gitops, "deploy") as deploy):
+            preflight.side_effect = ValueError("Unexpected Argo sync policy")
+            with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "preflight"):
+                gitops.main()
+            deploy.assert_not_called()
+            preflight.assert_called_once_with(sha)
+            preflight.side_effect = None
+            gitops.main()
+            deploy.assert_called_once_with(sha, None, Path("release.json"))
+
     def test_all_service_combinations_in_both_digest_orders(self):
         sha = "a" * 40
         with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()),
@@ -301,7 +315,7 @@ class SchedulingTests(unittest.TestCase):
                     for order in (names, names[::-1]):
                         with self.subTest(names=names, order=order):
                             deploy_group.reset_mock()
-                            select.return_value = {"deploy": list(names)}
+                            select.return_value = {"build": list(names), "deploy": list(names)}
 
                             def publish_images(*args, on_ready, failed, sequence=order):
                                 for name in sequence:

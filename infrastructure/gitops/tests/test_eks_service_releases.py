@@ -12,6 +12,7 @@ import yaml
 from rendered_argo import rendered_units
 from test_eks_gitops import ENV, ROOT, TAG, gitops, receipt
 from infrastructure.gitops.scripts.release.app_manifests import build
+from infrastructure.gitops.scripts.validation.check_kubernetes import check_overlay
 from infrastructure.gitops.scripts.release.publication_inputs import git_bytes, write_files
 
 
@@ -20,6 +21,50 @@ class ServiceReleases(unittest.TestCase):
     def setUpClass(cls):
         apps = ROOT / gitops.APP_PATH
         cls.inputs = {p.relative_to(ROOT).as_posix(): p.read_bytes() for p in apps.rglob("*.yaml")}
+
+    def setUp(self):
+        # Different fixtures can use the same synthetic SHA.
+        gitops.source_inputs.cache_clear()
+        gitops.render_source.cache_clear()
+        self.addCleanup(gitops.source_inputs.cache_clear)
+        self.addCleanup(gitops.render_source.cache_clear)
+
+    def test_one_source_render_across_preflight_selection_and_multiple_service_tags(self):
+        sha = "a" * 40
+        real_run = subprocess.run
+        with (patch.object(gitops, "tracked_files", return_value=self.inputs) as read,
+              patch.object(gitops, "build", wraps=build) as render,
+              patch.object(gitops, "connect"), patch.object(gitops, "check_installation") as installed,
+              patch.object(gitops.subprocess, "run") as run):
+            # Only mock the read-only RBAC probes, leaving kubectl kustomize real.
+            run.side_effect = lambda args, **kw: (
+                subprocess.CompletedProcess(args, 1, stdout="no") if "auth" in args
+                else real_run(args, **kw)
+            )
+            gitops.preflight(sha)
+            installed.assert_called_once()
+            original = json.dumps(gitops.rendered_inputs(sha), sort_keys=True)
+            self.assertEqual(json.dumps(gitops.rendered_inputs("b" * 40), sort_keys=True), original)
+            for name in ("core-service", "ai-service", gitops.RUNNER):
+                record = receipt(sha)
+                record["selection"]["deploy"] = [name]
+                gitops.bundle(ROOT, record, TAG)
+            self.assertEqual(json.dumps(gitops.rendered_inputs(sha), sort_keys=True), original)
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual([call.args[0].name for call in render.call_args_list],
+                             ["eks", "core-service", "ai-service", gitops.RUNNER])
+
+    def test_changed_overlay_under_a_new_sha_must_be_rendered(self):
+        path = f"{gitops.EKS_OVERLAYS}/core-service/hpa.yaml"
+        hpa = yaml.safe_load(self.inputs[path])
+        hpa["spec"]["maxReplicas"] += 1
+        changed = {**self.inputs, path: yaml.safe_dump(hpa).encode()}
+        with (patch.object(gitops, "tracked_files", side_effect=[self.inputs, changed]),
+              patch.object(gitops, "build", wraps=build) as render):
+            old = gitops.rendered_inputs("a" * 40)
+            new = gitops.rendered_inputs("b" * 40)
+            self.assertEqual([name for name in gitops.ORDER if old[name] != new[name]], ["core-service"])
+            self.assertEqual(render.call_count, 2)
 
     def test_eks_application_cannot_deploy_the_aggregate_or_another_service(self):
         _, app = rendered_units("eks")["govbiz-core"]
@@ -52,10 +97,10 @@ class ServiceReleases(unittest.TestCase):
             path = f"{gitops.EKS_OVERLAYS}/{name}/kustomization.yaml"
             unit = yaml.safe_load(self.inputs[path])
             unit["components"] = [] if unit.get("components") else ["live"]
-            with (self.subTest(name=name),
-                  patch.object(gitops, "tracked_files", return_value={**self.inputs, path: yaml.safe_dump(unit).encode()}),
-                  self.assertRaisesRegex(ValueError, "Inconsistent EKS live evaluation flags")):
-                gitops.bundle(ROOT, receipt("a" * 40), TAG)
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                write_files(Path(tmp).resolve(), {**self.inputs, path: yaml.safe_dump(unit).encode()})
+                with self.assertRaisesRegex(ValueError, "Inconsistent EKS live evaluation flags"):
+                    check_overlay("eks", Path(tmp))
 
     def test_service_tags_render_only_the_selected_objects_and_distinct_hooks(self):
         record = receipt("a" * 40)

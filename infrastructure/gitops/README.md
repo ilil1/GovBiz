@@ -12,7 +12,8 @@ EKS는 서비스마다 Kustomize Overlay와 Argo CD Application이 하나씩 있
 `govbiz-core/` 태그의 [Core Overlay](applications/overlays/eks/core-service/kustomization.yaml)를 직접 읽습니다.
 이 Overlay가 [Core Base](applications/base/core-service/)에 운영 설정과 HPA, PDB를 결합합니다.
 
-[상위 EKS Kustomization](applications/overlays/eks/kustomization.yaml)은 5개 서비스를 모아 설정 차이와 배포 정책을 검사할 때 사용합니다.
+[상위 EKS Kustomization](applications/overlays/eks/kustomization.yaml)은 CI에서 5개 서비스의 정책을 검사하고, 배포 시에는 설치 상태와 변경 대상을 확인하는 데 사용합니다.
+[EKS 배포 도구](../eks/scripts/gitops.py)는 한 번의 실행에서 같은 소스 설정을 다시 렌더링하지 않습니다. 이미지 digest와 훅을 반영한 최종 배포 설정은 선택한 서비스별로 한 번씩 렌더링해 검증합니다.
 [로컬](applications/overlays/local/kustomization.yaml)은 웹을 포함한 6개 Deployment를 한 Application으로 관리합니다.
 
 저장소 루트에서 다음 명령으로 Core의 배포 구성을 확인할 수 있습니다.
@@ -229,7 +230,8 @@ git diff --check
 Infra CI의 `kubernetes-manifests` 작업에서 `tests/test_*.py` 전체를 **한 번** 실행합니다.
 저장소 경계·발행본·복원·Helm 렌더링 테스트가 모두 포함되므로 `repository`와 `helm-gitops`에서
 같은 테스트를 다시 검색하지 않습니다. 두 작업은 각각 문서·경계 검사와 Chart 검증·lint를 맡습니다.
-실제 배포와 같은 코드로 로컬 6개와 EKS 5개 Deployment를 렌더링합니다. `helm-gitops`는 Python 설치 없이 Helm CLI로 두 환경의 데이터 서비스 6개씩을 `helm lint --strict`로 검사합니다.
+[check_kubernetes.py](scripts/validation/check_kubernetes.py)는 테스트용 이미지 digest로 로컬 6개와 EKS 5개 Deployment를 렌더링합니다. EKS에서는 HPA·PDB, 노드 배치, 필수 환경변수와 Secret 참조, 결과 PVC, 유료 평가 설정과 NetworkPolicy의 일치 여부를 확인합니다.
+`helm-gitops`는 Python 설치 없이 Helm CLI로 두 환경의 데이터 서비스 6개씩을 `helm lint --strict`로 검사합니다.
 통합 테스트용 설정은 각 로컬 values에 추가해 `helm template`으로 렌더링합니다. AppProject 권한과 PVC 연결 등 GovBiz 정책은 `kubernetes-manifests`에서 검증합니다.
 두 렌더링 작업에는 각각 Helm 4.3.0을 설치하고, 아카이브 체크섬·실행 버전을 해당 검사 전에
 확인합니다. 다른 작업의 설치 결과나 GitHub 호스트 기본 Helm 버전에 의존하지 않습니다.

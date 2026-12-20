@@ -87,7 +87,7 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
   `Available` 상태로 만들어야 한다. 새 연결의 `Pending`은 승인 완료가 아니다.
 - CodeBuild: 기존 EKS private subnet에서 AWS 서비스 역할로 이미지를 빌드·발행한다.
   클러스터에는 지정한 Application·Deployment의 조회 권한만 가진다.
-  `gitops.py preflight`는 기존 앱 교체 권한이 남아 있거나 앱이 정지된 경우 발행을 차단한다.
+  `gitops.py deploy`는 빌드 전에 배포 권한과 설치 상태를 확인한다. 기존 앱 교체 권한이 남아 있거나 앱이 정지된 경우 발행을 차단한다.
   Docker 빌드 때문에 privileged 모드를 사용한다. CodeBuild 프로젝트는 한 번에 배포 작업 1개를 실행하며 실행 상한은 120분이다.
   같은 작업 안에서 [release.py](../scripts/release.py)가 Docker 빌드 최대 2개와 ECR 업로드 최대 2개를 동시에 진행한다.
   예를 들어 Core를 빌드하는 동안 먼저 완성된 Catalog 이미지를 올리면서 다음 서비스의 빌드를 시작할 수 있다.
@@ -100,14 +100,15 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 - ECR: 빌드 입력이 바뀐 서비스만 `git-<전체 SHA>` immutable 태그로 발행한다.
   같은 태그가 있으면 digest를 재사용하며, Kubernetes에는 태그가 아닌 digest를 전달한다.
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
-- `gitops.py deploy`가 검증된 소스 SHA의 [EKS Overlay](../../gitops/applications/overlays/eks/)를 Kustomize로 렌더링한다.
+- Infra CI에서 [EKS Overlay](../../gitops/applications/overlays/eks/)의 HPA·PDB, 노드 배치, 리소스, 환경변수와 평가 실행기의 네트워크 정책을 검사한다.
+  `gitops.py deploy`는 사전 점검과 변경 대상 선정, 태그 발행을 한 프로세스에서 진행한다. 서로 다른 소스 SHA라도 Base와 Overlay 파일이 같으면 같은 렌더링 결과를 사용한다.
   최초 설치는 `govbiz-eks/v1.RUN.ATTEMPT`에 전체 배포 기록을 보관한다.
   일반 배포는 준비된 서비스의 Git 태그에 해당 서비스의 설정과 `release-record.json`을 보관한다.
   Ops와 평가 실행기가 함께 변경되면 두 태그가 같은 배포 커밋을 가리킨다. 기존 태그를 덮어쓰지 않는다.
   원본 SHA·ECR digest·CI run/attempt 근거와 공개 환경변수를 보관한다. 클러스터에서 수집한 값은 태그에 넣지 않는다.
 - Argo CD: [서비스별 Application 5개](argo-cd.md#서비스별-배포)가 각자 전용 태그를 추적한다. 자동 sync는 켜고 prune·selfHeal은 끈다.
   태그에서 `infrastructure/gitops/applications/overlays/eks/<서비스>/`의 Kustomization을 직접 렌더링한다.
-  상위 Kustomization은 전체 정책 검사용이다. 발행 전에 각 서비스의 Base와 Overlay만으로 같은 리소스를 재현할 수 있는지 확인한다.
+  배포 도구는 상위 Kustomization에서 읽은 설정을 실제 설치 상태와 비교한다. 태그 발행 전에는 선택한 서비스의 최종 Overlay만 각각 한 번 렌더링해 이미지 digest, 소스 SHA, 훅과 나머지 리소스를 대조한다.
   공통 환경변수는 Base에서 읽는다. EKS Overlay의 서비스별 `deployment-patch.yaml`에서 환경변수, 노드 배치,
   CPU·메모리, Secret 이름·키와 실행기 결과 PVC 이름을 관리한다. Core와 AI의 자동 확장 정책은 각 서비스의 `hpa.yaml`에 둔다.
   Ops API와 `ops-sync`가 한 환경 설정을 사용하고 PreSync·PostSync Job도 기본적으로 이를 상속한다.
@@ -125,8 +126,8 @@ Vercel 전환은 기존과 같이 업무 서비스와 실행기의 배포 결과
 
 ### 이미지 빌드와 서비스 배포 순서
 
-1. `gitops.py preflight`가 서비스별로 빌드 입력과 배포 설정의 변경을 구분한다. 설정만 바뀌면 기존 이미지를 사용한다.
-2. [gitops.py](../scripts/gitops.py)의 `deploy`가 배포 계획을 재확인하고 [release.py](../scripts/release.py)를 호출한다. 동일 커밋의 이미지가 ECR에 있으면 그 digest를 재사용한다. 나머지는 서비스별로 최대 2개씩 빌드한다.
+1. [gitops.py](../scripts/gitops.py)의 `deploy`가 사전 점검 후 서비스별 배포 기록을 읽어 빌드 입력과 배포 설정의 변경을 구분한다. 설정만 바뀌면 기존 이미지를 사용한다.
+2. 기존 배포 리비전과 필수 CI를 확인한 후 [release.py](../scripts/release.py)를 호출한다. 동일 커밋의 이미지가 ECR에 있으면 그 digest를 재사용한다. 나머지는 서비스별로 최대 2개씩 빌드한다.
 3. 빌드가 끝난 이미지부터 최대 2개씩 업로드한다. 업로드 직전에 최신 main과 필수 CI를 확인한다. 업로드한 서비스의 `git-<전체 SHA>` 태그에서 digest를 확인하면 해당 서비스의 배포 준비를 시작한다. 배포 확인 중에도 다른 빌드와 업로드는 계속된다.
 4. Core·Catalog·AI는 각각 자기 이미지가 준비되면 Kustomize 결과와 현재 설치 상태를 검증한다. 태그 발행 직전에 ECR digest와 필수 CI를 다시 확인한다. 예를 들어 AI 업로드 중에 Core 태그가 발행되면 Argo CD가 바로 Core 동기화를 시작할 수 있다.
 5. Ops와 평가 실행기가 함께 바뀌면 둘 다 준비된 뒤 같은 배포 커밋을 만든다. Ops 태그를 먼저 발행하고 PreSync·동기화·실제 배포 결과가 확인돼야 실행기 태그를 발행한다. 한쪽만 바뀌면 해당 앱이 PreSync와 PostSync를 모두 맡는다.

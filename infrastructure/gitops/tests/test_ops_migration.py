@@ -104,6 +104,7 @@ class OpsMigrationTests(unittest.TestCase):
             service: yaml.safe_dump_all(render(service)) for service in cluster.SERVICES
         }
         args = SimpleNamespace(helm="helm", kind="kind", local_images=Path("fixture"))
+        binding = ("qdrant-storage-qdrant-0", "uid-1", "pv-1")
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
             (state / "kubeconfig").touch()
@@ -122,16 +123,20 @@ class OpsMigrationTests(unittest.TestCase):
                 patch.object(cluster, "render_services", return_value=rendered),
                 patch.object(cluster, "require_dev"),
                 patch.object(cluster, "verify_context"),
+                patch.object(cluster, "qdrant_binding", return_value=binding),
+                patch.object(cluster, "verify_qdrant_binding") as verify_storage,
                 patch.object(cluster, "load_image"),
                 patch.object(cluster, "elasticsearch_image", return_value="fixture:es"),
                 patch.object(cluster, "run", side_effect=execute) as run,
                 patch(
                     "infrastructure.gitops.scripts.local.ops_migration.run_migration",
                     side_effect=ValueError("migration failed"),
-                ),
+                ) as migrate,
                 self.assertRaisesRegex(ValueError, "migration failed"),
             ):
                 cluster._up(args, state, settings)
+            self.assertEqual(verify_storage.call_args.args[1], binding)
+            migrate.assert_called_once()
             for call in run.call_args_list:
                 self.assertNotIn("kind: Deployment", call.kwargs.get("data", ""))
             self.assertFalse((state / "baseline.json").exists())

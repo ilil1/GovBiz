@@ -228,14 +228,13 @@ jobs:
           kubectl kustomize applications/base/evaluation-runner >/dev/null
           helm template prefect official-charts/prefect/*.tgz -n govbiz-evaluation --skip-tests -f official-charts/prefect/local/values.yaml -f official-charts/prefect/local/existing-pvc.yaml >/dev/null
           kubectl kustomize applications/overlays/local/evaluation-runner >/dev/null
-      - name: Verify EKS disruption budgets, dashboard and official Cluster Autoscaler
+      - name: Verify EKS dashboard and official Cluster Autoscaler
         run: |
-          kubectl kustomize applications/overlays/eks >/dev/null
           kubectl kustomize argocd/dashboard >/dev/null
           helm lint official-charts/cluster-autoscaler/*.tgz --strict --kube-version 1.36.0 -n kube-system -f official-charts/cluster-autoscaler/eks/values.yaml
           git ls-files --error-unmatch applications/overlays/eks/evaluation-runner/live/{kustomization,live-network-policy}.yaml >/dev/null
           git ls-files --error-unmatch applications/overlays/eks/ops-service/live/kustomization.yaml >/dev/null
-      - name: Verify every application overlay, local Argo CD scope and EKS workload policies
+      - name: Verify application overlays, local Argo CD scope and EKS workload, PDB and runtime policies
         run: python -B scripts/validation/check_kubernetes.py
       - name: Verify the EKS API gateway with isolated Core and Ops stubs
         run: python -B ../scripts/verify-production-proxy.py --eks-gateway

@@ -6,8 +6,10 @@ import unittest
 from pathlib import Path
 from copy import deepcopy
 
-from infrastructure.gitops.scripts.release import local_release
-from infrastructure.gitops.scripts.validation.check_kubernetes import application_profiles, check_local_argo, check_overlay, check_policy
+from infrastructure.gitops.scripts.release import app_manifests, local_release
+from infrastructure.gitops.scripts.validation.check_kubernetes import (
+    application_profiles, check_eks_settings, check_local_argo, check_overlay, check_policy,
+)
 from infrastructure.release.repository import Fork
 
 
@@ -51,6 +53,29 @@ class KubernetesPolicyTests(unittest.TestCase):
                             for row in self.eks["disruption-budgets"]))
         with self.assertRaisesRegex(ValueError, "HPA"):
             check_policy(self.local, "eks")
+
+    def test_incomplete_eks_inputs_stop_bootstrap_and_deployment_comparison(self):
+        rows = [row for name, resources in self.eks.items() if name != "catalog-service" for row in resources]
+        for read in (app_manifests.runtime_settings, app_manifests.deployment_settings):
+            with self.subTest(reader=read.__name__), self.assertRaisesRegex(ValueError, "EKS workload"):
+                read(rows, "eks")
+
+    def test_eks_ci_requires_ops_traces_and_explicit_node_placement(self):
+        rows = [row for resources in self.eks.values() for row in resources]
+        settings = local_release.runtime_settings(rows, "eks")
+        check_eks_settings(settings)
+        for name in settings["runtime"]:
+            modified = deepcopy(settings)
+            modified["runtime"][name]["nodeSelector"] = {}
+            with self.subTest(service=name), self.assertRaisesRegex(ValueError, "placement"):
+                check_eks_settings(modified)
+        for key in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL"):
+            modified = deepcopy(settings)
+            ops = modified["runtime"]["ops-service"]
+            ops["references"] = [entry for entry in ops["references"] if entry["name"] != key]
+            ops["env"].pop(key, None)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Ops trace"):
+                check_eks_settings(modified)
 
     def test_local_application_rejects_wrong_source_sync_and_scope(self):
         fork = Fork("ilil1/GovBiz")

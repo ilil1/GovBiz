@@ -11,7 +11,27 @@ if __name__ == "__main__" and not __package__:
 from infrastructure.gitops.scripts.release import local_release
 from infrastructure.release.repository import Fork
 from infrastructure.gitops.scripts.release.app_manifests import APP_PATH, OPS, RUNNER, render_apps
+from infrastructure.gitops.scripts.validation.check_evaluation import LANGFUSE_ORIGIN
 from infrastructure.gitops.scripts.validation.check_msa import REPOSITORY_ROOT, SERVICES
+
+
+def check_eks_settings(settings):
+    """Check cross-service configuration once in CI, before any release can use it."""
+    runtime = settings["runtime"]
+    for name, config in runtime.items():
+        if not config["nodeSelector"]:
+            raise ValueError("Missing EKS placement for " + name)
+    for name in ("core-service", "ai-service", OPS):
+        required = {"LANGFUSE_ENVIRONMENT", *local_release.PROMPT_ENV.get(name, ())}
+        if not required <= runtime[name]["env"].keys():
+            raise ValueError("Missing EKS trace or prompt settings for " + name)
+    if runtime["core-service"]["env"].get("APPLICATION_DOCUMENT_JOBS_ENABLED") != "true":
+        raise ValueError("Enable document jobs in EKS settings before publishing")
+    # policy_errors enforces the exact service-scoped Secret and matching Ops migration.
+    trace_keys = {"LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"}
+    if (runtime[OPS]["env"].get("LANGFUSE_BASE_URL") != LANGFUSE_ORIGIN
+            or not trace_keys <= {entry["name"] for entry in runtime[OPS]["references"]}):
+        raise ValueError("Ops trace runtime configuration is missing or invalid")
 
 
 def check_policy(workloads, profile):
@@ -92,7 +112,9 @@ def check_overlay(profile, root=REPOSITORY_ROOT):
     with tempfile.TemporaryDirectory() as directory:
         checkout = Path(directory)
         shutil.copytree(root / APP_PATH, checkout / APP_PATH)
-        workloads, _ = render_apps(checkout, profile, images)
+        workloads, settings = render_apps(checkout, profile, images)
+    if profile == "eks":
+        check_eks_settings(settings)
     check_policy(workloads, profile)
     if profile == "local":
         fork = Fork("ilil1/GovBiz")

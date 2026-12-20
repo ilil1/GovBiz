@@ -15,6 +15,10 @@ from unittest.mock import Mock, patch
 
 from rendered_argo import rendered_units
 from infrastructure.gitops.scripts.release import local_release
+from infrastructure.gitops.scripts.release.app_manifests import check_eks_runner
+from infrastructure.gitops.scripts.validation.check_evaluation import LANGFUSE_ORIGIN
+from infrastructure.gitops.scripts.validation.check_kubernetes import check_eks_settings, check_overlay
+from infrastructure.gitops.scripts.validation.check_msa import policy_errors
 from test_legacy_overlay import runtime_overlay
 import yaml
 from infrastructure.gitops.scripts.release.deployment import commit_tree
@@ -479,16 +483,17 @@ class EksGitOpsTests(unittest.TestCase):
                 }},
             })
 
-    def test_distributed_release_rejects_a_single_replica_minimum(self):
+    def test_ci_rejects_a_single_replica_minimum(self):
         for name in ("core-service", "ai-service"):
             files = dict(self.scaled_files)
             path = f"{gitops.APP_PATH}/overlays/eks/{name}/hpa.yaml"
             hpa = yaml.safe_load(files[path])
             hpa["spec"]["minReplicas"] = 1
             files[path] = yaml.safe_dump(hpa).encode()
-            sha = commit_tree(self.root, files)
-            with self.subTest(service=name), self.assertRaisesRegex(ValueError, "at least two"):
-                gitops.bundle(self.root, receipt(sha), TAG)
+            with self.subTest(service=name), tempfile.TemporaryDirectory() as tmp:
+                gitops.write_files(Path(tmp).resolve(), files)
+                with self.assertRaisesRegex(ValueError, "at least two"):
+                    check_overlay("eks", Path(tmp))
 
     def test_hpa_cannot_hide_images_or_non_scalable_workloads(self):
         settings = self.scaling_settings()
@@ -502,6 +507,9 @@ class EksGitOpsTests(unittest.TestCase):
             mutate(app)
             with self.assertRaisesRegex(ValueError, "sync policy"):
                 gitops.check_application(app, settings)
+
+    def test_ci_rejects_invalid_autoscaling_targets_and_limits(self):
+        workloads = check_overlay("eks")
         for name, change in (
             ("catalog-service", {"enabled": True}),
             ("ops-service", {"enabled": True}),
@@ -510,10 +518,10 @@ class EksGitOpsTests(unittest.TestCase):
             ("core-service", {"enabled": True, "maxReplicas": True}),
             ("core-service", {"enabled": "true"}),
         ):
-            settings = self.scaling_settings()
-            settings["services"][name]["autoscaling"] = change
-            with self.subTest(name=name, change=change), self.assertRaises(ValueError):
-                gitops.replica_bounds(settings)
+            with self.subTest(name=name, change=change):
+                errors = policy_errors(name, workloads[name], ops_sync_enabled=name == gitops.OPS,
+                                       autoscaling=change, eks=True)
+                self.assertTrue(any("autoscal" in e or "replicas" in e for e in errors), errors)
 
     def test_sync_requires_all_scaled_replicas_ready_and_exact_images_and_source(self):
         settings = self.scaling_settings()
@@ -551,7 +559,9 @@ class EksGitOpsTests(unittest.TestCase):
         for row in render_release(self.files, app):
             if row["kind"] == "Job":
                 self.assertIn(
-                    gitops.TRACE_ENV[1],
+                    {"name": "LANGFUSE_PUBLIC_KEY", "valueFrom": {"secretKeyRef": {
+                        "name": "ops-langfuse", "key": "LANGFUSE_PUBLIC_KEY",
+                    }}},
                     row["spec"]["template"]["spec"]["containers"][0]["env"],
                 )
             if row["kind"] == "Deployment":
@@ -580,14 +590,12 @@ class EksGitOpsTests(unittest.TestCase):
         ]
         for name in ("core-service", "ai-service", "ops-service"):
             for entries in invalid:
-                app, _, _ = self.success()
-                values = runtime_config(app)
-                values[name]["env"].extend(entries)
-                replace_config(app, values)
-                with self.subTest(name=name, entries=entries), self.assertRaisesRegex(
-                    ValueError, "runtime reference|Duplicate environment variable|Invalid environment variable"
-                ):
-                    gitops.check_runtime_values(values, self.settings)
+                rows = copy.deepcopy(self.rows)
+                deployment = next(row for row in rows if row["kind"] == "Deployment"
+                                  and row["metadata"]["name"] == name)
+                deployment["spec"]["template"]["spec"]["containers"][0]["env"].extend(entries)
+                with self.subTest(name=name, entries=entries), self.assertRaises(ValueError):
+                    gitops.validate_rendered_runtime(rows, gitops.git_references(self.settings["runtime"]), self.settings)
 
     def test_sync_requires_the_public_langfuse_environment_on_all_services(self):
         for name in ("core-service", "ai-service", "ops-service"):
@@ -608,24 +616,25 @@ class EksGitOpsTests(unittest.TestCase):
                 self.assertFalse(gitops.synced(app, record, deployments))
 
     def test_preserved_ops_trace_configuration_is_required_in_every_execution_path(self):
-        for name in ("ops-service", *gitops.HOOKS):
-            for key in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
-                app, _, _ = self.success()
-                values = runtime_config(app)
-                config = values.setdefault(name, {})
-                config["env"] = [item for item in values["ops-service"]["env"] if item["name"] != key]
-                replace_config(app, values)
-                before = copy.deepcopy(app)
-                with self.subTest(name=name, key=key), self.assertRaisesRegex(
-                    ValueError, "Ops trace runtime configuration"
-                ):
-                    gitops.check_runtime_values(values, self.settings)
-                self.assertEqual(app, before)
+        for position, original in enumerate(self.rows):
+            if original["kind"] != "Job" and original["metadata"]["name"] != gitops.OPS:
+                continue
+            if original["kind"] not in ("Deployment", "Job"):
+                continue
+            for index in range(len(original["spec"]["template"]["spec"]["containers"])):
+                for key in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
+                    rows = copy.deepcopy(self.rows)
+                    container = rows[position]["spec"]["template"]["spec"]["containers"][index]
+                    container["env"] = [entry for entry in container["env"] if entry["name"] != key]
+                    with self.subTest(name=original["metadata"]["name"], index=index, key=key), self.assertRaisesRegex(
+                        ValueError, "preserve env"
+                    ):
+                        gitops.validate_rendered_runtime(rows, gitops.git_references(self.settings["runtime"]), self.settings)
 
     def test_ops_trace_configuration_rejects_unsafe_sources_and_duplicates(self):
         changes = [
             {"name": "LANGFUSE_BASE_URL", "value": "https://public-langfuse.example"},
-            {"name": "LANGFUSE_BASE_URL", "value": gitops.LANGFUSE_ORIGIN + "/api"},
+            {"name": "LANGFUSE_BASE_URL", "value": LANGFUSE_ORIGIN + "/api"},
             {"name": "LANGFUSE_SECRET_KEY", "value": "private-key-must-not-be-printed"},
             {"name": "LANGFUSE_PUBLIC_KEY", "valueFrom": {"secretKeyRef": {
                 "name": "ops-runtime", "key": "LANGFUSE_PUBLIC_KEY",
@@ -638,30 +647,21 @@ class EksGitOpsTests(unittest.TestCase):
             }}},
         ]
         for changed in changes:
-            app, _, _ = self.success()
-            values = runtime_config(app)
-            config = values["ops-service"]
-            config["env"] = [
-                changed if item["name"] == changed["name"] else item for item in config["env"]
+            rows = copy.deepcopy(self.rows)
+            ops = next(row for row in rows if row["kind"] == "Deployment" and row["metadata"]["name"] == gitops.OPS)
+            container = ops["spec"]["template"]["spec"]["containers"][0]
+            container["env"] = [
+                changed if item["name"] == changed["name"] else item for item in container["env"]
             ]
-            if changed["name"] == "LANGFUSE_BASE_URL":
-                config["env"].append(changed)
-            replace_config(app, values)
-            with self.subTest(entry=changed), self.assertRaises(ValueError) as failure:
-                gitops.check_runtime_values(values, self.settings)
-            self.assertEqual(str(failure.exception), gitops.OPS_TRACES_RUNTIME_ERROR)
-            self.assertEqual(
-                gitops.failure_diagnostic("preflight.application", failure.exception)["code"],
-                "OPS_TRACES_RUNTIME_CONFIG_MISSING",
-            )
-        for name in ("ops-service", *gitops.HOOKS):
-            app, _, _ = self.success()
-            values = runtime_config(app)
-            config = values.setdefault(name, {})
-            config["env"] = values["ops-service"]["env"] + [gitops.TRACE_ENV[0]]
-            replace_config(app, values)
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Ops trace runtime configuration"):
-                gitops.check_runtime_values(values, self.settings)
+            with self.subTest(entry=changed), self.assertRaises(ValueError):
+                gitops.validate_rendered_runtime(rows, gitops.git_references(self.settings["runtime"]), self.settings)
+        for position, row in enumerate(self.rows):
+            if row["kind"] == "Job" or (row["kind"] == "Deployment" and row["metadata"]["name"] == gitops.OPS):
+                changed = copy.deepcopy(self.rows)
+                env = changed[position]["spec"]["template"]["spec"]["containers"][0]["env"]
+                env.append({"name": "LANGFUSE_BASE_URL", "value": LANGFUSE_ORIGIN})
+                with self.subTest(name=row["metadata"]["name"]), self.assertRaisesRegex(ValueError, "Duplicate"):
+                    gitops.validate_rendered_runtime(changed, gitops.git_references(self.settings["runtime"]), self.settings)
 
     def test_ops_trace_configuration_rejects_missing_environment(self):
         app, _, _ = self.success()
@@ -709,7 +709,7 @@ class EksGitOpsTests(unittest.TestCase):
                 render_release(self.files, app)
         app, _, _ = self.success()
         values = runtime_config(app)
-        values["ops-service"]["env"].append(gitops.TRACE_ENV[0])
+        values["ops-service"]["env"].append({"name": "LANGFUSE_BASE_URL", "value": LANGFUSE_ORIGIN})
         replace_config(app, values)
         with self.assertRaises(ValueError):
             gitops.check_application(app)
@@ -773,21 +773,21 @@ class EksGitOpsTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "PVC"):
                     gitops.check_installation(target)
         with self.assertRaisesRegex(ValueError, "network peers"):
-            gitops.check_eks_runner(live_rows, off["runtime"])
+            check_eks_runner(live_rows, off["runtime"])
         with self.assertRaisesRegex(ValueError, "network peers"):
-            gitops.check_eks_runner(profiles[False][1], on["runtime"])
+            check_eks_runner(profiles[False][1], on["runtime"])
         wrong = copy.deepcopy(on["runtime"])
         wrong["ops-service"]["env"]["LLMOPS_LIVE_FORCE_DISABLED"] = "true"
         with self.assertRaisesRegex(ValueError, "flags"):
-            gitops.check_eks_runner(live_rows, wrong)
+            check_eks_runner(live_rows, wrong)
         wrong = copy.deepcopy(on["runtime"])
         refs = wrong["evaluation-runner"]["references"]
         next(e for e in refs if e["name"] == "OPENAI_API_KEY")["valueFrom"]["secretKeyRef"]["name"] = "wrong"
         with self.assertRaisesRegex(ValueError, "Secret"):
-            gitops.check_eks_runner(live_rows, wrong)
+            check_eks_runner(live_rows, wrong)
         rules[-1]["to"][0]["ipBlock"]["except"].remove("169.254.0.0/16")
         with self.assertRaisesRegex(ValueError, "network peers"):
-            gitops.check_eks_runner(live_rows, on["runtime"])
+            check_eks_runner(live_rows, on["runtime"])
 
     def test_git_placement_change_requires_a_matching_previous_revision(self):
         app, record, deployments = self.success()
@@ -831,11 +831,10 @@ class EksGitOpsTests(unittest.TestCase):
                 gitops.check_application(wrong)
 
     def test_document_jobs_policy_is_enforced_in_the_eks_settings(self):
-        app, _, _ = self.success()
         settings = copy.deepcopy(self.settings)
         settings["runtime"]["core-service"]["env"][gitops.DOCUMENT_JOBS_FLAG] = "false"
         with self.assertRaisesRegex(ValueError, "Enable document jobs"):
-            gitops.check_application(app, settings)
+            check_eks_settings(settings)
 
     def test_required_public_keys_cannot_silently_fall_back_to_private_values(self):
         for name, key in (
@@ -846,7 +845,7 @@ class EksGitOpsTests(unittest.TestCase):
             settings = copy.deepcopy(self.settings)
             del settings["runtime"][name]["env"][key]
             with self.subTest(name=name, key=key), self.assertRaisesRegex(ValueError, "Missing EKS"):
-                gitops.public_environment(settings)
+                check_eks_settings(settings)
 
     def test_sync_detects_a_stale_non_trace_public_value(self):
         app, record, deployments = self.success()

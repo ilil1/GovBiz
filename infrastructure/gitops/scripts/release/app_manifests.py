@@ -9,7 +9,7 @@ import yaml
 
 from infrastructure.gitops.scripts.release.chart_paths import PREFIX
 from infrastructure.gitops.scripts.validation.check_evaluation import runner_egress
-from infrastructure.gitops.scripts.validation.check_msa import policy_errors
+from infrastructure.gitops.scripts.validation.check_msa import SERVICES, policy_errors
 from infrastructure.gitops.scripts.release.publication_inputs import write_files
 
 APP_PATH = PREFIX + "applications"
@@ -96,7 +96,15 @@ def git_references(runtime):
 
 
 def runtime_settings(rows, profile):
-    """Use Kustomize's final Deployment and HPA specs for adoption and release checks."""
+    """Check the working tree during CI, local release and bootstrap planning."""
+    settings = deployment_settings(rows, profile)
+    if profile == "eks":
+        check_eks_runner(rows, settings["runtime"])
+    return settings
+
+
+def deployment_settings(rows, profile):
+    """Extract deployment inputs and HPA bounds for comparison with installed workloads."""
     runtime, services = {}, {}
     for row in rows:
         name = row["metadata"]["name"]
@@ -151,15 +159,14 @@ def runtime_settings(rows, profile):
             if not valid_resource_name(claim) or claim == "results-claim-required":
                 raise ValueError("Missing or invalid results PVC in evaluation-runner/deployment-patch.yaml")
             runtime[name]["existingClaim"] = claim
-    if profile == "eks":
-        check_eks_runner(rows, runtime)
+    if profile == "eks" and set(runtime) != {*SERVICES, RUNNER}:
+        raise ValueError("Missing or unexpected EKS workload")
     return {"runtime": runtime, "services": services}
 
 
 def check_eks_budgets(budgets):
     """Keep the EKS disruption budgets scoped to their original workloads."""
-    services = {"core-service", "ai-service", "catalog-service", OPS}
-    targets = services | {RUNNER}
+    targets = {*SERVICES, RUNNER}
     for row in budgets:
         spec = row["spec"]
         name = spec.get("selector", {}).get("matchLabels", {}).get("app.kubernetes.io/name")
@@ -167,7 +174,7 @@ def check_eks_budgets(budgets):
             raise ValueError("Unexpected or duplicate EKS disruption budget")
         targets.remove(name)
         labels = {"app.kubernetes.io/name": name}
-        if name in services:
+        if name in SERVICES:
             labels["app.kubernetes.io/instance"] = name
         suffix = "-available" if name in ("core-service", "ai-service") else "-singleton"
         ns = namespace(name)
@@ -178,16 +185,20 @@ def check_eks_budgets(budgets):
         raise ValueError("Missing EKS disruption budgets: " + ", ".join(sorted(targets)))
 
 
+def image_transform(name, image):
+    repository, separator, digest = image.partition("@")
+    if not separator or not repository or not re.fullmatch("sha256:[0-9a-f]{64}", digest):
+        raise ValueError("Every app needs a verified image digest")
+    return {"name": "govbiz/" + name, "newName": repository, "digest": digest}
+
+
 def render_apps(checkout, profile, images, kubectl="kubectl"):
     """Render the tested Git tree with Secret references and the existing results claim."""
     overlay = checkout / APP_PATH / "overlays" / profile
     transforms = {}
     for name, image in images.items():
-        repository, separator, digest = image.partition("@")
-        if not separator or not repository or not re.fullmatch("sha256:[0-9a-f]{64}", digest):
-            raise ValueError("Every app needs a verified image digest")
         path = (overlay / name if profile == "eks" else overlay) / "kustomization.yaml"
-        transforms.setdefault(path, []).append({"name": "govbiz/" + name, "newName": repository, "digest": digest})
+        transforms.setdefault(path, []).append(image_transform(name, image))
 
     for path, entries in transforms.items():
         config = yaml.safe_load(path.read_text())

@@ -27,6 +27,7 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
     jobs = [r for r in resources if r["kind"] == "Job"]
     resources = [r for r in resources if r["kind"] != "Job"]
     autoscaling = autoscaling or {}
+    require(type(autoscaling.get("enabled", False)) is bool, "autoscaling enabled must be a boolean")
     scaled = autoscaling.get("enabled") is True
     hpas = [r for r in resources if r["kind"] == "HorizontalPodAutoscaler"]
     resources = [r for r in resources if r["kind"] != "HorizontalPodAutoscaler"]
@@ -70,6 +71,10 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
         require(all(type(value) is int for value in (lower, upper, target))
                 and 1 <= lower <= upper <= 10 and 1 <= target <= 100,
                 "autoscaling bounds and CPU target must be valid")
+        if eks:
+            require(type(lower) is int and lower >= 2, "EKS rolling updates require at least two replicas")
+            require(pod.get("nodeSelector") == {"govbiz.io/http-pool": "shared"},
+                    "autoscaled HTTP services require the shared HTTP node label")
         if hpas:
             require(hpas[0].get("apiVersion") == "autoscaling/v2" and hpas[0]["spec"] == {
                 "scaleTargetRef": {"apiVersion": "apps/v1", "kind": "Deployment", "name": service},
