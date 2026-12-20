@@ -135,15 +135,13 @@ class LocalReleaseDatabaseTests(TestCase):
 class EksReleaseUnitTests(LocalReleaseUnitTests):
     tag = "govbiz-eks/v1.100.1"
 
-    def test_runner_only_rejects_empty_database_and_invalid_hook_scope(self):
+    def test_runner_only_rejects_invalid_hook_scope(self):
         with (
             patch.object(release, "connection") as db,
             patch.object(release, "call_command") as commands,
             patch.object(release, "prepare") as prepare,
         ):
-            db.introspection.table_names.return_value = []
             for phase, tag, reason in (
-                ("prepare", self.tag, "initialized Ops"),
                 ("prepare", TAG, "EKS prepare"),
                 ("resume", self.tag, "EKS prepare"),
             ):
@@ -152,10 +150,11 @@ class EksReleaseUnitTests(LocalReleaseUnitTests):
                     self.assertRaisesRegex(CommandError, reason),
                 ):
                     call_command("argo_release", phase, "--release", tag, "--runner-only")
+            db.introspection.table_names.assert_not_called()
             prepare.assert_not_called()
             commands.assert_not_called()
 
-    def test_runner_only_drains_then_checks_schema_without_bootstrap(self):
+    def test_runner_only_drains_without_schema_probe_or_bootstrap(self):
         pause = SimpleNamespace(version=3, actor="eks-argo-release")
         with (
             patch.object(release, "connection") as db,
@@ -166,21 +165,18 @@ class EksReleaseUnitTests(LocalReleaseUnitTests):
             patch.object(release.EvaluationAdmissionChange.objects, "filter") as changes,
             patch.object(release.EvaluationAdmissionChange.objects, "get", return_value=pause),
             patch.object(release.EvaluationRun.objects, "filter") as runs,
-            patch.object(release, "schema_is_ready", side_effect=[False, True]) as check,
+            patch("apps.health.schema.schema_is_ready") as check,
             patch.object(release, "call_command") as commands,
         ):
-            db.introspection.table_names.return_value = ["django_migrations"]
             changes.return_value.exists.return_value = False
             changes.return_value.first.return_value = pause
-            runs.return_value.exists.side_effect = [True, False, False]
+            runs.return_value.exists.side_effect = [True, False]
             args = ("argo_release", "prepare", "--release", self.tag, "--runner-only")
             with self.assertRaisesRegex(CommandError, "Active evaluations"):
                 call_command(*args)
-            check.assert_not_called()
-            with self.assertRaisesRegex(CommandError, "schema is not ready"):
-                call_command(*args)
             call_command(*args)
-            self.assertEqual(check.call_count, 2)
+            db.introspection.table_names.assert_not_called()
+            check.assert_not_called()
             commands.assert_not_called()
 
     def test_empty_database_migrates_and_pauses_before_initializing_prompts(self):
@@ -233,10 +229,15 @@ class EksReleaseDatabaseTests(LocalReleaseDatabaseTests):
     @patch.object(release, "call_command")
     def test_runner_retry_keeps_pause_until_postsync_checks_pass(self, commands):
         args = ("argo_release", "prepare", "--release", self.tag, "--runner-only")
-        with patch.object(release, "schema_is_ready", return_value=False):
-            with self.assertRaisesRegex(CommandError, "schema is not ready"):
-                call_command(*args)
+        user = get_user_model().objects.create_user(username="runner-release-test")
+        run = EvaluationRun.objects.create(
+            dataset_id="fixture", requested_by=user, status=EvaluationRun.Status.RUNNING
+        )
+        with self.assertRaisesRegex(CommandError, "Active evaluations"):
+            call_command(*args)
         self.assertFalse(status()["accepting"])
+        run.status = EvaluationRun.Status.COMPLETED
+        run.save(update_fields=["status"])
         call_command(*args)
         self.assertEqual(EvaluationAdmissionChange.objects.count(), 1)
         commands.assert_not_called()

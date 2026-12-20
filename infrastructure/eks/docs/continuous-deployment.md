@@ -321,9 +321,9 @@ Vercel 도메인 전환은 개인 사용자 조회가 필요한 CLI `promote` �
 - Ops 또는 평가 실행기가 변경되면 PreSync의 `manage.py argo_release prepare`가 접수를 중지하고 감사 이력을 커밋한다.
   접수·대기·실행·취소 중 평가가 있으면 migration과 평가 관련 앱 교체를 막고 종료 후 재시도를 기다린다.
   이미 태그가 발행된 Core·Catalog·AI의 동기화는 독립적으로 진행된다.
-- 평가 실행기만 배포하면 PreSync에 `--runner-only`를 추가한다. 진행 중인 평가가 없으면 설치된 Ops 이미지의
-  `schema_is_ready()`로 마이그레이션 이력과 테이블·컬럼만 조회한다. 미적용 마이그레이션이나 스키마 오류가 있으면
-  동기화를 중단한다. 빈 DB 생성이나 운영 프롬프트 초기화는 하지 않는다.
+- 평가 실행기만 배포하면 PreSync에 `--runner-only`를 추가한다. DB 스키마는 Ops Readiness가 확인한다.
+  실행기 태그 발행 직전에 Ops Application이 `Synced`·`Healthy`이고 마지막 동기화가 성공했는지 확인한다.
+  PreSync는 스키마를 재검사하지 않으며 접수 중지 후 활성 평가와 중지 소유권을 확인한다.
 - Ops를 배포할 때는 평가가 모두 끝난 뒤 `bootstrap_ops --migrate`가 기존 `migrate_deployment`를 실행하고 Langfuse의
   운영 프롬프트를 확인한다. 이력이 비었을 때만 기본 프롬프트를 v1으로 등록한다. 앱 갱신 전에
   두 절차가 모두 성공해야 하며, 기존 앱과 공존할 수 있는 스키마 변경만 이 경로에 포함한다.

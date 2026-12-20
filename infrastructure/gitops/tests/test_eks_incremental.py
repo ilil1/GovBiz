@@ -254,6 +254,21 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.assertEqual(self.tags, [])
         self.assertEqual(self.builds, [])
 
+    def test_runner_tag_blocked_if_ops_loses_health_before_publication(self):
+        self.configure([], runner_config=True)
+        ops = self.apps[gitops.APPS[OPS]][1]["status"]
+
+        def degrade_ops(name):
+            self.assertEqual(name, RUNNER)
+            ops["health"]["status"] = "Degraded"
+
+        self.before_push = degrade_ops
+        with self.assertRaises(gitops.GitOpsDiagnosticError):
+            self.deploy()
+        self.assertEqual(ops["health"]["status"], "Degraded")
+        self.assertEqual(self.tags, [])
+        self.assertEqual(gitops.latest_services([RUNNER])[RUNNER][0], (10, 1))
+
     def test_config_only_runner_uses_live_ops_image_and_both_hooks_without_docker(self):
         self.configure([], runner_config=True)
         self.deploy()

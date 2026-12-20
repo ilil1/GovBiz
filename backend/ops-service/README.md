@@ -1375,8 +1375,9 @@ Kubernetes는 같은 이미지의 PreSync Job을 사용합니다.
 `migrate_deployment`가 MySQL 잠금 아래 스키마를 생성하고 해당 태그로 평가 접수를 중지합니다.
 이후 `bootstrap_ops`가 운영 프롬프트를 준비합니다. 기존 DB의 평가 보호 절차와 PostSync의 접수 재개 조건은 유지합니다.
 EKS 평가 실행기만 배포하는 경우에는 설치된 Ops 이미지의 `argo_release prepare --release <태그> --runner-only`를 사용합니다.
-접수 중지와 감사 기록은 유지하고 진행 중인 평가가 없으면 `schema_is_ready()`로 마이그레이션 이력과 테이블·컬럼을 조회합니다.
-빈 DB나 준비되지 않은 스키마에서는 배포를 중단합니다. 마이그레이션과 운영 프롬프트 초기화는 실행하지 않습니다.
+Ops Readiness가 DB 스키마를 검사하고 배포 도구가 실행기 태그 발행 직전에 Ops의 Argo CD 상태를 확인합니다.
+실행기 단독 PreSync는 접수 중지와 감사 기록, 진행 중인 평가 확인, 접수 중지 소유권 확인을 수행합니다.
+테이블 목록 조회, 스키마 검사, 마이그레이션과 운영 프롬프트 초기화는 생략합니다. 접수 제어에 필요한 DB 작업이 실패하면 배포를 중단합니다.
 이 옵션은 EKS PreSync에서만 허용합니다. PostSync와 로컬 `local_release`의 동작은 그대로 유지합니다.
 
 ## Python을 호스트에서 실행

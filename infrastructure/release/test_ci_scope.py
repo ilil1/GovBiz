@@ -92,8 +92,10 @@ class AffectedJobsTests(unittest.TestCase):
                 if service == "core-service":
                     self.assertIn("container-integration", jobs["ci.yml"])
 
-    def test_argo_hook_changes_require_django_and_manifest_checks(self):
+    def test_argo_hook_and_readiness_changes_require_django_and_manifest_checks(self):
         for path in ("backend/ops-service/apps/health/management/commands/argo_release.py",
+                     "backend/ops-service/apps/health/views.py",
+                     "backend/ops-service/apps/health/schema.py",
                      "infrastructure/eks/scripts/gitops.py"):
             with self.subTest(path=path):
                 selected = policy.affected_jobs([path])

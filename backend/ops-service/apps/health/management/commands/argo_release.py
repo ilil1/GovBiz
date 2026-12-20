@@ -8,7 +8,6 @@ from django.db import connection, transaction
 
 from apps.evaluations.admission import change_admission, lock_admission
 from apps.evaluations.models import EvaluationAdmissionChange, EvaluationRun
-from apps.health.schema import schema_is_ready
 
 ACTOR = "local-argo-release"
 ACTIVE = (
@@ -69,10 +68,8 @@ def prepare(release, *, runner_only=False):
         raise CommandError(
             "Active evaluations remain; admission stays paused. Retry after they finish."
         )
-    if runner_only:
-        if not schema_is_ready():
-            raise CommandError("Ops schema is not ready for the runner.")
-    else:
+    # Runner-only releases rely on Ops readiness and the pre-publication Argo health gate.
+    if not runner_only:
         call_command("bootstrap_ops", "--migrate")
     with transaction.atomic():
         state = lock_admission()
@@ -101,7 +98,7 @@ def resume(release):
 
 
 class Command(BaseCommand):
-    help = "Pause and drain evaluations, check or migrate Ops, then restore admission."
+    help = "Pause and drain evaluations, migrate when deploying Ops, then restore admission."
 
     def add_arguments(self, parser):
         parser.add_argument("phase", choices=("prepare", "resume"))
@@ -109,7 +106,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--runner-only",
             action="store_true",
-            help="Check the EKS runner schema without initializing Ops.",
+            help="Only pause and drain evaluations for an EKS runner release.",
         )
 
     def handle(self, *args, **options):
@@ -119,9 +116,11 @@ class Command(BaseCommand):
         eks_prepare = options["phase"] == "prepare" and tag.startswith("govbiz-eks/")
         if runner_only and not eks_prepare:
             raise CommandError("--runner-only requires an EKS prepare hook.")
-        if eks_prepare and not connection.introspection.table_names(include_views=True):
-            if runner_only:
-                raise CommandError("Runner deployment requires an initialized Ops database.")
+        if (
+            eks_prepare
+            and not runner_only
+            and not connection.introspection.table_names(include_views=True)
+        ):
             # On first install there is no admission table to lock yet.
             call_command(
                 "migrate_deployment",
