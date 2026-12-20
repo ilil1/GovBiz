@@ -27,6 +27,7 @@ class InfraToolchainTests(unittest.TestCase):
             "infrastructure/gitops/tests/test_eks_image_builds.py",
             "infrastructure/eks/scripts/gitops.py",
             "infrastructure/gitops/tests/test_eks_incremental.py",
+            "infrastructure/gitops/tests/test_eks_gitops.py",
             "infrastructure/gitops/applications/base/core-service/deployment.yaml",
             "infrastructure/gitops/applications/overlays/eks/evaluation-runner/live/live-network-policy.yaml",
             "infrastructure/gitops/applications/overlays/eks/ops-service/kustomization.yaml",

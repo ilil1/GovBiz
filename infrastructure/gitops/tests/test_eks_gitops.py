@@ -597,23 +597,25 @@ class EksGitOpsTests(unittest.TestCase):
                 with self.subTest(name=name, entries=entries), self.assertRaises(ValueError):
                     gitops.validate_rendered_runtime(rows, gitops.git_references(self.settings["runtime"]), self.settings)
 
-    def test_sync_requires_the_public_langfuse_environment_on_all_services(self):
-        for name in ("core-service", "ai-service", "ops-service"):
-            app, record, deployments = self.success()
-            environment = deployments[name]["spec"]["template"]["spec"]["containers"][0]["env"]
-            next(item for item in environment if item["name"] == "LANGFUSE_ENVIRONMENT")["value"] = "development"
-            with self.subTest(name=name):
-                self.assertFalse(gitops.synced(app, record, deployments))
-
-    def test_sync_requires_operational_prompts_on_ai_ops_and_sync(self):
-        for name, index in (("ai-service", 0), ("ops-service", 0), ("ops-service", 1)):
-            app, record, deployments = self.success()
-            env = deployments[name]["spec"]["template"]["spec"]["containers"][index]["env"]
-            flag = next(item for item in env if item["name"] == "LLMOPS_PROMPT_RELEASES_ENABLED")
-            self.assertEqual(flag["value"], "true")
-            flag["value"] = "false"
-            with self.subTest(name=name, index=index):
-                self.assertFalse(gitops.synced(app, record, deployments))
+    def test_final_tag_still_checks_public_values_and_placement_before_argo_sync(self):
+        for name, index, key in (
+            ("core-service", 0, "LANGFUSE_ENVIRONMENT"),
+            ("ai-service", 0, "LLMOPS_PROMPT_RELEASES_ENABLED"),
+            ("ops-service", 0, "LLMOPS_PROMPT_RELEASES_ENABLED"),
+            ("ops-service", 1, "LLMOPS_PROMPT_RELEASES_ENABLED"),
+            ("ops-service", 1, "OPS_WEB_URL"),
+            ("catalog-service", 0, None),
+        ):
+            rows = copy.deepcopy(self.rows)
+            dep = next(r for r in rows if r["kind"] == "Deployment" and r["metadata"]["name"] == name)
+            pod = dep["spec"]["template"]["spec"]
+            if key:
+                env = pod["containers"][index]["env"]
+                next(item for item in env if item["name"] == key)["value"] = "stale"
+            else:
+                pod["nodeSelector"] = {"pool": "wrong"}
+            with self.subTest(name=name, index=index, key=key), self.assertRaisesRegex(ValueError, "preserve env"):
+                gitops.validate_rendered_runtime(rows, gitops.git_references(self.settings["runtime"]), self.settings)
 
     def test_preserved_ops_trace_configuration_is_required_in_every_execution_path(self):
         for position, original in enumerate(self.rows):
@@ -789,28 +791,33 @@ class EksGitOpsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "network peers"):
             check_eks_runner(live_rows, on["runtime"])
 
-    def test_git_placement_change_requires_a_matching_previous_revision(self):
+    def test_argo_owns_ordinary_env_and_placement_drift_without_reading_old_source(self):
         app, record, deployments = self.success()
-        settings = copy.deepcopy(self.settings)
-        settings["runtime"]["catalog-service"]["nodeSelector"] = {"pool": "new"}
+        pod = deployments["catalog-service"]["spec"]["template"]["spec"]
+        pod["nodeSelector"] = {"pool": "old"}
+        env = deployments["ops-service"]["spec"]["template"]["spec"]["containers"][1]["env"]
+        next(item for item in env if item["name"] == "OPS_WEB_URL")["value"] = "stale"
+        env.append({"name": "EXTRA_PUBLIC_FLAG", "value": "old"})
         with (
             patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]),
-            patch.object(gitops, "read_settings", return_value=self.settings) as previous,
+            patch.object(gitops, "read_settings", side_effect=AssertionError("unexpected source lookup")),
         ):
-            gitops.check_installation(settings)
-            previous.assert_called_once_with(ROOT, self.sha)
-            self.assertFalse(gitops.synced(app, record, deployments, settings))
-            pod = deployments["catalog-service"]["spec"]["template"]["spec"]
-            pod["nodeSelector"] = {"pool": "untracked"}
-            with self.assertRaisesRegex(ValueError, "differs"):
-                gitops.check_installation(settings)
+            gitops.check_installation(self.settings)
+            self.assertTrue(gitops.synced(app, record, deployments, self.settings))
+            app["status"]["sync"]["status"] = "OutOfSync"
+            self.assertFalse(gitops.synced(app, record, deployments, self.settings))
+            with self.assertRaisesRegex(ValueError, "Recover"):
+                gitops.live_baseline("govbiz-msa", "catalog-service", {})
 
-    def test_preflight_and_sync_detect_pvc_private_env_and_placement_drift(self):
+    def test_preflight_and_sync_detect_pvc_and_secret_drift(self):
         for mutate in (
             lambda pod: pod["volumes"][0]["persistentVolumeClaim"].update(claimName="changed"),
             lambda pod: pod["volumes"].append({"name": "other", "persistentVolumeClaim": {"claimName": "new"}}),
             lambda pod: next(e for e in pod["containers"][0]["env"] if "valueFrom" in e)["valueFrom"]["secretKeyRef"].update(name="wrong"),
-            lambda pod: pod.update(nodeSelector={"pool": "other"}),
+            lambda pod: pod["containers"][0].update(envFrom=[{"secretRef": {"name": "extra"}}]),
+            lambda pod: pod["containers"][0]["env"].append(
+                {"name": "EXTRA", "valueFrom": {"secretKeyRef": {"name": "other", "key": "extra"}}}),
+            lambda pod: next(e for e in pod["containers"][0]["env"] if "valueFrom" in e)["valueFrom"]["secretKeyRef"].update(key="other"),
         ):
             app, record, deployments = self.success()
             mutate(deployments["evaluation-runner"]["spec"]["template"]["spec"])
@@ -847,11 +854,13 @@ class EksGitOpsTests(unittest.TestCase):
             with self.subTest(name=name, key=key), self.assertRaisesRegex(ValueError, "Missing EKS"):
                 check_eks_settings(settings)
 
-    def test_sync_detects_a_stale_non_trace_public_value(self):
-        app, record, deployments = self.success()
-        env = deployments["ops-service"]["spec"]["template"]["spec"]["containers"][1]["env"]
-        next(item for item in env if item["name"] == "OPS_WEB_URL")["value"] = "stale"
-        self.assertFalse(gitops.synced(app, record, deployments))
+    def test_paid_evaluation_gates_remain_checked_after_sync(self):
+        for name, key in ((gitops.OPS, "LLMOPS_LIVE_FORCE_DISABLED"), (gitops.RUNNER, "LLMOPS_LIVE_ENABLED")):
+            app, record, deployments = self.success()
+            env = deployments[name]["spec"]["template"]["spec"]["containers"][0]["env"]
+            next(item for item in env if item["name"] == key)["value"] = "unexpected"
+            with self.subTest(service=name):
+                self.assertFalse(gitops.synced(app, record, deployments))
 
     def test_live_disabled_document_jobs_block_preflight_and_success(self):
         app, record, deployments = self.success()

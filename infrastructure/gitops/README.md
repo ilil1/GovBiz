@@ -12,7 +12,7 @@ EKS는 서비스마다 Kustomize Overlay와 Argo CD Application이 하나씩 있
 `govbiz-core/` 태그의 [Core Overlay](applications/overlays/eks/core-service/kustomization.yaml)를 직접 읽습니다.
 이 Overlay가 [Core Base](applications/base/core-service/)에 운영 설정과 HPA, PDB를 결합합니다.
 
-[상위 EKS Kustomization](applications/overlays/eks/kustomization.yaml)은 5개 서비스의 Overlay만 나열합니다. CI는 여기에서 서비스 정책을 검사하고, 배포 도구는 렌더링한 설정과 실제 설치 상태를 대조합니다.
+[상위 EKS Kustomization](applications/overlays/eks/kustomization.yaml)은 5개 서비스의 Overlay만 나열합니다. CI는 여기에서 서비스 정책을 검사합니다. 일반 환경변수와 노드 배치의 차이는 Argo CD가 감지합니다. 배포 도구는 동기화 상태와 배포 기록, Secret 참조, 결과 PVC, HPA 복제본 범위를 확인합니다.
 [서비스별 변경 대상 선정](../eks/docs/argo-cd.md#서비스별-배포)은 마지막 배포 소스와 현재 소스의 `git diff`를 사용합니다. 공통 빌드 입력은 이를 사용하는 서비스 모두에 반영하고, Base나 EKS Overlay만 바뀌면 해당 서비스의 기존 이미지를 재사용합니다.
 [EKS 배포 도구](../eks/scripts/gitops.py)는 한 번의 실행에서 같은 소스 설정을 다시 렌더링하지 않습니다. 이미지 digest와 훅을 반영한 최종 배포 설정은 선택한 서비스별로 한 번씩 렌더링해 검증합니다.
 [로컬](applications/overlays/local/kustomization.yaml)은 웹을 포함한 6개 Deployment를 한 Application으로 관리합니다.

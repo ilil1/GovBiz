@@ -153,13 +153,13 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 
 - [release.py](../scripts/release.py)는 CI 결과와 소스 커밋을 확인하고 이미지를 ECR에 발행합니다. 배포 대상 계정, 리전, 클러스터와 이미지 digest도 검증합니다.
 - [gitops.py](../scripts/gitops.py)의 `deploy`는 먼저 배포 권한과 설치 상태를 확인하고, 이미지 준비부터 서비스별 태그 발행과 Argo CD 동기화 확인까지 진행합니다. 사전 점검만 따로 실행하려면 `preflight --sha <커밋> --plan <파일>`을 사용합니다.
-- 이후 배포에서는 기존 Secret 참조, 결과 PVC와 노드 배치를 확인합니다. 설정이 맞지 않으면 발행을 중단합니다.
+- 일반 배포에서는 현재 Application이 `Synced`·`Healthy`이고 마지막 동기화가 성공했는지 확인합니다. `OutOfSync`이면 기존 배포 상태를 복구한 뒤 다시 시도합니다.
 
 ## 환경변수 관리
 
 CodeBuild는 필수 CI를 통과한 커밋에서 [서비스별 Base](../../gitops/applications/base/)와 [EKS Overlay](../../gitops/applications/overlays/eks/)를 읽습니다.
 [Infra CI](../../../.github/workflows/infra-ci.yml)는 [상위 Kustomization](../../gitops/applications/overlays/eks/kustomization.yaml)에서 다섯 서비스의 리소스, HPA·PDB, 환경변수와 Ops·실행기의 유료 평가 설정을 함께 검사합니다.
-CodeBuild는 설치 상태를 확인할 때 소스 설정을 렌더링하고, 변경 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
+CodeBuild는 Secret 참조·결과 PVC·HPA 범위를 읽기 위해 소스 설정을 렌더링하고, 변경 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
 배포 커밋에는 선택한 서비스의 Base와 Overlay를 원래 경로에 보관합니다. 태그의 서비스별 Kustomization에 이미지 digest와 소스 SHA를 고정하고, 평가 배포는 해당 훅을 맡은 서비스에만 `hooks.yaml`을 연결합니다. PreSync에서 마이그레이션을 처리하므로 기본 마이그레이션 Job은 중복 실행하지 않습니다.
 
 발행 전에는 배포 커밋에 담을 파일만 별도 경로에 놓고 선택한 서비스의 최종 Overlay를 각각 한 번 렌더링합니다.
@@ -177,12 +177,14 @@ CodeBuild는 설치 상태를 확인할 때 소스 설정을 렌더링하고, �
 | 실행기의 결과 PVC 이름 | [평가 실행기](../../gitops/applications/overlays/eks/evaluation-runner/deployment-patch.yaml)의 `claimName` |
 | 비밀번호와 API 키 원문 | 각 namespace의 Kubernetes Secret |
 
-[앱 배포 도구](../../gitops/scripts/release/app_manifests.py)는 기존 Deployment의 Secret 이름·키와 실행기 PVC 이름을 Git 설정과 대조합니다.
+[EKS 배포 도구](../scripts/gitops.py)는 배포 전후에 Deployment의 Secret 이름·키와 실행기 PVC 이름을 Git 설정과 대조합니다. Core와 AI의 복제본 수는 Argo CD의 비교 대상에서 제외되므로 HPA의 최소·최대 범위를 직접 확인합니다.
 Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 기존 참조가 다르거나 추가 PVC나 `envFrom`이 있으면 배포를 중단합니다.
 새 환경에서는 먼저 해당 namespace에 Secret과 결과 PVC(`restored-results`)를 준비합니다. 앱 태그에는 참조만 포함됩니다.
 기존 데이터와 PVC는 [플랫폼 배포](../../gitops/docs/platform-argo.md)에서도 생성·삭제 대상에서 제외합니다.
 
-노드 선택자를 변경할 때 배포 전 검사는 현재 Pod 템플릿의 `govbiz.io/source-sha`에 해당하는 Git 설정과 기존 배치를 대조합니다. 해당 커밋을 읽을 수 없거나 배치가 다르면 전환을 중단합니다. 배포 후에는 새 태그의 설정을 검사합니다.
+일반 환경변수와 노드 선택자가 현재 태그와 일치하는지는 Argo CD가 판단합니다. `selfHeal`이 꺼져 있어 수동 변경으로 발생한 차이는 자동 복구되지 않습니다.
+새 태그를 발행하기 전에는 최종 Overlay와 훅의 환경변수·노드 배치를 소스 설정과 대조합니다. 노드 배치 변경만으로 과거 커밋을 다시 렌더링하지 않습니다.
+실행기의 유료 평가 모드를 전환할 때는 이전 소스와 대조해 `OPENAI_API_KEY` 참조의 추가·제거만 허용합니다. 배포 후에는 유료 평가 설정과 Core 문서 작업 활성화 여부도 확인합니다.
 
 ## 실패 시
 

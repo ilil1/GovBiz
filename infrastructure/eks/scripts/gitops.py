@@ -163,20 +163,18 @@ def public_environment(settings):
     return {name: service["env"] for name, service in settings["runtime"].items()}
 
 
-def private_env(env, managed):
-    # Kubernetes omits empty literal values on export. Keep list order for variable expansion.
-    return [(item["name"], item.get("valueFrom", item.get("value", "")))
-            for item in runtime_environment(env, managed)]
-
-
-def runtime_matches(pod, config, managed, selector):
+def bindings_match(pod, config):
+    """Protect Secret and PVC bindings independently of Argo CD's drift comparison."""
     runner = "existingClaim" in config
-    if pod.get("nodeSelector") != selector or has_extra_settings(pod, runner):
+    if has_extra_settings(pod, runner):
         return False
     if runner and results_claim(pod) != config["existingClaim"]:
         return False
-    expected = private_env(config["env"], managed)
-    return all(private_env(c.get("env", []), managed) == expected for c in pod["containers"])
+    for container in pod["containers"]:
+        env = runtime_environment(container.get("env", []), ())
+        if [entry for entry in env if "valueFrom" in entry] != config["env"]:
+            return False
+    return True
 
 
 @lru_cache(maxsize=8)
@@ -451,7 +449,6 @@ def check_installation(settings, services=ORDER):
         release.require(not any(rows), "First release requires all five Deployments absent")
         return values
     release.require(all(rows), "Incomplete installation; inspect Argo CD before publishing")
-    managed = public_environment(settings)
     for (_, name, _), row in zip(targets, rows, strict=True):
         release.require(
             running_replicas(row, bounds),
@@ -459,40 +456,37 @@ def check_installation(settings, services=ORDER):
         )
         template = row["spec"]["template"]
         pod = template["spec"]
-        selector = node_selector(settings, name)
         config = values[name]
-        switching = name == "evaluation-runner" and any(
-            item.get("name") == "LLMOPS_LIVE_ENABLED" and item.get("value") != managed[name]["LLMOPS_LIVE_ENABLED"]
+        if name == RUNNER and any(
+            item.get("name") == "LLMOPS_LIVE_ENABLED"
+            and item.get("value") != settings["runtime"][RUNNER]["env"]["LLMOPS_LIVE_ENABLED"]
             for item in pod["containers"][0]["env"]
-        )
-        if pod.get("nodeSelector") != selector or switching:
-            # Only the last deployed Git revision can authorize the old selector or OpenAI binding.
+        ):
+            # Only a verified live-mode transition can change the OpenAI binding.
             revision = template.get("metadata", {}).get("annotations", {}).get("govbiz.io/source-sha", "")
-            release.require(re.fullmatch(r"[a-f0-9]{40}", revision), "Installed placement differs")
+            release.require(re.fullmatch(r"[a-f0-9]{40}", revision), "Missing runner source revision")
             try:
                 previous = read_settings(ROOT, revision)
             except (subprocess.CalledProcessError, ValueError, KeyError) as exc:
-                raise ValueError("Installed placement differs; verify the previous source revision") from exc
-            selector = node_selector(previous, name)
-            if switching:
-                old = previous["runtime"][name]
-                old_flag = old["env"]["LLMOPS_LIVE_ENABLED"]
-                release.require(
-                    old_flag != managed[name]["LLMOPS_LIVE_ENABLED"] and
-                    [item for item in pod["containers"][0]["env"] if item["name"] == "LLMOPS_LIVE_ENABLED"]
-                    == [{"name": "LLMOPS_LIVE_ENABLED", "value": old_flag}],
-                    "Installed live evaluation mode differs from its source revision",
-                )
-                # All other Secret references and the PVC must still match the target overlay.
-                release.require(
-                    [e for e in old["references"] if e["name"] != "OPENAI_API_KEY"]
-                    == [e for e in config["env"] if e["name"] != "OPENAI_API_KEY"],
-                    "Runner Secret references differ from the previous release",
-                )
-                config = {**config, "env": old["references"]}
+                raise ValueError("Cannot verify the previous runner configuration") from exc
+            old = previous["runtime"][name]
+            old_flag = old["env"]["LLMOPS_LIVE_ENABLED"]
+            release.require(
+                old_flag != settings["runtime"][name]["env"]["LLMOPS_LIVE_ENABLED"] and
+                [item for item in pod["containers"][0]["env"] if item["name"] == "LLMOPS_LIVE_ENABLED"]
+                == [{"name": "LLMOPS_LIVE_ENABLED", "value": old_flag}],
+                "Installed live evaluation mode differs from its source revision",
+            )
+            # All other Secret references and the PVC must still match the target overlay.
+            release.require(
+                [e for e in old["references"] if e["name"] != "OPENAI_API_KEY"]
+                == [e for e in config["env"] if e["name"] != "OPENAI_API_KEY"],
+                "Runner Secret references differ from the previous release",
+            )
+            config = {**config, "env": old["references"]}
         release.require(
-            runtime_matches(pod, config, managed[name], selector),
-            "Installed environment, placement or results PVC differs from the Git overlay",
+            bindings_match(pod, config),
+            "Installed Secret reference or results PVC differs from the Git overlay",
         )
         if name == "core-service":
             release.require(
@@ -575,8 +569,11 @@ def validate_rendered_runtime(resources, values, settings, selected=ORDER):
         public = managed.get(service, {})
         pod = row["spec"]["template"]["spec"]
         release.require(
-            runtime_matches(pod, config, public, node_selector(settings, service))
-            and all(public_matches(container, public) for container in pod["containers"]),
+            pod.get("nodeSelector") == node_selector(settings, service)
+            and bindings_match(pod, config)
+            and all(public_matches(container, public)
+                    and runtime_environment(container.get("env", []), public) == config["env"]
+                    for container in pod["containers"]),
             "The release must preserve env, placement and results PVC for all apps and hooks",
         )
     release.require(not expected, "Missing workload or hook in the rendered release")
@@ -739,7 +736,6 @@ def synced(app, record, deployments, settings=None):
     if any(hooks.get(owner + "-release-" + phase, {}).get("hookPhase") != "Succeeded"
            for phase, owner in phases.items() if owner in deployments):
         return False
-    managed = public_environment(settings)
     for _, name, mapping in release.TARGETS:
         if name not in deployments:
             continue
@@ -752,11 +748,13 @@ def synced(app, record, deployments, settings=None):
             != record["sourceSha"]
         ):
             return False
-        if not runtime_matches(pod["spec"], values[name], managed[name], node_selector(settings, name)):
+        if not bindings_match(pod["spec"], values[name]):
             return False
         images = {c["name"]: c["image"] for c in pod["spec"]["containers"]}
-        if any(c["name"] in mapping and not public_matches(c, managed.get(name, {}))
-               for c in pod["spec"]["containers"]):
+        # Keep operational gates for document processing and paid evaluations.
+        flags = {key: value for key, value in settings["runtime"][name]["env"].items()
+                 if key in (DOCUMENT_JOBS_FLAG, "LLMOPS_LIVE_ENABLED", "LLMOPS_LIVE_FORCE_DISABLED")}
+        if any(c["name"] in mapping and not public_matches(c, flags) for c in pod["spec"]["containers"]):
             return False
         if any(images.get(c) != record["images"][image] for c, image in mapping.items()):
             return False
