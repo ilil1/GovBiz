@@ -253,9 +253,14 @@ class EksReleaseTests(unittest.TestCase):
         self.assertEqual(backend["steps"][0]["with"]["fetch-depth"], "0")
         self.assertEqual(commands.count('--plan "$RUNNER_TEMP/selection.json"'), 2)
         self.assertIn("gitops.py publish", commands)
-        for command in ("release.py publish", "gitops.py publish", "gitops.py wait"):
+        for command, receipt_option in (
+            ("release.py publish", "--output"),
+            ("gitops.py publish", "--receipt"),
+            ("gitops.py wait", "--receipt"),
+        ):
             steps = [step for step in backend["steps"] if command in step.get("run", "")]
             self.assertEqual(len(steps), 1)
+            self.assertIn(f'{receipt_option} "$RUNNER_TEMP/release.json"', steps[0]["run"])
             self.assertNotIn("if", steps[0])
             self.assertNotIn("continue-on-error", steps[0])
         self.assertNotIn("continue-on-error", backend)

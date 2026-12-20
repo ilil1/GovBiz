@@ -67,7 +67,7 @@ class InfraToolchainTests(unittest.TestCase):
             ("kubernetes-manifests", "tests/test_platform_release.py tests/test_eks_gitops.py"),
             ("kubernetes-manifests", "scripts/argocd/registration_checks.py tests/test_argocd_registration_checks.py"),
             ("kubernetes-manifests", "../../.github/workflows/eks-release.yml tests/test_eks_release.py"),
-            ("kubernetes-manifests", "tests/test_eks_image_builds.py"),
+            ("kubernetes-manifests", "tests/test_eks_image_builds.py ../eks/scripts/release.py ../eks/scripts/gitops.py"),
             ("kubernetes-manifests", "../eks/scripts/bootstrap.py tests/test_eks_bootstrap.py tests/test_langfuse_storage_chart.py"),
             ("kubernetes-manifests", "../eks/scripts/bootstrap.py --help"),
             ("kubernetes-manifests", "../eks/scripts/gitops.py --help"),

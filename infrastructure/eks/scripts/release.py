@@ -12,6 +12,7 @@ import tempfile
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
+from threading import Event
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
@@ -24,6 +25,7 @@ from repository import from_ci
 
 SOURCE = "ilil1/GovBiz"
 MAX_PARALLEL_BUILDS = 2
+MAX_PARALLEL_PUSHES = 2
 COMPONENTS = (
     "core-service",
     "catalog-service",
@@ -224,18 +226,47 @@ def build_image(sha, service, ref, source, docker_env):
     )
 
 
-def build_images(sha, refs, directory, docker_env):
-    # Keep only running builds in flight so a failure stops scheduling new work.
-    with ThreadPoolExecutor(max_workers=MAX_PARALLEL_BUILDS) as pool:
+def run_image_stage(refs, limit, work):
+    """Fill free slots only after checking completed tasks. Return results in plan order."""
+    with ThreadPoolExecutor(max_workers=limit) as pool:
+        tasks = {}
         pending = set()
         for service, ref in refs.items():
-            if len(pending) == MAX_PARALLEL_BUILDS:
+            if len(pending) == limit:
                 finished, pending = wait(pending, return_when=FIRST_COMPLETED)
                 for task in finished:
                     task.result()
-            pending.add(pool.submit(build_image, sha, service, ref, directory / service, docker_env))
-        for task in pending:
-            task.result()
+            tasks[service] = pool.submit(work, service, ref)
+            pending.add(tasks[service])
+        return {service: task.result() for service, task in tasks.items()}
+
+
+def build_images(sha, refs, directory, docker_env):
+    def build(service, ref):
+        build_image(sha, service, ref, directory / service, docker_env)
+
+    run_image_stage(refs, MAX_PARALLEL_BUILDS, build)
+
+
+def push_images(sha, refs, registry, docker_env):
+    failed = Event()
+
+    def push(service, ref):
+        try:
+            check(sha)
+            # A peer may have failed while this image was still checking CI.
+            if failed.is_set():
+                return
+            run("docker", "push", ref, env=docker_env)
+            repository = "govbiz-demo/" + service
+            value = digest(repository, "git-" + sha)
+            require(value is not None, "Published image is missing")
+            return f"{registry}/{repository}@{value}"
+        except Exception:
+            failed.set()
+            raise
+
+    return run_image_stage(refs, MAX_PARALLEL_PUSHES, push)
 
 
 def publish(sha, output, plan=None):
@@ -283,15 +314,9 @@ def publish(sha, output, plan=None):
                 env=docker_env,
                 capture_output=True,
             )
+            # A failed build must prevent every upload, including already built images.
             build_images(sha, refs, Path(temp), docker_env)
-        # All builds must succeed before the first push. Recheck main and CI for each image.
-        for service, ref in refs.items():
-            repository = "govbiz-demo/" + service
-            check(sha)
-            run("docker", "push", ref, env=docker_env)
-            value = digest(repository, tag)
-            require(value is not None, "Published image is missing")
-            images[service] = f"{registry}/{repository}@{value}"
+            images.update(push_images(sha, refs, registry, docker_env))
     record = {
         "schema": 1,
         "repository": SOURCE,
