@@ -167,27 +167,20 @@ class EksGitOpsTests(unittest.TestCase):
             row["spec"]["replicas"] = scaling.get("minReplicas", 1)
         return {"cluster": "govbiz-eks.ap-southeast-2.eksctl.io", "items": rows}
 
-    def declared(self, settings=None):
-        project, app = copy.deepcopy(self.registration)
-        # Tests without HPA exercise the corresponding Application policy.
-        if not gitops.replica_ignores(settings or self.settings):
-            app["spec"].pop("ignoreDifferences", None)
-            app["spec"]["syncPolicy"]["syncOptions"].remove("RespectIgnoreDifferences=true")
-        return [project, app]
+    def declared(self):
+        return copy.deepcopy(self.registration)
 
     def live_app(self, source, name):
         if name == source["metadata"]["name"]:
             return source
         app = rendered_units("eks")[name][1]
-        if not source["spec"].get("ignoreDifferences") and app["spec"].pop("ignoreDifferences", None):
-            app["spec"]["syncPolicy"]["syncOptions"].remove("RespectIgnoreDifferences=true")
         if "status" in source:
             app["status"] = source["status"]
         return app
 
     def success(self, settings=None):
         runtime = self.runtime(settings)
-        app = self.declared(settings)[1]
+        app = self.declared()[1]
         record = {**self.record, "tag": TAG, "gitopsRevision": "b" * 40}
         app["status"] = {
             "sync": {"status": "Synced", "revision": record["gitopsRevision"]},
@@ -341,7 +334,7 @@ class EksGitOpsTests(unittest.TestCase):
                         entry["value"] = settings["runtime"][name]["env"][entry["name"]]
             files[path] = yaml.safe_dump(patch).encode()
         sha = commit_tree(self.root, files)
-        gitops.check_application(app, settings)
+        gitops.check_application(app)
         rendered = render_release(gitops.bundle(self.root, receipt(sha), TAG), app)
         checked = []
         for row in rendered:
@@ -487,31 +480,19 @@ class EksGitOpsTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "at least two"):
                     check_overlay("eks", Path(tmp))
 
-    def test_hpa_cannot_hide_images_or_non_scalable_workloads(self):
-        settings = self.scaling_settings()
-        for mutate in (
-            lambda a: a["spec"]["ignoreDifferences"][0].update(jsonPointers=["/spec/template"]),
-            lambda a: a["spec"]["ignoreDifferences"][0].update(name="*"),
-            lambda a: a["spec"]["ignoreDifferences"][0].update(managedFieldsManagers=["argocd"]),
-            lambda a: a["spec"]["syncPolicy"].update(syncOptions=["FailOnSharedResource=true"]),
-        ):
-            app = self.declared(settings)[1]
-            mutate(app)
+    def test_service_applications_reject_unexpected_comparison_exceptions(self):
+        for name in gitops.ORDER:
+            app = copy.deepcopy(rendered_units("eks")[gitops.APPS[name]][1])
+            gitops.check_application(app)
+            for field in ("/spec/replicas", "/spec/template"):
+                with self.subTest(service=name, field=field), patch.dict(app["spec"], ignoreDifferences=[{
+                    "group": "apps", "kind": "Deployment", "name": name, "jsonPointers": [field],
+                }]):
+                    with self.assertRaisesRegex(ValueError, "sync policy"):
+                        gitops.check_application(app)
+            app["spec"]["syncPolicy"]["syncOptions"].append("RespectIgnoreDifferences=true")
             with self.assertRaisesRegex(ValueError, "sync policy"):
-                gitops.check_application(app, settings)
-
-    def test_fixed_replica_drift_cannot_be_ignored_by_argo(self):
-        settings = self.scaling_settings()
-        for name in ("catalog-service", "ops-service", "evaluation-runner"):
-            with self.subTest(service=name):
-                app = copy.deepcopy(rendered_units("eks")[gitops.APPS[name]][1])
-                gitops.check_application(app, settings)
-                app["spec"]["ignoreDifferences"] = [{
-                    "group": "apps", "kind": "Deployment", "name": name,
-                    "jsonPointers": ["/spec/replicas"],
-                }]
-                with self.assertRaisesRegex(ValueError, "sync policy"):
-                    gitops.check_application(app, settings)
+                gitops.check_application(app)
 
     def test_sync_relies_on_argo_for_replica_drift_but_checks_images_and_source(self):
         settings = self.scaling_settings()
@@ -781,7 +762,7 @@ class EksGitOpsTests(unittest.TestCase):
             patch.object(gitops, "kube", side_effect=lambda ns, *args: self.live_app(app, args[1]) if ns == "argocd" else deployments[args[1]]),
             patch.object(gitops, "release_settings", side_effect=AssertionError("unexpected source lookup")),
         ):
-            gitops.check_installation(self.settings)
+            gitops.check_installation()
             self.assertTrue(gitops.synced(app, record, deployments, self.settings))
             app["status"]["sync"]["status"] = "OutOfSync"
             self.assertFalse(gitops.synced(app, record, deployments, self.settings))
@@ -1019,7 +1000,6 @@ class EksGitOpsTests(unittest.TestCase):
                     self.assertEqual(json.loads(path.read_text())["gitopsRevision"], "b" * 40)
 
     def test_bootstrap_is_dispatch_only_and_rejects_any_live_workload(self):
-        settings = self.scaling_settings()
         with patch.dict(os.environ, EKS_RELEASE_TARGET="bootstrap", GITHUB_EVENT_NAME="workflow_run"):
             with self.assertRaisesRegex(ValueError, "explicit dispatch"):
                 gitops.bootstrap_release()
@@ -1028,9 +1008,9 @@ class EksGitOpsTests(unittest.TestCase):
                 live = [None] * 10
                 live[index] = {"metadata": {"name": "existing"}}
                 with patch.object(gitops, "kube", side_effect=live), self.assertRaisesRegex(ValueError, "First release"):
-                    gitops.check_installation(settings)
+                    gitops.check_installation()
             with patch.object(gitops, "kube", return_value=None) as get:
-                self.assertIsNone(gitops.check_installation(settings))
+                self.assertIsNone(gitops.check_installation())
                 self.assertEqual(get.call_count, 10)
 
     def test_bootstrap_waits_for_registration_then_verifies_exact_release(self):
@@ -1054,22 +1034,16 @@ class EksGitOpsTests(unittest.TestCase):
             clock.sleep.assert_called_once_with(15)
             self.assertEqual(ci.call_count, 2)
 
-    def test_new_registration_rejects_hpa_drift_instead_of_rewriting_git(self):
-        with self.assertRaisesRegex(ValueError, "sync policy"):
-            gitops.check_application(self.declared(self.scaling_settings())[1], self.settings)
-        settings = self.scaling_settings()
-        gitops.check_application(self.registration[1], settings)
-
     def test_first_install_uses_git_and_requires_all_five_workloads_absent(self):
         app = self.declared()[1]
         self.assertEqual(app["spec"]["source"]["targetRevision"], ">=1.0.0 <2.0.0")
         apps = [self.live_app(app, n) for n in gitops.APPS.values()]
         for rows in ([None] * 5, [{"kind": "Deployment"}] + [None] * 4):
             with patch.object(gitops, "kube", side_effect=apps + rows), self.assertRaisesRegex(ValueError, "Incomplete"):
-                gitops.check_installation(self.settings)
+                gitops.check_installation()
         apps[0]["status"] = {"history": [{"id": 1}]}
         with patch.object(gitops, "kube", side_effect=apps + [None] * 5), self.assertRaisesRegex(ValueError, "Incomplete"):
-            gitops.check_installation(self.settings)
+            gitops.check_installation()
 
     def test_missing_deployment_waits_but_read_errors_propagate(self):
         app, record, deployments = self.success()
@@ -1110,7 +1084,6 @@ class EksGitOpsTests(unittest.TestCase):
         settings = self.scaling_settings()
         app, _, deployments = self.success(settings)
         with (
-            patch.object(gitops, "release_settings", return_value=settings),
             patch.object(gitops, "connect"),
             patch.object(
                 gitops,
@@ -1126,11 +1099,11 @@ class EksGitOpsTests(unittest.TestCase):
                 spec = deployments[name]["spec"]
                 for replicas in (1, 4):
                     with self.subTest(service=name, replicas=replicas), patch.dict(spec, replicas=replicas):
-                        gitops.check_installation(settings)
+                        gitops.check_installation()
                 for replicas in (0, None, True, -1):
                     with self.subTest(service=name, replicas=replicas), patch.dict(spec, replicas=replicas):
                         with self.assertRaisesRegex(ValueError, "stopped"):
-                            gitops.check_installation(settings)
+                            gitops.check_installation()
 
     @patch.object(gitops, "point_services", return_value=None)
     def test_timeout_and_superseded_main_do_not_report_success(self, point):

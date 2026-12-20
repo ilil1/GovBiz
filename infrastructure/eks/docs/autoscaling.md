@@ -144,7 +144,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
    Pod Identity 인증과 application ASG 발견을 확인한다. 수동 drain 때도 PDB를 유지한다.
 7. 전환 중 배포 workflow를 잠시 보류한다. EKS Overlay에서 Core·AI의 `nodeSelector`를
    공용 HTTP 라벨로 바꾼다. Core의 정상 종료 설정은 [EKS Overlay](../../gitops/applications/overlays/eks/core-service/deployment-patch.yaml)에서 관리한다.
-   `/spec/replicas` 무시는 Core·AI에만 적용하고 `RespectIgnoreDifferences=true`를 유지한다.
+   Core·AI의 EKS Overlay는 `replicas: null`로 Base의 고정 복제본 수를 제거한다. 최종 Deployment에 `spec.replicas`가 없고 HPA가 연결되는지 확인한다. 두 Application에는 별도 비교 예외를 두지 않는다.
    실행기와 [Prefect](../../gitops/official-charts/prefect/eks/values.yaml)는 observability에 배치한다. 기존 노드를 변경할 때는 평가 접수를 닫고 진행 중 실행이 없는 것을 확인한 뒤,
    실행기·Prefect를 정상 정지하고 기존 PVC를 observability에 재부착한다.
    Prefect·실행기 순서로 재개하고 연결·데이터 보존을 확인한 뒤 접수를 복구한다.

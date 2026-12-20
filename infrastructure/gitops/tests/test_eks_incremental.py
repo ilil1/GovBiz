@@ -313,7 +313,7 @@ class SchedulingTests(unittest.TestCase):
             with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "preflight"):
                 gitops.main()
             deploy.assert_not_called()
-            preflight.assert_called_once_with(sha)
+            preflight.assert_called_once_with()
             preflight.side_effect = None
             gitops.main()
             deploy.assert_called_once_with(sha, None, Path("release.json"))

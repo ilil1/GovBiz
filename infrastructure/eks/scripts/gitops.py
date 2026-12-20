@@ -223,27 +223,6 @@ def read_settings():
     return runtime_settings(build(ROOT / EKS_OVERLAYS), "eks")
 
 
-def hpa_services(settings):
-    return {
-        name
-        for name, value in settings["services"].items()
-        if value.get("autoscaling", {}).get("enabled")
-    }
-
-
-def replica_ignores(settings):
-    return [
-        {
-            "group": "apps",
-            "kind": "Deployment",
-            "namespace": "govbiz-msa",
-            "name": name,
-            "jsonPointers": ["/spec/replicas"],
-        }
-        for name in sorted(hpa_services(settings))
-    ]
-
-
 def node_selector(settings, name):
     return settings["runtime"][name]["nodeSelector"]
 
@@ -375,12 +354,10 @@ def connect():
     )
 
 
-def check_application(app, settings=None):
-    settings = release_settings() if settings is None else settings
+def check_application(app):
     service = next((k for k, v in APPS.items() if v == app["metadata"]["name"]), None)
     release.require(service is not None, "Unexpected Argo application target")
     name = APPS[service]
-    ignores = [r for r in replica_ignores(settings) if r["name"] == service]
     spec = app["spec"]
     source = spec.get("source", {})
     release.require(
@@ -406,9 +383,8 @@ def check_application(app, settings=None):
     release.require(
         spec.get("syncPolicy", {}).get("automated")
         == {"enabled": True, "prune": False, "selfHeal": False}
-        and spec.get("syncPolicy", {}).get("syncOptions")
-        == ["FailOnSharedResource=true"] + (["RespectIgnoreDifferences=true"] if ignores else [])
-        and spec.get("ignoreDifferences", []) == ignores,
+        and spec.get("syncPolicy", {}).get("syncOptions") == ["FailOnSharedResource=true"]
+        and not spec.get("ignoreDifferences"),
         "Unexpected Argo sync policy",
     )
 
@@ -421,7 +397,7 @@ def bootstrap_release():
     return True
 
 
-def check_installation(settings, services=ORDER):
+def check_installation(services=ORDER):
     """Check registration, stopped workloads and release gates. Argo CD owns live drift."""
     initial = bootstrap_release()
     for service in services:
@@ -430,7 +406,7 @@ def check_installation(settings, services=ORDER):
         if initial:
             release.require(app is None, "First release requires an absent Application")
             app = yaml.safe_load((DECLARATIONS / service / f"{name}.yaml").read_text())
-        check_application(app, settings)
+        check_application(app)
         release.require(app["metadata"]["name"] == name, "Unexpected Argo application target")
         release.require(not app.get("operation") and
                         app.get("status", {}).get("operationState", {}).get("phase") != "Running",
@@ -457,9 +433,9 @@ def check_installation(settings, services=ORDER):
         )
 
 
-def preflight(sha=None):
+def preflight():
     connect()
-    check_installation(release_settings(sha=sha))
+    check_installation()
     forbidden = []
     for namespace, name, _ in release.TARGETS:
         for verb in ("patch", "update", "delete"):
@@ -645,8 +621,7 @@ def publish(sha, receipt, kubectl="kubectl"):
 
     def recheck():
         check_images(record)
-        settings = release_settings(ROOT, sha)
-        check_installation(settings)
+        check_installation()
         confirm_ci(sha, checks)
 
     revision = publish_tag(
@@ -662,7 +637,7 @@ def publish(sha, receipt, kubectl="kubectl"):
 
 def synced(app, record, deployments, settings=None):
     settings = release_settings() if settings is None else settings
-    check_application(app, settings)
+    check_application(app)
     status = app.get("status", {})
     revision = record["gitopsRevision"]
     operation = status.get("operationState", {})
@@ -902,7 +877,7 @@ def deploy_group(sha, plan, images, checks, settings, retry, failed, evidence):
         targets = list(group)
         if RUNNER in group and OPS not in group:
             targets.append(OPS)  # Runner-only hooks use the installed Ops image.
-        check_installation(settings, targets)
+        check_installation(targets)
         for ns, name, mapping in release.TARGETS:
             if name not in targets:
                 continue
@@ -1001,14 +976,14 @@ def main():
         parser.error("deploy requires --receipt")
     with diagnostic_stage(args.command):
         if args.command == "preflight":
-            preflight(args.sha)
+            preflight()
             plan = selection(args.sha)
             args.plan.write_bytes(encoded(plan))
             print(json.dumps({key: plan[key] for key in ("build", "deploy")}))
         else:
             plan = json.loads(args.plan.read_text()) if args.plan else None
             with diagnostic_stage("preflight"):
-                preflight(args.sha)
+                preflight()
             deploy(args.sha, plan, args.receipt)
 
 

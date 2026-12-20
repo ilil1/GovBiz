@@ -14,7 +14,7 @@ EKS는 서비스마다 Kustomize Overlay와 Argo CD Application이 하나씩 있
 
 [상위 EKS Kustomization](applications/overlays/eks/kustomization.yaml)은 5개 서비스의 Overlay만 나열합니다. CI는 렌더링한 Secret 이름·키와 결과 PVC를 승인된 목록과 대조합니다. Argo CD가 배포 태그와 실제 Deployment의 참조·환경변수·노드 배치 차이를 감지합니다. Argo CD가 Deployment 준비 상태와 훅 성공 여부를 판정합니다. 배포 도구는 동기화 결과와 배포 기록을 대조하고 필수 훅의 이름과 유형을 확인합니다.
 
-기존 EKS 배포를 갱신할 때는 다섯 서비스 모두 목표 복제본 수가 0보다 큰지 사전에 확인합니다. Core·AI의 복제본 수는 Kubernetes HPA가 조정합니다. Catalog·Ops·평가 실행기는 CI가 `replicas: 1`과 `Recreate`를 검사하고 Argo CD가 실제 설정과의 차이를 감지합니다. [복제본 설정과 배포 전 점검](../eks/docs/argo-cd.md#복제본-설정과-배포-전-점검)
+기존 EKS 배포를 갱신할 때는 다섯 서비스 모두 목표 복제본 수가 0보다 큰지 사전에 확인합니다. Core·AI는 EKS Overlay에서 고정 복제본 수를 제거하고 Argo CD의 기본 비교 정책을 사용합니다. 복제본 수는 Kubernetes HPA가 조정합니다. Catalog·Ops·평가 실행기는 CI가 `replicas: 1`과 `Recreate`를 검사하고 Argo CD가 실제 설정과의 차이를 감지합니다. [복제본 설정과 배포 전 점검](../eks/docs/argo-cd.md#복제본-설정과-배포-전-점검)
 [서비스별 변경 대상 선정](../eks/docs/argo-cd.md#서비스별-배포)은 마지막 배포 소스와 현재 소스의 `git diff`를 사용합니다. 공통 빌드 입력은 이를 사용하는 서비스 모두에 반영하고, Base나 EKS Overlay만 바뀌면 해당 서비스의 기존 이미지를 재사용합니다.
 [EKS 배포 도구](../eks/scripts/gitops.py)는 기존 설치 확인에서는 Kustomize를 실행하지 않습니다. 태그 생성 시 배포 대상의 원본만 서비스별로 렌더링하고 같은 입력의 결과를 재사용합니다. 평가 실행기 단독 배포는 두 훅을 생성하기 위해 Ops 원본이 추가로 필요합니다. 이때 Ops는 재배포하지 않습니다. 이미지 digest와 훅을 반영한 최종 배포 설정은 선택한 서비스별로 한 번씩 렌더링해 검증합니다.
 [로컬](applications/overlays/local/kustomization.yaml)은 웹을 포함한 6개 Deployment를 한 Application으로 관리합니다.

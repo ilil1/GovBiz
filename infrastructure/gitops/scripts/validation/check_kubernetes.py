@@ -57,7 +57,8 @@ def check_release_settings(root, settings):
     direct = eks_release_settings(lambda path: (overlay / path).read_bytes())
     for name in ("core-service", "ai-service"):
         scaling = settings["services"][name].get("autoscaling", {})
-        if name not in direct["services"] or not scaling.get("enabled"):
+        unit = yaml.safe_load((overlay / name / "kustomization.yaml").read_bytes())
+        if "hpa.yaml" not in unit["resources"] or not scaling.get("enabled"):
             raise ValueError(f"Missing HPA for {name}")
         spec = yaml.safe_load((overlay / name / "hpa.yaml").read_bytes())["spec"]
         if any(scaling.get(key) != spec[key] for key in ("minReplicas", "maxReplicas")):

@@ -55,12 +55,11 @@ class BootstrapTests(unittest.TestCase):
         apps = [row for row in yaml.safe_load_all(raw) if row["kind"] == "Application"]
         self.assertCountEqual([row["metadata"]["name"] for row in apps],
                               [row["metadata"]["name"] for row in planned])
-        settings = fresh.gitops.read_settings()
         self.assertTrue(all(r["spec"]["syncPolicy"]["automated"]["enabled"] for r in apps))
         for row in apps:
             source = row["spec"].get("source", {})
             if row["metadata"]["name"] in fresh.gitops.APPS.values():
-                fresh.gitops.check_application(row, settings)
+                fresh.gitops.check_application(row)
                 self.assertEqual(source["targetRevision"], ">=1.0.0 <2.0.0")
             if "helm" in source:
                 self.assertNotIn("valuesObject", source["helm"])

@@ -16,17 +16,15 @@ from infrastructure.release.repository import Fork
 
 
 class ReleaseSettingsTests(unittest.TestCase):
-    def test_preflight_identifies_hpa_services_without_reading_replica_limits(self):
+    def test_release_reads_evaluation_flags_without_loading_hpa_settings(self):
         overlay = local_release.ROOT / app_manifests.APP_PATH / "overlays/eks"
 
         def read(path):
-            self.assertEqual(Path(path).name, "kustomization.yaml")
+            self.assertIn(path, ("ops-service/kustomization.yaml", "evaluation-runner/kustomization.yaml"))
             return (overlay / path).read_bytes()
 
         settings = app_manifests.eks_release_settings(read)
-        self.assertEqual(settings["services"], {
-            name: {"autoscaling": {"enabled": True}} for name in ("core-service", "ai-service")
-        })
+        self.assertIn("LLMOPS_LIVE_ENABLED", settings["runtime"][app_manifests.RUNNER]["env"])
 
 
 class KubernetesPolicyTests(unittest.TestCase):

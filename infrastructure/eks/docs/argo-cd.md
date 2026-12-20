@@ -169,7 +169,7 @@ Argo CD가 Deployment의 준비 상태와 PreSync·PostSync의 실행 성공 여
 
 CodeBuild는 필수 CI를 통과한 커밋에서 [서비스별 Base](../../gitops/applications/base/)와 [EKS Overlay](../../gitops/applications/overlays/eks/)를 읽습니다.
 [Infra CI](../../../.github/workflows/infra-ci.yml)는 [상위 Kustomization](../../gitops/applications/overlays/eks/kustomization.yaml)에서 다섯 서비스의 리소스, HPA·PDB, 환경변수와 Ops·실행기의 유료 평가 설정을 함께 검사합니다.
-기존 설치를 확인할 때 CodeBuild는 Kustomize를 실행하지 않습니다. 대상 커밋의 서비스별 `kustomization.yaml`에서 유료 평가 모드와 HPA 적용 여부를 읽습니다. CI는 `hpa.yaml`의 최소·최대 복제본 수와 렌더링 결과를 대조합니다. 배포 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
+기존 설치를 확인할 때 CodeBuild는 Kustomize를 실행하지 않습니다. 배포 결과 검증에 필요한 유료 평가 모드는 Ops와 평가 실행기의 `kustomization.yaml`에서 읽습니다. CI는 `hpa.yaml`의 최소·최대 복제본 수와 렌더링 결과를 대조합니다. 배포 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
 배포 커밋에는 선택한 서비스의 Base와 Overlay를 원래 경로에 보관합니다. 태그의 서비스별 Kustomization에 이미지 digest와 소스 SHA를 고정하고, 평가 배포는 해당 훅을 맡은 서비스에만 `hooks.yaml`을 연결합니다. Ops를 배포할 때는 PreSync에서 마이그레이션을 처리하므로 기본 마이그레이션 Job은 중복 실행하지 않습니다.
 
 태그 생성 단계에서는 배포 대상의 Base와 Overlay만 서비스별로 렌더링합니다. 같은 프로세스에서 해당 서비스의 파일 내용이 같으면 원본 렌더링 결과를 재사용합니다.
@@ -202,8 +202,10 @@ PostSync는 기존처럼 평가 환경을 검증한 뒤 해당 배포가 중지�
 
 | 서비스 | Infra CI에서 검사하는 설정 | 운영 중 복제본 관리 |
 |---|---|---|
-| Core·AI | HPA 최소·최대 범위와 CPU 목표, Deployment의 고정 복제본 수 미지정 | Kubernetes HPA가 조정하며 Argo CD는 `/spec/replicas`를 비교에서 제외 |
+| Core·AI | HPA 최소·최대 범위와 CPU 목표, Deployment의 고정 복제본 수 미지정 | EKS Overlay가 Base의 `replicas`를 제거하고 Kubernetes HPA가 조정 |
 | Catalog·Ops·평가 실행기 | `replicas: 1`과 `Recreate` 전략 | Argo CD가 Git과 실제 Deployment의 목표 복제본 수를 비교 |
+
+Core·AI는 `deployment-patch.yaml`의 `replicas: null`로 최종 Deployment에서 고정 복제본 수를 제거합니다. 두 Application은 별도 비교 예외 없이 기본 동기화 방식을 사용합니다. API Gateway의 기존 예외는 유지합니다.
 
 예를 들어 운영자가 Ops를 2개로 늘리면 Argo CD가 차이를 감지해 `OutOfSync`로 표시합니다. 이 상태에서는 새 배포 태그를 발행하거나 배포 성공으로 처리할 수 없습니다. `selfHeal: false`이므로 수동 변경만으로 즉시 1개로 복구되지는 않습니다. 배포 후에는 복제본 수를 직접 재검사하지 않으므로 변경 감지 시점은 Argo CD의 상태 갱신에 따릅니다.
 Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 참조가 누락되거나 추가 PVC나 `envFrom`이 있으면 CI가 실패합니다.

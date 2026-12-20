@@ -138,8 +138,10 @@ class ArgoDeclarations(unittest.TestCase):
         if limit:
             self.assertEqual(policy["retry"]["backoff"], {"duration": "30s", "factor": 2, "maxDuration": "5m"})
         options = ["FailOnSharedResource=true"]
-        if app["metadata"]["name"] in ("govbiz-api-gateway", "govbiz-core", "govbiz-ai"):
+        if app["metadata"]["name"] == "govbiz-api-gateway":
             options.append("RespectIgnoreDifferences=true")
+        elif app["metadata"]["name"] in ("govbiz-core", "govbiz-ai"):
+            self.assertNotIn("ignoreDifferences", app["spec"])
         self.assertEqual(policy["syncOptions"], options)
 
     def test_cluster_tracking(self):

@@ -106,11 +106,6 @@ def runtime_settings(rows, profile):
 
 def eks_release_settings(read):
     """Read only rollout gates from a single checkout. CI checks the rendered equivalents."""
-    services = {}
-    for name in ("core-service", "ai-service"):
-        unit = yaml.safe_load(read(f"{name}/kustomization.yaml"))
-        if "hpa.yaml" in unit["resources"]:
-            services[name] = {"autoscaling": {"enabled": True}}
     runtime = {name: {"env": {}} for name in (*SERVICES, RUNNER)}
     runtime["core-service"]["env"]["APPLICATION_DOCUMENT_JOBS_ENABLED"] = "true"
     for name in (OPS, RUNNER):
@@ -119,7 +114,7 @@ def eks_release_settings(read):
         runtime[name]["env"]["LLMOPS_LIVE_ENABLED"] = str(live).lower()
         if name == OPS:
             runtime[name]["env"]["LLMOPS_LIVE_FORCE_DISABLED"] = str(not live).lower()
-    return {"services": services, "runtime": runtime}
+    return {"runtime": runtime}
 
 
 def deployment_settings(rows, profile, *, expected_services=(*SERVICES, RUNNER)):

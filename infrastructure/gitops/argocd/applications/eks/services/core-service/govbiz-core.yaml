@@ -20,17 +20,9 @@ spec:
       selfHeal: false
     syncOptions:
     - FailOnSharedResource=true
-    - RespectIgnoreDifferences=true
     retry:
       limit: 5
       backoff:
         duration: 30s
         factor: 2
         maxDuration: 5m
-  ignoreDifferences:
-  - group: apps
-    kind: Deployment
-    namespace: govbiz-msa
-    name: core-service
-    jsonPointers:
-    - /spec/replicas

@@ -103,7 +103,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 
 [서비스별 Application](../../gitops/argocd/applications/eks/services/)에 자동 동기화와 태그 범위, Core·AI의 `/spec/replicas` 비교 예외를 선언합니다.
 플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 서비스별 Kustomize Application이 [PDB 5개](autoscaling.md#pdb와-autoscaler-적용)를 동기화합니다. [관리 대시보드](argocd-dashboard.md)는 별도로 구성합니다.
-HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. 최초 업무 배포 태그를 발행할 때는 서비스별 Application 선언 5개를 읽어 HPA 예외와 배포 설정을 검증합니다.
+HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. CI는 Core·AI의 최종 Deployment에 고정 복제본 수가 없는지 확인합니다. 최초 업무 배포 태그를 발행할 때는 서비스별 Application 선언 5개의 소스 경로, 배포 대상과 동기화 정책을 검증합니다.
 설치 도구는 Application의 spec을 수정하지 않습니다.
 
 - 같은 `govbiz.io/bootstrap` 라벨이 있으면 건너뜁니다. 다른 설치의 라벨이 있거나 삭제 중이면 쓰기 전에 중단합니다.

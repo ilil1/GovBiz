@@ -41,8 +41,9 @@ class ServiceReleases(unittest.TestCase):
                 subprocess.CompletedProcess(args, 1, stdout="no") if "auth" in args
                 else real_run(args, **kw)
             )
-            gitops.preflight(sha)
-            installed.assert_called_once()
+            gitops.preflight()
+            installed.assert_called_once_with()
+            read.assert_not_called()
             render.assert_not_called()
             for name in ("core-service", "catalog-service", "ai-service", gitops.RUNNER):
                 record = receipt(sha)
@@ -71,11 +72,10 @@ class ServiceReleases(unittest.TestCase):
 
     def test_eks_application_cannot_deploy_the_aggregate_or_another_service(self):
         _, app = rendered_units("eks")["govbiz-core"]
-        settings = gitops.release_settings()
         for path in (gitops.EKS_OVERLAYS, gitops.EKS_OVERLAYS + "/ai-service", "release/core-service"):
             app["spec"]["source"]["path"] = path
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Unexpected Argo source"):
-                gitops.check_application(app, settings)
+                gitops.check_application(app)
 
     def test_service_tag_cannot_drop_an_approved_pdb(self):
         record = receipt("a" * 40)
@@ -107,7 +107,6 @@ class ServiceReleases(unittest.TestCase):
 
     def test_service_tags_render_only_the_selected_objects_and_distinct_hooks(self):
         record = receipt("a" * 40)
-        settings = gitops.release_settings()
         cases = [
             (["catalog-service"], {}),
             ([gitops.OPS], {gitops.OPS: ["prepare", "resume"]}),
@@ -130,7 +129,7 @@ class ServiceReleases(unittest.TestCase):
                 for name in selected:
                     directory = gitops.DECLARATIONS / name
                     project, app = build(directory)
-                    gitops.check_application(app, settings)
+                    gitops.check_application(app)
                     path = app["spec"]["source"]["path"]
                     self.assertEqual(path, f"infrastructure/gitops/applications/overlays/eks/{name}")
                     config = yaml.safe_load(files[path + "/kustomization.yaml"])
