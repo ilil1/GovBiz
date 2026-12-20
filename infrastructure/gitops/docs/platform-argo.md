@@ -107,9 +107,11 @@ Git 저장소와 권한을 검토하고 제품의 values 브랜치와 최신 발
 
 - 공식 차트를 갱신할 때는 공식 저장소 인덱스와 패키지의 SHA-256 및 버전을 대조하고 해당 제품의 `.tgz`와
   `chart.lock.yaml`을 함께 교체합니다. 새 버전에 적용할 환경별 values를 검토하고 검증 후 두 source를 함께 변경합니다.
-- `automated.enabled=true`로 새 배포 입력을 자동 반영합니다. `prune=false`, `selfHeal=false`,
-  `retry.limit=0`을 유지합니다. 이전 Gateway ConfigMap 등 불필요해진 리소스는 사용 여부를 확인한 뒤 따로 정리합니다.
+- `automated.enabled=true`로 새 배포 입력을 자동 반영합니다. `prune=false`, `selfHeal=false`를 유지합니다.
+  이전 Gateway ConfigMap 등 불필요해진 리소스는 사용 여부를 확인한 뒤 따로 정리합니다.
   다른 Application이 추적 중인 리소스는 `FailOnSharedResource=true`로 보호합니다.
+- API Gateway 동기화에 실패하면 Argo CD가 최초 시도 이후 최대 5회 재시도합니다. 대기 간격은 30초, 1분, 2분, 4분, 5분입니다.
+  DB·외부 솔루션과 Cluster Autoscaler의 `retry.limit`은 0으로 유지합니다.
 - 자체 차트는 `charts/<차트>/environments/<환경>/<프로필>/values.yaml`에서 이미지를 변경합니다.
   `image.repository`에는 태그나 digest가 없는 저장소 주소를, `image.digest`에는 `sha256:`과 소문자 16진수 64자리를 입력합니다.
   버전만 변경할 때는 digest만 갱신합니다. 로컬 전용 Elasticsearch 이미지는 대상 노드에 같은 이름과 digest로 준비합니다.

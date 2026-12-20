@@ -62,7 +62,8 @@ class ArgoDeclarations(unittest.TestCase):
                 with self.subTest(env=env, name=name):
                     project, app = units[name]
                     self.check_declaration(project, app)
-                    self.check_policy(app, True, 5 if name in SERVICES or name == "govbiz-local" else 0)
+                    retries = 5 if name in SERVICES or name in ("govbiz-api-gateway", "govbiz-local") else 0
+                    self.check_policy(app, True, retries)
                     if name in UPSTREAM:
                         profile = UPSTREAM[name]
                         spec = app["spec"]

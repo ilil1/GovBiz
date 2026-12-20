@@ -97,9 +97,11 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 | 기반 | [foundation](../../gitops/argocd/applications/eks/foundation/) | 대상 커밋 동기화 후 소유권·스토리지 설정 확인 |
 | 권한 | [release-rbac](../../gitops/argocd/applications/eks/release-rbac/) | Synced·Healthy 및 실제 조회 권한 확인 후 배포 요청 |
 | 1 | [platform](../../gitops/argocd/applications/eks/platform/) | DB·외부 솔루션 9개가 모두 Synced·Healthy |
-| 2 | [gateway](../../gitops/argocd/applications/eks/gateway/) | Gateway가 Synced·Healthy |
+| 2 | [gateway](../../gitops/argocd/applications/eks/gateway/) | Gateway가 Synced·Healthy이고 동기화 작업이 Succeeded |
 | 3 | [services](../../gitops/argocd/applications/eks/services/) | 최초 태그 확인 후 등록하고 발행한 커밋이 Synced·Healthy인지 확인 |
 | 4 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
+
+Gateway 동기화에 실패하면 Argo CD가 최대 5회 재시도합니다. 설치 스크립트는 Gateway를 다시 등록하지 않고 최대 30분간 상태를 확인합니다. 최종 실패(`Failed`·`Error`) 또는 시간 초과 시 업무 서비스 등록 전에 중단합니다. 설치 스크립트의 시간 초과는 Argo CD 작업을 취소하지 않습니다.
 
 [서비스별 Application](../../gitops/argocd/applications/eks/services/)과 [API Gateway Application](../../gitops/argocd/applications/eks/gateway/govbiz-api-gateway.yaml)에 자동 동기화와 태그 범위를 선언합니다. Core·AI·API Gateway는 복제본 수에 별도 비교 예외를 두지 않습니다.
 플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 서비스별 Kustomize Application이 [PDB 5개](autoscaling.md#pdb와-autoscaler-적용)를 동기화합니다. [관리 대시보드](argocd-dashboard.md)는 별도로 구성합니다.

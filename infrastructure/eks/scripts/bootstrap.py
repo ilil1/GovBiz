@@ -240,8 +240,11 @@ def ready(rows, revision=None, *, pending_claims=False):
             continue
         name = row["metadata"]["name"]
         status = json.loads(kube("-n", "argocd", "get", "application", name, "-o", "json")).get("status", {})
-        if status.get("operationState", {}).get("phase") in ("Failed", "Error"):
+        phase = status.get("operationState", {}).get("phase")
+        if phase in ("Failed", "Error"):
             raise ValueError("Argo CD sync failed for " + name)
+        if name == "govbiz-api-gateway" and phase != "Succeeded":
+            return False
         if revision and status.get("sync", {}).get("revision") != revision:
             return False
         # WaitForFirstConsumer keeps claims Pending until the platform Pods are scheduled.
@@ -485,8 +488,11 @@ def install(stages, installation, argo, sha, account):
                 wait_for(lambda: ready(pair, revision), "Check Argo CD " + name, timeout=7200)
             continue
         create_registrations(stage, rows, installation)
-        if stage in ("platform", "gateway"):
-            wait_for(lambda rows=rows: ready(rows), "Check Argo CD " + stage)
+        # Gateway backoff alone takes 12m30s. Leave time for the sync attempts as well.
+        if stage == "gateway":
+            wait_for(lambda: ready(rows), "Check Argo CD gateway", timeout=1800)
+        else:
+            wait_for(lambda: ready(rows), "Check Argo CD platform")
 
 
 def check_source(sha):

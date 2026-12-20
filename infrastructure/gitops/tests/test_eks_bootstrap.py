@@ -253,6 +253,17 @@ class BootstrapTests(unittest.TestCase):
             self.assertFalse(fresh.ready(self.rows["apps"], "new"))
             self.assertTrue(fresh.ready(self.rows["apps"], "old"))
 
+    def test_gateway_waits_for_argo_retries_and_rejects_terminal_failure(self):
+        for phase in (None, "Running", "Succeeded", "Failed", "Error"):
+            status = {"operationState": {"phase": phase}, "sync": {"status": "Synced"},
+                      "health": {"status": "Healthy"}}
+            with self.subTest(phase=phase), patch.object(fresh, "kube", return_value=json.dumps({"status": status})):
+                if phase in ("Failed", "Error"):
+                    with self.assertRaisesRegex(ValueError, "Argo CD sync failed for govbiz-api-gateway"):
+                        fresh.ready(self.rows["gateway"])
+                else:
+                    self.assertEqual(fresh.ready(self.rows["gateway"]), phase == "Succeeded")
+
     def test_failed_bucket_sync_stops_platform_readiness(self):
         status = {"status": {"operationState": {"phase": "Failed"},
                              "sync": {"status": "Synced"}, "health": {"status": "Healthy"}}}
@@ -275,14 +286,18 @@ class BootstrapTests(unittest.TestCase):
                 patch.object(fresh, "kube"),
                 patch.object(fresh, "check_source"),
                 patch.object(fresh, "dispatch") as dispatch,
-                patch.object(fresh, "ready", side_effect=[True, True, False] + [True] * 5),
+                patch.object(fresh, "ready", side_effect=[True, False, True] + [True] * 5),
+                patch.object(fresh.time, "sleep") as sleep,
             ):
                 if fail:
                     with patch.object(fresh, "wait_for", side_effect=TimeoutError), self.assertRaises(TimeoutError):
                         fresh.install(self.rows, "id", "manifest", "sha", "account")
                     dispatch.assert_not_called()
                 else:
-                    fresh.install(self.rows, "id", "manifest", "sha", "account")
+                    with patch.object(fresh, "wait_for", wraps=fresh.wait_for) as wait:
+                        fresh.install(self.rows, "id", "manifest", "sha", "account")
+                    self.assertEqual(wait.call_args_list[1].kwargs["timeout"], 1800)
+                    sleep.assert_called_once_with(10)
                     first.assert_called_once_with("sha", "account", 123)
                     dispatch.assert_not_called()
                 start.assert_called_once_with()
