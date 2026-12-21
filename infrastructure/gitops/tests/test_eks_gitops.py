@@ -131,6 +131,11 @@ class PlatformPromotionTests(unittest.TestCase):
 
         self.apps.update(self.workloads)
 
+    def test_immediate_web_readiness_uses_fresh_ci_once(self):
+        gitops.pre_build_check(self.sha)
+        self.check.assert_called_once_with(self.sha)
+        self.sleep.assert_not_called()
+
     def test_absent_autoscaler_is_skipped_in_both_checks(self):
         gitops.pre_build_check(self.sha)
         gitops.final_health_check(self.sha)

@@ -1033,6 +1033,7 @@ def verify_applications(sha, stage, timeout, connected, excluded):
         check_checkout(sha)
         release.check(sha)
         connect()
+    waited = False
     started = time.monotonic()
     snapshots = required_applications(stage, excluded=excluded)
     targets, syncing, selected = {}, set(), None
@@ -1068,10 +1069,13 @@ def verify_applications(sha, stage, timeout, connected, excluded):
             time.sleep(min(15, remaining))
         if remaining <= 0 or time.monotonic() >= deadline:
             raise ValueError("Argo sync timed out; Vercel promotion is blocked")
+        waited = True
         snapshots = required_applications(stage, check_autoscaler=False, excluded=excluded)
         if time.monotonic() >= deadline:
             raise ValueError("Argo sync timed out; Vercel promotion is blocked")
-    release.check(sha)
+    # Immediate web checks already have fresh CI evidence from entry or verify_unchanged.
+    if stage == "platform-rollout" or waited:
+        release.check(sha)
     event = "platform_verified" if stage == "platform-rollout" else "web_build_ready"
     print(json.dumps({"event": event, "sourceSha": sha, "health": health,
                       "revisions": {name: target[1] for name, target in targets.items()}}))
@@ -1580,7 +1584,7 @@ def gateway_changed(sha, previous):
     )
 
 
-def verified_baseline(sha, latest):
+def baseline_identity(latest):
     """Only an automatic first attempt may carry forward a completed release."""
     base = os.environ.get("VERIFIED_SHA", "")
     verified = os.environ.get("VERIFIED_RUN", "")
@@ -1589,11 +1593,18 @@ def verified_baseline(sha, latest):
             or not 0 < int(verified) < int(os.environ["GITHUB_RUN_ID"])
             or any(version[0] > int(verified) for version, _ in latest.values())):
         return None
-    if subprocess.run(["git", "merge-base", "--is-ancestor", base, sha], cwd=ROOT,
-                      stderr=subprocess.DEVNULL).returncode:
-        return None
     return {"sha": base, "run": int(verified),
             "versions": {name: list(version) for name, (version, _) in latest.items()}}
+
+
+def verified_baseline(sha, latest):
+    proof = baseline_identity(latest)
+    if proof and not subprocess.run(
+        ["git", "merge-base", "--is-ancestor", proof["sha"], sha], cwd=ROOT,
+        stderr=subprocess.DEVNULL,
+    ).returncode:
+        return proof
+    return None
 
 
 def reuse_backend(sha, plan, receipt):
@@ -1601,13 +1612,13 @@ def reuse_backend(sha, plan, receipt):
     release.check(sha)
     release.validate_selection(plan, sha)
     latest = backend_tags()
-    proof = verified_baseline(sha, latest)
+    # Ancestry and unfinished Ops/Runner work were checked against these immutable commits in plan.
+    proof = baseline_identity(latest)
     release.require(proof and plan.get("verifiedBaseline") == proof and not deploy_required(plan)
                     and not plan["build"] and plan["reuse"] == plan["installed"],
                     "Cannot reuse the previous deployment")
     check_baselines(plan, ORDER, latest=latest)
     check_gateway_tag(plan["gateway"], latest["api-gateway"])
-    pending_runner(sha, plan)
     release.write_receipt(receipt, sha, plan, plan["reuse"], os.environ["AWS_ACCOUNT_ID"],
                           os.environ["AWS_REGION"], os.environ["EKS_CLUSTER_NAME"])
     record = json.loads(receipt.read_text())
@@ -1638,8 +1649,7 @@ def deploy_required(plan):
     return bool(plan["deploy"] or plan["gateway"]["changed"])
 
 
-def check_live_plan(sha, plan, snapshot=None):
-    release.validate_selection(plan, sha)
+def check_live_plan(plan, snapshot=None):
     release.require(plan["deploy"] == [name for name in ORDER if name in plan["deploy"]]
                     and all(isinstance(plan.get(key), dict) and set(plan[key]) == set(ORDER)
                             for key in ("baselines", "installed")), "Invalid deployment baselines")
@@ -1661,18 +1671,20 @@ def build_images(sha, receipt, plan, *, snapshot=None, target=None):
     latest = backend_tags()
     if (snapshot is None and plan.get("verifiedBaseline")
             and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"):
-        release.require(verified_baseline(sha, latest) == plan["verifiedBaseline"],
+        release.require(baseline_identity(latest) == plan["verifiedBaseline"],
                         "Build baseline changed since planning")
     else:
-        check_live_plan(sha, plan, snapshot)
+        check_live_plan(plan, snapshot)
     check_baselines(plan, ORDER, latest=latest)
     check_gateway_tag(plan["gateway"], latest["api-gateway"])
-    release.publish(sha, receipt, plan, target=target, gated_build=True)
+    release.check_head(sha)
+    release.publish_images(sha, receipt, plan, target=target)
 
 
 def checked_receipt(sha, receipt, plan, *, snapshot=None, target=None):
     check_checkout(sha)
-    check_live_plan(sha, plan, snapshot)
+    release.validate_selection(plan, sha)
+    check_live_plan(plan, snapshot)
     if not plan["build"]:
         release.write_receipt(receipt, sha, plan, plan["reuse"], *(target or release.settings()))
     record = json.loads(receipt.read_text())
@@ -1815,7 +1827,7 @@ def main():
                     snapshot, target = preflight()
             release.require(bootstrap_release() == (args.command == "bootstrap"), "Unexpected release target")
             if args.command == "bootstrap":
-                check_checkout(args.sha)
+                release.require(os.environ.get("GITHUB_ACTIONS") == "true", "Bootstrap requires Actions")
                 release.publish(args.sha, args.receipt, selection(args.sha), target=target)
                 publish(args.sha, args.receipt)
                 wait(args.sha, args.receipt, connected=True)

@@ -338,13 +338,8 @@ def validate_selection(plan, sha):
             "Invalid service selection")
 
 
-def publish(sha, output, plan=None, *, target=None, gated_build=False):
-    if gated_build:
-        check_head(sha)
-    else:
-        check(sha)
-    account, region, cluster = target or settings()
-    registry = f"{account}.dkr.ecr.{region}.amazonaws.com"
+def publish(sha, output, plan=None, *, target=None):
+    check(sha)
     require(
         run("git", "rev-parse", "HEAD", cwd=ROOT, capture_output=True).stdout.strip()
         == sha,
@@ -353,6 +348,13 @@ def publish(sha, output, plan=None, *, target=None, gated_build=False):
     if plan is None:
         plan = {"sourceSha": sha, "build": list(COMPONENTS), "deploy": list(COMPONENTS), "reuse": {}}
     validate_selection(plan, sha)
+    publish_images(sha, output, plan, target=target)
+
+
+def publish_images(sha, output, plan, *, target):
+    """Both entry points validate checkout and selection before preparing images."""
+    account, region, cluster = target or settings()
+    registry = f"{account}.dkr.ecr.{region}.amazonaws.com"
     images = dict(plan["reuse"])
     tag = "git-" + sha
     refs = {}

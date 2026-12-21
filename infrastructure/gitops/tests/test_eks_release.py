@@ -1,5 +1,6 @@
 """Exercise build gates, workflow/IAM wiring offline."""
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -306,6 +307,57 @@ class EksReleaseTests(unittest.TestCase):
                 self.assertIsNone(previous())
             self.assertIsNone(release.last_verified_run(Mock(side_effect=OSError())))
 
+    def test_release_checkout_depth_and_caches(self):
+        jobs = yaml.load((ROOT / ".github/workflows/eks-release.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        depths = {name: job["steps"][0]["with"].get("fetch-depth", "1") for name, job in jobs.items()}
+        self.assertEqual(depths["backend-reuse"], "1")
+        self.assertIn("github.run_attempt == '1'", depths["backend-build"])
+        self.assertIn("verifiedBaseline.run && '1' || '0'", depths["backend-build"])
+        for job in ("backend-plan", "backend-deploy", "backend-verify", "platform-rollout", "web-plan"):
+            self.assertEqual(depths[job], "0")
+        for name, job in jobs.items():
+            steps = job["steps"]
+            uses = [step.get("uses", "").split("@")[0] for step in steps]
+            if any("pip install" in step.get("run", "") for step in steps):
+                options = steps[uses.index("actions/setup-python")]["with"]
+                self.assertEqual(options["cache"], "pip")
+                self.assertEqual(options["cache-dependency-path"], "infrastructure/gitops/scripts/requirements.txt")
+            if job["runs-on"].startswith("codebuild-"):
+                index = uses.index("actions/cache")
+                cache = steps[index]
+                self.assertRegex(cache["uses"], r"@[0-9a-f]{40}$")
+                self.assertEqual(cache["with"]["path"], "${{ runner.temp }}/eks-tools/kubectl")
+                self.assertIn(cache["with"]["key"].split("-")[-1], steps[index + 1]["run"])
+
+    def test_kubectl_cache_is_verified_before_use(self):
+        jobs = yaml.load((ROOT / ".github/workflows/eks-release.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        script, = [s["run"] for s in jobs["backend-build"]["steps"] if "verify_kubectl" in s.get("run", "")]
+        stubs = """
+        aws() { :; }
+        gh() { :; }
+        curl() {
+          if [[ "$2" == *.sha256 ]]; then echo "$EXPECTED"; return; fi
+          echo download >> "$RUNNER_TEMP/log"
+          printf '%s' "$PAYLOAD" > "$4"
+        }
+        """
+        for cached, payload, ok in ((None, "good", True), ("good", "unused", True),
+                                    ("bad", "good", True), ("bad", "bad", False)):
+            with self.subTest(cached=cached, payload=payload), tempfile.TemporaryDirectory() as tmp:
+                tool = Path(tmp) / "eks-tools/kubectl"
+                if cached:
+                    tool.parent.mkdir()
+                    tool.write_text(cached)
+                path = Path(tmp) / "path"
+                env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_PATH=str(path), PAYLOAD=payload,
+                           EXPECTED=hashlib.sha256(b"good").hexdigest())
+                result = subprocess.run(["bash", "-c", stubs + script], env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+                self.assertEqual(path.exists(), ok)
+                self.assertEqual((Path(tmp) / "log").exists(), cached != "good")
+                if ok:
+                    self.assertEqual(tool.read_text(), "good")
+
     def test_workflow_requires_all_ci_serializes_and_waits_before_web_promotion(self):
         w = yaml.load(
             (ROOT / ".github/workflows/eks-release.yml").read_text(),
@@ -511,7 +563,8 @@ class EksReleaseTests(unittest.TestCase):
         self.assertEqual(pre_build_check["runs-on"], backend["runs-on"])
         self.assertEqual(pre_build_check["permissions"], {"contents": "read", "actions": "read"})
         self.assertNotIn("VERCEL_TOKEN", pre_build_check["env"])
-        self.assertEqual(pre_build_check["steps"][0], backend["steps"][0])
+        self.assertIn("deploy_required == 'true' && '1' || '0'",
+                      pre_build_check["steps"][0]["with"]["fetch-depth"])
         verify, = [s for s in pre_build_check["steps"] if "gitops.py pre-build-check" in s.get("run", "")]
         self.assertIn('--sha "$SOURCE_SHA"', verify["run"])
         self.assertNotIn("gh auth setup-git", verify["run"])

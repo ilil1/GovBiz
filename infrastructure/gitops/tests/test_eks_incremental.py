@@ -680,9 +680,11 @@ class IncrementalReleaseTests(unittest.TestCase):
               patch.object(gitops.release, "aws", side_effect=AssertionError("No AWS for docs"))):
             plan = gitops.backend_plan(self.sha)
             self.assertFalse(gitops.deploy_required(plan))
-            with patch.object(gitops, "git_bytes", wraps=git_bytes) as reads:
+            with (patch.object(gitops, "git_bytes", wraps=git_bytes) as reads,
+                  patch.object(gitops, "verified_baseline", side_effect=AssertionError("No history required")),
+                  patch.object(gitops, "pending_runner", side_effect=AssertionError("Already checked in plan"))):
                 gitops.reuse_backend(self.sha, plan, self.output)
-                self.assertFalse(any(call.args[1] == "diff" for call in reads.call_args_list))
+                self.assertEqual([call.args[1] for call in reads.call_args_list], ["rev-parse", "ls-remote"])
             self.assertEqual(json.loads(self.output.read_text())["verifiedByRun"], 11)
             latest = gitops.backend_tags()
             for change in ({"GITHUB_RUN_ATTEMPT": "2"}, {"VERIFIED_RUN": "9"},
@@ -692,7 +694,7 @@ class IncrementalReleaseTests(unittest.TestCase):
                     self.assertFalse(gitops.verified_baseline(self.sha, latest))
             with patch.object(gitops, "pending_runner", side_effect=ValueError("Incomplete evaluation release")):
                 with self.assertRaisesRegex(ValueError, "Incomplete evaluation"):
-                    gitops.reuse_backend(self.sha, plan, self.output)
+                    gitops.backend_plan(self.sha)
             git_bytes(self.root, "push", "-q", self.remote,
                       latest[CORE][1] + ":refs/tags/govbiz-core/v1.12.1")
             with self.assertRaisesRegex(ValueError, "Cannot reuse"):
@@ -739,8 +741,13 @@ class IncrementalReleaseTests(unittest.TestCase):
                 return original(args, **kwargs)
             with (patch.object(gitops.sys, "argv", argv), patch.object(gitops, "connect", return_value=target),
                   patch.object(gitops.subprocess, "run", side_effect=command),
-                  patch.object(gitops, "kube", side_effect=AssertionError("No installation reads before build"))):
+                  patch.object(gitops, "kube", side_effect=AssertionError("No installation reads before build")),
+                  patch.object(gitops.release, "validate_selection", wraps=gitops.release.validate_selection) as validate,
+                  patch.object(gitops, "verified_baseline", side_effect=AssertionError("No ancestry lookup")),
+                  patch.object(gitops, "git_bytes", wraps=git_bytes) as reads):
                 gitops.main()
+                validate.assert_called_once_with(plan, self.sha)
+                self.assertEqual(sum(c.args[1] == "rev-parse" for c in reads.call_args_list), 1)
             self.assertEqual(len(set(probes)), 49)
             self.assertEqual(self.builds, [CORE])
             self.check.assert_called_once_with(self.sha)
