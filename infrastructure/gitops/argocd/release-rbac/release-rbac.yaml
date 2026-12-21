@@ -2,6 +2,10 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: govbiz-eks-release, namespace: govbiz-msa}
 rules:
+  - apiGroups: [argoproj.io]
+    resources: [rollouts]
+    resourceNames: [core-service]
+    verbs: [get]
   - apiGroups: [apps]
     resources: [deployments]
     resourceNames: [core-service, catalog-service, ai-service, ops-service]

@@ -541,12 +541,16 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "dispatch") as workflow,
             patch.object(fresh, "start_bootstrap") as start,
             patch.object(fresh, "core_installed", side_effect=[False, True]),
+            patch.object(fresh, "install_rollouts") as rollouts,
+            patch.object(fresh, "install_quality"), patch.object(fresh, "install_archive") as backup,
             patch.object(fresh, "install_autoscaler") as autoscaler,
             patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "install") as install,
         ):
             fresh.provision(self.inputs, account)
             fresh.provision(self.inputs, account)
+        self.assertEqual(rollouts.call_count, 2)
+        self.assertEqual(backup.call_count, 2)
         self.assertEqual(plan.call_args_list, [call(self.inputs), call(self.inputs)])
         self.assertEqual(autoscaler.call_args_list, [call(install.call_args.args[1], sha, account)] * 2)
         workflow.assert_not_called()

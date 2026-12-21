@@ -9,6 +9,8 @@ spec:
       containers:
       - name: core-service
         env:
+        - name: GOVBIZ_CANARY_METRICS
+          value: "true"
         - name: ACCOUNT_COOKIE_SECURE
           value: 'true'
         - name: ACCOUNT_OAUTH_CALLBACK_BASE_URL

@@ -1727,3 +1727,7 @@ Core는 같은 요청의 이벤트에만 연결하고 관리자가 검토를 열
 과거에 탐지만 수행한 이벤트는 차단 통계와 검토 목록에서 제외한다. 관리자 검토 결과는 차단 정책을 자동으로 변경하지 않는다.
 공동 검사 수는 `protection.jointChecks`로 전달하며, 과거 기록에서 참여 여부를 확정할 수 없으면 집계 불가로 표시한다.
 관리자의 정상 차단·오탐·판단 보류 결정은 버전별로 남긴다. 단일 AI 프로세스 통계는 별도의 진단용 API로 유지한다.
+
+## EKS Core 배포 품질 측정
+
+EKS에서 `GOVBIZ_CANARY_METRICS=true`일 때만 Core가 내부 `GET /internal/core-metrics`에 API 요청·오류·2초 초과 건수를 노출합니다. Prometheus가 Pod별로 수집하고 Argo Rollouts가 후보 버전의 승격을 결정합니다. [판정 기준과 복구 절차](../infrastructure/eks/docs/reliability.md)를 참고하세요.

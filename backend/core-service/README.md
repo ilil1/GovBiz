@@ -1643,3 +1643,7 @@ Core는 내부 응답의 `X-GovBiz-AI-Review`를 별도로 읽고 연락처 등 
   `ai_security_review`에 관리자와 판정 시각을 기록한다. 변경 충돌은 409다. 같은 관리자의 동일한 재전송은 중복 저장하지 않는다.
 - `GET /api/v1/admin/ai-security`는 기존 단일 AI 프로세스 진단용 통계다.
 [검사 범위와 보관 방식](../../docs/ai-input-privacy.md#ai-서비스의-요청응답-검사와-운영-통계)을 참고한다.
+
+## EKS Core 배포 품질 측정
+
+EKS에서 `GOVBIZ_CANARY_METRICS=true`일 때만 Core가 내부 `GET /internal/core-metrics`에 API 요청·오류·2초 초과 건수를 노출합니다. Prometheus가 Pod별로 수집하고 Argo Rollouts가 후보 버전의 승격을 결정합니다. [판정 기준과 복구 절차](../../infrastructure/eks/docs/reliability.md)를 참고하세요.

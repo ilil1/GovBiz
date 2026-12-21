@@ -96,7 +96,7 @@ class KubernetesPolicyTests(unittest.TestCase):
             lambda pod: next(e for e in pod["containers"][0]["env"] if "valueFrom" in e)["valueFrom"]["secretKeyRef"].update(key="other"),
         ):
             deployments = {r["metadata"]["name"]: deepcopy(r) for rows in self.eks.values()
-                           for r in rows if r["kind"] == "Deployment"}
+                           for r in rows if r["kind"] in ("Deployment", "Rollout")}
             check_eks_bindings(deployments.values(), self.live)
             mutate(deployments["evaluation-runner"]["spec"]["template"]["spec"])
             with self.assertRaises(ValueError):
@@ -105,7 +105,7 @@ class KubernetesPolicyTests(unittest.TestCase):
     def test_ci_rejects_changed_service_secrets_including_ops_sync_and_migration(self):
         for rows in self.eks.values():
             for row in rows:
-                if row["kind"] not in ("Deployment", "Job"):
+                if row["kind"] not in ("Deployment", "Rollout", "Job"):
                     continue
                 for index, container in enumerate(row["spec"]["template"]["spec"]["containers"]):
                     changed = deepcopy(row)

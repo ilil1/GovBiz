@@ -1,0 +1,69 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: mysql-archive, namespace: govbiz-msa}
+spec:
+  schedule: "*/10 * * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: mysql-archive
+          automountServiceAccountToken: false
+          securityContext: {runAsUser: 999, runAsGroup: 999, runAsNonRoot: true, fsGroup: 999, seccompProfile: {type: RuntimeDefault}}
+          initContainers:
+          - name: dump
+            image: mysql:9.5@sha256:57c892ddeb17e6c7dddf219914db017b2cf3e2797806a75424444b83622cc8ef
+            command: [sh, -ec]
+            args:
+            - |
+              printf '%s\n' "$MYSQL_ROOT_PASSWORD" | mysqlsh --mysql -uroot -h "$MYSQL_HOST" --ssl-mode=REQUIRED --passwords-from-stdin --py -f /scripts/mysql.py
+            env:
+            - {name: HOME, value: /tmp}
+            - {name: MYSQL_HOST, value: mysql}
+            - {name: SCHEMA, value: database}
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: mysql-runtime, key: MYSQL_ROOT_PASSWORD}
+            volumeMounts:
+            - {name: archive, mountPath: /archive}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+            resources:
+              requests: {cpu: 100m, memory: 256Mi}
+              limits: {cpu: "1", memory: 1Gi}
+          containers:
+          - name: upload
+            image: public.ecr.aws/aws-cli/aws-cli:2.27.49
+            command: [sh, -ec]
+            args:
+            - |
+              for dir in /archive/????-??-??; do
+                test -f "$dir/full/@.done.json"
+                dest="$DEST/${dir##*/}"
+                aws s3 sync "$dir" "$dest" --exclude uploaded --sse AES256 --only-show-errors
+                date -u +%FT%TZ > "$dir/uploaded"
+                aws s3 cp "$dir/uploaded" "$dest/uploaded" --sse AES256 --only-show-errors
+              done
+            env:
+            - {name: HOME, value: /tmp}
+            - {name: AWS_EC2_METADATA_DISABLED, value: "true"}
+            - {name: DEST, value: bucket}
+            volumeMounts:
+            - {name: archive, mountPath: /archive}
+            securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+            resources:
+              requests: {cpu: 50m, memory: 128Mi}
+              limits: {cpu: 500m, memory: 512Mi}
+          volumes:
+          - name: archive
+            persistentVolumeClaim: {claimName: mysql-archive}
+          - name: scripts
+            configMap: {name: mysql-archive}

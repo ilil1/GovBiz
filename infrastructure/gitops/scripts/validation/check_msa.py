@@ -35,22 +35,35 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
     require(not jobs or service == "ops-service", "only Ops may own a migration Job")
     require(len(jobs) == (1 if service == "ops-service" and require_ops_migration else 0),
             "expected one required Ops migration Job and no other Jobs")
+    canary = eks and service == "core-service"
+    if canary:
+        templates = [r for r in resources if r["kind"] == "AnalysisTemplate"]
+        require(len(templates) == 1 and templates[0]["metadata"]["name"] == service
+                and templates[0]["metadata"]["namespace"] == NAMESPACE, "missing Core analysis")
+        resources = [r for r in resources if r["kind"] != "AnalysisTemplate"]
+    workload = "Rollout" if canary else "Deployment"
     by_kind = {r["kind"]: r for r in resources}
-    require(len(resources) == 2 and set(by_kind) == {"Deployment", "Service"},
-            "one service release must own only Deployment and Service")
-    if set(by_kind) != {"Deployment", "Service"}:
+    require(len(resources) == 2 and set(by_kind) == {workload, "Service"},
+            "expected one service and its workload")
+    if set(by_kind) != {workload, "Service"}:
         return errors
     for item in resources + hpas:
         require(item["metadata"]["name"] == service, "wrong resource name")
         require(item["metadata"]["namespace"] == NAMESPACE, "wrong namespace")
-    spec = by_kind["Deployment"]["spec"]
+    spec = by_kind[workload]["spec"]
     pod = spec["template"]["spec"]
     if scaled:
         require(service in {"core-service", "ai-service", "web"},
                 "only reviewed HTTP services may autoscale")
         if eks:
-            require("replicas" not in spec and spec["strategy"] == {
-                "type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}},
+            strategy = {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}}
+            if canary:
+                strategy = {"canary": {"maxSurge": 0, "maxUnavailable": 1, "steps": [
+                    {"setWeight": 33}, {"pause": {"duration": "180s"}},
+                    {"analysis": {"templates": [{"templateName": service}],
+                                  "args": [{"name": "hash", "valueFrom": {"podTemplateHashValue": "Latest"}}]}},
+                    {"setWeight": 100}]}}
+            require("replicas" not in spec and spec["strategy"] == strategy,
                 "EKS must roll one replica at a time without requiring a spare node")
             require(pod.get("affinity") == {"podAntiAffinity": {
                 "requiredDuringSchedulingIgnoredDuringExecution": [{
@@ -77,7 +90,7 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
                     "autoscaled HTTP services require the shared HTTP node label")
         if hpas:
             require(hpas[0].get("apiVersion") == "autoscaling/v2" and hpas[0]["spec"] == {
-                "scaleTargetRef": {"apiVersion": "apps/v1", "kind": "Deployment", "name": service},
+                "scaleTargetRef": {"apiVersion": by_kind[workload]["apiVersion"], "kind": workload, "name": service},
                 "minReplicas": lower, "maxReplicas": upper,
                 "metrics": [{"type": "ContainerResource", "containerResource": {
                     "name": "cpu", "container": service,

@@ -777,8 +777,11 @@ class EksReleaseTests(unittest.TestCase):
             self.assertEqual(row["metadata"]["name"], name)
             api, resource, names = expected[row["metadata"]["namespace"]]
             if row["kind"] == "Role":
-                self.assertEqual(row["rules"], [{"apiGroups": [api], "resources": [resource],
-                                                "resourceNames": names, "verbs": ["get"]}])
+                rules = [{"apiGroups": [api], "resources": [resource], "resourceNames": names, "verbs": ["get"]}]
+                if row["metadata"]["namespace"] == "govbiz-msa":
+                    rules.insert(0, {"apiGroups": ["argoproj.io"], "resources": ["rollouts"],
+                                     "resourceNames": ["core-service"], "verbs": ["get"]})
+                self.assertEqual(row["rules"], rules)
             else:
                 self.assertEqual(row["subjects"], [{"kind": "Group", "apiGroup": group, "name": name}])
                 self.assertEqual(row["roleRef"], {"kind": "Role", "apiGroup": group, "name": name})

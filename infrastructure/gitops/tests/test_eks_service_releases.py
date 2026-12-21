@@ -180,7 +180,7 @@ class ServiceReleases(unittest.TestCase):
                         self.assertEqual(files[key], self.inputs[key])
                     self.assertEqual(app["spec"]["source"]["tagPrefix"], gitops.APPS[name] + "/")
                     rows = build(root / app["spec"]["source"]["path"])
-                    deployment, = [r for r in rows if r["kind"] == "Deployment"]
+                    deployment, = [r for r in rows if r["kind"] in ("Deployment", "Rollout")]
                     self.assertEqual(deployment["metadata"]["name"], name)
                     template = deployment["spec"]["template"]
                     self.assertEqual(template["metadata"]["annotations"]["govbiz.io/source-sha"], record["sourceSha"])

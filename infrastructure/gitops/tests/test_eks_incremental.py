@@ -106,7 +106,7 @@ class IncrementalReleaseTests(unittest.TestCase):
 
     def sync(self, name, rev):
         rows = self.render_tag(name, rev)
-        dep, = [row for row in rows if row["kind"] == "Deployment"]
+        dep, = [row for row in rows if row["kind"] in ("Deployment", "Rollout")]
         replicas = dep["spec"].get("replicas", 2 if name in (CORE, AI) else 1)
         dep["spec"]["replicas"] = replicas
         hooks = [dict(kind="Job", name=row["metadata"]["name"],
@@ -168,6 +168,22 @@ class IncrementalReleaseTests(unittest.TestCase):
         status = self.apps[gitops.APPS[name]][1]["status"]
         status["operationState"]["phase"] = "Failed"
         status["health"]["status"] = "Degraded"
+
+    def test_canary_abort_restores_previous_core_without_waiting_for_timeout(self):
+        self.configure([CORE])
+        baseline = gitops.latest_services([CORE])[CORE][1]
+
+        def abort(name):
+            if len(self.tags) == 1:
+                self.apps[gitops.APPS[name]][1]["status"]["health"]["status"] = "Degraded"
+                self.live[name]["status"] = {"phase": "Degraded", "abort": True}
+
+        self.after_push = abort
+        with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
+            self.deploy()
+        report = json.loads((self.root / "rollback-core-service.json").read_text())
+        self.assertEqual(report["state"], "verified")
+        self.assertEqual(self.render_tag(CORE, baseline), self.render_tag(CORE, report["recoveryRevision"]))
 
     def test_config_only_timeout_restores_previous_hpa_without_rebuilding(self):
         self.configure([], core_config=True)
@@ -317,7 +333,7 @@ class IncrementalReleaseTests(unittest.TestCase):
         version, revision = gitops.latest_services([RUNNER])[RUNNER]
         self.assertEqual(version, (123, 2))
         rows = self.render_tag(RUNNER, revision)
-        deployment, = [r for r in rows if r["kind"] == "Deployment"]
+        deployment, = [r for r in rows if r["kind"] in ("Deployment", "Rollout")]
         annotations = deployment["metadata"]["annotations"]
         self.assertEqual(annotations.pop(gitops.RECOVERY_TAG), "govbiz-eks/v1.123.2")
         if not annotations:

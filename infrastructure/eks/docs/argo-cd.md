@@ -70,7 +70,7 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 ## 구현과 실제 적용 상태
 
 - [gitops.py](../scripts/gitops.py)는 검증된 소스에서 서비스별 배포 설정과 태그를 발행하고 각 Application의 동기화 결과를 조회합니다.
-- [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 업무 Deployment 5개, 필수 Application 15개와 선택 설치 대상인 `govbiz-cluster-autoscaler` Application의 `get`만 허용합니다. 필수 Application 조회가 거부되면 웹 전환을 중단합니다.
+- [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 Core Rollout 1개와 Deployment 4개, 필수 Application 15개와 선택 설치 대상인 `govbiz-cluster-autoscaler` Application의 `get`만 허용합니다. 필수 Application 조회가 거부되면 웹 전환을 중단합니다.
 
 ### 2026-10-12 당시 배포 기록
 
@@ -153,7 +153,7 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 ## 최초 설치와 배포 검증
 
 [bootstrap.py](../scripts/bootstrap.py)는 Git에 선언된 AppProject와 Application을 [기반 리소스](../../gitops/cluster/eks/), 배포 검증 권한, 플랫폼과 Gateway 병렬 등록, 업무 서비스 순서로 등록합니다.
-최초 태그는 대상 Application 5개와 Deployment 5개가 클러스터에 하나도 없을 때만 발행합니다.
+최초 태그는 대상 Application 5개, Core Rollout 1개와 Deployment 4개가 클러스터에 하나도 없을 때만 발행합니다.
 다른 설치가 같은 이름을 사용하면 등록을 중단합니다. 중간에 실패하면 [같은 설치 설정으로 재시도](bootstrap.md#단계별-등록과-재시도)합니다.
 
 - [release.py](../scripts/release.py)는 CI 결과와 소스 커밋을 확인하고 이미지를 ECR에 발행합니다. 배포 대상 계정, 리전, 클러스터와 이미지 digest도 검증합니다.
@@ -162,19 +162,19 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 
 ### 업무 서비스 배포 완료 조건
 
-Argo CD가 Deployment의 준비 상태와 PreSync·PostSync의 실행 성공 여부를 판단합니다.
+Argo CD가 Rollout과 Deployment의 준비 상태와 PreSync·PostSync의 실행 성공 여부를 판단합니다.
 배포 도구는 Application이 `Synced`·`Healthy`이고 동기화 작업이 `Succeeded`인지 확인합니다.
 현재 동기화 리비전과 마지막 작업 리비전이 모두 발행한 배포 커밋과 일치해야 합니다.
 
 - 배포 대상별 필수 Job의 이름과 `hookType`이 해당 작업의 결과에 있어야 합니다. 같은 이름의 일반 Job은 인정하지 않습니다.
 - Ops와 실행기를 함께 배포할 때는 Ops의 PreSync와 실행기의 PostSync를 각 Application에서 확인합니다. 단독 배포에서는 한 Application에 두 기록이 모두 필요합니다.
-- Deployment에서는 Pod 템플릿의 소스 SHA, 컨테이너별 이미지 digest와 운영 플래그를 확인합니다. 개별 훅의 `hookPhase`와 Deployment의 세대·Ready 수치는 다시 판정하지 않습니다.
+- Rollout과 Deployment에서는 Pod 템플릿의 소스 SHA, 컨테이너별 이미지 digest와 운영 플래그를 확인합니다. 개별 훅의 `hookPhase`와 Deployment의 세대·Ready 수치는 다시 판정하지 않습니다.
 
 ## 환경변수 관리
 
 CodeBuild는 필수 CI를 통과한 커밋에서 [서비스별 Base](../../gitops/applications/base/)와 [EKS Overlay](../../gitops/applications/overlays/eks/)를 읽습니다.
 [Infra CI](../../../.github/workflows/infra-ci.yml)는 [상위 Kustomization](../../gitops/applications/overlays/eks/kustomization.yaml)에서 다섯 서비스의 리소스, HPA·PDB, 환경변수와 Ops·실행기의 유료 평가 설정을 함께 검사합니다.
-기존 설치를 확인할 때 CodeBuild는 Kustomize를 실행하지 않습니다. 배포 결과 검증에 필요한 유료 평가 모드는 Ops와 평가 실행기의 `kustomization.yaml`에서 읽습니다. CI는 `hpa.yaml`의 최소·최대 복제본 수와 렌더링 결과를 대조합니다. 배포 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 Deployment는 발행 직전에 다시 조회합니다.
+기존 설치를 확인할 때 CodeBuild는 Kustomize를 실행하지 않습니다. 배포 결과 검증에 필요한 유료 평가 모드는 Ops와 평가 실행기의 `kustomization.yaml`에서 읽습니다. CI는 `hpa.yaml`의 최소·최대 복제본 수와 렌더링 결과를 대조합니다. 배포 대상은 Git 경로로 선정합니다. 주석만 바꿔도 해당 서비스가 배포 대상에 포함됩니다. 실행 중 바뀔 수 있는 CI 결과, ECR digest, Argo CD 상태와 실제 워크로드는 발행 직전에 다시 조회합니다.
 배포 커밋에는 선택한 서비스의 Base와 Overlay를 원래 경로에 보관합니다. 태그의 서비스별 Kustomization에 이미지 digest와 소스 SHA를 고정하고, 평가 배포는 해당 훅을 맡은 서비스에만 `hooks.yaml`을 연결합니다. Ops를 배포할 때는 PreSync에서 마이그레이션을 처리하므로 기본 마이그레이션 Job은 중복 실행하지 않습니다.
 
 태그 생성 단계에서는 배포 대상의 Base와 Overlay만 서비스별로 렌더링합니다. 같은 프로세스에서 해당 서비스의 파일 내용이 같으면 원본 렌더링 결과를 재사용합니다.
@@ -203,21 +203,21 @@ PostSync는 기존처럼 평가 환경을 검증한 뒤 해당 배포가 중지�
 
 ### 복제본 설정과 배포 전 점검
 
-기존 설치를 업데이트할 때 `gitops.py`는 다섯 서비스 모두 Deployment의 목표 복제본 수(`spec.replicas`)가 양의 정수인지 확인합니다. 관리자가 서비스를 중지했거나 값을 확인할 수 없으면 배포를 중단합니다.
+기존 설치를 업데이트할 때 `gitops.py`는 다섯 서비스 모두 워크로드의 목표 복제본 수(`spec.replicas`)가 양의 정수인지 확인합니다. 관리자가 서비스를 중지했거나 값을 확인할 수 없으면 배포를 중단합니다.
 
 | 서비스 | Infra CI에서 검사하는 설정 | 운영 중 복제본 관리 |
 |---|---|---|
-| Core·AI | HPA 최소·최대 범위와 CPU 목표, Deployment의 고정 복제본 수 미지정 | EKS Overlay가 Base의 `replicas`를 제거하고 Kubernetes HPA가 조정 |
-| Catalog·Ops·평가 실행기 | `replicas: 1`과 `Recreate` 전략 | Argo CD가 Git과 실제 Deployment의 목표 복제본 수를 비교 |
+| Core·AI | HPA 최소·최대 범위와 CPU 목표, 워크로드의 고정 복제본 수 미지정 | EKS Overlay가 Base의 `replicas`를 제거하고 Kubernetes HPA가 조정 |
+| Catalog·Ops·평가 실행기 | `replicas: 1`과 `Recreate` 전략 | Argo CD가 Git과 실제 워크로드의 목표 복제본 수를 비교 |
 
-Core·AI는 `deployment-patch.yaml`의 `replicas: null`로 최종 Deployment에서 고정 복제본 수를 제거합니다. 별도 플랫폼 배포 대상인 API Gateway는 [Base](../../gitops/applications/base/api-gateway/gateway.yaml)부터 고정 복제본 수가 없습니다. 세 Application 모두 별도 비교 예외 없이 기본 동기화 방식을 사용합니다. Gateway의 [HPA](../../gitops/applications/overlays/eks/api-gateway/hpa.yaml)는 nginx 컨테이너의 CPU 사용률 목표 60%를 기준으로 Pod를 1~3개로 조절합니다.
+Core·AI는 `deployment-patch.yaml`의 `replicas: null`로 최종 워크로드에서 고정 복제본 수를 제거합니다. 별도 플랫폼 배포 대상인 API Gateway는 [Base](../../gitops/applications/base/api-gateway/gateway.yaml)부터 고정 복제본 수가 없습니다. 세 Application 모두 별도 비교 예외 없이 기본 동기화 방식을 사용합니다. Gateway의 [HPA](../../gitops/applications/overlays/eks/api-gateway/hpa.yaml)는 nginx 컨테이너의 CPU 사용률 목표 60%를 기준으로 Pod를 1~3개로 조절합니다.
 
 예를 들어 운영자가 Ops를 2개로 늘리면 Argo CD가 차이를 감지해 `OutOfSync`로 표시합니다. 이 상태에서는 새 배포 태그를 발행하거나 배포 성공으로 처리할 수 없습니다. `selfHeal: false`이므로 수동 변경만으로 즉시 1개로 복구되지는 않습니다. 배포 후에는 복제본 수를 직접 재검사하지 않으므로 변경 감지 시점은 Argo CD의 상태 갱신에 따릅니다.
 Ops API의 환경변수와 노드 선택자는 `ops-sync`와 두 Job에도 적용됩니다. 참조가 누락되거나 추가 PVC나 `envFrom`이 있으면 CI가 실패합니다.
 새 환경에서는 먼저 해당 namespace에 Secret과 결과 PVC(`restored-results`)를 준비합니다. 앱 태그에는 참조만 포함됩니다.
 기존 데이터와 PVC는 [플랫폼 배포](../../gitops/docs/platform-argo.md)에서도 생성·삭제 대상에서 제외합니다.
 
-Deployment의 Secret 참조, PVC 연결, 일반 환경변수와 노드 선택자가 현재 태그와 일치하는지는 Argo CD가 판단합니다. `selfHeal`이 꺼져 있어 수동 변경으로 발생한 차이는 자동 복구되지 않습니다.
+워크로드의 Secret 참조, PVC 연결, 일반 환경변수와 노드 선택자가 현재 태그와 일치하는지는 Argo CD가 판단합니다. `selfHeal`이 꺼져 있어 수동 변경으로 발생한 차이는 자동 복구되지 않습니다.
 새 태그를 발행하기 전에는 최종 Overlay와 훅의 환경변수·노드 배치를 소스 설정과 대조합니다. 노드 배치 변경만으로 과거 커밋을 다시 렌더링하지 않습니다.
 CI는 유료 평가를 켰을 때만 실행기의 `llmops-openai` Secret에서 `OPENAI_API_KEY`를 참조하도록 검사합니다. 배포 후에는 유료 평가 설정과 Core 문서 작업 활성화 여부도 확인합니다.
 
@@ -241,7 +241,7 @@ Ops 성공 후 실행기 태그가 누락된 경우에는 원래 배포 커밋�
 
 `gitops.py`는 실패하면 `eks_gitops_error` JSON 한 줄을 stderr에 남기고 종료 코드 1을 반환합니다.
 `stage`로 실패 위치, `error_type`으로 예외 종류, `code`로 오류 분류를 확인합니다.
-개별 Deployment 조회 실패에는 고정된 서비스 이름인 `resource`도 포함됩니다.
+개별 워크로드 조회 실패에는 고정된 서비스 이름인 `resource`도 포함됩니다.
 
 | stage | 확인할 대상 |
 |---|---|

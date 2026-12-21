@@ -90,7 +90,7 @@ jobs:
     needs: changes
     if: ${{ contains(fromJSON(needs.changes.outputs.selected), 'kubernetes-manifests') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - name: Check out deployment configuration
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,6 +111,7 @@ jobs:
           AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/api-cloudfront.yaml --regions ap-southeast-2
           AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/langfuse-cloudfront.yaml --regions ap-southeast-2
           AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/node-pool.yaml --regions ap-southeast-2
+          AWS_EC2_METADATA_DISABLED=true cfn-lint ../eks/cloudformation/mysql-archive.yaml --regions ap-southeast-2
       - name: Set up Node.js for offline Langfuse authentication probe tests
         uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
         with:
@@ -224,6 +225,10 @@ jobs:
           git ls-files --error-unmatch argocd/{applications/eks/platform,projects/eks}/cluster-autoscaler/{Kustomization,govbiz-cluster-autoscaler.yaml} >/dev/null
           kubectl kustomize official-charts/cluster-autoscaler/eks >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
+      - name: Validate Core Prometheus configuration and Canary metrics
+        run: python -B tests/eks-quality.py
+      - name: Verify MySQL full backup, two incremental archives and GTID recovery on empty MySQL 8.4
+        run: bash tests/eks-mysql.sh
       # test_check_kubernetes shares policy renders across tests and compares the integration CLI.
       - name: Test EKS registration, release record caching, Gateway checkout and routing, rollback and web promotion
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'

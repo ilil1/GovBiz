@@ -516,6 +516,84 @@ def register_services(installation, revision):
     wait_for(lambda: synced(gitops.RUNNER), "Check Argo CD " + gitops.APPS[gitops.RUNNER], timeout=7200)
 
 
+RELIABILITY = ROOT / "infrastructure/gitops/reliability/eks"
+ROLLOUTS_HASH = "6f4f581dab41450ca623a03d246156fa7fa79901f7f01693c5df66f7557fc145"
+
+
+def archive_objects(account):
+    if not re.fullmatch(r"[0-9]{12}", account):
+        raise ValueError("Invalid archive account")
+    script = (RELIABILITY / "mysql.py").read_text()
+    key = "mysql-archive-" + hashlib.sha256(script.encode()).hexdigest()[:12]
+    for name in ("mysql-archive", "mysql-restore"):
+        yield {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": name, "namespace": MSA}}
+    yield {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": key, "namespace": MSA},
+           "immutable": True, "data": {"mysql.py": script}}
+    for offset, service in enumerate(("core", "catalog", "ops")):
+        host = service + "-mysql"
+        name = host + "-archive"
+        meta = {"name": name, "namespace": MSA}
+        yield {"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": dict(meta),
+               "spec": {"storageClassName": "govbiz-ebs-gp3", "accessModes": ["ReadWriteOnce"],
+                        "resources": {"requests": {"storage": "50Gi"}}}}
+        cron = yaml.safe_load((RELIABILITY / "backup.yaml").read_text())
+        cron["metadata"] = meta
+        cron["spec"]["schedule"] = f"{offset * 3}-59/10 * * * *"
+        pod = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        volumes = {item["name"]: item for item in pod["volumes"]}
+        volumes["archive"]["persistentVolumeClaim"]["claimName"] = name
+        volumes["scripts"]["configMap"]["name"] = key
+        env = {e["name"]: e for e in pod["initContainers"][0]["env"]}
+        env["SCHEMA"]["value"] = "govbiz_" + service
+        env["MYSQL_HOST"]["value"] = host
+        env["MYSQL_ROOT_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] = host + "-runtime"
+        dest = next(e for e in pod["containers"][0]["env"] if e["name"] == "DEST")
+        dest["value"] = f"s3://govbiz-eks-mysql-{account}-ap-southeast-2/mysql/{service}"
+        yield cron
+
+
+def install_rollouts(installation, account):
+    if kube("-n", MSA, "get", "deployment/core-service", "--ignore-not-found", "-o", "name"):
+        raise ValueError("Migrate the existing Core Deployment before enabling Rollouts")
+    region = "ap-southeast-2"
+    command("aws", "s3api", "head-bucket", "--bucket", f"govbiz-eks-mysql-{account}-{region}",
+            "--expected-bucket-owner", account, "--region", region)
+    cluster = ("--cluster-name", "govbiz-eks", "--region", region)
+    agent = json.loads(command("aws", "eks", "describe-addon", *cluster, "--addon-name",
+                               "eks-pod-identity-agent", "--output", "json"))
+    if agent["addon"]["status"] != "ACTIVE":
+        raise ValueError("Wait for the Pod Identity agent")
+    for service in ("mysql-archive", "mysql-restore"):
+        associations = json.loads(command("aws", "eks", "list-pod-identity-associations", *cluster,
+                                          "--namespace", MSA, "--service-account", service, "--output", "json"))
+        if not associations["associations"]:
+            raise ValueError("Install the Pod Identity for " + service)
+    content = subprocess.check_output(["curl", "-fsSL", "--max-time", "90",
+        "https://github.com/argoproj/argo-rollouts/releases/download/v1.8.3/install.yaml"])
+    if hashlib.sha256(content).hexdigest() != ROLLOUTS_HASH:
+        raise ValueError("Unexpected Rollouts checksum")
+    create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argo-rollouts"}}, installation)
+    kube("-n", "argo-rollouts", "apply", "--server-side", "-f", "-", data=content.decode(), timeout=240)
+    kube("wait", "--for=condition=Established", "crd/rollouts.argoproj.io", "crd/analysistemplates.argoproj.io",
+         "crd/analysisruns.argoproj.io", "--timeout=120s", timeout=140)
+    kube("-n", "argo-rollouts", "rollout", "status", "deployment/argo-rollouts", "--timeout=300s", timeout=320)
+
+
+def install_quality(installation):
+    for row in yaml.safe_load_all((RELIABILITY / "prometheus.yaml").read_text()):
+        create_once(row, installation)
+    kube("-n", MSA, "rollout", "status", "deployment/core-prometheus", "--timeout=300s", timeout=320)
+
+
+def install_archive(installation, account):
+    for row in archive_objects(account):
+        if row["kind"] == "CronJob" and not needs_creation(row, installation):
+            row["metadata"]["labels"] = {"govbiz.io/bootstrap": installation}
+            kube("-n", MSA, "apply", "--server-side", "-f", "-", data=json.dumps(row))
+        else:
+            create_once(row, installation)
+
+
 def install(stages, installation, argo, sha, account):
     create_once({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "argocd"}}, installation)
     print("Installing Argo CD Core", flush=True)
@@ -548,6 +626,7 @@ def install(stages, installation, argo, sha, account):
         run_id = start_bootstrap()
     wait_for_initial_publication(sha, run_id)
     revision = register_platform(stages, installation, sha, account, run_id)
+    install_quality(installation)
     register_services(installation, revision)
 
 
@@ -594,11 +673,14 @@ def provision(config, account):
             raise ValueError("EKS_RELEASE_ENABLED is not true")
         stages = plan(config)
         installation = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:32]
+        install_rollouts(installation, account)
         if not core_installed(stages, installation):
             install(stages, installation, argo.decode(), sha, account)
         else:
             sync_foundation(stages, installation, sha)
             sync_release_rbac(installation, sha)
+            install_quality(installation)
+        install_archive(installation, account)
         install_autoscaler(installation, sha, account)
 
 

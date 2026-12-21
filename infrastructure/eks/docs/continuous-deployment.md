@@ -1,5 +1,7 @@
 # main 병합 후 Argo CD·EKS·Vercel 자동 배포
 
+[Core 품질 기반 Canary 배포](reliability.md)는 후보 버전의 요청을 판정합니다. 후보 배포가 중단되면 실패 리비전을 대조한 뒤 기존 Git 자동 복구 절차를 적용합니다.
+
 대상은 개인 저장소 `ilil1/GovBiz`의 `main`이다. 신규 환경에서는 최초 연결을 완료한 뒤에만 `EKS_RELEASE_ENABLED=true`로 설정한다.
 학교 저장소에 병합하는 것만으로 개인 main을 갱신하지 않으며, 저장소 간 자동 동기화는 추가하지 않는다.
 
@@ -31,7 +33,7 @@ EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행�
   `796b0377-5ca1-4fb9-8658-c209c5322ce2`에서 GitHub 소스 다운로드, Python 3.13·Docker·GitHub CLI,
   체크섬 검증한 kubectl, EKS 사설 API 연결, 기존 서비스 Ready 조회를 확인했다.
 - 이 초기 preflight에서는 서비스 조회·갱신 권한이 허용되고 Secret 조회·PVC 삭제 권한은 거절됐다.
-  이후 Argo 인계에서 갱신 권한을 제거했다. 현재 배포 역할에는 지정한 Deployment·Application의
+  이후 Argo 인계에서 갱신 권한을 제거했다. 현재 배포 역할에는 지정한 Rollout·Deployment·Application의
   조회만 허용하며, 실제 CodeBuild의 Argo preflight도 이 권한 경계를 확인한다.
 - 사전 검증은 이미지 발행·앱 교체·DB migration·모델 호출을 수행하지 않았다.
 - 이 초기 연결 검증 자체는 자동 배포 성공을 뜻하지 않는다. 이후 main `0a523e5e`에서
@@ -178,7 +180,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 2. 플랫폼 검증이 성공하거나 허용된 조건으로 생략되면 GitHub 실행기의 `backend-reuse`가 최신 CI를 확인하고 원격 태그 6개의 버전·커밋과 검증 실행 ID를 계획과 대조한다. 커밋이 같으면 해당 커밋의 이력과 Ops·실행기 기록은 다시 읽지 않는다. 일치하면 `release.json`에 `verifiedByRun`을 남긴다. 이 단계는 새 EKS 상태를 확인한 것으로 간주하지 않는다. 계획 이후 태그가 바뀌면 중단한다. 문서 전용 변경과 Redis만 변경된 경우 모두 같은 절차를 사용한다. Redis의 배포 검증은 `platform-rollout`에서 별도로 수행한다.
 3. 이전 성공 기록이 불확실하거나 재시도·수동 EKS 배포인 경우 CodeBuild의 `release-check`가 기존 설치와 태그, 이미지, 미완료 배포, 같은 SHA의 동기화 결과와 필수 훅을 확인한다. 웹 배포가 필요한 경우 백엔드 배포를 생략하면 `release-check`가 이 검증과 웹 상태 조회를 한 번의 연결로 수행한다.
 
-빌드와 배포는 같은 CodeBuild 역할을 사용하므로 두 작업 모두 쓰기 권한이 없는지 49개 항목을 최대 4개씩 병렬 확인한다. 검증된 기준이 있는 자동 첫 빌드에서는 Application 5개와 Deployment 5개 조회를 생략한다. 재시도나 기준 부재 시 빌드 전에도 실측한다. `backend-deploy`는 항상 실제 설치 상태를 계획과 대조한다. 빌드 중 설치 상태가 달라지면 이미지를 업로드했더라도 배포 태그 발행을 차단한다.
+빌드와 배포는 같은 CodeBuild 역할을 사용하므로 두 작업 모두 쓰기 권한이 없는지 권한 항목을 최대 4개씩 병렬 확인한다. 검증된 기준이 있는 자동 첫 빌드에서는 Application 5개, Core Rollout 1개와 Deployment 4개 조회를 생략한다. 재시도나 기준 부재 시 빌드 전에도 실측한다. `backend-deploy`는 항상 실제 설치 상태를 계획과 대조한다. 빌드 중 설치 상태가 달라지면 이미지를 업로드했더라도 배포 태그 발행을 차단한다.
 
 `gate`는 필수 CI 전체를 확인한다. 일반 배포 계획과 이미지 준비는 대상 SHA가 최신 main인지 확인한다. 각 이미지 업로드와 배포 태그 발행, 복구 태그 발행 전에는 필수 CI를 다시 확인한다.
 
@@ -248,7 +250,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 - CodeConnections: 개인 저장소의 GitHub App 연결이다. AWS 콘솔에서 GitHub 설치를 승인해
   `Available` 상태로 만들어야 한다. 새 연결의 `Pending`은 승인 완료가 아니다.
 - CodeBuild: 기존 EKS private subnet에서 AWS 서비스 역할로 이미지를 빌드·발행한다.
-  클러스터에는 지정한 Application·Deployment의 조회 권한만 가진다.
+  클러스터에는 지정한 Application·Rollout·Deployment의 조회 권한만 가진다.
   `gitops.py build`, `deploy`, `verify-unchanged`는 모두 과도한 쓰기 권한을 차단한다. 배포 전에는 앱이 정지됐는지도 확인한다.
   Docker 빌드 때문에 privileged 모드를 사용한다. [CloudFormation 스택](../cloudformation/release-stack.yaml)을 반영하면 동일 프로젝트에서 실행기 2개까지 병렬로 사용한다. 운영 워크플로는 한 번에 한 회차만 진행한다.
   일반 배포의 `backend-build`와 `backend-deploy`는 각각 최대 195분이다. `platform-rollout`은 조건부 복구와 나머지 플랫폼 확인을 합쳐 최대 170분, 최초 설치의 `bootstrap-backend`는 165분이다.
@@ -265,7 +267,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
   같은 태그가 있으면 digest를 재사용하며, Kubernetes에는 태그가 아닌 digest를 전달한다.
   `git archive`로 추적된 지정 경로만 빌드해 로컬 `.env`·데이터를 제외한다.
 - Infra CI에서 [EKS Overlay](../../gitops/applications/overlays/eks/)의 HPA·PDB, 노드 배치, 리소스, 환경변수와 평가 실행기의 네트워크 정책을 검사한다.
-  `gitops.py plan`이 변경 대상을 선정하고 `gitops.py deploy`가 실제 설치 기준을 대조한 뒤 태그를 발행한다. 기존 설치 확인에서는 클러스터의 Application과 Deployment를 조회한다. 배포 결과 검증에 필요한 유료 평가 모드는 Ops와 평가 실행기의 Kustomization에서 읽는다. 대상 선정에는 `git diff`만 사용한다.
+  `gitops.py plan`이 변경 대상을 선정하고 `gitops.py deploy`가 실제 설치 기준을 대조한 뒤 태그를 발행한다. 기존 설치 확인에서는 클러스터의 Application과 워크로드를 조회한다. 배포 결과 검증에 필요한 유료 평가 모드는 Ops와 평가 실행기의 Kustomization에서 읽는다. 대상 선정에는 `git diff`만 사용한다.
   최초 설치는 `govbiz-eks/v1.RUN.ATTEMPT`에 전체 배포 기록을 보관한다.
   일반 배포는 준비된 서비스의 Git 태그에 해당 서비스의 설정과 `release-record.json`을 보관한다.
   Ops와 평가 실행기가 함께 변경되면 두 태그가 같은 배포 커밋을 가리킨다. 기존 태그를 덮어쓰지 않는다.
@@ -314,11 +316,11 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 일반 EKS 배포에서 [gitops.py](../scripts/gitops.py)의 `deploy_group()`은 서비스별로 실패를 판단한다. 예를 들어 Catalog가 정상 배포된 뒤 AI 동기화가 실패하면 AI만 복구한다. 다른 서비스 배포가 이미 시작됐다면 해당 서비스의 검증은 계속한다.
 
-1. 새 태그 발행 직전에 직전 Application의 `Synced`, `Healthy`, `Succeeded` 및 동기화 결과 리비전을 확인한다. Git 배포 기록의 소스 SHA와 이미지 digest도 실제 Deployment와 대조한다.
+1. 새 태그 발행 직전에 직전 Application의 `Synced`, `Healthy`, `Succeeded` 및 동기화 결과 리비전을 확인한다. Git 배포 기록의 소스 SHA와 이미지 digest도 실제 워크로드와 대조한다.
 2. 이번에 발행한 리비전의 동기화가 `Failed` 또는 `Error`로 끝나면 복구를 시도한다. 20분의 배포 대기 시간이 끝난 경우에는 같은 리비전의 동기화 실패가 확인되거나 동기화 성공 후에도 `Degraded`, `Progressing`, `Missing`이 지속될 때만 시도한다. 진행 중인 Argo 작업을 취소하지 않는다.
 3. `rollback_service()`가 ECR에서 이전 이미지 digest의 존재를 확인한다. 직전 정상 소스와 이미지로 Kustomize 설정을 다시 구성하고 이전 배포 커밋의 해당 서비스 Base·Overlay 파일과 일치하는지 검사한다. 이미지 재빌드와 기존 태그 변경은 없다.
 4. 현재 main과 필수 CI 근거, Application 소유권, 최신 서비스 태그 및 실패 상태를 다시 확인한다. 확인에 실패하거나 더 최신 태그가 있으면 복구 태그를 발행하지 않는다. Git에서 새 태그를 감지한 Argo CD가 기존 자동 동기화 정책으로 반영한다.
-5. 각 복구 태그 발행 후 서비스별로 최대 20분간 Argo 동기화 결과, 실제 Deployment의 이전 소스 SHA·이미지 digest, 운영 조건, 최신 서비스 태그를 검증한다. **복구에 성공해도 원래 배포는 실패로 종료**하고 웹 빌드와 전환을 차단한다. 복구가 실패해도 추가 롤백을 반복하지 않는다.
+5. 각 복구 태그 발행 후 서비스별로 최대 20분간 Argo 동기화 결과, 실제 워크로드의 이전 소스 SHA·이미지 digest, 운영 조건, 최신 서비스 태그를 검증한다. **복구에 성공해도 원래 배포는 실패로 종료**하고 웹 빌드와 전환을 차단한다. 복구가 실패해도 추가 롤백을 반복하지 않는다.
 
 공동 배포를 포함한 다섯 서비스의 일반 배포 태그는 `v1.RUN.PATCH`에서 실행 회차별로 홀수 번호를 쓰고 다음 짝수 번호를 복구용으로 예약한다. 예를 들어 `govbiz-core/v1.123.1`이 실패하면 `govbiz-core/v1.123.2`로 복구한다. 같은 Actions 실행의 2회차는 `govbiz-core/v1.123.3`부터 시작한다. 최초 설치는 기존 태그 규칙을 유지한다.
 
@@ -426,13 +428,13 @@ Core와 Catalog는 컨테이너 내부의 `/root/.gradle` 경로를 유지한다
 최초 설치에서는 [설치 도구](bootstrap.md#단계별-등록과-재시도)가 Ops·Catalog·AI·Core를 병렬 등록하고 네 서비스가 모두 정상일 때 평가 실행기를 등록한다. CodeBuild도 네 서비스의 리비전·이미지·필수 훅을 병렬로 검증한 뒤 실행기를 검증한다. 일반 배포에서 평가 실행기는 Ops와 함께 변경된 경우에만 Ops 완료를 기다린다.
 오래된 SHA는 이미지·태그 발행 및 Vercel 전환 전에 거절한다. 같은 SHA의 이미지는 재사용하지만,
 배포 입력이 동일하면 새 업무 태그를 만들지 않는다.
-Argo CD가 Deployment의 준비 상태와 훅 성공 여부를 판정한다. `gitops.py deploy`는 Application의
+Argo CD가 Rollout과 Deployment의 준비 상태와 훅 성공 여부를 판정한다. `gitops.py deploy`는 Application의
 `Synced`·`Healthy`와 작업의 `Succeeded`를 확인하고 두 리비전을 배포 기록과 대조한다.
 동기화 결과에서 필수 Job의 이름과 훅 유형이 누락되면 다음 단계로 진행하지 않는다.
-Deployment의 Pod 템플릿에 지정된 소스 SHA와 컨테이너별 이미지 digest도 배포 기록과 대조한다.
+워크로드의 Pod 템플릿에 지정된 소스 SHA와 컨테이너별 이미지 digest도 배포 기록과 대조한다.
 Secret 참조·PVC 연결·일반 환경변수·노드 배치가 배포 태그와 다른지는 Argo CD가 감지한다. 기존 Application이 `OutOfSync`이면 새 태그 발행을 중단한다.
 Infra CI가 Secret 이름·키, 추가 PVC나 `envFrom` 유무와 평가 결과 PVC 이름을 검사한다. Catalog·Ops·평가 실행기의 렌더링 결과는 `replicas: 1`과 `Recreate`를 유지해야 한다.
-기존 설치에서 배포 도구는 다섯 서비스의 목표 복제본 수(`spec.replicas`)가 양의 정수인지 배포 전에만 확인한다. Core·AI의 최종 Deployment는 고정 복제본 수를 지정하지 않으며 Argo CD의 기본 비교 정책을 사용한다. Core·AI의 복제본 수는 Kubernetes HPA가 관리하고 나머지 세 서비스의 설정 차이는 Argo CD가 감지한다. 동기화 후에는 복제본 수를 다시 읽어 판정하지 않는다.
+기존 설치에서 배포 도구는 다섯 서비스의 목표 복제본 수(`spec.replicas`)가 양의 정수인지 배포 전에만 확인한다. Core Rollout과 AI Deployment는 고정 복제본 수를 지정하지 않으며 Argo CD의 기본 비교 정책을 사용한다. Core·AI의 복제본 수는 Kubernetes HPA가 관리하고 나머지 세 서비스의 설정 차이는 Argo CD가 감지한다. 동기화 후에는 복제본 수를 다시 읽어 판정하지 않는다.
 Core 문서 작업과 유료 평가 모드에 대한 운영 조건도 유지한다. 새 태그 자체의 환경변수와 노드 배치는 발행 전에 훅까지 포함해 검증한다.
 실패·시간 초과·main 변경을 감지하면 남은 태그 발행과 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.
@@ -466,7 +468,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 빈 클러스터에서 시작할 때는 [신규 설치](bootstrap.md) 순서를 따른다. 아래 2·3·5·6·8단계의 AWS 및 GitHub 기반 설정을 준비한 뒤
 `bootstrap.py`를 실행한다. 도구가 Argo CD 설치, RBAC와 Application 등록, 최초 EKS 배포를 담당한다.
 첫 설치는 Argo CD를 설치하고 [기반 리소스](../../gitops/cluster/eks/)와 배포 검증 권한의 동기화를 확인한 뒤 `target=bootstrap`을 한 번 요청한다. 플랫폼 설정과 업무 배포 설정을 같은 실행에서 병렬로 발행하고, DB·외부 솔루션 9개와 API Gateway를 병렬 등록한다. 10개가 같은 조회 회차에서 모두 동기화에 성공하고 정상 상태일 때 업무 Application을 등록한다. 일반 배포의 Gateway 라우팅 검증과 조건부 롤백 순서는 유지한다.
-이 실행은 업무 Application 5개와 Deployment 5개가 없는 환경에서만 이미지와 태그를 먼저 발행한다. CodeBuild는 클러스터를 읽기만 하며 설치 도구가 `services`를 등록하면 정확한 GitOps 커밋과 이미지, 훅을 확인한다.
+이 실행은 업무 Application 5개, Core Rollout 1개와 Deployment 4개가 없는 환경에서만 이미지와 태그를 먼저 발행한다. CodeBuild는 클러스터를 읽기만 하며 설치 도구가 `services`를 등록하면 정확한 GitOps 커밋과 이미지, 훅을 확인한다.
 `target=bootstrap`은 설치 도구 전용이다. 단독 실행하면 등록을 기다리다가 시간 초과될 수 있다.
 기존 환경의 `target=eks`는 Argo 소유권 검사를 유지한다. 두 방식 모두 웹 전환을 제외한다. 일반 자동 배포와 `target=all`은 웹 전환까지 수행한다.
 
@@ -483,7 +485,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
    새 VPC·노드·DB·OIDC provider는 만들지 않는다. 기존 동명 ECR 저장소를 삭제해서 맞추지 않는다.
 4. [최초 설치](bootstrap.md)에서 등록한 Argo CD와 AppProject·Application 상태를 확인한다.
    Argo CD가 [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)를 먼저 동기화한다.
-   CodeBuild 그룹은 지정한 Deployment 5개와 업무 Application 5개, 플랫폼 Application 10개, 선택 설치 대상인 `govbiz-cluster-autoscaler` Application 한 개만 `get`으로 조회한다. Gateway Deployment나 Secret 조회 권한은 부여하지 않는다.
+   CodeBuild 그룹은 지정한 Core Rollout 1개와 Deployment 4개와 업무 Application 5개, 플랫폼 Application 10개, 선택 설치 대상인 `govbiz-cluster-autoscaler` Application 한 개만 `get`으로 조회한다. Gateway Deployment나 Secret 조회 권한은 부여하지 않는다.
    실제 CodeBuild 역할로 쓰기 권한이 거절되는지 확인한다.
 5. 개인 GitHub 저장소 `ilil1/GovBiz`의 **Settings → Environments → `eks-production`**을 만들고
    deployment branch를 **`main`만** 허용한다. CodeBuild 프로젝트와 GitHub App도 이 저장소로 제한한다.

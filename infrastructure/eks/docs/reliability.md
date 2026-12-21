@@ -1,0 +1,59 @@
+# EKS Core 품질 기반 배포와 MySQL 시점 복구
+
+## 최초 설치 전
+
+시드니의 빈 `govbiz-eks` 클러스터를 대상으로 한다. 기존 Core Deployment가 있으면 설치를 중단한다. 같은 Service에 두 컨트롤러가 만든 Pod를 동시에 연결하지 않도록 기존 클러스터에서는 전환 계획을 먼저 수립한다. 기존 로컬 Deployment와 로컬 MySQL 설정은 유지한다.
+
+1. [클러스터](../cluster/cluster.yaml)의 EBS CSI와 Pod Identity 에이전트가 활성 상태인지 확인한다. 노드에서 공개 이미지 저장소, EKS Auth 및 S3에 연결할 수 있어야 한다.
+2. 관리자 계정과 리전을 확인하고 저장소 루트에서 [백업 스택](../cloudformation/mysql-archive.yaml)을 만든다. 아래 명령은 유료 AWS 리소스를 생성한다.
+
+```sh
+aws sts get-caller-identity
+aws cloudformation deploy --stack-name govbiz-mysql-archive \
+  --template-file infrastructure/eks/cloudformation/mysql-archive.yaml \
+  --capabilities CAPABILITY_IAM --region ap-southeast-2
+```
+
+3. [최초 설치](bootstrap.md)의 설치 명령을 실행한다. [bootstrap.py](../scripts/bootstrap.py)는 S3 버킷 소유자, 에이전트와 [Pod Identity 연결](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-eks-podidentityassociation.html) 두 개를 확인한다. 체크섬을 확인한 Argo Rollouts v1.8.3을 설치하고, 플랫폼 준비 후 Prometheus를 기동한 다음 업무 앱을 등록한다. 업무 앱 준비 후 백업 CronJob을 등록한다. 일반 서비스 배포는 이 설치 단계를 실행하지 않는다.
+4. 각 DB의 첫 전체 백업과 다음 증분 업로드를 확인한다. CronJob 등록만으로 백업 성공을 판단하지 않는다. S3 저장·요청 비용, 백업용 gp3 볼륨 50Gi 3개, 복구 시 별도 볼륨과 노드 여유 공간을 고려한다.
+
+## Core 배포 판정
+
+[Core EKS Overlay](../../gitops/applications/overlays/eks/core-service/)에서만 Deployment를 Rollout으로 변환한다. HPA는 CPU 60% 목표와 2~3개 범위를 유지한다. 최초 설치는 비교할 이전 버전이 없어 바로 안정 버전이 된다. 이후 Pod 템플릿 변경 시 다음 순서로 진행한다.
+
+1. 새 버전의 목표 Pod 비중을 33%로 설정한다. 두세 개 중 한 개가 후보가 된다. 별도 트래픽 라우터가 없어 실제 요청 비율은 달라질 수 있다.
+2. [Prometheus](../../gitops/reliability/eks/prometheus.yaml)가 준비된 Core Pod의 내부 경로 `/internal/core-metrics`에서 10초마다 누적 건수를 수집한다. 요청 본문과 사용자 식별 정보는 포함하지 않는다. 임시 저장소에 최대 6시간 보관한다.
+3. 180초 대기 후 [AnalysisTemplate](../../gitops/applications/overlays/eks/core-service/analysis.yaml)이 후보 해시의 최근 150초를 한 번 평가한다. 동기 API 요청에서 OPTIONS와 상태 확인을 제외한다. 요청 증가량 추정치가 20건 이상이고 5xx·예외 비율과 2초 초과 비율이 각각 5% 이하여야 승격한다. 수집 실패나 표본 부족도 승격을 막는다. 트래픽이 적으면 정상 버전도 중단될 수 있다.
+4. 실패하면 Rollouts가 후보 배포를 중지하고 안정 버전으로 복귀한다. [배포 스크립트](../scripts/gitops.py)가 실패 리비전 및 직전 정상 기록을 확인하고 기존 Git 복구 태그 절차로 이미지와 설정을 되돌린다. 복구 성공 후에도 원래 배포는 실패로 남고 웹 전환을 막는다. 승격 후 장기 감시나 DB 변경 취소는 포함하지 않는다.
+
+```sh
+kubectl -n govbiz-msa get rollouts,analysistemplates,analysisruns
+kubectl -n govbiz-msa get cronjobs,jobs
+aws s3 ls "s3://govbiz-eks-mysql-$(aws sts get-caller-identity --query Account --output text)-ap-southeast-2/mysql/core/" --recursive
+```
+
+## 백업과 장애 대응
+
+[백업 작업](../../gitops/reliability/eks/backup.yaml)은 Core·Catalog·Ops 순서로 매시 0·3·6분부터 각각 10분 간격으로 실행한다. 같은 DB의 이전 작업이 끝나지 않으면 건너뛴다. 기존 root Secret을 MySQL Shell에 전달해 TLS로 접속한다. 전체 덤프에는 사용자 인증 관련 정보도 포함될 수 있으므로 백업 접근 권한을 제한한다.
+
+- UTC 날짜가 바뀌면 직전 체인의 로그를 먼저 보관하고 새 일관된 전체 덤프를 생성한다. 이후에는 [바이너리 로그](https://dev.mysql.com/doc/mysql-shell/9.5/en/mysql-shell-utilities-dump-binlogs.html)를 이어서 저장한다. DB별 증분 기록은 독립적이다.
+- 임시 PVC에서 암호화된 버전 관리 S3 버킷의 `mysql/<서비스>/<UTC 날짜>/`로 전송하고 마지막에 `uploaded` 시각을 기록한다. 쓰기·복구 권한을 분리한다. 현재 객체는 35일 후 만료하고 이전 버전은 이전 버전이 된 날부터 35일 후 만료한다. 스택 삭제 시 버킷은 유지한다.
+- 최신 복구 가능 지점은 업로드에 성공한 로그까지다. 10분은 실행 간격이며 최대 손실 시간을 보장하지 않는다. 실패하면 Job 로그, S3 접근, PVC 여유 공간과 원본 로그 만료 여부를 확인한다. 원본 보존 설정은 7일이다. 로그가 끊겼다면 기존 체인을 보존하고 새 전체 백업을 확보한 뒤 복구 가능 구간을 다시 확인한다.
+
+## 삭제 직전으로 복원
+
+운영 쓰기를 중지하고 손상 직전의 **마지막 정상 트랜잭션 GTID**를 바이너리 로그에서 확인한다. 시간 문자열 대신 원본 서버 UUID와 트랜잭션 번호를 사용한다. 복원할 GTID보다 앞선 전체 백업과 해당 GTID가 포함된 로그가 같은 날짜 폴더에 있어야 한다. 다음은 예시이며 실제 날짜와 GTID로 교체한다.
+
+```sh
+python3 infrastructure/eks/scripts/restore_mysql.py \
+  "$(aws sts get-caller-identity --query Account --output text)" core \
+  2026-01-23 abababab-3333-4444-5555-aaaaaaaaaaaa:94
+```
+
+[복구 도구](../scripts/restore_mysql.py)는 `core`, `catalog`, `ops` 중 하나를 새 `restore-*` Pod와 50Gi PVC에 복원한다. 다운로드용 임시 디스크도 확보한다. [복원 코드](../../gitops/reliability/eks/mysql.py)는 빈 인스턴스에 전체 덤프를 적재하고 [stopAfter](https://dev.mysql.com/doc/mysql-shell/9.5/en/mysql-shell-utilities-load-binlogs.html)까지 재생한다. 대상 GTID 포함, 다음 번호 미포함 및 업무 테이블 존재를 검사한다. 실패하면 동일한 대상에 재시도하지 않고 새 이름으로 다시 실행한다.
+
+운영 Service와 PVC는 변경하지 않는다. 복구 후 업무 데이터, DB 간 정합성, 애플리케이션 계정 권한을 확인한다. 전체 덤프의 사용자 계정은 자동 복원하지 않는다. 전환은 관리자가 별도로 결정한다. 검증 후 출력된 이름에 해당하는 Job·Pod·Service·Secret·PVC와 Retain 정책으로 남는 PV·EBS를 점검한다.
+
+## 검증 범위
+
+저장소 루트에서 `python3 infrastructure/gitops/tests/eks-quality.py`로 PromQL을, `bash infrastructure/gitops/tests/eks-mysql.sh`로 격리된 Docker MySQL 8.4 두 대의 실제 삭제 직전 복원을 검사한다. EKS에서는 별도로 후보의 AnalysisRun, 복구 태그, 실제 S3 전송과 새 PVC 복원을 확인해야 한다.

@@ -133,7 +133,7 @@ def deployment_settings(rows, profile, *, expected_services=(*SERVICES, RUNNER))
                 "maxReplicas": spec["maxReplicas"],
                 "targetCPUUtilizationPercentage": metric["containerResource"]["target"]["averageUtilization"],
             }
-        if row["kind"] != "Deployment":
+        if row["kind"] != ("Rollout" if profile == "eks" and name == "core-service" else "Deployment"):
             continue
         pod = row["spec"]["template"]["spec"]
         container = pod["containers"][0]
@@ -232,7 +232,7 @@ def render_apps(checkout, profile, images, kubectl="kubectl"):
             name = OPS
         if name not in files or row["metadata"]["namespace"] != namespace(name):
             raise ValueError("Resource outside the app release")
-        if kind in ("Deployment", "Job"):
+        if kind in ("Deployment", "Rollout", "Job"):
             pod = row["spec"]["template"]["spec"]
             for container in pod["containers"]:
                 if any(not {"cpu", "memory"} <= container.get("resources", {}).get(key, {}).keys()

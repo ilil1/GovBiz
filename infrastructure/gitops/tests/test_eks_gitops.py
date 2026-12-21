@@ -606,7 +606,7 @@ class EksGitOpsTests(unittest.TestCase):
         return settings
 
     def runtime(self, settings=None):
-        rows = copy.deepcopy([r for r in self.rows if r["kind"] == "Deployment"])
+        rows = copy.deepcopy([r for r in self.rows if r["kind"] in ("Deployment", "Rollout")])
         services = settings["services"] if settings is not None else {}
         for row in rows:
             # Adoption preserves the existing cluster's free evaluation profile.
@@ -662,13 +662,13 @@ class EksGitOpsTests(unittest.TestCase):
 
     def test_rendered_release_contains_only_five_apps_and_safe_hooks(self):
         kinds = {r["kind"] for r in self.rows}
-        self.assertEqual(kinds, {"Deployment", "Service", "Job", "NetworkPolicy", "PodDisruptionBudget"})
+        self.assertEqual(kinds, {"Deployment", "Rollout", "AnalysisTemplate", "Service", "Job", "NetworkPolicy", "PodDisruptionBudget"})
         self.assertEqual(
-            {r["metadata"]["name"] for r in self.rows if r["kind"] == "Deployment"},
+            {r["metadata"]["name"] for r in self.rows if r["kind"] in ("Deployment", "Rollout")},
             {"core-service", "catalog-service", "ai-service", "ops-service", "evaluation-runner"},
         )
         for row in self.rows:
-            if row["kind"] in {"Deployment", "Job"}:
+            if row["kind"] in {"Deployment", "Rollout", "Job"}:
                 pod = row["spec"]["template"]["spec"]
                 self.assertNotIn("kubernetes.io/hostname", pod["nodeSelector"])
                 self.assertFalse(pod["automountServiceAccountToken"])
@@ -708,7 +708,7 @@ class EksGitOpsTests(unittest.TestCase):
 
     def test_eks_trace_environment_is_production_without_changing_local_defaults(self):
         for name in ("core-service", "ai-service", "ops-service"):
-            row = next(r for r in self.rows if r["kind"] == "Deployment" and r["metadata"]["name"] == name)
+            row = next(r for r in self.rows if r["kind"] in ("Deployment", "Rollout") and r["metadata"]["name"] == name)
             self.assertEqual(row["metadata"]["annotations"]["govbiz.io/langfuse-environment"], "production")
             self.assertEqual(
                 [item for item in row["spec"]["template"]["spec"]["containers"][0]["env"]
@@ -747,7 +747,7 @@ class EksGitOpsTests(unittest.TestCase):
                     continue
                 gitops.check_application(candidate)
                 for row in render_release(self.files, candidate):
-                    if row["kind"] not in ("Deployment", "Job"):
+                    if row["kind"] not in ("Deployment", "Rollout", "Job"):
                         continue
                     name = row["metadata"]["name"]
                     service = "ops-service" if row["kind"] == "Job" else name
@@ -796,7 +796,7 @@ class EksGitOpsTests(unittest.TestCase):
         rendered = render_release(gitops.bundle(self.root, receipt(sha), TAG), app)
         checked = []
         for row in rendered:
-            if row["kind"] not in ("Deployment", "Job"):
+            if row["kind"] not in ("Deployment", "Rollout", "Job"):
                 continue
             name = row["metadata"]["name"]
             service = "ops-service" if row["kind"] == "Job" else name
@@ -813,7 +813,7 @@ class EksGitOpsTests(unittest.TestCase):
 
     def test_single_writer_deployments_follow_their_database_nodes(self):
         deployments = {
-            row["metadata"]["name"]: row for row in self.rows if row["kind"] == "Deployment"
+            row["metadata"]["name"]: row for row in self.rows if row["kind"] in ("Deployment", "Rollout")
         }
         for name, database in (
             ("catalog-service", "catalog-mysql"),
@@ -842,7 +842,7 @@ class EksGitOpsTests(unittest.TestCase):
     def test_database_affinity_excludes_http_and_release_hooks(self):
         for row in self.rows:
             if row["kind"] == "Job" or (
-                row["kind"] == "Deployment"
+                row["kind"] in ("Deployment", "Rollout")
                 and row["metadata"]["name"] in ("core-service", "ai-service")
             ):
                 with self.subTest(kind=row["kind"], name=row["metadata"]["name"]):
@@ -858,7 +858,7 @@ class EksGitOpsTests(unittest.TestCase):
             {"core-service", "ai-service"},
         )
         for row in rows:
-            if row["kind"] in ("Deployment", "Job"):
+            if row["kind"] in ("Deployment", "Rollout", "Job"):
                 http = row["metadata"]["name"] in ("core-service", "ai-service")
                 pool = (
                     "observability"
@@ -870,13 +870,19 @@ class EksGitOpsTests(unittest.TestCase):
                     {"govbiz.io/http-pool": "shared"}
                     if http else {"govbiz.io/workload-pool": pool},
                 )
-            if row["kind"] == "Deployment":
+            if row["kind"] in ("Deployment", "Rollout"):
                 if row["metadata"]["name"] in ("core-service", "ai-service"):
                     self.assertNotIn("replicas", row["spec"])
-                    self.assertEqual(row["spec"]["strategy"], {
-                        "type": "RollingUpdate",
-                        "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1},
-                    })
+                    if row["metadata"]["name"] == "core-service":
+                        self.assertEqual(row["kind"], "Rollout")
+                        canary = row["spec"]["strategy"]["canary"]
+                        self.assertEqual((canary["maxSurge"], canary["maxUnavailable"]), (0, 1))
+                        self.assertIn("analysis", canary["steps"][-2])
+                    else:
+                        self.assertEqual(row["spec"]["strategy"], {
+                            "type": "RollingUpdate",
+                            "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1},
+                        })
                     pod = row["spec"]["template"]["spec"]
                     self.assertNotIn("topologySpreadConstraints", pod)
                     self.assertEqual(pod["affinity"], {
@@ -987,7 +993,7 @@ class EksGitOpsTests(unittest.TestCase):
                     }}},
                     row["spec"]["template"]["spec"]["containers"][0]["env"],
                 )
-            if row["kind"] == "Deployment":
+            if row["kind"] in ("Deployment", "Rollout"):
                 for c in row["spec"]["template"]["spec"]["containers"]:
                     self.assertIn(c["image"], self.record["images"].values())
                 if row["metadata"]["name"] == "core-service":
@@ -1014,7 +1020,7 @@ class EksGitOpsTests(unittest.TestCase):
         for name in ("core-service", "ai-service", "ops-service"):
             for entries in invalid:
                 rows = copy.deepcopy(self.rows)
-                deployment = next(row for row in rows if row["kind"] == "Deployment"
+                deployment = next(row for row in rows if row["kind"] in ("Deployment", "Rollout")
                                   and row["metadata"]["name"] == name)
                 deployment["spec"]["template"]["spec"]["containers"][0]["env"].extend(entries)
                 with self.subTest(name=name, entries=entries), self.assertRaises(ValueError):
@@ -1030,7 +1036,7 @@ class EksGitOpsTests(unittest.TestCase):
             ("catalog-service", 0, None),
         ):
             rows = copy.deepcopy(self.rows)
-            dep = next(r for r in rows if r["kind"] == "Deployment" and r["metadata"]["name"] == name)
+            dep = next(r for r in rows if r["kind"] in ("Deployment", "Rollout") and r["metadata"]["name"] == name)
             pod = dep["spec"]["template"]["spec"]
             if key:
                 env = pod["containers"][index]["env"]
@@ -1044,7 +1050,7 @@ class EksGitOpsTests(unittest.TestCase):
         for position, original in enumerate(self.rows):
             if original["kind"] != "Job" and original["metadata"]["name"] != gitops.OPS:
                 continue
-            if original["kind"] not in ("Deployment", "Job"):
+            if original["kind"] not in ("Deployment", "Rollout", "Job"):
                 continue
             for index in range(len(original["spec"]["template"]["spec"]["containers"])):
                 for key in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
@@ -1073,7 +1079,7 @@ class EksGitOpsTests(unittest.TestCase):
         ]
         for changed in changes:
             rows = copy.deepcopy(self.rows)
-            ops = next(row for row in rows if row["kind"] == "Deployment" and row["metadata"]["name"] == gitops.OPS)
+            ops = next(row for row in rows if row["kind"] in ("Deployment", "Rollout") and row["metadata"]["name"] == gitops.OPS)
             container = ops["spec"]["template"]["spec"]["containers"][0]
             container["env"] = [
                 changed if item["name"] == changed["name"] else item for item in container["env"]
@@ -1081,7 +1087,7 @@ class EksGitOpsTests(unittest.TestCase):
             with self.subTest(entry=changed), self.assertRaises(ValueError):
                 gitops.validate_rendered_runtime(rows, gitops.git_references(self.settings["runtime"]), self.settings)
         for position, row in enumerate(self.rows):
-            if row["kind"] == "Job" or (row["kind"] == "Deployment" and row["metadata"]["name"] == gitops.OPS):
+            if row["kind"] == "Job" or (row["kind"] in ("Deployment", "Rollout") and row["metadata"]["name"] == gitops.OPS):
                 changed = copy.deepcopy(self.rows)
                 env = changed[position]["spec"]["template"]["spec"]["containers"][0]["env"]
                 env.append({"name": "LANGFUSE_BASE_URL", "value": LANGFUSE_ORIGIN})
@@ -1477,7 +1483,7 @@ class EksGitOpsTests(unittest.TestCase):
         core = iter([None, apps["govbiz-core"]])
 
         def responses(namespace, kind, name):
-            if kind == "deployment":
+            if kind in ("deployment", "rollouts.argoproj.io"):
                 return deployments[name]
             return next(core) if name == "govbiz-core" else apps[name]
 
@@ -1648,7 +1654,7 @@ class EksGitOpsTests(unittest.TestCase):
             "tool": "gh", "exit_code": 1, "http_status": 403,
         })
         self.assertNotIn(secret, stdout + stderr)
-        self.assertNotIn("selected Deployments", stdout)
+        self.assertNotIn("selected workloads", stdout)
 
     def test_github_query_and_changed_main_stop_before_success(self):
         for error, code, error_type in (
@@ -1709,7 +1715,7 @@ class EksGitOpsTests(unittest.TestCase):
         result, stdout, stderr, calls = self.wait_cli()
         self.assertEqual((result, stderr, calls), (0, "", 2))
         self.assertEqual(json.loads(stdout.splitlines()[0])["stage"], "wait.argo_verified")
-        self.assertIn("selected Deployments", stdout)
+        self.assertIn("selected workloads", stdout)
 
     def test_ci_policy_rejection_at_either_gate_cannot_report_success(self):
         error = ValueError("Required CI is not ready: ci_run_changed:infra-ci.yml")
@@ -1722,7 +1728,7 @@ class EksGitOpsTests(unittest.TestCase):
                 self.assertEqual(diagnostic["code"], "REQUIRED_CI_NOT_READY")
                 self.assertEqual(diagnostic["reason"], "ci_run_changed")
                 self.assertEqual(diagnostic["workflow"], "infra-ci.yml")
-                self.assertNotIn("selected Deployments", stdout)
+                self.assertNotIn("selected workloads", stdout)
 
 
 class EksGitOpsDiagnosticRedactionTests(unittest.TestCase):

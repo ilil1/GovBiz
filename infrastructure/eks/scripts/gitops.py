@@ -273,7 +273,9 @@ def service_overlay(source, image, name, stamp, hooks):
     key = path + "/kustomization.yaml"
     config = yaml.safe_load(source[key])
     config["images"] = [image_transform(name, image)]
-    config["patches"].append({"patch": yaml.safe_dump(stamp, sort_keys=False)})
+    # Stamp the Deployment before the Core JSON patch changes its GVK.
+    config["patches"].insert(1 if name == "core-service" else len(config["patches"]),
+                             {"patch": yaml.safe_dump(stamp, sort_keys=False)})
     if name == OPS:
         # The prepare hook runs the migration. Never run the standalone migration as well.
         config["patches"].append({"patch": yaml.safe_dump({
@@ -320,7 +322,7 @@ def bundle(root, record, tag, kubectl="kubectl"):
 
     result = {"release-record.json": encoded({**record, "tag": tag})}
     for name, rows in workloads.items():
-        deployment = next(row for row in rows if row["kind"] == "Deployment")
+        deployment = next(row for row in rows if row["kind"] == workload_kind(name))
         for container in deployment["spec"]["template"]["spec"]["containers"]:
             container["image"] = images[name]
         jobs = [row for row in rows if row["kind"] == "Job"]
@@ -355,8 +357,16 @@ def bundle(root, record, tag, kubectl="kubectl"):
     return result
 
 
+def workload_kind(name):
+    return "Rollout" if name == "core-service" else "Deployment"
+
+
+def workload_resource(name):
+    return "rollouts.argoproj.io" if name == "core-service" else "deployment"
+
+
 def kube(namespace, *args):
-    optional = args[0] == "deployment" or (args[0] == "application" and bootstrap_release())
+    optional = args[0] in ("deployment", "rollouts.argoproj.io") or (args[0] == "application" and bootstrap_release())
     output = release.run(
         "kubectl", "--request-timeout=20s", "-n", namespace, "get", *args,
         *(["--ignore-not-found"] if optional else []), "-o", "json", capture_output=True,
@@ -446,9 +456,9 @@ def check_installation(services=ORDER, *, snapshot=None):
                         app.get("status", {}).get("operationState", {}).get("phase") != "Running",
                         "Finish the existing Argo operation before publishing another release")
     targets = [target for target in release.TARGETS if target[1] in services]
-    rows = [kube(ns, "deployment", name) for ns, name, _ in targets]
+    rows = [kube(ns, workload_resource(name), name) for ns, name, _ in targets]
     if initial:
-        release.require(not any(rows), "First release requires all five Deployments absent")
+        release.require(not any(rows), "First release requires all five workloads absent")
         return
     release.require(all(rows), "Incomplete installation; inspect Argo CD before publishing")
     for (_, name, _), row in zip(targets, rows, strict=True):
@@ -478,7 +488,7 @@ def preflight(*, permissions_only=False):
     for namespace, name, _ in release.TARGETS:
         for verb in ("patch", "update", "delete"):
             forbidden.extend(
-                (namespace, verb, "deployment/" + name, subresource)
+                (namespace, verb, workload_resource(name) + "/" + name, subresource)
                 for subresource in (None, "scale")
             )
     for namespace in ("govbiz-msa", "govbiz-evaluation"):
@@ -532,10 +542,10 @@ def validate_rendered_runtime(resources, values, settings, selected=ORDER, *, pa
     """Check the exact manifests that Argo CD reads from the tag."""
     managed = public_environment(settings)
     hooks = {owner + "-release-" + phase for phase, owner in hook_owners(selected, paired_recovery=paired_recovery).items()}
-    expected = {("Deployment", name) for name in selected} | {("Job", name) for name in hooks}
+    expected = {(workload_kind(name), name) for name in selected} | {("Job", name) for name in hooks}
     for row in resources:
         kind, name = row["kind"], row["metadata"]["name"]
-        if kind not in ("Deployment", "Job"):
+        if kind not in ("Deployment", "Rollout", "Job"):
             continue
         release.require((kind, name) in expected, "Unexpected workload in the rendered release")
         expected.remove((kind, name))
@@ -590,7 +600,7 @@ def live_baseline(ns, name, mapping, *, for_rollback=False, snapshot=None):
     if for_rollback:
         release.require(revision_synced(app, revision), "Previous release has no matching successful sync")
     previous = service_record(name, revision)
-    deployment = snapshot[name] if snapshot is not None else kube(ns, "deployment", name)
+    deployment = snapshot[name] if snapshot is not None else kube(ns, workload_resource(name), name)
     template = deployment["spec"]["template"]
     live = {c["name"]: c["image"] for c in template["spec"]["containers"]}
     release.require(template["metadata"]["annotations"]["govbiz.io/source-sha"] == previous["sourceSha"]
@@ -889,7 +899,7 @@ def gateway_contract(rows, upstreams):
 
     def endpoint(objects, name, container):
         service = resource(objects, "Service", name)["spec"]
-        template = resource(objects, "Deployment", name)["spec"]["template"]
+        template = resource(objects, workload_kind(name), name)["spec"]["template"]
         port, = [p for p in service["ports"] if p["name"] == "http"]
         pod = template["spec"]
         app, = [c for c in pod["containers"] if c["name"] == container]
@@ -1156,8 +1166,11 @@ def service_ready(name, record, settings):
         if app is None and bootstrap_release():
             return False
     with diagnostic_stage("wait.deployment", name):
-        row = kube(ns, "deployment", name)
+        row = kube(ns, workload_resource(name), name)
     with diagnostic_stage("wait.verify", APPS[name]):
+        if (name == "core-service" and aborted_canary(app, record["gitopsRevision"], row)
+                and row["spec"]["template"]["metadata"]["annotations"]["govbiz.io/source-sha"] == record["sourceSha"]):
+            raise ValueError("Argo sync failed; inspect hooks before retrying")
         return app["metadata"]["name"] == APPS[name] and synced(app, record, {name: row}, settings)
 
 
@@ -1191,7 +1204,7 @@ def wait(sha, receipt, timeout=None, *, connected=False):
     print(json.dumps({"event": "eks_gitops_checkpoint", "stage": "wait.argo_verified"}), flush=True)
     with diagnostic_stage("wait.final_ci"):
         release.check(sha)
-    print("Argo CD verified the selected Deployments and their release hooks.")
+    print("Argo CD verified the selected workloads and their release hooks.")
 
 
 def rollout(record, settings, selected, initial, timeout, *, before_push=None):
@@ -1299,11 +1312,22 @@ def verify_deployed(sha, plan, records, settings, *, just_verified=None):
         release.require(service_ready(name, record, settings), "Service changed before web promotion")
 
 
+def aborted_canary(app, revision, row):
+    # A degraded application alone may still recover. Require the controller's abort decision.
+    status = (row or {}).get("status") or {}
+    return (status.get("abort") is True and status.get("phase") == "Degraded"
+            and application_health(app) == "Degraded"
+            and operation_failed(app, revision, timed_out=True))
+
+
 def failed_revision(name, revision, *, timed_out):
     """Only a finished Argo operation for our own revision can authorize recovery."""
     app = read_application(APPS[name], "rollback.application")
     check_application(app)
-    return operation_failed(app, revision, timed_out=timed_out)
+    if operation_failed(app, revision, timed_out=timed_out):
+        return True
+    return (name == "core-service" and application_health(app) == "Degraded"
+            and aborted_canary(app, revision, kube("govbiz-msa", workload_resource(name), name)))
 
 
 def operation_failed(app, revision, *, timed_out):

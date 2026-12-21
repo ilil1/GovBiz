@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: core-service
+  namespace: govbiz-msa
+spec:
+  args:
+    - name: hash
+  metrics:
+    - name: api-quality
+      count: 1
+      failureLimit: 0
+      successCondition: len(result) == 1 && result[0] >= 0 && result[0] <= 0.05
+      failureCondition: len(result) != 1 || result[0] < 0 || result[0] > 0.05
+      provider:
+        prometheus:
+          address: http://core-prometheus.govbiz-msa.svc:9090
+          query: |
+            (
+              max(sum by (signal) (increase({job="core",revision="{{args.hash}}",signal=~"errors|slow"}[150s])))
+              /
+              (sum(increase(govbiz_core_requests_total{job="core",revision="{{args.hash}}"}[150s])) >= 20)
+              and min(up{job="core",revision="{{args.hash}}"}) == 1
+            ) or vector(-1)

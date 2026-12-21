@@ -32,7 +32,7 @@ EKS_SECRET_KEYS = {
 
 def check_eks_bindings(rows, live):
     for row in rows:
-        if row["kind"] not in ("Deployment", "Job"):
+        if row["kind"] not in ("Deployment", "Rollout", "Job"):
             continue
         name = OPS if row["kind"] == "Job" else row["metadata"]["name"]
         pod = row["spec"]["template"]["spec"]
@@ -208,7 +208,7 @@ def check_integration_test(root=REPOSITORY_ROOT):
             key = (row["kind"], row["metadata"]["name"])
             if key in result:
                 raise ValueError(f"Duplicate integration-test resource {key}")
-            if row["kind"] in ("Deployment", "Job"):
+            if row["kind"] in ("Deployment", "Rollout", "Job"):
                 for container in row["spec"]["template"]["spec"]["containers"]:
                     if "env" in container:
                         container["env"].sort(key=lambda entry: entry["name"])
@@ -233,4 +233,5 @@ if __name__ == "__main__":
             continue
         workloads = check_overlay(profile)
         deployments = sum(row["kind"] == "Deployment" for rows in workloads.values() for row in rows)
-        print(f"PASS: {profile} Kustomize release policies ({deployments} Deployments)")
+        rollouts = sum(row["kind"] == "Rollout" for rows in workloads.values() for row in rows)
+        print(f"PASS: {profile} Kustomize release policies ({deployments} Deployments, {rollouts} Rollouts)")
