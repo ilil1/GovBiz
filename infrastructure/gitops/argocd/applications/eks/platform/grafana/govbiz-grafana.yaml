@@ -1,0 +1,36 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: govbiz-grafana
+  namespace: argocd
+spec:
+  project: govbiz-grafana
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: govbiz-msa
+  sources:
+  - repoURL: https://grafana-community.github.io/helm-charts
+    chart: grafana
+    targetRevision: 15.5.0
+    helm:
+      releaseName: govbiz-grafana
+      valueFiles:
+      - $values/infrastructure/gitops/official-charts/grafana/eks/values.yaml
+  - repoURL: https://github.com/ilil1/GovBiz.git
+    targetRevision: deploy/eks/grafana/15.5.0
+    ref: values
+    path: infrastructure/gitops/official-charts/grafana/eks
+    kustomize: {}
+  syncPolicy:
+    automated:
+      enabled: true
+      prune: false
+      selfHeal: false
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m
+    syncOptions:
+    - FailOnSharedResource=true

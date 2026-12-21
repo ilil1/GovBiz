@@ -22,6 +22,7 @@ class CanaryMetricsMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
         self.requests = self.errors = self.slow = 0
+        self.duration_seconds = 0.0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -31,7 +32,8 @@ class CanaryMetricsMiddleware:
             metrics = PlainTextResponse(
                 f"govbiz_ai_requests_total {self.requests}\n"
                 f"govbiz_ai_errors_total {self.errors}\n"
-                f"govbiz_ai_slow_total {self.slow}\n",
+                f"govbiz_ai_slow_total {self.slow}\n"
+                f"govbiz_ai_duration_seconds_total {self.duration_seconds}\n",
                 media_type="text/plain; version=0.0.4",
             )
             await metrics(scope, receive, send)
@@ -63,5 +65,6 @@ class CanaryMetricsMiddleware:
 
     def record(self, status: int, elapsed: float, limit: int) -> None:
         self.requests += 1
+        self.duration_seconds += elapsed
         self.errors += int(status >= 500)
         self.slow += int(elapsed > limit)

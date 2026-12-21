@@ -4,6 +4,7 @@ import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletResponse
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
@@ -25,6 +26,7 @@ class CanaryMetricsFilterTest {
         filter.record(true, 2_000_000_001L)
         val metrics = call("/internal/core-metrics") { _, _ -> error("Unexpected forwarding") }
         assertEquals(listOf("govbiz_core_requests_total 5", "govbiz_core_errors_total 2", "govbiz_core_slow_total 1"),
-            metrics.trim().lines())
+            metrics.trim().lines().take(3))
+        assertTrue(metrics.trim().lines().last().removePrefix("govbiz_core_duration_seconds_total ").toDouble() >= 4.0)
     }
 }

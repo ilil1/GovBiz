@@ -1,0 +1,64 @@
+fullnameOverride: govbiz-grafana
+image:
+  tag: "13.4.0"
+  sha: 0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+rbac:
+  create: false
+serviceAccount:
+  create: false
+automountServiceAccountToken: false
+testFramework:
+  enabled: false
+admin:
+  existingSecret: govbiz-grafana-admin
+service:
+  type: ClusterIP
+  port: 80
+ingress:
+  enabled: false
+persistence:
+  enabled: false
+nodeSelector:
+  govbiz.io/workload-pool: observability
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: 500m, memory: 512Mi}
+grafana.ini:
+  analytics:
+    reporting_enabled: false
+    check_for_updates: false
+    check_for_plugin_updates: false
+  auth.anonymous:
+    enabled: false
+  users:
+    allow_sign_up: false
+  plugins:
+    preinstall_disabled: true
+  dashboards:
+    default_home_dashboard_path: /var/lib/grafana/dashboards/govbiz/canary.json
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: GovBiz Prometheus
+        uid: govbiz-prometheus
+        type: prometheus
+        access: proxy
+        url: http://core-prometheus.govbiz-msa.svc:9090
+        isDefault: true
+        editable: false
+        jsonData:
+          timeInterval: 10s
+          httpMethod: POST
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: govbiz
+        type: file
+        allowUiUpdates: false
+        updateIntervalSeconds: 30
+        options:
+          path: /var/lib/grafana/dashboards/govbiz
+dashboardsConfigMaps:
+  govbiz: govbiz-canary-dashboard

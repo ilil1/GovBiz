@@ -26,6 +26,10 @@ aws cloudformation deploy --stack-name govbiz-mysql-archive \
 3. 180초 대기 후 [Core 분석](../../gitops/applications/overlays/eks/core-service/analysis.yaml)과 [AI 분석](../../gitops/applications/overlays/eks/ai-service/analysis.yaml)은 각 서비스의 후보 해시만 골라 최근 150초를 한 번 평가한다. 요청 증가량 추정치가 20건 이상이고 5xx·응답 완료 전 예외 비율과 지연 비율이 각각 5% 이하여야 승격한다. 수집 실패나 표본 부족도 승격을 막는다. 트래픽이 적으면 정상 버전도 중단될 수 있다.
 4. 실패하면 Rollouts가 후보 배포를 중지하고 안정 버전으로 복귀한다. [배포 스크립트](../scripts/gitops.py)가 실패 리비전 및 직전 정상 기록을 확인하고 기존 Git 복구 태그 절차로 이미지와 설정을 되돌린다. 복구 성공 후에도 원래 배포는 실패로 남고 웹 전환을 막는다. 승격 후 장기 감시나 DB 변경 취소는 포함하지 않는다.
 
+### Grafana에서 배포 전후 비교
+
+[Grafana 접속 및 비교 절차](../../gitops/docs/grafana.md)에 따라 Core와 AI의 Pod 템플릿 해시별 오류율, 지연율, 평균 응답 시간, 요청 수를 조회한다. 평균은 각 서비스의 `duration_seconds_total` 증가량을 요청 증가량으로 나눈 값이며 승격 조건에는 포함하지 않는다. 대시보드는 기존 Prometheus를 조회하며 분석 쿼리와 롤백 경로를 변경하지 않는다.
+
 ### 요청별 지연 기준
 
 | 수집 경로 | 집계 대상 | 지연 판정 |

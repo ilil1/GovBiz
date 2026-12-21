@@ -19,7 +19,7 @@ from infrastructure.gitops.scripts.helm import official_charts as official
 import yaml
 from infrastructure.gitops.scripts.release.platform_release import (
     DATA_CHARTS, OFFICIAL_APPS, FOUNDATION_BRANCH, FOUNDATION_PATH, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH,
-    publish_eks_source, verify_profiles,
+    GRAFANA_BRANCH, GRAFANA_PATH, publish_eks_source, verify_profiles,
 )
 
 ROOT = gitops.ROOT
@@ -172,7 +172,7 @@ def create_once(row, installation):
 
 AUTOSCALER = ROOT / official.UPSTREAM / "cluster-autoscaler"
 REGISTRATION_PATHS = {"foundation": "foundation", "release-rbac": "release-rbac", "platform": "platform", "gateway": "gateway", **{n: "services/" + n for n in gitops.ORDER},
-                      "autoscaler": "platform/cluster-autoscaler"}
+                      "autoscaler": "platform/cluster-autoscaler", "grafana": "platform/grafana"}
 
 
 def registration_state(row, installation):
@@ -243,9 +243,12 @@ def ready(rows, revision=None, *, pending_claims=False):
         if phase in ("Failed", "Error"):
             raise ValueError("Argo CD sync failed for " + name)
         if (name.startswith("govbiz-data-") or name in OFFICIAL_APPS.values()
-                or name in gitops.APPS.values() or name in ("govbiz-api-gateway", "govbiz-cluster-autoscaler")) and phase != "Succeeded":
+                or name in gitops.APPS.values() or name in ("govbiz-api-gateway", "govbiz-cluster-autoscaler", "govbiz-grafana")) and phase != "Succeeded":
             return False
-        if revision and status.get("sync", {}).get("revision") != revision:
+        if isinstance(revision, list):
+            if status.get("sync", {}).get("revisions") != revision:
+                return False
+        elif revision and status.get("sync", {}).get("revision") != revision:
             return False
         # WaitForFirstConsumer keeps claims Pending until the platform Pods are scheduled.
         health = status.get("health", {}).get("status")
@@ -705,6 +708,26 @@ def provision(config, account):
             install_quality(installation)
         install_archive(installation, account)
         install_autoscaler(installation, sha, account)
+        install_grafana(installation, sha)
+
+
+def install_grafana(installation, sha):
+    rows = registration_names(["govbiz-grafana"])
+    states = [registration_state(row, installation) for row in rows]
+    if states[1] is None:
+        for resource in ("deployment/govbiz-grafana", "service/govbiz-grafana", "configmap/govbiz-grafana",
+                         "configmap/govbiz-canary-dashboard", "networkpolicy/govbiz-grafana"):
+            if kube("-n", MSA, "get", resource, "--ignore-not-found", "-o", "name"):
+                raise ValueError("Unmanaged Grafana resource: " + resource)
+    check_source(sha)
+    revision = publish_eks_source(ROOT, "origin", sha, lambda: check_source(sha), GRAFANA_BRANCH, GRAFANA_PATH)
+    create_once({"apiVersion": "v1", "kind": "Secret",
+                 "metadata": {"name": "govbiz-grafana-admin", "namespace": MSA},
+                 "stringData": {"admin-user": "admin", "admin-password": secrets.token_urlsafe(32)}}, installation)
+    if states != ["registered", "registered"]:
+        create_registrations("grafana", rows, installation)
+    version = yaml.safe_load((ROOT / GRAFANA_PATH / "chart.lock.yaml").read_text())["version"]
+    wait_for(lambda: ready(rows, [version, revision]), "Check Grafana chart and dashboard sync")
 
 
 def core_installed(stages, installation):

@@ -1,5 +1,9 @@
 # 공식 Helm 차트
 
+## Grafana
+
+EKS용 [Grafana 차트](grafana/chart.lock.yaml)는 [공식 저장소](https://grafana-community.github.io/helm-charts/)의 원본과 [환경 설정](grafana/eks/values.yaml)을 사용합니다. 차트 라이선스는 [Apache 2.0](LICENSE-Apache-2.0)입니다. [대시보드 구성과 접속 절차](../docs/grafana.md)를 참고하세요.
+
 ## Qdrant · Prefect Server · Langfuse
 
 각 디렉터리에 제품 배포처에서 받은 `.tgz` 원본, URL·버전·SHA-256을 담은 `chart.lock.yaml`,

@@ -297,7 +297,7 @@ class BootstrapTests(unittest.TestCase):
                 patch.object(fresh, "start_bootstrap", side_effect=lambda: rbac.assert_called_once_with("id", "sha") or 123) as start,
                 patch.object(fresh, "wait_for_initial_publication", side_effect=lambda *_: self.assertEqual(create.call_count, 0)) as platform,
                 patch.object(fresh, "first_release", side_effect=lambda *_: self.assertEqual(create.call_count, 2) or "rev") as first,
-                patch.object(fresh, "kube"),
+                patch.object(fresh, "kube", return_value=""),
                 patch.object(fresh, "check_source"),
                 patch.object(fresh, "dispatch") as dispatch,
                 patch.object(fresh, "ready", return_value=True),
@@ -492,7 +492,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "start_bootstrap", side_effect=AssertionError),
             patch.object(fresh, "wait_for_initial_publication") as platform,
             patch.object(fresh, "first_release", side_effect=AssertionError),
-            patch.object(fresh, "kube"),
+            patch.object(fresh, "kube", return_value=""),
             patch.object(fresh, "check_source"),
             patch.object(fresh, "dispatch") as dispatch,
             patch.object(fresh, "ready", return_value=True),
@@ -543,7 +543,7 @@ class BootstrapTests(unittest.TestCase):
             patch.object(fresh, "core_installed", side_effect=[False, True]),
             patch.object(fresh, "install_rollouts") as rollouts,
             patch.object(fresh, "install_quality"), patch.object(fresh, "install_archive") as backup,
-            patch.object(fresh, "install_autoscaler") as autoscaler,
+            patch.object(fresh, "install_autoscaler") as autoscaler, patch.object(fresh, "install_grafana") as grafana,
             patch.object(fresh, "sync_foundation"), patch.object(fresh, "sync_release_rbac") as rbac,
             patch.object(fresh, "install") as install,
         ):
@@ -551,6 +551,7 @@ class BootstrapTests(unittest.TestCase):
             fresh.provision(self.inputs, account)
         self.assertEqual(rollouts.call_count, 2)
         self.assertEqual(backup.call_count, 2)
+        self.assertEqual(grafana.call_args_list, [call(install.call_args.args[1], sha)] * 2)
         self.assertEqual(plan.call_args_list, [call(self.inputs), call(self.inputs)])
         self.assertEqual(autoscaler.call_args_list, [call(install.call_args.args[1], sha, account)] * 2)
         workflow.assert_not_called()
@@ -558,6 +559,33 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(ci.call_args_list, [call(sha), call(sha)])
         install.assert_called_once()
         rbac.assert_called_once_with(install.call_args.args[1], sha)
+
+    def test_grafana_requires_owned_resources_and_both_revisions(self):
+        rows = fresh.registration_names(["govbiz-grafana"])
+        with patch.object(fresh, "registration_state", return_value=None), patch.object(
+            fresh, "kube", return_value="deployment/govbiz-grafana"
+        ), self.assertRaisesRegex(ValueError, "Unmanaged Grafana"):
+            fresh.install_grafana("ours", "sha")
+        with (
+            patch.object(fresh, "registration_state", return_value=None),
+            patch.object(fresh, "kube", return_value=""),
+            patch.object(fresh, "check_source"),
+            patch.object(fresh, "publish_eks_source", return_value="published"),
+            patch.object(fresh, "create_once") as create,
+            patch.object(fresh, "create_registrations") as register,
+            patch.object(fresh, "wait_for", side_effect=lambda check, _: self.assertTrue(check())),
+            patch.object(fresh, "ready", return_value=True) as ready,
+        ):
+            fresh.install_grafana("ours", "sha")
+            register.assert_called_once_with("grafana", rows, "ours")
+            self.assertEqual(create.call_args.args[0]["metadata"]["name"], "govbiz-grafana-admin")
+            versions = ready.call_args.args[1]
+            self.assertEqual(versions[1], "published")
+        for revisions in (versions, [versions[0], "old"], ["old", versions[1]]):
+            status = {"operationState": {"phase": "Succeeded"}, "health": {"status": "Healthy"},
+                      "sync": {"status": "Synced", "revisions": revisions}}
+            with patch.object(fresh, "kube", return_value=json.dumps({"status": status})):
+                self.assertEqual(fresh.ready(rows, versions), revisions == versions)
 
     def test_failed_or_skipped_platform_job_blocks_even_matching_tags(self):
         for conclusion in ("failure", "cancelled", "skipped"):

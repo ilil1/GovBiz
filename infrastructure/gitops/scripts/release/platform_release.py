@@ -409,6 +409,8 @@ RELEASE_RBAC_BRANCH = "deploy/eks/release-rbac"
 RELEASE_RBAC_PATH = PREFIX + "argocd/release-rbac"
 FOUNDATION_BRANCH = "deploy/eks/foundation"
 FOUNDATION_PATH = PREFIX + "cluster/eks"
+GRAFANA_PATH = PREFIX + "official-charts/grafana"
+GRAFANA_BRANCH = "deploy/eks/grafana/15.5.0"
 
 
 def publish_eks_source(root, url, sha, recheck, branch, path):
@@ -447,6 +449,7 @@ def main():
 
         publish_eks_source(ROOT, fork.url, args.sha, recheck, FOUNDATION_BRANCH, FOUNDATION_PATH)
         publish_eks_source(ROOT, fork.url, args.sha, recheck, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH)
+        publish_eks_source(ROOT, fork.url, args.sha, recheck, GRAFANA_BRANCH, GRAFANA_PATH)
     else:
         if any(os.environ.get(key) != "true" for key in ("MSA_RELEASE_ENABLED", "LOCAL_ARGO_RELEASE_ENABLED")):
             raise ValueError("Local Argo release is disabled")

@@ -227,6 +227,10 @@ jobs:
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
       - name: Validate Core and AI Prometheus configuration and Canary metrics
         run: python -B tests/eks-quality.py
+      - name: Verify Grafana Helm provisioning and Core and AI dashboard queries against Prometheus
+        run: |
+          helm lint official-charts/grafana/*.tgz --strict -n govbiz-msa -f official-charts/grafana/eks/values.yaml
+          python -B tests/eks-grafana.py
       - name: Verify MySQL full backup, two incremental archives and GTID recovery on empty MySQL 8.4
         run: bash tests/eks-mysql.sh
       # test_check_kubernetes shares policy renders across tests and compares the integration CLI.
@@ -310,9 +314,9 @@ jobs:
         run: |
           set -euo pipefail
           cd official-charts/langfuse
-          helm lint *.tgz --namespace govbiz-observability --strict -f local/values.yaml
-          helm lint *.tgz --namespace govbiz-observability --strict -f eks/values.yaml
-          helm template govbiz-observability *.tgz -n govbiz-observability --skip-tests -f eks/values.yaml >/dev/null
+          helm lint ./*.tgz --namespace govbiz-observability --strict -f local/values.yaml
+          helm lint ./*.tgz --namespace govbiz-observability --strict -f eks/values.yaml
+          helm template govbiz-observability ./*.tgz -n govbiz-observability --skip-tests -f eks/values.yaml >/dev/null
 
   merge-readiness:
     name: Required CI / Infra

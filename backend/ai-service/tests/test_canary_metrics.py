@@ -22,6 +22,7 @@ def test_metrics_are_opt_in_and_match_real_ai_routes(monkeypatch):
     assert client.get("/internal/v1/health").status_code == 200
     assert client.get(METRICS).text.splitlines() == [
         "govbiz_ai_requests_total 0", "govbiz_ai_errors_total 0", "govbiz_ai_slow_total 0",
+        "govbiz_ai_duration_seconds_total 0.0",
     ]
 
 
@@ -47,4 +48,5 @@ def test_status_latency_and_exceptions_are_counted_once(path, limit):
         client.options(path)
     assert client.get(METRICS).text.splitlines() == [
         "govbiz_ai_requests_total 4", "govbiz_ai_errors_total 2", "govbiz_ai_slow_total 1",
+        f"govbiz_ai_duration_seconds_total {2 * limit + 4}.0",
     ]

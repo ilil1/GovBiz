@@ -73,6 +73,21 @@ class PlatformReleaseTests(unittest.TestCase):
         self.assertEqual(publish(), previous)
         self.assertEqual(publish_foundation(), self.sha)
 
+    def test_grafana_publication_only_tracks_dashboard_inputs(self):
+        def publish():
+            return release.publish_eks_source(self.root, self.origin, self.sha, self.recheck,
+                                              release.GRAFANA_BRANCH, release.GRAFANA_PATH)
+
+        initial = self.sha
+        self.assertEqual(publish(), initial)
+        self.files[self.gateway] += b" change"
+        self.commit()
+        self.assertEqual(publish(), initial)
+        self.files[release.GRAFANA_PATH + "/eks/canary.json"] += b"\n"
+        self.commit()
+        self.assertEqual(publish(), self.sha)
+        self.assertEqual(self.recheck.call_count, 2)
+
     def set_image(self, name, environment, **changes):
         path = release.DATA_CHARTS[name] + "/" + release.data_values_file(name, environment)
         values = yaml.safe_load(self.files[path])

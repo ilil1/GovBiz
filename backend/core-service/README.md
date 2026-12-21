@@ -1646,4 +1646,4 @@ Core는 내부 응답의 `X-GovBiz-AI-Review`를 별도로 읽고 연락처 등 
 
 ## EKS Core 배포 품질 측정
 
-EKS에서 `GOVBIZ_CANARY_METRICS=true`일 때만 Core가 내부 `GET /internal/core-metrics`에 API 요청·오류·2초 초과 건수를 노출합니다. Prometheus가 Pod별로 수집하고 Argo Rollouts가 후보 버전의 승격을 결정합니다. [판정 기준과 복구 절차](../../infrastructure/eks/docs/reliability.md)를 참고하세요.
+EKS에서 `GOVBIZ_CANARY_METRICS=true`일 때만 Core가 내부 `GET /internal/core-metrics`에 API 요청·오류·2초 초과 건수와 누적 처리 시간을 노출합니다. [Grafana](../../infrastructure/gitops/docs/grafana.md)에서 리비전별 평균 응답 시간과 지연율을 비교합니다. Prometheus가 Pod별로 수집하고 Argo Rollouts가 후보 버전의 승격을 결정합니다. [판정 기준과 복구 절차](../../infrastructure/eks/docs/reliability.md)를 참고하세요.

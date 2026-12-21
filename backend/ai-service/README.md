@@ -1129,6 +1129,6 @@ Core가 이 헤더를 수집하여 관리자 화면에 제공한다. `GET /inter
 
 ## EKS Canary 배포
 
-`GOVBIZ_CANARY_METRICS=true`일 때만 내부 `GET /internal/ai-metrics`에서 API 요청, 오류, 지연 누적 건수를 제공한다. [집계 대상](app/canary_metrics.py)은 공고 검색·근거 답변, 에이전트, 도우미, 대화 해석, 추천과 조합 검토 POST 요청이다. 요청 본문과 사용자 식별자는 노출하지 않는다. 로컬 기본 설정에서는 이 경로가 열리지 않는다.
+`GOVBIZ_CANARY_METRICS=true`일 때만 내부 `GET /internal/ai-metrics`에서 API 요청·오류·지연 건수와 누적 처리 시간을 제공한다. [Grafana](../../infrastructure/gitops/docs/grafana.md)는 리비전별 평균 응답 시간과 지연율을 표시한다. [집계 대상](app/canary_metrics.py)은 공고 검색·근거 답변, 에이전트, 도우미, 대화 해석, 추천과 조합 검토 POST 요청이다. 요청 본문과 사용자 식별자는 노출하지 않는다. 로컬 기본 설정에서는 이 경로가 열리지 않는다.
 
 Prometheus가 후보 Pod의 지표를 수집하고 Argo Rollouts가 승격을 판단한다. [품질 기준과 자동 복구 절차](../../infrastructure/eks/docs/reliability.md)를 참고한다. [격리된 kind 실증](../../infrastructure/gitops/docs/ai-canary.md)으로 유료 모델 호출 없이 오류·지연 시 자동 롤백과 정상 승격을 확인할 수 있다.

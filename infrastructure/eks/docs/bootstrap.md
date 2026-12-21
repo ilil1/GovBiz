@@ -23,7 +23,7 @@
   kubectl, AWS CLI, GitHub CLI, Git과 curl을 사용합니다. 시드니 계정의 EKS 관리자와 workflow 실행 권한이 있는 GitHub 계정으로 로그인합니다.
   저장소가 비공개라면 Argo CD에 **해당 저장소 읽기 전용** 자격증명을 별도로 공급합니다.
 
-- 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. 두 브랜치는 클러스터 리소스와 argocd 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
+- 설치 계정에는 `deploy/eks/foundation`과 `deploy/eks/release-rbac` 브랜치 발행 권한이 필요합니다. Grafana에는 별도 `deploy/eks/grafana/15.5.0` 발행 권한이 필요합니다. 기반 리소스와 RBAC 브랜치는 클러스터 리소스와 argocd 네임스페이스의 권한에 영향을 주므로 설치 관리자와 승인된 배포 워크플로만 쓸 수 있도록 보호합니다. 이후 EKS 플랫폼 발행 시 각 디렉터리가 변경된 경우에만 해당 브랜치를 갱신합니다.
 - 기존 설치에서 같은 설정으로 재실행하면 업무 서비스가 정상이라면 재배포 없이 기반 리소스와 검증 권한의 동기화를 확인합니다. 최초 등록 전 기존 권한이나 대상이 다르거나 다른 Argo CD Application이 관리 중이면 중단합니다.
 - 선택 단계인 [Cluster Autoscaler 설치](autoscaling.md#cluster-autoscaler-설치)에서는 설치 도구가 기존 리소스 충돌을 검사하고 Argo CD가 Kustomize로 RBAC를, 공식 Helm 차트로 Deployment를 생성합니다. 관리자 PC에 Helm은 필요하지 않습니다. AWS 준비가 덜 된 경우에도 기본 서비스는 설치됩니다.
 
@@ -86,6 +86,8 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 
 8. 필수 서비스가 정상화되면 Cluster Autoscaler의 AWS 조건을 확인합니다. 준비가 덜 된 경우 `Cluster Autoscaler deferred`와 원인을 출력합니다. AWS 조회 실패와 리소스 충돌은 오류로 보고합니다.
    AWS 준비 후 같은 입력 파일과 계정으로 위 `--install` 명령을 다시 실행합니다. 같은 설치의 Secret·PVC와 필수 등록이 모두 있고 앱이 Synced·Healthy이면 업무 배포를 건너뛰고 기반 리소스와 RBAC 동기화를 확인한 뒤 Autoscaler 설치를 재시도합니다.
+
+9. Autoscaler가 보류되더라도 [Grafana](../../gitops/docs/grafana.md)를 별도로 등록합니다. 관리자 Secret을 설치 단위로 생성하고 Argo CD의 차트 버전·Git 리비전과 Synced·Healthy 상태를 확인합니다. 이 단계에서 실패하면 원인을 해결하고 같은 설치 입력으로 재시도합니다. 웹 전환의 필수 Application 15개와 Canary 판정 조건은 유지합니다.
 
 ## 단계별 등록과 재시도
 

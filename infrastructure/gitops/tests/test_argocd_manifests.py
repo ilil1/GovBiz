@@ -44,6 +44,8 @@ class ArgoDeclarations(unittest.TestCase):
             "applications/eks/release-rbac/govbiz-eks-release.yaml",
             "projects/eks/release-rbac/govbiz-eks-release.yaml",
             "release-rbac/release-rbac.yaml",
+            "applications/eks/platform/grafana/govbiz-grafana.yaml",
+            "projects/eks/grafana/govbiz-grafana.yaml",
             "applications/eks/platform/cluster-autoscaler/govbiz-cluster-autoscaler.yaml",
             "projects/eks/cluster-autoscaler/govbiz-cluster-autoscaler.yaml",
         }

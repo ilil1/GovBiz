@@ -11,6 +11,7 @@
 | [applications/eks](applications/eks/) · [projects/eks](projects/eks/) | 업무 4개·실행기 1개, Gateway 1개, DB·외부 솔루션 9개 | 각각 자동 |
 | [applications/local](applications/local/) · [projects/local](projects/local/) | 웹·업무 4개·실행기 1개, 선택 가능한 DB·외부 솔루션 9개 | 등록한 단위별 자동 |
 | [applications/local-evaluation](applications/local-evaluation/) · [projects/local-evaluation](projects/local-evaluation/) | 기존 PVC에 연결하는 Prefect와 평가 실행기 2개 | 수동 |
+| [Grafana Application](applications/eks/platform/grafana/) · [AppProject](projects/eks/grafana/) | [Core·AI 품질 대시보드](../docs/grafana.md) | EKS 전용 브랜치와 공식 Helm 차트 자동 동기화 |
 | [Autoscaler Application](applications/eks/platform/cluster-autoscaler/) · [AppProject](projects/eks/cluster-autoscaler/) | AWS 준비 시 초기 설치 도구가 등록하는 EKS 노드 자동 확장 Deployment | 자동 |
 
 [Autoscaler 등록 절차](../../eks/docs/autoscaling.md#cluster-autoscaler-설치)에서 설치 도구가 기존 RBAC 충돌을 검사합니다. Argo CD는 Git 소스의 Kustomize로 ServiceAccount와 역할, 바인딩을 먼저 적용하고 공식 Helm 차트로 Deployment를 생성합니다.
