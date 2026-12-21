@@ -44,17 +44,17 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 | 1 · 병렬 | `govbiz-core/` | [`infrastructure/gitops/applications/overlays/eks/core-service`](../../gitops/applications/overlays/eks/core-service/kustomization.yaml) |
 | 2 · 후속 | `govbiz-evaluation-runner/` | [`infrastructure/gitops/applications/overlays/eks/evaluation-runner`](../../gitops/applications/overlays/eks/evaluation-runner/kustomization.yaml) |
 
-1. 일반 배포에서는 CI 통과 후 GitHub-hosted Runner에서 `platform-publish`와 `backend-plan`이 동시에 시작됩니다. `backend-plan`은 각 서비스의 최신 Git 배포 태그에서 배포 기록을 읽습니다. 실제 EKS 리비전과 설치 이미지 대조는 CodeBuild에서 수행합니다. 최초 설치는 `bootstrap-backend`가 다섯 개 모두 처리합니다.
+1. 일반 배포에서는 CI 통과 후 GitHub-hosted Runner에서 `platform-publish`, `backend-plan`, `web-plan`이 동시에 시작됩니다. 자동 실행에서 이미 성공한 동일 SHA는 생략합니다. `backend-plan`은 각 서비스의 최신 Git 배포 태그에서 배포 기록을 읽습니다. 실제 EKS 리비전과 설치 이미지 대조는 CodeBuild에서 수행합니다. 최초 설치는 `bootstrap-backend`가 다섯 개 모두 처리합니다.
 2. 각 서비스 배포 기록의 `sourceSha`와 CI를 통과한 소스 SHA 사이에서 `git diff`로 변경된 파일을 찾습니다. 빌드 입력이 바뀐 서비스만 이미지를 빌드합니다. AI 런타임은 AI와 실행기, 평가 계약 패키지는 Ops와 실행기가 공유합니다. 공통 코드 변경은 해당 소비자를 모두 선택합니다.
 3. 빌드 입력이 같으면 변경된 파일이 해당 서비스의 `applications/base/<서비스>/` 또는 `applications/overlays/eks/<서비스>/` 아래에 있는지 확인합니다. 예를 들어 Core HPA만 바뀌면 기존 이미지를 재사용하고 Core만 배포합니다. 변경된 대상이 없으면 업무 이미지 빌드와 업무 태그 발행을 생략합니다.
 4. `backend-build`는 이미지 입력이 변경된 경우에만 CodeBuild에서 [새 이미지가 필요한 서비스](continuous-deployment.md#이미지-빌드와-서비스-배포-순서)를 최대 2개씩 병렬 빌드합니다. 빌드가 끝난 이미지부터 CI를 재확인하고 ECR에 최대 2개씩 병렬 업로드합니다.
 5. 업무·평가 서비스 또는 Gateway에 변경이 있으면 플랫폼 발행과 필요한 이미지 준비가 성공한 뒤 `backend-deploy`를 실행합니다. 설정만 변경한 경우 빌드를 생략하고 `backend-plan`이 전달한 기존 이미지 digest를 사용합니다. 5개 서비스의 배포 리비전이나 설치 이미지가 그사이에 바뀌었다면 태그 발행을 중단합니다. 변경된 Core·Catalog·AI는 병렬로 설정을 검증하고 각각 태그를 발행합니다. Argo CD는 각 Application의 태그를 감지해 동기화합니다.
-   변경이 없으면 `pre-build-check`에서 배포 기록과 태그, 같은 커밋으로 앞서 배포한 서비스의 동기화 결과를 확인하고 `release.json`을 보관합니다. 이 경우 `backend-build`와 `backend-deploy`를 모두 생략합니다.
+   검증된 문서 전용 변경은 [docs-only](continuous-deployment.md)에서 이전 검증 기록과 최신 태그를 확인하고 종료합니다. 그 외에 업무 서비스와 Gateway 변경이 없으면 `pre-build-check`에서 배포 기록과 태그, 같은 커밋으로 앞서 배포한 서비스의 동기화 결과를 확인하고 `release.json`을 보관합니다. 이 경우 `backend-build`와 `backend-deploy`를 모두 생략합니다.
 6. **Ops와 평가 실행기가 함께 변경되면** 두 이미지가 모두 준비된 뒤 하나의 Git 커밋에 두 서비스의 설정을 담습니다. Ops 태그를 먼저 발행합니다. PreSync가 평가 접수를 중지하고 DB를 준비합니다. Argo CD가 Ops 동기화 성공과 정상 상태를 보고하면 배포 리비전, 필수 PreSync 기록과 이미지를 대조한 뒤 같은 커밋으로 실행기 태그를 발행합니다. 실행기의 PostSync가 연결을 확인하고 접수를 복구합니다. 둘 중 하나만 변경되면 해당 Application이 두 작업을 맡습니다. Core·AI·Catalog만 변경되면 평가 접수를 중지하지 않습니다.
 7. `platform-publish`가 자동 복구 가능한 Helm 변경을 한 번만 선정하고 대상별 직전 태그와 커밋을 `rollout_plan`에 담습니다. [platform-rollout](continuous-deployment.md#helm-설정의-조건부-자동-롤백)은 이 계획과 현재 배포 상태를 대조한 뒤 업무 서비스 배포와 병렬로 Helm 설정을 발행합니다. 다른 Helm 변경은 `platform-publish`가 직접 발행합니다.
 8. 일반 배포에서 `backend-plan`이 Gateway의 Base·Overlay 변경 여부와 기준 태그를 배포 계획에 담습니다. `backend-deploy`는 기준 태그가 바뀌면 서비스 배포 전에 중단합니다. Gateway만 변경됐다면 플랫폼 발행과 이미지 준비가 끝난 뒤 라우팅을 검증합니다. 변경된 Core·Ops가 있으면 해당 배포가 성공할 때까지 기다립니다. Ops와 평가 실행기 공동 배포 및 중단 후 재개 시에는 실행기 검증까지 기다립니다. [Gateway 자동 복구](continuous-deployment.md#api-gateway-자동-롤백)는 발행 전에 확인한 Core·Ops 리비전이 유지될 때만 진행합니다.
 9. Gateway가 변경되지 않았거나 정상 배포되면 [pre-build-check](continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)가 플랫폼 10개와 업무·평가 5개를 병렬 조회합니다. 동기화·복구를 기다리는 동안에는 15초마다 전체를 다시 확인합니다. 기본 30분 안에(이번 배포 또는 미완료 동기화 대상인 Langfuse만 남으면 최대 50분) 15개가 같은 회차에 모두 `Healthy`이고 플랫폼 리비전 검증도 통과해야 웹을 빌드합니다. 두 검사 단계에서 [Cluster Autoscaler](continuous-deployment.md#cluster-autoscaler-경고)는 미등록 시 건너뛰고, 비정상 상태나 조회 실패는 경고만 표시합니다. 최초 설치·플랫폼 단독·EKS 단독 배포는 웹 전환을 생략합니다.
-10. [웹 빌드 후 최종 검사](continuous-deployment.md#웹-빌드-후-최종-상태-확인과-도메인-전환)는 `web-build → final-health-check → web-promote` 순서로 진행합니다. CodeBuild가 Prefect Server와 Langfuse를 포함한 플랫폼 10개와 Core·Catalog·AI·Ops·평가 실행기를 한 번씩 병렬 조회해 15개 모두 `Healthy`일 때만 다음 작업으로 넘어갑니다. 전환 직전 GitHub 실행기에서 대상 배포, 최신 main과 필수 CI, 최종 검사 회차와 시각을 확인합니다.
+10. 운영 웹과 빌드 입력이 같으면 웹 빌드와 전환을 생략합니다. 웹 변경이 있거나 수동으로 다시 빌드하면 [웹 빌드 후 최종 검사](continuous-deployment.md#웹-빌드-후-최종-상태-확인과-도메인-전환)는 `web-build → final-health-check → web-promote` 순서로 진행합니다. CodeBuild가 Prefect Server와 Langfuse를 포함한 플랫폼 10개와 Core·Catalog·AI·Ops·평가 실행기를 한 번씩 병렬 조회해 15개 모두 `Healthy`일 때만 다음 작업으로 넘어갑니다. 전환 직전 GitHub 실행기에서 대상 배포, 최신 main과 필수 CI, 최종 검사 회차와 시각을 확인합니다.
 
 | 일반 배포에서 변경된 대상 | 태그 발행과 동기화 |
 | --- | --- |
@@ -156,7 +156,7 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 다른 설치가 같은 이름을 사용하면 등록을 중단합니다. 중간에 실패하면 [같은 설치 설정으로 재시도](bootstrap.md#단계별-등록과-재시도)합니다.
 
 - [release.py](../scripts/release.py)는 CI 결과와 소스 커밋을 확인하고 이미지를 ECR에 발행합니다. 배포 대상 계정, 리전, 클러스터와 이미지 digest도 검증합니다.
-- [gitops.py](../scripts/gitops.py)의 `deploy`는 먼저 배포 권한과 설치 상태를 확인하고, 이미지 준비부터 서비스별 태그 발행과 Argo CD 동기화 확인까지 진행합니다. 사전 점검만 따로 실행하려면 `preflight --sha <커밋> --plan <파일>`을 사용합니다.
+- [gitops.py](../scripts/gitops.py)의 `deploy`는 먼저 배포 권한과 설치 상태를 확인하고, 빌드 기록과 설치 상태를 대조한 뒤 서비스별 태그를 발행하고 Argo CD 동기화를 확인합니다. 사전 점검만 따로 실행하려면 `preflight --sha <커밋> --plan <파일>`을 사용합니다.
 - 일반 배포에서는 현재 Application이 `Synced`·`Healthy`이고 마지막 동기화가 성공했는지 확인합니다. `OutOfSync`이면 기존 배포 상태를 복구한 뒤 다시 시도합니다.
 
 ### 업무 서비스 배포 완료 조건

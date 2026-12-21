@@ -42,7 +42,7 @@ class ServiceReleases(unittest.TestCase):
                 else real_run(args, **kw)
             )
             gitops.preflight()
-            installed.assert_called_once_with()
+            installed.assert_called_once_with(snapshot={})
             read.assert_not_called()
             render.assert_not_called()
             for name in ("core-service", "catalog-service", "ai-service", gitops.RUNNER):
@@ -235,7 +235,7 @@ class ServiceReleases(unittest.TestCase):
                 "llm-evaluation-pipelines/serve.py.bak": b"unrelated",
             }, base=recent)
 
-            def baseline(ns, name, mapping):
+            def baseline(ns, name, mapping, *, snapshot=None):
                 return "r", receipt(recent if name == "ai-service" else old)
 
             with (patch.object(gitops, "ROOT", root), patch.object(gitops, "live_baseline", side_effect=baseline),
@@ -258,7 +258,7 @@ class ServiceReleases(unittest.TestCase):
             failed = commit_tree(root, {path: b"ALTER TABLE item ADD COLUMN note TEXT NULL;"}, base=base)
             edited = commit_tree(root, {path: b"ALTER TABLE item ADD COLUMN other TEXT NULL;"}, base=failed)
 
-            def baseline(ns, name, mapping):
+            def baseline(ns, name, mapping, *, snapshot=None):
                 old = receipt(base)
                 if name == "core-service":
                     old["rollback"] = {"failedSource": failed}

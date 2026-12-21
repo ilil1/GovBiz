@@ -666,6 +666,56 @@ class IncrementalReleaseTests(unittest.TestCase):
             self.deploy()
         self.assertEqual(self.tags, [CATALOG])
 
+    def test_docs_skip_needs_previous_success_unchanged_tags_and_no_pending_work(self):
+        self.configure([])
+        base = self.sha
+        self.sha = commit_tree(self.root, {"docs/intro.md": b"new"}, base=base)
+        git_bytes(self.root, "update-ref", "HEAD", self.sha)
+        with (patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", VERIFIED_RUN="11",
+                         VERIFIED_SHA=base, EKS_RELEASE_TARGET=""),
+              patch.object(gitops, "kube", side_effect=AssertionError("No EKS for docs")),
+              patch.object(gitops.release, "aws", side_effect=AssertionError("No AWS for docs"))):
+            plan = gitops.backend_plan(self.sha)
+            self.assertTrue(plan["docsOnly"])
+            gitops.verify_documentation(self.sha, plan, self.output)
+            self.assertEqual(json.loads(self.output.read_text())["verifiedByRun"], 11)
+            latest = gitops.backend_tags()
+            for change in ({"GITHUB_RUN_ATTEMPT": "2"}, {"VERIFIED_RUN": "9"},
+                           {"VERIFIED_SHA": ""}, {"VERIFIED_SHA": "f" * 40},
+                           {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
+                with patch.dict(os.environ, change):
+                    self.assertFalse(gitops.documentation_only(self.sha, plan, latest))
+            with patch.object(gitops, "pending_runner", side_effect=ValueError("Incomplete evaluation release")):
+                with self.assertRaisesRegex(ValueError, "Incomplete evaluation"):
+                    gitops.verify_documentation(self.sha, plan, self.output)
+            git_bytes(self.root, "push", "-q", self.remote,
+                      latest[CORE][1] + ":refs/tags/govbiz-core/v1.12.1")
+            with self.assertRaisesRegex(ValueError, "Cannot reuse"):
+                gitops.verify_documentation(self.sha, plan, self.output)
+
+    def test_unchanged_cli_reuses_connection_and_snapshot_but_refreshes_health(self):
+        self.configure([])
+        plan = gitops.backend_plan(self.sha)
+        path = self.root / "plan.json"
+        path.write_text(json.dumps(plan))
+        target = (ENV["AWS_ACCOUNT_ID"], ENV["AWS_REGION"], ENV["EKS_CLUSTER_NAME"])
+        argv = ["gitops.py", "verify-unchanged", "--sha", self.sha, "--plan", str(path),
+                "--receipt", str(self.output), "--check-platform"]
+        with (patch.object(gitops.sys, "argv", argv), patch.object(gitops, "connect", return_value=target) as connect,
+              patch.object(gitops, "kube", side_effect=self.kube) as kube,
+              patch.object(gitops.release, "settings", side_effect=AssertionError("Duplicate STS")),
+              patch.object(gitops, "pre_build_check") as health):
+            original = subprocess.run
+            def command(args, **kwargs):
+                if args[0] == "kubectl" and "can-i" in args:
+                    return subprocess.CompletedProcess(args, 1, stdout="no")
+                return original(args, **kwargs)
+            with patch.object(gitops.subprocess, "run", side_effect=command):
+                gitops.main()
+            connect.assert_called_once_with()
+            self.assertEqual(kube.call_count, 10)
+            health.assert_called_once_with(self.sha, connected=True)
+
     def test_web_only_plan_requires_valid_records_and_matching_live_images(self):
         self.configure([])
         self.sha = commit_tree(self.root, {"frontend/web/src/page.tsx": b"web"}, base=self.sha)
@@ -732,15 +782,15 @@ class IncrementalReleaseTests(unittest.TestCase):
             plan = gitops.selection(self.sha)
             self.assertEqual(plan["build"], list(gitops.ORDER))
             stages = []
-            images.side_effect = lambda *args: stages.append("images")
+            images.side_effect = lambda *args, **kwargs: stages.append("images")
             manifests.side_effect = lambda *args: stages.append("manifests")
-            verify.side_effect = lambda *args: stages.append("verify")
-            with (patch.object(gitops, "preflight"),
+            verify.side_effect = lambda *args, **kwargs: stages.append("verify")
+            with (patch.object(gitops, "preflight", return_value=({}, None)),
                   patch.object(gitops.sys, "argv", ["gitops.py", "bootstrap", "--sha", self.sha,
                                                     "--receipt", str(self.output)])):
                 gitops.main()
             self.assertEqual(stages, ["images", "manifests", "verify"])
-            images.assert_called_once_with(self.sha, self.output, plan)
+            images.assert_called_once_with(self.sha, self.output, plan, target=None)
 
 
 class PlatformPublicationTests(unittest.TestCase):
@@ -834,8 +884,9 @@ class SchedulingTests(unittest.TestCase):
                         gitops.main()
                     run.assert_not_called()
                     preflight.side_effect = None
+                    preflight.return_value = ({}, None)
                     gitops.main()
-                    run.assert_called_once_with(sha, Path("release.json"), plan)
+                    run.assert_called_once_with(sha, Path("release.json"), plan, snapshot={}, target=None)
                     publish.assert_not_called()
 
     def test_bad_gateway_plan_blocks_service_and_gateway_before_any_tags(self):

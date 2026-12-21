@@ -1507,6 +1507,26 @@ class EksGitOpsTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 gitops.kube("govbiz-msa", "deployment", "core-service")
 
+    def test_permission_probes_are_bounded_parallel_and_complete(self):
+        from threading import Lock
+        barrier = Barrier(4, timeout=5)
+        lock = Lock()
+        probes = set()
+        def denied(args, **kwargs):
+            with lock:
+                probes.add(tuple(args))
+                first = len(probes) <= 4
+            if first:
+                barrier.wait()
+            return subprocess.CompletedProcess(args, 1, stdout="no")
+        with (patch.object(gitops, "connect"), patch.object(gitops, "check_installation"),
+              patch.object(gitops.subprocess, "run", side_effect=denied),
+              patch.object(gitops, "ThreadPoolExecutor", wraps=gitops.ThreadPoolExecutor) as pool):
+            gitops.preflight()
+            pool.assert_called_once_with(max_workers=4)
+        self.assertEqual(len(probes), 49)
+        self.assertEqual(sum("--subresource=scale" in probe for probe in probes), 15)
+
     def test_preflight_refuses_legacy_codebuild_writer(self):
         app, _, _ = self.success()
         for result, ok in (

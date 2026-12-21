@@ -93,6 +93,7 @@ class EksImageBuildTests(unittest.TestCase):
 
         self.run.side_effect = command
         release.publish(SHA, self.output)
+        self.assertEqual(self.check.call_count, 1 + len(release.COMPONENTS))
         self.assertEqual(peaks, {"build": 2, "push": 2})
         self.assertLess(self.pushes.index("catalog-service"), self.pushes.index("core-service"))
         self.assertCountEqual(self.pushes, release.COMPONENTS)

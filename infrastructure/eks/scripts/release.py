@@ -134,6 +134,46 @@ def check(sha, get=gate.api, *, evidence=None):
     )
 
 
+def last_verified_run(get=gate.api):
+    """Ignore gate-only runs. Only the latest real automatic release can prove success."""
+    if os.environ["GITHUB_EVENT_NAME"] != "workflow_run" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1":
+        return None
+    current = int(os.environ["GITHUB_RUN_ID"])
+    prefix = f"repos/{SOURCE}/actions"
+    try:
+        runs = get(prefix + "/workflows/eks-release.yml/runs?branch=main&per_page=15")["workflow_runs"]
+        for run in runs:
+            if run["id"] == current or run["status"] != "completed":
+                continue
+            if (run["event"] != "workflow_run" or run["conclusion"] != "success"
+                    or run["head_repository"]["full_name"] != SOURCE or run["head_branch"] != "main"
+                    or not gate.valid_sha(run["head_sha"]) or run["id"] > current):
+                return None
+            result = get(f"{prefix}/runs/{run['id']}/jobs?filter=latest&per_page=100")
+            jobs = {j["name"]: j for j in result["jobs"]}
+            if len(jobs) != result["total_count"]:
+                return None
+            if jobs["platform-publish"]["conclusion"] == "skipped":
+                continue
+            if any(jobs[name]["conclusion"] != "success"
+                   for name in ("gate", "platform-publish", "backend-plan", "web-plan")):
+                return None
+            unchanged = any(step["name"] == "Web inputs unchanged" and step["conclusion"] == "success"
+                            for step in jobs["web-plan"]["steps"])
+            if not unchanged and jobs["web-promote"]["conclusion"] != "success":
+                return None
+            if jobs["pre-build-check"]["conclusion"] == "success":
+                return run
+            if jobs.get("docs-only", {}).get("conclusion") != "success":
+                return None
+            # A docs-only success is evidence for deduplication, not a fresh cluster check.
+            if run["head_sha"] == os.environ["GITHUB_SHA"]:
+                return run
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        print("Prior deployment could not be confirmed. Keep full verification.")
+    return None
+
+
 def select():
     fork = authority()
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
@@ -151,7 +191,13 @@ def select():
             ready, reason = True, "eligible"
         except ValueError as error:
             reason = str(error)
+    previous = last_verified_run() if ready else None
+    if previous and previous["head_sha"] == sha:
+        ready, reason = False, "already_released"
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+        if previous and ready:
+            print("verified_sha=" + previous["head_sha"], file=out)
+            print("verified_run=" + str(previous["id"]), file=out)
         out.write(f"ready={str(ready).lower()}\nsha={sha if ready else ''}\n")
     print(reason)
 
@@ -280,9 +326,9 @@ def validate_selection(plan, sha):
             "Invalid service selection")
 
 
-def publish(sha, output, plan=None):
+def publish(sha, output, plan=None, *, target=None):
     check(sha)
-    account, region, cluster = settings()
+    account, region, cluster = target or settings()
     registry = f"{account}.dkr.ecr.{region}.amazonaws.com"
     require(
         run("git", "rev-parse", "HEAD", cwd=ROOT, capture_output=True).stdout.strip()
@@ -298,7 +344,6 @@ def publish(sha, output, plan=None):
     for service in COMPONENTS:
         if service not in plan["build"]:
             continue
-        check(sha)
         repository = "govbiz-demo/" + service
         info = aws("ecr", "describe-repositories", "--repository-names", repository)
         require(info["repositories"][0]["imageTagMutability"] == "IMMUTABLE", "ECR tags must be immutable")
@@ -373,7 +418,7 @@ def vercel_api(path, team, token, method="GET"):
         ) from None
 
 
-def promote_web(sha, deployment_url):
+def vercel_credentials():
     team = os.environ.get("VERCEL_ORG_ID", "")
     project_id = os.environ.get("VERCEL_PROJECT_ID", "")
     token = os.environ.get("VERCEL_TOKEN", "")
@@ -382,6 +427,41 @@ def promote_web(sha, deployment_url):
     require(
         bool(token) and "\r" not in token and "\n" not in token, "Missing Vercel token"
     )
+    return team, project_id, token
+
+
+def web_required(sha):
+    require(gate.valid_sha(sha), "Invalid web source SHA")
+    if os.environ.get("FORCE_WEB") == "true" and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        return True
+    team, project_id, token = vercel_credentials()
+    project = vercel_api("/v9/projects/" + project_id + "?rollbackInfo=true", team, token)
+    require(project.get("id") == project_id and project.get("accountId") == team,
+            "Vercel project does not belong to the configured team")
+    production = (project.get("targets") or {}).get("production")
+    if not production:
+        return True
+    deployment_id = production.get("id", "")
+    require(re.fullmatch(r"dpl_[A-Za-z0-9]+", deployment_id), "Invalid production deployment ID")
+    deployment = vercel_api("/v13/deployments/" + deployment_id, team, token)
+    require(deployment.get("id") == deployment_id and deployment.get("projectId") == project_id,
+            "Vercel production deployment mismatch")
+    alias = project.get("lastAliasRequest") or {}
+    if alias and (alias.get("jobStatus") != "succeeded" or alias.get("toDeploymentId") != deployment_id):
+        return True
+    base = (deployment.get("meta") or {}).get("githubCommitSha")
+    if (deployment.get("readyState") != "READY" or deployment.get("target") != "production"
+            or not gate.valid_sha(base)):
+        return True
+    if subprocess.run(["git", "cat-file", "-e", base + "^{commit}"], cwd=ROOT).returncode:
+        return True
+    return bool(subprocess.check_output(
+        ["git", "diff", "--name-only", "--no-renames", "-z", base, sha, "--", *WEB_PATHS], cwd=ROOT
+    ))
+
+
+def promote_web(sha, deployment_url):
+    team, project_id, token = vercel_credentials()
     url = urlsplit(deployment_url)
     require(
         url.scheme == "https"
@@ -465,7 +545,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("gate", "check", "publish", "web-source", "web-promote"),
+        choices=("gate", "check", "publish", "web-plan", "web-source", "web-promote"),
     )
     parser.add_argument("--sha")
     parser.add_argument("--output", type=Path)
@@ -479,6 +559,10 @@ def main():
     elif args.command == "publish":
         require(args.plan is not None, "Preflight service selection required")
         publish(args.sha, args.output, json.loads(args.plan.read_text()))
+    elif args.command == "web-plan":
+        required = web_required(args.sha)
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print("web_required=" + json.dumps(required), file=output)
     elif args.command == "web-source":
         web_source(args.sha, args.output)
     else:

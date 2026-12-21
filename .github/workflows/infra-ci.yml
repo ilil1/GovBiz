@@ -188,10 +188,12 @@ jobs:
           git ls-files --error-unmatch ../eks/scripts/platform_rollout.py tests/test_platform_rollout.py >/dev/null
           python -B ../eks/scripts/platform_rollout.py --help | grep -F -- '--receipts'
           python -B ../eks/scripts/bootstrap.py --help >/dev/null
-          python -B ../eks/scripts/release.py --help >/dev/null
           release_usage="$(python -B ../eks/scripts/gitops.py --help)"
           grep -Fq -- 'build,bootstrap,deploy' <<< "$release_usage"
           grep -Fq -- 'gateway' <<< "$release_usage"
+          grep -Fq -- 'web-plan' <<< "$(python -B ../eks/scripts/release.py --help)"
+          grep -Fq -- 'docs-only' <<< "$release_usage"
+          grep -Fq -- '--check-platform' <<< "$release_usage"
           grep -Fq -- 'pre-build-check' <<< "$release_usage"
           grep -Fq -- 'final-health-check' <<< "$release_usage"
           grep -Fq -- '--sha' <<< "$release_usage"
@@ -220,7 +222,7 @@ jobs:
           kubectl kustomize official-charts/cluster-autoscaler/eks >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
       # test_check_kubernetes shares policy renders across tests and compares the integration CLI.
-      - name: Test EKS registration, service, Gateway and platform plan handoff, Git-only planning, verified build and deploy skips, tag drift, parallel rollout, rollback and web gates
+      - name: Test EKS registration, release deduplication, Git plans, permission checks, rollback and web promotion
         run: PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_*.py'
       - name: Verify integration-test overlay and separate test runner settings
         run: |

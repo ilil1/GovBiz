@@ -43,7 +43,10 @@ EKS 앱 적용은 Argo CD가 담당한다. CodeBuild는 배포 설정을 발행�
 
 ```mermaid
 flowchart LR
-    A[main · 동일 SHA 필수 CI] --> L[platform-publish · 기반 설정과 Helm 변경 감지]
+    G[main · 동일 SHA 필수 CI] --> A{자동 배포 성공 기록 확인}
+    A -->|같은 SHA 검증 완료| END[종료]
+    A -->|배포 진행| WP[web-plan · 운영 웹과 입력 비교]
+    A -->|배포 진행| L[platform-publish · 기반 설정과 Helm 변경 감지]
     A --> B[backend-plan · 서비스별 Git 기록과 Gateway 변경 감지]
     L -->|발행 성공| BOTH
     L -->|발행 실패| AB
@@ -67,7 +70,12 @@ flowchart LR
     U & V -->|빌드 또는 업로드 실패| AB
     IMG --> BOTH{업무·평가 5개 또는 Gateway 변경 여부}
     BOTH -->|있음| BD[backend-deploy]
-    BOTH -->|없음| SKIP[pre-build-check에서 기록과 재시도 검증 · 빌드와 배포 생략]
+    BOTH -->|없음| DOC{문서만 변경 · 기존 검증 재사용 가능}
+    WP --> DOC
+    DOC -->|예| DS[docs-only · 태그와 기록 재확인]
+    DS -->|성공| END
+    DS -->|실패| AB
+    DOC -->|아니요| SKIP[pre-build-check에서 기록과 재시도 검증 · 빌드와 배포 생략]
     SKIP -->|검증 성공| W
     SKIP -->|검증 실패| AB
     P -->|있음| D{함께 변경된 Ops와 실행기인가}
@@ -96,13 +104,16 @@ flowchart LR
     PG -->|미변경| W
     M -->|성공| W
     PS -->|필수 대상 성공| W
-    W -->|웹 배포 대상| Y[pre-build-check · 플랫폼 10개와 업무·평가 5개 병렬 조회]
+    W -->|일반 배포| Y[pre-build-check · 플랫폼 10개와 업무·평가 5개 병렬 조회]
     N -. 상태 조회 .-> Y
     Y --> X{15개 모두 Healthy · 대상 플랫폼 리비전 검증 성공}
     X -->|조회 실패 · 차단 상태 · 기한 초과| AB[웹 전환 차단]
     X -->|복구 또는 동기화 대기| Z[15초 후 전체 재조회 · 기본 30분, Langfuse 단독 대기 시 최대 50분]
     Z --> Y
-    X -->|성공| K[web-build · 운영 도메인 전환 없이 Vercel 빌드]
+    X -->|성공| WEB{웹 배포 필요}
+    WP --> WEB
+    WEB -->|아니요| END
+    WEB -->|예| K[web-build · 운영 도메인 전환 없이 Vercel 빌드]
     K --> AC[final-health-check · 플랫폼 10개와 업무·평가 5개 병렬 조회 1회]
     AC -->|비정상 또는 조회 실패| AB
     AC -->|모두 Healthy| AD[web-promote · 배포 URL과 SHA · 최신 CI · 검사 시각 확인]
@@ -129,19 +140,27 @@ Qdrant·Prefect Server·Langfuse는 [Multiple Sources](../../gitops/docs/platfor
 Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다.
 `platform-publish` 작업은 AWS·클러스터 권한을 사용하지 않는다. 각 Application의 동기화 결과는 독립적으로 확인한다.
 
-일반 배포는 `gate` 통과 후 GitHub-hosted Runner에서 `platform-publish`와 `backend-plan`을 병렬로 시작한다. `backend-plan`은 AWS와 EKS에 접속하지 않는다. 각 서비스의 최신 배포 태그에서 `release-record.json`을 읽고 소스 SHA, 배포 환경, 이미지 digest를 확인한다. 변경 대상과 DB 하위 호환성을 한 번만 판단하고 Job Output으로 `plan`, `build_required`, `deploy_required`를 전달한다.
+자동 배포 첫 시도에서 `gate`는 최근 main 배포 실행 15건 안에서 직전 배포의 성공 여부를 확인한다. CI 완료 이벤트가 여러 번 도착해도 같은 SHA의 배포 검증과 웹 전환 또는 웹 미변경 확인이 끝났으면 종료한다. 수동 실행, 재시도, 이전 실패 또는 기록 조회 실패 시에는 일반 검증을 진행한다.
+
+일반 배포는 `gate` 통과 후 GitHub-hosted Runner에서 `platform-publish`, `backend-plan`, `web-plan`을 병렬로 시작한다. `web-plan`은 Vercel 운영 배포의 SHA와 이번 SHA를 웹 소스 묶음에 포함되는 경로(`WEB_PATHS`)로 비교한다. 웹·공유 패키지·빌드 입력이 같으면 `web-build`, `final-health-check`, `web-promote`를 생략한다. 운영 SHA를 확인할 수 없으면 빌드하고, Vercel 조회 오류나 프로젝트 불일치 시에는 전환을 차단한다. 환경변수만 바꾼 경우 수동 `target=all`과 `force_web=true`로 다시 빌드할 수 있다.
+
+ `backend-plan`은 AWS와 EKS에 접속하지 않는다. 각 서비스의 최신 배포 태그에서 `release-record.json`을 읽고 소스 SHA, 배포 환경, 이미지 digest를 확인한다. 변경 대상과 DB 하위 호환성을 한 번만 판단하고 Job Output으로 `plan`, `build_required`, `deploy_required`를 전달한다.
 
 | 변경 범위 | backend-build | backend-deploy | 기존 설치와 배포 기록 확인 |
 | --- | --- | --- | --- |
 | 서비스 이미지 입력 또는 공통 의존성 | 실행 | 실행 | 빌드 전과 배포 전 |
 | 서비스 배포 설정 또는 Gateway만 변경 | 생략 | 실행 | 배포 전 |
-| 웹·문서 등으로 업무 서비스와 Gateway 변경 없음 | 생략 | 생략 | pre-build-check |
+| 업무 서비스와 Gateway 변경 없음 | 생략 | 생략 | pre-build-check |
 
 `backend-build`는 `plan.build`에 대상이 있을 때만 CodeBuild에서 실행한다. 재시도 시 동일 SHA의 이미지가 이미 ECR에 있으면 digest를 재사용한다. 이 조회는 CodeBuild에서 수행한다. 이미지 준비가 끝나면 `receipt`를 전달한다.
 
 `backend-deploy`는 `platform-publish`가 성공하고 배포 대상이 있을 때만 실행한다. 빌드가 필요하면 성공한 빌드의 기록과 원래 계획이 일치해야 한다. 빌드가 필요 없으면 계획의 기존 이미지를 EKS와 대조하고 `release.json`을 만든다. `platform-rollout`은 별도로 플랫폼 발행 직후 시작할 수 있다.
 
-두 작업을 모두 생략하면 `pre-build-check`에서 `verify-unchanged`를 실행한다. 설치 상태와 권한, 실제 이미지, 최신 태그, 미완료 Ops·평가 실행기 공동 배포 여부를 확인한다. 같은 SHA로 앞서 배포한 서비스의 Argo CD 작업 리비전과 필수 훅, 이미지도 검증한다. `target=eks`에서도 이 검증과 기록 보관은 수행하고 웹용 상태 조회와 전환은 생략한다.
+자동 배포 첫 시도에 직전 검증 이후 루트 README.md 또는 docs/, infrastructure/eks/docs/, infrastructure/gitops/docs/의 문서·이미지(.md, .png, .jpg, .svg)만 바뀌었고 웹과 플랫폼에도 배포할 내용이 없으면 `docs-only`가 GitHub 실행기에서 처리한다. 새 배포 태그나 미완료 공동 배포가 없는지 재확인하고 `release.json`에 이전 검증 실행 ID(`verifiedByRun`)를 남긴다. 이 경로는 CodeBuild와 Vercel 빌드를 실행하지 않으며 EKS 상태를 새로 조회하지 않는다. 재확인에 실패하면 중단한다.
+
+그 외에 백엔드 두 작업을 모두 생략하면 `pre-build-check`에서 `verify-unchanged`를 실행한다. 설치 상태와 권한, 실제 이미지, 최신 태그, 미완료 Ops·평가 실행기 공동 배포 여부를 확인한다. 같은 SHA로 앞서 배포한 서비스의 Argo CD 작업 리비전과 필수 훅, 이미지도 검증한다. `target=eks`에서도 이 검증과 기록 보관은 수행하고 웹용 상태 조회와 전환은 생략한다.
+
+각 CodeBuild 작업에서 AWS 계정과 EKS 연결 확인 결과를 재사용한다. 같은 단계의 Application과 Deployment 조회 결과만 공유하고 발행 직전, 복구 및 최종 검사에서는 다시 조회한다. 읽기 전용 권한 검사 49개는 최대 4개씩 병렬로 실행한다. 이미지 준비 시 필수 CI를 한 번 확인하고 각 업로드와 배포 태그 발행, 웹 전환 전에 다시 확인한다.
 
 ### 웹 빌드 전 상태 및 배포 리비전 검증
 
