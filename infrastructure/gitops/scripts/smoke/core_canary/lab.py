@@ -1,0 +1,357 @@
+"""Run only in a disposable cluster created by run.sh. No remote credentials."""
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[4]
+sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
+import gitops
+
+NS = "govbiz-msa"
+CORE = "core-service"
+APP = "govbiz-core"
+URL = "git://source.govbiz-msa.svc:9418/core.git"
+IMAGE = os.environ.get("LAB_IMAGE", "")
+WORK = Path(os.environ.get("LAB_ROOT", "/nonexistent"))
+REPO = WORK / "repo"
+REMOTE = WORK / "remote.git"
+
+
+def run(*args, data=None, cwd=None):
+    return subprocess.check_output(args, input=data, cwd=cwd, timeout=350).decode().strip()
+
+
+def kube(*args, ns=NS, data=None):
+    return run("kubectl", "--context", "kind-" + os.environ["LAB_NAME"], "-n", ns, *args, data=data)
+
+
+def apply(obj, ns=NS):
+    kube("apply", "-f", "-", ns=ns, data=json.dumps(obj).encode())
+
+
+def wait(check, timeout=300):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if value := check():
+            return value
+        time.sleep(3)
+    raise RuntimeError(f"Timeout waiting for {check}")
+
+
+def pod(name, image, port, **options):
+    apply({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": name, "labels": {"lab": name}},
+           "spec": {"automountServiceAccountToken": False, "containers": [
+               {"name": name, "image": image, "imagePullPolicy": "IfNotPresent", **options}]}})
+    apply({"apiVersion": "v1", "kind": "Service", "metadata": {"name": name},
+           "spec": {"selector": {"lab": name}, "ports": [{"port": port}]}})
+
+
+def mount(name):
+    return {"name": name, "mountPath": "/lab", "readOnly": True}
+
+
+def source():
+    pod("source", "alpine/git:v2.47.2", 9418,
+        readinessProbe={"tcpSocket": {"port": 9418}, "periodSeconds": 2}, command=["sh", "-ec",
+        "apk add --no-cache git-daemon && git init --bare /tmp/core.git && "
+        "exec git daemon --verbose --export-all --base-path=/tmp /tmp/core.git"])
+
+
+def setup():
+    password = secrets.token_hex(20)
+    data = {key: secrets.token_hex(32) for key in
+            ("ACCOUNT_JWT_SECRET", "CATALOG_INTERNAL_TOKEN", "DOCUMENT_INTERNAL_TOKEN", "ASSISTANT_TOOLS_TOKEN")}
+    data["SPRING_DATASOURCE_PASSWORD"] = password
+    kube("create", "-f", "-", data=json.dumps({"apiVersion": "v1", "kind": "Secret",
+         "metadata": {"name": "core-runtime"}, "stringData": data}).encode())
+    pod("core-mysql", "mysql:8.4", 3306, env=[
+        {"name": "MYSQL_RANDOM_ROOT_PASSWORD", "value": "yes"},
+        {"name": "MYSQL_DATABASE", "value": "govbiz_core"}, {"name": "MYSQL_USER", "value": "govbiz_core"},
+        {"name": "MYSQL_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "core-runtime",
+         "key": "SPRING_DATASOURCE_PASSWORD"}}}])
+    pod("redis", "redis:7.4", 6379)
+    source()
+    apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "probe"},
+           "data": {"probe.py": (HERE / "probe.py").read_text()}})
+    config = {"global": {"scrape_interval": "2s", "scrape_timeout": "1s"},
+              "scrape_configs": [{"job_name": "core-canary", "static_configs": [{"targets": ["preview:9091"]}]}]}
+    apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "metrics"},
+           "data": {"prometheus.yml": yaml.safe_dump(config)}})
+    apply({"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "prometheus", "labels": {"lab": "prometheus"}},
+           "spec": {"automountServiceAccountToken": False, "volumes": [
+               {"name": "metrics", "configMap": {"name": "metrics"}}],
+               "containers": [{"name": "prometheus", "image": "prom/prometheus:v3.5.0",
+                               "args": ["--config.file=/lab/prometheus.yml", "--storage.tsdb.path=/tmp/data"],
+                               "volumeMounts": [mount("metrics")]}]}})
+    apply({"apiVersion": "v1", "kind": "Service", "metadata": {"name": "prometheus"},
+           "spec": {"selector": {"lab": "prometheus"}, "ports": [{"port": 9090}]}})
+    init_repo()
+
+
+def init_repo():
+    kube("wait", "--for=condition=Ready", "pod/source", "pod/prometheus", "--timeout=300s")
+    run("git", "init", "-q", "-b", "main", str(REPO))
+    run("git", "init", "-q", "--bare", str(REMOTE))
+    (REPO / "app").mkdir()
+    print("Test dependencies installed", flush=True)
+
+def manifests(case, image):
+    base = ROOT / "infrastructure/gitops/applications/base/core-service"
+    rollout = yaml.safe_load((base / "deployment.yaml").read_text())
+    rollout.update(apiVersion="argoproj.io/v1alpha1", kind="Rollout")
+    spec = rollout["spec"]
+    spec["replicas"] = 2
+    spec["strategy"] = {"canary": {
+        "canaryService": "preview", "maxSurge": 1, "maxUnavailable": 0,
+        "steps": [{"setWeight": 50}, {"pause": {"duration": "45s"}},
+                  {"analysis": {"templates": [{"templateName": "core-quality"}],
+                                "args": [{"name": "scenario", "value": case}]}},
+                  {"setWeight": 100}]}}
+    pod_spec = spec["template"]["spec"]
+    pod_spec["enableServiceLinks"] = False
+    core = pod_spec["containers"][0]
+    core.update(image=image, imagePullPolicy="Never", envFrom=[{"secretRef": {"name": "core-runtime"}}])
+    for env in core["env"]:
+        if env["name"] in ("LANGFUSE_ENABLED", "CATALOG_PROJECTION_ENABLED"):
+            env["value"] = "false"
+    pod_spec["volumes"].append({"name": "probe", "configMap": {"name": "probe"}})
+    pod_spec["containers"].append({
+        "name": "probe", "image": "python:3.12-alpine", "command": ["python", "-B", "/lab/probe.py"],
+        "volumeMounts": [mount("probe")], "env": [{"name": "CASE", "value": case}],
+        "readinessProbe": {"tcpSocket": {"port": 9091}, "periodSeconds": 2}})
+    service = yaml.safe_load((base / "service.yaml").read_text())
+    service["spec"]["ports"][0]["targetPort"] = 9091
+    preview = yaml.safe_load((base / "service.yaml").read_text())
+    preview["metadata"]["name"] = "preview"
+    preview["spec"]["ports"] = [{"port": 9091, "targetPort": 9091}]
+    return [service, preview, yaml.safe_load((HERE / "analysis.yaml").read_text()), rollout]
+
+
+def app():
+    return json.loads(kube("get", "application", APP, "-ojson", ns="argocd"))
+
+
+def register():
+    apply({"apiVersion": "argoproj.io/v1alpha1", "kind": "AppProject", "metadata": {"name": APP},
+           "spec": {"sourceRepos": [URL], "destinations": [{"server": "https://kubernetes.default.svc",
+                                                             "namespace": NS}]}}, ns="argocd")
+    apply({"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+           "metadata": {"name": APP, "namespace": "argocd"},
+           "spec": {"project": APP, "destination": {"server": "https://kubernetes.default.svc", "namespace": NS},
+                    "source": {"repoURL": URL, "path": "app", "tagPrefix": APP + "/",
+                               "targetRevision": ">=1.0.0 <2.0.0"},
+                    "ignoreDifferences": [{"group": "", "kind": "Service", "name": "preview",
+                                           "jsonPointers": ["/spec/selector/rollouts-pod-template-hash"]}],
+                    "syncPolicy": {"automated": {"enabled": True, "prune": False, "selfHeal": False}}}},
+          ns="argocd")
+
+
+def git(*args):
+    return run("git", *args, cwd=REPO)
+
+
+def commit(case, run_id, base="", previous=None):
+    tag = gitops.release_tag(run_id, 2 if previous else 1)
+    image = IMAGE if case == "baseline" else os.environ["LAB_NAME"] + ":candidate"
+    if previous:
+        git("restore", "--source", previous, "--", "app")
+    else:
+        (REPO / "app/core.yaml").write_text(yaml.safe_dump_all(manifests(case, image)))
+    record = {"tag": tag, "sourceSha": run("git", "-C", str(ROOT), "rev-parse", "HEAD"),
+              "selection": {"deploy": [CORE], "baselines": {CORE: base}}, "images": {CORE: image}, "case": case}
+    (REPO / "release-record.json").write_text(json.dumps(record))
+    git("add", "app", "release-record.json")
+    git("-c", "user.name=kind", "-c", "user.email=kind@localhost", "commit", "-qm", tag)
+    return dict(record, gitopsRevision=git("rev-parse", "HEAD"))
+
+
+# Capture the real tag publisher before installing the lab mirror.
+point_services = gitops.point_services
+
+
+def publish(record, services=(CORE,), before_push=None):
+    def verify_local(names):
+        gitops.release.require(list(names) == [CORE] and git("rev-parse", "HEAD") == record["gitopsRevision"],
+                               "Unexpected test revision")
+    point_services(record, services, before_push=before_push or verify_local)
+    git("tag", APP + "/" + record["tag"].removeprefix(gitops.TAG_PREFIX), record["gitopsRevision"])
+    bundle = WORK / "release.bundle"
+    git("bundle", "create", str(bundle), "--all")
+    # Only the disposable Git daemon can see this bundle. No push to GitHub.
+    kube("exec", "-i", "source", "--", "sh", "-ec",
+         "cat > /tmp/release.bundle; git --git-dir=/tmp/core.git fetch /tmp/release.bundle 'refs/tags/*:refs/tags/*' "
+         "refs/heads/main:refs/heads/main; git --git-dir=/tmp/core.git symbolic-ref HEAD refs/heads/main",
+         data=bundle.read_bytes())
+    if record["selection"]["baselines"][CORE]:
+        kube("annotate", "application", APP, "argocd.argoproj.io/refresh=hard", "--overwrite", ns="argocd")
+    else:
+        register()
+    print(record["case"], record["tag"], record["gitopsRevision"], flush=True)
+
+
+def isolated():
+    name = os.environ["LAB_NAME"]
+    if (not name.startswith("govbiz-proof-") or not WORK.is_absolute() or IMAGE != name + ":core"
+            or os.environ["KUBECONFIG"] != str(WORK / "kubeconfig")
+            or run("kubectl", "config", "current-context") != "kind-" + name
+            or kube("get", "nodes", "-oname") != "node/" + name + "-control-plane"):
+        raise RuntimeError("Expected disposable kind cluster")
+    return patch.multiple(gitops, ROOT=REPO, Fork=lambda _: SimpleNamespace(url=str(REMOTE)))
+
+
+def rollout():
+    return json.loads(kube("get", "rollout", CORE, "-ojson")).get("status") or {}
+
+
+def healthy(revision):
+    current = app()
+    status = current.get("status") or {}
+    sync = status.get("sync", {})
+    operation = status.get("operationState") or {}
+    return (sync.get("revision") == revision and sync.get("status") == "Synced"
+            and operation.get("phase") == "Succeeded"
+            and operation.get("syncResult", {}).get("revision") == revision
+            and gitops.application_health(current) == "Healthy"
+            and rollout().get("phase") == "Healthy")
+
+
+def check_failed(name, revision, *, timed_out):
+    current = app()
+    return (name == CORE and current["spec"]["source"]["repoURL"] == URL
+            and gitops.operation_failed(current, revision, timed_out=timed_out))
+
+
+def check_source(sha, checks):
+    gitops.release.require(sha == run("git", "-C", str(ROOT), "rev-parse", "HEAD"), "Source changed")
+
+
+def recover(record, number):
+    base = record["selection"]["baselines"][CORE]
+
+    def baseline(name, revision):
+        previous = gitops.read_release_record(revision)
+        gitops.release.require(name == CORE and revision == base and previous["images"][name] == IMAGE,
+                               "Wrong baseline")
+        run("docker", "exec", os.environ["LAB_NAME"] + "-control-plane", "crictl", "inspecti", IMAGE)
+        return previous
+
+    def restore(name, failed, previous, tag, images, recovery):
+        gitops.release.require(images == previous["images"], "Incorrect recovery image")
+        restored = commit(previous["case"], number, failed["gitopsRevision"], previous=base)
+        gitops.release.require(restored["tag"] == tag and not git("diff", base, "HEAD", "--", "app"),
+                               "Recovery must restore the exact application tree")
+        return restored
+
+    def check_owner(names, snapshot):
+        current = app()
+        gitops.release.require(names == [CORE] and current["spec"]["project"] == APP
+                               and current["spec"]["source"]["repoURL"] == URL, "Wrong application owner")
+
+    # Keep the EKS rollback decision, immutable tag publication and supersession guards.
+    # Substitute the lab's Git URL, Rollout readiness and local image/source checks.
+    with patch.dict(os.environ, GITHUB_RUN_ID=str(number), GITHUB_RUN_ATTEMPT="1"), patch.multiple(
+        gitops, failed_revision=check_failed, recovery_baseline=baseline, recovery_record=restore,
+        point_services=publish, check_installation=check_owner, confirm_ci=check_source,
+        service_ready=lambda name, restored, settings: healthy(restored["gitopsRevision"]),
+    ):
+        gitops.rollback_service(CORE, record, [], {}, WORK / "release.json", "ARGO_SYNC_TIMEOUT")
+    report = json.loads((WORK / "rollback-core-service.json").read_text())
+    gitops.release.require(report["state"] == "verified" and report["baseline"] == base, "Rollback not verified")
+    return report
+
+
+def request(service, count):
+    code = """
+import concurrent.futures, sys, urllib.request, urllib.error, collections, json
+def call(_):
+    try:
+        with urllib.request.urlopen('http://' + sys.argv[1] + '/api/v1/health', timeout=7) as r:
+            return r.status if json.load(r)['status']=='up' else 0
+    except urllib.error.HTTPError as e:
+        return e.code
+with concurrent.futures.ThreadPoolExecutor(12) as pool:
+    print(json.dumps(collections.Counter(pool.map(call, range(int(sys.argv[2]))))))
+"""
+    pods = json.loads(kube("get", "pods", "-l", "app.kubernetes.io/name=core-service", "-ojson"))["items"]
+    name = next(p["metadata"]["name"] for p in pods if "deletionTimestamp" not in p["metadata"]
+                and any(c["type"] == "Ready" and c["status"] == "True" for c in p["status"]["conditions"]))
+    return json.loads(kube("exec", name, "-c", "probe", "--", "python", "-c", code, service, str(count)))
+
+
+def analysis(case):
+    runs = json.loads(kube("get", "analysisruns", "-ojson"))["items"]
+    for item in runs:
+        if item["spec"]["args"][0]["value"] == case:
+            status = item.get("status", {})
+            if status.get("phase") in ("Successful", "Failed", "Error", "Inconclusive"):
+                return status
+
+
+def image_ids():
+    pods = json.loads(kube("get", "pods", "-l", "app.kubernetes.io/name=core-service", "-ojson"))["items"]
+    return {c["imageID"] for p in pods if "deletionTimestamp" not in p["metadata"]
+            for c in p["status"].get("containerStatuses", []) if c["name"] == CORE and c["ready"]}
+
+
+def scenario(case, number):
+    _, base = gitops.latest_services([CORE])[CORE]
+    wait(lambda: healthy(base), 480)
+    previous = rollout()["stableRS"]
+    original, = image_ids()
+    record = commit(case, number, base)
+    publish(record)
+    revision = record["gitopsRevision"]
+    wait(lambda: rollout().get("pauseConditions") and app()["status"]["sync"]["revision"] == revision)
+    candidate, = image_ids() - {original}
+    started = time.monotonic()
+    responses = request("preview:9091", 100)
+    print(case, responses, flush=True)
+    status = wait(lambda: analysis(case), 120)
+    detected = time.monotonic()
+    print(status["phase"], status["metricResults"], flush=True)
+    measurement = status["metricResults"][0]["measurements"][-1]
+    value, = json.loads(measurement["value"])
+    gitops.release.require(responses == {"503" if case == "error" else "200": 100}, "Unexpected Core responses")
+    result = {"scenario": case, "revision": revision, "responses": responses,
+              "quality": value, "analysis": status["phase"], "detectionSeconds": round(detected-started, 2)}
+    if case == "good":
+        gitops.release.require(status["phase"] == "Successful" and 0 <= value <= 0.05, "Promotion failed")
+        wait(lambda: healthy(revision))
+        gitops.release.require(rollout()["stableRS"] != previous, "Candidate not promoted")
+    else:
+        gitops.release.require(status["phase"] == "Failed" and value > 0.05, "Expected quality failure")
+        # Exercise the production timeout branch with a short lab deadline. A
+        # healthy recovery or a superseding revision must never trigger a tag.
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            gitops.release.require(not healthy(revision), "Failed candidate unexpectedly healthy")
+            time.sleep(2)
+        wait(lambda: rollout()["phase"] == "Degraded" and check_failed(CORE, revision, timed_out=True), 90)
+        result["rollback"] = recover(record, number)
+        gitops.release.require(rollout()["stableRS"] == previous, "Stable revision changed")
+    result["postCheck"] = request("core-service:8080", 10)
+    gitops.release.require(result["postCheck"] == {"200": 10}, "Core failed after rollout")
+    expected = candidate if case == "good" else original
+    wait(lambda: image_ids() == {expected}, 120)
+    result.update(original=original, candidate=candidate, final=expected)
+    result["totalSeconds"] = round(time.monotonic()-started, 2)
+    print(json.dumps(result), flush=True)
+    (WORK / f"{case}.json").write_text(json.dumps(result, indent=2))
+
+
+
+if __name__ == "__main__":
+    with isolated():
+        setup()
+        publish(commit("baseline", 1))
+        for number, case in enumerate(("error", "slow", "good"), 2):
+            scenario(case, number)

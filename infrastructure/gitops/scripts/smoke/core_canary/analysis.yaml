@@ -1,0 +1,25 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: core-quality
+  namespace: govbiz-msa
+spec:
+  args:
+    - name: scenario
+  metrics:
+    - name: quality
+      interval: 5s
+      count: 1
+      failureLimit: 0
+      inconclusiveLimit: 0
+      successCondition: len(result) == 1 && result[0] >= 0 && result[0] <= 0.05
+      failureCondition: len(result) != 1 || result[0] < 0 || result[0] > 0.05
+      provider:
+        prometheus:
+          address: http://prometheus.govbiz-msa.svc:9090
+          query: |
+            (
+              max({__name__=~"core_probe_errors|core_probe_slow",scenario="{{args.scenario}}"})
+              /
+              max(core_probe_samples{scenario="{{args.scenario}}"} >= 100)
+            ) or vector(-1)

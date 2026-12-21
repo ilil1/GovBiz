@@ -19,6 +19,8 @@ EKS는 서비스마다 Kustomize Overlay와 Argo CD Application이 하나씩 있
 [EKS 배포 도구](../eks/scripts/gitops.py)는 기존 설치 확인에서는 Kustomize를 실행하지 않습니다. 태그 생성 시 배포 대상의 원본만 서비스별로 렌더링하고 같은 입력의 결과를 재사용합니다. 평가 실행기 단독 배포는 두 훅을 생성하기 위해 Ops 원본이 추가로 필요합니다. 이때 Ops는 재배포하지 않습니다. 이미지 digest와 훅을 반영한 최종 배포 설정은 선택한 서비스별로 한 번씩 렌더링해 검증합니다.
 [로컬](applications/overlays/local/kustomization.yaml)은 웹을 포함한 6개 Deployment를 한 Application으로 관리합니다.
 
+[Core Canary와 자동 롤백 실증](docs/core-canary.md)은 별도 kind 클러스터에서 Prometheus와 Argo Rollouts로 오류·지연·정상 응답을 판정합니다. EKS와 개발용 로컬 배포에는 적용하지 않습니다.
+
 저장소 루트에서 다음 명령으로 Core의 배포 구성을 확인할 수 있습니다.
 
 ```bash

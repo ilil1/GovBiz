@@ -1,0 +1,63 @@
+name: Core canary on disposable kind
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &canary-paths
+      - .github/workflows/core-canary.yml
+      - backend/core-service/src/main/**
+      - backend/core-service/*.gradle.kts
+      - backend/core-service/gradle/**
+      - backend/core-service/Dockerfile
+      - infrastructure/gitops/scripts/smoke/core_canary/**
+      - infrastructure/gitops/applications/base/core-service/**
+      - infrastructure/gitops/kind/local.yaml
+      - infrastructure/eks/scripts/gitops.py
+      - infrastructure/gitops/tests/test_core_canary.py
+  pull_request:
+    paths: *canary-paths
+
+permissions:
+  contents: read
+
+jobs:
+  kind-canary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install test tools
+        run: |
+          set -euo pipefail
+          python3 -m pip install -r infrastructure/gitops/scripts/requirements.txt
+          cd "$RUNNER_TEMP"
+          url=https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          curl -fsSLO "$url"
+          curl -fsSLO "$url.sha256sum"
+          sha256sum --check kind-linux-amd64.sha256sum
+          install -m 755 kind-linux-amd64 kind
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - id: lab
+        name: Verify 503, slow 200, rollback tags and successful promotion
+        run: bash infrastructure/gitops/scripts/smoke/core_canary/run.sh
+      - name: Save only non-secret test evidence
+        if: always() && steps.lab.outputs.results != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: core-canary
+          path: |
+            ${{ steps.lab.outputs.results }}/error.json
+            ${{ steps.lab.outputs.results }}/slow.json
+            ${{ steps.lab.outputs.results }}/good.json
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Never use the developer's kubeconfig or Git remote.
+set -euo pipefail
+cd "$(dirname "$0")"
+root=$(git rev-parse --show-toplevel)
+export LAB_ROOT="$(mktemp -d)"
+export LAB_NAME="govbiz-proof-$(python3 -c 'import secrets; print(secrets.token_hex(5))')"
+export KUBECONFIG="$LAB_ROOT/kubeconfig" LAB_IMAGE="$LAB_NAME:core"
+echo "Test evidence: $LAB_ROOT"
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "results=$LAB_ROOT" >> "$GITHUB_OUTPUT"; fi
+kind version | grep -F v0.33.0
+python3 -c 'import yaml'
+docker info >/dev/null
+fetch() {
+  curl -fsSL --retry 3 "$1" -o "$LAB_ROOT/$2"
+  python3 - "$LAB_ROOT/$2" "$3" <<'PY'
+import hashlib, sys
+from pathlib import Path
+if hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest() != sys.argv[2]:
+    sys.exit("Controller manifest checksum mismatch")
+PY
+}
+fetch https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/manifests/core-install.yaml argo.yaml 1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448
+fetch https://github.com/argoproj/argo-rollouts/releases/download/v1.8.3/install.yaml rollout.yaml 6f4f581dab41450ca623a03d246156fa7fa79901f7f01693c5df66f7557fc145
+if [[ -n "${JAVA_HOME:-}" ]]; then
+  # The local JDK can reuse the developer's Gradle cache.
+  (cd "$root/backend/core-service" && ./gradlew bootJar --no-daemon)
+  jar=$(find "$root/backend/core-service/build/libs" -name '*.jar' ! -name '*-plain.jar')
+  mkdir "$LAB_ROOT/build"
+  cp "$jar" "$LAB_ROOT/build/core.jar"
+  printf 'FROM eclipse-temurin:21-jdk-jammy\nCOPY core.jar /app.jar\nUSER 10001\nENTRYPOINT ["java","-jar","/app.jar"]\n' |
+    docker build -f - -t "$LAB_IMAGE" "$LAB_ROOT/build"
+else
+  docker build -t "$LAB_IMAGE" "$root/backend/core-service"
+fi
+cleanup() {
+  kind delete cluster --name "$LAB_NAME" --kubeconfig "$KUBECONFIG"
+  docker image rm "$LAB_IMAGE" "$LAB_NAME:candidate"
+}
+kind create cluster --name "$LAB_NAME" --config ../../../kind/local.yaml --kubeconfig "$KUBECONFIG" --wait 180s
+trap cleanup EXIT
+test "$(kubectl config current-context)" = "kind-$LAB_NAME"
+for ns in argocd argo-rollouts govbiz-msa; do kubectl create namespace "$ns"; done
+kubectl apply -n argocd --server-side -f "$LAB_ROOT/argo.yaml"
+kubectl apply -n argo-rollouts --server-side -f "$LAB_ROOT/rollout.yaml"
+printf 'FROM %s\nLABEL govbiz.kind.scenario="candidate"\n' "$LAB_IMAGE" | docker build -t "$LAB_NAME:candidate" -
+platform=$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}')
+docker image save --platform "$platform" "$LAB_IMAGE" "$LAB_NAME:candidate" |
+  docker exec -i "$LAB_NAME-control-plane" ctr -n k8s.io images import --platform "$platform" -
+kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=300s
+kubectl -n argo-rollouts rollout status deployment/argo-rollouts --timeout=300s
+python3 -Bu lab.py
