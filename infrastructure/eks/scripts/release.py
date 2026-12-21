@@ -119,6 +119,12 @@ def authority():
     return fork
 
 
+def check_head(sha):
+    """Planning and build preparation consume the gate's SHA. Writes still require check()."""
+    require(gate.current_source(sha, authority(), get=gate.api),
+            "Source superseded; deploy the latest tested main")
+
+
 def check(sha, get=gate.api, *, evidence=None):
     fork = authority()
     require(gate.valid_sha(sha), "A full source SHA is required")
@@ -170,9 +176,9 @@ def last_verified_run(get=gate.api):
                     return run
             elif jobs["pre-build-check"]["conclusion"] == "success":
                 return run
-            if jobs.get("docs-only", {}).get("conclusion") != "success":
+            if jobs.get("backend-reuse", {}).get("conclusion") != "success":
                 return None
-            # A docs-only success is evidence for deduplication, not a fresh cluster check.
+            # A reused receipt is evidence for deduplication, not a fresh cluster check.
             if run["head_sha"] == os.environ["GITHUB_SHA"]:
                 return run
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
@@ -332,8 +338,11 @@ def validate_selection(plan, sha):
             "Invalid service selection")
 
 
-def publish(sha, output, plan=None, *, target=None):
-    check(sha)
+def publish(sha, output, plan=None, *, target=None, gated_build=False):
+    if gated_build:
+        check_head(sha)
+    else:
+        check(sha)
     account, region, cluster = target or settings()
     registry = f"{account}.dkr.ecr.{region}.amazonaws.com"
     require(
@@ -477,7 +486,6 @@ def promote_web(sha, deployment_url):
         and not url.fragment,
         "Expected one Vercel deployment URL",
     )
-    check(sha)
     deployment = vercel_api(
         "/v13/deployments/" + quote(url.netloc, safe=""), team, token
     )

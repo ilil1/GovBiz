@@ -469,10 +469,11 @@ def check_installation(services=ORDER, *, snapshot=None):
         )
 
 
-def preflight():
+def preflight(*, permissions_only=False):
     target = connect()
-    snapshot = {}
-    check_installation(snapshot=snapshot)
+    snapshot = None if permissions_only else {}
+    if not permissions_only:
+        check_installation(snapshot=snapshot)
     forbidden = []
     for namespace, name, _ in release.TARGETS:
         for verb in ("patch", "update", "delete"):
@@ -1253,7 +1254,7 @@ def pending_runner(sha, plan):
     return {**previous, "gitopsRevision": revision}
 
 
-def verify_deployed(sha, plan, records, settings):
+def verify_deployed(sha, plan, records, settings, *, just_verified=None):
     """Recheck previously successful services too when completing a partial release."""
     if not records and not plan["gateway"]["changed"]:
         latest = backend_tags()
@@ -1265,6 +1266,8 @@ def verify_deployed(sha, plan, records, settings):
         if name in records:
             record = records[name]
             release.require(revision == record["gitopsRevision"], "Service tag changed during rollout")
+            if name == just_verified:
+                continue
         else:
             release.require(revision == plan["baselines"][name], "Previous service tag changed")
             record = json.loads(git_bytes(ROOT, "show", revision + ":release-record.json"))
@@ -1577,27 +1580,30 @@ def gateway_changed(sha, previous):
     )
 
 
-def documentation_only(sha, plan, latest):
+def verified_baseline(sha, latest):
+    """Only an automatic first attempt may carry forward a completed release."""
     base = os.environ.get("VERIFIED_SHA", "")
     verified = os.environ.get("VERIFIED_RUN", "")
     if (os.environ.get("GITHUB_EVENT_NAME") != "workflow_run" or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
-            or not release.gate.valid_sha(base) or not verified.isdecimal() or deploy_required(plan)
+            or not release.gate.valid_sha(base) or not verified.isdecimal()
+            or not 0 < int(verified) < int(os.environ["GITHUB_RUN_ID"])
             or any(version[0] > int(verified) for version, _ in latest.values())):
-        return False
-    if subprocess.run(["git", "merge-base", "--is-ancestor", base, sha], cwd=ROOT).returncode:
-        return False
-    paths = git_bytes(ROOT, "diff", "--name-only", "--no-renames", "-z", base, sha, "--").split(b"\0")[:-1]
-    return bool(paths) and all(path == b"README.md" or (
-        path.startswith((b"docs/", b"infrastructure/gitops/docs/", b"infrastructure/eks/docs/"))
-        and path.endswith((b".md", b".png", b".jpg", b".svg"))) for path in paths)
+        return None
+    if subprocess.run(["git", "merge-base", "--is-ancestor", base, sha], cwd=ROOT,
+                      stderr=subprocess.DEVNULL).returncode:
+        return None
+    return {"sha": base, "run": int(verified),
+            "versions": {name: list(version) for name, (version, _) in latest.items()}}
 
 
-def verify_documentation(sha, plan, receipt):
+def reuse_backend(sha, plan, receipt):
     check_checkout(sha)
     release.check(sha)
     release.validate_selection(plan, sha)
     latest = backend_tags()
-    release.require(documentation_only(sha, plan, latest) and plan["reuse"] == plan["installed"],
+    proof = verified_baseline(sha, latest)
+    release.require(proof and plan.get("verifiedBaseline") == proof and not deploy_required(plan)
+                    and not plan["build"] and plan["reuse"] == plan["installed"],
                     "Cannot reuse the previous deployment")
     check_baselines(plan, ORDER, latest=latest)
     check_gateway_tag(plan["gateway"], latest["api-gateway"])
@@ -1606,22 +1612,25 @@ def verify_documentation(sha, plan, receipt):
                           os.environ["AWS_REGION"], os.environ["EKS_CLUSTER_NAME"])
     record = json.loads(receipt.read_text())
     validate_record(record, sha)
-    record["verifiedByRun"] = int(os.environ["VERIFIED_RUN"])
+    record["verifiedByRun"] = proof["run"]
     receipt.write_bytes(encoded(record))
 
 
 def backend_plan(sha):
     """Plan from immutable Git records without AWS credentials or cluster access."""
     check_checkout(sha)
-    release.check(sha)
+    release.check_head(sha)
     release.require(not bootstrap_release(), "Unexpected release target")
     latest = backend_tags()
     plan = selection(sha, latest)
     version, previous = latest["api-gateway"]
     plan["gateway"] = {"changed": gateway_changed(sha, previous),
                        "version": list(version), "sha": previous}
-    if documentation_only(sha, plan, latest):
-        plan["docsOnly"] = True
+    proof = verified_baseline(sha, latest)
+    if proof:
+        plan["verifiedBaseline"] = proof
+        if not deploy_required(plan):
+            pending_runner(sha, plan)
     return plan
 
 
@@ -1648,9 +1657,17 @@ def check_live_plan(sha, plan, snapshot=None):
 def build_images(sha, receipt, plan, *, snapshot=None, target=None):
     check_checkout(sha)
     release.require(plan["build"], "No images selected for build")
-    check_live_plan(sha, plan, snapshot)
-    check_gateway_tag(plan["gateway"], backend_baselines(plan))
-    release.publish(sha, receipt, plan, target=target)
+    release.validate_selection(plan, sha)
+    latest = backend_tags()
+    if (snapshot is None and plan.get("verifiedBaseline")
+            and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"):
+        release.require(verified_baseline(sha, latest) == plan["verifiedBaseline"],
+                        "Build baseline changed since planning")
+    else:
+        check_live_plan(sha, plan, snapshot)
+    check_baselines(plan, ORDER, latest=latest)
+    check_gateway_tag(plan["gateway"], latest["api-gateway"])
+    release.publish(sha, receipt, plan, target=target, gated_build=True)
 
 
 def checked_receipt(sha, receipt, plan, *, snapshot=None, target=None):
@@ -1736,7 +1753,12 @@ def deploy_services(sha, plan, images, receipt):
         records = {key: task.result() for key, task in tasks.items()}
         if gateway:
             gateway_task.result()
-    verify_deployed(sha, plan, {name: records[g[0]] for g in groups for name in g}, settings)
+    # Only a single independent service returns directly from a successful rollout.
+    # A peer, a Gateway, or a retry can leave a gap that requires a fresh read.
+    single = (len(selected) == 1 and not pair and not gateway and not retry
+              and os.environ.get("GITHUB_RUN_ATTEMPT") == "1")
+    verify_deployed(sha, plan, {name: records[g[0]] for g in groups for name in g}, settings,
+                    just_verified=selected[0] if single else None)
     print(json.dumps({"event": "eks_gitops_checkpoint", "stage": "wait.argo_verified",
                       "services": selected}), flush=True)
     with diagnostic_stage("wait.final_ci"):
@@ -1745,16 +1767,16 @@ def deploy_services(sha, plan, images, receipt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("plan", "docs-only", "verify-unchanged", "preflight", "build", "bootstrap",
+    parser.add_argument("command", choices=("plan", "backend-reuse", "verify-unchanged", "preflight", "build", "bootstrap",
                                             "deploy", "gateway", "pre-build-check", "final-health-check"))
     parser.add_argument("--sha", required=True)
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--check-web", action="store_true")
     args = parser.parse_args()
-    if args.command in ("preflight", "build", "deploy", "docs-only", "verify-unchanged") and not args.plan:
+    if args.command in ("preflight", "build", "deploy", "backend-reuse", "verify-unchanged") and not args.plan:
         parser.error(args.command + " requires --plan")
-    if args.command in ("build", "bootstrap", "deploy", "gateway", "docs-only", "verify-unchanged") and not args.receipt:
+    if args.command in ("build", "bootstrap", "deploy", "gateway", "backend-reuse", "verify-unchanged") and not args.receipt:
         parser.error(args.command + " requires --receipt")
     with diagnostic_stage(args.command):
         if args.command == "final-health-check":
@@ -1763,12 +1785,17 @@ def main():
             deploy_gateway(args.sha, args.receipt)
         elif args.command == "pre-build-check":
             pre_build_check(args.sha)
-        elif args.command == "docs-only":
-            verify_documentation(args.sha, json.loads(args.plan.read_text()), args.receipt)
+        elif args.command == "backend-reuse":
+            reuse_backend(args.sha, json.loads(args.plan.read_text()), args.receipt)
         elif args.command == "plan":
             plan = backend_plan(args.sha)
-            outputs = {"plan": plan, "gateway_changed": plan["gateway"]["changed"], "docs_only": plan.get("docsOnly", False), "build_required": bool(plan["build"]),
-                       "deploy_required": deploy_required(plan)}
+            outputs = {
+                "plan": plan,
+                "gateway_changed": plan["gateway"]["changed"],
+                "reuse_verified": bool(plan.get("verifiedBaseline")) and not deploy_required(plan),
+                "build_required": bool(plan["build"]),
+                "deploy_required": deploy_required(plan),
+            }
             print(json.dumps({key: plan[key] for key in ("build", "deploy", "gateway")}))
             with open(os.environ["GITHUB_OUTPUT"], "a") as output:
                 for key, value in outputs.items():
@@ -1779,8 +1806,13 @@ def main():
             args.plan.write_bytes(encoded(plan))
             print(json.dumps({key: plan[key] for key in ("build", "deploy")}))
         else:
+            plan = None if args.command == "bootstrap" else json.loads(args.plan.read_text())
             with diagnostic_stage("preflight"):
-                snapshot, target = preflight()
+                if (args.command == "build" and plan.get("verifiedBaseline")
+                        and os.environ.get("GITHUB_RUN_ATTEMPT") == "1"):
+                    snapshot, target = preflight(permissions_only=True)
+                else:
+                    snapshot, target = preflight()
             release.require(bootstrap_release() == (args.command == "bootstrap"), "Unexpected release target")
             if args.command == "bootstrap":
                 check_checkout(args.sha)
@@ -1788,7 +1820,6 @@ def main():
                 publish(args.sha, args.receipt)
                 wait(args.sha, args.receipt, connected=True)
                 return
-            plan = json.loads(args.plan.read_text())
             release.require(type(plan["gateway"]["changed"]) is bool, "Invalid Gateway plan")
             if args.command == "deploy":
                 deploy(args.sha, args.receipt, plan, snapshot=snapshot, target=target)

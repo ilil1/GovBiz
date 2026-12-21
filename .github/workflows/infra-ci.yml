@@ -192,7 +192,7 @@ jobs:
           grep -Fq -- 'build,bootstrap,deploy' <<< "$release_usage"
           grep -Fq -- 'gateway' <<< "$release_usage"
           grep -Fq -- 'web-plan' <<< "$(python -B ../eks/scripts/release.py --help)"
-          grep -Fq -- 'docs-only' <<< "$release_usage"
+          grep -Fq -- 'backend-reuse' <<< "$release_usage"
           grep -Fq -- '--check-web' <<< "$release_usage"
           grep -Fq -- 'verify-unchanged' <<< "$release_usage"
           grep -Fq -- 'pre-build-check' <<< "$release_usage"

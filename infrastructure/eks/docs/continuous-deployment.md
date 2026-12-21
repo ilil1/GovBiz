@@ -71,13 +71,7 @@ flowchart LR
     U & V -->|빌드 또는 업로드 실패| AB
     IMG --> BOTH{업무·평가 5개 또는 Gateway 변경 여부}
     BOTH -->|있음| BD[backend-deploy]
-    BOTH -->|없음| DOC{문서만 변경 · 기존 검증 재사용 가능}
-    WP --> DOC
-    DOC -->|예| DS[docs-only · 태그와 기록 재확인]
-    DS -->|성공| END
-    DS -->|실패| AB
-    DOC -->|아니요| SKIP[백엔드 빌드와 배포 생략]
-    SKIP --> W
+    BOTH -->|없음| W
     P -->|있음| D{함께 변경된 Ops와 실행기인가}
     D -->|아니요| E[해당 서비스만 설정 검증 · 태그 발행]
     E -->|Core| F[Core 동기화]
@@ -107,7 +101,11 @@ flowchart LR
     W --> WEB{웹 배포 필요}
     WP --> WEB
     WEB -->|아니요| REC{업무·Gateway 배포 생략}
-    REC -->|예| BV[backend-verify · 기록과 재시도 검증]
+    REC -->|예| REUSE{이전 성공 기록과 6개 태그 일치}
+    REUSE -->|자동 첫 시도 · 재사용 가능| DS[backend-reuse · Git 기록 재확인]
+    DS -->|성공| END
+    DS -->|태그 변경 또는 미완료 배포| AB
+    REUSE -->|새 검증 필요| BV[backend-verify · EKS 실측과 재시도 검증]
     BV -->|성공| END
     BV -->|실패| AB
     REC -->|아니요| END
@@ -147,23 +145,27 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 일반 배포는 `gate` 통과 후 GitHub-hosted Runner에서 `platform-publish`, `backend-plan`, `web-plan`을 병렬로 시작한다. `web-plan`은 Vercel 운영 배포의 SHA와 이번 SHA를 웹 소스 묶음에 포함되는 경로(`WEB_PATHS`)로 비교한다. 웹·공유 패키지·빌드 입력이 같으면 `pre-build-check`, `web-build`, `final-health-check`, `web-promote`를 생략한다. 운영 SHA를 확인할 수 없으면 빌드하고, Vercel 조회 오류나 프로젝트 불일치 시에는 전환을 차단한다. 환경변수만 바꾼 경우 수동 `target=all`과 `force_web=true`로 다시 빌드할 수 있다.
 
-`backend-plan`은 AWS와 EKS에 접속하지 않는다. 각 서비스의 최신 배포 태그에서 `release-record.json`을 읽고 소스 SHA, 배포 환경, 이미지 digest를 확인한다. 변경 대상과 DB 하위 호환성을 한 번만 판단하고 Job Output으로 `plan`, `build_required`, `deploy_required`, `gateway_changed`, `docs_only`를 전달한다.
+`backend-plan`은 AWS와 EKS에 접속하지 않는다. 각 서비스의 최신 배포 태그에서 `release-record.json`을 읽고 소스 SHA, 배포 환경, 이미지 digest를 확인한다. 변경 대상과 DB 하위 호환성을 한 번만 판단하고 Job Output으로 `plan`, `build_required`, `deploy_required`, `gateway_changed`, `reuse_verified`를 전달한다. 문서 변경도 같은 기준을 적용하므로 문서 전용 경로를 따로 비교하지 않는다.
 
 | 변경 범위 | backend-build | backend-deploy | 기존 설치와 배포 기록 확인 |
 | --- | --- | --- | --- |
-| 서비스 이미지 입력 또는 공통 의존성 | 실행 | 실행 | 빌드 전과 배포 전 |
+| 서비스 이미지 입력 또는 공통 의존성 | 실행 | 실행 | 빌드 전 Git 기준 확인, 배포 전 EKS 실측 |
 | 서비스 배포 설정 또는 Gateway만 변경 | 생략 | 실행 | 배포 전 |
-| 업무 서비스와 Gateway 변경 없음 | 생략 | 생략 | 웹 배포 시 pre-build-check, 그 외 backend-verify 또는 docs-only |
+| 업무 서비스와 Gateway 변경 없음 | 생략 | 생략 | 웹 배포 시 pre-build-check, 그 외 backend-verify 또는 backend-reuse |
 
 `backend-build`는 `plan.build`에 대상이 있을 때만 CodeBuild에서 실행한다. 재시도 시 동일 SHA의 이미지가 이미 ECR에 있으면 digest를 재사용한다. 이 조회는 CodeBuild에서 수행한다. 이미지 준비가 끝나면 `receipt`를 전달한다.
 
 `backend-deploy`는 `platform-publish`가 성공하고 배포 대상이 있을 때만 실행한다. 빌드가 필요하면 성공한 빌드의 기록과 원래 계획이 일치해야 한다. 빌드가 필요 없으면 계획의 기존 이미지를 EKS와 대조하고 `release.json`을 만든다. `platform-rollout`은 별도로 플랫폼 발행과 Gateway 변경 여부 확인 후 이미지 빌드·업무 배포와 병렬로 실행할 수 있다.
 
-자동 배포 첫 시도에 직전 검증 이후 루트 README.md 또는 docs/, infrastructure/eks/docs/, infrastructure/gitops/docs/의 문서·이미지(.md, .png, .jpg, .svg)만 바뀌었고 웹과 플랫폼에도 배포할 내용이 없으면 `docs-only`가 GitHub 실행기에서 처리한다. 새 배포 태그나 미완료 공동 배포가 없는지 재확인하고 `release.json`에 이전 검증 실행 ID(`verifiedByRun`)를 남긴다. 이 경로는 CodeBuild와 Vercel 빌드를 실행하지 않으며 EKS 상태를 새로 조회하지 않는다. 재확인에 실패하면 중단한다.
+웹과 업무·평가 5개, Gateway에 변경이 없으면 다음 순서로 처리한다.
 
-그 외에 백엔드 두 작업을 모두 생략하면 `verify-unchanged`를 한 번 실행한다. 웹 배포가 필요할 때는 `pre-build-check`에서 EKS 연결을 재사용하고, 웹을 배포하지 않을 때는 읽기 전용 `backend-verify`가 담당한다. 설치 상태와 권한, 실제 이미지, 최신 태그, 미완료 Ops·평가 실행기 공동 배포 여부를 확인한다. 같은 SHA로 앞서 배포한 서비스의 Argo CD 작업 리비전과 필수 훅, 이미지도 검증한다. `target=eks`에서도 이 검증과 기록 보관은 수행하고 웹용 상태 조회와 전환은 생략한다.
+1. 자동 배포 첫 시도에서 이전 검증에 성공한 소스가 현재 커밋의 조상이고 서비스 5개와 Gateway의 태그가 모두 그 검증 실행보다 새롭지 않아야 기록을 재사용할 수 있다. 미완료 Ops·실행기 공동 배포가 있으면 재사용을 차단한다.
+2. 플랫폼 검증이 성공하거나 허용된 조건으로 생략되면 GitHub 실행기의 `backend-reuse`가 태그 6개의 버전·커밋과 기존 이미지를 계획과 다시 대조한다. 일치하면 `release.json`에 `verifiedByRun`을 남긴다. 이 단계는 새 EKS 상태를 확인한 것으로 간주하지 않는다. 계획 이후 태그가 바뀌면 중단한다. 문서 전용 변경과 Redis만 변경된 경우 모두 같은 절차를 사용한다. Redis의 배포 검증은 `platform-rollout`에서 별도로 수행한다.
+3. 이전 성공 기록이 불확실하거나 재시도·수동 EKS 배포인 경우 CodeBuild의 `backend-verify`가 기존 설치와 태그, 이미지, 미완료 배포, 같은 SHA의 동기화 결과와 필수 훅을 확인한다. 웹 배포가 필요한 경우 백엔드 배포를 생략하면 `pre-build-check`가 이 검증과 웹 상태 조회를 한 번의 연결로 수행한다.
 
-각 CodeBuild 작업에서 AWS 계정과 EKS 연결 확인 결과를 재사용한다. 같은 단계의 Application과 Deployment 조회 결과만 공유하고 발행 직전, 복구 및 최종 검사에서는 다시 조회한다. 읽기 전용 권한 검사 49개는 최대 4개씩 병렬로 실행한다. 이미지 준비 시 필수 CI를 한 번 확인하고 각 업로드와 배포 태그 발행, 웹 전환 전에 다시 확인한다.
+빌드와 배포는 같은 CodeBuild 역할을 사용하므로 두 작업 모두 쓰기 권한이 없는지 49개 항목을 최대 4개씩 병렬 확인한다. 검증된 기준이 있는 자동 첫 빌드에서는 Application 5개와 Deployment 5개 조회를 생략한다. 재시도나 기준 부재 시 빌드 전에도 실측한다. `backend-deploy`는 항상 실제 설치 상태를 계획과 대조한다. 빌드 중 설치 상태가 달라지면 이미지를 업로드했더라도 배포 태그 발행을 차단한다.
+
+`gate`는 필수 CI 전체를 확인한다. 일반 배포 계획과 이미지 준비는 대상 SHA가 최신 main인지 확인한다. 각 이미지 업로드와 배포 태그 발행, 복구 태그 발행 전에는 필수 CI를 다시 확인한다.
 
 ### 웹 빌드 전 상태 및 배포 리비전 검증
 
@@ -208,7 +210,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 
 1. `web-build`는 GitHub 실행기에서 대상 SHA를 Vercel에 `--prod --skip-domain`으로 배포한다. 기존 운영 도메인을 유지하고, 형식을 확인한 배포 URL 하나만 작업 출력으로 전달한다.
 2. `final-health-check`는 CodeBuild에서 이번 배포의 변경 여부와 관계없이 플랫폼 10개(API Gateway, MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect Server, Langfuse)와 업무 서비스·평가 실행기 5개(Core, Catalog, AI, Ops, Evaluation Runner)의 Argo CD Application을 한 번씩 병렬 조회한다. 15개 모두 `Healthy`여야 한다. 빌드 후에는 `Progressing`도 기다리지 않고 전환을 차단한다. 상태 누락·조회 실패·기타 상태는 전환을 차단한다. 이 작업에는 Vercel 토큰을 전달하지 않는다.
-3. `web-promote`는 GitHub 실행기에서 위 URL의 Vercel 프로젝트·소스 SHA·준비 상태와 최신 main·필수 CI를 확인한다. 전환 요청 직전에 최종 검사가 현재 워크플로 실행 회차에서 5분 이내에 완료됐는지 확인한다. 도메인 전환 후 실제 운영 배포 ID까지 대조한다.
+3. `web-promote`는 위 URL의 Vercel 프로젝트·소스 SHA·준비 상태를 먼저 확인한다. 최신 main과 필수 CI는 전환 직전과 운영 배포 ID 일치 확인 후에 각각 검증한다. 전환 요청 직전에 최종 검사가 현재 워크플로 실행 회차에서 5분 이내에 완료됐는지 확인한다. 도메인 전환 후 실제 운영 배포 ID까지 대조한다.
 
 최종 검사 실패 시 기존 운영 도메인을 유지한다. 대기열이나 승인 지연으로 검사 결과가 만료됐거나 전환 작업만 재실행한 경우 `final-health-check`부터 다시 실행한다. 최종 검사는 조회 시점의 상태를 확인하므로 이후 전환 요청 사이의 장애까지 보장하지 않는다.
 
@@ -221,7 +223,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
   `Available` 상태로 만들어야 한다. 새 연결의 `Pending`은 승인 완료가 아니다.
 - CodeBuild: 기존 EKS private subnet에서 AWS 서비스 역할로 이미지를 빌드·발행한다.
   클러스터에는 지정한 Application·Deployment의 조회 권한만 가진다.
-  `gitops.py build`, `deploy`, `verify-unchanged`는 각각 시작 전에 배포 권한과 설치 상태를 확인한다. 기존 앱 교체 권한이 남아 있거나 앱이 정지된 경우 발행을 차단한다.
+  `gitops.py build`, `deploy`, `verify-unchanged`는 모두 과도한 쓰기 권한을 차단한다. 배포 전에는 앱이 정지됐는지도 확인한다.
   Docker 빌드 때문에 privileged 모드를 사용한다. [CloudFormation 스택](../cloudformation/release-stack.yaml)을 반영하면 동일 프로젝트에서 실행기 2개까지 병렬로 사용한다. 운영 워크플로는 한 번에 한 회차만 진행한다.
   일반 배포의 `backend-build`와 `backend-deploy`는 각각 최대 195분이다. `platform-rollout`은 조건부 복구와 나머지 플랫폼 확인을 합쳐 최대 170분, 최초 설치의 `bootstrap-backend`는 165분이다.
   기존 프로젝트는 워크플로 적용 전에 스택을 업데이트하고 리전의 동시 빌드 할당량과 서브넷 여유를 확인한다. 기존 한도가 1이면 두 작업 중 하나가 대기하거나 대기 시간 초과로 실패할 수 있다.
@@ -266,11 +268,11 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
    - [빌드 입력](../scripts/release.py)에 해당하는 서비스 코드나 공통 패키지가 바뀌면 해당 이미지를 빌드 대상으로 지정한다.
    - 서비스별 Base나 EKS Overlay만 바뀌면 기존 이미지를 재사용한다. 주석 변경이나 현재 비활성인 구성 파일 수정도 배포 대상에 포함된다.
    - 로컬·통합 테스트 Overlay와 Gateway 변경은 업무 서비스 5개의 배포를 유발하지 않는다.
-2. 이미지 빌드 대상이 있으면 기존 배포 리비전과 필수 CI를 확인한 후 [release.py](../scripts/release.py)를 호출한다. 동일 커밋의 이미지가 ECR에 있으면 그 digest를 재사용한다. 나머지는 서비스별로 최대 2개씩 빌드한다.
+2. 이미지 빌드 대상이 있으면 계획에 고정된 배포 기준과 원격 태그를 대조한 후 [release.py](../scripts/release.py)를 호출한다. 동일 커밋의 이미지가 ECR에 있으면 그 digest를 재사용한다. 나머지는 서비스별로 최대 2개씩 빌드한다.
 3. 빌드가 끝난 이미지부터 최대 2개씩 업로드한다. 업로드 직전에 최신 main과 필수 CI를 확인하고 ECR의 `git-<전체 SHA>` 태그에서 digest를 읽는다.
 4. `backend-deploy`는 5개 Application의 현재 리비전과 설치 이미지를 계획에서 기록한 `baselines`, `installed`와 대조한다. 최신 배포 태그가 앞서 있거나 재사용 이미지가 달라져도 태그 발행 전에 중단한다. 기준이 일치하면 계획에 포함된 Core·Catalog·AI를 병렬로 배포한다. 각 서비스의 Kustomize 결과와 설치 상태를 검증하고 태그 발행 직전에 ECR digest와 필수 CI를 다시 확인한다.
 5. Ops와 평가 실행기가 함께 바뀌면 둘 다 준비된 뒤 같은 배포 커밋을 만든다. Ops 태그를 먼저 발행하고 PreSync·동기화·실제 배포 결과가 확인돼야 실행기 태그를 발행한다. 한쪽만 바뀌면 해당 앱이 PreSync와 PostSync를 모두 맡는다.
-6. 이번에 배포한 서비스와 같은 소스 SHA로 이미 배포된 서비스의 Git 리비전, 훅과 실제 이미지를 확인한다. 최종 CI 검사와 플랫폼 발행, 변경·미확인 플랫폼의 동기화 검증이 모두 성공해야 웹 전환을 진행한다.
+6. 모든 경우에 최신 서비스 태그를 확인한다. Core·Catalog·AI 중 하나만 첫 시도에 배포하고 Gateway 변경도 없으면 직전 동기화에서 확인한 훅과 이미지 결과를 재사용한다. 동시 배포, Ops·실행기, 재시도, 같은 SHA로 이미 배포된 서비스는 최종 상태를 다시 조회한다. 최종 CI 검사와 플랫폼 발행, 변경·미확인 플랫폼의 동기화 검증이 모두 성공해야 웹 전환을 진행한다.
 
 ### DB 하위 호환성 검사
 
@@ -384,7 +386,7 @@ Ops가 변경되지 않은 실행기 배포에 적용한다. 같은 워크플로
 - 같은 최신 main 커밋으로 배포를 다시 실행하면 서비스별 최신 태그의 배포 기록을 실제 동기화 커밋과 대조한다. 반영된 서비스는 건너뛰고 ECR에 남은 이미지는 재사용한다. 새 이미지가 필요한 서비스만 다시 빌드한다.
 - Ops가 성공하고 실행기 태그 발행 전에 중단된 경우 기존 Ops 배포 커밋의 소스 SHA, 두 이미지, 실행기 설정과 이전 리비전을 대조한다. 일치하면 원래 배포 ID로 실행기 태그만 발행한다. 이때 PostSync가 원래 중지한 평가 접수를 복구할 수 있다.
 - Git의 최신 태그가 아직 Argo CD에 반영되지 않았으면 동기화 결과를 먼저 확인한다. 서비스별 복구 조건을 충족하지 못했거나 평가 실행기 이미지가 일치하지 않으면 운영자가 원인을 확인한다. [배포 실패와 데이터 보호](#배포-실패와-데이터-보호)를 따른다.
-- Actions의 `eks-release` 아티팩트에는 배포 시 `backend-deploy`가, 변경이 없으면 `backend-verify`, `pre-build-check`, `docs-only` 중 검증을 수행한 작업이 `release.json`을 보관한다. 일반 배포는 태그 발행 시도 전에 서비스별 `release-<서비스>.json`을 기록하며, 동기화 확인 후 `verified` 목록을 추가한다. Ops와 실행기를 묶어 배포하면 `release-ops-service.json`에 함께 기록한다. 파일 생성만으로 배포 성공을 판단하지 않는다.
+- Actions의 `eks-release` 아티팩트에는 배포 시 `backend-deploy`가, 변경이 없으면 `backend-verify`, `pre-build-check`, `backend-reuse` 중 검증을 수행한 작업이 `release.json`을 보관한다. 일반 배포는 태그 발행 시도 전에 서비스별 `release-<서비스>.json`을 기록하며, 동기화 확인 후 `verified` 목록을 추가한다. Ops와 실행기를 묶어 배포하면 `release-ops-service.json`에 함께 기록한다. 파일 생성만으로 배포 성공을 판단하지 않는다.
 
 Core와 Catalog는 컨테이너 내부의 `/root/.gradle` 경로를 유지한다. BuildKit 캐시 ID는
 [Core](../../../backend/core-service/Dockerfile)의 `govbiz-core-gradle`과

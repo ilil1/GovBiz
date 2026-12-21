@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -34,6 +35,8 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.enterContext(patch.object(gitops, "connect"))
         self.enterContext(patch.object(gitops, "Fork")).return_value.url = self.remote
         self.check = self.enterContext(patch.object(gitops.release, "check"))
+        self.enterContext(patch.object(gitops.release, "authority",
+                                       return_value=SimpleNamespace(repository=gitops.release.SOURCE, branch="main")))
         self.enterContext(patch.object(gitops.release, "settings", return_value=(
             ENV["AWS_ACCOUNT_ID"], ENV["AWS_REGION"], ENV["EKS_CLUSTER_NAME"],
         )))
@@ -676,22 +679,83 @@ class IncrementalReleaseTests(unittest.TestCase):
               patch.object(gitops, "kube", side_effect=AssertionError("No EKS for docs")),
               patch.object(gitops.release, "aws", side_effect=AssertionError("No AWS for docs"))):
             plan = gitops.backend_plan(self.sha)
-            self.assertTrue(plan["docsOnly"])
-            gitops.verify_documentation(self.sha, plan, self.output)
+            self.assertFalse(gitops.deploy_required(plan))
+            with patch.object(gitops, "git_bytes", wraps=git_bytes) as reads:
+                gitops.reuse_backend(self.sha, plan, self.output)
+                self.assertFalse(any(call.args[1] == "diff" for call in reads.call_args_list))
             self.assertEqual(json.loads(self.output.read_text())["verifiedByRun"], 11)
             latest = gitops.backend_tags()
             for change in ({"GITHUB_RUN_ATTEMPT": "2"}, {"VERIFIED_RUN": "9"},
                            {"VERIFIED_SHA": ""}, {"VERIFIED_SHA": "f" * 40},
                            {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
                 with patch.dict(os.environ, change):
-                    self.assertFalse(gitops.documentation_only(self.sha, plan, latest))
+                    self.assertFalse(gitops.verified_baseline(self.sha, latest))
             with patch.object(gitops, "pending_runner", side_effect=ValueError("Incomplete evaluation release")):
                 with self.assertRaisesRegex(ValueError, "Incomplete evaluation"):
-                    gitops.verify_documentation(self.sha, plan, self.output)
+                    gitops.reuse_backend(self.sha, plan, self.output)
             git_bytes(self.root, "push", "-q", self.remote,
                       latest[CORE][1] + ":refs/tags/govbiz-core/v1.12.1")
             with self.assertRaisesRegex(ValueError, "Cannot reuse"):
-                gitops.verify_documentation(self.sha, plan, self.output)
+                gitops.reuse_backend(self.sha, plan, self.output)
+
+    def test_platform_only_reuses_evidence_without_aws_and_rejects_changed_tags(self):
+        self.configure([])
+        base = self.sha
+        self.sha = commit_tree(self.root, {"infrastructure/gitops/charts/redis/values.yaml": b"change"}, base=base)
+        git_bytes(self.root, "update-ref", "HEAD", self.sha)
+        with (patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", VERIFIED_RUN="11", VERIFIED_SHA=base),
+              patch.object(gitops, "kube", side_effect=AssertionError("No EKS when reusing")),
+              patch.object(gitops.release, "aws", side_effect=AssertionError("No AWS when reusing"))):
+            plan = gitops.backend_plan(self.sha)
+            self.check.assert_not_called()
+            self.assertFalse(gitops.deploy_required(plan))
+            gitops.reuse_backend(self.sha, plan, self.output)
+            self.assertEqual(json.loads(self.output.read_text())["verifiedByRun"], 11)
+            for change in ({"GITHUB_RUN_ATTEMPT": "2"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"},
+                           {"VERIFIED_RUN": "9"}, {"VERIFIED_RUN": "123"}, {"VERIFIED_SHA": ""}):
+                with patch.dict(os.environ, change), self.assertRaisesRegex(ValueError, "Cannot reuse"):
+                    gitops.reuse_backend(self.sha, plan, self.output)
+            latest = gitops.backend_tags()
+            latest[CORE] = ((11, 1), latest[CORE][1])
+            with patch.object(gitops, "backend_tags", return_value=latest), self.assertRaisesRegex(ValueError, "Cannot reuse"):
+                gitops.reuse_backend(self.sha, plan, self.output)
+
+    def test_verified_build_keeps_permission_guard_and_deploy_checks_live_state(self):
+        self.configure([CORE])
+        base = git_bytes(self.root, "rev-parse", "HEAD^").decode().strip()
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", VERIFIED_RUN="11", VERIFIED_SHA=base):
+            plan = gitops.backend_plan(self.sha)
+            path = self.root / "plan.json"
+            path.write_text(json.dumps(plan))
+            argv = ["gitops.py", "build", "--sha", self.sha, "--plan", str(path),
+                    "--receipt", str(self.output)]
+            target = (ENV["AWS_ACCOUNT_ID"], ENV["AWS_REGION"], ENV["EKS_CLUSTER_NAME"])
+            original = subprocess.run
+            probes = []
+            def command(args, **kwargs):
+                if args[0] == "kubectl" and "can-i" in args:
+                    probes.append(tuple(args))
+                    return subprocess.CompletedProcess(args, 1, stdout="no")
+                return original(args, **kwargs)
+            with (patch.object(gitops.sys, "argv", argv), patch.object(gitops, "connect", return_value=target),
+                  patch.object(gitops.subprocess, "run", side_effect=command),
+                  patch.object(gitops, "kube", side_effect=AssertionError("No installation reads before build"))):
+                gitops.main()
+            self.assertEqual(len(set(probes)), 49)
+            self.assertEqual(self.builds, [CORE])
+            self.check.assert_called_once_with(self.sha)
+            self.live[CORE]["spec"]["template"]["spec"]["containers"][0]["image"] = "changed"
+            with self.assertRaisesRegex(ValueError, "Live Deployment differs"):
+                gitops.deploy(self.sha, self.output, plan)
+            self.assertFalse(self.tags)
+
+    def test_single_service_reuses_success_but_rechecks_git_tag(self):
+        self.configure([CORE])
+        with (patch.object(gitops, "service_ready", wraps=gitops.service_ready) as ready,
+              patch.object(gitops, "latest_services", wraps=gitops.latest_services) as latest):
+            self.deploy()
+            self.assertEqual([call.args[0] for call in ready.call_args_list], [CORE])
+            latest.assert_called_with(gitops.ORDER)
 
     def test_unchanged_cli_reuses_connection_and_snapshot_but_refreshes_health(self):
         self.configure([])
@@ -968,7 +1032,7 @@ class SchedulingTests(unittest.TestCase):
     def test_all_service_combinations_in_both_digest_orders(self):
         sha = "a" * 40
         with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(StringIO()),
-              patch.dict(os.environ, EKS_RELEASE_TARGET="eks"),
+              patch.dict(os.environ, EKS_RELEASE_TARGET="eks", GITHUB_RUN_ATTEMPT="1"),
               patch.object(gitops, "connect"), patch.object(gitops, "check_checkout"),
               patch.object(gitops.release, "check"),
               patch.object(gitops, "release_settings"), patch.object(gitops, "check_baselines"),
@@ -991,3 +1055,5 @@ class SchedulingTests(unittest.TestCase):
                             self.assertCountEqual([c.args[2] for c in deploy_group.call_args_list],
                                                   [{name: name + "-digest" for name in g} for g in expected])
                             self.assertCountEqual(verify.call_args.args[2], names)
+                            self.assertEqual(verify.call_args.kwargs["just_verified"],
+                                             names[0] if count == 1 and not evaluation else None)

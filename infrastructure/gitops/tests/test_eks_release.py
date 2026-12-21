@@ -259,7 +259,7 @@ class EksReleaseTests(unittest.TestCase):
             (destination / "release.json").unlink()
             subprocess.run(["bash", "-ec", restore], env={**env, "BUILD_REQUIRED": "false"}, check=True)
             self.assertFalse((destination / "release.json").exists())
-            for job in ("backend-build", "backend-deploy", "pre-build-check", "backend-verify", "docs-only"):
+            for job in ("backend-build", "backend-deploy", "pre-build-check", "backend-verify", "backend-reuse"):
                 step, = [s for s in jobs[job]["steps"] if "BACKEND_PLAN" in s.get("env", {})]
                 self.assertEqual(step["env"]["BACKEND_PLAN"], "${{ needs.backend-plan.outputs.plan }}")
                 save = next(line for line in step["run"].splitlines() if "BACKEND_PLAN" in line)
@@ -299,6 +299,11 @@ class EksReleaseTests(unittest.TestCase):
             self.assertIsNone(previous())
             jobs["backend-verify"] = {"name": "backend-verify", "conclusion": "success"}
             self.assertEqual(previous(), run)
+            jobs["backend-verify"]["conclusion"] = "skipped"
+            jobs["backend-reuse"] = {"name": "backend-reuse", "conclusion": "success"}
+            self.assertEqual(previous(), run)
+            with patch.dict(os.environ, GITHUB_SHA="b" * 40):
+                self.assertIsNone(previous())
             self.assertIsNone(release.last_verified_run(Mock(side_effect=OSError())))
 
     def test_workflow_requires_all_ci_serializes_and_waits_before_web_promotion(self):
@@ -327,7 +332,7 @@ class EksReleaseTests(unittest.TestCase):
         self.assertNotIn("kubectl", str(plan))
         self.assertNotIn("docker info", str(plan))
         self.assertEqual(plan["outputs"], {key: "${{ steps.plan.outputs." + key + " }}"
-                                          for key in ("plan", "build_required", "deploy_required", "docs_only", "gateway_changed")})
+                                          for key in ("plan", "build_required", "deploy_required", "reuse_verified", "gateway_changed")})
         self.assertEqual(backend["needs"], ["gate", "platform-publish", "backend-plan", "backend-build"])
         deploy_if = " ".join(backend["if"].split())
         self.assertIn("!cancelled()", deploy_if)
@@ -410,7 +415,7 @@ class EksReleaseTests(unittest.TestCase):
         final = w["jobs"]["final-health-check"]
         promote = w["jobs"]["web-promote"]
         pre_build_check = w["jobs"]["pre-build-check"]
-        self.assertEqual(pre_build_check["needs"], ["gate", "web-plan", "platform-publish", "backend-plan", "backend-build", "backend-deploy", "platform-rollout", "docs-only"])
+        self.assertEqual(pre_build_check["needs"], ["gate", "web-plan", "platform-publish", "backend-plan", "backend-build", "backend-deploy", "platform-rollout", "backend-reuse"])
         gateway = w["jobs"]["gateway"]
         self.assertEqual(gateway["needs"], ["gate", "platform-publish"])
         guarded = w["jobs"]["platform-rollout"]
@@ -456,12 +461,16 @@ class EksReleaseTests(unittest.TestCase):
         self.assertGreater(int(gateway["timeout-minutes"]), 60)
         self.assertEqual(web["needs"], ["gate", "web-plan", "pre-build-check"])
         self.assertIn("needs.web-plan.outputs.web_required == 'true'", web["if"])
-        docs = w["jobs"]["docs-only"]
-        self.assertEqual(docs["runs-on"], "ubuntu-24.04")
-        self.assertIn("needs.web-plan.outputs.web_required == 'false'", docs["if"])
-        self.assertIn("needs.backend-plan.outputs.docs_only == 'true'", docs["if"])
-        self.assertIn("needs.platform-publish.outputs.published == 'false'", docs["if"])
-        self.assertIn("needs.docs-only.result == 'skipped'", condition)
+        reuse = w["jobs"]["backend-reuse"]
+        self.assertEqual(reuse["runs-on"], "ubuntu-24.04")
+        self.assertIn("needs.web-plan.outputs.web_required == 'false'", reuse["if"])
+        self.assertIn("needs.backend-plan.outputs.reuse_verified == 'true'", reuse["if"])
+        self.assertIn("needs.platform-rollout.result == 'success'", reuse["if"])
+        self.assertIn("needs.platform-publish.outputs.verify_required == 'false'", reuse["if"])
+        self.assertIn("github.run_attempt == '1'", reuse["if"])
+        self.assertIn("gitops.py backend-reuse", str(reuse["steps"]))
+        self.assertIn("needs.gate.outputs.verified_run", build["env"]["VERIFIED_RUN"])
+        self.assertIn("needs.backend-reuse.result == 'skipped'", condition)
         web_plan = w["jobs"]["web-plan"]
         self.assertEqual(web_plan["needs"], "gate")
         self.assertEqual(web_plan["steps"][0]["with"]["fetch-depth"], "0")
@@ -480,7 +489,7 @@ class EksReleaseTests(unittest.TestCase):
         record = w["jobs"]["backend-verify"]
         self.assertIn("needs.backend-plan.outputs.deploy_required == 'false'", record["if"])
         self.assertIn("needs.web-plan.outputs.web_required == 'false'", record["if"])
-        self.assertIn("needs.docs-only.result == 'skipped'", record["if"])
+        self.assertIn("needs.backend-reuse.result == 'skipped'", record["if"])
         self.assertIn(unchanged, record["steps"])
         self.assertIn(evidence, record["steps"])
         self.assertEqual(record["permissions"]["contents"], "read")
@@ -491,7 +500,6 @@ class EksReleaseTests(unittest.TestCase):
             self.assertNotIn("always()", job["if"])
         self.assertEqual(w["jobs"]["platform-publish"]["outputs"], {"gateway": "${{ steps.publish.outputs.gateway }}",
                                                            "verify_required": "${{ steps.publish.outputs.verify_required }}",
-                                                           "published": "${{ steps.publish.outputs.published }}",
                                                            "rollout_plan": "${{ steps.publish.outputs.rollout_plan }}"})
         self.assertIn("inputs.target != 'bootstrap'", pre_build_check["if"])
         self.assertIn("inputs.target != 'bootstrap'", web["if"])
@@ -748,7 +756,7 @@ class VercelPromotionTests(unittest.TestCase):
             record = release.promote_web(SHA, self.url)
         self.assertEqual(record["sourceSha"], SHA)
         self.assertEqual(record["deploymentId"], "dpl_Test")
-        self.assertEqual(self.check.call_count, 3)
+        self.assertEqual(self.check.call_count, 2)
         self.assertEqual(
             api.call_args_list[2].args,
             (
@@ -793,7 +801,7 @@ class VercelPromotionTests(unittest.TestCase):
             record = release.promote_web(SHA, self.url)
         self.assertTrue(requested)
         self.assertEqual(record["deploymentId"], "dpl_Test")
-        self.assertEqual(self.check.call_count, 3)
+        self.assertEqual(self.check.call_count, 2)
 
     def test_unready_preview_wrong_project_sha_and_url_never_promote(self):
         for change in (
@@ -827,7 +835,7 @@ class VercelPromotionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "configured team"):
                 release.promote_web(SHA, self.url)
             self.assertEqual(api.call_count, 2)
-        self.check.side_effect = [None, ValueError("Source superseded")]
+        self.check.side_effect = ValueError("Source superseded")
         with patch.object(
             release, "vercel_api", side_effect=[self.deployment, self.project]
         ) as api:

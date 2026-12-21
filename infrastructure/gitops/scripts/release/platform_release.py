@@ -439,8 +439,8 @@ def main():
         def recheck():
             eks_release.check(args.sha)
 
-        foundation = publish_eks_source(ROOT, fork.url, args.sha, recheck, FOUNDATION_BRANCH, FOUNDATION_PATH)
-        rbac = publish_eks_source(ROOT, fork.url, args.sha, recheck, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH)
+        publish_eks_source(ROOT, fork.url, args.sha, recheck, FOUNDATION_BRANCH, FOUNDATION_PATH)
+        publish_eks_source(ROOT, fork.url, args.sha, recheck, RELEASE_RBAC_BRANCH, RELEASE_RBAC_PATH)
     else:
         if any(os.environ.get(key) != "true" for key in ("MSA_RELEASE_ENABLED", "LOCAL_ARGO_RELEASE_ENABLED")):
             raise ValueError("Local Argo release is disabled")
@@ -451,9 +451,6 @@ def main():
     tags = publish(ROOT, fork.url, args.sha, args.environment, int(os.environ["GITHUB_RUN_ID"]),
                    int(os.environ["GITHUB_RUN_ATTEMPT"]), recheck,
                    target=os.environ.get("EKS_RELEASE_TARGET", ""))
-    if args.environment == "eks":
-        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-            print("published=" + json.dumps(bool(tags) or args.sha in (foundation, rbac)), file=output)
     print("Published " + ", ".join(tags) if tags else "No platform inputs changed.")
 
 

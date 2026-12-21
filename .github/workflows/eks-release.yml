@@ -54,7 +54,6 @@ jobs:
     outputs:
       # Only target=platform hands off Gateway selection to a separate job.
       gateway: ${{ steps.publish.outputs.gateway }}
-      published: ${{ steps.publish.outputs.published }}
       verify_required: ${{ steps.publish.outputs.verify_required }}
       rollout_plan: ${{ steps.publish.outputs.rollout_plan }}
     if: needs.gate.outputs.ready == 'true'
@@ -98,7 +97,7 @@ jobs:
       contents: read
       actions: read
     outputs:
-      docs_only: ${{ steps.plan.outputs.docs_only }}
+      reuse_verified: ${{ steps.plan.outputs.reuse_verified }}
       gateway_changed: ${{ steps.plan.outputs.gateway_changed }}
       plan: ${{ steps.plan.outputs.plan }}
       build_required: ${{ steps.plan.outputs.build_required }}
@@ -171,6 +170,8 @@ jobs:
       contents: read
       actions: read
     env: &backend-env
+      VERIFIED_SHA: ${{ needs.gate.outputs.verified_sha }}
+      VERIFIED_RUN: ${{ needs.gate.outputs.verified_run }}
       GH_TOKEN: ${{ github.token }}
       SOURCE_SHA: ${{ needs.gate.outputs.sha }}
       AWS_REGION: ap-southeast-2
@@ -374,18 +375,17 @@ jobs:
           python3 -B infrastructure/eks/scripts/gitops.py gateway --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/gateway.json"
       - *gateway-evidence
 
-  docs-only:
+  backend-reuse:
     needs: [gate, web-plan, backend-plan, platform-publish, platform-rollout, backend-build, backend-deploy]
     if: >-
       !cancelled() && github.event_name == 'workflow_run' && github.run_attempt == '1' &&
       needs.gate.outputs.ready == 'true' && needs.web-plan.result == 'success' &&
       needs.web-plan.outputs.web_required == 'false' && needs.backend-plan.result == 'success' &&
-      needs.backend-plan.outputs.docs_only == 'true' && needs.backend-plan.outputs.deploy_required == 'false' &&
+      needs.backend-plan.outputs.reuse_verified == 'true' && needs.backend-plan.outputs.deploy_required == 'false' &&
       needs.backend-plan.outputs.build_required == 'false' && needs.backend-build.result == 'skipped' &&
       needs.backend-deploy.result == 'skipped' && needs.platform-publish.result == 'success' &&
-      needs.platform-publish.outputs.published == 'false' && needs.platform-publish.outputs.verify_required == 'false' &&
-      needs.platform-publish.outputs.rollout_plan == '{}' &&
-      needs.platform-rollout.result == 'skipped'
+      (needs.platform-rollout.result == 'success' || (needs.platform-rollout.result == 'skipped' &&
+       needs.platform-publish.outputs.verify_required == 'false' && needs.platform-publish.outputs.rollout_plan == '{}'))
     runs-on: ubuntu-24.04
     environment: eks-production
     timeout-minutes: 10
@@ -409,8 +409,8 @@ jobs:
         run: |
           set -euo pipefail
           gh auth setup-git
-          python3 -B infrastructure/eks/scripts/gitops.py docs-only --plan "$RUNNER_TEMP/plan.json" --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json"
-      - name: Save documentation release evidence
+          python3 -B infrastructure/eks/scripts/gitops.py backend-reuse --plan "$RUNNER_TEMP/plan.json" --sha "$SOURCE_SHA" --receipt "$RUNNER_TEMP/release.json"
+      - name: Save reused backend release evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: eks-release
@@ -420,13 +420,13 @@ jobs:
 
   backend-verify:
     # No web job will save the unchanged release evidence on this path.
-    needs: [gate, web-plan, platform-publish, backend-plan, backend-build, backend-deploy, platform-rollout, docs-only]
+    needs: [gate, web-plan, platform-publish, backend-plan, backend-build, backend-deploy, platform-rollout, backend-reuse]
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
       needs.backend-plan.result == 'success' && needs.backend-plan.outputs.plan != '' &&
       needs.backend-plan.outputs.deploy_required == 'false' && needs.backend-plan.outputs.build_required == 'false' &&
       needs.backend-build.result == 'skipped' && needs.backend-deploy.result == 'skipped' &&
-      needs.docs-only.result == 'skipped' && (inputs.target == 'eks' ||
+      needs.backend-reuse.result == 'skipped' && (inputs.target == 'eks' ||
       (needs.web-plan.result == 'success' && needs.web-plan.outputs.web_required == 'false'))
     runs-on: codebuild-${{ vars.EKS_DEPLOY_PROJECT }}-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 35
@@ -471,11 +471,11 @@ jobs:
           retention-days: 30
 
   pre-build-check:
-    needs: [gate, web-plan, platform-publish, backend-plan, backend-build, backend-deploy, platform-rollout, docs-only]
+    needs: [gate, web-plan, platform-publish, backend-plan, backend-build, backend-deploy, platform-rollout, backend-reuse]
     if: >-
       !cancelled() && needs.gate.outputs.ready == 'true' && needs.platform-publish.result == 'success' &&
       needs.web-plan.result == 'success' && needs.web-plan.outputs.web_required == 'true' &&
-      needs.docs-only.result == 'skipped' &&
+      needs.backend-reuse.result == 'skipped' &&
       (needs.platform-rollout.result == 'success' || (needs.platform-rollout.result == 'skipped' &&
        needs.platform-publish.outputs.verify_required == 'false' && needs.platform-publish.outputs.rollout_plan == '{}')) &&
       inputs.target != 'bootstrap' && inputs.target != 'eks' && inputs.target != 'platform' &&
