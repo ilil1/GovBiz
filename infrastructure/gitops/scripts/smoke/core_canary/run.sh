@@ -3,11 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mode=${1:-canary}
-case "$mode" in canary|recovery) ;; *) echo "Expected canary or recovery" >&2; exit 2 ;; esac
+case "$mode" in canary|ai-canary|recovery) ;; *) echo "Expected canary, ai-canary or recovery" >&2; exit 2 ;; esac
 root=$(git rev-parse --show-toplevel)
 export LAB_ROOT="$(mktemp -d)"
 export LAB_NAME="govbiz-proof-$(python3 -c 'import secrets; print(secrets.token_hex(5))')"
-export KUBECONFIG="$LAB_ROOT/kubeconfig" LAB_IMAGE="$LAB_NAME:core"
+export KUBECONFIG="$LAB_ROOT/kubeconfig" LAB_IMAGE="$LAB_NAME:core" LAB_MODE="$mode"
+if [[ "$mode" == ai-canary ]]; then export LAB_IMAGE="$LAB_NAME:ai"; fi
 echo "Test evidence: $LAB_ROOT"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "results=$LAB_ROOT" >> "$GITHUB_OUTPUT"; fi
 kind version | grep -F v0.33.0
@@ -22,11 +23,19 @@ if hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest() != sys.argv[2]:
     sys.exit("Controller manifest checksum mismatch")
 PY
 }
-if [[ "$mode" == canary ]]; then
+if [[ "$mode" != recovery ]]; then
   fetch https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.3/manifests/core-install.yaml argo.yaml 1a87025d8eb2eae621653fd312fb9ca51df1b4b3b6992a030e3a9ef38e45c448
   fetch https://github.com/argoproj/argo-rollouts/releases/download/v1.8.3/install.yaml rollout.yaml 6f4f581dab41450ca623a03d246156fa7fa79901f7f01693c5df66f7557fc145
 fi
-if [[ -n "${JAVA_HOME:-}" ]]; then
+if [[ "$mode" == ai-canary ]]; then
+  if [[ -n "${LAB_AI_RUNTIME:-}" && -z "${CI:-}" ]]; then
+    runtime=$(docker image inspect "$LAB_AI_RUNTIME" --format '{{.Id}}')
+    docker build -t "$LAB_IMAGE" --build-arg AI_RUNTIME="$LAB_AI_RUNTIME" -f ai.Dockerfile "$root"
+    test "$(docker image inspect "$LAB_AI_RUNTIME" --format '{{.Id}}')" = "$runtime"
+  else
+    docker build -t "$LAB_IMAGE" -f "$root/backend/ai-service/Dockerfile" "$root"
+  fi
+elif [[ -n "${JAVA_HOME:-}" ]]; then
   # The local JDK can reuse the developer's Gradle cache.
   (cd "$root/backend/core-service" && ./gradlew bootJar --no-daemon)
   jar=$(find "$root/backend/core-service/build/libs" -name '*.jar' ! -name '*-plain.jar')
@@ -46,7 +55,7 @@ kind create cluster --name "$LAB_NAME" --config ../../../kind/local.yaml --kubec
 trap cleanup EXIT
 test "$(kubectl config current-context)" = "kind-$LAB_NAME"
 kubectl create namespace govbiz-msa
-if [[ "$mode" == canary ]]; then
+if [[ "$mode" != recovery ]]; then
   for ns in argocd argo-rollouts; do kubectl create namespace "$ns"; done
   kubectl apply -n argocd --server-side -f "$LAB_ROOT/argo.yaml"
   kubectl apply -n argo-rollouts --server-side -f "$LAB_ROOT/rollout.yaml"

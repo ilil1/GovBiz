@@ -21,6 +21,8 @@ EKS는 서비스마다 Kustomize Overlay와 Argo CD Application이 하나씩 있
 
 [Core 데이터 및 서비스 복구 실증](docs/core-recovery.md)은 임시 kind에서 MySQL 삭제 직전 시점 복구, Pod 교체와 Service 연결 복구를 공고 상세 API로 확인합니다.
 
+[AI Canary와 자동 롤백 실증](docs/ai-canary.md)은 별도 kind에서 Gov 에이전트 API의 503 오류와 지연, 정상 승격을 검증합니다.
+
 [Core Canary와 자동 롤백 실증](docs/core-canary.md)은 별도 kind 클러스터에서 Prometheus와 Argo Rollouts로 오류·지연·정상 응답을 판정합니다. 개발용 로컬 배포는 기존 방식을 유지합니다. [EKS 운영 설정](../eks/docs/reliability.md)은 Core·AI Rollout과 MySQL 백업·복구를 별도로 구성합니다.
 
 저장소 루트에서 다음 명령으로 Core의 배포 구성을 확인할 수 있습니다.

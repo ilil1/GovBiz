@@ -1,0 +1,6 @@
+**
+!backend/ai-service/app/**
+!packages/govbiz-ai-runtime/src/govbiz_ai_runtime/**
+**/__pycache__
+**/*.pyc
+**/.env*

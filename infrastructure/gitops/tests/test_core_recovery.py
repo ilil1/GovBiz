@@ -68,7 +68,7 @@ class RecoveryTests(unittest.TestCase):
     def test_ci_isolates_each_mode_and_limits_evidence(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/core-canary.yml").read_text())
         job = workflow["jobs"]["kind-canary"]
-        self.assertEqual(job["strategy"]["matrix"]["mode"], ["canary", "recovery"])
+        self.assertIn('["canary","recovery"]', job["strategy"]["matrix"]["mode"])
         files = job["steps"][-1]["with"]["path"].splitlines()
         self.assertEqual({line.split("/")[-1] for line in files},
                          {"good.json", "slow.json", "error.json", "pitr.json", "pod-recovery.json", "route-recovery.json"})

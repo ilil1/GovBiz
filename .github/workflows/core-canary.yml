@@ -1,6 +1,11 @@
 name: Core canary and disaster recovery on disposable kind
 
 on:
+  workflow_call:
+    inputs:
+      ai:
+        type: boolean
+        default: false
   workflow_dispatch:
   push:
     branches: [main]
@@ -11,6 +16,7 @@ on:
       - backend/core-service/gradle/**
       - backend/core-service/Dockerfile
       - infrastructure/gitops/scripts/smoke/core_canary/**
+      - '!infrastructure/gitops/scripts/smoke/core_canary/ai*'
       - infrastructure/gitops/applications/base/core-service/**
       - infrastructure/gitops/kind/local.yaml
       - infrastructure/eks/scripts/gitops.py
@@ -27,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [canary, recovery]
+        mode: ${{ fromJSON(inputs.ai && '["ai-canary"]' || '["canary","recovery"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -37,7 +43,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.13'
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      - if: matrix.mode != 'ai-canary'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
           distribution: temurin
           java-version: '21'
@@ -59,7 +66,7 @@ jobs:
         if: always() && steps.lab.outputs.results != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: core-${{ matrix.mode }}
+          name: ${{ inputs.ai && 'ai-canary' || format('core-{0}', matrix.mode) }}
           path: |
             ${{ steps.lab.outputs.results }}/error.json
             ${{ steps.lab.outputs.results }}/slow.json

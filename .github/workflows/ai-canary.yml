@@ -1,0 +1,35 @@
+name: AI canary and automatic rollback on disposable kind
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: &ai-paths
+      - .github/workflows/ai-canary.yml
+      - .github/workflows/core-canary.yml
+      - backend/ai-service/app/**
+      - backend/ai-service/Dockerfile*
+      - backend/ai-service/document-tools/**
+      - backend/ai-service/pyproject.toml
+      - backend/ai-service/uv.lock
+      - packages/govbiz-ai-runtime/**
+      - infrastructure/gitops/scripts/smoke/core_canary/ai*
+      - infrastructure/gitops/scripts/smoke/core_canary/lab.py
+      - infrastructure/gitops/scripts/smoke/core_canary/run.sh
+      - infrastructure/gitops/applications/base/ai-service/**
+      - infrastructure/gitops/applications/overlays/eks/ai-service/**
+      - infrastructure/gitops/reliability/eks/prometheus.yaml
+      - infrastructure/gitops/kind/local.yaml
+      - infrastructure/eks/scripts/gitops.py
+      - infrastructure/gitops/tests/test_ai_canary.py
+  pull_request:
+    paths: *ai-paths
+
+permissions:
+  contents: read
+
+jobs:
+  ai-canary:
+    uses: ./.github/workflows/core-canary.yml
+    with:
+      ai: true

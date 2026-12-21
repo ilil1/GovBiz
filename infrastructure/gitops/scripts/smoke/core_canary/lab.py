@@ -16,10 +16,17 @@ ROOT = HERE.parents[4]
 sys.path.insert(0, str(ROOT / "infrastructure/eks/scripts"))
 import gitops
 
+if __package__:
+    from . import ai_lab
+else:
+    import ai_lab
+
 NS = "govbiz-msa"
 CORE = "core-service"
-APP = "govbiz-core"
-URL = "git://source.govbiz-msa.svc:9418/core.git"
+AI_MODE = os.environ.get("LAB_MODE") == "ai-canary"
+SERVICE = "ai-service" if AI_MODE else CORE
+APP = gitops.APPS[SERVICE]
+URL = "git://source.govbiz-msa.svc:9418/proof.git"
 IMAGE = os.environ.get("LAB_IMAGE", "")
 WORK = Path(os.environ.get("LAB_ROOT", "/nonexistent"))
 REPO = WORK / "repo"
@@ -62,8 +69,8 @@ def mount(name):
 def source():
     pod("source", "alpine/git:v2.47.2", 9418,
         readinessProbe={"tcpSocket": {"port": 9418}, "periodSeconds": 2}, command=["sh", "-ec",
-        "apk add --no-cache git-daemon && git init --bare /tmp/core.git && "
-        "exec git daemon --verbose --export-all --base-path=/tmp /tmp/core.git"])
+        "apk add --no-cache git-daemon && git init --bare /tmp/proof.git && "
+        "exec git daemon --verbose --export-all --base-path=/tmp /tmp/proof.git"])
 
 
 def runtime_secret():
@@ -102,7 +109,7 @@ def setup():
 
 
 def init_repo():
-    kube("wait", "--for=condition=Ready", "pod/source", "pod/prometheus", "--timeout=300s")
+    kube("wait", "--for=condition=Ready", "pod/source", *([] if AI_MODE else ["pod/prometheus"]), "--timeout=300s")
     run("git", "init", "-q", "-b", "main", str(REPO))
     run("git", "init", "-q", "--bare", str(REMOTE))
     (REPO / "app").mkdir()
@@ -121,6 +128,8 @@ def configure_core(deployment, image):
 
 
 def manifests(case, image):
+    if AI_MODE:
+        return ai_lab.manifests(case, image)
     base = ROOT / "infrastructure/gitops/applications/base/core-service"
     rollout = yaml.safe_load((base / "deployment.yaml").read_text())
     rollout.update(apiVersion="argoproj.io/v1alpha1", kind="Rollout")
@@ -175,9 +184,9 @@ def commit(case, run_id, base="", previous=None):
     if previous:
         git("restore", "--source", previous, "--", "app")
     else:
-        (REPO / "app/core.yaml").write_text(yaml.safe_dump_all(manifests(case, image)))
+        (REPO / f"app/{SERVICE}.yaml").write_text(yaml.safe_dump_all(manifests(case, image)))
     record = {"tag": tag, "sourceSha": run("git", "-C", str(ROOT), "rev-parse", "HEAD"),
-              "selection": {"deploy": [CORE], "baselines": {CORE: base}}, "images": {CORE: image}, "case": case}
+              "selection": {"deploy": [SERVICE], "baselines": {SERVICE: base}}, "images": {SERVICE: image}, "case": case}
     (REPO / "release-record.json").write_text(json.dumps(record))
     git("add", "app", "release-record.json")
     git("-c", "user.name=kind", "-c", "user.email=kind@localhost", "commit", "-qm", tag)
@@ -188,9 +197,9 @@ def commit(case, run_id, base="", previous=None):
 point_services = gitops.point_services
 
 
-def publish(record, services=(CORE,), before_push=None):
+def publish(record, services=(SERVICE,), before_push=None):
     def verify_local(names):
-        gitops.release.require(list(names) == [CORE] and git("rev-parse", "HEAD") == record["gitopsRevision"],
+        gitops.release.require(list(names) == [SERVICE] and git("rev-parse", "HEAD") == record["gitopsRevision"],
                                "Unexpected test revision")
     point_services(record, services, before_push=before_push or verify_local)
     git("tag", APP + "/" + record["tag"].removeprefix(gitops.TAG_PREFIX), record["gitopsRevision"])
@@ -198,10 +207,10 @@ def publish(record, services=(CORE,), before_push=None):
     git("bundle", "create", str(bundle), "--all")
     # Only the disposable Git daemon can see this bundle. No push to GitHub.
     kube("exec", "-i", "source", "--", "sh", "-ec",
-         "cat > /tmp/release.bundle; git --git-dir=/tmp/core.git fetch /tmp/release.bundle 'refs/tags/*:refs/tags/*' "
-         "refs/heads/main:refs/heads/main; git --git-dir=/tmp/core.git symbolic-ref HEAD refs/heads/main",
+         "cat > /tmp/release.bundle; git --git-dir=/tmp/proof.git fetch /tmp/release.bundle 'refs/tags/*:refs/tags/*' "
+         "refs/heads/main:refs/heads/main; git --git-dir=/tmp/proof.git symbolic-ref HEAD refs/heads/main",
          data=bundle.read_bytes())
-    if record["selection"]["baselines"][CORE]:
+    if record["selection"]["baselines"][SERVICE]:
         kube("annotate", "application", APP, "argocd.argoproj.io/refresh=hard", "--overwrite", ns="argocd")
     else:
         register()
@@ -210,7 +219,7 @@ def publish(record, services=(CORE,), before_push=None):
 
 def isolated():
     name = os.environ["LAB_NAME"]
-    if (not name.startswith("govbiz-proof-") or not WORK.is_absolute() or IMAGE != name + ":core"
+    if (not name.startswith("govbiz-proof-") or not WORK.is_absolute() or IMAGE != name + (":ai" if AI_MODE else ":core")
             or os.environ["KUBECONFIG"] != str(WORK / "kubeconfig")
             or run("kubectl", "config", "current-context") != "kind-" + name
             or kube("get", "nodes", "-oname") != "node/" + name + "-control-plane"):
@@ -219,7 +228,7 @@ def isolated():
 
 
 def rollout():
-    return json.loads(kube("get", "rollout", CORE, "-ojson")).get("status") or {}
+    return json.loads(kube("get", "rollout", SERVICE, "-ojson")).get("status") or {}
 
 
 def healthy(revision):
@@ -236,8 +245,9 @@ def healthy(revision):
 
 def check_failed(name, revision, *, timed_out):
     current = app()
-    return (name == CORE and current["spec"]["source"]["repoURL"] == URL
-            and gitops.operation_failed(current, revision, timed_out=timed_out))
+    return (name == SERVICE and current["spec"]["source"]["repoURL"] == URL
+            and (gitops.operation_failed(current, revision, timed_out=timed_out)
+                 or (AI_MODE and gitops.aborted_canary(current, revision, {"status": rollout()}))))
 
 
 def check_source(sha, checks):
@@ -245,11 +255,11 @@ def check_source(sha, checks):
 
 
 def recover(record, number):
-    base = record["selection"]["baselines"][CORE]
+    base = record["selection"]["baselines"][SERVICE]
 
     def baseline(name, revision):
         previous = gitops.read_release_record(revision)
-        gitops.release.require(name == CORE and revision == base and previous["images"][name] == IMAGE,
+        gitops.release.require(name == SERVICE and revision == base and previous["images"][name] == IMAGE,
                                "Wrong baseline")
         run("docker", "exec", os.environ["LAB_NAME"] + "-control-plane", "crictl", "inspecti", IMAGE)
         return previous
@@ -263,7 +273,7 @@ def recover(record, number):
 
     def check_owner(names, snapshot):
         current = app()
-        gitops.release.require(names == [CORE] and current["spec"]["project"] == APP
+        gitops.release.require(names == [SERVICE] and current["spec"]["project"] == APP
                                and current["spec"]["source"]["repoURL"] == URL, "Wrong application owner")
 
     # Keep the EKS rollback decision, immutable tag publication and supersession guards.
@@ -273,8 +283,9 @@ def recover(record, number):
         point_services=publish, check_installation=check_owner, confirm_ci=check_source,
         service_ready=lambda name, restored, settings: healthy(restored["gitopsRevision"]),
     ):
-        gitops.rollback_service(CORE, record, [], {}, WORK / "release.json", "ARGO_SYNC_TIMEOUT")
-    report = json.loads((WORK / "rollback-core-service.json").read_text())
+        gitops.rollback_service(SERVICE, record, [], {}, WORK / "release.json",
+                                "ARGO_SYNC_FAILED" if AI_MODE else "ARGO_SYNC_TIMEOUT")
+    report = json.loads((WORK / f"rollback-{SERVICE}.json").read_text())
     gitops.release.require(report["state"] == "verified" and report["baseline"] == base, "Rollback not verified")
     return report
 
@@ -291,7 +302,7 @@ def call(_):
 with concurrent.futures.ThreadPoolExecutor(12) as pool:
     print(json.dumps(collections.Counter(pool.map(call, range(int(sys.argv[2]))))))
 """
-    pods = json.loads(kube("get", "pods", "-l", "app.kubernetes.io/name=core-service", "-ojson"))["items"]
+    pods = json.loads(kube("get", "pods", "-l", "app.kubernetes.io/name=" + SERVICE, "-ojson"))["items"]
     name = next(p["metadata"]["name"] for p in pods if "deletionTimestamp" not in p["metadata"]
                 and any(c["type"] == "Ready" and c["status"] == "True" for c in p["status"]["conditions"]))
     return json.loads(kube("exec", name, "-c", "probe", "--", "python", "-c", code, service, str(count)))
@@ -307,13 +318,13 @@ def analysis(case):
 
 
 def image_ids():
-    pods = json.loads(kube("get", "pods", "-l", "app.kubernetes.io/name=core-service", "-ojson"))["items"]
+    pods = json.loads(kube("get", "pods", "-l", "app.kubernetes.io/name=" + SERVICE, "-ojson"))["items"]
     return {c["imageID"] for p in pods if "deletionTimestamp" not in p["metadata"]
-            for c in p["status"].get("containerStatuses", []) if c["name"] == CORE and c["ready"]}
+            for c in p["status"].get("containerStatuses", []) if c["name"] == SERVICE and c["ready"]}
 
 
 def scenario(case, number):
-    _, base = gitops.latest_services([CORE])[CORE]
+    _, base = gitops.latest_services([SERVICE])[SERVICE]
     wait(lambda: healthy(base), 480)
     previous = rollout()["stableRS"]
     original, = image_ids()
@@ -321,35 +332,55 @@ def scenario(case, number):
     publish(record)
     revision = record["gitopsRevision"]
     wait(lambda: rollout().get("pauseConditions") and app()["status"]["sync"]["revision"] == revision)
-    candidate, = image_ids() - {original}
+    candidate, = wait(lambda: image_ids() - {original})
+    if AI_MODE:
+        # Wait for a baseline scrape before the burst. Only this candidate hash is analyzed.
+        candidate_hash = rollout()["currentPodHash"]
+        gitops.release.require(candidate_hash != previous, "Expected a distinct candidate ReplicaSet")
+        wait(lambda: ai_lab.counters(kube, candidate_hash).get("govbiz_ai_requests_total") == 0, 30)
     started = time.monotonic()
-    responses = request("preview:9091", 100)
+    count = 30 if AI_MODE else 100
+    responses = ai_lab.request(kube, "preview", count) if AI_MODE else request("preview:9091", count)
     print(case, responses, flush=True)
-    status = wait(lambda: analysis(case), 120)
+    if AI_MODE:
+        def sample():
+            values = ai_lab.counters(kube, candidate_hash)
+            if values.get("govbiz_ai_requests_total") == count:
+                return values
+        counters = wait(sample, 20)
+    status = wait(lambda: analysis(candidate_hash if AI_MODE else case), 120)
     detected = time.monotonic()
     print(status["phase"], status["metricResults"], flush=True)
     measurement = status["metricResults"][0]["measurements"][-1]
     value, = json.loads(measurement["value"])
-    gitops.release.require(responses == {"503" if case == "error" else "200": 100}, "Unexpected Core responses")
-    result = {"scenario": case, "revision": revision, "responses": responses,
+    gitops.release.require(responses == {"503" if case == "error" else "200": count}, f"Unexpected {SERVICE} responses")
+    result = {"service": SERVICE, "scenario": case, "revision": revision, "responses": responses,
               "quality": value, "analysis": status["phase"], "detectionSeconds": round(detected-started, 2)}
+    if AI_MODE:
+        result.update(candidateHash=candidate_hash, counters=counters)
+        gitops.release.require(counters["govbiz_ai_errors_total"] == (count if case == "error" else 0)
+                               and counters["govbiz_ai_slow_total"] == (count if case == "slow" else 0),
+                               "Unexpected error or latency counters")
+        gitops.release.require(abs(value - (0 if case == "good" else 1)) < 0.001,
+                               "Analysis did not match the injected AI scenario")
     if case == "good":
         gitops.release.require(status["phase"] == "Successful" and 0 <= value <= 0.05, "Promotion failed")
         wait(lambda: healthy(revision))
         gitops.release.require(rollout()["stableRS"] != previous, "Candidate not promoted")
     else:
         gitops.release.require(status["phase"] == "Failed" and value > 0.05, "Expected quality failure")
-        # Exercise the production timeout branch with a short lab deadline. A
-        # healthy recovery or a superseding revision must never trigger a tag.
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            gitops.release.require(not healthy(revision), "Failed candidate unexpectedly healthy")
-            time.sleep(2)
-        wait(lambda: rollout()["phase"] == "Degraded" and check_failed(CORE, revision, timed_out=True), 90)
+        # Core exercises the timeout branch. AI requires the controller's abort.
+        if not AI_MODE:
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                gitops.release.require(not healthy(revision), "Failed candidate unexpectedly healthy")
+                time.sleep(2)
+        wait(lambda: rollout()["phase"] == "Degraded" and check_failed(SERVICE, revision, timed_out=not AI_MODE), 90)
         result["rollback"] = recover(record, number)
         gitops.release.require(rollout()["stableRS"] == previous, "Stable revision changed")
-    result["postCheck"] = request("core-service:8080", 10)
-    gitops.release.require(result["postCheck"] == {"200": 10}, "Core failed after rollout")
+    result["postCheck"] = (ai_lab.request(kube, SERVICE, 10) if AI_MODE
+                           else request("core-service:8080", 10))
+    gitops.release.require(result["postCheck"] == {"200": 10}, f"{SERVICE} failed after rollout")
     expected = candidate if case == "good" else original
     wait(lambda: image_ids() == {expected}, 120)
     result.update(original=original, candidate=candidate, final=expected)
@@ -361,7 +392,12 @@ def scenario(case, number):
 
 if __name__ == "__main__":
     with isolated():
-        setup()
+        if AI_MODE:
+            source()
+            ai_lab.setup(apply, kube)
+            init_repo()
+        else:
+            setup()
         publish(commit("baseline", 1))
         for number, case in enumerate(("error", "slow", "good"), 2):
             scenario(case, number)

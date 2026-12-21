@@ -1,0 +1,84 @@
+"""Contracts for the AI drill, independent from Docker, AWS and OpenAI."""
+import json
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock, patch
+from urllib.parse import unquote
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+with patch.object(sys, "path", [str(ROOT), *sys.path]):
+    from infrastructure.gitops.scripts.smoke.core_canary import ai_lab, lab
+
+
+class AiCanaryTests(unittest.TestCase):
+    def test_candidate_runs_service_and_production_analysis(self):
+        eks = ROOT / "infrastructure/gitops/applications/overlays/eks/ai-service"
+        for case in ("baseline", "error", "slow", "good"):
+            service, preview, analysis, rollout = ai_lab.manifests(case, "local:trial")
+            self.assertEqual(analysis, yaml.safe_load((eks / "analysis.yaml").read_text()))
+            self.assertEqual(service["metadata"]["name"], "ai-service")
+            self.assertEqual(preview["spec"]["selector"], rollout["spec"]["selector"]["matchLabels"])
+            strategy = rollout["spec"]["strategy"]["canary"]
+            self.assertEqual(strategy["canaryService"], preview["metadata"]["name"])
+            self.assertEqual(strategy["steps"][2]["analysis"], {
+                "templates": [{"templateName": "ai-service"}],
+                "args": [{"name": "hash", "valueFrom": {"podTemplateHashValue": "Latest"}}]})
+            pod = rollout["spec"]["template"]["spec"]
+            ai, = pod["containers"]
+            self.assertEqual(ai["imagePullPolicy"], "Never")
+            self.assertIn("ai_server:app", ai["command"])
+            self.assertNotIn("secret", json.dumps(pod).lower())
+            env = {e["name"]: e["value"] for e in ai["env"]}
+            self.assertEqual(env["LAB_CASE"], case)
+            self.assertEqual(env["GOVBIZ_CANARY_METRICS"], "true")
+            self.assertEqual(env["OPENAI_BASE_URL"], "http://127.0.0.1:1/v1")
+            self.assertEqual(env["LANGFUSE_ENABLED"], "false")
+
+    def test_collect_only_the_matching_pod_hash(self):
+        values = {"govbiz_ai_requests_total": 30, "govbiz_ai_errors_total": 0, "govbiz_ai_slow_total": 30}
+        rows = [{"metric": {"__name__": k}, "value": [1, str(v)]} for k, v in values.items()]
+        kube = Mock(return_value=json.dumps({"data": {"result": rows}}))
+        self.assertEqual(ai_lab.counters(kube, "hash42"), values)
+        self.assertIn('job="ai",revision="hash42"', unquote(kube.call_args.args[-1]))
+        for missing in ([], rows[:2], rows + rows):
+            kube.return_value = json.dumps({"data": {"result": missing}})
+            self.assertEqual(ai_lab.counters(kube, "hash42"), {})
+
+    def test_ai_abort_must_match_failed_revision(self):
+        status = {"health": {"status": "Degraded"}, "sync": {"revision": "new"},
+                  "operationState": {"phase": "Succeeded", "syncResult": {"revision": "new"}}}
+        row = {"phase": "Degraded", "abort": False}
+        with (patch.multiple(lab, AI_MODE=True, SERVICE="ai-service"),
+              patch.object(lab, "app", return_value={"status": status, "spec": {"source": {"repoURL": lab.URL}}}),
+              patch.object(lab, "rollout", return_value=row)):
+            self.assertFalse(lab.check_failed("ai-service", "new", timed_out=False))
+            row["abort"] = True
+            self.assertTrue(lab.check_failed("ai-service", "new", timed_out=False))
+            self.assertFalse(lab.check_failed("ai-service", "old", timed_out=False))
+            self.assertFalse(lab.check_failed("core-service", "new", timed_out=False))
+
+    def test_ai_cannot_use_an_existing_cluster_context(self):
+        with (patch.multiple(lab, AI_MODE=True, IMAGE="govbiz-proof-test:ai"),
+              patch.dict(os.environ, LAB_NAME="govbiz-proof-test", KUBECONFIG=str(lab.WORK / "kubeconfig")),
+              patch.object(lab, "run", return_value="kind-personal"),
+              patch.object(lab, "kube") as kube, self.assertRaises(RuntimeError)):
+            lab.isolated()
+        kube.assert_not_called()
+
+    def test_workflow_uses_dedicated_matrix_and_read_only_token(self):
+        directory = ROOT / ".github/workflows"
+        workflow = yaml.load((directory / "ai-canary.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        job = workflow["jobs"]["ai-canary"]
+        self.assertEqual(job["with"]["ai"], "true")
+        self.assertNotIn("secrets", job)
+        shared = yaml.safe_load((ROOT / job["uses"]).read_text())
+        self.assertIn('["ai-canary"]', shared["jobs"]["kind-canary"]["strategy"]["matrix"]["mode"])
+        for path in ("backend/ai-service/app/**", "packages/govbiz-ai-runtime/**",
+                     "infrastructure/gitops/applications/overlays/eks/ai-service/**",
+                     "infrastructure/gitops/reliability/eks/prometheus.yaml"):
+            self.assertIn(path, workflow["on"]["pull_request"]["paths"])

@@ -69,4 +69,6 @@ python3 infrastructure/eks/scripts/restore_mysql.py \
 
 ## 검증 범위
 
+[AI Canary 실증](../../gitops/docs/ai-canary.md)은 운영용 AI 분석 쿼리와 지표 수집 코드를 격리된 kind에서 실행한다. [Core 실증](../../gitops/docs/core-canary.md)과 별도 실행할 수 있다.
+
 저장소 루트에서 `python3 infrastructure/gitops/tests/eks-quality.py`로 PromQL을, `bash infrastructure/gitops/tests/eks-mysql.sh`로 격리된 Docker MySQL 8.4 두 대의 실제 삭제 직전 복원을 검사한다. EKS에서는 별도로 후보의 AnalysisRun, 복구 태그, 실제 S3 전송과 새 PVC 복원을 확인해야 한다.
