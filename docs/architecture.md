@@ -1728,6 +1728,6 @@ Core는 같은 요청의 이벤트에만 연결하고 관리자가 검토를 열
 공동 검사 수는 `protection.jointChecks`로 전달하며, 과거 기록에서 참여 여부를 확정할 수 없으면 집계 불가로 표시한다.
 관리자의 정상 차단·오탐·판단 보류 결정은 버전별로 남긴다. 단일 AI 프로세스 통계는 별도의 진단용 API로 유지한다.
 
-## EKS Core 배포 품질 측정
+## EKS Core·AI 배포 품질 측정
 
-EKS에서 `GOVBIZ_CANARY_METRICS=true`일 때만 Core가 내부 `GET /internal/core-metrics`에 API 요청·오류·2초 초과 건수를 노출합니다. Prometheus가 Pod별로 수집하고 Argo Rollouts가 후보 버전의 승격을 결정합니다. [판정 기준과 복구 절차](../infrastructure/eks/docs/reliability.md)를 참고하세요.
+EKS에서 `GOVBIZ_CANARY_METRICS=true`일 때만 Core는 `GET /internal/core-metrics`, AI는 `GET /internal/ai-metrics`에서 요청·오류·지연 건수를 제공합니다. 지연 기준은 Core 2초, AI는 요청 종류에 따라 25·45·65초입니다. Prometheus가 Pod별로 수집하고 Argo Rollouts가 후보 버전의 승격을 결정합니다. [판정 기준과 복구 절차](../infrastructure/eks/docs/reliability.md)를 참고하세요.

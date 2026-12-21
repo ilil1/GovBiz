@@ -1,8 +1,8 @@
-# EKS Core 품질 기반 배포와 MySQL 시점 복구
+# EKS Core·AI 품질 기반 배포와 MySQL 시점 복구
 
 ## 최초 설치 전
 
-시드니의 빈 `govbiz-eks` 클러스터를 대상으로 한다. 기존 Core Deployment가 있으면 설치를 중단한다. 같은 Service에 두 컨트롤러가 만든 Pod를 동시에 연결하지 않도록 기존 클러스터에서는 전환 계획을 먼저 수립한다. 기존 로컬 Deployment와 로컬 MySQL 설정은 유지한다.
+시드니의 빈 `govbiz-eks` 클러스터를 대상으로 한다. 기존 Core 또는 AI Deployment가 있으면 설치를 중단한다. 같은 Service에 두 컨트롤러가 만든 Pod를 동시에 연결하지 않도록 기존 클러스터에서는 전환 계획을 먼저 수립한다. 기존 로컬 Deployment와 로컬 MySQL 설정은 유지한다.
 
 1. [클러스터](../cluster/cluster.yaml)의 EBS CSI와 Pod Identity 에이전트가 활성 상태인지 확인한다. 노드에서 공개 이미지 저장소, EKS Auth 및 S3에 연결할 수 있어야 한다.
 2. 관리자 계정과 리전을 확인하고 저장소 루트에서 [백업 스택](../cloudformation/mysql-archive.yaml)을 만든다. 아래 명령은 유료 AWS 리소스를 생성한다.
@@ -17,14 +17,27 @@ aws cloudformation deploy --stack-name govbiz-mysql-archive \
 3. [최초 설치](bootstrap.md)의 설치 명령을 실행한다. [bootstrap.py](../scripts/bootstrap.py)는 S3 버킷 소유자, 에이전트와 [Pod Identity 연결](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-eks-podidentityassociation.html) 두 개를 확인한다. 체크섬을 확인한 Argo Rollouts v1.8.3을 설치하고, 플랫폼 준비 후 Prometheus를 기동한 다음 업무 앱을 등록한다. 업무 앱 준비 후 백업 CronJob을 등록한다. 일반 서비스 배포는 이 설치 단계를 실행하지 않는다.
 4. 각 DB의 첫 전체 백업과 다음 증분 업로드를 확인한다. CronJob 등록만으로 백업 성공을 판단하지 않는다. S3 저장·요청 비용, 백업용 gp3 볼륨 50Gi 3개, 복구 시 별도 볼륨과 노드 여유 공간을 고려한다.
 
-## Core 배포 판정
+## Core·AI 배포 판정
 
-[Core EKS Overlay](../../gitops/applications/overlays/eks/core-service/)에서만 Deployment를 Rollout으로 변환한다. HPA는 CPU 60% 목표와 2~3개 범위를 유지한다. 최초 설치는 비교할 이전 버전이 없어 바로 안정 버전이 된다. 이후 Pod 템플릿 변경 시 다음 순서로 진행한다.
+[Core](../../gitops/applications/overlays/eks/core-service/)와 [AI](../../gitops/applications/overlays/eks/ai-service/)의 EKS Overlay에서만 Deployment를 Rollout으로 변환한다. HPA는 CPU 60% 목표와 2~3개 범위를 유지한다. 최초 설치는 비교할 이전 버전이 없어 바로 안정 버전이 된다. 이후 Pod 템플릿 변경 시 다음 순서로 진행한다.
 
 1. 새 버전의 목표 Pod 비중을 33%로 설정한다. 두세 개 중 한 개가 후보가 된다. 별도 트래픽 라우터가 없어 실제 요청 비율은 달라질 수 있다.
-2. [Prometheus](../../gitops/reliability/eks/prometheus.yaml)가 준비된 Core Pod의 내부 경로 `/internal/core-metrics`에서 10초마다 누적 건수를 수집한다. 요청 본문과 사용자 식별 정보는 포함하지 않는다. 임시 저장소에 최대 6시간 보관한다.
-3. 180초 대기 후 [AnalysisTemplate](../../gitops/applications/overlays/eks/core-service/analysis.yaml)이 후보 해시의 최근 150초를 한 번 평가한다. 동기 API 요청에서 OPTIONS와 상태 확인을 제외한다. 요청 증가량 추정치가 20건 이상이고 5xx·예외 비율과 2초 초과 비율이 각각 5% 이하여야 승격한다. 수집 실패나 표본 부족도 승격을 막는다. 트래픽이 적으면 정상 버전도 중단될 수 있다.
+2. 공용 [Prometheus](../../gitops/reliability/eks/prometheus.yaml)가 준비된 Pod에서 10초마다 누적 건수를 수집한다. 기존 서비스 이름 `core-prometheus`를 유지하고 수집 작업을 `core`와 `ai`로 구분한다. 요청 본문과 사용자 식별 정보는 포함하지 않는다. 임시 저장소에 최대 6시간 보관한다.
+3. 180초 대기 후 [Core 분석](../../gitops/applications/overlays/eks/core-service/analysis.yaml)과 [AI 분석](../../gitops/applications/overlays/eks/ai-service/analysis.yaml)은 각 서비스의 후보 해시만 골라 최근 150초를 한 번 평가한다. 요청 증가량 추정치가 20건 이상이고 5xx·응답 완료 전 예외 비율과 지연 비율이 각각 5% 이하여야 승격한다. 수집 실패나 표본 부족도 승격을 막는다. 트래픽이 적으면 정상 버전도 중단될 수 있다.
 4. 실패하면 Rollouts가 후보 배포를 중지하고 안정 버전으로 복귀한다. [배포 스크립트](../scripts/gitops.py)가 실패 리비전 및 직전 정상 기록을 확인하고 기존 Git 복구 태그 절차로 이미지와 설정을 되돌린다. 복구 성공 후에도 원래 배포는 실패로 남고 웹 전환을 막는다. 승격 후 장기 감시나 DB 변경 취소는 포함하지 않는다.
+
+### 요청별 지연 기준
+
+| 수집 경로 | 집계 대상 | 지연 판정 |
+| --- | --- | --- |
+| Core `/internal/core-metrics` | 동기 API 요청에서 OPTIONS와 상태 확인 제외 | 2초 초과 |
+| AI `/internal/ai-metrics` | Gov 에이전트, 도우미, 공고 검색·근거 답변·대화 해석 | 25초 초과 |
+| AI 동일 경로 | 추천 순위 산정 | 45초 초과 |
+| AI 동일 경로 | 조합 검토 | 65초 초과 |
+
+[AI 집계 코드](../../../backend/ai-service/app/canary_metrics.py)는 지정된 POST 요청만 집계한다. 상태 확인, 색인 유지보수, 문서 생성은 제외한다. AI 지연 기준은 Core의 기본 읽기 제한(검색 30초, 일반 35초, 추천 55초, 조합 검토 75초)을 고려한 초기값이다. 운영 분포를 측정해 조정한다. HTTP 200으로 반환된 답변의 사실성이나 모델 사용 비용은 이 판정에 포함하지 않는다.
+
+설치 도구를 다시 실행하면 설정 내용이 바뀐 경우에만 소유권을 확인한 Prometheus Deployment에 새 설정을 연결한다. 기존 AI Deployment를 운영 중이면 일괄 배포를 중단하고 전환 일정을 잡는다. 기존 AI AppProject의 Rollout·AnalysisTemplate 허용, 배포 역할의 Rollout 조회 권한, Prometheus의 AI 수집 설정을 먼저 확인한다. 기존 Deployment를 자동 삭제하지 않는다. 이전 정상 Rollout이 없는 최초 전환은 Git 자동 복구의 기준이 없으므로 별도 점검이 필요하다.
 
 ```sh
 kubectl -n govbiz-msa get rollouts,analysistemplates,analysisruns

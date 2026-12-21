@@ -553,8 +553,9 @@ def archive_objects(account):
 
 
 def install_rollouts(installation, account):
-    if kube("-n", MSA, "get", "deployment/core-service", "--ignore-not-found", "-o", "name"):
-        raise ValueError("Migrate the existing Core Deployment before enabling Rollouts")
+    for service in gitops.CANARY_SERVICES:
+        if kube("-n", MSA, "get", "deployment/" + service, "--ignore-not-found", "-o", "name"):
+            raise ValueError(f"Migrate the existing {service} Deployment before enabling Rollouts")
     region = "ap-southeast-2"
     command("aws", "s3api", "head-bucket", "--bucket", f"govbiz-eks-mysql-{account}-{region}",
             "--expected-bucket-owner", account, "--region", region)
@@ -580,7 +581,29 @@ def install_rollouts(installation, account):
 
 
 def install_quality(installation):
-    for row in yaml.safe_load_all((RELIABILITY / "prometheus.yaml").read_text()):
+    rows = list(yaml.safe_load_all((RELIABILITY / "prometheus.yaml").read_text()))
+    config, = [row for row in rows if row["kind"] == "ConfigMap"]
+    digest = hashlib.sha256(config["data"]["prometheus.yml"].encode()).hexdigest()[:12]
+    config["metadata"]["name"] = "core-prometheus-" + digest
+    config["immutable"] = True
+    for row in rows:
+        if row["kind"] == "Deployment":
+            volumes = row["spec"]["template"]["spec"]["volumes"]
+            volume, = [v for v in volumes if v["name"] == "config"]
+            volume["configMap"]["name"] = config["metadata"]["name"]
+            if not needs_creation(row, installation):
+                # Only replace the owned config reference. A new Pod loads both scrape jobs.
+                target = "deployment/core-prometheus"
+                live = json.loads(kube("-n", MSA, "get", target, "-o", "json"))
+                meta = live["metadata"]
+                if meta["labels"].get("govbiz.io/bootstrap") != installation:
+                    raise ValueError("Prometheus ownership changed")
+                current, = [v for v in live["spec"]["template"]["spec"]["volumes"] if v["name"] == "config"]
+                if current["configMap"]["name"] != config["metadata"]["name"]:
+                    update = {"metadata": {"uid": meta["uid"], "resourceVersion": meta["resourceVersion"]},
+                              "spec": {"template": {"spec": {"volumes": [volume]}}}}
+                    kube("-n", MSA, "patch", target, "--type=strategic", "-p", json.dumps(update))
+                continue
         create_once(row, installation)
     kube("-n", MSA, "rollout", "status", "deployment/core-prometheus", "--timeout=300s", timeout=320)
 

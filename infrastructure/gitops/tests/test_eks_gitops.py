@@ -873,16 +873,11 @@ class EksGitOpsTests(unittest.TestCase):
             if row["kind"] in ("Deployment", "Rollout"):
                 if row["metadata"]["name"] in ("core-service", "ai-service"):
                     self.assertNotIn("replicas", row["spec"])
-                    if row["metadata"]["name"] == "core-service":
-                        self.assertEqual(row["kind"], "Rollout")
-                        canary = row["spec"]["strategy"]["canary"]
-                        self.assertEqual((canary["maxSurge"], canary["maxUnavailable"]), (0, 1))
-                        self.assertIn("analysis", canary["steps"][-2])
-                    else:
-                        self.assertEqual(row["spec"]["strategy"], {
-                            "type": "RollingUpdate",
-                            "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1},
-                        })
+                    self.assertEqual(row["kind"], "Rollout")
+                    canary = row["spec"]["strategy"]["canary"]
+                    self.assertEqual((canary["maxSurge"], canary["maxUnavailable"]), (0, 1))
+                    self.assertEqual(canary["steps"][-2]["analysis"]["templates"],
+                                     [{"templateName": row["metadata"]["name"]}])
                     pod = row["spec"]["template"]["spec"]
                     self.assertNotIn("topologySpreadConstraints", pod)
                     self.assertEqual(pod["affinity"], {

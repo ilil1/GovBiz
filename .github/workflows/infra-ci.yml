@@ -225,7 +225,7 @@ jobs:
           git ls-files --error-unmatch argocd/{applications/eks/platform,projects/eks}/cluster-autoscaler/{Kustomization,govbiz-cluster-autoscaler.yaml} >/dev/null
           kubectl kustomize official-charts/cluster-autoscaler/eks >/dev/null
           kubectl kustomize argocd/applications/eks/platform/cluster-autoscaler >/dev/null
-      - name: Validate Core Prometheus configuration and Canary metrics
+      - name: Validate Core and AI Prometheus configuration and Canary metrics
         run: python -B tests/eks-quality.py
       - name: Verify MySQL full backup, two incremental archives and GTID recovery on empty MySQL 8.4
         run: bash tests/eks-mysql.sh

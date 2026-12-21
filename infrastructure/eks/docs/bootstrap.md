@@ -1,6 +1,6 @@
 # 빈 EKS에 GovBiz 최초 설치
 
-먼저 [백업용 S3와 Pod Identity](reliability.md)를 준비합니다. 설치 도구는 Core 등록 전에 Argo Rollouts와 Prometheus를 설치하고 서비스 준비 후 MySQL 백업을 등록합니다.
+먼저 [백업용 S3와 Pod Identity](reliability.md)를 준비합니다. 설치 도구는 Core·AI 등록 전에 Argo Rollouts와 Prometheus를 설치하고 서비스 준비 후 MySQL 백업을 등록합니다.
 
 [Argo CD 선언](../../gitops/argocd/README.md)에서 EKS용 프로젝트와 앱을 읽습니다. 업무 서비스는 첫 배포 태그를 확인한 뒤 등록합니다.
 
@@ -73,7 +73,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 4. 설치 도구가 필수 CI를 통과한 main 커밋을 `origin`의 `deploy/eks/release-rbac` 브랜치에 발행하고 전용 AppProject와 Application을 등록합니다. Argo CD가 [Kustomize 설정](../../gitops/argocd/release-rbac/)을 동기화하면 설치 도구가 해당 리비전과 실제 Role·RoleBinding 6개의 권한 및 대상을 확인합니다. 실패하면 배포 요청을 보내지 않습니다.
    업무 Application 5개가 모두 없으면 설치 도구가 [배포 워크플로](../../../.github/workflows/eks-release.yml)를 `target=bootstrap`으로 한 번 호출합니다. 같은 소스 커밋의 필수 CI를 확인한 뒤 두 작업이 병렬로 실행됩니다.
    - `platform-publish`는 변경된 플랫폼의 태그와 공식 차트 values 브랜치를 발행합니다.
-   - `bootstrap-backend`는 CodeBuild에서 업무 Application 5개, Core Rollout 1개와 Deployment 4개가 모두 없는지 빌드 전과 태그 발행 직전에 확인합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다. 검증을 통과하면 ECR 이미지 5개와 업무 배포 태그를 발행합니다.
+   - `bootstrap-backend`는 CodeBuild에서 업무 Application 5개, Core·AI Rollout 2개와 Deployment 3개가 모두 없는지 빌드 전과 태그 발행 직전에 확인합니다. 하나라도 남아 있거나 조회에 실패하면 발행을 중단합니다. 검증을 통과하면 ECR 이미지 5개와 업무 배포 태그를 발행합니다.
 5. 설치 도구는 같은 실행 ID의 `platform-publish` 작업 성공과 태그·브랜치를 확인합니다. 이때 `bootstrap-backend`는 업무 Application 등록을 기다릴 수 있으므로 워크플로 전체의 완료를 기다리지 않습니다.
    DB·외부 솔루션 9개와 API Gateway의 AppProject·Application 소유권을 모두 확인한 뒤 두 디렉터리에서 각각 `kubectl create -k`를 병렬 실행합니다. 9개는 MySQL 3개, Redis, Elasticsearch, RabbitMQ, Qdrant, Prefect, Langfuse입니다.
    Langfuse는 [Sync Wave](../../gitops/official-charts/README.md#langfuse-초기-설치와-애플리케이션-동기화)로 저장소를 준비합니다. 버킷 생성 Job이 성공하면 Web·Worker를 적용합니다.
@@ -112,7 +112,7 @@ Argo CD가 최초 시도 후 최대 5회 재시도합니다. 설치 스크립트
 
 [서비스별 Application](../../gitops/argocd/applications/eks/services/)과 [API Gateway Application](../../gitops/argocd/applications/eks/gateway/govbiz-api-gateway.yaml)에 자동 동기화와 태그 범위를 선언합니다. Core·AI·API Gateway는 복제본 수에 별도 비교 예외를 두지 않습니다.
 플랫폼 단계에서 제품별 Helm Application이 PDB 8개를, 업무 단계에서 서비스별 Kustomize Application이 [PDB 5개](autoscaling.md#pdb와-autoscaler-적용)를 동기화합니다. [관리 대시보드](argocd-dashboard.md)는 별도로 구성합니다.
-HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. CI는 Core Rollout과 AI Deployment에 고정 복제본 수가 없는지 확인합니다. 최초 업무 배포 태그를 발행할 때는 서비스별 Application 선언 5개의 소스 경로, 배포 대상과 동기화 정책을 검증합니다.
+HPA의 최소·최대 복제 수와 CPU 목표는 [EKS Overlay](../../gitops/applications/overlays/eks/)에서 관리합니다. CI는 Core·AI Rollout에 고정 복제본 수가 없는지 확인합니다. 최초 업무 배포 태그를 발행할 때는 서비스별 Application 선언 5개의 소스 경로, 배포 대상과 동기화 정책을 검증합니다.
 설치 도구는 Application의 spec을 수정하지 않습니다.
 
 - 같은 `govbiz.io/bootstrap` 라벨이 있으면 건너뜁니다. 다른 설치의 라벨이 있거나 삭제 중이면 쓰기 전에 중단합니다.

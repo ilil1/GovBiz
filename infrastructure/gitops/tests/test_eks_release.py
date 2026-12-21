@@ -780,7 +780,7 @@ class EksReleaseTests(unittest.TestCase):
                 rules = [{"apiGroups": [api], "resources": [resource], "resourceNames": names, "verbs": ["get"]}]
                 if row["metadata"]["namespace"] == "govbiz-msa":
                     rules.insert(0, {"apiGroups": ["argoproj.io"], "resources": ["rollouts"],
-                                     "resourceNames": ["core-service"], "verbs": ["get"]})
+                                     "resourceNames": ["core-service", "ai-service"], "verbs": ["get"]})
                 self.assertEqual(row["rules"], rules)
             else:
                 self.assertEqual(row["subjects"], [{"kind": "Group", "apiGroup": group, "name": name}])

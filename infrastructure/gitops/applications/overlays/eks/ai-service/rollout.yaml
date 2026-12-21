@@ -1,0 +1,22 @@
+- op: replace
+  path: /apiVersion
+  value: argoproj.io/v1alpha1
+- op: replace
+  path: /kind
+  value: Rollout
+- op: replace
+  path: /spec/strategy
+  value:
+    canary:
+      maxSurge: 0
+      maxUnavailable: 1
+      steps:
+        - setWeight: 33
+        - pause: {duration: 180s}
+        - analysis:
+            templates:
+              - templateName: ai-service
+            args:
+              - name: hash
+                valueFrom: {podTemplateHashValue: Latest}
+        - setWeight: 100

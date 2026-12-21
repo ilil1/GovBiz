@@ -170,8 +170,14 @@ class IncrementalReleaseTests(unittest.TestCase):
         status["health"]["status"] = "Degraded"
 
     def test_canary_abort_restores_previous_core_without_waiting_for_timeout(self):
-        self.configure([CORE])
-        baseline = gitops.latest_services([CORE])[CORE][1]
+        self.check_canary_abort(CORE)
+
+    def test_canary_abort_restores_previous_ai_without_waiting_for_timeout(self):
+        self.check_canary_abort(AI)
+
+    def check_canary_abort(self, service):
+        self.configure([service])
+        baseline = gitops.latest_services([service])[service][1]
 
         def abort(name):
             if len(self.tags) == 1:
@@ -181,9 +187,9 @@ class IncrementalReleaseTests(unittest.TestCase):
         self.after_push = abort
         with self.assertRaisesRegex(gitops.GitOpsDiagnosticError, "ARGO_SYNC_FAILED"):
             self.deploy()
-        report = json.loads((self.root / "rollback-core-service.json").read_text())
+        report = json.loads((self.root / f"rollback-{service}.json").read_text())
         self.assertEqual(report["state"], "verified")
-        self.assertEqual(self.render_tag(CORE, baseline), self.render_tag(CORE, report["recoveryRevision"]))
+        self.assertEqual(self.render_tag(service, baseline), self.render_tag(service, report["recoveryRevision"]))
 
     def test_config_only_timeout_restores_previous_hpa_without_rebuilding(self):
         self.configure([], core_config=True)

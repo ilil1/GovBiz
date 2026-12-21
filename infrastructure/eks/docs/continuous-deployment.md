@@ -1,6 +1,6 @@
 # main 병합 후 Argo CD·EKS·Vercel 자동 배포
 
-[Core 품질 기반 Canary 배포](reliability.md)는 후보 버전의 요청을 판정합니다. 후보 배포가 중단되면 실패 리비전을 대조한 뒤 기존 Git 자동 복구 절차를 적용합니다.
+[Core·AI 품질 기반 Canary 배포](reliability.md)는 후보 버전의 요청을 판정합니다. 후보 배포가 중단되면 실패 리비전을 대조한 뒤 기존 Git 자동 복구 절차를 적용합니다.
 
 대상은 개인 저장소 `ilil1/GovBiz`의 `main`이다. 신규 환경에서는 최초 연결을 완료한 뒤에만 `EKS_RELEASE_ENABLED=true`로 설정한다.
 학교 저장소에 병합하는 것만으로 개인 main을 갱신하지 않으며, 저장소 간 자동 동기화는 추가하지 않는다.
@@ -180,7 +180,7 @@ Gateway와 나머지 저장소는 검증한 소스 커밋을 직접 추적한다
 2. 플랫폼 검증이 성공하거나 허용된 조건으로 생략되면 GitHub 실행기의 `backend-reuse`가 최신 CI를 확인하고 원격 태그 6개의 버전·커밋과 검증 실행 ID를 계획과 대조한다. 커밋이 같으면 해당 커밋의 이력과 Ops·실행기 기록은 다시 읽지 않는다. 일치하면 `release.json`에 `verifiedByRun`을 남긴다. 이 단계는 새 EKS 상태를 확인한 것으로 간주하지 않는다. 계획 이후 태그가 바뀌면 중단한다. 문서 전용 변경과 Redis만 변경된 경우 모두 같은 절차를 사용한다. Redis의 배포 검증은 `platform-rollout`에서 별도로 수행한다.
 3. 이전 성공 기록이 불확실하거나 재시도·수동 EKS 배포인 경우 CodeBuild의 `release-check`가 기존 설치와 태그, 이미지, 미완료 배포, 같은 SHA의 동기화 결과와 필수 훅을 확인한다. 웹 배포가 필요한 경우 백엔드 배포를 생략하면 `release-check`가 이 검증과 웹 상태 조회를 한 번의 연결로 수행한다.
 
-빌드와 배포는 같은 CodeBuild 역할을 사용하므로 두 작업 모두 쓰기 권한이 없는지 권한 항목을 최대 4개씩 병렬 확인한다. 검증된 기준이 있는 자동 첫 빌드에서는 Application 5개, Core Rollout 1개와 Deployment 4개 조회를 생략한다. 재시도나 기준 부재 시 빌드 전에도 실측한다. `backend-deploy`는 항상 실제 설치 상태를 계획과 대조한다. 빌드 중 설치 상태가 달라지면 이미지를 업로드했더라도 배포 태그 발행을 차단한다.
+빌드와 배포는 같은 CodeBuild 역할을 사용하므로 두 작업 모두 쓰기 권한이 없는지 권한 항목을 최대 4개씩 병렬 확인한다. 검증된 기준이 있는 자동 첫 빌드에서는 Application 5개, Core·AI Rollout 2개와 Deployment 3개 조회를 생략한다. 재시도나 기준 부재 시 빌드 전에도 실측한다. `backend-deploy`는 항상 실제 설치 상태를 계획과 대조한다. 빌드 중 설치 상태가 달라지면 이미지를 업로드했더라도 배포 태그 발행을 차단한다.
 
 `gate`는 필수 CI 전체를 확인한다. 일반 배포 계획과 이미지 준비는 대상 SHA가 최신 main인지 확인한다. 각 이미지 업로드와 배포 태그 발행, 복구 태그 발행 전에는 필수 CI를 다시 확인한다.
 
@@ -434,7 +434,7 @@ Argo CD가 Rollout과 Deployment의 준비 상태와 훅 성공 여부를 판정
 워크로드의 Pod 템플릿에 지정된 소스 SHA와 컨테이너별 이미지 digest도 배포 기록과 대조한다.
 Secret 참조·PVC 연결·일반 환경변수·노드 배치가 배포 태그와 다른지는 Argo CD가 감지한다. 기존 Application이 `OutOfSync`이면 새 태그 발행을 중단한다.
 Infra CI가 Secret 이름·키, 추가 PVC나 `envFrom` 유무와 평가 결과 PVC 이름을 검사한다. Catalog·Ops·평가 실행기의 렌더링 결과는 `replicas: 1`과 `Recreate`를 유지해야 한다.
-기존 설치에서 배포 도구는 다섯 서비스의 목표 복제본 수(`spec.replicas`)가 양의 정수인지 배포 전에만 확인한다. Core Rollout과 AI Deployment는 고정 복제본 수를 지정하지 않으며 Argo CD의 기본 비교 정책을 사용한다. Core·AI의 복제본 수는 Kubernetes HPA가 관리하고 나머지 세 서비스의 설정 차이는 Argo CD가 감지한다. 동기화 후에는 복제본 수를 다시 읽어 판정하지 않는다.
+기존 설치에서 배포 도구는 다섯 서비스의 목표 복제본 수(`spec.replicas`)가 양의 정수인지 배포 전에만 확인한다. Core·AI Rollout는 고정 복제본 수를 지정하지 않으며 Argo CD의 기본 비교 정책을 사용한다. Core·AI의 복제본 수는 Kubernetes HPA가 관리하고 나머지 세 서비스의 설정 차이는 Argo CD가 감지한다. 동기화 후에는 복제본 수를 다시 읽어 판정하지 않는다.
 Core 문서 작업과 유료 평가 모드에 대한 운영 조건도 유지한다. 새 태그 자체의 환경변수와 노드 배치는 발행 전에 훅까지 포함해 검증한다.
 실패·시간 초과·main 변경을 감지하면 남은 태그 발행과 Vercel 전환을 차단한다. 이미 발행한 태그의 Argo 실행은
 workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 Ops 접수 상태를 함께 확인한다.
@@ -468,7 +468,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
 빈 클러스터에서 시작할 때는 [신규 설치](bootstrap.md) 순서를 따른다. 아래 2·3·5·6·8단계의 AWS 및 GitHub 기반 설정을 준비한 뒤
 `bootstrap.py`를 실행한다. 도구가 Argo CD 설치, RBAC와 Application 등록, 최초 EKS 배포를 담당한다.
 첫 설치는 Argo CD를 설치하고 [기반 리소스](../../gitops/cluster/eks/)와 배포 검증 권한의 동기화를 확인한 뒤 `target=bootstrap`을 한 번 요청한다. 플랫폼 설정과 업무 배포 설정을 같은 실행에서 병렬로 발행하고, DB·외부 솔루션 9개와 API Gateway를 병렬 등록한다. 10개가 같은 조회 회차에서 모두 동기화에 성공하고 정상 상태일 때 업무 Application을 등록한다. 일반 배포의 Gateway 라우팅 검증과 조건부 롤백 순서는 유지한다.
-이 실행은 업무 Application 5개, Core Rollout 1개와 Deployment 4개가 없는 환경에서만 이미지와 태그를 먼저 발행한다. CodeBuild는 클러스터를 읽기만 하며 설치 도구가 `services`를 등록하면 정확한 GitOps 커밋과 이미지, 훅을 확인한다.
+이 실행은 업무 Application 5개, Core·AI Rollout 2개와 Deployment 3개가 없는 환경에서만 이미지와 태그를 먼저 발행한다. CodeBuild는 클러스터를 읽기만 하며 설치 도구가 `services`를 등록하면 정확한 GitOps 커밋과 이미지, 훅을 확인한다.
 `target=bootstrap`은 설치 도구 전용이다. 단독 실행하면 등록을 기다리다가 시간 초과될 수 있다.
 기존 환경의 `target=eks`는 Argo 소유권 검사를 유지한다. 두 방식 모두 웹 전환을 제외한다. 일반 자동 배포와 `target=all`은 웹 전환까지 수행한다.
 
@@ -485,7 +485,7 @@ workflow 종료만으로 취소되지 않으므로 실패 시 Argo operation과 
    새 VPC·노드·DB·OIDC provider는 만들지 않는다. 기존 동명 ECR 저장소를 삭제해서 맞추지 않는다.
 4. [최초 설치](bootstrap.md)에서 등록한 Argo CD와 AppProject·Application 상태를 확인한다.
    Argo CD가 [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)를 먼저 동기화한다.
-   CodeBuild 그룹은 지정한 Core Rollout 1개와 Deployment 4개와 업무 Application 5개, 플랫폼 Application 10개, 선택 설치 대상인 `govbiz-cluster-autoscaler` Application 한 개만 `get`으로 조회한다. Gateway Deployment나 Secret 조회 권한은 부여하지 않는다.
+   CodeBuild 그룹은 지정한 Core·AI Rollout 2개와 Deployment 3개와 업무 Application 5개, 플랫폼 Application 10개, 선택 설치 대상인 `govbiz-cluster-autoscaler` Application 한 개만 `get`으로 조회한다. Gateway Deployment나 Secret 조회 권한은 부여하지 않는다.
    실제 CodeBuild 역할로 쓰기 권한이 거절되는지 확인한다.
 5. 개인 GitHub 저장소 `ilil1/GovBiz`의 **Settings → Environments → `eks-production`**을 만들고
    deployment branch를 **`main`만** 허용한다. CodeBuild 프로젝트와 GitHub App도 이 저장소로 제한한다.

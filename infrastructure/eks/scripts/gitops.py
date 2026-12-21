@@ -52,6 +52,7 @@ RECOVERY_TAG = "govbiz.io/runner-recovery-tag"
 EVALUATION_PEER = {OPS: RUNNER, RUNNER: OPS}
 HTTP_SERVICES = (OPS, "catalog-service", "ai-service", "core-service")
 ORDER = (*HTTP_SERVICES, RUNNER)
+CANARY_SERVICES = ("core-service", "ai-service")
 ROLLBACK_SERVICES = {"core-service", "catalog-service", "ai-service", OPS, RUNNER}
 APPS = {service: "govbiz-" + service.removesuffix("-service") for service in ORDER}
 DECLARATIONS = ROOT / "infrastructure/gitops/argocd/applications/eks/services"
@@ -273,8 +274,8 @@ def service_overlay(source, image, name, stamp, hooks):
     key = path + "/kustomization.yaml"
     config = yaml.safe_load(source[key])
     config["images"] = [image_transform(name, image)]
-    # Stamp the Deployment before the Core JSON patch changes its GVK.
-    config["patches"].insert(1 if name == "core-service" else len(config["patches"]),
+    # Stamp the Deployment before the Canary JSON patch changes its GVK.
+    config["patches"].insert(1 if name in CANARY_SERVICES else len(config["patches"]),
                              {"patch": yaml.safe_dump(stamp, sort_keys=False)})
     if name == OPS:
         # The prepare hook runs the migration. Never run the standalone migration as well.
@@ -358,11 +359,11 @@ def bundle(root, record, tag, kubectl="kubectl"):
 
 
 def workload_kind(name):
-    return "Rollout" if name == "core-service" else "Deployment"
+    return "Rollout" if name in CANARY_SERVICES else "Deployment"
 
 
 def workload_resource(name):
-    return "rollouts.argoproj.io" if name == "core-service" else "deployment"
+    return "rollouts.argoproj.io" if name in CANARY_SERVICES else "deployment"
 
 
 def kube(namespace, *args):
@@ -1168,7 +1169,7 @@ def service_ready(name, record, settings):
     with diagnostic_stage("wait.deployment", name):
         row = kube(ns, workload_resource(name), name)
     with diagnostic_stage("wait.verify", APPS[name]):
-        if (name == "core-service" and aborted_canary(app, record["gitopsRevision"], row)
+        if (name in CANARY_SERVICES and aborted_canary(app, record["gitopsRevision"], row)
                 and row["spec"]["template"]["metadata"]["annotations"]["govbiz.io/source-sha"] == record["sourceSha"]):
             raise ValueError("Argo sync failed; inspect hooks before retrying")
         return app["metadata"]["name"] == APPS[name] and synced(app, record, {name: row}, settings)
@@ -1326,7 +1327,7 @@ def failed_revision(name, revision, *, timed_out):
     check_application(app)
     if operation_failed(app, revision, timed_out=timed_out):
         return True
-    return (name == "core-service" and application_health(app) == "Degraded"
+    return (name in CANARY_SERVICES and application_health(app) == "Degraded"
             and aborted_canary(app, revision, kube("govbiz-msa", workload_resource(name), name)))
 
 

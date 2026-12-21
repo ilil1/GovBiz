@@ -133,7 +133,7 @@ def deployment_settings(rows, profile, *, expected_services=(*SERVICES, RUNNER))
                 "maxReplicas": spec["maxReplicas"],
                 "targetCPUUtilizationPercentage": metric["containerResource"]["target"]["averageUtilization"],
             }
-        if row["kind"] != ("Rollout" if profile == "eks" and name == "core-service" else "Deployment"):
+        if row["kind"] != ("Rollout" if profile == "eks" and name in ("core-service", "ai-service") else "Deployment"):
             continue
         pod = row["spec"]["template"]["spec"]
         container = pod["containers"][0]

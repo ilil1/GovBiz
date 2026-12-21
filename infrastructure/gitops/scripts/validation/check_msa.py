@@ -35,11 +35,11 @@ def policy_errors(service, resources, *, require_ops_migration=True, ops_sync_en
     require(not jobs or service == "ops-service", "only Ops may own a migration Job")
     require(len(jobs) == (1 if service == "ops-service" and require_ops_migration else 0),
             "expected one required Ops migration Job and no other Jobs")
-    canary = eks and service == "core-service"
+    canary = eks and service in ("core-service", "ai-service")
     if canary:
         templates = [r for r in resources if r["kind"] == "AnalysisTemplate"]
         require(len(templates) == 1 and templates[0]["metadata"]["name"] == service
-                and templates[0]["metadata"]["namespace"] == NAMESPACE, "missing Core analysis")
+                and templates[0]["metadata"]["namespace"] == NAMESPACE, f"missing {service} analysis")
         resources = [r for r in resources if r["kind"] != "AnalysisTemplate"]
     workload = "Rollout" if canary else "Deployment"
     by_kind = {r["kind"]: r for r in resources}

@@ -70,7 +70,7 @@ PDB·Secret은 새 Ops에서 과거 이력까지 조회되는지 확인하고 �
 ## 구현과 실제 적용 상태
 
 - [gitops.py](../scripts/gitops.py)는 검증된 소스에서 서비스별 배포 설정과 태그를 발행하고 각 Application의 동기화 결과를 조회합니다.
-- [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 Core Rollout 1개와 Deployment 4개, 필수 Application 15개와 선택 설치 대상인 `govbiz-cluster-autoscaler` Application의 `get`만 허용합니다. 필수 Application 조회가 거부되면 웹 전환을 중단합니다.
+- [배포 검증용 RBAC](../../gitops/argocd/release-rbac/)는 전용 Application이 최초 배포 요청 전에 동기화합니다. CodeBuild에는 Core·AI Rollout 2개와 Deployment 3개, 필수 Application 15개와 선택 설치 대상인 `govbiz-cluster-autoscaler` Application의 `get`만 허용합니다. 필수 Application 조회가 거부되면 웹 전환을 중단합니다.
 
 ### 2026-10-12 당시 배포 기록
 
@@ -153,7 +153,7 @@ Argo Core 4개 구성 요소와 아래 대시보드 서버 1개는 기존
 ## 최초 설치와 배포 검증
 
 [bootstrap.py](../scripts/bootstrap.py)는 Git에 선언된 AppProject와 Application을 [기반 리소스](../../gitops/cluster/eks/), 배포 검증 권한, 플랫폼과 Gateway 병렬 등록, 업무 서비스 순서로 등록합니다.
-최초 태그는 대상 Application 5개, Core Rollout 1개와 Deployment 4개가 클러스터에 하나도 없을 때만 발행합니다.
+최초 태그는 대상 Application 5개, Core·AI Rollout 2개와 Deployment 3개가 클러스터에 하나도 없을 때만 발행합니다.
 다른 설치가 같은 이름을 사용하면 등록을 중단합니다. 중간에 실패하면 [같은 설치 설정으로 재시도](bootstrap.md#단계별-등록과-재시도)합니다.
 
 - [release.py](../scripts/release.py)는 CI 결과와 소스 커밋을 확인하고 이미지를 ECR에 발행합니다. 배포 대상 계정, 리전, 클러스터와 이미지 digest도 검증합니다.

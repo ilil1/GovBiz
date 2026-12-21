@@ -94,7 +94,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
   application **1690m / 1930m**, observability **1790m / 1930m**다. 관측 노드의 여유 140m는
   repo-server·Autoscaler 각각의 25m 롤링 교체를 수용한다. 동시에 교체하면 한쪽이 잠시
   대기할 수 있다. 종료 중 Pod와 신규 시스템 애드온은 추가 자원을 사용하므로 따로 확인한다.
-- Core Canary와 AI 롤링 배포는 `maxSurge: 0`, `maxUnavailable: 1`로 최대 3노드에서도 교체할
+- Core·AI Canary 배포는 `maxSurge: 0`, `maxUnavailable: 1`로 최대 3노드에서도 교체할
   수 있게 한다. 각각의 PDB는 `minAvailable: 1`로 노드 축소 중 마지막 실행본을 보호한다.
   배포 교체 중에는 한 개만 Ready일 수 있으며 PDB가 Deployment의 교체 종료를 막지는 않는다.
 - 두 기존 노드 그룹에 `govbiz.io/http-pool=shared` 라벨을 추가한다. Gateway·Core·AI만
@@ -144,7 +144,7 @@ EKS·ALB·NAT·데이터 EBS 비용은 별도이며 크레딧 잔액과 실제 �
    Pod Identity 인증과 application ASG 발견을 확인한다. 수동 drain 때도 PDB를 유지한다.
 7. 전환 중 배포 workflow를 잠시 보류한다. EKS Overlay에서 Core·AI의 `nodeSelector`를
    공용 HTTP 라벨로 바꾼다. Core의 정상 종료 설정은 [EKS Overlay](../../gitops/applications/overlays/eks/core-service/deployment-patch.yaml)에서 관리한다.
-   Core·AI의 EKS Overlay는 `replicas: null`로 Base의 고정 복제본 수를 제거한다. Core Rollout과 AI Deployment에 `spec.replicas`가 없고 HPA가 연결되는지 확인한다. 두 Application에는 별도 비교 예외를 두지 않는다.
+   Core·AI의 EKS Overlay는 `replicas: null`로 Base의 고정 복제본 수를 제거한다. Core·AI Rollout에 `spec.replicas`가 없고 HPA가 연결되는지 확인한다. 두 Application에는 별도 비교 예외를 두지 않는다.
    실행기와 [Prefect](../../gitops/official-charts/prefect/eks/values.yaml)는 observability에 배치한다. 기존 노드를 변경할 때는 평가 접수를 닫고 진행 중 실행이 없는 것을 확인한 뒤,
    실행기·Prefect를 정상 정지하고 기존 PVC를 observability에 재부착한다.
    Prefect·실행기 순서로 재개하고 연결·데이터 보존을 확인한 뒤 접수를 복구한다.

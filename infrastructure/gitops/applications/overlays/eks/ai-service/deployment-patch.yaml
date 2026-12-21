@@ -9,6 +9,8 @@ spec:
       containers:
       - name: ai-service
         env:
+        - name: GOVBIZ_CANARY_METRICS
+          value: "true"
         - name: LANGFUSE_ENVIRONMENT
           value: production
         - name: OPENAI_API_KEY

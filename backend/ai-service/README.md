@@ -1126,3 +1126,9 @@ Core가 내부 요청 헤더 `X-GovBiz-AI-Review: v1`을 보낸 경우 차단이
 헤더를 로그나 공개 응답에 포함하지 않는다. 발췌에 실패해도 본래 응답과 보안 통계는 유지한다.
 Core가 이 헤더를 수집하여 관리자 화면에 제공한다. `GET /internal/v1/security/summary`는 별도로
 현재 프로세스의 시작 시각과 단계별·사유별 누적 차단 건수를 반환한다.
+
+## EKS Canary 배포
+
+`GOVBIZ_CANARY_METRICS=true`일 때만 내부 `GET /internal/ai-metrics`에서 API 요청, 오류, 지연 누적 건수를 제공한다. [집계 대상](app/canary_metrics.py)은 공고 검색·근거 답변, 에이전트, 도우미, 대화 해석, 추천과 조합 검토 POST 요청이다. 요청 본문과 사용자 식별자는 노출하지 않는다. 로컬 기본 설정에서는 이 경로가 열리지 않는다.
+
+Prometheus가 후보 Pod의 지표를 수집하고 Argo Rollouts가 승격을 판단한다. [품질 기준과 자동 복구 절차](../../infrastructure/eks/docs/reliability.md)를 참고한다.

@@ -74,6 +74,6 @@ PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_check_kubernet
 PYTHONPATH=../.. python -B -m unittest discover -s tests -p 'test_local_release.py'
 ```
 
-CI는 로컬 Deployment 6개와 EKS Rollout 1개·Deployment 4개의 설정을 검사한다. 로컬은 프로젝트 권한과 자동 동기화 정책,
+CI는 로컬 Deployment 6개와 EKS Rollout 2개·Deployment 3개의 설정을 검사한다. 로컬은 프로젝트 권한과 자동 동기화 정책,
 PreSync·PostSync 작업, AI 이미지 변경과 복원 시 다른 서비스의 Pod 템플릿이 유지되는지도 확인한다.
 이 검증은 클러스터에 접속하지 않는다. 실제 동기화와 실행 상태 확인은 [로컬 자동 동기화 절차](local-auto-sync.md)를 따른다.

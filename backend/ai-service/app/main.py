@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 import logging
+import os
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -24,6 +25,7 @@ from app.support_program_evidence.router import router as support_program_eviden
 from app.support_program_ranking.agent import SupportProgramRecommendationAgent
 from app.support_program_ranking.router import router as support_program_rankings_router
 from app.bootstrap import build_application_container
+from app.canary_metrics import CanaryMetricsMiddleware
 from app.config import Settings
 from app.openai_usage import OpenAIUsageMiddleware
 from app.support_program_index.router import router as support_program_index_router
@@ -87,6 +89,8 @@ def create_app(
 
     application.add_middleware(OpenAIUsageMiddleware)
     application.add_middleware(SecurityMetricsMiddleware)
+    if os.getenv("GOVBIZ_CANARY_METRICS") == "true":
+        application.add_middleware(CanaryMetricsMiddleware)
     application.include_router(health_router)
     application.include_router(security_router)
     application.include_router(gov_agent_router)

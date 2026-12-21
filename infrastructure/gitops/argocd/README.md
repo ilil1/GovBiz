@@ -35,7 +35,7 @@ Autoscaler는 [필수 플랫폼 목록](applications/eks/platform/Kustomization)
 
 ## 배포 설정 읽기
 
-- [업무 서비스와 평가 실행기](applications/eks/services/)는 각자 전용 태그에서 [서비스별 EKS Overlay](../applications/overlays/eks/)의 `kustomization.yaml`을 직접 읽습니다. [변경 대상 선정과 배포 순서](../../eks/docs/argo-cd.md#서비스별-배포)를 참고하세요. Core와 AI의 복제 수는 HPA가 관리합니다.
+- [업무 서비스와 평가 실행기](applications/eks/services/)는 각자 전용 태그에서 [서비스별 EKS Overlay](../applications/overlays/eks/)의 `kustomization.yaml`을 직접 읽습니다. [변경 대상 선정과 배포 순서](../../eks/docs/argo-cd.md#서비스별-배포)를 참고하세요. Core와 AI는 서비스별 Rollout으로 배포하고 각 HPA가 복제 수를 관리합니다.
 - [API Gateway](applications/eks/gateway/govbiz-api-gateway.yaml)는 별도 태그의 Kustomize 경로를 추적합니다.
 - [Core MySQL](applications/eks/platform/govbiz-data-core-mysql.yaml)은 공통 Helm 차트와 Core 전용 values를 참조합니다.
 - [Langfuse](applications/eks/platform/langfuse/govbiz-observability.yaml)는 공식 차트와 Git의 [EKS values](../official-charts/langfuse/eks/values.yaml)를 연결합니다. 차트 버전을 변경하면 잠금 파일과 해당 Application의 두 소스 버전을 함께 확인합니다.
@@ -76,7 +76,7 @@ kubectl kustomize argocd/applications/local-evaluation
 
 Argo CD가 Application의 프로젝트, 허용 저장소와 배포 대상을 확인합니다. CI의 [배포 선언 테스트](../tests/test_argocd_manifests.py)는 EKS와 로컬의 `kubectl kustomize` 결과에서 AppProject와 Application의 연결, 권한, 저장소와 동기화 정책을 확인합니다. 독립 평가에서는 [evaluation_units()](../scripts/release/evaluation_release.py)가 반영한 두 Git SHA를 제외한 모든 필드를 원본 렌더링 결과와 비교합니다.
 
-EKS 업무 앱은 Git에 선언한 태그 범위와 Core·AI의 HPA 복제 수 비교 예외를 그대로 사용합니다. 설치 라벨만 추가합니다.
+EKS 업무 앱은 Git에 선언한 태그 범위를 사용합니다. Core·AI Rollout의 복제 수는 고정하지 않으며 별도 비교 예외도 두지 않습니다. 설치 라벨만 추가합니다.
 평가 실행 시 확인된 PVC, 노드와 이미지 설정은 계획을 만들 때 채웁니다.
 
 - [EKS 최초 설치](../../eks/docs/bootstrap.md)와 [플랫폼 등록](../docs/platform-argo.md)에서 환경과 배포 단위를 선택합니다.
