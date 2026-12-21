@@ -100,7 +100,7 @@ class PlatformReleaseTests(unittest.TestCase):
             with (self.subTest(target=target), patch.dict(os.environ, GITHUB_OUTPUT=str(output)),
                   patch.object(release, "tracked_files", wraps=release.tracked_files) as reads,
                   patch.object(release, "latest_tags", wraps=release.latest_tags) as tags_read,
-                  patch.object(release, "gateway_inputs", side_effect=AssertionError("Gateway belongs to backend-plan"))):
+                  patch.object(release, "gateway_inputs", side_effect=AssertionError("Gateway belongs to release-plan"))):
                 tags = release.publish(self.root, self.origin, self.sha, "eks", run, 1, self.recheck, target=target)
                 self.assertCountEqual(tags, [f"govbiz-data-eks/redis/v1.{run}.1", f"govbiz-values-eks/qdrant/v1.{run}.1"])
                 self.assertEqual(output.read_text().splitlines(), ["rollout_plan={}", "verify_required=true"])

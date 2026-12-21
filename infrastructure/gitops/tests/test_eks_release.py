@@ -260,9 +260,9 @@ class EksReleaseTests(unittest.TestCase):
             (destination / "release.json").unlink()
             subprocess.run(["bash", "-ec", restore], env={**env, "BUILD_REQUIRED": "false"}, check=True)
             self.assertFalse((destination / "release.json").exists())
-            for job in ("backend-build", "backend-deploy", "pre-build-check", "backend-verify", "backend-reuse"):
+            for job in ("backend-build", "backend-deploy", "release-check", "backend-reuse"):
                 step, = [s for s in jobs[job]["steps"] if "BACKEND_PLAN" in s.get("env", {})]
-                self.assertEqual(step["env"]["BACKEND_PLAN"], "${{ needs.backend-plan.outputs.plan }}")
+                self.assertEqual(step["env"]["BACKEND_PLAN"], "${{ needs.release-plan.outputs.plan }}")
                 save = next(line for line in step["run"].splitlines() if "BACKEND_PLAN" in line)
                 subprocess.run(["bash", "-ec", save], env={**env, "BACKEND_PLAN": json.dumps(record["selection"])}, check=True)
                 self.assertEqual(json.loads((destination / "plan.json").read_text()), record["selection"])
@@ -313,10 +313,10 @@ class EksReleaseTests(unittest.TestCase):
                         status="completed", conclusion="success", head_repository={"full_name": release.SOURCE})
 
         def jobs(backend, rollout):
-            names = ("gate", "platform-publish", "backend-plan", "web-plan", "platform-rollout", backend)
+            names = ("gate", "platform-publish", "release-plan", "platform-rollout", backend)
             rows = [dict(name=name, conclusion=rollout if name == "platform-rollout" else "success")
                     for name in names]
-            rows[3]["steps"] = [dict(name="Web inputs unchanged", conclusion="success")]
+            rows[2]["steps"] = [dict(name="Web inputs unchanged", conclusion="success")]
             return {"total_count": len(rows), "jobs": rows}
 
         skipped = {"total_count": 1, "jobs": [dict(name="platform-publish", conclusion="skipped")]}
@@ -330,9 +330,37 @@ class EksReleaseTests(unittest.TestCase):
             failed = dict(run(100), conclusion="failure")
             get = Mock(side_effect=[{"workflow_runs": [run(101), failed, run(99)]}, redis])
             self.assertEqual(release.verified_runs(SHA, get), (None, 101, False))
-            get = Mock(side_effect=[{"workflow_runs": [run(101), run(100)]}, jobs("backend-verify", "skipped"),
+            get = Mock(side_effect=[{"workflow_runs": [run(101), run(100)]}, jobs("release-check", "skipped"),
                                     jobs("backend-reuse", "success")])
             self.assertEqual(release.verified_runs(SHA, get), (run(101), 100, False))
+
+    def test_merged_web_history_requires_both_live_check_and_promotion(self):
+        run = dict(id=42, head_sha=SHA, event="workflow_run", head_branch="main", status="completed",
+                   conclusion="success", head_repository={"full_name": release.SOURCE})
+        jobs = {name: dict(name=name, conclusion="success", steps=[]) for name in
+                ("gate", "release-plan", "platform-publish", "platform-rollout", "release-check", "web-promote")}
+        with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run", GITHUB_RUN_ID="43", GITHUB_RUN_ATTEMPT="1"):
+            for skipped in (None, "release-check", "web-promote", "release-plan"):
+                rows = [dict(job, conclusion="skipped" if name == skipped else "success")
+                        for name, job in jobs.items()]
+                get = Mock(side_effect=[{"workflow_runs": [run]}, {"jobs": rows, "total_count": len(rows)}])
+                self.assertEqual(release.verified_runs(SHA, get), (None, None, skipped is None))
+
+    def test_verification_mode_handles_web_only_manual_and_retried_releases(self):
+        for action, expected in (("deploy", "none"), ("verify", "live"), ("reuse", "reuse")):
+            self.assertEqual(release.verification_mode(action, "false", "", "workflow_run", "1"), expected)
+            live = "none" if action == "deploy" else "live"
+            self.assertEqual(release.verification_mode(action, "false", "", "workflow_run", "2"), live)
+            self.assertEqual(release.verification_mode(action, "", "eks", "workflow_dispatch", "1"), live)
+            self.assertEqual(release.verification_mode(action, "false", "all", "workflow_dispatch", "1"), live)
+            for event, target in (("workflow_run", ""), ("workflow_dispatch", "all")):
+                self.assertEqual(release.verification_mode(action, "true", target, event, "1"), "web")
+                with self.assertRaises(ValueError):
+                    release.verification_mode(action, "", target, event, "1")
+        with self.assertRaises(ValueError):
+            release.verification_mode("deploy", "true", "eks", "workflow_dispatch", "1")
+        with self.assertRaises(ValueError):
+            release.verification_mode("", "true", "", "workflow_run", "1")
 
     def test_history_stops_at_three_pages(self):
         get = Mock(return_value={"workflow_runs": [{}] * 15})
@@ -343,10 +371,10 @@ class EksReleaseTests(unittest.TestCase):
         jobs = yaml.load((ROOT / ".github/workflows/eks-release.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
         guard = ("(needs.platform-rollout.result == 'success' || (needs.platform-rollout.result == 'skipped' && "
                  "needs.platform-publish.outputs.rollout_required == 'false'))")
-        for name in ("backend-reuse", "backend-verify", "pre-build-check"):
+        for name in ("backend-reuse", "release-check"):
             self.assertIn("platform-rollout", jobs[name]["needs"])
             self.assertIn(guard, " ".join(jobs[name]["if"].split()))
-        self.assertIn("github.run_attempt != '1'", jobs["backend-verify"]["if"])
+        self.assertIn("github.run_attempt != '1'", jobs["release-check"]["if"])
         env = jobs["platform-publish"]["steps"][-1]["env"]
         for domain in ("backend", "platform"):
             key = domain + "_verified_run"
@@ -359,7 +387,7 @@ class EksReleaseTests(unittest.TestCase):
         self.assertEqual(depths["backend-reuse"], "1")
         self.assertIn("github.run_attempt == '1'", depths["backend-build"])
         self.assertIn("verifiedBaseline.run && '1' || '0'", depths["backend-build"])
-        for job in ("backend-plan", "backend-deploy", "backend-verify", "platform-rollout", "web-plan"):
+        for job in ("release-plan", "backend-deploy", "platform-rollout"):
             self.assertEqual(depths[job], "0")
         for name, job in jobs.items():
             steps = job["steps"]
@@ -421,7 +449,7 @@ class EksReleaseTests(unittest.TestCase):
         self.assertEqual(publish.get("name", "platform-publish"), "platform-publish")
         build = w["jobs"]["backend-build"]
         backend = w["jobs"]["backend-deploy"]
-        plan = w["jobs"]["backend-plan"]
+        plan = w["jobs"]["release-plan"]
         self.assertEqual(plan["needs"], "gate")
         self.assertEqual(plan["runs-on"], "ubuntu-24.04")
         self.assertEqual(plan["permissions"], {"contents": "read", "actions": "read"})
@@ -429,23 +457,27 @@ class EksReleaseTests(unittest.TestCase):
         self.assertIn("gitops.py plan", str(plan))
         self.assertNotIn("kubectl", str(plan))
         self.assertNotIn("docker info", str(plan))
-        self.assertEqual(plan["outputs"], {key: "${{ steps.plan.outputs." + key + " }}"
-                                          for key in ("plan", "build_required", "backend_action", "gateway_changed")})
-        self.assertEqual(backend["needs"], ["gate", "platform-publish", "backend-plan", "backend-build"])
+        for key in ("plan", "build_required", "backend_action", "gateway_changed"):
+            self.assertEqual(plan["outputs"][key], "${{ steps.plan.outputs." + key + " }}")
+        self.assertEqual(plan["outputs"]["verification_mode"], "${{ steps.route.outputs.verification_mode }}")
+        self.assertEqual(plan["outputs"]["web_failed"], "${{ steps.plan.outcome == 'success' && steps.web.outcome == 'failure' }}")
+        for job in (build, backend):
+            self.assertIn("needs.release-plan.result == 'success' || needs.release-plan.outputs.web_failed == 'true'", job["if"])
+        self.assertEqual(backend["needs"], ["gate", "platform-publish", "release-plan", "backend-build"])
         deploy_if = " ".join(backend["if"].split())
         self.assertIn("!cancelled()", deploy_if)
         self.assertIn("needs.platform-publish.result == 'success'", deploy_if)
-        self.assertIn("needs.backend-plan.result == 'success' && needs.backend-plan.outputs.backend_action == 'deploy' && "
-                      "((needs.backend-plan.outputs.build_required == 'true' && needs.backend-build.result == 'success' && "
+        self.assertIn("needs.release-plan.outputs.backend_action == 'deploy' && "
+                      "((needs.release-plan.outputs.build_required == 'true' && needs.backend-build.result == 'success' && "
                       "needs.backend-build.outputs.receipt != '') || "
-                      "(needs.backend-plan.outputs.build_required == 'false' && needs.backend-build.result == 'skipped'))", deploy_if)
+                      "(needs.release-plan.outputs.build_required == 'false' && needs.backend-build.result == 'skipped'))", deploy_if)
         self.assertEqual(build["permissions"], {"contents": "read", "actions": "read"})
         self.assertEqual(build["outputs"], {"receipt": "${{ steps.build.outputs.receipt }}"})
-        self.assertEqual(build["if"], "needs.backend-plan.outputs.build_required == 'true'")
-        check = w["jobs"]["pre-build-check"]
+        self.assertIn("needs.release-plan.outputs.build_required == 'true'", build["if"])
+        check = w["jobs"]["release-check"]
         evidence, = [s for s in check["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")]
         unchanged, = [s for s in check["steps"] if "gitops.py verify-unchanged" in s.get("run", "")]
-        self.assertEqual(evidence["if"], """contains(fromJSON('["reuse","verify"]'), needs.backend-plan.outputs.backend_action)""")
+        self.assertEqual(evidence["if"], "needs.release-plan.outputs.backend_action != 'deploy'")
         self.assertEqual(unchanged["if"], evidence["if"])
         self.assertLess(check["steps"].index(unchanged), check["steps"].index(evidence))
         self.assertEqual(evidence["with"]["name"], "eks-release")
@@ -461,7 +493,7 @@ class EksReleaseTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", build)
         self.assertNotIn("id-token", backend["permissions"])
         self.assertEqual(backend["environment"], "eks-production")
-        self.assertEqual(build["needs"], ["gate", "backend-plan"])
+        self.assertEqual(build["needs"], ["gate", "release-plan"])
         self.assertEqual(publish["needs"], "gate")
         self.assertNotIn("needs.platform-rollout", str(backend))
         self.assertEqual(backend["permissions"]["actions"], "read")
@@ -474,7 +506,7 @@ class EksReleaseTests(unittest.TestCase):
         self.assertEqual(initial["if"], "needs.gate.outputs.ready == 'true' && inputs.target == 'bootstrap'")
         self.assertIn("gitops.py bootstrap", str(initial["steps"]))
         self.assertIn("docker info", str(initial["steps"]))
-        self.assertEqual(initial["env"]["EKS_RELEASE_TARGET"], "bootstrap")
+        self.assertEqual(initial["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
         self.assertEqual(initial["timeout-minutes"], "165")
         self.assertEqual(
             backend["runs-on"],
@@ -512,16 +544,16 @@ class EksReleaseTests(unittest.TestCase):
         web = w["jobs"]["web-build"]
         final = w["jobs"]["final-health-check"]
         promote = w["jobs"]["web-promote"]
-        pre_build_check = w["jobs"]["pre-build-check"]
-        self.assertEqual(pre_build_check["needs"], ["gate", "web-plan", "platform-publish", "backend-plan", "backend-build", "backend-deploy", "platform-rollout"])
+        release_check = w["jobs"]["release-check"]
+        self.assertEqual(release_check["needs"], ["gate", "release-plan", "platform-publish", "backend-build", "backend-deploy", "platform-rollout", "backend-reuse"])
         self.assertNotIn("gateway", w["jobs"])
-        self.assertEqual(len(w["jobs"]), 14)
+        self.assertEqual(len(w["jobs"]), 12)
         guarded = w["jobs"]["platform-rollout"]
-        self.assertEqual(guarded["needs"], ["gate", "platform-publish", "backend-plan", "bootstrap-backend"])
+        self.assertEqual(guarded["needs"], ["gate", "platform-publish", "release-plan", "bootstrap-backend"])
         self.assertEqual(guarded["runs-on"], backend["runs-on"])
         self.assertEqual(guarded["permissions"], backend["permissions"])
         self.assertIn("needs.platform-publish.outputs.rollout_plan", guarded["env"]["PLATFORM_ROLLOUT_PLAN"])
-        self.assertIn("needs.backend-plan.outputs.gateway_changed", guarded["env"]["GATEWAY_CHANGED"])
+        self.assertIn("needs.release-plan.outputs.gateway_changed", guarded["env"]["GATEWAY_CHANGED"])
         self.assertIn("needs.platform-publish.outputs.rollout_required != 'false'", guarded["if"])
         self.assertIn("github.run_attempt != '1'", guarded["if"])
         self.assertIn("inputs.target != 'bootstrap'", guarded["if"])
@@ -531,18 +563,18 @@ class EksReleaseTests(unittest.TestCase):
         run, = [s for s in guarded["steps"] if "platform_rollout.py" in s.get("run", "")]
         self.assertIn("gh auth setup-git", run["run"])
         self.assertNotIn("continue-on-error", run)
-        self.assertIn("needs.platform-rollout.result == 'success'", pre_build_check["if"])
-        self.assertIn("needs.platform-rollout.result == 'skipped'", pre_build_check["if"])
+        self.assertIn("needs.platform-rollout.result == 'success'", release_check["if"])
+        self.assertIn("needs.platform-rollout.result == 'skipped'", release_check["if"])
         self.assertIn("inputs.target == 'bootstrap' && needs.bootstrap-backend.result == 'success'", guarded["if"])
-        condition = " ".join(pre_build_check["if"].split())
-        self.assertIn("needs.backend-plan.outputs.plan != ''", condition)
+        condition = " ".join(release_check["if"].split())
+        self.assertIn("needs.release-plan.outputs.plan != ''", condition)
         self.assertIn("backend_action == 'deploy' && needs.backend-deploy.result == 'success'", condition)
         self.assertIn(unchanged["if"], condition)
         self.assertIn("needs.backend-build.result == 'skipped' && needs.backend-deploy.result == 'skipped'", condition)
         self.assertIn("needs.platform-publish.result == 'success'", condition)
         self.assertIn("needs.platform-publish.outputs.gateway == 'true'", deploy_if)
         self.assertIn("inputs.target == 'platform'", deploy_if)
-        self.assertIn("needs.backend-plan.result == 'skipped' && needs.backend-build.result == 'skipped'", deploy_if)
+        self.assertIn("needs.release-plan.result == 'skipped' && needs.backend-build.result == 'skipped'", deploy_if)
         restore, = [step for step in backend["steps"] if step.get("name") == "Read backend plan"]
         self.assertEqual(restore["if"], deploy["if"])
         self.assertIn("gateway.json", backend["steps"][-1]["with"]["path"])
@@ -552,62 +584,56 @@ class EksReleaseTests(unittest.TestCase):
         self.assertIn("gh auth setup-git", run["run"])
         self.assertIn('--receipt "$RUNNER_TEMP/gateway.json"', run["run"])
         self.assertEqual(run["if"], "inputs.target == 'platform'")
-        self.assertEqual(web["needs"], ["gate", "pre-build-check"])
-        self.assertEqual(web["if"], "${{ !cancelled() && needs.pre-build-check.result == 'success' }}")
+        self.assertEqual(web["needs"], ["gate", "release-plan", "release-check"])
+        self.assertIn("needs.release-check.result == 'success'", web["if"])
+        self.assertIn("needs.release-plan.outputs.verification_mode == 'web'", web["if"])
         self.assertEqual(web["env"]["SOURCE_SHA"], "${{ needs.gate.outputs.sha }}")
         reuse = w["jobs"]["backend-reuse"]
         self.assertEqual(reuse["runs-on"], "ubuntu-24.04")
-        self.assertIn("needs.web-plan.outputs.web_required == 'false'", reuse["if"])
-        self.assertIn("needs.backend-plan.outputs.backend_action == 'reuse'", reuse["if"])
+        self.assertIn("needs.release-plan.outputs.verification_mode == 'reuse'", reuse["if"])
+        self.assertEqual(reuse["steps"][-1], evidence)
         self.assertIn("needs.platform-rollout.result == 'success'", reuse["if"])
         self.assertIn("needs.platform-publish.outputs.rollout_required == 'false'", reuse["if"])
         self.assertIn("github.run_attempt == '1'", reuse["if"])
         self.assertIn("gitops.py backend-reuse", str(reuse["steps"]))
         self.assertIn("needs.gate.outputs.backend_verified_run", build["env"]["BACKEND_VERIFIED_RUN"])
-        self.assertNotIn("needs.backend-reuse", condition)
-        web_plan = w["jobs"]["web-plan"]
-        self.assertEqual(web_plan["needs"], "gate")
-        self.assertEqual(web_plan["steps"][0]["with"]["fetch-depth"], "0")
-        self.assertIn("release.py web-plan", str(web_plan))
+        self.assertIn("needs.backend-reuse.result == 'skipped'", condition)
+        self.assertEqual(sum("actions/checkout@" in step.get("uses", "") for step in plan["steps"]), 1)
+        web_step, = [step for step in plan["steps"] if "VERCEL_TOKEN" in step.get("env", {})]
+        self.assertIn("release.py web-plan", web_step["run"])
+        self.assertEqual(web_step["if"], "github.event_name == 'workflow_run' || inputs.target == 'all'")
+        self.assertIn("release.py verification-mode", str(plan["steps"]))
         self.assertIn("--check-web", unchanged["run"])
-        self.assertEqual(unchanged["env"]["WEB_REQUIRED"], "${{ needs.web-plan.outputs.web_required }}")
+        self.assertEqual(unchanged["env"]["WEB_REQUIRED"], "${{ needs.release-plan.outputs.verification_mode == 'web' }}")
         for required in ("true", "false", ""):
             command = unchanged["run"]
             command = command[command.index("set --"):command.index("python3 -B")]
             result = subprocess.check_output(["bash", "-eu", "-c", command + 'echo "$@"'],
                                              env={**os.environ, "WEB_REQUIRED": required}, text=True)
             self.assertEqual(result.strip(), "--check-web" if required == "true" else "")
-        self.assertIn("needs.web-plan.outputs.web_required == 'true'", condition)
-        self.assertIn("needs.web-plan.result == 'success'", condition)
+        for mode in ("web", "live", "reuse"):
+            self.assertIn(f"needs.release-plan.outputs.verification_mode == '{mode}'", condition)
+        self.assertIn("needs.release-plan.result == 'success'", condition)
         self.assertIn("needs.platform-publish.outputs.rollout_required == 'false'", condition)
-        record = w["jobs"]["backend-verify"]
-        self.assertIn("needs.backend-plan.outputs.backend_action == 'verify'", record["if"])
-        self.assertIn("needs.web-plan.outputs.web_required == 'false'", record["if"])
-        self.assertIn("needs.backend-reuse.result == 'skipped'", record["if"])
-        self.assertIn(unchanged, record["steps"])
-        self.assertIn(evidence, record["steps"])
-        self.assertEqual(record["permissions"]["contents"], "read")
-        for job in (pre_build_check, web):
+        for job in (release_check, web):
             self.assertIn("!cancelled()", job["if"])
             self.assertNotIn("always()", job["if"])
-        for target in ("eks", "platform", "bootstrap"):
-            self.assertIn(f"inputs.target != '{target}'", pre_build_check["if"])
         self.assertEqual(w["jobs"]["platform-publish"]["outputs"], {"gateway": "${{ steps.publish.outputs.gateway }}",
                                                            "rollout_required": "${{ steps.publish.outputs.verify_required != 'false' || steps.publish.outputs.rollout_plan != '{}' }}",
                                                            "rollout_plan": "${{ steps.publish.outputs.rollout_plan }}"})
-        self.assertEqual(pre_build_check["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
+        self.assertEqual(release_check["env"]["EKS_RELEASE_TARGET"], "${{ inputs.target }}")
         # Leave time for runner setup and CI checks outside the shared 30-minute wait.
-        self.assertGreater(int(pre_build_check["timeout-minutes"]), 50)
-        self.assertEqual(pre_build_check["runs-on"], backend["runs-on"])
-        self.assertEqual(pre_build_check["permissions"], {"contents": "read", "actions": "read"})
-        self.assertNotIn("VERCEL_TOKEN", pre_build_check["env"])
+        self.assertIn("verification_mode == 'web' && 65 || 35", release_check["timeout-minutes"])
+        self.assertEqual(release_check["runs-on"], backend["runs-on"])
+        self.assertEqual(release_check["permissions"], {"contents": "read", "actions": "read"})
+        self.assertNotIn("VERCEL_TOKEN", release_check["env"])
         self.assertIn("backend_action == 'deploy' && '1' || '0'",
-                      pre_build_check["steps"][0]["with"]["fetch-depth"])
-        verify, = [s for s in pre_build_check["steps"] if "gitops.py pre-build-check" in s.get("run", "")]
+                      release_check["steps"][0]["with"]["fetch-depth"])
+        verify, = [s for s in release_check["steps"] if "gitops.py pre-build-check" in s.get("run", "")]
         self.assertIn('--sha "$SOURCE_SHA"', verify["run"])
         self.assertNotIn("gh auth setup-git", verify["run"])
-        self.assertEqual(verify["if"], "needs.backend-plan.outputs.backend_action == 'deploy'")
-        self.assertNotIn("continue-on-error", pre_build_check)
+        self.assertEqual(verify["if"], "needs.release-plan.outputs.backend_action == 'deploy'")
+        self.assertNotIn("continue-on-error", release_check)
         self.assertNotIn("continue-on-error", verify)
         self.assertEqual(w["jobs"]["platform-publish"]["if"], "needs.gate.outputs.ready == 'true'")
         self.assertEqual(backend["timeout-minutes"], "195")

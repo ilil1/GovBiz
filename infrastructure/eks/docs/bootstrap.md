@@ -102,7 +102,7 @@ python3.13 -B infrastructure/eks/scripts/bootstrap.py "$config" --install "$AWS_
 | 3 | [평가 실행기](../../gitops/argocd/applications/eks/services/evaluation-runner/) | 실행기 동기화와 PostSync 성공 및 정상 상태 확인 |
 | 4 | [cluster-autoscaler](../../gitops/argocd/applications/eks/platform/cluster-autoscaler/) | AWS 준비 시 등록 및 정상 동기화 확인, 미준비 시 보류 |
 
-최초 설치에서는 업무 서비스 배포 성공 후 GitHub Actions의 [platform-rollout](continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)가 Application 15개의 상태를 병렬 조회하고 플랫폼 10개의 배포 리비전을 확인합니다. `pre-build-check`와 웹 빌드, 도메인 전환은 생략합니다.
+최초 설치에서는 업무 서비스 배포 성공 후 GitHub Actions의 [platform-rollout](continuous-deployment.md#웹-빌드-전-상태-및-배포-리비전-검증)가 Application 15개의 상태를 병렬 조회하고 플랫폼 10개의 배포 리비전을 확인합니다. `release-check`와 웹 빌드, 도메인 전환은 생략합니다.
 
 DB·외부 솔루션과 Gateway의 대기 시간은 동시에 시작합니다. Gateway는 30분 안에 준비되어야 하며 10개 전체의 동기화 대기 상한은 50분입니다. Langfuse 버킷 Job 6회에 각 5분, Argo CD 재시도 간격 합계 12분 30초와 준비 시간을 고려했습니다. AWS 준비 후 별도로 등록하는 Cluster Autoscaler는 최대 30분 기다립니다. 최초 설치용 GitHub Actions 작업의 상한 165분에는 이미지 빌드와 업로드 시간도 포함됩니다.
 

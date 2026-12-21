@@ -172,22 +172,24 @@ def verified_runs(sha, get=gate.api):
                 break
             if jobs["platform-publish"]["conclusion"] == "skipped":
                 continue
-            if any(jobs[name]["conclusion"] != "success"
-                   for name in ("gate", "platform-publish", "backend-plan", "web-plan")):
+            # Completed runs before the job merge still carry the original job names.
+            merged = "release-plan" in jobs
+            planning = ("release-plan",) if merged else ("backend-plan", "web-plan")
+            if any(jobs[name]["conclusion"] != "success" for name in ("gate", "platform-publish", *planning)):
                 break
             rollout = jobs["platform-rollout"]["conclusion"]
             if rollout not in ("success", "skipped"):
                 break
             unchanged = any(step["name"] == "Web inputs unchanged" and step["conclusion"] == "success"
-                            for step in jobs["web-plan"]["steps"])
+                            for step in jobs[planning[-1]]["steps"])
             if unchanged:
                 checked = any(jobs.get(name, {}).get("conclusion") == "success"
-                              for name in ("backend-deploy", "backend-verify"))
+                              for name in ("backend-deploy", "release-check" if merged else "backend-verify"))
                 if not checked and jobs.get("backend-reuse", {}).get("conclusion") != "success":
                     break
             else:
                 if (jobs["web-promote"]["conclusion"] != "success"
-                        or jobs["pre-build-check"]["conclusion"] != "success"):
+                        or jobs["release-check" if merged else "pre-build-check"]["conclusion"] != "success"):
                     break
                 checked = True
             # Reused evidence can deduplicate this SHA, but cannot advance the backend baseline.
@@ -469,6 +471,23 @@ def vercel_credentials():
     return team, project_id, token
 
 
+def verification_mode(action, web, target, event, attempt):
+    """Only the first automatic run may reuse evidence without a cluster check."""
+    require(action in ("deploy", "reuse", "verify"), "Missing backend action")
+    if target == "eks":
+        require(event == "workflow_dispatch" and not web, "Unexpected web plan for EKS")
+    else:
+        require((event == "workflow_run" or target == "all") and web in ("true", "false"),
+                "Missing web decision")
+        if web == "true":
+            return "web"
+    if action == "deploy":
+        return "none"
+    if action == "reuse" and event == "workflow_run" and attempt == "1":
+        return "reuse"
+    return "live"
+
+
 def web_required(sha):
     require(gate.valid_sha(sha), "Invalid web source SHA")
     if os.environ.get("FORCE_WEB") == "true" and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
@@ -583,7 +602,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=("gate", "check", "publish", "web-plan", "web-source", "web-promote"),
+        choices=("gate", "check", "publish", "web-plan", "verification-mode", "web-source", "web-promote"),
     )
     parser.add_argument("--sha")
     parser.add_argument("--output", type=Path)
@@ -601,6 +620,12 @@ def main():
         required = web_required(args.sha)
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             print("web_required=" + json.dumps(required), file=output)
+    elif args.command == "verification-mode":
+        mode = verification_mode(os.environ["BACKEND_ACTION"], os.environ["WEB_REQUIRED"],
+                                 os.environ["EKS_RELEASE_TARGET"], os.environ["GITHUB_EVENT_NAME"],
+                                 os.environ["GITHUB_RUN_ATTEMPT"])
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print("verification_mode=" + mode, file=output)
     elif args.command == "web-source":
         web_source(args.sha, args.output)
     else:
